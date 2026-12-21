@@ -10,22 +10,18 @@ module P = Quill_protocol
 
 (* The runner most tests drive links quill_test_box; [nx] is the runner raven's
    notebooks use, built as quill builds a notebook's that declares nx;
-   [printers] one that declares hugin and talon; [near]'s library installs
+   [printers] one that declares hugin, talon and norn; [near]'s library installs
    values as observers and waits that are not, and [near_late] links it before
-   the runner; [near_boot] and [near_boot_late] are built on quill.runner.boot,
-   listed before and after it. *)
+   the runner. *)
 let beside =
   Filename.concat (Unix.realpath (Filename.dirname Sys.executable_name))
 
 let open_lines = Printf.sprintf "let ic = open_in %S" (beside "lines.txt")
 let box = "support/runner.bc.exe"
 let nx = "../../bin/runner/runner.bc.exe"
-let norn = "norn/runner.bc.exe"
 let printers = "printers/runner.bc.exe"
-let near = "near/runner.bc.exe"
-let near_late = "near/late.bc.exe"
-let near_boot = "near/boot.bc.exe"
-let near_boot_late = "near/boot_late.bc.exe"
+let near = "near/boot.bc.exe"
+let near_late = "near/boot_late.bc.exe"
 
 (* A runner appends what its cells write to [capture], which [launch] made. *)
 type runner = { replies : in_channel; requests : out_channel; capture : string }
@@ -1997,6 +1993,8 @@ let late_text =
    call: link the runner, and the library that calls Quill_runner.init, before \
    every LIB.top"
 
+(* The .top library's directives reach the runner only when quill.runner.boot
+   initialized it first. *)
 let near_misses =
   test "a .top library's observer or wait of another type stops the runner"
   @@ fun () -> equal string near_misses_text (not_ready near)
@@ -2004,16 +2002,6 @@ let near_misses =
 let late =
   test "a .top library linked before the runner stops it" @@ fun () ->
   equal string late_text (not_ready near_late)
-
-(* The .top library's directives reach the runner, and fail as they do in
-   [near], only when quill.runner.boot initialized it first. *)
-let boot_first =
-  test "quill.runner.boot listed first initializes the runner before a .top"
-  @@ fun () -> equal string near_misses_text (not_ready near_boot)
-
-let boot_late =
-  test "quill.runner.boot listed after a .top library stops the runner"
-  @@ fun () -> equal string late_text (not_ready near_boot_late)
 
 let unlinked =
   test "interfaces refuses a program linked without -linkall" @@ fun () ->
@@ -3157,7 +3145,7 @@ let norn_points =
     ]
   in
   let step = Edit (4, "let m = Nx.neg !(Norn.Gaussian.mean u g)") in
-  match fresh_after ~exe:norn notebook [ step ] with
+  match fresh_after ~exe:printers notebook [ step ] with
   | [ (_, [ Some reply ]) ] ->
       equal string "kept 2, g of cell 3 changed by cell 5" (describe reply)
   | _ -> failf "one change gives one reply"
@@ -3241,9 +3229,9 @@ let printed =
                 (answer "val q : Talon.Query.t = " Talon.Query.pp
                    (Talon.Query.of_table table))
                 (view (run_cell r source)).text));
-      (* The runner declares hugin and talon, and links the .top of each library
-         they require: nx.top and rig.top, whose devices it observes wherever it
-         reads a figure or a closure by representation. *)
+      (* The runner links the .top of each library its declaration requires:
+         nx.top and rig.top, whose devices it observes wherever it reads a
+         figure or a closure by representation. *)
       test "an array in a closure, edited below, keeps its checkpoint"
         (fun () ->
           let notebook =
@@ -3286,8 +3274,6 @@ let () =
          waits;
          near_misses;
          late;
-         boot_first;
-         boot_late;
          toplevel_hidden;
          private_modules;
          unlinked;

@@ -1,10 +1,9 @@
-; Runners laid out as quill builds them, linking quill_test_near.top,
-; whose module calls #install_observer and #install_wait on values of
-; other types as it initializes. runner.bc.exe initializes the runner
-; first and never gets ready; late.bc.exe links the .top library before
-; the runner, which finds the order wrong. boot.bc.exe and boot_late.bc.exe
-; are the same two on quill.runner.boot, which they list before and after
-; the .top library. unlinked.txt is what Quill_runner.interfaces returns to
+; Runners built as quill builds them, on quill.runner.boot, linking
+; quill_test_near.top, whose module calls #install_observer and
+; #install_wait on values of other types as it initializes. boot.bc.exe
+; initializes the runner first and never gets ready; boot_late.bc.exe
+; links the .top library before the runner, which finds the order wrong.
+; unlinked.txt is what Quill_runner.interfaces returns to
 ; a program linked without -linkall.
 
 (library
@@ -36,52 +35,6 @@
  (link_flags
   (:standard -linkall))
  (libraries quill_runner quill_test_near_libs))
-
-(rule
- (with-stdout-to
-  embedded.ml
-  (run
-   %{exe:../../../bin/interfaces/interfaces.bc.exe}
-   %{dep:env.bc}
-   %{cmt:quill_test_near_libs}
-   %{workspace_root}
-   %{dep:full.bc})))
-
-; The library takes the modules the other stanzas leave, embedded among them.
-; Naming embedded would fail another package's build, which drops the rule above
-; but keeps a private library.
-
-(library
- (name quill_test_near_setup)
- (modules
-  (:standard
-   \
-   boot
-   boot_late
-   env
-   full
-   late
-   quill_test_near_libs
-   quill_test_near_top
-   runner
-   unlinked))
- (libraries quill_runner))
-
-(executable
- (name runner)
- (modules runner)
- (modes byte_complete)
- (link_flags
-  (:standard -linkall))
- (libraries quill_runner quill_test_near_setup quill_test_near_libs))
-
-(executable
- (name late)
- (modules late)
- (modes byte_complete)
- (link_flags
-  (:standard -linkall))
- (libraries quill_test_near_libs quill_runner quill_test_near_setup))
 
 (rule
  (with-stdout-to
