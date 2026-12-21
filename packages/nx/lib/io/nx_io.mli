@@ -11,7 +11,9 @@
     checkpoint holds a Python value, whose arrays {!Pytorch.tensors} names, a
     TIFF file a chain of rasters, each with its tags ({!Tiff}), an HDF5 file a
     tree of arrays named by paths ({!Hdf5}), and an audio file the samples of a
-    sound ({!Audio}). Each format is a module.
+    sound ({!Audio}). Each format is a module. A table of named columns, as CSV,
+    TSV, JSON, Parquet and Arrow files hold, is read and written by talon's
+    libraries ([Talon_csv], [Talon_json], [Talon_parquet], [Talon_arrow]).
 
     An {e image} is a [uint8] array of shape [[|h; w; c|]], first row at the
     top, with [c] 1 for grey, 2 for grey and alpha, 3 for RGB and 4 for RGBA.

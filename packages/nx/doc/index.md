@@ -14,6 +14,11 @@ the Raven ecosystem.
 - **Linear algebra**: matmul, solve, Cholesky, QR, LU, SVD, eigendecomposition
 - **FFT**: complex, real and Hermitian transforms, cosine and sine transforms
 - **Signal processing**: convolution, correlation, short-time transforms
+- **Statistics**: quantiles and medians, histograms, sums, means and
+  variances by group, and the distribution functions behind tests' p-values
+  (normal, chi-squared, Poisson, binomial, Student's t)
+- **Ragged arrays**: `nx.ragged` cuts a flat array into rows of varying
+  length, such as the values of each group, and takes each row's quantiles
 - **Random numbers**: samplers that draw from explicit keys or a scope's key
 - **I/O**: images (PNG, JPEG), TIFF, NumPy files (.npy, .npz), SafeTensors
   and GGUF

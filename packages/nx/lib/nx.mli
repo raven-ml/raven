@@ -63,7 +63,8 @@ val shape : ('v, 's, 'd) t -> int array
 (** [shape x] is [x]'s extents, a fresh array. *)
 
 val dtype : ('v, 's, 'd) t -> ('v, 's) dtype
-(** [dtype x] is [x]'s element format. *)
+(** [dtype x] is [x]'s element format, a constructor of {!Dtype.t}. A match on
+    [Dtype.Int64], or {!Dtype.equal}, tells formats apart. *)
 
 (** {2:alone Rows alone}
 
@@ -1217,7 +1218,9 @@ val sliding_window :
     for an extent [d], or [0] where [window] exceeds [d], and an axis of extent
     [window] is appended: window [w]'s element [j] is [x]'s element
     [w * step + j] along [axis]. A view, whose windows share elements where
-    [step < window].
+    [step < window]. A {!sort} or {!quantile} along the appended axis, such as a
+    running median, sorts a copy of every window, about [window / step] times as
+    many elements as [x] has.
 
     Raises [Invalid_argument] if [axis] is not [x]'s, or [window] or [step] is
     below [1]. *)
@@ -2162,11 +2165,16 @@ val gammainc : (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
     within [32 (1 + |log P|) + 4] ulps; above, its error grows with [a]. *)
 
 val gammaincc : (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
-(** [gammaincc a x] is [Q(a, x) = 1 - P(a, x)] ({!gammainc}), the upper
-    tail, to its own relative precision where [P] rounds to [1.]:
-    [gammaincc 1. 40.] is [e{^-40}]. Its edges are the complements of
-    {!gammainc}'s. Within [32 (1 + |log Q|) + 4] ulps for
-    [0 < a ≤ 2{^20}]. *)
+(** [gammaincc a x] is [Q(a, x) = 1 - P(a, x)] ({!gammainc}), the upper tail, to
+    its own relative precision where [P] rounds to [1.]: [gammaincc 1. 40.] is
+    [e{^-40}]. Its edges are the complements of {!gammainc}'s. Within
+    [32 (1 + |log Q|) + 4] ulps for [0 < a ≤ 2{^20}].
+
+    The chi-squared distribution with [k] degrees of freedom is the gamma of
+    shape [k / 2] at [x / 2], so its upper tail at [x], a chi-squared test's
+    p-value, is [gammaincc (k / 2) (x / 2)]. A Poisson count of mean [λ] is at
+    most [k] with probability [gammaincc (k + 1) λ], and at least [k] with
+    probability [gammainc k λ]. *)
 
 val log_gammainc :
   (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
@@ -2208,10 +2216,17 @@ val betainc :
     [I_x(a, b) = (1/B(a, b)) ∫₀ˣ t{^a-1} (1 - t){^b-1} dt], the distribution
     function at [x] of the beta distribution of shapes [a] and [b], for
     [a, b ≥ 0] and [x] in \[[0.], [1.]\]. It is [0.] at [x = 0.] and [1.] at
-    [x = 1.]; its limits, [1.] at [a = 0.] and where [b] is [inf], and [0.]
-    at [b = 0.] and where [a] is [inf]; NaN where two of these disagree. For
-    [0 < a, b ≤ 2{^20}] within [64 (1 + |log I|) + 4] ulps; above, its
-    error grows with [a] and [b]. *)
+    [x = 1.]; its limits, [1.] at [a = 0.] and where [b] is [inf], and [0.] at
+    [b = 0.] and where [a] is [inf]; NaN where two of these disagree. For
+    [0 < a, b ≤ 2{^20}] within [64 (1 + |log I|) + 4] ulps; above, its error
+    grows with [a] and [b].
+
+    A binomial count of [n] trials, each a success with probability [p], is at
+    most [k] with probability [betainc (n - k) (k + 1) (1 - p)], and at least
+    [k] with probability [betainc k (n - k + 1) p], each to its own precision.
+    Student's t with [ν] degrees of freedom exceeds [|t|] in magnitude with
+    probability [betainc (ν / 2) 0.5 (ν / (ν + t²))], a t-test's two-sided
+    p-value. *)
 
 val betaincc :
   (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t ->
@@ -4277,6 +4292,11 @@ val searchsorted :
     of [s] per key of [v]. Where [s] is not in order, each result is still in
     [[0, m]].
 
+    In ascending [s], with [l] and [r] a key's [`Left] and [`Right] counts, the
+    keys of [s] equal to it hold the ranks from [l + 1] to [r], counted from
+    [1]. The key's mean rank, which rank statistics take, is [(l + r + 1) / 2]
+    over its [r - l] ties.
+
     Raises [Invalid_argument] if [s] is neither 1-d nor 2-d, is complex, or is
     2-d and [v] is not 2-d with as many columns. *)
 
@@ -4426,6 +4446,15 @@ val quantile :
     every probability, and the number of kernels does not grow with the
     number of probabilities.
 
+    The median is [quantile [| 0.5 |]]. The quantiles of each group of elements,
+    or of the elements a mask keeps, are [Nx_ragged.quantile] of the rows
+    [Nx_ragged.of_ids] groups by id. An element whose id is outside
+    [\[0, segments)] is left out. A weighted quantile [q] steps from element to
+    element, where {!quantile} interpolates. With [o = argsort x], it is
+    [take o x] at {!inverse_cdf}[ (take o w)] of [q], which never picks an
+    element of zero weight and picks the last one of positive weight at
+    [q = 1.].
+
     Raises [Invalid_argument] if a probability is outside [[0, 1]] or NaN, if
     [axis] is not an axis of [x], or if there is no element along it. *)
 
@@ -4457,6 +4486,10 @@ val weighted_histogram :
     points' weights in C order into [0], as {!scatter}'s [Add] does, so a
     narrow float sums in float32 and rounds once. A cell no point lands in
     is [+0].
+
+    Sums and counts by a cell index the caller holds, such as a group's id or
+    the bin [⌊(x - lo) / w⌋] of bins of one width [w], are {!reduce_segments} of
+    that index.
 
     Raises [Invalid_argument] as {!histogram} does, if [weights] has another
     shape than the coordinates, or if it is boolean. *)
@@ -4570,17 +4603,22 @@ val correlate :
     than 32 bits multiply and sum at [float32] and round once. Integers wrap.
     Every dtype but booleans.
 
+    The correlation coefficient of two samples is
+    [dot a b / sqrt (dot a a * dot b b)], where [a] and [b] are their deviations
+    from their means.
+
     Raises [Invalid_argument] if [x] has fewer axes than [kernel], [kernel] has
     an axis of no element, or the dtype is boolean. *)
 
 (** {2:segments Segments and ranges}
 
     A {e row} of [x] is its value at one position of its first axis. A
-    {e segment} is the rows whose id, held in data, is one number. A
-    {e range} is the rows from a bound [lo], included, to a bound [hi],
-    excluded, held in data. An id or a bound never raises. An id outside the
-    segments drops its row, and a bound clips into [\[0, n\]] for [n] rows,
-    so a range may reach past either end of [x].
+    {e segment} is the rows whose id, held in data, is one number, such as a
+    group of equal keys that {!unique} numbers. A {e range} is the rows from a
+    bound [lo], included, to a bound [hi], excluded, held in data. An id or a
+    bound never raises. An id outside the segments drops its row, and a bound
+    clips into [[0, n]] for [n] rows, so a range may reach past either end of
+    [x].
 
     {!reduce_segments} and {!reduce_ranges} fold each segment's or range's
     rows, in row order, by a {!combine}:
@@ -4620,8 +4658,12 @@ val reduce_segments :
     let maxima = Nx.reduce_segments Max ~segments:3 ids x
     ]}
 
-    Counts are [Add] of ones, a mean is [Add] divided by the counts, and each
-    segment's first row is [Min] of the row positions, then a {!take}.
+    Counts are [Add] of ones, a mean is [Add] divided by the counts, a variance
+    is [Add] of the rows' squared deviations from their segment's mean,
+    [take ~axis:0 ids mean], divided by the counts, and each segment's first row
+    is [Min] of the row positions, then a {!take}. A quantile of each segment,
+    such as its median, is [Nx_ragged.quantile] of the ragged array
+    [Nx_ragged.of_ids] makes of the same ids.
 
     Raises [Invalid_argument] if [segments] is negative, [x] is 0-d, [ids] is
     not 1-d with one id per row of [x], [c] is [Add] and [x] is boolean, or
@@ -6234,10 +6276,13 @@ val pp : Format.formatter -> ('v, 's, 'd) t -> unit
     form that reads back to it in its format, or rounded to 8 significant digits
     where that form has more, as [0.33333333], with an exponent where a
     positional integer would show a digit below the last rounded place, as
-    [1.2345679e+08] for
-    [123456789.]; an unsigned integer unsigned. Past 1000 elements, an empty row
-    counting as one, an axis longer than 6 shows its first and last 3 around
-    [...], as in [int32 [1001] [0, 1, 2, ..., 998, 999, 1000]].
+    [1.2345679e+08] for [123456789.]; an unsigned integer unsigned. Past 1000
+    elements, an empty row counting as one, an axis longer than 6 shows its
+    first and last 3 around [...], as in
+    [int32 [1001] [0, 1, 2, ..., 998, 999, 1000]]. Vectors read side by side,
+    each under a name and in its own dtype, print as the columns of a table.
+    [Talon.v] makes the table of their [Talon.Column.of_tensor] columns, and
+    [Talon.pp_with] prints as many of its rows as its limits say.
 
     A value with elements is read as {!to_array} reads it, so it raises a failed
     check pending on its set ({!section-waiting}). A print that raises has
