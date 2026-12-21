@@ -330,7 +330,8 @@ let state m bus =
     locked_down = locked_down m;
   }
 
-(* Bridges are held by pcieport, which VFIO accepts. *)
+(* The functions of group [g] that a driver VFIO refuses holds, with that
+   driver. Bridges are held by pcieport, which VFIO accepts. *)
 let group_holders m g =
   match Sys.readdir (strf "%s/%s/devices" m.groups g) with
   | exception Sys_error _ -> []
@@ -341,6 +342,20 @@ let group_holders m g =
           | Some d when not (List.mem d [ vfio_pci; "pci-stub"; "pcieport" ]) ->
               Some (f, d)
           | _ -> None)
+
+(* VFIO takes an IOMMU group whole: every function of it bound to vfio-pci or to
+   a driver VFIO accepts. *)
+let group_held g bus held =
+  strf
+    "IOMMU group %s of %s also holds %s, bound to other drivers; VFIO takes a \
+     group whole: bind each to vfio-pci"
+    g bus
+    (String.concat ", " (List.map (fun (f, d) -> strf "%s (%s)" f d) held))
+
+let not_viable m bus g =
+  match group_holders m g with
+  | [] -> strf "IOMMU group %s of %s is not viable" g bus
+  | held -> group_held g bus held
 
 (* How a function in state [s] is taken, or why it cannot be. *)
 let addressing m bus s =
@@ -445,15 +460,7 @@ let vfio_refusal m bus ~remove =
   else
     match left_in_group m bus ~remove with
     | [] -> None
-    | held ->
-        Some
-          (strf
-             "IOMMU group %s of %s also holds %s, bound to other drivers; VFIO \
-              takes a group whole: bind each to vfio-pci"
-             (Option.get (group m bus))
-             bus
-             (String.concat ", "
-                (List.map (fun (f, d) -> strf "%s (%s)" f d) held)))
+    | held -> Some (group_held (Option.get (group m bus)) bus held)
 
 let keep_off { files = m; bus; _ } ~remove =
   let s = state m bus in

@@ -107,7 +107,7 @@ let close_last r =
 
 let last r = Array.unsafe_get r.slots (r.n - 1)
 
-(* Messages *)
+(* Opening *)
 
 (* Opens the VFIO file [file] of [bus], naming the step that grants it. *)
 let open_file bus file =
@@ -124,20 +124,6 @@ let open_file bus file =
       Fail.fail "%s is open in another process; find it: lsof %s" file file
   | exception Unix.Unix_error (e, _, _) ->
       Fail.fail "opening %s: %s" file (Unix.error_message e)
-
-(* VFIO takes an IOMMU group whole: every function of it bound to vfio-pci or to
-   a driver VFIO accepts. *)
-let not_viable files bus g =
-  match Sysfs.group_holders files g with
-  | [] -> strf "IOMMU group %s of %s is not viable" g bus
-  | held ->
-      strf
-        "IOMMU group %s of %s also holds %s, bound to other drivers; VFIO \
-         takes a group whole: bind each to vfio-pci"
-        g bus
-        (String.concat ", " (List.map (fun (f, d) -> strf "%s (%s)" f d) held))
-
-(* Opening *)
 
 (* [bus]'s group file for the model [m], its descriptor on [fds] as it opens,
    closed unless the group is viable. *)
@@ -163,7 +149,7 @@ let open_group files fds bus m =
   | true -> file
   | false ->
       close_last fds;
-      Fail.fail "%s" (not_viable files bus g)
+      Fail.fail "%s" (Sysfs.not_viable files bus g)
   | exception e ->
       close_last fds;
       raise e

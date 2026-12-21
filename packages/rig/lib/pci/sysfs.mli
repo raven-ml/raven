@@ -118,8 +118,9 @@ val access : 's lock -> (Ops.addressing, string) result
 val noiommu_file : t -> string -> string
 (** [noiommu_file m g] is the file of group [g] in VFIO's no-IOMMU mode. *)
 
-val group_holders : t -> string -> (string * string) list
-(** [group_holders m g] is the functions of IOMMU group [g] that a driver VFIO
+val not_viable : t -> string -> string -> string
+(** [not_viable m bus g] is the message for VFIO's refusal of IOMMU group [g] of
+    the function at [bus], naming each function of [g] that a driver VFIO
     refuses holds, with that driver. *)
 
 (** {1:changes Changes} *)
