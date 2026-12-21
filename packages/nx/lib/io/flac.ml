@@ -92,9 +92,10 @@ let channel_mask_field s =
                  | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false)
                (String.sub v 2 (String.length v - 2))
         in
+        (* A literal past [max_int] wraps to a negative [int]. *)
         let mask = if hex then int_of_string_opt v else None in
         match mask with
-        | Some m when m <= 0xffff_ffff -> fields (k + 1) at (Some m)
+        | Some m when m >= 0 && m <= 0xffff_ffff -> fields (k + 1) at (Some m)
         | _ ->
             Fail.malformedf
               "the Vorbis comment's channel mask %S is no 32-bit hex number" v

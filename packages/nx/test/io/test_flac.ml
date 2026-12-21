@@ -157,6 +157,26 @@ let first_frame s =
   in
   go 4
 
+(* [with_mask s v] is the file [s] whose only metadata after STREAMINFO is a
+   Vorbis comment (RFC 9639, 8.6) that states the channel mask [v]. *)
+let with_mask s v =
+  let b = Buffer.create 256 in
+  let field f =
+    Buffer.add_int32_le b (Int32.of_int (String.length f));
+    Buffer.add_string b f
+  in
+  field "raven test";
+  Buffer.add_int32_le b 1l;
+  field ("WAVEFORMATEXTENSIBLE_CHANNEL_MASK=" ^ v);
+  let first = first_frame s in
+  let info = Bytes.of_string (String.sub s 0 42) in
+  Bytes.set_uint8 info 4 0;
+  let header = Bytes.create 4 in
+  Bytes.set_int32_be header 0 (Int32.of_int (Buffer.length b));
+  Bytes.set_uint8 header 0 0x84;
+  Bytes.to_string info ^ Bytes.to_string header ^ Buffer.contents b
+  ^ String.sub s first (String.length s - first)
+
 let flip_bit s i b =
   String.mapi
     (fun j c -> if i = j then Char.chr (Char.code c lxor (1 lsl b)) else c)
@@ -308,6 +328,20 @@ let format =
           let path = fixture ("flac_bad_" ^ name ^ ".flac") in
           within_budget @@ fun () ->
           fails ~naming ~path (fun () -> samples_of path));
+      (* The last value is one an OCaml [int] literal wraps to -1. *)
+      cases "a channel mask is a hex number of at most 32 bits" ~id:fst
+        [
+          ("0xFFFFFFFF", Some 0xffff_ffff);
+          ("0x100000000", None);
+          ("0x7FFFFFFFFFFFFFFF", None);
+        ]
+        (fun (v, mask) ->
+          let path = file (with_mask (read depth_16) v) in
+          match mask with
+          | Some m -> equal int m (Audio.channel_mask (load_audio path))
+          | None ->
+              fails ~naming:"no 32-bit hex number" ~path (fun () ->
+                  read_audio path));
       test "a flipped bit in a frame raises" (fun () ->
           (* Each frame ends in a CRC-16 over its bytes (RFC 9639, 9.3), and a
              polynomial of two or more terms detects every one-bit error. *)
