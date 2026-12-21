@@ -310,14 +310,13 @@ void rig_metal_release(struct rig_metal_run *r) {
    thread needs, for the next room to install: the least power of two from
    ARENA_MIN bytes that holds twice its parameters, at most the device's
    longest buffer. Growths of other submissions run beside it, so the
-   arena handed to room is the largest one made, as NV's rings are
-   (caml_rig_nv_hand): a growth that finds one as large made makes none,
-   and one that makes a smaller one gives it back. The handed arena is read
-   under [grown_mutex], since room installs and may release it meanwhile.
-   The launches' parameters in it start on ARENA_ALIGN, which Apple does
-   not document for a buffer's first byte, so an arena Metal places off it
-   is given back. 0, the bytes Metal made no buffer of, or the negated
-   address, GPU or host, of an arena placed off ARENA_ALIGN. */
+   arena handed to room is the largest one made: a growth that finds one as
+   large made makes none, and one that makes a smaller one gives it back.
+   The handed arena is read under [grown_mutex], since room installs and may
+   release it meanwhile. The launches' parameters in it start on ARENA_ALIGN,
+   which Apple does not document for a buffer's first byte, so an arena Metal
+   places off it is given back. 0, the bytes Metal made no buffer of, or the
+   negated address, GPU or host, of an arena placed off ARENA_ALIGN. */
 value caml_rig_metal_grow(value v_d) {
   struct rig_metal_run *r = Run_val(v_d);
   uint64_t n = ARENA_MIN;

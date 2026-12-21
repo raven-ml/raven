@@ -12,21 +12,17 @@
 
     A kernel reaches the GPU in a metallib, the binary Apple's Metal compiler
     makes. {!Rig.Image.load} loads the metallib as a Metal library. The first
-    {!Rig.Image.resolve} of one of its functions compiles the function for
-    the GPU into a pipeline, which later launches reuse, unless
-    {!Rig.Image.prepare} started the compile before; Metal compiles the
-    functions prepared together at once. A Metal command
-    buffer holds encoded work, and Metal runs it only once it is committed.
-    The device keeps at most one {e open command buffer}, which collects the
-    work of consecutive values until the device commits it. Each
-    {!Rig.submit} encodes its launches into the open command buffer
-    and returns without waiting for them. The device commits the open
-    command buffer when a wait asks for one of its values, and on its own
-    often enough to keep the GPU busy ({!section-work}). As each command
-    buffer completes, Metal calls a handler of the device on one of Metal's
-    threads. The handlers write into the device's timeline word the last
-    value of each command buffer once it and every buffer committed before
-    it have completed without failure.
+    {!Rig.Image.resolve} of one of its functions compiles the function for the
+    GPU into a pipeline, which later launches reuse, unless {!Rig.Image.prepare}
+    started the compile before; Metal compiles the functions prepared together
+    at once. A Metal command buffer holds encoded work, and Metal runs it only
+    once it is committed. The device keeps at most one {e open command buffer},
+    which collects the work of consecutive values until the device commits it.
+    Each {!Rig.submit} encodes its launches into the open command buffer and
+    returns without waiting for them. The device commits the open command buffer
+    when a wait asks for one of its values, and on its own often enough to keep
+    the GPU busy. Handlers Metal calls as each command buffer completes raise
+    the device's timeline word ({!section-work}).
 
     This program adds [x] to [y] on the GPU and prints [y[10] = 11]. It
     needs [add.metallib], compiled from
@@ -173,17 +169,15 @@ val capability : t -> Rig_metal_abi.t
       | [capacity]       | [None]                                         |
     }
 
-    [arch] is the highest Apple GPU family the GPU supports, such as
-    ["Apple7"] for an M1, else its Mac family, ["Mac2"]. [budget] is the
-    memory, in bytes, that Metal recommends the device keep allocated at most.
-    [capacity] ({!Rig.val-capacity}) is [None]: Metal states no free memory.
-    [currentAllocatedSize] counts the memory of the device's own resources,
-    and [recommendedMaxWorkingSetSize] is a recommendation, not the memory's
-    size.
-    The word holds an unsigned 64-bit integer in the host's byte order, and
-    the device's values start after the value it holds when [make] returns.
-    Its location has a host address and no device address: only the
-    completion handlers and {!stop} write it.
+    [arch] is the highest Apple GPU family the GPU supports, such as ["Apple7"]
+    for an M1, else its Mac family, ["Mac2"]. [budget] is the memory, in bytes,
+    that Metal recommends the device keep allocated at most. [capacity]
+    ({!Rig.val-capacity}) is [None]: Metal states the memory of the device's own
+    resources ([currentAllocatedSize]) and [budget], and no free memory. The
+    word holds an unsigned 64-bit integer in the host's byte order, and the
+    device's values start after the value it holds when [make] returns. Its
+    location has a host address and no device address: only the completion
+    handlers and {!stop} write it.
 
     [compute_units] is the GPU's cores, a threadgroup running whole on one
     ({!Rig.compute_units}). Metal states no count, but the GPU's entry in
@@ -213,24 +207,22 @@ val capability : t -> Rig_metal_abi.t
     committed before it.
 
     The device commits the open command buffer in four cases:
-    {ul
-    {- a commit ({!Rig_edge.section-calls}), for any value it is given;}
-    {- a [rig_metal_submit] that finds fewer than three of the device's
-       committed command buffers uncompleted, so that the GPU finds work
-       queued behind the one it runs;}
-    {- the completion of a command buffer while the open one holds work;}
-    {- a [rig_metal_submit] after which the open command buffer's estimated
-       GPU work reaches 2 ms, or which leaves 256 values in it, so the
-       device commits each value at most 256 values late. The estimate is
-       the buffer's parts, its launches and fills, times the GPU time per
-       part, in whole nanoseconds, of the last command buffer with parts to
-       complete: its [GPUEndTime] less its [GPUStartTime] over its parts.
-       Before one completes, only the 256 applies. A fill that splits is a
-       part of each command buffer it encodes into. The commit lets the GPU
-       run the buffer while the host fills the next. The estimate decides
-       only where a command buffer ends, between values: it never splits a
-       value's work, and a command buffer ends after any value whose parts in
-       it are estimated at 2 ms or more.}}
+    - a commit ({!Rig_edge.section-calls}), for any value it is given;
+    - a [rig_metal_submit] that finds fewer than three of the device's committed
+      command buffers uncompleted, so that the GPU finds work queued behind the
+      one it runs;
+    - the completion of a command buffer while the open one holds work;
+    - a [rig_metal_submit] after which the open command buffer's estimated GPU
+      work reaches 2 ms, or which leaves 256 values in it, so the device commits
+      each value at most 256 values late. The estimate is the buffer's parts,
+      its launches and fills, times the GPU time per part, in whole nanoseconds,
+      of the last command buffer with parts to complete: its [GPUEndTime] less
+      its [GPUStartTime] over its parts. Before one completes, only the 256
+      applies. A fill that splits is a part of each command buffer it encodes
+      into. The commit lets the GPU run the buffer while the host fills the
+      next. The estimate decides only where a command buffer ends, between
+      values: it never splits a value's work.
+
     A [rig_metal_submit] that commits returns [RIG_COMMITTED].
 
     Metal calls a handler of the device on one of Metal's threads once a command
@@ -277,33 +269,29 @@ val capability : t -> Rig_metal_abi.t
     [setBytes:length:atIndex:] makes, so a launch never binds its parameters
     with it.
 
-    The Metal Feature Set Tables bound a buffer's contents by its length
-    alone, so the device's [maxBufferLength] bounds a launch's parameters.
-    The launches take the arena's bytes in turn, each at an offset that is a
-    multiple of 256 bytes, the largest constant buffer offset alignment, from
-    an arena whose first byte is on 256 bytes. The bytes of a command
-    buffer's launches come back once its work completes. [rig_metal_room]
-    returns [RIG_LATER] for parts whose parameters the arena holds only once
-    earlier work completes, and [RIG_GROW] for parts whose parameters exceed
-    the empty arena, as a device's first launch with parameters finds it.
-    The growth ({!val-grow}) makes an arena of the least power of two of
-    bytes, at least 1 MiB and at most [maxBufferLength], that holds twice
-    them, and the next submission takes it; the command buffers that use the
-    old one keep it until their work completes. An arena of 1 MiB holds the
-    parameters of 4,096 launches of at most 256 bytes each whose command
-    buffers have not completed. A submission past what the arena holds
-    waits until enough of that work completes, and the GPU runs it
-    meanwhile. A growth Metal has no memory for answers [Short], so a launch
-    rig cannot find memory for raises [Rig.Out_of_memory]. Apple documents
-    no alignment for a buffer's first byte ({!section-memory}), so a growth
-    whose arena Metal places, by its GPU or host address, off a multiple of
-    256 bytes raises [Fault] and makes nothing. The arena stays until a
-    {!Rig.free_cache} of the device, a reclamation for its budget from the
-    second round ({!Rig.section-reclaim}) or its stop, which give it back once
-    the command buffers that use it complete; the next launch with parameters
-    then grows an arena anew, as the first did. The arena counts in no
-    budget, since a budget counts buffers, images' code and caches
-    ({!Rig.section-reclaim}), as no driver's queues count in one.
+    The Metal Feature Set Tables bound a buffer's contents by its length alone,
+    so the device's [maxBufferLength] bounds a launch's parameters. The launches
+    take the arena's bytes in turn, each at an offset that is a multiple of 256
+    bytes, the largest constant buffer offset alignment, from an arena whose
+    first byte is on 256 bytes. The bytes of a command buffer's launches come
+    back once its work completes. [rig_metal_room] returns [RIG_LATER] for parts
+    whose parameters the arena holds only once earlier work completes, and
+    [RIG_GROW] for parts whose parameters exceed the empty arena, as a device's
+    first launch with parameters finds it. The growth ({!val-grow}) makes an
+    arena of the least power of two of bytes, at least 1 MiB and at most
+    [maxBufferLength], that holds twice them, and the next submission takes it;
+    the command buffers that use the old one keep it until their work completes.
+    An arena of 1 MiB holds the parameters of 4,096 launches of at most 256
+    bytes each whose command buffers have not completed. A growth Metal has no
+    memory for answers [Short], so a launch rig cannot find memory for raises
+    [Rig.Out_of_memory]. Apple documents no alignment for a buffer's first byte
+    ({!section-memory}), so a growth whose arena Metal places, by its GPU or
+    host address, off a multiple of 256 bytes raises [Fault] and makes nothing.
+    The arena stays until a {!Rig.free_cache} of the device, a reclamation for
+    its budget from the second round ({!Rig.section-reclaim}) or its stop, which
+    give it back once the command buffers that use it complete; the next launch
+    with parameters then grows an arena anew, as the first did. The arena counts
+    in no budget ({!Rig.section-reclaim}).
 
     [rig_metal_room] refuses a launch if:
     {ul
@@ -381,34 +369,27 @@ val capability : t -> Rig_metal_abi.t
     image's values, and its compile goes on the queue once Metal answers. A
     compile that waits on Metal's shader cache, as the next paragraph says when,
     keeps the queue's thread, and every compile started later waits behind it.
-    The prepares wait for their answers as for slow compiles, at most [still_ms]
-    each, with the thread's signals unblocked.
 
     Metal keeps the code it compiles in a {e shader cache} on disk. A process's
-    first compile opens the cache, whether it finds its function there or not,
-    and locks files of it until the process exits, and a program the process
-    starts after that holds those locks too while it lives. A first compile in
-    another process that meets those files waits until no process holds them. So
-    that no compile waits on another process, the first {!count} or open
-    ({!gpu}) in a process, before Metal has made a device in it, gives the
-    process a cache directory that no other live process uses. The directory is
-    the first of the numbered directories in [rig.metal], beside Metal's own
-    directory for the process's application bundle, whose lock the process can
-    take. The process holds the lock until it exits, and a program it starts
-    after taking it holds the lock too while it lives, so that meanwhile a later
-    process takes another directory. A process finds there what the processes
-    that held the directory before it compiled. This library never removes the
-    directories. The directory serves every Metal compile of the process, those
-    of other libraries included. A child of [fork] made after that keeps its
-    parent's directory, which the parent and every such child share, and a first
-    compile of one may wait on another. Moving the cache uses a call that macOS
-    exports without documenting it. Where macOS lacks or ignores that call,
-    where the process has no user cache directory or cannot make or lock the
-    files of its own, or where Metal has made a device or answered its directory
-    in the process first, the process keeps Metal's own cache, one per
-    application bundle and one that every process without a bundle shares, and
-    its first compile may wait until the processes that hold files of that cache
-    exit.
+    first compile, hit or miss, locks files of the cache until the process
+    exits, and so does a program the process starts after it while that program
+    lives. A first compile in another process that meets those files waits until
+    no process holds them. So that no compile waits on another process, the
+    first {!count} or open ({!gpu}) in a process, before Metal has made a device
+    in it, moves the process's cache, every library's compiles included, to a
+    directory that no other live process holds: the first numbered directory in
+    [rig.metal], beside Metal's own directory for the process's application
+    bundle, whose lock it can take. The process, and the programs it starts
+    after the move, hold that lock while they live, and find there what earlier
+    holders compiled. This library never removes the directories. A child of
+    [fork] made after the move shares its parent's directory, and a first
+    compile of one may wait on another. The move uses a call that macOS exports
+    without documenting it. Where macOS lacks or ignores that call, where the
+    process has no user cache directory or cannot make or lock the files of its
+    own, or where Metal has made a device or answered its directory in the
+    process first, the process keeps Metal's own cache, one per application
+    bundle and one that every process without a bundle shares, and its first
+    compile may wait until the processes that hold its files exit.
 
     {!entry} takes the pipeline of the compile a prepare found answered, and
     waits for nothing. Every later call returns the same entry, which is valid
@@ -486,17 +467,12 @@ val capability : t -> Rig_metal_abi.t
     failed command buffer held until {!stop}.
 
     The device keeps its first failure. Once it has recorded the failure,
-    {!sleep} raises {!exception-Fault} with it, every [rig_metal_submit]
-    returns [RIG_FAILED] with it and runs nothing, and every
-    [rig_metal_commit] returns [RIG_FAILED]. rig loses the device at the
-    first such call, which these make:
-    {ul
-    {- a {!Rig.submit} on the device;}
-    {- a wait for the device's work, such as {!Rig.Point.wait},
-       {!Rig.Buffer.wait} or a {!Rig.close} that has work to wait for.}}
-    Until then the device is live. Work encoded before the failure was
-    recorded may still run. While a command buffer runs, a wait lasts until
-    the buffer completes or Metal reports its failure.
+    {!sleep} raises {!exception-Fault} with it, every [rig_metal_submit] returns
+    [RIG_FAILED] with it and runs nothing, and every [rig_metal_commit] returns
+    [RIG_FAILED]: each loses the device ({!Rig_edge.section-drivers}). Work
+    encoded before the failure was recorded may still run. While a command
+    buffer runs, a wait lasts until the buffer completes or Metal reports its
+    failure.
 
     {!sleep} blocks on a condition the handlers signal, and uses no processor
     time while it waits.
@@ -504,18 +480,15 @@ val capability : t -> Rig_metal_abi.t
     {!stop} ignores [fault]. It drops the open command buffer uncommitted, so
     its work never runs. If every command buffer the device committed has
     completed, it writes the last value [rig_metal_submit] received into the
-    word, and no work of the device writes memory again. Otherwise the
-    committed work may write memory while it runs. Once the last such
-    command buffer has completed, its handler writes the last value into the
-    word, whatever that work did. The stop gives back what the device runs
-    work with: its Metal command queue, fence, residency set and command
-    buffer ring, which each command buffer, committed or dropped, keeps
-    until Metal releases its completion handler, some time after the handler
-    returns. Once the word shows the last value and [stop] has returned, no
-    handler writes it: the handlers write in order, and the one that
-    completes the last command buffer writes the last value. The few bytes
-    of C state that read the word stay with the device. {!sleep} on a
-    stopped device raises [Invalid_argument]. *)
+    word, and no work of the device writes memory again. Otherwise the committed
+    work may write memory while it runs. Once the last such command buffer has
+    completed, its handler writes the last value into the word, whatever that
+    work did. The stop gives back what the device runs work with: its Metal
+    command queue, fence, residency set and command buffer ring, which each
+    command buffer, committed or dropped, keeps until Metal releases its
+    completion handler, some time after the handler returns. The few bytes of C
+    state that read the word stay with the device. {!sleep} on a stopped device
+    raises [Invalid_argument]. *)
 
 (** {1:references References}
     - Apple's Metal framework headers (macOS 26 SDK): [MTLCommandQueue.h]
