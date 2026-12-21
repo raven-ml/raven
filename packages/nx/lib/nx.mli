@@ -1638,8 +1638,8 @@ val scatter :
     kernels do not compute one, as a GPU's may not compute complex numbers,
     the function raises as a decline does ({!val-devices}). The operators of
     these functions, such as [a + b] for [add a b], are in {!Infix}
-    ({!section-operators}), with those of the comparisons, the bitwise
-    functions, {!matmul}, {!get} and {!slice}. *)
+    ({!section-operators}), with those of the comparisons, the bitwise and
+    logical functions, {!matmul}, {!get} and {!slice}. *)
 
 val add : ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [add a b] is the elementwise sum. Every dtype but booleans. *)
