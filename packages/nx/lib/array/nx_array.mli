@@ -83,11 +83,7 @@ val aligned : ('v, 's) Dtype.t -> Rig.Buffer.t -> bool
     [aligned dt b]. It answers for a dead [b] too. *)
 
 val create :
-  ?memory:Rig.Buffer.kind ->
-  Rig.t ->
-  ('v, 's) Dtype.t ->
-  int iarray ->
-  ('v, 's) t
+  ?memory:Rig.memory -> Rig.t -> ('v, 's) Dtype.t -> int iarray -> ('v, 's) t
 (** [create d dt s] is a fresh C-contiguous array of shape [s] in [d]'s memory
     of kind [memory] (defaults to [Device]), at offset 0, with unspecified
     elements. Its buffer holds [Dtype.bytes dt n] bytes for [n] elements; the

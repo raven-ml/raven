@@ -749,7 +749,7 @@ let growth =
 
 (* Work through rig, on a device [S.open_] opened *)
 
-let buffer ?(memory = Rig.Buffer.Device) t n = Rig.Buffer.create ~memory t.d n
+let buffer ?(memory = Rig.Device) t n = Rig.Buffer.create ~memory t.d n
 let view b first length = Rig.Buffer.view b ~first ~length
 
 let host_buffer s =

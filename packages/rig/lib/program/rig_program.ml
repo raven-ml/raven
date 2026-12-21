@@ -21,7 +21,7 @@ type scalar = { at : int; width : width; value : value }
 type area = Outbound | Inbound | Counts
 
 type memory =
-  | Alloc of { device : int; kind : B.kind; bytes : int; init : string }
+  | Alloc of { device : int; kind : Rig.memory; bytes : int; init : string }
   | Rail of { rail : int; area : area }
 
 type image = { device : int; binary : string }
@@ -541,8 +541,8 @@ module D = struct
 
   let kind =
     enum "a memory kind"
-      B.[ Device; Pinned; Mapped ]
-      (function B.Device -> 0 | Pinned -> 1 | Mapped -> 2)
+      Rig.[ Device; Pinned; Mapped ]
+      (function Rig.Device -> 0 | Pinned -> 1 | Mapped -> 2)
 
   let use =
     enum "a use" [ Read; Write; Unordered ] (function
@@ -1254,7 +1254,7 @@ let footprint t devices =
   List.map (fun (d, n) -> (d, !n)) held
 
 let kind_name = function
-  | B.Device -> "Device"
+  | Rig.Device -> "Device"
   | Pinned -> "Pinned"
   | Mapped -> "Mapped"
 

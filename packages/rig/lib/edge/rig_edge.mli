@@ -61,11 +61,10 @@
     Each function's doc says what it does, and a driver's implementation
     must do that. Further obligations say "must".
 
-    While rig is 1.x, a minor release may change {!Driver}, {!Io}, the
-    records they take and return, and [rig_edge.h]'s structures. The types
-    [Rig] re-exports, [Rig.Buffer.kind] and [Rig.Buffer.dma], change only
-    as [Rig] does. A driver outside rig must pin the exact rig version it
-    builds against. *)
+    While rig is 1.x, a minor release may change {!Driver}, {!Io}, the records
+    they take and return, and [rig_edge.h]'s structures. The types [Rig]
+    re-exports, [Rig.memory] and [Rig.Buffer.dma], change only as [Rig] does. A
+    driver outside rig must pin the exact rig version it builds against. *)
 
 (** {1:facts Facts}
 

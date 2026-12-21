@@ -231,10 +231,10 @@ let copy_rows =
   in
   Thumper.group "copy"
     [
-      copy_row "h2d-256MiB" n (B.Device, B.Pinned);
-      copy_row "d2h-256MiB" n (B.Pinned, B.Device);
-      copy_row "d2d-256MiB" n (B.Device, B.Device);
-      copy_row "16B" 16 (B.Device, B.Device);
+      copy_row "h2d-256MiB" n (Rig.Device, Rig.Pinned);
+      copy_row "d2h-256MiB" n (Rig.Pinned, Rig.Device);
+      copy_row "d2d-256MiB" n (Rig.Device, Rig.Device);
+      copy_row "16B" 16 (Rig.Device, Rig.Device);
     ]
 
 (* Boxes within the GPU's memory, as a strided view's copy submits them

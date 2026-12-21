@@ -73,9 +73,9 @@ let allocs =
       (Format.pp_print_list (fun ppf (k, n, ok) ->
            Format.fprintf ppf "%s %d %b"
              (match k with
-             | B.Device -> "device"
-             | B.Pinned -> "pinned"
-             | B.Mapped -> "mapped")
+             | Rig.Device -> "device"
+             | Rig.Pinned -> "pinned"
+             | Rig.Mapped -> "mapped")
              n ok))
     ~equal:( = )
 
@@ -523,7 +523,7 @@ let test_judged_once () =
     !drained_inside;
   Rig.free_cache d;
   equal ~msg:"frees of the buffer" int 1 (frees p at);
-  equal ~msg:"bytes held" int 0 (P.allocated p B.Device)
+  equal ~msg:"bytes held" int 0 (P.allocated p Rig.Device)
 
 (* Two drains of one device over its budget, at the same time, return its
    collected memory once each. *)
@@ -553,7 +553,7 @@ let test_drains_together () =
     Domain.join other
   done;
   equal ~msg:"frees" int (n * rounds) (List.length (P.frees p));
-  equal ~msg:"bytes held" int 0 (P.allocated p B.Device)
+  equal ~msg:"bytes held" int 0 (P.allocated p Rig.Device)
 
 (* A drain that judges collected memory whose work is still queued allocates no
    more than one with nothing to judge: [B.create d 0] drains [d]. *)
@@ -1189,7 +1189,7 @@ let test_pinned () =
   let d, p = P.open_ ~host_visible:false "memory:pinned" in
   Rig.set_budget d 0;
   equal int (4 * kib) (B.length (B.create ~memory:Pinned d (4 * kib)));
-  equal allocs [ (B.Pinned, 4 * kib, true) ] (P.allocs p);
+  equal allocs [ (Rig.Pinned, 4 * kib, true) ] (P.allocs p);
   raises_match (out_of_memory d 1) (fun () -> B.create d 1);
   let n = 1 lsl 40 in
   with_host_budget n (fun () ->
@@ -1224,7 +1224,7 @@ let test_budget_words () =
   let before = Rig.allocated d in
   let b = B.create d 5 in
   equal ~msg:"a 5-byte buffer" int (before + 8) (Rig.allocated d);
-  equal allocs [ (B.Device, 8, true) ] (P.allocs p);
+  equal allocs [ (Rig.Device, 8, true) ] (P.allocs p);
   ignore (Sys.opaque_identity b);
   let d', _ = P.open_ ~host_visible:false "memory:budget-words-7" in
   Rig.set_budget d' 7;
@@ -2373,7 +2373,7 @@ let test_over_budget () =
     (out_of_memory d ((8 * kib) + 1))
     (fun () -> B.create d ((8 * kib) + 1));
   equal ~msg:"frees of the cached memory" int 0 (frees p at);
-  at_least int ~than:(4 * kib) (P.allocated p B.Device)
+  at_least int ~than:(4 * kib) (P.allocated p Rig.Device)
 
 (* A host buffer its budget refuses raises Out_of_memory for its own bytes: the
    112 more it counts where it starts on 128 bytes are not the allocation's. *)
@@ -2799,15 +2799,15 @@ type place = Host | Software | Addressed | Hidden
 
 let charged_rows =
   [
-    ("the host's Device memory", Host, B.Device, `Host);
-    ("the host's Pinned memory", Host, B.Pinned, `Host);
-    ("a software device's Device memory", Software, B.Device, `Itself);
-    ("a software device's Pinned memory", Software, B.Pinned, `Itself);
-    ("a software device's Mapped memory", Software, B.Mapped, `Itself);
-    ("an addressed device's Pinned memory", Addressed, B.Pinned, `Itself);
-    ("a hidden device's Device memory", Hidden, B.Device, `Itself);
-    ("a hidden device's Mapped memory", Hidden, B.Mapped, `Itself);
-    ("a hidden device's Pinned memory", Hidden, B.Pinned, `Host);
+    ("the host's Device memory", Host, Rig.Device, `Host);
+    ("the host's Pinned memory", Host, Rig.Pinned, `Host);
+    ("a software device's Device memory", Software, Rig.Device, `Itself);
+    ("a software device's Pinned memory", Software, Rig.Pinned, `Itself);
+    ("a software device's Mapped memory", Software, Rig.Mapped, `Itself);
+    ("an addressed device's Pinned memory", Addressed, Rig.Pinned, `Itself);
+    ("a hidden device's Device memory", Hidden, Rig.Device, `Itself);
+    ("a hidden device's Mapped memory", Hidden, Rig.Mapped, `Itself);
+    ("a hidden device's Pinned memory", Hidden, Rig.Pinned, `Host);
   ]
 
 let test_charged (row, place, memory, expected) =
@@ -2915,9 +2915,9 @@ let allocated_law (place, n) =
   cover ~share:0.1 "a buffer the host keeps" (paged <= n);
   let d, memory =
     match place with
-    | On_host -> (Rig.host, B.Device)
-    | Software_device -> (software (), B.Device)
-    | Software_mapped -> (software (), B.Mapped)
+    | On_host -> (Rig.host, Rig.Device)
+    | Software_device -> (software (), Rig.Device)
+    | Software_mapped -> (software (), Rig.Mapped)
   in
   let before = settled d in
   let b = B.create ~memory d n in
@@ -2975,7 +2975,7 @@ let test_allocation_host_byte () = equal int 16 (Rig.allocation Rig.host 1)
    hidden device's Pinned memory are two words. *)
 let test_allocation_pinned () =
   let d, _ = P.open_ ~host_visible:false "memory:allocation-pinned" in
-  equal int 8 (Rig.allocation ~memory:B.Pinned d 5)
+  equal int 8 (Rig.allocation ~memory:Rig.Pinned d 5)
 
 let test_allocation_negative () =
   raises_match (Exn.invalid_arg ~sub:"negative") (fun () ->
@@ -2991,7 +2991,7 @@ let test_set_budget () =
   Rig.set_budget d (12 * kib);
   equal int (12 * kib) (Rig.budget d);
   collect d;
-  at_most ~msg:"held after" int ~than:(12 * kib) (P.allocated p B.Device);
+  at_most ~msg:"held after" int ~than:(12 * kib) (P.allocated p Rig.Device);
   Rig.set_budget d 0;
   collect d;
   equal ~msg:"frees of the live memory" int 0 (frees p (Support.at live));

@@ -705,8 +705,7 @@ let loader bin =
             i
         | Error why -> failf "%a: %s" Rig.pp d why)
 
-let both d : Rig.Buffer.kind =
-  if Rig.reaches Rig.host d then Device else Pinned
+let both d : Rig.memory = if Rig.reaches Rig.host d then Device else Pinned
 
 let arguments d s =
   let b = Rig.Buffer.create ~memory:(both d) d (String.length s) in

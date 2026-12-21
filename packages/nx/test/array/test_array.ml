@@ -268,9 +268,9 @@ let memory_kind =
     ~pp:(fun ppf k ->
       Format.pp_print_string ppf
         (match k with
-        | B.Device -> "Device"
-        | B.Pinned -> "Pinned"
-        | B.Mapped -> "Mapped"))
+        | Rig.Device -> "Device"
+        | Rig.Pinned -> "Pinned"
+        | Rig.Mapped -> "Mapped"))
     ~equal:( = )
 
 (* [create ~memory] allocates [d]'s memory of that kind, [Device] by default.
@@ -300,15 +300,15 @@ let test_create_memory () =
         (pair int (option memory_kind))
         (count + 1, Some kind) (allocations ()))
     [
-      ("default", None, B.Device);
-      ("Device", Some B.Device, B.Device);
-      ("Mapped", Some B.Mapped, B.Device);
+      ("default", None, Rig.Device);
+      ("Device", Some Rig.Device, Rig.Device);
+      ("Mapped", Some Rig.Mapped, Rig.Device);
     ];
   raises_match Exn.invalid_arg (fun () ->
-      made ~msg:"Pinned" d (Some B.Pinned) 4);
+      made ~msg:"Pinned" d (Some Rig.Pinned) 4);
   raises_match Exn.invalid_arg (fun () ->
-      made ~msg:"host, Pinned" Rig.host (Some B.Pinned) 1);
-  made ~msg:"host, Mapped" Rig.host (Some B.Mapped) 2
+      made ~msg:"host, Pinned" Rig.host (Some Rig.Pinned) 1);
+  made ~msg:"host, Mapped" Rig.host (Some Rig.Mapped) 2
 
 let test_create_refuses () =
   raises_match Exn.invalid_arg (fun () -> A.create Rig.host f32 [| 2; -1 |]);

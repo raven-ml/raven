@@ -239,23 +239,56 @@ val runs_on_host : t -> bool
     holds for {!host} and a {!software} device. The host computes on such a
     device's memory as on its own. *)
 
-val offers : t -> Rig_edge.memory -> bool
-(** [offers d k] is [true] iff {!Buffer.create}[ ~memory:k d n] makes
-    [d]'s memory of the kind [k] ({!Buffer.kind}) for [n > 0]; where it is
-    [false], that call raises [Invalid_argument].
-    {ul
-    {- [Device] memory: every device but an io device, which makes none
-       ({!Buffer.of_io}).}
-    {- [Pinned] memory: a device whose memory the host does not address,
-       which excludes {!host}, a {!software} device, a Metal device and a
-       driver's device whose driver declares [host_addresses]
-       ({!Rig_edge.type-facts}), and is not an io device.}
-    {- [Mapped] memory: a device whose memory the host addresses, where it
-       is the device's own memory, and a driver's device whose driver makes
-       it ([mapped] in {!Rig_edge.type-facts}), such as an NVIDIA GPU
-       through its kernel driver.}}
-    It answers from what [d]'s driver stated at its open, also once [d] is
-    lost. *)
+(** The type for the kinds of a device's memory that {!Buffer.create} allocates.
+*)
+type memory = Rig_edge.memory =
+  | Device
+      (** The device's own memory, which counts in the device's {!budget}. *)
+  | Pinned
+      (** Page-locked host memory that the device's driver allocates for the
+          device, which both the device's work and the host address, with no
+          flush needed between them. Which {!budget} it counts in is stated in
+          {!section-reclaim}. A device whose memory the host addresses, such as
+          {!host}, a {!software} device or a Metal device, has none
+          ({!Buffer.create}). Host memory reaches a device through
+          {!Buffer.borrow}. *)
+  | Mapped
+      (** The device's own memory, which counts in the device's {!budget} and
+          which the host writes through a write-combined window, such as a GPU's
+          memory BAR, so that work reads the bytes at the device's speed with no
+          copy on its queues. The host stores into the window only inside rig's
+          calls: {!Buffer.write}, {!Buffer.blit_from_string}, the fills, and
+          copies from memory the host addresses ({!Buffer.section-copying}).
+          Before it returns, each flushes the stores the calling thread made in
+          the window during the call, so the work of every submission after it,
+          on any device, sees the bytes; other threads must not write through
+          the array {!Buffer.write} gives. A {!close} of the device waits for
+          these calls. Elsewhere the host does not address it: {!Buffer.read}
+          refuses it, its {!Buffer.borrow} on {!host} is [None], and a copy out
+          of it runs on a copy engine, as one out of [Device] memory does. On a
+          device whose memory the host addresses, it is the device's [Device]
+          memory. {!Buffer.create} raises [Invalid_argument] on a device that
+          has none ({!offers}), and {!Out_of_memory} where the window or the
+          budget has no room for it once reclamation ran ({!section-reclaim}).
+      *)
+
+val offers : t -> memory -> bool
+(** [offers d k] is [true] iff {!Buffer.create}[ ~memory:k d n] makes [d]'s
+    memory of the kind [k] for [n > 0]; where it is [false], that call raises
+    [Invalid_argument].
+    - [Device] memory: every device but an io device, which makes none
+      ({!Buffer.of_io}).
+    - [Pinned] memory: a device whose memory the host does not address, which
+      excludes {!host}, a {!software} device, a Metal device and a driver's
+      device whose driver declares [host_addresses] ({!Rig_edge.type-facts}),
+      and is not an io device.
+    - [Mapped] memory: a device whose memory the host addresses, where it is the
+      device's own memory, and a driver's device whose driver makes it ([mapped]
+      in {!Rig_edge.type-facts}), such as an NVIDIA GPU through its kernel
+      driver.
+
+    It answers from what [d]'s driver stated at its open, also once [d] is lost.
+*)
 
 val alignment : t -> int
 (** [alignment d] is the power of two that the first byte of every non-empty
@@ -398,8 +431,8 @@ val host_of : t -> t
 
 val reaches : t -> t -> bool
 (** [reaches d d'] is [true] iff [d]'s work can address [d']'s own memory
-    ({!Buffer.Device}) through a borrow on [d] ({!Buffer.borrow}). A compiler
-    that places copies asks it before any buffer exists.
+    ({!Device}) through a borrow on [d] ({!Buffer.borrow}). A compiler that
+    places copies asks it before any buffer exists.
     - A device reaches its own memory.
     - {!host} reaches the memory of a {!software} device, and of a driver's
       device whose driver declares [host_addresses] ({!Rig_edge.type-facts}).
@@ -1239,21 +1272,21 @@ val capacity : t -> capacity option
 
     Raises {!Lost} if [d] is a driver's device and lost. *)
 
-val charged : ?memory:Rig_edge.memory -> t -> t
-(** [charged ~memory d] is the device in whose budget a buffer of [d]'s
-    memory of kind [memory] (default [Device], {!Buffer.kind}) counts, as
-    {!section-reclaim} states: [d] for its [Device] and [Mapped] memory, and
-    for [Pinned] memory where the host addresses [d]'s memory; {!host} for
-    other [Pinned] memory. *)
+val charged : ?memory:memory -> t -> t
+(** [charged ~memory d] is the device in whose budget a buffer of [d]'s memory
+    of kind [memory] (default [Device], {!type-memory}) counts, as
+    {!section-reclaim} states: [d] for its [Device] and [Mapped] memory, and for
+    [Pinned] memory where the host addresses [d]'s memory; {!host} for other
+    [Pinned] memory. *)
 
-val allocation : ?memory:Rig_edge.memory -> t -> int -> int
-(** [allocation ~memory d n] is the bytes a buffer of [n] bytes of [d]'s
-    memory of kind [memory] (default [Device], {!Buffer.kind}) counts in the
-    budget of {!charged}[ ~memory d]: on {!host}, the bytes it takes of the C
-    library's memory, its whole words, at least 16 bytes where [n > 0], and
-    those its start takes; in another device's budget, the bytes its driver
-    takes, its whole words in whole units of {!granules}; in the host's
-    budget, its whole words.
+val allocation : ?memory:memory -> t -> int -> int
+(** [allocation ~memory d n] is the bytes a buffer of [n] bytes of [d]'s memory
+    of kind [memory] (default [Device], {!type-memory}) counts in the budget of
+    {!charged}[ ~memory d]: on {!host}, the bytes it takes of the C library's
+    memory, its whole words, at least 16 bytes where [n > 0], and those its
+    start takes; in another device's budget, the bytes its driver takes, its
+    whole words in whole units of {!granules}; in the host's budget, its whole
+    words.
 
     Raises [Invalid_argument] if [n < 0]. *)
 
@@ -1283,9 +1316,8 @@ exception Out_of_memory of t * int
 (** [Out_of_memory (d, n)] is raised when [d] cannot allocate [n] bytes,
     immediately or after the rounds of reclamation. [d] is the device the
     allocation was for, also when another device's budget refused it, as the
-    host's does for [Pinned] memory ({!Buffer.Pinned}). A mapping a borrow
-    needs raises it too, for the bytes of the memory it maps
-    ({!Buffer.borrow}). *)
+    host's does for [Pinned] memory ({!Pinned}). A mapping a borrow needs raises
+    it too, for the bytes of the memory it maps ({!Buffer.borrow}). *)
 
 (** {1:claims Claims}
 
@@ -1405,46 +1437,13 @@ module Buffer : sig
 
   (** {1:making Making buffers} *)
 
-  (** The type for the kinds of a device's memory that {!create} allocates. *)
-  type kind = Rig_edge.memory =
-    | Device
-        (** The device's own memory, which counts in the device's {!budget}. *)
-    | Pinned
-        (** Page-locked host memory that the device's driver allocates for
-            the device, which both the device's work and the host address,
-            with no flush needed between them. Which {!budget} it counts in
-            is stated in {!Rig.section-reclaim}. A device whose memory the
-            host addresses, such as {!Rig.host}, a {!Rig.software} device or a
-            Metal device, has none ({!create}). Host memory reaches a device
-            through {!borrow}. *)
-    | Mapped
-        (** The device's own memory, which counts in the device's {!budget}
-            and which the host writes through a write-combined window, such
-            as a GPU's memory BAR, so that work reads the bytes at the
-            device's speed with no copy on its queues. The host stores into
-            the window only inside rig's calls: {!write}, {!blit_from_string},
-            the fills, and copies from memory the host addresses
-            ({!section-copying}). Before it returns, each flushes the stores
-            the calling thread made in the window during the call, so the
-            work of every submission after it, on any device, sees the
-            bytes; other threads must not write through the array {!write}
-            gives. A {!Rig.close} of the device waits for these calls.
-            Elsewhere the host does not address it: {!read} refuses it, its
-            {!borrow} on {!host} is [None], and a copy out of it runs on a
-            copy engine, as one out of [Device] memory does. On a device
-            whose memory the host addresses, it is the device's [Device]
-            memory. {!create} raises [Invalid_argument] on a device that has
-            none ({!Rig.offers}), and {!Rig.Out_of_memory} where the window
-            or the budget has no room for it once reclamation ran
-            ({!Rig.section-reclaim}). *)
-
   val paged_from : int
   (** [paged_from] is the least size from which {!create} starts a buffer of
       {!Rig.host} on a page, so that devices can {!borrow} it: 64 KiB, or four
       of the host's pages where those are more, as on 64 KiB pages. Starting on
       a page costs up to a page of slack, at most a quarter of the buffer. *)
 
-  val create : ?memory:kind -> device -> int -> t
+  val create : ?memory:memory -> device -> int -> t
   (** [create d n] is a buffer of [n] new bytes of [d]'s memory of kind [memory]
       (defaults to [Device]), with unspecified contents. An empty buffer
       allocates nothing. A non-empty one starts on [d]'s {!alignment}, and its
@@ -2006,11 +2005,11 @@ module Buffer : sig
       [rig_buffer_host], [rig_buffer_bytes], [rig_buffer_span] and
       [rig_buffer_why], claims its memory with [rig_buffer_claim] and
       [rig_buffer_release], and waits under the claim with [rig_buffer_wait],
-      which runs {!wait}. [rig.h] declares them and states each one's
-      contract, with those of [rig_buffer_borrowed], [rig_buffers_overlap],
-      [rig_buffers_claim] and [rig_buffers_release]. [rig_buffer_host] is
-      [NULL] for [Mapped] memory, which the host writes only through rig's
-      calls ({!kind}).
+      which runs {!wait}. [rig.h] declares them and states each one's contract,
+      with those of [rig_buffer_borrowed], [rig_buffers_overlap],
+      [rig_buffers_claim] and [rig_buffers_release]. [rig_buffer_host] is [NULL]
+      for [Mapped] memory, which the host writes only through rig's calls
+      ({!Rig.type-memory}).
 
       Memory is {e handle-only} when its driver names it by a handle and
       gives it no address ({!Rig_edge.location}). *)

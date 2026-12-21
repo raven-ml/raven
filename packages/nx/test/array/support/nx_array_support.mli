@@ -130,7 +130,7 @@ module Late : sig
   (** [fault d why] makes [d]'s sleeps raise its driver's [Fault why] from now
       on, which loses the device in the wait that sleeps. *)
 
-  val allocations : t -> count:int * last:Rig.Buffer.kind option
+  val allocations : t -> (count:int * last:Rig.memory option)
   (** [allocations d] is the number of regions [d]'s driver allocated, and the
       kind of memory rig asked for the latest, [None] before the first. *)
 end

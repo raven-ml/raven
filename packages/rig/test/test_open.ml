@@ -1233,7 +1233,7 @@ let test_runs_on_host () =
 
 (* [offers] *)
 
-let kinds = B.[ ("Device", Device); ("Pinned", Pinned); ("Mapped", Mapped) ]
+let kinds = Rig.[ ("Device", Device); ("Pinned", Pinned); ("Mapped", Mapped) ]
 
 (* What [offers] answers of each kind on [d], in [kinds]' order. *)
 let offered d = List.map (fun (_, k) -> Rig.offers d k) kinds
@@ -1309,9 +1309,9 @@ let no_kind_empty =
     match which with
     | `Mapped ->
         ( fst (P.open_ ~host_visible:false ~mapped:false name),
-          B.Mapped,
+          Rig.Mapped,
           "no Mapped memory" )
-    | `Pinned -> (fst (P.open_ name), B.Pinned, "no Pinned memory")
+    | `Pinned -> (fst (P.open_ name), Rig.Pinned, "no Pinned memory")
   in
   raises_match (Exn.invalid_arg ~sub) (fun () -> B.create ~memory d 0)
 
@@ -1385,7 +1385,7 @@ let test_aligned () =
                 else Some (Printf.sprintf "%s, %d bytes" (Rig.name d) n))
               sizes)
           kinds)
-      B.
+      Rig.
         [
           (Rig.host, [ Device; Mapped ]);
           (d, [ Device; Mapped ]);
@@ -1825,7 +1825,7 @@ let test_reach_addresses () =
         (fun memory ->
           let b = B.create ~memory d 64 in
           not_equal ~msg int 0 (Support.Reader.host b))
-        B.[ Device; Mapped ];
+        Rig.[ Device; Mapped ];
       raises_match ~msg Exn.invalid_arg (fun () -> B.create ~memory:Pinned d 64)
     end
   in

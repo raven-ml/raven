@@ -423,8 +423,6 @@ let note d =
 
 (* Driver calls *)
 
-type memory_kind = Rig_edge.memory = Device | Pinned | Mapped
-
 (* Gives back a region [d] allocated or mapped, an io region or an image
    ([Dev.give]), and counts it gone. A record whose driver's call made nothing
    gives back nothing and counts nothing. *)
@@ -475,7 +473,7 @@ let unload_now d = function
    where the host addresses [d]'s memory, and host memory elsewhere. *)
 type budget = Device_budget | Host_budget | No_budget
 
-let budget_of d = function
+let budget_of d : Rig_edge.memory -> budget = function
   | Device | Mapped -> Device_budget
   | Pinned -> if Dev.reaches Dev.host d then Device_budget else Host_budget
 
@@ -522,7 +520,7 @@ let granted (d : device) n =
    buffer of [n] bytes of it counts there: on the host, what the heap takes
    ([host_buffer]); in a device's, what its driver takes; in the host's,
    whole words ([new_counted]). *)
-let budget_device ?(memory = Device) d =
+let budget_device ?(memory : Rig_edge.memory = Device) d =
   if d == Dev.host then d
   else
     match budget_of d memory with
@@ -538,7 +536,7 @@ let counts d kind n =
     | Host_budget -> whole n
     | Device_budget | No_budget -> granted d n
 
-let allocation ?(memory = Device) d n =
+let allocation ?(memory : Rig_edge.memory = Device) d n =
   if n < 0 then invalid_argf "Rig.allocation: %d bytes is negative" n;
   counts d memory n
 
@@ -625,7 +623,7 @@ let misplaced align (l : Rig_edge.location) =
 
 (* Why the [n]-byte region at [l] breaks the facts [d]'s driver states, if it
    does. *)
-let breaks d kind n (l : Rig_edge.location) =
+let breaks d (kind : Rig_edge.memory) n (l : Rig_edge.location) =
   if d.facts.host_addresses && l.host = None then
     Some
       "a region without a host address, where its driver states the host \
@@ -645,7 +643,7 @@ let breaks d kind n (l : Rig_edge.location) =
 (* A new entry of [n] bytes of [d]'s memory of [kind], whose memory is not
    made yet ([make_memory]), and so lies nowhere. An io device's memory has no
    kind. *)
-let fresh_entry d (kind : memory_kind) n =
+let fresh_entry d (kind : Rig_edge.memory) n =
   let backing =
     match d.kind with
     | Driver { m; h; rid } ->
@@ -921,7 +919,7 @@ let end_hold d w mp : Dev.given =
       Dev.paid d;
       reraise e
 
-let key n kind =
+let key n (kind : Rig_edge.memory) =
   let k = match kind with Device -> 0 | Pinned -> 1 | Mapped -> 2 in
   (n * 4) + k
 
@@ -2110,7 +2108,7 @@ let ceiling_cycles = ceiling_count
    paces as the device's own: the pace then differs from the one the host
    address implies, which changes how soon the collector runs, never a result.
    Raises [Lost] if [d]'s list is closed, as it is once [d] has stopped. *)
-let try_token d kind n r =
+let try_token d (kind : Rig_edge.memory) n r =
   let l = d.live in
   let room, live, confirmed =
     if budget_of d kind = Host_budget then

@@ -8,7 +8,6 @@ open Def
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
 type t = buffer
-type kind = Rig_edge.memory = Device | Pinned | Mapped
 
 type dma = Rig_edge.dma =
   | Bus of (int * int) list
@@ -43,7 +42,7 @@ let host_addresses d =
    else its driver's window memory. *)
 let has_mapped d = host_addresses d || d.facts.mapped
 
-let offers d (kind : kind) =
+let offers d (kind : Rig_edge.memory) =
   (not (Dev.is_io d))
   &&
   match kind with
@@ -52,7 +51,7 @@ let offers d (kind : kind) =
   | Mapped -> has_mapped d
 
 (* The host is never lost, so its buffers skip the check. *)
-let create ?(memory = Device) d n =
+let create ?(memory : Rig_edge.memory = Device) d n =
   Dev.check_held "Buffer.create";
   if n < 0 then invalid_argf "Rig.Buffer.create: %d bytes is negative" n;
   if memory = Pinned && host_addresses d then
@@ -82,7 +81,7 @@ let create ?(memory = Device) d n =
     end
     else
       (* Where the host addresses [d]'s memory, Mapped memory is its own. *)
-      let memory =
+      let memory : Rig_edge.memory =
         if memory = Mapped && host_addresses d then Device else memory
       in
       Memory.alloc d memory n

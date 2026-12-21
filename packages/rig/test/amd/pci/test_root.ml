@@ -80,7 +80,7 @@ let test_free_after_reopen () =
     | Ok d -> d
     | Error why -> failf "GPU 0 did not open again: %s" why
   in
-  let memory = if Rig.offers d Mapped then Rig.Buffer.Mapped else Device in
+  let memory = if Rig.offers d Mapped then Rig.Mapped else Device in
   let b = Rig.Buffer.create ~memory d size in
   Rig.Buffer.fill b pattern;
   List.iter (Rig_amd.free g) rs;

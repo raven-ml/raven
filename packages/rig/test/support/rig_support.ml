@@ -139,8 +139,6 @@ let zeros n = Array.make n zero
 external counted : unit -> int = "caml_rig_counted"
 
 module Driver = struct
-  type kind = Rig_edge.memory
-
   (* Locks
 
      A device's lock counts among the locks its thread holds, as a driver's
@@ -209,7 +207,7 @@ module Driver = struct
     compute_units : int option;
     counters : (string * int) list;
     budget : int;
-    limits : kind -> int;
+    limits : Rig_edge.memory -> int;
     may_block : bool;
     stores : bool;
     waits : bool;
@@ -222,10 +220,10 @@ module Driver = struct
     mutable calls : string list;
     mutable sleeps : int;
     frees : (int * int) list Atomic.t;
-    mutable allocs : (kind * int * bool) list;
+    mutable allocs : (Rig_edge.memory * int * bool) list;
     mutable maps : (int * int) list;
     never_maps : bool Atomic.t;
-    mutable held : (kind * int) list;
+    mutable held : (Rig_edge.memory * int) list;
     mutable mapped : int list;
     mutable images : int;  (** The images it holds loaded. *)
     failure : string Atomic.t;
@@ -248,7 +246,7 @@ module Driver = struct
      the device that made it; the word has neither. *)
   type region = {
     at : int;
-    kind : kind option;
+    kind : Rig_edge.memory option;
     bytes : int;
     visible : bool;
     addressed : bool;

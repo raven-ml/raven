@@ -33,9 +33,6 @@ open Def
 type t = buffer
 (** {!Rig.Buffer.t}. *)
 
-(** {!Rig.Buffer.kind}. *)
-type kind = Rig_edge.memory = Device | Pinned | Mapped
-
 (** {!Rig.Buffer.dma}. *)
 type dma = Rig_edge.dma =
   | Bus of (int * int) list
@@ -61,10 +58,10 @@ val check_live : string -> t -> unit
 val refuse_dead : string -> t -> 'a
 (** [refuse_dead fn b] raises what {!check_live} raises for the dead [b]. *)
 
-val offers : device -> kind -> bool
+val offers : device -> Rig_edge.memory -> bool
 (** [offers d k] is {!Rig.offers}[ d k]. *)
 
-val create : ?memory:kind -> device -> int -> t
+val create : ?memory:Rig_edge.memory -> device -> int -> t
 (** [create ?memory d n] is {!Rig.Buffer.create}[ ?memory d n]. [Mapped]
     memory of a device whose memory the host addresses is the device's
     [Device] memory. *)

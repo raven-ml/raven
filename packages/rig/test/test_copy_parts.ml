@@ -201,14 +201,14 @@ let on d b = require_some (B.borrow d b)
    device's Device memory. *)
 let origins =
   [
-    ("device", `Own B.Device, true);
+    ("device", `Own Rig.Device, true);
     ("device returned", `Returned, true);
-    ("mapped", `Own B.Mapped, false);
-    ("pinned", `Own B.Pinned, false);
+    ("mapped", `Own Rig.Mapped, false);
+    ("pinned", `Own Rig.Pinned, false);
     ("host", `Host, false);
-    ("peer device", `Peer B.Device, false);
-    ("peer mapped", `Peer B.Mapped, false);
-    ("peer pinned", `Peer B.Pinned, false);
+    ("peer device", `Peer Rig.Device, false);
+    ("peer mapped", `Peer Rig.Mapped, false);
+    ("peer pinned", `Peer Rig.Pinned, false);
   ]
 
 let serial = Atomic.make 0
@@ -278,8 +278,8 @@ let far_copies () =
       (Rig.open_ ~machine (P.opener "copy-parts:far" p))
   in
   let a = B.create d 8 and b = B.create d 8 in
-  let mapped = B.create ~memory:B.Mapped d 8 in
-  let pinned = B.create ~memory:B.Pinned d 8 in
+  let mapped = B.create ~memory:Rig.Mapped d 8 in
+  let pinned = B.create ~memory:Rig.Pinned d 8 in
   let host = B.create Rig.host 8 in
   List.iter
     (fun (src, dst) -> B.copy ~src ~dst)

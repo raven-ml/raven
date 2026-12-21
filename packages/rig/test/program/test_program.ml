@@ -101,7 +101,7 @@ let at_once parts =
 let submit device parts = G.Submit { device; parts }
 
 let alloc ?(init = "") device bytes =
-  G.Alloc { device; kind = B.Device; bytes; init }
+  G.Alloc { device; kind = Rig.Device; bytes; init }
 
 (* A copy part, and a move, of [length] bytes from [src] to [dst]. *)
 let pcopy src dst length = G.Copy { src; dst; length }
@@ -1919,7 +1919,7 @@ let gen_t =
       (one_of
          [
            (let+ device = n
-            and+ kind = of_list [ B.Device; B.Pinned; B.Mapped ]
+            and+ kind = of_list [ Rig.Device; Rig.Pinned; Rig.Mapped ]
             and+ bytes = n
             and+ init = str in
             Alloc { device; kind; bytes; init });

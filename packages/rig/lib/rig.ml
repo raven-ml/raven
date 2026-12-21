@@ -18,6 +18,9 @@ let bus d = d.facts.bus
 let computes d =
   match d.kind with Host | Driver _ -> true | Io -> false
 let runs_on_host d = Dev.is_host d || d.software
+
+type memory = Rig_edge.memory = Device | Pinned | Mapped
+
 let offers = Buffer.offers
 let alignment d = d.facts.alignment
 let granules d = d.facts.granules

@@ -817,13 +817,7 @@ let too_large () =
       t with
       memory =
         [|
-          G.Alloc
-            {
-              device = 0;
-              kind = Rig.Buffer.Device;
-              bytes = 1 lsl 50;
-              init = "";
-            };
+          G.Alloc { device = 0; kind = Rig.Device; bytes = 1 lsl 50; init = "" };
         |];
     }
   in

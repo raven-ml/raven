@@ -68,7 +68,7 @@ let description archs =
         G.Alloc
           {
             device = 0;
-            kind = Rig.Buffer.Device;
+            kind = Rig.Device;
             bytes = size;
             init = String.make size '\000';
           };

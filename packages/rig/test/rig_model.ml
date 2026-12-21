@@ -166,10 +166,10 @@ let gpus =
          (if Rig_metal_support.present () then [ (Metal, true) ] else []);
          (if Rig_cuda_support.present () then [ (Cuda, false) ] else []);
          (if Rig_nv_support.present () then
-            [ (Nv, Rig.offers (gpu_device Nv) B.Mapped) ]
+            [ (Nv, Rig.offers (gpu_device Nv) Rig.Mapped) ]
           else []);
          (if Rig_amd_support.present () then
-            [ (Amd, Rig.offers (gpu_device Amd) B.Mapped) ]
+            [ (Amd, Rig.offers (gpu_device Amd) Rig.Mapped) ]
           else []);
        ])
 
@@ -240,7 +240,7 @@ and rstamps = {
   mutable maybe : rdev list;
 }
 
-and mkind = Heap | Array | Owned of B.kind | File of bool
+and mkind = Heap | Array | Owned of Rig.memory | File of bool
 
 (* Bytes a call wrote at once: a pattern, one byte or unknown. *)
 and part =
@@ -632,7 +632,7 @@ let check_bytes b s =
 let counts m =
   match (m.owner.kind, m.mkind) with
   | Polled c, Owned _ when host_addresses c -> true
-  | Polled _, Owned (B.Device | B.Mapped) -> true
+  | Polled _, Owned (Rig.Device | Rig.Mapped) -> true
   | _ -> false
 
 (* Whether an allocation of [n] bytes on [d] may be refused: past what [d]'s
@@ -685,7 +685,7 @@ type side = Out_of | Into of locality
    device, or on its memory's where [b]'s runs no copy, and a device that maps
    no host memory stages through memory of its own that the host addresses,
    which counts in its budget where the host addresses its memory (rig.mli,
-   Buffer.copy, Buffer.Mapped and budgets). *)
+   Buffer.copy, Rig.Mapped and budgets). *)
 let own_stage side b =
   let by_device =
     match (b.local, side) with
@@ -1115,12 +1115,13 @@ let last =
 let eighth = Gen.int_range 0 8
 
 let pp_memory ppf = function
-  | B.Device -> Format.pp_print_string ppf "Device"
-  | B.Pinned -> Format.pp_print_string ppf "Pinned"
-  | B.Mapped -> Format.pp_print_string ppf "Mapped"
+  | Rig.Device -> Format.pp_print_string ppf "Device"
+  | Rig.Pinned -> Format.pp_print_string ppf "Pinned"
+  | Rig.Mapped -> Format.pp_print_string ppf "Mapped"
 
 let memory_kind =
-  Gen.of_list ~pp:pp_memory [ B.Device; B.Device; B.Device; B.Pinned; B.Mapped ]
+  Gen.of_list ~pp:pp_memory
+    [ Rig.Device; Rig.Device; Rig.Device; Rig.Pinned; Rig.Mapped ]
 
 let pp_access ppf = function
   | Rig.Read -> Format.pp_print_string ppf "Read"
@@ -1463,15 +1464,15 @@ let new_kept_sys w =
 (* Where the bytes of [memory] that [d] creates are for a copy. *)
 let created d memory =
   match d.kind with
-  | Polled cfg when memory = B.Device && not cfg.visible -> Remote
-  | Polled cfg when memory = B.Mapped && not (host_addresses cfg) -> Window
-  | Gpu (Cuda | Nv | Amd) when memory = B.Device -> Remote
-  | Gpu (Nv | Amd) when memory = B.Mapped -> Window
+  | Polled cfg when memory = Rig.Device && not cfg.visible -> Remote
+  | Polled cfg when memory = Rig.Mapped && not (host_addresses cfg) -> Window
+  | Gpu (Cuda | Nv | Amd) when memory = Rig.Device -> Remote
+  | Gpu (Nv | Amd) when memory = Rig.Mapped -> Window
   | Disk -> Io
   | _ -> Local
 
 (* Whether the host addresses all of [d]'s memory, which so has no [Pinned]
-   memory (rig.mli, Buffer.Pinned). *)
+   memory (rig.mli, Rig.Pinned). *)
 let addressed_all d =
   match d.kind with
   | Host | Memory | Gpu Metal -> true
@@ -1488,12 +1489,12 @@ let create_ref (v : rdevv) memory n c outcome =
   let vd = verdict () in
   uses vd [ d ];
   invalid_if vd (d.kind = Disk && n > 0);
-  invalid_if vd (memory = B.Pinned && addressed_all d);
-  invalid_if vd (memory = B.Mapped && refuses_mapped d);
+  invalid_if vd (memory = Rig.Pinned && addressed_all d);
+  invalid_if vd (memory = Rig.Mapped && refuses_mapped d);
   let budgeted =
     match (d.kind, memory) with
     | Polled c, _ when host_addresses c -> n > 0
-    | Polled _, (B.Device | B.Mapped) -> n > 0
+    | Polled _, (Rig.Device | Rig.Mapped) -> n > 0
     | _ -> false
   in
   (* On two domains the other's budgets and allocations change what [d] may hold
@@ -1568,7 +1569,7 @@ let maps d b : borrowed =
     | Disk, _ -> `None
     | _ when m.size = 0 -> `Either
     (* The host addresses a window only inside rig's writes. *)
-    | (Host | Memory), Owned B.Mapped when m.home = Window -> `None
+    | (Host | Memory), Owned Rig.Mapped when m.home = Window -> `None
     | (Host | Memory), (Heap | Array) -> `Some
     | Polled { maps_host = false; _ }, (Heap | Array | File _) -> `None
     (* A GPU maps a file's pages where its kernel driver lets it: NVIDIA's maps
@@ -1900,7 +1901,7 @@ let transfer_ref (v : rdevv) (v' : rdevv) n seed outcome =
         (device_work v.r && device_work v'.r && v.r != v'.r && n > 0);
       seen v.dw "a copy a device runs"
         (n > 0
-        && List.exists (fun d -> created d B.Device = Remote) [ v.r; v'.r ]);
+        && List.exists (fun d -> created d Rig.Device = Remote) [ v.r; v'.r ]);
       if not (String.length s = n && is_pattern seed s) then
         failf "a transfer from %s to %s read other bytes" (kind_name v.r.kind)
           (kind_name v'.r.kind))
@@ -2045,7 +2046,7 @@ let make_own_ref (v : rdevv) n sc outcome =
         | _ -> Local
       in
       let part () =
-        let m = new_mem d (Owned B.Device) n Unknown in
+        let m = new_mem d (Owned Rig.Device) n Unknown in
         maybe_write m.stamps d;
         whole m local d
       in
@@ -2747,7 +2748,7 @@ let exercise ~fork =
   let c i = cells.(i mod 4) in
   List.iteri
     (fun i v ->
-      step (fun () -> create_sys v B.Device B.paged_from (c i));
+      step (fun () -> create_sys v Rig.Device B.paged_from (c i));
       step (fun () -> fill_sys i false (c i));
       step (fun () -> ignore (read_sys false (c i)));
       List.iteri (fun j v' -> step (fun () -> transfer v v' j)) devs;
@@ -2912,12 +2913,12 @@ let commands ~two ~fork =
   let create_host =
     command "create on host"
       (size @-> cell ^-> judges unit)
-      (fun n c o -> create_ref { dw = c.w; r = host c.w } B.Device n c o)
+      (fun n c o -> create_ref { dw = c.w; r = host c.w } Rig.Device n c o)
       (fun n c ->
         cells ~ws:[ c.sw ] ~changes:[ c.cl ] [ c.cl ] (fun () ->
             create_sys
               ({ d = Rig.host; skind = Host; p = None; spoiled = false }, c.sw)
-              B.Device n c))
+              Rig.Device n c))
   in
   let of_bigarray =
     command "of_bigarray"

@@ -104,7 +104,7 @@ let wait_model _ _ = function
 let scratch_system w i =
   let x = w.(i) in
   cover "an allocation over the budget"
-    (P.allocated x.p B.Device + scratch_bytes > budget);
+    (P.allocated x.p Rig.Device + scratch_bytes > budget);
   use x ~scratch:[ B.create x.d scratch_bytes ]
 
 (* A program's devices stay open, as every drain walks the closed ones, and

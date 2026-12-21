@@ -127,7 +127,7 @@ type area = Outbound | Inbound | Counts
 type memory =
   | Alloc of {
       device : int;
-      kind : Rig.Buffer.kind;
+      kind : Rig.memory;
       bytes : int;
       init : string;  (** Its first bytes, written at load. *)
     }  (** Memory made at load ({!Rig.Buffer.create}). *)

@@ -28,7 +28,9 @@ let place d (e : entry) region code =
   in
   match d.facts.copy_engine with
   | Some _ ->
-      let memory = if Buffer.host_addresses d then Buffer.Device else Pinned in
+      let memory : Rig_edge.memory =
+        if Buffer.host_addresses d then Device else Pinned
+      in
       let src = Buffer.create ~memory d n in
       Buffer.blit_string code 0 src 0 n;
       ignore (Submission.run_copy d ~src ~dst : int)

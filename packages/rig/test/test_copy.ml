@@ -78,7 +78,8 @@ let staging_mapped p = List.length (P.host_maps p)
 
 (* The allocations of [Pinned] memory [p]'s driver made. *)
 let pinned p =
-  List.length (List.filter (fun (k, _, ok) -> k = B.Pinned && ok) (P.allocs p))
+  List.length
+    (List.filter (fun (k, _, ok) -> k = Rig.Pinned && ok) (P.allocs p))
 
 (* A device whose memory the host does not address. *)
 let hidden ?peers name = P.open_ ~host_visible:false ?peers name
@@ -477,7 +478,7 @@ let test_made_at_need () =
   let d, p = staging_device "copy:staging-at-need" in
   let sizes () =
     List.filter_map
-      (fun (k, n, ok) -> if k = B.Pinned && ok then Some n else None)
+      (fun (k, n, ok) -> if k = Rig.Pinned && ok then Some n else None)
       (P.allocs p)
   in
   B.blit_from_string "x" 0 (B.create d 1) 0 1;
@@ -500,10 +501,10 @@ type way = Out_of | Into
 
 let staged_borrows =
   [
-    ("out of Device memory", B.Device, Out_of);
-    ("into Device memory", B.Device, Into);
-    ("out of Mapped memory", B.Mapped, Out_of);
-    ("into Mapped memory", B.Mapped, Into);
+    ("out of Device memory", Rig.Device, Out_of);
+    ("into Device memory", Rig.Device, Into);
+    ("out of Mapped memory", Rig.Mapped, Out_of);
+    ("into Mapped memory", Rig.Mapped, Into);
   ]
 
 let test_staged_borrow (row, kind, way) =
@@ -519,7 +520,7 @@ let test_staged_borrow (row, kind, way) =
     | Into -> B.copy ~src:host ~dst:on_d
   in
   match (kind, way) with
-  | B.Mapped, Into ->
+  | Rig.Mapped, Into ->
       with_budget d 0 copy;
       equal string "w" (contents on_d)
   | _ -> raises_match (staging_refused d) (fun () -> with_budget d 0 copy)
@@ -677,15 +678,16 @@ let burst_landed dsts =
 let test_kept () =
   let d, p = staging_device "copy:staging-kept" in
   let dsts = staging_burst d p in
-  let made = P.allocated p B.Pinned in
+  let made = P.allocated p Rig.Pinned in
   equal ~msg:"staging allocations" int 3 (pinned p);
   at_most ~msg:"staging bytes" int ~than:(3 * (64 lsl 20)) made;
   Gc.full_major ();
   Gc.full_major ();
   ignore (B.create d 0);
-  equal ~msg:"pinned bytes once they returned" int made (P.allocated p B.Pinned);
+  equal ~msg:"pinned bytes once they returned" int made
+    (P.allocated p Rig.Pinned);
   Rig.free_cache d;
-  equal ~msg:"pinned bytes after free_cache" int 0 (P.allocated p B.Pinned);
+  equal ~msg:"pinned bytes after free_cache" int 0 (P.allocated p Rig.Pinned);
   burst_landed dsts
 
 (* Under pressure, staging memory no copy holds returns: after a burst of three
@@ -703,7 +705,7 @@ let test_pressure () =
         (fun () -> B.create Rig.host 64));
   let d, p = staging_device "copy:staging-pressure" in
   let dsts = staging_burst d p in
-  let staged = P.allocated p B.Pinned in
+  let staged = P.allocated p Rig.Pinned in
   let n = 64 lsl 20 in
   Gc.full_major ();
   Rig.free_cache Rig.host;
@@ -711,7 +713,7 @@ let test_pressure () =
     Rig.allocated Rig.host + Rig.allocation ~memory:Pinned d n - staged
   in
   let b = with_budget Rig.host room (fun () -> B.create ~memory:Pinned d n) in
-  equal ~msg:"pinned bytes" int n (P.allocated p B.Pinned);
+  equal ~msg:"pinned bytes" int n (P.allocated p Rig.Pinned);
   ignore (Sys.opaque_identity b);
   burst_landed dsts
 
@@ -911,7 +913,7 @@ let test_gives_back () =
   Support.await "the third copy" (fun () -> Atomic.get copied);
   Domain.join third;
   equal ~msg:"staging allocations made" int 2
-    (List.length (List.filter (fun (k, _, _) -> k = B.Pinned) (P.allocs p)))
+    (List.length (List.filter (fun (k, _, _) -> k = Rig.Pinned) (P.allocs p)))
 
 (* An io library whose region's reads each run the next of the functions it
    holds, as a callback inside a read does. *)

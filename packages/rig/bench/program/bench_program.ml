@@ -103,15 +103,7 @@ let copying () =
     {
       G.devices = [| Rig.arch d |];
       memory =
-        [|
-          G.Alloc
-            {
-              device = 0;
-              kind = B.Device;
-              bytes = 16;
-              init = "";
-            };
-        |];
+        [| G.Alloc { device = 0; kind = Rig.Device; bytes = 16; init = "" } |];
       images = [||];
       inputs = [| { G.device = 0; bytes = 8 } |];
       ints = 1;
@@ -315,7 +307,12 @@ let loading bytes host =
       memory =
         [|
           G.Alloc
-            { device = 0; kind = B.Device; bytes; init = String.make bytes 'x' };
+            {
+              device = 0;
+              kind = Rig.Device;
+              bytes;
+              init = String.make bytes 'x';
+            };
         |];
       images = [||];
       inputs = [||];
@@ -352,7 +349,7 @@ let filler d =
   let t =
     {
       G.devices = [| Rig.arch d |];
-      memory = [| G.Alloc { device = 0; kind = B.Device; bytes; init = "" } |];
+      memory = [| G.Alloc { device = 0; kind = Rig.Device; bytes; init = "" } |];
       images = [| { G.device = 0; binary = "functions" } |];
       inputs = [||];
       ints = 0;

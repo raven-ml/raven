@@ -760,22 +760,22 @@ let () =
              test "of a resolve through rig leaves the GPU to open again"
                (guarded "the resolve walk" test_resolve_lost_rig);
              test "of rig's Device memory leaves no range after the close"
-               (guarded "the Device walk" (test_create Rig.Buffer.Device));
+               (guarded "the Device walk" (test_create Rig.Device));
              test "of rig's Pinned memory leaves no range after the close"
-               (guarded "the Pinned walk" (test_create Rig.Buffer.Pinned));
+               (guarded "the Pinned walk" (test_create Rig.Pinned));
              test "of rig's Mapped memory leaves no range after the close"
-               (guarded "the Mapped walk" (test_create Rig.Buffer.Mapped));
+               (guarded "the Mapped walk" (test_create Rig.Mapped));
              test "of a borrow of host memory leaves no range after the close"
                (guarded "the borrow walk" test_borrow);
              test
                "of a borrow of a peer's memory leaves no range after the close"
                (guarded "the peer walk" test_borrow_peer);
              test "of a free of Device memory leaves no range after the close"
-               (guarded "the Device free walk" (test_free Rig.Buffer.Device));
+               (guarded "the Device free walk" (test_free Rig.Device));
              test "of a free of Pinned memory leaves no range after the close"
-               (guarded "the Pinned free walk" (test_free Rig.Buffer.Pinned));
+               (guarded "the Pinned free walk" (test_free Rig.Pinned));
              test "of a free of Mapped memory leaves no range after the close"
-               (guarded "the Mapped free walk" (test_free Rig.Buffer.Mapped));
+               (guarded "the Mapped free walk" (test_free Rig.Mapped));
            ];
          group
            "a call from a callback at any allocation raises inside the lock \

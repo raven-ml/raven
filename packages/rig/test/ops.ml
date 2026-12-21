@@ -94,12 +94,12 @@ let refused what failure =
 let create memory =
   let opener =
     match memory with
-    | B.Pinned -> Some (fun name -> P.open_ ~host_visible:false name)
+    | Rig.Pinned -> Some (fun name -> P.open_ ~host_visible:false name)
     | Device | Mapped -> None
   in
   op ?opener
     (match memory with
-    | B.Device -> "create"
+    | Rig.Device -> "create"
     | Pinned -> "create pinned"
     | Mapped -> "create mapped")
     (fun d _ -> equal int 64 (B.length (B.create ~memory d 64)))
@@ -359,9 +359,9 @@ let dma =
 
 let ops =
   [
-    create B.Device;
-    create B.Pinned;
-    create B.Mapped;
+    create Rig.Device;
+    create Rig.Pinned;
+    create Rig.Mapped;
     borrow_host;
     borrow_peer;
     submit;

@@ -298,9 +298,9 @@ let allocs =
       (Format.pp_print_list (fun ppf (k, n, ok) ->
            Format.fprintf ppf "%s %d %b"
              (match k with
-             | B.Device -> "device"
-             | B.Pinned -> "pinned"
-             | B.Mapped -> "mapped")
+             | Rig.Device -> "device"
+             | Rig.Pinned -> "pinned"
+             | Rig.Mapped -> "mapped")
              n ok))
     ~equal:( = )
 
@@ -336,7 +336,7 @@ let test_mapped_own () =
         P.open_ ~mapped (if mapped then "buffer:mapped-own" else "buffer:own")
       in
       let b = B.create ~memory:Mapped d (4 * kib) in
-      equal ~msg allocs [ (B.Device, 4 * kib, true) ] (P.allocs p);
+      equal ~msg allocs [ (Rig.Device, 4 * kib, true) ] (P.allocs p);
       B.write b Bigarray.char (fun a -> Bigarray.Array1.fill a 'm');
       equal ~msg string (String.make 4 'm')
         (B.read b Bigarray.char (fun a -> String.init 4 (Bigarray.Array1.get a)));
@@ -388,7 +388,7 @@ let test_window_write (name, write, want) =
   let d, p = P.open_ ~host_visible:false ("buffer:mapped-window-" ^ slug) in
   let m = B.create ~memory:Mapped d window in
   equal ~msg:"asked of the driver" allocs
-    [ (B.Mapped, window, true) ]
+    [ (Rig.Mapped, window, true) ]
     (P.allocs p);
   B.copy ~src:(B.of_string (window_pattern 1)) ~dst:m;
   let before = flushes p in
@@ -436,9 +436,9 @@ let test_window_room () =
     List.filter (fun (k, n, _) -> n = 2 * window && kind k) (P.allocs p)
   in
   equal ~msg:"other kinds asked of the driver" allocs []
-    (asked (fun k -> k <> B.Mapped));
+    (asked (fun k -> k <> Rig.Mapped));
   greater ~msg:"Mapped memory asked of the driver" int ~than:0
-    (List.length (asked (fun k -> k = B.Mapped)))
+    (List.length (asked (fun k -> k = Rig.Mapped)))
 
 (* paged_from *)
 
@@ -520,7 +520,7 @@ let test_whole_words () =
         List.concat_map
           (fun memory -> List.map (fun n -> B.create ~memory d n) sizes)
           kinds)
-      B.
+      Rig.
         [
           (Rig.host, [ Device; Mapped ]);
           (d, [ Device; Mapped ]);

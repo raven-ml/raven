@@ -220,7 +220,9 @@ let uploading ?(count = 1) source n () =
   let t = dev () in
   let image = get (Rig.Image.load t.d (Lazy.force launch_cubin)) in
   let fn = Option.get (Rig.Image.resolve image "twice") in
-  let memory = match source with Window -> B.Mapped | Copy | Bus -> Pinned in
+  let memory =
+    match source with Window -> Rig.Mapped | Copy | Bus -> Pinned
+  in
   let src = B.create ~memory t.d n and out = B.create t.d n in
   let input = match source with Copy -> B.create t.d n | Window | Bus -> src in
   let copy =

@@ -56,8 +56,8 @@ let both = Rig_gpu_support.both
 (* [memory] as [d] has it: a kind [d] makes none of ({!Rig.offers}), such
    as Pinned memory where the host addresses [d]'s memory, is its Device
    memory. *)
-let has d (memory : B.kind) =
-  if Rig.offers d memory then memory else B.Device
+let has d (memory : Rig.memory) =
+  if Rig.offers d memory then memory else Rig.Device
 
 (* A buffer of [d]'s memory [memory] holding [s]. *)
 let filled ?memory d s =
@@ -330,14 +330,14 @@ let refusals (module G : Gpu) () =
 
 (* Copies *)
 
-let pp_memory ppf (m : B.kind) =
+let pp_memory ppf (m : Rig.memory) =
   Format.pp_print_string ppf
     (match m with
     | Device -> "Device"
     | Pinned -> "Pinned"
     | Mapped -> "Mapped")
 
-let memory = Gen.of_list ~pp:pp_memory [ B.Device; Pinned; Mapped ]
+let memory = Gen.of_list ~pp:pp_memory [ Rig.Device; Pinned; Mapped ]
 
 (* Sizes up to past 8 MiB, where a GPU's memory may take 2 MiB pages. *)
 let trips =
@@ -468,7 +468,11 @@ let chain =
   in
   let weighted =
     frequency
-      [ (3, constant B.Device); (1, constant B.Pinned); (1, constant B.Mapped) ]
+      [
+        (3, constant Rig.Device);
+        (1, constant Rig.Pinned);
+        (1, constant Rig.Mapped);
+      ]
   in
   with_pp
     (fun ppf (kinds, links) ->
@@ -533,7 +537,7 @@ let chains (module G : Gpu) (kinds, links) =
 (* Readers *)
 
 type agent = Host | Copy_part | Work
-type place = Own of B.kind | Borrowed
+type place = Own of Rig.memory | Borrowed
 
 let pp_agent ppf a =
   Format.pp_print_string ppf
@@ -944,7 +948,7 @@ let edge_fills (module G : Gpu) f =
   equal octets (Bytes.to_string model) (E.read e dst ~at:0 size)
 
 (* [Buffer.fill] sets each byte of its view, on any memory, and no other. *)
-let buffer_fills (module G : Gpu) ((memory : B.kind), f) =
+let buffer_fills (module G : Gpu) ((memory : Rig.memory), f) =
   cover "a fill of no bytes" (f.n = 0);
   cover "an unaligned view" (f.n > 0 && f.offset land 3 <> 0);
   cover "Device memory" (memory = Device && f.n > 0);
@@ -1341,7 +1345,7 @@ let tails (module G : Gpu) =
              List.map
                (fun n -> filled ~memory t.d (String.make n '\000'))
                [ 1; 3; 4; 5; 6; 7; 9; 255; 257 ])
-           (List.sort_uniq compare [ B.Device; both t.d ]))
+           (List.sort_uniq compare [ Rig.Device; both t.d ]))
     in
     let store i =
       let b = made.(i) in

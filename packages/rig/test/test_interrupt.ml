@@ -1274,7 +1274,7 @@ let makings =
           fun () ->
             List.iter
               (fun memory -> ignore (B.create ~memory d 64 : B.t))
-              [ B.Device; Pinned; Mapped ] ));
+              [ Rig.Device; Pinned; Mapped ] ));
     making "an allocation from the cache" (fun () ->
         let d, p = P.open_ (fresh "making:cached") in
         ignore (Sys.opaque_identity (B.create d 64));
