@@ -332,10 +332,10 @@ let no_memory = Array.length open_failures + 1
 
 let count () = Ok (gpus ())
 
-(* The handlers write the word from the host: no work addresses it. *)
+(* The handlers write the word from the host: no work addresses it. [gpu]
+   refused a negative [i]. *)
 let open_ ~word i =
   guarded "Rig_metal.gpu" @@ fun () ->
-  if i < 0 then invalid_argf "Rig_metal.gpu: GPU %d is negative" i;
   if i > 0 then Error (strf "no such GPU; Metal sees %d" (gpus ()))
   else
     let guard = Mutex.create () in
