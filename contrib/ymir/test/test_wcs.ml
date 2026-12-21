@@ -377,7 +377,7 @@ let with_world (c : Wcs_reference.cube) k =
   | 0, 1 -> k.each Transform.Planar
   | _ -> invalid_arg "with_world"
 
-let read_world ?alt w h = ok (Wcs.read ?alt ~at:Nx.Host.on w (keywords h))
+let read_world w h = ok (Wcs.read ~at:Nx.Host.on w (keywords h))
 
 let unit_of s = if s = "" then Unit.one else ok (Fits.Unit.parse s)
 
