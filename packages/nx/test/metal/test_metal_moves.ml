@@ -1526,6 +1526,24 @@ let law_wave c =
   let metal = backend () in
   S.at_budgets (fun () -> Array.map elements (wave_on metal c))
 
+(* plan.mli's resident: a launch counts at most the groups a core holds at the
+   threads Metal lets a group of its pipeline have, which its registers may put
+   below a core's. *)
+let test_resident () =
+  let metal = backend () in
+  let gpu = Nx_metal.gpu metal.device in
+  let f32 = D.Any D.Float32 in
+  List.iter
+    (fun family ->
+      let c = { family; g = 2; wseed = 1 } in
+      let _, launches = Plan.traced (fun () -> wave_on metal c) in
+      List.iter
+        (fun (t : Plan.traced) ->
+          let most = Plan.granted gpu t.kernel [||] / K.threads t.kernel in
+          at_most ~msg:(K.name t.kernel) int ~than:most t.resident)
+        launches)
+    [ Gathered f32; Copied; Filled; Positioned f32; Ran; Folded 5 ]
+
 (* Declines *)
 
 (* Under a budget no unit's launch fits, every call declines. *)
@@ -1669,5 +1687,9 @@ let () =
             with its bits"
            (Gen.with_pp pp_wave wave_gen)
            law_wave;
+         test
+           "a launch counts at most the groups a core holds at its pipeline's \
+            threads"
+           test_resident;
          test "a call no unit's launch fits declines" test_declines;
        ])

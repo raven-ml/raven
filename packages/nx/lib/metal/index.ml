@@ -193,12 +193,14 @@ let fitting f = try f () with Over_budget -> Error A.Declined
 
 (* Adds the launches of [k] over the units [first] (defaults to 0) to [count] -
    1, [per] a group (a thread each by default), in pieces of whole groups that
-   each fit {!Plan.allowed} at {!most}'s cost: [words] with each piece's first
-   unit and end at the words [at], and [refs]. Raises [Over_budget] where a
-   group's launch passes the budget. *)
-let launches b k ?per ?(shared = 0) ?(first = 0) ~at:(wf, wc) ~resident ~cost
-    ~count words refs =
+   each fit {!Plan.allowed} at {!most}'s cost, a core holding as many groups as
+   [k]'s pipeline lets it: [words] with each piece's first unit and end at the
+   words [at], and [refs]. Raises [Over_budget] where a group's launch passes
+   the budget. *)
+let launches b k ?per ?(shared = 0) ?(first = 0) ~at:(wf, wc) ~cost ~count words
+    refs =
   let threads = K.threads k in
+  let resident = Plan.resident ~gpu:(Plan.gpu_of b) k ~shared in
   let per = Option.value per ~default:threads in
   let piece =
     most ~gpu:(Plan.gpu_of b) ~threads ~per ~resident ~count:(count - first)
@@ -357,10 +359,8 @@ let launch_move b m ~from ~first ~upto =
   let k =
     match m.mode with Fill _ -> K.Move_fill | Copy | Gather _ -> K.Move
   in
-  let resident = Plan.holds ~threads:(K.threads k) 0 in
   launches b k ~first
     ~at:(K.move_first, K.move_count)
-    ~resident
     ~cost:(move_cost ~mode:m.mode m.u)
     ~count:upto m.words m.refs
 
@@ -512,7 +512,6 @@ let runs b ~ops ~at ~rows ~k starts ends =
       in
       [ { Plan.word = K.runs_axes; slot = c; write = false } ]
   in
-  let resident = Plan.holds ~threads:(K.threads K.Runs) K.runs_shared in
   (* Each level's entries a row, chunks a row, and the byte of its chunks'
      maxima, from the runs' level. *)
   let chunk = Atomic.get chunk_bound in
@@ -533,7 +532,7 @@ let runs b ~ops ~at ~rows ~k starts ends =
     in
     launches b K.Runs ~per:1 ~shared:K.runs_shared
       ~at:(K.runs_first, K.runs_count)
-      ~resident ~cost:(runs_cost ~stride ~n) ~count:(rows * chunks) w refs
+      ~cost:(runs_cost ~stride ~n) ~count:(rows * chunks) w refs
   in
   let carry ~bottom ~dst ~stride (n, chunks, top) =
     let count = rows * n in
@@ -551,7 +550,6 @@ let runs b ~ops ~at ~rows ~k starts ends =
     in
     launches b K.Runs_carry
       ~at:(K.runs_first, K.runs_count)
-      ~resident:(Plan.holds ~threads:(K.threads K.Runs_carry) 0)
       ~cost:carry_cost ~count w refs
   in
   let ends_ref =
@@ -691,7 +689,6 @@ let gather_ranges ~gpu ~ops ~dst ~starts ~ends x =
       Plan.set w K.positions_from !from;
       launches b K.Runs_positions ~first:!from
         ~at:(K.positions_first, K.positions_count)
-        ~resident:(Plan.holds ~threads:(K.threads K.Runs_positions) 0)
         ~cost:(positions_cost ~width ~k ~rows)
         ~count:upto w refs;
       launch_move b m ~from:!from ~first:(!from * per) ~upto:(upto * per);
@@ -1222,7 +1219,7 @@ let fold ~gpu ~ops (pad : Nx_kernel.pad) ~dst x =
       Plan.set w K.fold_windows nw;
       let width = Int.max 1 (D.bits dt / 8) in
       let threads = K.threads k in
-      let resident = Plan.holds ~threads 0 in
+      let resident = Plan.resident ~gpu k ~shared:0 in
       let narrow = D.is D.Float dt && D.bits dt < 32 in
       let cost ~resume ~l =
         fold_cost k ~wide ~rank:r ~width ~narrow ~wins ~reads ~resume ~l
@@ -1278,7 +1275,6 @@ let fold ~gpu ~ops (pad : Nx_kernel.pad) ~dst x =
         Plan.set w K.fold_seek (seek + (Int.max 0 (i - 1) * nw));
         launches b k
           ~at:(K.fold_first, K.fold_count)
-          ~resident
           ~cost:(cost ~resume:(i > 0) ~l:(t1 - t0))
           ~count:n w refs
       done;
