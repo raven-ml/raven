@@ -1372,6 +1372,157 @@ let render render_kernel l uops =
   let { parts; name; kernel; bufs; uops; _ } = program l uops in
   render_kernel ?prefix:(prefix parts) l ~name (texts kernel) bufs uops
 
+(* Hidden constants
+
+   Backends lower a select of a value and a float constant by their comparison
+   to an instruction or a call that may not return what the select does. At a
+   zero, it may return the zero of the value's sign where the select returns the
+   constant's: [(v < 0.0f) ? v : 0.0f] is -0.0 at v = -0.0. clang's AArch64
+   backend makes it fminnm or fmaxnm, in clang 19, Homebrew clang 22.1.7 and
+   Apple clang 17, and its RISC-V backend fmin or fmax, in clang 19; its x86
+   backend, for a half, calls fminf or fmaxf, whose zero at a tie is the C
+   library's. A maximum against a zero, rendered as such a select, meets it too,
+   and an add of +0.0 after it is then folded away. At any other constant only
+   AArch64's instructions differ: fminnm and fmaxnm, IEEE 754-2008's minNum and
+   maxNum, return a quiet NaN for a signalling one, where the select returns the
+   constant, since a comparison with a NaN is false: [(v < 80.0f) ? v : 80.0f]
+   is a NaN at a signalling v, in Apple clang 17, where Homebrew clang 23.1.5
+   keeps the select. x86's minss and maxss return their second operand, and
+   RISC-V's fmin and fmax the number, beside any NaN, as the select does. The
+   lowering needs the select's operands to be the comparison's: a constant of
+   the types [dts] that a comparison reads, every one where [hidden] is
+   [Constants] and its zeros where it is [Zeros], is rendered as a value the
+   backend cannot see through, an empty asm statement over a register of class
+   [reg] holding it, a narrow float held in a float. A vector of constants,
+   which Apple clang 17 lowers so to fminnm.4s, is built from its lanes, each
+   hidden so: one register of class [w] holds no vector of 32 bytes. A select of
+   a constant by any other condition, [c ? v : 0.0f], stays one the backend
+   makes a mask of.
+
+   The backend forms the minimum only against an operand it knows to be a
+   constant: Apple clang 17 keeps the comparison and select of [x < y ? x : y]
+   for a parameter [y], [(float)i] and [(float)i + 80.0f]. A float constant
+   reaches the renderer in one of two forms: a cast of a literal ({!Ops.const}),
+   or a stack of them. {!Uop_weak.pm_cast_const} casts every literal still bare
+   before linearizing, and {!Spec.program} rejects a bare literal outside a
+   cast, so hiding those two forms hides every constant a comparison reads. A
+   rule keyed on the select, one whose arm is its comparison's operand, would
+   hide less, but would have to follow which arms, predicates and casts LLVM's
+   matcher reads, which change between Clang releases.
+
+   LLVM's InstCombine, on every target, also reads as a minimum or maximum a
+   select whose arm converts its compared value, or whose compared value
+   converts its arm, as rune's are: it compares a half in float32 and selects
+   between the halves, or selects in float32 and narrows. It moves the
+   conversion outside the select and rebuilds the comparison to pick the zero at
+   a tie, [ogt] as [oge], which holds only without signed zeros, and a kernel
+   declares none: in clang 19, [(0.0f < (float)h) ? 0.0f : (float)h] becomes [(h
+   >= 0) ? 0 : h], widened, +0.0 at h = -0.0. Where nothing else reads the
+   comparison, InstCombine narrows it first and finds nothing to move; where a
+   second select, a store or a product reads it, it does not, scalars and
+   vectors alike. NVVM and AMDGPU's Clang do the same. So given [~converted:fs],
+   a zero is hidden from every comparison whose other operand converts between
+   types of [fs], whatever selects read it. *)
+type hidden = Zeros | Constants
+
+let float_constant hidden dts u =
+  is Op.Cast u
+  && Dtype.mem (dtype u) dts
+  &&
+  match src u with
+  | [ c ] when is Op.Const c -> (
+      match (value c, hidden) with
+      | `Float _, Constants -> true
+      | `Float v, Zeros -> v = 0.
+      | _ -> false)
+  | _ -> false
+
+(* A vector of constants. A comparison reads a splat as its scalar
+   ({!Vectors.pm_constants}). *)
+let constant_lanes u =
+  is Op.Stack u
+  && List.for_all (fun c -> is Op.Cast c && is Op.Const (nth c 0)) (src u)
+
+let opaque ctx ~reg u =
+  let wide = Dtype.equal (dtype u) Dtype.Float64 in
+  let v =
+    strf "({%s z = %s; __asm__(\"\" : \"+%s\"(z)); z;})"
+      (if wide then "double" else "float")
+      ctx.%{u} reg
+  in
+  if wide || Dtype.equal (dtype u) Dtype.Float32 then v
+  else strf "(%s)" (render_cast ctx u v)
+
+(* Whether [v], of a type of [fs] and not a constant, is converted from or to
+   another type of [fs], [seen_through] it, [converted] being
+   {!converted_floats}. *)
+let converts fs converted v =
+  let constant u =
+    (is Op.Cast u && is Op.Const (nth u 0)) || constant_lanes u
+  in
+  let converted_at u =
+    let to_fs = Tbl.listed converted u in
+    (is Op.Cast u && (not (constant u)) && Dtype.mem (dtype (nth u 0)) fs)
+    || List.exists (fun dt -> Dtype.mem dt fs) to_fs
+  in
+  Dtype.mem (dtype v) fs
+  && (not (constant v))
+  && List.exists converted_at (seen_through v)
+
+(* Whether the comparison [x] reads a float that converts between types of [fs],
+   and so has its zeros hidden by [opaque_constants ~converted:fs]. *)
+let converted_operand fs converted x =
+  Op.Set.mem (op x) Op.Set.comparison
+  && List.exists (converts fs converted) (src x)
+
+(* Whether [opaque_constants ~converted:fs hidden dts] hides the constant [u]
+   that the comparison [x] reads. *)
+let hidden_constant ~converted:fs hidden dts converted x u =
+  float_constant hidden dts u
+  || (converted_operand fs converted x && float_constant Zeros fs u)
+
+(* Whether [opaque_constants ~converted:fs hidden dts] hides a constant the
+   comparison [x] reads, alone or as a lane. *)
+let hides_constant ~converted:fs hidden dts converted x =
+  let hidden = hidden_constant ~converted:fs hidden dts converted x in
+  Op.Set.mem (op x) Op.Set.comparison
+  && List.exists
+       (fun u -> hidden u || (constant_lanes u && List.exists hidden (src u)))
+       (src x)
+
+(* The floats whose conversions LLVM may read through: x86 and CUDA convert a
+   bfloat16, and CUDA a half, to float32 by its bits or an inline [cvt], and
+   then to float64 by [fpext]. *)
+let llvm_floats = Dtype.[ Float16; Bfloat16; Float32; Float64 ]
+
+(* [hide] renders a constant as a value the backend cannot see through. *)
+let opaque_constants ~hide ?(converted = []) hidden dts =
+  Pattern_matcher.fold (fun () ->
+      [
+        rule_ctx (Upat.v ~op:Op.Set.comparison ~name:"x" ()) (fun ctx m ->
+            let x = m "x" in
+            let hidden =
+              hidden_constant ~converted hidden dts ctx.converted x
+            in
+            let lane u = if hidden u then hide ctx u else ctx.%{u} in
+            let vector u = constant_lanes u && List.exists hidden (src u) in
+            let operand u =
+              if not (vector u) then lane u
+              else
+                let first, last = ctx.lang.float4_style in
+                ctx.lang.float4 (render_type ctx.lang u)
+                ^ first
+                ^ String.concat "," (List.map lane (src u))
+                ^ last
+            in
+            let hides u = hidden u || vector u in
+            if not (List.exists hides (src x)) then None
+            else
+              Option.map
+                (fun f -> f (List.map operand (src x)) (dtype x))
+                (List.assoc_opt (op x) ctx.lang.code_for_op));
+      ])
+
 (* Long kernels
 
    A compiler's passes grow faster than the function they read: Clang takes 308
@@ -1984,155 +2135,6 @@ let clang_lang =
           ];
     string_rewrite = Pattern_matcher.append clang_vectors base_rewrite;
   }
-
-(* Backends lower a select of a value and a float constant by their comparison
-   to an instruction or a call that may not return what the select does. At a
-   zero, it may return the zero of the value's sign where the select returns the
-   constant's: [(v < 0.0f) ? v : 0.0f] is -0.0 at v = -0.0. clang's AArch64
-   backend makes it fminnm or fmaxnm, in clang 19, Homebrew clang 22.1.7 and
-   Apple clang 17, and its RISC-V backend fmin or fmax, in clang 19; its x86
-   backend, for a half, calls fminf or fmaxf, whose zero at a tie is the C
-   library's. A maximum against a zero, rendered as such a select, meets it too,
-   and an add of +0.0 after it is then folded away. At any other constant only
-   AArch64's instructions differ: fminnm and fmaxnm, IEEE 754-2008's minNum and
-   maxNum, return a quiet NaN for a signalling one, where the select returns the
-   constant, since a comparison with a NaN is false: [(v < 80.0f) ? v : 80.0f]
-   is a NaN at a signalling v, in Apple clang 17, where Homebrew clang 23.1.5
-   keeps the select. x86's minss and maxss return their second operand, and
-   RISC-V's fmin and fmax the number, beside any NaN, as the select does. The
-   lowering needs the select's operands to be the comparison's: a constant of
-   the types [dts] that a comparison reads, every one where [hidden] is
-   [Constants] and its zeros where it is [Zeros], is rendered as a value the
-   backend cannot see through, an empty asm statement over a register of class
-   [reg] holding it, a narrow float held in a float. A vector of constants,
-   which Apple clang 17 lowers so to fminnm.4s, is built from its lanes, each
-   hidden so: one register of class [w] holds no vector of 32 bytes. A select of
-   a constant by any other condition, [c ? v : 0.0f], stays one the backend
-   makes a mask of.
-
-   The backend forms the minimum only against an operand it knows to be a
-   constant: Apple clang 17 keeps the comparison and select of [x < y ? x : y]
-   for a parameter [y], [(float)i] and [(float)i + 80.0f]. A float constant
-   reaches the renderer in one of two forms: a cast of a literal ({!Ops.const}),
-   or a stack of them. {!Uop_weak.pm_cast_const} casts every literal still bare
-   before linearizing, and {!Spec.program} rejects a bare literal outside a
-   cast, so hiding those two forms hides every constant a comparison reads. A
-   rule keyed on the select, one whose arm is its comparison's operand, would
-   hide less, but would have to follow which arms, predicates and casts LLVM's
-   matcher reads, which change between Clang releases.
-
-   LLVM's InstCombine, on every target, also reads as a minimum or maximum a
-   select whose arm converts its compared value, or whose compared value
-   converts its arm, as rune's are: it compares a half in float32 and selects
-   between the halves, or selects in float32 and narrows. It moves the
-   conversion outside the select and rebuilds the comparison to pick the zero at
-   a tie, [ogt] as [oge], which holds only without signed zeros, and a kernel
-   declares none: in clang 19, [(0.0f < (float)h) ? 0.0f : (float)h] becomes [(h
-   >= 0) ? 0 : h], widened, +0.0 at h = -0.0. Where nothing else reads the
-   comparison, InstCombine narrows it first and finds nothing to move; where a
-   second select, a store or a product reads it, it does not, scalars and
-   vectors alike. NVVM and AMDGPU's Clang do the same. So given [~converted:fs],
-   a zero is hidden from every comparison whose other operand converts between
-   types of [fs], whatever selects read it. *)
-type hidden = Zeros | Constants
-
-let float_constant hidden dts u =
-  is Op.Cast u
-  && Dtype.mem (dtype u) dts
-  &&
-  match src u with
-  | [ c ] when is Op.Const c -> (
-      match (value c, hidden) with
-      | `Float _, Constants -> true
-      | `Float v, Zeros -> v = 0.
-      | _ -> false)
-  | _ -> false
-
-(* A vector of constants. A comparison reads a splat as its scalar
-   ({!Vectors.pm_constants}). *)
-let constant_lanes u =
-  is Op.Stack u
-  && List.for_all (fun c -> is Op.Cast c && is Op.Const (nth c 0)) (src u)
-
-let opaque ctx ~reg u =
-  let wide = Dtype.equal (dtype u) Dtype.Float64 in
-  let v =
-    strf "({%s z = %s; __asm__(\"\" : \"+%s\"(z)); z;})"
-      (if wide then "double" else "float")
-      ctx.%{u} reg
-  in
-  if wide || Dtype.equal (dtype u) Dtype.Float32 then v
-  else strf "(%s)" (render_cast ctx u v)
-
-(* Whether [v], of a type of [fs] and not a constant, is converted from or to
-   another type of [fs], [seen_through] it, [converted] being
-   {!converted_floats}. *)
-let converts fs converted v =
-  let constant u =
-    (is Op.Cast u && is Op.Const (nth u 0)) || constant_lanes u
-  in
-  let converted_at u =
-    let to_fs = Tbl.listed converted u in
-    (is Op.Cast u && (not (constant u)) && Dtype.mem (dtype (nth u 0)) fs)
-    || List.exists (fun dt -> Dtype.mem dt fs) to_fs
-  in
-  Dtype.mem (dtype v) fs
-  && (not (constant v))
-  && List.exists converted_at (seen_through v)
-
-(* Whether the comparison [x] reads a float that converts between types of [fs],
-   and so has its zeros hidden by [opaque_constants ~converted:fs]. *)
-let converted_operand fs converted x =
-  Op.Set.mem (op x) Op.Set.comparison
-  && List.exists (converts fs converted) (src x)
-
-(* Whether [opaque_constants ~converted:fs hidden dts] hides the constant [u]
-   that the comparison [x] reads. *)
-let hidden_constant ~converted:fs hidden dts converted x u =
-  float_constant hidden dts u
-  || (converted_operand fs converted x && float_constant Zeros fs u)
-
-(* Whether [opaque_constants ~converted:fs hidden dts] hides a constant the
-   comparison [x] reads, alone or as a lane. *)
-let hides_constant ~converted:fs hidden dts converted x =
-  let hidden = hidden_constant ~converted:fs hidden dts converted x in
-  Op.Set.mem (op x) Op.Set.comparison
-  && List.exists
-       (fun u -> hidden u || (constant_lanes u && List.exists hidden (src u)))
-       (src x)
-
-(* The floats whose conversions LLVM may read through: x86 and CUDA convert a
-   bfloat16, and CUDA a half, to float32 by its bits or an inline [cvt], and
-   then to float64 by [fpext]. *)
-let llvm_floats = Dtype.[ Float16; Bfloat16; Float32; Float64 ]
-
-(* [hide] renders a constant as a value the backend cannot see through. *)
-let opaque_constants ~hide ?(converted = []) hidden dts =
-  Pattern_matcher.fold (fun () ->
-      [
-        rule_ctx (Upat.v ~op:Op.Set.comparison ~name:"x" ()) (fun ctx m ->
-            let x = m "x" in
-            let hidden =
-              hidden_constant ~converted hidden dts ctx.converted x
-            in
-            let lane u = if hidden u then hide ctx u else ctx.%{u} in
-            let vector u = constant_lanes u && List.exists hidden (src u) in
-            let operand u =
-              if not (vector u) then lane u
-              else
-                let first, last = ctx.lang.float4_style in
-                ctx.lang.float4 (render_type ctx.lang u)
-                ^ first
-                ^ String.concat "," (List.map lane (src u))
-                ^ last
-            in
-            let hides u = hidden u || vector u in
-            if not (List.exists hides (src x)) then None
-            else
-              Option.map
-                (fun f -> f (List.map operand (src x)) (dtype x))
-                (List.assoc_opt (op x) ctx.lang.code_for_op));
-      ])
 
 (* Clang holds a [__fp16] as a storage format: C computes a selection between
    two of them, [c ? a : b], in float, and narrowing the result back quiets a
