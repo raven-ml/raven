@@ -767,7 +767,7 @@ let l2a_metadata ~baseline ~offset =
 
 (* An item of MPC's, its assets served by [files]: [(key, step, bytes)], and the
    metadata [xml] if given. *)
-let mpc_item ~id ~time ?(props = []) ?xml ?(bands = "") assets =
+let mpc_item ~id ~time ?xml ?(bands = "") assets =
   let href key = s2_blob ^ id ^ "/" ^ key ^ ".tif" in
   let asset (key, step, n, _) =
     Printf.sprintf
@@ -784,14 +784,10 @@ let mpc_item ~id ~time ?(props = []) ?xml ?(bands = "") assets =
             (s2_blob ^ id ^ "/MTD_MSIL2A.xml");
         ]
   in
-  let props =
-    String.concat ""
-      (List.map (fun (k, v) -> Printf.sprintf {|, %S: %S|} k v) props)
-  in
   let json =
     Printf.sprintf
-      {|{"type": "Feature", "id": %S, "geometry": null, "properties": {"datetime": %S%s}, "assets": {%s}}|}
-      id time props
+      {|{"type": "Feature", "id": %S, "geometry": null, "properties": {"datetime": %S}, "assets": {%s}}|}
+      id time
       (String.concat ", " (meta @ List.map asset assets))
   in
   let it =
