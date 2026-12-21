@@ -247,20 +247,17 @@ let pixels_per_metre ~by dpi =
       (Format.asprintf "%a" (Nx_array.Dtype.pp_value Float64) dpi);
   int_of_float ppm
 
-(* [png ~by ?dpi ?srgb x write] is [write encode] once [x] is checked and its
-   pixels are read, where [encode emit] gives [emit] each piece of the PNG
-   file. *)
-let png ~by ?dpi ?(srgb = false) x write =
-  let ppm = match dpi with None -> 0 | Some dpi -> pixels_per_metre ~by dpi in
-  with_pixels ~by ~channels:[ 1; 2; 3; 4 ] ~side:Image.png_max x
-    (fun b ~width ~height ~channels ->
-      write (Image.png_encode ~ppm ~srgb b ~width ~height ~channels))
-
 module Image = struct
   let decode ~name file = Fail.decode name @@ fun () -> decode_image file
 
-  let encode_png ?dpi ?srgb x sink =
-    png ~by:"Nx_io.Image.encode_png" ?dpi ?srgb x @@ fun encode -> encode sink
+  let encode_png ?dpi ?(srgb = false) x sink =
+    let by = "Nx_io.Image.encode_png" in
+    let ppm =
+      match dpi with None -> 0 | Some dpi -> pixels_per_metre ~by dpi
+    in
+    with_pixels ~by ~channels:[ 1; 2; 3; 4 ] ~side:Image.png_max x
+    @@ fun b ~width ~height ~channels ->
+    Image.png_encode ~ppm ~srgb b ~width ~height ~channels sink
 
   let encode_jpeg x sink =
     let by = "Nx_io.Image.encode_jpeg" in

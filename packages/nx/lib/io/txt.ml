@@ -372,13 +372,11 @@ let fields sep line =
 
 (* Encoding *)
 
-(* The text is written to the file in chunks of about [chunk] bytes. *)
+(* A sink gets the text in pieces of about [chunk] bytes. *)
 let chunk = 65536
 
-(* [text ~by ~sep x write] is [write encode] once [x] is checked and its
-   elements are read, where [encode emit] gives [emit] the text of [x]'s rows in
-   pieces of about [chunk] bytes. *)
-let text ~by ~sep x write =
+let encode ~sep x sink =
+  let by = "Nx_io.Text.encode" in
   let dt = Nx.dtype x in
   let print = match printer dt with Some p -> p | None -> refuse ~by dt in
   let shape = Nx.shape x in
@@ -387,10 +385,9 @@ let text ~by ~sep x write =
       (Array.length shape);
   let values = Nx.Repr.read ~by x Nx_array.to_array in
   let cols = match shape with [| _; c |] -> c | [| c |] -> c | _ -> 1 in
-  write @@ fun emit ->
   let b = Buffer.create chunk in
   let drain () =
-    emit (Buffer.contents b);
+    Sink.string sink (Buffer.contents b);
     Buffer.clear b
   in
   Array.iteri
@@ -401,9 +398,6 @@ let text ~by ~sep x write =
       if Buffer.length b >= chunk then drain ())
     values;
   drain ()
-
-let encode ~sep x sink =
-  text ~by:"Nx_io.Text.encode" ~sep x @@ fun encode -> encode (Sink.string sink)
 
 (* Decoding *)
 

@@ -45,8 +45,8 @@ let png_max = 2147483647
 let iend = 0x49454e44
 
 (* Checks the length and CRC-32 of each chunk up to IEND before [png_parse]
-   reads them, then the sides [png_parse] reads. A chunk that runs past the end
-   of [src] stops the check, and [png_parse] reports it. *)
+   reads them. A chunk that runs past the end of [src] stops the check, and
+   [png_parse] reports it. *)
 let png_probe src =
   let n = Array1.dim src in
   let rec check off =
@@ -62,10 +62,7 @@ let png_probe src =
     end
   in
   check 8;
-  let width, height, channels = Fail.stub (fun () -> png_parse src) in
-  if width > png_max || height > png_max then
-    Fail.malformed "invalid PNG image header";
-  (width, height, channels)
+  Fail.stub (fun () -> png_parse src)
 
 let png_decode src =
   let idat, length = Fail.stub (fun () -> png_idat src) in
