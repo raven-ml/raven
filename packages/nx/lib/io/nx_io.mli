@@ -474,7 +474,8 @@ module Npz : sig
 
       Raises [Invalid_argument] naming the entry, before it writes:
       - if its name is not UTF-8, starts with [/], holds a backslash, a NUL byte
-        or an empty, [.] or [..] component, or names a drive;
+        or an empty, [.] or [..] component, names a drive, or is longer than
+        65531 bytes, a zip entry's 65535 less [.npy];
       - if npy does not store its dtype. *)
 end
 

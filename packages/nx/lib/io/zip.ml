@@ -559,7 +559,12 @@ let write_entry archive w header (data : bytes) =
       push ~last:true data 0;
       (crc, !written)
 
-let valid_name name = safe_name name && String.is_valid_utf_8 name
+(* The longest name of an entry, whose length is a 16-bit field (4.4.10). *)
+let max_name = 0xffff
+
+let valid_name name =
+  safe_name name && String.is_valid_utf_8 name
+  && String.length name + String.length npy_suffix <= max_name
 
 (* Every entry has ZIP64 sizes and offset and the archive a ZIP64 end record, as
    numpy's np.savez writes them, so that no reader takes a 32-bit field at its

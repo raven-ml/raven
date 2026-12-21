@@ -58,8 +58,9 @@ val open_out : Sink.t -> out_file
 (** [open_out s] is an empty archive written to the empty sink [s]. *)
 
 val valid_name : string -> bool
-(** [valid_name name] is [true] iff [name] is valid UTF-8, relative, and free of
-    a backslash, NUL bytes, drives and empty, [.] and [..] components. *)
+(** [valid_name name] is [true] iff [name] is valid UTF-8, relative, free of a
+    backslash, NUL bytes, drives and empty, [.] and [..] components, and short
+    enough for an entry's name to hold it and [.npy]. *)
 
 val add_npy : out_file -> string -> string -> Storage.bytes -> unit
 (** [add_npy a name header data] writes the npy stream [header] then [data] as

@@ -1002,6 +1002,19 @@ let save_npz =
         (fun name ->
           invalid ~by:"Nx_io.Npz.encode" (fun () ->
               unwritten (save_npz [ (name, one) ])));
+      (* A zip name's length is a 16-bit field (APPNOTE, 4.4.10), and an entry's
+         name ends in the 4 bytes of [.npy]. *)
+      test "the longest entry name loads, and one byte more is refused"
+        (fun () ->
+          let longest = String.make 65531 'w' in
+          equal (list string) [ longest ]
+            (Archive.names
+               (Nx_io_unix.load
+                  (saved ".npz" save_npz [ (longest, one) ])
+                  Nx_io.Npz.decode
+               |> Result.error_to_failure));
+          invalid ~by:"Nx_io.Npz.encode" (fun () ->
+              unwritten (save_npz [ (longest ^ "w", one) ])));
       test "a dtype npy lacks is refused, naming the entry" (fun () ->
           raises_match
             (Exn.invalid_arg ~sub:"Nx_io.Npz.encode: w: npy has no bfloat16")
