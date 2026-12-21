@@ -1214,6 +1214,15 @@ let save_tests =
         refused_save (fun p ->
             Nx_io_unix.save p (Nx_io.Tiff.encode ~tile s)
             |> Result.error_to_failure));
+    (* The bytes of the first two wrap an [int], the first's to 0. *)
+    cases "refuses a tile of a side past a LONG or of too many samples"
+      ~id:(fun (a, b) -> Printf.sprintf "%d by %d" a b)
+      [ (1 lsl 40, 1 lsl 40); (1 lsl 31, 1 lsl 31); (1 lsl 32, 16) ]
+      (fun tile ->
+        let x = Nx.zeros Nx.uint8 [| 1; 1; 1 |] in
+        refused_save (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode ~tile x)
+            |> Result.error_to_failure));
     cases "refuses a tag it cannot write, naming it" ~id:fst
       [
         ("the save's own", [ (259, T.Short [| 8 |]) ]);

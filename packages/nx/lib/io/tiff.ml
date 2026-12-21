@@ -916,7 +916,15 @@ let encode ?tile ?(compression = Uncompressed) ?(tags = []) x sink =
       Fail.invalid_argf "%s: tiles of %d by %d, whose sides are not multiples \
                          of 16"
         by r k
-  | _ -> ());
+  | Some (r, k) when r > classic_max || k > classic_max ->
+      Fail.invalid_argf "%s: tiles of %d by %d, a LONG holds at most %d a side"
+        by r k classic_max
+  | Some (r, k) ->
+      (* So a tile's bytes, which [copy] writes unchecked, wrap no [int]. *)
+      Option.iter
+        (Fail.invalid_argf "%s: tiles: %s" by)
+        (L.refusal [| r; k; c |])
+  | None -> ());
   check_tags tags;
   let bytes = bits / 8 in
   let row = w * c * bytes in

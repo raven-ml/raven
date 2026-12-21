@@ -1265,10 +1265,10 @@ module Tiff : sig
         nowhere in the new one.
 
       Raises [Invalid_argument] if TIFF does not store [x]'s dtype or shape, or
-      a tile's side is not a positive multiple of 16, and naming the tag if a
-      tag is not a SHORT, is the encoder's own or is given twice, or holds no
-      value or one its type does not, such as a [Float] of 0.1, before it
-      writes. *)
+      a tile's side is not a positive multiple of 16 below 2{^ 32} or a tile
+      holds more than 2{^ 53} samples, and naming the tag if a tag is not a
+      SHORT, is the encoder's own or is given twice, or holds no value or one
+      its type does not, such as a [Float] of 0.1, before it writes. *)
 end
 
 (** {1:hdf5 HDF5}
