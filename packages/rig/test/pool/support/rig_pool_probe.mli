@@ -72,7 +72,7 @@ val first_calls :
 (** {1:observed Jobs observed from another domain} *)
 
 val reset : unit -> unit
-(** [reset ()] clears what {!hold} and {!counted} recorded. *)
+(** [reset ()] clears what {!hold} recorded. *)
 
 val hold : ?kind:kind -> only_worker:bool -> unit -> bool
 (** [hold ~kind ~only_worker ()] runs a job of two chunks on two threads whose
@@ -86,18 +86,10 @@ val hold_arrived : unit -> int
 val hold_release : unit -> unit
 (** [hold_release ()] releases {!hold}'s chunks. *)
 
-val counted :
-  ?kind:kind -> threads:int -> total:int64 -> chunks:int64 -> unit -> unit
-(** [counted ~kind ~threads ~total ~chunks ()] runs that job, counting its
-    calls. *)
-
 val meet : kind -> bool
 (** [meet kind] runs a job of [kind] of two chunks on two threads whose chunks
     wait for each other, and is whether they met: whether two threads ran them
     at once. A chunk gives up waiting after the probe's patience. *)
-
-val counted_calls : unit -> int
-(** [counted_calls ()] is the calls {!counted} made since {!reset}. *)
 
 (** {1:waits Waits within a job} *)
 

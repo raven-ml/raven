@@ -404,10 +404,9 @@ value rig_pool_test_first_calls(value v_blocking, value v_threads,
   CAMLreturn(result);
 }
 
-/* Held and counted jobs, observed from another domain */
+/* Held jobs, observed from another domain */
 
 static _Atomic int hold_arrived, hold_released;
-static _Atomic int64_t counted_calls;
 
 /* Every chunk waits for [rig_pool_test_hold_release]; with [only_worker], the
    two chunks first meet, then the worker's alone waits. */
@@ -431,7 +430,6 @@ value rig_pool_test_reset(value unit) {
   (void)unit;
   atomic_store(&hold_arrived, 0);
   atomic_store(&hold_released, 0);
-  atomic_store(&counted_calls, 0);
   return Val_unit;
 }
 
@@ -458,24 +456,6 @@ value rig_pool_test_hold_release(value unit) {
   return Val_unit;
 }
 
-static void counted(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)lo;
-  (void)hi;
-  (void)worker;
-  (void)ctx;
-  atomic_fetch_add(&counted_calls, 1);
-}
-
-value rig_pool_test_counted(value v_blocking, value v_threads, value v_total,
-                            value v_chunks) {
-  int blocking = Bool_val(v_blocking), threads = Int_val(v_threads);
-  int64_t total = Int64_val(v_total), chunks = Int64_val(v_chunks);
-  caml_enter_blocking_section();
-  run_job(blocking, threads, total, chunks, counted, NULL);
-  caml_leave_blocking_section();
-  return Val_unit;
-}
-
 /* The two chunks wait for each other: they meet only if two threads run
    them at once. */
 static void meet(int64_t lo, int64_t hi, int worker, void *ctx) {
@@ -498,11 +478,6 @@ value rig_pool_test_meet(value v_blocking) {
   run_job(blocking, 2, 2, 2, meet, (void *)&arrived);
   caml_leave_blocking_section();
   return Val_bool(atomic_load(&arrived) == 2);
-}
-
-value rig_pool_test_counted_calls(value unit) {
-  (void)unit;
-  return Val_long(atomic_load(&counted_calls));
 }
 
 /* Waits within a job */

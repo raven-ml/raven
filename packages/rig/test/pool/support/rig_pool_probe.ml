@@ -53,17 +53,9 @@ let hold ?(kind = Compute) ~only_worker () = hold_raw (blocking kind) ~only_work
 external hold_arrived : unit -> int = "rig_pool_test_hold_arrived"
 external hold_release : unit -> unit = "rig_pool_test_hold_release"
 
-external counted_raw : bool -> threads:int -> total:int64 -> chunks:int64 -> unit
-  = "rig_pool_test_counted"
-
-let counted ?(kind = Compute) ~threads ~total ~chunks () =
-  counted_raw (blocking kind) ~threads ~total ~chunks
-
 external meet_raw : bool -> bool = "rig_pool_test_meet"
 
 let meet kind = meet_raw (blocking kind)
-
-external counted_calls : unit -> int = "rig_pool_test_counted_calls"
 
 (* Waits within a job *)
 
