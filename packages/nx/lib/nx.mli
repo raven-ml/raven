@@ -4202,9 +4202,9 @@ val istft :
     [step] and [win] is [z]: each frame inverted by {!irfft}, multiplied by
     [win], summed back where it was taken, and divided by the sum of [win]'s
     squares landing there. [[…; frames; window / 2 + 1]] gives
-    [[…; (frames - 1) step + window]], or [length] samples, cut or extended
-    with zeros. A sample every frame's [win] holds at zero carries nothing and
-    is [0.]: under the default taper, sample [0].
+    [[…; (frames - 1) step + window]], or [length] samples, cut or extended with
+    zeros. A sample every frame's [win] holds at zero carries nothing and is
+    [0.], as sample [0] is under the default taper.
 
     Raises [Invalid_argument] if [z] has fewer than two axes, [window] is below
     [1], [step] is outside [[1, window]], the last axis is not
