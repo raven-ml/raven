@@ -1,5 +1,18 @@
 (test
  (package rig)
  (name test_amdgpu)
+ (modules test_amdgpu)
  (libraries rig_amd rig_amd_abi rig_amd_amdgpu rig_gpu_support rig_support unix
   windtrap))
+
+; The path's stubs, linked into a bytecode program: an external whose stub is
+; missing on some system fails its link there.
+
+(test
+ (package rig)
+ (name test_amdgpu_byte)
+ (modules test_amdgpu_byte)
+ (modes byte_complete)
+ (libraries rig_amd_amdgpu windtrap)
+ (action
+  (run %{dep:test_amdgpu_byte.bc.exe})))
