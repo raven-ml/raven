@@ -2955,12 +2955,20 @@ let law_amd_bits (amd : Support.backend) c =
   cover "float64" (accumulator c.cd = f64);
   cover "paged" (c.page > 0);
   cover "masked by loads" (c.mask = Docs || c.mask = Causal_docs);
-  cover "rescored" (c.rescore <> No_score);
   cover "a mask past a launch's planes" (c.mask = Wide);
   cover "a score past a launch's planes"
     (c.rescore = Wide_bias || c.rescore = Wide_score);
-  cover "a keep" (c.keep <> Keep_all);
-  cover "a score and a keep" (c.rescore <> No_score && c.keep <> Keep_all);
+  List.iter
+    (fun (name, acc) ->
+      let has what x =
+        cover (Printf.sprintf "%s in %s" what name) (accumulator c.cd = acc && x)
+      in
+      has "a mask" (c.mask <> No_mask);
+      has "a score rewritten" (c.rescore <> No_score);
+      has "a keep" (c.keep <> Keep_all);
+      has "a mask, a score rewritten and a keep"
+        (c.mask <> No_mask && c.rescore <> No_score && c.keep <> Keep_all))
+    [ ("float32", D.Any D.Float32); ("float64", f64) ];
   cover "32 axes" (c.axes > 0);
   cover "rows past a tile" (c.g * c.tq > 64);
   cover "columns past a float32 tile" (c.cdv > 128);

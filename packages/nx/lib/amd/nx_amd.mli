@@ -676,8 +676,10 @@ include Nx_kernel.S
     {!Nx_kernel.Prog.Log}'s. A value at a pair hidden from a row or dropped,
     finite or not, never reaches its [o]; one at a kept pair counts whatever its
     score. So a row's bits depend on its own pairs, [dk], [dv] and the dtypes
-    alone: they are nx.cpu's where nx.cpu splits no row's keys into spans, but
-    for a NaN's sign and payload.
+    alone. This is nx.cpu's arithmetic over one span of keys: a row has nx.cpu's
+    bits, but for a NaN's sign and payload, where nx.cpu reads its keys in one
+    span, and is within nx.cpu's bounds where nx.cpu splits them, as it does in
+    a call of few rows over more than 512 keys.
 
     {2:attention_bounds Bounds}
 
@@ -707,15 +709,19 @@ include Nx_kernel.S
     float32, and 32 and 64 in float64. No launch splits a row's keys, so a call
     of few rows computes on as few compute units, however many its keys.
 
-    The program's output 0 and output 2, each unless it is the constant [true],
-    are mapped before it into a byte a pair, over the axes they vary along, and
-    output 1, unless it is the score, into an accumulator element a pair, after
-    a launch that stores the scores it reads. A row's pairs there take whole
-    blocks of 64 keys. These take workspace, beside what [map] takes for each.
+    The program's outputs take workspace before it: output 0 and output 2, each
+    unless it is the constant [true], a byte a pair, and output 1, unless it is
+    the score, an accumulator element a pair, 4 bytes or 8. Each has an element
+    for each index of the axes it varies along and, along the keys, for whole
+    blocks of 64. [map] computes them, with the workspace it states, an output 1
+    that reads the score in place over the scores, which a launch stores first.
+
     Where they would pass 64 MiB, the call goes in {e bands} of its lead
     indices, key heads, query heads or rows, halved until each band's fit or it
     holds one row, in order in the one submission. A band adds its launches and
-    changes no bit. *)
+    changes no bit. So no call is too large for them: one whose single row
+    passes 64 MiB takes a workspace of its own, and raises {!Rig.Out_of_memory}
+    where [d] lacks it. *)
 
 (**/**)
 
