@@ -108,30 +108,31 @@ val host : t
     stop and moves its collected memory, and may raise what either raises
     ({!section-stops}). It is [Error] while the driver's stop
     ({!Rig_edge.Driver.val-stop}) has not returned. Every open is [Error] while
-    65,535 devices hold every device slot: an open that finds every slot held
-    first runs a collection and returns the memory collected on every device
-    ({!section-reclaim}), then takes a slot that this freed.
+    65,535 devices hold every device slot: an open that finds every device slot
+    held first runs a collection and returns the memory collected on every
+    device ({!section-reclaim}), then takes one that this freed.
 
-    A device holds a slot of the process's 65,535, a bound that comes from a
-    point fitting an OCaml int ({!Point}). It holds its slot while it is open,
-    while memory of it or a value its submissions keep remains to return, and
-    while it is lost and has not stopped ({!section-stops}). A device that never
-    stops, the process's first {!failure}, a device whose timeline passed
-    2{^ 46} and one whose memory an asynchronous exception leaked
-    ({!section-errors}) hold theirs for the rest of the process. A device that
-    opens takes a free slot, and its values go on past every value the slot's
-    earlier devices were given, so the number of opens a process makes has no
-    bound. Each open still costs what its driver keeps for the process, as the
-    driver's documentation states. The GPU drivers keep a few dozen bytes of C
-    state per open. A device whose driver declares [maps_host]
-    ({!Rig_edge.type-facts}) reads the words its queue waits on through one
-    mapping, made at its first such wait and kept until it stops. Another
-    device, or a wait on a word of its driver's own ({!Rig_edge.type-opener}),
-    takes a borrow of the word instead, and keeps one for each slot it waits on,
-    of the slot's device it waited on last. A word of a driver's own goes back
-    once its device has left its slot and those borrows are collected, as other
-    memory does ({!section-reclaim}). A device lost before it reached every
-    value it was given leaves its slot too, and keeps its record for the rest of
+    A device holds a {e device slot} of the process's 65,535, a bound that comes
+    from a point fitting an OCaml int ({!Point}). It holds its device slot while
+    it is open, while memory of it or a value its submissions keep remains to
+    return, and while it is lost and has not stopped ({!section-stops}). A
+    device that never stops, the process's first {!failure}, a device whose
+    timeline passed 2{^ 46} and one whose memory an asynchronous exception
+    leaked ({!section-errors}) hold theirs for the rest of the process. A device
+    that opens takes a free device slot, and its values go on past every value
+    the slot's earlier devices were given, so the number of opens a process
+    makes has no bound. Each open still costs what its driver keeps for the
+    process, as the driver's documentation states. The GPU drivers keep a few
+    dozen bytes of C state per open. A device whose driver declares [maps_host]
+    ({!Rig_edge.type-facts}) reads the timeline words its queue waits on
+    ({!section-timeline}) through one mapping, made at its first such wait and
+    kept until it stops. Another device, or a wait on a timeline word of its
+    driver's own ({!Rig_edge.type-opener}), takes a borrow of the word instead,
+    and keeps one for each device slot it waits on, of the slot's device it
+    waited on last. A timeline word of a driver's own goes back once its device
+    has left its device slot and those borrows are collected, as other memory
+    does ({!section-reclaim}). A device lost before it reached every value it
+    was given leaves its device slot too, and keeps its record for the rest of
     the process, which its dropped points raise {!Lost} with.
 
     An exception raised inside an open, by the opener's [make] or
@@ -205,13 +206,13 @@ val close : t -> unit
 
 (** {2:properties Properties}
 
-    A device's properties are set when it opens, and keep their values once
-    it is lost. A device's properties, timeline and reason live as long as
-    the program holds the device. Its points name it until a later device
-    takes its slot ({!Point.val-device}), and answer {!Point.wait} and
-    {!Point.reached} for good. Its driver's stop releases what the device
-    needs only to run work, such as its queues, and once its work has ended
-    rig gives back its mappings of other devices' words and memory. *)
+    A device's properties are set when it opens, and keep their values once it
+    is lost. A device's properties, timeline and reason live as long as the
+    program holds the device. Its points name it until a later device takes its
+    device slot ({!Point.val-device}), and answer {!Point.wait} and
+    {!Point.reached} for good. Its driver's stop releases what the device needs
+    only to run work, such as its queues, and once its work has ended rig gives
+    back its mappings of other devices' timeline words and memory. *)
 
 val name : t -> string
 (** [name d] is [d]'s name for people: its opener's [name], with
@@ -455,8 +456,9 @@ val reaches : t -> t -> bool
     for a copy or fill the host makes, in the order the device accepts the work,
     whichever domain submits it. The device's {e submitted} value is the last
     value assigned on its timeline ({!submitted}). A device reports the values
-    it has reached ({!signaled}), and a lost device may report more
-    ({!section-loss}).
+    it has reached ({!signaled}) in its {e timeline word}, eight bytes of memory
+    that hold the last value it reported and that other devices' queues may wait
+    on ({!Rig_edge}). A lost device may report more ({!section-loss}).
 
     A driver may hold submitted work until it is {e committed}, released by
     the driver to the device, and a device runs only committed work. Every
@@ -481,7 +483,7 @@ module Point : sig
 
   val device : t -> device option
   (** [device p] is [Some d], [p]'s device [d], until [d] has stopped and a
-      later device took its slot ({!section-opening}), and [None] from
+      later device took its device slot ({!section-opening}), and [None] from
       then on. It is [None] from the start for the point {!submitted} gives
       on a device with no work submitted. *)
 
@@ -499,18 +501,18 @@ module Point : sig
       rest of its command buffer, at most 255 values, which [Rig_metal] states
       when it ends. While it blocks it releases the domain lock
       ({!section-domains}). It returns at once for a point its device reached
-      before a loss, whatever device its slot holds now.
+      before a loss, whatever device its device slot holds now.
 
       Raises {!Lost} if the device was lost before it reached [p]'s value,
       or is lost during the wait before it does. *)
 
   val reached : t -> bool
-  (** [reached p] is [true] iff [p]'s device has reached [p]'s value, as
-      {!wait} would find it, also once a later device took [p]'s slot.
-      Otherwise it commits the device's work as {!wait} does, so a loop on
-      it ends once that work runs. The commit waits for no work. It waits up
-      to 200 ms for another submit or commit on the device, and blocks while
-      a driver that declares [may_block] commits.
+  (** [reached p] is [true] iff [p]'s device has reached [p]'s value, as {!wait}
+      would find it, also once a later device took [p]'s device slot. Otherwise
+      it commits the device's work as {!wait} does, so a loop on it ends once
+      that work runs. The commit waits for no work. It waits up to 200 ms for
+      another submit or commit on the device, and blocks while a driver that
+      declares [may_block] commits.
 
       Raises {!Lost} if the device was lost before it reached [p]'s value. *)
 
@@ -535,10 +537,10 @@ module Point : sig
   val submitted : device -> t
   (** [submitted d] is the point of the last value submitted on [d]
       ({!Rig.submitted}). It is reached once all the work submitted on [d]
-      before the call is done, at once on {!host}, whose work is done when
-      its submit returns. For a device with no work submitted since it
-      opened, also one that took the slot of a lost device, it is a point
-      whose {!val-device} is [None], reached at once. *)
+      before the call is done, at once on {!host}, whose work is done when its
+      submit returns. For a device with no work submitted since it opened, also
+      one that took the device slot of a lost device, it is a point whose
+      {!val-device} is [None], reached at once. *)
 
   val pp : Format.formatter -> t -> unit
   (** [pp] formats a point as [NAME:v], or [ended:v] once {!val-device} is
@@ -548,8 +550,8 @@ end
 val submitted : t -> int
 (** [submitted d] is the last value assigned on [d]'s timeline
     ({!section-timeline}), or, before any, the value [d]'s timeline started
-    after: [0] for a device that took a slot no device took before, and the
-    last value the slot's earlier device was given otherwise. It never
+    after: [0] for a device that took a device slot no device took before, and
+    the last value the slot's earlier device was given otherwise. It never
     decreases. *)
 
 val signaled : t -> int
@@ -790,14 +792,14 @@ val word : int
 
 (** {2:hangs Hangs}
 
-    rig keeps a clock per device: how long its word has stood still, as waits
-    read it. The clock starts again when a wait finds that the word moved, or
-    that work was committed to the device after its word reached all its earlier
-    work. A wait whose device's clock has passed 200 ms sleeps in the driver
-    between reads, and looks at each device whose work the device's queue waits
-    for: one whose own clock has passed 200 ms is asked for a fault its driver
-    recorded, so the loss spreads ({!section-loss}) though no wait is on that
-    device.
+    rig keeps a clock per device: how long its timeline word has stood still, as
+    waits read it. The clock starts again when a wait finds that the timeline
+    word moved, or that work was committed to the device after its timeline word
+    reached all its earlier work. A wait whose device's clock has passed 200 ms
+    sleeps in the driver between reads, and looks at each device whose work the
+    device's queue waits for: one whose own clock has passed 200 ms is asked for
+    a fault its driver recorded, so the loss spreads ({!section-loss}) though no
+    wait is on that device.
 
     rig loses no device for the time its work runs, unless its driver declares a
     {e hang bound}, [hang_ms] in {!Rig_edge.type-facts}, as a GPU driven over
@@ -832,28 +834,27 @@ val word : int
     by then, and otherwise at the first {!close} or {!free_cache} of it,
     {!Buffer.create} or {!Buffer.borrow} on it, or round of reclamation
     ({!section-reclaim}) after it has stopped. A device that never reports that
-    value keeps them for the life of the process. A device whose driver keeps
-    its word of its own ({!Rig_edge.type-facts}) reports a value only when rig
+    value keeps them for the life of the process. A device whose timeline word
+    is its driver's own ({!Rig_edge.type-facts}) reports a value only when rig
     reads that word: at its stop, at {!signaled}, and at the calls that move its
     collected memory. Until such a read, rig counts it as not stopped.
 
-    From its loss on, a device's stop is {e owed} until a call runs it.
-    Only {!close}, after waiting for the device's driver calls in flight
-    and the host's writes into its [Mapped] memory ({!Buffer.write}), and an
-    open of the device's name ({!section-opening}), once none is in
-    flight, run it. No other call does: neither the call that lost the
-    device, nor a use of it, nor {!lose}, nor {!fail}, nor reclamation. A
-    lost device that is never closed keeps its stop owed, and with it its
-    memory, its slot and the values its submissions keep. Until its stop, the
-    work its driver took may go on running: a GPU driven over PCI, with no
-    kernel driver to end its work, may keep running it, reading and writing
-    the memory it addresses. So a program that has no more use for a lost
-    device closes it, and the device's memory returns once it has stopped.
-    A GPU driven over PCI whose memory another GPU maps still, or may still
-    write, stays taken past its stop, its own work ended: an open of its name
-    is [Error] until that GPU's mapping of the memory has gone and it can no
-    longer write it, so that no open resets the GPU and gives that memory out
-    meanwhile.
+    From its loss on, a device's stop is {e owed} until a call runs it. Only
+    {!close}, after waiting for the device's driver calls in flight and the
+    host's writes into its [Mapped] memory ({!Buffer.write}), and an open of the
+    device's name ({!section-opening}), once none is in flight, run it. No other
+    call does: neither the call that lost the device, nor a use of it, nor
+    {!lose}, nor {!fail}, nor reclamation. A lost device that is never closed
+    keeps its stop owed, and with it its memory, its device slot and the values
+    its submissions keep. Until its stop, the work its driver took may go on
+    running: a GPU driven over PCI, with no kernel driver to end its work, may
+    keep running it, reading and writing the memory it addresses. So a program
+    that has no more use for a lost device closes it, and the device's memory
+    returns once it has stopped. A GPU driven over PCI whose memory another GPU
+    maps still, or may still write, stays taken past its stop, its own work
+    ended: an open of its name is [Error] until that GPU's mapping of the memory
+    has gone and it can no longer write it, so that no open resets the GPU and
+    gives that memory out meanwhile.
 
     A call that runs a stop takes the time of the driver's stop, and raises
     again any exception other than a fault that escapes it. Once the stop has
@@ -918,17 +919,17 @@ val word : int
     from the cache to reuse: an exception once the driver's call returned leaves
     it to return as it would have, once unreachable or at the device's stop, and
     loses no device. A device whose memory such an exception leaked keeps its
-    slot ({!section-opening}) for the rest of the process. One that interrupts a
-    driver's stop ({!section-stops}) may leave that device never stopped,
-    holding its memory and its slot for the rest of the process.
+    device slot ({!section-opening}) for the rest of the process. One that
+    interrupts a driver's stop ({!section-stops}) may leave that device never
+    stopped, holding its memory and its device slot for the rest of the process.
 
     rig blocks every signal on the calling thread, but those a fault raises
     ([SIGSEGV], [SIGBUS], [SIGFPE], [SIGILL], [SIGTRAP], [SIGABRT] and
     [SIGSYS]), across each call it makes to a driver or an io library but the
-    reads of a word or an address and the check of a peer, which wait for
-    nothing, and the driver unblocks them only inside its waits. A signal that
-    comes while such a call runs outside its waits is delivered at the call's
-    next wait or once the call has returned, so its handler, a Ctrl-C's
+    reads of a timeline word or an address and the check of a peer, which wait
+    for nothing, and the driver unblocks them only inside its waits. A signal
+    that comes while such a call runs outside its waits is delivered at the
+    call's next wait or once the call has returned, so its handler, a Ctrl-C's
     [Sys.Break] included, never ends the call there. One that comes during a
     driver's wait runs its handler before the wait returns, and its exception
     ends the call as an asynchronous one. Reclamation ({!section-reclaim})
@@ -953,21 +954,19 @@ val word : int
     included, ends that call there as an asynchronous one.
 
     A driver changes the memory and code that a device's work uses when it
-    allocates, maps or gives back memory, and when it loads, looks up or
-    unloads code. An exception other than a fault that escapes the driver
-    during such a change may leave it half done. rig then loses the device,
-    with the exception's text as the reason ({!Lost}), and raises the
-    exception again. Calls that allocate, borrow, load or ask for a
-    function ({!Image.resolve}) make such changes, and so do reclamation
-    ({!section-reclaim}), on whichever device's memory returns, and a
-    submit that gives back its device's mappings of other devices' words
-    ({!section-opening}). An
-    asynchronous exception from any of these calls may therefore lose a
-    device. Every other exception leaves the device serving later calls,
-    such as one that interrupts a wait ({!section-domains}), one from an io
-    library's call, the [Invalid_argument] of a function the device cannot
-    run ({!Image.resolve}), and that of a call made inside a lock
-    ({!section-domains}). *)
+    allocates, maps or gives back memory, and when it loads, looks up or unloads
+    code. An exception other than a fault that escapes the driver during such a
+    change may leave it half done. rig then loses the device, with the
+    exception's text as the reason ({!Lost}), and raises the exception again.
+    Calls that allocate, borrow, load or ask for a function ({!Image.resolve})
+    make such changes, and so do reclamation ({!section-reclaim}), on whichever
+    device's memory returns, and a submit that gives back its device's mappings
+    of other devices' timeline words ({!section-opening}). An asynchronous
+    exception from any of these calls may therefore lose a device. Every other
+    exception leaves the device serving later calls, such as one that interrupts
+    a wait ({!section-domains}), one from an io library's call, the
+    [Invalid_argument] of a function the device cannot run ({!Image.resolve}),
+    and that of a call made inside a lock ({!section-domains}). *)
 
 exception Lost of t * string
 (** [Lost (d, why)] is raised by a use that the loss of [d] makes invalid
@@ -1066,8 +1065,8 @@ val failure : unit -> string option
     done, also when they then raise {!Lost}. {!free_cache} moves memory on its
     device, reclamation on every device, and a {!close}, and an open of a lost
     device's name, on the device they end. The first of these moves after a
-    device left its slot also moves memory on the devices that map its timeline
-    word, where that is a word of its driver's own. Each of these moves first
+    device left its device slot also moves memory on the devices that map its
+    timeline word, where that is its driver's own. Each of these moves first
     releases the keeps collected on any device ({!Buffer.val-keep}), and moves
     the memory and lets go of the kept values collected on any device whose stop
     returned, such as a closed one. Moving collected memory whose work is done
@@ -1528,16 +1527,16 @@ module Buffer : sig
 
   val unborrow : ?why:string -> t -> bool
   (** [unborrow ~why b] tries to end the borrow [b] early, and is [false],
-      changing nothing, if a claim or a hold through the borrow or one of its
-      views keeps it, such as a host access or a submit on another domain, or a
-      prepared submission that names it ({!val-keep}). Otherwise every live
-      buffer of the borrow, its views included, is dead with the reason [why]
-      (["unborrowed"] by default), which {!dead} then answers, the memory and
-      its other buffers live on, the borrow's hold of its mapping ends as at its
-      collection, and it is [true]. Claims of the memory through its other
-      buffers neither refuse it nor see it, and a take or free of the memory on
-      another domain waits for the unborrow. A program ends a borrow to unlock
-      host memory it keeps.
+      changing nothing, if a claim through the borrow or one of its views keeps
+      it, such as a host access or a submit on another domain, or a prepared
+      submission that names it ({!val-keep}). Otherwise every live buffer of the
+      borrow, its views included, is dead with the reason [why] (["unborrowed"]
+      by default), which {!dead} then answers, the memory and its other buffers
+      live on, the borrow's hold of its mapping ends as at its collection, and
+      it is [true]. Claims of the memory through its other buffers neither
+      refuse it nor see it, and a take or free of the memory on another domain
+      waits for the unborrow. A program ends a borrow to unlock host memory it
+      keeps.
 
       Raises [Invalid_argument] if [b] is dead, is not a borrow on a device
       other than its memory's owner, or is a view of part of one. *)
@@ -2959,8 +2958,8 @@ val changes : t -> int
     {!lost}[ d] changes. [nx.top] sums it over a set's devices. *)
 
 val devices : unit -> t list
-(** [devices ()] are {!host} then, in slot order, each device that holds a
-    slot ({!section-opening}), lost ones included. A device that left its
+(** [devices ()] are {!host} then, in device slot order, each device that holds
+    one ({!section-opening}), lost ones included. A device that left its device
     slot, as a closed one does once nothing of it remains to return, is not
     among them. [rig.top] lists them as the instances of its observer. *)
 
