@@ -456,6 +456,10 @@ external ready_fn : unit -> nativeint = "caml_rig_remote_link_ready_fn"
 external release_rail_c : nativeint -> int -> unit
   = "caml_rig_remote_link_release_rail"
 
+external watch_forks : unit -> unit = "caml_rig_remote_link_watch_forks"
+
+let () = watch_forks ()
+
 (* Locks
 
    A link's two locks are never nested ([next] and [answer]). Each counts

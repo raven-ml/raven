@@ -201,18 +201,29 @@ static inline void hook(enum rig_remote_link_point at, int waiting) {
 }
 
 #ifndef _WIN32
-static pthread_once_t rails_once = PTHREAD_ONCE_INIT;
-static int rails_fork_error;
 static void rails_before_fork(void) { pthread_mutex_lock(&rails_mu); }
 static void rails_after_fork(void) { pthread_mutex_unlock(&rails_mu); }
 static void rails_child(void) {
   live_rails = NULL;
   pthread_mutex_unlock(&rails_mu);
 }
-static void rails_atfork(void) {
-  rails_fork_error = pthread_atfork(rails_before_fork, rails_after_fork, rails_child);
-}
 #endif
+
+/* Registers the rails' fork handlers, from Link's initialiser, before any
+   rail takes [rails_mu]. A toplevel that loads the library twice runs the
+   initialiser twice; the second registers nothing, since handlers
+   registered twice would take [rails_mu] twice before a fork. */
+value caml_rig_remote_link_watch_forks(value unit) {
+  (void)unit;
+#ifndef _WIN32
+  static atomic_int watching;
+  if (atomic_exchange(&watching, 1)) return Val_unit;
+  int e = pthread_atfork(rails_before_fork, rails_after_fork, rails_child);
+  if (e != 0)
+    caml_fatal_error("rig.remote: pthread_atfork failed with error %d", e);
+#endif
+  return Val_unit;
+}
 
 /* Time */
 
@@ -1797,10 +1808,6 @@ value caml_rig_remote_link_rail(value vl, value id, value send, value receive,
   CAMLlocal1(areas);
   struct rig_remote_link *l = Link_val(vl);
   int forked = rig_remote_forked(l->job);
-#ifndef _WIN32
-  pthread_once(&rails_once, rails_atfork);
-  if (rails_fork_error != 0) caml_failwith("rail: cannot register fork handlers");
-#endif
   areas = caml_alloc_small(3, 0);
   Store_field(areas, 0, out);
   Store_field(areas, 1, in);
