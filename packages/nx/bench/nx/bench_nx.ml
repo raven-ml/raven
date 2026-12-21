@@ -1786,11 +1786,12 @@ let quant_rows =
           Value (Nx_quant.apply_experts ~ids (next ws turn) x));
     ]
 
-(* Ragged arrays: a take of every row of a text column in a scrambled order,
-   as a join or a sort gathers a column of strings, and the ids that group the
-   short texts, as a group-by or a join on text keys numbers them. 64K short
-   texts of 4 to 20 bytes, as names and codes are, and 1K long ones of 512 to
-   1536 bytes, drawn once from a fixed seed. *)
+(* Ragged arrays: a take of every row of a text column in a scrambled order, as
+   a join or a sort gathers a column of strings, the ids that group the short
+   texts, as a group-by or a join on text keys numbers them, and their ranks, as
+   a sort by a text column orders them. 64K short texts of 4 to 20 bytes, as
+   names and codes are, and 1K long ones of 512 to 1536 bytes, drawn once from a
+   fixed seed. *)
 let texts n lo hi () =
   let rs = Random.State.make [| 13 |] in
   let ss =
@@ -1820,7 +1821,8 @@ let floats () =
     (Nx.create D.Float64 [| 1_000_000 |] v)
 
 (* 64 texts of 64 KiB that differ only in their last byte, of 8 values, as long
-   values with a common header do: a dictionary encoder groups them. *)
+   values with a common header do: a dictionary encoder groups them, and a sort
+   ranks them. *)
 let shared_prefix () =
   let prefix = String.make (65536 - 1) 'x' in
   Nx_ragged.of_strings
@@ -1851,6 +1853,10 @@ let ragged_rows =
       Thumper.bench_with_setup "ids-f64-1M-rows-of-1" ~setup:floats ids;
       Thumper.bench_with_setup "groups-text-64-of-64KiB-one-prefix"
         ~setup:shared_prefix (fun r -> Nx_ragged.unique r);
+      Thumper.bench_with_setup "rank-text-64K-of-4-to-20B"
+        ~setup:(texts 65536 4 20) (fun (_, r) -> Nx_ragged.rank r);
+      Thumper.bench_with_setup "rank-text-64-of-64KiB-one-prefix"
+        ~setup:shared_prefix Nx_ragged.rank;
     ]
 
 (* Nx.attention as a model calls it: a causal prefill of 8 heads of 1024 queries

@@ -1486,6 +1486,18 @@ let int32s_after p =
     (int64s (Array.of_list lengths))
     (Nx.create Nx.int32 [| Array.length values |] values)
 
+type rows = Rows : ('v, 's, Nx.host) Nx_ragged.t -> rows
+
+(* The rows of [tails] after prefixes whose lengths straddle the rounds' ends,
+   as texts and as int32s. *)
+let long_prefixes =
+  List.map
+    (fun p -> (Printf.sprintf "%d bytes" p, fun () -> Rows (texts_after p)))
+    [ 63; 64; 65; 150; 191; 192; 193; 300; 447; 448; 449; 700; 959; 960; 961 ]
+  @ List.map
+      (fun p -> (Printf.sprintf "%d int32s" p, fun () -> Rows (int32s_after p)))
+      [ 15; 16; 17; 40; 47; 48; 49; 80; 111; 112; 113 ]
+
 (* Rows of 1, 2, 1 and 1 cells of [[1; 2]], [[1; 3]], [[1; 2]; [0; 0]] and [[1;
    2]]. *)
 let several_elements () =
@@ -1515,35 +1527,9 @@ let unique_group =
           cover_texts ss;
           same_groups (first_appearance ss) (Nx_ragged.of_strings ss));
       cases "rows that share a long prefix group by the elements after it"
-        ~id:fst
-        (List.map
-           (fun p ->
-             ( Printf.sprintf "%d bytes" p,
-               fun () -> same_groups [| 0L; 1L; 0L; 2L; 1L |] (texts_after p) ))
-           [
-             63;
-             64;
-             65;
-             150;
-             191;
-             192;
-             193;
-             300;
-             447;
-             448;
-             449;
-             700;
-             959;
-             960;
-             961;
-           ]
-        @ List.map
-            (fun p ->
-              ( Printf.sprintf "%d int32s" p,
-                fun () -> same_groups [| 0L; 1L; 0L; 2L; 1L |] (int32s_after p)
-              ))
-            [ 15; 16; 17; 40; 47; 48; 49; 80; 111; 112; 113 ])
-        (fun (_, check) -> check ());
+        ~id:fst long_prefixes (fun (_, rows) ->
+          let (Rows r) = rows () in
+          same_groups [| 0L; 1L; 0L; 2L; 1L |] r);
       (* NaNs of each payload and sign, as order keys make them one key. *)
       test "NaNs of any payload are one key in a row" (fun () ->
           let nans =
@@ -1602,6 +1588,12 @@ let rank_group =
           equal (array int64)
             (model_ranks String.compare ss)
             (Nx.to_array (Nx_ragged.rank (Nx_ragged.of_strings ss))));
+      (* The row that ends at the prefix ranks first, then tail 0, then 1. *)
+      cases "rows that share a long prefix rank by the elements after it"
+        ~id:fst long_prefixes (fun (_, rows) ->
+          let (Rows r) = rows () in
+          equal (array int64) [| 1L; 2L; 1L; 0L; 2L |]
+            (Nx.to_array (Nx_ragged.rank r)));
       test "cells of several elements compare element by element" (fun () ->
           equal (array int64) [| 0L; 2L; 1L; 0L |]
             (Nx.to_array (Nx_ragged.rank (several_elements ()))));
