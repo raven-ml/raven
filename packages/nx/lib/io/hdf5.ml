@@ -764,7 +764,7 @@ let rec element f s i =
 (* Dataspaces (FMT3, IV.A.2.b) *)
 
 let dataspace f s =
-  need s 0 8 "a dataspace message";
+  need s 0 4 "a dataspace message";
   let version = byte s 0 and rank = byte s 1 in
   let first =
     match version with

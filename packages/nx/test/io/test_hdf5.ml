@@ -985,6 +985,28 @@ let attributes =
           equal attribute_value
             (H.Array (Nx.scalar Nx.int32 7l))
             (H.attribute i1 "ν" |> Result.error_to_failure));
+      (* FMT3, IV.A.2.b: a dataspace message of version 2 is a version, a rank,
+         flags and a type, 0 for a scalar, then its dimensions. It is patched
+         over the version-1 one of an attribute that [encode] writes, whose
+         message then counts 4 bytes for it. *)
+      test "a scalar attribute of a version-2 dataspace, of 4 bytes, reads"
+        (fun () ->
+          let attributes = [ ("k", H.Array (Nx.scalar Nx.int32 7l)) ] in
+          let whole = Nx_io.to_string (H.encode ~attributes []) in
+          let head = "\001\000\002\000\012\000" in
+          let at = only_in whole (head ^ "\008\000k\000") in
+          let b = Bytes.of_string whole in
+          Bytes.set_uint16_le b (at + 6) 4;
+          let space = at + 8 + 8 + 16 in
+          equal ~msg:"the dataspace's version" int 1 (Bytes.get_uint8 b space);
+          Bytes.set_uint8 b space 2;
+          let path = Io_support.file (Bytes.to_string b) in
+          let gs, _ =
+            Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+          in
+          equal attribute_value
+            (H.Array (Nx.scalar Nx.int32 7l))
+            (H.Group.attribute (List.hd gs) "k" |> Result.error_to_failure));
       test "an attribute it lacks raises, naming it" (fun () ->
           fails ~path:(fixture "hdf5_types.h5")
             ~naming:"/f8: no attribute named \"nope\"" (fun () ->
