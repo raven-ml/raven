@@ -22,75 +22,47 @@
     {b Holders.} The GPU's function holds what the GPU's regions take: system
     memory, pins and virtual addresses, from the step that takes each. An
     exception that ends a request, an asynchronous one too, leaves what the
-    request took held. Another GPU holds what it maps of this GPU's memory
-    itself ({b Peers}).
+    request took held. Each request that writes the tables is a use of the
+    function ({!Function}), and one that a release overtakes may raise
+    [Invalid_argument], leaving what it took to the give-back.
 
-    {b After the GPU is given back.} Once the GPU's function is released
-    ({!Function.release}, which {!release} does), its give-back gives back
-    all the function holds, regions that are out included, once the function
-    masters the bus no more ({!Function.release}). {!free} then writes none
-    of the GPU's tables and gives back nothing more, and windows on the GPU's
-    memory ({!host}) are gone. A GPU a driver opened is released at its stop
-    ({!Driver.stop}) keeping the system memory {!val-alloc} gave while
-    regions are out, so that their windows still reach it: the give-back
-    gives back the rest, pins included, and each {!free} after it gives back
-    the region's memory and addresses once the function masters the bus no
-    more. Memory no region holds, such as what an exception left of a
-    request or what waited for the release ({b Unconfirmed flushes},
-    {b Peers}), goes back at the free of the last region out, or at the
-    process's exit while one stays out. A GPU whose memory {!bus} gave
-    another function keeps its function taken until the process exits
-    ({!bus}): its give-back gives back nothing, so what an exception left of
-    a request stays until the exit too, and each {!free} after it gives back
-    the region's memory, pins and addresses, once the function masters the
-    bus no more, but for memory that was given. Each request that
-    writes the tables, {!val-alloc}, {!map_host}, {!map_peer} and {!free}, is
-    a use of the function, so a release that begins meanwhile leaves the
-    function's give-back to that request's end ({!Function}). A request that
-    began before the release and reaches a step of {!Function} after it, such
-    as an allocation, a pin or a map, may raise [Invalid_argument] there,
-    leaving what it took to the give-back. {!val-alloc}, {!map_host} and
-    {!map_peer} on this {!t} raise [Invalid_argument]. Once the function is
-    released, another open may reset the GPU, and this {!t} never writes it
-    again.
+    {b After the GPU is given back.} Once the function is released ({!release}),
+    its give-back gives back what the function holds, regions out included, once
+    the function masters the bus no more, unless {!bus} reserved the GPU.
+    {!val-alloc}, {!map_host} and {!map_peer} then raise [Invalid_argument],
+    {!free} writes no table and gives back nothing the give-back gave back, and
+    the windows on the GPU's memory ({!host}) are gone. Another open may then
+    reset the GPU, which this {!t} never writes again. A stop ({!Driver.stop})
+    keeps the system memory {!val-alloc} gave while regions are out, so that
+    their windows still reach it, and once the bus mastering is off each {!free}
+    gives back its region's memory and addresses. Memory no region holds goes
+    back at the free of the last region out, or at the process's exit while one
+    stays out.
 
     {b Unconfirmed flushes.} A {!free} whose flush the GPU does not confirm
     ({!Page_table.unmap}) keeps the region's memory and addresses, which the GPU
-    may still reach, until the give-back after the function's release, or
-    after a stop, until the memory it kept goes back.
+    may still reach, until the give-back after the release, or after a stop,
+    until the memory the stop kept goes back.
 
-    {b Peers.} Memory of a region that another GPU maps ({!map_peer}) stays
-    until no other GPU reaches it, whichever frees first. The other GPU's
-    function holds the region's addresses and, for system memory, its pin,
-    from before its tables point there. The owner's last {!free} of its
-    regions over that memory, while another GPU's region over it is out,
-    keeps the memory and its addresses. They go back at the owner's first
+    {b Peers.} Memory that another GPU maps ({!map_peer}) stays until no GPU
+    reaches it, whichever frees first. Memory whose owner freed its last region
+    over it first goes back, with its addresses, at the owner's first
     {!val-alloc}, {!map_host}, {!map_peer}, {!free} or {!release} after the
-    last such region's free, and the owner's give-back gives back what the
-    owner holds whatever other GPUs still map, which their own holds keep. A
-    peer's free that its GPU does not confirm ({b Unconfirmed flushes}), or
-    that follows its function's release while the function may still master
-    the bus ({!Function.release}), leaves the memory reached: none of what the
-    owner holds goes back before the owner's release, and none of what the
-    peer holds before its own. Behind an IOMMU, the process's window on a
-    GPU's system memory ({!host}) goes with that GPU's give-back, while the
-    memory stays pinned for the other GPUs that map it.
-
-    The owner's {!release} while another GPU maps its GPU memory, or may still
-    write it after its free, as above, turns the owner's bus mastering off and
-    keeps its function taken, so that no open resets the GPU and gives that
-    memory out: {!Function.take} of its bus is [Error], saying so. Once the
-    function masters the bus no more, each {!free} meanwhile gives back the
-    region's system memory and addresses. The take goes back once no other
-    GPU maps the memory or may still write it, at that GPU's last {!free}
-    of it, or else at the next take of the bus or
-    {!Function.finish_releases}.
+    other GPU's last free of it. A peer's free that its GPU does not confirm, or
+    that follows its release while it may still master the bus, leaves the
+    memory reached: none of what the owner holds goes back before the owner's
+    release, and none of what the peer holds before its own. The owner's
+    give-back ignores what other GPUs map, which their own holds keep: behind an
+    IOMMU, the window on its system memory goes, and the memory stays pinned for
+    them. The owner's release while another GPU maps its GPU memory, or may
+    still write it, keeps the function taken with its bus mastering off, so that
+    no open resets the GPU and gives that memory out ({!Function.take}); each
+    {!free} meanwhile gives back its region's system memory and addresses. The
+    take goes back at that GPU's last {!free} of it, or else at the next take of
+    the bus or {!Function.finish_releases}.
 
     The GPU's owner makes one call at a time on one GPU's memory. Calls on two
-    GPUs' memory may run at once: a {!map_peer} or {!free} that involves
-    another GPU's regions reads and counts them under a lock of that GPU's
-    memory, which it holds alone, so two GPUs' calls never wait for each
-    other in a cycle. *)
+    GPUs' memory may run at once and never wait for each other in a cycle. *)
 
 type t
 (** The type for the memory of one GPU. *)
@@ -118,20 +90,16 @@ val create : ?link:link -> Function.t -> Page_table.t -> bar:int -> t
 
 val release : t -> unit
 (** [release m] releases the function of [m]'s GPU ({!Function.release}), then
-    drops the page tables {!create} was given, which only a live GPU uses, and
-    ends the GPU's mappings of other GPUs' memory, as their frees would, so
-    that those GPUs' functions go back once released. A driver that keeps [m]
-    past the GPU's stop ({!Driver.stop}) releases it there, so that [m] holds
-    no page table. With no region out, it gives back the memory a stop kept
-    ({b After the GPU is given back}). Releasing [m] again does nothing but
-    what an earlier release did not. While another GPU maps [m]'s GPU
-    memory, the function stays taken ({b Peers}). A GPU whose memory {!bus}
-    gave another function keeps its take until the process's exit, and with
-    it what a request an exception ended took, which the exit gives back.
+    drops the page tables {!create} was given and ends the GPU's mappings of
+    other GPUs' memory, as their frees would, so that those GPUs' functions go
+    back once released. A driver that keeps [m] past the GPU's stop
+    ({!Driver.stop}) releases it there. With no region out, it gives back the
+    memory a stop kept ({b After the GPU is given back}). While another GPU maps
+    [m]'s GPU memory, the function stays taken ({b Peers}). A release again does
+    only what an earlier one did not.
 
-    An exception that ends the function's release passes
-    ({!Function.release}), and leaves the page tables to the next release of
-    [m]. *)
+    An exception that ends the function's release passes ({!Function.release})
+    and leaves the page tables to the next release of [m]. *)
 
 type reach
 (** The type for the facts that decide whose GPU memory a GPU maps
@@ -143,23 +111,22 @@ val reach : t -> reach
 (** [reach m] is the facts that decide whose GPU memory [m]'s GPU maps. *)
 
 val reaches : reach -> reach -> bool
-(** [reaches r o] is [true] iff {!map_peer} on a GPU of reach [r] maps the
-    GPU memory of another GPU of reach [o], given room. That holds iff both
-    are on one machine, their page tables share a space, and either links of
-    one fabric join them, or neither GPU is behind an IOMMU
-    ({!Machine.Iommu}), [o]'s memory BAR reaches all of [o]'s memory and the
-    bus carries [r]'s requests to it. The bus carries them as Linux's p2pdma
-    decides, through a bridge above both GPUs, where no device on the way to
-    it redirects peer requests to the root complex by ACS, or else through the
-    root complex where the CPU is AMD's from Zen on, or where Linux lists both
-    GPUs' host bridges, some of them only for GPUs under one host bridge. A
-    machine reached through a transport carries none.
-    It is [false] for two reaches of one GPU, [reaches r r] included, since
-    the GPU maps its own memory already.
+(** [reaches r o] is [true] iff {!map_peer} on a GPU of reach [r] maps the GPU
+    memory of another GPU of reach [o], given room: both are on one machine,
+    their page tables share a space, and either links of one fabric join them,
+    or neither GPU is behind an IOMMU ({!Machine.Iommu}), [o]'s memory BAR
+    reaches all of [o]'s memory and the bus carries [r]'s requests to it. The
+    bus carries peer requests as Linux's p2pdma decides: through a bridge above
+    both GPUs where no device on the way redirects them to the root complex by
+    ACS, or else through the root complex where the CPU is AMD's from Zen on or
+    Linux lists both GPUs' host bridges, some only for GPUs under one host
+    bridge. A machine reached through a transport carries none. Two reaches of
+    one GPU, [reaches r r] included, give [false]: a GPU maps its own memory
+    already.
 
     It takes no lock, so a driver's peer check may call it at any time
-    ({!Rig_edge.Driver.peer}). Its first answer for [r] or [o] without a
-    transport reads the machine's files under [/sys]. *)
+    ({!Rig_edge.Driver.peer}). Its first answer for a GPU without a transport
+    reads the machine's files under [/sys]. *)
 
 (** {1:regions Regions} *)
 
@@ -243,38 +210,30 @@ val map_host : t -> int -> int -> (region option, string) result
     Raises [Invalid_argument] if [n <= 0]. *)
 
 val map_peer : t -> region -> (region option, string) result
-(** [map_peer m r] maps [r], a region of a GPU, [m]'s own included, for the
-    GPU of [m], at the address [r] has there. GPU memory is mapped through its
-    owner's memory BAR or their fabric's link. System memory, allocated or
-    borrowed, is mapped at its pages, which {!Function.pin} keeps for [m]'s
-    GPU. If [map_peer] gave [r] itself, [map_peer] maps the region that [r]
-    maps, which its owner gave.
+(** [map_peer m r] maps [r], a region of a GPU, [m]'s own included, for [m]'s
+    GPU at the address [r] has there: GPU memory through its owner's memory BAR
+    or their fabric's link, system memory at its pages, which {!Function.pin}
+    keeps for [m]'s GPU. A region [map_peer] gave maps as the region it maps,
+    which its owner gave.
 
-    Where the GPU of [m] maps that memory already, as its own or through
-    another region [map_peer] gave, the result is a new region over the same
-    mapping, and it writes no table and pins nothing. The mapping stays until
-    every region over it is freed.
+    Where [m]'s GPU maps that memory already, as its own or through another
+    region [map_peer] gave, the result is a new region over that mapping, and it
+    writes no table and pins nothing. The mapping stays until every region over
+    it is freed.
+
+    Of a released GPU's memory, only the system memory a stop kept with the bus
+    mastering off maps ({b After the GPU is given back}): what {!val-alloc}
+    gave, and what {!map_host} borrowed, pinned anew. GPU memory is refused,
+    since another open may have reset the GPU and given it out.
 
     [Error why] if the GPUs are on different machines, if their page tables take
     addresses from different spaces, naming both, if [r] is GPU memory that
     [m]'s GPU does not reach ({!reaches}), if [r] is memory of a released GPU
-    that does not map (below), naming the GPU and why, or if the system memory
-    cannot be pinned, with {!Function.pin}'s reason.
+    that does not map, naming the GPU and why, or if the system memory cannot be
+    pinned, with {!Function.pin}'s reason.
 
-    Of a released GPU's memory, only system memory maps, and only after a stop
-    ({!Driver.stop}), which keeps the memory {!val-alloc} gave and the GPU's
-    addresses for the regions out ({b After the GPU is given back}), unless the
-    stop could not turn the function's bus mastering off. The bytes {!map_host}
-    borrowed then map too, pinned anew. GPU memory is refused, since another
-    open may have reset the GPU and given it out. So is system memory after
-    {!Function.release}, which gives it back, or after a stop that left the bus
-    mastering on, since the GPU may still write it.
-
-    A [map_peer] that an exception ended other than its own refusal by
-    [Invalid_argument], such as an asynchronous one, leaves what it wrote to
-    the next [map_peer] on [m] of the same memory, which adopts the mapping if
-    the tables hold it whole, and otherwise clears what they hold of it and
-    maps it again, or to [m]'s {!release}.
+    What a [map_peer] that an exception other than its refusals ended wrote goes
+    to the next [map_peer] of the same memory on [m], or to [m]'s {!release}.
 
     Raises [Invalid_argument] if [r], or the region it maps, was freed, or if
     [m]'s GPU maps other memory at [r]'s addresses. *)
@@ -320,13 +279,14 @@ val bus : t -> region -> client:string -> ((int * int) list, string) result
     address, and system memory at its physical addresses.
 
     From then on, until the process exits, [r]'s memory and [m]'s GPU are
-    reserved for [client], whatever is freed or released meanwhile: {!free}
-    of [r] gives back nothing, so no later allocation takes its memory, and
-    {!release} turns the GPU's bus mastering off and keeps its function
-    taken, so that no other open, of this process or another, takes it
-    ({!Function.take}). The process's exit turns every function's bus
-    mastering off before it gives any back. Asking again reserves nothing
-    more.
+    reserved for [client]: {!free} of [r] gives back nothing, so no later
+    allocation takes its memory, and {!release} keeps the GPU's function taken
+    with its bus mastering off, so that no open of any process takes it
+    ({!Function.take}). That release gives back nothing: what a request an
+    exception ended took stays until the exit, and once the bus mastering is off
+    each {!free} after it gives back its region's memory, pins and addresses,
+    but for memory {!bus} gave. The process's exit turns every function's bus
+    mastering off before it gives any back. Asking again reserves nothing more.
 
     [Error why], reserving nothing, where [client] cannot reach the memory:
     - [client] is not a bus address or names no function of the machine,
