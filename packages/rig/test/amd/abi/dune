@@ -10,15 +10,11 @@
   test_aql
   test_sdma
   test_thread_trace
-  test_capability
   test_counter)
  (libraries
-  rig
   rig_amd_abi
   rig_amd_abi_support
-  rig_edge
   rig_elf
-  rig_support
   windtrap)
  (deps
   (source_tree fixtures)

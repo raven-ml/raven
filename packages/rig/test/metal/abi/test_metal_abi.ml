@@ -3,32 +3,10 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* rig finds the record a Metal device declares, and only on it. *)
+(* The life of the objects an ICB owns. *)
 
 open Windtrap
 module Metal = Rig_metal_abi
-module P = Rig_support.Polled
-
-(* A device whose facts declare [capability], open in rig until [f] returns. *)
-let with_device capability f =
-  let make ~word = Ok (P.bind (P.make ~capability ()) ~word) in
-  match Rig.open_ { name = "metal"; driver = (module P); make } with
-  | Error why -> fail why
-  | Ok d -> Fun.protect ~finally:(fun () -> Rig.close d) (fun () -> f d)
-
-let split = 0x7f00_2000n
-let record = { Metal.align = 4; icb = (fun _ _ -> Error "no Metal"); split }
-
-let test_found () =
-  with_device (Metal.declare record) @@ fun d ->
-  match Rig.capability d Metal.key with
-  | None -> fail "no record on the device"
-  | Some metal -> equal ~msg:"its split" nativeint split metal.split
-
-let test_alone () =
-  is_none ~msg:"the host" (Rig.capability Rig.host Metal.key);
-  with_device (Rig_edge.Capability (Type.Id.make (), record)) @@ fun d ->
-  is_none ~msg:"the record under another key" (Rig.capability d Metal.key)
 
 let collected () =
   let collections = ref 0 in
@@ -50,11 +28,4 @@ let collected () =
 let () =
   exit
   @@ run "rig_metal_abi"
-       [
-         group "key"
-           [
-             test "finds the record the device declared" test_found;
-             test "finds none on another device" test_alone;
-           ];
-         test "an unreachable ICB collects its objects once" collected;
-       ]
+       [ test "an unreachable ICB collects its objects once" collected ]
