@@ -295,9 +295,9 @@ module Cq : sig
   val destroy : t -> (unit, string) result
   (** [destroy cq] destroys [cq] and frees its ring.
 
-      It is [Error msg] if the kernel refuses, as it does while it keeps a
-      queue pair of [cq] that it refused to destroy. [cq] then counts as
-      destroyed and its ring is freed all the same.
+      It is [Error msg] if the kernel refuses, as it does while it keeps a queue
+      pair of [cq] that it refused to destroy. [cq] then counts as destroyed,
+      and its ring is freed when the NIC closes.
 
       Raises [Invalid_argument] if a queue pair of [cq] is not destroyed. *)
 end
@@ -411,10 +411,10 @@ module Qp : sig
       [Ok ()]. The entries of its peer's queue pair fail once their retries
       end.
 
-      It is [Error msg] if the kernel refuses. [qp] then counts as destroyed
-      and its ring is freed all the same, but the kernel's queue pair may
-      still complete its entries, which keep their room in its completion
-      queue ({!make}) until the NIC closes. *)
+      It is [Error msg] if the kernel refuses. [qp] then counts as destroyed,
+      but the kernel's queue pair may still complete its entries: its ring, and
+      the room of its entries in its completion queue ({!make}), are given back
+      when the NIC closes. *)
 end
 
 (** {1:events Events} *)

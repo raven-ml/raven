@@ -107,15 +107,8 @@ type path = Path.t = {
 }
 
 (* Memory a ring and its doorbell record live in: the ring's bytes rounded up to
-   pages, then a page whose first 8 bytes are the record. [owned] is cleared
-   once the memory is given back, which happens once whoever gives it. *)
-type ring = {
-  mem : int;
-  size : int;
-  buf : A.buffer;
-  record : int;
-  owned : bool Atomic.t;
-}
+   pages, then a page whose first 8 bytes are the record. *)
+type ring = { mem : int; size : int; buf : A.buffer; record : int }
 
 type t = {
   path : path;
@@ -128,9 +121,10 @@ type t = {
   gid : int option; (* the index of the RoCE v2 identifier queue pairs use *)
   address : address; (* the port's, as peers name it *)
   random : Random.State.t;
-  lock : Mutex.t; (* guards [cqs], [qps], [tags], [random], [held] *)
+  lock : Mutex.t; (* guards [rings], [cqs], [qps], [tags], [random], [held] *)
   closed : bool Atomic.t;
   mutable tags : int;
+  mutable rings : ring list; (* mapped *)
   mutable cqs : (int * cq) list; (* by tag *)
   mutable qps : (int * qp) list; (* by tag *)
 }
@@ -192,7 +186,8 @@ and qp = {
    rig_edge.h), from before its take to after its give, so that a call from a
    signal handler, finaliser or Gc.Memprof callback inside it, of rig's or of
    this library's, is refused as it starts and never waits for the lock its own
-   thread holds. Its sections only read and change the NIC's lists. *)
+   thread holds. Its sections only read and change the NIC's lists, and unmap a
+   ring that leaves them. *)
 
 external reraise : exn -> 'a = "%reraise"
 
@@ -287,23 +282,43 @@ let entries ~least n most =
     let e = pow2_at_least (max n least) 1 in
     if e > most then None else Some e
 
+(* A ring stays mapped until the kernel says that it holds no object over it, or
+   the NIC closes. Linux's drivers/infiniband/hw/mlx5/doorbell.c pins a doorbell
+   record's page once per address and file, and keeps it while an object has a
+   record there: a new ring mapped at the address of one unmapped too soon would
+   have its record in the page pinned before, which the process no longer
+   writes, and the NIC would never see its counts. *)
 let ring_of nic bytes =
   let page = nic.path.page in
   let size = round_up bytes page + page in
   let mem = pages size in
   if mem < 0 then
     Error (strf "allocating %d bytes of rings: errno %d" size (-mem))
-  else
-    Ok
-      {
-        mem;
-        size;
-        buf = view mem bytes;
-        record = mem + round_up bytes page;
-        owned = Atomic.make true;
-      }
+  else begin
+    let ring =
+      { mem; size; buf = view mem bytes; record = mem + round_up bytes page }
+    in
+    with_lock nic (fun () -> nic.rings <- ring :: nic.rings);
+    Ok ring
+  end
 
-let free_ring r = if Atomic.exchange r.owned false then free r.mem r.size
+let unmap r = free r.mem r.size
+
+(* Unmaps [r], once: it leaves the list and is unmapped with nothing between
+   that allocates. *)
+let free_ring nic r =
+  with_lock nic (fun () ->
+      if List.memq r nic.rings then begin
+        let rest = List.filter (fun r' -> r' != r) nic.rings in
+        nic.rings <- rest;
+        unmap r
+      end)
+
+(* [made nic ring answer] is [answer], the kernel's to a request for an object
+   over [ring], which is freed if the kernel refused. *)
+let made nic ring answer =
+  if Result.is_error answer then free_ring nic ring;
+  answer
 
 (* What an object's destroy or deregister is, from the step before its
    request to the kernel until the kernel's answer is stored: a later call
@@ -413,6 +428,7 @@ let make p =
           lock = Mutex.create ();
           closed = Atomic.make false;
           tags = 0;
+          rings = [];
           cqs = [];
           qps = [];
         }
@@ -429,14 +445,13 @@ let make p =
 let close nic =
   guarded "close" @@ fun () ->
   if not (Atomic.exchange nic.closed true) then begin
-    let cqs, qps = with_lock nic (fun () -> (nic.cqs, nic.qps)) in
+    let rings, qps = with_lock nic (fun () -> (nic.rings, nic.qps)) in
     (* A child of [fork] holds the NIC's file open, and the kernel keeps its
        objects as long. The NIC moves bytes only through queue pairs, so these
        go whether or not the file's close destroys the rest. *)
     Fun.protect ~finally:nic.path.close (fun () ->
         List.iter (fun (_, q) -> ignore (nic.path.destroy `Qp q.q_handle)) qps);
-    List.iter (fun (_, q) -> free_ring q.q_ring) qps;
-    List.iter (fun (_, c) -> free_ring c.c_ring) cqs;
+    List.iter unmap rings;
     keep (List.filter (fun (r, _) -> r.nic != nic))
   end
 
@@ -598,28 +613,26 @@ module Cq = struct
           (D.Create_cq.cqe_size, A.Completion.size);
         ]
     in
-    match nic.path.cq ~entries ~tag d D.Create_cq_resp.sizeof with
-    | Error e ->
-        free_ring ring;
-        Error e
-    | Ok (handle, sequence, resp) ->
-        let cq =
-          {
-            c_nic = nic;
-            c_handle = handle;
-            c_number = read resp D.Create_cq_resp.cqn;
-            c_tag = tag;
-            c_entries = entries;
-            c_ring = ring;
-            count = 0;
-            sequence;
-            members = Atomic.make [];
-            held = 0;
-            c_destroyed = None;
-          }
-        in
-        with_lock nic (fun () -> nic.cqs <- (tag, cq) :: nic.cqs);
-        Ok cq
+    let* handle, sequence, resp =
+      made nic ring (nic.path.cq ~entries ~tag d D.Create_cq_resp.sizeof)
+    in
+    let cq =
+      {
+        c_nic = nic;
+        c_handle = handle;
+        c_number = read resp D.Create_cq_resp.cqn;
+        c_tag = tag;
+        c_entries = entries;
+        c_ring = ring;
+        count = 0;
+        sequence;
+        members = Atomic.make [];
+        held = 0;
+        c_destroyed = None;
+      }
+    in
+    with_lock nic (fun () -> nic.cqs <- (tag, cq) :: nic.cqs);
+    Ok cq
 
   (* A completion of entry [index] of [q] frees the slots up to it: the latest
      posted entry with those low 16 bits, which a ring of at most 2^15 entries
@@ -677,9 +690,7 @@ module Cq = struct
       (cq.c_nic.uar.(0) + A.Uar.cq_doorbell)
       word number
 
-  (* The ring is freed whatever the kernel answers: the kernel pinned its pages,
-     so the NIC's writes never reach memory the process reuses. A later call
-     answers as the first did. *)
+  (* A later call answers as the first did. *)
   let destroy cq =
     guarded "Cq.destroy" @@ fun () ->
     let nic = cq.c_nic in
@@ -699,7 +710,7 @@ module Cq = struct
     (* Made again by each call, so that one an exception ended is finished by
        the next. *)
     with_lock nic (fun () -> nic.cqs <- List.remove_assoc cq.c_tag nic.cqs);
-    free_ring cq.c_ring;
+    if Result.is_ok answer then free_ring nic cq.c_ring;
     answer
 end
 
@@ -772,7 +783,8 @@ module Qp = struct
       cq.held <- cq.held + held
     and back () = cq.held <- cq.held - held in
     let sends_at = receives * A.Receive.size in
-    let made ring =
+    let attempt () =
+      let* ring = ring_of nic (sends_at + (entries * A.Entry.size)) in
       let tag = tag nic in
       let d =
         data D.Create_qp.sizeof
@@ -787,8 +799,9 @@ module Qp = struct
           ]
       in
       let* handle, number, resp =
-        nic.path.qp ~cq:cq.c_handle ~sends:entries ~receives ~tag d
-          D.Create_qp_resp.sizeof
+        made nic ring
+          (nic.path.qp ~cq:cq.c_handle ~sends:entries ~receives ~tag d
+             D.Create_qp_resp.sizeof)
       in
       let page, at =
         A.Uar.register ~per_page:nic.per_page ~size:nic.register_size
@@ -797,7 +810,9 @@ module Qp = struct
       if page >= Array.length nic.uar then begin
         let kept =
           match nic.path.destroy `Qp handle with
-          | Ok () -> ""
+          | Ok () ->
+              free_ring nic ring;
+              ""
           | Error e -> ", and " ^ e
         in
         Error
@@ -841,19 +856,11 @@ module Qp = struct
             Atomic.set cq.members members);
         ok
     in
-    let attempt () =
-      let* ring = ring_of nic (sends_at + (entries * A.Entry.size)) in
-      match made ring with
-      | Ok _ as r -> r
-      | Error _ as e ->
-          free_ring ring;
-          e
-    in
-    (* The queue's room is taken before the kernel makes the pair, so that
-       makes at once never hold more than the queue, and given back unless the
-       pair is published: by any exception, since a pair it leaves unpublished
-       was never connected and completes nothing. The step after the take is
-       the handler's, and nothing allocates in the give-back's section. *)
+    (* The queue's room is taken before the kernel makes the pair, so that makes
+       at once never hold more than the queue, and given back unless the pair is
+       published: by any exception, since a pair it leaves unpublished was never
+       connected and completes nothing. The step after the take is the
+       handler's, and nothing allocates in the give-back's section. *)
     with_lock nic reserve;
     match attempt () with
     | Ok _ as r -> r
@@ -962,9 +969,8 @@ module Qp = struct
       q.rung <- posted
     end
 
-  (* As for a completion queue, the ring is freed whatever the kernel answers. A
-     queue pair the kernel keeps may still complete its entries, so they keep
-     their room in its queue. *)
+  (* A queue pair the kernel keeps may still complete its entries, so they keep
+     their room in its queue, and it stays listed for the NIC's close. *)
   let destroy q =
     guarded "Qp.destroy" @@ fun () ->
     let nic = q.q_nic in
@@ -987,12 +993,13 @@ module Qp = struct
         if List.memq q members then begin
           let qps = List.remove_assoc q.q_tag nic.qps
           and rest = List.filter (fun m -> m != q) members in
-          nic.qps <- qps;
-          if Result.is_ok answer then
-            q.q_cq.held <- q.q_cq.held - q.q_entries - q.q_receives;
+          if Result.is_ok answer then begin
+            nic.qps <- qps;
+            q.q_cq.held <- q.q_cq.held - q.q_entries - q.q_receives
+          end;
           Atomic.set q.q_cq.members rest
         end);
-    free_ring q.q_ring;
+    if Result.is_ok answer then free_ring nic q.q_ring;
     answer
 end
 

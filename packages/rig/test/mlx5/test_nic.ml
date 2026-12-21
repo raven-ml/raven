@@ -703,6 +703,49 @@ let kept =
       is_error ~msg:"a second deregister" (M.Region.deregister r);
       M.close nic)
 
+(* The kernel holds a queue pair whose make an exception ended after its answer,
+   or whose destroy it refused, and with it the page of its doorbell record. The
+   next queue pair's record is one the NIC reads. *)
+let left =
+  cases "a queue pair made after one the kernel kept completes its entries"
+    ~id:fst
+    [ ("its make was ended", `Ended); ("its destroy was refused", `Refused) ]
+    (fun (_, way) ->
+      let p = require_ok (Rig_mlx5.path (Rig_mlx5_support.nic_name ())) in
+      let first = ref true in
+      let once () =
+        let was = !first in
+        first := false;
+        was
+      in
+      let qp ~cq ~sends ~receives ~tag d n =
+        let r = p.qp ~cq ~sends ~receives ~tag d n in
+        if way = `Ended && once () then raise Exit;
+        r
+      and destroy kind h =
+        if way = `Refused && kind = `Qp && once () then Error "kept"
+        else p.destroy kind h
+      in
+      let nic = require_ok (M.make { p with qp; destroy }) in
+      let cq = require_ok (M.Cq.make nic 64) in
+      let make () = M.Qp.make cq ~receives:0 16 in
+      (match way with
+      | `Ended -> raises Exit (fun () -> make ())
+      | `Refused -> is_error (M.Qp.destroy (require_ok (make ()))));
+      let q = require_ok (make ()) in
+      connect q Remote_write q;
+      let dst = memory 8 in
+      let r = register nic Remote_write In_order dst in
+      M.Qp.post q
+        {
+          op = Write_inline { data = "abcdefgh"; dst = M.Region.remote r 0 };
+          signal = true;
+        };
+      M.Qp.ring q;
+      equal status Done (completion cq).status;
+      equal string "abcdefgh" (string_of dst);
+      M.close nic)
+
 let events =
   test "wait with no event waits its whole time" (fun () ->
       let nic = nic () in
@@ -763,6 +806,7 @@ let () =
          dropped;
          forked;
          kept;
+         left;
          events;
          interrupted;
        ])
