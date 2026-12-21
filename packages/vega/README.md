@@ -51,7 +51,7 @@ let () =
 
 ## Contributing
 
-See the [Raven monorepo README](../README.md) for guidelines.
+See the [Raven monorepo README](../../README.md) for guidelines.
 
 ## License
 

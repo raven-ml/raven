@@ -20,8 +20,8 @@ the Raven ecosystem.
 - **Ragged arrays**: `nx.ragged` cuts a flat array into rows of varying
   length, such as the values of each group, and takes each row's quantiles
 - **Random numbers**: samplers that draw from explicit keys or a scope's key
-- **I/O**: images (PNG, JPEG), TIFF, NumPy files (.npy, .npz), SafeTensors
-  and GGUF
+- **I/O**: images, audio, arrays and model files
+  ([Input/Output](04-io.md) lists the formats)
 - **Devices**: arrays lie on the host or on a set of devices, and an operation
   computes where its operands lie: on the host by C kernels, on NVIDIA GPUs
   of sm_89 by `nx.cuda`'s, on AMD GPUs of RDNA4 by `nx.amd`'s and on Apple
@@ -71,7 +71,7 @@ independent keys from it. `Nx.Rng.uniform ~key dtype shape` draws values in
 - [Getting Started](01-getting-started.md): installation, dtypes, slicing, broadcasting
 - [Array Operations](02-array-operations.md): reshaping, views, joining, splitting
 - [Linear Algebra](03-linear-algebra.md): decompositions, solvers, FFT
-- [Input/Output](04-io.md): images, NumPy, SafeTensors and GGUF files, and saving and loading values
+- [Input/Output](04-io.md): images, audio, arrays and model files, and saving and loading values
 - [NumPy Comparison](05-numpy-comparison.md): side-by-side reference
 - [Structures](06-structures.md): records of arrays that transformations, optimizers and saving walk
 

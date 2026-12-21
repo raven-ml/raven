@@ -223,7 +223,7 @@ A mixture-of-experts model, OpenAI's gpt-oss, is an app:
 
 ## Contributing
 
-See the [Raven monorepo README](../README.md) for guidelines.
+See the [Raven monorepo README](../../README.md) for guidelines.
 
 ## License
 

@@ -44,7 +44,7 @@ let () =
 
 ## Contributing
 
-See the [Raven monorepo README](../README.md) for contribution guidelines.
+See the [Raven monorepo README](../../README.md) for contribution guidelines.
 
 ## License
 

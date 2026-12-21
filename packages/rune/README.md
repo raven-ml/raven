@@ -159,7 +159,7 @@ Rune raises rather than return a wrong derivative:
 
 ## Contributing
 
-See the [Raven monorepo README](../README.md) for guidelines.
+See the [Raven monorepo README](../../README.md) for guidelines.
 
 ## License
 

@@ -23,8 +23,8 @@ device sets apart.
   AMD GPUs of RDNA4 by `nx.amd`'s and Apple GPUs of the Apple7 family or
   later by `nx.metal`'s; arrays on device sets, each operation
   computing where its operands lie
-- I/O support: images (PNG, JPEG), TIFF, NumPy files (.npy, .npz),
-  SafeTensors, GGUF and HDF5 (read)
+- I/O: images, audio, arrays and model files
+  ([Input and output](doc/04-io.md) lists the formats)
 - Integration with the Raven ecosystem: `rune`, `kaun`, `hugin`, `quill`, etc.
 
 ## Quick Start
@@ -51,7 +51,7 @@ let s = Nx.sum ~axes:[ 1 ] x
 
 ## Contributing
 
-See the [Raven monorepo README](../README.md) for contribution guidelines.
+See the [Raven monorepo README](../../README.md) for contribution guidelines.
 
 ## License
 
