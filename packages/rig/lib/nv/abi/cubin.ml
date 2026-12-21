@@ -330,20 +330,26 @@ let of_string obj =
   | exception Malformed msg -> Error msg
 
 let size c = c.size
-let elf c = c.elf
 
-let patches c ~base =
+let image c ~base =
+  let o = c.elf in
+  let b = Bytes.make c.size '\000' in
+  let put (s : Rig_elf.section) =
+    match s.offset with
+    | Some off -> Bytes.blit_string o.file s.at b off s.length
+    | None -> ()
+  in
+  Iarray.iter put o.sections;
   let patch (r : relocation) =
     (* Modulo 2^64: an int would wrap at 2^62. *)
     let v = Int64.(add (add (of_int base) (of_int r.offset)) r.addend) in
-    let b = Bytes.create r.width in
-    if r.width = 8 then Bytes.set_int64_le b 0 v
+    if r.width = 8 then Bytes.set_int64_le b r.at v
     else
-      Bytes.set_int32_le b 0
-        (Int64.to_int32 (if r.high then Int64.shift_right_logical v 32 else v));
-    (r.at, Bytes.unsafe_to_string b)
+      Bytes.set_int32_le b r.at
+        (Int64.to_int32 (if r.high then Int64.shift_right_logical v 32 else v))
   in
-  List.map patch c.relocations
+  List.iter patch c.relocations;
+  Bytes.unsafe_to_string b
 
 let kernels c = c.kernels
 let kernel c name = Hashtbl.find_opt c.records name

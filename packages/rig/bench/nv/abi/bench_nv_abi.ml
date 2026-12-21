@@ -24,7 +24,6 @@ let cubin = of_string cubin_bytes ()
 let name = List.nth (Abi.Cubin.kernels cubin) 127
 
 let cubin_group =
-  let base = 0x10_0000_0000 in
   Thumper.group "cubin"
     [
       Thumper.bench "of-string/nv-128-kernels" (of_string cubin_bytes);
@@ -32,8 +31,6 @@ let cubin_group =
           Rig_elf.of_string ~align:128 cubin_bytes);
       Thumper.bench "kernel/last-of-128" (fun () ->
           Abi.Cubin.kernel (Thumper.black_box cubin) name);
-      Thumper.bench "patches/128-relocations" (fun () ->
-          Abi.Cubin.patches (Thumper.black_box cubin) ~base);
     ]
 
 let () = exit (Thumper.run "rig_nv_abi" [ cubin_group ])

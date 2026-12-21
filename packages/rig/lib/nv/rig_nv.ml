@@ -994,21 +994,6 @@ let templates self (g : gpu) =
   in
   set_entry self (entry 0) (entry 1 - entry 0)
 
-(* The image of [c] for an upload at [base]: its object's image, zeros up to its
-   size, and its relocations' patches. *)
-let image_bytes c ~base =
-  let o = Cubin.elf c in
-  let b = Bytes.make (Cubin.size c) '\000' in
-  let put (s : Rig_elf.section) =
-    match s.offset with
-    | Some off -> Bytes.blit_string o.file s.at b off s.length
-    | None -> ()
-  in
-  Iarray.iter put o.sections;
-  let patch (at, p) = Bytes.blit_string p 0 b at (String.length p) in
-  List.iter patch (Cubin.patches c ~base);
-  Bytes.unsafe_to_string b
-
 (* [t] without its zero bytes past its last nonzero byte and its patches'
    words. Bank 0's template runs up to the kernel's parameters, which ptxas
    places at byte 0x1a80 of a kernel of more than 4 KiB of them on sm_89,
@@ -1407,7 +1392,7 @@ let start (type m) ~word (p : m path) (module R : D.RELEASE) ~taken =
       | Some (c, k, f, code, code_host) ->
           let* lk = Launch.make d.capability k in
           let* lf = Launch.make d.capability f in
-          let bytes = image_bytes c ~base:code.address in
+          let bytes = Cubin.image c ~base:code.address in
           (* These kernels have no stack, calls or local instructions. Their
              descriptors need none of the public launch's local reserve. *)
           let launch l (k : Cubin.kernel) =
@@ -1735,7 +1720,7 @@ let lay d c r =
       launches = [];
     }
   in
-  (i, image_bytes c ~base)
+  (i, Cubin.image c ~base)
 
 let image (T d) bin =
   let* c = Cubin.of_string bin in

@@ -13,32 +13,16 @@
     a value: [EIATTR_REGCOUNT], [EIATTR_MIN_STACK_SIZE] and
     [EIATTR_PARAM_CBANK].
 
-    A loader uploads a cubin as {!size} bytes: the ELF object's laid-out
-    sections ({!Rig_elf}), zeros after them, since the GPU's instruction
-    prefetch reads past the code, and {!patches} written over both. This
-    module calls those bytes the cubin's {e image}, and offsets are image
-    offsets. A loader builds the image of an upload at [base] as:
-    {[
-    let image c ~base =
-      let o = Cubin.elf c in
-      let b = Bytes.make (Cubin.size c) '\000' in
-      let put (s : Rig_elf.section) =
-        match s.offset with
-        | Some off -> Bytes.blit_string o.file s.at b off s.length
-        | None -> ()
-      in
-      Iarray.iter put o.sections;
-      let patch (at, p) = Bytes.blit_string p 0 b at (String.length p) in
-      List.iter patch (Cubin.patches c ~base);
-      b
-    ]}
-    The laid-out sections hold what the GPU's memory holds of the cubin:
-    its code, constant banks and globals, a global without an initial value
-    ([.nv.global]) as zeros. A kernel's
-    shared memory ([.nv.shared.name]) stays out, since it is on chip and
-    each block of a launch gets the kernel's [shared_bytes] of it. Reading a
-    cubin leaves its bytes in place, since a loader writes them once, into
-    its destination.
+    A loader uploads a cubin's {e image} ({!val-image}): the ELF object's
+    laid-out sections ({!Rig_elf}), with what its relocations write over them
+    for the upload's address, then zeros, since the GPU's instruction prefetch
+    reads past the code. Offsets are image offsets.
+
+    The laid-out sections hold what the GPU's memory holds of the cubin: its
+    code, constant banks and globals, a global without an initial value
+    ([.nv.global]) as zeros. A kernel's shared memory ([.nv.shared.name]) stays
+    out, since it is on chip and each block of a launch gets the kernel's
+    [shared_bytes] of it.
 
     A relocation writes a symbol's address, which is the upload's [base]
     plus the symbol's offset, plus the relocation's addend, modulo
@@ -73,15 +57,9 @@ val size : t -> int
 (** [size c] is the length of [c]'s image: its laid-out sections, then zeros
     up to the next multiple of 4 KiB and 4 KiB more. *)
 
-val elf : t -> Rig_elf.t
-(** [elf c] is the object [c] was read from, which lays out its sections. *)
-
-val patches : t -> base:int -> (int * string) list
-(** [patches c ~base] is what [c]'s relocations write over its image for an
-    upload at the address [base], in the order of its relocations: pairs
-    [(at, b)], each writing the little-endian bytes [b] at the offset [at].
-    Every patch lies in the laid-out sections:
-    [at + String.length b <= (elf c).size]. A later patch overwrites an
+val image : t -> base:int -> string
+(** [image c ~base] is the {!size} bytes of [c]'s image for an upload at the
+    address [base]. Its relocations write in their order, a later one over an
     earlier one where they share bytes. *)
 
 (** {1:kernels Kernels} *)

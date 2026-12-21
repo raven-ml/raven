@@ -209,10 +209,11 @@ let page = 4096
 
 (* simple_add, as llvm-readelf reads it *)
 
-let simple_add () =
-  read
-    (In_channel.with_open_bin "../../fixtures/simple_add_sm89.cubin"
-       In_channel.input_all)
+let simple_add_object () =
+  In_channel.with_open_bin "../../fixtures/simple_add_sm89.cubin"
+    In_channel.input_all
+
+let simple_add () = read (simple_add_object ())
 
 let nvrtc =
   group "simple_add_sm89"
@@ -236,12 +237,6 @@ let nvrtc =
             (Cubin.kernel (simple_add ()) "simple_add"));
       test "its image of 0x380 bytes takes two pages" (fun () ->
           equal int (2 * page) (Cubin.size (simple_add ())));
-      test "a relocation of its debugging information patches nothing"
-        (fun () ->
-          equal
-            (list (pair int string))
-            []
-            (Cubin.patches (simple_add ()) ~base:0x7000_0000_0000));
       test "a kernel the cubin lacks is none" (fun () ->
           equal (option kernel) None (Cubin.kernel (simple_add ()) "simple"));
     ]
@@ -309,6 +304,17 @@ let expected_patches ~base (o : Rig_elf.t) =
   let image = elf_image o in
   List.filter_map (expected_patch ~image ~base) o.relocations
 
+(* The image of [obj] for an upload at [base], as cubin.mli states it: the ELF
+   layout's, zeros to a page and a page more, and what each relocation writes
+   over them. *)
+let expected_image ~base obj =
+  let o = layout obj in
+  let b = Bytes.make (S.round_up o.size page + page) '\000' in
+  Bytes.blit_string (elf_image o) 0 b 0 o.size;
+  let patch (at, p) = Bytes.blit_string p 0 b at (String.length p) in
+  List.iter patch (expected_patches ~base o);
+  Bytes.to_string b
+
 (* A cubin of a 16-byte bank at 0 and 32 bytes of code at 128, the end of its
    image, with [relocs] in the code: the symbols are c at 8 in the bank, u
    undefined, a absolute, and s in shared memory, which the image does not
@@ -342,15 +348,29 @@ let relocations =
                    (24, 1, r_cuda_64, max_int);
                  ])
           in
-          equal
-            (list (pair int string))
+          let image = Cubin.image c ~base in
+          equal (list string)
             [
-              (128, address 0x10L);
-              (140, String.sub (address 4L) 0 4);
-              (148, String.sub (address 0L) 4 4);
-              (152, address (Int64.of_int max_int));
+              address 0x10L;
+              String.sub (address 4L) 0 4;
+              String.sub (address 0L) 4 4;
+              address (Int64.of_int max_int);
             ]
-            (Cubin.patches c ~base));
+            (List.map
+               (fun (at, n) -> String.sub image at n)
+               [ (128, 8); (140, 4); (148, 4); (152, 8) ]));
+      test "a later relocation overwrites an earlier one" (fun () ->
+          let base = 0x7fff_0000_0000 in
+          let obj =
+            relocated [ (0, 1, r_cuda_64, 0x10); (0, 1, r_cuda_abs32_lo_32, 0) ]
+          in
+          equal string (expected_image ~base obj) (Cubin.image (read obj) ~base));
+      test "a relocation of debugging information writes nothing" (fun () ->
+          let obj = simple_add_object () in
+          let base = 0x7000_0000_0000 in
+          equal ~msg:"count" int 0
+            (List.length (expected_patches ~base (layout obj)));
+          equal string (expected_image ~base obj) (Cubin.image (read obj) ~base));
       cases "a relocation the image cannot take is refused" ~id:fst
         [
           ("of another type", (0, 1, 0x1, 0));
@@ -387,12 +407,9 @@ let many_sm89 =
       test "its 128 relocations write each global's address" (fun () ->
           let obj = many () in
           let base = 0x7fff_0000_0000 in
-          let expected = expected_patches ~base (layout obj) in
-          equal ~msg:"count" int 128 (List.length expected);
-          equal
-            (list (pair int string))
-            expected
-            (Cubin.patches (read obj) ~base));
+          equal ~msg:"count" int 128
+            (List.length (expected_patches ~base (layout obj)));
+          equal string (expected_image ~base obj) (Cubin.image (read obj) ~base));
     ]
 
 (* A kernel reading an uninitialised global, scale in .nv.global, and an
@@ -400,14 +417,13 @@ let many_sm89 =
    (globals.cu, fixtures/README.md). *)
 
 let globals () =
-  read
-    (In_channel.with_open_bin "fixtures/globals_sm89.cubin" In_channel.input_all)
+  In_channel.with_open_bin "fixtures/globals_sm89.cubin" In_channel.input_all
 
 let globals_sm89 =
   group "globals_sm89"
     [
       test "an uninitialised global lies in the image, as zeros" (fun () ->
-          let o = Cubin.elf (globals ()) in
+          let o = layout (globals ()) in
           let s =
             require_some
               (Iarray.find_opt
@@ -420,11 +436,10 @@ let globals_sm89 =
           at_most ~msg:"its 4 bytes" int ~than:o.size (at + 4));
       test "a relocation to an uninitialised global writes its address"
         (fun () ->
-          let c = globals () and base = 0x7fff_0000_0000 in
-          let o = Cubin.elf c in
-          let expected = expected_patches ~base o in
-          equal ~msg:"count" int 2 (List.length expected);
-          equal (list (pair int string)) expected (Cubin.patches c ~base));
+          let obj = globals () and base = 0x7fff_0000_0000 in
+          equal ~msg:"count" int 2
+            (List.length (expected_patches ~base (layout obj)));
+          equal string (expected_image ~base obj) (Cubin.image (read obj) ~base));
     ]
 
 (* The image *)
@@ -444,25 +459,27 @@ let image =
       cases "the image is the ELF image, then zeros to a page and a page more"
         ~id:fst
         [
-          ("simple_add_sm89", simple_add);
-          ("many_sm89", fun () -> read (many ()));
+          ("simple_add_sm89", simple_add_object);
+          ("many_sm89", many);
           ("globals_sm89", globals);
         ]
-        (fun (_, c) ->
-          let c = c () in
-          equal int (S.round_up (Cubin.elf c).size page + page) (Cubin.size c));
+        (fun (_, obj) ->
+          let obj = obj () in
+          let c = read obj in
+          let n = S.round_up (layout obj).size page + page in
+          equal (pair int int) (n, n)
+            (Cubin.size c, String.length (Cubin.image c ~base:0)));
       test "an ELF image of a whole page takes two" (fun () ->
-          let c =
-            read
-              (write
-                 [
-                   section ~align:4 ".nv.constant0.k" (String.make 4 '\001');
-                   code "k" (page - 128);
-                 ])
+          let obj =
+            write
+              [
+                section ~align:4 ".nv.constant0.k" (String.make 4 '\001');
+                code "k" (page - 128);
+              ]
           in
           equal (pair int int)
             (page, 2 * page)
-            ((Cubin.elf c).size, Cubin.size c));
+            ((layout obj).size, Cubin.size (read obj)));
       test "a kernel's shared memory stays out of the image" (fun () ->
           let shared =
             section ~kind:nobits ~flags:(alloc lor 1) ~size:0x8000
@@ -479,8 +496,9 @@ let image =
           let c = read (write [ code "k" 0x100; global ]) in
           equal int (4 * page) (Cubin.size c));
       test "a cubin without allocated sections takes a page" (fun () ->
-          let c = read (write [ nv_info "" ]) in
-          equal (pair int int) (0, page) ((Cubin.elf c).size, Cubin.size c));
+          let obj = write [ nv_info "" ] in
+          equal (pair int int) (0, page)
+            ((layout obj).size, Cubin.size (read obj)));
       test "an image of 2^49 bytes reads" (fun () ->
           let c = read (spanning ((1 lsl 49) - page - 16)) in
           equal int (1 lsl 49) (Cubin.size c));
@@ -521,9 +539,6 @@ let image =
                (Cubin.of_string (write ~machine [ code "k" 16 ]))));
       test "an object that is not ELF is refused" (fun () ->
           ignore (require_error ~pp:pp_cubin (Cubin.of_string "\x7fELF")));
-      test "reading copies nothing: elf's file is the object" (fun () ->
-          let obj = relocated [ (0, 1, r_cuda_64, 0) ] in
-          equal string obj (Cubin.elf (read obj)).file);
     ]
 
 (* Kernels *)

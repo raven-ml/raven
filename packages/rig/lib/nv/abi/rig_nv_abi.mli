@@ -25,7 +25,7 @@
     {v
     cubin bytes --Cubin.of_string--> Cubin.t --kernel--> Cubin.kernel
                                        |                      |
-                              size, elf, patches       Launch.make Gpu.t
+                                 size, image           Launch.make Gpu.t
                                        |                      |
                           a loader writes the image      Launch.t
                                                               |

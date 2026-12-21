@@ -11,8 +11,6 @@ cubin/kernel/last-of-128	alloc_words	exact	2
 cubin/kernel/last-of-128	wall_time	batch=524288	n=20	1.000e-08	9.872e-09 9.890e-09 9.899e-09 9.910e-09 9.924e-09 9.929e-09 9.950e-09 9.970e-09 9.992e-09 1.000e-08 1.000e-08 1.001e-08 1.002e-08 1.003e-08 1.004e-08 1.007e-08 1.009e-08 1.012e-08 1.017e-08 1.018e-08
 cubin/of-string/nv-128-kernels	alloc_words	exact	64261
 cubin/of-string/nv-128-kernels	wall_time	batch=64	n=20	1.374e-04	1.356e-04 1.362e-04 1.363e-04 1.365e-04 1.365e-04 1.367e-04 1.370e-04 1.371e-04 1.372e-04 1.374e-04 1.374e-04 1.376e-04 1.377e-04 1.381e-04 1.386e-04 1.388e-04 1.388e-04 1.401e-04 1.498e-04 2.009e-04
-cubin/patches/128-relocations	alloc_words	exact	1156
-cubin/patches/128-relocations	wall_time	batch=8192	n=20	7.927e-07	6.870e-07 6.877e-07 6.967e-07 7.307e-07 7.313e-07 7.523e-07 7.635e-07 7.676e-07 7.679e-07 7.821e-07 8.034e-07 8.130e-07 8.157e-07 8.159e-07 8.333e-07 8.539e-07 8.755e-07 8.815e-07 8.838e-07 8.912e-07
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
@@ -26,8 +24,6 @@ cubin/kernel/last-of-128	alloc_words	exact	2
 cubin/kernel/last-of-128	wall_time	batch=262144	n=20	2.052e-08	2.015e-08 2.020e-08 2.026e-08 2.029e-08 2.042e-08 2.043e-08 2.044e-08 2.045e-08 2.049e-08 2.051e-08 2.053e-08 2.056e-08 2.072e-08 2.077e-08 2.081e-08 2.086e-08 2.105e-08 2.112e-08 2.122e-08 2.152e-08
 cubin/of-string/nv-128-kernels	alloc_words	exact	67062
 cubin/of-string/nv-128-kernels	wall_time	batch=32	n=20	2.078e-04	2.002e-04 2.018e-04 2.033e-04 2.034e-04 2.034e-04 2.036e-04 2.040e-04 2.058e-04 2.060e-04 2.075e-04 2.082e-04 2.111e-04 2.112e-04 2.126e-04 2.131e-04 2.133e-04 2.210e-04 2.276e-04 2.326e-04 2.588e-04
-cubin/patches/128-relocations	alloc_words	exact	1156
-cubin/patches/128-relocations	wall_time	batch=4096	n=20	1.530e-06	1.472e-06 1.485e-06 1.494e-06 1.497e-06 1.497e-06 1.501e-06 1.520e-06 1.522e-06 1.526e-06 1.527e-06 1.533e-06 1.549e-06 1.550e-06 1.567e-06 1.569e-06 1.575e-06 1.578e-06 1.589e-06 1.606e-06 1.616e-06
 
 # machine: baccbeca132e3ae9
 # host: nonnormal · Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz · x86_64 · linux
@@ -39,5 +35,3 @@ cubin/kernel/last-of-128	alloc_words	exact	2
 cubin/kernel/last-of-128	wall_time	batch=262144	n=20	1.968e-08	1.967e-08 1.967e-08 1.967e-08 1.967e-08 1.967e-08 1.967e-08 1.967e-08 1.967e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.968e-08 1.980e-08
 cubin/of-string/nv-128-kernels	alloc_words	exact	67062
 cubin/of-string/nv-128-kernels	wall_time	batch=32	n=20	2.213e-04	2.176e-04 2.195e-04 2.196e-04 2.198e-04 2.202e-04 2.202e-04 2.205e-04 2.206e-04 2.208e-04 2.212e-04 2.215e-04 2.216e-04 2.216e-04 2.216e-04 2.217e-04 2.217e-04 2.218e-04 2.218e-04 2.219e-04 2.219e-04
-cubin/patches/128-relocations	alloc_words	exact	1156
-cubin/patches/128-relocations	wall_time	batch=4096	n=20	1.295e-06	1.280e-06 1.282e-06 1.284e-06 1.286e-06 1.288e-06 1.289e-06 1.290e-06 1.290e-06 1.290e-06 1.294e-06 1.296e-06 1.296e-06 1.300e-06 1.300e-06 1.304e-06 1.308e-06 1.310e-06 1.312e-06 1.315e-06 1.316e-06
