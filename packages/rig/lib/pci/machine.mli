@@ -271,8 +271,8 @@ val window : t -> int -> int -> Window.t
 val take : t -> string -> (fn, string) result
 
 (* [take_locked m l] is [m]'s take of the function [l] locks, under [l]:
-   {!Function.take_locked} builds on it. Raises [Invalid_argument] if [l] is not
-   of [m]'s {!files}. *)
+   {!Function.take_locked_into} builds on it. Raises [Invalid_argument] if [l]
+   is not of [m]'s {!files}. *)
 val take_locked : t -> 's Sysfs.lock -> (fn, string) result
 
 (* [reserved m a n] is [true] iff the [n] bytes at [a] lie in one range

@@ -478,11 +478,6 @@ val processor_refusal : barriers:bool -> big_endian:bool -> string option
    then refuse every function, with [why] starting with its bus address. *)
 val refusal : string option
 
-(* [take_locked m l] is {!take} of the function [l] locks, for a lock of [m]'s
-   files ({!Machine.files}): the take holds the lock [l] is, which a physical
-   take keeps until its release. *)
-val take_locked : Machine.t -> 's Sysfs.lock -> (t, string) result
-
 (* [vacant m bus] is a function of [m] at [bus] that holds nothing yet, for
    {!take_into}, made before the take so that a caller records it first: an
    exception at any step of the take leaves it vacant or taken, and either way
@@ -497,9 +492,10 @@ val vacant : Machine.t -> string -> t
    Raises [Invalid_argument] if [f] is taken or released. *)
 val take_into : t -> (t, string) result
 
-(* [take_locked_into f l] is {!take_locked} into the vacant [f], as
-   {!take_into}. Raises [Invalid_argument] if [f] is taken or released, or if
-   [l] locks another bus. *)
+(* [take_locked_into f l] is {!take_into} of the function [l] locks, for a lock
+   of the files of [f]'s machine ({!Machine.files}): the take holds the lock [l]
+   is, which a physical take keeps until its release. Raises [Invalid_argument]
+   if [f] is taken or released, or if [l] locks another bus. *)
 val take_locked_into : t -> 's Sysfs.lock -> (t, string) result
 
 (* [holder f] is the holder of the addresses [f]'s GPU's memory lies at in

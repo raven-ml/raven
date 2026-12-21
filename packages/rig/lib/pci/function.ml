@@ -490,14 +490,6 @@ let take machine bus =
       release f;
       reraise e
 
-let take_locked machine l =
-  let f = vacant machine (Sysfs.bus l) in
-  match take_locked_into f l with
-  | r -> given_back f r
-  | exception e ->
-      release f;
-      reraise e
-
 (* A finish waits for the uses that run, then for a give-back that runs on
    another thread, so that the function is given back as it returns. A use
    makes a few calls of the machine, which call nothing of rig's and return

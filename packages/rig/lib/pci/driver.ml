@@ -335,19 +335,9 @@ let released g l =
               it does: %s"
              bus why)
 
-let take_locked g m l =
-  let* () = released g l in
-  Function.take_locked m l
-
-(* The check and the take hold one lock, so that no change comes between them.
-   Through a transport the far machine's take locks the function. *)
-let take g m bus =
-  let* () = Function.takeable m bus in
-  match Machine.files m with
-  | None -> Function.take m bus
-  | Some files -> Sysfs.locked files bus (fun l -> take_locked g m l)
-
-(* [take] into the vacant [fn]. *)
+(* Takes [fn], vacant ([Function.vacant]). The check and the take hold one lock,
+   so that no change comes between them. Through a transport the far machine's
+   take locks the function. *)
 let take_into g m fn =
   let* () = Function.takeable m (Function.bus fn) in
   match Machine.files m with
@@ -583,21 +573,23 @@ let detach g m i =
 
 (* Resets *)
 
-(* Renews the function [taken] of [m], releasing it whatever the reset
-   answers or raises. The handler's release is its first step: a release an
-   exception ended is finished by the next open, reset or change, and the
-   exception passes as raised. *)
-let reset_taken g m taken =
-  match taken with
-  | Error _ as e -> e
-  | Ok fn -> (
-      match renew_taken g m (Function.bus fn) fn with
-      | r ->
-          Function.release fn;
-          r
-      | exception e ->
-          Function.release fn;
-          reraise e)
+(* Takes the function at [bus] of [m] into a vacant one by [take] and renews it,
+   releasing it whatever the take or the reset answers or raises. The handler is
+   installed as the vacant function returns, and its release is its first step:
+   a release an exception ended is finished by the next open, reset or change,
+   and the exception passes as raised. *)
+let renew_once g m bus take =
+  let fn = Function.vacant m bus in
+  match
+    let* _ = take fn in
+    renew_taken g m bus fn
+  with
+  | r ->
+      Function.release fn;
+      r
+  | exception e ->
+      Function.release fn;
+      reraise e
 
 let reset g m i =
   Lock.check "Driver.reset";
@@ -606,7 +598,7 @@ let reset g m i =
   @@ fun () ->
   ended g;
   let* bus = nth g m i in
-  reset_taken g m (take g m bus)
+  renew_once g m bus (take_into g m)
 
 (* A kernel driver's probe expects the function as its vendor's reset leaves
    it, whatever ran on it before, in this process or another: a function on no
@@ -629,5 +621,6 @@ let attach g m i =
           Result.iter_error (Fail.fail "%s") (released g l);
           Sysfs.bind l ~remove:false;
           Result.iter_error (Fail.fail "%s")
-            (reset_taken g m (take_locked g m l));
+            (renew_once g m (Sysfs.bus l) (fun fn ->
+                 Function.take_locked_into fn l));
           Sysfs.attach l ~siblings)
