@@ -35,16 +35,46 @@ let db_path_roce = 0
 let hwrm_target = 0xffff
 let no_ring = 0xffff
 
+(* The function of a request that names the one that sends it. *)
+let own_function = 0xffff
+
+(* The bytes of the statistics the firmware writes for the RoCE engine. *)
+let stats_bytes = 176
+
 (* The work queues: 128-byte entries, rings and completion queues of 4096, and
    4096-byte packets. *)
 let wqe_size = 128
 let ring_entries = 4096
 let mtu = 4096
 
+(* An entry is a header of 32 bytes, then its SGEs, and counts in units of 16
+   bytes: its queue pair is made for as many SGEs as fit, and each entry holds
+   one. *)
+let wqe_sges = (wqe_size - D.Sq_send_hdr.sizeof) / D.Sq_sge.sizeof
+let wqe_units = (D.Sq_send_hdr.sizeof + D.Sq_sge.sizeof) / 16
+
 (* The largest message: InfiniBand's, which the 32-bit length of an SGE
    holds, and BNXT_RE_MAX_MSG_SIZE, which Linux's bnxt_re refuses a work
    request past. *)
 let max_message = 1 lsl 31
+
+(* What a queue pair is connected with, in InfiniBand's encodings: the partition
+   key every port holds, and the retries. A request the peer does not
+   acknowledge is retried 7 times, each after 4.096 us * 2^14, 67 ms; 7 retries
+   of one that finds no receive posted are without end, and the peer asks for
+   each 0.01 ms later. *)
+let default_pkey = 0xffff
+let ack_timeout = 14
+let retries = 7
+let rnr_retries = 7
+let rnr_timer = 1
+
+(* The hops a packet crosses before a router drops it. *)
+let hop_limit = 64
+
+(* The largest Ethernet frame the receive path takes: 9000 bytes, their header
+   of 14 and their check of 4. *)
+let mru = 9000 + 14 + 4
 
 (* A page of the NIC's page lists and rings. *)
 let page = 0x1000
@@ -645,7 +675,7 @@ let open_rcfw hw db =
     get
       (hwrm hw "stat_ctx_alloc" ~req_type:D.hwrm_stat_ctx_alloc (fun b ->
            set b S.stats_dma_addr (fst (List.hd stats));
-           set b S.stats_dma_length 176))
+           set b S.stats_dma_length stats_bytes))
       D.Hwrm_stat_ctx_alloc_output.stat_ctx_id
   in
   ignore
@@ -704,7 +734,7 @@ let open_l2 hw ~nq_id ~mac =
           lor D.hwrm_vnic_cfg_input_enables_default_rx_ring_id
           lor D.hwrm_vnic_cfg_input_enables_default_cmpl_ring_id);
          set b V.vnic_id vnic;
-         set b V.mru 9018;
+         set b V.mru mru;
          set b V.default_rx_ring_id rx_id;
          set b V.default_cmpl_ring_id cq_id));
   let module F = D.Hwrm_cfa_l2_filter_alloc_input in
@@ -876,7 +906,7 @@ let boot ~name h hw =
   ignore (hwrm hw ~us:reset_us "func_reset" ~req_type:D.hwrm_func_reset ignore);
   let caps =
     hwrm hw "func_qcaps" ~req_type:D.hwrm_func_qcaps (fun b ->
-        set b D.Hwrm_func_qcaps_input.fid 0xffff)
+        set b D.Hwrm_func_qcaps_input.fid own_function)
   in
   let mac = String.sub caps (fst D.Hwrm_func_qcaps_output.mac_address) 6 in
   let limits =
@@ -888,7 +918,7 @@ let boot ~name h hw =
   hw.registered <- true;
   let cfg =
     hwrm hw "func_qcfg" ~req_type:D.hwrm_func_qcfg (fun b ->
-        set b D.Hwrm_func_qcfg_input.fid 0xffff)
+        set b D.Hwrm_func_qcfg_input.fid own_function)
   in
   let db_off = get cfg D.Hwrm_func_qcfg_output.legacy_l2_db_size_kb * 1024 in
   if db_off + 8 > Window.length hw.dbs then
@@ -1214,7 +1244,7 @@ module Qp = struct
     modify nic qpn ~state:D.cmdq_modify_qp_new_state_init ~mask:init_mask
       (fun b ->
         set b D.Cmdq_modify_qp.access access;
-        set b D.Cmdq_modify_qp.pkey 0xffff)
+        set b D.Cmdq_modify_qp.pkey default_pkey)
 
   let send_statuses =
     D.
@@ -1312,11 +1342,11 @@ module Qp = struct
              set b Q.scq_cid scq_id;
              set b Q.rcq_cid rcq_id;
              set b Q.sq_size ring_entries;
-             set b Q.sq_fwo_sq_sge 6;
+             set b Q.sq_fwo_sq_sge wqe_sges;
              set b Q.sq_pbl sq.pbl;
              set b Q.sq_pg_size_sq_lvl sq.level;
              set b Q.rq_size ring_entries;
-             set b Q.rq_fwo_rq_sge 6;
+             set b Q.rq_fwo_rq_sge wqe_sges;
              set b Q.rq_pbl rq.pbl;
              set b Q.rq_pg_size_rq_lvl rq.level))
     in
@@ -1395,12 +1425,12 @@ module Qp = struct
       ~network (fun b ->
         set b M.qp_type D.cmdq_modify_qp_qp_type_rc;
         set b M.access (access_to nic e);
-        set b M.pkey 0xffff;
+        set b M.pkey default_pkey;
         Bytes.blit_string e.gid 0 b (fst M.dgid) 16;
         set b M.sgid_index nic.gid_index;
-        set b M.hop_limit 64;
+        set b M.hop_limit hop_limit;
         Bytes.blit_string e.mac 0 b (fst M.dest_mac) 6;
-        set b M.min_rnr_timer 1;
+        set b M.min_rnr_timer rnr_timer;
         set b M.path_mtu_pingpong_push_enable D.cmdq_modify_qp_path_mtu_mtu_4096;
         set b M.rq_psn (e.psn land 0xffffff);
         set b M.max_dest_rd_atomic 4;
@@ -1410,9 +1440,9 @@ module Qp = struct
         set b M.qp_type D.cmdq_modify_qp_qp_type_rc;
         set b M.access (access_to nic e);
         set b M.max_rd_atomic 1;
-        set b M.rnr_retry 7;
-        set b M.retry_cnt 7;
-        set b M.timeout 14;
+        set b M.rnr_retry rnr_retries;
+        set b M.retry_cnt retries;
+        set b M.timeout ack_timeout;
         set b M.sq_psn qp.first_psn);
     qp.connected <- true
 
@@ -1472,13 +1502,13 @@ module Qp = struct
           let module H = D.Sq_send_hdr in
           Window.set8 w (base + fst H.wqe_type) D.sq_base_wqe_type_send;
           Window.set8 w (base + fst H.flags) D.sq_send_flags_signal_comp;
-          Window.set8 w (base + fst H.wqe_size) 3;
+          Window.set8 w (base + fst H.wqe_size) wqe_units;
           Window.set32 w (base + fst H.length) n
       | Reading (src, from) ->
           let module H = D.Sq_rdma_hdr in
           Window.set8 w (base + fst H.wqe_type) D.sq_base_wqe_type_read_wqe;
           Window.set8 w (base + fst H.flags) D.sq_rdma_hdr_flags_signal_comp;
-          Window.set8 w (base + fst H.wqe_size) 3;
+          Window.set8 w (base + fst H.wqe_size) wqe_units;
           Window.set32 w (base + fst H.length) n;
           Window.set64 w
             (base + fst H.remote_va)
@@ -1533,7 +1563,7 @@ module Qp = struct
       Window.set8 q.ring
         (base + fst D.Rq_wqe_hdr.wqe_type)
         D.rq_wqe_wqe_type_rcv;
-      Window.set8 q.ring (base + fst D.Rq_wqe_hdr.wqe_size) 3;
+      Window.set8 q.ring (base + fst D.Rq_wqe_hdr.wqe_size) wqe_units;
       sge q slot r at n;
       (* As [post_send]'s. *)
       let v = bell ~xid:qp.qpn ~typ:s.typ ~entries:q.entries (i + 1) in
