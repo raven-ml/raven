@@ -5,16 +5,11 @@
 
 open Packet
 
-let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
 let major (g : Gpu.t) =
   let m, _, _ = g.gc in
   m
-
-let gc_name (g : Gpu.t) =
-  let a, b, c = g.gc in
-  strf "GC %d.%d.%d" a b c
 
 (* Recording
 
@@ -46,32 +41,8 @@ let interval = 4
 (* The engines that trace instructions. *)
 let itraced e = e < 2
 
-(* A register [g]'s GC lacks, named without its "reg" prefix. [start] and [stop]
-   raise it as their own misuse. *)
-exception Missing of string
-
-let register g name =
-  match Register.find g ("reg" ^ name) with
-  | Some r -> r
-  | None -> raise (Missing name)
-
-(* The words of a register program: [set] writes fields, [write] words. *)
-let set g name fields =
-  let r = register g name in
-  Pm4.set_reg (Register.address g r) [ Dword (Register.encode r fields) ]
-
-let write g name ws = Pm4.set_reg (Register.address g (register g name)) ws
-
-(* Selects engine [se] and its shader array 0 for the register writes after it,
-   or every engine and array; every instance either way. *)
-let grbm g ?se () =
-  let array = if major g = 9 then "sh" else "sa" in
-  let fields =
-    match se with
-    | Some se -> [ ("se_index", se); (array ^ "_index", 0) ]
-    | None -> [ ("se_broadcast_writes", 1); (array ^ "_broadcast_writes", 1) ]
-  in
-  set g "GRBM_GFX_INDEX" (("instance_broadcast_writes", 1) :: fields)
+let set = Program.set
+let write = Program.write
 
 (* Words for the dies of [xcc_mask], on a GPU of several. *)
 let on_dies (g : Gpu.t) xcc_mask p =
@@ -177,14 +148,15 @@ let start_gfx11 g ~wgps ~size buffer =
       @ write g "SQ_THREAD_TRACE_BUF0_BASE_HI" [ W32 (base e high_shift) ]
       @ write g "SQ_THREAD_TRACE_WPTR" [ Dword 0 ]
     else
-      let r = register g "SQ_THREAD_TRACE_BUF0_SIZE" in
+      let r = Program.register g "SQ_THREAD_TRACE_BUF0_SIZE" in
       let size = Int64.of_int (Register.encode r [ ("size", size / page) ]) in
       write g "SQ_THREAD_TRACE_BUF0_SIZE"
         [ W32 { (base e high_shift) with set = size } ]
       @ write g "SQ_THREAD_TRACE_BUF0_BASE" [ W32 (base e page_shift) ]
   in
   engines g ~wgps (fun e se ->
-      grbm g ~se () @ buffer_words e
+      Program.grbm g ~se ~sa:0 ()
+      @ buffer_words e
       @ set g "SQ_THREAD_TRACE_MASK"
           [
             ("wtype_include", stages);
@@ -237,7 +209,7 @@ let start_gfx9 g ~wgps ~size buffer =
         else gfx9_tokens land lnot gfx9_instruction_tokens
       in
       (* BASE2, BASE, SIZE and CTRL in this order: "order seems important". *)
-      grbm g ~se ()
+      Program.grbm g ~se ~sa:0 ()
       @ write g "SQ_THREAD_TRACE_BASE2" [ base e high_shift ]
       @ write g "SQ_THREAD_TRACE_BASE" [ base e page_shift ]
       @ set g "SQ_THREAD_TRACE_SIZE" [ ("size", size / page) ]
@@ -268,7 +240,7 @@ let start_program g ~wgps ~size buffer =
     if major g = 9 then start_gfx9 g ~wgps ~size buffer
     else start_gfx11 g ~wgps ~size buffer
   in
-  Pm4.acquire_mem g System @ sqg_events g ~on:true @ program @ grbm g ()
+  Pm4.acquire_mem g System @ sqg_events g ~on:true @ program @ Program.grbm g ()
   @ set g "COMPUTE_THREAD_TRACE_ENABLE" [ ("thread_trace_enable", 1) ]
   @ Pm4.acquire_mem g System
 
@@ -293,13 +265,12 @@ let start (g : Gpu.t) ~wgps ~size ~address =
        4096"
       address;
   let buffer e = address + (e * size) in
-  try words (start_program g ~wgps ~size buffer)
-  with Missing r ->
-    invalid_argf "Thread_trace.start: %s has no reg%s" (gc_name g) r
+  Program.guard "Thread_trace.start" g (fun () ->
+      words (start_program g ~wgps ~size buffer))
 
 let stop_program g ~wgps ends =
-  let status = register g "SQ_THREAD_TRACE_STATUS" in
-  let wptr = Register.address g (register g "SQ_THREAD_TRACE_WPTR") in
+  let status = Program.register g "SQ_THREAD_TRACE_STATUS" in
+  let wptr = Program.address g "SQ_THREAD_TRACE_WPTR" in
   (* Until the status's [field] compares to [v] as [cmp] says. *)
   let await field cmp v =
     let mask = Register.encode status [ (field, -1) ] in
@@ -317,9 +288,10 @@ let stop_program g ~wgps ends =
   @ set g "COMPUTE_THREAD_TRACE_ENABLE" [ ("thread_trace_enable", 0) ]
   @ Pm4.event_write Thread_trace_finish
   @ engines g ~wgps (fun e se ->
-      grbm g ~se () @ finished
+      Program.grbm g ~se ~sa:0 ()
+      @ finished
       @ Pm4.copy_data Confirmed (Counter wptr) (ends e))
-  @ grbm g () @ sqg_events g ~on:false @ Pm4.acquire_mem g System
+  @ Program.grbm g () @ sqg_events g ~on:false @ Pm4.acquire_mem g System
 
 let stop g ~wgps ~address =
   check_wgps "stop" g wgps;
@@ -328,9 +300,8 @@ let stop g ~wgps ~address =
       "Thread_trace.stop: address 0x%x, expected a non-negative multiple of 4"
       address;
   let ends e = address + (4 * e) in
-  try words (stop_program g ~wgps ends)
-  with Missing r ->
-    invalid_argf "Thread_trace.stop: %s has no reg%s" (gc_name g) r
+  Program.guard "Thread_trace.stop" g (fun () ->
+      words (stop_program g ~wgps ends))
 
 (* An engine's write pointer counts 32-byte units in 29 bits from the trace's
    start, or from address 0 on GFX 11.0 (ac_sqtt_copy_info_regs). *)

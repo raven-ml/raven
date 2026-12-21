@@ -111,20 +111,8 @@ let layout g names =
    order), stores 0 for a processor that runs no work, and clears the
    filter. *)
 
-exception Missing of string
-
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
-
-let register g name =
-  match Register.find g ("reg" ^ name) with
-  | Some r -> r
-  | None -> raise (Missing name)
-
-let at g name = Register.address g (register g name)
-
-let set g name fields =
-  let r = register g name in
-  Pm4.set_reg (Register.address g r) [ Packet.Dword (Register.encode r fields) ]
+let set = Program.set
 
 (* CP_PERFMON_CNTL, which GFX12's headers name CP_PERFMON_CNTL_1. *)
 let perfmon g fields = set g "CP_PERFMON_CNTL_1" fields
@@ -134,22 +122,10 @@ let disable_and_reset = 0
 let start_counting = 1
 let stop_counting = 2
 
-(* GRBM_GFX_INDEX: the register writes and reads after it reach every instance
-   of every engine and array. *)
-let broadcast g =
-  set g "GRBM_GFX_INDEX"
-    [
-      ("instance_broadcast_writes", 1);
-      ("se_broadcast_writes", 1);
-      ("sa_broadcast_writes", 1);
-    ]
-
 (* GRBM_GFX_INDEX for the SQ counters of work-group processor [wgp] of array
    [sa] of engine [se]: the processor is the instance index from bit 2
    (aqlprofile's grbm_se_sh_wgp_index_value). *)
-let processor g ~se ~sa ~wgp =
-  set g "GRBM_GFX_INDEX"
-    [ ("se_index", se); ("sa_index", sa); ("instance_index", wgp lsl 2) ]
+let processor g ~se ~sa ~wgp = Program.grbm g ~se ~sa ~instance:(wgp lsl 2) ()
 
 (* The select register of SQ counter [c]. An SQ counter is 64 bits, two of the
    32-bit counters the selects number, so counter [n] takes select [2n]. *)
@@ -162,10 +138,10 @@ let select g (c : t) =
    program writes it for queues without MES. *)
 let start_program g ~filter (l : layout) =
   Pm4.event_write Cs_partial_flush
-  @ broadcast g
+  @ Program.grbm g ()
   @ perfmon g [ ("perfmon_state", disable_and_reset) ]
   @ set g "SQ_PERFCOUNTER_CTRL" [ ("cs_en", 1) ]
-  @ Pm4.load_reg filter (at g "SQ_PERFCOUNTER_CTRL2")
+  @ Pm4.load_reg filter (Program.address g "SQ_PERFCOUNTER_CTRL2")
   @ List.concat_map (select g) l.counters
   @ set g "COMPUTE_PERFCOUNT_ENABLE" [ ("perfcount_enable", 1) ]
   @ perfmon g [ ("perfmon_state", start_counting) ]
@@ -180,7 +156,7 @@ let runs wgps ~se ~sa ~wgp =
    last varying fastest. A processor's SQ counter is the 32 bits of
    SQ_PERFCOUNTERn_LO, which saturate, so each value's high half is [zero]. *)
 let store g ~wgps ~address ~zero (c : t) =
-  let lo = at g (strf "SQ_PERFCOUNTER%d_LO" c.register) in
+  let lo = Program.address g (strf "SQ_PERFCOUNTER%d_LO" c.register) in
   let place i =
     let wgp = i mod c.wgps
     and sa = i / c.wgps mod c.arrays
@@ -201,11 +177,11 @@ let store g ~wgps ~address ~zero (c : t) =
    (ReadXccPackets). *)
 let stop_program g ~wgps (l : layout) ~address ~zero =
   Pm4.event_write Cs_partial_flush
-  @ broadcast g
+  @ Program.grbm g ()
   @ perfmon g [ ("perfmon_state", stop_counting); ("perfmon_sample_enable", 1) ]
   @ Pm4.event_write Cs_partial_flush
   @ List.concat_map (store g ~wgps ~address ~zero) l.counters
-  @ broadcast g
+  @ Program.grbm g ()
   @ set g "SQ_PERFCOUNTER_CTRL2" [ ("force_en", 0); ("vmid_en", 0) ]
 
 (* The programs count on GFX12 GPUs of one die, the only ones hardware has run
@@ -224,11 +200,7 @@ let check_sq fn (l : layout) =
         invalid_argf "Counter.%s: %s is no SQ counter" fn c.name)
     l.counters
 
-let missing fn (g : Gpu.t) r =
-  let a, b, c = g.gc in
-  invalid_argf "Counter.%s: GC %d.%d.%d has no reg%s" fn a b c r
-
-let packets fn g program = try program () with Missing r -> missing fn g r
+let packets fn g program = Program.guard ("Counter." ^ fn) g program
 let words fn g program = Packet.encode Int64.of_int (packets fn g program)
 
 let filter g ~vmid =
@@ -237,11 +209,10 @@ let filter g ~vmid =
     invalid_argf "Counter.filter: VMID %d, expected 0 to 15" vmid;
   (* SQ_PERFCOUNTER_CTRL2: FORCE_EN counts whether or not the queue enabled
      counting, and VMID_EN has bit [v] for VMID [v]. *)
-  try
-    Register.encode
-      (register g "SQ_PERFCOUNTER_CTRL2")
-      [ ("force_en", 1); ("vmid_en", 1 lsl vmid) ]
-  with Missing r -> missing "filter" g r
+  packets "filter" g (fun () ->
+      Register.encode
+        (Program.register g "SQ_PERFCOUNTER_CTRL2")
+        [ ("force_en", 1); ("vmid_en", 1 lsl vmid) ])
 
 let check_start g l =
   check_gpu "start" g;
