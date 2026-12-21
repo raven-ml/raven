@@ -576,12 +576,12 @@ val signaled : t -> int
     + {e Device order.} On one device, the work of value [v] follows the work of
       every value below [v], on every queue.
     + {e Parts.} Within a submission, a part follows each earlier part that may
-      share memory with it, where one of the two writes. {!Submission.make} says
-      which parts may share memory and which queue each runs on. A
-      {!Submission.words} part, whose effect rig cannot see, also follows every
-      earlier part, and a later part on its queue follows it. Launches that
-      {!Submission.at_once} states independent do not follow one another. Parts
-      that need no order may run concurrently.
+      share memory with it, where one of the two writes. {!Submission}'s
+      preamble says which parts may share memory, and {!Rig_edge.type-queue}
+      which queue each runs on. A {!Submission.words} part, whose effect rig
+      cannot see, also follows every earlier part, and a later part on its queue
+      follows it. Launches that {!Submission.at_once} states independent do not
+      follow one another. Parts that need no order may run concurrently.
     + {e Memory.} Work that reads an allocation follows every device's last
       write of it. Work that writes it follows every use of it, by any device.
     + {e Host access.} Host code after {!Point.wait}[ p], or after
@@ -2456,12 +2456,9 @@ end
     ({!Buffer.overlaps}), or where either is a slot, whose buffer only a submit
     gives. A {!Submission.unordered} ref orders nothing.
 
-    A launch or a fill runs on the first of the device's queues that runs
-    its kind ({!Rig_edge.type-facts}). Words run on the first queue that
-    runs both launches and words, and otherwise on the first that runs
-    words. A copy runs on the queue of the last earlier part it follows,
-    where that queue runs copies, and otherwise on the device's copy engine,
-    the queue that [copy_engine] names in its facts.
+    rig places each part on one of the device's queues, as
+    {!Rig_edge.type-queue} states, and orders it after the parts it follows,
+    whichever queues run them.
 
     A submission keeps every buffer and image its parts name, its fixed memory
     and its [keep] reachable while it is reachable, so that memory is never
@@ -2606,7 +2603,7 @@ module Submission : sig
       as indirect-buffer or GPFIFO entries. Words may do what rig cannot see,
       such as start a thread trace or invalidate caches before a launch, so rule
       2 of {!Rig.section-order} orders them after every earlier part, and
-      {!Rig.Submission}'s preamble says which queue runs them. Memory the words
+      {!Rig_edge.type-queue} says which queue runs them. Memory the words
       address is ordered against other work only if it is among the submission's
       fixed memory or in a slot of [uses] (defaults to [[||]]): each pair
       [(slot, access)] says the words use the buffer [slot] with [access], as a
@@ -2638,8 +2635,7 @@ module Submission : sig
       submission is collected, [keep] goes as {!Rig.section-reclaim} states,
       or, on a lost [d] and in a child of [fork], as {!Rig.section-stops}
       states. [keep] orders no memory.
-      {!Rig.Submission}'s preamble states how the parts are ordered and
-      which queue runs each.
+      {!Rig.Submission}'s preamble states how the parts are ordered.
 
       Raises [Invalid_argument] if the submission would not be valid
       ({!Rig.section-valid}), and {!Lost} if [d] is lost. *)
