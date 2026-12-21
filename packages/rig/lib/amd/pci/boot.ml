@@ -498,11 +498,6 @@ let boot g ~partial ~pool ~kiq =
   end;
   master ()
 
-let fault_status l =
-  if Regs.has l "regGCVM_L2_PROTECTION_FAULT_STATUS_LO32" then
-    "regGCVM_L2_PROTECTION_FAULT_STATUS_LO32"
-  else "regGCVM_L2_PROTECTION_FAULT_STATUS"
-
 (* The hubs' fault page: one page of system memory, as the kernel's dummy
    page. *)
 let alloc_fault_page f =
@@ -558,8 +553,7 @@ let start ~gpus ~kept ~started ~steady f first =
         let read name = Regs.read r name in
         ( gmc,
           plan ~gc ~mark:(read "regSCRATCH_REG7")
-            ~dirty:(read "regSCRATCH_REG6") ~fault:(read (fault_status l))
-            ~os ))
+            ~dirty:(read "regSCRATCH_REG6") ~fault:(Gmc.fault_status gmc) ~os ))
   in
   let* () =
     match p with

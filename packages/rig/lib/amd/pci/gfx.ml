@@ -322,6 +322,17 @@ let reset_mec g =
 
 let eop_bytes = 0x1000
 
+(* Dequeues the hardware queue GRBM selects on die [xcc] if it is active, its
+   waves reset, and waits for it to leave. *)
+let evict g ~xcc what =
+  let active () = Regs.read ~inst:xcc g.r "regCP_HQD_ACTIVE" land 1 = 1 in
+  if active () then begin
+    Regs.write ~inst:xcc g.r "regCP_HQD_DEQUEUE_REQUEST"
+      [ ("dequeue_req", reset_waves) ];
+    Regs.wait g.r what (fun () -> not (active ()));
+    Regs.write ~inst:xcc ~value:0 g.r "regCP_HQD_DEQUEUE_REQUEST" []
+  end
+
 (* Programs queue [q] of MEC [me], pipe [pipe], queue [queue] on each of
    [insts], from the descriptor at [mqd] (one page per die): dequeues the
    hardware queue if it is active, so that no running queue has its registers
@@ -334,14 +345,7 @@ let program g ~me ~pipe ~queue ~insts ~mqd:at kind q =
   List.iter
     (fun xcc ->
       grbm_select g ~me ~pipe ~queue ~inst:xcc;
-      let active () = Regs.read ~inst:xcc g.r "regCP_HQD_ACTIVE" land 1 = 1 in
-      if active () then begin
-        Regs.write ~inst:xcc g.r "regCP_HQD_DEQUEUE_REQUEST"
-          [ ("dequeue_req", reset_waves) ];
-        Regs.wait g.r "an active queue's dequeue before its descriptor"
-          (fun () -> not (active ()));
-        Regs.write ~inst:xcc ~value:0 g.r "regCP_HQD_DEQUEUE_REQUEST" []
-      end;
+      evict g ~xcc "an active queue's dequeue before its descriptor";
       let pa = at + (die_stride * xcc) in
       let d =
         mqd (Regs.gpu l) q ~base:(Gmc.mc g.gmc pa) kind ~xcc
@@ -400,16 +404,7 @@ let retire g doorbell =
       List.iter
         (fun xcc ->
           grbm_select g ~me:1 ~pipe:0 ~queue:s ~inst:xcc;
-          let active () =
-            Regs.read ~inst:xcc g.r "regCP_HQD_ACTIVE" land 1 = 1
-          in
-          if active () then begin
-            Regs.write ~inst:xcc g.r "regCP_HQD_DEQUEUE_REQUEST"
-              [ ("dequeue_req", reset_waves) ];
-            Regs.wait g.r "a retired queue's dequeue" (fun () ->
-                not (active ()));
-            Regs.write ~inst:xcc ~value:0 g.r "regCP_HQD_DEQUEUE_REQUEST" []
-          end;
+          evict g ~xcc "a retired queue's dequeue";
           grbm_select g ~inst:xcc)
         (insts g kind);
       g.slots.(s) <- None
@@ -659,6 +654,9 @@ let wgps g =
 (* The KIQ polls a register every 0x20 clocks, as the kernel's does. *)
 let kiq_poll_interval = 0x20
 
+(* An invalidation engine acknowledges context 0's request in bit 0. *)
+let context0 = 1
+
 let invalidate g =
   match g.kiq with
   | None -> invalid_arg "Gfx.invalidate: the GPU has no KIQ"
@@ -667,28 +665,15 @@ let invalidate g =
       let va = Rig_pci.Memory.address region in
       let l = Regs.layout_of g.r in
       let gpu = Regs.gpu l in
-      let vmid = 0 in
-      let hub ip insts =
+      let hub h insts =
+        let ip = match h with `Gc -> "GC" | `Mm -> "MM" in
         let name s = strf "reg%sVM_INVALIDATE_ENG17_%s" ip s in
-        let req =
-          Register.encode
-            (Regs.register l (name "REQ"))
-            [
-              ("flush_type", 0);
-              ("per_vmid_invalidate_req", 1 lsl vmid);
-              ("invalidate_l2_ptes", 1);
-              ("invalidate_l2_pde0", 1);
-              ("invalidate_l2_pde1", 1);
-              ("invalidate_l2_pde2", 1);
-              ("invalidate_l1_ptes", 1);
-              ("clear_protection_fault_status_addr", 0);
-            ]
-        in
+        let req = Gmc.request g.gmc h in
         List.iter
           (fun inst ->
             (* GC's instances are the dies; MM's are reached from die 0's
                KIQ. *)
-            let xcc, ri = if ip = "GC" then (inst, 0) else (0, inst) in
+            let xcc, ri = if h = `Gc then (inst, 0) else (0, inst) in
             let req_at = Regs.address ~inst:ri l (name "REQ") in
             let ack_at = Regs.address ~inst:ri l (name "ACK") in
             let base = kiq_bytes * xcc in
@@ -698,8 +683,8 @@ let invalidate g =
             let words =
               Packet.encode Int64.of_int
                 (Pm4.write_data (Register req_at) req
-                @ Pm4.wait gpu (Register ack_at) Equal (1 lsl vmid)
-                    ~mask:(1 lsl vmid) ~interval:kiq_poll_interval ()
+                @ Pm4.wait gpu (Register ack_at) Equal context0 ~mask:context0
+                    ~interval:kiq_poll_interval ()
                 @ Pm4.write_data (Memory fence) (wptr + 1))
             in
             let n = String.length words / 4 in
@@ -718,5 +703,5 @@ let invalidate g =
               (fun () -> Int64.to_int (Window.get64 ptrs 16) = wptr + 1))
           insts
       in
-      hub "GC" g.xccs;
-      hub "MM" (Gmc.instances g.gmc `Mm)
+      hub `Gc g.xccs;
+      hub `Mm (Gmc.instances g.gmc `Mm)

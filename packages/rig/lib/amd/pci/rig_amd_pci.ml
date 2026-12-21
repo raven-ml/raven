@@ -307,7 +307,7 @@ let simds_per_cu (gpu : Rig_amd_abi.Gpu.t) =
    interrupt ring, so any context but 0 serves. *)
 let interrupt = 1
 
-let path g h fn ~index : Memory.region Amd.path =
+let path g h fn ~on ~index : Memory.region Amd.path =
   let gc = Boot.gc g and gpu = Boot.gpu g in
   let mem = { memory = Boot.memory g; lock = Boot.lock g } in
   (* A fault rig lost the device for, a hang included, is the GPU's as much as
@@ -321,7 +321,6 @@ let path g h fn ~index : Memory.region Amd.path =
     | `Unknown when Driver.halted h -> `Stopped
     | s -> s
   in
-  let on = known (Rig_pci.Function.machine fn) in
   {
     key = on.key;
     index;
@@ -393,7 +392,7 @@ let release g =
    [set] and before the stop, also wrote nothing, and its function is
    released as it was found. A traced device holds the GPU's clocks steady,
    so its boot refuses a virtual function before its first write. *)
-let boot h fn ~firmware ~trace =
+let boot h fn ~on ~firmware ~trace =
   let set = ref false in
   let started g =
     set := true;
@@ -409,7 +408,6 @@ let boot h fn ~firmware ~trace =
     let* _, loads = survey ~firmware d in
     loads
   in
-  let on = known (Rig_pci.Function.machine fn) in
   let kept = kept on (Rig_pci.Function.bus fn) in
   match Boot.start ~gpus ~kept ~started ~steady:trace fn first with
   | Ok g -> Ok g
@@ -425,13 +423,13 @@ let boot h fn ~firmware ~trace =
 
 (* Firmware this library did not start, as a process that died leaves, is reset
    through the hold, and the GPU booted in full. *)
-let booted h fn ~firmware ~trace =
-  match boot h fn ~firmware ~trace with
+let booted h fn ~on ~firmware ~trace =
+  match boot h fn ~on ~firmware ~trace with
   | Ok g -> Ok g
   | Error (`Refused why) -> Error why
   | Error `Running -> (
       let* () = Driver.renew h in
-      match boot h fn ~firmware ~trace with
+      match boot h fn ~on ~firmware ~trace with
       | Ok g -> Ok g
       | Error (`Refused why) -> Error why
       | Error `Running ->
@@ -440,13 +438,14 @@ let booted h fn ~firmware ~trace =
              its reset")
 
 let start ~word ~firmware ~trace ~index h fn =
+  let machine = Rig_pci.Function.machine fn in
   let* () =
-    Machine.reserve
-      (Rig_pci.Function.machine fn)
+    Machine.reserve machine
       ~base:(Rig_pci.Space.base Boot.space)
       (Rig_pci.Space.length Boot.space)
   in
-  let* g = booted h fn ~firmware ~trace in
+  let on = known machine in
+  let* g = booted h fn ~on ~firmware ~trace in
   (* Traces are safe here as [Amd.make]'s [trace] asks. The path owns the GPU,
      so a trace writes through the session's own page tables, which nothing
      else changes, and the device's stop turns it off ([Boot.stop],
@@ -459,15 +458,12 @@ let start ~word ~firmware ~trace ~index h fn =
      ([Rig_pci.Function]'s system memory). Without an IOMMU the kernel may
      still migrate such pages, which exposes the windows as much as the
      path's other memory. *)
-  match Amd.make ~trace ~word (path g h fn ~index) with
+  match Amd.make ~trace ~word (path g h fn ~on ~index) with
   | Ok d ->
       (* A host resets a VF that holds its access long: every queue is made, so
          it goes back. *)
       Boot.give_back g;
-      learn
-        (known (Rig_pci.Function.machine fn))
-        index
-        (Memory.reach (Boot.memory g));
+      learn on index (Memory.reach (Boot.memory g));
       Ok d
   | Error why | (exception (Amd.Fault why | Regs.Stuck why)) -> Error why
 

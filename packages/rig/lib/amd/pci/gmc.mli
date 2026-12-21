@@ -148,6 +148,10 @@ val hdp : t -> int
 (** [hdp g] is the byte offset in the register BAR of the HDP flush
     register, which the driver stores to before it rings a doorbell. *)
 
+val request : t -> [ `Gc | `Mm ] -> int
+(** [request g hub] is the value {!invalidate} writes to [hub]'s invalidation
+    engine 17: every level of context 0's translations. *)
+
 val invalidate : t -> unit
 (** [invalidate g] invalidates the TLBs of both hubs for context 0 through
     their invalidation engine 17, and waits for each acknowledgement. It
@@ -155,6 +159,10 @@ val invalidate : t -> unit
     asks its KIQ instead ({!Gfx.invalidate}).
 
     Raises {!Regs.Stuck} if a hub does not acknowledge within 10 s. *)
+
+val fault_status : t -> int
+(** [fault_status g] is GC's protection fault status, [0] while it records no
+    fault. *)
 
 val fault : t -> string
 (** [fault g] is the report of GC's last protection fault, its address and

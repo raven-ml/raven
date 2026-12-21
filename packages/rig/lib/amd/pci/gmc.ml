@@ -143,11 +143,6 @@ let make r vram =
   let region = lfb_field "regGCMC_VM_XGMI_LFB_CNTL" "pf_lfb_region" in
   let regions = lfb_field "regGCMC_VM_XGMI_LFB_CNTL" "pf_max_region" in
   let d = Regs.discovery l in
-  let nbio79 =
-    match Discovery.version d D.nbif_hwid with
-    | Some (7, 9, (0 | 1)) -> true
-    | _ -> false
-  in
   (* The GPU's memory starts at its node's segment in the fabric's window, and
      its page tables name it past the memory controller's offset, which a
      virtual function's tables leave out (the kernel's vram_base_offset). *)
@@ -161,7 +156,7 @@ let make r vram =
   let base = Regs.read r "regMMMC_VM_FB_LOCATION_BASE" in
   let xccs = List.init (Regs.gpu l).xccs Fun.id in
   let mm =
-    if nbio79 then Discovery.aids d
+    if Soc.nbio79 r then Discovery.aids d
     else List.map fst (Discovery.live d D.mmhub_hwid)
   in
   let engines hub insts =
@@ -454,6 +449,8 @@ let flush_hdp g =
   Regs.set g.r a 0;
   ignore (Regs.get g.r a)
 
+let request g hub = fst (List.assoc hub g.engines)
+
 let invalidate g =
   let r = g.r in
   let invalidate hub =
@@ -480,14 +477,17 @@ let invalidate g =
   if g.gc_started then invalidate `Gc;
   invalidate `Mm
 
+(* GC 12 names the status register by its low word. *)
+let status r =
+  if Regs.has (Regs.layout_of r) "regGCVM_L2_PROTECTION_FAULT_STATUS_LO32" then
+    "regGCVM_L2_PROTECTION_FAULT_STATUS_LO32"
+  else "regGCVM_L2_PROTECTION_FAULT_STATUS"
+
+let fault_status g = Regs.read g.r (status g.r)
+
 let fault g =
   let r = g.r in
-  let status =
-    if Regs.has (Regs.layout_of r) "regGCVM_L2_PROTECTION_FAULT_STATUS_LO32"
-    then "regGCVM_L2_PROTECTION_FAULT_STATUS_LO32"
-    else "regGCVM_L2_PROTECTION_FAULT_STATUS"
-  in
-  let fields = Regs.fields r status in
+  let fields = Regs.fields r (status r) in
   let page =
     (Regs.read r "regGCVM_L2_PROTECTION_FAULT_ADDR_HI32" lsl 32)
     lor Regs.read r "regGCVM_L2_PROTECTION_FAULT_ADDR_LO32"
