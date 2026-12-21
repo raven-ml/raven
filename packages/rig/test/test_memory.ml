@@ -2197,22 +2197,23 @@ let ceiling_law (k, domains, share, host) =
   ignore (Sys.opaque_identity held)
 
 (* The ceiling under a stall, from rig.mli's statement. Beside this domain,
-   which waits, a domain a core but one, up to 16, makes results of a MiB on one
-   device, each keeping its result until the next exists, and allocates almost
-   no OCaml: the runtime sizes the work a domain's buffers bring by its own
-   small heap, and completes few cycles. More domains than cores make each
-   stop-the-world pause wait for a descheduled domain while the others spin. The
-   ceiling then holds the device's dropped memory under [ceiling_bound], the
-   amount taken from the live memory the program holds: its heap, what the
-   device held before, and two results a domain. Under a stall a cycle's garbage
-   waits for a sweep; the amount counts only bytes a marking found live, so the
-   garbage the ceiling lets through does not raise it. k = 4 puts k times
-   [custom_major_ratio] / 150 above one, 1.17 at the default ratio, where an
-   amount that counted that garbage would grow with it. With one stalled domain
-   other cycles can return the garbage before it reaches the ceiling; with 2 or
-   more each case completes cycles for the ceiling, so a host of fewer than 3
-   cores skips the law. The device is the host or a software device with no
-   budget, whose room no share caps. *)
+   which waits, a domain a core but one, up to 16, makes 200 results of a 12th
+   of the pace's bound on one device, each keeping its result until the next
+   exists, and allocates almost no OCaml: the runtime sizes the work a domain's
+   buffers bring by its own small heap, and completes few cycles. More domains
+   than cores make each stop-the-world pause wait for a descheduled domain while
+   the others spin. The ceiling then holds the device's dropped memory under
+   [ceiling_bound], the amount taken from the live memory the program holds: its
+   heap, what the device held before, and two results a domain. Under a stall a
+   cycle's garbage waits for a sweep; the amount counts only bytes a marking
+   found live, so the garbage the ceiling lets through does not raise it. k = 4
+   puts k times [custom_major_ratio] / 150 above one, 1.17 at the default ratio,
+   where an amount that counted that garbage would grow with it. With one
+   stalled domain other cycles can return the garbage before it reaches the
+   ceiling; 2 or more make over 8 ceilings of results, whatever the host's
+   last-level cache, which sets the bound, and each case completes cycles for
+   the ceiling, so a host of fewer than 3 cores skips the law. The device is the
+   host or a software device with no budget, whose room no share caps. *)
 let stall_device = lazy (Result.get_ok (Rig.software "memory:stall"))
 let stall_k = 4
 let stall_domains = Int.min 16 (Domain.recommended_domain_count () - 1)
@@ -2232,6 +2233,7 @@ let stall_law host =
   collect d;
   Rig.free_cache d;
   let base = Rig.allocated d in
+  let n = kib * (int_of_float (pace_bound 0) / (12 * kib)) in
   let cycles = Rig.ceiling_cycles () in
   Rig.set_ceiling stall_k;
   let lanes = Array.init (stall_domains + 1) (fun i -> i > 0) in
@@ -2240,17 +2242,17 @@ let stall_law host =
       ~finally:(fun () -> Rig.set_ceiling 50)
       (fun () ->
         on_domains lanes (fun lane ->
-            if lane then snd (chain d mib stall_results) else 0))
+            if lane then snd (chain d n stall_results) else 0))
   in
   cover "the ceiling completed cycles" (Rig.ceiling_cycles () > cycles);
-  let held = 2 * stall_domains * mib in
-  let amount = Float.max (Float.of_int mib) (pace_bound (base + held)) in
+  let held = 2 * stall_domains * n in
+  let amount = Float.max (Float.of_int n) (pace_bound (base + held)) in
   let peak = Array.fold_left Int.max 0 peaks in
   at_most
     ~msg:
       (Printf.sprintf "bytes dropped on the device by %d domains" stall_domains)
     float_exact
-    ~than:(ceiling_bound ~k:stall_k ~domains:stall_domains ~f:mib amount)
+    ~than:(ceiling_bound ~k:stall_k ~domains:stall_domains ~f:n amount)
     (Float.of_int (peak - base - held))
 
 (* A second domain drops buffers past the ceiling until a finaliser of its own
