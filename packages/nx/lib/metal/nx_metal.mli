@@ -1185,11 +1185,11 @@
     row has no visible pair leaves its state as it was. Then [o = a / l + 0]
     rounded once, and [lse = m + log l]; a row of no weight takes [o = +0] and
     [lse = -∞]. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
-    {!Nx_kernel.Prog.Log}'s. So the result has nx.cpu's bits, but where a value
-    is subnormal ({b Subnormal numbers}), and a value at a pair hidden from a
-    row never reaches its [o]. A key outside \[start, length) or of a table
-    entry outside \[[0], [pages]) is never read. A table row outside the table
-    sees no key.
+    {!Nx_kernel.Prog.Log}'s. That is nx.cpu's arithmetic over one span of keys,
+    so [o] and [lse] are within nx.cpu's bounds, but where a value is subnormal
+    ({b Subnormal numbers}). A value at a pair hidden from a row never reaches
+    its [o]. A key outside \[start, length) or of a table entry outside
+    \[[0], [pages]) is never read. A table row outside the table sees no key.
 
     {b The pair program.} A launch computes output 0 where it is the constant
     [true] or a [bool] load, and output 1 where it is the score, or the score

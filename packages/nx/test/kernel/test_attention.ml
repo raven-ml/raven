@@ -1076,11 +1076,28 @@ let program c acc =
    names each lead index's pages apart, with finite keys and values outside each
    lead index's [[start, length)] and [-1] entries for the pages that hold no
    key of it, or NaNs and infinities there and other entries, in range (naming a
-   page of NaNs) or not. *)
-type form = Drawn | Gathered | Clean | Poisoned
+   page of NaNs) or not. [Filled], a call reads them as drawn, and copies of its
+   last row follow its rows until a key head's pass the 64 of one unit of
+   nx.cpu, which then splits no keys into spans (nx_cpu.mli). *)
+type form = Drawn | Gathered | Clean | Poisoned | Filled
+
+(* [x], its axis before the last of [rows] indices, those past its own copies of
+   its last. *)
+let filled (type v s) rows (x : (v, s) A.t) : (v, s) A.t =
+  let s = Iarray.to_array (A.Layout.shape (A.layout x)) in
+  let r = Array.length s in
+  let own = s.(r - 2) and d = s.(r - 1) in
+  s.(r - 2) <- rows;
+  let xs = A.to_array x in
+  A.of_array (A.dtype x) (Iarray.of_array s)
+    (Array.init (Array.fold_left ( * ) 1 s) (fun e ->
+         let matrix = e / (rows * d)
+         and row = Int.min (e / d mod rows) (own - 1) in
+         xs.((((matrix * own) + row) * d) + (e mod d))))
 
 (* [c]'s call on [b] in [form] (default [Drawn]): its answer, and its
-   destinations [o] and [lse], or none where [b] does not answer [Done]. *)
+   destinations [o] and [lse] at [c]'s rows, or none where [b] does not answer
+   [Done]. *)
 let call_on ?(form = Drawn) (b : Support.backend) c =
   let go (type r a) (dt : (float, r) D.t) (acc : (float, a) D.t) =
     let (module K : Nx_kernel.S) = b.kernels in
@@ -1201,7 +1218,7 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
     in
     let range ~key e x =
       match form with
-      | Drawn | Gathered -> x
+      | Drawn | Gathered | Filled -> x
       | (Clean | Poisoned) when not (key e) -> x
       | Clean -> 0.5
       | Poisoned -> off e
@@ -1362,13 +1379,29 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
         c.lens
     in
     let starts = Option.map by_lead c.starts in
-    let o = A.create b.device acc (shape [| hq; c.tq; c.cdv |]) in
-    let lse = A.create b.device acc (shape [| hq; c.tq |]) in
+    let rows =
+      if form = Filled && c.tq > 0 then Int.max c.tq ((64 / Int.min c.g 64) + 1)
+      else c.tq
+    in
+    let fill x = if rows = c.tq then x else filled rows x in
+    let q = fill q in
+    let loads = Array.map (fun (A.Any l) -> A.Any (fill l)) loads in
+    let o = A.create b.device acc (shape [| hq; rows; c.cdv |]) in
+    let lse = A.create b.device acc (shape [| hq; rows |]) in
+    let own x =
+      let axis i n =
+        let count = if i = Array.length lead + 1 then c.tq else n in
+        { A.Move.start = 0; count; step = 1 }
+      in
+      A.Any
+        (Option.get
+           (A.move (Slice (Iarray.mapi axis (A.Layout.shape (A.layout x)))) x))
+    in
     match
       K.attention p ~scale:0.375 ~o ~lse ?lengths ?starts q kv
         (Iarray.of_array loads)
     with
-    | A.Done -> (A.Done, [| A.Any o; A.Any lse |])
+    | A.Done -> (A.Done, [| own o; own lse |])
     | answer -> (answer, [||])
   in
   b.around (fun () ->
@@ -1380,6 +1413,9 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
       | F32_in_f64 -> go D.Float32 D.Float64)
 
 let run_call b c = snd (call_on b c)
+
+(* nx.cpu's results of [c] with each row's keys in one span, as nx.metal's. *)
+let one_span c = snd (call_on ~form:Filled Support.cpu c)
 
 (* [got] holds [want]'s floats, bit for bit but for any NaN, which equals any
    NaN. *)
@@ -1506,7 +1542,8 @@ let range_laws (d : Support.declared) =
     ]
 
 (* nx_cuda.mli: a call whose keys go in one part, of float32 or float64 queries,
-   takes nx.cpu's arithmetic: its results are nx.cpu's bits but for a NaN's sign
+   takes nx.cpu's arithmetic over one span of keys: at the few keys drawn here,
+   which nx.cpu never splits, its results are nx.cpu's bits but for a NaN's sign
    and payload. *)
 (* Whether a row of [c] reads 8 keys or more: its values, drawn at full
    precision, then sum to other bits in another order but by chance. *)
@@ -2099,9 +2136,9 @@ let gpu_laws (d : Support.declared) =
 
 (* nx.metal
 
-   nx_metal.mli: a call has nx.cpu's bits at every dtype it takes, but where a
-   value is subnormal, which it flushes to a zero of its sign; a float16 value
-   is never subnormal in float32. *)
+   nx_metal.mli: a call takes nx.cpu's arithmetic over one span of keys, so it has
+   the bits nx.cpu gives there at every dtype it takes, but where a value is subnormal, which it flushes to a zero of
+   its sign; a float16 value is never subnormal in float32. *)
 
 (* Calls of float16, bfloat16 or float32 in a float32 accumulator, drawn so that
    no step of either library's sums is subnormal: elements 0 or past [2{^-20}],
@@ -2372,9 +2409,11 @@ let law_metal_offsets (metal : Support.backend) c =
 
 let law_metal_long (metal : Support.backend) c =
   cover "keys past 1024" (c.ck > 1024);
+  cover "keys that nx.cpu alone splits into spans"
+    (c.ck > 512 && c.g * c.tq <= 64);
   cover "paged" (c.page > 0);
   cover "masked" (c.mask <> No_mask);
-  same_floats (run_call Support.cpu c) (run_call metal c);
+  same_floats (one_span c) (run_call metal c);
   unread metal c
 
 (* One key head's [rows] rows over [tk] keys of one dimension and two columns,
@@ -2709,7 +2748,7 @@ let law_metal_alone (metal : unit -> Support.backend) =
     ]
 
 let metal_case (metal : Support.backend) (_, c) =
-  same_floats (run_call Support.cpu c) (run_call metal c);
+  same_floats (one_span c) (run_call metal c);
   unread metal c
 
 (* nx_metal.mli's time budget: a call past 10 s runs as several submissions in
@@ -2726,7 +2765,7 @@ let metal_parted (metal : Support.backend) (_, c) =
       (fun () -> Plan.traced (fun () -> run_call metal c))
   in
   at_least ~msg:"launches, a part each" int ~than:2 (List.length launches);
-  same_floats (run_call Support.cpu c) got;
+  same_floats (one_span c) got;
   unread metal c
 
 let metal_laws (d : Support.declared) =
@@ -2736,8 +2775,8 @@ let metal_laws (d : Support.declared) =
     [
       prop "calls give nx.cpu's bits" ~examples:block_ends
         (metal_calls ~long:false) (on law_metal_bits);
-      prop "calls past 448 keys give nx.cpu's bits" (metal_calls ~long:true)
-        (on law_metal_long);
+      prop "calls past 448 keys give nx.cpu's bits over one span"
+        (metal_calls ~long:true) (on law_metal_long);
       prop "calls index keys and values in 32 or 64 bits alike"
         ~examples:block_ends (metal_calls ~long:false) (on law_metal_offsets);
       cases

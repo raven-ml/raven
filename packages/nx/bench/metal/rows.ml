@@ -3010,16 +3010,14 @@ let int64s_on g shape xs =
   A.to_device g
     (A.of_array D.Int64 (Iarray.of_array shape) (Array.map Int64.of_int xs))
 
-(* The keys nx.metal reads in one part at most, where its result has nx.cpu's
-   bits. *)
-let one_part = 448
+(* The most keys that nx.cpu never splits into spans, where nx.metal's result
+   has its bits. *)
+let one_span = 512
 
 (* The bounds on the difference of nx.metal's o and lse from nx.cpu's: twice the
    bound Nx.attention states for each against the exact result. The operands are
    of [dt], drawn within [-1, 1], so [M ≤ 1], [a ≤ √dk] and [|lse| ≤ a + ln tk].
-   [ε] and [o]'s sum take a merge after each block of 64 keys, nx.metal's most,
-   which bounds nx.cpu's none too. Neither library rounds a weight to the
-   values' dtype. *)
+   Neither library rounds a weight to the values' dtype. *)
 let attention_bounds dt ~tk ~dk =
   let u = 0x1p-24 in
   let u' = u /. (1. -. u) in
@@ -3030,11 +3028,10 @@ let attention_bounds dt ~tk ~dk =
   let a = Float.sqrt (float dk) in
   let eta = ((((1. +. u) ** 2.) *. (1. +. gamma (dk + 1))) -. 1.) *. a in
   let blocks = (tk + 63) / 64 in
-  let merges = blocks - 1 in
   let ln_t = Float.log (float tk) in
   let e = Float.exp (3. *. u) in
   let eps =
-    (e *. (float ((13 * (blocks + (2 * merges))) + 9) +. ln_t) *. u')
+    (e *. (float ((11 * blocks) + 11) +. ln_t) *. u')
     +. ((e -. 1.) *. ln_t)
     +. (u' *. (a +. ln_t))
   in
@@ -3044,10 +3041,10 @@ let attention_bounds dt ~tk ~dk =
     +. (5. *. u')
   in
   let ew = Float.exp w in
-  let o = uq +. ((1. +. uq) *. (ew -. 1. +. (gamma (tk + 1 + merges) *. ew))) in
+  let o = uq +. ((1. +. uq) *. (ew -. 1. +. (gamma (tk + 1) *. ew))) in
   (2. *. o, 2. *. (eta +. eps))
 
-(* Fails unless nx.metal's [o] and [lse] have nx.cpu's bits, up to [one_part]
+(* Fails unless nx.metal's [o] and [lse] have nx.cpu's bits, up to [one_span]
    keys, or else lie within [attention_bounds] of them. *)
 let check_attention name p ~scale ~o ~lse ?lengths q kv ~tk ~dk =
   let host x = A.to_device Rig.host x in
@@ -3069,7 +3066,7 @@ let check_attention name p ~scale ~o ~lse ?lengths q kv ~tk ~dk =
   done_ (name ^ " on nx.cpu")
     (Nx_cpu.attention p ~scale ~o:o_h ~lse:lse_h
        ?lengths:(Option.map host lengths) (host q) kv_h (Iarray.of_list []));
-  if tk <= one_part then
+  if tk <= one_span then
     List.iter
       (fun (what, x, y) ->
         let bx = bytes_of x and by = bytes_of y in

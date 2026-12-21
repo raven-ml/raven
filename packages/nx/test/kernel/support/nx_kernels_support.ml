@@ -126,34 +126,8 @@ let cuda_attention =
     float64 = true;
   }
 
-(* nx_metal.mli's attention, in float32 alone. With [p(k) = ⌈k / 64⌉ - 1],
-   at least the merges of the parts a row of [k] keys spans, its error
-   factor is [γ(k + 1 + p(k))] and its [ε] nx.cpu's with [n + 2p(t)]
-   blocks; a call of one part has nx.cpu's bits. Where every output is
-   [0], its weights are exact, as nx.cpu's are, and a merge multiplies by
-   [exp (+0)]: [1]. It keeps its weights in float32. *)
-let metal_attention =
-  let u = 0x1p-24 in
-  let parts t = Int.max 0 (((t + 63) / 64) - 1) in
-  let factor _ _ k =
-    let k = Float.of_int (k + 1 + parts k) in
-    k *. u /. (1. -. (k *. u))
-  in
-  let epsilon _ t lse =
-    let u' = u /. (1. -. u) and ln = Float.log (Float.of_int t) in
-    let grow = Float.exp (3. *. u) in
-    let n = ((t + 63) / 64) + (2 * parts t) in
-    (grow *. (Float.of_int ((13 * n) + 9) +. ln) *. u')
-    +. ((grow -. 1.) *. ln)
-    +. (u' *. Float.abs lse)
-  in
-  {
-    factor;
-    epsilon;
-    zero_weights = (fun _ _ -> 0.);
-    rounds_weights = false;
-    float64 = false;
-  }
+(* nx_metal.mli's attention: nx.cpu's bounds, in float32 alone. *)
+let metal_attention = { cpu_attention with float64 = false }
 
 (* The prime factors of [n], least first. *)
 let rec prime_factors n d =
