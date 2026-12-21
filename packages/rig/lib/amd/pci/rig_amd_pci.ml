@@ -515,6 +515,11 @@ let gpu ?machine ?(firmware = []) ?(trace = false) i :
     make = (fun ~word -> open_ ?machine ~word ~firmware ~trace i);
   }
 
+(* Sessions *)
+
+let session = Boot.session
+let plan = Boot.plan
+
 (* Formats *)
 
 module Discovery = Discovery

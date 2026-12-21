@@ -366,6 +366,26 @@ val report : firmware:string list -> string -> (report, string) result
     boot or no pinned image for, naming the block and its version, or if a
     file found with its pinned digest is not laid out as its format says. *)
 
+(* Sessions, for the suites that check without a GPU how an open boots a GPU
+   from what the last session left. *)
+
+val session : int
+(** [session] is the mark a GPU this library booted carries in its GC's
+    [SCRATCH_REG7]. *)
+
+val plan :
+  gc:int * int * int ->
+  mark:int ->
+  dirty:int ->
+  fault:int ->
+  os:bool ->
+  [ `Partial | `Full | `Booted ]
+(** [plan ~gc ~mark ~dirty ~fault ~os] is how an open boots a GPU whose GC, of
+    version [gc], holds [mark] in [SCRATCH_REG7], [dirty] in [SCRATCH_REG6] and
+    [fault] in its protection fault status, and whose security processor's OS
+    runs iff [os] ({b Sessions.} in {!section-opening}): in part, in full, or
+    [`Booted]: firmware runs that the open resets first. *)
+
 (* What a driver that boots the GPU itself reads from the GPU and its
    firmware, and writes for the GPU's blocks. Tests check them without a
    GPU. *)

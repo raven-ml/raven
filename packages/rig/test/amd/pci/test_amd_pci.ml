@@ -222,6 +222,43 @@ let refused =
             (List.map (fun (b : Rig_amd_pci.block) -> b.version) r.blocks));
     ]
 
+(* Sessions *)
+
+let boot =
+  Testable.make ~equal:( = ) ~pp:(fun ppf p ->
+      Format.pp_print_string ppf
+        (match p with
+        | `Partial -> "partial"
+        | `Full -> "full"
+        | `Booted -> "booted"))
+
+(* The boot an open gives a GPU, from what the last session left, as the
+   Sessions paragraph of Rig_amd_pci's Opening states: a GPU this library left
+   clean boots in part, a marked GC 9.5.0 in part whatever else it holds, and
+   any other in full once no firmware runs. A mark of another value, such as a
+   boot pool's earlier layout left, is no mark. *)
+let sessions =
+  let s = Rig_amd_pci.session in
+  let gc11 = (11, 0, 0) and gc12 = (12, 0, 1) and gc950 = (9, 5, 0) in
+  group "sessions"
+    [
+      cases "the boot an open gives a GPU"
+        ~id:(fun (what, _, _) -> what)
+        [
+          ("clean, no OS", (gc12, s, 0, 0, false), `Partial);
+          ("clean, its OS running", (gc12, s, 0, 0, true), `Partial);
+          ("dirty, its OS running", (gc12, s, 1, 0, true), `Booted);
+          ("dirty, no OS", (gc12, s, 1, 0, false), `Full);
+          ("marked with a fault", (gc11, s, 0, 4, true), `Booted);
+          ("a dirty GC 9.5.0 with a fault", (gc950, s, 1, 4, true), `Partial);
+          ("an unmarked GC 9.5.0", (gc950, 0, 0, 0, true), `Booted);
+          ("unmarked, no OS", (gc12, 0, 0, 0, false), `Full);
+          ("another mark", (gc12, s - 1, 0, 0, true), `Booted);
+        ]
+        (fun (_, (gc, mark, dirty, fault, os), want) ->
+          equal boot want (Rig_amd_pci.plan ~gc ~mark ~dirty ~fault ~os));
+    ]
+
 (* Numbering *)
 
 module Tree = Rig_pci_support.Tree
@@ -408,4 +445,5 @@ let letting_go =
         test_dropped;
     ]
 
-let () = exit (run "rig_amd_pci" [ reports; refused; numbering; letting_go ])
+let () =
+  exit (run "rig_amd_pci" [ reports; refused; sessions; numbering; letting_go ])
