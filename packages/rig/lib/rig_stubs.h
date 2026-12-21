@@ -35,7 +35,7 @@ typedef pthread_cond_t rig_cond;
    passes to a later device. */
 
 /* A device's state, in the order of the states of dev.mli's "Loss and
-   stops" section, which defines them. */
+   stops" section, which defines them, and of dev.ml's [state]. */
 enum { RIG_LIVE, RIG_LOSING, RIG_OWED, RIG_STOPPING, RIG_ENDED, RIG_ORPHANED };
 
 /* One in-queue wait of a device's unreached work on another device's value:

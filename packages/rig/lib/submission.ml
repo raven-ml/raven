@@ -1111,7 +1111,7 @@ let address s b =
   find (Array.length s.fixed - s.addressable)
 
 external call_collect : c -> call -> int = "caml_rig_call_collect"
-external c_submit : c -> call -> int = "caml_rig_submit"
+external c_submit : c -> call -> Dev.Answer.t = "caml_rig_submit"
 
 (* In-queue waits *)
 
@@ -1248,29 +1248,27 @@ exception Never of string
 
 let rec hand_over s c round lacked seen =
   let d = s.dev in
-  let r = c_submit s.c c in
-  if r = Dev.Answer.ok then Point.make d.index (call_value c)
-  else if r = Dev.Answer.busy then hand_over s c round lacked seen
-  else if r = Dev.Answer.no_room then begin
-    let at = call_no_room_at c in
-    let w = Dev.word d in
-    if w < at then Dev.wait d (w + 1);
-    hand_over s c round lacked seen
-  end
-  else if r = Dev.Answer.no_memory then raise Out_of_memory
-  else if r = Dev.Answer.grow then
-    let round, lacked, seen = Memory.grow_queues d ~round ~lacked ~seen in
-    hand_over s c round lacked seen
-  else if r = Dev.Answer.never then
-    raise
-      (Never
-         (Printf.sprintf
-            "Rig.%s: the parts never fit %s's queues, name work its driver \
-             does not run, or hold a launch whose block it refuses"
-            fn d.name))
-  else if r = Dev.Answer.producer_lost then
-    Dev.raise_point_lost (call_producer c)
-  else Dev.raise_lost d
+  match c_submit s.c c with
+  | Done -> Point.make d.index (call_value c)
+  | Busy -> hand_over s c round lacked seen
+  | No_room ->
+      let at = call_no_room_at c in
+      let w = Dev.word d in
+      if w < at then Dev.wait d (w + 1);
+      hand_over s c round lacked seen
+  | No_memory -> raise Out_of_memory
+  | Grow ->
+      let round, lacked, seen = Memory.grow_queues d ~round ~lacked ~seen in
+      hand_over s c round lacked seen
+  | Never ->
+      raise
+        (Never
+           (Printf.sprintf
+              "Rig.%s: the parts never fit %s's queues, name work its driver \
+               does not run, or hold a launch whose block it refuses"
+              fn d.name))
+  | Producer_lost -> Dev.raise_point_lost (call_producer c)
+  | Lost | Failed -> Dev.raise_lost d
 
 (* Waits on the host for the foreign points [s]'s device cannot wait for in its
    queue, adds the others to the call's waits after committing their producers'

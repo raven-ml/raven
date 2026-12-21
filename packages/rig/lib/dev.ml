@@ -25,10 +25,26 @@ external c_slot_word : int -> nativeint = "caml_rig_slot_word"
    negating it, in one call: the open's end gives back only an unpublished
    slot. *)
 external c_publish : c -> int Atomic.t -> unit = "caml_rig_publish"
+
+module Answer = struct
+  type t =
+    | Done
+    | Busy
+    | No_room
+    | Never
+    | Lost
+    | Producer_lost
+    | Failed
+    | No_memory
+    | Grow
+end
+
+type state = Live | Losing | Owed | Stopping | Ended | Orphaned
+
 external c_committed : c -> int = "caml_rig_committed" [@@noalloc]
-external c_commit : c -> int = "caml_rig_commit"
-external c_settle : c -> int -> int = "caml_rig_settle"
-external c_trim : c -> int = "caml_rig_trim"
+external c_commit : c -> Answer.t = "caml_rig_commit"
+external c_settle : c -> int -> Answer.t = "caml_rig_settle"
+external c_trim : c -> Answer.t = "caml_rig_trim"
 external c_wait_room : c -> int = "caml_rig_wait_room"
 external c_done : int -> bool = "caml_rig_done" [@@noalloc]
 external c_lost : int -> bool = "caml_rig_lost" [@@noalloc]
@@ -42,7 +58,7 @@ external c_range_device : int -> device option = "caml_rig_range_device"
    and [c_final] of its record answers the values. *)
 external c_word : int -> int -> int = "caml_rig_word" [@@noalloc]
 external c_submitted : int -> int -> int = "caml_rig_submitted" [@@noalloc]
-external c_state : int -> int -> int = "caml_rig_state" [@@noalloc]
+external c_state : int -> int -> state = "caml_rig_state" [@@noalloc]
 external c_final : c -> int = "caml_rig_final" [@@noalloc]
 external c_why : c -> string = "caml_rig_why"
 external c_base : c -> int = "caml_rig_base" [@@noalloc]
@@ -85,7 +101,7 @@ external c_unclaim : c -> unit = "caml_rig_unclaim"
 external c_fail : string -> bool = "caml_rig_fail"
 external c_failed : unit -> string option = "caml_rig_failed"
 external c_first : unit -> int = "caml_rig_first" [@@noalloc]
-external c_enter : c -> int = "caml_rig_enter"
+external c_enter : c -> bool = "caml_rig_enter"
 external c_in_driver_call : unit -> bool = "caml_rig_in_driver_call"
 [@@noalloc]
 external c_exit : c -> unit = "caml_rig_exit"
@@ -106,13 +122,6 @@ let host_compute_units = Rig_pool.performance_cores
 (* [c_next i] is the least index from [i] on of a published device, 0 for
    none. *)
 external c_next : int -> int = "caml_rig_next" [@@noalloc]
-
-(* The C line's states: [rig_stubs.h]'s enum. *)
-let live_state = 0
-let owed_state = 2
-let ended_state = 4
-let orphaned_state = 5
-
 external still : unit -> int = "caml_rig_still_ms" [@@noalloc]
 
 (* How long a device's word stands still, by its still clock ([observe]),
@@ -298,9 +307,9 @@ let compute_units d =
 (* Whether [d] is lost. The host is never lost: a use of its memory reads no C
    record. *)
 let[@inline] state (d : device) = c_state d.index d.opened
-let[@inline] is_lost d = d.index <> 0 && state d <> live_state
-let[@inline] is_live d = state d = live_state
-let orphaned d = state d = orphaned_state
+let[@inline] is_live d = match state d with Live -> true | _ -> false
+let[@inline] is_lost d = d.index <> 0 && not (is_live d)
+let orphaned d = match state d with Orphaned -> true | _ -> false
 
 let why d = c_why d.live.c
 let lost d = if is_lost d then Some (why d) else None
@@ -538,12 +547,15 @@ let forget_locked d =
 
 let answered : (device -> unit) ref = ref ignore
 
-let stop_returned (d : device) = state d >= ended_state
+let stop_returned (d : device) =
+  match state d with
+  | Ended | Orphaned -> true
+  | Live | Losing | Owed | Stopping -> false
 
 (* Whether the stop of [d] returned and its word shows its last submitted
    value: no work of it runs. An orphaned device's work is its parent's. *)
 let stopped (d : device) =
-  state d = ended_state && word d >= submitted d
+  (match state d with Ended -> true | _ -> false) && word d >= submitted d
 
 (* What a device owes *)
 
@@ -585,7 +597,8 @@ let vacate (d : device) =
    runs. *)
 let own_stop d =
   let called = ref false in
-  if state d = owed_state && c_claim_own d.live.c then
+  if (match state d with Owed -> true | _ -> false) && c_claim_own d.live.c
+  then
     match
       let fault = if c_faulted d.live.c then Some (why d) else None in
       match d.kind with
@@ -659,18 +672,16 @@ let slept d e =
   if fault then raise_lost d else Printexc.raise_with_backtrace e bt
 
 let counted d scope f x =
-  match c_enter d.live.c with
-  | 0 -> (
-      Rig_edge_primitive.mask ();
-      match f x with
-      | r ->
-          c_exit d.live.c;
-          Rig_edge_primitive.unmask ();
-          r
-      | exception e ->
-          raised d scope e;
-          raise_lost d)
-  | _ -> raise_lost d
+  if not (c_enter d.live.c) then raise_lost d;
+  Rig_edge_primitive.mask ();
+  match f x with
+  | r ->
+      c_exit d.live.c;
+      Rig_edge_primitive.unmask ();
+      r
+  | exception e ->
+      raised d scope e;
+      raise_lost d
 
 (* [f] runs unmasked inside the count, as the caller's code, so a close from
    it refuses as any close inside a count does ([check_close]); the flush
@@ -681,7 +692,7 @@ let counted d scope f x =
    the parent's, Orphaned: the child calls no driver on it, and the end of
    the count, which the fork forgot, ends nothing. *)
 let stores d flush h f x =
-  if c_enter d.live.c <> 0 then raise_lost d;
+  if not (c_enter d.live.c) then raise_lost d;
   match f x with
   | r when orphaned d ->
       c_exit d.live.c;
@@ -733,7 +744,7 @@ let give_uncounted d scope f x y =
         Given
     | exception e -> unmask_raise e
   end
-  else if c_enter d.live.c <> 0 then Later
+  else if not (c_enter d.live.c) then Later
   else begin
     Rig_edge_primitive.mask ();
     match f x y with
@@ -814,7 +825,7 @@ let sleep d ~seen ~still_ms =
         | None -> still_ms
         | Some hang -> bounded d seen ~still_ms hang
       in
-      if c_enter l.c <> 0 then raise_lost d;
+      if not (c_enter l.c) then raise_lost d;
       Rig_edge_primitive.mask ();
       match D.sleep h ~seen ~still_ms with
       | () ->
@@ -823,28 +834,20 @@ let sleep d ~seen ~still_ms =
       | exception e -> slept d e)
   | _ -> ()
 
-module Answer = struct
-  let ok = 0
-  let busy = 1
-  let no_room = 2
-  let never = 3
-  let producer_lost = 6
-  let failed = 7
-  let no_memory = 8
-  let grow = 9
-end
-
 (* Commits [d]'s submitted work if [d]'s turn frees within the still interval:
    whether it did, or found [d] lost. A commit that fails has lost [d], whose
    stop is then owed. *)
-let commit_once d = c_commit d.live.c <> Answer.busy
+let commit_once d = match c_commit d.live.c with Busy -> false | _ -> true
 
 let rec commit d v =
-  if committed d < v && c_commit d.live.c = Answer.busy then commit d v
+  if committed d < v then
+    match c_commit d.live.c with Busy -> commit d v | _ -> ()
 
 let rec settle d v =
-  let r = c_settle d.live.c v in
-  if r = Answer.busy then settle d v else r = Answer.ok
+  match c_settle d.live.c v with
+  | Busy -> settle d v
+  | Done -> true
+  | No_room | Never | Lost | Producer_lost | Failed | No_memory | Grow -> false
 
 (* The driver's retire, a counted call written out so that it allocates nothing.
    A fault loses [d], which the caller never sees, as at [give]; the loss of
@@ -855,7 +858,7 @@ let retire d =
   | Driver { m; h; _ } when not (orphaned d) ->
       let module D = (val m) in
       let l = d.live in
-      if c_enter l.c = 0 then begin
+      if c_enter l.c then begin
         Rig_edge_primitive.mask ();
         match D.retire h with
         | () ->
@@ -865,7 +868,8 @@ let retire d =
       end
   | _ -> ()
 
-let rec trim_queues d = if c_trim d.live.c = Answer.busy then trim_queues d
+let rec trim_queues d =
+  match c_trim d.live.c with Busy -> trim_queues d | _ -> ()
 
 let trim d =
   trim_queues d;

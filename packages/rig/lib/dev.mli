@@ -197,6 +197,14 @@ val drop_values : device -> unit
     its name and its slot, or its name alone if it had published its device. One
     that the forking thread was running goes on. *)
 
+(** The type for a device's states, as defined above, in the order of
+    [rig_stubs.h]'s enum: only C makes them. *)
+type state = Live | Losing | Owed | Stopping | Ended | Orphaned
+
+val state : device -> state
+(** [state d] is [d]'s state, read from its slot's line: [Ended] once a later
+    device took the slot. The host is Live. *)
+
 val is_lost : device -> bool
 (** [is_lost d] is [true] iff [d] is lost. It is [false] for the host
     without reading a record. *)
@@ -381,37 +389,31 @@ val word : device -> int
     device it is not read. It calls no driver and never raises, also under a
     device's lock. *)
 
-(** What [caml_rig_submit] and [caml_rig_commit] in [rig_device.c] return.
-    The C enum also returns that the device is lost, before or after its
-    driver's [submit], which {!Submission.submit} raises as {!Lost}. *)
+(** What a call under a device's turn answers: [caml_rig_submit],
+    [caml_rig_commit], [caml_rig_settle] and [caml_rig_trim] in [rig_device.c],
+    whose enum lists the constructors in this order. *)
 module Answer : sig
-  val ok : int
-  (** The driver took the work, or committed it. *)
-
-  val busy : int
-  (** Another call is submitting or committing on the device; nothing was
-      done. *)
-
-  val no_room : int
-  (** The device's queues have no room until a later value is reached. *)
-
-  val never : int
-  (** The parts never fit the device's queues. *)
-
-  val producer_lost : int
-  (** A device the work waits for in the queue is lost. *)
-
-  val failed : int
-  (** The driver's [submit] or [commit] failed, and this call lost the
-      device. *)
-
-  val no_memory : int
-  (** The host has no memory to record the work's waits in the device's
-      queues. *)
-
-  val grow : int
-  (** The driver's room answered that the parts fit once its queues grow
-      ({!Rig_edge.Driver.grow}). *)
+  type t =
+    | Done  (** The driver took the work, or committed it. *)
+    | Busy
+        (** Another call is submitting or committing on the device; nothing was
+            done. *)
+    | No_room
+        (** The device's queues have no room until a later value is reached. *)
+    | Never  (** The parts never fit the device's queues. *)
+    | Lost
+        (** The device is lost, before or after its driver's call; a submit
+            raises it as {!Lost}. *)
+    | Producer_lost  (** A device the work waits for in the queue is lost. *)
+    | Failed
+        (** The driver's [submit] or [commit] failed, and this call lost the
+            device. *)
+    | No_memory
+        (** The host has no memory to record the work's waits in the device's
+            queues. *)
+    | Grow
+        (** The driver's room answered that the parts fit once its queues grow
+            ({!Rig_edge.Driver.grow}). *)
 end
 
 val commit : device -> int -> unit

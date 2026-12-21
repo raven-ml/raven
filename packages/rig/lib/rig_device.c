@@ -39,14 +39,14 @@
 #define NS_PER_MS 1000000
 #define STILL_NS ((int64_t)STILL_MS * NS_PER_MS)
 
-/* What a submit answers. */
+/* What a call under a device's turn answers, in the order of dev.mli's
+   [Answer.t]. */
 enum {
   SUBMIT_OK,
   SUBMIT_BUSY,
   SUBMIT_NO_ROOM,
   SUBMIT_NEVER,
   SUBMIT_LOST,
-  SUBMIT_LOST_AFTER,
   SUBMIT_PRODUCER_LOST,
   SUBMIT_FAILED,
   SUBMIT_NO_MEMORY,
@@ -1213,19 +1213,18 @@ value caml_rig_await_stop(value v_d, value v_ms) {
 
 /* Counted calls */
 
-/* Counts a call on [d]: 0 once it is counted, 1 if [d] is lost. */
+/* Counts a call on [d]: whether it did, [false] if [d] is lost. */
 value caml_rig_enter(value v_d) {
   CAMLparam1(v_d);
   struct rig_device *d = Device_val(v_d);
   int released = take(d);
-  int r = 0;
-  if (is_lost(d)) r = 1;
-  else {
+  int counted = !is_lost(d);
+  if (counted) {
     d->inside++;
     counted_here++;
   }
   give(d, released);
-  CAMLreturn(Val_int(r));
+  CAMLreturn(Val_bool(counted));
 }
 
 int rig_counted(void) { return counted_here; }
@@ -1633,7 +1632,7 @@ value caml_rig_submit(value v_s, value v_c) {
   if (r == SUBMIT_GROW)
     atomic_store_explicit(&c->grows, d, memory_order_release);
   if (r == SUBMIT_FAILED) r = fail_locked(d, c->why);
-  else if (r == SUBMIT_OK && is_lost(d)) r = SUBMIT_LOST_AFTER;
+  else if (r == SUBMIT_OK && is_lost(d)) r = SUBMIT_LOST;
   return Val_int(give_turn(d, released, r));
 }
 
