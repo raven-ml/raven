@@ -9,13 +9,6 @@ let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 let ( let* ) = Result.bind
 
-(* A driver's functions. [mutex] serializes opens, resets and changes, the
-   driver's own work included, and guards [exits], whether the exit hook is
-   registered. Only opens add holds and only renewals clear lost functions, so
-   what they check stays true while they run. [holds] guards the functions
-   held, from the start of their open, and those lost, which their next open
-   renews; it is held briefly, so that stopping a function waits for no open.
-   A function is named by its machine and bus address. *)
 type siblings = Remove | Keep
 
 (* The buses lost on each machine, by an ephemeron on the machine, so that a
@@ -32,6 +25,13 @@ module Spent = Ephemeron.K1.Make (struct
   let hash m = Hashtbl.hash (Machine.name m)
 end)
 
+(* A driver's functions. [mutex] serializes opens, resets and changes, the
+   driver's own work included, and guards [exits], whether the exit hook is
+   registered. Only opens add holds and only renewals clear lost functions, so
+   what they check stays true while they run. [holds] guards the functions held,
+   from the start of their open, and those lost, which their next open renews;
+   it is held briefly, so that stopping a function waits for no open. A function
+   is named by its machine and bus address. *)
 type t = {
   name : string;
   memory_bar : int option;
@@ -99,6 +99,7 @@ let make ~name ~memory_bar ~siblings ~nodes ~unreleased ~teardown_ms ~reset
 
 (* Work no kernel driver bounds is hung once it has not advanced for 30 s. *)
 let hang_ms = 30_000
+
 let index fn i =
   if i < 0 then invalid_argf "Driver.%s: function %d is negative" fn i
 
@@ -218,10 +219,9 @@ let give_once h =
 (* The first call stops the function. A failed open's bracket releases a
    function no write reached as it found it, and loses one its driver started,
    whatever the driver's stop answers. A driver's stop that raises leaves the
-   function lost. The answer is recorded with no allocation between the
-   driver's stop and its store, so no asynchronous exception has a later stop
-   call it again. *)
-(* Under [h.lock]. *)
+   function lost. The answer is recorded with no allocation between the driver's
+   stop and its store, so no asynchronous exception has a later stop call it
+   again. It runs under [h.lock]. *)
 let finish_locked h ~failed =
   match h.stopped with
   | Some s ->

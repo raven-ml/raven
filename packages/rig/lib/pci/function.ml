@@ -165,6 +165,8 @@ let rec writing = function
 
 let lends f = Atomic.get f.lent > 0 || writing (Atomic.get f.writers)
 
+(* Giving back *)
+
 (* The machine's release of [f]'s take, which gives back what the take
    holds, then, once the function masters the bus no more, the addresses its
    memory lay at: the memory goes first, since another GPU's memory there

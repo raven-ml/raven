@@ -55,11 +55,10 @@
     holds copies of them, so the function keeps mastering the bus, after its
     {!release} too, until that child closes them or exits.
 
-    A take changes the function's legacy interrupts until its release
-    ({!take}), and a release turns bus mastering off. A function taken
-    physically also gets memory that outlives the process
-    ({{!dma}system memory}). {!Driver.detach} and {!Driver.attach} are the
-    calls that change the machine.
+    A take changes the function's legacy interrupts until its release ({!take}),
+    and a release turns bus mastering off. A function taken physically also gets
+    memory that outlives the process ({{!dma}system memory}).
+    {!Driver.section-changes} states the calls that change the machine.
 
     One owner makes a function's calls one at a time, except that {!pin},
     {!unpin}, {!alloc_dma}, {!free_dma} and {!wait} may be called from any
@@ -70,16 +69,15 @@
     has begun, no use starts. A pin or an allocation then raises
     [Invalid_argument], and a free or an unpin leaves the memory to the
     give-back, as {{!dma}system memory} states. The function is {e given back}
-    once its
-    release has begun and no use runs. The release gives it back itself if no
-    use runs as it begins, and otherwise the last use to end gives it back. A
-    use refused after the release, or {!finish_releases}, gives back what an
-    exception left of that. A process that exits from a callback inside a use
-    leaves the function as a killed process leaves it. After {!release}, every
-    call but {!free_dma}, {!unpin}, {!wait}, {!machine}, {!bus}, {!addressing}
-    and {!released} raises [Invalid_argument], and so does {!set_bus_master}
-    once the function is given back. {!unmap} and {!free_dma} find a window by
-    equality ({!Window.t}). *)
+    once its release has begun and no use runs. The release gives it back itself
+    if no use runs as it begins, and otherwise the last use to end gives it
+    back. A use refused after the release, or {!finish_releases}, gives back
+    what an exception left of that. A process that exits from a callback inside
+    a use leaves the function as a killed process leaves it. After {!release},
+    every call but {!release}, {!free_dma}, {!unpin}, {!wait}, {!machine},
+    {!bus}, {!addressing} and {!released} raises [Invalid_argument], and so does
+    {!set_bus_master} once the function is given back. {!unmap} and {!free_dma}
+    find a window by equality ({!Window.t}). *)
 
 (** {1:functions Functions} *)
 

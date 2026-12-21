@@ -11,7 +11,8 @@
     loads its firmware. This library is what such a driver needs below it. It
     knows no vendor: each driver gives its vendor's GPUs, page-table format and
     reset. It is the expert layer under [Rig_amd_pci] and [Rig_nv_pci], public
-    for the driver of another GPU; a program opens a GPU through those.
+    for the driver of another device, such as [Rig_bnxt]'s network adapters; a
+    program opens a GPU through those.
 
     The library has six types:
     - A {e machine} ({!Machine.t}) is a computer whose PCI functions the process
