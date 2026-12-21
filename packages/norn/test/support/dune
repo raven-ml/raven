@@ -4,4 +4,4 @@
  (name norn_compiled)
  (wrapped false)
  (modules compiled)
- (libraries rig tolk tolk.engine windtrap))
+ (libraries rig tolk.engine windtrap))

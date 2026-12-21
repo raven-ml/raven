@@ -16,6 +16,5 @@
   nx.io.unix
   rig
   rune
-  tolk
   tolk.engine
   windtrap))

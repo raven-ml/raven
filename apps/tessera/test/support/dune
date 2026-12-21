@@ -4,4 +4,4 @@
 (library
  (name support)
  (wrapped false)
- (libraries tessera nx nx.ragged rig tolk tolk.engine windtrap))
+ (libraries tessera nx nx.ragged rig tolk.engine windtrap))

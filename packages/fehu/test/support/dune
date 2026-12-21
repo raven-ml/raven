@@ -7,4 +7,4 @@
 (library
  (name fehu_test)
  (wrapped false)
- (libraries fehu nx rig rune tolk tolk.engine windtrap))
+ (libraries fehu nx rig rune tolk.engine windtrap))

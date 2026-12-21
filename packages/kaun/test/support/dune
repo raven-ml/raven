@@ -4,7 +4,7 @@
  (name kaun_compiled)
  (wrapped false)
  (modules compiled)
- (libraries rig tolk tolk.engine windtrap))
+ (libraries rig tolk.engine windtrap))
 
 ; Gguf_file writes the GGUF files that tests read.
 

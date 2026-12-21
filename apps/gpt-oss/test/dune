@@ -50,7 +50,6 @@
   nx
   nx.array
   rig
-  tolk
   tolk.engine
   nx.io
   nx.io.unix
