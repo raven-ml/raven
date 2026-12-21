@@ -92,11 +92,11 @@ let weight format ~n ~blocks b : Nx.host Nx_quant.t =
   | Iq4_nl -> Nx_quant.iq4_nl (u8 [| n; blocks * bytes |] b)
 
 (* A weight of [n] outputs under its format's name. *)
-let weights ?(n = Gen.int_range 0 3) ?(blocks = Gen.int_range 0 2) () =
+let weights ?(n = Gen.int_range 0 3) () =
   let open Gen in
   let* f = format in
   let* n = n in
-  let* blocks = blocks in
+  let* blocks = int_range 0 2 in
   let _, bytes, _ = layout f in
   let+ b = array ~size:(constant (n * blocks * bytes)) (int_range 0 255) in
   (f, weight f ~n ~blocks b)
