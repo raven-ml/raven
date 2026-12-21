@@ -71,8 +71,8 @@
    the first left in the caches, or gathered once for both, but where an
    output's blocks fall into groups on several threads, whose first passes
    all end before any second starts. Arg reads a staged operand in the
-   carrier too; its extreme into the operand's dtype is the term at its
-   position, copied. Being exact, Arg needs no tree: a row of outputs
+   carrier too, which holds its terms exactly. Being exact, Arg needs no
+   tree: a row of outputs
    takes its states term by term from its scan's lanes, one an output.
 
    Arg's scans. An Arg scan cuts the same chunks and carries a state per
@@ -240,8 +240,6 @@ typedef struct {
   int first;                /* a scan's slices start from their first
                                term: a complex product's */
   int carrier, staged;      /* the dtype terms reduce in; src is not in it */
-  int own;                  /* Arg's extreme is of src's dtype, not the
-                               carrier's: its term, copied */
   int64_t size;             /* the bytes of an output's value */
   _Alignas(16) uint8_t id[WIDEST];
   /* The destinations, the second the first again for one, and the operand
@@ -327,7 +325,7 @@ typedef struct {
   /* A block's terms' rows of outputs, after its lanes' own (rows,
      add_rows). */
   const uint8_t *rows[LANES + BLOCK];
-  /* Arg's extremes in the carrier, before their terms (run_states). */
+  /* Arg's running extremes, written over each other (arg_rows). */
   _Alignas(64) uint8_t extremes[LANES * ROW];
   /* A program's terms in their held dtype (eval_in). */
   _Alignas(64) uint8_t held[2 * LANES * ROW];
@@ -826,27 +824,8 @@ static unit unit_of(const plan *q, int64_t u) {
   return x;
 }
 
-/* Copies element [s] of [a] into element [d] of [b], of [a]'s dtype, bits
-   for bits. */
-static void copy_element(const nx_array *b, int64_t d, const nx_array *a,
-                         int64_t s) {
-  int bits = nx_dtype_row_of(a->dtype).bits;
-  if (bits < 8) nx_sub_store(b->base, bits, d, nx_sub_load(a->base, bits, s));
-  else memcpy(b->base + d * (bits / 8), a->base + s * (bits / 8), bits / 8);
-}
-
-/* Arg's extreme of the operand's dtype into element [d] of the
-   destination: the operand's term at [pos], or a program's computed
-   there. */
-static void own_term(const plan *q, int64_t d, int64_t pos) {
-  int64_t w = nx_cpu_width(q->dst->dtype);
-  if (q->fused == NULL) copy_element(q->dst, d, q->src, pos);
-  else eval(q->fused, pos, 0, 1, 0, 1, q->dst->base + d * w);
-}
-
-/* Stores the results of the unit's states [v], of centers [c], Arg's
-   extreme of the operand's dtype copied from its term; or, where the pass
-   finds them, the centers. */
+/* Stores the results of the unit's states [v], of centers [c]; or, where
+   the pass finds them, the centers. */
 static void store_states(const plan *q, const unit *x, double *c,
                          const nx_cpu_state *v) {
   int w1 = nx_cpu_width(q->dst1->dtype);
@@ -855,15 +834,8 @@ static void store_states(const plan *q, const unit *x, double *c,
       q->r->finish(&v[j], 0, (uint8_t *)&c[j], NULL);
       continue;
     }
-    int64_t p = x->p + j * x->s;
     uint8_t *d0 = q->dst->base + (x->d + j * x->sd) * q->w;
     uint8_t *d1 = q->dst1->base + (x->d1 + j * x->sd1) * w1;
-    if (q->own) {
-      _Alignas(16) uint8_t e[WIDEST];
-      q->r->finish(&v[j], 0, e, d1);
-      own_term(q, x->d + j * x->sd, term(q, p, v[j].at));
-      continue;
-    }
     q->r->finish(&v[j], c != NULL ? c[j] : 0, d0, d1);
   }
 }
@@ -1374,8 +1346,7 @@ static void stage_lanes(const plan *q, work *wk, const unit *x, int64_t W,
    the unit's slice l, or, where [lt] is not 0, the unit's slice from term
    l·lt on. The kernel reads the operand and writes the destinations in
    place, a staged operand's terms converted into the carrier a piece at a
-   time; an extreme of the operand's dtype goes through a piece of scratch
-   and is then copied from the term at its position. */
+   time. */
 static void run_states(const plan *q, work *wk, const unit *x, nx_cpu_state *a,
                        int64_t W, int64_t lt, int64_t t0, int64_t n) {
   int64_t rs = q->rs[0], ls = lt ? 0 : x->s, xl = ls + lt * rs;
@@ -1383,21 +1354,15 @@ static void run_states(const plan *q, work *wk, const unit *x, nx_cpu_state *a,
   /* A staged operand's or a program's terms come side by side. */
   int staged = sourced(q);
   int64_t piece = staged ? LANES * ROW / (W * WIDEST) : n;
-  uint8_t *buf = wk->terms, *e = wk->extremes;
+  uint8_t *buf = wk->terms;
   for (int64_t t = t0; t < t0 + n; t += piece) {
     int64_t m = t0 + n - t < piece ? t0 + n - t : piece;
     const uint8_t *src = staged ? buf : at(q, x->p + t * rs);
     int64_t xs = rs, xli = xl;
     if (staged) stage_lanes(q, wk, x, W, lt, t, m, buf, &xs, &xli);
-    uint8_t *y = q->own ? e : q->dst->base + (x->d + t * q->rd) * q->w;
+    uint8_t *y = q->dst->base + (x->d + t * q->rd) * q->w;
     int64_t *p = (int64_t *)q->dst1->base + x->d1 + t * q->rd1;
-    q->z->rows(a, src, xs, xli, m, W, y, q->own ? W : q->rd, q->own ? 1 : dl,
-               p, q->rd1, d1l);
-    if (!q->own) continue;
-    for (int64_t i = 0; i < m; i++)
-      for (int64_t l = 0; l < W; l++)
-        own_term(q, x->d + (t + i) * q->rd + l * dl,
-                 x->p + l * ls + p[i * q->rd1 + l * d1l] * rs);
+    q->z->rows(a, src, xs, xli, m, W, y, q->rd, dl, p, q->rd1, d1l);
   }
 }
 
@@ -1846,8 +1811,8 @@ typedef struct {
    which fit it (checked): a monoid into [y], [y1] being [y];
    Logsumexp into [y], [y1] being [y], or Arg into the extreme [y] and its
    int64 position [y1]; or reduced, Moments into the mean [y] and the
-   variance [y1]. The destinations are of [dt], but Arg's positions, and
-   its extreme where that is of [x]'s dtype, its term copied. A monoid's
+   variance [y1]. The destinations are of [dt], but Arg's positions. A
+   monoid's
    scan starts from the carries [cy] where they are not NULL; a program's
    output is read through [z] where it is not NULL. A reduction of no term
    fills its destinations here. NX_OK, or -1 if host memory runs out. */
@@ -1867,7 +1832,6 @@ static int plan_in(reduction *d, task op, int r, int dt, const int *axes,
               .first = r == NX_MONOID_PROD && p != dt,
               .carrier = dt,
               .staged = x->dtype != dt,
-              .own = arg && x->dtype != dt && y->dtype == x->dtype,
               .size = stateful ? (int64_t)sizeof(nx_cpu_state) : w,
               .dst = y,
               .dst1 = y1,
@@ -2377,8 +2341,9 @@ static void run_all(reduction *rd, int n, task op) {
 /* Prepares [d] to run [op] by [r] (plan_in) of [x], of any dtype, in its
    carrier, a term costing [term], into destinations of any dtype but
    Arg's int64 positions: where theirs is not the carrier, into
-   carrier_copy's arrays, which finish rounds once into them, but Arg's
-   extreme of [x]'s dtype, which plan_in copies from [x]. A monoid's scan
+   carrier_copy's arrays, which finish rounds once into them: the carrier
+   holds Arg's extreme exactly, so its rounding is the term, a NaN's sign
+   and payload aside. A monoid's scan
    starts from the carries [cy], of the carrier, where they are not NULL;
    a program's output [z->k] is read through [z] where it is not NULL.
    What it takes, finish gives back, whatever it answers. Apart, so that
@@ -2401,7 +2366,7 @@ static __attribute__((noinline)) int prepare(
   int arg = r == NX_CPU_ARG_MAX || r == NX_CPU_ARG_MIN;
   const nx_array *t[2] = {y, y1};
   for (int k = 0; k < 2; k++) {
-    int kept = arg && (k == 1 || y->dtype == x->dtype);
+    int kept = arg && k == 1;
     if (k == 1 && y1 == y) t[1] = t[0];
     else if (!kept && d->y[k]->dtype != c) {
       if (carrier_copy(d->y[k], c, &d->t[k])) return -1;
