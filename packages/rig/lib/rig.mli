@@ -19,15 +19,15 @@
     libraries that run compiled code, keep values per device or write
     results over their inputs.
 
-    Work on a GPU runs asynchronously. The call that submits it returns
-    before the work has run. So that the host can tell what has run, rig
-    numbers the work submitted to a device with consecutive integers, in the
-    order the device accepts it. These numbers are the {e values} of the
-    device's {e timeline}. A value [v] is {e reached} once the work of every value up
-    to [v] has completed. A {e point} is a device together with one of its
-    values ({!Point}). Work or host access {e follows} other work when it
-    starts after that work has completed, and so sees its writes. It follows
-    a point when it starts after the point is reached.
+    Work on a GPU runs asynchronously. The call that submits it returns before
+    the work has run. So that the host can tell what has run, rig numbers the
+    work submitted to a device with consecutive integers, in the order the
+    device accepts it. These numbers are the {e values} of the device's
+    {e timeline}. A value [v] is {e reached} once the work of every value up to
+    [v] has completed. A {e point} is a device together with one of its values
+    ({!Point}). Work or host access {e follows} other work when it starts after
+    that work has completed, and so sees its writes. It follows a point when it
+    starts after the point is reached.
 
     An {e allocation} is the memory that one call, such as {!Buffer.create},
     makes on a device. A {e buffer} is a range of bytes in an allocation, and
@@ -79,14 +79,10 @@
       Rig.Buffer.blit_to_bytes dev 0 b 0 5
     ]}
 
-    The sections below state every rule. {!section-timeline},
-    {!section-order} and {!section-domains} say how work is ordered,
-    {!section-loss} what a lost device leaves, and {!section-reclaim} when
-    memory returns. The module reference comes after them: {!Buffer} for
-    memory and host access, {!section-submitting} for compiled code,
-    {!Local} for values a library keeps per device, and
-    {!Buffer.section-taking} for writing over an argument. A driver
-    implements {!Rig_edge}. *)
+    The sections below state every rule. {!section-timeline}, {!section-order}
+    and {!section-domains} say how work is ordered, {!section-loss} what a lost
+    device leaves, {!section-reclaim} when memory returns, and {!section-claims}
+    when a donor may write. A driver implements {!Rig_edge}. *)
 
 (** {1:devices Devices}
 
@@ -237,9 +233,9 @@ val pp : Format.formatter -> t -> unit
 val arch : t -> string
 (** [arch d] names the code [d]'s processor runs. For a driver's device it is
     the processor as its driver names it, such as ["gfx1100"], ["sm_89"] or
-    ["Apple7"]. For a host it is a level of its instruction set, followed by each
-    feature past it that rig reads and the processor has, after a [+] and in
-    lexicographic order. A host runs the code of each arch of its instruction
+    ["Apple7"]. For a host it is a level of its instruction set, followed by
+    each feature past it that rig reads and the processor has, after a [+] and
+    in lexicographic order. A host runs the code of each arch of its instruction
     set whose level is at most its own and whose features are among its own.
 
     On x86-64 the level is the highest of the x86-64 psABI whose features the
@@ -476,10 +472,8 @@ module Point : sig
       unless the device has a hang bound ({!section-hangs}). On a device that
       reports its values in groups ({!Rig_edge}), it also waits for the later
       values of [p]'s value's group submitted before the wait: on Metal, the
-      rest of its command buffer, at most 255 values. Once one command buffer
-      has completed, rig_metal also ends a buffer at an estimate of 2 ms of the
-      GPU's work, from the time per part of the last one to complete, which
-      longer parts exceed. While it blocks it releases the domain lock
+      rest of its command buffer, at most 255 values, which [Rig_metal] states
+      when it ends. While it blocks it releases the domain lock
       ({!section-domains}). It returns at once for a point its device reached
       before a loss, whatever device its slot holds now.
 
@@ -1064,154 +1058,139 @@ val failure : unit -> string option
     values late ({!section-timeline}), and memory and kept values return by what
     it reports.
 
-    A device's {e budget} is the most bytes it holds at one time of the
-    memory that counts in it: its live buffers, its loaded images' code and
-    its cache ({!budget}), each allocation by its whole words
-    ({!section-words}). [Pinned] memory counts in the host's budget. A host
-    buffer counts the bytes it takes of the C library's memory: its whole
-    words, at least 16 bytes for a non-empty one, since the C library may
-    start a smaller allocation on less than {!alignment}, and up to 112 more
-    where it starts on 128 bytes ({!Buffer.create}). On Windows, where [free] releases
-    no allocation aligned to a page, one that starts on a page counts a
-    page less 16 bytes more. An allocation's bytes also pace the
-    OCaml collector, so a device nearing its budget collects unreachable
-    buffers more often. Live buffers are freed only by {!Buffer.free}, so a
-    program that keeps every buffer reachable and frees none runs out of
-    memory however large its budget.
-    {ul
-    {- A dropped host buffer holds its memory until a collection frees it:
-       a minor one for a buffer the minor heap still holds, and a major cycle
-       otherwise. A buffer starts in the minor heap at any size, unless
-       [custom_minor_max_size] ([Gc.control]) is 0. Once the bytes of host
-       buffers that reached the major heap since the last cycle reach a
-       bound, they complete one cycle's work of the collector, a buffer
-       counting at most the bound. A buffer that starts young of more than
-       [custom_minor_max_size] bytes counts an eighth of its bytes at birth
-       as well, so buffers that die young still bring a cycle per eight
-       bounds of them. The bound is
-       [custom_major_ratio] / 150 of the program's memory, the allocating
-       domain's major heap and the host buffers live at the last cycle, or
-       half the host's last-level cache or three times the buffer being
-       made, if either is more, and at least 4 MiB. Three buffers count only
-       up to [custom_major_ratio] / 150 of the room left in the budget the
-       memory counts in, so on host memory they count in full unless
-       {!set_budget} sets the host's.
-       In a small heap a cycle also does the
-       runtime's minimum work ([small_heap_limit] of OCaml 5.5's runtime).
-       The runtime estimates a cycle's work from the major heap's size, as if
-       [space_overhead] said its live share, and a cycle does the work of its
-       live blocks only: a heap of less live data ends its cycles sooner and
-       runs more of them, each of less work. A dropped buffer returns with the
-       sweep after the marking that finds it unreachable, so its memory
-       returns within about two cycles. Above its floors the bound is
-       proportional to [custom_major_ratio], so raising the ratio holds more
-       dropped memory between cycles and runs fewer of them.
-       rig sets none of the runtime's parameters. The bytes of buffers the
-       minor heap holds bring a minor collection once they reach the same
-       bound, a buffer counting less than the bound. For a buffer of more
-       than [custom_minor_max_size] bytes, that collection runs before the
-       buffer is made, as the minor heap collects before a block that does
-       not fit: beyond its eighth, the buffer counts toward a major cycle
-       only once a minor collection that its birth did not bring finds it
-       live. A loop that keeps each result until the next of its size is
-       made, as one that replaces its result, brings a minor collection at
-       most once per as many results as the bound holds, three unless a
-       room's share caps it, beside the two minor collections that each
-       major cycle runs and one per minor heap of OCaml words the loop
-       allocates. A minor collection empties every domain's minor heap, so
-       on several domains the collections such loops bring add up, and each
-       promotes the result that every domain holds.}
-    {- A dropped buffer of another device holds its memory until a
-       collection frees it, as a host buffer does. It starts in the minor
-       heap and paces both collections as a host buffer does, against the
-       bound below. A budget's {e room} is
-       the bytes it has left. Memory that counts in the host's budget, a
-       driver's device's [Pinned] memory, brings a cycle as host buffers do,
-       floors included, beside the bytes live in the host's budget at the
-       last cycle; or
-       sooner, once the dropped bytes reach [custom_major_ratio] / 150 of the
-       host's room. The memory of a {!software} device and of a driver's
-       device whose driver declares [host_addresses]
-       ({!Rig_edge.type-facts}) brings a cycle as host buffers do, floors
-       included, with the device's live bytes standing for the host buffers
-       live: its {!allocated} bytes outside its cache, less those of its
-       buffers made since the major cycle before last ended; or sooner,
-       once the dropped bytes reach
-       [custom_major_ratio] / 150 of the device's room, so a device nearing
-       its budget collects in time. A device's other memory brings a cycle
-       at that share of its room alone. Either amount is at least a page,
-       and for a buffer of at most [custom_minor_max_size] bytes at least
-       the minor heap's bytes.}
-    {- On several domains, OCaml 5.5 may complete fewer major cycles than this
-       pace asks for: it starts marking only at a minor collection, and drops
-       the work owed beyond two cycles. One domain that holds a small share of
-       the program's major heap may too, as the runtime sizes the work a
-       domain's buffers bring by that domain's own heap. So an allocation on a
-       device, the host included, whose buffers made since a major cycle last
-       ended and not yet collected hold 50 times the larger of its own bytes and
-       the amount above completes a cycle first, stopping every domain. The
-       amount is counted without its three buffers, and with live bytes only of
-       buffers held through the last three ends of a major cycle. Other domains
-       whose allocations reach the same point meanwhile join that cycle. The
-       cycle runs no function given to [Gc.finalise]: each domain runs its own
-       at its next poll, so no allocation waits for another thread's. An
-       unreachable buffer can take three cycles to be collected, and each domain
-       allocating on the device may pass the point once in each. A device's
-       dropped memory therefore stays under about three times the sum of those
-       50 amounts and one allocation for each such domain, plus buffers that
-       were live: each counts in the amount until a cycle finds it dropped, so
-       together they hold at most 150 / [custom_major_ratio] amounts, 3.4 at the
-       default. The bound holds at the largest amount of the last five cycles:
-       after a large part of the device's memory is dropped, it stays that high
-       for up to five cycles. Where the amount is the share of a room, 50 of
-       them pass the room at the default [custom_major_ratio], and the room
-       bounds dropped memory before they do: an allocation that finds none
-       reclaims, as below.}
-    {- The host keeps returned buffers of {!Buffer.paged_from} bytes or
-       more for reuse. A kept buffer that no allocation took through 2
-       whole major cycles of the collector returns to the C library, as the
-       cycle that completes them ends, so a [Gc.full_major] returns every
-       one that waits. A device's cache waits 256 cycles ({!section-reclaim})
-       because the collector's marking of its records costs what making
-       them again does only over that many; a kept host buffer costs its
-       memory alone. Buffers of a size that allocations take within every
-       two cycles stay, as many as the program held of that size at once.
-       Pages of a host buffer that reuses none fault in at their first
-       write, in the call that writes them.}
-    {- On a driver's device, an allocation larger than the budget it counts
-       in raises {!Out_of_memory} immediately, without freeing the cache.}
-    {- An allocation that its budget or its driver refuses reclaims in rounds,
-       and tries again after each. A round frees the cached memory charged to
-       that budget. From the second round on it also returns staging memory that
-       no copy holds and, for a device's budget, gives back what the device's
-       queues grew into and what its driver's interface says the driver's trim
-       frees, unless a submit is growing them. The second round then runs the
-       collector. The third runs it again only if, since the second's run began,
-       a finaliser ran or rig let go of a value that may hold memory, such as a
-       collected submission's [keep] ({!Submission.make}): only those make
-       memory unreachable that the second run missed. Last, the round waits for
-       the work that holds back other collected memory charged to that budget,
-       whichever device runs it, as one that borrowed the memory does. Where the
-       budget refused, it waits only for as much memory as the allocation lacks,
-       and for none if all of it would not be enough; where the driver refused,
-       for all of it. From the second round it then waits for the work submitted
-       to the budget's device, which may still read what the trim gave back. The
-       allocation raises {!Out_of_memory} after three such rounds.}
-    {- When a driver has no room for a mapping that a borrow
-       ({!Buffer.borrow}) or staging memory needs, such as under a limit on
-       locked memory or on mappings, rig returns memory once and asks again.
-       The process's devices may share such a limit, so rig runs the
-       collector, waits
-       for each device of the machine that has unfinished work, and returns
-       on each the mappings of borrows collected or ended, the staging
-       memory no copy holds and the cached [Pinned] memory. It frees no
-       other cached memory. It raises {!Out_of_memory} if the driver still
-       has no room.}
-    {- A growth of a device's queues ({!submit}) that its driver has no
-       memory for reclaims as an allocation does, both the device's budget
-       and the host's, as the driver may grow them in memory that counts in
-       either, but runs no trim of the device it grows and waits for none of
-       that device's work for one.}}
+    A device's {e budget} is the most bytes it holds at one time of the memory
+    that counts in it: its live buffers, its loaded images' code and its cache
+    ({!budget}), each allocation by its whole words ({!section-words}). [Pinned]
+    memory counts in the host's budget. A host buffer counts the bytes it takes
+    of the C library's memory: its whole words, at least 16 bytes for a
+    non-empty one, since the C library may start a smaller allocation on less
+    than {!alignment}, and up to 112 more where it starts on 128 bytes
+    ({!Buffer.create}). On Windows, where [free] releases no allocation aligned
+    to a page, one that starts on a page counts a page less 16 bytes more. An
+    allocation's bytes also pace the OCaml collector, so a device nearing its
+    budget collects unreachable buffers more often. Live buffers are freed only
+    by {!Buffer.free}, so a program that keeps every buffer reachable and frees
+    none runs out of memory however large its budget.
+    - A dropped host buffer holds its memory until a collection frees it: a
+      minor one for a buffer the minor heap still holds, and a major cycle
+      otherwise. A buffer starts in the minor heap at any size, unless
+      [custom_minor_max_size] ([Gc.control]) is 0. Once the bytes of host
+      buffers that reached the major heap since the last cycle reach a bound,
+      they complete one cycle's work of the collector, a buffer counting at most
+      the bound. A buffer that starts young of more than [custom_minor_max_size]
+      bytes counts an eighth of its bytes at birth as well, so buffers that die
+      young still bring a cycle per eight bounds of them. The bound is
+      [custom_major_ratio] / 150 of the program's memory, the allocating
+      domain's major heap and the host buffers live at the last cycle, or half
+      the host's last-level cache or three times the buffer being made, if
+      either is more, and at least 4 MiB. Three buffers count only up to
+      [custom_major_ratio] / 150 of the room left in the budget the memory
+      counts in, so on host memory they count in full unless {!set_budget} sets
+      the host's. In a small heap a cycle also does the runtime's minimum work
+      ([small_heap_limit] of OCaml 5.5's runtime). The runtime estimates a
+      cycle's work from the major heap's size, as if [space_overhead] said its
+      live share, and a cycle does the work of its live blocks only: a heap of
+      less live data ends its cycles sooner and runs more of them, each of less
+      work. A dropped buffer returns with the sweep after the marking that finds
+      it unreachable, so its memory returns within about two cycles. Above its
+      floors the bound is proportional to [custom_major_ratio], so raising the
+      ratio holds more dropped memory between cycles and runs fewer of them. rig
+      sets none of the runtime's parameters. The bytes of buffers the minor heap
+      holds bring a minor collection once they reach the same bound, a buffer
+      counting less than the bound. For a buffer of more than
+      [custom_minor_max_size] bytes, that collection runs before the buffer is
+      made, as the minor heap collects before a block that does not fit: beyond
+      its eighth, the buffer counts toward a major cycle only once a minor
+      collection that its birth did not bring finds it live. A loop that keeps
+      each result until the next of its size is made, as one that replaces its
+      result, brings a minor collection at most once per as many results as the
+      bound holds, three unless a room's share caps it, beside the two minor
+      collections that each major cycle runs and one per minor heap of OCaml
+      words the loop allocates. A minor collection empties every domain's minor
+      heap, so on several domains the collections such loops bring add up, and
+      each promotes the result that every domain holds.
+    - A dropped buffer of another device holds its memory until a collection
+      frees it, as a host buffer does. It starts in the minor heap and paces
+      both collections as a host buffer does, against the bound below. A
+      budget's {e room} is the bytes it has left. Memory that counts in the
+      host's budget, a driver's device's [Pinned] memory, brings a cycle as host
+      buffers do, floors included, beside the bytes live in the host's budget at
+      the last cycle; or sooner, once the dropped bytes reach
+      [custom_major_ratio] / 150 of the host's room. The memory of a {!software}
+      device and of a driver's device whose driver declares [host_addresses]
+      ({!Rig_edge.type-facts}) brings a cycle as host buffers do, floors
+      included, with the device's live bytes standing for the host buffers live:
+      its {!allocated} bytes outside its cache, less those of its buffers made
+      since the major cycle before last ended; or sooner, once the dropped bytes
+      reach [custom_major_ratio] / 150 of the device's room, so a device nearing
+      its budget collects in time. A device's other memory brings a cycle at
+      that share of its room alone. Either amount is at least a page, and for a
+      buffer of at most [custom_minor_max_size] bytes at least the minor heap's
+      bytes.
+    - On several domains, OCaml 5.5 may complete fewer major cycles than this
+      pace asks for: it starts marking only at a minor collection, and drops the
+      work owed beyond two cycles. One domain that holds a small share of the
+      program's major heap may too, as the runtime sizes the work a domain's
+      buffers bring by that domain's own heap. So an allocation on a device, the
+      host included, whose buffers made since a major cycle last ended and not
+      yet collected hold 50 times the larger of its own bytes and the amount
+      above completes a cycle first, stopping every domain. The amount is
+      counted without its three buffers, and with live bytes only of buffers
+      held through the last three ends of a major cycle. Other domains whose
+      allocations reach the same point meanwhile join that cycle. The cycle runs
+      no function given to [Gc.finalise]: each domain runs its own at its next
+      poll, so no allocation waits for another thread's. An unreachable buffer
+      can take three cycles to be collected, and each domain allocating on the
+      device may pass the point once in each. A device's dropped memory
+      therefore stays under about three times the sum of those 50 amounts and
+      one allocation for each such domain, plus buffers that were live: each
+      counts in the amount until a cycle finds it dropped, so together they hold
+      at most 150 / [custom_major_ratio] amounts, 3.4 at the default. The bound
+      holds at the largest amount of the last five cycles: after a large part of
+      the device's memory is dropped, it stays that high for up to five cycles.
+      Where the amount is the share of a room, 50 of them pass the room at the
+      default [custom_major_ratio], and the room bounds dropped memory before
+      they do: an allocation that finds none reclaims, as below.
+    - The host keeps returned buffers of {!Buffer.paged_from} bytes or more for
+      reuse. A kept buffer that no allocation took through 2 whole major cycles
+      of the collector returns to the C library, as the cycle that completes
+      them ends, so a [Gc.full_major] returns every one that waits. Buffers of a
+      size that allocations take within every two cycles stay, as many as the
+      program held of that size at once. Pages of a host buffer that reuses none
+      fault in at their first write, in the call that writes them.
+    - On a driver's device, an allocation larger than the budget it counts in
+      raises {!Out_of_memory} immediately, without freeing the cache.
+    - An allocation that its budget or its driver refuses reclaims in rounds,
+      and tries again after each. A round frees the cached memory charged to
+      that budget. From the second round on it also returns staging memory that
+      no copy holds and, for a device's budget, gives back what the device's
+      queues grew into and what its driver's interface says the driver's trim
+      frees, unless a submit is growing them. The second round then runs the
+      collector. The third runs it again only if, since the second's run began,
+      a finaliser ran or rig let go of a value that may hold memory, such as a
+      collected submission's [keep] ({!Submission.make}): only those make memory
+      unreachable that the second run missed. Last, the round waits for the work
+      that holds back other collected memory charged to that budget, whichever
+      device runs it, as one that borrowed the memory does. Where the budget
+      refused, it waits only for as much memory as the allocation lacks, and for
+      none if all of it would not be enough; where the driver refused, for all
+      of it. From the second round it then waits for the work submitted to the
+      budget's device, which may still read what the trim gave back. The
+      allocation raises {!Out_of_memory} after three such rounds.
+    - When a driver has no room for a mapping that a borrow ({!Buffer.borrow})
+      or staging memory needs, such as under a limit on locked memory or on
+      mappings, rig returns memory once and asks again. The process's devices
+      may share such a limit, so rig runs the collector, waits for each device
+      of the machine that has unfinished work, and returns on each the mappings
+      of borrows collected or ended, the staging memory no copy holds and the
+      cached [Pinned] memory. It frees no other cached memory. It raises
+      {!Out_of_memory} if the driver still has no room.
+    - A growth of a device's queues ({!submit}) that its driver has no memory
+      for reclaims as an allocation does, both the device's budget and the
+      host's, as the driver may grow them in memory that counts in either, but
+      runs no trim of the device it grows and waits for none of that device's
+      work for one.
+
     An allocation may wait, without bound, for the work of the device whose
     budget it reclaims and of any device that holds memory back. Losing a
     device it waits for ({!section-loss}) ends that wait. An allocation for
@@ -1329,6 +1308,70 @@ exception Out_of_memory of t * int
     host's does for [Pinned] memory ({!Buffer.Pinned}). A mapping a borrow
     needs raises it too, for the bytes of the memory it maps
     ({!Buffer.borrow}). *)
+
+(** {1:claims Claims}
+
+    Every view and borrow of an allocation shares the allocation's claims.
+    - A {e read claim} marks an allocation as being read. The host holds one
+      during {!Buffer.read} and {!Buffer.write}, {!submit} on every allocation
+      the work uses until it returns, and a copy, blit or fill
+      ({!Buffer.section-copying}) on its buffers until it returns. Work on a
+      device holds none, since the stamps order a write in place after that
+      work.
+    - A {e keep} ({!Buffer.val-keep}) is a claim that lasts until
+      {!Buffer.release} ends it or its value is unreachable.
+    - Memory that something outside rig can read or write is
+      {e outside the claims}, for good. This holds for memory
+      {!Buffer.of_bigarray} and {!Buffer.of_io} make, memory {!Buffer.export}
+      exported, memory {!Buffer.val-dma} described or refused, and memory
+      {!Buffer.share} marked.
+    - A {e take} ({!Buffer.take}) of memory succeeds where its buffer spans it
+      ({!Buffer.spans}), no claim holds it, it is not outside the claims, and it
+      admits writes ({!Buffer.val-access}). Every buffer made over the memory
+      before the take is dead from then on, and a call that uses a dead buffer's
+      bytes raises [Invalid_argument] with the reason given to the take. Taking
+      frees nothing: the memory lives on in the buffer the take returns, which
+      admits writes. Its taker may write it in place, and no holder of a buffer
+      made before the take sees the write. Code that the taker hands the new
+      buffer sees the write, so the taker orders that code's accesses as for a
+      buffer it made.
+
+    A read claim or keep of a live buffer is never refused. A take is one C step
+    that runs no OCaml code, and a claim, keep, {!Buffer.share}, take or
+    {!Buffer.free} on another domain that meets it spins until it ends: for a
+    take of [n] buffers, about as long as [n] read claims take.
+
+    Which inputs a function donates is part of that function's contract, and the
+    function decides alone. A caller that passes a buffer to such a function and
+    still needs its bytes keeps it across the call ({!Buffer.val-keep}). The
+    take then answers [None], the function writes its result elsewhere, and the
+    buffer stays live with its bytes.
+
+    A host reader of memory that another domain may take uses {!Buffer.read},
+    which claims before it waits, since a claim taken after {!Buffer.wait}
+    returns leaves a moment in which a take writes the memory. Host code over
+    several buffers keeps them ({!Buffer.val-keep}) and waits for them
+    ({!Buffer.wait}) under the keep. Where no other domain may take the memory,
+    the reader may use {!Buffer.wait} alone.
+
+    A prepared submission keeps its fixed memory and the buffers its parts name
+    for its life ({!Submission.make}). It claims the buffers a submit passes
+    only while the submit runs. A take between two submits can kill one of them,
+    and the next submit with it then raises [Invalid_argument] for the dead
+    buffer. A library that holds buffers it does not own over its submits keeps
+    them ({!Buffer.val-keep}) for as long as it holds them, or passes their
+    memory to {!Buffer.share}.
+
+    A donor takes its inputs ({!Buffer.take}) before it writes over them, and
+    uses the buffers the take returns as buffers it made: it may write them from
+    the host, copy into them, submit work on them, export them or share them. An
+    input whose buffers lie on several devices, such as the shards of an array
+    split across GPUs, is taken whole or not at all, in one call:
+    {[
+    match Rig.Buffer.take ~why bs with
+    | Some bs -> write_in_place bs
+    | None -> write_into (List.map fresh bs)
+    ]} *)
 
 (** {1:buffers Buffers} *)
 
@@ -1545,7 +1588,7 @@ module Buffer : sig
 
   val same_allocation : t -> t -> bool
   (** [same_allocation a b] is [true] iff [a] and [b] belong to one allocation
-      ({!Rig.section-claims}). Views and borrows keep their buffer's allocation,
+      ({!Rig.section-words}). Views and borrows keep their buffer's allocation,
       even when empty. A {!take} keeps it too, so its result and the dead
       original still belong to one allocation. Two calls of {!of_bigarray} make
       distinct allocations even over the same bytes. *)
@@ -1847,10 +1890,8 @@ module Buffer : sig
       copies after the work the copy follows, where a transfer into staging
       memory waits for the work that last read that memory, and where the host
       moves bytes out of staging memory after a device's transfer into it, which
-      it waits for. So a copy by a device of this machine into memory the host
-      pages waits for its bytes, unless it names a borrow of that memory on the
-      device ({!section-copying}). A device of another machine queues such a
-      copy and does not wait. It allocates.
+      it waits for. A device of another machine queues a copy into memory the
+      host pages and does not wait. It allocates.
 
       Memory outside the claims, such as a bigarray's ({!of_bigarray}) or
       an exported array's ({!export}), is read and written by the copy until
@@ -1898,12 +1939,8 @@ module Buffer : sig
 
   val submit_fill : t -> char -> Point.t
   (** [submit_fill b c] sets every byte of [b] to [c], and is a point that is
-      reached once they are set, returned as {!submit_copy} returns it. The host
-      sets the bytes where it addresses [b] or [b] is [Mapped] memory of this
-      machine, and writes them through the io device for an io device's memory.
-      Otherwise the copy engine of [b]'s device sets them, reading no memory,
-      or, where [b] is a borrow on a device that runs no copy, the copy engine
-      of the device whose memory it borrows.
+      reached once they are set, returned as {!submit_copy} returns it.
+      {!section-copying} says who sets them.
 
       Raises [Invalid_argument] if [b] is dead or admits only [Read], or [b] has
       bytes, the host does not address it and no device sets them. Raises
@@ -2075,18 +2112,15 @@ end
     device's timeline.
 
     A library runs work like this:
-    {ol
-    {- It loads an image ({!Image.load}), resolves its functions
-       ({!Image.resolve}), and makes a submission of parts that launch them
-       ({!Submission.make}).}
-    {- It calls {!submit} with this submit's buffers and each launch's
-       values ({!Submission.type-args}): its grid, its threads and its
-       parameters. [submit] copies them before it returns, so the library
-       may rewrite them for the next submit.}
-    {- Once the submission is unreachable, its memory returns after the
-       work of its last submit is done, but for the blocks that hold its
-       launches' values at a submit, which rig keeps for later submits
-       ({!submit}).}}
+    + It loads an image ({!Image.load}), resolves its functions
+      ({!Image.resolve}), and makes a submission of parts that launch them
+      ({!Submission.make}).
+    + It calls {!submit} with this submit's buffers and each launch's values
+      ({!Submission.type-args}): its grid, its threads and its parameters.
+    + Once the submission is unreachable, its memory returns after the work of
+      its last submit is done, but for the blocks that hold its launches' values
+      at a submit, which rig keeps for later submits ({!submit}).
+
     {!section-host_objects} has an example. *)
 
 (** {2:images Images} *)
@@ -2128,9 +2162,9 @@ module Image : sig
   (** [links d] is [true] iff code compiled for [d]'s host processor runs on
       [d]: [d] is a host or a {!software} device, and rig links host code for
       its host's {!instruction_set}, ["x86_64"], ["arm64"] or, under Linux,
-      ["riscv64"] ({!section-host_platforms}). Where it is [false] on a host or a
-      software device, a {!load} of host code is [Error] naming the instruction
-      set. *)
+      ["riscv64"] ({!section-host_platforms}). Where it is [false] on a host or
+      a software device, a {!load} of host code is [Error] naming the
+      instruction set. *)
 
   val device : t -> device
   (** [device i] is the device [i] is loaded on. *)
@@ -2265,16 +2299,18 @@ end
     {[
     let image = Result.get_ok (Rig.Image.load Rig.host obj) in
     let add = Option.get (Rig.Image.resolve image "add") in
-    let refs = Submission.[| read 0 ~at:0; read 1 ~at:8; write 2 ~at:16 |] in
-    let s = Submission.(make host [| launch ~refs add ~params:32 |]) in
+    let refs =
+      Rig.Submission.[| read 0 ~at:0; read 1 ~at:8; write 2 ~at:16 |]
+    in
+    let s = Rig.Submission.(make Rig.host [| launch ~refs add ~params:32 |]) in
     let params = Bytes.make 32 '\000' in
     Bytes.set_int64_le params 24 (Int64.of_int n);
     let args =
-      Submission.
+      Rig.Submission.
         { groups = (64, 1, 1); threads = ((n + 63) / 64, 1, 1); shared = 0;
           params }
     in
-    ignore (submit s ~buffers:[| x; y; z |] ~args:[| args |])
+    ignore (Rig.submit s ~buffers:[| x; y; z |] ~args:[| args |])
     ]} *)
 
 (** {3:host_linking Linking}
@@ -2435,15 +2471,12 @@ end
     where that queue runs copies, and otherwise on the device's copy engine,
     the queue that [copy_engine] names in its facts.
 
-    A submission keeps every buffer and image its parts name, its fixed
-    memory and its [keep] reachable while it is reachable, so that memory is
-    never freed between {!Submission.make} and a submit. A launch needs no
-    [keep] for its image, since an image unloads only once the work
-    submitted before the image became unreachable is done ({!Image.load}).
-    Every submit reads its fixed memory and the buffers its parts name, so
-    it keeps them for its life as {!Buffer.val-keep} does: no take writes
-    them or ends them. {!Rig.section-claims} says when it claims the buffers
-    of a submit. *)
+    A submission keeps every buffer and image its parts name, its fixed memory
+    and its [keep] reachable while it is reachable, so that memory is never
+    freed between {!Submission.make} and a submit. A launch needs no [keep] for
+    its image, since an image unloads only once the work submitted before the
+    image became unreachable is done ({!Image.load}). {!Rig.section-claims} says
+    how a submission and its submits claim them. *)
 module Submission : sig
   type device := t
 
@@ -2553,9 +2586,10 @@ module Submission : sig
       Other devices do not read [workers].
 
       {b Warning.} rig cannot check that they are independent. In every submit,
-      with the buffers it passes, no byte that one of them writes may be read or
-      written by another: the values of such a byte, and what reads it computes,
-      are otherwise unspecified. One buffer passed in two slots counts as one.
+      with the buffers it passes, a byte that one of them writes must not be
+      read or written by another: the values of such a byte, and what reads it
+      computes, are otherwise unspecified. One buffer passed in two slots counts
+      as one.
 
       Raises [Invalid_argument] if an element is no {!launch}, or if [workers]
       is below [1]. *)
@@ -2710,7 +2744,7 @@ val submit :
     one it did not check, and a refusal names the values it refuses. The bytes
     of a [params] written meanwhile are some of each. [submit] copies the values
     before it returns, so a change to them afterwards changes nothing of [v]'s
-    work. Any number of domains submit [s] at once, each with its own [args].
+    work.
 
     [submit] copies the values into blocks that rig keeps for later submits: as
     many sets as submits and {!free_cache}s of {!host} were ever under way at
@@ -2777,75 +2811,6 @@ module Local : sig
       Raises {!Lost} if [d] is lost, also when the loss comes while [init d]
       runs and no other get stored a value first. *)
 end
-
-(** {1:claims Claims}
-
-    A function may write its result over an input that dies with the call,
-    such as an array operation's: it {e donates} the input. A donation is
-    safe only if nothing else reads the memory, and claims record what does.
-    Every view and borrow of an allocation shares the allocation's claims.
-    {ul
-    {- A {e read claim} marks an allocation as being read. The host holds
-       one during {!Buffer.read} and {!Buffer.write}, {!submit} on every
-       allocation the work uses until it returns, and a copy, blit or fill
-       ({!Buffer.section-copying}) on its buffers until it returns. Work on
-       a device holds none, since the stamps order a write in place after
-       that work.}
-    {- A {e keep} ({!Buffer.val-keep}) is a claim that lasts until
-       {!Buffer.release} ends it or its value is unreachable.}
-    {- Memory that something outside rig can read or write is
-       {e outside the claims}, for good. This holds for memory
-       {!Buffer.of_bigarray} and {!Buffer.of_io} make, memory
-       {!Buffer.export} exported, memory {!Buffer.val-dma} described or
-       refused, and memory {!Buffer.share} marked.}
-    {- A {e take} ({!Buffer.take}) of memory succeeds where no claim holds
-       it, it is not outside the claims, and it admits writes
-       ({!Buffer.val-access}). Every buffer made over the memory before the
-       take is dead from then on, and a call that uses a dead buffer's
-       bytes raises [Invalid_argument] with the reason given to the take.
-       Taking frees nothing: the memory lives on in the buffer the take
-       returns, which admits writes. Its taker may write it in place, and no
-       holder of a buffer made before the take sees the write. Code that the
-       taker hands the new buffer sees the write, so the taker orders that
-       code's accesses as for a buffer it made.}}
-
-    A read claim or keep of a live buffer is never refused. A take is one C
-    step that runs no OCaml code, and a claim, keep, {!Buffer.share}, take
-    or {!Buffer.free} on another domain that meets it spins until it ends:
-    for a take of [n] buffers, about as long as [n] read claims take.
-
-    Which inputs a function donates is part of that function's contract, and
-    the function decides alone. A caller that passes a buffer to such a
-    function and still needs its bytes keeps it across the call
-    ({!Buffer.val-keep}). The take then answers [None], the function writes its
-    result elsewhere, and the buffer stays live with its bytes.
-
-    A host reader of memory that another domain may take uses
-    {!Buffer.read}, which claims before it waits, since a claim taken after
-    {!Buffer.wait} returns leaves a moment in which a take writes the
-    memory. Host code over several buffers keeps them ({!Buffer.val-keep}) and
-    waits for them ({!Buffer.wait}) under the keep. Where no other domain
-    may take the memory, the reader may use {!Buffer.wait} alone.
-
-    A prepared submission keeps its fixed memory and the buffers its parts
-    name for its life ({!Submission.make}). It claims the buffers a submit
-    passes only while the submit runs. A take between two submits can kill
-    one of them, and the next submit with it then raises [Invalid_argument]
-    for the dead buffer. A library that holds buffers it does not own over its
-    submits keeps them ({!Buffer.val-keep}) for as long as it holds them, or
-    passes their memory to {!Buffer.share}.
-
-    A donor takes its inputs ({!Buffer.take}) before it writes over them,
-    and uses the buffers the take returns as buffers it made: it may write
-    them from the host, copy into them, submit work on them, export them or
-    share them. An input whose buffers lie on several devices, such as the
-    shards of an array split across GPUs, is taken whole or not at all, in
-    one call:
-    {[
-      match Rig.Buffer.take ~why bs with
-      | Some bs -> write_in_place bs
-      | None -> write_into (List.map fresh bs)
-    ]} *)
 
 (** {1:profiles Profiles} *)
 
@@ -3128,9 +3093,9 @@ val x86_arch :
   xcr0:int ->
   string
 (** [x86_arch ~ecx1 ~ebx7 ~ecx7 ~eax7_1 ~ecx81 ~xcr0] is the {!arch} of an
-    x86-64 host whose CPUID.01H:ECX, CPUID.07H.00H:EBX and ECX, CPUID.07H.01H:EAX
-    and CPUID.80000001H:ECX are [ecx1], [ebx7], [ecx7], [eax7_1] and [ecx81],
-    and whose XCR0 is [xcr0]. *)
+    x86-64 host whose CPUID.01H:ECX, CPUID.07H.00H:EBX and ECX,
+    CPUID.07H.01H:EAX and CPUID.80000001H:ECX are [ecx1], [ebx7], [ecx7],
+    [eax7_1] and [ecx81], and whose XCR0 is [xcr0]. *)
 
 val riscv64_arch : extensions:int -> vector_bytes:int -> string
 (** [riscv64_arch ~extensions ~vector_bytes] is the {!arch} of a riscv64 host
