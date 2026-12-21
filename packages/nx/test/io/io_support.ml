@@ -54,28 +54,76 @@ let fails ?(naming = "") ~path f =
       starts_with ~prefix:(path ^ ": ") m;
       if naming <> "" then contains ~sub:naming m
 
-(* [hdf5_file ?tail messages] is an HDF5 file (FMT3) of superblock version 0,
-   whose root group's object header, of version 1, lies at byte [hdf5_root] and
-   holds [messages], each a type and its data, which it pads to 8 bytes. [tail]
-   follows the header. *)
-let hdf5_root = 96
+let le_bytes n v = String.init n (fun i -> Char.chr ((v lsr (8 * i)) land 0xff))
+let hdf5_undefined = String.make 8 '\xff'
 
-let hdf5_file ?(tail = "") messages =
-  let le n v = String.init n (fun i -> Char.chr ((v lsr (8 * i)) land 0xff)) in
-  let undefined = String.make 8 '\xff' in
+(* [hdf5_header messages] is an HDF5 object header of version 1 (FMT3, IV.A.1.a)
+   that holds [messages], each a type and its data, which it pads to 8 bytes. *)
+let hdf5_header messages =
   let message (kind, data) =
     let padding = String.make (-String.length data land 7) '\000' in
     let data = data ^ padding in
-    le 2 kind ^ le 2 (String.length data) ^ le 4 0 ^ data
+    le_bytes 2 kind ^ le_bytes 2 (String.length data) ^ le_bytes 4 0 ^ data
   in
   let body = String.concat "" (List.map message messages) in
-  let size = String.length body in
-  let eof = hdf5_root + 16 + size + String.length tail in
-  "\137HDF\r\n\026\n\000\000\000\000\000\008\008\000" ^ le 2 4 ^ le 2 16
-  ^ le 4 0 ^ le 8 0 ^ undefined ^ le 8 eof ^ undefined ^ le 8 0 ^ le 8 hdf5_root
-  ^ String.make 24 '\000' ^ "\001\000"
-  ^ le 2 (List.length messages)
-  ^ le 4 1 ^ le 4 size ^ le 4 0 ^ body ^ tail
+  "\001\000"
+  ^ le_bytes 2 (List.length messages)
+  ^ le_bytes 4 1
+  ^ le_bytes 4 (String.length body)
+  ^ le_bytes 4 0 ^ body
+
+(* [hdf5_file ?tail messages] is an HDF5 file (FMT3) of superblock version 0,
+   whose root group's object header lies at byte [hdf5_root] and holds
+   [messages]. [tail] follows the header. *)
+let hdf5_root = 96
+
+let hdf5_file ?(tail = "") messages =
+  let header = hdf5_header messages in
+  let eof = hdf5_root + String.length header + String.length tail in
+  "\137HDF\r\n\026\n\000\000\000\000\000\008\008\000" ^ le_bytes 2 4
+  ^ le_bytes 2 16 ^ le_bytes 4 0 ^ le_bytes 8 0 ^ hdf5_undefined
+  ^ le_bytes 8 eof ^ hdf5_undefined ^ le_bytes 8 0 ^ le_bytes 8 hdf5_root
+  ^ String.make 24 '\000' ^ header ^ tail
+
+(* [hdf5_symbols ~at heap entries] is the message of a symbol table and the
+   bytes from byte [at] that hold it (FMT3, III.A.1, III.B and III.D): a B-tree
+   node, its symbol table nodes and the local heap [heap]. Each entry is its
+   name's offset in [heap] and its target: an object header's address, or the
+   offset of a soft link's path. *)
+let hdf5_symbols ~at heap entries =
+  let entry (name, target) =
+    match target with
+    | `Hard a -> le_bytes 8 name ^ le_bytes 8 a ^ String.make 24 '\000'
+    | `Soft path ->
+        le_bytes 8 name ^ hdf5_undefined ^ le_bytes 4 2 ^ le_bytes 4 0
+        ^ le_bytes 4 path ^ String.make 12 '\000'
+  in
+  (* The most entries a node's 16-bit count holds. *)
+  let most = 0xffff in
+  let count = Array.length entries in
+  let nodes = (count + most - 1) / most in
+  let first = at + 32 + (16 * nodes) in
+  let node k =
+    let n = Int.min most (count - (k * most)) in
+    "SNOD\001\000" ^ le_bytes 2 n
+    ^ String.concat "" (List.init n (fun i -> entry entries.((k * most) + i)))
+  in
+  let child k = le_bytes 8 0 ^ le_bytes 8 (first + (k * (8 + (40 * most)))) in
+  let tables = String.concat "" (List.init nodes node) in
+  let heap_at = first + String.length tables in
+  let bytes =
+    "TREE\000\000" ^ le_bytes 2 nodes ^ hdf5_undefined ^ hdf5_undefined
+    ^ String.concat "" (List.init nodes child)
+    ^ le_bytes 8 0 ^ tables ^ "HEAP" ^ le_bytes 4 0
+    ^ le_bytes 8 (String.length heap)
+    ^ le_bytes 8 1
+    ^ le_bytes 8 (heap_at + 32)
+    ^ heap
+  in
+  ((0x11, le_bytes 8 at ^ le_bytes 8 heap_at), bytes)
+
+(* Where the tail of a file whose root group has one symbol table starts. *)
+let hdf5_tail = hdf5_root + 16 + 8 + 16
 
 let invalid ~by f =
   raises_match (Exn.invalid_arg ~sub:(by ^ ": ")) (fun () -> ignore (f ()))

@@ -1544,7 +1544,8 @@ module Hdf5 : sig
       It is [Error] as {!section-errors} states, and naming the structure for a
       file {!section-hdf5} refuses, a structure past the file's end or the end
       of data its superblock states, a header whose checksum does not match, a
-      group B-tree that is malformed or comes back to a node, or structures that
+      group B-tree that is malformed or comes back to a node, link names that
+      overlap in a group's heap and take more bytes than it, or structures that
       take more bytes in all than the file holds. *)
 
   val decode_partial :

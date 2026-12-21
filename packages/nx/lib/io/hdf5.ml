@@ -360,6 +360,25 @@ let symbols r m =
   need m.data 0 (2 * f.offsets) "a symbol table message";
   let root = defined f m.data 0 "a group's B-tree" in
   let h = heap r (defined f m.data f.offsets "a group's local heap") in
+  (* The strings the entries name, by offset, each read once: links may share
+     one, as soft links to one object do, which are then followed once. Together
+     they fit in the heap that holds them, unless they overlap, which could give
+     far more bytes than it has. *)
+  let strings = Hashtbl.create 16 and room = ref (String.length h) in
+  let text off =
+    match Hashtbl.find_opt strings off with
+    | Some t -> t
+    | None ->
+        let value = name h off in
+        room := !room - String.length value - 1;
+        if !room < 0 then
+          Fail.malformedf
+            "link names and paths that overlap in a group's heap of %d bytes"
+            (String.length h);
+        let t = { value; leads = Unread } in
+        Hashtbl.add strings off t;
+        t
+  in
   let seen = Hashtbl.create 8 in
   let visit at =
     if Hashtbl.mem seen at then
@@ -378,17 +397,12 @@ let symbols r m =
     let s = get r ~pos:(at + 8) (n * entry) in
     List.init n (fun i ->
         let e = i * entry in
-        let n = name h (uint "a name's offset" s e f.offsets) in
+        let n = (text (uint "a name's offset" s e f.offsets)).value in
         valid n;
         (* Cache type 2 is a soft link, whose path is in the heap at the
            offset the scratch pad's first 4 bytes hold. *)
         if u32 s (e + (2 * f.offsets)) = 2 then
-          ( n,
-            Soft
-              {
-                value = name h (u32 s (e + (2 * f.offsets) + 8));
-                leads = Unread;
-              } )
+          (n, Soft (text (u32 s (e + (2 * f.offsets) + 8))))
         else (n, Hard (defined f s (e + f.offsets) "a link's object header")))
   in
   let rec tree at ~level =

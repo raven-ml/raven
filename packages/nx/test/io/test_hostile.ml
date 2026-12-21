@@ -83,9 +83,36 @@ let pytorch =
             ());
     ]
 
+(* A file whose root group's symbol table holds [entries], over [heap]. *)
+let symbols heap entries =
+  let table, tail = hdf5_symbols ~at:hdf5_tail heap entries in
+  file (hdf5_file ~tail [ table ])
+
 let hdf5 =
   group "Hdf5"
     [
+      test "links whose names overlap in their heap are refused"
+        (limited (fun () ->
+             let heap = String.make 1_000_000 'a' ^ "\000" in
+             let entries = Array.init 20_000 (fun i -> (i, `Hard hdf5_root)) in
+             let path = symbols heap entries in
+             fails ~path ~naming:"overlap" (fun () ->
+                 Nx_io_unix.load path Nx_io.Hdf5.decode)));
+      test "soft links that share one path in their heap load"
+        (limited (fun () ->
+             let links = 20_000 in
+             let names =
+               String.concat "" (List.init links (Printf.sprintf "%07d\000"))
+             in
+             let heap = names ^ String.make 1_000_000 'a' ^ "\000" in
+             let entries =
+               Array.init links (fun i -> (8 * i, `Soft (8 * links)))
+             in
+             let gs, _ =
+               Nx_io_unix.load (symbols heap entries) Nx_io.Hdf5.decode
+               |> Result.error_to_failure
+             in
+             equal (list string) [ "/" ] (List.map H.Group.path gs)));
       test "values and chunk of chunks whose bytes pass any integer raise"
         (limited (fun () ->
              let d = dataset "hdf5_damaged.h5" "/h" in

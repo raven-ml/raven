@@ -500,8 +500,6 @@ let only_covered =
 
 (* Bytes patched *)
 
-let le_bytes n v = String.init n (fun i -> Char.chr ((v lsr (8 * i)) land 0xff))
-
 (* The link info message (FMT3, IV.A.2.c) of a group whose links lie in its
    header: no fractal heap. *)
 let link_info = (0x02, "\000\000" ^ String.make 16 '\xff')
@@ -1868,6 +1866,24 @@ let loads =
           in
           equal (list string) ~msg:"groups" [ "/" ] (List.map H.Group.path gs);
           equal (list string) ~msg:"datasets" [] (List.map H.path ds));
+      (* The links /a and /b lead to the group at [below] by one path, whose
+         bytes are also that group's name. libhdf5 reads such a file. *)
+      test "soft links may share their path's bytes with a name" (fun () ->
+          let heap =
+            "a\000\000\000\000\000\000\000b\000\000\000\000\000\000\000target\000"
+          in
+          let table below =
+            hdf5_symbols ~at:hdf5_tail heap
+              [| (0, `Soft 16); (8, `Soft 16); (16, `Hard below) |]
+          in
+          let below = hdf5_tail + String.length (snd (table 0)) in
+          let table, tail = table below in
+          let tail = tail ^ hdf5_header [ link_info ] in
+          let path = Io_support.file (hdf5_file ~tail [ table ]) in
+          let gs, _ =
+            Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+          in
+          equal (list string) [ "/"; "/a" ] (List.map H.Group.path gs));
       cases "files refused at load, naming the structure" ~id:fst
         [
           ("hdf5_latest.h5", "superblock version 3; read are 0 and 1");
