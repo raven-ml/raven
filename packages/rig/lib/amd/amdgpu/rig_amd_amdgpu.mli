@@ -86,12 +86,11 @@ val gpu : ?measure:Rig_amd.measure -> int -> Rig_amd.t Rig_edge.opener
 
 (** {1:process The process's GPU}
 
-    The process opens [/dev/kfd] once, at the first open that succeeds in
-    making it, and every later open uses that file. The
-    kernel driver gives a process one address space per GPU, which the
-    first open of the GPU takes and the process keeps until it exits. Every
-    device of the GPU works in it, and a fault of one device's work is
-    reported to every device of the GPU.
+    The process opens [/dev/kfd] once, at the first open that succeeds in making
+    it, and every later open uses that file. The kernel driver gives a process
+    one address space per GPU, which the first open of the GPU takes and the
+    process keeps until it exits. Every device of the GPU works in it, and a
+    fault of one device's work is reported to every device of the GPU.
 
     An open after a device of the GPU was lost makes new queues in that
     address space. Once the kernel driver has reported a fault of the GPU's
@@ -127,19 +126,18 @@ val gpu : ?measure:Rig_amd.measure -> int -> Rig_amd.t Rig_edge.opener
     it higher. A KFD that subtracts past zero, as Linux 6.0's may, reports
     [0]. Below KFD 1.9 the path reports none, and the capacity is [None].
 
-    {b Other functions.} {!Rig_amd.val-dma} exports the buffer object a
-    region lies in as a new dma-buf ({!Rig_edge.Dmabuf}), through KFD. The
-    dma-buf holds the object until its last reference goes, freed or not.
-    The kernel driver serves an importer the bus does not carry to the GPU's
-    BAR from host memory, and moves the object there for the GPU's own work
-    too, so the export of GPU memory is [Error] where Linux's p2pdma would
-    not carry [fn]'s requests to the GPU ({!Rig_pci.Machine.forwards}), and
-    also, for a process that cannot read the bridges' ACS controls, as one
-    without [CAP_SYS_ADMIN], wherever only a common bridge would carry them;
-    its reason names that cause. It
-    is [Error] too for an [fn] that names no PCI function of the machine,
-    and below KFD 1.12, Linux 6.4. The device's facts name the GPU's
-    function as [bus].
+    {b Other functions.} {!Rig_amd.val-dma} exports the buffer object a region
+    lies in as a new dma-buf ({!Rig_edge.Dmabuf}), through KFD. The dma-buf
+    holds the object until its last reference goes, freed or not. The kernel
+    driver serves an importer the bus does not carry to the GPU's BAR from host
+    memory, and moves the object there for the GPU's own work too, so the export
+    of GPU memory is [Error] where Linux's p2pdma would not carry [fn]'s
+    requests to the GPU ({!Rig_pci.Machine.forwards}), and also, for a process
+    that cannot read the bridges' ACS controls, as one without [CAP_SYS_ADMIN],
+    wherever only a common bridge would carry them; its reason names that cause.
+    It is [Error] too for an [fn] that names no PCI function of the machine, and
+    below KFD 1.12, Linux 6.4. The device's facts name the GPU's function as
+    [bus].
 
     {b Sleeps.} From KFD 1.14, Linux 6.5, a release wakes every
     {!Rig_amd.val-sleep} that waits for it. Before, a sleep that looked at

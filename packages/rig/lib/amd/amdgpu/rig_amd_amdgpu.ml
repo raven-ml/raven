@@ -1386,6 +1386,7 @@ let save_area_at root bus = Result.map save_bytes (Topology.node root bus)
 
 let memory_at root bus =
   Result.map (fun (n : Topology.node) -> n.budget) (Topology.node root bus)
+
 let count_under ~root = Result.map List.length (buses_under ~root)
 let count () = count_under ~root:"/"
 
