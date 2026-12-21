@@ -380,6 +380,12 @@ module Root : sig
       product: where it misses, [f] read another element than its own, and the
       derivative raises [Invalid_argument] naming the entry point.
 
+      Both methods call [f] inside {!Rune.iterate}'s loop, on traced values
+      whose elements [f] cannot read ({!Nx.item} raises). A function computed on
+      the host, from its argument's elements, enters as
+      {!Rune.callback}[ s ~like f], which runs [f] on the values each time the
+      loop calls it; a callback has no derivative.
+
       {[
       (* Kepler's equation M = E − e sin E, for each epoch *)
       let eccentric_anomaly m e =
