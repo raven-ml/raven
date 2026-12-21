@@ -125,6 +125,9 @@ let next l =
     | c when is_digit c -> (
         l.pos <- l.pos - 1;
         let s = lex_while l is_digit in
+        (* Python 2 writes a long with a suffix, as [3L]. *)
+        if l.pos < String.length l.text && l.text.[l.pos] = 'L' then
+          l.pos <- l.pos + 1;
         match int_of_string_opt s with
         | Some n -> Integer n
         | None -> Fail.malformedf "the integer %S in the header" s)

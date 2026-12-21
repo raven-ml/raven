@@ -163,6 +163,23 @@ let npy =
           equal packed
             (Nx.P (Nx.create Nx.complex128 [| 1 |] [| { re = 1.; im = -2. } |]))
             (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure));
+      (* numpy.lib.format: a header is a Python literal, and Python 2 writes a
+         long with a suffix. NumPy reads such files. *)
+      cases "a shape of Python 2's longs loads" ~id:fst
+        [
+          ("one", ("(2L,)", [| 2 |]));
+          ("several", ("(1L, 2L)", [| 1; 2 |]));
+          ("beside an int", ("(2, 1L)", [| 2; 1 |]));
+        ]
+        (fun (_, (literal, shape)) ->
+          let dict =
+            "{'descr': '<i2', 'fortran_order': False, 'shape': " ^ literal
+            ^ ", }"
+          in
+          let path = file (npy_file dict "\001\000\002\000") in
+          equal packed
+            (Nx.P (Nx.create Nx.int16 shape [| 1; 2 |]))
+            (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure));
       cases "a file that is no npy file fails, naming it" ~id:fst
         [
           ("a text file", fun () -> "hello, nx\n");

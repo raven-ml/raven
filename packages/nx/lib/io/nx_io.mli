@@ -375,8 +375,9 @@ end
     float64, the signed and unsigned integers of 8 to 64 bits, complex64,
     complex128 and bool. An encoder writes the format's version 1.0. A decoder
     reads its versions 1.0, 2.0 and 3.0, in either byte order and either axis
-    order, and an npz entry stored or compressed with DEFLATE. A decoder is
-    [Error] for any other dtype, such as numpy's strings or structured dtypes.
+    order, extents written as Python 2's longs, as [3L], and an npz entry stored
+    or compressed with DEFLATE. A decoder is [Error] for any other dtype, such
+    as numpy's strings or structured dtypes.
 
     Versions 1.0 and 2.0 are NumPy's NEP 1,
     {{:https://numpy.org/neps/nep-0001-npy-format.html}A simple file format for
