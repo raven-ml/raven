@@ -40,9 +40,15 @@ let uncompiled = Renderer.Compiler.v Fun.id
 let renderer_for ?(compiler = uncompiled) t =
   Renderer.with_compiler compiler (Cstyle.without_compiler t)
 
-let clang_target = target "CPU" "CLANG" "x86_64,x86-64"
-let clang = renderer_for clang_target
-let metal () = renderer_for (target "METAL" "METAL" "Apple9")
+(* The renderer of the tests that read or count sources, whatever their
+   language. *)
+let sm_89_target = target "CUDA" "CUDA" "sm_89"
+let sm_89 = renderer_for sm_89_target
+
+(* A host's, whichever machine runs the test. *)
+let x86 = Kernel_calls.host
+let metal_target = target "METAL" "METAL" "Apple9"
+let metal () = renderer_for metal_target
 
 (* Cases *)
 
@@ -127,12 +133,12 @@ let odd_trips_sum =
     [ Ops.end_ (Ops.store (Ops.index c [ i ]) sum) [ i ] ]
 
 let odd_trips () =
-  let sink = Codegen.blocked_sums odd_trips_sum clang in
+  let sink = Codegen.blocked_sums odd_trips_sum x86 in
   let left =
-    List.map (Format.asprintf "%a" Ops.pp) (Codegen.unblocked clang sink)
+    List.map (Format.asprintf "%a" Ops.pp) (Codegen.unblocked x86 sink)
   in
   equal ~msg:"sums left in one chain" (list string) [] left;
-  ignore (Codegen.full_rewrite_to_sink odd_trips_sum clang)
+  ignore (Codegen.full_rewrite_to_sink odd_trips_sum x86)
 
 (* A dense MXFP4 product, Stage's [dense_kernel]: [t] rows of bfloat16 by [n]
    rows of [k] codes, two a byte, with an e8m0 scale per 32. *)
@@ -356,9 +362,7 @@ let staged_cast_product ~src ~n () =
   let sink =
     Setting.context
       [ Setting.B (Setting.stage, true) ]
-      (fun () ->
-        Codegen.full_rewrite_to_sink k
-          (renderer_for (target "CUDA" "CUDA" "sm_89")))
+      (fun () -> Codegen.full_rewrite_to_sink k sm_89)
   in
   equal (list string) [] (strays sink)
 
@@ -387,10 +391,10 @@ let sum_in_a_sum () =
     Ops.sink ~kernel:(Ops.kernel_info ())
       [ Ops.end_ (Ops.store (Ops.index out [ i ]) sum) [ i ] ]
   in
-  let sink = Codegen.blocked_sums k clang in
+  let sink = Codegen.blocked_sums k x86 in
   equal ~msg:"blocks" Windtrap.int 2 (List.length (blocks_of sink));
   equal ~msg:"sums left in one chain" (list Uops.uop) []
-    (Codegen.unblocked clang sink)
+    (Codegen.unblocked x86 sink)
 
 (* Sums whose trips their blocks do not divide: the last one runs the trips left
    on the host and is padded on a GPU, whose padded trips read nothing. Each
@@ -400,17 +404,15 @@ let short_block (k, ren) =
   not_equal (list (pair Uops.uop Uops.uop)) ~msg:"blocks" [] (blocks_of sink);
   equal (list string) [] (strays sink)
 
-(* The host decodes a panel of 12416 codes' values, 4 rows of [K = 3104], where
+(* The host decodes a panel of 12032 codes' values, 8 rows of [K = 1504], where
    several row tiles read it, as 16 rows make. *)
 let short_blocks =
   [
-    ("a host's parameter", fun () -> (odd_trips_sum, clang));
+    ("a host's parameter", fun () -> (odd_trips_sum, x86));
     ( "a tile of scales held in shared memory, on sm_89",
-      fun () ->
-        ( mxfp4_product ~t:64 ~k:704 ~n:128,
-          renderer_for (target "CUDA" "CUDA" "sm_89") ) );
+      fun () -> (mxfp4_product ~t:64 ~k:704 ~n:128, sm_89) );
     ( "a host's panel of decoded codes",
-      fun () -> (mxfp4_product ~t:16 ~k:3104 ~n:8, clang) );
+      fun () -> (mxfp4_product ~t:16 ~k:1504 ~n:8, x86) );
   ]
 
 (* The golden of a case is a sink of the lowered kernel and the program, less
@@ -906,12 +908,12 @@ let searches_with_its_width () =
   let searched =
     Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
       (asking ~beam:3 (Lazy.force add_kernel))
-      clang
+      sm_89
   in
   let listed =
     Codegen.full_rewrite_to_sink
       (asking ~opts_to_apply:[ upcast4 ] ~beam:0 (Lazy.force add_kernel))
-      clang
+      sm_89
   in
   equal (list int) ~msg:"the widths asked for" [ 3 ] !asked;
   equal (list Kernel_opts.opt) (kernel_info listed).applied_opts
@@ -929,31 +931,31 @@ let beam_search =
           rejects (fun () ->
               Codegen.full_rewrite_to_sink
                 (asking ~beam:3 (Lazy.force add_kernel))
-                clang));
+                sm_89));
       test "to_program raises Invalid_argument when a kernel asks for a beam"
         (fun () ->
           rejects (fun () ->
-              Codegen.to_program (asking ~beam:5 (Lazy.force add_kernel)) clang));
+              Codegen.to_program (asking ~beam:5 (Lazy.force add_kernel)) sm_89));
       test "a beam of width 1 is a search" (fun () ->
           let asked, beam = recording () in
           ignore
             (Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
                (asking ~beam:1 (Lazy.force add_kernel))
-               clang);
+               sm_89);
           equal (list int) [ 1 ] !asked);
       test "a kernel that asks for no beam never searches" (fun () ->
           let asked, beam = recording () in
           ignore
             (Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
                (asking ~beam:0 (Lazy.force add_kernel))
-               clang);
+               sm_89);
           equal (list int) [] !asked);
       test "the optimisations a kernel lists come before its beam" (fun () ->
           let asked, beam = recording () in
           ignore
             (Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
                (asking ~opts_to_apply:[] ~beam:3 (Lazy.force add_kernel))
-               clang);
+               sm_89);
           equal (list int) [] !asked);
       test "an unoptimised kernel never searches" (fun () ->
           let asked, beam = recording () in
@@ -961,7 +963,7 @@ let beam_search =
             (Codegen.full_rewrite_to_sink ~optimize:false ~beam
                ~samples:no_scalars
                (asking ~beam:3 (Lazy.force add_kernel))
-               clang);
+               sm_89);
           equal (list int) [] !asked);
       test "the search is given the samples" (fun () ->
           let given = ref [] in
@@ -973,7 +975,7 @@ let beam_search =
           ignore
             (Codegen.full_rewrite_to_sink ~beam ~samples
                (asking ~beam:2 (Lazy.force add_kernel))
-               clang);
+               sm_89);
           equal
             (list (pair (list (pair int int)) (list (pair string int))))
             [ (samples.args, samples.vars) ]
@@ -985,7 +987,7 @@ let beam_search =
           raises_match (Exn.invalid_arg ~sub:"no sample is given") (fun () ->
               Codegen.full_rewrite_to_sink ~beam
                 (asking ~beam:3 (Lazy.force add_kernel))
-                clang);
+                sm_89);
           equal (list int) ~msg:"the widths asked for" [] !asked);
     ]
 
@@ -1012,7 +1014,7 @@ let counting () =
         Atomic.incr compiled;
         src)
   in
-  (compiled, renderer_for ~compiler clang_target)
+  (compiled, renderer_for ~compiler sm_89_target)
 
 (* A table of binaries that no other test or run names: after a directory made
    for this test alone. *)
@@ -1036,8 +1038,8 @@ let serves_renderers () =
         Atomic.incr compiled;
         src)
   in
-  let r = renderer_for ~compiler clang_target in
-  let r' = renderer_for ~compiler clang_target in
+  let r = renderer_for ~compiler sm_89_target in
+  let r' = renderer_for ~compiler sm_89_target in
   let k = fresh_kernel () in
   equal string ~msg:"one key" (Codegen.program_key k r)
     (Codegen.program_key k r');
@@ -1083,7 +1085,7 @@ let made_together ~parallel n =
         Mutex.protect lock (fun () -> calls := List.length srcs :: !calls);
         srcs)
   in
-  let r = renderer_for ~compiler clang_target in
+  let r = renderer_for ~compiler sm_89_target in
   let ks = List.init n (fun _ -> fresh_kernel ()) in
   Setting.context
     [ B (Setting.parallel, parallel) ]
@@ -1132,7 +1134,7 @@ let rendering_with render (r : Renderer.t) =
    it. *)
 let one_text_twice compile =
   let compiler = Renderer.Compiler.batch compile in
-  let base = renderer_for ~compiler clang_target in
+  let base = renderer_for ~compiler sm_89_target in
   let started = Atomic.make 0 and domains = ref [] and lock = Mutex.create () in
   let render uops =
     Atomic.incr started;
@@ -1214,7 +1216,7 @@ let remakes_after_raise () =
      uncompiling renderer's binary is. *)
   let rejected =
     let k = List.nth ks 3 in
-    Uops.binary_of (Codegen.compile (Codegen.linearize k clang) clang)
+    Uops.binary_of (Codegen.compile (Codegen.linearize k sm_89) sm_89)
   in
   let holds = String.includes ~affix:rejected in
   let refuse = Atomic.make true in
@@ -1224,7 +1226,7 @@ let remakes_after_raise () =
           raise (Renderer.Compiler.Compile_error "rejected");
         src)
   in
-  let r = renderer_for ~compiler clang_target in
+  let r = renderer_for ~compiler sm_89_target in
   let make () =
     Setting.context
       [ B (Setting.parallel, 3) ]
@@ -1253,7 +1255,7 @@ let raising_keeps_nothing () =
           raise (Renderer.Compiler.Compile_error "first");
         src)
   in
-  let r = renderer_for ~compiler clang_target in
+  let r = renderer_for ~compiler sm_89_target in
   let k = fresh_kernel () in
   raises ~msg:"first call" (Renderer.Compiler.Compile_error "first") (fun () ->
       ignore (Codegen.to_program k r));
@@ -1279,7 +1281,7 @@ let keeps_the_first_made () =
         else Atomic.set again true;
         string_of_int call ^ src)
   in
-  let r = renderer_for ~compiler clang_target and k = fresh_kernel () in
+  let r = renderer_for ~compiler sm_89_target and k = fresh_kernel () in
   let making = Domain.spawn (fun () -> Codegen.to_program k r) in
   while Atomic.get calls = 0 do
     Domain.cpu_relax ()
@@ -1297,11 +1299,11 @@ let keeps_the_first_made () =
    domain. *)
 let spawns_no_domain () =
   let ks = List.init 3 (fun _ -> fresh_kernel ()) in
-  List.iter (fun k -> ignore (Codegen.to_program k clang)) ks;
+  List.iter (fun k -> ignore (Codegen.to_program k sm_89)) ks;
   let before = Worker.spawns () in
   Setting.context
     [ B (Setting.parallel, 4) ]
-    (fun () -> Codegen.to_programs (List.map (fun k -> (k, clang)) ks));
+    (fun () -> Codegen.to_programs (List.map (fun k -> (k, sm_89)) ks));
   equal int ~msg:"domains spawned" before (Worker.spawns ())
 
 (* Three kernels asking for beams of widths 1, 2 and 3, made with a beam search
@@ -1314,8 +1316,8 @@ let beams_in_order () =
     (fun () ->
       Codegen.to_programs ~beam
         ~samples:
-          (List.map (fun k -> (Codegen.program_key k clang, no_scalars)) ks)
-        (List.map (fun k -> (k, clang)) ks));
+          (List.map (fun k -> (Codegen.program_key k sm_89, no_scalars)) ks)
+        (List.map (fun k -> (k, sm_89)) ks));
   equal (list int) [ 1; 2; 3 ] (List.rev !asked)
 
 (* Every setting a program depends on keeps a program made under another value
@@ -1373,7 +1375,7 @@ let target_of p =
 
 let separates_targets () =
   let k = fresh_kernel () in
-  equal string "CLANG" (target_of (Codegen.to_program k clang));
+  equal string "CUDA" (target_of (Codegen.to_program k sm_89));
   equal string "METAL" (target_of (Codegen.to_program k (metal ())))
 
 (* Two compilers that differ only in their options, which each names in its key,
@@ -1396,7 +1398,7 @@ let separates_compilers_without_ccache () =
         (fun options ->
           ignore
             (Codegen.to_program k
-               (renderer_for ~compiler:(compiler options) clang_target)))
+               (renderer_for ~compiler:(compiler options) sm_89_target)))
         [ "-O1"; "-O2" ]);
   equal int ~msg:"compilations" 2 (Atomic.get compiled)
 
@@ -1413,7 +1415,7 @@ let read_waits_for_none () =
         done;
         src)
   in
-  let r = renderer_for ~compiler clang_target and k = fresh_kernel () in
+  let r = renderer_for ~compiler sm_89_target and k = fresh_kernel () in
   let making = Domain.spawn (fun () -> Codegen.to_program k r) in
   while not (Atomic.get started) do
     Domain.cpu_relax ()
@@ -1443,8 +1445,8 @@ let doubled ?size ?inp_size ?input ~name n =
 
 (* A kernel's name shows in its source, and is no part of its binary. *)
 let renaming_keeps_the_binary () =
-  let a = Codegen.to_program (doubled ~name:"twice_a" 64) clang
-  and b = Codegen.to_program (doubled ~name:"twice_b" 64) clang in
+  let a = Codegen.to_program (doubled ~name:"twice_a" 64) sm_89
+  and b = Codegen.to_program (doubled ~name:"twice_b" 64) sm_89 in
   not_equal string ~msg:"sources, which show their names" (source a) (source b);
   equal string ~msg:"binaries" (Uops.binary_of a) (Uops.binary_of b)
 
@@ -1452,11 +1454,10 @@ let renaming_keeps_the_binary () =
    of its binary: kernels over two extents of buffers of one size, which the
    optimiser treats alike, take one binary. Rendering needs no GPU. *)
 let gpu_extents_keep_the_binary () =
-  let cuda = renderer_for (target "CUDA" "CUDA" "sm_89") in
   let at n =
     Codegen.to_program
       (doubled ~size:8192 ~name:(Printf.sprintf "twice_%d" n) n)
-      cuda
+      sm_89
   in
   let small = at 4096 and large = at 8192 in
   not_equal string ~msg:"sources, which show their launch sizes" (source small)
@@ -1476,7 +1477,7 @@ let gpu_buffer_sizes_compile_once () =
         Atomic.incr compiled;
         src)
   in
-  let cuda = renderer_for ~compiler (target "CUDA" "CUDA" "sm_89") in
+  let cuda = renderer_for ~compiler sm_89_target in
   let over ?input size =
     Codegen.to_program (doubled ~size ?input ~name:"twice" 64) cuda
   in
@@ -1525,8 +1526,7 @@ let gpu_renaming =
   ]
 
 let renames_one_to_one (_, kernel) =
-  let cuda = renderer_for (target "CUDA" "CUDA" "sm_89") in
-  let prg = Codegen.to_program kernel cuda in
+  let prg = Codegen.to_program kernel sm_89 in
   let shown = identifiers (source prg)
   and compiled = identifiers (Uops.binary_of prg) in
   equal int ~msg:"identifiers" (List.length shown) (List.length compiled);
@@ -1575,7 +1575,7 @@ let compiles_once_per_source () =
         Atomic.incr compiled;
         src)
   in
-  let r = renderer_for ~compiler clang_target in
+  let r = renderer_for ~compiler sm_89_target in
   List.iter
     (fun name -> ignore (Codegen.to_program (doubled ~name 64) r))
     [ "once_a"; "once_b" ];
@@ -1587,7 +1587,7 @@ let coded ?(name = "coded") code =
   Ops.sink ~kernel:(Ops.kernel_info ~name ())
     [ Ops.call (Ops.native (Ops.Format code)) [ Ops.index out [ Ops.int 0 ] ] ]
 
-let compiled code = Uops.binary_of (Codegen.to_program (coded code) clang)
+let compiled code = Uops.binary_of (Codegen.to_program (coded code) sm_89)
 
 (* The text compiled means what the source means: kernels whose code differs
    after what a reader could take for a comment's opener or closer keep two
@@ -1696,7 +1696,7 @@ let caching =
         "to_programs makes kernels that ask for a beam search in turn, in order"
         beams_in_order;
       test "read raises Invalid_argument on a node that is no kernel" (fun () ->
-          rejects (fun () -> Codegen.read (Ops.int 1) clang));
+          rejects (fun () -> Codegen.read (Ops.int 1) sm_89));
       group "a program is made again under another value of"
         (List.map
            (fun (name, setting) -> test name (separates setting))
@@ -1772,8 +1772,8 @@ let linearizes_as_listed () =
   let k = fresh_kernel () in
   same_graph
     (first 2
-       (Codegen.to_program (asking ~opts_to_apply:[ upcast4 ] ~beam:0 k) clang))
-    (Codegen.linearize ~optimize:true (optimised_by_hand k clang) clang)
+       (Codegen.to_program (asking ~opts_to_apply:[ upcast4 ] ~beam:0 k) sm_89))
+    (Codegen.linearize ~optimize:true (optimised_by_hand k sm_89) sm_89)
 
 (* Under ASSERT_COMPILE, compile still compiles, and its binary is not kept in
    its compiler's table. The compiler returns the text it compiles, so the
@@ -1789,7 +1789,7 @@ let compile_keeps_no_binary () =
         Atomic.incr compiled;
         src)
   in
-  let r = renderer_for ~compiler clang_target in
+  let r = renderer_for ~compiler sm_89_target in
   let lin = Codegen.linearize (fresh_kernel ()) r in
   let p =
     Setting.context
@@ -1819,11 +1819,11 @@ let linearizing =
           equal int 2 (Atomic.get compiled));
       test "compile refuses what linearize does not make" (fun () ->
           let k = fresh_kernel () in
-          rejects (fun () -> Codegen.compile k clang);
-          rejects (fun () -> Codegen.compile (Codegen.to_program k clang) clang));
+          rejects (fun () -> Codegen.compile k sm_89);
+          rejects (fun () -> Codegen.compile (Codegen.to_program k sm_89) sm_89));
       test "to_program refuses a program" (fun () ->
-          let lin = Codegen.linearize (fresh_kernel ()) clang in
-          rejects (fun () -> Codegen.to_program lin clang));
+          let lin = Codegen.linearize (fresh_kernel ()) sm_89 in
+          rejects (fun () -> Codegen.to_program lin sm_89));
       test
         "linearize of a kernel optimised by hand is the program of the kernel \
          that lists its optimisations"
@@ -1895,7 +1895,7 @@ let stores_only see =
 let toy_renderer ?isa table =
   let refuse _ = failwith "a kernel in instructions was compiled" in
   let compiler = Renderer.Compiler.v ~cachekey:(fun () -> table) refuse in
-  Renderer.v ~name:"Toy" ~code_for_op:clang.code_for_op ~render:listing ?isa
+  Renderer.v ~name:"Toy" ~code_for_op:sm_89.code_for_op ~render:listing ?isa
     ~packed_args:true ~compiler ~has_local:false ~global_max:[]
     (target "CPU" "TOY" "toy")
 
@@ -2043,7 +2043,7 @@ let assembles_among_compiled () =
   let toy = instructing ~see (fresh_table ()) in
   let ks = List.init 6 (fun _ -> fresh_kernel ()) in
   let rens =
-    List.mapi (fun i k -> (k, if i mod 2 = 0 then toy else clang)) ks
+    List.mapi (fun i k -> (k, if i mod 2 = 0 then toy else sm_89)) ks
   in
   Setting.context
     [ B (Setting.parallel, 3) ]
@@ -2085,7 +2085,7 @@ let in_instructions =
    binaries are their sources' bytes, kept in a table of their own. *)
 
 let bytes_in table = Renderer.Compiler.v ~cachekey:(fun () -> table) Fun.id
-let kept = renderer_for ~compiler:(bytes_in "test_codegen_bytes") clang_target
+let kept = renderer_for ~compiler:(bytes_in "test_codegen_bytes") metal_target
 
 let printed ?(kernel = add_kernel) ren () =
   print_string (Graph.to_string (Codegen.to_program (Lazy.force kernel) ren))
@@ -2116,7 +2116,7 @@ let plant () =
 let parts =
   [
     ("program", printed kept);
-    ("uncached", printed clang);
+    ("uncached", fun () -> printed (metal ()) ());
     ( "read",
       fun () ->
         match Codegen.read (Lazy.force add_kernel) kept with
@@ -2124,7 +2124,7 @@ let parts =
         | None -> print_string "none" );
     ( "other compiler",
       printed
-        (renderer_for ~compiler:(bytes_in "test_codegen_other") clang_target) );
+        (renderer_for ~compiler:(bytes_in "test_codegen_other") metal_target) );
     ( "beam",
       fun () ->
         let _, beam = recording () in
@@ -2620,7 +2620,7 @@ let programs =
     [
       test "variables of one name are one parameter, past the parameters"
         (fun () ->
-          let prg = Codegen.linearize (one_name_twice ()) clang in
+          let prg = Codegen.linearize (one_name_twice ()) sm_89 in
           equal (list int) [ 1 ] (variable_slots prg));
       group "the estimates count the instructions, leaving out index arithmetic"
         (per_row ~only:compiles counts_its_instructions);
@@ -2653,14 +2653,14 @@ let programs =
            [ 1; 8; 100 ]);
       test "the argument of a program is its program information for the target"
         (fun () ->
-          let k = Lazy.force add_kernel in
-          let p = Codegen.to_program k clang in
+          let k = Lazy.force add_kernel and r = metal () in
+          let p = Codegen.to_program k r in
           (* its kernel before its arguments are packed *)
-          let lowered = Codegen.full_rewrite_to_sink ~optimize:true k clang in
+          let lowered = Codegen.full_rewrite_to_sink ~optimize:true k r in
           equal string
             (Format.asprintf "%a" Ops.pp_arg
                (Program
-                  (Shape.program_info_of_sink ~target:clang_target lowered)))
+                  (Shape.program_info_of_sink ~target:metal_target lowered)))
             (program_info p));
     ]
 
@@ -2851,7 +2851,7 @@ let claims =
           let k =
             Ops.replace k ~arg:(Kernel (Ops.kernel_info ~opts_to_apply:[] ()))
           in
-          let p = Codegen.to_program k clang in
+          let p = Codegen.to_program k sm_89 in
           equal (list Kernel_opts.opt) []
             (kernel_info (Ops.nth p 0)).applied_opts);
       test "a kernel named by its argument keeps its name" (fun () ->
@@ -2859,7 +2859,7 @@ let claims =
           let k =
             Ops.replace k ~arg:(Kernel (Ops.kernel_info ~name:"custom" ()))
           in
-          let p = Codegen.to_program k clang in
+          let p = Codegen.to_program k sm_89 in
           equal string "custom" (kernel_info (Ops.nth p 0)).name);
     ]
 
@@ -3056,7 +3056,7 @@ let whole_graphs =
 
 (* The instructions of the kernel that computes [uops], each of their ranges
    ended, lowered for [ren] without optimising. *)
-let instructions_of ?(ren = clang) uops =
+let instructions_of ?(ren = sm_89) uops =
   let sink = Ops.sink uops in
   let sink = Ops.end_ sink (Ops.Nodes.to_list (Ops.ranges sink)) in
   let kernel =
@@ -3109,11 +3109,11 @@ let loaded ?(slot = 0) ?(size = 3) dt i =
 
 let fast_idiv = [ Setting.B (Setting.disable_fast_idiv, false) ]
 
-(* Clang's operations without a maximum, as a C renderer that has none. *)
+(* CUDA's operations without a maximum. *)
 let without_max =
   Renderer.v
     ~code_for_op:
-      (List.filter (fun (o, _) -> not (Op.equal o Max)) clang.code_for_op)
+      (List.filter (fun (o, _) -> not (Op.equal o Max)) sm_89.code_for_op)
     (target "" "" "")
 
 let gated_stores =
@@ -3986,8 +3986,7 @@ let words_on_cuda =
             (List.assoc 0 (Run.on d prg [ (1, stored) ])));
       test "writes a gated word's alternative as a word of zero bytes"
         (fun () ->
-          let r = renderer_for (target "CUDA" "CUDA" "sm_89") in
-          expect (source (Codegen.to_program gated_word r))
+          expect (source (Codegen.to_program gated_word sm_89))
           @@ __POS_OF__
                {|
             typedef unsigned int uint;
@@ -4046,8 +4045,7 @@ let byte_assemblies_on_cuda =
            Dtype.[ Uint8; Int8 ])
         assembles;
       test "writes a thread's four bytes as a word read by shifts" (fun () ->
-          let r = renderer_for (target "CUDA" "CUDA" "sm_89") in
-          let prg = Codegen.to_program (assembly Dtype.Uint8 "or" 0) r in
+          let prg = Codegen.to_program (assembly Dtype.Uint8 "or" 0) sm_89 in
           expect (source prg)
           @@ __POS_OF__
                {|
@@ -4595,8 +4593,7 @@ let tensor_cores_by_hand =
         by_hand_on_cuda;
       test "a tensor core's operand bitcast from words lowers for CUDA"
         (fun () ->
-          let r = renderer_for (target "CUDA" "CUDA" "sm_89") in
-          let prg = Codegen.to_program (by_hand ~warps:1 ~words:true) r in
+          let prg = Codegen.to_program (by_hand ~warps:1 ~words:true) sm_89 in
           let wmmas = List.filter (is Wmma) (Ops.src (Ops.nth prg 1)) in
           equal ~msg:"tensor cores" int 1 (List.length wmmas));
       prop
@@ -4814,9 +4811,9 @@ let fixed_threads =
     [
       cases "the hand-coded optimisations apply none, for CUDA, to" ~id:fst
         fixed_kernels (fun (_, k) ->
-          let r = renderer_for (target "CUDA" "CUDA" "sm_89") in
           equal (list Kernel_opts.opt) []
-            (kernel_info (Codegen.full_rewrite_to_sink (k ()) r)).applied_opts);
+            (kernel_info (Codegen.full_rewrite_to_sink (k ()) sm_89))
+              .applied_opts);
       cases
         "a thread reads its neighbour's staged value, where its workgroup's \
          flag holds, on CUDA"
@@ -4842,31 +4839,30 @@ let unlisted name row_name =
 
 let takes_the_heuristic () =
   let k = unlisted "heuristic" "sum_clang" in
-  let chosen = heuristic_of k clang in
+  let chosen = heuristic_of k x86 in
   not_equal (list Kernel_opts.opt) ~msg:"the heuristic's" [] chosen;
   equal (list Kernel_opts.opt) ~msg:"applied" chosen
-    (applied (Codegen.full_rewrite_to_sink k clang));
+    (applied (Codegen.full_rewrite_to_sink k x86));
   equal (list Kernel_opts.opt) ~msg:"applied under NOOPT" []
     (applied
        (Setting.context
           [ B (Setting.noopt, true) ]
-          (fun () -> Codegen.full_rewrite_to_sink k clang)))
+          (fun () -> Codegen.full_rewrite_to_sink k x86)))
 
 let buffering_takes_none () =
   let k = unlisted "buffered" "stage_then_reduce_cuda" in
-  let cuda = renderer_for (target "CUDA" "CUDA" "sm_89") in
   not_equal (list Kernel_opts.opt) ~msg:"the heuristic's" []
-    (heuristic_of k cuda);
+    (heuristic_of k sm_89);
   equal (list Kernel_opts.opt) ~msg:"applied" []
-    (applied (Codegen.full_rewrite_to_sink k cuda))
+    (applied (Codegen.full_rewrite_to_sink k sm_89))
 
 (* Registers are each thread's own at any split. *)
 let buffering_in_registers_takes_the_heuristic () =
   let k = unlisted "buffered" "reg_stage_then_reduce_clang" in
-  let chosen = heuristic_of k clang in
+  let chosen = heuristic_of k x86 in
   not_equal (list Kernel_opts.opt) ~msg:"the heuristic's" [] chosen;
   equal (list Kernel_opts.opt) ~msg:"applied" chosen
-    (applied (Codegen.full_rewrite_to_sink k clang))
+    (applied (Codegen.full_rewrite_to_sink k x86))
 
 let prints_at_debug_5 () =
   let k = fresh_kernel () in
@@ -4876,10 +4872,8 @@ let prints_at_debug_5 () =
   ignore
     (Setting.context
        (B (Setting.debug, 5) :: colourless)
-       (fun () -> Codegen.full_rewrite_to_sink k clang));
+       (fun () -> Codegen.full_rewrite_to_sink k sm_89));
   contains ~sub:printed (output ())
-
-let sm_89 () = renderer_for (target "CUDA" "CUDA" "sm_89")
 
 let lowering =
   group "full_rewrite_to_sink"
@@ -4900,15 +4894,14 @@ let lowering =
          a workgroup's threads" (fun () ->
           raises_match
             (Exn.invalid_arg ~sub:"kernel by_thread: a barrier runs in loop")
-            (fun () ->
-              Codegen.full_rewrite_to_sink (Fixed.by_thread ()) (sm_89 ())));
+            (fun () -> Codegen.full_rewrite_to_sink (Fixed.by_thread ()) sm_89));
       test
         "accepts a barrier it places in a loop whose trips are its workgroup's"
         (fun () ->
           ignore
             (Codegen.full_rewrite_to_sink
                (Fixed.neighbours ~guarded:true)
-               (sm_89 ())));
+               sm_89));
     ]
 
 (* Reduces under a uniform gate
@@ -5474,7 +5467,6 @@ let staged_on_cuda pattern =
             (3, ints counts);
           ]))
 
-let cuda_renderer () = renderer_for (target "CUDA" "CUDA" "sm_89")
 let host_renderer () = Lazy.force host_uncompiled
 
 (* A gated sum of 2880 terms a row, on the host: the gate bounds its loop [where
@@ -5567,7 +5559,7 @@ let reduces_under_gates =
         [
           ("the host", host_renderer);
           ("Metal", fun () -> metal ());
-          ("CUDA", cuda_renderer);
+          ("CUDA", fun () -> sm_89);
           ("HIP", fun () -> renderer_for (target "AMD" "HIP" "gfx1100"));
         ]
         one_loop_each;
@@ -5603,12 +5595,12 @@ let reduces_under_gates =
               Gated.product Selected ~block:rows ~dt:Float32 (rows, 2048, 256)),
             false );
           ( "CUDA, a bfloat16 product on a tensor core",
-            cuda_renderer,
+            (fun () -> sm_89),
             (fun () ->
               Gated.product Stored ~dt:Bfloat16 (8 * gate_block, 256, 256)),
             true );
           ( "CUDA, the uniform clause of a gate per row",
-            cuda_renderer,
+            (fun () -> sm_89),
             (fun () ->
               Gated.product Per_row ~dt:Bfloat16 (8 * gate_block, 256, 256)),
             true );
@@ -5630,7 +5622,7 @@ let reduces_under_gates =
             host_renderer,
             fun () -> Gated.shared (3 * gate_block, 256, gated_n) );
           ( "a gate that varies between a workgroup's threads",
-            cuda_renderer,
+            (fun () -> sm_89),
             fun () ->
               let threads =
                 Opt.Split
@@ -8714,7 +8706,7 @@ let cut_arange_operations () =
   let out = Ops.new_buffer ~slot:0 "CPU" 1024 Int32 in
   let value = Ops.add (cut (Shape.arange ~dtype:Int32 1024)) x in
   let sink = Ops.sink [ Ops.after out [ Ops.store (cut out) value ] ] in
-  let p = Codegen.to_program (fst (scheduled sink)) clang in
+  let p = Codegen.to_program (fst (scheduled sink)) x86 in
   match (kernel_info (Ops.nth p 0)).estimates with
   | Some { ops = Int n; _ } -> n
   | Some { ops = Sym n; _ } -> Dtype.Value.to_int (Ops.vmax n)
@@ -9980,16 +9972,16 @@ let kernel_information =
          without kernel information" (fun () ->
           let k = Lazy.force add_kernel in
           rejects (fun () ->
-              Codegen.full_rewrite_to_sink (Ops.sink (Ops.src k)) clang));
+              Codegen.full_rewrite_to_sink (Ops.sink (Ops.src k)) sm_89));
       test
         "to_program raises Invalid_argument on a node that is no sink or \
          program" (fun () ->
-          rejects (fun () -> Codegen.to_program (Ops.int 1) clang));
+          rejects (fun () -> Codegen.to_program (Ops.int 1) sm_89));
       test
         "to_program raises Invalid_argument on a sink without kernel \
          information" (fun () ->
           let k = Lazy.force add_kernel in
-          rejects (fun () -> Codegen.to_program (Ops.sink (Ops.src k)) clang));
+          rejects (fun () -> Codegen.to_program (Ops.sink (Ops.src k)) sm_89));
     ]
 
 let compilers =
@@ -10002,7 +9994,7 @@ let compilers =
           in
           raises (Renderer.Compiler.Compile_error "no") (fun () ->
               Codegen.to_program (fresh_kernel ())
-                (renderer_for ~compiler clang_target)));
+                (renderer_for ~compiler sm_89_target)));
     ]
 
 (* Diagnostics *)
@@ -10013,7 +10005,7 @@ let at_debug level f = Setting.context [ B (Setting.debug, level) ] f
 let prints_the_optimisations opts =
   let p =
     at_debug 3 (fun () ->
-        Codegen.to_program (fresh_kernel ~opts_to_apply:opts ()) clang)
+        Codegen.to_program (fresh_kernel ~opts_to_apply:opts ()) sm_89)
   in
   let tuple =
     match opts with
@@ -10049,7 +10041,7 @@ let prints_a_breaking_graph () =
   | Error err -> failf "the child failed: %s" err
 
 let prints_the_source () =
-  let p = at_debug 4 (fun () -> Codegen.to_program (fresh_kernel ()) clang) in
+  let p = at_debug 4 (fun () -> Codegen.to_program (fresh_kernel ()) sm_89) in
   contains ~sub:(source p) (output ())
 
 let disassembles () =
@@ -10061,7 +10053,7 @@ let disassembles () =
   ignore
     (at_debug 7 (fun () ->
          Codegen.to_program (fresh_kernel ())
-           (renderer_for ~compiler clang_target)));
+           (renderer_for ~compiler sm_89_target)));
   contains ~sub:"<disassembled>" (output ())
 
 let specification =
@@ -10087,7 +10079,7 @@ let specification =
             Setting.context
               [ B (Setting.spec, 0) ]
               (fun () ->
-                Codegen.full_rewrite_to_sink ~optimize:false spec_breaking clang)
+                Codegen.full_rewrite_to_sink ~optimize:false spec_breaking sm_89)
           in
           mem op If (List.map Ops.op (Ops.toposort ~calls:Enter lowered)));
       test "a kernel that breaks the specification raises Invalid_argument"
@@ -10096,7 +10088,7 @@ let specification =
             [ B (Setting.spec, 1) ]
             (fun () ->
               raises_match (Exn.invalid_arg ~sub:"UOp verification failed")
-                (fun () -> Codegen.full_rewrite_to_sink spec_breaking clang)));
+                (fun () -> Codegen.full_rewrite_to_sink spec_breaking sm_89)));
       test
         "with DBGTV set, a lowered graph that breaks the specification is \
          printed"
@@ -10122,17 +10114,17 @@ let diagnostics =
             (at_debug 2 (fun () ->
                  Codegen.to_program
                    (fresh_kernel ~opts_to_apply:[ upcast4 ] ())
-                   clang));
+                   sm_89));
           not_contains ~sub:"opts:" (output ()));
       test "DEBUG=3 prints nothing of a kernel without optimisations" (fun () ->
           ignore
             (at_debug 3 (fun () ->
-                 Codegen.to_program (fresh_kernel ~opts_to_apply:[] ()) clang));
+                 Codegen.to_program (fresh_kernel ~opts_to_apply:[] ()) sm_89));
           not_contains ~sub:"opts:" (output ()));
       test "DEBUG=7 disassembles the binary" disassembles;
       test "DEBUG=2 prints no source" (fun () ->
           let p =
-            at_debug 2 (fun () -> Codegen.to_program (fresh_kernel ()) clang)
+            at_debug 2 (fun () -> Codegen.to_program (fresh_kernel ()) sm_89)
           in
           not_contains ~sub:(source p) (output ()));
     ]
@@ -10253,7 +10245,7 @@ let split_of prg =
 let sint = Testable.make ~pp:Shape.Sint.pp ~equal:Shape.Sint.equal
 
 let in_blocks uops =
-  Codegen.to_program (Ops.sink ~kernel:(Ops.kernel_info ()) uops) clang
+  Codegen.to_program (Ops.sink ~kernel:(Ops.kernel_info ()) uops) x86
 
 let float_param n slot = Shape.param ~shape:[ Int n ] slot Float32
 
@@ -10288,7 +10280,7 @@ let split_of_transpose rows =
                 (Ops.index (float_param (rows * 64) 1) [ at j rows i ]))
              [ i; j ];
          ])
-      clang
+      x86
   in
   match (kernel_info (Ops.nth prg 0)).split with
   | Some { iterations = Int n; _ } -> n
@@ -10458,9 +10450,8 @@ let memory_bounds =
     ~id:(function `Load -> "load" | `Index -> "index")
     [ `Load; `Index ]
     (fun read ->
-      let cuda = renderer_for (target "CUDA" "CUDA" "sm_89") in
       let lowered =
-        Codegen.full_rewrite_to_sink (bounded_by_memory read) cuda
+        Codegen.full_rewrite_to_sink (bounded_by_memory read) sm_89
       in
       let uops = Ops.toposort ~calls:Enter lowered in
       equal int ~msg:"threads" 0 (count Special uops);
@@ -10592,7 +10583,7 @@ let symbolic_members device =
   [ Ops.call scaled [ buf 4096; a ]; Ops.call squared [ buf 2048; a ] ]
 
 let launches =
-  let targets = [ ("CUDA", lazy (cuda_renderer ())); ("CPU", lazy clang) ] in
+  let targets = [ ("CUDA", lazy sm_89); ("CPU", host_uncompiled) ] in
   group "launches"
     [
       cases "a launch's estimates are its members' summed" ~id:fst targets
@@ -11187,8 +11178,7 @@ let calls =
           equal (list string) [ "axpy"; "axpy_1" ] (names_after fn src));
       test "a CUDA kernel defines the functions it calls, as device functions"
         (fun () ->
-          let cuda = renderer_for (target "CUDA" "CUDA" "sm_89") in
-          let src = source (Codegen.to_program (two_bodies ()) cuda) in
+          let src = source (Codegen.to_program (two_bodies ()) sm_89) in
           let fn = "static inline __device__ void " in
           equal (list string) [ "axpy"; "axpy_1" ] (names_after fn src));
       test "a Metal kernel defines the functions it calls" (fun () ->
@@ -12687,9 +12677,8 @@ let weak_ranges =
           ("in host blocks", refused (quotient_counter ~opts:[] Weak));
           ( "on threads",
             fun () ->
-              let r = renderer_for (target "CUDA" "CUDA" "sm_89") in
               not_weak (fun () ->
-                  Codegen.to_program (quotient_counter Weak ()) r) );
+                  Codegen.to_program (quotient_counter Weak ()) sm_89) );
         ]
         (fun (_, run) -> run ());
       test "C[r // 8] += 1 over a serial r < 16 counts 8 a cell"
@@ -12718,9 +12707,7 @@ let weak_ranges =
       test "O[2i + 2j] = 1 over weak i and j is refused" (refused even_sum);
       test "workgroup memory staged under a weak range is refused" (fun () ->
           not_weak (fun () ->
-              Codegen.full_rewrite_to_sink
-                (staged_under_weak ~opts:[] ())
-                (cuda_renderer ())));
+              Codegen.full_rewrite_to_sink (staged_under_weak ~opts:[] ()) sm_89));
       test "a packed triangle of weak ranges writes each cell once"
         (writes packed_triangle [] [ List.init 10 (fun _ -> 1) ]);
       test "a store gated to one point of a weak range is not refused"
@@ -13091,7 +13078,6 @@ let repeated_wide_row () =
 (* Parameters [0] and [1] of a call's body. *)
 let p0 = int_param ~name:"p" 0 1
 let p1 = int_param ~name:"q" 1 1
-let cuda_target () = renderer_for (target "CUDA" "CUDA" "sm_89")
 
 (* The workgroup and thread indices of [k ()] lowered for CUDA, its calls'
    bodies lowered first, as a program's are. *)
@@ -13099,8 +13085,7 @@ let threads_on_cuda k =
   let name u = match Ops.arg u with String s -> s | _ -> "" in
   List.filter_map
     (fun u -> if Ops.op u = Op.Special then Some (name u) else None)
-    (Ops.toposort ~calls:Skip
-       (Codegen.full_rewrite_to_sink (k ()) (cuda_target ())))
+    (Ops.toposort ~calls:Skip (Codegen.full_rewrite_to_sink (k ()) sm_89))
 
 (* The contents of slot 0 after one run of [k ()] on CUDA with [inputs]. *)
 let on_cuda_out k inputs =
@@ -13171,9 +13156,7 @@ let lanes_and_threads =
           equal (list int) expected (Postrange.Scheduler.upcastable_dims s));
       test "R[0] scratch over a range made global takes no lanes" (fun () ->
           no_lanes (fun () ->
-              Codegen.to_program
-                (scratch_zero [ upcast 0 4 ] ())
-                (cuda_target ())));
+              Codegen.to_program (scratch_zero [ upcast 0 4 ] ()) sm_89));
       cases
         "a register kernel whose stores hold one value at every step takes \
          lanes"
@@ -13240,7 +13223,7 @@ let lanes_and_threads =
         ]
         (fun (_, k) ->
           raises_match (Exn.invalid_arg ~sub:"shares storage with its steps")
-            (fun () -> Codegen.to_program (k ()) (cuda_target ())));
+            (fun () -> Codegen.to_program (k ()) sm_89));
       cases "a body lowered to its lines writes what its stores and calls write"
         ~id:fst
         [
@@ -13277,9 +13260,7 @@ let lanes_and_threads =
             (threads_on_cuda (fun () -> repeated_row ())));
       test "a range inside a back edge takes no local split" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"takes no threads") (fun () ->
-              Codegen.to_program
-                (repeated_row ~opts:[ local 1 16 ] ())
-                (cuda_target ())));
+              Codegen.to_program (repeated_row ~opts:[ local 1 16 ] ()) sm_89));
       test "a range inside a back edge computes its serial values on CUDA"
         (fun () ->
           let trips = List.init 64 (fun l -> (l mod 3) + 1) in
@@ -13470,11 +13451,7 @@ let head_transpose ~r ~h ~t ~d =
    threads, consecutive in a SIMD group, store at least 16 bytes of bfloat16
    together (D501), where tinygrad's 2 store 4. *)
 let transpose_lanes () =
-  let prg =
-    Codegen.linearize
-      (head_transpose ~r:2 ~h:4 ~t:256 ~d:110)
-      (renderer_for (target "CUDA" "CUDA" "sm_89"))
-  in
+  let prg = Codegen.linearize (head_transpose ~r:2 ~h:4 ~t:256 ~d:110) sm_89 in
   match Ops.arg prg with
   | Program { local_size = Ops.Int n :: _; _ } ->
       at_least int ~msg:"bytes a SIMD group's lid.x threads store together"

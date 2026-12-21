@@ -1,10 +1,10 @@
 open Windtrap
 open Tolk
 
-let cpu = Kernel_calls.target_of_string "CPU:CLANG:x86_64,x86-64"
+let cpu = Kernel_calls.host.target
 
 (* A renderer of the CPU device whose vector registers are [count] of [bytes],
-   as Clang's are for x86-64's SSE, AVX2 and NEON. *)
+   as those of x86-64's SSE, AVX2 and NEON. *)
 let host count bytes = Renderer.v ~registers:{ Renderer.count; bytes } cpu
 let vector = host 16 16
 

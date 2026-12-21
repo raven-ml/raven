@@ -19,16 +19,17 @@ let renderer_of_row cell =
     }
 
 let renderers =
-  lazy
-    (List.map
-       (fun cell -> (cell "target", renderer_of_row cell))
-       (Golden.rows "targets.golden"))
+  List.map
+    (fun cell -> (cell "target", renderer_of_row cell))
+    (Golden.rows "targets.golden")
 
-let renderer target = List.assoc target (Lazy.force renderers)
+let renderer target = List.assoc target renderers
 
 let renderer_of target =
   Cstyle.without_compiler (Kernel_calls.target_of_string target)
 
+(* A host's, whose programs run in blocks. *)
+let host = Kernel_calls.host
 let kernels = Hashtbl.create 16
 
 let kernel name =
@@ -617,7 +618,7 @@ let candidate_writes =
              equal ~msg:target (list Kernel_opts.write)
                (Kernel_opts.writes (kernel kernel_name))
                (writes_of (picked (scheduled kernel_name target) picks)))
-           (Lazy.force renderers)));
+           renderers));
     cases "every kernel two candidates make writes what its kernel writes"
       ~id:name_of
       (List.concat_map
@@ -662,7 +663,7 @@ let variable_lanes () =
            (Ops.store (Ops.index out [ at ]) (Ops.cast u Float32))
            [ i; u ];
        ])
-    (renderer "clang")
+    (renderer "metal")
 
 let lanes_by_variable =
   test
@@ -681,8 +682,8 @@ let get_kernel_actions =
 
 let storage_placed =
   cases "a candidate's call names its renderer's device on its storage" ~id:fst
-    [ ("clang", "CPU"); ("metal", "METAL") ]
-    (fun (target, device) ->
+    [ ("CPU", host); ("METAL", renderer "metal") ]
+    (fun (device, ren) ->
       let named = ref [] in
       let link call =
         List.iter
@@ -697,7 +698,7 @@ let storage_placed =
         (search
            ~timing:(link, fun ~vars:_ () -> 0.)
            1
-           (scheduled "add_small" target));
+           (scheduled_for ren "add_small"));
       greater int ~than:0 (List.length !named);
       List.iter (equal (option string) (Some device)) !named)
 
@@ -713,7 +714,7 @@ let scalars (lo, hi) =
   scheduled_ast
     (Ops.sink ~kernel:(Ops.kernel_info ())
        [ Ops.end_ (Ops.store (Ops.index output [ r ]) value) [ r ] ])
-    (renderer "clang")
+    (renderer "metal")
 
 (* The calls a search of [k] on [samples] links, and the variables it times them
    with. *)
@@ -806,7 +807,7 @@ let launch_only =
     (fun () ->
       let samples = { Search.args = [ (1, 5) ]; vars = [] } in
       let calls, _ =
-        calls_and_vars ~samples (scheduled "variable_rows" "clang")
+        calls_and_vars ~samples (scheduled_for host "variable_rows")
       in
       let in_blocks call = Option.is_some (kernel_info (Ops.body call)).split in
       greater int ~msg:"programs in blocks" ~than:0
@@ -861,12 +862,12 @@ let raising =
       (fun (_, stage) ->
         raises Exit (fun () ->
             search ~timing:(raising_at stage Exit) 1
-              (scheduled "sum_rows" "clang")));
+              (scheduled "sum_rows" "metal")));
     cases
       "drops a program whose timing raises Failure, and keeps its kernel when \
        it times none, from"
       ~id:fst stages (fun (_, stage) ->
-        let k = scheduled "sum_rows" "clang" in
+        let k = scheduled "sum_rows" "metal" in
         let chosen =
           search ~timing:(raising_at stage (Failure "no device")) 1 k
         in
@@ -877,7 +878,7 @@ let raising =
 let named_test =
   test "compiles each candidate as a kernel named test" (fun () ->
       let timing, linked = instant () in
-      ignore (search ~timing 1 (scheduled "add_small" "clang"));
+      ignore (search ~timing 1 (scheduled "add_small" "metal"));
       let linked = linked () in
       greater int ~msg:"linked" ~than:0 (List.length linked);
       List.iter
@@ -955,23 +956,32 @@ let paths =
   [
     ( "the host's blocks",
       "sum_rows",
-      "clang",
+      host,
       fun _ _ p -> Option.is_some (kernel_info p).split );
     ( "a decoded panel",
       "decoded",
-      "clang",
+      host,
       fun ast ren p ->
         binary p
         <> binary
              (compiled_with
                 ~settings:[ B (Setting.stage, false) ]
                 ast ren (applied p)) );
-    ("a staged tensor core", "matmul_small", "metal", fun _ _ p -> staged p);
-    ("a staged tensor core", "matmul_half", "cuda", fun _ _ p -> staged p);
-    ("a staged tensor core", "matmul_half", "hip", fun _ _ p -> staged p);
+    ( "a staged tensor core",
+      "matmul_small",
+      renderer "metal",
+      fun _ _ p -> staged p );
+    ( "a staged tensor core",
+      "matmul_half",
+      renderer "cuda",
+      fun _ _ p -> staged p );
+    ( "a staged tensor core",
+      "matmul_half",
+      renderer "hip",
+      fun _ _ p -> staged p );
     ( "a variable in a launch",
       "variable_rows",
-      "metal",
+      renderer "metal",
       (* The search times a launch of constant sizes, the variable's sample. *)
       fun ast ren p ->
         List.exists
@@ -981,11 +991,10 @@ let paths =
 
 let times_what_runs =
   cases "times the program each candidate compiles to, and returns it"
-    ~id:(fun (path, name, target, _) ->
-      Printf.sprintf "%s: %s on %s" path name target)
+    ~id:(fun (path, name, ren, _) ->
+      Printf.sprintf "%s: %s on %s" path name ren.Renderer.name)
     paths
-    (fun (path, name, target, reaches) ->
-      let ren = renderer target in
+    (fun (path, name, ren, reaches) ->
       let ast = if name = "decoded" then decoded_product () else kernel name in
       let (link, time), record =
         sampling (fun ~vars prg _ -> drawn_time 0 ~vars prg)
@@ -1070,11 +1079,11 @@ let member_alone =
             (List.length (program_info p).globals))
         linked)
 
-(* The programs a search of [name] on the host links under the bound [m] of
-   instructions, and the sources it compiles. *)
+(* The programs a search of [name] links under the bound [m] of instructions,
+   and the sources it compiles. *)
 let linked_under m name =
   let c = counts () in
-  let ren = Renderer.with_compiler (counting c) (renderer "clang") in
+  let ren = Renderer.with_compiler (counting c) (renderer "metal") in
   let timing, linked = instant () in
   ignore
     (search
@@ -1104,8 +1113,8 @@ let uops_unbounded =
       let kept, _ = linked_under m "add_small" in
       equal (list opts) (List.map applied all) (List.map applied kept))
 
-(* A Clang renderer whose compiler rejects each source whose length [every]
-   divides (default 3), with [reject ()], and the count of rejections. *)
+(* A renderer whose compiler rejects each source whose length [every] divides
+   (default 3), with [reject ()], and the count of rejections. *)
 let rejecting ?(every = 3) reject =
   let rejected = ref 0 in
   let compile src =
@@ -1114,7 +1123,7 @@ let rejecting ?(every = 3) reject =
       reject ())
     else src
   in
-  ( Renderer.with_compiler (Renderer.Compiler.v compile) (renderer "clang"),
+  ( Renderer.with_compiler (Renderer.Compiler.v compile) (renderer "metal"),
     rejected )
 
 let rejected_by_compiler () = raise (Renderer.Compiler.Compile_error "rejected")
@@ -1200,7 +1209,7 @@ let programs_not_kept =
   test "keeps no candidate's program" (fun () ->
       let before = Codegen.programs () in
       let timing, linked = instant () in
-      ignore (search ~timing 2 (scheduled "sum_rows" "clang"));
+      ignore (search ~timing 2 (scheduled "sum_rows" "metal"));
       greater int ~msg:"linked" ~than:0 (List.length (linked ()));
       equal int before (Codegen.programs ()))
 
@@ -1223,7 +1232,7 @@ let min_progress = 0.01 /. 1e6
 
 let searched_by_depth times =
   let timing, calls = recording (by_depth times) in
-  let k = search ~timing 1 (scheduled "sum_rows" "clang") in
+  let k = search ~timing 1 (scheduled "sum_rows" "metal") in
   (k, calls ())
 
 let of_depth d calls =
@@ -1260,12 +1269,12 @@ let incumbent calls d =
        (fun (p, ts) -> if depth p = d then ts else [])
        (samples_of calls))
 
-(* A search of [kernel] on the host, under BEAM_PADTO if [padto], of width
-   [amt], sampled by [spread seed]: its choice and samples. The covers of the
-   candidates a round drops before timing them read its compilations. *)
+(* A search of [kernel], under BEAM_PADTO if [padto], of width [amt], sampled by
+   [spread seed]: its choice and samples. The covers of the candidates a round
+   drops before timing them read its compilations. *)
 let spread_search (kernel, padto) amt seed =
   let c = counts () in
-  let ren = Renderer.with_compiler (counting c) (renderer "clang") in
+  let ren = Renderer.with_compiler (counting c) (renderer "metal") in
   let timing, record = sampling (spread seed) in
   let chosen =
     K.applied_opts
@@ -1422,7 +1431,7 @@ let chooses_the_fastest =
   prop ~count:20 "chooses the fastest program it measured, at steady times"
     search_draws (fun ((kernel, _), amt, seed) ->
       let timing, calls = recording (drawn_time seed) in
-      let k = scheduled kernel "clang" in
+      let k = scheduled kernel "metal" in
       let chosen = search ~timing amt k in
       match calls () with
       | [] -> equal Uops.uop (K.ast k) (K.ast chosen)
@@ -1446,7 +1455,7 @@ let raising_again_cases =
   let chosen ?depth times =
     let timing = raising_again ?depth (Failure "no device") times in
     List.length
-      (K.applied_opts (search ~timing 1 (scheduled "sum_rows" "clang")))
+      (K.applied_opts (search ~timing 1 (scheduled "sum_rows" "metal")))
   in
   group "a time taken again that raises"
     [
@@ -1462,7 +1471,7 @@ let raising_again_cases =
               search
                 ~timing:(raising_again Exit [ 0.; 1e-3; 0.9e-3 ])
                 1
-                (scheduled "sum_rows" "clang")));
+                (scheduled "sum_rows" "metal")));
     ]
 
 let too_much_compute =
@@ -1532,7 +1541,7 @@ let estimates_past_an_int =
       let timing, linked = instant () in
       ignore
         (search ~timing 1
-           (scheduled_ast (counts_to_loaded ()) (renderer "clang")));
+           (scheduled_ast (counts_to_loaded ()) (renderer "metal")));
       greater int ~msg:"candidates measured" ~than:0 (List.length (linked ())))
 
 let searched cell =
@@ -1588,7 +1597,7 @@ let slower_round =
       let timing =
         between_rounds [ 1.; 1.; 2. ] (by_depth [ 0.; 1e-3; 0.9e-3 ])
       in
-      let k = search ~timing 1 (scheduled "sum_rows" "clang") in
+      let k = search ~timing 1 (scheduled "sum_rows" "metal") in
       equal int 2 (List.length (K.applied_opts k)))
 
 (* [drawn_time seed] with an optimum at two optimisations, so that most searches
@@ -1626,7 +1635,7 @@ let clock_between_rounds =
         K.applied_opts
           (search
              ~timing:(between_rounds clocks (two_deep seed))
-             amt (scheduled kernel "clang"))
+             amt (scheduled kernel "metal"))
       in
       let steady = chosen [ 1. ] in
       let second = if slower then 2. else 0.5 in
@@ -1706,7 +1715,7 @@ let test_size =
             (calls ()));
       test "measures a host program's blocks over its whole loop" (fun () ->
           let timing, calls = recording (golden_time ~failing:false) in
-          ignore (search ~timing 1 (scheduled "add_large" "clang"));
+          ignore (search ~timing 1 (scheduled_for host "add_large"));
           let split c =
             match (kernel_info c.prg).split with
             | Some { iterations; _ } ->
@@ -1765,7 +1774,7 @@ let cached ?(settings = []) ?allow_test_size ~part ~timing amt k =
 let kept =
   test "a search kept compiles, links and times nothing" (fun () ->
       let c = counts () in
-      let ren = Renderer.with_compiler (counting c) (renderer "clang") in
+      let ren = Renderer.with_compiler (counting c) (renderer "metal") in
       let part = unique "kept" in
       let first =
         cached ~part
@@ -1786,12 +1795,12 @@ let ignored =
         (cached ~part
            ~timing:(fst (instant ()))
            1
-           (scheduled "add_small" "clang"));
+           (scheduled "add_small" "metal"));
       raises Exit (fun () ->
           cached
             ~settings:[ B (Setting.ignore_beam_cache, true) ]
             ~part ~timing:measuring 1
-            (scheduled "add_small" "clang")))
+            (scheduled "add_small" "metal")))
 
 (* What a search is keyed on. *)
 type keyed = {
@@ -1807,15 +1816,6 @@ type keyed = {
    it, yet keys on it. *)
 let declared = Setting.int ~reach:Output "TOLK_TEST_SEARCH" 0
 let changed setting s = { s with settings = setting :: s.settings }
-
-let another_arch () =
-  Cstyle.without_compiler
-    {
-      Helpers.Target.empty with
-      device = "CPU";
-      renderer = "CLANG";
-      arch = "x86_64,znver2";
-    }
 
 (* [r] under another name, a renderer of its target alike. *)
 let renamed (r : Renderer.t) =
@@ -1836,7 +1836,8 @@ let keys =
     ("the width", fun s -> { s with amt = 2 });
     ("allow_test_size", fun s -> { s with allow_test_size = false });
     ("the renderer's name", fun s -> { s with ren = renamed s.ren });
-    ("the renderer's target", fun s -> { s with ren = another_arch () });
+    ( "the renderer's target",
+      fun s -> { s with ren = renderer_of "METAL:METAL:Apple8" } );
     ( "the compiler's table",
       fun s ->
         let table =
@@ -1863,7 +1864,7 @@ let keyed_on =
           kernel = "add_small";
           amt = 1;
           allow_test_size = true;
-          ren = renderer "clang";
+          ren = renderer "metal";
           part = unique "keyed";
           settings = [];
         }
@@ -1898,7 +1899,7 @@ let cache_devices =
       let part = unique "devices" in
       let searched timing call =
         cached ~part ~timing 2
-          (scheduled_ast (Ops.body call) (renderer "clang"))
+          (scheduled_ast (Ops.body call) (renderer "metal"))
       in
       match Ops.src linear with
       | [ a; b ] ->
@@ -1915,7 +1916,7 @@ let beyond_applied =
       let upcast _ =
         Opt.Split { axis = 0; amount = 2; target = Upcast; top = false }
       in
-      let k () = opted (renderer "clang") (kernel "sum_rows") [ upcast ] in
+      let k () = opted (renderer "metal") (kernel "sum_rows") [ upcast ] in
       let timing, _ = recording (golden_time ~failing:false) in
       let first = cached ~part ~timing 1 (k ()) in
       greater int ~msg:"found beyond the applied" ~than:1 (List.length first);
@@ -1958,7 +1959,7 @@ let kept_kinds =
    search's choice, the second's, whether it measured, the third's choice and
    how many programs it linked; or "Failure". *)
 let searched_again damage () =
-  let k () = scheduled "sum_rows" "clang" in
+  let k () = scheduled "sum_rows" "metal" in
   let timing, _ = recording (golden_time ~failing:false) in
   let first = cached ~part ~timing 2 (k ()) in
   Disk_cache.damage ~table:"beam_search" Helpers.cachedb damage;
@@ -2024,7 +2025,7 @@ let printing =
                ~settings:[ B (Setting.debug, 2) ]
                ~timing:(fst (instant ()))
                1
-               (scheduled "add_small" "clang"));
+               (scheduled "add_small" "metal"));
           not_equal string "" (output ()));
       test "more under BEAM_DEBUG" (fun () ->
           ignore (output ());
@@ -2033,7 +2034,7 @@ let printing =
                ~settings:[ B (Setting.beam_debug, 1) ]
                ~timing:(fst (instant ()))
                1
-               (scheduled "add_small" "clang"));
+               (scheduled "add_small" "metal"));
           not_equal string "" (output ()));
       test "a compilation's failure under DEBUG=4" (fun () ->
           let ren, _ = rejecting (fun () -> failwith "rejected") in
@@ -2048,7 +2049,7 @@ let printing =
       test "nothing by default" (fun () ->
           ignore (output ());
           let timing, _ = recording (golden_time ~failing:true) in
-          ignore (search ~timing 2 (scheduled "add_small" "clang"));
+          ignore (search ~timing 2 (scheduled "add_small" "metal"));
           ignore (acted ~max_up:1 (scheduled "sum_rows" "metal"));
           equal string "" (output ()));
     ]
@@ -2061,7 +2062,7 @@ let refusals =
       cases "for a width that is not positive" ~id:string_of_int [ 0; -1 ]
         (fun amt ->
           raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-              search ~timing:constant amt (scheduled "sum_rows" "clang")));
+              search ~timing:constant amt (scheduled "sum_rows" "metal")));
       test "as get_kernel_actions does" (fun () ->
           raises_match (Exn.invalid_arg ?sub:None) (fun () ->
               search

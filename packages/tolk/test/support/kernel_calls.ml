@@ -7,9 +7,6 @@ open Tolk
 
 (* Targets *)
 
-let target ?(arch = "x86_64,x86-64") device renderer =
-  { Helpers.Target.empty with device; renderer; arch }
-
 let target_of_string s =
   let no_target () = invalid_arg (Printf.sprintf "%S is no target" s) in
   let place, rest =
@@ -33,10 +30,7 @@ let target_of_string s =
     arch = field 2;
   }
 
-let clang = target "CPU" "CLANG"
-
-let uncompiled =
-  Renderer.with_compiler (Renderer.Compiler.v Fun.id) (Cstyle.clang clang)
+let host = X86.renderer (target_of_string "CPU:X86:x86_64,x86-64-v3")
 
 (* Kernels *)
 
@@ -50,7 +44,7 @@ let map_kernel ?(name = "map") ?(beam = 0) ?(n = 4) ?(src = 1) f =
   Ops.sink ~kernel:(Ops.kernel_info ~name ~beam ()) [ Ops.end_ store [ i ] ]
 
 let plus_one = map_kernel (fun x -> Ops.add x (Ops.float ~dtype:Float32 1.))
-let program kernel = Codegen.to_program kernel uncompiled
+let program kernel = Codegen.to_program kernel host
 
 let copy_call dst src =
   let body = Shape.store (Shape.param_like dst 0) (Shape.param_like src 1) in

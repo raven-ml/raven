@@ -3378,23 +3378,10 @@ let conversion_cases =
     (fun (name, lanes) ->
       equal int lanes (conversion_lanes (optimized (kernel name) (16, 32))))
 
-(* Clang for AVX2, x86-64-v3, which renders without compiling. *)
-let clang_avx2 =
-  lazy
-    (Renderer.with_compiler
-       (Renderer.Compiler.v Fun.id)
-       (Cstyle.clang
-          {
-            Helpers.Target.empty with
-            device = "CPU";
-            renderer = "CLANG";
-            arch = "x86_64,x86-64-v3";
-          }))
-
-(* [k] as the hand-coded optimisations give it for Clang on AVX2, which computes
+(* [k] as the hand-coded optimisations give it for a host's AVX2, which computes
    on vectors. *)
-let on_clang k =
-  let s = K.v k (Lazy.force clang_avx2) in
+let on_avx2 k =
+  let s = K.v k Kernel_calls.host in
   K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
@@ -3426,11 +3413,11 @@ let unrolled_lanes s =
     1
     (K.axes_of ~reduce:true s [ Ops.Axis_type.Upcast ])
 
-(* Products of narrow operands widened to float32 on Clang for AVX2, with the
-   lanes their sum unrolls and their conversions' most lanes. 4 rows by 16
-   columns over 16 float16 terms upcasts 2 rows by the 16 columns: the sum runs
-   along the columns, so the matrix's conversion computes a run of 16 lanes for
-   each unrolled term, the rows' 2 by 16 unrolled terms 32, and the whole sum
+(* Products of narrow operands widened to float32 on AVX2, with the lanes their
+   sum unrolls and their conversions' most lanes. 4 rows by 16 columns over 16
+   float16 terms upcasts 2 rows by the 16 columns: the sum runs along the
+   columns, so the matrix's conversion computes a run of 16 lanes for each
+   unrolled term, the rows' 2 by 16 unrolled terms 32, and the whole sum
    unrolls; counted whole, the matrix's 16 columns by 16 terms would take 256
    lanes, past 64. 2 rows by 256 columns over 3 bfloat16 terms unrolls its 3
    terms beside 32 columns by 2 rows. *)
@@ -3440,7 +3427,7 @@ let runs_unroll =
       Format.asprintf "%a %dx%dx%d" Dtype.pp dt rows depth cols)
     [ (Dtype.Float16, 4, 16, 16, 16, 32); (Dtype.Bfloat16, 2, 3, 256, 3, 16) ]
     (fun (dt, rows, depth, cols, unrolled, converted) ->
-      let s = on_clang (widened_product dt rows depth cols) in
+      let s = on_avx2 (widened_product dt rows depth cols) in
       equal int ~msg:"unrolled lanes" unrolled (unrolled_lanes s);
       equal int ~msg:"conversion lanes" converted (conversion_lanes s))
 
@@ -3493,7 +3480,8 @@ let vectors_bounded =
       let prg =
         Codegen.to_program
           (Lazy.force (snd contracting_groups))
-          (Lazy.force clang_avx2)
+          (Cstyle.without_compiler
+             (Kernel_calls.target_of_string "CPU:CLANG:x86_64,x86-64-v3"))
       in
       let src =
         match Ops.arg (Ops.nth prg 2) with

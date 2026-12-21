@@ -1,15 +1,6 @@
 open Tolk
 
-let host =
-  let target =
-    {
-      Helpers.Target.empty with
-      device = "CPU";
-      renderer = "CLANG";
-      arch = "x86_64,x86-64";
-    }
-  in
-  [ ("CPU", Heuristic.cores (Cstyle.without_compiler target)) ]
+let host = [ ("CPU", Heuristic.cores Kernel_calls.host) ]
 
 (* The host's cores, on a device taken to run its kernels' points at once, as
    a GPU's threads. *)

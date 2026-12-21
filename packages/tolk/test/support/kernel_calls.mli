@@ -10,10 +10,6 @@ open Tolk
 
 (** {1:targets Targets} *)
 
-val target : ?arch:string -> string -> string -> Helpers.Target.t
-(** [target ~arch device renderer] is the target of [device] and [renderer] on
-    [arch] (default ["x86_64,x86-64"]). *)
-
 val target_of_string : string -> Helpers.Target.t
 (** [target_of_string s] is the target that {!Helpers.Target.pp} writes [s] for,
     with an interface that holds no [:] and no properties, as
@@ -21,11 +17,9 @@ val target_of_string : string -> Helpers.Target.t
 
     Raises [Invalid_argument] if [s] is written for no such target. *)
 
-val clang : Helpers.Target.t
-(** [clang] is a host's target, its kernels in C. *)
-
-val uncompiled : Renderer.t
-(** [uncompiled] is {!clang}'s C renderer whose binary is its source's bytes. *)
+val host : Renderer.t
+(** [host] is the renderer of a host of level x86-64-v3, for tests that lower a
+    host's kernels and run none. It needs no compiler, on any machine. *)
 
 (** {1:kernels Kernels} *)
 
@@ -44,7 +38,7 @@ val plus_one : Ops.t
 (** [plus_one] is the {!map_kernel} that adds [1.]. *)
 
 val program : Ops.t -> Ops.t
-(** [program kernel] is [kernel]'s program for {!uncompiled}. *)
+(** [program kernel] is [kernel]'s program for {!host}. *)
 
 val copy_call : Ops.t -> Ops.t -> Ops.t
 (** [copy_call dst src] is the call that copies [src] into [dst], [src]

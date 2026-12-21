@@ -1128,7 +1128,7 @@ let program ~params linear =
       globals;
       outs = globals;
       ins = globals;
-      target = Kernel_calls.target_of_string "CPU:CLANG";
+      target = Kernel_calls.host.target;
     }
   in
   Ops.v Program ~arg:(Program info)
@@ -1480,7 +1480,7 @@ let programs =
             (info.ins, info.outs);
           equal (list int) [ 1; 1; 1 ] (fst (launch_sizes info [])));
       test "program_info_of_sink records its target" (fun () ->
-          let t = Kernel_calls.target_of_string "CPU:CLANG" in
+          let t = Kernel_calls.host.target in
           equal target t
             (Shape.program_info_of_sink ~target:t (Ops.sink [])).target);
       prop "kernel_params is every parameter in slot order, buffers and scalars"

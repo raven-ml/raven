@@ -9,17 +9,17 @@ let target =
   {
     Helpers.Target.empty with
     device = "CPU";
-    renderer = "CLANG";
-    arch = "x86_64,x86-64";
+    renderer = "X86";
+    arch = "x86_64,x86-64-v3";
   }
 
-(* [clang name] renders for the host; its binary is the source's bytes, so only
-   code generation runs. A program is kept under a key that holds its compiler's
-   [name], so two names share no program, in memory or on disk. *)
-let clang name =
+(* [host name] renders for the host. A program is kept under a key that holds
+   its compiler's [name], so two names share no program, in memory or on
+   disk. *)
+let host name =
   Renderer.with_compiler
     (Renderer.Compiler.v ~cachekey:(fun () -> name) Fun.id)
-    (Cstyle.clang target)
+    (X86.renderer target)
 
 (* [add dt n] stores into slot 0 the sum of slots 1 and 2, of [n] elements of
    [dt]. *)
@@ -49,11 +49,11 @@ let compiled_apart =
     "kernels of emulated data types compile on several domains at once as on \
      one" (fun () ->
       at_least int ~than:4 (Setting.value Setting.parallel);
-      let parallel = clang "several domains" in
+      let parallel = host "several domains" in
       let programs =
         Worker.map (fun k -> Codegen.to_program k parallel) kernels
       in
-      let one = clang "one domain" in
+      let one = host "one domain" in
       let before = Codegen.programs () in
       let reference =
         List.map (fun k -> source (Codegen.to_program k one)) kernels

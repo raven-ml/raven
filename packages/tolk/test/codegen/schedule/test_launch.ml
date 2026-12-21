@@ -1394,7 +1394,9 @@ let renderer_of device renderer arch =
 let cuda = renderer_of "CUDA" "CUDA" "sm_89"
 let amd = renderer_of "AMD" "HIP" "gfx1201"
 let metal = renderer_of "METAL" "METAL" "Apple7"
-let host = renderer_of "CPU" "CLANG" "x86_64,x86-64"
+
+(* A host in C, whose programs hold any number of kernels. *)
+let host = renderer_of "CPU" "CLANG" "x86_64,x86-64-v3"
 
 (* The threads of the kernel of each member of each launch that the launch of
    [ks] splits into for [ren]. *)

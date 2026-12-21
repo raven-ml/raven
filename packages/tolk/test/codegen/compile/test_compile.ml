@@ -8,11 +8,7 @@ let uops = list Uops.uop
 
 (* Targets *)
 
-(* Every device's target, [clang], for which the test skips where Clang compiles
-   nothing. *)
-let targets _ =
-  Clang.here clang.arch;
-  clang
+let targets _ = host.target
 
 (* Kernels and calls *)
 
@@ -23,10 +19,14 @@ let calls_of l = List.map Ops.without_after (Ops.src l)
    source's bytes, as the goldens record them. *)
 let as_recorded linear = Uops.binaries_as_sources linear
 
+(* The target the goldens are recorded for. *)
+let recorded_target = target_of_string "CPU::x86_64,x86-64"
+
 (* [f ()] as the goldens are recorded: instructions of equal priority in
-   topological order, as tinygrad lists them (D468), and a host's kernels in
-   C. *)
+   topological order, as tinygrad lists them (D468), and a host's kernels in C,
+   without which the test skips. *)
 let recording f =
+  Clang.here recorded_target.arch;
   Setting.context
     [ B (Setting.tuple_order, false); B (Setting.machine_code, false) ]
     f
@@ -62,7 +62,7 @@ let recorded_compilation =
          Golden.graph (name ^ "_compiled.golden") (fun () ->
              plain (fun () ->
                  recording (fun () ->
-                     let targets d = { (targets d) with renderer = "" } in
+                     let targets _ = recorded_target in
                      as_recorded
                        (Compile.lower_and_compile ~targets (schedule name))))))
        programs)
@@ -155,8 +155,6 @@ let compiling =
       test
         "keeps a launch whose target's programs hold one kernel, its members \
          the calls of their programs" (fun () ->
-          let x86 = target_of_string "CPU:X86:x86_64,x86-64-v3" in
-          let targets _ = x86 in
           let call () = Ops.call plus_one [ storage 4; storage 4 ] in
           let first = [ call (); call () ] and second = [ call (); call () ] in
           let l = linear [ call (); Shape.launch first; Shape.launch second ] in
@@ -262,7 +260,7 @@ let compiling =
         (fun () ->
           rejects (fun () ->
               Compile.lower_and_compile
-                ~targets:(fun _ -> target "NULL" "")
+                ~targets:(fun _ -> target_of_string "NULL")
                 (linear [ Ops.call plus_one [ storage 4; storage 4 ] ])));
     ]
 
@@ -309,9 +307,20 @@ let beam =
           ignore (Compile.lower_and_compile ~search ~targets (linear calls));
           equal (list int) [ 2; 3; 4; 5 ] (widths ());
           equal int ~msg:"searches at once" 1 (peak ()));
-      test
+      cases
         "searches each launch's members with the widths they ask for, in \
-         order, one at a time" (fun () ->
+         order, one at a time, where a program holds"
+        ~id:fst
+        [
+          ("one kernel", fun () -> host.target);
+          ( "any number",
+            fun () ->
+              let clang = target_of_string "CPU:CLANG:x86_64,x86-64-v3" in
+              Clang.here clang.arch;
+              clang );
+        ]
+        (fun (_, target) ->
+          let target = target () in
           let search, widths, peak = recording_search () in
           let calls =
             List.map
@@ -322,7 +331,8 @@ let beam =
             Shape.launch [ List.nth calls i; List.nth calls (i + 1) ]
           in
           ignore
-            (Compile.lower_and_compile ~search ~targets
+            (Compile.lower_and_compile ~search
+               ~targets:(fun _ -> target)
                (linear [ launch 0; launch 2 ]));
           equal (list int) [ 2; 3; 4; 5 ] (widths ());
           equal int ~msg:"searches at once" 1 (peak ()));
@@ -370,22 +380,18 @@ let parallel =
     [
       test "reads the programs the disk keeps without spawning a domain"
         (fun () ->
-          Clang.here clang.arch;
           let db = Disk_cache.fresh () in
           greater int ~msg:"compiling" ~than:0 (spawned db);
           equal int ~msg:"reading back" 0 (spawned db));
       test "compiles each kernel into the program it compiles into alone"
         (fun () ->
-          Clang.here clang.arch;
           let calls =
             List.map
               (fun k -> Ops.call k [ storage 4; storage 4 ])
               distinct_kernels
           in
           let alone =
-            List.map
-              (fun k -> Codegen.to_program k (Device.renderer clang))
-              distinct_kernels
+            List.map (fun k -> Codegen.to_program k host) distinct_kernels
           in
           equal uops alone
             (List.map Ops.body
