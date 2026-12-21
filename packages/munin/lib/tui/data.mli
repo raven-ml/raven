@@ -66,9 +66,6 @@ type wants = {
 }
 (** The type for what the screen draws. *)
 
-val nothing : wants
-(** [nothing] wants nothing. *)
-
 val same : wants -> wants -> bool
 (** [same a b] is [true] iff [a] and [b] want the same, their plots
     compared by their records. *)

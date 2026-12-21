@@ -190,8 +190,6 @@ val collect : string -> bool
 val stamp : string -> (float * int * int) option
 (** [stamp p] is [p]'s modification time, size and inode, if it exists. *)
 
-val mtime : string -> float option
-
 (** {1:processes Processes} *)
 
 val output : string array -> string option

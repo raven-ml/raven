@@ -505,8 +505,6 @@ let stamp path =
   | st -> Some (st.Unix.st_mtime, st.Unix.st_size, st.Unix.st_ino)
   | exception Unix.Unix_error _ -> None
 
-let mtime path = Option.map (fun (t, _, _) -> t) (stamp path)
-
 (* Processes *)
 
 let output argv =

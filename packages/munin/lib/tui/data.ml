@@ -33,8 +33,6 @@ type wants = {
   compare : compare option;
 }
 
-let nothing = { focus = None; every = false; plots = []; readouts = []; compare = None }
-
 let same a b =
   a.focus = b.focus && a.every = b.every
   && List.equal ( = ) (List.map fst a.plots) (List.map fst b.plots)
