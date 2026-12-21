@@ -10,12 +10,11 @@
     Archives are decompressed and read in this process. Progress is logged to
     the [kaun.datasets] source. *)
 
-val get_cache_dir : ?getenv:(string -> string option) -> string -> string
+val get_cache_dir : string -> string
 (** [get_cache_dir name] is the directory of the dataset [name], with a trailing
     separator. It is [datasets/name] under [$RAVEN_CACHE_ROOT], else under
     [$XDG_CACHE_HOME/raven], else under [.cache/raven] in [$HOME] or
-    [$USERPROFILE]. An empty variable counts as unset. [getenv] reads the
-    variables and defaults to [Sys.getenv_opt]. It creates nothing.
+    [$USERPROFILE]. An empty variable counts as unset. It creates nothing.
 
     Raises [Failure] if the four variables are unset. *)
 

@@ -7,18 +7,18 @@ let src = Logs.Src.create "kaun.datasets" ~doc:"Kaun datasets"
 
 module Log = (val Logs.src_log src : Logs.LOG)
 
-let get_cache_dir ?(getenv = Sys.getenv_opt) dataset_name =
+let get_cache_dir dataset_name =
   let root =
-    match getenv "RAVEN_CACHE_ROOT" with
+    match Sys.getenv_opt "RAVEN_CACHE_ROOT" with
     | Some dir when dir <> "" -> dir
     | _ ->
         let xdg =
-          match getenv "XDG_CACHE_HOME" with
+          match Sys.getenv_opt "XDG_CACHE_HOME" with
           | Some d when d <> "" -> d
           | _ ->
               (* The user's home: [HOME] on Unix, [USERPROFILE] on Windows. *)
               let home =
-                match (getenv "HOME", getenv "USERPROFILE") with
+                match (Sys.getenv_opt "HOME", Sys.getenv_opt "USERPROFILE") with
                 | Some d, _ when d <> "" -> d
                 | _, Some d when d <> "" -> d
                 | _ ->
