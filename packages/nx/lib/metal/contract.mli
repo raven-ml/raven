@@ -259,9 +259,6 @@ module Vector : sig
   (** The type for vector plans. Column group [q] is of batch element
       [q / groups]. *)
 
-  val passes : t -> int
-  (** [passes v] is [⌈rows / pass⌉]. *)
-
   val shared : t -> int
   (** [shared v] is a group's threadgroup memory bytes: a k x n one's 4 a sum of
       each thread, at most 8 sums, else 0. *)
@@ -276,11 +273,6 @@ module Vector : sig
       not enter it, and [kn] only its launches, never [lanes] or [spans].
 
       Raises [Invalid_argument] where [kn] and [key] is scaled. *)
-
-  val weights : key -> extents -> t -> tiles:int -> Plan.cost
-  (** [weights key e v ~tiles] is a launch's cost of [tiles] column groups: each
-      pass reads its columns' weight at DRAM's rate, which errs high where the
-      caches keep it for the column group's other passes. *)
 
   val estimate :
     key ->
@@ -333,15 +325,6 @@ val complex_kernel : nk:bool -> tile -> fit -> Kernels.t
     are {!kernel}'s. *)
 
 (** {1:calls Calls} *)
-
-val converted : Nx_array.any -> Nx_array.any -> stage
-(** [converted a b] is the stage of a [float32] call of [a] and [b] not of one
-    staged dtype: {!F16} where [float16] holds every value of both dtypes, else
-    {!Bf16} where [bfloat16] does, else {!F32}. *)
-
-val source_width : Nx_array.any -> int
-(** [source_width x] is the bytes of [x]'s element as a loader reads it: its
-    dtype's, or [1] for a dtype narrower than a byte, which is widened first. *)
 
 type recast = {
   a : Nx_array.Dtype.any option;
