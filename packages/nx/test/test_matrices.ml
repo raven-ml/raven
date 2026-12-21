@@ -60,21 +60,6 @@ let complex_b = lazy (Nx.create Nx.complex64 [| 2 |] [| cx 2. 0.; cx 1. 1. |])
 
 (* Drawn operands *)
 
-(* A host value of [dt] and shape [s] over drawn bytes: NaN payloads, [-0.],
-   subnormals and integer extremes among them. *)
-let drawn (type v s) (dt : (v, s) D.t) s : (v, s, Nx.host) Nx.t Gen.t =
-  let open Gen in
-  let+ data = string_of ~size:(constant (D.bytes dt (numel s))) char in
-  let data =
-    match dt with
-    | D.Bool -> String.map (fun c -> Char.chr (Char.code c land 1)) data
-    | _ -> data
-  in
-  Nx.Repr.of_array Nx.Host.v
-    (A.v dt
-       (L.contiguous (Iarray.of_array s))
-       (Rig.Buffer.of_string (if data = "" then "\000" else data)))
-
 type batch = Batch : ('v, 's) D.t * ('v, 's, Nx.host) Nx.t -> batch
 
 let pp_batch ppf (Batch (dt, x)) =

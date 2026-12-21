@@ -402,6 +402,21 @@ let over_bytes dt s bytes =
   let u = A.of_array D.Uint8 (Iarray.of_array shape) bytes in
   Option.get (A.bitcast dt u)
 
+(* A bool's byte holds 0 or 1. *)
+let drawn (type v s) (dt : (v, s) D.t) s : (v, s, Nx.host) Nx.t Windtrap.Gen.t =
+  let open Windtrap.Gen in
+  let n = Array.fold_left ( * ) 1 s in
+  let+ data = string_of ~size:(constant (D.bytes dt n)) char in
+  let data =
+    match dt with
+    | D.Bool -> String.map (fun c -> Char.chr (Char.code c land 1)) data
+    | _ -> data
+  in
+  Nx.Repr.of_array Nx.Host.v
+    (A.v dt
+       (A.Layout.contiguous (Iarray.of_array s))
+       (Rig.Buffer.of_string (if data = "" then "\000" else data)))
+
 type view = Plain | Transposed | Flipped | Strided | Broadcast | Windowed
 
 let pp_view ppf v =

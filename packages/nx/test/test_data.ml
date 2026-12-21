@@ -11,7 +11,6 @@ open Windtrap
 open Nx_support
 module A = Nx_array
 module D = Nx_array.Dtype
-module L = Nx_array.Layout
 
 let m = Nx_support.memory
 
@@ -29,22 +28,6 @@ let r reason f = (reason, fun () -> ignore (f ()))
 
 (* Elements *)
 
-(* Values of [dt] at shape [s], from drawn bytes: every value of the format,
-   NaNs, signed zeros and infinities among them. *)
-let drawn (type v s) (dt : (v, s) D.t) s : v array Gen.t =
-  let open Gen in
-  let n = Array.fold_left ( * ) 1 s in
-  let+ data = string_of ~size:(constant (D.bytes dt n)) char in
-  let data =
-    match dt with
-    | D.Bool -> String.map (fun c -> Char.chr (Char.code c land 1)) data
-    | _ -> data
-  in
-  A.to_array
-    (A.v dt
-       (L.contiguous (Iarray.of_array s))
-       (Rig.Buffer.of_string (if data = "" then "\000" else data)))
-
 let shape ~min =
   Gen.array ~size:(Gen.int_range 0 3)
     (Gen.frequency
@@ -61,7 +44,7 @@ let case ?(min = 0) dtypes =
     (let open Gen in
      let* (D.Any dt) = of_list ~pp:pp_dtype dtypes in
      let* s = shape ~min in
-     let+ vs = drawn dt s in
+     let+ vs = Gen.map Nx.to_array (drawn dt s) in
      Case (dt, s, vs))
 
 (* A float is stored as [Dtype.of_float] says. *)

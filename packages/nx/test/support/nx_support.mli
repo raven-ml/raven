@@ -122,6 +122,14 @@ val remedied :
 
 (** {1:bits Bits to place} *)
 
+val drawn :
+  ('v, 's) Nx_array.Dtype.t ->
+  int array ->
+  ('v, 's, Nx.host) Nx.t Windtrap.Gen.t
+(** [drawn dt s] is host values of [dt] and shape [s] over drawn bytes: NaN
+    payloads, [-0.], subnormals, infinities and integer extremes among their
+    elements. A boolean's byte holds [0] or [1]. *)
+
 type bits = Bits : ('v, 's) Nx_array.t -> bits
 (** The type for host arrays of any dtype. *)
 

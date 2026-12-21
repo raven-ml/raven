@@ -40,21 +40,7 @@ let same_outcome (type v s) (dt : (v, s) D.t) a b =
   | Elements _, Refused e -> failf "the operator refused: %s" e
   | Refused e, Elements _ -> failf "the function refused: %s" e
 
-(* Values drawn from bytes *)
-
-let drawn (type v s) (dt : (v, s) D.t) s : (v, s, host) Nx.t Gen.t =
-  let open Gen in
-  let n = Array.fold_left ( * ) 1 s in
-  let+ data = string_of ~size:(constant (D.bytes dt n)) char in
-  let data =
-    match dt with
-    | D.Bool -> String.map (fun c -> Char.chr (Char.code c land 1)) data
-    | _ -> data
-  in
-  Nx.Repr.of_array Nx.Host.v
-    (A.v dt
-       (L.contiguous (Iarray.of_array s))
-       (Rig.Buffer.of_string (if data = "" then "\000" else data)))
+(* Operands *)
 
 let shape =
   Gen.array ~size:(Gen.int_range 0 3)

@@ -12,7 +12,6 @@ open Windtrap
 open Nx_support
 module A = Nx_array
 module D = Nx_array.Dtype
-module L = Nx_array.Layout
 
 let invalid ~by f = raises_match (Exn.invalid_arg ~sub:(by ^ ": ")) f
 let m = Nx_support.memory
@@ -20,20 +19,6 @@ let m = Nx_support.memory
 module S2 = (val Nx.devices [ m 0; m 1 ])
 
 let numel s = Array.fold_left ( * ) 1 s
-
-(* A host value of [dt] and shape [s] over drawn bytes: NaNs, signed zeros,
-   infinities and extremes among its elements. *)
-let drawn (type v s) (dt : (v, s) D.t) s : (v, s, Nx.host) Nx.t Gen.t =
-  let open Gen in
-  let+ data = string_of ~size:(constant (D.bytes dt (numel s))) char in
-  let data =
-    match dt with
-    | D.Bool -> String.map (fun c -> Char.chr (Char.code c land 1)) data
-    | _ -> data
-  in
-  Nx.Repr.of_array Nx.Host.v
-    (A.v dt (L.contiguous (Iarray.of_array s))
-       (Rig.Buffer.of_string (if data = "" then "\000" else data)))
 
 (* Small integers in float64: their sums are exact in any order. *)
 let small s =
