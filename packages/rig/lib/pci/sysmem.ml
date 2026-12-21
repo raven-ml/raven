@@ -153,10 +153,8 @@ let unmap a n = unmap_range a n
    function of the machine: memory at an address the caller chose lies in the
    block of that address, and memory without one at addresses a [Tlsf] chooses
    in a range of the process's own. A block's page goes back once no allocation
-   holds it and no function maps it as a peer's.
-
-   addresses | block | block | block | 2 MiB each, on 2 MiB | | file [ page ][
-   page ][ hole ] one huge page a block
+   holds it and no function maps it as a peer's: it is punched out of the file,
+   and the hole's offset serves the next block.
 
    The file lists the functions that reach it: its reachers, which the process
    keeps in memory and records, for when it dies, as one empty file per bus
