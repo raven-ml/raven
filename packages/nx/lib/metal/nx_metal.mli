@@ -473,21 +473,19 @@
 (** {1:contractions Contraction}
 
     [contract] computes a contraction, unsegmented or of [Rows] or [Contracting]
-    segments: into a [float32] accumulator of operands, scales, [init] and [dst]
-    of any dtype but [float64] and [complex128], and into a [complex64] one of
-    unscaled [complex64] operands, [init] and [dst]; and into an integer
-    accumulator, of unscaled operands, [init] and [dst] of any dtype but
-    [float64] and [complex128]. Each element and [init] enter the accumulator,
-    and the sum enters [dst], by their casts. An unsegmented or [Rows] call's
-    float sums run on the matrix units. It declines every other call, and a
-    [Contracting] one whose [dst] does not merge its groups with its batch axes,
-    its row axes and its column axes each into one axis. Its [dst] may be of any
-    layout, strided, offset, with negative strides or its axes stored apart,
-    where every other kernel but the loops' takes only C-contiguous destinations
-    ({!Nx_kernel.check_dst}). A [float16] or [bfloat16] product is exact in
-    [float32]. A sum reads a subnormal element of [a], [b] or [init] of
-    [float32] or [complex64] as a zero of its sign; an output of no terms is
-    [init]'s cast, unread by a sum.
+    segments, of operands, scales, [init] and [dst] of any dtype but [float64]
+    and [complex128]: into a [float32] accumulator, and into a [complex64] or an
+    integer one of unscaled operands. Each element and [init] enter the
+    accumulator, and the sum enters [dst], by their casts. An unsegmented or
+    [Rows] call's float sums run on the matrix units. It declines every other
+    call, and a [Contracting] one whose [dst] does not merge its groups with its
+    batch axes, its row axes and its column axes each into one axis. Its [dst]
+    may be of any layout, strided, offset, with negative strides or its axes
+    stored apart, where every other kernel but the loops' takes only
+    C-contiguous destinations ({!Nx_kernel.check_dst}). A [float16] or
+    [bfloat16] product is exact in [float32]. A sum reads a subnormal element of
+    [a], [b] or [init] of [float32] or [complex64] as a zero of its sign; an
+    output of no terms is [init]'s cast, unread by a sum.
 
     The tiles of a [float32] call hold its operands' elements as [float16] where
     both operands are of [float16], [float8_e4m3fn], [float8_e5m2],
@@ -528,6 +526,11 @@
     contiguous, as Q8_0's blocks of 32 quants between their scales, is read
     where it lies too, its terms along its columns, where its batch and free
     axes each merge.
+
+    A [complex64] call of an operand of another dtype is the call of that
+    operand's cast into [complex64], made at each call. One of an [init] and a
+    [dst] of another dtype casts [init] into a [complex64] temporary, computes
+    into it, and casts it into [dst].
 
     A [complex64] call computes its {e real form}, a [float32] call of [m] rows,
     [2n] columns and [2K] terms. Row [i]'s terms [2p] and [2p + 1] are [a]'s
@@ -682,10 +685,15 @@
     buffer, or half of it beside casts, which take the other half, and a piece
     is cut further, along its batch, then its rows, then its columns, down to
     one output, until its temporary fits. Each piece's copy reads and writes its
-    outputs once more and is a launch of its own. A call but a [Contracting] one
-    of [2{^31}] outputs or more computes in pieces as above, each of fewer, cut
-    the same way. A contraction takes no ticket. A call of more than 8 launches
-    takes a submission of its own.
+    outputs once more and is a launch of its own. A [complex64] call whose [dst]
+    is of another dtype computes so too, its temporaries [complex64] and cast
+    into [dst]. A [Contracting] call is never cut: its casts take a buffer of 8
+    bytes a distinct element of each operand cast, and 8 an output where [dst]
+    is of another dtype, whatever their size, and it raises {!Rig.Out_of_memory}
+    where [d] lacks them. A call but a [Contracting] one of [2{^31}] outputs or
+    more computes in pieces as above, each of fewer, cut the same way. A
+    contraction takes no ticket. A call of more than 8 launches takes a
+    submission of its own.
 
     A vector call reads its wider operand where it lies where its terms are
     contiguous or form Q8_0's blocks of a multiple of 32 contiguous terms, or

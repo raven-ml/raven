@@ -16988,6 +16988,7 @@ type dkind =
   | Dbytes of D.any
   | Dwide
   | Dmixed
+  | Dreal of D.any
   | Dvector
   | Drows
 
@@ -17013,6 +17014,8 @@ let pp_dkind ppf = function
   | Dbytes (D.Any d) -> Format.fprintf ppf "int8 into %s" (D.name d)
   | Dwide -> Format.fprintf ppf "int32"
   | Dmixed -> Format.fprintf ppf "float16 x int16"
+  | Dreal (D.Any d) ->
+      Format.fprintf ppf "int16 x float32 in complex64 into %s" (D.name d)
   | Dvector -> Format.fprintf ppf "a float16 weight"
   | Drows -> Format.fprintf ppf "Rows"
 
@@ -17038,6 +17041,7 @@ let dtypes c =
   | Dbytes d -> (Any Int8, Any Int8, d, i32)
   | Dwide -> (i32, i32, i32, i32)
   | Dmixed -> (Any Float16, Any Int16, f32, f32)
+  | Dreal d -> (Any Int16, f32, d, Any Complex64)
   | Dvector -> (f32, Any Float16, f32, f32)
   | Drows -> (f32, f32, f32, f32)
 
@@ -17060,6 +17064,11 @@ let dcase =
                   D.[ Any Int32; Any Int8; Any Int4 ]) );
            (1, constant Dwide);
            (1, constant Dmixed);
+           ( 1,
+             map
+               (fun d -> Dreal d)
+               (of_list ~pp:Contract_cases.pp_dtype
+                  D.[ Any Complex64; Any Float32; Any Int4 ]) );
            (1, constant Dvector);
            (1, constant Drows);
          ]
@@ -17162,7 +17171,8 @@ let dst_apart c ddt =
 
 (* nx_metal.mli: a call whose dst does not merge its column axes computes in
    pieces, each into a temporary in C order copied into dst, and a call of more
-   outputs than {!Nx_metal.bound_outputs}'s in pieces of at most so many: its
+   outputs than {!Nx_metal.bound_outputs}'s in pieces of at most so many, and a
+   complex64 call of another dst through complex64 temporaries cast into it: its
    outputs have the bits of the call uncut into a C-contiguous dst, which a copy
    out of order or a piece's own choices would break, and no element outside the
    view changes. Pieces are {!Pc.refine}'s of the call's box, or of {!Pc.cut}'s
@@ -17179,7 +17189,10 @@ let law_dst_pieces c =
      its bits. *)
   let rounding =
     match c.dkind with
-    | Dcomplex | Dplain (D.Any D.Float32) -> true
+    | Dcomplex
+    | Dplain (D.Any D.Float32)
+    | Dreal (D.Any (D.Float32 | D.Complex64)) ->
+        true
     | _ -> false
   in
   let small i =
@@ -17219,7 +17232,8 @@ let law_dst_pieces c =
   let want = elements fresh in
   let dst, whole = dst_apart c ddt in
   let before = elements whole in
-  let bits = D.bits ddt in
+  (* A complex64 call's temporary holds complex64 whatever dst's dtype. *)
+  let bits = match c.dkind with Dreal _ -> 64 | _ -> D.bits ddt in
   let outputs = List.fold_left ( * ) 1 shape in
   let w = Int.max 1 (((outputs * bits) + 7) / 8 / c.dparts) in
   let cap =
@@ -17262,11 +17276,15 @@ let law_dst_pieces c =
   let whole_box =
     { Pc.lo = Array.make (List.length shape) 0; len = Array.of_list shape }
   in
-  let temp = c.dview <> Merged in
+  let stored =
+    match c.dkind with Dreal d -> d <> D.Any D.Complex64 | _ -> false
+  in
+  let temp = c.dview <> Merged || stored in
   let boxes =
     match c.dkind with
-    | Dmixed when k > 0 ->
-        (* Both cast into float32, a line of k terms each. *)
+    | (Dmixed | Dreal _) when k > 0 ->
+        (* Both cast into float32 or complex64, a line of k terms each. *)
+        let line = (if c.dkind = Dmixed then 4 else 8) * k in
         let axes =
           [|
             { Pc.extent = bt; a = true; b = true; step = 1 };
@@ -17278,7 +17296,7 @@ let law_dst_pieces c =
         let p =
           Pc.cut
             ~w:(if temp then w / 2 else w)
-            ~batch:1 ~rows:1 axes ~a:(4 * k) ~b:(4 * k)
+            ~batch:1 ~rows:1 axes ~a:line ~b:line
         in
         let most =
           if temp then Int.min cap (8 * (w - (w / 2)) / bits) else cap
@@ -17326,7 +17344,8 @@ let law_dst_pieces c =
   cover "float16" (dd = D.Any D.Float16);
   cover "bfloat16" (dd = D.Any D.Bfloat16);
   cover "complex64" (c.dkind = Dcomplex);
-  cover "a dst narrower than a byte" (bits < 8);
+  cover "a dst narrower than a byte" (D.bits ddt < 8);
+  cover "a complex64 temporary cast into dst" (stored && n > 1);
   cover "the SIMT kernel" (c.dkind = Dwide);
   cover "casts beside the temporary" (c.dkind = Dmixed);
   cover "the vector kernels" ran;
@@ -17425,6 +17444,17 @@ let dst_pieces_examples =
     };
     ranged;
     { ranged with dview = Merged };
+    {
+      c with
+      dkind = Dreal (D.Any D.Float32);
+      dbt = 2;
+      dm = 9;
+      dn1 = 3;
+      dn2 = 4;
+      dk = 40;
+      dview = Merged;
+      dinit = true;
+    };
     {
       c with
       dkind = Dplain (D.Any D.Float16);
@@ -20766,12 +20796,12 @@ let decline_cases =
           ~dst:(A.Any (fresh D.Complex64 [| 4; 4 |]))
           (operand ~scale:(exponent ()) (fresh D.Complex64 [| 4; 8 |]))
           (operand (fresh D.Complex64 [| 8; 4 |])) );
-    ( "float32 operands into complex64",
+    ( "a float64 operand into complex64",
       fun () ->
         declined_call ~acc:(D.Any D.Complex64)
           ~dst:(A.Any (fresh D.Complex64 [| 4; 4 |]))
-          (f32 [| 4; 8 |])
-          (f32 [| 8; 4 |]) );
+          (operand (fresh D.Complex64 [| 4; 8 |]))
+          (f64 [| 8; 4 |]) );
     ( "an int32 accumulator with a scale",
       fun () ->
         declined_call ~acc:(D.Any D.Int32)

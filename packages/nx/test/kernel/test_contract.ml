@@ -843,7 +843,8 @@ let finite dt s v seed =
    Rows of [g] columns' groups where [rows], else Contracting into [g] groups,
    [ids] each index's group along the segmented axis, an init where [with_init],
    values from [seed]. *)
-let seg_of ~acc (da, va) (db, vb) ~rows (z, m, n, k) g ids ~with_init seed =
+let seg_of ~acc ?(out = acc) (da, va) (db, vb) ~rows (z, m, n, k) g ids
+    ~with_init seed =
   let batch = match z with Some z -> [| z |] | None -> [||] in
   let nb = Array.length batch in
   let sa = Array.concat [ batch; [| m; k |] ] in
@@ -881,44 +882,42 @@ let seg_of ~acc (da, va) (db, vb) ~rows (z, m, n, k) g ids ~with_init seed =
     | Error e -> invalid_arg ("seg_of: " ^ e)
   in
   let init =
-    if with_init then Some (finite acc y (E.plain (Array.length y)) (seed + 3))
+    if with_init then Some (finite out y (E.plain (Array.length y)) (seed + 3))
     else None
   in
   {
-    sc =
-      {
-        batch = pairs;
-        contracting;
-        acc;
-        a;
-        b = bx;
-        init;
-        out = acc;
-        views = [];
-      };
+    sc = { batch = pairs; contracting; acc; a; b = bx; init; out; views = [] };
     segments;
     yshape = y;
   }
 
+(* The dtypes nx.metal computes: every one but float64 and complex128. *)
+let metal_dts = List.filter (fun d -> d <> f64 && d <> c128) D.all
+
 (* Segmented cases, Rows ones where [rows] draws true; where [metal], of the
    accumulators and operands nx.metal computes: float32 of two operands of one
-   staged dtype, int32 and complex64. Each id is in [-1, g], [-1] and [g] in no
-   group. *)
-let seg_cases ?(metal = false) rows =
+   staged dtype, int32, and complex64 of any two; where [mixed], complex64 ones
+   alone, into any dtype nx.metal computes. Each id is in [-1, g], [-1] and [g]
+   in no group. *)
+let seg_cases ?(metal = false) ?(mixed = false) rows =
   let open Gen in
   let accs =
-    if metal then [ f32; D.Any D.Int32; c64 ]
+    if mixed then [ c64 ]
+    else if metal then [ f32; D.Any D.Int32; c64 ]
     else [ f32; f64; D.Any D.Int32; c64; c128 ]
   in
   let* acc = of_list ~pp:pp_dtype accs in
   let dts =
     if is_integer acc then D.[ Any Int32; Any Int8; Any Uint4 ]
     else if metal && acc = f32 then D.[ Any Float32; Any Float16; Any Bfloat16 ]
-    else if metal then [ c64 ]
+    else if metal || mixed then c64 :: metal_dts
     else held acc
   in
+  let* out =
+    if mixed then of_list ~pp:pp_dtype metal_dts else constant ~pp:pp_dtype acc
+  in
   let* da = of_list ~pp:pp_dtype dts and+ db = of_list ~pp:pp_dtype dts in
-  let db = if metal && not (is_integer acc) then da else db in
+  let db = if metal && acc = f32 then da else db in
   let* rows = rows and+ nb = int_range 0 1 in
   let* z = int_range 1 3 and+ m = int_range 1 40 and+ n = int_range 1 20 in
   let* k = frequency [ (3, int_range 0 40); (1, int_range 100 700) ] in
@@ -930,7 +929,7 @@ let seg_cases ?(metal = false) rows =
   let extent = (if nb = 1 then z else 1) * if rows then m else k in
   let ids = Array.init extent (fun _ -> Random.State.int r (g + 2) - 1) in
   constant
-    (seg_of ~acc (da, va) (db, vb) ~rows
+    (seg_of ~acc ~out (da, va) (db, vb) ~rows
        ((if nb = 1 then Some z else None), m, n, k)
        g ids ~with_init seed)
 
@@ -1665,7 +1664,8 @@ let nv_laws (first : Support.declared) (nv : Support.declared) =
 
 (* The dtypes nx_metal.mli's contraction computes: operands both float32, both
    float16 or both bfloat16, a float32 accumulator, and a float32, float16 or
-   bfloat16 result; and complex64 operands, accumulator and result. *)
+   bfloat16 result; and a complex64 accumulator, of operands and a result of any
+   dtype it computes. *)
 let stage_dts = D.[ Any Float32; Any Float16; Any Bfloat16 ]
 
 let staged c =
@@ -1673,15 +1673,22 @@ let staged c =
   && List.mem (dtype_of c.a) stage_dts
   && dtype_of c.a = dtype_of c.b
   && List.mem c.out stage_dts
-  || (c.acc = c64 && dtype_of c.a = c64 && dtype_of c.b = c64 && c.out = c64)
+  || c.acc = c64
+     && List.for_all
+          (fun d -> List.mem d metal_dts)
+          [ dtype_of c.a; dtype_of c.b; c.out ]
 
-(* Cases of those dtypes into one of [outs], and complex64 ones. *)
-let staged_into ?draw outs =
+(* Cases of those dtypes, float32 ones into one of [outs] and complex64 ones
+   into complex64 or one of [complex_outs]. *)
+let staged_into ?draw outs complex_outs =
   let dts = Gen.of_list ~pp:pp_dtype stage_dts in
   let complex =
-    case_of ?draw
-      ~same:(Gen.constant ~pp:pp_dtype c64)
-      ~acc:c64 ~out:c64 ~dts:[ c64 ] ()
+    Gen.bind
+      (Gen.one_of
+         [
+           Gen.constant ~pp:pp_dtype c64; Gen.of_list ~pp:pp_dtype complex_outs;
+         ])
+      (fun out -> case_of ?draw ~acc:c64 ~out ~dts:metal_dts ())
   in
   Gen.with_pp pp_case
     (Gen.frequency
@@ -1694,15 +1701,15 @@ let staged_into ?draw outs =
 
 (* The bound holds before the rounding into the destination, so its cases store
    the accumulator's dtype; the bits laws take every result. *)
-let staged_case = staged_into ~draw:finite_value stage_dts
+let staged_case = staged_into ~draw:finite_value stage_dts metal_dts
 
 (* The bound law's: finite ones, and of a few products with a NaN or an infinite
    operand at times, half each. *)
 let bound_case =
   Gen.one_of
     [
-      staged_into ~draw:finite_value [ f32 ];
-      Gen.such_that few (staged_into [ f32 ]);
+      staged_into ~draw:finite_value [ f32 ] [ c64 ];
+      Gen.such_that few (staged_into [ f32 ] [ c64 ]);
     ]
 
 (* Whether the axes [axes] of [l] merge into one run of strides: each axis of
@@ -1748,6 +1755,8 @@ let staged_covers c =
   cover "float16" (dtype_of c.a = D.Any D.Float16);
   cover "bfloat16" (dtype_of c.a = D.Any D.Bfloat16);
   cover "complex64" (c.acc = c64);
+  cover "complex64 of an operand of another dtype"
+    (c.acc = c64 && (dtype_of c.a <> c64 || dtype_of c.b <> c64));
   cover "no output" (total y = 0);
   cover "no product" (k = 0 && total y > 0);
   cover "init" (c.init <> None);
@@ -1756,10 +1765,6 @@ let staged_covers c =
     [
       "stepped"; "windowed"; "reversed"; "broadcast"; "stored apart"; "permuted";
     ]
-
-(* The dtypes nx.metal computes beside an integer accumulator: every one but
-   float64 and complex128. *)
-let metal_dts = List.filter (fun d -> d <> f64 && d <> c128) D.all
 
 let metal_rows_case =
   Gen.with_pp pp_seg (seg_cases ~metal:true (Gen.constant true))
@@ -1775,6 +1780,52 @@ let law_metal_segments (b : Support.backend) s =
   cover "complex64" (is_complex s.sc.acc);
   cover "init" (Option.is_some s.sc.init);
   segmented b s
+
+(* complex64 cases of operands, an init and a result of any dtype nx.metal
+   computes. *)
+let mixed_case =
+  Gen.with_pp pp_case
+    (Gen.bind (Gen.of_list ~pp:pp_dtype metal_dts) (fun out ->
+         case_of ~draw:finite_value ~acc:c64 ~out ~dts:metal_dts ()))
+
+let mixed_seg_case = Gen.with_pp pp_seg (seg_cases ~mixed:true Gen.bool)
+
+(* Each element of a, b and init enters the accumulator, and the sum enters dst,
+   as Prog.Cast stores it (nx_kernel.mli): a complex64 call has the bits of the
+   call of its operands' casts, its result cast on the host. *)
+let law_casts (b : Support.backend) ?segments c y =
+  cover "a cast" (dtype_of c.a <> c64);
+  cover "b cast" (dtype_of c.b <> c64);
+  cover "a complex64 dst" (c.out = c64);
+  cover "a dst of another dtype" (c.out <> c64);
+  cover "an init of another dtype" (c.init <> None && c.out <> c64);
+  cover "no output" (total y = 0);
+  let cast = cast_to c64 in
+  let casts =
+    {
+      c with
+      a = cast c.a;
+      b = cast c.b;
+      init = Option.map cast c.init;
+      out = c64;
+    }
+  in
+  match (contract_on b ?segments c y, contract_on b ?segments casts y) with
+  | Some got, Some want ->
+      equal (array string)
+        (Support.elements (cast_to c.out want))
+        (Support.elements got)
+  | _ -> fail "declined"
+
+let law_mixed b c =
+  let y, _, _ = sizes c in
+  law_casts b c y
+
+let law_mixed_segments b s =
+  cover "rows" (match s.segments with Rows _ -> true | _ -> false);
+  cover "contracting"
+    (match s.segments with Contracting _ -> true | _ -> false);
+  law_casts b ~segments:s.segments s.sc s.yshape
 
 (* Unscaled cases, of which nx.metal declines those of the dtypes it does not
    compute, and scaled ones of an integer or complex accumulator, which it
@@ -1816,6 +1867,12 @@ let metal_laws (d : Support.declared) =
         (run law_metal_segments);
       prop "a Contracting contraction is each group's contraction" metal_k_case
         (run law_metal_segments);
+      prop "a complex64 contraction is its operands' casts', cast into dst"
+        mixed_case (run law_mixed);
+      prop
+        "a segmented complex64 contraction is its operands' casts', cast into \
+         dst"
+        mixed_seg_case (run law_mixed_segments);
       prop "a destination through a view gets a fresh one's bits"
         (view_case_of staged_case)
         (run (law_dst_view ~covers:apart_covers));

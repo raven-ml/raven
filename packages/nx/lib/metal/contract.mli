@@ -328,12 +328,15 @@ val complex_kernel : nk:bool -> tile -> fit -> Kernels.t
 
 type recast = {
   a : Nx_array.Dtype.any option;
-      (** The dtype into which a [float32] call casts [a] first, [None] for [a]
-          read as it is. *)
+      (** The dtype into which the call casts [a] first, [None] for [a] read as
+          it is. *)
   b : Nx_array.Dtype.any option;  (** The same of [b]. *)
-  temp : bool;
-      (** Whether [dst] does not merge its batch, row and column axes each into
-          one run of strides. *)
+  temp : Nx_array.Dtype.any option;
+      (** The dtype of the temporary the call computes into, whose elements are
+          then cast into [dst]: [dst]'s own where [dst] does not merge its
+          batch, row and column axes each into one run of strides, and
+          [complex64] where a [complex64] call's [dst] is of another dtype. The
+          call then reads [init] cast into that temporary. *)
 }
 (** The type for a call that runs in pieces ({!call}). *)
 
@@ -412,8 +415,10 @@ val call :
     a [Contracting] one whose [dst] does not merge its batch, row and column
     axes each into one run of strides, [temp]: each piece is to compute into a
     C-contiguous temporary of [dst]'s dtype, which merges them; and one of more
-    outputs than {!most_outputs} holds, each piece to compute at most so many.
-    No array is read.
+    outputs than {!most_outputs} holds, each piece to compute at most so many. A
+    [complex64] call, a [Contracting] one too, of an operand or a [dst] of
+    another dtype is [Recast]: such an operand is to be cast into [complex64],
+    and such a [dst] computed in a temporary of it. No array is read.
 
     An integer [acc] takes [a] and [b] of integers of 8 bits or fewer or
     booleans on the tiles at [I8]; other operands, wider integers and floats, on

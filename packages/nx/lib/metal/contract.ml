@@ -1080,16 +1080,22 @@ exception Decline
 
 let decline () = raise_notrace Decline
 
-(* A call that runs in pieces ({!call}): of a float32 call whose tiles would
-   read an unscaled operand not of their stage's dtype, the dtypes a and b are
-   cast into first; [temp] where dst does not merge its groups. *)
-type recast = { a : D.any option; b : D.any option; temp : bool }
+(* A call that runs in pieces ({!call}): the dtypes a and b are cast into first,
+   of a float32 call whose tiles would read an unscaled operand not of their
+   stage's dtype or of a complex64 call of an operand of another; [temp], the
+   dtype of the temporary it computes into, where dst does not merge its groups
+   or a complex64 call's is of another dtype. *)
+type recast = { a : D.any option; b : D.any option; temp : D.any option }
 
 exception Recast_call of recast
 
-(* The pieces of a call of no casts, [apart] where its dst does not merge its
-   groups. *)
-let pieces ~apart = { a = None; b = None; temp = apart }
+(* The temporary of a call into [dst], [apart] where [dst] does not merge its
+   groups: of [dst]'s own dtype. *)
+let own_temp ~apart (A.Any dst) =
+  if apart then Some (D.Any (A.dtype dst)) else None
+
+(* The pieces of a call of no casts. *)
+let pieces ~apart dst = { a = None; b = None; temp = own_temp ~apart dst }
 let largest_outputs = (1 lsl 31) - 1
 let most_outputs = Atomic.make largest_outputs
 
@@ -2142,10 +2148,10 @@ let lower ~gpu ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole
       in
       let ca = cast band_a sa oa and cb = cast band_b sb ob in
       if (not is_banded) || Option.is_some ca || Option.is_some cb then
-        raise (Recast_call { a = ca; b = cb; temp = apart })
+        raise (Recast_call { a = ca; b = cb; temp = own_temp ~apart dst })
     end;
-    if apart then raise (Recast_call (pieces ~apart:true));
-    if large (bt * m * n) then raise (Recast_call (pieces ~apart:false));
+    if apart then raise (Recast_call (pieces ~apart:true dst));
+    if large (bt * m * n) then raise (Recast_call (pieces ~apart:false dst));
     let e, planned, nk, cols_groups =
       match loading with
       | Some l -> (l.le, Some l.lp, l.lnk, l.lgroups)
@@ -2783,9 +2789,9 @@ let vector_call ~gpu ~ops ?segments ?whole ~batch ~contracting ~dst ~init
   in
   match (pick, strides_of dst dgroups) with
   | None, _ -> None
-  | Some _, None -> raise (Recast_call (pieces ~apart:true))
+  | Some _, None -> raise (Recast_call (pieces ~apart:true dst))
   | Some _, Some _ when large (bt * m * n) ->
-      raise (Recast_call (pieces ~apart:false))
+      raise (Recast_call (pieces ~apart:false dst))
   | Some (exchanged, key), Some ds ->
       let wide, wgroups, other, ogroups =
         if exchanged then (oa, [| ab; af; ak |], ob, [| bb; bf; bk |])
@@ -3308,13 +3314,13 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
     let ds =
       match (strides_of dst dgroups, kseg) with
       | Some s, _ -> s
-      | None, None -> raise (Recast_call (pieces ~apart:true))
+      | None, None -> raise (Recast_call (pieces ~apart:true dst))
       (* A Contracting call's pieces would cut its groups, along which no
          operand is sliced. *)
       | None, Some _ -> decline ()
     in
     if Option.is_none kseg && large (bt * m * n) then
-      raise (Recast_call (pieces ~apart:false));
+      raise (Recast_call (pieces ~apart:false dst));
     if
       not
         (fits_32 outputs
@@ -3472,6 +3478,7 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
 
 (* Calls *)
 
+let c64 = D.Any D.Complex64
 let complex64 x = code x = D.code D.Complex64
 
 (* Whether [x] is of a dtype the GPU computes in: neither float64 nor
@@ -3539,6 +3546,15 @@ let vectored ~whole ~batch ~contracting ~segments cast oa ob =
   vector_takes ~cast ?segments:(rows_of segments) ~whole ~batch ~contracting oa
     ob
 
+(* Raises {!Recast_call} for a complex64 call of an operand or a [dst] of
+   another dtype: its kernels take complex64 alone. *)
+let in_complex64 ~apart a b dst =
+  let cast x = if complex64 x then None else Some c64 in
+  let ca = cast a and cb = cast b in
+  if Option.is_some ca || Option.is_some cb || not (complex64 dst) then
+    let temp = if complex64 dst then own_temp ~apart dst else Some c64 in
+    raise (Recast_call { a = ca; b = cb; temp })
+
 let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
     ~(segments : _ Nx_kernel.segments option) ~acc ~dst ~init
     (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
@@ -3570,8 +3586,8 @@ let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
   try
     match (kseg, oa.scale, ob.scale, acc) with
     | Some ks, _, _, D.Any D.Float32 when hosted_scaled -> simt_k ks
-    | Some ks, None, None, D.Any D.Complex64
-      when complex64 oa.array && complex64 ob.array && complex64 dst ->
+    | Some ks, None, None, D.Any D.Complex64 when hosted_all ->
+        in_complex64 ~apart:false oa.array ob.array dst;
         simt_k ks
     | Some ks, None, None, acc when integer acc && hosted_all -> simt_k ks
     | Some _, _, _, _ -> Error A.Declined
@@ -3618,8 +3634,14 @@ let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
                 Ok
                   (lower ~gpu ~ops ~stage:(converted a b) ~complex:false ~source
                      ?segments ?whole ?band ~batch ~contracting ~dst ~init a b)
-            | None, None, D.Any D.Complex64, _, _
-              when complex64 oa.array && complex64 ob.array && complex64 dst ->
+            | None, None, D.Any D.Complex64, _, _ when hosted_all ->
+                let { dgroups; _ } =
+                  axes_of
+                    ?drop:(Option.map (fun r -> r.b_axis) segments)
+                    ~batch ~contracting ~dst oa.array ob.array
+                in
+                let apart = Option.is_none (strides_of dst dgroups) in
+                in_complex64 ~apart oa.array ob.array dst;
                 Ok
                   (lower ~gpu ~ops ~stage:F32 ~complex:true ?segments ?whole
                      ~batch ~contracting ~dst ~init oa.array ob.array)
