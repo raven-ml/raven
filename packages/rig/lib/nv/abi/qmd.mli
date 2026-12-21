@@ -94,11 +94,11 @@ val make : Launch.t -> t -> Template.t
 
 val parameters : Launch.t -> t -> Template.t
 (** [parameters l d] is the start of constant bank [0] for the launch of [l]
-    with the values [d], which the caller writes before the kernel's parameters.
-    Its length is the kernel's [params_offset], or the length of the class's
-    parameters if that is longer. It holds the sizes of [d]'s block and grid
-    along [X], [Y] and [Z], as six unsigned 32-bit words where CUDA's code reads
-    [blockDim] and [gridDim]; the GPU's shared and local memory windows
+    with the values [d]: 72 bytes on Ampere and Ada, 896 on Blackwell. The
+    caller writes it, then zeros up to the kernel's [params_offset] if that is
+    further, then the kernel's parameters. It holds the sizes of [d]'s block and
+    grid along [X], [Y] and [Z], as six unsigned 32-bit words where CUDA's code
+    reads [blockDim] and [gridDim]; the GPU's shared and local memory windows
     ({!Gpu.t}) and the stack limit; the address CUDA uses for grid-constant
     parameters, as 64 bits; and zeros elsewhere. That address is bank [0]'s on
     Ampere and Ada, and bank [0]'s plus the kernel's [params_offset] on

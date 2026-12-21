@@ -209,7 +209,13 @@ let make (launch : Launch.t) (d : t) =
    shared and local memory windows (64 bits each) and of the stack limit. The
    CUDA driver's layout, which no NVIDIA header states: the sizes are where NVCC
    13.4's code reads blockDim and gridDim, as nvdisasm shows it for sm_89 and
-   sm_120, and kimchi's runs rely on the rest. *)
+   sm_120, and kimchi's runs rely on the rest.
+
+   They stop short of the kernel's parameters, which ptxas places at byte 0x1a80
+   of a kernel of more than 4 KiB of them on sm_89. Between the two the cubin's
+   own .nv.constant0 section is zeros, and such a kernel reads only the driver's
+   words below its parameters (test/nv/fixtures/launch.cu's wide reads
+   c[0x0][0x28] and c[0x0][0x118]). *)
 type parameters = {
   words : int;
   block : int;
@@ -257,8 +263,7 @@ let parameters (launch : Launch.t) (d : t) =
       (blackwell, l.kernel.params_offset)
     else (before_blackwell, 0)
   in
-  let n = Int.max l.kernel.params_offset (4 * p.words) in
-  let w = { b = Bytes.make n '\000'; patches = [] } in
+  let w = { b = Bytes.make (4 * p.words) '\000'; patches = [] } in
   Bytes.set_int64_le w.b (4 * p.shared) (Int64.of_int l.gpu.shared_window);
   Bytes.set_int64_le w.b (4 * p.local) (Int64.of_int l.gpu.local_window);
   Bytes.set_int32_le w.b (4 * p.stack) (Int32.of_int stack_limit);

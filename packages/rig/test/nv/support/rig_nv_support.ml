@@ -259,6 +259,7 @@ let schedule ?chain ?(releases = []) g ~addr ~put cubin name entry ~blocks
       releases;
     }
   in
+  put bank_at (String.make kernel.params_offset '\000');
   put bank_at (A.Qmd.parameters launch q).bytes;
   List.iteri
     (fun i x ->

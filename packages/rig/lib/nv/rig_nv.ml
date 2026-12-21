@@ -994,31 +994,6 @@ let templates self (g : gpu) =
   in
   set_entry self (entry 0) (entry 1 - entry 0)
 
-(* [t] without its zero bytes past its last nonzero byte and its patches'
-   words. Bank 0's template runs up to the kernel's parameters, which ptxas
-   places at byte 0x1a80 of a kernel of more than 4 KiB of them on sm_89,
-   past a structure's bytes. Below them bank 0 holds the driver's words, at
-   the offsets of any kernel's, then zeros: the cubin's own .nv.constant0
-   section is zeros there, such a kernel reads only the driver's words below
-   its parameters (test/nv/fixtures/launch.cu's wide reads c[0x0][0x28] and
-   c[0x0][0x118]), and tinygrad's NV runtime (NVProgramData in
-   tinygrad/runtime/ops_nv.py) builds bank 0 as zeros up to the offset
-   EIATTR_PARAM_CBANK gives, with the same words set. The driver's words end
-   within a structure, and dispatch writes the zeros after them. *)
-let trimmed (t : Template.t) =
-  let width bits =
-    if bits <= 8 then 1 else if bits <= 16 then 2 else if bits <= 32 then 4 else 8
-  in
-  let last =
-    List.fold_left
-      (fun n (p : Template.patch) -> Int.max n (p.at + width p.bits))
-      0 t.patches
-  in
-  let rec length n =
-    if n > last && t.bytes.[n - 1] = '\000' then length (n - 1) else n
-  in
-  { t with bytes = String.sub t.bytes 0 (length (String.length t.bytes)) }
-
 (* Descriptors and bank 0 for a launch whose local memory is already backed. *)
 let descriptors l base code per_thread (k : Cubin.kernel) =
   let open Template in
@@ -1054,7 +1029,7 @@ let descriptors l base code per_thread (k : Cubin.kernel) =
   let strings =
     List.concat_map
       (fun (t : Template.t) -> [ t.bytes; patches t ])
-      (qmds @ [ trimmed (Abi.Qmd.parameters l d) ])
+      (qmds @ [ Abi.Qmd.parameters l d ])
   in
   let ints =
     [ k.params_offset; k.params_bytes; bank0_bytes ]

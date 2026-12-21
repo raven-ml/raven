@@ -107,6 +107,7 @@ let launches t count =
       releases = [];
     }
   in
+  H.write (host bank0) (String.make 4096 '\000');
   H.write (host bank0) (Abi.Qmd.parameters l q).bytes;
   let stride = 512 in
   let qmds = mapped (count * stride) in

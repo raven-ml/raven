@@ -229,18 +229,17 @@ let window =
 let driver =
   group "driver parameters"
     [
-      prop "the parameters reach the kernel's, padded with zeros"
-        (Gen.pair S.compute_class (Gen.int_range 0 0x1000))
+      prop "the parameters are 72 or 896 bytes, wherever the kernel's start"
+        Gen.(
+          pair S.compute_class
+            (frequency [ (1, int_range 0 71); (3, int_range 0 0x1000) ]))
         (fun (cls, params_offset) ->
-          let own = parameters cls ()
-          and p = parameters cls ~params_offset () in
-          let n = String.length own in
-          cover "past the class's" (params_offset > n);
-          equal ~msg:"length" int (Int.max n params_offset) (String.length p);
-          equal ~msg:"the class's" string own (String.sub p 0 n);
-          equal ~msg:"zeros" string
-            (String.make (String.length p - n) '\000')
-            (String.sub p n (String.length p - n)));
+          let n = if cls = S.blackwell then 896 else 72 in
+          let p = parameters cls ~params_offset () in
+          cover "the kernel's past them" (params_offset > n);
+          cover "the kernel's within them" (params_offset < n);
+          equal ~msg:"length" int n (String.length p);
+          equal string (parameters cls ()) p);
       prop "the parameters hold the two windows in place of zeros"
         Gen.(triple S.compute_class window window)
         (fun (cls, s, l) ->
