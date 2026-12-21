@@ -2280,16 +2280,14 @@ let test_order_refusals () =
 module So = Nx_metal.Sort
 
 (* A sort of entries (Sort.entries): keys of [ekeys]' width below [targets],
-   drawn by [kdraw]; [live] of them, the host's count or, where [bound] is
-   given, a device word's under that bound; a payload of distinct words where
+   drawn by [kdraw]; [count] of them; a payload of distinct words where
    [payload]; the bounds of parts, positions' carry and path. *)
 type kdraw = K_random | K_equal | K_few | K_sorted | K_reversed
 
 type entries = {
   ekeys : So.keys;
   targets : int;
-  live : int;
-  bound : int option;
+  count : int;
   kdraw : kdraw;
   payload : bool;
   eparts : int;
@@ -2299,11 +2297,8 @@ type entries = {
 }
 
 let pp_entries ppf e =
-  Format.fprintf ppf
-    "%d entries%s of %s keys below %d, %s%s; parts %d, wide %d%s" e.live
-    (match e.bound with
-    | None -> ""
-    | Some b -> Printf.sprintf " counted on the device, bound %d" b)
+  Format.fprintf ppf "%d entries of %s keys below %d, %s%s; parts %d, wide %d%s"
+    e.count
     (match e.ekeys with So.Keys_32 -> "32-bit" | Keys_64 -> "64-bit")
     e.targets
     (match e.kdraw with
@@ -2319,15 +2314,7 @@ let pp_entries ppf e =
     | Block -> ", forced in a block"
     | Estimate | Merge -> "")
 
-(* The entries the plan sizes for: the bound, or the host's count. *)
-let sized e = Option.value e.bound ~default:e.live
-
-(* The entries sorted: the host's count, or the device word's within 0 and the
-   bound. *)
-let taken e =
-  match e.bound with None -> e.live | Some b -> Int.max 0 (Int.min e.live b)
-
-(* [e]'s keys, [sized e] of them, each below [targets], and payload words,
+(* [e]'s keys, [e.count] of them, each below [targets], and payload words,
    distinct, among them all ones, the sign alone and a quiet NaN's bits, which
    no launch may decode. *)
 let entry_inputs e =
@@ -2336,7 +2323,7 @@ let entry_inputs e =
     Int64.to_int (Random.State.int64 st (Int64.of_int e.targets))
   in
   let few = Array.init 4 (fun _ -> below ()) in
-  let n = sized e in
+  let n = e.count in
   let spread i = (e.targets - 1) / Int.max 1 (n - 1) * i in
   let keys =
     Array.init n (fun i ->
@@ -2355,10 +2342,9 @@ let entry_inputs e =
   in
   (keys, payload)
 
-(* The first [taken e] entries stably sorted by key: each its key, index and
-   payload word. *)
+(* The entries stably sorted by key: each its key, index and payload word. *)
 let entry_reference e keys payload =
-  let l = List.init (taken e) Fun.id in
+  let l = List.init e.count Fun.id in
   List.map
     (fun i -> (keys.(i), i, payload.(i)))
     (List.stable_sort (fun a b -> compare keys.(a) keys.(b)) l)
@@ -2381,11 +2367,8 @@ let entry_none e =
   let d = S.device () in
   let b = Plan.make ~gpu:(Nx_metal.gpu d) in
   let r = { So.slot = Plan.workspace b; at = 0 } in
-  let count =
-    match e.bound with None -> So.Host 0 | Some _ -> So.Device (r, 0)
-  in
   let payload = if e.payload then Some r else None in
-  (match So.entries b e.ekeys ~targets:e.targets ~count ?payload ~out:r r with
+  (match So.entries b e.ekeys ~targets:e.targets ~count:0 ?payload ~out:r r with
   | Ok () -> ()
   | Error a -> failf "entries: %a" Nx_array_support.pp_answer a);
   let names (p : Plan.t) =
@@ -2421,7 +2404,7 @@ let fill_workspace b junk =
   ignore
     (Nx_metal.Moves.launch b ~n:bytes
        ~dst:(u8 (Plan.workspace b) at)
-       (u8 (Plan.slot b 4) 0));
+       (u8 (Plan.slot b 3) 0));
   Plan.release b mark
 
 (* The entries the GPU writes for [e], from [out] at layout's offsets. The
@@ -2430,7 +2413,7 @@ let fill_workspace b junk =
 let entry_run e keys payload =
   let d = S.device () in
   let st = Random.State.make [| e.eseed + 1 |] in
-  let n = sized e in
+  let n = e.count in
   let kw = match e.ekeys with So.Keys_32 -> 4 | Keys_64 -> 8 in
   let restore () =
     Nx_metal.bound_sorts ~parts:256 ~wide:32;
@@ -2445,7 +2428,6 @@ let entry_run e keys payload =
     let out = u8_of st ~garbage:true (Bytes.create lay.bytes) in
     let k = u8_of st (words_of ~width:kw keys) in
     let p = u8_of st (words_of ~width:4 payload) in
-    let c = u8_of st (words_of ~width:8 [| e.live |]) in
     let junk =
       u8_of st ~garbage:true
         (Bytes.create (So.entries_bytes e.ekeys ~payload:e.payload ~count:n))
@@ -2453,28 +2435,23 @@ let entry_run e keys payload =
     let b = Plan.make ~gpu:(Nx_metal.gpu d) in
     let region i = { So.slot = Plan.slot b i; at = 0 } in
     fill_workspace b junk;
-    let count =
-      match e.bound with
-      | None -> So.Host e.live
-      | Some bound -> So.Device (region 3, bound)
-    in
     let payload_at = if e.payload then Some (region 2) else None in
     (match
-       So.entries b e.ekeys ~targets:e.targets ~count ?payload:payload_at
+       So.entries b e.ekeys ~targets:e.targets ~count:n ?payload:payload_at
          ~out:(region 0) (region 1)
      with
     | Ok () -> ()
     | Error a -> failf "entries: %a" Nx_array_support.pp_answer a);
     equal answer A.Done
       (Nx_metal.call d ~written:[| A.Any out |]
-         ~read:[| A.Any k; A.Any p; A.Any c; A.Any junk |]
+         ~read:[| A.Any k; A.Any p; A.Any junk |]
          (Plan.finish b));
     let o = bytes_of out in
     let word bytes at =
       if bytes = 4 then Int32.to_int (String.get_int32_le o at) land 0xFFFFFFFF
       else Int64.to_int (String.get_int64_le o at)
     in
-    List.init (taken e) (fun i ->
+    List.init n (fun i ->
         let pb = lay.position_bytes in
         let pos = word pb (lay.positions + (pb * i)) in
         let w =
@@ -2482,13 +2459,12 @@ let entry_run e keys payload =
         in
         (word kw (lay.keys + (kw * i)), pos, w))
 
-(* sort.mli's entries: the first [taken e] entries, sorted stably by key, with
-   each one's index and payload word, by the block and by radix passes, counted
-   on the host or by a device word under a bound, a word past the bound or
-   negative included, through each of the six entries pipelines. *)
+(* sort.mli's entries: the entries sorted stably by key, with each one's index
+   and payload word, by the block and by radix passes, through each of the six
+   entries pipelines. *)
 let law_entries e =
   ignore (backend ());
-  let n = sized e and cap = 4096 in
+  let n = e.count and cap = 4096 in
   let radix = n > cap || e.epath = So.Radix in
   let kbytes =
     let rec go b =
@@ -2500,8 +2476,8 @@ let law_entries e =
   let pipeline ~radix:r ~wide:w k =
     n > 0 && e.payload && radix = r && (wide = w || not r) && e.ekeys = k
   in
-  cover "no entry" (taken e = 0);
-  cover "one entry" (taken e = 1);
+  cover "no entry" (n = 0);
+  cover "one entry" (n = 1);
   cover "a block" (not radix);
   cover "radix passes" radix;
   cover "the block's cap" (n = cap);
@@ -2512,13 +2488,6 @@ let law_entries e =
   cover "past 2^32 targets" (kbytes > 4);
   cover "no payload" (not e.payload);
   cover "8-byte positions" wide;
-  let device f = Option.fold ~none:false ~some:f e.bound in
-  cover "a device count of none" (device (fun _ -> taken e = 0));
-  cover "a device count at the bound" (device (fun b -> e.live = b));
-  cover "a device count below the bound, past a block"
-    (radix && device (fun b -> e.live >= 0 && e.live < b));
-  cover "a device count past the bound" (device (fun b -> e.live > b));
-  cover "a negative device count" (device (fun _ -> e.live < 0));
   cover "sort_block_entries_4" (pipeline ~radix:false ~wide:false Keys_32);
   cover "sort_block_entries_8" (pipeline ~radix:false ~wide:false Keys_64);
   cover "sort_scatter_entries_4" (pipeline ~radix:true ~wide:false Keys_32);
@@ -2532,13 +2501,11 @@ let law_entries e =
     (entry_reference e keys payload)
     (entry_run e keys payload)
 
-(* Entries about the block's cap and a few parts, of 1 to 8 key bytes; once in
-   three counted on the device, at 0, 1, the cap and its neighbours, the bound
-   and its neighbours, 3 past it, the greatest word and -1. *)
+(* Entries about the block's cap and a few parts, of 1 to 8 key bytes. *)
 let entry_cases =
   let open Gen in
   with_pp pp_entries
-    (let* n =
+    (let* count =
        frequency
          [
            (1, int_range 0 3);
@@ -2547,17 +2514,6 @@ let entry_cases =
            (3, int_range 4098 20000);
          ]
      in
-     let* bound =
-       frequency [ (2, constant None); (1, map Option.some (int_range 0 8)) ]
-     in
-     let* live =
-       match bound with
-       | None -> constant n
-       | Some _ ->
-           of_list
-             [ 0; 1; 4095; 4096; 4097; n - 1; n; n + 1; n + 3; max_int; -1 ]
-     in
-     let bound = Option.map (fun _ -> n) bound in
      let* ekeys = of_list [ So.Keys_32; Keys_64 ] in
      let+ targets =
        match ekeys with
@@ -2573,35 +2529,23 @@ let entry_cases =
        frequency
          [ (3, constant (So.Estimate : So.path)); (1, constant So.Radix) ]
      and+ eseed = nat in
-     {
-       ekeys;
-       targets;
-       live;
-       bound;
-       kdraw;
-       payload;
-       eparts;
-       ewide;
-       epath;
-       eseed;
-     })
+     { ekeys; targets; count; kdraw; payload; eparts; ewide; epath; eseed })
 
 (* Every cover of law_entries, so that each run reaches each of them. *)
 let entry_examples =
-  let e ?(keys = So.Keys_32) ?(targets = 1 lsl 20) ?bound ?(kdraw = K_random)
+  let e ?(keys = So.Keys_32) ?(targets = 1 lsl 20) ?(kdraw = K_random)
       ?(payload = true) ?(parts = 256) ?(wide = 32)
-      ?(path = (So.Estimate : So.path)) live =
+      ?(path = (So.Estimate : So.path)) count =
     {
       ekeys = keys;
       targets;
-      live;
-      bound;
+      count;
       kdraw;
       payload;
       eparts = parts;
       ewide = wide;
       epath = path;
-      eseed = live;
+      eseed = count;
     }
   in
   [
@@ -2613,13 +2557,6 @@ let entry_examples =
     e ~keys:Keys_64 ~targets:(1 lsl 40) ~payload:false 5000;
     e ~path:So.Radix ~kdraw:K_equal 100;
     e ~wide:12 ~targets:((1 lsl 24) + 1) 6000;
-    e ~bound:9000 0;
-    e ~bound:9000 9000;
-    e ~bound:9000 4097;
-    e ~bound:4096 4095;
-    e ~bound:9000 9003;
-    e ~bound:5000 max_int;
-    e ~bound:5000 (-1);
     e ~keys:Keys_64 ~targets:(1 lsl 40) 3000;
     e ~keys:Keys_64 ~targets:((1 lsl 32) + 1) 5000;
     e ~keys:Keys_64 ~targets:(1 lsl 40) ~wide:12 6000;
@@ -2642,9 +2579,7 @@ let test_entry_plans () =
     let out = region () and k = region () in
     let p = if payload then Some (region ()) else None in
     let own = Plan.mark b in
-    match
-      So.entries b keys ~targets ~count:(So.Host count) ?payload:p ~out k
-    with
+    match So.entries b keys ~targets ~count ?payload:p ~out k with
     | Error _ -> what ^ ": declined"
     | Ok () -> (
         match Plan.finish_some b with
@@ -2688,8 +2623,8 @@ let test_entry_plans () =
     4097 below 1099511627776, payload: sort_count_8 5, sort_hist_8 1, sort_scatter_entries_8 5, zero 1; keys 0, positions 32776 of 4 bytes, payload 49168, 65560 bytes; 85760 bytes past them
     |}
 
-(* sort.mli's entries refuses a negative count or bound, no target, and 32-bit
-   keys past 2^32 targets. *)
+(* sort.mli's entries refuses a negative count, no target, and 32-bit keys past
+   2^32 targets. *)
 let test_entry_refusals () =
   let refused what count ~targets keys =
     raises_match ~msg:what
@@ -2699,14 +2634,9 @@ let test_entry_refusals () =
         let r = { So.slot = Plan.workspace b; at = 0 } in
         So.entries b keys ~targets ~count ~out:r r)
   in
-  refused "a negative count" (So.Host (-1)) ~targets:10 So.Keys_32;
-  refused "a negative bound"
-    (So.Device ({ So.slot = 0; at = 0 }, -1))
-    ~targets:10 So.Keys_32;
-  refused "no target" (So.Host 5) ~targets:0 So.Keys_32;
-  refused "32-bit keys past 2^32 targets" (So.Host 5)
-    ~targets:((1 lsl 32) + 1)
-    So.Keys_32
+  refused "a negative count" (-1) ~targets:10 So.Keys_32;
+  refused "no target" 5 ~targets:0 So.Keys_32;
+  refused "32-bit keys past 2^32 targets" 5 ~targets:((1 lsl 32) + 1) So.Keys_32
 
 (* Numbering *)
 

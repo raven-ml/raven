@@ -85,11 +85,6 @@ type region = { slot : int; at : int }
     [2{^32}], else 8. *)
 type keys = Keys_32 | Keys_64
 
-(** The type for the number of entries a sort takes: [Host c], or
-    [Device (r, bound)], the int64 word at [r] that an earlier launch of the
-    call writes, at most [bound]. *)
-type count = Host of int | Device of region * int
-
 type layout = {
   keys : int;
   positions : int;
@@ -116,47 +111,28 @@ val entries :
   Plan.builder ->
   keys ->
   targets:int ->
-  count:count ->
+  count:int ->
   ?payload:region ->
   out:region ->
   region ->
   (unit, Nx_array.answer) result
 (** [entries b k ~targets ~count ~payload ~out keys] adds to [b], after its
-    other launches, planned for {!Plan.gpu_of}[ b], those that sort the entries'
-    keys of width [k] at [keys], each below [targets], ascending and stable,
-    into [out] at {!layout}'s offsets for [count]'s bound: the sorted keys; each
-    one's index in [keys]; and where [payload] is given, payload's 4-byte word
-    at that index. A key at or past [targets] is not checked and sorts anywhere.
-    Under [Device (r, bound)], the entries are the first [max 0 (min c bound)],
-    [c] the signed word at [r] when the launches run; [out] past them is
-    unspecified, so a later launch that reads [out] reads the same word. The
-    launches read [keys], [payload] and the count and write none of them; [keys]
-    and [payload] must share no byte with [out]. The workspace they take past
-    [b]'s pieces is given back before [entries] returns ({!Plan.release}), and
-    [out] holds a pass's buffer until the last pass writes it. It adds no launch
-    where the count or bound is [0].
+    other launches, planned for {!Plan.gpu_of}[ b], those that sort the [count]
+    entries' keys of width [k] at [keys], each below [targets], ascending and
+    stable, into [out] at {!layout}'s offsets: the sorted keys; each one's index
+    in [keys]; and where [payload] is given, payload's 4-byte word at that
+    index. A key at or past [targets] is not checked and sorts anywhere. The
+    launches read [keys] and [payload] and write neither, and both must share no
+    byte with [out]. The workspace they take past [b]'s pieces is given back
+    before [entries] returns ({!Plan.release}), and [out] holds a pass's buffer
+    until the last pass writes it. It adds no launch where [count] is [0].
 
     It is [Error Declined] where one unit passes {!Plan.allowed}[ ()]; [b] then
     holds some of its launches.
 
-    Raises [Invalid_argument] if the count or bound is negative, if [targets] is
-    below 1 where the count or bound is positive, or if [k] is [Keys_32] and
-    [targets] is past [2{^32}]. *)
-
-type format
-(** The type for how an element's bits become its key: kernels/keys.h's format
-    of a dtype. *)
-
-val format : ('v, 's) Nx_array.Dtype.t -> format
-(** [format dt] is [dt]'s key format. *)
-
-val put_key :
-  Bytes.t -> at:int -> format -> descending:bool -> nan_greatest:bool -> unit
-(** [put_key w ~at f ~descending ~nan_greatest] writes the words of [f]'s keys
-    into [w] from word [at], in {!Kernels.key_kind}'s order: the ascending keys,
-    or their complements where [descending]. Every NaN keys above every number
-    in ascending keys, and in descending ones below, or above where
-    [nan_greatest]: a scatter's [Min] keeps the least number or a NaN. *)
+    Raises [Invalid_argument] if [count] is negative, if [targets] is below 1
+    where [count] is positive, or if [k] is [Keys_32] and [targets] is past
+    [2{^32}]. *)
 
 (**/**)
 

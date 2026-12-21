@@ -218,8 +218,9 @@ let format (type v s) (dt : (v, s) D.t) =
    one. *)
 let ebytes f = Int.max 1 (f.ebits / 8)
 
-let put_key w ~at f ~descending ~nan_greatest =
-  let set w i v = set w (at + i) v and set64 w i v = set64 w (at + i) v in
+(* Writes the words of [f]'s keys into the parameters [w]: the ascending keys,
+   or their complements where [descending]. *)
+let put_key w f ~descending =
   let bits = Int.min f.ebits 64 in
   let mask = if bits >= 64 then -1L else Int64.(pred (shift_left 1L bits)) in
   let sign = Int64.shift_left 1L (bits - 1) in
@@ -230,16 +231,16 @@ let put_key w ~at f ~descending ~nan_greatest =
     else if f.kbytes >= 8 then -1L
     else Int64.(pred (shift_left 1L (8 * f.kbytes)))
   in
-  set w K.key_kind f.kind;
-  set w K.key_ebits f.ebits;
-  set w K.key_kbytes f.kbytes;
-  set64 w K.key_nan_abs nan_abs;
-  set64 w K.key_kmask (if descending && nan_greatest then 0L else mask);
-  set64 w K.key_flip (if float || signed then sign else 0L);
-  set64 w K.key_flip_signed
+  set w K.sort_kind f.kind;
+  set w K.sort_ebits f.ebits;
+  set w K.sort_kbytes f.kbytes;
+  set64 w K.sort_nan_abs nan_abs;
+  set64 w K.sort_kmask mask;
+  set64 w K.sort_flip (if float || signed then sign else 0L);
+  set64 w K.sort_flip_signed
     (if float then mask else if signed then sign else 0L);
-  set64 w K.key_dmask_lo dmask_lo;
-  set64 w K.key_dmask_hi (if descending && f.kbytes = 16 then -1L else 0L)
+  set64 w K.sort_dmask_lo dmask_lo;
+  set64 w K.sort_dmask_hi (if descending && f.kbytes = 16 then -1L else 0L)
 
 (* Kernels by width *)
 
@@ -403,9 +404,8 @@ let zero c p bytes =
    the values are stored where given, their first byte [skew] bits into its
    32-bit word. Counts and positions take 64 bits where [wide], their low words
    carrying at bit [carry]; the slices' offsets take 64-bit divisions where
-   [huge]. A slice holds the device word at [limit]'s elements where given and
-   fewer than [n], and the positions are stored as 32 bits where [narrow]. An
-   entries sort's [payload] words go from the first place to the second. *)
+   [huge]. The positions are stored as 32 bits where [narrow]. An entries sort's
+   [payload] words go from the first place to the second. *)
 type sort = {
   f : format;
   descending : bool;
@@ -428,7 +428,6 @@ type sort = {
   carry : int;
   huge : bool;
   axes : place option;
-  limit : place option;
   narrow : bool;
   payload : (place * place) option;
 }
@@ -438,7 +437,6 @@ let flags t =
   lor (if Option.is_some t.order then K.sort_ordered else 0)
   lor (if t.wide then K.sort_wide else 0)
   lor (if t.huge then K.sort_huge else 0)
-  lor (if Option.is_some t.limit then K.sort_limited else 0)
   lor if t.narrow then K.sort_narrow else 0
 
 (* The kept axes' words, an axis's extent, divisor and three strides. *)
@@ -470,12 +468,11 @@ let axes_constant b kept =
    more. *)
 let words k t ~extra =
   let w = Plan.words k in
-  put_key w ~at:K.sort_key t.f ~descending:t.descending ~nan_greatest:false;
+  put_key w t.f ~descending:t.descending;
   set w K.sort_x t.x.at;
   Option.iter (fun v -> set w K.sort_values v.at) t.values;
   set w K.sort_positions t.positions.at;
   Option.iter (fun o -> set w K.sort_order o.at) t.order;
-  Option.iter (fun l -> set w K.sort_limit l.at) t.limit;
   set w K.sort_keep t.keep;
   set w K.sort_flags (flags t lor extra);
   set w K.sort_carry t.carry;
@@ -506,8 +503,7 @@ let ranged w ~first ~stop =
 let x_refs t =
   read K.sort_x t.x
   :: (match t.order with Some o -> [ read K.sort_order o ] | None -> [])
-  @ (match t.axes with Some a -> [ read K.sort_axes a ] | None -> [])
-  @ match t.limit with Some l -> [ read K.sort_limit l ] | None -> []
+  @ match t.axes with Some a -> [ read K.sort_axes a ] | None -> []
 
 (* The refs of a launch that writes [t]'s values and positions. *)
 let out_refs t =
@@ -1330,7 +1326,6 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
         carry = k;
         huge = huge ~count kept;
         axes = axes_constant b kept;
-        limit = None;
         narrow = false;
         payload = None;
       }
@@ -1462,7 +1457,6 @@ let order b ~keys ~bits ~count ~n ~values ~positions =
         carry = k;
         huge = huge ~count kept;
         axes = axes_constant b kept;
-        limit = None;
         narrow = false;
         payload = None;
       }
@@ -1475,7 +1469,6 @@ let order b ~keys ~bits ~count ~n ~values ~positions =
 (* Entries *)
 
 type keys = Keys_32 | Keys_64
-type count = Host of int | Device of region * int
 
 type layout = {
   keys : int;
@@ -1527,11 +1520,7 @@ let entries_bytes k ~payload ~count =
     + piece (tiles * 256 * entry)
     + piece stride
 
-let entries b k ~targets ~count ?payload ~out keys =
-  (* The plan sizes for [n] entries: the host's count, or the bound. *)
-  let n, limit =
-    match count with Host c -> (c, None) | Device (r, bound) -> (bound, Some r)
-  in
+let entries b k ~targets ~count:n ?payload ~out keys =
   if n < 0 then invalid_arg "Nx_metal.Sort.entries: count";
   if n > 0 && targets < 1 then invalid_arg "Nx_metal.Sort.entries: targets";
   if k = Keys_32 && targets > 1 lsl 32 then
@@ -1575,7 +1564,6 @@ let entries b k ~targets ~count ?payload ~out keys =
         carry;
         huge = false;
         axes = None;
-        limit;
         narrow = lay.position_bytes = 4;
         payload = Option.map (fun p -> (p, part lay.payload)) payload;
       }
@@ -1726,7 +1714,6 @@ let unique ~gpu ~ids ~first ~counts ~count keys =
             carry = Atomic.get wide_bound;
             huge = false;
             axes = None;
-            limit = None;
             narrow = false;
             payload = None;
           }

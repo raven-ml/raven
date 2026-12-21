@@ -44,14 +44,20 @@
    digits adds once a distinct digit of a SIMD-group, by the lowest lane
    of the digit's peers (device.h's nx_peers).
 
-   Keys. An element's key is keys.h's, a NaN's all ones, a complex128's
-   at twice a complex64's width. A descending sort complements the keys:
-   an ascending stable sort of them gives the reversed order with equal
-   elements in increasing position. */
+   Keys. An element's key is an unsigned integer in the contract's order:
+   an unsigned integer its bits; a signed one its bits with the sign
+   flipped; a boolean 1 where not zero; a float its bits with every bit
+   flipped where the sign is set and the sign flipped elsewhere, so -0 sits
+   below +0, and every NaN, a magnitude past [nan_abs], [kmask], above
+   +inf and equal; a complex number its real part's key above its
+   imaginary part's, [kmask] where either is a NaN. A descending sort
+   complements the keys: an ascending stable sort of them gives the
+   reversed order with equal elements in increasing position. The format
+   is the launch's words, the same for every element, so its branches are
+   uniform. */
 
 #include "device.h"
 #include "values.h"
-#include "keys.h"
 
 using namespace metal;
 
@@ -73,7 +79,6 @@ struct sort_words {
   device ulong *cand_p;
   device const long *order;
   constant long *axes;
-  device const ulong *limit;
   ulong keep;
   ulong flags;
   ulong pass;
@@ -125,7 +130,6 @@ NX_FIELD(sort_words, cand, NX_SORT_CAND);
 NX_FIELD(sort_words, cand_p, NX_SORT_CAND_P);
 NX_FIELD(sort_words, order, NX_SORT_ORDER);
 NX_FIELD(sort_words, axes, NX_SORT_AXES);
-NX_FIELD(sort_words, limit, NX_SORT_LIMIT);
 NX_FIELD(sort_words, keep, NX_SORT_KEEP);
 NX_FIELD(sort_words, flags, NX_SORT_FLAGS);
 NX_FIELD(sort_words, pass, NX_SORT_PASS);
@@ -254,7 +258,48 @@ static inline uint kbyte(u128 k, uint p) {
   return uint((p < 8 ? k.lo : k.hi) >> (8 * (p & 7))) & 255;
 }
 
-/* A complex128's key, keys.h's for a complex64's at twice its width. */
+static inline bool fnan32(uint b, uint nan_abs) {
+  return (b & 0x7FFFFFFFu) > nan_abs;
+}
+static inline uint fkey32(uint b) {
+  return (b & 0x80000000u) != 0 ? ~b : b | 0x80000000u;
+}
+static inline bool fnan64(ulong b, ulong nan_abs) {
+  return (b & 0x7FFFFFFFFFFFFFFFul) > nan_abs;
+}
+static inline ulong fkey64(ulong b) {
+  return (b >> 63) != 0 ? ~b : b | (1ul << 63);
+}
+
+/* A real element's key is its bits xored with [flip_signed] where its
+   sign is set and [flip] where not, or [kmask] where its magnitude is past
+   [nan_abs]: the flips are the sign and all ones for a float, the sign
+   twice for a signed integer, zero for the others, and [nan_abs] all ones
+   for every non-float. A boolean's bits are first 1 where not zero. */
+static inline uint key_of(constant sort_words &w, uint b) {
+  if (w.kind == NX_SORT_BOOL) b = b != 0 ? 1u : 0u;
+  const uint sign = 1u << (uint(w.ebits) - 1);
+  const uint flip = (b & sign) != 0 ? uint(w.flip_signed) : uint(w.flip);
+  const uint k = (b & ~sign) > uint(w.nan_abs) ? uint(w.kmask) : b ^ flip;
+  return k ^ uint(w.dmask_lo);
+}
+
+static inline ulong key_of(constant sort_words &w, ulong b) {
+  ulong k;
+  if (w.kind == NX_SORT_COMPLEX) {
+    const uint re = uint(b), im = uint(b >> 32), nan = uint(w.nan_abs);
+    k = fnan32(re, nan) || fnan32(im, nan)
+            ? w.kmask
+            : ulong(fkey32(re)) << 32 | ulong(fkey32(im));
+  } else {
+    const ulong sign = 1ul << 63;
+    const ulong flip = (b & sign) != 0 ? w.flip_signed : w.flip;
+    k = (b & ~sign) > w.nan_abs ? w.kmask : b ^ flip;
+  }
+  return k ^ w.dmask_lo;
+}
+
+/* A complex128's key, a complex64's at twice its width. */
 static inline u128 key_of(constant sort_words &w, u128 e) {
   u128 k;
   if (fnan64(e.lo, w.nan_abs) || fnan64(e.hi, w.nan_abs)) {
@@ -378,17 +423,6 @@ static inline void put_el(device uchar *b, uint, ulong i, u128 e) {
    sub-byte one. */
 static inline uint ebytes(constant sort_words &w) {
   return max(1u, uint(w.ebits) / 8);
-}
-
-/* The elements a slice holds: [n], or under NX_SORT_LIMITED the signed
-   device word at [limit] where it is less, none where it is negative. The
-   launches are sized by [n]; a unit past the live elements counts and
-   moves none of them, but still takes its ticket and writes its counts, as
-   zeros, so that the combines read no stale column. */
-static inline ulong live_n(constant sort_words &w) {
-  if ((w.flags & NX_SORT_LIMITED) == 0) return w.n;
-  const long c = long(*w.limit);
-  return c <= 0 ? 0 : min(w.n, ulong(c));
 }
 
 /* Slices */
@@ -546,7 +580,7 @@ static inline void block_sort(constant sort_words &w, constant entry_words *x,
   } else {
     s0 = unit * w.per;
     slices = uint(min(w.per, w.count - s0));
-    v = slices == 1 ? uint(live_n(w)) : slices * n;
+    v = slices * n;
   }
   device const uchar *ce = w.cand + s0 * CAP * eb;
   device const ulong *cp = w.cand_p + s0 * CAP;
@@ -702,8 +736,7 @@ static inline void hist_pass(constant sort_words &w, threadgroup uchar *mem,
   const long ox = slice_at(w, s).x;
   threadgroup_barrier(mem_flags::mem_threadgroup);
 
-  const ulong live = live_n(w);
-  const ulong lo = c * NX_SORT_CHUNK, hi = min(live, lo + NX_SORT_CHUNK);
+  const ulong lo = c * NX_SORT_CHUNK, hi = min(w.n, lo + NX_SORT_CHUNK);
   for (ulong i0 = lo; i0 < hi; i0 += ST) {
     const ulong i = i0 + t;
     const bool valid = i < hi;
@@ -739,7 +772,7 @@ static inline void hist_pass(constant sort_words &w, threadgroup uchar *mem,
     const ulong k = wide ? nx_carried(bin[0], bin[1], uint(w.carry)) : bin[0];
     if (t == 0) flag[1] = 0;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (k == live) flag[1] = 1;
+    if (k == w.n) flag[1] = 1;
     ulong all;
     const ulong place = nx_group_excl64(k, t, buf, all);
     if (wide) {
@@ -800,7 +833,7 @@ static inline void count_pass(constant sort_words &w, threadgroup uchar *mem,
   threadgroup_barrier(mem_flags::mem_threadgroup);
 
   const ulong lo = part * w.span * TILE;
-  const ulong hi = min(live_n(w), (part + 1) * w.span * TILE);
+  const ulong hi = min(w.n, (part + 1) * w.span * TILE);
   for (ulong i0 = lo; i0 < hi; i0 += ST) {
     const ulong i = i0 + t;
     const bool valid = i < hi;
@@ -949,12 +982,11 @@ static inline void scatter_pass(constant sort_words &w,
   device uint *dv = nullptr;
   if (PAYLOAD && !tn.first) sv = (device const uint *)(tn.se + x->vat);
   if (PAYLOAD && !tn.final) dv = (device uint *)(tn.de + x->vat);
-  const ulong live = live_n(w);
   const ulong t0 = part * w.span, t1 = min(w.tiles, (part + 1) * w.span);
   for (ulong tile = t0; tile < t1; tile++) {
     const ulong l0 = tile * TILE;
-    if (l0 >= live) break;
-    const uint valid = uint(min(ulong(TILE), live - l0));
+    if (l0 >= w.n) break;
+    const uint valid = uint(min(ulong(TILE), w.n - l0));
     T e[TN];
     P pos[TN];
     uint pay[TN];

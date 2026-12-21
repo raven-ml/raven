@@ -4640,42 +4640,42 @@ let words = function
   | Fft_step_p16 -> 32
   | Fft_side_p8 -> 32
   | Fft_side_p16 -> 32
-  | Sort_block_4 -> 89
-  | Sort_block_8 -> 89
-  | Sort_block_16 -> 89
-  | Sort_hist_4 -> 89
-  | Sort_hist_8 -> 89
-  | Sort_hist_16 -> 89
-  | Sort_count_4 -> 89
-  | Sort_count_8 -> 89
-  | Sort_count_16 -> 89
-  | Sort_scatter_4 -> 89
-  | Sort_scatter_8 -> 89
-  | Sort_scatter_16 -> 89
-  | Sort_scatter_wide_4 -> 89
-  | Sort_scatter_wide_8 -> 89
-  | Sort_scatter_wide_16 -> 89
-  | Sort_block_entries_4 -> 92
-  | Sort_block_entries_8 -> 92
-  | Sort_scatter_entries_4 -> 92
-  | Sort_scatter_entries_8 -> 92
-  | Sort_scatter_entries_wide_4 -> 92
-  | Sort_scatter_entries_wide_8 -> 92
-  | Sort_round_4 -> 89
-  | Sort_round_8 -> 89
-  | Sort_round_16 -> 89
-  | Sort_gather_4 -> 89
-  | Sort_gather_8 -> 89
-  | Sort_gather_16 -> 89
-  | Sort_run_4_256 -> 89
-  | Sort_run_4_512 -> 89
-  | Sort_run_4_1024 -> 89
-  | Sort_run_8_256 -> 89
-  | Sort_run_8_512 -> 89
-  | Sort_run_16_256 -> 89
-  | Sort_merge_4 -> 89
-  | Sort_merge_8 -> 89
-  | Sort_merge_16 -> 89
+  | Sort_block_4 -> 88
+  | Sort_block_8 -> 88
+  | Sort_block_16 -> 88
+  | Sort_hist_4 -> 88
+  | Sort_hist_8 -> 88
+  | Sort_hist_16 -> 88
+  | Sort_count_4 -> 88
+  | Sort_count_8 -> 88
+  | Sort_count_16 -> 88
+  | Sort_scatter_4 -> 88
+  | Sort_scatter_8 -> 88
+  | Sort_scatter_16 -> 88
+  | Sort_scatter_wide_4 -> 88
+  | Sort_scatter_wide_8 -> 88
+  | Sort_scatter_wide_16 -> 88
+  | Sort_block_entries_4 -> 91
+  | Sort_block_entries_8 -> 91
+  | Sort_scatter_entries_4 -> 91
+  | Sort_scatter_entries_8 -> 91
+  | Sort_scatter_entries_wide_4 -> 91
+  | Sort_scatter_entries_wide_8 -> 91
+  | Sort_round_4 -> 88
+  | Sort_round_8 -> 88
+  | Sort_round_16 -> 88
+  | Sort_gather_4 -> 88
+  | Sort_gather_8 -> 88
+  | Sort_gather_16 -> 88
+  | Sort_run_4_256 -> 88
+  | Sort_run_4_512 -> 88
+  | Sort_run_4_1024 -> 88
+  | Sort_run_8_256 -> 88
+  | Sort_run_8_512 -> 88
+  | Sort_run_16_256 -> 88
+  | Sort_merge_4 -> 88
+  | Sort_merge_8 -> 88
+  | Sort_merge_16 -> 88
   | Unique_count -> 26
   | Unique_heads -> 26
   | Unique_rank -> 26
@@ -5578,24 +5578,13 @@ let sort_signed = 1
 let sort_float = 2
 let sort_bool = 3
 let sort_complex = 4
-let key_kind = 0
-let key_ebits = 1
-let key_kbytes = 2
-let key_nan_abs = 3
-let key_kmask = 4
-let key_flip = 5
-let key_flip_signed = 6
-let key_dmask_lo = 7
-let key_dmask_hi = 8
-let key_words = 9
 let sort_store = 1
 let sort_ordered = 2
 let sort_candidates = 4
 let sort_wide = 8
 let sort_huge = 16
 let sort_final = 32
-let sort_limited = 64
-let sort_narrow = 128
+let sort_narrow = 64
 let sort_axis_extent = 0
 let sort_axis_div = 1
 let sort_axis_sx = 2
@@ -5618,47 +5607,45 @@ let sort_cand = 11
 let sort_cand_p = 12
 let sort_order = 13
 let sort_axes = 14
-let sort_limit = 15
-let sort_keep = 16
-let sort_flags = 17
-let sort_pass = 18
-let sort_first = 19
-let sort_end = 20
-let sort_units = 21
-let sort_units_div = 22
-let sort_tiles = 23
-let sort_span = 24
-let sort_stride = 25
-let sort_per = 26
-let sort_pbytes = 27
-let sort_carry = 28
-let sort_skew = 29
-let sort_key = 30
-let sort_kind = 30
-let sort_ebits = 31
-let sort_kbytes = 32
-let sort_nan_abs = 33
-let sort_kmask = 34
-let sort_flip = 35
-let sort_flip_signed = 36
-let sort_dmask_lo = 37
-let sort_dmask_hi = 38
-let sort_n = 39
-let sort_n_div = 40
-let sort_count = 41
-let sort_sx = 42
-let sort_sv = 43
-let sort_sp = 44
-let sort_off_x = 45
-let sort_off_v = 46
-let sort_off_p = 47
-let sort_kept = 48
-let sort_held = 49
-let sort_words = 89
-let entry_payload = 89
-let entry_payload_out = 90
-let entry_vat = 91
-let entry_words = 92
+let sort_keep = 15
+let sort_flags = 16
+let sort_pass = 17
+let sort_first = 18
+let sort_end = 19
+let sort_units = 20
+let sort_units_div = 21
+let sort_tiles = 22
+let sort_span = 23
+let sort_stride = 24
+let sort_per = 25
+let sort_pbytes = 26
+let sort_carry = 27
+let sort_skew = 28
+let sort_kind = 29
+let sort_ebits = 30
+let sort_kbytes = 31
+let sort_nan_abs = 32
+let sort_kmask = 33
+let sort_flip = 34
+let sort_flip_signed = 35
+let sort_dmask_lo = 36
+let sort_dmask_hi = 37
+let sort_n = 38
+let sort_n_div = 39
+let sort_count = 40
+let sort_sx = 41
+let sort_sv = 42
+let sort_sp = 43
+let sort_off_x = 44
+let sort_off_v = 45
+let sort_off_p = 46
+let sort_kept = 47
+let sort_held = 48
+let sort_words = 88
+let entry_payload = 88
+let entry_payload_out = 89
+let entry_vat = 90
+let entry_words = 91
 let sort_bin = 2
 let sort_bin_wide = 4
 let sort_select_bins = 256
