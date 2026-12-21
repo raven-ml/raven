@@ -586,3 +586,88 @@ let stored (Nx.P x) =
         let s = Bytes.create 1 in
         Rig.Buffer.blit_to_bytes b i s 0 1;
         Bytes.get s 0) )
+
+(* Partial files *)
+
+(* The partial file "part" of [whole] that holds the bytes [held] marks, added
+   in pieces of at most 61 bytes, so that a chunk often spans several. *)
+let partial whole held =
+  let n = String.length whole in
+  let rec from i p =
+    if i = n then p
+    else if not held.(i) then from (i + 1) p
+    else begin
+      let j = ref i in
+      while !j < n && held.(!j) && !j - i < 61 do
+        incr j
+      done;
+      from !j (Nx_io.Partial.add p ~at:i (String.sub whole i (!j - i)))
+    end
+  in
+  from 0 (Nx_io.Partial.v ~name:"part" ~length:n)
+
+(* [fill whole p rs] is [p] holding [whole]'s bytes of the ranges [rs]. *)
+let fill whole p rs =
+  List.fold_left
+    (fun p (at, n) -> Nx_io.Partial.add p ~at (String.sub whole at n))
+    p rs
+
+(* What a call did: returned, lacked ranges, or raised, its message past its
+   file's name. *)
+type 'a outcome =
+  | Done of 'a
+  | Lacks of (int * int) list
+  | Raised of string
+  | Refused of string
+
+let past name m =
+  let prefix = name ^ ": " in
+  let k = String.length prefix in
+  if not (String.starts_with ~prefix m) then
+    failf "%S does not start with %S" m prefix;
+  String.sub m k (String.length m - k)
+
+let outcome name f =
+  match f () with
+  | Ok x -> Done x
+  | Error (`Missing rs) -> Lacks rs
+  | Error (`Malformed m) -> Raised (past name m)
+  | exception Invalid_argument m -> Refused m
+
+let outcomes t =
+  let pp ppf = function
+    | Done x -> Format.fprintf ppf "Done %a" (Testable.pp t) x
+    | Lacks rs ->
+        Format.fprintf ppf "Lacks [%s]"
+          (String.concat "; "
+             (List.map (fun (a, n) -> Printf.sprintf "(%d, %d)" a n) rs))
+    | Raised m -> Format.fprintf ppf "Raised %S" m
+    | Refused m -> Format.fprintf ppf "Refused %S" m
+  in
+  let equal a b =
+    match (a, b) with
+    | Done x, Done y -> Testable.equal t x y
+    | Done _, _ | _, Done _ -> false
+    | _ -> a = b
+  in
+  Testable.make ~pp ~equal
+
+let raised = function Raised _ -> true | _ -> false
+
+(* [rs] is a list of ranges of a file of [n] bytes in normal form: not empty,
+   each of a byte or more, sorted, apart, and lacking from [held]. *)
+let check_ranges ~held n rs =
+  if rs = [] then failf "no range";
+  ignore
+    (List.fold_left
+       (fun prev (at, len) ->
+         if len <= 0 || at < prev || at + len > n then
+           failf "range (%d, %d) after byte %d, in %d bytes" at len prev n;
+         for i = at to at + len - 1 do
+           if held.(i) then failf "range (%d, %d) holds byte %d" at len i
+         done;
+         at + len + 1)
+       0 rs
+      : int)
+
+let hold held rs = List.iter (fun (at, n) -> Array.fill held at n true) rs

@@ -128,23 +128,6 @@ let windows =
 
 (* Partial files *)
 
-(* The partial file "part" of [whole] that holds the bytes [held] marks, added
-   in pieces of at most 61 bytes. *)
-let partial whole held =
-  let n = String.length whole in
-  let rec from i p =
-    if i = n then p
-    else if not held.(i) then from (i + 1) p
-    else begin
-      let j = ref i in
-      while !j < n && held.(!j) && !j - i < 61 do
-        incr j
-      done;
-      from !j (P.add p ~at:i (String.sub whole i (!j - i)))
-    end
-  in
-  from 0 (P.v ~name:"part" ~length:n)
-
 (* The partial file "part" that holds all of [whole], in pieces that start at
    byte 0 and at each of [starts]. *)
 let cut whole starts =
@@ -155,48 +138,6 @@ let cut whole starts =
     | _ -> p
   in
   from (P.v ~name:"part" ~length:n) (List.sort_uniq compare (0 :: n :: starts))
-
-let fill whole p rs =
-  List.fold_left (fun p (at, n) -> P.add p ~at (String.sub whole at n)) p rs
-
-(* What a call did, its message past its file's name. *)
-type 'a outcome =
-  | Done of 'a
-  | Lacks of (int * int) list
-  | Raised of string
-  | Refused of string
-
-let past name m =
-  let prefix = name ^ ": " in
-  let k = String.length prefix in
-  if not (String.starts_with ~prefix m) then
-    failf "%S does not start with %S" m prefix;
-  String.sub m k (String.length m - k)
-
-let outcome name f =
-  match f () with
-  | Ok x -> Done x
-  | Error (`Missing rs) -> Lacks rs
-  | Error (`Malformed m) -> Raised (past name m)
-  | exception Invalid_argument m -> Refused m
-
-let outcomes t =
-  let pp ppf = function
-    | Done x -> Format.fprintf ppf "Done %a" (Testable.pp t) x
-    | Lacks rs ->
-        Format.fprintf ppf "Lacks [%s]"
-          (String.concat "; "
-             (List.map (fun (a, n) -> Printf.sprintf "(%d, %d)" a n) rs))
-    | Raised m -> Format.fprintf ppf "Raised %S" m
-    | Refused m -> Format.fprintf ppf "Refused %S" m
-  in
-  let equal a b =
-    match (a, b) with
-    | Done x, Done y -> Testable.equal t x y
-    | Done _, _ | _, Done _ -> false
-    | _ -> a = b
-  in
-  Testable.make ~pp ~equal
 
 let paths = outcomes (pair (list string) (list string))
 let named (gs, ds) = (List.map H.Group.path gs, List.map H.path ds)
@@ -295,22 +236,6 @@ let whole_of d =
   in
   (map_done named ds, w)
 
-let check_ranges ~held n rs =
-  if rs = [] then failf "no range";
-  ignore
-    (List.fold_left
-       (fun prev (at, len) ->
-         if len <= 0 || at < prev || at + len > n then
-           failf "range (%d, %d) after byte %d, in %d bytes" at len prev n;
-         for i = at to at + len - 1 do
-           if held.(i) then failf "range (%d, %d) holds byte %d" at len i
-         done;
-         at + len + 1)
-       0 rs
-      : int)
-
-let hold held rs = List.iter (fun (at, n) -> Array.fill held at n true) rs
-
 (* [call p], then [call] of [p] given the ranges each call names, until one
    names none, its outcome then and the partial file: each call's ranges are
    bytes of [whole] that [held] lacks, and a second call names them again.
@@ -334,8 +259,8 @@ let settle ~rounds ~held whole p call =
     | o -> (o, p)
   in
   loop p
+
 let decode_of p = outcome "part" (fun () -> Nx_io.Hdf5.decode_partial p)
-let raised = function Raised _ -> true | _ -> false
 
 (* A file whose signature is flipped, which raises, held whole: drawn, about one
    case in ten raises. *)
