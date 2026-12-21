@@ -57,12 +57,12 @@ let write b (f : D.field) v =
 (* A descriptor's bytes and patches while it is written. *)
 type writing = { b : Bytes.t; mutable patches : patch list }
 
-(* Sets the field [f], which starts a byte if [v] is a slot, to [(v + add) lsr
-   shift]: a known value in the bytes, a slot as a patch, its field zero in the
-   bytes. *)
 let unsigned v =
   if v < 0 then invalid_argf "Qmd: %d, expected an unsigned integer" v
 
+(* Sets the field [f], which starts a byte if [v] is a slot, to [(v + add) lsr
+   shift]: a known value in the bytes, a slot as a patch, its field zero in the
+   bytes. *)
 let field w (f : D.field) ?(add = 0) ?(shift = 0) = function
   | Int v ->
       unsigned v;
