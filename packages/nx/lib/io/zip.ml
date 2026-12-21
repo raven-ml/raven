@@ -80,18 +80,6 @@ type out_file = {
   deflate : Lz.Encoder.t Lazy.t;
 }
 
-let safe_name name =
-  let length = String.length name in
-  length > 0
-  && name.[0] <> '/'
-  && (not (String.contains name '\\'))
-  && (not (String.contains name '\x00'))
-  && (not (length >= 2 && name.[1] = ':'))
-  && List.for_all
-       (fun component ->
-         component <> "" && component <> "." && component <> "..")
-       (String.split_on_char '/' name)
-
 let checked_add context a b =
   if a < 0 || b < 0 || a > max_int - b then
     Fail.malformedf "ZIP %s is too large" context;
@@ -339,22 +327,24 @@ let validate_local_entry data ~central_offset entry =
     | Some finish -> (payload, finish)
     | None -> Fail.malformedf "invalid ZIP data descriptor for %S" entry.name
 
-(* [validate_entries data ~central_offset entries] is each of [entries] with the
-   offset of its data, once their names are found distinct and their records
+(* [locate data ~central_offset records] is the entry of each of [records], and
+   each by its name, once their names are found distinct and their local records
    disjoint. *)
-let validate_entries data ~central_offset entries =
-  let names = Hashtbl.create ~random:true (List.length entries) in
-  List.iter
-    (fun entry ->
-      if Hashtbl.mem names entry.name then
-        Fail.malformedf "duplicate ZIP entry %S" entry.name;
-      Hashtbl.add names entry.name ())
-    entries;
+let locate data ~central_offset records =
+  let names = Hashtbl.create ~random:true (List.length records) in
   let located =
-    List.map (fun e -> (e, validate_local_entry data ~central_offset e)) entries
+    List.map
+      (fun record ->
+        if Hashtbl.mem names record.name then
+          Fail.malformedf "duplicate ZIP entry %S" record.name;
+        let data, finish = validate_local_entry data ~central_offset record in
+        let entry = { record; data } in
+        Hashtbl.add names record.name entry;
+        (entry, finish))
+      records
   in
   let spans =
-    List.map (fun (e, (_, finish)) -> (e.local_offset, finish)) located
+    List.map (fun (e, finish) -> (e.record.local_offset, finish)) located
     |> List.sort (fun (left, _) (right, _) -> Int.compare left right)
   in
   let rec disjoint previous_end = function
@@ -365,7 +355,7 @@ let validate_entries data ~central_offset entries =
         disjoint finish rest
   in
   disjoint 0 spans;
-  List.map (fun (record, (data, _)) -> { record; data }) located
+  (List.map fst located, names)
 
 let open_in file =
   let file = Storage.host file in
@@ -383,10 +373,8 @@ let open_in file =
   in
   if central_offset > eocd || central_size > eocd - central_offset then
     Fail.malformedf "ZIP central directory overlaps its end record";
-  let entries = parse_entries data ~count ~central_size ~central_offset in
-  let entries = validate_entries data ~central_offset entries in
-  let names = Hashtbl.create ~random:true (List.length entries) in
-  List.iter (fun e -> Hashtbl.add names e.record.name e) entries;
+  let records = parse_entries data ~count ~central_size ~central_offset in
+  let entries, names = locate data ~central_offset records in
   { file; entries; names }
 
 let entries archive = archive.entries
@@ -563,8 +551,18 @@ let write_entry archive w header (data : bytes) =
 let max_name = 0xffff
 
 let valid_name name =
-  safe_name name && String.is_valid_utf_8 name
-  && String.length name + String.length npy_suffix <= max_name
+  let length = String.length name in
+  length > 0
+  && length + String.length npy_suffix <= max_name
+  && String.is_valid_utf_8 name
+  && name.[0] <> '/'
+  && (not (String.contains name '\\'))
+  && (not (String.contains name '\x00'))
+  && (not (length >= 2 && name.[1] = ':'))
+  && List.for_all
+       (fun component ->
+         component <> "" && component <> "." && component <> "..")
+       (String.split_on_char '/' name)
 
 (* Every entry has ZIP64 sizes and offset and the archive a ZIP64 end record, as
    numpy's np.savez writes them, so that no reader takes a 32-bit field at its
