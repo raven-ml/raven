@@ -3,26 +3,38 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Double-word numbers.
+(** Real numbers held as pairs of floats.
 
-    A value of type [('s, 'd) t] is an array of real numbers on the device set
-    ['d], each held as the sum [hi + lo] of two floats of the format ['s], with
-    [hi] that sum rounded to nearest. It carries 106 significand bits at float64
-    and 48 at float32. Bounds use [u], the format's unit roundoff, and hold
-    where operands and results are zero or of magnitude between [2^-969] and
-    [2^969] at float64 ([2^-102] and [2^102] at float32), where every error term
-    is a normal float. A number whose sum is infinite or NaN is held as that sum
-    with a zero [lo]. Where the float operation on the [hi] words is not finite,
-    the result is that float with a zero [lo]. Comparisons of non-finite numbers
-    compare [hi], so NaN compares false. A zero result is [+0], but where the
-    float operation on the [hi] words gives a zero, whose sign it has: [x - x]
-    is [+0], [-0 * x] is [-0] and the floor of [-0] is [-0].
+    A {e double-word number} is the sum [hi + lo] of two floats of one format,
+    its {e words}, with [hi] that sum rounded to nearest. It carries 106
+    significand bits at float64 and 48 at float32, where one float carries 53
+    and 24. A value of type [('s, 'd) t] is an array of such numbers of the
+    format ['s] on the device set ['d]. It holds what a float rounds away, as a
+    time over centuries to a picosecond or the running total of a long sum. The
+    sum of the floats [x], each addition's rounding error kept, is
+
+    {[
+    Nx_wide.hi (Nx_wide.sum (Nx_wide.v x))
+    ]}
 
     Operations broadcast as nx's arithmetic does and compute where their
-    operands lie. Each is a fixed program of nx's elementwise operations, with
-    every sum and product rounded once as written. The derivative of a result's
-    {!hi}, as rune takes one, is that of the operation on real numbers, rounded;
-    a {!floor}'s is 0, at an integer too. *)
+    operands lie. Each is a fixed program of nx's operations, with every sum and
+    product rounded once as written. The derivative of a result's {!hi}, as rune
+    takes one, is that of the operation on real numbers, rounded; a {!floor}'s
+    is 0, at an integer too.
+
+    {b Bounds.} Each operation states the bound of its error in [u], the
+    format's unit roundoff. The bounds hold where operands and results are zero
+    or of magnitude between [2^-969] and [2^969] at float64 ([2^-102] and
+    [2^102] at float32), where every error term is a normal float.
+
+    {b Infinities, NaN and zeros.} A number whose sum is infinite or NaN is held
+    as that sum with a zero [lo]. Where the float operation on the [hi] words is
+    not finite, the result is that float with a zero [lo]. Comparisons of
+    non-finite numbers compare [hi], so NaN compares false. A zero result is
+    [+0], but where the float operation on the [hi] words gives a zero, whose
+    sign it has: [x - x] is [+0], [-0 * x] is [-0] and the floor of [-0] is
+    [-0]. *)
 
 type ('s, 'd) t
 (** The type for arrays of double-word numbers of the float format ['s] on the
