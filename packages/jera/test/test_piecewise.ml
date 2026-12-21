@@ -488,8 +488,10 @@ let hermite_tests =
           +. ((s3 -. s2) *. h *. m.(i + 1))
         in
         let p = Piecewise.hermite (vec x) ~values:(vec y) ~slopes:(vec m) in
-        (* A cubic of values up to max |y| + max |m|: 64 ε of that. *)
-        let bound = 64. *. epsilon_float *. (largest y +. largest m) in
+        (* A cubic of values up to max |y| + max |m|: 64 ε of that, or of the
+           least normal float, below which a rounding errs by a fixed amount. *)
+        let size = Float.max min_float (largest y +. largest m) in
+        let bound = 64. *. epsilon_float *. size in
         equal
           (Oracle.tensor ~abs:bound ())
           (vec (Array.map hermite pts))
