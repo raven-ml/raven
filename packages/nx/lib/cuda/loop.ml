@@ -1493,10 +1493,12 @@ let row_term_strides w (o : operand) =
    [carrier] over [ops.(0)], its rows' segments of [seg] terms, [fin]
    their outputs' put: rows where its terms step by one, columns where its
    rows do and a segment holds at most {!K.loop_plain_tall} blocks; else none.
-   Rows: a group takes up to 16 blocks of an output; an output of more
-   blocks takes several groups, whose values lie in the workspace from
-   byte 0, and a ticket. Columns: a group takes a segment of 32 rows, all
-   its blocks. It also gives the workspace's and the tickets' bytes. *)
+   Rows: a thread takes a row of at most {!K.loop_plain_short} terms;
+   else a cell of 16 threads takes a block, a group up to 16 blocks of an
+   output; an output of more blocks takes several groups, whose values lie
+   in the workspace from byte 0, and a ticket. Columns: a group takes a
+   segment of 32 rows, all its blocks. It also gives the workspace's and
+   the tickets' bytes. *)
 let plain_launch w ops dsts ~nslots ~rk ~carrier ~seg ~fin ~work ~tickets =
   let rows, terms = rows_terms w in
   let sr, st = row_term_strides w ops.(0) in
@@ -1505,7 +1507,8 @@ let plain_launch w ops dsts ~nslots ~rk ~carrier ~seg ~fin ~work ~tickets =
   let columns = st <> 1 in
   if columns && (sr <> 1 || nb > K.loop_plain_tall) then None
   else
-    let cells = K.loop_threads / K.loop_lanes in
+    let short = (not columns) && terms <= K.loop_plain_short && seg >= terms in
+    let cells = K.loop_threads / if short then 1 else K.loop_lanes in
     let rec pow2 x = if x >= nb then x else pow2 (2 * x) in
     let g = if columns then 1 else Int.min cells (pow2 1) in
     let m = if columns then 1 else ceil_div nb g in

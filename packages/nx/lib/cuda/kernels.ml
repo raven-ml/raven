@@ -664,6 +664,7 @@ let loop_plain_carries = 7
 let loop_staged_scan = 8
 let loop_plain_chunk = 2048
 let loop_plain_tall = 16
+let loop_plain_short = 64
 let loop_look = 512
 let loop_pad = 7
 let loop_binary = 32

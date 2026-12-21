@@ -95,9 +95,10 @@ enum { NX_ZERO_THREADS = 256 };
    a block; a scan its chunks of NX_LOOP_CHUNK terms. A state in the
    workspace takes NX_LOOP_STATE 32-bit words. A plain reduction merges
    its groups' values in LDS NX_LOOP_PLAIN_CHUNK at a time, and takes
-   columns of at most NX_LOOP_PLAIN_TALL blocks. A plain scan's wave
-   of NX_LOOP_WAVE work-items passes its chunks through NX_LOOP_TILE bytes
-   of LDS where it tiles. */
+   columns of at most NX_LOOP_PLAIN_TALL blocks, a work-item a row of at
+   most NX_LOOP_PLAIN_SHORT terms. A plain scan's wave of NX_LOOP_WAVE
+   work-items passes its chunks through NX_LOOP_TILE bytes of LDS where it
+   tiles. */
 enum {
   NX_LOOP_WORDS = 512,
   NX_LOOP_THREADS = 256,
@@ -108,6 +109,7 @@ enum {
   NX_LOOP_STATE = 8,
   NX_LOOP_PLAIN_CHUNK = 2048,
   NX_LOOP_PLAIN_TALL = 16,
+  NX_LOOP_PLAIN_SHORT = 64,
   NX_LOOP_WAVE = 32,
   NX_LOOP_TILE = 4096,
 };

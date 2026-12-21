@@ -1454,13 +1454,13 @@ let row_term_strides w (o : operand) =
    [carrier] over [ops.(0)] into [dsts], its rows' segments of [seg]
    terms, [fin] their outputs' put: rows where its terms step by one,
    columns where its rows do and a segment holds at most
-   {!K.loop_plain_tall} blocks; else none. Rows: a group takes up to 16
-   blocks of an output, or one block where a reduction's blocks are
-   fewer than a group's work-items, which spreads them over as many
-   groups; a scan's chunk totals do not spread, so a scan's workspace
-   stays its totals. An output of more blocks than its group takes
-   several groups, whose values lie in the workspace from byte
-   [partials], and a ticket.
+   {!K.loop_plain_tall} blocks; else none. Rows: a work-item takes a row
+   of at most {!K.loop_plain_short} terms; else a group takes up to 16
+   blocks of an output, or one block where a reduction's blocks are fewer
+   than a group's work-items, which spreads them over as many groups; a
+   scan's chunk totals do not spread, so a scan's workspace stays its
+   totals. An output of more blocks than its group takes several groups,
+   whose values lie in the workspace from byte [partials], and a ticket.
    Any power-of-two blocks a group give the same pairwise tree.
    Columns: a group takes a segment of 32 rows, all its blocks. It also
    gives the byte the workspace's values end. *)
@@ -1477,7 +1477,12 @@ let plain_launch w ops dsts ~nslots ~targets ~rk ~carrier ~seg ~fin
     let spread =
       (not columns) && fin = K.loop_put && outputs * nb < K.loop_threads
     in
-    let cells = if spread then 1 else K.loop_threads / K.loop_lanes in
+    let short = (not columns) && terms <= K.loop_plain_short && seg >= terms in
+    let cells =
+      if short then K.loop_threads
+      else if spread then 1
+      else K.loop_threads / K.loop_lanes
+    in
     let rec pow2 x = if x >= nb then x else pow2 (2 * x) in
     let g = if columns then 1 else Int.min cells (pow2 1) in
     let m = if columns then 1 else ceil_div nb g in

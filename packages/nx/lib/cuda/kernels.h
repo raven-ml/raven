@@ -795,13 +795,15 @@ enum {
    chunk, then a ticket and a count, in the tickets; a look-back folds
    NX_LOOP_LOOK totals at a time through the shared memory after the chunks.
    A plain reduction's group merges an output's groups NX_LOOP_PLAIN_CHUNK
-   at a time; its columns take NX_LOOP_PLAIN_TALL blocks at most. */
+   at a time; its columns take NX_LOOP_PLAIN_TALL blocks at most, and a
+   thread takes a row of NX_LOOP_PLAIN_SHORT terms at most. */
 enum {
   NX_LOOP_MAP, NX_LOOP_REDUCE, NX_LOOP_SCAN, NX_LOOP_NETWORK, NX_LOOP_CARRIES,
   NX_LOOP_PLAIN, NX_LOOP_PLAIN_SCAN, NX_LOOP_PLAIN_CARRIES, NX_LOOP_STAGED_SCAN
 };
 #define NX_LOOP_PLAIN_CHUNK 2048
 #define NX_LOOP_PLAIN_TALL 16
+#define NX_LOOP_PLAIN_SHORT 64
 #define NX_LOOP_LOOK 512
 
 /* A descriptor's words: its dtype, then whether it is padded << 8 and its

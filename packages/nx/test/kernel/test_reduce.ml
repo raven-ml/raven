@@ -2701,6 +2701,8 @@ let law_cpu_bits ~scans (b : Support.backend) (c : case) =
       (c.axes.(0) < Array.length s - 1)
   end
   else begin
+    cover "a row of 2 to 16 terms, a thread's" (terms >= 2 && terms <= 16);
+    cover "a thread's row past 16 terms" (terms > 16 && terms <= 64);
     cover "past one block of terms" (terms > 1024);
     cover "past 64 blocks, several groups an output"
       ((not c.scan) && terms > 64 * 1024)

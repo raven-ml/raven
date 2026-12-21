@@ -1396,7 +1396,9 @@ __device__ void reduce_mode(const u64 *w, int E, int V) {
    in shared memory; an output of several groups leaves each group's value
    in the workspace, and the group that takes its ticket last merges them
    by the same tree, in shared memory, in aligned chunks of
-   NX_LOOP_PLAIN_CHUNK.
+   NX_LOOP_PLAIN_CHUNK. A row of at most NX_LOOP_PLAIN_SHORT terms is a
+   thread's, its lanes in registers, so that no lane idles on a short row
+   and a thread holds a row's loads in flight.
 
    Columns, where neighbouring outputs lie side by side: a group takes 32
    of them, a warp reading a row's 32 at once, thread t of warp w holding
@@ -1746,6 +1748,65 @@ __device__ void plain_rows(const u64 *w, int ct, int rk, int ld, int carrier,
   }
 }
 
+/* Short rows: a thread takes an output of [R] terms, at most
+   NX_LOOP_PLAIN_SHORT, its 16 lanes in registers, lane c folding terms c,
+   c + 16, ... in turn, as a cell's lane c does. A lane of no term holds
+   the identity, which leaves the lane it meets as it was, so the lanes'
+   tree over the least power of two [P] at least R, at most 16, is the
+   cell's tree over 16, term for term. */
+template <class T, class S = T, int DT = -1>
+__device__ void short_at(const u64 *w, int ct, int rk, int carrier,
+                         const S *x, int64_t O, int R, int P, int64_t so,
+                         u64 id) {
+  T e = as<T>(held{id, 0});
+  for (int64_t o = (int64_t)blockIdx.x * TB + threadIdx.x; o < O;
+       o += (int64_t)gridDim.x * TB) {
+    T v[16];
+#pragma unroll
+    for (int c = 0; c < 16; c++) v[c] = e;
+    for (int j = 0; j < R; j += 16)
+#pragma unroll
+      for (int c = 0; c < 16; c++)
+        if (j + c < R) {
+          T t;
+          if constexpr (DT < 0) t = __ldg(x + o * so + j + c);
+          else t = nx_bits_to_float(DT, __ldg(x + o * so + j + c));
+          v[c] = plain_at<T>(rk, v[c], t);
+        }
+#pragma unroll
+    for (int h = 8; h > 0; h /= 2)
+      if (h < P)
+#pragma unroll
+        for (int c = 0; c < h; c++) v[c] = plain_at<T>(rk, v[c], v[c + h]);
+    plain_out(w, ct, carrier, o, of<T>(v[0]).lo);
+  }
+}
+
+__device__ __noinline__ void plain_short(const u64 *w, int ct, int rk, int ld,
+                                         int carrier, const uint8_t *x,
+                                         int64_t O, int R, int64_t so) {
+  u64 id = plain_id(ct, rk);
+  int P = 1;
+  while (P < R && P < 16) P *= 2;
+#define NARROW(D)                                                              \
+  if (ld == D) {                                                               \
+    short_at<float, uint16_t, D>(w, ct, rk, carrier, (const uint16_t *)x, O,  \
+                                 R, P, so, id);                                \
+    return;                                                                    \
+  }
+  NARROW(NX_BFLOAT16)
+  NARROW(NX_FLOAT16)
+#undef NARROW
+  switch (ct) {
+#define CASE(C, T)                                                             \
+  case C:                                                                      \
+    short_at<T>(w, ct, rk, carrier, (const T *)x, O, R, P, so, id);            \
+    return;
+    PLAIN_TYPES(CASE)
+#undef CASE
+  }
+}
+
 /* Columns: the [O] columns' terms from [x], column o's term t at
    o + t S, of [R] terms in segments of [SEG], output o segs + the
    segment. A group takes a segment of 32 columns at a time. */
@@ -1803,7 +1864,9 @@ __device__ __noinline__ void plain_mode(const u64 *w) {
   int64_t SEG = (int64_t)w[NX_LOOP_SEGMENT], segs = (int64_t)w[NX_LOOP_SEGMENTS];
   int64_t so, st;
   row_strides(w, d, so, st);
-  if (st == 1)
+  if (st == 1 && R <= NX_LOOP_PLAIN_SHORT && SEG >= R)
+    plain_short(w, ct, rk, ld, carrier, x, O, (int)R, so);
+  else if (st == 1)
     plain_rows(w, ct, rk, ld, carrier, x, es, O, R, so, SEG, segs,
                (int)w[NX_LOOP_GROUP], (int64_t)w[NX_LOOP_GROUPS]);
   else plain_columns(w, ct, rk, ld, carrier, x, es, O / segs, R, st, SEG, segs);

@@ -1210,6 +1210,7 @@ let loop_chunk = 4096
 let loop_state = 8
 let loop_plain_chunk = 2048
 let loop_plain_tall = 16
+let loop_plain_short = 64
 let loop_wave = 32
 let loop_tile = 4096
 let loop_used = 0
