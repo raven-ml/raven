@@ -335,15 +335,17 @@ of each module regenerated alone since `TINYGRAD` last moved.
 `gen/generate.py` runs each generator in a fresh interpreter, with a scrubbed
 environment, and makes each golden in a process forked from it, so that no
 golden sees the state another left in tinygrad, such as its buffer numbering.
-It runs against the tinygrad checkout `_tinygrad_next` of the main
-working tree, which must be clean and at the commit the script pins: a golden
-is the output of unmodified tinygrad. No golden needs a GPU or its toolchain:
-the compilers of Metal and CUDA renderers are stand-ins with the real ones'
-cache keys that compile nothing. `codegen/prepare` runs a host kernel, so it
-needs a `clang` on `PATH`. tinygrad folds a sine, a logarithm and the
-powers with the host's C library, so goldens are recorded on Linux with glibc:
-another C library moves the few that fold one in its last bits. No Python runs
-at test time. To regenerate:
+It runs against the tinygrad checkout `_tinygrad_next` of the main working
+tree, which must be clean and at the commit the script pins: a golden is the
+output of unmodified tinygrad. `--tinygrad DIR` names another checkout: in a
+new repository, `git fetch --depth 1 https://github.com/tinygrad/tinygrad.git
+COMMIT`, `COMMIT` being `TINYGRAD`, then `git checkout FETCH_HEAD`, gives one.
+No golden needs a GPU or its toolchain: the compilers of Metal and CUDA
+renderers are stand-ins with the real ones' cache keys that compile nothing.
+`codegen/prepare` runs a host kernel, so it needs a `clang` on `PATH`. tinygrad
+folds a sine, a logarithm and the powers with the host's C library, so goldens
+are recorded on Linux with glibc: another C library moves the few that fold one
+in its last bits. No Python runs at test time. To regenerate:
 
 1. `uv run packages/tolk/test/gen/generate.py --check` writes nothing,
    prints the diff of every golden that would change, and fails if one would.
