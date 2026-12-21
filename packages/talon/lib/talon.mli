@@ -1524,7 +1524,8 @@ module Expr : sig
   (** [rank a] is the 1-based rank of [a]'s value among the frame's non-null
       values in talon's total order, ties taking the lowest rank (SQL's [RANK]),
       as [int64], and null where [a] is null. An extension type needs an ordered
-      declaration. *)
+      declaration. A tie's mean rank, which rank statistics take, comes from two
+      counts of {!Nx.searchsorted}. *)
 
   (** {2:windows Windows}
 

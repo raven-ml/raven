@@ -15,8 +15,21 @@
     the quote, whether a header names the columns, and the text that means null)
     and its columns, each a name and the talon type its fields read as. {!sniff}
     infers a format from a file's first records, {!val-format} states one,
-    {!with_type} changes the type a column reads as, and {!pp_format} prints a
-    format.
+    {!with_type} changes the type a column reads as, {!schema} gives its
+    columns' names and types, and {!pp_format} prints a format.
+
+    This reads the CSV text of [r] with its column [source_id] as text, whatever
+    type sniffing infers for it. {!sniff} leaves [r] where it was, so {!decode}
+    reads the whole input:
+
+    {[
+    let read r =
+      let ( let* ) = Result.bind in
+      let* f = Talon_csv.sniff r in
+      Talon_csv.decode
+        (Talon_csv.with_type "source_id" (Talon.Type.Any Talon.Type.string) f)
+        r
+    ]}
 
     {1:syntax Syntax}
 

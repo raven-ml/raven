@@ -7,6 +7,12 @@ sphere, keeps the nearest candidate and reports what stays unmatched. It uses
 the terms of [Expressions and Frames](02-expressions-and-frames.md) and
 [Joins](03-joins.md).
 
+The match here is written as a join, to show range joins and expressions at
+work. For catalogues held as arrays of positions, the contrib package ymir
+gives the match as one call: `Ymir.Direction.pairs` gives every pair of
+directions of two catalogues within an angle, with its separation, and
+`Ymir.Direction.reciprocal` keeps the pairs that are each other's nearest.
+
 The fixtures hold six sources of an optical catalogue, `gaia`, and six of an
 infrared one, `wise`. Positions `ra` and `dec` are in degrees. `parallax` and
 its error are in milliarcseconds, `g`, `bp` and `rp` are optical magnitudes,
