@@ -5,12 +5,12 @@ Each one is its own dune project with its own version and opam metadata.
 `ymir`, `jord`, `alda` and `mynd` keep their own
 `CHANGES.md`.
 
-| Package                   | What it does                                          |
-| ------------------------- | ----------------------------------------------------- |
-| [**ymir**](ymir/)         | Astronomy: units, frames, FITS, photometry, cosmology |
-| [**jord**](jord/)         | Earth observation: systems, grids, warps, products    |
-| [**alda**](alda/)         | Signals: windows, spectra, filters, resampling        |
-| [**mynd**](mynd/)         | Images: colour, sampling, resizing, filters, masks    |
+| Package                   | What it does                                                         |
+| ------------------------- | -------------------------------------------------------------------- |
+| [**ymir**](ymir/)         | Astronomy: units, frames, cross-matches, FITS, photometry, cosmology |
+| [**jord**](jord/)         | Earth observation: systems, grids, warps, products                   |
+| [**alda**](alda/)         | Signals: windows, spectra, filters, resampling                       |
+| [**mynd**](mynd/)         | Images: colour, sampling, resizing, median and other filters, masks  |
 
 ## Policy
 

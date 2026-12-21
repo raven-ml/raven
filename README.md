@@ -69,12 +69,12 @@ let () = Hugin.(line ~x:(num x) ~y:(num y) () |> save "sine.png")
 
 Packages in [`contrib/`](contrib/) build against every change to the core and release on their own schedule.
 
-|     | Package                               | Like      | What it does                                          |
-| --- | ------------------------------------- | --------- | ----------------------------------------------------- |
-|     | [**ymir**](contrib/ymir/)             | Astropy   | Astronomy: units, frames, FITS, photometry, cosmology |
-|     | [**jord**](contrib/jord/)             | rasterio  | Earth observation: systems, grids, warps, products    |
-|     | [**alda**](contrib/alda/)             | SciPy     | Signals: windows, spectra, filters, resampling        |
-|     | [**mynd**](contrib/mynd/)             | Pillow    | Images: colour, sampling, resizing, filters, masks    |
+|     | Package                               | Like      | What it does                                                         |
+| --- | ------------------------------------- | --------- | -------------------------------------------------------------------- |
+|     | [**ymir**](contrib/ymir/)             | Astropy   | Astronomy: units, frames, cross-matches, FITS, photometry, cosmology |
+|     | [**jord**](contrib/jord/)             | rasterio  | Earth observation: systems, grids, warps, products                   |
+|     | [**alda**](contrib/alda/)             | SciPy     | Signals: windows, spectra, filters, resampling                       |
+|     | [**mynd**](contrib/mynd/)             | Pillow    | Images: colour, sampling, resizing, median and other filters, masks  |
 
 ## Getting started
 
