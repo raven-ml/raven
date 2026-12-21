@@ -23,13 +23,18 @@ type queue = {
   count : int; (* its elements *)
 }
 
+(* What the GSP lays out once it runs. *)
+type started = {
+  stat : queue;
+  cmd_read : Window.t; (* the GSP's position in [cmd] *)
+  stat_read : Window.t; (* the process's position in [stat] *)
+}
+
 type t = {
   cmd : queue;
   stat_window : Window.t;
   doorbell : Window.t;
-  mutable stat : queue option;
-  mutable cmd_read : Window.t option; (* the GSP's position in [cmd] *)
-  mutable stat_read : Window.t option; (* the process's position in [stat] *)
+  mutable started : started option;
   mutable seq : int;
   mutable taken : int; (* the elements of the message [next] last read *)
   mutable read_fn : int; (* its function, or [-1] *)
@@ -55,9 +60,7 @@ let create w ~doorbell =
     cmd = { w = cmd; count };
     stat_window;
     doorbell;
-    stat = None;
-    cmd_read = None;
-    stat_read = None;
+    started = None;
     seq = 0;
     taken = 0;
     read_fn = -1;
@@ -67,18 +70,21 @@ let create w ~doorbell =
 let header w f = Window.get32 w (fst f)
 
 let ready q =
-  match q.stat with
+  match q.started with
   | Some _ -> true
   | None ->
       Window.barrier ();
       if header q.stat_window H.entry_off <> entries_at then false
       else begin
         (* Each reader keeps its position in the other queue's header page. *)
-        q.stat_read <- Some (Window.sub q.cmd.w (header q.cmd.w H.rx_hdr_off) 4);
-        q.cmd_read <-
-          Some (Window.sub q.stat_window (header q.stat_window H.rx_hdr_off) 4);
-        q.stat <-
-          Some { w = q.stat_window; count = header q.stat_window H.msg_count };
+        let stat = q.stat_window in
+        q.started <-
+          Some
+            {
+              stat = { w = stat; count = header stat H.msg_count };
+              cmd_read = Window.sub stat (header stat H.rx_hdr_off) 4;
+              stat_read = Window.sub q.cmd.w (header q.cmd.w H.rx_hdr_off) 4;
+            };
         true
       end
 
@@ -105,7 +111,9 @@ let send ?(call = false) q fn body =
   let records = Rpc.records ~seq:q.seq fn body in
   let last = List.length records - 1 in
   let counts = List.map (fun e -> String.length e / element_size) records in
-  let used = match q.cmd_read with None -> 0 | Some r -> pending q.cmd r in
+  let used =
+    match q.started with None -> 0 | Some s -> pending q.cmd s.cmd_read
+  in
   if used + List.fold_left ( + ) 0 counts >= q.cmd.count then false
   else begin
     List.iteri
@@ -124,8 +132,8 @@ let send ?(call = false) q fn body =
   end
 
 let next q =
-  match (q.stat, q.stat_read) with
-  | Some stat, Some read ->
+  match q.started with
+  | Some { stat; stat_read = read; _ } ->
       Window.barrier ();
       let rp = Window.get32 read 0 in
       if rp = header stat.w H.write_ptr then None
@@ -146,14 +154,14 @@ let next q =
         q.read_fn <- (match r with Ok m -> m.fn | Error _ -> -1);
         Some r
       end
-  | _ -> invalid_arg "Msgq.next: the GSP has not started its queue"
+  | None -> invalid_arg "Msgq.next: the GSP has not started its queue"
 
 (* Nothing allocates from the read of the position to its write, nor polls
    between the write and the owed function's clear, when the message is the
    owed call's answer. *)
 let consume q =
-  match (q.stat, q.stat_read) with
-  | Some stat, Some read ->
+  match q.started with
+  | Some { stat; stat_read = read; _ } ->
       let rp = Window.get32 read 0 in
       Window.barrier ();
       Window.set32 read 0 ((rp + q.taken) mod stat.count);
@@ -161,6 +169,6 @@ let consume q =
       Window.barrier ();
       q.taken <- 0;
       q.read_fn <- -1
-  | _ -> invalid_arg "Msgq.consume: the GSP has not started its queue"
+  | None -> invalid_arg "Msgq.consume: the GSP has not started its queue"
 
 let owed q = q.owed
