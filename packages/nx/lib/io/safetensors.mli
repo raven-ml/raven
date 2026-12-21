@@ -29,9 +29,12 @@ val metadata : Rig.Buffer.t -> (string * string) list
     Raises {!Fail.Malformed} as {!load} does, and if a key is given twice. *)
 
 val header :
+  by:string ->
   ?metadata:(string * string) list ->
   (string * string * int array * int) list ->
   string
-(** [header ~metadata entries] is the header of a file of [metadata] (default
-    [[]]) and [entries], each a name, a dtype's code, a shape and a length in
-    bytes, whose data follows in that order. *)
+(** [header ~by ~metadata entries] is the header of a file of [metadata]
+    (default [[]]) and [entries], each a name, a dtype's code, a shape and a
+    length in bytes, whose data follows in that order.
+
+    Raises [Invalid_argument] naming [by] if it is longer than {!load} reads. *)

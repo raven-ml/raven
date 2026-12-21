@@ -540,6 +540,14 @@ let saves =
             (Exn.invalid_arg
                ~sub:("Nx_io.Safetensors.encode: the metadata " ^ what))
             (fun () -> unwritten (Nx_io.Safetensors.encode ~metadata a)));
+      (* The format's README: "there's a limit on the size of the header of
+         100MB". *)
+      test "a header past the format's 100 MB is refused before the save writes"
+        (fun () ->
+          let metadata = [ ("k", String.make 100_000_000 'v') ] in
+          invalid ~by:"Nx_io.Safetensors.encode" (fun () ->
+              unwritten
+                (Nx_io.Safetensors.encode ~metadata (Archive.of_list []))));
     ]
 
 let () = exit (run "nx.io SafeTensors" [ loads; metadata; saves ])

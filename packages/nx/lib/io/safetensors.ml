@@ -449,13 +449,13 @@ let load file =
 
 (* Writing *)
 
-(* [header ~metadata entries] is the header of a file of [metadata] and
+(* [header ~by ~metadata entries] is the header of a file of [metadata] and
    [entries], each a name, a dtype code, a shape and a length in bytes, whose
    data follows in that order. The metadata comes first, as the reference
    implementation writes it, sorted by key so that a save is deterministic,
    and not at all when empty. The JSON is padded with spaces to a multiple of
    8 bytes. *)
-let header ?(metadata = []) entries =
+let header ~by ?(metadata = []) entries =
   let field (pos, fields) (name, code, shape, length) =
     let shape = List.map (fun d -> `Int d) (Array.to_list shape) in
     let info =
@@ -481,6 +481,9 @@ let header ?(metadata = []) entries =
   in
   let json = Json.to_string (`Assoc fields) in
   let n = (String.length json + 7) / 8 * 8 in
+  if n > max_header then
+    Fail.invalid_argf "%s: a header of %d bytes, above the format's %d" by n
+      max_header;
   let b = Bytes.make (8 + n) ' ' in
   Bytes.set_int64_le b 0 (Int64.of_int n);
   Bytes.blit_string json 0 b 8 (String.length json);

@@ -531,7 +531,8 @@ module Safetensors : sig
       Raises [Invalid_argument] naming the entry if SafeTensors does not store
       its dtype, or if its name is not UTF-8 or is ["__metadata__"], the key of
       the file's metadata, and naming the key if [metadata] gives it twice or a
-      key or value is not UTF-8, before it writes. *)
+      key or value is not UTF-8, and if the header is longer than the 100 MB
+      {!decode} reads, before it writes. *)
 end
 
 (** {1:gguf GGUF} *)

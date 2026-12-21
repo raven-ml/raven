@@ -167,7 +167,7 @@ module Safetensors = struct
       |> List.stable_sort (fun (r, _, _, _) (r', _, _, _) -> Int.compare r' r)
     in
     let header =
-      Safetensors.header ~metadata
+      Safetensors.header ~by ~metadata
         (List.map
            (fun (_, name, code, Nx.P x) ->
              (name, code, Nx.shape x, Nx.nbytes x))
