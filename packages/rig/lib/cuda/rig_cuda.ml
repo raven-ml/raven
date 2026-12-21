@@ -243,8 +243,8 @@ type region = {
 let region home kind ~address ~handle = { kind; address; handle; home }
 
 let rec on_host = function
-  | Device | Own_word -> false
-  | Host | Word | Locked _ -> true
+  | Device -> false
+  | Host | Word | Own_word | Locked _ -> true
   | Peer k -> on_host k
 
 (* Opening *)
@@ -322,20 +322,17 @@ let find_symbol name =
 let claim held =
   protect held_lock @@ fun () ->
   let p = Atomic.get held in
-  if p > 0 || not (Atomic.compare_and_set held p taken) then
-    Error "the GPU has a device open; stop it first"
-  else if p = unheld then Ok ()
+  if p > 0 then Error "the GPU has a device open; stop it first"
   else
-    match ended (-p) with
-    | 1 -> Ok ()
-    | answer ->
-        Atomic.set held p;
-        if answer = 0 then
-          Error "the GPU still runs the work of a stopped device"
-        else
-          Error
-            "the GPU's context cannot be made current to ask whether a \
-             stopped device's work has ended"
+    match if p = unheld then 1 else ended (-p) with
+    | 1 ->
+        Atomic.set held taken;
+        Ok ()
+    | 0 -> Error "the GPU still runs the work of a stopped device"
+    | _ ->
+        Error
+          "the GPU's context cannot be made current to ask whether a stopped \
+           device's work has ended"
 
 (* Whether GPU [i] of [g], of primary context [c], addresses the GPU memory of
    GPU [j], of primary context [c'], after enabling the access. A failure is a
@@ -366,7 +363,6 @@ let copy = { Rig_edge.name = "COPY:0"; runs = [ Fill; Copy ] }
 
 let open_ ~word i =
   guarded "Rig_cuda.gpu" @@ fun () ->
-  if i < 0 then invalid_argf "Rig_cuda.gpu: GPU %d is negative" i;
   let* g = find_gpus () in
   let n = Array.length g.devices in
   if i >= n then
@@ -523,10 +519,9 @@ let alloc g (memory : Rig_edge.memory) n =
   | Mapped -> None
 
 let locate r =
-  let host = match r.kind with Own_word -> true | k -> on_host k in
   {
     Rig_edge.address = Some r.address;
-    host = (if host then Some r.handle else None);
+    host = (if on_host r.kind then Some r.handle else None);
     handle = Nativeint.of_int r.handle;
   }
 
