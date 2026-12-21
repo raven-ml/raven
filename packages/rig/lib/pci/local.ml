@@ -77,12 +77,16 @@ let unlink ms m =
   m.prev <- none;
   m.next <- none
 
-(* Takes [m] off [ms]: its address, now [-1], and [-1] if it had none. *)
+(* Takes [m] off [ms]: its address, now [-1], and [-1] if it had none. The
+   binding goes first: the table's search polls before it unbinds, and the
+   stores after it neither allocate nor poll. An exception in the search leaves
+   [m] bound and listed. After the unlink, it would leave [m] bound with no
+   neighbours, and a later [found] would unlink [m] again, emptying [ms]. *)
 let take_off ms m =
   let a = m.at in
+  if a >= 0 then Tables.Address.remove ms.by_at a;
   m.at <- -1;
   unlink ms m;
-  if a >= 0 then Tables.Address.remove ms.by_at a;
   a
 
 (* [m], made at [m.at], found by its address from now on. *)
