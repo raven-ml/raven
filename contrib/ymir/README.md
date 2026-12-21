@@ -2,11 +2,11 @@
 
 Astronomy for OCaml, built on [Nx](../../packages/nx/). Ymir gives tensors
 astronomical meaning: exact units and quantities, celestial frames and
-directions, FITS files, maps from pixels to the sky, aperture photometry on
-images, the background cosmology, and HEALPix maps with their spherical
-harmonics. Every function is a formula of nx operations, or for HEALPix's
-Legendre sums one `Rune.scan`, so rune batches, compiles and differentiates
-it with no rule of its own.
+directions, catalogue cross-matches, FITS files, maps from pixels to the
+sky, aperture photometry on images, the background cosmology, and HEALPix
+maps with their spherical harmonics. Every function is a formula of nx
+operations, or for HEALPix's Legendre sums one `Rune.scan`, so rune
+batches, compiles and differentiates it with no rule of its own.
 
 ## Quick start
 
@@ -62,6 +62,9 @@ The [examples](examples/) teach each part on small synthetic data.
   `Direction` holds batches of directions with their separations, position
   angles and rotations between frames, and converts them between the
   barycentre and the geocentre through light deflection and aberration.
+- **Cross-matching**: `Direction.pairs` matches two catalogues, every pair
+  of their directions within a radius with its separation, and
+  `Direction.reciprocal` keeps the pairs that are each other's nearest.
 - **HEALPix**: `Healpix` divides a frame's sphere into equal-area pixels
   at `nside` up to 2^29, numbered RING or NESTED: the pixel of each
   direction, pixel centres, corners and neighbours, and spherical harmonic
