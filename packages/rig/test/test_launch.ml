@@ -259,7 +259,7 @@ let patch_law c =
 (* Two submissions of 1 to 3 launches of [main] on one device, of 0 to 96 bytes
    of parameters each, and submits in turn: each of one of them, with values for
    each launch whose [params] are the first bytes of its parameters, as many as
-   it takes or fewer. *)
+   it takes or fewer, or, in a submit refused, a byte more for its last. *)
 type short_case = {
   sizes : int list array;
   submits : (int * Sub.args list) list;
@@ -308,10 +308,22 @@ let gen_short =
         v :: rest)
       sizes (constant [])
   in
+  (* A refused submit's last values are a byte too long, so its submit writes
+     the values before them first. *)
+  let refuse sizes vs =
+    let last = List.length sizes - 1 in
+    let n = List.nth sizes last in
+    List.mapi
+      (fun j (v : Sub.args) ->
+        if j < last then v else { v with params = Bytes.make (n + 1) '\255' })
+      vs
+  in
   let submit =
     let* k = int_range 0 1 in
-    let+ vs = values (if k = 0 then a else b) in
-    (k, vs)
+    let sizes = if k = 0 then a else b in
+    let* vs = values sizes in
+    let+ refused = frequency [ (3, constant false); (1, constant true) ] in
+    (k, if refused then refuse sizes vs else vs)
   in
   let+ submits = list ~size:(int_range 1 6) submit in
   { sizes = [| a; b |]; submits }
@@ -328,6 +340,23 @@ let after_headers =
   {
     sizes = [| [ 96 ]; [ 0; 0 ] |];
     submits = [ (1, [ v Bytes.empty; v Bytes.empty ]); (0, [ v Bytes.empty ]) ];
+  }
+
+(* A submit of 24 bytes into a launch of 24, then one of 20 bytes into a launch
+   of 20, whose padding, bytes 52 to 64, holds the first's bytes 52 to 56, then
+   one of no values into the launch of 24, which reads them as 0. *)
+let after_padding =
+  let v n =
+    {
+      Sub.groups = (1, 1, 1);
+      threads = (1, 1, 1);
+      shared = 0;
+      params = Bytes.make n '\001';
+    }
+  in
+  {
+    sizes = [| [ 20 ]; [ 24 ] |];
+    submits = [ (1, [ v 24 ]); (0, [ v 20 ]); (1, [ v 0 ]) ];
   }
 
 let short_device = fixture (fun () -> polled "short")
@@ -349,8 +378,8 @@ let overlaps (a, b) (c, d) = a < d && c < b
 
 (* Each launch reads its submit's values: its geometry, and the bytes the values
    passed, then 0 to the end of its parameters, whatever an earlier submit of
-   either submission passed and its driver wrote: Polled writes each block's
-   place. *)
+   either submission passed, refused or not, and its driver wrote: Polled writes
+   each block's place. A refused submit runs nothing. *)
 let short_law c =
   let d, p = short_device () in
   let image = functions d in
@@ -360,66 +389,88 @@ let short_law c =
   in
   let subs = Array.map make c.sizes in
   let longest = Array.map (fun s -> Array.make (List.length s) 0) c.sizes in
-  let last = ref None in
+  let last = ref None and refused = ref [] in
   ignore (P.launches p);
+  (* A submit refused writes the values before the last, which it refuses. *)
+  let refuse k sizes lens values =
+    let written =
+      List.filteri
+        (fun j _ -> j < List.length sizes - 1)
+        (List.map2 (fun s len -> (s + 32, s + 32 + len)) (starts sizes) lens)
+    in
+    let switched = match !last with Some (j, _) -> j <> k | None -> false in
+    cover "a submit refused after it wrote values, after the other submission"
+      (switched && List.exists (fun (a, b) -> a < b) written);
+    raises_match ~msg:"refused" Exn.invalid_arg (fun () ->
+        submit subs.(k) (Array.of_list values));
+    equal ~msg:"no launch" (list launch_t) [] (P.launches p);
+    refused := written @ !refused
+  in
+  let run k sizes lens values =
+    (* The bytes each launch reads as 0, past its values, and the bytes the
+       submit before, of the other submission, left other than 0: its headers,
+       and the values Polled wrote into its places. *)
+    let zeroed =
+      List.map2
+        (fun s (n, len) -> (s + 32 + len, s + 32 + n))
+        (starts sizes) (List.combine sizes lens)
+    in
+    let headers, places =
+      match !last with
+      | Some (j, last_lens) when j <> k ->
+          let at = starts c.sizes.(j) in
+          let place s n len =
+            let p = s + 32 + round16 n in
+            (p, p + len)
+          in
+          ( List.map (fun s -> (s, s + 32)) at,
+            List.map2
+              (fun s (n, len) -> place s n len)
+              at
+              (List.combine c.sizes.(j) last_lens) )
+      | _ -> ([], [])
+    in
+    let over written =
+      List.exists (fun z -> List.exists (overlaps z) written) zeroed
+    in
+    cover "a submit shorter than an earlier one of its submission"
+      (List.exists Fun.id
+         (List.mapi (fun j len -> len < longest.(k).(j)) lens));
+    cover "a submit after one of the other submission" (headers <> []);
+    cover "bytes read as 0 where the submit before had a header"
+      (over headers);
+    cover "bytes read as 0 where the driver placed the values before"
+      (over places);
+    cover "bytes read as 0 where a refused submit wrote values" (over !refused);
+    cover "values as long as the parameters"
+      (List.exists2 (fun n len -> n = len && n > 0) sizes lens);
+    cover "no values for some parameters"
+      (List.exists2 (fun n len -> len = 0 && n > 0) sizes lens);
+    List.iteri (fun j len -> longest.(k).(j) <- max longest.(k).(j) len) lens;
+    last := Some (k, lens);
+    refused := [];
+    Rig.Point.wait (submit subs.(k) (Array.of_list values));
+    let read n (v : Sub.args) =
+      let len = Bytes.length v.params in
+      {
+        P.groups = v.groups;
+        threads = v.threads;
+        shared = v.shared;
+        params = Bytes.to_string v.params ^ String.make (n - len) '\000';
+      }
+    in
+    equal ~msg:"the launches" (list launch_t)
+      (List.map2 read sizes values)
+      (P.launches p)
+  in
   List.iter
     (fun (k, values) ->
       let sizes = c.sizes.(k) in
-      let length (v : Sub.args) = Bytes.length v.params in
-      let lens = List.map length values in
-      (* The bytes each launch reads as 0, past its values, and the bytes the
-         submit before, of the other submission, left other than 0: its headers,
-         and the values Polled wrote into its places. *)
-      let zeroed =
-        List.map2
-          (fun s (n, len) -> (s + 32 + len, s + 32 + n))
-          (starts sizes) (List.combine sizes lens)
+      let lens =
+        List.map (fun (v : Sub.args) -> Bytes.length v.params) values
       in
-      let headers, places =
-        match !last with
-        | Some (j, last_lens) when j <> k ->
-            let at = starts c.sizes.(j) in
-            let place s n len =
-              let p = s + 32 + round16 n in
-              (p, p + len)
-            in
-            ( List.map (fun s -> (s, s + 32)) at,
-              List.map2
-                (fun s (n, len) -> place s n len)
-                at
-                (List.combine c.sizes.(j) last_lens) )
-        | _ -> ([], [])
-      in
-      let over written =
-        List.exists (fun z -> List.exists (overlaps z) written) zeroed
-      in
-      cover "a submit shorter than an earlier one of its submission"
-        (List.exists Fun.id
-           (List.mapi (fun j len -> len < longest.(k).(j)) lens));
-      cover "a submit after one of the other submission" (headers <> []);
-      cover "bytes read as 0 where the submit before had a header"
-        (over headers);
-      cover "bytes read as 0 where the driver placed the values before"
-        (over places);
-      cover "values as long as the parameters"
-        (List.exists2 (fun n len -> n = len && n > 0) sizes lens);
-      cover "no values for some parameters"
-        (List.exists2 (fun n len -> len = 0 && n > 0) sizes lens);
-      List.iteri (fun j len -> longest.(k).(j) <- max longest.(k).(j) len) lens;
-      last := Some (k, lens);
-      Rig.Point.wait (submit subs.(k) (Array.of_list values));
-      let read n (v : Sub.args) =
-        let len = Bytes.length v.params in
-        {
-          P.groups = v.groups;
-          threads = v.threads;
-          shared = v.shared;
-          params = Bytes.to_string v.params ^ String.make (n - len) '\000';
-        }
-      in
-      equal ~msg:"the launches" (list launch_t)
-        (List.map2 read sizes values)
-        (P.launches p))
+      if List.exists2 ( < ) sizes lens then refuse k sizes lens values
+      else run k sizes lens values)
     c.submits
 
 (* An entry ref's 8 bytes hold its function's value, over the bytes the values
@@ -437,6 +488,33 @@ let test_entry_overwrites () =
   equal ~msg:"over the values" (list string) expected (params_of (P.launches p));
   Rig.Point.wait (submit s [| one ~params:(words [ 7 ]) () |]);
   equal ~msg:"past the values" (list string) expected (params_of (P.launches p))
+
+(* A launch without refs reads 0 where the launch before it, of another
+   submission, held an entry ref, after one submit of that submission and after
+   two. The image is code, whose entries are not 0. *)
+let test_entry_cleared () =
+  let d, p = polled "entry-cleared" in
+  let image =
+    require_ok ~pp:Format.pp_print_string (Rig.Image.load d "code:64")
+  in
+  let main = fn image "main" in
+  let entry =
+    Sub.make d [| Sub.launch ~refs:[| Sub.entry main ~at:0 |] main ~params:16 |]
+  and plain = Sub.make d [| Sub.launch main ~params:16 |] in
+  let run s = Rig.Point.wait (submit s [| one () |]) in
+  let with_entry = [ le64 (Rig.Image.entry main) ^ le64 0 ]
+  and zeros = [ String.make 16 '\000' ] in
+  ignore (P.launches p);
+  not_equal ~msg:"main's entry" int 0 (Rig.Image.entry main);
+  run entry;
+  equal ~msg:"the entry" (list string) with_entry (params_of (P.launches p));
+  run plain;
+  equal ~msg:"after one submit" (list string) zeros (params_of (P.launches p));
+  run entry;
+  run entry;
+  ignore (P.launches p);
+  run plain;
+  equal ~msg:"after two submits" (list string) zeros (params_of (P.launches p))
 
 (* Lifetime *)
 
@@ -715,7 +793,7 @@ let tests =
         prop
           "a launch reads its submit's values and 0 past them, whatever an \
            earlier submit passed or its driver wrote"
-          ~examples:[ after_headers ] gen_short short_law;
+          ~examples:[ after_headers; after_padding ] gen_short short_law;
         cases
           ~id:(fun (msg, _, _) -> msg)
           "submit refuses values no launch takes, naming them" value_refusals
@@ -728,6 +806,10 @@ let tests =
       [
         test "an entry ref's bytes hold its function's value"
           test_entry_overwrites;
+        test
+          "a launch reads 0 where another submission's launch held an entry \
+           ref"
+          test_entry_cleared;
         test "an entry ref to another device's image is refused"
           test_entry_elsewhere;
       ];
