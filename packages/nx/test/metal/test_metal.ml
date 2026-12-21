@@ -37,11 +37,7 @@ let drawn st dt s =
   x
 
 let elements x = Support.elements (A.Any x)
-
-let backend () =
-  match Support.metal () with
-  | Some b -> b
-  | None -> skip ~reason:"no Metal GPU nx.metal computes on" ()
+let backend = S.backend
 
 let cost ?(bytes = 0) ?(lone = 0) ?(lones = 1) ?(ops = 0) ?(chain = 0) () =
   { Plan.bytes; lone; lones; ops; chain }

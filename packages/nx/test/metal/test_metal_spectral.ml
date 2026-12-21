@@ -19,10 +19,7 @@ module Support = Nx_kernels_support
 module Plan = Nx_metal.Plan
 module K = Nx_metal.Kernels
 
-(* A GPU of the family's fewest cores on which a group of each kernel has its
-   declared threads. *)
-let declared =
-  Plan.gpu ~cores:Plan.fewest_cores ~granted:(fun k _ -> K.threads k) ()
+let declared = Nx_metal_support.declared
 
 open Linalg_cases
 open Linalg_laws
@@ -37,13 +34,7 @@ let bounds =
     positive = true;
   }
 
-(* The machine's Metal GPU 0, opened at a test's first call; a test skips
-   without it. *)
-let metal () =
-  match Support.metal () with
-  | Some b -> b
-  | None -> skip ~reason:"no Metal GPU nx.metal computes on" ()
-
+let metal = Nx_metal_support.backend
 let floats = D.[ Any Float32; Any Complex64 ]
 let pp_dt = Format.asprintf "%a" pp_dtype
 

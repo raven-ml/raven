@@ -22,11 +22,7 @@ module S = Nx_metal_support
 open Elements
 open Index_cases
 
-let backend () =
-  match Support.metal () with
-  | Some b -> b
-  | None -> skip ~reason:"no Metal GPU nx.metal computes on" ()
-
+let backend = S.backend
 let some = function Some y -> [| y |] | None -> [||]
 
 (* The unit of each move or fill launch [ls] holds, in bits. *)

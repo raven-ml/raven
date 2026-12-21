@@ -43,13 +43,7 @@ let qr_fits c =
   && (64 + n + (n * n) + (n * (n - 1) / 2) + (n * q)) * e <= 32 * 1024
 
 let in_place c = c.how = Contiguous
-
-(* The machine's Metal GPU 0, opened at a test's first call; a test skips
-   without it. *)
-let metal () =
-  match Support.metal () with
-  | Some b -> b
-  | None -> skip ~reason:"no Metal GPU nx.metal computes on" ()
+let metal = Nx_metal_support.backend
 
 (* Declines *)
 

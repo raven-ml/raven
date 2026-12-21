@@ -23,10 +23,7 @@ let pp_any ppf (D.Any dt) = D.pp ppf dt
 let answer =
   Testable.make ~pp:Nx_array_support.pp_answer ~equal:(fun a b -> a = b)
 
-let backend () =
-  match Support.metal () with
-  | Some b -> b
-  | None -> skip ~reason:"no Metal GPU nx.metal computes on" ()
+let backend = S.backend
 
 (* Inputs
 

@@ -8,10 +8,13 @@
 
 (** {1:gpu The GPU} *)
 
-val device : unit -> Rig.t
-(** [device ()] is the device of {!Nx_kernels_support.metal}[ ()]: the machine's
-    Metal GPU 0, on which nx.metal computes. It skips the test where there is
+val backend : unit -> Nx_kernels_support.backend
+(** [backend ()] is {!Nx_kernels_support.metal}[ ()]: nx.metal on the machine's
+    Metal GPU 0, opened at the first call. It skips the test where there is
     none. *)
+
+val device : unit -> Rig.t
+(** [device ()] is the device of {!backend}[ ()]. *)
 
 val declared : Nx_metal.Plan.gpu
 (** [declared] is a GPU of {!Nx_metal.Plan.fewest_cores} cores on which a group
