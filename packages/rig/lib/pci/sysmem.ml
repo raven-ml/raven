@@ -192,7 +192,7 @@ type block = {
   at : int;
   file : file;
   off : int;
-  frame : int; (* the physical address of its first byte *)
+  mutable frame : int; (* the physical address of its first byte *)
   mutable users : int; (* bytes allocations and peers hold in it *)
 }
 
@@ -420,49 +420,66 @@ let join f bus =
 let release_range fd off n =
   Fail.bug "punching out a GPU's memory" (fun () -> punch fd off n)
 
-(* A new block at [at] of [root]'s file, its huge page mapped there. *)
+(* [b], which nothing holds, goes. Its page is unmapped and punched out while
+   [b] is listed, steps a free called again makes again whole; then [b] leaves
+   [blocks] as its offset becomes spare, the list cell made first, with nothing
+   between that allocates or polls. An exception before leaves [b] listed with
+   no user, for [ready] or [free_unheld] to finish, and never lists its offset
+   twice. *)
+let free_block b =
+  unmap_range b.at huge;
+  let f = b.file in
+  release_range f.fd b.off huge;
+  let spare = b.off :: f.spare in
+  Tables.Address.remove blocks b.at;
+  f.spare <- spare;
+  collect f
+
+(* A new block at [at] of [root]'s file, its huge page mapped there. The block
+   is listed before its page is taken, its offset made its own in the same step,
+   with nothing between that allocates or polls: a refusal frees it, and another
+   exception, an asynchronous one too, leaves it listed with no user, for
+   [ready] or [free_unheld] to free. Its frame is known once the page is
+   mapped. *)
 let new_block ~root ~bus at =
   let f = file_of ~root bus in
   join f bus;
   let off, spare =
     match f.spare with o :: rest -> (o, rest) | [] -> (f.size, [])
   in
+  let b = { at; file = f; off; frame = -1; users = 0 } in
+  Tables.Address.replace blocks at b;
+  f.spare <- spare;
+  f.size <- Int.max f.size (off + huge);
   (match allocate f.fd off huge with
   | () -> ()
-  | exception Unix.Unix_error (ENOSPC, _, _) -> raise Exhausted
+  | exception Unix.Unix_error (ENOSPC, _, _) ->
+      free_block b;
+      raise Exhausted
   | exception Unix.Unix_error (e, _, _) ->
+      free_block b;
       Fail.fail "%s"
         (with_remedy
            (strf "giving %s a huge page: %s" f.path (Unix.error_message e))
            (match e with EINVAL -> Some hugetlbfs | _ -> None)));
-  f.spare <- spare;
-  f.size <- Int.max f.size (off + huge);
-  let give_back () =
-    release_range f.fd off huge;
-    f.spare <- off :: f.spare
-  in
   (match map_file f.fd off at huge with
   | _ -> ()
   | exception Unix.Unix_error (ENOMEM, _, _) ->
-      give_back ();
+      free_block b;
       raise Exhausted
   | exception Unix.Unix_error (e, _, _) ->
-      give_back ();
+      free_block b;
       Fail.fail "%s"
         (with_remedy
            (strf "mapping a huge page of %s: %s" f.path (Unix.error_message e))
            (match e with EINVAL -> Some hugetlbfs | _ -> None)));
   (* A huge page is one block of frames: its first page's frame gives them
      all. *)
-  let frame =
-    try physical root at
-    with e ->
-      unmap_range at huge;
-      give_back ();
-      raise e
-  in
-  let b = { at; file = f; off; frame; users = 0 } in
-  Tables.Address.replace blocks at b;
+  (match physical root at with
+  | frame -> b.frame <- frame
+  | exception e ->
+      free_block b;
+      reraise e);
   b
 
 (* The blocks of the [n] bytes at [a], each with the part of them it holds. *)
@@ -476,23 +493,8 @@ let parts a n =
   in
   go [] a
 
-(* [b], which nothing holds, goes. Its page is unmapped and punched out while
-   [b] is listed, steps a free called again makes again whole; then [b]
-   leaves [blocks] as its offset becomes spare, the list cell made first,
-   with nothing between that allocates or polls. An exception before leaves
-   [b] listed with no user, for [ready] or [free_unheld] to finish, and never
-   lists its offset twice. *)
-let free_block b =
-  unmap_range b.at huge;
-  let f = b.file in
-  release_range f.fd b.off huge;
-  let spare = b.off :: f.spare in
-  Tables.Address.remove blocks b.at;
-  f.spare <- spare;
-  collect f
-
-(* A block counted by no take: one whose count an exception kept from
-   following its making, or whose free an exception ended. *)
+(* A block counted by no take: one whose count an exception kept from following
+   its making, or whose free an exception ended. *)
 let free_unheld () =
   Tables.Address.fold (fun _ b l -> if b.users = 0 then b :: l else l) blocks []
   |> List.iter free_block
@@ -609,8 +611,9 @@ let uncount table c a n =
 
 (* The block at [at] of [s]'s root, made with its huge page if missing, and
    zeroed where a take of another adds [len] bytes at [x]. A listed block no
-   take counts may be one whose free an exception ended, its page given back
-   part-way: its free is finished first, and the block made anew. *)
+   take counts may be one whose making or free an exception ended, its page
+   taken or given back part-way: its free is finished first, and the block made
+   anew. *)
 let ready s (at, x, len) =
   (match Tables.Address.find_opt blocks at with
   | Some b when b.users = 0 -> free_block b

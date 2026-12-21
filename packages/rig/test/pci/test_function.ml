@@ -1105,6 +1105,40 @@ let test_free_block_cut (_, again) =
   walk 1;
   Function.free_dma other kept
 
+(* An exception may land at any allocation of an allocation that makes a new 2
+   MiB block, its huge page taken from the file. Once the function is released,
+   the file holds only the memory of another function, which keeps it: the cut
+   allocation's page goes back with the function. *)
+let test_new_block_cut () =
+  if not flocks then skip ~reason:"locking a function's file needs flock" ();
+  let buses = [ "0000:03:00.0"; "0000:04:00.0" ] in
+  let root = Tree.make (List.map Tree.gpu buses) in
+  let m = Machine.at root in
+  let other = require_ok (Function.take m (List.nth buses 1)) in
+  Fun.protect ~finally:(fun () -> Function.release other) @@ fun () ->
+  reserved other;
+  let page = Machine.page Machine.this in
+  let va = free_base + (2 * mib) and kept_va = free_base + (4 * mib) in
+  ignore (frames root va huge);
+  ignore (frames root kept_va page);
+  let kept, _ = given (Function.alloc_dma ~va:kept_va other page) in
+  let rec walk n =
+    let f = require_ok (Function.take m (List.hd buses)) in
+    let reached =
+      Rig_support.interrupted n (fun () ->
+          ignore (Function.alloc_dma ~va f huge))
+    in
+    Function.release f;
+    equal
+      ~msg:(strf "the bytes held once released, landing at %d" n)
+      int huge
+      (Tree.stored (memory_file root));
+    if n = 1 then equal ~msg:"the walk lands" bool true reached;
+    if reached then walk (n + 1)
+  in
+  walk 1;
+  Function.free_dma other kept
+
 (* Addresses whose 2 MiB block another machine's memory holds are refused. *)
 let test_block_taken () =
   with_fixture @@ fun root f ->
@@ -1212,6 +1246,10 @@ let system_memory =
         ~id:fst
         [ ("then allocated again", true); ("then released", false) ]
         test_free_block_cut;
+      test
+        "an allocation cut at any allocation as it makes a new 2 MiB block \
+         leaves its huge page to the release"
+        test_new_block_cut;
       test "a 2 MiB block another machine's memory holds is refused"
         test_block_taken;
       test "the 2 MiB block around memory must be reserved" test_block_reserved;
