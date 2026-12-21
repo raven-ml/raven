@@ -970,7 +970,6 @@ let sorts =
    sums, transforms and matrix routines to their bounds. *)
 
 let host x = A.to_device Rig.host x
-let host_any (A.Any x) = A.Any (host x)
 
 (* A [d] array of [shape] on [g] drawn from [seed]: floats in \[-1, 1),
    complex numbers of such parts. *)
