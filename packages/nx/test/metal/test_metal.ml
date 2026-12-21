@@ -8216,8 +8216,9 @@ let law_staged c =
   same_bits want got
 
 (* The most threadgroup memory a launch of the host plan of x + y takes, x
-   contiguous of [shape], y of [dt] at [strides] from [offset], read through a
-   padding of nothing where [pad]. *)
+   contiguous of [shape], y of [dt] at [strides] from [offset], read where
+   [pad] through a padding that puts a fill before y's first axis and crops
+   its last element: a padded load of y's shape, which adds an element. *)
 let staged_shared ?(pad = false) (D.Any d as dt) shape ~strides ~offset =
   let shape = Iarray.of_array shape in
   let rank = Iarray.length shape in
@@ -8233,13 +8234,15 @@ let staged_shared ?(pad = false) (D.Any d as dt) shape ~strides ~offset =
       (Rig.Buffer.create Rig.host bytes)
   in
   let zeros = Iarray.init rank (fun _ -> 0) in
+  let first n = Iarray.init rank (fun k -> if k = 0 then n else 0) in
   let ly =
     if pad then
       Nx_kernel.Padded
         {
           x = y;
           fill = D.zero d;
-          pad = { lo = zeros; hi = zeros; interior = zeros; windows = [||] };
+          pad =
+            { lo = first 1; hi = first (-1); interior = zeros; windows = [||] };
         }
     else Plain y
   in

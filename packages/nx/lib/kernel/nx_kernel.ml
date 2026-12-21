@@ -861,6 +861,29 @@ module Shape = struct
         Ok (o, lse)
 end
 
+(* Whether an entry of [a] from the [i]th on is past 0: a loop of its own,
+   as Iarray.exists' closure would allocate on every load a kernel reads. *)
+let rec positive a i =
+  i < Iarray.length a && (Iarray.get a i > 0 || positive a (i + 1))
+
+let viewed = function
+  | Plain _ as l -> l
+  | Padded { pad; _ } as l
+    when positive pad.lo 0 || positive pad.hi 0 || positive pad.interior 0 ->
+      l
+  | Padded { x; pad; _ } as l -> (
+      let s = L.shape (Nx_array.layout x) in
+      match Shape.padded pad (Iarray.to_array s) with
+      | Error _ -> l
+      | Ok _ ->
+          let kept i : Nx_array.Move.range =
+            let lo = Iarray.get pad.lo i and hi = Iarray.get pad.hi i in
+            { start = -lo; count = Iarray.get s i + lo + hi; step = 1 }
+          in
+          let crop = Nx_array.Move.Slice (Iarray.init (Iarray.length s) kept) in
+          let y = Option.get (Nx_array.move crop x) in
+          Plain (Option.get (Nx_array.move (Window pad.windows) y)))
+
 module type S = sig
   type answer := Nx_array.answer
   type any := Nx_array.any

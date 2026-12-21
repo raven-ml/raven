@@ -484,7 +484,8 @@ let padded (type v s) (x : (v, s) A.t) (fill : v) (pad : Nx_kernel.pad) =
     access = Pad { fill = P.bits dt fill; reads };
   }
 
-let of_load : Nx_kernel.load -> operand = function
+let of_load l : operand =
+  match Nx_kernel.viewed l with
   | Plain x -> plain x
   | Padded { x; fill; pad } -> padded x fill pad
 

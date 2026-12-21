@@ -160,6 +160,15 @@ type load =
       (** [x] padded with [fill] as [pad] says. The loop's shape is the padded
           one. *)
 
+val viewed : load -> load
+(** [viewed l] is [l] as a view where it is one: a [Padded] load whose pad
+    adds no element, its [lo] and [hi] at most [0] and its [interior] [0],
+    of a shape {!Shape.padded} admits, is the [Plain] load of its operand
+    cropped by {!Nx_array.Move.Slice} as [lo] and [hi] say, then windowed
+    by {!Nx_array.Move.Window}[ windows]: it reads the same element at
+    each index of the loop. Any other load is [l]. A kernel library reads
+    each load through it, so no such load is padded. *)
+
 val map_refusal :
   Prog.t ->
   rank:int ->

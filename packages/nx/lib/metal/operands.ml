@@ -184,7 +184,7 @@ let dst_operand dsts loads carry i =
 
 let load_operand dsts loads carry j =
   let at = first dsts loads carry (Iarray.length dsts + j) in
-  match Iarray.get loads j with
+  match Nx_kernel.viewed (Iarray.get loads j) with
   | Nx_kernel.Plain x -> operand x at None
   | Padded { x; fill; pad } ->
       let fill = Nx_kernel.Prog.bits (A.dtype x) fill in

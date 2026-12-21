@@ -111,13 +111,14 @@ let loop_of (Nx_array.Any d) = Nx_array.Layout.shape (Nx_array.layout d)
 
 (* Padded loads
 
-   A padded load is realised before a kernel reads it: a host array of the
-   operand padded, before its windows, assembled from the operand's
-   elements where they land and the pad's value elsewhere, then broadcast
-   and windowed as a view of that array. An axis the operand broadcasts
-   and the pad leaves alone is held at extent 1, so a convolution's copy
-   holds its input once, never once per output channel. The C kernels
-   then read plain loads alone. *)
+   A padded load that adds no element is read as its view,
+   {!Nx_kernel.viewed}'s. Another is realised before a kernel reads it: a
+   host array of the operand padded, before its windows, assembled from
+   the operand's elements where they land and the pad's value elsewhere,
+   then broadcast and windowed as a view of that array. An axis the
+   operand broadcasts and the pad leaves alone is held at extent 1, so a
+   convolution's copy holds its input once, never once per output
+   channel. The C kernels then read plain loads alone. *)
 
 (* The extent of an axis of extent [d] padded by [pad] along axis [i],
    before the windows. *)
@@ -179,15 +180,17 @@ let rec any_padded (loads : Nx_kernel.load iarray) i =
      || any_padded loads (i + 1))
 
 (* Each padded load of [loads] from [i] on realised into [plain], which
-   holds [loads]: [Done], or the first refusal a copy answers, after which
-   no copy is made. A loop of its own, as a local one's closure would
-   allocate. *)
+   holds [loads], or its view where it is one ({!Nx_kernel.viewed}):
+   [Done], or the first refusal a copy answers, after which no copy is
+   made. A loop of its own, as a local one's closure would allocate. *)
 let rec realise_from ~buffers (loads : Nx_kernel.load iarray)
     (plain : Nx_kernel.load array) i : Nx_array.answer =
   if i = Iarray.length loads then Done
   else
-    match Iarray.get loads i with
-    | Plain _ -> realise_from ~buffers loads plain (i + 1)
+    match Nx_kernel.viewed (Iarray.get loads i) with
+    | Plain _ as l ->
+        plain.(i) <- l;
+        realise_from ~buffers loads plain (i + 1)
     | Padded { x; fill; pad } -> (
         match realise ~buffers x fill pad with
         | Error refusal -> refusal

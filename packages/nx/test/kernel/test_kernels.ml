@@ -1985,8 +1985,10 @@ let pp_padding ppf c =
     (Iarray.length c.pad.windows)
 
 (* An operand from {!case}, padded along each axis by [lo] and [hi] in [-2, 2],
-   cropping where negative but to no negative extent, and [interior] in [0, 2];
-   one case in four, windows of size, step and dilation 1 or 2 on increasing
+   cropping where negative but to no negative extent, and [interior] in [0, 2],
+   or, one case in four, by [lo] and [hi] in [-2, 0] and no interior, a pad
+   that adds no element, which a library reads as a view; one case in four,
+   windows of size, step and dilation 1 or 2 on increasing
    axes; and a fill of the operand's dtype, one of its specials, NaNs with
    payloads among them, one time in two. *)
 let paddings =
@@ -1996,9 +1998,11 @@ let paddings =
      let dt = A.dtype x in
      let s = Iarray.to_array (L.shape (A.layout x)) in
      let r = Array.length s in
-     let* interior = array ~size:(constant r) (int_range 0 2) in
-     let* lo = array ~size:(constant r) (int_range (-2) 2) in
-     let* hi = array ~size:(constant r) (int_range (-2) 2) in
+     let* adds = frequency [ (3, constant true); (1, constant false) ] in
+     let most = if adds then 2 else 0 in
+     let* interior = array ~size:(constant r) (int_range 0 most) in
+     let* lo = array ~size:(constant r) (int_range (-2) most) in
+     let* hi = array ~size:(constant r) (int_range (-2) most) in
      let grown i =
        s.(i) + lo.(i) + if s.(i) > 0 then interior.(i) * (s.(i) - 1) else 0
      in
@@ -2058,6 +2062,10 @@ let law_padded (b : Support.backend) { x = Case x; fill; pad } =
   cover "an interior" (Iarray.exists (fun i -> i > 0) pad.interior);
   cover "windows" (Iarray.length pad.windows > 0);
   cover "sub-byte" (D.bits dt < 8);
+  cover "a pad that adds no element, a view"
+    (match Nx_kernel.viewed (Padded { x; fill = v; pad }) with
+    | Plain _ -> true
+    | Padded _ -> false);
   match Nx_kernel.Shape.padded pad (Iarray.to_array (L.shape (A.layout x))) with
   | Error e -> failf "the draws made a padding Shape.padded refuses: %s" e
   | Ok shape -> (
