@@ -17,6 +17,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rig_clock.h"
+
 /* caml/unixsupport.h declares the unix library's functions without
    CAMLextern: a stub DLL loaded at run time on Windows would call them
    directly, which flexdll links within 2 GiB only. Declared again with
@@ -105,6 +107,14 @@ static inline void rig_remote_raise_error(int e, const char *op) {
   errno = e;
 #endif
   caml_uerror(op, Nothing);
+}
+
+/* The time on rig_now_ns [ms] milliseconds from now, clamped to now and to
+   the latest time: a wait of OCaml's takes any int of milliseconds. */
+static inline int64_t rig_remote_after_ms(int64_t ms) {
+  int64_t now = (int64_t)rig_now_ns();
+  if (ms <= 0) return now;
+  return ms >= (INT64_MAX - now) / 1000000 ? INT64_MAX : now + ms * 1000000;
 }
 
 /* Little-endian integers */

@@ -1313,7 +1313,7 @@ value caml_rig_remote_link_job_wait(value vj, value vms) {
   if (!rig_remote_forked(j) && atomic_load(&j->state) == OPEN && ms > 0) {
     caml_release_runtime_system();
     pthread_mutex_lock(&j->mu);
-    int64_t until = now_ns() + ms * 1000000LL;
+    int64_t until = rig_remote_after_ms(ms);
     for (int64_t now = now_ns();
          atomic_load(&j->state) == OPEN && now < until; now = now_ns())
       wait_until(&j->cv, &j->mu, until);

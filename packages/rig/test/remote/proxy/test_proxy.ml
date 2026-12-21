@@ -588,6 +588,26 @@ let counted_after_failure (_, call) =
     (function Proxy.Fault "root" -> true | _ -> false)
     (fun () -> call p r i)
 
+(* A sleep of any length, the longest an int holds included, lasts until the
+   word moves or the job fails. *)
+let sleep_longest () =
+  with_job_link @@ fun far ->
+  let p =
+    Result.get_ok
+      (Rig_gpu_support.opened (Proxy.device far (account 1 ~reaches:[])))
+  in
+  let seen = Rig_gpu_support.signaled (Proxy.locate (Proxy.facts p).word) in
+  let slept, join =
+    watch (fun () ->
+        match Proxy.sleep p ~seen ~still_ms:max_int with
+        | () -> None
+        | exception Proxy.Fault why -> Some why)
+  in
+  Thread.delay 0.1;
+  equal bool ~msg:"still asleep" false (slept ());
+  Link.fail (Link.job_of far) "the sleep ended";
+  equal (option string) (Some "the sleep ended") (join ())
+
 let close_device () =
   with_machine ~reaches:[ [] ] @@ fun m ->
   let d = m.devices.(0) in
@@ -696,6 +716,8 @@ let failures =
         counted counted_after_failure;
       test "free and unload raise nothing once the job failed"
         quiet_after_failure;
+      test "sleep of max_int milliseconds lasts until the job fails"
+        sleep_longest;
       test "closing a device ends it alone" close_device;
       test "a hand-over on a closing job fails naming the close"
         closing_handover;

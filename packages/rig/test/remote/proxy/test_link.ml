@@ -210,6 +210,16 @@ let wait_open () =
   at_least float_exact ~than:0.19 took;
   equal (option string) None (Link.failed j)
 
+(* A wait of any length, the longest an int holds included, lasts until the job
+   leaves Open. *)
+let wait_longest () =
+  with_job @@ fun j ->
+  let waited, join = watch (fun () -> Link.wait j ~ms:max_int) in
+  Thread.delay 0.1;
+  equal bool ~msg:"still waiting" false (waited ());
+  Link.fail j "the wait ended";
+  equal state (Link.Failed "the wait ended") (join ())
+
 let first_cause () =
   with_raw @@ fun j _ p ->
   Link.fail j "first";
@@ -256,6 +266,7 @@ let jobs =
     [
       test "a process has one open job at a time" one_open_job;
       test "wait on an open job is Open after its milliseconds" wait_open;
+      test "wait of max_int milliseconds lasts until the job fails" wait_longest;
       test "a job fails once, with its first cause" first_cause;
       test "a job with no link closes at once, and stays closed" empty_close;
       cases "silence bounds"

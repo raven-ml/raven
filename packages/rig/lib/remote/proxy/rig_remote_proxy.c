@@ -327,11 +327,11 @@ value caml_rig_remote_proxy_sleep(value vd, value vseen, value vms) {
   struct rig_remote_dev *d = Dev_val(vd);
   struct rig_remote_link *l = d->link;
   uint64_t seen = (uint64_t)Long_val(vseen);
-  long ms = Long_val(vms);
+  int64_t ms = Long_val(vms);
   if (rig_remote_forked(l->job)) return Val_true;
   caml_release_runtime_system();
   pthread_mutex_lock(&l->mu);
-  int64_t until = now_ns() + (int64_t)ms * 1000000LL;
+  int64_t until = rig_remote_after_ms(ms);
   for (int64_t now = now_ns();
        !atomic_load(&l->failed) && atomic_load(d->word) == seen && now < until;
        now = now_ns())
