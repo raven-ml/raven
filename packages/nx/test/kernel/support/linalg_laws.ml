@@ -1700,27 +1700,14 @@ let check_eig ?(positive = false) ~underflow dt ~e ~count ~n
   done;
   check_worst worst
 
-(* eig's results meet check_eig's relations, and on real a check_real's,
-   with the vectors and without, on matrices balancing leaves with D = I,
-   so that the bounds read with a itself: some it permutes. Unless
-   [vectors], the values alone meet check_real's, which states nothing of
-   complex a's values: law_eig_spectrum checks those. *)
-let law_eig ?(vectors = true) bounds (b : Support.backend) c =
+(* eig's results meet check_eig's relations, and on real a check_real's, with
+   the vectors and without, on matrices balancing leaves with D = I, so that the
+   bounds read with a itself: some it permutes. *)
+let law_eig bounds (b : Support.backend) c =
   cover "mirrored" (c.seed mod 3 = 0);
   cover "lower triangular" (c.seed mod 3 = 1);
   cover "permuted block triangular" (c.seed mod 3 = 2 && c.n > 2);
   let x = laid_out c.how (eig_operand c) in
-  if not vectors then
-    Option.iter
-      (fun y ->
-        let w = values y.(0) in
-        cover "a real matrix's complex pair"
-          ((not (is_complex c.dt))
-          && Array.exists (fun (z : Complex.t) -> z.im <> 0.) w);
-        if not (is_complex c.dt) then
-          check_real ~msg:"alone" ~count:(count c) ~n:c.n w [||])
-      (run b (Eig false) [| x |])
-  else
   match (run b (Eig true) [| x |], run b (Eig false) [| x |]) with
   | Some y, Some y' ->
       let d = down c and n = c.n and count = count c in

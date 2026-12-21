@@ -72,7 +72,7 @@ let mismatches ?src same (want : _ A.t) (got : _ A.t) =
   List.filteri (fun i _ -> i < 8) !bad
 
 (* The elements whose bits differ. *)
-let bits_differ ?src want got = mismatches ?src (fun _ e f -> e = f) want got
+let bits_differ want got = mismatches (fun _ e f -> e = f) want got
 
 (* The elements whose bits differ, any NaN for a NaN: a kind that computes a NaN
    fixes no NaN's bits (nx_kernel.mli). *)

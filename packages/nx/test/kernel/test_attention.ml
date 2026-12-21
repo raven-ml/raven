@@ -1379,7 +1379,7 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
       | Bf16 -> go D.Bfloat16 D.Float32
       | F32_in_f64 -> go D.Float32 D.Float64)
 
-let run_call ?form b c = snd (call_on ?form b c)
+let run_call b c = snd (call_on b c)
 
 (* [got] holds [want]'s floats, bit for bit but for any NaN, which equals any
    NaN. *)

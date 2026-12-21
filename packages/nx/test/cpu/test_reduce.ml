@@ -3292,8 +3292,8 @@ let fused_any =
 (* The case of the template [name] over [d] with factors of [fdt] of the loop
    [loop], reduced by [red] along [axes], or with [scan] scanned, over
    [operands] padded as [pads] say. *)
-let fused_of ?(d = f32) ?fdt ?(scan = false) ?(second = Full) ?pads
-    ?(fviews = []) name red loop axes operands =
+let fused_of ?(d = f32) ?fdt ?(scan = false) ?(second = Full) ?pads name red
+    loop axes operands =
   let fdt = Option.value fdt ~default:d in
   let _, ins, lanes, nodes, outs, k = template d fdt (Array.length loop) name in
   let pads = Option.value pads ~default:(Array.map (fun _ -> None) operands) in
@@ -3305,7 +3305,7 @@ let fused_of ?(d = f32) ?fdt ?(scan = false) ?(second = Full) ?pads
     red;
     axes;
     guard = None;
-    fviews;
+    fviews = [];
     operands;
     pads;
     second = (if lanes then Lanes else second);

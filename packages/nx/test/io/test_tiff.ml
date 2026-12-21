@@ -640,8 +640,8 @@ let read_values =
 
 (* Refusals *)
 
-let refused ?l ?x ~naming edit =
-  let path = edited ?l ?x edit in
+let refused ?l ~naming edit =
+  let path = edited ?l edit in
   fails ~path ~naming (fun () -> read_one path)
 
 (* A file of [small]'s strips laid out by [l], whose blobs are [blobs]. *)

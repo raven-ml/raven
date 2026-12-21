@@ -150,8 +150,7 @@ let gguf_layout ?version ?alignment ?shift () =
        (fun (n, tag, shape, data, _, _, _) -> (n, tag, shape, data))
        gguf_tensors)
 
-let gguf_file ?version ?alignment ?shift () =
-  fst (gguf_layout ?version ?alignment ?shift ())
+let gguf_file () = fst (gguf_layout ())
 
 let rec pp_value ppf : Gguf.value -> unit = function
   | Uint8 n -> Format.fprintf ppf "Uint8 %d" n
