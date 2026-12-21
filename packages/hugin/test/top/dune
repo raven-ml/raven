@@ -1,56 +1,10 @@
-; hugin.top linked into a toplevel that has only the standard directives,
-; as the ocaml toplevel has. hugin_top_toplevel initializes the toplevel
-; before hugin.top initializes, as a toplevel that loads hugin.top has done,
-; and finds hugin's interfaces through the load path in the .cmt of
-; hugin_top_interfaces, compiled against hugin.
+; A toplevel that has only the standard directives, as the ocaml toplevel has,
+; and hugin linked, for the test to load hugin.top.
 
-(library
- (name hugin_top_interfaces)
- (modules hugin_top_interfaces)
- ; The toplevel adds its own standard library. Keep the compiler's
- ; installation path out of this empty module's cached .cmt.
- (ocamlc_flags
-  (:standard -nopervasives -nostdlib))
+(toplevel
+ (name toplevel)
  (libraries hugin nx))
 
-(rule
- (write-file
-  paths.ml
-  "let cmt = {|%{cmt:hugin_top_interfaces}|}\nlet root = {|%{workspace_root}|}\n"))
-
-; The library takes the modules the other stanzas leave, paths among them.
-; Naming paths would fail another package's build, which drops the rule above
-; but keeps a private library.
-
-(library
- (name hugin_top_toplevel)
- (modules
-  (:standard \ hugin_top_interfaces test_top))
- (libraries compiler-libs.toplevel))
-
-(executable
- (name test_top)
- (modules test_top)
- (modes byte_complete)
- (link_flags
-  (:standard -linkall))
- (libraries
-  hugin_top_toplevel
-  compiler-libs.toplevel
-  hugin
-  hugin.top
-  nx
-  windtrap))
-
-; The toplevel reads the interfaces of its libraries through the load path
-; in the .cmt, from the build tree, which a sandbox holds only in part; dune
-; sandboxes a test stanza, so the test runs from a rule.
-
-(rule
- (alias runtest)
+(cram
  (package hugin)
- (deps
-  (sandbox none)
-  %{cmt:hugin_top_interfaces})
- (action
-  (run %{exe:test_top.bc.exe})))
+ (deps toplevel.exe ../../lib/top/hugin_top.cma))
