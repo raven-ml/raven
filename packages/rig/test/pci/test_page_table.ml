@@ -1363,7 +1363,7 @@ let palloc_judge align zero boot n m got =
       failf "a block for %d bytes aligned to %d, which raise Invalid_argument" n
         align
   | Ok (None, _) ->
-      if fits ~gap size align then
+      if fits ~gap ~div:16 size align then
         failf "None for %d bytes aligned to 0x%x with %d free in a row" size
           align gap
   | Ok (Some a, zs) ->
@@ -1405,7 +1405,8 @@ let not_blocks =
 let pool_edges =
   among int pools (fun m ->
       let g = largest_gap (if m.booting then m.boot else m.main) in
-      List.filter (fun n -> n > 0) [ (g / 2) - page; (g / 2) - page + 1; g / 4 ])
+      let n = (room ~div:16 g - page) / page * page in
+      List.filter (fun n -> n > 0) [ n; n + 1; g / 4 ])
 
 let opt pp =
   Format.pp_print_option ~none:(fun ppf () -> Format.pp_print_string ppf "_") pp
@@ -1521,14 +1522,14 @@ let fits_below p ~contiguous ~bound size =
 
 (* An allocation takes fresh addresses and fresh blocks of the main pool, one
    zeroed block if contiguous, each ending at or below [below]. [None] is
-   accepted where the space or the pool holds no free range of twice the request
-   and its alignment, the request a single block would make; or, under a bound
-   below the pool's end, where the pool has no free pages enough under it. *)
+   accepted where the space or the pool holds no free range that its fit bound
+   asks of the request a single block would make; or, under a bound below the
+   pool's end, where the pool has no free pages enough under it. *)
 let alloc_judge ?below contiguous uncached n m got =
   let size = round_up n page and refused = n <= 0 in
   cover "a refused request" refused;
   let space_fits =
-    fits ~gap:(largest_gap m.space) size (max page (pow2_floor size))
+    fits ~gap:(largest_gap m.space) ~div:8 size (max page (pow2_floor size))
   in
   let bounded =
     match below with Some b when b < m.phys.hi -> Some b | _ -> None
@@ -1536,7 +1537,7 @@ let alloc_judge ?below contiguous uncached n m got =
   let pool_fits =
     match bounded with
     | Some bound -> fits_below m.phys ~contiguous ~bound size
-    | None -> fits ~gap:(largest_gap m.phys) size page
+    | None -> fits ~gap:(largest_gap m.phys) ~div:16 size page
   in
   cover "a bound that excludes part of the pool" (Option.is_some bounded);
   cover "a bound that leaves no room"
@@ -1599,9 +1600,20 @@ let mapping =
 
 let live_maps = among mapping allocs (fun m -> m.maps)
 
+(* Sizes at the fit bounds of the pool's and the space's largest free ranges,
+   and past them: a size at the space's bound for each alignment it can take. *)
 let alloc_edges =
   among int allocs (fun m ->
-      [ (largest_gap m.phys / 2) - page; largest_gap m.space / 4 ]
+      let pages n = n / page * page in
+      let pool = pages (room ~div:16 (largest_gap m.phys) - page) in
+      let space = room ~div:8 (largest_gap m.space) in
+      let at_space k =
+        let a = page lsl k in
+        let n = pages (space - a) in
+        if n >= page && max page (pow2_floor n) = a then [ n; n + 1 ] else []
+      in
+      [ pool; pool + 1; largest_gap m.space / 4 ]
+      @ List.concat_map at_space (List.init 40 Fun.id)
       |> List.filter (fun n -> n > 0))
 
 let alloc_sizes =

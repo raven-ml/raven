@@ -11,9 +11,9 @@
     and freeing take a time bounded independently of what the allocator holds.
     A freed block merges with its free neighbours immediately.
 
-    The bound costs fit. A request of [n] bytes aligned to [a] succeeds while a
-    free block of [2 * (max n 16 + a)] bytes exists, and may fail with a smaller
-    one that would fit.
+    The bound costs fit, a sixteenth at most. A request of [n] bytes aligned to
+    [a] succeeds while a free block of [m + m / 16] bytes exists, [m] being
+    [max n 16 + a], and may fail with a smaller one that would fit.
 
     The allocator's owner calls one function at a time. An exception inside a
     call, such as an asynchronous one where it allocates or polls, leaves

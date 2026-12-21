@@ -47,9 +47,9 @@ val alloc : ?align:int -> t -> holder -> int -> hold option
 (** [alloc s h n] is [h]'s hold on [n] free addresses of [s], aligned to [a],
     the larger of [align] (defaults to 4096) and the largest power of two not
     above [n], so that large ranges map with large pages. It is [Some _] while
-    [s] has a free range of [2 * (max n 16 + a)] addresses, and may be [None]
-    with a smaller free range that would fit. An allocation and a free take a
-    time bounded independently of what [s] holds.
+    [s] has a free range of [m + m / 8] addresses, [m] being [max n 16 + a], and
+    may be [None] with a smaller free range that would fit. An allocation and a
+    free take a time bounded independently of what [s] holds.
 
     The range is [h]'s from the step that takes it: an exception that ends
     the call after it, such as an asynchronous one, leaves the range to

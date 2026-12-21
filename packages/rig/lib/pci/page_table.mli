@@ -175,8 +175,8 @@ val palloc : ?align:int -> ?zero:bool -> ?boot:bool -> t -> int -> int option
     4 KiB, aligned to [align] (defaults to 4096) and zeroed if [zero] (defaults
     to [true]). They come from the boot pool if [boot] and from the main pool
     otherwise; [boot] defaults to whether [t] is booting. It is [Some _] while
-    the pool has a free block of [2 * (n' + align)] bytes, and may be [None]
-    with a smaller one that would fit.
+    the pool has a free block of [m + m / 16] bytes, [m] being [n' + align], and
+    may be [None] with a smaller one that would fit.
 
     Raises [Invalid_argument] if [n <= 0] or [align] is not a positive power of
     two. *)
