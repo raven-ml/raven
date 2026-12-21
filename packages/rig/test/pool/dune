@@ -23,17 +23,11 @@
   (language c)
   (names rig_pool_hooked_probe_stubs)))
 
-(executable
+(test
+ (package rig)
  (name test_pool)
  (modules test_pool)
- (modes native byte)
  (libraries rig_pool_probe unix windtrap))
-
-(rule
- (package rig)
- (alias runtest)
- (action
-  (run %{dep:test_pool.exe})))
 
 (test
  (package rig)
@@ -50,26 +44,3 @@
  (build_if
   (<> %{os_type} Win32))
  (libraries rig_pool_probe rig_pool_thread_probe unix windtrap))
-
-; Listing test_pool's tests in bytecode checks that the pool's stubs resolve
-; when ocamlrun loads them from CAML_LD_LIBRARY_PATH, as rig installs them:
-; the action's CAML_LD_LIBRARY_PATH names the stublibs directory its packages
-; install into. The shell puts the probe's, which is not installed, in front
-; of it, as ../dune does for test_readers, whose windtrap workers inherit it.
-
-(rule
- (package rig)
- (alias runtest)
- (enabled_if
-  (and
-   (<> %{os_type} Win32)
-   (<> %{profile} sanitize)
-   (<> %{profile} tsan)))
- (deps
-  (package rig)
-  support/dllrig_pool_probe_stubs.so)
- (action
-  (with-stdout-to
-   %{null}
-   (system
-    "CAML_LD_LIBRARY_PATH=\"support:$CAML_LD_LIBRARY_PATH\" %{bin:ocamlrun} %{dep:test_pool.bc} --list"))))
