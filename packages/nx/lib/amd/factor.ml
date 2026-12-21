@@ -374,9 +374,6 @@ let lu_panel c ~a ~m ~n ~c0 ~w:wd ~piv ~k ~perm ~src =
       set pw K.la_panel_g K.la_threads;
       set pw K.la_panel_mats 1;
       set pw K.la_panel_slot_bytes slot_bytes;
-      (* Each group's slot of each step parity. *)
-      set pw K.la_panel_slots_parity (p * slot_bytes);
-      set pw K.la_panel_slots_stride (2 * p * slot_bytes);
       address pw K.la_panel_slots
         (ws c (c.batch * 2 * p * slot_bytes))
         ~write:true;

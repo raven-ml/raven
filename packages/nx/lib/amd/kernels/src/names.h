@@ -5,7 +5,8 @@
 
 /* The names nx.amd gives the kernels it shares with nx.cuda
    (packages/nx/lib/gpu): a work-item's place, the words a step reads, the
-   arithmetic no device library gives. */
+   arithmetic no device library gives, the lanes' exchanges and meetings,
+   and bits and atomics. */
 
 #ifndef NX_AMD_NAMES_H
 #define NX_AMD_NAMES_H
@@ -20,6 +21,11 @@
    frame in scratch. */
 #define D inline __attribute__((device, always_inline))
 #define NOINLINE D
+
+/* A loop of a count known at run time, left rolled: clang cannot
+   unroll fft.h's loads and stores as asked, and -Werror makes the
+   failed hint an error. */
+#define UNROLL(n)
 
 #define NAN __builtin_nanf("")
 #define INFINITY __builtin_inff()
@@ -78,6 +84,32 @@ D double ldexp(double x, int e) { return __builtin_ldexp(x, e); }
 /* The exponent of a finite nonzero [x]: x = m 2^e with 1 <= |m| < 2. */
 D int ilogb(float x) { return __builtin_amdgcn_frexp_expf(x) - 1; }
 D int ilogb(double x) { return __builtin_amdgcn_frexp_exp(x) - 1; }
+
+/* The same arithmetic under names no library function has, for la.h and
+   fft.h: clang takes a call by a library function's name for a call to the
+   library, which it marks convergent, so that it cannot move. */
+D float fma_(float a, float b, float c) { return __builtin_fmaf(a, b, c); }
+D double fma_(double a, double b, double c) { return __builtin_fma(a, b, c); }
+D float abs_(float x) { return __builtin_fabsf(x); }
+D double abs_(double x) { return __builtin_fabs(x); }
+D float sqrt_(float x) { return __builtin_sqrtf(x); }
+D double sqrt_(double x) { return __builtin_sqrt(x); }
+D float ldexp_(float x, int e) { return __builtin_ldexpf(x, e); }
+D double ldexp_(double x, int e) { return __builtin_ldexp(x, e); }
+D float copysign_(float x, float y) { return __builtin_copysignf(x, y); }
+D double copysign_(double x, double y) { return __builtin_copysign(x, y); }
+D int ilogb_(float x) { return __builtin_amdgcn_frexp_expf(x) - 1; }
+D int ilogb_(double x) { return __builtin_amdgcn_frexp_exp(x) - 1; }
+
+/* The larger of a and b, the other one where one is NaN: chosen by
+   compares, not by v_max's NaN rule, which in IEEE mode answers NaN
+   where an operand is a signaling NaN. */
+template <typename R> D R max_(R a, R b) {
+  if (a != a) return b;
+  if (b != b) return a;
+  return a < b ? b : a;
+}
+
 /* √(a² + b²) without undue overflow or underflow: the larger magnitude
    times √(1 + r²), r the ratio of the smaller to it, within a few ulps;
    infinite where either is, NaN where either is NaN and neither is
@@ -210,6 +242,54 @@ D double lane_lead(double x, int w) {
   const uint32_t hi = __builtin_amdgcn_ds_bpermute(s << 2, (int)(b >> 32));
   return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
 }
+
+/* [v] of lane [src] of the wave: ds_bpermute moves 32 bits, so wider
+   values move in halves. */
+D int32_t shfl(int32_t v, int src) {
+  return __builtin_amdgcn_ds_bpermute(src << 2, v);
+}
+D int64_t shfl(int64_t v, int src) {
+  const int32_t lo = shfl((int32_t)(uint32_t)v, src);
+  const int32_t hi = shfl((int32_t)(uint32_t)((uint64_t)v >> 32), src);
+  return (int64_t)(((uint64_t)(uint32_t)hi << 32) | (uint32_t)lo);
+}
+D float shfl(float v, int src) {
+  return __builtin_bit_cast(float, shfl(__builtin_bit_cast(int32_t, v), src));
+}
+D double shfl(double v, int src) {
+  return __builtin_bit_cast(double, shfl(__builtin_bit_cast(int64_t, v), src));
+}
+
+/* The lane [o] above this one within its segment of [width] lanes, or
+   this one past the segment's end. */
+D int down(int o, int width) {
+  const int l = (int)lane();
+  return l % width + o < width ? l + o : l;
+}
+
+/* The wave's lanes meet: each then sees the LDS the others wrote before.
+   The wave's instructions run in order, so this orders the compiler's. */
+D void wave_sync(void) {
+  __builtin_amdgcn_fence(__ATOMIC_RELEASE, "wavefront");
+  __builtin_amdgcn_wave_barrier();
+  __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "wavefront");
+}
+
+/* The factorisations' lanes: [x] of lane l ^ o, or of lane l + o (else
+   its own), within segments of [w] lanes, o < w; [x] of lane [src]; the
+   lane in its wave. With o < w, l ^ o stays in l's segment, so seg_xor
+   needs no [w]. A matrix's [G] work-items meet: G <= 32 lanes within the
+   wave, the whole group at a barrier; the wave's lanes meet. A wave's
+   lanes run in step, so the lanes taking part, [m], need no naming. */
+#define seg_xor(x, o, w, m) shfl(x, (int)lane() ^ (o))
+#define seg_down(x, o, w, m) shfl(x, down(o, w))
+#define lane_of(x, src) shfl(x, src)
+#define warp_lane() lane()
+D void meet(int G, unsigned) {
+  if (G <= 32) wave_sync();
+  else barrier();
+}
+#define warp_meet(m) wave_sync()
 
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __builtin_bit_cast(uint32_t, (float)(x))

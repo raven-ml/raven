@@ -1372,8 +1372,8 @@ enum {
    group), [mats] matrices a group, and P groups a matrix, group q its rows
    [q per, (q + 1) per); with P > 1, one launch of min(m - c0, w) + 1 a
    step, [k] the launch's, the groups passing candidates through [slots]
-   (slots_stride bytes a matrix, the second step parity's from byte
-   [slots_parity]). [src_of] (m - c0 a matrix) receives each
+   (2 P slot_bytes a matrix, step parity j's from byte j P slot_bytes,
+   group q's slot_bytes q further). [src_of] (m - c0 a matrix) receives each
    position's row for gather; with [src], the operand read in place of a,
    [perm] (sperm a matrix) receives it instead. A matrix's tile is in LDS
    where [in_lds], else at [spill], spill_bytes a matrix. LDS holds the
@@ -1405,8 +1405,6 @@ enum {
   NX_LA_PANEL_IN_LDS,
   NX_LA_PANEL_SPILL_BYTES,
   NX_LA_PANEL_SLOT_BYTES,
-  NX_LA_PANEL_SLOTS_STRIDE,
-  NX_LA_PANEL_SLOTS_PARITY,
   NX_LA_PANEL_CANDS_PARITY,
   NX_LA_PANEL_ROW,
   NX_LA_PANEL_HEAD,

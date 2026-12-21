@@ -29,10 +29,12 @@
      %{dep:src/loop.hip}
      %{dep:src/moves.hip}
      %{dep:src/fft.hip}
+     %{dep:../../gpu/fft.h}
      %{dep:src/sort.hip}
      %{dep:src/contract.hip}
      %{dep:src/wmma.h}
      %{dep:src/factor.hip}
+     %{dep:../../gpu/la.h}
      %{dep:src/names.h}
      %{dep:../../gpu/sp_common.h}
      %{dep:../../gpu/sp_block.h}

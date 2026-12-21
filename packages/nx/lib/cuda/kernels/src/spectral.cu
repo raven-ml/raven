@@ -242,7 +242,6 @@ template <class T> D void sp_eye(const sp_args &p) {
 
 } /* namespace nx_spectral */
 
-#undef D
 #undef M
 
 /* Entries */

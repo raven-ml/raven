@@ -74,6 +74,7 @@ CUBINS = [
         "lib/cuda/kernels/src/words.cuh",
         "lib/cuda/kernels/src/loop.cu",
         "lib/cuda/kernels/src/factor.cu",
+        "lib/gpu/la.h",
         "lib/cuda/kernels/src/spectral.cu",
         "lib/cuda/kernels/src/names.h",
         "lib/gpu/sp_common.h",
@@ -86,6 +87,7 @@ CUBINS = [
         "lib/cuda/kernels/src/moves.cu",
         "lib/cuda/kernels/src/sort.cu",
         "lib/cuda/kernels/src/fft.cu",
+        "lib/gpu/fft.h",
         "lib/cuda/kernels/src/attention.cu",
     ]),
     ("test/cuda/support/sm_89.cubin", "test/cuda/support/harness.cu", [

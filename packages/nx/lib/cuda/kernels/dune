@@ -29,6 +29,7 @@
      %{dep:src/words.cuh}
      %{dep:src/loop.cu}
      %{dep:src/factor.cu}
+     %{dep:../../gpu/la.h}
      %{dep:src/spectral.cu}
      %{dep:src/names.h}
      %{dep:../../gpu/sp_common.h}
@@ -41,5 +42,6 @@
      %{dep:src/moves.cu}
      %{dep:src/sort.cu}
      %{dep:src/fft.cu}
+     %{dep:../../gpu/fft.h}
      %{dep:src/attention.cu}))
    (copy sm_89.cubin embedded.cubin))))

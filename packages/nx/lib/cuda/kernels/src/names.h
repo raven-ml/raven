@@ -5,7 +5,8 @@
 
 /* The names nx.cuda gives the kernels it shares with nx.amd
    (packages/nx/lib/gpu): a thread's place, a barrier, the words a step
-   reads. */
+   reads, the arithmetic la.h and fft.h call, the lanes' exchanges and
+   meetings, and bits and atomics. */
 
 #ifndef NX_CUDA_NAMES_H
 #define NX_CUDA_NAMES_H
@@ -28,6 +29,30 @@
 #define ngz() gridDim.z
 #define barrier() __syncthreads()
 #define barrier_or(x) __syncthreads_or(x)
+
+/* A loop of a count known at run time, unrolled [n] times. */
+#define UNROLL(n) _Pragma(NX_STR(unroll n))
+#define NX_STR(x) #x
+
+/* The arithmetic la.h and fft.h call, as CUDA's functions; ldexp_ is
+   scalbn, as exact as ldexp. */
+D float fma_(float a, float b, float c) { return fmaf(a, b, c); }
+D double fma_(double a, double b, double c) { return fma(a, b, c); }
+D float abs_(float x) { return fabsf(x); }
+D double abs_(double x) { return fabs(x); }
+D float sqrt_(float x) { return sqrtf(x); }
+D double sqrt_(double x) { return sqrt(x); }
+D float ldexp_(float x, int e) { return scalbnf(x, e); }
+D double ldexp_(double x, int e) { return scalbn(x, e); }
+D float copysign_(float x, float y) { return copysignf(x, y); }
+D double copysign_(double x, double y) { return copysign(x, y); }
+D int ilogb_(float x) { return ilogbf(x); }
+D int ilogb_(double x) { return ilogb(x); }
+
+/* The larger of a and b, the other one where one is NaN: fmax, one
+   FMNMX. */
+D float max_(float a, float b) { return fmaxf(a, b); }
+D double max_(double a, double b) { return fmax(a, b); }
 
 /* Whether the calling block is the last of [n] to take [ticket], zero
    before the first: then it stores it back to zero and sees what the
@@ -100,6 +125,21 @@ template <class R> D R warps_max(const R *sh) {
   for (int k = 1; k < nthr() / 32; k++) x = fmax(x, sh[k]);
   return x;
 }
+
+/* The factorisations' lanes: [x] of lane l ^ o, or of lane l + o (else
+   its own), within segments of [w] lanes, [m] the warp's lanes taking
+   part; [x] of lane [src]; the lane in its warp. A matrix's [G] threads
+   meet: G <= 32 lanes, [m], at the warp's fence, more at the barrier; the
+   warp's lanes [m] meet. */
+#define seg_xor(x, o, w, m) __shfl_xor_sync(m, x, o, w)
+#define seg_down(x, o, w, m) __shfl_down_sync(m, x, o, w)
+#define lane_of(x, src) __shfl_sync(0xffffffffu, x, src)
+#define warp_lane() (threadIdx.x % 32)
+D void meet(int G, unsigned m) {
+  if (G <= 32) __syncwarp(m);
+  else __syncthreads();
+}
+#define warp_meet(m) __syncwarp(m)
 
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __float_as_uint(x)

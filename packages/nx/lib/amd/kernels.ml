@@ -741,10 +741,10 @@ let words = function
   | La_trsm_f64 -> 16
   | La_trsm_c64 -> 16
   | La_trsm_c128 -> 16
-  | La_lu_panel_f32 -> 31
-  | La_lu_panel_f64 -> 31
-  | La_lu_panel_c64 -> 31
-  | La_lu_panel_c128 -> 31
+  | La_lu_panel_f32 -> 29
+  | La_lu_panel_f64 -> 29
+  | La_lu_panel_c64 -> 29
+  | La_lu_panel_c128 -> 29
   | La_chol_f32 -> 15
   | La_chol_f64 -> 15
   | La_chol_c64 -> 15
@@ -1020,9 +1020,9 @@ let vgprs = function
   | Scatter_keys -> 49
   | Scatter_level_f32 -> 78
   | Scatter_level_f64 -> 78
-  | Fft_f32 -> 124
-  | Fft_f64 -> 139
-  | Fft_real_f32 -> 27
+  | Fft_f32 -> 121
+  | Fft_f64 -> 133
+  | Fft_real_f32 -> 26
   | Fft_real_f64 -> 38
   | Sort_block -> 107
   | Sort_hist -> 44
@@ -1067,16 +1067,16 @@ let vgprs = function
   | La_trsm_f64 -> 32
   | La_trsm_c64 -> 33
   | La_trsm_c128 -> 38
-  | La_lu_panel_f32 -> 82
-  | La_lu_panel_f64 -> 86
-  | La_lu_panel_c64 -> 92
-  | La_lu_panel_c128 -> 100
+  | La_lu_panel_f32 -> 79
+  | La_lu_panel_f64 -> 83
+  | La_lu_panel_c64 -> 89
+  | La_lu_panel_c128 -> 97
   | La_chol_f32 -> 40
   | La_chol_f64 -> 46
   | La_chol_c64 -> 48
   | La_chol_c128 -> 58
   | La_qr_panel_f32 -> 164
-  | La_qr_panel_f64 -> 169
+  | La_qr_panel_f64 -> 168
   | La_qr_panel_c64 -> 167
   | La_qr_panel_c128 -> 173
   | La_gather -> 32
@@ -1909,15 +1909,13 @@ let la_panel_ld = 19
 let la_panel_in_lds = 20
 let la_panel_spill_bytes = 21
 let la_panel_slot_bytes = 22
-let la_panel_slots_stride = 23
-let la_panel_slots_parity = 24
-let la_panel_cands_parity = 25
-let la_panel_row = 26
-let la_panel_head = 27
-let la_panel_pos = 28
-let la_panel_k = 29
-let la_panel_groups = 30
-let la_panel_words = 31
+let la_panel_cands_parity = 23
+let la_panel_row = 24
+let la_panel_head = 25
+let la_panel_pos = 26
+let la_panel_k = 27
+let la_panel_groups = 28
+let la_panel_words = 29
 let la_chol_a = 0
 let la_chol_fail = 1
 let la_chol_src = 2
