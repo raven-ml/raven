@@ -3117,14 +3117,6 @@ let product_elements (D.Any dt as d) n ~specials seed =
 let product_operand d s v ~specials seed =
   operand_with (fun n -> product_elements d n ~specials seed) s v
 
-let plain_view r =
-  {
-    perm = Array.init r Fun.id;
-    stepped = false;
-    reversed = None;
-    broadcast = false;
-  }
-
 (* A load of [d] over the loop [s] reduced along [axes], spread as [second]
    says, its elements through the view [v]. *)
 let spread_operand d s axes second v ~specials seed =

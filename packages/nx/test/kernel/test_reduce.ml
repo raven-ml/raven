@@ -731,7 +731,19 @@ let law_wrap (b : Support.backend) (c : case) =
   in
   cover "a scan" c.scan;
   cover "a product" (c.monoid = Prod);
+  cover "a windowed operand" (List.mem "windowed" c.views);
   equal (list string) [] (differ want (run b c))
+
+(* Sums over windows, their taps by one, a thread's output each or several
+   outputs a thread, the windows overlapping or apart. *)
+let wrap_examples =
+  let i32 = D.Any D.Int32 in
+  [
+    example ~windowed:(1, 1) Sum i32 [| 5; 6; 3 |] [| 1; 2 |];
+    example ~windowed:(2, 1) Sum i32 [| 6; 3; 3 |] [| 1; 2 |];
+    example ~windowed:(2, 1) Sum i32 [| 8; 2; 4 |] [| 1; 2 |];
+    example ~windowed:(1, 1) Sum i32 [| 3; 8; 2 |] [| 2 |];
+  ]
 
 (* The first [m] elements along axis [a] of [x]. *)
 let prefix a m (A.Any x) =
@@ -2489,11 +2501,12 @@ let associated ~scans =
        (narrow_floats @ floats @ complexes))
 
 (* A reduction by [monoid] along [axes] of [mixed_values] of [d] and shape [s],
-   with no special. *)
-let mixed_case monoid d s axes =
-  let (A.Any x) = mixed_values d (total s) ~specials:0 1 in
-  let x = Option.get (A.move (M.Reshape (Iarray.of_array s)) x) in
-  { scan = false; monoid; axes; x = A.Any x; views = [] }
+   with no special, through [windowed] as {!Reduce_cases.operand_with} says. *)
+let mixed_case ?windowed monoid d s axes =
+  let make n = mixed_values d n ~specials:0 1 in
+  let x = operand_with ?windowed make s (plain_view (Array.length s)) in
+  let views = if windowed <> None then [ "windowed" ] else [] in
+  { scan = false; monoid; axes; x; views }
 
 (* [x] reversed along [axes]: a reduction of it folds its terms in another
    association. *)
@@ -2833,6 +2846,10 @@ let cpu_bits_examples =
     mixed_case Sum (D.Any D.Bfloat16) [| 3; 300 |] [| 1 |];
     mixed_case Sum (D.Any D.Float16) [| 2; 100 |] [| 1 |];
     mixed_case Prod (D.Any D.Float16) [| 3; 8 |] [| 1 |];
+    (* Float32 sums over overlapping windows, a thread's output each, of
+       18 terms, and two outputs a thread. *)
+    mixed_case ~windowed:(1, 1) Sum f32 [| 5; 6; 3 |] [| 1; 2 |];
+    mixed_case ~windowed:(1, 1) Sum f32 [| 6; 2; 4 |] [| 1; 2 |];
     example Sum f32 [| 70_001 |] [| 0 |];
     example Prod f64 [| 2; 66_000 |] [| 1 |];
     (* A complex64 sum of numbers, which the draws reach one case in 9 where
@@ -2946,7 +2963,8 @@ let laws (d : Support.declared) =
              "a complex product of one term is that term"
              (List.concat_map (fun d -> [ (false, d); (true, d) ]) complexes)
              (around test_one_term_product);
-           prop "an integer sum or product wraps, in any order of its terms"
+           prop ~examples:wrap_examples
+             "an integer sum or product wraps, in any order of its terms"
              integers (run law_wrap);
            prop ~count:300 ~examples:special_examples
              "Logsumexp, Moments and Arg give the special values their terms \

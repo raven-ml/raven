@@ -974,7 +974,7 @@ let vgprs = function
   | Loop_scan -> 113
   | Loop_network -> 98
   | Loop_carries -> 43
-  | Loop_plain -> 107
+  | Loop_plain -> 98
   | Loop_plain_scan -> 107
   | Loop_plain_carries -> 58
   | Move -> 64

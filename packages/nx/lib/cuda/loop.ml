@@ -1449,9 +1449,12 @@ let center_load w ~buffer ~carrier ~byte =
    of its reduction and its carrier: where [r] is a Sum, Max or Min whose
    terms are the one plain load [ops.(0)] at its carrier, an integer or
    float of 32 or 64 bits, or, where [narrow], a bfloat16 or float16 into
-   float32, over a walk [w] of at most one kept axis and one reduced
-   one. *)
-let plain_fold ?(narrow = false) (p : P.t) w (ops : operand array) ~k
+   float32, over a walk [w] of at most one kept axis and one reduced one,
+   or, where [short], of any kept axes and one or two reduced ones, the
+   last of stride one, of at most {!K.loop_plain_short} terms: a thread's
+   rows, a window's among them. *)
+let plain_fold ?(narrow = false) ?(short = false) (p : P.t) w
+    (ops : operand array) ~k
     ~(r : Nx_kernel.reduction) =
   let carrier = Nx_kernel.carrier (P.dtype p (Iarray.get p.outs k)) in
   let rank = Array.length w.ext in
@@ -1469,24 +1472,31 @@ let plain_fold ?(narrow = false) (p : P.t) w (ops : operand array) ~k
     | D.Any _ -> false
   in
   match (Iarray.get p.nodes (Iarray.get p.outs k), ops) with
-  | P.In 0, [| { access = Strided _; dtype; _ } |]
-    when rk >= 0 && typed && rank > 0 && w.kept <= 1
-         && rank = w.kept + 1
+  | P.In 0, [| { access = Strided s; dtype; _ } |]
+    when rk >= 0 && typed && rank > w.kept
+         && ((w.kept <= 1 && rank = w.kept + 1)
+            || short && rank <= w.kept + 2
+               && s.(rank - 1) = 1
+               && product w.ext w.kept rank <= K.loop_plain_short)
          && (dtype = carrier
             || (narrow && (dtype = D.Any D.Bfloat16 || dtype = D.Any D.Float16))
             ) ->
       Some (rk, carrier)
   | _ -> None
 
-(* The walk [w]'s rows (its kept axis, else 1) and terms. *)
+(* The walk [w]'s rows (its kept axes' indices) and terms (its reduced
+   axes'). *)
 let rows_terms w =
-  let rank = Array.length w.ext in
-  ((if rank = 2 then w.ext.(0) else 1), w.ext.(rank - 1))
+  (product w.ext 0 w.kept, product w.ext w.kept (Array.length w.ext))
 
-(* The strides of the plain operand [o] along [w]'s rows and terms. *)
+(* The strides of the plain operand [o] along [w]'s last two axes, the
+   rows and terms of a walk of rank 2, rows of no stride where it has
+   none. *)
 let row_term_strides w (o : operand) =
   match o.access with
-  | Strided s when Array.length w.ext = 2 -> (s.(0), s.(1))
+  | Strided s when Array.length w.ext >= 2 ->
+      let r = Array.length w.ext in
+      (s.(r - 2), s.(r - 1))
   | Strided s -> (0, s.(0))
   | Pad _ -> invalid_arg "Loop.row_term_strides"
 
@@ -1494,7 +1504,8 @@ let row_term_strides w (o : operand) =
    [carrier] over [ops.(0)], its rows' segments of [seg] terms, [fin]
    their outputs' put: rows where its terms step by one, columns where its
    rows do and a segment holds at most {!K.loop_plain_tall} blocks; else none.
-   Rows: a thread takes a row of at most {!K.loop_plain_short} terms;
+   Rows: a thread takes a row of at most {!K.loop_plain_short} terms,
+   several of at most 8 (loop.cu's short rows);
    else a cell of 16 threads takes a block, a group up to 16 blocks of an
    output; an output of more blocks takes several groups, whose values lie
    in the workspace from byte 0, and a ticket. Columns: a group takes a
@@ -1543,7 +1554,12 @@ let plain_launch w ops dsts ~nslots ~rk ~carrier ~seg ~fin ~work ~tickets =
         ~groups:(Int.min max_groups groups)
         ~planes:(8 * values)
     in
-    Some (launch, 8 * outputs * m, if m > 1 then 4 * outputs else 0)
+    (* Only an output of several groups leaves values in the workspace. *)
+    let several = m > 1 in
+    Some
+      ( launch,
+        (if several then 8 * outputs * m else 0),
+        if several then 4 * outputs else 0 )
 
 (* The header of a scan's launch of [mode] at [v] elements a thread, of
    [rk] at [carrier], [slices] slices of [terms] terms in chunks, its
@@ -1722,7 +1738,7 @@ let reduce_call (p : P.t) ~shape ~axes rs ops outs =
   let plain =
     match rs with
     | [| (r, k) |] -> (
-        match plain_fold ~narrow:true p w wops ~k ~r with
+        match plain_fold ~narrow:true ~short:true p w wops ~k ~r with
         | Some (rk, carrier) ->
             plain_launch w wops outs ~nslots ~rk ~carrier ~seg:terms
               ~fin:K.loop_put ~work ~tickets

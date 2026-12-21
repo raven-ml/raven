@@ -1748,50 +1748,159 @@ __device__ void plain_rows(const u64 *w, int ct, int rk, int ld, int carrier,
   }
 }
 
-/* Short rows: a thread takes an output of [R] terms, at most
-   NX_LOOP_PLAIN_SHORT, its 16 lanes in registers, lane c folding terms c,
-   c + 16, ... in turn, as a cell's lane c does. A lane of no term holds
-   the identity, which leaves the lane it meets as it was, so the lanes'
-   tree over the least power of two [P] at least R, at most 16, is the
-   cell's tree over 16, term for term. */
+/* Short rows: a thread folds outputs of [R] terms, at most
+   NX_LOOP_PLAIN_SHORT, in 16 lanes in registers, lane c folding terms c,
+   c + 16, ... in C order of the reduced axes, as a cell's lane c does. A
+   lane of no term holds the identity, which leaves the lane it meets as
+   it was, so the lanes' tree over the least power of two [P] at least R,
+   at most 16, is the cell's tree over 16, term for term. The terms lie
+   along the walk's last axis, of stride one, or along its last two, a
+   window's.
+
+   A thread takes U = 16 / P outputs at once, of at most 8 terms, along
+   the last kept axis, lane u P + t output u's term t, each P lanes' tree
+   the cell's, where they do not cross the axis's end and a window's last
+   axis is of a power of two; else an output, its terms stepped through by
+   one along the last axis and by [wrap] past its end. */
+
+/* A short reduction's walk: its outputs' first terms [so] apart where
+   [rows], else where place puts them; the last axis's extent [n], 2^[ln]
+   where a power of two, and [wrap], the step from its end to the next
+   term; the last kept axis's stride [sk]; its outputs [O] of [R] terms,
+   [U] a thread, and the lanes [P] of one. */
+struct short_walk {
+  bool rows;
+  int64_t so, n, wrap, sk, O;
+  int ln, R, U, P;
+};
+
+template <class T, class S, int DT>
+__device__ __forceinline__ T short_term(const S *q) {
+  if constexpr (DT < 0) return __ldg(q);
+  else return nx_bits_to_float(DT, __ldg(q));
+}
+
+/* [r]'s first 16 / P: the folds of 16 / P outputs from [q], along the
+   last kept axis [sk] apart, before the [O]th, lane u P + t of [v]
+   holding output u's term t before the P lanes' tree. */
+template <class T, int P, class S, int DT>
+__device__ __forceinline__ void short_fill(u64 (&r)[8], const S *q, int rk,
+                                           T e, int64_t o, short_walk g) {
+  T v[16];
+#pragma unroll
+  for (int u = 0; u < 16 / P; u++)
+#pragma unroll
+    for (int t = 0; t < P; t++) {
+      int64_t at = g.rows ? t : (t >> g.ln) * (g.n + g.wrap) + (t & (g.n - 1));
+      v[u * P + t] = t < g.R && o + u < g.O
+                         ? plain_at<T>(rk, e, short_term<T, S, DT>(
+                                                  q + u * g.sk + at))
+                         : e;
+    }
+#pragma unroll
+  for (int h = P / 2; h > 0; h /= 2)
+#pragma unroll
+    for (int u = 0; u < 16 / P; u++)
+#pragma unroll
+      for (int t = 0; t < h; t++)
+        v[u * P + t] = plain_at<T>(rk, v[u * P + t], v[u * P + t + h]);
+#pragma unroll
+  for (int u = 0; u < 16 / P; u++) r[u] = of<T>(v[u * P]).lo;
+}
+
+/* [r]'s first U: the folds of the outputs from [o], their first term at
+   [q]. */
 template <class T, class S = T, int DT = -1>
-__device__ void short_at(const u64 *w, int ct, int rk, int carrier,
-                         const S *x, int64_t O, int R, int P, int64_t so,
-                         u64 id) {
+__device__ __forceinline__ void short_fold(u64 (&r)[8], const S *q, int rk,
+                                           u64 id, int64_t o, short_walk g) {
   T e = as<T>(held{id, 0});
-  for (int64_t o = (int64_t)blockIdx.x * TB + threadIdx.x; o < O;
-       o += (int64_t)gridDim.x * TB) {
-    T v[16];
+  if (g.U > 1) {
+    if (g.P == 2) short_fill<T, 2, S, DT>(r, q, rk, e, o, g);
+    else if (g.P == 4) short_fill<T, 4, S, DT>(r, q, rk, e, o, g);
+    else short_fill<T, 8, S, DT>(r, q, rk, e, o, g);
+    return;
+  }
+  T v[16];
 #pragma unroll
-    for (int c = 0; c < 16; c++) v[c] = e;
-    for (int j = 0; j < R; j += 16)
+  for (int c = 0; c < 16; c++) v[c] = e;
+  int64_t k = 0;
+  for (int j = 0; j < g.R; j += 16)
 #pragma unroll
-      for (int c = 0; c < 16; c++)
-        if (j + c < R) {
-          T t;
-          if constexpr (DT < 0) t = __ldg(x + o * so + j + c);
-          else t = nx_bits_to_float(DT, __ldg(x + o * so + j + c));
-          v[c] = plain_at<T>(rk, v[c], t);
+    for (int c = 0; c < 16; c++)
+      if (j + c < g.R) {
+        v[c] = plain_at<T>(rk, v[c], short_term<T, S, DT>(q++));
+        if (++k == g.n) {
+          k = 0;
+          q += g.wrap;
         }
+      }
 #pragma unroll
-    for (int h = 8; h > 0; h /= 2)
-      if (h < P)
+  for (int h = 8; h > 0; h /= 2)
+    if (h < g.P)
 #pragma unroll
-        for (int c = 0; c < h; c++) v[c] = plain_at<T>(rk, v[c], v[c + h]);
-    plain_out(w, ct, carrier, o, of<T>(v[0]).lo);
+      for (int c = 0; c < h; c++) v[c] = plain_at<T>(rk, v[c], v[c + h]);
+  r[0] = of<T>(v[0]).lo;
+}
+
+/* The outputs of [g] a thread takes, from the terms [x], a put for
+   them, output u's value picked from the folds. */
+template <class T, class S = T, int DT = -1>
+__device__ __noinline__ void short_rows(const u64 *w, const u64 *d, int ct,
+                                        int rk, int carrier, const S *x,
+                                        short_walk g) {
+  u64 id = plain_id(ct, rk);
+  for (int64_t o = ((int64_t)blockIdx.x * TB + threadIdx.x) * g.U; o < g.O;
+       o += (int64_t)gridDim.x * TB * g.U) {
+    const S *q =
+        x + (g.rows ? o * g.so : place(w, d, o * g.R) - (int64_t)d[1]);
+    u64 r[8];
+    short_fold<T, S, DT>(r, q, rk, id, o, g);
+#pragma unroll 1
+    for (int u = 0; u < g.U && o + u < g.O; u++) {
+      u64 b = r[0];
+#pragma unroll
+      for (int c = 1; c < 8; c++)
+        if (c == u) b = r[c];
+      plain_out(w, ct, carrier, o + u, b);
+    }
   }
 }
 
-__device__ __noinline__ void plain_short(const u64 *w, int ct, int rk, int ld,
-                                         int carrier, const uint8_t *x,
-                                         int64_t O, int R, int64_t so) {
-  u64 id = plain_id(ct, rk);
-  int P = 1;
-  while (P < R && P < 16) P *= 2;
+/* The walk of the short rows [O] of [R] terms, then a type's rows. */
+__device__ __noinline__ void plain_short(const u64 *w, const u64 *d, int ct,
+                                         int rk, int ld, int carrier,
+                                         const uint8_t *x, int64_t O, int R,
+                                         int64_t so) {
+  int rank = (int)w[NX_LOOP_RANK];
+  auto ext = [&](int a) { return (int64_t)w[w[NX_LOOP_SHAPE] + 2 * a]; };
+  short_walk g;
+  g.O = O;
+  g.R = R;
+  g.P = 1;
+  while (g.P < R && g.P < 16) g.P *= 2;
+  g.n = ext(rank - 1);
+  g.rows = rank <= 2 && R == g.n;
+  g.so = g.sk = so;
+  g.wrap = 0;
+  g.ln = 0;
+  /* Whether 16 / P outputs stay along the last kept axis, its stride
+     [sk], and their lanes' terms are placed by shifts. */
+  bool along = true;
+  if (!g.rows) {
+    g.wrap = rank > 1 ? (int64_t)d[1 + rank] : 0;
+    g.ln = __ffsll(g.n) - 1;
+    int ka = rank - (R == g.n ? 2 : 3);
+    g.sk = 1;
+    for (int a = rank - 1; a > ka && a > 0; a--)
+      g.sk = (int64_t)d[2 + a] + ext(a) * g.sk;
+    along = (ka <= 0 || ext(ka) % (16 / g.P) == 0) &&
+            (R == g.n || (g.n & (g.n - 1)) == 0);
+  }
+  g.U = R <= 8 && along ? 16 / g.P : 1;
 #define NARROW(D)                                                              \
   if (ld == D) {                                                               \
-    short_at<float, uint16_t, D>(w, ct, rk, carrier, (const uint16_t *)x, O,  \
-                                 R, P, so, id);                                \
+    short_rows<float, uint16_t, D>(w, d, ct, rk, carrier,                      \
+                                   (const uint16_t *)x, g);                    \
     return;                                                                    \
   }
   NARROW(NX_BFLOAT16)
@@ -1800,7 +1909,7 @@ __device__ __noinline__ void plain_short(const u64 *w, int ct, int rk, int ld,
   switch (ct) {
 #define CASE(C, T)                                                             \
   case C:                                                                      \
-    short_at<T>(w, ct, rk, carrier, (const T *)x, O, R, P, so, id);            \
+    short_rows<T>(w, d, ct, rk, carrier, (const T *)x, g);                     \
     return;
     PLAIN_TYPES(CASE)
 #undef CASE
@@ -1865,7 +1974,7 @@ __device__ __noinline__ void plain_mode(const u64 *w) {
   int64_t so, st;
   row_strides(w, d, so, st);
   if (st == 1 && R <= NX_LOOP_PLAIN_SHORT && SEG >= R)
-    plain_short(w, ct, rk, ld, carrier, x, O, (int)R, so);
+    plain_short(w, d, ct, rk, ld, carrier, x, O, (int)R, so);
   else if (st == 1)
     plain_rows(w, ct, rk, ld, carrier, x, es, O, R, so, SEG, segs,
                (int)w[NX_LOOP_GROUP], (int64_t)w[NX_LOOP_GROUPS]);

@@ -248,6 +248,15 @@ let view_names v =
   @ (if v.reversed <> None then [ "reversed" ] else [])
   @ if v.broadcast then [ "broadcast" ] else []
 
+(* The view of rank [r] that leaves the made array as it is. *)
+let plain_view r =
+  {
+    perm = Array.init r Fun.id;
+    stepped = false;
+    reversed = None;
+    broadcast = false;
+  }
+
 let view_of r =
   let open Gen in
   let* p = permutation ~pp:Format.pp_print_int (List.init r Fun.id) in
@@ -263,16 +272,34 @@ let view_of r =
 
 (* An array of shape [s] through the view [v]: its elements, [make n] of
    them, are made C-contiguous in the shape before the view, then moved into
-   it. *)
-let operand_with make s v =
+   it. Where [windowed] is [(step, dilation)] and the last two made axes, [p]
+   and [q], have elements, they are the [p] windows of [q] taps of one made
+   axis, the windows [step] apart and the taps [dilation]. *)
+let operand_with ?windowed make s v =
   let r = Array.length s in
   let s0 = Array.mapi (fun i e -> if v.broadcast && i = 0 then 1 else e) s in
   let inv = Array.make r 0 in
   Array.iteri (fun i m -> inv.(m) <- i) v.perm;
-  (* Made: [s0] with its axes in made order, the last doubled if stepped. *)
+  (* Made: [s0] with its axes in made order; [source], the windows' axis
+     for their two, the last doubled if stepped. *)
   let made = Array.init r (fun m -> s0.(inv.(m))) in
-  let last = r - 1 in
-  let made' = Array.mapi (fun i e -> if v.stepped && i = last then 2 * e else e) made in
+  let windowed =
+    match windowed with
+    | Some _ when r >= 2 && made.(r - 2) > 0 && made.(r - 1) > 0 -> windowed
+    | _ -> None
+  in
+  let source =
+    match windowed with
+    | Some (step, dilation) ->
+        let p = made.(r - 2) and q = made.(r - 1) in
+        Array.append (Array.sub made 0 (r - 2))
+          [| ((p - 1) * step) + (dilation * (q - 1)) + 1 |]
+    | None -> made
+  in
+  let last = Array.length source - 1 in
+  let made' =
+    Array.mapi (fun i e -> if v.stepped && i = last then 2 * e else e) source
+  in
   let whole e = { M.start = 0; count = e; step = 1 } in
   let move m x = Option.get (A.move m x) in
   let (A.Any x) = make (total made') in
@@ -285,10 +312,17 @@ let operand_with make s v =
            (Iarray.of_array
               (Array.mapi
               (fun i e ->
-                if i = last then { M.start = 1; count = made.(i); step = 2 }
+                if i = last then { M.start = 1; count = source.(i); step = 2 }
                 else whole e)
               made')))
         x
+  in
+  let x =
+    match windowed with
+    | Some (step, dilation) ->
+        let w = { M.axis = r - 2; size = made.(r - 1); step; dilation } in
+        move (M.Window (Iarray.of_array [| w |])) x
+    | None -> x
   in
   let x =
     match v.reversed with
@@ -307,9 +341,10 @@ let operand_with make s v =
   let x = move (M.Permute (Iarray.of_array v.perm)) x in
   A.Any (if v.broadcast then move (M.Broadcast (Iarray.of_array s)) x else x)
 
-(* An array of [dt] of shape [s] through the view [v], of [elements]. *)
-let operand (D.Any dt) s v ~specials seed =
-  operand_with (fun n -> A.Any (elements dt n ~specials seed)) s v
+(* An array of [dt] of shape [s] through the view [v] and [windowed], of
+   [elements]. *)
+let operand ?windowed (D.Any dt) s v ~specials seed =
+  operand_with ?windowed (fun n -> A.Any (elements dt n ~specials seed)) s v
 
 (* One long axis past several blocks or chunks, or at a block's or a
    chunk's edge, between up to two short ones. *)
@@ -345,7 +380,8 @@ let monoids = [ Sum; Prod; Max; Min ]
    scan along one, of [values d n ~specials seed], [n] elements of [d], by
    default as {!elements} draws them. A scan of rank 0 takes a shape of one
    axis; a maximum or minimum takes an element along each empty reduced axis,
-   since one of no term is refused. *)
+   since one of no term is refused. One case in four, its last two made axes
+   are the windows and taps of one axis, of step and dilation 1 or 2. *)
 let case_of ?(scan = Gen.bool) ?(monoids = monoids) ?(shapes = shape_gen)
     ?(values =
       fun (D.Any dt) n ~specials seed -> A.Any (elements dt n ~specials seed))
@@ -370,13 +406,22 @@ let case_of ?(scan = Gen.bool) ?(monoids = monoids) ?(shapes = shape_gen)
     else Array.mapi (fun i e -> if Array.mem i axes then max 1 e else e) s
   in
   let* v = view_of r in
+  let* windowed =
+    frequency
+      [
+        (3, constant None);
+        (1, map Option.some (pair (int_range 1 2) (int_range 1 2)));
+      ]
+  in
   let* specials =
     frequency
       [ (2, constant 0); (2, constant 500); (1, constant 3000); (3, constant 20) ]
   in
   let+ seed = int in
-  let x = operand_with (fun n -> values d n ~specials seed) s v in
-  { scan; monoid; axes; x; views = view_names v }
+  let x = operand_with ?windowed (fun n -> values d n ~specials seed) s v in
+  let windows = windowed <> None && r >= 2 && Array.for_all (( < ) 0) s in
+  let views = view_names v @ if windows then [ "windowed" ] else [] in
+  { scan; monoid; axes; x; views }
 
 let base =
   D.
@@ -400,24 +445,15 @@ let any_case = Gen.with_pp pp_case (case_of D.all)
 
 (* Examples: one case for each regime a law covers, so that every seed
    reaches every label whatever the generator draws. *)
-let example ?(scan = false) ?view ?(specials = 0) monoid dt s axes =
-  let r = Array.length s in
-  let view =
-    Option.value view
-      ~default:
-        {
-          perm = Array.init r Fun.id;
-          stepped = false;
-          reversed = None;
-          broadcast = false;
-        }
-  in
+let example ?(scan = false) ?view ?windowed ?(specials = 0) monoid dt s axes =
+  let view = Option.value view ~default:(plain_view (Array.length s)) in
   {
     scan;
     monoid;
     axes;
-    x = operand dt s view ~specials 1;
-    views = view_names view;
+    x = operand ?windowed dt s view ~specials 1;
+    views =
+      (view_names view @ if windowed <> None then [ "windowed" ] else []);
   }
 
 let f32 = D.Any D.Float32
