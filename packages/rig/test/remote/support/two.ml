@@ -60,8 +60,8 @@ let near () =
     (get (Rig.open_ (Rig_nv_support.opener 0)), nv)
   else failwith "no AMD or NV GPU on this machine"
 
-let view memory offset length = G.Memory { memory; offset; length }
 let fixed n = { G.add = n; terms = [||] }
+let at base offset = { G.base; offset = fixed offset }
 
 (* Doubles input 0 into input 1 and adds 1, places the result in landing copy
    [k] of the rail's outbound area, and sends the run's count, its int 0. *)
@@ -79,7 +79,6 @@ let sender d binary rail k =
         G.Submit
           {
             device = 0;
-            slots = [| G.Input 0; G.Input 1 |];
             parts =
               [|
                 G.Launch
@@ -91,8 +90,8 @@ let sender d binary rail k =
                     scalars = [||];
                     refs =
                       [|
-                        { G.slot = 1; at = 0; use = Write };
-                        { G.slot = 0; at = 8; use = Read };
+                        { G.at = 0; use = Write; place = at (Input 1) 0 };
+                        { G.at = 8; use = Read; place = at (Input 0) 0 };
                       |];
                     groups = (fixed words, fixed 1, fixed 1);
                     threads = (fixed 1, fixed 1, fixed 1);
@@ -102,10 +101,8 @@ let sender d binary rail k =
           };
         G.Move
           {
-            src = G.Input 1;
-            src_offset = fixed 0;
-            dst = view 0 (k * bytes) bytes;
-            dst_offset = fixed 0;
+            src = at (Input 1) 0;
+            dst = at (Memory 0) (k * bytes);
             length = bytes;
           };
         G.Send { rail; count = { add = 0; terms = [| (0, 1) |] } };

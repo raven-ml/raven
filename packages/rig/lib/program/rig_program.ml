@@ -12,9 +12,11 @@ let strf = Printf.sprintf
 
 (* Before scalars, whose [at] an unannotated field then means. *)
 type use = Read | Write | Unordered
-type ref = { slot : int; at : int; use : use }
 type width = W32 | W64
 type value = { add : int; terms : (int * int) iarray }
+type base = Memory of int | Input of int | Ints
+type place = { base : base; offset : value }
+type ref = { at : int; use : use; place : place }
 type scalar = { at : int; width : width; value : value }
 type area = Outbound | Inbound | Counts
 
@@ -24,7 +26,7 @@ type memory =
 
 type image = { device : int; binary : string }
 type view = { memory : int; offset : int; length : int }
-type slot = Memory of view | Input of int | Ints
+type copy = { src : place; dst : place; length : int }
 
 type launch = {
   image : int;
@@ -40,31 +42,19 @@ type launch = {
 
 type part =
   | Words of view
-  | Copy of {
-      src : int;
-      src_offset : value;
-      dst : int;
-      dst_offset : value;
-      length : int;
-    }
+  | Copy of copy
   | Launch of launch
   | At_once of { workers : int; launches : launch iarray }
 
-type submit = { device : int; parts : part iarray; slots : slot iarray }
+type submit = { device : int; parts : part iarray }
 
 type step =
   | Submit of submit
-  | Move of {
-      src : slot;
-      src_offset : value;
-      dst : slot;
-      dst_offset : value;
-      length : int;
-    }
+  | Move of copy
   | Loop of {
       trips : value;
       trip : int option;
-      flag : (slot * int) option;
+      flag : place option;
       body : step iarray;
     }
   | Send of { rail : int; count : value }
@@ -105,11 +95,6 @@ let mul_exn a b =
   else
     let p = a * b in
     if (a = -1 && b = min_int) || p / a <> b then raise Overflow else p
-
-(* The run's ints are memory [Iarray.length t.memory] of two copies, which
-   [load] makes on the host: a slot [Ints] is its view. *)
-let ints_view t =
-  { memory = Iarray.length t.memory; offset = 0; length = 8 * t.ints }
 
 (* Checks *)
 
@@ -168,10 +153,40 @@ let check_view t sizes (v : view) =
     broken "memory %d: a view of %d bytes at %d outside its %d bytes" v.memory
       v.length v.offset n
 
-let check_slot t sizes = function
-  | Memory v -> check_view t sizes v
-  | Input i -> index "input" (Iarray.length t.inputs) i
-  | Ints -> ()
+(* The bytes of [base], where load knows them: an input's are only at least its
+   [bytes]. *)
+let extent t sizes = function
+  | Memory m ->
+      index "memory" (Iarray.length t.memory) m;
+      sizes.(m)
+  | Ints -> Some (8 * t.ints)
+  | Input i ->
+      index "input" (Iarray.length t.inputs) i;
+      None
+
+(* Refuses [length] bytes of [what] at [p] that lie outside its base, where load
+   knows its offset. *)
+let check_place t sizes what length p =
+  let n = extent t sizes p.base in
+  check_value t p.offset;
+  match (known p.offset, n) with
+  | Some o, _ when o < 0 -> broken "%s at byte %d" what o
+  | Some o, Some n when o > n - length ->
+      broken "%s of %d bytes at byte %d of %d" what length o n
+  | _ -> ()
+
+(* Refuses a copy part or a move of a negative length, or, where load knows the
+   offsets, whose end lies outside its base or whose two ends share a byte. *)
+let check_copy t sizes { src; dst; length } =
+  if length < 0 then broken "a copy of %d bytes" length;
+  check_place t sizes "a copy" length src;
+  check_place t sizes "a copy" length dst;
+  match (known src.offset, known dst.offset) with
+  | Some a, Some b
+    when src.base = dst.base && length > 0 && a - b < length && b - a < length
+    ->
+      broken "a copy between overlapping bytes %d and %d of one buffer" a b
+  | _ -> ()
 
 (* A part's launches, in order. *)
 let launches_of = function
@@ -179,14 +194,18 @@ let launches_of = function
   | At_once { launches; _ } -> launches
   | Words _ | Copy _ -> Iarray.of_list []
 
-let refs_of p =
-  Iarray.concat (Iarray.to_list (Iarray.map (fun l -> l.refs) (launches_of p)))
+(* A launch's scalars with its refs' offsets, which rig reads in the parameters
+   at each ref's [at]. *)
+let with_offsets refs scalars =
+  let offset (r : ref) = { at = r.at; width = W64; value = r.place.offset } in
+  Iarray.append (Iarray.map offset refs) scalars
 
-let check_launch t
+let check_launch t sizes
     {
       image;
       params;
       scalars;
+      refs;
       groups = gx, gy, gz;
       threads = tx, ty, tz;
       shared;
@@ -198,118 +217,28 @@ let check_launch t
     broken
       "image %d: %d bytes of parameters, not a whole number of 32-bit words"
       image n;
-  check_scalars t (strf "image %d's parameters" image) n scalars;
+  check_scalars t
+    (strf "image %d's parameters" image)
+    n
+    (with_offsets refs scalars);
+  Iarray.iter (fun r -> check_place t sizes "a ref" 0 r.place) refs;
   List.iter (check_value t) [ gx; gy; gz; tx; ty; tz; shared ]
 
 let check_part t sizes = function
   | Words v -> check_view t sizes v
-  | Copy _ -> ()
-  | (Launch _ | At_once _) as p -> Iarray.iter (check_launch t) (launches_of p)
-
-(* Refuses a copy part or a move of a negative length, or, where load knows
-   the offsets, whose end lies outside its slot or whose two ends share a byte
-   of one buffer. A view's and the ints' lengths are known; an input's is only
-   at least its [bytes]. *)
-let check_copy t ~src ~src_offset ~dst ~dst_offset ~length =
-  if length < 0 then broken "a copy of %d bytes" length;
-  check_value t src_offset;
-  check_value t dst_offset;
-  let check_end slot offset =
-    match known offset with
-    | None -> ()
-    | Some o -> (
-        if o < 0 then broken "a copy from byte %d of its slot" o;
-        let n =
-          match slot with
-          | Memory v -> Some v.length
-          | Ints -> Some (8 * t.ints)
-          | Input _ -> None
-        in
-        match n with
-        | Some n when o > n - length ->
-            broken "a copy of %d bytes from byte %d of a slot of %d" length o n
-        | _ -> ())
-  in
-  check_end src src_offset;
-  check_end dst dst_offset;
-  (* Where both ends are of one buffer, the byte each slot starts at in it: a
-     view's offset into its memory, which [check_view] bounds, and [0] in the
-     ints or an input. *)
-  let shared =
-    match (src, dst) with
-    | Ints, Ints -> Some (0, 0)
-    | Input i, Input j when i = j -> Some (0, 0)
-    | Memory a, Memory b when a.memory = b.memory -> Some (a.offset, b.offset)
-    | _ -> None
-  in
-  match (shared, known src_offset, known dst_offset) with
-  | Some (s, d), Some a, Some b when length > 0 ->
-      let a = s + a and b = d + b in
-      if a - b < length && b - a < length then
-        broken "a copy between overlapping bytes %d and %d of one buffer" a b
-  | _ -> ()
+  | Copy c -> check_copy t sizes c
+  | (Launch _ | At_once _) as p ->
+      Iarray.iter (check_launch t sizes) (launches_of p)
 
 let rec check_step t sizes ndev = function
   | Submit s ->
       index "device" ndev s.device;
-      Iarray.iter (check_part t sizes) s.parts;
-      Iarray.iter (check_slot t sizes) s.slots;
-      (* Per slot, whether an unordered ref names it, and whether an ordered
-         ref or a copy does. *)
-      let n = Iarray.length s.slots in
-      let unordered = Array.make n false and ordered = Array.make n false in
-      let name k =
-        index "slot" n k;
-        ordered.(k) <- true
-      in
-      Iarray.iter
-        (function
-          | Copy { src; src_offset; dst; dst_offset; length } ->
-              name src;
-              name dst;
-              check_copy t ~src:(Iarray.get s.slots src) ~src_offset
-                ~dst:(Iarray.get s.slots dst) ~dst_offset ~length
-          | p ->
-              Iarray.iter
-                (fun r ->
-                  match r.use with
-                  | Unordered ->
-                      index "slot" n r.slot;
-                      unordered.(r.slot) <- true
-                  | Read | Write -> name r.slot)
-                (refs_of p))
-        s.parts;
-      for i = 0 to n - 1 do
-        match (unordered.(i), ordered.(i)) with
-        | false, false -> broken "slot %d: no ref or copy names it" i
-        | true, true ->
-            broken
-              "slot %d: named by an unordered ref and an ordered one or a copy"
-              i
-        | _ -> ()
-      done
-  | Move { src; src_offset; dst; dst_offset; length } ->
-      check_slot t sizes src;
-      check_slot t sizes dst;
-      check_copy t ~src ~src_offset ~dst ~dst_offset ~length
+      Iarray.iter (check_part t sizes) s.parts
+  | Move c -> check_copy t sizes c
   | Loop { trips; trip; flag; body } ->
       check_value t trips;
       Option.iter (index "int" t.ints) trip;
-      Option.iter
-        (fun (slot, at) ->
-          check_slot t sizes slot;
-          let bytes =
-            match slot with
-            | Memory v -> Some v.length
-            | Ints -> Some (8 * t.ints)
-            | Input _ -> None
-          in
-          match bytes with
-          | _ when at < 0 -> broken "a loop's flag at byte %d" at
-          | Some n when at >= n ->
-              broken "a loop's flag at byte %d of a slot of %d bytes" at n
-          | _ -> ())
-        flag;
+      Option.iter (check_place t sizes "a loop's flag" 1) flag;
       Iarray.iter (check_step t sizes ndev) body
   | Send { count; _ } -> (
       check_value t count;
@@ -358,7 +287,7 @@ let check t sizes devices =
    byte, then its arguments. *)
 
 let magic = "rig.program\n"
-let version = 17
+let version = 18
 
 module R = struct
   exception Malformed of int * string
@@ -542,33 +471,6 @@ module C = struct
     in
     k
 
-  let case5 a b c d e inj =
-    let read r =
-      let x = a.r r in
-      let y = b.r r in
-      let z = c.r r in
-      let u = d.r r in
-      let v = e.r r in
-      inj x y z u v
-    in
-    let rec k =
-      {
-        tag = -1;
-        read;
-        put =
-          (fun buf x y z u v ->
-            tag buf k;
-            a.w buf x;
-            b.w buf y;
-            c.w buf z;
-            d.w buf u;
-            e.w buf v);
-      }
-    in
-    k
-
-  (* [variant what arms w] is the variant of the cases [arms], in tag order,
-     written by [w], which puts each value through its case. *)
   let variant what arms w =
     let reads =
       Array.of_list
@@ -648,13 +550,6 @@ module D = struct
       | Write -> 1
       | Unordered -> 2)
 
-  let ref =
-    record (fun slot at use -> { slot; at; use })
-    |> field int (fun (r : ref) -> r.slot)
-    |> field int (fun (r : ref) -> r.at)
-    |> field use (fun (r : ref) -> r.use)
-    |> finish
-
   let area =
     enum "an area" [ Outbound; Inbound; Counts ] (function
       | Outbound -> 0
@@ -677,14 +572,34 @@ module D = struct
     |> field int (fun (v : view) -> v.length)
     |> finish
 
-  let slot =
-    let memory = case1 view (fun v -> Memory v)
+  let base =
+    let memory = case1 int (fun m -> Memory m)
     and input = case1 int (fun i -> Input i)
     and ints = case0 Ints in
-    variant "a slot" [ Arm memory; Arm input; Arm ints ] (fun b -> function
-      | Memory v -> memory.put b v
+    variant "a base" [ Arm memory; Arm input; Arm ints ] (fun b -> function
+      | Memory m -> memory.put b m
       | Input i -> input.put b i
       | Ints -> ints.put b)
+
+  let place =
+    record (fun base offset -> { base; offset })
+    |> field base (fun (p : place) -> p.base)
+    |> field value (fun (p : place) -> p.offset)
+    |> finish
+
+  let ref =
+    record (fun at use place -> { at; use; place })
+    |> field int (fun (r : ref) -> r.at)
+    |> field use (fun (r : ref) -> r.use)
+    |> field place (fun (r : ref) -> r.place)
+    |> finish
+
+  let copy =
+    record (fun src dst length -> { src; dst; length })
+    |> field place (fun (c : copy) -> c.src)
+    |> field place (fun (c : copy) -> c.dst)
+    |> field int (fun (c : copy) -> c.length)
+    |> finish
 
   let sizes = triple value value value
 
@@ -704,10 +619,7 @@ module D = struct
 
   let part =
     let words = case1 view (fun v -> Words v)
-    and copy =
-      case5 int value int value int
-        (fun src src_offset dst dst_offset length ->
-          Copy { src; src_offset; dst; dst_offset; length })
+    and copy = case1 copy (fun c -> Copy c)
     and one = case1 launch (fun l -> Launch l)
     and at_once =
       case2 int (array launch) (fun workers launches ->
@@ -716,36 +628,28 @@ module D = struct
     variant "a part" [ Arm words; Arm copy; Arm one; Arm at_once ]
       (fun b -> function
       | Words v -> words.put b v
-      | Copy { src; src_offset; dst; dst_offset; length } ->
-          copy.put b src src_offset dst dst_offset length
+      | Copy c -> copy.put b c
       | Launch l -> one.put b l
       | At_once { workers; launches } -> at_once.put b workers launches)
 
   let submit =
-    record (fun device parts slots -> { device; parts; slots })
+    record (fun device parts : submit -> { device; parts })
     |> field int (fun (s : submit) -> s.device)
     |> field (array part) (fun s -> s.parts)
-    |> field (array slot) (fun s -> s.slots)
     |> finish
 
   let step =
     fix @@ fun step ->
     let submit = case1 submit (fun s -> Submit s)
-    and move =
-      case5 slot value slot value int
-        (fun src src_offset dst dst_offset length ->
-          Move { src; src_offset; dst; dst_offset; length })
+    and move = case1 copy (fun c -> Move c)
     and loop =
-      case4 value (option int)
-        (option (pair slot int))
-        (array step)
+      case4 value (option int) (option place) (array step)
         (fun trips trip flag body -> Loop { trips; trip; flag; body })
     and send = case2 int value (fun rail count -> Send { rail; count }) in
     variant "a step" [ Arm submit; Arm move; Arm loop; Arm send ]
       (fun b -> function
       | Submit s -> submit.put b s
-      | Move { src; src_offset; dst; dst_offset; length } ->
-          move.put b src src_offset dst dst_offset length
+      | Move c -> move.put b c
       | Loop { trips; trip; flag; body } -> loop.put b trips trip flag body
       | Send { rail; count } -> send.put b rail count)
 
@@ -819,13 +723,11 @@ type block_run = {
   geometry : ((value * value * value) * (value * value * value) * value) option;
 }
 
-(* A copy's end whose buffer each run passes: [count] bytes of the slot
-   [from], at the byte [offset] sums to. *)
+(* A copy's end whose buffer each run passes: [count] bytes at [from]. *)
 type moving = {
   index : int; (* Of [sub]'s slots. *)
-  from : slot;
-  held : B.t; (* [from]'s buffer, or [unset] for an input. *)
-  offset : value;
+  from : place;
+  held : B.t; (* Its base's buffer, or [unset] for an input. *)
   count : int;
 }
 
@@ -849,16 +751,14 @@ type lstep =
     (* [step] is the index among the description's steps of the step, or of
        the loop that holds it. *)
   | Lmove of {
-      src : slot;
-      src_offset : value;
-      dst : slot;
-      dst_offset : value;
+      src : place;
+      dst : place;
       boxes : B.box array; (* One row of the move's length. *)
     }
   | Lloop of {
       trips : value;
       trip : int option;
-      flag : (slot * int) option;
+      flag : place option;
       body : lstep array;
     }
   | Lsend of {
@@ -869,34 +769,34 @@ type lstep =
 
 type frame = { inputs : B.t array; ints : int array }
 
-(* Whether each of [s]'s slots is written: a [Write] or an [Unordered] ref
-   names it, or it is a copy's [dst]. [s]'s indices are checked. *)
-let written (s : submit) =
-  let w = Array.make (Iarray.length s.slots) false in
+(* Calls [f base written] for each base the refs and copies of [s] name, as
+   often as they name it: [written] for a [Write] or an [Unordered] ref's and a
+   copy's [dst]. *)
+let iter_bases f (s : submit) =
+  let launch l = Iarray.iter (fun r -> f r.place.base (r.use <> Read)) l.refs in
   Iarray.iter
     (function
-      | Copy { dst; _ } -> w.(dst) <- true
-      | p ->
-          Iarray.iter
-            (fun r -> if r.use <> Read then w.(r.slot) <- true)
-            (refs_of p))
-    s.parts;
-  w
+      | Words _ -> ()
+      | Copy { src; dst; _ } ->
+          f src.base false;
+          f dst.base true
+      | Launch l -> launch l
+      | At_once { launches; _ } -> Iarray.iter launch launches)
+    s.parts
 
 (* Each input's access, as its steps use it: [Read_write] where a step writes
-   it, a [Submit] slot written or a [Move]'s destination; [Read] otherwise.
+   it, a [Submit] that writes it or a [Move]'s destination; [Read] otherwise.
    [t]'s indices are checked. *)
 let input_access (t : t) =
   let a = Array.make (Iarray.length t.inputs) Rig.Read in
-  let write = function
-    | Input i -> a.(i) <- Read_write
-    | Memory _ | Ints -> ()
+  let use base written =
+    match base with
+    | Input i when written -> a.(i) <- Read_write
+    | Input _ | Memory _ | Ints -> ()
   in
   let rec step = function
-    | Submit s ->
-        let w = written s in
-        Iarray.iteri (fun i slot -> if w.(i) then write slot) s.slots
-    | Move { dst; _ } -> write dst
+    | Submit s -> iter_bases use s
+    | Move { dst; _ } -> use dst.base true
     | Loop { body; _ } -> Iarray.iter step body
     | Send _ -> ()
   in
@@ -907,16 +807,18 @@ let input_access (t : t) =
 type bind = { input : int; on : int }
 
 (* What a run binds: each input on its own device, first, then on each other
-   device that names it through a Submit slot. [t]'s indices are checked. *)
+   device whose [Submit] names it. [t]'s indices are checked. *)
 let binds (t : t) =
   let nd = Iarray.length t.devices and n = Iarray.length t.inputs in
   let named = Array.make (n * nd) false in
-  let slot f = function Input i -> f i | Memory _ | Ints -> () in
   let rec step = function
     | Submit s ->
-        Iarray.iter
-          (slot (fun i -> named.((i * nd) + s.device) <- true))
-          s.slots
+        let name base _ =
+          match base with
+          | Input i -> named.((i * nd) + s.device) <- true
+          | Memory _ | Ints -> ()
+        in
+        iter_bases name s
     | Move _ | Send _ -> ()
     | Loop { body; _ } -> Iarray.iter step body
   in
@@ -1050,6 +952,13 @@ let view p k d (v : view) =
     (on p v.memory (copy_of p v.memory k) d)
     ~first:v.offset ~length:v.length
 
+(* The index among [p.mem] of the program's memory [base] names, or [-1] for an
+   input. *)
+let memory_of p = function
+  | Memory m -> m
+  | Ints -> Iarray.length p.t.memory
+  | Input _ -> -1
+
 (* Image [image]'s function [name], resolved at its first need. *)
 let func p image name =
   match Hashtbl.find_opt p.kept.funcs (image, name) with
@@ -1070,7 +979,10 @@ let is_ints = function Ints -> true | Memory _ | Input _ -> false
 
 (* Whether [s] names the run's ints, so that it is made once per copy of
    them. *)
-let per_copy (s : submit) = Iarray.exists is_ints s.slots
+let per_copy s =
+  let found = ref false in
+  iter_bases (fun base _ -> if is_ints base then found := true) s;
+  !found
 
 (* Writes the scalar [s] of value [v], which [s.width] holds, into the
    parameters [b], little-endian, as rig reads them. *)
@@ -1120,85 +1032,72 @@ let check_sizes fn label (gx, gy, gz) (tx, ty, tz) shared =
 (* The buffer an input's slot holds until a run passes the input. *)
 let unset = B.of_string ""
 
-(* The slot of [s]'s submission for each of [s]'s slots that a ref names, in
-   order, or [-1]; and the count of those slots. A copy's end takes a slot of
-   its own after them unless it is a buffer set at make. *)
-let sub_slots (s : submit) =
-  let n = Iarray.length s.slots in
-  let reffed = Array.make n false in
-  Iarray.iter
-    (fun p -> Iarray.iter (fun r -> reffed.(r.slot) <- true) (refs_of p))
-    s.parts;
-  let index = Array.make n (-1) and next = ref 0 in
-  for i = 0 to n - 1 do
-    if reffed.(i) then begin
-      index.(i) <- !next;
-      incr next
-    end
-  done;
-  (index, !next)
-
 (* The submission of [s] for copy [k] of the ints, with its buffers and its
    launches' values as load knows them. *)
 let prepared p k (s : submit) =
   let d = s.device in
-  let index, reffed = sub_slots s in
-  let next = ref reffed and moving = ref [] in
+  let held base =
+    let m = memory_of p base in
+    if m < 0 then unset else on p m (copy_of p m k) d
+  in
+  (* The submission's slots, numbered as the parts need them: one for each base
+     the refs name, two where they name it both unordered and ordered, since a
+     submission's slot is one or the other; and one for each copy end a run
+     passes. *)
+  let buffers = ref [] and n = ref 0 in
+  let take b =
+    buffers := b :: !buffers;
+    incr n;
+    !n - 1
+  in
+  let reffed = Hashtbl.create 8 and inputs = ref [] and moving = ref [] in
   let sub_ref r =
-    let slot = index.(r.slot) in
+    let base = r.place.base in
+    let key = (base, r.use = Unordered) in
+    let slot =
+      match Hashtbl.find_opt reffed key with
+      | Some i -> i
+      | None ->
+          let i = take (held base) in
+          Hashtbl.replace reffed key i;
+          (match base with
+          | Input input -> inputs := (i, input) :: !inputs
+          | Memory _ | Ints -> ());
+          i
+    in
     match r.use with
     | Read -> Sub.read slot ~at:r.at
     | Write -> Sub.write slot ~at:r.at
     | Unordered -> Sub.unordered slot ~at:r.at
   in
-  let refs rs = Array.map sub_ref (Iarray.to_array rs) in
-  let launch { image; name; label; params; refs = rs; _ } =
-    Sub.launch ~refs:(refs rs) ~label (func p image name)
-      ~params:(String.length params)
+  let launch { image; name; label; params; refs; _ } =
+    let refs = Array.map sub_ref (Iarray.to_array refs) in
+    Sub.launch ~refs ~label (func p image name) ~params:(String.length params)
+  in
+  (* An end of memory at an offset load knows is that memory's bytes, set at
+     make; any other end is a slot each run passes. *)
+  let side place count =
+    match (place.base, known place.offset) with
+    | Memory m, Some o ->
+        Sub.Buffer (B.view (on p m (copy_of p m k) d) ~first:o ~length:count)
+    | base, _ ->
+        let index = take unset in
+        moving := { index; from = place; held = held base; count } :: !moving;
+        Sub.Slot index
   in
   let part = function
     | Words v -> Sub.words (view p k d v)
-    | Copy { src; src_offset; dst; dst_offset; length } ->
-        (* An end of memory at an offset load knows is that memory's bytes,
-           set at make; any other end is a slot each run passes. *)
-        let side i offset =
-          match (Iarray.get s.slots i, known offset) with
-          | Memory v, Some o ->
-              Sub.Buffer (B.view (view p k d v) ~first:o ~length)
-          | slot, _ ->
-              let held =
-                match slot with
-                | Memory v -> view p k d v
-                | Ints -> view p k d (ints_view p.t)
-                | Input _ -> unset
-              in
-              let j = !next in
-              incr next;
-              moving := { index = j; from = slot; held; offset; count = length }
-                        :: !moving;
-              Sub.Slot j
-        in
-        let src = side src src_offset in
-        Sub.copy ~src ~dst:(side dst dst_offset)
+    | Copy { src; dst; length } ->
+        let src = side src length in
+        Sub.copy ~src ~dst:(side dst length)
     | Launch l -> launch l
     | At_once { workers; launches } ->
         Sub.at_once ~workers (Iarray.to_array (Iarray.map launch launches))
   in
   let parts = Iarray.to_array (Iarray.map part s.parts) in
   let sub = Sub.make ~keep:p.kept p.devices.(d) parts in
-  let buffers = Array.make !next unset and inputs = ref [] in
-  Iarray.iteri
-    (fun i slot ->
-      let j = index.(i) in
-      if j >= 0 then
-        match slot with
-        | Input input -> inputs := (j, input) :: !inputs
-        | Memory v -> buffers.(j) <- view p k d v
-        | Ints -> buffers.(j) <- view p k d (ints_view p.t))
-    s.slots;
-  (* Each launch's values, in the order of [s]'s parts, with the constant
-     bytes, scalars and sizes set, and the launches whose values a run
-     changes. *)
+  (* Each launch's values, in the order of [s]'s parts, with the constant bytes,
+     scalars and sizes set, and the launches whose values a run changes. *)
   let values = ref [] and blocks = ref [] and n = ref 0 in
   let launch
       {
@@ -1207,6 +1106,7 @@ let prepared p k (s : submit) =
         label;
         params;
         scalars;
+        refs;
         groups = (gx, gy, gz) as groups;
         threads = (tx, ty, tz) as threads;
         shared;
@@ -1214,6 +1114,7 @@ let prepared p k (s : submit) =
       } =
     check_sizes (func p image name) label groups threads shared;
     let b = Bytes.of_string params in
+    let scalars = with_offsets refs scalars in
     Iarray.iter
       (fun sc -> if is_constant sc.value then store_scalar b sc sc.value.add)
       scalars;
@@ -1240,7 +1141,7 @@ let prepared p k (s : submit) =
   Iarray.iter (fun p -> Iarray.iter launch (launches_of p)) s.parts;
   {
     sub;
-    buffers;
+    buffers = Array.of_list (List.rev !buffers);
     input_slots = Array.of_list !inputs;
     moving = Array.of_list (List.rev !moving);
     args = Array.of_list (List.rev !values);
@@ -1258,8 +1159,7 @@ let rec lstep p i = function
       let n = if per_copy s then 2 else 1 in
       let copies = Array.init n (fun k -> submission p i k s) in
       Lsubmit { spec = s; copies; step = i }
-  | Move { src; src_offset; dst; dst_offset; length } ->
-      Lmove { src; src_offset; dst; dst_offset; boxes = [| B.row length |] }
+  | Move { src; dst; length } -> Lmove { src; dst; boxes = [| B.row length |] }
   | Loop { trips; trip; flag; body } ->
       let body = Array.map (lstep p i) (Iarray.to_array body) in
       Lloop { trips; trip; flag; body }
@@ -1272,17 +1172,15 @@ let rec lstep p i = function
 let page_bytes = Rig.Buffer.paged_from
 
 let rec names_ints = function
-  | Submit s -> Iarray.exists is_ints s.slots
-  | Move { src; dst; _ } -> is_ints src || is_ints dst
+  | Submit s -> per_copy s
+  | Move { src; dst; _ } -> is_ints src.base || is_ints dst.base
   | Loop { body; _ } -> Iarray.exists names_ints body
   | Send _ -> false
 
 (* Whether a move of [step] names memory [m]. *)
 let rec names_memory m = function
   | Submit _ | Send _ -> false
-  | Move { src; dst; _ } ->
-      let is = function Memory v -> v.memory = m | Ints | Input _ -> false in
-      is src || is dst
+  | Move { src; dst; _ } -> src.base = Memory m || dst.base = Memory m
   | Loop { body; _ } -> Iarray.exists (names_memory m) body
 
 (* The bytes of the buffer made for memory [m] of [t] on its device [d]: on
@@ -1582,9 +1480,9 @@ let prepare_step p k (q : prepared) d =
   pass p q d;
   for x = 0 to Array.length q.moving - 1 do
     let e = q.moving.(x) in
-    let held = match e.from with Input j -> bound p j d | _ -> e.held in
+    let held = match e.from.base with Input j -> bound p j d | _ -> e.held in
     let o =
-      try value_at p k e.offset
+      try value_at p k e.from.offset
       with Overflow ->
         unpass q;
         invalid "a copy's offset past an int"
@@ -1592,8 +1490,8 @@ let prepare_step p k (q : prepared) d =
     let n = B.length held in
     if o < 0 || o > n - e.count then begin
       unpass q;
-      invalid "a copy of %d bytes from byte %d of a slot of %d bytes" e.count o
-        n
+      invalid "a copy of %d bytes from byte %d of a buffer of %d bytes" e.count
+        o n
     end;
     q.buffers.(e.index) <-
       (if o = 0 && e.count = n then held
@@ -1626,24 +1524,20 @@ let submit_step p timer k (spec : submit) copies step =
       unpass q;
       raise e
 
-(* The [length] bytes of [slot]'s buffer from the byte [offset] sums to for
-   copy [k] of the ints, as a move's end. *)
-let move_end p k slot offset length =
-  let b, first, n =
-    match slot with
-    | Memory v -> (p.mem.(v.memory).(copy_of p v.memory k), v.offset, v.length)
-    | Ints ->
-        let b = ints_buffer p k in
-        (b, 0, B.length b)
-    | Input j ->
-        let b = bound p j (Iarray.get p.t.inputs j).device in
-        (b, 0, B.length b)
-  in
-  let o = sum_at p k "a move's offset" offset in
+(* The buffer of [base] on its own device, for copy [k] of the ints. *)
+let base_buffer p k = function
+  | Memory m -> p.mem.(m).(copy_of p m k)
+  | Ints -> ints_buffer p k
+  | Input j -> bound p j (Iarray.get p.t.inputs j).device
+
+(* The [length] bytes at [place] for copy [k] of the ints, as a move's end. *)
+let move_end p k place length =
+  let b = base_buffer p k place.base in
+  let o = sum_at p k "a move's offset" place.offset in
+  let n = B.length b in
   if o < 0 || o > n - length then
-    invalid "a move of %d bytes from byte %d of a slot of %d bytes" length o n;
-  if first + o = 0 && length = B.length b then b
-  else B.view b ~first:(first + o) ~length
+    invalid "a move of %d bytes from byte %d of a buffer of %d bytes" length o n;
+  if o = 0 && length = n then b else B.view b ~first:o ~length
 
 (* The index of [point]'s device among [p]'s devices, or [-1]. *)
 let device_index (p : here) point =
@@ -1666,21 +1560,14 @@ let index_of (p : here) d =
   done;
   !i
 
-(* The index among [p.mem] of the program's memory [slot] names, or [-1] for
-   an input. *)
-let slot_memory p = function
-  | Memory v -> v.memory
-  | Ints -> Iarray.length p.t.memory
-  | Input _ -> -1
-
-(* A move's end [b] in the program's host memory, of [slot], as the device of
+(* A move's end [b] in the program's host memory, of [base], as the device of
    [other], the move's other end, names it: a view of the memory's borrow on
    that device where it is one of [p]'s and can borrow it, asked once, kept
    with [p]'s borrows or its refusals. A copy from the host memory itself
    would pass through staging memory, and one into it would make the host
    wait for its bytes. Elsewhere [b] as it is. *)
-let named p k slot b other =
-  let m = slot_memory p slot in
+let named p k base b other =
+  let m = memory_of p base in
   if m < 0 || not (Rig.equal (B.device b) Rig.host) then b
   else
     let d = index_of p (B.device other) in
@@ -1712,30 +1599,23 @@ let named p k slot b other =
    of [p]'s. Otherwise the step waits for it, as where a device outside the
    program copies from a borrow of its memory, so that the run's ends cover
    every move. A move the host makes is done when [submit_copy] returns. *)
-let move_step p k ~src ~src_offset ~dst ~dst_offset boxes =
+let move_step p k ~src ~dst boxes =
   let length = boxes.(0).B.width in
-  let s = move_end p k src src_offset length
-  and t = move_end p k dst dst_offset length in
-  let src = named p k src s t and dst = named p k dst t s in
+  let s = move_end p k src length and t = move_end p k dst length in
+  let src = named p k src.base s t and dst = named p k dst.base t s in
   let point = B.submit_copy ~src ~dst boxes in
   match device_index p point with
   | -1 -> Rig.Point.wait point
   | d -> set_last p d point
 
-(* Whether byte [at] of [slot]'s buffer is not [0], once the work that wrote
-   it is done. *)
-let flag_holds p k (slot, at) =
-  let b =
-    match slot with
-    | Memory v -> p.mem.(v.memory).(copy_of p v.memory k)
-    | Ints -> ints_buffer p k
-    | Input j -> bound p j (Iarray.get p.t.inputs j).device
-  in
-  let first = match slot with Memory v -> v.offset + at | _ -> at in
-  if first >= B.length b then
-    invalid "a loop's flag at byte %d of an input of %d bytes" at
-      (B.length b);
-  B.blit_to_bytes b first p.flag 0 1;
+(* Whether the byte at [place] is not [0], once the work that wrote it is
+   done. *)
+let flag_holds p k place =
+  let b = base_buffer p k place.base in
+  let at = sum_at p k "a loop's flag's offset" place.offset in
+  if at < 0 || at >= B.length b then
+    invalid "a loop's flag at byte %d of a buffer of %d bytes" at (B.length b);
+  B.blit_to_bytes b at p.flag 0 1;
   Bytes.get p.flag 0 <> '\000'
 
 (* Tells the rail's end [e] that the transfer of count [count] lies in its
@@ -1748,8 +1628,7 @@ let send_step p k (e : Rig_remote_abi.end_) outbound count =
   e.ready c
 
 let rec exec (p : here) timer k = function
-  | Lmove { src; src_offset; dst; dst_offset; boxes } ->
-      move_step p k ~src ~src_offset ~dst ~dst_offset boxes
+  | Lmove { src; dst; boxes } -> move_step p k ~src ~dst boxes
   | Lsubmit { spec; copies; step } -> submit_step p timer k spec copies step
   | Lsend { end_; outbound; count } -> send_step p k end_ outbound count
   | Lloop { trips; trip; flag; body } ->

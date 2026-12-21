@@ -131,7 +131,14 @@ let one_launch arch binary =
         label = "ids";
         params = String.make 24 '\000';
         scalars = [||];
-        refs = [| { G.slot = 0; at = 0; use = Write } |];
+        refs =
+          [|
+            {
+              G.at = 0;
+              use = Write;
+              place = { base = Input 0; offset = fixed 0 };
+            };
+          |];
         groups = one 1;
         threads = one 1;
         shared = fixed 0;
@@ -143,7 +150,7 @@ let one_launch arch binary =
     memory = [||];
     images = [| { G.device = 0; binary } |];
     inputs = [| { G.device = 0; bytes = 4 } |];
-    steps = [| G.Submit { device = 0; slots = [| G.Input 0 |]; parts = [| ids |] } |];
+    steps = [| G.Submit { device = 0; parts = [| ids |] } |];
   }
 
 (* A GPU's submits through rig. [empty] and [cost] submit no work and wait for

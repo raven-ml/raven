@@ -73,6 +73,7 @@ let by_hand d image x y =
 
 let described d binary =
   let fixed n = { G.add = n; terms = [||] } in
+  let input i = { G.base = Input i; offset = fixed 0 } in
   let launch name params refs ~groups ~threads =
     G.Launch
       {
@@ -98,16 +99,15 @@ let described d binary =
         G.Submit
           {
             device = 0;
-            slots = [| G.Input 0; G.Input 1 |];
             parts =
               [|
                 launch "ids" ids_params
-                  [| { G.slot = 0; at = 0; use = Write } |]
+                  [| { G.at = 0; use = Write; place = input 0 } |]
                   ~groups:4 ~threads:64;
                 launch "twice" twice_params
                   [|
-                    { G.slot = 1; at = 0; use = Write };
-                    { G.slot = 0; at = 8; use = Read };
+                    { G.at = 0; use = Write; place = input 1 };
+                    { G.at = 8; use = Read; place = input 0 };
                   |]
                   ~groups:words ~threads:1;
               |];

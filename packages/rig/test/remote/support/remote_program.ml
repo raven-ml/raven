@@ -48,7 +48,13 @@ let launch ?(scalars : _ iarray = [||]) ~image ~groups name params refs =
       shared = fixed 0;
     }
 
-let ref_ use at slot = { G.slot; at; use }
+(* A ref of [use] at byte [at] of a launch's parameters to byte [offset]
+   (defaults to [0]) of [base]. *)
+let ref_ ?(offset = 0) use at base =
+  { G.at; use; place = { base; offset = fixed offset } }
+
+(* Byte [offset] of [base]. *)
+let place ?(offset = 0) base = { G.base; offset = fixed offset }
 
 (* Device 0 fills int 0 words of memory 0, which starts as zeros, from
    [100 + 10 * int 1]; device 1 copies all of it into input 0 through its
@@ -80,7 +86,6 @@ let description archs =
         G.Submit
           {
             device = 0;
-            slots = [| G.Memory { memory = 0; offset = 0; length = size } |];
             parts =
               [|
                 launch ~image:0 ~groups:(int_at 0) "fill"
@@ -93,19 +98,17 @@ let description archs =
                       };
                     |]
                   (le64 0 ^ le64 0)
-                  [| ref_ Write 0 0 |];
+                  [| ref_ Write 0 (Memory 0) |];
               |];
           };
         G.Submit
           {
             device = 1;
-            slots =
-              [| G.Memory { memory = 0; offset = 0; length = size }; G.Input 0 |];
             parts =
               [|
                 launch ~image:1 ~groups:(fixed 1) "copy"
                   (le64 0 ^ le64 0 ^ le64 size)
-                  [| ref_ Read 0 0; ref_ Write 8 1 |];
+                  [| ref_ Read 0 (Memory 0); ref_ Write 8 (Input 0) |];
               |];
           };
         G.Loop
@@ -118,12 +121,11 @@ let description archs =
                 G.Submit
                   {
                     device = 2;
-                    slots = [| G.Input 1 |];
                     parts =
                       [|
                         launch ~image:2 ~groups:(fixed 1) "affine"
                           (le64 0 ^ le64 0 ^ le64 1 ^ le64 1 ^ le64 1)
-                          [| ref_ Write 0 0; ref_ Read 8 0 |];
+                          [| ref_ Write 0 (Input 1); ref_ Read 8 (Input 1) |];
                       |];
                   };
               |];
@@ -139,13 +141,11 @@ let reading ~bytes archs =
     G.Submit
       {
         device = 0;
-        slots =
-          [| G.Input 2; G.Memory { memory = 0; offset = 0; length = size } |];
         parts =
           [|
             launch ~image:0 ~groups:(fixed 1) "copy"
               (le64 0 ^ le64 0 ^ le64 0)
-              [| ref_ Read 0 0; ref_ Write 8 1 |];
+              [| ref_ Read 0 (Input 2); ref_ Write 8 (Memory 0) |];
           |];
       }
   in
@@ -167,26 +167,22 @@ let per_ns = 8
    holds [large] words, all of which its fill may write. *)
 let unlooped archs =
   let t = description archs in
-  let words = G.Memory { memory = 0; offset = 0; length = 8 * large } in
   let memory =
     Iarray.map
       (function G.Alloc a -> G.Alloc { a with bytes = 8 * large } | m -> m)
       t.memory
-  in
-  let fill =
-    match Iarray.get t.steps 0 with
-    | G.Submit s -> G.Submit { s with slots = [| words |] }
-    | step -> step
   in
   let body =
     match Iarray.get t.steps 2 with
     | G.Loop { body; _ } -> Iarray.get body 0
     | step -> step
   in
-  let none =
-    G.Submit { device = 0; slots = [||]; parts = [||] }
-  in
-  { t with memory; steps = [| fill; Iarray.get t.steps 1; body; none |] }
+  let none = G.Submit { device = 0; parts = [||] } in
+  {
+    t with
+    memory;
+    steps = [| Iarray.get t.steps 0; Iarray.get t.steps 1; body; none |];
+  }
 
 let expected = (words 8 (fun i -> 100 + i), le64 1)
 

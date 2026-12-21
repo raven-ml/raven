@@ -288,15 +288,10 @@ type input = Slot of int | Bound of Rig.Buffer.t * Rig.Buffer.keep
 
 type storage = Linked | Per_run
 
-(* Where a view lies: in memory made at link, of its bytes from its byte
-   [first], or in an input, at an offset; and the alignment and phase its
-   storage starts at. *)
-type place =
-  | Memory of { memory : int; first : int; bytes : int }
-  | Input of int
-
+(* Where a view lies: at an offset into memory made at link or into an input;
+   and the alignment and phase its storage starts at. *)
 type located = {
-  place : place;
+  base : Rig_program.base;
   offset : affine;
   device : Rig.t;
   start : int * int;
@@ -304,13 +299,8 @@ type located = {
 
 (* Linking *)
 
-(* The submission being built: its device's index, its parts and slots, in
-   reverse. *)
-type pending = {
-  on : int;
-  mutable parts : Rig_program.part list;
-  slots : Rig_program.slot Dynarray.t;
-}
+(* The submission being built: its device's index, and its parts in reverse. *)
+type pending = { on : int; parts : Rig_program.part list }
 
 (* A kernel of the schedule, for reports and timing: the device it runs on, its
    function's name and its call. *)
@@ -613,10 +603,9 @@ let first_byte b base d =
 let memory_place b base offset =
   let d = b.named (name base) in
   let first = first_byte b base d in
-  let memory = memory b base d ~first in
   {
-    place = Memory { memory; first; bytes = max 1 (bytes base) };
-    offset;
+    base = Memory (memory b base d ~first);
+    offset = plus offset (constant first);
     device = d;
     start = start base;
   }
@@ -631,7 +620,7 @@ let locate b u =
       let d = b.named (name base) and n = bytes base in
       note_param b p.slot d n;
       {
-        place = Input (slot_input b ~slot:p.slot d n);
+        base = Input (slot_input b ~slot:p.slot d n);
         offset;
         device = d;
         start = start base;
@@ -641,7 +630,7 @@ let locate b u =
       match Ops.Tbl.find_opt b.bound base with
       | Some buf ->
           {
-            place = Input (bound_input b buf);
+            base = Input (bound_input b buf);
             offset;
             device = Rig.Buffer.device buf;
             start = start base;
@@ -659,31 +648,20 @@ let flush b =
   | Some p ->
       b.pending <- None;
       emit b
-        (Submit
-           {
-             device = p.on;
-             parts = Iarray.of_list (List.rev p.parts);
-             slots = Iarray.of_list (Dynarray.to_list p.slots);
-           })
+        (Submit { device = p.on; parts = Iarray.of_list (List.rev p.parts) })
 
-(* The submission of [on] that takes the next part. *)
-let pending b on =
-  match b.pending with
-  | Some p when p.on = on -> p
-  | _ ->
-      flush b;
-      let p = { on; parts = []; slots = Dynarray.create () } in
-      b.pending <- Some p;
-      p
-
-let add_part b p part =
-  p.parts <- part :: p.parts;
+(* Adds [part] to the submission being built where it is of the device [on], or
+   else to a new one. *)
+let add_part b on part =
+  let parts =
+    match b.pending with
+    | Some p when p.on = on -> p.parts
+    | _ ->
+        flush b;
+        []
+  in
+  b.pending <- Some { on; parts = part :: parts };
   if b.separate then flush b
-
-let slot_index p (s : Rig_program.slot) =
-  match Dynarray.find_index (( = ) s) p.slots with
-  | Some i -> i
-  | None -> push p.slots s
 
 (* The steps [f] emits, as the body of a loop. *)
 let nested b f =
@@ -739,7 +717,7 @@ let holds width v =
   bits >= 63 || (v >= -(1 lsl (bits - 1)) && v < 1 lsl bits)
 
 (* Writes [a] into [width] bytes at [at]: its constant, or a scalar. *)
-let place b bytes scalars at width a =
+let set b bytes scalars at width a =
   match a.terms with
   | [] ->
       if not (holds width a.add) then
@@ -754,11 +732,8 @@ let place b bytes scalars at width a =
       in
       scalars := { Rig_program.at; width; value = of_affine a } :: !scalars
 
-let whole (l : located) : Rig_program.slot =
-  match l.place with
-  | Memory { memory; first; bytes } ->
-      Memory { memory; offset = first; length = bytes }
-  | Input i -> Input i
+let place (l : located) : Rig_program.place =
+  { base = l.base; offset = of_affine l.offset }
 
 let program_info prg =
   match Ops.arg prg with
@@ -851,8 +826,8 @@ let split_grid b (extent : Ops.sint) (ops : Ops.sint) (bytes : Ops.sint) :
    Linking checks a bound buffer here, and each run the buffers of parameters. A
    copy moves bytes wherever they start. *)
 let note_start b (l : located) =
-  match l.place with
-  | Memory _ -> ()
+  match l.base with
+  | Memory _ | Ints -> ()
   | Input i -> (
       match fst (Dynarray.get b.inputs i) with
       | Slot slot -> (
@@ -893,16 +868,16 @@ let label b name prg =
   in
   if k = 0 then name else name ^ "n" ^ string_of_int k
 
-(* The launch of the compiled program [prg] that [call] makes on [d], as a part
-   of the pending submission [p] of [d]. *)
-let launch b p call prg d : Rig_program.launch =
+(* The launch of the compiled program [prg] that [call] makes on [d], the
+   program's device [on]. *)
+let launch b on call prg d : Rig_program.launch =
   let info = program_info prg and k = kernel_of prg in
   let kname = label b (Ops.function_name k) prg in
   let kind = (target d).device in
   if kind <> info.target.device then
     fail b.fn "%s runs no %s program" (Rig.name d) info.target.device;
   let host = kind = "CPU" in
-  let image = image b p.on (binary prg) in
+  let image = image b on (binary prg) in
   let slot_of p = match Ops.arg p with Ops.Param p -> p.slot | _ -> -1 in
   (* Its parameters, in slot order, the order the program takes them, as
      parameters or packed into its bytes: a pointer to each buffer and each
@@ -932,17 +907,16 @@ let launch b p call prg d : Rig_program.launch =
                 its number, which its bytes must hold. *)
              let width = Dtype.itemsize dt in
              let reading = if width = 8 then Bits else Number in
-             place b params scalars at width (affine b reading a);
+             set b params scalars at width (affine b reading a);
              []
            end
            else
              let l = locate b a in
              note_start b l;
-             place b params scalars at 8 l.offset;
              let use : Rig_program.use =
                if List.mem (slot_of prm) info.outs then Write else Read
              in
-             [ { Rig_program.slot = slot_index p (whole l); at; use } ])
+             [ { Rig_program.at; use; place = place l } ])
          fields offsets)
   in
   (* A grid, as a split loop's size, reads each scalar as its call gives it
@@ -990,16 +964,12 @@ let launch b p call prg d : Rig_program.launch =
    timed alone. *)
 let members b calls d =
   let on = device_index b d in
-  let launch p c = launch b p c (Ops.body c) d in
-  let in_turn c =
-    let p = pending b on in
-    add_part b p (Launch (launch p c))
-  in
+  let launch c = launch b on c (Ops.body c) d in
+  let in_turn c = add_part b on (Launch (launch c)) in
   if b.separate then List.iter in_turn calls
   else
-    let p = pending b on in
     let member c =
-      let l = launch p c in
+      let l = launch c in
       match (l.groups, Hcq2.estimate_uop c) with
       | ( ({ terms = [||]; add = groups }, _, _),
           { ops = Int ops; mem = Int bytes; _ } ) ->
@@ -1014,26 +984,15 @@ let members b calls d =
     let launches =
       List.map (fun (_, _, l) -> l) (List.stable_sort by_group known)
     in
-    add_part b p
+    add_part b on
       (At_once
          {
            workers = max 1 (total / block_work);
            launches = Iarray.of_list launches;
          });
-    List.iter (fun l -> add_part b p (Launch l)) others
+    List.iter (fun l -> add_part b on (Launch l)) others
 
 (* Copies *)
-
-(* [l] as the end of a copy part or a move: its memory or input whole, at the
-   offset each step computes from the run's ints. *)
-let copy_end (l : located) : Rig_program.slot * Rig_program.value =
-  let slot : Rig_program.slot =
-    match l.place with
-    | Memory { memory; first; bytes } ->
-        Memory { memory; offset = first; length = bytes }
-    | Input i -> Input i
-  in
-  (slot, of_affine l.offset)
 
 (* The copy [call] makes: a copy part of the source's device or the
    destination's, the source's first, where it copies between the two
@@ -1043,26 +1002,13 @@ let copy b call =
   | [ dst; src ] ->
       let length = bytes dst in
       let d = locate b dst and s = locate b src in
-      let dst_slot, dst_offset = copy_end d
-      and src_slot, src_offset = copy_end s in
+      let copy : Rig_program.copy = { src = place s; dst = place d; length } in
       let runs c = copies_between c s.device d.device in
       begin match List.find_opt runs [ s.device; d.device ] with
-      | Some c ->
-          let p = pending b (device_index b c) in
-          let src = slot_index p src_slot in
-          let dst = slot_index p dst_slot in
-          add_part b p (Copy { src; src_offset; dst; dst_offset; length })
+      | Some c -> add_part b (device_index b c) (Copy copy)
       | None ->
           flush b;
-          emit b
-            (Move
-               {
-                 src = src_slot;
-                 src_offset;
-                 dst = dst_slot;
-                 dst_offset;
-                 length;
-               })
+          emit b (Move copy)
       end
   | _ -> fail b.fn "a copy of other than two buffers"
 
@@ -1077,10 +1023,7 @@ let rec entry b e =
       in
       ranges (List.tl (Ops.src e))
   | Op.Backedge ->
-      let flag = locate b (Ops.nth e 2) in
-      if flag.offset.terms <> [] then
-        fail b.fn "a back edge's flag moves with the run's words";
-      let flag = (fst (copy_end flag), flag.offset.add) in
+      let flag = place (locate b (Ops.nth e 2)) in
       loop b (Ops.nth e 1) (Some flag) (fun () -> body b (Ops.nth e 0))
   | Op.Linear -> body b e
   | _ -> call b e
@@ -1124,8 +1067,8 @@ and call b e =
   | Op.Sink, [] when Shape.is_launch prg -> ()
   | Op.Program, first :: _ ->
       let d = b.named (name first) in
-      let p = pending b (device_index b d) in
-      add_part b p (Launch (launch b p c prg d))
+      let on = device_index b d in
+      add_part b on (Launch (launch b on c prg d))
   | Op.Sink, first :: _ when Shape.is_launch prg ->
       members b (Shape.launch_members c) (b.named (name first))
   | o, _ -> fail b.fn "%s is no call to run" (Format.asprintf "%a" Op.pp o)

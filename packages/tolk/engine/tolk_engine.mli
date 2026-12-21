@@ -156,19 +156,18 @@ val link :
     the run's ints. A value under a range may move with its trips, by a constant
     factor per range: an offset into a buffer, the offset a copy reads or
     writes, a scalar argument, a grid or a range's trips. A split program's
-    blocks and a back edge's flag are fixed for the run. An operation in an
-    integer type of committed width wraps at it, as in the kernel: a sum in
-    [int32] past [2{^31} - 1] is negative. A cast to an integer type that does
-    not hold its operand's bounds keeps the operand's low bits, wherever it sits
-    in a value. A cast to [uint64] of a negative value holds a value past an
-    OCaml [int]. A scalar argument of 8 bytes alone reads it as its bits. Where
-    its number is read, under another operation, such as its quotient by
-    [2{^32}], or as an offset, which counts bytes, a range's trips, a grid or a
-    split program's count, the link raises on a constant and the run on a value
-    computed per run. A scalar argument takes a value its bytes hold as a signed
-    or an unsigned integer: the link raises on a constant they do not hold, and
-    the run on such a value of 4 bytes computed per run
-    ({!Rig_program.type-scalar}).
+    blocks are fixed for the run. An operation in an integer type of committed
+    width wraps at it, as in the kernel: a sum in [int32] past [2{^31} - 1] is
+    negative. A cast to an integer type that does not hold its operand's bounds
+    keeps the operand's low bits, wherever it sits in a value. A cast to
+    [uint64] of a negative value holds a value past an OCaml [int]. A scalar
+    argument of 8 bytes alone reads it as its bits. Where its number is read,
+    under another operation, such as its quotient by [2{^32}], or as an offset,
+    which counts bytes, a range's trips, a grid or a split program's count, the
+    link raises on a constant and the run on a value computed per run. A scalar
+    argument takes a value its bytes hold as a signed or an unsigned integer:
+    the link raises on a constant they do not hold, and the run on such a value
+    of 4 bytes computed per run ({!Rig_program.type-scalar}).
 
     Raises [Invalid_argument] if [devices] does not map a device of [linear], if
     its devices are of several machines, if a kernel's device is of another
@@ -176,17 +175,15 @@ val link :
     or a buffer of another device or of fewer bytes than the node's, a buffer
     a kernel or copy accesses that is dead, or a buffer a kernel accesses that
     does not start at the node's phase ({!run}), if a computing device starts
-    its memory on fewer bytes ({!Rig.alignment}) than the alignment of a
-    storage node made there at link, if kernels
-    access a parameter at two alignments or phases, if a value under a range
-    moves with its trips in another way than above, a narrowing cast's
-    operand among them, if a back edge's flag moves with the run's words, if
-    a constant scalar argument's bytes hold its value neither signed nor
-    unsigned, if a constant cast whose number is read holds a value past an
-    [int], or if [linear] is not a compiled schedule;
-    {!Rig.Out_of_memory} if a device cannot allocate its storage at link; and
-    [Failure] with the reason if the program does not load, such as a device
-    that refuses a program's binary. *)
+    its memory on fewer bytes ({!Rig.alignment}) than the alignment of a storage
+    node made there at link, if kernels access a parameter at two alignments or
+    phases, if a value under a range moves with its trips in another way than
+    above, a narrowing cast's operand among them, if a constant scalar
+    argument's bytes hold its value neither signed nor unsigned, if a constant
+    cast whose number is read holds a value past an [int], or if [linear] is not
+    a compiled schedule; {!Rig.Out_of_memory} if a device cannot allocate its
+    storage at link; and [Failure] with the reason if the program does not load,
+    such as a device that refuses a program's binary. *)
 
 val run : ?vars:(string * int) list -> t -> Rig.Buffer.t option array -> unit
 (** [run ~vars s slots] runs [s] with the buffer of [slots.(i)] bound to its

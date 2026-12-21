@@ -45,9 +45,14 @@ let int_at w = { G.add = 0; terms = [| (w, 1) |] }
 let one = (fixed 1, fixed 1, fixed 1)
 let scalar ?(width = G.W64) at value = { G.at; width; value }
 
-(* A launch of Polled's [fill]: for [groups] groups, the 64-bit word [i] of its
-   slot [0] is [base + i]. *)
-let fill ?(scalars : _ iarray = [||]) ?(use = G.Write) ~image ~groups base =
+(* Byte [offset] of [base], and byte 0 of input [i] and of memory [m]. *)
+let place ?(offset = 0) base = { G.base; offset = fixed offset }
+let input i = place (Input i)
+let all m = place (Memory m)
+
+(* A launch of Polled's [fill]: for [groups] groups, the 64-bit word [i] from
+   [dst] is [base + i]. *)
+let fill ?(scalars : _ iarray = [||]) ?(use = G.Write) ~image ~groups dst base =
   Launch
     {
       image;
@@ -55,21 +60,21 @@ let fill ?(scalars : _ iarray = [||]) ?(use = G.Write) ~image ~groups base =
       label = "fill";
       params = String.make 8 '\000' ^ le64 base;
       scalars;
-      refs = [| { G.slot = 0; at = 0; use } |];
+      refs = [| { G.at = 0; use; place = dst } |];
       groups = (fixed groups, fixed 1, fixed 1);
       threads = one;
       shared = fixed 0;
     }
 
-(* A launch of Polled's [fill] over the groups the run's int [w] holds. *)
-let fill_at w base =
-  match fill ~image:0 ~groups:1 base with
+(* A launch of Polled's [fill] into [dst] over the groups the run's int [w]
+   holds. *)
+let fill_at w dst base =
+  match fill ~image:0 ~groups:1 dst base with
   | G.Launch l -> G.Launch { l with groups = (int_at w, fixed 1, fixed 1) }
   | part -> part
 
-(* A launch of Polled's [copy]: [bytes] bytes from its slot [src] (defaults to
-   [0]) to its slot [dst] (defaults to [1]). *)
-let kcopy ?(src = 0) ?(dst = 1) ~image bytes =
+(* A launch of Polled's [copy]: [bytes] bytes from [src] to [dst]. *)
+let kcopy ~image src dst bytes =
   Launch
     {
       image;
@@ -79,8 +84,8 @@ let kcopy ?(src = 0) ?(dst = 1) ~image bytes =
       scalars = [||];
       refs =
         [|
-          { G.slot = src; at = 0; use = Read };
-          { G.slot = dst; at = 8; use = Write };
+          { G.at = 0; use = Read; place = src };
+          { G.at = 8; use = Write; place = dst };
         |];
       groups = one;
       threads = one;
@@ -92,26 +97,15 @@ let at_once parts =
   let launch = function G.Launch l -> l | _ -> invalid_arg "at_once" in
   G.At_once { workers = 2; launches = Iarray.of_list (List.map launch parts) }
 
-(* A submit on [device] of [parts] over [slots]. *)
-let submit ?(slots : _ iarray = [||]) device parts =
-  G.Submit { device; parts; slots }
+(* A submit on [device] of [parts]. *)
+let submit device parts = G.Submit { device; parts }
 
 let alloc ?(init = "") device bytes =
   G.Alloc { device; kind = B.Device; bytes; init }
 
-let all memory = G.Memory { memory; offset = 0; length = 64 }
-
-(* A copy part of [length] bytes from slot [src] (defaults to [0]) at
-   [src_offset] (defaults to [0]) to slot [dst] (defaults to [1]) at
-   [dst_offset] (defaults to [0]). *)
-let pcopy ?(src = 0) ?(src_offset = fixed 0) ?(dst = 1) ?(dst_offset = fixed 0)
-    length =
-  G.Copy { src; src_offset; dst; dst_offset; length }
-
-(* A move of [length] bytes from [src] at [src_offset] (defaults to [0]) to
-   [dst] at [dst_offset] (defaults to [0]). *)
-let move ?(src_offset = fixed 0) ?(dst_offset = fixed 0) src dst length =
-  G.Move { src; src_offset; dst; dst_offset; length }
+(* A copy part, and a move, of [length] bytes from [src] to [dst]. *)
+let pcopy src dst length = G.Copy { src; dst; length }
+let move src dst length = G.Move { src; dst; length }
 
 let load_ok t ds =
   require_ok ~pp:Format.pp_print_string (G.load t (Iarray.of_list ds))
@@ -131,7 +125,7 @@ let one_device_fill d =
     memory = [| alloc 0 64 |];
     images = [| { device = 0; binary = functions } |];
     inputs = [||];
-    steps = [| submit 0 ~slots:[| all 0 |] [| fill ~image:0 ~groups:1 7 |] |];
+    steps = [| submit 0 [| fill ~image:0 ~groups:1 (all 0) 7 |] |];
   }
 
 (* A fill of the run's ints on device 0. *)
@@ -142,7 +136,7 @@ let ints_fill d =
     memory = [||];
     images = [| { device = 0; binary = functions } |];
     inputs = [||];
-    steps = [| submit 0 ~slots:[| Ints |] [| fill ~image:0 ~groups:1 7 |] |];
+    steps = [| submit 0 [| fill ~image:0 ~groups:1 (place Ints) 7 |] |];
   }
 
 let mib = 1 lsl 20
@@ -166,34 +160,35 @@ let base d =
     memory = [| alloc 0 64 |];
     images = [| { device = 0; binary = functions } |];
     inputs = [| { device = 0; bytes = 64 } |];
-    steps = [| submit 0 ~slots:[| Input 0 |] [| fill ~image:0 ~groups:1 0 |] |];
+    steps = [| submit 0 [| fill ~image:0 ~groups:1 (input 0) 0 |] |];
   }
 
-(* [t] whose one step is a submit on device 0, input 0 its slot, of [part]. *)
-let with_part part (t : G.t) =
-  { t with steps = [| submit 0 ~slots:[| Input 0 |] [| part |] |] }
+(* [t] whose one step is a submit on device 0 of [part]. *)
+let with_part part (t : G.t) = { t with steps = [| submit 0 [| part |] |] }
 
 let with_params params t =
-  match fill ~image:0 ~groups:1 0 with
+  match fill ~image:0 ~groups:1 (input 0) 0 with
   | Launch l -> with_part (Launch { l with params; refs = [||] }) t
   | part -> with_part part t
 
 (* [base d] whose fill writes its parameters' scalars [scalars]. *)
 let with_scalars ?(ints = 0) scalars d =
-  { (with_part (fill ~scalars ~image:0 ~groups:1 0) (base d)) with ints }
+  {
+    (with_part (fill ~scalars ~image:0 ~groups:1 (input 0) 0) (base d)) with
+    ints;
+  }
 
-(* [base d] whose step copies [length] bytes of its slot [0] into its slot [1],
-   of [slots], and fills its slot [0] with a ref of [use]. *)
-let copying ?(ints = 0) ?use ?src_offset ?dst_offset ?(length = 64) slots d =
+(* [base d] whose step fills byte 0 of [src]'s base with a ref of [use], then
+   copies [length] bytes from [src] to [dst]. *)
+let copying ?(ints = 0) ?use ?(length = 64) src dst d =
+  let filled = { src with G.offset = fixed 0 } in
   {
     (base d) with
     ints;
     steps =
       [|
-        submit 0 ~slots
-          [|
-            fill ?use ~image:0 ~groups:1 0; pcopy ?src_offset ?dst_offset length;
-          |];
+        submit 0
+          [| fill ?use ~image:0 ~groups:1 filled 0; pcopy src dst length |];
       |];
   }
 
@@ -201,7 +196,7 @@ let copying ?(ints = 0) ?use ?src_offset ?dst_offset ?(length = 64) slots d =
    stores [a * in[i] + c] at [out[i]] for [i] below [n]: [x.(0) <- a * x.(0) +
    c]. The launch names the function [name]. *)
 let step_affine ?(host = 1) ?(image = 1) ?(name = "affine") x ~a ~c =
-  submit host ~slots:[| x |]
+  submit host
     [|
       Launch
         {
@@ -212,8 +207,8 @@ let step_affine ?(host = 1) ?(image = 1) ?(name = "affine") x ~a ~c =
           scalars = [| scalar 24 a; scalar 32 c |];
           refs =
             [|
-              { G.slot = 0; at = 0; use = Write };
-              { G.slot = 0; at = 8; use = Read };
+              { G.at = 0; use = Write; place = x };
+              { G.at = 8; use = Read; place = x };
             |];
           groups = one;
           threads = one;
@@ -319,7 +314,7 @@ let gen_case loop =
     let+ dst = such_that (fun d -> d <> src) loc in
     (src, dst)
   in
-  (* A copy between two slots, or within one slot between its two halves. *)
+  (* A copy between two locations, or within one between its two halves. *)
   let copy =
     frequency
       [
@@ -417,39 +412,25 @@ let copy_ints c =
 let loc_dev c = function Mem m -> c.mem_dev.(m) | In i -> c.in_dev.(i)
 
 let describe c =
-  let slot = function Mem m -> all m | In i -> G.Input i in
-  let image d = d in
+  let at l offset =
+    { G.base = (match l with Mem m -> Memory m | In i -> Input i); offset }
+  in
+  let start l = at l (fixed 0) in
+  let ends i { src; dst; src_at; dst_at; per_run; _ } =
+    ( at src (copy_offset ~per_run (2 * i) src_at),
+      at dst (copy_offset ~per_run ((2 * i) + 1) dst_at) )
+  in
   let step i = function
     | Fill { dev; dst; groups; base } ->
-        submit dev
-          ~slots:[| slot dst |]
-          [| fill ~image:(image dev) ~groups base |]
+        submit dev [| fill ~image:dev ~groups (start dst) base |]
     | Kcopy { dev; src; dst; bytes } ->
-        submit dev
-          ~slots:[| slot src; slot dst |]
-          [| kcopy ~image:(image dev) bytes |]
-    | Pcopy { dev; copy = { src; dst; length; src_at; dst_at; per_run } } ->
-        submit dev
-          ~slots:[| slot src; slot dst |]
-          [|
-            Copy
-              {
-                src = 0;
-                src_offset = copy_offset ~per_run (2 * i) src_at;
-                dst = 1;
-                dst_offset = copy_offset ~per_run ((2 * i) + 1) dst_at;
-                length;
-              };
-          |]
-    | Move { src; dst; length; src_at; dst_at; per_run } ->
-        G.Move
-          {
-            src = slot src;
-            src_offset = copy_offset ~per_run (2 * i) src_at;
-            dst = slot dst;
-            dst_offset = copy_offset ~per_run ((2 * i) + 1) dst_at;
-            length;
-          }
+        submit dev [| kcopy ~image:dev (start src) (start dst) bytes |]
+    | Pcopy { dev; copy } ->
+        let src, dst = ends i copy in
+        submit dev [| pcopy src dst copy.length |]
+    | Move copy ->
+        let src, dst = ends i copy in
+        move src dst copy.length
     | Empty { dev } -> submit dev [||]
   in
   let steps = Iarray.of_list (List.mapi step c.ops) in
@@ -582,15 +563,15 @@ let bytes_law c =
   cover "a move out of an input" (moves (fun m -> input m.src));
   cover "a move between two devices"
     (moves (fun m -> loc_dev c m.src <> loc_dev c m.dst));
-  cover "a move within one slot" (moves (fun m -> m.src = m.dst));
+  cover "a move within one location" (moves (fun m -> m.src = m.dst));
   cover "a move at offsets the run reads"
     (moves (fun m -> m.per_run && m.src_at + m.dst_at > 0));
   cover "a copy part into an input" (parts (fun x -> input x.dst));
   cover "a copy part out of an input" (parts (fun x -> input x.src));
   cover "a copy part between memories"
     (parts (fun x -> (not (input x.src)) && not (input x.dst)));
-  cover "a copy of part of its slots" (copies (fun x -> x.length < size));
-  cover "a copy part within one slot" (parts (fun x -> x.src = x.dst));
+  cover "a copy of part of its locations" (copies (fun x -> x.length < size));
+  cover "a copy part within one location" (parts (fun x -> x.src = x.dst));
   cover "a copy part at offsets the run reads"
     (parts (fun x -> x.per_run && x.src_at + x.dst_at > 0))
 
@@ -693,7 +674,7 @@ let test_host_step_done () =
       images = [| host_image 0 "affine" |];
       inputs = [| { G.device = 0; bytes = 8 } |];
       steps =
-        [| step_affine ~host:0 ~image:0 (Input 0) ~a:(fixed 2) ~c:(fixed 1) |];
+        [| step_affine ~host:0 ~image:0 (input 0) ~a:(fixed 2) ~c:(fixed 1) |];
     }
   in
   let p = load_ok t [ Rig.host ] in
@@ -738,9 +719,7 @@ let send_program ?(count = int_at 0) d =
     ints = 1;
     steps =
       [|
-        submit 0
-          ~slots:[| Memory { memory = 0; offset = 0; length = 8 } |]
-          [| fill ~image:0 ~groups:1 42 |];
+        submit 0 [| fill ~image:0 ~groups:1 (all 0) 42 |];
         Send { rail = 7; count };
       |];
   }
@@ -757,7 +736,7 @@ let test_rail_areas () =
       ~ready_fn:Rig_support.ready
   in
   let rail area = G.Rail { rail = 7; area } in
-  let word memory offset = G.Memory { memory; offset; length = 8 } in
+  let word memory offset = place ~offset (Memory memory) in
   let t =
     {
       G.devices = [| Rig.arch d |];
@@ -768,8 +747,7 @@ let test_rail_areas () =
       steps =
         [|
           submit 0
-            ~slots:[| word 1 0; word 0 0; word 1 8; word 2 0 |]
-            [| pcopy ~src:0 ~dst:1 8; pcopy ~src:2 ~dst:3 8 |];
+            [| pcopy (word 1 0) (word 0 0) 8; pcopy (word 1 8) (word 2 0) 8 |];
         |];
     }
   in
@@ -884,7 +862,7 @@ let test_rail_entries () =
       ~ready:ignore ~ready_fn:Rig_support.ready
   in
   let rails id = if id = 7 then Some e else None in
-  let view memory offset = G.Memory { memory; offset; length = 8 } in
+  let at memory offset = place ~offset (Memory memory) in
   let t =
     {
       G.devices = [| Rig.arch x; Rig.arch y |];
@@ -897,8 +875,8 @@ let test_rail_entries () =
       ints = 0;
       steps =
         [|
-          submit 0 ~slots:[| view 0 0 |] [| fill ~image:0 ~groups:1 42 |];
-          submit 1 ~slots:[| view 1 0; view 1 8 |] [| pcopy 8 |];
+          submit 0 [| fill ~image:0 ~groups:1 (at 0 0) 42 |];
+          submit 1 [| pcopy (at 1 0) (at 1 8) 8 |];
         |];
     }
   in
@@ -922,7 +900,6 @@ let test_no_rail () =
    before it wrote: a run copies its memory to its input, then writes its int
    there. *)
 let swap_program d =
-  let word = { G.memory = 0; offset = 0; length = 8 } in
   {
     G.devices = [| Rig.arch d |];
     ints = 1;
@@ -931,9 +908,11 @@ let swap_program d =
     inputs = [| { device = 0; bytes = 8 } |];
     steps =
       [|
-        submit 0 ~slots:[| Memory word; Input 0 |] [| kcopy ~image:0 8 |];
-        submit 0 ~slots:[| Memory word |]
-          [| fill ~scalars:[| scalar 8 (int_at 0) |] ~image:0 ~groups:1 0 |];
+        submit 0 [| kcopy ~image:0 (all 0) (input 0) 8 |];
+        submit 0
+          [|
+            fill ~scalars:[| scalar 8 (int_at 0) |] ~image:0 ~groups:1 (all 0) 0;
+          |];
       |];
   }
 
@@ -973,10 +952,7 @@ let scalar_fill d s =
     images = [| { device = 0; binary = functions } |];
     inputs = [| { device = 0; bytes = 8 } |];
     steps =
-      [|
-        submit 0 ~slots:[| Input 0 |]
-          [| fill ~scalars:[| s |] ~image:0 ~groups:1 0 |];
-      |];
+      [| submit 0 [| fill ~scalars:[| s |] ~image:0 ~groups:1 (input 0) 0 |] |];
   }
 
 (* A scalar of [width] whose value is [add] plus each term's int times its
@@ -1206,7 +1182,7 @@ let beside_law b =
 (* A launch's refs bind the input's address anew for every run. *)
 let test_input_ref () =
   let d, _ = polled "input-ref" in
-  let f = fill ~image:0 ~groups:1 0 in
+  let f = fill ~image:0 ~groups:1 (input 0) 0 in
   let f =
     match f with
     | Launch l ->
@@ -1215,15 +1191,13 @@ let test_input_ref () =
             l with
             refs =
               [|
-                { G.slot = 0; at = 0; use = Write };
-                { G.slot = 0; at = 8; use = Write };
+                { G.at = 0; use = Write; place = input 0 };
+                { G.at = 8; use = Write; place = input 0 };
               |];
           }
     | _ -> assert false
   in
-  let t =
-    { (base d) with steps = [| submit 0 ~slots:[| Input 0 |] [| f |] |] }
-  in
+  let t = { (base d) with steps = [| submit 0 [| f |] |] } in
   let p = load_ok t [ d ] in
   List.iter
     (fun x ->
@@ -1233,6 +1207,51 @@ let test_input_ref () =
       equal ~msg:"the stored address" int expected (word_of x))
     [ B.create d 64; B.create d 64 ]
 
+(* A ref's offset moves with the run's ints: in trip [i] of a loop, a fill
+   writes [i] at byte [8 * i] of input 0. *)
+let test_ref_moves () =
+  let d, _ = polled "ref-moves" in
+  let row = { G.base = Input 0; offset = { add = 0; terms = [| (0, 8) |] } } in
+  let fill = fill ~scalars:[| scalar 8 (int_at 0) |] ~image:0 ~groups:1 row 0 in
+  let loop =
+    Loop
+      {
+        trips = fixed 4;
+        trip = Some 0;
+        flag = None;
+        body = [| submit 0 [| fill |] |];
+      }
+  in
+  let p = load_ok { (base d) with ints = 1; steps = [| loop |] } [ d ] in
+  let x = of_bytes d (String.make 64 '\255') in
+  ignore (G.run p { inputs = [| x |]; ints = [||] });
+  equal ~msg:"input 0" string
+    (le64 0 ^ le64 1 ^ le64 2 ^ le64 3 ^ String.make 32 '\255')
+    (read x)
+
+(* A submit names one memory through an unordered and an ordered ref: a fill of
+   memory 0 through an unordered ref, then a copy of it through a read ref into
+   input 0, which device order puts after the fill. *)
+let test_both_uses () =
+  let d, _ = polled "both-uses" in
+  let t =
+    {
+      (base d) with
+      steps =
+        [|
+          submit 0
+            [|
+              fill ~use:Unordered ~image:0 ~groups:1 (all 0) 42;
+              kcopy ~image:0 (all 0) (input 0) 8;
+            |];
+        |];
+    }
+  in
+  let p = load_ok t [ d ] in
+  let x = of_bytes d (String.make 64 '\000') in
+  Array.iter Rig.Point.wait (G.run p { inputs = [| x |]; ints = [||] });
+  equal ~msg:"input 0's first word" int 42 (word (read x) 0)
+
 (* Part *)
 
 (* Launches at once each run with their own parameters, constant and the run's,
@@ -1240,12 +1259,12 @@ let test_input_ref () =
    them. From [x], the first part makes [x + 1]; launch [i] adds [i], in a word
    of its own; and the last doubles the words, as many as the ints say. *)
 let test_at_once () =
-  let word i = { G.memory = 0; offset = 8 * i; length = 8 } in
+  let word i = place ~offset:(8 * i) (Memory 0) in
   let affine ?(n = fixed 1) ~src ~dst ~a ~c () =
     let refs : _ iarray =
       [|
-        { G.slot = dst; at = 0; use = Write };
-        { G.slot = src; at = 8; use = Read };
+        { G.at = 0; use = Write; place = dst };
+        { G.at = 8; use = Read; place = src };
       |]
     in
     {
@@ -1263,14 +1282,8 @@ let test_at_once () =
   let count = 5 in
   let add i =
     let c = if i = 2 then int_at 1 else fixed i in
-    affine ~src:1 ~dst:(2 + i) ~a:(fixed 1) ~c ()
+    affine ~src:(word count) ~dst:(word i) ~a:(fixed 1) ~c ()
   in
-  let slots =
-    [ G.Input 0; Memory (word count) ]
-    @ List.init count (fun i -> G.Memory (word i))
-    @ [ G.Memory { memory = 0; offset = 0; length = 8 * count }; Input 1 ]
-  in
-  let whole = 2 + count in
   let t =
     {
       G.devices = [| Rig.arch Rig.host |];
@@ -1281,12 +1294,14 @@ let test_at_once () =
       ints = 2;
       steps =
         [|
-          submit 0 ~slots:(Iarray.of_list slots)
+          submit 0
             [|
-              Launch (affine ~src:0 ~dst:1 ~a:(fixed 1) ~c:(fixed 1) ());
+              Launch
+                (affine ~src:(input 0) ~dst:(word count) ~a:(fixed 1)
+                   ~c:(fixed 1) ());
               At_once { workers = 3; launches = Iarray.init count add };
               Launch
-                (affine ~n:(int_at 0) ~src:whole ~dst:(whole + 1) ~a:(fixed 2)
+                (affine ~n:(int_at 0) ~src:(all 0) ~dst:(input 1) ~a:(fixed 2)
                    ~c:(fixed 0) ());
             |];
         |];
@@ -1304,32 +1319,31 @@ let test_at_once () =
              word_of (B.view out ~first:(8 * i) ~length:8))))
     [ (4, 2); (10, 100) ]
 
-(* A Copy part copies its source slot into its destination slot on its step's
-   device, whether each holds the program's memory or a run's input: memory into
-   an input, that input into another, the other into memory, and memory into
+(* A Copy part copies from its source into its destination on its step's device,
+   whether each is in the program's memory or a run's input: memory into an
+   input, that input into another, the other into memory, and memory into
    memory, with each run's inputs. A move takes the last out. *)
 let test_copy_part () =
   let d, _ = polled "copy-part" in
-  let input = { G.device = 0; bytes = 8 } in
-  let view memory offset = G.Memory { memory; offset; length = 8 } in
+  let words = { G.device = 0; bytes = 8 } in
+  let word memory offset = place ~offset (Memory memory) in
   let t =
     {
       G.devices = [| Rig.arch d |];
       ints = 0;
       memory = [| alloc ~init:(le64 42 ^ le64 7) 0 16; alloc 0 16 |];
       images = [||];
-      inputs = [| input; input; input |];
+      inputs = [| words; words; words |];
       steps =
         [|
           submit 0
-            ~slots:[| view 0 8; Input 0; Input 1; view 1 0; view 1 8 |]
             [|
-              pcopy ~src:0 ~dst:1 8;
-              pcopy ~src:1 ~dst:2 8;
-              pcopy ~src:2 ~dst:3 8;
-              pcopy ~src:3 ~dst:4 8;
+              pcopy (word 0 8) (input 0) 8;
+              pcopy (input 0) (input 1) 8;
+              pcopy (input 1) (word 1 0) 8;
+              pcopy (word 1 0) (word 1 8) 8;
             |];
-          move (Memory { memory = 1; offset = 8; length = 8 }) (Input 2) 8;
+          move (word 1 8) (input 2) 8;
         |];
     }
   in
@@ -1365,14 +1379,16 @@ let test_copy_loop () =
               body =
                 [|
                   submit 0
-                    ~slots:
-                      [|
-                        Memory { memory = 0; offset = 0; length = 32 }; Input 0;
-                      |]
                     [|
                       pcopy
-                        ~src_offset:{ G.add = 0; terms = [| (0, 8) |] }
-                        ~dst_offset:{ G.add = 24; terms = [| (0, -8) |] }
+                        {
+                          G.base = Memory 0;
+                          offset = { add = 0; terms = [| (0, 8) |] };
+                        }
+                        {
+                          G.base = Input 0;
+                          offset = { add = 24; terms = [| (0, -8) |] };
+                        }
                         8;
                     |];
                 |];
@@ -1400,9 +1416,14 @@ let test_copy_ints () =
       inputs = [| { G.device = 0; bytes = 32 } |];
       steps =
         [|
-          submit 0 ~slots:[| Ints; Ints |]
-            [| pcopy ~src_offset:(int_at 0) ~dst_offset:(int_at 1) 8 |];
-          move Ints (Input 0) 32;
+          submit 0
+            [|
+              pcopy
+                { G.base = Ints; offset = int_at 0 }
+                { G.base = Ints; offset = int_at 1 }
+                8;
+            |];
+          move (place Ints) (input 0) 32;
         |];
     }
   in
@@ -1411,9 +1432,9 @@ let test_copy_ints () =
   ignore (G.run p { inputs = [| x |]; ints = [| 8; 24; 42 |] });
   equal ~msg:"the ints" string (le64 8 ^ le64 24 ^ le64 42 ^ le64 24) (read x)
 
-(* A slot that only copies name leaves the refs' slots after it in place: memory
-   0, named by the copy alone, reaches memory 1, which the copy writes and a
-   launch reads into input 0, named by the launch's write ref between them. *)
+(* A base that a copy alone names leaves the refs' bases in place: memory 0,
+   named by the copy alone, reaches memory 1, which the copy writes and a launch
+   reads into input 0. *)
 let test_renumbered () =
   let d, _ = polled "renumbered" in
   let bytes = String.init 64 (fun i -> Char.chr (i + 1)) in
@@ -1427,8 +1448,7 @@ let test_renumbered () =
       steps =
         [|
           submit 0
-            ~slots:[| all 0; Input 0; all 1 |]
-            [| pcopy ~dst:2 64; kcopy ~src:2 ~dst:1 ~image:0 64 |];
+            [| pcopy (all 0) (all 1) 64; kcopy ~image:0 (all 1) (input 0) 64 |];
         |];
     }
   in
@@ -1443,18 +1463,14 @@ let test_renumbered () =
 let test_label () =
   let d, _ = polled "label" in
   let labelled label =
-    match fill ~image:0 ~groups:1 0 with
+    match fill ~image:0 ~groups:1 (input 0) 0 with
     | Launch l -> G.Launch { l with label }
     | part -> part
   in
   let t =
     {
       (base d) with
-      steps =
-        [|
-          submit 0 ~slots:[| Input 0 |]
-            [| labelled "first"; labelled "second" |];
-        |];
+      steps = [| submit 0 [| labelled "first"; labelled "second" |] |];
     }
   in
   let p = load_ok t [ d ] in
@@ -1484,7 +1500,7 @@ let test_move_queued () =
       memory = [| alloc ~init:(String.make 64 'm') 0 64 |];
       images = [||];
       inputs = [| { G.device = 0; bytes = 64 } |];
-      steps = [| move (all 0) (Input 0) 64 |];
+      steps = [| move (all 0) (input 0) 64 |];
     }
   in
   let p = load_ok t [ d ] in
@@ -1509,7 +1525,7 @@ let test_move_ints_queued () =
       memory = [||];
       images = [||];
       inputs = Iarray.init 2 (fun _ -> { G.device = 0; bytes = 8 });
-      steps = [| move (Input 0) Ints 8; move Ints (Input 1) 8 |];
+      steps = [| move (input 0) (place Ints) 8; move (place Ints) (input 1) 8 |];
     }
   in
   let p = load_ok t [ d ] in
@@ -1535,7 +1551,7 @@ let test_move_host_queued () =
       memory = [| alloc 1 64 |];
       images = [||];
       inputs = Iarray.init 2 (fun _ -> { G.device = 0; bytes = 64 });
-      steps = [| move (Input 0) (all 0) 64; move (all 0) (Input 1) 64 |];
+      steps = [| move (input 0) (all 0) 64; move (all 0) (input 1) 64 |];
     }
   in
   let p = load_ok t [ d; Rig.host ] in
@@ -1563,11 +1579,10 @@ let test_move_writes_int () =
       inputs = Iarray.init 2 (fun _ -> { G.device = 0; bytes = 8 });
       steps =
         [|
-          move (Input 0) Ints 8;
+          move (input 0) (place Ints) 8;
           move
-            ~src_offset:{ G.add = 0; terms = [| (0, 8) |] }
-            (Memory { memory = 0; offset = 0; length = 32 })
-            (Input 1) 8;
+            { G.base = Memory 0; offset = { add = 0; terms = [| (0, 8) |] } }
+            (input 1) 8;
         |];
     }
   in
@@ -1601,10 +1616,15 @@ let test_move_loop () =
               body =
                 [|
                   move
-                    ~src_offset:{ G.add = 0; terms = [| (0, 8) |] }
-                    ~dst_offset:{ G.add = 24; terms = [| (0, -8) |] }
-                    (Memory { memory = 0; offset = 0; length = 32 })
-                    (Input 0) 8;
+                    {
+                      G.base = Memory 0;
+                      offset = { add = 0; terms = [| (0, 8) |] };
+                    }
+                    {
+                      G.base = Input 0;
+                      offset = { add = 24; terms = [| (0, -8) |] };
+                    }
+                    8;
                 |];
             };
         |];
@@ -1630,7 +1650,7 @@ let test_move_outside () =
       memory = [||];
       images = [||];
       inputs = Iarray.init 2 (fun _ -> { G.device = 0; bytes = 64 });
-      steps = [| move (Input 0) (Input 1) 64 |];
+      steps = [| move (input 0) (input 1) 64 |];
     }
   in
   let p = load_ok t [ a ] in
@@ -1666,12 +1686,12 @@ let loop_law k =
                 flag = None;
                 body =
                   [|
-                    step_affine (Input 0) ~a:(fixed 1) ~c:(fixed 1);
-                    submit 0 ~slots:[| Input 1 |]
+                    step_affine (input 0) ~a:(fixed 1) ~c:(fixed 1);
+                    submit 0
                       [|
                         fill
                           ~scalars:[| scalar 8 (int_at 1) |]
-                          ~image:0 ~groups:1 0;
+                          ~image:0 ~groups:1 (input 1) 0;
                       |];
                   |];
               };
@@ -1686,19 +1706,19 @@ let loop_law k =
 
 (* Host code that stores [0] into word [w] of the run's ints. *)
 let clear_int w =
-  submit 1 ~slots:[| G.Ints |]
+  submit 1
     [|
       Launch
         {
           image = 1;
           name = "affine";
           label = "affine";
-          params = le64 (8 * w) ^ le64 (8 * w) ^ le64 1 ^ le64 0 ^ le64 0;
+          params = String.make 16 '\000' ^ le64 1 ^ le64 0 ^ le64 0;
           scalars = [||];
           refs =
             [|
-              { G.slot = 0; at = 0; use = Write };
-              { G.slot = 0; at = 8; use = Read };
+              { G.at = 0; use = Write; place = place ~offset:(8 * w) Ints };
+              { G.at = 8; use = Read; place = place ~offset:(8 * w) Ints };
             |];
           groups = one;
           threads = one;
@@ -1707,12 +1727,11 @@ let clear_int w =
     |]
 
 (* A loop whose flag a step clears in its first trip runs once, in memory the
-   program makes, in an input and in the ints, the flag's byte inside its slot:
-   the flag is read after that work. *)
+   program makes, in an input and in the ints: the flag is read after that
+   work. *)
 let test_flag () =
   let d, _ = polled "flag" in
-  let mem = G.Memory { memory = 0; offset = 0; length = 8 } in
-  let clear slot = submit 0 ~slots:[| slot |] [| fill ~image:0 ~groups:1 0 |] in
+  let clear p = submit 0 [| fill ~image:0 ~groups:1 p 0 |] in
   let trips flag clear =
     let t =
       with_host d
@@ -1730,7 +1749,7 @@ let test_flag () =
                   trip = None;
                   flag = Some flag;
                   body =
-                    [| clear; step_affine (Input 0) ~a:(fixed 1) ~c:(fixed 1) |];
+                    [| clear; step_affine (input 0) ~a:(fixed 1) ~c:(fixed 1) |];
                 };
             |];
         }
@@ -1743,10 +1762,74 @@ let test_flag () =
     ignore (G.run p frame);
     word_of counter
   in
-  equal ~msg:"memory" int 1 (trips (mem, 0) (clear mem));
-  equal ~msg:"an input" int 1 (trips (Input 1, 0) (clear (Input 1)));
-  equal ~msg:"the ints" int 1 (trips (Ints, 0) (clear_int 0));
-  equal ~msg:"word 2 of the ints" int 1 (trips (Ints, 16) (clear_int 2))
+  equal ~msg:"memory" int 1 (trips (all 0) (clear (all 0)));
+  equal ~msg:"an input" int 1 (trips (input 1) (clear (input 1)));
+  equal ~msg:"the ints" int 1 (trips (place Ints) (clear_int 0));
+  equal ~msg:"word 2 of the ints" int 1
+    (trips (place ~offset:16 Ints) (clear_int 2))
+
+(* A loop's flag moves with the run's ints: the flag is the byte of input 0 at
+   word 0 of the ints, which host code counts up each trip, and input 0's bytes
+   are 1, 1, 1, then 0. Host code counts the trips in input 1. *)
+let test_flag_moves () =
+  let d, _ = polled "flag-moves" in
+  let count x = step_affine x ~a:(fixed 1) ~c:(fixed 1) in
+  let t =
+    with_host d
+      {
+        G.devices = [||];
+        ints = 1;
+        memory = [||];
+        images = [||];
+        inputs = [| { device = 0; bytes = 8 }; { device = 0; bytes = 8 } |];
+        steps =
+          [|
+            Loop
+              {
+                trips = fixed 10;
+                trip = None;
+                flag = Some { G.base = Input 0; offset = int_at 0 };
+                body = [| count (place Ints); count (input 1) |];
+              };
+          |];
+      }
+  in
+  let p = load_ok t [ d; Rig.host ] in
+  let flags = of_bytes d "\001\001\001\000\001\001\001\001" in
+  let counter = one_word d in
+  ignore (G.run p { G.inputs = [| flags; counter |]; ints = [| 0 |] });
+  equal ~msg:"trips" int 3 (word_of counter)
+
+(* A loop's flag is placed before the trip's index is stored: at byte [i - 1] of
+   input 0 before trip [i], and at byte 3, the run's word 0, before trip 0.
+   Input 0's bytes are 1, 0, then 1s, so trips 0 and 1 run. *)
+let test_flag_before_trip () =
+  let d, _ = polled "flag-before-trip" in
+  let t =
+    with_host d
+      {
+        G.devices = [||];
+        ints = 1;
+        memory = [||];
+        images = [||];
+        inputs = [| { device = 0; bytes = 8 }; { device = 0; bytes = 8 } |];
+        steps =
+          [|
+            Loop
+              {
+                trips = fixed 10;
+                trip = Some 0;
+                flag = Some { G.base = Input 0; offset = int_at 0 };
+                body = [| step_affine (input 1) ~a:(fixed 1) ~c:(fixed 1) |];
+              };
+          |];
+      }
+  in
+  let p = load_ok t [ d; Rig.host ] in
+  let flags = of_bytes d "\001\000\001\001\001\001\001\001" in
+  let counter = one_word d in
+  ignore (G.run p { G.inputs = [| flags; counter |]; ints = [| 3 |] });
+  equal ~msg:"trips" int 2 (word_of counter)
 
 (* Bytes *)
 
@@ -1765,17 +1848,24 @@ let gen_t =
     let+ memory = n and+ offset = n and+ length = n in
     { memory; offset; length }
   in
-  let slot =
-    one_of
-      [
-        map (fun v -> Memory v) view;
-        map (fun i -> (Input i : slot)) n;
-        constant Ints;
-      ]
+  let place =
+    let+ base =
+      one_of
+        [
+          map (fun m -> Memory m) n;
+          map (fun i -> (Input i : base)) n;
+          constant Ints;
+        ]
+    and+ offset = value in
+    { G.base; offset }
+  in
+  let copy =
+    let+ src = place and+ dst = place and+ length = n in
+    { G.src; dst; length }
   in
   let ref =
-    let+ at = n and+ slot = n and+ use = of_list [ G.Read; Write; Unordered ] in
-    { G.slot; at; use }
+    let+ at = n and+ use = of_list [ G.Read; Write; Unordered ] and+ place in
+    { G.at; use; place }
   in
   let triple = triple value value value in
   let launch =
@@ -1797,12 +1887,7 @@ let gen_t =
     one_of
       [
         map (fun v -> Words v) view;
-        (let+ src = n
-         and+ src_offset = value
-         and+ dst = n
-         and+ dst_offset = value
-         and+ length = n in
-         (Copy { src; src_offset; dst; dst_offset; length } : G.part));
+        map (fun c -> (Copy c : G.part)) copy;
         map (fun l -> Launch l) launch;
         (let+ workers = n and+ launches = few launch in
          At_once { workers; launches });
@@ -1811,14 +1896,9 @@ let gen_t =
   let rec step depth =
     let leaves =
       [
-        (let+ device = n and+ parts = few part and+ slots = few slot in
-         Submit { device; parts; slots });
-        (let+ src = slot
-         and+ src_offset = value
-         and+ dst = slot
-         and+ dst_offset = value
-         and+ length = n in
-         G.Move { src; src_offset; dst; dst_offset; length });
+        (let+ device = n and+ parts = few part in
+         Submit { device; parts });
+        map (fun c -> G.Move c) copy;
         (let+ rail = n and+ count = value in
          Send { rail; count });
       ]
@@ -1828,7 +1908,7 @@ let gen_t =
       one_of
         ((let+ trips = value
           and+ trip = option n
-          and+ flag = option (pair slot n)
+          and+ flag = option place
           and+ body = few (step (depth - 1)) in
           Loop { trips; trip; flag; body })
         :: leaves)
@@ -1896,7 +1976,7 @@ let test_version () =
   let s = Bytes.of_string (G.to_string (base (fst (polled "version")))) in
   Bytes.set_int64_le s version_at 7L;
   expect (require_error (G.of_string (Bytes.to_string s)))
-  @@ __POS_OF__ {|a program description of format version 7, not 17|}
+  @@ __POS_OF__ {|a program description of format version 7, not 18|}
 
 let test_cut_version () =
   let s = G.to_string (base (fst (polled "cut-version"))) in
@@ -1937,7 +2017,7 @@ let footprints :
       software,
       2,
       [| alloc 1 64 |],
-      [| move (Input 0) (all 0) 64; move (all 0) Ints 8 |] );
+      [| move (input 0) (all 0) 64; move (all 0) (place Ints) 8 |] );
     ( "Mapped memory of a software device",
       software,
       0,
@@ -2015,11 +2095,10 @@ let test_collected () =
    raises for each. *)
 let breaks =
   let one d = [ d ] in
-  let head = G.Memory { memory = 0; offset = 0; length = 8 } in
-  (* Bytes [offset] to [offset + length] of memory 0: views [0, 16] and [8, 16]
-     at offsets 8 and 0 lie apart within their views and share bytes 8 to 16 of
-     the memory. *)
-  let view offset length = G.Memory { memory = 0; offset; length } in
+  (* Byte [offset] of memory 0, of 64 bytes, and a place at an offset the run
+     reads from its int [w]. *)
+  let at offset = place ~offset (Memory 0) in
+  let at_int base w = { G.base; offset = int_at w } in
   [
     ("as many devices as the program's", (fun d -> base d), fun _ -> []);
     ( "a device's arch",
@@ -2049,55 +2128,30 @@ let breaks =
       (fun d ->
         { (base d) with memory = [| alloc ~init:(String.make 65 'x') 0 64 |] }),
       one );
-    ( "a view past its memory",
+    ( "a ref past its memory",
+      (fun d -> with_part (fill ~image:0 ~groups:1 (at 65) 0) (base d)),
+      one );
+    ( "a ref at a negative byte",
+      (fun d -> with_part (fill ~image:0 ~groups:1 (at (-8)) 0) (base d)),
+      one );
+    ( "a ref of a word past the ints",
       (fun d ->
-        {
-          (base d) with
-          steps =
-            [|
-              submit 0
-                ~slots:[| Memory { memory = 0; offset = 60; length = 8 } |]
-                [| fill ~image:0 ~groups:1 0 |];
-            |];
-        }),
+        with_part (fill ~image:0 ~groups:1 (at_int (Input 0) 0) 0) (base d)),
       one );
     ( "an input's index",
-      (fun d ->
-        {
-          (base d) with
-          steps =
-            [| submit 0 ~slots:[| Input 3 |] [| fill ~image:0 ~groups:1 0 |] |];
-        }),
+      (fun d -> with_part (fill ~image:0 ~groups:1 (input 3) 0) (base d)),
       one );
     ( "an image's index",
-      (fun d -> with_part (fill ~image:5 ~groups:1 0) (base d)),
+      (fun d -> with_part (fill ~image:5 ~groups:1 (input 0) 0) (base d)),
       one );
-    ( "a view's memory index",
-      (fun d ->
-        {
-          (base d) with
-          steps =
-            [|
-              submit 0
-                ~slots:[| Memory { memory = 3; offset = 0; length = 8 } |]
-                [| fill ~image:0 ~groups:1 0 |];
-            |];
-        }),
+    ( "a ref's memory index",
+      (fun d -> with_part (fill ~image:0 ~groups:1 (all 3) 0) (base d)),
       one );
     ( "an input of a negative size",
       (fun d -> { (base d) with inputs = [| { device = 0; bytes = -1 } |] }),
       one );
-    ( "a copy naming no slot",
-      (fun d ->
-        {
-          (base d) with
-          steps =
-            [|
-              submit 0
-                ~slots:[| all 0 |]
-                [| fill ~image:0 ~groups:1 0; pcopy ~src:0 ~dst:5 8 |];
-            |];
-        }),
+    ( "a copy's memory index",
+      (fun d -> with_part (pcopy (all 0) (all 5) 8) (base d)),
       one );
     ( "parameters of no whole word",
       (fun d -> with_params (String.make 6 '\000') (base d)),
@@ -2109,6 +2163,9 @@ let breaks =
     ( "scalars that share a byte",
       with_scalars [| scalar 8 (fixed 0); scalar ~width:W32 12 (fixed 0) |],
       one );
+    ( "a scalar that shares a byte with a ref's offset",
+      with_scalars [| scalar ~width:W32 4 (fixed 0) |],
+      one );
     ( "a constant scalar past 32 bits",
       with_scalars [| scalar ~width:W32 8 (fixed (1 lsl 32)) |],
       one );
@@ -2118,106 +2175,58 @@ let breaks =
     ( "a geometry of a word past the ints",
       (fun d ->
         let part =
-          match fill ~image:0 ~groups:1 0 with
+          match fill ~image:0 ~groups:1 (input 0) 0 with
           | Launch l ->
               G.Launch { l with groups = (int_at 0, fixed 1, fixed 1) }
           | part -> part
         in
         with_part part (base d)),
       one );
-    ( "a slot no ref names",
-      (fun d ->
-        {
-          (base d) with
-          steps =
-            [|
-              submit 0 ~slots:[| Input 0; Input 0 |]
-                [| fill ~image:0 ~groups:1 0 |];
-            |];
-        }),
-      one );
-    ( "memory named by an unordered ref and a copy",
-      copying ~use:Unordered [| all 0; Input 0 |],
-      one );
-    ( "an input named by an unordered ref and a copy",
-      copying ~use:Unordered [| Input 0; all 0 |],
-      one );
-    ( "memory named by an unordered and a read ref",
-      (fun d ->
-        {
-          (base d) with
-          steps =
-            [|
-              submit 0
-                ~slots:[| all 0; Input 0 |]
-                [| fill ~use:Unordered ~image:0 ~groups:1 0; kcopy ~image:0 8 |];
-            |];
-        }),
-      one );
     ( "a copy past the end of its source",
-      copying ~ints:2 ~length:16 [| head; Ints |],
+      copying ~length:16 (at 56) (input 0),
       one );
     ( "a copy past the end of its destination",
-      copying ~ints:1 ~length:16 [| all 0; Ints |],
+      copying ~ints:1 ~length:16 (all 0) (place Ints),
       one );
-    ( "a copy at a negative offset",
-      copying ~src_offset:(fixed (-8)) ~length:8 [| all 0; Input 0 |],
-      one );
-    ( "a copy of a negative length",
-      copying ~length:(-1) [| all 0; Input 0 |],
-      one );
+    ("a copy at a negative offset", copying ~length:8 (at (-8)) (input 0), one);
+    ("a copy of a negative length", copying ~length:(-1) (all 0) (input 0), one);
     ( "a copy between overlapping bytes of the ints",
-      copying ~ints:2 ~dst_offset:(fixed 4) ~length:8 [| Ints; Ints |],
+      copying ~ints:2 ~length:8 (place Ints) (place ~offset:4 Ints),
       one );
     ( "a copy between overlapping bytes of an input",
-      copying ~dst_offset:(fixed 4) ~length:8 [| Input 0; Input 0 |],
+      copying ~length:8 (input 0) (place ~offset:4 (Input 0)),
+      one );
+    ( "a copy between overlapping bytes of one memory",
+      copying ~length:8 (at 8) (at 12),
       one );
     ( "a copy offset of a word past the ints",
-      copying ~ints:1 ~src_offset:(int_at 1) ~length:8 [| all 0; Input 0 |],
+      copying ~ints:1 ~length:8 (at_int (Memory 0) 1) (input 0),
       one );
     ( "a move of a negative length",
-      (fun d -> { (base d) with steps = [| move (all 0) (Input 0) (-1) |] }),
+      (fun d -> { (base d) with steps = [| move (all 0) (input 0) (-1) |] }),
       one );
     ( "a move past the end of its source",
-      (fun d -> { (base d) with steps = [| move head (Input 0) 16 |] }),
+      (fun d -> { (base d) with steps = [| move (at 56) (input 0) 16 |] }),
       one );
     ( "a move past the end of its destination",
-      (fun d ->
-        {
-          (base d) with
-          steps = [| move ~dst_offset:(fixed 60) (Input 0) (all 0) 8 |];
-        }),
+      (fun d -> { (base d) with steps = [| move (input 0) (at 60) 8 |] }),
       one );
     ( "a move at a negative offset",
-      (fun d ->
-        {
-          (base d) with
-          steps = [| move ~src_offset:(fixed (-8)) (all 0) (Input 0) 8 |];
-        }),
+      (fun d -> { (base d) with steps = [| move (at (-8)) (input 0) 8 |] }),
       one );
     ( "a move offset of a word past the ints",
       (fun d ->
-        {
-          (base d) with
-          steps = [| move ~src_offset:(int_at 0) (all 0) (Input 0) 8 |];
-        }),
+        { (base d) with steps = [| move (at_int (Memory 0) 0) (input 0) 8 |] }),
       one );
     ( "a move between overlapping bytes of one memory",
-      (fun d ->
-        {
-          (base d) with
-          steps = [| move ~src_offset:(fixed 8) (view 0 16) (view 8 16) 8 |];
-        }),
+      (fun d -> { (base d) with steps = [| move (at 8) (at 12) 8 |] }),
       one );
     ( "a move between overlapping bytes of an input",
       (fun d ->
         {
           (base d) with
-          steps = [| move ~dst_offset:(fixed 4) (Input 0) (Input 0) 8 |];
+          steps = [| move (input 0) (place ~offset:4 (Input 0)) 8 |];
         }),
-      one );
-    ( "a copy between overlapping bytes of one memory",
-      copying ~src_offset:(fixed 8) ~length:8 [| view 0 16; view 8 16 |],
       one );
     ( "a loop of trips of a word past the ints",
       (fun d ->
@@ -2235,28 +2244,26 @@ let breaks =
             |];
         }),
       one );
-    ( "a ref past its slots",
-      (fun d ->
-        {
-          (base d) with
-          steps = [| submit 0 ~slots:[| Input 0 |] [| kcopy ~image:0 8 |] |];
-        }),
-      one );
-    ( "a ref of the last launch at once past its slots",
+    ( "a ref of the last launch at once past its memory",
       (fun d ->
         with_part
-          (at_once [ fill ~image:0 ~groups:1 0; kcopy ~image:0 8 ])
+          (at_once
+             [
+               fill ~image:0 ~groups:1 (input 0) 0;
+               kcopy ~image:0 (input 0) (at 65) 8;
+             ])
           (base d)),
       one );
     ( "a launch at once of no image",
-      (fun d -> with_part (at_once [ fill ~image:1 ~groups:1 0 ]) (base d)),
+      (fun d ->
+        with_part (at_once [ fill ~image:1 ~groups:1 (input 0) 0 ]) (base d)),
       one );
   ]
 
 (* A launch of Polled's [fill] of [threads] per group, which runs at most
    1024. *)
 let fill_threads threads =
-  match fill ~image:0 ~groups:1 0 with
+  match fill ~image:0 ~groups:1 (input 0) 0 with
   | Launch l -> G.Launch { l with threads }
   | part -> part
 
@@ -2269,7 +2276,8 @@ let refusals =
   let one d = [ d ] in
   [
     ( "a grid of more than 2^32 - 1 groups",
-      (fun d -> with_part (fill ~image:0 ~groups:(1 lsl 33) 0) (base d)),
+      (fun d ->
+        with_part (fill ~image:0 ~groups:(1 lsl 33) (input 0) 0) (base d)),
       one,
       Step 0 );
     ( "a negative count of threads",
@@ -2299,7 +2307,7 @@ let refusals =
     ( "a function its image lacks",
       (fun d ->
         let part =
-          match fill ~image:0 ~groups:1 0 with
+          match fill ~image:0 ~groups:1 (input 0) 0 with
           | Launch l -> G.Launch { l with name = "nope" }
           | part -> part
         in
@@ -2336,26 +2344,25 @@ let host_breaks =
   [
     ( "an int past the ints",
       (fun d ->
-        with_steps ~ints:1 d [| step_affine Ints ~a:(int_at 1) ~c:(fixed 0) |]),
+        with_steps ~ints:1 d
+          [| step_affine (place Ints) ~a:(int_at 1) ~c:(fixed 0) |]),
       two );
     ( "a trip past the ints",
       (fun d -> with_steps ~ints:1 d [| loop ~trip:1 None |]),
       two );
-    ( "a flag of no byte",
-      (fun d ->
-        with_steps d
-          [| loop (Some (Memory { memory = 0; offset = 0; length = 0 }, 0)) |]),
-      two );
-    ( "a flag past its view",
-      (fun d ->
-        with_steps d
-          [| loop (Some (Memory { memory = 0; offset = 0; length = 8 }, 8)) |]),
+    ( "a flag past its memory",
+      (fun d -> with_steps d [| loop (Some (place ~offset:64 (Memory 0))) |]),
       two );
     ( "a flag at a negative byte",
-      (fun d -> with_steps d [| loop (Some (Input 0, -1)) |]),
+      (fun d -> with_steps d [| loop (Some (place ~offset:(-1) (Input 0))) |]),
       two );
     ( "a flag past the ints",
-      (fun d -> with_steps ~ints:1 d [| loop (Some (Ints, 8)) |]),
+      (fun d -> with_steps ~ints:1 d [| loop (Some (place ~offset:8 Ints)) |]),
+      two );
+    ( "a flag of a word past the ints",
+      (fun d ->
+        with_steps ~ints:1 d
+          [| loop (Some { G.base = Input 0; offset = int_at 1 }) |]),
       two );
   ]
 
@@ -2374,7 +2381,7 @@ let host_refusals =
     ( "a host function its image lacks",
       (fun d ->
         with_steps d
-          [| step_affine ~name:"nope" (Input 0) ~a:(fixed 0) ~c:(fixed 0) |]),
+          [| step_affine ~name:"nope" (input 0) ~a:(fixed 0) ~c:(fixed 0) |]),
       two,
       Host_first );
   ]
@@ -2399,6 +2406,7 @@ type extreme =
   | Ints of int
   | Scalar_at of int
   | Word of int
+  | Place_at of int
   | View_at of int
   | View_length of int
 
@@ -2406,13 +2414,16 @@ let pp_extreme ppf = function
   | Ints n -> Format.fprintf ppf "ints %d" n
   | Scalar_at n -> Format.fprintf ppf "a scalar at %d" n
   | Word n -> Format.fprintf ppf "a value of word %d" n
+  | Place_at n -> Format.fprintf ppf "a ref at %d" n
   | View_at n -> Format.fprintf ppf "a view at %d" n
   | View_length n -> Format.fprintf ppf "a view of %d bytes" n
 
 let extremes =
   List.concat_map
     (fun n ->
-      let fields = [ Scalar_at n; Word n; View_at n; View_length n ] in
+      let fields =
+        [ Scalar_at n; Word n; Place_at n; View_at n; View_length n ]
+      in
       if n < 0 || n > max_int / 8 then Ints n :: fields else fields)
     [
       max_int;
@@ -2432,15 +2443,15 @@ let extreme_law e =
   let d = fst (Lazy.force devices) in
   let t = base d in
   let view offset length =
-    submit 0
-      ~slots:[| Memory { memory = 0; offset; length } |]
-      [| fill ~image:0 ~groups:1 0 |]
+    submit 0 [| Words { memory = 0; offset; length } |]
   in
   let t =
     match e with
     | Ints n -> { t with ints = n }
     | Scalar_at n -> with_scalars [| scalar n (fixed 0) |] d
     | Word n -> with_scalars ~ints:1 [| scalar 8 (int_at n) |] d
+    | Place_at n ->
+        with_part (fill ~image:0 ~groups:1 (place ~offset:n (Memory 0)) 0) t
     | View_at n -> { t with steps = [| view n 8 |] }
     | View_length n -> { t with steps = [| view 8 n |] }
   in
@@ -2532,7 +2543,7 @@ let test_unborrowable () =
       memory = [| alloc 1 64 |];
       images = [| { device = 0; binary = functions } |];
       inputs = [||];
-      steps = [| submit 0 ~slots:[| all 0 |] [| fill ~image:0 ~groups:1 0 |] |];
+      steps = [| submit 0 [| fill ~image:0 ~groups:1 (all 0) 0 |] |];
     }
   in
   let why = require_error (G.load t [| a; b |]) in
@@ -2546,21 +2557,20 @@ let test_machines () =
   let t = { (base d) with devices = [| Rig.arch d; Rig.arch far |] } in
   raises_match Exn.invalid_arg (fun () -> G.load t [| d; far |])
 
-(* Ends in two views of one memory that share no byte are accepted, though their
-   offsets within the views are equal: a move and a copy part from bytes [0, 32]
-   of memory 0 into bytes [32, 64], each then moved into input 0. *)
-let test_disjoint_views () =
-  let d, _ = polled ~host_visible:false "disjoint-views" in
-  let low = G.Memory { memory = 0; offset = 0; length = 32 }
-  and high = G.Memory { memory = 0; offset = 32; length = 32 } in
+(* Two ends in one memory that share no byte are accepted: a move and a copy
+   part from bytes [0, 32] of memory 0 into bytes [32, 64], each then moved into
+   input 0. *)
+let test_disjoint_ends () =
+  let d, _ = polled ~host_visible:false "disjoint-ends" in
+  let low = all 0 and high = place ~offset:32 (Memory 0) in
   let program first =
     {
       (base d) with
       memory = [| alloc ~init:(String.make 32 'l' ^ String.make 32 'h') 0 64 |];
-      steps = [| first; move (all 0) (Input 0) 64 |];
+      steps = [| first; move (all 0) (input 0) 64 |];
     }
   in
-  let copy_part = submit 0 ~slots:[| low; high |] [| pcopy 32 |] in
+  let copy_part = submit 0 [| pcopy low high 32 |] in
   List.iter
     (fun (what, first) ->
       let p = load_ok (program first) [ d ] in
@@ -2742,9 +2752,9 @@ let test_memory_waits_not () =
   List.iter (Array.iter Rig.Point.wait) last
 
 (* A loop of two trips stores its trip in int 0, and each trip's launch copies
-   that word's low byte, read through an Ints slot, to byte [trip] of the input:
-   the launch's offset is a scalar of the trip. The gate holds the device's
-   work, so trip 1's store waits for trip 0's work. *)
+   that word's low byte from the ints to byte [trip] of the input: its write
+   ref's offset is the trip. The gate holds the device's work, so trip 1's store
+   waits for trip 0's work. *)
 let test_trip_follows_work () =
   let d, pd = polled "trip-order" in
   let copy_byte =
@@ -2754,11 +2764,15 @@ let test_trip_follows_work () =
         name = "copy";
         label = "copy";
         params = le64 0 ^ le64 0 ^ le64 1;
-        scalars = [| scalar 8 (int_at 0) |];
+        scalars = [||];
         refs =
           [|
-            { G.slot = 0; at = 0; use = Read };
-            { G.slot = 1; at = 8; use = Write };
+            { G.at = 0; use = Read; place = place Ints };
+            {
+              G.at = 8;
+              use = Write;
+              place = { base = Input 0; offset = int_at 0 };
+            };
           |];
         groups = one;
         threads = one;
@@ -2779,7 +2793,7 @@ let test_trip_follows_work () =
               trips = fixed 2;
               trip = Some 0;
               flag = None;
-              body = [| submit 0 ~slots:[| Ints; Input 0 |] [| copy_byte |] |];
+              body = [| submit 0 [| copy_byte |] |];
             };
         |];
     }
@@ -2798,8 +2812,8 @@ let test_trip_follows_work () =
   equal ~msg:"each trip's work read its own trip" string "\000\001"
     (String.sub bytes 0 2)
 
-(* A launch writes int 0 through an Ints slot, and a later launch's scalar of
-   int 0 reads what it wrote. *)
+(* A launch writes int 0 through a ref to the ints, and a later launch's scalar
+   of int 0 reads what it wrote. *)
 let test_int_follows_writer () =
   let d, _ = polled "int-order" in
   let t =
@@ -2811,9 +2825,13 @@ let test_int_follows_writer () =
       inputs = [| { device = 0; bytes = 8 } |];
       steps =
         [|
-          submit 0 ~slots:[| Ints |] [| fill ~image:0 ~groups:1 42 |];
-          submit 0 ~slots:[| Input 0 |]
-            [| fill ~scalars:[| scalar 8 (int_at 0) |] ~image:0 ~groups:1 0 |];
+          submit 0 [| fill ~image:0 ~groups:1 (place Ints) 42 |];
+          submit 0
+            [|
+              fill
+                ~scalars:[| scalar 8 (int_at 0) |]
+                ~image:0 ~groups:1 (input 0) 0;
+            |];
         |];
     }
   in
@@ -2848,8 +2866,8 @@ let ints_law i =
         inputs = [| { device = 0; bytes = 256 } |];
         steps =
           [|
-            step_affine Ints ~a:(fixed i.a) ~c:(fixed i.c);
-            submit 0 ~slots:[| Input 0 |] [| fill_at 0 100 |];
+            step_affine (place Ints) ~a:(fixed i.a) ~c:(fixed i.c);
+            submit 0 [| fill_at 0 (input 0) 100 |];
           |];
       }
   in
@@ -2877,9 +2895,9 @@ let test_frame_read_once () =
       inputs = Iarray.init 3 (fun _ -> { G.device = 0; bytes = 8 });
       steps =
         [|
-          submit 0 ~slots:[| Input 0 |] [| fill ~image:0 ~groups:1 42 |];
-          move (Input 0) (Input 1) 8;
-          submit 0 ~slots:[| Input 2 |] [| fill ~image:0 ~groups:1 7 |];
+          submit 0 [| fill ~image:0 ~groups:1 (input 0) 42 |];
+          move (input 0) (input 1) 8;
+          submit 0 [| fill ~image:0 ~groups:1 (input 2) 7 |];
         |];
     }
   in
@@ -2912,7 +2930,7 @@ let test_frame_ints_read_once () =
       memory = [||];
       images = [| { device = 0; binary = functions } |];
       inputs = [| { device = 0; bytes = 8 } |];
-      steps = [| submit 0 ~slots:[| Ints; Input 0 |] [| kcopy ~image:0 8 |] |];
+      steps = [| submit 0 [| kcopy ~image:0 (place Ints) (input 0) 8 |] |];
     }
   in
   let p = load_ok t [ d ] in
@@ -2945,7 +2963,7 @@ let waiting_program d =
     inputs = [| { G.device = 0; bytes = 16 } |];
     steps =
       [|
-        submit 1 ~slots:[| Input 0 |]
+        submit 1
           [|
             Launch
               {
@@ -2954,7 +2972,7 @@ let waiting_program d =
                 label = "waiting";
                 params = String.make 16 '\000';
                 scalars = [| scalar 8 (fixed (1 lsl 34)) |];
-                refs = [| { G.slot = 0; at = 0; use = Write } |];
+                refs = [| { G.at = 0; use = Write; place = input 0 } |];
                 groups = one;
                 threads = one;
                 shared = fixed 0;
@@ -3016,8 +3034,8 @@ let test_frame_checked_first () =
       inputs = Iarray.init 2 (fun _ -> { G.device = 0; bytes = 8 });
       steps =
         [|
-          submit 0 ~slots:[| Input 0 |] [| fill ~image:0 ~groups:1 1 |];
-          submit 0 ~slots:[| Input 1 |] [| fill ~image:0 ~groups:1 2 |];
+          submit 0 [| fill ~image:0 ~groups:1 (input 0) 1 |];
+          submit 0 [| fill ~image:0 ~groups:1 (input 1) 2 |];
         |];
     }
   in
@@ -3045,7 +3063,6 @@ let read_only d =
    each way a run writes an input, after a step 0 that writes the same way into
    input 1. *)
 let writers =
-  let word memory = G.Memory { memory; offset = 0; length = 8 } in
   let inputs : G.input iarray =
     [| { G.device = 0; bytes = 8 }; { G.device = 0; bytes = 8 } |]
   in
@@ -3062,12 +3079,12 @@ let writers =
             memory = [||];
             images = [| host_image 0 "affine" |];
             inputs;
-            steps = [| affine (Input 1); affine (Input 0) |];
+            steps = [| affine (input 1); affine (input 0) |];
           } ) );
     ( "a copy part's destination",
       fun () ->
         let d, _ = polled "read-only-copy" in
-        let copy x = submit 0 ~slots:[| word 0; x |] [| pcopy 8 |] in
+        let copy x = submit 0 [| pcopy (all 0) x 8 |] in
         ( d,
           {
             G.devices = [| Rig.arch d |];
@@ -3075,7 +3092,7 @@ let writers =
             memory = [| alloc ~init:(le64 7) 0 8 |];
             images = [||];
             inputs;
-            steps = [| copy (Input 1); copy (Input 0) |];
+            steps = [| copy (input 1); copy (input 0) |];
           } ) );
     ( "a move's destination",
       fun () ->
@@ -3087,7 +3104,7 @@ let writers =
             memory = [| alloc ~init:(le64 7) 0 8 |];
             images = [||];
             inputs;
-            steps = [| move (word 0) (Input 1) 8; move (word 0) (Input 0) 8 |];
+            steps = [| move (all 0) (input 1) 8; move (all 0) (input 0) 8 |];
           } ) );
   ]
 
@@ -3113,7 +3130,7 @@ let test_read_only (_, writer) =
 let test_unborrowable_input () =
   let a, _ = polled ~peers:false "lone-input-a"
   and b, _ = polled ~peers:false "lone-input-b" in
-  let filled x = submit 1 ~slots:[| x |] [| fill ~image:0 ~groups:1 42 |] in
+  let filled x = submit 1 [| fill ~image:0 ~groups:1 x 42 |] in
   let t =
     {
       G.devices = [| Rig.arch a; Rig.arch b |];
@@ -3121,7 +3138,7 @@ let test_unborrowable_input () =
       memory = [||];
       images = [| { device = 1; binary = functions } |];
       inputs = [| { G.device = 0; bytes = 64 }; { G.device = 1; bytes = 64 } |];
-      steps = [| filled (Input 1); filled (Input 0) |];
+      steps = [| filled (input 1); filled (input 0) |];
     }
   in
   let p = load_ok t [ a; b ] in
@@ -3134,7 +3151,7 @@ let test_unborrowable_input () =
     (read y)
 
 (* A raise at a step comes after the earlier steps ran: a fill of input 0, then
-   a copy part whose offset the run's int puts past its slot. *)
+   a copy part whose offset the run's int puts past its memory. *)
 let test_raise_after_steps () =
   let d, _ = polled "raise-after" in
   let t =
@@ -3143,10 +3160,9 @@ let test_raise_after_steps () =
       ints = 1;
       steps =
         [|
-          submit 0 ~slots:[| Input 0 |] [| fill ~image:0 ~groups:1 42 |];
+          submit 0 [| fill ~image:0 ~groups:1 (input 0) 42 |];
           submit 0
-            ~slots:[| all 0; Input 0 |]
-            [| pcopy ~src_offset:(int_at 0) 8 |];
+            [| pcopy { G.base = Memory 0; offset = int_at 0 } (input 0) 8 |];
         |];
     }
   in
@@ -3169,7 +3185,7 @@ let test_flag_outside () =
             {
               trips = fixed 1;
               trip = None;
-              flag = Some (Input 0, 8);
+              flag = Some (place ~offset:8 (Input 0));
               body = [||];
             };
         |];
@@ -3181,24 +3197,21 @@ let test_flag_outside () =
   raises_match ~msg:"byte 8 of 8" Exn.invalid_arg (fun () ->
       G.run p { inputs = [| of_bytes d (le64 1) |]; ints = [||] })
 
-(* A copy's end that a run's ints put outside its slot, or whose offset is past
+(* A copy's end that a run's ints put outside its base, or whose offset is past
    an int, is refused at that step: [load] cannot know where it lies. *)
 let test_copy_outside () =
   let d, _ = polled "copy-outside" in
   let load copy =
-    load_ok
-      {
-        (base d) with
-        ints = 1;
-        steps = [| submit 0 ~slots:[| all 0; Input 0 |] [| copy |] |];
-      }
-      [ d ]
+    load_ok { (base d) with ints = 1; steps = [| submit 0 [| copy |] |] } [ d ]
   in
-  let input = of_bytes d (String.make 64 '\000') in
-  let run p v = G.run p { inputs = [| input |]; ints = [| v |] } in
-  let src = load (pcopy ~src_offset:(int_at 0) 8)
-  and dst = load (pcopy ~dst_offset:(int_at 0) 8)
-  and twice = load (pcopy ~src_offset:{ G.add = 0; terms = [| (0, 2) |] } 8) in
+  let x = of_bytes d (String.make 64 '\000') in
+  let run p v = G.run p { inputs = [| x |]; ints = [| v |] } in
+  let at base offset = { G.base; offset } in
+  let src = load (pcopy (at (Memory 0) (int_at 0)) (input 0) 8)
+  and dst = load (pcopy (all 0) (at (Input 0) (int_at 0)) 8)
+  and twice =
+    load (pcopy (at (Memory 0) { G.add = 0; terms = [| (0, 2) |] }) (input 0) 8)
+  in
   ignore (run src 56);
   ignore (run dst 56);
   raises_match ~msg:"a source from byte 60 of 64" Exn.invalid_arg (fun () ->
@@ -3209,25 +3222,22 @@ let test_copy_outside () =
   raises_match ~msg:"an offset past an int" Exn.invalid_arg (fun () ->
       run twice max_int)
 
-(* A move's end that a run's ints put outside its slot, or whose offset is past
-   an int, is refused at that step, with no move queued; ends at the slot's last
+(* A move's end that a run's ints put outside its base, or whose offset is past
+   an int, is refused at that step, with no move queued; ends at the base's last
    bytes move. *)
-let test_move_outside_slot () =
-  let d, _ = polled ~host_visible:false "move-outside-slot" in
-  let load ?src_offset ?dst_offset () =
-    load_ok
-      {
-        (base d) with
-        ints = 1;
-        steps = [| move ?src_offset ?dst_offset (all 0) (Input 0) 8 |];
-      }
-      [ d ]
+let test_move_outside_base () =
+  let d, _ = polled ~host_visible:false "move-outside-base" in
+  let load src dst =
+    load_ok { (base d) with ints = 1; steps = [| move src dst 8 |] } [ d ]
   in
-  let input = of_bytes d (String.make 64 '\000') in
-  let run p v = G.run p { inputs = [| input |]; ints = [| v |] } in
-  let src = load ~src_offset:(int_at 0) ()
-  and dst = load ~dst_offset:(int_at 0) ()
-  and twice = load ~src_offset:{ G.add = 0; terms = [| (0, 2) |] } () in
+  let x = of_bytes d (String.make 64 '\000') in
+  let run p v = G.run p { inputs = [| x |]; ints = [| v |] } in
+  let at base offset = { G.base; offset } in
+  let src = load (at (Memory 0) (int_at 0)) (input 0)
+  and dst = load (all 0) (at (Input 0) (int_at 0))
+  and twice =
+    load (at (Memory 0) { G.add = 0; terms = [| (0, 2) |] }) (input 0)
+  in
   ignore (run src 56);
   ignore (run dst 56);
   let queued = Rig.submitted d in
@@ -3304,10 +3314,10 @@ let timed_program d =
     inputs = [| { G.device = 0; bytes = size } |];
     steps =
       [|
-        submit 0 ~slots:[| all 0 |] [| fill ~image:0 ~groups:1 7 |];
-        move (all 0) (Input 0) size;
+        submit 0 [| fill ~image:0 ~groups:1 (all 0) 7 |];
+        move (all 0) (input 0) size;
         submit 0 [||];
-        submit 0 ~slots:[| all 0; all 1 |] [| pcopy ~dst_offset:(int_at 0) 8 |];
+        submit 0 [| pcopy (all 0) { G.base = Memory 1; offset = int_at 0 } 8 |];
       |];
   }
 
@@ -3431,7 +3441,6 @@ let per_ns = 8
 (* On device 0: a fill of memory 0, of [large] words, over the groups word 0 of
    the run's ints holds, then a copy part of its first word into memory 1. *)
 let sized_fill d =
-  let words = G.Memory { memory = 0; offset = 0; length = 8 * large } in
   {
     G.devices = [| Rig.arch d |];
     ints = 1;
@@ -3440,8 +3449,8 @@ let sized_fill d =
     inputs = [||];
     steps =
       [|
-        submit 0 ~slots:[| words |] [| fill_at 0 7 |];
-        submit 0 ~slots:[| all 0; all 1 |] [| pcopy 8 |];
+        submit 0 [| fill_at 0 (all 0) 7 |];
+        submit 0 [| pcopy (all 0) (all 1) 8 |];
       |];
   }
 
@@ -3543,16 +3552,19 @@ let tests =
       ];
     group "ref"
       [
-        test "its parameter bytes hold its slot's buffer's address in each run"
+        test "its parameter bytes hold its base's buffer's address in each run"
           test_input_ref;
+        test "its offset moves with the run's ints" test_ref_moves;
+        test "a submit names one memory through an unordered and a read ref"
+          test_both_uses;
       ];
     group "part"
       [
-        test "a Copy part copies between its step's slots" test_copy_part;
+        test "a Copy part copies between its step's places" test_copy_part;
         test "a Copy part in a loop moves with its trips" test_copy_loop;
         test "a Copy part copies within the ints at offsets they hold"
           test_copy_ints;
-        test "a slot that only copies name leaves the refs' slots in place"
+        test "a base a copy alone names leaves the refs' bases in place"
           test_renumbered;
         test "a launch's label names its work in profiles" test_label;
         test "launches at once run with their own values, between other parts"
@@ -3576,6 +3588,9 @@ let tests =
            below 1, each trip's index in the ints"
           (Gen.int_range (-2) 6) loop_law;
         test "a loop stops at a flag a step cleared" test_flag;
+        test "a loop's flag moves with the run's ints" test_flag_moves;
+        test "a loop's flag is placed before the trip's index is stored"
+          test_flag_before_trip;
       ];
     group "bytes"
       [
@@ -3627,9 +3642,9 @@ let tests =
         test "answers Error for host code over memory the host does not address"
           test_host_unaddressed;
         test
-          "accepts the two ends of a move or a copy in disjoint views of one \
+          "accepts the two ends of a move or a copy in disjoint bytes of one \
            memory"
-          test_disjoint_views;
+          test_disjoint_ends;
         test "loads empty memory of every kind on an io device" test_io_empty;
         test "raises for devices of several machines" test_machines;
         test "raises for rails given with another machine's devices"
@@ -3681,10 +3696,10 @@ let tests =
           test_run_reentry;
         test "a raise at a step comes after the earlier steps ran"
           test_raise_after_steps;
-        test "it raises at the step for a copy its ints put outside its slot"
+        test "it raises at the step for a copy its ints put outside its base"
           test_copy_outside;
-        test "it raises at the step for a move its ints put outside its slot"
-          test_move_outside_slot;
+        test "it raises at the step for a move its ints put outside its base"
+          test_move_outside_base;
         test "it raises at the step for a loop's flag past its input"
           test_flag_outside;
         cases "it raises Lost for a hand-over that fails, and every run after"

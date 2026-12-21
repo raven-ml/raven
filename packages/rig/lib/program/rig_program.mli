@@ -48,10 +48,10 @@
 (** {1:order Order}
 
     A step's work follows other work by the memory the step names, as every
-    {!Rig.submit}'s does ({!Rig.section-order}). A [Submit] step names the
-    memory of its [slots] and of its parts' views, and a [Move] the memory of
-    its two slots. A step therefore follows the earlier steps whose memory it
-    names, and its device's earlier work.
+    {!Rig.submit}'s does ({!Rig.section-order}). A [Submit] step names the bases
+    of its parts' places and the memory of its [Words] parts' views, and a
+    [Move] the bases of its two places. A step therefore follows the earlier
+    steps whose memory it names, and its device's earlier work.
 
     On another machine a run is one submission that names every input with the
     access its steps use it with ({!section-machines}), so later work and host
@@ -62,12 +62,12 @@
 
     {1:rails Rails}
 
-    A program reaches its machine's end of a rail
-    ({!type:Rig_remote_abi.end_}) as [Rail] memory, in three areas:
-    [Outbound] holds the bytes it sends, [Inbound] the bytes it receives, and
-    [Counts] the counts that number the transfers. [Outbound] and [Inbound]
-    each hold two copies of their bytes, and [Rail] memory covers both, so a
-    step's views select the copy a transfer uses.
+    A program reaches its machine's end of a rail ({!type:Rig_remote_abi.end_})
+    as [Rail] memory, in three areas: [Outbound] holds the bytes it sends,
+    [Inbound] the bytes it receives, and [Counts] the counts that number the
+    transfers. [Outbound] and [Inbound] each hold two copies of their bytes, and
+    [Rail] memory covers both, so a step's offsets select the copy a transfer
+    uses.
 
     The programs loaded over one end share one buffer over each of its areas, so
     rig orders every ordered use of an area, by any of them, as it orders uses
@@ -112,12 +112,13 @@ type value = { add : int; terms : (int * int) iarray }
 type width = W32 | W64
 
 type scalar = { at : int; width : width; value : value }
-(** The type for scalars, parameters a run writes: [value] as the
-    little-endian word of [width] bytes at byte [at] of a launch's
-    parameters, over their constant bytes. A [W32] scalar takes a value that
-    32 bits hold as a signed or an unsigned integer, from [-2{^31}] to
-    [2{^32} - 1], and writes its low 32 bits. A [W64] scalar takes any value,
-    in two's complement. No two scalars of a launch share a byte. *)
+(** The type for scalars, parameters a run writes: [value] as the little-endian
+    word of [width] bytes at byte [at] of a launch's parameters, over their
+    constant bytes. A [W32] scalar takes a value that 32 bits hold as a signed
+    or an unsigned integer, from [-2{^31}] to [2{^32} - 1], and writes its low
+    32 bits. A [W64] scalar takes any value, in two's complement. No two scalars
+    of a launch share a byte, nor a scalar the 8 bytes of a ref's offset
+    ({!type-ref}). *)
 
 (** The type for the areas of a rail's end ({!section-rails}). *)
 type area = Outbound | Inbound | Counts
@@ -139,25 +140,39 @@ type image = { device : int; binary : string }
 (** The type for images: [binary] in [device]'s format ({!Rig.Image.load}). *)
 
 type view = { memory : int; offset : int; length : int }
-(** The type for [length] bytes of memory [memory] from its byte [offset]. *)
+(** The type for [length] bytes of memory [memory] from its byte [offset]: the
+    words of a [Words] part. *)
 
-(** The type for the buffers a step names. *)
-type slot =
-  | Memory of view
-  | Input of int  (** The run's input [i], whole. *)
-  | Ints  (** The run's ints, whole: [8 * ints] bytes of host memory. *)
+(** The type for the buffers a step names, each whole. *)
+type base =
+  | Memory of int  (** The description's memory [m]. *)
+  | Input of int  (** The run's input [i]. *)
+  | Ints  (** The run's ints: [8 * ints] bytes of host memory. *)
 
-(** The type for how a ref's work uses its slot, as {!Rig.Submission.read},
-    {!Rig.Submission.write} and {!Rig.Submission.unordered}. *)
+type place = { base : base; offset : value }
+(** The type for places: byte [offset] of [base]'s buffer, computed when the
+    step runs, so that a place in a loop may move with the loop's trips. A place
+    is bounded by its base, and by nothing smaller: {!load} bounds a constant
+    offset by a memory's bytes or the ints', and a run bounds a copy's, a move's
+    and a flag's offsets by the buffer of their base. *)
+
+(** The type for how a ref's work uses its base, as {!Rig.Submission.read},
+    {!Rig.Submission.write} and {!Rig.Submission.unordered}. A submit may name
+    one base both ways: its [Unordered] refs order nothing. *)
 type use = Read | Write | Unordered
 
-type ref = { slot : int; at : int; use : use }
-(** The type for refs, as {!Rig.Submission.type-ref}. The work uses the
-    submit's slot [slot] as [use] says, and the 8 parameter bytes at [at]
-    hold an offset into that slot's buffer. A [W64] scalar at [at] makes the
-    offset the run's: with [{ at; width = W64; value = { add = 0; terms = [:
-    (i, n) :] } }], the ref reaches row [r] of rows of [n] bytes, where word
-    [i] of the run's ints holds [r], such as the trip a loop stores there. *)
+type ref = { at : int; use : use; place : place }
+(** The type for refs, as {!Rig.Submission.type-ref}. The work uses [place]'s
+    base as [use] says, and the 8 parameter bytes at [at] hold [place]'s offset,
+    which the launch writes there as a [W64] scalar ({!type-scalar}): the bytes
+    of [params] under a ref are not read, and no scalar shares a byte with them.
+    With [offset = { add = 0; terms = [: (i, n) :] }], the ref reaches row [r]
+    of rows of [n] bytes, where word [i] of the run's ints holds [r], such as
+    the trip a loop stores there. A run does not check a ref's offset against
+    its base's buffer. *)
+
+type copy = { src : place; dst : place; length : int }
+(** The type for copies of [length] bytes from [src] into [dst]. *)
 
 type launch = {
   image : int;
@@ -181,20 +196,11 @@ type launch = {
 (** The type for parts, as {!Rig.Submission.type-part}. *)
 type part =
   | Words of view
-  | Copy of {
-      src : int;
-      src_offset : value;
-      dst : int;
-      dst_offset : value;
-      length : int;
-    }
-      (** A copy of [length] bytes from byte [src_offset] of the submit's slot
-          [src] into byte [dst_offset] of its slot [dst], as
-          {!Rig.Submission.copy}. The offsets are computed when the step runs,
-          so a copy in a loop may move with the loop's trips. An end whose
-          slot is [Memory] and whose offset is constant is those bytes of the
-          memory, set once at load. Any other end is a [Slot] end
-          ({!Rig.Submission.type-side}), whose buffer each run passes. *)
+  | Copy of copy
+      (** A copy, as {!Rig.Submission.copy}. An end of [Memory] at a constant
+          offset is those bytes of the memory, set once at load. Any other end
+          is a [Slot] end ({!Rig.Submission.type-side}), whose buffer each run
+          passes. *)
   | Launch of launch
   | At_once of { workers : int; launches : launch iarray }
       (** Launches that need no order among themselves, on at most [workers]
@@ -204,30 +210,20 @@ type part =
           run, with the inputs it passes, no byte that one of them writes may be
           read or written by another. *)
 
-type submit = { device : int; parts : part iarray; slots : slot iarray }
-(** The type for submissions: [parts] on device [device]. Each run passes
-    [slots], which the parts' refs and copies index. Memory of another device
-    is named through its borrow on [device], made at load, and an input of
-    another device through a borrow made for each run. *)
+type submit = { device : int; parts : part iarray }
+(** The type for submissions: [parts] on device [device]. Memory of another
+    device is named through its borrow on [device], made at load, and an input
+    of another device through a borrow made for each run. *)
 
 (** The type for the steps of a run. *)
 type step =
   | Submit of submit  (** One {!Rig.submit}. *)
-  | Move of {
-      src : slot;
-      src_offset : value;
-      dst : slot;
-      dst_offset : value;
-      length : int;
-    }
-      (** One {!Rig.Buffer.submit_copy} of [length] bytes from byte
-          [src_offset] of [src]'s buffer into byte [dst_offset] of [dst]'s.
-          The offsets are computed as a [Copy] part's, so a move in a loop
-          may move with the loop's trips. Between the program's host memory,
-          the ints included, and memory of another of its devices, the move
-          names the host memory's borrow on that device, made at the first
-          such move and kept with the program, so that the device copies it
-          directly and the host does not wait for the bytes
+  | Move of copy
+      (** One {!Rig.Buffer.submit_copy} of the copy's bytes. Between the
+          program's host memory, the ints included, and memory of another of its
+          devices, the move names the host memory's borrow on that device, made
+          at the first such move and kept with the program, so that the device
+          copies it directly and the host does not wait for the bytes
           ({!Rig.Buffer.section-copying}). Host memory a move names is made so
           that a device can borrow it ({!Rig.Buffer.create}). Where the device
           does not borrow it, or has no room to map it, the program's moves
@@ -235,13 +231,14 @@ type step =
   | Loop of {
       trips : value;
       trip : int option;
-      flag : (slot * int) option;
+      flag : place option;
       body : step iarray;
     }
       (** [body], [trips] times, none where [trips <= 0], storing each trip's
           index from [0] into word [trip] of the run's ints. With
-          [flag = Some (s, at)], it reads byte [at] of [s]'s buffer before each
-          trip, once the work that wrote it is done, and stops at [0]. *)
+          [flag = Some p], it reads the byte at [p] before each trip, once the
+          work that wrote it is done, and stops at [0]. [p]'s offset is computed
+          at each read, before the trip's index is stored. *)
   | Send of { rail : int; count : value }
       (** Tells this machine's end of the rail of id [rail] that the transfer of
           count [count], at least [1], lies in its [Outbound]
@@ -329,47 +326,40 @@ val load :
        [why] naming the step;}
     {- on another machine, the agent's load is [Error why].}}
 
-    Raises [Invalid_argument] if [t] breaks a rule its types state, which
-    [load] checks before it makes anything. Among them:
-    {ul
-    {- [devices] are not as many as [t]'s, or a device does not run code of
-       [t]'s arch for it: its {!Rig.arch} differs, and is no host's of [t]'s
-       instruction set with a level at or above [t]'s and each of [t]'s
-       features;}
-    {- an index is outside its array, a size is negative, or an [init] or a
-       view lies outside its memory;}
-    {- on this machine, an [Alloc] memory is of a kind its device does not
-       offer ({!Rig.offers}), unless the device is an io device and the
-       memory has no bytes;}
-    {- a launch's parameters are not a whole number of 32-bit words, a
-       scalar lies outside them, two scalars share a byte, or the width of a
-       scalar whose value is constant does not hold it;}
-    {- a value reads a word past the ints, a loop's [trip] is past them, or
-       a loop's flag lies at a negative byte or past its slot where load
-       knows the slot's length: a [Memory] view's [length] and [8 * ints] for
-       the ints;}
-    {- a ref or a copy names no slot of its submit, a slot is named by no
-       ref or copy, or a slot is named by both an [Unordered] ref and a
-       [Read] or [Write] ref or a copy;}
-    {- a copy's or a move's [length] is negative, or an end's constant
-       offset is negative or puts the end past its slot where load knows the
-       slot's length: a [Memory] view's [length] and [8 * ints] for the ints;}
-    {- a copy's or a move's two ends share a byte of one memory, of the ints
-       or of one input, at constant offsets;}
-    {- a [Send]'s count is constant and below [1];}
-    {- [Rail] memory or a [Send] names a rail that [rails] does not give;}
-    {- on another machine, a device is not an agent's.}}
-    Raises [Invalid_argument] also if [devices] are of several machines, or
-    are of another machine and [rails] is given, or, having done nothing,
-    from a callback inside a lock ({!Rig.section-domains});
-    {!Rig.Out_of_memory} if memory cannot be made; and {!Rig.Lost} if a
-    device is lost. *)
+    Raises [Invalid_argument] if [t] breaks a rule its types state, which [load]
+    checks before it makes anything. Among them:
+    - [devices] are not as many as [t]'s, or a device does not run code of [t]'s
+      arch for it: its {!Rig.arch} differs, and is no host's of [t]'s
+      instruction set with a level at or above [t]'s and each of [t]'s features;
+    - an index is outside its array, a size is negative, or an [init] or a view
+      lies outside its memory;
+    - a place's constant offset is negative or puts the bytes it names past its
+      base where load knows the base's length, a memory's bytes and [8 * ints]
+      for the ints: a ref names no bytes, a loop's flag one and a copy's end its
+      [length];
+    - on this machine, an [Alloc] memory is of a kind its device does not offer
+      ({!Rig.offers}), unless the device is an io device and the memory has no
+      bytes;
+    - a launch's parameters are not a whole number of 32-bit words, a scalar or
+      a ref's 8 bytes lie outside them, two of them share a byte, or the width
+      of a scalar whose value is constant does not hold it;
+    - a value reads a word past the ints, or a loop's [trip] is past them;
+    - a copy's or a move's [length] is negative, or its two ends share a byte of
+      one base at constant offsets;
+    - a [Send]'s count is constant and below [1];
+    - [Rail] memory or a [Send] names a rail that [rails] does not give;
+    - on another machine, a device is not an agent's.
+
+    Raises [Invalid_argument] also if [devices] are of several machines, or are
+    of another machine and [rails] is given, or, having done nothing, from a
+    callback inside a lock ({!Rig.section-domains}); {!Rig.Out_of_memory} if
+    memory cannot be made; and {!Rig.Lost} if a device is lost. *)
 
 (** {1:running Running}
 
-    A run {e writes} an input if a [Submit] step passes it in a slot that a
-    [Write] or an [Unordered] ref or a copy's [dst] names, or a [Move] has it
-    as its destination. *)
+    A run {e writes} an input if a [Submit] step names it as the base of a
+    [Write] or an [Unordered] ref or of a copy's [dst], or a [Move] has it as
+    its destination's base. *)
 
 type frame = { inputs : Rig.Buffer.t array; ints : int array }
 (** The type for a run's frame: its inputs, by index, and the first words of
@@ -402,19 +392,19 @@ val run : loaded -> frame -> Rig.Point.t array
     ({!section-machines}).
 
     Raises [Invalid_argument]:
-    {ul
-    {- before any step runs, if [f] has another number of inputs than [p] or
-       more ints, or if an input is not on its device, holds fewer bytes, is
-       read-only memory ({!Rig.Buffer.val-access}) that the run writes, or
-       cannot be borrowed by a device that names it, if it is called on the
-       thread that runs [p], as from a callback inside that run, or from a
-       callback inside a lock ({!Rig.section-domains});}
-    {- at a step, after the earlier steps ran, if a value's sum is past an
-       [int], if a scalar's width does not hold its value, if a copy's or a
-       move's offset puts its end outside its slot's buffer, if a [Send]'s
-       count is below [1], if a loop's flag lies past its input's bytes, and
-       as {!Rig.submit} and {!Rig.Buffer.submit_copy} raise, for a launch's
-       geometry that the run sets among others.}}
+    - before any step runs, if [f] has another number of inputs than [p] or more
+      ints, or if an input is not on its device, holds fewer bytes, is read-only
+      memory ({!Rig.Buffer.val-access}) that the run writes, or cannot be
+      borrowed by a device that names it, if it is called on the thread that
+      runs [p], as from a callback inside that run, or from a callback inside a
+      lock ({!Rig.section-domains});
+    - at a step, after the earlier steps ran, if a value's sum is past an [int],
+      if a scalar's width does not hold its value, if a copy's or a move's
+      offset puts its end outside its base's buffer, if a [Send]'s count is
+      below [1], if a loop's flag lies outside its base's buffer, and as
+      {!Rig.submit} and {!Rig.Buffer.submit_copy} raise, for a launch's geometry
+      that the run sets among others.
+
     Raises {!Rig.Lost} as the devices raise it. *)
 
 val time : loaded -> frame -> int array

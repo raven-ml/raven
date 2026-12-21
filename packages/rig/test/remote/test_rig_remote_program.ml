@@ -220,12 +220,11 @@ let read_once call () =
           G.Submit
             {
               device = 0;
-              slots = [| G.Input 0; G.Input 1 |];
               parts =
                 [|
                   launch ~image:0 ~groups:(fixed 1) "copy"
                     (le64 0 ^ le64 0 ^ le64 8)
-                    [| ref_ Read 0 1; ref_ Write 8 0 |];
+                    [| ref_ Read 0 (Input 1); ref_ Write 8 (Input 0) |];
                 |];
             };
         |];
@@ -275,14 +274,13 @@ let step_loop free () =
           G.Submit
             {
               device = 0;
-              slots = [| G.Input 0 |];
               parts =
                 [|
                   launch ~image:0
                     ~groups:(fixed (n / 8))
                     "fill"
                     (le64 0 ^ le64 5)
-                    [| ref_ Write 0 0 |];
+                    [| ref_ Write 0 (Input 0) |];
                 |];
             };
         |];
@@ -384,14 +382,14 @@ let untimed () =
           G.Submit
             {
               device = 0;
-              slots = [| G.Input 0 |];
               parts =
                 [|
                   launch ~image:0 ~groups:(fixed 8) "fill"
-                    (le64 0 ^ le64 100) [| ref_ Write 0 0 |];
+                    (le64 0 ^ le64 100)
+                    [| ref_ Write 0 (Input 0) |];
                 |];
             };
-          G.Submit { device = 0; slots = [||]; parts = [||] };
+          G.Submit { device = 0; parts = [||] };
         |];
     }
   in
@@ -409,14 +407,7 @@ let no_submit () =
   let h = List.hd (Rig_remote.hosts j) in
   let d = List.hd (polled h) in
   let move =
-    G.Move
-      {
-        src = G.Input 0;
-        src_offset = fixed 0;
-        dst = G.Input 1;
-        dst_offset = fixed 0;
-        length = 8;
-      }
+    G.Move { src = place (Input 0); dst = place (Input 1); length = 8 }
   in
   let program steps =
     {
@@ -441,9 +432,7 @@ let no_submit () =
   equal ~msg:"its times" (array int) [| 0 |]
     (G.time p { inputs = [| far_of_string d (le64 7); y |]; ints = [||] });
   equal ~msg:"the move's bytes" string (le64 7) (read y);
-  let none =
-    G.Submit { device = 0; slots = [||]; parts = [||] }
-  in
+  let none = G.Submit { device = 0; parts = [||] } in
   let _, bytes = made [| move; none |] in
   equal ~msg:"memory made at load, with a Submit step" int
     (Rig.allocation h 16) bytes
@@ -477,14 +466,7 @@ let rail_sender h id =
     ints = 1;
     steps =
       [|
-        G.Move
-          {
-            src = G.Ints;
-            src_offset = fixed 0;
-            dst = G.Memory { memory = 0; offset = 0; length = 8 };
-            dst_offset = fixed 0;
-            length = 8;
-          };
+        G.Move { src = place Ints; dst = place (Memory 0); length = 8 };
         G.Send { rail = id; count = fixed 1 };
       |];
   }
@@ -535,14 +517,7 @@ let rail_end_to_end () =
       ints = 0;
       steps =
         [|
-          G.Move
-            {
-              src = G.Memory { memory = 0; offset = 0; length = 8 };
-              src_offset = fixed 0;
-              dst = G.Input 0;
-              dst_offset = fixed 0;
-              length = 8;
-            };
+          G.Move { src = place (Memory 0); dst = place (Input 0); length = 8 };
         |];
     }
   in
@@ -558,8 +533,8 @@ let rail_end_to_end () =
   equal ~msg:"the word, here" string (le64 42) (read_host x);
   ignore (Sys.opaque_identity (r, far, here))
 
-(* Only the agent knows a rail area's size. It accepts a view of the whole
-   area, and refuses one past it. *)
+(* Only the agent knows a rail area's size. It accepts a move of the area's last
+   bytes, and refuses one a byte past them. *)
 let rail_view () =
   with_job @@ fun j _ ->
   let h = List.hd (Rig_remote.hosts j) in
@@ -570,7 +545,7 @@ let rail_view () =
          ~send:[| { Rig_remote_abi.src = 0; dst = 0; length = 8 } |]
          ~receive:[||])
   in
-  let load length =
+  let load offset =
     let t =
       {
         (named_rail d r.id) with
@@ -581,10 +556,8 @@ let rail_view () =
           [|
             G.Move
               {
-                src = G.Memory { memory = 0; offset = 0; length };
-                src_offset = fixed 0;
-                dst = G.Input 0;
-                dst_offset = fixed 0;
+                src = place ~offset (Memory 0);
+                dst = place (Input 0);
                 length = 8;
               };
           |];
@@ -592,9 +565,9 @@ let rail_view () =
     in
     G.load t [| d |]
   in
-  is_ok ~msg:"the whole counts area" ~pp:Format.pp_print_string (load 384);
-  contains ~msg:"past the counts area" ~sub:"outside"
-    (require_error (load 385));
+  is_ok ~msg:"the counts area's last word" ~pp:Format.pp_print_string (load 376);
+  contains ~msg:"past the counts area" ~sub:"at byte 377 of 384"
+    (require_error (load 377));
   ignore (Sys.opaque_identity r)
 
 (* A reachable rail still names both agents' ends after collection. *)
@@ -671,22 +644,15 @@ let loaded_rail_ends () =
             G.Submit
               {
                 device = 0;
-                slots =
-                  [|
-                    G.Input 0;
-                    G.Memory { memory = 0; offset = 256; length = 8 };
-                    G.Input 1;
-                    G.Memory { memory = 1; offset = 0; length = 8 };
-                  |];
                 parts =
                   [|
                     launch ~image:0 ~groups:(fixed 1) "arrival"
                       (String.make 32 '\000')
                       [|
-                        ref_ Write 0 0;
-                        ref_ Read 8 1;
-                        ref_ Write 16 2;
-                        ref_ Read 24 3;
+                        ref_ Write 0 (Input 0);
+                        ref_ ~offset:256 Read 8 (Memory 0);
+                        ref_ Write 16 (Input 1);
+                        ref_ Read 24 (Memory 1);
                       |];
                   |];
               };
@@ -752,22 +718,14 @@ let crossed_runs () =
           G.Submit
             {
               device = 0;
-              slots = [| G.Memory { memory = 0; offset = 0; length = 16 } |];
               parts =
                 [|
                   launch ~image:0 ~groups:(fixed 1) "waiting"
                     (le64 0 ^ le64 (1 lsl 36))
-                    [| ref_ Write 0 0 |];
+                    [| ref_ Write 0 (Memory 0) |];
                 |];
             };
-          G.Move
-            {
-              src = G.Memory { memory = 0; offset = 0; length = 8 };
-              src_offset = fixed 0;
-              dst = G.Input 0;
-              dst_offset = fixed 0;
-              length = 8;
-            };
+          G.Move { src = place (Memory 0); dst = place (Input 0); length = 8 };
         |];
     }
   in
@@ -815,10 +773,8 @@ let collected_end () =
           [|
             G.Move
               {
-                src = G.Memory { memory = 0; offset = 128; length = 8 };
-                src_offset = fixed 0;
-                dst = G.Input 0;
-                dst_offset = fixed 0;
+                src = place ~offset:128 (Memory 0);
+                dst = place (Input 0);
                 length = 8;
               };
           |];
@@ -900,12 +856,11 @@ let refused_frame () =
           G.Submit
             {
               device = 1;
-              slots = [| G.Input 0 |];
               parts =
                 [|
                   launch ~image:0 ~groups:(fixed 1) "copy"
                     (le64 0 ^ le64 0 ^ le64 0)
-                    [| ref_ G.Write 0 0; ref_ G.Write 8 0 |];
+                    [| ref_ G.Write 0 (Input 0); ref_ G.Write 8 (Input 0) |];
                 |];
             };
         |];
@@ -943,12 +898,11 @@ let unaddressed_input () =
           G.Submit
             {
               device = 1;
-              slots = [| G.Input 0 |];
               parts =
                 [|
                   launch ~image:0 ~groups:(fixed 1) "affine"
                     (le64 0 ^ le64 0 ^ le64 1 ^ le64 1 ^ le64 1)
-                    [| ref_ Write 0 0; ref_ Read 8 0 |];
+                    [| ref_ Write 0 (Input 0); ref_ Read 8 (Input 0) |];
                 |];
             };
         |];
@@ -985,7 +939,6 @@ let too_many_threads () =
             G.Submit
               {
                 device = 0;
-                slots = [||];
                 parts =
                   [|
                     G.Launch

@@ -4175,10 +4175,7 @@ let program_loop () =
               trips = fixed trips;
               trip = Some 0;
               flag = None;
-              body =
-                [|
-                  G.Submit { device = 0; parts = [| launch |]; slots = [||] };
-                |];
+              body = [| G.Submit { device = 0; parts = [| launch |] } |];
             };
         |];
     }

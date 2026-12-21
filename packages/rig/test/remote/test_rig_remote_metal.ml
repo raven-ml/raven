@@ -35,7 +35,14 @@ let pair arch ws =
         label = "pair";
         params = String.make 8 '\000';
         scalars = [||];
-        refs = [| { G.slot = 0; at = 0; use = Write } |];
+        refs =
+          [|
+            {
+              G.at = 0;
+              use = Write;
+              place = { base = Input 0; offset = fixed 0 };
+            };
+          |];
         groups = (fixed 1, fixed 1, fixed 1);
         threads = (fixed 1, fixed 1, fixed 1);
         shared = fixed 0;
@@ -47,8 +54,7 @@ let pair arch ws =
     memory = [||];
     images = [| { G.device = 0; binary = specialised ws } |];
     inputs = [| { G.device = 0; bytes = 8 } |];
-    steps =
-      [| G.Submit { device = 0; slots = [| G.Input 0 |]; parts = [| launch |] } |];
+    steps = [| G.Submit { device = 0; parts = [| launch |] } |];
   }
 
 (* [f] with the agent's Metal GPU. *)

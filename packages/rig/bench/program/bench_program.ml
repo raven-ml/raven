@@ -47,7 +47,14 @@ let fills steps =
         label = "fill";
         params = le64 0 ^ le64 7;
         scalars = [||];
-        refs = [| { G.slot = 0; at = 0; use = Write } |];
+        refs =
+          [|
+            {
+              G.at = 0;
+              use = Write;
+              place = { base = Input d; offset = fixed 0 };
+            };
+          |];
         groups = one;
         threads = one;
         shared = fixed 0;
@@ -55,7 +62,7 @@ let fills steps =
   in
   let step i =
     let d = i land 1 in
-    G.Submit { device = d; parts = [| launch d |]; slots = [| G.Input d |] }
+    G.Submit { device = d; parts = [| launch d |] }
   in
   let t =
     {
@@ -91,7 +98,7 @@ let described steps () =
    the run's ints names, so the run passes a view of the memory. *)
 let copying () =
   let d, p = polled () in
-  let src_offset = { G.add = 0; terms = [| (0, 8) |] } in
+  let offset = { G.add = 0; terms = [| (0, 8) |] } in
   let t =
     {
       G.devices = [| Rig.arch d |];
@@ -117,16 +124,10 @@ let copying () =
                 [|
                   G.Copy
                     {
-                      src = 0;
-                      src_offset;
-                      dst = 1;
-                      dst_offset = fixed 0;
+                      src = { base = Memory 0; offset };
+                      dst = { base = Input 0; offset = fixed 0 };
                       length = 8;
                     };
-                |];
-              slots =
-                [|
-                  G.Memory { memory = 0; offset = 0; length = 16 }; G.Input 0;
                 |];
             };
         |];
@@ -178,7 +179,6 @@ let host_step () =
           Submit
             {
               device = 0;
-              slots = [| Input 0; Input 1 |];
               parts =
                 [|
                   Launch
@@ -190,8 +190,16 @@ let host_step () =
                       scalars = [||];
                       refs =
                         [|
-                          { G.slot = 0; at = 0; use = Write };
-                          { G.slot = 1; at = 8; use = Read };
+                          {
+                            G.at = 0;
+                            use = Write;
+                            place = { base = Input 0; offset = fixed 0 };
+                          };
+                          {
+                            G.at = 8;
+                            use = Read;
+                            place = { base = Input 1; offset = fixed 0 };
+                          };
                         |];
                       groups = one;
                       threads = one;
@@ -362,13 +370,19 @@ let filler d =
                       label = "fill";
                       params = le64 0 ^ le64 7;
                       scalars = [||];
-                      refs = [| { G.slot = 0; at = 0; use = Write } |];
+                      refs =
+                        [|
+                          {
+                            G.at = 0;
+                            use = Write;
+                            place = { base = Memory 0; offset = fixed 0 };
+                          };
+                        |];
                       groups = (fixed groups, fixed 1, fixed 1);
                       threads = one;
                       shared = fixed 0;
                     };
                 |];
-              slots = [| G.Memory { memory = 0; offset = 0; length = bytes } |];
             };
         |];
     }
