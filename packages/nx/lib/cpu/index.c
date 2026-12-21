@@ -70,13 +70,9 @@
 
 /* Bytes of a sorted block's positions, and of its entries at most: what a
    thread's kept scratch holds (nx_cpu_take), so that a block stays in the
-   cache and no call pays for fresh pages. Targets of over PAST_CACHE times
-   the host's largest cache take one block of the whole axis: every block
-   would read and write most of their lines again. On mochi (Core Ultra 5
-   235) a Set of 16M float64 into 16M took 27.5 ms so and 37.5 by blocks,
-   into 8M 24.6 and 22.8. */
+   cache and no call pays for fresh pages. Targets the largest cache does
+   not hold may take one block of the whole axis instead (one_block). */
 #define BLOCK_BYTES (4 * 1024 * 1024)
-#define PAST_CACHE 4
 
 /* Steps of a sorted chunk at most: its entries, written to as many runs as
    there are bins, stay in a core's L2. No power of two, at which bins that
@@ -95,6 +91,10 @@
    4 rows, 0.48 into 8 and 0.26 into 16. */
 #define BINS_PER_THREAD 2
 #define BIN_LINE 64
+/* Targets of a sorted scatter's bin at most: a position past the bin's
+   first is a uint32_t, UINT32_MAX none, so that axes of up to MOST_BINS
+   times this many targets sort. */
+#define BIN_SPAN ((uint64_t)1 << 31)
 #define FEWEST_BINS 8
 #define MOST_BINS 1024
 
@@ -962,8 +962,9 @@ struct scatter {
   /* A sorted scatter (Sorted scatters): the run's [n] slices, at [pd],
      [pi], [pu] and [pt] in the destination, the positions, the updates and
      into; the block's first step [b0], its [steps] and [chunks], of at most
-     [block] steps; the [bins] of 2^[shift] targets. Chunk k's updates of
-     bin q end at seg[k·bins + q] in [pos] and [vals], whose entries are
+     [block] steps; the [bins] of 2^[shift] targets, at most 2^31 each
+     (BIN_SPAN). Chunk k's updates of bin q end at seg[k·bins + q] in [pos],
+     each its position past the bin's first, and in [vals], whose entries are
      the updates, of [w] bytes, nothing, or their rows' steps (entry_bytes),
      and start at the end of bin q - 1, or at the chunk's first; where
      [ordered] holds chunk k, its updates already lie in bin order, and its
@@ -978,7 +979,8 @@ struct scatter {
   const uint64_t *rp;
   const int64_t *rr, *runs;
   int shift;
-  int64_t *pos, *seg;
+  uint32_t *pos;
+  int64_t *seg;
   uint8_t *vals, *ordered;
   float *wide;
 };
@@ -1597,7 +1599,7 @@ static int64_t chunk_first(const scatter *c, int64_t k) {
     int64_t q = (int64_t)(p >> shift), j = at[q];                            \
     if (j == end[q]) continue;                                               \
     at[q] = j + 1;                                                           \
-    pos[j] = (int64_t)p;                                                     \
+    pos[j] = (uint32_t)(p - ((uint64_t)q << shift));                         \
     STORE;                                                                   \
   }
 
@@ -1610,7 +1612,7 @@ static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
   int64_t bins = c->bins, ia = c->ia, ua = c->ua, b0 = c->b0;
   uint64_t dim = c->dim;
   int shift = c->shift;
-  int64_t *pos = c->pos;
+  uint32_t *pos = c->pos;
   uint8_t *vals = c->vals;
   const int64_t *x = (const int64_t *)c->a[2].base + c->pi + c->b0 * ia;
   const uint8_t *u = c->a[3].base + (c->pu + c->b0 * ua) * c->w;
@@ -1666,7 +1668,7 @@ static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
        rather than memory written outside the bins. */
     for (int64_t q = 0; q < bins; q++)
       for (int64_t j = at[q]; j < end[q]; j++) {
-        pos[j] = -1;
+        pos[j] = UINT32_MAX;
         if (e) memset(vals + j * e, 0, (size_t)e);
       }
   }
@@ -1712,6 +1714,7 @@ static void apply_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
   int64_t e = entry_bytes(c);
   const int64_t *x = (const int64_t *)c->a[2].base + c->pi;
   nx_array vals = {.base = c->vals, .bits = d->bits};
+  int64_t whole[UNIT_ROW];
   uint64_t most = (uint64_t)1 << c->shift;
   for (int64_t q = lo; q < hi; q++) {
     /* The bin's targets: a run applies only positions among them. */
@@ -1726,43 +1729,50 @@ static void apply_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
     for (int64_t k = 0; k < c->chunks; k++) {
       const int64_t *seg = c->seg + k * c->bins;
       int64_t from = q == 0 ? chunk_first(c, k) : seg[q - 1];
-      s.m = seg[q] - from;
-      if (s.m == 0) continue;
-      /* The run's positions, and its updates, sorted or read in place,
-         from [pu] stepping [s.ua] in [u]; a row's step, sorted or the
-         run's own. */
+      /* The run's updates, sorted or read in place, from [pu] stepping
+         [s.ua] in [u], a piece of UNIT_ROW at a time: its positions read in
+         place, or the sorted ones made whole again; a row's step, sorted
+         or the run's own. */
       int in = c->ordered[k], raw = in || !e;
-      int64_t step = c->b0 + from;
-      const int64_t *pos = in ? x + step * c->ia : c->pos + from;
       const nx_array *u = raw ? &c->a[3] : &vals;
-      int64_t pu = raw ? c->pu + step * c->ua : from;
       s.ia = in ? c->ia : 1;
       s.ua = raw ? c->ua : 1;
-      a[2].base = (uint8_t *)pos;
-      a[3].base = u->base;
-      if (c->narrow) {
-        add_wide(c->dt, c->wide, pos, s.ia, u, pu, s.ua, s.m, first, span);
-        continue;
-      }
-      if (one_slice(c)) {
-        s.run(&s, c->pd, 0, pu, 1, first, span);
-        continue;
-      }
-      /* A row of updates at a time, from its step, the next row's bytes
-         fetched ahead where they are contiguous: rows read out of order
-         stall on memory otherwise. */
-      const int64_t *t = (const int64_t *)c->vals + from;
-      int64_t m = s.m, bytes = c->su == 1 ? c->n * c->w : 0;
-      s.m = 1;
-      a[3].base = c->a[3].base;
-      for (int64_t j = 0; j < m; j++) {
-        int64_t r = in ? step + j : t[j];
-        if (j + 1 < m)
-          for (int64_t b = 0; b < bytes; b += 64)
-            __builtin_prefetch(
-                c->a[3].base +
-                (c->pu + (in ? r + 1 : t[j + 1]) * c->ua) * c->w + b);
-        s.run(&s, c->pd, j * s.ia, c->pu + r * c->ua, c->n, first, span);
+      for (int64_t j0 = from; j0 < seg[q]; j0 += UNIT_ROW) {
+        int64_t m = seg[q] - j0 < UNIT_ROW ? seg[q] - j0 : UNIT_ROW;
+        int64_t step = c->b0 + j0, pu = raw ? c->pu + step * c->ua : j0;
+        const int64_t *pos = x + step * c->ia;
+        if (!in) {
+          for (int64_t j = 0; j < m; j++)
+            whole[j] = (int64_t)(first + c->pos[j0 + j]);
+          pos = whole;
+        }
+        a[2].base = (uint8_t *)pos;
+        a[3].base = u->base;
+        if (c->narrow) {
+          add_wide(c->dt, c->wide, pos, s.ia, u, pu, s.ua, m, first, span);
+          continue;
+        }
+        s.m = m;
+        if (one_slice(c)) {
+          s.run(&s, c->pd, 0, pu, 1, first, span);
+          continue;
+        }
+        /* A row of updates at a time, from its step, the next row's bytes
+           fetched ahead where they are contiguous: rows read out of order
+           stall on memory otherwise. */
+        const int64_t *t = (const int64_t *)c->vals + j0;
+        int64_t bytes = c->su == 1 ? c->n * c->w : 0;
+        s.m = 1;
+        a[3].base = c->a[3].base;
+        for (int64_t j = 0; j < m; j++) {
+          int64_t r = in ? step + j : t[j];
+          if (j + 1 < m)
+            for (int64_t b = 0; b < bytes; b += 64)
+              __builtin_prefetch(
+                  c->a[3].base +
+                  (c->pu + (in ? r + 1 : t[j + 1]) * c->ua) * c->w + b);
+          s.run(&s, c->pd, j * s.ia, c->pu + r * c->ua, c->n, first, span);
+        }
       }
     }
     if (c->narrow && c->b0 + c->steps == c->m)
@@ -1785,6 +1795,27 @@ static int bin_shift(uint64_t dim, int64_t w, int threads) {
   return s;
 }
 
+/* Whether the sorted scatter [c] takes its axis as one block, its targets
+   [tw] bytes each and its entries [e]: where the targets pass the largest
+   cache, each block reads the lines its updates touch, but the share of
+   them the cache holds, and writes them back, while one block writes its
+   positions and entries past the cache, each line read first, and reads
+   them back, in fresh pages, which cost about two passes more: on mochi
+   (Core Ultra 5 235) 14 threads filled 256 MiB fresh in 14.4 to 16.4 ms,
+   again in 5.0 to 6.7. There float64 Sets of 16M took, by blocks and in
+   one, 20.0 and 26.3 ms into 4M, 34.3 and 39.1 into 8M, of 8M into 8M
+   14.5 and 21.3; bfloat16 Adds of 16.7M into 16.7M, a take along axis 0's
+   gradient, 51.0 and 45.0. */
+static int one_block(const scatter *c, int64_t tw, int64_t e) {
+  double t = (double)c->dim * (double)tw, llc = (double)nx_cpu_llc;
+  if (t <= llc) return 0;
+  int64_t block = BLOCK_BYTES / (e > 4 ? e : 4);
+  double blocks = (double)((c->m + block - 1) / block);
+  double touched = (double)block * (double)(tw > BIN_LINE ? tw : BIN_LINE);
+  if (touched > t) touched = t;
+  return blocks * touched * 2 * (t - llc) / t > 5. * (double)c->m * (4 + e);
+}
+
 /* The chunks of a block of [steps] steps, at least one a thread. */
 static int64_t chunks_of(int64_t steps, int threads) {
   int64_t n = (steps + CHUNK_STEPS - 1) / CHUNK_STEPS;
@@ -1805,8 +1836,8 @@ static void sorted(scatter *c, int64_t v, int threads) {
     c->steps = c->m - c->b0 < c->block ? c->m - c->b0 : c->block;
     c->chunks = chunks_of(c->steps, threads);
     int64_t e = entry_bytes(c);
-    int64_t sorting = c->steps * 2 * (8 + e);
-    int64_t applying = c->steps * (8 + e + 3 * c->n * c->w);
+    int64_t sorting = c->steps * 2 * (4 + e);
+    int64_t applying = c->steps * (4 + e + 3 * c->n * c->w);
     double per = updates_cost(c->steps * c->n, c->dt, c->combine) /
                  (double)(sorting + applying);
     nx_cpu_job(c->chunks, sorting, per * (double)sorting, sort_chunks, c);
@@ -2160,7 +2191,7 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
   int64_t width = c.len < UNIT_ROW ? c.len : UNIT_ROW;
   int64_t tw = c.narrow ? 4 : width * f[0].bits / 8;
   int sort = long_runs && !rows && !own && (one_slice(&c) || c.si == 0) &&
-             f[0].bits >= 8 &&
+             f[0].bits >= 8 && c.dim <= (uint64_t)MOST_BINS * BIN_SPAN &&
              (!c.narrow || (int64_t)c.dim <= WIDE_TARGETS * c.m);
   int64_t least = tw < BIN_LINE ? tw : BIN_LINE;
   c.few = sort && (int64_t)c.dim * least < FEWEST_BINS * BIN_LINE;
@@ -2195,10 +2226,9 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
     int64_t e = entry_bytes(&c);
     c.shift = bin_shift(c.dim, tw, threads);
     c.bins = (int64_t)((c.dim - 1) >> c.shift) + 1;
-    c.block = (int64_t)c.dim * tw > PAST_CACHE * nx_cpu_llc
-                  ? c.m : BLOCK_BYTES / (e > 8 ? e : 8);
+    c.block = one_block(&c, tw, e) ? c.m : BLOCK_BYTES / (e > 4 ? e : 4);
     int64_t most = c.m < c.block ? c.m : c.block;
-    c.pos = nx_cpu_take(most * 8);
+    c.pos = nx_cpu_take(most * 4);
     if (e) c.vals = nx_cpu_take(most * e);
     c.seg = nx_cpu_take(chunks_of(most, threads) * c.bins * 8);
     c.ordered = nx_cpu_take(chunks_of(most, threads));
