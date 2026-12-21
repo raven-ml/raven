@@ -1415,11 +1415,10 @@ let range c starts b =
   let len = match c.lengths with Some l -> clamp l.(b) | None -> c.tk in
   (clamp starts.(b), len)
 
-(* The compiled call with starts within the sum of eager's bound and the
-   compiled call's ([tolerances]) of eager's. *)
-let starts_within (D (dt, acc), c, starts) =
+(* [f], [c]'s call, compiled within the sum of eager's bound and the compiled
+   call's ([tolerances]) of eager's. *)
+let within dt acc c f =
   let q, k, v = operands dt c in
-  let f = call acc c ~lead:lead2 ~starts:(starts_of starts) in
   let o, lse = f q k v in
   Rune_support.Compiled.here ();
   let o', lse' = compiled f q k v in
@@ -1439,6 +1438,10 @@ let starts_within (D (dt, acc), c, starts) =
         done
       end)
     (Nx.to_array lse)
+
+(* The compiled call with starts {!within} its bound. *)
+let starts_within (D (dt, acc), c, starts) =
+  within dt acc c (call acc c ~lead:lead2 ~starts:(starts_of starts))
 
 (* Law: {!starts_within}, over starts within the keys and past a length. *)
 let law_starts_jit ((_, c, starts) as x) =
@@ -1655,10 +1658,12 @@ let pp_rows ppf (d, c, starts, (n, _, rows)) =
     (match starts with Some s -> ints s | None -> "none")
     n (ints rows)
 
-(* Law: a table read by rows has the bits of the table they gather, eagerly and
-   compiled, and so does its eager gradient. The compiled gradient adds the same
-   products as the eager one in an order the compiler chooses, so it is that
-   gradient within [law_grad]'s tolerances. *)
+(* Law: a table read by rows has the bits of the table they gather, and so does
+   its gradient, eagerly. Compiled, the call is {!within} eager's bound: on a
+   host the compiler orders a row's sum for the program that gathers the table
+   apart. The compiled gradient adds the same products as the eager one in an
+   order the compiler chooses, so it is that gradient within [law_grad]'s
+   tolerances. *)
 let law_rows ((D (dt, acc) as d), c, starts, (n, entries, rows)) =
   let pages = c.tk / Option.get c.page in
   cover "repeated rows" (rows.(0) = rows.(1));
@@ -1693,8 +1698,7 @@ let law_rows ((D (dt, acc) as d), c, starts, (n, entries, rows)) =
   in
   let g = grad by_rows [ q; k; v ] in
   List.iter2 (same_bits "gradient") (grad picked [ q; k; v ]) g;
-  Rune_support.Compiled.here ();
-  both "compiled" (compiled picked q k v) (compiled by_rows q k v);
+  within dt acc c by_rows;
   let tol = if is_float64 d then 1e-9 else 1e-3 in
   let close = array (float_rel ~rel:tol ~abs:tol) in
   List.iter2
@@ -2242,8 +2246,8 @@ let () =
              cases "the gradient by central differences, zero outside the range"
                ~id:start_grad_id start_grad_cases start_grads;
              prop ~examples:rows_examples ~count:6
-               "rows have the bits of the table they gather, and their \
-                gradient compiled is eager's"
+               "rows have the bits of the table they gather, and compiled \
+                are within eager's bounds"
                (Gen.with_pp pp_rows (rows_case pairs))
                law_rows;
              prop ~examples:rows_examples ~count:60

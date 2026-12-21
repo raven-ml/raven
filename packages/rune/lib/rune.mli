@@ -2119,9 +2119,13 @@ val jit :
     {!Nx.val-attention} allows. On one GPU, a paged call's [o] and [lse] have
     the bits of a dense call's whose keys and values are the pool entries its
     table names and whose mask hides the keys of entries out of range, where the
-    values at the keys either call hides within a row's length are finite. Its
-    derivatives recompute each pair's weight from [lse] and sum their products
-    by contractions and maps of the whole pair loop, each within its row above.
+    values at the keys either call hides within a row's length are finite. On a
+    host the compiler orders a row's sums for the program that gathers its keys,
+    so a paged call and a call whose [rows] read its table hold the bound
+    alone, apart from the dense call and from the call over the table the rows
+    gather. Its derivatives recompute each pair's weight from [lse] and sum
+    their products by contractions and maps of the whole pair loop, each within
+    its row above.
     On a GPU, for keys and values of at most a width each unit sets (below),
     [o] in the query's dtype, no float capture and no page table, reverse mode
     sums them in kernels of its own instead, on the forward's unit. On a tensor
