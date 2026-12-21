@@ -290,14 +290,14 @@ let expected c into idx upd =
   in
   (want, !shows)
 
-(* The device paths a case reaches, as moves.ml plans a float Add: its units
-   are rows of [last] columns, two parts for complex numbers and [cols]
-   where idx is broadcast along the last axis, else updates. Where units are
-   updates and each target takes 64 or more on average, tiles of [run]
-   positions sum each target's updates alone along an axis of one band,
-   else append an entry a target and band. The units, entries or updates,
-   are sorted by target, by passes cut into parts of 4096 units, each part
-   whose units lie past the entries' count idle; each target's run of
+(* The device paths a case reaches, as moves.ml plans a float Add: its units are
+   rows of [last] columns, two parts for complex numbers and [cols] where idx is
+   broadcast along the last axis, else updates. Where units are updates and each
+   target takes 64 or more on average, tiles of [run] positions sum each
+   target's updates alone along an axis of one band, else append an entry a
+   target and band. The units, entries or updates, are sorted by target, by
+   passes cut into parts of the same count of tiles of 4096 units, [idle] where
+   the last part's units lie past the entries' count; each target's run of
    units, the longest, and whether one past 32 units spans blocks of 256
    positions, so that its sum takes levels, [levels] launches of them. *)
 type paths = {
@@ -305,8 +305,8 @@ type paths = {
   entries : bool;
   sorted_rows : bool;
   units : int;
-  live : int;
   sort_parts : int;
+  idle : bool;
   longest : int;
   levels : int;
   over_levels : bool;
@@ -364,14 +364,20 @@ let paths c idx =
       if n > 32 && !apart then over := true)
     runs;
   let sorted = units > 0 && c.d > 0 && not (tiled && nb = 1) in
+  let units = if sorted then units else 0 in
+  let live = if sorted && tiled then !live else units in
   let bparts = match c.bound with Some b -> b.parts | None -> 256 in
+  let sort_tiles = Int.max 1 ((units + 4095) / 4096) in
+  let most = Int.min sort_tiles bparts in
+  let span = (sort_tiles + most - 1) / most in
+  let sort_parts = (sort_tiles + span - 1) / span in
   {
     one_band = tiled && nb = 1 && c.d > 0;
     entries = sorted && tiled;
     sorted_rows = sorted && last > 1;
-    units = (if sorted then units else 0);
-    live = (if sorted && tiled then !live else units);
-    sort_parts = Int.min bparts ((units + 4095) / 4096);
+    units;
+    sort_parts;
+    idle = sorted && tiled && (sort_parts - 1) * span * 4096 >= live;
     longest = (if sorted then !longest else 0);
     levels = Int.max 1 ((ceil_log2 c.m + 7) / 8);
     over_levels = sorted && !over;
@@ -487,8 +493,7 @@ let law c =
   cover "rows of updates sorted by target" p.sorted_rows;
   cover "few targets summed by tiles alone" p.one_band;
   cover "the tiles' entries sorted by target" p.entries;
-  cover "the sort's parts past the tiles' entries"
-    (p.entries && p.sort_parts > (p.live + 4095) / 4096);
+  cover "the sort's parts past the tiles' entries" p.idle;
   cover "a run past 32 units" (p.longest > 32);
   cover "a run summed over levels" p.over_levels;
   cover "three levels" (p.units > 0 && p.levels = 3);

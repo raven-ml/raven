@@ -1696,29 +1696,77 @@ let law_grid_free c =
         want got)
     bounded_grids
 
-(* Float32 maps of a tape of two planes, 8 elements a work-item and 2048
-   a group: of 255 and 510 groups' elements, counts in the slow band that
-   Plan.grid steps past, and of one past the most groups', a second round.
-   Each has nx.cpu's bits, from a grid out of the band. *)
-let map_grids = [ 255 * 2048; (510 * 2048) - 7; (stride_groups * 2048) + 1 ]
+(* Float32 maps of a tape of two planes, 8 elements a work-item and 2048 a
+   group, and gathers of an element a work-item, 256 a group: of 255 and 510
+   groups' elements, and of one past the most groups', a second round. A
+   gather's kernel holds 16 waves a SIMD, so that 255 and 510 of its groups lie
+   in the slow band, which Plan.grid steps past; a map's holds fewer and has no
+   band. Each call has nx.cpu's bits, from a grid out of its kernel's band. *)
+type striding = Map | Gather
 
-let law_map_grid n =
+let grids =
+  List.concat_map
+    (fun (op, a_group) ->
+      List.map
+        (fun n -> (op, n))
+        [ 255 * a_group; (510 * a_group) - 7; (stride_groups * a_group) + 1 ])
+    [ (Map, 2048); (Gather, 256) ]
+
+let striding_kernel : striding -> Nx_amd.Kernels.t * int = function
+  | Map -> (Loop_map, 2048)
+  | Gather -> (Move, 256)
+
+let pp_grid ppf (op, n) =
+  Format.fprintf ppf "%s of %d elements"
+    (match op with Map -> "a map" | Gather -> "a gather")
+    n
+
+(* A gather of [n] seeded elements in reverse, by [b]'s kernels. *)
+let reversed n (b : Support.backend) =
+  let module K = (val b.kernels) in
+  let x = Support.on b (Kernels_cases.seeded D.Float32 [| n |] n) in
+  let idx =
+    Support.on b
+      (A.of_array D.Int64 [| n |]
+         (Array.init n (fun i -> Int64.of_int (n - 1 - i))))
+  in
+  let dst = A.create b.device D.Float32 [| n |] in
+  equal answer A.Done (K.gather ~axis:0 ~dst idx x);
+  Kernels_cases.bits_of (Support.host dst)
+
+let law_grids ((op, n) as c) =
   let b = amd_backend () in
-  let needed = (n + 2047) / 2048 in
-  cover (strf "%d elements" n) true;
-  cover "a count in the band" (Plan.in_band Nx_amd.Kernels.Loop_map needed);
-  let x = Kernels_cases.seeded D.Float32 [| n |] n in
+  let kernel, a_group = striding_kernel op in
+  let needed = (n + a_group - 1) / a_group in
+  cover (Format.asprintf "%a" pp_grid c) true;
+  cover "a count in the band" (Plan.in_band kernel needed);
+  cover "a second round" (needed > stride_groups);
   let (), launches =
     Plan.traced (fun () ->
-        Kernels_cases.law_map1 ~kinds:[ (P.Neg, "neg") ] b (Kernels_cases.Case x))
+        match op with
+        | Map ->
+            let x = Kernels_cases.seeded D.Float32 [| n |] n in
+            Kernels_cases.law_map1
+              ~kinds:[ (P.Neg, "neg") ]
+              b (Kernels_cases.Case x)
+        | Gather ->
+            let want = Support.cpu.around (fun () -> reversed n Support.cpu) in
+            equal (Kernels_cases.same_values f32) want (reversed n b))
   in
+  let took =
+    List.filter_map
+      (fun (l : Plan.traced) ->
+        let g, _, _ = l.groups in
+        if l.kernel = kernel then Some g else None)
+      launches
+  in
+  at_least ~msg:"the kernel's launches" int ~than:1 (List.length took);
   List.iter
-    (fun (l : Plan.traced) ->
-      let g, _, _ = l.groups in
-      if l.kernel = Nx_amd.Kernels.Loop_map then
-        equal ~msg:(strf "%d groups" g) bool false
-          (Plan.in_band Nx_amd.Kernels.Loop_map g))
-    launches
+    (fun g ->
+      equal
+        ~msg:(strf "%d groups in the band" g)
+        bool false (Plan.in_band kernel g))
+    took
 
 (* Plain scans: a Sum, Max or Min of one load at its carrier, the 32- and
    64-bit integers and floats. Each slice falls into chunks of 4096 terms;
@@ -1858,6 +1906,7 @@ let plain_scan_examples =
     c Max i32 40 ((2 * chunk) + 31) Axis0;
     c Min u64 2 ((20 * chunk) + 4095) Strided_dst;
     c Sum i64 65543 2 Rows;
+    c Min u32 131077 2 (Offset 3);
     c Min u32 131077 1 (Offset 3);
     c Max f64 262147 3 Axis0;
     c Sum u32 7 ((3 * chunk) + 32) (Offset 31);
@@ -1873,8 +1922,6 @@ let law_plain_scan c =
   cover "chunks not a multiple of 32" (units mod 32 <> 0);
   cover "65,536 slices or more" (c.slices >= 65536);
   cover "rows off a line" (match c.layout with Offset _ -> true | _ -> false);
-  cover "strided terms" (c.layout = Axis0);
-  cover "strided terms past a chunk" (c.layout = Axis0 && chunks > 1);
   cover "a strided destination" (c.layout = Strided_dst);
   cover "64 bits" (D.bits dt = 64);
   cover "32 bits" (D.bits dt = 32);
@@ -1883,9 +1930,16 @@ let law_plain_scan c =
     scan_monoids;
   let want = Support.cpu.around (fun () -> run_plain_scan Support.cpu c) in
   let got, launches = Plan.traced (fun () -> run_plain_scan b c) in
-  (* Where terms and results both step by one, the scan tiles: its launch
-     takes LDS beside its kernel's own. *)
-  let tiles = match c.layout with Rows | Offset _ -> true | _ -> false in
+  (* Where terms and results both step by one, the scan tiles: its launch takes
+     LDS beside its kernel's own. One slice's terms do along any axis. Slices of
+     one term have no axis to scan, which a walk drops: they are no plain
+     scan's, and loop_scan's. *)
+  let strided = c.layout = Axis0 && c.slices > 1 in
+  let tiles = not (strided || c.layout = Strided_dst) in
+  let plain = c.terms > 1 in
+  cover "strided terms" (strided && plain);
+  cover "strided terms past a chunk" (strided && chunks > 1);
+  cover "slices of one term" (not plain);
   let took =
     List.filter_map
       (fun (l : Plan.traced) ->
@@ -1895,7 +1949,14 @@ let law_plain_scan c =
   in
   equal (Kernels_cases.same_values c.dt) want got;
   equal ~msg:"loop_plain_scan's launches, whether each tiles" (list bool)
-    [ tiles ] took
+    (if plain then [ tiles ] else [])
+    took;
+  equal ~msg:"loop_scan's launches" int
+    (if plain then 0 else 1)
+    (List.length
+       (List.filter
+          (fun (l : Plan.traced) -> l.kernel = Nx_amd.Kernels.Loop_scan)
+          launches))
 
 (* Memory *)
 
@@ -4814,11 +4875,11 @@ let () =
                 Plan.grid's count"
                (Gen.with_pp pp_looped (Gen.of_list looped_cases))
                law_grid_free;
-             prop ~count:1 ~examples:map_grids
-               "maps past the slow band and the most groups have nx.cpu's \
-                bits"
-               (Gen.with_pp Format.pp_print_int (Gen.of_list map_grids))
-               law_map_grid;
+             prop ~count:1 ~examples:grids
+               "maps and gathers past the slow band and the most groups have \
+                nx.cpu's bits"
+               (Gen.with_pp pp_grid (Gen.of_list grids))
+               law_grids;
              prop ~count:24 ~examples:plain_scan_examples
                "plain scans have nx.cpu's bits, chunk by chunk"
                (Gen.with_pp pp_plain_scan plain_scan_gen)
