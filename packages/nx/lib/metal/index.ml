@@ -1284,7 +1284,8 @@ let scatter_last b ~dst ~src (u : units) e =
 (* Adds the launches that combine the updates of [src], of extent [m] along the
    scattered axis, by [c] into their targets: one pass over the entries for each
    {!K.scatter_level_bits} bits of position. A thread combines at most
-   2^{!K.scatter_level_bits} values in a pass. *)
+   2^{!K.scatter_level_bits} values of each of its columns in a pass: a run of
+   {!K.scatter_run} along the innermost axis, or what is left of it. *)
 let scatter_levels b c dt ~dst ~src ~m e =
   let width = D.bits dt / 8 in
   let k, held =
@@ -1293,6 +1294,10 @@ let scatter_levels b c dt ~dst ~src ~m e =
   let bits = K.scatter_level_bits in
   let levels = Int.max 1 ((ceil_log2 m + bits - 1) / bits) in
   let lead, _ = entries_of e.axes in
+  let r = Array.length e.axes in
+  let line = if e.cols = 1 then 1 else e.axes.(r - 1).e in
+  let pieces = (line + K.scatter_run - 1) / K.scatter_run in
+  let runs = e.cols / line * pieces in
   (* The entries along the axes inside the scattered one, the only axis along
      which dst steps 0. *)
   let inner =
@@ -1309,6 +1314,9 @@ let scatter_levels b c dt ~dst ~src ~m e =
   in
   set_divided K.scatter_level_inner K.scatter_level_inner_divisor inner;
   set_divided K.scatter_level_m K.scatter_level_m_divisor m;
+  set_divided K.scatter_level_runs K.scatter_level_runs_divisor runs;
+  Plan.set w K.scatter_level_line line;
+  set_divided K.scatter_level_pieces K.scatter_level_pieces_divisor pieces;
   Plan.set w K.scatter_level_levels levels;
   set_op w K.scatter_level_op c;
   let ws = Plan.workspace b in
@@ -1317,7 +1325,6 @@ let scatter_levels b c dt ~dst ~src ~m e =
   (* A pass reads the links the one before wrote, into the other's piece. *)
   let first = if levels > 1 then take (8 * e.n) else 0 in
   let second = if levels > 2 then take (8 * e.n) else 0 in
-  let r = Array.length e.axes in
   let narrow = D.is D.Float dt && D.bits dt < 32 in
   for level = 0 to levels - 1 do
     let last = level = levels - 1 in
@@ -1345,17 +1352,20 @@ let scatter_levels b c dt ~dst ~src ~m e =
        before. *)
     let block = 1 lsl (bits * level) in
     let most = Int.min (1 lsl bits) ((m + block - 1) / block) in
-    (* The values a thread combines on average over its group, and those its
-       lane waits for, its SIMD-group's longest. Rows of a group's threads or
-       more may fill groups with threads that each start a block: [most] both.
-       Narrower ones give each entry to a thread a column, once in each
+    (* The values of a column a thread combines on average over its group, and
+       those its lane waits for, its SIMD-group's longest. Rows of a group's
+       runs or more may fill groups with threads that each start a block: [most]
+       both. Narrower ones give each entry to a thread a run, once in each
        SIMD-group its row touches, but a launch's last block, whose entries past
        the launch one group combines alone: its reads are [lone], its waits in
        [chain]. *)
-    let whole = e.cols >= K.threads k in
+    let whole = runs >= K.threads k in
     let steps = if whole then most else 1 in
-    let waited = if whole then most else Int.min most (1 + (64 / e.cols)) in
+    let waited = if whole then most else Int.min most (1 + (64 / runs)) in
     let alone = if whole then 0 else most * e.cols in
+    (* A thread's columns on average, and at most. *)
+    let mean = (e.cols + runs - 1) / runs in
+    let widest = Int.min line K.scatter_run in
     let entry =
       (2 * (key_bytes e.key + 8 + 8))
       + (if level = 0 then random_bytes else 0)
@@ -1372,21 +1382,22 @@ let scatter_levels b c dt ~dst ~src ~m e =
     in
     let cost per groups =
       let step =
-        add_ops
+        (widest * add_ops)
         + (3 * division ~wide:e.wide)
         + if level = 0 then r * axis_ops ~wide:e.wide else 0
       in
       {
         Plan.bytes =
-          groups * ((per * 3 * Int.max width held) + reads (per * steps));
+          groups
+          * ((per * mean * 3 * Int.max width held) + reads (per * mean * steps));
         lone = (2 * entry) + reads alone;
         lones = 1;
         ops =
           K.threads k * groups
           * (unit_ops
-            + (5 * division ~wide:e.wide)
+            + (6 * division ~wide:e.wide)
             + (waited * step)
-            + if width = 0 then atomic_ops else 0);
+            + if width = 0 then widest * atomic_ops else 0);
         chain =
           (3 * Plan.read_links)
           + (most * (Plan.read_links + 1 + add_links ~narrow));
@@ -1394,7 +1405,7 @@ let scatter_levels b c dt ~dst ~src ~m e =
     in
     launches b k
       ~at:(K.scatter_last_first, K.scatter_last_count)
-      ~cost ~count:(e.n * e.cols) w (Array.of_list refs)
+      ~cost ~count:(e.n * runs) w (Array.of_list refs)
   done
 
 let scatter ~gpu ~ops (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =

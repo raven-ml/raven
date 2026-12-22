@@ -1433,6 +1433,52 @@ let test_hot (combine, d) =
   in
   check_scatter c (scattered (backend ()) c)
 
+(* Rows of two axes of updates that lie apart in memory, [lines] of [cols]
+   columns, combine by a sort as nx.cpu combines them, through one pass and two:
+   lines of less than a thread's columns, of several threads' and of what is
+   left. The float Adds are of whole numbers, exact in any order. *)
+let sorted_combines =
+  Nx_kernel.
+    [
+      (Set, D.Any D.Uint8);
+      (Add, D.Any D.Int8);
+      (Add, D.Any D.Int4);
+      (Add, D.Any D.Float32);
+      (Max, D.Any D.Bfloat16);
+      (Max, D.Any D.Int64);
+      (Min, D.Any D.Complex64);
+    ]
+
+let lines =
+  let open Gen in
+  let pp ppf (c, D.Any dt) =
+    Format.fprintf ppf "%s of %s" (combine_name c) (D.name dt)
+  in
+  let* m = frequency [ (1, int_range 2 40); (1, int_range 300 600) ] in
+  let+ c = of_list ~pp sorted_combines
+  and+ lines = int_range 1 3
+  and+ cols = int_range 1 (3 * K.scatter_run) in
+  (c, m, lines, cols)
+
+let law_lines ((combine, d), m, lines, cols) =
+  cover "less than a run" (cols > 1 && cols < K.scatter_run);
+  cover "whole runs" (cols mod K.scatter_run = 0);
+  cover "runs and a rest" (cols > K.scatter_run && cols mod K.scatter_run > 0);
+  cover "several lines" (lines > 1 && cols > 1);
+  cover "two passes" (m > 1 lsl K.scatter_level_bits);
+  cover "a float32 Add" (combine = Nx_kernel.Add && d = D.Any D.Float32);
+  let draw d r =
+    if d = D.Any D.Float32 then f32 (Float.of_int (Random.State.int r 100 - 50))
+    else element d r
+  in
+  let c =
+    scatter_example d combine ~ts:[| 3; lines; cols |] ~axis:0 ~m
+      ~broadcast:[ 1; 2 ]
+      ~uv:{ (plain 3) with perm = [| 0; 2; 1 |] }
+      ~draw [| 1L; 0L; 1L; 3L; 2L |]
+  in
+  check_scatter c (scattered (backend ()) c)
+
 (* nx_metal.mli's scatters by atomics: every update of [g] groups on one of
    three targets gives nx.cpu's result, in launches cut down to a group's
    too. *)
@@ -2080,6 +2126,7 @@ let () =
              cases "every update on one target combines in order"
                ~id:(fun (c, D.Any dt) -> combine_name c ^ " of " ^ D.name dt)
                hot_cases test_hot;
+             prop "rows of lines apart combine as nx.cpu's" lines law_lines;
              prop "every update on one target combines by atomics" crowds
                law_crowded;
              prop "64-bit divisions and keys give the same bits"

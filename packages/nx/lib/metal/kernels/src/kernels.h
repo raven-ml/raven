@@ -2769,16 +2769,18 @@ enum {
    scatter_last: the units [first] to [count] - 1, [cols] an entry, those of
    a target's last entry moved from [src] into its row of [dst].
 
-   scatter_level_E: the elements [first] to [count] - 1, [cols] an entry,
-   combined by [op] at [how]'s dtype, held in E bytes. A target's entries
-   combine by the complete binary tree over the positions along the
-   scattered axis, of extent [m], an entry's position its number by [inner]
-   modulo [m]. The launch of [level] combines each aligned block of
-   2^(8 (level + 1)) positions: its first entry holds the block's value in
-   [vals] and in [out] the number past its last entry, from those the level
-   before left at the blocks' of 2^(8 level) positions, [in] its [out]. The
-   last of [levels] combines each target's value into [dst] and writes
-   neither. */
+   scatter_level_E: the runs [first] to [count] - 1, [runs] an entry,
+   combined by [op] at [how]'s dtype, held in E bytes. An entry's columns
+   lie in lines of [line], the innermost axis's extent where [cols] is not
+   1, and a line in [pieces] runs of NX_SCATTER_RUN columns, the last of
+   what is left. A target's entries combine by the complete binary tree over
+   the positions along the scattered axis, of extent [m], an entry's
+   position its number by [inner] modulo [m]. The launch of [level] combines
+   each aligned block of 2^(8 (level + 1)) positions: its first entry holds
+   the block's value in [vals] and in [out] the number past its last entry,
+   from those the level before left at the blocks' of 2^(8 level) positions,
+   [in] its [out]. The last of [levels] combines each target's value into
+   [dst] and writes neither. */
 enum { NX_SCATTER_ADD, NX_SCATTER_MAX, NX_SCATTER_MIN };
 
 enum {
@@ -2857,13 +2859,23 @@ enum {
   NX_SCATTER_LEVEL_LEVEL,
   NX_SCATTER_LEVEL_LEVELS,
   NX_SCATTER_LEVEL_OP,
+  NX_SCATTER_LEVEL_RUNS,
+  NX_SCATTER_LEVEL_RUNS_DIVISOR,
+  NX_SCATTER_LEVEL_LINE,
+  NX_SCATTER_LEVEL_PIECES,
+  NX_SCATTER_LEVEL_PIECES_DIVISOR,
   NX_SCATTER_LEVEL_HELD,
   NX_SCATTER_LEVEL_WORDS =
       NX_SCATTER_LEVEL_HELD + NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS,
 };
 
-/* A scatter's group, and the bits of position a level combines. */
-enum { NX_SCATTER_THREADS = 256, NX_SCATTER_LEVEL_BITS = 8 };
+/* A scatter's group, the bits of position a level combines, and the most
+   columns of a level's thread. */
+enum {
+  NX_SCATTER_THREADS = 256,
+  NX_SCATTER_LEVEL_BITS = 8,
+  NX_SCATTER_RUN = 8,
+};
 
 /* Folds
 

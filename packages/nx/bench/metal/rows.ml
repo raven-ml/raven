@@ -2811,7 +2811,7 @@ let moves =
     move_row ~slow:107 "scatter_add_rand1m_f32" "scatter_add_rand1m" f32
       ~bytes:(scattered ~n:m ~targets:(1 lsl 20))
       scatter_add_rand1m;
-    move_row ~slow:7 "scatter_add_emb_f32" "scatter_add_emb" f32
+    move_row ~slow:3 "scatter_add_emb_f32" "scatter_add_emb" f32
       ~bytes:((4 * emb) + (8 * 16384) + (8 * 32768 * 1024))
       scatter_add_emb;
     move_row ~slow:14 "scatter_set_perm_unique_f32" "scatter_set_perm" f32

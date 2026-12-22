@@ -4688,8 +4688,8 @@ let words = function
   | Scatter_image -> 28
   | Scatter_keys -> 29
   | Scatter_last -> 32
-  | Scatter_level_4 -> 42
-  | Scatter_level_8 -> 42
+  | Scatter_level_4 -> 47
+  | Scatter_level_8 -> 47
   | Fold_0 -> 10
   | Fold_1 -> 10
   | Fold_2 -> 10
@@ -5979,10 +5979,16 @@ let scatter_level_m_divisor = 18
 let scatter_level_level = 19
 let scatter_level_levels = 20
 let scatter_level_op = 21
-let scatter_level_held = 22
-let scatter_level_words = 42
+let scatter_level_runs = 22
+let scatter_level_runs_divisor = 23
+let scatter_level_line = 24
+let scatter_level_pieces = 25
+let scatter_level_pieces_divisor = 26
+let scatter_level_held = 27
+let scatter_level_words = 47
 let scatter_threads = 256
 let scatter_level_bits = 8
+let scatter_run = 8
 let fold_axis_extent = 0
 let fold_axis_divisor = 1
 let fold_axis_lo = 2

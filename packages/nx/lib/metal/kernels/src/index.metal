@@ -501,6 +501,11 @@ struct level_words {
   ulong level;
   ulong levels;
   ulong op;
+  ulong runs;
+  ulong runs_div;
+  ulong line;
+  ulong pieces;
+  ulong pieces_div;
   long held[NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS];
 };
 
@@ -526,6 +531,11 @@ NX_FIELD(level_words, m_div, NX_SCATTER_LEVEL_M_DIVISOR);
 NX_FIELD(level_words, level, NX_SCATTER_LEVEL_LEVEL);
 NX_FIELD(level_words, levels, NX_SCATTER_LEVEL_LEVELS);
 NX_FIELD(level_words, op, NX_SCATTER_LEVEL_OP);
+NX_FIELD(level_words, runs, NX_SCATTER_LEVEL_RUNS);
+NX_FIELD(level_words, runs_div, NX_SCATTER_LEVEL_RUNS_DIVISOR);
+NX_FIELD(level_words, line, NX_SCATTER_LEVEL_LINE);
+NX_FIELD(level_words, pieces, NX_SCATTER_LEVEL_PIECES);
+NX_FIELD(level_words, pieces_div, NX_SCATTER_LEVEL_PIECES_DIVISOR);
 NX_FIELD(level_words, held, NX_SCATTER_LEVEL_HELD);
 NX_SIZE(level_words, NX_SCATTER_LEVEL_WORDS);
 
@@ -751,23 +761,34 @@ static inline ulong along(constant level_words &w, ulong i, bool wide) {
   return q - ratio(q, w.m, w.m_div, wide) * w.m;
 }
 
-/* The values of a level's subtrees wait in a stack with the height at
-   which each joins the one before it, the bits of their positions' xor:
-   the next value first joins those of lesser heights. Heights fall along
-   the stack and take NX_SCATTER_LEVEL_BITS values in a level, so it holds
-   one value more. */
-#define NX_SCATTER_DEPTH (NX_SCATTER_LEVEL_BITS + 1)
+/* [a] by [b] at [dt]'s compute type, a word where [w]: float32's Add where
+   [plain], known before a run's loops. */
+static inline ulong joined(bool plain, bool w, ulong op, int dt, ulong a,
+                           ulong b) {
+  if (plain)
+    return arith(true, NX_LOOP_F32, NX_OP2_ADD, held_of(a, 0), held_of(b, 0))
+        .lo;
+  return combined(w, op, dt, a, b);
+}
 
-/* scatter_level's thread for element [k], values held in [S]. An entry
-   whose block of 2^NX_SCATTER_LEVEL_BITS children starts before it has no
-   work; the first of a block combines its children, one a step: the loop
-   ends at the block's end, after 2^NX_SCATTER_LEVEL_BITS steps at most,
-   whatever the target's updates. */
+/* scatter_level's thread for run [k] of [w.runs] an entry: up to
+   NX_SCATTER_RUN columns along a line, the innermost axis's [w.line], which
+   takes [w.pieces] runs. Values are held in [S]. An entry whose block of
+   2^NX_SCATTER_LEVEL_BITS children starts before it has no work; the first
+   of a block combines its children, one a step: the loop ends at the
+   block's end, after 2^NX_SCATTER_LEVEL_BITS steps at most, whatever the
+   target's updates.
+
+   The values of a level's subtrees wait in a stack, the last one's in
+   [top], with the height at which each joins the one before it, the bits of
+   their positions' xor: the next value first joins those of lesser heights.
+   Heights fall along the stack and take NX_SCATTER_LEVEL_BITS values in a
+   level, so [top] and as many more hold it. */
 template <typename S>
 static inline void level_of(constant level_words &w, ulong k) {
   const ulong how = w.how;
   const bool wide = field(how, NX_HOW_WIDE, 1) != 0, word = sizeof(S) == 4;
-  const ulong i = ratio(k, w.cols, w.cols_div, wide), c = k - i * w.cols;
+  const ulong i = ratio(k, w.runs, w.runs_div, wide), run = k - i * w.runs;
   const ulong key = key_at(w.keys, i, how);
   if (key == w.targets) return;
   const uint sh = NX_SCATTER_LEVEL_BITS * uint(w.level + 1);
@@ -776,43 +797,69 @@ static inline void level_of(constant level_words &w, ulong k) {
       along(w, i - 1, wide) >> sh == block)
     return;
 
+  const ulong line = ratio(run, w.pieces, w.pieces_div, wide);
+  const ulong in = (run - line * w.pieces) * NX_SCATTER_RUN;
+  const ulong c = line * w.line + in;
+  const int cols = int(metal::min(w.line - in, ulong(NX_SCATTER_RUN)));
   const int dt = int(field(how, NX_HOW_DTYPE, 5));
+  const bool plain = dt == NX_FLOAT32 && w.op == NX_SCATTER_ADD;
   const int rank = int(field(how, NX_HOW_RANK, 8));
   constant long *axes = rank <= NX_MOVE_HOLDS ? w.held : w.axes;
+  const long step =
+      cols > 1 ? axes[NX_MOVE_AXIS_WORDS * (rank - 1) + NX_MOVE_AXIS_SS] : 0;
   device S *vals = (device S *)w.vals;
-  S v[NX_SCATTER_DEPTH];
-  uint height[NX_SCATTER_DEPTH];
+
+  S top[NX_SCATTER_RUN], v[NX_SCATTER_LEVEL_BITS][NX_SCATTER_RUN];
+  uint top_height = 0, height[NX_SCATTER_LEVEL_BITS];
   int n = 0;
   ulong h = i, before = j;
   for (uint s = 0; s < 1u << NX_SCATTER_LEVEL_BITS; s++) {
     if (h >= w.n || key_at(w.keys, h, how) != key) break;
     const ulong at = along(w, h, wide);
     if (at >> sh != block) break;
-    S x;
-    ulong next = h + 1;
+    if (s > 0) {
+      const uint up = 64 - uint(metal::clz(before ^ at));
+      for (; n > 0 && top_height < up; top_height = height[n]) {
+        n--;
+        for (int r = 0; r < cols; r++)
+          top[r] = S(joined(plain, word, w.op, dt, v[n][r], top[r]));
+      }
+      for (int r = 0; r < cols; r++) v[n][r] = top[r];
+      height[n++] = top_height;
+      top_height = up;
+    }
     if (w.level == 0) {
       const places p = places_of(axes, rank, w.order[h] * w.cols + c, wide);
-      x = S(term_at(w.src, p.src, field(how, NX_HOW_SRC_BIT, 5), dt));
+      if (plain)
+        for (int r = 0; r < cols; r++)
+          top[r] = S(((device const uint *)w.src)[p.src + r * step]);
+      else
+        for (int r = 0; r < cols; r++)
+          top[r] = S(term_at(w.src, p.src + r * step,
+                             field(how, NX_HOW_SRC_BIT, 5), dt));
+      h++;
     } else {
-      x = vals[h * w.cols + c];
-      next = w.in[h];
+      for (int r = 0; r < cols; r++) top[r] = vals[h * w.cols + c + r];
+      h = w.in[h];
     }
-    const uint up = 64 - uint(metal::clz(before ^ at));
-    for (; n >= 2 && height[n - 1] < up; n--)
-      v[n - 2] = S(combined(word, w.op, dt, v[n - 2], v[n - 1]));
-    height[n] = up;
-    v[n++] = x;
     before = at;
-    h = next;
   }
-  for (; n >= 2; n--)
-    v[n - 2] = S(combined(word, w.op, dt, v[n - 2], v[n - 1]));
+  while (n > 0) {
+    n--;
+    for (int r = 0; r < cols; r++)
+      top[r] = S(joined(plain, word, w.op, dt, v[n][r], top[r]));
+  }
 
-  if (w.level + 1 == w.levels)
-    combine_into(word, w.dst, long(key * w.cols + c), how, w.op, v[0]);
-  else {
-    vals[k] = v[0];
-    if (c == 0) w.out[i] = h;
+  if (w.level + 1 < w.levels) {
+    for (int r = 0; r < cols; r++) vals[i * w.cols + c + r] = top[r];
+    if (run == 0) w.out[i] = h;
+  } else if (plain) {
+    device uint *dst = (device uint *)w.dst + key * w.cols + c;
+    for (int r = 0; r < cols; r++)
+      dst[r] = uint(joined(true, true, w.op, dt, dst[r], top[r]));
+  } else {
+    for (int r = 0; r < cols; r++)
+      combine_into(word, w.dst, long(key * w.cols + c) + r, how, w.op, top[r]);
   }
 }
 

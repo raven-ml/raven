@@ -1053,9 +1053,10 @@
     for [Set]. The others combine each target's entries in [⌈⌈log₂ m⌉ / 8⌉]
     passes, at least one, for updates of extent [m] along the axis. A pass
     combines, for each 256 consecutive blocks of the positions the pass before
-    combined, the values of those blocks: a thread combines at most 256 values
-    in a pass, however many updates share a target, and the launches and their
-    estimates depend on the operands' shapes and layouts alone.
+    combined, the values of those blocks: a thread takes up to 8 consecutive
+    columns of an entry and combines at most 256 values of each in a pass,
+    however many updates share a target, and the launches and their estimates
+    depend on the operands' shapes and layouts alone.
 
     A float [Add] so gives [x + S] at a target [x] of [n >= 1] updates, [S]
     their sum by the complete binary tree over the positions along the axis: at

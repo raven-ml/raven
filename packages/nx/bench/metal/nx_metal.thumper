@@ -313,10 +313,10 @@ move/ranges_f32/x1	alloc_words	exact	1468
 move/ranges_f32/x1	wall_time	batch=1	n=20	9.789e-04	9.565e-04 9.585e-04 9.612e-04 9.648e-04 9.655e-04 9.691e-04 9.699e-04 9.703e-04 9.723e-04 9.780e-04 9.799e-04 9.805e-04 9.833e-04 9.858e-04 9.904e-04 9.980e-04 1.005e-03 1.010e-03 1.036e-03 1.817e-03
 move/scatter_add_bins_i64/x2	alloc_words	exact	2608
 move/scatter_add_bins_i64/x2	wall_time	batch=1	n=20	2.103e-03	2.037e-03 2.047e-03 2.048e-03 2.064e-03 2.077e-03 2.079e-03 2.082e-03 2.088e-03 2.091e-03 2.101e-03 2.104e-03 2.108e-03 2.119e-03 2.137e-03 2.140e-03 2.150e-03 2.150e-03 2.167e-03 2.265e-03 2.642e-03
-move/scatter_add_emb_f32/x1	alloc_words	exact	23328
-move/scatter_add_emb_f32/x1	wall_time	batch=1	n=20	7.533e-03	7.456e-03 7.467e-03 7.481e-03 7.485e-03 7.490e-03 7.494e-03 7.509e-03 7.513e-03 7.517e-03 7.526e-03 7.540e-03 7.547e-03 7.557e-03 7.567e-03 7.572e-03 7.577e-03 7.585e-03 7.592e-03 7.625e-03 7.660e-03
-move/scatter_add_rand1m_f32/x1	alloc_words	exact	36369
-move/scatter_add_rand1m_f32/x1	wall_time	batch=1	n=20	6.876e-02	6.781e-02 6.785e-02 6.819e-02 6.820e-02 6.836e-02 6.857e-02 6.861e-02 6.873e-02 6.873e-02 6.876e-02 6.876e-02 6.881e-02 6.898e-02 6.905e-02 6.909e-02 6.937e-02 6.963e-02 7.215e-02 7.287e-02 7.348e-02
+move/scatter_add_emb_f32/x1	alloc_words	exact	4500
+move/scatter_add_emb_f32/x1	wall_time	batch=1	n=20	3.253e-03	3.240e-03 3.243e-03 3.244e-03 3.245e-03 3.246e-03 3.246e-03 3.248e-03 3.249e-03 3.250e-03 3.251e-03 3.254e-03 3.254e-03 3.261e-03 3.266e-03 3.267e-03 3.268e-03 3.271e-03 3.272e-03 3.280e-03 3.317e-03
+move/scatter_add_rand1m_f32/x1	alloc_words	exact	36974
+move/scatter_add_rand1m_f32/x1	wall_time	batch=1	n=20	6.835e-02	6.819e-02 6.821e-02 6.822e-02 6.827e-02 6.827e-02 6.829e-02 6.831e-02 6.832e-02 6.833e-02 6.834e-02 6.836e-02 6.836e-02 6.838e-02 6.840e-02 6.841e-02 6.851e-02 6.853e-02 6.854e-02 6.864e-02 7.588e-02
 move/scatter_max_rand1m_f32/x1	alloc_words	exact	1912
 move/scatter_max_rand1m_f32/x1	wall_time	batch=1	n=20	2.296e-03	2.268e-03 2.272e-03 2.274e-03 2.280e-03 2.283e-03 2.290e-03 2.291e-03 2.292e-03 2.293e-03 2.294e-03 2.298e-03 2.298e-03 2.305e-03 2.308e-03 2.308e-03 2.313e-03 2.316e-03 2.350e-03 2.480e-03 3.013e-03
 move/scatter_set_perm_unique_f32/x1	alloc_words	exact	1291
