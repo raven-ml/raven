@@ -4,9 +4,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Division and square roots made from seeds, against the host's own. On the
-   host the seeds are C expressions as wrong as [Renderer.seeds] allows; on CUDA
-   they are the processor's. *)
+(* Division and square roots made from seeds, against the host's own, and those
+   of integers against [Bigint]'s. On the host the seeds are C expressions as
+   wrong as [Renderer.seeds] allows; on CUDA they are the processor's. *)
 
 open Windtrap
 open Tolk
@@ -388,6 +388,99 @@ let narrow target dt =
           |> agrees (fun (a, b) -> [ a; b ]) divides (fun (a, b) -> a /. b));
     ]
 
+(* Integers *)
+
+let quotient_and_remainder (a, b) =
+  Ops.[ alu a Op.Truncdiv [ b ]; alu a Op.Truncmod [ b ] ]
+
+(* The kernel that divides the first of [operands at] by the second, [at k] the
+   element of the buffer [k], into the buffers 0 and 3. *)
+let dividing dt operands =
+  let i = Ops.range ~axis_type:Weak (Int count) [ 0 ] in
+  let at slot = Ops.index (Shape.param ~shape:[ Int count ] slot dt) [ i ] in
+  let load slot = Ops.load (at slot) [] in
+  let results = quotient_and_remainder (operands load) in
+  let stores =
+    List.map2 (fun slot x -> Ops.store (at slot) x) [ 0; 3 ] results
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+    [ Ops.end_ (Ops.group stores) [ i ] ]
+
+(* [run pairs] divides as [Bigint] does. *)
+let divides_integers target dt operands =
+  let program =
+    fixture (fun () ->
+        Codegen.to_program (dividing dt operands) (target.renderer ()))
+  in
+  fun pairs ->
+    let n = Array.length pairs in
+    let operand of_pair =
+      Array.init count (fun i ->
+          `Int (if i < n then of_pair pairs.(i) else Bigint.one))
+    in
+    let out = target.run (program ()) [ (1, operand fst); (2, operand snd) ] in
+    let line i (a, b) =
+      let expected = [ Bigint.div a b; Bigint.rem a b ] in
+      let results =
+        List.map (fun k -> Dtype.Value.to_z (List.assoc k out).(i)) [ 0; 3 ]
+      in
+      if List.equal Bigint.equal expected results then []
+      else [ (a :: b :: results) @ expected ]
+    in
+    equal
+      (array (list Dtypes.z))
+      [||]
+      (Array.of_list (List.concat (List.mapi line (Array.to_list pairs))))
+
+let integers target dt =
+  let open Gen in
+  let least = Dtype.Value.to_z (Dtype.min dt)
+  and greatest = Dtype.Value.to_z (Dtype.max dt) in
+  let holds x = Bigint.leq least x && Bigint.leq x greatest in
+  let any = map Dtype.Value.to_z (Dtypes.value_of dt) in
+  (* An integer of any number of bits. *)
+  let spread =
+    let+ x = any and+ k = int_range 0 (Dtype.bitsize dt - 1) in
+    Bigint.shift_right x k
+  in
+  let divisor = such_that (fun b -> not (Bigint.equal b Bigint.zero)) spread in
+  (* A multiple of the divisor, or a neighbour of one. *)
+  let near_multiple =
+    let+ b = divisor and+ a = spread and+ d = int_range (-1) 1 in
+    let near = Bigint.(a - rem a b + of_int d) in
+    ((if holds near then near else a), b)
+  in
+  let overflows (a, b) =
+    Bigint.equal a least && Bigint.equal b Bigint.minus_one
+  in
+  let law name operands pairs =
+    prop name ~count:20
+      (batch (such_that (fun p -> not (overflows p)) pairs))
+      (divides_integers target dt operands)
+  in
+  let both load = (load 1, load 2) in
+  let constants =
+    Bigint.[ of_int 3; of_int (-5); greatest; succ (shift_left one 40) ]
+  in
+  let by_constant c =
+    law
+      ("by " ^ Bigint.to_string c)
+      (fun load -> (load 1, Ops.cconst dt (`Int c)))
+      (map (fun a -> (a, c)) (one_of [ any; spread ]))
+  in
+  let of_constant c =
+    law
+      ("of " ^ Bigint.to_string c)
+      (fun load -> (Ops.cconst dt (`Int c), load 2))
+      (map (fun b -> (c, b)) divisor)
+  in
+  let constants = List.filter holds constants in
+  group (Dtype.name dt)
+    (law "any operands" both (pair any divisor)
+    :: law "near a multiple" both near_multiple
+    :: (List.map by_constant constants @ List.map of_constant constants))
+
 (* Quotients of quotients, in and around a loop, in which one result is the next
    one's operand. *)
 let nested ?opts target =
@@ -473,6 +566,7 @@ let on target =
       group "roots" (each roots);
       group "narrower floats"
         (List.map (narrow target) Dtype.[ Float16; Bfloat16 ]);
+      group "integers" (List.map (integers target) Dtype.ints);
       group "kernels" (nests target);
     ]
 

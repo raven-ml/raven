@@ -204,6 +204,90 @@ let root_of_any seeds x =
   let its_own = O.(eq x (float 0.) lor eq x (float infinity)) in
   where its_own x r
 
+(* Integers *)
+
+(* A factor that makes a seed of 1/b at least 1/b, whatever the errors of the
+   seed and of two roundings: above by less than 2^-18 of it. *)
+let raised = 1. +. (1.5 *. 0x1p-20)
+
+(* The integer quotient of [a] and [b], rounded towards zero, where |a| is below
+   2^17 and |b| below 2^24. The product that is truncated is above |a / b| by
+   less than 1 / |b|, the least distance from there to the next integer, and |a
+   / b| itself where that is an integer. *)
+let small_quotient (seeds : Renderer.seeds) a b =
+  let float32 x = cast x Dtype.Float32 in
+  let y = O.(seeds.reciprocal (float32 b) * float raised) in
+  cast (cast O.(float32 a * y) Dtype.Int32) (dtype a)
+
+(* The high half of the product of two unsigned integers of one type. *)
+let high_product a b =
+  let wide x = cast x Dtype.Uint64 in
+  if Dtype.bitsize (dtype a) = 32 then
+    cast O.((wide a * wide b) lsr int 32) Dtype.Uint32
+  else
+    let low x = wide (cast x Dtype.Uint32) and high x = O.(x lsr int 32) in
+    let crossed = O.((high a * low b) + high (low a * low b)) in
+    let last = O.((low a * high b) + low crossed) in
+    O.((high a * high b) + high crossed + high last)
+
+(* The quotient of two unsigned integers of w bits.
+
+   [z] is an integer at most 2^w / b, and d is how far below. The quotient [q]
+   from it is below a / b by a d / 2^w at most, before it is truncated: where d
+   is at most 2, two corrections are enough.
+
+   The seed gives a [z] within a factor 1 - k, with k below 2^-18, and a unit. A
+   step adds z (2^w - b z) / 2^w, which leaves d below 1 + b d^2 / 2^w, and
+   never adds to d. So where b is above 2^(w - 18), d is below 2 from the start.
+   Elsewhere d is at most 1 + 2^(w - 18) / b, then below 1.1 + 2^(w - 36) / b,
+   which in 32 bits is below 2, and then below 1.1. Where the seed gives a [z]
+   of 0, 2^w - b z is computed as 0, and no step changes it. *)
+let unsigned_quotient (seeds : Renderer.seeds) a b =
+  let dt = dtype a in
+  let w = Dtype.bitsize dt in
+  let z =
+    if is_literal b then
+      let d = Dtype.Value.to_z (vmin b) in
+      cconst dt (`Int Bigint.(pred (shift_left one w) / d))
+    else
+      let scale = float (raised *. 0x1p-32) in
+      let y = seeds.reciprocal O.(cast b Dtype.Float32 * scale) in
+      let step z _ = O.(z + high_product z (neg (b * z))) in
+      if w = 32 then step (cast y dt) ()
+      else
+        let y = cast O.(y * float 0x1p32) dt in
+        step (step y ()) ()
+  in
+  let q = high_product a z in
+  let correct (q, r) =
+    let is_low = O.(r >= b) in
+    (where is_low O.(q + int 1) q, where is_low O.(r - b) r)
+  in
+  fst (correct (correct (q, O.(a - (q * b)))))
+
+(* The quotient of two integers, by their magnitudes. *)
+let integer_quotient seeds a b =
+  let within n x = Dtype.Value.(of_int (Int.neg n) < vmin x && vmax x < of_int n) in
+  if within (1 lsl 17) a && within (1 lsl 24) b then small_quotient seeds a b
+  else
+    let dt = dtype a in
+    let unsigned = if Dtype.bitsize dt = 64 then Dtype.Uint64 else Uint32 in
+    let is_negative x = O.(x < int 0) in
+    let may_be_negative x = Dtype.Value.(vmin x < of_int 0) in
+    let signed is_minus x = where is_minus (neg x) x in
+    let magnitude x =
+      let w = cast x unsigned in
+      if is_literal x then
+        cconst unsigned (`Int (Bigint.abs (Dtype.Value.to_z (vmin x))))
+      else if may_be_negative x then signed (is_negative x) w
+      else w
+    in
+    let q = cast (unsigned_quotient seeds (magnitude a) (magnitude b)) dt in
+    match List.filter may_be_negative [ a; b ] with
+    | [] -> q
+    | [ x ] -> signed (is_negative x) q
+    | _ -> signed (is_negative O.(a lxor b)) q
+
 (* Rewriting *)
 
 (* Numbers that no storage slot and no range of the kernel has. *)
@@ -259,7 +343,7 @@ let square_root seeds fresh x =
    fewer bits there. But where it is not a midpoint of bfloat16's it is at least
    2^-142 from one, as bfloat16's significands are below 2^8, and float32 moves
    it by 2^-150 at most. *)
-let rewrite seeds fresh u =
+let rewrite_float seeds fresh u =
   let dt = if is_double u then Dtype.Float64 else Float32 in
   let operand n = ccast (nth u n) dt in
   let result =
@@ -268,18 +352,24 @@ let rewrite seeds fresh u =
   in
   cast result (dtype u)
 
+let rewrite_integer seeds u =
+  let operand n = ccast (nth u n) (dtype u) in
+  let a = operand 0 and b = operand 1 in
+  let q = integer_quotient seeds a b in
+  if is Op.Truncdiv u then q else O.(a - (q * b))
+
 let lower seeds sink =
   let fresh = fresh_numbers sink in
-  let inexact =
-    Upat.v
-      ~op:(Op.Set.of_list Op.[ Fdiv; Sqrt ])
-      ~dtype:Dtype.floats ~name:"u" ()
+  let rule ops dtype f =
+    let op = Op.Set.of_list ops in
+    Pattern_matcher.rule (Upat.v ~op ~dtype ~name:"u" ()) (fun m ->
+        Some (f (m "u")))
   in
   let rules =
     Pattern_matcher.v (fun () ->
         [
-          Pattern_matcher.rule inexact (fun m ->
-              Some (rewrite seeds fresh (m "u")));
+          rule Op.[ Fdiv; Sqrt ] Dtype.floats (rewrite_float seeds fresh);
+          rule Op.[ Truncdiv; Truncmod ] Dtype.ints (rewrite_integer seeds);
         ])
   in
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink (After_sources rules)
