@@ -203,8 +203,7 @@ let windows : type r d.
     let op = Prim.offset op origin in
     let rule = Prim.rule op in
     let n = Devices.size p in
-    (* Each device's window of each layout's results, the first's first; its
-       results there are fresh and C-contiguous. *)
+    (* Each device's window of each layout's results, the first's first. *)
     let windows l =
       let s = Iarray.to_array (L.shape l) in
       Array.init n (Devices.window p s)
