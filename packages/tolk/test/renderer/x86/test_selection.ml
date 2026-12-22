@@ -358,12 +358,11 @@ let () =
                  @@ __POS_OF__
                       {|
                            mov     rax, rsp
-                           sub     rsp, 32
+                           sub     rsp, 24
                            and     rsp, -32
-                           mov     qword ptr [rsp + 24], rax
+                           mov     qword ptr [rsp + 16], rax
                            mov     qword ptr [rsp], rbx
                            mov     qword ptr [rsp + 8], rbp
-                           mov     qword ptr [rsp + 16], r12
                            mov     r8d, dword ptr [rdi + 28]
                            movsxd  r8, r8d
                            cmp     rdx, r8
@@ -375,33 +374,28 @@ let () =
                            mov     r10, qword ptr [rdi + 16]
                            mov     r11, qword ptr [rdi + 8]
                            mov     edi, 0
-                           mov     ecx, 2863311531
                    .L1:
-                           mov     rbx, rsi
-                           add     ebx, edi
-                           mov     ebp, dword ptr [r11 + 4*rbx]
-                           mov     r12d, dword ptr [r10 + 4*rbx]
-                           cmp     ebp, r12d
-                           cmovl   r12d, ebp
-                           mov     rbp, r12
+                           mov     rcx, rsi
+                           add     ecx, edi
+                           mov     ebx, dword ptr [r11 + 4*rcx]
+                           mov     ebp, dword ptr [r10 + 4*rcx]
+                           cmp     ebx, ebp
+                           cmovl   ebp, ebx
+                           movsxd  rbx, ebp
+                           imul    rbx, rbx, 1431655766
+                           shr     rbx, 32
                            sar     ebp, 31
-                           xor     r12d, ebp
-                           sub     r12d, ebp
-                           imul    r12, rcx
-                           shr     r12, 33
-                           xor     r12d, ebp
-                           sub     r12d, ebp
-                           vmovd   xmm0, r12d
+                           sub     ebx, ebp
+                           vmovd   xmm0, ebx
                            vcvtdq2pd xmm0, xmm0
-                           vmovsd  qword ptr [r9 + 8*rbx], xmm0
+                           vmovsd  qword ptr [r9 + 8*rcx], xmm0
                            add     edi, 1
                            cmp     edi, r8d
                            jl      .L1
                    .L0:
                            mov     rbx, qword ptr [rsp]
                            mov     rbp, qword ptr [rsp + 8]
-                           mov     r12, qword ptr [rsp + 16]
-                           mov     rsp, qword ptr [rsp + 24]
+                           mov     rsp, qword ptr [rsp + 16]
                            vzeroupper
                            ret
                    |});

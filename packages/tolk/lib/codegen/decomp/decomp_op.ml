@@ -14,10 +14,10 @@ let z_const z = const (`Int z)
 
 (* The m and s with x // d = (x * m) >> s for 0 <= x <= vmax and d > 0, from
    Hacker's Delight, chapter 10. *)
-let magicgu vmax d =
+let magicgu ?(from = 0) vmax d =
   let nc = Bigint.(pred (succ vmax / d * d)) in
   let rec search s =
-    if s > 2 * Bigint.numbits vmax then assert false
+    if s > max from (2 * Bigint.numbits vmax) then assert false
     else
       let p = Bigint.shift_left Bigint.one s in
       let r = Bigint.rem (Bigint.pred p) d in
@@ -25,7 +25,7 @@ let magicgu vmax d =
         (Bigint.((p + d - one - r) / d), s)
       else search (s + 1)
   in
-  search 0
+  search from
 
 (* The next integer type that holds x * m. *)
 let widen : Dtype.t -> Dtype.t option = function
@@ -43,25 +43,19 @@ let sign x =
   let last = Dtype.bitsize (dtype x) - 1 in
   O.(x lsr int last)
 
-(* [x], of magnitudes up to [reach], divided by [d] as a product and a shift in
-   the type [dt], if [r] has [dt] and [dt] holds the product. The shift rounds
-   down, so the quotient of a negative [x] is one more, where [m > 2^s / d]: for
-   [x = -y], [y * m / 2^s] is then above [y / d] and below the next integer, and
-   is none itself. A power of two has [m = 2^s / d]. *)
-let product r ~negative x reach d dt =
-  let m, s = magicgu reach d in
+(* [x], from 0 to [vmax], divided by [d] as a product and a shift in the type
+   [dt], if [r] has [dt] and [dt] holds the product. *)
+let product r x vmax d dt =
+  let m, s = magicgu vmax d in
   let known = dt = dtype x || Dtype.mem dt (Renderer.supported_dtypes r)
-  and holds = Bigint.leq Bigint.(m * reach) (Dtype.Value.to_z (Dtype.max dt))
-  and power_of_two = Bigint.popcount d = 1 in
-  if (not (known && holds)) || (negative && power_of_two) then None
-  else
-    let y = cast x dt in
-    let q = O.((y * z_const m) lsr int s) in
-    Some (cast (if negative then O.(q - sign y) else q) (dtype x))
+  and holds = Bigint.leq Bigint.(m * vmax) (Dtype.Value.to_z (Dtype.max dt)) in
+  if known && holds then
+    Some (cast O.((cast x dt * z_const m) lsr int s) (dtype x))
+  else None
 
 (* [x], from 0 to [vmax], divided by [d], which [vmax] reaches. *)
 let rec positive_idiv ~dont_cast r x vmax d =
-  let product = product r ~negative:false x vmax d in
+  let product = product r x vmax d in
   match product (dtype x) with
   | Some q -> Some q
   | None -> (
@@ -80,42 +74,67 @@ let rec positive_idiv ~dont_cast r x vmax d =
       | None when not dont_cast -> Option.bind (widen (dtype x)) product
       | shifted -> shifted)
 
-let unsigned : Dtype.t -> Dtype.t option = function
-  | Int8 -> Some Uint8
-  | Int16 -> Some Uint16
-  | Int32 -> Some Uint32
-  | Int64 -> Some Uint64
-  | _ -> None
+(* [x], that can be negative, times [m] and shifted right by [s], and one more
+   for a negative [x]. [high m] is [x * m] shifted right by [k], where [takes
+   m]. Elsewhere [m - 2^k] is multiplied: the rest of the product is [x * 2^k],
+   so [x] is added after the shift. *)
+let signed_product ~high ~takes x (m, s) k =
+  let rest = s - k and less = Bigint.(m - shift_left one k) in
+  let shifted h = O.((h lsr int rest) - sign x) in
+  if takes m then Some (shifted (high m))
+  else if takes less then Some (shifted O.(high less + x))
+  else None
 
-(* A dividend that can be negative is multiplied as it is where 32 bits, or its
-   type if wider, hold the product. Elsewhere it is its magnitude, which the
-   unsigned type of its width holds, divided and given its sign. *)
+(* [x], of magnitudes up to [reach], divided by [d], which they reach. The shift
+   rounds down, so the quotient of a negative [x] is one more, where [m > 2^s /
+   d]: for [x = -y], [y * m / 2^s] is then above [y / d] and at most the next
+   integer. A power of two has [m = 2^s / d]. *)
+let signed_idiv r x reach d =
+  let dt = dtype x in
+  let y = if Dtype.bitsize dt < 32 then cast x Dtype.Int32 else x in
+  let takes most m = Bigint.leq Bigint.(abs m * reach) most in
+  let whole () =
+    let ((m, s) as by) = magicgu reach d in
+    let takes = takes (Dtype.Value.to_z (Dtype.max (dtype y))) in
+    let k = if takes m then s else Bigint.numbits m in
+    signed_product ~takes y by k ~high:(fun m -> O.((y * z_const m) lsr int k))
+  in
+  (* The high half of a product in 64 bits, by a signed integer of 32. No signed
+     integer of 64 bits is shifted, which AVX2 does not do. The multiplier is
+     the one for the greatest int32, and serves the least, of magnitude 2^31:
+     they differ only where [d] divides 2^31 + 1, whose multiplier (2^32 + 2) /
+     d takes 2^31 to the next integer itself. *)
+  let high_half () =
+    let high m =
+      let product = O.(cast y Dtype.Int64 * z_const m) in
+      cast O.(cast product Dtype.Uint64 lsr int 32) Dtype.Int32
+    in
+    let most = Dtype.Value.to_z (Dtype.max Dtype.Int32) in
+    let takes m = Bigint.leq (Bigint.abs m) most in
+    signed_product ~high ~takes y
+      (magicgu ~from:32 (Bigint.min reach most) d)
+      32
+  in
+  let has dt = Dtype.mem dt (Renderer.supported_dtypes r) in
+  if Bigint.popcount d = 1 then None
+  else
+    match whole () with
+    | None when dt = Dtype.Int32 && has Int64 && has Uint64 -> high_half ()
+    | q -> Option.map (fun q -> cast q dt) q
+
 let fast_idiv r x d =
   let dt = dtype x in
-  let quotient = positive_idiv ~dont_cast:false r in
   let least =
     Bigint.max (Dtype.Value.to_z (vmin x)) (Dtype.Value.to_z (Dtype.min dt))
   and most =
     Bigint.min (Dtype.Value.to_z (vmax x)) (Dtype.Value.to_z (Dtype.max dt))
   in
   let reach = Bigint.(max (neg least) most) in
-  let of_magnitude udt =
-    let sign = sign x in
-    let signed v = O.((v lxor sign) - sign) in
-    quotient (cast (signed x) udt) reach d
-    |> Option.map (fun q -> signed (cast q dt))
-  in
   if Bigint.sign d <= 0 then None
   else if Bigint.lt reach d then Some (const_like x (`Int Bigint.zero))
-  else if Bigint.sign least >= 0 then quotient x most d
-  else
-    match unsigned dt with
-    | None -> None
-    | Some udt -> (
-        let wide = if Dtype.bitsize dt < 32 then Dtype.Int32 else dt in
-        match product r ~negative:true x reach d wide with
-        | Some q -> Some q
-        | None -> of_magnitude udt)
+  else if Bigint.sign least >= 0 then positive_idiv ~dont_cast:false r x most d
+  else if dt = Dtype.Weak_int then None
+  else signed_idiv r x reach d
 
 (* Threefry *)
 

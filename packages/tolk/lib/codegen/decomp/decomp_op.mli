@@ -22,13 +22,19 @@ val fast_idiv : Renderer.t -> Ops.t -> Bigint.t -> Ops.t option
     [x]'s values from [0] to its upper bound. It shifts the powers of two out of
     [d] first when the product would overflow [x]'s type, and otherwise computes
     in the next wider integer type if [r] supports it
-    ({!Renderer.supported_dtypes}). Where [x] can be negative, it computes
-    [((x * m) >> s) + 1] for a negative [x], in 32 bits or in [x]'s type if that
-    is wider, unless [d] is a power of two or the product doesn't fit; then
-    [x]'s magnitude is divided, in the unsigned type of [x]'s width, and given
-    [x]'s sign. It is zero if no magnitude of [x] reaches [d], and [None] if [d]
-    is not positive or no such computation fits, as none does a
-    {!Dtype.Weak_int} that can be negative. *)
+    ({!Renderer.supported_dtypes}).
+
+    Where [x] can be negative, one is added for a negative [x], and the product
+    is made in 32 bits, or in [x]'s type if that is wider. If it doesn't fit,
+    [m - 2^k] is multiplied instead, [k] being the bits of [m], and [x] added
+    before the last shift: [(((x * (m - 2^k)) >> k) + x) >> (s - k)]. For an
+    {!Dtype.Int32} that neither fits, the product is made in 64 bits if [r]
+    supports them, and its high half is shifted in 32.
+
+    It is zero if no magnitude of [x] reaches [d], and [None] if [d] is not
+    positive, if [x] can be negative and [d] is a power of two that it reaches,
+    or if no such computation fits, as none does a {!Dtype.Weak_int} that can be
+    negative. *)
 
 (** {1:threefry Threefry} *)
 

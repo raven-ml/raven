@@ -12105,25 +12105,28 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tolk:** `Decomp_op.fast_idiv`, `Decomp_op.late_patterns`.
 - **Differs:** a dividend that can be negative is multiplied as it is where 32
   bits, or its type if wider, hold the product, and the quotient of a negative
-  dividend, which the shift rounds down, gains one. Elsewhere it is its
-  magnitude, divided in the unsigned type of its width, with its sign. An int64
-  of any magnitude is still divided by the instruction that divides. A remainder
-  by a power of two is the low bits of the dividend, biased as its quotient
-  biases it, less the bias. The bias is chosen in the dividend's type, where
-  tinygrad chooses it between weak constants, which int32 computes. A division
-  by a negative constant, but for the type's least value, is by its magnitude,
-  and its quotient negated.
+  dividend, which the shift rounds down, gains one. Where they don't hold it,
+  the multiplier less the power of two above it is multiplied, and the dividend
+  added before the last shift. An int32 that neither serves is multiplied in 64
+  bits, and the high half of the product shifted in 32, as AVX2 has no signed
+  shift of 64 bits. An int64 of any magnitude is still divided by the
+  instruction that divides. A remainder by a power of two is the low bits of the
+  dividend, biased as its quotient biases it, less the bias. The bias is chosen
+  in the dividend's type, where tinygrad chooses it between weak constants,
+  which int32 computes. A division by a negative constant, but for the type's
+  least value, is by its magnitude, and its quotient negated.
 - **Reason:** (d): D553's. In `bench/bench_tolk.ml`, `x86/remainder_100_i8`
-  times the product and `x86/remainder_200` the magnitude. An int8 multiplied in
+  times the product and `x86/remainder_200` the high half. An int8 multiplied in
   int16 is faster on x86-64 and up to 1.3 times slower on an NVIDIA GPU, so one
   width serves every target.
 - **Pinned by:** the Decomp_op suite, `fast_idiv x d rounds a dividend of any
-  sign towards zero`, `fast_idiv divides every int8 by every positive one`,
-  `a remainder by a power of two is low bits, at every int8` and `a division by
-  a negative int8 is by its magnitude`; x86's Selection suite, `a quotient and a
-  remainder by one negative constant divide once`; the Codegen suite, `with
-  DISABLE_FAST_IDIV=0, by -3 multiplies and shifts as by 3`;
-  the Selection suite, the operations named `TRUNCDIV by …`; the Codegen suite's
+  sign towards zero`, `fast_idiv divides every int8 by every positive one but
+  the powers of two`, `fast_idiv divides at the bounds of a dividend that can be
+  negative`, `a remainder by a power of two is low bits, at every int8` and `a
+  division by a negative int8 is by its magnitude`; x86's Selection suite, `a
+  quotient and a remainder by one negative constant divide once`; the Codegen
+  suite, `with DISABLE_FAST_IDIV=0, by -3 multiplies and shifts as by 3`; the
+  Selection suite, the operations named `TRUNCDIV by …`; the Codegen suite's
   `idiv_fast` kernels.
 
 ## D572. Where instructions are selected, a reduction of integers unrolls two vectors

@@ -82,16 +82,9 @@ let divides ?(vmin = Bigint.zero) vmax d u =
     (numerators vmin vmax d)
 
 (* The golden declines each dividend that can be negative, which fast_idiv
-   divides (D571): those rows hold the quotients' values, and that a renderer
-   with no wider type divides those whose magnitude it divides. *)
+   divides (D571): those rows hold the quotients' values, and which dividends of
+   32 bits or fewer are divided where 64 are there. *)
 let grid =
-  let unsigned : Dtype.t -> Dtype.t = function
-    | Int8 -> Uint8
-    | Int16 -> Uint16
-    | Int32 -> Uint32
-    | Int64 -> Uint64
-    | dt -> dt
-  in
   Golden.cases ~key:[ "dtype"; "vmin"; "vmax"; "d"; "renderer" ]
     "fast_idiv_grid.golden" (fun cell ->
       let int name = Bigint.of_string (cell name) in
@@ -102,16 +95,13 @@ let grid =
       let r = Decomp_op.fast_idiv renderer x d in
       if Bigint.sign vmin < 0 then begin
         let reach = Bigint.max (Bigint.neg vmin) vmax in
-        let magnitude_divides () =
-          let m = var ~dtype:(unsigned dt) "m" Bigint.zero reach in
-          Option.is_some (Decomp_op.fast_idiv renderer m d)
-        in
-        equal ~msg:"divides" bool
-          (Bigint.sign d > 0
-          && (Bigint.lt reach d
-             || dt <> Dtype.Weak_int
-                && (cell "renderer" = "all" || magnitude_divides ())))
-          (Option.is_some r);
+        let is ~msg divides = equal ~msg bool divides (Option.is_some r) in
+        if Bigint.sign d <= 0 then is ~msg:"by no positive divisor" false
+        else if Bigint.lt reach d then is ~msg:"a dividend below it" true
+        else if dt = Dtype.Weak_int || Bigint.popcount d = 1 then
+          is ~msg:"a weak dividend, or a power of two" false
+        else if Dtype.bitsize dt <= 32 && cell "renderer" = "all" then
+          is ~msg:"an integer of 32 bits" true;
         Option.iter (divides ~vmin vmax d) r
       end
       else
@@ -226,6 +216,7 @@ let rounds_towards_zero =
       cover "a negative dividend" (Bigint.lt n Bigint.zero);
       match Decomp_op.fast_idiv everything (var ~dtype:dt "x" least most) d with
       | None when Bigint.sign d < 0 -> cover "a divisor of -1 declined" true
+      | None when Bigint.popcount d = 1 -> cover "a power of two declined" true
       | None ->
           cover "declines" true;
           equal dtype Dtype.Int64 dt
@@ -235,19 +226,89 @@ let rounds_towards_zero =
           equal const (`Int (Bigint.div n d)) (at [ ("x", `Int n) ] u))
 
 let divides_every_int8 =
-  test "fast_idiv divides every int8 by every positive one" (fun () ->
+  test
+    "fast_idiv divides every int8 by every positive one but the powers of two"
+    (fun () ->
       let x = param Int8 in
-      for d = 1 to 127 do
-        let u =
-          require_some (Decomp_op.fast_idiv everything x (Bigint.of_int d))
-        in
+      let divide d = Decomp_op.fast_idiv everything x (Bigint.of_int d) in
+      let divides d =
+        let u = require_some (divide d) in
         for n = -128 to 127 do
           equal const
             ~msg:(Printf.sprintf "%d / %d" n d)
             (i (n / d))
             (at ~params:[ (0, i n) ] [] u)
         done
+      in
+      for d = 1 to 127 do
+        if d land (d - 1) = 0 then is_none (divide d) else divides d
       done)
+
+(* The quotient by [d] of [dt]'s integers from [-reach] to [reach], or to [reach
+   - 1] where that is its greatest, is right at the ends, about 0 and about
+   multiples of [d], and shifts no signed integer of 64 bits if [dt] has 32. By
+   3 the multiplier is below 2^31, by 7 above; by 200 it is shifted by more than
+   32. *)
+let divides_at_bounds =
+  let row dt reaches = List.map (fun reach -> (dt, reach)) reaches in
+  let bounded =
+    row Dtype.Int32
+      [ 1 lsl 31; (1 lsl 31) - 1; 1 lsl 30; 1 lsl 24; 1 lsl 20; 70000; 1000 ]
+    @ row Dtype.Int64 [ 1 lsl 31; 1 lsl 20 ]
+  in
+  let id ((dt, reach), d) = Format.asprintf "%a to %d by %d" Dtype.pp dt reach d
+  and by_each case = List.map (fun d -> (case, d)) [ 3; 7; 10; 200 ] in
+  cases "fast_idiv divides at the bounds of a dividend that can be negative" ~id
+    (List.concat_map by_each bounded
+    @ List.map (fun d -> ((Dtype.Int64, (1 lsl 32) - 1), d)) [ 3; 10; 200 ])
+    (fun ((dt, reach), d) ->
+      let least = -reach
+      and most = if reach = 1 lsl 31 && dt = Int32 then reach - 1 else reach in
+      let x = v ~dtype:dt "x" least most in
+      let u =
+        require_some (Decomp_op.fast_idiv everything x (Bigint.of_int d))
+      in
+      if dt = Int32 then
+        equal int 0
+          (List.length
+             (List.filter (fun s -> Ops.dtype s = Dtype.Int64) (nodes Shr u)));
+      let last = most / d * d in
+      let about n = [ n - 1; n; n + 1 ] in
+      List.concat_map about [ least; most; 0; d; -d; last; -last; reach / 2 ]
+      |> List.filter (fun n -> least <= n && n <= most)
+      |> List.iter (fun n ->
+          equal const ~msg:(string_of_int n) (i (n / d)) (at [ ("x", i n) ] u)))
+
+(* By a divisor of 2^31 + 1, the product of the least int32 is the next integer
+   itself: the multiplier that serves the others serves it. *)
+let least_int32_by_3 =
+  cases "fast_idiv adds no int32 to its product by a divisor of 2^31 + 1"
+    ~id:string_of_int [ 3; 715827883 ] (fun d ->
+      let x = param Int32 in
+      let u =
+        require_some (Decomp_op.fast_idiv everything x (Bigint.of_int d))
+      in
+      let adds_x n = List.memq x (Ops.src n) in
+      equal ~msg:"adds the dividend" bool false
+        (List.exists adds_x (nodes Add u));
+      let least = -(1 lsl 31) in
+      List.iter
+        (fun n -> equal const (i (n / d)) (at ~params:[ (0, i n) ] [] u))
+        [ least; least + 1; -d; 1 - d; d - 1; d; -least - 1 ])
+
+(* The powers of two, and the divisors for which no product fits an int64, of
+   dividends that take all of its low half. *)
+let declines_int64 =
+  test "the divisors to 30 that fast_idiv declines for an int64 to 2^32 - 1"
+    (fun () ->
+      let reach = (1 lsl 32) - 1 in
+      let x = v ~dtype:Int64 "x" (-reach) reach in
+      let declined d =
+        Option.is_none (Decomp_op.fast_idiv everything x (Bigint.of_int d))
+      in
+      let ds = List.filter declined (List.init 30 succ) in
+      expect (String.concat " " (List.map string_of_int ds))
+      @@ __POS_OF__ {|1 2 4 7 8 14 16 27 28|})
 
 (* A golden holds the dividend and its quotient. *)
 let quotient file x d =
@@ -264,6 +325,9 @@ let fast_idiv =
       fast_idiv_divides;
       rounds_towards_zero;
       divides_every_int8;
+      divides_at_bounds;
+      least_int32_by_3;
+      declines_int64;
       group "builds each quotient its golden states"
         [
           quotient "fast_idiv_multiplies_and_shifts" x 7;
