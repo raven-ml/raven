@@ -396,6 +396,33 @@ let tiny_steps e s =
   in
   go 0 0
 
+(* A step of 100 bytes compresses about as many, so it holds the lock but for
+   two reasons. A step that writes a block, of 5000 bytes or more, compresses
+   what earlier steps left of it. A step that moves the encoder's window moves
+   at least the 32 KiB a match may reach; the window holds no more than 512 KiB,
+   so 1 MiB of input moves it. *)
+let tiny_deflate level =
+  let e = Lz.Deflate.encoder ~level () in
+  let src = Lz_support.of_string (text mib) in
+  let blocks = ref 0 and moves = ref 0 in
+  for i = 0 to (mib / 100) - 1 do
+    let wrote = ref 0 in
+    let (), k, w =
+      released (fun () ->
+          Lz.Encoder.step e ~last:false
+            (Bigarray.Array1.sub src (i * 100) 100)
+            (fun run -> wrote := !wrote + Bigarray.Array1.dim run))
+    in
+    if !wrote > 0 then (
+      incr blocks;
+      equal int ~msg:"releases of a step that writes a block" 1 k)
+    else if k > 0 then (
+      incr moves;
+      at_least int ~msg:"work of a step that writes nothing" ~than:(32 * kib) w)
+  done;
+  at_least int ~msg:"steps that wrote a block" ~than:1 !blocks;
+  at_least int ~msg:"steps that moved the window" ~than:1 !moves
+
 (* A level-9 Zstandard encoder holds two 4 MiB windows and two blocks of 128 KiB
    of input, 8 MiB + 256 KiB, and moves its window when a step's input does not
    fit (measured). Its input is text with 30,000 bytes of noise 2 MiB + 50,000
@@ -542,12 +569,11 @@ let short_and_long =
         less int ~msg:"the largest step's input and output"
           ~than:(deflate_decode / 2) !most;
         equal int ~msg:"releases" 0 total);
-    test "a gzip encoder in 100-byte steps holds the lock" (fun () ->
-        (* A step counts the input it compresses, and compresses a byte only
-           once 8 KiB of input follow it (lz.mli, Buffers and the domain
-           lock). *)
-        let e = Lz.Gzip.encoder () in
-        equal int ~msg:"releases" 0 (tiny_steps e (text (256 * kib))));
+    cases
+      "a deflate encoder in 100-byte steps holds the lock but to write a block \
+       or move its window"
+      ~id:(Printf.sprintf "level %d")
+      [ 1; 6; 9 ] tiny_deflate;
     test
       "a Zstandard encoder in 100-byte steps holds the lock until a block ends"
       (fun () ->

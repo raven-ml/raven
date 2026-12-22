@@ -96,19 +96,21 @@
     encode counts all of its input at its start. A deflate, zlib or gzip encoder
     step counts the input it compresses, which includes input that earlier steps
     took ({!Encoder}), and compresses each byte once 8 KiB of input follow it,
-    or with [~last:true]. A Zstandard encoder step counts all the input it holds
-    that no block has compressed yet, once that passes 128 KiB or the step has
-    [~last:true], so input it keeps counts again in the step that compresses it.
-    It also counts the bytes of its window it moves to make room for new input,
-    over 4 MiB at levels 9 to 12. The threshold is 8 KiB, except 4 KiB when
-    deflate, zlib or gzip encodes and 16 KiB when LZ4 or Snappy decodes. An LZW
-    or LZF decode releases the lock at its first check. So a short call holds
-    the lock whatever the size of its input and destination, and a long one
-    releases it whatever the size of its input: a decode of a few KiB that
-    writes megabytes releases it, and a step on a few bytes that writes a few
-    hundred holds it, unless it moves a Zstandard window. While the lock is
-    released, another thread of the domain may take it, and the call then waits
-    on return until that thread yields it.
+    or with [~last:true]; when it writes a block, it also counts what earlier
+    steps compressed of it. A Zstandard encoder step counts all the input it
+    holds that no block has compressed yet, once that passes 128 KiB or the step
+    has [~last:true], so input it keeps counts again in the step that compresses
+    it. An encoder step also counts the bytes of its window it moves to make
+    room for new input, over 4 MiB for Zstandard at levels 9 to 12. The
+    threshold is 8 KiB, except 4 KiB when deflate, zlib or gzip encodes and 16
+    KiB when LZ4 or Snappy decodes. An LZW or LZF decode releases the lock at
+    its first check. So a short call holds the lock whatever the size of its
+    input and destination, and a long one releases it whatever the size of its
+    input: a decode of a few KiB that writes megabytes releases it, and a step
+    on a few bytes that writes a few hundred holds it, unless an encoder writes
+    a block or moves its window. While the lock is released, another thread of
+    the domain may take it, and the call then waits on return until that thread
+    yields it.
 
     A call checks its work between the units it works in: a format's blocks
     and members, each 32 KiB of a decode's output except a Zstandard decode's,

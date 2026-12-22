@@ -80,9 +80,10 @@
      next report;
    - an encoder counts the input it compresses, and reports it before it
      compresses it: a whole-buffer encode all of its input at its start,
-     a step the input each parse or each run of blocks covers. A
-     Zstandard step also reports the bytes a window slide moves, over
-     4 MiB at levels 9 to 12.
+     a step the input each parse or each run of blocks covers, and
+     deflate's what earlier steps parsed of a block it writes. A step also
+     reports the bytes a window slide moves, over 4 MiB for Zstandard at
+     levels 9 to 12.
 
    The stubs add a decoder's work after its last report, such as its last
    block, without a release, and check the total before each gzip member
@@ -93,11 +94,9 @@
    at most 128 KiB of output, after under 4 KiB of smaller ones; a
    deflate stored block or gzip header field, of at most 64 KiB;
    LZ_WORK_SPAN bytes of output and the code or sequence they end in; a
-   deflate encoder's block write and window slide, each of at most a few
-   hundred KiB; a step's copy of its input into its window. So a call
-   holds the lock for at most its threshold's work and one such unit,
-   and a call whose last unit brings its work to the threshold holds it
-   to its end.
+   step's copy of its input into its window. So a call holds the lock for
+   at most its threshold's work and one such unit, and a call whose last
+   unit brings its work to the threshold holds it to its end.
 
    A streaming decoder's buffer
 

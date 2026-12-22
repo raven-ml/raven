@@ -1704,14 +1704,18 @@ static uint32_t checksum(enum lz_wrap wrap, uint32_t check, const uint8_t *p,
   return check;
 }
 
-/* [blocks e o buf end last] parses [buf], whose bytes run to [end], and
+/* [blocks e o buf end last w] parses [buf], whose bytes run to [end], and
    writes each block to [o] as it ends. It is LZ_DONE once the final block
    is written, which only [last] allows, LZ_NEED_INPUT when the next item
    needs bytes past [end], and LZ_NEED_OUTPUT when a block does not fit
-   [o]. */
+   [o]. The caller has reported what it parses; the first block may hold
+   what earlier steps parsed, reported here before it is written. */
 static enum lz_status blocks(struct lz_deflate_tables *e, struct out *o,
-                             const uint8_t *buf, size_t end, bool last) {
+                             const uint8_t *buf, size_t end, bool last,
+                             struct lz_work *w) {
+  size_t from = e->pos;
   while (parse(e, buf, end, last) == BLOCK_END) {
+    if (e->block < from) lz_did(w, from - e->block);
     bool final = last && e->pos == end;
     e->b.freq[EOB]++;
     if (!write_block(&e->b, o, buf + e->block, e->pos - e->block, e->seqs,
@@ -1781,7 +1785,7 @@ static enum lz_status whole(struct lz_deflate_enc *st, struct lz_io *io,
   if (st->t == NULL) st->t = create(st, n);
   struct lz_deflate_tables *e = st->t;
   if (e == NULL) return lz_fail(err, LZ_NOMEM, 0, NULL);
-  if (blocks(e, &o, io->src, n, true) != LZ_DONE ||
+  if (blocks(e, &o, io->src, n, true, io->work) != LZ_DONE ||
       !finish(&o, st->wrap, check, n))
     return LZ_NEED_OUTPUT;
   io->consumed = n;
@@ -1791,12 +1795,14 @@ static enum lz_status whole(struct lz_deflate_enc *st, struct lz_io *io,
 
 /* The streaming encode */
 
-/* [slide e] moves the bytes still needed to the window's start: the open
-   block, the last WSIZE bytes before [pos], and the unparsed rest. */
-static void slide(struct lz_deflate_tables *e) {
+/* [slide e w] moves the bytes still needed to the window's start, and
+   reports them: the open block, the last WSIZE bytes before [pos], and
+   the unparsed rest. */
+static void slide(struct lz_deflate_tables *e, struct lz_work *w) {
   size_t keep = e->pos > WSIZE ? e->pos - WSIZE : 0;
   if (e->open && e->block < keep) keep = e->block;
   if (keep == 0) return;
+  lz_did(w, e->fill - keep);
   memmove(e->win, e->win + keep, e->fill - keep);
   e->fill -= keep;
   e->pos -= keep;
@@ -1805,10 +1811,11 @@ static void slide(struct lz_deflate_tables *e) {
   e->recalc -= keep;
 }
 
-/* [take e src n] copies the [n] bytes at [src] into the window, which has
-   room for a step's quota past what it keeps. */
-static void take(struct lz_deflate_tables *e, const uint8_t *src, size_t n) {
-  if (e->cap - e->fill < n) slide(e);
+/* [take e src n w] copies the [n] bytes at [src] into the window, which
+   has room for a step's quota past what it keeps. */
+static void take(struct lz_deflate_tables *e, const uint8_t *src, size_t n,
+                 struct lz_work *w) {
+  if (e->cap - e->fill < n) slide(e, w);
   memcpy(e->win + e->fill, src, n);
   e->check = checksum(e->wrap, e->check, src, n);
   e->total += n;
@@ -1839,7 +1846,7 @@ static enum lz_status step(struct lz_deflate_enc *st, struct lz_io *io,
     o.p += header_size(e->wrap);
     e->begun = true;
   }
-  take(e, io->src, io->src_len);
+  take(e, io->src, io->src_len, io->work);
   io->consumed = io->src_len;
 
   enum lz_status s;
@@ -1849,7 +1856,7 @@ static enum lz_status step(struct lz_deflate_enc *st, struct lz_io *io,
     s = LZ_DONE;
   } else {
     tell(e, io->work, last);
-    s = blocks(e, &o, e->win, e->fill, last);
+    s = blocks(e, &o, e->win, e->fill, last, io->work);
   }
   if (s == LZ_DONE) finish(&o, e->wrap, e->check, e->total);
 
