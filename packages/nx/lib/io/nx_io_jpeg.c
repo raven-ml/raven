@@ -1062,6 +1062,11 @@ static jpeg_status decode_jpeg(const uint8_t *src, size_t len, uint8_t *dst,
         status = JPEG_TABLE;
       else
         decoder.restart_interval = be16(data);
+    } else if (marker == 0xdc) {
+      /* DNL redefines the frame's height, by which the image was allocated
+         (T.81, B.2.5). */
+      if (data_len != 2 || be16(data) != decoder.height)
+        status = JPEG_UNSUPPORTED;
     } else if (marker == 0xda) {
       if (decoder.component_count == 0)
         status = JPEG_SCAN;

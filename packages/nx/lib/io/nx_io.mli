@@ -1005,8 +1005,8 @@ end
     It reads the JPEG files of {{:https://www.itu.int/rec/T-REC-T.81}ITU-T T.81}
     with 8-bit samples and Huffman coding, baseline, extended sequential or
     progressive, in grey, YCbCr, RGB, CMYK or YCCK, with any sampling and
-    restart intervals. It refuses a file whose frame header leaves the height to
-    a DNL segment after the first scan.
+    restart intervals. It refuses a file whose height a DNL segment after the
+    first scan defines or changes.
 
     A decoder refuses, before it allocates the image, a PNG file whose header
     states more bytes of scanlines than 1032 times the bytes of its image data,

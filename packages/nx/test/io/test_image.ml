@@ -736,6 +736,23 @@ let decoding =
           equal packed
             (Nx.P (decode jpeg))
             (Nx.P (decode (String.sub jpeg 0 2 ^ table ^ after 2 jpeg))));
+      test
+        "a JPEG's DNL segment may repeat the frame's height, and fails where \
+         it changes it" (fun () ->
+          (* T.81's B.2.5: the segment defines or redefines the number of lines
+             at the end of the first scan. *)
+          let jpeg = read (fixture "jpeg_baseline.jpg") in
+          let x = decode jpeg in
+          let n = String.length jpeg - 2 in
+          let with_lines h =
+            String.sub jpeg 0 n ^ "\xff\xdc\x00\x04"
+            ^ String.init 2 (fun i ->
+                Char.chr ((h lsr (8 * (1 - i))) land 0xff))
+            ^ after n jpeg
+          in
+          let h = Nx.dim 0 x in
+          equal packed (Nx.P x) (Nx.P (decode (with_lines h)));
+          refuses (with_lines (h - 1)));
       cases
         "files other encoders wrote load with the file's channels, as Pillow \
          decodes them"
