@@ -1633,6 +1633,65 @@ let subset_keeps (f, gs) =
   equal ~msg:"the glyphs reversed and repeated" string s
     (Font.subset f (List.rev_append gs gs))
 
+(* [top_dict data] is the operators of the Top DICT of the CFF font [data] with
+   their operands, read as Technical Note #5176 defines them (Tables 3 to 9). An
+   operator [12 x] is [1200 + x]. *)
+let top_dict data =
+  let r, off = table data "CFF " in
+  let t = String.sub data off (get_u32 data (r + 12)) in
+  let byte i = Char.code t.[i] in
+  let offset at size =
+    List.fold_left
+      (fun v k -> (v lsl 8) lor byte (at + k))
+      0 (List.init size Fun.id)
+  in
+  (* The first item of the INDEX at [i], and where the INDEX ends. *)
+  let index i =
+    let n = offset i 2 and size = byte (i + 2) in
+    let item k = i + 2 + ((n + 1) * size) + offset (i + 3 + (k * size)) size in
+    ((item 0, item 1), item n)
+  in
+  let _, tops = index (byte 2) in
+  let (first, stop), _ = index tops in
+  let rec real i text =
+    let add text = function
+      | d when d <= 9 -> text ^ string_of_int d
+      | 0xa -> text ^ "."
+      | 0xb -> text ^ "e"
+      | 0xc -> text ^ "e-"
+      | 0xe -> text ^ "-"
+      | d -> failf "reserved nibble %x" d
+    in
+    let hi = byte i lsr 4 and lo = byte i land 0xF in
+    if hi = 0xF then (i + 1, float_of_string text)
+    else if lo = 0xF then (i + 1, float_of_string (add text hi))
+    else real (i + 1) (add (add text hi) lo)
+  in
+  let rec read i args ops =
+    let push len v = read (i + len) (v :: args) ops in
+    if i = stop then
+      if args = [] then ops else failf "operands without an operator"
+    else
+      match byte i with
+      | 12 -> read (i + 2) [] ((1200 + byte (i + 1), List.rev args) :: ops)
+      | op when op <= 21 -> read (i + 1) [] ((op, List.rev args) :: ops)
+      | 28 -> push 3 (Float.of_int (String.get_int16_be t (i + 1)))
+      | 29 -> push 5 (Int32.to_float (String.get_int32_be t (i + 1)))
+      | 30 ->
+          let next, v = real (i + 1) "" in
+          push (next - i) v
+      | b when 32 <= b && b <= 246 -> push 1 (Float.of_int (b - 139))
+      | b when 247 <= b && b <= 250 ->
+          push 2 (Float.of_int (((b - 247) * 256) + byte (i + 1) + 108))
+      | b when 251 <= b && b <= 254 ->
+          push 2 (Float.of_int (-((b - 251) * 256) - byte (i + 1) - 108))
+      | b -> failf "reserved byte %d" b
+  in
+  read first [] []
+
+let font_matrix = 1207
+let cid_count = 1234
+
 let subsetting =
   group "subsetting"
     [
@@ -1693,11 +1752,23 @@ let subsetting =
           in
           maps (subset f all_glyphs) [ (0x41, 0x44) ] (glyph f));
       test "a CFF subset's font matrix is the head table's em" (fun () ->
-          let s = Font.subset (decoded cff_2048_otf) [ 1 ] in
-          (* [0.00048828125 0 0 0.00048828125 0 0 FontMatrix], the reals in
-             nibbles. *)
-          let scale = "\030\010\000\004\136\040\018\095" in
-          contains ~sub:(cat [ scale; "\139\139"; scale; "\139\139\012\007" ]) s);
+          let em = 1. /. 2048. in
+          equal
+            (option (list float_exact))
+            (Some [ em; 0.; 0.; em; 0.; 0. ])
+            (List.assoc_opt font_matrix
+               (top_dict (Font.subset (decoded cff_2048_otf) [ 1 ]))));
+      cases "a CFF subset counts its glyphs"
+        ~id:(fun n -> string_of_int n ^ " glyphs")
+          (* The ends of the ranges that charstring numbers write in one, two
+             and three bytes, and of glyph counts. *)
+        [ 1; 107; 108; 1131; 1132; 32767; 32768; 65535 ]
+        (fun n ->
+          let f = decoded (cff_bytes (List.init (n - 1) (fun _ -> endchar))) in
+          equal
+            (option (list float_exact))
+            (Some [ Float.of_int n ])
+            (List.assoc_opt cid_count (top_dict (Font.subset f [ n - 1 ]))));
       test "subset raises on a glyph out of range" (fun () ->
           let last = Font.glyph_count Font.regular - 1 in
           let raises_on g =

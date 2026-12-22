@@ -770,8 +770,9 @@ let run c g sink = ignore (runs c g sink)
 let add_byte b v = Buffer.add_char b (Char.unsafe_chr v)
 
 (* [number b v] writes [v], a multiple of 2⁻¹⁶, exactly: an integer in the
-   fewest bytes, a fraction as a 16.16 number, and a value out of their range
-   as a sum of in-range parts with [add]. *)
+   fewest bytes, a fraction as a 16.16 number, and a value out of their range as
+   a sum of in-range parts with [add]. A DICT, which has no [add], takes
+   [integer] and [real]. *)
 let rec number b v =
   if Float.is_integer v && Float.abs v <= 32767. then begin
     let n = Float.to_int v in
@@ -926,13 +927,11 @@ let index_bytes items =
   end;
   Buffer.contents b
 
-(* An offset in a DICT is written in five bytes, so that a DICT's length does
-   not depend on the offsets it holds. *)
-let int5 b v =
+(* [integer b v] writes [v] as a DICT integer, always in five bytes, so that a
+   DICT's length does not depend on the offsets it holds. *)
+let integer b v =
   add_byte b 29;
   Buffer.add_int32_be b (Int32.of_int v)
-
-let small b v = number b (float v)
 
 let escaped b op =
   add_byte b 12;
@@ -987,26 +986,26 @@ let table ~name ~upem charstrings =
     if upem <> 1000 then begin
       let s = 1. /. float upem in
       real b s;
-      small b 0;
-      small b 0;
+      integer b 0;
+      integer b 0;
       real b s;
-      small b 0;
-      small b 0;
+      integer b 0;
+      integer b 0;
       escaped b 7
     end;
-    small b std_strings;
-    small b (std_strings + 1);
-    small b 0;
+    integer b std_strings;
+    integer b (std_strings + 1);
+    integer b 0;
     escaped b 30;
-    small b n;
+    integer b n;
     escaped b 34;
-    int5 b charset;
+    integer b charset;
     add_byte b 15;
-    int5 b fdselect;
+    integer b fdselect;
     escaped b 37;
-    int5 b chars;
+    integer b chars;
     add_byte b 17;
-    int5 b fdarray;
+    integer b fdarray;
     escaped b 36;
     Buffer.contents b
   in
@@ -1037,8 +1036,8 @@ let table ~name ~upem charstrings =
   let private_dict = "\139\020\139\021" in
   let font_dict p =
     let b = Buffer.create 12 in
-    int5 b (String.length private_dict);
-    int5 b p;
+    integer b (String.length private_dict);
+    integer b p;
     add_byte b 18;
     Buffer.contents b
   in
