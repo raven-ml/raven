@@ -481,6 +481,20 @@ let stores_a_register_where m first =
     (Array.of_list (List.map (of_int Int32) expected))
     (List.assoc 0 out)
 
+let stores_on_each_trip m trips (_, k, stored) =
+  let ints l = Array.of_list (List.map (of_int Int32) l) in
+  let k = compile m k in
+  let stores trips =
+    let nines = ints (List.map (Fun.const 9) trips) in
+    let held = List.map (fun (slot, _) -> (slot, nines)) stored in
+    let out = m.run k ((1, ints trips) :: held) in
+    List.iter
+      (fun (slot, f) ->
+        equal_stored (ints (List.mapi f trips)) (List.assoc slot out))
+      stored
+  in
+  List.iter stores trips
+
 let reads_back_its_frame m () =
   let n = 375 in
   let numbers f = Array.init n (fun i -> of_int Dtype.Float64 (f i)) in
@@ -641,6 +655,14 @@ let tests m =
     prop "a kernel reads at indices of every integer type" ~count:150
       (Gen.with_pp pp_gather gather)
       (gathers_at_indices m);
+    cases "a loop of as many trips as it is told"
+      ~id:(fun (name, _, _) -> name)
+      loopeds
+      (stores_on_each_trip m [ own_trips; no_trips ]);
+    cases "a loop of no trip stores nothing, by"
+      ~id:(fun (name, _, _) -> name)
+      tripless
+      (stores_on_each_trip m [ no_trips ]);
     cases "a loop runs again while"
       ~id:(fun (name, _, _, _) -> name)
       countings (counts_while m);

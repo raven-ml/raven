@@ -291,106 +291,117 @@ let pm_split_row_ranges =
 (* Effects *)
 
 (* An effect runs once per step of the ranges it depends on, and a rewrite that
-   keeps every value can still drop a range from an index: [r // 8] over [r < 8]
-   is [0], and a guard [r < 8] holds everywhere once [r] shrinks to 8 steps. So
-   until vector axes become lanes, an effect reads its storage through an
-   [After] of the ranges its index and its other sources read, whatever these
-   fold to. A load of that storage keeps its ranges too: the effect it reads may
-   run at each step. *)
+   keeps every value can still drop a range from what it reads: [r // 8] over [r
+   < 8] is [0], and a guard [r < 8] holds everywhere once [r] shrinks to 8
+   steps. So while values fold, an effect reads its storage through an [After]
+   of the ranges it runs inside, whatever these fold to. A load of that storage
+   keeps its ranges too: the effect it reads may run at each step. The passes
+   that ask what a store's place depends on read effects without these. *)
 
-(* The effects that take an index. *)
-let indexed = Op.Set.of_list [ Op.Store; Op.Call ]
+let effects = Op.Set.of_list [ Op.Store; Op.Call ]
 
-(* An effect's index: a store's destination, or the first index a call takes. *)
-let effect_index u =
-  match op u with
-  | Op.Store -> if op (nth u 0) = Op.Index then Some (nth u 0) else None
-  | Op.Call -> List.find_opt (fun s -> op s = Op.Index) (src u)
-  | _ -> None
+(* The nodes through which a store or a load reaches an element or a run. *)
+let places = Op.Set.of_list [ Op.Index; Op.Shrink ]
 
-(* [pin idx deps] is the index [idx] reading its storage after the ranges
-   [deps]. *)
-let pin idx deps = with_first idx (after (nth idx 0) deps)
+(* What the ranges of an effect are held on: the place it stores to, or for a
+   call the first storage it takes, or its first value where it takes none. *)
+let held_on u =
+  let args = src_without_body u in
+  match List.find_opt in_storage args with
+  | None -> List.nth_opt args 0
+  | storage -> storage
 
-(* [with_index x idx idx'] is [x] taking the index [idx'] where it takes
-   [idx]. *)
-let with_index x idx idx' =
-  replace x ~src:(List.map (fun s -> if s == idx then idx' else s) (src x))
+(* [with_held u at at'] is [u] taking [at'] where it takes [at]. *)
+let with_held u at at' =
+  if u == at then at'
+  else replace u ~src:(List.map (fun s -> if s == at then at' else s) (src u))
 
-let offset_ranges idx =
-  dedup_nodes
-    (List.concat_map (fun s -> Nodes.to_list (ranges s)) (List.tl (src idx)))
+(* The storage [s] before the ranges it is read after, and those ranges. *)
+let rec split_pin s =
+  let deps = List.drop 1 (src s) in
+  if op s = Op.After && List.for_all (fun d -> op d = Op.Range) deps then
+    let storage, rs = split_pin (nth s 0) in
+    (storage, rs @ deps)
+  else (s, [])
 
-(* [pin_index stored x] is the index [x] of storage an effect writes, among
-   [stored], reading it after the ranges its offsets read. *)
-let pin_index stored x =
-  let deps = offset_ranges x in
-  if deps = [] || not (List.memq (buf_uop (nth x 0)) stored) then None
-  else Some (pin x deps)
+let unpinned s = fst (split_pin s)
 
-(* [pin_effect x] is the effect [x] reading its index's storage after the ranges
-   [x] runs inside that its index does not. *)
-let pin_effect x =
-  match effect_index x with
-  | None -> None
-  | Some idx ->
-      let held = ranges idx in
-      let extra =
-        List.filter (fun r -> not (Nodes.mem r held)) (Nodes.to_list (ranges x))
-      in
-      if extra = [] then None else Some (with_index x idx (pin idx extra))
+(* [pin rs u at] is [u] with the storage of [at], a source of its own or itself,
+   read after the ranges [rs] too, in one order: two places in one storage that
+   run inside the same ranges read one node, and their accesses can merge. *)
+let pin rs u at =
+  let rs = List.sort compare_range_arg rs in
+  let read_after s =
+    let storage, held = split_pin s in
+    after storage (dedup_nodes (held @ rs))
+  in
+  if rs = [] then None else Some (with_held u at (at_storage read_after at))
+
+(* [pin_place stored x] is the place [x] in storage that an effect may write,
+   among [stored], read after the ranges its offsets read. *)
+let pin_place stored x =
+  let storage = nth x 0 in
+  let offsets = List.concat_map (fun s -> Nodes.to_list (ranges s)) in
+  if in_storage storage && List.memq (buf_uop storage) stored then
+    pin (offsets (List.tl (src x))) x x
+  else None
+
+let pin_effect u =
+  Option.bind (held_on u) (fun at ->
+      let rs = Nodes.to_list (ranges u) in
+      let held r = in_storage at && Nodes.mem r (ranges at) in
+      pin (List.filter (Fun.negate held) rs) u at)
 
 let pm_pin_effects =
   Pattern_matcher.v (fun () ->
       [
-        rule_ctx (Upat.op Op.Index ~name:"x") (fun stored m ->
-            pin_index stored (m "x"));
-        rule (Upat.v ~op:indexed ~name:"x" ()) (fun m -> pin_effect (m "x"));
+        rule_ctx (Upat.v ~op:places ~name:"x" ()) (fun stored m ->
+            pin_place stored (m "x"));
+        rule (Upat.v ~op:effects ~name:"u" ()) (fun m -> pin_effect (m "u"));
       ])
 
-(* The storage an effect may write: that of each index it takes. *)
+(* The storage an effect may write: that of each place it takes. *)
 let effect_storage u =
-  let indices =
-    match op u with Op.Store -> [ nth u 0 ] | Op.Call -> src u | _ -> []
+  let taken =
+    match op u with
+    | Op.Store -> [ nth u 0 ]
+    | Op.Call -> List.filter in_storage (src_without_body u)
+    | _ -> []
   in
-  List.filter_map
-    (fun s -> if op s = Op.Index then Some (buf_uop (nth s 0)) else None)
-    indices
+  List.map buf_uop taken
 
 let pin_effects sink =
-  let stored =
-    Nodes.fold
-      (fun u acc -> effect_storage u @ acc)
-      (backward_slice ~calls:Skip sink)
-      []
-  in
-  if stored = [] then sink
-  else
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx:stored sink
-      (After_sources pm_pin_effects)
+  let written u stored = effect_storage u @ stored in
+  let stored = Nodes.fold written (backward_slice ~calls:Skip sink) [] in
+  graph_rewrite ~calls:Skip ~pass:Once ~ctx:(dedup_nodes stored) sink
+    (After_sources pm_pin_effects)
 
-(* [unpin x idx] is [x] reading the storage of its index [idx] directly, where
-   [idx] reads it through an [After] of ranges alone that [x] runs inside
-   without it. *)
-let unpin x idx =
-  let b = nth idx 0 in
-  let deps = List.drop 1 (src b) in
-  if op b <> Op.After || not (List.for_all (fun d -> op d = Op.Range) deps) then
-    None
-  else
-    let bare = with_first idx (nth b 0) in
-    let x = if x == idx then bare else with_index x idx bare in
-    let rs = ranges x in
-    if List.for_all (fun d -> Nodes.mem d rs) deps then Some x else None
+(* [unpin u at] is [u] with the storage of [at], a source of its own or itself,
+   read after those of its ranges alone that [u] does not run inside without
+   them. *)
+let unpin u at =
+  let bare = with_held u at (at_storage unpinned at) in
+  let rs = ranges bare in
+  let keep_lost s =
+    let storage, held = split_pin s in
+    after storage (List.filter (fun r -> not (Nodes.mem r rs)) held)
+  in
+  let at' = at_storage keep_lost at in
+  if at' == at then None else Some (with_held u at at')
 
 let pm_unpin_effects =
   Pattern_matcher.v (fun () ->
       [
-        rule (Upat.op Op.Index ~name:"x") (fun m -> unpin (m "x") (m "x"));
-        rule (Upat.v ~op:indexed ~name:"x" ()) (fun m ->
-            let x = m "x" in
-            Option.bind (effect_index x) (unpin x));
+        rule (Upat.v ~op:places ~name:"x" ()) (fun m -> unpin (m "x") (m "x"));
+        rule (Upat.v ~op:effects ~name:"u" ()) (fun m ->
+            let u = m "u" in
+            Option.bind (held_on u) (unpin u));
       ])
+
+let pinned f sink =
+  graph_rewrite ~calls:Skip ~pass:Once ~ctx:()
+    (f (pin_effects sink))
+    (After_sources pm_unpin_effects)
 
 (* Reductions *)
 

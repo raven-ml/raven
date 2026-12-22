@@ -1042,6 +1042,11 @@ val is_join : t -> bool
 val without_after : t -> t
 (** [without_after u] is [u] without its {!Op.After}s. *)
 
+val at_storage : (t -> t) -> t -> t
+(** [at_storage f at] is [at] with its storage [s] replaced by [f s]: the first
+    source of the {!Op.Index} or {!Op.Shrink} that [at] is under its casts, or
+    what they cast where it is neither. *)
+
 val barrier : t list -> t
 (** [barrier deps] is the {!Op.Barrier} of [deps]. *)
 
@@ -1145,6 +1150,10 @@ val addrspace : t -> Dtype.addr_space option
     ([None]) if those differ. Any other node, a copy, a stage or a call among
     them, lives nowhere: an address space places a kernel's values, and such a
     node is no kernel value. *)
+
+val in_storage : t -> bool
+(** [in_storage u] is [true] iff [u] is storage or a place in it: it lives in
+    global memory, in a workgroup's shared memory or in registers. *)
 
 val whole : t -> t
 (** [whole p] is the parameter of the storage the {!Op.Param} [p] views, its

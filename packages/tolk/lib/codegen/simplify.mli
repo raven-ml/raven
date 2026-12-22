@@ -66,26 +66,37 @@ val pm_split_row_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 
 (** {1:effects Effects} *)
 
-val pin_effects : Ops.t -> Ops.t
-(** [pin_effects sink] is the kernel [sink] with each effect bound to the ranges
-    it runs inside. An effect runs once per step of the ranges
+(** An effect, a store or a call, runs once per step of the ranges
     ({!Ops.val-ranges}) it depends on, and a rewrite that keeps every value may
     drop a range from what it reads: [r / 8] over a range [r] of size [8] is [0]
-    at every step. An effect's index is a {!Op.Store}'s destination, or the
-    first {!Op.Index} a {!Op.Call} takes. Each {!Op.Index} of storage that any
-    {!Op.Index} an effect takes reads ({!Ops.buf_uop}) reads it through an
-    {!Op.After} of the ranges its offsets depend on, and an effect that depends
-    on ranges its index does not reads its index's storage through an
-    {!Op.After} of those too. An effect without an index is left as it is, as
-    are calls' bodies. *)
+    at every step. So effects are pinned to their ranges while values fold, and
+    bare where a pass reads what their places depend on. *)
+
+val pin_effects : Ops.t -> Ops.t
+(** [pin_effects sink] is the kernel [sink] with each effect pinned to the
+    ranges it runs inside. Each {!Op.Index} or {!Op.Shrink} of storage that an
+    effect may write ({!Ops.buf_uop}) reads it through an {!Op.After} of the
+    ranges its offsets depend on. An effect that depends on other ranges too
+    reads through an {!Op.After} of those the storage of the place it stores to
+    ({!Ops.at_storage}). A {!Op.Call} reads so the first storage it takes, a
+    place in it or the whole, or else its first value. Calls' bodies are left as
+    they are. *)
 
 val pm_unpin_effects : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_unpin_effects] undoes {!pin_effects} where it is redundant: an
-    {!Op.Index}, or an effect of the index, whose storage is read through an
-    {!Op.After} of ranges alone reads it directly where it depends on those
-    ranges without it. Run before vector axes become lanes, once opts and range
-    shrinking are done, it leaves the {!Op.After} only where a rewrite removed a
-    range. *)
+(** [pm_unpin_effects] undoes {!pin_effects} where it is redundant: what reads
+    storage through an {!Op.After} of ranges alone reads it directly where it
+    runs inside those ranges without it. The {!Op.After} stays only where a
+    rewrite removed a range. *)
+
+val unpinned : Ops.t -> Ops.t
+(** [unpinned s] is the storage [s] without its outer {!Op.After}s of ranges
+    alone, those of {!pin_effects} among them. *)
+
+val pinned : (Ops.t -> Ops.t) -> Ops.t -> Ops.t
+(** [pinned f sink] is [f] of the kernel [sink] with its effects pinned
+    ({!pin_effects}), and then bare wherever they kept their ranges
+    ({!pm_unpin_effects}): each effect of [sink] that [f] keeps runs once per
+    step of the ranges it ran inside, whatever [f] folds. *)
 
 (** {1:reductions Reductions} *)
 

@@ -3050,6 +3050,12 @@ let is_join u =
 let rec without_after u =
   if u.op = Op.After then without_after (first u.op u.src) else u
 
+let rec at_storage f u =
+  match (u.op, u.src) with
+  | (Op.Cast | Op.Bitcast), x :: rest -> replace u ~src:(at_storage f x :: rest)
+  | (Op.Index | Op.Shrink), s :: place -> replace u ~src:(f s :: place)
+  | _ -> f u
+
 let barrier deps = v Op.Barrier ~src:deps
 let cconst dt c = v Op.Cast ~src:[ const c ] ~arg:(Dtype dt)
 
@@ -3129,6 +3135,11 @@ and shared_addrspace u =
   match List.filter_map addrspace u.src with
   | a :: rest when List.for_all (( = ) a) rest -> Some a
   | _ -> None
+
+let in_storage u =
+  match addrspace u with
+  | Some (Dtype.Global | Dtype.Local | Dtype.Reg) -> true
+  | _ -> false
 
 (* Loop bounds *)
 

@@ -86,11 +86,12 @@ val full_rewrite_to_sink :
   Ops.t
 (** [full_rewrite_to_sink ~optimize ~beam ~samples ast ren] is the kernel [ast]
     lowered for [ren], ready to be linearized. Each of its effects runs as often
-    as in [ast], however its indices fold or its ranges shrink before the vector
-    axes are expanded ({!Simplify.pin_effects}); an effect that reads an upcast
-    or unrolled range only through its own ordering runs once per lane group. An
-    effect that only the index of an {!Op.Stack}, or a lane no index selects, is
-    ordered after may not run: make it a source of [ast] too.
+    as in [ast], whatever its place, its value or a range's bound folds to
+    ({!Simplify.pinned}): once per step of the ranges it depends on. A range
+    known to have one step may go. An effect that reads an upcast or unrolled
+    range only through its own ordering runs once per lane group. An effect that
+    only the index of an {!Op.Stack}, or a lane no index selects, is ordered
+    after may not run: make it a source of [ast] too.
 
     If [optimize] (default [true]), its loops are first simplified and optimised
     ({!Postrange.apply_opts}), unless its kernel information is [optimized], its
@@ -126,6 +127,12 @@ val full_rewrite_to_sink :
     ({!Order.check}); when {!Setting.dbgtv} is not empty, a result that fails is
     first printed on standard output ({!Uir.render}). When {!Setting.debug} is
     [5] or more, [ast] is printed so before it is lowered.
+
+    A load of shared storage reads what another thread stored there only behind
+    a workgroup barrier. It gets one where it reads that storage through an
+    {!Op.After} that lists the store, or that lists what depends on it, but not
+    from an {!Op.After} of ranges alone, though a store precedes their loop. A
+    loop that loads what it stores there gets one at its end.
 
     Once its workgroup barriers are placed, the kernel is checked
     ({!Uniform.check}) whatever the setting {!Setting.spec}: a barrier or a

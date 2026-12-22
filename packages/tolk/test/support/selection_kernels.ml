@@ -2759,6 +2759,122 @@ let counting_apart ~threads ~held =
   let stored = List.fold_left Ops.add total own in
   sink ~opts "counting_apart" [ Ops.end_ (Ops.store out stored) [ i ] ]
 
+let own_trips = [ 0; 1; 0; 2; 0; 1; 0; 2 ]
+let no_trips = List.map (Fun.const 0) own_trips
+
+(* Each of 8 steps of [i] starts the elements of a register at [from i], runs
+   [trip i j c] for each [j] below its element of [own_trips], where [c k] is
+   the element [k] of the register, and then [last i c]. *)
+let looped name ~from ~trip ~last stored =
+  let i = range (List.length own_trips) and k = Ops.int in
+  let bound = Ops.load (at (buffer 1 (List.length own_trips) Int32) i) [] in
+  let j = Ops.range ~dtype:Int32 (Sym bound) [ 1 ] in
+  let cell = Shape.placeholder ~slot:1 ~addrspace:Reg [ 8 ] Int32 in
+  let start n x = Ops.store (at (Ops.after cell [ i ]) (k n)) x in
+  let started = Ops.after cell (List.mapi start (from i)) in
+  let run = Ops.group (trip i j (at (Ops.after started [ j ]))) in
+  let ended = Ops.after cell [ Ops.end_ run [ j ] ] in
+  let last = Ops.group (last i (fun n -> at ended (k n))) in
+  (name, sink "looped" [ Ops.end_ last [ i ] ], stored)
+
+let loopeds =
+  let first = Ops.int 0 and second = Ops.int 1 in
+  let out ?(slot = 0) ?gate i x =
+    let place = Option.fold gate ~none:i ~some:(Shape.valid i) in
+    Ops.store (at (buffer slot (List.length own_trips) Int32) place) x
+  in
+  let below i = Ops.lt i (Ops.int 4) in
+  let five _ = [ i32 5 ] in
+  let ungated i c = [ out i (c 0) ] in
+  let gated i c = [ out ~gate:(below i) i (c 0) ] in
+  let sets x trips = if trips = 0 then 5 else x in
+  let where_below x i trips = if i < 4 then x trips else 9 in
+  let one_below i _ c =
+    [ Ops.store (c first) (Ops.where (below i) (i32 1) (c first)) ]
+  in
+  [
+    looped "stores a value that folds once sums are loops" ~from:five
+      ~trip:(fun i _ c ->
+        let r = Ops.range (Int 1) [ 2 ] in
+        let same = Ops.reduce (Ops.cast i Int32) Mul [ r ] in
+        let x = Ops.where (Ops.eq same (i32 9)) (c first) (i32 1) in
+        [ Ops.store (c first) x ])
+      ~last:ungated
+      [ (0, fun _ -> sets 1) ];
+    looped "stores where its count is small" ~from:five
+      ~trip:(fun _ j c ->
+        [ Ops.store (c (Shape.valid first (Ops.lt j (i32 4)))) (i32 1) ])
+      ~last:ungated
+      [ (0, fun _ -> sets 1) ];
+    looped "stores a value that a gate around it decides" ~from:five
+      ~trip:one_below ~last:gated
+      [ (0, where_below (sets 1)) ];
+    looped "stores a value that folds once a gate around it decides a part"
+      ~from:(fun _ -> [ i32 5; i32 3 ])
+      ~trip:(fun i j c ->
+        let none = Ops.where (below i) (i32 (-1)) (c second) in
+        [ Ops.store (c first) (Ops.where (Ops.eq j none) (c second) (i32 1)) ])
+      ~last:gated
+      [ (0, where_below (sets 1)) ];
+    looped "stores a value that a gate shared by two stores decides" ~from:five
+      ~trip:one_below
+      ~last:(fun i c ->
+        let own = at (buffer 1 (List.length own_trips) Int32) i in
+        let gate = below i and few = Ops.lt (Ops.load own []) (i32 2) in
+        [
+          out ~gate i (c 0);
+          out ~slot:2 ~gate:(Ops.bitwise_and gate few) i (c 0);
+        ])
+      [
+        (0, where_below (sets 1));
+        (2, where_below (fun trips -> if trips < 2 then sets 1 trips else 9));
+      ];
+    looped "stores at a place that a gate around it decides" ~from:five
+      ~trip:(fun i j c ->
+        [ Ops.store (c (Ops.where (below i) (i32 0) j)) (i32 7) ])
+      ~last:gated
+      [ (0, where_below (sets 7)) ];
+    looped "stores back what it read, beside a count"
+      ~from:(fun i -> [ Ops.cast i Int32; i32 0 ])
+      ~trip:(fun _ _ c ->
+        [
+          Ops.store (c first) (c first);
+          Ops.store (c second) (Ops.add (c second) (i32 1));
+        ])
+      ~last:(fun i c -> [ out i (Ops.add (c 0) (c 1)) ])
+      [ (0, ( + )) ];
+  ]
+
+let tripless =
+  let kernel (name, f, ks) =
+    let last i c =
+      let sum = List.fold_left Ops.add (c 0) [ c 1; c 2 ] in
+      [ Ops.store (at (buffer 0 (List.length own_trips) Int32) i) sum ]
+    in
+    let trip _ j c =
+      let x = Ops.load (at (buffer 1 (List.length own_trips) Int32) j) [] in
+      let stored n k =
+        Ops.store (c (Ops.int n)) (Ops.cast (f x (i32 k)) Int32)
+      in
+      List.mapi stored ks
+    in
+    looped name
+      ~from:(fun _ -> [ i32 5; i32 50; i32 500 ])
+      ~trip ~last
+      [ (0, fun _ _ -> 555) ]
+  in
+  let binary ks op =
+    (Format.asprintf "%a" Op.pp op, (fun x k -> Ops.alu x op [ k ]), ks)
+  in
+  let same_arms x k = Ops.where (Ops.lt x (i32 3)) k k in
+  List.map
+    (binary [ 0; 1; -1 ])
+    [ Op.Add; Sub; Mul; And; Or; Xor; Max; Cmplt; Cmpeq; Cmpne ]
+  @ List.map (binary [ 1; -1 ]) [ Op.Truncdiv; Truncmod ]
+  @ List.map (binary [ 0; 1 ]) [ Op.Shl; Shr ]
+  @ [ ("a selection of equal arms", same_arms, [ 0; 1; -1 ]) ]
+  |> List.map kernel
+
 let holding ~threads ~held =
   let thread = Ops.range ~axis_type:Local (Int threads) [ 0 ] in
   let own k =

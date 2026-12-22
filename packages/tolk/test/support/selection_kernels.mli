@@ -249,6 +249,27 @@ val counting_apart : threads:int -> held:int -> Ops.t
     [i * held] on, [(x lxor j) + r]; each run of the loop adds [r]. The buffer 0
     gets this sum and the step's elements, added. *)
 
+val own_trips : int list
+(** [own_trips] are trips for the buffer 1 of each of {!loopeds}: none in some
+    steps. *)
+
+val no_trips : int list
+(** [no_trips] are as many trips, each of them none. *)
+
+val loopeds : (string * Ops.t * (int * (int -> int -> int)) list) list
+(** [loopeds] are kernels of 8 steps, each named for what it does on a trip. The
+    step [i] starts a register, stores in it on each trip of a loop of as many
+    trips as the element [i] of the buffer 1, and then stores what the register
+    holds in other buffers, which held 9. The list has the slot of each with a
+    function: of [i] and of its trips, what the element [i] then holds. The
+    stores of the loop stop reading its count while the kernel is lowered, or
+    read it in one place alone, and still run once a trip. *)
+
+val tripless : (string * Ops.t * (int * (int -> int -> int)) list) list
+(** [tripless] are kernels as {!loopeds}' for a loop of no trip. Each stores, on
+    a trip, an operation of a loaded value by a constant that may decide it,
+    [0], [1] or [-1], or a selection of equal arms. *)
+
 val holding : threads:int -> held:int -> Ops.t
 (** [holding ~threads ~held] is a kernel of one group of [threads] threads. Each
     sums its [held] elements of the buffer 1, from [held] times its index on,

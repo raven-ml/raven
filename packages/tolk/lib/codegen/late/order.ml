@@ -186,12 +186,6 @@ let check sink =
 
 (* Order *)
 
-(* The address [at] known only after [deps]. *)
-let rec pin deps at =
-  match op at with
-  | Op.Index | Op.Shrink -> with_first at (after (nth at 0) deps)
-  | _ -> with_first at (pin deps (nth at 0))
-
 let loads_first sink =
   let nodes = toposort ~calls:Skip sink in
   let around = loops_around nodes in
@@ -217,7 +211,11 @@ let loads_first sink =
       let ordered u =
         let deps = dedup_nodes (List.rev (Tbl.listed waits u)) in
         let x = nth u 0 in
-        (u, with_first u (if is Op.Store u then pin deps x else after x deps))
+        let after_deps x = after x deps in
+        let x =
+          if is Op.Store u then at_storage after_deps x else after_deps x
+        in
+        (u, with_first u x)
       in
       let later = List.filter (Tbl.mem waits) nodes in
       substitute ~calls:Skip ~pass:Fixed_point sink (List.map ordered later)

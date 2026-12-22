@@ -12454,9 +12454,85 @@ let counts_each_step ((loops, folds) as nest) =
     [ List.init 8 (fun i -> if i = cell then steps else 0) ]
     ()
 
+(* [k], of {!Selection_kernels.loopeds}, by Clang at each of [trips]. *)
+let loops_on_each_trip trips (_, k, stored) =
+  let last = List.fold_left (fun n (slot, _) -> Int.max n slot) 1 stored in
+  let stores trips =
+    let held slot =
+      let nines = List.map (Fun.const 9) trips in
+      (slot, int_values (if slot = 1 then trips else nines))
+    in
+    let expected slot =
+      Option.fold (List.assoc_opt slot stored) ~none:trips ~some:(fun f ->
+          List.mapi f trips)
+    in
+    writes ~on:host_clang (Fun.const k)
+      (List.init (last + 1) held)
+      (List.init (last + 1) expected)
+      ()
+  in
+  List.iter stores trips
+
+(* Code that counts its runs in [C[0]], on the whole of [C] and on [r // 8] over
+   [r < n], which is 0 at every step. *)
+let folded_argument () =
+  let r = Ops.range ~axis_type:Loop (Sym (bounded_var "n" 8)) [ 0 ] in
+  let count = custom_code "{0}[0] += 1 + {1};" in
+  let args = [ int_param ~name:"C" 0 1; Ops.cast Ops.O.(r // int 8) Int32 ] in
+  effect_kernel [ Ops.end_ (count args) [ r ] ]
+
+(* Code on [r // 8] alone over [r < n]. *)
+let folded_value_alone () =
+  let r = Ops.range ~axis_type:Loop (Sym (bounded_var "n" 8)) [ 0 ] in
+  let value = Ops.cast Ops.O.(r // int 8) Int32 in
+  effect_kernel [ Ops.end_ (custom_code "(void){0};" [ value ]) [ r ] ]
+
+(* [8] threads share [m]: each stores its element, and then [m[r // 8]] at each
+   [r] below a bound that every thread loads after that store. *)
+let shared_after_bound () =
+  let l = Ops.range ~axis_type:Local (Int 8) [ 0 ] in
+  let m = Shape.placeholder ~slot:4 ~addrspace:Local [ 8 ] Int32 in
+  let out = int_param ~name:"O" 0 8 and bound = int_param ~name:"B" 1 1 in
+  let stored = Ops.store (element m l) (i32 1) in
+  let flag = Ops.load (first_cell (Ops.after bound [ stored ])) [] in
+  let trips = Ops.where Ops.O.(flag <> i32 0) (i32 8) (i32 0) in
+  let r = Ops.range ~axis_type:Loop ~dtype:Int32 (Sym trips) [ 1 ] in
+  let again = Ops.store (element m Ops.O.(l + (r // i32 8))) (i32 2) in
+  let ended = Ops.after m [ Ops.end_ again [ r ] ] in
+  effect_kernel
+    [
+      Ops.end_ (Ops.store (element out l) (Ops.load (element ended l) [])) [ l ];
+    ]
+
 let folded_effects =
   group "effects at an index that folds run as often as written"
     [
+      cases "a loop of as many trips as it is told"
+        ~id:(fun (name, _, _) -> name)
+        Selection_kernels.loopeds
+        (loops_on_each_trip Selection_kernels.[ own_trips; no_trips ]);
+      cases "a loop of no trip stores nothing, by"
+        ~id:(fun (name, _, _) -> name)
+        Selection_kernels.tripless
+        (loops_on_each_trip [ Selection_kernels.no_trips ]);
+      cases "code on a value that folds runs once per step" ~id:string_of_int
+        [ 0; 5; 8 ] (fun n ->
+          writes ~on:host_clang
+            ~vars:[ ("n", n) ]
+            folded_argument [] [ [ n ] ] ());
+      test "so does code on that value alone" (fun () ->
+          let k = Codegen.full_rewrite_to_sink (folded_value_alone ()) sm_89 in
+          let calls = List.filter (is Call) (Ops.toposort ~calls:Skip k) in
+          equal (list int) [ 1 ]
+            (List.map (fun c -> Ops.Nodes.cardinal (Ops.ranges c)) calls));
+      test "a loop whose bound follows a shared store takes no barrier"
+        (fun () ->
+          let lin = Codegen.linearize (shared_after_bound ()) sm_89 in
+          let linear = Ops.src (Ops.nth lin 1) in
+          let loops = List.filter (is Range) linear in
+          equal int ~msg:"loops" 1 (List.length loops);
+          equal bool ~msg:"a barrier inside" false
+            (barrier_inside linear (List.hd loops)));
       cases "a store at a quotient that is 0 counts its loop's steps"
         ~id:(fun (name, _, _) -> name)
         [

@@ -7293,41 +7293,46 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   naming its function`, under a Clang of LLVM 19 with that vectorizer turned
   back on.
 
-## D280. An effect keeps its ranges when its index folds
+## D280. An effect keeps its ranges when what it reads folds
 
 - **tinygrad:** `codegen/__init__.py` `full_rewrite_to_sink` (simplifies a
   kernel's indices and ranges with nothing holding an effect's ranges),
   `uop/symbolic.py` `symbolic` (a value whose bounds meet folds to a
   constant) and `uop/ops.py` `UOp._ranges`, `UOp.ranges` (a node depends on
   the ranges its sources depend on).
-- **tolk:** `Simplify.pin_effects`, called by
-  `Codegen.full_rewrite_to_sink` after the movements are lowered, and
-  `Simplify.pm_unpin_effects`, in its symbolic pass before the expander.
-- **Differs:** before its indices are simplified, an index of storage that
-  an effect (a store, a call, code in the target's language) indexes reads
-  it through an `After` of the ranges its offsets depend on, and an effect
-  that depends on ranges its index does not, through an `After` of those
-  too. Once opts and range shrinking are done, before the expander, such an
-  `After` of ranges alone goes where the index or effect depends on them
-  without it, so it stays only where a rewrite removed a range: a fold
-  (`C[r // 8] += 1` over `r < 8`), or a range shrunk to a guard that then
-  folds (`C[r // 8]` where `r < 8`, over `r < 32`). tinygrad folds the
-  index to `0`, and the effect, which no longer depends on `r`, runs once:
-  it counts 1 where 0, 5 or 8 is wanted, and the store writes in a loop
-  that runs no trip. An `After` of ranges alone that a builder wrote goes
-  too where the effect depends on them without it, which places nothing
-  differently. Not covered: an effect with no index, and a rewrite after the
-  expander. The expander drops an `After`'s upcast ranges, so lanes of a
-  range an effect reads only through the `After` would run it once: such a
-  range, if weak, breaks its promise, which a store whose cells show it is
-  refused for before any optimisation (D333), and a serial one takes no
-  lanes.
+- **tolk:** `Simplify.pin_effects`, `Simplify.pm_unpin_effects` and
+  `Simplify.pinned`, called by `Codegen.full_rewrite_to_sink`.
+- **Differs:** effects are pinned while values fold, and bare while structure is
+  read. While a pass folds, stores and calls read their storage through an
+  `After` of the ranges they depend on, and after it each of these ranges goes
+  where the effect depends on it without the `After`. So one stays only where
+  the pass removed it: from a place (`C[r // 8] += 1` over `r < 8`), a value
+  (`x[0] = r // 8`) or a guard that folds once its range shrinks to it. tinygrad
+  folds the index to `0`, and the effect, which no longer depends on `r`, runs
+  once: it counts 1 where 0, 5 or 8 is wanted, and stores in a loop that runs no
+  trip. Three stretches fold: indices and ranges before the expander, values and
+  accesses after it, and an instruction set's branches with the fold that
+  follows them. `Branches.split` folds as it chooses, so it weighs a place by
+  the loads of its offsets, which a pin is none of. Between the stretches the
+  expander gives lanes by what an effect depends on, `Store_lanes` takes a store
+  whose storage does not vary with the loop, and `Gpudims` tells a store that
+  misses a launch index, which it masks, from one that a loop repeats. An
+  `After` that stays is one of ranges alone, which places no barrier, even where
+  a loop's bound was loaded after a shared store; a builder's own `After` of
+  ranges alone places none either. One that a builder wrote loses the ranges the
+  effect depends on without it, which places nothing differently. The expander
+  drops an `After`'s upcast ranges, so lanes of a range an effect reads only
+  through the `After` would run it once: such a range, if weak, breaks its
+  promise, which a store whose cells show it is refused for before any
+  optimisation (D333), and a serial one takes no lanes.
 - **Reason:** (e): an effect that runs once per step of its loops as built
   runs once, or runs in a loop of no trip.
 - **Pinned by:** the Codegen suite's `effects at an index that folds run as
-  often as written`; `reg_placeholder_then_reduce`'s goldens, and the
-  kernels the Heuristic, Postrange, Search and Simplify suites record where
-  their passes receive them, which carry the `After`s.
+  often as written`; the shared instruction suite's `a loop of as many trips as
+  it is told` and `a loop of no trip stores nothing, by`;
+  `reg_placeholder_then_reduce`'s goldens, and the kernels the Heuristic,
+  Postrange, Search and Simplify suites record where their passes receive them,
+  which carry the `After`s.
 
 ## D285. A loop holding a barrier or a matrix instruction has a uniform bound
 

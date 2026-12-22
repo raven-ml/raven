@@ -247,11 +247,6 @@ let do_stack_wmma u =
     Some (replace u ~src:(List.map unpack (src u)))
   end
 
-let in_memory u =
-  match addrspace u with
-  | Some (Dtype.Global | Dtype.Local | Dtype.Reg) -> true
-  | _ -> false
-
 (* The lane of the vector [a] at the index [i], and 0 where [i] is masked. A
    STACK's is selected from its lanes, since renderers extract a vector's lane
    at any index and a STACK's at a constant alone. Places are valid lane by
@@ -268,7 +263,7 @@ let selected_lane a i =
     Some (replace a ~src:(List.map lane (src a)))
   else if is Op.Stack a then
     Some (Indexing.gated [ i ] (Indexing.stack_select at (src a)))
-  else if in_memory a || at == i then None
+  else if in_storage a || at == i then None
   else Some (Indexing.gated [ i ] (index a [ at ]))
 
 (* Its context is what the renderer computes on vectors, and the movement rules'
@@ -286,8 +281,18 @@ let devectorizer2 =
         (* an access reads or writes each lane at an address of its own *)
         rule_ctx
           (Upat.op Op.Index
-             ~src:[ Upat.v ~op:Op.Set.defines ~name:"b" (); Upat.var "i" ])
-          (fun (vectors, _) m -> Vectors.index vectors (m "b") (m "i"));
+             ~src:
+               [
+                 Upat.v
+                   ~op:(Op.Set.union Op.Set.defines (ops [ Op.After ]))
+                   ~name:"b" ();
+                 Upat.var "i";
+               ])
+          (fun (vectors, _) m ->
+            let b = m "b" in
+            if Op.Set.mem (op (Simplify.unpinned b)) Op.Set.defines then
+              Vectors.index vectors b (m "i")
+            else None);
         (* INDEX without src is nothing *)
         rule (Upat.op Op.Index ~src:[ Upat.var "x" ]) (fun m -> Some (m "x"));
         (* unpack WMMA *)
@@ -348,7 +353,7 @@ let pm_bool_storage =
              ~dtype:[ Dtype.Bool ] ~name:"x" ())
           (fun m ->
             let x = m "x" in
-            if in_memory x then Some (Renderer.with_storage x Dtype.Uint8)
+            if in_storage x then Some (Renderer.with_storage x Dtype.Uint8)
             else None);
       ])
 
@@ -518,7 +523,7 @@ let pm_reduce_local =
 
 (* Loads and local buffers *)
 
-let maybe_load u = if in_memory u then load u [] else u
+let maybe_load u = if in_storage u then load u [] else u
 
 let pm_add_loads =
   pm (fun () ->
@@ -549,7 +554,7 @@ let pm_expand_value_bitcast =
       [
         rule (Upat.op Op.Bitcast ~name:"bc") (fun m ->
             let bc = m "bc" in
-            if in_memory bc then None else Prepare.expand_bitcast bc);
+            if in_storage bc then None else Prepare.expand_bitcast bc);
       ])
 
 (* A local buffer is shared by the threads of a group: each of the hardware
@@ -650,9 +655,11 @@ let local_buffers access x =
   else []
 
 (* Loads from a shared buffer that depend, through an AFTER, on stores to shared
-   memory need a workgroup barrier. *)
+   memory need a workgroup barrier. One that lists ranges alone keeps an access
+   in their loops, whatever store their bounds were loaded after. *)
 let add_raw_barrier after =
-  if addrspace after <> Some Dtype.Local then None
+  let follows_ranges = List.for_all (is Op.Range) (srcs after) in
+  if follows_ranges || addrspace after <> Some Dtype.Local then None
   else
     (* one toposort over all the deps *)
     let deps =
@@ -845,52 +852,9 @@ let decomposed (ren : Renderer.t) sink =
             ]))
   |> if selects then rewrite_down () Decomp_op.pm_select_max else Fun.id
 
-let check_program sink =
-  if setting Setting.spec <> 0 then (
-    try Spec.type_verify ~calls:Skip Spec.program sink
-    with Invalid_argument _ as e when setting Setting.dbgtv <> "" ->
-      print_endline (Uir.render sink);
-      raise e)
-
-(* A range's argument is what tells a loop from another: a renderer names its
-   index by it, and an instruction set its labels. The ranges of a lowered
-   kernel are its loops. *)
-let check_ranges sink =
-  let taken = Hashtbl.create 16 in
-  let bound r =
-    if dtype r = Dtype.Void then "unbounded"
-    else "below " ^ Render.render ~simplify:false (nth r 0)
-  in
-  let check r =
-    match Hashtbl.find_opt taken (arg r) with
-    | None -> Hashtbl.replace taken (arg r) r
-    | Some other ->
-        refuse sink "two loops have the identity %s, one %s and one %s"
-          (range_str r) (bound other) (bound r)
-  in
-  List.iter check (List.filter (is Op.Range) (toposort ~calls:Skip sink))
-
-let lowerings_made = Atomic.make 0
-let lowerings () = Atomic.get lowerings_made
-
-let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
-  Atomic.incr lowerings_made;
-  let sink = blocked_sums ~optimize ?beam ?samples ast ren in
-  let next = ref (free_slot Op.[ Buffer; Alloc ] (toposort ~calls:Skip sink)) in
-  let slots () =
-    let slot = !next in
-    incr next;
-    slot
-  in
-  let sink =
-    sink
-    |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
-    |> rewrite slots pm_add_local_buffers
-    (* group GPU dimensions early so their index arithmetic goes through normal
-       lowering *)
-    |> rewrite_once ren Gpudims.pm_group_gpudims
-  in
-  (* optimizations are done, now we lower to actual code *)
+(* [sink]'s values and accesses in the operations and types that [ren] has, each
+   lane by itself or in the vectors [ren] computes on. *)
+let computed (ren : Renderer.t) sink =
   let sink =
     sink
     |> rewrite ()
@@ -951,7 +915,70 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   let sink = decomposed ren sink in
   let sink = if ren.vector_lanes > 1 then Vectors.transposes sink else sink in
   (* commit every const still bare so no renderer reads one *)
-  let sink = rewrite_once () Uop_weak.pm_cast_const sink in
+  rewrite_once () Uop_weak.pm_cast_const sink
+
+(* [sink] with its branches ({!Branches.split}). A side taken of a selection
+   leaves constants to compute with, which a compiler folds. What folds in every
+   lane at once is a scalar in each, which its readers then read as one. The
+   lanes of transposes stay as they were made because [pm_cast_const] has cast
+   the constants that number them, and a fold takes a lane by a bare one: this
+   comes after it. *)
+let branched sink =
+  let split = Branches.split sink in
+  if split == sink then sink
+  else
+    rewrite () (Shape.symbolic_simple ++ Vectors.pm_constants) split
+    |> rewrite_once () Uop_weak.pm_cast_const
+
+let check_program sink =
+  if setting Setting.spec <> 0 then (
+    try Spec.type_verify ~calls:Skip Spec.program sink
+    with Invalid_argument _ as e when setting Setting.dbgtv <> "" ->
+      print_endline (Uir.render sink);
+      raise e)
+
+(* A range's argument is what tells a loop from another: a renderer names its
+   index by it, and an instruction set its labels. The ranges of a lowered
+   kernel are its loops. *)
+let check_ranges sink =
+  let taken = Hashtbl.create 16 in
+  let bound r =
+    if dtype r = Dtype.Void then "unbounded"
+    else "below " ^ Render.render ~simplify:false (nth r 0)
+  in
+  let check r =
+    match Hashtbl.find_opt taken (arg r) with
+    | None -> Hashtbl.replace taken (arg r) r
+    | Some other ->
+        refuse sink "two loops have the identity %s, one %s and one %s"
+          (range_str r) (bound other) (bound r)
+  in
+  List.iter check (List.filter (is Op.Range) (toposort ~calls:Skip sink))
+
+let lowerings_made = Atomic.make 0
+let lowerings () = Atomic.get lowerings_made
+
+let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
+  Atomic.incr lowerings_made;
+  let sink = blocked_sums ~optimize ?beam ?samples ast ren in
+  let next = ref (free_slot Op.[ Buffer; Alloc ] (toposort ~calls:Skip sink)) in
+  let slots () =
+    let slot = !next in
+    incr next;
+    slot
+  in
+  let sink =
+    sink
+    |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
+    (* a split range leaves a buffer's end an expression of its parts, which
+       only ends them once flattened *)
+    |> rewrite slots (pm_add_local_buffers ++ lift Simplify.pm_flatten_range)
+    (* group GPU dimensions early so their index arithmetic goes through normal
+       lowering *)
+    |> rewrite_once ren Gpudims.pm_group_gpudims
+  in
+  (* optimizations are done, now we lower to actual code *)
+  let sink = Simplify.pinned (computed ren) sink in
   let sink =
     if optimize && ren.target.device = "CPU" then Blocks.split sink else sink
   in
@@ -966,19 +993,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
      they are chained, which puts the branches in their order. A compiler moves
      what only a gated store reads under its gate itself *)
   let sink =
-    if not (Renderer.selects ren) then sink
-    else
-      let split = Branches.split sink in
-      (* A side taken of a selection leaves constants to compute with, which a
-         compiler folds. What folds in every lane at once is a scalar in each,
-         which its readers then read as one. The lanes of transposes stay as
-         they were made because [pm_cast_const] has cast the constants that
-         number them, and a fold takes a lane by a bare one: this comes after
-         it. *)
-      if split == sink then sink
-      else
-        rewrite () (Shape.symbolic_simple ++ Vectors.pm_constants) split
-        |> rewrite_once () Uop_weak.pm_cast_const
+    if Renderer.selects ren then Simplify.pinned branched sink else sink
   in
   (* hardware ranges are no longer loops; preserve their already lowered
      bounds *)

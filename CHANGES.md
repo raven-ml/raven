@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel's store or call runs once per trip of its loop where the value or
+  place it takes turns out the same on every trip. It could run once, even in a
+  loop of no trip, and leave a wrong value.
 - With `MACHINE_CODE=1`, a kernel that takes the least of a vector and one
   constant compiles, where it was refused. So do, on x86-64, a selection of
   constants by an integer and a float comparison joined, and a lane of floats'

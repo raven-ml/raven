@@ -164,6 +164,13 @@ let innermost u =
 let loads u =
   List.filter is_load (Nodes.to_list (backward_slice_with_self ~calls:Skip u))
 
+(* The loads that compute where the place [at] is in its storage. *)
+let rec address_loads at =
+  match (op at, src at) with
+  | (Op.Cast | Op.Bitcast), at :: _ -> address_loads at
+  | (Op.Index | Op.Shrink), _ :: offsets -> List.concat_map loads offsets
+  | _ -> []
+
 (* Whether a wrong prediction of each trip's gate costs less than the work that
    the branch skips, or is not expected: the gate is the same on each trip of
    the innermost loop, follows from its count, or tells whether the place stored
@@ -171,7 +178,7 @@ let loads u =
 let pays nodes { members; clauses; skipped; _ } =
   let places =
     List.filter (fun u -> is_store u && skipped u) nodes
-    |> List.concat_map (fun st -> loads (nth st 0))
+    |> List.concat_map (fun st -> address_loads (nth st 0))
   in
   let is_unforeseen x =
     let changes r = Nodes.mem r (ranges x) in
@@ -213,12 +220,6 @@ let candidates sink nodes =
   |> List.to_seq |> Seq.filter_map branch
 
 (* Making a branch *)
-
-(* The address [at] known only once the range [r] starts. *)
-let rec pin_address r at =
-  match op at with
-  | Op.Index | Op.Shrink -> with_first at (after (nth at 0) [ r ])
-  | _ -> with_first at (pin_address r (nth at 0))
 
 (* The range that runs once where [clauses] hold, in the loops [within], after
    the nodes [before]. *)
@@ -293,7 +294,7 @@ let apply sink nodes axis { members; clauses; owned; skipped } =
     else
       let u' = given ~left u srcs in
       if (is_load u || is_store u) && not (in_loop u) then
-        with_first u' (pin_address once (nth u' 0))
+        with_first u' (at_storage (fun s -> after s [ once ]) (nth u' 0))
       else u'
   in
   List.iter (fun u -> if owned u then Tbl.replace made u (make u)) nodes;
