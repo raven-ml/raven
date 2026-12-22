@@ -318,9 +318,9 @@ let port_address = function
       let i, g = Option.value ~default:first (List.find_opt ipv4_mapped gs) in
       Ok (Some i, Gid g)
 
-let make (p : Path.t) =
-  guarded "make" @@ fun () ->
-  let attempt () =
+(* Nothing allocates before the handler that closes [p]. *)
+let nic_of (p : Path.t) =
+  match
     let module R = D.Ucontext_resp in
     let req =
       Uverbs.encode D.Ucontext_req.sizeof
@@ -375,8 +375,7 @@ let make (p : Path.t) =
           cqs = [];
           qps = [];
         }
-  in
-  match attempt () with
+  with
   | Ok _ as r -> r
   | Error e ->
       p.close ();
@@ -384,6 +383,8 @@ let make (p : Path.t) =
   | exception e ->
       p.close ();
       raise e
+
+let make p = guarded "make" @@ fun () -> nic_of p
 
 (* Each step leaves nothing for a later close to do again, so that one an
    exception ended is finished by the next. *)
@@ -440,7 +441,7 @@ let open_under ~root name =
     else Error (strf "%s: the %s driver does not hold it" name mlx5_driver)
   in
   let* p = Uverbs.open_ ~root name in
-  make p
+  nic_of p
 
 let open_ name = open_under ~root:"/" name
 

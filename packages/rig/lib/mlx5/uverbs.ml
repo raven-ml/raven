@@ -746,45 +746,50 @@ let open_ ~root name =
       ~none:(strf "%s: no verbs file" name)
       (verbs_file root name)
   in
-  let* fd =
-    guard path (fun () -> Unix.openfile path [ O_RDWR; O_CLOEXEC ] 0)
-  in
-  let* driver =
-    match driver_id name with
-    | d -> Ok d
-    | exception Unix.Unix_error (e, _, _) ->
-        Unix.close fd;
-        Error (strf "%s: its driver's id: %s" name (Unix.error_message e))
-  in
-  let f =
-    {
-      fd;
-      driver;
-      root;
-      name;
-      pd = 0;
-      async = -1;
-      channel = -1;
-      closed = false;
-      maps = Atomic.make [];
-      counts = Atomic.make [];
-      completions = pending comp_size;
-      asyncs = pending async_size;
-    }
-  in
-  Ok
-    {
-      Path.name;
-      bus;
-      page = Rig_edge_primitive.page_bytes ();
-      context = context f;
-      map = map f;
-      register = register f;
-      cq = cq f;
-      qp = qp f;
-      modify = modify f;
-      destroy = destroy f;
-      wait = wait f;
-      reported = (fun () -> reported f);
-      close = close f;
-    }
+  match Unix.openfile path [ O_RDWR; O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (e, _, _) ->
+      Error (strf "%s: %s" path (Unix.error_message e))
+  | fd -> (
+      match
+        let driver = driver_id name in
+        let f =
+          {
+            fd;
+            driver;
+            root;
+            name;
+            pd = 0;
+            async = -1;
+            channel = -1;
+            closed = false;
+            maps = Atomic.make [];
+            counts = Atomic.make [];
+            completions = pending comp_size;
+            asyncs = pending async_size;
+          }
+        in
+        Ok
+          {
+            Path.name;
+            bus;
+            page = Rig_edge_primitive.page_bytes ();
+            context = context f;
+            map = map f;
+            register = register f;
+            cq = cq f;
+            qp = qp f;
+            modify = modify f;
+            destroy = destroy f;
+            wait = wait f;
+            reported = (fun () -> reported f);
+            close = close f;
+          }
+      with
+      | opened -> opened
+      | exception e -> (
+          Unix.close fd;
+          match e with
+          | Unix.Unix_error (why, _, _) ->
+              Error
+                (strf "%s: its driver's id: %s" name (Unix.error_message why))
+          | e -> reraise e))
