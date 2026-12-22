@@ -360,14 +360,21 @@ module Strings = Hashtbl.Make (String)
 module Floats = Hashtbl.Make (Float)
 
 (* Constructor and field order decide ties: family, skip, step preference,
-   coarsest step first where it varies, then offset. *)
+   coarsest step first where it varies, then offset. Powers come before decimal
+   steps, whose minor ticks crowd at the ends of a log or symlog axis. *)
 type order =
+  | Powers of int * int
+  | Signed_powers of int
   | Decimal of int * int * int * int
-  | Powers of int * int * int
-  | Signed_powers of int * int
   | Calendar of int * int * int * int
 
+(* What an axis owes its reader before any score, best first: two labels, which
+   give its scale, and the origin among them if the domain holds it; two labels;
+   one. *)
+type rank = Origin | Two | One
+
 type 'd best = {
+  rank : rank;
   score : float;
   n : int;
   key : order;
@@ -382,11 +389,13 @@ type 'd search = {
   norm : 'd -> float;
   length : float;
   rho_t : float;
+  most : float; (* No more ticks than this have labels apart. *)
   locale : Locale.t;
   notation : Decimal.notation option;
   extent : string -> float;
   shortest : float -> Decimal.t;
   value : Steps.step -> int -> float;
+  origin : ('d -> bool) option;
   mutable best : 'd best option;
 }
 
@@ -408,19 +417,27 @@ let most_ticks = 100.
    the multiples of [0.02]. *)
 let most_aimed = most_ticks /. 2.
 
-(* [beats st score n key] is [true] iff a candidate of [n] ticks, [score] and
-   order [key] is better than the best so far. *)
-let beats st score n key =
+(* [beats st rank score n key] is [true] iff a candidate of [n] ticks, [rank],
+   [score] and order [key] is better than the best so far. *)
+let beats st rank score n key =
   match st.best with
   | None -> true
   | Some b ->
-      score > b.score
-      || score = b.score
-         && (n < b.n || (n = b.n && Stdlib.compare key b.key < 0))
+      let c = Stdlib.compare rank b.rank in
+      c < 0
+      || c = 0
+         && (score > b.score
+            || score = b.score
+               && (n < b.n || (n = b.n && Stdlib.compare key b.key < 0)))
 
-(* [can_beat st ub] is [true] iff a candidate whose score is at most [ub] may be
-   chosen. *)
-let can_beat st ub = match st.best with None -> true | Some b -> ub >= b.score
+(* [can_beat st rank ub] is [true] iff a candidate of a rank at best [rank] and
+   a score at most [ub] may be chosen. *)
+let can_beat st rank ub =
+  match st.best with
+  | None -> true
+  | Some b ->
+      let c = Stdlib.compare rank b.rank in
+      c < 0 || (c = 0 && ub >= b.score)
 
 (* [density_bound st n] bounds the density of a candidate of at least [n] ticks,
    whose positions span at most [1]. *)
@@ -434,21 +451,14 @@ let w_coverage = 0.2
 let w_density = 0.5
 let score s c d = (w_simplicity *. s) +. (w_coverage *. c) +. (w_density *. d)
 
-(* [worth st s_max n] is [true] iff a candidate of simplicity at most [s_max]
-   and at least [n] ticks may be chosen: its coverage is at most [1]. *)
-let worth st s_max n =
-  n <= most_ticks && can_beat st (score s_max 1. (density_bound st n))
+(* [worth st ~rank s_max n] is [true] iff a candidate of a rank at best [rank],
+   a simplicity at most [s_max] and at least [n] ticks may be chosen: its
+   coverage is at most [1]. *)
+let worth st ?(rank = Origin) s_max n =
+  n <= st.most && can_beat st rank (score s_max 1. (density_bound st n))
 
-(* [skips st ~simplest ~last f] calls [f j] for the skips [j] from [1], up to
-   [last], while a candidate of simplicity [simplest - j] may be chosen. *)
-let skips st ~simplest ?(last = max_int) f =
-  let rec loop j =
-    if j <= last && worth st (simplest -. Float.of_int j) 0. then begin
-      f j;
-      loop (j + 1)
-    end
-  in
-  loop 1
+(* The skips of a family are [1] to [most_skip]. *)
+let most_skip = 10
 
 let overlaps st positions labels =
   let rec loop k =
@@ -476,19 +486,25 @@ let increasing st vs =
    made and measured only for a candidate that would be. *)
 let consider st ~s_term ~key ~minor vs =
   let n = Array.length vs in
-  if n > 0 && Float.of_int n <= most_ticks then begin
+  if n > 0 && Float.of_int n <= st.most then begin
     let vs, positions = increasing st vs in
     let p1 = positions.(0) and pn = positions.(n - 1) in
     let c = 1. -. (50. *. (sq (1. -. pn) +. sq p1)) in
     let rho = if n = 1 then 1. else Float.of_int (n - 1) /. (pn -. p1) in
     let d = 2. -. Float.max (rho /. st.rho_t) (st.rho_t /. rho) in
     let score = score s_term c d in
-    if beats st score n key then
+    let rank =
+      match st.origin with
+      | _ when n = 1 -> One
+      | Some is_origin when not (Array.exists is_origin vs) -> Two
+      | _ -> Origin
+    in
+    if beats st rank score n key then
       let labels, note =
         label ~shortest:st.shortest st.locale st.notation st.s vs
       in
       if not (overlaps st positions labels) then
-        st.best <- Some { score; n; key; positions; labels; note; minor }
+        st.best <- Some { rank; score; n; key; positions; labels; note; minor }
   end
 
 (* [residue i j] is [i] modulo [j > 0], in \[[0];[j - 1]\]. *)
@@ -509,23 +525,22 @@ let skips_to_q j i =
   let rec mantissa n = if n mod 10 = 0 then mantissa (n / 10) else n in
   Array.exists (fun (m, _) -> m = mantissa (j * fst q_steps.(i))) q_steps
 
-(* [decimal_steps st ~v (a, b)] is the search of the decimal steps in two parts:
-   a candidate of one tick, then every other. *)
-let decimal_steps st ~v (a, b) =
+(* [decimal_steps st ~minor (a, b)] is the search of the decimal steps in two
+   parts: a candidate of one tick, then every other. [minor s] is the minor
+   ticks of a candidate whose steps have the parts [s]. *)
+let decimal_steps st ~minor (a, b) =
   let mag = Float.max (Float.abs a) (Float.abs b) in
   let z_top = Float.to_int (Float.floor (Float.log10 mag)) + 2 in
   let half = (b /. 2.) -. (a /. 2.) in
   let ulp = mag -. Float.pred mag in
   let step (m, dk) z = { Steps.m; k = z + dk } in
+  let simplicity i j = 1. -. q_rank i -. Float.of_int j in
+  (* Every step holds zero. A skip that keeps it is a coarser step. *)
+  let rank j = if j > 1 && a <= 0. && 0. <= b then Two else Origin in
   let candidate s j i z r =
     let vs = Steps.multiples ~value:st.value ~skip:j ~offset:r s a b in
-    let minor () =
-      Steps.multiples ~value:st.value
-        (if j > 1 then s else step q_minor_steps.(i) z)
-        a b
-    in
-    let s_term = 1. -. q_rank i -. Float.of_int j +. v vs in
-    consider st ~s_term ~key:(Decimal (j, i, -z, r)) ~minor vs
+    let minor () = minor (if j > 1 then s else step q_minor_steps.(i) z) in
+    consider st ~s_term:(simplicity i j) ~key:(Decimal (j, i, -z, r)) ~minor vs
   in
   (* A lone tick: [j] beyond the multiples of the coarsest power of ten that has
      one in the domain. *)
@@ -553,8 +568,10 @@ let decimal_steps st ~v (a, b) =
          overflow and half a gap can underflow. *)
       let gap = ulp +. Float.succ (st.value s j) in
       let n_lb = (2. *. (half /. gap)) -. 2. in
-      let s_max = 2. -. q_rank i -. Float.of_int j in
-      if worth st s_max n_lb && not (Steps.is_fine s a b) then begin
+      if
+        worth st ~rank:(rank j) (simplicity i j) n_lb
+        && not (Steps.is_fine s a b)
+      then begin
         for r = 0 to j - 1 do
           candidate s j i z r
         done;
@@ -562,69 +579,78 @@ let decimal_steps st ~v (a, b) =
       end
   in
   let search () =
-    skips st ~simplest:2. (fun j ->
-        for i = 0 to Array.length q_steps - 1 do
-          let s_max = 2. -. q_rank i -. Float.of_int j in
-          if skips_to_q j i && worth st s_max 0. then descend j i z_top
-        done)
+    for j = 1 to most_skip do
+      for i = 0 to Array.length q_steps - 1 do
+        if skips_to_q j i && worth st ~rank:(rank j) (simplicity i j) 0. then
+          descend j i z_top
+      done
+    done
   in
   ((fun () -> seed z_top), search)
 
-let powers_family st ~v base (a, b) =
+(* The steps between the exponents of labelled powers: each as [m], in a step [m
+   × 10^z], and the step of its minor ticks in tenths of [10^z]. *)
+let exponent_steps = [ (1, 2); (2, 5); (3, 10); (4, 10); (5, 10); (6, 10) ]
+
+(* [exponent_stepped st ~width ~least ~key ~minor f] considers, for each step
+   [k] of exponents up to [width], the candidate [f k] of at least [least k]
+   ticks, with the minor ticks [minor k m] of the step [m], which divides [k]. A
+   reader counts in any of these steps, so none is simpler than another. *)
+let exponent_stepped st ~width ~least ~key ~minor f =
+  let rec decades p =
+    if p <= width then begin
+      List.iter
+        (fun (m, tenths) ->
+          let k = m * p in
+          if k <= width && worth st 0. (least k) then
+            let minor () = minor k (Int.max 1 (tenths * p / 10)) in
+            consider st ~s_term:0. ~key:(key k) ~minor (f k))
+        exponent_steps;
+      decades (10 * p)
+    end
+  in
+  decades 1
+
+let powers_family st base (a, b) =
   let lb = Float.log base in
   let e_lo = Float.to_int (Float.floor (Float.log a /. lb)) - 1
   and e_hi = Float.to_int (Float.ceil (Float.log b /. lb)) + 1 in
-  (* [multiples ns keep] is the [n × base^i] inside the domain for [n] in [ns]
-     and the exponents [i] that [keep] keeps. *)
-  let multiples ns keep =
+  (* [multiples ns k] is the [n × base^i] inside the domain for [n] in [ns] and
+     the multiples [i] of [k]. *)
+  let multiples ns k =
     Steps.collect (fun push ->
-        for i = e_lo to e_hi do
-          if keep i then
-            List.iter
-              (fun n ->
-                let x = Steps.multiple base n i in
-                if a <= x && x <= b then push x)
-              ns
+        for i = -(-e_lo / k) - 1 to (e_hi / k) + 1 do
+          List.iter
+            (fun n ->
+              let x = Steps.multiple base n (i * k) in
+              if a <= x && x <= b then push x)
+            ns
         done)
   in
-  let all _ = true in
   let integer = Steps.is_integer_base base in
   let by =
     if integer then List.init (Float.to_int base - 2) (fun n -> n + 2) else []
   in
   (* At least [inside] consecutive powers lie in the domain, and a candidate
-     whose least number of ticks [n] already scores too low is not made. *)
+     whose least number of ticks already scores too low is not made. *)
   let inside =
     Float.floor (Float.log b /. lb) -. Float.ceil (Float.log a /. lb) -. 1.
   in
   let form i ns ~minor =
     let per = Float.of_int (List.length ns) in
-    if worth st (2. -. (Float.of_int i /. 2.) -. 1.) (per *. (inside -. 1.))
-    then
-      let vs = multiples ns all in
-      let s_term = 1. -. (Float.of_int i /. 2.) -. 1. +. v vs in
-      consider st ~s_term ~key:(Powers (1, i, 0)) ~minor vs
-  in
-  let powers j =
-    if worth st (2. -. Float.of_int j) (Float.floor (inside /. Float.of_int j))
-    then
-      for r = 0 to j - 1 do
-        let vs = multiples [ 1 ] (fun i -> residue i j = r) in
-        let minor () =
-          if j > 1 then multiples [ 1 ] all else multiples by all
-        in
-        consider st
-          ~s_term:(1. -. Float.of_int j +. v vs)
-          ~key:(Powers (j, 0, r))
-          ~minor vs
-      done
+    let s_term = -.Float.of_int i /. 2. in
+    if worth st s_term (per *. (inside -. 1.)) then
+      consider st ~s_term ~key:(Powers (i, 1)) ~minor (multiples ns 1)
   in
   if base = 10. then
-    form 1 [ 1; 2; 5 ] ~minor:(fun () -> multiples [ 3; 4; 6; 7; 8; 9 ] all);
+    form 1 [ 1; 2; 5 ] ~minor:(fun () -> multiples [ 3; 4; 6; 7; 8; 9 ] 1);
   if by <> [] then form 2 (1 :: by) ~minor:(fun () -> [||]);
-  (* Beyond a skip of [e_hi - e_lo + 1], each offset keeps one power at most, as
-     a smaller skip did. *)
-  skips st ~simplest:2. ~last:(e_hi - e_lo + 1) powers
+  exponent_stepped st
+    ~width:(e_hi - e_lo + 1)
+    ~least:(fun k -> Float.floor (inside /. Float.of_int k))
+    ~key:(fun k -> Powers (0, k))
+    ~minor:(fun k m -> if k = 1 then multiples by 1 else multiples [ 1 ] m)
+    (multiples [ 1 ])
 
 (* [signed_exponents c (a, b) sign] is the exponents [i], increasing, of the
    powers of ten of magnitude at least [c] whose values [sign × 10^i] lie in
@@ -648,7 +674,19 @@ let signed_powers (a, b) ~pos ~neg keep =
          List.map Steps.pow10 (List.filter keep pos);
        ])
 
-let signed_family st ~v c (a, b) =
+(* [signed_parts c (a, b)] is the powers that stand for the parts of a decimal
+   step where these would all lie at the ends of the axis: about ten of a sign,
+   evenly apart from the greatest down. *)
+let signed_parts c (a, b) =
+  let pos = signed_exponents c (a, b) 1. in
+  let neg = signed_exponents c (a, b) (-1.) in
+  let all = pos @ neg in
+  let last = List.fold_left Int.max min_int all in
+  let first = List.fold_left Int.min last all in
+  let apart = 1 + ((last - first) / 10) in
+  signed_powers (a, b) ~pos ~neg (fun i -> (last - i) mod apart = 0)
+
+let signed_family st c (a, b) =
   let pos = signed_exponents c (a, b) 1. in
   let neg = signed_exponents c (a, b) (-1.) in
   let width =
@@ -656,16 +694,13 @@ let signed_family st ~v c (a, b) =
     | [] -> 1
     | first :: _ as l -> List.nth l (List.length l - 1) - first + 1
   in
-  let values = signed_powers (a, b) ~pos ~neg in
-  skips st ~simplest:2. ~last:width (fun j ->
-      for r = 0 to j - 1 do
-        let vs = values (fun i -> residue i j = r) in
-        let minor () = if j > 1 then values (fun _ -> true) else [||] in
-        consider st
-          ~s_term:(1. -. Float.of_int j +. v vs)
-          ~key:(Signed_powers (j, r))
-          ~minor vs
-      done)
+  let powers keep = signed_powers (a, b) ~pos ~neg keep in
+  exponent_stepped st ~width
+    ~least:(fun _ -> 0.)
+    ~key:(fun k -> Signed_powers k)
+    ~minor:(fun _ m -> powers (fun i -> i mod m = 0))
+    (* [c] ends the linear part around zero, too near zero for a label. *)
+    (fun k -> powers (fun i -> i mod k = 0 && Steps.pow10 i > c))
 
 let calendar_family st tz ((a : Time.t), (b : Time.t)) =
   let steps = Steps.time_steps in
@@ -733,7 +768,9 @@ let calendar_family st tz ((a : Time.t), (b : Time.t)) =
     done
   in
   seed (count - 1);
-  skips st ~simplest:1. intervals
+  for j = 1 to most_skip do
+    intervals j
+  done
 
 (* Density references *)
 
@@ -850,17 +887,37 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
     in
     Steps.value ~exact
   in
+  (* A label has a digit or is wider than one, so more ticks than fit with a
+     digit each overlap. Without this bound an axis too short for two labels
+     would have its search label every step of up to [most_ticks] ticks. *)
+  let most =
+    let digit d = extent (string_of_int d) in
+    let least = List.fold_left Float.min infinity (List.init 10 digit) in
+    if least > 0. then Float.min most_ticks (Float.floor (length /. least) +. 2.)
+    else most_ticks
+  in
+  (* What a reader counts from, if the domain holds it: [0.], or [1.] on a log
+     scale, which has no zero. *)
+  let origin : (d -> bool) option =
+    match Scale.domain s with
+    | Floats (a, b) ->
+        let o = match Scale.transform s with Log _ -> 1. | _ -> 0. in
+        if a <= o && o <= b then Some (Float.equal o) else None
+    | Instants _ | Categories _ -> None
+  in
   let st =
     {
       s;
       norm = Scale.normalize s;
       length;
       rho_t = 1.;
+      most;
       locale;
       notation;
       extent;
       shortest;
       value;
+      origin;
       best = None;
     }
   in
@@ -907,8 +964,6 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
   match Scale.domain s with
   | Floats (a, b) ->
       let tf = Scale.transform s in
-      let one = match tf with Log _ -> 1. | _ -> 0. in
-      let v vs = if Array.exists (Float.equal one) vs then 1. else 0. in
       let reference () =
         match tf with
         | Linear | Pow _ | Custom _ -> decimal_reference a b
@@ -918,12 +973,18 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
       continuous a reference (fun st ->
           (* A lone tick, then the powers, bound the decimal steps; the order
              keys keep ties as the order of candidates states. *)
-          let seed, search = decimal_steps st ~v (a, b) in
+          let minor part =
+            match tf with
+            | Symlog c when st.value part 1 > c -> signed_parts c (a, b)
+            | Linear | Pow _ | Custom _ | Log _ | Symlog _ ->
+                Steps.multiples ~value:st.value part a b
+          in
+          let seed, search = decimal_steps st ~minor (a, b) in
           seed ();
           (match tf with
           | Linear | Pow _ | Custom _ -> ()
-          | Log base -> powers_family st ~v base (a, b)
-          | Symlog c -> signed_family st ~v c (a, b));
+          | Log base -> powers_family st base (a, b)
+          | Symlog c -> signed_family st c (a, b));
           search ())
   | Instants (a, b) ->
       let tz = Scale.tz_offset_s s in

@@ -301,17 +301,17 @@ let axes () =
     linear [0.62;0.97] at 180: 0.65 0.75 0.85 0.95, 3 minor
     log [1;1000] at 300: 1 2 5 10 20 50 100 200 500 1000, 18 minor
     log [1;1000] at 3000: 1 2 3 4 5 6 7 8 9 10 20 30 40 50 60 70 80 90 100 200 300 400 500 600 700 800 900 1000, 0 minor
-    log [1;1e6] at 200: 10⁰ 10² 10⁴ 10⁶, 3 minor
+    log [1;1e6] at 200: 10⁰ 10³ 10⁶, 4 minor
     log [0.01;100] at 500: 0.01 0.02 0.05 0.1 0.2 0.5 1 2 5 10 20 50 100, 24 minor
     log [2;8] at 300: 2 3 4 5 6 7 8, 24 minor
-    log [10;1e9] at 150: 10¹ 10⁵ 10⁹, 6 minor
+    log [10;1e9] at 150: 10³ 10⁶ 10⁹, 6 minor
     log [1;1e9] at 800: 10⁰ 10¹ 10² 10³ 10⁴ 10⁵ 10⁶ 10⁷ 10⁸ 10⁹, 72 minor
     log [1;1e12] at 300: 10⁰ 10² 10⁴ 10⁶ 10⁸ 10¹⁰ 10¹², 6 minor
-    log [1e-300;1e300] at 500: 10⁻²⁹⁴ 10⁻²⁴⁵ 10⁻¹⁹⁶ 10⁻¹⁴⁷ 10⁻⁹⁸ 10⁻⁴⁹ 10⁰ 10⁴⁹ 10⁹⁸ 10¹⁴⁷ 10¹⁹⁶ 10²⁴⁵ 10²⁹⁴, 588 minor
+    log [1e-300;1e300] at 500: 10⁻³⁰⁰ 10⁻²⁰⁰ 10⁻¹⁰⁰ 10⁰ 10¹⁰⁰ 10²⁰⁰ 10³⁰⁰, 24 minor
     log [1;10] at 300: 1 2 3 4 5 6 7 8 9 10, 36 minor
     log [1;100] at 1500: 1 2 3 4 5 6 7 8 9 10 20 30 40 50 60 70 80 90 100, 0 minor
     log 2 [1;1024] at 300: 2⁰ 2¹ 2² 2³ 2⁴ 2⁵ 2⁶ 2⁷ 2⁸ 2⁹ 2¹⁰, 0 minor
-    log 2 [0.5;64] at 120: 2⁰ 2² 2⁴ 2⁶, 4 minor
+    log 2 [0.5;64] at 120: 2⁰ 2³ 2⁶, 5 minor
     log 3 [1;81] at 300: 3⁰ 3¹ 3² 3³ 3⁴, 4 minor
     log 3 [1;81] at 1500: 1 6 11 16 21 26 31 36 41 46 51 56 61 66 71 76 81, 64 minor
     log 16 [1;4096] at 300: 16⁰ 16¹ 16² 16³, 42 minor
@@ -319,14 +319,14 @@ let axes () =
     log 16 [1;256] at 4000: 16⁰ 2×16⁰ 3×16⁰ 4×16⁰ 5×16⁰ 6×16⁰ 7×16⁰ 8×16⁰ 9×16⁰ 10×16⁰ 11×16⁰ 12×16⁰ 13×16⁰ 14×16⁰ 15×16⁰ 16¹ 2×16¹ 3×16¹ 4×16¹ 5×16¹ 6×16¹ 7×16¹ 8×16¹ 9×16¹ 10×16¹ 11×16¹ 12×16¹ 13×16¹ 14×16¹ 15×16¹ 16², 0 minor
     log e [1;100] at 300: e⁰ e¹ e² e³ e⁴, 0 minor
     symlog [-1;1] at 60: −1 0 1, 8 minor
-    symlog [-10;10] at 100: −10 0 10, 8 minor
-    symlog [-1000;1000] at 300: −1000 −100 −10 −1 0 1 10 100 1000, 0 minor
-    symlog [0;1e4] at 300: 0 1 10 100 1,000 10,000, 0 minor
-    symlog [-1e4;0] at 200: −10,000 −100 −1 0, 2 minor
-    symlog [-1e5;1e3] at 500: −10⁵ −10³ −10¹ 0 10¹ 10³, 5 minor
-    symlog [-0.00776;83771] at 172.6: 0 1 100 10,000, 2 minor
+    symlog [-10;10] at 100: −10 0 10, 2 minor
+    symlog [-1000;1000] at 300: −1000 −100 −10 0 10 100 1000, 2 minor
+    symlog [0;1e4] at 300: 0 10 100 1,000 10,000, 1 minor
+    symlog [-1e4;0] at 200: −10,000 −100 0, 3 minor
+    symlog [-1e5;1e3] at 500: −10⁵ −10⁴ −10³ −10² −10¹ 0 10¹ 10² 10³, 2 minor
+    symlog [-0.00776;83771] at 172.6: 0 100 10,000, 3 minor
     symlog 10 [-50;50] at 300: −40 −20 0 20 40, 16 minor
-    symlog 10 [-1e6;1e6] at 400: −10⁶ −10⁴ −10² 0 10² 10⁴ 10⁶, 6 minor
+    symlog 10 [-1e6;1e6] at 400: −10⁶ −10⁵ −10⁴ −10³ −10² 0 10² 10³ 10⁴ 10⁵ 10⁶, 2 minor
     a year at 400: Jan (2026) Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec, 0 minor
     three days at 300: 2 (Mar 2026) 3 4 5, 9 minor
     an hour at 200: 11:00 (2 Mar) 11:30 12:00, 10 minor
@@ -481,17 +481,19 @@ let choose =
           invalid (fun () ->
               Ticks.choose ~notation:Si ~length:100. ~measure (Scale.time ())));
       test "chosen ticks of axes of every kind match their baseline" axes;
-      test "a wide symlog axis skips exponents from an offset" (fun () ->
+      test "a wide symlog axis labels every power past its linear part"
+        (fun () ->
           let s = Scale.symlog ~domain:(-1e6, 1e9) () in
           expect
             (Format.asprintf "%a" Ticks.pp
                (Ticks.choose ~length:600. ~measure s))
           @@ __POS_OF__
                {|
-            (ticks (0.0666664 "−10⁵") (0.199971 "−10³") (0.330574 "−10¹") (0.4 "0")
-             (0.469426 "10¹") (0.600029 "10³") (0.733334 "10⁵") (0.866667 "10⁷")
-             (1 "10⁹")
-             (minor 0 0.13333 0.266379 0.379931 0.420069 0.533621 0.66667 0.8 0.933333))
+            (ticks (0 "−10⁶") (0.0666664 "−10⁵") (0.13333 "−10⁴") (0.199971 "−10³")
+             (0.266379 "−10²") (0.330574 "−10¹") (0.4 "0") (0.469426 "10¹")
+             (0.533621 "10²") (0.600029 "10³") (0.66667 "10⁴") (0.733334 "10⁵")
+             (0.8 "10⁶") (0.866667 "10⁷") (0.933333 "10⁸") (1 "10⁹")
+             (minor 0.379931 0.420069))
             |});
       test "a day takes ticks six hours apart" (fun () ->
           let s =
@@ -569,9 +571,175 @@ let steps s (a, b) (t : Ticks.t) =
   in
   loop (List.map value (positions t))
 
+(* What the labels of a linear axis across zero may hold, best first. *)
+type held = Zero_and_another | Two | One
+
+let held =
+  Testable.make ~equal:( = ) ~pp:(fun ppf h ->
+      Format.pp_print_string ppf
+        (match h with
+        | Zero_and_another -> "zero and another label"
+        | Two -> "two labels"
+        | One -> "one label"))
+
+(* The best that fits an axis [length] long over [[a;b]], by trying every
+   decimal step of at most a hundred multiples, with every skip up to ten that
+   makes it another such step, from every offset. *)
+let best_held s (a, b) length =
+  let mantissa n =
+    let rec go n = if n mod 10 = 0 then go (n / 10) else n in
+    go n
+  in
+  let top =
+    Float.to_int
+      (Float.floor (Float.log10 (Float.max (Float.abs a) (Float.abs b))))
+    + 1
+  in
+  let best = ref One in
+  let consider vs =
+    let t = Ticks.of_values s vs in
+    if List.length t.major > 1 && fits length t then
+      if List.mem (Scale.normalize s 0.) (positions t) then
+        best := Zero_and_another
+      else if !best = One then best := Two
+  in
+  let step m k =
+    let q = float_of_string (Printf.sprintf "%de%d" m k) in
+    let i0 = Float.to_int (Float.ceil (a /. q))
+    and i1 = Float.to_int (Float.floor (b /. q)) in
+    let n = i1 - i0 + 1 in
+    if n <= 100 then
+      for j = 1 to 10 do
+        if List.mem (mantissa (j * m)) [ 1; 2; 5; 25 ] then
+          for r = 0 to j - 1 do
+            consider
+              (Array.init
+                 (Int.max 0 ((n - r + j - 1) / j))
+                 (fun i ->
+                   float_of_string
+                     (Printf.sprintf "%de%d" ((i0 + r + (i * j)) * m) k)))
+          done
+      done
+  in
+  for k = top downto top - 5 do
+    List.iter
+      (fun (m, dk) -> step m (k + dk))
+      [ (1, 0); (5, 0); (2, 0); (25, -1) ]
+  done;
+  !best
+
+let held_law ((lo, hi), length) =
+  let s = linear (-.lo) hi in
+  let t = Ticks.choose ~length ~measure s in
+  let chosen =
+    match positions t with
+    | [ _ ] -> One
+    | ps when List.mem (Scale.normalize s 0.) ps -> Zero_and_another
+    | _ -> Two
+  in
+  let best = best_held s (-.lo, hi) length in
+  cover "zero and another label fit" (best = Zero_and_another);
+  cover "only two others fit" (best = Two);
+  cover "one label fits" (best = One);
+  equal held best chosen
+
+(* The exponents of the ticks of a log axis over many decades. *)
+let exponents s t =
+  List.map
+    (fun p ->
+      Float.to_int (Float.round (Float.log10 (Option.get (Scale.invert s p)))))
+    (positions t)
+
+let exponents_law ((e, decades), length) =
+  let s = Scale.log ~domain:(10. ** e, 10. ** (e +. decades)) () in
+  match exponents s (Ticks.choose ~length ~measure s) with
+  | e0 :: (e1 :: _ as rest) ->
+      let k = e1 - e0 in
+      greater int ~than:0 k;
+      cover "every power" (k = 1);
+      cover "a step of tens" (k >= 10);
+      let rec mantissa k = if k mod 10 = 0 then mantissa (k / 10) else k in
+      mem int (mantissa k) [ 1; 2; 3; 4; 5; 6 ];
+      equal int 0 (e0 mod k);
+      ignore
+        (List.fold_left
+           (fun e e' ->
+             equal int (e + k) e';
+             e')
+           e0 rest)
+  | _ -> ()
+
 let candidates =
   group "candidates"
     [
+      prop "two labels come first, and zero is one of them if it fits"
+        ~examples:[ ((25., 25.), 30.); ((25., 25.), 60.); ((25., 25.), 15.) ]
+        (Gen.pair
+           (Gen.map
+              (fun (e, (a, b)) -> (a *. (10. ** e), b *. (10. ** e)))
+              (Gen.pair (Gen.float_range (-3.) 4.)
+                 (Gen.pair (Gen.float_range 0.01 1.) (Gen.float_range 0.01 1.))))
+           (Gen.float_range 15. 80.))
+        held_law;
+      (* A length at which ten decades have no room for three labels each. *)
+      prop
+        "the exponents of a long log axis are multiples of 1 to 6 times a \
+         power of ten"
+        (Gen.pair
+           (Gen.one_of
+              [
+                Gen.pair (Gen.float_range (-12.) 0.) (Gen.float_range 10. 14.);
+                Gen.pair (Gen.float_range (-300.) 0.) (Gen.float_range 12. 300.);
+              ])
+           (Gen.float_range 80. 600.))
+        exponents_law;
+      test "a short log axis has labels near both its ends" (fun () ->
+          (* A small panel's y axis: a label is 16 high, and [ρt] is [72 / 16 /
+             2 - 1 = 1.25] intervals. The step [6] covers all but a decade, and
+             the step [10] leaves out three. *)
+          let s = Scale.log ~domain:(1e-13, 1.) () in
+          equal (list string)
+            [ "10⁻¹²"; "10⁻⁶"; "10⁰" ]
+            (labels
+               (Ticks.choose ~length:72. ~spacing:35. ~measure:(fun _ -> 16.) s)));
+      test "the minor ticks of a symlog axis are powers" (fun () ->
+          (* The ends and zero are multiples of a million too, whose fifths
+             would crowd at the ends. *)
+          let s = Scale.symlog ~domain:(-1e6, 1e6) () in
+          let t = Ticks.choose ~length:70. ~measure s in
+          equal (list string) [ "−10⁶"; "0"; "10⁶" ] (labels t);
+          let powers = [ 1.; 10.; 100.; 1e3; 1e4; 1e5 ] in
+          equal (list float_exact)
+            (List.map (Scale.normalize s)
+               (List.rev_map Float.neg powers @ powers))
+            t.minor);
+      cases "the minor ticks of a short symlog axis of many decades are powers:"
+        ~id:(fun (hi, _) -> Printf.sprintf "to %g" hi)
+        [
+          (1e9, List.init 9 Fun.id);
+          (1e12, [ 0; 2; 4; 6; 8; 10 ]);
+          (1e90, List.init 9 (fun i -> 10 * i));
+        ]
+        (fun (hi, exponents) ->
+          let s = Scale.symlog ~domain:(-.hi, hi) () in
+          let t = Ticks.choose ~length:70. ~measure s in
+          equal int 3 (List.length t.major);
+          let powers =
+            List.map
+              (fun i -> float_of_string (Printf.sprintf "1e%d" i))
+              exponents
+          in
+          equal (list float_exact)
+            (List.map (Scale.normalize s)
+               (List.rev_map Float.neg powers @ powers))
+            t.minor);
+      test "a symlog axis labels no power of its linear part" (fun () ->
+          let s = Scale.symlog ~domain:(-100., 100.) () in
+          let t = Ticks.choose ~length:400. ~measure s in
+          equal (list string) [ "−100"; "−10"; "0"; "10"; "100" ] (labels t);
+          equal (list float_exact)
+            [ Scale.normalize s (-1.); Scale.normalize s 1. ]
+            t.minor);
       prop "every step of a linear axis is 1, 2, 2.5 or 5 times a power of ten"
         (Gen.quad
            (Gen.float_range (-1e4) 1e4)
@@ -693,7 +861,7 @@ let candidates =
           equal (list string)
             (List.init ((n + k - 1) / k) (fun i -> names.(i * k)))
             (labels (Ticks.choose ~length:1e7 ~measure s)));
-      test "a tick at 1 counts for the simplicity of a log axis" (fun () ->
+      test "a log axis across 1 has a tick there" (fun () ->
           let t =
             Ticks.choose ~length:900.
               ~measure:(fun l -> (8. *. Float.of_int (String.length l)) +. 4.)
@@ -716,11 +884,10 @@ let candidates =
         (fun () ->
           (* [m] is [50], so [ρt = 49]. The odd integers, 202 ticks, are more
              than an axis has. The powers with their multiples by [2] to [9], 22
-             ticks, have [1] among them, a simplicity of [0], full coverage and
-             a density of [2 - 49/21.03], and score [0.03]. Every other multiple
-             of [2.5] from [2.5] has a simplicity of [-2] and a coverage of
-             [-0.17], and scores [-0.50]; every fifth integer from [1] has a
-             simplicity of [-3] and scores [-0.37]. *)
+             ticks, have a simplicity of [-1], full coverage and a density of [2
+             - 49/21.03], and score [-0.22]. Every fifth integer from [1] has a
+             simplicity of [-4] and scores [-0.62]. Every other multiple of
+             [2.5] from [2.5] leaves out [1]. *)
           let t =
             Ticks.choose ~length:1e6 ~measure (Scale.log ~domain:(1., 403.) ())
           in

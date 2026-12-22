@@ -672,6 +672,9 @@ New:
   wraps into rows. `rect ~stack` and `area ~stack` stack bars and areas.
   Scales are linear, log, symlog, pow, custom, band and temporal, and a
   temporal axis ticks at calendar boundaries.
+- An axis has two labels or more wherever two fit, and labels zero, or 1 on a
+  log scale, wherever its range holds it and another label fits beside it. A
+  log axis of many decades steps by whole exponents, as 1, 10³, 10⁶.
 - A solid `line` without fill, straight or stepped, of more than four rows per
   pixel column is reduced with nx before its rows are read. Each column keeps
   its first, last, lowest and highest row. A `dot` mark of more than 20,000

@@ -96,8 +96,9 @@ val of_values :
 (** {2:candidates Candidates}
 
     A candidate is a set of guide values inside the domain, drawn from one of
-    these families, each with a skip [j >= 1] that keeps every [j]th value, from
-    an offset [r] in \[[0];[j - 1]\]:
+    these families. Decimal steps and calendar intervals have a skip [j] from
+    [1] to [10] that keeps every [j]th value, from an offset [r] in
+    \[[0];[j - 1]\]:
     - {b Decimal steps}, on linear, pow, custom, symlog and log scales: the
       multiples inside the domain of a step [q × 10^z], for [q] in [Q], that is
       [1], [5], [2] and [2.5] in this order of preference, and an integer [z],
@@ -111,16 +112,20 @@ val of_values :
       on \[[1e17];[1e17 + 32]\], whose floats are 16 apart, the step [10] gives
       ticks at the positions [0], [0.5] and [1] that read [0], [20] and [30]
       against the note [+10¹⁷].
-    - {b Powers}, on log scales of base [b]: the integer powers [b^i] inside the
-      domain; for [j = 1] also the powers with their multiples by [2] and [5],
-      in base [10], and with their multiples by every integer from [2] to
-      [b - 1], in an {{!Scale.log}integer base}. In base [10], [10^i] is the
-      float nearest it and [n × 10^i] a decimal multiple; in another base [b^i]
-      is [Float.pow b (float i)] and [n × b^i] is
-      [float n *. Float.pow b (float i)].
+    - {b Powers}, on log scales of base [b]: the powers [b^i] inside the domain
+      whose exponents are multiples of a {e step of exponents}, that is an
+      integer from [1] to [6] times a power of ten; every power with its
+      multiples by [2] and [5], in base [10]; and every power with its multiples
+      by every integer from [2] to [b - 1], in an {{!Scale.log}integer base}. In
+      base [10], [10^i] is the float nearest it and [n × 10^i] a decimal
+      multiple; in another base [b^i] is [Float.pow b (float i)] and [n × b^i]
+      is [float n *. Float.pow b (float i)].
     - {b Signed powers}, on symlog scales of constant [c]: [0.] if it is inside
-      the domain, and the powers of ten and their negations of magnitude at
-      least [c] inside the domain.
+      the domain, and the powers of ten and their negations inside the domain,
+      of magnitude greater than [c], whose exponents are multiples of a step of
+      exponents. The powers no greater than [c] lie in the linear part of the
+      scale: [c] is about a third of a decade from [0.], where the powers past
+      it are a decade apart.
     - {b Calendar intervals}, on temporal scales: the boundaries inside the
       domain, at the scale's offset, of one of the
       {{!Scale.section-time_intervals}time intervals}.
@@ -131,20 +136,29 @@ val of_values :
     cannot take in on one axis, however long, or if two adjacent labels, centred
     on their ticks, overlap: [(p_(k+1) - p_k) × length < (e_k + e_(k+1)) / 2]
     for their positions [p_k] and extents [e_k]. A candidate of one tick is
-    never discarded, and every family has one on a domain that is not constant
-    and whose values normalise, so a candidate is always chosen.
+    never discarded, and a domain that is not constant and whose values
+    normalise always has one, so a candidate is always chosen.
 
     On a band scale the candidate is the stride of the least [k] that is not
-    discarded: a reader cannot place a category between two labels. Otherwise
-    the candidate chosen balances, as Talbot, Lin and Hanrahan score it, its
-    {e simplicity} (a preferred step, a small skip, and [0.] among the ticks,
-    [1.] on a log scale), its {e coverage} of the domain by the span of its
-    ticks, and its {e density}, near the lesser of two numbers of ticks: the
-    number whose labels fill half the axis, but no more than fifty, half the
-    most an axis has, so that a candidate discarded for its number of ticks is
-    more than twice as dense as aimed for; and the number [spacing] apart from
-    one end of the axis to the other. The labels that fill the axis are those of
-    about ten values of the scale's family inside the domain:
+    discarded: a reader cannot place a category between two labels.
+
+    On any other scale two labels are the fewest that show what a length along
+    the axis is worth, and a reader compares values with an {e origin}: [0.], or
+    [1.] on a log scale. So [choose] takes, of the candidates not discarded,
+    + those of two ticks or more that hold the origin, if the domain does;
+    + if there is none, those of two ticks or more;
+    + if there is none, those of one tick.
+
+    Of these, it takes the one that balances best, as Talbot, Lin and Hanrahan
+    score it, its {e simplicity} (a preferred decimal step or calendar interval
+    and a small skip, every step of exponents being as simple), its {e coverage}
+    of the domain by the span of its ticks, and its {e density}, near the lesser
+    of two numbers of ticks: the number whose labels fill half the axis, but no
+    more than fifty, half the most an axis has, so that a candidate discarded
+    for its number of ticks is more than twice as dense as aimed for; and the
+    number [spacing] apart from one end of the axis to the other. The labels
+    that fill the axis are those of about ten values of the scale's family
+    inside the domain:
     - on linear, pow and custom scales, the multiples of the decimal step for a
       tenth of the domain's length, the step its nice domain rounds to
       ({!Scale.section-nice});
@@ -164,11 +178,13 @@ val of_values :
       interval its nice domain rounds to.
 
     Of candidates that score the same, [choose] takes the one of fewest ticks,
-    then of the family listed first above, then of the least skip [j], then: of
+    then of powers, signed or not, before decimal steps, whose minor ticks crowd
+    at the ends of a log or symlog axis, then of the least skip [j], then: of
     decimal steps, the earliest [q] in [Q], then the coarsest step; of powers,
-    the powers alone, then with their multiples by [2] and [5], then with every
-    multiple; of calendar intervals, the least multiple of its unit, then the
-    coarsest interval; and last, of the least offset [r]. The search makes
+    the powers alone, of the least step of exponents, then with their multiples
+    by [2] and [5], then with every multiple; of signed powers, the least step
+    of exponents; of calendar intervals, the least multiple of its unit, then
+    the coarsest interval; and last, of the least offset [r]. The search makes
     candidates of a number of ticks bounded whatever [length]. *)
 
 (** {1:labels Labels}
@@ -266,11 +282,19 @@ val of_values :
     family of the chosen candidate, they are:
     - decimal steps: the multiples the skip leaves out if [j > 1]; otherwise the
       step divided into [5] parts for [q] in [1], [2.5] and [5], and into [4]
-      parts for [q = 2];
-    - powers: the powers the skip leaves out if [j > 1]; otherwise, in an
+      parts for [q = 2]. On a symlog scale of constant [c], parts greater than
+      [c] would lie at the ends of the axis alone, and the powers of magnitude
+      at least [c] are the minor ticks: every one if their exponents span
+      [n < 10], and otherwise one in [1 + n / 10], counted from the greatest
+      down;
+    - powers: if the step of exponents is greater than [1], the powers whose
+      exponents are multiples of the step of exponents that divides it into two
+      to six parts: [1] for a step up to [6], [2] for [10], [5] for [20], and
+      [10] for [30] to [60], and so on; otherwise, in an
       {{!Scale.log}integer base} [b], the multiples by [2] to [b - 1] of the
       powers that are not ticks;
-    - signed powers: the powers the skip leaves out;
+    - signed powers: likewise the powers of magnitude at least [c], for a step
+      of [1] those of magnitude [c];
     - calendar intervals: the boundaries the skip leaves out if [j > 1];
       otherwise the boundaries of the finest time interval, if any, whose
       boundaries include the ticks and that divides the span between two ticks
