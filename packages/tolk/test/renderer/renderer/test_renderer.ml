@@ -311,6 +311,19 @@ let a_count_past_an_int_after_its_ranges () =
         (Bigint.to_string Bigint.(mul (of_int 4) (trips + shift_left one 31)))
         (Bigint.to_string (Shape.to_z u))
 
+(* A gate that [x < x] fails, which the bound's own bounds do not show. *)
+let a_false_gate_counts_as_taken () =
+  let x = load (buffer ~dtype:Dtype.Int32 1 4) (Ops.int 0) in
+  let gate = Ops.v Cmplt ~src:[ x; x ] in
+  let bound = Ops.v Where ~src:[ gate; Ops.int 1; Ops.int 0 ] in
+  let most u = Dtype.Value.to_z (Ops.vmax u) in
+  equal (pair Dtypes.z Dtypes.z) (Bigint.one, Bigint.zero)
+    (most bound, most (Shape.simplify bound));
+  let branch = Ops.range ~axis_type:Loop (Sym bound) [ 0 ] and a = f32 1. in
+  let body = Ops.O.(a + a) in
+  let ended = Ops.end_ body [ branch ] in
+  equal sint (Int 1) (Renderer.Estimates.of_uops [ branch; a; body; ended ]).ops
+
 let a_loop_counts_once () =
   let loop = Ops.loop 0 and a = f32 1. in
   let body = Ops.O.(a + a) in
@@ -554,6 +567,8 @@ let estimating =
       test "a trip count that depends on a hardware index is taken at index 0"
         trip_count_of_a_hardware_index;
       test "counts a branch as taken" a_branch_counts_as_taken;
+      test "counts a branch whose gate never holds as taken"
+        a_false_gate_counts_as_taken;
       test "counts a range bounded by another range at its greatest trips"
         a_triangular_loop_counts_its_greatest_trips;
       test "counts a range bounded by a loaded value exactly, past an int"

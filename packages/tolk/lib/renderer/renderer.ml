@@ -123,14 +123,16 @@ module Estimates = struct
             flush ();
             mult_stack := !mults :: !mult_stack;
             if not (Dtype.equal (dtype u) Dtype.Void) then
-              (* a bound that reads other ranges or memory counts its greatest
-                 value: a count reads the run's variables alone. A branch counts
-                 as taken whatever its gate, as a gated access does *)
-              let bound = Shape.simplify (without_after (nth u 0)) in
-              let branch = Option.is_some (Isa.branch_condition u) in
               let n =
-                if known_at_launch u && not branch then ssimplify bound
-                else Exact.of_value (vmax bound)
+                (* a branch counts as taken whatever its gate, as a gated access
+                   does *)
+                if Option.is_some (Isa.branch_condition u) then Int 1
+                else
+                  let bound = Shape.simplify (without_after (nth u 0)) in
+                  (* a bound that reads other ranges or memory counts its
+                     greatest value: a count reads the run's variables alone *)
+                  if known_at_launch u then ssimplify bound
+                  else Exact.of_value (vmax bound)
               in
               mults := without_specials Exact.(!mults * n)
         | Op.End | Op.Backedge -> (
