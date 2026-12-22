@@ -141,8 +141,11 @@ type t =
   | Reduce
       (** Reduces axes of its source with {!Add}, {!Mul} or {!Max}, in an order
           the compiler chooses; over no element it is the operation's identity.
-          Since {!Max} gives either operand for a NaN, a maximum over elements
-          one of which is NaN is NaN, the identity or one of the elements. *)
+          Whether a float sum starts from that identity is the compiler's choice
+          too, so a sum of [-0.] terms alone is [-0.] or [0.]: a caller that
+          needs [0.] adds [0.] to it. Since {!Max} gives either operand for a
+          NaN, a maximum over elements one of which is NaN is NaN, the identity
+          or one of the elements. *)
 
 val equal : t -> t -> bool
 (** [equal o0 o1] is [true] iff [o0] and [o1] are the same operation. *)

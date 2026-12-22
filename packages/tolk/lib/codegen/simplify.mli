@@ -92,7 +92,8 @@ val pm_reduce_unparented : (unit, Ops.t) Ops.Pattern_matcher.t
     the ranges its value does not run inside: a sum over such ranges is
     multiplied by the product of their sizes, and a product raised to it, where
     that product is positive; where it is not, the reduction is its operation's
-    identity.
+    identity. The sum of a [-0.] so computed is [-0.], where adding the terms to
+    [0.] gives [0.] ({!Op.Reduce}).
 
     Raises [Invalid_argument] if a source of the reduction after its value is
     not a range. *)
