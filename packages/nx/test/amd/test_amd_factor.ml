@@ -232,7 +232,7 @@ let cdiv a b = (a + b - 1) / b
    at [e] bytes an element. *)
 let cholesky_bytes ~e ~n =
   let w = Int.min n (if e = 16 then 32 else 64) in
-  4 + (3 * (n - w) * ((w * e) + 16))
+  4 + Int.max (3 * (n - w) * ((w * e) + 16)) (64 * (n - 48) * e)
 
 (* A [solve_triangular]'s past one leaf, [n] x [r], its [a] copied where
    [copied]. *)
@@ -250,8 +250,7 @@ let lu_bytes ~e ~m ~n ~matrices =
    it takes the second workspace, of a [complex] dtype or a real one. *)
 let qr_bytes ~e ~complex ~m ~n ~c ~blocked =
   let k = Int.min m n in
-  let w = Int.min n (if e = 16 then 16 else 32) in
-  let b = Int.min k (if e = 16 then 64 else 128) in
+  let w = Int.min n 16 and b = Int.min k 64 in
   let big = Int.max n c in
   let first = e * (k + (m * n) + ((m + 800) * (w + 2)) + (w * w)) in
   let second =
@@ -274,9 +273,8 @@ let qr_bytes ~e ~complex ~m ~n ~c ~blocked =
 
 (* A [qr]'s tickets of [m] x [n] into [c] columns of [q], [blocked] as for
    {!qr_bytes}. *)
-let qr_tickets ~e ~m ~n ~c ~blocked =
-  let k = Int.min m n in
-  let b = Int.min k (if e = 16 then 64 else 128) in
+let qr_tickets ~m ~n ~c ~blocked =
+  let b = Int.min (Int.min m n) 64 in
   if blocked && m >= 2048 then 4 * cdiv b 32 * cdiv (Int.max n c) 16 else 0
 
 let f32 = D.Any D.Float32
@@ -331,22 +329,22 @@ let test_lu_held b () =
     ~bytes:(lu_bytes ~e:16 ~m:300 ~n:100 ~matrices:40)
 
 (* QR through its blocks, its panels' rows over 10 groups, and through its one
-   launch with a copy of [a], 100 x 20 transposed. *)
+   launch with a copy of [a], 100 x 16 transposed. *)
 let test_qr_held b () =
   let tall = fixed ~seed:10 f32 2500 40 in
   held b (Qr Reduced)
-    ~tickets:(qr_tickets ~e:4 ~m:2500 ~n:40 ~c:40 ~blocked:true)
+    ~tickets:(qr_tickets ~m:2500 ~n:40 ~c:40 ~blocked:true)
     [| snd (lu_operand tall) |]
     ~matrices:1
     ~bytes:(qr_bytes ~e:4 ~complex:false ~m:2500 ~n:40 ~c:40 ~blocked:true);
-  let small = with_batch [| 3 |] (fixed ~seed:10 c64 20 100) in
+  let small = with_batch [| 3 |] (fixed ~seed:10 c64 16 100) in
   let flip (A.Any x) =
     A.Any (Option.get (A.move (Nx_array.Move.Permute [| 0; 2; 1 |]) x))
   in
   held b (Qr Complete)
     [| flip (snd (lu_operand small)) |]
     ~matrices:3
-    ~bytes:(qr_bytes ~e:8 ~complex:true ~m:100 ~n:20 ~c:100 ~blocked:false)
+    ~bytes:(qr_bytes ~e:8 ~complex:true ~m:100 ~n:16 ~c:100 ~blocked:false)
 
 (* nx_amd.mli: a device keeps a call's submission whatever its launches. An
    LU of 300 columns takes 5 panels of two launches each, more than 8. *)

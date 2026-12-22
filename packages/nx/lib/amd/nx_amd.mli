@@ -514,36 +514,29 @@
 
 (** {2:matrices_memory Memory}
 
-    With [e] the bytes of an element, [w = min(n, 64)] (32 at
-    [complex128]), [b = min(k, 64)] and [B = max(n, c)],
-    [c] [q]'s columns, each routine takes at most these bytes of workspace
-    a matrix:
-    {ul
-    {- [cholesky]: [4 + 3 (n - w) (w e + 16)] past order 64 (32 at
-       [complex128]).}
-    {- [solve_triangular]: [n² e] where [a]'s batch axes do not merge into
-       one strided axis, and past order 64 (32 at [complex128])
-       [4 + (n + 2 r) (n e + 16)] more, [r] [b]'s columns.}
-    {- [lu]: [m ((w + 1) e + 16) + p (3 w e + e + 117)], [p = ⌈m / 128⌉]
-       in a batch of fewer than 32 matrices of more than 512 rows, [1]
-       otherwise; past 64 columns (32 at [complex128]) [(m + 2n) (n e + 16)]
-       where that is more.}
-    {- [qr]: [e (k + m n + (m + 800) (w' + 2) + w'²)],
-       [w' = min(n, 16)]. Past 16 columns or 1024 rows, or where
-       [(64 + n + n² + n (n - 1) / 2 + n c) e] exceeds 32 KiB,
-       [e (m b + ⌈k / b⌉ b² + 2 b B) + (b + 2 B) m e + 16 (m + 2 B)] more,
-       and where [m] is at least 2048 [S ⌈b / h⌉ h ⌈B' / v⌉ v e'] more and
-       [4 ⌈b / 32⌉ ⌈B / 16⌉] bytes of tickets: [S = min (⌈m / 512⌉, 128)],
-       the most ranges of its products ({!section-matrices_order}),
-       [B' = B] and [e' = e] at a real dtype, [2 B] and [e / 2] at a
-       complex one, and [h] x [v] the tile its products take, one of
-       128 x 128, 64 x 64, 32 x 32 and 8 x 256 at [float32] and
-       [complex64], of 64 x 64, 32 x 32 and 8 x 128 at [float64] and
-       [complex128]. Its [m n]
-       elements copy [a], which a [qr] that takes no more reads in place
-       where it is C-contiguous.}}
-    Alignment adds at most 3 KiB a call. Of these routines, only [qr]
-    takes a ticket.
+    With [e] the bytes of an element, [w = min(n, 64)] (32 at [complex128]),
+    [b = min(k, 64)] and [B = max(n, c)], [c] [q]'s columns, each routine takes
+    at most these bytes of workspace a matrix:
+    - [cholesky]: past order 64 (32 at [complex128]), [4] and the larger of
+      [3 (n - w) (w e + 16)] and [64 (n - 48) e].
+    - [solve_triangular]: [n² e] where [a]'s batch axes do not merge into one
+      strided axis, and past order 64 (32 at [complex128])
+      [4 + (n + 2 r) (n e + 16)] more, [r] [b]'s columns.
+    - [lu]: [m ((w + 1) e + 16) + p (3 w e + e + 117)], [p = ⌈m / 128⌉] in a
+      batch of fewer than 32 matrices of more than 512 rows, [1] otherwise; past
+      64 columns (32 at [complex128]) [(m + 2n) (n e + 16)] where that is more.
+    - [qr]: [e (k + m n + (m + 800) (w' + 2) + w'²)], [w' = min(n, 16)]. Past 16
+      columns or 1024 rows, or where [(64 + n + n² + n (n - 1) / 2 + n c) e]
+      exceeds 32 KiB,
+      [e (m b + ⌈k / b⌉ b² + 2 b B) + (b + 2 B) m e + 16 (m + 2 B)] more, and
+      where [m] is at least 2048 [S ⌈b / h⌉ h ⌈B' / v⌉ v e'] more and
+      [4 ⌈b / 32⌉ ⌈B / 16⌉] bytes of tickets: [S = min (⌈m / 512⌉, 128)], the
+      most ranges of its products ({!section-matrices_order}), [B' = B] and
+      [e' = e] at a real dtype, [2 B] and [e / 2] at a complex one, and [h] x
+      [v] the tile its products take, one of 128 x 128, 64 x 64, 32 x 32 and 8 x
+      256 at [float32] and [complex64], of 64 x 64, 32 x 32 and 8 x 128 at
+      [float64] and [complex128]. Its [m n] elements copy [a], which a [qr] that
+      takes no more reads in place where it is C-contiguous.
 
     A [cholesky] or [solve_triangular] past order 64, an [lu] past 64
     columns (32 at [complex128] for each) or of more than 512 rows in a
