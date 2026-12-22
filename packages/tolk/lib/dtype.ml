@@ -260,6 +260,31 @@ let weaks = [ Weak_int; Weak_float ]
 let all = floats @ ints @ [ Bool ]
 let declared = (Void :: weaks) @ all
 
+(* Data types by their order of declaration, from 0. *)
+let index = function
+  | Void -> 0
+  | Weak_int -> 1
+  | Bool -> 2
+  | Int8 -> 3
+  | Uint8 -> 4
+  | Int16 -> 5
+  | Uint16 -> 6
+  | Int32 -> 7
+  | Uint32 -> 8
+  | Int64 -> 9
+  | Uint64 -> 10
+  | Weak_float -> 11
+  | Fp8e4m3 -> 12
+  | Fp8e5m2 -> 13
+  | Fp8e4m3fnuz -> 14
+  | Fp8e5m2fnuz -> 15
+  | Float16 -> 16
+  | Bfloat16 -> 17
+  | Float32 -> 18
+  | Float64 -> 19
+
+let count = List.length declared
+
 (* [List.mem] would compare through the runtime's generic structural equality,
    a C call per element; data types compare as integers. *)
 let rec mem dt = function [] -> false | d :: l -> equal dt d || mem dt l
@@ -443,14 +468,23 @@ module Value = struct
       (fun x y -> snd (float_divmod x y))
 end
 
-let int_min dt =
-  if is_unsigned dt then Bigint.zero
-  else Bigint.neg (Bigint.shift_left Bigint.one (bitsize dt - 1))
+(* The least and the greatest value of each integer type, at its [index]: each
+   bound a lowering derives reads them, and a weak integer's have 800 bits. *)
+let int_ranges =
+  let two_to n = Bigint.shift_left Bigint.one n in
+  let range dt =
+    let least =
+      if is_unsigned dt then Bigint.zero
+      else Bigint.neg (two_to (bitsize dt - 1))
+    in
+    (least, Bigint.add least (Bigint.pred (two_to (bitsize dt))))
+  in
+  let table = Array.make count (Bigint.zero, Bigint.zero) in
+  List.iter (fun dt -> table.(index dt) <- range dt) (Weak_int :: ints);
+  table
 
-let int_max dt =
-  Bigint.add
-    (Bigint.pred (Bigint.shift_left Bigint.one (bitsize dt)))
-    (int_min dt)
+let int_min dt = fst int_ranges.(index dt)
+let int_max dt = snd int_ranges.(index dt)
 
 (* Narrow floats *)
 
@@ -843,31 +877,6 @@ let promo_lattice = function
   | Float16 | Bfloat16 -> [ Float32 ]
   | Float32 -> [ Float64 ]
   | Float64 | Void -> []
-
-(* Data types by their order of declaration, from 0. *)
-let index = function
-  | Void -> 0
-  | Weak_int -> 1
-  | Bool -> 2
-  | Int8 -> 3
-  | Uint8 -> 4
-  | Int16 -> 5
-  | Uint16 -> 6
-  | Int32 -> 7
-  | Uint32 -> 8
-  | Int64 -> 9
-  | Uint64 -> 10
-  | Weak_float -> 11
-  | Fp8e4m3 -> 12
-  | Fp8e5m2 -> 13
-  | Fp8e4m3fnuz -> 14
-  | Fp8e5m2fnuz -> 15
-  | Float16 -> 16
-  | Bfloat16 -> 17
-  | Float32 -> 18
-  | Float64 -> 19
-
-let count = List.length declared
 
 (* At each data type's [index], the data types it promotes to, itself included,
    sorted by [compare]; [Void] promotes to none. *)
