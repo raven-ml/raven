@@ -1,4 +1,15 @@
 (tests
- (names test_algebra test_motion test_twist test_point test_vector)
+ (names
+  test_algebra
+  test_kinds
+  test_motion
+  test_twist
+  test_point
+  test_vector
+  test_line
+  test_plane
+  test_sphere
+  test_circle
+  test_examples)
  (package hvel)
  (libraries hvel hvel_support nx rig rune windtrap))

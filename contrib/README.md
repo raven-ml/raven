@@ -11,7 +11,7 @@ Each one is its own dune project with its own version and opam metadata.
 | [**jord**](jord/)         | Earth observation: systems, grids, warps, products                   |
 | [**alda**](alda/)         | Signals: windows, spectra, filters, resampling                       |
 | [**mynd**](mynd/)         | Images: colour, sampling, resizing, median and other filters, masks  |
-| [**hvel**](hvel/)         | Geometry: formulas of geometric algebra on arrays                    |
+| [**hvel**](hvel/)         | Geometry: rigid motions, lines, planes, spheres and circles          |
 
 ## Policy
 

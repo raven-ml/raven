@@ -909,6 +909,97 @@ let printing =
         equal string "[] e1" !printed);
   ]
 
+(* Kinds *)
+
+let conversions =
+  let open Hvel in
+  let element ?msg eps a b =
+    let numbers x = A.write (A.blades conformal) x in
+    Space.same ?msg eps (numbers a) (numbers b)
+  in
+  let p = (1., -2., 3.) and n = (2., 1., -2.) in
+  let one basis x = A.read basis (vec x) in
+  [
+    test "a point, a plane and a sphere are vectors" (fun () ->
+        element 0.
+          (one sphere [ 1.; -2.; 3.; 7.; 1. ])
+          (A.of_point (Space.of_v p));
+        element 0.
+          (one plane (Space.plane_numbers p n))
+          (A.of_plane (Space.plane p n));
+        element 0.
+          (one sphere (Space.sphere_numbers p 2.))
+          (A.of_sphere (Space.sphere p 2.));
+        element ~msg:"a plane among the spheres" 0.
+          A.(-of_plane (Space.plane p n))
+          (A.of_sphere (Sphere.of_plane (Space.plane p n))));
+    test "a line and a circle are products of two" (fun () ->
+        element 0.
+          (one line (Space.line_numbers p n))
+          (A.of_line (Space.line p n));
+        element 1e-14
+          A.(wedge (of_plane (Space.plane p n)) (of_sphere (Space.sphere p 2.)))
+          (A.of_circle (Space.circle p n 2.)));
+    test "a motion is an exponential, and a product of mirrors" (fun () ->
+        let v = vec [ 0.3; -1.; 0.5; 1.; 2.; 3. ] in
+        element 1e-15
+          A.(exp (of_float (-0.5) * of_line v))
+          (A.of_motion (Motion.exp v));
+        (* Across x = 0, then across the plane at 45 degrees: a quarter turn. *)
+        let first = Space.plane (0., 0., 0.) (1., 0., 0.) in
+        let second = Space.plane (0., 0., 0.) (1., 1., 0.) in
+        Space.same 1e-15
+          (Motion.of_quaternion_wxyz (vec [ 1.; 0.; 0.; 1. ]))
+          A.(to_motion (of_plane second * of_plane first)));
+    test "to_k writes what of_k reads, at the scale of its kind" (fun () ->
+        let each msg of_k to_k ~sign x =
+          Space.same ~msg 1e-13 x (to_k (of_k x));
+          let scaled c = to_k A.(of_float c * of_k x) in
+          Space.same ~msg:(msg ^ ", times 3") 1e-13 x (scaled 3.);
+          Space.same ~msg:(msg ^ ", times -3") 1e-13 (Nx.mul_s x sign)
+            (scaled (-3.))
+        in
+        let m = Space.motion { axis = n; angle = 1.; shift = p } in
+        each "motion" A.of_motion A.to_motion ~sign:(-1.) m;
+        each "line" A.of_line A.to_line ~sign:(-1.) (Space.line p n);
+        each "plane" A.of_plane A.to_plane ~sign:(-1.) (Space.plane p n);
+        each "circle" A.of_circle A.to_circle ~sign:(-1.) (Space.circle p n 2.);
+        each "point" A.of_point A.to_point ~sign:1. (Space.of_v p);
+        let s = Nx.mul_s (Space.sphere p 2.) 3. in
+        Space.same ~msg:"sphere" 0. s (A.to_sphere (A.of_sphere s)));
+    test "meetings are outer products" (fun () ->
+        let q = Space.plane (0., 1., 0.) (0., 1., 1.) in
+        let p = Space.plane p n in
+        let ~line, .. = Plane.meet p q in
+        Space.same 1e-14 line A.(to_line (wedge (of_plane p) (of_plane q)));
+        let s = Space.sphere (0., 0., 0.) 2. in
+        let t = Space.sphere (1., 1., 0.) 1.5 in
+        let ~circle, .. = Sphere.meet s t in
+        Space.same 1e-14 circle
+          A.(to_circle (wedge (of_sphere s) (of_sphere t))));
+    cases "a conversion raises in its own name"
+      ~id:(fun (name, _, _) -> name)
+      [
+        ( "of_line",
+          "Hvel.Algebra.of_line: a line has 6 numbers on its last axis, got [3]",
+          fun () -> ignore (A.of_line (Space.of_v p)) );
+        ( "of_point",
+          "Hvel.Algebra.of_point: a point has 3 numbers on its last axis, got \
+           [2; 4]",
+          fun () -> ignore (A.of_point (Nx.ones f64 [| 2; 4 |])) );
+        ( "to_line, a plane",
+          "Hvel.Algebra.to_line: the basis lacks",
+          fun () -> ignore (A.to_line (A.of_plane (Space.plane p n))) );
+        ( "to_plane, a sphere",
+          "Hvel.Algebra.to_plane: the basis lacks",
+          fun () -> ignore (A.to_plane (A.of_sphere (Space.sphere p 1.))) );
+        ( "to_motion, floats alone",
+          "Hvel.Algebra.to_motion: the element is made of",
+          fun () -> ignore (A.to_motion (A.of_float 1.)) );
+      ]
+      (fun (_, sub, f) -> raises_match (Exn.invalid_arg ~sub) f);
+  ]
+
 let () =
   exit
     (run "hvel algebra"
@@ -925,4 +1016,5 @@ let () =
          group "transformations" transformations;
          group "devices" devices;
          group "printing" printing;
+         group "conversions" conversions;
        ])

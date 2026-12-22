@@ -1,6 +1,7 @@
 # hvel
 
-Geometry on tensors: formulas of geometric algebra over nx. It is a project
+Geometry on tensors: rigid motions, points, lines, planes, spheres and
+circles over nx, and the geometric algebra they are written in. It is a project
 of its own in `contrib/`: its `dune-project` declares the opam package
 `hvel`, and it keeps its own `CHANGES.md`. It builds and tests against
 raven's main, releases on its own schedule and carries no API stability
@@ -23,6 +24,22 @@ guarantee.
 
 - `lib/algebra.ml` names only `Nx.t`. `lib/hvel.mli` holds the documentation
   and the names of the tensors' kinds, which are abbreviations.
+- `lib/kind.ml` holds the blades of each kind, the check of arguments, and
+  what kinds share: `move`, `normalize` and the conversions of `Algebra`.
+- `move` divides by nothing, so it is a polynomial, which the tests check
+  coefficient by coefficient. Only `normalize` restores a motion.
+- A formula is written in elements or on vectors, whichever is plainer and
+  keeps its digits far from the origin. A builder subtracts two positions
+  before it multiplies either.
+- A meeting computes the miss first and `hit` is its negation, so a NaN counts
+  as a hit. On a miss it computes with two objects that meet, or returns a
+  constant one.
+- A plane among the spheres is the opposite of the plane's element. Its
+  outside is then the side of its normal, and one `signed_distance` serves
+  spheres, points and planes.
+- `Sphere.signed_distance` has two exact forms, `(d - r) / w` and
+  `-2 (s · p) / (d + r)`, and takes the one that does not cancel. The second
+  alone is 0 / 0 for a point measured from itself.
 - The metric is `dot`, and every product follows from it. A blade is a list
   of basis vectors, so an index `E i` has no bound.
 - The null pair has inner product -1. In an orthonormal pair a position far
@@ -49,5 +66,8 @@ guarantee.
 - `Nx.where` passes a NaN derivative from the branch not taken unless that
   branch's argument is made safe. In `exp` both branches need it: the square
   root at zero, and the series at a great angle, where a power overflows.
+- The radius of a point is the root of a rounding, about the distance to the
+  origin times the root of the dtype's epsilon. A tolerance on a sphere's
+  radius or `signed_distance` near zero must allow for it.
 - `v * v` has parts of grade 2 whose numbers are zero, since an element sees
   no cancellation between tensors.

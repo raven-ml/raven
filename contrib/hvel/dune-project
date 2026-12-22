@@ -27,7 +27,7 @@
  (name hvel)
  (synopsis "Geometry for OCaml")
  (description
-  "Formulas of geometric algebra over Nx tensors. A tensor's numbers are read as the coefficients of products of vectors, a formula adds, multiplies and moves them, and its result is written back to a tensor. A product that is zero by construction is never computed. Every operation is a composition of nx operations, so rune differentiates, batches and compiles it.")
+  "Points, lines, planes, spheres, circles and rigid motions as Nx tensors whose last axis holds an object's numbers. Hvel builds and composes motions, moves objects, measures distances and computes where objects meet. Formulas of geometric algebra on the same tensors give what it lacks. Every function is a composition of nx operations, so rune differentiates, batches and compiles it.")
  (depends
   (ocaml
    (>= 5.4.0))

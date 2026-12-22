@@ -37,7 +37,8 @@ let building =
     test "around turns about a line that has a place" (fun () ->
         (* The line through (1, 0, 0) along z. The origin is 1 to its left. *)
         let m = Motion.around along_z ~angle:(scalar (pi /. 2.)) in
-        check 1e-15 [| 1.; -1.; 0. |] (Point.move m (tensor [ 0.; 0.; 0. ])));
+        check 1e-15 [| 1.; -1.; 0. |] (Point.move m (tensor [ 0.; 0.; 0. ]));
+        same 1e-15 along_z (Line.move m along_z));
     test "of_quaternion_wxyz takes any length" (fun () ->
         let m = Motion.of_quaternion_wxyz (tensor [ 3.; 0.; 0.; 3. ]) in
         check 1e-15 [| half; 0.; 0.; half; 0.; 0.; 0.; 0. |] m);
@@ -340,6 +341,17 @@ let normalizing =
         same 1e-11
           (Motion.chain [ a; Motion.normalize x; b ])
           (Motion.normalize (Motion.chain [ a; x; b ])));
+    test "a point and a line through it move apart by free numbers alone"
+      (fun () ->
+        let raw = tensor [ 1.1; 0.2; -0.3; 0.4; 0.5; 0.1; 0.2; -0.6 ] in
+        let p = tensor [ 1.; 2.; 3. ] in
+        let l = Line.make ~point:p ~direction:(tensor [ 1.; 1.; 0. ]) in
+        let gap m =
+          Nx.item []
+            (Line.distance (Line.normalize (Line.move m l)) (Point.move m p))
+        in
+        greater float_exact ~than:0.1 (gap raw);
+        at_most float_exact ~than:1e-14 (gap (Motion.normalize raw)));
     test "it is NaN where the first four numbers are zero" (fun () ->
         nan_all (Motion.normalize (tensor [ 0.; 0.; 0.; 0.; 1.; 2.; 3.; 4. ])));
   ]

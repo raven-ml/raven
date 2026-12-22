@@ -1,0 +1,282 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Windtrap
+open Hvel
+open Space
+
+let single x = Nx.cast Nx.float32 x
+let o = (0., 0., 0.)
+
+(* Building *)
+
+let building =
+  [
+    test "make" (fun () ->
+        let center = tensor [ 1.; 2.; 2. ] in
+        let s = Sphere.make ~center ~radius:(scalar 1.) in
+        check 0. [| 1.; 2.; 2.; 4.; 1. |] s;
+        same 0. s (Sphere.make ~center ~radius:(scalar (-1.))));
+    test "of_point and of_plane" (fun () ->
+        check 0. [| 1.; 2.; 2.; 4.5; 1. |]
+          (Sphere.of_point (tensor [ 1.; 2.; 2. ]));
+        check 0. [| 0.; 0.; -1.; -5.; 0. |]
+          (Sphere.of_plane (tensor [ 0.; 0.; 1.; 5. ])));
+    prop "center and radius read what make was given, at any scale"
+      (Gen.triple place size size) (fun (c, r, scale) ->
+        let s = Nx.mul_s (sphere c r) scale in
+        same 1e-13 (of_v c) (Sphere.center s);
+        check 1e-11 [| r |] (Sphere.radius s));
+    test "through" (fun () ->
+        let p x y z = tensor [ x; y; z ] in
+        check 0. [| 0.; 0.; 0.; -0.5; 1. |]
+          (Sphere.through (p 1. 0. 0.) (p (-1.) 0. 0.) (p 0. 1. 0.) (p 0. 0. 1.)));
+    prop "a sphere through four points holds them"
+      (Gen.quad place place place place) (fun (p, q, r, s) ->
+        assume (Float.abs (dot (cross (q -: p) (r -: p)) (s -: p)) > 0.5);
+        let t = Sphere.through (of_v p) (of_v q) (of_v r) (of_v s) in
+        List.iter
+          (fun x -> check 1e-9 [| 0. |] (Sphere.signed_distance t (of_v x)))
+          [ p; q; r; s ]);
+    prop "a moved sphere is around the moved center"
+      (Gen.triple rigid place size) (fun (m, c, r) ->
+        same 1e-11 (sphere (apply m c) r) (Sphere.move (motion m) (sphere c r)));
+    test "a plane has no finite center" (fun () ->
+        let s = Sphere.of_plane (tensor [ 0.; 0.; 1.; 5. ]) in
+        equal bool false
+          (Array.for_all Float.is_finite (floats (Sphere.center s)));
+        equal float_exact infinity (Nx.item [] (Sphere.radius s)));
+    test "numbers that no point satisfies have the radius 0" (fun () ->
+        (* The mean of two points 2 apart. *)
+        let a = Sphere.of_point (tensor [ 1.; 0.; 0. ]) in
+        let b = Sphere.of_point (tensor [ -1.; 0.; 0. ]) in
+        let mean = Nx.mul_s (Nx.add a b) 0.5 in
+        check 0. [| 0.; 0.; 0. |] (Sphere.center mean);
+        check 0. [| 0. |] (Sphere.radius mean);
+        check 0. [| -1. |] (Sphere.inner_product mean mean);
+        check 0. (Array.make 5 0.) (Rune.grad' Sphere.radius mean));
+    prop "a mean of spheres"
+      (Gen.pair (Gen.pair place size) (Gen.pair place size))
+      (fun ((c, r), (d, q)) ->
+        (* Its squared radius is the mean of the squared radii less the centers'
+           mean squared distance to their mean. *)
+        let mean = Nx.mul_s (Nx.add (sphere c r) (sphere d q)) 0.5 in
+        same 1e-14 (of_v (0.5 *: (c +: d))) (Sphere.center mean);
+        let apart = 0.5 *: (c -: d) in
+        check 1e-13
+          [| (((r *. r) +. (q *. q)) /. 2.) -. dot apart apart |]
+          (Sphere.inner_product mean mean));
+  ]
+
+(* Distances *)
+
+let distances =
+  [
+    test "signed_distance is negative inside" (fun () ->
+        let s = sphere (1., 0., 0.) 2. in
+        check 0. [| 3. |] (Sphere.signed_distance s (tensor [ 6.; 0.; 0. ]));
+        check 0. [| -2. |] (Sphere.signed_distance s (tensor [ 1.; 0.; 0. ]));
+        check 0. [| 0. |] (Sphere.signed_distance s (tensor [ 1.; 2.; 0. ])));
+    prop "it is the distance to the center less the radius, at any scale"
+      (Gen.quad place size place size) (fun (c, r, x, scale) ->
+        let s = Nx.mul_s (sphere c r) scale in
+        check 1e-12
+          [| length (x -: c) -. r |]
+          (Sphere.signed_distance s (of_v x)));
+    prop "of a point it is the distance" (Gen.pair place place) (fun (c, x) ->
+        (* The radius of a point is the root of a rounding. *)
+        let p = Sphere.of_point (of_v c) in
+        check 1e-6 [| length (x -: c) |] (Sphere.signed_distance p (of_v x)));
+    prop "of a plane it is the plane's" (Gen.triple place direction place)
+      (fun (p, n, x) ->
+        let p = plane p n and x = of_v x in
+        same 1e-13
+          (Plane.signed_distance p x)
+          (Sphere.signed_distance (Sphere.of_plane p) x));
+    test "one call measures a set that mixes them" (fun () ->
+        let scene =
+          Nx.stack
+            [
+              Sphere.of_point (tensor [ 0.; 0.; 1. ]);
+              sphere (0., 0., 9.) 2.;
+              Sphere.of_plane (plane (0., 0., 1.) (0., 0., 1.));
+            ]
+        in
+        let x = tensor [ 0.; 0.; 5. ] in
+        check 1e-15 [| 4.; 2.; 4. |] (Sphere.signed_distance scene x);
+        finite "gradient"
+          (Rune.jacrev' (fun s -> Sphere.signed_distance s x) scene);
+        check 1e-15
+          [| 0.; 0.; 1.; 0.; 0.; -1.; 0.; 0.; 1. |]
+          (Rune.jacrev' (Sphere.signed_distance scene) x));
+    test "a point measured from itself" (fun () ->
+        let p = tensor [ 0.1; 0.2; 0.3 ] in
+        let s = Sphere.of_point p in
+        check 0. [| 0. |] (Sphere.signed_distance s p);
+        check 0. [| 0.; 0.; 0. |] (Rune.grad' (Sphere.signed_distance s) p);
+        finite "by the sphere"
+          (Rune.grad' (fun s -> Sphere.signed_distance s p) s));
+    cases "spheres that are nearly planes, in float32" ~id:string_of_float
+      [ 1e2; 1e4; 1e6; 1e8 ] (fun r ->
+        (* The sphere of radius [r] under the origin, at the scale of a
+           plane. *)
+        let s = single (tensor [ 0.; 0.; -1.; 0.; 1. /. r ]) in
+        let at x h = Sphere.signed_distance s (single (tensor [ x; 0.; h ])) in
+        check 1e-6 [| 2. |] (at 0. 2.);
+        check 1e-6 [| -2. |] (at 0. (-2.));
+        check 1e-6
+          [| 2. +. (9. /. (Float.hypot 3. (r +. 2.) +. r +. 2.)) |]
+          (at 3. 2.));
+    test "a point far from the origin keeps small distances in float32"
+      (fun () ->
+        let p = Sphere.of_point (single (tensor [ 100.; 100.; 100. ])) in
+        let x = single (tensor [ 100.; 100.; 100.0625 ]) in
+        check 0. [| 0.0625 |] (Sphere.signed_distance p x));
+  ]
+
+(* The inner product, by the rows of its doc *)
+
+let products =
+  [
+    prop "two spheres" (Gen.quad place size place size) (fun (c, r, d, q) ->
+        let gap = c -: d in
+        check 1e-12
+          [| ((r *. r) +. (q *. q) -. dot gap gap) /. 2. |]
+          (Sphere.inner_product (sphere c r) (sphere d q));
+        check 1e-12
+          [| r *. r |]
+          (Sphere.inner_product (sphere c r) (sphere c r)));
+    prop "points" (Gen.triple place place size) (fun (p, q, r) ->
+        let gap = p -: q in
+        let point p = Sphere.of_point (of_v p) in
+        check 1e-13
+          [| -.dot gap gap /. 2. |]
+          (Sphere.inner_product (point p) (point q));
+        check 1e-12
+          [| ((r *. r) -. dot gap gap) /. 2. |]
+          (Sphere.inner_product (point p) (sphere q r)));
+    prop "planes" (Gen.quad place direction place direction)
+      (fun (p, n, q, n') ->
+        let wall p n = Sphere.of_plane (plane p n) in
+        check 1e-14
+          [| dot (unit n) (unit n') |]
+          (Sphere.inner_product (wall p n) (wall q n'));
+        check 1e-12
+          [| -.dot (unit n) (q -: p) |]
+          (Sphere.inner_product (wall p n) (sphere q 2.)));
+  ]
+
+(* Meetings *)
+
+let circle_of s t =
+  let ~circle, ~hit:_ = Sphere.meet s t in
+  Nx.concatenate ~axis:(-1)
+    [
+      Circle.center circle;
+      Circle.normal circle;
+      Nx.unsqueeze ~axes:[ -1 ] (Circle.radius circle);
+    ]
+
+let meetings =
+  [
+    test "the normal points from the second center to the first" (fun () ->
+        let s = sphere o 5. and t = sphere (6., 0., 0.) 5. in
+        let ~hit, .. = Sphere.meet s t in
+        is_hit true hit;
+        check 1e-14 [| 3.; 0.; 0.; -1.; 0.; 0.; 4. |] (circle_of s t);
+        check 1e-14 [| 3.; 0.; 0.; 1.; 0.; 0.; 4. |] (circle_of t s);
+        check 1e-14
+          [| 3.; 0.; 0.; -1.; 0.; 0.; 4. |]
+          (circle_of (Nx.mul_s s 2.) (Nx.mul_s t 7.)));
+    prop "the circle of two spheres" (Gen.quad place size place size)
+      (fun (c, r, d, q) ->
+        let n = c -: d in
+        let gap = length n in
+        assume (gap > 0.1);
+        (* From [d] along the normal, by the law of cosines. *)
+        let along = ((gap *. gap) +. (q *. q) -. (r *. r)) /. (2. *. gap) in
+        let square = (q *. q) -. (along *. along) in
+        assume (Float.abs square > 1e-3);
+        cover "hit" (square > 0.);
+        cover "miss" (square < 0.);
+        let ~circle:x, ~hit = Sphere.meet (sphere c r) (sphere d q) in
+        is_hit (square > 0.) hit;
+        if square > 0. then
+          same 1e-9 (circle (d +: (along *: unit n)) n (Float.sqrt square)) x);
+    test "a plane among the spheres" (fun () ->
+        let wall = Sphere.of_plane (plane (3., 0., 0.) (1., 0., 0.)) in
+        let ball = sphere o 5. in
+        (* The plane's center is on the side its normal points away from. *)
+        check 1e-14 [| 3.; 0.; 0.; 1.; 0.; 0.; 4. |] (circle_of ball wall);
+        check 1e-14 [| 3.; 0.; 0.; -1.; 0.; 0.; 4. |] (circle_of wall ball));
+    cases "misses"
+      ~id:(fun (name, _, _) -> name)
+      [
+        ("concentric", sphere (1., 2., 3.) 1., sphere (1., 2., 3.) 2.);
+        ("equal", sphere (1., 2., 3.) 1., sphere (1., 2., 3.) 1.);
+        ( "equal, at two scales",
+          Nx.mul_s (sphere (1.1, 2.3, 3.7) 1.) 0.3,
+          Nx.mul_s (sphere (1.1, 2.3, 3.7) 1.) 7.1 );
+        ("apart", sphere o 1., sphere (3., 0., 0.) 1.);
+        ("one inside the other", sphere o 5., sphere (1., 0., 0.) 1.);
+        ("two points", sphere o 0., sphere (1., 0., 0.) 0.);
+        ("one point", sphere (1., 2., 3.) 0., sphere (1., 2., 3.) 0.);
+        ( "crossing planes",
+          Sphere.of_plane (plane o (1., 0., 0.)),
+          Sphere.of_plane (plane o (0., 1., 0.)) );
+        ( "parallel planes",
+          Sphere.of_plane (plane o (1., 0., 0.)),
+          Sphere.of_plane (plane (1., 0., 0.) (1., 0., 0.)) );
+      ]
+      (fun (_, s, t) ->
+        let ~hit, .. = Sphere.meet s t in
+        is_hit false hit;
+        finite "circle" (circle_of s t);
+        finite_derivatives "circle" circle_of s t);
+    test "spheres that touch" (fun () ->
+        let s = sphere o 1. and t = sphere (2., 0., 0.) 1. in
+        check 1e-14 [| 1.; 0.; 0.; -1.; 0.; 0.; 0. |] (circle_of s t);
+        finite_derivatives "circle" circle_of s t);
+  ]
+
+(* Rounding *)
+
+(* A point as a sphere, moved and measured in float32 from a place 1 away. *)
+let rounding =
+  [
+    cases "a moved point"
+      ~id:(fun (d, _) -> string_of_float d)
+      [ (1., 1e-3); (10., 1e-2); (100., 0.1) ]
+      (fun (distance, than) ->
+        let row ~uniform ~direction o =
+          [
+            list o;
+            list (uniform 0. 3. *: direction ());
+            list (distance *: direction ());
+            list (direction ());
+          ]
+        in
+        match columns [ 3; 6; 3 ] (far_scene 4000 distance row) with
+        | [ p; twist; away ] ->
+            let p = single p and m = Motion.exp (single twist) in
+            let x = Nx.add (Point.move m p) (single away) in
+            let s = Sphere.move m (Sphere.of_point p) in
+            let measured = Sphere.signed_distance s x in
+            finite "distances" measured;
+            at_most float_exact ~than
+              (median_error (Nx.ones_like measured) measured)
+        | _ -> fail "three columns");
+  ]
+
+let () =
+  exit
+    (run "hvel sphere"
+       [
+         group "building" building;
+         group "signed_distance" distances;
+         group "inner_product" products;
+         group "meet" meetings;
+         group "rounding" rounding;
+       ])

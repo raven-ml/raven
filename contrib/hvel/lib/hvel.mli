@@ -5,12 +5,13 @@
 
 (** Geometry of space on tensors.
 
-    A point, a line or a rigid motion is an {!Nx} tensor whose last axis holds
-    its numbers. What an object is, a point or a line, is its {e kind}, and the
-    type of each kind says what its numbers are ({!section-kinds}). The axes
-    before the last are the {e batch}. A tensor of shape [[32; 6]] is 32 lines,
-    and [[3]] is one point. A distance, an angle or a truth value is one element
-    per object, and its shape is the batch alone, [[32]] for 32 lines.
+    A point, a line, a sphere or a rigid motion is an {!Nx} tensor whose last
+    axis holds its numbers. What an object is, a point or a line, is its
+    {e kind}, and the type of each kind says what its numbers are
+    ({!section-kinds}). The axes before the last are the {e batch}. A tensor of
+    shape [[32; 6]] is 32 lines, and [[3]] is one point. A distance, an angle or
+    a truth value is one element per object, and its shape is the batch alone,
+    [[32]] for 32 lines.
 
     Each kind has a module, which names the kind at every call. {!Point.move}
     and {!Vector.move} both take three numbers. The first turns and shifts them,
@@ -25,7 +26,7 @@
     {[
       let world_of_tool = Motion.chain [ world_of_base; base_of_tool ] in
       let tip = Point.move world_of_tool tip_in_tool in
-      let mark_in_tool = Point.move (Motion.inverse world_of_tool) mark
+      let rail_in_tool = Line.move (Motion.inverse world_of_tool) rail
     ]}
 
     No function checks frames, so a program must name its motions this way to
@@ -77,7 +78,30 @@ type ('b, 'd) vector = (float, 'b, 'd) Nx.t
 
 type ('b, 'd) line = (float, 'b, 'd) Nx.t
 (** 6 numbers, a direction [d] of length 1, then the moment [p × d] of any point
-    [p] of the line. A line is infinite and oriented by [d]. *)
+    [p] of the line. A line is infinite and oriented by [d]. The moment depends
+    on the origin, and so does the difference between two lines' numbers. A loss
+    must therefore compare lines by {!Line.distance}, from points of one to the
+    other. *)
+
+type ('b, 'd) plane = (float, 'b, 'd) Nx.t
+(** 4 numbers, a normal [n] of length 1, then the offset [k]. The plane is the
+    points [x] with [n · x = k]. *)
+
+type ('b, 'd) sphere = (float, 'b, 'd) Nx.t
+(** 5 numbers, a vector [v], then [k] and [w]. The sphere is the points [x] with
+    [v · x = k + w |x|² / 2]. A sphere of center [c] and radius [r] is
+    [(c, (|c|² - r²) / 2, 1)], a point is a sphere of radius 0, and a plane is
+    [(-n, -k, 0)], a sphere whose center is at infinity on the side its normal
+    points away from. A positive multiple of the five numbers is the same
+    sphere. *)
+
+type ('b, 'd) circle = (float, 'b, 'd) Nx.t
+(** 10 numbers, the products [u_i v_j - u_j v_i], where [u] is [(n, k, 0)] for
+    the plane that holds the circle, and [v] any sphere [(c, k, 1)] that cuts
+    the plane in it. The pairs [(i, j)] are [(1, 2)], [(1, 3)], [(1, 4)],
+    [(1, 5)], [(2, 3)], [(2, 4)], [(2, 5)], [(3, 4)], [(3, 5)] and [(4, 5)]. The
+    numbers depend on the origin as a line's do. They are read with
+    {!Circle.center}, {!Circle.normal} and {!Circle.radius}. *)
 
 type ('b, 'd) motion = (float, 'b, 'd) Nx.t
 (** 8 numbers, two quaternions. The first is the rotation's quaternion [q], as
@@ -196,7 +220,32 @@ end
 
 (** {1:objects Objects}
 
-    In every module, [move m x] is [x] moved by [m]. *)
+    In every module, [move m x] is [x] moved by [m], and [x] keeps its size.
+
+    A function that measures to a point is in the module of the other object,
+    and takes the point last. A meeting is in the module of the object whose
+    section comes first below. It is named [meet] between two objects of one
+    kind, and for the second kind otherwise, as {!Line.meet_plane}.
+
+    {2:meetings Meetings}
+
+    Two objects may miss each other. A meeting returns [~hit], which is [false]
+    where they do. Two directions are parallel where the sine of their angle is
+    at most 8 times the epsilon of the dtype. Where two objects touch, [~hit]
+    depends on rounding. A NaN in an argument counts as a hit, so that the NaN
+    of the result is kept.
+
+    On a miss, what a meeting returns beside [~hit] is a finite object of its
+    kind that stands for no intersection, and its gradient is finite. A program
+    must select with [~hit], which has no axis for the object's numbers:
+
+    {[
+      let ~point, ~hit = Line.meet_plane line floor in
+      let point = Nx.where (Nx.unsqueeze ~axes:[ -1 ] hit) point start
+    ]}
+
+    A meeting with the result of another meeting must also select with the first
+    [~hit]. *)
 
 (** Points. *)
 module Point : sig
@@ -214,6 +263,217 @@ module Vector : sig
 
   val length : ('b, 'd) vector -> ('b, 'd) number
   (** [length v] is the length of [v]. *)
+end
+
+(** Lines. *)
+module Line : sig
+  val make : point:('b, 'd) point -> direction:('b, 'd) vector -> ('b, 'd) line
+  (** [make ~point ~direction] is the line through [point] along [direction]. *)
+
+  val through : ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) line
+  (** [through p q] is the line from [p] towards [q]. It is NaN where they are
+      equal. *)
+
+  val move : ('b, 'd) motion -> ('b, 'd) line -> ('b, 'd) line
+  (** [move m l] is [l] moved by [m]. *)
+
+  val distance : ('b, 'd) line -> ('b, 'd) point -> ('b, 'd) number
+  (** [distance l p] is the distance from [p] to [l]. *)
+
+  val closest : ('b, 'd) line -> ('b, 'd) point -> ('b, 'd) point
+  (** [closest l p] is the point of [l] nearest to [p]. *)
+
+  val closest_points :
+    ('b, 'd) line ->
+    ('b, 'd) line ->
+    (first:('b, 'd) point * second:('b, 'd) point)
+  (** [closest_points l k] is the point of [l] nearest to [k], then the point of
+      [k] nearest to [l]. The distance between them is the distance between the
+      lines. Where [l] and [k] are parallel, it is one pair among those at that
+      distance. *)
+
+  val direction : ('b, 'd) line -> ('b, 'd) vector
+  (** [direction l] is the direction of [l]. *)
+
+  val meet_plane :
+    ('b, 'd) line -> ('b, 'd) plane -> (point:('b, 'd) point * hit:'d Nx.bool_t)
+  (** [meet_plane l p] is the point where [l] crosses [p]. It misses where they
+      are parallel, and so where [l] lies in [p]. *)
+
+  val meet_sphere :
+    ('b, 'd) line ->
+    ('b, 'd) sphere ->
+    (enter:('b, 'd) point * leave:('b, 'd) point * hit:'d Nx.bool_t)
+  (** [meet_sphere l s] is the points where [l] enters and leaves [s], along
+      [l]'s direction. Where it misses, both are the point of [l] nearest to the
+      center. Their gradient grows without bound as [l] nears a tangent. It
+      misses where [s] is a plane, which {!meet_plane} takes.
+
+      A line extends both ways. A ray from [a] towards [b] enters [s] where
+      [hit] holds and [enter] is ahead of [a], in the sense that the dot product
+      of [enter - a] and [b - a] is positive. *)
+
+  val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) line
+  (** [normalize l] is the line that the six numbers [l] stand for, such as a
+      mean of lines. It is the axis of the twist [l], and commutes with {!move}.
+      It is NaN where the first three numbers are zero. *)
+end
+
+(** Planes. *)
+module Plane : sig
+  val make : point:('b, 'd) point -> normal:('b, 'd) vector -> ('b, 'd) plane
+  (** [make ~point ~normal] is the plane through [point] across [normal]. *)
+
+  val through :
+    ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) plane
+  (** [through p q r] is the plane of three points. They turn counterclockwise
+      seen from the side its normal points to. They must not be on one line,
+      where the normal is NaN or, by rounding, any direction. *)
+
+  val move : ('b, 'd) motion -> ('b, 'd) plane -> ('b, 'd) plane
+  (** [move m p] is [p] moved by [m]. *)
+
+  val signed_distance : ('b, 'd) plane -> ('b, 'd) point -> ('b, 'd) number
+  (** [signed_distance p x] is the distance from [x] to [p], positive on the
+      side [p]'s normal points to and negative on the other. *)
+
+  val normal : ('b, 'd) plane -> ('b, 'd) vector
+  (** [normal p] is the normal of [p]. *)
+
+  val meet :
+    ('b, 'd) plane -> ('b, 'd) plane -> (line:('b, 'd) line * hit:'d Nx.bool_t)
+  (** [meet p q] is the line where [p] and [q] cross, along the cross product of
+      their normals. It misses where they are parallel, and so where they are
+      equal. *)
+
+  val meet_sphere :
+    ('b, 'd) plane ->
+    ('b, 'd) sphere ->
+    (circle:('b, 'd) circle * hit:'d Nx.bool_t)
+  (** [meet_sphere p s] is the circle that [p] cuts in [s], with [p]'s normal.
+      It misses where [s] is a plane, which {!meet} takes. *)
+
+  val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) plane
+  (** [normalize p] is the plane of the four numbers [p], such as a mean of
+      planes, scaled to a normal of length 1. It is NaN where the first three
+      numbers are zero. *)
+end
+
+(** Spheres, and points and planes among them.
+
+    Spheres may be added and averaged, and {!Sphere.inner_product} is linear in
+    each argument. A mean has the mean of the centers, and its squared radius is
+    the mean of the squared radii less the centers' mean squared distance to
+    their mean. That can be negative, as for the mean of two points, and no
+    point satisfies the five numbers then.
+
+    The five numbers hold a squared distance to the origin. With [d] the
+    greatest distance of the centers to the origin and [ε] the dtype's epsilon,
+    an inner product has an error of about [d² ε], a radius [r] of about
+    [d² ε / r], and the radius of a point, which should be 0, of about [d √ε].
+    {!Sphere.signed_distance} has the radius's error, so for a point it is
+    coarser than {!Point.distance}. Where that matters, a program must work in a
+    frame near the spheres, or keep centers and radii and measure with
+    {!Point.distance}. *)
+module Sphere : sig
+  val make : center:('b, 'd) point -> radius:('b, 'd) number -> ('b, 'd) sphere
+  (** [make ~center ~radius] is the sphere of center [center] and radius
+      [radius], whose sign is dropped. *)
+
+  val through :
+    ('b, 'd) point ->
+    ('b, 'd) point ->
+    ('b, 'd) point ->
+    ('b, 'd) point ->
+    ('b, 'd) sphere
+  (** [through p q r s] is the sphere of four points. They must not be on one
+      plane, where it is not finite or, by rounding, any large sphere. *)
+
+  val of_point : ('b, 'd) point -> ('b, 'd) sphere
+  (** [of_point p] is [p] as a sphere of radius 0. *)
+
+  val of_plane : ('b, 'd) plane -> ('b, 'd) sphere
+  (** [of_plane p] is [p] among the spheres. Its outside is the side its normal
+      points to. *)
+
+  val move : ('b, 'd) motion -> ('b, 'd) sphere -> ('b, 'd) sphere
+  (** [move m s] is [s] moved by [m]. *)
+
+  val center : ('b, 'd) sphere -> ('b, 'd) point
+  (** [center s] is the center of [s]. It is not finite for a plane. *)
+
+  val radius : ('b, 'd) sphere -> ('b, 'd) number
+  (** [radius s] is the radius of [s], and infinite for a plane. It is 0 for
+      five numbers that no point satisfies, as rounding may leave those of a
+      point. [inner_product s s] is negative there. *)
+
+  val signed_distance : ('b, 'd) sphere -> ('b, 'd) point -> ('b, 'd) number
+  (** [signed_distance s p] is the distance from [p] to the surface of [s],
+      negative inside. For a point it is the distance, and for a plane
+      {!Plane.signed_distance}, so that one call measures a set that mixes them.
+  *)
+
+  val inner_product : ('b, 'd) sphere -> ('b, 'd) sphere -> ('b, 'd) number
+  (** [inner_product s t] compares two spheres, points or planes. With [d] the
+      distance between centers, it is:
+
+      - [-d² / 2] for two points;
+      - [(r² - d²) / 2] for a point and a sphere of radius [r], which is zero on
+        the sphere and positive inside, where {!signed_distance} is negative;
+      - [(r² + q² - d²) / 2] for two spheres of radii [r] and [q], which is zero
+        where they cross at a right angle, and [r²] for a sphere and itself;
+      - minus the signed distance from the center to the plane, for a plane and
+        a point or a sphere;
+      - the cosine of the angle between the normals, for two planes, whatever
+        their distance.
+
+      A multiple of [s] multiplies it alike. *)
+
+  val meet :
+    ('b, 'd) sphere ->
+    ('b, 'd) sphere ->
+    (circle:('b, 'd) circle * hit:'d Nx.bool_t)
+  (** [meet s t] is the circle where [s] and [t] cross. Its normal points from
+      [t]'s center to [s]'s. It misses where they have one center, and where
+      both are planes, which {!Plane.meet} takes. *)
+end
+
+(** Circles. *)
+module Circle : sig
+  val make :
+    center:('b, 'd) point ->
+    normal:('b, 'd) vector ->
+    radius:('b, 'd) number ->
+    ('b, 'd) circle
+  (** [make ~center ~normal ~radius] is the circle around [center] in the plane
+      across [normal]. *)
+
+  val through :
+    ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) circle
+  (** [through p q r] is the circle of three points. They turn counterclockwise
+      seen from the tip of its normal. They must not be on one line, where it is
+      not finite or, by rounding, any large circle. *)
+
+  val move : ('b, 'd) motion -> ('b, 'd) circle -> ('b, 'd) circle
+  (** [move m c] is [c] moved by [m]. *)
+
+  val center : ('b, 'd) circle -> ('b, 'd) point
+  (** [center c] is the center of [c]. *)
+
+  val normal : ('b, 'd) circle -> ('b, 'd) vector
+  (** [normal c] is the normal of the plane of [c]. *)
+
+  val radius : ('b, 'd) circle -> ('b, 'd) number
+  (** [radius c] is the radius of [c], with {!Sphere}'s rounding. *)
+
+  val distance : ('b, 'd) circle -> ('b, 'd) point -> ('b, 'd) number
+  (** [distance c p] is the distance from [p] to the curve [c]. *)
+
+  val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) circle
+  (** [normalize c] is the circle that the ten numbers [c] stand for, such as a
+      mean of circles or a filter's estimate. It is [c] where [c] is a circle,
+      and commutes with {!move}. [c] must be close to a circle whose radius is
+      not zero. Elsewhere it is NaN or any circle. *)
 end
 
 (** {1:formulas Formulas} *)
@@ -239,13 +499,13 @@ end
     is its {e grade}. An {e element} is a sum of {e parts}, each a blade times
     its {e coefficient}, which is a float or one {!number} per object.
 
-    The plane of the points [x] with [n · x = k] is [n + k Infinity], and a
-    point [x] is [x + |x|² / 2 Infinity + Origin], both of grade 1. The line of
-    direction [d] through a point [p] has grade 2. The numbers of [d] are on
-    [E 2 * E 3], [E 3 * E 1] and [E 1 * E 2], and those of the cross product
-    [p × d] on [E 1 * Infinity], [E 2 * Infinity] and [E 3 * Infinity]. A
-    {!Algebra.type-basis} lists the blades that a tensor's numbers belong to,
-    for {!Algebra.read} and {!Algebra.write}.
+    An object of space is an element. The plane of the points [x] with
+    [n · x = k] is [n + k Infinity], and a point [x] is
+    [x + |x|² / 2 Infinity + Origin], both of grade 1. A line has grade 2.
+    {!Algebra.of_plane}, {!Algebra.of_line} and their like take the tensor of a
+    kind to its element, and {!Algebra.to_plane} and {!Algebra.to_line} take it
+    back. For numbers of another meaning, a {!Algebra.type-basis} lists the
+    blades that they belong to, for {!Algebra.read} and {!Algebra.write}.
 
     A product from both sides by a vector [n] of length 1 mirrors. For a vector
     [v] along [n], [n * v * n] is [v]. For a [v] across [n] it is [-v], since
@@ -255,31 +515,15 @@ end
     [-(p * Origin * p)], is the point [2 k n], as far behind the plane as the
     origin is before it. In the image of a product [u * v] the two signs cancel,
     so an element [l] of grade 2 has the image [p * l * p], which
-    {!Algebra.sandwich} computes. This mirrors lines in planes whose normals
-    have length 1:
+    {!Algebra.sandwich} computes. This mirrors lines in planes:
 
     {[
-    let plane = Algebra.[ [ E 1 ]; [ E 2 ]; [ E 3 ]; [ Infinity ] ]
-
-    let line =
-      Algebra.
-        [
-          [ E 2; E 3 ];
-          [ E 3; E 1 ];
-          [ E 1; E 2 ];
-          [ E 1; Infinity ];
-          [ E 2; Infinity ];
-          [ E 3; Infinity ];
-        ]
-
-    let mirror p l =
-      let p = Algebra.read plane p and l = Algebra.read line l in
-      Algebra.(write line (-sandwich p l))
+    let mirror p l = Algebra.(to_line (-sandwich (of_plane p) (of_line l)))
     ]}
 
     The minus sign keeps the line's direction. The element of a line is a turn
-    about it, counterclockwise seen from the tip of [d], and a mirror reverses
-    turns.
+    about it, counterclockwise seen from the tip of its direction, and a mirror
+    reverses turns.
 
     The product [q * p] of two such planes is the {e motion} that mirrors in [p]
     and then in [q]. Products of motions compose in the same order.
@@ -452,4 +696,67 @@ module Algebra : sig
       in two planes that share no vector, as [[E 1; E 2]] and [[E 3; E 4]] do,
       which takes four dimensions. Raises [Invalid_argument] if [a] is made of
       floats alone. {!of_number} takes a constant angle at a dtype. *)
+
+  (** {1:conversions Conversions}
+
+      [of_k x] is the element of a tensor [x] of kind [k]. It raises
+      [Invalid_argument] if [x]'s last axis has the wrong size.
+
+      [to_k a] is the tensor of kind [k] whose element is a multiple of [a].
+      Where the type of the kind states a scale, [to_k] divides by a number to
+      reach it. It is NaN where that number is zero. It does nothing else for
+      free numbers, so a sum of two lines must still go through
+      {!Line.normalize}. It raises [Invalid_argument] if [a] has a part on a
+      blade that the kind lacks, or if [a] is made of floats alone.
+
+      For any of these kinds, [sandwich (of_motion m) (of_k x)] is [x] moved by
+      [m]. *)
+
+  val of_motion : ('b, 'd) motion -> ('b, 'd) t
+  (** [of_motion m] is [m] as a product of planes. That of
+      [Motion.chain [ a; b ]] is [of_motion a * of_motion b], and that of
+      [Motion.exp v] is [exp (of_float (-0.5) * of_line v)]. *)
+
+  val to_motion : ('b, 'd) t -> ('b, 'd) motion
+  (** [to_motion a] is [a] over the root of its [a * reverse a]. *)
+
+  val of_point : ('b, 'd) point -> ('b, 'd) t
+  (** [of_point x] is [x + |x|² / 2 Infinity + Origin], the element of
+      [Sphere.of_point x]. *)
+
+  val to_point : ('b, 'd) t -> ('b, 'd) point
+  (** [to_point a] is the numbers of [a] on [E 1], [E 2] and [E 3] over its
+      number on [Origin]. For a sphere it is the center. *)
+
+  val of_line : ('b, 'd) line -> ('b, 'd) t
+  (** [of_line l] has the numbers of [l]'s direction on [E 2 * E 3], [E 3 * E 1]
+      and [E 1 * E 2], and those of its moment on [E 1 * Infinity],
+      [E 2 * Infinity] and [E 3 * Infinity]. The numbers of a twist are read
+      alike. *)
+
+  val to_line : ('b, 'd) t -> ('b, 'd) line
+  (** [to_line a] is [a] with a direction of length 1. The line of {!Plane.meet}
+      is [to_line (wedge (of_plane p) (of_plane q))]. *)
+
+  val of_plane : ('b, 'd) plane -> ('b, 'd) t
+  (** [of_plane p] is [n + k Infinity]. *)
+
+  val to_plane : ('b, 'd) t -> ('b, 'd) plane
+  (** [to_plane a] is [a] with a normal of length 1. *)
+
+  val of_sphere : ('b, 'd) sphere -> ('b, 'd) t
+  (** [of_sphere s] is [v + k Infinity + w Origin]. For the sphere
+      [Sphere.of_plane p] it is therefore the opposite of [of_plane p]. *)
+
+  val to_sphere : ('b, 'd) t -> ('b, 'd) sphere
+  (** [to_sphere a] is the numbers of [a], undivided. A sphere has any scale,
+      which multiplies {!Sphere.inner_product}. *)
+
+  val of_circle : ('b, 'd) circle -> ('b, 'd) t
+  (** [of_circle c] is the outer product of the plane that holds [c] and a
+      sphere that cuts the plane in [c]. *)
+
+  val to_circle : ('b, 'd) t -> ('b, 'd) circle
+  (** [to_circle a] is [a] with a plane whose normal has length 1. The circle of
+      {!Sphere.meet} is [to_circle (wedge (of_sphere s) (of_sphere t))]. *)
 end

@@ -3,5 +3,15 @@
 (library
  (name hvel)
  (public_name hvel)
- (private_modules algebra kind vector point twist motion)
+ (private_modules
+  algebra
+  kind
+  vector
+  point
+  twist
+  motion
+  sphere
+  plane
+  line
+  circle)
  (libraries nx))
