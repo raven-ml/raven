@@ -2310,9 +2310,9 @@ module Make () : S = struct
         general;
       ]
     in
-    Lines.isa ~reads_lanes:false ~selection ~guards:true ~files
-      ~assign_spill_slot ~spill ~fill ~framed ~asm set
-    |> Isa.with_meetings ~parts:Uniform.varying ~enter ~leave
+    Lines.isa ~reads_lanes:false ~selection ~guards:true
+      ~meeting:(Some { enter; leave })
+      ~files ~assign_spill_slot ~spill ~fill ~framed ~asm set
 
   let extra_matcher =
     Ops.Pattern_matcher.concat

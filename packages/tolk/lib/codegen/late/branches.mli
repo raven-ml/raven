@@ -13,7 +13,7 @@
 
     The branches need no node of their own: whatever orders, lists and allocates
     loops handles them, and instructions write one as a compare and a jump
-    ({!Isa.with_branches}). *)
+    ({!Isa.ranges}). *)
 
 val split : Ops.t -> Ops.t
 (** [split sink] is the kernel [sink], its gates on its memory accesses and each

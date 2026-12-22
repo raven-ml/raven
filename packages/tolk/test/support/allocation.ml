@@ -957,12 +957,15 @@ let checked ?together ~sets_flags (isa : Isa.t) =
       l.ready <- [];
       Tbl.reset l.moves
     end;
+    (* [Isa] gives the lines of loops and branches, for which a set has none. *)
+    let rewrite m = Ops.Pattern_matcher.rewrite m ctx u in
+    let own = rewrite isa.pre_regalloc_matcher in
     let rewritten =
-      Ops.Pattern_matcher.rewrite isa.pre_regalloc_matcher ctx u
+      if Option.is_some own then own else rewrite (Isa.before_allocation isa)
     in
     let lines = Option.fold rewritten ~none:[ u ] ~some:snd in
     l.ready <- List.rev_append lines l.ready;
-    rewritten
+    own
   in
   let note move u =
     Tbl.push (Domain.DLS.get current).moves u move;

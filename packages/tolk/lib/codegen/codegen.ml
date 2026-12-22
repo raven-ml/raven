@@ -1211,7 +1211,6 @@ let pack_calls sink =
 (* [sink] in [isa]'s instructions. A body it calls would keep the nodes of its
    own list, which no instruction set encodes. *)
 let select_instructions (isa : Isa.t) sink =
-  let nodes = toposort ~calls:Skip sink in
   let refuse_body u =
     match (op u, src u) with
     | Op.Call, body :: _ when is Op.Linear body ->
@@ -1219,25 +1218,15 @@ let select_instructions (isa : Isa.t) sink =
           (match arg body with String name -> name | _ -> assert false)
     | _ -> ()
   in
-  List.iter refuse_body nodes;
-  let below lo u =
-    match (op u, arg u) with Op.Buffer, Param p -> Int.min lo p.slot | _ -> lo
-  in
-  let slot = ref (List.fold_left below 0 nodes) in
-  let slots () =
-    decr slot;
-    !slot
-  in
-  let sink = Isa.ready isa slots sink in
-  let loops = Isa.counted_loops slots sink in
-  rewrite_down () Pattern_matcher.(append loops (isa.isel_matcher sink)) sink
+  List.iter refuse_body (toposort ~calls:Skip sink);
+  Isa.select isa sink
 
 let allocate_registers ~threads (isa : Isa.t) lines =
   let ctx = Isa.linear_ctx lines in
-  let lines = line_rewrite lines isa.pre_regalloc_matcher ctx in
+  let lines = line_rewrite lines (Isa.before_allocation isa) ctx in
   let lines = Regalloc.allocate ~threads isa ctx lines in
   let lines = isa.insert_linearized ctx lines in
-  line_rewrite lines isa.post_regalloc_matcher ctx
+  line_rewrite lines (Isa.after_allocation isa) ctx
 
 (* The threads of a workgroup of the program [info]. *)
 let threads (info : program_info) =

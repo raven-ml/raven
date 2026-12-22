@@ -5,7 +5,7 @@
   ---------------------------------------------------------------------------*)
 
 (** What selecting a kernel's instructions asks of its nodes, whatever the
-    instruction set ({!Isa.t.isel_matcher}).
+    instruction set ({!Isa.selection.isel_matcher}).
 
     A {e vector} is a value of several lanes. It is in a vector register from
     its first lane on, and the rest of the register is unspecified. Lanes of

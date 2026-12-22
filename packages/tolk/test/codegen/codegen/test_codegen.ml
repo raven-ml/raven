@@ -1899,12 +1899,14 @@ let stores_only see =
   in
   let nothing = Ops.Pattern_matcher.fold (fun () -> []) in
   {
-    Isa.isel_matcher = (fun _ -> rules select);
+    Isa.selection =
+      Fun.const
+        { Isa.isel_matcher = rules select; jump = (fun ~holds:_ c _ -> c) };
+    meeting = None;
     reads_lanes = false;
     pre_regalloc_matcher = nothing;
     files = Fun.const [];
     guards = false;
-    parts = (fun _ _ -> false);
     choices = (fun _ -> []);
     writes = (fun _ -> Over_any);
     assign_spill_slot = (fun _ _ -> 0);

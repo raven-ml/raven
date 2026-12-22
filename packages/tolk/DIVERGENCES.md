@@ -11875,7 +11875,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py` `lower_range`, `lower_end`, whose loop tests
   its count first and ends in a jump to the test.
-- **tolk:** `Isa.counted_loops`.
+- **tolk:** `Isa.select`.
 - **Differs:** the count is compared after its step, and the loop jumps back
   while it is below the bound. A loop that may run no trip is tested before its
   first too.
@@ -11952,7 +11952,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py` `gated_store`, which stores at an address that
   `cmovne` selects, the buffer's or scratch storage's, with no jump.
-- **tolk:** `Branches.split`; `Isa.with_branches`; `Linearizer.linearize`.
+- **tolk:** `Branches.split`; `Isa.select`; `Linearizer.linearize`.
 - **Differs:** a gated store of memory runs in a loop of one trip where its gate
   holds and none elsewhere, with what computes for it alone, if that is a loop
   or 64 operations, or if the gate reads from memory in the innermost loop only

@@ -133,9 +133,6 @@ let isel m u =
   | ((Op.Shl | Op.Shr) as o), [ a; b ] when lanes u = 1 -> Some (shift m o a b)
   | Op.Truncdiv, [ a; b ] when lanes u = 1 -> Some (Isa.copy (div m a b))
   | Op.Cast, [ x ] when not (Ops.is_literal u) -> Some (same x "CAST" [])
-  | Op.Backedge, [ body; loop; again ] ->
-      let held = cmp again (Ops.bool ~dtype:Bool false) in
-      Some (Ops.ins ~dtype:Void loop "jne" [ body; held ])
   | o, x :: rest when Op.Set.mem o Op.Set.alu -> Some (same x (Op.name o) rest)
   | _ -> None
 
@@ -151,13 +148,17 @@ let choices m u =
 
 (* Loops *)
 
+let again loop operands =
+  let jump = Ops.ins ~dtype:Void loop "jne" operands in
+  [ jump; Ops.backedge (Ops.v Op.Noop) ~loop ~cond:jump ]
+
 let counted m ~id trips body =
   let reg = Isa.vreg id Int32 (general m) in
   let zero = Ops.ins ~regs:[ reg ] (i32 0) "imm" [] in
   let loop = Ops.loop id in
   let next = Ops.ins ~regs:[ reg ] reg "ADD" [ i32 1 ] in
-  let back = Ops.ins ~dtype:Void loop "jne" [ cmp next (i32 trips) ] in
-  (zero :: loop :: body (Ops.after reg [ loop ])) @ [ next; back ]
+  let back = again loop [ cmp next (i32 trips) ] in
+  (zero :: loop :: body (Ops.after reg [ loop ])) @ (next :: back)
 
 let stack_buffer m (ctx : Isa.linear_ctx) u =
   let reg = Isa.vreg (ctx.vregs ()) Uint64 (general m) in
@@ -177,10 +178,9 @@ let before_allocation m ctx u =
   match Ops.op u with
   | Op.Buffer when not (in_registers u) -> Some (stack_buffer m ctx u)
   | Op.Call when is_compare u -> Some (u, [])
-  (* A branch puts its jump in the list. *)
-  | Op.Call when List.mem (name u) [ "jge"; "jz" ] -> Some (u, [])
+  (* A branch puts its jump in the list, and a loop its own. *)
+  | Op.Call when List.mem (name u) [ "jge"; "jz"; "jne" ] -> Some (u, [])
   | Op.Call -> Some (Isa.listed ~choices:(choices m) ctx u)
-  | Op.Range -> Some (u, [ u; Isa.label u ])
   | _ -> None
 
 let move u r = Ops.ins ~regs:[ r ] u "mov" []
@@ -235,32 +235,32 @@ let assign_spill_slot (ctx : Isa.linear_ctx) r =
 let in_frame (ctx : Isa.linear_ctx) lines =
   Ops.ins ~dtype:Void (offset ctx.stack_size) "enter" [] :: lines
 
-let jump _ c place =
-  Ops.ins ~dtype:Void place "jge" [ cmp c (Ops.bool ~dtype:Bool false) ]
+let jump ~holds c place =
+  let held = cmp c (Ops.bool ~dtype:Bool false) in
+  Ops.ins ~dtype:Void place (if holds then "jne" else "jge") [ held ]
 
 let isa m : Isa.t =
-  Isa.with_branches ~jump
-    {
-      isel_matcher =
-        (fun _ ->
-          Ops.Pattern_matcher.(
-            v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
-      reads_lanes = false;
-      pre_regalloc_matcher = each (before_allocation m);
-      files =
-        Fun.const [ { Isa.registers = general m @ vector m; overflow = Frame } ];
-      guards = false;
-      parts = (fun _ _ -> false);
-      choices = choices m;
-      writes;
-      assign_spill_slot;
-      spill;
-      fill;
-      from_memory;
-      insert_linearized = in_frame;
-      post_regalloc_matcher = each after_allocation;
-      asm = (fun _ _ -> "");
-    }
+  let isel_matcher =
+    Ops.Pattern_matcher.(v (fun () -> [ rule any (fun b -> isel m (b "u")) ]))
+  in
+  {
+    selection = Fun.const { Isa.isel_matcher; jump };
+    meeting = None;
+    reads_lanes = false;
+    pre_regalloc_matcher = each (before_allocation m);
+    files =
+      Fun.const [ { Isa.registers = general m @ vector m; overflow = Frame } ];
+    guards = false;
+    choices = choices m;
+    writes;
+    assign_spill_slot;
+    spill;
+    fill;
+    from_memory;
+    insert_linearized = in_frame;
+    post_regalloc_matcher = each after_allocation;
+    asm = (fun _ _ -> "");
+  }
 
 (* Machines of other files *)
 

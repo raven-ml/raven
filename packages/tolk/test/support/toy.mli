@@ -103,6 +103,10 @@ val div : machine -> Ops.t -> Ops.t -> Ops.t
 val set : machine -> Ops.t -> Ops.t -> Ops.t
 (** [set m buf x] stores [x] in the register buffer [buf]. *)
 
+val again : Ops.t -> Ops.t list -> Ops.t list
+(** [again loop operands] is the lines that end the loop [loop], whose jump back
+    reads [operands]. *)
+
 val counted : machine -> id:int -> int -> (Ops.t -> Ops.t list) -> Ops.t list
 (** [counted m ~id trips body] is the lines of a loop that runs [trips] trips,
     and one at least, each those of [body i], with [i] the trips before it. [id]

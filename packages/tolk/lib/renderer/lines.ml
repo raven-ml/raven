@@ -95,9 +95,6 @@ let select s ~in_turn u =
       | Some _ as bits -> bits
       | None -> Some (computed s u))
   | Op.Bitcast, [ x ] when is_value x -> Some (s.reinterpreted u)
-  | Op.Backedge, [ body; loop; again ] when Selection.is_bool again ->
-      (* The node stays, by which a list keeps its loops apart. *)
-      Some (replace u ~src:[ body; loop; s.jump ~holds:true again loop ])
   | (Op.If | Op.Endif), _ -> refuse s u
   | Op.Call, _ when is_instruction s.rows u -> None
   | (Op.Param | Op.Binary | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ ->
@@ -152,8 +149,6 @@ let before_allocation set ctx u =
       | Op.Buffer when addrspace u = Some Dtype.Private ->
           let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
           alone (set.frame_address (set.reserve ctx bytes))
-      | Op.Range -> Some (u, [ u; Isa.label u ])
-      | Op.Backedge -> Some (listed (nth u 2))
       | _ -> None)
 
 let writes set u : Isa.writes =
@@ -285,29 +280,31 @@ let operations =
 let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
-    ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~files
+    ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files
     ~assign_spill_slot ~spill ~fill ~framed ~asm set =
-  let jump sink c place = (selection sink).jump ~holds:false c place in
+  let selection sink =
+    let s = selection sink in
+    { Isa.isel_matcher = isel_matcher s sink; jump = s.jump }
+  in
   let after u =
     match allocated u with
     | Some _ as lines -> lines
     | None -> after_allocation set u
   in
-  Isa.with_branches ~jump
-    {
-      isel_matcher = (fun sink -> isel_matcher (selection sink) sink);
-      reads_lanes;
-      pre_regalloc_matcher = each (before_allocation set);
-      files;
-      guards;
-      parts = (fun _ _ -> false);
-      choices = file_of set;
-      writes = writes set;
-      assign_spill_slot;
-      spill;
-      fill;
-      from_memory;
-      insert_linearized = framed;
-      post_regalloc_matcher = each (fun _ -> after);
-      asm = (fun prg lines -> asm prg (Ops.src lines));
-    }
+  {
+    Isa.selection;
+    meeting;
+    reads_lanes;
+    pre_regalloc_matcher = each (before_allocation set);
+    files;
+    guards;
+    choices = file_of set;
+    writes = writes set;
+    assign_spill_slot;
+    spill;
+    fill;
+    from_memory;
+    insert_linearized = framed;
+    post_regalloc_matcher = each (fun _ -> after);
+    asm = (fun prg lines -> asm prg (Ops.src lines));
+  }

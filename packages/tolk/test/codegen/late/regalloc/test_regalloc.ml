@@ -146,7 +146,7 @@ let branch ~id jump body =
   let r = Ops.replace r ~src:[ jump (Ops.v Op.Noop ~arg:(Ops.arg r)) ] in
   (r :: body) @ [ Ops.end_ (Ops.v Op.Noop) [ r ] ]
 
-(* The jump back that ends the loop of the range [r]. *)
+(* The jump back that ends the loop of the range [r], in a ready list. *)
 let again r = Ops.ins ~dtype:Void r "jne" []
 let unless_zero x place = Ops.ins ~dtype:Void place "jz" [ x ]
 let below a b place = Ops.ins ~dtype:Void place "jge" [ Toy.cmp a (i32 b) ]
@@ -161,9 +161,9 @@ let in_branch b jump body =
       made
   | _ -> assert false
 
-(* A loop of [bound] trips, or one, as selection makes it
-   ({!Isa.counted_loops}): each runs the lines that [trip count] adds, with
-   [count] the register buffer of the trips before it. *)
+(* A loop of [bound] trips, or one, as selection makes it ({!Isa.select}): each
+   runs the lines that [trip count] adds, with [count] the register buffer of
+   the trips before it. *)
 let repeated b bound trip =
   let count = start b 1 (imm b 0) in
   let loop = line b (Ops.loop (next b)) in
@@ -171,7 +171,7 @@ let repeated b bound trip =
   let counted = ins b (get b count) "ADD" [ imm b 1 ] in
   set b count counted;
   let again = line b (Toy.cmp (anew b counted) bound) in
-  ignore (line b (Ops.ins ~dtype:Void loop "jne" [ again ]));
+  List.iter (fun u -> ignore (line b u)) (Toy.again loop [ again ]);
   made
 
 (* The same, of no trip where [bound] is zero. *)

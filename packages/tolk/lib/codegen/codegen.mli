@@ -197,11 +197,9 @@ val to_program :
     Where [ren] has an instruction set ({!Renderer.t.isa}), the lowered sink is
     rewritten into its instructions once its estimates are taken and its
     arguments packed. The {!Op.Linear} is then the machine's: the list readied
-    by {!Isa.t.pre_regalloc_matcher}, its registers allocated
-    ({!Regalloc.allocate}), its frame entered and left
-    ({!Isa.t.insert_linearized}), and finished by
-    {!Isa.t.post_regalloc_matcher}. The binary is the machine code {!Isa.t.asm}
-    gives.
+    by {!Isa.before_allocation}, its registers allocated ({!Regalloc.allocate}),
+    its frame entered and left ({!Isa.t.insert_linearized}), and finished by
+    {!Isa.after_allocation}. The binary is the machine code {!Isa.t.asm} gives.
 
     {b Warning.} An argument the program writes must not overlap another in
     memory. Lowering takes two parameters to be of two storages, and neither it

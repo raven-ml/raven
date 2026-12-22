@@ -2243,6 +2243,7 @@ module Make () : S = struct
   let isa cpu =
     Lines.isa ~reads_lanes:false
       ~selection:(Fun.const (selection cpu))
+      ~meeting:None
       ~files:
         (Fun.const
            [

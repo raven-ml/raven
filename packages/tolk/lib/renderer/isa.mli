@@ -141,7 +141,7 @@ val is_label : Ops.t -> bool
 (** {1:lists Lists}
 
     Selected instructions are listed ({!Linearizer.linearize}), and the list is
-    readied for allocation ({!t.pre_regalloc_matcher}). In a ready list:
+    readied for allocation ({!before_allocation}). In a ready list:
     - each node comes after its sources. The lines that run are calls, register
       buffers, ranges, branches and their ends; the others state orders and
       constants;
@@ -152,9 +152,9 @@ val is_label : Ops.t -> bool
     - a loop is the lines after an {!Op.Range} up to the one line that runs and
       has it as a source, a {!label} apart, which reads and writes no register
       of a {{!type-file}file}. No other line leaves it: it runs once at least;
-    - a {{!branches}branch} is the lines after an {!Op.If} up to its
-      {!Op.Endif}: a loop that may run no trip and runs no second. The jump that
-      skips it stands before the [If], with what it reads;
+    - a {{!ranges}branch} is the lines after an {!Op.If} up to its {!Op.Endif}:
+      a loop that may run no trip and runs no second. The jump that skips it
+      stands before the [If], with what it reads;
     - each unit of a virtual register is written before it is read, on every
       path. A loop or a branch may write a register that a line before it wrote,
       and lines after it read what the way taken wrote last. A branch gives a
@@ -264,20 +264,46 @@ and overflow =
       (** Nowhere: a list that needs more registers is refused, and so is one
           with a loop or a branch whose ways leave a register in two places. *)
 
+type selection = {
+  isel_matcher : (unit, Ops.t) Ops.Pattern_matcher.t;
+      (** The rewrites that select the instructions of all but the kernel's
+          {{!ranges}loops and branches}. They see a node before its sources, so
+          that one instruction can take the place of several nodes. *)
+  jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
+      (** [jump ~holds c place] is the instruction that jumps to the label of
+          [place] where the boolean [c], not yet selected, holds, or where it
+          fails if not [holds]. *)
+}
+(** The type for how a set selects the instructions of one kernel. *)
+
+type meeting = {
+  enter : Ops.t -> Ops.t;
+      (** [enter place] is the line before a loop or a branch, which defines a
+          register that keeps which threads came. *)
+  leave : Ops.t -> Ops.t;
+      (** [leave entry] is the line after it, of its line [entry], where the
+          threads wait for each other. The label of [place] comes next. *)
+}
+(** The type for how the threads of a GPU that run in step meet, after a loop
+    that some leave before others or a branch that some skip. A jump may part
+    threads only where its range's trips differ between them by
+    {!Uniform.varying}: elsewhere there is no meeting. *)
+
 type t = {
-  isel_matcher : Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t;
-      (** [isel_matcher sink] is the rewrites that select the instructions of
-          the kernel [sink], which {!ready} gives. They see a node before its
-          sources, so that one instruction can take the place of several nodes.
-      *)
+  selection : Ops.t -> selection;
+      (** [selection sink] is how the kernel [sink], which {!ready} gives, is
+          selected. {!select} applies it, once. *)
+  meeting : meeting option;
+      (** How threads meet, and [None] where each runs by itself. *)
   reads_lanes : bool;
       (** Whether an operation on vectors can read one lane of a register for
           all of its own. Where none can, a load of a float that fills a
           register is made alone ({!Coalesce.memory_coalescing}). *)
   pre_regalloc_matcher : lines;
       (** The rewrites that make the list of selected instructions
-          {{!lists}ready}: each compare is put before its readers ({!listed}),
-          each loop its label, and each stack buffer its place in the frame. *)
+          {{!lists}ready}, but for its loops and branches: each compare is put
+          before its readers ({!listed}), and each stack buffer is its place in
+          the frame. {!before_allocation} applies them. *)
   files : int -> file list;
       (** [files n] is the register files that a thread has in a workgroup of
           [n], each before any it overflows into, in the order they are
@@ -286,11 +312,6 @@ type t = {
   guards : bool;
       (** Whether an access of memory takes its gate as an operand. Where none
           does, {!ready} gives a gated access a slot of its own. *)
-  parts : Ops.t -> Ops.t -> bool;
-      (** [parts sink r] is whether the threads that run in step may leave the
-          loop or the branch of the range [r] of the kernel [sink] apart.
-          {!ready} then gives [r] a source more, the place where they meet, for
-          {!with_meetings}. *)
   choices : Ops.t -> Ops.t list;
       (** The physical registers that may hold the value of an instruction that
           states none. *)
@@ -317,7 +338,7 @@ type t = {
       (** The rewrites from allocated lines to the machine's instructions: each
           {!copy} becomes a move, or nothing where its two registers are one,
           and each instruction that writes its first operand is preceded by a
-          move where it needs one. *)
+          move where it needs one. {!after_allocation} applies them. *)
   asm : Ops.t -> Ops.t -> string;
       (** [asm prg lin] is the machine code of the {!Op.Program} [prg], whose
           instructions are the {!Op.Linear} [lin]. *)
@@ -335,23 +356,26 @@ val defined : t -> Ops.t -> defined list
 (** [defined isa u] is the registers that the line [u] of a ready list defines,
     that of the value it returns first. *)
 
-(** {1:branches Branches}
+(** {1:ranges Loops and branches}
 
     A range bounded by [where c 1 0] is a loop of one trip where [c] holds and
-    of none elsewhere ({!Branches}). An instruction set that states its jump
-    writes it as a {e branch}, which counts nothing. *)
+    of none elsewhere ({!Branches}). In instructions it is a {e branch}, unless
+    something reads its count. A branch counts nothing. Its lines are a compare,
+    the jump past the branch, the {!Op.If}, what runs in the branch, and the
+    {!Op.Endif}, which ends as the {!label} the jump goes to.
 
-val with_branches : jump:(Ops.t -> Ops.t -> Ops.t -> Ops.t) -> t -> t
-(** [with_branches ~jump isa] is [isa], whose kernels have a branch for each
-    range bounded by [where c 1 0] whose count nothing reads: a compare, the
-    jump past the branch, the {!Op.If}, what runs in the branch, and the
-    {!Op.Endif}, which ends as the {!label} the jump goes to. {!Lines.isa} makes
-    every instruction set of a machine with it.
+    Any other range is a loop. One of [n] trips:
+    - counts in a register buffer of the range's type, zero before the loop and
+      one more after each trip's body. That type is [n]'s, so the last count,
+      [n], fits. The set selects it as any other value;
+    - is one of no type, whose {!Op.Backedge} runs it again while the count is
+      below [n]: its label, its body, a compare and the jump back;
+    - is in the branch of [0 < n], with its count, unless [n] is a constant
+      above zero.
 
-    [jump sink c place] is the instruction of the kernel [sink] that jumps to
-    the label of [place] where its boolean [c], not yet selected, fails. The
-    branch puts the jump in the list, before its {!Op.If}, whose source is
-    [place]. *)
+    Where a set has a {!t.meeting}, its lines are around each loop and branch
+    whose trips may differ between threads ({!Uniform.varying}). A loop in its
+    branch has them once, around the branch. *)
 
 val branch_condition : Ops.t -> Ops.t option
 (** [branch_condition r] is [Some c] iff [r] is a range bounded by
@@ -360,46 +384,6 @@ val branch_condition : Ops.t -> Ops.t option
 val is_branch : Ops.t -> bool
 (** [is_branch u] is [true] iff [u] is the range of a branch, in a kernel of
     selected instructions. *)
-
-(** {1:loops Counted loops} *)
-
-val counted_loops :
-  (unit -> int) -> Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t
-(** [counted_loops slots sink] is the rewrites by which no loop of the kernel
-    [sink], as {!ready} leaves it, counts by itself. They come before
-    {!t.isel_matcher}'s, whose set selects a count as any other value. In a loop
-    of [n] trips:
-    - the count is a register buffer of the range's type, zero before the loop
-      and one more after each trip's body. That type is [n]'s, so the last
-      count, [n], fits;
-    - the loop is one of no type, whose {!Op.Backedge} runs it again while the
-      count is below [n];
-    - unless [n] is a constant above zero, both are in the {{!branches}branch}
-      of [0 < n].
-
-    The body, selected in turn, still reads the range, whose bounds are those of
-    [sink]. Each call of [slots] is the slot of a new register buffer, as for
-    {!ready}. *)
-
-(** {1:meetings Meetings}
-
-    The threads of a GPU that run in step part at a loop that some leave before
-    others, and at a branch that some skip. Those that left wait where the loop
-    ends, and all go on together from there. *)
-
-val with_meetings :
-  parts:(Ops.t -> Ops.t -> bool) ->
-  enter:(Ops.t -> Ops.t) ->
-  leave:(Ops.t -> Ops.t) ->
-  t ->
-  t
-(** [with_meetings ~parts ~enter ~leave isa] is [isa], whose threads meet after
-    each loop and branch of the kernel [sink] whose range [parts sink] holds of.
-    The line [enter place] stands before the loop, and defines a register that
-    keeps which threads entered. The line [leave entry], of that line [entry],
-    stands after the loop's exit, before the label of [place]. Those of a
-    counted loop meet once, after its branch where it has one
-    ({!counted_loops}). *)
 
 (** {1:readying Readying a kernel} *)
 
@@ -413,10 +397,10 @@ val window : Ops.t -> Ops.t -> (int * int) option
     elements of [buf] from [first] on, whatever the trip, and says so: [at]
     indexes or shrinks [buf] from a constant, or is [buf] itself. *)
 
-val ready : t -> (unit -> int) -> Ops.t -> Ops.t
-(** [ready isa slots sink] is the lowered kernel [sink] as [isa]'s instructions
-    are selected for it. Each call of [slots] is the slot of a new register or
-    stack buffer, below every {!Op.Buffer}'s slot and every slot given before.
+val ready : t -> Ops.t -> Ops.t
+(** [ready isa sink] is the lowered kernel [sink] as [isa]'s instructions are
+    selected for it. Each new register or stack buffer has a slot of its own,
+    below every {!Op.Buffer}'s.
 
     Each buffer in registers is replaced, whatever its slot. One whose loads and
     stores reach disjoint runs of its elements, each from a constant, becomes a
@@ -434,7 +418,24 @@ val ready : t -> (unit -> int) -> Ops.t -> Ops.t
       alternative share theirs, and so do the stores of one type and length;
     - of a register, a load is the selection of its value or the alternative,
       and a store stores the selection of the value or what the register holds
-      on that trip of the loops around the store.
+      on that trip of the loops around the store. *)
 
-    Each range that [isa.parts] holds of reads the place where its threads meet
-    ({!with_meetings}). *)
+(** {1:steps From a kernel to its lines}
+
+    {!Codegen.linearize} takes these steps, which add the set's
+    {{!ranges}loops and branches} to its own rewrites. *)
+
+val select : t -> Ops.t -> Ops.t
+(** [select isa sink] is the lowered kernel [sink] in [isa]'s instructions:
+    {!ready}, then rewritten by its {!t.selection}. *)
+
+val before_allocation : t -> lines
+(** [before_allocation isa] is the rewrites that make the list of a selected
+    kernel {{!lists}ready}. They raise [Invalid_argument] on an {!Op.Range}, an
+    {!Op.End} or an {!Op.Backedge} that {!t.pre_regalloc_matcher} rewrites: its
+    lines are the {!ranges}' alone. *)
+
+val after_allocation : t -> lines
+(** [after_allocation isa] is the rewrites from allocated lines to the machine's
+    instructions and labels. They raise [Invalid_argument] on an {!Op.Endif}
+    that {!t.post_regalloc_matcher} rewrites. *)

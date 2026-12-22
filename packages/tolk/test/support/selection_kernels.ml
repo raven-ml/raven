@@ -1270,6 +1270,21 @@ let trips_by_a_float =
     sizes = [ (1, Dtype.Float32, 1) ];
   }
 
+(* A loop of 2^26 x + 3 trips, or of none where that is negative, for the least
+   [x] of an element and 0. Its length is of 64 bits: 32 hold it where [x] is at
+   least -32, and are 3 where [x] is -64 or -128. *)
+let counts_a_long_length =
+  let read = Ops.load (at (buffer 1 1 Int8) (Ops.int 0)) [] in
+  let x = Ops.where (Ops.lt read (like read 0)) read (like read 0) in
+  let length = Ops.O.((Ops.cast x Int64 * int 0x4000000) + int 3) in
+  let i = Ops.range ~dtype:Int64 (Sym length) [ 0 ] in
+  let store = Ops.store (at (buffer 0 5 Int32) i) (Ops.cast i Int32) in
+  {
+    name = "a loop of a length of 64 bits";
+    sink = sink "length" [ Ops.end_ store [ i ] ];
+    sizes = [ (1, Dtype.Int8, 1) ];
+  }
+
 (* Vectors of one shape before a loop that may run no trip, of two others in it
    and of the last of these after it: 4 float64 doubled, then 8 int8 widened on
    each trip, then 8 int32 doubled. *)
@@ -1484,7 +1499,7 @@ let kernels =
       List.concat_map
         (fun dt -> [ repeated dt ~stored:false; repeated dt ~stored:true ])
         Dtype.[ Float32; Float64; Float16; Int32 ];
-      [ trips_by_a_float; around_a_loop ];
+      [ trips_by_a_float; counts_a_long_length; around_a_loop ];
       List.map greatest_of_rows [ 2; 3; 4 ];
       List.concat_map
         (fun same ->

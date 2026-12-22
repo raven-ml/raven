@@ -57,22 +57,17 @@ let moves x r =
   let part k = move (Isa.part x k) (Isa.part r k) in
   List.init (Isa.units r) part
 
-(* A loop's end jumps back to the label of its body. *)
 let after_allocation u =
-  match (Ops.op u, Isa.regs u, Ops.src_without_body u) with
-  | Op.End, _, body :: _ -> Some (u, [ line "bra label" [ body ] ])
-  | _, [ r ], [ x ] when Isa.is_copy u -> Some (u, [ move x r ])
-  | _, [ r ], x :: _ when is_tied u && Isa.rdef x != r ->
+  match (Isa.regs u, Ops.src_without_body u) with
+  | [ r ], [ x ] when Isa.is_copy u -> Some (u, [ move x r ])
+  | [ r ], x :: _ when is_tied u && Isa.rdef x != r ->
       Some (u, moves (Isa.rdef x) r @ [ u ])
   | _ -> None
 
 let rules f =
   let open Ops.Pattern_matcher in
-  let rule op =
-    let u = Ops.Upat.op op ~name:"u" ~allow_any_len:true in
-    rule_ctx u (fun ctx m -> f ctx (m "u"))
-  in
-  fold (fun () -> [ rule Op.Call; rule Op.End ])
+  let u = Ops.Upat.op Op.Call ~name:"u" ~allow_any_len:true in
+  fold (fun () -> [ rule_ctx u (fun ctx m -> f ctx (m "u")) ])
 
 let ready ~choices ctx u =
   if Ops.is Op.Call u then Some (Isa.listed ~choices ctx u) else None
@@ -95,13 +90,13 @@ let isa general =
   in
   ( frame,
     {
-      Isa.isel_matcher = (fun _ -> Ops.Pattern_matcher.fold (fun () -> []));
+      Isa.selection = (fun _ -> invalid_arg "nothing is selected");
+      meeting = None;
       reads_lanes = false;
       pre_regalloc_matcher = rules (ready ~choices);
       files =
         Fun.const [ { Isa.registers = predicates; overflow = Into file }; file ];
       guards = true;
-      parts = (fun _ _ -> false);
       choices;
       writes = (fun u -> if is_tied u then Over_first else Over_any);
       assign_spill_slot;
@@ -274,7 +269,7 @@ let predicates_kernel general =
       @ [ store32 out sum; stop ]
   | _ -> assert false
 
-(* [out = a + n * b] in [n] trips, [n] a thread's own from 0 on, then [a]. The
+(* [out = a + n * b] in [n] trips, [n] a thread's own from 1 on, then [a]. The
    threads that leave wait for the others. *)
 let loop_kernel general =
   match elements general [ 8; 8; 8; 8; 4 ] with
@@ -286,18 +281,16 @@ let loop_kernel general =
       let l, h = add64 (Isa.part sum 0, Isa.part sum 1) sum y in
       let next = [ trip; i32 1; rz; none ] in
       let range = Ops.range (Int 2) [ 0 ] in
-      let body = Ops.v Op.Noop ~arg:(String "body") in
       let over = Ops.v Op.Noop ~arg:(String "over") in
       List.concat
         [
           found;
           [ x; y; trips; Isa.copy ~reg:sum x ];
           [ ins [ trip ] "mov r, r" [ rz ] ];
-          [ line "bssy b, label" [ met; over ]; range; Isa.label body ];
-          [ ins [ loop_test ] "isetp.u32 p, r, r, cmp" [ trip; trips; lt ] ];
-          [ line "bra label, when, p" [ range; i32 1; loop_test ] ];
+          [ line "bssy b, label" [ met; over ]; range ];
           [ l; h; ins [ trip ] "iadd3 r, r, imm, r, signs" next ];
-          [ Ops.end_ body [ range ]; Isa.label range ];
+          [ ins [ loop_test ] "isetp.u32 p, r, r, cmp" [ trip; trips; lt ] ];
+          [ line "bra label, when, p" [ range; i32 0; loop_test ] ];
           [ line "bsync b" [ met ]; Isa.label over ];
           [ store64 out sum; store64 kept x; stop ];
         ]
@@ -372,7 +365,7 @@ let laws device =
           ];
       writes "a loop that threads leave in turn" ~few:8 loop_kernel
         ~sizes:[ 8; 8; 8; 8; 4 ]
-        Gen.(triple int64 int64 (int_range 0 20))
+        Gen.(triple int64 int64 (int_range 1 20))
         ~given:
           [
             (fun (a, _, _) -> word64 a);

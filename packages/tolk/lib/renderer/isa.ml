@@ -238,6 +238,16 @@ let listed ~choices ctx u =
 
 (* Register buffers *)
 
+(* The slots below those of every buffer of [sink], a new one each call. *)
+let free_slots sink =
+  let below lo u =
+    match (op u, arg u) with Op.Buffer, Param p -> Int.min lo p.slot | _ -> lo
+  in
+  let slot = ref (List.fold_left below 0 (toposort ~calls:Skip sink)) in
+  fun () ->
+    decr slot;
+    !slot
+
 let storage slots addrspace n dt =
   Shape.placeholder ~slot:(slots ()) ~addrspace [ n ] dt
 
@@ -416,25 +426,6 @@ let select_accesses ~guards slots sink =
   List.filter_map select (toposort ~calls:Skip sink)
   |> substitute ~calls:Skip ~pass:Fixed_point sink
 
-(* Places *)
-
-(* The place past the branch of the range [r], a node that a label is of. [r]
-   reads it, so it cannot read [r]: it holds [r]'s argument, which no other
-   range of a kernel has. *)
-let place r = v Op.Noop ~arg:(arg r)
-
-(* Each range that [parts] holds of reads the place where the threads that left
-   it wait for the others, past its own. *)
-let place_meetings ~parts sink =
-  let mark r =
-    if is Op.Range r && parts r then
-      Some (r, replace r ~src:(src r @ [ v Op.Noop ~src:[ place r ] ]))
-    else None
-  in
-  match List.filter_map mark (toposort ~calls:Skip sink) with
-  | [] -> sink
-  | marked -> substitute ~calls:Skip ~pass:Fixed_point sink marked
-
 (* Instruction sets *)
 
 type lines = (linear_ctx, Ops.t * Ops.t list) Pattern_matcher.t
@@ -447,13 +438,20 @@ let is_over_first = function
 type file = { registers : Ops.t list; overflow : overflow }
 and overflow = Frame | Into of file | Refused
 
+type selection = {
+  isel_matcher : (unit, Ops.t) Pattern_matcher.t;
+  jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
+}
+
+type meeting = { enter : Ops.t -> Ops.t; leave : Ops.t -> Ops.t }
+
 type t = {
-  isel_matcher : Ops.t -> (unit, Ops.t) Pattern_matcher.t;
+  selection : Ops.t -> selection;
+  meeting : meeting option;
   reads_lanes : bool;
   pre_regalloc_matcher : lines;
   files : int -> file list;
   guards : bool;
-  parts : Ops.t -> Ops.t -> bool;
   choices : Ops.t -> Ops.t list;
   writes : Ops.t -> writes;
   assign_spill_slot : linear_ctx -> Ops.t -> int;
@@ -465,12 +463,9 @@ type t = {
   asm : Ops.t -> Ops.t -> string;
 }
 
-let ready isa slots sink =
-  let sink =
-    place_register_buffers slots sink
-    |> select_accesses ~guards:isa.guards slots
-  in
-  place_meetings ~parts:(isa.parts sink) sink
+let ready isa sink =
+  let slots = free_slots sink in
+  place_register_buffers slots sink |> select_accesses ~guards:isa.guards slots
 
 (* A register an instruction defines. *)
 type defined = { name : Ops.t; choices : Ops.t list }
@@ -489,7 +484,7 @@ let defined (isa : t) u =
   | [] when returns u -> [ { name = u; choices = isa.choices u } ]
   | rs -> List.map state rs
 
-(* Branches *)
+(* Ranges *)
 
 let branch_condition r =
   match (op r, src r) with
@@ -525,110 +520,96 @@ let counted sink =
 let rec ordered_as n x =
   if is Op.After n then with_first n (ordered_as (nth n 0) x) else x
 
-(* The branch [r] with its jump as its bound, to the label of its place, which
-   ends the branch. *)
-let select_branch jump sink r c =
-  let n = nth r 0 in
-  with_first r (ordered_as n (jump sink c (place r)))
+(* The place past the branch of the range [r], a node that a label is of. [r]
+   reads it, so it cannot read [r]: it holds [r]'s argument, which no other
+   range of a kernel has. *)
+let place r = v Op.Noop ~arg:(arg r)
 
-(* The compare and the jump come before the branch, so that what is filled for
-   them is there wherever the jump goes. The branch's {!Op.If} names the jump's
-   place. *)
-let start_branch r =
-  let jump = without_after (nth r 0) in
-  let operands = src_without_body jump in
-  let branch = v Op.If ~src:(List.hd operands :: List.tl (src r)) in
-  (branch, Option.to_list (compare_of operands) @ [ jump; branch ])
+(* [x], the range that the threads which run [r] enter, reads the place where
+   those that left it wait for the others, past [r]'s own. *)
+let meeting_past r x = replace x ~src:(src x @ [ v Op.Noop ~src:[ place r ] ])
 
-let end_branch branch =
-  let e = v Op.Endif ~src:[ branch ] in
-  (e, [ e ])
-
-let with_branches ~jump isa =
-  let open Pattern_matcher in
-  let ( ++ ) = append in
-  let on o f =
-    rule (Upat.op o ~name:"u" ~allow_any_len:true) (fun m -> f (m "u"))
-  in
-  let selected sink =
-    let counted = lazy (counted sink) in
-    let select r =
-      match branch_condition r with
-      | Some c when not (Lazy.force counted r) ->
-          Some (select_branch jump sink r c)
-      | _ -> None
-    in
-    v (fun () -> [ on Op.Range select ])
-  in
-  let started r = if is_branch r then Some (start_branch r) else None in
-  let ended e =
-    if is Op.If (nth e 1) then Some (end_branch (nth e 1)) else None
-  in
-  let left e = Some (e, [ label (nth (nth e 0) 0) ]) in
-  {
-    isa with
-    isel_matcher = (fun sink -> selected sink ++ isa.isel_matcher sink);
-    pre_regalloc_matcher =
-      fold (fun () -> [ on Op.Range started; on Op.End ended ])
-      ++ isa.pre_regalloc_matcher;
-    post_regalloc_matcher =
-      fold (fun () -> [ on Op.Endif left ]) ++ isa.post_regalloc_matcher;
-  }
-
-(* Counted loops
-
-   A counted loop becomes a branch of [0 < n], unless it is sure to run. In the
+(* A counted loop becomes a branch of [0 < n], unless it is sure to run. In the
    branch the count starts from zero, and a loop of no type ends each trip by
    writing the next count, and runs again while that is below [n]. *)
-
 type loop = { branch : Ops.t option; count : Ops.t; start : Ops.t }
 
 let is_sure r =
   let n = without_after (nth r 0) in
   is_literal n && Dtype.Value.(of_int 0 < vmin n)
 
-let lower_loop slots r =
-  let n = nth r 0 in
-  let zero = cconst (dtype r) (`Int Bigint.zero) in
-  let trips = where (lt zero (without_after n)) (i32 1) (i32 0) in
-  let branch =
-    if is_sure r then None else Some (with_first r (ordered_as n trips))
-  in
-  let count = storage slots Dtype.Reg 1 (dtype r) in
-  let empty =
-    match branch with Some b -> after count [ b ] | None -> ordered_as n count
-  in
-  let started = after (v Op.Noop) [ store (first empty 1) zero ] in
-  (* Threads that part in the loop meet once, after its branch if it has one. *)
-  let start =
-    if Option.is_some branch then replace r ~src:[ started ]
-    else with_first r started
-  in
-  { branch; count; start }
+(* The ranges of [sink] whose trips may differ between threads, which then
+   part. *)
+let parting sink =
+  let varying = Uniform.varying sink and parting = Tbl.create 8 in
+  let visit u = if is Op.Range u && varying u then Tbl.replace parting u () in
+  List.iter visit (toposort ~calls:Skip sink);
+  parting
 
-let counted_loops slots sink =
+let select_ranges ~jump ~parting sink =
+  let slots = free_slots sink in
   let counted = lazy (counted sink) and loops = Tbl.create 8 in
-  (* A branch counts nothing, nor does a loop of no type, as a loop lowered and
-     a branch selected are. *)
+  let meets = Tbl.mem parting in
+  let marked r x = if meets r then meeting_past r x else x in
+  (* The range of a branch has the branch's jump as its bound, to the label that
+     ends the branch. *)
+  let branch r c =
+    let n = nth r 0 in
+    marked r (replace r ~src:[ ordered_as n (jump ~holds:false c (place r)) ])
+  in
+  let condition r =
+    match branch_condition r with
+    | Some _ as c when not (Lazy.force counted r) -> c
+    | _ -> None
+  in
+  (* A branch counts nothing, nor does a loop of no type, as one lowered is. *)
   let counts r =
-    is Op.Range r
-    && dtype r <> Dtype.Void
-    && (Option.is_none (branch_condition r) || Lazy.force counted r)
+    is Op.Range r && dtype r <> Dtype.Void && Option.is_none (condition r)
+  in
+  (* The branch stays a range here, and is selected when the walk reaches it,
+     after what reads it. The address where the count starts from zero is after
+     the branch: selecting the store asks its address's shape, which is found
+     through all that the address is after, and the parts of registers that a
+     compare may read have none. *)
+  let lower r =
+    let n = nth r 0 and zero = cconst (dtype r) (`Int Bigint.zero) in
+    let lower_branch () =
+      let once = where (lt zero (without_after n)) (i32 1) (i32 0) in
+      let b = with_first r (ordered_as n once) in
+      if meets r then Tbl.replace parting b ();
+      b
+    in
+    let branch = if is_sure r then None else Some (lower_branch ()) in
+    let count = storage slots Dtype.Reg 1 (dtype r) in
+    let empty =
+      match branch with
+      | Some b -> after count [ b ]
+      | None -> ordered_as n count
+    in
+    let started = after (v Op.Noop) [ store (first empty 1) zero ] in
+    (* Threads that part in the loop meet once, after its branch if it has
+       one. *)
+    let start = replace r ~src:[ started ] in
+    let start = if Option.is_some branch then start else marked r start in
+    { branch; count; start }
   in
   let lowered r =
     match Tbl.find_opt loops r with
     | Some l -> l
     | None ->
-        let l = lower_loop slots r in
+        let l = lower r in
         Tbl.replace loops r l;
         l
   in
   let read l deps = load (first (after l.count deps) 1) [] in
-  let count r =
-    if not (counts r) then None
-    else
+  let select r =
+    if counts r then
       let l = lowered r in
       Some (read l [ l.start ])
+    else
+      match condition r with
+      | Some c -> Some (branch r c)
+      | None -> if meets r then Some (meeting_past r r) else None
   in
   let close e =
     match src e with
@@ -642,13 +623,53 @@ let counted_loops slots sink =
         Some (Option.fold l.branch ~none:e ~some:(fun b -> end_ e [ b ]))
     | _ -> None
   in
+  (* The node stays, by which a list keeps its loops apart. *)
+  let repeat e =
+    match src e with
+    | [ body; loop; again ] when dtype again = Dtype.Bool ->
+        Some (replace e ~src:[ body; loop; jump ~holds:true again loop ])
+    | _ -> None
+  in
   let on o f =
     Pattern_matcher.rule (Upat.op o ~name:"u" ~allow_any_len:true) (fun m ->
         f (m "u"))
   in
-  Pattern_matcher.v (fun () -> [ on Op.Range count; on Op.End close ])
+  Pattern_matcher.v (fun () ->
+      [ on Op.Range select; on Op.End close; on Op.Backedge repeat ])
 
-(* Meetings *)
+let select isa sink =
+  let sink = ready isa sink in
+  let { isel_matcher; jump } = isa.selection sink in
+  let parting =
+    if Option.is_none isa.meeting then Tbl.create 1 else parting sink
+  in
+  let rules =
+    Pattern_matcher.append (select_ranges ~jump ~parting sink) isel_matcher
+  in
+  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
+    (Before_sources rules)
+
+(* The lines of a jump, after the compare whose flags it reads. *)
+let jumped jump = Option.to_list (compare_of (src_without_body jump)) @ [ jump ]
+
+(* The compare and the jump come before the branch, so that what is filled for
+   them is there wherever the jump goes. The branch's {!Op.If} names the jump's
+   place. *)
+let start_branch r =
+  let jump = without_after (nth r 0) in
+  let target = List.hd (src_without_body jump) in
+  let branch = v Op.If ~src:(target :: List.tl (src r)) in
+  (branch, jumped jump @ [ branch ])
+
+let range_lines u =
+  match (op u, src u) with
+  | Op.Range, _ when is_branch u -> Some (start_branch u)
+  | Op.Range, _ -> Some (u, [ u; label u ])
+  | Op.Backedge, [ _; _; jump ] -> Some (jump, jumped jump)
+  | Op.End, [ _; branch ] when is Op.If branch ->
+      let e = v Op.Endif ~src:[ branch ] in
+      Some (e, [ e ])
+  | _ -> None
 
 (* The line by which the threads entered the loop that [u] is, or closes, and the
    place where they meet. *)
@@ -660,33 +681,37 @@ let rec entered u =
       match src u with [ _; entry; place ] -> Some (entry, place) | _ -> None)
   | _ -> None
 
-let with_meetings ~parts ~enter ~leave isa =
-  let open Pattern_matcher in
-  let inner = rewrite isa.pre_regalloc_matcher in
-  let start ctx r =
-    match src r with
-    | [ n; place ] when is Op.Noop place ->
-        let entry = enter place in
-        let r = replace r ~src:[ n; entry; place ] in
-        inner ctx r |> Option.map (fun (r, lines) -> (r, entry :: lines))
-    | _ -> None
+(* The lines of a range or its end, with those of its meeting around them. *)
+let meeting_lines { enter; leave } u =
+  match src u with
+  | [ n; place ] when is Op.Range u && is Op.Noop place ->
+      let entry = enter place in
+      range_lines (replace u ~src:[ n; entry; place ])
+      |> Option.map (fun (r, lines) -> (r, entry :: lines))
+  | _ -> (
+      match (range_lines u, entered u) with
+      | Some (e, lines), Some (entry, place) ->
+          Some (e, lines @ [ leave entry; label place ])
+      | lines, _ -> lines)
+
+(* [matcher], but on the nodes of [ops], whose lines are [f]'s: a set that
+   rewrote one itself would lose what [f] adds. *)
+let with_lines ops f matcher =
+  let on ctx m =
+    let u = m "u" in
+    if Option.is_some (Pattern_matcher.rewrite matcher ctx u) then
+      invalid_argf "an instruction set has a rule of its own for %s"
+        (Op.name (op u));
+    Some (Option.value (f u) ~default:(u, [ u ]))
   in
-  let finish ctx e =
-    match (entered e, inner ctx e) with
-    | Some (entry, place), Some (e, lines) ->
-        Some (e, lines @ [ leave entry; label place ])
-    | _ -> None
-  in
-  let on o f =
-    rule_ctx (Upat.op o ~name:"u" ~allow_any_len:true) (fun ctx m ->
-        f ctx (m "u"))
-  in
-  {
-    isa with
-    parts;
-    pre_regalloc_matcher =
-      append
-        (fold (fun () ->
-             [ on Op.Range start; on Op.End finish; on Op.Backedge finish ]))
-        isa.pre_regalloc_matcher;
-  }
+  let u = Upat.v ~op:(Op.Set.of_list ops) ~name:"u" () in
+  Pattern_matcher.(append (fold (fun () -> [ rule_ctx u on ])) matcher)
+
+let before_allocation isa =
+  let lines = Option.fold isa.meeting ~none:range_lines ~some:meeting_lines in
+  with_lines Op.[ Range; Backedge; End ] lines isa.pre_regalloc_matcher
+
+(* The place of a branch, which its {!Op.If} reads first. *)
+let after_allocation isa =
+  let left e = Some (e, [ label (nth (nth e 0) 0) ]) in
+  with_lines [ Op.Endif ] left isa.post_regalloc_matcher

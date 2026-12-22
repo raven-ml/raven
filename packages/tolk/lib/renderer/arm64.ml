@@ -1851,7 +1851,7 @@ module Make () : S = struct
   let em_aarch64 = 183 (* ELF's number of the machine *)
 
   let isa =
-    Lines.isa ~reads_lanes:true ~selection:(Fun.const selection)
+    Lines.isa ~reads_lanes:true ~selection:(Fun.const selection) ~meeting:None
       ~files:
         (Fun.const
            [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])

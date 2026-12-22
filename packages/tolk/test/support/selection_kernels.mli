@@ -115,6 +115,11 @@ val kernels : kernel list
     at once, gated and interleaved accesses, sums of rows, and selections by
     comparisons of other widths. *)
 
+val counts_a_long_length : kernel
+(** [counts_a_long_length] is, for the element [x] of an int8 buffer 1, a loop
+    of [2{^26} min(x, 0) + 3] trips, a length of 64 bits, or of none where that
+    is negative. Each trip stores its count in the int32 buffer 0. *)
+
 val product : height:int -> width:int -> kernel
 (** [product ~height ~width] is the product of two matrices of floats, [height]
     rows and [width] columns at a time. *)

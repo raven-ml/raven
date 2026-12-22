@@ -402,13 +402,7 @@ let passed_registers =
 
 (* The storage a kernel is left with: each buffer's address space and size. *)
 let placed isa k =
-  let slots =
-    let n = ref (-1) in
-    fun () ->
-      decr n;
-      !n
-  in
-  Isa.ready isa slots k |> Ops.toposort ~calls:Skip
+  Isa.ready isa k |> Ops.toposort ~calls:Skip
   |> List.filter (Ops.is Op.Buffer)
   |> List.map (fun u -> (Option.get (Ops.addrspace u), Shape.max_numel u))
   |> List.sort compare
@@ -422,18 +416,15 @@ let counted_to n =
   let bytes = storage 0 n Dtype.Uint8 and i = loop n 0 in
   let one = Ops.int ~dtype:Uint8 1 in
   let sink = lowered (kernel [ Ops.end_ (Ops.store (at bytes i) one) [ i ] ]) in
-  let slot = ref (-1) in
-  let slots () =
-    decr slot;
-    !slot
-  in
-  let rules = Ops.Before_sources (Isa.counted_loops slots sink) in
+  let isel_matcher = Ops.Pattern_matcher.fold (fun () -> []) in
+  let jump ~holds:_ c place = Ops.ins ~dtype:Void place "jump" [ c ] in
+  let selection = Fun.const { Isa.isel_matcher; jump } in
   let nodes =
-    Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink rules
-    |> Ops.toposort ~calls:Skip
+    Isa.select { isa with selection } sink |> Ops.toposort ~calls:Skip
   in
   let count = List.find (Ops.is Op.Buffer) nodes in
-  let again = Ops.nth (List.find (Ops.is Op.Backedge) nodes) 2 in
+  let back = Ops.nth (List.find (Ops.is Op.Backedge) nodes) 2 in
+  let again = List.nth (Ops.src_without_body back) 1 in
   (Ops.dtype count, Selection.literal (Ops.nth again 1))
 
 let buffers ?(isa = isa) msg expected k =
@@ -497,9 +488,9 @@ let named name = List.find (fun (r : Arm64.row) -> r.mnemonic = name) rows
 let row_of = Lines.row_of (Lines.by_name rows)
 let entries = Toy.tokens { predicates = 0; scalars = 0; tokens = 8 }
 
-(* arm64's set, whose threads part at every loop and branch. An address of a
-   place stands for a GPU's line that keeps the threads which enter, and a store
-   of it, of no other operand, for the one that waits for them. *)
+(* arm64's set, whose threads run in step. An address of a place stands for a
+   GPU's line that keeps the threads which enter, and a store of it, of no other
+   operand, for the one that waits for them. *)
 let parting =
   let target =
     {
@@ -518,10 +509,8 @@ let parting =
     Lines.ins ~regs:[ Isa.one_of entries ] Dtype.Uint64 (named "adr") [ place ]
   in
   let leave entry = Lines.ins Dtype.Void (named "str") [ entry ] in
-  let parts _ _ = true in
-  Renderer.with_isa
-    (Isa.with_meetings ~parts ~enter ~leave { isa with files })
-    arm64
+  let meeting = Some { Isa.enter; leave } in
+  Renderer.with_isa { isa with files; meeting } arm64
 
 let enters u = match Isa.regs u with [ r ] -> List.memq r entries | _ -> false
 
@@ -529,6 +518,10 @@ let leaves u =
   match (row_of u, Ops.src_without_body u) with
   | Some row, [ entry ] -> row == named "str" && enters entry
   | _ -> false
+
+let jumps_to u =
+  let is_jump row = String.starts_with ~prefix:"b." row.Listing.mnemonic in
+  Option.fold (row_of u) ~none:false ~some:is_jump
 
 (* What is wrong with where the threads of the allocated [lines] meet. *)
 let misplaced lines =
@@ -565,8 +558,6 @@ let misplaced lines =
     match place u with
     | Some at when Option.is_some (row_of u) && not (enters u) ->
         let holds (first, last) k = first < k && k <= last in
-        if not (List.exists (fun s -> holds s i) stretches) then
-          found i "jumps where no thread meets another";
         if List.exists (fun s -> holds s i <> holds s at) stretches then
           found i "jumps past where its threads meet"
     | _ -> ()
@@ -579,32 +570,93 @@ let counts_to trips =
   let i = Ops.range ~axis_type:Weak trips [ 0 ] in
   kernel [ Ops.end_ (Ops.store (at (o 4) i) (Ops.cast i Int32)) [ i ] ]
 
-let bounds =
-  let read = Ops.load (at a (Ops.int 0)) [] in
-  let selected = Ops.where Ops.O.(read < Ops.int 1) (Ops.int 1) (Ops.int 0) in
+(* Loops and branches, how many jumps each has, and how many times its threads
+   meet. What a kernel writes may differ between the threads that read it. *)
+let ranges =
+  let read buf = Ops.load (at buf (Ops.int 0)) [] in
+  let trips buf = Ops.Sym (Ops.cast (read buf) Weak_int) in
+  let few buf = Ops.O.(read buf < Ops.int 1) in
+  let one_if buf = Ops.where (few buf) (Ops.int 1) (Ops.int 0) in
+  (* [o[1] = 1], in a branch that nothing counts. *)
+  let gated_by buf =
+    let i = Ops.range ~axis_type:Weak (Sym (one_if buf)) [ 0 ] in
+    let out = Ops.after (o 4) [ i ] in
+    kernel [ Ops.end_ (Ops.store (at out (Ops.int 1)) (i32 1)) [ i ] ]
+  in
+  let repeated =
+    let loop = Ops.loop 0 in
+    let out = Ops.after (o 4) [ loop ] in
+    let step = Ops.store (at out (Ops.int 0)) Ops.O.(read out + i32 1) in
+    kernel [ Ops.backedge step ~loop ~cond:(few (Ops.after (o 4) [ step ])) ]
+  in
+  let nested =
+    let branch = Ops.range ~axis_type:Weak (Sym (one_if (o 4))) [ 0 ] in
+    let out = Ops.after (o 4) [ branch ] in
+    let i = Ops.range ~axis_type:Weak (trips out) [ 1 ] in
+    let loop = Ops.end_ (Ops.store (at out i) (Ops.cast i Int32)) [ i ] in
+    kernel [ Ops.end_ loop [ branch ] ]
+  in
   [
-    ("a constant", Ops.Int 4);
-    ("a value read", Sym (Ops.cast read Weak_int));
-    ("a selection", Sym selected);
+    ("of constant trips", counts_to (Ops.Int 4), 2, 0);
+    ("bounded by what no thread writes", counts_to (trips a), 2, 0);
+    ("bounded by what a thread may write", counts_to (trips (o 4)), 2, 1);
+    ("bounded by a selection by it", counts_to (Sym (one_if (o 4))), 2, 1);
+    ("repeated while it holds", repeated, 1, 1);
+    ("a branch on what no thread writes", gated_by a, 1, 0);
+    ("a branch on what a thread may write", gated_by (o 4), 1, 1);
+    ("a loop in a branch, both on what a thread may write", nested, 3, 2);
   ]
+
+(* [k], whose memory may differ between the threads that read it. *)
+let volatile k =
+  let turn u =
+    match Ops.arg u with
+    | Param p when Ops.is Op.Param u ->
+        Some (u, Ops.replace u ~arg:(Param { p with volatile = true }))
+    | _ -> None
+  in
+  let params = List.filter_map turn (Ops.toposort ~calls:Skip k) in
+  Ops.substitute ~calls:Skip ~pass:Fixed_point k params
+
+(* A set that lists the lines of a loop itself, without its meeting. *)
+let rewrites_ranges () =
+  let own =
+    let r = Ops.Upat.op Op.Range ~name:"r" ~allow_any_len:true in
+    let start m = Some (m "r", [ m "r" ]) in
+    Ops.Pattern_matcher.(fold (fun () -> [ rule r start ]))
+  in
+  let isa = { isa with pre_regalloc_matcher = own } in
+  raises_match
+    (Exn.invalid_arg ~sub:"an instruction set has a rule of its own for RANGE")
+    (fun () ->
+      Codegen.linearize (counts_to (Ops.Int 4)) (Renderer.with_isa isa toy))
 
 let meetings =
   let lines k = Ops.src (Ops.nth (Codegen.linearize k parting) 1) in
-  let wrong k = misplaced (lines k) in
   group "meetings"
     [
-      test "the threads of each loop and branch meet after it" (fun () ->
-          let kernels = Selection_kernels.all [ 1; 4 ] in
-          let found = List.mapi (fun i k -> (i, wrong k)) kernels in
+      test "the threads of each loop and branch that part meet after it"
+        (fun () ->
+          let kernels = List.map volatile (Selection_kernels.all [ 1; 4 ]) in
+          let listed = List.map lines kernels in
+          let found = List.mapi (fun i l -> (i, misplaced l)) listed in
           equal
             (list (pair int (list string)))
             []
-            (List.filter (fun (_, wrong) -> wrong <> []) found));
-      cases "those of a counted loop meet once, whatever its bound" ~id:fst
-        bounds (fun (_, trips) ->
-          let lines = lines (counts_to trips) in
+            (List.filter (fun (_, wrong) -> wrong <> []) found);
+          let meet = List.filter (List.exists enters) listed in
+          less ~msg:"lists where threads meet" int ~than:(List.length meet) 0);
+      cases "they meet once, and only where the trips may differ"
+        ~id:(fun (range, _, _, _) -> range)
+        ranges
+        (fun (_, kernel, jumps, times) ->
+          let lines = lines kernel in
           equal (list string) [] (misplaced lines);
-          equal int 1 (List.length (List.filter enters lines)));
+          equal ~msg:"jumps" int jumps
+            (List.length (List.filter jumps_to lines));
+          equal ~msg:"meetings" int times
+            (List.length (List.filter enters lines)));
+      test "a set that lists a loop itself is refused" rewrites_ranges;
     ]
 
 let () =

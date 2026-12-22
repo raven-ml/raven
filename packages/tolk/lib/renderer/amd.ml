@@ -2190,21 +2190,6 @@ module Make () : S = struct
     else if not (k.varying c) then by by_flag (goes_on ())
     else by (if holds then s_cbranch_execnz else s_cbranch_execz) (goes_on ())
 
-  (* Whether some threads may leave the loop or skip the branch [r] while others
-     run it: where its jump is the threads'. *)
-  let parts sink =
-    let varying = Uniform.varying sink in
-    let ends u = if is Op.Backedge u then Some (nth u 1, nth u 2) else None in
-    let ends = List.filter_map ends (Ops.toposort ~calls:Skip sink) in
-    fun r ->
-      let goes_on =
-        match Isa.branch_condition r with
-        | Some c -> Some c
-        | None when dtype r = Dtype.Void -> List.assq_opt r ends
-        | None -> Some (Ops.lt r (Ops.without_after (nth r 0)))
-      in
-      Option.fold goes_on ~none:false ~some:varying
-
   (* An access takes its gate, so that no address is chosen by one. *)
   let chosen_pointer _ =
     invalid_arg "AMD has no instructions for a choice of addresses"
@@ -2391,9 +2376,9 @@ module Make () : S = struct
       let masks = { Isa.registers = mask_runs 1; overflow = Refused } in
       [ masks; scalars; vectors ]
     in
-    Lines.isa ~reads_lanes:false ~selection ~allocated ~guards:true ~files
-      ~assign_spill_slot ~spill ~fill ~framed ~asm set
-    |> Isa.with_meetings ~parts ~enter ~leave:set_executing
+    Lines.isa ~reads_lanes:false ~selection ~allocated ~guards:true
+      ~meeting:(Some { enter; leave = set_executing })
+      ~files ~assign_spill_slot ~spill ~fill ~framed ~asm set
 
   (* No line computes bfloat16 or floats of 8 bits. A conversion to the latter
      keeps an infinity that the instructions for it would lose. *)

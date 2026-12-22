@@ -37,7 +37,7 @@ let allocated general =
   let machine = machine general in
   let isa = Toy.isa machine and lines = lines machine in
   let ctx = Isa.linear_ctx lines in
-  let before = Codegen.line_rewrite lines isa.pre_regalloc_matcher ctx in
+  let before = Codegen.line_rewrite lines (Isa.before_allocation isa) ctx in
   (before, Regalloc.allocate ~threads:1 isa ctx before)
 
 let is_named name u = Isa.code u = Some name

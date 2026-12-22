@@ -66,10 +66,7 @@ type ('operand, 'code) selection = {
   select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
       (** [select_pointer c a b] is the pointer [a] where [c] holds, and [b]
           elsewhere. *)
-  jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
-      (** [jump ~holds c place] is the jump to the label of [place] where the
-          boolean [c] holds, or where it fails if not [holds]: a loop's jump
-          back, and a branch's past what it runs ({!Isa.with_branches}). *)
+  jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;  (** {!Isa.selection.jump}. *)
   own : Ops.t -> Ops.t option;
       (** What the machine does its own way: an {!Op.Param}, a table of bytes
           ({!Op.Binary}), an {!Op.Special}, an {!Op.Barrier}, an {!Op.Wmma}, an
@@ -83,10 +80,11 @@ type ('operand, 'code) selection = {
 
 val isel_matcher :
   ('operand, 'code) selection -> Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t
-(** [isel_matcher selection sink] is the rewrites of {!Isa.t.isel_matcher} for
-    the kernel [sink]. A selection by several comparisons is made in turn where
-    {!Selection.in_turn} makes it so. An operation on vectors that no
-    instruction computes is made of those on their lanes.
+(** [isel_matcher selection sink] is the rewrites of
+    {!Isa.selection.isel_matcher} for the kernel [sink]. A selection by several
+    comparisons is made in turn where {!Selection.in_turn} makes it so. An
+    operation on vectors that no instruction computes is made of those on their
+    lanes.
 
     Raises [Invalid_argument], naming the set, the operation and its type, on
     one that no instruction computes: a scalar operation that [computed] lacks,
@@ -124,8 +122,7 @@ val before_allocation :
   Ops.t ->
   (Ops.t * Ops.t list) option
 (** [before_allocation set] is the rule of {!Isa.t.pre_regalloc_matcher}. A
-    buffer in {!Dtype.Private} memory is a place in the frame, and a loop starts
-    at its label. *)
+    buffer in {!Dtype.Private} memory is a place in the frame. *)
 
 val after_allocation :
   ('operand, 'code) set -> Ops.t -> (Ops.t * Ops.t list) option
@@ -202,6 +199,7 @@ val isa :
   ?allocated:(Ops.t -> (Ops.t * Ops.t list) option) ->
   ?from_memory:(Ops.t -> int -> Ops.t -> Ops.t option) ->
   ?guards:bool ->
+  meeting:Isa.meeting option ->
   files:(int -> Isa.file list) ->
   assign_spill_slot:(Isa.linear_ctx -> Ops.t -> int) ->
   spill:(int -> Ops.t -> Ops.t) ->
@@ -210,17 +208,17 @@ val isa :
   asm:(Ops.t -> Ops.t list -> string) ->
   ('operand, 'code) set ->
   Isa.t
-(** [isa ~reads_lanes ~selection ~allocated ~from_memory ~guards ~files
+(** [isa ~reads_lanes ~selection ~allocated ~from_memory ~guards ~meeting ~files
      ~assign_spill_slot ~spill ~fill ~framed ~asm set] is the instruction set of
-    a machine whose kernels have branches ({!Isa.with_branches}):
+    a machine:
     - the instructions of a kernel [sink] are those of
-      [{!isel_matcher} (selection sink)], a branch's jump among them;
+      [{!isel_matcher} (selection sink)], and its jumps [selection sink]'s;
     - [set]'s rules make the list ready and allocated ({!before_allocation},
       {!after_allocation}), after [allocated], the set's own rewrite of an
       allocated line where it has one (defaults to none);
     - [reads_lanes], [from_memory] (defaults to none), [guards] (defaults to
-      [false]), [files], [assign_spill_slot], [spill], [fill] and [framed] are
-      {!Isa.t}'s [reads_lanes], [from_memory], [guards], [files],
-      [assign_spill_slot], [spill], [fill] and [insert_linearized];
+      [false]), [meeting], [files], [assign_spill_slot], [spill], [fill] and
+      [framed] are {!Isa.t}'s [reads_lanes], [from_memory], [guards], [meeting],
+      [files], [assign_spill_slot], [spill], [fill] and [insert_linearized];
     - the object of the program [prg] is [asm prg lines], with [lines] its
       allocated lines. *)
