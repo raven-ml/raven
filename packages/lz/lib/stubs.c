@@ -148,11 +148,12 @@ CAMLprim value lz_live(value unit) {
 
 /* The lock */
 
-/* A call's work (lz.h) and whether its kernel has released the lock. [w]
-   comes first, so that [reach] finds the call from it. */
+/* A call: its work (lz.h), whether its kernel has released the lock, and
+   its buffers. [w] comes first, so that [reach] finds the call from it. */
 struct call {
   struct lz_work w;
   bool released;
+  struct lz_io io;
 };
 
 /* The releases the calling thread has made, and the work its call had
@@ -218,17 +219,17 @@ static uint8_t *ba_data(value ba) {
   return ba_len(ba) == 0 ? empty : (uint8_t *)Caml_ba_data_val(ba);
 }
 
-static struct lz_io io_of(value src, value dst, struct call *c) {
-  struct lz_io io = {
+/* [enter c threshold src dst] starts [c] from [src] to [dst]. Its caller
+   keeps both rooted until the kernel returns. */
+static void enter(struct call *c, size_t threshold, value src, value dst) {
+  start(c, threshold);
+  c->io = (struct lz_io){
       .src = ba_data(src),
       .src_len = ba_len(src),
       .dst = ba_data(dst),
       .dst_cap = ba_len(dst),
-      .consumed = 0,
-      .produced = 0,
       .work = &c->w,
   };
-  return io;
 }
 
 /* Whether [src] and [dst] share a byte. A kernel reads its input after it
@@ -239,9 +240,13 @@ CAMLprim value lz_overlap(value src, value dst) {
   return Val_bool(ls > 0 && ld > 0 && s < d + ld && d < s + ls);
 }
 
-static void disjoint(value src, value dst) {
+/* [enter_whole] is [enter] for a whole-buffer call, which refuses buffers
+   that overlap. */
+static void enter_whole(struct call *c, size_t threshold, value src,
+                        value dst) {
   if (Bool_val(lz_overlap(src, dst)))
     caml_invalid_argument("Lz: src and dst overlap");
+  enter(c, threshold, src, dst);
 }
 
 CAMLprim value lz_blit_in(value s, value b) {
@@ -256,39 +261,24 @@ CAMLprim value lz_blit_out(value b, value s, value n) {
 
 /* Results */
 
-/* [Ok { consumed; produced }]. */
-static value ok_progress(size_t consumed, size_t produced) {
-  CAMLparam0();
-  CAMLlocal2(p, r);
-  p = caml_alloc_small(2, 0);
-  Field(p, 0) = Val_long(consumed);
-  Field(p, 1) = Val_long(produced);
-  r = caml_alloc_small(1, 0);
-  Field(r, 0) = p;
-  CAMLreturn(r);
+/* lz.ml's [progress]: [{ consumed; produced }]. */
+static value progress(const struct lz_io *io) {
+  value p = caml_alloc_small(2, 0);
+  Field(p, 0) = Val_long(io->consumed);
+  Field(p, 1) = Val_long(io->produced);
+  return p;
 }
 
-/* lz.ml's [outcome]: [{ taken; start; len; fin }]. */
-static value outcome(size_t taken, size_t start, size_t len, bool fin) {
-  value o = caml_alloc_small(4, 0);
-  Field(o, 0) = Val_long(taken);
-  Field(o, 1) = Val_long(start);
-  Field(o, 2) = Val_long(len);
-  Field(o, 3) = Val_bool(fin);
-  return o;
-}
-
-/* lz.ml's [lent]: [{ run; buf }], a decoder step's outcome and the buffer
-   its run lies in. */
-static value lent(size_t taken, size_t start, size_t len, bool fin,
-                  value buf) {
+/* lz.ml's [lent]: [{ taken; start; len; fin; buf }]. */
+static value lent(const struct lz_io *io, bool fin, value buf) {
   CAMLparam1(buf);
-  CAMLlocal2(o, r);
-  o = outcome(taken, start, len, fin);
-  r = caml_alloc_small(2, 0);
-  Field(r, 0) = o;
-  Field(r, 1) = buf;
-  CAMLreturn(r);
+  value l = caml_alloc_small(5, 0);
+  Field(l, 0) = Val_long(io->consumed);
+  Field(l, 1) = Val_long(io->run);
+  Field(l, 2) = Val_long(io->produced - io->run);
+  Field(l, 3) = Val_bool(fin);
+  Field(l, 4) = buf;
+  CAMLreturn(l);
 }
 
 static value ok(value v) {
@@ -329,10 +319,21 @@ static value error_result(const struct lz_error *err, int64_t base) {
   CAMLreturn(r);
 }
 
-static value some_int(size_t n) {
-  value r = caml_alloc_small(1, 0);
-  Field(r, 0) = Val_long(n);
-  return r;
+/* What a whole-buffer decode and encode return once their kernel has. An
+   encoder fails only when its tables cannot be allocated. */
+
+static value decoded(struct call *c, enum lz_status s,
+                     const struct lz_error *err) {
+  reacquire(c);
+  if (s == LZ_ERROR) return error_result(err, 0);
+  return ok(progress(&c->io));
+}
+
+static value encoded(struct call *c, enum lz_status s) {
+  reacquire(c);
+  if (s == LZ_ERROR) caml_raise_out_of_memory();
+  if (s != LZ_DONE) return Val_none;
+  return caml_alloc_some(Val_long(c->io.produced));
 }
 
 /* A bound as an OCaml int, or -1 past max_int, for lz.ml to refuse. A
@@ -415,32 +416,22 @@ static enum lz_status whole(const struct codec *c, void *st, struct lz_io *io,
 static value decode_whole(const struct codec *c, void *st, value src,
                           value dst) {
   CAMLparam2(src, dst);
-  disjoint(src, dst);
   struct call k;
-  start(&k, c->release);
-  struct lz_io io = io_of(src, dst, &k);
   struct lz_error err;
-  enum lz_status s = whole(c, st, &io, &err);
-  reacquire(&k);
-  if (c->free) c->free(st);
-  if (s == LZ_ERROR) CAMLreturn(error_result(&err, 0));
-  CAMLreturn(ok_progress(io.consumed, io.produced));
+  enter_whole(&k, c->release, src, dst);
+  enum lz_status s = whole(c, st, &k.io, &err);
+  CAMLreturn(decoded(&k, s, &err));
 }
 
 static value encode_whole(const struct codec *c, void *st, value src,
                           value dst) {
   CAMLparam2(src, dst);
-  disjoint(src, dst);
   struct call k;
-  start(&k, c->release);
-  struct lz_io io = io_of(src, dst, &k);
   struct lz_error err;
-  enum lz_status s = c->encode(st, &io, true, &err);
-  reacquire(&k);
+  enter_whole(&k, c->release, src, dst);
+  enum lz_status s = c->encode(st, &k.io, true, &err);
   c->free(st);
-  if (s == LZ_ERROR) caml_raise_out_of_memory();
-  if (s != LZ_DONE) CAMLreturn(Val_none);
-  CAMLreturn(some_int(io.produced));
+  CAMLreturn(encoded(&k, s));
 }
 
 /* A streaming state: the kernel's state, its codec, the input taken since
@@ -611,20 +602,19 @@ CAMLprim value lz_dec_step(value v, value last, value src, value buf) {
   CAMLparam4(v, last, src, buf);
   struct box k = *Box_val(v);
   struct call c;
-  start(&c, k.codec->release);
-  struct lz_io io = io_of(src, buf, &c);
-  io.produced = k.pos;
-  io.run = k.pos;
   struct lz_error err;
+  enter(&c, k.codec->release, src, buf);
+  c.io.produced = k.pos;
+  c.io.run = k.pos;
   bool l = Bool_val(last), fin = false;
   enum lz_status s;
   for (;;) {
-    s = dec_run(&k, &io, l, &fin, &err);
+    s = dec_run(&k, &c.io, l, &fin, &err);
     bool released = c.released;
     reacquire(&c);
     if (k.codec->held) told(v, k.codec->held(k.st));
     if (s != LZ_NEED_BUFFER) break;
-    buf = grow(&io, buf);
+    buf = grow(&c.io, buf);
     if (released) release(&c);
   }
   if (s == LZ_ERROR) {
@@ -633,11 +623,10 @@ CAMLprim value lz_dec_step(value v, value last, value src, value buf) {
   }
   /* The step owns the stream's place; [told] owns what was told. */
   struct box *b = Box_val(v);
-  b->base = fin ? 0 : k.base + (int64_t)io.consumed;
-  b->pos = io.produced;
+  b->base = fin ? 0 : k.base + (int64_t)c.io.consumed;
+  b->pos = c.io.produced;
   b->boundary = k.boundary;
-  CAMLreturn(
-      ok(lent(io.consumed, io.run, io.produced - io.run, fin, buf)));
+  CAMLreturn(ok(lent(&c.io, fin, buf)));
 }
 
 /* One run of an encoder's step: [src]'s bytes from [pos], at most a
@@ -647,21 +636,20 @@ CAMLprim value lz_enc_step(value v, value last, value src, value pos,
   CAMLparam5(v, last, src, pos, buf);
   struct box k = *Box_val(v);
   struct call c;
-  start(&c, k.codec->release);
-  struct lz_io io = io_of(src, buf, &c);
   struct lz_error err;
   bool l = Bool_val(last);
-  io.src += Long_val(pos);
-  io.src_len -= (size_t)Long_val(pos);
-  if (io.src_len > k.codec->quota) {
-    io.src_len = k.codec->quota;
+  enter(&c, k.codec->release, src, buf);
+  c.io.src += Long_val(pos);
+  c.io.src_len -= (size_t)Long_val(pos);
+  if (c.io.src_len > k.codec->quota) {
+    c.io.src_len = k.codec->quota;
     l = false;
   }
-  enum lz_status s = k.codec->encode(k.st, &io, l, &err);
+  enum lz_status s = k.codec->encode(k.st, &c.io, l, &err);
   reacquire(&c);
   if (k.codec->held) told(v, k.codec->held(k.st));
   if (s == LZ_ERROR) caml_raise_out_of_memory();
-  CAMLreturn(outcome(io.consumed, 0, io.produced, s == LZ_DONE));
+  CAMLreturn(progress(&c.io));
 }
 
 /* Deflate, zlib and gzip */
@@ -820,30 +808,20 @@ static value simple_decode(enum lz_status (*f)(struct lz_io *,
                                                struct lz_error *),
                            size_t threshold, value src, value dst) {
   CAMLparam2(src, dst);
-  disjoint(src, dst);
   struct call c;
-  start(&c, threshold);
-  struct lz_io io = io_of(src, dst, &c);
   struct lz_error err;
-  enum lz_status s = f(&io, &err);
-  reacquire(&c);
-  if (s == LZ_ERROR) CAMLreturn(error_result(&err, 0));
-  CAMLreturn(ok_progress(io.consumed, io.produced));
+  enter_whole(&c, threshold, src, dst);
+  enum lz_status s = f(&c.io, &err);
+  CAMLreturn(decoded(&c, s, &err));
 }
 
 static value simple_encode(enum lz_status (*f)(struct lz_io *),
                            size_t threshold, value src, value dst) {
   CAMLparam2(src, dst);
-  disjoint(src, dst);
   struct call c;
-  start(&c, threshold);
-  struct lz_io io = io_of(src, dst, &c);
-  enum lz_status s = f(&io);
-  reacquire(&c);
-  /* An encoder fails only when its table cannot be allocated. */
-  if (s == LZ_ERROR) caml_raise_out_of_memory();
-  if (s != LZ_DONE) CAMLreturn(Val_none);
-  CAMLreturn(some_int(io.produced));
+  enter_whole(&c, threshold, src, dst);
+  enum lz_status s = f(&c.io);
+  CAMLreturn(encoded(&c, s));
 }
 
 CAMLprim value lz_lz4_block_decode_stub(value src, value dst) {

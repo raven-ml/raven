@@ -67,19 +67,19 @@ let stage ~bound ~encode s =
 
 (* Streams *)
 
-(* A kernel's state, a custom block of stubs.c, and one step's outcome: the
-   input bytes taken, the run at [start] of [len] bytes in the codec's
-   buffer, and whether the stream ended. A decoder step also returns its
-   buffer, which it replaces when a header fixes a larger window. *)
+(* A kernel's state, a custom block of stubs.c. A decoder's step returns the
+   input bytes taken, the run at [start] of [len] bytes in the decoder's buffer,
+   whether the stream ended, and the buffer, which the step replaces when a
+   header fixes a larger window. *)
 type state
-type outcome = { taken : int; start : int; len : int; fin : bool }
-type lent = { run : outcome; buf : bigbytes }
+type lent = { taken : int; start : int; len : int; fin : bool; buf : bigbytes }
 
 external dec_step :
-  state -> bool -> bigbytes -> bigbytes -> (lent, error) result
-  = "lz_dec_step"
+  state -> bool -> bigbytes -> bigbytes -> (lent, error) result = "lz_dec_step"
 
-external enc_step : state -> bool -> bigbytes -> int -> bigbytes -> outcome
+(* [enc_step st last src pos buf] encodes a piece of [src] from [pos] to the
+   start of [buf]. *)
+external enc_step : state -> bool -> bigbytes -> int -> bigbytes -> progress
   = "lz_enc_step"
 
 external overlap : bigbytes -> bigbytes -> bool = "lz_overlap" [@@noalloc]
@@ -121,31 +121,29 @@ let kill s =
   s.dead <- true;
   leave s
 
-(* [lend s o f] applies [f] to the run of [o]; a raise kills [s]. *)
-let lend s o f =
-  match f (Array1.sub s.buf o.start o.len) with
-  | () ->
-      leave s;
-      if o.fin then Done o.taken else More o.taken
-  | exception e ->
-      kill s;
-      raise e
-
 module Decoder = struct
   type t = stream
 
   let step d ~last src f =
     enter "Lz.Decoder.step" d src;
-    match dec_step d.st last src d.buf with
-    | Ok { run; buf } ->
-        d.buf <- buf;
-        Ok (lend d run f)
-    | Error _ as e ->
+    let go () =
+      match dec_step d.st last src d.buf with
+      | Error _ as e -> e
+      | Ok r as ok ->
+          d.buf <- r.buf;
+          f (Array1.sub r.buf r.start r.len);
+          ok
+    in
+    match go () with
+    | Ok { taken; fin; _ } ->
+        leave d;
+        Ok (if fin then Done taken else More taken)
+    | Error e ->
         kill d;
-        e
-    | exception e ->
+        Error e
+    | exception x ->
         kill d;
-        raise e
+        raise x
 end
 
 module Encoder = struct
@@ -155,9 +153,9 @@ module Encoder = struct
     enter "Lz.Encoder.step" e src;
     let n = Array1.dim src in
     let rec go pos =
-      let o = enc_step e.st last src pos e.buf in
-      f (Array1.sub e.buf o.start o.len);
-      let pos = pos + o.taken in
+      let { consumed; produced } = enc_step e.st last src pos e.buf in
+      f (Array1.sub e.buf 0 produced);
+      let pos = pos + consumed in
       if pos < n then go pos
     in
     match go 0 with
@@ -313,11 +311,8 @@ module Snappy = struct
            max_length)
 
   let bound n =
-    bound_of "Snappy"
-      (fun n ->
-        too_long "bound" n;
-        bound n)
-      n
+    too_long "bound" n;
+    bound_of "Snappy" bound n
 
   let encode src dst =
     too_long "encode" (Array1.dim src);
