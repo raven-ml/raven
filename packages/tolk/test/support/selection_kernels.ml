@@ -2700,6 +2700,29 @@ let summed_in_lanes =
     let copied = Ops.store (at (buffer 0 n Int32) r) (read r) in
     Ops.load (at (Ops.after xs [ copied ]) zero) []
   in
+  let as_count =
+    let j = Ops.range ~dtype:Int32 (Sym (over Add (read r))) [ 1 ] in
+    let cell = holding place (i32 0) in
+    let before = inside cell j in
+    let ended = Ops.end_ (Ops.store before (Ops.add before (i32 1))) [ j ] in
+    one [ upcast 1 4 ] "count" (inside cell ended)
+  in
+  let as_condition =
+    let loop = Ops.loop 0 and cell = holding place (i32 0) in
+    let before = inside cell loop in
+    let next = Ops.add before (i32 1) in
+    let cond = Ops.lt next (over Add (read r)) in
+    let left = Ops.backedge (Ops.store before next) ~loop ~cond in
+    one [ upcast 0 4 ] "condition" (inside cell left)
+  in
+  let of_rows n =
+    let rows = steps / n in
+    let r = Ops.range ~axis_type:Weak (Int rows) [ 0 ] in
+    let row = at (Shape.placeholder ~slot:1 [ rows; n ] Int32) r in
+    let x = Ops.reduce (Ops.load row []) Op.Add [ r ] in
+    sink ~opts:[ upcast 0 4 ] "rows" [ Ops.store (buffer 0 n Int32) x ]
+  in
+  let total = List.fold_left ( + ) 0 in
   [
     ( "a value that is the same in each",
       one [ upcast 1 4 ] "value" (over Add again),
@@ -2719,6 +2742,14 @@ let summed_in_lanes =
         "greatest"
         (over Max (Ops.maximum (beside (2 * steps)) (read u))),
       fun xs -> xs @ List.map (Int.max (List.hd xs)) xs );
+    ("the trips of a loop", as_count, fun xs -> [ total xs ]);
+    ("the condition of a loop", as_condition, fun xs -> [ Int.max 1 (total xs) ]);
+    ( "rows of two elements",
+      of_rows 2,
+      fun xs ->
+        let column c = List.filteri (fun i _ -> i mod 2 = c) xs in
+        [ total (column 0); total (column 1) ] );
+    ("rows of one element", of_rows 1, fun xs -> [ total xs ]);
   ]
 
 (* Each of 8 steps of [i] counts up from its element in a register, once at

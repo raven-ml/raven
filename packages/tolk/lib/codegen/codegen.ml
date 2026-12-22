@@ -82,6 +82,9 @@ let build_range_map (ren : Renderer.t) sink =
     (outer @ inner);
   ctx
 
+(* A value's axes are those of the lanes, one for each range in lanes, and then
+   its own. A result without lanes has its own alone, as a value that reads none
+   has: the count and the condition of a loop are scalars. *)
 let expand_reduce r =
   let range_srcs, expanded = List.partition (is Op.Range) (srcs r) in
   let wide u =
@@ -99,6 +102,12 @@ let expand_reduce r =
         List.mapi
           (fun i s -> if List.mem i new_axes then Int 1 else s)
           (shape x)
+      in
+      let lanes = ndim (List.hd expanded) in
+      let is_one = List.for_all (Sint.equal (Int 1)) in
+      let out_shape =
+        if is_one (List.take lanes out_shape) then List.drop lanes out_shape
+        else out_shape
       in
       let num_axes = List.length new_axes in
       let arg = Reduce { op; num_axes } in

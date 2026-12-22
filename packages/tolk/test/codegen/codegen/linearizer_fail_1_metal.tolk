@@ -1,11 +1,11 @@
-# tolk D25 D89 golden=1ad2df4651216c2e2f76bd87c57c5c1c
+# tolk D25 D89 D728 golden=1ad2df4651216c2e2f76bd87c57c5c1c
 0 Ops.CONST dtypes.weakint [] 64
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
 3 Ops.SPECIAL dtypes.i32 [2] "gidx0"
 4 Ops.INDEX dtypes.f32 [1, 3]
 5 Ops.CONST dtypes.weakint [] 1
-6 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=3, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+6 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=2, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 7 Ops.AFTER dtypes.f32 [6, 3]
 8 Ops.CONST dtypes.weakint [] 0
 9 Ops.CAST dtypes.i32 [8] dtypes.i32
@@ -17,7 +17,7 @@
 15 Ops.CAST dtypes.i32 [14] dtypes.i32
 16 Ops.CONST dtypes.weakint [] 32
 17 Ops.CAST dtypes.i32 [16] dtypes.i32
-18 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=2, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+18 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=3, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 19 Ops.SPECIAL dtypes.i32 [15] "lidx1"
 20 Ops.SPECIAL dtypes.i32 [17] "lidx0"
 21 Ops.AFTER dtypes.f32 [18, 19, 20, 3]

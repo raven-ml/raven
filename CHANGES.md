@@ -247,6 +247,8 @@ covers files.
   loop of no trip, and leave a wrong value.
 - A kernel's sum in lanes counts every lane of a value that is the same in each,
   as a register that each step starts again. It counted one, or was refused.
+- A kernel compiles where the count or the condition of a loop is a sum taken in
+  lanes. It was refused.
 - With `MACHINE_CODE=1`, a kernel that takes the least of a vector and one
   constant compiles, where it was refused. So do, on x86-64, a selection of
   constants by an integer and a float comparison joined, and a lane of floats'

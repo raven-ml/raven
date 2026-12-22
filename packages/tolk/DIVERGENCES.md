@@ -12857,3 +12857,18 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Simplify suite's `pm_reduce_unparented, over a range that
   only orders its value`; `lanes sum` of the Codegen suite and of the shared
   instruction suite.
+
+## D728. A reduction that leaves no lanes has no axis for them
+
+- **tinygrad:** `codegen/__init__.py` `expand_reduce`, which leaves an axis of
+  one for each axis of lanes it reduces.
+- **tolk:** `expand_reduce` of `Codegen`.
+- **Differs:** where no lanes are left, the result has the axes of its value
+  alone, and is a scalar where the value was. The count of a loop and the
+  condition that repeats it must be scalars: tinygrad refuses a loop whose count
+  or condition sums in lanes. An operation on vectors that reads such a sum
+  reads one scalar in every lane, and stays whole.
+- **Reason:** (e): a loop that sums in lanes to know its trips is refused,
+  though it compiles without lanes.
+- **Pinned by:** `lanes sum` of the Codegen suite and of the shared instruction
+  suite; `linearizer_fail_1_metal.tolk`.
