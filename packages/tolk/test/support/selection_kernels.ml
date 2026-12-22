@@ -187,6 +187,13 @@ let select_above ?value by dt =
           Ops.where (Ops.lt (like a 3) a) x y
       | _ -> assert false)
 
+(* An integer of [by] converted, where it is above 3, or a value. *)
+let select_converted by dt =
+  computation ~named:" where 3 is below, converted, or" Where [ by; dt ]
+    (function
+    | [ a; y ] -> Ops.where (Ops.lt (like a 3) a) (Ops.cast a dt) y
+    | _ -> assert false)
+
 (* The opposite of a comparison of two numbers. *)
 let not_less dt =
   computation ~named:" not of less of" Cmpne [ dt; dt ] (function
@@ -401,6 +408,9 @@ let computations =
           on ints (select_above by)
           @ on Dtype.[ Int32; Int64 ] (select_above ~value:(-3) by))
         Dtype.[ Int32; Uint64 ];
+      List.concat_map
+        (fun by -> on Dtype.[ Int64; Uint64; Float64 ] (select_converted by))
+        Dtype.[ Int32; Uint32 ];
       on ints not_less;
       on ints (by_constant Cmplt 1);
       on floats (select_by Cmpeq Int32);
