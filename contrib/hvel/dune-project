@@ -49,6 +49,10 @@
   (windtrap
    (and
     :with-test
-    (>= 0.3.1))))
+    (>= 0.3.1)))
+  (thumper
+   (and
+    :with-test
+    (>= 0.1.0))))
  (tags
   (geometry geometric-algebra robotics graphics science)))
