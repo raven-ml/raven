@@ -291,6 +291,20 @@ let test_held (b : Support.backend) ~n (_, r, ops, bytes) =
       Array.iter (fun (A.Any y) -> Rig.Buffer.wait (A.buffer y) Read_write) ys)
 
 let held_name (name, _, _, _) = name
+
+(* eigh of order 1025 with [v] and without, whose values alone take a fifth of
+   the memory. *)
+let eighs =
+  let n = 1025 in
+  let elements k = (k * n * n) + (66 * 5) + 2113 in
+  [
+    ( "with v",
+      Eigh true,
+      1,
+      (4 * (elements 5 + (175 * n))) + (24 * n) + 112 + 2560 );
+    ("values alone", Eigh false, 1, (4 * (elements 1 + (69 * n))) + 96 + 2560);
+  ]
+
 let cuda_name = "cuda"
 let nv_name = "cuda/nv"
 
@@ -408,6 +422,8 @@ let laws ~name b =
         [
           Windtrap.cases "a factorisation's" ~id:held_name factorisations
             (fun c -> test_held (b ()) ~n:order c);
+          Windtrap.cases "an eigh's" ~id:held_name eighs (fun c ->
+              test_held (b ()) ~n:1025 c);
         ];
     ]
 

@@ -736,21 +736,24 @@ let eigh ~w ?v x =
   else
     let f = call_fmt x in
     let t = f.t and r = f.r and nn = n * n in
-    let dp = sp_dc_per n ~r and nl = cdiv n leaf in
-    let last = n - ((nl - 1) * leaf) and nfull = nb * (nl - 1) in
     let bytes =
       if n <= 32 then 0
       else
-        pieces
-          [
-            nb * sp_td_per n ~t ~r;
-            nb * n * r;
-            nb * dp;
-            (((nfull * leaf * leaf) + (nb * last * last)) * r * 2)
-            + (((nfull * leaf) + (nb * last)) * r);
-            nb * nn * t;
-            nb * tnb * n * t;
-          ]
+        let reduced = nb * sp_td_per n ~t ~r in
+        match v with
+        | None -> pieces [ reduced; nb * n * r ]
+        | Some _ ->
+            let nl = cdiv n leaf in
+            let last = n - ((nl - 1) * leaf) and nfull = nb * (nl - 1) in
+            pieces
+              [
+                reduced;
+                nb * sp_dc_per n ~r;
+                (((nfull * leaf * leaf) + (nb * last * last)) * r * 2)
+                + (((nfull * leaf) + (nb * last)) * r);
+                nb * nn * t;
+                nb * tnb * n * t;
+              ]
     in
     run f x ~bytes (fun c f src ->
         let v = match v with None -> Null | Some v -> out c v in

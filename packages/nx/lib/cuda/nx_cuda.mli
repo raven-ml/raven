@@ -354,16 +354,17 @@
 (** {2:spectral_memory Memory of the spectral routines}
 
     [eigh] past order 32, [svd] past 32 rows or columns, and [eig] take at most
-    this workspace for each matrix, with [v] or [vectors] or without, in
-    elements of [a]'s dtype, reals of its precision and bytes. [M] is
-    [max(m, n)], and [c] the columns of the factor of [M] rows, [0] without
-    [vectors].
-    - [eigh]: [2 n² + 98 n + 66 ⌈n / 256⌉ + 2113] elements, [3 n² + 78 n] reals
-      and [24 n + 112] bytes.
+    this workspace for each matrix, in elements of [a]'s dtype, reals of its
+    precision and bytes. [M] is [max(m, n)], and [c] the columns of the factor
+    of [M] rows, [0] without [vectors].
+    - [eigh]: with [v], [2 n² + 98 n + 66 ⌈n / 256⌉ + 2113] elements,
+      [3 n² + 77 n] reals and [24 n + 112] bytes. Without,
+      [n² + 66 n + 66 ⌈n / 256⌉ + 2113] elements, [3 n] reals and 96 bytes.
     - [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k + 2113]
       elements, [2 k² + 263 k + 260] reals and [768 k + 892] bytes. Where
       [M >= 4096] and [M >= 4 k], as many again with [k] for [M].
-    - [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.
+    - [eig], with [v] or without: [4 n² + n] elements, [2 n² + 4 n] reals and 16
+      bytes.
 
     An [a] that is not C-contiguous is copied first. Alignment adds at most 512
     bytes a matrix and 2 KiB a call. The largest of a call's products takes the
