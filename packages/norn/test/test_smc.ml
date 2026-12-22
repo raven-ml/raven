@@ -370,6 +370,28 @@ let evidence_tests =
           equal (list (array int)) [ [| 1 |] ] !seen;
           equal (array int) [| 2; 3 |] (Nx.shape e);
           equal (array int) [| 2; 3 |] (Nx.shape err));
+      (* At 1.004 effective groups, t's quantile at 0.004 degrees of freedom
+         exceeds every float64. *)
+      test "an expectation of an f that is 0 at every draw has no error"
+        (fun () ->
+          let z = Norn.Smc.evidence (start ~resampled:2 conjugate 12) in
+          let effective = Nx.Ptree.Path.v [ Field "effective" ] in
+          let z =
+            Nx.Ptree.map (Norn.Evidence.ptree t)
+              (fun p x ->
+                if Nx.Ptree.Path.equal p effective then
+                  Nx.cast (Nx.dtype x) (Nx.scalar Nx.float64 1.004)
+                else x)
+              z
+          in
+          equal (float 1e-9) 1.004
+            (Nx.item [] (Norn.Evidence.effective_groups z));
+          let zero x = Nx.zeros_like (Nx.reshape [| -1 |] x) in
+          let e, err = Norn.Evidence.expectation t zero z in
+          equal
+            (array (float 1e-300))
+            [| 0.; 0. |]
+            [| Nx.item [ 0 ] e; Nx.item [ 0 ] err |]);
       cases "an expectation's error is the variance between chains, widened"
         ~id:(fun (m, _) -> Printf.sprintf "%d chains" m)
         [ (2, 12.706205); (25, 2.063899) ]

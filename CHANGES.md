@@ -525,6 +525,11 @@ values. A `sample` inside a loop raises naming the site. Latent variables must
 be continuous, and `Norn.Dist.mixture` and `Norn.Dist.hmm` sum discrete states
 out of a density.
 
+`Norn.Dist.log_mass` is the log probability between two bounds, for continuous
+families and counts: the CDF, the survival function and p-values, finite where
+the probability underflows. `Norn.Dist.quantile` and `upper_quantile` invert it,
+and `Norn.Dist.truncated` restricts a continuous family to an interval.
+
 `Norn.Nuts` runs the No-U-Turn sampler and tunes a step size and geometry for
 each chain in warmup. `Norn.Hmc` shares one step size, trajectory length and
 geometry across chains, which suits a posterior whose scale is much the same

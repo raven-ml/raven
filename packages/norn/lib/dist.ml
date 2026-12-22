@@ -19,19 +19,22 @@ type ('x, 'f, 'd) kind =
   | Categories : ('d Nx.int64_t, 'f, 'd) kind
   | Booleans : ('d Nx.bool_t, 'f, 'd) kind
 
-(* A family's distribution function, by its logarithms on each side, and
-   its inverses on each side: [lower p] is the value whose CDF is [p] and
-   [upper q] the one whose survival is [q], each exact to its tail where
-   [p], [q <= 1/2]: [1 - p] loses the digits of a [p] near [1]. [below] and
-   [above] say whether the support is bounded on that side. *)
-type ('f, 'd) tails = {
-  log_cdf : (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t;
-  log_sf : (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t;
-  lower : (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t;
-  upper : (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t;
-  below : bool;
-  above : bool;
+(* A scalar law by its log odds, [log (P (X <= x) / P (X > x))]: one number that
+   keeps both tails to their own precision, and near the median the distance
+   from it. [upto x] is those of a value at most [x] and [below x] those of one
+   less than [x], the same for a continuous law. [inverse h] is the value whose
+   log odds are [h], finite. [from] and [til] are the log odds of the law's
+   ends, [-inf] and [inf] until a truncation moves them. *)
+type ('x, 'w, 'd) tails = {
+  below : 'x -> (float, 'w, 'd) Nx.t;
+  upto : 'x -> (float, 'w, 'd) Nx.t;
+  inverse : ((float, 'w, 'd) Nx.t -> (float, 'w, 'd) Nx.t) option;
+  from : (float, 'w, 'd) Nx.t;
+  til : (float, 'w, 'd) Nx.t;
+  bounded : bool * bool; (* whether the support ends, below and above *)
 }
+
+type ('x, 'd) law = Law : ('x, 'w, 'd) tails -> ('x, 'd) law
 
 (* A tensor of the caller's that a distribution holds: its name, dtype and shape
    for [describe], and the value, which a donation can end. *)
@@ -61,8 +64,7 @@ type ('x, 'f, 'd) t = {
   draw : 'd Nx.Rng.key -> int array -> 'x; (* at a value shape *)
   coords : ('f, 'd) Bij.t option;
   standardize : ('f, 'd) Bij.t option;
-  quantile : ((float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t) option;
-  tails : ('f, 'd) tails option;
+  law : ('x, 'd) law option;
   membership : ('x -> (float, 'f, 'd) Nx.t) option;
   kind : ('x, 'f, 'd) kind;
   at : 'd Nx.Placement.t; (* where the parameters lie, uncut *)
@@ -194,6 +196,7 @@ let half_log_2pi = 0.5 *. Float.log (2. *. Float.pi)
    [256]. *)
 let less_half_square c z = Nx.rsub_s c (Nx.square (Nx.mul_s z (Float.sqrt 0.5)))
 let log_pi = Float.log Float.pi
+let log2 = Float.log 2.
 
 let log_sigmoid x = Nx.neg (Nx.softplus (Nx.neg x))
 
@@ -202,6 +205,81 @@ let log_sigmoid x = Nx.neg (Nx.softplus (Nx.neg x))
    value nor its derivative is NaN, and the factor is then set to [-inf]. *)
 let inside ok x safe = Nx.where ok x (const x safe)
 let outside ok f = Nx.where ok f (neg_inf f)
+
+(* Laws *)
+
+(* [log1mexp s] is [log (1 - exp (-s))] for [s >= 0], by Mächler's rule
+   (Accurately Computing log(1 - exp(-|a|)), 2012, eq. 7): [log (-expm1 (-s))]
+   up to [log 2], [log1p (-exp (-s))] past it, where each keeps the digits the
+   other cancels. *)
+let log1mexp s =
+  let near = Nx.less s (const s log2) in
+  let lo = inside near s 1. and hi = Nx.where near (const s 1.) s in
+  Nx.where near
+    (Nx.log (Nx.neg (Nx.expm1 (Nx.neg lo))))
+    (Nx.log1p (Nx.neg (Nx.exp (Nx.neg hi))))
+
+(* [log_expm1 y] is [log (exp y - 1)] for [y >= 0], the inverse of
+   [softplus]. *)
+let log_expm1 y = Nx.add y (log1mexp y)
+
+(* [held (lo, hi) mid odds x] is [odds x] at [mid]'s dtype strictly between [lo]
+   and [hi], and [-inf] and [inf] at and past them, constants there: [odds]
+   reads [mid] instead of an end, where its derivative is infinite, or its slope
+   would be [0 * inf]. *)
+let held (lo, hi) mid odds x =
+  let low = Nx.less_equal x lo and high = Nx.greater_equal x hi in
+  let ended = Nx.logical_or low high in
+  let h = odds (Nx.where ended mid (Nx.cast (Nx.dtype mid) x)) in
+  Nx.where low (neg_inf h) (Nx.where high (const h Float.infinity) h)
+
+(* [logit x] is [log (x / (1 - x))], for [x] in [(0, 1)]. *)
+let logit x = Nx.sub (Nx.log x) (Nx.log1p (Nx.neg x))
+
+(* [odd g z] is [g |z|] with [z]'s sign, for a law symmetric about 0. *)
+let odd g z =
+  let neg = Nx.less_s z 0. in
+  let h = g (Nx.where neg (Nx.neg z) z) in
+  Nx.where neg (Nx.neg h) h
+
+(* [log_between u v] is the log mass between the log odds [u] and [v], [-inf]
+   where [v <= u]: [σ(v) - σ(u) = σ(v) σ(-u) (1 - exp (u - v))], whose factors
+   keep their digits in either tail. *)
+let log_between u v =
+  let some = Nx.logical_not (Nx.less_equal v u) in
+  let gap = Nx.sub (inside some v 1.) (inside some u 0.) in
+  Nx.where some
+    (Nx.add (Nx.add (log_sigmoid v) (log_sigmoid (Nx.neg u))) (log1mexp gap))
+    (neg_inf gap)
+
+(* [odds_at law s] is the log odds of the value whose share of the mass between
+   the law's ends has the finite log odds [s]. Of the mass above the lower end
+   [u], [e^-t] lies below the value, [t] a sum of terms that are all positive.
+   The value's odds are [(e^u + e^-t) / (1 - e^-t)], the numerator summed from
+   its larger term. A share past a half is counted from the other end, so that
+   the slope in the end it is far from keeps its digits. *)
+let odds_at { from; til; _ } s =
+  let upper = Nx.greater_s s 0. in
+  let flip a b = Nx.where upper (Nx.neg b) a in
+  let u = flip from til and v = flip til from and s = flip s s in
+  let share = Nx.sub (Nx.softplus (Nx.neg v)) (log1mexp (Nx.sub v u)) in
+  let t = Nx.add (Nx.softplus (Nx.neg s)) share in
+  let y = Nx.neg t in
+  let above = Nx.greater u y in
+  let most = Nx.where above u y and least = Nx.where above y u in
+  let sum = Nx.add most (Nx.softplus (Nx.sub least most)) in
+  let h = Nx.sub sum (log1mexp t) in
+  flip h h
+
+(* [clip f base at bound] is [f base (at bound)], or [base] without a bound. *)
+let clip f base at = Option.fold ~none:base ~some:(fun x -> f base (at x))
+
+(* [window ?low ?high law] is the log odds of the ends the bounds leave of the
+   law, and [mass law ends] the log mass between two such ends. *)
+let window ?low ?high l =
+  (clip Nx.maximum l.from l.below low, clip Nx.minimum l.til l.upto high)
+
+let mass l (u, v) = Nx.sub (log_between u v) (log_between l.from l.til)
 
 (* Count masses *)
 
@@ -435,16 +513,8 @@ let half lo n =
     (Nx.mul_s (Nx.add (Nx.log lo) (Nx.log1p (Nx.neg (Nx.div lo n)))) 0.5)
     half_log_2pi
 
-(* [log_div p q] is [log (p / q)], as [log p - log q] where the quotient is
-   subnormal and has lost its digits. Each arm reads [p] and [q] only where
-   it is taken. *)
-let log_div p q =
-  let r = Nx.div p q in
-  let normal = Nx.greater_equal r (const r (Prec.tiny (Nx.dtype r))) in
-  let off = Nx.logical_not normal in
-  Nx.where normal
-    (Nx.log (inside normal r 1.))
-    (Nx.sub (Nx.log (inside off p 1.)) (Nx.log (inside off q 1.)))
+(* [log_div p q] is [log (p / q)], for [q > 0]. *)
+let log_div p q = log_quotient p q (Nx.log q) (Nx.div p q)
 
 (* The masses below take parameters only where a count reads them: the mass
    at [0] does not read the deviance's, whose derivative may be infinite
@@ -844,11 +914,14 @@ let student_t_density t loc x =
   in
   Nx.where beyond far (Nx.sub t.near_c (Nx.mul t.half1 near))
 
-(* A format narrower than float32 computes a mass at float32 and rounds it
-   once, as nx computes its functions: its own range and precision would
-   lose the terms' digits and underflow their ratios. *)
-let narrow dt = (Nx.Dtype.float_format dt).fraction_bits < 23
-let widen x = Nx.cast Nx.float32 x
+(* The float dtype a family's law computes in, and the densities whose terms
+   cancel: the family's own, or float32 for a narrower one, whose range and
+   precision would lose the terms' digits. The result rounds once. *)
+type working = Working : (float, 'w) Nx.dtype -> working
+
+let working dt =
+  if (Nx.Dtype.float_format dt).fraction_bits < 23 then Working Nx.float32
+  else Working dt
 
 (* [open_unit k dt s] is uniform on [(0, 1)]: a draw of [Noise.uniform], a
    multiple of [2^-p], moved by half a step, so neither end is reached. *)
@@ -871,17 +944,27 @@ let off_bounds lo hi x =
   let hi_in = Nx.where (Nx.isfinite hi) (Nx.sub hi (nudge hi)) huge in
   let x = Nx.where (Nx.less_equal x lo) lo_in x in
   Nx.where (Nx.greater_equal x hi) hi_in x
+
+(* [moved f x] is [f x] with [x]'s derivative: a rounded value moved to a
+   neighbour still varies as the exact one. *)
+let moved f x =
+  let y = Rune.detach (f x) in
+  let some = Nx.isfinite x in
+  let x = inside some x 0. in
+  Nx.where some (Nx.add y (Nx.sub x (Rune.detach x))) y
+
+(* [value_at law inverse (lo, hi) s] is the value whose share of the mass has
+   the log odds [s], the end itself at an infinite one. *)
+let value_at law inverse (lo, hi) s =
+  let ended = Nx.isinf s in
+  let x = inverse (odds_at law (Nx.where ended (const s 0.) s)) in
+  let x = Nx.cast (Nx.dtype lo) x in
+  let x = moved (fun x -> Nx.minimum (Nx.maximum x lo) hi) x in
+  Nx.where ended (Nx.where (Nx.less_s s 0.) lo hi) x
+
 let broadcast_to s x = Nx.broadcast_to s x
 
 (* Families *)
-
-(* [quantile_of t p] reads [p] from its smaller tail: [1 - p] is exact from
-   [p = 1/2] up (Sterbenz). Each arm reads [p] only where it is taken. *)
-let quantile_of t p =
-  let low = Nx.less_equal p (const p 0.5) in
-  Nx.where low
-    (t.lower (inside low p 0.5))
-    (t.upper (Nx.where low (const p 0.5) (Nx.sub (const p 1.) p)))
 
 (* A continuous value's bounds are its coordinates' image of the reals. *)
 let coord_bounds at dtype coords () =
@@ -889,14 +972,22 @@ let coord_bounds at dtype coords () =
     ( Nx.scalar_at at dtype Float.neg_infinity,
       Nx.scalar_at at dtype Float.infinity )
 
+let endless w at =
+  (Nx.scalar_at at w Float.neg_infinity, Nx.scalar_at at w Float.infinity)
+
+(* A family states its [law] at its working dtype: a point inside the support,
+   which stands for an end ([held]), the log odds at a value inside, and their
+   inverse. Where a scale divides the value, the point is a multiple of it, so
+   that the ratio's slope there is no larger than at the values around. *)
 let continuous ~family ~params ~shape ~checks ~support ~factors ~draw ~coords
-    ?standardize ?quantile ?tails like =
+    ?standardize ?(bounded = (false, false)) ?law like =
   let dtype = Nx.dtype like and at = Nx.beside like in
-  let quantile =
-    match (quantile, tails) with
-    | Some q, _ -> Some q
-    | None, Some t -> Some (quantile_of t)
-    | None, None -> None
+  let bounds = coord_bounds at dtype coords in
+  let law_of (mid, odds, inverse) =
+    let odds x = held (bounds ()) mid odds x in
+    let from, til = endless (Nx.dtype mid) at in
+    Law
+      { below = odds; upto = odds; inverse = Some inverse; from; til; bounded }
   in
   {
     family;
@@ -907,107 +998,113 @@ let continuous ~family ~params ~shape ~checks ~support ~factors ~draw ~coords
     checks;
     checked = false;
     support;
-    bounds = coord_bounds at dtype coords;
+    bounds;
     factors;
     draw;
     coords = Some coords;
     standardize;
-    quantile;
-    tails;
+    law = Option.map law_of law;
     membership = None;
     kind = Continuous;
     at;
   }
 
-(* [mirror lc lower] is the tails of a distribution symmetric about [0], from
-   its log CDF and its lower inverse. *)
-let mirror lc lower =
-  {
-    log_cdf = lc;
-    log_sf = (fun z -> lc (Nx.neg z));
-    lower;
-    upper = (fun q -> Nx.neg (lower q));
-    below = false;
-    above = false;
-  }
+(* [logistic_draw k dt s] is a draw of the log odds of a uniform share. *)
+let logistic_draw k dt s = logit (open_unit k dt s)
+
+(* A law without parameters: its log odds at a value inside its support, and
+   their inverse. *)
+type 'd standard = {
+  odds : 'w. (float, 'w, 'd) Nx.t -> (float, 'w, 'd) Nx.t;
+  inverse : 'w. (float, 'w, 'd) Nx.t -> (float, 'w, 'd) Nx.t;
+}
+
+(* [fold h] is the log odds of [|X| <= x] for an [X] symmetric about 0 whose log
+   odds at [x] are [h]: [log ((e^h - 1) / 2)]. [unfold] is its inverse. *)
+let fold h = Nx.sub_s (log_expm1 h) log2
+let unfold h = Nx.softplus (Nx.add_s h log2)
+
+let folded { odds; inverse } =
+  { odds = (fun z -> fold (odds z)); inverse = (fun h -> inverse (unfold h)) }
 
 (* [density d] is a location-scale family's log density at the distance [d = x
    - loc]: a family whose tail is algebraic reads [d] and [scale] apart where [d
    / scale] overflows. *)
-let location_scale family ~loc ~scale ~density ~draw ~tails () =
+let location_scale family ~loc ~scale ~density ~draw ~law:{ odds; inverse } =
   let dt = Nx.dtype loc in
-  let z x = Nx.div (Nx.sub x loc) scale in
-  let x z = Nx.add loc (Nx.mul scale z) in
+  let (Working w) = working dt in
+  let l = Nx.cast w loc and s = Nx.cast w scale in
   continuous ~family
     ~params:[ param "loc" loc; param "scale" scale ]
     ~shape:(broadcast family [ Nx.shape loc; Nx.shape scale ])
     ~checks:[ in_reals family "loc" loc; in_positive family "scale" scale ]
     ~support:(fun () -> Support.Real)
     ~factors:(fun v -> density (Nx.sub v loc))
-    ~draw:(fun k s -> x (draw k dt s))
+    ~draw:(fun k s -> Nx.add loc (Nx.mul scale (draw k dt s)))
     ~coords:Bij.identity ~standardize:(Bij.affine ~loc ~scale)
-    ~tails:
-      {
-        tails with
-        log_cdf = (fun v -> tails.log_cdf (z v));
-        log_sf = (fun v -> tails.log_sf (z v));
-        lower = (fun p -> x (tails.lower p));
-        upper = (fun q -> x (tails.upper q));
-      }
+    ~law:
+      ( l,
+        (fun x -> odds (Nx.div (Nx.sub x l) s)),
+        fun h -> Nx.add l (Nx.mul s (inverse h)) )
     loc
+
+let normal_law = { odds = Nx.logit_ndtr; inverse = Nx.logit_ndtri }
 
 let normal ~loc ~scale =
   location_scale "normal" ~loc ~scale
     ~density:(fun d ->
       Nx.sub (less_half_square (-.half_log_2pi) (Nx.div d scale)) (Nx.log scale))
-    ~draw:Noise.normal
-    ~tails:(mirror Nx.log_ndtr Nx.ndtri)
-    ()
+    ~draw:Noise.normal ~law:normal_law
 
-(* The Cauchy CDF is [atan2 (1, -z) / π], exact to its tail on both sides.
-   Its lower inverse is [-1 / tan (π p)] below [1/4], where [tan (π (p -
-   1/2))] would meet the rounding of [p - 1/2] near its pole, and that form
-   from [1/4], where [p - 1/2] is exact. *)
-let cauchy_cdf z =
-  Nx.sub_s (Nx.log (Nx.atan2 (const z 1.) (Nx.neg z))) log_pi
-
-let cauchy_lower p =
-  let deep = Nx.less p (const p 0.25) in
-  let lo = inside deep p 0.25 and hi = Nx.where deep (const p 0.5) p in
-  Nx.where deep
-    (Nx.neg (Nx.recip (Nx.tan (Nx.mul_s lo Float.pi))))
-    (Nx.tan (Nx.mul_s (Nx.sub_s hi 0.5) Float.pi))
-
-let cauchy_tails () = mirror cauchy_cdf cauchy_lower
+(* The Cauchy's survival at [a >= 0] is [2 φ / π] for [φ = atan (e^(-asinh a))],
+   which forms no square of [a], and its log odds [h] have [sinh (h / 2) = (F -
+   S) / (2 √(F S))], [F - S] being [2 atan a / π]. The value at [h >= 0] is the
+   tangent of [π (F - 1/2)], whose cosine is the sine of [π S]. *)
+let cauchy_law =
+  {
+    odds =
+      (fun z ->
+        let phi = Nx.atan (Nx.exp (Nx.neg (Nx.asinh (Nx.abs z)))) in
+        let rest = Nx.rsub_s (Float.pi /. 2.) phi in
+        let r = Nx.mul_s (Nx.sqrt (Nx.mul phi rest)) 2. in
+        Nx.mul_s (Nx.asinh (Nx.div (Nx.atan z) r)) 2.);
+    inverse =
+      (fun h ->
+        let at h =
+          Nx.div
+            (Nx.sin (Nx.mul_s (Nx.tanh (Nx.mul_s h 0.5)) (Float.pi /. 2.)))
+            (Nx.sin (Nx.mul_s (Nx.sigmoid (Nx.neg h)) Float.pi))
+        in
+        odd at h);
+  }
 
 let cauchy ~loc ~scale =
   location_scale "cauchy" ~loc ~scale
     ~density:(fun d -> Nx.sub_s (cauchy_density (Nx.abs d) scale) log_pi)
-    ~draw:(fun k dt s -> quantile_of (cauchy_tails ()) (open_unit k dt s))
-    ~tails:(cauchy_tails ()) ()
+    ~draw:(fun k dt s -> cauchy_law.inverse (logistic_draw k dt s))
+    ~law:cauchy_law
 
-(* The Laplace CDF is [exp z / 2] below [0] and [1 - exp (-z) / 2] above;
-   its lower inverse [log (2p)], whose slope at the median is [2]. *)
-let laplace_cdf z =
-  let neg = Nx.less z (const z 0.) in
-  let lo = inside neg z 0. and hi = Nx.where neg (const z 0.) z in
-  Nx.where neg
-    (Nx.sub_s lo (Float.log 2.))
-    (Nx.log1p (Nx.mul_s (Nx.exp (Nx.neg hi)) (-0.5)))
-
-let laplace_tails () = mirror laplace_cdf (fun p -> Nx.log (Nx.mul_s p 2.))
+(* The Laplace's odds at [a >= 0] are [2 e^a - 1]. *)
+let laplace_law =
+  {
+    odds =
+      (fun z ->
+        odd (fun a -> Nx.add a (Nx.log1p (Nx.neg (Nx.expm1 (Nx.neg a))))) z);
+    inverse =
+      (fun h ->
+        odd
+          (fun h -> Nx.add h (Nx.log1p (Nx.mul_s (Nx.expm1 (Nx.neg h)) 0.5)))
+          h);
+  }
 
 let laplace ~loc ~scale =
   location_scale "laplace" ~loc ~scale
     ~density:(fun d ->
-      Nx.sub
-        (Nx.sub_s (Nx.neg (Nx.abs (Nx.div d scale))) (Float.log 2.))
-        (Nx.log scale))
-    ~draw:(fun k dt s -> quantile_of (laplace_tails ()) (open_unit k dt s))
-    ~tails:(laplace_tails ()) ()
-
-let logistic_tails () =
-  mirror log_sigmoid (fun p -> Nx.sub (Nx.log p) (Nx.log1p (Nx.neg p)))
+      Nx.sub (Nx.sub_s (Nx.neg (Nx.abs (Nx.div d scale))) log2) (Nx.log scale))
+    ~draw:(fun k dt s ->
+      let v = Nx.sub_s (Nx.mul_s (open_unit k dt s) 2.) 1. in
+      odd (fun v -> Nx.neg (Nx.log1p (Nx.neg v))) v)
+    ~law:laplace_law
 
 let logistic ~loc ~scale =
   location_scale "logistic" ~loc ~scale
@@ -1016,22 +1113,46 @@ let logistic ~loc ~scale =
       Nx.sub
         (Nx.sub (Nx.neg z) (Nx.mul_s (Nx.softplus (Nx.neg z)) 2.))
         (Nx.log scale))
-    ~draw:(fun k dt s -> quantile_of (logistic_tails ()) (open_unit k dt s))
-    ~tails:(logistic_tails ()) ()
+    ~draw:logistic_draw
+    ~law:{ odds = Fun.id; inverse = Fun.id }
+
+(* [P (|T| <= t)] is the beta's distribution function at the logit [log (t² /
+   ν)], and [fold] of the log odds of [t > 0] is that one's log odds. Where [t²]
+   is below [ε] of [ν / (1 + ν)] they are [4 f(0) t] to the dtype's precision,
+   whose slope at [0] is finite. The scale enters the value's exponent, so that
+   neither a large [t] nor a large scale overflows alone. *)
+let student_law df loc scale =
+  let half = const df 0.5 and half_df = Nx.mul_s df 0.5 in
+  let log_df = Nx.log df and log_scale = Nx.log scale in
+  let centre = Nx.exp (Nx.add_s (student_normaliser df) (2. *. log2)) in
+  let reach =
+    Nx.sqrt (Nx.mul_s (Nx.div df (Nx.add_s df 1.)) (Prec.eps (Nx.dtype df)))
+  in
+  let odds t =
+    let near = Nx.less t reach in
+    let far = Nx.where near reach t in
+    let z = Nx.sub (Nx.mul_s (Nx.log far) 2.) log_df in
+    Nx.where near (Nx.mul centre t) (unfold (Nx.logit_betainc half half_df z))
+  in
+  let inverse h =
+    let edge = Nx.mul centre reach in
+    let near = Nx.less h edge in
+    let far = Nx.where near edge h in
+    let z = Nx.add (Nx.logit_betaincinv half half_df (fold far)) log_df in
+    Nx.where near
+      (Nx.mul scale (Nx.div h centre))
+      (Nx.exp (Nx.add (Nx.mul_s z 0.5) log_scale))
+  in
+  ( loc,
+    (fun x -> odd odds (Nx.div (Nx.sub x loc) scale)),
+    fun h -> Nx.add loc (odd inverse h) )
 
 let student_t ~df ~loc ~scale =
   let family = "student_t" in
   let dt = Nx.dtype loc in
   let half_df = Nx.mul_s df 0.5 in
-  let factors =
-    if narrow dt then
-      let t = student_terms (widen df) (widen scale) in
-      let loc = widen loc in
-      fun x -> Nx.cast dt (student_t_density t loc (widen x))
-    else
-      let t = student_terms df scale in
-      fun x -> student_t_density t loc x
-  in
+  let (Working w) = working dt in
+  let terms = student_terms (Nx.cast w df) (Nx.cast w scale) in
   (* A normal over the square root of a chi-square over its degrees of freedom:
      [z sqrt (df / 2g)], [g] gamma of concentration [df / 2]. *)
   let draw k s =
@@ -1052,11 +1173,11 @@ let student_t ~df ~loc ~scale =
         in_positive family "scale" scale;
       ]
     ~support:(fun () -> Support.Real)
-    ~factors ~draw ~coords:Bij.identity ~standardize:(Bij.affine ~loc ~scale) df
-
-(* [positive lc ls lower upper] is the tails of a family on [(0, inf)]. *)
-let positive_tails log_cdf log_sf lower upper =
-  { log_cdf; log_sf; lower; upper; below = true; above = false }
+    ~factors:(fun x ->
+      Nx.cast dt (student_t_density terms (Nx.cast w loc) (Nx.cast w x)))
+    ~draw ~coords:Bij.identity ~standardize:(Bij.affine ~loc ~scale)
+    ~law:(student_law (Nx.cast w df) (Nx.cast w loc) (Nx.cast w scale))
+    df
 
 let lognormal ~loc ~scale =
   let family = "lognormal" in
@@ -1068,8 +1189,13 @@ let lognormal ~loc ~scale =
     outside ok
       (Nx.sub (less_half_square (-.half_log_2pi) z) (Nx.add lx (Nx.log scale)))
   in
-  let z x = Nx.div (Nx.sub (Nx.log x) loc) scale in
-  let x z = Nx.exp (Nx.add loc (Nx.mul scale z)) in
+  let (Working w) = working dt in
+  let l = Nx.cast w loc and s = Nx.cast w scale in
+  (* The median, or the value nearest it whose slopes are finite. *)
+  let mid =
+    let far = Float.log (Nx.Dtype.float_format w).min_normal in
+    Nx.exp (Nx.clamp ~min:far ~max:(-.far) l)
+  in
   continuous ~family
     ~params:[ param "loc" loc; param "scale" scale ]
     ~shape:(broadcast family [ Nx.shape loc; Nx.shape scale ])
@@ -1077,22 +1203,20 @@ let lognormal ~loc ~scale =
     ~support:(fun () -> Support.Greater 0.)
     ~factors
     ~draw:(fun k s ->
-      let v = x (Noise.normal k dt s) in
+      let v = Nx.exp (Nx.add loc (Nx.mul scale (Noise.normal k dt s))) in
       off_bounds (const v 0.) (const v Float.infinity) v)
     ~coords:Bij.exp
     ~standardize:(Bij.compose Bij.exp (Bij.affine ~loc ~scale))
-    ~tails:
-      (positive_tails
-         (fun v -> Nx.log_ndtr (z v))
-         (fun v -> Nx.log_ndtr (Nx.neg (z v)))
-         (fun p -> x (Nx.ndtri p))
-         (fun q -> x (Nx.neg (Nx.ndtri q))))
+    ~bounded:(true, false)
+    ~law:
+      ( mid,
+        (fun x -> Nx.logit_ndtr (Nx.div (Nx.sub (Nx.log x) l) s)),
+        fun h -> Nx.exp (Nx.add l (Nx.mul s (Nx.logit_ndtri h))) )
     loc
 
 (* A family on [(0, inf)] whose density at [x] is [density x], the value
    replaced by [1] outside before the arithmetic. *)
-let positive_family ~family ~params ~shape ~checks ~density ~draw ?quantile
-    ~tails like =
+let positive_family ~family ~params ~shape ~checks ~density ~draw ~law like =
   let factors x =
     let ok = positive x in
     outside ok (density (inside ok x 1.))
@@ -1103,202 +1227,104 @@ let positive_family ~family ~params ~shape ~checks ~density ~draw ?quantile
   in
   continuous ~family ~params ~shape ~checks
     ~support:(fun () -> Support.Greater 0.)
-    ~factors ~draw ~coords:Bij.exp ?quantile ~tails like
+    ~factors ~draw ~coords:Bij.exp ~bounded:(true, false) ~law like
 
-(* The half-normal CDF is [erf (z / √2)], which keeps its digits near [0];
-   past [z = 1] it is [1 - 2 Φ(-z)], whose log is [log1p] of a small value.
-   Its lower inverse is [√2 erfinv p] and its upper [-Φ⁻¹(q / 2)]. *)
-let half_normal_cdf z =
-  let near = Nx.less z (const z 1.) in
-  let lo = inside near z 0.5 and hi = Nx.where near (const z 1.) z in
-  Nx.where near
-    (Nx.log (Nx.erf (Nx.div_s lo (Float.sqrt 2.))))
-    (Nx.log1p (Nx.mul_s (Nx.ndtr (Nx.neg hi)) (-2.)))
-
-let half_normal ~scale =
-  let family = "half_normal" in
+(* [half family ~scale ~density ~draw ~law] is the law of [scale |X|], from
+   [law], that of an [X] symmetric about 0. *)
+let half family ~scale ~density ~draw ~law =
   let dt = Nx.dtype scale in
-  let z x = Nx.div x scale and x z = Nx.mul scale z in
+  let (Working w) = working dt in
+  let s = Nx.cast w scale and { odds; inverse } = folded law in
   positive_family ~family
     ~params:[ param "scale" scale ]
     ~shape:(Nx.shape scale)
     ~checks:[ in_positive family "scale" scale ]
-    ~density:(fun x ->
-      let z = Nx.div x scale in
-      Nx.sub (less_half_square (Float.log 2. -. half_log_2pi) z) (Nx.log scale))
-    ~draw:(fun k s -> Nx.mul scale (Nx.abs (Noise.normal k dt s)))
-    ~tails:
-      (positive_tails
-         (fun v -> half_normal_cdf (z v))
-         (fun v -> Nx.add_s (Nx.log_ndtr (Nx.neg (z v))) (Float.log 2.))
-         (fun p -> x (Nx.mul_s (Nx.erfinv p) (Float.sqrt 2.)))
-         (fun q -> x (Nx.neg (Nx.ndtri (Nx.mul_s q 0.5)))))
+    ~density
+    ~draw:(fun k s -> Nx.mul scale (Nx.abs (draw k dt s)))
+    ~law:(s, (fun x -> odds (Nx.div x s)), fun h -> Nx.mul s (inverse h))
     scale
 
-(* The half-Cauchy CDF is [2 atan z / π] and its survival
-   [2 atan2 (1, z) / π]; their inverses [tan (π p / 2)] and
-   [1 / tan (π q / 2)] stay away from the tangent's pole. *)
-let half_cauchy ~scale =
-  let family = "half_cauchy" in
-  let dt = Nx.dtype scale in
-  let z x = Nx.div x scale and x z = Nx.mul scale z in
-  let log_2_pi = Float.log 2. -. log_pi in
-  let tails =
-    positive_tails
-      (fun v -> Nx.add_s (Nx.log (Nx.atan (z v))) log_2_pi)
-      (fun v -> Nx.add_s (Nx.log (Nx.atan2 (const v 1.) (z v))) log_2_pi)
-      (fun p -> x (Nx.tan (Nx.mul_s p (Float.pi /. 2.))))
-      (fun q -> x (Nx.recip (Nx.tan (Nx.mul_s q (Float.pi /. 2.)))))
-  in
-  positive_family ~family
-    ~params:[ param "scale" scale ]
-    ~shape:(Nx.shape scale)
-    ~checks:[ in_positive family "scale" scale ]
-    ~density:(fun x -> Nx.add_s (cauchy_density x scale) (Float.log 2. -. log_pi))
-    ~draw:(fun k s -> quantile_of tails (open_unit k dt s))
-    ~tails scale
+let half_normal ~scale =
+  half "half_normal" ~scale
+    ~density:(fun x ->
+      let z = Nx.div x scale in
+      Nx.sub (less_half_square (log2 -. half_log_2pi) z) (Nx.log scale))
+    ~draw:Noise.normal ~law:normal_law
 
-(* [log1mexp s] is [log (1 - exp (-s))] for [s >= 0], by Mächler's rule
-   (Accurately Computing log(1 - exp(-|a|)), 2012, eq. 7): [log (-expm1
-   (-s))] up to [log 2], [log1p (-exp (-s))] past it, where each keeps the
-   digits the other cancels. *)
-let log1mexp s =
-  let near = Nx.less s (const s (Float.log 2.)) in
-  let lo = inside near s 1. and hi = Nx.where near (const s 1.) s in
-  Nx.where near
-    (Nx.log (Nx.neg (Nx.expm1 (Nx.neg lo))))
-    (Nx.log1p (Nx.neg (Nx.exp (Nx.neg hi))))
+let half_cauchy ~scale =
+  half "half_cauchy" ~scale
+    ~density:(fun x -> Nx.add_s (cauchy_density x scale) (log2 -. log_pi))
+    ~draw:(fun k dt s -> (folded cauchy_law).inverse (logistic_draw k dt s))
+    ~law:cauchy_law
 
 let exponential ~rate =
   let family = "exponential" in
   let dt = Nx.dtype rate in
+  let (Working w) = working dt in
+  let r = Nx.cast w rate in
   positive_family ~family
     ~params:[ param "rate" rate ]
     ~shape:(Nx.shape rate)
     ~checks:[ in_positive family "rate" rate ]
     ~density:(fun x -> Nx.sub (Nx.log rate) (Nx.mul rate x))
     ~draw:(fun k s -> Nx.div (Noise.exponential k dt s) rate)
-    ~tails:
-      (positive_tails
-         (fun x -> log1mexp (Nx.mul rate x))
-         (fun x -> Nx.neg (Nx.mul rate x))
-         (fun p -> Nx.div (Nx.neg (Nx.log1p (Nx.neg p))) rate)
-         (fun q -> Nx.div (Nx.neg (Nx.log q)) rate))
+    ~law:
+      ( const r 1.,
+        (fun x -> log_expm1 (Nx.mul r x)),
+        fun h -> Nx.div (Nx.softplus h) r )
     rate
-
-(* [exp_times l t] is [exp l * t], exactly [0] where [t] is: as [exp (l / 3)]
-   three times, finite wherever [|l| < 2129], where [exp l] alone overflows
-   past [709.8] and a zero [t] would make NaN. *)
-let exp_times l t =
-  let e = Nx.exp (Nx.div_s l 3.) in
-  Nx.mul (Nx.mul (Nx.mul t e) e) e
-
-(* The inverse gamma's quantile [x = scale / y], [y] the unit gamma's upper
-   quantile at [p], since the CDF at [x] is [Q(a, scale / x)]; its upper
-   inverse at [q] takes [y]'s lower quantile. Reverse mode through
-   [scale / y] forms [scale / y²], which overflows once [x] exceeds
-   [sqrt scale 2^512], so the rule states the derivatives:
-   [∂x/∂p = 1 / f(x) = scale Γ(a) e^y / y^(a+1)], taken in logs, negated for
-   [q], [∂x/∂scale = 1 / y], and [∂x/∂a = -x (∂y/∂a) / y], from the
-   inverse's own derivative. A tangent map serves forward mode as well as reverse, and its
-   [jvp] runs only under a differentiation. Each term is [0] where its
-   tangent is, so a tangent that is zero leaves the others' sum alone. *)
-let inverse_gamma_quantile ~upper args =
-  let inverse a p = if upper then Nx.gammaincinv a p else Nx.gammainccinv a p in
-  Rune.custom_jvp
-    Nx.Ptree.(pair tensor (pair tensor tensor))
-    Nx.Ptree.tensor
-    (fun (a, (scale, p)) ->
-      let y = inverse a p in
-      let x = Nx.div scale y in
-      let tangent (da, (dscale, dp)) =
-        let log_inv_f =
-          Nx.sub
-            (Nx.add (Nx.add (Nx.log scale) y) (Nx.lgamma a))
-            (Nx.mul (Nx.add_s a 1.) (Nx.log y))
-        in
-        let a' = Nx.broadcast_to (Nx.shape x) a in
-        let _, dy_da = Rune.jvp' (fun a -> inverse a p) a' (Nx.ones_like a') in
-        let along_a = Nx.neg (Nx.mul (Nx.mul da x) (Nx.div dy_da y)) in
-        let along_p = exp_times log_inv_f dp in
-        let along_p = if upper then Nx.neg along_p else along_p in
-        Nx.add along_a (Nx.add (Nx.div dscale y) along_p)
-      in
-      (x, tangent))
-    args
 
 let gamma ~concentration ~rate =
   let family = "gamma" in
   let a = concentration in
   let dt = Nx.dtype a in
+  let (Working w) = working dt in
+  let c = Nx.cast w a and s = Nx.cast w rate in
+  let log_s = Nx.log s in
+  let terms = (component ~shift:half_log_2pi c, s, log_s) in
   positive_family ~family
     ~params:[ param "concentration" a; param "rate" rate ]
     ~shape:(broadcast family [ Nx.shape a; Nx.shape rate ])
     ~checks:
       [ in_positive family "concentration" a; in_positive family "rate" rate ]
-    ~density:
-      (let terms a rate =
-         (component ~shift:half_log_2pi a, rate, Nx.log rate)
-       in
-       if narrow dt then
-         let t = terms (widen a) (widen rate) in
-         fun x -> Nx.cast dt (gamma_density t (widen x))
-       else
-         let t = terms a rate in
-         fun x -> gamma_density t x)
+    ~density:(fun x -> Nx.cast dt (gamma_density terms (Nx.cast w x)))
     ~draw:(fun k s -> Nx.div (Nx.Rng.gamma ~key:k (broadcast_to s a)) rate)
-    ~quantile:(fun p -> Nx.div (Nx.gammaincinv a p) rate)
-    ~tails:
-      (positive_tails
-         (fun x -> Nx.log_gammainc a (Nx.mul rate x))
-         (fun x -> Nx.log_gammaincc a (Nx.mul rate x))
-         (fun p -> Nx.div (Nx.gammaincinv a p) rate)
-         (fun q -> Nx.div (Nx.gammainccinv a q) rate))
+    ~law:
+      ( const c 1.,
+        (fun x -> Nx.logit_gammainc c (Nx.mul s x)),
+        fun h -> Nx.exp (Nx.sub (Nx.logit_gammaincinv c h) log_s) )
     a
 
 let inverse_gamma ~concentration ~scale =
   let family = "inverse_gamma" in
   let a = concentration in
   let dt = Nx.dtype a in
-  let q ~upper p = inverse_gamma_quantile ~upper (a, (scale, p)) in
+  let (Working w) = working dt in
+  let c = Nx.cast w a and s = Nx.cast w scale in
+  let log_s = Nx.log s in
+  let terms = (component ~shift:half_log_2pi c, s, log_s) in
   positive_family ~family
     ~params:[ param "concentration" a; param "scale" scale ]
     ~shape:(broadcast family [ Nx.shape a; Nx.shape scale ])
     ~checks:
       [ in_positive family "concentration" a; in_positive family "scale" scale ]
-    ~density:
-      (let terms a scale =
-         (component ~shift:half_log_2pi a, scale, Nx.log scale)
-       in
-       if narrow dt then
-         let t = terms (widen a) (widen scale) in
-         fun x -> Nx.cast dt (inverse_gamma_density t (widen x))
-       else
-         let t = terms a scale in
-         fun x -> inverse_gamma_density t x)
+    ~density:(fun x -> Nx.cast dt (inverse_gamma_density terms (Nx.cast w x)))
     ~draw:(fun k s -> Nx.div scale (Nx.Rng.gamma ~key:k (broadcast_to s a)))
-    ~quantile:(q ~upper:false)
-    ~tails:
-      (positive_tails
-         (fun x -> Nx.log_gammaincc a (Nx.div scale x))
-         (fun x -> Nx.log_gammainc a (Nx.div scale x))
-         (q ~upper:false) (q ~upper:true))
+    ~law:
+      ( const c 1.,
+        (fun x -> Nx.neg (Nx.logit_gammainc c (Nx.div s x))),
+        fun h -> Nx.exp (Nx.sub log_s (Nx.logit_gammaincinv c (Nx.neg h))) )
     a
 
 let beta ~a ~b =
   let family = "beta" in
   let dt = Nx.dtype a in
-  let density =
-    if narrow dt then
-      let t = beta_terms (widen a) (widen b) in
-      fun x -> Nx.cast dt (beta_density t (widen x))
-    else
-      let t = beta_terms a b in
-      fun x -> beta_density t x
-  in
+  let (Working w) = working dt in
+  let wa = Nx.cast w a and wb = Nx.cast w b in
+  let terms = beta_terms wa wb in
   let factors x =
     let ok = Nx.logical_and (positive x) (Nx.less x (const x 1.)) in
-    outside ok (density (inside ok x 0.5))
+    outside ok (Nx.cast dt (beta_density terms (Nx.cast w (inside ok x 0.5))))
   in
   continuous ~family
     ~params:[ param "a" a; param "b" b ]
@@ -1310,16 +1336,11 @@ let beta ~a ~b =
       let x = Nx.Rng.beta ~key:k (broadcast_to s a) (broadcast_to s b) in
       off_bounds (const x 0.) (const x 1.) x)
     ~coords:(Bij.interval ~low:(Nx.scalar_like a 0.) ~high:(Nx.scalar_like a 1.))
-    ~quantile:(fun p -> Nx.betaincinv a b p)
-    ~tails:
-      {
-        log_cdf = (fun x -> Nx.log_betainc a b x);
-        log_sf = (fun x -> Nx.log_betaincc a b x);
-        lower = (fun p -> Nx.betaincinv a b p);
-        upper = (fun q -> Nx.betainccinv a b q);
-        below = true;
-        above = true;
-      }
+    ~bounded:(true, true)
+    ~law:
+      ( const wa 0.5,
+        (fun x -> Nx.logit_betainc wa wb (logit x)),
+        fun h -> Nx.sigmoid (Nx.logit_betaincinv wa wb h) )
     a
 
 let uniform ~low ~high =
@@ -1331,7 +1352,24 @@ let uniform ~low ~high =
     outside ok (Nx.broadcast_to (Nx.shape ok) (Nx.neg (Nx.log width)))
   in
   let coords = Bij.interval ~low ~high in
-  let share v = Nx.sub (Nx.log v) (Nx.log width) in
+  let (Working w) = working dt in
+  let l = Nx.cast w low and h = Nx.cast w high in
+  let width' = Nx.sub h l in
+  let middle = Nx.add l (Nx.mul_s width' 0.5) in
+  (* [F - S] over [S], exact about the middle, where the logarithms of the two
+     shares would lose the digits of a narrow window. *)
+  let odds x =
+    let above = Nx.sub h x in
+    let d = Nx.div (Nx.mul_s (Nx.sub x middle) 2.) above in
+    let near = Nx.less_s (Nx.abs d) 0.5 in
+    Nx.where near
+      (Nx.log1p (inside near d 0.))
+      (Nx.sub (Nx.log (Nx.sub x l)) (Nx.log above))
+  in
+  let inverse s =
+    let share s = Nx.mul width' (Nx.sigmoid s) in
+    Nx.where (Nx.less_s s 0.) (Nx.add l (share s)) (Nx.sub h (share (Nx.neg s)))
+  in
   continuous ~family
     ~params:[ param "low" low; param "high" high ]
     ~shape:(broadcast family [ Nx.shape low; Nx.shape high ])
@@ -1345,17 +1383,7 @@ let uniform ~low ~high =
     ~factors
     ~draw:(fun k s ->
       off_bounds low high (Nx.add low (Nx.mul width (open_unit k dt s))))
-    ~coords
-    ~tails:
-      {
-        log_cdf = (fun x -> share (Nx.sub x low));
-        log_sf = (fun x -> share (Nx.sub high x));
-        lower = (fun p -> Nx.add low (Nx.mul width p));
-        upper = (fun q -> Nx.sub high (Nx.mul width q));
-        below = true;
-        above = true;
-      }
-    low
+    ~coords ~bounded:(true, true) ~law:(middle, odds, inverse) low
 
 (* Von Mises *)
 
@@ -1411,14 +1439,8 @@ let dirichlet ~concentration =
   let k = s.(n - 1) in
   let last x = Nx.ndim x - 1 in
   let tol = 4. *. float_of_int k *. Prec.eps dt in
-  let density =
-    if narrow dt then
-      let t = dirichlet_terms (widen a) in
-      fun x -> Nx.cast dt (dirichlet_density t (widen x))
-    else
-      let t = dirichlet_terms a in
-      fun x -> dirichlet_density t x
-  in
+  let (Working w) = working dt in
+  let terms = dirichlet_terms (Nx.cast w a) in
   let factors x =
     let x = Nx.broadcast_to (broadcast family [ Nx.shape x; s ]) x in
     let ax = last x in
@@ -1433,7 +1455,7 @@ let dirichlet ~concentration =
     let x =
       Nx.where (Nx.unsqueeze ~axes:[ ax ] ok) x (const x (1. /. float_of_int k))
     in
-    outside ok (density x)
+    outside ok (Nx.cast dt (dirichlet_density terms (Nx.cast w x)))
   in
   continuous ~family
     ~params:[ param "concentration" a ]
@@ -1442,14 +1464,10 @@ let dirichlet ~concentration =
     ~support:(fun () -> Support.Simplex k)
     ~factors
     ~draw:(fun key shape ->
-      (* A format narrower than float32 draws at float32, whose components'
-         range holds what its own would underflow, and every format keeps
-         each component at least its least positive value: a component of
-         [0] lies outside the support. *)
+      (* Every format keeps each component at least its least positive value: a
+         component of [0] lies outside the support. *)
       let x =
-        if narrow dt then
-          Nx.cast dt (Nx.Rng.dirichlet ~key (broadcast_to shape (widen a)))
-        else Nx.Rng.dirichlet ~key (broadcast_to shape a)
+        Nx.cast dt (Nx.Rng.dirichlet ~key (broadcast_to shape (Nx.cast w a)))
       in
       let f = Nx.Dtype.float_format dt in
       Nx.maximum x (const x (f.min_normal *. f.epsilon)))
@@ -1578,14 +1596,8 @@ let lkj_cholesky n ~concentration =
   let shape = Array.append (Nx.shape eta) [| n; n |] in
   (* A row's squared norm rounds within about [n ε] of one. *)
   let tol = 4. *. float_of_int n *. Prec.eps dt in
-  let density =
-    if narrow dt then
-      let t = lkj_power n (widen eta) in
-      fun l -> Nx.cast dt (lkj_density t (widen l))
-    else
-      let t = lkj_power n eta in
-      fun l -> lkj_density t l
-  in
+  let (Working w) = working dt in
+  let power = lkj_power n (Nx.cast w eta) in
   let factors l =
     let rows = Nx.ndim l - 1 in
     let unit_rows =
@@ -1602,8 +1614,7 @@ let lkj_cholesky n ~concentration =
     in
     let ok_rows = Nx.unsqueeze ~axes:[ rows - 1; rows ] ok in
     let l = Nx.where ok_rows l (Nx.place at (Nx.eye dt n)) in
-    outside ok
-      (density l)
+    outside ok (Nx.cast dt (lkj_density power (Nx.cast w l)))
   in
   (* Lewandowski, Kurowicka and Joe's onion method (2009, §3.2): row [k] of
      [L], from [k = 1], is [(√(1 - c) u, √c)] for [c] beta of shapes
@@ -1648,20 +1659,16 @@ let lkj_cholesky n ~concentration =
       (Nx.mul (Nx.place at (Nx.eye dt n))
          (Nx.unsqueeze ~axes:[ Array.length batch ] diag))
   in
-  (* A format narrower than float32 draws at float32 and rounds once, as
-     nx's samplers do: in its own range a row's normal over its norm
-     underflows. A diagonal the rounding takes to [0] is the format's least
-     positive value. *)
-  let draw =
-    if narrow dt then fun key s ->
-      let l = Nx.cast dt (onion (widen eta) key s) in
-      let f = Nx.Dtype.float_format dt in
-      let on_diag = Nx.greater (Nx.place at (Nx.eye dt n)) (const l 0.) in
-      Nx.where
-        (Nx.logical_and on_diag (Nx.less_equal l (const l 0.)))
-        (const l (f.min_normal *. f.epsilon))
-        l
-    else onion eta
+  (* A diagonal that the rounding to a format narrower than float32 takes to [0]
+     is the format's least positive value. *)
+  let draw key s =
+    let l = Nx.cast dt (onion (Nx.cast w eta) key s) in
+    let f = Nx.Dtype.float_format dt in
+    let on_diag = Nx.greater (Nx.place at (Nx.eye dt n)) (const l 0.) in
+    Nx.where
+      (Nx.logical_and on_diag (Nx.less_equal l (const l 0.)))
+      (const l (f.min_normal *. f.epsilon))
+      l
   in
   continuous ~family
     ~params:[ param "concentration" eta ]
@@ -1678,8 +1685,38 @@ let fixed like (lo, hi) () =
   let at = Nx.beside like and dt = Nx.dtype like in
   (Nx.scalar_at at dt lo, Nx.scalar_at at dt hi)
 
+(* [counts size upto] is the law of a count that is 0 where [size], its mean or
+   its number of trials, is 0; [upto size k] is the log odds of at most [k], [k
+   >= 0], at [size]'s dtype. For a mean of 0 [upto] reads the least normal
+   float, which gives the mass at 0 its slope in the mean. *)
+let counts size upto =
+  let w = Nx.dtype size in
+  let none = Nx.less_equal_s size 0. in
+  let size = moved (fun m -> Nx.maximum m (const m (Prec.tiny w))) size in
+  let from_0 k f =
+    let some = non_negative k in
+    outside some (f (inside some k 0.))
+  in
+  let below x =
+    from_0
+      (Nx.sub_s (Nx.cast w x) 1.)
+      (fun k ->
+        let h = upto size k in
+        Nx.where none (const h Float.infinity) h)
+  in
+  let from, til = endless w (Nx.beside size) in
+  Law
+    {
+      below;
+      upto = (fun x -> from_0 (Nx.cast w x) (upto size));
+      inverse = None;
+      from;
+      til;
+      bounded = (true, false);
+    }
+
 let discrete ~family ~kind ~params ~shape ~checks ~support ~bounds ~factors
-    ~draw like =
+    ~draw ?law like =
   let dtype = Nx.dtype like and at = Nx.beside like in
   {
     family;
@@ -1695,8 +1732,7 @@ let discrete ~family ~kind ~params ~shape ~checks ~support ~bounds ~factors
     draw;
     coords = None;
     standardize = None;
-    quantile = None;
-    tails = None;
+    law;
     membership = None;
     kind;
     at;
@@ -1724,6 +1760,8 @@ let bernoulli ~logits =
 
 let poisson ~rate =
   let family = "poisson" in
+  let (Working w) = working (Nx.dtype rate) in
+  let r = Nx.cast w rate in
   discrete ~family ~kind:Counts
     ~params:[ param "rate" rate ]
     ~shape:(Nx.shape rate)
@@ -1738,19 +1776,16 @@ let poisson ~rate =
     ~factors:(fun x ->
       let ok = Nx.greater_equal x (Nx.scalar_like x 0l) in
       let x = Nx.where ok x (Nx.scalar_like x 0l) in
-      let dt = Nx.dtype rate in
-      let f =
-        if narrow dt then
-          Nx.cast dt (poisson_mass (widen rate) (widen x))
-        else poisson_mass rate (Nx.cast dt x)
-      in
-      outside ok f)
+      outside ok (Nx.cast (Nx.dtype rate) (poisson_mass r (Nx.cast w x))))
     ~draw:(fun k s -> Nx.Rng.poisson ~key:k (broadcast_to s rate))
+    ~law:(counts r (fun r k -> Nx.neg (Nx.logit_gammainc (Nx.add_s k 1.) r)))
     rate
 
 let neg_binomial ~mean ~dispersion =
   let family = "neg_binomial" in
   let r = dispersion in
+  let (Working w) = working (Nx.dtype mean) in
+  let wm = Nx.cast w mean and wr = Nx.cast w r in
   discrete ~family ~kind:Counts
     ~params:[ param "mean" mean; param "dispersion" dispersion ]
     ~shape:(broadcast family [ Nx.shape mean; Nx.shape r ])
@@ -1766,25 +1801,23 @@ let neg_binomial ~mean ~dispersion =
     ~factors:(fun x ->
       let ok = Nx.greater_equal x (Nx.scalar_like x 0l) in
       let x = Nx.where ok x (Nx.scalar_like x 0l) in
-      let dt = Nx.dtype mean in
-      let f =
-        if narrow dt then
-          Nx.cast dt
-            (neg_binomial_mass (widen mean) (widen r) (widen x))
-        else neg_binomial_mass mean r (Nx.cast dt x)
-      in
-      outside ok f)
+      outside ok
+        (Nx.cast (Nx.dtype mean) (neg_binomial_mass wm wr (Nx.cast w x))))
     ~draw:(fun k s ->
       let k1, k2 =
         match Nx.Rng.split k with [| a; b |] -> (a, b) | _ -> assert false
       in
       let rate = Nx.mul (Nx.Rng.gamma ~key:k1 (broadcast_to s r)) (Nx.div mean r) in
       Nx.Rng.poisson ~key:k2 rate)
+    ~law:
+      (counts wm (fun m k -> Nx.logit_betainc wr (Nx.add_s k 1.) (log_div wr m)))
     mean
 
 let binomial ~trials ~logits =
   let family = "binomial" in
   let dt = Nx.dtype logits in
+  let (Working w) = working dt in
+  let l = Nx.cast w logits and n = Nx.cast w trials in
   let factors x =
     let ok =
       Nx.logical_and
@@ -1793,15 +1826,7 @@ let binomial ~trials ~logits =
     in
     let x = Nx.where ok x (Nx.scalar_like x 0l) in
     let rest = Nx.sub trials x in
-    let f =
-      if narrow dt then
-        Nx.cast dt
-          (binomial_mass (widen logits) (widen trials) (widen x) (widen rest))
-      else
-        binomial_mass logits (Nx.cast dt trials) (Nx.cast dt x)
-          (Nx.cast dt rest)
-    in
-    outside ok f
+    outside ok (Nx.cast dt (binomial_mass l n (Nx.cast w x) (Nx.cast w rest)))
   in
   (* Drawn at the rarer outcome's probability [sigmoid (-|logits|)], then
      counted down from [trials] where success is the likelier: a probability
@@ -1832,7 +1857,15 @@ let binomial ~trials ~logits =
       ~support
       ~bounds:(fun () ->
         (Nx.scalar_at (Nx.beside trials) dt 0., Nx.cast dt trials))
-      ~factors ~draw logits
+      ~factors ~draw
+      ~law:
+        (counts n (fun _ k ->
+             (* 0 trials need no stand-in: no k is below them. *)
+             let some = Nx.less k n in
+             let rest = Nx.where some (Nx.sub n k) (const n 1.) in
+             let h = Nx.logit_betainc (Nx.add_s k 1.) rest l in
+             Nx.where some (Nx.neg h) (const h Float.infinity)))
+      logits
   in
   (* Beside the first parameter, as every family's. *)
   { d with at = Nx.beside trials }
@@ -1928,8 +1961,7 @@ let sorted n d =
     coords = Some (Bij.compose coords Bij.ordered);
     bounds = coord_bounds d.at d.dtype (Bij.compose coords Bij.ordered);
     standardize = None;
-    quantile = None;
-    tails = None;
+    law = None;
     membership = None;
   }
 
@@ -1961,201 +1993,48 @@ let transform b d =
     coords = Some (Bij.compose b coords);
     bounds = coord_bounds d.at d.dtype (Bij.compose b coords);
     standardize = None;
-    quantile = None;
-    tails = None;
+    law = None;
     membership = None;
   }
 
-(* [log_diff_exp a b] is [log (exp a - exp b)] for [a >= b], [-inf] where
-   they are equal. *)
-let log_diff_exp a b =
-  let gap = Nx.sub a b in
-  let same = Nx.logical_not (Nx.greater gap (const gap 0.)) in
-  let gap = inside (Nx.logical_not same) gap 1. in
-  Nx.where same (neg_inf a) (Nx.add a (log1mexp gap))
+(* [law context what d] is [d]'s law, which a caller needs for its [what], and
+   [inverse context d l] the law's inverse. *)
+let law context what d =
+  match d.law with
+  | Some l -> l
+  | None -> invalid_argf "Norn.Dist.%s: %s has no %s" context d.descr what
 
-(* [log_add_exp a b] is [log (exp a + exp b)], from the larger. *)
-let log_add_exp a b =
-  let m = Nx.maximum a b in
-  let m = Nx.where (Nx.isfinite m) m (const m 0.) in
-  Nx.add m (Nx.log (Nx.add (Nx.exp (Nx.sub a m)) (Nx.exp (Nx.sub b m))))
+let inverse context d (l : _ tails) =
+  match l.inverse with
+  | Some f -> f
+  | None -> invalid_argf "Norn.Dist.%s: %s has no quantile" context d.descr
 
-(* Gauss-Legendre's eight nodes on [[-1, 1]] and their weights
-   (Abramowitz and Stegun, Handbook of Mathematical Functions, Table
-   25.4), exact for polynomials of degree 15. *)
-let legendre_nodes =
-  [|
-    -0.9602898564975363; -0.7966664774136267; -0.5255324099163290;
-    -0.1834346424956498; 0.1834346424956498; 0.5255324099163290;
-    0.7966664774136267; 0.9602898564975363;
-  |]
-
-let legendre_weights =
-  [|
-    0.1012285362903763; 0.2223810344533745; 0.3137066458778873;
-    0.3626837833783620; 0.3626837833783620; 0.3137066458778873;
-    0.2223810344533745; 0.1012285362903763;
-  |]
-
-(* [along like v] is [v] as a tensor beside [like], on a new leading axis. *)
-let along like v =
-  let s = Array.append [| Array.length v |] (Array.map (fun _ -> 1) (Nx.shape like)) in
-  Nx.reshape s (Nx.place (Nx.beside like) (Nx.create (Nx.dtype like) [| Array.length v |] v))
-
-(* [legendre_log_weights lf] is the logs of half the weights, on [lf]'s
-   leading axis: the mean over the window is [Σ_i w_i f(x_i) / 2]. *)
-let legendre_log_weights lf =
-  along (Nx.squeeze ~axes:[ 0 ] (Nx.slice [ Nx.R (0, 1) ] lf))
-    (Array.map (fun w -> Float.log (w /. 2.)) legendre_weights)
-
-(* [window factors l h] is the log density at the nodes of [[l, h]], on a
-   new leading axis, and the window's width. *)
-let window factors l h =
-  let mid = Nx.mul_s (Nx.add l h) 0.5 and half = Nx.mul_s (Nx.sub h l) 0.5 in
-  let x = Nx.add mid (Nx.mul half (along l legendre_nodes)) in
-  (factors x, Nx.sub h l)
-
-(* Newton's steps from a bound to a point whose tail underflows: each at
-   least halves the gap for a log-concave tail, and squares it near the
-   root. *)
-let newton_steps = 12
-
-(* A truncation reads its base's distribution function at its bounds, as
-   logarithms on both sides. Its mass between them is a difference of the
-   upper tails where the lower bound lies above the median, of the lower
-   tails elsewhere: the smaller tails, whose difference keeps the digits
-   that one minus a probability near [1] loses. A point at [p] has CDF
-   [(1 - p) F(low) + p F(high)] and survival [(1 - p) S(low) + p S(high)],
-   both formed in logs, and is the base's inverse at the smaller. *)
+(* A truncation keeps its base's law and moves the law's ends to the log odds of
+   the bounds that cut it. *)
 let truncated ?low ?high d =
   let family = "truncated" in
-  let t =
-    match d.tails with
-    | Some t -> t
-    | None ->
-        invalid_argf
-          "Norn.Dist.truncated: %s has no distribution function and quantile"
-          d.descr
-  in
-  let like =
-    match (low, high) with
-    | Some l, _ | None, Some l -> l
-    | None, None -> invalid_argf "Norn.Dist.truncated: %s has no bound" d.descr
-  in
+  let (Law law) = law "truncated" "quantile" d in
+  let inverse = inverse "truncated" d law in
+  if low = None && high = None then
+    invalid_argf "Norn.Dist.truncated: %s has no bound" d.descr;
   let base_lo, base_hi = d.bounds () in
-  let lo = Option.map (fun l -> Nx.maximum l base_lo) low in
-  let hi = Option.map (fun h -> Nx.minimum h base_hi) high in
-  let at bound f default =
-    match bound with Some b -> f b | None -> const like default
+  let lo = clip Nx.maximum base_lo Fun.id low in
+  let hi = clip Nx.minimum base_hi Fun.id high in
+  let from, til = window ?low ?high law in
+  let bounded =
+    (low <> None || fst law.bounded, high <> None || snd law.bounded)
   in
-  let lc_lo = at lo t.log_cdf Float.neg_infinity and ls_lo = at lo t.log_sf 0. in
-  let lc_hi = at hi t.log_cdf 0. and ls_hi = at hi t.log_sf Float.neg_infinity in
-  let above_median = Nx.greater lc_lo (const lc_lo (-.Float.log 2.)) in
-  let hi_tail = Nx.where above_median ls_lo lc_hi in
-  let lo_tail = Nx.where above_median ls_hi lc_lo in
-  let log_mass = log_diff_exp hi_tail lo_tail in
-  (* Where the tails at the bounds agree within a factor [e^(1/4)], their
-     difference loses the digits they share: there the mass is the density
-     integrated over the window, on Gauss-Legendre's nodes, exact for a
-     log density that varies by less than [1] across it. *)
-  let log_mass =
-    match (lo, hi) with
-    | Some l, Some h ->
-        let shape = broadcast family [ d.shape; Nx.shape l; Nx.shape h ] in
-        let l = Nx.broadcast_to shape l and h = Nx.broadcast_to shape h in
-        let lf, width = window d.factors l h in
-        let spread = Nx.sub (Nx.max ~axes:[ 0 ] lf) (Nx.min ~axes:[ 0 ] lf) in
-        let narrow =
-          Nx.logical_and
-            (Nx.less (Nx.sub hi_tail lo_tail) (const lo_tail 0.25))
-            (Nx.less spread (const spread 1.))
-        in
-        let integral =
-          Nx.add (Nx.log width)
-            (Nx.logsumexp ~axes:[ 0 ] (Nx.add lf (legendre_log_weights lf)))
-        in
-        Nx.where narrow integral (Nx.broadcast_to shape log_mass)
-    | _ -> log_mass
-  in
-  let clamp x =
-    let x = match lo with Some l -> Nx.maximum x l | None -> x in
-    match hi with Some h -> Nx.minimum x h | None -> x
-  in
-  (* Where the tail at the point underflows the dtype, the base's inverse cannot
-     read it: the point is found from the bound on that side by Newton's steps
-     on the tail's logarithm, whose slope is [± f / F], the density over the
-     tail. Each step is clamped to the bounds. Toward an edge of the base's
-     support, as a gamma's [0], a step is taken in the logarithm of the gap to
-     it, [x = e ± g] with [g] moved by [g exp (-step / g)]: a step past the
-     edge, as Newton's from [1e-130] toward a gamma's tail at [1e-135], lands
-     short of it. *)
-  let tiny = Float.log (Prec.tiny d.dtype) in
-  let newton ~upper target start =
-    let edge = if upper then base_hi else base_lo in
-    let finite_edge = Nx.isfinite edge in
-    let x = ref start in
-    for _ = 1 to newton_steps do
-      let tail = if upper then t.log_sf !x else t.log_cdf !x in
-      let slope = Nx.exp (Nx.sub (d.factors !x) tail) in
-      let step = Nx.div (Nx.sub tail target) slope in
-      (* An infinite edge enters as one away from [x], so that neither arm nor
-         its derivative is NaN. *)
-      let e =
-        Nx.where finite_edge edge ((if upper then Nx.add_s else Nx.sub_s) !x 1.)
-      in
-      let gap = Nx.abs (Nx.sub !x e) in
-      let shrunk = Nx.mul gap (Nx.exp (Nx.neg (Nx.div step gap))) in
-      let toward_edge = (if upper then Nx.sub else Nx.add) e shrunk in
-      let plain = (if upper then Nx.add else Nx.sub) !x step in
-      let next = clamp (Nx.where finite_edge toward_edge plain) in
-      x := Nx.where (Nx.isfinite next) next !x
-    done;
-    !x
-  in
-  let quantile p =
-    let l1p = Nx.log1p (Nx.neg p) and lp = Nx.log p in
-    let lc = log_add_exp (Nx.add l1p lc_lo) (Nx.add lp lc_hi) in
-    let ls = log_add_exp (Nx.add l1p ls_lo) (Nx.add lp ls_hi) in
-    let low_side = Nx.less_equal lc ls in
-    let half = -.Float.log 2. in
-    let lc = inside low_side lc half in
-    let ls = Nx.where low_side (const ls half) ls in
-    let direct =
-      clamp (Nx.where low_side (t.lower (Nx.exp lc)) (t.upper (Nx.exp ls)))
-    in
-    (* A target of [-inf], at [p = 0] or [1] on an open side, is the
-       inverse's own edge. *)
-    let under v =
-      Nx.logical_and (Nx.less v (const v tiny)) (Nx.isfinite v)
-    in
-    let deep = Nx.logical_or (under lc) (under ls) in
-    let from_bound bound ~upper target =
-      match bound with
-      | Some b -> newton ~upper target (Nx.broadcast_to (Nx.shape direct) b)
-      | None -> direct
-    in
-    Nx.where deep
-      (Nx.where low_side
-         (from_bound hi ~upper:false lc)
-         (from_bound lo ~upper:true ls))
-      direct
-  in
+  let cut = { law with from; til; bounded } in
+  let log_mass = Nx.cast d.dtype (mass law (from, til)) in
   let factors x =
-    let ok = Nx.isfinite log_mass in
-    let within ok bound test =
-      match bound with Some b -> Nx.logical_and ok (test x b) | None -> ok
-    in
-    let ok = within (within ok lo Nx.greater) hi Nx.less in
+    let ok = Nx.logical_and (Nx.greater x lo) (Nx.less x hi) in
     outside ok (Nx.sub (d.factors x) log_mass)
   in
-  let edge bound base = match bound with Some b -> b | None -> base in
   let coords =
-    match (lo <> None || t.below, hi <> None || t.above) with
-    | true, true ->
-        Bij.interval ~low:(edge lo base_lo) ~high:(edge hi base_hi)
-    | true, false -> Bij.greater ~low:(edge lo base_lo)
-    | false, true -> Bij.less ~high:(edge hi base_hi)
-    | false, false -> assert false
+    match bounded with
+    | true, true -> Bij.interval ~low:lo ~high:hi
+    | true, false -> Bij.greater ~low:lo
+    | false, _ -> Bij.less ~high:hi
   in
   let bound_params =
     List.filter_map Fun.id
@@ -2166,18 +2045,9 @@ let truncated ?low ?high d =
       [
         Option.map (in_reals family "low") low;
         Option.map (in_reals family "high") high;
-        (match (low, high) with
-        | Some l, Some h ->
-            Some
-              (check family "high - low" "(0, inf)" positive (Nx.sub h l))
-        | _ -> None);
       ]
   in
-  let mass =
-    check family "log mass between the bounds" "(-inf, 0]"
-      (fun m -> Nx.logical_and (Nx.isfinite m) (Nx.less_equal m (const m 0.)))
-      log_mass
-  in
+  let mass = in_reals family "log mass between the bounds" log_mass in
   {
     d with
     family;
@@ -2186,16 +2056,15 @@ let truncated ?low ?high d =
     shape = broadcast family (d.shape :: List.map (fun p -> p.dims) bound_params);
     checks = d.checks @ bound_checks @ [ mass ];
     support = (fun () -> Bij.image coords Support.Real [||]);
-    bounds = coord_bounds d.at d.dtype coords;
+    bounds = (fun () -> (lo, hi));
     factors;
     draw =
       (fun k s ->
-        off_bounds (edge lo base_lo) (edge hi base_hi)
-          (quantile (open_unit k d.dtype s)));
+        moved (off_bounds lo hi)
+          (value_at cut inverse (lo, hi) (logistic_draw k (Nx.dtype from) s)));
     coords = Some coords;
     standardize = None;
-    quantile = Some quantile;
-    tails = None;
+    law = Some (Law cut);
     membership = None;
   }
 
@@ -2298,8 +2167,7 @@ let mixture ~logits d =
       | Some h -> coord_bounds d.at d.dtype h
       | None -> component_hull d);
     standardize = None;
-    quantile = None;
-    tails = None;
+    law = None;
     membership = Some membership;
   }
 
@@ -2469,8 +2337,7 @@ let hmm ~initial ~transition n d =
       | Some h -> coord_bounds d.at d.dtype h
       | None -> component_hull d);
     standardize = None;
-    quantile = None;
-    tails = None;
+    law = None;
     membership = Some membership;
   }
 
@@ -2489,12 +2356,30 @@ let sample k d =
   checked "sample" d;
   d.draw k d.shape
 
-let quantile d p =
-  match d.quantile with
-  | None -> invalid_argf "Norn.Dist.quantile: %s has no quantile" d.family
-  | Some q ->
-      checked "quantile" d;
-      q p
+(* [spread context d x] is [x] at [d]'s shape and its own, broadcast. *)
+let spread context d x =
+  Nx.broadcast_to (broadcast context [ Nx.shape x; d.shape ]) x
+
+let log_mass ?low ?high d =
+  let (Law l) = law "log_mass" "tails" d in
+  checked "log_mass" d;
+  let m = mass l (window ?low ?high l) in
+  spread "log_mass" d (Nx.cast d.dtype m)
+
+(* The value with the share [p] of the mass below it, or above it. *)
+let value context ~upper d p =
+  let (Law l) = law context "quantile" d in
+  let inverse = inverse context d l in
+  checked context d;
+  let ok = Nx.logical_and (non_negative p) (Nx.less_equal_s p 1.) in
+  let mid = const l.from 0.5 in
+  let s = held (const p 0., const p 1.) mid logit (inside ok p 0.5) in
+  let s = if upper then Nx.neg s else s in
+  let x = value_at l inverse (d.bounds ()) s in
+  spread context d (Nx.where ok x (const x Float.nan))
+
+let quantile d p = value "quantile" ~upper:false d p
+let upper_quantile d q = value "upper_quantile" ~upper:true d q
 
 let coords d =
   match d.coords with

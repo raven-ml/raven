@@ -810,8 +810,7 @@ module Dist : sig
   val normal :
     loc:(float, 'f, 'd) Nx.t -> scale:(float, 'f, 'd) Nx.t -> ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [normal ~loc ~scale] has density [exp (-z²/2) / (scale sqrt (2π))],
-      [z = (x - loc) / scale]. [scale] is in [(0, inf)] and [loc] finite. Its
-      distribution function is {!Nx.ndtr} of [z]. *)
+      [z = (x - loc) / scale]. [scale] is in [(0, inf)] and [loc] finite. *)
 
   val half_normal : scale:(float, 'f, 'd) Nx.t -> ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [half_normal ~scale] is the distribution of [|x|], [x] normal with
@@ -827,9 +826,8 @@ module Dist : sig
     scale:(float, 'f, 'd) Nx.t ->
     ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [student_t ~df ~loc ~scale] is Student's t with [df] degrees of freedom,
-      in [(0, inf)], located and scaled. With [loc] [0] and [scale] [1] it
-      exceeds [|t|] in magnitude with probability
-      {!Nx.betainc}[ (df / 2) 0.5 (df / (df + t²))]. *)
+      in [(0, inf)], located and scaled. With [loc] [0.] and [scale] [1.] it is
+      the null distribution of a [t] statistic ({!section-tails}). *)
 
   val cauchy :
     loc:(float, 'f, 'd) Nx.t -> scale:(float, 'f, 'd) Nx.t -> ((float, 'f, 'd) Nx.t, 'f, 'd) t
@@ -856,10 +854,10 @@ module Dist : sig
     rate:(float, 'f, 'd) Nx.t ->
     ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [gamma ~concentration ~rate] has density proportional to
-      [x^(α - 1) exp (-rate x)] on [(0, inf)], [α] the concentration. Its
-      distribution function at [x] is {!Nx.gammainc}[ α (rate x)]. The
-      chi-squared distribution with [k] degrees of freedom is the gamma of
-      concentration [k / 2] and rate [1 / 2]. *)
+      [x^(α - 1) exp (-rate x)] on [(0, inf)], [α] the concentration. The
+      chi-squared (chi2) distribution with [k] degrees of freedom is the gamma
+      of concentration [k / 2] and rate [1 / 2], a chi-squared statistic's null
+      distribution ({!section-tails}). *)
 
   val inverse_gamma :
     concentration:(float, 'f, 'd) Nx.t ->
@@ -973,9 +971,7 @@ module Dist : sig
 
   val poisson : rate:(float, 'f, 'd) Nx.t -> ('d Nx.int32_t, 'f, 'd) t
   (** [poisson ~rate] is the count with probability [rate^x exp (-rate) / x!],
-      [rate] non-negative and finite. It is at most [k] with probability
-      {!Nx.gammaincc}[ (k + 1) rate], and at least [k] with
-      {!Nx.gammainc}[ k rate]. *)
+      [rate] non-negative and finite. Its tails are {!log_mass}'s. *)
 
   val neg_binomial :
     mean:(float, 'f, 'd) Nx.t -> dispersion:(float, 'f, 'd) Nx.t -> ('d Nx.int32_t, 'f, 'd) t
@@ -990,12 +986,11 @@ module Dist : sig
       independent trials, each a success with probability [p = sigmoid logits]:
       the count [x] in [{0, ..., trials}] with probability
       [C(trials, x) p^x (1 - p)^(trials - x)]. [trials] is non-negative. A logit
-      may be infinite: [-inf] puts all mass at [0], [inf] at [trials]. It is at
-      most [k] with probability {!Nx.betainc}[ (trials - k) (k + 1) (1 - p)],
-      and at least [k] with {!Nx.betainc}[ k (trials - k + 1) p]. Draws are
-      {!Nx.Rng.binomial}'s, within the limits it states; on a faithful device,
-      as {!Rune} defines one, a draw compiled by {!Rune.val-jit} is the eager
-      one, bit for bit. *)
+      may be infinite: [-inf] puts all mass at [0], [inf] at [trials]. A
+      probability [p0]'s logit is [log p0 - log1p (-p0)]. Its tails are
+      {!log_mass}'s. Draws are {!Nx.Rng.binomial}'s, within the limits it
+      states; on a faithful device, as {!Rune} defines one, a draw compiled by
+      {!Rune.val-jit} is the eager one, bit for bit. *)
 
   val categorical : logits:(float, 'f, 'd) Nx.t -> ('d Nx.int64_t, 'f, 'd) t
   (** [categorical ~logits] is the index [k] with probability [softmax logits]
@@ -1035,25 +1030,19 @@ module Dist : sig
       [low] and [high], elementwise, a missing bound leaving its side as [d]'s:
       the density of [d] over its mass [F(high) - F(low)] there, [-inf] outside.
       The bounds are finite, broadcast against [d]'s shape, and clip to [d]'s
-      support. The mass is a difference of upper tails where [low] lies above
-      [d]'s median and of lower tails otherwise, each held as logarithms, so the
-      mass between bounds far in one tail keeps its digits; where the two tails
-      agree within a factor [e^(1/4)] it is the density integrated over the
-      window by eight-point Gauss-Legendre quadrature. The mass must be
-      positive, a check like a parameter's. The log density is [d]'s less the
-      log mass, within [64 ε (1 + |log f| + |log m|)] of the exact one, [f]
-      [d]'s density and [m] the mass: at bounds a million standard deviations
-      out at float32, within that of their magnitude. Draws and the quantile
-      invert [d] at [(1 - p) F(low) + p F(high)], read from the smaller tail,
-      within the precision {!quantile} states, [F] and [f] [d]'s: a window
-      narrower than [ε min (F, 1 - F) / f] is not resolved. Its coordinates map
-      onto the interval, or the half-line, between the bounds and [d]'s support.
+      support. The mass must be positive, a check like a parameter's, which
+      bounds a few floats apart may fail ({!log_mass}). The log density is [d]'s
+      less [log_mass ?low ?high d], within [64 ε (1 + |log f|)] and that
+      function's error of the exact one, [f] [d]'s density. A truncation can be
+      truncated again. {!Rune} differentiates it in the bounds. Its {!quantile}
+      and its draws lie between them, and its coordinates map onto the interval,
+      or the half-line, between them and [d]'s support.
 
-      Raises [Invalid_argument] if neither bound is given, or if [d] is not
-      {!normal}, {!half_normal}, {!lognormal}, {!cauchy}, {!half_cauchy},
-      {!laplace}, {!logistic}, {!exponential}, {!gamma}, {!inverse_gamma},
-      {!beta}, {!uniform} or {!iid} of one: the families whose distribution function
-      and its inverses nx computes. *)
+      A {!beta} or {!student_t} cut to a tail below [e^-9000] at float32, or
+      [e^-1e6] at float64, has draws and quantiles of no stated precision.
+
+      Raises [Invalid_argument] if neither bound is given, or for a [d] that
+      {!quantile} refuses. *)
 
   val mixture : logits:(float, 'f, 'd) Nx.t -> ('x, 'f, 'd) t -> ('x, 'f, 'd) t
   (** [mixture ~logits d] draws one component [k] with probability
@@ -1115,28 +1104,6 @@ module Dist : sig
       does at bfloat16, is the float next to the bound, and one that overflows
       is the largest finite float. *)
 
-  val quantile :
-    ((float, 'f, 'd) Nx.t, 'f, 'd) t -> (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t
-  (** [quantile d p] is the value whose CDF is [p], elementwise, read from the
-      smaller tail: above [1/2] it inverts the survival at [1 - p], which is
-      exact there. It is within [64 ε (|x| + (1 + |log m|) m / f)] of the exact
-      quantile [x], [m = min (p, 1 - p)] the tail it reads and [f] the density
-      at [x]: [m / f] is the inverse's conditioning, and [1 + |log m|] the error
-      of a tail held as its logarithm. For {!gamma} and {!inverse_gamma} it is
-      [0.] at [p = 0.] and [inf] at [p = 1.]; for {!beta}, {!Nx.betaincinv},
-      [0.] at [p = 0.] and [1.] at [p = 1.]; for {!truncated}, its lower bound
-      at [p = 0.] and its upper at [p = 1.], or the edge of [d]'s support on a
-      side without one.
-
-      {!Rune} differentiates it in [p] and in [d]'s parameters. For {!gamma},
-      {!inverse_gamma} and {!beta} the first derivatives are finite wherever
-      the exact ones are; {!inverse_gamma}'s higher derivatives can overflow
-      where the quantile passes about [2^512].
-
-      Raises [Invalid_argument] for a family whose quantile nx does not compute:
-      {!student_t}, {!von_mises}, the vector and matrix families and
-      the combinators but {!iid} and {!truncated}. *)
-
   val coords : ((float, 'f, 'd) Nx.t, 'f, 'd) t -> ('f, 'd) Bij.t
   (** [coords d] is the bijector onto [d]'s support, from coordinates in which
       samplers and optimisers move: {!Bij.identity} on the reals, {!Bij.exp} on
@@ -1162,6 +1129,88 @@ module Dist : sig
       [s] followed by either for [iid s] of one.
 
       Raises [Invalid_argument] if [d] is not one of those. *)
+
+  (** {1:tails Tails and quantiles}
+
+      The probability that a value falls between two bounds, and the bounds that
+      hold a given probability. The {e distribution function}, or CDF, of [d] at
+      [x] is [P(X ≤ x)], the exponential of [log_mass ~high:x d]. The
+      {e p-value} of a statistic [x], for a test that rejects large values, is
+      [P(X ≥ x)], the exponential of [log_mass ~low:x d], [d] being its
+      distribution under the null hypothesis. For a statistic symmetric about
+      [0.], the two-sided p-value is twice that at [|x|]. The
+      {e survival function} [P(X > x)] is [P(X ≥ x)] for a continuous family,
+      and [P(X ≥ x + 1)] for a count. The logarithm stays finite where the
+      probability underflows.
+
+      {[
+      (* P(X > 40) = 3.7e-350 for a standard normal. *)
+      let l = Norn.Dist.log_mass ~low:(f64 40.) d (* -804.6 *)
+
+      (* The ends of a two-sided 95% interval. *)
+      let low = Norn.Dist.quantile d (f64 0.025)
+      let high = Norn.Dist.quantile d (f64 0.975)
+      ]}
+
+      Every function here is elementwise, and {!Rune} differentiates it in [d]'s
+      parameters and in the bounds or the probability. A derivative past the
+      largest float is infinite or NaN. *)
+
+  val log_mass : ?low:'x -> ?high:'x -> ('x, 'f, 'd) t -> (float, 'f, 'd) Nx.t
+  (** [log_mass ?low ?high d] is [log P(low ≤ X ≤ high)], of the shape of [d]
+      and the bounds broadcast. A missing bound leaves its side open, as an
+      infinite one does. It is [-inf] where [low] exceeds [high] or both lie on
+      one side of [d]'s support, and NaN where a bound is.
+
+      It is within [64 ε (1 + |log t|) t / P] of the exact one, [ε] the epsilon
+      of [d]'s dtype, [P] the probability and [t] the larger of the bounds'
+      smaller tails, a bound's tails being the masses on its two sides. What
+      moving either bound by a few [ε] of itself, or a parameter at either bound
+      alone, changes comes on top. Where the error so counted reaches [1.], the
+      log mass may be [-inf], and {!truncated} may raise. A {!truncated}'s is
+      the difference of two log masses of the distribution it truncates, each
+      within its own bound.
+
+      This holds for concentrations, shapes, degrees of freedom, dispersions,
+      trials and a count's bounds up to [2{^20}], and where neither the result
+      nor [(x - loc) / scale], [rate x] or [scale / x] overflows or underflows.
+
+      The derivative in a bound at or past the end of [d]'s support is [0.], but
+      at a bound of a {!truncated} half the one from inside, as {!Nx.maximum}'s
+      at a tie.
+
+      Raises [Invalid_argument] if [d] is a {!von_mises}, a {!bernoulli}, a
+      {!categorical}, a vector or matrix family or a combinator other than
+      {!iid} and {!truncated}. *)
+
+  val quantile :
+    ((float, 'f, 'd) Nx.t, 'f, 'd) t ->
+    (float, 'f, 'd) Nx.t ->
+    (float, 'f, 'd) Nx.t
+  (** [quantile d p] is the [x] with [P(X ≤ x) = p], the inverse of the CDF, of
+      the shape of [d] and [p] broadcast. At [p = 0.] and [p = 1.] it is the end
+      of [d]'s support, with derivative [0.] in [p], and it is NaN for a [p]
+      outside \[[0.], [1.]\]. It lies in [d]'s closed support.
+
+      For a [p] that is not subnormal, it is within
+      [64 ε (|x| + (1 + |log m|) m / f)] of the exact [x], [m = min p (1 - p)]
+      and [f] the density at [x]: [m / f] is how far [x] moves as [m] moves by
+      itself. {!lognormal}, {!gamma}, {!inverse_gamma} and {!student_t} add
+      [4 ε |x| (|log |x|| + |log s|)], [s] their rate or scale, or a
+      {!lognormal}'s [exp loc], and [x - loc] in place of [x] for a
+      {!student_t}. For {!truncated} [m] is the smaller tail of the distribution
+      it truncates.
+
+      Raises [Invalid_argument] for a [d] that {!log_mass} refuses. *)
+
+  val upper_quantile :
+    ((float, 'f, 'd) Nx.t, 'f, 'd) t ->
+    (float, 'f, 'd) Nx.t ->
+    (float, 'f, 'd) Nx.t
+  (** [upper_quantile d q] is the [x] with [P(X ≥ x) = q], the critical value of
+      a test at level [q]. It is [quantile d (1 - q)] without the digits that
+      [1 - q] rounds away from a small [q]: a normal's at [q = 1e-20] is [9.26].
+  *)
 
   (** {1:observers Observers} *)
 

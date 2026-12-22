@@ -20,6 +20,9 @@ Lines are `KIND CASE ARGS... VALUE`, floats hexadecimal or `-inf`:
 - `ppf CASE P V M F`: the quantile V at P, the root of its smaller tail's
   equation from mpmath, with the log of the smaller tail M of the case's base (itself, or the
   distribution a truncation truncates) and its log density F at V;
+- `log_mass CASE LOW HIGH V S`: the log mass V of the closed window [LOW,
+  HIGH], from mpmath's tails, and the scale S of norn.mli's bound on it:
+  (1 + |log t|) t / exp V, t the larger of the ends' smaller tails;
 - `bin CASE LOW HIGH P`: the probability of [LOW, HIGH), the bins of a
   goodness-of-fit test, together of total probability one, each at least
   MIN_BIN;
@@ -93,8 +96,8 @@ SCALAR = {
     "uniform": stats.uniform(-1.0, 4.0),
 }
 
-QUANTILE = ["normal", "half_normal", "lognormal", "cauchy", "half_cauchy", "laplace",
-            "logistic", "exponential", "gamma", "gamma_small", "inverse_gamma",
+QUANTILE = ["normal", "half_normal", "lognormal", "student_t", "cauchy", "half_cauchy",
+            "laplace", "logistic", "exponential", "gamma", "gamma_small", "inverse_gamma",
             "beta", "beta_u", "uniform"]
 
 DISCRETE = {
@@ -494,6 +497,13 @@ def tails(name, x):
     if name == "lognormal":
         z = (mpmath.log(x) - mpf(0.3)) / mpf(0.8)
         return mpmath.ncdf(z), mpmath.ncdf(-z)
+    if name == "student_t":
+        df = mpf(3.5)
+
+        def cdf(t):
+            beyond = mpmath.betainc(df / 2, 0.5, 0, df / (df + t * t), regularized=True) / 2
+            return beyond if t < 0 else 1 - beyond
+        return located(mpf(-1), mpf(0.7), cdf)
     if name == "cauchy":
         return located(mpf(1), mpf(0.5), lambda z: mpmath.atan2(1, -z) / mpmath.pi)
     if name == "half_cauchy":
@@ -517,7 +527,7 @@ def tails(name, x):
     if name in BETAS:
         a, b = (mpf(v) for v in BETAS[name])
         lo = mpmath.betainc(a, b, 0, x, regularized=True)
-        hi = mpmath.betainc(a, b, x, 1, regularized=True)
+        hi = mpmath.betainc(b, a, 0, 1 - x, regularized=True)
         return lo, hi
     if name == "uniform":
         return (x + 1) / 4, (3 - x) / 4
@@ -602,7 +612,68 @@ def logpdf_mp(name, x):
         return closed_form("half_cauchy", (2.0,), x)
     if name == "logistic":
         return closed_form("logistic", (2.0, 0.4), x)
+    if name == "student_t":
+        return student_t_density(3.5, 0.7, x + 1)
     raise ValueError(name)
+
+
+# Points far in each side's tail, their masses down to e^-1e4 or where the
+# float next to the support's end lies.
+FAR = {
+    "normal": (-280.0, 280.0),
+    "half_normal": (1e-100, 200.0),
+    "lognormal": (1e-40, 1e40),
+    "student_t": (-1e30, 1e30),
+    "cauchy": (-1e100, 1e100),
+    "half_cauchy": (1e-100, 1e100),
+    "laplace": (-1e4, 1e4),
+    "logistic": (-4e3, 4e3),
+    "exponential": (1e-100, 5e3),
+    "gamma": (1e-100, 5e3),
+    "gamma_small": (1e-100, 5e3),
+    "inverse_gamma": (1e-3, 1e60),
+    "beta": (1e-100, 1 - 2.0**-50),
+    "beta_u": (1e-100, 1 - 2.0**-50),
+    "uniform": (-1 + 2.0**-50, 3 - 2.0**-50),
+}
+
+
+def log_mass_line(case, low, high, lo, hi):
+    """A `log_mass` line, from the tails at each end: a difference of the lower
+    ones below the median and of the upper ones above, its log from the mass
+    outside where that is the lesser."""
+    mass = lo[1] - hi[1] if lo[0] > mpf(0.5) else hi[0] - lo[0]
+    outside = lo[0] + hi[1]
+    if mass <= 0:
+        v = -mpmath.inf
+    else:
+        v = mpmath.log1p(-outside) if outside < mpf(0.5) else mpmath.log(mass)
+    t = max(min(lo), min(hi))
+    scale = (1 + abs(mpmath.log(t))) * t / mass if mass > 0 < t else mpf(0)
+    return f"log_mass {case} {bound(low)} {bound(high)} {fmt(v)} {fmt(scale)}\n"
+
+
+def log_masses():
+    """Each case's mass on either side of points through its range, and in
+    windows wide, narrow about the median, narrow in a tail and empty."""
+    mp.prec = 200
+    open_ = {-np.inf: (mpf(0), mpf(1)), np.inf: (mpf(1), mpf(0))}
+    out = []
+    for name in QUANTILE:
+        d = SCALAR[name]
+        at = lambda x: open_[x] if x in open_ else tails(name, x)
+        median = float(exact_ppf(name, d, 0.5))
+        far_lo, far_hi = FAR[name]
+        lo, hi, deep = (float(d.ppf(p)) for p in (0.1, 0.9, 1e-9))
+        windows = [(x, np.inf) for x in (far_lo, lo, median, hi, far_hi)]
+        windows += [(-np.inf, x) for x in (far_lo, lo, median, hi, far_hi)]
+        windows += [(lo, hi), (far_lo, lo), (hi, far_hi), (deep, lo), (hi, lo), (-np.inf, np.inf)]
+        for x in (median, hi):
+            step = max(abs(x), 0.1)
+            windows += [(x, x + step * 2.0**-10), (x, x + step * 2.0**-30)]
+        for low, high in windows:
+            out.append(log_mass_line(name, low, high, at(low), at(high)))
+    return out
 
 
 def ppf_line(case, base, p, v):
@@ -631,6 +702,7 @@ TRUNCATED = {
     "truncated_uniform": ("uniform", 0.0, 1.0, [0.0, 0.5, 1.0, 2.0]),
     "truncated_half_normal": ("half_normal", None, 1e-3, [1e-6, 5e-4, 1e-3, 1.0]),
     "truncated_beta": ("beta", 0.2, 0.6, [0.2, 0.4, 0.6, 0.1, 0.9]),
+    "truncated_student_t": ("student_t", 2.0, None, [2.0, 2.5, 100.0, 1.0]),
 }
 
 
@@ -776,6 +848,7 @@ def render():
             out.append(f"logpdf {case} {fmt(x)} {fmt(truncated_logpdf(case, x))}\n")
         for p in [1e-12, 0.001, 0.1, 0.5, 0.9, 0.999, 1 - 2.0**-40]:
             out.append(ppf_line(case, TRUNCATED[case][0], p, truncated_ppf(case, p)))
+    out.extend(log_masses())
     for case in ["truncated_normal", "truncated_normal_far", "truncated_gamma_both"]:
         _, low, high, _ = TRUNCATED[case]
         edges = ([low if low is not None else -np.inf]

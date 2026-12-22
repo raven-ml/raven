@@ -144,49 +144,12 @@ let ptree (type u f) (u : (u, 'd) Nx.Ptree.t) : ((u, f, 'd) t, 'd) Nx.Ptree.t =
 (* The normal's 0.975 quantile. *)
 let z975 = 1.959963984540054
 
-(* [halvings] bisect [ln t] over [[0, top]] to below [5e-18]. *)
-let halvings = 64
-
-(* The bracket's top: [e^88] is near float32's largest value. *)
-let top = 88.
-
-(* [t975 df] is Student's t's 0.975 quantile at [df] degrees of freedom, [inf]
-   where [df <= 0]. Its two tails beyond [t] hold [I_x (df / 2, 1 / 2)], [x =
-   df / (df + t²)], which is [1 - I_y (1 / 2, df / 2)], [y = 1 - x]:
-   substituting [x] in the tails' integral of the density gives the beta's.
-   Each form is taken where its argument is below 1/2, so both stay accurate
-   when [x] or [y] is near 1. The tails fall as [t] rises, so bisection on [ln
-   t] finds where they hold 5%. Against the exact quantile it is within 1e-14
-   relatively at float64 for [df] from 0.05 to 1e9, and within 2e-6 at
-   float32 from 0.1. Below, the quantile passes the top of what the dtype
-   resolves, [e^88] at float64 and [e^44] at float32, where [t²] overflows,
-   and the result stops there: about 1e38 or 1e19. [Nx.betaincinv] would
-   replace the bisection once nx has it. *)
+(* Student's t's 0.975 quantile at [df] degrees of freedom, capped at the
+   largest float so that its product with a spread of 0 is 0. *)
 let t975 df =
-  let a = Nx.mul_s df 0.5 and half = Nx.full_like df 0.5 in
-  let tails = Nx.full_like df 0.05 in
-  let (lo, hi), () =
-    Rune.scan
-      Nx.Ptree.(pair tensor tensor)
-      Nx.Ptree.tensor Nx.Ptree.unit
-      (fun (lo, hi) _ ->
-        let mid = Nx.mul_s (Nx.add lo hi) 0.5 in
-        let t2 = Nx.exp (Nx.mul_s mid 2.) in
-        let x = Nx.div df (Nx.add df t2) in
-        let y = Nx.recip (Nx.add_s (Nx.div df t2) 1.) in
-        let beyond =
-          Nx.where
-            (Nx.less_s x 0.5)
-            (Nx.betainc a half x)
-            (Nx.betaincc half a y)
-        in
-        let inside = Nx.greater beyond tails in
-        ((Nx.where inside mid lo, Nx.where inside hi mid), ()))
-      ~init:(Nx.zeros_like df, Nx.full_like df top)
-      (Nx.arange_at (Nx.beside df) Nx.int32 0 halvings 1)
-  in
-  let t = Nx.exp (Nx.mul_s (Nx.add lo hi) 0.5) in
-  Nx.where (Nx.greater_s df 0.) t (Nx.full_like df Float.infinity)
+  let t = Dist.student_t ~df ~loc:(Nx.zeros_like df) ~scale:(Nx.ones_like df) in
+  let q = Dist.upper_quantile t (Nx.full_like df 0.025) in
+  Nx.minimum q (Nx.full_like q (Prec.huge (Nx.dtype q)))
 
 let expectation (type u f) (u : (u, 'd) Nx.Ptree.t) (f : u -> (float, f, 'd) Nx.t)
     (z : (u, f, 'd) t) =
@@ -226,11 +189,11 @@ let expectation (type u f) (u : (u, 'd) Nx.Ptree.t) (f : u -> (float, f, 'd) Nx.
            (Nx.mul (Nx.square total) (Nx.square (Nx.sub means mean))))
         (float_of_int g /. float_of_int (max 1 (g - 1)))
   in
-  let widen = Nx.div_s (t975 (Nx.sub_s z.effective 1.)) z975 in
-  let error = Nx.mul (Nx.sqrt variance) widen in
   (* One group: no spread to estimate the error from, whatever [f]. *)
-  let one = Nx.less_equal z.effective (Nx.ones_like z.effective) in
-  let error = Nx.where one (Nx.full_like error Float.infinity) error in
+  let some = Nx.greater_s z.effective 1. in
+  let df = Nx.where some (Nx.sub_s z.effective 1.) (Nx.ones_like z.effective) in
+  let error = Nx.mul (Nx.sqrt variance) (Nx.div_s (t975 df) z975) in
+  let error = Nx.where some error (Nx.full_like error Float.infinity) in
   (Nx.reshape shape mean, Nx.reshape shape error)
 
 type stop = Converged | Remaining of float | Temperature of float

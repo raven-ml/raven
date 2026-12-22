@@ -49,6 +49,10 @@ let half_log_2pi = 0.5 *. Float.log (2. *. Float.pi)
 let truncation_bound eps ~base ~v =
   64. *. eps *. (1. +. Float.abs base +. Float.abs (base -. v))
 
+(* The same in a window [width] wide in its log odds, [odds] at its middle. *)
+let window_bound eps ~base ~odds ~width =
+  64. *. eps *. (1. +. Float.abs base +. ((1. +. Float.abs odds) /. width))
+
 (* norn.mli's bound on a quantile [x] read from the tail [m], [f] the density at
    [x]: [64 ε (|x| + (1 + |log m|) m / f)]. *)
 let quantile_bound ~x ~log_m ~log_f =
@@ -102,6 +106,7 @@ let truncations =
     ("truncated_uniform", ("uniform", Some 0., Some 1.));
     ("truncated_half_normal", ("half_normal", None, Some 1e-3));
     ("truncated_beta", ("beta", Some 0.2, Some 0.6));
+    ("truncated_student_t", ("student_t", Some 2., None));
   ]
 
 (* The distributions gen/dist.py names, at its parameters. *)
@@ -2405,9 +2410,7 @@ let truncation =
                (64. *. epsilon_float
                *. (1. +. Float.abs x +. (Float.abs ratio *. spread))))
             expected g);
-      (* gen/dist.py's truncated laplace on (-50, -40), whose tails are closed
-         forms: a normal's, read at each of the quantile's Newton steps, compile
-         to a kernel of 700 KB that took a loaded runner past 60 s. *)
+      (* gen/dist.py's truncated laplace on (-50, -40). *)
       test "a compiled density and quantile are within their bounds" (fun () ->
           Compiled.here ();
           let rows kind =
@@ -2431,9 +2434,9 @@ let truncation =
           equal (array float_exact)
             [| 60.5; Float.infinity; Float.neg_infinity; -79.5; -1.; 3. |]
             [| q lo 0.; q lo 1.; q hi 0.; q hi 1.; q both 0.; q both 1. |]);
-      (* A window too narrow for the distribution function to resolve: its mass
-         is [(erf (h / √2) - erf (l / √2)) / 2], exact from [0], or [φ] at the
-         window's middle times its width elsewhere: at [30] the log density
+      (* A window that the distribution function's digits barely resolve: its
+         mass is [(erf (h / √2) - erf (l / √2)) / 2], exact from [0], or [φ] at
+         the window's middle times its width elsewhere: at [30] the log density
          moves by [3e-5] across it, [4e-11] in the mass. *)
       test "a narrow window's mass is its density's integral" (fun () ->
           let erf v = item (Nx.erf (f64 v)) in
@@ -2465,21 +2468,24 @@ let truncation =
             (at Nx.float32 0. 1e-8 5e-9);
           (* At float64 the erf difference cancels too: across the window the
              log density moves by [3e-10], so the mass is [φ] at its middle
-             times its width, exact in floats (Sterbenz). *)
+             times its width, exact in floats (Sterbenz). Its bounds' log odds
+             are near 0.48, and [φ / (P Q) = 1.6] times the width apart. *)
           let l = 0.3 and h = 0.3 +. 1e-9 in
           let mid = (l +. h) /. 2. in
-          let v = log_phi mid -. (log_phi mid +. Float.log (h -. l)) in
+          let v = -.Float.log (h -. l) in
           equal ~msg:"float64 [0.3, 0.3 + 1e-9]"
-            (bound epsilon_float mid v)
+            (float
+               (window_bound epsilon_float ~base:(log_phi mid) ~odds:0.48
+                  ~width:(1.6 *. (h -. l))))
             v (at Nx.float64 l h mid);
           let l = 30. and h = 30. +. 1e-6 in
           let mid = (l +. h) /. 2. in
-          (* the reference's own error, [4e-11] in the mass, adds to the
-             bound *)
+          (* The log odds are near -454 and [30] times the width apart; the
+             reference's own error, [4e-11] in the mass, adds to the bound. *)
           equal ~msg:"float64 [30, 30 + 1e-6]"
             (float
-               (truncation_bound epsilon_float ~base:(log_phi mid)
-                  ~v:(-.Float.log (h -. l))
+               (window_bound epsilon_float ~base:(log_phi mid) ~odds:454.
+                  ~width:(30. *. (h -. l))
                +. 4e-11))
             (-.Float.log (h -. l))
             (item
@@ -2504,6 +2510,78 @@ let truncation =
                (truncation_bound eps ~base ~v
                +. truncation_bound epsilon_float ~base ~v))
             v (at Nx.float32));
+      test "a truncation of a truncation is the flat one" (fun () ->
+          let base = D.student_t ~df:(f64 3.) ~loc:(f64 0.) ~scale:(f64 1.) in
+          let once = D.truncated ~low:(f64 (-1.)) ~high:(f64 6.) base in
+          let twice = D.truncated ~low:(f64 2.) ~high:(f64 9.) once in
+          let flat = D.truncated ~low:(f64 2.) ~high:(f64 6.) base in
+          let read d =
+            Array.concat
+              [
+                Nx.to_array (D.factors d (vec [| 1.9; 2.; 3.5; 6.; 6.1 |]));
+                Nx.to_array (D.quantile d (vec [| 0.; 1e-9; 0.5; 1. |]));
+                [| item (D.log_mass ~low:(f64 5.) d) |];
+              ]
+          in
+          equal
+            (array (float (1024. *. epsilon_float)))
+            (read flat) (read twice));
+      (* Two bounds an ulp inside the outer ones leave all of its mass, whose
+         logarithm may round to either side of 0. *)
+      test "a truncation cut again by an ulp keeps its mass" (fun () ->
+          let twice (type b) (dt : (float, b) Nx.dtype) family (lo, hi)
+              (lo', hi') =
+            let c = Nx.scalar dt in
+            let cut low high d = D.truncated ~low:(c low) ~high:(c high) d in
+            let once = cut lo hi (family ~loc:(c 1.) ~scale:(c 3.)) in
+            let inner = cut lo' hi' once in
+            let x = c ((lo +. hi) /. 2.) in
+            equal
+              (float (256. *. (Nx.Dtype.float_format dt).epsilon))
+              (wide (D.log_density once x))
+              (wide (D.log_density inner x))
+          in
+          twice Nx.float32 D.normal
+            (-7.103469371795654, 0.2882612943649292)
+            (-7.103469371795654, 0.2882612347602844);
+          twice Nx.float64 D.cauchy
+            (1.3673844442286252, 13.461938609755391)
+            (1.3673844442286254, 13.461938609755387));
+      (* The mass is the window's width over the uniform's, wherever the window
+         lies in it. *)
+      Windtrap.cases "a wide uniform keeps a small window's mass"
+        ~id:(fun (half, low, _) -> Printf.sprintf "%g at %g" half low)
+        [
+          (46., 0., 0.0234375);
+          (1660., 100., 100.125);
+          (13500000., 1., 5.75);
+          (33700000., 0., 5.046875);
+          (33700000., -5., 1.);
+        ]
+        (fun (half, low, high) ->
+          let c = Nx.scalar Nx.float32 in
+          let d =
+            D.truncated ~low:(c low) ~high:(c high)
+              (D.uniform ~low:(c (-.half)) ~high:(c half))
+          in
+          let v = -.Float.log (high -. low) in
+          let base = -.Float.log (2. *. half) in
+          let eps = (Nx.Dtype.float_format Nx.float32).epsilon in
+          equal
+            (float (truncation_bound eps ~base ~v))
+            v
+            (Nx.item []
+               (Nx.cast Nx.float64 (D.factors d (c ((low +. high) /. 2.))))));
+      (* The quantile lies in the closed window at every p. *)
+      prop "its quantile lies between its bounds"
+        Gen.(triple (float_range (-5.) 5.) (float_range 0. 1.) (int_range 0 3))
+        (fun (low, p, k) ->
+          let c = Nx.scalar Nx.float32 in
+          let low = c low in
+          let d = D.truncated ~low (D.normal ~loc:(c 1000.) ~scale:(c 300.)) in
+          let q p = Nx.item [] (D.quantile d (c p)) in
+          at_least float_exact ~than:(Nx.item [] low)
+            (q (Float.ldexp p (-10 * k))));
       test "no bound raises naming truncated" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Dist.truncated:") (fun () ->
               D.truncated normal));
@@ -2511,7 +2589,7 @@ let truncation =
         (fun () ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Dist.truncated:") (fun () ->
               D.truncated ~low:(f64 0.)
-                (D.student_t ~df:(f64 3.5) ~loc:(f64 0.) ~scale:(f64 1.))));
+                (D.von_mises ~loc:(f64 0.) ~concentration:(f64 1.))));
       test "a vector of bounds truncates each element at its own" (fun () ->
           let d =
             D.truncated ~low:(vec [| -1.; 0.5 |]) (D.iid [| 2 |] normal)
@@ -3376,8 +3454,9 @@ let derivatives =
 (* Forward mode applies the derivatives reverse mode transposes: each is within
    twice its budget of [derivatives] of the other. The points include inverse
    gammas whose quantile is past [2^512], where [s / y²] overflows, and two
-   whose derivative in [p] overflows, which must leave the derivatives in [a]
-   and [s] finite. *)
+   whose derivative in [p] is past the largest float, which must leave the
+   derivatives in [a] and [s] finite: these say [false], and compare no slope in
+   [p]. *)
 let forward_mode =
   Windtrap.cases "forward mode agrees with reverse mode"
     ~id:(fun (n, _, _) -> n)
@@ -3409,10 +3488,12 @@ let forward_mode =
         (item da)
         (along (one, (zero, zero)));
       equal (ulps 8.) (item ds) (along (zero, (one, zero)));
-      equal
-        (ulps (2. *. (64. +. (16. *. kappa *. tail_ulps m))))
-        (item dp)
-        (along (zero, (zero, one))))
+      (* The slope in [p], [1 / f], overflows at the subnormal one. *)
+      if p >= Float.min_float then
+        equal
+          (ulps (2. *. (64. +. (16. *. kappa *. tail_ulps m))))
+          (item dp)
+          (along (zero, (zero, one))))
 
 (* Compiled, the quantile keeps its eager bound, [5 + κ B(m)] ulps of the exact
    one, so the two are within twice it. Each family is a test of its own: its
@@ -3449,18 +3530,6 @@ let gamma_quantiles =
       derivatives;
       forward_mode;
       compiled_quantile;
-      Windtrap.cases "the quantile is 0 at p = 0 and inf at p = 1"
-        ~id:(fun (n, _) -> n)
-        [
-          ("gamma", gamma_case Gamma 2.5 1.5);
-          ("gamma of small concentration", gamma_case Gamma 0.1 3.);
-          ("inverse_gamma", gamma_case Inverse_gamma 3. 2.);
-          ( "inverse_gamma of small concentration",
-            gamma_case Inverse_gamma 0.1 0.5 );
-        ]
-        (fun (_, c) ->
-          equal float_exact 0. (quantile_at c 0.);
-          equal float_exact Float.infinity (quantile_at c 1.));
     ]
 
 (* Quantiles of the beta *)
@@ -3542,17 +3611,7 @@ let beta_forward_mode =
       equal close (item dp) (along (zero, (zero, one))))
 
 let beta_quantiles =
-  group "quantile of the beta"
-    [
-      beta_derivatives;
-      beta_forward_mode;
-      Windtrap.cases "the quantile is 0 at p = 0 and 1 at p = 1"
-        ~id:(fun (a, b) -> Printf.sprintf "a = %g, b = %g" a b)
-        [ (2., 5.); (0.5, 0.5); (1e-3, 1e3) ]
-        (fun (a, b) ->
-          let q p = item (D.quantile (D.beta ~a:(f64 a) ~b:(f64 b)) (f64 p)) in
-          equal (pair float_exact float_exact) (0., 1.) (q 0., q 1.));
-    ]
+  group "quantile of the beta" [ beta_derivatives; beta_forward_mode ]
 
 let laplace_quantile =
   prop "the laplace quantile's derivative is 2 scale / (1 - |2p - 1|)"
@@ -3586,6 +3645,7 @@ let quantile_slope =
       "normal";
       "half_normal";
       "lognormal";
+      "student_t";
       "cauchy";
       "half_cauchy";
       "laplace";
@@ -3600,6 +3660,7 @@ let quantile_slope =
       "truncated_normal";
       "truncated_gamma_both";
       "truncated_beta";
+      "truncated_student_t";
     ] (fun name ->
       let d = continuous_case name in
       let sum f v = Nx.sum (f v) in
@@ -3639,7 +3700,6 @@ let quantile =
       Windtrap.cases "a family without a quantile raises naming quantile"
         ~id:(fun (name, _) -> name)
         [
-          ("student_t", D.student_t ~df:(f64 1.) ~loc:(f64 0.) ~scale:(f64 1.));
           ("von_mises", D.von_mises ~loc:(f64 0.) ~concentration:(f64 1.));
           ("dirichlet", D.dirichlet ~concentration:(vec [| 1.; 1. |]));
           ( "mvn",
@@ -3653,6 +3713,558 @@ let quantile =
         (fun (_, d) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Dist.quantile:") (fun () ->
               D.quantile d (f64 0.5)));
+    ]
+
+(* Tails *)
+
+let continuous name lo hi =
+  let x v = if Float.is_finite v then Some (f64 v) else None in
+  D.log_mass ?low:(x lo) ?high:(x hi) (continuous_case name)
+
+(* [log_mass] at each of gen/dist.py's windows, within norn.mli's bound, whose
+   scale the golden gives. *)
+let mass_golden =
+  test "is mpmath's between gen/dist.py's bounds" (fun () ->
+      List.iter
+        (fun (name, rows) ->
+          subtest name (fun () ->
+              List.iter
+                (fun row ->
+                  match floats row with
+                  | [ lo; hi; v; scale ] ->
+                      let tol =
+                        float
+                          (Float.max Float.min_float
+                             (64. *. epsilon_float *. scale))
+                      in
+                      let msg = Printf.sprintf "[%h, %h]" lo hi in
+                      equal ~msg tol v (item (continuous name lo hi))
+                  | _ -> failwith "dist.golden: a malformed log_mass line")
+                rows))
+        (families "log_mass"))
+
+(* The scalar families with a quantile, one case each. *)
+let tailed =
+  [
+    "normal";
+    "half_normal";
+    "lognormal";
+    "student_t";
+    "cauchy";
+    "half_cauchy";
+    "laplace";
+    "logistic";
+    "exponential";
+    "gamma";
+    "inverse_gamma";
+    "beta";
+    "uniform";
+    "truncated_normal";
+  ]
+
+let every_family name law = Windtrap.cases name ~id:Fun.id tailed law
+
+(* An infinite bound is the open side itself, in the value and in the slope in
+   each parameter. *)
+let infinite_bounds =
+  Windtrap.cases "an infinite bound is no bound, slopes included"
+    ~id:(fun (n, _) -> n)
+    [
+      ("normal", fun loc scale -> D.normal ~loc ~scale);
+      ("lognormal", fun loc scale -> D.lognormal ~loc ~scale);
+      ("cauchy", fun loc scale -> D.cauchy ~loc ~scale);
+      ("laplace", fun loc scale -> D.laplace ~loc ~scale);
+      ("logistic", fun loc scale -> D.logistic ~loc ~scale);
+      ("half_normal", fun _ scale -> D.half_normal ~scale);
+      ("half_cauchy", fun _ scale -> D.half_cauchy ~scale);
+      ("exponential", fun _ rate -> D.exponential ~rate);
+      ("gamma", fun concentration rate -> D.gamma ~concentration ~rate);
+      ( "inverse_gamma",
+        fun concentration scale -> D.inverse_gamma ~concentration ~scale );
+      ("beta", fun a b -> D.beta ~a ~b);
+      ("student_t", fun df scale -> D.student_t ~df ~loc:(f64 0.5) ~scale);
+      ("uniform", fun low width -> D.uniform ~low ~high:(Nx.add low width));
+    ]
+    (fun (_, d) ->
+      let x = f64 0.8 and inf = f64 Float.infinity in
+      let neg_inf = f64 Float.neg_infinity in
+      let read mass =
+        let pair = Nx.Ptree.(pair tensor tensor) in
+        let at = (f64 0.7, f64 3.) in
+        let a, b = Rune.grad pair (fun (a, b) -> mass (d a b)) at in
+        [| item (mass (d (fst at) (snd at))); item a; item b |]
+      in
+      let exact = array (float 1e-300) in
+      equal ~msg:"above" exact
+        (read (fun d -> D.log_mass ~low:x d))
+        (read (fun d -> D.log_mass ~low:x ~high:inf d));
+      equal ~msg:"below" exact
+        (read (fun d -> D.log_mass ~high:x d))
+        (read (fun d -> D.log_mass ~low:neg_inf ~high:x d));
+      equal ~msg:"everywhere" exact [| 0.; 0.; 0. |]
+        (read (fun d -> D.log_mass ~low:neg_inf ~high:inf d)))
+
+(* The same where the scale's square leaves float32: its slope, and at a larger
+   scale its second slope. *)
+let infinite_bounds_small_scale =
+  let c = Nx.scalar Nx.float32 in
+  Windtrap.cases "an infinite bound is no bound at a small scale"
+    ~id:(fun (n, _) -> n)
+    [
+      ("normal", fun scale -> D.normal ~loc:(c 0.) ~scale);
+      ("cauchy", fun scale -> D.cauchy ~loc:(c 0.) ~scale);
+      ("half_normal", fun scale -> D.half_normal ~scale);
+      ("half_cauchy", fun scale -> D.half_cauchy ~scale);
+      ( "inverse_gamma",
+        fun scale -> D.inverse_gamma ~concentration:(c 2.5) ~scale );
+      ("student_t", fun scale -> D.student_t ~df:(c 4.) ~loc:(c 0.) ~scale);
+    ]
+    (fun (_, d) ->
+      let slopes ?high () =
+        let mass x scale = D.log_mass ~low:(c x) ?high (d scale) in
+        let first x = Rune.grad' (mass x) in
+        [|
+          wide (first 1e-20 (c 1e-20));
+          wide (Rune.grad' (first 1e-13) (c 1e-13));
+        |]
+      in
+      let missing = slopes () in
+      equal ~msg:"finite" (array bool) [| true; true |]
+        (Array.map Float.is_finite missing);
+      equal
+        (array (float_rel ~rel:1e-5 ~abs:0.))
+        missing
+        (slopes ~high:(c Float.infinity) ()))
+
+type on_lognormal = {
+  read :
+    'b.
+    (float -> (float, 'b, Nx.host) Nx.t) ->
+    ((float, 'b, Nx.host) Nx.t, 'b, Nx.host) D.t ->
+    (float, 'b, Nx.host) Nx.t;
+}
+
+(* The median, [exp loc], leaves float32: a slope that fits is float64's. The
+   density's is a difference some 700 times smaller than its terms. *)
+let lognormal_far_median =
+  let mass low high d = D.log_mass ~low ~high d in
+  let density low high x d = D.log_density (D.truncated ~low ~high d) x in
+  Windtrap.cases "a lognormal's slopes where its median leaves the dtype"
+    ~id:(fun (n, _, _) -> n)
+    [
+      ( "median 0",
+        -104.,
+        { read = (fun c d -> mass (c 1.) (c Float.infinity) d) } );
+      ( "median inf",
+        90.,
+        { read = (fun c d -> density (c 1.) (c 2.) (c 1.5) d) } );
+    ]
+    (fun (_, loc, { read }) ->
+      let slopes (type b) (dt : (float, b) Nx.dtype) =
+        let c = Nx.scalar dt in
+        let pair = Nx.Ptree.(pair tensor tensor) in
+        let a, b =
+          Rune.grad pair
+            (fun (loc, scale) -> read c (D.lognormal ~loc ~scale))
+            (c loc, c 30.)
+        in
+        [| wide a; wide b |]
+      in
+      equal
+        (array (float_rel ~rel:2e-3 ~abs:0.))
+        (slopes Nx.float64) (slopes Nx.float32))
+
+(* A value that fits its dtype is float64's there, though a parameter's product
+   with it or a standardised value would leave the dtype. The relative tolerance
+   is each quantile's stated error. *)
+type at_dtype = { at : 'b. (float, 'b) Nx.dtype -> (float, 'b, Nx.host) Nx.t }
+
+let fits_dtype =
+  let half = Dtype Nx.float16 and single = Dtype Nx.float32 in
+  let c = Nx.scalar in
+  let cauchy dt = D.cauchy ~loc:(c dt 0.) ~scale:(c dt 1.) in
+  let cut d dt low high x =
+    D.log_density
+      (D.truncated ~low:(c dt low) ~high:(c dt high) (d dt))
+      (c dt x)
+  in
+  Windtrap.cases "a tail that fits its dtype is float64's"
+    ~id:(fun (n, _, _, _) -> n)
+    [
+      ( "inverse_gamma quantile at float32",
+        single,
+        2e-3,
+        {
+          at =
+            (fun dt ->
+              D.quantile
+                (D.inverse_gamma ~concentration:(c dt 0.01703164540231228)
+                   ~scale:(c dt 0.014682028442621231))
+                (c dt 0.7792013883590698));
+        } );
+      ( "inverse_gamma quantile at float16",
+        half,
+        2e-3,
+        {
+          at =
+            (fun dt ->
+              D.quantile
+                (D.inverse_gamma ~concentration:(c dt 0.03125)
+                   ~scale:(c dt 0.188232421875))
+                (c dt 0.30419921875));
+        } );
+      ( "gamma mass at float16",
+        half,
+        2e-3,
+        {
+          at =
+            (fun dt ->
+              D.log_mass
+                ~high:(c dt 7.152557373046875e-07)
+                (D.gamma
+                   ~concentration:(c dt 0.002231597900390625)
+                   ~rate:(c dt 0.01045989990234375)));
+        } );
+      ( "student_t critical value at float16",
+        half,
+        2e-3,
+        {
+          at =
+            (fun dt ->
+              D.upper_quantile
+                (D.student_t ~df:(c dt 0.12158203125) ~loc:(c dt 0.)
+                   ~scale:(c dt 0.015655517578125))
+                (c dt 0.0869140625));
+        } );
+      ( "student_t quantile at float32",
+        single,
+        2e-3,
+        {
+          at =
+            (fun dt ->
+              D.quantile
+                (D.student_t ~df:(c dt 0.16113826632499695) ~loc:(c dt 0.)
+                   ~scale:(c dt 0.28449341654777527))
+                (c dt 0.9999997615814209));
+        } );
+      ( "cauchy cut far out at float16",
+        half,
+        2e-3,
+        { at = (fun dt -> cut cauchy dt 25000. 40000. 30000.) } );
+      ( "cauchy cut far out at float32",
+        single,
+        1e-5,
+        { at = (fun dt -> cut cauchy dt 1.5e38 2.5e38 2e38) } );
+      ( "cauchy cut far out, its slope in the bound",
+        single,
+        1e-5,
+        {
+          at =
+            (fun dt ->
+              Rune.grad'
+                (fun low ->
+                  D.log_density
+                    (D.truncated ~low ~high:(c dt 1.2e20) (cauchy dt))
+                    (c dt 1.1e20))
+                (c dt 1e20));
+        } );
+      ( "a truncated quantile near its upper end, its slope in low",
+        single,
+        2e-5,
+        {
+          at =
+            (fun dt ->
+              Rune.grad'
+                (fun low ->
+                  D.quantile
+                    (D.truncated ~low ~high:(c dt 1.)
+                       (D.normal ~loc:(c dt 0.) ~scale:(c dt 1.)))
+                    (c dt 0.9998999834060669))
+                (c dt (-1.)));
+        } );
+      ( "lognormal window 3% wide at bfloat16",
+        Dtype Nx.bfloat16,
+        1e-2,
+        {
+          at =
+            (fun dt ->
+              cut
+                (fun dt -> D.lognormal ~loc:(c dt 0.) ~scale:(c dt 1.))
+                dt 0.01202392578125 0.01239013671875 0.01220703125);
+        } );
+      ( "binomial of rare successes, its slope",
+        single,
+        1e-5,
+        {
+          at =
+            (fun dt ->
+              Rune.grad'
+                (fun logits ->
+                  D.log_mass ~low:(i32 1)
+                    (D.binomial ~trials:(i32 1000000) ~logits))
+                (c dt (-95.)));
+        } );
+    ]
+    (fun (_, Dtype dt, rel, { at }) ->
+      equal (float_rel ~rel ~abs:0.) (wide (at Nx.float64)) (wide (at dt)))
+
+(* At a mean of 0 every count is 0, and [log P (X <= 0)] falls as the mean does:
+   a Poisson's is [-rate] and a negative binomial's [r log (r / (r + mean))]. *)
+let counts_of_mean_0 =
+  Windtrap.cases "a count of mean 0 is 0, and its mass falls with the mean"
+    ~id:(fun (n, _) -> n)
+    [
+      ("poisson", fun mean _ -> D.poisson ~rate:mean);
+      ("neg_binomial", fun mean dispersion -> D.neg_binomial ~mean ~dispersion);
+    ]
+    (fun (_, d) ->
+      let mass (mean, r) = D.log_mass ~high:(i32 0) (d mean r) in
+      let at = (f64 0., f64 1.) in
+      let pair = Nx.Ptree.(pair tensor tensor) in
+      let dm, dr = Rune.grad pair mass at in
+      equal
+        (array (float 1e-12))
+        [| 0.; -1.; 0. |]
+        [| item (mass at); item dm; item dr |];
+      equal float_exact Float.neg_infinity
+        (item (D.log_mass ~low:(i32 1) (d (f64 0.) (f64 1.)))))
+
+let tails =
+  let loc = f64 0.5 and scale = f64 1. in
+  group "tails"
+    [
+      mass_golden;
+      (* [log_mass] reads the quantile's own rounding as its bound: [ε |x| f /
+         m] of the mass, beside the quantile's error, [64 ε (1 + |log m|)]. A
+         quantile that rounds to the support's end leaves no mass past it. *)
+      every_family
+        "log_mass gives back the share an upper quantile was asked for"
+        (fun name ->
+          let d = continuous_case name in
+          let check p =
+            let x = D.upper_quantile d (f64 p) in
+            let l = item (D.log_mass ~low:x d) in
+            let lo, hi = D.bounds d in
+            let at_end = item x = item lo || item x = item hi in
+            let f = Float.exp (item (D.factors d x)) in
+            let log_p = Float.log p in
+            let moved = Float.abs (item x) *. f /. p in
+            equal
+              ~msg:(Printf.sprintf "p = %h" p)
+              (float
+                 (128. *. epsilon_float *. (1. +. Float.abs log_p +. moved)))
+              (if at_end then Float.neg_infinity else log_p)
+              l
+          in
+          List.iter check [ 1e-3; 0.5 ]);
+      every_family "a NaN is NaN, and a p outside [0, 1]" (fun name ->
+          let d = continuous_case name in
+          let nan = f64 Float.nan in
+          equal (array float_exact) (Array.make 7 Float.nan)
+            (Array.map item
+               [|
+                 D.log_mass ~low:nan d;
+                 D.log_mass ~high:nan d;
+                 D.log_mass ~low:nan ~high:nan d;
+                 D.quantile d nan;
+                 D.quantile d (f64 (-0.1));
+                 D.quantile d (f64 1.1);
+                 D.upper_quantile d (f64 1.1);
+               |]));
+      every_family "at p = 0 and 1 the quantile is the support's end, held"
+        (fun name ->
+          let d = continuous_case name in
+          let lo, hi = D.bounds d in
+          let ends = [| item lo; item hi |] in
+          let at f = Array.map (fun p -> item (f (f64 p))) [| 0.; 1. |] in
+          equal (array float_exact) ends (at (D.quantile d));
+          equal (array float_exact)
+            [| ends.(1); ends.(0) |]
+            (at (D.upper_quantile d));
+          equal (array float_exact) [| 0.; 0. |]
+            (at (Rune.grad' (D.quantile d))));
+      (* [∂ log m / ∂x] is [f(x) / m], negated for the lower bound. *)
+      every_family "the slope in a bound is the density over the mass"
+        (fun name ->
+          let d = continuous_case name in
+          List.iter
+            (fun p ->
+              let x = D.quantile d (f64 p) in
+              let f = item (D.factors d x) in
+              let slope mass = item (Rune.grad' mass x) in
+              let ratio m = Float.exp (f -. item (m x)) in
+              let upto x = D.log_mass ~high:x d in
+              let from x = D.log_mass ~low:x d in
+              let tol = float_rel ~rel:1e-11 ~abs:0. in
+              equal ~msg:"high" tol (ratio upto) (slope upto);
+              equal ~msg:"low" tol (-.ratio from) (slope from))
+            [ 1e-9; 0.3; 0.5; 0.8 ]);
+      (* Central differences at [h = 1e-5]: [h²] of truncation and [ε / h] of
+         rounding. *)
+      Windtrap.cases "the slope in a parameter is the finite difference's"
+        ~id:(fun (n, _, _) -> n)
+        [
+          ( "student_t df",
+            3.5,
+            fun df ->
+              D.log_mass ~low:(f64 2.)
+                (D.student_t ~df ~loc:(f64 0.) ~scale:(f64 1.)) );
+          ( "poisson rate",
+            3.2,
+            fun rate -> D.log_mass ~low:(i32 5) (D.poisson ~rate) );
+          ( "binomial logits",
+            0.4,
+            fun logits ->
+              D.log_mass ~low:(i32 7) (D.binomial ~trials:(i32 12) ~logits) );
+          ( "neg_binomial dispersion",
+            2.5,
+            fun dispersion ->
+              D.log_mass ~high:(i32 3)
+                (D.neg_binomial ~mean:(f64 4.) ~dispersion) );
+          ( "student_t quantile's df",
+            3.5,
+            fun df ->
+              D.upper_quantile
+                (D.student_t ~df ~loc:(f64 0.) ~scale:(f64 1.))
+                (f64 0.025) );
+        ]
+        (fun (_, at, f) ->
+          let h = 1e-5 in
+          let central =
+            (item (f (f64 (at +. h))) -. item (f (f64 (at -. h)))) /. (2. *. h)
+          in
+          equal
+            (float_rel ~rel:1e-7 ~abs:1e-8)
+            central
+            (item (Rune.grad' f (f64 at))));
+      infinite_bounds;
+      infinite_bounds_small_scale;
+      lognormal_far_median;
+      fits_dtype;
+      counts_of_mean_0;
+      (* From mpmath: the quantile and its slope in df where [t²] is not small
+         beside df, and the median, 0 at every df. *)
+      Windtrap.cases "a student_t of small df near its median"
+        ~id:(fun (df, p, _, _) -> Printf.sprintf "df = %g, p = %h" df p)
+        [
+          (0.0005, 0.5, 0., 0.);
+          (0.0005, 0.4999, -0x1.2d14086c473b1p-7, 10.15218972279362);
+          (0.0005, 0.4995, -0x1.4c98982f5ea38p-4, 255.82862144088523);
+          ( 0.00013539496285375208,
+            0.4999164342880249,
+            -0x1.2bdea6206571cp-6,
+            130.15328461247717 );
+          (0.0066, 0.499, -0x1.9b84b15a96c83p-6, 2.0022469452986513);
+        ]
+        (fun (df, p, x, slope) ->
+          let at (type b) (dt : (float, b) Nx.dtype) rel =
+            let c = Nx.scalar dt in
+            let q df =
+              D.quantile (D.student_t ~df ~loc:(c 0.) ~scale:(c 1.)) (c p)
+            in
+            (* The rounding of [p] to the dtype moves the value by [ε / 2] over
+               the density, [t / (1 - 2p)] here. *)
+            let rel = rel /. Float.max 1e-4 (1. -. (2. *. p)) in
+            let tol = float_rel ~rel ~abs:0. in
+            equal ~msg:"quantile" tol x (wide (q (c df)));
+            equal ~msg:"slope" tol slope (wide (Rune.grad' q (c df)))
+          in
+          at Nx.float64 1e-13;
+          at Nx.float32 1e-5);
+      (* A window's mass and the sum of its counts' own, each within its bound:
+         [log_mass]'s, from the larger [t] of the bounds' smaller tails, and the
+         masses' [64 ε |log p|], beside the sum's rounding. *)
+      prop "a count's log_mass sums its masses"
+        Gen.(
+          quad (int_range 0 2) (float_range 0.2 30.) (int_range (-1) 70)
+            (int_range 0 30))
+        (fun (family, m, lo, width) ->
+          let hi = lo + width in
+          let check d =
+            let ks = Nx.arange Nx.int32 lo (hi + 1) 1 in
+            let fs = Nx.to_array (D.factors d ks) in
+            let sum = logsumexp fs in
+            let tail x =
+              Float.min
+                (item (D.log_mass ~high:(i32 x) d))
+                (item (D.log_mass ~low:(i32 (x + 1)) d))
+            in
+            let t = Float.max (tail (lo - 1)) (tail hi) in
+            let scale =
+              if t = Float.neg_infinity then 0.
+              else (1. +. Float.abs t) *. Float.exp (t -. sum)
+            in
+            let tol =
+              if sum = Float.neg_infinity then float_exact
+              else
+                float (256. *. epsilon_float *. (1. +. scale +. Float.abs sum))
+            in
+            equal tol sum (item (D.log_mass ~low:(i32 lo) ~high:(i32 hi) d))
+          in
+          match family with
+          | 0 -> check (D.poisson ~rate:(f64 m))
+          | 1 -> check (D.neg_binomial ~mean:(f64 m) ~dispersion:(f64 1.7))
+          | _ ->
+              check
+                (D.binomial ~trials:(i32 60) ~logits:(f64 (Float.log m -. 2.))));
+      (* Beside a symmetric law's centre the log odds are [h = 4 f z], [f] the
+         standard density at 0, and [log P = log (1/2) + h/2 - h²/8], so a log
+         mass's second derivative there is [-4 f²]; a quantile's is 0. *)
+      Windtrap.cases "the median's second slopes are exact"
+        ~id:(fun (n, _, _) -> n)
+        [
+          ("normal", 1. /. Float.sqrt (2. *. Float.pi), D.normal ~loc ~scale);
+          ("cauchy", 1. /. Float.pi, D.cauchy ~loc ~scale);
+          ("logistic", 0.25, D.logistic ~loc ~scale);
+          ("student_t", 3. /. 8., D.student_t ~df:(f64 4.) ~loc ~scale);
+          ("uniform", 0.5, D.uniform ~low:(f64 (-0.5)) ~high:(f64 1.5));
+        ]
+        (fun (_, f, d) ->
+          let second g = item (Rune.grad' (Rune.grad' g) (f64 0.5)) in
+          let near = float_rel ~rel:1e-12 ~abs:1e-12 in
+          equal ~msg:"log_mass" near
+            (-4. *. f *. f)
+            (second (fun x -> D.log_mass ~high:x d));
+          equal ~msg:"quantile" near 0. (second (D.quantile d)));
+      (* Student's t reads a beta's quantile, which at [p = 1e-10] is below the
+         least float32. There [P(T < -t) = C / √t] to [t^-2], [C = 2 Γ(3/4)
+         2^(-3/4) / (√(π/2) Γ(1/4))] at [df = 1/2], and the slope is [2 C² /
+         p³]. The beta's own, [p^(1 / a - 1) / a], is near [3e-339]. *)
+      test "a slope is right where the quantile underflows" (fun () ->
+          let c = Nx.scalar Nx.float32 in
+          let slope d p = Nx.item [] (Rune.grad' (D.quantile d) (c p)) in
+          let far = 0.32070097541422293 in
+          let p = Nx.item [] (Nx.cast Nx.float64 (c 1e-10)) in
+          equal
+            (float_rel ~rel:1e-4 ~abs:0.)
+            (2. *. far *. far /. (p *. p *. p))
+            (slope (D.student_t ~df:(c 0.5) ~loc:(c 0.) ~scale:(c 1.)) 1e-10);
+          equal float_exact 0.
+            (Float.abs (slope (D.beta ~a:(c 1.2e-4) ~b:(c 1.)) 0.909)));
+      test "with no bound it is 0, of the distribution's shape" (fun () ->
+          let zeros = D.log_mass (D.iid [| 3 |] std) in
+          equal (array int) [| 3 |] (Nx.shape zeros);
+          equal (array float_exact) [| 0.; 0.; 0. |] (Nx.to_array zeros));
+      Windtrap.cases "a family without tails raises naming log_mass"
+        ~id:(fun (n, _) -> n)
+        [
+          ("von_mises", D.von_mises ~loc:(f64 0.) ~concentration:(f64 1.));
+          ("dirichlet", D.dirichlet ~concentration:(vec [| 1.; 1. |]));
+          ("sorted", D.sorted 2 std);
+          ("mixture", D.mixture ~logits:(vec [| 0.; 0. |]) two);
+        ]
+        (fun (_, d) ->
+          raises_match (Exn.invalid_arg ~sub:"Norn.Dist.log_mass:") (fun () ->
+              D.log_mass d));
+      test "a compiled log_mass is the eager one" (fun () ->
+          Compiled.here ();
+          let d = continuous_case "laplace" in
+          let xs = vec [| -1e4; -3.; -1e-9; 0.; 0.4; 60. |] in
+          let mass x = D.log_mass ~low:x ~high:(Nx.add_s x 1.5) d in
+          equal
+            (array (float_rel ~rel:(64. *. epsilon_float) ~abs:0.))
+            (Nx.to_array (mass xs))
+            (Nx.to_array (Rune.jit' mass xs)));
     ]
 
 let bij_name b = Format.asprintf "%a" Norn.Bij.pp b
@@ -4221,6 +4833,7 @@ let () =
              factors;
              sample;
              quantile;
+             tails;
              coords;
              standardize;
              membership;

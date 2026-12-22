@@ -119,14 +119,25 @@ val factors : ('x, 'f, 'd) t -> 'x -> (float, 'f, 'd) Nx.t
 
 val sample : 'd Nx.Rng.key -> ('x, 'f, 'd) t -> 'x
 
-val quantile :
-  ((float, 'f, 'd) Nx.t, 'f, 'd) t -> (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t
-
 val coords : ((float, 'f, 'd) Nx.t, 'f, 'd) t -> ('f, 'd) Bij.t
 
 val standardize : ((float, 'f, 'd) Nx.t, 'f, 'd) t -> ('f, 'd) Bij.t
 
 val membership : ('x, 'f, 'd) t -> 'x -> (float, 'f, 'd) Nx.t
+
+(** {1:tails Tails and quantiles} *)
+
+val log_mass : ?low:'x -> ?high:'x -> ('x, 'f, 'd) t -> (float, 'f, 'd) Nx.t
+
+val quantile :
+  ((float, 'f, 'd) Nx.t, 'f, 'd) t ->
+  (float, 'f, 'd) Nx.t ->
+  (float, 'f, 'd) Nx.t
+
+val upper_quantile :
+  ((float, 'f, 'd) Nx.t, 'f, 'd) t ->
+  (float, 'f, 'd) Nx.t ->
+  (float, 'f, 'd) Nx.t
 
 (** {1:observers Observers} *)
 
