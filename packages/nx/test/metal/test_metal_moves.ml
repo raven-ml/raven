@@ -1413,7 +1413,7 @@ let tree_examples =
     { c with m = 40; cols = 0 };
   ]
 
-(* nx_metal.mli's scatter: a thread combines at most 256 values a pass whatever
+(* index.ml's scatter: a thread combines at most 256 values a pass whatever
    updates share a target, here every update of three passes on one of two
    targets. *)
 let hot_cases =
@@ -1479,9 +1479,8 @@ let law_lines ((combine, d), m, lines, cols) =
   in
   check_scatter c (scattered (backend ()) c)
 
-(* nx_metal.mli's scatters by atomics: every update of [g] groups on one of
-   three targets gives nx.cpu's result, in launches cut down to a group's
-   too. *)
+(* index.ml's scatters by atomics: every update of [g] groups on one of three
+   targets gives nx.cpu's result, in launches cut down to a group's too. *)
 let atomic_combines =
   Nx_kernel.
     [

@@ -525,122 +525,67 @@
 (** {1:metal_index Gathers, scatters, assemblies and folds}
 
     [gather], [gather_ranges] and [assemble] move elements bit for bit, at every
-    dtype, from operands of any layout into C-contiguous destinations. Each
-    moves its elements in {e units}, one a thread. Its axes are first merged,
-    each into the one outside it, where the destination, the source and the
-    positions all step alike, an element's bytes counting as an innermost axis:
-    a C-contiguous [float32] [[4; 2]] is one axis of 32 bytes. For elements of a
-    byte or more, the unit is then the widest of 16, 8, 4, 2 and 1 bytes that
-    divides the addresses of both ends, each end's stride along every merged
-    axis in bytes, and the innermost axis's bytes where both ends step one byte
-    along it, else a byte; a take of whole rows moves 16 bytes a thread. An
-    element of 1 or 4 bits is a unit of its own, stored by atomic operations on
-    its 32-bit word, so that the elements beside it in that word, another
-    array's included, keep their bits. A unit weighs 128 operations, 64 more for
-    each axis past the first once adjacent axes that step alike are merged, 4096
-    where a launch's units reach [2{^32}], and 512 more for an atomic store.
-    Units go in launches each within the time a launch allows. A move of more
-    than 4 axes once merged takes a constant of 40 bytes an axis. A call
-    declines where one unit's launch would pass the time a launch allows.
+    dtype, from operands of any layout into C-contiguous destinations. [scatter]
+    computes [Set] at every dtype, and [Add], [Max] and [Min] at every dtype
+    {!Nx_kernel.S.scatter} takes them at but [float64] and [complex128], which
+    it declines. [fold] computes at every dtype {!Nx_kernel.Prog.Add} takes but
+    those two, which it declines. Each declines a call whose least launch is
+    estimated past 50 ms.
 
-    [gather_ranges] first writes, for each lead index, the running maxima of
-    [ends] into workspace: 8 bytes a run and 16 a row, each group of 256 threads
-    taking 4096 runs. A row of more than 4096 runs takes levels of the groups'
-    maxima, 8 bytes each, and a launch a level that carries them into the level
-    below. A thread a position of [dst] along the runs' axis then finds its run
-    by halving the row's maxima, [⌈log₂ k⌉] reads for [k] runs, and writes its
-    source position, which a gather then reads: 4 bytes a position where [x]'s
-    runs' axis has fewer than [2{^31}] elements, else 8. The positions take at
-    most 64 MiB of workspace: past it, the call writes and gathers them a chunk
-    at a time, through the same 64 MiB.
+    A store of an element of 1 or 4 bits leaves the bits beside it, another
+    array's included, as they were. *)
 
-    [assemble] writes the fill where its pieces do not cover [dst], as moves of
-    a pattern in units: around the largest box of a piece whose ranges step by
-    one, at most two boxes of [dst] an axis (along each axis, the indices before
-    and after the box's, within the box's ranges along the axes before it), else
-    over the whole of [dst]. It then moves each piece in the order given, a
-    launch or more each, so that the last piece over an element gives it. A
-    first piece that is [dst]'s own elements in place moves nothing. A fill
-    around a box of [r] axes is so up to [2 r] launches, and a call of more than
-    8 launches takes a submission of its own.
+(** {2:scatter_order Scatters}
 
-    [scatter] computes [Set] at every dtype, and [Add], [Max] and [Min] at every
-    dtype {!Nx_kernel.S.scatter} takes them at but [float64] and [complex128],
-    which it declines. It first moves [into] into [dst], unless they are one
-    array, then writes only the elements an update lands on, so every other one
+    A scatter writes only the elements an update lands on. Every other element
     keeps [into]'s bits, a signalling NaN's and a subnormal's included.
 
-    With [~unique], or updates of extent 1 along the axis, a launch moves each
-    update to its target for [Set], in units as [assemble] does, and combines
-    each into its element for the others, a thread an update. Without either,
-    [Add] at the integers of 32 and 64 bits, and [Max] and [Min] at those of 32
-    bits and at [float32], combine each update into its element by atomics, a
-    thread an update and without workspace: the order in which a target's
-    updates land changes no bit. At [float32] a launch first writes into [dst]
-    an image of each element of [into] whose order as an integer is the
-    combine's, any NaN winning over every number, and another turns the images
-    back after the updates: the elements no update lands on still get [into]'s
-    bits. A launch's estimate counts all its updates on one target, whatever
-    [idx] holds.
+    A float [Add] gives [x + S] at a target [x] of [n >= 1] updates. [S] is
+    their sum by the complete binary tree over the positions along the axis, of
+    extent [m]. A node is the sum of its lower half's updates plus the upper
+    half's, or the one half that has updates. The result has the same bits
+    whatever the launches, [~unique] and the layouts. A narrow float is summed
+    in [float32] and rounded once.
 
-    Every other call sorts the updates by target. An {e entry} is one update, or
-    the row of them along the innermost axes that [idx] steps 0 along, as where
-    whole rows scatter: a launch writes each entry's target as its key, a radix
-    sort orders the keys, stably, and a launch moves each target's last entry
-    for [Set]. The others combine each target's entries in [⌈⌈log₂ m⌉ / 8⌉]
-    passes, at least one, for updates of extent [m] along the axis. A pass
-    combines, for each 256 consecutive blocks of the positions the pass before
-    combined, the values of those blocks: a thread takes up to 8 consecutive
-    columns of an entry and combines at most 256 values of each in a pass,
-    however many updates share a target, and the launches and their estimates
-    depend on the operands' shapes and layouts alone.
-
-    A float [Add] so gives [x + S] at a target [x] of [n >= 1] updates, [S]
-    their sum by the complete binary tree over the positions along the axis: at
-    each node the sum of its lower half's updates plus the upper half's, or the
-    one that has updates. It has the same bits whatever the launches, [~unique]
-    and the layouts. Narrow floats are summed in [float32] and rounded once. A
-    value passes through at most [h = min n (⌈log₂ m⌉ + 1)] additions, so the
+    A value passes through at most [h = min n (⌈log₂ m⌉ + 1)] additions, so the
     result, before that rounding, is within [γ(h) (|x| + Σ|uᵢ|)] of the exact
-    sum ({!Nx_kernel.section-bounds}), and at [float32], [bfloat16] and each
-    part of [complex64] within [(1 + γ(h)) (2n + 1) 2{^-126}] more for what
-    {b Subnormal numbers} flushes. Integer sums wrap, and [Max] and [Min] are
-    {!Nx_kernel.Prog.Maximum} and [Minimum], exact on subnormal numbers.
+    sum ({!Nx_kernel.section-bounds}). At [float32], [bfloat16] and each part of
+    [complex64], what {b Subnormal numbers} flushes adds at most
+    [(1 + γ(h)) (2n + 1) 2{^-126}].
 
-    A scatter that sorts takes workspace, for fewer than [2{^32}] entries and
-    rows of [dst]: at most 28 bytes an entry, 4 more an update for [Add], [Max]
-    and [Min], 8 at 64-bit dtypes, and 64 KiB. Past [2{^32}] rows of [dst], an
-    entry takes 8 more. A call of more than 16 launches takes a submission of
-    its own.
+    Integer sums wrap. [Max] and [Min] are {!Nx_kernel.Prog.Maximum} and
+    {!Nx_kernel.Prog.Minimum}, exact on subnormal numbers. *)
 
-    [fold] computes at every dtype {!Nx_kernel.Prog.Add} takes but [float64] and
-    [complex128], which it declines. A thread an element of [dst] finds the taps
-    that read it and adds them from left to right in C order of their numbers,
-    each addition {!Nx_kernel.Prog.Add}'s, so that a narrow float or a 4-bit
-    integer rounds or wraps at each one: nx.cpu's association, and nx.cpu's bits
-    where no [float32] or [bfloat16] operand or partial sum is subnormal. It
-    finds a window's first tap that reads an element by a division by
-    [step / dilation] and one by [step] where the dilation divides the step,
-    else by at most [step / gcd (step, dilation)] divisions by [step], and each
-    later one by an addition. A division is 32-bit, 64-bit where [dst] has
-    [2{^32}] elements or more or a padded position or a step reaches [2{^31}].
-    Its element indices, positions in [x], taps and tap numbers are 32-bit where
-    each lies below [2{^30}], else 64-bit. An element of 1 or 4 bits is stored
-    as a gather's is. Where an element's taps would take one launch past its
-    time, the fold runs as launches of ranges of tap numbers, each adding its
-    taps onto the sums the last left in [dst], so that the ranges leave every
-    bit as one launch would. A fold takes a constant of 136 bytes an axis and a
-    window, and 8 bytes a window for each range past the first.
+(** {2:fold_order Folds}
 
-    A fold without interior padding whose windows' taps each reach no further
-    than their step reads each element of [dst] from at most one element of [x]:
-    it moves those elements as [assemble] moves a piece, after a fill of [+0]
-    around the box they cover where their indices follow each other along every
-    axis, else over the whole of [dst]. Along an axis, the taps that land in
-    [dst] are a first window's from some tap on, whole windows, and a last
-    window's up to some tap: a move each product of these, at most [3{^w}] for
-    [w] windows. Where their dispatches would take more than a launch's time,
-    the fold kernel computes it instead. *)
+    An element of [dst] adds its taps from left to right in C order of their
+    numbers. Each addition is {!Nx_kernel.Prog.Add}'s in [dst]'s dtype, so a
+    narrow float rounds and a 4-bit integer wraps at each one. nx.cpu adds in
+    the same order, so the results are its bits where no [float32] or [bfloat16]
+    operand or partial sum is subnormal. *)
+
+(** {2:index_memory Memory}
+
+    - A move of more than 4 axes, once those that every array steps alike merge,
+      takes a constant of 40 bytes an axis.
+    - A [gather_ranges] takes workspace: 16 bytes a lead index, 8 a run, and 8
+      for each 4096 runs of a lead index and for each 4096 of those in turn. It
+      also takes 4 bytes a position of [dst] along the runs' axis, or 8 where
+      [x] has [2{^31}] elements or more along it, 64 MiB of them at most.
+    - A [scatter] takes no workspace with [~unique], with updates of extent 1
+      along the axis, for an [Add] of integers of 32 or 64 bits, or for a [Max]
+      or [Min] of [float32] or of integers of 32 bits. Any other sorts its
+      {e entries}: each is an update, or a row of updates along the innermost
+      axes that [idx] steps 0 along. Fewer than [2{^32}] entries take at most 28
+      bytes each, 36 past [2{^32}] rows of [dst], 4 more an update for [Add],
+      [Max] and [Min], or 8 at 64-bit dtypes, and 64 KiB.
+    - A [fold] takes a constant of 136 bytes an axis and a window. One cut into
+      several ranges of taps takes 8 bytes a window more for each range past the
+      first.
+    - [d] keeps no submission of a [gather] of more than 2 launches, nor of a
+      [fold] of more than 2 that adds several taps into an element. It keeps no
+      other fold, [gather_ranges] or [assemble] of more than 8, and no [scatter]
+      of more than 16. *)
 
 (** {1:matrices Matrices}
 
