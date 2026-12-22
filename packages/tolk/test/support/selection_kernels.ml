@@ -294,6 +294,15 @@ let orders =
         Ops.logical_not (Ops.bitwise_or (Ops.lt a b) (Ops.eq a (like a 1))) );
   ]
 
+(* A selection by three comparisons, joined by an and and an or. *)
+let select_joined dt =
+  computation ~named:" where b is between a and c, or c below a, of" Where
+    [ dt; dt; dt ] (function
+    | [ a; b; c ] ->
+        let between = Ops.bitwise_and (Ops.lt a b) (Ops.lt b c) in
+        Ops.where (Ops.bitwise_or between (Ops.lt c a)) a b
+    | _ -> assert false)
+
 (* A selection of which one or both values are the constants [a] and [b]. *)
 let select_constants (a, b) dt =
   let named =
@@ -454,6 +463,7 @@ let computations =
         (fun by -> on Dtype.[ Int64; Uint64; Float64 ] (select_converted by))
         Dtype.[ Int32; Uint32 ];
       on ints not_less;
+      on Dtype.[ Int32; Uint32 ] select_joined;
       on ints (by_constant Cmplt 1);
       on floats (select_by Cmpeq Int32);
       on floats (select_by Cmpne Uint16);

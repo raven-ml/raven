@@ -892,6 +892,25 @@ module Make () : S = struct
           ]
           [ pd; ra; b; compare_at 76 3 ])
 
+  (* A compare and a boolean, of which both hold, or either. *)
+  let joins = [ (Op.And, ("and", 0)); (Op.Or, ("or", 1)) ]
+
+  let isetp_joined =
+    family
+      (pairs (List.map fst joins) (pairs signedness sources))
+      (fun (join, (is_signed, s)) ->
+        let form, b = second s and name, number = List.assoc join joins in
+        row
+          (Printf.sprintf "isetp.%s.%s" name (int_type is_signed 32))
+          Alu (form lor 0x00c)
+          [
+            is_true 68;
+            field 73 1 (Bool.to_int is_signed);
+            field 74 2 number;
+            no_result 84;
+          ]
+          [ pd; ra; b; p 87; compare_at 76 3 ])
+
   (* The compare of the high halves of 64 bits, given that of the low ones. *)
   let isetp_ex =
     family (pairs signedness sources) (fun (is_signed, s) ->
@@ -937,6 +956,15 @@ module Make () : S = struct
         row "fsetp" Alu (form lor 0x00b)
           [ no_result 84; is_true 87 ]
           [ pd; ra; b; compare_at 76 4 ])
+
+  let fsetp_joined =
+    family
+      (pairs (List.map fst joins) sources)
+      (fun (join, s) ->
+        let form, b = second s and name, number = List.assoc join joins in
+        row ("fsetp." ^ name) Alu (form lor 0x00b)
+          [ field 74 2 number; no_result 84 ]
+          [ pd; ra; b; p 87; compare_at 76 4 ])
 
   (* Estimates of a reciprocal and of a square root's, which take a subnormal
      for zero. Those of a float64 read and write its high half, and are in
@@ -1242,6 +1270,8 @@ module Make () : S = struct
         all [ imad_wide ];
         all [ shf ];
         all [ isetp; isetp_ex ];
+        all [ isetp_joined ];
+        all [ fsetp_joined ];
         all [ f2f ];
         all [ f2i ];
         all [ i2f ];
@@ -2005,17 +2035,36 @@ module Make () : S = struct
     | Op.Cmpeq -> 2
     | _ -> if of_floats then 13 else 5
 
+  let how u =
+    let of_floats = Dtype.is_float (Selection.compared u) in
+    imm (comparison ~of_floats (Ops.op u))
+
+  (* What compares the sides of [u] in 32 bits: its row alone, its row joined to
+     a boolean, and the sides. *)
+  let in_32_bits u =
+    let a = nth u 0 and b = nth u 1 in
+    match Selection.compared u with
+    | Dtype.Float32 ->
+        let s, b = source b in
+        let joined join = form (join, s) fsetp_joined in
+        Some (form s fsetp, joined, [ general a; b ])
+    | dt when Dtype.is_int dt && bits dt < 64 ->
+        let s, b =
+          match literal b with
+          | Some _ -> source (Selection.wide b)
+          | None -> (Reg, extended b)
+        in
+        let joined join = form (join, (signed dt, s)) isetp_joined in
+        Some (form (signed dt, s) isetp, joined, [ extended a; b ])
+    | _ -> None
+
   let compared u =
     let a = nth u 0 and b = nth u 1 in
     let dt = Selection.compared u in
-    let of_floats = Dtype.is_float dt in
-    let cmp = imm (comparison ~of_floats (Ops.op u)) in
+    let cmp = how u in
     let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ cmp ])) in
     match dt with
     | Dtype.Bool -> on_booleans u
-    | Float32 ->
-        let s, b = source b in
-        of_ (form s fsetp) [ general a; b ]
     | Float64 ->
         let s, b = source64 b in
         of_ (form s dsetp) [ general a; b ]
@@ -2027,13 +2076,26 @@ module Make () : S = struct
         let al, ah = halves a and (sl, bl), (sh, bh) = half_sources b in
         let low = ins Dtype.Bool (form (false, sl) isetp) [ al; bl; cmp ] in
         of_ (form (signed dt, sh) isetp_ex) [ ah; bh; low ]
-    | _ ->
-        let s, b =
-          match literal b with
-          | Some _ -> source (Selection.wide b)
-          | None -> (Reg, extended b)
-        in
-        of_ (form (signed dt, s) isetp) [ extended a; b ]
+    | _ -> Option.bind (in_32_bits u) (fun (row, _, sides) -> of_ row sides)
+
+  (* Both or either of two booleans, by the compare that computes one of them
+     where there is one. *)
+  let joined u =
+    let join =
+      match Ops.op u with
+      | Op.And | Op.Mul -> Some Op.And
+      | Op.Or | Op.Add -> Some Op.Or
+      | _ -> None
+    in
+    let onto other c =
+      match (join, if compares c then in_32_bits c else None) with
+      | Some join, Some (_, joined, sides) ->
+          Some (ins Dtype.Bool (joined join) (sides @ [ general other; how c ]))
+      | _ -> None
+    in
+    match onto (nth u 0) (nth u 1) with
+    | Some _ as joined -> joined
+    | None -> onto (nth u 1) (nth u 0)
 
   let selected u =
     let dt = dtype u in
@@ -2086,7 +2148,8 @@ module Make () : S = struct
     | Op.Cast -> Some (converted u)
     | Op.Cmplt | Op.Cmpeq | Op.Cmpne -> compared u
     | Op.Where -> Some (selected u)
-    | _ when Dtype.is_bool dt -> on_booleans u
+    | _ when Dtype.is_bool dt -> (
+        match joined u with Some _ as c -> c | None -> on_booleans u)
     | _ when Dtype.is_float dt -> on_float u
     | _ when bits dt = 64 -> on_integers64 u
     | _ -> on_integers u

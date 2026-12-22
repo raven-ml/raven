@@ -71,6 +71,16 @@ def chosen(type, op):
             "selp.b32 %r5, %r21, %r22, %p1; st.global.u32 [%rd0], %r5;\n")
 
 
+def joined(type, op):
+    """A kernel that chooses by the predicate that [op] makes of %p2. Another is
+    held in p0, whose number is all zeros."""
+    return ("ld.global.f64 %d1, [%rd0+80]; ld.global.f64 %d2, [%rd0+88];\n"
+            "setp.geu.f64 %p3, %d1, %d2; setp.geu.f64 %p2, %d2, %d8;\n" +
+            chosen(type, op) +
+            "selp.b32 %r5, %r5, %r21, %p3; selp.b32 %r5, %r5, %r22, %p2;\n"
+            "st.global.u32 [%rd0+4], %r5;\n")
+
+
 def forms(type, op, constants):
     """[op] of registers, then with each constant in place of %b and %c."""
     reg = TYPES[type][0]
@@ -131,6 +141,13 @@ def kernels():
     for cmp in ("neu", "ltu", "geu"):
         yield chosen("f32", f"setp.{cmp}.f32 %p1, %f1, %f2;")
         yield chosen("f64", f"setp.{cmp}.f64 %p1, %d1, %d2;")
+    for join in ("and", "or"):
+        for type, constants in (("f32", floats), ("u32", ints), ("s32", ints)):
+            of = "f32" if type == "f32" else "u32"
+            reg = TYPES[of][0]
+            for form in forms(of, f"setp.lt.{join}.{type} %p1, %{reg}1, {{b}},"
+                              " %p2;", constants):
+                yield joined(of, form)
     three = ("setp.lt.f32 %p2, %f1, %f2; setp.neu.f32 %p3, %f2, %f3;"
              "setp.gt.f32 %p4, %f1, %f3;")
     for source in ("%r2", "9", "%r8"):

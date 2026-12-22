@@ -182,13 +182,24 @@ let by_table ~bits x y z table =
   in
   List.fold_left add 0L (List.init bits Fun.id)
 
+(* A comparison and a boolean: both hold, or either. *)
+let joined compared =
+  let by join = quaternary (fun x y c how -> join (compared x y how) c) in
+  [ ("and", by Int64.logand); ("or", by Int64.logor) ]
+
 let integer_rules =
   let open Int64 in
   let sum3 x y z = low (add (add x y) z) in
   let wide widen x y z = add (mul (widen x) (widen y)) z in
-  let compare_by widen =
-    ternary (fun x y how ->
-        of_bool (holds how (Int64.compare (widen x) (widen y))))
+  let compared widen x y how =
+    of_bool (holds how (Int64.compare (widen x) (widen y)))
+  in
+  let compare_by widen = ternary (compared widen) in
+  let joined_by of_type widen =
+    let named (join, f) =
+      (Printf.sprintf "isetp.%s.%s" join of_type, rule integer f)
+    in
+    List.map named (joined (compared widen))
   in
   (* The low halves' comparison decides where the high ones are equal. *)
   let compare_high widen =
@@ -228,6 +239,7 @@ let integer_rules =
     ("isetp.ex.u32", rule integer (compare_high low));
     ("isetp.ex.s32", rule integer (compare_high signed));
   ]
+  @ joined_by "u32" low @ joined_by "s32" signed
 
 let shift_rules =
   let open Int64 in
@@ -274,7 +286,12 @@ let float_rules =
     ]
   in
   let half = arithmetic ~add:"hadd2" ~mul:"hmul2" ~compare:"hsetp2" in
-  arithmetic f64 Float64 ~add:"dadd" ~mul:"dmul" ~fma:"dfma" ~compare:"dsetp"
+  let fsetp_joined (join, f) = ("fsetp." ^ join, rule f32 ~result:integer f) in
+  let float_compared x y how =
+    of_bool (float_holds (of_bits Float32 x) (of_bits Float32 y) how)
+  in
+  List.map fsetp_joined (joined float_compared)
+  @ arithmetic f64 Float64 ~add:"dadd" ~mul:"dmul" ~fma:"dfma" ~compare:"dsetp"
   @ arithmetic f32 Float32 ~add:"fadd" ~mul:"fmul" ~fma:"ffma" ~compare:"fsetp"
   @ half f16 Float16 ~fma:"hfma2"
   (* bfloat16 has no more than this of its own. *)
