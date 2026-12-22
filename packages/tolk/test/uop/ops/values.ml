@@ -415,11 +415,12 @@ let bounds_group =
         (Gen.triple
            (Gen.of_list ~pp:(Testable.pp dtype) Dtype.[ Int8; Uint8 ])
            (Gen.int_range (-600) 600)
-           (Gen.frequency
-              [ (1, Gen.constant 0); (4, Gen.int_range 1 300) ]))
+           (Gen.frequency [ (1, Gen.constant 0); (4, Gen.int_range 1 300) ]))
         (fun (dt, lo, n) ->
           let least = Bigint.to_int (Dtype.Value.to_z (Dtype.min dt)) in
-          let wrapped k = least + ((((lo + k - least) mod 256) + 256) mod 256) in
+          let wrapped k =
+            least + ((((lo + k - least) mod 256) + 256) mod 256)
+          in
           let vs = List.init (n + 1) wrapped in
           let v0 = List.fold_left min (List.hd vs) vs
           and v1 = List.fold_left max (List.hd vs) vs in
@@ -687,11 +688,13 @@ let bounds_group =
          constant to x's side of k" (fun () ->
           let x = var "x" 0 5 in
           let k n = Ops.int ~dtype:Int32 n in
-          check_bounds (Ops.where Ops.O.(x < k 3) x Ops.O.(x + k (-3)))
+          check_bounds
+            (Ops.where Ops.O.(x < k 3) x Ops.O.(x + k (-3)))
             (int_bounds 0 2);
           let x = var "x" 0 20 in
           let y = Ops.O.(x + k 125) in
-          check_bounds (Ops.where Ops.O.(y < k 127) y Ops.O.(x + k (-2)))
+          check_bounds
+            (Ops.where Ops.O.(y < k 127) y Ops.O.(x + k (-2)))
             (int_bounds 0 126));
       test "of a selection span both branches" (fun () ->
           let x = weak_var "x" 0 10 in
@@ -779,13 +782,17 @@ let bounds_group =
           check_bounds Ops.O.(y lsl int 2) (full Int8);
           check_bounds Ops.O.(u lxor int (-1)) (full Uint8);
           check_bounds
-            (Ops.bitwise_not (var ~dtype:Uint8 "v" 0 1))
-            (int_bounds 254 255);
-          check_bounds
             (Ops.bitwise_not (var ~dtype:Int8 "v" 0 1))
             (int_bounds (-2) (-1));
           check_bounds Ops.O.(y + int 50) (int_bounds 50 100);
           check_bounds Ops.O.(weak_var "w" 0 50 * int 4) (int_bounds 0 200));
+      cases "of an unsigned complement mirror its operand's" ~id:(str Dtype.pp)
+        Dtype.[ Uint8; Uint16; Uint32; Uint64 ]
+        (fun dt ->
+          let top = Dtype.max dt in
+          check_bounds
+            Ops.O.(var ~dtype:dt "v" 0 1 lxor Ops.const (top :> Dtype.const))
+            (Dtype.Value.(top - `Int Bigint.one), top));
       test "of an integer cast to a signed type it leaves wrap" (fun () ->
           let w = var "w" 0 255 in
           check_bounds (Ops.cast w Int8) (full Int8);

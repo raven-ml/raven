@@ -89,8 +89,9 @@ type t =
   | Max
       (** The greater of [x] and [y]. Where neither is less than the other, as
           for a NaN against any value or [-0.] against [0.], it is either of the
-          two ({!Set.commutative}). A caller that needs IEEE 754's maximum or
-          maximumNumber tests for NaN and for zeros of opposite sign. *)
+          two ({!Set.commutative}), and a signalling NaN may come out quiet. A
+          caller that needs IEEE 754's maximum or maximumNumber tests for NaN
+          and for zeros of opposite sign. *)
   | Truncmod  (** The remainder of {!Truncdiv}, with the sign of [x]. *)
   | Cmplt  (** [x < y]. *)
   | Cmpne  (** [x <> y]. *)
