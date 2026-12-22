@@ -365,6 +365,15 @@ let loads =
            let bytes = make () in
            rejects Nx_io.Safetensors.decode ~name bytes;
            rejects Nx_io.Safetensors.decode_metadata ~name bytes));
+      test "a metadata key given twice fails, naming the key" (fun () ->
+          let bytes =
+            with_json
+              {|{"__metadata__":{"format":"pt","format":"np"},"w":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}|}
+              "a"
+          in
+          let naming = "format" and name = "twice" in
+          rejects ~naming Nx_io.Safetensors.decode ~name bytes;
+          rejects ~naming Nx_io.Safetensors.decode_metadata ~name bytes);
     ]
 
 let metadata =
@@ -385,19 +394,6 @@ let metadata =
             [ ("format", "pt"); ("a", "é") ]
             (Nx_io_unix.load path Nx_io.Safetensors.decode_metadata
             |> Result.error_to_failure));
-      test "metadata that names a key twice loads its arrays alone" (fun () ->
-          let path =
-            file
-              (with_json
-                 {|{"__metadata__":{"k":"a","k":"b"},"w":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}|}
-                 "a")
-          in
-          equal (list string) [ "w" ]
-            (Archive.names
-               (Nx_io_unix.load path Nx_io.Safetensors.decode
-               |> Result.error_to_failure));
-          fails ~path (fun () ->
-              Nx_io_unix.load path Nx_io.Safetensors.decode_metadata));
       test "a file without metadata has none" (fun () ->
           equal
             (list (pair string string))

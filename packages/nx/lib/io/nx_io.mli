@@ -503,7 +503,8 @@ module Safetensors : sig
 
       It is [Error] as {!section-errors} states, and:
       - if the header is malformed or longer than 100 MB;
-      - if it is not UTF-8, names an array twice or gives one an empty name;
+      - if it is not UTF-8, names an array or a metadata key twice or gives an
+        array an empty name;
       - if the file's length differs from the one its header states, as a
         partial download's does;
       - if the entries, ordered by offset, do not each start where the one
@@ -517,7 +518,7 @@ module Safetensors : sig
       [b], its header's ["__metadata__"] key-values in the header's order: [[]]
       if the header has none. It reads the header and none of the arrays' bytes.
 
-      It is [Error] as {!decode} does, and if a key is given twice. *)
+      It is [Error] where {!decode} is. *)
 
   val encode : ?metadata:(string * string) list -> 'd Archive.t -> sink -> unit
   (** [encode ~metadata a s] writes [a]'s entries to [s] as a SafeTensors file

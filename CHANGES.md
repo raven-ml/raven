@@ -178,6 +178,8 @@ The changes most ported code meets:
   `load_safetensors` gave a `(string, packed) Hashtbl.t`, with `to_list` and
   `find` for `Hashtbl.fold` and `Hashtbl.find_opt`. `Nx_io.Image.decode`
   keeps the file's channels, from 1 to 4, where `load_image` gave three.
+- `Nx_io.Safetensors.decode` refuses a file whose metadata gives a key twice,
+  naming the key: the format disallows it. Alpha3 loaded such a file.
 
 New:
 

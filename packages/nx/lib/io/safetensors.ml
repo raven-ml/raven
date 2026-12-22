@@ -354,10 +354,15 @@ let entry (name, j) =
 (* The metadata's pairs, in the header's order. *)
 let pairs = function
   | `Assoc kv ->
+      let keys = Hashtbl.create (List.length kv) in
       List.map
-        (function
-          | k, `String v -> (k, v)
-          | k, _ -> Fail.malformedf "the metadata %s is not a string" k)
+        (fun (k, v) ->
+          if Hashtbl.mem keys k then
+            Fail.malformedf "the metadata names %s twice" k;
+          Hashtbl.add keys k ();
+          match v with
+          | `String v -> (k, v)
+          | _ -> Fail.malformedf "the metadata %s is not a string" k)
         kv
   | _ -> Fail.malformed "the metadata is not an object"
 
@@ -420,16 +425,8 @@ let read_header file =
       length;
   (n, entries, meta)
 
-(* A key given twice is refused here alone: a load of the arrays takes such a
-   file, as the reference implementation does. *)
 let metadata file =
   let _, _, meta = read_header file in
-  let keys = Hashtbl.create (List.length meta) in
-  List.iter
-    (fun (k, _) ->
-      if Hashtbl.mem keys k then Fail.malformedf "the metadata names %s twice" k;
-      Hashtbl.add keys k ())
-    meta;
   meta
 
 let load file =
