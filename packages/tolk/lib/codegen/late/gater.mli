@@ -24,5 +24,5 @@ val pm_move_gates_from_index : (unit, Ops.t) Ops.Pattern_matcher.t
       [where g j invalid] replaced by [j], gated by [g];
     - a load gated this way reads [0] where its gate fails;
     - [where g l a], with [l] a load gated by [g], is [l] reading [a], cast to
-      [l]'s type, where [g] fails. Where [a] is {!Ops.invalid}, the selection
-      stays. *)
+      [l]'s type, where [g] fails. Where [a] is {!Ops.invalid} or has another
+      shape than [l], the selection stays. *)

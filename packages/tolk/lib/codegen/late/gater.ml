@@ -53,7 +53,9 @@ let pm_move_gates_from_index =
            (* A selection under a load's own gate is the load, reading the
               selection's other value, cast to the load's type, where the gate
               fails. An invalid value is none to read: the selection is then a
-              gated index, whose gate its access takes. *)
+              gated index, whose gate its access takes. Nor is a value of other
+              lanes, as an unrolled column's beside a row's element: a load has
+              one alternative for each element it reads. *)
            rule
              Upat.(
                where (var "gate")
@@ -62,6 +64,8 @@ let pm_move_gates_from_index =
                     ~name:"l")
                  (var "a"))
              (fun m ->
-               let a = m "a" in
-               if is_invalid a then None else Some (move_where_load (m "l") a));
+               let l = m "l" and a = m "a" in
+               if is_invalid a || not (equal_shape (shape a) (shape l)) then
+                 None
+               else Some (move_where_load l a));
          ]))

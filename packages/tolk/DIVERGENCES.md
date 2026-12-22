@@ -12359,21 +12359,25 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Shape suite, `a bitcast between integers that keeps the value
   is a cast`.
 
-## D650. A gated index read under its own gate stays a gated index
+## D650. A gated load takes a selection's other value only where it is one to read
 
 - **tinygrad:** `codegen/late/gater.py` `pm_move_gates_from_index`, where a
-  selection between a load and `Invalid` under the load's own gate is the load
-  with `Invalid` for its alternative.
+  selection between a load and any value under the load's own gate is the load
+  with that value for its alternative.
 - **tolk:** `Gater.pm_move_gates_from_index`.
-- **Differs:** such a selection stays, and its gate moves onto the access that it
-  is the index of.
-- **Reason:** (e): the access lost its gate, and its index held an `Invalid` that
-  no target renders, so the kernel was refused. tinygrad has dropped the inner
-  load's gate before (D138).
+- **Differs:** the selection stays where its other value is `Invalid`, and its
+  gate moves onto the access that it is the index of. It stays too where the
+  other value has another shape than the load.
+- **Reason:** (e): an access whose index held an `Invalid` lost its gate, and no
+  target renders an `Invalid`, so the kernel was refused. tinygrad has dropped
+  the inner load's gate before (D138). A load of one element with an alternative
+  of several lanes, a row's element where an unrolled column's stand beside it,
+  is one that C refuses and that tolk's instructions computed wrong.
 - **Pinned by:** the Gater suite (`test/codegen/late/gater`): `leaves no invalid
   value in the address of an access of one index`, `keeps each load's value and
-  each store's writes` and `moves.golden`; the Codegen suite, `an element at a
-  place read under the element's gate is`.
+  each store's writes`, `keeps each lane of a selection between a gated load and
+  another value` and `moves.golden`; the Codegen suite, `an element at a place
+  read under the element's gate is`.
 
 ## D680. NVIDIA's instructions are tolk's own
 

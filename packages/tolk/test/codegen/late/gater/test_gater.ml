@@ -304,6 +304,36 @@ let converted =
       keeps_value ~buffers
         (selection buf Float32 (Ops.const ~dtype:Float32 (`Float a))))
 
+(* A selection of a gated load of [n] elements whose alternative has [m] lanes,
+   as a row's element is against a column's unrolled ones: a side of one lane is
+   every lane's. *)
+let of_lanes =
+  let buffers = [ (0, elements) ] in
+  let lane k v = if Shape.shape v = [] then v else Ops.index v [ Ops.int k ] in
+  cases "keeps each lane of a selection between a gated load and another value"
+    ~id:(fun (n, m) -> Printf.sprintf "%d lanes and %d" n m)
+    [ (1, 4); (4, 1); (4, 4) ]
+    (fun (n, m) ->
+      let at = Ops.where g (idx 0) Ops.invalid in
+      let place =
+        if n = 1 then Ops.index buf [ at ]
+        else Ops.v Op.Shrink ~src:[ buf; at; Ops.int n ]
+      in
+      let other k = Ops.float ~dtype:Float32 (Float.of_int (-k)) in
+      let a =
+        if m = 1 then other 1 else Ops.v Op.Stack ~src:(List.init m other)
+      in
+      let u = Ops.where g (Ops.load place []) a in
+      let moved = move u in
+      List.iter
+        (fun gate ->
+          let lanes u =
+            List.init (max n m) (fun k -> eval ~buffers gate (lane k u))
+          in
+          equal ~msg:(string_of_bool gate) (list Dtypes.const) (lanes u)
+            (lanes moved))
+        [ false; true ])
+
 (* The constant a selection's alternative holds, through a cast or not. *)
 let rec alternative_value u =
   match Ops.op u with
@@ -349,6 +379,7 @@ let pm_move_gates_from_index =
             (computed b (move u)));
       prop "is idempotent" accesses (Law.idempotent Uops.uop move);
       converted;
+      of_lanes;
       prop
         "keeps the value of a selection of a gated load of any type converted \
          to any other"
