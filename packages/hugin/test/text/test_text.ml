@@ -360,7 +360,11 @@ let shaping =
           ("Cham", "\u{AA00}", true);
           ("Chakma", "\u{11103}", true);
           ("a Korean syllable", "\u{AC00}", false);
-          ("a Korean syllable in letters", "\u{1100}\u{1161}", true);
+          ("a Korean syllable in letters", "\u{1112}\u{1161}\u{11AB}", false);
+          ("a Korean lead alone", "\u{1112}", true);
+          ("a Korean vowel after Latin", "a\u{1161}", true);
+          ("old Korean", "\u{1140}\u{1161}", true);
+          ("an old tail after a syllable", "\u{D558}\u{11C3}", true);
         ]
         (fun (_, s, expected) ->
           equal bool expected (Text.needs_shaping (Text.v s));

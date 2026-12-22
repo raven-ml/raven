@@ -132,16 +132,6 @@ let run t ~width u =
       if c < t.(width * i) then -1 else if c > t.((width * i) + 1) then 1 else 0)
   |> Option.map (( * ) width)
 
-let needs_shaping t =
-  let rec from s i =
-    i < String.length s
-    &&
-    let d = String.get_utf_8_uchar s i in
-    Option.is_some (run Shaping.ranges ~width:2 (Uchar.utf_decode_uchar d))
-    || from s (i + Uchar.utf_decode_length d)
-  in
-  List.exists (fun s -> from s.chars 0) t
-
 (* Lengths of scripts, in em of the text they stand beside. *)
 let script_size = 0.7
 let sup_shift = 0.4
@@ -260,14 +250,40 @@ let is_mark u =
    far as the faces have its parts; each run of marks is ordered by class; and a
    mark composes with the last character of class 0 before it, if no mark
    between them has its class or more, Unicode composes the two and a face has
-   the result. *)
+   the result. The letters of a Hangul syllable, of class 0, compose with the
+   character before them. *)
 
-(* [compose a m] is the character that Unicode composes [a] and the mark [m] to,
-   if any. *)
-let compose a m =
-  let key = (Uchar.to_int a lsl 21) lor Uchar.to_int m in
-  bisect (Array.length Compose.keys) (fun i -> Int.compare key Compose.keys.(i))
-  |> Option.map (fun i -> Uchar.of_int Compose.composites.(i))
+(* The first of Hangul's leads, vowels and tails, and how many there are. Its
+   syllables are in the order of their lead, then vowel, then tail, where the
+   first tail, [tail] itself, stands for none. *)
+let lead, leads = (0x1100, 19)
+let vowel, vowels = (0x1161, 21)
+let tail, tails = (0x11A7, 28)
+let syllable, syllables = (0xAC00, leads * vowels * tails)
+
+(* [composes u] is [true] iff [u] is a mark or a letter of Hangul from its first
+   vowel to its last tail. No other character composes with one before it. *)
+let composes u =
+  let c = Uchar.to_int u in
+  is_mark u || (vowel <= c && c < tail + tails)
+
+(* [compose a u] is the character that Unicode composes [a] and [u] to, if
+   any. *)
+let compose a u =
+  let a = Uchar.to_int a and c = Uchar.to_int u in
+  let within first n x = first <= x && x < first + n in
+  if not (composes u) then None
+  else if within lead leads a && within vowel vowels c then
+    let block = ((a - lead) * vowels) + (c - vowel) in
+    Some (Uchar.of_int (syllable + (block * tails)))
+  else if within syllable syllables a && within (tail + 1) (tails - 1) c then
+    if (a - syllable) mod tails = 0 then Some (Uchar.of_int (a + c - tail))
+    else None
+  else
+    let key = (a lsl 21) lor c in
+    let at i = Int.compare key Compose.keys.(i) in
+    bisect (Array.length Compose.keys) at
+    |> Option.map (fun i -> Uchar.of_int Compose.composites.(i))
 
 (* [ccc u] is the canonical combining class of [u], [0] outside the marks. *)
 let ccc u =
@@ -292,8 +308,8 @@ let rec decompose ~has u =
         | None -> if has a then Some [ a; m ] else None)
 
 (* [normalize ~has us] is [us] with each character a mark follows decomposed,
-   each run of marks ordered by class, and each mark composed where it can be,
-   where [has u] is [true] iff a face has [u]. *)
+   each run of marks ordered by class, and each character composed where it can
+   be, where [has u] is [true] iff a face has [u]. *)
 let normalize ~has us =
   let n = Array.length us and d = Dynarray.create () in
   Array.iteri
@@ -326,7 +342,7 @@ let normalize ~has us =
         !starter <> n - 1 && ccc (Dynarray.get out (n - 1)) >= ccc u
       in
       let composed =
-        if !starter < 0 || (not (is_mark u)) || blocked () then None
+        if !starter < 0 || blocked () then None
         else
           match compose (Dynarray.get out !starter) u with
           | Some c when has c -> Some c
@@ -339,6 +355,20 @@ let normalize ~has us =
           Dynarray.add_last out u)
     us;
   Dynarray.to_array out
+
+let needs_shaping t =
+  let shaped u = Option.is_some (run Shaping.ranges ~width:2 u) in
+  (* [prev] is the character before [i], as composed so far. *)
+  let rec from s prev i =
+    if i = String.length s then shaped prev
+    else
+      let d = String.get_utf_8_uchar s i in
+      let u = Uchar.utf_decode_uchar d and i = i + Uchar.utf_decode_length d in
+      match compose prev u with
+      | Some c -> from s c i
+      | None -> shaped prev || from s u i
+  in
+  List.exists (fun s -> from s.chars Uchar.min 0) t
 
 module Layout = struct
   type halign = [ `Left | `Center | `Right ]
@@ -533,16 +563,17 @@ module Layout = struct
           each ~ignorables f (i + Uchar.utf_decode_length d)
         end
       in
-      let rec marked i =
+      let rec composing i =
         i < String.length chars
         &&
         let d = String.get_utf_8_uchar chars i in
-        is_mark (Uchar.utf_decode_uchar d)
-        || marked (i + Uchar.utf_decode_length d)
+        composes (Uchar.utf_decode_uchar d)
+        || composing (i + Uchar.utf_decode_length d)
       in
-      (* Only marks reorder or compose characters, and [set] decomposes a
-         character no face has, so a span without a mark is set as decoded. *)
-      if not (marked 0) then each ~ignorables:false add 0
+      (* Only what composes changes the characters before it, and [set]
+         decomposes a character no face has, so a span without it is set as
+         decoded. *)
+      if not (composing 0) then each ~ignorables:false add 0
       else begin
         (* Default ignorables stay until marks are normalized: they are of class
            0, so U+034F COMBINING GRAPHEME JOINER keeps marks after it from

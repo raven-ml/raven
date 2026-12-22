@@ -1337,6 +1337,61 @@ let marks =
                   (lay ~fonts:[ face [ 0x65 ] ] (Text.v "e\u{0301}")))));
     ]
 
+(* Hangul *)
+
+(* A face with every syllable and every letter of U+1100 to U+11FF. *)
+let korean =
+  face (List.init 11172 (( + ) 0xAC00) @ List.init 0x100 (( + ) 0x1100))
+
+(* The letters of the syllable [s], as section 3.12 of the Unicode Standard
+   takes it apart: its lead, its vowel and, if it has one, its tail. *)
+let letters_of s =
+  let i = s - 0xAC00 in
+  let lead = 0x1100 + (i / 588) and vowel = 0x1161 + (i mod 588 / 28) in
+  let tail = i mod 28 in
+  if tail = 0 then [ lead; vowel ] else [ lead; vowel; 0x11A7 + tail ]
+
+let utf_8 us =
+  let b = Buffer.create 16 in
+  List.iter (fun u -> Buffer.add_utf_8_uchar b (Uchar.of_int u)) us;
+  Buffer.contents b
+
+let hangul =
+  let drawn t = texts (lay ~fonts:[ korean ] t) in
+  group "Korean letters"
+    [
+      cases "of each syllable compose to it"
+        ~id:(fun lead -> utf_8 [ 0x1100 + lead ])
+        (List.init 19 Fun.id)
+        (fun lead ->
+          let syllables = List.init 588 (fun i -> 0xAC00 + (588 * lead) + i) in
+          equal (list string)
+            [ utf_8 syllables ]
+            (drawn (Text.v (utf_8 (List.concat_map letters_of syllables)))));
+      cases "compose as Unicode composes them"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("the standard's example", [ 0x1111; 0x1171; 0x11B6 ], [ 0xD4DB ]);
+          ("a syllable and a tail", [ 0xD4CC; 0x11B6 ], [ 0xD4DB ]);
+          ("a syllable that has a tail", [ 0xD4DB; 0x11A8 ], [ 0xD4DB; 0x11A8 ]);
+          ("a lead alone", [ 0x1112 ], [ 0x1112 ]);
+          ("a vowel alone", [ 0x1161 ], [ 0x1161 ]);
+          ("an old lead", [ 0x1113; 0x1161 ], [ 0x1113; 0x1161 ]);
+          ("an old vowel", [ 0x1112; 0x1176 ], [ 0x1112; 0x1176 ]);
+          ("an old tail", [ 0x1112; 0x1161; 0x11C3 ], [ 0xD558; 0x11C3 ]);
+          ("no tail, U+11A7", [ 0xD558; 0x11A7 ], [ 0xD558; 0x11A7 ]);
+          ( "across a grapheme joiner",
+            [ 0x1112; 0x034F; 0x1161 ],
+            [ 0x1112; 0x1161 ] );
+        ]
+        (fun (_, chars, expected) ->
+          equal (list string) [ utf_8 expected ] (drawn (Text.v (utf_8 chars))));
+      test "stay apart where no face has the syllable" (fun () ->
+          let fonts = [ face [ 0x1112; 0x1161 ] ] in
+          equal (list string) [ "\u{1112}\u{1161}" ]
+            (texts (lay ~fonts (Text.v "\u{1112}\u{1161}"))));
+    ]
+
 (* Alignment *)
 
 let valign_name = function
@@ -1742,6 +1797,7 @@ let () =
          lines;
          placing;
          marks;
+         hangul;
          alignment;
          v;
          boxes;

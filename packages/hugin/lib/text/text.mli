@@ -82,8 +82,8 @@ val needs_shaping : t -> bool
     - of a script with vowel signs that stand before the letter they follow in
       text, or with letters that stack, as those of India and Sri Lanka,
       Tibetan, Myanmar, Khmer, Balinese, Javanese, Cham and Chakma;
-    - of a Korean syllable written letter by letter, as in U+1100 U+1161 for
-      U+AC00,
+    - of Korean, written letter by letter, that compose to no syllable
+      ({!Layout.section-marks}), as those of old Korean,
 
     and the digits that run right to left, as N'Ko's do. Other digits, currency
     signs and punctuation are drawn as they are read. So is a text of the
@@ -215,6 +215,11 @@ module Layout : sig
       has the result. The composed character is set as any character is. A
       character that Unicode decomposes to a single one, such as U+212B ANGSTROM
       SIGN, is set as written.
+
+      The letters of a Korean syllable compose in the same way, a vowel with the
+      consonant before it and a last consonant with the syllable before it:
+      [v "\u{1112}\u{1161}\u{11AB}"], as macOS writes a file's name, is set as
+      [v "\u{D55C}"]. A syllable that no face has is not decomposed.
 
       A mark with a base that does not compose is drawn with the glyph of its
       own best-ranked face, at its base's size and in its scripts, in a run of

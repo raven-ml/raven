@@ -688,7 +688,9 @@ New:
   join, change places or run right to left, such as Arabic, Hebrew and
   Devanagari, are not shaped: each letter is drawn alone, with a warning. A
   combining accent stands on the letter before it, so `"σ\u{0302}"` draws σ̂,
-  and `Text.sub` beside `Text.sup` sets one under the other.
+  and `Text.sub` beside `Text.sup` sets one under the other. Korean
+  letters, as macOS writes them in file names, are drawn as syllables where a
+  face has them.
 - `Size.figure w h` fixes the page and `Size.panels w h` each data area.
   `Size.v ~width:(Page 240.) ~height:(Panels 60.)` fixes a length per side, as
   for a column of a paper, whose figure is as tall as its rows ask.
