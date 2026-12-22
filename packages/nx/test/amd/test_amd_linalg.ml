@@ -292,7 +292,7 @@ let laws () =
             (test_svd_deficient bounds);
           cases "svd's results on 16384 matrices of order 2"
             (test_svd_pairs bounds);
-          prop
+          prop ~examples:[ real_pair ]
             "eig's results within γ(16n), its vectors positive at their largest"
             case (on (law_eig bounds));
           test "eig's results on a graded cycle" (on test_eig_graded_cycle);

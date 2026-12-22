@@ -1836,6 +1836,10 @@ let twice_i =
    nx.cpu on x86-64; on arm64 its rounding lets the local test split it. *)
 let stalls_x86 = { twice_i with dt = D.Any D.Float64; n = 65; seed = 591249 }
 
+(* A real matrix with a complex pair, for law_eig: few drawn cases have one, and
+   some runs draw none. *)
+let real_pair = { twice_i with n = 17; seed = 0 }
+
 (* The block on which twice_i's iteration stalls, row by row: two rotation
    blocks coupled by a(2, 1) = 2^-43, which xLAHQR's local test leaves whole
    over 300 sweeps. Its eigenvalues lie within 2^-20 of ±i, each twice, so

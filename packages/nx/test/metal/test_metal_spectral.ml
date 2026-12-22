@@ -357,7 +357,8 @@ let bounds_laws () =
         (alone (test_svd_deficient bounds));
       cases "svd of 16384 matrices of order 2" ~id:pp_dt floats
         (alone (test_svd_pairs bounds));
-      prop "eig within γ(16n)" case (on (law_eig bounds));
+      prop ~examples:[ real_pair ] "eig within γ(16n)" case
+        (on (law_eig bounds));
       prop "eig finds a known spectrum" case (on law_eig_spectrum);
     ]
 

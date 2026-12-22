@@ -404,7 +404,8 @@ let cpu (b : Support.backend) =
         (test_values_alone b);
       group "eig"
         [
-          prop "the results are within γ(16n)" case (run (law_eig bounds b));
+          prop ~examples:[ real_pair ] "the results are within γ(16n)" case
+            (run (law_eig bounds b));
           test "the results on a graded cycle are within their bound"
             test_eig_graded_cycle;
           test
