@@ -337,10 +337,7 @@ let block_sequences =
 (* [reference ~cap b] is the block [b] decoded byte by byte into [cap] bytes as
    lz.mli's Lz4 states it: the output, or the rule [b] breaks first and its
    error. A length only grows with its bytes, so it asks for output past the
-   destination once its bytes so far do, whatever follows. Last literals that
-   break the end-of-block rules are Truncated whatever the room, since only more
-   input completes the block: a decode is Too_long only when a larger
-   destination would let it go on. *)
+   destination once its bytes so far do, whatever follows. *)
 let reference ~cap b =
   let input = String.length b in
   let out = Buffer.create 256 in
@@ -350,31 +347,25 @@ let reference ~cap b =
     stop "an input that ends inside a sequence or after a match" input Truncated
   in
   let get i = if i < input then Char.code b.[i] else truncated () in
-  (* The bytes of a length after a token's 15, from [n]: 255s, then the last. *)
-  let rec length n i ~room ~rule ~at =
-    let v = get i in
-    let n = n + v in
-    if n > room then stop rule at Too_long;
-    if v = 255 then length n (i + 1) ~room ~rule ~at else (n, i + 1)
+  (* The bytes of a length after a token's 15, from [n]: 255s, then the last,
+     read no further than [room]. *)
+  let rec length n i ~room =
+    if n > room then (n, i)
+    else
+      let v = get i in
+      if v = 255 then length (n + v) (i + 1) ~room else (n + v, i + 1)
   in
   let rec sequence i last_match =
     let token = get i in
     let room = cap - Buffer.length out in
-    let past = "literals past the destination" in
     let lits, j =
-      if token lsr 4 < 15 then (token lsr 4, i + 1)
-      else length 15 (i + 1) ~room ~rule:past ~at:i
+      if token lsr 4 < 15 then (token lsr 4, i + 1) else length 15 (i + 1) ~room
     in
     let ends = j + lits = input in
     let breaks = lits < last_literals || lits + last_match < match_margin in
+    if lits > room then stop "literals past the destination" i Too_long;
     if ends && last_match > 0 && breaks then
-      stop
-        (if lits > room then
-           "last literals past the destination that break the end-of-block \
-            rules"
-         else "last literals that break the end-of-block rules")
-        input Truncated;
-    if lits > room then stop past i Too_long;
+      stop "last literals that break the end-of-block rules" input Truncated;
     if j + lits > input then truncated ();
     Buffer.add_substring out b j lits;
     if ends then Buffer.contents out
@@ -384,12 +375,11 @@ let reference ~cap b =
       if offset = 0 || offset > Buffer.length out then
         stop "a match offset of 0 or before the block's start" at (Malformed "");
       let room = cap - Buffer.length out in
-      let past = "a match past the destination" in
       let length, k =
         if token land 15 < 15 then ((token land 15) + 4, at + 2)
-        else length 19 (at + 2) ~room ~rule:past ~at
+        else length 19 (at + 2) ~room
       in
-      if length > room then stop past at Too_long;
+      if length > room then stop "a match past the destination" at Too_long;
       for _ = 1 to length do
         Buffer.add_char out (Buffer.nth out (Buffer.length out - offset))
       done;
@@ -497,7 +487,6 @@ let law_reference =
       "an input that ends inside a sequence or after a match";
       "a match offset of 0 or before the block's start";
       "last literals that break the end-of-block rules";
-      "last literals past the destination that break the end-of-block rules";
       "literals past the destination";
       "a match past the destination";
     ]
@@ -566,21 +555,19 @@ let block_refusals =
           equal outcome (malformed 2) (decode block "\x1fa\x00\x00\xff\xff");
           equal outcome (malformed 2) (decode block "\x1fa\x05\x00\xff\xff"));
       bad_offsets;
-      (* 1 literal, a match of 6, 5 literals: the match starts 11 bytes before
-         the end. The output passes 8 bytes in the last literals. *)
-      cases "a block cut 11 bytes after its last match's start is Truncated"
-        ~id:fst
-        [ ("given room", 64); ("past the destination", 8) ]
-        (fun (_, cap) ->
+      test "a block cut 11 bytes after its last match's start is Truncated"
+        (fun () ->
           equal outcome (truncated 10)
-            (decode block ~cap
-               (sequence "a" ~offset:1 ~length:6 ^ last "bcdef")));
-      (* The output passes 20 bytes in the last literals. *)
-      cases "a block cut after fewer than 5 last literals is Truncated" ~id:fst
-        [ ("given room", 64); ("past the destination", 20) ]
-        (fun (_, cap) ->
+            (decode block (sequence "a" ~offset:1 ~length:6 ^ last "bcdef")));
+      test "a block cut after fewer than 5 last literals is Truncated"
+        (fun () ->
           equal outcome (truncated 9)
-            (decode block ~cap
+            (decode block (sequence "a" ~offset:1 ~length:18 ^ last "bcde")));
+      test "literals past the destination are Too_long where no block may end"
+        (fun () ->
+          (* The output passes 20 bytes in the 4 literals. *)
+          equal outcome (too_long 4)
+            (decode block ~cap:20
                (sequence "a" ~offset:1 ~length:18 ^ last "bcde")));
       test "more bytes complete a block cut where none may end" (fun () ->
           (* After "bcde", a match of 4 from 1 back, then 8 literals. *)
@@ -735,6 +722,24 @@ let frame_frames =
       encoder_frame;
     ]
 
+(* A larger destination takes a decode past the code that was Too_long. The
+   example is 3 literals, then the first byte of an offset, into 2 bytes. *)
+let room_goes_on =
+  let cut = ([ { lits = "bba"; offset = 1; length = 18 } ], "", Cut 5, 2) in
+  prop "a frame Too_long at a code decodes past it given room"
+    ~examples:(cut :: breaking) (Gen.with_pp pp_changed changed)
+    (fun (seqs, final, change, cap) ->
+      let b = apply change (block_of seqs final) in
+      let f = header () ^ compressed b ^ end_mark in
+      match decode frame ~cap f with
+      | Error { at; why = Too_long } -> (
+          match decode frame ~cap:(64 * kib) f with
+          | Ok _ -> cover "a frame that decodes given room" true
+          | Error e ->
+              cover "a frame refused further on" true;
+              greater int ~than:at e.at)
+      | Ok _ | Error _ -> ())
+
 let frame_refusals =
   group "refusals"
     [
@@ -839,33 +844,54 @@ let frame_refusals =
           equal outcome
             (malformed (String.length f))
             (decode frame (f ^ le32 (xxh32 "hello" lxor 1))));
-      test "a block ending inside a sequence is Malformed at its token"
+      test "a block ending inside a sequence is Malformed at the code it cuts"
         (fun () ->
           (* The block's token is at 11. *)
           let ends ?cap b =
             decode frame ?cap (header () ^ compressed b ^ end_mark)
           in
           equal outcome (malformed 11) (ends "\x50ab");
-          equal outcome (malformed 11) (ends "\x40abcd\x04");
+          equal outcome (malformed 16) (ends "\x40abcd\x04");
           (* A match of 274 bytes or more, given room for it. *)
-          equal outcome (malformed 11) (ends ~cap:kib "\x4fabcd\x04\x00\xff");
+          equal outcome (malformed 16) (ends ~cap:kib "\x4fabcd\x04\x00\xff");
           equal outcome (malformed 18)
             (ends (sequence "abcd" ~offset:4 ~length:8 ^ "\x50a")));
-      test "a block ending after a match is Malformed at its last token"
-        (fun () ->
+      room_goes_on;
+      test "a block ending after a match is Malformed at its end" (fun () ->
           let ends ?cap b =
             decode frame ?cap (header () ^ compressed b ^ end_mark)
           in
-          equal outcome (malformed 11)
+          (* The block's token is at 11. *)
+          equal outcome (malformed 18)
             (ends (sequence "abcd" ~offset:4 ~length:8));
           (* 32 bytes, 1 + 14 + 2 + 15, whose match length runs to the block's
              end: the fast loop decodes it. *)
           let long =
             "\xef" ^ String.make 14 'a' ^ le16 1 ^ length_bytes (15 + (14 * 255))
           in
-          equal outcome (malformed 11) (ends ~cap:mib long);
-          equal outcome (malformed 18)
+          equal outcome (malformed 43) (ends ~cap:mib long);
+          equal outcome (malformed 50)
             (ends ~cap:mib (sequence "abcd" ~offset:4 ~length:8 ^ long)));
+      (* Each block breaks the format at its end and, in the code that does,
+         passes 20 bytes: more room would not let the decode go on. *)
+      cases "a code a block's end breaks is Malformed whatever the destination"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ( "4 last literals after a match",
+            malformed 15,
+            sequence "a" ~offset:1 ~length:18 ^ last "bcde" );
+          ( "literals past the block's end",
+            malformed 15,
+            sequence "a" ~offset:1 ~length:18 ^ "\x50bc" );
+          ("a literal length past the block's end", malformed 11, "\xf0\xff");
+          ( "a match length past the block's end",
+            malformed 13,
+            "\x1fa\x01\x00\xff" );
+        ]
+        (fun (_, expected, b) ->
+          let f = header () ^ compressed b ^ end_mark in
+          equal outcome expected (decode frame ~cap:kib f);
+          equal outcome expected (decode frame ~cap:20 f));
       test "a bad offset is Malformed at the offset in a frame" (fun () ->
           equal outcome (malformed 13)
             (decode frame
@@ -1063,7 +1089,7 @@ let frame_messages =
             a wrong block checksum: malformed at byte 17: incorrect block checksum
             a wrong content checksum: malformed at byte 20: incorrect content checksum
             a block ending inside a sequence: malformed at byte 11: block ends inside a sequence
-            a block ending after a match: malformed at byte 11: invalid end of block
+            a block ending after a match: malformed at byte 18: invalid end of block
             a zero offset: malformed at byte 13: invalid zero offset
             a stored block past the destination: output too long at byte 7
           |});

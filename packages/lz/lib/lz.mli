@@ -559,13 +559,12 @@ module Lz4 : sig
       literals only.
 
       A decode refuses a match offset of 0 or before the block's start, at the
-      offset field. A block has no end mark, so [src]'s end is the block's.
-      Where no block may end, a decode is [Truncated]: inside a sequence, after
-      a match, or after last literals that break the format's end-of-block rules
-      (fewer than 5, or under 12 bytes from the last match's start to the
-      block's end). Output past [dst] is [Too_long] at the token of the sequence
+      offset field. Output past [dst] is [Too_long] at the token of the sequence
       whose literals ask for it, or at the offset field of the match that does.
-  *)
+      A block has no end mark, so [src]'s end is the block's. Where no block may
+      end, a decode is [Truncated]: inside a sequence, after a match, or after
+      last literals that break the format's end-of-block rules (fewer than 5, or
+      under 12 bytes from the last match's start to the block's end). *)
   module Block : sig
     val decode : bigbytes -> bigbytes -> (progress, error) result
     (** [decode src dst] decodes the block at [src]'s start
@@ -590,22 +589,21 @@ module Lz4 : sig
       checksum.
 
       A decode refuses:
-      {ul
-      {- a magic number of neither a frame, a skippable frame nor a legacy
-         frame, whose magic number is 0x184C2102, at the first byte where
-         no frame begins;}
-      {- a version other than 01, a set reserved bit, or a Block Maximum
-         Size value below 4;}
-      {- a header checksum that does not match;}
-      {- a block size above the declared maximum;}
-      {- a block checksum, content checksum or content size that does not
-         match;}
-      {- a block decoding past the declared maximum, at the code that
-         does;}
-      {- a block ending inside a sequence or after a match, at the token
-         of its last sequence;}
-      {- {!Block}'s refusals, where a linked block's start is its
-         frame's.}}
+      - a magic number of neither a frame, a skippable frame nor a legacy frame,
+        whose magic number is 0x184C2102, at the first byte where no frame
+        begins;
+      - a version other than 01, a set reserved bit, or a Block Maximum Size
+        value below 4;
+      - a header checksum that does not match;
+      - a block size above the declared maximum;
+      - a block checksum, content checksum or content size that does not match;
+      - a block decoding past the declared maximum, at the code that does;
+      - a match offset {!Block} refuses, where a linked block's start is its
+        frame's;
+      - a block ending where none may ({!Block}): after a match, at the block's
+        end; inside a match, at its offset field; otherwise at the token of its
+        last sequence.
+
       A stored block, whose bytes the frame holds as they are, is [Too_long] at
       its block size field when they pass [dst]'s end and not the content size
       the header states. A frame naming a dictionary is [Unsupported] at its

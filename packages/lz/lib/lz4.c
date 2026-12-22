@@ -24,14 +24,14 @@
 
    An error is at the first byte of what is wrong. A sequence is two
    codes: its literals, which begin at the token, and its match, which
-   begins at the offset field. A bad offset, and a match passing the
-   output's limit, are at the offset field; literals passing it, a
-   sequence the input or the block cuts, and a last sequence breaking the
-   end-of-block rules, at the token. A block outside a frame has no size to
-   end it: both are then Truncated, at the input's end. A frame's field is
-   at its first byte:
-   the block size, a checksum, the content size, the dictionary ID; a
-   byte that begins no frame is at that byte. */
+   begins at the offset field. A code that passes the output's limit, or
+   that the block's end cuts, is at its first byte, as are a bad offset
+   and last literals breaking the end-of-block rules; the last literals
+   missing after a match, at the block's end. A block outside a frame has
+   no size to end it: where it may not end, it is Truncated at the
+   input's end. A frame's field is at its first byte: the block size, a
+   checksum, the content size, the dictionary ID; a byte that begins no
+   frame is at that byte. */
 
 #include "lz4.h"
 
@@ -109,15 +109,15 @@ enum outcome { DECODED, ENDS_EARLY, OVERFLOWS, PASSES_LIMIT, MALFORMED };
    back to [lo] at the furthest. The output the format allows ends [past]
    bytes after [oend]: a code asking for output past that end breaks the
    format whatever the destination's room. It is a count, since the end
-   may lie past the destination, where no pointer may point. [cut] says
-   the input ends inside the block: [src + len] is not its end, so
-   reaching it is ENDS_EARLY and the end-of-block rules do not apply. On
-   return [op] is the end of the output; on failure [at] is the offset in
-   [src] of the code that failed, and [msg] names a malformation. */
+   may lie past the destination, where no pointer may point. [ends] says
+   that the block is known to end at [src + len], so that no byte after
+   it mends its last literals. On return [op] is the end of the output; on
+   failure [at] is the offset in [src] of what failed, and [msg] says how,
+   but for output past an end. */
 struct block {
   const uint8_t *src;
   size_t len;
-  bool cut;
+  bool ends;
   uint8_t *lo;
   uint8_t *op;
   uint8_t *oend;
@@ -217,8 +217,7 @@ static inline void repeat(const uint8_t *m, uint8_t *d, uint8_t *const end) {
 
 /* Copies the match of [len] bytes, LONG_MATCH or more, at [off] back,
    writing past its end as [wide_match] does. */
-LZ_NOINLINE void long_match(uint8_t *op, size_t off,
-                            size_t len) {
+LZ_NOINLINE void long_match(uint8_t *op, size_t off, size_t len) {
   bool aligned = off % 16 == 0 || off == 8;
   if (aligned && len < LONG_ALIGNED) {
     wide_match(op, off, len);
@@ -251,10 +250,9 @@ struct cursor {
    before the first sequence that may not fit: the exact loop decodes it.
    It also stops once the output reaches [span], before [oend], so that
    its work is reported (lz.h); a sequence may run past [span], and
-   reports before a copy of LZ_WORK_SPAN or more. Kept out
-   of line, so that the exact loop's calls do not take its registers. */
-LZ_NOINLINE enum outcome fast_sequences(struct block *b,
-                                        struct cursor *c,
+   reports before a copy of LZ_WORK_SPAN or more. Kept out of line, so
+   that the exact loop's calls do not take its registers. */
+LZ_NOINLINE enum outcome fast_sequences(struct block *b, struct cursor *c,
                                         uint8_t *span) {
   const uint8_t *ip = c->ip;
   const uint8_t *const iend = b->src + b->len;
@@ -326,31 +324,9 @@ LZ_NOINLINE enum outcome fast_sequences(struct block *b,
   return DECODED;
 }
 
-/* The token of the last sequence in [p, end), whole sequences that the
-   fast loop decoded. Only a block that ends after a match reads it: the
-   fast loop does not keep it. */
-static const uint8_t *last_token(const uint8_t *p, const uint8_t *end) {
-  const uint8_t *token = p;
-  while (p < end) {
-    token = p;
-    unsigned t = *p++;
-    size_t lit = t >> 4;
-    if (lit == 15) {
-      while (p < end) {
-        unsigned s = *p++;
-        lit += s;
-        if (s != 255) break;
-      }
-    }
-    if (lit + 2 > (size_t)(end - p)) break;
-    p += lit + 2;
-    if ((t & 15) == 15) {
-      while (p < end && *p++ == 255) {
-      }
-    }
-  }
-  return token;
-}
+/* What a block that ends early breaks. */
+static const char bad_end[] = "invalid end of block";
+static const char cut_sequence[] = "block ends inside a sequence";
 
 /* Whether last literals of [lit] bytes break the end-of-block rules after
    a match of [last_match] bytes, 0 for none: at least 5 literals end a
@@ -360,18 +336,25 @@ static inline bool breaks_end(uint64_t lit, uint64_t last_match) {
          (lit < LAST_LITERALS || lit + last_match < MATCH_MARGIN);
 }
 
-/* A length [n] whose scan stopped past the destination's room after a
-   byte of 255, read on from [p] while its bytes are 255 and it stays
-   within [room], the format's: whether it passes the format's limit
-   too. */
-static uint64_t length_on(const uint8_t *p, const uint8_t *end, uint64_t n,
-                          uint64_t room) {
-  unsigned s = 255;
-  while (s == 255 && n <= room && p < end) {
-    s = *p++;
-    n += s;
-  }
-  return n;
+/* Adds to the length [*n] the bytes from [*ip] that continue it: 255s,
+   then one below. A length only grows with its bytes, so one that passes
+   [most], the most the format allows, is left there, which bounds the
+   scan of a hostile one. False when the input ends first. */
+static bool read_length(const uint8_t **ip, const uint8_t *iend, uint64_t *n,
+                        uint64_t most) {
+  unsigned s;
+  do {
+    if (*ip == iend) return false;
+    s = *(*ip)++;
+    *n += s;
+  } while (s == 255 && *n <= most);
+  return true;
+}
+
+/* The code at [at] asks for [n] bytes, more than the [room]. */
+static enum outcome too_much(struct block *b, const uint8_t *at, uint64_t n,
+                             uint64_t room) {
+  return fail(b, n > room + b->past ? PASSES_LIMIT : OVERFLOWS, at, NULL);
 }
 
 static enum outcome block_decode(struct block *b) {
@@ -387,96 +370,60 @@ static enum outcome block_decode(struct block *b) {
     tell(b->told, c.ip, c.op);
   }
 
+  /* The exact loop: one sequence, every bound checked. A length that
+     passes the room does so however many of its bytes, or of its
+     literals, follow, so the room is checked before the input. Only what
+     the block's end breaks comes first, where the block is known to end
+     there: it breaks the format whatever the room. */
   const uint8_t *ip = c.ip;
   const uint8_t *const iend = b->src + b->len;
   uint8_t *op = c.op;
   uint8_t *const oend = b->oend;
-  const size_t past = b->past;
-  uint8_t *const lo = b->lo;
   uint64_t last_match = c.last_match;
-  unsigned s;
-
-  /* The token of the last sequence this loop decoded. A block that ends
-     after a match has no last literals, and that sequence breaks the
-     end-of-block rules. */
-  const uint8_t *prev = NULL;
   for (;;) {
     const uint8_t *const seq = ip;
-    if (ip == iend)
-      return fail(b, ENDS_EARLY, prev ? prev : last_token(b->src, ip),
-                  "invalid end of block");
+    if (ip == iend) return fail(b, ENDS_EARLY, seq, bad_end);
     unsigned token = *ip++;
+    uint64_t room = (uint64_t)(oend - op);
     uint64_t lit = token >> 4;
-    /* The room before the input: a length only grows with its bytes, so
-       one that passes the room overflows however many of its bytes, or
-       of its literals, follow. Its scan stops there, which bounds a
-       hostile length's to the room over 255 bytes. */
-    if (lit == 15) {
-      do {
-        if (ip == iend) return fail(b, ENDS_EARLY, seq, NULL);
-        s = *ip++;
-        lit += s;
-      } while (s == 255 && lit <= (uint64_t)(oend - op));
-    }
-    if (lit > (uint64_t)(oend - op)) {
-      /* Last literals that break the end-of-block rules, or literals past
-         the format's limit, are refused as such whatever the room: a
-         larger destination would refuse them too. */
-      if (!b->cut && lit == (uint64_t)(iend - ip) &&
-          breaks_end(lit, last_match))
-        return fail(b, ENDS_EARLY, seq, "invalid end of block");
-      if (token >> 4 == 15 && ip[-1] == 255)
-        lit = length_on(ip, iend, lit, (uint64_t)(oend - op) + past);
-      return fail(b, lit > (uint64_t)(oend - op) + past ? PASSES_LIMIT
-                                                         : OVERFLOWS,
-                  seq, NULL);
-    }
-    if (lit > (uint64_t)(iend - ip)) return fail(b, ENDS_EARLY, seq, NULL);
+    bool whole = lit < 15 || read_length(&ip, iend, &lit, room + b->past);
+    uint64_t left = (uint64_t)(iend - ip);
+    const char *broken = !whole || lit > left ? cut_sequence
+                         : lit == left && breaks_end(lit, last_match)
+                             ? bad_end
+                             : NULL;
+    if (lit > room && !(b->ends && broken)) return too_much(b, seq, lit, room);
+    if (broken) return fail(b, ENDS_EARLY, seq, broken);
     if (lit >= LZ_WORK_SPAN) tell_ahead(b->told, ip, op, 2 * lit);
     memcpy(op, ip, lit);
     op += lit;
     ip += lit;
 
     if (ip == iend) {
-      if (b->cut) return fail(b, ENDS_EARLY, seq, NULL);
-      /* The last sequence, which keeps the end-of-block rules. */
-      if (breaks_end(lit, last_match))
-        return fail(b, ENDS_EARLY, seq, "invalid end of block");
       b->op = op;
       return DECODED;
     }
 
-    if (iend - ip < 2) return fail(b, ENDS_EARLY, seq, NULL);
-    const uint8_t *const at_offset = ip;
-    size_t off = le16(ip);
-    ip += 2;
     /* The offset before the match length: a bad offset is final whatever
        follows. */
+    const uint8_t *const at_offset = ip;
+    if (iend - ip < 2) return fail(b, ENDS_EARLY, at_offset, cut_sequence);
+    size_t off = le16(ip);
+    ip += 2;
     if (off == 0) return fail(b, MALFORMED, at_offset, "invalid zero offset");
-    if (off > (size_t)(op - lo))
+    if (off > (size_t)(op - b->lo))
       return fail(b, MALFORMED, at_offset, "invalid offset too far back");
-    uint64_t len = token & 15;
-    if (len == 15) {
-      do {
-        if (ip == iend) return fail(b, ENDS_EARLY, seq, NULL);
-        s = *ip++;
-        len += s;
-      } while (s == 255 && len + MIN_MATCH <= (uint64_t)(oend - op));
-    }
-    len += MIN_MATCH;
-    if (len > (uint64_t)(oend - op)) {
-      if ((token & 15) == 15 && ip[-1] == 255)
-        len = length_on(ip, iend, len, (uint64_t)(oend - op) + past);
-      return fail(b, len > (uint64_t)(oend - op) + past ? PASSES_LIMIT
-                                                         : OVERFLOWS,
-                  at_offset, NULL);
-    }
+    room = (uint64_t)(oend - op);
+    uint64_t len = (token & 15) + MIN_MATCH;
+    whole = (token & 15) < 15 || read_length(&ip, iend, &len, room + b->past);
+    if (len > room && !(b->ends && !whole))
+      return too_much(b, at_offset, len, room);
+    if (!whole) return fail(b, ENDS_EARLY, at_offset, cut_sequence);
     if (len >= LZ_WORK_SPAN) tell_ahead(b->told, ip, op, len);
     /* A match longer than its offset repeats its first [off] bytes. */
     repeat(op - off, op, op + len);
     op += len;
     last_match = len;
-    prev = seq;
   }
 }
 
@@ -496,15 +443,15 @@ enum lz_status lz_lz4_block_decode(struct lz_io *io, struct lz_error *err) {
     return LZ_DONE;
   case ENDS_EARLY:
     /* The input is the block, and more of it may follow. */
-    return lz_fail(err, LZ_TRUNCATED, (int64_t)io->src_len, NULL);
+    return lz_truncated(err, io);
   case OVERFLOWS:
   case PASSES_LIMIT:
     /* A block alone sets no limit but the destination's. */
-    return lz_fail(err, LZ_TOO_LONG, (int64_t)b.at, NULL);
+    return lz_too_long(err, b.at);
   case MALFORMED:
     break;
   }
-  return lz_fail(err, LZ_MALFORMED, (int64_t)b.at, b.msg);
+  return lz_malformed(err, b.at, b.msg);
 }
 
 /* Block encoding */
@@ -512,11 +459,10 @@ enum lz_status lz_lz4_block_decode(struct lz_io *io, struct lz_error *err) {
 /* Matches are found through a hash table of the last position seen with
    each 5-byte prefix's hash: 2^13 entries of 16 bits. Hashing a fifth byte
    spreads the positions of short repeats, such as words, over more
-   entries. An entry holds a
-   position modulo 2^16, and the candidate is the position that many bytes
-   back, under 64 KiB: a stale entry names some earlier position, which
-   the comparison of 4 bytes then rejects or accepts as a true match. The
-   table thus serves inputs of any size. */
+   entries. An entry holds a position modulo 2^16, and the candidate is
+   the position that many bytes back, under 64 KiB: a stale entry names
+   some earlier position, which the comparison of 4 bytes then rejects or
+   accepts as a true match. The table thus serves inputs of any size. */
 #define HASH_LOG 13
 
 /* The search steps one byte at a time, then a byte more for each 2^6
@@ -531,7 +477,8 @@ enum lz_status lz_lz4_block_decode(struct lz_io *io, struct lz_error *err) {
 /* The 5 bytes at [p], shifted to the top of a 64-bit word and multiplied
    by lz4's prime for 5 bytes: the product's top bits mix all 5. */
 static inline uint32_t hash(const uint8_t *p) {
-  return (uint32_t)(((le64(p) << 24) * 889523592379ull) >> (64 - HASH_LOG));
+  return (uint32_t)(((le64(p) << 24) * 889523592379ull) >>
+                    (64 - HASH_LOG));
 }
 
 /* The index of the first byte that differs in two little-endian 8-byte
@@ -688,7 +635,6 @@ last:;
   return (size_t)(op + lit - dst);
 }
 
-
 /* The hash table for [n] input bytes, NULL when it needs none; [*ok] is
    false when it needs one and the allocation is refused. */
 static uint16_t *table_for(size_t n, bool *ok) {
@@ -714,10 +660,11 @@ enum lz_status lz_lz4_block_encode(struct lz_io *io) {
   return LZ_DONE;
 }
 
-
 /* Frame decoding */
 
-static inline size_t max_block(unsigned id) { return (size_t)1 << (8 + 2 * id); }
+static inline size_t max_block(unsigned id) {
+  return (size_t)1 << (8 + 2 * id);
+}
 
 /* Whether the [n] bytes at [p], at most 4, begin the magic number of a
    frame, a skippable frame or a legacy frame: a cut magic number is
@@ -727,140 +674,130 @@ static bool begins_magic(const uint8_t *p, size_t n) {
   static const uint32_t mask[3] = {0xFFFFFFFFu, SKIP_MASK, 0xFFFFFFFFu};
   for (int j = 0; j < 3; j++) {
     bool same = true;
-    for (size_t i = 0; i < n; i++)
-      same &= ((p[i] ^ (magic[j] >> (8 * i))) & (mask[j] >> (8 * i)) & 0xFF) == 0;
+    for (size_t i = 0; i < n; i++) {
+      unsigned byte = (magic[j] >> (8 * i)) & 0xFF;
+      same &= ((p[i] ^ byte) & (mask[j] >> (8 * i))) == 0;
+    }
     if (same) return true;
   }
   return false;
 }
 
-/* Decodes the frame whose descriptor starts at [*pos] (after its magic
-   number) into [dst] from [*out], advancing both past it. */
-static enum lz_status frame_decode(const uint8_t *src, size_t n, size_t *pos,
-                                   uint8_t *dst, size_t cap, size_t *out,
-                                   struct told *t, struct lz_error *err) {
-  size_t q = *pos;
-  if (n - q < 1) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
+/* Decodes the frame whose descriptor starts at [io->consumed], after its
+   magic number, to [io->produced], and advances both past it. */
+static enum lz_status frame_decode(struct lz_io *io, struct told *t,
+                                   struct lz_error *err) {
+  const uint8_t *const src = io->src;
+  size_t n = io->src_len, q = io->consumed;
+
+  /* The descriptor */
+  if (n - q < 1) return lz_truncated(err, io);
   unsigned flg = src[q];
   if ((flg & 0xC0u) != FLG_VERSION)
-    return lz_fail(err, LZ_MALFORMED, (int64_t)q, "invalid version");
-  if (flg & FLG_RESERVED)
-    return lz_fail(err, LZ_MALFORMED, (int64_t)q, "reserved bit set");
-  if (n - q < 2) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
+    return lz_malformed(err, q, "invalid version");
+  if (flg & FLG_RESERVED) return lz_malformed(err, q, "reserved bit set");
+  if (n - q < 2) return lz_truncated(err, io);
   unsigned bd = src[q + 1];
-  if (bd & BD_RESERVED)
-    return lz_fail(err, LZ_MALFORMED, (int64_t)q + 1, "reserved bit set");
+  if (bd & BD_RESERVED) return lz_malformed(err, q + 1, "reserved bit set");
   unsigned id = bd >> 4;
-  if (id < 4)
-    return lz_fail(err, LZ_MALFORMED, (int64_t)q + 1,
-                   "invalid block maximum size");
-  size_t sized = flg & FLG_CONTENT_SIZE ? 8 : 0;
-  size_t header = 3 + sized + (flg & FLG_DICT_ID ? 4 : 0);
-  if (n - q < header) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
-  if (((lz_xxh32(0, src + q, header - 1) >> 8) & 0xFF) != src[q + header - 1])
-    return lz_fail(err, LZ_MALFORMED, (int64_t)(q + header - 1),
-                   "incorrect header checksum");
+  if (id < 4) return lz_malformed(err, q + 1, "invalid block maximum size");
+  bool sized = flg & FLG_CONTENT_SIZE;
+  size_t size_at = q + 2, dict_at = size_at + (sized ? 8 : 0);
+  size_t sum_at = dict_at + (flg & FLG_DICT_ID ? 4 : 0);
+  if (n <= sum_at) return lz_truncated(err, io);
+  if (((lz_xxh32(0, src + q, sum_at - q) >> 8) & 0xFF) != src[sum_at])
+    return lz_malformed(err, sum_at, "incorrect header checksum");
   if (flg & FLG_DICT_ID)
-    return lz_fail(err, LZ_UNSUPPORTED, (int64_t)(q + 2 + sized), "dictionary");
-  const int64_t size_at = (int64_t)q + 2;
-  uint64_t size = sized ? le64(src + q + 2) : 0;
-  q += header;
+    return lz_fail(err, LZ_UNSUPPORTED, (int64_t)dict_at, "dictionary");
+  q = sum_at + 1;
 
   size_t max = max_block(id);
-  bool block_sums = flg & FLG_BLOCK_CHECKSUM;
-  bool content_sum = flg & FLG_CONTENT_CHECKSUM;
+  /* A frame that states no content size allows any. */
+  uint64_t size = sized ? le64(src + size_at) : UINT64_MAX;
   struct lz_xxh32 h;
-  if (content_sum) lz_xxh32_init(&h, 0);
-  uint8_t *const first = dst + *out;
+  if (flg & FLG_CONTENT_CHECKSUM) lz_xxh32_init(&h, 0);
+  uint8_t *const first = io->dst + io->produced;
   uint8_t *op = first;
 
   for (;;) {
-    if (n - q < 4) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
+    if (n - q < 4) return lz_truncated(err, io);
     uint32_t word = le32(src + q);
-    size_t at_size = q;
+    size_t at = q;
     q += 4;
     if (word == 0) break;
     tell(t, src + q, op);
     size_t len = word & ~STORED;
-    if (len > max)
-      return lz_fail(err, LZ_MALFORMED, (int64_t)at_size, "invalid block size");
+    if (len > max) return lz_malformed(err, at, "invalid block size");
 
-    /* The output the format allows this block: the frame's maximum block
-       size, malformed past it at the code that asks, or the content size
-       the header states, malformed at that field. Output past the
-       destination's end and not past that limit is too long, at the code
-       that asks. A tie is malformed. */
-    size_t room = (size_t)(dst + cap - op);
-    size_t limit = max;
-    const char *msg = "block too large";
-    bool content_limit = false;
-    if (sized && size - (uint64_t)(op - first) <= limit) {
-      limit = (size_t)(size - (uint64_t)(op - first));
-      msg = "incorrect content size";
-      content_limit = true;
-    }
+    /* The format allows this block's output the frame's block maximum and
+       what is left of the content size. A code past either is malformed,
+       at the code or at the content size; a code past the destination
+       alone is too long. */
+    size_t room = (size_t)(io->dst + io->dst_cap - op);
+    uint64_t left = size - (uint64_t)(op - first);
+    size_t limit = left < max ? (size_t)left : max;
 
     /* A block the input cuts is decoded as far as the input goes: an
-       error before the cut is final, and the cut is truncated. */
+       error before the cut is final. */
     bool cut = n - q < len;
-    size_t avail = cut ? n - q : len;
-    size_t produced;
+    size_t produced = len;
     if (word & STORED) {
-      if (len > limit)
-        return lz_fail(err, LZ_MALFORMED,
-                       content_limit ? size_at : (int64_t)at_size, msg);
-      if (len > room) return lz_fail(err, LZ_TOO_LONG, (int64_t)at_size, NULL);
-      if (cut) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
+      if (len > left)
+        return lz_malformed(err, size_at, "incorrect content size");
+      if (len > room) return lz_too_long(err, at);
+      if (cut) return lz_truncated(err, io);
       if (len >= LZ_WORK_SPAN) tell_ahead(t, src + q, op, 2 * len);
       memcpy(op, src + q, len);
-      produced = len;
     } else {
       struct block b = {.src = src + q,
-                        .len = avail,
-                        .cut = cut,
+                        .len = cut ? n - q : len,
+                        .ends = !cut,
                         .lo = flg & FLG_INDEPENDENT ? op : first,
                         .op = op,
                         .oend = op + (limit < room ? limit : room),
                         .past = limit < room ? 0 : limit - room,
                         .told = t};
-      switch (block_decode(&b)) {
+      enum outcome o = block_decode(&b);
+      if (cut && (o == DECODED || o == ENDS_EARLY))
+        return lz_truncated(err, io);
+      switch (o) {
       case DECODED:
         break;
-      case ENDS_EARLY:
-        if (cut) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
-        return lz_fail(err, LZ_MALFORMED, (int64_t)(q + b.at),
-                       b.msg ? b.msg : "block ends inside a sequence");
       case OVERFLOWS:
-        return lz_fail(err, LZ_TOO_LONG, (int64_t)(q + b.at), NULL);
+        return lz_too_long(err, q + b.at);
       case PASSES_LIMIT:
-        return lz_fail(err, LZ_MALFORMED,
-                       content_limit ? size_at : (int64_t)(q + b.at), msg);
+        if (left <= max)
+          return lz_malformed(err, size_at, "incorrect content size");
+        return lz_malformed(err, q + b.at, "block too large");
+      case ENDS_EARLY:
       case MALFORMED:
-        return lz_fail(err, LZ_MALFORMED, (int64_t)(q + b.at), b.msg);
+        return lz_malformed(err, q + b.at, b.msg);
       }
       produced = (size_t)(b.op - op);
     }
-    q += len;
-    if (block_sums) {
-      if (n - q < 4) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
-      if (lz_xxh32(0, src + q - len, len) != le32(src + q))
-        return lz_fail(err, LZ_MALFORMED, (int64_t)q, "incorrect block checksum");
+
+    if (flg & FLG_BLOCK_CHECKSUM) {
+      size_t sum = q + len;
+      if (n - sum < 4) return lz_truncated(err, io);
+      if (lz_xxh32(0, src + q, len) != le32(src + sum))
+        return lz_malformed(err, sum, "incorrect block checksum");
       q += 4;
     }
-    if (content_sum) lz_xxh32_update(&h, op, produced);
+    q += len;
+    if (flg & FLG_CONTENT_CHECKSUM) lz_xxh32_update(&h, op, produced);
     op += produced;
   }
 
   if (sized && (uint64_t)(op - first) != size)
-    return lz_fail(err, LZ_MALFORMED, size_at, "incorrect content size");
-  if (content_sum) {
-    if (n - q < 4) return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
+    return lz_malformed(err, size_at, "incorrect content size");
+  if (flg & FLG_CONTENT_CHECKSUM) {
+    if (n - q < 4) return lz_truncated(err, io);
     if (lz_xxh32_digest(&h) != le32(src + q))
-      return lz_fail(err, LZ_MALFORMED, (int64_t)q, "incorrect content checksum");
+      return lz_malformed(err, q, "incorrect content checksum");
     q += 4;
   }
-  *pos = q;
-  *out = (size_t)(op - dst);
+  io->consumed = q;
+  io->produced = (size_t)(op - io->dst);
   return LZ_DONE;
 }
 
@@ -868,37 +805,31 @@ static enum lz_status frame_decode(const uint8_t *src, size_t n, size_t *pos,
    frame, the next begins, and a byte that begins no frame is malformed at
    its offset. */
 enum lz_status lz_lz4_frame_decode(struct lz_io *io, struct lz_error *err) {
-  const uint8_t *const src = io->src;
-  size_t n = io->src_len, pos = 0, out = 0;
-  struct told t = {io->work, src, io->dst};
+  struct told t = {io->work, io->src, io->dst};
   do {
+    size_t at = io->consumed, rest = io->src_len - at;
+    const uint8_t *p = io->src + at;
     /* An empty or skippable frame makes no report of its own. */
-    tell(&t, src + pos, io->dst + out);
-    const uint8_t *p = src + pos;
-    size_t rest = n - pos;
+    tell(&t, p, io->dst + io->produced);
     if (rest < 4) {
-      if (begins_magic(p, rest))
-        return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
-      return lz_fail(err, LZ_MALFORMED, (int64_t)pos, "unknown frame magic");
+      if (begins_magic(p, rest)) return lz_truncated(err, io);
+      return lz_malformed(err, at, "unknown frame magic");
     }
     uint32_t magic = le32(p);
     if ((magic & SKIP_MASK) == SKIP_MAGIC) {
       if (rest < 8 || le32(p + 4) > rest - 8)
-        return lz_fail(err, LZ_TRUNCATED, (int64_t)n, NULL);
-      pos += 8 + (size_t)le32(p + 4);
+        return lz_truncated(err, io);
+      io->consumed += 8 + (size_t)le32(p + 4);
       continue;
     }
     if (magic == LEGACY_MAGIC)
-      return lz_fail(err, LZ_UNSUPPORTED, (int64_t)pos, "legacy frame");
+      return lz_fail(err, LZ_UNSUPPORTED, (int64_t)at, "legacy frame");
     if (magic != FRAME_MAGIC)
-      return lz_fail(err, LZ_MALFORMED, (int64_t)pos, "unknown frame magic");
-    pos += 4;
-    enum lz_status s =
-        frame_decode(src, n, &pos, io->dst, io->dst_cap, &out, &t, err);
+      return lz_malformed(err, at, "unknown frame magic");
+    io->consumed += 4;
+    enum lz_status s = frame_decode(io, &t, err);
     if (s != LZ_DONE) return s;
-  } while (pos < n);
-  io->consumed = n;
-  io->produced = out;
+  } while (io->consumed < io->src_len);
   return LZ_DONE;
 }
 

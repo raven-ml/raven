@@ -27,13 +27,17 @@ let truncations =
        (fun g -> g.Lz_support.members = 1 && g.size <= 1024)
        (Lz_support.goldens ()))
     (fun g ->
-      let data = Lazy.force g.data in
+      let data = Lazy.force g.data and raw = Lazy.force g.raw in
+      let dst = Lz_support.create (String.length raw) in
       for cut = 0 to String.length data - 1 do
-        match decode g (String.sub data 0 cut) with
+        let src = Lz_support.of_string (String.sub data 0 cut) in
+        match Lz_support.decoder g.codec src dst with
         | Ok p when g.codec = "lz4b" ->
-            equal int
-              ~msg:(Printf.sprintf "cut at %d, consumed" cut)
-              cut p.consumed
+            let msg = Printf.sprintf "cut at %d" cut in
+            equal int ~msg cut p.consumed;
+            equal string ~msg
+              (String.sub raw 0 p.produced)
+              (Lz_support.to_string (Bigarray.Array1.sub dst 0 p.produced))
         | r ->
             equal
               (result Lz_support.progress Lz_support.error)
