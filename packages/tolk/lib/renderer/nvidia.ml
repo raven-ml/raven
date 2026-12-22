@@ -2091,14 +2091,15 @@ module Make () : S = struct
     | _ when bits dt = 64 -> on_integers64 u
     | _ -> on_integers u
 
-  (* The compare that a jump reads, which gives the boolean [c]: the one that
-     computes [c], if one instruction does. *)
+  (* What a jump reads, which gives the boolean [c]: the instruction that
+     computes [c], if one does, or a copy. *)
   let test_of c =
-    let comparison = if compares c then compared c else None in
-    let row = Option.bind comparison row_of in
+    let computing = if Ops.is_elementwise c then computed c else None in
     let row, srcs =
-      match (comparison, row) with
-      | Some u, Some row -> (row, Ops.src_without_body u)
+      match
+        Option.map (fun u -> (row_of u, Ops.src_without_body u)) computing
+      with
+      | Some (Some row, srcs) -> (row, srcs)
       | _ -> (plop3, [ general c; holds; holds; imm 0xf0 ])
     in
     ins ~regs:[ test ] Dtype.Void row srcs
