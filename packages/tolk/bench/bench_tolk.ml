@@ -35,8 +35,9 @@
    in the linear order all down the chain, orders the accesses of a chain of
    4,000 registers and of 2,000 registers read after one loop, renders a flat
    sum of 8,000 loads, written as several functions, and lowers a chain of 100
-   divisions to NVIDIA's instructions, each division a branch: their costs grow
-   with the chain, not its square.
+   divisions to NVIDIA's instructions, each division a branch, and one whose
+   store has a gate, a branch around them all: their costs grow with the chain,
+   not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations. [x86] runs some
@@ -1069,27 +1070,33 @@ let outputs =
    one loop sums into, each read again after it, whose accesses lie a loop's
    body apart. A lowering of the chain takes a second, and hides the pass.
    [lower-divisions] lowers [divisions] divisions to instructions of NVIDIA's
-   GPUs, where each has a branch for its rare operands. *)
+   GPUs, where each has a branch for its rare operands, and
+   [lower-gated-divisions] those of a store with a gate, which has a branch
+   around theirs. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
 let summed_registers = 2_000
 let divisions = 100
 
-let element slot n i =
+let element ?gate slot n i =
+  let i = Ops.int ~dtype:Int32 i in
   Ops.index
     (Shape.param ~shape:[ Int n ] slot Float32)
-    [ Ops.int ~dtype:Int32 i ]
+    [ Option.fold gate ~none:i ~some:(Shape.valid i) ]
 
-let kernel name r =
-  Ops.sink ~kernel:(Ops.kernel_info ~name ()) [ Ops.store (element 0 1 0) r ]
+let kernel ?gate name r =
+  Ops.sink ~kernel:(Ops.kernel_info ~name ())
+    [ Ops.store (element ?gate 0 1 0) r ]
 
-(* [n] steps, each [op] of the one before it and a value, plus another. *)
-let chain name op n () =
+(* [n] steps, each [op] of the one before it and a value, plus another, stored
+   where the first value is under 1 if [is_gated]. *)
+let chain ?(is_gated = false) name op n () =
   let a = Ops.load (element 2 1 0) [] and b = Ops.load (element 3 1 0) [] in
   let step r _ = Ops.alu (Ops.alu r op [ a ]) Add [ b ] in
   let first = Ops.load (element 1 1 0) [] in
-  kernel name (List.fold_left step first (List.init n Fun.id))
+  let gate = if is_gated then Some Ops.O.(first < float 1.) else None in
+  kernel ?gate name (List.fold_left step first (List.init n Fun.id))
 
 let register slot = Shape.placeholder ~slot ~addrspace:Reg [ 1 ] Dtype.Float32
 let place buf = Ops.index buf [ Ops.int ~dtype:Int32 0 ]
@@ -1151,7 +1158,9 @@ let chains =
     @ staged
         ~setup:(chain "divisions" Fdiv divisions)
         "lower-divisions"
-        (fun k -> Codegen.linearize k nvidia))
+        (fun k -> Codegen.linearize k nvidia)
+    @ staged ~setup:(chain ~is_gated:true "gated-divisions" Fdiv divisions)
+        "lower-gated-divisions" (fun k -> Codegen.linearize k nvidia))
 
 (* These groups compile kernels in their setups. Warm the disk cache in
    Thumper's workers so each GPU setup owns its device and buffers. *)

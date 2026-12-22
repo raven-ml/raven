@@ -67,15 +67,43 @@ let ends_loop u =
 let is_gated u = List.compare_length_with (src u) 2 > 0
 let register_at u = Option.map without_after (Isa.register_of (nth u 0))
 
+(* How a kernel's nodes reach its registers: the loads and the stores of each
+   buffer, and the place of each node in their order, in which one follows all
+   that it reads. *)
+type registers = { accesses : t -> t list; place : t -> int }
+
+let registers nodes =
+  let accesses = Tbl.create 16 and places = Tbl.create 256 in
+  let visit k u =
+    Tbl.replace places u k;
+    if is_load u || is_store u then
+      Option.iter (fun buf -> Tbl.push accesses buf u) (register_at u)
+  in
+  List.iteri visit nodes;
+  { accesses = Tbl.listed accesses; place = Tbl.find places }
+
+(* Whether [u] reads [x], directly or through other nodes, which are between the
+   two in the kernel's order. *)
+let reads { place; _ } u x =
+  let seen = Tbl.create 16 in
+  let rec reaches y =
+    y == x
+    || place y > place x
+       && (not (Tbl.mem seen y))
+       && begin
+         Tbl.replace seen y ();
+         List.exists reaches (src_without_body y)
+       end
+  in
+  reaches u
+
 (* Whether the register buffer [buf] carries nothing from one trip of the ranges
    [within] to the next: what a load finds there, and what a store leaves there
    where its gate fails, was stored earlier in the same trip. *)
-let is_private nodes within buf =
-  let reaches_buf u = (is_load u || is_store u) && register_at u = Some buf in
-  let accesses = List.filter reaches_buf nodes in
+let is_private registers within buf =
+  let accesses = registers.accesses buf in
   let keeps u = is_load u || is_gated u in
   let is_stored_before u =
-    let before = backward_slice ~calls:Skip u in
     let covers st =
       match (Isa.window buf (nth st 0), Isa.window buf (nth u 0)) with
       | Some (first, n), Some (first', n') ->
@@ -84,9 +112,9 @@ let is_private nodes within buf =
     in
     let is_before st =
       (not (keeps st))
-      && Nodes.mem st before && runs_in_all within st
+      && runs_in_all within st
       && runs_in_all (ranges st) u
-      && covers st
+      && covers st && reads registers u st
     in
     List.exists is_before accesses
   in
@@ -97,7 +125,7 @@ let is_private nodes within buf =
    or of a register that another trip or another node reads, a loop that a node
    outside runs in, and what the threads that skip the branch must run with
    those that take it. What such a node reads then stays with it. *)
-let branch nodes readers members clauses =
+let branch nodes readers registers members clauses =
   let within = ranges (List.hd members) in
   let run = Tbl.create 16 in
   let rec add e =
@@ -105,24 +133,39 @@ let branch nodes readers members clauses =
     if is Op.End e then List.iter add (effects (nth e 0))
   in
   List.iter add members;
-  let outlives owned u =
+  let privates = Tbl.create 16 in
+  let is_private buf =
+    match Tbl.find_opt privates buf with
+    | Some is_private -> is_private
+    | None ->
+        let is_private = is_private registers within buf in
+        Tbl.replace privates buf is_private;
+        is_private
+  in
+  (* The ranges that a node which is not [owned] runs in. *)
+  let ranges_outside owned =
+    let found = Tbl.create 16 in
+    let add x = Nodes.fold (fun r () -> Tbl.replace found r ()) (ranges x) () in
+    List.iter (fun x -> if not (owned x) then add x) nodes;
+    found
+  in
+  let outlives owned ranges_outside u =
     Uniform.is_collective u
     ||
     match op u with
     | Op.Store when Tbl.mem run u -> false
     | Op.Store -> (
         match register_at u with
-        | Some buf -> not (owned buf && is_private nodes within buf)
+        | Some buf -> not (owned buf && is_private buf)
         | None -> true)
-    | Op.End ->
-        let in_loop x = Nodes.mem (nth u 1) (ranges x) in
-        List.exists (fun x -> in_loop x && not (owned x)) nodes
+    | Op.End -> Tbl.mem (Lazy.force ranges_outside) (nth u 1)
     | _ -> dtype u = Dtype.Void && not (is_group u)
   in
   let rec settle outside =
     let stays u = List.memq u outside in
     let owned = Linearizer.read_only_by ~stays ~readers nodes (Tbl.mem run) in
-    match List.filter (fun u -> owned u && outlives owned u) nodes with
+    let outlives = outlives owned (lazy (ranges_outside owned)) in
+    match List.filter (fun u -> owned u && outlives u) nodes with
     | [] ->
         let skipped u = owned u && runs_in_all within u in
         Some { members; clauses; owned; skipped }
@@ -161,14 +204,16 @@ let innermost u =
   |> List.sort (fun r0 r1 -> compare_range_arg r1 r0)
   |> fun rs -> List.nth_opt rs 0
 
-let loads u =
-  List.filter is_load (Nodes.to_list (backward_slice_with_self ~calls:Skip u))
+(* The loads that any of [us] is or computes from. *)
+let loads us =
+  Nodes.to_list (backward_slice_with_self ~calls:Skip (group us))
+  |> List.filter is_load
 
-(* The loads that compute where the place [at] is in its storage. *)
-let rec address_loads at =
+(* What says where the place [at] is in its storage. *)
+let rec offsets at =
   match (op at, src at) with
-  | (Op.Cast | Op.Bitcast), at :: _ -> address_loads at
-  | (Op.Index | Op.Shrink), _ :: offsets -> List.concat_map loads offsets
+  | (Op.Cast | Op.Bitcast), at :: _ -> offsets at
+  | (Op.Index | Op.Shrink), _ :: offsets -> offsets
   | _ -> []
 
 (* Whether a wrong prediction of each trip's gate costs less than the work that
@@ -178,7 +223,8 @@ let rec address_loads at =
 let pays nodes { members; clauses; skipped; _ } =
   let places =
     List.filter (fun u -> is_store u && skipped u) nodes
-    |> List.concat_map (fun st -> address_loads (nth st 0))
+    |> List.concat_map (fun st -> offsets (nth st 0))
+    |> loads
   in
   let is_unforeseen x =
     let changes r = Nodes.mem r (ranges x) in
@@ -189,7 +235,7 @@ let pays nodes { members; clauses; skipped; _ } =
     Op.Set.mem (op u) Op.Set.elementwise || is_load u || is_store u
   in
   let count u = if is_operation u && skipped u then 1 else 0 in
-  (not (List.exists is_unforeseen (List.concat_map loads clauses)))
+  (not (List.exists is_unforeseen (loads clauses)))
   || List.exists (fun u -> ends_loop u && skipped u) nodes
   || List.fold_left (fun n u -> n + count u) 0 nodes >= misprediction
 
@@ -199,6 +245,7 @@ let pays nodes { members; clauses; skipped; _ } =
    that of each store by itself. *)
 let candidates sink nodes =
   let held = held nodes and readers = Linearizer.readers nodes in
+  let registers = registers nodes in
   let as_often d0 d1 =
     runs_in_all (ranges d0) d1 && runs_in_all (ranges d1) d0
   in
@@ -214,7 +261,7 @@ let candidates sink nodes =
   let branch members =
     match meet (List.map held members) with
     | [] -> None
-    | clauses -> branch nodes readers members clauses
+    | clauses -> branch nodes readers registers members clauses
   in
   let of_body u =
     let body = if is Op.End u then Some (nth u 0) else None in
