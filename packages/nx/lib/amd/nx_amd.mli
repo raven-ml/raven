@@ -139,51 +139,6 @@
 
     Any other takes none. *)
 
-(** {1:transforms Fourier transforms}
-
-    [c2c], [r2c] and [c2r] compute every case {!Nx_kernel.S} offers. A
-    line of [n] points is computed by a mixed-radix FFT of radices 2 to 16
-    where [n] is 7-smooth, its only prime factors 2, 3, 5 and 7, and
-    otherwise by Rader's convolution or by Bluestein's, of a 7-smooth
-    length from [2n - 2] to [4n - 4]. A real line of even [n] is computed
-    as a complex line of [n / 2] points. Each product by a twiddle or
-    another constant fuses into the addition after it. A line's arithmetic
-    depends on its points and its precision alone, so a result is a
-    function of its operand's values, whatever its layout or batch. *)
-
-(** {2:transforms_bounds Bounds}
-
-    Barring underflow and overflow, and to first order in [u], a transform
-    [ŷ] of [N] points, the product of the points along [axes], is within
-    [‖ŷ - y‖₂ <= E u √N ‖x‖₂] of the exact [y], [u] the unit roundoff of
-    [x]'s real and imaginary parts, [‖x‖₂] its norm, a [c2r]'s √2 times its
-    operand's. [E] sums [e(n)] over [axes], [n] the points along the axis:
-    {ul
-    {- [e(n) = 5.35 log₂ n] for a 7-smooth [n];}
-    {- [e(n) = 91 log₂ n + 236] for any other [n];}
-    {- along the last axis of an [r2c] of even [n], [e(n/2) + 11], and of
-       a [c2r] of even [n], [e(n/2) + 20].}} *)
-
-(** {2:transforms_memory Memory}
-
-    The transforms keep, on the OCaml heap, the plans of the 64 lines the
-    process last planned, by points, precision and whether a line is a
-    halved real one, for every device; a plan holds no table.
-
-    A transform's constants are its lines' tables of twiddles and of
-    Rader's or Bluestein's kernel, one constant for each length and
-    precision along its axes, of at most [9n] complex points and 3 KiB for
-    a line of [n] points. A constant is made on the host, Bluestein's
-    kernel by an FFT of [m] points in double-double arithmetic, in time
-    that grows as [m log m]. A constant of more than 64 MiB, which no
-    device keeps, is made again for each call. A transform takes
-    workspace of at most [3m] complex points a line of the axis that
-    needs most, [m = n] for a 7-smooth [n] and [m = 4n] otherwise, and
-    none for lines of at most 512 points; a [c2r] along several axes, a
-    copy of its operand beside it; and no ticket. It raises
-    [Stdlib.Out_of_memory] where the host has no memory for a table. Its
-    words grow with its axes and its lines' points. *)
-
 (** {1:contractions Contraction}
 
     [contract] computes every contraction {!Nx_kernel.S} offers, but declines a
@@ -308,48 +263,6 @@
     several as past [2{^30}] rows or columns, [2{^29}] complex columns, on the
     matrix units past 65,535 batch elements, and segmented past [2{^24}] rows or
     contracted indices over its batch. *)
-
-(** {1:sorting Sorts and numbering}
-
-    [sort] and [unique] compute every dtype, layout, direction and number
-    of kept elements, and keys of any number of columns, but a numbering
-    of [2{^32}] rows or more, which with its operands and workspace would
-    take over 400 GB. Both use only integer arithmetic, so their results
-    are the contract's exact ones.
-
-    An element's key has [k] bytes: the element's, or one where it has
-    fewer than 8 bits. A sort's launches depend on its slices' length
-    [n]:
-    {ul
-    {- A slice of at most 4096 elements, 2048 of [complex128], sorts in a
-       group's LDS: one launch.}
-    {- A longer slice that keeps at most a quarter of that is selected: a
-       launch zeroes the selects, a round of radix select takes a launch
-       for each of the [k] key bytes and of the [p] bytes of [n - 1], a
-       launch gathers the elements kept and one sorts them in LDS:
-       [k + p + 3] launches.}
-    {- Any other slice sorts by radix: a launch zeroes the digit counts,
-       one counts the digits of every byte of the keys, then each byte
-       takes a launch that scatters, after one that counts where a slice
-       has several parts: [2 + k] or [2 + 2k] launches. A byte that every
-       key of a slice shares is skipped within its launches.}}
-
-    A numbering of [r > 0] rows of [w] columns zeroes its counts in one
-    launch, sorts the rows a column at a time from the last by passes as
-    a sort of 8-byte keys, in [1 + 8 q] launches a column with [q] 1 or
-    2, then numbers them in five: [6 + w (1 + 8 q)] launches. Where
-    [w > 0] and the rows' 8 bytes each pass half the device's last-level
-    cache, it sorts their ids by row before the last, as a sort of 4-byte
-    keys, in [1 + 4 q] more: a scatter past that cache is slower than the
-    sort. A numbering of no row takes one. *)
-
-(** {2:sorts_memory Memory}
-
-    A sort takes workspace of at most 66 bytes an element of its operand
-    and 512 KiB, and a ticket a slice. A numbering takes workspace of at
-    most 65 bytes a row of its keys, 16 KiB a column and 560 KiB, and one
-    ticket. A numbering's words grow with its
-    keys' columns. *)
 
 (** {1:matrices Matrices}
 
@@ -479,6 +392,56 @@
     too, and may take tickets as one does. For an [eigh] or an [svd], the ranges
     of that product take at most [max 2{^14} (1024 (⌈p / 32⌉ + 1) ⌈M / 256⌉)]
     elements a matrix, [p] being [max(c, k)], and [n] for an [eigh]. *)
+
+(** {1:sorting Sorts and numbering}
+
+    [sort] and [unique] compute every case {!Nx_kernel.S} offers, but [unique]
+    declines [2{^32}] rows or more.
+
+    {2:sorts_memory Memory}
+
+    A [sort] takes workspace of at most 66 bytes an element of its operand and
+    512 KiB, and a ticket a slice. It takes none for slices of at most 4096
+    elements, 2048 of [complex128]. A numbering takes at most 65 bytes a row, 16
+    KiB a column and 560 KiB, and one ticket. Its words grow with its keys'
+    columns. *)
+
+(** {1:transforms Fourier transforms}
+
+    [c2c], [r2c] and [c2r] compute every case {!Nx_kernel.S} offers.
+
+    A {e line} is the points along the transformed axis at one index of the
+    others. Its bits depend on its points and its precision alone, whatever its
+    array's layout or batch. *)
+
+(** {2:transforms_bounds Bounds}
+
+    A line of [n] points is {e smooth} where [n] has no prime factor past 7.
+
+    Barring underflow and overflow, and to first order in [u], a transform [ŷ]
+    of [N] points, the product of the points along [axes], is within
+    [‖ŷ - y‖₂ <= E u √N ‖x‖₂] of the exact [y]. [u] is the unit roundoff of
+    [x]'s parts, and [‖x‖₂] the norm of [x], for a [c2r] √2 times its operand's.
+    [E] sums over [axes], for the [n] points along each:
+    - [5.35 log₂ n] for a smooth line, and [91 log₂ n + 236] for any other;
+    - along the last axis of even [n], the term of [n / 2] points, plus [11] for
+      an [r2c] and [20] for a [c2r]. *)
+
+(** {2:transforms_memory Memory}
+
+    A transform takes workspace of at most [3 m] complex points a line of the
+    axis that needs most, [m] being [n] for a smooth line and [4 n] for any
+    other. It takes none for lines of at most 512 points. A [c2r] along several
+    axes also takes a copy of its operand.
+
+    The host makes a line's tables, a constant of at most [9 n] complex points
+    and 3 KiB, on the calling thread, once nothing refuses the call. The call
+    that makes them waits for their upload. A line that is not smooth may take
+    time that grows as [n log n]. [d] keeps the 16 constants made last, of at
+    most 64 MiB together. One of more is made again at each call. A transform
+    raises [Stdlib.Out_of_memory] where the host lacks memory for a table.
+
+    A transform's words grow with its axes and its lines' points. *)
 
 include Nx_kernel.S
 
