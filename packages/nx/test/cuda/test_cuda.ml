@@ -2130,12 +2130,14 @@ let past_memory g () =
     ~acc:(D.code D.Float32) ()
 
 (* Out of memory raises: the plan never declines a call for want of it. *)
-let scratch_out_of_memory () =
+let raises_past_memory g =
   raises_match
     (function
       | Rig.Out_of_memory (_, bytes) -> bytes = 1 lsl 36
       | _ -> false)
-    (past_memory (S.gpu ()))
+    (past_memory g)
+
+let scratch_out_of_memory () = raises_past_memory (S.gpu ())
 
 (* Calls *)
 
@@ -2246,26 +2248,13 @@ let calls_keep_nothing () =
   equal ~msg:"the destination's buffer outlives the call" bool false
     (Weak.check weak 0)
 
-(* [packed_split] with [a] in host memory, which the GPU's submit refuses
-   once the call has planned its launch. *)
-let on_the_host g () =
-  let a, b, init, y, _ = contract g packed_split () in
-  let host = Rig.Buffer.create Rig.host (Rig.Buffer.length a.S.buffer) in
-  ignore
-    (S.contract g ~a:{ a with S.buffer = host } ~b ?init ~y
-       ~batch:[ (0, 0) ]
-       ~contracting:[ (2, 2) ]
-       ~acc:(code packed_split.acc) ())
-
-(* A call that raises from its submit keeps nothing of it, so the warm calls
-   after it allocate as many words as before it. *)
+(* A call that raises once it is planned, as it takes its scratch, keeps nothing
+   of it, so the warm calls after it allocate as many words as before it. *)
 let after_a_raise () =
   let g = S.gpu () in
   let _, _, _, _, p = contract g packed_split () in
   let before = warm_words g ~count:64 p in
-  raises_match
-    (function Invalid_argument _ -> true | _ -> false)
-    (on_the_host g);
+  raises_past_memory g;
   let after = warm_words g ~count:64 p in
   equal ~msg:"words for 64 calls after a raise" int before after
 
