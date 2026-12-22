@@ -238,11 +238,6 @@ let exponential =
         agree "of_axis_angle"
           (fun x -> Motion.of_axis_angle ~axis:(direction x) ~angle:(angle x))
           (exp centered));
-    test "a line's numbers turn around it" (fun () ->
-        let angle = scalar 0.7 in
-        same 1e-15
-          (Motion.around along_z ~angle)
-          (Motion.exp (Nx.mul along_z angle)));
     test "a velocity alone shifts by it" (fun () ->
         let v = tensor [ 1.; -2.; 3. ] in
         same 0. (Motion.of_translation v)

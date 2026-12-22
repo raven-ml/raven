@@ -145,6 +145,22 @@ val far : string -> (float -> rounds -> unit) -> Windtrap.test
 (** [far name f] is a test of [f distance (rounds distance)] at a distance of
     10, of 100 and of 1000. *)
 
+type map = { f : 'b. (float, 'b, Nx.host) Nx.t -> (float, 'b, Nx.host) Nx.t }
+
+val holds_in_float32 :
+  string ->
+  map ->
+  sizes:(float, Nx.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.float64_elt, Nx.host) Nx.t ->
+  unit
+(** [holds_in_float32 msg f ~sizes x] asserts that [f] and its derivatives at
+    [x] are the same in float32 as in float64, to 1e-4 of the greatest. A
+    derivative by a number of [x] is taken times its size in [sizes]. *)
+
+val corners : string -> (size:float -> factor:float -> unit) -> Windtrap.test
+(** [corners name f] is a test of [f] at the ends of the range of a length and
+    of a factor on an object's numbers. *)
+
 val close :
   ?msg:string ->
   float ->

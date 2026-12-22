@@ -254,6 +254,25 @@ let rounding =
         equal ~msg:"apart" (pair int64 int64) (0L, 0L) (meets s.apart));
   ]
 
+(* At the ends of float32's range *)
+
+let range =
+  let read part { f } =
+    corners ("normalize keeps the " ^ part) (fun ~size ~factor ->
+        let c = circle (size *: (0.1, 0.2, -0.3)) (1., 2., 2.) size in
+        (* What the ten numbers grow as. *)
+        let l = size and l2 = size *. size in
+        let sizes = tensor [ l; l; l2; 1.; l; l2; 1.; l2; 1.; l ] in
+        let f x = f (Circle.normalize x) in
+        holds_in_float32 part { f } ~sizes:(Nx.mul_s sizes factor)
+          (Nx.mul_s c factor))
+  in
+  [
+    read "center" { f = Circle.center };
+    read "normal" { f = Circle.normal };
+    read "radius" { f = Circle.radius };
+  ]
+
 let () =
   exit
     (run "hvel circle"
@@ -262,4 +281,5 @@ let () =
          group "distance" distances;
          group "normalize" normalizing;
          group "rounding" rounding;
+         group "range of float32" range;
        ])

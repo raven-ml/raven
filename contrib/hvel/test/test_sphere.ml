@@ -332,6 +332,44 @@ let rounding =
         close ~msg:"radius" (d *. d /. 2.) (Sphere.radius x) s.radius);
   ]
 
+(* At the ends of float32's range *)
+
+(* The circle where two spheres of one size cross, by the ten numbers of both,
+   each at its own factor. *)
+let range =
+  let numbers size = tensor [ size; size; size; size *. size; 1. ] in
+  let read part { f } =
+    corners ("the circle's " ^ part) (fun ~size ~factor ->
+        let ball c r k = Nx.mul_s (sphere (size *: c) (size *. r)) k in
+        let spheres k =
+          Nx.concatenate ~axis:0
+            [ ball (0.1, 0.2, 0.) 1. factor; ball (0.9, 0.3, 0.4) 0.8 k ]
+        in
+        let sizes k =
+          Nx.concatenate ~axis:0
+            [ Nx.mul_s (numbers size) factor; Nx.mul_s (numbers size) k ]
+        in
+        let meet x =
+          Sphere.meet (Nx.slice [ Nx.R (0, 5) ] x) (Nx.slice [ Nx.R (5, 10) ] x)
+        in
+        let f x =
+          let ~circle, ~hit:_ = meet x in
+          f circle
+        in
+        List.iter
+          (fun k ->
+            let msg = Printf.sprintf "with a factor of %g" k in
+            let ~hit, .. = meet (single (spheres k)) in
+            is_hit ~msg true hit;
+            holds_in_float32 msg { f } ~sizes:(sizes k) (spheres k))
+          [ factor; 1. /. factor ])
+  in
+  [
+    read "center" { f = Circle.center };
+    read "normal" { f = Circle.normal };
+    read "radius" { f = Circle.radius };
+  ]
+
 let () =
   exit
     (run "hvel sphere"
@@ -341,4 +379,5 @@ let () =
          group "inner_product" products;
          group "meet" meetings;
          group "rounding" rounding;
+         group "range of float32" range;
        ])

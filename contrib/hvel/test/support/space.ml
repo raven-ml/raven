@@ -196,6 +196,29 @@ let far name f =
   cases name [ 10.; 100.; 1000. ] ~id:string_of_float (fun distance ->
       f distance (rounds distance))
 
+type map = { f : 'b. (float, 'b, Nx.host) Nx.t -> (float, 'b, Nx.host) Nx.t }
+
+let holds_in_float32 msg { f } ~sizes x =
+  let single = Nx.cast Nx.float32 x in
+  let double = Nx.cast f64 single in
+  let most x = Nx.item [] (Nx.max (Nx.abs x)) in
+  let error expected x =
+    most (Nx.sub (Nx.cast f64 x) expected) /. most expected
+  in
+  let holds what error =
+    at_most ~msg:(msg ^ ", " ^ what) float_exact ~than:1e-4 error
+  in
+  holds "value" (error (f double) (f single));
+  let by_size j = Nx.mul (Nx.cast f64 j) sizes in
+  holds "derivatives"
+    (error (by_size (Rune.jacrev' f double)) (by_size (Rune.jacrev' f single)))
+
+let corners name f =
+  let id (size, factor) = Printf.sprintf "size %g, factor %g" size factor in
+  cases name ~id
+    [ (1e-6, 1e-6); (1e-6, 1e6); (1e6, 1e-6); (1e6, 1e6) ]
+    (fun (size, factor) -> f ~size ~factor)
+
 let close ?(msg = "error") n x y =
   let { Nx.Dtype.epsilon; _ } = Nx.Dtype.float_format Nx.float32 in
   at_most ~msg float_exact ~than:(n *. epsilon) (median_error x y)
