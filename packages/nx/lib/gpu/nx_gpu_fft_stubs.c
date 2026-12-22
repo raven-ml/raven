@@ -3,10 +3,9 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The tables of the transforms' plans (fft.ml, kernels.h's Fourier
-   transforms): roots of unity, Bluestein's chirp and kernel, Rader's
-   kernel and logarithms, returned as bigarrays of their bytes, complex
-   numbers of two floats or two doubles.
+/* The tables of fft_tables.mli: roots of unity, Bluestein's chirp and
+   kernel, Rader's kernel and logarithms, returned as bigarrays of their
+   bytes, complex numbers of two floats or two doubles.
 
    Each is computed in double-double arithmetic from IEEE double
    additions, multiplications and divisions alone, compiled without
@@ -131,8 +130,8 @@ static void sincos_dd(dd t, dd *s, dd *c) {
 }
 
 /* e^(-2πi k/n), n < 2^51: the angle within its quarter turn taken from
-   the nearer end, then turned by whole quarters, so that it is exact at
-   the multiples of n / 8. */
+   the nearer end, then turned by whole quarters, so that the angle is
+   exact at the multiples of n / 8 and the root at those of n / 4. */
 static cdd omega(uint64_t k, uint64_t n) {
   static const dd half_pi = {1.5707963267948966, 6.123233995736766e-17};
   k %= n;
@@ -286,8 +285,8 @@ static value bigbytes(byte *b, int64_t bytes) {
 /* Tables */
 
 /* ω_n^(start + i step) for i < count. */
-CAMLprim value nx_cuda_fft_roots(value vf64, value vn, value vstart, value vstep,
-                                 value vcount) {
+CAMLprim value nx_gpu_fft_roots(value vf64, value vn, value vstart, value vstep,
+                                value vcount) {
   int f64 = Bool_val(vf64);
   uint64_t n = Long_val(vn), start = Long_val(vstart), step = Long_val(vstep);
   int64_t count = Long_val(vcount);
@@ -315,7 +314,7 @@ static int chirp_of(cdd *w, int64_t n) {
   return 1;
 }
 
-CAMLprim value nx_cuda_fft_chirp(value vf64, value vn) {
+CAMLprim value nx_gpu_fft_chirp(value vf64, value vn) {
   int f64 = Bool_val(vf64);
   int64_t n = Long_val(vn);
   cdd *w = malloc((size_t)n * sizeof *w);
@@ -332,7 +331,7 @@ CAMLprim value nx_cuda_fft_chirp(value vf64, value vn) {
 /* Bluestein's kernel for n points convolved at m >= 2n - 2: the transform
    B of b, b_j = b_(m-j) = conj w_j for j < n and 0 between, divided by
    m. */
-CAMLprim value nx_cuda_fft_bluestein(value vf64, value vn, value vm) {
+CAMLprim value nx_gpu_fft_bluestein(value vf64, value vn, value vm) {
   int f64 = Bool_val(vf64);
   int64_t n = Long_val(vn), m = Long_val(vm);
   cdd *a = calloc((size_t)m, sizeof *a), *out = malloc((size_t)m * sizeof *out);
@@ -365,7 +364,7 @@ static int64_t powmod(int64_t b, int64_t e, int64_t n) {
 /* Rader's tables for a prime n < 2^31 whose m = n - 1 is 7-smooth, g the
    least primitive root: the transform of b_s = ω_n^(g^-s), s < m, divided
    by m, and the discrete logarithms lg[g^s mod n] = s as int32. */
-CAMLprim value nx_cuda_fft_rader(value vf64, value vn) {
+CAMLprim value nx_gpu_fft_rader(value vf64, value vn) {
   CAMLparam2(vf64, vn);
   CAMLlocal3(pair, kernel, logs);
   int f64 = Bool_val(vf64);

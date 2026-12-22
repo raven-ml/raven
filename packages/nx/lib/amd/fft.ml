@@ -86,19 +86,7 @@ module A = Nx_array
 module L = Nx_array.Layout
 module D = Nx_array.Dtype
 module K = Kernels
-
-type bigbytes =
-  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
-
-external roots : bool -> int -> int -> int -> int -> bigbytes
-  = "nx_amd_fft_roots"
-
-external chirp_table : bool -> int -> bigbytes = "nx_amd_fft_chirp"
-
-external bluestein_table : bool -> int -> int -> bigbytes
-  = "nx_amd_fft_bluestein"
-
-external rader_tables : bool -> int -> bigbytes * bigbytes = "nx_amd_fft_rader"
+module T = Nx_gpu.Fft_tables
 
 (* Widths *)
 
@@ -220,7 +208,7 @@ type plan = {
   rlog : int;
   key : string;
   length : int;
-  bytes : unit -> bigbytes;
+  bytes : unit -> T.bigbytes;
 }
 
 let is_prime n =
@@ -286,7 +274,7 @@ let bluestein ~f64 n =
 
 (* A plan's tables as they are laid out: their bytes, and how to write
    each into the plan's bytes. *)
-type tables = { mutable size : int; mutable fills : (bigbytes -> unit) list }
+type tables = { mutable size : int; mutable fills : (T.bigbytes -> unit) list }
 
 (* The offset of a table of [len] bytes, on 256 bytes past the others. *)
 let reserve t len =
@@ -294,7 +282,7 @@ let reserve t len =
   t.size <- at + len;
   at
 
-let blit dst at (b : bigbytes) =
+let blit dst at (b : T.bigbytes) =
   Bigarray.Array1.blit b (Bigarray.Array1.sub dst at (Bigarray.Array1.dim b))
 
 (* The offset of a table of [len] bytes that [make] makes. *)
@@ -309,8 +297,9 @@ let two_tables t ~f64 n =
   let rec log2 b = if 1 lsl b < n then log2 (b + 1) else b in
   let bits = (log2 0 + 1) / 2 in
   let nl = 1 lsl bits and nh = (n + (1 lsl bits) - 1) lsr bits in
-  let lo = add t (nl * cplx f64) (fun () -> roots f64 n 0 1 nl) in
-  let hi = add t (nh * cplx f64) (fun () -> roots f64 n 0 nl nh) in
+  let roots step count () = T.roots ~f64 n ~start:0 ~step ~count in
+  let lo = add t (nl * cplx f64) (roots 1 nl) in
+  let hi = add t (nh * cplx f64) (roots nl nh) in
   (lo, hi, bits)
 
 let make_plan n ~f64 ~real =
@@ -320,7 +309,7 @@ let make_plan n ~f64 ~real =
     else if (not real) && rader_ok ~f64 n then begin
       let kernel = reserve t ((n - 1) * cplx f64) and logs = reserve t (4 * n) in
       let fill dst =
-        let k, l = rader_tables f64 n in
+        let k, l = T.rader ~f64 n in
         blit dst kernel k;
         blit dst logs l
       in
@@ -329,8 +318,8 @@ let make_plan n ~f64 ~real =
     end
     else begin
       let m = bluestein ~f64 n in
-      let chirp = add t (n * cplx f64) (fun () -> chirp_table f64 n) in
-      let bspec = add t (m * cplx f64) (fun () -> bluestein_table f64 n m) in
+      let chirp = add t (n * cplx f64) (fun () -> T.chirp ~f64 n) in
+      let bspec = add t (m * cplx f64) (fun () -> T.bluestein ~f64 ~n ~m) in
       (Bluestein m, m, chirp, bspec, 0)
     end
   in
@@ -346,7 +335,8 @@ let make_plan n ~f64 ~real =
     List.map
       (fun l ->
         let count = if l mod 2 = 0 then l / 2 else l in
-        (l, add t (count * cplx f64) (fun () -> roots f64 l 0 1 count)))
+        let roots () = T.roots ~f64 l ~start:0 ~step:1 ~count in
+        (l, add t (count * cplx f64) roots))
       ls
   in
   let glo, ghi, g_bits =

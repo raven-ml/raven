@@ -1,0 +1,6 @@
+; The tables of the private library nx_gpu, on the host, without a GPU.
+
+(test
+ (name test_fft_tables)
+ (package nx)
+ (libraries nx_gpu windtrap))

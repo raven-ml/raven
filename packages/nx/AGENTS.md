@@ -14,8 +14,10 @@ raven exchanges `Nx.t` values and `Nx.Ptree` structures.
 - `nx.cpu` computes on memory the host addresses, `nx.cuda` on NVIDIA
   GPUs of sm_89, `nx.amd` on AMD GPUs of RDNA4 and `nx.metal` on Apple
   GPUs of the Apple7 family or later. No kernel library uses another's
-  code. A GPU set computes eagerly when `Nx.devices` mints it with
-  `~kernels`; other sets of GPUs compute under `Rune.jit`.
+  code; `nx.cuda` and `nx.amd` share `lib/gpu` (`nx_gpu`): device headers
+  each compiles into its own code object, and the Fourier transforms'
+  tables, made on the host. A GPU set computes eagerly when `Nx.devices`
+  mints it with `~kernels`; other sets of GPUs compute under `Rune.jit`.
 - `nx.cuda`'s device code is compiled into committed sm_89 cubins:
   regenerate them with `uv run packages/nx/lib/cuda/kernels/gen.py`, check
   them with `--check`.

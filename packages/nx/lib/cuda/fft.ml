@@ -86,19 +86,7 @@ module A = Nx_array
 module L = Nx_array.Layout
 module D = Nx_array.Dtype
 module K = Kernels
-
-type bigbytes =
-  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
-
-external roots : bool -> int -> int -> int -> int -> bigbytes
-  = "nx_cuda_fft_roots"
-
-external chirp_table : bool -> int -> bigbytes = "nx_cuda_fft_chirp"
-
-external bluestein_table : bool -> int -> int -> bigbytes
-  = "nx_cuda_fft_bluestein"
-
-external rader_tables : bool -> int -> bigbytes * bigbytes = "nx_cuda_fft_rader"
+module T = Nx_gpu.Fft_tables
 
 (* Widths *)
 
@@ -278,18 +266,20 @@ let bluestein ~f64 n =
     List.fold_left cheapest (0, infinity)
       (List.sort Int.compare (smooth_between lo (2 * lo)))
   in
-  (m, bluestein_table f64 n m)
+  (m, T.bluestein ~f64 ~n ~m)
 
 (* w_n^m = lo[m mod 2^bits] hi[m >> bits]: the two tables and [bits]. *)
 let two_tables ~f64 n =
   let rec log2 b = if 1 lsl b < n then log2 (b + 1) else b in
   let bits = (log2 0 + 1) / 2 in
   let nl = 1 lsl bits in
-  (roots f64 n 0 1 nl, roots f64 n 0 nl ((n + nl - 1) / nl), bits)
+  ( T.roots ~f64 n ~start:0 ~step:1 ~count:nl,
+    T.roots ~f64 n ~start:0 ~step:nl ~count:((n + nl - 1) / nl),
+    bits )
 
 let make_plan device n ~f64 ~real =
   let tables = ref [] and size = ref 0 in
-  let add (b : bigbytes) =
+  let add (b : T.bigbytes) =
     let at = (!size + 255) land lnot 255 in
     tables := (at, b) :: !tables;
     size := at + Bigarray.Array1.dim b;
@@ -298,12 +288,12 @@ let make_plan device n ~f64 ~real =
   let how, l1, chirp, bspec, rlog =
     if smooth n then (Smooth, n, 0, 0, 0)
     else if (not real) && rader_ok ~f64 n then begin
-      let kernel, logs = rader_tables f64 n in
+      let kernel, logs = T.rader ~f64 n in
       (Rader, n - 1, 0, add kernel, add logs)
     end
     else begin
       let m, kernel = bluestein ~f64 n in
-      let chirp = add (chirp_table f64 n) in
+      let chirp = add (T.chirp ~f64 n) in
       (Bluestein m, m, chirp, add kernel, 0)
     end
   in
@@ -317,7 +307,9 @@ let make_plan device n ~f64 ~real =
   in
   let tw =
     List.map
-      (fun l -> (l, add (roots f64 l 0 1 (if l mod 2 = 0 then l / 2 else l))))
+      (fun l ->
+        let count = if l mod 2 = 0 then l / 2 else l in
+        (l, add (T.roots ~f64 l ~start:0 ~step:1 ~count)))
       ls
   in
   let glo, ghi, g_bits =
