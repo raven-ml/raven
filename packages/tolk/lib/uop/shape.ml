@@ -2291,7 +2291,12 @@ let symbolic_simple =
                 if (not (weak x)) && Value.(vmin x <= zero && zero <= vmax x)
                 then None
                 else Some (const_v x one));
-            rule Upat.(var "x" // int 1) (fun m -> Some (m "x"));
+            rule
+              (Upat.v
+                 ~op:(ops [ Op.Div; Op.Truncdiv ])
+                 ~src:Upat.[ var "x"; int 1 ]
+                 ())
+              (fun m -> Some (m "x"));
             rule
               Upat.(var ~dtype:signed "x" // int (-1))
               (fun m -> Some (neg (m "x")));

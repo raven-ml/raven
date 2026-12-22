@@ -303,6 +303,7 @@ let invalid_values =
 let identities =
   let p = var "p" 1 8 in
   let n = Shape.param 5 Dtype.Int32 in
+  let signed = var ~dtype:Int32 "s" (-8) 8 in
   group "identities"
     [
       cases "x + 0, x lxor 0, x lor 0, x lsl 0, x lsr 0, x * 1 and x // 1 are x"
@@ -316,6 +317,9 @@ let identities =
           ("a * 1", Ops.O.(a * int 1), a);
           ("1 * a", Ops.O.(int 1 * a), a);
           ("a // 1", Ops.O.(a // int 1), a);
+          ("a truncdiv 1", Ops.(alu a Truncdiv [ int 1 ]), a);
+          ("s // 1", Ops.O.(signed // int 1), signed);
+          ("s truncdiv 1", Ops.(alu signed Truncdiv [ int 1 ]), signed);
         ]
         folds;
       test "a float x + -0. is x" (fun () -> folds_to Ops.O.(f + float (-0.)) f);

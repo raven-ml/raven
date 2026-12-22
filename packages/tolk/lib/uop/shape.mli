@@ -766,16 +766,17 @@ val symbolic_simple : (unit, Ops.t) Ops.Pattern_matcher.t
       reduction's identity where it fails; a store to an invalid index does
       nothing, and a load from one is its alternative value, or [0];
     - {b identities}: [x + 0], [x lxor 0], [x lor 0], [x lsl 0], [x lsr 0],
-      [x * 1] and [x // 1] are [x], a float [x + 0] only for [-0.]; [x // -1] is
-      [-x] for a signed or weak [x]; [x // x] is [1] for a weak [x], and for a
-      committed [x] where its bounds hold no [0]; [(x lxor y) lxor y] is [x] for
-      a weak [y]; [(x % y) % y] is [x % y]; a boolean [x land c] and [x lor c]
-      with [c] constant are [x] or [c]; [x = true], [x <> false], a double
-      negation, [where x true false] and an idempotent operation of [x] with
-      itself are [x]; [where x false true] is the negation of [x]; a boolean
-      cast to an integer and equal to [0] or [1] is the boolean's negation or
-      the boolean, and to any other integer [false], and unequal the negation of
-      that; the truncation of an integer or a boolean is itself;
+      [x * 1] is [x], and so is [x // 1], rounded down or towards zero; a float
+      [x + 0] is [x] only for [-0.]; [x // -1] is [-x] for a signed or weak [x];
+      [x // x] is [1] for a weak [x], and for a committed [x] where its bounds
+      hold no [0]; [(x lxor y) lxor y] is [x] for a weak [y]; [(x % y) % y] is
+      [x % y]; a boolean [x land c] and [x lor c] with [c] constant are [x] or
+      [c]; [x = true], [x <> false], a double negation, [where x true false] and
+      an idempotent operation of [x] with itself are [x]; [where x false true]
+      is the negation of [x]; a boolean cast to an integer and equal to [0] or
+      [1] is the boolean's negation or the boolean, and to any other integer
+      [false], and unequal the negation of that; the truncation of an integer or
+      a boolean is itself;
     - {b recombination}: in a weak integer sum, [(b % d) * m] and a term
       [q * (d * m)], where [q] is [b' // d] for some [b'] congruent to [b]
       modulo [d] up to constants, recombine into [b' * m]; where [q] is
