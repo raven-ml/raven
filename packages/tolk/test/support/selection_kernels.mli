@@ -214,6 +214,13 @@ val counting_apart : threads:int -> held:int -> Ops.t
     [i * held] on, [(x lxor j) + r]; each run of the loop adds [r]. The buffer 0
     gets this sum and the step's elements, added. *)
 
+val holding : threads:int -> held:int -> Ops.t
+(** [holding ~threads ~held] is a kernel of one group of [threads] threads. Each
+    sums its [held] elements of the buffer 1, from [held] times its index on,
+    and stores in the buffer 0 the product of that sum and of each element
+    [lxor] the sum: it holds them all at once. The more threads, the fewer
+    registers a GPU has for each. *)
+
 val scalars : Ops.t
 (** [scalars] selects, divides and converts scalars. *)
 

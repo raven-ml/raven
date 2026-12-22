@@ -526,6 +526,22 @@ let sums_staged_rows m () =
     (floats 4 (fun i -> (128 * i) + 56))
     (List.assoc 0 (m.run (compile m k) buffers))
 
+(* Threads whose values a large group leaves no registers for. *)
+let holds_apart m (threads, held) =
+  let value k = (k * 7919 mod 1009) - 500 in
+  let ints n f = Array.init n (fun k -> of_int Int32 (f k)) in
+  let want t =
+    let own = List.init held (fun k -> value ((t * held) + k)) in
+    let sum = List.fold_left ( + ) 0 own in
+    List.fold_left (fun s x -> s * (x lxor sum)) sum own
+  in
+  let out =
+    m.run
+      (compile m (holding ~threads ~held))
+      [ (1, ints (threads * held) value) ]
+  in
+  equal (array Dtypes.value) (ints threads want) (List.assoc 0 out)
+
 let refuses_to_call m (_, k) =
   raises_match (Exn.invalid_arg ~sub:" has no instruction for") (fun () ->
       compile m k)
@@ -593,3 +609,13 @@ let tests m =
     cases "raises Invalid_argument on a call with" ~id:fst uncallable
       (refuses_to_call m);
   ]
+  @
+  if List.for_all (( = ) 1) m.threads then []
+  else
+    [
+      cases "a group's threads each hold values"
+        ~id:(fun (threads, held) ->
+          Printf.sprintf "%d threads, %d" threads held)
+        [ (128, 300); (320, 190); (512, 200); (1024, 120) ]
+        (holds_apart m);
+    ]

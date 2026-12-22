@@ -2277,6 +2277,19 @@ let counting_apart ~threads ~held =
   let stored = List.fold_left Ops.add total own in
   sink ~opts "counting_apart" [ Ops.end_ (Ops.store out stored) [ i ] ]
 
+let holding ~threads ~held =
+  let thread = Ops.range ~axis_type:Local (Int threads) [ 0 ] in
+  let own k =
+    let place = Ops.O.((thread * int held) + int k) in
+    Ops.load (at (buffer 1 (threads * held) Int32) place) []
+  in
+  let own = List.init held own in
+  let sum = List.fold_left Ops.add (i32 0) own in
+  let mixed x = Ops.alu x Xor [ sum ] in
+  let out = List.fold_left (fun s x -> Ops.mul s (mixed x)) sum own in
+  let store = Ops.store (at (buffer 0 threads Int32) thread) out in
+  sink "holding" [ Ops.end_ store [ thread ] ]
+
 (* A selection by a compare, a division and a conversion of scalars. *)
 let scalars =
   let i = range 10 in
