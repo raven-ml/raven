@@ -18,6 +18,13 @@ val capability : Helpers.Target.t -> int
 
     Raises [Invalid_argument] if its architecture names none. *)
 
+val async_bytes : Ops.t -> int option
+(** [async_bytes u] is the bytes that [u] copies while its thread goes on, where
+    a renderer that has [async_copy] writes it so: a store to shared memory of
+    all that a load from global memory reads, 8 or 16 bytes, which is not gated
+    or is zeros where its gate fails. A barrier of a kernel with one waits for
+    the thread's copies, then for the workgroup. *)
+
 val renderer :
   name:string ->
   async_copy:bool ->
@@ -31,4 +38,6 @@ val renderer :
   Helpers.Target.t ->
   Renderer.t
 (** [renderer ... target] is the renderer of [target] with these fields
-    ({!Renderer.t}), and those that follow from its capability. *)
+    ({!Renderer.t}), and those that follow from its capability. One without
+    [async_copy] stages the operands of a contraction otherwise, and so may
+    order its sums otherwise. *)

@@ -5,6 +5,8 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
+open Ops
+
 (* sm_89's facts are an RTX 5000 Ada's: its 100 SMs, and a copy's least trip
    from memory, 0.32 us, times one SM's peak fill, 44 GB/s, which is 14080 bytes
    (a microbenchmark of one-stage cp.async copies of 16 bytes on a small grid,
@@ -39,6 +41,40 @@ let capability (target : Helpers.Target.t) =
       match Setting.parse_int (String.sub target.arch 3 (n - 3)) with
       | Some v -> v
       | None -> refuse ())
+
+(* Whether [u] is [+0], or a vector of them: the zero bits a copy that ignores
+   its source writes. *)
+let is_zero u =
+  let zero c =
+    (is Op.Const c || (is Op.Cast c && is Op.Const (nth c 0)))
+    &&
+    match value c with
+    | `Int z -> Bigint.(equal z zero)
+    | `Float f -> f = 0. && not (Float.sign_bit f)
+    | _ -> false
+  in
+  zero u || (is Op.Stack u && List.for_all zero (src u))
+
+let async_bytes u =
+  match (op u, src u) with
+  | Op.Store, [ bidx; var ]
+    when addrspace bidx = Some Dtype.Local && is Op.Load var ->
+      let from = nth var 0 in
+      let bytes = Shape.max_numel bidx * Dtype.itemsize (dtype bidx) in
+      let zero_or_ungated =
+        match src var with
+        | [ _ ] -> true
+        | [ _; alt; _ ] -> is_zero alt
+        | _ -> false
+      in
+      if
+        addrspace from = Some Dtype.Global
+        && Shape.max_numel from = Shape.max_numel bidx
+        && List.mem bytes [ 8; 16 ]
+        && zero_or_ungated
+      then Some bytes
+      else None
+  | _ -> None
 
 let renderer ~name ~async_copy ~launch_members ?seeds ~extra_matcher
     ~code_for_op ~render ?isa ~compiler (target : Helpers.Target.t) =

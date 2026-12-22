@@ -2792,42 +2792,6 @@ let cuda_lang =
    other threads, a __syncthreads() is necessary after synchronizing with the
    LDGSTS completion mechanism"). *)
 
-(* Whether [u] is [+0], or a vector of them: the zero bits a copy that ignores
-   its source writes. *)
-let is_zero u =
-  let zero c =
-    (is Op.Const c || (is Op.Cast c && is Op.Const (nth c 0)))
-    &&
-    match value c with
-    | `Int z -> Bigint.(equal z zero)
-    | `Float f -> f = 0. && not (Float.sign_bit f)
-    | _ -> false
-  in
-  zero u || (is Op.Stack u && List.for_all zero (src u))
-
-(* The bytes [u] copies asynchronously, if it is such a store: of a whole load,
-   ungated or gated with a zero alternative. *)
-let async_bytes u =
-  match (op u, src u) with
-  | Op.Store, [ bidx; var ]
-    when addrspace bidx = Some Dtype.Local && is Op.Load var ->
-      let from = nth var 0 in
-      let bytes = max_numel bidx * Dtype.itemsize (dtype bidx) in
-      let zero_or_ungated =
-        match src var with
-        | [ _ ] -> true
-        | [ _; alt; _ ] -> is_zero alt
-        | _ -> false
-      in
-      if
-        addrspace from = Some Dtype.Global
-        && max_numel from = max_numel bidx
-        && List.mem bytes [ 8; 16 ]
-        && zero_or_ungated
-      then Some bytes
-      else None
-  | _ -> None
-
 (* The copy of [bytes]: [.cg] caches a 16-byte copy in L2 alone; an 8-byte copy
    has only [.ca], which caches in L1 too (PTX ISA §9.7.10.28.3.1: "cp-size can
    only be 4, 8 and 16", [.cg] takes 16). A store of 4 bytes, one value, stays a
@@ -2853,7 +2817,7 @@ let async_rewrite =
           (Upat.op ~name:"x" ~src:[ Upat.var "bidx"; Upat.var "var" ] Op.Store)
           (fun ctx m ->
             let var = m "var" in
-            match async_bytes (m "x") with
+            match Cuda_plan.async_bytes (m "x") with
             | None -> None
             | Some bytes ->
                 let ignore_src =
@@ -3054,7 +3018,7 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
       if not async_copy then []
       else
         List.filter
-          (fun n -> List.exists (fun u -> async_bytes u = Some n) all)
+          (fun n -> List.exists (fun u -> Cuda_plan.async_bytes u = Some n) all)
           [ 16; 8 ]
     in
     let l = if copies <> [] then cuda_async_lang else cuda_lang in
