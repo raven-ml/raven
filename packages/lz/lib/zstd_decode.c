@@ -143,12 +143,6 @@ static size_t header_size(uint8_t d) {
   return (single ? 0 : 1) + did_sizes[d & 3] + fcs_size;
 }
 
-static uint64_t le(const uint8_t *p, size_t n) {
-  uint64_t v = 0;
-  for (size_t i = 0; i < n; i++) v |= (uint64_t)p[i] << (8 * i);
-  return v;
-}
-
 /* Section 3.1.1.1: the header after its descriptor [d], at [h]. */
 static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
                             const uint8_t *h, struct lz_error *err) {
@@ -165,13 +159,13 @@ static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
     at++;
   }
   size_t did = did_sizes[d & 3];
-  if (le(h, did) != 0) return fail(st, err, LZ_UNSUPPORTED, at, dictionary);
+  if (lz_le(h, did) != 0) return fail(st, err, LZ_UNSUPPORTED, at, dictionary);
   h += did;
   at += did;
   size_t fcs = header_size(d) - (single ? 0 : 1) - did;
   st->sized = fcs > 0;
   st->fcs_at = at;
-  st->content_size = le(h, fcs) + (fcs == 2 ? 256 : 0);
+  st->content_size = lz_le(h, fcs) + (fcs == 2 ? 256 : 0);
   if (single) {
     window = st->content_size;
     if (window > st->window_max)
@@ -369,7 +363,7 @@ static enum lz_status step(struct lz_zstd_dec *st, struct lz_io *io,
         wrote = 0;
       }
       if (!take(st, io, 3, st->unit, &p)) return starved(io, final, err);
-      uint32_t h = lz_le24(p);
+      uint32_t h = (uint32_t)lz_le(p, 3);
       st->last = h & 1;
       st->block_type = (h >> 1) & 3;
       st->block_size = h >> 3;

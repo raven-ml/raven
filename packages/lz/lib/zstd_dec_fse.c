@@ -2,17 +2,12 @@
 
 #include "zstd_dec.h"
 
-/* [peek s n bit] is the 32 bits of [s] from bit [bit], read forward and
-   little-endian, with zeros past the [n] bytes. */
+/* [peek s n bit] is the 32 bits of [s] from bit [bit], in its [n] bytes,
+   read forward and little-endian, with zeros past them. */
 static uint32_t peek(const uint8_t *s, size_t n, size_t bit) {
   size_t i = bit >> 3;
-  uint64_t v = 0;
-  if (i + 8 <= n) {
-    v = lz_load_le64(s + i);
-  } else {
-    for (size_t k = 0; k < 8 && i + k < n; k++) v |= (uint64_t)s[i + k] << (8 * k);
-  }
-  return (uint32_t)(v >> (bit & 7));
+  size_t k = n - i < 8 ? n - i : 8;
+  return (uint32_t)(lz_le(s + i, k) >> (bit & 7));
 }
 
 static const char past[] = "FSE table description past the block";

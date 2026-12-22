@@ -453,9 +453,7 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   if (type == LIT_RAW || type == LIT_RLE) {
     size_t head = format == 1 ? 2 : format == 3 ? 3 : 1;
     if (n < head) return lz_zstd_malformed(f, s, header_past);
-    size_t size = format == 1   ? lz_load_le16(s) >> 4
-                  : format == 3 ? lz_le24(s) >> 4
-                                : (size_t)s[0] >> 3;
+    size_t size = (size_t)lz_le(s, head) >> (head == 1 ? 3 : 4);
     if (size > st->block_max) return lz_zstd_malformed(f, s, regen_big);
     if (type == LIT_RLE && n == head) return lz_zstd_malformed(f, s, rle_past);
     if (type == LIT_RAW && n - head < size)
@@ -484,8 +482,7 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   static const uint8_t bits[4] = {10, 10, 14, 18};
   size_t head = heads[format];
   if (n < head) return lz_zstd_malformed(f, s, header_past);
-  uint64_t h = format < 2 ? lz_le24(s) : lz_load_le32(s);
-  if (format == 3) h |= (uint64_t)s[4] << 32;
+  uint64_t h = lz_le(s, head);
   size_t mask = ((size_t)1 << bits[format]) - 1;
   size_t size = (size_t)(h >> 4) & mask;
   size_t csize = (size_t)(h >> (4 + bits[format])) & mask;

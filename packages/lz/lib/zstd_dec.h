@@ -23,8 +23,12 @@
 #include "zstd.h"
 #include "zstd_format.h"
 
-static inline uint32_t lz_le24(const uint8_t *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
+/* [lz_le p n] is the [n] bytes at [p], at most 8, little-endian. */
+static inline uint64_t lz_le(const uint8_t *p, size_t n) {
+  if (n == 8) return lz_load_le64(p);
+  uint64_t v = 0;
+  for (size_t i = 0; i < n; i++) v |= (uint64_t)p[i] << (8 * i);
+  return v;
 }
 
 /* Backward bit reader
@@ -50,19 +54,11 @@ struct lz_bits {
 static inline bool lz_bits_init(struct lz_bits *b, const uint8_t *s,
                                 size_t n) {
   if (n == 0 || s[n - 1] == 0) return false;
-  unsigned mark = 8 - lz_high_bit(s[n - 1]);
+  size_t k = n < 8 ? n : 8;
   b->start = s;
-  if (n >= 8) {
-    b->p = s + n - 8;
-    b->c = lz_load_le64(b->p);
-    b->used = mark;
-    return true;
-  }
-  uint64_t c = 0;
-  for (size_t i = 0; i < n; i++) c |= (uint64_t)s[i] << (8 * i);
-  b->p = s;
-  b->c = c;
-  b->used = mark + 8 * (unsigned)(8 - n);
+  b->p = s + n - k;
+  b->c = lz_le(b->p, k);
+  b->used = 8 * (unsigned)(8 - k) + 8 - lz_high_bit(s[n - 1]);
   return true;
 }
 
