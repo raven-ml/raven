@@ -1355,6 +1355,28 @@ let routine ~gpu x ~batch body =
       | exception (Decline | Contract.Decline | Moves.Over_budget) ->
           Error A.Declined)
 
+(* Workspace
+
+   nx_metal.mli bounds what each routine takes, from these pieces a matrix.
+
+   cholesky: its flag, and at complex64 each update's copy of L21, at most n x
+   32.
+
+   lu: a panel over p <= ⌈m / 128⌉ groups, of at most (64 + 1) 4 or (32 + 1) 8
+   bytes a row of tile, 16 of positions, and 2 slots of at most 288 bytes a
+   group. Its products copy less.
+
+   solve_triangular: its flag, and a product's copies of its n1 x n2 part of a,
+   n1 + n2 <= n, and of n1 rows of b where it has at most 16 columns.
+
+   qr, with w = min(k, 128): a's copy, m x n; τ, V and T, at most 3 w m; then
+   the most of three. A panel takes its tile and partials. An update takes two
+   pieces of w x c, its copy of V, and its sums over at most min(64, ⌈m / 128⌉)
+   ranges. A block's T takes its Gram blocks, whose sums take at most min(64, ⌈m
+   / 16⌉) ranges of w x 32.
+
+   A piece starts on 256 bytes, and at most 10 are held at once. *)
+
 (* Each routine's operands: its destinations, then its loads. *)
 
 let cholesky ~gpu (t : Nx_kernel.triangle) (xs : O.t) =

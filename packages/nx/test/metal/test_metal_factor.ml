@@ -1115,6 +1115,182 @@ let law_over_budget c =
   cover "a solve past the leaf, whose first step is the contraction's copy"
     (c.n > leaf c)
 
+(* Workspace *)
+
+(* How an operand's matrices lie: C-contiguous; transposed; of every other
+   element; or of batch axes that no one stride reaches, exchanged or the first
+   repeating the matrices of the second. *)
+type lay = C_order | Columns | Every_other | Exchanged | Repeated
+
+(* Matrices of [m] x [n], a solve's of order [n] and [r] right-hand sides, at
+   [b0] x [b1] batch indices. *)
+type extents = {
+  e_dt : D.any;
+  b0 : int;
+  b1 : int;
+  m : int;
+  e_n : int;
+  e_r : int;
+  lay : lay;
+  complete : bool;
+  upper : bool;
+  e_adjoint : bool;
+}
+
+let pp_extents ppf e =
+  Format.fprintf ppf "%a %dx%d of %dx%d, r %d, %s%s%s%s" pp_dtype e.e_dt e.b0
+    e.b1 e.m e.e_n e.e_r
+    (match e.lay with
+    | C_order -> "contiguous"
+    | Columns -> "transposed"
+    | Every_other -> "every other element"
+    | Exchanged -> "batch axes exchanged"
+    | Repeated -> "matrices repeated")
+    (if e.complete then ", complete" else "")
+    (if e.upper then ", upper" else "")
+    (if e.e_adjoint then ", adjoint" else "")
+
+(* The most elements of an array the law makes, 32 MiB at complex64. No plan
+   reads one, so their pages stay untouched. *)
+let most_elements = 1 lsl 22
+
+(* Extents on both sides of the leaves of 32 and 64, of a block of 128, of the
+   16 columns that a product exchanges, of the 512 rows from which a panel spans
+   groups and of the 1024 a QR's one launch and a block's update take. *)
+let extents =
+  let open Gen in
+  let sides =
+    [ 1; 2; 8; 9; 16; 17; 32; 33; 64; 65; 128; 129; 257; 512; 513; 1024; 1025 ]
+  in
+  let int_of = of_list ~pp:Format.pp_print_int in
+  with_pp pp_extents
+    (let* e_dt = of_list ~pp:pp_dtype [ D.Any D.Float32; D.Any D.Complex64 ] in
+     let* e_n = int_of sides in
+     let* m =
+       int_of
+         (List.filter
+            (fun m -> 2 * m * e_n <= most_elements)
+            (sides @ [ 4097; 40_000 ]))
+     in
+     let room = most_elements / (2 * e_n * Int.max m e_n) in
+     let* b0, b1 =
+       of_list
+         (List.filter
+            (fun (b0, b1) -> b0 * b1 <= Int.max 1 room)
+            [ (1, 1); (2, 1); (2, 3); (3, 5); (4, 4); (8, 8); (16, 9) ])
+     in
+     let* e_r = int_of [ 1; 2; 16; 17; 100 ] in
+     let* lay =
+       of_list [ C_order; Columns; Every_other; Exchanged; Repeated ]
+     in
+     let* complete = bool in
+     let* upper = bool in
+     let+ e_adjoint = bool in
+     { e_dt; b0; b1; m; e_n; e_r; lay; complete; upper; e_adjoint })
+
+(* Calls the draws reach too seldom: a QR whose meetings' sums take a stage of
+   their own, past 2,048 blocks of 256 rows; and copied operands past one launch
+   at each dtype, with products that exchange. *)
+let extents_examples =
+  let e =
+    {
+      e_dt = D.Any D.Float32;
+      b0 = 2;
+      b1 = 3;
+      m = 257;
+      e_n = 129;
+      e_r = 16;
+      lay = Exchanged;
+      complete = true;
+      upper = true;
+      e_adjoint = false;
+    }
+  in
+  [
+    { e with b0 = 1; b1 = 1; m = 600_000; e_n = 3; lay = C_order };
+    e;
+    { e with lay = Repeated; e_adjoint = true };
+    { e with e_dt = D.Any D.Complex64; lay = Columns; complete = false };
+    { e with e_dt = D.Any D.Complex64; m = 33; e_n = 1025; b0 = 1; b1 = 1 };
+  ]
+
+(* An operand of [e]'s layout, of [rows] x [cols] matrices, on the host. *)
+let operand_of e ~rows ~cols =
+  let (D.Any dt) = e.e_dt in
+  let z = rows * cols in
+  let strides =
+    match e.lay with
+    | C_order -> [| e.b1 * z; z; cols; 1 |]
+    | Columns -> [| e.b1 * z; z; 1; rows |]
+    | Every_other -> [| 2 * e.b1 * z; 2 * z; 2 * cols; 2 |]
+    | Exchanged -> [| z; e.b0 * z; cols; 1 |]
+    | Repeated -> [| 0; z; cols; 1 |]
+  in
+  let l =
+    L.v ~strides:(Iarray.of_array strides)
+      (Iarray.of_array [| e.b0; e.b1; rows; cols |])
+  in
+  let memory = A.create Rig.host dt (Iarray.of_array [| snd (L.span l) |]) in
+  A.Any (A.v dt l (A.buffer memory))
+
+(* Whether an operand's batch axes merge into one strided axis. *)
+let merges e =
+  match e.lay with
+  | C_order | Columns | Every_other -> true
+  | Exchanged | Repeated -> e.b0 = 1 || e.b1 = 1
+
+(* nx_metal.mli's workspace: a factorisation's plan takes at most the bytes it
+   states, on the operands of [e]. Needs no GPU. *)
+let law_workspace e =
+  let n = e.e_n and m = e.m and r = e.e_r and nb = e.b0 * e.b1 in
+  let t = if is_complex e.e_dt then 8 else 4 in
+  let copied = not (merges e) in
+  let k = Int.min m n in
+  let ceil_div a b = (a + b - 1) / b in
+  let check name routine ops ~stated =
+    match plan_of routine ops with
+    | Error a ->
+        failf "%s: %s" name
+          (match a with A.Declined -> "declined" | _ -> "another answer")
+    | Ok None -> failf "%s: no plan" name
+    | Ok (Some (p : Plan.t)) ->
+        let held =
+          Array.fold_left
+            (fun sum s -> match s with Plan.Fresh b -> sum + b | _ -> sum)
+            p.workspace p.slots
+        in
+        let copies =
+          if copied then
+            t
+            * Array.fold_left
+                (fun s (A.Any x) -> s + L.numel (A.layout x))
+                0 ops
+          else 0
+        in
+        cover (name ^ " that takes workspace") (held > 0);
+        cover (name ^ " of a copied operand") copied;
+        at_most ~msg:name int ~than:((nb * stated) + copies + 4096) held
+  in
+  let triangle = if e.upper then Nx_kernel.Upper else Lower in
+  let square = operand_of e ~rows:n ~cols:n in
+  let matrix = operand_of e ~rows:m ~cols:n in
+  check "cholesky" (Cholesky triangle) [| square |]
+    ~stated:(4 + if is_complex e.e_dt then 32 * n * t else 0);
+  check "lu" Lu [| matrix |] ~stated:((288 * m) + 1024);
+  check "solve"
+    (Solve { triangle; adjoint = e.e_adjoint; unit_diagonal = false })
+    [| square; operand_of e ~rows:n ~cols:r |]
+    ~stated:((t * ((n * n / 4) + (n * Int.min r 16))) + 4);
+  let w = Int.min k 128 and c = Int.min (Int.max m n) 1024 in
+  let complete = e.complete && nb * m * m <= most_elements in
+  cover "a complete QR" complete;
+  cover "a QR of summed meetings" (m > 2048 * 256);
+  check "qr"
+    (Qr (if complete then Nx_kernel.Complete else Reduced))
+    [| matrix |]
+    ~stated:
+      (t * ((m * n) + (4 * w * m) + (w * c * (2 + Int.min 64 (ceil_div m 16)))))
+
 (* QR past one launch *)
 
 (* law_qr on every case, past one launch and of strided operands among them: a
@@ -1512,6 +1688,9 @@ let laws () =
           prop ~examples:deep_examples
             "a QR's tile lies in the group's memory only with its partials" deep
             law_placed;
+          prop ~examples:extents_examples
+            "a call takes at most the workspace the interface states" extents
+            law_workspace;
           prop "a call one of whose groups passes the budget declines" case
             law_over_budget;
           cases "a panel past its old limits computes, with the same bits"

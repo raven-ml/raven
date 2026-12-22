@@ -554,12 +554,19 @@
 
 (** {2:matrices_memory Memory}
 
-    [cholesky], [lu], [solve_triangular] and [qr] take workspace for their
-    panels and for the copies and sums of their products, which are
-    {{!section-contraction_memory}contractions}. An operand whose batch axes do
-    not merge into one strided axis, such as one that permutes them or repeats a
-    matrix along one of them, is copied there first, each matrix once an index
-    of the batch.
+    [cholesky], [lu], [solve_triangular] and [qr] take at most this workspace
+    for each matrix, in elements of its dtype and bytes:
+    - [cholesky]: 4 bytes and, at [complex64], [32 n] elements.
+    - [lu]: [288 m + 1,024] bytes.
+    - [solve_triangular], of [r] columns of [b]: [n² / 4 + n min(r, 16)]
+      elements and 4 bytes.
+    - [qr]: [m n + 4 w m + w c (2 + min(64, ⌈m / 16⌉))] elements, [w] being
+      [min(m, n, 128)] and [c] being [min(max(m, n), 1,024)].
+
+    An operand whose batch axes do not merge into one strided axis, such as one
+    that permutes them or repeats a matrix along one of them, is copied first,
+    into as many elements more, each matrix once an index of the batch.
+    Alignment adds at most 4 KiB a call.
 
     [d] keeps no submission of a routine of more than 8 launches, the spectral
     ones included. *)
