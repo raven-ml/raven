@@ -1,8 +1,9 @@
-(* isa.ml ISA CC...: prints the flags that compile ISA's checksum path, as
-   an S-expression for dune's :include, when the C compiler CC accepts
-   them on a use of every intrinsic the path's unit calls; else no flags,
-   and the unit compiles empty (lib/checksum_paths.h). The flags and
-   intrinsics postdate GCC 4.4 (PCLMULQDQ) to GCC 11 (AVX-VNNI).
+(* isa.ml ARCH CC...: writes for each checksum path the flags that compile it,
+   as an S-expression for dune's :include, in PATH_flags.sexp: when the path is
+   for ARCH and the C compiler CC accepts them on a use of every intrinsic the
+   path's unit calls; else no flags, and the unit compiles empty
+   (lib/checksum_paths.h). The flags and intrinsics postdate GCC 4.4 (PCLMULQDQ)
+   to GCC 11 (AVX-VNNI).
 
    gcc for Windows or Cygwin compiles an AVX2 path with
    -Wa,-muse-unaligned-vector-move too, or not at all. It keeps 32-byte
@@ -12,9 +13,11 @@
    (binutils 2.38) writes each aligned vector move as an unaligned one,
    which runs as fast on aligned data. *)
 
+(* Each path, its architecture, its flags and a use of its intrinsics. *)
 let isas =
   [
     ( "pclmul",
+      "amd64",
       [ "-msse4.1"; "-mpclmul" ],
       "#include <immintrin.h>\n\
        __m128i f(__m128i a, __m128i b, __m128i m) {\n\
@@ -22,6 +25,7 @@ let isas =
       \                         _mm_clmulepi64_si128(a, b, 0x11), m);\n\
        }\n" );
     ( "vpclmul",
+      "amd64",
       [ "-mavx2"; "-mpclmul"; "-mvpclmulqdq" ],
       "#include <immintrin.h>\n\
        __m128i f(__m256i a, __m256i b, __m128i x) {\n\
@@ -31,6 +35,7 @@ let isas =
       \                              _mm256_extracti128_si256(c, 1), 0x11);\n\
        }\n" );
     ( "avx2",
+      "amd64",
       [ "-mavx2" ],
       "#include <immintrin.h>\n\
        __m256i f(__m256i a, __m256i w) {\n\
@@ -38,12 +43,14 @@ let isas =
       \    _mm256_madd_epi16(_mm256_maddubs_epi16(a, w), _mm256_set1_epi16(1)));\n\
        }\n" );
     ( "vnni",
+      "amd64",
       [ "-mavx2"; "-mavxvnni" ],
       "#include <immintrin.h>\n\
        __m256i f(__m256i c, __m256i a, __m256i w) {\n\
       \  return _mm256_dpbusd_avx_epi32(c, a, w);\n\
        }\n" );
     ( "arm",
+      "arm64",
       [ "-march=armv8-a+crc+crypto" ],
       "#include <arm_acle.h>\n\
        #include <arm_neon.h>\n\
@@ -80,15 +87,20 @@ let compiles name cc flags source =
   ok
 
 let () =
-  let isa = Sys.argv.(1) in
+  let arch = Sys.argv.(1) in
   let cc = Array.to_list (Array.sub Sys.argv 2 (Array.length Sys.argv - 2)) in
-  let _, flags, source =
-    List.find (fun (name, _, _) -> name = isa) isas
+  let flags_of (isa, isa_arch, flags, source) =
+    if isa_arch <> arch then []
+    else
+      let flags =
+        if List.mem "-mavx2" flags && compiles isa cc [] windows_gcc then
+          flags @ [ unaligned ]
+        else flags
+      in
+      if compiles isa cc flags source then flags else []
   in
-  let flags =
-    if List.mem "-mavx2" flags && compiles isa cc [] windows_gcc then
-      flags @ [ unaligned ]
-    else flags
-  in
-  let ok = compiles isa cc flags source in
-  print_string (if ok then "(" ^ String.concat " " flags ^ ")" else "()")
+  List.iter
+    (fun ((isa, _, _, _) as path) ->
+      Out_channel.with_open_text (isa ^ "_flags.sexp") (fun oc ->
+          Printf.fprintf oc "(%s)" (String.concat " " (flags_of path))))
+    isas

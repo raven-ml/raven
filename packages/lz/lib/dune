@@ -49,91 +49,11 @@
   (names checksum_arm)))
 
 (rule
- (target pclmul_flags.sexp)
- (enabled_if
-  (= %{architecture} amd64))
+ (targets
+  pclmul_flags.sexp
+  vpclmul_flags.sexp
+  avx2_flags.sexp
+  vnni_flags.sexp
+  arm_flags.sexp)
  (action
-  (with-stdout-to
-   %{target}
-   (run %{ocaml} %{dep:probe/isa.ml} pclmul %{cc}))))
-
-(rule
- (target pclmul_flags.sexp)
- (enabled_if
-  (<> %{architecture} amd64))
- (action
-  (with-stdout-to
-   %{target}
-   (echo "()"))))
-
-(rule
- (target vpclmul_flags.sexp)
- (enabled_if
-  (= %{architecture} amd64))
- (action
-  (with-stdout-to
-   %{target}
-   (run %{ocaml} %{dep:probe/isa.ml} vpclmul %{cc}))))
-
-(rule
- (target vpclmul_flags.sexp)
- (enabled_if
-  (<> %{architecture} amd64))
- (action
-  (with-stdout-to
-   %{target}
-   (echo "()"))))
-
-(rule
- (target avx2_flags.sexp)
- (enabled_if
-  (= %{architecture} amd64))
- (action
-  (with-stdout-to
-   %{target}
-   (run %{ocaml} %{dep:probe/isa.ml} avx2 %{cc}))))
-
-(rule
- (target avx2_flags.sexp)
- (enabled_if
-  (<> %{architecture} amd64))
- (action
-  (with-stdout-to
-   %{target}
-   (echo "()"))))
-
-(rule
- (target vnni_flags.sexp)
- (enabled_if
-  (= %{architecture} amd64))
- (action
-  (with-stdout-to
-   %{target}
-   (run %{ocaml} %{dep:probe/isa.ml} vnni %{cc}))))
-
-(rule
- (target vnni_flags.sexp)
- (enabled_if
-  (<> %{architecture} amd64))
- (action
-  (with-stdout-to
-   %{target}
-   (echo "()"))))
-
-(rule
- (target arm_flags.sexp)
- (enabled_if
-  (= %{architecture} arm64))
- (action
-  (with-stdout-to
-   %{target}
-   (run %{ocaml} %{dep:probe/isa.ml} arm %{cc}))))
-
-(rule
- (target arm_flags.sexp)
- (enabled_if
-  (<> %{architecture} arm64))
- (action
-  (with-stdout-to
-   %{target}
-   (echo "()"))))
+  (run %{ocaml} %{dep:probe/isa.ml} %{architecture} %{cc})))
