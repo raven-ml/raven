@@ -966,6 +966,30 @@ let gen_floor =
          Gen.map on_asinh gen_moderate;
        ])
 
+(* Domains of scales that treat the two signs alike, in eighths so that both
+   ends may round by the same length. Half of them mirror themselves. *)
+let gen_mirrored =
+  let open Gen in
+  let spec =
+    of_list
+      [
+        Scale.linear ();
+        Scale.symlog ();
+        Scale.symlog ~constant:10. ();
+        Scale.pow ~exponent:3. ();
+      ]
+  in
+  let eighths = map (fun i -> Float.of_int i /. 8.) in
+  let mirrored = map (fun b -> (0. -. b, b)) (eighths (int_range 1 8000)) in
+  let apart =
+    let+ a = eighths (int_range (-1000) 1000)
+    and+ w = eighths (int_range 1 80) in
+    (a, a +. w)
+  in
+  with_pp
+    (fun ppf (s, (a, b)) -> Format.fprintf ppf "%a over [%h;%h]" Scale.pp s a b)
+    (pair spec (one_of [ mirrored; apart ]))
+
 (* A base, whether the scale is nice, the least observed value and the decades
    from it to the greatest. *)
 let gen_log_least =
@@ -1076,6 +1100,22 @@ let nice =
         [ (4.69, 34.09, 0., 34.09); (95.59, 98.48, 95.59, 99.) ]
         (fun (a, b, a', b') ->
           equal ends_w (a', b') (ends (fit_floats a b (Scale.linear ()))));
+      prop "mirrored data have the mirrored domain"
+        ~examples:
+          [
+            (Scale.symlog ~constant:10. (), (-50., 50.));
+            (Scale.linear (), (-14.125, 14.125));
+          ]
+        gen_mirrored
+        (fun (spec, (a, b)) ->
+          let lo, hi = ends (fit_floats a b spec) in
+          cover "both ends are rounded" (lo < a && b < hi);
+          cover "one end is" (lo < a <> (b < hi));
+          cover "neither is" (lo = a && b = hi);
+          cover "the data mirror themselves" (a = 0. -. b);
+          equal ends_w
+            (0. -. hi, 0. -. lo)
+            (ends (fit_floats (0. -. b) (0. -. a) spec)));
       test "an end beyond the constant stays beyond it" (fun () ->
           let fit a b = ends (fit_floats a b (Scale.symlog ~constant:5. ())) in
           equal ends_w (5., 100.) (fit 7. 70.);

@@ -576,13 +576,17 @@ let covers d d' = d /. d' >= coverage_floor
 
 (* [floored len (a, b) (a', b')] is the ends [a'] and [b'] that round [a] and
    [b] outward kept as the floor allows: both, else the one that adds less, else
-   neither. [len x y] is half the length from [x] to [y]. *)
+   neither. Ends that add the same are both left, so that mirrored data have the
+   mirrored domain. [len x y] is half the length from [x] to [y]. *)
 let floored len (a, b) (a', b') =
   let d = len a b in
   if covers d (len a' b') then (a', b')
   else
-    let one = if len a' a <= len b b' then (a', b) else (a, b') in
-    if covers d (len (fst one) (snd one)) then one else (a, b)
+    let low = len a' a and high = len b b' in
+    let ((x, y) as one) =
+      if low < high then (a', b) else if high < low then (a, b') else (a, b)
+    in
+    if covers d (len x y) then one else (a, b)
 
 (* [half_length tf a' b'] is half the length from [x] to [y] in the metric of
    [tf] on a domain within \[[a'];[b']\]. *)
