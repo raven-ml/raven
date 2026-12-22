@@ -3182,9 +3182,10 @@ let eig_row ~values ~slow dt n =
    Jacobi, at 256 and 1024. eig, about 0.12 n µs a launch, past order 75, by the
    multishift QR, and with vectors past 127, in two blocks of rows of back
    substitution, at 128. svdvals' words at 2^20 x 8 vary by up to about 90 a
-   call: rig's cache takes back a call's result buffer only once the collector
-   has collected it, which so few words a call do not bring about between every
-   two calls, and a call that comes first allocates from the driver. *)
+   call, and svd's of one 256² by about 300: rig's cache takes back a call's
+   result buffers only once the collector has collected them, which a call's own
+   words do not bring about between every two calls, and a call that comes first
+   allocates from the driver. *)
 let spectrals =
   [
     eigh_row ~batch:1024 ~values:false ~slow:800 32;
