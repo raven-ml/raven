@@ -1,6 +1,7 @@
 (* gcc.ml CC...: prints gcc's settings (lib/cpu/dune) when the C compiler CC is
-   gcc, as a native or a cross compiler names it, and accepts them, else no
-   flags, as an S-expression for dune's :include.
+   gcc, as a native or a cross compiler names it, else no flags, as an
+   S-expression for dune's :include. Each flag that only makes loops faster is
+   tried alone: a gcc that does not know one takes the others.
 
    gcc 12's vectoriser fuses the products and sums of a complex product into
    fused multiply-adds whatever -ffp-contract says (gcc bug 107647), so nx.cpu's
@@ -29,15 +30,16 @@ let source =
    #endif\n\
    int f(void);\n"
 
-(* A unit that compiles for 64-bit POWER alone. *)
+(* A unit that compiles with gcc for 64-bit POWER alone. *)
 let power_source =
-  "#if !defined(__powerpc64__)\n#error not 64-bit POWER\n#endif\nint f(void);\n"
+  "#if !defined(__powerpc64__) || defined(__clang__)\n#error not gcc\n#endif\n\
+   int f(void);\n"
 
 (* Fast Fourier transforms' chirp, x c for complex x and c, its parts
    interleaved. *)
 let product =
-  "#if !defined(__x86_64__)\n\
-   #error not x86-64\n\
+  "#if !defined(__x86_64__) || defined(__clang__)\n\
+   #error not gcc for x86-64\n\
    #endif\n\
    __attribute__((target(\"avx2,fma\")))\n\
    void f(double *restrict r, const double *restrict x,\n\
@@ -75,7 +77,7 @@ let fused line =
   String.starts_with ~prefix:"vfm" line
   || String.starts_with ~prefix:"vfnm" line
 
-let fuses cc =
+let fuses cc flags =
   let ok, asm =
     compile cc (flags @ [ "-O3"; "-ffp-contract=off"; "-S" ]) product
   in
@@ -83,8 +85,8 @@ let fuses cc =
 
 let () =
   let cc = Array.to_list (Array.sub Sys.argv 1 (Array.length Sys.argv - 1)) in
-  let gcc, _ = compile cc flags source in
-  let flags = if gcc && fuses cc then flags @ unfused else flags in
-  let power_target = gcc && fst (compile cc [] power_source) in
+  let flags = List.filter (fun f -> fst (compile cc [ f ] source)) flags in
+  let flags = if fuses cc flags then flags @ unfused else flags in
+  let power_target = fst (compile cc [] power_source) in
   let flags = if power_target then flags @ power else flags in
-  print_string (if gcc then "(" ^ String.concat " " flags ^ ")" else "()")
+  print_string ("(" ^ String.concat " " flags ^ ")")
