@@ -17,7 +17,7 @@ for one of five reasons only:
 Taste, speed without such a measurement, "the old tolk did it" and the
 maintainer's call alone are not reasons. A speed measured only on another
 machine is marked "to re-measure on fudge" until a fudge row holds it. An
-entry whose reason has lapsed says "Reason: none" until it is withdrawn or
+entry whose reason has lapsed says "Reason: none" until it goes or is
 redesigned. A difference in numerics also needs a failing rune test, since
 nx semantics belong in rune's lowering, unless it keeps correctness (e).
 
@@ -34,37 +34,26 @@ symbol, tinygrad by file and symbol, never by line, since lines move with every
 change. An entry whose test does not exist yet names the layer that brings it;
 the entry is rejected at that layer's review if the test is still missing. An
 entry goes when its reason goes. Entries are in the order of their numbers, and
-a number is never reused, since entries and documents cite them: an entry merged
-into another is withdrawn and names the entry that holds its rule, where each
-merged part keeps its own reason and pins. Keeping only part of a file is scope,
-recorded under Exclusions in `README.md`, not a divergence.
+a number is never reused, since commits cite them: that of an entry that goes
+joins the list below. In an entry that others were merged into, each part keeps
+its own reason and pins. Keeping only part of a file is scope, recorded under
+Exclusions in `README.md`, not a divergence.
+
+The numbers that no entry has any more: 1, 2, 7, 10, 14, 15, 16, 18, 19, 20, 21,
+22, 23, 30, 34, 35, 36, 37, 38, 39, 40, 42, 43, 45, 46, 48, 51, 52, 58, 61, 62,
+65, 66, 67, 68, 69, 70, 71, 72, 76, 78, 81, 82, 83, 84, 85, 86, 87, 91, 94, 96,
+102, 107, 108, 109, 110, 112, 117, 118, 119, 120, 121, 122, 125, 127, 128, 129,
+130, 134, 135, 142, 143, 144, 145, 149, 155, 156, 158, 161, 162, 164, 168, 171,
+176, 179, 181, 184, 185, 193, 198, 199, 211, 264, 325, 332, 338, 341, 346, 355,
+429, 431, 432, 434, 435, 469, 506.
 
 An entry states each part as briefly as it can be stated exactly. Differs
 states the rule with every exception, condition and scope limit, and what
 tinygrad does instead. Reason gives the letter and a sentence or two that
 admit it: the constraint or contract, the consumer, the bench row and the one
-number that justifies it, or the failing case. A withdrawn entry says in a
-line or two what holds its rule, or that tolk follows tinygrad again.
-Measurements beyond that number, run histories and quotes from references
-live in `_plans/` and in commit messages.
-
-## D1. Withdrawn
-
-A device's timeline was its signal word alone, whose values a batch's host
-program took as parameters. rig numbers each device's work and orders it by the
-memory it uses, and tolk encodes no queue (D146).
-
-## D2. Withdrawn
-
-Compiling a pattern to closures (`Ops.Upat.compile`,
-`Ops.Pattern_matcher.rule_ctx`) without the source generation and
-`UPAT_COMPILE` of `uop/upat.py` `upat_compile` and `uop/ops.py`
-`upat_deferred_compile` is scope (README Exclusions). A pattern that
-`upat_compile` refuses, a repeat over a pattern with several namings or too
-many alternatives, has the namings `uop/ops.py` `UPat.match` gives, which
-`Upat.match_` promises for every pattern. A repeat that names nodes matches no
-sources as `UPat.match` does, its names unbound, where `upat_compile` requires
-a source (`uop/upat.py` `_get_clause`).
+number that justifies it, or the failing case. Measurements beyond that number,
+run histories and quotes from references live in `_plans/` and in commit
+messages.
 
 ## D3. device.py and the ops_*.py files are split
 
@@ -307,12 +296,6 @@ a source (`uop/upat.py` `_get_clause`).
   disk device` and `Tolk.Ops › copy_to_device › raises for a disk or a weak
   type`.
 
-## D7. Withdrawn
-
-A device's stamp slots followed nx.device's `Submission.record`, so a batch's
-kernels were spans of a profile. rig times each submission itself, and tolk
-stamps nothing (D146).
-
 ## D8. The disk cache maps strings to strings
 
 - **tinygrad:** `helpers.py` `diskcache_get`, `diskcache_put` (an SQLite
@@ -386,7 +369,7 @@ stamps nothing (D146).
   sign, as tinygrad's does. Each gives a NaN, signalling only from a signalling
   one, so a folded NaN and the same NaN computed in a kernel may differ in
   bits. A copy or a selection, which converts nothing, keeps a signalling one
-  (D62).
+  (D27).
 - **Reason:** (b). rune folds constants with `Dtype`, and nx converts eagerly
   with one rounding; an emulated kernel exists only because its target lacks
   the type, so it must give the values a native one gives. The rounding to odd
@@ -431,11 +414,6 @@ stamps nothing (D146).
   format's ties. Clang's double to half cast: `Tolk.Codegen › a double rounds
   once to half on the host` and `Tolk.Cstyle › extra_matcher`'s
   `rewritten.tolk`.
-
-## D10. Withdrawn
-
-e4m3's `0xff` decoded to a negative NaN. D27 holds the rule an e4m3 NaN's sign
-now follows.
 
 ## D11. Kernel optimisations are typed
 
@@ -515,28 +493,6 @@ now follows.
   D24: the same table's row `an offset crosses a comparison only where
   neither side wraps` (the committed case).
 
-## D14. Withdrawn
-
-Folded comparisons of NaN constants follow IEEE: `uop/symbolic.py`
-`fold_const_alu` reads each operand through `const_arg`, so `nan != nan` folds
-to `True` there as in `Shape.fold_const_alu`.
-
-## D15. Withdrawn
-
-A compiler loaded its library at the first compile. As tinygrad's
-`runtime/support/compiler_cuda.py` `NVRTCCompiler.__init__` (`nvrtcVersion`),
-`runtime/support/compiler_amd.py` (`HIPCompiler` asserts comgr is loaded) and
-`runtime/ops_metal.py` (`MetalCompiler`) do when the compiler is made,
-`Compiler_cuda.nvrtc`, `Compiler_amd.hip` and `Compiler_metal.compiler` find
-their library, raising `Failure` without it, so `Cstyle.cuda`, `Cstyle.hip`,
-`Cstyle.metal` and `Device.renderer` raise it too; the processes that compile
-load it (D5).
-
-## D16. Withdrawn
-
-A CUDA conversion to an 8-bit float kept an infinity special. D508 holds the
-rule every conversion to an 8-bit float now follows, CUDA's included.
-
 ## D17. Each operation on a narrow signed scalar is narrowed in the source
 
 - **tinygrad:** `renderer/cstyle.py` `CStyleLanguage._render` (an ALU used once
@@ -569,42 +525,6 @@ rule every conversion to an 8-bit float now follows, CUDA's included.
   compilers; CUDA's rests on the operators `cuda_fp16.hpp` and
   `cuda_bf16.hpp` declare, and is on the hardware checks of
   `test/README.md`.
-
-## D18. Withdrawn
-
-Metal computed a bfloat16 `TRUNC` in float32, where tinygrad truncated the
-bfloat, which Metal has no `trunc` of. `renderer/cstyle.py`
-`MetalRenderer.extra_matcher` now computes `TRUNC` in float32 with `SQRT`,
-`EXP2`, `LOG2` and `SIN`, as `Cstyle.metal_extra_matcher` does.
-
-## D19. Withdrawn
-
-A hierarchical allreduce to one device landed there. Withdrawn: multi-device
-is out of scope, see README.
-
-## D20. Withdrawn
-
-Storage kept an e5m2 NaN's payload bits. rune hands tolk no 8-bit float, so no
-consumer folds such a bitcast: `Dtype.encode_format` stores every e5m2 NaN as
-`0x7f` of its sign and `Dtype.decode_format` reads it as the NaN of its sign,
-as `dtype.py` `float_to_fp8` and `fp8_to_float` do.
-
-## D21. Withdrawn
-
-A reshape of a value sharded on two axes divided each by its own shard count.
-Withdrawn: multi-device is out of scope, see README.
-
-## D22. Withdrawn
-
-An emulated long converted no float past its words' range. tinygrad's
-`codegen/decomp/dtype.py` `l2i` splits the float into the words of its
-truncated magnitude, a float narrower than a float32 widened first, as
-`Decomp_dtype` does.
-
-## D23. Withdrawn
-
-A shard selected through a movement read its own shard. Withdrawn:
-multi-device is out of scope, see README.
 
 ## D24. Rewrites keep IEEE and modular values
 
@@ -954,7 +874,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   cuda_inf_nan_fp8e5m2.golden`, `› hip_rdna4_inf_nan_fp8e5m2.golden` and
   `› hip_cdna4_inf_nan_fp8e5m2.golden`.
 
-### A move of an emulated float keeps its bits (D62)
+### A move of an emulated float keeps its bits
 
 - **tinygrad:** `codegen/decomp/dtype.py` (`pm_float_decomp`, which
   widens every load of an emulated float to the emulating float and narrows
@@ -995,7 +915,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `› writes an sm_75 copy of bfloat16 lanes with its vector declared`. On
   rune: missing.
 
-### A NaN constant is written from its bits (D156)
+### A NaN constant is written from its bits
 
 - **tinygrad:** `renderer/cstyle.py` `base_rewrite` (every NaN constant is
   the language's `nan` cast to its type), `CStyleLanguage.nan` (`NAN`),
@@ -1023,7 +943,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   the `Cstyle` suite, for every renderer, and its `render › the host stores a
   NaN constant with its sign and payload`.
 
-### A folded selection or negation keeps a NaN's bits (D176)
+### A folded selection or negation keeps a NaN's bits
 
 - **tinygrad:** `uop/ops.py` (`exec_alu`), which truncates every
   result to its type through `dtype.py` (`truncate`), whose
@@ -1038,7 +958,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   both on a float's bits (`Lower_bits`).
 - **Reason:** (b). Under the NaN rule a selection and a negation keep a
   NaN's bits, as LLVM's LangRef states ("Behavior of Floating-Point NaN
-  values"). nx's `where` keeps a signalling NaN (D62), and rune lowers it to
+  values"). nx's `where` keeps a signalling NaN, and rune lowers it to
   `Ops.where` (`Lower_arith`), so a selection tolk folds must give the bits
   the kernel's selection gives. The `Neg` half has no rune call site (rune
   negates on a float's bits, `Lower_bits.negated`; `Op.Neg` reaches the
@@ -1052,7 +972,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Lower_arith › a folded selection of a NaN keeps its bits, a negation flips
   only its sign and an absolute value clears it`.
 
-### Clang selects a 16-bit float by its bits (D325)
+### Clang selects a 16-bit float by its bits
 
 - **tinygrad:** `renderer/cstyle.py` `CStyleLanguage.code_for_op`'s
   `Ops.WHERE` (`(c?a:b)`) and `base_rewrite`'s gated `Ops.LOAD`
@@ -1161,12 +1081,6 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   cores on CUDA › a float32 operand by a widened bfloat16 takes no core, and is
   the exact product` pins the refusal.
 
-## D30. Withdrawn
-
-A range around calls on devices with queues was a loop of their batch, its
-commands repeated per trip. A range is a loop of rig's program, one submission
-per trip of each submission under it (D146).
-
 ## D31. Payne-Hanek reduces exactly, to the nearest quadrant
 
 - **tinygrad:** `codegen/decomp/transcendental.py` `payne_hanek_reduction`
@@ -1200,41 +1114,6 @@ per trip of each submission under it (D146).
   within an ulp of the values their golden states › accuracy.golden`, whose
   sines near multiples of `pi/2` are their remainders; the `xsin_*` and
   `values` goldens; tolk's bench row `host/sin_nested_8`.
-
-## D34. Withdrawn
-
-A profiled Metal command buffer waited in its stamps retained. rig's Metal
-driver commits and times its own command buffers (D146).
-
-## D35. Withdrawn
-
-A selection of a value on no device was that value, where tinygrad raised.
-Withdrawn: multi-device is out of scope, see README.
-
-## D36. Withdrawn
-
-A CUDA host program read a function's address from a word of the device. rig's
-CUDA driver launches each function (D146).
-
-## D37. Withdrawn
-
-AMD's queues waited on a signal word for equality and wrote it whole. rig's AMD
-driver encodes its own waits and releases (D146).
-
-## D38. Withdrawn
-
-A program's code object was loaded by the engine for a batch's commands to
-name. rig loads each image (`Rig.Image.load`, D146).
-
-## D39. Withdrawn
-
-A submission wrote at most half of each AMD ring. rig's AMD driver sizes its
-own submissions (D146).
-
-## D40. Withdrawn
-
-NV's copy engine signalled the high word of a value too. rig's NV driver
-encodes its own releases (D146).
 
 ## D41. The memory plan holds no copy past its last call, and plans a device's copies with its kernels
 
@@ -1271,17 +1150,6 @@ encodes its own releases (D146).
   `weights_copy_lowered`, `held_constant_lowered`,
   `split_multidev_xfer_lowered` and `split_multidev_copy_lowered`.
 
-## D42. Withdrawn
-
-A batch's command buffers, and its placeholders where a device had no window,
-were pinned memory. tolk makes no command buffer, and a program's memory is
-rig's (D146).
-
-## D43. Withdrawn
-
-A queue bufferized its own commands, and a region kept its alignment. tolk
-encodes no queue (D146).
-
 ## D44. An integer cast of a weak expression computes in integers
 
 - **tinygrad:** `uop/weak.py` `cast_weak_srcs`; `dtype.py` `promo_lattice`,
@@ -1302,21 +1170,6 @@ encodes no queue (D146).
 - **Pinned by:** the Uop_weak suite (`test/uop/uop_weak`): `pm_commit_weak ›
   a 64-bit unsigned cast of a weak expression keeps its value past a float's
   precision` and `pm_commit_weak › computes an integer cast in integers`. On rune: missing (no test scatters past 2^24 positions).
-
-## D45. Withdrawn
-
-Staging memory was a placeholder of the host. rig stages the copies it cannot
-run directly (`Rig.Buffer.copy`, D146).
-
-## D46. Withdrawn
-
-Whether a device's queues reached memory was described, not tried. rig answers
-it (`Rig.reaches`), and tolk compiles no copy for it (D146).
-
-## D48. Withdrawn
-
-A kernel's dispatch packet in its arguments was words. rig's AMD driver writes
-its dispatch packets (D146).
 
 ## D50. Every C-style renderer writes a division; a product by a reciprocal stays one
 
@@ -1346,18 +1199,6 @@ its dispatch packets (D146).
   reciprocal at the value above. CUDA's and HIP's `/` are correctly rounded by
   their compilers' defaults, which is on the hardware checks of
   `test/README.md`.
-
-## D51. Withdrawn
-
-An NV launch read its local memory size from a word of the device. rig's NV
-driver sizes local memory as it loads a function (D146).
-
-## D52. Withdrawn
-
-A selection of `-0.` of an fnuz load stayed a selection.
-`Symbolic.pm_move_where_on_load` moves a selection whose `0` is a positive zero
-of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
-`where_on_load` does.
 
 ## D54. Storage says what it knows of where it starts within 16 bytes
 
@@ -1427,7 +1268,7 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   tensor at any byte offset of its file; a vector access from an address not a
   multiple of its width faults on CUDA, and on Metal reads the wrong elements
   once adjacent vector loads at constant offsets merge. On the host, in Clang's
-  vector types aligned to their size, a batched range (D30, since withdrawn)
+  vector types aligned to their size, a range run as a batch
   faulted on x86's `movaps` for windows 4 bytes off, and norn's NUTS step on
   data read from its sixth double failed verification through a stage made the
   view (`Loop.cut`); on the CPU device those types are now aligned to their
@@ -1516,12 +1357,6 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   whose reciprocal overflows is NaN` and `› xlog2 of -0. is -inf`, and
   the negative float16 rows of `values.tolk` of magnitude below `2^-16`.
 
-## D58. Withdrawn
-
-`Spec.program` rejected an elementwise operation on a vector, which no
-consumer needed; it is `spec_program` (`uop/spec.py` `spec_program`) on every
-renderer.
-
 ## D60. A loop of a call stays in the schedule
 
 - **tinygrad:** `codegen/rangeify.py` `pm_split_kernels` (strips every movement,
@@ -1594,16 +1429,6 @@ renderer.
   that moves with loop ranges, and its offset`, `› accepts a loop range`, `›
   refuses a loop of a call over a range of any other kind` and `› refuses a
   weak sum of a weak integer variable`; `verdicts.tolk`'s D60 rows.
-
-## D61. Withdrawn
-
-A stack took the per-shard sub-view of a whole source beside sharded ones.
-Withdrawn: multi-device is out of scope, see README.
-
-## D62. Withdrawn
-
-A move of an emulated float kept its bits; merged into D27, which holds its
-rule, its reason and its pins.
 
 ## D63. Programs and schedules are kept on disk
 
@@ -1708,50 +1533,6 @@ rule, its reason and its pins.
   values`, whose float64 operands include the doubles one unit each side of
   the bfloat16 tie `1 + 2^-8`.
 
-## D65. Withdrawn
-
-An operation on an emulated narrow float rounded its result in the kernel. rune
-computes in float32 and encodes itself (`Lower_arith.narrowed`), and
-`Decomp_dtype.pm_float_decomp` follows `codegen/decomp/dtype.py`
-`pm_float_decomp`.
-
-## D66. Withdrawn
-
-A counted run's log entry was its kernel descriptor's address and its times,
-for the counters an AMD batch read. tolk encodes no counter yet (D146).
-
-## D67. Withdrawn
-
-A long range ran as chunks of its trips, so that a batch held a bounded number
-of commands. A range is a loop of rig's program, which holds one trip's work
-(D146).
-
-## D68. Withdrawn
-
-The scheduler inlined a one-hot sum, rune's old gather, as a load, which left
-buffers with two definitions. An explicit gather (D73) replaces it.
-
-## D69. Withdrawn
-
-A store through a pad wrote only within the pad's source. rune writes dropped
-rows through a gather whose index is Invalid, which tinygrad schedules as a
-gated store, and nothing stores through a pad.
-
-## D70. Withdrawn
-
-A batch reached host memory through nx.device's staging. rig's borrows and
-staged copies replace it (D146).
-
-## D71. Withdrawn
-
-A launch stated a constant bank's size in 16-byte units. rig's NV driver writes
-its launch descriptors (D146).
-
-## D72. Withdrawn
-
-Only a view of storage had a contiguous view. `Prepare.contiguous_view` finds a
-view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
-
 ## D73. A gather is an INDEX of a tensor by a value with axes
 
 - **tinygrad:** `uop/ops.py` `UOp._shape` (INDEX's shape: its index sources'
@@ -1775,9 +1556,7 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
     nor rewrites a value that still has axes. The index is in range: rune clamps
     it and selects `0` where it was not.
 - **Reason:** (b): rune's gather (`Lower_bits.take`, which `Lower_index.gather`
-  calls) emits this INDEX for `Nx.take` and `Nx.take_along_axis`; D68 is
-  withdrawn. The sharded clauses are withdrawn: multi-device is out of scope,
-  see README.
+  calls) emits this INDEX for `Nx.take` and `Nx.take_along_axis`.
 - **Pinned by:** the Rangeify suite's `gathers` programs (`index_rows`,
   `index_rows_computed`, `index_read_twice`, `index_under_reduce`,
   `index_broadcast`, `index_view_source`, `index_zip`, `index_of_index`,
@@ -1833,7 +1612,7 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
   re-measure on fudge). None for the truncation, negation and selection facets:
   rune's run-time selection of its long reduction (`Lower_real.trig_big`)
   compares the angle's bits, which no float bound reaches. The 8-bit half (a float without infinities is unbounded)
-  has no rune consumer, since rune stores the 8-bit floats as `uint8` (D62);
+  has no rune consumer, since rune stores the 8-bit floats as `uint8` (D27);
   with the type's finite greatest value, a compiled sine, cosine or tangent of
   an 8-bit NaN gave -1, 0 and -452.
 - **Pinned by:** the Ops suite (`test/uop/ops`): `vmin and vmax › of a
@@ -1867,13 +1646,6 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
 - **Pinned by:** the Shape suite: `symbolic › selections › the condition is not
   assumed in the branches`, whose cases of a broadcast and of a padded constant
   raise without the rule.
-
-## D76. Withdrawn
-
-A stack of `Invalid` lanes stayed a stack. tinygrad folds it to an `Invalid`
-expanded to its shape (`uop/symbolic.py` `Shape.pm_data_invalid`), which keeps
-the width, and devectorizes no expanded scalar into a stack; with it
-`Tolk.Codegen › lanes all Invalid` and `lanes of an unrolled reduce` sum to 0.
 
 ## D77. A broadcast value that runs a transcendental stays stored where a thread would compute it again
 
@@ -2022,13 +1794,6 @@ the width, and devectorizes no expanded scalar into a stack; with it
   a product as it is grouped`; and the rendered sources of the `codegen`,
   `renderer/cstyle` and `engine/jit` goldens. On rune: missing.
 
-## D78. Withdrawn
-
-The CUDA device's kernels compiled to a cubin, which measured no gain over PTX.
-As tinygrad's `renderer/cstyle.py` `CUDARenderer.__init__`, `Cstyle.cuda`
-compiles PTX for the CUDA device and a cubin for the NV device. D320 compiles a
-cubin again, measured with the driver's cache missing.
-
 ## D80. A host program runs its output loop in blocks on the host's cores
 
 - **tinygrad:** `runtime/ops_cpu.py` `CPUProgram.__call__` (calls a kernel
@@ -2113,43 +1878,6 @@ cubin again, measured with the driver's cache missing.
   large kernel computes its sums`, `a variable named as a block's bounds is a
   variable like any other`, and `a kernel whose estimates fit no int › splits
   and runs`.
-
-## D81. Withdrawn
-
-The matrix-vector layout read its operands through conversions and decoding;
-merged into D89.
-
-## D82. Withdrawn
-
-A sharded value was not stored into a destination replicated on several
-devices. Withdrawn: multi-device is out of scope, see README.
-
-## D83. Withdrawn
-
-A sharded value joined on several devices kept its bits, by a bitwise or of the
-devices' values in place of a sum. Withdrawn: multi-device is out of scope, see
-README.
-
-## D84. Withdrawn
-
-A dispatch's thread-trace marker numbered its queue's dispatches. tolk encodes
-no thread trace yet (D146).
-
-## D85. Withdrawn
-
-A GFX11 trace set `TTRACE_EXEC` by name. tolk encodes no thread trace yet
-(D146).
-
-## D86. Withdrawn
-
-`Spec.program` rejected an index of a vector value at a lane that is not a
-constant. No consumer depended on it; `Spec.program` accepts it, as
-`shared_spec` (`uop/spec.py` `spec_shared`) does.
-
-## D87. Withdrawn
-
-A store through a gather of a sharded value stored each shard's rows.
-Withdrawn: multi-device is out of scope, see README.
 
 ## D88. A float constant a comparison reads reaches the compiler as a value it cannot see
 
@@ -2352,7 +2080,7 @@ Withdrawn: multi-device is out of scope, see README.
     a norm's sum fused before a bfloat16 product of a prefill falls to the
     general rules past a reuse of 32, where a `TC` on the contraction would give
     it a core. An operand may read its loads through conversions (`CAST`,
-    `BITCAST`), decode codes and scale a vector (D81's part), and read a
+    `BITCAST`), decode codes and scale a vector, and read a
     reduction of the outputs alone, which comes before the sum: a row's expert
     that an argmax over the experts finds is computed once a row. A reduction
     that reads a buffer is stored (`Fusion.stays_stored`);
@@ -2384,7 +2112,7 @@ Withdrawn: multi-device is out of scope, see README.
     fewer, the contracted range of the next stride into as many more as make
     32; at `R = 1` the workgroup's 4 SIMD groups split into `w` along a
     row's reduce and `4 / w` rows, of a global axis `W` reads and the other
-    operand does not (D96's part), else one both read, that `4 / w` divides or
+    operand does not, else one both read, that `4 / w` divides or
     that pads to it within 6/5 of its size: where what the lanes leave of
     `u`, or else of the range of the next stride, exceeds its unroll at one
     SIMD group a row, so that the lanes would loop, `w` is the most of 4 and
@@ -2414,7 +2142,7 @@ Withdrawn: multi-device is out of scope, see README.
     core's padded work by, its padded columns loading nothing and stored
     nowhere, where tinygrad's case takes only an axis 16 divides. `MV_BLOCKSIZE`, `MV_THREADS_PER_ROW`
     and `MV_ROWS_PER_THREAD` are gone;
-  - few outputs (D110's part): when the outputs are too few for the columns
+  - few outputs: when the outputs are too few for the columns
     layout to run `stream_threads` threads, a workgroup of the renderer's
     `local_threads_max` threads (D484), 1024 on CUDA, takes fewer threads
     across them, down to 8, and more along the reduce, so that more
@@ -2641,11 +2369,6 @@ Withdrawn: multi-device is out of scope, see README.
   `› computes exactly where int arithmetic overflows` and `› raises as exact
   arithmetic does where a value fits no int`.
 
-## D91. Withdrawn
-
-The host's upcast lanes stayed within 32; merged into D186, which counts the
-host's accumulators in its vector registers.
-
 ## D92. On the host, a decoded operand's rows share its decodes as the registers allow
 
 - **tinygrad:** `codegen/opt/heuristic.py` (`hand_coded_optimizations`'
@@ -2743,11 +2466,6 @@ host's accumulators in its vector registers.
   `op_in_backward_slice_with_self › is whether an operation of the list is
   one of the slice's`, each under both treatments of calls.
 
-## D94. Withdrawn
-
-A node kept the operations it reaches, so that the where-closure rule's INDEX
-gate read a set; merged into D93.
-
 ## D95. A device's target follows from the device alone
 
 - **tinygrad:** `helpers.py` (`_DEV`, the `DEV` setting, and
@@ -2792,10 +2510,6 @@ gate read a set; merged into D93.
   target's renderer or error as its golden states › renderers.golden` (each row
   renders for the target tinygrad's `DEV` gives the device) and `is made for the
   target it is given`.
-
-## D96. Withdrawn
-
-A matrix-vector workgroup's rows were the matrix's own; merged into D89.
 
 ## D100. A reduction of no axes that a broadcast ends is stored
 
@@ -2862,12 +2576,6 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
   the Codegen suite's `two_grouped_stores_local` goldens,
   its claim that a barrier follows each local store, and its `groups on
   CUDA › a sum that reads a maximum shares the maximum's group, exactly`.
-
-## D102. Withdrawn
-
-An empty argument of a precompiled call reached the kernel graph as its
-scalar, for rune's staged scan, which now replaces it by zeros in the step
-(`Loop`). Such a call fails verification on the expand, as tinygrad's does.
 
 ## D103. An integer constant is written as the value its type holds
 
@@ -3029,26 +2737,6 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   › expansions where points run at once` (D77), and the rows
   `rms-norm-matmul-64x256x128` and `rms-norm-bfloat16-512x2880` of rune's bench.
 
-## D107. Withdrawn
-
-A batch submitted a streamed queue after the queues it waited for. rig orders
-submissions across queues (D146).
-
-## D108. Withdrawn
-
-On the host, a load a reduce reads filled the lanes by 2; merged into D186,
-where the fill is a candidate within the register budget.
-
-## D109. Withdrawn
-
-On the host, a kernel of several reduces unrolled within 32 lanes; merged
-into D186, whose budget adds accumulators only for an upcast of the outputs.
-
-## D110. Withdrawn
-
-A matrix-vector product with few outputs took fewer threads across them;
-merged into D89.
-
 ## D111. A hung AM device is lost, never recovered in the process
 
 - **tinygrad:** `runtime/ops_amd.py` (`_collect_interrupts`, whose `reset`
@@ -3069,11 +2757,6 @@ merged into D89.
   naming the device and the fault.
 - **Pinned by:** rig's AMD fault suite (`packages/rig/test/amd/test_fault.ml`),
   on a GPU.
-
-## D112. Withdrawn
-
-An AMD memory barrier left the host data path to the host. rig's AMD driver
-encodes its barriers (D146).
 
 ## D113. A compiled binary is kept under its compiler's identity
 
@@ -3287,37 +2970,6 @@ encodes its barriers (D146).
   `Search.try_compile` calls `Codegen.linearize` and `Codegen.compile`, which
   keep nothing; `Tolk.Codegen › linearize and compile` (every test).
 
-## D117. Withdrawn
-
-A search timed its kernel first and progressed only past `BEAM_MIN_PROGRESS`
-on every sample, which gained nothing on fudge. `Search.beam_search` follows
-`codegen/opt/search.py` `Search.beam_search`.
-
-## D118. Withdrawn
-
-A program's launch read its own kernel of its cubin. rig's NV driver loads each
-kernel of a cubin (D146).
-
-## D119. Withdrawn
-
-AMD's compute queue stamped the GPU's clock as it reached the packet. rig's AMD
-driver times its submissions (D146).
-
-## D120. Withdrawn
-
-An AMD program's descriptor was its code object's one kernel. rig's AMD driver
-reads code objects (D146).
-
-## D121. Withdrawn
-
-AMD's packet layouts were nx.amd.packet's. tolk encodes no packet (D146).
-
-## D122. Withdrawn
-
-Storage a stage or copy fills carried its value's bounds into the parameter
-that reads it. With D211 withdrawn they changed nothing on fudge, and a gain
-held only on another machine is no reason.
-
 ## D123. The engine runs a loop of calls while a flag holds
 
 - **tinygrad:** `uop/spec.py` `spec_shared` (a `BACKEDGE` closes a bound-less
@@ -3372,11 +3024,6 @@ held only on another machine is no reason.
   `Tolk.Search › beam_search compiles › compiles and times no candidate of
   BEAM_UOPS_MAX instructions or more`.
 
-## D125. Withdrawn
-
-A launch descriptor's field held all of its value. rig's NV driver writes its
-launch descriptors (D146).
-
 ## D126. The transcendental functions are within one ulp
 
 - **tinygrad:** `codegen/decomp/transcendental.py` `TRANSCENDENTAL_DTYPES`
@@ -3427,32 +3074,6 @@ launch descriptors (D146).
   goldens and `values.tolk`; and rune's `rune attention › jit within the
   bounds of eager`, on the host.
 
-## D127. Withdrawn
-
-A selection moved into a converted gated load only when the load's type held
-its other value. `Gater.move_where_load` moves it only into a load of the
-selection's own type, as `codegen/late/gater.py` `move_where_load` does.
-
-## D128. Withdrawn
-
-A committed float operation read a weak float operand rounded to its type.
-Withdrawn: `uop/ops.py` `UOp._min_max` rounds a comparison's operands at
-their promoted type, and a selection and a float cast at their type
-(f5af72b7c), as tolk does. A float sum, difference or product has its
-type's bounds in tinygrad (D74).
-
-## D129. Withdrawn
-
-A search kept nothing of its candidates; merged into D116, which holds what
-a search keeps.
-
-## D130. Withdrawn
-
-A round's candidates were timed in their own order. `Search.beam_search` times
-each as its compilation ends (`Worker.iter`), on every device, as
-`codegen/opt/search.py` `beam_search`'s `pool.imap_unordered` does; on one
-domain, in their order.
-
 ## D132. A contiguous view's rewrite stops at the effects its storage waits on
 
 - **tinygrad:** `uop/ops.py` `UOp.contiguous_view`, whose rewrite with
@@ -3489,18 +3110,6 @@ domain, in their order.
   vector of index arithmetic.
 - **Pinned by:** the Shape suite: `div_and_mod_symbolic › keeps each lane's
   value of a random division of vectors`.
-
-## D134. Withdrawn
-
-A widening cast of an unsigned `x land y`, or `x lsr k` with `k` within the
-operand's width, widened the operands; kaun's decode rows on fudge showed no
-gain. The cast stays where it is, as tinygrad's `uop/symbolic.py`
-`Shape.symbolic` keeps it.
-
-## D135. Withdrawn
-
-A Metal command buffer signalled through the device's signaler. rig's Metal
-driver signals its own (D146).
 
 ## D137. Consumers of one domain share their loops
 
@@ -3937,30 +3546,6 @@ driver signals its own (D146).
   elementwise builtins` (every case), whose kernels compile through the
   overloads.
 
-## D142. Withdrawn
-
-The host ran a run of its calls as one host program, which called each through
-nx.device's entry. Each call is a launch of rig's host, consecutive ones one
-submission, and a range a loop of rig's program (D146).
-
-## D143. Withdrawn
-
-The host unrolled a reduce beside a small unrolled axis to a vector; merged
-into D188, which holds the host's vector width.
-
-## D144. Withdrawn
-
-Reductions of one domain that read none of each other shared their loop;
-merged into D137, which holds the loops that consumers of one domain share.
-
-## D145. Withdrawn
-
-Padding divided an integer division by `where(valid, d, 1)`. Code generation
-guards every divisor that can be 0, and the Tolk_engine suite's `a pad of integer divisions writes what its tensors
-compute` and `a pad of a quotient by a constant table writes what it computes`
-(on the host and each GPU) and the Codegen suite's `padto_idiv_upcast` keep the
-values.
-
 ## D146. The runtime is rig: no command queues, batches or host batches
 
 - **tinygrad:** `codegen/hcq2.py` (`sched_batches`, the queue encoders it
@@ -4071,14 +3656,6 @@ values.
   `sin 0`.
 - **Pinned by:** the Shape suite's `symbolic › selections › the condition is
   not assumed in the branches`. On rune: missing.
-
-## D149. Withdrawn
-
-The Clang renderer wrote no calling convention on Windows. tinygrad no longer
-supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
-`kernel_typedef` of `CStyleLanguage` (`CStyleLanguage.abi`,
-`CStyleLanguage.kernel_typedef`) on every system, as `renderer/cstyle.py`
-`ClangRenderer` does; D178 holds Windows' convention.
 
 ## D150. The folder's sine, logarithm and powers are correctly rounded
 
@@ -4210,18 +3787,6 @@ supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
   sums and maxima over sizes of at most 1 and 3 on the host at every size, an
   int32 maximum of `2 k` among them.
 
-## D155. Withdrawn
-
-A pad by `-0.` filled its padding with `-0.`; merged into D52, then
-withdrawn: tinygrad's `mixin/op.py` `_pad_constant` and `pad_to` leave a fill
-to the pad's own zeros only when it is a positive zero, as `Shape.pad` and
-`Shape.pad_to` do.
-
-## D156. Withdrawn
-
-A NaN constant was written from its bits; merged into D27, which holds its
-rule, its reason and its pins.
-
 ## D157. A C-style value read once is written into its reader only while its text is short and shallow
 
 - **tinygrad:** `renderer/cstyle.py` `_render` (a value read once is written
@@ -4255,12 +3820,6 @@ rule, its reason and its pins.
   Cstyle suite's `render › a sum of any length writes statements of bounded
   length` and `render › the host adds a sum too long for one expression in
   order`.
-
-## D158. Withdrawn
-
-A read of a stage at an `Invalid` index was 0 where the stage was inlined.
-`Indexing.gated` selects 0 at any invalid index, as tinygrad's `gate_index`
-does.
 
 ## D159. A captured schedule tells the settings it compiles under
 
@@ -4364,22 +3923,8 @@ does.
   `after_older_and_new_write`, whose recorded schedules and linears and whose
   values (`create_linear_with_vars › writes what each recorded program's
   tensors compute`); the kernel graph of `after_part_of_older_write`, whose schedule
-  and linear differ by D184; and the `Tolk.Rangeify` suite's `get_kernel_graph
+  and linear differ by D182; and the `Tolk.Rangeify` suite's `get_kernel_graph
   › buffer states`.
-
-## D161. Withdrawn
-
-A folded weak constant wrapped at its operation's width, and a power of two was
-read at the width of the operation that reads it (`Shape.wrap_folded`,
-`Decomp_op.at_width`). An integer literal now holds the value of the type that
-reads it at construction (D413), so the fold and the power of two read it as
-written; the pins move there.
-
-## D162. Withdrawn
-
-A divisor past its operand's width was read in its operand's type
-(`Decomp_op.divisor`). An integer literal now holds that value at construction
-(D413); the pins move there.
 
 ## D163. An inlined value computes at most 360 nodes again
 
@@ -4619,17 +4164,6 @@ A divisor past its operand's width was read in its operand's type
   suite's `get_kernel_graph › values that several kernels compute` (every test),
   and ymir's `aperture-104/compiled-grad` row.
 
-## D164. Withdrawn
-
-The read of an accumulator after its loop waited on the initial store too, since
-`sym` folded a store of a loaded accumulator to a bare `NOOP`. tinygrad's
-`uop/symbolic.py` `sym` now keeps the accumulator's index (`NOOP.after(index)`,
-`NOOP.after(*x.src)`), and `codegen/__init__.py` `lower_reduce` orders the read
-after the end alone, as `Codegen.lower_reduce` does. The `Codegen` suite's `an
-accumulator no lane adds to › is stored before it is read` and `› sums to zero`,
-and rune's `Lower_index › folds and assemblies › a fold wraps integers and holds
-its float bound`, hold.
-
 ## D165. A weak maximum's identity is its accumulator's least value
 
 - **tinygrad:** `uop/ops.py` `identity_element`, whose `Ops.MAX` identity is
@@ -4867,12 +4401,6 @@ its float bound`, hold.
   on its data is computed as written`, which ROCm 7.0.0's comgr turns into
   `s_bcnt1` without the option.
 
-## D168. Withdrawn
-
-The renderer listed a program's callees by a scan of its instructions, in place
-of tinygrad's toposort of the program. On fudge the gain was 2% of render words
-and 0.4% of compile instructions, which did not pay for the scan.
-
 ## D169. A scheduler reads its kernel's axes once, and keeps a flat kernel
 
 - **tinygrad:** `codegen/opt/postrange.py` `Scheduler.__init__` (rewrites its
@@ -4946,14 +4474,6 @@ and 0.4% of compile instructions, which did not pay for the scan.
   `verdicts.tolk` rows `a named parameter on a device` and `a variable on a
   device`; rune's `Rune.jit over several devices`, `searches` among them.
 
-## D171. Withdrawn
-
-A store's check for reading its destination walked only the nodes after the
-destination in the graph's order. The check is gone: a store that reads its
-destination is ordered across kernels by D160's relation and staged within its
-kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
-`devices/dp-step-16` row keeps guarding the walk of `Rangeify.fix_store_hazard`.
-
 ## D172. An index of an Invalid value folds after construction
 
 - **tinygrad:** `uop/ops.py` (`UOp.index`, which returns
@@ -4990,7 +4510,7 @@ kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
 - **tolk:** `Tolk_engine.link`'s `storage`, `Tolk_engine.per_run_storage`,
   `Tolk_engine.run_with`.
 - **Differs:** a schedule linked `Per_run` is planned into arenas (D41), in the
-  order by storage (D183, D185), and makes each storage node no buffer is bound
+  order by storage (D183), and makes each storage node no buffer is bound
   to before its run's first call and frees it after its last, its memory coming
   back once the work on it is done. A run is one program of rig's, which loads
   each image once per device. A run's submissions are those of the same schedule
@@ -5097,7 +4617,7 @@ kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
   ceil(W / U)`, for `W` one-warp workgroups, a split `L` and `U` units, which
   needs `U`, a fact of the part. 256 workgroups with the fall back to 2 is the
   floor fudge's rows admit, between 1.44 and 2.56 times its 100 SMs: against 512
-  with D211 it takes a split by 2 that the key projection gains by (88-115 to
+  it takes a split by 2 that the key projection gains by (88-115 to
   78-96 us). On parts of 24 to 142 SMs it is a fit, not the test: unmeasured. On
   parts the size of an RTX 4060 (24 SMs, 272 GB/s) the model puts the window at
   about (1000, 3900] threads, where 16384 may cost 1.4-2x: unmeasured, and a row
@@ -5118,11 +4638,6 @@ kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
   256 admits; its `Metal's renderer floors its cores at 32768 threads`, where
   `matmul_1000` and `scores` split otherwise at 16384; the tolk bench's
   `stream/decode-keys` row on fudge.
-
-## D176. Withdrawn
-
-A folded selection or negation kept a NaN's bits; merged into D27, which holds
-its rule, its reason and its pins.
 
 ## D177. A name bound to several values is passed by each call that reads it
 
@@ -5233,13 +4748,6 @@ its rule, its reason and its pins.
   system under Windows, whose functions follow a convention of their own`. On
   windows-2025 CI, `CG › calls in a kernel`.
 
-## D179. Withdrawn
-
-An index of a reshape's added leading axes was the reshape's source, where
-tinygrad makes it an index of the source by nothing. Preparing a tensor graph
-moved rune's indices of such reshapes, and rangeify raised on the index by
-nothing. It moves no index now, as tinygrad's `pm_views` moves none.
-
 ## D180. A stored value of no device lives on each device that reads it
 
 - **tinygrad:** `codegen/rangeify.py` `count_uses`, which places every stage
@@ -5261,13 +4769,6 @@ nothing. It moves no index now, as tinygrad's `pm_views` moves none.
 - **Pinned by:** `Tolk.Schedule › create_linear_with_vars › devices › a
   stored value of no device lives on each device whose kernels read it`; rune's
   `Rune.jit over several devices › values computed from constants`.
-
-## D181. Withdrawn
-
-A tensor core's addend was broadcast before tinygrad's rules moved it past a
-permute, where a one-step core's sum plus its scalar initial value raised. No
-rule moves an addend: tolk folds a core's running sum where it builds the sum,
-and an initial value is added after it (D260).
 
 ## D182. A store into a run of a buffer stores into a view of it
 
@@ -5466,7 +4967,7 @@ and an initial value is added after it (D260).
   separate arrays hold`. The recorded schedules whose order differs carry
   this entry in their `.tolk`.
 
-### A ready kernel that only frees runs before one that also makes storage (D185)
+### A ready kernel that only frees runs before one that also makes storage
 
 - **tinygrad:** `codegen/__init__.py` `create_schedule`'s linearize (Kahn's
   algorithm over a FIFO `deque`).
@@ -5491,16 +4992,6 @@ and an initial value is added after it (D260).
 - **Pinned by:** the Schedule suite (`test/codegen/schedule`):
   `create_schedule › a kernel that only frees runs before one that also makes
   storage`.
-
-## D184. Withdrawn
-
-A store into a run of a buffer stored into a view of it; merged into D182,
-which holds its rule, its reason and its pins.
-
-## D185. Withdrawn
-
-A ready kernel that only frees ran before one that also makes storage; merged
-into D183, which holds its rule, its reason and its pins.
 
 ## D186. The host's accumulators take half its vector registers
 
@@ -5573,10 +5064,10 @@ into D183, which holds its rule, its reason and its pins.
   registers before invariants. Timed on fudge, one P-core (`taskset -c 4`,
   the variants interleaved under the timing lock, loaded, three runs), a
   float32 matmul of 128³ (`host/matmul/heuristic`) takes 30.0-30.5 µs against
-  69.8-71.9 on origin/main, under D91's 32 lanes; the fill takes lorenz's
+  69.8-71.9 on origin/main, under a budget of 32 lanes; the fill takes lorenz's
   four-sum kernel (`lorenz/r_128_16_3_4_4_3_3_400_400/heuristic`) from
   8.01-8.40 ms to 6.23-6.68.
-  D91's 32 lanes were this budget at a render that filled half of each float32
+  That budget was this one at a render that filled half of each float32
   register. Counted over the whole kernel, a quantised product and its
   remainder over blocks of 32, summed in loops one after the other, took half
   the tile its product holds alone, and the unroll took the remainder's axis,
@@ -5813,7 +5304,7 @@ into D183, which holds its rule, its reason and its pins.
   float64, and jera's `ode-path-tsit5-100-pendulums/grad` 594 µs against 530
   (fudge). A reduce
   kernel's stored axis at 64 bytes runs a float64 matmul in 70.8-73.7 µs
-  against 96.9-97.3 µs at one register. From D143, nx.quant's MXFP4 product
+  against 96.9-97.3 µs at one register. nx.quant's MXFP4 product
   reduces over a byte axis and the pair of codes each byte holds; unrolled to
   a vector, the dense product of a checkpoint's codes ran 2.6-3.0 ms against
   6.7-9.8 ms on an M1 Max. kaun's `Quant/host/*` rows hold the MXFP4 products;
@@ -5984,14 +5475,6 @@ into D183, which holds its rule, its reason and its pins.
   read what other warps wrote to local memory, on CUDA` (both skipped
   without a CUDA GPU).
 
-## D193. Withdrawn
-
-A string or bytes argument entered a key as its digest, for the profile key
-`Device.Tiny_elf.of_program` computed over a program's source and binary. Its
-one consumer was gone: nothing read that key, and the digest changed no
-compile's words or instructions. `Ops.key` writes every argument field by
-field (D12), and `of_program` and `Tiny_elf.t` went with it.
-
 ## D194. A running operation scans chunks of 16 at every level
 
 - **tinygrad:** `mixin/op.py` `_split_cumalu` (past 512 elements, chunks of
@@ -6148,18 +5631,6 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   fold, scan, gather or scatter over a cut axis gives eager's bits in programs
   that do not grow`.
 
-## D198. Withdrawn
-
-A store that reads its destination was staged only where it reads it elsewhere.
-tinygrad's `fix_store_hazard` decides so too since f47eabed6, which drops
-`realize_store_after_src`. The copy that breaks a cycle across kernels is D160.
-
-## D199. Withdrawn
-
-D199 fused independent calls of one domain into one kernel. A launch of bodies
-(D404) runs the same grouping and more without one set of optimisations for the
-union, as fast on CUDA, on the host and in compile time.
-
 ## D200. A tensor core's row upcast keeps a warp within a run of rows
 
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`
@@ -6180,10 +5651,9 @@ union, as fast on CUDA, on the host and in compile time.
   the rule fires where the block count is a multiple of 5: gpt-oss-20b's
   experts at a prefill of 536 tokens (65 blocks), the former
   `GptOss/experts-at-prefill-536` (random weights), took 3.02 ms a layer on
-  fudge against 6.96 ms without it (upcast 4 against 5), measured with D211 and
-  D122 withdrawn. At blocks of 16 rows no candidate
-  keeps a warp of 16-row tiles within a block, so tinygrad's candidate
-  stands; an upcast of 5 over blocks of 16 is not measured.
+  fudge against 6.96 ms without it (upcast 4 against 5). At blocks of 16 rows
+  no candidate keeps a warp of 16-row tiles within a block, so tinygrad's
+  candidate stands; an upcast of 5 over blocks of 16 is not measured.
 - **Pinned by:** the Heuristic suite: the `routed_run_16`, `routed_run_32`,
   `routed_run_64` and `routed_run_128` cases on each renderer, and `a core's
   warp holds rows of one run where an upcast of the core's rows keeps it in
@@ -6569,13 +6039,6 @@ union, as fast on CUDA, on the host and in compile time.
   rule; the tolk bench's `contract/bf16-2048`, `contract/bf16-4096` and
   `contract/bf16-512x5760x2880` rows on fudge, their baselines pending the
   scheduled re-record.
-
-## D211. Withdrawn
-
-N took one more upcast by 2 within 160 outputs a lane, after the core's upcasts
-of M and N. Staging (D262) took the contraction rows it was measured on, and on
-gpt-oss-20b's routed experts, what it still touched, it cost (3.54 ms a layer
-against 2.77).
 
 ## D212. A contraction on a GPU's registers holds 8 by 8 outputs a thread
 
@@ -7131,13 +6594,6 @@ against 2.77).
 - **Pinned by:** the Stage suite's `staging › CUDA's source`, `staging ›
   races` and `sources`.
 
-## D264. Withdrawn
-
-A read of 16-bit elements of an operand staged in two stages was a load marked
-`ldmatrix` or `ldmatrix.trans`; it now reads each element narrow. It gained
-on staged bfloat16 contractions and nothing end to end, and the loss on those
-rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
-
 ## D265. No axis a call reads runs as lanes
 
 - **tinygrad:** `codegen/opt/postrange.py` `upcastable_dims` and
@@ -7436,7 +6892,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   `cuda/sin-nested-8` kernel loads in 40.7 ms as PTX and 0.19 ms as a
   cubin, and a two-layer gpt-oss-20b's 12-token prefill takes 710-1050 ms
   with PTX against 58-131 ms with cubins. A cold compile is no slower with
-  cubins: the slowdown D78 found, in whole calls timed under load, did not
+  cubins: a slowdown once found in whole calls timed under load did not
   hold interleaved.
 - **Pinned by:** the Cstyle suite's `cuda › a device's kernel compiles to a
   cubin › CUDA`; rune's compile bench rows
@@ -7525,11 +6981,6 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   `writes what the kernel writes, each element once for each point of the
   indices its store uses`.
 
-## D325. Withdrawn
-
-Clang selected a 16-bit float by its bits; merged into D27, which holds its
-rule, its reason and its pins.
-
 ## D330. The kernels of one marked write are unordered whichever Afters list them
 
 - **tinygrad:** `codegen/__init__.py` `create_schedule`'s write-after-read
@@ -7587,12 +7038,6 @@ rule, its reason and its pins.
   write what they compute node by node` and `› on CUDA, ...`, against the
   interpreter, with and without the heuristic, their indices in the weak
   integer or `Int32`.
-
-## D332. Withdrawn
-
-A call's arguments lost their indices right after ranges were applied.
-tinygrad's `pm_add_ranges` gives a call's arguments no ranges since f47eabed6,
-nor does `Rangeify.add_ranges`.
 
 ## D333. A weak range is its builder's promise, refused where a store breaks it
 
@@ -7680,11 +7125,6 @@ nor does `Rangeify.add_ranges`.
   each GPU; rune's `Lower_index › numbering › a Unique of 2^31 rows is
   lowered`.
 
-## D338. Withdrawn
-
-Replaced by D404, one pass over the finished schedule, and D405, the mark an
-assembly's maker states.
-
 ## D340. Lanes keep registers apart and threads keep the code around them
 
 - **tinygrad:** `codegen/opt/postrange.py` `convert_weak_to_global` (makes
@@ -7757,11 +7197,6 @@ assembly's maker states.
   and along `M` on Metal, which pass `lane_bound`, comes when a register no
   longer fixes a kernel's threads (`Postrange.fixes_threads`).
 
-## D341. Withdrawn
-
-`Ops.range` took its axis type with no default. Withdrawn: `uop/ops.py`
-`UOp.range` defaults to `AxisType.LOOP`, as `Ops.range` now does.
-
 ## D342. An integer operation is defined where C leaves it undefined
 
 Two parts of one rule, `Cstyle.pm_wrap_signed` and
@@ -7809,7 +7244,7 @@ folded to another value.
   edges gives eager's values`, shifts included, and its GPU
   suite's `integers ›` the same law.
 
-### A division that may overflow and a shift past the width are defined (D346)
+### A division that may overflow and a shift past the width are defined
 
 - **tinygrad:** `renderer/cstyle.py` `code_for_op` (writes `/`, `%`, `<<`
   and `>>` whatever their operands).
@@ -7886,7 +7321,7 @@ folded to another value.
   shift of constants folds by its count, of any size` and `a masked right
   shift past the width keeps its mask's sign`.
 
-### A committed quotient by itself is 0 at 0 (D355)
+### A committed quotient by itself is 0 at 0
 
 - **tinygrad:** `uop/symbolic.py` `symbolic_simple` (`x//x -> 1`).
 - **tolk:** `Shape.symbolic_simple` (`x // x`).
@@ -8116,11 +7551,6 @@ folded to another value.
   adds axes of one and through a transpose, against the values they write;
   and an expand that empties an axis, whose store is dropped.
 
-## D346. Withdrawn
-
-A division that may overflow and a shift past the width were defined; merged
-into D342, which holds its rule, its reason and its pins.
-
 ## D347. Compiles run on as many domains as rig's host cores
 
 - **tinygrad:** `helpers.py` `_get_cpu_count` (the CPUs of the process's
@@ -8245,12 +7675,6 @@ into D342, which holds its rule, its reason and its pins.
   variable itself, at no slot, where the call leaves it free` and `› is the
   call's argument in the slot of a scalar parameter`.
 
-## D355. Withdrawn
-
-A division by zero was defined. tinygrad's codegen guards the divisor
-(`guard_zero_divisor`), which `Codegen.guard_zero_divisor` ports; D342 keeps
-`x // x`.
-
 ## D357. A group's threads read consecutive addresses
 
 - **tinygrad:** `codegen/opt/heuristic.py` (`hand_coded_optimizations`'
@@ -8349,7 +7773,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   and stays a bare weak literal, so patterns still match it. A comparison reads
   it at the operands' meet, another binary or ternary operation at its own type,
   a cast at its target. A shift's count and a power's exponent are numbers
-  (D346, D403), and floats are untouched. So `-1` under a `uint32`
+  (D342, D403), and floats are untouched. So `-1` under a `uint32`
   operation is `4294967295` in the graph, and a golden whose literal was
   written past its width differs from tinygrad's in that spelling.
 - **Reason:** (e): each rule that read a literal as written computed a wrong
@@ -8960,16 +8384,6 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   stays as it was`, `› two loops in sequence read their runs`,
   `› a loop's older run of storage leaves the state before it`.
 
-## D429. Withdrawn
-
-A store listed over a later state of its storage than its destination names
-wrote that later state (`Schedule.name_written_states`), and an `After` listing
-only stores into other storage was a join after them
-(`Schedule.join_foreign_stores`). Merged into D473, where an effect runs after
-the state of each `After` listing it whose storage it writes, and an `After`
-listing no write of its storage names the latest state of it its effects
-read or run after; D473 keeps this entry's reason and pins.
-
 ## D430. Conversions of bfloat16 on their bits, on HIP and with another formula
 
 - **tinygrad:** `renderer/cstyle.py` `HIPRenderer.extra_matcher` holds
@@ -9015,18 +8429,6 @@ read or run after; D473 keeps this entry's reason and pins.
   bfloat16`, `› a bfloat16 converts to float32 exactly`, each on gfx1100,
   gfx1201, gfx942 and gfx950; the `.tolk` files
   that name D430.
-
-## D431. Withdrawn
-
-It recorded no difference: a cast of an integer to a float on Metal rounds to
-nearest, as `Compiler_metal.options` says.
-
-## D432. Withdrawn
-
-A view `Param` named the state a loop's call read a run of, so that a run of
-a written state was read each trip with no offset in the schedule's key. That
-read is now a value the loop's call computes each trip in every scope (D437):
-a view names its storage again (D426).
 
 ## D433. A store through a bitcast of storage stores into the run its bytes cover
 
@@ -9136,20 +8538,6 @@ a view names its storage again (D426).
   `get_kernel_graph › stores that read their destination › a store through a
   reshape of a view at variables writes the view`, and the hand-built `a loaded
   row updated by a product of it` of `writes what its tensor graph writes`.
-
-## D434. Withdrawn
-
-A scalar value took no ranges from a consumer that broadcasts it.
-`Rangeify.broadcast_index` gives a scalar source no index, as tinygrad's
-`broadcast_ranges` does. That two stores join only over ranges of the same sizes
-is D137's.
-
-## D435. Withdrawn
-
-A reader of a state over the whole of its storage ran before the stores of a
-sibling `After` over a view of the state under it (`Schedule.sibling_edges`).
-Two writes over one state are refused now, as tinygrad refuses them, unless
-one reads what the other left, and then they form a chain (D474).
 
 ## D436. A state of a bitcast is a bitcast of a state
 
@@ -9380,16 +8768,6 @@ one reads what the other left, and then they form a chain (D474).
   alike`; the X86 selection suite, `a tile of a product stays in registers in
   its innermost loop`. The tests that compare with tinygrad's goldens take
   `TUPLE_ORDER=0`.
-
-## D469. Withdrawn
-
-A long expression written into its reader was held aside behind a NUL and an
-index, written out once in the statement that read it. An expression longer
-than 4096 characters is now declared instead (D157), and a NUL in a caller's
-text is no longer refused. A chain of calls of code written into their
-readers, which D157 leaves unbounded as tinygrad does, renders in quadratic
-time again. The frame slots of a host kernel cut into functions belong to
-D466.
 
 ## D438. A gated load in a loop whose address a workgroup shares reads ungated on HIP for gfx12
 
@@ -10920,13 +10298,6 @@ D466.
   `› a selection between a value and -0. keeps each zero's sign, at` (every
   row) and rune's test above, under every Clang that
   compiles.
-
-## D506. Withdrawn
-
-Under `CHECK_OOB`, an access through a shrink was proved within its source,
-where tinygrad skipped it. `uop/spec.py` `validate_index` now checks a
-three-source shrink's run against its storage, and `Spec.validate_index`
-follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D507. A weak integer node computes in machine integers
 
