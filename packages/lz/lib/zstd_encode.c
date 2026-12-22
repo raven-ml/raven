@@ -139,7 +139,7 @@ struct ze_work {
   size_t next, hi;
 
   struct ze_entropy ent[2];
-  struct ze_defaults dflt;
+  struct ze_fse dflt[3];
 
   /* cut's scratch: the sampled byte counts of spans [0, k) in [cum k],
      and [xlg]'s table once [xlg_ready]. */
@@ -241,8 +241,8 @@ static bool prepare(struct ze_work *w, size_t bmax) {
   w->rep[0] = 1;
   w->rep[1] = 4;
   w->cur = 0;
-  w->ent[0].huf_mode = w->ent[0].ll_mode = w->ent[0].of_mode =
-      w->ent[0].ml_mode = ZE_NONE;
+  w->ent[0].huf.repeat = false;
+  for (int k = 0; k < 3; k++) w->ent[0].fse[k].repeat = false;
   w->saved = 0;
   return true;
 }
@@ -488,7 +488,7 @@ static void block(struct ze_work *w, const uint8_t *src, size_t n, bool last,
     bool direct = (size_t)(o->end - o->p) >= n + 3 + ZE_SLACK && !o->full;
     uint8_t *body = direct ? o->p + 3 : w->out + 3;
     struct ze_entropy *prev = &w->ent[w->cur], *next = &w->ent[w->cur ^ 1];
-    size_t c = ze_body(body, n, ss, prev, next, &w->dflt, w->p.strat);
+    size_t c = ze_body(body, n, ss, prev, next, w->dflt, w->p.strat);
     if (c && c < n - ((n >> 6) + 2)) {
       if (c < RLE_MAX && ze_all_equal(src, n)) {
         uint8_t h[4];
@@ -528,7 +528,7 @@ static struct ze_work *work(struct lz_zstd_enc *st) {
   memset(w, 0, sizeof *w);
   w->first = st->first;
   w->limit = st->limit;
-  ze_defaults_build(&w->dflt);
+  ze_defaults_build(w->dflt);
   st->w = w;
   return w;
 }

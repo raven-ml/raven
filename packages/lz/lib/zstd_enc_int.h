@@ -77,15 +77,14 @@ struct ze_match {
 };
 
 /* Entropy tables. A Huffman table codes each literal; an FSE table holds
-   the encoder's transform of a normalised distribution. A mode says
-   whether the next block may repeat a table. */
-enum { ZE_NONE, ZE_CHECK };
-
+   the encoder's transform of a normalised distribution. [repeat] says
+   whether the next block may repeat the table. */
 struct ze_huf {
   uint16_t code[256];
   uint8_t bits[256];
   int max_sym;
   int log;
+  bool repeat;
 };
 
 struct ze_fse_sym {
@@ -99,17 +98,12 @@ struct ze_fse {
   int16_t norm[53];
   uint8_t log;
   uint8_t max_sym;
+  bool repeat;
 };
 
 struct ze_entropy {
   struct ze_huf huf;
-  struct ze_fse ll, of, ml;
-  uint8_t huf_mode, ll_mode, of_mode, ml_mode;
-};
-
-/* The predefined distributions' tables, built once per encoder. */
-struct ze_defaults {
-  struct ze_fse ll, of, ml;
+  struct ze_fse fse[3];
 };
 
 /* The 24-bit fields of block and literals headers, little-endian. */
@@ -174,7 +168,8 @@ size_t ze_match_block(struct ze_match *ms, struct ze_seqs *ss,
 
 /* zstd_enc_entropy.c */
 
-void ze_defaults_build(struct ze_defaults *d);
+/* [ze_defaults_build d] builds the predefined distributions' tables. */
+void ze_defaults_build(struct ze_fse d[3]);
 
 /* [ze_body dst cap ss prev next d strat] writes the literals and
    sequences sections of a block whose sequences are [ss], at most [cap]
@@ -183,6 +178,6 @@ void ze_defaults_build(struct ze_defaults *d);
    fit [cap]. */
 size_t ze_body(uint8_t *dst, size_t cap, struct ze_seqs *ss,
                const struct ze_entropy *prev, struct ze_entropy *next,
-               const struct ze_defaults *d, int strat);
+               const struct ze_fse d[3], int strat);
 
 #endif

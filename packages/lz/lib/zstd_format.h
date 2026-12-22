@@ -72,6 +72,10 @@ static inline void fse_spread(uint8_t *sym, const int16_t *norm, unsigned max,
     }
 }
 
+/* A sequence's literals length, offset and match length, in the order in
+   which a block describes their tables (section 3.1.1.3.2.1). */
+enum { LL, OF, ML };
+
 /* The largest literals length, match length and offset codes, and the
    largest accuracy logs of their tables (section 3.1.1.3.2.1). Offset codes
    up to 31 are supported, as the reference decoder does. */

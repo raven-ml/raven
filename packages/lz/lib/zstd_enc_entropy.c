@@ -298,15 +298,18 @@ static void fse_build(struct ze_fse *ct, const int16_t *norm, unsigned max_sym,
   memcpy(ct->norm, norm, (max_sym + 1) * sizeof *norm);
   ct->log = (uint8_t)log;
   ct->max_sym = (uint8_t)max_sym;
+  ct->repeat = true;
 }
 
-/* A table for one symbol whose states emit no bits (RLE_Mode). */
+/* A table for one symbol whose states emit no bits (RLE_Mode), not
+   repeated: the mode costs as little again. */
 static void fse_build_rle(struct ze_fse *ct, unsigned s) {
   memset(ct->sym, 0, sizeof ct->sym);
   memset(ct->norm, 0, sizeof ct->norm);
   ct->state[0] = 0;
   ct->log = 0;
   ct->max_sym = (uint8_t)s;
+  ct->repeat = false;
 }
 
 /* [fse_describe dst cap norm max_sym log] writes the FSE_Table_Description
@@ -786,7 +789,7 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
   if (cap <= hs) return 0;
 
   size_t reuse = INF;
-  if (prev->huf_mode == ZE_CHECK) {
+  if (prev->huf.repeat) {
     size_t c = huf_cost(&prev->huf, count, max);
     if (c != INF) reuse = c + extra;
   }
@@ -802,7 +805,7 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
     size_t c = huf_code(dst + hs + d, cap - hs - d, s, n, h, four);
     if (!c || hs + d + c > room) return 0;
     huf_header(dst, LIT_HUF, n, d + c);
-    next->huf_mode = ZE_CHECK;
+    h->repeat = true;
     return hs + d + c;
   }
   if (reuse > room) return 0;
@@ -810,7 +813,6 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
   if (!c || hs + c > room) return 0;
   huf_header(dst, LIT_REPEAT, n, c);
   next->huf = prev->huf;
-  next->huf_mode = prev->huf_mode;
   return hs + c;
 }
 
@@ -838,7 +840,6 @@ static size_t lits(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
     }
   }
   next->huf = prev->huf;
-  next->huf_mode = prev->huf_mode;
   if (same) return lits_rle(dst, cap, s[0], n);
   return lits_raw(dst, cap, s, n);
 }
@@ -866,30 +867,19 @@ static size_t fse_bits(const int16_t *norm, unsigned log, unsigned top,
    10 bits, with the zero runs' flags. */
 #define DESC_MAX 128
 
-/* One field's table choice. */
-struct field {
-  unsigned max;
-  unsigned log;
-  const struct ze_fse *dflt;
-  unsigned dflt_max;
-  const struct ze_fse *prev;
-  uint8_t prev_mode;
-  struct ze_fse *next;
-  uint8_t *next_mode;
-};
-
-/* [field_table dst cap f n strat counts len] picks the mode of one
-   sequence field (predefined, RLE, compressed with a new table, repeat;
-   RFC 8878, 3.1.1.3.2.1): the one whose description and codes take the
-   fewest bits by the counts of its codes. It builds the chosen table into
-   [*f->next], writes the mode's description at [dst] and sets [*len] to
-   the bytes written: the mode, or -1 if the description does not fit
-   [cap]. */
-static int field_table(uint8_t *dst, size_t cap, const struct field *f,
-                       size_t n, int strat, const unsigned counts[2][64],
-                       size_t *len) {
+/* [field_table dst cap max_log n strat counts dflt prev next len] picks
+   the mode of one sequence field (predefined, RLE, compressed with a new
+   table of accuracy log [max_log] at most, repeat; RFC 8878,
+   3.1.1.3.2.1): the one whose description and codes take the fewest bits
+   by the counts of its codes. It sets [*next] to the mode's table, writes
+   its description at [dst] and sets [*len] to the bytes written: the
+   mode, or -1 if the description does not fit [cap]. */
+static int field_table(uint8_t *dst, size_t cap, unsigned max_log, size_t n,
+                       int strat, const unsigned counts[2][64],
+                       const struct ze_fse *dflt, const struct ze_fse *prev,
+                       struct ze_fse *next, size_t *len) {
   unsigned count[64], max = 0, kinds = 0;
-  for (unsigned s = 0; s <= f->max; s++) {
+  for (unsigned s = 0; s < 64; s++) {
     count[s] = counts[0][s] + counts[1][s];
     if (!count[s]) continue;
     max = s;
@@ -904,13 +894,13 @@ static int field_table(uint8_t *dst, size_t cap, const struct field *f,
     mode = SEQ_RLE;
     best = 8 * 256;
   }
-  size_t c = fse_bits(f->dflt->norm, f->dflt->log, f->dflt_max, count, max);
+  size_t c = fse_bits(dflt->norm, dflt->log, dflt->max_sym, count, max);
   if (c < best) {
     mode = SEQ_BASIC;
     best = c;
   }
-  if (f->prev_mode == ZE_CHECK) {
-    c = fse_bits(f->prev->norm, f->prev->log, f->prev->max_sym, count, max);
+  if (prev->repeat) {
+    c = fse_bits(prev->norm, prev->log, prev->max_sym, count, max);
     if (c < best) {
       mode = SEQ_REPEAT;
       best = c;
@@ -926,8 +916,8 @@ static int field_table(uint8_t *dst, size_t cap, const struct field *f,
   unsigned log = 0;
   unsigned lo = strat >= ZE_LAZY2 ? 1 : 2, hi = 2;
   for (unsigned minus = lo; kinds > 1 && minus <= hi; minus++) {
-    unsigned l = fse_log(f->log, n, max, minus);
-    if (minus > lo && l == fse_log(f->log, n, max, minus - 1)) continue;
+    unsigned l = fse_log(max_log, n, max, minus);
+    if (minus > lo && l == fse_log(max_log, n, max, minus - 1)) continue;
     int16_t t[64];
     uint8_t b[DESC_MAX];
     if (!fse_normalize(t, l, count, n, max, -1)) continue;
@@ -949,23 +939,19 @@ static int field_table(uint8_t *dst, size_t cap, const struct field *f,
     if (cap < 1) return -1;
     dst[0] = (uint8_t)max;
     *len = 1;
-    fse_build_rle(f->next, max);
-    *f->next_mode = ZE_NONE;
+    fse_build_rle(next, max);
     return mode;
   case SEQ_BASIC:
-    *f->next = *f->dflt;
-    *f->next_mode = ZE_CHECK;
+    *next = *dflt;
     return mode;
   case SEQ_REPEAT:
-    *f->next = *f->prev;
-    *f->next_mode = ZE_CHECK;
+    *next = *prev;
     return mode;
   case SEQ_FSE:
     if (cap < d) return -1;
     memcpy(dst, desc, d);
     *len = d;
-    fse_build(f->next, norm, max, log);
-    *f->next_mode = ZE_CHECK;
+    fse_build(next, norm, max, log);
     return mode;
   default:
     return -1;
@@ -985,9 +971,9 @@ static size_t seq_codes(const struct ze_seqs *ss,
     uint32_t code = seq[i].code;
     unsigned a = code & 0xff, b = (code >> 8) & 0xff, c = code >> 16;
     extra += ll_extra[a] + ml_extra[b] + c;
-    counts[0][i & 1][a]++;
-    counts[2][i & 1][b]++;
-    counts[1][i & 1][c]++;
+    counts[LL][i & 1][a]++;
+    counts[ML][i & 1][b]++;
+    counts[OF][i & 1][c]++;
   }
   return extra + n * (LL_LOG + ML_LOG + OF_LOG);
 }
@@ -1007,8 +993,9 @@ LZ_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
     /* The three states' bits and the literals length's are packed apart
        from the writer, so that one sequence's work need not wait on the
        last one's bits. */
-    const struct ze_fse_sym *yo = &e->of.sym[ofc], *ym = &e->ml.sym[mlc],
-                            *yl = &e->ll.sym[llc];
+    const struct ze_fse_sym *yo = &e->fse[OF].sym[ofc],
+                            *ym = &e->fse[ML].sym[mlc],
+                            *yl = &e->fse[LL].sym[llc];
     unsigned o1 = (vof + yo->nbits) >> 16;
     unsigned o2 = (vml + ym->nbits) >> 16;
     unsigned o3 = (vll + yl->nbits) >> 16;
@@ -1016,9 +1003,9 @@ LZ_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
                  ((uint64_t)(vml & ((1u << o2) - 1)) << o1) |
                  ((uint64_t)(vll & ((1u << o3) - 1)) << (o1 + o2)) |
                  ((uint64_t)(q->ll & ((1u << lb) - 1)) << (o1 + o2 + o3));
-    vof = e->of.state[(int32_t)(vof >> o1) + yo->find];
-    vml = e->ml.state[(int32_t)(vml >> o2) + ym->find];
-    vll = e->ll.state[(int32_t)(vll >> o3) + yl->find];
+    vof = e->fse[OF].state[(int32_t)(vof >> o1) + yo->find];
+    vml = e->fse[ML].state[(int32_t)(vml >> o2) + ym->find];
+    vll = e->fse[LL].state[(int32_t)(vll >> o3) + yl->find];
     bw_add(&w, x, o1 + o2 + o3 + lb);
     bw_flush(&w, check);
     bw_add(&w,
@@ -1049,9 +1036,9 @@ LZ_INLINE size_t seq_stream(uint8_t *dst, size_t cap,
   unsigned llc = q->code & 0xff, mlc = (q->code >> 8) & 0xff,
            ofc = q->code >> 16;
 
-  fse_start(&sml, &e->ml, mlc);
-  fse_start(&sof, &e->of, ofc);
-  fse_start(&sll, &e->ll, llc);
+  fse_start(&sml, &e->fse[ML], mlc);
+  fse_start(&sof, &e->fse[OF], ofc);
+  fse_start(&sll, &e->fse[LL], llc);
   bw_addm(&b, q->ll, ll_extra[llc]);
   bw_addm(&b, q->ml - 3, ml_extra[mlc]);
   bw_flush(&b, true);
@@ -1096,7 +1083,7 @@ static size_t seq_code(uint8_t *dst, size_t cap, const struct ze_seqs *ss,
 
 static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
                         const struct ze_entropy *prev, struct ze_entropy *next,
-                        const struct ze_defaults *d, int strat) {
+                        const struct ze_fse d[3], int strat) {
   uint8_t *p = dst, *end = dst + cap;
   size_t n = ss->n;
   if (end - p < 4) return 0;
@@ -1111,35 +1098,23 @@ static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
     *p++ = (uint8_t)((n - LONG_NBSEQ) >> 8);
   }
   if (n == 0) {
-    next->ll = prev->ll;
-    next->of = prev->of;
-    next->ml = prev->ml;
-    next->ll_mode = prev->ll_mode;
-    next->of_mode = prev->of_mode;
-    next->ml_mode = prev->ml_mode;
+    memcpy(next->fse, prev->fse, sizeof next->fse);
     return (size_t)(p - dst);
   }
 
   unsigned counts[3][2][64];
   size_t bits = seq_codes(ss, counts);
   uint8_t *modes = p++;
-  struct field fs[3] = {
-      {LL_MAX, LL_LOG, &d->ll, LL_MAX, &prev->ll, prev->ll_mode,
-       &next->ll, &next->ll_mode},
-      {OF_MAX, OF_LOG, &d->of, OF_DEFAULT_MAX, &prev->of,
-       prev->of_mode, &next->of, &next->of_mode},
-      {ML_MAX, ML_LOG, &d->ml, ML_MAX, &prev->ml, prev->ml_mode,
-       &next->ml, &next->ml_mode},
-  };
-  int mode[3];
+  static const uint8_t logs[3] = {LL_LOG, OF_LOG, ML_LOG};
+  *modes = 0;
   for (int k = 0; k < 3; k++) {
     size_t len;
-    mode[k] = field_table(p, (size_t)(end - p), &fs[k], n, strat, counts[k],
-                          &len);
-    if (mode[k] < 0) return 0;
+    int mode = field_table(p, (size_t)(end - p), logs[k], n, strat, counts[k],
+                           &d[k], &prev->fse[k], &next->fse[k], &len);
+    if (mode < 0) return 0;
+    *modes |= (uint8_t)(mode << (6 - 2 * k));
     p += len;
   }
-  *modes = (uint8_t)((mode[0] << 6) | (mode[1] << 4) | (mode[2] << 2));
 
   size_t s = seq_code(p, (size_t)(end - p), ss, next, bits);
   if (!s) return 0;
@@ -1148,15 +1123,15 @@ static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
 
 /* Entry points */
 
-void ze_defaults_build(struct ze_defaults *d) {
-  fse_build(&d->ll, ll_default, LL_MAX, LL_DEFAULT_LOG);
-  fse_build(&d->ml, ml_default, ML_MAX, ML_DEFAULT_LOG);
-  fse_build(&d->of, of_default, OF_DEFAULT_MAX, OF_DEFAULT_LOG);
+void ze_defaults_build(struct ze_fse d[3]) {
+  fse_build(&d[LL], ll_default, LL_MAX, LL_DEFAULT_LOG);
+  fse_build(&d[OF], of_default, OF_DEFAULT_MAX, OF_DEFAULT_LOG);
+  fse_build(&d[ML], ml_default, ML_MAX, ML_DEFAULT_LOG);
 }
 
 size_t ze_body(uint8_t *dst, size_t cap, struct ze_seqs *ss,
                const struct ze_entropy *prev, struct ze_entropy *next,
-               const struct ze_defaults *d, int strat) {
+               const struct ze_fse d[3], int strat) {
   bool suspect = ss->n == 0 || ss->nlit / ss->n >= SUSPECT_RATIO;
   size_t l = lits(dst, cap, ss->lit, ss->nlit, prev, next, strat, suspect);
   if (!l) return 0;

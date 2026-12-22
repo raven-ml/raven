@@ -73,9 +73,6 @@ struct field {
   unsigned dflt_max, dflt_log;
 };
 
-/* The fields, in the order the block describes their tables. */
-enum { LL, OF, ML };
-
 static const struct field fields[3] = {
     [LL] = {LL_MAX, LL_LOG, ll_base, ll_extra, ll_default, LL_MAX,
             LL_DEFAULT_LOG},
