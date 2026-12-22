@@ -221,22 +221,21 @@ type step =
 
 (** Decoders.
 
-    A decoder holds its format's tables, about 12 KiB for deflate's and 24
-    KiB for Zstandard's, outside the OCaml heap from when it is made, and
-    its buffer, which holds its window and its run. A deflate, zlib or
-    gzip decoder allocates its buffer at its first step, before it reads a
-    byte, with room for a 32 KiB window and a run capacity of 256 KiB. A
-    Zstandard decoder allocates its buffer when it accepts a frame's
-    header, before any output, with room for the frame's window size, or
-    its declared content size when smaller ({!Zstd}), and a run capacity
-    of 256 KiB. At the first frame whose header it accepts, it also
-    allocates outside the OCaml heap twice the frame's Block_Maximum_Size
-    ({!Zstd}), at most about 256 KiB, and again at a later frame whose
-    Block_Maximum_Size is larger. It replaces its buffer when a frame
-    needs a larger one. A view of a run kept after [f]
-    returns keeps its buffer alive, and may read bytes a later step wrote.
-    Each member begins with an empty window, and a run may hold the end of
-    one member and the start of the next.
+    A decoder holds its format's tables, about 12 KiB for deflate's and 26 KiB
+    for Zstandard's, outside the OCaml heap from when it is made, and its
+    buffer, which holds its window and its run. A deflate, zlib or gzip decoder
+    allocates its buffer at its first step, before it reads a byte, with room
+    for a 32 KiB window and a run capacity of 256 KiB. A Zstandard decoder
+    allocates its buffer when it accepts a frame's header, before any output,
+    with room for the frame's window size, or its declared content size when
+    smaller ({!Zstd}), and a run capacity of 256 KiB. At the first frame whose
+    header it accepts, it also allocates outside the OCaml heap twice the
+    frame's Block_Maximum_Size ({!Zstd}), at most about 256 KiB, and again at a
+    later frame whose Block_Maximum_Size is larger. It replaces its buffer when
+    a frame needs a larger one. A view of a run kept after [f] returns keeps its
+    buffer alive, and may read bytes a later step wrote. Each member begins with
+    an empty window, and a run may hold the end of one member and the start of
+    the next.
 
     A deflate or zlib decoder returns [Done k] once its stream ends, with
     or without [~last], and has not taken the bytes of [src] from [k] on,

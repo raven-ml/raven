@@ -30,8 +30,9 @@ struct lz_zstd_table {
 /* The decoder of one stream of frames. The whole-buffer decode keeps it on
    the stub's stack, which bounds its size (about 26 KiB), and allocates
    nothing: the destination is the window and holds each block's literals
-   at its end. A streaming decoder writes into the buffer the stubs lend
-   it (lz.h), asking for a larger one when a frame header fixes a larger
+   just past what the block may write, or at its own end when it has less
+   room. A streaming decoder writes into the buffer the stubs lend it
+   (lz.h), asking for a larger one when a frame header fixes a larger
    window, and allocates [in], where a block that arrives in pieces is
    gathered, and [lits], a block's literals; reset keeps both. */
 struct lz_zstd_dec {
@@ -91,7 +92,7 @@ struct lz_zstd_dec {
 };
 
 /* [window_max] bounds the window a frame may declare; a frame above it is
-   LZ_UNSUPPORTED at its header. */
+   LZ_UNSUPPORTED at the field that declares it. */
 void lz_zstd_dec_init(struct lz_zstd_dec *st, uint64_t window_max,
                       bool stream);
 void lz_zstd_dec_reset(struct lz_zstd_dec *st);
