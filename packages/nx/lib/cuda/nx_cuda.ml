@@ -281,11 +281,11 @@ let identities (p : Nx_kernel.Prog.t) rs (dsts : A.any iarray) =
 let reduce p ~shape ~axes rs ~dsts loads =
   let empty = Iarray.exists (fun d -> d = 0) in
   let (A.Any y) = Iarray.get dsts 0 in
-  if empty shape && not (empty (A.Layout.shape (A.layout y))) then
-    map (identities p rs dsts) ~dsts [||]
-  else
-    run (on dsts) ~written:dsts ~read:(load_arrays loads) (fun _ ->
-        Loop.reduce p ~shape ~axes rs ~dsts loads)
+  run (on dsts) ~written:dsts ~read:(load_arrays loads) (fun _ ->
+      (* No term: each destination element takes the identity. *)
+      if empty shape && not (empty (A.Layout.shape (A.layout y))) then
+        Loop.map (identities p rs dsts) ~dsts [||]
+      else Loop.reduce p ~shape ~axes rs ~dsts loads)
 
 let scan ?carry p ~axis rk ~dsts loads =
   run (on dsts) ~written:dsts ~read:(load_arrays ?carry loads) (fun _ ->
@@ -351,10 +351,11 @@ let zero (type s) (dst : (Complex.t, s) A.t) =
 
 let r2c ~axes ~dst x =
   let last = Iarray.get axes (Iarray.length axes - 1) in
-  (* A line of no point: one bin of +0. *)
-  if A.Layout.dim (A.layout x) last = 0 then
-    map (zero dst) ~dsts:[| A.Any dst |] [||]
-  else transformed ~dst x (fun c -> Fft.r2c c ~axes ~dst x)
+  transformed ~dst x (fun c ->
+      (* A line of no point: one bin of +0. *)
+      if A.Layout.dim (A.layout x) last = 0 then
+        Loop.map (zero dst) ~dsts:[| A.Any dst |] [||]
+      else Fft.r2c c ~axes ~dst x)
 
 let c2r ~axes ~dst x = transformed ~dst x (fun c -> Fft.c2r c ~axes ~dst x)
 

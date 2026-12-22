@@ -1526,6 +1526,18 @@ let test_overlapping (b : Support.backend) () =
   equal answer A.Overlapping
     (K.c2c Forward ~axes:[| 0 |] ~dst:(from 1) (from 0))
 
+(* An r2c of no point is refused for an operand whose memory is freed, as one of
+   any shape is (nx_kernel.mli: a kernel claims its operands). *)
+let test_dead_empty (b : Support.backend) () =
+  let module K = (val b.kernels) in
+  let x = A.create b.device D.Float32 [| 3 |] in
+  let empty =
+    Option.get (A.move (M.Slice [| { M.start = 0; count = 0; step = 1 } |]) x)
+  in
+  equal ~msg:"freed" bool true (Rig.Buffer.free (A.buffer x));
+  equal answer A.Dead_buffer
+    (K.r2c ~axes:[| 0 |] ~dst:(A.create b.device D.Complex64 [| 1 |]) empty)
+
 (* Past 2^31 elements *)
 
 (* A c2r into float32 [2^21 + 1; 1024], 8 GiB, its last element at 2^31 + 1023,
@@ -1736,6 +1748,8 @@ let laws (d : Support.declared) =
          @ targets);
        test "a destination over its operand's bytes is refused as Overlapping"
          test_overlapping;
+       test "a freed operand of no point is refused as Dead_buffer"
+         test_dead_empty;
      ]
     @ guards
     @ (if cpu then [] else [ test "past 2^31 elements" test_past_2_31 ])

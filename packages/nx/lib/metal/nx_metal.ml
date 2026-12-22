@@ -911,7 +911,9 @@ let reduce p ~shape ~axes rs ~dsts loads =
         let plan gpu = Loop.reduce ~gpu p ~shape ~axes rs xs in
         match keyed_plan dv plan with
         | Error answer -> answer
-        | Ok _ -> map (identities p rs dsts) ~dsts [||])
+        | Ok _ ->
+            issued dv ~written:dsts ~read
+              (map_plan dv (identities p rs dsts) (Operands.v ~dsts [||])))
   else
     run_keyed (A.device y) ~written:dsts ~read (fun gpu ->
         Loop.reduce ~gpu p ~shape ~axes rs (Operands.v ~dsts loads))

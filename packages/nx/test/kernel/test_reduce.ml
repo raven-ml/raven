@@ -1296,6 +1296,23 @@ let test_overlapping (b : Support.backend) () =
        ~dsts:[| A.Any (from 1 8) |]
        [| Plain (from 0 8) |])
 
+(* A reduction of no term is refused for a load whose memory is freed, as one of
+   any shape is (nx_kernel.mli: a kernel claims its operands). *)
+let test_dead_empty (b : Support.backend) () =
+  let (module K : Nx_kernel.S) = b.kernels in
+  let x = A.create b.device D.Float32 [| 2; 3 |] in
+  let all = { M.start = 0; count = 2; step = 1 } in
+  let none = { M.start = 0; count = 0; step = 1 } in
+  let empty = Option.get (A.move (M.Slice [| all; none |]) x) in
+  equal ~msg:"freed" bool true (Rig.Buffer.free (A.buffer x));
+  equal Elements.answer A.Dead_buffer
+    (K.reduce
+       (identity (D.Any D.Float32))
+       ~shape:[| 2; 0 |] ~axes:[| 1 |]
+       [| (Monoid Sum, 0) |]
+       ~dsts:[| A.Any (A.create b.device D.Float32 [| 2 |]) |]
+       [| Plain empty |])
+
 (* A Max's NaN carry that is its destination, a slice of one term, a number,
    makes the result a NaN, though the scan writes the carry's bytes: nx_cuda.mli
    and nx_amd.mli state that a scan's destination may be its carry. *)
@@ -2969,6 +2986,8 @@ let laws (d : Support.declared) =
          ];
        test "a destination over its load's bytes is refused as Overlapping"
          (fun () -> around test_overlapping ());
+       test "a freed load of no term is refused as Dead_buffer" (fun () ->
+           around test_dead_empty ());
        prop ~count:200 ~examples:programmed_examples
          "a reduction or a scan of a program has the bits of its outputs \
           mapped, then reduced or scanned"

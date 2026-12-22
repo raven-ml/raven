@@ -298,12 +298,11 @@ let identities (p : Nx_kernel.Prog.t) rs (dsts : A.any iarray) =
 let reduce p ~shape ~axes rs ~dsts loads =
   let (A.Any y) = Iarray.get dsts 0 in
   let empty = Iarray.exists (fun d -> d = 0) in
-  (* No term: each destination element takes the identity. *)
-  if empty shape && not (empty (A.Layout.shape (A.layout y))) then
-    map (identities p rs dsts) ~dsts [||]
-  else
-    run (A.device y) ~written:dsts ~read:(load_arrays loads) (fun _ ->
-        Loop.reduce p ~shape ~axes rs ~dsts loads)
+  run (A.device y) ~written:dsts ~read:(load_arrays loads) (fun _ ->
+      (* No term: each destination element takes the identity. *)
+      if empty shape && not (empty (A.Layout.shape (A.layout y))) then
+        Loop.map (identities p rs dsts) ~dsts [||]
+      else Loop.reduce p ~shape ~axes rs ~dsts loads)
 
 (* Scans *)
 
