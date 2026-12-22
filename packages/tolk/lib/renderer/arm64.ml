@@ -1678,7 +1678,6 @@ module Make () : S = struct
     {
       Lines.name = "ARM64";
       rows = by_name;
-      general;
       pointer;
       loaded;
       stored;

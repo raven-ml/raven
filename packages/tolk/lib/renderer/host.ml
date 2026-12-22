@@ -6,8 +6,6 @@
 
 open Ops
 
-let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
-
 type ('operand, 'code) calls = {
   arguments : int list;
   call : ('operand, 'code) Listing.row;
@@ -50,13 +48,6 @@ let asm ~machine assemble _ lines =
   Rig_elf.of_code ~machine ~symbol:Compiled_text.symbol (assemble lines)
 
 let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
-  (* What a kernel follows, in place of a compiler's name. The encoder is in the
-     digest of this library. *)
-  let compiler =
-    Renderer.Compiler.v
-      ~cachekey:(fun () -> name ^ " instructions")
-      (fun _ -> invalid_argf "%s compiles no source" name)
-  in
   let computes_vectors = Option.is_some registers in
   Renderer.v ~name ?registers
     ~private_max:(Renderer.host_stack * 3 / 4)
@@ -66,4 +57,6 @@ let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
     ~global_max:[ 1; 0; 0 ] ~launch_members:1 ~packed_args:true ~extra_matcher
     ~code_for_op:Lines.code_for_op
     ~native:(fun dt -> not (Dtype.mem dt Dtype.fp8s))
-    ~fma ~compiler ~isa ~render:print target
+    ~fma
+    ~compiler:(Renderer.Compiler.none name)
+    ~isa ~render:print target

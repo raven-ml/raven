@@ -134,6 +134,11 @@ module Compiler : sig
       {!compile}, {!compile_cached} and {!compile_all} raise [Invalid_argument]
       where [compile] returns other than one binary per source. *)
 
+  val none : string -> t
+  (** [none name] is the compiler of a renderer that writes the instructions of
+      [name]'s processors itself. It names their programs' key, and raises
+      [Invalid_argument] on any source. *)
+
   val cachekey : t -> string option
   (** [cachekey c] is the name of [c]'s toolchain and options, if [c] has one:
       the table of its binaries, whether or not they are kept.

@@ -205,6 +205,12 @@ module Compiler = struct
   let v ?cachekey ?disassemble compile =
     batch ?cachekey ?disassemble (List.map compile)
 
+  (* The encoder is in the digest of this library, which keys what it keeps. *)
+  let none name =
+    v
+      ~cachekey:(fun () -> name ^ " instructions")
+      (fun _ -> invalid_arg (name ^ " compiles no source"))
+
   let cachekey c = Option.map (fun key -> key ()) c.cachekey
 
   let compile c src =

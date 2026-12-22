@@ -45,7 +45,6 @@ let row_of table u =
 type ('operand, 'code) selection = {
   name : string;
   rows : ('operand, 'code) table;
-  general : Ops.t -> Ops.t;
   pointer : Ops.t -> Ops.t;
   loaded : Ops.t -> Ops.t;
   stored : Ops.t -> Ops.t;

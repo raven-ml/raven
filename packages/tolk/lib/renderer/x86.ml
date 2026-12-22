@@ -2212,7 +2212,6 @@ module Make () : S = struct
     {
       Lines.name = "X86";
       rows = by_name;
-      general;
       pointer;
       loaded;
       stored;

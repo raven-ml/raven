@@ -1896,7 +1896,6 @@ module Make () : S = struct
     {
       Lines.name = "RISCV64";
       rows = by_name;
-      general;
       pointer = pointer cpu;
       loaded = loaded cpu;
       stored = stored cpu;

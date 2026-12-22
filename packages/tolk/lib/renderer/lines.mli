@@ -52,8 +52,6 @@ val row_of :
 type ('operand, 'code) selection = {
   name : string;  (** The set's name, for what it refuses. *)
   rows : ('operand, 'code) table;  (** Every row an instruction may be of. *)
-  general : Ops.t -> Ops.t;
-      (** An integer, an address or a constant, in a general register. *)
   pointer : Ops.t -> Ops.t;  (** An address in memory, as one value. *)
   loaded : Ops.t -> Ops.t;  (** An {!Op.Load}. *)
   stored : Ops.t -> Ops.t;  (** An {!Op.Store}. *)
