@@ -341,6 +341,12 @@ let survey (r : Renderer.t) sink =
 
 (* Lengths *)
 
+(* Whether instructions compute [r]'s vectors, in registers that load from any
+   element and hold every type. Another set's registers hold one lane each,
+   which an access of several, aligned as a compiler's, fills. *)
+let fills_vectors (r : Renderer.t) =
+  Renderer.selects r && Option.is_some r.registers
+
 let all_accesses p g = List.for_all (fun (_, us) -> List.for_all p us) g.offsets
 
 (* Whether [g] stores values no computation behind them would be packed for:
@@ -400,7 +406,7 @@ let lengths (r : Renderer.t) s g register =
   in
   let longs_held () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && held g in
   let is_lone u = op u = Op.Load && not (Tbl.mem s.packed u) in
-  let selects = Renderer.selects r in
+  let selects = fills_vectors r in
   match register with
   | _ when selects && all_accesses is_lone g -> [ 1 ]
   | Some bytes
@@ -527,7 +533,7 @@ let merge_group r s g =
   (* An instruction's access starts at any element, so rows of an odd length,
      whose start nothing is known of, merge as from a boundary. Loads of bytes
      do not: a decoder's, a pair in each row, would be taken apart again. *)
-  let anywhere = Renderer.selects r && (g.key.op = Op.Store || size > 1) in
+  let anywhere = fills_vectors r && (g.key.op = Op.Store || size > 1) in
   let at first =
     match g.key.base with
     | Some b when not anywhere ->
