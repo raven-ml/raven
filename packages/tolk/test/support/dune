@@ -38,7 +38,7 @@
 
 (library
  (name tolk_run)
- (modules run)
+ (modules run selection_suite)
  (wrapped false)
  (libraries tolk tolk.engine tolk_test rig unix windtrap))
 

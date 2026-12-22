@@ -9,7 +9,8 @@
   `Golden` module turns goldens into tests, and it holds what several suites
   need and is hard to get right: reference interpreters, witnesses and
   generators over tolk types. A suite states its laws with windtrap's verbs,
-  through no harness of its own. `tolk_run` (running kernels through the engine),
+  through no harness of its own. `tolk_run` (running kernels through the engine,
+  and `Selection_suite`, what every renderer that writes instructions must compute),
   `tolk_gpus` (the GPUs), `tolk_spawn` (the compilers' child processes)
   and `tolk_simplification` (the value law of rewrites, for Shape's
   and Symbolic's suites) sit beside it, for the suites that need them. Its goldens
