@@ -929,6 +929,49 @@ let most_axes_of_strings () =
   Bytes.set b (only_in whole byte) '\x13';
   Io_support.file (Bytes.to_string b)
 
+(* The most bytes a datatype states of an element. *)
+let largest = 0xffff_ffff
+
+(* Datatypes (FMT3, IV.A.2.d): an opaque type (class 5) of [largest] bytes, and
+   little-endian int64. *)
+let opaque = "\x15\000\000\000" ^ le_bytes 4 largest
+let int64_le = "\x10\008\000\000" ^ le_bytes 4 8 ^ le_bytes 2 0 ^ le_bytes 2 64
+
+(* [never_written datatype ~fill n] is a dataset of [n] elements never written,
+   of the fill value of bytes [fill], none for [""], in a file of a few hundred
+   bytes. *)
+let never_written datatype ~fill n =
+  let fill =
+    if fill = "" then "\002\002\002\000"
+    else "\002\002\002\001" ^ le_bytes 4 (String.length fill) ^ fill
+  in
+  let dataset =
+    hdf5_header
+      [
+        (0x01, "\001\001\000\000\000\000\000\000" ^ le_bytes 8 n);
+        (0x03, datatype);
+        (0x05, fill);
+        (0x08, "\003\001" ^ hdf5_undefined ^ le_bytes 8 0);
+      ]
+  in
+  let file at =
+    hdf5_file ~tail:dataset
+      [ link_info; (0x06, "\001\000\001x" ^ le_bytes 8 at) ]
+  in
+  let at = String.length (file 0) - String.length dataset in
+  let path = Io_support.file (file at) in
+  let _, ds = Nx_io_unix.load path H.decode |> Result.error_to_failure in
+  find ds "/x"
+
+(* [little_heap f] is [f ()], which must take less than 1 MB of the OCaml
+   heap. *)
+let little_heap f =
+  let before = Gc.allocated_bytes () in
+  let x = f () |> Result.error_to_failure in
+  less ~msg:"bytes of the OCaml heap" float_exact ~than:1e6
+    (Gc.allocated_bytes () -. before);
+  x
+
 let shape_chunk =
   group "Hdf5.shape and chunk"
     [
@@ -1483,6 +1526,33 @@ let values =
             (Nx.P (Nx.full Nx.float32 [| 5 |] (-1.5)))
             (H.values (dataset "hdf5_layouts.h5" "/unwritten")
             |> Result.error_to_failure));
+      test "values never written take their own bytes and little more"
+        (fun () ->
+          let n = 1 lsl 22 and fill = 0x0102030405060708 in
+          let d = never_written int64_le ~fill:(le_bytes 8 fill) n in
+          let read () =
+            H.values d |> Result.error_to_failure |> Nx.unpack Nx.int64
+          in
+          let x, held = peak read in
+          let x =
+            Nx.to_bigarray Bigarray.int64 x |> Bigarray.array1_of_genarray
+          in
+          let fill = Int64.of_int fill and other = ref 0 in
+          for i = 0 to n - 1 do
+            if x.{i} <> fill then incr other
+          done;
+          equal ~msg:"elements" int n (Bigarray.Array1.dim x);
+          equal ~msg:"elements that are not the fill value" int 0 !other;
+          match held with
+          | None -> skip ~reason:"the system does not say what a read held" ()
+          | Some held ->
+              greater ~msg:"bytes held, the values among them" int ~than:(6 * n)
+                held;
+              less ~msg:"bytes held" int ~than:(12 * n) held);
+      test "the values of no element take no memory for one" (fun () ->
+          let d = never_written opaque ~fill:"" 0 in
+          let (Nx.P x) = little_heap (fun () -> H.values d) in
+          equal (array int) [| 0; largest |] (Nx.shape x));
       test "chunks never written read as the fill value, or zeros" (fun () ->
           equal packed
             (Nx.P

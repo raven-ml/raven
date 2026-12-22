@@ -263,6 +263,34 @@ let grown d make f =
   let y = f x in
   (y, Rig.allocated d - before)
 
+(* [peak f] is [f ()] and the most bytes of memory the process held while it
+   ran, past what it held before; [None] where the system does not say, off
+   Linux. *)
+let peak f =
+  (* Memory Rig keeps for reuse is held already, and would hide what [f]
+     takes. *)
+  ignore (settled Rig.host);
+  let bytes field =
+    In_channel.with_open_bin "/proc/self/status" In_channel.input_all
+    |> String.split_on_char '\n'
+    |> List.find_map (fun l ->
+        try
+          Scanf.sscanf l "%s@: %d kB" (fun f n ->
+              if f = field then Some (n * 1024) else None)
+        with Scanf.Scan_failure _ | End_of_file | Failure _ -> None)
+    |> Option.get
+  in
+  (* proc(5): writing 5 resets VmHWM, the most the process held. *)
+  match
+    Out_channel.with_open_bin "/proc/self/clear_refs" (fun oc ->
+        Out_channel.output_string oc "5")
+  with
+  | exception Sys_error _ -> (f (), None)
+  | () ->
+      let before = bytes "VmRSS" in
+      let x = f () in
+      (x, Some (bytes "VmHWM" - before))
+
 (* Where a loaded value's elements lie: over the file's pages, which the host
    borrows, or in memory of its own. *)
 type memory = Over_file | Own_memory

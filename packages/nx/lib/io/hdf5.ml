@@ -1005,21 +1005,22 @@ let filters (t : header) =
       in
       read 8 0 []
 
-(* The fill value (FMT3, IV.A.2.f): one element's bytes, zeros without
-   one. libhdf5 writes the message's version 2 into files of superblock 0
-   or 1, and beside it, for a fill value the program set, the old fill
-   value message (IV.A.2.e), which holds the same value and is not read. *)
+(* The fill value (FMT3, IV.A.2.f): one element's bytes, or one zero byte
+   without one, as a datatype may state elements of 4 GiB. libhdf5 writes the
+   message's version 2 into files of superblock 0 or 1, and beside it, for a
+   fill value the program set, the old fill value message (IV.A.2.e), which
+   holds the same value and is not read. *)
 let fill (t : header) ~bytes =
   let s = required t fill_kind "fill value" in
   need s 0 4 "a fill value message";
   if byte s 0 <> 2 then
     Fail.malformedf "fill value message version %d; read is 2" (byte s 0);
-  if byte s 3 <> 1 then String.make bytes '\000'
+  if byte s 3 <> 1 then "\000"
   else begin
     need s 4 4 "a fill value message";
     let n = u32 s 4 in
     need s 8 n "a fill value message";
-    if n = 0 then String.make bytes '\000'
+    if n = 0 then "\000"
     else if n <> bytes then
       Fail.malformedf "a fill value of %d bytes for elements of %d" n bytes
     else String.sub s 8 n
@@ -1376,14 +1377,16 @@ let layout (e : element) shape =
 let output (e : element) shape buf =
   Storage.owned ~big:e.big buf e.dt (layout e shape)
 
-(* A fill row of [n] bytes, the fill element repeated. *)
-let fill_row fill n =
-  let e = String.length fill in
-  let b = create n in
-  for i = 0 to n - 1 do
-    Array1.unsafe_set b i (Char.code fill.[i mod e])
-  done;
-  b
+(* [repeat fill dst] fills [dst] with the bytes of [fill] repeated, which divide
+   it: once at its start, then what is filled onto the rest, doubling. *)
+let repeat fill dst =
+  String.iteri (fun i c -> Array1.set dst i (Char.code c)) fill;
+  let n = Array1.dim dst and filled = ref (String.length fill) in
+  while !filled < n do
+    let m = Int.min !filled (n - !filled) in
+    Array1.blit (Array1.sub dst 0 m) (Array1.sub dst !filled m);
+    filled := !filled + m
+  done
 
 let box_error (t : header) ~start ~shape dims =
   let r = Array.length dims in
@@ -1459,16 +1462,14 @@ let stored_chunks (t : header) p ~root ~dims boxes =
   List.iter check stored;
   (stored, Offsets.cardinal found = count ~dims grids)
 
-(* The elements of the boxes, [dims] in all. What they take from the file is
-   read before the result is allocated, so that a partial file names all it
-   lacks. *)
+(* The elements of the boxes, which tile an array of [dims] elements. What they
+   take from the file is read before the result is allocated, so that a partial
+   file names all it lacks. *)
 let read_boxes (t : header) p ~dims boxes =
   Fail.file (path_to t) @@ fun () ->
   let e = p.e.bytes and r = Array.length p.shape in
   let total = Array.fold_left ( * ) e dims in
   let boxes = List.filter (fun b -> box_bytes e b > 0) boxes in
-  let span b = if r = 0 then e else b.shape.(r - 1) * e in
-  let row = List.fold_left (fun n b -> Int.max n (span b)) 0 boxes in
   (* [into dst b ~src ~origin ~dims ~lo ~hi] copies the elements [lo] to [hi] of
      [b], from [src] of [dims] elements from [origin]. *)
   let into dst b ~src ~origin ~dims ~lo ~hi =
@@ -1479,10 +1480,6 @@ let read_boxes (t : header) p ~dims boxes =
   let whole dst b ~src =
     into dst b ~src ~origin:zero ~dims:p.shape ~lo:b.start ~hi:(box_end b)
   in
-  let fill_boxes dst =
-    let f = fill_row p.fill row in
-    List.iter (whole dst ~src:(fun _ n -> Array1.sub f 0 n)) boxes
-  in
   (* [write dst] writes the boxes' elements. *)
   let write =
     match p.storage with
@@ -1491,7 +1488,7 @@ let read_boxes (t : header) p ~dims boxes =
           let src = create (String.length s) in
           String.iteri (fun i c -> Array1.unsafe_set src i (Char.code c)) s;
           List.iter (whole dst ~src:(Array1.sub src)) boxes
-    | Contiguous None -> fill_boxes
+    | Contiguous None -> repeat p.fill
     | Contiguous (Some at) ->
         let all = Array.fold_left ( * ) e p.shape in
         Storage.within ~length:(Partial.length t.file) ~pos:at all;
@@ -1516,7 +1513,7 @@ let read_boxes (t : header) p ~dims boxes =
         in
         let read = Partial.reader t.file ~most in
         fun dst ->
-          if not all then fill_boxes dst;
+          if not all then repeat p.fill dst;
           let bytes_of = Array.fold_left ( * ) e dims in
           (* The chunks come in C order, so their first rows never
              decrease. A box opens once a chunk reaches its first row and
