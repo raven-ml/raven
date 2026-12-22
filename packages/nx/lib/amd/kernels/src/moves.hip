@@ -1596,32 +1596,28 @@ DEVICE void scatter_keys(const int64_t *w) {
   }
 }
 
-/* Sorted unit [h]'s position along the axis, and its index into [s]: an
-   entry's its tile's first, an update's its slice. */
-DEVICE int64_t unit_pos(const int64_t *w, int64_t h, int64_t &s) {
+/* Sorted unit [h]'s position along the axis: an entry's its tile's first,
+   an update's its index less [base], its slice's first. */
+DEVICE int64_t unit_pos(const int64_t *w, int64_t h, int64_t base) {
   const int kb = (int)w[NX_SCATTER_KB];
-  s = ptr<const int64_t>(w, NX_SCATTER_ORDER)[h];
   if (kb)
     return (int64_t)(key_at(w, NX_SCATTER_SKEYS, h) & ((1ull << kb) - 1)) *
            w[NX_SCATTER_RUN_LEN];
-  return split(s, w + NX_SCATTER_M, w[NX_SCATTER_SMALL]);
+  return ptr<const int64_t>(w, NX_SCATTER_ORDER)[h] - base;
 }
 
-/* Whether the run of target [k] about sorted unit [i], of [units], holds
-   more than NX_SCATTER_RUN units: the unit that many places away is of
-   it, or else the run's ends lie within that many places. */
-DEVICE bool long_run(const int64_t *w, int64_t i, u64 k, int64_t units) {
+/* Whether the run of target [k] about sorted unit [i], of [units], its
+   [first] or not, holds more than NX_SCATTER_RUN units: whether the unit
+   that many places after its first is of it. */
+DEVICE bool long_run(const int64_t *w, int64_t i, u64 k, int64_t units,
+                     bool first) {
   const int64_t r = NX_SCATTER_RUN;
-  const bool before = i > 0 && target(w, i - 1) == k;
-  const bool after = i + 1 < units && target(w, i + 1) == k;
-  if (!before && !after) return false;
-  if ((i >= r && target(w, i - r) == k) ||
-      (i + r < units && target(w, i + r) == k))
-    return true;
-  int64_t a = i, b = i + 1;
+  if (i + r < units && target(w, i + r) == k) return true;
+  if (first) return false;
+  if (i >= r && target(w, i - r) == k) return true;
+  int64_t a = i - 1;
   while (a > 0 && target(w, a - 1) == k) a--;
-  while (b < units && target(w, b) == k) b++;
-  return b - a > r;
+  return a + r < units && target(w, a + r) == k;
 }
 
 /* Level [level] of the position tree, a work-item a column of a sorted
@@ -1635,7 +1631,8 @@ DEVICE bool long_run(const int64_t *w, int64_t i, u64 k, int64_t units) {
    level before, which [next] links. A group that is its target's all adds
    its sum to the target and ends its levels after this one, which this
    one's other columns still see. The stack counts a gap from the level's
-   first bit. */
+   first bit. A target's updates lie in one slice, which a work-item finds
+   once. */
 template <class T> DEVICE void scatter_level(const int64_t *w, T *slab) {
   const int64_t *ax = scatter_axis(w, (int)w[NX_SCATTER_AXIS]);
   const int64_t *col = scatter_axis(w, (int)w[NX_SCATTER_RANK] - 1);
@@ -1649,12 +1646,15 @@ template <class T> DEVICE void scatter_level(const int64_t *w, T *slab) {
                             : w[NX_SCATTER_UNITS];
   const int64_t last = w[NX_SCATTER_LAST], off = w[NX_SCATTER_DST_OFF];
   const int dt = (int)w[NX_SCATTER_DTYPE], unit = (int)w[NX_SCATTER_UNIT];
+  const int64_t su = ax[NX_SCATTER_AXIS_SU];
+  const bool entries = w[NX_SCATTER_KB];
+  const int64_t *order = ptr<const int64_t>(w, NX_SCATTER_ORDER);
   const void *upd = ptr<const void>(w, NX_SCATTER_UPD);
   u64 *pos = ptr<u64>(w, NX_SCATTER_POS);
   uint8_t *lvl = ptr<uint8_t>(w, NX_SCATTER_LVL);
   T *vals = ptr<T>(w, NX_SCATTER_VALS);
   STRIDE(e, units * last, w[NX_SCATTER_GROUPS], TT) {
-    int64_t i = e, s;
+    int64_t i = e, slice = 0, base = 0;
     const int64_t c = split(i, w + NX_SCATTER_LAST, w[NX_SCATTER_SMALL]);
     if (level > 0 && lvl[i] <= level) continue;
     const u64 k = target(w, i);
@@ -1663,51 +1663,67 @@ template <class T> DEVICE void scatter_level(const int64_t *w, T *slab) {
     bool whole = false;
     u64 j;
     if (level == 0) {
-      j = (u64)unit_pos(w, i, s);
-      whole = lb * levels <= NX_SCATTER_LEVELS && !long_run(w, i, k, units);
+      whole = lb * levels <= NX_SCATTER_LEVELS &&
+              !long_run(w, i, k, units, first);
+      if (whole && !first) {
+        if (c == 0) lvl[i] = 0;
+        continue;
+      }
+      if (entries)
+        j = (u64)unit_pos(w, i, 0);
+      else {
+        const int64_t u = order[i];
+        slice = u;
+        j = (u64)split(slice, w + NX_SCATTER_M, w[NX_SCATTER_SMALL]);
+        base = u - (int64_t)j;
+      }
       int starts = first ? levels : 0;
-      if (!first && !whole) {
-        const u64 b = (u64)unit_pos(w, i - 1, s) ^ j;
+      if (!first) {
+        const u64 b = (u64)unit_pos(w, i - 1, base) ^ j;
         while (starts < levels - 1 && b >> (lb * (starts + 1)) != 0)
           starts++;
       }
       if (c == 0) {
         if (!whole) pos[i] = j;
-        lvl[i] = whole ? 0 : (uint8_t)starts;
+        lvl[i] = (uint8_t)starts;
       }
-      if (whole ? !first : starts == 0) continue;
+      if (starts == 0) continue;
     } else
       j = pos[i];
     const int sh = lb * (level + 1);
     whole = whole || level == levels - 1;
+    /* The slice's update of this column at position 0. */
+    const int64_t at = level > 0 || entries
+                           ? 0
+                           : slice_at(w, slice * last).pu +
+                                 c * col[NX_SCATTER_AXIS_SU];
     stack<T> st = {slab, T(0), 0};
-    u64 prev = j;
+    u64 prev = j, jh = j;
     int64_t h = i;
-    while (h < units && target(w, h) == k) {
-      const u64 jh = level == 0 ? (u64)unit_pos(w, h, s) : pos[h];
-      if (!whole && jh >> sh != j >> sh) break;
+    bool more = false; /* whether the target has units past the group's */
+#pragma unroll 1
+    for (;;) {
       T x;
       int64_t after = h + 1;
       if (level > 0) {
         x = vals[h * last + c];
         after = (int64_t)in[h];
-      } else if (w[NX_SCATTER_KB])
-        x = ptr<const T>(w, NX_SCATTER_ENTS)[s];
-      else {
-        const scatter_pos o = slice_at(w, s * last);
-        x = load_val<T>(upd,
-                        o.pu + (int64_t)jh * ax[NX_SCATTER_AXIS_SU] +
-                            c * col[NX_SCATTER_AXIS_SU],
-                        dt, unit);
-      }
+      } else if (entries)
+        x = ptr<const T>(w, NX_SCATTER_ENTS)[order[h]];
+      else
+        x = load_val<T>(upd, at + (int64_t)jh * su, dt, unit);
       if (h == i)
         st.bottom = x;
       else
         push(st, x, msb64(prev ^ jh) - lb * level);
       prev = jh;
       h = after;
+      if (h >= units || target(w, h) != k) break;
+      jh = level == 0 ? (u64)unit_pos(w, h, base) : pos[h];
+      more = !whole && jh >> sh != j >> sh;
+      if (more) break;
     }
-    if (first && (h == units || target(w, h) != k)) {
+    if (first && !more) {
       add_final<T>(w, (int64_t)k + c * col[NX_SCATTER_AXIS_SD] + off,
                    total(st));
       if (c == 0) lvl[i] = (uint8_t)(level + 1);

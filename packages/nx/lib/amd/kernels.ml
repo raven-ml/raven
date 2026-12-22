@@ -1011,8 +1011,8 @@ let vgprs = function
   | Scatter_tile_f32 -> 66
   | Scatter_tile_f64 -> 68
   | Scatter_keys -> 49
-  | Scatter_level_f32 -> 82
-  | Scatter_level_f64 -> 81
+  | Scatter_level_f32 -> 78
+  | Scatter_level_f64 -> 78
   | Fft_f32 -> 124
   | Fft_f64 -> 139
   | Fft_real_f32 -> 27
