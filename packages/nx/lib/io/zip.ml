@@ -389,12 +389,9 @@ type data = Stored of Rig.Buffer.t | Inflated of Rig.Buffer.t
 let check r =
   if r.flags land encrypted_flag <> 0 then
     Fail.malformedf "ZIP entry %S is encrypted" r.name;
-  let allowed_flags =
-    if r.method_ = stored then descriptor_flag lor utf8_flag
-    else if r.method_ = deflated then
-      descriptor_flag lor utf8_flag lor deflate_options
-    else Fail.malformedf "ZIP entry %S: compression method %d" r.name r.method_
-  in
+  if r.method_ <> stored && r.method_ <> deflated then
+    Fail.malformedf "ZIP entry %S: compression method %d" r.name r.method_;
+  let allowed_flags = descriptor_flag lor utf8_flag lor deflate_options in
   if r.flags land lnot allowed_flags <> 0 then
     Fail.malformedf "ZIP entry %S: flags 0x%04x" r.name r.flags;
   if r.method_ = stored && r.compressed_size <> r.uncompressed_size then

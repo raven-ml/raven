@@ -957,6 +957,24 @@ let load_npz =
             (local ^ a ^ b ^ "PK\005\006" ^ le 4 0 ^ le 2 2 ^ le 2 2
             ^ le 4 (String.length (a ^ b))
             ^ le 4 stop ^ le 2 0));
+      cases "a stored entry may keep deflate's option flags"
+        ~id:(Printf.sprintf "flags 0x%04x") [ 0x0002; 0x0004; 0x0006 ]
+        (fun options ->
+          (* APPNOTE 4.4.4 defines bits 1 and 2 for some methods and leaves them
+             undefined for the others. Info-ZIP keeps those of the level it was
+             given on an entry it then stores. *)
+          let s = Lazy.force stored_bytes in
+          let b = Bytes.of_string s in
+          let set at =
+            Bytes.set_uint16_le b at (Bytes.get_uint16_le b at lor options)
+          in
+          set 6;
+          set (byte_offset s "PK\001\002" + 8);
+          let load s =
+            Nx_io.Npz.decode ~name:"npz" (Rig.Buffer.of_string s)
+            |> Result.error_to_failure
+          in
+          equal packed (find (load s) "w") (find (load (Bytes.to_string b)) "w"));
       test "an entry whose stated checksum is 0 loads unchecked" (fun () ->
           let x = Nx.P (Nx.arange Nx.int16 0 5 1) in
           let s = read (saved ".npz" save_npz [ ("w", x) ]) in
