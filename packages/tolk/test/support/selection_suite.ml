@@ -342,7 +342,7 @@ let counts_in_a_register m () =
    of [i], or stored and read where [2 < i], which fails on the first step,
    before anything wrote the register. *)
 let stores_a_register_where m first =
-  let i = range 6 and zero = Ops.int 0 in
+  let i = Ops.range (Int 6) [ 0 ] and zero = Ops.int 0 in
   let gate = if first then Ops.lt i (Ops.int 3) else Ops.lt (Ops.int 2) i in
   let cell = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Int32 in
   let cell = Ops.after cell [ i ] in

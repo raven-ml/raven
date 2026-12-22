@@ -2046,7 +2046,7 @@ let reversed_in_frame n =
   sink "reversed_in_frame" [ Ops.end_ store [ j ] ]
 
 let gated_read dt =
-  let i = range 6 and zero = Ops.int 0 in
+  let i = Ops.range (Int 6) [ 0 ] and zero = Ops.int 0 in
   let gate = Ops.ne i (Ops.int 3) in
   let cell = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] dt in
   let cell =

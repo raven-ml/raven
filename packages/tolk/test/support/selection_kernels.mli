@@ -216,7 +216,7 @@ val reversed_in_frame : int -> Ops.t
 val gated_read : Dtype.t -> Ops.t
 (** [gated_read dt] holds 5 in a register, which each trip of [i] below 6 stores
     in the element [i] of the buffer 0, then replaces by [i + 1]. The register
-    is read where [i] is not 3. *)
+    is read where [i] is not 3. The trips run in turn. *)
 
 val halves_of_one : Dtype.t -> Ops.t
 (** [halves_of_one dt] stores twice the 4 elements of the buffer 1 in a
