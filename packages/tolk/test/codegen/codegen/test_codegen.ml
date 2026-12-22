@@ -4902,6 +4902,33 @@ let prints_at_debug_5 () =
        (fun () -> Codegen.full_rewrite_to_sink k sm_89));
   contains ~sub:printed (output ())
 
+(* Two loops of one identity: over [i < 5] and [j < 7] within it, of [out[8 i +
+   j] = 1]; over [i < 5], around one repeated until [out[i]] is 1, or beside one
+   repeated until [out[0]] is; or two repeated so, one after the other. *)
+let alike loops =
+  let out = Shape.placeholder ~slot:0 [ 64 ] Float32 in
+  let set out at = Ops.store (Ops.index out [ at ]) (Ops.float 1.) in
+  let loop trips = Ops.range ~axis_type:Loop (Int trips) [ 3 ] in
+  let i = loop 5 in
+  let repeated ?(until = Ops.O.int 0) loop =
+    let step = set (Ops.after out [ loop ]) until in
+    let read = Ops.load (Ops.index (Ops.after out [ step ]) [ until ]) [] in
+    Ops.backedge step ~loop ~cond:(Ops.lt read (Ops.float 1.))
+  in
+  let effects =
+    match loops with
+    | `Within ->
+        let j = loop 7 in
+        [ Ops.end_ (set out Ops.O.((i * int 8) + j)) [ i; j ] ]
+    | `Around -> [ Ops.end_ (repeated ~until:i (Ops.loop 3)) [ i ] ]
+    | `Beside -> [ Ops.end_ (set out i) [ i ]; repeated (Ops.loop 3) ]
+    | `Repeated ->
+        let before = repeated (Ops.loop 3) in
+        let start = Ops.after (Ops.v Op.Noop) [ before ] in
+        [ repeated (Ops.range ~dtype:Void (Sym start) [ 3 ]) ]
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"alike" ~opts_to_apply:[] ()) effects
+
 let lowering =
   group "full_rewrite_to_sink"
     [
@@ -4957,6 +4984,24 @@ let lowering =
           let ids = List.sort_uniq compare (List.map Ops.axis_id loops) in
           equal ~msg:"loops" int 4 (List.length loops);
           equal ~msg:"identities" int 4 (List.length ids));
+      cases "a loop written with the identity of another has its own" ~id:fst
+        [
+          ("inside it", `Within);
+          ("around one repeated", `Around);
+          ("beside one repeated", `Beside);
+        ]
+        (fun (_, loops) ->
+          let sink = Codegen.full_rewrite_to_sink (alike loops) sm_89 in
+          let loops = List.filter (is Range) (Ops.toposort ~calls:Skip sink) in
+          let ids = List.sort_uniq compare (List.map Ops.axis_id loops) in
+          equal int 2 (List.length ids));
+      test "a kernel left with two loops of one identity is refused" (fun () ->
+          raises_match
+            (Exn.invalid_arg
+               ~sub:
+                 "kernel alike: two loops have the identity 3, one unbounded \
+                  and one unbounded") (fun () ->
+              Codegen.full_rewrite_to_sink (alike `Repeated) sm_89));
     ]
 
 (* Reduces under a uniform gate

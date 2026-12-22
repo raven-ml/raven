@@ -1722,6 +1722,12 @@ val memoized_movement : compute:(t -> movement) -> t -> movement
 (* The helpers that [Shape] and later modules share with this one. *)
 
 val invalid_argf : ('a, unit, string, 'b) format4 -> 'a
+
+val refuse : t -> ('a, unit, string, 'b) format4 -> 'a
+(** [refuse sink fmt ...] raises [Invalid_argument] for the kernel [sink], which
+    tolk made wrong. The message names it, gives the reason [fmt ...] and asks
+    for a report. *)
+
 val repr_tuple : string list -> string
 val repr_const : [< Dtype.const ] -> string
 val repr_dtype : Dtype.t -> string

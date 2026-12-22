@@ -440,5 +440,5 @@ val ready : t -> (unit -> int) -> Ops.t -> Ops.t
       and a store stores the selection of the value or what the register holds
       on that trip of the loops around the store.
 
-    Each range that [isa.parts] holds of reads a place of its own, numbered by
-    [slots], where its threads meet ({!with_meetings}). *)
+    Each range that [isa.parts] holds of reads the place where its threads meet
+    ({!with_meetings}). *)

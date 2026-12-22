@@ -130,7 +130,9 @@ val full_rewrite_to_sink :
     ({!Uniform.check}) whatever the setting {!Setting.spec}: a barrier or a
     matrix multiply-accumulate in a loop whose trips may differ between a
     workgroup's threads is refused. Once lowered, a store waits for each load of
-    what it writes that does not depend on it ({!Order.loads_first}).
+    what it writes that does not depend on it ({!Order.loads_first}), and a
+    kernel two of whose loops have one argument, axis type and identity
+    ({!Ops.axis_id}), is refused.
 
     Raises [Invalid_argument] if [optimize] holds and [ast]'s argument is not a
     {!Ops.type-kernel_info}, if its beam search is asked for without [beam] or

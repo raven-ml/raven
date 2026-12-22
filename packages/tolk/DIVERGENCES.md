@@ -11875,7 +11875,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py` `lower_range`, `lower_end`, whose loop tests
   its count first and ends in a jump to the test.
-- **tolk:** `Lines.before_allocation`.
+- **tolk:** `Isa.counted_loops`.
 - **Differs:** the count is compared after its step, and the loop jumps back
   while it is below the bound. A loop that may run no trip is tested before its
   first too.
@@ -12705,3 +12705,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Simplify suite's `pm_reduce_unparented › a reduction keeps
   its value and type at any sizes` and `pm_reduce_collapse › a selected sum
   keeps its value and type at any size`.
+
+## D725. A kernel's loops have an identity each
+
+- **tinygrad:** `codegen/__init__.py` `full_rewrite_to_sink`, which lowers two
+  ranges of one argument and different bounds as they are.
+- **tolk:** `check_ranges` at the end of `Codegen.full_rewrite_to_sink`.
+- **Differs:** loops of one argument that ends close are given one each
+  (`Codegen.merge_reduce_ends`), and a kernel left with two such loops is refused
+  when lowered, naming the kernel, the identity and the bounds, under `SPEC=0`
+  too.
+- **Reason:** (e): a range's index is named by its identity, so where one such
+  loop is inside the other, the source reads the inner's index for both, and in
+  instructions the two loops' branches take one label.
+- **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a loop written with
+  the identity of another has its own` and `› a kernel left with two loops of
+  one identity is refused`.

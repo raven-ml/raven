@@ -416,19 +416,19 @@ let select_accesses ~guards slots sink =
   List.filter_map select (toposort ~calls:Skip sink)
   |> substitute ~calls:Skip ~pass:Fixed_point sink
 
-(* Places
+(* Places *)
 
-   A place is a node that a label is of. A branch and a meeting have one each,
-   by a number: two ranges may share an argument. *)
-
-let place n = v Op.Noop ~arg:(Const (`Int (Bigint.of_int n)))
+(* The place past the branch of the range [r], a node that a label is of. [r]
+   reads it, so it cannot read [r]: it holds [r]'s argument, which no other
+   range of a kernel has. *)
+let place r = v Op.Noop ~arg:(arg r)
 
 (* Each range that [parts] holds of reads the place where the threads that left
-   it wait for the others. *)
-let place_meetings ~parts slots sink =
+   it wait for the others, past its own. *)
+let place_meetings ~parts sink =
   let mark r =
     if is Op.Range r && parts r then
-      Some (r, replace r ~src:(src r @ [ place (slots ()) ]))
+      Some (r, replace r ~src:(src r @ [ v Op.Noop ~src:[ place r ] ]))
     else None
   in
   match List.filter_map mark (toposort ~calls:Skip sink) with
@@ -470,7 +470,7 @@ let ready isa slots sink =
     place_register_buffers slots sink
     |> select_accesses ~guards:isa.guards slots
   in
-  place_meetings ~parts:(isa.parts sink) slots sink
+  place_meetings ~parts:(isa.parts sink) sink
 
 (* A register an instruction defines. *)
 type defined = { name : Ops.t; choices : Ops.t list }
@@ -525,11 +525,11 @@ let counted sink =
 let rec ordered_as n x =
   if is Op.After n then with_first n (ordered_as (nth n 0) x) else x
 
-(* The branch [r] with its jump as its bound, to the label of [place], which
+(* The branch [r] with its jump as its bound, to the label of its place, which
    ends the branch. *)
-let select_branch jump sink ~place r c =
+let select_branch jump sink r c =
   let n = nth r 0 in
-  with_first r (ordered_as n (jump sink c place))
+  with_first r (ordered_as n (jump sink c (place r)))
 
 (* The compare and the jump come before the branch, so that what is filled for
    them is there wherever the jump goes. The branch's {!Op.If} names the jump's
@@ -551,13 +551,11 @@ let with_branches ~jump isa =
     rule (Upat.op o ~name:"u" ~allow_any_len:true) (fun m -> f (m "u"))
   in
   let selected sink =
-    let counted = lazy (counted sink) and places = ref 0 in
-    (* A meeting's place is below 0. *)
+    let counted = lazy (counted sink) in
     let select r =
       match branch_condition r with
       | Some c when not (Lazy.force counted r) ->
-          incr places;
-          Some (select_branch jump sink ~place:(place !places) r c)
+          Some (select_branch jump sink r c)
       | _ -> None
     in
     v (fun () -> [ on Op.Range select ])
