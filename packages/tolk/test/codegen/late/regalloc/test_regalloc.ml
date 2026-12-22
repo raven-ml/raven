@@ -519,7 +519,7 @@ let filled_once () =
   let sums = [ Imm 1; Start_lanes 0; Start_lanes 0 ] in
   let read = [ Get_lanes 0; Write_lanes 0; Get_lanes 1; Write_lanes 0 ] in
   let nest = sums @ [ Loop (Constant 3, trip) ] @ read in
-  let is_in_trip u = Isa.code u <> Some "jmp" in
+  let is_in_trip u = Isa.code u <> Some "jne" in
   let loop =
     List.take_while is_in_trip (in_loop (allocated few (list_of few nest)))
   in
@@ -800,7 +800,7 @@ let filled_before_loop () =
   let _, after = Allocation.allocate (Toy.isa { few with general = 4 }) lines in
   let index p = Option.get (List.find_index p after) in
   let start = index Isa.is_label
-  and last = index (fun u -> Isa.code u = Some "jmp") in
+  and last = index (fun u -> Isa.code u = Some "jne") in
   let in_loop k u = k > start && k < last && Isa.code u = Some "fill" in
   equal int 0 (List.length (List.filteri in_loop after))
 
@@ -957,10 +957,11 @@ let units_of_runs =
    over their first operand, read whole and by unit, written in place by unit,
    physical runs in an instruction's registers and on a line of their own; in
    loops, whose test may read a unit of a run, and in branches, whose jump may
-   read a register, both of which write runs that are read after them. On a
-   machine of other files, predicates that overflow through scalars into
-   integers, and copies of the list's own from file to file. An instruction
-   names what it reads as [instr] does. *)
+   read a register, both of which write runs that are read after them. Several
+   lines may leave a loop, some of them in branches. On a machine of other
+   files, predicates that overflow through scalars into integers, and copies of
+   the list's own from file to file. An instruction names what it reads as
+   [instr] does. *)
 
 type run_instr =
   | Single of int * bool (* in two registers alone if [true] *)
@@ -978,7 +979,10 @@ type run_instr =
   | While of int * int * run_instr list
     (* as many trips as a unit of a run of four holds *)
   | Branch of int * bool * run_instr list
-(* over it where a value is zero, or on flags if [true] *)
+    (* over it where a value is zero, or on flags if [true] *)
+  | Leave of int * int * bool
+(* the loop so far out where a value is zero, a register written before if
+   [true] *)
 
 let rec pp_run ppf = function
   | Single (n, alone) -> Format.fprintf ppf "Single (%d, %b)" n alone
@@ -1002,6 +1006,7 @@ let rec pp_run ppf = function
       Format.fprintf ppf "@[<hv 2>While (%d, %d, %a)@]" a k pp_runs body
   | Branch (a, flags, body) ->
       Format.fprintf ppf "@[<hv 2>Branch (%d, %b, %a)@]" a flags pp_runs body
+  | Leave (a, k, late) -> Format.fprintf ppf "Leave (%d, %d, %b)" a k late
 
 and pp_runs ppf nest =
   Format.fprintf ppf "@[<hv>[%a]@]"
@@ -1022,6 +1027,7 @@ type run_scope = {
   alone : Ops.t list;
   one : Ops.t;
   runs : run list;
+  loops : Ops.t list; (* the ranges around, the innermost first *)
 }
 
 let readable s xs =
@@ -1150,6 +1156,11 @@ let rec run_instr b files ~own s = function
       ignore (List.fold_left (run_instr b files ~own) s body);
       ignore (line b stop);
       s
+  | Leave (_, _, _) when s.loops = [] -> s
+  | Leave (i, k, late) ->
+      if late then ignore (imm b 1);
+      ignore (line b (unless_zero (nth s.singles i) (nth s.loops k)));
+      s
 
 and joined b files xs =
   let width = List.length xs in
@@ -1160,7 +1171,10 @@ and joined b files xs =
 and looped b files ~own s bound body =
   let r = Ops.range ~dtype:Int32 (Sym bound) [ next b ] in
   ignore (line b r);
-  ignore (List.fold_left (run_instr b files ~own) s body);
+  (* The lines up to a jump out find registers as one line does. *)
+  let singles = readable s s.singles in
+  let inside = { s with singles; loops = r :: s.loops } in
+  ignore (List.fold_left (run_instr b files ~own) inside body);
   ignore (line b (Ops.end_ (Ops.v Op.Noop) [ r ]));
   s
 
@@ -1179,6 +1193,7 @@ let runs_list machine files (own, instrs) =
       alone = [];
       one;
       runs = [ joined b files [ one; one ] ];
+      loops = [];
     }
   in
   let s = List.fold_left (run_instr b files ~own) s instrs in
@@ -1203,13 +1218,34 @@ let run_instrs =
     (2, map (fun (a, f) -> Copy_across (a, f)) (pair index index));
   ]
 
+(* The first lines of a loop, which write no register but before a jump out that
+   is late. *)
+let head =
+  let open Gen in
+  let store = (3, map (fun a -> Store a) index) in
+  let out = frequency [ (5, constant 0); (1, constant 1) ] in
+  let late = frequency [ (9, constant false); (1, constant true) ] in
+  let leave =
+    (3, map (fun (a, k, l) -> Leave (a, k, l)) (triple index out late))
+  in
+  let lines n = list ~size:(int_range 0 n) in
+  let branch =
+    map
+      (fun (a, flags, b) -> Branch (a, flags, b))
+      (triple index bool (lines 2 (frequency [ store; leave ])))
+  in
+  lines 3 (frequency [ store; leave; (2, branch) ])
+
 let rec run_body depth =
   let within gen make =
     Gen.map (fun (x, b) -> make x b) (Gen.pair gen (run_body (depth - 1)))
   in
   let loops () =
     [
-      (3, within (Gen.int_range 0 2) (fun n b -> Run_loop (n, b)));
+      ( 3,
+        within
+          (Gen.pair (Gen.int_range 0 2) head)
+          (fun (n, head) b -> Run_loop (n, head @ b)) );
       (2, within (Gen.pair index index) (fun (a, k) b -> While (a, k, b)));
       ( 3,
         within (Gen.pair index Gen.bool) (fun (a, flags) b ->
@@ -1241,33 +1277,87 @@ let moves ~from ~into lines =
   in
   List.exists is_move lines
 
+(* The loops that each jump out of [lines] leaves, with whether a line of the
+   loop before the jump writes a register. *)
+let left isa lines =
+  (* A loop's range writes its count, and a branch's is a jump. *)
+  let writes u =
+    match Ops.op u with
+    | Op.Range -> Ops.dtype (Ops.nth u 0) <> Void
+    | Op.Call -> Isa.defined isa u <> []
+    | _ -> false
+  in
+  let rec into range written = function
+    | u :: _ when u == range -> written
+    | u :: above -> into range (written || writes u) above
+    | [] -> written
+  in
+  let rec go above = function
+    | [] -> []
+    | u :: rest when Isa.code u = Some "jz" ->
+        let range = List.hd (Ops.src_without_body u) in
+        (range, into range false above) :: go (u :: above) rest
+    | u :: rest -> go (u :: above) rest
+  in
+  go [] lines
+
+(* A loop that a line leaves before and after another reads a value whose fill
+   would take the register of one read on the first way out. *)
+let filled_between_jumps =
+  let first = [ Leave (1, 0, false); Store 0; Leave (0, 0, false) ] in
+  let loop = Run_loop (0, first @ [ Sub_runs (0, 0) ]) in
+  (0, [ Run_loop (0, [ Store_own 0; Single (7, true); loop ]) ])
+
 let runs_compute_the_same name machine ?(isa = Toy.isa machine) files =
-  prop name ~count:300 run_nests (fun (own, nest) ->
+  prop name ~count:300 ~examples:[ filled_between_jumps ] run_nests
+    (fun (own, nest) ->
       let lines = runs_list machine files (own, nest) in
-      let before, after = Allocation.allocate isa lines in
-      equal (list store) (Toy.run before) (Toy.run after);
+      let left = left isa lines in
+      let is_late = List.exists snd left in
+      let ranges = List.map fst left in
+      let is_twice r = List.length (List.filter (( == ) r) ranges) > 1 in
+      cover "a loop left after a line that writes" is_late;
+      cover "a loop that several lines leave"
+        ((not is_late) && List.exists is_twice ranges);
       let has p = List.exists (mentions p) nest in
-      cover "a run of three or four"
-        (has (function Join is -> List.length is >= 3 | _ -> false));
-      cover "a run written over its first"
-        (has (function Sub_runs _ -> true | _ -> false));
-      cover "a physical run" (has (function Fixed _ -> true | _ -> false));
-      cover "a run written before a loop and in it"
-        (has (function
-          | Run_loop (_, body) | While (_, _, body) ->
-              List.exists (function Into _ -> true | _ -> false) body
+      let is_leave = function Leave _ -> true | _ -> false in
+      cover "a loop left in a branch"
+        ((not is_late)
+        && has (function
+          | Run_loop (_, body) ->
+              List.exists
+                (function
+                  | Branch (_, _, b) -> List.exists is_leave b | _ -> false)
+                body
           | _ -> false));
-      cover "a run written before a branch and in it"
-        (has (function
-          | Branch (_, _, body) ->
-              List.exists (function Into _ -> true | _ -> false) body
-          | _ -> false));
-      cover "a loop that a unit of a run tests"
-        (has (function While _ -> true | _ -> false));
-      cover "fills" (count "fill" after > 0);
-      if files.others <> [] then
-        cover "a predicate through scalars into integers"
-          (moves ~from:72 ~into:files.units after))
+      if is_late then
+        raises_match
+          (Exn.invalid_arg ~sub:"writes a register before a jump out of a loop")
+          (fun () -> Allocation.allocate isa lines)
+      else
+        let before, after = Allocation.allocate isa lines in
+        equal (list store) (Toy.run before) (Toy.run after);
+        cover "a run of three or four"
+          (has (function Join is -> List.length is >= 3 | _ -> false));
+        cover "a run written over its first"
+          (has (function Sub_runs _ -> true | _ -> false));
+        cover "a physical run" (has (function Fixed _ -> true | _ -> false));
+        cover "a run written before a loop and in it"
+          (has (function
+            | Run_loop (_, body) | While (_, _, body) ->
+                List.exists (function Into _ -> true | _ -> false) body
+            | _ -> false));
+        cover "a run written before a branch and in it"
+          (has (function
+            | Branch (_, _, body) ->
+                List.exists (function Into _ -> true | _ -> false) body
+            | _ -> false));
+        cover "a loop that a unit of a run tests"
+          (has (function While _ -> true | _ -> false));
+        cover "fills" (count "fill" after > 0);
+        if files.others <> [] then
+          cover "a predicate through scalars into integers"
+            (moves ~from:72 ~into:files.units after))
 
 let runs_law =
   let o = { Toy.predicates = 2; scalars = 2; tokens = 0 } in
@@ -1317,6 +1407,19 @@ let refusals =
        let leave = Ops.ins ~dtype:Void r "jz" [ x ] in
        refused "a loop left after a line that writes a register" ~sub:"line 2"
          [ x; r; made (-2) 1; leave; Ops.end_ (Ops.v Op.Noop) [ r ] ]);
+      (let r = Ops.range (Int 2) [ 0 ] and x = made (-1) 1 in
+       let leave = Ops.ins ~dtype:Void r "jz" [ x ] in
+       let start = Ops.v Op.If ~src:[ Ops.v Op.Noop ] in
+       refused "a loop left after a branch that writes a register" ~sub:"line 3"
+         [
+           x;
+           r;
+           start;
+           made (-2) 1;
+           Ops.v Op.Endif ~src:[ start ];
+           leave;
+           Ops.end_ (Ops.v Op.Noop) [ r ];
+         ]);
       (let pair = Isa.vreg (-2) Int32 (runs_of 4 2) in
        let low = Ops.ins ~regs:[ Isa.part pair 0 ] (made (-1) 1) "NEG" [] in
        refused "a run read whole and written in part" ~sub:"line 2"

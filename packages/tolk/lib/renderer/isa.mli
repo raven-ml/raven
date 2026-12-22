@@ -151,9 +151,9 @@ val is_label : Ops.t -> bool
     - a {!copy} is of one unit;
     - a loop is the lines after an {!Op.Range} up to the last line that runs and
       has it as a source, a {!label} apart, which reads and writes no register
-      of a {{!type-file}file}. Another such line in it leaves the loop before it
-      runs a trip, and no line up to the first writes a register of a file. A
-      loop with none runs once at least;
+      of a {{!type-file}file}. The other such lines leave the loop from its
+      start: no line up to the last of them writes a register of a file, those
+      of a loop or a branch in it included. A loop with none runs once at least;
     - a {{!branches}branch} is the lines after an {!Op.If} up to its
       {!Op.Endif}: a loop that may run no trip and runs no second. The jump that
       skips it stands before the [If], with what it reads;

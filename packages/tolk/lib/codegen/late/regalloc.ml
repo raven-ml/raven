@@ -48,8 +48,8 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
    [rewrite] writes the lines anew. The units of a register are read, written,
    live and stored apart. Only where each goes is one choice. *)
 
-(* [exit] is the line that leaves the loop from its first lines, or [first]
-   where none does: that loop runs once at least. *)
+(* [exit] is the last line but [last] that leaves the loop, or [first] where
+   none does: that loop runs once at least. *)
 type loop = {
   first : int;
   exit : int;
@@ -133,7 +133,8 @@ let written_over (isa : Isa.t) l =
   | Apart, operands -> ([], roots operands)
   | _ -> ([], [])
 
-(* The operands of the lines up to the jump out of the loop that [l] opens. *)
+(* The operands of the lines up to the last jump out of the loop that [l]
+   opens. *)
 let ahead lines l =
   match l.opens with
   | Some { first; exit; _ } ->
@@ -151,10 +152,10 @@ let loops nodes =
   let read i s =
     if opens_loop s then
       match Tbl.find_opt opened s with
-      | Some first ->
-          if exit.(first) = first then exit.(first) <- i;
+      | Some first when last.(first) < i ->
+          if last.(first) >= 0 then exit.(first) <- last.(first);
           last.(first) <- i
-      | None -> ()
+      | _ -> ()
   in
   Array.iteri
     (fun i u ->
@@ -172,8 +173,8 @@ let loops nodes =
       else begin
         let last = last.(first) in
         if last < first then refuse first "opens no loop";
-        let exit = if exit.(first) = last then first else exit.(first) in
-        current := Some { first; exit; last; outer; is_branch = is Op.If u };
+        let exit = exit.(first) and is_branch = is Op.If u in
+        current := Some { first; exit; last; outer; is_branch };
         (outer, !current)
       end)
     nodes
@@ -279,11 +280,14 @@ let read_lines (isa : Isa.t) ~size has nodes =
     let l =
       { node; operands; defs; reads_others; loop; opens; is_gone = false }
     in
-    let is_ahead l = l.first < i && i <= l.exit in
+    let rec is_ahead = function
+      | Some l -> i <= l.exit || is_ahead l.outer
+      | None -> false
+    in
     if ends_loop i l && uses l @ roots defs <> [] then
       refuse i "ends a loop and has registers";
-    if Option.fold loop ~none:false ~some:is_ahead && roots defs <> [] then
-      refuse i "writes a register before the jump out of its loop";
+    if is_ahead loop && roots defs <> [] then
+      refuse i "writes a register before a jump out of a loop around it";
     l
   in
   (Array.mapi line nodes, !count)

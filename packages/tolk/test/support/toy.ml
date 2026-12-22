@@ -152,24 +152,32 @@ let choices m u =
    that of the exit. *)
 let trips range = Ops.v Op.Noop ~src:[ range ]
 
-(* A loop that counts starts from zero before its label, and leaves where its
-   count has reached its end. *)
+(* A loop that counts starts from zero before its label, and is left there if
+   its end may not be above. It runs again while its count is below its end. *)
 let start_loop m (ctx : Isa.linear_ctx) u =
   let dtype = Ops.dtype u in
   if dtype = Void then (u, [ u; Isa.label u ])
   else
     let reg = Isa.vreg (ctx.vregs ()) dtype (general m) in
     let count = Ops.ins ~regs:[ reg ] (Ops.int ~dtype 0) "imm" [] in
-    let flags = cmp count (Ops.nth u 0) in
-    let leave = Ops.ins ~dtype:Void u "jge" [ flags ] in
+    let bound = Ops.nth u 0 in
+    let test =
+      match Selection.literal (Ops.without_after bound) with
+      | Some n when Int64.compare n 0L > 0 -> []
+      | _ ->
+          let flags = cmp count bound in
+          [ flags; Ops.ins ~dtype:Void u "jge" [ flags ] ]
+    in
     let trips = trips u in
-    (Ops.after count [ u ], [ count; u; trips; Isa.label trips; flags; leave ])
+    (Ops.after count [ u ], (count :: u :: test) @ [ trips; Isa.label trips ])
 
 let end_loop u =
   let count = Ops.nth u 1 in
   let next = Ops.ins ~regs:(Isa.regs (Ops.nth count 0)) count "inc" [] in
-  let u = Ops.replace u ~src:[ Ops.nth u 0; Ops.nth count 1 ] in
-  (u, [ next; u ])
+  let range = Ops.nth count 1 in
+  let flags = cmp next (Ops.nth range 0) in
+  let u = Ops.replace u ~src:[ Ops.nth u 0; range; trips range; flags ] in
+  (u, [ next; flags; u ])
 
 let stack_buffer m (ctx : Isa.linear_ctx) u =
   let reg = Isa.vreg (ctx.vregs ()) Uint64 (general m) in
@@ -189,8 +197,15 @@ let before_allocation m ctx u =
   match Ops.op u with
   | Op.Buffer when not (in_registers u) -> Some (stack_buffer m ctx u)
   | Op.Call when is_compare u -> Some (u, [])
-  (* A branch puts its jump in the list. *)
-  | Op.Call when List.mem (name u) [ "jge"; "jz" ] -> Some (u, [])
+  | Op.Call when List.mem (name u) [ "jge"; "jz" ] -> (
+      let place = first u in
+      match Ops.src place with
+      (* A jump out of a loop is to its range, below the count. *)
+      | [ _; range ] when is Op.After place && is Op.Range range ->
+          let u = Ops.replace u ~src:(Ops.body u :: range :: operands u) in
+          Some (u, [ u ])
+      (* A branch puts its jump in the list. *)
+      | _ -> Some (u, []))
   | Op.Call -> Some (Isa.listed ~choices:(choices m) ctx u)
   | Op.Range -> Some (start_loop m ctx u)
   | Op.End when is Op.After (Ops.nth u 1) -> Some (end_loop u)
@@ -202,7 +217,7 @@ let after_allocation _ u =
   match Ops.op u with
   | Op.End ->
       let range = Ops.nth u 1 in
-      let back = Ops.ins ~dtype:Void (trips range) "jmp" [] in
+      let back = Ops.ins ~dtype:Void (Ops.nth u 2) "jne" [ Ops.nth u 3 ] in
       Some (u, [ back; Isa.label range ])
   | Op.Call when Isa.is_copy u ->
       let r = Isa.rdef u in
@@ -485,7 +500,9 @@ let rec compute st u name srcs =
 let keeps_flags u =
   Isa.is_copy u || Isa.is_label u
   || List.mem (name u)
-       [ "imm"; "arg"; "mov"; "fill"; "spill"; "jge"; "jne"; "jz"; "jmp" ]
+       [
+         "imm"; "arg"; "lea"; "mov"; "fill"; "spill"; "jge"; "jne"; "jz"; "jmp";
+       ]
 
 (* Runs the instruction [u], and is the label it jumps to, if it does. *)
 let step st ~allocated u =
@@ -504,7 +521,7 @@ let step st ~allocated u =
   | "jge" -> if st.holds then None else Some (first u)
   | "jne" -> if st.holds then Some (first u) else None
   | "jz" ->
-      let x = int_of (List.nth (values u) 1) in
+      let x = int_of (value (List.hd (operands u))) in
       if x = 0 then Some (first u) else None
   | "cmp" ->
       let a, b =
@@ -596,7 +613,7 @@ let run ?(inputs = []) lines =
       let jump =
         match Ops.op u with
         | Op.Call -> step st ~allocated u
-        | Op.End -> Some (trips (Ops.nth u 1))
+        | Op.End -> if st.holds then Some (Ops.nth u 2) else None
         | Op.Buffer when Isa.regs u <> [] ->
             from_start st u;
             None

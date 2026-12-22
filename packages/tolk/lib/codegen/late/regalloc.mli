@@ -20,10 +20,11 @@
     read, written and stored on its own, but where one is fixes where the others
     go.
 
-    An instruction that {{!Isa.lists}reads constants alone} is not kept in a
-    register through the list, nor ever in the frame: it runs again wherever a
-    register no longer holds its value, or the instruction that reads it reads
-    the constant from memory itself.
+    An instruction that {{!Isa.lists}reads constants alone} and returns one unit
+    is not kept in a register through the list, nor ever in the frame: it runs
+    again wherever a register no longer holds its value, or the instruction that
+    reads it reads the constant from memory itself. One of several units, or
+    whose unit is one of a longer register, is kept as any other value.
 
     A sum kept in a register buffer is copied out of it, added to and copied
     back. Before any register is chosen, the two registers of each {!Isa.copy}
@@ -41,9 +42,9 @@
     last line. The line after a loop that may run no trip, or after a branch, is
     reached from the last line and from the jump out. All these ways find the
     registers as they were at the loop's {!Op.Range} or the branch's {!Op.If}:
-    - the lines up to the jump out write no register ({!Isa.lists}), and what
-      they read is in registers before the range, so that none is filled among
-      them;
+    - the lines up to the last jump out write no register ({!Isa.lists}), and
+      what they read is in registers before the range, so that none is filled
+      among them;
     - before the last line, what the next trip reads is put back in the
       registers it had;
     - what is then in another register than at the start has left it for the
@@ -78,16 +79,16 @@ val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
 
     A value still to be read leaves its register only where each register that
     could be taken holds one too, or where ways meet. It is then stored wherever
-    its register is written, unless it is made of constants. The units of a
+    its register is written, unless its instruction runs again. The units of a
     register leave together where the line takes a place that one of them would
     take. The end of a loop leaves out of what it puts back the registers that a
     trip takes before it reads them.
 
     Raises [Invalid_argument] naming the line if no line ends a range's loop, a
-    line that ends a loop reads or writes a register, a line writes one before
-    the jump out of its loop, a path reads a unit of a virtual register before
-    it writes it, a line names a part past its register, writes a register that
-    no file holds or that its file holds no choice of whole, an instruction is
-    left no register to take, or a file that overflows {{!Isa.Refused}nowhere}
-    has too few, or must store a register that is in two places where ways meet.
-*)
+    line that ends a loop reads or writes a register, a line writes one before a
+    jump out of a loop around it, a path reads a unit of a virtual register
+    before it writes it, a line names a part past its register, writes a
+    register that no file holds or that its file holds no choice of whole, an
+    instruction is left no register to take, or a file that overflows
+    {{!Isa.Refused}nowhere} has too few, or must store a register that is in two
+    places where ways meet. *)
