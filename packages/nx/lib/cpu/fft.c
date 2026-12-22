@@ -116,7 +116,7 @@
    r2c or c2r one more, so 16 keep those of several transforms used in
    turn; a call scans them twice, under a lock. A four-step plan holds 8
    bytes a point in single precision, Bluestein's 40 to 72: 128 MiB keeps
-   the plan of a line of 2^24 complex64 points. */
+   the plan of a line of fewer than about 2^24 complex64 points. */
 #define PLANS 16
 #define PLAN_BYTES (128 * 1024 * 1024)
 

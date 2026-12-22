@@ -153,7 +153,7 @@
       carrier, a copy of it in the carrier;
     - for each operand, load or carry identical to a destination of a reduction
       or a scan, a copy of it;
-    - at most 32 bytes for each 256 terms of an output, and 8 bytes an output
+    - at most 48 bytes for each 256 terms of an output, and 16 bytes an output
       for a [Logsumexp] or a [Moments] reduction. *)
 
 (** {1:contractions Contractions}
@@ -267,6 +267,19 @@
     a first call at a length waits for it. The process keeps at most 16 plans of
     at most 128 MiB together, and replaces the least recently used first. A plan
     that does not fit is made again at each call.
+
+    In complex points of the transform's precision, the plan of a line of [n]
+    points holds:
+    - at most about [2 n], and near [n] for a long line, where no prime factor
+      of [n] exceeds 250 or where the first [e(n)] still holds
+      ({!section-transforms_bounds});
+    - about [2 m + n], [m] as there, for any other [n]. Making it holds about
+      [3 m + n] points of [complex128] more until it is made;
+    - along the last axis of a real transform of even [n >= 512], what a line of
+      [n / 2] points does, and [n / 2] more.
+
+    So no plan of [2{^24}] points or more is kept in single precision, nor of
+    [2{^23}] in double.
 
     A call holds, until it returns:
     - for each thread, at most [24 m] complex points, [m] being a line's points,
