@@ -553,12 +553,12 @@ include Rig_edge.Driver with type t := t
 
     A failed device stays failed, since CUDA may keep the context's error for
     the process. Every later [rig_cuda_submit] enqueues none of its parts, and
-    every later [rig_cuda_submit] returns the same failure. The word still
-    reaches every value, so that work waiting on it on other devices runs on. A
-    failed [rig_cuda_submit], and every later one, writes its value after its
-    waits, every earlier value and the work it enqueued. It writes nothing once
-    the context has failed, whose work no longer runs, or if CUDA refuses a call
-    that orders the write.
+    returns the same failure, as every later [rig_cuda_commit] and
+    [rig_cuda_settle] does. The word still reaches every value, so that work
+    waiting on it on other devices runs on. A failed [rig_cuda_submit], and
+    every later one, writes its value after its waits, every earlier value and
+    the work it enqueued. It writes nothing once the context has failed, whose
+    work no longer runs, or if CUDA refuses a call that orders the write.
 
     {!sleep} asks CUDA each millisecond whether [g]'s streams have met an
     error ([cuStreamQuery]), and raises {!exception-Fault} with CUDA's error

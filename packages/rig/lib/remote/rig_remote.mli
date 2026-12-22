@@ -167,11 +167,10 @@ val valid_silence : float -> bool
 val hosts : t -> Rig.t list
 (** [hosts j] is the host of each of [j]'s machines, in the order of their
     agents in {!connect}'s list or in [RIG_REMOTE_AGENTS]
-    ({!section-launchers}). A host's {!Rig.arch} is the agent's host's,
-    the level of its instruction set that its processor has. It runs copies
-    between its machine's memory and this process's, and loads rig.program
-    programs for devices of its machine: {!Rig.Image.load} on it is the
-    agent's {!Rig_program.load_received}, and a
+    ({!section-launchers}). A host's {!Rig.arch} is the agent's host's
+    ({!Rig.section-arches}). It runs copies between its machine's memory and
+    this process's, and loads rig.program programs for devices of its machine:
+    {!Rig.Image.load} on it is the agent's {!Rig_program.load_received}, and a
     {!Rig.Submission.words} part on it is a run ({!Rig_program.run_received}).
     Its capability record (under {!Rig_remote_abi.key}) is a
     {!Rig_remote_abi.Host}, which holds the function that makes rails. *)
@@ -211,8 +210,8 @@ val devices : Rig.t -> string -> (Rig.t list, string) result
       closed job held.
 
     A process takes [RIG_REMOTE_REPORT] out of its environment and sets the
-    descriptor close-on-exec, and a child of [fork] writes nothing. The
-    launcher gives the controller two more variables:
+    descriptor close-on-exec, and a child of [fork] writes nothing. The launcher
+    gives the controller these variables too:
     - [RIG_REMOTE_AGENTS]: the job's agents, comma-separated, each as
       [NAME=ADDRESS:PORT], an IPv6 [ADDRESS] in brackets, as
       ["h100-b=10.0.0.2:41234,[fd00::2]=[fd00::2]:41234"]. An IPv6 [ADDRESS]

@@ -80,7 +80,7 @@ Each call, in order:
   of a submission by the memory they use. It runs a copy on the queue of the
   last earlier part the copy follows, where that queue runs copies, and
   otherwise on the device's copy engine, the queue its driver names in the
-  `copy_engine` fact ([`Submission.make`](../lib/rig.mli)).
+  `copy_engine` fact (`queue` in [`rig_edge.mli`](../lib/edge/rig_edge.mli)).
 - `Submission.make device [| ... |]` prepares the parts once, as a
   *submission* that any number of submits run.
 - `submit work ~buffers:[||] ~args:[||]` runs the submission once. `buffers`
