@@ -1,0 +1,47 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+let file = Filename.concat Tolk.Helpers.cache_dir "on_card.txt"
+
+(* A bad address ends the work of the process that used it, and the GPU goes on.
+   Any other loss may be a reset, which the next kernel would meet too. *)
+let is_bad_address why = String.starts_with ~prefix:"memory fault" why
+
+let rec make_dir dir =
+  if not (Sys.file_exists dir) then begin
+    make_dir (Filename.dirname dir);
+    try Sys.mkdir dir 0o755 with Sys_error _ when Sys.file_exists dir -> ()
+  end
+
+let run ~listing f =
+  make_dir (Filename.dirname file);
+  let fd = Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+  (* Another process's kernel may be running. The lock ends with its process, so
+     what the file still holds then is a kernel that did not end. *)
+  Unix.lockf fd F_LOCK 0;
+  if (Unix.fstat fd).st_size > 0 then
+    Windtrap.skip
+      ~reason:
+        (Printf.sprintf
+           "the kernel in %s stopped the GPU; delete the file once the GPU \
+            works again"
+           file)
+      ();
+  ignore (Unix.write_substring fd listing 0 (String.length listing) : int);
+  let forget () = Unix.ftruncate fd 0 in
+  match f () with
+  | x ->
+      forget ();
+      x
+  (* These refuse a kernel before it is launched. Any other end keeps the
+     listing, a time limit's too: the kernel may still run. *)
+  | exception ((Invalid_argument _ | Failure _) as e) ->
+      forget ();
+      raise e
+  | exception Rig.Lost (d, why) ->
+      Printf.printf "%s was lost: %s\n%!" (Rig.name d) why;
+      if is_bad_address why then forget ();
+      Unix._exit 1

@@ -63,9 +63,23 @@
 
 (library
  (name tolk_vendor)
- (modules vendor)
+ (modules on_card vendor)
  (wrapped false)
- (libraries windtrap tolk tolk.engine tolk_test tolk_run tolk_gpus))
+ (libraries
+  windtrap
+  tolk
+  tolk.engine
+  tolk_test
+  tolk_run
+  tolk_gpus
+  rig
+  unix))
+
+(test
+ (name test_on_card)
+ (modules test_on_card)
+ (package tolk)
+ (libraries windtrap tolk_test tolk_vendor unix))
 
 ; Child processes in the compiler suites.
 
