@@ -1252,25 +1252,40 @@ let rows_segments_past_bound () =
     (differing_bytes ~run:inner ~every:7 y (2 * m) ~want ~show:(fun e v ->
          strf "output %d: %d" e v))
 
-(* nx_cuda.mli: a Rows call of 2^31 - 1 groups is declined. b is one int8 1
-   broadcast over its groups. *)
-let rows_groups_past_bound () =
+(* nx_cuda.mli: a segmented call of 2^31 - 1 groups is declined. Its operands
+   are one int8 1, and its destination one int32, broadcast to their shapes: a
+   declined call reads and writes no element. *)
+let groups_past_bound kind () =
   let g = S.gpu () in
-  let one = S.buffer g 1 in
+  let groups = (1 lsl 31) - 1 in
+  let one = S.buffer g 1 and y = S.buffer g 4 and ids = S.buffer g 16 in
   S.write one "\001";
-  let a = array D.Int8 one [| 2; 1 |] [| 0; 0 |] in
-  let b = array D.Int8 one [| 1; 1; (1 lsl 31) - 1 |] [| 0; 0; 0 |] in
-  let ids = S.buffer g 16 in
   S.write ids (int64s [| 0; 1 |]);
+  let broadcast dt buffer shape =
+    array dt buffer shape (Array.map (fun _ -> 0) shape)
+  in
   let ids = array D.Int64 ids [| 2 |] [| 1 |] in
-  let dst = array D.Int32 (S.buffer g 8) [| 2; 1 |] [| 1; 1 |] in
+  let segments, dst, a, b =
+    match kind with
+    | `Rows ->
+        ( Nx_kernel.Rows { ids; a_axis = 0; b_axis = 2 },
+          [| 2; 1 |],
+          [| 2; 2 |],
+          [| 2; 1; groups |] )
+    | `Contracting ->
+        ( Nx_kernel.Contracting { ids; groups; pair = 0 },
+          [| groups; 1; 1 |],
+          [| 1; 2 |],
+          [| 2; 1 |] )
+  in
+  let operand shape : Nx_kernel.operand =
+    { array = Nx_array.Any (broadcast D.Int8 one shape); scale = None }
+  in
   let answer =
     Nx_cuda.contract ~batch:(Iarray.of_list [])
       ~contracting:(Iarray.of_list [ (1, 0) ])
-      ~segments:(Some (Nx_kernel.Rows { ids; a_axis = 0; b_axis = 2 }))
-      ~acc:(D.Any D.Int32) ~dst ~init:None
-      { array = Nx_array.Any a; scale = None }
-      { array = Nx_array.Any b; scale = None }
+      ~segments:(Some segments) ~acc:(D.Any D.Int32)
+      ~dst:(broadcast D.Int32 y dst) ~init:None (operand a) (operand b)
   in
   equal ~msg:"declined" bool true (answer = Nx_array.Declined)
 
@@ -2549,7 +2564,10 @@ let arithmetic =
     test "contracted extents past 2^31 compute" extent_past_bound;
     test "rows past 2^30 compute" rows_past_bound;
     test "Rows segments past 2^31 rows a call compute" rows_segments_past_bound;
-    test "Rows segments of 2^31 - 1 groups are declined" rows_groups_past_bound;
+    test "Rows segments of 2^31 - 1 groups are declined"
+      (groups_past_bound `Rows);
+    test "Contracting segments of 2^31 - 1 groups are declined"
+      (groups_past_bound `Contracting);
     test "Contracting segments past 2^31 indices a call compute"
       contracting_segments_past_bound;
     cases ~id:repeated_name "a repeated operand gives its copy's bits"
