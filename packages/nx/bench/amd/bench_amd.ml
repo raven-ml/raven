@@ -292,11 +292,15 @@ let rate (p : Rows.prepared) t =
   | Bytes n -> strf "%7.1f GB/s" (float n /. t *. 1e-9)
   | Flops f -> strf "%7.1f TF/s" (f /. t *. 1e-12)
 
+(* Runs [p] once, checking its result where the row can. *)
+let run_checked g (p : Rows.prepared) =
+  match p.check with None -> S.run g p.run | Some check -> check ()
+
 let row g (r : Rows.row) =
   match r.make g with
   | exception Rows.Declined -> Printf.printf "%-34s declined\n%!" r.name
   | p ->
-      p.check ();
+      run_checked g p;
       let (t, c), (ts, cs) = time g p.run in
       let floor =
         match p.floor with
@@ -331,16 +335,18 @@ let gate patterns =
 (* bench_amd.exe verify [PATTERN...] runs each selected row once and checks its
    result, timing nothing: the rows' correctness on a GPU no timing hold covers.
    Without a PATTERN it runs the suite's rows. It prints each row's name and
-   [ok] or [declined], and fails at the first wrong result. *)
+   [ok], [declined], or [unchecked] for a row that ran but whose result only the
+   suites check, and fails at the first wrong result. *)
 let verify patterns =
   let g = S.gpu () in
   let one (r : Rows.row) =
     match r.make g with
     | exception Rows.Declined -> Printf.printf "%s\tdeclined\n%!" r.name
     | p ->
-        p.check ();
+        run_checked g p;
         Option.iter (S.run g) p.floor;
-        Printf.printf "%s\tok\n%!" r.name;
+        let checked = if Option.is_none p.check then "unchecked" else "ok" in
+        Printf.printf "%s\t%s\n%!" r.name checked;
         Gc.full_major ()
   in
   match patterns with
@@ -372,7 +378,7 @@ let compare_rows patterns =
         | exception Rows.Declined ->
             Printf.printf "%s\tdeclined\t-\t%s\n%!" r.name text
         | p ->
-            p.check ();
+            run_checked g p;
             (* A hold that runs out, as the host stalls on a loaded machine or a
                call submits more launches than the argument segment queues
                behind it, times the row once more, then from the host, with a

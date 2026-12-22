@@ -24,14 +24,13 @@ type prepared = {
   run : S.run;
   work : work;
   floor : S.run option;
-  check : unit -> unit;
-      (* Runs [run] once and fails unless its result is what nx.amd promises. *)
+  check : (unit -> unit) option;
+      (* Runs [run] once and fails unless its result is what nx.amd promises;
+         [None] for a floor, or where only the suites can tell. *)
 }
 
 (* A row's kernel declines its call: nx.amd does not compute it yet. *)
 exception Declined
-
-let unchecked () = ()
 
 type row = { name : string; make : S.gpu -> prepared; spec : string option }
 
@@ -43,7 +42,7 @@ let size n =
 
 (* A row of [work] whose run [run] makes, with no floor and nothing to check. *)
 let row name work run =
-  let make g = { run = run g; work; floor = None; check = unchecked } in
+  let make g = { run = run g; work; floor = None; check = None } in
   { name; make; spec = None }
 
 let copy n =
@@ -78,7 +77,7 @@ let peak name ~rounds ~flops =
   let make g =
     let d, steps = S.peak g kernel ~rounds in
     let work = Flops (float steps *. flops) in
-    { run = S.record [ d ]; work; floor = None; check = unchecked }
+    { run = S.record [ d ]; work; floor = None; check = None }
   in
   { name = "floor/" ^ name ^ "-peak"; make; spec = None }
 
@@ -160,15 +159,14 @@ let contract ?(batch = 1) ?(la = `K) ?(lb = `K) (D.Any d as dt) (D.Any c as acc)
           strides = x.strides;
         }
       in
-      if not (complex || D.bits d < 8) then begin
-        let r =
-          Nx_gpu_ref.contract ~a:(view a) ~b:(view b) ~y:(view y) ~batch ~m ~n
-            ~k ~acc:(D.code c) ~samples:512 ()
-        in
-        if r.wrong > 0 || not (r.worst <= 1.) then
-          failwith (strf "%s: %g of the bound, %d wrong" name r.worst r.wrong)
-      end
+      let r =
+        Nx_gpu_ref.contract ~a:(view a) ~b:(view b) ~y:(view y) ~batch ~m ~n ~k
+          ~acc:(D.code c) ~samples:512 ()
+      in
+      if r.wrong > 0 || not (r.worst <= 1.) then
+        failwith (strf "%s: %g of the bound, %d wrong" name r.worst r.wrong)
     in
+    let check = if complex || D.bits d < 8 then None else Some check in
     let bytes = bytes_of_elements dt (batch * (m + n) * k) in
     if m > 16 then
       let flops = if complex then 8. else 2. in
@@ -393,7 +391,7 @@ let reduce dt monoid shape axes =
     in
     let floor = S.record [ S.floor_read g x.buffer ] in
     let bytes = Rig.Buffer.length x.buffer in
-    { run; work = Bytes bytes; floor = Some floor; check }
+    { run; work = Bytes bytes; floor = Some floor; check = Some check }
   in
   { name; make; spec = Some (Spec.reduce dt monoid shape ~axes) }
 
@@ -432,7 +430,7 @@ let scan dt monoid shape axis =
     let floor =
       S.record [ S.floor_copy ~ins:[ x.buffer ] ~out:(S.buffer g bytes) ]
     in
-    { run; work = Bytes (2 * bytes); floor = Some floor; check }
+    { run; work = Bytes (2 * bytes); floor = Some floor; check = Some check }
   in
   { name; make; spec = Some (Spec.scan dt monoid shape ~axis) }
 
@@ -768,7 +766,7 @@ let loop_row kind op dt shape =
   let name = strf "%s/%s-%s-%s" kind op (Spec.dname dt) (Spec.dims shape) in
   let make g =
     let run, check, bytes, floor = loop_op op dt shape g in
-    { run; work = Bytes bytes; floor; check }
+    { run; work = Bytes bytes; floor; check = Some check }
   in
   { name; make; spec = Some (Spec.loop op dt shape) }
 
@@ -863,25 +861,23 @@ let checked_run g name ~check f ~dsts x =
     | Some r -> r
     | None -> raise Declined
   in
-  let check () =
+  let against_cpu () =
     S.run g run;
-    if check then begin
-      let host = List.map (fresh_like Rig.host) dsts in
-      let (A.Any xa) = x in
-      (match f (module Nx_cpu : K.S) host (A.Any (A.to_device Rig.host xa)) with
-      | A.Done -> ()
-      | _ -> failwith (name ^ ": nx.cpu does not compute it"));
-      List.iteri
-        (fun k (d, h) ->
-          let a = bytes_of d and b = bytes_of h in
-          if a <> b then
-            failwith
-              (strf "%s: destination %d differs from nx.cpu's at element %d"
-                 name k (first_difference d a b)))
-        (List.combine dsts host)
-    end
+    let host = List.map (fresh_like Rig.host) dsts in
+    let (A.Any xa) = x in
+    (match f (module Nx_cpu : K.S) host (A.Any (A.to_device Rig.host xa)) with
+    | A.Done -> ()
+    | _ -> failwith (name ^ ": nx.cpu does not compute it"));
+    List.iteri
+      (fun k (d, h) ->
+        let a = bytes_of d and b = bytes_of h in
+        if a <> b then
+          failwith
+            (strf "%s: destination %d differs from nx.cpu's at element %d" name
+               k (first_difference d a b)))
+      (List.combine dsts host)
   in
-  (run, check)
+  (run, if check then Some against_cpu else None)
 
 let index (A.Any a) : (int64, D.int64_elt) A.t =
   match D.equal_witness (A.dtype a) D.Int64 with
@@ -1028,8 +1024,8 @@ let restride a ~strides shape =
 
 (* The run of [f], nx.amd's kernel [what] over [t], whose arrays [all] lists,
    its first [dsts] destinations, and its check: with [host], which copies [t]
-   to the host, against nx.cpu's bits. A call submits at most [launches]
-   launches. *)
+   to the host, against nx.cpu's bits, and none without. A call submits at most
+   [launches] launches. *)
 let kernel_run g what ~launches ?host ~dsts ~all t f =
   let run =
     match
@@ -1039,26 +1035,23 @@ let kernel_run g what ~launches ?host ~dsts ~all t f =
     | Some r -> r
     | None -> raise Declined
   in
-  let check () =
+  let against_cpu host () =
     S.run g run;
-    Option.iter
-      (fun host ->
-        let h = host t in
-        (match f (module Nx_cpu : K.S) h with
-        | A.Done -> ()
-        | _ -> failwith (what ^ ": nx.cpu does not compute it"));
-        let firsts l = List.filteri (fun i _ -> i < dsts) l in
-        List.iteri
-          (fun k (d, c) ->
-            let x = bytes_of d and y = bytes_of c in
-            if x <> y then
-              failwith
-                (strf "%s: destination %d differs from nx.cpu's at element %d"
-                   what k (first_difference d x y)))
-          (List.combine (firsts (all t)) (firsts (all h))))
-      host
+    let h = host t in
+    (match f (module Nx_cpu : K.S) h with
+    | A.Done -> ()
+    | _ -> failwith (what ^ ": nx.cpu does not compute it"));
+    let firsts l = List.filteri (fun i _ -> i < dsts) l in
+    List.iteri
+      (fun k (d, c) ->
+        let x = bytes_of d and y = bytes_of c in
+        if x <> y then
+          failwith
+            (strf "%s: destination %d differs from nx.cpu's at element %d" what
+               k (first_difference d x y)))
+      (List.combine (firsts (all t)) (firsts (all h)))
   in
-  (run, check)
+  (run, Option.map against_cpu host)
 
 (* Moves *)
 
@@ -1580,7 +1573,7 @@ let attention_row (D.Any d as dt) mask ((b, hq, hk, tq, tk, dh) as s) =
       | D.Float64 -> attend g d D.Float64 ~mask s
       | _ -> attend g d D.Float32 ~mask s
     in
-    { run; work = Flops flops; floor = None; check = unchecked }
+    { run; work = Flops flops; floor = None; check = None }
   in
   { name; make; spec = Some (Spec.attention dt ~b ~hq ~hk ~tq ~tk ~d:dh ~mask) }
 
@@ -1712,7 +1705,7 @@ let nx_chain ops shape =
     in
     let n = numel shape in
     let floor = S.record [ S.floor_copy ~ins:[ A.buffer x ] ~out:(buf z) ] in
-    { run; work = Bytes (2 * n * 4); floor = Some floor; check }
+    { run; work = Bytes (2 * n * 4); floor = Some floor; check = Some check }
   in
   { name; make; spec = None }
 
@@ -1756,7 +1749,7 @@ let nx_add n =
     let floor =
       S.record [ S.floor_copy ~ins:[ A.buffer x; A.buffer y ] ~out:(buf z) ]
     in
-    { run; work = Bytes (3 * n * 4); floor = Some floor; check }
+    { run; work = Bytes (3 * n * 4); floor = Some floor; check = Some check }
   in
   { name; make; spec = None }
 
