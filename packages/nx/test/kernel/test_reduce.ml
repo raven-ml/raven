@@ -2238,7 +2238,8 @@ let law_several (b : Support.backend) c =
   cover "outputs of more than a lane of terms" (terms > 16);
   cover "an output of more than 16 blocks of terms" (terms > 16 * 1024);
   cover "an output of more than 64 blocks of terms" (terms > 64 * 1024);
-  (* nx_cpu.mli: these run the program once a term for them all. *)
+  (* nx.cpu runs the program once a term for all of these (reduce.c,
+     Sharing). *)
   let shared =
     List.length (List.filter one_pass (Array.to_list rs)) > 1
     && Array.mem (rank - 1) c.axes && terms > 16

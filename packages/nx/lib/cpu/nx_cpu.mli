@@ -3,95 +3,156 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Kernels for host memory.
+(** Kernels of {!Nx_kernel.S} for host memory.
 
-    [computes_on d] is {!Rig.reaches}[ Rig.host d], true where the host
-    addresses [d]'s memory, which the kernels compute on. Each kernel computes
-    from operands of any layouts, on memory the host addresses. It claims every
-    operand through the door of [nx_array.h] for the extent of its call. For a
-    call that fits, it answers [Done] once its work is done, or a refusal before
-    any write. It answers [Declined] only where its doc says, and computes every
-    other case its contract offers.
+    [computes_on d] is {!Rig.reaches}[ Rig.host d]: [true] iff the host
+    addresses [d]'s memory. The kernels compute every case {!Nx_kernel.S}
+    offers, but [unique] declines keys of [2{^40} - 1] rows or more.
 
-    On x86-64 nx.cpu requires AVX2, FMA, F16C, BMI2, SSE4.2 and POPCNT, with
-    the system saving the AVX registers: on a host without them, initialising
-    the library raises [Failure], before any kernel can run. Other
-    architectures have none. Its kernels need no more alignment of the
-    calling thread's stack than the platform's ABI gives, 16 bytes on
-    x86-64 Windows.
+    On x86-64, nx.cpu needs AVX2, FMA, F16C, BMI2, SSE4.2 and POPCNT, and a
+    system that saves the AVX registers. Without them, initialising the library
+    raises [Failure].
 
-    A call keeps other domains waiting to collect for no longer than about
-    one unloaded core's copy of 1 MiB at a time, however many operands,
-    reductions or program nodes it has
-    ({!Nx_array.section-kernels}). It runs its work with the domain lock
-    released where nx.cpu estimates that work to take longer than that copy;
-    the estimate is meant as an upper bound of the work's time on one
-    core. It also runs it released, whatever the estimate, where an
-    operand lies over memory that something other than its device holds
-    ({!Rig.Buffer.is_borrowed}), such as a file's pages that a load maps
-    or a bigarray: a read of a page the system has not read yet waits
-    for storage, for any time. Where another thread of the domain waits
-    for the lock, it runs at the release, and the call resumes once that
-    thread yields. Other threads of the calling domain may run OCaml
-    code during a call. Several domains may call concurrently. The pool
-    runs one job on several threads at a time, so a released call whose
-    work takes several threads waits for any other such job to end.
+    {b Calls.} Kernels claim through {!Nx_array.door} until they return, and
+    answer [Done] once their work is done. Several domains may call the kernels
+    concurrently.
 
-    A kernel's result is a function of its operands' values alone, in the
-    sense that neither layouts nor threads change a bit of it, but for a
-    NaN's sign and payload where {!Nx_kernel.Prog} leaves them unspecified:
-    such a NaN result stays a NaN, and its bits may change with the
-    element's position, the layouts, the operands' addresses or the
-    threads. An element's association, its algorithm and whether the
-    kernel declines depend on the extents the element reads whole (a
-    reduction's, a scan's, a sort's or a transform's axes, a numbering's
-    keys, the contracted extent, a routine's matrices, a gather's or a
-    scatter's axis, the axes a padded load or a fold pads or windows), the
-    dtypes, the attributes and the host's architecture, never on the
-    result's other extents; a contraction's association follows its rows,
-    columns and depth, as stated below. Each kind computes through the
-    function of its name in [nx_kinds.h], with that function's bits, NaNs
-    aside, on every target. So [Exp2] is exact at integers whose power is
-    in the dtype, and [Log2] at powers of two. The kinds keep subnormal
-    operands and results. A transform's bits too are the same on every
-    target, NaNs aside.
+    A call keeps other domains waiting to collect for at most about the time one
+    core takes to copy 1 MiB, however many operands, reductions or nodes it has.
+    It releases the domain lock for its work where:
+    - it estimates that the work takes one core more than about a tenth of that
+      time;
+    - an operand lies over memory that something other than its device holds
+      ({!Rig.Buffer.is_borrowed}), such as a mapped file's pages, whose read may
+      wait for storage.
 
-    The float formats narrower than 32 bits compute in [float32]
-    ({!Nx_kernel.Prog.section-results}), and in a contraction or attention in
-    its accumulator, which may be [float64]: a kernel converts each narrow
-    element it reads and rounds each narrow value it computes, a program's at
-    each node and a fold's at each addition, and a narrow [Fma] rounds to odd in
-    [float32] so that its store rounds once. They save memory and the bytes a
-    kernel moves, never arithmetic: a call on them does at least its compute
-    type's arithmetic, plus those conversions. *)
+    Other threads of the domain may then run, and the call returns once it has
+    the lock again. A call that holds the lock computes on the calling thread
+    alone. Released work may take several threads, which run one job at a time,
+    so it may wait for another call's job to end.
+
+    {b Results.} No layout and no number of threads changes a bit of a result,
+    but for a NaN's sign and payload, which are unspecified. An element's bits
+    do not depend on the extents of the axes its kernel maps over, but for a
+    contraction's rows and columns ({!section-contraction_order}).
+
+    A kernel computes a kind of {!Nx_kernel.Prog} with the bits of the function
+    of its name in [nx_kinds.h], NaNs aside, on every architecture. So [Exp2] is
+    exact at integers whose power is in the dtype, and [Log2] at powers of two.
+    Subnormal operands and results are kept.
+
+    {b Memory.} Beside its arrays, a call takes host memory of the sizes its
+    section states, tables that grow with the number of its nodes, operands or
+    pieces, and small buffers for each thread. For later calls, each thread that
+    computes keeps at most about 32 MiB until it ends, and the process at most
+    128 MiB of the transforms' plans ({!section-transforms}). *)
 
 (** {1:lane_order Lane order}
 
-    {e Lane order} puts the terms of a sum or a product, numbered as
-    {!Nx_kernel.section-reductions} and {!Nx_kernel.section-contraction}
-    number them, into blocks of 1024 consecutive numbers and, within a
-    block, into 16 lanes by number modulo 16, each lane adding its terms in
-    increasing number from [+0], or multiplying them from its first. Lane
-    [i] takes lane [i + 8] for [i] below 8, then lane [i + 4] for [i] below
-    4, then [i + 2] for [i] below 2, then lane 0 takes lane 1, a lane
-    holding no term taking no part. The blocks are combined by a binary
-    tree whose left part holds the largest power of two of blocks below
-    their count, each part combined the same way. *)
+    {e Lane order} is an association of a sum's or a product's terms, numbered
+    as {!Nx_kernel.section-reductions} and {!Nx_kernel.section-contraction}
+    number them. They fall in {e blocks} of 1024 consecutive numbers, and a
+    block's in 16 lanes by number modulo 16. Each lane combines its terms in
+    increasing number, a sum's from [+0] and a product's from its first. Then,
+    for [h] = 8, 4, 2 and 1, lane [i] takes lane [i + h] for [i] below [h]. A
+    lane that holds no term is left out. The blocks combine by a binary tree
+    whose left part holds the largest power of two of blocks below their count,
+    each part combined the same way. *)
 
-(** {1:maps Maps}
+(** {1:reductions Loops}
 
-    [map] computes every program, whatever the number of its loads and
-    outputs. Its loop holds the outputs, the loads and, where a node reads
-    a coordinate, one array more; a loop of more than
-    {!Nx_array.max_operands} holds its tables of them on the host heap for
-    the call. *)
+    A reduction or a scan of a program's output has the bits of that output
+    mapped into an array, then reduced or scanned. Each of a call's reductions
+    has the bits it has alone.
 
-(** {1:padded Padded loads}
+    A destination of a reduction or a scan may be identical to its operand, to a
+    program's load or to a scan's carry. The results are then those of fresh
+    destinations. *)
 
-    A padded load of [map], [reduce] or [scan] is read from one copy in host
-    memory that the call holds until it returns: its operand padded before the
-    windows, which are a view of the copy, an axis the operand broadcasts and
-    the pad leaves alone held at one element. *)
+(** {2:sums Sums and products}
+
+    A float or complex [Sum] or [Prod] reduction combines each output's terms in
+    lane order.
+
+    A float or complex [Sum] or [Prod] scan cuts each slice into {e chunks} of
+    4096 terms from its start. A chunk's total is its terms reduced in lane
+    order. The carry into chunk 0 is the slice's element of a given carry, else
+    [+0] for a [Sum]; a [Prod]'s chunk 0 has none. The carry into chunk [c + 1]
+    is the carry into chunk [c] combined with chunk [c]'s total. Each result is
+    its chunk's carry combined with the chunk's terms up to it, left to right.
+    So the scan of a slice from a chunk's start, given the carry into that
+    chunk, has the bits of the whole slice's scan from there on. *)
+
+(** {2:states Logsumexp and Moments}
+
+    A [Logsumexp] or a [Moments] reduction makes two passes over its terms, each
+    in lane order:
+    - a [Logsumexp] finds the terms' maximum [m], then gives [c + log s], [c]
+      being [m] where finite and [0] elsewhere, and [s] the sum of
+      [exp (x - c)]. An [exp] of less than [-87] in [float32], or [-708] in
+      [float64], counts as [0]: these thresholds are the {e cut}. The result is
+      a NaN where [m] is;
+    - a [Moments] finds the mean [c], the terms' sum over their count [n], then
+      gives the variance [(Σ d² - Σ d (Σ d / n)) / n], [d = x - c]. It is [+0]
+      where that is negative, or [Σ d²] where that is [+∞]. Both are a NaN where
+      [c] is.
+
+    Let [u] be the carrier's unit roundoff,
+    [L = ⌈min (n, 1024) / 16⌉ + min (3, n - 1)] and [D = ⌈log₂ ⌈n / 1024⌉⌉].
+    Barring overflow and underflow, to first order in [u], and before the
+    rounding into a narrower destination:
+    - a [Logsumexp] [r] is within [(L + D + 5 + 6 ln n) u + u|r|] of the exact
+      one;
+    - a mean is within [E = (L + D) u M + u|μ|] of the exact [μ], [M] being the
+      mean of the terms' magnitudes;
+    - a variance is within
+      [(L + D + 5) u V + 2 (L + D + 1) u E √V + (3L + 3D + 7) u E²] of the exact
+      [V]. *)
+
+(** {2:state_scans Logsumexp and Moments scans}
+
+    A [Logsumexp] or a [Moments] scan combines states on each slice by the
+    odd/even network ({!Nx_kernel.section-scans}), each operation in the carrier
+    as {!Nx_kernel.Prog} computes it. Below, [D] is the network's.
+
+    A [Logsumexp]'s state is a maximum [m] and a sum [s]. Let [e z] be [exp z],
+    or [0] for [z] below the cut:
+    - a term [x] is the state [(x, e (x - c))], [c] being [x] where finite and
+      [0] elsewhere;
+    - a state [a] then a state [b] combine as [m = Maximum (ma, mb)] and
+      [s = sa e (ma - c) + sb e (mb - c)], [c] being [m] where finite and [0]
+      elsewhere;
+    - result [i] is [m + log s], or [m] where [m] is not finite;
+    - where the terms up to [i] have a finite maximum, the result is within
+      [(7 D + 6 ln (i + 1)) u + u|r|] of the exact [r].
+
+    A [Moments]' state is a mean [μ], a sum [S] of squared deviations and a
+    count [n]. Let [c] be the slice's first term, or [0] where that term is not
+    finite:
+    - a term [t] is the state [(t - c, +0, 1)];
+    - a state [a] then a state [b] combine as [n = na + nb], [δ = μb - μa],
+      [w = nb / n], [μ = μa + δ w] and [S = (Sa + Sb) + (δ δ) (na w)]. Where
+      [μa] or [μb] is not finite, [μ] is [μa + μb];
+    - result [i] is the mean [c + μ] and the variance [S / (i + 1)], or [μ - μ]
+      where [μ] is not finite;
+    - for [i + 1] exact in the carrier, [R] the range of the terms up to [i] and
+      [V] their variance, the mean is within [(4 D + 1) u R + u|μ|] of the exact
+      [μ] and the variance within [(7 D + 1) u V + (4 D² - 2 D) u R √V]. *)
+
+(** {2:loops_memory Memory}
+
+    A map, a reduction or a scan holds, until it returns:
+    - for each padded load whose pad adds elements, a copy of its operand
+      padded, before the windows. An axis that the operand broadcasts and the
+      pad leaves alone has one element there;
+    - for each destination of a reduction or a scan that is not of the carrier,
+      but an [Arg]'s positions, a copy of it in the carrier;
+    - for a [Logsumexp] or a [Moments] scan of an operand narrower than the
+      carrier, a copy of it in the carrier;
+    - for each operand, load or carry identical to a destination of a reduction
+      or a scan, a copy of it;
+    - at most 32 bytes for each 256 terms of an output, and 8 bytes an output
+      for a [Logsumexp] or a [Moments] reduction. *)
 
 (** {1:contractions Contractions}
 
@@ -178,108 +239,6 @@
     weighing at most [|a||b|] together. Each part so errs by at most the
     real factor of [2K] times [Σ|a||b|], and the modulus by [√2] times
     that. *)
-
-(** {1:reductions Reductions and scans}
-
-    [reduce] and [scan] compute one [Sum], [Prod], [Max] or [Min] of a
-    program's one operand, read plain or padded, at every dtype, into a
-    destination of any dtype. Terms reduce in their carrier
-    ({!Nx_kernel.carrier}), each block of them converted into it as a cast
-    does where it is not their dtype. Each result rounds once into its
-    destination's dtype, as a cast does. They also compute one [Arg] so,
-    its positions into [int64] and its extreme into the operand's own dtype
-    the term itself, and one [Logsumexp] and one [Moments]
-    so at every float dtype, the operand of a scan by either converted
-    whole into its carrier first where that is not its dtype, or a
-    program's tile by tile. Both take any program [map] computes, of any
-    number of loads. They read it over its loads or, with none, over the
-    loop's shape alone, a reduction's [shape] or a scan's destinations':
-    its terms are the program's output there as [map] computes it, so a
-    reduction or a scan of an output has the bits of the output mapped into
-    an array, then reduced or scanned. [reduce] computes several such
-    reductions of one loop, each one's bits alone, every destination checked
-    before any is written, any number of them. It reads the loop's terms once
-    for all of them whose outputs' units are laid out alike (along a
-    contiguous axis, any; across rows, those of one value width), but a
-    [Logsumexp] or a [Moments] whose two passes run alone where an output's
-    terms are many against the outputs. Where several reductions read a program's
-    outputs, it runs the program once a term for all of these: [Monoid]s,
-    [Arg]s, and [Moments] and [Logsumexp]s whose passes run in turn, along
-    the loop's innermost axes, each output of more than a lane of terms, a
-    [Moments]' or a [Logsumexp]'s second pass running it again over an
-    output's terms past what the caches hold; [Monoid]s across rows; and
-    [Monoid]s of outputs of a lane of terms or fewer, but complex
-    products. A destination identical to the operand, or to a program's
-    load, is accepted: that operand or load is then read from a copy the
-    call holds, and the results are those of fresh destinations. *)
-
-(** {2:sums Sums and products}
-
-    A float or complex [Sum] or [Prod] reduction adds or multiplies each
-    output's terms in lane order, a complex [Sum] part by part and a complex
-    [Prod] by {!Nx_kernel.Prog.Mul}. A float or complex [Sum] or [Prod] scan
-    cuts each slice along its axis into {e chunks} of 4096 terms from its
-    start. A chunk's total is its terms reduced in lane order, as a reduction
-    of exactly them. The carry into chunk 0 is the slice's element of a given
-    carry, else [+0], but a product's chunk 0 given none has none, and
-    its first result is its first term. The carry into chunk [c + 1] is the
-    carry into chunk [c] combined with [c]'s total, and each result of a chunk
-    is its carry combined with the chunk's terms up to it, left to right. So
-    the scan of a slice's terms from a chunk's start, with the carry into that
-    chunk, has the bits of the scan of the whole slice from that chunk on. *)
-
-(** {2:states Logsumexp and Moments}
-
-    A [Logsumexp] or a [Moments] reduction runs two passes, each summing in
-    lane order on nx.cpu's own [Max], [Sum] and kinds. [Logsumexp]'s first
-    finds the terms' maximum [m]. Its second computes [c + log s], [c]
-    being [m] where finite and [0] elsewhere and [s] the sum of
-    [exp (x - c)], an [exp] of less than [-87] ([float32]) or [-708]
-    ([float64]), the least integers whose [exp] is normal, taken as [0].
-    These thresholds are the {e cut}. The result is a NaN where [m] is.
-    [Moments]' first pass computes the mean [c], the terms' sum over their
-    count. Its second computes the variance [(Σ d² - Σ d (Σ d / n)) / n],
-    [d = x - c], [+0] where that is negative or [Σ d²] where that is [+∞].
-    Both are a NaN where [c] is.
-
-    For a [Logsumexp] or [Moments] reduction of [n] terms, let
-    [L = ⌈min (n, 1024) / 16⌉ + min (3, n - 1)], the most roundings of a
-    block's sum a term takes, [D = ⌈log₂ ⌈n / 1024⌉⌉], the depth of the
-    blocks' tree, and [u] the carrier's unit roundoff; the rounding into a
-    narrower destination adds its own. Barring overflow and underflow, to
-    first order in [u], a [Logsumexp] [r] is within
-    [(L + D + 5 + 6 ln n) u + u|r|] of the exact one. A [Moments] mean is
-    within [E = (L + D) u M + u|μ|] of the exact [μ], [M] the mean of the
-    terms' magnitudes, and its variance within
-    [F = (L + D + 5) u V + 2 (L + D + 1) u E √V + (3L + 3D + 7) u E²] of the
-    exact [V]. *)
-
-(** {2:state_scans Logsumexp and Moments scans}
-
-    A [Logsumexp] or a [Moments] scan combines its states on each slice by
-    the odd/even network ({!Nx_kernel.section-scans}), each operation in
-    the output's carrier as {!Nx_kernel.Prog} computes it, with these
-    states and bounds, [D] the network's:
-    - [Logsumexp]: a state is a maximum [m] and a sum [s], and [e z] is
-      [exp z], or [0] for [z] below the cut. A term [x] is the state
-      [(x, e (x - c))], [c] being [x] where finite and [0] elsewhere, and a
-      state [a] then a state [b] combine as [m = Maximum (ma, mb)] and
-      [s = sa e (ma - c) + sb e (mb - c)], [c] being [m] where finite and
-      [0] elsewhere. Result [i] is [m + log s], or [m] where [m] is not
-      finite. Where the terms up to [i] have a finite maximum, the result
-      is within [(7 D + 6 ln (i + 1)) u + u|r|] of the exact [r],
-      {!Nx_kernel.Prog.Exp} and {!Nx_kernel.Prog.Log} being within 2 ulps.
-    - [Moments]: a term [t] is the state [(t - c, +0, 1)] of a mean [μ], a
-      sum [S] of squared deviations and a count [n], [c] the slice's first
-      term, or [0] where that term is not finite. A state [a] then a state
-      [b] combine as [n = na + nb], [δ = μb - μa], [w = nb / n],
-      [μ = μa + δ w] and [S = (Sa + Sb) + (δ δ) (na w)]. Where [μa] or [μb]
-      is not finite, [μ] is [μa + μb]. Result [i] is the mean [c + μ] and
-      the variance [S / (i + 1)], or [μ - μ] where [μ] is not finite. For
-      [i + 1] exact in the carrier, [R] the range of the terms up to [i]
-      and [V] their variance, the mean [μ] is within [(4 D + 1) u R + u|μ|]
-      of the exact one and the variance within
-      [(7 D + 1) u V + (4 D² - 2 D) u R √V]. *)
 
 (** {1:scatters Gathers and scatters}
 
