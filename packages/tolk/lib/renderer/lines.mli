@@ -185,6 +185,8 @@ val arguments :
 (** [arguments argument row nodes] is the argument of each operand of [row], in
     order. [argument operand nodes] is that of [operand], from the first of
     [nodes], and the nodes left for the next, or [None] if they do not give one.
+    The nodes left after the last operand are ignored: a set orders an
+    instruction after others by them.
 
     Raises [Invalid_argument], naming [row], if one has no argument. *)
 
