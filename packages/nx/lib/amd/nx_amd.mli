@@ -5,174 +5,98 @@
 
 (** Kernels of {!Nx_kernel.S} for AMD GPUs of RDNA4.
 
-    [computes_on d] is [true] iff this library has a code object for [d]'s
-    processor ({!Rig.arch}) that loads on [d], with each of its kernels.
-    It has one for [gfx12-generic], which loads on [gfx1200] and
-    [gfx1201]; its kernels have run on [gfx1201] alone.
-    The first call for [d], of [computes_on] or of a kernel, loads it, and
-    a load that fails answers [false] from [computes_on] and [Declined]
-    from a kernel, as every later call does. [computes_on d] raises
-    {!Rig.Lost} if [d] is lost. Kernels claim through {!Nx_array.door}
-    until their work is submitted, and answer [Done] once it is on [d]'s
-    timeline; on a lost [d] they raise {!Rig.Lost}, as the door does.
-    Several domains may call its kernels concurrently.
+    [computes_on d] is [true] iff [d]'s processor ({!Rig.arch}) is ["gfx1200"]
+    or ["gfx1201"] and this library's GPU functions load on [d]. They have run
+    on ["gfx1201"] alone. The first call for [d], of [computes_on] or of a
+    kernel, loads them, and a load that fails answers [false] from [computes_on]
+    and [Declined] from a kernel, as every later call does. [computes_on d]
+    raises {!Rig.Lost} if [d] is lost.
 
-    A kernel's work on [d] is one submission ({!Rig.Submission}) of
-    {e launches}, each of one GPU function of the code object, which run
-    in order. No function uses scratch memory, so the library grows no
-    device's scratch. A kernel allocates {e words} on the OCaml heap, a
-    number its operands' extents do not change unless its section states
-    that they grow with them, and keeps none once it returns but the
-    transforms' line plans ({!section-transforms_memory}) and the
-    submissions it keeps for later calls on [d], at most 64 MiB of them as
-    it counts them: 1 KiB a call, and [32 (8 + r)] bytes for each launch
-    that names [r] buffers. Past 64 MiB, and past 64 calls that launch one
-    GPU function first, [d] drops the submissions least recently used. A
-    call of more than 64 MiB takes a submission of its own, which no later
-    call reuses. A call's values, its launches' grids and words, go into
-    memory that rig keeps for later submits ({!Rig.submit}):
-    [32 (2 + ⌈w / 2⌉)] bytes for each launch of a GPU function of [w]
-    words, at most 8,512, in as many sets as submits and
-    {!Rig.free_cache}s of {!Rig.host} were ever under way at once,
-    each as large as the largest submission it served. A section
-    states where a call's launches, and so its words, grow with its
-    extents. Beside its arrays, a kernel takes {e workspace}, memory on [d]
-    for its temporaries, and {e tickets}, zero 32-bit words its groups
-    count on, of the sizes its section states. It keeps at most 64 MiB of
-    workspace and 4 MiB of tickets for later calls on [d], and a call that
-    needs more takes buffers of its own, which return to [d] once its work
-    is done. A kernel whose section names {e constants}, tables that depend
-    only on a call's dtypes and extents, takes them from [d]'s memory: [d]
-    keeps the 16 most recently made, at most 64 MiB of them together, for
-    later calls, and a call that finds a constant missing uploads it once
-    nothing refuses the call and waits for the upload. A constant of more
-    than 64 MiB is uploaded for its call alone and returns to [d] once the
-    call's work is done. Kept memory that a later call replaces, by a
-    larger buffer or by its own constants, returns once collected
-    ({!Rig.section-reclaim}), since another domain's call may still use
-    it. A kernel raises {!Rig.Out_of_memory} where [d] lacks that memory.
+    {b Calls.} Kernels claim through {!Nx_array.door} until their work is
+    submitted, and answer [Done] once it is on [d]'s timeline. On a lost [d]
+    they raise {!Rig.Lost}, as the door does. Several domains may call the
+    kernels concurrently.
 
-    Each section below states, for a family of kernels, what it computes, how
-    its float results associate and what bounds them, and the memory it takes.
-*)
+    {b Results.} A kernel computes a kind of {!Nx_kernel.Prog} with the bits of
+    the function of its name in [nx_kinds.h], but for a NaN's sign and payload,
+    which are unspecified. Subnormal operands and results are kept.
+
+    {b Memory.} Beside its arrays, a call takes memory on [d], of the sizes its
+    section states: {e workspace} for its temporaries, {e tickets}, which are
+    zeroed 32-bit words, and {e constants}, the transforms' tables. It raises
+    {!Rig.Out_of_memory} where [d] lacks that memory. For later calls, [d] keeps
+    at most 132 MiB: 64 MiB of workspace, 4 MiB of tickets and 64 MiB of
+    constants ({!section-transforms_memory}). A call that needs more takes
+    buffers of its own, which return to [d] once its work is done. Kept memory
+    that a later call replaces returns once collected ({!Rig.section-reclaim}),
+    since another domain's call may still use it.
+
+    A call allocates {e words} on the OCaml heap. Their number is bounded
+    whatever its operands' extents, but where its section says that it grows
+    with them. It keeps none but the plans of the 64 lines the transforms
+    planned last, and submissions ({!Rig.Submission}) for later calls on [d]: at
+    most 64 MiB of them, and 64 for each GPU function that starts one. A call
+    whose submission takes more keeps none. *)
 
 (** {1:loop_kernels Loops}
 
-    [map], [reduce] and [scan] compute every case {!Nx_kernel.S} offers, at
-    every dtype, over plain and padded loads, scans from a carry included.
-    Where they compute a kind of {!Nx_kernel.Prog}, they compute it through
-    the C function of its name in [nx_kinds.h], with that function's bits
-    but for a NaN's sign and payload, and keep subnormal operands and
-    results. At a narrow float, a kind computes at [float32] and rounds once
-    to the narrow float, and [Fma] rounds the exact value once. A scan's
-    destination may be its carry. A reduction or a scan of a program's
-    output has the bits of the output mapped into an array, then reduced
-    or scanned.
+    [map], [reduce] and [scan] compute every case {!Nx_kernel.S} offers. A
+    scan's destination may be its carry. A reduction or a scan of a program's
+    output has the bits of that output mapped into an array, then reduced or
+    scanned.
 
-    A call too wide for one launch gives the same results. It takes
-    workspace of at most a temporary for each node of its program, an
-    element of the node's dtype at each index of the loop's axes along
-    which the node's leaves vary, a load's of more than one element and a
-    nonzero stride, a padded load's and a coordinate's; and an array of the
-    loop's shape for each padded load it copies and each destination
-    identical to a load; each of these rounded up to a multiple of 16
-    bytes and placed on 256. *)
+    A program that one launch cannot hold runs as several, with the bits of one.
+    It is one of many operands, outputs or values held at once. *)
 
-(** {2:reductions Sums and products}
+(** {2:loops_order Association}
 
-    A float or complex [Sum] or [Prod] reduction combines each output's
-    terms in {e lane order}. Their numbers
-    ({!Nx_kernel.section-reductions}) fall in {e tiles} of 1024 consecutive
-    numbers, and a tile's in 16 lanes by number modulo 16. Each lane adds
-    its terms in increasing number from [+0], or multiplies them from its
-    first. Then, for [h] = 8, 4, 2 and 1, lane [i] takes lane [i + h] for
-    [i] below [h]. A lane that holds no term is left out. The tiles combine
-    by a binary tree whose left subtree holds the largest power of two of
-    tiles below their count, each subtree combined the same way. These are
-    nx.cpu's bits. *)
+    A reduction's terms fall in {e blocks} of 1024 consecutive numbers
+    ({!Nx_kernel.section-reductions}), and a block's in 16 lanes by number
+    modulo 16. Each lane combines its terms in increasing number, a float or
+    complex [Sum]'s from [+0] and any other's from its first. Then, for [h] = 8,
+    4, 2 and 1, lane [i] takes lane [i + h] for [i] below [h]. A lane that holds
+    no term is left out. The blocks combine by a binary tree whose left part
+    holds the largest power of two of blocks below their count, each part
+    combined the same way.
 
-(** {2:states Logsumexp and Moments}
+    A scan cuts each slice into {e chunks} of 4096 terms from its start. A
+    chunk's total is its terms reduced as above. The carry into chunk 0 is the
+    slice's element of a given carry, else [+0] for a [Sum]; any other scan's
+    chunk 0 has none. The carry into chunk [c + 1] is the carry into chunk [c]
+    combined with chunk [c]'s total. Each result is its chunk's carry combined
+    with the chunk's terms up to it, left to right.
 
-    A [Logsumexp] or a [Moments] reduction of [n] terms runs two passes, each
-    summing in lane order. Let [R = ⌈min (n, 1024) / 16⌉ + min (3, n - 1)], the
-    most roundings of a tile's sum a term takes, [T = ⌈log₂ ⌈n / 1024⌉⌉], the
-    depth of the tiles' tree, and [u] the carrier's unit roundoff. The bounds
-    below hold barring overflow and underflow, to first order in [u] and before
-    the rounding into a narrower destination. *)
+    A [Logsumexp] or a [Moments] reduction finds its terms' maximum or mean,
+    then sums their exponentials or squared deviations from it, each pass in the
+    order above. An [exp] of less than [-87] in [float32], or [-708] in
+    [float64], counts as [0]. Their scans combine by {!Nx_kernel}'s odd/even
+    network ({!Nx_kernel.section-scans}).
 
-(** {3:logsumexp Logsumexp}
-
-    The first pass finds the terms' maximum [m]. The second computes
-    [c + log s], [c] being [m] where finite and [0] elsewhere and [s] the
-    sum of [exp (x - c)], an [exp] of less than [-87] ([float32]) or [-708]
-    ([float64]) taken as [0]. These thresholds are the {e cut}. The result
-    is a NaN where [m] is. A result [r] is within
-    [(R + T + 5 + 6 ln n) u + u|r|] of the exact one. *)
-
-(** {3:moments Moments}
-
-    The first pass computes the mean [c], the terms' sum over their count.
-    The second computes the variance [(Σ d² - Σ d (Σ d / n)) / n],
-    [d = x - c], [+0] where that is negative or [Σ d²] where that is [+∞].
-    Both results are a NaN where [c] is. The mean is within
-    [E = (R + T) u M + u|μ|] of the exact [μ], [M] the mean of the terms'
-    magnitudes, and the variance within
-    [(R + T + 5) u V + 2 (R + T + 1) u E √V + (3R + 3T + 7) u E²] of the
-    exact [V]. *)
-
-(** {2:scans Scans}
-
-    A {e slice} is the terms along the scanned axis at one index of the
-    other axes. A float or complex [Sum] or [Prod] scan cuts each slice
-    into {e chunks} of 4096 terms from its start. A chunk's total is its
-    terms combined in lane order, as a reduction of exactly them. The carry
-    into chunk 0 is the slice's element of a given carry, else the
-    identity, but a product's chunk 0 given none has none. The carry into
-    chunk [c + 1] is the carry into chunk [c] combined with chunk [c]'s
-    total. Each result of a chunk is its carry combined with the chunk's
-    terms up to it, left to right. These are nx.cpu's bits. *)
-
-(** {3:logsumexp_scans Logsumexp scans}
-
-    A [Logsumexp] scan combines states on each slice by the odd/even
-    network ({!Nx_kernel.section-network}), each operation in the output's
-    carrier as {!Nx_kernel.Prog} computes it. A state is a maximum [m] and
-    a sum [s], and [e z] is [exp z], or [0] for [z] below the cut
-    ({!section-logsumexp}). A term [x] is the state [(x, e (x - c))], [c]
-    being [x] where finite and [0] elsewhere. A state [a] then a state [b]
-    combine as [m = Maximum (ma, mb)] and
-    [s = sa e (ma - c) + sb e (mb - c)], [c] being [m] where finite and [0]
-    elsewhere. Result [i] is [m + log s], or [m] where [m] is not finite.
-    With [D] as the network defines it and [u] the carrier's unit
-    roundoff, where the terms up to [i] have a finite maximum, the result
-    is within [(7 D + 6 ln (i + 1)) u + u|r|] of the exact [r]. *)
-
-(** {3:moments_scans Moments scans}
-
-    A [Moments] scan combines states as a [Logsumexp] scan does
-    ({!section-logsumexp_scans}). A term [t] is the state [(t - c, +0, 1)]
-    of a mean [μ], a sum [S] of squared deviations and a count [n], [c] the
-    slice's first term, or [0] where that term is not finite. A state [a]
-    then a state [b] combine as [n = na + nb], [δ = μb - μa], [w = nb / n],
-    [μ = μa + δ w] and [S = (Sa + Sb) + (δ δ) (na w)]. Where [μa] or [μb]
-    is not finite, [μ] is [μa + μb]. Result [i] is the mean [c + μ] and the
-    variance [S / (i + 1)], or [μ - μ] where [μ] is not finite. For
-    [i + 1] exact in the carrier, [Q] the range of the terms up to [i], [V]
-    their variance, and [D] and [u] as for [Logsumexp], the mean is within
-    [(4 D + 1) u Q + u|μ|] of the exact one and the variance within
-    [(7 D + 1) u V + (4 D² - 2 D) u Q √V]. *)
+    nx.cpu combines terms in the same order, so reductions and scans have its
+    bits. They keep the bounds that its interface states. *)
 
 (** {2:loops_memory Memory}
 
-    Beside a too wide call's temporaries, a reduction of [t] terms an
-    output takes, where [m = ⌈t / 16384⌉] exceeds 1 or its outputs hold
-    fewer than 256 tiles in all and an output more than one, at most the
-    larger of [32 m] and [8 ⌈t / 1024⌉] bytes of workspace for each
-    output, and a ticket for each output; a [Logsumexp] or a [Moments]
-    reduction 8 bytes an output more. A reduction of one output of 2 to
-    16 tiles may thus take workspace and a ticket. A [Logsumexp] or a
-    [Moments] scan takes no workspace; another scan of slices of more than
-    4096 terms at most 32 bytes a chunk. *)
+    A map takes no workspace, a reduction or a scan at most the sum of these,
+    each rounded up to 16 bytes:
+    - for a reduction whose outputs have more than one block, 8 bytes for each
+      block where the outputs have fewer than 256 together, and 32 bytes for
+      every 16 blocks of each output where it has more than 16. It takes a
+      ticket for each output too;
+    - for a [Logsumexp] or a [Moments] reduction, 8 bytes for each output;
+    - for a reduction into an array that is not C-contiguous, a copy of it;
+    - for a scan of more than one chunk a slice, 32 bytes for each chunk, but
+      none for a [Logsumexp] or a [Moments] scan.
+
+    A program that runs as several launches also takes temporaries:
+    - one of the dtype of each node, over the loop's axes along which the node
+      {e varies}: those of its leaves, which are a load's axes of more than one
+      element and a nonzero stride, a padded load's axes and a coordinate's;
+    - one of the loop's shape for each padded load it copies and for each
+      destination identical to a load.
+
+    Each is rounded up to 16 bytes, and those that one launch takes together to
+    256. *)
 
 (** {1:gathers Gathers, scatters, assemblies and folds}
 
