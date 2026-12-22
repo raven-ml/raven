@@ -668,6 +668,9 @@ New:
   `Font.of_file` loads another face for `Theme.v ~fonts`. A combining accent
   stands on the letter before it, so `"σ\u{0302}"` draws σ̂, and `Text.sub` beside
   `Text.sup` sets one under the other.
+- `Size.figure w h` fixes the page and `Size.panels w h` each data area.
+  `Size.v ~width:(Page 240.) ~height:(Panels 60.)` fixes a length per side, as
+  for a column of a paper, whose figure is as tall as its rows ask.
 - `isoline` strokes the lines of a field sampled on a grid at levels in the
   field's units, on the colour scale of a `contour`'s fills.
   `Scale.linear ~steps` steps a colour scale, and its bar, at its ticks or at

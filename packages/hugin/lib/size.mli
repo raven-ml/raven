@@ -5,8 +5,10 @@
 
 (** Figure sizes. *)
 
-type t = Figure of float * float | Panels of float * float
+type length = Page of float | Panels of float
+type t = { width : length; height : length }
 
+val v : width:length -> height:length -> t
 val figure : float -> float -> t
 val panels : float -> float -> t
 val mm : float -> float

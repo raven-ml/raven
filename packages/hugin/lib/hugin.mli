@@ -1449,8 +1449,8 @@ val legend :
     facets for [`Top_right], a panel of its middle row for [`Left], and in a
     grid whose last row is short, the last panel of that row for
     [`Bottom_right]. It takes no step and protrudes nowhere ({!layout}): that
-    panel must be as large as the legend and its pads, so under {!Size.panels}
-    its tracks grow to hold it, and a {!Size.figure} too small for it raises in
+    panel must be as large as the legend and its pads, so its tracks grow to
+    hold it under {!Size.Panels}, and a {!Size.Page} too short for it raises in
     {!layout}. It is drawn under the marks, with the grid lines. No place is
     chosen for being empty:
     [layer [ f; legend ~side:(`Inside `Top_right) "color" ]].
@@ -1474,29 +1474,35 @@ val legend' :
 
 (** Figure sizes.
 
-    A size says which length the caller fixes: the whole figure's, or each data
-    area's, the figure growing to hold what protrudes. Lengths are in points;
-    {!Size.mm} and {!Size.dpi} convert other units. *)
+    A size says, for each side, which length the caller fixes: the page's, or
+    each data area's, the page growing to hold what protrudes. Lengths are in
+    points; {!Size.mm} and {!Size.dpi} convert other units. *)
 module Size : sig
+  (** The type for what fixes the length of one side of a figure.
+
+      - [Page l], the page is [l] points long. The tracks of the figure's grid
+        share what gaps, protrusions and the margin leave, and {!layout} raises
+        if that is less than they need.
+      - [Panels l], a track of weight [k] ({!grid}) is [k *. l] points long, and
+        the page is as long as its tracks, gaps, protrusions and margin need. A
+        track grows past that to hold a title, header or legend longer than it,
+        or the labels of an axis of names, and a panel with an aspect sets its
+        height from its width. *)
+  type length = Page of float | Panels of float
+
   type t
-  (** The type for sizes. *)
+  (** The type for sizes: a length per side. *)
+
+  val v : width:length -> height:length -> t
+  (** [v ~width ~height] is a figure of these sides.
+
+      Raises [Invalid_argument] if a length is not finite and positive. *)
 
   val figure : float -> float -> t
-  (** [figure w h] is a figure [w] points wide and [h] points high. The tracks
-      of its grid share what aspect tracks, gaps, protrusions and the margin
-      leave, and {!layout} raises if that is less than they need.
-
-      Raises [Invalid_argument] if [w] or [h] is not finite and positive. *)
+  (** [figure w h] is [v ~width:(Page w) ~height:(Page h)]. *)
 
   val panels : float -> float -> t
-  (** [panels w h] gives each column of weight [k] ({!grid}) a data area
-      [k *. w] points wide and each row of weight [k] one [k *. h] points high,
-      unless a panel with an aspect sets its height, the figure being as large
-      as its tracks, gaps, protrusions and margin need. A track grows past that
-      to hold a title, header or legend longer than it, or the labels of an axis
-      of names ({!layout}).
-
-      Raises [Invalid_argument] if [w] or [h] is not finite and positive. *)
+  (** [panels w h] is [v ~width:(Panels w) ~height:(Panels h)]. *)
 
   val mm : float -> float
   (** [mm l] is [l] millimetres in points, [l *. 72. /. 25.4]. *)
@@ -2307,10 +2313,9 @@ val layout :
     the images of their scales' domains, at the lengths a solve with the guides
     of a first choice gives, that choice being made at the lengths a solve
     without guides gives. A side's rooms ({!section-panels}) are a least length
-    of its track: under {!Size.panels} the track grows, and a {!Size.figure} too
-    small for them raises. An axis of names ({!section-guides}) needs its side
-    long enough for each label to clear the next: under {!Size.panels} its
-    tracks grow, and a {!Size.figure} too small for it raises. Another axis or
+    of its track: under {!Size.Panels} the track grows, and a {!Size.Page} too
+    short for them raises. An axis of names ({!section-guides}) needs its side
+    long enough for each label to clear the next, likewise. Another axis or
     colour bar too short for its frozen labels keeps, in order, each label that
     clears the last one it kept, and drops the others.
 
@@ -2353,13 +2358,13 @@ val layout :
     [layout ~theme size r].
 
     Raises [Invalid_argument] if the least lengths of tracks with their gaps,
-    protrusions and margin exceed a {!Size.figure}, naming a size at which the
-    figure lays out, if those lengths, or under {!Size.panels} the figure's, lie
-    beyond the range of floats, as the height an aspect asks of a row under
-    {!Size.panels} may, or if a title, a channel's title or a tick label of a
-    continuous scale holds a character that no face of the theme has, naming it.
-    Category labels with such characters are data: they are drawn with [.notdef]
-    glyphs, with a warning. *)
+    protrusions and margin exceed a {!Size.Page}, naming a size at which the
+    figure lays out, if those lengths or the page's lie beyond the range of
+    floats, as the height an aspect asks of a row under {!Size.Panels} may, or
+    if a title, a channel's title or a tick label of a continuous scale holds a
+    character that no face of the theme has, naming it. Category labels with
+    such characters are data: they are drawn with [.notdef] glyphs, with a
+    warning. *)
 
 val draw : ?prev:Drawing.t -> density:float -> Layout.t -> Drawing.t
 (** [draw ~prev ~density l] paints [l] at [density] device pixels per point. It

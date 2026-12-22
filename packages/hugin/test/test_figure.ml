@@ -1283,7 +1283,7 @@ let size_t = Testable.make ~pp:Size.pp ~equal:Size.equal
 let size_ =
   group "Size"
     [
-      checks "figure and panels raise iff a length is not finite and positive"
+      checks "a size raises iff a length is not finite and positive"
         [
           ("a figure of zero width", refused (fun () -> Size.figure 0. 10.));
           ( "a figure of negative width",
@@ -1293,6 +1293,11 @@ let size_ =
           ( "panels of infinite width",
             refused (fun () -> Size.panels Float.infinity 10.) );
           ("panels of nan height", refused (fun () -> Size.panels 10. Float.nan));
+          ( "a page of negative width",
+            refused (fun () -> Size.v ~width:(Page (-1.)) ~height:(Panels 10.))
+          );
+          ( "panels of zero height",
+            refused (fun () -> Size.v ~width:(Page 10.) ~height:(Panels 0.)) );
           ( "a figure of the least positive lengths",
             made (fun () -> Size.figure Float.min_float Float.min_float) );
           ( "panels of the largest lengths",
@@ -1309,7 +1314,13 @@ let size_ =
         (fun () ->
           equal size_t (Size.panels 1. 2.) (Size.panels 1. 2.);
           not_equal size_t (Size.figure 1. 2.) (Size.panels 1. 2.);
-          not_equal size_t (Size.panels 1. 2.) (Size.panels 1. 3.));
+          not_equal size_t (Size.panels 1. 2.) (Size.panels 1. 3.);
+          let mixed = Size.v ~width:(Page 1.) ~height:(Panels 2.) in
+          equal size_t mixed mixed;
+          not_equal size_t mixed (Size.figure 1. 2.);
+          not_equal size_t mixed (Size.panels 1. 2.);
+          equal size_t (Size.figure 1. 2.)
+            (Size.v ~width:(Page 1.) ~height:(Page 2.)));
     ]
 
 (* Theme *)

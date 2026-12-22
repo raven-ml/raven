@@ -189,12 +189,19 @@ val circle : Hugin.t =
 
 ## Sizes
 
-A size fixes one length and lets the layout derive the rest.
+A size fixes one length per side and lets the layout derive the rest.
 `Size.figure w h` fixes the page, and the panels share what the axes,
 titles and legends leave. `Size.panels w h` fixes each data area, and the
 page grows to hold the rest. In a grid, `Size.panels` gives each column of
 weight `k` a data area `k *. w` points wide. Lengths are in points;
 `Size.mm` converts millimetres.
+
+The two sides can differ. A column of a paper has a width, and the figure
+is as tall as its rows ask:
+
+```ocaml
+let column = Size.v ~width:(Page (Size.mm 85.)) ~height:(Panels 60.)
+```
 
 If the page is too small for what it must hold, layout raises
 `Invalid_argument` and names a size at which the figure fits.

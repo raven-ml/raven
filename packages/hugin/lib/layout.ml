@@ -1521,6 +1521,35 @@ and aspect_need m cols =
     in
     (fill scaled, k)
 
+(* [tall em unit node b w] is the least height of [node] at the width [w]: that
+   of [natural], or more where a panel with an aspect is wider than its least. *)
+let rec tall em unit node b w =
+  match node with
+  | Panel p ->
+      let _, h = natural em unit node b in
+      Option.fold ~none:h
+        ~some:(fun r -> Float.max h (height p.rooms r w))
+        p.ratio
+  | Grid g ->
+      let m = measure em unit g b in
+      let none = Array.map (fun _ -> false) g.widths in
+      let cols, _ = spread g.widths none m.cols_least (w -. sum m.cgaps) in
+      let rows = aspect_rows m cols in
+      let over c b =
+        let w = ref 0. in
+        for i = c.c0 to c.c0 + c.nc - 1 do
+          w := !w +. cols.(i) +. if i > c.c0 then m.cgaps.(i - 1) else 0.
+        done;
+        (c.r0, c.nr, tall em unit c.node b !w)
+      in
+      let rows =
+        least g.heights
+          (Array.mapi (fun i r -> r /. g.heights.(i)) rows)
+          (List.map2 over g.cells b.inner)
+          m.rgaps
+      in
+      sum rows +. sum m.rgaps
+
 (* [reaches place l l'] is [true] iff the length [l] is at least [l'] up to the
    rounding of a length placed at [place] on the page: a cell's sides are exact
    only to it. *)
@@ -1934,9 +1963,9 @@ let up x =
   else Float.max x ((n +. 1.) /. 100.)
 
 (* [solve em unit size ~final root] is the data hulls of [root] at [size] and
-   the page's size. In the [final] solve, a figure too small for [root] raises
-   [Needs] with a larger size. *)
-let solve em unit size ~final root =
+   the page's size. In the [final] solve, a page too short for [root] raises
+   [Needs] with a larger one. *)
+let solve em unit (size : Size.t) ~final root =
   let b = edges root in
   let nw, nh = natural em unit root b in
   let out s = protrudes (outer b s) in
@@ -1945,18 +1974,23 @@ let solve em unit size ~final root =
   let ow = m +. left +. out `Right +. m and oh = m +. top +. out `Bottom +. m in
   if not (Float.is_finite (ow +. nw) && Float.is_finite (oh +. nh)) then
     err "layout" "the figure needs lengths beyond the range of floats";
-  let page, cw, ch =
-    match size with
-    | Size.Panels _ -> ((ow +. nw, oh +. nh), nw, nh)
-    | Size.Figure (w, h) ->
-        let cw = w -. ow and ch = h -. oh in
-        if final && (w < ow +. nw || h < oh +. nh) then begin
-          raise
-            (Needs (Float.max w (up (ow +. nw)), Float.max h (up (oh +. nh))))
-        end;
-        ((w, h), Float.max cw nw, Float.max ch nh)
+  (* A page of a given length shares it among the data areas. Another is as long
+     as its data areas make it. *)
+  let side (length : Size.length) around least =
+    match length with
+    | Page l -> (l, Float.max (l -. around) least)
+    | Panels _ -> (around +. least, least)
   in
-  (geometry em unit root b (Box2.v (m +. left) (m +. top) cw ch), page)
+  let w, cw = side size.width ow nw in
+  let h, ch =
+    side size.height oh
+      (match (size.width, size.height) with
+      | Page _, Panels _ -> tall em unit root b cw
+      | _ -> nh)
+  in
+  if final && (w < ow +. nw || h < oh +. nh) then
+    raise (Needs (Float.max w (up (ow +. nw)), Float.max h (up (oh +. nh))));
+  (geometry em unit root b (Box2.v (m +. left) (m +. top) cw ch), (w, h))
 
 (* [check guides] raises if figure text of [guides] lacks a glyph, and is the
    warnings of category labels that do. *)
@@ -1981,14 +2015,18 @@ let check guides =
   in
   dedupe (List.rev notes)
 
-let attempt ?prev theme size (r : Resolved.t) =
+let attempt ?prev theme (size : Size.t) (r : Resolved.t) =
   let scales = Array.of_list r.scales in
   let asks = gather theme r scales in
   let root = build r asks scales in
   let cx = Guide.cx ?reused:(Option.map (fun l -> l.cx) prev) theme scales in
   let em = Theme.size theme in
   let unit =
-    match size with Size.Panels (w, h) -> (w, h) | Size.Figure _ -> (0., 0.)
+    let of_side : Size.length -> float = function
+      | Panels l -> l
+      | Page _ -> 0.
+    in
+    (of_side size.width, of_side size.height)
   in
   let solve ~final node = solve em unit size ~final node in
   (* Ticks are chosen along the image of the domain, the side less its
@@ -2085,7 +2123,7 @@ let attempt ?prev theme size (r : Resolved.t) =
     lwarnings = r.warnings @ flats @ notes;
   }
 
-let layout ?prev ?(theme = Theme.default) size r =
+let layout ?prev ?(theme = Theme.default) (size : Size.t) r =
   match attempt ?prev theme size r with
   | l -> l
   | exception Needs (w, h) ->
@@ -2098,7 +2136,13 @@ let layout ?prev ?(theme = Theme.default) size r =
       let rec fits w h =
         (* The size tried is the one named, to the hundredth printed. *)
         let w = up w and h = up h in
-        match attempt theme (Size.figure w h) r with
+        let grown (length : Size.length) l =
+          match length with Page _ -> Size.Page l | Panels _ -> length
+        in
+        let size =
+          Size.v ~width:(grown size.width w) ~height:(grown size.height h)
+        in
+        match attempt theme size r with
         | _ -> (w, h)
         | exception Needs (w, h) -> fits w h
       in

@@ -2437,6 +2437,62 @@ let size_group =
           equal (pair close close)
             (100. -. (2. *. margin), 0.)
             (Box2.w b, Box2.h b));
+      test "a page of a given width is as tall as its panels need" (fun () ->
+          let size = Size.v ~width:(Page 300.) ~height:(Panels 40.) in
+          let l =
+            lay size
+              (grid ~heights:[ 1.; 2. ] [ [ bare; bare ]; [ bare; bare ] ])
+          in
+          let heights = List.map Box2.h (boxes l) in
+          equal (list close) [ 40.; 40.; 80.; 80. ] heights;
+          let w, h = Layout.size l in
+          equal float_exact 300. w;
+          let b = List.hd (boxes l) in
+          (* Two columns and the gap between fill the width inside the
+             margins. *)
+          equal close
+            (300. -. (2. *. margin))
+            (Box2.maxx (List.nth (boxes l) 1) -. Box2.minx b);
+          equal close (2. *. margin)
+            (h -. (Box2.maxy b -. Box2.miny (List.nth (boxes l) 2))));
+      test "an aspect sets its row's height from a page's width" (fun () ->
+          let wide = image (Nx.zeros Nx.float32 [| 10; 40; 3 |]) in
+          let l = lay (Size.v ~width:(Page 300.) ~height:(Panels 5.)) wide in
+          let b = List.hd (boxes l) in
+          equal close (300. -. (2. *. margin)) (Box2.w b);
+          equal close (Box2.w b /. 4.) (Box2.h b);
+          equal close (Box2.h b +. (2. *. margin)) (snd (Layout.size l)));
+      test "a page too narrow names a width that lays it out" (fun () ->
+          let f = plain ramp and height = Size.Panels 40. in
+          let w, _ = Option.get (needs (Size.v ~width:(Page 1.) ~height) f) in
+          let l = lay (Size.v ~width:(Page w) ~height) f in
+          equal (pair float_exact close) (w, 40.)
+            (fst (Layout.size l), Box2.h (List.hd (boxes l))));
+      prop "each side of a size holds what its length says" ~count:60
+        (Gen.triple (gen_case_of gen_figure) Gen.bool
+           (Gen.pair (Gen.float_range 20. 150.) (Gen.float_range 20. 150.)))
+        (fun (c, tall, (pw, ph)) ->
+          let w, h = Option.get (page_of c) in
+          let width = if tall then Size.Panels pw else Size.Page w
+          and height = if tall then Size.Page h else Size.Panels ph in
+          match tried (Size.v ~width ~height) (figure_of c) with
+          | Error _ -> reject ()
+          | Ok l ->
+              let lw, lh = Layout.size l in
+              let image = function Image _ -> true | _ -> false in
+              let aspects = c.aspect || List.exists image c.forms in
+              cover "a page of a given height" tall;
+              cover "a page of a given width" (not tall);
+              equal float_exact
+                (if tall then h else w)
+                (if tall then lh else lw);
+              if not aspects then
+                List.iter
+                  (fun b ->
+                    at_least float_exact
+                      ~than:((if tall then pw else ph) -. 1e-9)
+                      (if tall then Box2.w b else Box2.h b))
+                  (boxes l));
       prop "a figure laid out at a figure size is that size" ~count:60
         (gen_case_of (Gen.one_of [ gen_figure; gen_near ]))
         (fun c ->
