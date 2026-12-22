@@ -749,16 +749,16 @@ module Cpu : sig
   val without : extension list -> (unit -> 'a) -> 'a
 end
 
-(* For the tests, which hold Zstandard's bytes equal wherever its match finders
-   rebase their 32-bit indices: [Zstd.encode] and [Zstd.encoder] whose indices
-   start at [first], in [1, 2^32), rather than 1, and are rebased once a block
-   whose index is past the window would end past [limit], in [0, 2^32), rather
-   than 3 GiB. With a limit of 0, every such block rebases. *)
+(* For the tests, which reach what a Zstandard frame does past 2 GiB:
+   [Zstd.encode] and [Zstd.encoder] whose match finders start again, with empty
+   tables, at a block that would end past [limit] bytes since they last started,
+   [limit] at most 2 GiB, the default. With a limit of 0, they start again at
+   every block. *)
 
 val zstd_encode_limit :
-  first:int -> limit:int -> level:int -> bigbytes -> bigbytes -> int option
+  limit:int -> level:int -> bigbytes -> bigbytes -> int option
 
-val zstd_encoder_limit : first:int -> limit:int -> level:int -> Encoder.t
+val zstd_encoder_limit : limit:int -> level:int -> Encoder.t
 
 (* For the tests, which hold the lock rule: the times the calling thread has
    released the domain lock in lz's calls, and the bytes of work the call had

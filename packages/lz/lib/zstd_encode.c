@@ -57,11 +57,10 @@ static const struct cut_rule cut_rules[4] = {
     {0, 8, 300, 4},    /* lazy2 */
 };
 
-/* Index correction: past this index, the tables are rebased so that
-   positions keep within 32 bits. */
-#ifndef INDEX_LIMIT
-#define INDEX_LIMIT (3u << 30)
-#endif
+/* The index a block may not end past, so that positions keep below 2^31:
+   the finders start again at the block, with empty tables. A frame loses
+   the matches into one window, 4 MiB at most, every 2 GiB. */
+#define INDEX_LIMIT (2u << 30)
 
 /* The reference's level table (clevels.h): window, short hash, hash and
    search logs, hashed length, step and strategy, for inputs above 128 KiB
@@ -111,8 +110,8 @@ static const struct ze_params levels[3][12] = {
 struct ze_work {
   /* The frame: its parameters once its first block is cut, whether it
      ended, the input taken and hashed, the bytes its blocks saved, the
-     repeat offsets, the current entropy tables, the index of its first
-     byte and the index past which its indices are rebased. */
+     repeat offsets, the current entropy tables and the index no block
+     ends past. */
   struct ze_params p;
   bool fixed;
   bool done;
@@ -120,7 +119,7 @@ struct ze_work {
   int64_t saved;
   uint32_t rep[2];
   int cur;
-  uint32_t first, limit;
+  uint32_t limit;
   struct lz_xxh64 xxh;
   struct ze_match ms;
 
@@ -208,8 +207,8 @@ size_t lz_zstd_enc_held(const struct lz_zstd_enc *st) {
 }
 
 /* [prepare w bmax] allocates the tables of [w->p] and the buffers for
-   blocks of up to [bmax] bytes, empties the tables and starts the entropy
-   and repeat state. */
+   blocks of up to [bmax] bytes, and starts the entropy and repeat state.
+   The tables are not emptied. */
 static bool prepare(struct ze_work *w, size_t bmax) {
   size_t tb = ze_match_bytes(&w->p);
   size_t ns = seqs_max(bmax);
@@ -225,9 +224,6 @@ static bool prepare(struct ze_work *w, size_t bmax) {
   size_t h = (size_t)4 << w->p.hlog;
   if (w->p.strat == ZE_DFAST) ms->t2 = (uint32_t *)(void *)(t + h);
   if (w->p.strat >= ZE_GREEDY) ms->tags = t + h;
-  ze_match_reset(ms);
-  ms->low = w->first;
-  ms->next = w->first;
 
   uint8_t *a = (uint8_t *)align64((size_t)w->arrays);
   w->ss.seq = (struct ze_seq *)(void *)a;
@@ -423,39 +419,11 @@ static size_t cut(struct ze_work *w, const uint8_t *src, size_t left) {
 
 /* Blocks */
 
-/* [correct w block_idx] rebases every index, and [ms.base] with them, by
-   the same amount once indices near 32 bits, keeping the window's: a
-   candidate that falls below it becomes 0, which is never valid, so the
-   sequences found do not change. */
-static void correct(struct ze_work *w, uint32_t block_idx) {
-  struct ze_match *ms = &w->ms;
-  uint32_t c = block_idx - (1u << w->p.wlog) - 1;
-  size_t n1 = (size_t)1 << w->p.hlog;
-  /* A row's slot 0 holds no position, and an untagged slot none yet. */
-  size_t row_mask = ((size_t)1 << ze_row_log(&w->p)) - 1;
-  for (size_t i = 0; i < n1; i++) {
-    if (ms->tags && (!ms->tags[i] || !(i & row_mask))) continue;
-    ms->t1[i] = ms->t1[i] > c ? ms->t1[i] - c : 0;
-  }
-  if (ms->t2) {
-    size_t n2 = (size_t)1 << w->p.clog;
-    for (size_t i = 0; i < n2; i++)
-      ms->t2[i] = ms->t2[i] > c ? ms->t2[i] - c : 0;
-  }
-  ms->next = ms->next > c ? ms->next - c : 1;
-  ms->low = ms->low > c ? ms->low - c : 1;
-  ms->base += c;
-}
-
 /* [block w src n last o] writes one block of the [n] bytes at [src]. */
 static void block(struct ze_work *w, const uint8_t *src, size_t n, bool last,
                   struct sink *o) {
   struct ze_match *ms = &w->ms;
-  uint32_t idx = (uint32_t)(src - ms->base);
-  /* Past the default limit the block always starts past the window; a
-     lowered one waits for it. */
-  if (idx + n > w->limit && idx > (1u << w->p.wlog) + 1)
-    correct(w, idx);
+  if ((size_t)(src - ms->base) + n > w->limit) ze_match_start(ms, src);
 
   size_t written = 0;
   if (n >= MIN_BLOCK) {
@@ -508,7 +476,6 @@ static struct ze_work *work(struct lz_zstd_enc *st) {
   struct ze_work *w = lz_alloc(sizeof *w);
   if (!w) return NULL;
   memset(w, 0, sizeof *w);
-  w->first = st->first;
   w->limit = st->limit;
   ze_defaults_build(w->dflt);
   st->w = w;
@@ -555,7 +522,7 @@ static enum lz_status whole(struct lz_zstd_enc *st, struct ze_work *w,
   begin(w);
   if (!fix(w, st->level, true, n)) return nomem(err);
   put_header(&o, &w->p, true, n);
-  w->ms.base = src - w->first;
+  ze_match_start(&w->ms, src);
 
   /* Each block is hashed as it is compressed, while it is in cache. */
   if (n == 0) put_block_header(&o, true, BLOCK_RAW, 0);
@@ -628,7 +595,7 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
       if (!fix(w, st->level, fin && w->taken <= LZ_ZSTD_BLOCK_MAX, w->taken))
         return nomem(err);
       if (!hold(w, io->src, 0, io->work)) return nomem(err);
-      w->ms.base = w->buf - w->first;
+      ze_match_start(&w->ms, w->buf);
       put_header(&o, &w->p, false, 0);
     }
     if (left == 0) {
@@ -651,17 +618,10 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
 
 /* Entries */
 
-void lz_zstd_enc_limit(struct lz_zstd_enc *st, uint32_t first,
-                       uint32_t limit) {
-  st->first = first;
-  st->limit = limit;
-}
-
 void lz_zstd_enc_init(struct lz_zstd_enc *st, int level, bool stream) {
   st->level = level;
   st->stream = stream;
   st->w = NULL;
-  st->first = 1;
   st->limit = INDEX_LIMIT;
 }
 

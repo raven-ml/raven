@@ -410,27 +410,22 @@ module Cpu = struct
         f ())
 end
 
-external zstd_encode_limit :
-  int -> int -> int -> bigbytes -> bigbytes -> int option
+external zstd_encode_limit : int -> int -> bigbytes -> bigbytes -> int option
   = "lz_zstd_encode_limit"
 
-external zstd_encoder_limit : int -> int -> int -> state
-  = "lz_zstd_encoder_limit"
+external zstd_encoder_limit : int -> int -> state = "lz_zstd_encoder_limit"
 
-let check_index name what least i =
-  if i < least || i > 0xffff_ffff then
-    invalid_arg
-      (Printf.sprintf "Lz.%s: %s %d is not in [%d, 2^32)" name what i least)
+let check_limit name i =
+  if i < 0 || i > 2 lsl 30 then
+    invalid_arg (Printf.sprintf "Lz.%s: limit %d is not in [0, 2 GiB]" name i)
 
-let zstd_encode_limit ~first ~limit ~level src dst =
-  check_index "zstd_encode_limit" "first" 1 first;
-  check_index "zstd_encode_limit" "limit" 0 limit;
-  zstd_encode_limit first limit (Zstd.level_of ~level ()) src dst
+let zstd_encode_limit ~limit ~level src dst =
+  check_limit "zstd_encode_limit" limit;
+  zstd_encode_limit limit (Zstd.level_of ~level ()) src dst
 
-let zstd_encoder_limit ~first ~limit ~level =
-  check_index "zstd_encoder_limit" "first" 1 first;
-  check_index "zstd_encoder_limit" "limit" 0 limit;
-  stream (zstd_encoder_limit first limit (Zstd.level_of ~level ()))
+let zstd_encoder_limit ~limit ~level =
+  check_limit "zstd_encoder_limit" limit;
+  stream (zstd_encoder_limit limit (Zstd.level_of ~level ()))
 
 external releases : unit -> int = "lz_releases" [@@noalloc]
 external released_at : unit -> int = "lz_released_at" [@@noalloc]

@@ -27,11 +27,9 @@
 
    Every finder tries the repeat offset before its tables and, after a
    match, the second repeat offset at the match's end. A candidate below
-   the window, or before the frame, is never used, and no read reaches
-   the block's end, so the sequences of a block depend only on its bytes,
-   the window before it and the tables. No decision depends on an index's
-   value, only on differences between indices, so rebasing them changes
-   nothing. */
+   the window, or before the byte the finders started at, is never used,
+   and no read reaches the block's end, so the sequences of a block depend
+   only on its bytes, the window before it and the tables. */
 
 #include "zstd_enc_int.h"
 
@@ -174,10 +172,10 @@ struct reps {
 };
 
 /* [first ms src] is the first position of the block at [src] a match
-   may start at: the frame's first byte is always a literal. */
+   may start at: past [src] when the finders started there. */
 LZ_INLINE const uint8_t *first(const struct ze_match *ms,
                                const uint8_t *src) {
-  return src + ((uint32_t)(src - ms->base) == ms->low);
+  return src + (src - ms->base == 1);
 }
 
 LZ_INLINE struct reps reps_in(const struct ze_match *ms, const uint32_t rep[2],
@@ -695,10 +693,16 @@ ROW(5, 6)
 typedef size_t (*row_fn)(struct ze_match *, const uint8_t *, const uint8_t *,
                          uint32_t *, size_t);
 
+/* [row_log p] is the log2 of a row's slots, 16 to 64: one per search,
+   within those bounds. */
+LZ_INLINE unsigned row_log(const struct ze_params *p) {
+  return p->slog < 4 ? 4 : p->slog > 6 ? 6 : p->slog;
+}
+
 static row_fn row_select(const struct ze_params *p) {
   static const row_fn fns[2][3] = {{row_4_4, row_4_5, row_4_6},
                                    {row_5_4, row_5_5, row_5_6}};
-  return fns[p->mls > 4][ze_row_log(p) - 4];
+  return fns[p->mls > 4][row_log(p) - 4];
 }
 
 /* The lazy parser: at each position the repeat offset, then the row's
@@ -839,19 +843,20 @@ size_t ze_match_bytes(const struct ze_params *p) {
   }
 }
 
-void ze_match_reset(struct ze_match *ms) {
+void ze_match_start(struct ze_match *ms, const uint8_t *src) {
   const struct ze_params *p = &ms->p;
   if (p->strat >= ZE_GREEDY)
     memset(ms->tags, 0, (size_t)1 << p->hlog);
   else
     memset(ms->t1, 0, (size_t)4 << p->hlog);
   if (p->strat == ZE_DFAST) memset(ms->t2, 0, (size_t)4 << p->clog);
+  ms->base = src - 1;
+  ms->low = ms->next = 1;
 }
 
 /* [clamp_next ms cur] bounds the positions the rows insert before the
    block starting at index [cur]. */
 LZ_INLINE void clamp_next(struct ze_match *ms, uint32_t cur) {
-  if (ms->next < ms->low) ms->next = ms->low;
   if (cur - ms->next > SKIP_THRESHOLD) {
     uint32_t over = cur - ms->next - SKIP_THRESHOLD;
     ms->next = cur - (over < CLAMP_KEEP ? over : CLAMP_KEEP);

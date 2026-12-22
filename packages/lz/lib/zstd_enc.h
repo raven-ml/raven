@@ -25,10 +25,15 @@
 
 struct ze_work;
 
+/* [limit] bounds the match finders' 32-bit indices, from 1 at a frame's
+   first byte: at a block that would end past it, 2 GiB, the finders start
+   again as at a frame's, and find no match before the block. The tests
+   lower it between [lz_zstd_enc_init] and the first encode; at 0 they
+   start again at every block. */
 struct lz_zstd_enc {
   int level;
   bool stream;
-  uint32_t first, limit;
+  uint32_t limit;
   struct ze_work *w;
 };
 
@@ -42,16 +47,5 @@ void lz_zstd_enc_free(struct lz_zstd_enc *st);
 enum lz_status lz_zstd_encode(struct lz_zstd_enc *st, struct lz_io *io,
                               bool last, struct lz_error *err);
 size_t lz_zstd_bound(size_t n);
-
-/* The match finders' indices are 32 bits, from 1 at a frame's first byte:
-   once a block would end past an index limit, 3 GiB, they are rebased,
-   which changes no sequence. [lz_zstd_enc_limit st first limit] sets,
-   before [st]'s first encode, the first byte's index, at least 1, and the
-   limit, for the tests that hold the bytes equal across both. A block
-   rebases when its index is past the window and it would end past [limit]:
-   under a limit of 0 every block after the window's first fill, and the
-   first block too when [first] is past the window. */
-void lz_zstd_enc_limit(struct lz_zstd_enc *st, uint32_t first,
-                       uint32_t limit);
 
 #endif

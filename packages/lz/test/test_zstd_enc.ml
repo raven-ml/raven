@@ -315,10 +315,8 @@ let declared_window =
         (Some (window level))
         (window_size (stream ~level s)))
 
-(* An input of 5 MiB, 8 blocks past the largest window, 4 MiB, and encode's
-   frame and a stream's of it at every level, each written once for [wide] and
-   [rebased]. Its columns and text recur 3 MiB back, so matches reach across the
-   window. *)
+(* An input of 5 MiB, 8 blocks past the largest window, 4 MiB. Its columns and
+   text recur 3 MiB back, so matches reach across the window. *)
 let wide_input =
   lazy
     (Lz_support.build
@@ -330,17 +328,13 @@ let wide_input =
             Corpus (Text, mib);
           ]))
 
-let wide_frames =
-  Array.init 12 (fun i ->
-      lazy
-        (let s = Lazy.force wide_input in
-         (encode ~level:(i + 1) s, stream ~level:(i + 1) s)))
-
 let wide =
   at_level "past the window, encode's frame is a stream's but for its header"
     (fun level ->
-      let z, zs = Lazy.force wide_frames.(level - 1) in
-      equal string ~msg:"the blocks and the checksum" (body z) (body zs))
+      let s = Lazy.force wide_input in
+      equal string ~msg:"the blocks and the checksum"
+        (body (encode ~level s))
+        (body (stream ~level s)))
 
 (* Inputs of the level's window size and a byte more, at a level of each match
    finder and of each window size. Each is a prefix of the wide input. *)
@@ -526,38 +520,35 @@ let cpus =
       let encode () = encode ~level s in
       equal string (encode ()) (Lz_support.on_lesser Bmi2 encode))
 
-(* The bytes do not depend on where the match finders rebase their 32-bit
-   indices, which a frame of 3 GiB is the first to need and one of 6 GiB needs
-   twice. The wide input's recurring columns and text make matches reach across
-   rebases. A limit of 0 rebases every block past the window; from the last
-   index it takes 4 GiB off at the first block, then a block's length at each,
-   as a frame past 4 GiB does. From 1 MiB below 3 GiB, the default limit, a
-   frame rebases once, where a 3 GiB frame first does. A stream is stepped
-   100,000 bytes at a time. *)
-let rebased =
-  at_level "where indices start and rebase changes no byte" (fun level ->
+(* The match finders keep 32-bit positions, so they start again with empty
+   tables every 2 GiB of a frame: here at every block, and where the wide
+   input's columns and text recur, so that the tables they empty held matches
+   for what follows. A stream is stepped 100,000 bytes at a time. *)
+let restarted =
+  at_level "a frame whose match finders start again decodes to its input"
+    (fun level ->
       let s = Lazy.force wide_input in
-      let z, zs = Lazy.force wide_frames.(level - 1) in
-      let default = 3 * 1024 * mib in
       List.iter
-        (fun (first, limit) ->
-          let msg what =
-            Printf.sprintf "from index %d, limit %d, %s" first limit what
-          in
+        (fun limit ->
+          let msg what = Printf.sprintf "limit %d, %s" limit what in
           let dst = Lz_support.create (Lz.Zstd.bound (String.length s)) in
           let k =
             require_some ~msg:(msg "fits its bound")
-              (Lz.zstd_encode_limit ~first ~limit ~level
-                 (Lz_support.of_string s) dst)
+              (Lz.zstd_encode_limit ~limit ~level (Lz_support.of_string s) dst)
           in
-          equal string ~msg:(msg "encode's") z
-            (Lz_support.to_string ~length:k dst);
-          equal string ~msg:(msg "a stream's") zs
-            (steps
-               (Lz.zstd_encoder_limit ~first ~limit ~level)
-               ~cuts:(List.init 60 (fun _ -> 100_000))
-               s))
-        [ (1, 0); (0xffff_ffff, 0); (default - mib, default) ])
+          let z = Lz_support.to_string ~length:k dst in
+          equal ~msg:(msg "encode's") Lz_support.decoded (Ok s)
+            (decode z (String.length s));
+          let zs =
+            steps
+              (Lz.zstd_encoder_limit ~limit ~level)
+              ~cuts:(List.init 60 (fun _ -> 100_000))
+              s
+          in
+          equal string
+            ~msg:(msg "a stream's blocks and checksum")
+            (body z) (body zs))
+        [ 0; 3 * mib ])
 
 let sizes =
   test "the bytes each level writes" (fun () ->
@@ -606,5 +597,5 @@ let () =
          group "encode_string" [ encode_string ];
          group "encoder" [ stepped_round_trip; after_last; cut_free ];
          group "sizes" [ sizes ];
-         group "the machine" [ cpus; rebased ];
+         group "the machine" [ cpus; restarted ];
        ])

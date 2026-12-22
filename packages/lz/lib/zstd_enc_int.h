@@ -36,12 +36,6 @@ struct ze_params {
   uint8_t wlog, clog, hlog, slog, mls, tlen, strat;
 };
 
-/* [ze_row_log p] is the log2 of a row's slots, 16 to 64: one per search,
-   within those bounds. */
-LZ_INLINE unsigned ze_row_log(const struct ze_params *p) {
-  return p->slog < 4 ? 4 : p->slog > 6 ? 6 : p->slog;
-}
-
 /* A sequence as the format codes it: literals length, match length, and
    Offset_Value (1 to 3 a repeat offset, otherwise the offset plus 3); and
    the three fields' codes, literals length, match length and offset, one
@@ -58,11 +52,14 @@ struct ze_seqs {
 };
 
 /* The match finders' state. Positions are indices from [base], kept in
-   32 bits; index 0 is never a position, so a zeroed table holds no
-   candidate. [low] is the lowest index the window still holds. For the
+   32 bits; the first is 1, so a zeroed table holds no candidate. For the
    row strategies, [next] is the first position not yet inserted,
    [cache] the hashes of the positions from [next] while [cached] holds,
-   and [skipping] whether searches insert only themselves. */
+   and [skipping] whether searches insert only themselves. [low] is the
+   first position's index, always 1. As a constant it cost speed, for a
+   cause not found: gcc 14's level 12 took 4 % longer on text and 8 % on
+   columns, and clang's level 1 2 % on text, on an Intel Core Ultra 5 235,
+   with loops aligned or not. */
 struct ze_match {
   const uint8_t *base;
   uint32_t low;
@@ -166,10 +163,10 @@ LZ_INLINE unsigned ze_lg256(uint32_t x) {
 
 /* zstd_enc_match.c */
 
-/* [ze_match_reset ms] empties the tables, of the sizes [ms->p] gives: a
-   row's positions are valid only under a tag, so only the tags are
-   cleared. */
-void ze_match_reset(struct ze_match *ms);
+/* [ze_match_start ms src] empties the tables, of the sizes [ms->p] gives,
+   and gives [src] the index 1: no match reaches before it. A row's
+   positions are valid only under a tag, so only the tags are cleared. */
+void ze_match_start(struct ze_match *ms, const uint8_t *src);
 
 /* [ze_match_bytes p] is the table memory the match finder of [p] needs. */
 size_t ze_match_bytes(const struct ze_params *p);
