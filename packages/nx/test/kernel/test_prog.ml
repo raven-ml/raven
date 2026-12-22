@@ -358,8 +358,9 @@ let grow ins choices n nouts =
   let outs = Array.init nouts (fun _ -> if int 2 = 0 then n - 1 else int n) in
   { ins; nodes; outs }
 
-(* Programs of up to 400 nodes over [ins_size] operands, so that of_exprs's
-   lowering scans small programs and crosses to tables past 40 nodes. *)
+(* Programs of up to 400 nodes over [ins_size] operands, half of them of 8 at
+   most, so that of_exprs's tables grow not at all or once in some and several
+   times in others. *)
 let drawn_over ins_size =
   let open Gen in
   with_pp pp_drawn
@@ -1497,8 +1498,7 @@ let law_of_exprs d =
           match D.kind dt with Float -> f (element dt b) | _ -> false)
       | _ -> false)
   in
-  cover "at most 40 nodes" (n <= 40);
-  cover "41 to 80 nodes" (n > 40 && n <= 80);
+  cover "at most 8 nodes" (n <= 8);
   cover "over 128 nodes" (n > 128);
   cover "outputs of two builds" (Array.length d.outs >= 2);
   cover "a merge" (n < reached);
@@ -1542,10 +1542,26 @@ let test_of_exprs_two_builds () =
   equal ~msg:"nodes" int 14999 (Iarray.length q.nodes);
   equal ~msg:"outs" (array int) [| 14998; 14998 |] (Iarray.to_array q.outs)
 
+let test_of_exprs_deep_sharing () =
+  (* 200 products of the last expression and one 10 before it, which reach the
+     first in more ways than can be walked, lowered by two domains at once. *)
+  let e = Array.make 201 (P.E.input 0 D.Float64) in
+  for i = 1 to 200 do
+    e.(i) <- P.E.mul e.(i - 1) e.(max 0 (i - 10))
+  done;
+  let lower () = P.of_exprs ~ins:[| f64 |] [| P.E.any e.(200) |] in
+  let node i =
+    if i = 0 then P.In 0 else P.Op2 (Binary Mul, i - 1, max 0 (i - 10))
+  in
+  let expected = P.v ~ins:[| f64 |] (Iarray.init 201 node) ~outs:[| 200 |] in
+  let other = Domain.spawn lower in
+  equal ~msg:"here" structural expected (lower ());
+  equal ~msg:"on another domain" structural expected (Domain.join other)
+
 let test_of_exprs_fresh_copies () =
   (* A sum of two fresh builds of one sum, 16 levels deep: 2^17 - 1 expressions,
-     apart as values, of 17 nodes. A lowering that scanned its walked
-     expressions while it held few nodes would compare billions of pairs. *)
+     apart as values, of 17 nodes. A lowering that searched the expressions it
+     walked one by one would compare billions of pairs. *)
   let rec tree d =
     if d = 0 then P.E.input 0 D.Int64
     else
@@ -2632,6 +2648,8 @@ let tests =
           drawn law_of_exprs;
         test "of_exprs merges two builds of 15000 nodes"
           test_of_exprs_two_builds;
+        test "of_exprs makes 200 products that share operands 201 nodes"
+          test_of_exprs_deep_sharing;
         test "of_exprs merges 2^17 fresh copies into 17 nodes"
           test_of_exprs_fresh_copies;
         cases

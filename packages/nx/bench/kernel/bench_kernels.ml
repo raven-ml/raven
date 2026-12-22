@@ -1211,6 +1211,27 @@ let rows =
   copy_rows @ cast_rows @ apply_rows @ contract_rows @ reduce_rows @ index_rows
   @ sort_rows @ assembly_rows @ linalg_rows
 
+(* A program of every product of 500 sums by 500 others: nodes that differ only
+   in which pair they read, which a poor hash of a pair searches for ten times
+   as long. *)
+let products () =
+  let module E = Nx_kernel.Prog.E in
+  let sums k =
+    let x = E.input k D.Float64 in
+    Array.init 500 (fun i -> E.add x (E.const D.Float64 (float i)))
+  in
+  let a = sums 0 and b = sums 1 in
+  Iarray.init 250_000 (fun i -> E.any (E.mul a.(i / 500) b.(i mod 500)))
+
+let lowerings =
+  Thumper.group "prog"
+    [
+      Thumper.bench_with_setup "of_exprs-products-500x500" ~setup:products
+        (fun outs ->
+          let f64 = D.Any D.Float64 in
+          Nx_kernel.Prog.of_exprs ~ins:[| f64; f64 |] outs);
+    ]
+
 (* A backend: its rows. *)
 let backend name kernels =
   Thumper.group name (List.map (fun r -> r kernels) rows)
@@ -1229,4 +1250,4 @@ let config = Thumper.Config.(default |> warmup 0.02 |> deadline 30.)
 let () =
   exit
   @@ Thumper.run "nx_kernels" ~config
-       [ backend "cpu" (module Nx_cpu : Nx_kernel.S) ]
+       [ lowerings; backend "cpu" (module Nx_cpu : Nx_kernel.S) ]

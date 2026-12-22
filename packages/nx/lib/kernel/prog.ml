@@ -430,8 +430,9 @@ let single p =
 (* Expressions *)
 
 module E = struct
-  (* Each expression has an id no other expression made has, by which
-     of_exprs walks a shared subexpression once. *)
+  (* Each expression has an id no other made in this process has, by which a
+     lowering finds one it has walked. One read back through [Marshal] can carry
+     another's: a lowering compares the expressions themselves. *)
   type ('v, 's) t =
     | In : { id : int; k : int; dt : ('v, 's) D.t } -> ('v, 's) t
     | Coord : { id : int; axis : int } -> (int64, D.int64_elt) t
@@ -653,17 +654,6 @@ let reads ins k dt =
   let (D.Any d) = Iarray.get ins k in
   D.equal d dt
 
-(* [e]'s node where it reads no other node: an [In] of an operand of
-   [ins], a [Coord] or a [Const]. An [In] of no operand of [ins] is
-   [None], for the walk to refuse. *)
-let leaf : type v s. D.any iarray -> (v, s) E.t -> node option =
- fun ins e ->
-  match e with
-  | In { k; dt; _ } when reads ins k dt -> Some (In k)
-  | Coord { axis; _ } -> Some (Coord axis)
-  | Const { dt; bits; _ } -> Some (Const (D.Any dt, bits))
-  | In _ | Op1 _ | Op2 _ | Op3 _ -> None
-
 (* Two nodes of one structure, compared field by field, the kind last. *)
 let node_equal (a : node) (b : node) =
   match (a, b) with
@@ -674,226 +664,158 @@ let node_equal (a : node) (b : node) =
   | Op3 (k, i, j, m), Op3 (l, i', j', m') -> i = i' && j = j' && m = m' && k = l
   | (In _ | Coord _ | Const _ | Op1 _ | Op2 _ | Op3 _), _ -> false
 
-(* Nodes as a table's keys, hashed by their operands and compared field by
-   field: the runtime's polymorphic hash and compare of a whole node,
-   called for each node a lowering adds, cost a fifth of a draw from beta.
-   [hash] mixes a node's operands and its leaf's facts; nodes over the same
-   operands differ by their kind, which [equal] compares last, once the
-   operands agree. *)
-module Nodes = Hashtbl.Make (struct
-  type t = node
+(* The bits of a place or an id below 2^32 all reach the low bits, by which a
+   table finds a key: the products of [m] operands by [n] others would share
+   them otherwise. *)
+let mix h x =
+  let h = h * 0x9e3779b1 lxor x in
+  let h = h * 0x1e3779b97f4a7c15 in
+  h lxor (h lsr 32)
 
-  let equal = node_equal
+(* Nodes over the same operands differ by their kind, which [node_equal]
+   compares. *)
+let node_hash = function
+  | In k -> k
+  | Coord a -> mix 1 a
+  | Const (D.Any dt, b) -> mix (String.hash b) (D.code dt)
+  | Op1 (_, D.Any dt, a) -> mix a (D.code dt)
+  | Op2 (_, a, b) -> mix a b
+  | Op3 (_, a, b, c) -> mix (mix a b) c
 
-  (* An odd multiplier keeps distinct operands apart in the low bits a
-     table indexes by. *)
-  let mix h x = (h * 0x9e3779b1) lxor x
+(* A table gives each key it meets the next place, from 0, and a key equal to
+   one it holds that one's. *)
+type 'k table = {
+  hash : 'k -> int;
+  equal : 'k -> 'k -> bool;
+  free : 'k;
+      (* What a place holds until a key takes it. A constant: [Array.make] of a
+         large array over a new value collects the minor heap first. *)
+  mutable count : int;
+  mutable keys : 'k array; (* By place: the first [count]. *)
+  mutable slots : int array;
+      (* Places by hash, each in the first free slot from its key's own, or
+         [-1]: twice as many slots, a power of two, as [keys] has places. *)
+}
 
-  let hash = function
-    | In k -> k
-    | Coord a -> mix 1 a
-    | Const (D.Any dt, b) -> mix (Hashtbl.hash b) (D.code dt)
-    | Op1 (_, D.Any dt, a) -> mix a (D.code dt)
-    | Op2 (_, a, b) -> mix a b
-    | Op3 (_, a, b, c) -> mix (mix a b) c
-end)
+let table ~hash ~equal ~free =
+  let keys = Array.make 8 free and slots = Array.make 16 (-1) in
+  { hash; equal; free; count = 0; keys; slots }
 
-(* A lowering finds an expression walked before, so that a shared
-   subexpression is walked once, and the first node of a node's structure,
-   so that two expressions of one structure are one node. A node's dtype
-   follows from its structure and the nodes before it, so the node alone is
-   the key.
+(* From slot [i] on, the slot of [key]'s place, or the free one it takes. *)
+let rec slot t key i =
+  let i = i land (Array.length t.slots - 1) in
+  let p = Array.unsafe_get t.slots i in
+  if p < 0 || t.equal (Array.unsafe_get t.keys p) key then i
+  else slot t key (i + 1)
 
-   Up to [small] nodes and [walked_bound] walked expressions it finds both
-   by scanning [walked] and [nodes]: a table's buckets cost more than the
-   scans of a small program, which most composites lower. Past either it
-   builds two tables from them and keeps them: [seen] gives a walked
-   expression, by its id, its node, and [index] a node its index. An id is
-   unique within one process alone: an expression read back through
-   [Marshal] can carry the id of another here, so a hit in [seen] counts
-   only for the expression itself, as a scan compares the expression
-   itself. *)
-type tables = { seen : (int, E.any * int) Hashtbl.t; index : int Nodes.t }
+(* Gives [t] places for [n] keys at least. *)
+let make_room t n =
+  if n > Array.length t.keys then begin
+    let rec power k = if k >= n then k else power (2 * k) in
+    let size = power (Array.length t.keys) in
+    let keys = Array.make size t.free in
+    Array.blit t.keys 0 keys 0 t.count;
+    t.keys <- keys;
+    t.slots <- Array.make (2 * size) (-1);
+    for p = 0 to t.count - 1 do
+      t.slots.(slot t keys.(p) (t.hash keys.(p))) <- p
+    done
+  end
 
+let rec place t key =
+  let i = slot t key (t.hash key) in
+  let p = t.slots.(i) in
+  if p >= 0 then p
+  else if t.count = Array.length t.keys then begin
+    make_room t (t.count + 1);
+    place t key
+  end
+  else begin
+    let p = t.count in
+    t.keys.(p) <- key;
+    t.slots.(i) <- p;
+    t.count <- p + 1;
+    p
+  end
+
+(* A lowering is one walk. A node's place among [nodes] is its index in the
+   program, so that two expressions of one structure are one node: its dtype
+   follows from its structure and the nodes before it. An expression's place in
+   [walked] is its node's in [node_of], so that a shared one is walked once. *)
 type lowering = {
   fn : string;
   operands : D.any iarray;
-  mutable nodes : node array;  (* The program's nodes: the first [count]. *)
-  mutable count : int;
-  mutable walked : E.any array;  (* Scanned: the first [nwalked]. *)
-  mutable at : int array;  (* Each walked expression's node. *)
-  mutable nwalked : int;
-  mutable tables : tables option;
+  nodes : node table;
+  walked : E.any table;
+  mutable node_of : int array; (* [-1] until the walk has the node. *)
 }
 
-(* Up to 16 nodes the scans take no longer than the tables; at 40 they
-   take about 0.8 us longer, and save the tables' 400 to 450 words. *)
-let small = 40
+(* Fills the free places of [walked]. *)
+let no_expr = E.any (E.coord 0)
 
-(* The walked expressions a scan holds at most. *)
-let walked_bound = 2 * small
-
-(* The nodes a lowering past [small] makes room for when it does not know its
-   size: the most buckets a table allocates in the minor heap. Growing a table
-   rehashes it, which for 128 to 256 nodes cost more than lowering them. *)
-let large = 256
-
-(* [a] of [n] elements in an array twice as long, filled with [fill]. *)
-let grown a n fill =
-  let b = Array.make (max 8 (2 * n)) fill in
-  Array.blit a 0 b 0 n;
-  b
-
-(* [l]'s tables, of about [n] nodes, holding what it found so far. *)
-let tables_of l n =
-  let seen = Hashtbl.create n and index = Nodes.create n in
-  for i = 0 to l.nwalked - 1 do
-    let (E.Any e) = l.walked.(i) in
-    Hashtbl.replace seen (E.id e) (l.walked.(i), l.at.(i))
-  done;
-  for i = 0 to l.count - 1 do
-    Nodes.add index l.nodes.(i) i
-  done;
-  l.walked <- [||];
-  l.at <- [||];
-  l.nwalked <- 0;
-  { seen; index }
-
-(* A lowering over [ins] of about [n] nodes, refusing in the name of [fn]:
-   with its tables from the start where [n] is past [small]. *)
-let lowering fn ~ins n =
-  let l =
-    {
-      fn;
-      operands = ins;
-      nodes = Array.make (max 8 n) (In 0);
-      count = 0;
-      walked = [||];
-      at = [||];
-      nwalked = 0;
-      tables = None;
-    }
-  in
-  if n > small then l.tables <- Some (tables_of l n);
-  l
+(* A lowering over [ins], refusing in the name of [fn]. *)
+let lowering fn ~ins =
+  let expr_hash (E.Any e) = mix 0 (E.id e) in
+  {
+    fn;
+    operands = ins;
+    nodes = table ~hash:node_hash ~equal:node_equal ~free:(In 0);
+    walked = table ~hash:expr_hash ~equal:( == ) ~free:no_expr;
+    node_of = [||];
+  }
 
 let refuse_in l k =
   invalid_arg (strf "%s: In %d is no operand of ins" l.fn k)
 
-let rec find_node l nd i =
-  if i = l.count then -1
-  else if node_equal (Array.unsafe_get l.nodes i) nd then i
-  else find_node l nd (i + 1)
-
-(* The index of the node [nd], added unless one of its structure is. *)
-let add l nd =
-  let found =
-    match l.tables with
-    | None -> find_node l nd 0
-    | Some t -> ( match Nodes.find_opt t.index nd with Some i -> i | None -> -1)
-  in
-  if found >= 0 then found
-  else begin
-    let i = l.count in
-    if i = Array.length l.nodes then l.nodes <- grown l.nodes i nd;
-    l.nodes.(i) <- nd;
-    l.count <- i + 1;
-    (match l.tables with
-    | Some t -> Nodes.add t.index nd i
-    | None -> if l.count > small then l.tables <- Some (tables_of l (2 * i)));
-    i
-  end
-
-let rec find_walked l e i =
-  if i = l.nwalked then -1
-  else if Array.unsafe_get l.walked i == e then Array.unsafe_get l.at i
-  else find_walked l e (i + 1)
-
-(* The node of [e], walked before, or [-1]. *)
-let walked_before (type v s) l (e : (v, s) E.t) =
-  match l.tables with
-  | None -> find_walked l (E.Any e) 0
-  | Some t -> (
-      match Hashtbl.find_opt t.seen (E.id e) with
-      | Some (walked, i) when walked == E.Any e -> i
-      | Some _ | None -> -1)
-
-(* Records that [e] is node [i]. *)
-let walk_done (type v s) l (e : (v, s) E.t) i =
-  match l.tables with
-  | Some t -> Hashtbl.replace t.seen (E.id e) (E.Any e, i)
-  | None ->
-      let k = l.nwalked in
-      if k = Array.length l.walked then begin
-        l.walked <- grown l.walked k (E.Any e);
-        l.at <- grown l.at k 0
-      end;
-      l.walked.(k) <- E.Any e;
-      l.at.(k) <- i;
-      l.nwalked <- k + 1;
-      (* Fresh copies of one structure walk many expressions into few
-         nodes: the scan is bounded by them too. *)
-      if l.nwalked > walked_bound then
-        l.tables <- Some (tables_of l (2 * l.nwalked))
+let add l nd = place l.nodes nd
 
 let rec walk : type v s. lowering -> (v, s) E.t -> int =
  fun l e ->
-  let i = walked_before l e in
-  if i >= 0 then i
+  let p = place l.walked (E.Any e) in
+  if p = Array.length l.node_of then begin
+    let node_of = Array.make (Array.length l.walked.keys) (-1) in
+    Array.blit l.node_of 0 node_of 0 p;
+    l.node_of <- node_of
+  end;
+  if l.node_of.(p) >= 0 then l.node_of.(p)
   else
     let nd =
-      match (leaf l.operands e, e) with
-      | Some nd, _ -> nd
-      | None, In { k; _ } -> refuse_in l k
-      | None, Op1 { k; dt; x; _ } -> Op1 (k, D.Any dt, walk l x)
-      | None, Op2 { k; x; y; _ } ->
+      match e with
+      | In { k; dt; _ } ->
+          if not (reads l.operands k dt) then refuse_in l k;
+          In k
+      | Coord { axis; _ } -> Coord axis
+      | Const { dt; bits; _ } -> Const (D.Any dt, bits)
+      | Op1 { k; dt; x; _ } -> Op1 (k, D.Any dt, walk l x)
+      | Op2 { k; x; y; _ } ->
           let a = walk l x in
           Op2 (k, a, walk l y)
-      | None, Op3 { k; c; x; y; _ } ->
+      | Op3 { k; c; x; y; _ } ->
           let a = walk l c in
           let b = walk l x in
           Op3 (k, a, b, walk l y)
-      | None, (Coord _ | Const _) -> assert false
     in
-    let i = add l nd in
-    walk_done l e i;
-    i
+    let k = add l nd in
+    l.node_of.(p) <- k;
+    k
 
 let lowered l outs =
-  let nodes = l.nodes in
-  { ins = l.operands; nodes = Iarray.init l.count (Array.get nodes); outs }
+  let nodes = Array.sub l.nodes.keys 0 l.nodes.count in
+  { ins = l.operands; nodes = Iarray.of_array nodes; outs }
 
-(* [n] plus the expressions [e] is made of, counted at each use and up to [small
-   + 1]. At most [small] bounds the lowering's nodes and walked expressions,
-   which it scans; past it, the lowering builds its tables at once: scanning
-   first took twice as long for a derivative of 74 nodes. *)
-let rec reach : type v s. int -> (v, s) E.t -> int =
- fun n e ->
-  if n > small then n
-  else
-    match e with
-    | In _ | Coord _ | Const _ -> n + 1
-    | Op1 { x; _ } -> reach (n + 1) x
-    | Op2 { x; y; _ } -> reach (reach (n + 1) x) y
-    | Op3 { c; x; y; _ } -> reach (reach (reach (n + 1) c) x) y
-
-(* One output that reads no other node, as a fill's constant is, is its one
-   node: no table is needed to share it. *)
-let lower fn ~ins outs =
-  if Iarray.length outs = 0 then invalid_arg (fn ^ ": no output");
-  let (E.Any first) = Iarray.get outs 0 in
-  match if Iarray.length outs = 1 then leaf ins first else None with
-  | Some n -> { ins; nodes = [| n |]; outs = [| 0 |] }
-  | None ->
-      let n = Iarray.fold_left (fun n (E.Any e) -> reach n e) 0 outs in
-      let l = lowering fn ~ins (if n > small then large else n) in
-      let out o =
-        let (E.Any e) = Iarray.get outs o in
-        walk l e
-      in
-      lowered l (Iarray.init (Iarray.length outs) out)
-
-let of_exprs ~ins outs = lower "Nx_kernel.Prog.of_exprs" ~ins outs
+let of_exprs ~ins (outs : E.any iarray) =
+  let fn = "Nx_kernel.Prog.of_exprs" in
+  match outs with
+  | [||] -> invalid_arg (fn ^ ": no output")
+  (* The operand a plain reduction reads and a fill's constant are their one
+     node: there is nothing to walk. *)
+  | [| E.Any (In { k; dt; _ }) |] when reads ins k dt ->
+      { ins; nodes = [| In k |]; outs = [| 0 |] }
+  | [| E.Any (Const { dt; bits; _ }) |] ->
+      { ins; nodes = [| Const (D.Any dt, bits) |]; outs = [| 0 |] }
+  | _ ->
+      let l = lowering fn ~ins in
+      lowered l (Iarray.map (fun (E.Any e) -> walk l e) outs)
 
 (* Substitution *)
 
@@ -903,10 +825,10 @@ let output fn (p : t) k =
     invalid_arg (strf "%s: no output %d" fn k);
   Iarray.get p.outs k
 
-(* The nodes the outputs reach are lowered as of_exprs lowers the
-   expressions they stand for, without making those: each is added once by
-   its index in [p], after its operands in depth-first order, and a leaf's
-   substitute is walked into the same tables. *)
+(* The nodes the outputs reach are lowered as of_exprs lowers the expressions
+   they stand for, without making those: each is added once by its index in [p],
+   after its operands in depth-first order, and a leaf's substitute is walked by
+   the same lowering. *)
 let subst ?outs ~ins f (p : t) =
   let fn = "Nx_kernel.Prog.subst" in
   let outs =
@@ -917,7 +839,8 @@ let subst ?outs ~ins f (p : t) =
   in
   (* Nodes refer to earlier ones, so the outputs reach none past the last. *)
   let n = 1 + Iarray.fold_left max (-1) outs in
-  let l = lowering fn ~ins n in
+  let l = lowering fn ~ins in
+  make_room l.nodes n;
   (* Node [i]'s index in the result, [-1] until it is added. *)
   let index = Array.make n (-1) in
   (* Leaf [i], [nd], of dtype [dt]. *)
@@ -1026,33 +949,8 @@ let cast_checks s t =
   | false, false -> (None, if wt < ws then Some (umax wt) else None)
   | false, true -> (None, if wt <= ws then Some (smax wt) else None)
 
-(* The count of nodes [p]'s node [o] reaches, itself included. Nodes refer to
-   earlier ones, so none past [o] is reached, and a walk down from [o] marks
-   each node's operands before it comes to them. *)
-let reached (p : t) o =
-  let marked = Bytes.make (o + 1) '\000' in
-  let mark i = Bytes.unsafe_set marked i '\001' in
-  mark o;
-  let count = ref 0 in
-  for i = o downto 0 do
-    if Bytes.unsafe_get marked i = '\001' then begin
-      incr count;
-      match Iarray.get p.nodes i with
-      | In _ | Coord _ | Const _ -> ()
-      | Op1 (_, _, a) -> mark a
-      | Op2 (_, a, b) ->
-          mark a;
-          mark b
-      | Op3 (_, a, b, c) ->
-          mark a;
-          mark b;
-          mark c
-    end
-  done;
-  !count
-
-(* Each node's range follows from its operands' by its kind's rule, over
-   the values of its dtype as its kind computes them:
+(* Each node's range follows from its operands' by its kind's rule, over the
+   values of its dtype as its kind computes them:
 
      a + b, a - b, a · b   the ends' sums, differences, the corners'
                            products; the whole range where one may wrap
@@ -1082,7 +980,7 @@ let ranges ~axes ~out p =
       (fun k -> if k < 2 * nin then Iarray.get p.ins (k / 2) else D.Any D.Int64)
   in
   let o = output fn p out in
-  let l = lowering fn ~ins (4 * reached p o) in
+  let l = lowering fn ~ins in
   let node nd = add l nd in
   let op1 k dt a = node (Op1 (k, dt, a)) in
   let bin k a b = node (Op2 (Binary k, a, b)) in
