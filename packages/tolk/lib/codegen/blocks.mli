@@ -37,3 +37,10 @@ val estimates : Ops.kernel_info -> Ops.t list -> Ops.estimates
 (** [estimates k lines] is the cost of the instructions [lines] of the kernel
     [k] ({!Renderer.Estimates.of_uops}), without its index arithmetic, all its
     blocks counted: its loop's parameters span the whole loop. *)
+
+val work : ops:int -> bytes:int -> int
+(** [work ~ops ~bytes] is the work of [ops] operations and [bytes] bytes moved,
+    in operations: the greater of the two, 4 bytes weighing as one operation. *)
+
+val block_work : int
+(** [block_work] is the least {!val-work} worth a block of its own. *)

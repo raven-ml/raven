@@ -10876,6 +10876,64 @@ let launch_estimates (device, ren) =
        (List.fold_left both Renderer.Estimates.zero members))
     (lowered_estimates ren (Ops.body (Shape.launch calls)))
 
+(* [out[i] = sum_j a[i, j]] over 128 rows of 8192, and [out[i] = sum_j j^2] over
+   64 rows of as many trips as [x[i]] says, whose estimate counts the greatest
+   int64: members of few heavy iterations. *)
+let heavy_members () =
+  let buf n dt = Ops.new_buffer "CPU" n dt in
+  let kernel name rows body =
+    let i = Ops.range ~axis_type:Weak (Int rows) [ 0 ] in
+    let sum = Ops.store (Ops.index (float_param rows 0) [ i ]) (body i) in
+    Ops.sink ~kernel:(Ops.kernel_info ~name ()) [ Ops.end_ sum [ i ] ]
+  in
+  let of_rows i =
+    let j = Ops.range ~axis_type:Weak (Int 8192) [ 1 ] in
+    let a = float_param (128 * 8192) 1 in
+    Ops.reduce (Ops.index a [ Ops.O.((i * int 8192) + j) ]) Op.Add [ j ]
+  in
+  let of_trips i =
+    let x = Shape.param ~shape:[ Int 64 ] 1 Int64 in
+    let j = Ops.range ~axis_type:Loop (Sym (Ops.index x [ i ])) [ 1 ] in
+    let jf = Ops.cast j Float32 in
+    Ops.reduce Ops.O.(jf * jf) Op.Add [ j ]
+  in
+  [
+    Ops.call
+      (kernel "rows" 128 of_rows)
+      [ buf 128 Dtype.Float32; buf (128 * 8192) Float32 ];
+    Ops.call (kernel "trips" 64 of_trips) [ buf 64 Float32; buf 64 Int64 ];
+  ]
+
+(* A host launch runs a block for each [Blocks.block_work] operations of its
+   members' iterations, an iteration's at most a block's: no more blocks than
+   iterations that fill one, whatever a loaded count says. *)
+let launch_blocks () =
+  let ren = Lazy.force host_uncompiled in
+  let kernel body = kernel_info (Ops.nth (Codegen.linearize body ren) 0) in
+  let trips (k : Ops.kernel_info) =
+    match k.split with
+    | Some { iterations = Int n; _ } -> n
+    | _ -> failf "%s has no split of a constant size" k.name
+  in
+  let blocks calls = trips (kernel (Ops.body (Shape.launch calls))) in
+  let light = launch_members "CPU" and heavy = heavy_members () in
+  let operations c =
+    let k = kernel (Ops.body c) in
+    let n = trips k in
+    let work =
+      match k.estimates with
+      | Some { ops = Int ops; mem = Int bytes; _ } -> Blocks.work ~ops ~bytes
+      | Some _ -> max_int
+      | None -> failf "a member of no estimates"
+    in
+    n * Int.max 1 (Int.min Blocks.block_work (work / n))
+  in
+  let all = light @ heavy in
+  let total = List.fold_left ( + ) 0 (List.map operations all) in
+  equal int ~msg:"members of little work" 1 (blocks light);
+  equal int ~msg:"a loop of loaded trips" 64 (blocks [ List.nth heavy 1 ]);
+  equal int ~msg:"together" (total / Blocks.block_work) (blocks all)
+
 (* [out[i] = a[i] * 2] over [i < n], [n] a variable up to 4096, beside [out[k] =
    a[k] * a[k]] over 2048: a member whose launch dimension on a GPU, and split
    on the host, is the variable. *)
@@ -10917,6 +10975,8 @@ let launches =
     [
       cases "a launch's estimates are its members' summed" ~id:fst targets
         launch_estimates;
+      test "a host launch splits into blocks of its members' operations"
+        launch_blocks;
       cases "a member of a symbolic launch dimension or split is refused"
         ~id:fst targets (fun (device, ren) ->
           let launch = Ops.body (Shape.launch (symbolic_members device)) in

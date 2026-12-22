@@ -565,20 +565,26 @@ let same_bits_in_any_blocks (m, blocks, seed) =
 
 (* [out[i] = 2 (a1[i] + ... + an[i])] over the first [extent] of [m] floats
    (defaults to all), [n] being [inputs] (defaults to [1]), and [plus] added, a
-   variable: with one input, a kernel that moves 8 bytes for each operation. It
-   stores nothing if not [writes], behind a gate that never holds. *)
-let doubled ?extent ?(inputs = 1) ?plus ?(writes = true) m =
+   variable: with one input, a kernel that moves 8 bytes for each operation. Of
+   a [row] past [1], its default, [ak[i]] is the sum of [row] floats. It stores
+   nothing if not [writes], behind a gate that never holds. *)
+let doubled ?extent ?(inputs = 1) ?(row = 1) ?plus ?(writes = true) m =
   let extent = Option.value extent ~default:(Ops.Int m) in
   let name =
     match extent with
-    | Int _ -> Printf.sprintf "doubled_%d_%d" m inputs
+    | Int _ -> Printf.sprintf "doubled_%d_%d_%d" m inputs row
     | Sym _ -> "doubled_some"
   in
-  let buffer slot = Shape.placeholder ~slot [ m ] Float32 in
+  let buffer ?(row = 1) slot = Shape.placeholder ~slot [ m * row ] Float32 in
   let i = Ops.range ~axis_type:Weak extent [ 0 ] in
-  let at slot = Ops.index (buffer slot) [ i ] in
+  let j = Ops.range ~axis_type:Weak (Int row) [ 1 ] in
+  let at slot =
+    if row = 1 then Ops.index (buffer slot) [ i ]
+    else Ops.index (buffer ~row slot) [ Ops.O.((i * int row) + j) ]
+  in
   let others = List.init (inputs - 1) (fun k -> at (k + 2)) in
   let sum = List.fold_left Ops.add (at 1) others in
+  let sum = if row = 1 then sum else Ops.reduce sum Add [ j ] in
   let twice = Ops.O.(sum * Ops.float 2.) in
   let plus' v = Ops.O.(twice + Ops.cast v Float32) in
   let stored = Option.fold ~none:twice ~some:plus' plus in
@@ -597,15 +603,16 @@ let doubled_program =
         prg
 
 (* The blocks a host launch of the compiled [prg] runs in, by its split and
-   estimates. *)
-let launch_blocks prg =
+   estimates, and the iterations of each. *)
+let launch_split prg =
   match Ops.arg (Ops.nth prg 0) with
   | Ops.Kernel { split = Some s; estimates = Some e; _ } -> (
       match (s.iterations, e.ops, e.mem) with
-      | Int extent, Int ops, Int bytes ->
-          fst (Engine.blocks ~extent ~ops ~bytes)
+      | Int extent, Int ops, Int bytes -> Engine.blocks ~extent ~ops ~bytes
       | _ -> failwith "a split of symbolic estimates")
-  | _ -> 1
+  | _ -> (1, 1)
+
+let launch_blocks prg = fst (launch_split prg)
 
 let doubles_in_blocks (m, seed) =
   let prg = doubled_program m in
@@ -619,19 +626,20 @@ let doubles_in_blocks (m, seed) =
   equal values (floats (Array.map (fun x -> 2. *. x) a)) out
 
 (* A kernel of a launch's members: of [m] floats, its calls pass [inputs]
-   buffers, of which it reads all but the last [unread], and it adds [plus], one
-   of {!variables}. Without [writes] it does none of it: its program is
-   empty. *)
+   buffers of [row] floats for each, of which it reads all but the last
+   [unread], and it adds [plus], one of {!variables}. Without [writes] it does
+   none of it: its program is empty. *)
 type kind = {
   m : int;
+  row : int;
   inputs : int;
   unread : int;
   plus : string option;
   writes : bool;
 }
 
-let kind ?(inputs = 1) ?(unread = 0) ?plus ?(writes = true) m =
-  { m; inputs; unread; plus; writes }
+let kind ?(inputs = 1) ?(row = 1) ?(unread = 0) ?plus ?(writes = true) m =
+  { m; row; inputs; unread; plus; writes }
 
 (* The variables that a member may read, and what a run binds them to. *)
 let variables = [ ("v", 42); ("w", 7) ]
@@ -646,24 +654,29 @@ type member = {
 }
 
 (* A call of the kernel [kind], over its first [extent] floats. *)
-let member ?extent { m; inputs; unread; plus; writes } ~seed =
+let member ?extent { m; row; inputs; unread; plus; writes } ~seed =
   let input k =
-    Array.init m (fun x ->
+    Array.init (m * row) (fun x ->
         Float.of_int ((x + (((seed * 8) + k) * 7919)) mod 2001))
   in
   let storage xs =
-    (Ops.new_buffer "CPU" m Float32, Run.buffer host Float32 (floats xs))
+    let n = Array.length xs in
+    (Ops.new_buffer "CPU" n Float32, Run.buffer host Float32 (floats xs))
   in
   let inputs' = List.init inputs input in
   let out = storage (Array.make m nan) and given = List.map storage inputs' in
   let read = List.take (inputs - unread) inputs' in
   let added = Option.fold plus ~none:0 ~some:(Fun.flip List.assoc variables) in
-  let sum x = List.fold_left (fun s a -> s +. a.(x)) 0. read in
+  let sum x =
+    let of_row a = Array.fold_left ( +. ) 0. (Array.sub a (x * row) row) in
+    List.fold_left (fun s a -> s +. of_row a) 0. read
+  in
   let variable name =
     Ops.variable name (Dtype.Value.of_int 0) (Dtype.Value.of_int 100)
   in
   let plus = Option.map variable plus in
-  let kernel = doubled ?extent ~inputs:(inputs - unread) ?plus ~writes m in
+  let inputs = inputs - unread in
+  let kernel = doubled ?extent ~inputs ~row ?plus ~writes m in
   {
     out;
     given;
@@ -673,15 +686,17 @@ let member ?extent { m; inputs; unread; plus; writes } ~seed =
           if writes then (2. *. sum x) +. Float.of_int added else nan);
   }
 
-(* The launch of [members] linked, compiled to instructions iff
-   [machine_code]. *)
-let launched ~machine_code members =
-  let launch = Shape.launch (List.map (fun m -> m.call) members) in
-  let bound = List.concat_map (fun m -> m.out :: m.given) members in
+(* The launch of [calls], compiled to instructions iff [machine_code]. *)
+let compiled_launch ~machine_code calls =
+  let launch = Shape.launch calls in
   Setting.context
     [ B (Setting.machine_code, machine_code) ]
-    (fun () ->
-      Engine.link ~devices ~bound (compile (Ops.v Op.Linear ~src:[ launch ])))
+    (fun () -> compile (Ops.v Op.Linear ~src:[ launch ]))
+
+let launched ~machine_code members =
+  let bound = List.concat_map (fun m -> m.out :: m.given) members in
+  let calls = List.map (fun m -> m.call) members in
+  Engine.link ~devices ~bound (compiled_launch ~machine_code calls)
 
 let wrote m = equal values (floats m.doubles) (Run.values Float32 (snd m.out))
 
@@ -690,7 +705,8 @@ let wrote m = equal values (floats m.doubles) (Run.values Float32 (snd m.out))
 let launch_doubles machine_code drawn =
   let kinds = List.map fst drawn in
   let some f = List.exists f kinds in
-  let bytes = List.map (fun k -> 4 * k.m * (k.inputs - k.unread + 1)) kinds in
+  let bytes k = 4 * k.m * (((k.inputs - k.unread) * k.row) + 1) in
+  let bytes = List.map bytes kinds in
   let total = List.fold_left ( + ) 0 bytes in
   let largest = List.fold_left max 0 bytes in
   (* 2^18 bytes fill a block. *)
@@ -698,6 +714,9 @@ let launch_doubles machine_code drawn =
   cover "work past two blocks" (total > 1 lsl 19);
   cover "one member of most of the work"
     (List.length drawn > 2 && largest > 1 lsl 20 && 10 * largest > 9 * total);
+  let rows = List.map (fun k -> k.row) kinds in
+  cover "a member of few heavy iterations"
+    (some (fun k -> k.m < 1000 && k.row > 1000) && List.mem 1 rows);
   let distinct = List.sort_uniq compare kinds in
   cover "members alike" (List.length drawn > 1 && List.length distinct = 1);
   cover "members of several kernels, some alike"
@@ -726,18 +745,23 @@ let launch_examples =
     [ (kind ~unread:2 ~inputs:4 ~plus:"v" 3, 1); (kind 8, 2) ];
     [ (kind ~writes:false 3, 1); (kind ~writes:false 8, 2) ];
     [ (kind ~inputs:9 3, 1); (kind 400_000, 2); (kind ~inputs:2 1000, 3) ];
+    [ (kind 64, 1); (kind ~row:3000 101, 2); (kind ~inputs:2 1000, 3) ];
     List.init 1000 (fun i -> (kind ~inputs:(1 + (i mod 2)) (1 + (i mod 3)), i));
   ]
 
 let gen_launch =
   let open Gen in
   let few = of_list [ 1; 3; 64; 1000 ] and many = of_list [ 70_000; 200_000 ] in
+  let heavy =
+    let+ m = int_range 90 300 and+ row = int_range 1001 3000 in
+    kind ~row m
+  in
   let kind m =
     let* m = m and+ inputs = int_range 1 9 in
     let+ unread = int_range 0 (Int.min 2 (inputs - 1))
     and+ plus = of_list [ None; Some "v"; Some "w" ]
     and+ writes = frequency [ (7, constant true); (1, constant false) ] in
-    { m; inputs; unread; plus; writes }
+    { m; row = 1; inputs; unread; plus; writes }
   in
   let some kinds =
     let member = pair (of_list kinds) (int_range 0 1000) in
@@ -749,7 +773,8 @@ let gen_launch =
       of_kinds few;
       of_kinds many;
       (let+ before = of_kinds few
-       and+ m = pair (kind (constant 400_000)) (int_range 0 1000)
+       and+ m =
+         pair (one_of [ kind (constant 400_000); heavy ]) (int_range 0 1000)
        and+ after = of_kinds few in
        before @ (m :: after));
     ]
@@ -763,6 +788,36 @@ let launch_of_some () =
   let refused machine_code () = launched ~machine_code [ some; all ] in
   raises_match (Exn.invalid_arg ?sub:None) (refused true);
   raises_match (Exn.invalid_arg ?sub:None) (refused false)
+
+(* A launch of a member of more operations than bytes, a polynomial of each of
+   its floats, and one of more bytes than operations: its loop counts the blocks
+   that the engine runs. *)
+let launch_of_two_measures machine_code =
+  let m = 100_000 in
+  let computes =
+    let float slot i =
+      Ops.index (Shape.placeholder ~slot [ m ] Float32) [ i ]
+    in
+    let i = Ops.range ~axis_type:Weak (Int m) [ 0 ] in
+    let x = float 1 i in
+    let step y _ = Ops.O.((y * x) + Ops.float 1.) in
+    let value = List.fold_left step x (List.init 16 Fun.id) in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"polynomial" ())
+      [ Ops.end_ (Ops.store (float 0 i) value) [ i ] ]
+  in
+  let buf () = Ops.new_buffer "CPU" m Float32 in
+  let launch =
+    compiled_launch ~machine_code
+      [
+        Ops.call computes [ buf (); buf () ];
+        (member (kind 400_000) ~seed:1).call;
+      ]
+  in
+  let blocks, each = launch_split (Ops.body (Ops.nth launch 0)) in
+  equal int ~msg:"launches" 1 (List.length (Ops.src launch));
+  at_least int ~msg:"blocks" ~than:2 blocks;
+  equal int ~msg:"the launch's blocks in one of the engine's" 1 each
 
 (* The blocks of a launch as {!Tolk_engine.link} states them: one for each 2^16
    operations or for each 2^18 bytes, whichever gives more, at least one and at
@@ -806,6 +861,9 @@ let in_blocks =
         (launch_doubles true);
       test "a launch of a member of as many iterations as a run says is refused"
         launch_of_some;
+      test "a launch counts the blocks that the engine runs" (fun () ->
+          launch_of_two_measures false;
+          launch_of_two_measures true);
       prop ~count:60
         ~examples:[ (512, 1, 0); (17, 17, 1); (17, 3, 2); (17, 10, 3) ]
         "a program writes the same bits in any blocks" gen_split
@@ -4967,6 +5025,26 @@ let counted_floats l =
   in
   floats (Array.init 4 (fun i -> Float.of_int (value i)))
 
+(* A member whose estimate counts the greatest trips of their type, beside
+   others of more than two blocks of work and of little: each writes its
+   values. *)
+let launch_of_loaded_trips machine_code count =
+  let l = { loop with count; sum = true } in
+  let y, xs, call = counts_to_loaded l in
+  let counts = Array.map (fun n -> `Int (Bigint.of_int n)) loaded_counts in
+  let loaded =
+    {
+      out = (y, Run.buffer host Float32 (floats (Array.make 4 nan)));
+      given = [ (xs, Run.buffer host (x_dtype l) counts) ];
+      call;
+      doubles = [||];
+    }
+  in
+  let others = [ member (kind 400_000) ~seed:1; member (kind 3) ~seed:2 ] in
+  Engine.run (launched ~machine_code (loaded :: others)) [||];
+  equal values (counted_floats l) (Run.values Float32 (snd loaded.out));
+  List.iter wrote others
+
 let counted_name l =
   let row = if l.own then "each row's" else "the first row's" in
   let bound =
@@ -5156,6 +5234,17 @@ let loaded_bounds ?(devices = devices) ?(d = "CPU") () =
       test "a sum of products over a loop bounded by a loaded count"
         (sums_loaded_products ~devices ~d);
     ]
+
+let launches_of_loaded_trips =
+  let id = function Bare -> "int32" | Clamped -> "int64" | Rows -> "row's" in
+  let counts name machine_code =
+    cases name ~id [ Bare; Clamped ] (launch_of_loaded_trips machine_code)
+  in
+  [
+    counts "a launch holds a loop bounded by a loaded count" false;
+    counts "a launch holds a loop bounded by a loaded count, in instructions"
+      true;
+  ]
 
 let estimates_past_an_int =
   group "a kernel whose estimates fit no int"
@@ -6855,7 +6944,8 @@ let () =
          timing;
          named_as_bounds;
          estimates_past_an_int;
-         group "loops bounded by a loaded value" (loaded_bounds ());
+         group "loops bounded by a loaded value"
+           (loaded_bounds () @ launches_of_loaded_trips);
          words;
          lanes;
          group "GPUs" (List.map on_a_gpu Gpus.kinds);

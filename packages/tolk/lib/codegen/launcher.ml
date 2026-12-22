@@ -140,19 +140,27 @@ let decomposed i sizes axis =
 
 (* Launches *)
 
-(* The sum of the members' estimates; a symbolic count is left out. *)
+(* The greatest a count can be: a run alone knows a symbolic one, and one past
+   an [int] is a constant node. *)
+let greatest = function
+  | Int n -> n
+  | Sym u -> (
+      match vmax u with
+      | `Int n when Bigint.fits_int n -> Bigint.to_int n
+      | _ -> max_int)
+
+(* The sum of the members' estimates, each at its greatest, at most
+   [max_int]. *)
 let sum_estimates members =
-  let add a b =
-    match (a, b) with
-    | Int x, Int y -> Int (x + y)
-    | Int x, Sym _ | Sym _, Int x -> Int x
-    | Sym _, Sym _ -> Int 0
+  let sum count =
+    let add n m = if n > max_int - count m then max_int else n + count m in
+    Int (List.fold_left add 0 members)
   in
-  List.fold_left
-    (fun (e : estimates) { estimates = m; _ } ->
-      { ops = add e.ops m.ops; lds = add e.lds m.lds; mem = add e.mem m.mem })
-    { ops = Int 0; lds = Int 0; mem = Int 0 }
-    members
+  {
+    ops = sum (fun m -> greatest m.estimates.ops);
+    lds = sum (fun m -> greatest m.estimates.lds);
+    mem = sum (fun m -> greatest m.estimates.mem);
+  }
 
 (* [f i first m c] for each member [m], the [i]th, and its call [c], [first]
    being the sum of the members' [count] before it. *)
@@ -208,14 +216,38 @@ let in_workgroups k members =
   let calls = end_to_end workgroups place members in
   Ops.sink ~kernel:k [ end_ (group calls) [ g; l ] ]
 
-let in_blocks k slot members =
-  let iterations m =
-    match m.split with
-    | Some ({ iterations = Int n; _ }, _) -> n
-    | Some _ -> invalid_arg "a launch's member has a symbolic split"
-    | None -> 1
-  in
-  let total = total iterations members in
+let long n = int ~dtype:Dtype.Int64 n
+
+let iterations m =
+  match m.split with
+  | Some ({ iterations = Int n; _ }, _) -> n
+  | Some _ -> invalid_arg "a launch's member has a symbolic split"
+  | None -> 1
+
+let work (e : estimates) =
+  Blocks.work ~ops:(greatest e.ops) ~bytes:(greatest e.mem)
+
+(* The operations that an iteration of the member [m] counts: its share of the
+   member's estimated work, at least one and at most a block's, as an iteration
+   runs in one block. The cap bounds what an estimate past the truth takes from
+   the other members' blocks: a loop bounded by a loaded value or a variable
+   counts its greatest trips, and a store that its gate skips counts whole. *)
+let work_of_iteration m =
+  max 1 (min (work m.estimates / iterations m) Blocks.block_work)
+
+(* The launch's loop counts blocks, equal runs of the operations of the members'
+   iterations laid end to end: a member of few heavy iterations fills as many
+   blocks as its work does. An iteration runs in the block of its first
+   operation. The engine runs as many blocks as the launch's estimates [k] holds
+   are worth ({!Blocks.work}), less than the members' apart where one is heavy
+   in operations and another in bytes: past them it would run several blocks of
+   the loop as one, and leave threads without work. *)
+let in_blocks (k : kernel_info) slot members =
+  let operations m = iterations m * work_of_iteration m in
+  let total = total operations members in
+  let stated = Option.fold ~none:total ~some:work k.estimates in
+  let blocks = max 1 (min total stated / Blocks.block_work) in
+  let size = ((total - 1) / blocks) + 1 in
   let names =
     List.concat_map
       (fun (m, _) ->
@@ -223,22 +255,30 @@ let in_blocks k slot members =
       members
   in
   let lo, hi =
-    Blocks.bounds ~names slot Dtype.Int32 (`Int (Bigint.of_int total))
+    Blocks.bounds ~names slot Dtype.Int64 (`Int (Bigint.of_int blocks))
   in
+  let from = O.(lo * long size) and till = O.(hi * long size) in
   let place i first m c =
-    let past = int (first + iterations m) and first = int first in
-    let a = O.(where (lo < first) first lo)
-    and z = O.(where (hi < past) hi past) in
+    let past = long (first + operations m) and first = long first in
+    let each = work_of_iteration m in
+    (* The iterations that start before the operation [x] of the launch: none,
+       or fewer than none, for an [x] before the member. *)
+    let before x =
+      let last = long (each - 1) in
+      div ~rounding:`Trunc O.(x - first + last) (long each)
+    in
+    let a = before O.(where (from < first) first from)
+    and z = before O.(where (till < past) till past) in
     let bounds trip =
-      let passed slot x dt = (slot, cast O.(x - first + trip) dt) in
+      let passed slot x dt = (slot, cast O.(x + cast trip Dtype.Int64) dt) in
       match m.split with
       | Some (s, dt) -> [ passed s.lo a dt; passed s.hi z dt ]
       | None -> []
     in
     call_where O.(a < z) (i + 1) m c bounds
   in
-  let calls = end_to_end iterations place members in
-  let split = { iterations = Int total; lo = slot; hi = slot + 1 } in
+  let calls = end_to_end operations place members in
+  let split = { iterations = Int blocks; lo = slot; hi = slot + 1 } in
   Ops.sink ~kernel:{ k with split = Some split } [ group calls ]
 
 let program (ren : Renderer.t) launch members =

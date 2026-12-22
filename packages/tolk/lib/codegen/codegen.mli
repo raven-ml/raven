@@ -244,12 +244,15 @@ val to_program :
     bound reads the workgroup index, and the thread index where the member has
     fewer threads, and is passed its workgroup and thread indices decomposed by
     its own sizes, the first axis fastest, as the target numbers threads. On the
-    host, the launch's split loop runs its members' split iterations laid end to
-    end ({!Ops.kernel_info.split}), a block running, of each member, the
-    iterations it overlaps. Each member is a call of its own, its body out of
-    line on every target, the call being compiled on its own
-    ({!Ops.type-call_info}), so that a compiler compiles the body once. The
-    launch's estimates are the sum of its members'.
+    host, the launch's split loop runs blocks of about equal work
+    ({!Ops.kernel_info.split}): equal runs of at least {!Blocks.block_work}
+    operations, or the one of them all, of its members' split iterations laid
+    end to end, each of its share of the member's estimated work, at most a
+    block's. A block runs the iterations whose first operation it holds. Each
+    member is a call of its own, its body out of line on every target, the call
+    being compiled on its own ({!Ops.type-call_info}), so that a compiler
+    compiles the body once. The launch's estimates are the sum of its members',
+    a count that only the run knows at its greatest.
 
     Where [ren] writes instructions ({!Renderer.selects}), a member's body is
     the code of its own program, kept as any program is, which the launch's code

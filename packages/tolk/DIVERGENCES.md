@@ -2042,8 +2042,8 @@ cubin again, measured with the driver's cache missing.
   `Postrange.misses`, `Postrange.in_backedges`,
   `Codegen.pm_number_params` and `Blocks.estimates`; `Ops.kernel_info`'s
   `split`; `Shape.program_info_of_sink`; `Hcq2.get_call_kernel_args`;
-  `Tolk_engine.block_work`, `Tolk_engine.operation_bytes`,
-  `Tolk_engine.blocks` and `Tolk_engine.split_grid`.
+  `Blocks.block_work`, `Blocks.work`, `Tolk_engine.blocks` and
+  `Tolk_engine.split_grid`.
 - **Differs:**
   - For a CPU target, once the kernel is final (after `pm_cast_const`), of
     the ranges of axis type `WEAK` whose end reads no range, of at least two
@@ -8540,9 +8540,15 @@ A division by zero was defined. tinygrad's codegen guards the divisor
     carries out of what a trip holds.
   - A member is a call of a kernel whose ranges, but its serial loops, have
     constant sizes and whose storage lies on one device that is no disk. A
-    launch lays its members' workgroups, or on the host their blocks, end to
-    end, so it must know how many each has; a serial loop (`Axis_type.Loop`)
-    runs within a thread and becomes neither. The arguments of a launch are
+    launch lays its members' workgroups, or on the host their split loops'
+    iterations, end to end, so it must know how many each has; a serial loop
+    (`Axis_type.Loop`) runs within a thread and becomes neither. On the host an
+    iteration counts the operations estimated of it, at most a block's, which
+    bounds what a loop of loaded trips or a member whose gate skips it takes,
+    as both count whole. The launch splits over blocks, equal runs of those
+    operations: with iterations counted alike, a member of few heavy ones falls
+    to one thread, and a product of a 128 by 8192 matrix beside 400 sums takes
+    twice as long on a Core Ultra 5 235. The arguments of a launch are
     its members', each once, storage first; a variable a member's call binds
     in its slot is read from that slot, as a launch binds each name once, so
     members may bind one name to several values.
@@ -8723,8 +8729,14 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   searches each launch's members with the widths they ask for, in order, one
   at a time` and rune's `search.t`. Metal's cap: `test_launch`'s case
   of 512 one-element pieces on Metal and rune's Set of rows at 878 written
-  positions (`Row_sets.examples`). The rows `launch/host/*`, `launch/cuda/*`,
-  `launch/lower-256`, rune's `Cuda/cat-16-columns-of-exp-64x64`,
+  positions (`Row_sets.examples`). The members' work: the
+  Tolk_engine suite's `host programs in blocks › a launch's members each write
+  their values`, `loops bounded by a loaded value › a launch holds a loop
+  bounded by a loaded count` and their cases in instructions, `host programs in
+  blocks › a launch counts the blocks that the engine runs`, the Codegen suite's
+  `a host launch splits into blocks of its members' operations`, and the row
+  `launch/instructions/product-before-1600`. The rows `launch/host/*`,
+  `launch/cuda/*`, `launch/lower-256`, rune's `Cuda/cat-16-columns-of-exp-64x64`,
   `Cuda/products-of-one-vector` and `Cuda/products-of-one-input-512`, and norn's
   `nuts/schools/4` and `nuts/schools-density-cuda/4`. The estimates: the
   Codegen suite's `a launch's estimates are its members' summed`, on CUDA

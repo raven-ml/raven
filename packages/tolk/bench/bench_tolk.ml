@@ -80,16 +80,17 @@
    [launch] runs assemblies whose pieces' stores, of one state, run as one
    launch, on the host and on the first CUDA GPU: 64 alike pieces of 64 rows of
    [2^x], and 16 products of a [64; 1024] matrix and a vector, each piece a
-   reduce. [launch/instructions] runs them on the host as tolk's own machine
-   code, and a product of a [128; 8192] matrix before 1600 pieces of 64
-   elements. [launch/cuda/compile-256] runs NVRTC, past its cache, on the source
-   of the program that 256 alike such pieces run as, alike launches of CUDA's
-   most members. [launch/lower-256] lowers, for the host, the launch of 256
-   alike pieces up to its C, and [launch/instructions/lower-800] that of 800 up
-   to its instructions, which takes 3 times as long where each call is looked
-   for in the whole launch: the compile work that grows with the pieces.
-   [launch/split-1600] fits a launch of 1600 to what the host's programs hold,
-   which takes 25 times as long where each piece counts all the arguments
+   reduce. On the host it also runs a product of a [128; 8192] matrix before
+   1600 pieces of 64 elements, whose rows fall to one thread where a launch
+   counts iterations alike. [launch/instructions] runs these on the host as
+   tolk's own machine code. [launch/cuda/compile-256] runs NVRTC, past its
+   cache, on the source of the program that 256 alike such pieces run as, alike
+   launches of CUDA's most members. [launch/lower-256] lowers, for the host, the
+   launch of 256 alike pieces up to its C, and [launch/instructions/lower-800]
+   that of 800 up to its instructions, which takes 3 times as long where each
+   call is looked for in the whole launch: the compile work that grows with the
+   pieces. [launch/split-1600] fits a launch of 1600 to what the host's programs
+   hold, which takes 25 times as long where each piece counts all the arguments
    again. *)
 
 open Tolk
@@ -807,6 +808,14 @@ let launch_rows d =
         (fun run -> run ()))
     launch_cases
 
+(* The product and the pieces after it on the host, compiled [within] a
+   context. *)
+let product_before within =
+  let setup () = scheduled Rig.host (uneven "LAUNCH" ~n:1600) in
+  Thumper.bench_with_setup "product-before-1600"
+    ~setup:(fun () -> within setup)
+    (fun run -> run ())
+
 (* The call of the launch of [n] alike pieces, to split and lower for the host:
    its members' work and the launch's own grow with the pieces, the cost of a
    first compile before any compiler. *)
@@ -845,7 +854,7 @@ let launch_instructions () =
           row name (fun () -> assembly "LAUNCH" ~n ~width ~k))
         launch_cases
       @ [
-          row "product-before-1600" (fun () -> uneven "LAUNCH" ~n:1600);
+          product_before in_instructions;
           Thumper.bench_with_setup "lower-800"
             ~setup:(fun () -> (launch_kernel 800, in_instructions written))
             (fun (k, renderer) -> Codegen.linearize k renderer);
@@ -889,7 +898,8 @@ let cold_launches d =
 let launch device =
   Thumper.group "launch"
     [
-      Thumper.group "host" (launch_rows (fun () -> Rig.host));
+      Thumper.group "host"
+        (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
       Thumper.group "instructions" (launch_instructions ());
       gpu_group device "cuda" (fun open_device ->
           launch_rows open_device @ [ cold_launches open_device ]);
