@@ -36,7 +36,11 @@ guarantee.
   part outside its basis, `grade` and `sandwich` say what is dropped.
 - An element keeps the batch of its tensors when their parts vanish, so a
   result's shape follows from shapes alone.
-- `exp` uses series of seven terms below a squared half-angle of 0.05.
+- `Algebra.exp` is the exponential of the textbooks. The factor -1/2 between
+  a twist and its motion is written where a twist is meant.
+- `Algebra.with_series` computes a function whose closed form is 0 / 0 at
+  zero. Below 0.05 it is the function's power series. A comment beside each
+  count of terms states the error it leaves.
 
 ## Traps
 

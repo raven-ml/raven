@@ -468,9 +468,9 @@ let refusals =
             A.to_number v);
         refuse "to_number, floats alone" "Algebra.to_number: the element is"
           (fun () -> A.to_number (A.of_float 2.));
-        refuse "exp, a number" "Algebra.exp: a twist has no part on 1"
+        refuse "exp, a number" "Algebra.exp: an exponent has no part on 1"
           (fun () -> A.exp (twist []));
-        refuse "exp, a vector" "Algebra.exp: a twist has no part on e1"
+        refuse "exp, a vector" "Algebra.exp: an exponent has no part on e1"
           (fun () -> A.exp (twist [ A.E 1 ]));
         refuse "exp, the origin" "no part on e1^origin" (fun () ->
             A.exp (twist A.[ E 1; Origin ]));
@@ -480,21 +480,26 @@ let refusals =
             A.exp (twist A.[ E 1; E (-1) ]));
         refuse "exp, a negative square and infinity" "no part on e(-1)^infinity"
           (fun () -> A.exp (twist A.[ E (-1); Infinity ]));
-        refuse "exp, two planes" "Algebra.exp: a twist turns in one plane"
+        refuse "exp, two planes" "Algebra.exp: an exponent turns in one plane"
           (fun () -> A.exp A.(twist [ E 1; E 2 ] + twist [ E 3; E 4 ]));
+        refuse "exp, a turn of floats alone"
+          "Algebra.exp: the element is made of floats" (fun () ->
+            A.exp (A.blade A.[ E 1; E 2 ]));
+        refuse "exp, a shift of floats alone"
+          "Algebra.exp: the element is made of floats" (fun () ->
+            A.exp (A.blade A.[ E 1; Infinity ]));
       ]
       (fun (_, sub, f) -> raises_match (Exn.invalid_arg ~sub) f);
   ]
 
 (* The exponential *)
 
-(* The power series of [exp (-a / 2)], by the geometric product. *)
+(* The power series of [exp a], by the geometric product. *)
 let series a =
-  let u = A.(of_float (-0.5) * a) in
   let rec go n term sum =
     if n > 60 then sum
     else
-      let term = A.(of_float (1. /. Float.of_int n) * (term * u)) in
+      let term = A.(of_float (1. /. Float.of_int n) * (term * a)) in
       go (n + 1) term A.(sum + term)
   in
   go 1 (A.of_float 1.) (A.of_float 1.)
@@ -513,6 +518,11 @@ let velocities =
        (fun (x, y, z) -> Float.abs x +. Float.abs y +. Float.abs z > 0.1)
        vector)
     vector
+
+(* The motion after following a twist for one unit of time, and the exponent it
+   is the exponential of. *)
+let half v = A.(of_float (-0.5) * v)
+let motion v = A.exp (half v)
 
 (* Where the series ends, half an angle squared is 0.05. *)
 let angles =
@@ -535,19 +545,35 @@ let exponential =
     cases "exp is its power series" ~id:string_of_float angles (fun angle ->
         List.iter
           (fun axes ->
-            let a = row line (twist_of angle axes) in
+            let a = half (row line (twist_of angle axes)) in
             equal (near 1e-12) (floats_at (series a)) (floats_at (A.exp a)))
           [
             ((1., 0., 0.), (0., 0., 0.));
             ((0., 0., 1.), (1., 2., 3.));
             ((1., -2., 0.5), (0.3, 1., -2.));
           ]);
-    prop "exp of a drawn twist is its power series"
+    prop "exp of a drawn exponent is its power series"
       Gen.(pair (one_of [ float_range 0. 0.4; float_range 0.4 10. ]) velocities)
       (fun (angle, v) ->
         cover ~share:0.3 "in the series' range" (angle < 0.4);
-        let a = row line (twist_of angle v) in
+        let a = half (row line (twist_of angle v)) in
         equal (near 1e-10) (floats_at (series a)) (floats_at (A.exp a)));
+    prop "exp a * exp a is exp (2 a)"
+      Gen.(pair (one_of [ float_range 0. 0.2; float_range 0.2 5. ]) velocities)
+      (fun (angle, v) ->
+        cover ~share:0.3 "in the series' range" (angle < 0.2);
+        let a = row line (twist_of angle v) in
+        equal (near 1e-10)
+          (floats_at (A.exp A.(of_float 2. * a)))
+          (floats_at A.(exp a * exp a)));
+    test "the quarter turn of the textbooks" (fun () ->
+        let angle = A.of_number (Nx.scalar f64 (Float.pi /. 4.)) in
+        let turn = A.(exp (-(angle * blade [ E 1; E 2 ]))) in
+        let r = Float.sqrt 0.5 in
+        equal (near 1e-15) [| r; -.r |]
+          (floats (A.write [ []; A.[ E 1; E 2 ] ] turn));
+        equal (near 1e-15) [| 0.; 1.; 0. |]
+          (floats (moved turn (Nx.stack [ vec [ 1.; 0.; 0. ] ]))));
     test "exp in the plane, and of turns that share a vector" (fun () ->
         let one = A.of_number (Nx.scalar f64 1.) in
         let four = A.blades A.[ E 1; E 2; E 3; E 4; Infinity ] in
@@ -565,37 +591,32 @@ let exponential =
               - blade [ E 1; E 4 ]
               + blade [ E 4; Infinity ];
             ]);
-    test "a twist of floats is computed as one of tensors" (fun () ->
+    test "floats among tensors are computed as tensors" (fun () ->
+        let shift = row line [ 0.; 0.; 0.; 0.3; 1.; -2. ] in
         List.iter
           (fun angle ->
-            let twist = twist_of angle ((1., -2., 0.5), (0.3, 1., -2.)) in
-            let exact =
-              List.fold_left2
-                (fun a b c -> A.(a + (of_float c * blade b)))
-                (A.of_float 0.) line twist
-            in
-            let one = A.of_number (Nx.scalar f64 1.) in
-            equal (near 1e-15)
-              (floats_at (A.exp (row line twist)))
-              (floats_at A.(one * exp exact)))
+            let turn = A.(of_float angle * blade [ E 1; E 2 ]) in
+            equal (near 1e-14)
+              (floats_at (A.exp (row line [ 0.; 0.; angle; 0.3; 1.; -2. ])))
+              (floats_at A.(exp (turn + shift))))
           angles);
     test "a turn is counterclockwise and a shift is along its velocity"
       (fun () ->
-        let quarter = A.(of_float (Float.pi /. 2.) * blade [ E 1; E 2 ]) in
+        let quarter = row [ A.[ E 1; E 2 ] ] [ Float.pi /. 2. ] in
         equal (near 1e-12)
           [| 0.; 0.; 0.; 0.; 1.; 0.; -2.; 1.; 3. |]
-          (floats (moved (A.exp quarter) point));
+          (floats (moved (motion quarter) point));
         let shift = row line [ 0.; 0.; 0.; 4.; 5.; -6. ] in
         equal exactly
           [| 4.; 5.; -6.; 5.; 5.; -6.; 5.; 7.; -3. |]
-          (floats (moved (A.exp shift) point)));
+          (floats (moved (motion shift) point)));
     test "a line is the twist that turns about it" (fun () ->
         (* Half a turn about the line through (1, 0, 0) along z, whose moment is
            (1, 0, 0) × (0, 0, 1) = (0, -1, 0). *)
         let axis = row line [ 0.; 0.; 1.; 0.; -1.; 0. ] in
         equal (near 1e-12)
           [| 2.; 0.; 0.; 1.; 0.; 0.; 1.; -2.; 3. |]
-          (floats (moved (A.exp A.(of_float Float.pi * axis)) point)));
+          (floats (moved (motion A.(of_float Float.pi * axis)) point)));
   ]
 
 (* The mirror of the module's preamble *)
@@ -662,7 +683,7 @@ let planes =
 let formula x =
   let batch = List.init (Nx.ndim x - 1) (fun _ -> Nx.A) in
   let part a b basis = A.read basis (Nx.slice (batch @ [ Nx.R (a, b) ]) x) in
-  let m = A.exp (part 0 6 line) in
+  let m = motion (part 0 6 line) in
   let p = A.sandwich m (part 6 10 plane) in
   let l = A.sandwich (A.reverse m) (part 10 16 line) in
   let q = part 16 19 axes in
@@ -687,7 +708,7 @@ let differences f x =
   let step = Nx.mul_s (Nx.eye f64 n) h in
   Nx.div_s (Nx.sub (f (Nx.add x step)) (f (Nx.sub x step))) (2. *. h)
 
-let exp_loss x = Nx.sum (Nx.sin (A.write all (A.exp (A.read line x))))
+let exp_loss x = Nx.sum (Nx.sin (A.write all (motion (A.read line x))))
 
 let transformations =
   let at = cases ~id:string_of_float in
@@ -697,6 +718,32 @@ let transformations =
         equal (near 1e-8)
           (floats (differences loss x))
           (floats (Rune.grad' loss x)));
+    test "exp's second derivatives are right where its series ends" (fun () ->
+        (* The exponential of [t e12 + e3^infinity], whose terms commute, is
+           [(cos t + sin t e12) (1 + e3^infinity)]. Its series ends at a [t²] of
+           0.05, where five terms would leave 9e-14 of the value and 1e-10 of
+           the second derivative. *)
+        let f t =
+          A.(
+            write
+              [
+                []; [ E 1; E 2 ]; [ E 3; Infinity ]; [ E 1; E 2; E 3; Infinity ];
+              ]
+              (exp
+                 ((of_number t * blade [ E 1; E 2 ]) + blade [ E 3; Infinity ])))
+        in
+        let derivative f t = snd (Rune.jvp' f t (Nx.ones_like t)) in
+        List.iter
+          (fun t ->
+            let c = cos t and s = sin t and x = Nx.scalar f64 t in
+            let value = [| c; s; c; s |] in
+            equal ~msg:"value" (near 1e-15) value (floats (f x));
+            equal ~msg:"first" (near 1e-14) [| -.s; c; -.s; c |]
+              (floats (derivative f x));
+            equal ~msg:"second" (near 1e-13)
+              (Array.map Float.neg value)
+              (floats (derivative (derivative f) x)))
+          [ 0.; 1e-9; 1e-3; 0.1; 0.2236; 0.2237; 0.3; 1.; 3. ]);
     at "vmap is the batch" [ 0.; 1. ] (fun angle ->
         let xs = Nx.stack [ input angle; Nx.mul_s (input 1.) 0.5 ] in
         equal (near 1e-14)

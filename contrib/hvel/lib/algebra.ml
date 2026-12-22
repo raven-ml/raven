@@ -132,11 +132,10 @@ let product (c, x) (d, y) =
   | None, z | z, None -> (c *. d, z)
   | Some x, Some y -> (c *. d, Some (Nx.mul x y))
 
-let quotient (c, x) (d, y) =
-  match (x, y) with
-  | x, None -> (c /. d, x)
-  | None, Some y -> (c /. d, Some (Nx.recip y))
-  | Some x, Some y -> (c /. d, Some (Nx.div x y))
+(* [tensor ~like c] is [c] as a tensor, at [like]'s dtype and placement. *)
+let tensor ~like = function
+  | c, None -> Nx.scalar_like like c
+  | c, Some x -> scaled c x
 
 (* The floats are added among themselves, so that constants cancel exactly, and
    then to the tensors. Of these the positive ones come first: the sum starts
@@ -279,15 +278,16 @@ let read basis x =
   let part i (s, k) = (k, (s, Some (Nx.slice (batch @ [ Nx.I i ]) x))) in
   of_terms (Some (Array.sub shape 0 last, x)) (List.mapi part keys)
 
+let source_of ~by a =
+  match a.source with
+  | Some source -> source
+  | None -> invalid_argf "%s: the element is made of floats alone" by
+
 (* [numbers ~by a] is the function from a coefficient of [a] to its tensor over
    the batch of [a]. *)
 let numbers ~by a =
-  match a.source with
-  | None -> invalid_argf "%s: the element is made of floats alone" by
-  | Some (batch, like) -> (
-      function
-      | c, None -> Nx.broadcast_to batch (Nx.scalar_like like c)
-      | c, Some x -> Nx.broadcast_to batch (scaled c x))
+  let batch, like = source_of ~by a in
+  fun c -> Nx.broadcast_to batch (tensor ~like c)
 
 let write basis a =
   let by = "Hvel.Algebra.write" in
@@ -313,17 +313,27 @@ let to_number a =
   let scalar = Blades.find_opt [] a.parts in
   numbers ~by a (Option.value scalar ~default:(0., None))
 
+(* Functions with a series at zero *)
+
+let series_below = 0.05
+
+(* Each branch reads an argument it is finite at, since the derivative of a
+   choice is NaN where that of the branch not taken is infinite. *)
+let with_series x terms closed =
+  let below = Nx.less_s x series_below in
+  let small = Nx.where below x (Nx.zeros_like x) in
+  let large = Nx.where below (Nx.full_like x series_below) x in
+  let add term sum = Nx.add_s (Nx.mul small sum) term in
+  let series = List.fold_right add terms (Nx.zeros_like x) in
+  Nx.where below series (closed large)
+
 (* The exponential *)
 
-let apply on_float on_tensor = function
-  | c, None -> (on_float c, None)
-  | c, Some x -> (1., Some (on_tensor (scaled c x)))
-
-(* Below this [h²] the functions of [turning] are their series in [h²]. The
-   closed forms lose the third's digits as [h] nears zero, and the derivative of
-   the square root is infinite there. Seven terms leave the second derivatives
-   at float64's rounding. *)
-let series_below = 0.05
+(* The terms of each series of [turning], enough for second derivatives in
+   float64. The largest error is that of the second derivative of [cos h] by
+   [h²]. The first term left out adds at most 42 · 0.05⁵ / 14! = 1.5e-16 to it,
+   1.8e-15 of its value. Five terms would leave 8.3e-9 of it. *)
+let turning_terms = 7
 
 (* [turning x], for [x = h²], is [cos h], [sin h / h] and [(sin h / h - cos h) /
    2h²]. *)
@@ -331,71 +341,61 @@ let turning x =
   let rec factorial n =
     if n = 0 then 1. else Float.of_int n *. factorial (n - 1)
   in
-  let series coefficient x =
-    let term k =
-      let s = if k mod 2 = 0 then 1. else -1. in
-      (s *. coefficient k, None)
-    in
-    let add term rest = sum [ product x rest; term ] in
-    List.fold_right add (List.init 7 term) (0., None)
+  let alternating c =
+    let term k = if k mod 2 = 0 then c k else -.c k in
+    List.init turning_terms term
   in
-  (* Each branch reads an argument it is finite at, since the derivative of a
-     choice is NaN where that of the branch not taken is infinite. *)
-  let small, large, choose =
-    match x with
-    | c, None -> (x, x, fun a b -> if c < series_below then a else b)
-    | c, Some x ->
-        let x = scaled c x in
-        let below = Nx.less_s x series_below in
-        let tensor (c, y) =
-          match y with None -> Nx.full_like x c | Some y -> scaled c y
-        in
-        let choose a b = (1., Some (Nx.where below (tensor a) (tensor b))) in
-        let zero = (0., None) and one = (1., None) and x = (1., Some x) in
-        (choose x zero, choose one x, choose)
+  let cos_h =
+    with_series x
+      (alternating (fun k -> 1. /. factorial (2 * k)))
+      (fun x -> Nx.cos (Nx.sqrt x))
   in
-  let h = apply sqrt Nx.sqrt large in
-  let cos_h = apply cos Nx.cos h in
-  let sinc_h = quotient (apply sin Nx.sin h) h in
+  let sinc_h =
+    with_series x
+      (alternating (fun k -> 1. /. factorial ((2 * k) + 1)))
+      (fun x ->
+        let h = Nx.sqrt x in
+        Nx.div (Nx.sin h) h)
+  in
   let third =
-    quotient
-      (sum [ sinc_h; product (-1., None) cos_h ])
-      (product (2., None) large)
+    with_series x
+      (alternating (fun k -> Float.of_int (k + 1) /. factorial ((2 * k) + 3)))
+      (fun x -> Nx.div (Nx.sub sinc_h cos_h) (Nx.mul_s x 2.))
   in
-  ( choose (series (fun k -> 1. /. factorial (2 * k)) small) cos_h,
-    choose (series (fun k -> 1. /. factorial ((2 * k) + 1)) small) sinc_h,
-    choose
-      (series (fun k -> Float.of_int (k + 1) /. factorial ((2 * k) + 3)) small)
-      third )
+  (cos_h, sinc_h, third)
 
-(* Let [u] be [-a / 2]. Its square is [q - h²], where [h] is a number and [q = u
-   ∧ u] holds infinity, so that [q² = 0]. As [q] commutes with [u], a function
-   [f] of the square is [f (-h²) + q f' (-h²)]. The exponential of [u] is [cosh
-   r + u sinh r / r] for [r² = u²], two functions of the square, and their
-   values and derivatives at [-h²] are those of [turning]. *)
+(* The square of [a] is [q - h²], where [h] is a number and [q = a ∧ a] holds
+   infinity, so that [q² = 0]. As [q] commutes with [a], a function [f] of the
+   square is [f (-h²) + q f' (-h²)]. The exponential of [a] is [cosh r + a sinh
+   r / r] for [r² = a²], two functions of the square, and their values and
+   derivatives at [-h²] are those of [turning]. *)
 let exp a =
   let by = "Hvel.Algebra.exp" in
   (* The keys are increasing, so the second [E] is positive as the first is. *)
-  let in_twist = function [ E i; (E _ | Infinity) ] -> i > 0 | _ -> false in
-  let others = select (fun k -> not (in_twist k)) a in
+  let allowed = function [ E i; (E _ | Infinity) ] -> i > 0 | _ -> false in
+  let others = select (fun k -> not (allowed k)) a in
   if not (Blades.is_empty others.parts) then
-    invalid_argf "%s: a twist has no part on %a" by pp_blades others.parts;
+    invalid_argf "%s: an exponent has no part on %a" by pp_blades others.parts;
   let times keep a b = multiply ~by ~keep a b in
   let of_grade n _ _ k = List.length k = n in
   let turn = select (fun k -> not (List.mem Infinity k)) a in
   let twice = times outer turn turn in
   if not (Blades.is_empty twice.parts) then
-    invalid_argf "%s: a twist turns in one plane, this one has %a" by pp_blades
-      twice.parts;
-  let u = scale (-0.5) a and q = scale 0.25 (times outer a a) in
-  let h2 =
-    Blades.find_opt [] (scale (-0.25) (times (of_grade 0) turn turn)).parts
-  in
-  let cos_h, sinc_h, third = turning (Option.value h2 ~default:(0., None)) in
-  let number = scalar a.source and ( + ) = add ~by in
-  number cos_h
-  + times outer (number sinc_h) (u + scale 0.5 q)
-  + times outer (number third) (times (of_grade 2) u q)
+    invalid_argf "%s: an exponent turns in one plane, this one has %a" by
+      pp_blades twice.parts;
+  let _, like = source_of ~by a in
+  let number c = scalar a.source c and ( + ) = add ~by in
+  if Blades.is_empty turn.parts then number (1., None) + a
+  else
+    let h2 = neg (times (of_grade 0) turn turn) in
+    (* It has no part where the squares of floats underflow. *)
+    let h2 = Option.value (Blades.find_opt [] h2.parts) ~default:(0., None) in
+    let cos_h, sinc_h, third = turning (tensor ~like h2) in
+    let number x = number (1., Some x) in
+    let q = times outer a a in
+    number cos_h
+    + times outer (number sinc_h) (a + scale 0.5 q)
+    + times outer (number third) (times (of_grade 2) a q)
 
 (* Printing *)
 

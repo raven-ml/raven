@@ -224,17 +224,22 @@ module Algebra : sig
       gives four times the result. *)
 
   val exp : ('b, 'd) t -> ('b, 'd) t
-  (** [exp a] is the exponential of [-a / 2], for a {e twist} [a]. It is the
-      motion after following [a] for one unit of time. A part of [a] on
-      [[E i; E j]] is an angular velocity, in radians, that turns [E i] towards
-      [E j]. A part on [[E i; Infinity]] is the velocity along [E i] of the
-      point at the origin. The element of a line is the twist that turns about
-      it by one radian. The exponent has half of [a] since {!sandwich}
-      multiplies by the motion twice. The derivative of [exp] is finite at the
-      zero twist too.
+  (** [exp a] is the exponential [1 + a + a * a / 2 + …] of an [a] whose parts
+      are on blades [[E i; E j]] and [[E i; Infinity]].
+
+      For a {e twist} [v], [exp (of_float (-0.5) * v)] is the motion after
+      following [v] for one unit of time. A part of [v] on [[E i; E j]] is an
+      angular velocity, in radians, that turns [E i] towards [E j]. A part on
+      [[E i; Infinity]] is the velocity along [E i] of the point at the origin.
+      The element of a line is the twist that turns about it by one radian. The
+      half is there since {!sandwich} multiplies by the motion twice, and
+      without the minus sign the motion is the inverse.
+
+      The derivatives of [exp] are finite at zero too.
 
       Raises [Invalid_argument] if [a] has a part on any other blade or on one
       that holds an [E i] of square -1. Raises [Invalid_argument] if [a] turns
       in two planes that share no vector, as [[E 1; E 2]] and [[E 3; E 4]] do,
-      which takes four dimensions. *)
+      which takes four dimensions. Raises [Invalid_argument] if [a] is made of
+      floats alone. {!of_number} takes a constant angle at a dtype. *)
 end
