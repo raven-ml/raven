@@ -276,7 +276,9 @@ static void ht_clear(struct ht *mf, const uint8_t *buf, size_t from,
 /* [rebase t s n generic] writes to [t] the [n] entries at [s] moved down
    by WSIZE. SSE2, the x86-64 baseline, subtracts with saturation 8
    entries an instruction; with [generic], the scalar loop gives the same
-   values, which the tests hold. */
+   values, which the tests hold. One loop in place over 16-bit values, which
+   compilers vectorize, could replace both, but with clang on x86-64 it
+   slows level 1 by 5.4 % on columns. */
 static void rebase(mpos *t, const mpos *s, size_t n, bool generic) {
 #if defined(__SSE2__)
   /* Adding -32768 with signed saturation in 16-bit lanes is the scalar
