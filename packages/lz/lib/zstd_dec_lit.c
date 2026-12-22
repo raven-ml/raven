@@ -33,6 +33,7 @@ static const char no_tree[] = "Treeless_Literals_Block with no Huffman tree";
 static const char tree_past[] = "Huffman_Tree_Description past Compressed_Size";
 static const char big_weight[] = "Huffman Weight above 11";
 static const char no_code[] = "Huffman weights complete to no prefix code";
+static const char no_least[] = "Huffman weights without a weight of 1";
 static const char weights_zero[] = "Huffman weights' bitstream ends in a 0 byte";
 static const char weights_inexact[] = "Huffman weights' bitstream not read exactly";
 static const char jump_past[] = "Jump_Table past Total_Streams_Size";
@@ -91,6 +92,8 @@ static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
 /* Section 4.2.1: the tree description at [s], FSE-coded or as 4-bit
    fields, into the single-symbol table. The last symbol's weight
    completes the weights to a power of two, which gives the longest code.
+   A symbol of that length has weight 1, and weights without one are
+   refused as the reference's zstd_compression_format.md asks.
    It is the description's size, or 0 with [f] set at an offset from
    [s]: a weight above 11 at its byte, a description that builds no
    prefix code at its first. */
@@ -131,6 +134,7 @@ static size_t huf_table(uint16_t *t, const uint8_t *s, size_t n,
   w[count] = (uint8_t)(lz_high32(rest) + 1);
   rank[w[count]]++;
   count++;
+  if (rank[1] == 0) return refused(f, 0, no_least);
 
   /* Codes are given in increasing weight, then symbol, from the all-zero
      code: the cells of weight w start after those of every lower weight. */

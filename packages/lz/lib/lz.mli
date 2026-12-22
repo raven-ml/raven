@@ -490,39 +490,38 @@ end
     size of at most 4 MiB.
 
     A decode refuses:
-    {ul
-    {- a Magic_Number of neither a frame nor a skippable frame, at the
-       first byte where no frame begins;}
-    {- a reserved Frame_Header_Descriptor bit, Block_Type or
-       Symbol_Compression_Modes bits;}
-    {- a Block_Size or Regenerated_Size above Block_Maximum_Size, the
-       smaller of the window size and 128 KiB;}
-    {- a literals or sequences section, Huffman tree or FSE table
-       description that runs past its block;}
-    {- a Regenerated_Size of 1, 2 or 5 literals in four streams, a
-       Compressed_Size too small for its streams, or a Jump_Table past
-       Total_Streams_Size;}
-    {- a Treeless_Literals_Block or Repeat_Mode with no earlier table;}
-    {- a Huffman Weight above 11, or weights that complete to no prefix
-       code of at most 11 bits;}
-    {- an Accuracy_Log above the format's limit, probabilities past the
-       alphabet, or an RLE_Mode symbol above its code's maximum;}
-    {- bytes after a Number_of_Sequences of 0;}
-    {- a sequence whose offset is 0, above Window_Size or before the
-       frame's start, whose Literals_Length passes the literals, or whose
-       output passes Block_Maximum_Size;}
-    {- a Huffman-coded or sequences bitstream whose last byte is 0, at that
-       byte, or that is not read exactly to its start;}
-    {- an FSE-coded Huffman weights bitstream whose last byte is 0, at that
-       byte, or that ends before its two states are read or yields more
-       than 255 weights, at its first byte;}
-    {- a Frame_Content_Size or Content_Checksum that does not match the
-       frame's decoded bytes.}}
-    A field that would begin past its block's end is at the block's last
-    byte, or at the block header's last byte when the block is empty. A
-    frame naming a dictionary is [Unsupported] at its Dictionary_ID.
-    Output a Zstandard block asks for past [dst]'s end is [Too_long] at the
-    block's header. *)
+    - a Magic_Number of neither a frame nor a skippable frame, at the first byte
+      where no frame begins;
+    - a reserved Frame_Header_Descriptor bit, Block_Type or
+      Symbol_Compression_Modes bits;
+    - a Block_Size or Regenerated_Size above Block_Maximum_Size, the smaller of
+      the window size and 128 KiB;
+    - a literals or sequences section, Huffman tree or FSE table description
+      that runs past its block;
+    - a Regenerated_Size of 1, 2 or 5 literals in four streams, a
+      Compressed_Size too small for its streams, or a Jump_Table past
+      Total_Streams_Size;
+    - a Treeless_Literals_Block or Repeat_Mode with no earlier table;
+    - a Huffman Weight above 11, or weights that hold no 1 or complete to no
+      prefix code of at most 11 bits;
+    - an Accuracy_Log above the format's limit, probabilities past the alphabet,
+      or an RLE_Mode symbol above its code's maximum;
+    - bytes after a Number_of_Sequences of 0;
+    - a sequence whose offset is 0, above Window_Size or before the frame's
+      start, whose Literals_Length passes the literals, or whose output passes
+      Block_Maximum_Size;
+    - a Huffman-coded or sequences bitstream whose last byte is 0, at that byte,
+      or that is not read exactly to its start;
+    - an FSE-coded Huffman weights bitstream whose last byte is 0, at that byte,
+      or that ends before its two states are read or yields more than 255
+      weights, at its first byte;
+    - a Frame_Content_Size or Content_Checksum that does not match the frame's
+      decoded bytes.
+
+    A field that would begin past its block's end is at the block's last byte,
+    or at the block header's last byte when the block is empty. A frame naming a
+    dictionary is [Unsupported] at its Dictionary_ID. Output a Zstandard block
+    asks for past [dst]'s end is [Too_long] at the block's header. *)
 module Zstd : sig
   val decode : bigbytes -> bigbytes -> (progress, error) result
   (** [decode src dst] decodes every frame of [src] ({!section-decoding}),

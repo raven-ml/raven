@@ -507,7 +507,7 @@ let literals =
             (String.sub "\x02\x00\x01\x02" 0 n));
       (* Compressed_Size, from bit 14 of the header, in byte 10. *)
       test "a Compressed_Size past the block is Malformed at it" (fun () ->
-          let lits = huffman 4 (direct [ 2; 2; 2 ]) "\x1B\x01" in
+          let lits = huffman 4 (direct [ 1; 1; 1 ]) "\x1B\x01" in
           malformed ~field:"Compressed_Size" ~at:10
             (windowed 0
             ^ compressed (String.sub lits 0 (String.length lits - 1))));
@@ -535,15 +535,17 @@ let literals =
         ~id:(fun (n, _) -> n)
         [
           ("weights that complete to no power of 2", [ 3; 1 ]);
-          ("codes longer than 11 bits", [ 11; 11 ]);
+          ("codes longer than 11 bits", [ 1; 11; 11 ]);
+          ("no weight of 1", [ 2; 2; 2 ]);
+          ("a single weight, above 1", [ 2 ]);
         ]
         (fun (_, ws) -> malformed ~at:12 (frame (huffman 4 (direct ws) "\x01")));
-      test "weights complete to a code without a weight of 1" (fun () ->
-          (* Weights 2, 2, 2 complete with a fourth 2: four 2-bit codes, 00 to
+      test "weights complete to a code of equal lengths" (fun () ->
+          (* Weights 1, 1, 1 complete with a fourth 1: four 2-bit codes, 00 to
              11 by symbol. The stream reads them from its last byte, after the
              end mark: 00 01 10 11. *)
           decodes
-            (frame (huffman 4 (direct [ 2; 2; 2 ]) "\x1B\x01"))
+            (frame (huffman 4 (direct [ 1; 1; 1 ]) "\x1B\x01"))
             "\x00\x01\x02\x03");
       test "an FSE description past its section is Malformed at its first byte"
         (fun () ->
@@ -578,14 +580,14 @@ let literals =
                   (le 2 3 ^ le 2 3 ^ le 2 3 ^ String.make 4 '\x01'))));
       test "a Huffman stream whose last byte is 0 is Malformed at that byte"
         (fun () ->
-          (* The stream "\x1B\x01" of the weights 2, 2, 2 above, its end mark
+          (* The stream "\x1B\x01" of the weights 1, 1, 1 above, its end mark
              cleared: the stream is at 15 and 16. *)
-          malformed ~at:16 (frame (huffman 4 (direct [ 2; 2; 2 ]) "\x1B\x00")));
+          malformed ~at:16 (frame (huffman 4 (direct [ 1; 1; 1 ]) "\x1B\x00")));
       test "a Huffman stream not read to its start is Malformed at it"
         (fun () ->
           (* The stream of four 2-bit codes above, for 3 literals: 2 bits are
              left. *)
-          malformed ~at:15 (frame (huffman 3 (direct [ 2; 2; 2 ]) "\x1B\x01")));
+          malformed ~at:15 (frame (huffman 3 (direct [ 1; 1; 1 ]) "\x1B\x01")));
     ]
 
 (* Sequences *)
