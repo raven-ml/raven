@@ -872,6 +872,28 @@ let by_comparisons ?(of_ = held) dt dt' lanes =
     sizes = [ (1, dt, of_ dt); (2, dt', of_ dt'); (3, Int32, n) ];
   }
 
+(* The sums of the squares of 16 runs of [terms] elements, one run after
+   another, all at once. *)
+let runs_summed terms dt =
+  let n = 16 in
+  let i = range n and j = range ~axis:1 terms in
+  let x = at (buffer 1 (n * terms) dt) Ops.O.((i * int terms) + j) in
+  {
+    name = Format.asprintf "squares of runs of %d %a summed" terms Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 0 n; upcast 1 0 ]
+        "runs_summed"
+        [
+          Ops.end_
+            (Ops.store
+               (at (buffer 0 n dt) i)
+               (Ops.reduce (Ops.mul x x) Add [ j ]))
+            [ i ];
+        ];
+    sizes = [ (1, dt, n * terms) ];
+  }
+
 (* Integers of 64 bits as [into], chosen by comparisons of them. *)
 let chosen_as into =
   let n = 16 in
@@ -1287,6 +1309,11 @@ let kernels =
           ])
         Dtype.[ Int8; Uint8; Int16; Int32; Float16; Float32 ];
       List.map by_a_lone_comparison Dtype.[ Float32; Float64; Int16; Uint8 ];
+      List.concat_map
+        (fun terms ->
+          List.map (runs_summed terms)
+            Dtype.[ Float32; Float64; Int32; Int64; Uint8 ])
+        [ 2; 4 ];
       List.map chosen_as Dtype.[ Int32; Uint16; Int8; Float32; Float64 ];
       (let compared = Dtype.[ Float64; Int64; Float32; Int32; Int16; Uint8 ] in
        let pairs = List.concat_map (fun a -> List.map (by_halves a) compared) in

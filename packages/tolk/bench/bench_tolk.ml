@@ -347,6 +347,7 @@ let instruction_kernels =
     "sin_wide";
     "invert_permutation";
     "first_row";
+    "squared_norms";
     "take_or_own";
     "row_sums";
     "sum_of_matmuls";

@@ -1488,7 +1488,7 @@ module Make () : S = struct
             let ways =
               match Ops.dedup_nodes (permuted_from w lanes) with
               | [ _ ] -> [ shuffled; permuted ]
-              | _ -> [ zipped; shuffled; permuted ]
+              | _ -> [ zipped; shuffled; across; permuted ]
             in
             match List.find_map (fun way -> way dt w lanes) ways with
             | Some u -> u
@@ -1519,6 +1519,18 @@ module Make () : S = struct
         in
         if alike then shuffle dt w 256 low else None
     | _ -> None
+
+  (* The vector of [lanes] that fill a register where one instruction gives it
+     with its second and third quarters exchanged, as the low halves of the
+     elements of two vectors are. *)
+  and across dt w lanes =
+    let n = List.length lanes in
+    if n * w < 8 * vector_bytes then None
+    else
+      let quarter i = List.take (n / 4) (List.drop (i * n / 4) lanes) in
+      let order = [ 0; 2; 1; 3 ] in
+      let exchange v = ins dt vpermq [ v; picks order ] in
+      Option.map exchange (shuffled dt w (List.concat_map quarter order))
 
   (* The vector of [bits] bits in which every 16 bytes pick [lanes] from their
      own 16 bytes of the sources. *)
