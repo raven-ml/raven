@@ -69,6 +69,8 @@ let reals =
     ("ndtr", One { f1 = Nx.ndtr });
     ("log_ndtr", One { f1 = Nx.log_ndtr });
     ("ndtri", One { f1 = Nx.ndtri });
+    ("logit_ndtr", One { f1 = Nx.logit_ndtr });
+    ("logit_ndtri", One { f1 = Nx.logit_ndtri });
     ("lgamma", One { f1 = Nx.lgamma });
     ("digamma", One { f1 = Nx.digamma });
     ("i0e", One { f1 = Nx.i0e });
@@ -82,10 +84,14 @@ let reals =
     ("log_gammainc", Two { f2 = Nx.log_gammainc });
     ("gammaincinv", Two { f2 = Nx.gammaincinv });
     ("gammainccinv", Two { f2 = Nx.gammainccinv });
+    ("logit_gammainc", Two { f2 = Nx.logit_gammainc });
+    ("logit_gammaincinv", Two { f2 = Nx.logit_gammaincinv });
     ("betainc", Three { f3 = Nx.betainc });
     ("betaincc", Three { f3 = Nx.betaincc });
     ("log_betainc", Three { f3 = Nx.log_betainc });
     ("betaincinv", Three { f3 = Nx.betaincinv });
+    ("logit_betainc", Three { f3 = Nx.logit_betainc });
+    ("logit_betaincinv", Three { f3 = Nx.logit_betaincinv });
   ]
 
 let complexes =

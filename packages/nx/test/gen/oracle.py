@@ -445,42 +445,71 @@ def root(f, start, rising, width):
     return r
 
 
+def smaller_tail(p, upper):
+    """The logarithm of the smaller tail of a probability p of the lower tail,
+    or of the upper where upper, and whether it is the upper one."""
+    return (mpmath.log(p), upper) if p <= 0.5 else (mpmath.log(1 - p), not upper)
+
+
+def smaller_tail_of_odds(h):
+    """smaller_tail of the lower tail whose log odds are h."""
+    return -mpmath.log1p(mpmath.exp(abs(h))), h > 0
+
+
 @cached
-def igamma_quantile(a, p, upper):
-    """x with P(a, x) = p, or Q(a, x) = p where upper, for a > 0 and p in (0,
-    1): the root in log x of the smaller tail's logarithm against log p."""
-    a, p = exact(a), exact(p)
-    small, tail = (p, upper) if p <= 0.5 else (1 - p, not upper)
-    target = mpmath.log(small)
+def igamma_log_quantile(a, target, upper):
+    """log x where log P(a, x), or log Q(a, x) where upper, is target, for a >
+    0: the root in log x."""
+    a = exact(a)
 
     def f(y):
         with mp.workprec(mp.prec + 32):
-            return igamma(a, mpmath.exp(y))[1 if tail else 0] - target
+            return igamma(a, mpmath.exp(y))[1 if upper else 0] - target
     # log x spreads over about 1 / sqrt(a) about log a.
-    return mpmath.exp(root(f, mpmath.log(a), not tail, min(1, 1 / mpmath.sqrt(a))))
+    return root(f, mpmath.log(a), not upper, min(1, 1 / mpmath.sqrt(a)))
+
+
+def igamma_quantile(a, p, upper):
+    """x with P(a, x) = p, or Q(a, x) = p where upper, for a > 0 and p in (0,
+    1)."""
+    return mpmath.exp(igamma_log_quantile(a, *smaller_tail(exact(p), upper)))
 
 
 @cached
-def beta_quantile_logit(a, b, p, upper):
-    """z = log (x / (1 - x)) with I_x(a, b) = p, or 1 - I_x(a, b) = p where
-    upper, for a, b > 0 and p in (0, 1): the root of the smaller tail's
-    logarithm against log p. Equal shapes have their median at z = 0, by
-    symmetry, where tiny ones leave the tail too flat for a root to resolve."""
-    a, b, p = exact(a), exact(b), exact(p)
-    if a == b and p == 0.5:
-        return mpf(0)
-    small, tail = (p, upper) if p <= 0.5 else (1 - p, not upper)
-    target = mpmath.log(small)
+def beta_logit_quantile(a, b, target, upper):
+    """z = log (x / (1 - x)) where log I_x(a, b), or log (1 - I_x(a, b)) where
+    upper, is target, for a, b > 0: the root in z."""
+    a, b = exact(a), exact(b)
 
     def f(z):
         with mp.workprec(mp.prec + 32):
-            return beta_logit(a, b, z)[1 if tail else 0] - target
+            return beta_logit(a, b, z)[1 if upper else 0] - target
     # z spreads over about sqrt(1/a + 1/b) about log (a / b).
-    return root(f, mpmath.log(a) - mpmath.log(b), not tail, min(1, mpmath.sqrt(1 / a + 1 / b)))
+    return root(f, mpmath.log(a) - mpmath.log(b), not upper, min(1, mpmath.sqrt(1 / a + 1 / b)))
+
+
+def beta_quantile_logit(a, b, p, upper):
+    """beta_logit_quantile where I_x(a, b) is p in (0, 1), or 1 - I_x(a, b)
+    where upper. Equal shapes have their median at z = 0, by symmetry, where
+    tiny ones leave the tail too flat for a root to resolve."""
+    if a == b and p == 0.5:
+        return mpf(0)
+    return beta_logit_quantile(a, b, *smaller_tail(exact(p), upper))
 
 
 def beta_quantile(a, b, p, upper):
     return sigmoid(beta_quantile_logit(a, b, p, upper))
+
+
+def ndtri_log(target):
+    """The x with log Phi(x) = target."""
+    def f(x):
+        with mp.workprec(mp.prec + 32):
+            return log_ndtr(x) - target
+    # Far out Phi(x) is near e^(-x^2/2), and past 2^100 a unit in x moves its
+    # logarithm by less than the working precision.
+    start = mpmath.sqrt(-2 * target)
+    return root(f, -start, True, max(1, start * mpf(2) ** -100))
 
 
 def ndtri(p):
@@ -488,14 +517,19 @@ def ndtri(p):
     p = mpf(p)
     if p == 0.5:
         return mpf(0)
-    small = min(p, 1 - p)
-    target = mpmath.log(small)
-
-    def f(x):
-        with mp.workprec(mp.prec + 32):
-            return log_ndtr(x) - target
-    x = root(f, mpf(-1), True, mpf(1))
+    x = ndtri_log(mpmath.log(min(p, 1 - p)))
     return x if p < 0.5 else -x
+
+
+def logit_ndtri(h):
+    """The standard normal's quantile at the log odds h, whose digits near 0
+    the smaller tail holds beside log 2: the root is at the precision that
+    keeps them."""
+    if h == 0:
+        return mpf(0)
+    with mp.workprec(mp.prec + max(0, -int(mpmath.log(abs(h), 2))) + 8):
+        x = ndtri_log(smaller_tail_of_odds(h)[0])
+    return x if h < 0 else -x
 
 
 # The others
@@ -508,7 +542,7 @@ def log_ndtr(x):
         h = x * x / 2
         return -h + mpmath.log(mpmath.hyperu(0.5, 0.5, h) / (2 * mpmath.sqrt(mpmath.pi)))
     if x > 0:
-        return mpmath.log1p(-mpmath.ncdf(-x))
+        return mpmath.log1p(-mpmath.exp(log_ndtr(-x)))
     return mpmath.log(mpmath.ncdf(x))
 
 

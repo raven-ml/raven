@@ -3,8 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* The derivatives of nx's incomplete gamma and its quantiles, against goldens
-   of their exact values. *)
+(* The derivatives of nx's incomplete gamma, its log odds and its quantiles,
+   against goldens of their exact values. *)
 
 open Windtrap
 open Special
@@ -85,6 +85,85 @@ let lower_quantile_grads =
 let upper_quantile_grads =
   quantile_grads "gammainccinv" "gammainccinv_qq" { b = Nx.gammainccinv }
 
+(* The log odds and their inverse, compiled as one program. *)
+let odds_grads =
+  let g v =
+    let s = Nx.Ptree.(pair tensor tensor) in
+    let grad { b } = Rune.grad s (fun (a, x) -> Nx.sum (b a x)) in
+    let (ga, gx), (ha, hh) =
+      Rune.jit
+        Nx.Ptree.(s @-> returns (pair s s))
+        (fun p ->
+          (grad { b = Nx.logit_gammainc } p, grad { b = Nx.logit_gammaincinv } p))
+        (v.(0), v.(1))
+    in
+    [| ga; gx; ha; hh |]
+  in
+  joint
+    [
+      "logit_gammainc_a";
+      "logit_gammainc_x";
+      "logit_gammaincinv_a";
+      "logit_gammaincinv_h";
+    ]
+    { g }
+
+(* The slope of the lower tail far below its mean, [log P = a log x - log Γ(a +
+   1) - x a / (a + 1) + ...]: the log odds' is [a / x] in [x] and [log x - ψ(a +
+   1)] in [a], here where [x] is so small that the series' terms underflow. *)
+let gamma_far_slopes =
+  Windtrap.cases "the log odds' slopes far below the mean"
+    ~id:(fun (a, x, _) -> Printf.sprintf "(%h, %h)" a x)
+    [
+      (1e5, 1e-300, 0x1.7069ed268444fp+3);
+      (0x1p20, 1e-300, 0x1.bb9d3ceb8c840p+3);
+      (0x1p20, 0x1p-1000, 0x1.bb9d3ceb8c840p+3);
+      (1e3, 1e-303, 0x1.ba20da666ef57p+2);
+    ]
+    (fun (a, x, digamma) ->
+      let ga, gx =
+        Rune.grad
+          Nx.Ptree.(pair tensor tensor)
+          (fun (a, x) -> Nx.logit_gammainc a x)
+          (Nx.scalar Nx.float64 a, Nx.scalar Nx.float64 x)
+      in
+      let tol = float_rel ~rel:0x1p-40 ~abs:0. in
+      equal ~msg:"in x" tol (a /. x) (Nx.item [] gx);
+      equal ~msg:"in a" tol (Stdlib.log x -. digamma) (Nx.item [] ga))
+
+(* At a shape so small that the quantile underflows, [log P = a log x - log Γ(a
+   + 1)], so that [log x]'s slope in the log odds is [(1 - p) / a]. An ulp of
+   [log x] there is more than 1. *)
+let quantile_tiny_shape =
+  let slope (type b) (dt : (float, b) Nx.dtype) ~rel a =
+    let a = Nx.scalar dt a in
+    List.iter
+      (fun h ->
+        let g = Rune.grad' (Nx.logit_gammaincinv a) (Nx.scalar dt h) in
+        let q = 1. /. (1. +. Stdlib.exp h) in
+        equal (float_rel ~rel ~abs:0.) (q /. Nx.item [] a) (Nx.item [] g))
+      [ -3.; 0.1; 2. ]
+  in
+  test "the quantile's slope at tiny shapes" (fun () ->
+      List.iter (slope Nx.float32 ~rel:0x1p-15) [ 1e-8; 1e-14; 1e-30 ];
+      List.iter (slope Nx.float64 ~rel:0x1p-44) [ 1e-14; 1e-17; 1e-30 ])
+
+(* At float16 [x / a] falls below the least normal float from [x = 1/16] at [a =
+   1000], where a compiled kernel may flush it to 0. *)
+let gamma_far_float16 =
+  test "a compiled float16 keeps the log odds far below the mean" (fun () ->
+      Rune_support.Compiled.here ();
+      let xs = [| 0x1p-3; 0x1p-6; 0x1p-12; 0x1p-20; 0x1p-24 |] in
+      let odds (type b) (dt : (float, b) Nx.dtype) run =
+        let x = Nx.create dt [| 5 |] xs in
+        run (fun x -> Nx.logit_gammainc (Nx.full_like x 1000.) x) x
+      in
+      let exact = odds Nx.float64 (fun f x -> f x) in
+      equal
+        (array (float_rel ~rel:0x1p-10 ~abs:0.))
+        (Nx.to_array exact)
+        (read (odds Nx.float16 (fun f x -> Rune.jit' f x))))
+
 let incomplete_gamma_derivatives =
   (* Read in the smaller tail [m = min (p, 1 - p)], as the scale's [κ] is. *)
   let gammaincinv_p args =
@@ -108,6 +187,14 @@ let incomplete_gamma_derivatives =
          partials2 ("log_gammaincc_a", in_a)
            ("log_gammaincc_x", near_zeros)
            { b = Nx.log_gammaincc } upper_gamma_grads;
+         partials2 ("logit_gammainc_a", in_a)
+           ("logit_gammainc_x", everywhere (Ulps 64))
+           { b = Nx.logit_gammainc } odds_grads;
+         partials2
+           ("logit_gammaincinv_a", in_shape)
+           ("logit_gammaincinv_h", in_odds)
+           { b = Nx.logit_gammaincinv }
+           odds_grads;
          partials2
            ("gammaincinv_a", inverse_a)
            ("gammaincinv_p", gammaincinv_p)
@@ -148,4 +235,10 @@ let gamma_inverse_second =
 let () =
   exit
     (run "rune special gamma"
-       [ incomplete_gamma_derivatives; gamma_inverse_second ])
+       [
+         incomplete_gamma_derivatives;
+         quantile_tiny_shape;
+         gamma_far_slopes;
+         gamma_far_float16;
+         gamma_inverse_second;
+       ])

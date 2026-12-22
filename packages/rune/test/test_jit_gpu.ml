@@ -3901,10 +3901,11 @@ let complex_ported k =
   ]
 
 (* At float64 binomial's kernel took 130 s to compile and betaincinv's 76 s, so
-   they and betainccinv compile at float32 alone here: test_draws and
+   they and their like compile at float32 alone here: test_draws and
    test_composed hold their float64 programs compiled against eager on the host,
    and the kinds above the GPU's float64 arithmetic. *)
-let float32_only = [ "binomial"; "betaincinv"; "betainccinv" ]
+let float32_only =
+  [ "binomial"; "betaincinv"; "betainccinv"; "logit_betaincinv" ]
 
 (* Functions nx composes from kinds and exact operations give eager's bits on
    an NVIDIA GPU, as the kinds above, each float type a test of its own. *)
@@ -3934,10 +3935,39 @@ let composed_law k =
 let composed =
   Kinds.
     [
-      asinh; acosh; atanh; rsqrt; hypot; erfc; erfinv; ndtr; log_ndtr; ndtri;
-      lgamma; digamma; lbeta; gammainc; gammaincc; log_gammainc; log_gammaincc;
-      gammaincinv; gammainccinv; betainc; betaincc; log_betainc; log_betaincc;
-      betaincinv; betainccinv; i0e; i1e;
+      asinh;
+      acosh;
+      atanh;
+      rsqrt;
+      hypot;
+      erfc;
+      erfinv;
+      ndtr;
+      log_ndtr;
+      ndtri;
+      lgamma;
+      digamma;
+      lbeta;
+      gammainc;
+      gammaincc;
+      log_gammainc;
+      log_gammaincc;
+      gammaincinv;
+      gammainccinv;
+      betainc;
+      betaincc;
+      log_betainc;
+      log_betaincc;
+      betaincinv;
+      betainccinv;
+      logit_ndtr;
+      logit_ndtri;
+      logit_gammainc;
+      logit_gammaincinv;
+      logit_betainc;
+      logit_betaincinv;
+      i0e;
+      i1e;
     ]
 
 (* Nx.Rng's draws compiled on an NVIDIA GPU give the host's eager draws from

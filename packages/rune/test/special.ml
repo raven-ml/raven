@@ -275,6 +275,46 @@ let partial name ~bound ~eager compiled =
              compiled ~f32 rows));
     ]
 
+(* [partials3 partials c] holds [c]'s partials in its three arguments, each
+   named and bounded by [partials], compiled as one program per dtype. *)
+let partials3 partials { c } =
+  let g v =
+    let s = Nx.Ptree.(pair (pair tensor tensor) tensor) in
+    let (ga, gb), gx =
+      Rune.jit
+        Nx.Ptree.(s @-> returns s)
+        (Rune.grad s (fun ((a, b), x) -> Nx.sum (c a b x)))
+        ((v.(0), v.(1)), v.(2))
+    in
+    [| ga; gb; gx |]
+  in
+  let compiled = joint (List.map fst partials) { g } in
+  let eager i =
+    let d a b x =
+      match i with
+      | 0 -> Rune.grad' (fun a -> Nx.sum (c a b x)) a
+      | 1 -> Rune.grad' (fun b -> Nx.sum (c a b x)) b
+      | _ -> Rune.grad' (fun x -> Nx.sum (c a b x)) x
+    in
+    { f = (fun v -> d v.(0) v.(1) v.(2)) }
+  in
+  List.mapi
+    (fun i (name, bound) ->
+      partial name ~bound ~eager:(eager i) (compiled.golden name))
+    partials
+
+(* The bounds of a log odds' inverse at [h], the last argument: in [h], [64 (1 +
+   |h|)] ulps; in a shape, [2^-40 (1 + |h|)] relative at float64 and [2^-16 (1 +
+   |h|)] at float32. *)
+let odds_size args = 1. +. Float.abs args.(Array.length args - 1)
+
+let in_odds args =
+  Ulps (Float.to_int (Float.min 0x1p52 (64. *. odds_size args)))
+
+let in_shape args =
+  let size = odds_size args in
+  Relative (0x1p-40 *. size, 0x1p-16 *. size)
+
 (* In [a], [2^-40 (1 + |log f|)] relative at float64 and [2^-16 (1 + |log f|)]
    at float32, the scale holding [1 + |log f|]. *)
 let in_a _ = Relative_scaled (0x1p-40, 0x1p-16)

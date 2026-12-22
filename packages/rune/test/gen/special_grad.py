@@ -483,11 +483,100 @@ def log_scale(fmt, value, a, b, x):
         return oracle.scale(1 + abs(min(oracle.betainc(a, b, x))))
 
 
+# The log odds and their inverses. In its variable a log odds' slope is the
+# density over both tails, in a shape the difference of the tails' own; an
+# inverse's are the implicit ones at the exact quantile.
+
+def logit_ndtr_slope(x):
+    """phi / (Phi(x) Phi(-x)), at the precision that x^2 cancels."""
+    with mp.workprec(mp.prec + 2 * int(mpmath.log(abs(x) + 2, 2)) + 20):
+        tails = oracle.log_ndtr(x) + oracle.log_ndtr(-x)
+        return mpmath.exp(-x * x / 2 - mpmath.log(2 * mpmath.pi) / 2 - tails)
+
+
+def odds_in(tails, s):
+    """d/ds of log P - log Q, `tails` giving both at a shape s."""
+    size = max(abs(t) for t in tails(s))
+    return in_a(lambda s: tails(s)[0] - tails(s)[1], s, size)
+
+
+def gamma_odds_slope(a, y):
+    """The slope of the gamma's log odds in y = log x, at y."""
+    x = mpmath.exp(y)
+    with mp.workprec(mp.prec + int(mpmath.log(x + a + 2, 2)) + 20):
+        return mpmath.exp(a * y - x - mpmath.loggamma(a) - sum(oracle.igamma(a, x)))
+
+
+def logit_igamma_d(wrt):
+    def d(a, x):
+        if wrt == 1:
+            return gamma_odds_slope(a, mpmath.log(x)) / x
+        return odds_in(lambda s: oracle.igamma(s, x), a)
+    return d
+
+
+def logit_igamma_quantile_d(wrt):
+    def d(a, h):
+        y = oracle.igamma_log_quantile(a, *oracle.smaller_tail_of_odds(h))
+        slope = 1 / gamma_odds_slope(a, y)
+        x = mpmath.exp(y)
+        return slope if wrt == 1 else -slope * odds_in(lambda s: oracle.igamma(s, x), a)
+    return d
+
+
+def beta_odds_slope(a, b, z):
+    """The slope of the beta's log odds in z."""
+    lB = mpmath.loggamma(a) + mpmath.loggamma(b) - mpmath.loggamma(a + b)
+    with mp.workprec(mp.prec + int(mpmath.log((a + b) * (1 + abs(z)) + 2, 2)) + 20):
+        lx, ly = -mpmath.log1p(mpmath.exp(-z)), -mpmath.log1p(mpmath.exp(z))
+        return mpmath.exp(a * lx + b * ly - lB - sum(oracle.beta_logit(a, b, z)))
+
+
+def beta_odds_in(a, b, z, wrt):
+    tails = lambda s: oracle.beta_logit(s, b, z) if wrt == 0 else oracle.beta_logit(a, s, z)
+    return odds_in(tails, a if wrt == 0 else b)
+
+
+def logit_beta_d(wrt):
+    def d(a, b, z):
+        return beta_odds_slope(a, b, z) if wrt == 2 else beta_odds_in(a, b, z, wrt)
+    return d
+
+
+def logit_beta_quantile_d(wrt):
+    def d(a, b, h):
+        z = mpf(0) if a == b and h == 0 else oracle.beta_logit_quantile(a, b, *oracle.smaller_tail_of_odds(h))
+        slope = 1 / beta_odds_slope(a, b, z)
+        return slope if wrt == 2 else -slope * beta_odds_in(a, b, z, wrt)
+    return d
+
+
+def odds_log_scale(fmt, value, a, b, z):
+    """1 + |log f|, f the smaller tail at the logit z."""
+    with mp.workprec(fmt.p + 40):
+        return oracle.scale(1 + max(abs(t) for t in oracle.beta_logit(mpf(a), mpf(b), mpf(z))))
+
+
+def odds_points(f, every):
+    """Every `every`-th of nx's points inside the domain of the bound, the
+    variable strictly inside its range, and each of its deep points."""
+    shapes = len(f.args) - 1
+
+    def points(fmt):
+        inside = [p for p in f.points(fmt)
+                  if all(math.isfinite(v) for v in p) and all(0 < v <= 2.0 ** 20 for v in p[:shapes])
+                  and (f.args[-1] != "x" or p[-1] > 0)]
+        return inside[::every] + nx.deep_points(fmt).get(f.name, [])
+    return points
+
+
 DERIVATIVES = [
     Derivative("erfc", F["erfc"],
                vanishing(lambda x: -2 / mpmath.sqrt(mpmath.pi) * mpmath.exp(-x * x), 100)),
     Derivative("ndtr", F["ndtr"], vanishing(mpmath.npdf, 100)),
     Derivative("log_ndtr", F["log_ndtr"], log_ndtr_slope),
+    Derivative("logit_ndtr", F["logit_ndtr"], logit_ndtr_slope),
+    Derivative("logit_ndtri", F["logit_ndtri"], lambda h: 1 / logit_ndtr_slope(oracle.logit_ndtri(h))),
     Derivative("erfinv", F["erfinv"],
                lambda p: mpmath.sqrt(mpmath.pi) / 2 * mpmath.exp(mpmath.erfinv(p) ** 2),
                points=inside(-1, 1)(F["erfinv"])),
@@ -524,6 +613,14 @@ DERIVATIVES = [
                normal=result_normal(F[name]))
     for name, upper in [("gammaincinv", False), ("gammainccinv", True)]
     for arg, wrt in [("a", 0), ("p", 1)]
+] + [
+    Derivative(f"{name}_{arg}", F[name], d(wrt), points=odds_points(F[name], every),
+               extra=None if arg == F[name].args[-1] else extra)
+    for name, d, every, extra in [("logit_gammainc", logit_igamma_d, 6, igamma_log_scale),
+                                  ("logit_gammaincinv", logit_igamma_quantile_d, 1, None),
+                                  ("logit_betainc", logit_beta_d, 12, odds_log_scale),
+                                  ("logit_betaincinv", logit_beta_quantile_d, 2, None)]
+    for wrt, arg in enumerate(F[name].args)
 ] + [
     Derivative(f"{name}_{arg}{arg}", F[name], igamma_quantile_d2(upper),
                extra=igamma_quantile_d2_scale(upper), points=quantile_points_2,

@@ -1916,6 +1916,28 @@ let ndtri =
       ("p outside [0, 1]", fun _ e -> e.(0) < 0. || e.(0) > 1.);
     ]
 
+let logit_ndtr =
+  composed1 "logit_ndtr" { f1 = Nx.logit_ndtr } [ 0.; 1.; 5.; 38.5; 1e5 ]
+    [ 3.; 1e5 ]
+    [
+      ("|x| below 1", fun _ e -> mag e < 1.);
+      ("|x| past 1, finite", fun _ e -> mag e > 1. && Float.is_finite e.(0));
+    ]
+
+(* A log odds drawn on either side of the median. *)
+let odds = Gen.float_range (-40.) 40.
+
+let sides i =
+  [
+    ("log odds below 0", fun _ e -> e.(i) < 0. && Float.is_finite e.(i));
+    ("log odds above 0", fun _ e -> e.(i) > 0. && Float.is_finite e.(i));
+  ]
+
+let logit_ndtri =
+  composed1 "logit_ndtri" { f1 = Nx.logit_ndtri }
+    [ 0.; 1e-10; 1.; 30.; 1e4 ]
+    [ 3.; 1e5 ] (sides 0)
+
 let gammas name f =
   composed1 name f
     [ 1.; 2.; 3.; 0.5; 1.4616321449683622; 8.; 1e6; 0x1p52 ]
@@ -1977,6 +1999,14 @@ let gamma_inverse name f =
 
 let gammaincinv = gamma_inverse "gammaincinv" { f2 = Nx.gammaincinv }
 let gammainccinv = gamma_inverse "gammainccinv" { f2 = Nx.gammainccinv }
+let logit_gammainc = incomplete "logit_gammainc" { f2 = Nx.logit_gammainc }
+
+let logit_gammaincinv =
+  composed 2 "logit_gammaincinv"
+    (Two ({ f2 = Nx.logit_gammaincinv }, tuple [ spread 1e-3 1e4; odds ]))
+    (shapes @ [ 0.; -300.; 1e4 ], [ 1.; 1e4 ])
+    (sides 1)
+
 let beta_args = tuple [ spread 1e-3 1e4; spread 1e-3 1e4; prob ]
 
 let beta_covers =
@@ -2001,6 +2031,15 @@ let log_betainc = incomplete_beta "log_betainc" { f3 = Nx.log_betainc }
 let log_betaincc = incomplete_beta "log_betaincc" { f3 = Nx.log_betaincc }
 let betaincinv = incomplete_beta "betaincinv" { f3 = Nx.betaincinv }
 let betainccinv = incomplete_beta "betainccinv" { f3 = Nx.betainccinv }
+
+let beta_odds name f =
+  composed 3 name
+    (Three (f, tuple [ spread 1e-3 1e4; spread 1e-3 1e4; odds ]))
+    (shapes @ [ 0.; -300.; 1e4 ], [ 1.; 1e4 ])
+    (sides 2)
+
+let logit_betainc = beta_odds "logit_betainc" { f3 = Nx.logit_betainc }
+let logit_betaincinv = beta_odds "logit_betaincinv" { f3 = Nx.logit_betaincinv }
 
 let bessel name f =
   composed1 name f

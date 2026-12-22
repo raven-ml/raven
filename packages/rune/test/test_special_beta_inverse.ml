@@ -3,17 +3,35 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* The derivatives of nx's incomplete beta's quantiles, against goldens of
-   their exact values. *)
+(* The derivatives of nx's incomplete beta's log odds and quantiles, against
+   goldens of their exact values. *)
 
 open Windtrap
 open Special
 
-(* The beta's quantiles' partials, compiled as one program per dtype: in [p],
-   [64 (1 + |log (x ∂ₓI)|) + 16κ (64 (1 + |log m|) + 4)] ulps, [m] the
-   smaller tail and [x ∂ₓI = m / κ] at the quantile, whose logarithm the
-   derivative exponentiates; in [a] and [b], [2^-40 (1 + |log m|)] relative at
-   float64 and [2^-16 (1 + |log m|)] at float32. *)
+(* The log odds' partials: in [z], 256 ulps; in [a] and [b], as [I]'s own. *)
+let beta_odds_derivatives =
+  group "beta log odds derivatives"
+    (partials3
+       [
+         ("logit_betainc_a", in_a);
+         ("logit_betainc_b", in_a);
+         ("logit_betainc_z", everywhere (Ulps 256));
+       ]
+       { c = Nx.logit_betainc }
+    @ partials3
+        [
+          ("logit_betaincinv_a", in_shape);
+          ("logit_betaincinv_b", in_shape);
+          ("logit_betaincinv_h", in_odds);
+        ]
+        { c = Nx.logit_betaincinv })
+
+(* The beta's quantiles' partials: in [p], [64 (1 + |log (x ∂ₓI)|) + 16κ (64 (1
+   + |log m|) + 4)] ulps, [m] the smaller tail and [x ∂ₓI = m / κ] at the
+   quantile, whose logarithm the derivative exponentiates; in [a] and [b],
+   [2^-40 (1 + |log m|)] relative at float64 and [2^-16 (1 + |log m|)] at
+   float32. *)
 let beta_inverse_derivatives =
   let in_p args =
     let p = args.(2) in
@@ -22,33 +40,9 @@ let beta_inverse_derivatives =
       { k = 64; m; forward = 16 * int_of_float (log_ulps 32 m) }
   in
   let in_shape = everywhere (Relative_scaled (0x1p-40, 0x1p-16)) in
-  let inverse name { c } =
-    let g v =
-      let s = Nx.Ptree.(pair (pair tensor tensor) tensor) in
-      let (ga, gb), gp =
-        Rune.jit
-          Nx.Ptree.(s @-> returns s)
-          (Rune.grad s (fun ((a, b), p) -> Nx.sum (c a b p)))
-          ((v.(0), v.(1)), v.(2))
-      in
-      [| ga; gb; gp |]
-    in
-    let names = [ name ^ "_a"; name ^ "_b"; name ^ "_p" ] in
-    let compiled = joint names { g } in
-    let eager i =
-      let d a b p =
-        match i with
-        | 0 -> Rune.grad' (fun a -> Nx.sum (c a b p)) a
-        | 1 -> Rune.grad' (fun b -> Nx.sum (c a b p)) b
-        | _ -> Rune.grad' (fun p -> Nx.sum (c a b p)) p
-      in
-      { f = (fun v -> d v.(0) v.(1) v.(2)) }
-    in
-    List.mapi
-      (fun i (suffix, bound) ->
-        let name = name ^ suffix in
-        partial name ~bound ~eager:(eager i) (compiled.golden name))
-      [ ("_a", in_shape); ("_b", in_shape); ("_p", in_p) ]
+  let inverse name =
+    partials3
+      [ (name ^ "_a", in_shape); (name ^ "_b", in_shape); (name ^ "_p", in_p) ]
   in
   group "incomplete beta inverse derivatives"
     (inverse "betaincinv" { c = Nx.betaincinv }
@@ -158,4 +152,9 @@ let beta_inverse_compiled =
 let () =
   exit
     (run "rune special beta inverse"
-       [ beta_inverse_derivatives; beta_inverse_second; beta_inverse_compiled ])
+       [
+         beta_odds_derivatives;
+         beta_inverse_derivatives;
+         beta_inverse_second;
+         beta_inverse_compiled;
+       ])

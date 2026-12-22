@@ -958,6 +958,154 @@ let gammaincc =
             x);
     ]
 
+(* Log odds *)
+
+(* [mirror table] is [table]'s points and values, each negated. *)
+let mirror table = List.map (fun (p, v) -> (Array.map Float.neg p, -.v)) table
+
+let logit_ndtr =
+  let f = one { u = Nx.logit_ndtr } in
+  let bound = everywhere (Ulps 32) in
+  let ends = [ ([| inf |], inf); ([| 0. |], 0.) ] in
+  group "logit_ndtr"
+    [
+      golden_cases ~bound "logit_ndtr" f;
+      cases "within one ulp at every narrow float" ~id:dtype_id narrows
+        (narrow1 ~bound f);
+      edge_cases f ((([| nan |], nan) :: ends) @ mirror ends);
+      prop "is odd, bit for bit"
+        (signed_floats Nx.float64 ~emin:(-1074) ~emax:500) (fun x ->
+          bits_equal Nx.float64
+            (Nx.neg (Nx.logit_ndtr x))
+            (Nx.logit_ndtr (Nx.neg x)));
+    ]
+
+let logit_ndtri =
+  let f = one { u = Nx.logit_ndtri } in
+  let bound = everywhere (Ulps 32) in
+  let ends = [ ([| inf |], inf); ([| 0. |], 0.) ] in
+  group "logit_ndtri"
+    [
+      golden_cases ~bound "logit_ndtri" f;
+      cases "within one ulp at every narrow float" ~id:dtype_id narrows
+        (narrow1 ~bound f);
+      edge_cases f ((([| nan |], nan) :: ends) @ mirror ends);
+    ]
+
+(* [exp h / (1 + exp h)] is [p] within the function's own [p_ulps] and the log
+   odds' [h_error], which moves the sigmoid by at most that much relatively; the
+   sigmoid rounds within 3 ulps. *)
+let is_sigmoid ~p_ulps ~h_error p h =
+  let e = values (Nx.sigmoid h) in
+  elementwise
+    (fun i p h _ ->
+      let moved = Float.expm1 (h_error i h) +. (4. *. eps) in
+      close i ~than:(in_ulps (log_ulps p_ulps p) p +. (moved *. e.(i))) p e.(i))
+    p h h
+
+(* Shapes and log odds an inverse is taken at. *)
+let odds_pairs = Gen.pair (log_batch 1e-3 1e5) (batch (-300.) 300.)
+
+(* A round trip gives [h] back within the forward function's [own] error and the
+   inverse's, [64 ε (1 + κ (1 + |h|))] in its result [y], which moves the log
+   odds by that much over [κ]; [log_kappa] is [log κ]. A [y] whose exponential
+   underflows is no variable of the gamma's. *)
+let round_trip ?(least = -.inf) ~own ~log_kappa ~h y back =
+  let log_kappa = values log_kappa and y = values y in
+  elementwise
+    (fun i h back _ ->
+      let slope = Float.exp (-.log_kappa.(i)) in
+      let inverse =
+        64. *. ((slope *. Float.max 1. (Float.abs y.(i))) +. 1. +. Float.abs h)
+      in
+      if y.(i) >= least then
+        close i ~than:((own i h slope +. inverse) *. eps) back h)
+    h back h
+
+let logit_gammainc =
+  let f = two { b = Nx.logit_gammainc } in
+  let bound = everywhere (Near_zeros (32, 32)) in
+  group "logit_gammainc"
+    [
+      golden_cases ~keep:in_domain ~bound "logit_gammainc" f;
+      gamma_narrow ~bound f;
+      edge_cases f
+        (gamma_tail (fun p -> Stdlib.log (p /. (1. -. p)))
+        @ at_a_inf (-.inf) @ at_a_zero inf);
+      prop "gammainc is its sigmoid" pairs (fun (a, x) ->
+          is_sigmoid ~p_ulps:16
+            ~h_error:(fun _ h -> 32. *. eps *. Float.max 1. (Float.abs h))
+            (Nx.gammainc a x) (Nx.logit_gammainc a x));
+      (* [log P] tends to [r = a log x - lgamma (a + 1)], and the log odds are
+         [r - log (1 - e^r)], whose slope in [r] is [1 / (1 - e^r)]. *)
+      prop "log P tends to a log x - lgamma (a + 1) as x goes to 0"
+        (Gen.pair (log_batch 1e-3 1e3) (log_batch 1e-300 1e-200))
+        (fun (a, x) ->
+          let r = Nx.sub (Nx.mul a (Nx.log x)) (Nx.lgamma (Nx.add_s a 1.)) in
+          let q = Nx.neg (Nx.expm1 r) in
+          elementwise
+            (fun i h l size ->
+              close i ~than:(48. *. eps *. (Float.abs l +. size)) h l)
+            (Nx.logit_gammainc a x)
+            (Nx.sub r (Nx.log q))
+            (Nx.div (Nx.abs r) q));
+    ]
+
+let logit_gammaincinv =
+  let f = two { b = Nx.logit_gammaincinv } in
+  group "logit_gammaincinv"
+    [
+      golden_cases ~keep:in_domain ~bound:(everywhere (Scaled 64))
+        "logit_gammaincinv" f;
+      gamma_narrow
+        ~bound:(everywhere (Near_zeros (128, 128)))
+        ~firsts:[ 2.5 ] ~seconds:[ -2.; 2. ] f;
+      (* There the quantile [x] underflows, and [log P] is [a (log x + γ)] to
+         within [a²]. *)
+      cases "is log p / a - γ at tiny shapes" ~id:dtype_id
+        [ Dtype Nx.float32; Dtype Nx.float64 ] (fun (Dtype dt) ->
+          let eps = (D.float_format dt).epsilon in
+          let shapes = [| 1e-37; 1e-30; 1e-20; 1e-17; 1e-9 |] in
+          let odds = [| -3.; 0.1; 2. |] in
+          let a = Nx.create dt [| 5; 1 |] shapes
+          and h = Nx.create dt [| 3 |] odds in
+          let wide x = Nx.cast Nx.float64 x in
+          let log_p = Nx.neg (Nx.softplus (Nx.neg (wide h))) in
+          let exact = Nx.sub_s (Nx.div log_p (wide a)) 0.5772156649015329 in
+          equal
+            (array (float_rel ~rel:(64. *. eps) ~abs:0.))
+            (Nx.to_array exact)
+            (Nx.to_array (wide (Nx.logit_gammaincinv a h))));
+      prop "inverts logit_gammainc" odds_pairs (fun (a, h) ->
+          let open Nx in
+          let y = logit_gammaincinv a h in
+          let x = exp y in
+          (* [κ = P Q / (x f(x))], from the logarithms of each. *)
+          let log_kappa =
+            sub
+              (neg (add (softplus h) (softplus (neg h))))
+              (sub (sub (mul a y) x) (lgamma a))
+          in
+          (* [exp] moves [y] by its rounding and [y]'s own. *)
+          round_trip ~least:(-700.)
+            ~own:(fun _ h slope ->
+              (32. *. Float.max 1. (Float.abs h)) +. (4. *. slope))
+            ~log_kappa ~h y (logit_gammainc a x));
+      edge_cases f
+        [
+          ([| 1.; -.inf |], -.inf);
+          ([| 1.; inf |], inf);
+          ([| inf; 0. |], inf);
+          ([| inf; -.inf |], -.inf);
+          ([| 0.; 0. |], -.inf);
+          ([| 0.; -.inf |], -.inf);
+          ([| 0.; inf |], inf);
+          ([| -1.; 0. |], nan);
+          ([| nan; 0. |], nan);
+          ([| 1.; nan |], nan);
+        ];
+    ]
+
 let log_gammainc =
   let f = two { b = Nx.log_gammainc } in
   let bound = everywhere (Near_zeros (16, 16)) in
@@ -1491,6 +1639,99 @@ let betainccinv =
           at_most float_exact ~than:1. got);
     ]
 
+let logit_betainc =
+  let f = three { c = Nx.logit_betainc } in
+  group "logit_betainc"
+    [
+      golden_cases ~bound:(everywhere (Scaled 64)) "logit_betainc" f;
+      (* [κ (1 + |z|)] is below 4 there where the log odds are below 1. *)
+      beta_narrow ~bound:(everywhere (Near_zeros (80, 80))) f;
+      (* Shapes and points at which neither tail underflows. *)
+      prop "betainc is its sigmoid"
+        (Gen.triple (log_batch 1e-3 1e2) (log_batch 1e-3 1e2) (batch (-5.) 5.))
+        (fun (a, b, z) ->
+          let open Nx in
+          let x = sigmoid z in
+          (* [x] is within 3 ulps, [3 ε / (1 - x)] in [z]. *)
+          let slope =
+            values
+              (exp
+                 (sub
+                    (add (beta_density a b x) (log1p (neg x)))
+                    (add (log (betainc a b x)) (log (betaincc a b x)))))
+          in
+          let at = values z in
+          is_sigmoid ~p_ulps:32
+            ~h_error:(fun i h ->
+              let moved = 1. +. Float.abs at.(i) +. (1. +. Float.exp at.(i)) in
+              ((64. *. Float.max 1. (Float.abs h)) +. (4. *. slope.(i) *. moved))
+              *. eps)
+            (betainc a b x) (logit_betainc a b z));
+      edge_cases f
+        [
+          ([| 2.; 3.; -.inf |], -.inf);
+          ([| 2.; 3.; inf |], inf);
+          ([| 0.; 3.; 0. |], inf);
+          ([| 2.; inf; 0. |], inf);
+          ([| 2.; 0.; 0. |], -.inf);
+          ([| inf; 3.; 0. |], -.inf);
+          ([| 0.; 0.; 0. |], nan);
+          ([| inf; inf; 0. |], nan);
+          ([| 0.; 3.; -.inf |], nan);
+          ([| 2.; 0.; inf |], nan);
+          ([| -1.; 3.; 0. |], nan);
+          ([| nan; 3.; 0. |], nan);
+          ([| 2.; nan; 0. |], nan);
+          ([| 2.; 3.; nan |], nan);
+        ];
+    ]
+
+let logit_betaincinv =
+  let f = three { c = Nx.logit_betaincinv } in
+  group "logit_betaincinv"
+    [
+      golden_cases ~bound:(everywhere (Scaled 64)) "logit_betaincinv" f;
+      (* [κ (1 + |h|)] is at most the logit's own size and 1. *)
+      cases "within one ulp at every narrow float" ~id:dtype_id narrows
+        (narrow3
+           ~bound:(everywhere (Near_zeros (128, 128)))
+           ~settings:beta_inverse_settings f);
+      prop "inverts logit_betainc"
+        (Gen.triple (log_batch 1e-3 1e5) (log_batch 1e-3 1e5)
+           (batch (-300.) 300.))
+        (fun (a, b, h) ->
+          let open Nx in
+          let z = logit_betaincinv a b h in
+          (* [κ = I (1 - I) / (x (1 - x) f(x))], from the logarithms of each. *)
+          let up = softplus z and down = softplus (neg z) in
+          let log_kappa =
+            sub
+              (add (add (mul a down) (mul b up)) (lbeta a b))
+              (add (softplus h) (softplus (neg h)))
+          in
+          let at = values z in
+          round_trip
+            ~own:(fun i h slope ->
+              (64. *. Float.max 1. (Float.abs h))
+              +. (4. *. slope *. (1. +. Float.abs at.(i))))
+            ~log_kappa ~h z (logit_betainc a b z));
+      edge_cases f
+        [
+          ([| 2.; 3.; -.inf |], -.inf);
+          ([| 2.; 3.; inf |], inf);
+          ([| 0.; 3.; 0. |], -.inf);
+          ([| 2.; inf; 0. |], -.inf);
+          ([| 2.; 0.; 0. |], inf);
+          ([| inf; 3.; 0. |], inf);
+          ([| 0.; 0.; 0. |], nan);
+          ([| inf; inf; 0. |], nan);
+          ([| -1.; 3.; 0. |], nan);
+          ([| nan; 3.; 0. |], nan);
+          ([| 2.; nan; 0. |], nan);
+          ([| 2.; 3.; nan |], nan);
+        ];
+    ]
+
 let log_betainc =
   let f = three { c = Nx.log_betainc } in
   let bound = everywhere (Near_zeros (32, 32)) in
@@ -1663,6 +1904,8 @@ let () =
          ndtr;
          log_ndtr;
          ndtri;
+         logit_ndtr;
+         logit_ndtri;
          lgamma;
          digamma;
          lbeta;
@@ -1670,6 +1913,8 @@ let () =
          gammaincc;
          log_gammainc;
          log_gammaincc;
+         logit_gammainc;
+         logit_gammaincinv;
          gammaincinv;
          gammainccinv;
          betainc;
@@ -1678,6 +1923,8 @@ let () =
          betainccinv;
          log_betainc;
          log_betaincc;
+         logit_betainc;
+         logit_betaincinv;
          i0e;
          i1e;
          section;

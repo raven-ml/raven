@@ -209,6 +209,10 @@ New:
   `dct`, `dst`, `stft`, `top_k`, `unique`, `searchsorted`, `quantile`,
   `histogram`, `reduce_segments`, `associative_scan`, special functions such
   as `lgamma` and `gammainc`, and the `float4_e2m1fn` and `bit` dtypes.
+- `Nx.logit_ndtr`, `logit_gammainc` and `logit_betainc` give the normal, gamma
+  and beta distribution functions as log odds, one number that holds both tails
+  however small. `logit_ndtri`, `logit_gammaincinv` and `logit_betaincinv` are
+  their inverses.
 - `Nx.extract_patches` and `combine_patches` default `?stride` and `?dilation`
   to ones and `?padding` to none, as `conv` does. alpha3 required them.
 - `Nx.Rng` samples `exponential`, `gamma`, `beta`, `poisson`, `binomial`,

@@ -3321,6 +3321,24 @@ let ndtri_fn =
 
 let ndtri p = float_map ndtri_fn [ p ]
 
+let logit_ndtr_fn =
+  {
+    by = "Nx.logit_ndtr";
+    f = (fun _ i -> Special.logit_ndtr i.(0));
+    programs = slots ();
+  }
+
+let logit_ndtr x = float_map logit_ndtr_fn [ x ]
+
+let logit_ndtri_fn =
+  {
+    by = "Nx.logit_ndtri";
+    f = (fun _ i -> Special.logit_ndtri i.(0));
+    programs = slots ();
+  }
+
+let logit_ndtri h = float_map logit_ndtri_fn [ h ]
+
 let lgamma_fn =
   {
     by = "Nx.lgamma";
@@ -3384,6 +3402,24 @@ let log_gammaincc_fn =
 
 let log_gammaincc a x = float_map log_gammaincc_fn [ a; x ]
 
+let logit_gammainc_fn =
+  {
+    by = "Nx.logit_gammainc";
+    f = (fun _ i -> Special.logit_gammainc i.(0) i.(1));
+    programs = slots ();
+  }
+
+let logit_gammainc a x = float_map logit_gammainc_fn [ a; x ]
+
+let logit_gammaincinv_fn =
+  {
+    by = "Nx.logit_gammaincinv";
+    f = (fun _ i -> Special.logit_gammaincinv i.(0) i.(1));
+    programs = slots ();
+  }
+
+let logit_gammaincinv a h = float_map logit_gammaincinv_fn [ a; h ]
+
 let gammaincinv_fn =
   {
     by = "Nx.gammaincinv";
@@ -3419,6 +3455,24 @@ let betaincc_fn =
   }
 
 let betaincc a b x = float_map betaincc_fn [ a; b; x ]
+
+let logit_betainc_fn =
+  {
+    by = "Nx.logit_betainc";
+    f = (fun _ i -> Special.logit_betainc i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let logit_betainc a b z = float_map logit_betainc_fn [ a; b; z ]
+
+let logit_betaincinv_fn =
+  {
+    by = "Nx.logit_betaincinv";
+    f = (fun _ i -> Special.logit_betaincinv i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let logit_betaincinv a b h = float_map logit_betaincinv_fn [ a; b; h ]
 
 let betaincinv_fn =
   {

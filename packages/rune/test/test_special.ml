@@ -277,6 +277,10 @@ let derivatives =
       derivative "ndtr" ~bound:(everywhere (Ulps 256)) (d { u = Nx.ndtr });
       derivative "log_ndtr" ~bound:(everywhere (Ulps 512))
         (d { u = Nx.log_ndtr });
+      derivative "logit_ndtr" ~bound:(everywhere (Ulps 64))
+        (d { u = Nx.logit_ndtr });
+      derivative "logit_ndtri" ~bound:(everywhere (Ulps 64))
+        (d { u = Nx.logit_ndtri });
       derivative "erfinv" ~bound:(everywhere (Ulps 64)) (d { u = Nx.erfinv });
       derivative "ndtri" ~bound:(everywhere (Ulps 64)) (d { u = Nx.ndtri });
       derivative "lgamma"

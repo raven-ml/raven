@@ -80,6 +80,12 @@ val log_betainc : kind
 val log_betaincc : kind
 val betaincinv : kind
 val betainccinv : kind
+val logit_ndtr : kind
+val logit_ndtri : kind
+val logit_gammainc : kind
+val logit_gammaincinv : kind
+val logit_betainc : kind
+val logit_betaincinv : kind
 val i0e : kind
 val i1e : kind
 

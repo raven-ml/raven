@@ -43,6 +43,8 @@ let unary =
       ndtr;
       log_ndtr;
       ndtri;
+      logit_ndtr;
+      logit_ndtri;
       lgamma;
       digamma;
       i0e;
@@ -60,6 +62,8 @@ let binary =
       log_gammaincc;
       gammaincinv;
       gammainccinv;
+      logit_gammainc;
+      logit_gammaincinv;
     ]
 
 let ternary =
@@ -71,6 +75,8 @@ let ternary =
       log_betaincc;
       betaincinv;
       betainccinv;
+      logit_betainc;
+      logit_betaincinv;
     ]
 
 let () =

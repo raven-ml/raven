@@ -414,26 +414,27 @@ val jvp :
     rune differentiates {!Nx.erfinv}, {!Nx.erfc}, {!Nx.ndtr}, {!Nx.log_ndtr},
     {!Nx.ndtri}, {!Nx.lgamma}, {!Nx.digamma}, {!Nx.lbeta}, {!Nx.i0e}, {!Nx.i1e},
     the incomplete gamma family ({!Nx.gammainc}, {!Nx.gammaincc}, their
-    logarithms and their inverses) and the incomplete beta family
-    ({!Nx.betainc}, {!Nx.betaincc}, their logarithms and their inverses)
-    through the operations
-    nx computes them with, in every argument and at every order, but the
-    inverses' past the second (see below). Each derivative's error, measured
-    from the exact derivative rounded to the dtype ({!section-numerics}), is
-    within the budget below, at [float32] and [float64], eagerly and compiled,
-    where the function and its derivative are finite, which leaves out such
-    points as {!Nx.erfinv} at [±1] and {!Nx.ndtri} at [0] and [1]. At [±0],
-    {!Nx.i0e}'s derivative is its right-hand one, [-1]; {!Nx.i1e}'s is [1/2].
-    An absolute budget bounds the magnitude of the difference from that
-    rounded derivative, and a relative one that magnitude over the rounded
-    derivative's. [ε] is the distance from 1 to the next float of the dtype.
-    The budgets of the first derivatives are:
+    logarithms and their inverses), the incomplete beta family ({!Nx.betainc},
+    {!Nx.betaincc}, their logarithms and their inverses) and the log odds
+    {!Nx.logit_ndtr}, {!Nx.logit_gammainc} and {!Nx.logit_betainc} with their
+    inverses through the operations nx computes them with, in every argument and
+    at every order, but the inverses' past the second (see below). Each
+    derivative's error, measured from the exact derivative rounded to the dtype
+    ({!section-numerics}), is within the budget below, at [float32] and
+    [float64], eagerly and compiled, where the function and its derivative are
+    finite, which leaves out such points as {!Nx.erfinv} at [±1] and {!Nx.ndtri}
+    at [0] and [1]. At [±0], {!Nx.i0e}'s derivative is its right-hand one, [-1];
+    {!Nx.i1e}'s is [1/2]. An absolute budget bounds the magnitude of the
+    difference from that rounded derivative, and a relative one that magnitude
+    over the rounded derivative's. [ε] is the distance from 1 to the next float
+    of the dtype. The budgets of the first derivatives are:
 
     - {!Nx.erfinv}: 64 ulps.
     - {!Nx.erfc}: 128 ulps.
     - {!Nx.ndtr}: 256 ulps.
     - {!Nx.log_ndtr}: 512 ulps.
     - {!Nx.ndtri}: 64 ulps.
+    - {!Nx.logit_ndtr}, {!Nx.logit_ndtri}: 64 ulps.
     - {!Nx.lgamma}: for [x > 0], 256 ulps, or [256ε] absolutely where it
       rounds below 1 in magnitude; below 0, 256 ulps or
       [256ε (1 + |ψ(1 - x)| + |π cot (πx)|)] absolutely.
@@ -464,11 +465,15 @@ val jvp :
       logarithm, and [x ∂ₓI = m / κ] at the quantile.
     - The two, in [a] or [b]: [2^-40 (1 + |log m|)] relative at [float64],
       [2^-16 (1 + |log m|)] at [float32].
+    - {!Nx.logit_gammainc} in [x]: 64 ulps. {!Nx.logit_betainc} in [z]: 256
+      ulps. Both in a shape: as {!Nx.gammainc} and {!Nx.betainc} in theirs.
+    - {!Nx.logit_gammaincinv}, {!Nx.logit_betaincinv}, in [h]: [64 (1 + |h|)]
+      ulps; in a shape: [2^-40 (1 + |h|)] relative at [float64],
+      [2^-16 (1 + |h|)] at [float32].
 
-    Where {!Nx.betaincinv}'s tail is flat between its two masses, at shapes
-    far below 1, its result and so its derivatives may lie anywhere between
-    them, and no budget holds there. Where the quantile is subnormal, or for
-    the beta's one minus it, the inverses' derivatives are [0].
+    Where {!Nx.betaincinv}'s tail is flat between its two masses, at shapes far
+    below 1, its result and so its derivatives may lie anywhere between them,
+    and no budget holds there.
 
     The gamma's and the beta's inverses differentiate their last step alone,
     a step of fifth order from an iterate held constant, and those

@@ -21,6 +21,8 @@ val erfinv : 'w e -> 'w e
 val ndtr : 'w e -> 'w e
 val log_ndtr : 'w e -> 'w e
 val ndtri : 'w e -> 'w e
+val logit_ndtr : 'w e -> 'w e
+val logit_ndtri : 'w e -> 'w e
 val lgamma : 'w e -> 'w e
 val digamma : 'w e -> 'w e
 val lbeta : 'w e -> 'w e -> 'w e
@@ -28,14 +30,18 @@ val gammainc : 'w e -> 'w e -> 'w e
 val gammaincc : 'w e -> 'w e -> 'w e
 val log_gammainc : 'w e -> 'w e -> 'w e
 val log_gammaincc : 'w e -> 'w e -> 'w e
+val logit_gammainc : 'w e -> 'w e -> 'w e
 val gammaincinv : 'w e -> 'w e -> 'w e
 val gammainccinv : 'w e -> 'w e -> 'w e
+val logit_gammaincinv : 'w e -> 'w e -> 'w e
 val betainc : 'w e -> 'w e -> 'w e -> 'w e
 val betaincc : 'w e -> 'w e -> 'w e -> 'w e
 val log_betainc : 'w e -> 'w e -> 'w e -> 'w e
 val log_betaincc : 'w e -> 'w e -> 'w e -> 'w e
+val logit_betainc : 'w e -> 'w e -> 'w e -> 'w e
 val betaincinv : 'w e -> 'w e -> 'w e -> 'w e
 val betainccinv : 'w e -> 'w e -> 'w e -> 'w e
+val logit_betaincinv : 'w e -> 'w e -> 'w e -> 'w e
 val i0e : 'w e -> 'w e
 val i1e : 'w e -> 'w e
 

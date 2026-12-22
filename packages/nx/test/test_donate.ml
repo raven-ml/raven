@@ -2601,6 +2601,8 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
       c "ndtr" 1 (fun d -> show (Nx.ndtr (d 0 (x [| 4 |]))));
       c "log_ndtr" 1 (fun d -> show (Nx.log_ndtr (d 0 (x [| 4 |]))));
       c "ndtri" 1 (fun d -> show (Nx.ndtri (d 0 (unit [| 4 |]))));
+      c "logit_ndtr" 1 (fun d -> show (Nx.logit_ndtr (d 0 (x [| 4 |]))));
+      c "logit_ndtri" 1 (fun d -> show (Nx.logit_ndtri (d 0 (x [| 4 |]))));
       c "lgamma" 1 (fun d -> show (Nx.lgamma (d 0 (positive [| 4 |]))));
       c "digamma" 1 (fun d -> show (Nx.digamma (d 0 (positive [| 4 |]))));
       c "lbeta" 2 (fun d ->
@@ -2617,6 +2619,13 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
             (Nx.log_gammaincc (d 0 (positive [| 4 |])) (d 1 (positive [| 4 |]))));
       c "gammaincinv" 2 (fun d ->
           show (Nx.gammaincinv (d 0 (positive [| 4 |])) (d 1 (unit [| 4 |]))));
+      c "logit_gammainc" 2 (fun d ->
+          show
+            (Nx.logit_gammainc
+               (d 0 (positive [| 4 |]))
+               (d 1 (positive [| 4 |]))));
+      c "logit_gammaincinv" 2 (fun d ->
+          show (Nx.logit_gammaincinv (d 0 (positive [| 4 |])) (d 1 (x [| 4 |]))));
       c "gammainccinv" 2 (fun d ->
           show (Nx.gammainccinv (d 0 (positive [| 4 |])) (d 1 (unit [| 4 |]))));
       c "betainc" 3 (fun d ->
@@ -2649,6 +2658,18 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
                (d 0 (positive [| 4 |]))
                (d 1 (positive [| 4 |]))
                (d 2 (unit [| 4 |]))));
+      c "logit_betainc" 3 (fun d ->
+          show
+            (Nx.logit_betainc
+               (d 0 (positive [| 4 |]))
+               (d 1 (positive [| 4 |]))
+               (d 2 (x [| 4 |]))));
+      c "logit_betaincinv" 3 (fun d ->
+          show
+            (Nx.logit_betaincinv
+               (d 0 (positive [| 4 |]))
+               (d 1 (positive [| 4 |]))
+               (d 2 (x [| 4 |]))));
       c "betainccinv" 3 (fun d ->
           show
             (Nx.betainccinv

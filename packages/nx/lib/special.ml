@@ -72,10 +72,6 @@ let log_two_over_sqrt_pi = 0x1.eeb95b094c191p-4
 let log_0_9 = -0x1.af8e8210a415cp-4
 let log_0_01 = -0x1.26bb1bbb55515p+2
 
-(* The logarithm of the least subnormal, [-(p - 1 - emin) log 2]. *)
-let log_least_of (type w) (x : (float, w) E.t) =
-  match dtype x with D.Float64 -> -1074. *. ln2 | _ -> -149. *. ln2
-
 let max_float_of (type w) (x : (float, w) E.t) =
   (D.float_format (dtype x)).max_finite
 
@@ -813,11 +809,12 @@ let corner_series (t : T.t) a x =
 let igamma_corner_parts (t : T.t) a x log_x =
   (a * (log_x - lgamma1p_ratio a), a * corner_series t a x)
 
-(* The incomplete gamma ratio [P(a, x)], or [Q(a, x) = 1 - P(a, x)] where
-   [upper], in logs, for finite [a > 0] and [x >= 0], [log_x] being [log x],
-   finite where [x] underflows; and the logarithm of the slope [x pdf(x) / T] of
-   [log T] in [log x], [T] the tail computed. After DiDonato and Morris's GRATIO
-   (ACM TOMS 654), each region of which computes the tail it keeps precise.
+(* The logarithms of the incomplete gamma ratio [P(a, x)] and of [Q(a, x) = 1 -
+   P(a, x)], for finite [a > 0] and [x >= 0], [log_x] being [log x], finite
+   where [x] underflows; and a function of which tail [T] is meant, the upper or
+   not, that gives the logarithm of the slope [x pdf(x) / T] of [log T] in [log
+   x]. After DiDonato and Morris's GRATIO (ACM TOMS 654), each region of which
+   computes the tail it keeps precise.
 
    In the corner [a < 1], [x < 1.1], both: [P = x^a / Γ(1 + a) (1 - j)] and [Q =
    e^c j - expm1 c], [c = a log x - log Γ(1 + a)], [j] a series in [x].
@@ -834,7 +831,7 @@ let igamma_corner_parts (t : T.t) a x log_x =
    is [-bd0 - log (2 pi a)/2 - s a], [bd0 = a (mu - log1p mu)] for [mu = x/a -
    1] (Loader), which in [v = (x - a)/(x + a)] is [a v^2 kappa], [kappa = 2/(1 -
    v) - 2 v S v^2], up to [|v| = 1/2], and [x - a - a log (x/a)] beyond. *)
-let igamma_core a x log_x upper =
+let igamma_core a x log_x =
   let lit = lit x in
   let t = tables a in
   let corner = a < lit 1. && x < lit T.igamma_corner in
@@ -857,7 +854,10 @@ let igamma_core a x log_x upper =
   let s = atanh_series t.igamma_near_terms w in
   let kappa = (lit 2. / (lit 1. - vn)) - (vn * s * lit 2.) in
   let lam = x / a_hi in
-  let tiny = lam < lit (min_normal lam) in
+  (* Far below [a] the logarithm is a difference: through [log lam] the slope [a
+     / x] would pass as [a² / x], which can overflow. The cut is a normal number
+     at float16 too. *)
+  let tiny = lam < lit (Float.max 0x1p-60 (min_normal lam)) in
   let log_lam =
     where tiny (log_x - log a_hi) (log (clamp (not (near || tiny)) lam 4.))
   in
@@ -885,11 +885,11 @@ let igamma_core a x log_x upper =
   let c_a = log_xk - lg1p_ratio in
   let c = a_lo * c_a in
   let j = a_lo * xj in
-  (* Below [2^-60], where [Q] is at most about [745 a], [log P = a (c/a - x J)]
-     and [Q / a = e^c x J - (c / a) (1 + c/2)], to within [a] relatively, keep
-     their precision and sign as [a] becomes subnormal, and [log a] the
-     derivative. *)
-  let tiny_a = a_lo < lit 0x1p-60 in
+  (* At a shape below [2^-60] whose [c] is small, as it is but where [x] itself
+     underflows, [log P = a (c/a - x J)] and [Q / a = e^c x J - (c / a) (1 +
+     c/2)], to within [a] and [c^2] relatively, keep their precision and sign as
+     [a] becomes subnormal, and [log a] the derivative. *)
+  let tiny_a = a_lo < lit 0x1p-60 && abs c < lit 0x1p-28 in
   let lp_corner = where tiny_a (a_lo * (c_a - xj)) (c + log1p (-j)) in
   let q_a = (exp c * xj) - (c_a * ((c * lit 0.5) + lit 1.)) in
   let lq_corner =
@@ -911,8 +911,9 @@ let igamma_core a x log_x upper =
   (* Each region's tail, and the other. *)
   let native = where temme lt_temme (where series lp_series lq_cf) in
   let native_upper = where temme q_native (not series) in
-  let other = native_upper lxor upper in
-  let r = where other (log1mexp native) native in
+  let other = log1mexp native in
+  let lp = where corner lp_corner (where native_upper other native) in
+  let lq = where corner lq_corner (where native_upper native other) in
   (* The slope's logarithm [lr + log a - log T], which a region forms from its
      own ratio where it computes [T] directly, as [log a - log sum], [log cf],
      [log (sqrt (a / 2 pi) e^-s(a) / scaled)] and [log a - x - log1p (-j)]:
@@ -927,12 +928,12 @@ let igamma_core a x log_x upper =
   let ls_native =
     where temme ls_temme (where series (log a_s - log !sum) (log cf_x))
   in
-  let ls_corner =
-    where upper (lr_a - lq_corner) (log a_lo - x_k - log1p (-j))
+  let log_slope upper =
+    where corner
+      (where upper (lr_a - lq_corner) (log a_lo - x_k - log1p (-j)))
+      (where (native_upper lxor upper) (lr_a - other) ls_native)
   in
-  let ls = where other (lr_a - r) ls_native in
-  ( where corner (where upper lq_corner lp_corner) r,
-    where corner ls_corner ls )
+  (lp, lq, log_slope)
 
 (* Where [a = 0] each tail is its limit: [P(a, x) = 1 - a E1(x) + O(a^2)] for [x
    > 0], so [P = 1] and [Q = 0]. [Q] is written there as [a] times [Q/a] at [a =
@@ -958,7 +959,8 @@ let gamma_tail upper a x =
   let regular = not (nan || a_inf || a_zero || x_inf || zero) in
   let a_c = where limit (lit limit_a) (clamp regular a 1.) in
   let x_c = clamp (regular || limit) x 1. in
-  let r, _ = igamma_core a_c x_c (log x_c) (upper || limit) in
+  let lp, lq, _ = igamma_core a_c x_c (log x_c) in
+  let r = where (upper || limit) lq lp in
   (* [a + 0] is [+0] at [-0], with [a]'s slope. *)
   let q =
     (clamp limit a 0. + lit 0.) * exp (where limit (r - log a_c) (lit 0.))
@@ -1163,13 +1165,14 @@ let constant (type w) (x : (float, w) E.t) : (float, w) E.t =
 let zero_of x = x - constant x
 
 (* The root [h] of [F (t + h)] to fifth order, from [F]'s Taylor series at [t]
-   inverted in Newton's step [d = -F / F']: [h = d - c2 d^2 + (2 c2^2 - c3)
-   d^3 + (5 c2 (c3 - c2^2) - c4) d^4], [c_k = F^(k) / (k! F')]. [F]'s slope
-   is [s = ± e^(g - log T)], [g] the logarithm of the tail's derivative in
-   [t], so [u = (log |s|)' = g' - s]; [lam], [l1] and [l2] are [g'], [g'']
-   and [g''']: [F'' = s u], [F''' = s (u^2 + u')] and [F'''' = s (u^3 + 3 u
-   u' + u'')], [u' = l1 - s u]. Where Halley's correction [c2 d] passes 1/2
-   the series is far from converging, and the step is Newton's. *)
+   inverted in Newton's step [d = -F / F']: [h = d - c2 d^2 + (2 c2^2 - c3) d^3
+   + (5 c2 (c3 - c2^2) - c4) d^4], [c_k = F^(k) / (k! F')]. [F]'s slope is [s =
+   ± e^(g - log T)], [g] the logarithm of the tail's derivative in [t], so [u =
+   (log |s|)' = g' - s]; [lam], [l1] and [l2] are [g'], [g''] and [g''']: [F'' =
+   s u], [F''' = s (u^2 + u')] and [F'''' = s (u^3 + 3 u u' + u'')], [u' = l1 -
+   s u]. The step is Newton's where the series is far from converging, [c2 d]
+   past 1/2, and where [t]'s ulp is so coarse that [u] is rounding: [s] past
+   [ε^(-3/4)] or [d] past 1/2. *)
 let fifth_order f s lam l1 l2 =
   let lit = lit f in
   let d = -(f / s) in
@@ -1182,38 +1185,63 @@ let fifth_order f s lam l1 l2 =
   let c4 = ((u * (uu + (u1 * lit 3.))) + u2) * lit (1. /. 24.) in
   let k3 = (c2 * c2 * lit 2.) - c3 in
   let k4 = (c2 * (c3 - (c2 * c2)) * lit 5.) - c4 in
-  let series = d + (d * d * ((d * (k3 + (d * k4))) - c2)) in
-  where (abs (c2 * d) < lit 0.5) series d
+  let bent =
+    abs s < lit (Float.pow (epsilon s) (-0.75))
+    && abs d < lit 0.5
+    && abs (c2 * d) < lit 0.5
+  in
+  let e = where bent d (lit 0.) in
+  where bent (e + (e * (e * ((e * (k3 + (e * k4))) - c2)))) d
 
-(* The gamma's quantile at [p] from the lower tail, or from the upper where
-   [upper], for finite [a > 0] and [p] in (0, 1): GAMINV's guess, then Halley
-   steps in [y = log x] on the logarithm of the smaller tail, which stays finite
-   where [x] underflows and is concave in [y], and the last step, skipped where
-   [x] is not normal. Each step's slope [d log T / dy = ± x pdf(x) / T] is
-   the one [igamma_core] computes. *)
-let igamma_inverse a p upper =
+(* The step [h] as a Taylor series of the value at [t + h] takes it. A step
+   reaches 1/2 only where an ulp of [t] does, so far out that the value is an
+   end of its range, which no step moves. *)
+let taylor_step h = where (abs h >= lit h 0.5) (lit h 0.) h
+
+(* [-|z|], whose slope at 0, where [abs]'s is 0, is one of its two sides'. *)
+let below_zero z = where (z < lit z 0.) z (-z)
+
+(* [log (1 + e^z)], no term of which overflows. *)
+let softplus z = where (z < lit z 0.) (lit z 0.) z + log1p (exp (below_zero z))
+
+(* A probability's halves: the logarithms of its smaller tail and of the other,
+   and whether the smaller is the upper one. [halves_of_p] takes them from the
+   lower tail [p] and [halves_of_odds] from the log odds [h]. *)
+let halves_of_p p =
+  let lit = lit p in
+  let q_tail = p > lit 0.5 in
+  let m = where q_tail (lit 1. - p) p in
+  (log m, log1p (-m), q_tail)
+
+let halves_of_odds h =
+  let m = below_zero h in
+  (-softplus (-m), -softplus m, h >= lit h 0.)
+
+(* The gamma's quantile at the halves of a probability inside (0, 1), for finite
+   [a > 0]: GAMINV's guess, then Halley steps in [y = log x] on the logarithm of
+   the smaller tail, which stays finite where [x] underflows and is concave in
+   [y], and the last step [h]. The quantile is [exp (y + h)], [y] constant. Each
+   step's slope [d log T / dy = ± x pdf(x) / T] is the one [igamma_core]
+   computes. *)
+let igamma_inverse a (l, lc, q_tail) =
   let lit = lit a in
   let t = tables a in
-  let flip = p > lit 0.5 in
-  let s = where flip (lit 1. - p) p in
-  let q_tail = upper lxor flip in
-  let l = log s and lc = log1p (-s) in
   let lq = where q_tail l lc and lp = where q_tail lc l in
   let y = gaminv_guess t a l q_tail lp lq in
   let sign = where q_tail (lit (-1.)) (lit 1.) in
   let y_hi = lit (log_max_float_of a) in
-  let y_lo = lit (-.max_float_of a /. 4.) / where (a < lit 1.) (lit 1.) a in
+  let y_lo = lit (-.max_float_of a) / where (a < lit 1.) (lit 1.) a in
   (* [log T - l] at [y] for the shape [a], and its slope in [y]. *)
   let residual_of a y =
     let x = exp y in
-    let lt_, ls = igamma_core a x y q_tail in
-    (x, lt_ - l, sign * exp ls)
+    let lp, lq, log_slope = igamma_core a x y in
+    (x, where q_tail lq lp - l, sign * exp (log_slope q_tail))
   in
   let halley y =
     let y = within y_lo y_hi y in
     let x, g, slope = residual_of a y in
     let d = g / slope in
-    let den = lit 1. - (g * (a - x - slope) / (slope * lit 2.)) in
+    let den = lit 1. - (d * (a - x - slope) * lit 0.5) in
     let d = where (den > lit 0.5) (d / den) d in
     (* A step beyond 1 in [log x] leaves the guess's reach, which happens only
        where [x] near [a] is finer than [y]'s precision, past [a = 2^20]. *)
@@ -1224,19 +1252,10 @@ let igamma_inverse a p upper =
     y := halley !y
   done;
   (* The last step: [g = a y - x - log Γ(a + 1)] has the derivatives [a - x],
-     [-x] and [-x] in [y], and [x] moves to [x e^h], its series through
-     [h^4]. Where [x] is not normal the step reads [a = 1] at [y = 0], so that
-     no derivative of a step it does not take meets an infinite one. *)
+     [-x] and [-x] in [y]. *)
   let y = constant !y in
-  let x = exp y in
-  let normal = x >= lit (min_normal x) && isfinite x in
-  let a = clamp normal a 1. in
-  let at = where normal y (lit 0.) in
-  let x_at, f, slope = residual_of a at in
-  let h = fifth_order f slope (a - x_at) (-x_at) (-x_at) in
-  let polish = normal && abs h < lit 0.5 in
-  let e_h = horner [| 1. /. 24.; 1. /. 6.; 0.5; 1.; 1. |] h in
-  where polish (x * e_h) x
+  let x, f, slope = residual_of a y in
+  (y, fifth_order f slope (a - x) (-x) (-x))
 
 (* The quantile with the domain's edges: 0 at the probability that is 0 at [x =
    0], [inf] at the other end and where [a = inf]; at [a = 0], where all the
@@ -1251,9 +1270,47 @@ let gammaincinv_at a p upper =
   let zero = low || (a = lit 0. && not high) in
   let regular = not (nan || zero || inf) in
   let a = clamp regular a 1. and p = clamp regular p 0.5 in
-  let r = igamma_inverse a p upper in
+  let l, lc, q_tail = halves_of_p p in
+  let y, h = igamma_inverse a (l, lc, upper lxor q_tail) in
+  (* [e^h] by its series through [h^4]. *)
+  let h = taylor_step h in
+  let r = exp y * horner [| 1. /. 24.; 1. /. 6.; 0.5; 1.; 1. |] h in
   where regular r
     (where nan (lit Float.nan) (where zero (lit 0.) (lit Float.infinity)))
+
+(* [r] where [regular], elsewhere an end of a scale of logarithms: [inf] where
+   [high], [-inf] where not, and NaN where [nan]. *)
+let or_end r ~regular ~nan ~high =
+  let inf = lit r Float.infinity in
+  where regular r (where nan (lit r Float.nan) (where high inf (-inf)))
+
+(* The gamma's log odds [log (P / Q)] at [x]: [-inf] at [x = 0] and where [a =
+   inf], [inf] at [x = inf] and where [a = 0], NaN where both hold. *)
+let logit_gammainc a x =
+  let lit = lit x in
+  let inf = lit Float.infinity in
+  let low = x = lit 0. || a = inf and high = x = inf || a = lit 0. in
+  let nan = (not (a >= lit 0. && x >= lit 0.)) || (low && high) in
+  let regular = not (nan || low || high) in
+  let x = clamp regular x 1. in
+  let lp, lq, _ = igamma_core (clamp regular a 1.) x (log x) in
+  or_end (lp - lq) ~regular ~nan ~high
+
+(* The logarithm of the quantile at the log odds [h], with [gammaincinv]'s
+   edges. Past [1/ε²] the log odds are [x] to the precision promised, and their
+   square could overflow. *)
+let logit_gammaincinv a h =
+  let lit = lit a in
+  let inf = lit Float.infinity in
+  let nan = isnan h || not (a >= lit 0.) in
+  let high = h = inf || (a = inf && h > -inf) in
+  let regular = a > lit 0. && a < inf && abs h < inf in
+  let eps = epsilon h in
+  let far = regular && h > lit (1. /. (eps *. eps)) in
+  let halves = halves_of_odds (clamp (regular && not far) h 0.) in
+  let y, step = igamma_inverse (clamp regular a 1.) halves in
+  let r = where far (log (clamp far h 1.)) (y + step) in
+  or_end r ~regular ~nan ~high
 
 (* Incomplete beta function
 
@@ -1315,7 +1372,10 @@ let front a b x y lx ly lam =
   let lw = where a_le ly lx in
   let s = shift p q in
   let vq = v * s.big_q in
-  let normal = vq >= lit (min_normal vq) in
+  (* A subnormal [v] has lost digits that [lv] keeps, and just above one the
+     slope [p / v], [p] below [beta_large], overflows. *)
+  let least = lit (min_normal v *. T.beta_large) in
+  let normal = v >= least && vq >= least in
   let log_vq = where normal (log (clamp normal vq 1.)) (lv + s.log_q) in
   (* [p = f + m]: [m = ceil p - 1] shifts, [f] in (0, 1]. *)
   let m = ceil p - lit 1. in
@@ -1567,11 +1627,13 @@ let lam_at pt p q v_is_x =
        (lambda_of p q pt.s)
        (-lambda_of q p pt.s))
 
-(* [log I_x(a, b)], or [log (1 - I_x(a, b))] where [upper], for finite [a, b >
-   0] at a point inside (0, 1), whose [x] or [y] may underflow where its
-   logarithm does not. After the swap, the regions name the method for [(a0, b0,
-   x0)]; the direct tail is the swapped problem's lower one or its upper one. *)
-let log_betainc_point upper a b pt =
+(* The logarithm of the tail that is computed directly, of [I_x(a, b)] and [1 -
+   I_x(a, b)], and whether it is the upper one, for finite [a, b > 0] at a point
+   inside (0, 1), whose [x] or [y] may underflow where its logarithm does not.
+   After the swap, which a tie makes where [tie], the regions name the method
+   for [(a0, b0, x0)]; the direct tail is the swapped problem's lower one or its
+   upper one. *)
+let ibeta_core ~tie a b pt =
   let lit = lit a in
   let { x; y; lx; ly; _ } = pt in
   let t = tables x in
@@ -1579,10 +1641,6 @@ let log_betainc_point upper a b pt =
   let lam_at = lam_at pt in
   let lam = lam_at a b yes in
   let small = a <= lit 1. || b <= lit 1. in
-  (* A tie swaps to put the larger argument second, as [(b, a, 1 - x)] does, and
-     at [a = b] to compute the tail asked for directly, so that the two compute
-     the same. *)
-  let tie = where upper (a >= b) (a > b) in
   let swap =
     where small
       (x > lit 0.5 || (x = lit 0.5 && tie))
@@ -1593,13 +1651,12 @@ let log_betainc_point upper a b pt =
   let lx0 = sel lx ly and ly0 = sel ly lx and lam0 = sel lam (-lam) in
   (* Either argument at most 1. *)
   let fp = small && b0 < lit eps && b0 < a0 * lit eps in
-  (* Below [eps] in [a0] with [b0 x0 <= 1], where TOMS 708 takes APSER's
-     complement, BPSER serves too: in logarithms each term of its front is
-     relatively exact to O(a0), and [log1mexp] keeps the complement. *)
-  let tiny_a =
-    small && (not fp) && a0 < lit eps && a0 < b0 * lit eps && b0 * x0 <= lit 1.
-  in
-  let rest = small && (not fp) && not tiny_a in
+  (* Where [b0 x0] is below [eps], BPSER's series is 1 and no term of its front
+     cancels another: in logarithms the front is relatively exact however near 0
+     it is, and [log1mexp] keeps the complement. The other methods divide by
+     [x0], which may have underflowed. *)
+  let first = small && (not fp) && b0 * x0 <= lit eps in
+  let rest = small && (not fp) && not first in
   let both = a0 <= lit 1. && b0 <= lit 1. in
   let far = x0 >= lit T.beta_x_far in
   let low = a0 >= lit T.beta_a_small || a0 >= b0 || a0 * lx0 <= lit log_0_9 in
@@ -1607,7 +1664,7 @@ let log_betainc_point upper a b pt =
     x0 < lit T.beta_x_near && a0 * log (x0 * b0) <= lit log_beta_power_bx
   in
   let bp_small =
-    fp || tiny_a
+    fp || first
     || (rest && both && low)
     || (rest && (not both) && (b0 <= lit 1. || ((not far) && near_pow)))
   in
@@ -1712,9 +1769,14 @@ let log_betainc_point upper a b pt =
     where (bp || bpy) l_bp
       (where (g20 || alone || shifted_b) l_bup (where frac l_frac l_asym))
   in
-  (* The swapped problem's upper tail is the lower one asked for. *)
-  let wanted_upper = swap lxor upper in
-  where (direct_upper lxor wanted_upper) (log1mexp l) l
+  (l, direct_upper lxor swap)
+
+(* [log I_x(a, b)], or [log (1 - I_x(a, b))] where [upper]. A tie swaps to put
+   the larger argument second, as [(b, a, 1 - x)] does, and at [a = b] to
+   compute the tail asked for directly, so that the two compute the same. *)
+let log_betainc_point upper a b pt =
+  let l, is_upper = ibeta_core ~tie:(where upper (a >= b) (a > b)) a b pt in
+  where (is_upper lxor upper) (log1mexp l) l
 
 (* The argument a vanishing tail is measured at: its ratio to the argument there
    is the tail's slope at 0, to within its square. *)
@@ -1812,19 +1874,14 @@ let beta_tail upper a b x =
    the two lines' roots, [z_lo] for the lower tail at [log P] and [z_hi] for
    the upper at [log Q]. *)
 
-(* [log (1 + e^z)], no term of which overflows. *)
-let softplus z =
-  let lit = lit z in
-  where (z > lit 0.) z (lit 0.) + log1p (exp (-abs z))
-
 (* The point of logit [z]: [x] and [1 - x] each from its own logarithm, which
    stays finite where the variable underflows. The logarithms are [-softplus
    (-z)] and [-softplus z], which share [log1p (e^-|z|)], computed once. *)
 let logit_point z =
   let lit = lit z in
-  let shared = log1p (exp (-abs z)) in
+  let shared = log1p (exp (below_zero z)) in
   let lx = -(where (z < lit 0.) (-z) (lit 0.) + shared) in
-  let ly = -(where (z > lit 0.) z (lit 0.) + shared) in
+  let ly = -(where (z < lit 0.) (lit 0.) z + shared) in
   let x = exp lx and y = exp ly in
   let upper_half = z >= lit 0. in
   { x; y; lx; ly; s = where upper_half y x; upper_half; half = z = lit 0. }
@@ -1877,8 +1934,9 @@ let power_guess a b lp la z_lo z_hi =
    gives. That equation's left side is concave in [z], with the slope [x0 -
    x], and Newton runs from its quadratic approximation about [z0 = logit
    x0]. *)
-let temme_guess a b m l q_tail =
+let temme_guess a b l q_tail =
   let lit = lit a in
+  let m = exp l in
   let r = a + b in
   let x0 = a / r and y0 = b / r in
   let s2 = x0 and sc = sqrt (x0 * y0) in
@@ -1927,6 +1985,10 @@ let temme_guess a b m l q_tail =
   done;
   z0 + !d
 
+(* The tail's logarithm below which Temme's form is no longer a guess: its
+   series is in [eta], which grows with the tail's depth. *)
+let temme_guess_to = -1000.
+
 (* The logit of [x] where [I_x(a, b)] is near the gamma's [P(a, w)], [w = -nu
    log (1 - x)] and [nu = b + (a - 1)/2], as it is for [b] large beside [a]
    (Temme, section 4; BGRAT's leading term): GAMINV's guess for [log w], then
@@ -1956,23 +2018,21 @@ let log_scaled_beta a b lbeta =
   let near = (a_s * lgamma1p_ratio a_s) - difference in
   where small near (log a + lbeta)
 
-(* A first [z] for finite [a, b > 0], from the logarithms [lp] and [lq] of
-   [P] and [Q] at the root and [l], the smaller, within [z_lo, z_hi]: the
-   lower tail's power form where the terms it leaves are below
-   [beta_guess_gap], the upper's likewise; else the gamma's form where the
-   larger shape exceeds the smaller [beta_guess_ratio] times, is at least
-   [beta_guess_gamma_from] and the smaller is below [beta_guess_temme_from];
+(* A first [z] for finite [a, b > 0], from the logarithms [lp] and [lq] of [P]
+   and [Q] at the root and [l], the smaller, within [z_lo, z_hi]: the lower
+   tail's power form where the terms it leaves are below [beta_guess_gap], the
+   upper's likewise; else the gamma's form where the larger shape exceeds the
+   smaller [beta_guess_ratio] times, is at least [beta_guess_gamma_from] and the
+   smaller is below [beta_guess_temme_from] or the tail beyond [temme_guess_to];
    else, where the smaller is below 1 and the larger below
    [beta_guess_gamma_from], the power form that leaves less; else Temme's. *)
-let beta_guess t a b m l q_tail lp lq =
+let beta_guess t a b l q_tail lp lq =
   let lit = lit a in
   let lbeta = lbeta_at a b in
   let la = log_scaled_beta a b lbeta and lb = log_scaled_beta b a lbeta in
-  (* The bounds stay within twice the logarithm of the least subnormal, past
-     which [x] or [1 - x] rounds to 0, and where a shape so small would send
-     them past the floats. *)
-  let far = lit (-2. *. log_least_of a) in
-  let finite = within (-far) far in
+  (* A shape near the least float sends the bounds past the largest. *)
+  let largest = lit (max_float_of a) in
+  let finite = within (-largest) largest in
   (* Each bound moves out by the error of its terms, [log (a B)] within
      [lbeta]'s 512 ulps, so that the root stays inside. *)
   let out l s n = (((abs l + abs s) / n) + lit 1.) * lit (512. *. epsilon a) in
@@ -1983,7 +2043,7 @@ let beta_guess t a b m l q_tail lp lq =
   let z_q, gap_q = power_guess b a lq lb (-z_hi) (-z_lo) in
   let lo = where (a <= b) a b and hi = where (a <= b) b a in
   let gamma =
-    lo < lit T.beta_guess_temme_from
+    (lo < lit T.beta_guess_temme_from || l < lit temme_guess_to)
     && hi >= lit T.beta_guess_gamma_from
     && hi > lo * lit T.beta_guess_ratio
   in
@@ -2002,7 +2062,7 @@ let beta_guess t a b m l q_tail lp lq =
       (where swap lp lq)
   in
   let z_g = where swap (-z_g) z_g in
-  let z_t = temme_guess (clamp temme a 2.) (clamp temme b 2.) m l q_tail in
+  let z_t = temme_guess (clamp temme a 2.) (clamp temme b 2.) l q_tail in
   let z_s = where (gap_p <= gap_q) z_p (-z_q) in
   let z =
     where
@@ -2015,21 +2075,17 @@ let beta_guess t a b m l q_tail lp lq =
   in
   (within z_lo z_hi z, z_lo, z_hi)
 
-(* The beta's quantile at [p] from the lower tail, or from the upper where
-   [upper], for finite [a, b > 0] and [p] in (0, 1): the guess, then Halley
-   steps in [z] on the logarithm of the smaller tail, each kept within [z_lo,
-   z_hi], and the last step. Each step's slope [d log T / dz = ± x y pdf(x) /
-   T] is formed from [front]'s [log (x^a y^b / (a B(a, b)))], which keeps its
-   precision where [a] and [b] are large. *)
-let ibeta_inverse a b p upper =
+(* The beta's quantile at the halves of a probability inside (0, 1), for finite
+   [a, b > 0]: the guess, then Halley steps in [z] on the logarithm of the
+   smaller tail, each kept within [z_lo, z_hi], and the last step [h]. The
+   quantile's logit is [z + h], [z] constant. Each step's slope [d log T / dz =
+   ± x y pdf(x) / T] is formed from [front]'s [log (x^a y^b / (a B(a, b)))],
+   which keeps its precision where [a] and [b] are large. *)
+let ibeta_inverse a b (l, lc, q_tail) =
   let lit = lit a in
   let t = tables a in
-  let flip = p > lit 0.5 in
-  let m = where flip (lit 1. - p) p in
-  let q_tail = upper lxor flip in
-  let l = log m and lc = log1p (-m) in
   let lq = where q_tail l lc and lp = where q_tail lc l in
-  let z, z_lo, z_hi = beta_guess t a b m l q_tail lp lq in
+  let z, z_lo, z_hi = beta_guess t a b l q_tail lp lq in
   let sign = where q_tail (lit (-1.)) (lit 1.) in
   (* [log T - l] at the point [pt] for the shapes [a] and [b], its slope in
      [z], and [lam = a - (a + b) x]. *)
@@ -2057,30 +2113,22 @@ let ibeta_inverse a b p upper =
   for _ = 1 to t.beta_halley_steps do
     z := halley !z
   done;
-  (* The last step, from the iterate held constant. [g = a log x + b log (1 -
-     x) - log B(a, b)] has the derivatives [lam], [-(a + b) x y] and [-(a + b)
-     x y (y - x)] in [z]. The step moves [x] to [x(z + h)] by its Taylor
-     series through [h^4], [x + x y h (1 + h ((y - x) / 2 + h ((1 - 6 x y) /
-     6 + h (y - x) (1 - 12 x y) / 24)))], the logistic's derivatives at the
-     point of [z], whose [1 - x] keeps the digits that [x] near 1 rounds away:
-     [z + h] would round [h] to [z]'s precision. *)
+  (* The last step: [g = a log x + b log (1 - x) - log B(a, b)] has the
+     derivatives [lam], [-(a + b) x y] and [-(a + b) x y (y - x)] in [z]. *)
   let z = constant !z in
   let pt = logit_point z in
-  let x = where (pt.x < lit 0.5) pt.x (lit 1. - pt.y) in
-  (* Where [x] or [1 - x] underflows the step reads [a = b = 2] at [z = 0],
-     so that no derivative of a step it does not take meets an infinite
-     one. *)
-  let normal = x >= lit (min_normal x) && pt.y >= lit (min_normal x) in
-  let at = logit_point (where normal z (lit 0.)) in
-  let a = clamp normal a 2. and b = clamp normal b 2. in
-  let f, slope, lam = residual_of a b at in
-  let w = at.x * at.y and y_x = at.y - at.x in
-  let l1 = -((a + b) * w) in
-  let h = fifth_order f slope lam l1 (l1 * y_x) in
-  (* The series is the logistic's about [z], converging for [|h| < π]; past
-     the window a flat tail's step would carry the polynomial out of [[0,
-     1]]. *)
-  let polish = normal && abs h < lit 0.5 in
+  let f, slope, lam = residual_of a b pt in
+  let l1 = -((a + b) * (pt.x * pt.y)) in
+  (z, fifth_order f slope lam l1 (l1 * (pt.y - pt.x)))
+
+(* The logistic function at [z + h] by its Taylor series at [z] through [h^4],
+   [x + x y h (1 + h ((y - x) / 2 + h ((1 - 6 x y) / 6 + h (y - x) (1 - 12 x y)
+   / 24)))], whose [y = 1 - x] keeps the digits that [x] near 1 rounds away: [z
+   + h] would round [h] to [z]'s precision. *)
+let logistic_step z h =
+  let lit = lit z in
+  let { x; y; _ } = logit_point z in
+  let w = x * y and y_x = y - x and h = taylor_step h in
   let taylor =
     horner_t
       [|
@@ -2091,7 +2139,8 @@ let ibeta_inverse a b p upper =
       |]
       h
   in
-  where polish (x + (x * at.y * h * taylor)) x
+  let x = where (x < lit 0.5) x (lit 1. - y) in
+  x + (x * y * h * taylor)
 
 (* The quantile with the domain's edges: [0] at the probability that is [0]
    at [x = 0], [1] at the other end; inside, [0] where the lower tail is 1,
@@ -2115,9 +2164,39 @@ let betaincinv_at a b p upper =
   let unit = high || nil in
   let regular = not (nan || zero || unit) in
   let a = clamp regular a 2. and b = clamp regular b 2. in
-  let p = clamp regular p 0.5 in
-  let r = ibeta_inverse a b p upper in
-  where regular r (where nan (lit Float.nan) (where zero (lit 0.) (lit 1.)))
+  let l, lc, q_tail = halves_of_p (clamp regular p 0.5) in
+  let z, h = ibeta_inverse a b (l, lc, upper lxor q_tail) in
+  where regular (logistic_step z h)
+    (where nan (lit Float.nan) (where zero (lit 0.) (lit 1.)))
+
+(* The beta's log odds [log (I / (1 - I))] at the point of logit [z]: [-inf] at
+   [z = -inf] and where all the mass is at 1, at [b = 0] and [a = inf]; [inf] at
+   [z = inf] and where it is at 0, at [a = 0] and [b = inf]; NaN where both
+   hold. *)
+let logit_betainc a b z =
+  let lit = lit a in
+  let inf = lit Float.infinity in
+  let low = z = -inf || b = lit 0. || a = inf in
+  let high = z = inf || a = lit 0. || b = inf in
+  let nan = isnan z || (not (a >= lit 0. && b >= lit 0.)) || (low && high) in
+  let regular = not (nan || low || high) in
+  let a = clamp regular a 2. and b = clamp regular b 2. in
+  let pt = logit_point (clamp regular z 0.) in
+  let l, is_upper = ibeta_core ~tie:(a > b) a b pt in
+  let h = l - log1mexp l in
+  or_end (where is_upper (-h) h) ~regular ~nan ~high
+
+(* The quantile's logit at the log odds [h], with [betaincinv]'s edges. *)
+let logit_betaincinv a b h =
+  let lit = lit a in
+  let inf = lit Float.infinity in
+  let one = a = lit 0. || b = inf and nil = b = lit 0. || a = inf in
+  let nan = isnan h || (not (a >= lit 0. && b >= lit 0.)) || (one && nil) in
+  let high = h = inf || (nil && h > -inf) in
+  let regular = not (nan || one || nil || abs h = inf) in
+  let a = clamp regular a 2. and b = clamp regular b 2. in
+  let z, step = ibeta_inverse a b (halves_of_odds (clamp regular h 0.)) in
+  or_end (z + step) ~regular ~nan ~high
 
 (* The functions *)
 
@@ -2132,6 +2211,29 @@ let ndtri p =
   let r = where (p = lit 0.) (lit Float.neg_infinity) r in
   let r = where (p = lit 1.) (lit Float.infinity) r in
   where (p < lit 0. || p > lit 1. || isnan p) (lit Float.nan) r
+
+(* [log (ndtr x / ndtr (-x))], odd: near 0 [log ((1 + e) / (1 - e))] for [e =
+   erf (|x| / sqrt 2)], which keeps the relative precision of [x], and the
+   difference of the tails' logarithms beyond. *)
+let logit_ndtr x =
+  let lit = lit x in
+  let positive, _, small, large = ndtr_halves x in
+  let y = where positive x (-x) in
+  let near = y < lit 1. in
+  let e = erf (clamp near y 0.5 * lit (Float.sqrt 0.5)) in
+  let h = where near (log1p (lit 2. * e / (lit 1. - e))) (large - small) in
+  nan_through x (where positive h (-h))
+
+(* [x] with [logit_ndtr x = h]: the smaller tail's mass is [1/2 + d] for [d =
+   -tanh (|h| / 2) / 2], exact to its own precision near the median. *)
+let logit_ndtri h =
+  let lit = lit h in
+  let finite = isfinite h in
+  let v = clamp finite h 0. in
+  let em = expm1 (below_zero v) in
+  let d = em / (lit 2. * (lit 2. + em)) in
+  let x = ndtri_mass d (-softplus (-below_zero v)) in
+  where finite (where (v < lit 0.) x (-x)) h
 
 let lgamma x = nan_through x (lgamma_at x)
 let digamma x = nan_through x (digamma_at x)

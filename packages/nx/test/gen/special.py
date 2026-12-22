@@ -353,6 +353,44 @@ def ndtri_points(fmt):
             + [next_up(fmt, 0.0), next_down(fmt, 1.0)])
 
 
+# logit_ndtr and logit_ndtri: the log odds of the normal's lower tail and
+# their inverse, both odd. Their points are those of the functions they are
+# made of, the odds' form changing at |x| = 1 and the inverse's where ndtri's
+# does, and past the reach of AS 241's fit, a tail of e^-27^2.
+
+def logit_ndtr_reference(fmt, x):
+    if math.isnan(x) or math.isinf(x):
+        return x
+    def f(x):
+        if abs(x) < 1:
+            return 2 * mpmath.atanh(mpmath.erf(x / mpmath.sqrt(2)))
+        return oracle.log_ndtr(x) - oracle.log_ndtr(-x)
+    return odd(f)(fmt, x)
+
+
+def logit_ndtr_points(fmt):
+    points = [abs(x) for x in log_ndtr_points(fmt)] + neighbours(fmt, 1.0)
+    return points + [-x for x in points]
+
+
+def logit_ndtri_reference(fmt, h):
+    if math.isnan(h) or math.isinf(h):
+        return h
+    return odd(oracle.logit_ndtri)(fmt, h)
+
+
+def logit_ndtri_points(fmt):
+    rng = random.Random(f"logit_ndtri {fmt.name}")
+    with mp.workprec(POINT_PREC):
+        half = mpf(1) / 2
+        logit = lambda q: mpmath.log1p(-q) - mpmath.log(q)
+        edges = [logit(half - mpf(NDTRI_CENTRAL_BELOW)), logit(mpmath.exp(-mpf(NDTRI_NEAR_BELOW) ** 2)),
+                 mpf(27) ** 2, -mpmath.log(mpmath.ncdf(LOG_NDTR_BELOW[fmt]))]
+        points = [x for c in edges for x in neighbours(fmt, c)]
+    return (standard(fmt, rng, fmt.tiny, 50.0) + log_sweep(fmt, 50.0, fmt.max, 64) + points
+            + [-x for x in points])
+
+
 # lgamma: log |Gamma x|. Its points are fdlibm's region boundaries, the
 # zeros at 1 and 2 and the negative ones, the poles, and where it overflows.
 
@@ -653,6 +691,62 @@ def igamma_quantile_points(fmt):
     return points
 
 
+# logit_gammainc and logit_gammaincinv: the log odds of P, and the logarithm
+# of the quantile at log odds from the median to a tail of e^-deepest.
+
+def signed_odds(fmt, deepest):
+    odds = [round_to(fmt, mpf(h)) for h in (0.1, 5.0, 300.0, deepest)]
+    return [0.0] + odds + [-h for h in odds]
+
+
+def logit_igamma_reference(fmt, a, x):
+    edge = igamma_edge(a, x)
+    if edge is not None:
+        p = edge[0]
+        return p if math.isnan(p) else math.inf if p == 1 else -math.inf
+    def f(a, x):
+        lp, lq = oracle.igamma(a, x)
+        return lp - lq
+    return correctly_rounded(fmt, f, a, x)
+
+
+def logit_igamma_quantile_reference(fmt, a, h):
+    if math.isnan(a) or math.isnan(h) or a < 0:
+        return math.nan
+    if math.isinf(h):
+        return h
+    if a == 0 or math.isinf(a):
+        return -math.inf if a == 0 else math.inf
+    return correctly_rounded(fmt, lambda a, h: oracle.igamma_log_quantile(a, *oracle.smaller_tail_of_odds(h)), a, h)
+
+
+def odds_scale(h, tails, log_slope):
+    """1 + kappa (1 + |h|), the scale of an inverse's bound at the log odds h,
+    for kappa its slope there: P Q over the slope of P in the quantile's own
+    scale, from the logarithms of the tails and of the slope."""
+    return scale(1 + (1 + abs(h)) * mpmath.exp(tails[0] + tails[1] - log_slope))
+
+
+def logit_igamma_scale(fmt, value, a, h):
+    if not math.isfinite(value):
+        return "1"
+    with mp.workprec(fmt.p + 40):
+        a, h = mpf(a), mpf(h)
+        y = oracle.igamma_log_quantile(a, *oracle.smaller_tail_of_odds(h))
+        x = mpmath.exp(y)
+        return odds_scale(h, oracle.igamma(a, x), a * y - x - mpmath.loggamma(a))
+
+
+def logit_igamma_quantile_points(fmt):
+    r = lambda v: round_to(fmt, mpf(v))
+    shapes = [r(a) for a in (1e-3, 0.3, 1.0, 2.5, 20.0, 300.0, IGAMMA_A_MAX)]
+    edges = [(a, h) for a in (0.0, 1.0, math.inf, math.nan, -1.0) for h in (-math.inf, 0.0, math.inf, math.nan)]
+    far = [r(s * h) for h in ((1e9, 1e11, 1e13, 1e20, 1e37) if fmt.short == "f32" else (1e13, 1e24, 1e40))
+           for s in (1, -1)]
+    return ([(a, h) for a in shapes for h in signed_odds(fmt, 1e6)]
+            + [(r(a), h) for a in (2.5, 300.0) for h in far] + edges)
+
+
 # The incomplete beta function: I_x(a, b), its complement and their
 # logarithms, each from oracle.betainc, which keeps the digits of the
 # smaller tail that 1 - I would round away.
@@ -899,6 +993,101 @@ def beta_quantile_points(fmt):
     return points
 
 
+# logit_betainc and logit_betaincinv: the log odds of I at the point of logit
+# z, and the logit of the quantile at log odds. The points of the first are a
+# third of betainc's and points whose x or 1 - x underflows.
+
+
+def logit_betainc_reference(fmt, a, b, z):
+    x = 0.0 if z == -math.inf else 1.0 if z == math.inf else math.nan if math.isnan(z) else 0.5
+    edge = beta_edge(a, b, x, False)
+    if edge is not None:
+        return edge if math.isnan(edge) else math.inf if edge == 1 else -math.inf
+    def f(a, b, z):
+        lp, lq = oracle.beta_logit(a, b, z)
+        return lp - lq
+    return correctly_rounded(fmt, f, a, b, z)
+
+
+def logit_betainc_scale(fmt, value, a, b, z):
+    """1 + kappa (1 + |z|) / 16, kappa the slope in z: that of the tails'
+    logarithm of x^a (1 - x)^b / B(a, b) over them."""
+    if not math.isfinite(value):
+        return "1"
+    with mp.workprec(fmt.p + 40):
+        a, b, z = mpf(a), mpf(b), mpf(z)
+        kappa = mpmath.exp(beta_log_slope(a, b, z) - sum(oracle.beta_logit(a, b, z)))
+        return scale(1 + kappa * (1 + abs(z)) / 16)
+
+
+def deep_points(fmt):
+    """The beta's log odds and quantiles where x or 1 - x is subnormal beside a
+    large shape: the shape times x is normal, and x has lost its digits."""
+    if fmt is F64:
+        low, quantiles = [(0.15958179102014347, 856328.3685041396, -722.0369994341854)], []
+    else:
+        low = [(2.6975481510162354, 893052.1875, -100.8435287475586),
+               (5.491365432739258, 960618.8125, -101.00802612304688),
+               (3.919149875640869, 1754.123779296875, -93.96308135986328)]
+        quantiles = [(514538.875, 0.059561822563409805, 5.144718647003174)]
+    return {"logit_betainc": low + [(b, a, -z) for a, b, z in low], "logit_betaincinv": quantiles}
+
+
+def logit_betainc_points(fmt):
+    points = []
+    with mp.workprec(POINT_PREC):
+        for a, b, x in betainc_points(fmt)[::3]:
+            inside = 0 < x < 1
+            z = mpmath.log(x) - mpmath.log1p(-mpf(x)) if inside else {0.0: -math.inf, 1.0: math.inf}.get(x, math.nan)
+            points.append((a, b, round_to(fmt, z) if inside else z))
+    r = lambda v: round_to(fmt, mpf(v))
+    far = [(a, b, s * r(z)) for a, b in ((0.01, 3.0), (0.5, 0.5), (3.0, 0.01), (2.5, 50.0), (200.0, 0.5))
+           for z in (100.0, 400.0, 1e3, 1e5) for s in (1, -1)]
+    return points + [(r(a), r(b), z) for a, b, z in far] + deep_points(fmt)["logit_betainc"]
+
+
+def logit_beta_quantile_reference(fmt, a, b, h):
+    if math.isnan(h):
+        return math.nan
+    p = 0.0 if h == -math.inf else 1.0 if h == math.inf else 0.5
+    edge = beta_quantile_edge(a, b, p, False)
+    if edge is not None:
+        return edge if math.isnan(edge) else math.inf if edge == 1 else -math.inf
+    if a == b and h == 0:
+        return 0.0
+    return correctly_rounded(fmt, lambda a, b, h: oracle.beta_logit_quantile(a, b, *oracle.smaller_tail_of_odds(h)),
+                             a, b, h)
+
+
+def beta_log_slope(a, b, z):
+    """The logarithm of the slope of I_x(a, b) in the logit z of x."""
+    lx, ly = -mpmath.log1p(mpmath.exp(-z)), -mpmath.log1p(mpmath.exp(z))
+    return a * lx + b * ly - mpmath.loggamma(a) - mpmath.loggamma(b) + mpmath.loggamma(a + b)
+
+
+def logit_beta_scale(fmt, value, a, b, h):
+    if not math.isfinite(value):
+        return "1"
+    with mp.workprec(fmt.p + 40):
+        a, b, h = mpf(a), mpf(b), mpf(h)
+        z = mpf(0) if a == b and h == 0 else oracle.beta_logit_quantile(a, b, *oracle.smaller_tail_of_odds(h))
+        return odds_scale(h, oracle.beta_logit(a, b, z), beta_log_slope(a, b, z))
+
+
+def logit_beta_quantile_points(fmt):
+    r = lambda v: round_to(fmt, mpf(v))
+    odds = signed_odds(fmt, 9e3 if fmt.short == "f32" else 1e6)
+    axis = [r(v) for v in (1e-2, 0.5, 2.5, 20.0, 1e5)]
+    edges = [(a, b, h) for a in (0.0, 1.0, math.inf, math.nan, -1.0) for b in (0.0, 2.0, math.inf)
+             for h in (-math.inf, 0.0, math.inf, math.nan)]
+    # A shape near 20 beside one a thousand times larger, whose far tail
+    # Temme's form does not reach.
+    far = [(r(30.0), r(1e6)), (r(1e6), r(30.0))]
+    tiny = [(r(1e-8), r(2.5)), (r(2.5), r(1e-14))]
+    shapes = [(a, b) for a in axis for b in axis] + far + tiny
+    return [(a, b, h) for a, b in shapes for h in odds] + deep_points(fmt)["logit_betaincinv"] + edges
+
+
 # log10: nx's composite over log2, held to its goldens as the special functions
 # are. Its points are each power of ten the format holds exactly or rounds to,
 # and the neighbours of the first 30 either way; 1 and the floats around it;
@@ -1135,6 +1324,8 @@ FUNCTIONS = [
     Function("ndtr", ["x"], plain(mpmath.ncdf, 0.0, 1.0), ndtr_points),
     Function("log_ndtr", ["x"], log_ndtr_reference, log_ndtr_points),
     Function("ndtri", ["p"], ndtri_reference, ndtri_points, extra=ndtri_kappa),
+    Function("logit_ndtr", ["x"], logit_ndtr_reference, logit_ndtr_points),
+    Function("logit_ndtri", ["h"], logit_ndtri_reference, logit_ndtri_points),
     Function("lgamma", ["x"], lgamma_reference, lgamma_points, extra=lgamma_scale),
     Function("digamma", ["x"], digamma_reference, digamma_points, extra=digamma_scale),
     Function("lbeta", ["a", "b"], lbeta_reference, lbeta_points),
@@ -1149,10 +1340,17 @@ FUNCTIONS = [
              extra=igamma_kappa(False)),
     Function("gammainccinv", ["a", "q"], igamma_quantile_reference(True), igamma_quantile_points,
              extra=igamma_kappa(True)),
+    Function("logit_gammainc", ["a", "x"], logit_igamma_reference, igamma_points),
+    Function("logit_gammaincinv", ["a", "h"], logit_igamma_quantile_reference, logit_igamma_quantile_points,
+             extra=logit_igamma_scale),
     Function("betaincinv", ["a", "b", "p"], beta_quantile_reference(False), beta_quantile_points,
              extra=beta_kappa(False)),
     Function("betainccinv", ["a", "b", "q"], beta_quantile_reference(True), beta_quantile_points,
              extra=beta_kappa(True)),
+    Function("logit_betainc", ["a", "b", "z"], logit_betainc_reference, logit_betainc_points,
+             extra=logit_betainc_scale),
+    Function("logit_betaincinv", ["a", "b", "h"], logit_beta_quantile_reference, logit_beta_quantile_points,
+             extra=logit_beta_scale),
     Function("betainc", ["a", "b", "x"], betainc_reference(False, False), betainc_points),
     Function("betaincc", ["a", "b", "x"], betainc_reference(True, False), betainc_points),
     Function("log_betainc", ["a", "b", "x"], betainc_reference(False, True), betainc_points),

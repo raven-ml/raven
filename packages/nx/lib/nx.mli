@@ -1949,6 +1949,14 @@ val erf : (float, 's, 'd) t -> (float, 's, 'd) t
     domain, and at a NaN argument, the value is NaN; at a pole it is the
     function's limit there.
 
+    The {e log odds} of a probability [p] are [log (p / (1 - p))]. As one number
+    [h] they hold [p] and [1 - p], each to its own relative precision, and near
+    [p = 1/2] the distance from it: [log p] is [neg (softplus (neg h))] and
+    [log (1 - p)] is [neg (softplus h)]. A function named [logit_f] gives the
+    log odds of [f], and [logit_finv] is its inverse. An upper tail [q]'s
+    quantile is that inverse at [log1p (neg q) - log q], the log odds of
+    [1 - q].
+
     Each function states a bound at float32 and float64 on its error
     ({!section-transcendental}). A bound of [k] ulps {e absolute near zeros}
     also holds where the exact value rounded to the dtype is below [1.] in
@@ -2005,6 +2013,17 @@ val ndtri : (float, 's, 'd) t -> (float, 's, 'd) t
     so the result keeps the precision of [p] near either end:
     [ndtri 1e-300] is [-37.047]. Within [4 + 16κ] ulps, where
     [κ = |p / (x Φ'(x))|]. *)
+
+val logit_ndtr : (float, 's, 'd) t -> (float, 's, 'd) t
+(** [logit_ndtr x] is the log odds [log (ndtr x / ndtr (-x))] of [ndtr x]. It is
+    odd, [-inf] at [-inf] and [inf] at [inf], and finite where {!log_ndtr} of
+    [-|x|] is. Within 32 ulps. *)
+
+val logit_ndtri : (float, 's, 'd) t -> (float, 's, 'd) t
+(** [logit_ndtri h] is the [x] with [logit_ndtr x = h], odd: the normal deviate
+    of a tail however small, [logit_ndtri (-1e4)] being [-141.35], and that of
+    [p] at [h = log (p / (1 - p))]. It is [-inf] at [-inf] and [inf] at [inf].
+    Within 32 ulps. *)
 
 val lgamma : (float, 's, 'd) t -> (float, 's, 'd) t
 (** [lgamma x] is [log |Γ(x)|], on every float: [inf] at [0.], the negative
@@ -2064,6 +2083,22 @@ val log_gammaincc :
     [x > 0], where [Q] reaches [1.] from below, and [-inf] at [x = inf] and
     at [a = 0.]. Within the bound of {!log_gammainc}. *)
 
+val logit_gammainc : (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
+(** [logit_gammainc a x] is the log odds [log (P(a, x) / Q(a, x))]
+    ({!gammainc}), finite for finite [a, x > 0]. It is [-inf] where [P] is [0.],
+    [inf] where [Q] is, and NaN where {!gammainc} is. For [0 < a ≤ 2{^20}]
+    within 32 ulps, absolute near zeros. *)
+
+val logit_gammaincinv :
+  (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
+(** [logit_gammaincinv a h] is [log x], the logarithm, for the [x] with
+    [logit_gammainc a x = h]: the gamma distribution's quantile, finite where
+    [x] itself would underflow. [exp] of it is within [ε |log x|] of [x]
+    relatively, and {!gammaincinv} to its own precision. It is [-inf] at
+    [h = -inf], [inf] at [h = inf] and where [a] is [inf], and [-inf] at
+    [a = 0.] below [h = inf]. For [0 < a ≤ 2{^20}] within 64 ulps or
+    [64 ε (1 + κ (1 + |h|))] absolutely, [κ] its derivative in [h]. *)
+
 val gammaincinv :
   (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
 (** [gammaincinv a p] is the [x] with [gammainc a x = p], the gamma
@@ -2109,6 +2144,33 @@ val betaincc :
     [2{^-60}]. For [x ≥ 1/2] it is [betainc b a (1 - x)] bit for bit. Its
     edges are the complements of {!betainc}'s. Within
     [64 (1 + |log (1 - I)|) + 4] ulps for [0 < a, b ≤ 2{^20}]. *)
+
+val logit_betainc :
+  (float, 's, 'd) t ->
+  (float, 's, 'd) t ->
+  (float, 's, 'd) t ->
+  (float, 's, 'd) t
+(** [logit_betainc a b z] is the log odds [log (I_x(a, b) / (1 - I_x(a, b)))]
+    ({!betainc}) at [x = sigmoid z]. The variable is its own log odds
+    [z = log (x / (1 - x))], so an [x] within a rounding of [0.] or [1.] keeps
+    its digits. It is finite for finite [a, b > 0] and [z], [-inf] where [I] is
+    [0.], [inf] where [I] is [1.], and NaN where {!betainc} is. For
+    [0 < a, b ≤ 2{^20}] within 64 ulps or [4 ε (16 + κ (1 + |z|))] absolutely,
+    [κ] its derivative in [z]. *)
+
+val logit_betaincinv :
+  (float, 's, 'd) t ->
+  (float, 's, 'd) t ->
+  (float, 's, 'd) t ->
+  (float, 's, 'd) t
+(** [logit_betaincinv a b h] is [z = log (x / (1 - x))], the log odds of [x]
+    itself, for the [x] with [logit_betainc a b z = h]: the beta distribution's
+    quantile, [sigmoid z], with the digits of whichever of [x] and [1 - x] is
+    small. It is [-inf] at [h = -inf] and [inf] at [h = inf], and between them
+    [-inf] where all the mass is at [0.] and [inf] where it is at [1.], as
+    {!betaincinv} is [0.] and [1.]. For [0 < a, b ≤ 2{^20}] within 64 ulps or
+    [64 ε (1 + κ (1 + |h|))] absolutely, [κ] its derivative in [h], for [|h|] up
+    to [1e6] at float64 and [9e3] at float32. *)
 
 val betaincinv :
   (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t ->

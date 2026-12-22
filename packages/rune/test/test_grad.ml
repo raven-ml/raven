@@ -186,6 +186,8 @@ let composed =
     One { fname = "ndtr"; f1 = Nx.ndtr };
     One { fname = "log_ndtr"; f1 = Nx.log_ndtr };
     One { fname = "ndtri"; f1 = Nx.ndtri };
+    One { fname = "logit_ndtr"; f1 = Nx.logit_ndtr };
+    One { fname = "logit_ndtri"; f1 = Nx.logit_ndtri };
     One { fname = "i0e"; f1 = Nx.i0e };
     One { fname = "i1e"; f1 = Nx.i1e };
     One { fname = "sigmoid"; f1 = Nx.sigmoid };
@@ -199,6 +201,7 @@ let composed =
     Three { fname = "betaincc"; f3 = Nx.betaincc };
     Three { fname = "log_betainc"; f3 = Nx.log_betainc };
     Three { fname = "log_betaincc"; f3 = Nx.log_betaincc };
+    Three { fname = "logit_betainc"; f3 = Nx.logit_betainc };
   ]
 
 (* A float format's precision and greatest exponent. *)
