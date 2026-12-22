@@ -1154,23 +1154,23 @@ CAMLprim value lz_deflate_encode_path(value i, value level, value src,
   return encode_whole(&deflate_enc, &st, src, dst);
 }
 
-/* Zstandard's encoders with the match finders' index limit lowered to
-   [limit] (zstd_enc.h), for the tests that hold the bytes equal across
-   limits. */
+/* Zstandard's encoders with match finders whose indices start at [first]
+   and are rebased past [limit] (zstd_enc.h), for the tests that hold the
+   bytes equal across both. */
 
-CAMLprim value lz_zstd_encode_limit(value limit, value level, value src,
-                                    value dst) {
+CAMLprim value lz_zstd_encode_limit(value first, value limit, value level,
+                                    value src, value dst) {
   struct lz_zstd_enc st;
   lz_zstd_enc_init(&st, Int_val(level), false);
-  lz_zstd_enc_limit(&st, (uint32_t)Long_val(limit));
+  lz_zstd_enc_limit(&st, (uint32_t)Long_val(first), (uint32_t)Long_val(limit));
   return encode_whole(&zstd_enc, &st, src, dst);
 }
 
-CAMLprim value lz_zstd_encoder_limit(value limit, value level) {
+CAMLprim value lz_zstd_encoder_limit(value first, value limit, value level) {
   size_t size = sizeof(struct lz_zstd_enc);
   value v = box(&zstd_enc, size, size);
   struct lz_zstd_enc *st = Box_val(v)->st;
   lz_zstd_enc_init(st, Int_val(level), true);
-  lz_zstd_enc_limit(st, (uint32_t)Long_val(limit));
+  lz_zstd_enc_limit(st, (uint32_t)Long_val(first), (uint32_t)Long_val(limit));
   return v;
 }

@@ -608,33 +608,38 @@ let paths =
           | None -> failf "%s: the frame exceeds its bound" label)
         Lz.Paths.zstd_encode)
 
-(* The bytes do not depend on where the match finders rebase their indices,
-   which the default limit reaches only 3 GiB into a frame. The wide input's
-   recurring columns and text make matches reach across rebases. A limit of 0
-   rebases every block past the window; 1.5 MiB rebases every few blocks at
-   levels 1 and 2, whose windows of 512 KiB and 1 MiB are below it, and at the
-   other levels acts as 0. A stream is stepped 100,000 bytes at a time. *)
+(* The bytes do not depend on where the match finders rebase their 32-bit
+   indices, which a frame of 3 GiB is the first to need and one of 6 GiB needs
+   twice. The wide input's recurring columns and text make matches reach across
+   rebases. A limit of 0 rebases every block past the window; from the last
+   index it takes 4 GiB off at the first block, then a block's length at each,
+   as a frame past 4 GiB does. From 1 MiB below 3 GiB, the default limit, a
+   frame rebases once, where a 3 GiB frame first does. A stream is stepped
+   100,000 bytes at a time. *)
 let rebased =
-  at_level "the index limit changes no byte" (fun level ->
+  at_level "where indices start and rebase changes no byte" (fun level ->
       let s = Lazy.force wide_input in
       let z, zs = Lazy.force wide_frames.(level - 1) in
-      let limits = if level <= 2 then [ 0; 3 * mib / 2 ] else [ 0 ] in
+      let default = 3 * 1024 * mib in
       List.iter
-        (fun limit ->
-          let msg what = Printf.sprintf "limit %d, %s" limit what in
+        (fun (first, limit) ->
+          let msg what =
+            Printf.sprintf "from index %d, limit %d, %s" first limit what
+          in
           let dst = Lz_support.create (Lz.Zstd.bound (String.length s)) in
           let k =
             require_some ~msg:(msg "fits its bound")
-              (Lz.zstd_encode_limit ~limit ~level (Lz_support.of_string s) dst)
+              (Lz.zstd_encode_limit ~first ~limit ~level
+                 (Lz_support.of_string s) dst)
           in
           equal string ~msg:(msg "encode's") z
             (Lz_support.to_string ~length:k dst);
           equal string ~msg:(msg "a stream's") zs
             (steps
-               (Lz.zstd_encoder_limit ~limit ~level)
+               (Lz.zstd_encoder_limit ~first ~limit ~level)
                ~cuts:(List.init 60 (fun _ -> 100_000))
                s))
-        limits)
+        [ (1, 0); (0xffff_ffff, 0); (default - mib, default) ])
 
 let () =
   exit

@@ -797,16 +797,16 @@ module Paths : sig
     (string * (level:int -> bigbytes -> bigbytes -> int option)) list
 end
 
-(* For the tests, which hold Zstandard's bytes equal across index limits:
-   [Zstd.encode] and [Zstd.encoder] with match finders that rebase their
-   indices once a block that starts past the window would end past index
-   [limit], in [0, 2^32), rather than past 3 GiB. With a limit of 0, every
-   such block rebases. *)
+(* For the tests, which hold Zstandard's bytes equal wherever its match finders
+   rebase their 32-bit indices: [Zstd.encode] and [Zstd.encoder] whose indices
+   start at [first], in [1, 2^32), rather than 1, and are rebased once a block
+   whose index is past the window would end past [limit], in [0, 2^32), rather
+   than 3 GiB. With a limit of 0, every such block rebases. *)
 
 val zstd_encode_limit :
-  limit:int -> level:int -> bigbytes -> bigbytes -> int option
+  first:int -> limit:int -> level:int -> bigbytes -> bigbytes -> int option
 
-val zstd_encoder_limit : limit:int -> level:int -> Encoder.t
+val zstd_encoder_limit : first:int -> limit:int -> level:int -> Encoder.t
 
 (* For the tests, which hold the lock rule exact: the times the calling
    thread has released the domain lock in lz's calls, and the bytes of

@@ -118,8 +118,8 @@ static const struct ze_params levels[3][12] = {
 struct ze_work {
   /* The frame: its parameters once its first block is cut, whether it
      ended, the input taken and hashed, the bytes its blocks saved, the
-     repeat offsets, the current entropy tables, how far its indices were
-     rebased and the index past which they are. */
+     repeat offsets, the current entropy tables, the index of its first
+     byte and the index past which its indices are rebased. */
   struct ze_params p;
   bool fixed;
   bool done;
@@ -128,8 +128,7 @@ struct ze_work {
   int64_t saved;
   uint32_t rep[2];
   int cur;
-  uint32_t corr;
-  uint32_t limit;
+  uint32_t first, limit;
   struct lz_xxh64 xxh;
   struct ze_match ms;
 
@@ -141,12 +140,11 @@ struct ze_work {
   struct ze_seqs ss;
   uint8_t *out;
 
-  /* Streaming: the window, from frame offset [pos], with [next] the first
-     byte not yet in a block and [hi] the end of the input taken. */
+  /* Streaming: the window, with [next] the first byte not yet in a block
+     and [hi] the end of the input taken. */
   uint8_t *buf;
   size_t cap;
   size_t next, hi;
-  uint64_t pos;
 
   struct ze_entropy ent[2];
   struct ze_defaults dflt;
@@ -240,8 +238,8 @@ static bool prepare(struct ze_work *w, size_t bmax) {
   if (w->p.strat == ZE_DFAST) ms->t2 = (uint32_t *)(void *)(t + h);
   if (w->p.strat >= ZE_GREEDY) ms->tags = t + h;
   ze_match_reset(ms);
-  ms->low = 1;
-  ms->next = 1;
+  ms->low = w->first;
+  ms->next = w->first;
 
   uint8_t *a = (uint8_t *)align64((size_t)w->arrays);
   w->ss.seq = (struct ze_seq *)(void *)a;
@@ -258,7 +256,6 @@ static bool prepare(struct ze_work *w, size_t bmax) {
   w->ent[0].huf_mode = w->ent[0].ll_mode = w->ent[0].of_mode =
       w->ent[0].ml_mode = ZE_NONE;
   w->saved = 0;
-  w->corr = 0;
   return true;
 }
 
@@ -452,11 +449,11 @@ static size_t cut(struct ze_work *w, const uint8_t *src, size_t left) {
 
 /* Blocks */
 
-/* [correct w block_idx] rebases every index by the same amount once
-   indices near 32 bits, keeping the window's: a candidate that falls
-   below it becomes 0, which is never valid, so the sequences found do
-   not change. */
-static uint32_t correct(struct ze_work *w, uint32_t block_idx) {
+/* [correct w block_idx] rebases every index, and [ms.base] with them, by
+   the same amount once indices near 32 bits, keeping the window's: a
+   candidate that falls below it becomes 0, which is never valid, so the
+   sequences found do not change. */
+static void correct(struct ze_work *w, uint32_t block_idx) {
   struct ze_match *ms = &w->ms;
   uint32_t c = block_idx - (1u << w->p.wlog) - 1;
   size_t n1 = (size_t)1 << w->p.hlog;
@@ -473,8 +470,8 @@ static uint32_t correct(struct ze_work *w, uint32_t block_idx) {
       ms->t2[i] = ms->t2[i] > c ? ms->t2[i] - c : 0;
   }
   ms->next = ms->next > c ? ms->next - c : 1;
-  w->corr += c;
-  return c;
+  ms->low = ms->low > c ? ms->low - c : 1;
+  ms->base += c;
 }
 
 static bool all_same(const uint8_t *s, size_t n) {
@@ -491,7 +488,7 @@ static void block(struct ze_work *w, const uint8_t *src, size_t n, bool last,
   /* Past the default limit the block always starts past the window; a
      lowered one waits for it. */
   if (idx + n > w->limit && idx > (1u << w->p.wlog) + 1)
-    ms->base += correct(w, idx);
+    correct(w, idx);
 
   size_t written = 0;
   if (n >= MIN_BLOCK) {
@@ -546,6 +543,7 @@ static struct ze_work *work(struct lz_zstd_enc *st) {
   if (!w) return NULL;
   memset(w, 0, sizeof *w);
   w->bmi2 = st->bmi2;
+  w->first = st->first;
   w->limit = st->limit;
   ze_defaults_build(&w->dflt);
   st->w = w;
@@ -557,7 +555,6 @@ static void begin(struct ze_work *w) {
   w->done = false;
   w->taken = 0;
   w->next = w->hi = 0;
-  w->pos = 0;
   lz_xxh64_init(&w->xxh, 0);
 }
 
@@ -592,13 +589,12 @@ static enum lz_status whole(struct lz_zstd_enc *st, struct ze_work *w,
   begin(w);
   if (!fix(w, st->level, true, n)) return nomem(err);
   put_header(&o, &w->p, true, n);
-  w->ms.base = src - 1;
+  w->ms.base = src - w->first;
 
   /* Each block is hashed as it is compressed, while it is in cache. */
   if (n == 0) put_block_header(&o, true, BLOCK_RAW, 0);
   for (size_t at = 0; at < n && !o.full;) {
     size_t b = cut(w, src + at, n - at);
-    w->ms.base = src - 1 + w->corr;
     block(w, src + at, b, at + b == n, &o);
     lz_xxh64_update(&w->xxh, src + at, b);
     at += b;
@@ -612,9 +608,9 @@ static enum lz_status whole(struct lz_zstd_enc *st, struct ze_work *w,
 
 /* [hold w s n work] appends [n] input bytes to the window, first moving
    the window down when they do not fit: it keeps the bytes a match may
-   still reach, the window before the next block. The move, of the
-   window and the input in no block, over 4 MiB at levels 9 to 12, is
-   reported to [work]. */
+   still reach, the window before the next block, and [ms.base] moves with
+   them. The move, of the window and the input in no block, over 4 MiB at
+   levels 9 to 12, is reported to [work]. */
 static bool hold(struct ze_work *w, const uint8_t *s, size_t n,
                  struct lz_work *work) {
   size_t wsize = w->fixed ? (size_t)1 << w->p.wlog : 0;
@@ -631,7 +627,7 @@ static bool hold(struct ze_work *w, const uint8_t *s, size_t n,
     size_t keep = w->next > wsize ? w->next - wsize : 0;
     lz_did(work, w->hi - keep);
     memmove(w->buf, w->buf + keep, w->hi - keep);
-    w->pos += keep;
+    w->ms.base -= keep;
     w->next -= keep;
     w->hi -= keep;
   }
@@ -666,6 +662,7 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
       if (!fix(w, st->level, fin && w->taken <= ZE_BLOCK, w->taken))
         return nomem(err);
       if (!hold(w, io->src, 0, io->work)) return nomem(err);
+      w->ms.base = w->buf - w->first;
       put_header(&o, &w->p, false, 0);
     }
     if (left == 0) {
@@ -674,7 +671,6 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
     }
     const uint8_t *src = w->buf + w->next;
     size_t b = cut(w, src, fin ? left : ZE_BLOCK);
-    w->ms.base = src - (uint32_t)(w->pos + w->next + 1 - w->corr);
     block(w, src, b, fin && b == left, &o);
     w->next += b;
     if (fin && b == left) break;
@@ -705,7 +701,9 @@ size_t lz_zstd_enc_paths(const char *const **names) {
 
 void lz_zstd_enc_path(struct lz_zstd_enc *st, size_t i) { st->bmi2 = i == 1; }
 
-void lz_zstd_enc_limit(struct lz_zstd_enc *st, uint32_t limit) {
+void lz_zstd_enc_limit(struct lz_zstd_enc *st, uint32_t first,
+                       uint32_t limit) {
+  st->first = first;
   st->limit = limit;
 }
 
@@ -713,6 +711,7 @@ void lz_zstd_enc_init(struct lz_zstd_enc *st, int level, bool stream) {
   st->level = level;
   st->stream = stream;
   st->w = NULL;
+  st->first = 1;
   st->limit = INDEX_LIMIT;
   lz_zstd_enc_path(st, path_count() - 1);
 }

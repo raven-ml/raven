@@ -29,7 +29,7 @@ struct lz_zstd_enc {
   int level;
   bool stream;
   bool bmi2;
-  uint32_t limit;
+  uint32_t first, limit;
   struct ze_work *w;
 };
 
@@ -54,13 +54,15 @@ size_t lz_zstd_bound(size_t n);
 size_t lz_zstd_enc_paths(const char *const **names);
 void lz_zstd_enc_path(struct lz_zstd_enc *st, size_t i);
 
-/* The match finders' indices are 32 bits: once a block would end past an
-   index limit, 3 GiB into the frame, they are rebased, which changes no
-   sequence. [lz_zstd_enc_limit st limit] lowers the limit for [st], before
-   its first encode, for the tests that hold the bytes equal across limits:
-   a block rebases once it starts past the window and would end past
-   [limit], so a limit of 0 rebases every block after the window's first
-   fill. */
-void lz_zstd_enc_limit(struct lz_zstd_enc *st, uint32_t limit);
+/* The match finders' indices are 32 bits, from 1 at a frame's first byte:
+   once a block would end past an index limit, 3 GiB, they are rebased,
+   which changes no sequence. [lz_zstd_enc_limit st first limit] sets,
+   before [st]'s first encode, the first byte's index, at least 1, and the
+   limit, for the tests that hold the bytes equal across both. A block
+   rebases when its index is past the window and it would end past [limit]:
+   under a limit of 0 every block after the window's first fill, and the
+   first block too when [first] is past the window. */
+void lz_zstd_enc_limit(struct lz_zstd_enc *st, uint32_t first,
+                       uint32_t limit);
 
 #endif
