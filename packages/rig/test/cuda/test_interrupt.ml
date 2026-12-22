@@ -130,6 +130,26 @@ let open_cut () =
       | Error why -> failf "from allocation %d, the open after: %s" n why);
       reached)
 
+(* An allocation of GPU memory that an exception ends at any allocation of
+   OCaml's leaves none taken: the kernel driver counts for this process what it
+   counted before. The size is a block of CUDA's pool, which the count shows
+   whole. *)
+let alloc_cut () =
+  S.with_driver @@ fun g ->
+  S.bind g;
+  let n = 32 * 1024 * 1024 in
+  let alloc () = C.alloc g Rig_edge.Device n in
+  Option.iter (C.free g) (alloc ());
+  let used = Rig_gpu_support.used () in
+  cut (fun k ->
+      let made = ref None in
+      let reached = Rig_support.interrupted k (fun () -> made := alloc ()) in
+      Option.iter (C.free g) !made;
+      equal
+        ~msg:(strf "from allocation %d, the bytes taken" k)
+        int used (Rig_gpu_support.used ());
+      reached)
+
 (* A mapping of host memory that an exception ends at any allocation leaves
    the memory as it was: it maps again, and it is unlocked once the regions
    over it are freed. Where [over] holds, the memory was mapped before, so
@@ -238,6 +258,7 @@ let () =
          group "an exception at any allocation"
            [
              test "an open leaves the GPU to the next open" open_cut;
+             test "an allocation of GPU memory leaves none taken" alloc_cut;
              test "a mapping of host memory leaves it unlocked"
                (map_host_cut ~over:false);
              test "a mapping inside a locked range leaves it unlocked"

@@ -522,9 +522,17 @@ external alloc_memory : int -> bool -> int -> int = "caml_rig_cuda_alloc"
 external free_memory : int -> bool -> int -> int = "caml_rig_cuda_free"
 external allocation : int -> int -> int = "caml_rig_cuda_allocation"
 
+(* An exception as the region is made, such as an asynchronous one, frees the
+   memory, which nothing else names yet. Nothing polls between CUDA's answer and
+   the handler. *)
 let allocated g kind n =
   match alloc_memory g.context (kind = Host) n with
-  | a when a >= 0 -> Some (region g.gpu kind ~address:a ~handle:a)
+  | a when a >= 0 -> (
+      match Some (region g.gpu kind ~address:a ~handle:a) with
+      | r -> r
+      | exception e ->
+          ignore (free_memory g.context (kind = Host) a : int);
+          reraise e)
   | _ -> refused (strf "allocating %d bytes" n) g.self None
 
 (* cuMemGetInfo's pair, read together in the device's context. *)
