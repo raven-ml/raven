@@ -386,7 +386,7 @@ let check (isa : Isa.t) ~move before after =
     let branches = Tbl.create 8 in
     let place l =
       match Ops.src l.before with
-      | [ p ] when is_branch l.before -> Tbl.replace branches p l.before
+      | p :: _ when is_branch l.before -> Tbl.replace branches p l.before
       | _ -> ()
     in
     Array.iter place lines;

@@ -358,6 +358,24 @@ val is_branch : Ops.t -> bool
 (** [is_branch u] is [true] iff [u] is the range of a branch, in a kernel of
     selected instructions. *)
 
+(** {1:meetings Meetings}
+
+    The threads of a GPU that run in step part at a loop that some leave before
+    others, and at a branch that some skip. Those that left wait where the loop
+    ends, and all go on together from there. *)
+
+val with_meetings :
+  parts:(Ops.t -> Ops.t -> bool) ->
+  enter:(Ops.t -> Ops.t) ->
+  leave:(Ops.t -> Ops.t) ->
+  t ->
+  t
+(** [with_meetings ~parts ~enter ~leave isa] is [isa], whose threads meet after
+    each loop and branch of the kernel [sink] whose range [parts sink] holds of.
+    The line [enter place] stands before the loop, and defines a register that
+    keeps which threads entered. The line [leave entry], of that line [entry],
+    stands after the loop's exit, before the label of [place]. *)
+
 (** {1:readying Readying a kernel} *)
 
 val register_of : Ops.t -> Ops.t option

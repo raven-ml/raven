@@ -219,20 +219,28 @@ let () =
              broken_on_eight ~sub:"is free" before (after 0));
          test "a register that a skipped branch leaves elsewhere is found"
            (fun () ->
-             (* [x] is written before the branch and in it. *)
-             let lines before after =
+             (* [x] is written before the branch and in it. Threads that part
+                there also name where they meet. *)
+             let lines ~meets before after =
                let c = set (Isa.reg 7) 1 and x = set before 3 in
                let place = Ops.v Op.Noop in
                let jump = Ops.ins ~dtype:Void place "jz" [ c ] in
-               let branch = Ops.v Op.If ~src:[ place ] in
+               let meeting = Ops.v Op.Noop ~src:[ place ] in
+               let entry = Ops.ins ~dtype:Void meeting "enter" [] in
+               let entered = if meets then [ entry ] else [] in
+               let named = if meets then [ entry; meeting ] else [] in
+               let branch = Ops.v Op.If ~src:(place :: named) in
                let x' = set after 4 in
-               [ c; x; jump; branch; x'; Ops.v Op.Endif ~src:[ branch ] ]
-               @ [ store after ]
+               [ c; x; jump ] @ entered @ [ branch; x' ]
+               @ [ Ops.v Op.Endif ~src:[ branch ]; store after ]
              in
-             let before = lines (name 0) (name 0) in
-             on_eight before (lines (Isa.reg 1) (Isa.reg 1));
-             broken_on_eight ~sub:"which is not there" before
-               (lines (Isa.reg 1) (Isa.reg 2)));
+             let check meets =
+               let before = lines ~meets (name 0) (name 0) in
+               on_eight before (lines ~meets (Isa.reg 1) (Isa.reg 1));
+               broken_on_eight ~sub:"which is not there" before
+                 (lines ~meets (Isa.reg 1) (Isa.reg 2))
+             in
+             List.iter check [ false; true ]);
          test "a register that is none of the choices is found" (fun () ->
              let before, _ = allocated 4 and _, after = allocated 12 in
              broken ~sub:"not of its choices" before after);

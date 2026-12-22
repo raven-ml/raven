@@ -91,9 +91,9 @@ let select s u =
   | Op.Backedge, [ body; loop; again ] when Selection.is_bool again ->
       (* The node stays, by which a list keeps its loops apart. *)
       Some (replace u ~src:[ body; loop; s.jump ~holds:true again loop ])
-  | Op.Range, [ n ] when dtype u <> Dtype.Void && not (Isa.is_branch u) ->
+  | Op.Range, n :: marks when dtype u <> Dtype.Void && not (Isa.is_branch u) ->
       let bound = s.bound n in
-      if bound == n then None else Some (replace u ~src:[ bound ])
+      if bound == n then None else Some (replace u ~src:(bound :: marks))
   | (Op.If | Op.Endif), _ -> refuse s u
   | Op.Call, _ when is_instruction s.rows u -> None
   | (Op.Param | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ -> (

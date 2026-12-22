@@ -473,7 +473,7 @@ let defined (isa : t) u =
 
 let branch_condition r =
   match (op r, src r) with
-  | Op.Range, [ n ] -> (
+  | Op.Range, n :: _ -> (
       let n = without_after n in
       let is_int k u = is_literal u && value u = `Int (Bigint.of_int k) in
       match (op n, src n) with
@@ -509,7 +509,7 @@ let select_branch jump sink r c =
   let rec over n =
     if is Op.After n then with_first n (over (nth n 0)) else jump sink c place
   in
-  replace r ~src:[ over (nth r 0) ]
+  with_first r (over (nth r 0))
 
 (* The compare and the jump come before the branch, so that what is filled for
    them is there wherever the jump goes. The branch's {!Op.If} names the jump's
@@ -517,7 +517,7 @@ let select_branch jump sink r c =
 let start_branch r =
   let jump = without_after (nth r 0) in
   let operands = src_without_body jump in
-  let branch = v Op.If ~src:[ List.hd operands ] in
+  let branch = v Op.If ~src:(List.hd operands :: List.tl (src r)) in
   (branch, Option.to_list (compare_of operands) @ [ jump; branch ])
 
 let end_branch branch =
@@ -553,4 +553,69 @@ let with_branches ~jump isa =
       ++ isa.pre_regalloc_matcher;
     post_regalloc_matcher =
       fold (fun () -> [ on Op.Endif left ]) ++ isa.post_regalloc_matcher;
+  }
+
+(* Meetings *)
+
+(* The place where the threads that left the loop [r] meet, a node of [r]'s own
+   argument, as [r] reads it. *)
+let meeting r = v Op.Noop ~src:[ v Op.Noop ~arg:(arg r) ]
+
+(* The line by which the threads entered the loop that [u] is, or closes, and the
+   place where they meet. *)
+let rec entered u =
+  match op u with
+  | Op.After | Op.End | Op.Endif | Op.Backedge ->
+      entered (nth u (if is Op.Endif u then 0 else 1))
+  | Op.Range | Op.If -> (
+      match src u with [ _; entry; place ] -> Some (entry, place) | _ -> None)
+  | _ -> None
+
+let with_meetings ~parts ~enter ~leave isa =
+  let open Pattern_matcher in
+  let marks sink =
+    let parting =
+      lazy
+        (let parts = parts sink and parting = Tbl.create 8 in
+         let add r =
+           if is Op.Range r && parts r then Tbl.replace parting (meeting r) ()
+         in
+         List.iter add (toposort ~calls:Skip sink);
+         parting)
+    in
+    let mark r =
+      match src r with
+      | [ n ] when Tbl.mem (Lazy.force parting) (meeting r) ->
+          Some (replace r ~src:[ n; meeting r ])
+      | _ -> None
+    in
+    v (fun () -> [ rule (Upat.op Op.Range ~name:"r") (fun m -> mark (m "r")) ])
+  in
+  let inner = rewrite isa.pre_regalloc_matcher in
+  let start ctx r =
+    match src r with
+    | [ n; place ] when is Op.Noop place ->
+        let entry = enter place in
+        let r = replace r ~src:[ n; entry; place ] in
+        inner ctx r |> Option.map (fun (r, lines) -> (r, entry :: lines))
+    | _ -> None
+  in
+  let finish ctx e =
+    match (entered e, inner ctx e) with
+    | Some (entry, place), Some (e, lines) ->
+        Some (e, lines @ [ leave entry; label place ])
+    | _ -> None
+  in
+  let on o f =
+    rule_ctx (Upat.op o ~name:"u" ~allow_any_len:true) (fun ctx m ->
+        f ctx (m "u"))
+  in
+  {
+    isa with
+    isel_matcher = (fun sink -> append (isa.isel_matcher sink) (marks sink));
+    pre_regalloc_matcher =
+      append
+        (fold (fun () ->
+             [ on Op.Range start; on Op.End finish; on Op.Backedge finish ]))
+        isa.pre_regalloc_matcher;
   }
