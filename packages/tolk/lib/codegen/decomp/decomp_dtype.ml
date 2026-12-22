@@ -73,6 +73,25 @@ let narrow x to_ =
     let truncated = where away O.(bits - int 1) bits in
     bitcast O.(truncated lor cast (or_top (back <> x)) word) to_
 
+(* A source more precise than float32 reaches it rounded to odd. *)
+let pm_through_float32 dts =
+  let rule = Pattern_matcher.rule in
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.op ~dtype:dts ~src:[ Upat.var "x" ] ~name:"y" Op.Cast)
+          (fun m ->
+            let x = m "x" in
+            if Dtype.equal (dtype x) Float32 || is Op.Const x then None
+            else Some (cast (narrow x Float32) (dtype (m "y"))));
+        rule
+          (Upat.op ~src:[ Upat.var ~dtype:dts "y" ] ~name:"x" Op.Cast)
+          (fun m ->
+            let x = m "x" in
+            if Dtype.equal (dtype x) Float32 then None
+            else Some (cast (cast (m "y") Float32) (dtype x)));
+      ])
+
 (* Long as two ints *)
 
 let l2i_dt : Dtype.t -> Dtype.t = function

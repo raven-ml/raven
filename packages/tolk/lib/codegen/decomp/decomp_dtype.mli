@@ -77,6 +77,11 @@ val narrow : Ops.t -> Dtype.t -> Ops.t
     It needs only that the target's conversion to [dt] lands on one of the two
     values of [dt] around [x], as C11 6.3.1.4p2 and 6.3.1.5p1 promise. *)
 
+val pm_through_float32 : Dtype.t list -> (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_through_float32 dts] converts between a narrow float of [dts] and any
+    type but {!Dtype.Float32} through a {!Dtype.Float32}, rounding once
+    ({!narrow}). *)
+
 (** {1:passes Passes} *)
 
 val computes : Renderer.t -> Dtype.t list

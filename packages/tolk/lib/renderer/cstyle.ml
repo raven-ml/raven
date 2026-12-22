@@ -222,7 +222,8 @@ let render_buffer ?(spare = 0) ctx x =
   in
   strf "%s%s %s[%d];" prefix
     (render_dtype ctx.lang (dtype x))
-    ctx.%{x} (max_numel x + spare)
+    ctx.%{x}
+    (max_numel x + spare)
 
 let wmma_name u =
   match arg u with
@@ -302,9 +303,7 @@ let function_call ctx x convention f args =
   let values = List.map2 (fun t y -> strf "(%s)(%s)" t ctx.%{y}) types args in
   strf "((%s(%s*)(%s))(%s))(%s)%s"
     (render_scalar l (dtype x))
-    convention
-    (String.concat ", " types)
-    f
+    convention (String.concat ", " types) f
     (String.concat ", " values)
     (if Dtype.equal (dtype x) Dtype.Void then ";" else "")
 
@@ -671,43 +670,26 @@ let pm_defined_div_shift =
 (* Non-native floats *)
 
 let create_non_native_float_pats ?(casting = true) dts =
-  Pattern_matcher.v (fun () ->
-      (* An operation whose operands meet at an emulated type computes in
-         float32: each operand is committed to that type, a weak constant
-         included, then widened, and the result is cast back to the operation's
-         type. *)
-      let computed =
-        rule (Upat.v ~op:alu_but_where ~name:"x" ()) (fun m ->
-            let x = m "x" in
-            let dt = promo_dtype (src x) in
-            if not (Dtype.mem dt dts) then None
-            else
-              let widened s = cast (ccast s dt) Dtype.Float32 in
-              let wide = replace x ~src:(List.map widened (src x)) in
-              Some (cast wide (dtype x)))
-      in
-      (* A conversion to or from an emulated type passes through float32. A
-         source more precise than float32 reaches it rounded to odd, so the
-         conversion rounds once. *)
-      let converted =
+  let computing =
+    Pattern_matcher.v (fun () ->
+        (* An operation whose operands meet at an emulated type computes in
+           float32: each operand is committed to that type, a weak constant
+           included, then widened, and the result is cast back to the
+           operation's type. *)
         [
-          rule
-            (Upat.op ~dtype:dts ~src:[ Upat.var "x" ] ~name:"y" Op.Cast)
-            (fun m ->
+          rule (Upat.v ~op:alu_but_where ~name:"x" ()) (fun m ->
               let x = m "x" in
-              if Dtype.equal (dtype x) Dtype.Float32 || is Op.Const x then None
+              let dt = promo_dtype (src x) in
+              if not (Dtype.mem dt dts) then None
               else
-                let narrowed = Decomp_dtype.narrow x Dtype.Float32 in
-                Some (cast narrowed (dtype (m "y"))));
-          rule
-            (Upat.op ~src:[ Upat.var ~dtype:dts "y" ] ~name:"x" Op.Cast)
-            (fun m ->
-              let x = m "x" in
-              if Dtype.equal (dtype x) Dtype.Float32 then None
-              else Some (cast (cast (m "y") Dtype.Float32) (dtype x)));
-        ]
-      in
-      computed :: (if casting then converted else []))
+                let widened s = cast (ccast s dt) Dtype.Float32 in
+                let wide = replace x ~src:(List.map widened (src x)) in
+                Some (cast wide (dtype x)));
+        ])
+  in
+  if casting then
+    Pattern_matcher.concat [ computing; Decomp_dtype.pm_through_float32 dts ]
+  else computing
 
 (* bfloat16 is float32's top 16 bits, so a narrowing rounds the low 16 away, to
    nearest with ties to even. A carry past the fraction moves the exponent, as
@@ -1017,7 +999,10 @@ let undeclared = Op.Set.of_list [ Op.Range; Op.Buffer; Op.Binary ]
 (* A call of code in the target's language, which is an expression. *)
 let code_call u =
   is Op.Call u
-  && match arg (nth u 0) with Native { code = Format _; _ } -> true | _ -> false
+  &&
+  match arg (nth u 0) with
+  | Native { code = Format _; _ } -> true
+  | _ -> false
 
 (* Clang and Metal reject a statement nested more than 256 brackets deep. A
    value read once is written into its reader, so a chain of them nests without
