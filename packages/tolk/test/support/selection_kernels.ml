@@ -872,6 +872,52 @@ let by_comparisons ?(of_ = held) dt dt' lanes =
     sizes = [ (1, dt, of_ dt); (2, dt', of_ dt'); (3, Int32, n) ];
   }
 
+(* Integers of 64 bits as [into], chosen by comparisons of them. *)
+let chosen_as into =
+  let n = 16 in
+  let i = range n in
+  let x = at (buffer 1 n Dtype.Int64) i and y = at (buffer 2 n into) i in
+  let value = Ops.where (Ops.lt x (like x 3)) (Ops.cast x into) y in
+  {
+    name = Format.asprintf "int64 chosen as %a" Dtype.pp into;
+    sink =
+      sink
+        ~opts:[ upcast 0 n ]
+        "chosen_as"
+        [ Ops.end_ (Ops.store (at (buffer 0 n into) i) value) [ i ] ];
+    sizes = [ (1, Int64, n); (2, into, n) ];
+  }
+
+(* Elements of [into], where a comparison of [dt] holds in the first half of the
+   lanes and one of [dt'] in the second: the masks of one selection are then of
+   two widths. *)
+let by_halves dt dt' into =
+  let n = 32 in
+  let i = range n in
+  let below slot dt =
+    let x = at (buffer slot n dt) i in
+    Ops.lt x (like x 3)
+  in
+  let holds =
+    Ops.where (Ops.lt i (Ops.int (n / 2))) (below 1 dt) (below 2 dt')
+  in
+  let x = at (buffer 3 n into) i in
+  {
+    name =
+      Format.asprintf "%a by comparisons of %a, then of %a" Dtype.pp into
+        Dtype.pp dt Dtype.pp dt';
+    sink =
+      sink
+        ~opts:[ upcast 0 16; upcast 0 2 ]
+        "by_halves"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 n into) i) (Ops.where holds x (like x 7)))
+            [ i ];
+        ];
+    sizes = [ (1, dt, n); (2, dt', n); (3, into, n) ];
+  }
+
 (* The elements of [dt] below 1 where one float64 is, 0 elsewhere. *)
 let by_a_lone_comparison dt =
   let n = 16 in
@@ -1241,6 +1287,12 @@ let kernels =
           ])
         Dtype.[ Int8; Uint8; Int16; Int32; Float16; Float32 ];
       List.map by_a_lone_comparison Dtype.[ Float32; Float64; Int16; Uint8 ];
+      List.map chosen_as Dtype.[ Int32; Uint16; Int8; Float32; Float64 ];
+      (let compared = Dtype.[ Float64; Int64; Float32; Int32; Int16; Uint8 ] in
+       let pairs = List.concat_map (fun a -> List.map (by_halves a) compared) in
+       List.concat_map
+         (fun of_pair -> List.map of_pair Dtype.[ Uint8; Int16; Float32 ])
+         (pairs compared));
       List.concat_map
         (fun dt -> [ repeated dt ~stored:false; repeated dt ~stored:true ])
         Dtype.[ Float32; Float64; Float16; Int32 ];

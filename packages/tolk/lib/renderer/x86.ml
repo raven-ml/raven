@@ -620,6 +620,15 @@ module Make () : S = struct
   let vpunpckh =
     unpack "vpunpckh" [ (8, 0x68); (16, 0x69); (32, 0x6a); (64, 0x6d) ]
 
+  (* The elements of both sources in half their width, saturated: a mask's stay
+     a mask. *)
+  let vpackss =
+    by_element
+      [ (16, 0x63); (32, 0x6b) ]
+      (fun elt opcode v ->
+        let name = if elt = 16 then "vpacksswb" else "vpackssdw" in
+        reading v (vex name opcode (rvm v)))
+
   let vpshufd =
     family vectors (fun v -> reading v (vex "vpshufd" 0x70 (rm v @ [ imm8 ])))
 
@@ -658,7 +667,7 @@ module Make () : S = struct
         all [ vpsll_imm; vpsrl_imm; vpsra_imm; vpsllv; vpsrlv; vpsrav ];
         all [ vblendvps; vpblendvb ];
         all [ vpmovsx; vpmovzx ];
-        all [ vpbroadcast; vpunpckl; vpunpckh ];
+        all [ vpbroadcast; vpunpckl; vpunpckh; vpackss ];
         List.map snd load_broadcast;
         all [ vpextr; vpshufb; vpshufd; vshufps ];
         all [ vpinsr ];
@@ -1152,7 +1161,7 @@ module Make () : S = struct
         Ops.Pattern_matcher.v (fun () ->
             [
               on Op.Set.elementwise
-                (in_registers ~in_vector ~joins_masks:false (8 * vector_bytes));
+                (in_registers ~in_vector ~joins_masks:true (8 * vector_bytes));
             ]);
         pm_stacked_lanes;
       ]
@@ -1566,13 +1575,40 @@ module Make () : S = struct
 
   (* Booleans as masks *)
 
+  (* The masks [lanes] in one vector at [w] bits, each given as a vector of
+     masks, their width, at least [w], and its place there. Wider ones are
+     packed from two registers at a time by halves, whose order a permutation
+     mends. *)
+  let rec masks w lanes =
+    let n = List.length lanes in
+    let first = below n in
+    let halves w =
+      (masks w (List.take first lanes), masks w (List.drop first lanes))
+    in
+    let pack b (x, y) =
+      ins Dtype.Bool (of_width (min (2 * w) 32, b) vpackss) [ x; y ]
+    in
+    if List.exists (fun (_, own, _) -> own = w) lanes then
+      let part (v, own, k) = Lane (v, k * (own / w)) in
+      gather Dtype.Bool w (List.map part lanes)
+    else if n * w <= 64 then
+      let x = masks (2 * w) lanes in
+      pack 128 (x, x)
+    else if n <> 2 * first then
+      let low, high = halves w in
+      join Dtype.Bool (first * w) low high
+    else if n * w = 128 then pack 128 (halves (2 * w))
+    else
+      let both = pack 256 (halves (2 * w)) in
+      ins Dtype.Bool vpermq [ both; picks [ 0; 2; 1; 3 ] ]
+
   (* Masks of [n] lanes of [w] bits as masks of [w'], which are repeats or parts
      of them. *)
   let resized n w w' x =
     if w' > w then
       ins Dtype.Bool (of_width ((w, w'), vector_bits (n * w')) vpmovsx) [ x ]
     else if w' = w || n = 1 then x
-    else gather Dtype.Bool w' (List.init n (fun i -> Lane (x, i * (w / w'))))
+    else masks w' (List.init n (fun k -> (x, w, k)))
 
   (* The comparisons of floats, by the names the manual gives their immediates:
      [=], [<] and [<=] are false on a NaN and [<>] is true. *)
@@ -1958,8 +1994,17 @@ module Make () : S = struct
               Scalar x
           | None, None -> Lane (held 1 w x, 0)
         in
+        let mask_at (v, k) =
+          let own = Int.max w (mask_width v) in
+          (mask (lanes v) own v, own, k)
+        in
         let x = uniform u in
+        let read =
+          if is_bool u then List.filter_map lane_of (Ops.src u) else []
+        in
         if x != u && Option.is_none (lane_of x) then Some (held n w x)
+        else if List.compare_length_with read n = 0 then
+          Some (masks w (List.map mask_at read))
         else Some (gather ~anew:is_settled dt w (List.map lane (Ops.src u)))
     | _ -> None
 

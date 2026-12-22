@@ -282,8 +282,9 @@ let multiply_add u =
   | _ -> invalid_arg "a multiply-add of other than three operands"
 
 let in_registers ~in_vector ~joins_masks register u =
+  let reads_masks = is Op.Cast u || (is Op.Where u && not (is_bool u)) in
   let width x =
-    if Shape.weak x || (joins_masks && is Op.Cast u && is_bool x) then 0
+    if Shape.weak x || (joins_masks && reads_masks && is_bool x) then 0
     else if is_bool x then Option.value (compared_width ~in_vector x) ~default:8
     else bits (dtype x)
   in

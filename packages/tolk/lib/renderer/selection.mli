@@ -219,9 +219,9 @@ val in_registers :
     many lanes as a register of [register] bits holds of the widest type it
     reads or returns, booleans being as wide as what they compare. Where
     [joins_masks], an instruction narrows two vectors of masks into one, and the
-    width of booleans that are cast is left out. It is [None] if [u] fits one,
-    or has a weak type: that of its reader, at which its constants are read, is
-    still to come. *)
+    width of booleans is left out where [u] casts them or chooses numbers by
+    them. It is [None] if [u] fits one, or has a weak type: that of its reader,
+    at which its constants are read, is still to come. *)
 
 val pm_stacked_lanes : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_stacked_lanes] makes a lane of a stack, at a constant place, the scalar
