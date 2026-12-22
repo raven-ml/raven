@@ -73,6 +73,11 @@
    8 divisions of each of 4 million elements, whose operands are all ordinary or
    all rare, of float32 and of float64. Without a CUDA GPU the group is empty.
 
+   [gated-nv] runs, on the first GPU NVIDIA's kernel driver holds and in tolk's
+   own instructions, the sums of 8 buffers of 2M float32 values, stored only
+   where a block of 4096 is flagged, as every other one is: a workgroup whose
+   flag is off branches past its loads. Without such a GPU the group is empty.
+
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
    error.
@@ -611,6 +616,43 @@ let divided open_device =
       ("rare-f64-8", Dtype.Float64, '\x01');
     ]
 
+(* [out[i]] is the sum of 8 buffers at [i], stored only where [i]'s block of
+   4096 is flagged. *)
+let gated_sum n =
+  let open Ops.O in
+  let param slot size dt = Shape.param ~shape:[ Int size ] slot dt in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let flags = param 1 Stdlib.(n / 4096) Int32 in
+  let flag = Ops.index flags [ i // int 4096 ] in
+  let x slot = Ops.index (param slot n Float32) [ i ] in
+  let sum = List.fold_left ( + ) (x 2) (List.map x [ 3; 4; 5; 6; 7; 8; 9 ]) in
+  let v =
+    Ops.where
+      (flag <> Ops.int ~dtype:Int32 0)
+      sum
+      (Shape.const_like sum `Invalid)
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index (param 0 n Float32) [ i ]) v) [ i ] ]
+
+let gated_nv open_device =
+  let every_other d n =
+    Run.buffer d Int32 (Array.init n (fun b -> `Int (Bigint.of_int (b mod 2))))
+  in
+  let setup () =
+    let d = open_device () in
+    let target = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
+    let scratch d dt n =
+      if Dtype.equal dt Int32 then every_other d n else filled d dt n
+    in
+    compiled ~renderer:(Nvidia.renderer target) ~scratch d
+      (gated_sum (1 lsl 21))
+  in
+  [
+    Thumper.bench_with_setup ~setup "eight-loads-every-other-block-off"
+      (fun run -> run ());
+  ]
+
 (* Searches *)
 
 (* A search's candidates of a lorenz kernel, lowered for a CUDA renderer that
@@ -1064,6 +1106,7 @@ let kernel_groups () =
     gpu_group cuda "contract" (gpu_rows Contract_kernels.all);
     gpu_group cuda "gated" gated;
     gpu_group cuda "divided" divided;
+    gpu_group (gpu "NV") "gated-nv" gated_nv;
     gpu_group cuda "folded" folded;
     gpu_group (gpu "METAL") "folded-metal" folded;
     launch cuda;
