@@ -56,7 +56,7 @@
    measured. */
 #define BUCKET (32 * 1024)
 
-/* A single slice at least this long sorts by its keys' top bits first
+/* A slice at least this long sorts by its keys' top bits first
    (Long slices). */
 #define LONG (64 * 1024)
 
@@ -385,20 +385,23 @@ static void sort_slice(const sorter *s, int64_t pv, int64_t pp, int64_t px,
   }
 }
 
+/* The offsets [f] of slice [u] of the loop [l]: values, positions, operand. */
+static void slice_at(const nx_loop *l, int64_t u, int64_t *f) {
+  for (int j = 0; j < 3; j++) f[j] = l->first[j];
+  for (int i = l->rank - 1; i >= 0; i--) {
+    int64_t x = u % l->extent[i];
+    u /= l->extent[i];
+    for (int j = 0; j < 3; j++) f[j] += x * l->step[j][i];
+  }
+}
+
 static void sort_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   const sorter *s = ctx;
-  const nx_loop *l = &s->l;
   uint64_t *scratch = s->scratch + (int64_t)worker * SCRATCH * s->n;
   for (int64_t u = lo; u < hi; u++) {
-    int64_t v = u, pv = l->first[0], pp = l->first[1], px = l->first[2];
-    for (int i = l->rank - 1; i >= 0; i--) {
-      int64_t x = v % l->extent[i];
-      v /= l->extent[i];
-      pv += x * l->step[0][i];
-      pp += x * l->step[1][i];
-      px += x * l->step[2][i];
-    }
-    sort_slice(s, pv, pp, px, scratch);
+    int64_t f[3];
+    slice_at(&s->l, u, f);
+    sort_slice(s, f[0], f[1], f[2], scratch);
   }
 }
 
@@ -835,8 +838,8 @@ static void split_run(spread *p, uint64_t *k, int64_t *q, uint64_t *k2,
    the split's in the cache, two passes a byte. */
 static double pass_cost(double cost, int kb) { return cost / (4 + 2 * kb); }
 
-/* Sorts the one slice of [s], of [bytes] and [cost], on [blocks] blocks.
-   Answers 0, or -1 where memory runs out. */
+/* Sorts the slice of [s] at its loop's first offsets, of [bytes] and
+   [cost], on [blocks] blocks. Answers 0, or -1 where memory runs out. */
 static int sort_long(const sorter *s, int64_t blocks, int64_t bytes,
                      double cost) {
   int64_t n = s->n, keep = s->keep;
@@ -938,20 +941,29 @@ value nx_cpu_sort(value vaxis, value vdescending, value vv, value vp,
   double cost = (two_keys ? COMPLEX_CALL_COST : CALL_COST) * (double)bytes;
   int released = nx_cpu_release(cost, 3, a);
   int64_t workers = nx_cpu_threads(bytes, cost);
-  /* One long slice sorts as one (Long slices), on the job's threads in
-     blocks of its items, more blocks than threads (nx_cpu_blocks); a
-     complex128's two keys, a sub-byte slice, whose blocks would read
-     their elements by byte, and keeping a few, which slots read once,
-     sort as slices. */
-  if (slices == 1 && s.n >= LONG && dt != NX_COMPLEX128 && s.bits >= 8 &&
-      !few(&s) && s.n <= UINT32_MAX) {
-    int e = sort_long(&s, nx_cpu_blocks(s.n, BUCKET), bytes, cost);
+  if (workers > slices) workers = slices;
+  int64_t blocks = nx_cpu_blocks(s.n, BUCKET);
+  /* Long slices sort one after another, each as one (Long slices) on the
+     job's threads in blocks of its items (nx_cpu_blocks), where a slice's
+     blocks busy as many threads as whole slices would. On mochi so two
+     slices of 1M took a third of their time as slices, and one of 1M on
+     one thread half, while 64 slices of 64K, 2 blocks each, took 6 times
+     as long. A complex128's two keys, a sub-byte slice, whose blocks
+     would read their elements by byte, and keeping a few, which slots read
+     once, sort as slices. */
+  if (blocks >= workers && s.n >= LONG && dt != NX_COMPLEX128 &&
+      s.bits >= 8 && !few(&s) && s.n <= UINT32_MAX) {
+    sorter one = s;
+    int e = 0;
+    for (int64_t u = 0; u < slices && !e; u++) {
+      slice_at(&s.l, u, one.l.first);
+      e = sort_long(&one, blocks, bytes / slices, cost / (double)slices);
+    }
     nx_cpu_reacquire(released);
     nx_done(3, a);
     if (e) caml_raise_out_of_memory();
     CAMLreturn(Val_int(NX_OK));
   }
-  if (workers > slices) workers = slices;
   s.scratch =
       malloc((size_t)workers * SCRATCH * (size_t)s.n * sizeof(uint64_t));
   if (s.scratch == NULL) {

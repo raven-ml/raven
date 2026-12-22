@@ -462,12 +462,19 @@ let law_fenced (b : Support.backend) c =
 
 (* nx.cpu *)
 
-(* Slices the job's threads share, and one slice of 64Ki, the length from which
-   nx.cpu sorts a single slice on several threads. *)
+(* Slices the job's threads share, and slices of 64Ki, the length from which
+   nx.cpu sorts each slice on several threads, one or two of them, along either
+   axis. *)
 let threaded =
+  let long = 1 lsl 16 in
   Gen.with_pp pp_case
     (case_gen
-       ~shapes:(Gen.of_list [ [| 1 lsl 16 |]; [| 400; 500 |]; [| 3; 40_000 |] ])
+       ~shapes:
+         (Gen.of_list
+            [
+              [| long |]; [| 2; long |]; [| long; 2 |]; [| 400; 500 |];
+              [| 3; 40_000 |];
+            ])
        ())
 
 (* One slice of 4-byte keys; of 8-byte keys, keeping some or all, spread or
@@ -488,6 +495,9 @@ let threaded_examples =
     example (D.Any D.Int64) [| long |] ~draw:Equal ~k:50_000;
     example (D.Any D.Bfloat16) [| long |] ~draw:Equal ~descending:true ~k:7;
     example (D.Any D.Complex64) [| long |] ~draw:Equal;
+    (* Several long slices, along the last axis and an outer one. *)
+    example (D.Any D.Float32) [| 2; long |] ~draw:Spread;
+    { (example (D.Any D.Int64) [| long; 3 |] ~k:40_000) with axis = 0 };
     (* Sub-byte slices on the job's threads, of an odd length, so that
        neighbouring slices' values share a byte, read through views. *)
     example (D.Any D.Int4) [| 400; 501 |]
@@ -506,6 +516,8 @@ let law_threaded (b : Support.backend) c =
   cover "one slice of 64Ki of 8-byte keys, skewed" (wide && c.draw = Skewed);
   cover "one slice of 64Ki of 8-byte keys, kept whole" (wide && c.k = None);
   cover "one slice of 64Ki of equal keys" (one && c.draw = Equal);
+  cover "several slices of 64Ki"
+    (Array.length c.shape = 2 && extent c = 1 lsl 16 && kept c > 64);
   cover "sub-byte slices of 100,000 elements or more"
     (bits c < 8 && total c.shape >= 100_000);
   agrees b c
