@@ -3,7 +3,8 @@
    decoder is dead after an error or a raise in [f], is busy while a step runs,
    lends runs that outlive it, ends a stream as its doc states, and steps equal
    the whole-buffer decode for any cut of the input. An encoder shares the busy
-   and dead rules, and its [f] may overwrite its run. *)
+   and dead rules, and its [f] may overwrite its run. Neither steps on its own
+   buffer. *)
 
 open Windtrap
 
@@ -442,6 +443,46 @@ let reentry =
             (fun _ -> ignore (Lz.Decoder.step d ~last:true empty ignore)));
       raises_match ~msg:"a step after" invalid (fun () ->
           step d ~last:true (data (small fmt)) ignore))
+
+(* Steps on the lent buffer *)
+
+(* [refuses_lent step run] checks that [step] refuses views of [run], a run kept
+   past its [f]. The message tells the refusal from an access out of bounds,
+   which raises Invalid_argument too. *)
+let refuses_lent step run =
+  let n = Bigarray.Array1.dim run in
+  at_least int ~msg:"the run's length" ~than:1 n;
+  List.iter
+    (fun (msg, first, len) ->
+      raises_match ~msg (Exn.invalid_arg ~sub:"overlap") (fun () ->
+          step (Bigarray.Array1.sub run first len)))
+    [ ("the run", 0, n); ("its first byte", 0, 1); ("its last", n - 1, 1) ]
+
+(* A small stream less its last byte leaves a run; the refused steps after it
+   take nothing, so the last byte then ends the stream. *)
+let decoder_lent =
+  cases
+    "a src that overlaps the lent buffer raises Invalid_argument and leaves \
+     the decoder as it was"
+    ~id:(fun fmt -> fmt.name)
+    formats
+    (fun fmt ->
+      let s = data (small fmt) in
+      let n = String.length s - 1 in
+      let d = fmt.make () in
+      let out = Buffer.create 128 and lent = ref empty in
+      let keep run =
+        lent := run;
+        Buffer.add_string out (Lz_support.to_string run)
+      in
+      equal stepped (Ok (More n)) (step d ~last:false (String.sub s 0 n) keep);
+      let run = !lent in
+      refuses_lent (fun src -> Lz.Decoder.step d ~last:true src ignore) run;
+      equal stepped ~msg:"an empty view of the run" (Ok (More 0))
+        (Lz.Decoder.step d ~last:false (Bigarray.Array1.sub run 0 0) keep);
+      equal stepped ~msg:"the last byte" (Ok (Done 1))
+        (step d ~last:true (String.sub s n 1) keep);
+      equal string (raw (small fmt)) (Buffer.contents out))
 
 (* Refused allocations *)
 
@@ -1157,6 +1198,30 @@ let encoder_reentry =
       raises_match ~msg:"a step after" invalid (fun () ->
           Lz.Encoder.step e ~last:true src ignore))
 
+(* The run of a first stream is kept, and the steps on it refused inside a
+   second stream of the same input, which is then the same. *)
+let encoder_lent =
+  cases
+    "a src that overlaps the lent buffer raises Invalid_argument and leaves \
+     the encoder as it was"
+    ~id:(fun enc -> enc.name)
+    encodings
+    (fun enc ->
+      let e = enc.encoder () in
+      let out = Buffer.create 64 and lent = ref empty in
+      let give ~last s =
+        Lz.Encoder.step e ~last (Lz_support.of_string s) (fun run ->
+            lent := run;
+            Buffer.add_string out (Lz_support.to_string run))
+      in
+      give ~last:true "hello";
+      let stream = Buffer.contents out and run = !lent in
+      Buffer.clear out;
+      give ~last:false "he";
+      refuses_lent (fun src -> Lz.Encoder.step e ~last:true src ignore) run;
+      give ~last:true "llo";
+      equal string stream (Buffer.contents out))
+
 let encoder_allocating =
   let src = Lz_support.of_string "hello" in
   let first e f = Lz.Encoder.step e ~last:false src f in
@@ -1282,7 +1347,7 @@ let () =
     (run "Step"
        [
          group "Decoder.step"
-           ([ after_error; reentry; decoder_refused; other_step ]
+           ([ after_error; reentry; decoder_lent; decoder_refused; other_step ]
            @ List.map
                (fun (fmt : format) ->
                  group
@@ -1298,7 +1363,9 @@ let () =
                    ])
                formats);
          group "Encoder.step"
-           ([ encoder_reentry; encoder_refused; encoder_other_step ]
+           ([
+              encoder_reentry; encoder_lent; encoder_refused; encoder_other_step;
+            ]
            @ List.map
                (fun (enc : encoding) ->
                  group

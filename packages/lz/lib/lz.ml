@@ -82,6 +82,7 @@ external dec_step :
 external enc_step : state -> bool -> bigbytes -> int -> bigbytes -> outcome
   = "lz_enc_step"
 
+external overlap : bigbytes -> bigbytes -> bool = "lz_overlap" [@@noalloc]
 external run_size : state -> int = "lz_run_size"
 
 (* A decoder or encoder: its state, the buffer its runs are lent from, and
@@ -102,14 +103,19 @@ let stream st =
   let buf = Array1.create int8_unsigned c_layout (run_size st) in
   { st; buf; busy = Atomic.make false; dead = false }
 
-let enter name s =
+let leave s = Atomic.set s.busy false
+
+let refuse name s why =
+  leave s;
+  invalid_arg (name ^ why)
+
+(* [enter name s src] takes [s] for a step on [src], or raises and leaves [s] as
+   it was. *)
+let enter name s src =
   if not (Atomic.compare_and_set s.busy false true) then
     invalid_arg (name ^ ": in use by another step");
-  if s.dead then (
-    Atomic.set s.busy false;
-    invalid_arg (name ^ ": dead after an error or a raise"))
-
-let leave s = Atomic.set s.busy false
+  if s.dead then refuse name s ": dead after an error or a raise";
+  if overlap src s.buf then refuse name s ": src and the lent buffer overlap"
 
 let kill s =
   s.dead <- true;
@@ -129,7 +135,7 @@ module Decoder = struct
   type t = stream
 
   let step d ~last src f =
-    enter "Lz.Decoder.step" d;
+    enter "Lz.Decoder.step" d src;
     match dec_step d.st last src d.buf with
     | Ok { run; buf } ->
         d.buf <- buf;
@@ -146,7 +152,7 @@ module Encoder = struct
   type t = stream
 
   let step e ~last src f =
-    enter "Lz.Encoder.step" e;
+    enter "Lz.Encoder.step" e src;
     let n = Array1.dim src in
     let rec go pos =
       let o = enc_step e.st last src pos e.buf in

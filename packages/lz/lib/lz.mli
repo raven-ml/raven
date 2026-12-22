@@ -225,13 +225,13 @@ type progress = { consumed : int; produced : int }
     decoder's buffer. The next step begins at the first byte not taken. An
     encoder's step takes all of [src], whatever its length.
 
-    A decoder or encoder is {e busy} while a step on it runs, [f]
-    included. A step applies [f] with the domain lock held, and [f] may
-    block or release the lock, as a write to a channel does. A step on a
-    busy or dead decoder or encoder, from any domain or thread, raises
-    [Invalid_argument] and leaves it as it was. If [f] raises, this
-    exception included, the exception propagates and the decoder or
-    encoder is dead. *)
+    A decoder or encoder is {e busy} while a step on it runs, [f] included. A
+    step applies [f] with the domain lock held, and [f] may block or release the
+    lock, as a write to a channel does. A step on a busy or dead decoder or
+    encoder, from any domain or thread, raises [Invalid_argument] and leaves it
+    as it was, and so does a step on a [src] that shares a byte with its buffer,
+    such as a run kept past [f]. If [f] raises, this exception included, the
+    exception propagates and the decoder or encoder is dead. *)
 
 type step =
   | Done of int  (** The stream ended after this many bytes of the input. *)

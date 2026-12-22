@@ -222,12 +222,16 @@ static struct lz_io io_of(value src, value dst, struct call *c) {
   return io;
 }
 
-/* A whole-buffer kernel reads [src] after it has written [dst]: the two
-   must share no byte. */
-static void disjoint(value src, value dst) {
+/* Whether [src] and [dst] share a byte. A kernel reads its input after it
+   has written output, so its two buffers must share none. */
+CAMLprim value lz_overlap(value src, value dst) {
   uintptr_t s = (uintptr_t)ba_data(src), d = (uintptr_t)ba_data(dst);
   size_t ls = ba_len(src), ld = ba_len(dst);
-  if (ls > 0 && ld > 0 && s < d + ld && d < s + ls)
+  return Val_bool(ls > 0 && ld > 0 && s < d + ld && d < s + ls);
+}
+
+static void disjoint(value src, value dst) {
+  if (Bool_val(lz_overlap(src, dst)))
     caml_invalid_argument("Lz: src and dst overlap");
 }
 
