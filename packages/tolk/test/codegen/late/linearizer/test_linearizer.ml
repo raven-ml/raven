@@ -870,7 +870,247 @@ let by_need =
           equal lines [ register ] (List.take 1 after));
     ]
 
+(* Kernels of a workgroup of two, for what their lists store: what each entry
+   adds, reading values by their place among those before it. *)
+type work =
+  | Sum of int * int
+  | Product of int * int
+  | Least of int * int
+  | Rare of int * int (* a product where the first is less, by a branch *)
+  | Put of int * int (* a value in one of the thread's shared cells *)
+  | Fetch of bool * int (* one of its own shared cells, or of the other's *)
+  | Keep of int
+
+let pp_work ppf = function
+  | Sum (a, b) -> Format.fprintf ppf "sum %d %d" a b
+  | Product (a, b) -> Format.fprintf ppf "product %d %d" a b
+  | Least (a, b) -> Format.fprintf ppf "least %d %d" a b
+  | Rare (a, b) -> Format.fprintf ppf "rare %d %d" a b
+  | Put (k, a) -> Format.fprintf ppf "put %d %d" k a
+  | Fetch (own, k) ->
+      Format.fprintf ppf "fetch %d of %s" k (if own then "its own" else "other")
+  | Keep a -> Format.fprintf ppf "keep %d" a
+
+let shared_cells = 2
+
+let work =
+  let open Gen in
+  let two = pair (int_range 0 9) (int_range 0 9) in
+  let entry =
+    frequency
+      [
+        (3, map (fun (a, b) -> Sum (a, b)) two);
+        (3, map (fun (a, b) -> Product (a, b)) two);
+        (2, map (fun (a, b) -> Least (a, b)) two);
+        (1, map (fun (a, b) -> Rare (a, b)) two);
+        ( 3,
+          map
+            (fun (k, a) -> Put (k, a))
+            (pair (int_range 0 (shared_cells - 1)) (int_range 0 9)) );
+        ( 3,
+          map
+            (fun (own, k) -> Fetch (own, k))
+            (pair bool (int_range 0 (shared_cells - 1))) );
+        (2, map (fun a -> Keep a) (int_range 0 9));
+      ]
+  in
+  with_pp
+    Format.(pp_print_list ~pp_sep:pp_print_space pp_work)
+    (list ~size:(int_range 4 24) entry)
+
+let threads = 2
+let given = 4
+
+(* The kernel of [entries], and how many of its barriers have a load before them
+   of what a store after them writes. A barrier parts shared cells written from
+   those read, and names the stores before it alone. *)
+let kernel_of entries =
+  let i32 n = Ops.int ~dtype:Int32 n in
+  let count = List.length entries + 1 in
+  let thread = Ops.range ~axis_type:Local ~dtype:Int32 (Int threads) [ 0 ] in
+  let arg slot n = Shape.param ~shape:[ Int (threads * n) ] slot Dtype.Int32 in
+  let own n k = Ops.O.((thread * i32 n) + i32 k) in
+  let others n k = Ops.O.(((i32 1 - thread) * i32 n) + i32 k) in
+  let at b i = Ops.index b [ i ] in
+  let shared =
+    Shape.placeholder ~slot:1 ~addrspace:Local
+      [ threads * shared_cells ]
+      Dtype.Int32
+  in
+  let ids = ref 1 in
+  let next () =
+    incr ids;
+    !ids
+  in
+  let kept = ref [] and values = ref [] in
+  (* The barrier before the shared accesses now made, and since it the stores,
+     the cells written and those read of the other thread. *)
+  let barrier = ref None and stores = ref [] in
+  let written = ref [] and read = ref [] in
+  let crossed = ref 0 in
+  let part () =
+    if !read <> [] then incr crossed;
+    barrier := Some (Ops.barrier (Option.to_list !barrier @ !stores));
+    stores := [];
+    written := [];
+    read := []
+  in
+  let cells () = Ops.after shared (Option.to_list !barrier) in
+  let put k x =
+    if List.mem k !written || List.mem k !read then part ();
+    written := k :: !written;
+    stores := Ops.store (at (cells ()) (own shared_cells k)) x :: !stores
+  in
+  let keep x =
+    let n = List.length !kept in
+    kept := Ops.store (at (arg 0 count) (own count n)) x :: !kept
+  in
+  let pick k = List.nth !values (k mod List.length !values) in
+  let add x = values := x :: !values in
+  let rare a b =
+    let register =
+      Shape.placeholder ~slot:(next ()) ~addrspace:Reg [ 1 ] Dtype.Int32
+    in
+    let first = Ops.store (at register (i32 0)) a in
+    let trips = Ops.where Ops.O.(a < b) (i32 1) (i32 0) in
+    let r = Ops.range ~dtype:Int32 (Sym trips) [ next () ] in
+    let last =
+      Ops.store (at (Ops.after register [ first; r ]) (i32 0)) Ops.O.(a * b)
+    in
+    let left = Ops.after register [ Ops.end_ last [ r ] ] in
+    Ops.load (at left (i32 0)) []
+  in
+  let run = function
+    | Sum (a, b) -> add Ops.O.(pick a + pick b)
+    | Product (a, b) -> add Ops.O.(pick a * pick b)
+    | Least (a, b) ->
+        let a = pick a and b = pick b in
+        add (Ops.where Ops.O.(a < b) a b)
+    | Rare (a, b) -> add (rare (pick a) (pick b))
+    | Put (k, a) -> put k (pick a)
+    | Fetch (is_own, k) ->
+        if List.mem k !written then part ();
+        if not is_own then read := k :: !read;
+        let place = (if is_own then own else others) shared_cells k in
+        add (Ops.load (at (cells ()) place) [])
+    | Keep a -> keep (pick a)
+  in
+  List.iter
+    (fun k -> add (Ops.load (at (arg 1 given) (own given k)) []))
+    (List.init given Fun.id);
+  List.iter (fun k -> put k (pick k)) (List.init shared_cells Fun.id);
+  List.iter run entries;
+  keep (List.hd !values);
+  let effects = Ops.group (!kept @ !stores @ Option.to_list !barrier) in
+  let sink =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"k" ~opts_to_apply:[] ())
+      [ Ops.end_ effects [ thread ] ]
+  in
+  (sink, !crossed)
+
+let input thread k = (thread * given) + k + 2
+
+(* What the kernel of [entries] stores by its definition, by thread and in
+   order: each entry is run by one thread and then the other. *)
+let stored_by entries =
+  let wrap n = Int32.to_int (Int32.of_int n) in
+  let all f = Array.init threads f in
+  let pick values k = List.nth values (k mod List.length values) in
+  let start t = List.rev (List.init given (input t)) in
+  let values = all start and kept = all (Fun.const []) in
+  let shared = all (fun t -> Array.init shared_cells (pick values.(t))) in
+  let each f = Array.iteri f (Array.copy values) in
+  let compute f = each (fun t vs -> values.(t) <- wrap (f t vs) :: vs) in
+  let binary f a b = compute (fun _ vs -> f (pick vs a) (pick vs b)) in
+  let run = function
+    | Sum (a, b) -> binary ( + ) a b
+    | Product (a, b) -> binary ( * ) a b
+    | Least (a, b) -> binary Int.min a b
+    | Rare (a, b) -> binary (fun x y -> if x < y then x * y else x) a b
+    | Put (k, a) -> each (fun t vs -> shared.(t).(k) <- pick vs a)
+    | Fetch (is_own, k) ->
+        compute (fun t _ -> shared.(if is_own then t else 1 - t).(k))
+    | Keep a -> each (fun t vs -> kept.(t) <- pick vs a :: kept.(t))
+  in
+  List.iter run entries;
+  run (Keep 0);
+  let row t = List.mapi (fun n x -> ((t, n), x)) (List.rev kept.(t)) in
+  List.concat_map row (List.init threads Fun.id)
+
+let workgroup =
+  let wrap = Allocation.checked ~sets_flags:Toy.sets_flags in
+  let toy = Toy.renderer ~wrap { general = 12; vector = 4 } in
+  let of_place k : Dtype.value =
+    `Int (Bigint.of_int (input (k / given) (k mod given)))
+  in
+  let inputs = [ (1, Array.init (threads * given) of_place) ] in
+  group "a workgroup's kernel"
+    [
+      test "reads a buffer before the barrier that a store of it follows"
+        (fun () ->
+          let i32 n = Ops.int ~dtype:Int32 n in
+          let thread = Ops.range ~axis_type:Local ~dtype:Int32 (Int 2) [ 0 ] in
+          let other = Ops.O.(i32 1 - thread) in
+          let shared slot =
+            Shape.placeholder ~slot ~addrspace:Local [ 2 ] Dtype.Int32
+          in
+          let element ?(after = []) buf i =
+            Ops.index (Ops.after buf after) [ i ]
+          in
+          (* Of the two buffers staged, the one read after the second barrier
+             has the lower slot. *)
+          let kept = shared 1 and replaced = shared 2 in
+          let stage buf = Ops.store (element buf thread) thread in
+          let staged = Ops.barrier [ stage kept; stage replaced ] in
+          let read = Ops.load (element ~after:[ staged ] replaced other) [] in
+          let after = [ Ops.barrier [ staged ] ] in
+          let replace = Ops.store (element ~after replaced thread) (i32 7) in
+          let late = Ops.load (element ~after kept other) [] in
+          let out k x =
+            let into = Shape.param ~shape:[ Int 4 ] 0 Dtype.Int32 in
+            Ops.store (element into Ops.O.((thread * i32 2) + i32 k)) x
+          in
+          let effects = Ops.group [ out 0 late; out 1 read; replace ] in
+          let sink = Ops.sink [ Ops.end_ effects [ thread ] ] in
+          let lines = Linearizer.linearize (Order.loads_first sink) in
+          let is_load u =
+            Ops.is Op.Load u && Ops.buf_uop (Ops.nth u 0) == replaced
+          in
+          let place is_line = Option.get (List.find_index is_line lines) in
+          let barriers = List.filter (Ops.is Op.Barrier) lines in
+          less int ~than:(place (( == ) (List.nth barriers 1))) (place is_load));
+      prop "stores what it says" ~count:200 work (fun entries ->
+          let sink, crossed = kernel_of entries in
+          let lines = Ops.src (Ops.nth (Codegen.linearize sink toy) 1) in
+          let count = List.length entries + 1 in
+          let of_store (s : Toy.store) =
+            let value =
+              match s.value with `Int z -> Bigint.to_int z | _ -> 0
+            in
+            ((s.element / count, s.element mod count), value)
+          in
+          let has is_entry = List.exists is_entry entries in
+          cover "a branch that gives a value"
+            (has (function Rare _ -> true | _ -> false));
+          cover "a compare" (has (function Least _ -> true | _ -> false));
+          cover "a load before a barrier that does not name it" (crossed > 0);
+          equal
+            (list (pair (pair int int) int))
+            (stored_by entries)
+            (List.sort compare
+               (List.map of_store (Toy.run ~threads ~inputs lines))));
+    ]
+
 let () =
   exit
     (run "Tolk.Linearizer"
-       [ loops; linearize; by_need; branches; add_control_flow; pm_split_ends ])
+       [
+         loops;
+         linearize;
+         by_need;
+         workgroup;
+         branches;
+         add_control_flow;
+         pm_split_ends;
+       ])

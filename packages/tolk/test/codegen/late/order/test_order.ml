@@ -282,16 +282,23 @@ let start n x =
       let base = List.fold_left O.( + ) (constant x.up) terms in
       O.( + ) base (constant (x.at - x.up))
 
-(* The nodes of [xs], in their order. Each store has a value of its own, and
-   equal loads are one node. *)
-let nodes xs =
+(* The nodes of [xs], in their order, those at the places [is_barrier] holds for
+   barriers after a store of other storage and what the access is after. Each
+   store has a value of its own, and equal loads are one node. *)
+let nodes ?(buffer = fun slot -> buffer slot) ?(is_barrier = Fun.const false) xs
+    =
   let add nodes x =
     let after = List.map (fun k -> List.nth nodes (k - 1)) x.after in
     let start = start (List.length nodes) x in
     let count = Float.of_int (List.length nodes) in
     let value = Ops.const ~dtype:Float32 (`Float count) in
     let access = if x.stores then store ~value else load in
-    access ~n:x.length (Ops.after (buffer x.slot) after) start :: nodes
+    let node =
+      let n = List.length nodes in
+      if is_barrier n then Ops.barrier (store b (i32 n) :: after)
+      else access ~n:x.length (Ops.after (buffer x.slot) after) start
+    in
+    node :: nodes
   in
   List.rev (List.fold_left add [] xs)
 
@@ -419,6 +426,172 @@ let random =
         sound;
     ]
 
+(* Barriers *)
+
+let shared slot =
+  Shape.placeholder ~slot ~addrspace:Local [ size ] Dtype.Float32
+
+(* A barrier after a store of other storage at [at]. *)
+let barrier_at at = Ops.barrier [ store b at ]
+let store_after barrier buf at = store (Ops.after buf [ barrier ]) at
+
+(* The barrier of the kernel [first; barrier; last], the second effect, waits
+   for the first. *)
+let barrier_waits first barrier last =
+  equal bool true
+    (follows (Order.loads_first (kernel [ first; barrier; last ])) 1 0)
+
+let barriers =
+  let phases = shared 3 in
+  let barrier = barrier_at (i32 0) in
+  group "a load before a barrier and a store after it"
+    [
+      test "the barrier waits for the load of any element" (fun () ->
+          barrier_waits
+            (load phases (i32 3))
+            barrier
+            (store_after barrier phases (i32 9)));
+      test "the barrier waits where the store's value reads the load" (fun () ->
+          let l = load phases (i32 3) in
+          let after = Ops.after phases [ barrier ] in
+          barrier_waits l barrier (store ~value:l after (i32 9)));
+      test "the barrier waits for the loop of the load" (fun () ->
+          let read = Ops.end_ (store ~value:(load phases i) a i) [ i ] in
+          barrier_waits read barrier (store_after barrier phases (i32 9)));
+      test "the loop of the barrier waits for the load" (fun () ->
+          let barrier = barrier_at j in
+          let last = Ops.end_ (store_after barrier phases (i32 9)) [ j ] in
+          let l = load phases (i32 3) in
+          let sink = Order.loads_first (kernel [ l; last ]) in
+          let start = Ops.nth (Ops.nth sink 1) 1 in
+          equal bool true (Ops.reaches ~calls:Skip start (Ops.nth sink 0)));
+      test "one barrier between a load and a store is enough" (fun () ->
+          let staged slot = [ store (shared slot) i ] in
+          let first = Ops.barrier (staged 3) in
+          let second = Ops.barrier (staged 4) in
+          let read barrier slot n =
+            let l = load (Ops.after (shared slot) [ barrier ]) (i32 3) in
+            store ~value:l a (i32 n)
+          in
+          let reads = [ read first 3 0; read second 4 1 ] in
+          let third = Ops.barrier reads in
+          let last slot = store_after third (shared slot) (i32 9) in
+          unchanged (kernel [ last 3; last 4 ]));
+      test "nothing waits where the load is after the barrier" (fun () ->
+          let l = load (Ops.after phases [ barrier ]) (i32 3) in
+          unchanged (kernel [ l; store_after barrier phases (i32 9) ]));
+      test "nothing waits for a load of other storage" (fun () ->
+          unchanged
+            (kernel [ load a (i32 3); store_after barrier phases (i32 9) ]));
+      test "nothing waits for a load of memory that all workgroups reach"
+        (fun () ->
+          let l = load a (i32 3) in
+          unchanged (kernel [ l; store_after barrier a (i32 9) ]));
+      test "nothing waits for a load of the thread's own registers" (fun () ->
+          let l = load register (i32 3) in
+          unchanged (kernel [ l; store_after barrier register (i32 9) ]));
+      test "a loop may hold the load, the barrier and the store" (fun () ->
+          let l = load phases i in
+          let barrier = barrier_at i in
+          let last = store_after barrier phases O.(i + i32 9) in
+          let effects = Ops.group [ store ~value:l a i; last ] in
+          let sink = Order.loads_first (kernel [ Ops.end_ effects [ i ] ]) in
+          let nodes = Ops.toposort ~calls:Skip sink in
+          let find op = List.filter (Ops.is op) nodes in
+          let is_shared u = Ops.addrspace (Ops.nth u 0) = Some Dtype.Local in
+          let l = List.find is_shared (find Op.Load) in
+          equal bool true
+            (Ops.reaches ~calls:Skip (List.hd (find Op.Barrier)) l));
+      prop "a barrier is between each load and store that can have one"
+        Gen.(
+          let count = int_range 6 9 in
+          pair
+            (accesses ~loops:false ~buffers:(int_range 1 2) ~count)
+            (list ~size:(constant 9) bool))
+        (fun (xs, kinds) ->
+          let is_barrier = List.nth kinds in
+          (* Barriers and loads after little leave a store several to choose
+             from. *)
+          let few k x =
+            if x.stores && not (is_barrier k) then x
+            else { x with after = List.take 1 x.after }
+          in
+          let xs = List.mapi few xs in
+          let nodes = nodes ~buffer:shared ~is_barrier xs
+          and xs = Array.of_list xs in
+          let node = Array.get (Array.of_list nodes) in
+          let follows_first u v = Ops.reaches ~calls:Skip (node u) (node v) in
+          let all = List.init (Array.length xs) Fun.id in
+          let bars, accesses = List.partition is_barrier all in
+          let stores, loads =
+            List.partition (fun k -> xs.(k).stores) accesses
+          in
+          let pairs is_pair =
+            List.concat_map
+              (fun s ->
+                List.filter (fun l -> xs.(l).slot = xs.(s).slot) loads
+                |> List.filter_map (is_pair s))
+              stores
+          in
+          (* The loads that one thread's store waits for. *)
+          let firsts =
+            pairs (fun s l ->
+                if
+                  meet xs.(l) xs.(s)
+                  && not (follows_first l s || follows_first s l)
+                then Some (l, s)
+                else None)
+          in
+          (* The barriers of which one is to come after a load. *)
+          let choices =
+            pairs (fun s l ->
+                let is_between b =
+                  follows_first s b && not (follows_first l b)
+                in
+                match List.filter is_between bars with
+                | [] -> None
+                | between -> Some (l, between))
+          in
+          let rec can_order edges = function
+            | [] ->
+                has_order (Array.length xs) (fun k ->
+                    List.map (fun back -> k - back) xs.(k).after
+                    @ List.filter_map
+                        (fun (l, u) -> if u = k then Some l else None)
+                        edges)
+            | (l, between) :: rest ->
+                List.exists (fun b -> can_order ((l, b) :: edges) rest) between
+          in
+          (* Whether barriers in no order are among those of a choice. *)
+          let are_apart b c =
+            not (b = c || follows_first b c || follows_first c b)
+          in
+          let has_choice (_, between) =
+            List.exists (fun b -> List.exists (are_apart b) between) between
+          in
+          match Order.loads_first (kernel nodes) with
+          | sink ->
+              let is_held (l, between) =
+                List.exists (fun b -> follows sink b l) between
+              in
+              let is_free (l, between) =
+                not (List.exists (fun b -> follows_first b l) between)
+              in
+              cover ~share:0.05 "a barrier that waits"
+                (List.exists is_free choices);
+              cover ~share:0.01 "a choice of barriers in no order"
+                (List.exists (fun c -> is_free c && has_choice c) choices);
+              equal bool true (List.for_all is_held choices);
+              List.iter
+                (fun (l, s) -> equal bool true (follows sink s l))
+                firsts
+          | exception Invalid_argument _ ->
+              cover "no order" true;
+              (* Of barriers in no order, the last may be a wrong choice. *)
+              if not (List.exists has_choice choices) then
+                equal bool false (can_order firsts choices));
+    ]
+
 (* Lost orders *)
 
 let refused sub k =
@@ -463,4 +636,5 @@ let lost =
           Order.check (kernel [ start; total (load b (i32 0)) ]));
     ]
 
-let () = exit (run "Tolk.Order" [ pairs; ordered; loops; random; lost ])
+let () =
+  exit (run "Tolk.Order" [ pairs; ordered; loops; random; barriers; lost ])

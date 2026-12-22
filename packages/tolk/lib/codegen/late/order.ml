@@ -184,25 +184,82 @@ let check sink =
     List.iter visit nodes
   end
 
+(* Barriers *)
+
+type barrier = {
+  node : t;
+  before : Nodes.t;  (** What the barrier depends on. *)
+  after : t -> bool;  (** Whether a node depends on the barrier. *)
+}
+
+(* The barriers of [nodes], in their order. *)
+let barriers around nodes =
+  let barrier node =
+    let later = Tbl.create 64 in
+    let visit u =
+      if u == node || List.exists (Tbl.mem later) (src_without_body u) then
+        Tbl.replace later u ()
+    in
+    List.iter visit nodes;
+    let starts_after e = Tbl.mem later (nth e 1) in
+    let after u = Tbl.mem later u || List.exists starts_after (around u) in
+    { node; before = backward_slice ~calls:Skip node; after }
+  in
+  List.map barrier (List.filter (is Op.Barrier) nodes)
+
+(* The loads of shared memory in [nodes] with no barrier between them and a
+   store of what they read, each with one that can be: the last that the store
+   depends on and the load doesn't. The store may be another thread's, of any
+   element, so that places apart for one thread tell nothing. *)
+let crossed around nodes =
+  let is_shared u = addrspace (nth u 0) = Some Dtype.Local in
+  let storage u = buf_uop (nth u 0) in
+  let barriers = barriers around nodes in
+  (* For each storage, the barriers before a store of it, once each. *)
+  let sets = Tbl.create 16 in
+  let add_store u =
+    if is Op.Store u && is_shared u then begin
+      let set = List.filter (fun b -> b.after u) barriers in
+      let known = Tbl.listed sets (storage u) in
+      if not (List.exists (List.equal ( == ) set) known) then
+        Tbl.push sets (storage u) set
+    end
+  in
+  if not (List.is_empty barriers) then List.iter add_store nodes;
+  let pairs load =
+    let pair set =
+      let between = List.filter (fun b -> not (b.after load)) set in
+      if List.exists (fun b -> Nodes.mem load b.before) between then None
+      else
+        match List.rev between with
+        | [] -> None
+        | last :: _ -> Some (load, last.node)
+    in
+    List.filter_map pair (Tbl.listed sets (storage load))
+  in
+  let loads = List.filter (fun u -> is Op.Load u && is_shared u) nodes in
+  List.concat_map pairs loads
+
 (* Order *)
 
 let loads_first sink =
   let nodes = toposort ~calls:Skip sink in
   let around = loops_around nodes in
-  let is_free (load, store) =
-    not (starts_after around load store || starts_after around store load)
+  let is_free (load, later) =
+    not (starts_after around load later || starts_after around later load)
   in
-  match List.filter is_free (unordered nodes) with
+  match List.filter is_free (unordered nodes @ crossed around nodes) with
   | [] -> sink
   | pairs ->
-      (* What waits, a store or the range of a loop, with what it waits for. *)
+      (* What waits, a store, a barrier or the range of a loop, with what it
+         waits for. *)
       let waits = Tbl.create 16 in
-      let order (load, store) =
+      let order (load, waiter) =
         let first =
-          match outermost around load store with [] -> [ load ] | es -> es
+          match outermost around load waiter with [] -> [ load ] | es -> es
         and later =
-          match outermost around store load with
-          | [] -> [ store ]
+          match outermost around waiter load with
+          | [] -> [ waiter ]
           | es -> List.map (fun e -> nth e 1) es
         in
         List.iter (fun u -> List.iter (Tbl.push waits u) first) later
@@ -210,12 +267,15 @@ let loads_first sink =
       List.iter order pairs;
       let ordered u =
         let deps = dedup_nodes (List.rev (Tbl.listed waits u)) in
-        let x = nth u 0 in
         let after_deps x = after x deps in
-        let x =
-          if is Op.Store u then at_storage after_deps x else after_deps x
+        let u' =
+          match op u with
+          | Op.Store -> with_first u (at_storage after_deps (nth u 0))
+          (* One more source tells it from a barrier of [deps] too. *)
+          | Op.Barrier -> replace u ~src:(src u @ [ after_deps (v Op.Noop) ])
+          | _ -> with_first u (after_deps (nth u 0))
         in
-        (u, with_first u x)
+        (u, u')
       in
       let later = List.filter (Tbl.mem waits) nodes in
       substitute ~calls:Skip ~pass:Fixed_point sink (List.map ordered later)

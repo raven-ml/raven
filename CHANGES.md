@@ -248,6 +248,9 @@ covers files.
 - `Codegen` refuses a kernel two of whose loops have one number, and names them.
   Such a kernel compiled, at times with wrong values: the two are one loop where
   they run as many trips.
+- On a GPU, a kernel given to `Codegen` whose workgroup stages two buffers and
+  then replaces one no longer reads, in one thread, what another thread stored
+  after the barrier: a barrier now runs after such a load (`Order.loads_first`).
 - A kernel's store or call runs once per trip of its loop where the value or
   place it takes turns out the same on every trip. It could run once, even in a
   loop of no trip, and leave a wrong value.

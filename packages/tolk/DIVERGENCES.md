@@ -11006,16 +11006,24 @@ folded to another value.
   two start at two constants from one base. A load that follows a store depends
   on it already, so any other reads what was there before. In storage that the
   kernel makes nothing was, so a load there that follows no write is refused
-  unless `SPEC=0`.
+  unless `SPEC=0`. Where a store of memory that a workgroup shares depends on
+  barriers that a load of that storage does not, one of them runs after the
+  load.
 - **Reason:** (e): that a store follows a load shows only where its value reads
   the load, which lowering can fold away while another node still reads it. An
   instruction has no rank, so selection could run the store first, and the load
   read the new value. A pass that drops the `AFTER` of a load would leave the
-  kernel wrong with no word of it.
-- **Pinned by:** the Order suite (`test/codegen/late/order`); the Codegen
-  suite's `a load of registers`, `a load that no store orders reads what was
-  there before` and `a body's load that no store orders reads what was there
-  before`; the Selection suite, the kernels named `… in place` and `… swapped`.
+  kernel wrong with no word of it. Two loads tie in `linearize`'s order, so that
+  of a kernel that stages two buffers in shared memory, reads one, and after a
+  barrier reads the other and replaces the first, C text reads both after the
+  barrier, where another thread may have stored. tinygrad's code writes that
+  kernel so at 57f9e9e89. `Linearizer.by_need` does the same for other kernels,
+  as it lists a load where its first reader is.
+- **Pinned by:** the Order suite (`test/codegen/late/order`); the Linearizer
+  suite's `a workgroup's kernel`; the Codegen suite's `a load of registers`, `a
+  load that no store orders reads what was there before` and `a body's load that
+  no store orders reads what was there before`; the Selection suite, the kernels
+  named `… in place` and `… swapped`.
 
 ## D541. Every instruction set readies register buffers and gates alike
 

@@ -120,14 +120,21 @@ exception Wrong of string
 type store = { slot : int; element : int; value : Dtype.value }
 (** The type for the store of [value] at an element of an argument's storage. *)
 
-val run : ?inputs:(int * Dtype.value array) list -> Ops.t list -> store list
-(** [run ~inputs lines] is the stores into arguments that [lines] does, in
-    order. [inputs] is the arguments' first contents, by slot (default none).
-    [lines] is ready for allocation, or allocated and finished. A physical
-    register on a line of its own holds [1000] more than its slot in each unit
-    from there.
+val run :
+  ?threads:int ->
+  ?inputs:(int * Dtype.value array) list ->
+  Ops.t list ->
+  store list
+(** [run ~threads ~inputs lines] is the stores into arguments that [lines] does,
+    in order, run by a workgroup of [threads] (default [1]). One thread runs
+    after another up to a barrier. Each has registers of its own, and all share
+    the memory of the kernel's own buffers. [inputs] is the arguments' first
+    contents, by slot (default none). [lines] is ready for allocation, or
+    allocated and finished. A physical register on a line of its own holds
+    [1000] more than its slot in each unit from there.
 
     Raises {!Wrong} if an instruction reads a register, a slot of the frame or
     storage that nothing wrote, or the flags of another compare than its own,
-    divides by 0, or if an allocated one does not write over the operand it
-    should, or writes over one it should not. *)
+    divides by 0, or if only some threads reach a barrier, or if an allocated
+    one does not write over the operand it should, or writes over one it should
+    not. *)

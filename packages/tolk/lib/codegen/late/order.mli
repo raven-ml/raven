@@ -42,6 +42,17 @@ val loads_first : Ops.t -> Ops.t
     the load runs in a loop that the store does not, the store waits for the end
     of that loop, and where the store does, that loop waits to start.
 
+    A store of memory that a workgroup shares may also be another thread's, of
+    any element, and only a barrier has it wait for this thread's load. So where
+    a store of such storage depends on barriers that a load of it does not, one
+    of them runs after the load: the last, if none does in [sink]. Two accesses
+    are not held so:
+    - those of global memory, which tolk places no barrier for;
+    - a load, and a store in the next trip of a loop around both. The barrier
+      that ends a trip runs after the trip's effects, and so after the loads
+      they read, but not after one that only the condition of an {!Op.Backedge}
+      reads.
+
     A load and a store are left alone where they are shown to be apart: they
     start at two constants from one base. Where they are apart for another
     reason, the store waits though it need not.
@@ -62,4 +73,6 @@ val loads_first : Ops.t -> Ops.t
     a parameter or a buffer.
 
     Raises [Invalid_argument] if no order runs each load before the stores it
-    does not depend on, as where two loops each load what the other stores. *)
+    does not depend on and before the barriers above, as where two loops each
+    load what the other stores. Another barrier than the last might allow one,
+    but only where neither of the two depends on the other. *)

@@ -121,6 +121,8 @@ let isel m u =
       Option.map stored (Isa.register_of at)
   | Op.Store, [ at; x ] ->
       Some (ins ~dtype:Void ~lanes:(lanes x) (address at) "st" [ x ])
+  | Op.Barrier, before ->
+      Some (Ops.ins ~dtype:Void (Ops.after (i32 0) before) "barrier" [])
   | Op.Index, [ x; i ] when not (in_registers x || is_storage x) ->
       Some (Ops.ins ~dtype x "lane" [ i ])
   | Op.Stack, x :: rest -> Some (same x "STACK" rest)
@@ -340,6 +342,7 @@ let frame = apart
 let argument slot = (slot + 2) * apart
 
 type state = {
+  thread : int;
   inputs : (int * Dtype.value array) list;
   units : Ops.t -> Ops.t list;
   registers : Dtype.value array Tbl.t;
@@ -347,7 +350,7 @@ type state = {
   spilled : (int, Dtype.value array) Hashtbl.t;
   mutable flags : Ops.t option; (* the compare that set them *)
   mutable holds : bool;
-  mutable trace : store list;
+  trace : store list ref;
 }
 
 let number n : Dtype.value = `Int (Bigint.of_int n)
@@ -421,7 +424,7 @@ let store st ~size at x =
   Hashtbl.replace st.memory at x;
   if at >= argument 0 then
     let slot = (at / apart) - 2 and element = at mod apart / size in
-    st.trace <- { slot; element; value = x } :: st.trace
+    st.trace := { slot; element; value = x } :: !(st.trace)
 
 let filled st slot =
   match Hashtbl.find_opt st.spilled (int_of slot) with
@@ -439,6 +442,7 @@ let rec compute st u name srcs =
   | "mov", [ _ ] when Isa.units (Isa.rdef u) > 1 ->
       wrong "a move is of one unit"
   | ("mov" | "copy" | "imm"), [ x ] -> [ x ]
+  | "SPECIAL", [ _ ] -> [ [| number st.thread |] ]
   | "arg", [ slot ] -> [ [| number (argument (int_of slot)) |] ]
   | "lea", [ base; i; size ] ->
       [ [| number (int_of base + (int_of i * int_of size)) |] ]
@@ -497,7 +501,7 @@ let step st ~allocated u =
   let value s = if Ops.dtype s = Void then [||] else read st s in
   let values u = List.map value (Ops.src_without_body u) in
   match name u with
-  | "label" | "enter" -> None
+  | "label" | "enter" | "barrier" -> None
   | "jmp" -> Some (first u)
   | "jge" -> if st.holds then None else Some (first u)
   | "jne" -> if st.holds then Some (first u) else None
@@ -557,20 +561,22 @@ let step st ~allocated u =
       List.iter2 (write st) written results;
       None
 
-let run ?(inputs = []) lines =
+let run ?(threads = 1) ?(inputs = []) lines =
   let units = Units.of_list (isa { general = 1; vector = 1 }) lines in
   let lines = Array.of_list lines in
   let allocated = Array.exists (fun u -> name u = "enter") lines in
-  let st =
+  let memory = Hashtbl.create 64 and trace = ref [] in
+  let start thread =
     {
+      thread;
       inputs;
       units;
       registers = Tbl.create 64;
-      memory = Hashtbl.create 64;
+      memory;
       spilled = Hashtbl.create 16;
       flags = None;
       holds = false;
-      trace = [];
+      trace;
     }
   in
   (* Where each label is, by what it marks. A branch's is after its end before
@@ -587,8 +593,11 @@ let run ?(inputs = []) lines =
     | Some i -> i
     | None -> wrong "a jump has no label"
   in
-  let rec go i =
-    if i < Array.length lines then
+  (* Runs a thread from its line [i] to the line after its next barrier, if it
+     has one. *)
+  let rec go st i =
+    if i = Array.length lines then None
+    else
       let u = lines.(i) in
       let jump =
         match Ops.op u with
@@ -598,7 +607,17 @@ let run ?(inputs = []) lines =
             None
         | _ -> None
       in
-      go (Option.fold jump ~none:(i + 1) ~some:place)
+      if name u = "barrier" then Some (i + 1)
+      else go st (Option.fold jump ~none:(i + 1) ~some:place)
   in
-  go 0;
-  List.rev st.trace
+  let rec together at =
+    let next = List.map (fun (st, i) -> (st, go st i)) at in
+    let left =
+      List.filter_map (fun (st, i) -> Option.map (fun i -> (st, i)) i) next
+    in
+    if left <> [] then
+      if List.compare_lengths left at = 0 then together left
+      else wrong "a thread waits at a barrier that another does not reach"
+  in
+  together (List.init threads (fun thread -> (start thread, 0)));
+  List.rev !trace
