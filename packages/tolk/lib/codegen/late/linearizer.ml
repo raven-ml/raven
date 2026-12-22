@@ -104,20 +104,32 @@ let run_in nodes =
           List.iter (fun s -> Tbl.replace ordered s ()) (List.tl (src u))
       in
       List.iter order nodes;
-      let add b =
-        let runs_in r u = Nodes.mem r (ranges u) || List.memq r (found u) in
-        let around = List.filter (( != ) b) (Nodes.to_list (ranges b)) in
-        let stays u =
-          u == b || is Op.Buffer u || Tbl.mem ordered u
-          || not (List.for_all (fun r -> runs_in r u) around)
+      (* The place of each branch, one after those around it. *)
+      let places = Tbl.create 16 in
+      List.iteri (fun i b -> Tbl.replace places b i) branches;
+      let place b = Tbl.find places b in
+      let runs_in r u = Nodes.mem r (ranges u) || List.memq r (found u) in
+      let around b = List.filter (( != ) b) (Nodes.to_list (ranges b)) in
+      (* A node's readers come after it, so what they run in is found. *)
+      let visit u =
+        let is_in b reader = reader != b && runs_in b reader in
+        let shared =
+          match readers u with
+          | [] -> []
+          | first :: rest ->
+              List.filter (Tbl.mem places) (Nodes.to_list (ranges first))
+              @ found first
+              |> List.filter (fun b ->
+                  u != b && b != first && List.for_all (is_in b) rest)
+              |> List.sort (fun b b' -> Int.compare (place b) (place b'))
         in
-        let is_in u = u != b && runs_in b u in
-        let is_inside = read_only_by ~stays ~readers nodes is_in in
-        List.iter
-          (fun u -> if is_inside u && not (is_in u) then Tbl.push inside u b)
-          nodes
+        let add b =
+          let is_within = List.for_all (fun r -> runs_in r u) (around b) in
+          if is_within && not (Nodes.mem b (ranges u)) then Tbl.push inside u b
+        in
+        if not (is Op.Buffer u || Tbl.mem ordered u) then List.iter add shared
       in
-      List.iter add branches;
+      List.iter visit (List.rev nodes);
       found
 
 let linearize sink =

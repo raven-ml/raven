@@ -80,8 +80,9 @@
    elements. [launch/cuda/compile-256] runs NVRTC, past its cache, on the source
    of the program that 256 alike such pieces run as, alike launches of CUDA's
    most members. [launch/lower-256] lowers, for the host, the launch of 256
-   alike pieces up to its instructions, the compile work that grows with the
-   pieces. *)
+   alike pieces up to its C, and [launch/instructions/lower-800] that of 800 up
+   to its instructions, which takes 3 times as long where each call is looked
+   for in the whole launch: the compile work that grows with the pieces. *)
 
 open Tolk
 
@@ -742,6 +743,22 @@ let launch_rows d =
         (fun run -> run ()))
     launch_cases
 
+(* The launch of [n] alike pieces, to lower for the host: its members' work
+   and the launch's own grow with the pieces, the cost of a first compile
+   before any compiler. *)
+let launch_kernel n =
+  let linear, _ =
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
+      (assembly "CPU" ~n ~width:64 ~k:1)
+  in
+  match
+    List.find_opt
+      (fun e -> Ops.op e = Call && Shape.is_launch (Ops.body e))
+      (Ops.src linear)
+  with
+  | Some e -> Ops.body e
+  | None -> failwith "bench: no launch"
+
 (* The launches on the host as tolk's own machine code, where tolk writes its
    instructions. *)
 let launch_instructions () =
@@ -761,23 +778,12 @@ let launch_instructions () =
         (fun (name, (n, width, k)) ->
           row name (fun () -> assembly "LAUNCH" ~n ~width ~k))
         launch_cases
-      @ [ row "product-before-1600" (fun () -> uneven "LAUNCH" ~n:1600) ]
-
-(* The launch of 256 alike pieces lowered for the host: its members' work
-   and the launch's own grow with the pieces, the cost of a first compile
-   before the C compiler. *)
-let launch_kernel n =
-  let linear, _ =
-    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
-      (assembly "CPU" ~n ~width:64 ~k:1)
-  in
-  match
-    List.find_opt
-      (fun e -> Ops.op e = Call && Shape.is_launch (Ops.body e))
-      (Ops.src linear)
-  with
-  | Some e -> Ops.body e
-  | None -> failwith "bench: no launch"
+      @ [
+          row "product-before-1600" (fun () -> uneven "LAUNCH" ~n:1600);
+          Thumper.bench_with_setup "lower-800"
+            ~setup:(fun () -> (launch_kernel 800, in_instructions written))
+            (fun (k, renderer) -> Codegen.linearize k renderer);
+        ]
 
 (* The source text of [prg], a program. *)
 let source prg =
