@@ -1,5 +1,4 @@
-/* What RFC 8878 fixes, for the decoder and the encoder. The largest block
-   is LZ_ZSTD_BLOCK_MAX (zstd.h). */
+/* What RFC 8878 fixes, for the decoder and the encoder. */
 
 #ifndef LZ_ZSTD_FORMAT_H
 #define LZ_ZSTD_FORMAT_H
@@ -10,6 +9,9 @@
    are free (sections 3.1.1 and 3.1.2). */
 #define FRAME_MAGIC 0xFD2FB528u
 #define SKIP_MAGIC 0x184D2A50u
+
+/* The most bytes a block holds, compressed or not (section 3.1.1.2.4). */
+#define LZ_ZSTD_BLOCK_MAX (128 * 1024)
 
 /* Block_Type (section 3.1.1.2.2). */
 enum { BLOCK_RAW, BLOCK_RLE, BLOCK_COMPRESSED, BLOCK_RESERVED };

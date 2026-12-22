@@ -7,21 +7,6 @@
 #include "checksum.h"
 #include "lz.h"
 
-/* The decoder's limits (RFC 8878 section 3.1.1.2.4: a block holds at most
-   128 KiB, compressed or not) and the bytes a wide copy may write past
-   the end of what it copies. */
-#define LZ_ZSTD_BLOCK_MAX (128 * 1024)
-#define LZ_ZSTD_SLACK 32
-
-/* A streaming decoder's run (lz.h): the blocks a step writes, of at most
-   this many bytes. A block decodes whole, and a compressed block's output
-   is known only once decoded, so a step places one only while the run
-   has room for the largest. With room for two, a step ends only once its
-   run holds at least a block's maximum, however small its blocks. The
-   buffer holds the window, a run and twice the slack. */
-#define LZ_ZSTD_RUN (256 * 1024)
-_Static_assert(LZ_ZSTD_RUN >= 2 * LZ_ZSTD_BLOCK_MAX, "a run holds two blocks");
-
 /* A cell of an FSE decoding table (RFC 8878 section 4.1): the state's
    symbol, as the baseline and extra bits of its code, and how to reach the
    next state. */

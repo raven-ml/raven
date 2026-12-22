@@ -370,7 +370,7 @@ struct codec {
 };
 
 /* The encoders state their quota and run in deflate_enc.h and
-   zstd_enc.h; the decoders their runs in deflate.h and zstd.h. */
+   zstd_enc.h; the decoders their runs in deflate.h and zstd_decode.c. */
 
 /* The whole-buffer decode: the stream, and for a [members] format every
    member after it to the input's end, each decoded in place after the

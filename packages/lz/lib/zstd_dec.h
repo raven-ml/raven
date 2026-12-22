@@ -23,6 +23,9 @@
 #include "zstd.h"
 #include "zstd_format.h"
 
+/* The bytes a wide copy may write past the end of what it copies. */
+#define LZ_ZSTD_SLACK 32
+
 /* [lz_le p n] is the [n] bytes at [p], at most 8, little-endian. */
 static inline uint64_t lz_le(const uint8_t *p, size_t n) {
   if (n == 8) return lz_load_le64(p);

@@ -20,7 +20,6 @@
 #include <string.h>
 
 #include "byteorder.h"
-#include "zstd.h"
 #include "zstd_enc.h"
 #include "zstd_format.h"
 
