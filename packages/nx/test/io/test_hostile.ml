@@ -144,6 +144,20 @@ let hdf5 =
                |> Result.error_to_failure
              in
              equal (list string) [ "/" ] (List.map H.Group.path gs)));
+      test "many links of two long names, alike but for their ends, load"
+        (limited (fun () ->
+             (* To compare the names for each entry passes a test's time
+                limit. *)
+             let length = 4_000_000 in
+             let name last = String.make length 'a' ^ last ^ "\000" in
+             let entry i = (i mod 2 * (length + 2), `Hard hdf5_root) in
+             let path =
+               symbols (name "x" ^ name "y") (Array.init 400_000 entry)
+             in
+             let gs, _ =
+               Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+             in
+             equal (list string) [ "/" ] (List.map H.Group.path gs)));
       test "a chain of 400,000 soft links in one group loads"
         (limited (fun () ->
              (* Each link's path is the next one's name; the last leads to the

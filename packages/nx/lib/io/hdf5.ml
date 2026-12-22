@@ -391,7 +391,7 @@ let symbols r m =
         "the B-tree node or symbol table node at byte %d is reached twice" at;
     Hashtbl.add seen at ()
   in
-  let links = ref Links.empty in
+  let links = ref Links.empty and named = Hashtbl.create 16 in
   let entry = (2 * f.offsets) + 24 in
   let snod at =
     visit at;
@@ -403,7 +403,7 @@ let symbols r m =
     let s = get r ~pos:(at + 8) (n * entry) in
     let link i =
       let e = i * entry in
-      let n = (text (uint "a name's offset" s e f.offsets)).value in
+      let off = uint "a name's offset" s e f.offsets in
       (* Cache type 2 is a soft link, whose path is in the heap at the offset
          the scratch pad's first 4 bytes hold. *)
       let target =
@@ -411,7 +411,7 @@ let symbols r m =
           Soft (text (u32 s (e + (2 * f.offsets) + 8)))
         else Hard (defined f s (e + f.offsets) "a link's object header")
       in
-      (n, target)
+      (off, (text off).value, target)
     in
     let entries = Array.init n link in
     (* The entry of [name] that libhdf5 opens (H5G__node_found), which matters
@@ -420,15 +420,20 @@ let symbols r m =
       if lo >= hi then None
       else
         let i = (lo + hi) / 2 in
-        let n, target = entries.(i) in
+        let _, n, target = entries.(i) in
         let c = String.compare name n in
         if c = 0 then Some target
         else if c < 0 then search name lo i
         else search name (i + 1) hi
     in
-    let add (name, target) =
-      let target = Option.value (search name 0 n) ~default:target in
-      links := add_link !links name target
+    (* A name is compared with others once for each of its offsets, however many
+       entries share it: a long name costs as much to compare as to read. *)
+    let add (off, name, target) =
+      if not (Hashtbl.mem named off) then begin
+        Hashtbl.add named off ();
+        let target = Option.value (search name 0 n) ~default:target in
+        links := add_link !links name target
+      end
     in
     Array.iter add entries
   in
