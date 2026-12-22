@@ -1338,10 +1338,13 @@ DEVICE void reduce_mode(const u64 *w, int E, int V) {
    runs one cell a group, its blocks spread over as many groups. A
    group's blocks of an output merge by the pairwise tree in LDS; an output of several groups leaves each group's value in the
    workspace, and the group that takes its ticket last merges them by the
-   same tree, in LDS, in aligned chunks of NX_LOOP_PLAIN_CHUNK. A row of
-   at most NX_LOOP_PLAIN_SHORT terms is a work-item's, its lanes in
-   registers, so that no lane idles on a short row and a work-item holds
-   a row's loads in flight.
+   same tree, in LDS, in aligned chunks of NX_LOOP_PLAIN_CHUNK.
+
+   Short rows, of at most NX_LOOP_PLAIN_SHORT terms: a work-item takes a
+   row, its lanes in registers, so that no lane idles and a work-item
+   holds a row's loads in flight. They have a kernel of their own,
+   loop_plain_short: every function is inlined, and their folds for each
+   type would lengthen the code that rows and columns run.
 
    Columns, where neighbouring outputs lie side by side: a group takes 32
    of them, a wave reading a row's 32 at once, work-item t of wave w
@@ -1520,6 +1523,33 @@ DEVICE void plain_merge(int ct, int rk, GLOBAL u64 *part, int64_t n,
   }
 }
 
+/* A plain reduction as its words state it: its reduction [rk] at [ct] into
+   [carrier]; its load's descriptor [d], dtype [ld], of [es] bytes, and
+   first element [x]; its [O] outputs, of rows of [R] terms; the strides
+   [so] and [st] of its rows and terms. */
+struct plain_walk {
+  int rk, ct, carrier, ld, es;
+  const u64 *d;
+  const gbyte *x;
+  int64_t O, R, so, st;
+};
+
+DEVICE plain_walk plain_read(const u64 *w) {
+  plain_walk p;
+  u64 r = wd(w, NX_LOOP_REDUCTION);
+  p.rk = (int)(r & 0xff);
+  p.ct = (int)((r >> 8) & 0xff);
+  p.carrier = (int)((r >> 16) & 0xff);
+  p.d = operand(w, NX_LOOP_LOADS, 0);
+  p.ld = (int)(wd(p.d, 0) & 0xff);
+  p.es = bits_of(p.ld) / 8;
+  p.x = buffer(w, p.d) + wd(p.d, 1) * p.es;
+  p.O = (int64_t)wd(w, NX_LOOP_OUTPUTS);
+  p.R = (int64_t)wd(w, NX_LOOP_TERMS);
+  row_strides(w, p.d, p.so, p.st);
+  return p;
+}
+
 /* Output [o]'s value [v], bits at its carrier, into its destination, or,
    a scan's chunk total, into the workspace's totals. */
 DEVICE void plain_out(const u64 *w, int carrier, int64_t o, u64 v) {
@@ -1685,15 +1715,18 @@ DEVICE void short_fold(u64 (&r)[8], const GLOBAL S *q, int rk, u64 id,
   r[0] = of<T>(v[0]).lo;
 }
 
-/* The walk of the short rows [O] of [R] terms, and the outputs a
-   work-item takes, a put for them, output u's value picked from the
-   folds. Every function is inlined, so the outputs' loop holds the type's
-   fold rather than each type its loop, which keeps one put. */
-DEVICE void plain_short(const u64 *w, const u64 *d, int ct, int rk, int ld,
-                        int carrier, const gbyte *x, int64_t O, int R,
-                        int64_t so) {
+/* The short rows' walk, and the outputs a work-item takes, a put for
+   them, output u's value picked from the folds. Every function is
+   inlined, so the outputs' loop holds the type's fold rather than each
+   type its loop, which keeps one put. */
+DEVICE void plain_short_mode(const u64 *w) {
+  plain_walk p = plain_read(w);
+  const u64 *d = p.d;
+  int ct = p.ct, rk = p.rk, ld = p.ld, carrier = p.carrier, es = p.es;
+  int64_t O = p.O, so = p.so;
+  int R = (int)p.R;
   u64 id = plain_id(ct, rk);
-  int rank = (int)wd(w, NX_LOOP_RANK), es = bits_of(ld) / 8;
+  int rank = (int)wd(w, NX_LOOP_RANK);
   auto ext = [&](int a) {
     return (int64_t)wd(w, wd(w, NX_LOOP_SHAPE) + 2 * a + NX_AXIS_N);
   };
@@ -1725,7 +1758,7 @@ DEVICE void plain_short(const u64 *w, const u64 *d, int ct, int rk, int ld,
   for (int64_t o = ((int64_t)group_x() * TB + item()) * g.U; o < O;
        o += grid * TB * g.U) {
     const gbyte *q =
-        x + (g.rows ? o * so : place(w, d, o * R) - (int64_t)wd(d, 1)) * es;
+        p.x + (g.rows ? o * so : place(w, d, o * R) - (int64_t)wd(d, 1)) * es;
     u64 r[8];
 #define NARROW(D)                                                              \
   if (ld == D)                                                                 \
@@ -1802,24 +1835,16 @@ DEVICE void plain_columns(const u64 *w, int ct, int rk, int ld, int carrier,
 /* The reduction's walk: rows where its terms step by one, else
    columns. Its outputs are its rows' segments. */
 DEVICE void plain_mode(const u64 *w) {
-  u64 r = wd(w, NX_LOOP_REDUCTION);
-  int rk = (int)(r & 0xff), ct = (int)((r >> 8) & 0xff);
-  int carrier = (int)((r >> 16) & 0xff);
-  const u64 *d = operand(w, NX_LOOP_LOADS, 0);
-  int ld = (int)(wd(d, 0) & 0xff), es = bits_of(ld) / 8;
-  const gbyte *x = buffer(w, d) + wd(d, 1) * es;
-  int64_t O = (int64_t)wd(w, NX_LOOP_OUTPUTS), R = (int64_t)wd(w, NX_LOOP_TERMS);
+  plain_walk p = plain_read(w);
   int64_t SEG = (int64_t)wd(w, NX_LOOP_SEGMENT);
   int64_t segs = (int64_t)wd(w, NX_LOOP_SEGMENTS);
-  int64_t so, st;
-  row_strides(w, d, so, st);
-  if (st == 1 && R <= NX_LOOP_PLAIN_SHORT && SEG >= R)
-    plain_short(w, d, ct, rk, ld, carrier, x, O, (int)R, so);
-  else if (st == 1)
-    plain_rows(w, ct, rk, ld, carrier, x, es, O, R, so, SEG, segs,
-               (int)wd(w, NX_LOOP_GROUP), (int64_t)wd(w, NX_LOOP_GROUPS),
+  if (p.st == 1)
+    plain_rows(w, p.ct, p.rk, p.ld, p.carrier, p.x, p.es, p.O, p.R, p.so, SEG,
+               segs, (int)wd(w, NX_LOOP_GROUP), (int64_t)wd(w, NX_LOOP_GROUPS),
                (int)wd(w, NX_LOOP_CELLS));
-  else plain_columns(w, ct, rk, ld, carrier, x, es, O / segs, R, st, SEG, segs);
+  else
+    plain_columns(w, p.ct, p.rk, p.ld, p.carrier, p.x, p.es, p.O / segs, p.R,
+                  p.st, SEG, segs);
 }
 
 /* Scans */
@@ -2353,6 +2378,10 @@ KERNEL SIZED(TB) void loop_carries(Words<NX_LOOP_WORDS>) {
 
 KERNEL SIZED(TB) void loop_plain(Words<NX_LOOP_WORDS>) {
   plain_mode(loop_staged());
+}
+
+KERNEL SIZED(TB) void loop_plain_short(Words<NX_LOOP_WORDS>) {
+  plain_short_mode(loop_staged());
 }
 
 KERNEL SIZED(TB) void loop_plain_scan(Words<NX_LOOP_WORDS>) {

@@ -1965,7 +1965,13 @@ let looped_cases =
         1;
       looped "plain rows of several outputs a group" ~specials:20
         ~takes:Kn.Loop_plain ~parts:false (Monoid Max) (D.Any D.Int64)
-        [| 1000; 37 |] 1;
+        [| 1000; 65 |] 1;
+      looped "short plain rows" ~specials:20 ~takes:Kn.Loop_plain_short
+        ~parts:false (Monoid Max) (D.Any D.Int64) [| 1000; 64 |] 1;
+      looped "a second round of short plain rows" ~specials:20
+        ~takes:Kn.Loop_plain_short ~parts:false (Monoid Sum) f32
+        [| round_units + 232; 9 |]
+        1;
       looped "plain rows of uint32, spread" ~specials:20 ~takes:Kn.Loop_plain
         ~parts:true (Monoid Sum) (D.Any D.Uint32) [| 7; 3000 |] 1;
       looped "plain rows of bfloat16 into float32, spread" ~specials:20

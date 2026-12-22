@@ -55,8 +55,9 @@ weaker in every tree: each object holds a symbol named after its
 sources' digest, and `fresh.ml` refuses an object whose symbol does not
 match today's sources.
 
-The library's object is 6,033,952 bytes; the harness's, 38,688.
-Lane spills of the loops: loop_reduce 65, loop_plain 44, loop_scan 39,
-loop_network 39, loop_plain_scan 4; of the factorisations' panels:
-la_qr_panel 200 to 209, la_lu_panel 31 to 32; of attention_f32 57, of
-attention_f64 28, of attention_scores_f32 18.
+The library's object is 6,040,096 bytes; the harness's, 38,688.
+Lane spills of the loops: loop_reduce 65, loop_plain 33,
+loop_plain_short 67, loop_scan 39, loop_network 39, loop_plain_scan 4;
+of the factorisations' panels: la_qr_panel 200 to 209, la_lu_panel 31 to
+32; of attention_f32 57, of attention_f64 28, of attention_scores_f32
+18.

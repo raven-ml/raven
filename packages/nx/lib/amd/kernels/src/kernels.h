@@ -82,6 +82,7 @@ enum { NX_ZERO_THREADS = 256 };
   X(loop_network, NX_LOOP_THREADS, NX_LOOP_WORDS)                             \
   X(loop_carries, NX_LOOP_THREADS, NX_LOOP_WORDS)                             \
   X(loop_plain, NX_LOOP_THREADS, NX_LOOP_WORDS)                               \
+  X(loop_plain_short, NX_LOOP_THREADS, NX_LOOP_WORDS)                         \
   X(loop_plain_scan, NX_LOOP_THREADS, NX_LOOP_WORDS)                          \
   X(loop_plain_carries, NX_LOOP_THREADS, NX_LOOP_WORDS)
 
@@ -95,8 +96,8 @@ enum { NX_ZERO_THREADS = 256 };
    a block; a scan its chunks of NX_LOOP_CHUNK terms. A state in the
    workspace takes NX_LOOP_STATE 32-bit words. A plain reduction merges
    its groups' values in LDS NX_LOOP_PLAIN_CHUNK at a time, and takes
-   columns of at most NX_LOOP_PLAIN_TALL blocks, a work-item a row of at
-   most NX_LOOP_PLAIN_SHORT terms. */
+   columns of at most NX_LOOP_PLAIN_TALL blocks; loop_plain_short takes
+   the rows of at most NX_LOOP_PLAIN_SHORT terms. */
 enum {
   NX_LOOP_WORDS = 512,
   NX_LOOP_THREADS = 256,

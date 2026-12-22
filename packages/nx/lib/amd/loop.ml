@@ -1475,23 +1475,21 @@ let row_term_strides w (o : operand) =
   | Strided s -> (0, s.(0))
   | Pad _ -> invalid_arg "Loop.row_term_strides"
 
-(* A plain reduction's launch (loop.hip's Plain reductions) of [rk] at
-   [carrier] over [ops.(0)] into [dsts], its rows' segments of [seg]
-   terms, [fin] their outputs' put: rows where its terms step by one,
-   columns where its rows do and a segment holds at most
-   {!K.loop_plain_tall} blocks; else none. Rows: a work-item takes a row
-   of at most {!K.loop_plain_short} terms, several of at most 8
-   (loop.hip's short rows); else a group takes up to 16
-   blocks of an output, or one block where a reduction's blocks are fewer
-   than a group's work-items, which spreads them over as many groups; a
-   scan's chunk totals do not spread, so a scan's workspace stays its
-   totals. An output of more blocks than its group takes several groups,
-   whose values lie in the workspace from byte [partials], and a ticket.
-   Any power-of-two blocks a group give the same pairwise tree.
-   Columns: a group takes a segment of 32 rows, all its blocks. It also
-   gives the byte the workspace's values end. *)
-let plain_launch w ops dsts ~nslots ~targets ~rk ~carrier ~seg ~fin
-    ~partials =
+(* A plain reduction's launch (loop.hip's Plain reductions) of [rk] at [carrier]
+   over [ops.(0)] into [dsts], its rows' segments of [seg] terms, [fin] their
+   outputs' put: rows where its terms step by one, columns where its rows do and
+   a segment holds at most {!K.loop_plain_tall} blocks; else none. Rows of at
+   most {!K.loop_plain_short} terms go to a kernel of their own, a work-item
+   taking one, or several of at most 8 (loop.hip's short rows). Longer rows: a
+   group takes up to 16 blocks of an output, or one block where a reduction's
+   blocks are fewer than a group's work-items, which spreads them over as many
+   groups; a scan's chunk totals do not spread, so a scan's workspace stays its
+   totals. An output of more blocks than its group takes several groups, whose
+   values lie in the workspace from byte [partials], and a ticket. Any
+   power-of-two blocks a group give the same pairwise tree. Columns: a group
+   takes a segment of 32 rows, all its blocks. It also gives the byte the
+   workspace's values end. *)
+let plain_launch w ops dsts ~nslots ~targets ~rk ~carrier ~seg ~fin ~partials =
   let rows, terms = rows_terms w in
   let sr, st = row_term_strides w ops.(0) in
   let segs = ceil_div terms seg in
@@ -1504,11 +1502,7 @@ let plain_launch w ops dsts ~nslots ~targets ~rk ~carrier ~seg ~fin
       (not columns) && fin = K.loop_put && outputs * nb < K.loop_threads
     in
     let short = (not columns) && terms <= K.loop_plain_short && seg >= terms in
-    let cells =
-      if short then K.loop_threads
-      else if spread then 1
-      else K.loop_threads / K.loop_lanes
-    in
+    let cells = if spread then 1 else K.loop_threads / K.loop_lanes in
     let rec pow2 x = if x >= nb then x else pow2 (2 * x) in
     let g = if columns then 1 else Int.min cells (pow2 1) in
     let m = if columns then 1 else ceil_div nb g in
@@ -1531,17 +1525,19 @@ let plain_launch w ops dsts ~nslots ~targets ~rk ~carrier ~seg ~fin
         ~dst_slots:(fun j -> Array.length ops + j)
         (tape ()) h
     in
+    let kernel = if short then K.Loop_plain_short else K.Loop_plain in
     let groups, values =
-      if columns then
-        (Plan.grid ~per:1 K.Loop_plain (ceil_div rows 32 * segs), 32 * (8 + nb))
+      if short then (Plan.grid kernel outputs, 0)
+      else if columns then
+        (Plan.grid ~per:1 kernel (ceil_div rows 32 * segs), 32 * (8 + nb))
       else
-        ( Plan.grid ~per:(cells / g) K.Loop_plain (outputs * m),
+        ( Plan.grid ~per:(cells / g) kernel (outputs * m),
           (K.loop_threads / K.loop_lanes)
           + if m > 1 then K.loop_plain_chunk else 0 )
     in
     let several = m > 1 in
     Some
-      ( launch_of K.Loop_plain ws ~targets ~groups ~planes:(8 * values)
+      ( launch_of kernel ws ~targets ~groups ~planes:(8 * values)
           ~tickets:(if several then outputs else 0),
         if several then partials + (8 * outputs * m) else partials )
 
