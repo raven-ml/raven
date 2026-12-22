@@ -40,34 +40,31 @@ type gpu = {
   empty : Sub.t; (* An empty submission, which drains. *)
 }
 
-let opened = ref None
+let opened =
+  lazy
+    (let device = device () in
+     let c = Option.get (Rig.capability device Rig_amd_abi.key) in
+     let host = Rig.Buffer.create Rig.host Rig.Buffer.paged_from in
+     let mapped =
+       match Rig.Buffer.borrow device host with
+       | Some m -> m
+       | None -> failwith "Nx_amd_support.gpu: the GPU maps no host memory"
+     in
+     let g =
+       {
+         device;
+         arch = Rig.arch device;
+         units = c.gpu.xccs * c.gpu.compute_units;
+         clock_hz = c.clock_hz;
+         page = Rig.Buffer.export host Bigarray.int64;
+         mapped;
+         empty = Sub.make device [||];
+       }
+     in
+     Bigarray.Array1.fill g.page 0L;
+     g)
 
-let gpu () =
-  match !opened with
-  | Some g -> g
-  | None ->
-      let device = device () in
-      let c = Option.get (Rig.capability device Rig_amd_abi.key) in
-      let host = Rig.Buffer.create Rig.host Rig.Buffer.paged_from in
-      let mapped =
-        match Rig.Buffer.borrow device host with
-        | Some m -> m
-        | None -> failwith "Nx_amd_support.gpu: the GPU maps no host memory"
-      in
-      let g =
-        {
-          device;
-          arch = Rig.arch device;
-          units = c.gpu.xccs * c.gpu.compute_units;
-          clock_hz = c.clock_hz;
-          page = Rig.Buffer.export host Bigarray.int64;
-          mapped;
-          empty = Sub.make device [||];
-        }
-      in
-      Bigarray.Array1.fill g.page 0L;
-      opened := Some g;
-      g
+let gpu () = Lazy.force opened
 
 let arch g = g.arch
 let compute_units g = g.units

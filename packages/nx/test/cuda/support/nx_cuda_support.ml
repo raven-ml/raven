@@ -38,8 +38,6 @@ let image device bin names =
   | Error why -> failwith why
   | Ok loaded -> { names; loaded }
 
-let opened = ref None
-
 (* The device [o] opens, skipping the test where it opens none: a machine
    without the GPU, or with its device nodes hidden. *)
 let open_or_skip o =
@@ -62,27 +60,25 @@ let nv () =
 
 let through_nv () = Sys.getenv_opt "NX_CUDA_RIG" = Some "nv"
 
-let gpu () =
-  match !opened with
-  | Some g -> g
-  | None ->
-      let device, sms =
-        match Sys.getenv_opt "NX_CUDA_RIG" with
-        | Some "nv" -> nv ()
-        | None | Some "cuda" -> cuda ()
-        | Some other -> invalid_arg ("NX_CUDA_RIG: " ^ other)
-      in
-      let arch = Rig.arch device in
-      if not (Nx_cuda.computes_on device) then
-        failwith (strf "nx.cuda does not compute on %s" arch);
-      let host = Rig.Buffer.create Rig.host Rig.Buffer.paged_from in
-      let mapped = Option.get (Rig.Buffer.borrow device host) in
-      let page = Rig.Buffer.export host Bigarray.int64 in
-      let harness = lazy (image device (cubin ()) (kernels ())) in
-      let empty = Rig.Submission.make device [||] in
-      let g = { device; arch; sms; harness; page; mapped; empty } in
-      opened := Some g;
-      g
+let opened =
+  lazy
+    (let device, sms =
+       match Sys.getenv_opt "NX_CUDA_RIG" with
+       | Some "nv" -> nv ()
+       | None | Some "cuda" -> cuda ()
+       | Some other -> invalid_arg ("NX_CUDA_RIG: " ^ other)
+     in
+     let arch = Rig.arch device in
+     if not (Nx_cuda.computes_on device) then
+       failwith (strf "nx.cuda does not compute on %s" arch);
+     let host = Rig.Buffer.create Rig.host Rig.Buffer.paged_from in
+     let mapped = Option.get (Rig.Buffer.borrow device host) in
+     let page = Rig.Buffer.export host Bigarray.int64 in
+     let harness = lazy (image device (cubin ()) (kernels ())) in
+     let empty = Rig.Submission.make device [||] in
+     { device; arch; sms; harness; page; mapped; empty })
+
+let gpu () = Lazy.force opened
 
 let device g = g.device
 let harness g = Lazy.force g.harness
