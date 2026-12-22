@@ -93,6 +93,8 @@ let held u =
   | #Dtype.value as v -> Some v
   | `Invalid -> None
 
+let value u = Option.bind (uniform u) held
+
 let source_value u i =
   let s = Ops.nth u i in
   if scalar s then held s else None

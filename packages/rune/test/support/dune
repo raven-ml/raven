@@ -20,6 +20,7 @@
   scatters
   casts16
   exps
+  extremes
   softmaxes
   kinds
   draws

@@ -11,6 +11,7 @@
    float's code and at a constant the compiler may fold too. *)
 
 open Windtrap
+module Extremes = Rune_support.Extremes
 module Kinds = Rune_support.Kinds
 module D = Nx_array.Dtype
 module K = Nx_kernel.Prog
@@ -346,6 +347,48 @@ let law k =
       List.iter (fun (label, f) -> cover_some label f) k.covers;
       if wide then double es else single es)
 
+(* Extremes by a constant *)
+
+(* A clip and a positive part meet their bounds, ties and zeros of both signs
+   included. *)
+let clipped x = Nx.maximum_s (Nx.clamp ~min:(-1.) ~max:0.5 x) 0.
+
+let clip_operands =
+  [| -2.; -1.; -0.5; -0.; 0.; 0.25; 0.5; 0.75; Float.infinity; Float.nan |]
+
+let clips_under_transformations =
+  let x = Nx.create Nx.float64 [| 10 |] clip_operands in
+  let agrees f x =
+    let shown y = Array.map show (Nx.to_array y) in
+    let y = f x in
+    equal (array string) (shown y) (shown (counted (fun () -> Rune.jit' f x)))
+  in
+  [
+    test "the gradient of a clip is eager's" (fun () ->
+        agrees (Rune.grad' (fun x -> Nx.sum (Nx.mul (clipped x) x))) x);
+    test "the tangent of a clip is eager's" (fun () ->
+        agrees (fun x -> snd (Rune.jvp' clipped x (Nx.ones_like x))) x);
+    test "a clip in a loop's step is eager's" (fun () ->
+        let step c x = (clipped (Nx.add c x), clipped (Nx.mul c x)) in
+        let looped x =
+          let c, ys = Rune.scan' step ~init:(Nx.get [ 0 ] x) x in
+          Nx.concatenate ~axis:0 [ Nx.reshape [| 1 |] c; ys ]
+        in
+        agrees looped x);
+    test "a clip of each lane is eager's" (fun () ->
+        agrees (Rune.vmap' clipped) (Nx.reshape [| 5; 2 |] x));
+    test "an extreme by each lane's own bound is eager's" (fun () ->
+        let bounded x = Nx.maximum x (Nx.get [ 0 ] x) in
+        agrees (Rune.vmap' bounded) (Nx.reshape [| 5; 2 |] x));
+  ]
+
+let by_constant =
+  cases "an extreme by a constant gives eager's bits"
+    ~id:(Format.asprintf "%a" Extremes.pp)
+    Extremes.float_types
+    (Extremes.by_constants (module Nx.Host))
+  :: clips_under_transformations
+
 (* Kinds of nx's sequence
 
    Each gives eager's bits over drawn operands (Kinds), at every narrow
@@ -508,6 +551,7 @@ let () =
     (run "Lower_real"
        [
          group "exact" (List.map law (unary @ binary @ compare @ [ fma ]));
+         group "by a constant" by_constant;
          group "kinds" (List.concat_map ported kinds);
          group "clamped operands" (List.map clamped_law clamped);
          group "near forms" (List.map near_law nears);

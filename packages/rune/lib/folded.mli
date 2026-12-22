@@ -44,6 +44,10 @@ include Tolk.Ops.Elementwise with type t = Tolk.Ops.t
 val bitcast : t -> Tolk.Dtype.t -> t
 (** [bitcast x dt] is {!Tolk.Ops.bitcast}[ x dt], folded as above. *)
 
+val value : t -> Tolk.Dtype.value option
+(** [value x] is the value that every element of [x] holds, if [x] is a constant
+    of one that is not [`Invalid]. *)
+
 val memoised : (unit -> 'a) -> 'a
 (** [memoised f] is [f ()], whose folds in this domain each rewrite a graph of
     scalars once: a later fold of the same graph, the same operations over

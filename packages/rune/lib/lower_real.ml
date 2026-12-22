@@ -155,17 +155,53 @@ let round a =
   let d = magnitude (a -: t) in
   where (ge d (half a)) (where (lt a (zero a)) (t -: one a) (t +: one a)) t
 
-(* The greater (lesser) operand, [a] where [a] is NaN, and of equal operands the
-   AND (OR) of their bits. *)
-let maximum a b =
-  let g = where (is_nan a) a (where (gt a b) a b) in
-  let ne = where (ne a b) (ones a) (word (bits a) 0L) in
-  of_bits (band (bits g) (bor (bits a) ne))
+(*= The greater (lesser) operand, [a] where [a] is NaN, and of equal operands the
+   AND (OR) of their bits.
 
-let minimum a b =
-  let g = where (is_nan a) a (where (lt a b) a b) in
-  let eq = where (ne a b) (word (bits a) 0L) (ones a) in
-  of_bits (bor (bits g) (band (bits a) eq))
+   By a constant [c] that is no NaN, one comparison says when [c] is the extreme
+   of [x] and [c]:
+
+     c               maximum    minimum
+     -0.             x < c      x >= c
+     +0.             x <= c     x > c
+     any other       x < c      x > c
+
+   Else it is [x], as it is for a NaN [x], which fails each of them. An [x] equal
+   to [c] is [c]'s bits, but for a zero of the other sign: there [+0.] is the
+   greater and [-0.] the lesser.
+
+   A constant is a literal of the program, moved or not. An array a function
+   captures is none, and a NaN one is compared as any operand is. *)
+
+(* [strict x c] is whether [c] is past [x], [loose x c] whether it is or they
+   are equal, and [negative] the sign of the zero that is the extreme of
+   both. *)
+let extreme ~strict ~loose ~negative general a b =
+  let constant u =
+    match Folded.value u with
+    | Some (`Float c) when not (Float.is_nan c) -> Some c
+    | _ -> None
+  in
+  let by v x c =
+    let wins_ties = v = 0. && Float.sign_bit v = negative in
+    where ((if wins_ties then loose else strict) x c) c x
+  in
+  match (constant a, constant b) with
+  | _, Some v -> by v a b
+  | Some v, None -> by v b a
+  | None, None -> general a b
+
+let maximum =
+  extreme ~strict:lt ~loose:le ~negative:false (fun a b ->
+      let g = where (is_nan a) a (where (gt a b) a b) in
+      let ne = where (ne a b) (ones a) (word (bits a) 0L) in
+      of_bits (band (bits g) (bor (bits a) ne)))
+
+let minimum =
+  extreme ~strict:gt ~loose:ge ~negative:true (fun a b ->
+      let g = where (is_nan a) a (where (lt a b) a b) in
+      let eq = where (ne a b) (word (bits a) 0L) (ones a) in
+      of_bits (bor (bits g) (band (bits a) eq)))
 
 (* fmod, exact. With |x| = mx 2^ex and |y| = my 2^ey, mx and my integers of the
    significand's bits, |x| mod |y| is (mx 2^(ex - ey) mod my) 2^ey: the

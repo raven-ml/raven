@@ -1255,6 +1255,10 @@ let jit_rows () =
         let f = Rune.remat Nx.Ptree.(tensor @-> returns tensor) sines in
         Rune.jit' (Rune.grad' (fun x -> Nx.sum (f (Nx.neg x)))))
       (fun g -> synced (g x));
+    (* Values clipped to two constants, one comparison each. *)
+    warm "clip-float32-64x64"
+      (fun () -> Rune.jit' (Nx.clamp ~min:(-0.5) ~max:0.5))
+      (fun f -> synced (f pm));
     (* A product of a value's positive part, whose maximum the product reads
        once per column. *)
     warm "maximum-matmul-float32-64"

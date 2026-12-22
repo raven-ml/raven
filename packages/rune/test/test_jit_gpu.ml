@@ -10,34 +10,35 @@
    bits, a cast between float32 and a 16-bit float gives eager's bits at every
    code and tie, as does a cast of an integer to a float at the ties of every
    exponent and to bfloat16 at every integer of 16 bits and every int32's low 24
-   bits, as does a selection of a widened float and a zero, a product of narrow
-   floats or of MXFP4 weights holds its bound, a Q8_0 product gives eager's bits
-   on each side of a tensor core's tile, an MXFP4 product of bfloat16 rows
-   decodes each code at each scale byte exactly, a routed product of MXFP4 or
-   bfloat16 experts of exact sums gives eager's bits per row and in blocks of 48
-   and 64 rows, as does a routed pair whose second product reads computed rows,
-   with biases or without, and a routed product of computed rows holds its
-   bound, a routed product of float32 rows over a Q4_K or MXFP4 stack gives the
-   gathered products' bits in blocks of each size, a narrow float's fma rounds
-   once, a call's check raises at the next wait, so the call returns while its
-   work runs, a key split there has the host's words, and a program over the GPU
-   and a software device, devices of two targets, compiles to eager's values
-   with replicas equal bit for bit, a running operation of a prefix is the
-   prefix of its result, attention holds its bound against a float64 reference
-   and gives +0 for a sum of zeros, paged keys and values give dense ones' bits,
-   a sum of a contraction's result holds its bound, a float64 sum that two
-   results read gives both the same bits, a long sum and a weight gradient hold
-   the blocked bound, a kind compiled to nx's sequence, a function nx composes
-   from kinds and a draw of Nx.Rng give eager's bits on an NVIDIA GPU, as does a
-   draw cast to float32 that two operations read, which returned adds its result
-   alone, and exp holds its bound in ulps of the correctly rounded result on one
-   that flushes subnormals, a range gather and its gradient compile to eager's
-   bits, and an argmax or argmin over a length 16 does not divide gives nx's
-   position, a sum and a product their exact values, a reduction that reads the
-   element it replaces eager's value, and a first k of a sort gives eager's
-   values and positions bit for bit. A call in float64 on a GPU whose kernels
-   lack it, of a set without kernels, raises at the call. It skips without a
-   GPU, or without the compiler the GPU's kernels need. *)
+   bits, as do a selection of a widened float and a zero and an extreme by a
+   constant, a product of narrow floats or of MXFP4 weights holds its bound, a
+   Q8_0 product gives eager's bits on each side of a tensor core's tile, an
+   MXFP4 product of bfloat16 rows decodes each code at each scale byte exactly,
+   a routed product of MXFP4 or bfloat16 experts of exact sums gives eager's
+   bits per row and in blocks of 48 and 64 rows, as does a routed pair whose
+   second product reads computed rows, with biases or without, and a routed
+   product of computed rows holds its bound, a routed product of float32 rows
+   over a Q4_K or MXFP4 stack gives the gathered products' bits in blocks of
+   each size, a narrow float's fma rounds once, a call's check raises at the
+   next wait, so the call returns while its work runs, a key split there has the
+   host's words, and a program over the GPU and a software device, devices of
+   two targets, compiles to eager's values with replicas equal bit for bit, a
+   running operation of a prefix is the prefix of its result, attention holds
+   its bound against a float64 reference and gives +0 for a sum of zeros, paged
+   keys and values give dense ones' bits, a sum of a contraction's result holds
+   its bound, a float64 sum that two results read gives both the same bits, a
+   long sum and a weight gradient hold the blocked bound, a kind compiled to
+   nx's sequence, a function nx composes from kinds and a draw of Nx.Rng give
+   eager's bits on an NVIDIA GPU, as does a draw cast to float32 that two
+   operations read, which returned adds its result alone, and exp holds its
+   bound in ulps of the correctly rounded result on one that flushes subnormals,
+   a range gather and its gradient compile to eager's bits, and an argmax or
+   argmin over a length 16 does not divide gives nx's position, a sum and a
+   product their exact values, a reduction that reads the element it replaces
+   eager's value, and a first k of a sort gives eager's values and positions bit
+   for bit. A call in float64 on a GPU whose kernels lack it, of a set without
+   kernels, raises at the call. It skips without a GPU, or without the compiler
+   the GPU's kernels need. *)
 
 open Windtrap
 open Rune_support
@@ -269,6 +270,14 @@ let row_set c =
   assume (c.Row_sets.dtype <> Nx.Dtype.Any Nx.float64 || has_float64 d);
   Row_sets.law (Tolk_engine.renderer d) s c
 let casts16 dt () = Casts16.law (snd (on_gpu ())) dt
+
+(* A maximum and a minimum by a constant give eager's bits on the GPU, over no
+   subnormal where it flushes float32's, float64 left out where its kernels lack
+   it. *)
+let extremes_by_constants (Extremes.Float_type dt as t) =
+  let d, s = on_gpu () in
+  if Nx.Dtype.Any dt <> Nx.Dtype.Any Nx.float64 || has_float64 d then
+    Extremes.by_constants ~subnormals:(not (flushes d)) s t
 
 (* The widened selections law on the GPU, a case through float64 left out where
    its kernels lack float64. *)
@@ -4384,6 +4393,16 @@ let () =
                (Batch.drawn 8 Widened_zeros.gen)
                widened_zeros;
            ];
+         Windtrap.cases "an extreme by a constant gives eager's bits"
+           ~id:(Format.asprintf "%a" Extremes.pp)
+           Extremes.
+             [
+               Float_type Nx.float16;
+               Float_type Nx.bfloat16;
+               Float_type Nx.float32;
+               Float_type Nx.float64;
+             ]
+           extremes_by_constants;
          group "products"
            [
              prop ~count:24
