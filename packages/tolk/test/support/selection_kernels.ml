@@ -1468,6 +1468,23 @@ let floored dt =
     sizes = [ (1, dt, n) ];
   }
 
+(* The elements that a register or one upcast holds plus one, read and stored
+   from the second on. *)
+let from_the_second dt =
+  let n = min 16 (held dt) in
+  let i = range n in
+  let past slot = at (buffer slot (n + 1) dt) Ops.O.(i + Ops.int 1) in
+  let sum = Ops.add (past 1) (like (past 1) 1) in
+  {
+    name = Format.asprintf "%d %a from the second element" n Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 0 0 ]
+        "from_the_second"
+        [ Ops.end_ (Ops.store (past 0) sum) [ i ] ];
+    sizes = [ (1, dt, n + 1) ];
+  }
+
 let kernels =
   List.concat
     [
@@ -1561,6 +1578,7 @@ let kernels =
         [ false; true ];
       List.map beside_one Dtype.[ Float16; Float32; Int32; Uint32 ];
       List.map floored Dtype.[ Float16; Float32; Float64; Int32 ];
+      List.map from_the_second numbers;
       [
         by_comparisons Float64 Float32 [ First 0; First 3; Second 6; Second 7 ];
         by_comparisons Float32 Float64 [ First 6; First 7; Second 0; Second 3 ];

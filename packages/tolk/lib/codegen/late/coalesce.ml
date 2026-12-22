@@ -515,9 +515,10 @@ let merge g now =
          now)
 
 (* The replacements merging [g]'s accesses: each run of consecutive offsets is
-   taken from its start in the longest length that fits and that the start's
-   count from its aligned boundary divides, or in register memory by
-   [register_length]. An access of one is left as it is. *)
+   taken from its start in the longest length that fits, or in register memory
+   by [register_length]. But for an instruction set, the length also divides the
+   start's count from its aligned boundary. An access of one is left as it
+   is. *)
 let merge_group r s g =
   let size = Dtype.itemsize (dtype g.key.buf) in
   let register = register_bytes r g in
@@ -530,22 +531,19 @@ let merge_group r s g =
       List.filter (fun l -> l = 1 || l * size <= align) (lengths r s g register)
   in
   let lead = Bigint.of_int (phase / size) in
-  (* An instruction's access starts at any element, so rows of an odd length,
-     whose start nothing is known of, merge as from a boundary. Loads of bytes
-     do not: a decoder's, a pair in each row, would be taken apart again. *)
-  let anywhere = fills_vectors r && (g.key.op = Op.Store || size > 1) in
   let at first =
     match g.key.base with
-    | Some b when not anywhere ->
+    | Some b ->
         let b = if op b = Op.After then nth b 0 else b in
         O.(b + const (`Int first))
-    | _ -> const (`Int first)
+    | None -> const (`Int first)
   in
-  let fits run l =
-    l <= List.length run
-    && Option.is_some
-         (divides (at (Bigint.add (List.hd run) lead)) (Bigint.of_int l))
+  (* An instruction's access starts at any element. *)
+  let starts first l =
+    fills_vectors r
+    || Option.is_some (divides (at (Bigint.add first lead)) (Bigint.of_int l))
   in
+  let fits run l = l <= List.length run && starts (List.hd run) l in
   let several o = List.compare_length_with (List.assoc o g.offsets) 1 <> 0 in
   (* [here] is bound before the recursive call so that nodes are made in the
      order of the run. *)

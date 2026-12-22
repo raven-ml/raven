@@ -351,6 +351,7 @@ let instruction_kernels =
     "any_10000";
     "gather_or_nan";
     "decode_2_bits";
+    "decode_8_bits";
     "remainder_3";
     "remainder_200";
     "remainder_16";

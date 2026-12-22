@@ -11757,8 +11757,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Differs:** where the renderer writes instructions:
   - consecutive loads and stores of any type merge up to a vector register, and
     not at all for a processor that has none;
-  - they merge whatever their base index is a multiple of, but for loads of
-    bytes;
+  - they merge from any element, whatever the index they start at is a multiple
+    of;
   - loads that scalar operations alone read stay apart;
   - an accumulator's lanes merge as far as one vector is stored in them;
   - a load of a float that only fills whole registers merges with nothing,
@@ -11770,12 +11770,16 @@ follows it, a shrink of several axes included, which neither proves per axis.
   register is an instruction, and two vectors that are accumulated apart and move
   as one are put together and taken apart on every trip. `x86/matmul`,
   `x86/gpt_oss_kv`, `x86/row_sums` and `x86/sum_of_matmuls` in
-  `bench/bench_tolk.ml` measure it: byte loads merged at any base made a
-  decoder's loop longer.
+  `bench/bench_tolk.ml` measure it. An instruction's access starts at any
+  element, and rows cut alike are moved to columns together: blocks of 34 bytes,
+  a scale and 32 weights each, were read two bytes at a time, and
+  `x86/decode_8_bits` takes 0.61 times as long since they merge, on one x86-64
+  machine.
 - **Pinned by:** the Coalesce suite, `the rows of a matrix of odd rows are`,
-  `eight consecutive loads of floats, each repeated in a vector of 32 bytes,
-  are`; the X86 selection suite, whose rows for lanes of 8, 16 and 64 bits `every
-  row is selected` reaches.
+  `where instructions are selected, 16 bytes move as one from the second
+  element`, `eight consecutive loads of floats, each repeated in a vector of 32
+  bytes, are`; the X86 selection suite, whose rows for lanes of 8, 16 and 64 bits
+  `every row is selected` reaches.
 
 ## D548. A loop that tests as it ends keeps its `Backedge` until it is a list
 

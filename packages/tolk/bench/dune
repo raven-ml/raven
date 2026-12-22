@@ -60,7 +60,8 @@
 ; rng/normal-f64), any_10000 whether one of 10000 int32 values is -1,
 ; gather_or_nan 128 rows of 128 float64 values gathered by clamped positions, or
 ; NaN everywhere, by a flag, decode_2_bits a product by a matrix whose
-; blocks of bytes hold weights of 2 bits and their scales, remainder_3 which of
+; blocks of bytes hold weights of 2 bits and their scales, decode_8_bits one
+; whose blocks of 34 bytes hold 32 weights and their scale, remainder_3 which of
 ; 3 values 255 remainders by 3 are, remainder_200 the remainders by 200 of 4096
 ; int32 values of any sign, remainder_16 those by 16, remainder_100_i8 the
 ; remainders by 100 of 4096 int8 values,
@@ -121,6 +122,7 @@
    any_10000.graph
    gather_or_nan.graph
    decode_2_bits.graph
+   decode_8_bits.graph
    remainder_3.graph
    remainder_200.graph
    remainder_16.graph

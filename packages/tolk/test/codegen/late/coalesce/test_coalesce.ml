@@ -259,7 +259,7 @@ let lengths =
           ("floats stored, merged", selecting, Float32, Store, true);
           ("floats loaded, merged", selecting, Float32, Load, true);
           ("bytes stored, merged", selecting, Uint8, Store, true);
-          ("bytes loaded, apart", selecting, Uint8, Load, false);
+          ("bytes loaded, merged", selecting, Uint8, Load, true);
         ]
         (fun (_, renderer, dtype, access, merged) ->
           let b = Shape.param ~shape:[ Int (4 * 67) ] 0 dtype in
@@ -444,6 +444,31 @@ let phases =
                (Coalesce.memory_coalescing
                   (loads (phased 4) (List.init 8 Fun.id))
                   vector)));
+      cases
+        "where instructions are selected, 16 bytes move as one from the second \
+         element:"
+        ~id:(fun (access, dtype) ->
+          Format.asprintf "%s of %a"
+            (if access = Op.Store then "a store" else "a load")
+            Dtype.pp dtype)
+        [
+          (Op.Load, Dtype.Float32);
+          (Load, Uint8);
+          (Store, Float32);
+          (Store, Uint8);
+        ]
+        (fun (access, dtype) ->
+          let b = Shape.param ~shape:[ Int 64 ] 0 dtype in
+          (* No access is wider than the boundary storage starts on. *)
+          let lanes = 16 / Dtype.itemsize dtype in
+          let offsets = List.init lanes succ in
+          let sink =
+            if access = Op.Store then stores b offsets
+            else Ops.sink [ Shape.stack (List.map (load_at b) offsets) ]
+          in
+          equal runs
+            [ (1, lanes) ]
+            (accesses access (Coalesce.memory_coalescing sink selecting)));
     ]
 
 (* Four consecutive loads in the body of a call. *)
