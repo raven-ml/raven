@@ -276,11 +276,12 @@ let compiled ?renderer ~scratch d sink =
     done
 
 (* The kernel graph [text] with the optimisations it asks for, or with the
-   hand-coded ones when [heuristic]. *)
+   hand-coded ones when [heuristic]. A kernel that asks for none, as a scatter,
+   is compiled with none. *)
 let lorenz_kernel ~heuristic text =
   let k = Graph.of_string text in
   match Ops.arg k with
-  | Ops.Kernel info when heuristic ->
+  | Ops.Kernel ({ opts_to_apply = Some (_ :: _); _ } as info) when heuristic ->
       Ops.replace k ~arg:(Kernel { info with opts_to_apply = None })
   | _ -> k
 
