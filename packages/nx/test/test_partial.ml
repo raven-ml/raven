@@ -4964,6 +4964,13 @@ let test_conv_refusal () =
     (Nx.conv ~groups:2 (x_groups ()) (w_groups ()))
     (Nx.conv ~groups:2 x (at (Two.split ~axis:0) w))
 
+(* A group's one channel is an axis the reduction folds, and the taps, which it
+   folds too, are no axis of [x]. *)
+let test_conv_channels_cut () =
+  let x = x_groups () and w = w_groups () in
+  computes ~msg:"w cut along its channels" (Nx.conv ~groups:2 x w)
+    (Nx.conv ~groups:2 (at Two.on x) (at (Two.split ~axis:2) w))
+
 let test_conv_transpose_refusal () =
   let x = at (Two.split ~axis:2) (x_groups ()) in
   let w = at (Two.split ~axis:2) (w_groups ()) in
@@ -5218,6 +5225,8 @@ let contractions =
       test "a product asked for its sum moves nothing" test_sum_moves_nothing;
       test "a convolution cut along its groups names the place of w"
         test_conv_refusal;
+      test "a convolution of one channel a group takes a kernel cut along it"
+        test_conv_channels_cut;
       test "a transposed convolution cut along its groups names the place of w"
         test_conv_transpose_refusal;
       test "a correlation of a cut kernel names the place of the kernel"

@@ -783,16 +783,9 @@ let reduce (type d r) eng ~by (route : Route.t) rule layout axes prog
   let outw j = Devices.window p out j in
   let here j = Devices.nth p j in
   (* Operand 0 is the first load, or a reduction of no loads' one at its
-     placement, of the loop's shape. *)
-  let tiles =
-    let first =
-      if Iarray.length loads = 0 then shape
-      else
-        let (Value.Any x) = Prim.load_any (Iarray.get loads 0) in
-        Prim.shape x
-    in
-    tiles route ~operand:0 first ax
-  in
+     placement. Its axes are the loop's first ones, which a padded load's
+     windows follow, and a cut one has the loop's extent. *)
+  let tiles = tiles route ~operand:0 shape ax in
   let cl =
     closing ~by route ~operand:0 ~axes:(Array.to_list ax)
       ~extent:(fun a -> shape.(a))
