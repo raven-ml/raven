@@ -99,7 +99,9 @@ template <class A> struct Tile {
     /* The elements of a row a work-item stages at once: 8 doubles would leave
        attention_f64 no register. */
     STAGED = sizeof(A) == 4 ? 16 : 4,
-    DIMS = 128 / sizeof(A),
+    /* 64 floats, for fewer barriers a block: two such tiles still fit the 128
+       KB of LDS a workgroup processor has. */
+    DIMS = sizeof(A) == 4 ? 64 : 16,
     SPAN = COLS / 2,
     /* The most rows of a unit whose work its waves share: in float64 none, as
        the shares would leave attention_f64 no register. */

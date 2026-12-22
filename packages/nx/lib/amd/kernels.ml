@@ -986,9 +986,9 @@ let lds = function
   | Sp_eig_vectors_c128 -> 352
   | Sp_eig_finish -> 352
   | Sp_eye -> 352
-  | Attention_f32 -> 48960
+  | Attention_f32 -> 57152
   | Attention_f64 -> 43840
-  | Attention_scores_f32 -> 48960
+  | Attention_scores_f32 -> 57152
   | Attention_scores_f64 -> 43840
 
 let vgprs = function
@@ -1148,9 +1148,9 @@ let vgprs = function
   | Sp_eig_vectors_c128 -> 68
   | Sp_eig_finish -> 72
   | Sp_eye -> 25
-  | Attention_f32 -> 234
+  | Attention_f32 -> 231
   | Attention_f64 -> 254
-  | Attention_scores_f32 -> 153
+  | Attention_scores_f32 -> 154
   | Attention_scores_f64 -> 149
 
 (* SIMT contraction tiles *)
