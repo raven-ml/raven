@@ -360,6 +360,10 @@ let laws ~name b =
             (test_svd_deficient bounds);
           cases "svd's results on 16384 matrices of order 2"
             (test_svd_pairs bounds);
+          cases
+            "svd's results on matrices of order 2 whose rotations traded two \
+             states"
+            (test_svd_cycles bounds);
           prop ~examples:[ real_pair ]
             "eig's results within γ(16n), its vectors positive at their largest"
             case (on (law_eig bounds));

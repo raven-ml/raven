@@ -2406,6 +2406,18 @@ let test_svd_deficient bounds (b : Support.backend) dt =
       check_values bounds dt ~e:0 ~count ~m:n ~n a s (values y'.(0))
   | _ -> ()
 
+(* svd's results on [x], [count] matrices of order [n], meet check_svd's
+   relations, and its values alone lie near the vectors' call's. *)
+let check_square bounds (b : Support.backend) dt ~count ~n x =
+  match (run b (Svd (Some Reduced)) [| x |], run b (Svd None) [| x |]) with
+  | Some y, Some y' ->
+      let a = values x and s = values y.(0) in
+      check_svd ~underflow:b.underflow dt ~e:0 ~count ~m:n ~n ~uc:n ~vr:n a s
+        (values y.(1))
+        (values y.(2));
+      check_values bounds dt ~e:0 ~count ~m:n ~n a s (values y'.(0))
+  | _ -> ()
+
 (* 16384 matrices of order 2 of parts drawn in [-1, 1]. On a few, rounding
    holds the columns' computed cosine just above an iteration's tolerance,
    where a rotation of a few ulps gives the same cosine back sweep after
@@ -2421,15 +2433,86 @@ let test_svd_pairs bounds (b : Support.backend) dt =
         let re = uniform r in
         { Complex.re; im = (if is_complex dt then uniform r else 0.) })
   in
-  let x = of_values dt [| count; n; n |] v in
-  match (run b (Svd (Some Reduced)) [| x |], run b (Svd None) [| x |]) with
-  | Some y, Some y' ->
-      let a = values x and s = values y.(0) in
-      check_svd ~underflow:b.underflow dt ~e:0 ~count ~m:n ~n ~uc:n ~vr:n a s
-        (values y.(1))
-        (values y.(2));
-      check_values bounds dt ~e:0 ~count ~m:n ~n a s (values y'.(0))
-  | _ -> ()
+  check_square bounds b dt ~count ~n (of_values dt [| count; n; n |] v)
+
+(* Matrices of order 2, row-major, a complex element as its two parts, on
+   which a summation order held the columns' computed cosine at about 2 u,
+   above Jacobi's tolerance, while each sweep's rotation of a few ulps
+   traded two states of a column for each other until the sweeps ran out.
+   Each failed alone, as NaN values, on some order; svd's results meet
+   check_svd's relations on all of them. *)
+let svd_cycles (dt : D.any) =
+  match dt with
+  | Any Float32 ->
+      [ [| -0x1.04ded8p-2; -0x1.bac784p-3; -0x1.9e5444p-6; 0x1.50953ap-2 |] ]
+  | Any Float64 ->
+      [
+        [|
+          -0x1.4c384a0d59352p-1;
+          0x1.23e6642f3eb50p-4;
+          0x1.732835ab33e00p-2;
+          -0x1.16b8b38709512p-1;
+        |];
+      ]
+  | Any Complex64 ->
+      [
+        [|
+          -0x1.225586p-2;
+          0x1.847c8ep-2;
+          0x1.3ac5fep-1;
+          0x1.803328p-2;
+          0x1.06d6c6p-1;
+          -0x1.948e5ap-1;
+          -0x1.316392p-3;
+          -0x1.d73f28p-3;
+        |];
+        [|
+          0x1.ef57f4p-2;
+          0x1.4264a6p-2;
+          -0x1.5da694p-1;
+          0x1.a279b2p-1;
+          -0x1.1e7284p-1;
+          0x1.f38ba0p-1;
+          -0x1.2c8b8ap-2;
+          -0x1.235ff2p-3;
+        |];
+      ]
+  | Any Complex128 ->
+      [
+        [|
+          -0x1.a36037df3a874p-2;
+          0x1.e5d5e55dc7720p-1;
+          -0x1.194e2472a8cd0p-2;
+          0x1.4dd8b4cf5f594p-1;
+          0x1.c9cd65d5fdfb0p-2;
+          -0x1.546f23cb2e4dap-1;
+          -0x1.5a8f00571cd08p-1;
+          -0x1.974928e1bb366p-1;
+        |];
+        [|
+          0x1.a584c6137a380p-3;
+          -0x1.c3b3533fc6a76p-1;
+          0x1.06c8f63684200p-3;
+          -0x1.18e58af641ab8p-2;
+          0x1.1fd25cb6acf68p-2;
+          -0x1.a8cc4584d80e4p-2;
+          0x1.fe24d880f2840p-6;
+          -0x1.9b81fd1b5f83ap-1;
+        |];
+      ]
+  | _ -> []
+
+let test_svd_cycles bounds (b : Support.backend) dt =
+  let n = 2 and ms = svd_cycles dt in
+  let count = List.length ms in
+  let element m i =
+    if is_complex dt then { Complex.re = m.(2 * i); im = m.((2 * i) + 1) }
+    else { Complex.re = m.(i); im = 0. }
+  in
+  let v =
+    Array.concat (List.map (fun m -> Array.init (n * n) (element m)) ms)
+  in
+  check_square bounds b dt ~count ~n (of_values dt [| count; n; n |] v)
 
 (* Reference-LAPACK issue 255's upper bidiagonal of order 1000, its
    diagonal then its superdiagonal in golden/linalg, on which a deflation

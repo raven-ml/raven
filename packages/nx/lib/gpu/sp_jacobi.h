@@ -313,8 +313,11 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
      lies below tol has converged. Rounding can hold a pair's cosine just
      above tol, where a rotation of a few ulps gives it back sweep after
      sweep. A sweep whose rotations all have cosines at most [near] and
-     tangents at most [slight] meets the test, and asks for no other. */
-  const R tol = sqrt((R)M) * eps, near = sqrt((R)K) * tol;
+     tangents at most [slight] meets the test, and asks for no other.
+     A rotation's own rounding moves each of its columns by up to 2 u of
+     its norm, which leaves their cosine up to 4 u: [near] is at least
+     that, else a 2 × 2 pair can trade such rotations until the limit. */
+  const R tol = sqrt((R)M) * eps, near = fmax(sqrt((R)K) * tol, 4 * eps);
   const R slight = 1 / (K * sqrt((R)K));
   for (int64_t base = (int64_t)bid_x() * per; base < nb;
        base += (int64_t)ngx() * per) {

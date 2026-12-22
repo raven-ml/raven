@@ -384,6 +384,10 @@ let cpu (b : Support.backend) =
           cases
             "the results on 16384 matrices of order 2 are within their bound"
             (test_svd_pairs bounds);
+          cases
+            "the results on matrices of order 2 whose rotations traded two \
+             states are within their bound"
+            (test_svd_cycles bounds);
           test
             "the vectors on a bidiagonal whose merges deflate are within their \
              bound"

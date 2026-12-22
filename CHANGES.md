@@ -189,7 +189,9 @@ New:
   subnormals as zeros. A process's first call of a family of Metal kernels waits
   while Metal compiles them, up to about 0.3 seconds on an M1 Max. Where kernels
   decline a case, the operation raises `Invalid_argument` naming the `Nx.place`
-  onto a set that computes it.
+  onto a set that computes it. A small `Nx.svd` on `nx.cuda` and `nx.amd`
+  stops once a sweep's rotations lie within what their own rounding leaves,
+  where it could trade two states of a column until its limit and give NaN.
 - An array can be cut across a set's devices (`Nx.Placement.split ~axis`,
   `Nx.Placement.mesh`), and each device computes its window of a result.
 - An operation returns once its work is submitted. `Nx.sync`, a read and a
