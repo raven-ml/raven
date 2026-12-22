@@ -53,6 +53,17 @@ type branch = {
 
 let is_load u = is Op.Load u
 let is_store u = is Op.Store u
+
+(* Whether [u] ends a loop. Threads each run a range at a number of their own,
+   which is no loop. *)
+let ends_loop u =
+  let is_loop r =
+    match axis_type r with
+    | Axis_type.Global | Local | Warp -> false
+    | _ -> true
+  in
+  is Op.End u && List.for_all is_loop (ended_ranges u)
+
 let is_gated u = List.compare_length_with (src u) 2 > 0
 let register_at u = Option.map without_after (Isa.register_of (nth u 0))
 
@@ -169,7 +180,7 @@ let pays nodes { members; clauses; skipped; _ } =
   in
   let count u = if is_operation u && skipped u then 1 else 0 in
   (not (List.exists is_unforeseen (List.concat_map loads clauses)))
-  || List.exists (fun u -> is Op.End u && skipped u) nodes
+  || List.exists (fun u -> ends_loop u && skipped u) nodes
   || List.fold_left (fun n u -> n + count u) 0 nodes >= misprediction
 
 (* The branches of [sink] to choose from. First those of the effects of one
@@ -250,7 +261,7 @@ let given ~left u srcs =
 let apply sink nodes axis { members; clauses; owned; skipped } =
   let once = once axis clauses (ranges (List.hd members)) in
   let loops =
-    List.filter (fun u -> is Op.End u && skipped u) nodes
+    List.filter (fun u -> ends_loop u && skipped u) nodes
     |> List.concat_map ended_ranges
   in
   let in_loop u = List.exists (fun r -> Nodes.mem r (ranges u)) loops in

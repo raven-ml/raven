@@ -46,6 +46,9 @@ val split : Ops.t -> Ops.t
     loop's: the branch is around the loop, and is taken once for all of its
     trips.
 
+    A range that threads run, each at a number of its own, is no loop: it starts
+    before every branch.
+
     {b What runs in a branch.} What computes for its stores alone, other loops
     included. What leaves something behind does not: a store of memory, a store
     of a register that a later trip or a node outside reads, and a loop that

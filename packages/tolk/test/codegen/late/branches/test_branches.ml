@@ -435,8 +435,31 @@ let shape name k ~branches:n ~gates:left check =
 
 let any _ _ = ()
 
+(* The threads of a workgroup each run a range at a number of their own: it is
+   no loop, so nothing that can start in a branch. *)
+let around_threads () =
+  let thread = Ops.range ~axis_type:Local ~dtype:Int32 (Int width) [ 1 ] in
+  let cell = O.((i * i32 width) + thread) in
+  let x = read b cell in
+  let st = Ops.store ~gate:in_row (at out cell) (busy x x) in
+  let split = Branches.split (kernel [ over i [ over thread [ st ] ] ]) in
+  let nodes = Ops.toposort ~calls:Skip split in
+  let found = branches nodes in
+  equal int ~msg:"branches" 1 (List.length found);
+  equal int ~msg:"the threads' range as it was" 1
+    (List.length (List.filter (( == ) thread) nodes));
+  let is_access u =
+    (Ops.is Op.Load u || Ops.is Op.Store u) && runs_in thread u
+  in
+  let accesses = List.filter is_access nodes in
+  equal int ~msg:"accesses" 2 (List.length accesses);
+  equal bool ~msg:"each in the branch" true
+    (List.for_all (runs_in (List.hd found)) accesses)
+
 let around =
   [
+    test "a gate that threads share is around none of their ranges"
+      around_threads;
     shape "a gate that a loop does not change is around the loop"
       (rowwise (adds in_row))
       ~branches:1 ~gates:0
