@@ -4982,6 +4982,15 @@ let orders_axes (arch, lanes) =
     [ Ops.repr_shape (List.map (fun n -> Ops.Int n) lanes) ]
     (List.map (fun u -> Ops.repr_shape (Shape.shape u)) products)
 
+(* Four floats that a kernel holds in registers, 2 written to the first, and the
+   first of [from] written to a parameter. *)
+let held = Shape.placeholder ~slot:1 ~addrspace:Reg [ 4 ] Dtype.Float32
+let first from = Ops.index from [ Ops.int 0 ]
+let two = Ops.store (first held) (Ops.float ~dtype:Float32 2.)
+
+let copied_out from =
+  Ops.store (first (Shape.param ~shape:[ Int 1 ] 0 Float32)) (first from)
+
 let lowering =
   group "full_rewrite_to_sink"
     [
@@ -4991,6 +5000,24 @@ let lowering =
         ~id:fst
         [ ("riscv64,rv64gc,v", [ 4; 8 ]); ("riscv64,rv64gc", [ 8; 4 ]) ]
         orders_axes;
+      cases "a load of registers" ~id:fst
+        [
+          ("is refused where another store holds the write it lost", [ two ]);
+          ("is refused where the write is lost with its order", []);
+        ]
+        (fun (_, others) ->
+          let kernel = Ops.kernel_info ~name:"lost" ~opts_to_apply:[] () in
+          let k = Ops.sink ~kernel (copied_out held :: others) in
+          let lower level =
+            Setting.context
+              [ B (Setting.spec, level) ]
+              (fun () -> ignore (Codegen.full_rewrite_to_sink k sm_89))
+          in
+          lower 0;
+          raises_match
+            (Exn.invalid_arg
+               ~sub:"kernel lost: a load of its own 4 dtypes.f32 in registers")
+            (fun () -> lower 1));
       test
         "a kernel that lists no optimisation and asks for no beam takes the \
          heuristic's, or none under NOOPT"

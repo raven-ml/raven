@@ -980,12 +980,14 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
         rewrite () (Shape.symbolic_simple ++ Vectors.pm_constants) split
         |> rewrite_once () Uop_weak.pm_cast_const
   in
+  (* hardware ranges are no longer loops; preserve their already lowered
+     bounds *)
+  let sink = rewrite () Gpudims.pm_range_to_special sink in
+  (* from here on only dependences order the accesses, and the loops are not yet
+     chained: a chain would hide a load that lost its write *)
+  if setting Setting.spec <> 0 then Order.check sink;
   let sink =
-    (* hardware ranges are no longer loops; preserve their already lowered
-       bounds *)
-    rewrite () Gpudims.pm_range_to_special sink
-    (* from here on only dependences order the accesses *)
-    |> Order.loads_first
+    Order.loads_first sink
     (* this was the linearizer *)
     |> Linearizer.add_control_flow
   in

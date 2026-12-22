@@ -11615,21 +11615,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tinygrad:** none: `codegen/late/linearizer.py` `linearize` ranks the loads
   of a depth before its stores, whatever orders them, and `add_control_flow`
   chains two loops in no order.
-- **tolk:** `Order.loads_first`, before `Linearizer.add_control_flow` in
-  `Codegen.full_rewrite_to_sink`, and after a store is split in
-  `Branches.split`.
+- **tolk:** `Order.check` and `Order.loads_first`, before
+  `Linearizer.add_control_flow` in `Codegen.full_rewrite_to_sink`, and
+  `Order.loads_first` after a store is split in `Branches.split`.
 - **Differs:** a store runs after each load of its storage that does not depend
   on it, through an `AFTER` of its index or of the loop it runs in, unless the
   two start at two constants from one base. A load that follows a store depends
-  on it already, so any other reads what was there before.
+  on it already, so any other reads what was there before. In storage that the
+  kernel makes nothing was, so a load there that follows no write is refused
+  unless `SPEC=0`.
 - **Reason:** (e): that a store follows a load shows only where its value reads
   the load, which lowering can fold away while another node still reads it. An
   instruction has no rank, so selection could run the store first, and the load
-  read the new value.
+  read the new value. A pass that drops the `AFTER` of a load would leave the
+  kernel wrong with no word of it.
 - **Pinned by:** the Order suite (`test/codegen/late/order`); the Codegen
-  suite's `a load that no store orders reads what was there before` and `a
-  body's load that no store orders reads what was there before`; the Selection
-  suite, the kernels named `… in place` and `… swapped`.
+  suite's `a load of registers`, `a load that no store orders reads what was
+  there before` and `a body's load that no store orders reads what was there
+  before`; the Selection suite, the kernels named `… in place` and `… swapped`.
 
 ## D541. Every instruction set readies register buffers and gates alike
 

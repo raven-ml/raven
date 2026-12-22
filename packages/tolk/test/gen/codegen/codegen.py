@@ -468,13 +468,14 @@ def unoptimised_kernel(*stores): return UOp.sink(*stores, arg=KernelInfo(optimiz
 
 
 def shared_loop(unbounded, same_buffer, barrier):
-    """A loop that writes a local buffer, then reads it or another one back."""
+    """A loop that writes a local buffer, then reads it or another one back, set before the loop."""
     loop = UOp.loop(19) if unbounded else UOp.range(2, 19, AxisType.LOOP)
     def local(slot): return UOp.alloc((1,), dtypes.int, slot=slot, addrspace=AddrSpace.LOCAL)
     shared, zero = local(10), UOp.const(0)
     inp, out = UOp.param(0, dtypes.int, 1), UOp.param(1, dtypes.int, 1)
     write = shared.after(loop).index(zero).store(inp.index(zero).load())
-    read = (shared if same_buffer else local(11)).after(write).index(zero).load()
+    other = shared if same_buffer else (b := local(11)).after(b.index(zero).store(7))
+    read = other.after(write).index(zero).load()
     body = out.index(zero).store(read)
     if barrier: body = UOp(Ops.BARRIER, src=(body,))
     cond = UOp.param(2, dtypes.bool, addrspace=AddrSpace.ALU)

@@ -1443,465 +1443,469 @@
 1442 Ops.BACKEDGE dtypes.void [1440, 1433, 1441]
 1443 Ops.SINK dtypes.void [1442] KernelInfo(optimized=True)
 1444 Ops.ALLOC dtypes.i32 [46] ParamArg(slot=11, dtype=dtypes.i32, addrspace=AddrSpace.LOCAL)
-1445 Ops.AFTER dtypes.i32 [1444, 1436]
-1446 Ops.INDEX dtypes.i32 [1445, 48]
-1447 Ops.LOAD dtypes.i32 [1446]
-1448 Ops.STORE dtypes.void [1308, 1447]
-1449 Ops.BACKEDGE dtypes.void [1448, 1433, 1441]
-1450 Ops.SINK dtypes.void [1449] KernelInfo(optimized=True)
-1451 Ops.BARRIER dtypes.void [1440]
-1452 Ops.BACKEDGE dtypes.void [1451, 1433, 1441]
-1453 Ops.SINK dtypes.void [1452] KernelInfo(optimized=True)
-1454 Ops.INDEX dtypes.i32 [1298, 420]
-1455 Ops.LOAD dtypes.i32 [1454]
-1456 Ops.REDUCE dtypes.i32 [1455, 420] (Ops.ADD, 0)
-1457 Ops.STAGE dtypes.i32 [1456] StageOpts(device=None, addrspace=AddrSpace.LOCAL)
-1458 Ops.ALLOC dtypes.i32 [46] ParamArg(slot=17, dtype=dtypes.i32, addrspace=AddrSpace.LOCAL)
-1459 Ops.INDEX dtypes.i32 [1458, 48]
-1460 Ops.CAST dtypes.i32 [75] dtypes.i32
-1461 Ops.STORE dtypes.void [1459, 1460]
-1462 Ops.AFTER dtypes.i32 [1458, 1461]
+1445 Ops.INDEX dtypes.i32 [1444, 48]
+1446 Ops.CAST dtypes.i32 [308] dtypes.i32
+1447 Ops.STORE dtypes.void [1445, 1446]
+1448 Ops.AFTER dtypes.i32 [1444, 1447]
+1449 Ops.AFTER dtypes.i32 [1448, 1436]
+1450 Ops.INDEX dtypes.i32 [1449, 48]
+1451 Ops.LOAD dtypes.i32 [1450]
+1452 Ops.STORE dtypes.void [1308, 1451]
+1453 Ops.BACKEDGE dtypes.void [1452, 1433, 1441]
+1454 Ops.SINK dtypes.void [1453] KernelInfo(optimized=True)
+1455 Ops.BARRIER dtypes.void [1440]
+1456 Ops.BACKEDGE dtypes.void [1455, 1433, 1441]
+1457 Ops.SINK dtypes.void [1456] KernelInfo(optimized=True)
+1458 Ops.INDEX dtypes.i32 [1298, 420]
+1459 Ops.LOAD dtypes.i32 [1458]
+1460 Ops.REDUCE dtypes.i32 [1459, 420] (Ops.ADD, 0)
+1461 Ops.STAGE dtypes.i32 [1460] StageOpts(device=None, addrspace=AddrSpace.LOCAL)
+1462 Ops.ALLOC dtypes.i32 [46] ParamArg(slot=17, dtype=dtypes.i32, addrspace=AddrSpace.LOCAL)
 1463 Ops.INDEX dtypes.i32 [1462, 48]
-1464 Ops.LOAD dtypes.i32 [1463]
-1465 Ops.ADD dtypes.i32 [1457, 1464]
-1466 Ops.STORE dtypes.void [1308, 1465]
-1467 Ops.SINK dtypes.void [1466] KernelInfo(optimized=True)
-1468 Ops.RANGE dtypes.weakint [448] (AxisType.LOCAL, 19)
-1469 Ops.AFTER dtypes.i32 [1420, 1468]
-1470 Ops.INDEX dtypes.i32 [1469, 48]
-1471 Ops.STORE dtypes.void [1470, 1424]
-1472 Ops.AFTER dtypes.i32 [1420, 1471]
-1473 Ops.INDEX dtypes.i32 [1472, 48]
-1474 Ops.LOAD dtypes.i32 [1473]
-1475 Ops.STORE dtypes.void [1308, 1474]
-1476 Ops.END dtypes.void [1475, 1468]
-1477 Ops.SINK dtypes.void [1476] KernelInfo(optimized=True)
-1478 Ops.INDEX dtypes.f32 [510, 1118]
-1479 Ops.MUL dtypes.weakint [1118, 197]
-1480 Ops.ADD dtypes.weakint [1479, 482]
-1481 Ops.INDEX dtypes.f32 [61, 1480]
-1482 Ops.LOAD dtypes.f32 [1481]
-1483 Ops.REDUCE dtypes.f32 [1482, 482] (Ops.ADD, 0)
-1484 Ops.STORE dtypes.void [1478, 1483]
-1485 Ops.END dtypes.void [1484, 1118]
-1486 Ops.PARAM dtypes.f32 [419] ParamArg(slot=3, dtype=dtypes.f32)
-1487 Ops.INDEX dtypes.f32 [1486, 1120]
-1488 Ops.MUL dtypes.weakint [1120, 197]
-1489 Ops.ADD dtypes.weakint [1488, 482]
-1490 Ops.INDEX dtypes.f32 [358, 1489]
-1491 Ops.LOAD dtypes.f32 [1490]
-1492 Ops.REDUCE dtypes.f32 [1491, 482] (Ops.ADD, 0)
-1493 Ops.STORE dtypes.void [1487, 1492]
-1494 Ops.END dtypes.void [1493, 1120]
-1495 Ops.SINK dtypes.void [1485, 1494] KernelInfo(opts_to_apply=())
-1496 Ops.INDEX dtypes.f32 [1486, 1118]
-1497 Ops.MUL dtypes.weakint [1118, 2]
-1498 Ops.RANGE dtypes.weakint [419] (AxisType.WEAK, 3)
-1499 Ops.MUL dtypes.weakint [1498, 419]
-1500 Ops.ADD dtypes.weakint [1497, 1499]
-1501 Ops.RANGE dtypes.weakint [419] (AxisType.WEAK, 4)
-1502 Ops.ADD dtypes.weakint [1500, 1501]
-1503 Ops.INDEX dtypes.f32 [33, 1502]
-1504 Ops.LOAD dtypes.f32 [1503]
-1505 Ops.REDUCE dtypes.f32 [1504, 1498, 1501] (Ops.ADD, 0)
-1506 Ops.STORE dtypes.void [1496, 1505]
-1507 Ops.END dtypes.void [1506, 1118]
-1508 Ops.PARAM dtypes.f32 [419] ParamArg(slot=4, dtype=dtypes.f32)
-1509 Ops.INDEX dtypes.f32 [1508, 1120]
-1510 Ops.MUL dtypes.weakint [1120, 2]
-1511 Ops.ADD dtypes.weakint [1510, 1499]
-1512 Ops.ADD dtypes.weakint [1511, 1501]
-1513 Ops.INDEX dtypes.f32 [393, 1512]
-1514 Ops.LOAD dtypes.f32 [1513]
-1515 Ops.REDUCE dtypes.f32 [1514, 1498, 1501] (Ops.ADD, 0)
-1516 Ops.STORE dtypes.void [1509, 1515]
-1517 Ops.END dtypes.void [1516, 1120]
-1518 Ops.PARAM dtypes.f32 [419] ParamArg(slot=5, dtype=dtypes.f32)
-1519 Ops.RANGE dtypes.weakint [419] (AxisType.LOOP, 2)
-1520 Ops.INDEX dtypes.f32 [1518, 1519]
-1521 Ops.MUL dtypes.weakint [1519, 2]
-1522 Ops.ADD dtypes.weakint [1521, 1499]
-1523 Ops.ADD dtypes.weakint [1522, 1501]
-1524 Ops.INDEX dtypes.f32 [718, 1523]
-1525 Ops.LOAD dtypes.f32 [1524]
-1526 Ops.REDUCE dtypes.f32 [1525, 1498, 1501] (Ops.ADD, 0)
-1527 Ops.STORE dtypes.void [1520, 1526]
-1528 Ops.END dtypes.void [1527, 1519]
-1529 Ops.SINK dtypes.void [1507, 1517, 1528] KernelInfo(opts_to_apply=())
-1530 Ops.ALLOC dtypes.f32 [419] ParamArg(slot=17, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
-1531 Ops.INDEX dtypes.f32 [1530, 48]
-1532 Ops.CAST dtypes.f32 [271] dtypes.f32
-1533 Ops.STORE dtypes.void [1531, 1532]
-1534 Ops.AFTER dtypes.f32 [1530, 1533]
+1464 Ops.CAST dtypes.i32 [75] dtypes.i32
+1465 Ops.STORE dtypes.void [1463, 1464]
+1466 Ops.AFTER dtypes.i32 [1462, 1465]
+1467 Ops.INDEX dtypes.i32 [1466, 48]
+1468 Ops.LOAD dtypes.i32 [1467]
+1469 Ops.ADD dtypes.i32 [1461, 1468]
+1470 Ops.STORE dtypes.void [1308, 1469]
+1471 Ops.SINK dtypes.void [1470] KernelInfo(optimized=True)
+1472 Ops.RANGE dtypes.weakint [448] (AxisType.LOCAL, 19)
+1473 Ops.AFTER dtypes.i32 [1420, 1472]
+1474 Ops.INDEX dtypes.i32 [1473, 48]
+1475 Ops.STORE dtypes.void [1474, 1424]
+1476 Ops.AFTER dtypes.i32 [1420, 1475]
+1477 Ops.INDEX dtypes.i32 [1476, 48]
+1478 Ops.LOAD dtypes.i32 [1477]
+1479 Ops.STORE dtypes.void [1308, 1478]
+1480 Ops.END dtypes.void [1479, 1472]
+1481 Ops.SINK dtypes.void [1480] KernelInfo(optimized=True)
+1482 Ops.INDEX dtypes.f32 [510, 1118]
+1483 Ops.MUL dtypes.weakint [1118, 197]
+1484 Ops.ADD dtypes.weakint [1483, 482]
+1485 Ops.INDEX dtypes.f32 [61, 1484]
+1486 Ops.LOAD dtypes.f32 [1485]
+1487 Ops.REDUCE dtypes.f32 [1486, 482] (Ops.ADD, 0)
+1488 Ops.STORE dtypes.void [1482, 1487]
+1489 Ops.END dtypes.void [1488, 1118]
+1490 Ops.PARAM dtypes.f32 [419] ParamArg(slot=3, dtype=dtypes.f32)
+1491 Ops.INDEX dtypes.f32 [1490, 1120]
+1492 Ops.MUL dtypes.weakint [1120, 197]
+1493 Ops.ADD dtypes.weakint [1492, 482]
+1494 Ops.INDEX dtypes.f32 [358, 1493]
+1495 Ops.LOAD dtypes.f32 [1494]
+1496 Ops.REDUCE dtypes.f32 [1495, 482] (Ops.ADD, 0)
+1497 Ops.STORE dtypes.void [1491, 1496]
+1498 Ops.END dtypes.void [1497, 1120]
+1499 Ops.SINK dtypes.void [1489, 1498] KernelInfo(opts_to_apply=())
+1500 Ops.INDEX dtypes.f32 [1490, 1118]
+1501 Ops.MUL dtypes.weakint [1118, 2]
+1502 Ops.RANGE dtypes.weakint [419] (AxisType.WEAK, 3)
+1503 Ops.MUL dtypes.weakint [1502, 419]
+1504 Ops.ADD dtypes.weakint [1501, 1503]
+1505 Ops.RANGE dtypes.weakint [419] (AxisType.WEAK, 4)
+1506 Ops.ADD dtypes.weakint [1504, 1505]
+1507 Ops.INDEX dtypes.f32 [33, 1506]
+1508 Ops.LOAD dtypes.f32 [1507]
+1509 Ops.REDUCE dtypes.f32 [1508, 1502, 1505] (Ops.ADD, 0)
+1510 Ops.STORE dtypes.void [1500, 1509]
+1511 Ops.END dtypes.void [1510, 1118]
+1512 Ops.PARAM dtypes.f32 [419] ParamArg(slot=4, dtype=dtypes.f32)
+1513 Ops.INDEX dtypes.f32 [1512, 1120]
+1514 Ops.MUL dtypes.weakint [1120, 2]
+1515 Ops.ADD dtypes.weakint [1514, 1503]
+1516 Ops.ADD dtypes.weakint [1515, 1505]
+1517 Ops.INDEX dtypes.f32 [393, 1516]
+1518 Ops.LOAD dtypes.f32 [1517]
+1519 Ops.REDUCE dtypes.f32 [1518, 1502, 1505] (Ops.ADD, 0)
+1520 Ops.STORE dtypes.void [1513, 1519]
+1521 Ops.END dtypes.void [1520, 1120]
+1522 Ops.PARAM dtypes.f32 [419] ParamArg(slot=5, dtype=dtypes.f32)
+1523 Ops.RANGE dtypes.weakint [419] (AxisType.LOOP, 2)
+1524 Ops.INDEX dtypes.f32 [1522, 1523]
+1525 Ops.MUL dtypes.weakint [1523, 2]
+1526 Ops.ADD dtypes.weakint [1525, 1503]
+1527 Ops.ADD dtypes.weakint [1526, 1505]
+1528 Ops.INDEX dtypes.f32 [718, 1527]
+1529 Ops.LOAD dtypes.f32 [1528]
+1530 Ops.REDUCE dtypes.f32 [1529, 1502, 1505] (Ops.ADD, 0)
+1531 Ops.STORE dtypes.void [1524, 1530]
+1532 Ops.END dtypes.void [1531, 1523]
+1533 Ops.SINK dtypes.void [1511, 1521, 1532] KernelInfo(opts_to_apply=())
+1534 Ops.ALLOC dtypes.f32 [419] ParamArg(slot=17, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
 1535 Ops.INDEX dtypes.f32 [1534, 48]
-1536 Ops.LOAD dtypes.f32 [1535]
-1537 Ops.STORE dtypes.void [49, 1536]
-1538 Ops.SINK dtypes.void [1537] KernelInfo(optimized=True)
-1539 Ops.INDEX dtypes.f32 [602, 198]
-1540 Ops.CAST dtypes.f32 [288] dtypes.f32
-1541 Ops.STORE dtypes.void [1539, 1540]
-1542 Ops.END dtypes.void [1541, 198]
-1543 Ops.SINK dtypes.void [1542] KernelInfo(optimized=True)
-1544 Ops.MUL dtypes.f32 [49, 709]
-1545 Ops.STORE dtypes.void [766, 1544]
-1546 Ops.SINK dtypes.void [1545] KernelInfo(optimized=True)
-1547 Ops.PARAM dtypes.weakint [714] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 8), name="n", addrspace=AddrSpace.ALU)
-1548 Ops.PARAM dtypes.weakint [714] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 8), name="m", addrspace=AddrSpace.ALU)
-1549 Ops.ADD dtypes.weakint [1547, 1548]
-1550 Ops.CAST dtypes.i32 [1549] dtypes.i32
-1551 Ops.STORE dtypes.void [798, 1550]
-1552 Ops.SINK dtypes.void [1551] KernelInfo(optimized=True)
-1553 Ops.PARAM dtypes.bool [419] ParamArg(slot=0, dtype=dtypes.bool)
-1554 Ops.INDEX dtypes.bool [1553, 48]
-1555 Ops.CONST dtypes.weakint [] 9223372036854775807
-1556 Ops.PARAM dtypes.i64 [714] ParamArg(slot=1, dtype=dtypes.i64)
-1557 Ops.CMPLT dtypes.bool [1555, 1556]
-1558 Ops.CONST dtypes.weakint [] -9223372036854775807
-1559 Ops.CMPLT dtypes.bool [1556, 1558]
-1560 Ops.AND dtypes.bool [1557, 1559]
-1561 Ops.STORE dtypes.void [1554, 1560]
-1562 Ops.INDEX dtypes.bool [1553, 46]
-1563 Ops.CONST dtypes.weakint [] -9223372036854775808
-1564 Ops.CMPLT dtypes.bool [1556, 1563]
-1565 Ops.CMPEQ dtypes.bool [1564, 245]
-1566 Ops.STORE dtypes.void [1562, 1565]
-1567 Ops.INDEX dtypes.bool [1553, 448]
-1568 Ops.CMPEQ dtypes.bool [1557, 245]
-1569 Ops.STORE dtypes.void [1567, 1568]
-1570 Ops.INDEX dtypes.bool [1553, 75]
-1571 Ops.MUL dtypes.i64 [1556, 379]
-1572 Ops.CMPLT dtypes.bool [1571, 1563]
-1573 Ops.STORE dtypes.void [1570, 1572]
-1574 Ops.SINK dtypes.void [1561, 1566, 1569, 1573] KernelInfo()
-1575 Ops.PARAM dtypes.i32 [197] ParamArg(slot=0, dtype=dtypes.i32)
-1576 Ops.MUL dtypes.weakint [489, 419]
-1577 Ops.ADD dtypes.weakint [1576, 579]
-1578 Ops.INDEX dtypes.i32 [1575, 1577]
-1579 Ops.MUL dtypes.weakint [579, 448]
-1580 Ops.ADD dtypes.weakint [1579, 489]
-1581 Ops.INDEX dtypes.i32 [605, 1580]
-1582 Ops.CONST dtypes.weakint [] 2147483648
-1583 Ops.MUL dtypes.i32 [1581, 1582]
-1584 Ops.STORE dtypes.void [1578, 1583]
-1585 Ops.END dtypes.void [1584, 489, 579]
-1586 Ops.SINK dtypes.void [1585] KernelInfo()
-1587 Ops.RANGE dtypes.weakint [419] (AxisType.UPCAST, 0)
-1588 Ops.REDUCE dtypes.f32 [1532, 1587] (Ops.ADD, 0)
-1589 Ops.STORE dtypes.void [49, 1588]
+1536 Ops.CAST dtypes.f32 [271] dtypes.f32
+1537 Ops.STORE dtypes.void [1535, 1536]
+1538 Ops.AFTER dtypes.f32 [1534, 1537]
+1539 Ops.INDEX dtypes.f32 [1538, 48]
+1540 Ops.LOAD dtypes.f32 [1539]
+1541 Ops.STORE dtypes.void [49, 1540]
+1542 Ops.SINK dtypes.void [1541] KernelInfo(optimized=True)
+1543 Ops.INDEX dtypes.f32 [602, 198]
+1544 Ops.CAST dtypes.f32 [288] dtypes.f32
+1545 Ops.STORE dtypes.void [1543, 1544]
+1546 Ops.END dtypes.void [1545, 198]
+1547 Ops.SINK dtypes.void [1546] KernelInfo(optimized=True)
+1548 Ops.MUL dtypes.f32 [49, 709]
+1549 Ops.STORE dtypes.void [766, 1548]
+1550 Ops.SINK dtypes.void [1549] KernelInfo(optimized=True)
+1551 Ops.PARAM dtypes.weakint [714] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 8), name="n", addrspace=AddrSpace.ALU)
+1552 Ops.PARAM dtypes.weakint [714] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 8), name="m", addrspace=AddrSpace.ALU)
+1553 Ops.ADD dtypes.weakint [1551, 1552]
+1554 Ops.CAST dtypes.i32 [1553] dtypes.i32
+1555 Ops.STORE dtypes.void [798, 1554]
+1556 Ops.SINK dtypes.void [1555] KernelInfo(optimized=True)
+1557 Ops.PARAM dtypes.bool [419] ParamArg(slot=0, dtype=dtypes.bool)
+1558 Ops.INDEX dtypes.bool [1557, 48]
+1559 Ops.CONST dtypes.weakint [] 9223372036854775807
+1560 Ops.PARAM dtypes.i64 [714] ParamArg(slot=1, dtype=dtypes.i64)
+1561 Ops.CMPLT dtypes.bool [1559, 1560]
+1562 Ops.CONST dtypes.weakint [] -9223372036854775807
+1563 Ops.CMPLT dtypes.bool [1560, 1562]
+1564 Ops.AND dtypes.bool [1561, 1563]
+1565 Ops.STORE dtypes.void [1558, 1564]
+1566 Ops.INDEX dtypes.bool [1557, 46]
+1567 Ops.CONST dtypes.weakint [] -9223372036854775808
+1568 Ops.CMPLT dtypes.bool [1560, 1567]
+1569 Ops.CMPEQ dtypes.bool [1568, 245]
+1570 Ops.STORE dtypes.void [1566, 1569]
+1571 Ops.INDEX dtypes.bool [1557, 448]
+1572 Ops.CMPEQ dtypes.bool [1561, 245]
+1573 Ops.STORE dtypes.void [1571, 1572]
+1574 Ops.INDEX dtypes.bool [1557, 75]
+1575 Ops.MUL dtypes.i64 [1560, 379]
+1576 Ops.CMPLT dtypes.bool [1575, 1567]
+1577 Ops.STORE dtypes.void [1574, 1576]
+1578 Ops.SINK dtypes.void [1565, 1570, 1573, 1577] KernelInfo()
+1579 Ops.PARAM dtypes.i32 [197] ParamArg(slot=0, dtype=dtypes.i32)
+1580 Ops.MUL dtypes.weakint [489, 419]
+1581 Ops.ADD dtypes.weakint [1580, 579]
+1582 Ops.INDEX dtypes.i32 [1579, 1581]
+1583 Ops.MUL dtypes.weakint [579, 448]
+1584 Ops.ADD dtypes.weakint [1583, 489]
+1585 Ops.INDEX dtypes.i32 [605, 1584]
+1586 Ops.CONST dtypes.weakint [] 2147483648
+1587 Ops.MUL dtypes.i32 [1585, 1586]
+1588 Ops.STORE dtypes.void [1582, 1587]
+1589 Ops.END dtypes.void [1588, 489, 579]
 1590 Ops.SINK dtypes.void [1589] KernelInfo()
-1591 Ops.INDEX dtypes.i32 [1290, 1219]
-1592 Ops.LOAD dtypes.i32 [1591]
-1593 Ops.SQRT dtypes.f32 [1592]
-1594 Ops.STORE dtypes.void [1225, 1593]
-1595 Ops.END dtypes.void [1594, 1219]
-1596 Ops.SINK dtypes.void [1595] KernelInfo()
-1597 Ops.CMPLT dtypes.bool [579, 75]
-1598 Ops.MUL dtypes.weakint [579, 75]
-1599 Ops.ADD dtypes.weakint [1598, 46]
-1600 Ops.MOD dtypes.weakint [1599, 312]
-1601 Ops.CMPLT dtypes.bool [1600, 46]
-1602 Ops.AND dtypes.bool [764, 1601]
-1603 Ops.AND dtypes.bool [1597, 1602]
-1604 Ops.DIV dtypes.weakint [1599, 312]
-1605 Ops.WHERE dtypes.weakint [1597, 1604, 259]
-1606 Ops.INDEX dtypes.f32 [863, 1605]
-1607 Ops.WHERE dtypes.f32 [1603, 1606, 262]
-1608 Ops.REDUCE dtypes.f32 [1607, 489, 579] (Ops.ADD, 0)
-1609 Ops.ADD dtypes.f32 [1608, 262]
-1610 Ops.STORE dtypes.void [49, 1609]
-1611 Ops.SINK dtypes.void [1610] KernelInfo()
-1612 Ops.PARAM dtypes.i8 [46] ParamArg(slot=0, dtype=dtypes.i8)
-1613 Ops.INDEX dtypes.i8 [1612, 48]
-1614 Ops.CMPLT dtypes.bool [420, 75]
-1615 Ops.MUL dtypes.weakint [420, 75]
-1616 Ops.ADD dtypes.weakint [1615, 46]
-1617 Ops.MOD dtypes.weakint [1616, 312]
-1618 Ops.CMPLT dtypes.bool [1617, 46]
-1619 Ops.AND dtypes.bool [1614, 1618]
-1620 Ops.PARAM dtypes.i8 [448] ParamArg(slot=1, dtype=dtypes.i8)
-1621 Ops.DIV dtypes.weakint [1616, 312]
-1622 Ops.WHERE dtypes.weakint [1614, 1621, 259]
-1623 Ops.INDEX dtypes.i8 [1620, 1622]
-1624 Ops.WHERE dtypes.i8 [1619, 1623, 48]
-1625 Ops.CAST dtypes.u32 [1624] dtypes.u32
-1626 Ops.REDUCE dtypes.u32 [1625, 420] (Ops.ADD, 0)
-1627 Ops.CAST dtypes.i8 [1626] dtypes.i8
-1628 Ops.STORE dtypes.void [1613, 1627]
-1629 Ops.SINK dtypes.void [1628] KernelInfo()
-1630 Ops.CAST dtypes.f32 [3] dtypes.f32
-1631 Ops.STORE dtypes.void [215, 1630]
-1632 Ops.END dtypes.void [1631, 3]
-1633 Ops.SINK dtypes.void [1632] KernelInfo(name="custom_arange_16")
-1634 Ops.STACK dtypes.weakint [197, 197]
-1635 Ops.RESHAPE dtypes.f32 [33, 1634]
-1636 Ops.INDEX dtypes.f32 [1635, 198, 603]
-1637 Ops.CMPEQ dtypes.bool [198, 603]
-1638 Ops.CAST dtypes.f32 [1637] dtypes.f32
-1639 Ops.STORE dtypes.void [1636, 1638]
-1640 Ops.END dtypes.void [1639, 198, 603]
-1641 Ops.SINK dtypes.void [1640] KernelInfo(name="custom_eye_64")
-1642 Ops.STORE dtypes.void [49, 1175]
-1643 Ops.AFTER dtypes.f32 [47, 1642]
-1644 Ops.INDEX dtypes.f32 [1643, 48]
-1645 Ops.RANGE dtypes.weakint [32] (AxisType.LOOP, 0)
-1646 Ops.AFTER dtypes.f32 [1643, 1645]
-1647 Ops.INDEX dtypes.f32 [1646, 48]
-1648 Ops.INDEX dtypes.f32 [393, 1645]
-1649 Ops.ADD dtypes.f32 [1647, 1648]
-1650 Ops.STORE dtypes.void [1644, 1649]
-1651 Ops.END dtypes.void [1650, 1645]
-1652 Ops.AFTER dtypes.f32 [1643, 1651]
-1653 Ops.SINK dtypes.void [1652] KernelInfo(name="custom_sum_64", opts_to_apply=())
-1654 Ops.STACK dtypes.weakint [2, 2]
-1655 Ops.RESHAPE dtypes.f32 [1, 1654]
-1656 Ops.INDEX dtypes.f32 [1655, 3, 5]
-1657 Ops.STORE dtypes.void [1656, 1175]
-1658 Ops.AFTER dtypes.f32 [1655, 1657]
-1659 Ops.INDEX dtypes.f32 [1658, 3, 5]
-1660 Ops.RANGE dtypes.weakint [2] (AxisType.LOOP, 2)
-1661 Ops.AFTER dtypes.f32 [1658, 1660]
-1662 Ops.INDEX dtypes.f32 [1661, 3, 5]
-1663 Ops.RESHAPE dtypes.f32 [8, 1654]
-1664 Ops.INDEX dtypes.f32 [1663, 3, 1660]
-1665 Ops.RESHAPE dtypes.f32 [10, 1654]
-1666 Ops.INDEX dtypes.f32 [1665, 1660, 5]
-1667 Ops.MUL dtypes.f32 [1664, 1666]
-1668 Ops.ADD dtypes.f32 [1662, 1667]
-1669 Ops.STORE dtypes.void [1659, 1668]
-1670 Ops.END dtypes.void [1669, 1660]
-1671 Ops.END dtypes.void [1670, 3, 5]
-1672 Ops.SINK dtypes.void [1671] KernelInfo(name="custom_gemm_16_16_16", opts_to_apply=())
-1673 Ops.STACK dtypes.weakint [197, 419]
-1674 Ops.RESHAPE dtypes.f32 [61, 1673]
-1675 Ops.INDEX dtypes.f32 [1674, 198, 48]
-1676 Ops.RESHAPE dtypes.f32 [358, 1673]
-1677 Ops.INDEX dtypes.f32 [1676, 198, 75]
-1678 Ops.STORE dtypes.void [1675, 1677]
-1679 Ops.INDEX dtypes.f32 [1674, 198, 46]
-1680 Ops.INDEX dtypes.f32 [1676, 198, 448]
-1681 Ops.STORE dtypes.void [1679, 1680]
-1682 Ops.INDEX dtypes.f32 [1674, 198, 448]
-1683 Ops.INDEX dtypes.f32 [1676, 198, 46]
-1684 Ops.STORE dtypes.void [1682, 1683]
-1685 Ops.INDEX dtypes.f32 [1674, 198, 75]
-1686 Ops.INDEX dtypes.f32 [1676, 198, 48]
-1687 Ops.STORE dtypes.void [1685, 1686]
-1688 Ops.AFTER dtypes.void [714, 1678, 1681, 1684, 1687]
-1689 Ops.RANGE dtypes.weakint [419] (AxisType.UPCAST, 1)
-1690 Ops.END dtypes.void [1688, 198, 1689]
-1691 Ops.SINK dtypes.void [1690] KernelInfo(name="flip_contract_32", opts_to_apply=())
-1692 Ops.CAST dtypes.i32 [197] dtypes.i32
-1693 Ops.RANGE dtypes.i32 [1692] (AxisType.WEAK, 0)
-1694 Ops.INDEX dtypes.f32 [602, 1693]
-1695 Ops.BUFFER dtypes.f32 [46] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-1696 Ops.AFTER dtypes.f32 [1695, 1693]
-1697 Ops.INDEX dtypes.f32 [1696, 48]
-1698 Ops.STORE dtypes.void [1697, 1175]
-1699 Ops.AFTER dtypes.f32 [1696, 1698]
-1700 Ops.INDEX dtypes.f32 [1699, 48]
-1701 Ops.AFTER dtypes.f32 [1699, 1139]
-1702 Ops.INDEX dtypes.f32 [1701, 48]
-1703 Ops.STACK dtypes.weakint [197, 2]
-1704 Ops.RESHAPE dtypes.f32 [647, 1703]
-1705 Ops.INDEX dtypes.f32 [1704, 1693]
-1706 Ops.INDEX dtypes.f32 [1705, 1139]
-1707 Ops.ADD dtypes.f32 [1702, 1706]
-1708 Ops.STORE dtypes.void [1700, 1707]
-1709 Ops.END dtypes.void [1708, 1139]
-1710 Ops.AFTER dtypes.f32 [1699, 1709]
-1711 Ops.INDEX dtypes.f32 [1710, 48]
-1712 Ops.STORE dtypes.void [1694, 1711]
-1713 Ops.END dtypes.void [1712, 1693]
-1714 Ops.AFTER dtypes.f32 [602, 1713]
-1715 Ops.SINK dtypes.void [1714] KernelInfo(name="slice_sum_8_16", opts_to_apply=())
-1716 Ops.INDEX dtypes.f32 [1674, 198, 579]
-1717 Ops.BUFFER dtypes.f32 [46] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-1718 Ops.AFTER dtypes.f32 [1717, 198, 579]
-1719 Ops.INDEX dtypes.f32 [1718, 48]
-1720 Ops.STORE dtypes.void [1719, 1175]
-1721 Ops.AFTER dtypes.f32 [1718, 1720]
-1722 Ops.INDEX dtypes.f32 [1721, 48]
-1723 Ops.RANGE dtypes.weakint [197] (AxisType.LOOP, 2)
-1724 Ops.AFTER dtypes.f32 [1721, 1723]
-1725 Ops.INDEX dtypes.f32 [1724, 48]
-1726 Ops.AFTER dtypes.f32 [1695, 198, 1723]
-1727 Ops.INDEX dtypes.f32 [1726, 48]
-1728 Ops.STORE dtypes.void [1727, 1175]
-1729 Ops.AFTER dtypes.f32 [1726, 1728]
-1730 Ops.INDEX dtypes.f32 [1729, 48]
-1731 Ops.RANGE dtypes.weakint [419] (AxisType.LOOP, 3)
-1732 Ops.AFTER dtypes.f32 [1729, 1731]
-1733 Ops.INDEX dtypes.f32 [1732, 48]
-1734 Ops.INDEX dtypes.f32 [1676, 198, 1731]
-1735 Ops.RESHAPE dtypes.f32 [361, 1673]
-1736 Ops.INDEX dtypes.f32 [1735, 1723, 1731]
-1737 Ops.MUL dtypes.f32 [1734, 1736]
-1738 Ops.ADD dtypes.f32 [1733, 1737]
-1739 Ops.STORE dtypes.void [1730, 1738]
-1740 Ops.END dtypes.void [1739, 1731]
-1741 Ops.AFTER dtypes.f32 [1729, 1740]
-1742 Ops.INDEX dtypes.f32 [1741, 48]
-1743 Ops.RECIP dtypes.weakfloat [264]
-1744 Ops.MUL dtypes.f32 [1742, 1743]
-1745 Ops.PARAM dtypes.f32 [60] ParamArg(slot=3, dtype=dtypes.f32)
-1746 Ops.RESHAPE dtypes.f32 [1745, 1673]
-1747 Ops.INDEX dtypes.f32 [1746, 1723, 579]
-1748 Ops.MUL dtypes.f32 [1744, 1747]
-1749 Ops.ADD dtypes.f32 [1725, 1748]
-1750 Ops.STORE dtypes.void [1722, 1749]
-1751 Ops.END dtypes.void [1750, 1723]
-1752 Ops.AFTER dtypes.f32 [1721, 1751]
-1753 Ops.INDEX dtypes.f32 [1752, 48]
-1754 Ops.STORE dtypes.void [1716, 1753]
-1755 Ops.END dtypes.void [1754, 579]
-1756 Ops.END dtypes.void [1755, 198]
-1757 Ops.SINK dtypes.void [1756] KernelInfo(name="simple_qkv_8_4", opts_to_apply=())
-1758 Ops.INDEX dtypes.f32 [742, 420]
-1759 Ops.STACK dtypes.weakint [419, 197]
-1760 Ops.RESHAPE dtypes.f32 [358, 1759]
-1761 Ops.RANGE dtypes.weakint [197] (AxisType.LOCAL, 1)
-1762 Ops.INDEX dtypes.f32 [1760, 420, 1761]
-1763 Ops.MOD dtypes.weakint [1761, 448]
-1764 Ops.CAST dtypes.f32 [1763] dtypes.f32
-1765 Ops.MUL dtypes.f32 [1762, 1764]
-1766 Ops.REDUCE dtypes.f32 [1765, 1761] (Ops.ADD, 0)
-1767 Ops.STORE dtypes.void [1758, 1766]
-1768 Ops.END dtypes.void [1767, 420]
-1769 Ops.SINK dtypes.void [1768] KernelInfo(opts_to_apply=())
-1770 Ops.STACK dtypes.weakint [419, 419, 197]
-1771 Ops.RESHAPE dtypes.f32 [647, 1770]
-1772 Ops.RANGE dtypes.weakint [419] (AxisType.LOCAL, 1)
-1773 Ops.RANGE dtypes.weakint [197] (AxisType.LOCAL, 2)
-1774 Ops.INDEX dtypes.f32 [1771, 420, 1772, 1773]
-1775 Ops.REDUCE dtypes.f32 [1774, 1773] (Ops.ADD, 0)
-1776 Ops.REDUCE dtypes.f32 [1775, 1772] (Ops.ADD, 0)
-1777 Ops.STORE dtypes.void [1758, 1776]
-1778 Ops.END dtypes.void [1777, 420]
-1779 Ops.SINK dtypes.void [1778] KernelInfo(opts_to_apply=())
-1780 Ops.REDUCE dtypes.f32 [1762, 1761] (Ops.ADD, 0)
-1781 Ops.STORE dtypes.void [1758, 1780]
+1591 Ops.RANGE dtypes.weakint [419] (AxisType.UPCAST, 0)
+1592 Ops.REDUCE dtypes.f32 [1536, 1591] (Ops.ADD, 0)
+1593 Ops.STORE dtypes.void [49, 1592]
+1594 Ops.SINK dtypes.void [1593] KernelInfo()
+1595 Ops.INDEX dtypes.i32 [1290, 1219]
+1596 Ops.LOAD dtypes.i32 [1595]
+1597 Ops.SQRT dtypes.f32 [1596]
+1598 Ops.STORE dtypes.void [1225, 1597]
+1599 Ops.END dtypes.void [1598, 1219]
+1600 Ops.SINK dtypes.void [1599] KernelInfo()
+1601 Ops.CMPLT dtypes.bool [579, 75]
+1602 Ops.MUL dtypes.weakint [579, 75]
+1603 Ops.ADD dtypes.weakint [1602, 46]
+1604 Ops.MOD dtypes.weakint [1603, 312]
+1605 Ops.CMPLT dtypes.bool [1604, 46]
+1606 Ops.AND dtypes.bool [764, 1605]
+1607 Ops.AND dtypes.bool [1601, 1606]
+1608 Ops.DIV dtypes.weakint [1603, 312]
+1609 Ops.WHERE dtypes.weakint [1601, 1608, 259]
+1610 Ops.INDEX dtypes.f32 [863, 1609]
+1611 Ops.WHERE dtypes.f32 [1607, 1610, 262]
+1612 Ops.REDUCE dtypes.f32 [1611, 489, 579] (Ops.ADD, 0)
+1613 Ops.ADD dtypes.f32 [1612, 262]
+1614 Ops.STORE dtypes.void [49, 1613]
+1615 Ops.SINK dtypes.void [1614] KernelInfo()
+1616 Ops.PARAM dtypes.i8 [46] ParamArg(slot=0, dtype=dtypes.i8)
+1617 Ops.INDEX dtypes.i8 [1616, 48]
+1618 Ops.CMPLT dtypes.bool [420, 75]
+1619 Ops.MUL dtypes.weakint [420, 75]
+1620 Ops.ADD dtypes.weakint [1619, 46]
+1621 Ops.MOD dtypes.weakint [1620, 312]
+1622 Ops.CMPLT dtypes.bool [1621, 46]
+1623 Ops.AND dtypes.bool [1618, 1622]
+1624 Ops.PARAM dtypes.i8 [448] ParamArg(slot=1, dtype=dtypes.i8)
+1625 Ops.DIV dtypes.weakint [1620, 312]
+1626 Ops.WHERE dtypes.weakint [1618, 1625, 259]
+1627 Ops.INDEX dtypes.i8 [1624, 1626]
+1628 Ops.WHERE dtypes.i8 [1623, 1627, 48]
+1629 Ops.CAST dtypes.u32 [1628] dtypes.u32
+1630 Ops.REDUCE dtypes.u32 [1629, 420] (Ops.ADD, 0)
+1631 Ops.CAST dtypes.i8 [1630] dtypes.i8
+1632 Ops.STORE dtypes.void [1617, 1631]
+1633 Ops.SINK dtypes.void [1632] KernelInfo()
+1634 Ops.CAST dtypes.f32 [3] dtypes.f32
+1635 Ops.STORE dtypes.void [215, 1634]
+1636 Ops.END dtypes.void [1635, 3]
+1637 Ops.SINK dtypes.void [1636] KernelInfo(name="custom_arange_16")
+1638 Ops.STACK dtypes.weakint [197, 197]
+1639 Ops.RESHAPE dtypes.f32 [33, 1638]
+1640 Ops.INDEX dtypes.f32 [1639, 198, 603]
+1641 Ops.CMPEQ dtypes.bool [198, 603]
+1642 Ops.CAST dtypes.f32 [1641] dtypes.f32
+1643 Ops.STORE dtypes.void [1640, 1642]
+1644 Ops.END dtypes.void [1643, 198, 603]
+1645 Ops.SINK dtypes.void [1644] KernelInfo(name="custom_eye_64")
+1646 Ops.STORE dtypes.void [49, 1175]
+1647 Ops.AFTER dtypes.f32 [47, 1646]
+1648 Ops.INDEX dtypes.f32 [1647, 48]
+1649 Ops.RANGE dtypes.weakint [32] (AxisType.LOOP, 0)
+1650 Ops.AFTER dtypes.f32 [1647, 1649]
+1651 Ops.INDEX dtypes.f32 [1650, 48]
+1652 Ops.INDEX dtypes.f32 [393, 1649]
+1653 Ops.ADD dtypes.f32 [1651, 1652]
+1654 Ops.STORE dtypes.void [1648, 1653]
+1655 Ops.END dtypes.void [1654, 1649]
+1656 Ops.AFTER dtypes.f32 [1647, 1655]
+1657 Ops.SINK dtypes.void [1656] KernelInfo(name="custom_sum_64", opts_to_apply=())
+1658 Ops.STACK dtypes.weakint [2, 2]
+1659 Ops.RESHAPE dtypes.f32 [1, 1658]
+1660 Ops.INDEX dtypes.f32 [1659, 3, 5]
+1661 Ops.STORE dtypes.void [1660, 1175]
+1662 Ops.AFTER dtypes.f32 [1659, 1661]
+1663 Ops.INDEX dtypes.f32 [1662, 3, 5]
+1664 Ops.RANGE dtypes.weakint [2] (AxisType.LOOP, 2)
+1665 Ops.AFTER dtypes.f32 [1662, 1664]
+1666 Ops.INDEX dtypes.f32 [1665, 3, 5]
+1667 Ops.RESHAPE dtypes.f32 [8, 1658]
+1668 Ops.INDEX dtypes.f32 [1667, 3, 1664]
+1669 Ops.RESHAPE dtypes.f32 [10, 1658]
+1670 Ops.INDEX dtypes.f32 [1669, 1664, 5]
+1671 Ops.MUL dtypes.f32 [1668, 1670]
+1672 Ops.ADD dtypes.f32 [1666, 1671]
+1673 Ops.STORE dtypes.void [1663, 1672]
+1674 Ops.END dtypes.void [1673, 1664]
+1675 Ops.END dtypes.void [1674, 3, 5]
+1676 Ops.SINK dtypes.void [1675] KernelInfo(name="custom_gemm_16_16_16", opts_to_apply=())
+1677 Ops.STACK dtypes.weakint [197, 419]
+1678 Ops.RESHAPE dtypes.f32 [61, 1677]
+1679 Ops.INDEX dtypes.f32 [1678, 198, 48]
+1680 Ops.RESHAPE dtypes.f32 [358, 1677]
+1681 Ops.INDEX dtypes.f32 [1680, 198, 75]
+1682 Ops.STORE dtypes.void [1679, 1681]
+1683 Ops.INDEX dtypes.f32 [1678, 198, 46]
+1684 Ops.INDEX dtypes.f32 [1680, 198, 448]
+1685 Ops.STORE dtypes.void [1683, 1684]
+1686 Ops.INDEX dtypes.f32 [1678, 198, 448]
+1687 Ops.INDEX dtypes.f32 [1680, 198, 46]
+1688 Ops.STORE dtypes.void [1686, 1687]
+1689 Ops.INDEX dtypes.f32 [1678, 198, 75]
+1690 Ops.INDEX dtypes.f32 [1680, 198, 48]
+1691 Ops.STORE dtypes.void [1689, 1690]
+1692 Ops.AFTER dtypes.void [714, 1682, 1685, 1688, 1691]
+1693 Ops.RANGE dtypes.weakint [419] (AxisType.UPCAST, 1)
+1694 Ops.END dtypes.void [1692, 198, 1693]
+1695 Ops.SINK dtypes.void [1694] KernelInfo(name="flip_contract_32", opts_to_apply=())
+1696 Ops.CAST dtypes.i32 [197] dtypes.i32
+1697 Ops.RANGE dtypes.i32 [1696] (AxisType.WEAK, 0)
+1698 Ops.INDEX dtypes.f32 [602, 1697]
+1699 Ops.BUFFER dtypes.f32 [46] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+1700 Ops.AFTER dtypes.f32 [1699, 1697]
+1701 Ops.INDEX dtypes.f32 [1700, 48]
+1702 Ops.STORE dtypes.void [1701, 1175]
+1703 Ops.AFTER dtypes.f32 [1700, 1702]
+1704 Ops.INDEX dtypes.f32 [1703, 48]
+1705 Ops.AFTER dtypes.f32 [1703, 1139]
+1706 Ops.INDEX dtypes.f32 [1705, 48]
+1707 Ops.STACK dtypes.weakint [197, 2]
+1708 Ops.RESHAPE dtypes.f32 [647, 1707]
+1709 Ops.INDEX dtypes.f32 [1708, 1697]
+1710 Ops.INDEX dtypes.f32 [1709, 1139]
+1711 Ops.ADD dtypes.f32 [1706, 1710]
+1712 Ops.STORE dtypes.void [1704, 1711]
+1713 Ops.END dtypes.void [1712, 1139]
+1714 Ops.AFTER dtypes.f32 [1703, 1713]
+1715 Ops.INDEX dtypes.f32 [1714, 48]
+1716 Ops.STORE dtypes.void [1698, 1715]
+1717 Ops.END dtypes.void [1716, 1697]
+1718 Ops.AFTER dtypes.f32 [602, 1717]
+1719 Ops.SINK dtypes.void [1718] KernelInfo(name="slice_sum_8_16", opts_to_apply=())
+1720 Ops.INDEX dtypes.f32 [1678, 198, 579]
+1721 Ops.BUFFER dtypes.f32 [46] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+1722 Ops.AFTER dtypes.f32 [1721, 198, 579]
+1723 Ops.INDEX dtypes.f32 [1722, 48]
+1724 Ops.STORE dtypes.void [1723, 1175]
+1725 Ops.AFTER dtypes.f32 [1722, 1724]
+1726 Ops.INDEX dtypes.f32 [1725, 48]
+1727 Ops.RANGE dtypes.weakint [197] (AxisType.LOOP, 2)
+1728 Ops.AFTER dtypes.f32 [1725, 1727]
+1729 Ops.INDEX dtypes.f32 [1728, 48]
+1730 Ops.AFTER dtypes.f32 [1699, 198, 1727]
+1731 Ops.INDEX dtypes.f32 [1730, 48]
+1732 Ops.STORE dtypes.void [1731, 1175]
+1733 Ops.AFTER dtypes.f32 [1730, 1732]
+1734 Ops.INDEX dtypes.f32 [1733, 48]
+1735 Ops.RANGE dtypes.weakint [419] (AxisType.LOOP, 3)
+1736 Ops.AFTER dtypes.f32 [1733, 1735]
+1737 Ops.INDEX dtypes.f32 [1736, 48]
+1738 Ops.INDEX dtypes.f32 [1680, 198, 1735]
+1739 Ops.RESHAPE dtypes.f32 [361, 1677]
+1740 Ops.INDEX dtypes.f32 [1739, 1727, 1735]
+1741 Ops.MUL dtypes.f32 [1738, 1740]
+1742 Ops.ADD dtypes.f32 [1737, 1741]
+1743 Ops.STORE dtypes.void [1734, 1742]
+1744 Ops.END dtypes.void [1743, 1735]
+1745 Ops.AFTER dtypes.f32 [1733, 1744]
+1746 Ops.INDEX dtypes.f32 [1745, 48]
+1747 Ops.RECIP dtypes.weakfloat [264]
+1748 Ops.MUL dtypes.f32 [1746, 1747]
+1749 Ops.PARAM dtypes.f32 [60] ParamArg(slot=3, dtype=dtypes.f32)
+1750 Ops.RESHAPE dtypes.f32 [1749, 1677]
+1751 Ops.INDEX dtypes.f32 [1750, 1727, 579]
+1752 Ops.MUL dtypes.f32 [1748, 1751]
+1753 Ops.ADD dtypes.f32 [1729, 1752]
+1754 Ops.STORE dtypes.void [1726, 1753]
+1755 Ops.END dtypes.void [1754, 1727]
+1756 Ops.AFTER dtypes.f32 [1725, 1755]
+1757 Ops.INDEX dtypes.f32 [1756, 48]
+1758 Ops.STORE dtypes.void [1720, 1757]
+1759 Ops.END dtypes.void [1758, 579]
+1760 Ops.END dtypes.void [1759, 198]
+1761 Ops.SINK dtypes.void [1760] KernelInfo(name="simple_qkv_8_4", opts_to_apply=())
+1762 Ops.INDEX dtypes.f32 [742, 420]
+1763 Ops.STACK dtypes.weakint [419, 197]
+1764 Ops.RESHAPE dtypes.f32 [358, 1763]
+1765 Ops.RANGE dtypes.weakint [197] (AxisType.LOCAL, 1)
+1766 Ops.INDEX dtypes.f32 [1764, 420, 1765]
+1767 Ops.MOD dtypes.weakint [1765, 448]
+1768 Ops.CAST dtypes.f32 [1767] dtypes.f32
+1769 Ops.MUL dtypes.f32 [1766, 1768]
+1770 Ops.REDUCE dtypes.f32 [1769, 1765] (Ops.ADD, 0)
+1771 Ops.STORE dtypes.void [1762, 1770]
+1772 Ops.END dtypes.void [1771, 420]
+1773 Ops.SINK dtypes.void [1772] KernelInfo(opts_to_apply=())
+1774 Ops.STACK dtypes.weakint [419, 419, 197]
+1775 Ops.RESHAPE dtypes.f32 [647, 1774]
+1776 Ops.RANGE dtypes.weakint [419] (AxisType.LOCAL, 1)
+1777 Ops.RANGE dtypes.weakint [197] (AxisType.LOCAL, 2)
+1778 Ops.INDEX dtypes.f32 [1775, 420, 1776, 1777]
+1779 Ops.REDUCE dtypes.f32 [1778, 1777] (Ops.ADD, 0)
+1780 Ops.REDUCE dtypes.f32 [1779, 1776] (Ops.ADD, 0)
+1781 Ops.STORE dtypes.void [1762, 1780]
 1782 Ops.END dtypes.void [1781, 420]
 1783 Ops.SINK dtypes.void [1782] KernelInfo(opts_to_apply=())
-1784 Ops.RANGE dtypes.weakint [197] (AxisType.WARP, 1)
-1785 Ops.INDEX dtypes.f32 [1760, 420, 1784]
-1786 Ops.REDUCE dtypes.f32 [1785, 1784] (Ops.ADD, 0)
-1787 Ops.STORE dtypes.void [1758, 1786]
-1788 Ops.END dtypes.void [1787, 420]
-1789 Ops.SINK dtypes.void [1788] KernelInfo(opts_to_apply=())
-1790 Ops.RANGE dtypes.weakint [197] (AxisType.LOOP, 1)
-1791 Ops.INDEX dtypes.f32 [1760, 420, 1790]
-1792 Ops.MUL dtypes.f32 [1791, 264]
-1793 Ops.STAGE dtypes.f32 [1792, 1790] StageOpts(device=None, addrspace=AddrSpace.LOCAL)
-1794 Ops.INDEX dtypes.f32 [1793, 1723]
-1795 Ops.REDUCE dtypes.f32 [1794, 1723] (Ops.ADD, 0)
-1796 Ops.STORE dtypes.void [1758, 1795]
-1797 Ops.END dtypes.void [1796, 420]
-1798 Ops.SINK dtypes.void [1797] KernelInfo(opts_to_apply=())
-1799 Ops.STAGE dtypes.f32 [1792, 1790] StageOpts(device=None, addrspace=AddrSpace.REG)
-1800 Ops.INDEX dtypes.f32 [1799, 1723]
-1801 Ops.REDUCE dtypes.f32 [1800, 1723] (Ops.ADD, 0)
-1802 Ops.STORE dtypes.void [1758, 1801]
-1803 Ops.END dtypes.void [1802, 420]
-1804 Ops.SINK dtypes.void [1803] KernelInfo(opts_to_apply=())
-1805 Ops.RANGE dtypes.weakint [419] (AxisType.LOCAL, 0)
-1806 Ops.INDEX dtypes.f32 [742, 1805]
-1807 Ops.INDEX dtypes.f32 [1760, 1805, 1790]
-1808 Ops.MUL dtypes.f32 [1807, 264]
-1809 Ops.STAGE dtypes.f32 [1808, 1790] StageOpts(device=None, addrspace=AddrSpace.LOCAL)
-1810 Ops.INDEX dtypes.f32 [1809, 1723]
-1811 Ops.REDUCE dtypes.f32 [1810, 1723] (Ops.ADD, 0)
-1812 Ops.STORE dtypes.void [1806, 1811]
-1813 Ops.END dtypes.void [1812, 1805]
-1814 Ops.SINK dtypes.void [1813] KernelInfo(opts_to_apply=())
-1815 Ops.INDEX dtypes.f32 [1760, 420, 603]
-1816 Ops.REDUCE dtypes.f32 [1815, 603] (Ops.ADD, 0)
-1817 Ops.AFTER dtypes.f32 [1695, 420]
-1818 Ops.INDEX dtypes.f32 [1817, 48]
-1819 Ops.INDEX dtypes.f32 [1760, 420, 48]
-1820 Ops.STORE dtypes.void [1818, 1819]
-1821 Ops.AFTER dtypes.f32 [1817, 1820]
+1784 Ops.REDUCE dtypes.f32 [1766, 1765] (Ops.ADD, 0)
+1785 Ops.STORE dtypes.void [1762, 1784]
+1786 Ops.END dtypes.void [1785, 420]
+1787 Ops.SINK dtypes.void [1786] KernelInfo(opts_to_apply=())
+1788 Ops.RANGE dtypes.weakint [197] (AxisType.WARP, 1)
+1789 Ops.INDEX dtypes.f32 [1764, 420, 1788]
+1790 Ops.REDUCE dtypes.f32 [1789, 1788] (Ops.ADD, 0)
+1791 Ops.STORE dtypes.void [1762, 1790]
+1792 Ops.END dtypes.void [1791, 420]
+1793 Ops.SINK dtypes.void [1792] KernelInfo(opts_to_apply=())
+1794 Ops.RANGE dtypes.weakint [197] (AxisType.LOOP, 1)
+1795 Ops.INDEX dtypes.f32 [1764, 420, 1794]
+1796 Ops.MUL dtypes.f32 [1795, 264]
+1797 Ops.STAGE dtypes.f32 [1796, 1794] StageOpts(device=None, addrspace=AddrSpace.LOCAL)
+1798 Ops.INDEX dtypes.f32 [1797, 1727]
+1799 Ops.REDUCE dtypes.f32 [1798, 1727] (Ops.ADD, 0)
+1800 Ops.STORE dtypes.void [1762, 1799]
+1801 Ops.END dtypes.void [1800, 420]
+1802 Ops.SINK dtypes.void [1801] KernelInfo(opts_to_apply=())
+1803 Ops.STAGE dtypes.f32 [1796, 1794] StageOpts(device=None, addrspace=AddrSpace.REG)
+1804 Ops.INDEX dtypes.f32 [1803, 1727]
+1805 Ops.REDUCE dtypes.f32 [1804, 1727] (Ops.ADD, 0)
+1806 Ops.STORE dtypes.void [1762, 1805]
+1807 Ops.END dtypes.void [1806, 420]
+1808 Ops.SINK dtypes.void [1807] KernelInfo(opts_to_apply=())
+1809 Ops.RANGE dtypes.weakint [419] (AxisType.LOCAL, 0)
+1810 Ops.INDEX dtypes.f32 [742, 1809]
+1811 Ops.INDEX dtypes.f32 [1764, 1809, 1794]
+1812 Ops.MUL dtypes.f32 [1811, 264]
+1813 Ops.STAGE dtypes.f32 [1812, 1794] StageOpts(device=None, addrspace=AddrSpace.LOCAL)
+1814 Ops.INDEX dtypes.f32 [1813, 1727]
+1815 Ops.REDUCE dtypes.f32 [1814, 1727] (Ops.ADD, 0)
+1816 Ops.STORE dtypes.void [1810, 1815]
+1817 Ops.END dtypes.void [1816, 1809]
+1818 Ops.SINK dtypes.void [1817] KernelInfo(opts_to_apply=())
+1819 Ops.INDEX dtypes.f32 [1764, 420, 603]
+1820 Ops.REDUCE dtypes.f32 [1819, 603] (Ops.ADD, 0)
+1821 Ops.AFTER dtypes.f32 [1699, 420]
 1822 Ops.INDEX dtypes.f32 [1821, 48]
-1823 Ops.ADD dtypes.f32 [1816, 1822]
-1824 Ops.STORE dtypes.void [1758, 1823]
-1825 Ops.END dtypes.void [1824, 420]
-1826 Ops.SINK dtypes.void [1825] KernelInfo(opts_to_apply=())
-1827 Ops.INDEX dtypes.f32 [734, 420]
-1828 Ops.BUFFER dtypes.i32 [46] ParamArg(slot=0, dtype=dtypes.i32, addrspace=AddrSpace.REG)
-1829 Ops.AFTER dtypes.i32 [1828, 420]
-1830 Ops.INDEX dtypes.i32 [1829, 48]
-1831 Ops.STORE dtypes.void [1830, 1098]
-1832 Ops.AFTER dtypes.i32 [1829, 1831]
-1833 Ops.INDEX dtypes.i32 [1832, 48]
-1834 Ops.RANGE dtypes.void [1432] (AxisType.LOOP, 1)
-1835 Ops.AFTER dtypes.i32 [1832, 1834]
-1836 Ops.INDEX dtypes.i32 [1835, 48]
-1837 Ops.ADD dtypes.i32 [1836, 46]
-1838 Ops.STORE dtypes.void [1833, 1837]
-1839 Ops.CMPLT dtypes.bool [1837, 75]
-1840 Ops.BACKEDGE dtypes.void [1838, 1834, 1839]
-1841 Ops.AFTER dtypes.i32 [1832, 1840]
-1842 Ops.INDEX dtypes.i32 [1841, 48]
-1843 Ops.CAST dtypes.f32 [1842] dtypes.f32
-1844 Ops.ADD dtypes.f32 [1827, 1843]
-1845 Ops.STORE dtypes.void [1758, 1844]
-1846 Ops.END dtypes.void [1845, 420]
-1847 Ops.AFTER dtypes.f32 [742, 1846]
-1848 Ops.SINK dtypes.void [1847] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST)),))
-1849 Ops.PARAM dtypes.i32 [779] ParamArg(slot=0, dtype=dtypes.i32)
-1850 Ops.RANGE dtypes.weakint [779] (AxisType.WEAK, 0)
-1851 Ops.INDEX dtypes.i32 [1849, 1850]
-1852 Ops.PARAM dtypes.i32 [779] ParamArg(slot=1, dtype=dtypes.i32)
-1853 Ops.INDEX dtypes.i32 [1852, 1850]
-1854 Ops.PARAM dtypes.i32 [439] ParamArg(slot=2, dtype=dtypes.i32)
-1855 Ops.MUL dtypes.weakint [1850, 75]
-1856 Ops.ADD dtypes.weakint [1855, 46]
-1857 Ops.INDEX dtypes.i32 [1854, 1856]
-1858 Ops.TRUNCDIV dtypes.i32 [1853, 1857]
-1859 Ops.STORE dtypes.void [1851, 1858]
-1860 Ops.END dtypes.void [1859, 1850]
-1861 Ops.SINK dtypes.void [1860] KernelInfo(opts_to_apply=(Opt(op=OptOps.PADTO, axis=0, arg=16), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST))))
-1862 Ops.MUL dtypes.weakint [493, 197]
-1863 Ops.ADD dtypes.weakint [1862, 482]
-1864 Ops.INDEX dtypes.f32 [214, 1863]
-1865 Ops.PARAM dtypes.i32 [448] ParamArg(slot=1, dtype=dtypes.i32)
-1866 Ops.INDEX dtypes.i32 [1865, 493]
-1867 Ops.CMPEQ dtypes.bool [656, 1866]
-1868 Ops.MUL dtypes.weakint [65, 197]
-1869 Ops.ADD dtypes.weakint [1868, 482]
-1870 Ops.INDEX dtypes.f32 [10, 1869]
-1871 Ops.WHERE dtypes.f32 [1867, 1870, 262]
-1872 Ops.REDUCE dtypes.f32 [1871, 65] (Ops.ADD, 0)
-1873 Ops.STORE dtypes.void [1864, 1872]
-1874 Ops.END dtypes.void [1873, 493, 482]
-1875 Ops.SINK dtypes.void [1874] KernelInfo()
-1876 Ops.INDEX dtypes.f32 [762, 493]
-1877 Ops.ADD dtypes.weakint [1862, 198]
-1878 Ops.INDEX dtypes.f32 [216, 1877]
-1879 Ops.MUL dtypes.f32 [1878, 1878]
-1880 Ops.REDUCE dtypes.f32 [1879, 198] (Ops.ADD, 0)
-1881 Ops.CONST dtypes.weakfloat [] 0.125
-1882 Ops.MUL dtypes.f32 [1880, 1881]
-1883 Ops.ADD dtypes.f32 [1882, 1344]
-1884 Ops.SQRT dtypes.f32 [1883]
-1885 Ops.RECIP dtypes.f32 [1884]
-1886 Ops.STORE dtypes.void [1876, 1885]
-1887 Ops.END dtypes.void [1886, 493]
-1888 Ops.SINK dtypes.void [1887] KernelInfo()
-1889 Ops.SINK dtypes.void [44] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL, True)),))
-1890 Ops.SINK dtypes.void [44] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),))
-1891 Ops.SINK dtypes.void [71] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)),))
-1892 Ops.SINK dtypes.void [116] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST))))
-1893 Ops.SINK dtypes.void [116] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST))))
-1894 Ops.SINK dtypes.void [152] KernelInfo(opts_to_apply=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),))
-1895 Ops.SINK dtypes.void [116] KernelInfo(opts_to_apply=())
-1896 Ops.SINK dtypes.void [14] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL))))
-1897 Ops.SINK dtypes.void [740] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),))
-1898 Ops.SINK dtypes.void [760] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST))))
-1899 Ops.SINK dtypes.void [771] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),))
-1900 Ops.SINK dtypes.void [795] KernelInfo(opts_to_apply=())
-1901 Ops.SINK dtypes.void [856] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST))))
-1902 Ops.SINK dtypes.void [861] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST))))
-1903 Ops.SINK dtypes.void [658] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),))
-1904 Ops.SINK dtypes.void [152] KernelInfo(opts_to_apply=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=4, arg=(2, AxisType.UPCAST))))
-1905 Ops.SINK dtypes.void [15, 31, 45, 54, 59, 72, 104, 117, 136, 153, 166, 174, 188, 196, 213, 232, 236, 268, 276, 285, 293, 303, 317, 328, 337, 345, 356, 366, 389, 403, 436, 477, 502, 506, 515, 526, 531, 559, 578, 601, 615, 620, 633, 643, 654, 659, 713, 724, 730, 741, 761, 772, 796, 804, 810, 819, 828, 844, 857, 862, 868, 872, 878, 899, 906, 918, 930, 938, 965, 1018, 1052, 1062, 1075, 1085, 1097, 1104, 1109, 1117, 1135, 1149, 1159, 1160, 1167, 1173, 1179, 1183, 1195, 1200, 1208, 1212, 1218, 1289, 1297, 1306, 1314, 1350, 1370, 1419, 1431, 1443, 1450, 1453, 1467, 1477, 1495, 1529, 1538, 1543, 1546, 1552, 1574, 1586, 1590, 1596, 1611, 1629, 1633, 1641, 1653, 1672, 1691, 1715, 1757, 1769, 1779, 1783, 1789, 1798, 1804, 1814, 1826, 1848, 1861, 1875, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904]
+1823 Ops.INDEX dtypes.f32 [1764, 420, 48]
+1824 Ops.STORE dtypes.void [1822, 1823]
+1825 Ops.AFTER dtypes.f32 [1821, 1824]
+1826 Ops.INDEX dtypes.f32 [1825, 48]
+1827 Ops.ADD dtypes.f32 [1820, 1826]
+1828 Ops.STORE dtypes.void [1762, 1827]
+1829 Ops.END dtypes.void [1828, 420]
+1830 Ops.SINK dtypes.void [1829] KernelInfo(opts_to_apply=())
+1831 Ops.INDEX dtypes.f32 [734, 420]
+1832 Ops.BUFFER dtypes.i32 [46] ParamArg(slot=0, dtype=dtypes.i32, addrspace=AddrSpace.REG)
+1833 Ops.AFTER dtypes.i32 [1832, 420]
+1834 Ops.INDEX dtypes.i32 [1833, 48]
+1835 Ops.STORE dtypes.void [1834, 1098]
+1836 Ops.AFTER dtypes.i32 [1833, 1835]
+1837 Ops.INDEX dtypes.i32 [1836, 48]
+1838 Ops.RANGE dtypes.void [1432] (AxisType.LOOP, 1)
+1839 Ops.AFTER dtypes.i32 [1836, 1838]
+1840 Ops.INDEX dtypes.i32 [1839, 48]
+1841 Ops.ADD dtypes.i32 [1840, 46]
+1842 Ops.STORE dtypes.void [1837, 1841]
+1843 Ops.CMPLT dtypes.bool [1841, 75]
+1844 Ops.BACKEDGE dtypes.void [1842, 1838, 1843]
+1845 Ops.AFTER dtypes.i32 [1836, 1844]
+1846 Ops.INDEX dtypes.i32 [1845, 48]
+1847 Ops.CAST dtypes.f32 [1846] dtypes.f32
+1848 Ops.ADD dtypes.f32 [1831, 1847]
+1849 Ops.STORE dtypes.void [1762, 1848]
+1850 Ops.END dtypes.void [1849, 420]
+1851 Ops.AFTER dtypes.f32 [742, 1850]
+1852 Ops.SINK dtypes.void [1851] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST)),))
+1853 Ops.PARAM dtypes.i32 [779] ParamArg(slot=0, dtype=dtypes.i32)
+1854 Ops.RANGE dtypes.weakint [779] (AxisType.WEAK, 0)
+1855 Ops.INDEX dtypes.i32 [1853, 1854]
+1856 Ops.PARAM dtypes.i32 [779] ParamArg(slot=1, dtype=dtypes.i32)
+1857 Ops.INDEX dtypes.i32 [1856, 1854]
+1858 Ops.PARAM dtypes.i32 [439] ParamArg(slot=2, dtype=dtypes.i32)
+1859 Ops.MUL dtypes.weakint [1854, 75]
+1860 Ops.ADD dtypes.weakint [1859, 46]
+1861 Ops.INDEX dtypes.i32 [1858, 1860]
+1862 Ops.TRUNCDIV dtypes.i32 [1857, 1861]
+1863 Ops.STORE dtypes.void [1855, 1862]
+1864 Ops.END dtypes.void [1863, 1854]
+1865 Ops.SINK dtypes.void [1864] KernelInfo(opts_to_apply=(Opt(op=OptOps.PADTO, axis=0, arg=16), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST))))
+1866 Ops.MUL dtypes.weakint [493, 197]
+1867 Ops.ADD dtypes.weakint [1866, 482]
+1868 Ops.INDEX dtypes.f32 [214, 1867]
+1869 Ops.PARAM dtypes.i32 [448] ParamArg(slot=1, dtype=dtypes.i32)
+1870 Ops.INDEX dtypes.i32 [1869, 493]
+1871 Ops.CMPEQ dtypes.bool [656, 1870]
+1872 Ops.MUL dtypes.weakint [65, 197]
+1873 Ops.ADD dtypes.weakint [1872, 482]
+1874 Ops.INDEX dtypes.f32 [10, 1873]
+1875 Ops.WHERE dtypes.f32 [1871, 1874, 262]
+1876 Ops.REDUCE dtypes.f32 [1875, 65] (Ops.ADD, 0)
+1877 Ops.STORE dtypes.void [1868, 1876]
+1878 Ops.END dtypes.void [1877, 493, 482]
+1879 Ops.SINK dtypes.void [1878] KernelInfo()
+1880 Ops.INDEX dtypes.f32 [762, 493]
+1881 Ops.ADD dtypes.weakint [1866, 198]
+1882 Ops.INDEX dtypes.f32 [216, 1881]
+1883 Ops.MUL dtypes.f32 [1882, 1882]
+1884 Ops.REDUCE dtypes.f32 [1883, 198] (Ops.ADD, 0)
+1885 Ops.CONST dtypes.weakfloat [] 0.125
+1886 Ops.MUL dtypes.f32 [1884, 1885]
+1887 Ops.ADD dtypes.f32 [1886, 1344]
+1888 Ops.SQRT dtypes.f32 [1887]
+1889 Ops.RECIP dtypes.f32 [1888]
+1890 Ops.STORE dtypes.void [1880, 1889]
+1891 Ops.END dtypes.void [1890, 493]
+1892 Ops.SINK dtypes.void [1891] KernelInfo()
+1893 Ops.SINK dtypes.void [44] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL, True)),))
+1894 Ops.SINK dtypes.void [44] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),))
+1895 Ops.SINK dtypes.void [71] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)),))
+1896 Ops.SINK dtypes.void [116] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST))))
+1897 Ops.SINK dtypes.void [116] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST))))
+1898 Ops.SINK dtypes.void [152] KernelInfo(opts_to_apply=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),))
+1899 Ops.SINK dtypes.void [116] KernelInfo(opts_to_apply=())
+1900 Ops.SINK dtypes.void [14] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL))))
+1901 Ops.SINK dtypes.void [740] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),))
+1902 Ops.SINK dtypes.void [760] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST))))
+1903 Ops.SINK dtypes.void [771] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),))
+1904 Ops.SINK dtypes.void [795] KernelInfo(opts_to_apply=())
+1905 Ops.SINK dtypes.void [856] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST))))
+1906 Ops.SINK dtypes.void [861] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST))))
+1907 Ops.SINK dtypes.void [658] KernelInfo(opts_to_apply=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),))
+1908 Ops.SINK dtypes.void [152] KernelInfo(opts_to_apply=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=4, arg=(2, AxisType.UPCAST))))
+1909 Ops.SINK dtypes.void [15, 31, 45, 54, 59, 72, 104, 117, 136, 153, 166, 174, 188, 196, 213, 232, 236, 268, 276, 285, 293, 303, 317, 328, 337, 345, 356, 366, 389, 403, 436, 477, 502, 506, 515, 526, 531, 559, 578, 601, 615, 620, 633, 643, 654, 659, 713, 724, 730, 741, 761, 772, 796, 804, 810, 819, 828, 844, 857, 862, 868, 872, 878, 899, 906, 918, 930, 938, 965, 1018, 1052, 1062, 1075, 1085, 1097, 1104, 1109, 1117, 1135, 1149, 1159, 1160, 1167, 1173, 1179, 1183, 1195, 1200, 1208, 1212, 1218, 1289, 1297, 1306, 1314, 1350, 1370, 1419, 1431, 1443, 1454, 1457, 1471, 1481, 1499, 1533, 1542, 1547, 1550, 1556, 1578, 1590, 1594, 1600, 1615, 1633, 1637, 1645, 1657, 1676, 1695, 1719, 1761, 1773, 1783, 1787, 1793, 1802, 1808, 1818, 1830, 1852, 1865, 1879, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908]
 

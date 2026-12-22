@@ -121,10 +121,11 @@ val full_rewrite_to_sink :
     decomposed ({!Decomp_op.late_patterns}, {!Transcendental.val-patterns}).
 
     When the setting {!Setting.spec} is [1] or more, [ast] is checked against
-    {!Spec.tensor} and the result against {!Spec.program}; when {!Setting.dbgtv}
-    is not empty, a result that fails is first printed on standard output
-    ({!Uir.render}). When {!Setting.debug} is [5] or more, [ast] is printed so
-    before it is lowered.
+    {!Spec.tensor} and the result against {!Spec.program}, and a load of storage
+    that the kernel makes is refused if it follows no write of it
+    ({!Order.check}); when {!Setting.dbgtv} is not empty, a result that fails is
+    first printed on standard output ({!Uir.render}). When {!Setting.debug} is
+    [5] or more, [ast] is printed so before it is lowered.
 
     Once its workgroup barriers are placed, the kernel is checked
     ({!Uniform.check}) whatever the setting {!Setting.spec}: a barrier or a

@@ -127,6 +127,40 @@ let outermost around u other =
   let own = List.filter is_own (around u) in
   List.filter (fun e -> not (List.exists is_own (around e))) own
 
+(* Lost orders *)
+
+let is_own u = is Op.Buffer u || is Op.Alloc u
+
+let check sink =
+  let nodes = toposort ~calls:Skip sink in
+  if List.exists is_own nodes then begin
+    let writers = Uniform.writers nodes and around = loops_around nodes in
+    let check_load load b =
+      let writes = Tbl.listed writers b in
+      (* The loops around a load take longer to find: few loads need them. *)
+      let follows =
+        List.exists (reaches ~calls:Skip load) writes
+        || List.exists (starts_after around load) writes
+      in
+      if not follows then
+        Ops.refuse sink
+          "a load of its own %d %s in %s follows no write of them: either the \
+           kernel never writes them, or a pass lost the write"
+          (max_numel b)
+          (repr_dtype (dtype b))
+          (match addrspace b with
+          | Some Dtype.Reg -> "registers"
+          | Some Dtype.Local -> "shared memory"
+          | _ -> "memory")
+    in
+    let visit u =
+      if is Op.Load u then
+        List.iter (check_load u)
+          (List.filter is_own (Uniform.storages (nth u 0)))
+    in
+    List.iter visit nodes
+  end
+
 (* Order *)
 
 (* The address [at] known only after [deps]. *)

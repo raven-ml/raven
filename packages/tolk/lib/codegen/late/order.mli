@@ -17,6 +17,20 @@
     but an instruction ({!Isa}) is neither, and stands wherever its dependencies
     leave it. *)
 
+val check : Ops.t -> unit
+(** [check sink] raises [Invalid_argument], naming the kernel [sink] and the
+    storage, if a load of storage that [sink] makes comes after no write of it.
+    Such storage holds nothing before its first write, so either [sink] never
+    writes what it reads, or a pass lost the {!Op.After} of the write that the
+    load follows, and the write with it where nothing else held it. A load comes
+    after what it depends on, as {!loads_first} says. The writes are those of
+    {!Uniform.writers}.
+
+    A load that follows one write and lost another passes, and so does any load
+    of a parameter, which has a value from before. A load is refused too if its
+    only write has folded away, under a gate that never holds, and the load has
+    not. *)
+
 val loads_first : Ops.t -> Ops.t
 (** [loads_first sink] is the kernel [sink] with each store run after the loads
     of its storage that do not depend on it: such a load reads what was there
@@ -34,6 +48,8 @@ val loads_first : Ops.t -> Ops.t
 
     A load whose {!Op.After} of a store was lost is taken for one that comes
     before it, and reads the old value: nothing here tells the two apart.
+    {!check} does where the storage is the kernel's own and the load follows no
+    other write of it.
 
     Accesses of two parameters are taken to be of two storages, and only
     [sink]'s own loads and stores count, not what a call or its body does to a

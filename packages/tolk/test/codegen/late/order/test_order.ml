@@ -170,14 +170,13 @@ let ordered =
 let copy ?(deps = []) () =
   Ops.end_ (store ~value:(load (Ops.after a deps) i) b i) [ i ]
 
-let fill () = Ops.end_ (store a j) [ j ]
+let fill ?(into = a) () = Ops.end_ (store into j) [ j ]
 
-(* The loop [k], whose trip copies from [A] into [B] in two loops, in no
-   order. *)
-let copies_in k =
+(* The loop [k], whose trip copies [from] into [B] in two loops, in no order. *)
+let copies_in ?(from = a) k =
   let read range at =
     Ops.end_
-      (store ~value:(load a range) b O.((k * i32 4) + range + i32 at))
+      (store ~value:(load from range) b O.((k * i32 4) + range + i32 at))
       [ range ]
   in
   Ops.end_ (Ops.group [ read (range 4 3) 0; read (range 4 4) 32 ]) [ k ]
@@ -398,4 +397,48 @@ let random =
         sound;
     ]
 
-let () = exit (run "Tolk.Order" [ pairs; ordered; loops; random ])
+(* Lost orders *)
+
+let refused sub k =
+  raises_match (Exn.invalid_arg ~sub) (fun () -> Order.check (kernel k))
+
+let lost =
+  let start = store register (i32 0) in
+  let started = Ops.after register [ start ] in
+  let total x = store a (i32 0) ~value:x in
+  let of_registers =
+    "kernel k: a load of its own 64 dtypes.f32 in registers follows no write"
+  in
+  group "a load of the kernel's own storage"
+    [
+      test "follows a store of it" (fun () ->
+          Order.check (kernel [ total (load started (i32 0)) ]));
+      test "is refused where it lost that store" (fun () ->
+          refused of_registers [ start; total (load register (i32 0)) ]);
+      test "names memory that a workgroup shares" (fun () ->
+          let shared =
+            Shape.placeholder ~slot:2 ~addrspace:Local [ 8 ] Dtype.Int32
+          in
+          let set = Ops.store (Ops.index shared [ i32 0 ]) (i32 1) in
+          refused "its own 8 dtypes.i32 in shared memory"
+            [ set; total (Ops.cast (load shared (i32 0)) Float32) ]);
+      test "follows a store that its place is after" (fun () ->
+          let place = Ops.after (i32 0) [ start ] in
+          Order.check (kernel [ total (load register place) ]));
+      test "follows a store that a loop around it starts after" (fun () ->
+          let bound = Ops.after (i32 4) [ fill ~into:register () ] in
+          let k = Ops.range ~dtype:Int32 (Sym bound) [ 2 ] in
+          Order.check (kernel [ copies_in ~from:register k ]));
+      test "is refused in a loop that starts after no store" (fun () ->
+          refused of_registers
+            [ fill ~into:register (); copies_in ~from:register (range 4 2) ]);
+      test "is not served by a store of other storage" (fun () ->
+          let other = Ops.after register [ store b (i32 0) ] in
+          refused of_registers [ start; total (load other (i32 0)) ]);
+      test "is refused where the kernel holds no store" (fun () ->
+          refused of_registers [ total (load register (i32 0)) ]);
+      test "may be of a parameter that nothing writes" (fun () ->
+          Order.check (kernel [ start; total (load b (i32 0)) ]));
+    ]
+
+let () = exit (run "Tolk.Order" [ pairs; ordered; loops; random; lost ])
