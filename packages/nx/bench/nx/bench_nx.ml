@@ -172,11 +172,11 @@ let small_rows =
 
 (* Elementwise operations of one element to past the caches: an add at float32,
    float16 and bfloat16, a where, host creations (a fill and a range), adds of a
-   transposed operand, of a row broadcast along a matrix and of one element a
-   row broadcast along each row of a batch of 8 x 512 x 512, a where between two
-   such operands, as the derivative of a maximum along each row takes, and a
-   float64 pow of 16K elements, a costly kind whose threads follow its call's
-   price. *)
+   transposed operand, of a row broadcast along a matrix, of one point of three
+   coordinates broadcast along 4K and of one element a row broadcast along each
+   row of a batch of 8 x 512 x 512, a where between two such operands, as the
+   derivative of a maximum along each row takes, and a float64 pow of 16K
+   elements, a costly kind whose threads follow its call's price. *)
 let elementwise_rows =
   let m = 1 lsl 20 in
   let sizes = [ (1, "1"); (4096, "4K"); (m, "1M") ] in
@@ -215,6 +215,10 @@ let elementwise_rows =
         Thumper.bench_with_setup "add-f32-1M-broadcast"
           ~setup:(fun () -> (square (), filled D.Float32 [| 1024 |] 1.))
           (fun (x, row) -> Nx.add x row);
+        Thumper.bench_with_setup "add-f32-4Kx3-point"
+          ~setup:(fun () ->
+            (filled D.Float32 [| 4096; 3 |] 1., filled D.Float32 [| 3 |] 1.))
+          (fun (x, point) -> Nx.add x point);
         Thumper.bench_with_setup "add-f32-8x512x512-lanes"
           ~setup:(fun () ->
             (filled D.Float32 [| 8; 512; 512 |] 1.,
