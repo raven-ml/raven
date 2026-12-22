@@ -99,6 +99,10 @@
     A second {!Region.deregister} or {!Qp.destroy} calls nothing and returns
     what the first returned, and a second {!val-close} does nothing.
 
+    A child of [fork] must not use its parent's NICs or their objects. A
+    {!val-close} of one there raises [Invalid_argument] and leaves the NIC to
+    the parent.
+
     {1:references References}
 
     - InfiniBand Trade Association. {e InfiniBand Architecture Specification},

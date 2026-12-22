@@ -265,7 +265,12 @@ let finish h ~failed =
       Lock.give h.lock;
       reraise e
 
-let stop h = finish h ~failed:false
+(* A child of fork inherits its parent's hold, whose function its parent still
+   runs. *)
+let stop h =
+  if h.pid <> Unix.getpid () then
+    invalid_argf "Driver.stop: %s was opened by another process" h.bus;
+  finish h ~failed:false
 
 let set_stop h stop =
   Lock.protect h.lock @@ fun () ->

@@ -2752,7 +2752,8 @@ let exit_holding = "--exit-holding"
 (* Opens the three GPUs of the tree [root], each starting with its bus mastering
    on and a stop that prints its bus and whether it still masters the bus: GPU
    0's stop raises instead, and GPU 2 is stopped before the exit. It forks a
-   child that exits, then exits. *)
+   child that stops GPU 1, prints on standard error the [Invalid_argument] that
+   raises, and exits, then exits. *)
 let exit_holding_gpus root =
   let g = gpus () and m = Machine.at root in
   let open_ i stop =
@@ -2771,10 +2772,12 @@ let exit_holding_gpus root =
     `Clean
   in
   ignore (open_ 0 (fun _ () -> failwith "a driver bug"));
-  ignore (open_ 1 prints);
+  let gpu_1 = open_ 1 prints in
   stop (open_ 2 prints);
   (match Unix.fork () with
-  | 0 -> exit 0
+  | 0 ->
+      (try stop gpu_1 with Invalid_argument why -> prerr_endline why);
+      exit 0
   | child -> ignore (Unix.waitpid [] child));
   exit 0
 
@@ -2822,6 +2825,8 @@ let test_exit () =
   equal ~msg:"stopped, once each, still mastering" (list string)
     [ "stopped 0000:c3:00.0 mastering"; "stopped 0000:43:00.0 mastering" ]
     out;
+  contains ~msg:"the child's stop"
+    ~sub:"Driver.stop: 0000:43:00.0 was opened by another process" err;
   contains ~msg:"the stop that raised"
     ~sub:"stopping 0000:03:00.0 at exit: Failure(\"a driver bug\")" err
 
@@ -2841,7 +2846,7 @@ let exits =
       test
         "a process that exits stops each GPU it holds once, before its bus \
          mastering is turned off, past a stop that raises, and its forked \
-         child stops none"
+         child stops none, asked to or not"
         test_exit;
       test
         "a process that exits inside a lock that no stop takes stops every \

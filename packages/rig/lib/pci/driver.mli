@@ -213,14 +213,16 @@ val stop : hold -> [ `Stopped | `Unknown ]
     be opened again, and its
     next open renews it if the driver's stop returned [`Lost] or [`Unknown].
     [stop h] is [`Unknown] iff the driver's stop returned [`Unknown], and
-    [`Stopped] otherwise. Later calls
-    return what the first returned and call no driver's stop, and a call while
-    another runs waits for it and returns the same. An exception raised by the
-    driver's stop passes through, and the function is lost. Where another
-    exception ended the first call before the driver's release returned, as
-    one from a callback inside a lock of this library's on the same thread
-    does, the next call makes the releases it had not finished. A device
-    calls [stop] once its work is done or lost. *)
+    [`Stopped] otherwise. Later calls return what the first returned and call no
+    driver's stop, and a call while another runs waits for it and returns the
+    same. An exception raised by the driver's stop passes through, and the
+    function is lost. Where another exception ended the first call before the
+    driver's release returned, as one from a callback inside a lock of this
+    library's on the same thread does, the next call makes the releases it had
+    not finished. A device calls [stop] once its work is done or lost.
+
+    Raises [Invalid_argument], having changed nothing, in a child of [fork] if
+    its parent opened [h]: the function is still the parent's. *)
 
 val halted : hold -> bool
 (** [halted h] is [true] iff the function [h] holds was released and masters
