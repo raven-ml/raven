@@ -12066,13 +12066,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   once. `x86/sin_wide` measures it: 1.2 times as long listed half after half,
   though tinygrad's order holds 101 values of lanes for 16 registers.
 
-  Both numbers are measured on x86-64, a Core Ultra 5 235, and untimed on arm64.
-  Over 139 kernels with inputs of floats and one long block that spills,
-  tinygrad's order pays from 300 to 400 instructions. 512 is above that: it
-  leaves those kernels 1.8% behind the better order of each, where a bound of
-  300 to 400 leaves 1.4 to 1.6%. The 8 values are fitted to one kernel,
-  `x86/decode_2_bits`, which takes 1.3 times as long in tinygrad's order. Of 13
-  others past that limit, ten would gain without it.
+  Both numbers are measured on x86-64, a Core Ultra 5 235, and untimed on arm64
+  and on riscv64 with vectors. Over 139 kernels with inputs of floats and one
+  long block that spills, tinygrad's order pays from 300 to 400 instructions. 512
+  is above that: it leaves those kernels 1.8% behind the better order of each,
+  where a bound of 300 to 400 leaves 1.4 to 1.6%. The 8 values are fitted to one
+  kernel, `x86/decode_2_bits`, which takes 1.3 times as long in tinygrad's order.
+  Of 13 others past that limit, ten would gain without it.
+
+  On riscv64 with vectors, a bound of 512 instructions in place of 640 lines
+  changes 522 of 25,038 recorded kernels: 338 list shorter, 4 as long and 180
+  longer, the worst 2.65 times. A vector there is moved to or from the stack at
+  an address in a register, which takes three instructions past 2 KiB. Without
+  vectors, riscv64 states no registers, and every block is listed by need.
 - **Pinned by:** the Linearizer suite, `by_need`.
 
 ## D569. Where instructions are selected, a division by a power of two is a product

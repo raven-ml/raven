@@ -215,9 +215,10 @@ let is_bound u =
    that it holds at once.
 
    Both bounds are measured, on x86-64 alone (a Core Ultra 5 235), and untimed
-   on arm64. That order pays from 300 to 400 instructions; [window] is above
-   that. A block that holds more than [files] values for each register is listed
-   by need, for one kernel that is slower otherwise. *)
+   on arm64 and on riscv64 with vectors. That order pays from 300 to 400
+   instructions; [window] is above that. A block that holds more than [files]
+   values for each register is listed by need, for one kernel that is slower
+   otherwise. *)
 let window = 512
 let files = 8
 
