@@ -118,69 +118,6 @@ let vectors lines =
   in
   List.fold_left highest 0 lines
 
-(* Waits *)
-
-(* What lines may leave unfinished, by what says that it is over: a counter for
-   each of the first three, a field of [s_wait_alu] for each of the next, and
-   for sums, that any other vector line has started. *)
-type queue =
-  | Loads
-  | Accesses (* Of shared memory. *)
-  | Scalar_loads
-  | Scalar_results
-  | Mask_results
-  | Vcc_results
-  | Sums
-
-let queues =
-  [
-    Loads;
-    Accesses;
-    Scalar_loads;
-    Scalar_results;
-    Mask_results;
-    Vcc_results;
-    Sums;
-  ]
-
-(* Whether its lines are over in their order. *)
-let is_ordered = function Loads | Accesses -> true | _ -> false
-
-(* The registers of [writes] that a line of [time] leaves in a queue, or [None]
-   if it does not join it. *)
-let left_in queue time writes ~is_read =
-  let some = function [] -> None | registers -> Some registers in
-  let is_vcc n = n / 2 = vcc / 2 in
-  match (time, queue) with
-  | Load, Loads | Shared, Accesses | Scalar_load, Scalar_loads | Product, Sums
-    ->
-      Some writes
-  | Scalar, Scalar_results -> some (List.filter is_read writes)
-  | Vector, (Mask_results | Vcc_results) ->
-      let is_of_queue n = is_read n && is_vcc n = (queue = Vcc_results) in
-      some (List.filter is_of_queue writes)
-  | _ -> None
-
-(* Whether a line of [time] waits for the register [n] that an earlier one left
-   in a queue. The processor itself has a memory line wait for the scalars of
-   its address, and a scalar line for what vector lines write. *)
-let is_due time ~reads ~writes n = function
-  | Loads | Accesses | Scalar_loads ->
-      List.mem_assoc n reads || List.mem_assoc n writes
-  | Scalar_results ->
-      (is_computed time || time = Scalar) && List.mem_assoc n reads
-  | Mask_results | Vcc_results -> is_computed time && List.mem_assoc n reads
-  | Sums ->
-      let is_factor = function r, Factor _ -> r = n | _ -> false in
-      List.exists is_factor reads
-
-(* Whether nothing in a queue is unfinished once a line of [time] has
-   started. *)
-let ends time = function
-  | Sums -> is_computed time
-  | Loads | Accesses -> time = Barrier
-  | _ -> false
-
 (* Encoding *)
 
 (* What a source names in place of a register: the integers from -16 to 64, and
@@ -968,36 +905,83 @@ module Make () : S = struct
 
   (* Settling *)
 
+  (* What says that lines are over: a counter of those that are not, a field of
+     [s_wait_alu], whose ones wait for nothing, or that another vector line has
+     started. *)
+  type over = Counter of row | Field of int | Next_vector
+
+  (* A line's time, and the registers that it reads and that it writes. *)
+  type use = time * (int * kind) list * (int * kind) list
+
+  (* The lines of [time] that may be unfinished. *)
+  type queue = {
+    time : time;
+    over : over;
+    is_ordered : bool; (* Whether they are over in their order. *)
+    keeps : int -> bool;
+        (* Which registers that they write may be waited for. *)
+    is_due : use -> int -> bool; (* Whether a line waits for one of these. *)
+    ends : time -> bool; (* Whether all are over once a line starts. *)
+  }
+
+  (* The processor itself has a memory line wait for the scalars of its address,
+     and a scalar line for what vector lines write. *)
+  let queues ~is_read =
+    let any _ = true and none _ = false in
+    let is_vcc n = n / 2 = vcc / 2 in
+    let touches (_, reads, writes) n =
+      List.mem_assoc n reads || List.mem_assoc n writes
+    in
+    let computes_on (time, reads, _) n =
+      is_computed time && List.mem_assoc n reads
+    in
+    let computes_on_scalar ((time, reads, _) as use) n =
+      computes_on use n || (time = Scalar && List.mem_assoc n reads)
+    in
+    let multiplies (_, reads, _) n =
+      let is_factor = function r, Factor _ -> r = n | _ -> false in
+      List.exists is_factor reads
+    in
+    let queue ?(is_ordered = false) ?(keeps = any) ?(ends = none) time over
+        is_due =
+      { time; over; is_ordered; keeps; is_due; ends }
+    in
+    let accesses = queue ~is_ordered:true ~ends:(( = ) Barrier) in
+    let is_mask n = is_read n && not (is_vcc n) in
+    let is_read_vcc n = is_read n && is_vcc n in
+    [
+      accesses Load (Counter wait_loads) touches;
+      accesses Shared (Counter wait_shared) touches;
+      queue Scalar_load (Counter wait_scalar_loads) touches;
+      queue Scalar (Field 0x0001) computes_on_scalar ~keeps:is_read;
+      queue Vector (Field 0x0002) computes_on ~keeps:is_read_vcc;
+      queue Vector (Field 0x0e00) computes_on ~keeps:is_mask;
+      queue Product Next_vector multiplies ~ends:is_computed;
+    ]
+
   (* The most that a wait may leave in a queue: its field has 6 bits, and 63
      there waits for nothing. *)
   let most_left = 62
 
   (* Lines that wait until each queue has no more than it is given with. *)
   let waits left =
-    let counted =
-      [
-        (Loads, wait_loads);
-        (Accesses, wait_shared);
-        (Scalar_loads, wait_scalar_loads);
-      ]
+    let count (queue, n) =
+      match queue.over with
+      | Counter row -> Some (Ins (row, [ Immediate (min n most_left) ]))
+      | Field _ | Next_vector -> None
     in
-    (* The fields of [s_wait_alu], whose ones wait for nothing. *)
-    let fields =
-      [
-        (Scalar_results, 0x0001); (Vcc_results, 0x0002); (Mask_results, 0x0e00);
-      ]
+    let clear bits (queue, _) =
+      match queue.over with
+      | Field field -> bits land lnot field
+      | Counter _ | Next_vector -> bits
     in
-    let count (queue, row) =
-      let wait n = Ins (row, [ Immediate (min n most_left) ]) in
-      Option.map wait (List.assoc_opt queue left)
+    let bits = List.fold_left clear 0xffff left in
+    let is_next (queue, _) =
+      match queue.over with Next_vector -> true | Counter _ | Field _ -> false
     in
-    let clear bits (queue, field) =
-      if List.mem_assoc queue left then bits land lnot field else bits
-    in
-    let bits = List.fold_left clear 0xffff fields in
-    List.filter_map count counted
+    List.filter_map count left
     @ (if bits = 0xffff then [] else [ Ins (wait_computed, [ Immediate bits ]) ])
-    @ if List.mem_assoc Sums left then [ Ins (nop, []) ] else []
+    @ if List.exists is_next left then [ Ins (nop, []) ] else []
 
   (* A barrier lets no thread pass before the others' accesses are made. *)
   let before_barrier =
@@ -1006,7 +990,6 @@ module Make () : S = struct
       [ wait_loads; wait_stores; wait_shared ]
 
   let settle lines =
-    let is_read = read_by_vectors lines in
     (* Each queue has the registers of the lines in it, the newest first. A wait
        for one leaves the lines newer than it, or none where they are over in
        any order. *)
@@ -1014,11 +997,11 @@ module Make () : S = struct
       match List.find_index (List.exists (fun n -> is_due n queue)) lines with
       | None -> ((queue, lines), None)
       | Some newer ->
-          let left = if is_ordered queue then newer else 0 in
+          let left = if queue.is_ordered then newer else 0 in
           ((queue, List.take left lines), Some (queue, left))
     in
     let settle_line unfinished line =
-      let time, reads, writes =
+      let ((time, _, writes) as use) =
         match line with
         | Mark _ | Align _ | Data _ -> (Jump, [], [])
         | Ins ((row : row), args) ->
@@ -1028,19 +1011,22 @@ module Make () : S = struct
             (time, reads, writes)
       in
       (* Any line may come after a label or a jump. *)
-      let is_due n queue = time = Jump || is_due time ~reads ~writes n queue in
+      let is_due n queue = time = Jump || queue.is_due use n in
       let unfinished, left = List.split (List.map (wait is_due) unfinished) in
       let add (queue, lines) =
-        let lines = if ends time queue then [] else lines in
-        match left_in queue time (List.map fst writes) ~is_read with
-        | None -> (queue, lines)
-        | Some [] when lines = [] -> (queue, [])
-        | Some registers -> (queue, registers :: lines)
+        let lines = if queue.ends time then [] else lines in
+        let kept = List.filter queue.keeps (List.map fst writes) in
+        (* A line that keeps none is still one of a counter's. *)
+        let is_counted = queue.is_ordered && lines <> [] in
+        if time = queue.time && (kept <> [] || is_counted) then
+          (queue, kept :: lines)
+        else (queue, lines)
       in
       let before = if time = Barrier then before_barrier else [] in
       ( List.map add unfinished,
         waits (List.filter_map Fun.id left) @ before @ [ line ] )
     in
+    let queues = queues ~is_read:(read_by_vectors lines) in
     let empty = List.map (fun queue -> (queue, [])) queues in
     Settled (List.concat (snd (List.fold_left_map settle_line empty lines)))
 
