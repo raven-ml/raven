@@ -32,6 +32,10 @@ val split : Ops.t -> Ops.t
     each more would double the stores, and what they compute alike. A load that
     either store must wait for ({!Order.loads_first}) runs before both.
 
+    What may trap keeps the guard that its own operands state, unless a branch
+    that is made holds it: no side is chosen in the place or the gate of a load,
+    nor in the operands of an integer quotient or remainder.
+
     A gate is a conjunction of clauses. The stores of one loop that run as often
     and under the same clauses share a branch, unless something that runs on
     every trip must stand between them. Clauses that gate every effect of a loop

@@ -114,6 +114,23 @@ let gated =
 (* [on] where a row's element is below 1, and [off] elsewhere. *)
 let chosen on off = Ops.where in_row on off
 
+(* [x] by a row's [a], or a cell's work in the rows where that is 0. *)
+let divided op =
+  let by = read a i in
+  Ops.where (Ops.eq by zero)
+    (busy (read b cell) j)
+    (Ops.alu (read b i) op [ by ])
+
+let divided_as op r i k =
+  let by = r.a.(i) in
+  if by = 0 then busied r.b.(k) (k mod width) else op r.b.(i) by
+
+(* What a row reads far past the end in the rows left out, where a gate of the
+   row lets it in the others and one of the cell, which never holds, there. *)
+let let_in =
+  let gate = chosen O.(read b i < i32 2) O.(read b cell < i32 (-1)) in
+  read b (if_ gate O.((read a i * i32 cells) + i))
+
 let selections =
   [
     ( "one of two values of a row",
@@ -157,6 +174,26 @@ let selections =
         each_cell (fun i k ->
             r.out.(k) <-
               (if r.a.(i) < 1 then busied r.out.(k) (k mod width) else 0)) );
+    ( "a quotient by what is 0 in the other rows",
+      rowwise [ write out cell (divided Truncdiv) ],
+      fun r -> each_cell (fun i k -> r.out.(k) <- divided_as ( / ) r i k) );
+    ( "a remainder by what is 0 in the other rows",
+      rowwise [ write out cell (divided Truncmod) ],
+      fun r -> each_cell (fun i k -> r.out.(k) <- divided_as ( mod ) r i k) );
+    ( "what a row reads at a place past the end in the others",
+      (let place = O.((read a i * i32 cells) + i) in
+       let x = read b (chosen place j) in
+       rowwise [ write out cell (chosen (busy x j) (i32 5)) ]),
+      fun r ->
+        each_cell (fun i k ->
+            r.out.(k) <-
+              (if r.a.(i) < 1 then busied r.b.(i) (k mod width) else 5)) );
+    ( "what a row's gate lets it read, and a cell's gate in the others",
+      rowwise [ write out cell (chosen (busy let_in j) (i32 5)) ],
+      fun r ->
+        each_cell (fun i k ->
+            let x = if r.b.(i) < 2 then r.b.(i) else 0 in
+            r.out.(k) <- (if r.a.(i) < 1 then busied x (k mod width) else 5)) );
   ]
 
 (* The sum of [x] over [loop] in the buffer [acc], started in the loops
@@ -391,6 +428,9 @@ let around =
     shape "a selection that a loop changes stays"
       (let x = read b cell in
        rowwise [ write out cell (Ops.where in_cell (busy x j) zero) ])
+      ~branches:0 ~gates:0 any;
+    shape "a selection of the place that a load reads stays"
+      (rowwise [ write out cell (read b (chosen (busy j cell) j)) ])
       ~branches:0 ~gates:0 any;
     shape "a selection that leaves out little stays"
       (rowwise [ write out cell (chosen (read b cell) zero) ])

@@ -283,8 +283,15 @@ let condition w =
   let c = nth w 0 in
   Option.value (Lanes.uniform c) ~default:c
 
+(* Whether [u] may stop the process where it runs: a load by its place, and an
+   integer quotient or remainder by its divisor. *)
+let may_trap u =
+  match op u with Op.Load | Op.Truncdiv | Op.Truncmod -> true | _ -> false
+
 (* [v] where [c] holds, if [holds], or where it does not: each selection by it
-   is one of its sides. *)
+   is one of its sides. What may trap keeps its operands whole, for the
+   selections in them guard it: if it is the same on every trip of the loop, it
+   runs outside the store's branch. *)
 let chosen c ~holds v =
   let made = Tbl.create 64 in
   let rec go u =
@@ -292,7 +299,8 @@ let chosen c ~holds v =
     | Some x -> x
     | None ->
         let x =
-          if is Op.Where u && condition u == c then
+          if may_trap u then u
+          else if is Op.Where u && condition u == c then
             side_of u (go (nth u (if holds then 1 else 2)))
           else
             let srcs = operands u in
@@ -333,6 +341,7 @@ let unswitched readers nodes st =
     in
     List.compare_length_with (List.filter is_skipped values) worthwhile >= 0
   in
+  let selects c = chosen c ~holds:true v != v in
   let both c =
     let store_where gate holds =
       let gates =
@@ -346,7 +355,7 @@ let unswitched readers nodes st =
   let split_along r =
     List.filter (is Op.Where) values
     |> List.map condition |> dedup_nodes
-    |> List.find_opt (fun c -> is_fixed r c && skips_enough r c)
+    |> List.find_opt (fun c -> is_fixed r c && selects c && skips_enough r c)
     |> Option.map (fun c -> (st, both c))
   in
   Option.bind (innermost st) split_along

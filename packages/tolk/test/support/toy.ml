@@ -329,6 +329,10 @@ let int_of = function
   | _ -> wrong "an index or an address is no integer"
 
 let alu op dtype args =
+  (match (op, args) with
+  | (Op.Truncdiv | Op.Truncmod), [ _; `Int d ] when Bigint.sign d = 0 ->
+      wrong "an instruction divides by 0"
+  | _ -> ());
   defined (Ops.exec_alu op dtype (args : Dtype.value list :> Dtype.const list))
 
 let convert ~into from (x : Dtype.value) =

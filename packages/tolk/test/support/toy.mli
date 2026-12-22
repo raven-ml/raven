@@ -86,6 +86,6 @@ val run : ?inputs:(int * Dtype.value array) list -> Ops.t list -> store list
     [lines] is ready for allocation, or allocated and finished.
 
     Raises {!Wrong} if an instruction reads a register, a slot of the frame or
-    storage that nothing wrote, or the flags of another compare than its own, or
-    if an allocated one does not write over the operand it should, or writes
-    over one it should not. *)
+    storage that nothing wrote, or the flags of another compare than its own,
+    divides by 0, or if an allocated one does not write over the operand it
+    should, or writes over one it should not. *)
