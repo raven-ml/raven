@@ -1012,9 +1012,10 @@ let filters (t : header) =
    holds the same value and is not read. *)
 let fill (t : header) ~bytes =
   let s = required t fill_kind "fill value" in
-  need s 0 4 "a fill value message";
+  need s 0 1 "a fill value message";
   if byte s 0 <> 2 then
     Fail.malformedf "fill value message version %d; read is 2" (byte s 0);
+  need s 0 4 "a fill value message";
   if byte s 3 <> 1 then "\000"
   else begin
     need s 4 4 "a fill value message";

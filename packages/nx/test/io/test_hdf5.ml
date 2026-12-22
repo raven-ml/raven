@@ -937,23 +937,9 @@ let largest = 0xffff_ffff
 let opaque = "\x15\000\000\000" ^ le_bytes 4 largest
 let int64_le = "\x10\008\000\000" ^ le_bytes 4 8 ^ le_bytes 2 0 ^ le_bytes 2 64
 
-(* [never_written datatype ~fill n] is a dataset of [n] elements never written,
-   of the fill value of bytes [fill], none for [""], in a file of a few hundred
-   bytes. *)
-let never_written datatype ~fill n =
-  let fill =
-    if fill = "" then "\002\002\002\000"
-    else "\002\002\002\001" ^ le_bytes 4 (String.length fill) ^ fill
-  in
-  let dataset =
-    hdf5_header
-      [
-        (0x01, "\001\001\000\000\000\000\000\000" ^ le_bytes 8 n);
-        (0x03, datatype);
-        (0x05, fill);
-        (0x08, "\003\001" ^ hdf5_undefined ^ le_bytes 8 0);
-      ]
-  in
+(* [linked dataset] is the dataset of object header [dataset], in a file that
+   links it as /x. *)
+let linked dataset =
   let file at =
     hdf5_file ~tail:dataset
       [ link_info; (0x06, "\001\000\001x" ^ le_bytes 8 at) ]
@@ -962,6 +948,23 @@ let never_written datatype ~fill n =
   let path = Io_support.file (file at) in
   let _, ds = Nx_io_unix.load path H.decode |> Result.error_to_failure in
   find ds "/x"
+
+(* [never_written datatype ~fill n] is a dataset of [n] elements never written,
+   of the fill value of bytes [fill], none for [""], in a file of a few hundred
+   bytes. *)
+let never_written datatype ~fill n =
+  let fill =
+    if fill = "" then "\002\002\002\000"
+    else "\002\002\002\001" ^ le_bytes 4 (String.length fill) ^ fill
+  in
+  linked
+    (hdf5_header
+       [
+         (0x01, "\001\001\000\000\000\000\000\000" ^ le_bytes 8 n);
+         (0x03, datatype);
+         (0x05, fill);
+         (0x08, "\003\001" ^ hdf5_undefined ^ le_bytes 8 0);
+       ])
 
 (* [little_heap f] is [f ()], which must take less than 1 MB of the OCaml
    heap. *)
@@ -1567,6 +1570,32 @@ let values =
               greater ~msg:"bytes held, the values among them" int ~than:(6 * n)
                 held;
               less ~msg:"bytes held" int ~than:(12 * n) held);
+      (* FMT3, IV.A.2.f: a fill value message of version 3 is a version and
+         flags, then a value where flag 5 is set. netCDF-4 writes the 2 bytes
+         alone, in an object header of version 2 (IV.A.1.b), which pads none. *)
+      test "a fill value message of version 3 is refused by its version"
+        (fun () ->
+          let message (kind, data) =
+            le_bytes 1 kind ^ le_bytes 2 (String.length data) ^ "\000" ^ data
+          in
+          let messages =
+            String.concat ""
+              (List.map message
+                 [
+                   (0x01, "\002\000\000\000");
+                   (0x03, int64_le);
+                   (0x05, "\003\010");
+                   (0x08, "\003\001" ^ hdf5_undefined ^ le_bytes 8 8);
+                 ])
+          in
+          let header =
+            "OHDR\002\000" ^ le_bytes 1 (String.length messages) ^ messages
+          in
+          let d = linked (header ^ le_bytes 4 (H.lookup3 header)) in
+          match H.values d with
+          | Ok _ -> fail "decoded"
+          | Error m ->
+              contains ~sub:"/x: fill value message version 3; read is 2" m);
       test "the values of no element take no memory for one" (fun () ->
           let d = never_written opaque ~fill:"" 0 in
           let (Nx.P x) = little_heap (fun () -> H.values d) in
