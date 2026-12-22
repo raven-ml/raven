@@ -665,9 +665,9 @@ let law_budget ?only c =
    GPU. *)
 let test_last_panel (D.Any d) =
   List.iter
-    (fun (m, n) ->
-      let what = strf "%s %d x %d" (D.name d) m n in
-      let x = A.Any (A.create Rig.host d (Iarray.of_array [| m; n |])) in
+    (fun (nb, m, n) ->
+      let what = strf "%d of %s %d x %d" nb (D.name d) m n in
+      let x = A.Any (A.create Rig.host d (Iarray.of_array [| nb; m; n |])) in
       let ls = launches (Qr Reduced) [| x |] in
       greater ~msg:(what ^ ": launches") int ~than:0 (Array.length ls);
       Array.iter
@@ -677,7 +677,17 @@ let test_last_panel (D.Any d) =
                ~threads:(K.threads l.kernel) ~groups:l.groups
                ~resident:l.resident l.cost))
         ls)
-    [ (1666, 1665); (2370, 2369); (2408, 2408); (2409, 2408); (3001, 3000) ]
+    [
+      (1, 1665, 1665);
+      (1, 1666, 1665);
+      (1, 2370, 2369);
+      (1, 2408, 2408);
+      (3, 2408, 2408);
+      (1, 2409, 2408);
+      (3, 2409, 2408);
+      (1, 5001, 5000);
+      (1, 10001, 10000);
+    ]
 
 (* Panels past their old limits
 
