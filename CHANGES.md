@@ -1019,8 +1019,8 @@ from the container's header, and allocates nothing but its result. Every format
 decodes this way. Deflate, zlib, gzip and Zstandard also have a `decoder` and
 an `encoder`, which take input in steps for a stream whose size is not known,
 and LZ4 and Snappy take whole buffers only. A deflate, zlib, gzip, Zstandard,
-LZ4 or Snappy call releases the domain lock once it has done 4 to 16 KiB of
-work.
+LZ4 or Snappy call releases the domain lock before it has done 288 KiB of work,
+and holds it when it does less than 4 KiB.
 
 `lz` also distributes `lz.bytesrw`, an optional sub-library that wraps the
 `Gzip`, `Zlib`, `Deflate` and `Zstd` decoders and encoders as bytesrw filters.

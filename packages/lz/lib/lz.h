@@ -97,7 +97,12 @@
    LZ_WORK_SPAN bytes of output and the code or sequence they end in; a
    step's copy of its input into its window. So a call holds the lock for
    at most its threshold's work and one such unit, and a call whose last
-   unit brings its work to the threshold holds it to its end.
+   unit brings its work to the threshold holds it to its end. The most is
+   about 268 KiB, in a Zstandard decode: under its threshold of 8 KiB, under
+   4 KiB unreported, then a raw block, read and written. A Snappy decode's
+   is 256 KiB: LZ_WORK_SPAN bytes written by copies of 1 byte that take 5
+   each, then a literal just under LZ_WORK_SPAN. lz.mli promises 288 KiB,
+   and no release under 4 KiB, the least threshold.
 
    A streaming decoder's buffer
 

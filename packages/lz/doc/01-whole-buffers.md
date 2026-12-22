@@ -272,12 +272,12 @@ not run two in parallel when one writes a buffer the other reads or
 writes, and must not, from another domain or thread, read or write a
 buffer a call writes, or write one a call reads (the preamble of
 [`lz.mli`](../lib/lz.mli)). A decode or an encode releases the domain
-lock once its work, the bytes a decode has read and written or the input
-an encode has compressed, reaches its format's threshold, 4 to 16 KiB,
-and keeps it released for the rest of the call. The domain's other
-threads then run, and a minor collection, which stops every domain, need
-not wait for the call. A decode or an encode that does less holds the
-lock throughout (the Buffers and the domain lock section of
+lock before it has done 288 KiB of work, the bytes a decode has read and
+written or the input an encode has compressed, and keeps it released for
+the rest of the call. The domain's other threads then run, and a minor
+collection, which stops every domain, need not wait for the call. A
+decode or an encode of less than 4 KiB of work holds the lock throughout
+(the Buffers and the domain lock section of
 [`lz.mli`](../lib/lz.mli)). This program decodes four pages on four
 domains:
 

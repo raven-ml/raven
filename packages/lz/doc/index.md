@@ -4,9 +4,8 @@ lz compresses and decompresses bytes from OCaml: deflate with its zlib and
 gzip wrappers, Zstandard, LZ4 and Snappy, TIFF's LZW, LZF, and CRC-32.
 Its formats are written in C inside the library, so a program needs no
 system zlib or libzstd. Its calls read and write byte bigarrays, whose bytes the
-collector never moves, so a decode or an encode that has done its
-format's threshold of work, 4 to 16 KiB, lets the domain's other threads
-run during the rest of it (the Buffers and the domain lock section of
+collector never moves, so a long decode or encode lets the domain's other
+threads run during most of it (the Buffers and the domain lock section of
 [`lz.mli`](../lib/lz.mli)).
 
 A program uses lz in one of two ways. A *whole-buffer* call is given all
