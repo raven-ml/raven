@@ -359,64 +359,53 @@
 
 (** {1:sorting Sorts and numbering}
 
-    [sort] and [unique] compute every dtype, layout, direction and number of
-    kept elements, and keys of any number of columns, within the bounds
-    below. Both use only integer arithmetic, so their results are the
-    contract's exact ones.
+    [sort] and [unique] compute every case {!Nx_kernel.S} offers, but [sort] may
+    decline an operand of more than [2{^39}] elements, and [unique] declines
+    [2{^32}] rows or more.
 
-    A numbering stores its rows' ids at their rows where their 8 bytes
-    each fit half the device's last-level cache, and otherwise sorts them
-    by row first: a scatter past that cache is slower than the sort.
+    {2:sorts_memory Memory}
 
-    A sort declines a call that needs a launch larger than [sm_89] takes,
-    which it reaches only past [2{^39}] elements of its operand. A
-    numbering declines [2{^32}] rows or more, which with its operands and
-    workspace would take over 400 GB. *)
-
-(** {2:sorts_memory Memory}
-
-    A sort takes workspace of at most 70 bytes an element of its operand,
-    and a numbering at most 75 bytes a row of its keys, each plus a few
-    kilobytes. A numbering's words grow with its keys' columns. *)
+    A [sort] takes workspace of at most 70 bytes an element of its operand and a
+    few kilobytes, and none for slices of at most 4096 elements, 2048 of
+    [complex128]. A numbering takes at most 75 bytes a row and a few kilobytes.
+    Its words grow with its keys' columns. *)
 
 (** {1:transforms Fourier transforms}
 
-    [c2c], [r2c] and [c2r] compute every case {!Nx_kernel.S} offers. A
-    line of [n] points is computed by a mixed-radix FFT of radices 2 to 16
-    where [n] is 7-smooth, its only prime factors 2, 3, 5 and 7, and
-    otherwise by Rader's convolution or by Bluestein's, of a 7-smooth
-    length from [2n - 2] to [4n - 4]. A real line of even [n] is computed
-    as a complex line of [n / 2] points. Each product by a twiddle or
-    another constant fuses into the addition after it. A line's arithmetic
-    depends on its points and its precision alone, so a result is a
-    function of its operand's values, whatever its layout or batch. *)
+    [c2c], [r2c] and [c2r] compute every case {!Nx_kernel.S} offers.
+
+    A {e line} is the points along the transformed axis at one index of the
+    others. Its bits depend on its points and its precision alone, whatever its
+    array's layout or batch. *)
 
 (** {2:transforms_bounds Bounds}
 
-    Barring underflow and overflow, and to first order in [u], a transform
-    [ŷ] of [N] points, the product of the points along [axes], is within
-    [‖ŷ - y‖₂ <= E u √N ‖x‖₂] of the exact [y], [u] the unit roundoff of
-    [x]'s real and imaginary parts, [‖x‖₂] its norm, a [c2r]'s √2 times its
-    operand's. [E] sums [e(n)] over [axes], [n] the points along the axis:
-    {ul
-    {- [e(n) = 5.35 log₂ n] for a 7-smooth [n];}
-    {- [e(n) = 91 log₂ n + 236] for any other [n];}
-    {- along the last axis of an [r2c] of even [n], [e(n/2) + 11], and of
-       a [c2r] of even [n], [e(n/2) + 20].}} *)
+    A line of [n] points is {e smooth} where [n] has no prime factor past 7.
+
+    Barring underflow and overflow, and to first order in [u], a transform [ŷ]
+    of [N] points, the product of the points along [axes], is within
+    [‖ŷ - y‖₂ <= E u √N ‖x‖₂] of the exact [y]. [u] is the unit roundoff of
+    [x]'s parts, and [‖x‖₂] the norm of [x], for a [c2r] √2 times its operand's.
+    [E] sums over [axes], for the [n] points along each:
+    - [5.35 log₂ n] for a smooth line, and [91 log₂ n + 236] for any other;
+    - along the last axis of even [n], the term of [n / 2] points, plus [11] for
+      an [r2c] and [20] for a [c2r]. *)
 
 (** {2:transforms_memory Memory}
 
-    The plans a device keeps for later transforms take at most 64 MiB of
-    the 192 MiB it keeps. A plan's tables are made on the host,
-    Bluestein's kernel by an FFT of [m] points in double-double
-    arithmetic, in time that grows as [m log m]. A plan of more than 64
-    MiB, which no device keeps, is made again for each call. A transform
-    takes workspace of at most [3m] complex points a line of the axis
-    that needs most, [m = n] for a 7-smooth [n] and [m = 4n] otherwise,
-    and none for lines of at most 512 points; and a [c2r] along several
-    axes a copy of its operand beside it. A transform raises
-    [Stdlib.Out_of_memory] where the host has no memory for a plan. Its
-    words grow with its axes and its lines' points. *)
+    A transform takes workspace of at most [3 m] complex points a line of the
+    axis that needs most, [m] being [n] for a smooth line and [4 n] for any
+    other. It takes none for lines of at most 512 points. A [c2r] along several
+    axes also takes a copy of its operand.
+
+    The host makes a line's {e plan}, its tables, on the calling thread, and a
+    first call at a new [n] waits for it. A line that is not smooth may take a
+    plan of [m + n] complex points, [m] from [2 n - 2] to [4 n - 4], in time
+    that grows as [m log m]. [d] keeps the 16 plans made last, of at most 64 MiB
+    together. A plan of more is made again at each call. A transform raises
+    [Stdlib.Out_of_memory] where the host lacks memory for a plan.
+
+    A transform's words grow with its axes and its lines' points. *)
 
 (** {1:attention_cuda Attention}
 
@@ -577,11 +566,11 @@ val numbering_words : int -> unit
     reaches several submissions with few columns. *)
 
 val numbering_direct : int option -> unit
-(** [numbering_direct n] makes a numbering of at most [m] rows, [Some m],
-    store its rows' ids straight at their rows, and one of more sort them
-    by row ({!section-sorting}), so that a test reaches the sort with few
-    rows; [None], the initial state, restores the device's bound. It
-    applies to calls planned after it returns. *)
+(** [numbering_direct n] makes a numbering of at most [m] rows, [Some m], store
+    its rows' ids straight at their rows, and one of more sort them by row, so
+    that a test reaches the sort with few rows. [None], the initial state,
+    restores the library's rule, by the device's last-level cache. It applies to
+    calls planned after it returns. *)
 
 val attention_bits : int -> unit
 (** [attention_bits n] makes an attention go in bands where its bits take more

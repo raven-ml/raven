@@ -442,7 +442,7 @@ let law_threads (b : Support.backend) c =
     (unique_on b c keys)
 
 (* nx.cuda: keys whose sorts span several submissions of two columns' sorts
-   each, the cut nx_cuda.mli states past 8 columns. *)
+   each, the cut that sort.ml makes past 8 columns. *)
 let spanned =
   [
     example Tied [| 3000; 3 |];
