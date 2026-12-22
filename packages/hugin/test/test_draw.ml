@@ -5840,11 +5840,17 @@ let rasters =
         ]
         (fun (n, w, image) ->
           let d =
-            drawn ~size:(Size.panels w w) (dots_with (Some Mark.raster) n)
+            drawn ~size:(Size.panels w w)
+              (layer [ dots_with (Some Mark.raster) n ])
           in
           equal (pair int int)
             (if image then (1, 0) else (0, 1))
-            (List.length (images d), List.length (stamps d)));
+            (List.length (images d), List.length (stamps d));
+          equal ~msg:"rows named" (list int)
+            [ (if image then 0 else n) ]
+            (List.map
+               (function Picture.Rows r, _ -> Array.length r | _ -> -1)
+               (tags mark_id d)));
       test
         "raster paints the panel's picture at the density, over the device \
          pixels it reaches" (fun () ->

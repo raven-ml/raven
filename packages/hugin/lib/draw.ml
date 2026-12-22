@@ -681,7 +681,7 @@ let draw_occ cx occ part targets =
             in
             if n > raster_rows || float n > device_pixels cx box then
               present full sel (fun r ->
-                  tagged occ.mid r.index (rasterised cx (clipped (m.draw r))))
+                  tagged occ.mid [||] (rasterised cx (clipped (m.draw r))))
             else drawn full sel)
     | Some Fields | None -> selected (drawn full)
   in

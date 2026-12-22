@@ -2086,7 +2086,9 @@ module Mark : sig
       more rows than the panel has device pixels, whatever the output. Rows are
       painted in their order, so the image is what the picture paints, each
       component rounded to a level. Composited onto a raster page, which rounds
-      again, it is within one level of the picture drawn there directly. *)
+      again, it is within one level of the picture drawn there directly. Its tag
+      names no row ({!Picture.type-rows}): no part of the image is a row's, and
+      a page would hold more text naming them than pixels. *)
 
   (** {1:making Making marks} *)
 
