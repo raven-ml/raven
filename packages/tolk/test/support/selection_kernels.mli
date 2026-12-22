@@ -1,8 +1,7 @@
-(** Kernels for the suites of the instruction sets of hosts
-    ({!Tolk.Renderer.t.isa}). Together they reach every choice a selection
-    makes: each operation on each type in scalars and in vectors of every
-    length, lanes in every arrangement, and the shapes of loops, accesses and
-    registers that kernels have. *)
+(** Kernels for the suites of instruction sets ({!Tolk.Renderer.t.isa}).
+    Together they reach every choice a selection makes: each operation on each
+    type in scalars and in vectors of every length, lanes in every arrangement,
+    and the shapes of loops, accesses and registers that kernels have. *)
 
 open Tolk
 
@@ -118,6 +117,15 @@ val kernels : kernel list
 val product : height:int -> width:int -> kernel
 (** [product ~height ~width] is the product of two matrices of floats, [height]
     rows and [width] columns at a time. *)
+
+val elementwise : int -> kernel
+(** [elementwise n] is, for each of [n] float32 elements, the product of those
+    of the buffers 1 and 2, rounded, plus that of the buffer 3, on a GPU's
+    threads: 4 elements for each, in workgroups of 32. *)
+
+val first : Dtype.t -> kernel
+(** [first dt] stores the one element of the buffer 1, plus one, in the buffer
+    0. No index is added to either address. *)
 
 val polynomials : Dtype.t -> int -> kernel
 (** [polynomials dt n] is the sums of 16 products for each of [n] elements,

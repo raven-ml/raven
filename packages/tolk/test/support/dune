@@ -58,6 +58,14 @@
   rig.nv.nvidia
   rig.amd.amdgpu))
 
+; Kernels in a GPU's instructions against its vendor's code for them.
+
+(library
+ (name tolk_vendor)
+ (modules vendor)
+ (wrapped false)
+ (libraries windtrap tolk tolk.engine tolk_test tolk_run tolk_gpus))
+
 ; Child processes in the compiler suites.
 
 (library

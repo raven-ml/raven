@@ -578,6 +578,33 @@ let held_at_once dt ~lanes n =
     sizes = [ (1, dt, n * lanes) ];
   }
 
+(* [out = a * b + c], the product rounded apart. *)
+let elementwise n =
+  let i = Ops.range ~axis_type:Global (Int n) [ 0 ] in
+  let of_slot k = Ops.load (at (buffer k n Float32) i) [] in
+  let value = Ops.O.((of_slot 1 * of_slot 2) + of_slot 3) in
+  let store = Ops.store (at (buffer 0 n Float32) i) value in
+  let split amount target =
+    Opt.Split { axis = 0; amount; target; top = false }
+  in
+  let opts = [ split 4 Opt.Upcast; split 32 Opt.Local ] in
+  {
+    name = "elementwise";
+    sink = sink ~opts "elementwise" [ Ops.end_ store [ i ] ];
+    sizes = List.init 3 (fun k -> (k + 1, Dtype.Float32, n));
+  }
+
+(* The first element, whose address is its buffer's. *)
+let first dt =
+  let element k = at (buffer k 1 dt) (Ops.int 0) in
+  let x = Ops.load (element 1) [] in
+  let one = Shape.const_like x (of_int dt 1 :> Dtype.const) in
+  {
+    name = Format.asprintf "the first element, of %a" Dtype.pp dt;
+    sink = sink "first" [ Ops.store (element 0) (Ops.add x one) ];
+    sizes = [ (1, dt, 1) ];
+  }
+
 (* An element read and written only where its index is inside. *)
 let gated dt ~lanes =
   let n = 24 in
