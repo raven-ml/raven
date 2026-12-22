@@ -152,100 +152,99 @@
 
 (** {1:contractions Contraction}
 
-    [contract] computes every contraction {!Nx_kernel.S} offers, of operands,
-    [init] and results of any dtype through any layout, scaled or segmented. An
-    element enters the accumulator, and a sum enters [dst], as
-    {!Nx_kernel.Prog.Cast} stores it. A scale multiplies each element, rounded
-    once into the accumulator, its value as a cast stores it, where an
-    [Exponent] code [e] stands for [2{^e - 127}]. An integer sum wraps in the
-    accumulator, so every association gives it the same bits, and [int8]
-    operands into [int32] sum exactly. *)
+    [contract] computes every contraction {!Nx_kernel.S} offers, but declines a
+    [Contracting] call of [2{^31}] groups or more. A scale multiplies each
+    element, rounded once into the accumulator. *)
 
-(** {2:contraction_sums Float sums}
+(** {2:contraction_order Association}
 
-    A float contraction's association depends on the dtypes, whether it is
-    scaled or segmented and the extents alone, never on a layout or a
-    segmented call's ids. A box of a result computed alone may round
-    otherwise. Its products are numbered as
-    {!Nx_kernel.section-contraction} numbers them, and a complex sum is the
-    float sums of its real and imaginary parts, both in one association.
-    Its error factor ({!Nx_kernel.section-bounds}) is the one of its kind
-    below, [K] an output's products, [u] the accumulator's unit roundoff.
-    An output without products is as {!Nx_kernel.section-contraction}
-    states, in every kind. *)
+    An output's bits depend on its terms and [init], the call's dtypes and
+    extents, and whether it is scaled or segmented. They do not depend on a
+    layout or on a segmented call's ids. Both parts of a complex output sum in
+    one association, of the terms {!Nx_kernel.section-contraction} numbers.
+
+    An output's terms fall in {e ranges} in increasing k. A range sums its terms
+    in blocks of 256 from its start, each from [+0], and adds the blocks' sums
+    in order. The ranges' sums are added in order, then [init], and the result
+    rounds once into [dst].
+
+    {b Fused multiply-adds.} A block sums in increasing k, one fused
+    multiply-add a term. An output has at most 64 ranges, each of whole spans of
+    32 terms. Their number follows from the call's dtypes and extents, and may
+    differ between the outputs of one call. *)
 
 (** {2:matrix_units Matrix units}
 
     The {e matrix units} are the circuits of the GPU that multiply small
-    matrices.
+    matrices. A call sums on them where:
+    - it is unscaled, unsegmented and into [float32];
+    - its operands are both [float16], or each [bfloat16] or float8;
+    - its contracted extent [k] is at most [2{^30}];
+    - its rows [m] and its columns [n] each exceed 8, if an operand is float8.
 
-    A call sums on the matrix units where it is unscaled and unsegmented,
-    of a contracted extent [k] of at most [2{^30}], into [float32], from
-    operands both [float16] or each [bfloat16] or float8. Let [m] and [n]
-    be the products of [a]'s and [b]'s free extents. A call with a float8
-    operand sums on them only where [m] and [n] each exceed 8. A matrix
-    unit adds 8 exact products and a
-    running sum by aligning them to the largest exponent among them,
-    keeping 25 bits of each and truncating their sum to [float32]. *)
+    A block then sums in increasing k, 8 terms at a time. A unit aligns 8 exact
+    products and the running sum to the largest exponent among them, keeps 25
+    bits of each and truncates their sum to [float32].
 
-(** {3:matrix_ranges Ranges}
+    The terms make [r = ⌈k / 128⌉] spans of 128 and [S] ranges. Range [s] takes
+    the spans from [⌊s r / S⌋] to below [⌊(s + 1) r / S⌋]. [S] is
+    [max 1 (min 16 ⌊r / 16⌋)] where [m] or [n] is at most 4 or the call has at
+    most [2{^18}] outputs, and [max 1 (min 16 ⌊r / 256⌋)] otherwise. *)
 
-    An output's [r = ⌈k / 128⌉] spans of 128 terms go in [S] ranges, range
-    [s] taking the spans from [⌊s r / S⌋] to below [⌊(s + 1) r / S⌋]:
-    {ul
-    {- [S = max 1 (min 16 ⌊r / 16⌋)] where [m] or [n] is at most 4, or the
-       outputs, the batch elements times [m n], number at most [2{^18}];}
-    {- [S = max 1 (min 16 ⌊r / 256⌋)] otherwise.}}
-    A range adds its products in increasing k, 8 at a time on a matrix
-    unit, in blocks of 256 from its start, each from [+0]: the blocks' sums
-    are added in order. The ranges' sums are added in increasing k, then
-    [init], and the result rounds once into [dst]. A block of [b] products
-    errs as a chain of [b + 2⌈b/8⌉] roundings, so the error factor is
-    [γ(B + 2⌈B/8⌉ + ⌈K/256⌉ + S - 2)], [B = min(K, 256)]. *)
+(** {2:contraction_bounds Bounds}
 
-(** {2:fused Fused multiply-adds}
-
-    Every other float sum cuts each output's [k] into at most 64 ranges of
-    whole spans of 32 terms. How many follows from the call's dtypes and
-    extents by a model of its speed, and may differ between the outputs of
-    one call. Each range is summed in increasing k, one fused multiply-add a
-    term, in blocks of 256 from its start, each from [+0]: the blocks' sums
-    are added in order. The ranges' sums are added in increasing k, then
-    [init], and the result rounds once into [dst]. A term of a sum of [t]
-    so passes at most [d(t) = min(t, 256) + ⌈t/256⌉ + min(64, ⌈t/32⌉) - 2]
-    roundings, and the error factor is [γ(d(K) + σ)] for a real
-    accumulator, [σ] its scaled operands, and [√2 γ(d(2K))] for a complex
-    one, each of whose parts sums [2K] terms. *)
-
-(** {2:windows Windows}
-
-    A call computes its results window by window past [2{^30}] rows or
-    columns, on the matrix units past 65,535 batch elements, and segmented
-    past [2{^24}] batch elements times rows (Rows) or times the contracted
-    extent (Contracting, one batch element at least). A window's
-    association follows the dtypes, the call's extents and its own; on the
-    matrix units its ranges are the call's. The call's words grow with the
-    number of windows. A segmented window takes a few bytes of workspace
-    and, for each of its batch elements, in a Rows call at most 36 bytes a
-    row and 12 a group, and in a Contracting call 4 bytes a contracted
-    index (8 past a contracted extent of [2{^31} - 1]), 16 a group, and at
-    most 8 a group and 4096 contracted indices. The indices of no group
-    count as one group more. *)
+    Let [K] be an output's products and [u] the accumulator's unit roundoff. The
+    error factor ({!Nx_kernel.section-bounds}) is:
+    - on the matrix units, [γ(B + 2⌈B/8⌉ + ⌈K/256⌉ + S - 2)], [B = min(K, 256)];
+    - of fused multiply-adds, [γ(d(K) + σ)] into a real accumulator, [σ] the
+      scaled operands, and [√2 γ(d(2K))] into a complex one, with
+      [d(t) = min(t, 256) + ⌈t/256⌉ + min(64, ⌈t/32⌉) - 2]. *)
 
 (** {2:contraction_memory Memory}
 
-    A call copies into workspace each operand, [init] or result its kernels
-    do not read or write in place. A copy holds its array's elements in the
-    dtype its kernel reads, an [init]'s or a result's in the accumulator's,
-    integers of fewer than 32 bits in 32, elements of fewer than 8 bits one
-    a byte, its contracted extent padded to 16 bytes. It holds an operand's
-    or [init]'s axes of one kind of stride 0 once, and contracted ones of
-    stride 0 past 128 elements as 128 copies. A complex call's [b] is
-    copied as each element's 2 x 2 real matrix [[re, -im], [im, re]], twice
-    its bytes. A sum cut into ranges of k, or of fused multiply-adds whose
-    ranges pass 256 terms, holds a tile of outputs' sums for each range of
-    each tile: for a float sum of fused multiply-adds past 256 terms in one
-    range, about [dst]'s elements in the accumulator's dtype. *)
+    Axes {e merge} where one stride steps through all their elements in C order.
+    A contraction takes workspace of at most the sum of these, each rounded up
+    to 256 bytes:
+    - for an operand, a copy in its dtype, a byte an element where narrower. The
+      copy is of the accumulator's dtype for a scaled operand or a complex
+      accumulator, twice that for a complex call's [b], and of [bfloat16] for a
+      float8 operand of the matrix units. Into an integer accumulator, an
+      operand of another dtype may take a copy in each. A copy pads the
+      contracted extent to 16 bytes. It holds batch or free axes of stride 0
+      once, and contracted ones as at most 128 elements;
+    - for [init] and for [dst], a copy in the accumulator's dtype;
+    - for each range of an output, an element of the accumulator. Each batch
+      element's outputs, and each group's, round up to whole tiles of at most
+      [2{^15}]. An output of one range takes it only for more than 256 fused
+      multiply-adds;
+    - in a [Rows] call, 36 bytes a row, 12 a group of each batch element and 8
+      more;
+    - in a [Contracting] call, for each batch element, 4 bytes a contracted
+      index, or 8 past an extent of [2{^31} - 1], 16 a group and 8 more, and 8 a
+      group for each 4096 contracted indices or fewer;
+    - in either, a copy of the ids, where their batch axes do not merge.
+
+    An integer accumulator's elements take at least 4 bytes here, and the
+    indices of no group count as one group more. A segmented call holds the
+    tables of at most [2{^24}] rows or contracted indices at a time, or of one
+    batch element's contracted indices where it has more. A call takes a ticket
+    for each tile whose outputs have several ranges.
+
+    An operand of a real call takes no copy where it is unscaled, not float8, of
+    a byte or more an element, and:
+    - the accumulator is a float, or is of its dtype, of 32 bits or more;
+    - its batch, free and contracted axes each merge, its contracted elements,
+      more than one, are contiguous, and their extent is a multiple of 16 bytes;
+    - its batch elements, groups, and rows or columns start on 16 bytes.
+
+    [init] and [dst] take none where they are of the accumulator's dtype, of 32
+    bits or more, and their batch, row and column axes each merge, a complex
+    one's columns being contiguous.
+
+    The words of a call of several launches grow with its extents. It takes
+    several as past [2{^30}] rows or columns, on the matrix units past 65,535
+    batch elements, and segmented past [2{^24}] rows or contracted indices over
+    its batch. *)
 
 (** {1:matrices Matrices}
 
