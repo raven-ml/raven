@@ -129,8 +129,18 @@ let index =
 
 let skew = Gen.int_range 0 7
 let length = Gen.int_range 0 40
-let inner = Gen.int_range 0 40
 let bytes = Gen.string_of ~size:(Gen.int_range 0 12) Gen.char
+
+(* The C words run only where they are aligned. Half the windows start on a word
+   and most offsets are one, or few draws would be. *)
+let start = Gen.one_of [ Gen.constant ~pp:Format.pp_print_int 0; skew ]
+
+let inner =
+  Gen.frequency
+    [
+      (3, Gen.of_list ~pp:Format.pp_print_int [ 0; 8; 16; 24 ]);
+      (1, Gen.int_range 0 40);
+    ]
 
 (* Every access of the interface and of rig_pci.h, on windows made by [make].
    The C accesses check no bounds, so they are called inside. *)
@@ -145,7 +155,7 @@ let commands ~is_mapped make =
   in
   let word w r o = inside r o w && aligned r o w in
   [
-    command "window" (skew @-> length @-> makes win) Model.window make;
+    command "window" (start @-> length @-> makes win) Model.window make;
     command "sub" (win ^-> index @-> index @-> makes win) Model.sub Window.sub;
     command "get8" (win ^-> index @-> returns int) Model.get8 Window.get8;
     command "set8"
