@@ -128,7 +128,7 @@ static bool take(struct lz_zstd_dec *st, struct lz_io *io, size_t n,
 /* The input ran out inside a unit: the end of the stream when [final]. */
 static enum lz_status starved(struct lz_io *io, bool final,
                               struct lz_error *err) {
-  if (final) return lz_fail(err, LZ_TRUNCATED, (int64_t)io->src_len, NULL);
+  if (final) return lz_truncated(err, io);
   return LZ_NEED_INPUT;
 }
 

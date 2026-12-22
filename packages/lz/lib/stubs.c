@@ -389,9 +389,9 @@ static enum lz_status whole(const struct codec *c, void *st, struct lz_io *io,
       return s;
     case LZ_NEED_OUTPUT:
     case LZ_NEED_BUFFER: /* only a stream asks for a buffer */
-      return lz_fail(err, LZ_TOO_LONG, (int64_t)io->consumed, NULL);
+      return lz_too_long(err, io->consumed);
     case LZ_NEED_INPUT:
-      return lz_fail(err, LZ_TRUNCATED, (int64_t)io->src_len, NULL);
+      return lz_truncated(err, io);
     case LZ_DONE:
       break;
     }

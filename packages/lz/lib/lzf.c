@@ -35,7 +35,7 @@ enum lz_status lz_lzf_decode(struct lz_io *io, struct lz_error *err) {
   size_t len = io->src_len, cap = io->dst_cap;
   uint8_t *dst = io->dst;
 
-  if (len == 0) return lz_fail(err, LZ_TRUNCATED, 0, NULL);
+  if (len == 0) return lz_truncated(err, io);
 
   size_t ip = 0, op = 0;
 
@@ -56,8 +56,8 @@ enum lz_status lz_lzf_decode(struct lz_io *io, struct lz_error *err) {
 
     if (c < LITERAL_LIMIT) {
       size_t n = (size_t)c + 1;
-      if (n > cap - op) return lz_fail(err, LZ_TOO_LONG, (int64_t)at, NULL);
-      if (n > len - ip) return lz_fail(err, LZ_TRUNCATED, (int64_t)len, NULL);
+      if (n > cap - op) return lz_too_long(err, at);
+      if (n > len - ip) return lz_truncated(err, io);
       memcpy(dst + op, src + ip, n);
       ip += n;
       op += n;
@@ -66,16 +66,15 @@ enum lz_status lz_lzf_decode(struct lz_io *io, struct lz_error *err) {
 
     size_t n = c >> 5;
     if (n == LONG_MATCH) {
-      if (ip == len) return lz_fail(err, LZ_TRUNCATED, (int64_t)len, NULL);
+      if (ip == len) return lz_truncated(err, io);
       n += src[ip++];
     }
-    if (ip == len) return lz_fail(err, LZ_TRUNCATED, (int64_t)len, NULL);
+    if (ip == len) return lz_truncated(err, io);
     size_t distance = ((size_t)(c & 31) << 8 | src[ip++]) + 1;
     n += MATCH_MIN;
     if (distance > op)
-      return lz_fail(err, LZ_MALFORMED, (int64_t)at,
-                     "invalid offset too far back");
-    if (n > cap - op) return lz_fail(err, LZ_TOO_LONG, (int64_t)at, NULL);
+      return lz_malformed(err, at, "invalid offset too far back");
+    if (n > cap - op) return lz_too_long(err, at);
 
     /* A match shorter than its distance reads only bytes written before
        it; a longer one repeats them, byte by byte. */
