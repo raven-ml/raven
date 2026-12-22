@@ -70,12 +70,26 @@ let mergeable_pairs x =
       pairwise (List.stable_sort compare_range_arg ended)
   | _ -> []
 
+(* Whether the product of the sizes of [r0] and [r1] is the number of steps of
+   the two nested. Two negative sizes would make steps where there are none; a
+   range known to have none would leave [n mod 0], which folds to a constant and
+   so no range at all; and a greatest product past the type that computes it, or
+   past 64 bits, would wrap. A single negative size makes no step either way: it
+   keeps the ranges apart only so that each size is a count. *)
+let counts_steps r0 r1 =
+  let s0 = nth r0 0 and s1 = nth r1 0 in
+  let most = V.(vmax s0 * vmax s1) in
+  V.(vmin s0 >= of_int 0 && vmin s1 >= of_int 0 && most > of_int 0)
+  && exact Dtype.Int64 [ most ]
+  && exact (dtype O.(s0 * s1)) [ most ]
+
 (* [merge_ranges u] merges, in the sink [u], two ranges [r0] and [r1] into one
    [n] of their sizes' product, [r0] becoming [n / size r1] and [r1] [n mod size
-   r1], when each node that closes either may merge them, each node that is not
-   pure runs inside both or neither, so that it runs as often as before, and the
-   quotient and remainder fold away. Each rewrite makes one merge, so that the
-   next pairs the new ranges, not stale ones. *)
+   r1], when that product {!counts_steps}, each node that closes either may
+   merge them, each node that is not pure runs inside both or neither, so that
+   it runs as often as before, and the quotient and remainder fold away. Each
+   rewrite makes one merge, so that the next pairs the new ranges, not stale
+   ones. *)
 let merge_ranges u =
   let slice = Nodes.to_list (backward_slice ~calls:Skip u) in
   let enders =
@@ -98,6 +112,7 @@ let merge_ranges u =
   in
   let merges (r0, r1) =
     Axis_type.equal (axis_type r0) (axis_type r1)
+    && counts_steps r0 r1
     && (not (Nodes.mem r0 (ranges r1)))
     && (not (Nodes.mem r1 (ranges r0)))
     && List.for_all
@@ -112,9 +127,8 @@ let merge_ranges u =
   let merge (r0, r1) =
     let s1 = nth r1 0 in
     let n = replace r0 ~src:[ simplify O.(nth r0 0 * s1) ] in
-    (* Where the product is [r0]'s own size, as when [r0] runs no trip, [n] is
-       [r0], and substituting [n / size r1] for it never ends: the ranges stay
-       apart. *)
+    (* Where [r1] runs one trip, [n] is [r0], and substituting [n / size r1] for
+       it never ends: the ranges stay apart. *)
     if n == r0 then None
     else
       let q = O.(n // s1) and m = O.(n % s1) in

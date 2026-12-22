@@ -26,8 +26,10 @@ val pm_simplify_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
     - at a {!Op.Sink}, two ranges [r0] and [r1] of one axis type, neither of
       whose sizes reads the other, merge into one range [n] of the product of
       their sizes, [r0] becoming [n / size r1] and [r1] [n mod size r1], when
-      that quotient and remainder fold away, when every node that closes either
-      may merge them, and when every node that is not pure runs inside both or
+      neither size can be negative nor is known to be [0], when the greatest
+      product is a value of {!Dtype.Int64} and of the sizes' type, when that
+      quotient and remainder fold away, when every node that closes either may
+      merge them, and when every node that is not pure runs inside both or
       neither. The pure nodes are {!Op.Set.elementwise}, {!Op.Set.irreducible},
       {!Op.Index}, {!Op.Load} and {!Op.Stack}. A reduction ({!Op.Reduce}) whose
       value reads only pure nodes and reductions merges any two of its ranges;

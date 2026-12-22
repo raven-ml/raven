@@ -444,6 +444,44 @@ let flattening =
 
 let merged_size u = sizes (simplify (kernel [ u ]))
 
+(* [out[at r s] = 1] over [r] below [m] and [s] below [n], of the type [dt]:
+   variables with the bounds [ms] and [ns], or a constant where the two bounds
+   are one. *)
+type nest = { dt : Dtype.t; ms : int * int; ns : int * int }
+
+let pp_nest { dt; ms = m0, m1; ns = n0, n1 } =
+  Format.asprintf "%d to %d by %d to %d trips in %a" m0 m1 n0 n1 Dtype.pp dt
+
+let nest_kernel ?(at = fun _ _ -> Ops.int 0) { dt; ms = m0, m1; ns = n0, n1 } =
+  let size name lo hi =
+    if lo = hi then Ops.int ~dtype:dt lo else var ~dtype:dt name lo hi
+  in
+  let m = size "m" m0 m1 and n = size "n" n0 n1 in
+  let loop size axis =
+    Ops.range ~axis_type:Weak ~dtype:dt (Sym size) [ axis ]
+  in
+  let r = loop m 0 and s = loop n 1 in
+  kernel [ Ops.end_ (store_at (at r s) one) [ r; s ] ]
+
+let loops nest = List.length (ranges (simplify (nest_kernel nest)))
+
+(* The kernel writes the same after the rewrite at every size within 4 of 0. *)
+let keeps_nest ?at nest =
+  let u = nest_kernel ?at nest in
+  let simplified = simplify u in
+  let sizes (lo, hi) =
+    List.filter (fun n -> lo <= n && n <= hi) (List.init 9 (fun k -> k - 4))
+  in
+  let sized m n =
+    let vars = [ ("m", i m); ("n", i n) ] in
+    equal
+      ~msg:(Printf.sprintf "%d by %d trips" m n)
+      (list write)
+      (Interpreter.writes ~vars u)
+      (Interpreter.writes ~vars simplified)
+  in
+  List.iter (fun m -> List.iter (sized m) (sizes nest.ns)) (sizes nest.ms)
+
 let simplifying =
   let r0 = range 3 0 in
   let s0 = range 3 3 and s1 = range 4 4 in
@@ -468,6 +506,41 @@ let simplifying =
           let apart = Ops.O.(Ops.cast s0 Float32 + Ops.cast s1 Float32) in
           let shared = Ops.O.(sum flat [ s0; s1 ] + sum apart [ s0; s1 ]) in
           equal (list int) [ 3; 4 ] (merged_size (store_at (Ops.int 0) shared)));
+      cases "ranges that count from 0 up merge" ~id:pp_nest
+        [
+          { dt = Weak_int; ms = (0, 1000); ns = (0, 1000) };
+          { dt = Int32; ms = (0, 1000); ns = (1, 1000) };
+          { dt = Weak_int; ms = (0, 0x7fff_ffff); ns = (0, 0x7fff_ffff) };
+        ]
+        (fun nest ->
+          equal int 1 (loops nest);
+          keeps_nest nest);
+      cases "ranges whose sizes may be negative stay apart" ~id:pp_nest
+        [
+          { dt = Weak_int; ms = (-7, 1000); ns = (0, 1000) };
+          { dt = Int32; ms = (0, 1000); ns = (-7, 1000) };
+          { dt = Weak_int; ms = (-7, 1000); ns = (-7, 1000) };
+          { dt = Int32; ms = (-7, 1000); ns = (-7, 1000) };
+        ]
+        (fun nest ->
+          equal int 2 (loops nest);
+          keeps_nest nest);
+      cases "a range known to run no trip stays apart" ~id:pp_nest
+        [
+          { dt = Weak_int; ms = (0, 4); ns = (0, 0) };
+          { dt = Int32; ms = (0, 4); ns = (0, 0) };
+          { dt = Int32; ms = (0, 0); ns = (0, 4) };
+        ]
+        (fun nest ->
+          keeps_nest nest;
+          keeps_nest ~at:Ops.O.(fun r s -> (r * Ops.int 16) + s) nest);
+      cases "ranges whose sizes' product may leave their type stay apart"
+        ~id:pp_nest
+        [
+          { dt = Int32; ms = (0, 100_000); ns = (0, 100_000) };
+          { dt = Weak_int; ms = (0, max_int); ns = (0, max_int) };
+        ]
+        (fun nest -> equal int 2 (loops nest));
       cases "a range of a typed integer shrinks to its guard as a weak one"
         ~id:(Format.asprintf "%a" Dtype.pp)
         Dtype.[ Int32; Int64; Uint32 ]

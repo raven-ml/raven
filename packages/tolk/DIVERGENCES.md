@@ -7554,11 +7554,10 @@ rule, its reason and its pins.
   (optimises a kernel that runs no trip of a range as any other).
 - **tolk:** `Simplify.pm_simplify_ranges` and
   `Heuristic.hand_coded_optimizations`.
-- **Differs:** two ranges merge only into a range other than the first, so a
-  first range of no trip stays whole. A kernel holding a range of no trip
-  takes no hand-coded optimisation, since it does no work along that range to
-  share among lanes or threads: an unoptimised one writes the same values, a
-  sum over no trip its identity.
+- **Differs:** a range known to run no trip merges with none (D723). A kernel
+  holding a range of no trip takes no hand-coded optimisation, since it does no
+  work along that range to share among lanes or threads: an unoptimised one
+  writes the same values, a sum over no trip its identity.
 - **Reason:** (e): tinygrad raises on kernels built by hand that compute a
   value. `out[i, j] = Σ_k a[i, k] b[k, j]` over no row `i`, `graph_rewrite`
   stalls, its substitution reaching itself; over no `k`, the heuristic's
@@ -12663,3 +12662,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   running sum loads at most twice what one of the next multiple of 16 terms
   does`; rune's bench rows `Jit/cumsum-float32-4096x31` and
   `Cuda/cumsum-float32-4096x31`.
+
+## D723. Two ranges merge where their sizes' product counts their steps
+
+- **tinygrad:** `codegen/simplify.py` `merge_ranges`, which multiplies any two
+  sizes.
+- **tolk:** `Simplify.pm_simplify_ranges`.
+- **Differs:** two ranges merge only if neither size can be negative nor is
+  known to be 0, and their greatest product fits a 64-bit integer and the
+  sizes' type.
+- **Reason:** (e): sizes read from memory. Of -7 and -1, the merged loop runs 7
+  steps where the two run none, and stores outside its buffer. Of a known 0, the
+  quotient and remainder by 0 fold to 0, no range is left and the store runs
+  once. Two `int32` sizes of 100,000 multiply past `int32`.
+- **Pinned by:** the Simplify suite's `pm_simplify_ranges`: ranges that merge,
+  whose sizes may be negative, that are known to run no trip, and whose
+  sizes' product may leave their type.
