@@ -2386,34 +2386,29 @@ module Make () : S = struct
 
   (* The arguments of a row, which leaves out what its instruction only waits
      for: the flags, and rdx. *)
-  let rec arguments ~label operands srcs =
+  let arguments ~label (row : row) srcs =
     let register u = number (Isa.rdef u) in
     let small u = Int64.to_int (integer u) in
-    match (operands, srcs) with
-    | [], _ -> []
-    | M _ :: operands, table :: srcs when is Op.Binary table ->
-        Label (label table) :: arguments ~label operands srcs
-    | M _ :: operands, base :: index :: scale :: disp :: srcs ->
-        let index =
-          if index == none then None else Some (register index, small scale)
-        in
-        Memory { base = register base; index; disp = small disp }
-        :: arguments ~label operands srcs
-    | Imm _ :: operands, u :: srcs ->
-        Immediate (integer u) :: arguments ~label operands srcs
-    (* A call comes first, as it writes registers. *)
-    | [ Target ], _ :: code :: _ when is Op.Binary code ->
-        [ Label (label code) ]
-    | Target :: operands, u :: srcs ->
-        Label (label u) :: arguments ~label operands srcs
-    | (R _ | V _) :: operands, u :: srcs ->
-        Register (register u) :: arguments ~label operands srcs
-    | _, [] -> invalid_arg "an instruction lacks an operand"
-    | M _ :: _, _ -> invalid_arg "an address is four operands"
+    let argument operand srcs =
+      match (operand, srcs) with
+      | M _, table :: srcs when is Op.Binary table ->
+          Some (Label (label table), srcs)
+      | M _, base :: index :: scale :: disp :: srcs ->
+          let index =
+            if index == none then None else Some (register index, small scale)
+          in
+          Some (Memory { base = register base; index; disp = small disp }, srcs)
+      | Imm _, u :: srcs -> Some (Immediate (integer u), srcs)
+      (* A call comes first, as it writes registers. *)
+      | Target, _ :: code :: srcs when is Op.Binary code ->
+          Some (Label (label code), srcs)
+      | Target, u :: srcs -> Some (Label (label u), srcs)
+      | (R _ | V _), u :: srcs -> Some (Register (register u), srcs)
+      | _ -> None
+    in
+    Lines.arguments argument row srcs
 
-  let listing =
-    let arguments ~label (row : row) = arguments ~label row.operands in
-    Lines.listing ~row_of ~arguments
+  let listing = Lines.listing ~row_of ~arguments
 
   (* The renderer *)
 

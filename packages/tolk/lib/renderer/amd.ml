@@ -1945,10 +1945,7 @@ module Make () : S = struct
       let place = if in_scalar buf then to_scalars else to_vectors in
       Isa.copy ~reg (Ops.after (place in_scalar x) [ buf ])
 
-  (* [x], loaded where [gate] holds, and [alt] in the other threads. [x] is
-     selected and its address may be made of parts of registers, which have no
-     shape: a node above it, left to be selected, could not be asked for its
-     lanes. *)
+  (* [x], loaded where [gate] holds, and [alt] in the other threads. *)
   let gated in_scalar dt n gate x alt =
     if n = 1 then by_thread in_scalar dt gate x alt
     else
@@ -2325,7 +2322,7 @@ module Make () : S = struct
           u :: a :: b :: u :: signs
       | _ -> srcs
     in
-    let argument { Word.kind; _ } u =
+    let of_node kind u =
       match kind with
       | Target -> Label (label u)
       | _ when not (Ops.is_literal u) -> (
@@ -2340,7 +2337,11 @@ module Make () : S = struct
           Real (Dtype.Value.to_float (Ops.vmin u))
       | _ -> Immediate (Int64.to_int (integer u))
     in
-    List.map2 argument row.operands (List.take (List.length row.operands) srcs)
+    let argument { Word.kind; _ } = function
+      | [] -> None
+      | u :: srcs -> Some (of_node kind u, srcs)
+    in
+    Lines.arguments argument row srcs
 
   let listing = Lines.listing ~row_of ~arguments
 

@@ -76,7 +76,8 @@ type ('operand, 'code) selection = {
 }
 (** The type for what selection asks of an instruction set. Each function is
     given a node whose sources are not selected, and gives instructions or nodes
-    to select in turn. *)
+    to select in turn. An operation among these reads no instruction: to select
+    it is to count its lanes, and registers have no shape to count them by. *)
 
 val isel_matcher :
   ('operand, 'code) selection -> Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t
@@ -170,6 +171,17 @@ val placed :
     and the operands after it. It is [None] if [u] has no such place. *)
 
 (** {1:listings Listings} *)
+
+val arguments :
+  ('operand -> Ops.t list -> ('arg * Ops.t list) option) ->
+  ('operand, 'code) Listing.row ->
+  Ops.t list ->
+  'arg list
+(** [arguments argument row nodes] is the argument of each operand of [row], in
+    order. [argument operand nodes] is that of [operand], from the first of
+    [nodes], and the nodes left for the next, or [None] if they do not give one.
+
+    Raises [Invalid_argument], naming [row], if one has no argument. *)
 
 val listing :
   row_of:(Ops.t -> ('operand, 'code) Listing.row option) ->

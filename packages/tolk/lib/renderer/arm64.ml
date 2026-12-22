@@ -1816,35 +1816,29 @@ module Make () : S = struct
 
   (* The arguments of a row, which leaves out the flags its instruction only
      waits for. *)
-  let rec arguments ~label operands srcs =
+  let arguments ~label (row : row) srcs =
     let register u = number (Isa.rdef u) in
     let small u = Int64.to_int (integer u) in
-    match (operands, srcs) with
-    | [], _ -> []
-    | M _ :: operands, base :: disp :: srcs when Ops.is_literal disp ->
-        let offset = Disp (small disp) in
-        Memory { base = register base; offset }
-        :: arguments ~label operands srcs
-    | M _ :: operands, base :: index :: scale :: srcs ->
-        let offset = Index (register index, small scale) in
-        Memory { base = register base; offset }
-        :: arguments ~label operands srcs
-    | Lane _ :: operands, v :: k :: srcs ->
-        Element (register v, small k) :: arguments ~label operands srcs
-    | Imm _ :: operands, u :: srcs ->
-        Immediate (integer u) :: arguments ~label operands srcs
-    (* A call comes first, as it writes registers. *)
-    | [ Target _ ], _ :: code :: _ when is Op.Binary code ->
-        [ Label (label code) ]
-    | Target _ :: operands, u :: srcs ->
-        Label (label u) :: arguments ~label operands srcs
-    | (R _ | Sp _ | V _) :: operands, u :: srcs ->
-        Register (register u) :: arguments ~label operands srcs
-    | _ -> invalid_arg "an instruction lacks an operand"
+    let argument operand srcs =
+      match (operand, srcs) with
+      | M _, base :: disp :: srcs when Ops.is_literal disp ->
+          let offset = Disp (small disp) in
+          Some (Memory { base = register base; offset }, srcs)
+      | M _, base :: index :: scale :: srcs ->
+          let offset = Index (register index, small scale) in
+          Some (Memory { base = register base; offset }, srcs)
+      | Lane _, v :: k :: srcs -> Some (Element (register v, small k), srcs)
+      | Imm _, u :: srcs -> Some (Immediate (integer u), srcs)
+      (* A call comes first, as it writes registers. *)
+      | Target _, _ :: code :: srcs when is Op.Binary code ->
+          Some (Label (label code), srcs)
+      | Target _, u :: srcs -> Some (Label (label u), srcs)
+      | (R _ | Sp _ | V _), u :: srcs -> Some (Register (register u), srcs)
+      | _ -> None
+    in
+    Lines.arguments argument row srcs
 
-  let listing =
-    let arguments ~label (row : row) = arguments ~label row.operands in
-    Lines.listing ~row_of ~arguments
+  let listing = Lines.listing ~row_of ~arguments
 
   (* The renderer *)
 

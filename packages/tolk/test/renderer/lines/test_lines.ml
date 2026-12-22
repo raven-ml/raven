@@ -39,6 +39,19 @@ let refused name op kernel =
       let sub = "Bare has no instruction for " ^ Op.name op in
       raises_match (Exn.invalid_arg ~sub) (fun () -> selected u))
 
+(* A row whose last operand is a place, of two nodes. *)
+let argument operand nodes =
+  match (operand, nodes) with
+  | `Register, x :: nodes -> Some ([ x ], nodes)
+  | `Place, x :: y :: nodes -> Some ([ x; y ], nodes)
+  | _ -> None
+
+let load =
+  let kind = function `Register -> "r" | `Place -> "m" in
+  Listing.row ~kind "load" [ `Register; `Place ] ()
+
+let a, b, c = Ops.(int 0, int 1, int 2)
+
 let () =
   exit
     (run "Tolk.Lines"
@@ -48,5 +61,18 @@ let () =
              refused "tables" Op.Binary (Selection_kernels.table "table");
              refused "barriers" Op.Barrier
                (Ops.sink [ Ops.barrier [ Ops.v Op.Noop ] ]);
+           ];
+         group "arguments"
+           [
+             test "each operand takes its nodes, and the rest are left"
+               (fun () ->
+                 equal
+                   (list (list Uops.uop))
+                   [ [ a ]; [ b; c ] ]
+                   (Lines.arguments argument load [ a; b; c; a ]));
+             test "an instruction that lacks an operand is named" (fun () ->
+                 raises_match
+                   (Exn.invalid_arg ~sub:"load r, m: it lacks an operand")
+                   (fun () -> Lines.arguments argument load [ a; b ]));
            ];
        ])

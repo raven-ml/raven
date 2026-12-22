@@ -2180,25 +2180,25 @@ module Make () : S = struct
 
   (* The arguments of a row, which leaves out what its instruction only waits
      for and its lanes. A jump follows whether [condition] is zero. *)
-  let rec arguments ~label operands srcs =
-    match (operands, srcs) with
-    | [], _ -> []
+  let arguments ~label (row : row) srcs =
+    let argument operand srcs =
+      match (operand, srcs) with
+      | M _, base :: disp :: srcs ->
+          let disp = Int64.to_int (integer disp) in
+          Some (Memory { base = number (Isa.rdef base); disp }, srcs)
+      | Imm _, u :: srcs -> Some (Immediate (integer u), srcs)
+      (* A call comes first, as it writes registers. *)
+      | Target _, _ :: code :: srcs when is Op.Binary code ->
+          Some (Label (label code), srcs)
+      | Target _, u :: srcs -> Some (Label (label u), srcs)
+      | (X _ | F _ | V _ | Apart _ | V0), u :: srcs ->
+          Some (Register (number (Isa.rdef u)), srcs)
+      | _ -> None
+    in
+    match (row.operands, srcs) with
     | [ X _; X _; Target _ ], place :: _ ->
         [ Register (number condition); Register 0; Label (label place) ]
-    | M _ :: operands, base :: disp :: srcs ->
-        let disp = Int64.to_int (integer disp) in
-        Memory { base = number (Isa.rdef base); disp }
-        :: arguments ~label operands srcs
-    | Imm _ :: operands, u :: srcs ->
-        Immediate (integer u) :: arguments ~label operands srcs
-    (* A call comes first, as it writes registers. *)
-    | [ Target _ ], _ :: code :: _ when is Op.Binary code ->
-        [ Label (label code) ]
-    | Target _ :: operands, u :: srcs ->
-        Label (label u) :: arguments ~label operands srcs
-    | (X _ | F _ | V _ | Apart _ | V0) :: operands, u :: srcs ->
-        Register (number (Isa.rdef u)) :: arguments ~label operands srcs
-    | _ -> invalid_arg "an instruction lacks an operand"
+    | _ -> Lines.arguments argument row srcs
 
   (* The condition that the comparison an instruction makes is for a jump. *)
   let conditions_of =
@@ -2232,9 +2232,7 @@ module Make () : S = struct
     | line :: rest -> line :: fused rest
     | [] -> []
 
-  let listing lines =
-    let arguments ~label (row : row) = arguments ~label row.operands in
-    fused (Lines.listing ~row_of ~arguments lines)
+  let listing lines = fused (Lines.listing ~row_of ~arguments lines)
 
   (* The renderer *)
 

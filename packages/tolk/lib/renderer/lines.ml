@@ -211,6 +211,14 @@ let placed ~stack_pointer ~size u =
 
 (* Listings *)
 
+let arguments argument (row : _ Listing.row) nodes =
+  let next nodes operand =
+    match argument operand nodes with
+    | Some (arg, left) -> (left, arg)
+    | None -> Listing.refuse row "it lacks an operand"
+  in
+  snd (List.fold_left_map next nodes row.operands)
+
 let listing ~row_of ~arguments lines =
   let labels = Tbl.create 16 in
   let label u =

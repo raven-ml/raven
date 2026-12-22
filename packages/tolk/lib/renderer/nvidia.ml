@@ -2330,14 +2330,18 @@ module Make () : S = struct
     frame @ enter @ lines @ [ ins Dtype.Void exit [ rz ] ]
 
   let arguments ~label (row : row) srcs =
-    let argument { Word.kind; _ } u =
+    let of_node kind u =
       match kind with
       | Rd _ | R _ | Pd | P | Bd | B ->
           Register (Ops.param_arg_of (Isa.rdef u)).slot
       | Target -> Label (label u)
       | _ -> Immediate (Int64.to_int (integer u))
     in
-    List.map2 argument row.operands (List.take (List.length row.operands) srcs)
+    let argument { Word.kind; _ } = function
+      | [] -> None
+      | u :: srcs -> Some (of_node kind u, srcs)
+    in
+    Lines.arguments argument row srcs
 
   let listing = Lines.listing ~row_of ~arguments
 
