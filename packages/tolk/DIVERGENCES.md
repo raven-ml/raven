@@ -12836,3 +12836,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Ops suite's `graph_rewrite › rewrites a graph of more nodes
   than rewrite_stack_limit` and `rejects a rule that makes new nodes without
   end`.
+
+## D727. Lanes repeat a value that they only order
+
+- **tinygrad:** `codegen/simplify.py` `reduce_unparented`, which keeps each
+  range that the value runs inside, one that only orders it among them, and
+  `codegen/__init__.py` `expand_reduce`, which reduces the axis that the value
+  has for each range of lanes.
+- **tolk:** `Simplify.pm_reduce_unparented`, by `Simplify.data_ranges`.
+- **Differs:** a reduction counts the steps of a range in lanes that its value
+  is not computed from, as it does those of a range that the value does not run
+  inside. A register that each step starts again is such a value: it has no axis
+  for the lanes. tinygrad reduces one lane of it where another range in lanes
+  gives it an axis of one, and refuses to permute the axis otherwise. A value
+  that waits for what each lane stores in a register is refused, as the lanes
+  share it.
+- **Reason:** (e): the sum over 8 steps, 4 in lanes, of the greater of such a
+  register and an element read in other lanes is a quarter of what the loop
+  adds.
+- **Pinned by:** the Simplify suite's `pm_reduce_unparented, over a range that
+  only orders its value`; `lanes sum` of the Codegen suite and of the shared
+  instruction suite.

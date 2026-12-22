@@ -969,6 +969,35 @@ let unparented =
       keeps_values "reduce_unparented" unparent;
     ]
 
+(* A register loaded at each step of [r], after a store there of [x]. *)
+let ordered_by r x =
+  let cell = Shape.placeholder ~slot:0 ~addrspace:Reg [ 1 ] Int32 in
+  let at cell = Ops.index cell [ Ops.int 0 ] in
+  let stored = Ops.store (at (Ops.after cell [ r ])) x in
+  at (Ops.after cell [ stored ])
+
+let repeated_in_lanes =
+  let lanes = range ~axis_type:Upcast 4 0 and loop = range 4 0 in
+  let x = var ~dtype:Int32 "x" 0 9 in
+  group "pm_reduce_unparented, over a range that only orders its value"
+    [
+      test "counts lanes" (fun () ->
+          let v = ordered_by lanes x in
+          let over op =
+            rewrite Symbolic.sym (unparent (Ops.reduce v op [ lanes ]))
+          in
+          equal uop Ops.O.(v * Ops.int 4) (over Add);
+          equal uop Ops.O.(v * v * (v * v)) (over Mul);
+          equal uop v (over Max));
+      test "leaves a loop" (fun () ->
+          let u = Ops.reduce (ordered_by loop x) Add [ loop ] in
+          equal uop u (unparent u));
+      test "refuses a value that waits for what each lane stores" (fun () ->
+          let v = ordered_by lanes (Ops.cast lanes Int32) in
+          raises_match (Exn.invalid_arg ~sub:"waits for a register each stores")
+            (fun () -> unparent (Ops.reduce v Add [ lanes ])));
+    ]
+
 let collapsing =
   let r = range 10 0 in
   let u8 = var ~dtype:Uint8 "u" 0 255 and v8 = var ~dtype:Uint8 "v" 1 255 in
@@ -1459,6 +1488,7 @@ let () =
          splitting;
          effects;
          unparented;
+         repeated_in_lanes;
          collapsing;
          reduce_simplifying;
          load_collapsing_value;

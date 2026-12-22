@@ -379,6 +379,17 @@ let counts_while m ((_, dt, _, runs) as c) =
       equal_stored [| of_int dt until |] (List.assoc 0 out))
     runs
 
+let sums_in_lanes m (_, k, left) =
+  let ints l = Array.of_list (List.map (of_int Int32) l) in
+  let prg = compile m k in
+  let sums xs =
+    let left = left xs in
+    let nines = List.map (Fun.const 9) left in
+    let out = m.run prg [ (0, ints nines); (1, ints xs) ] in
+    equal_stored (ints left) (List.assoc 0 out)
+  in
+  List.iter sums [ [ 1; 5; 0; 9; 1; 0; 2; 7 ]; List.init 8 (Fun.const 0) ]
+
 (* 300 values are more than any processor here has registers for. *)
 let leaves_after_its_own_trips m (threads, held) =
   let from = [| 9; -3; 10; 4; 0; 25; 8; 3 |] in
@@ -666,6 +677,9 @@ let tests m =
     cases "a loop runs again while"
       ~id:(fun (name, _, _, _) -> name)
       countings (counts_while m);
+    cases "lanes sum"
+      ~id:(fun (name, _, _) -> name)
+      summed_in_lanes (sums_in_lanes m);
     cases "threads leave a loop after trips of their own"
       ~id:(fun (threads, held) ->
         Printf.sprintf "%d threads, %d values held" threads held)

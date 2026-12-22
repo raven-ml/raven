@@ -73,30 +73,6 @@ let is_reg u =
   | Param { addrspace = Reg; _ } -> names_storage u
   | _ -> false
 
-(* The ranges [roots] depend on in data. A register cell holds what the same
-   step stored, so a load of one depends on its offsets and gate alone. *)
-let rec data_ranges roots =
-  let seen = Tbl.create 64 and acc = ref [] in
-  let add r = acc := add_new r !acc in
-  let rec go u =
-    if not (Tbl.mem seen u) then begin
-      Tbl.add seen u ();
-      match (op u, src u) with
-      | Op.Range, s ->
-          add u;
-          List.iter go s
-      | Op.Index, _ :: offsets when is_reg (buf_uop u) -> List.iter go offsets
-      | Op.After, first :: _ when not (is_group u) -> go first
-      | Op.Reduce, value :: closed ->
-          List.iter
-            (fun r -> if not (List.memq r closed) then add r)
-            (data_ranges [ value ])
-      | _ -> List.iter go (src_without_body u)
-    end
-  in
-  List.iter go roots;
-  !acc
-
 (* Whether [u] is a stage in registers: a register store to be, whose cells hold
    each lane of the value but are numbered by one lane's indices. *)
 let in_registers u =
@@ -117,7 +93,7 @@ let lane_bound slice =
         | _ -> acc)
       [] slice
   in
-  data_ranges roots
+  Simplify.data_ranges roots
 
 (* The storage the pointer [a] points into, if it is one. *)
 let pointee a =

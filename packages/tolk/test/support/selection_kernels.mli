@@ -226,6 +226,11 @@ val countings : (string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list) list
 val counting : string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list -> Ops.t
 (** [counting c] is the kernel of the loop [c]. *)
 
+val summed_in_lanes : (string * Ops.t * (int list -> int list)) list
+(** [summed_in_lanes] are kernels that reduce in lanes, each named for what it
+    reduces or for what reads the result. The buffer 1 holds 8 values, of which
+    the function of each gives what the kernel leaves in the buffer 0. *)
+
 val overwritten : threads:int -> again:bool -> Ops.t
 (** [overwritten ~threads ~again] runs 8 steps, in groups of [threads]. Each
     group's first element of the buffer 1 is read back from shared memory by all

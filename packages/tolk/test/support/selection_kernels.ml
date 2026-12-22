@@ -2667,6 +2667,60 @@ let countings =
     ("3 is less than an unsigned one", Uint32, above, [ (max_u32 - 2, 0) ]);
   ]
 
+let summed_in_lanes =
+  let zero = Ops.int 0 and steps = 8 in
+  let range id = Ops.range ~axis_type:Weak (Int steps) [ id ] in
+  let r = range 0 and u = range 2 in
+  let over op x = Ops.reduce x op [ r ] in
+  let xs = buffer 1 steps Int32 in
+  let read i = Ops.load (at xs i) [] in
+  let place = Shape.placeholder ~slot:2 ~addrspace:Reg [ 1 ] Int32 in
+  let holding within x = Ops.after place [ Ops.store (at within zero) x ] in
+  let inside cell loop = at (Ops.after cell [ loop ]) zero in
+  let one ?(before = 0) opts name x =
+    let out = buffer 0 (before + 1) Int32 in
+    sink ~opts name [ Ops.store (at out (Ops.int before)) x ]
+  in
+  (* [x], for each step of [u] in lanes. *)
+  let each ?(before = 0) opts name x =
+    let i = Ops.O.(u + Ops.int before) in
+    let out = Ops.store (at (buffer 0 (before + steps) Int32) i) x in
+    sink ~opts name [ Ops.end_ out [ u ] ]
+  in
+  (* 4 times the first value, computed again at each step of [r]. *)
+  let again =
+    let j = Ops.range (Int 2) [ 1 ] in
+    let cell = holding (Ops.after place [ r ]) (read zero) in
+    let before = inside cell j in
+    let doubled = Ops.store before (Ops.add before before) in
+    inside cell (Ops.end_ doubled [ j ])
+  in
+  (* The first value, after each step of [r] stores its own in [n] elements. *)
+  let beside n =
+    let copied = Ops.store (at (buffer 0 n Int32) r) (read r) in
+    Ops.load (at (Ops.after xs [ copied ]) zero) []
+  in
+  [
+    ( "a value that is the same in each",
+      one [ upcast 1 4 ] "value" (over Add again),
+      fun xs -> [ 32 * List.hd xs ] );
+    ( "the greater of it and what other lanes read",
+      each
+        [ upcast 2 4; upcast 0 4 ]
+        "greater"
+        (over Add (Ops.maximum again (read u))),
+      fun xs -> List.map (fun x -> 8 * Int.max (4 * List.hd xs) x) xs );
+    ( "a value loaded after each stores its own",
+      one ~before:steps [ upcast 0 4 ] "beside" (over Add (beside (steps + 1))),
+      fun xs -> xs @ [ 8 * List.hd xs ] );
+    ( "the greatest of that and what other lanes read",
+      each ~before:steps
+        [ upcast 1 4; upcast 0 4 ]
+        "greatest"
+        (over Max (Ops.maximum (beside (2 * steps)) (read u))),
+      fun xs -> xs @ List.map (Int.max (List.hd xs)) xs );
+  ]
+
 (* Each of 8 steps of [i] counts up from its element in a register, once at
    least and until 10, and sums on each trip the count times each of [held]
    elements of its own, which are all read before the loop and again after. *)

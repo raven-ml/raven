@@ -20,6 +20,12 @@ val pm_flatten_range : (unit, Ops.t) Ops.Pattern_matcher.t
     after its value by the ranges they are or run inside, in order, each once.
 *)
 
+val data_ranges : Ops.t list -> Ops.t list
+(** [data_ranges us] are the ranges that the values [us] are computed from,
+    which leaves out those that only order them, through an {!Op.After}. A load
+    of a register is computed from its place alone: a register holds what the
+    same step stored. *)
+
 val pm_simplify_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_simplify_ranges] simplifies a kernel's ranges, with a context that
     starts empty:
@@ -102,18 +108,21 @@ val pinned : (Ops.t -> Ops.t) -> Ops.t -> Ops.t
 
 val pm_reduce_unparented : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_reduce_unparented] removes from a sum, product or maximum ({!Op.Reduce})
-    the ranges its value does not run inside: a sum over such ranges is
-    multiplied by the number of steps they make, the product of their sizes with
-    a negative one counted as [0], and a product raised to it; where they make
-    none, the reduction is its operation's identity. Its type stays its own,
-    whatever the sizes'. The sum of a [-0.] so computed is [-0.], where adding
-    the terms to [0.] gives [0.] ({!Op.Reduce}). A float sum or product takes a
-    number that is no constant rounded to its own type: past 2{^ 11} steps in
-    float16 an odd number may round to an even one, and the power of a negative
-    value lose its sign.
+    the ranges its value does not run inside, and those in lanes that it is not
+    computed from ({!data_ranges}): a sum over such ranges is multiplied by the
+    number of steps they make, the product of their sizes with a negative one
+    counted as [0], and a product raised to it; where they make none, the
+    reduction is its operation's identity. Its type stays its own, whatever the
+    sizes'. The sum of a [-0.] so computed is [-0.], where adding the terms to
+    [0.] gives [0.] ({!Op.Reduce}). A float sum or product takes a number that
+    is no constant rounded to its own type: past 2{^ 11} steps in float16 an odd
+    number may round to an even one, and the power of a negative value lose its
+    sign.
 
     Raises [Invalid_argument] if a source of the reduction after its value is
-    not a range. *)
+    not a range, or if the value is not computed from a range in lanes but
+    waits, through an {!Op.After}, for a store of a register that is: the lanes
+    share the register. *)
 
 val pm_reduce_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_reduce_collapse] is the rewrites that compute a sum over a range in

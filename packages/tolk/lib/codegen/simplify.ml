@@ -28,6 +28,26 @@ let pm_flatten_range =
           (fun m -> flatten_range (m "r"));
       ])
 
+let rec data_ranges roots =
+  let seen = Tbl.create 64 in
+  let add acc r = if List.memq r acc then acc else r :: acc in
+  let rec go acc u =
+    if Tbl.mem seen u then acc
+    else begin
+      Tbl.add seen u ();
+      match (op u, src u) with
+      | Op.Range, size -> List.fold_left go (add acc u) size
+      | Op.Index, _ :: offsets when addrspace u = Some Dtype.Reg ->
+          List.fold_left go acc offsets
+      | Op.After, first :: _ when not (is_group u) -> go acc first
+      | Op.Reduce, value :: closed ->
+          let is_open r = not (List.memq r closed) in
+          List.fold_left add acc (List.filter is_open (data_ranges [ value ]))
+      | _ -> List.fold_left go acc (src_without_body u)
+    end
+  in
+  List.fold_left go [] roots
+
 let merge_rewrite =
   Pattern_matcher.concat
     [
@@ -428,10 +448,26 @@ let counts rs =
   let fixed, read = List.partition is_const (List.map steps rs) in
   match fixed with [] -> read | n :: ns -> uprod n ns :: read
 
+(* Refuses to count the lanes [r] of [value] where a register that it waits for
+   is stored from [r]: the lanes share it, and each would hold its own. *)
+let check_shared value r =
+  let is_stored u =
+    is Op.Store u
+    && addrspace (nth u 0) = Some Dtype.Reg
+    && List.memq r (data_ranges (src u))
+  in
+  if List.exists is_stored (Nodes.to_list (backward_slice ~calls:Skip value))
+  then
+    invalid_arg
+      (Printf.sprintf
+         "lanes of range %s sum a value that waits for a register each stores"
+         (range_str r))
+
 (* A reduction over ranges its value ignores folds the value once per step of
    them, a count [n] of {!counts} at a time: a sum multiplies it by [n], a
    product raises it to [n], and a maximum, or a bool sum or product (an or, an
-   and), which are idempotent, is the value. *)
+   and), which are idempotent, is the value. An [After] puts a value in a loop,
+   but lanes run at once: they repeat a value that is not computed from them. *)
 let reduce_unparented red =
   let value = nth red 0 and rngs = List.tl (src red) in
   if not (List.for_all (fun x -> op x = Op.Range) rngs) then
@@ -439,9 +475,14 @@ let reduce_unparented red =
   match arg red with
   | Reduce { op = (Op.Add | Op.Max | Op.Mul) as rop; _ } ->
       let within = ranges value in
-      let parented, unparented =
-        List.partition (fun x -> Nodes.mem x within) rngs
+      let is_within r = Nodes.mem r within in
+      let read = lazy (data_ranges [ value ]) in
+      let is_parent r =
+        is_within r
+        && (axis_type r <> Axis_type.Upcast || List.memq r (Lazy.force read))
       in
+      let parented, unparented = List.partition is_parent rngs in
+      List.iter (check_shared value) (List.filter is_within unparented);
       let fold u n =
         over_steps rop n
           (match rop with

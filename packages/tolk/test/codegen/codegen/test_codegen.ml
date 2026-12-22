@@ -12504,6 +12504,22 @@ let shared_after_bound () =
       Ops.end_ (Ops.store (element out l) (Ops.load (element ended l) [])) [ l ];
     ]
 
+(* [k], of {!Selection_kernels.summed_in_lanes}, by Clang. *)
+let sums_in_lanes (_, k, left) =
+  let sums xs =
+    let left = left xs in
+    let nines = List.map (Fun.const 9) left in
+    writes ~on:host_clang (Fun.const k)
+      [ (0, int_values nines); (1, int_values xs) ]
+      [ left; xs ] ()
+  in
+  List.iter sums [ [ 1; 5; 0; 9; 1; 0; 2; 7 ]; List.init 8 (Fun.const 0) ]
+
+let lane_sums =
+  cases "lanes sum"
+    ~id:(fun (name, _, _) -> name)
+    Selection_kernels.summed_in_lanes sums_in_lanes
+
 let folded_effects =
   group "effects at an index that folds run as often as written"
     [
@@ -14826,6 +14842,7 @@ let () =
            (* its effects *)
            effects;
            folded_effects;
+           lane_sums;
            stores_before;
            stored_booleans;
            hand_written;
