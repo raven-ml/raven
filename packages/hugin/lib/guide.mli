@@ -143,9 +143,8 @@ type t = {
 type cx
 (** Measurements and the scales and ticks guides show. *)
 
-val cx : ?reused:cx -> Theme.t -> Resolved.fitted array -> cx
-(** [cx ~reused theme scales] measures text in [theme]. The measurements of
-    [reused] are taken over if its theme is equal. *)
+val cx : Texts.t -> Resolved.fitted array -> cx
+(** [cx texts scales] measures text as [texts] sets it. *)
 
 val with_ticks : Ticks.t array -> cx -> cx
 (** [with_ticks ts cx] is [cx] with the ticks of each scale. *)

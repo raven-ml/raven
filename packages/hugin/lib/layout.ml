@@ -48,6 +48,7 @@ open Hugin_float_text
 module P2 = Hugin_gg.P2
 module Box2 = Hugin_gg.Box2
 module Text = Hugin_text.Text
+module Literal = Hugin_literal.Literal
 module Scale = Hugin_kit.Scale
 module Ticks = Hugin_kit.Ticks
 open Common
@@ -62,81 +63,113 @@ let longest = Guide.longest
 (* Rooms
 
    A panel maps the domain of each scale it positions on along a side onto that
-   side less a room at each end, which holds the ink of the marks reaching
-   past their positions. A mark that covers the normalised positions [lo] to
-   [hi] of a scale, its ink reaching [r] past them, asks of a side [l] long
-   with rooms [a] at its low end and [b] at its high end
+   side less a room at each end, which holds the ink of the marks reaching past
+   their positions. Ink reaching [ink] points past a position that lies the
+   share [at] of the domain's image from an end asks of that end, on a side
+   whose domain maps onto [d] points, a room of at least
 
-   {v
-   a +. (lo *. (l -. a -. b)) >= r      b +. ((1. -. hi) *. (l -. a -. b)) >= r
-   v}
+   {v ink -. (at *. d) v}
 
    The rooms of a scale's side are the least that meet the asks of every mark
    reading it in every panel, so a scale shared by the panels of a track keeps
    each of its values at one place in each. They depend on the side's length
-   alone: data hulls and reaches are read once, before any length is known. *)
+   alone: data and reaches are read once, before any length is known. *)
 
-(* What a mark asks of the ends of a scale's side: room for ink reaching [r]
-   past the normalised positions [lo] to [hi], in points. *)
-type ask = { lo : float; hi : float; r : float }
+type ask = {
+  at : float;
+  ink : float;
+  by : id; (* The mark that draws it. *)
+  text : Text.t option; (* The text that draws the ink, if one does. *)
+}
 
-(* The asks on a scale's sides along x and y, per scale. *)
-type asks = (ask list * ask list) array
+(* The asks of the two ends of a side. *)
+type ends = { low : ask list; high : ask list }
+
+(* The ends of a scale's sides along x and y, per scale. *)
+type asks = (ends * ends) array
+
+let no_asks = { low = []; high = [] }
 
 let asks_on (asks : asks) i (axis : Role.axis) =
   let x, y = asks.(i) in
   match axis with X -> x | Y -> y
 
-(* [rooms_at asks d] is the least rooms that meet [asks] where the domain maps
-   onto [d] points: each ask holds at its own ends, [r -. lo *. d] at the low
-   end and [r -. (1. -. hi) *. d] at the high one. *)
-let rooms_at asks d =
-  List.fold_left
-    (fun (a, b) k ->
-      ( Float.max a (k.r -. (k.lo *. d)),
-        Float.max b (k.r -. ((1. -. k.hi) *. d)) ))
-    (0., 0.) asks
+(* [room_at l d] is the least room that meets [l] where the domain maps onto [d]
+   points, and [rooms_at e d] those of both ends. *)
+let room_at l d =
+  List.fold_left (fun m k -> Float.max m (k.ink -. (k.at *. d))) 0. l
 
+let rooms_at e d = (room_at e.low d, room_at e.high d)
 let with_rooms d (a, b) = if Float.is_finite d then d +. a +. b else d
 
-(* [side_of asks d] is the least length of a side whose domain maps onto [d]
-   points: [d] and the rooms at [d]. It never decreases with [d]: where the
-   rooms of one ask bind, it grows as [hi -. lo], and two asks binding at
-   opposite ends have [lo] of the low one below [hi] of the high one. *)
-let side_of asks d = with_rooms d (rooms_at asks d)
-
-(* [least_side asks] is the least length of a side that holds the rooms of
-   [asks]: at it the domain maps to a point, and every ask's ink lies in both
-   rooms. *)
-let least_side asks = side_of asks 0.
+(* [binding l d] is the asks of [l] that set its room at [d], none where it
+   keeps none. *)
+let binding l d =
+  let a = room_at l d in
+  if a > 0. then List.filter (fun k -> k.ink -. (k.at *. d) >= a) l else []
 
 (* Bisecting an image's length to the floats' precision takes at most this many
    halvings over the lengths a figure takes. *)
 let length_rounds = 128
 
-(* [room asks l] is the least rooms at the low and high ends of a side [l] long
-   that meet [asks]: those at the longest image [d] with [side_of asks d <= l],
-   which [side_of] never decreasing lets a bisection find. A side too short for
-   them keeps [r] at each end. *)
-let room asks l =
-  if asks = [] then (0., 0.)
-  else
-    (* Each room only shrinks as the image grows. If both ends of the
-       interval give the same rooms, so does every length between them. *)
-    let rec go k lo ((a, b) as left) hi ((x, y) as right) =
-      let mid = lo +. ((hi -. lo) /. 2.) in
-      if (a = x && b = y) || k = 0 || mid <= lo || mid >= hi then left
-      else
-        let rooms = rooms_at asks mid in
-        if with_rooms mid rooms <= l then go (k - 1) mid rooms hi right
-        else go (k - 1) lo left mid rooms
-    in
-    let left = rooms_at asks 0. in
-    if not (l > with_rooms 0. left) then left
+(* An image a point longer that lengthens its side by less than this many points
+   leaves it as long. *)
+let level = 1e-9
+
+(* [flat e] is the longest image at which the side of [e] is shortest. A side is
+   as long as its image and its two rooms. As the image grows by a point, each
+   room shrinks by the share [at] of the ask that binds there. The side
+   shortens where the two shares pass one: two long texts that face each other,
+   which a longer image parts faster than it grows. A share only falls as the
+   image grows, so that image is bisected. *)
+let flat e =
+  let share l d =
+    List.fold_left (fun m k -> Float.max m k.at) 0. (binding l d)
+  in
+  let grows d = 1. -. share e.low d -. share e.high d > level in
+  let rec go k lo hi =
+    let mid = lo +. ((hi -. lo) /. 2.) in
+    if k = 0 || mid <= lo || mid >= hi then lo
+    else if grows mid then go (k - 1) lo mid
+    else go (k - 1) mid hi
+  in
+  (* One of the two shares is about a half or more, and such an ask binds no
+     longer once the image is three times its ink. *)
+  let most = List.fold_left (fun m k -> Float.max m k.ink) 0. in
+  if grows 0. then 0.
+  else go length_rounds 0. (3. *. Float.max (most e.low) (most e.high))
+
+(* [side_of e d] is the least length of a side whose domain maps onto at least
+   [d] points. It never decreases with [d]. *)
+let side_of e d =
+  let d = Float.max d (flat e) in
+  with_rooms d (rooms_at e d)
+
+(* [least_side e] is the least length of a side that holds the rooms of [e]. *)
+let least_side e = side_of e 0.
+
+(* [room e l] is the least rooms at the low and high ends of a side [l] long that
+   meet [e]: those at the longest image [d] with [side_of e d <= l], which
+   [side_of] never decreasing lets a bisection find. A side too short for them
+   keeps those of the shortest that holds them. *)
+let room e l =
+  (* Each room only shrinks as the image grows. If both ends of the interval
+     give the same rooms, so does every length between them. *)
+  let rec go k lo ((a, b) as left) hi ((x, y) as right) =
+    let mid = lo +. ((hi -. lo) /. 2.) in
+    if (a = x && b = y) || k = 0 || mid <= lo || mid >= hi then left
     else
-      let right = rooms_at asks l in
-      if with_rooms l right <= l then right
-      else go length_rounds 0. left l right
+      let rooms = rooms_at e mid in
+      if with_rooms mid rooms <= l then go (k - 1) mid rooms hi right
+      else go (k - 1) lo left mid rooms
+  in
+  let least = flat e in
+  let left = rooms_at e least in
+  if not (l > with_rooms least left) then left
+  else
+    let right = rooms_at e l in
+    if with_rooms l right <= l then right
+    else go length_rounds least left l right
 
 (* [image ~slack asks l] is the length onto which a side [l] long maps its
    domain: none within the rounding of [l] or [slack], as at the least length
@@ -191,55 +224,126 @@ let cover (F f) (mine : Common.id * Common.id * int) =
           and half = Scale.bandwidth f.scale /. 2. in
           span (Float.min u v -. half) (Float.max u v +. half))
 
-(* [gather theme r scales] is the asks on the sides of each of [scales], those
-   of the figure [r]. A mark asks room on a scale its positions read when its
-   reach is positive, for its reach and half the line drawn on the panel's
-   edge, which its ink then clears. *)
 let reading mid f =
   try f () with Invalid_argument msg -> err "layout" "%a: %s" pp_id mid msg
 
-let gather theme (r : Resolved.t) scales : asks =
-  let ctx = { Read.theme; scales; frozen = [||] } in
-  let line = Theme.size theme *. Guide.rule_em /. 2. in
-  let table = Array.make (Array.length scales) ([], []) in
-  let add i (axis : Role.axis) k =
+(* [front l] is the asks of [l] that bind at some length: those whose ink is
+   longer than that of every ask nearer the end. *)
+let front l =
+  let nearer k k' = Float.compare k.at k'.at in
+  let keep (kept, most) k =
+    if k.ink > most then (k :: kept, k.ink) else (kept, most)
+  in
+  fst (List.fold_left keep ([], 0.) (List.sort nearer l))
+
+(* [gather ?without texts r scales] is the asks on the sides of each of
+   [scales], those of the figure [r], less those of the mark [without]. A mark
+   with a reach asks on each scale its positions read: for its reach past the
+   hull of its positions, or for what each row draws past its own. The ink also
+   clears half the line drawn on the panel's edge. *)
+let gather ?without texts (r : Resolved.t) scales : asks =
+  let ctx = { Read.texts; scales; frozen = [||] } in
+  let line = Theme.size (Texts.theme texts) *. Guide.rule_em /. 2. in
+  let table = Array.make (Array.length scales) (no_asks, no_asks) in
+  let add (o : occ) ?text i (axis : Role.axis) (lo, before) (hi, after) =
+    let ask at ink l =
+      if ink > 0. then { at; ink; by = o.mid; text } :: l else l
+    in
+    let into e =
+      { low = ask lo before e.low; high = ask (1. -. hi) after e.high }
+    in
     let x, y = table.(i) in
-    table.(i) <- (match axis with X -> (k :: x, y) | Y -> (x, k :: y))
+    table.(i) <- (match axis with X -> (into x, y) | Y -> (x, into y))
+  in
+  (* [positions o reads f] is [f axis i j] for each position [j] of [o] on data,
+     which reads the scale [i] along [axis]. *)
+  let positions (o : occ) reads f =
+    List.iteri
+      (fun j (B b) ->
+        match (b.role.use, reads.(j)) with
+        | Role.Position { axis; _ }, Some i
+          when Option.is_none (Channel.constant b.ch) ->
+            f axis i j
+        | _ -> ())
+      o.mark.bindings
   in
   let proj = Coord.project (Coord.cartesian ()) (Box2.v 0. 0. 1. 1.) in
-  let occ pid (p : Resolved.panel) (o : occ) =
-    match (o.mark.reach, find_path o.mid p.reads) with
-    | None, _ | _, None -> ()
-    | Some reach, Some reads ->
-        let reach =
-          reading o.mid (fun () ->
-              let rows =
-                Read.reach_rows ctx o.mark ~id:o.mid proj ~warn:ignore reads
-              in
-              (* A result that is not finite counts as [0.]. *)
-              List.fold_left
-                (fun m row ->
-                  let x = reach row in
-                  if Float.is_finite x then Float.max m x else m)
-                0. rows)
+  let past pid (o : occ) reads reach =
+    let rows = Read.reach_rows ctx o.mark ~id:o.mid proj ~warn:ignore reads in
+    (* A result that is not finite counts as [0.]. *)
+    let longest m row =
+      let x = reach row in
+      if Float.is_finite x then Float.max m x else m
+    in
+    let ink = List.fold_left longest 0. rows in
+    if ink > 0. then
+      positions o reads (fun axis i j ->
+          match cover scales.(i) (o.mid, pid, j) with
+          | None -> ()
+          | Some (lo, hi) -> add o i axis (lo, ink +. line) (hi, ink +. line))
+  in
+  (* A row is drawn in the unit square, where only its ink's bounds about its
+     point are read. A row whose point lies outside the domain draws nothing. *)
+  let drawn_row (o : occ) reads rows k u v =
+    let row = Rows.select rows [| k |] in
+    let ask (b : Box2.t) =
+      let text = Option.map (fun t -> t.(0)) (Rows.get row Role.text) in
+      positions o reads (fun axis i _ ->
+          let at, lo, hi =
+            match axis with
+            | X -> (u, Box2.minx b, Box2.maxx b)
+            | Y -> (v, Box2.miny b, Box2.maxy b)
+          in
+          add o ?text i axis (at, at -. lo +. line) (at, hi -. at +. line))
+    in
+    Option.iter ask (Hugin_vg.Picture.bounds (o.mark.draw row))
+  in
+  let drawn (c : Resolved.cell) (p : Resolved.panel) (o : occ) reads =
+    let part = Option.get (find_path o.mid c.parts) in
+    let sel =
+      match Resolved.mask part p with
+      | `None -> None
+      | (`All | `Mask _) as mask -> Read.selection o.mark mask
+    in
+    match sel with
+    | None -> ()
+    | Some sel ->
+        let rows =
+          Rows.present
+            (Read.rows ctx
+               (Read.reader ~whole:true o.mark)
+               ~id:o.mid proj ~axes:(None, None) ~domain:(Box2.v 0. 0. 1. 1.)
+               ~rooms:(fun _ _ -> (0., 0.))
+               ~warn:ignore reads sel)
         in
-        if reach > 0. then
-          List.iteri
-            (fun j (B b) ->
-              match (b.role.use, reads.(j)) with
-              | Role.Position { axis; _ }, Some i
-                when Option.is_none (Channel.constant b.ch) -> (
-                  match cover scales.(i) (o.mid, pid, j) with
-                  | None -> ()
-                  | Some (lo, hi) -> add i axis { lo; hi; r = reach +. line })
-              | _ -> ())
-            o.mark.bindings
+        let us, vs = Rows.points rows in
+        Array.iteri
+          (fun k u ->
+            let v = vs.(k) in
+            if Float.is_finite u && Float.is_finite v then
+              drawn_row o reads rows k u v)
+          us
+  in
+  let occ pid c (p : Resolved.panel) (o : occ) =
+    let kept =
+      match without with
+      | Some id -> not (Nx.Ptree.Path.equal id o.mid)
+      | None -> true
+    in
+    match (o.mark.reach, find_path o.mid p.reads) with
+    | Some reach, Some reads when kept ->
+        reading o.mid (fun () ->
+            match reach with
+            | Past f -> past pid o reads f
+            | Drawn -> drawn c p o reads)
+    | _ -> ()
   in
   List.iter
     (fun (pid, (c : Resolved.cell)) ->
-      List.iter (fun p -> List.iter (occ pid p) c.content.occs) c.panels)
+      List.iter (fun p -> List.iter (occ pid c p) c.content.occs) c.panels)
     r.cells;
-  table
+  let front e = { low = front e.low; high = front e.high } in
+  Array.map (fun (x, y) -> (front x, front y)) table
 
 (* Nodes *)
 
@@ -252,7 +356,7 @@ type 'g node =
       ratio : float option;
           (* The height of the image of its y domain over that of its x
              domain. *)
-      rooms : ask list * ask list; (* Of the scales its axes show. *)
+      rooms : ends * ends; (* Of the scales its axes show. *)
       least : float * float; (* Its least width and height, for its rooms. *)
       guides : 'g list;
     }
@@ -513,7 +617,7 @@ let panel asks scales (c : content) p =
           [ `Bottom; `Left; `Top; `Right ]
   in
   let on axis =
-    Option.fold ~none:[]
+    Option.fold ~none:no_asks
       ~some:(fun i -> asks_on asks i axis)
       (shown c p.reads (`Axis axis))
   in
@@ -1353,7 +1457,7 @@ let shrink base need e target =
   go (Array.mapi (fun i b -> Float.ldexp need.(i) e > b) base) n
 
 (* A panel's aspect: its ratio and the rooms of its sides. *)
-type aspect = { ratio : float; sides : ask list * ask list }
+type aspect = { ratio : float; sides : ends * ends }
 
 type measured = {
   cgaps : float array;
@@ -1940,9 +2044,8 @@ type panel = {
 
 type t = {
   resolved : Resolved.t;
-  theme : Theme.t;
+  texts : Texts.t; (* Those of its guides and of the marks it drew. *)
   asks : asks; (* On the sides of each scale of the resolved figure. *)
-  cx : Guide.cx; (* Its measurements. *)
   page : float * float;
   lpanels : (panel * Coord.t) list;
   frozen : Ticks.t array; (* Per scale of the resolved figure. *)
@@ -2015,12 +2118,12 @@ let check guides =
   in
   dedupe (List.rev notes)
 
-let attempt ?prev theme (size : Size.t) (r : Resolved.t) =
+let attempt ?without texts (size : Size.t) (r : Resolved.t) =
   let scales = Array.of_list r.scales in
-  let asks = gather theme r scales in
+  let asks = gather ?without texts r scales in
   let root = build r asks scales in
-  let cx = Guide.cx ?reused:(Option.map (fun l -> l.cx) prev) theme scales in
-  let em = Theme.size theme in
+  let cx = Guide.cx texts scales in
+  let em = Theme.size (Texts.theme texts) in
   let unit =
     let of_side : Size.length -> float = function
       | Panels l -> l
@@ -2113,9 +2216,8 @@ let attempt ?prev theme (size : Size.t) (r : Resolved.t) =
   let flats = List.rev (fold flat [] laid geo) in
   {
     resolved = r;
-    theme;
+    texts;
     asks;
-    cx;
     page;
     lpanels = List.rev (fold panel [] laid geo);
     frozen;
@@ -2123,8 +2225,53 @@ let attempt ?prev theme (size : Size.t) (r : Resolved.t) =
     lwarnings = r.warnings @ flats @ notes;
   }
 
+(* [most texts size r ~need] is, if the ink of one mark makes [r] need most of
+   what [need] exceeds the page of [size] by, the ask of its longest ink. Only an
+   ask that binds on the shortest side adds to it, and each mark that has one is
+   left out in turn, that of the longest ink first. *)
+let most texts (size : Size.t) (r : Resolved.t) ~need =
+  let excess (w, h) =
+    let over (length : Size.length) l =
+      match length with Page l' -> l -. l' | Panels _ -> 0.
+    in
+    over size.width w +. over size.height h
+  in
+  let accounts k =
+    let left =
+      match attempt ~without:k.by texts size r with
+      | l -> l.page
+      | exception Needs (w, h) -> (w, h)
+    in
+    excess left <= excess need /. 2.
+  in
+  let binding (x, y) =
+    let on e =
+      let d = flat e in
+      binding e.low d @ binding e.high d
+    in
+    on x @ on y
+  in
+  let asks = gather texts r (Array.of_list r.scales) in
+  let longest = List.stable_sort (fun k k' -> Float.compare k'.ink k.ink) in
+  let rec first = function
+    | [] -> None
+    | k :: _ when accounts k -> Some k
+    | k :: ks ->
+        first (List.filter (fun k' -> not (Nx.Ptree.Path.equal k.by k'.by)) ks)
+  in
+  first (longest (List.concat_map binding (Array.to_list asks)))
+
+let pp_ask ppf k =
+  match k.text with
+  | Some t ->
+      Format.fprintf ppf "the text %a of %a" Literal.pp
+        (String.concat "\n" (Text.lines t))
+        pp_id k.by
+  | None -> Format.fprintf ppf "the ink of %a" pp_id k.by
+
 let layout ?prev ?(theme = Theme.default) (size : Size.t) r =
-  match attempt ?prev theme size r with
+  let texts = Texts.v ?reused:(Option.map (fun l -> l.texts) prev) theme in
+  match attempt texts size r with
   | l -> l
   | exception Needs (w, h) ->
       (* The size a figure too small names is one that lays it out. Each named
@@ -2142,13 +2289,17 @@ let layout ?prev ?(theme = Theme.default) (size : Size.t) r =
         let size =
           Size.v ~width:(grown size.width w) ~height:(grown size.height h)
         in
-        match attempt theme size r with
+        match attempt texts size r with
         | _ -> (w, h)
         | exception Needs (w, h) -> fits w h
       in
+      let most = most texts size r ~need:(w, h) in
       let w, h = fits w h in
-      err "layout" "the figure needs %s × %s pt, more than %a"
+      err "layout" "the figure needs %s × %s pt, more than %a%a"
         (Float_print.f 2 w) (Float_print.f 2 h) Size.pp size
+        (Format.pp_print_option (fun ppf ->
+             Format.fprintf ppf ", most for %a" pp_ask))
+        most
 
 (* Observing and comparing *)
 
@@ -2156,7 +2307,8 @@ let size l = l.page
 let panels l = List.map fst l.lpanels
 let warnings l = l.lwarnings
 let resolved l = l.resolved
-let theme l = l.theme
+let texts l = l.texts
+let theme l = Texts.theme l.texts
 let frozen l = l.frozen
 let guides l = l.guides
 let rooms l i axis length = room (asks_on l.asks i axis) length
@@ -2169,7 +2321,7 @@ let equal_panel (p, c) (p', c') =
 
 let equal l l' =
   Resolved.equal l.resolved l'.resolved
-  && Theme.equal l.theme l'.theme
+  && Theme.equal (theme l) (theme l')
   && Float.equal (fst l.page) (fst l'.page)
   && Float.equal (snd l.page) (snd l'.page)
   && List.equal equal_panel l.lpanels l'.lpanels

@@ -25,12 +25,12 @@
 <g data-id="[1]">
 <g data-id="[1,0]">
 <use href="#hsacdad1c1398c3b96" x="125.906" y="197.6" fill="#4e79a7" data-row="0"/>
-<use href="#hsacdad1c1398c3b96" x="198.326" y="138.38" fill="#4e79a7" data-row="1"/>
-<use href="#hsacdad1c1398c3b96" x="270.747" y="119.874" fill="#4e79a7" data-row="2"/>
-<use href="#hsacdad1c1398c3b96" x="343.167" y="127.276" fill="#4e79a7" data-row="3"/>
+<use href="#hsacdad1c1398c3b96" x="198.326" y="143.282" fill="#4e79a7" data-row="1"/>
+<use href="#hsacdad1c1398c3b96" x="270.747" y="126.308" fill="#4e79a7" data-row="2"/>
+<use href="#hsacdad1c1398c3b96" x="343.167" y="133.098" fill="#4e79a7" data-row="3"/>
 </g>
 <g data-id="[1,1]" data-rows="0">
-<text x="260.21 266.264 268.921 275.107" y="117.512" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.83</text>
+<text x="260.21 266.264 268.921 275.107" y="123.946" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.83</text>
 </g>
 </g>
 <g opacity="0.6">
@@ -48,7 +48,7 @@
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
 <path d="M52.335 116.173L52.335 201.011" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
-<path d="M52.335 195.749L48.835 195.749M52.335 158.737L48.835 158.737M52.335 121.724L48.835 121.724" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M52.335 195.903L48.835 195.903M52.335 161.954L48.835 161.954M52.335 128.005L48.835 128.005" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
 </g>
 </g>
 <g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
@@ -63,9 +63,9 @@
 <text x="334.745 340.234 345.911" y="215.729" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">200</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
-<text x="22.113 27.562 29.926 35.507 40.996" y="199.023" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.625</text>
-<text x="22.5 27.949 30.414 35.507 40.996" y="162.011" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.725</text>
-<text x="22.1 27.549 29.939 35.507 40.996" y="124.998" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.825</text>
+<text x="22.113 27.562 29.926 35.507 40.996" y="199.176" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.625</text>
+<text x="22.5 27.949 30.414 35.507 40.996" y="165.228" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.725</text>
+<text x="22.1 27.549 29.939 35.507 40.996" y="131.279" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.825</text>
 </g>
 <g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
 <text transform="matrix(0 -1 1 0 14.688 62.351)" x="0 2.4219 8.418 13.6963" y="0" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">loss</text>

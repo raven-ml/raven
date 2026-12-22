@@ -19,13 +19,15 @@ open Channel
 open Figure
 open Resolved
 
-type ctx = { theme : Theme.t; scales : fitted array; frozen : Ticks.t array }
+type ctx = { texts : Texts.t; scales : fitted array; frozen : Ticks.t array }
+
+let theme ctx = Texts.theme ctx.texts
 
 (* Theme ranges, in em *)
 
 let size_em = 1.5 (* The diameter of the circle of the largest size. *)
 let width_em = (0.05, 0.5)
-let em ctx k = k *. Theme.size ctx.theme
+let em ctx k = k *. Theme.size (theme ctx)
 
 (* Reading sources *)
 
@@ -189,6 +191,10 @@ type 'r range = By_value of (float -> 'r) | By_index of 'r array
 
 (* Steps *)
 
+(* [major ctx i] is the frozen major ticks of [i], none before they are
+   chosen. *)
+let major ctx i = if ctx.frozen = [||] then [] else ctx.frozen.(i).Ticks.major
+
 let levels ctx i =
   let between us =
     let inner = List.filter (fun u -> u > 0. && u < 1.) us in
@@ -197,8 +203,7 @@ let levels ctx i =
   match ctx.scales.(i) with
   | F { kind = Quantities; scale; _ } ->
       let at = function
-        | `Ticks ->
-            List.map (fun (t : Ticks.tick) -> t.position) ctx.frozen.(i).major
+        | `Ticks -> List.map (fun (t : Ticks.tick) -> t.position) (major ctx i)
         | `At vs -> List.map (Scale.normalize scale) (Array.to_list vs)
       in
       Option.map (fun s -> between (at s)) (Scale.steps scale)
@@ -248,14 +253,14 @@ let base : type r.
       | Categories ->
           let scheme =
             Option.value (Scale.scheme f.scale)
-              ~default:(Theme.palette ctx.theme)
+              ~default:(Theme.palette (theme ctx))
           in
           Some
             (By_index (Scheme.colors (Scale.band_count f.scale) scheme), unknown)
       | Quantities | Instants ->
           let scheme =
             Option.value (Scale.scheme f.scale)
-              ~default:(Theme.scheme ctx.theme)
+              ~default:(Theme.scheme (theme ctx))
           in
           Some (by_value (Scheme.color scheme), unknown))
   | Role.Floats ->
@@ -393,8 +398,7 @@ let zero (s : float Scale.t) =
   Scale.normalize s (Float.max (Float.min a b) (Float.min (Float.max a b) 0.))
 
 let ticks ctx i =
-  Array.of_list
-    (List.map (fun (t : Ticks.tick) -> t.position) ctx.frozen.(i).major)
+  Array.of_list (List.map (fun (t : Ticks.tick) -> t.position) (major ctx i))
 
 (* [position_room rooms use i] is the rooms that a position of [use] keeps on
    the scale [i], none for another role. *)
@@ -532,7 +536,7 @@ let unscaled ctx rd (B b as bd) index sel =
                (fun i v -> if not miss.(i) then d := Int.max !d (dec v))
                v;
              let fmt = Number.v Number.Plain (Number.Decimals !d) in
-             let locale = Theme.locale ctx.theme in
+             let locale = Theme.locale (theme ctx) in
              Array.map
                (fun v ->
                  if Float.is_nan v then blank
@@ -722,7 +726,7 @@ let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
       Rows.id;
       shape = m.shape;
       index;
-      theme = ctx.theme;
+      texts = ctx.texts;
       projection;
       axes;
       domain;
@@ -782,7 +786,7 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
     | None -> (
         match b.role.range with
         | Role.Colors ->
-            let ink = Theme.ink ctx.theme in
+            let ink = Theme.ink (theme ctx) in
             let alpha = Color.alpha ink *. neutral_alpha in
             Some (column b.role [| Color.with_alpha alpha ink |])
         | Role.Floats | Role.Texts | Role.Symbols | Role.Dashes | Role.Panels
@@ -797,7 +801,7 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
         Rows.id;
         shape = [| n |];
         index = [| k |];
-        theme = ctx.theme;
+        texts = ctx.texts;
         projection;
         axes = (None, None);
         domain = unit_square;
@@ -809,6 +813,42 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
         warn;
       }
 
+(* [selection m mask] is the rows of [m] that [mask] selects, [None] where it
+   selects none, as it does in a mark of no rows. The mask is read only along
+   the leading axes it varies along: along the others it selects blocks of
+   consecutive rows, as a facet on a leading axis does. *)
+let selection m mask =
+  if Array.mem 0 m.shape then None
+  else
+    match mask with
+    | `All -> Some All
+    | `Mask k -> (
+        let shape = m.shape and ks = Nx.shape k in
+        let rank = Array.length shape and r = Array.length ks in
+        let varies a = a >= rank - r && ks.(a - rank + r) <> 1 in
+        let lead = ref rank in
+        while !lead > 0 && not (varies (!lead - 1)) do
+          decr lead
+        done;
+        let lead = !lead in
+        let block =
+          Array.fold_left ( * ) 1 (Array.sub shape lead (rank - lead))
+        in
+        let ends = Array.mapi (fun a d -> if a < lead then d else 1) shape in
+        let k = Nx.flatten (Nx.broadcast_to ends k) in
+        match Nx.to_array (Nx.positions k) with
+        | [||] -> None
+        | ids ->
+            let rows = Array.make (Array.length ids * block) 0 in
+            Array.iteri
+              (fun b id ->
+                let first = Int64.to_int id * block in
+                for i = 0 to block - 1 do
+                  rows.((b * block) + i) <- first + i
+                done)
+              ids;
+            Some (Rows rows))
+
 (* The reach of a mark *)
 
 (* [reach_rows ctx m ~id proj ~warn reads] is the rows a mark's reach is called
@@ -819,7 +859,7 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
 let reach_rows ctx m ~id projection ~warn reads =
   let stroked = stroked m in
   let ink () =
-    let ink = Theme.ink ctx.theme in
+    let ink = Theme.ink (theme ctx) in
     Color.with_alpha (Color.alpha ink *. neutral_alpha) ink
   in
   let col index (B b) =
@@ -875,7 +915,7 @@ let reach_rows ctx m ~id projection ~warn reads =
       Rows.id;
       shape = [| 1 |];
       index = [| 0 |];
-      theme = ctx.theme;
+      texts = ctx.texts;
       projection;
       axes = (None, None);
       domain = unit_square;

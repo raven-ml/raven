@@ -48,7 +48,7 @@ type t = {
   id : Common.id;
   shape : int array;
   index : int array;
-  theme : Theme.t;
+  texts : Texts.t;  (** Those of the figure's theme. *)
   projection : Coord.projection;
   axes : fitted option * fitted option;
       (** The fitted scales that the panel's channels on x and y read. *)
@@ -70,7 +70,8 @@ type t = {
 }
 
 val select : t -> int array -> t
-(** [select r ks] is the rows [ks] of [r], in that order. *)
+(** [select r ks] is the rows [ks] of [r], in that order, alone: {!series} sees
+    no other. *)
 
 val present : t -> t
 (** [present r] is the rows of [r] that are not dropped: those a mark sees. The

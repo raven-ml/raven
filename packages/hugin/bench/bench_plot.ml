@@ -86,6 +86,18 @@ let nested =
   let r = resolve facet_pairs in
   Thumper.bench "layout of nested grids" (fun () -> layout size r)
 
+(* A figure of 2,000 dots with a label each: layout keeps room for the ink of
+   every label, and [draw] sets them all. *)
+let labelled =
+  let n = 2_000 in
+  let column key =
+    num (Nx.Rng.uniform ~key:(Nx.Rng.key key) Nx.float64 [| n |])
+  in
+  let x = column 6 and y = column 7 in
+  let names = strings (Array.init n (Printf.sprintf "point %d")) in
+  let r = resolve (layer [ dot ~x ~y (); text ~x ~y ~text:names () ]) in
+  Thumper.bench "2k labelled dots" (fun () -> draw ~density:2. (layout size r))
+
 let summary =
   let figure = dashboard at in
   Thumper.bench "plain summary" (fun () -> Format.asprintf "%a" pp figure)
@@ -147,5 +159,5 @@ let config = Thumper.Config.(default |> deadline 60.)
 
 let () =
   Thumper.run ~config "hugin_plot"
-    [ Thumper.group "stages" [ live; nested; summary ]; budgets ]
+    [ Thumper.group "stages" [ live; nested; labelled; summary ]; budgets ]
   |> exit

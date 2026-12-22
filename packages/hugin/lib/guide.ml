@@ -158,69 +158,15 @@ type t = {
 
 (* Measuring text *)
 
-(* Text measurements, by size, alignment and text. *)
-module Measures = Map.Make (struct
-  type t = float * Text.Layout.halign * Text.Layout.valign * Text.t
+type cx = { texts : Texts.t; scales : fitted array; ticks : Ticks.t array }
 
-  let rank_h : Text.Layout.halign -> int = function
-    | `Left -> 0
-    | `Center -> 1
-    | `Right -> 2
-
-  let rank_v : Text.Layout.valign -> int = function
-    | `Top -> 0
-    | `Cap -> 1
-    | `Middle -> 2
-    | `Baseline -> 3
-    | `Bottom -> 4
-
-  let compare (s, h, v, t) (s', h', v', t') =
-    let c = Float.compare s s' in
-    if c <> 0 then c
-    else
-      let c = Int.compare (rank_h h) (rank_h h') in
-      if c <> 0 then c
-      else
-        let c = Int.compare (rank_v v) (rank_v v') in
-        if c <> 0 then c else Text.compare t t'
-end)
-
-type cx = {
-  theme : Theme.t;
-  measures : Text.Layout.t Measures.t ref; (* Those this layout set. *)
-  reused : Text.Layout.t Measures.t; (* Those of the previous layout. *)
-  scales : fitted array;
-  ticks : Ticks.t array;
-}
-
-let cx ?reused theme scales =
-  let reused =
-    match reused with
-    | Some r when Theme.equal r.theme theme -> !(r.measures)
-    | _ -> Measures.empty
-  in
-  { theme; measures = ref Measures.empty; reused; scales; ticks = [||] }
-
+let cx texts scales = { texts; scales; ticks = [||] }
 let with_ticks ticks cx = { cx with ticks }
-let em cx k = k *. Theme.size cx.theme
+let theme cx = Texts.theme cx.texts
+let em cx k = k *. Theme.size (theme cx)
 
 let set cx ?(halign = `Left) ?(valign = `Baseline) k text =
-  let size = em cx k in
-  let key = (size, halign, valign, text) in
-  match Measures.find_opt key !(cx.measures) with
-  | Some l -> l
-  | None ->
-      (* A layout keeps the measurements it uses, so a chain of layouts each
-         given the previous one holds no more than one does. *)
-      let l =
-        match Measures.find_opt key cx.reused with
-        | Some l -> l
-        | None ->
-            Text.Layout.v ~halign ~valign ~fonts:(Theme.fonts cx.theme) ~size
-              text
-      in
-      cx.measures := Measures.add key l !(cx.measures);
-      l
+  Texts.set ~halign ~valign cx.texts k text
 
 let place cx ?halign ?valign ?(turned = false) ~data k text at =
   { text; set = set cx ?halign ?valign k text; at; data; turned }
@@ -559,7 +505,7 @@ let entries cx g ~ncol ~wrap ~top s scale (t : Ticks.t) =
     else
       let area =
         Read.area
-          { Read.theme = cx.theme; scales = cx.scales; frozen = cx.ticks }
+          { Read.texts = cx.texts; scales = cx.scales; frozen = cx.ticks }
           scale
       in
       let major =
@@ -735,7 +681,7 @@ let notation (F f) =
    and the spacing of ticks, are the greatest fractions of a guide's length they
    take, so that no two labels overlap on any guide. *)
 let choose cx gs =
-  let locale = Theme.locale cx.theme in
+  let locale = Theme.locale (theme cx) in
   let clear = em cx clear_em in
   (* Entries never overlap their labels, which have rows or columns of their
      own. *)

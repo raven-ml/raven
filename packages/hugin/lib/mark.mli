@@ -70,6 +70,10 @@ val raster : reducer
 
 (** {1:making Making marks} *)
 
+type reach = Figure.reach
+
+val past : (rows -> float) -> reach
+val drawn : reach
 val broadcast : ?shape:int array -> binding list -> int array
 
 val v :
@@ -78,7 +82,7 @@ val v :
   ?coord:Coord.t ->
   ?shape:int array ->
   ?swatch:(rows -> Picture.t) ->
-  ?reach:(rows -> float) ->
+  ?reach:reach ->
   binding list ->
   (rows -> Picture.t) ->
   Figure.t

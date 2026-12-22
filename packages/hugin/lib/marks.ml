@@ -359,7 +359,7 @@ let reach_dot rows =
   far rows (Symbol.path paint area symbol) +. half_outline rows
 
 let dot ?fill ?stroke ?opacity ?size ?symbol ?angle ?fx ?fy ~x ~y () =
-  make "dot" ~reduce:Mark.raster ~swatch:draw_dot ~reach:reach_dot
+  make "dot" ~reduce:Mark.raster ~swatch:draw_dot ~reach:(Mark.past reach_dot)
     ([
        Some (on Role.x x);
        Some (on Role.y y);
@@ -481,7 +481,7 @@ let line ?x ?stroke ?fill ?width ?dash ?opacity ?(curve = Curve.linear) ?fx ?fy
     | None when List.exists (Curve.equal curve) boxed -> Some Mark.m4
     | _ -> None
   in
-  make "line" ?reduce ~swatch:swatch_line ~reach:half_width
+  make "line" ?reduce ~swatch:swatch_line ~reach:(Mark.past half_width)
     ([
        Some x;
        Some (on Role.y y);
@@ -760,7 +760,8 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
     | Some _, _, _ ->
         err "rect" "stack is given and not exactly one of x and y is a length"
   in
-  make "rect" ~reduce:Mark.cells ~swatch:draw_rect ~reach:half_outline
+  make "rect" ~reduce:Mark.cells ~swatch:draw_rect
+    ~reach:(Mark.past half_outline)
     ([
        position Role.x ?band:(bars y) ?stack:sx ~alone:(alone x x2) x;
        opt Role.x2 x2;
@@ -834,7 +835,7 @@ let rule ?x ?x2 ?y ?y2 ?stroke ?width ?dash ?opacity ?fx ?fy () =
         "the channels match no case: give x without x2, y without y2, or x, \
          x2, y and y2"
   in
-  make "rule" ~reach:half_width
+  make "rule" ~reach:(Mark.past half_width)
     (positions
     @ [
         opt Role.stroke stroke;
@@ -994,7 +995,7 @@ let swatch_text rows =
 
 let text ?fill ?opacity ?angle ?(halign = `Center) ?(valign = `Middle) ?dx ?dy
     ?fx ?fy ~x ~y ~text () =
-  make "text" ~swatch:swatch_text
+  make "text" ~swatch:swatch_text ~reach:Mark.drawn
     ([
        Some (on Role.x x);
        Some (on Role.y y);

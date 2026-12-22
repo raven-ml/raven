@@ -130,25 +130,27 @@
     {e room} at each end. A room holds ink, never data: it is the least length,
     in points, at which the ink of every row inside the domain, of every mark
     that reads the scale in every panel that shows it, lies in the panel's box,
-    and the ink of a mark of positive reach half an axis line's width inside it,
-    so clear of an axis or frame line drawn on that edge, and so at each end
-    whether a line is drawn there or not. A mark's ink reaches past its
-    positions by its reach ({!Mark.v}). So a dot at an end of its domain lies
-    inside the frame, and a side whose marks all have reach [0.] keeps no room:
-    a bar stands on the axis line, and an image, which has no axis, fills its
-    panel. A position's range is this map ({!Mark.range}); a constant position
-    is in the panel's own normalised positions, so a constant rule spans the
-    whole box. A side shorter than its rooms is too short for the panel
-    ({!layout}). Domains do not depend on rooms: {!resolve} reads no lengths.
+    half an axis line's width inside it, so clear of an axis or frame line drawn
+    on that edge, and so at each end whether a line is drawn there or not. Its
+    mark's {{!Mark.reach}reach} tells how far a row's ink goes past its
+    positions: a dot and a line as far for every row, a text as far as each row
+    draws. So a dot at an end of its domain lies inside the frame, a label past
+    the end of the longest bar makes the bars shorter, and a side whose marks
+    all state no reach keeps no room: a bar stands on the axis line, and an
+    image, which has no axis, fills its panel. A position's range is this map
+    ({!Mark.range}); a constant position is in the panel's own normalised
+    positions, so a constant rule spans the whole box. A side shorter than its
+    rooms is too short for the panel ({!layout}). Domains do not depend on
+    rooms: {!resolve} reads no lengths.
 
     A panel cuts each mark's geometry at its domain, the box less its rooms. A
     line, a segment, an extent or an image is cut at the domain's edge, and a
     symbol or a text is drawn if its point lies in the domain and not otherwise.
     So a stated or zoomed domain shows no row beyond it. The ink of geometry
     within the domain, such as a dot's radius or a stroke's width, may enter the
-    room. By default a panel leaves ink whole, so the ink of a text and of a
-    mark of reach [0.] can lie over the panel's edges. Under {!clip} it cuts ink
-    at its box, and nothing is painted beyond the box.
+    room. By default a panel leaves ink whole, so the ink of a mark that states
+    no reach can lie over the panel's edges. Under {!clip} it cuts ink at its
+    box, and nothing is painted beyond the box.
 
     {1:ids Ids}
 
@@ -2147,6 +2149,29 @@ module Mark : sig
 
   (** {1:making Making marks} *)
 
+  type reach
+  (** The type for how far a mark's ink goes past the positions of its rows, for
+      which panels keep room ({!Hugin.section-panels}). *)
+
+  val past : (rows -> float) -> reach
+  (** [past f] is ink that goes at most [f row] points past the positions and
+      extents of any row, on any side. {!layout} calls [f] for each symbol of
+      the mark's symbol scale, or once if it has none, on one row in which each
+      role of float range that reads a scale takes the larger end of its range,
+      colour roles that read a scale take the ink at half its opacity, constants
+      keep theirs, and other roles, positions included, are unbound, and takes
+      the greatest result. It calls [f] so in each panel of the mark, and again
+      each time it lays the figure out, so [f] must be pure, and it must not
+      decrease when a role of float range grows. A result that is not a positive
+      float, [nan] and [infinity] included, is no reach. *)
+
+  val drawn : reach
+  (** [drawn] is the ink that each row draws about its point ({!points}), such
+      as a text's. {!layout} calls the mark's [draw] on each row alone, in a
+      panel of one point by one, and reads the bounds of its picture. So [draw]
+      must be pure, and a row's picture must move with its point and depend on
+      nothing else of the panel or of the other rows. *)
+
   val broadcast : ?shape:int array -> binding list -> int array
   (** [broadcast ~shape bindings] is the shape of the mark that
       [v ~shape bindings] makes: [shape], by default [[||]], and the shapes of
@@ -2163,7 +2188,7 @@ module Mark : sig
     ?coord:Coord.t ->
     ?shape:int array ->
     ?swatch:(rows -> Picture.t) ->
-    ?reach:(rows -> float) ->
+    ?reach:reach ->
     binding list ->
     (rows -> Picture.t) ->
     t
@@ -2204,19 +2229,9 @@ module Mark : sig
         [fill], else a segment across the box, as {!rule} draws. [draw] is not
         called, so a mark whose picture needs its own roles has keys all the
         same.
-      - [reach], how far, in points, the ink of a row reaches beyond its
-        positions and extents on any side, for the rooms of its panels
-        ({!Hugin.section-panels}). {!layout} calls it for each symbol of the
-        mark's symbol scale, or once if it has none, on one row in which each
-        role of float range that reads a scale takes the larger end of its
-        range, colour roles that read a scale take the ink at half its opacity,
-        constants keep theirs, and other roles, positions included, are unbound,
-        and takes the greatest result. It calls it so in each panel of the mark,
-        and again each time it lays the figure out, so it must be pure, and it
-        must not decrease when a role of float range grows. A result that is not
-        a positive float, [nan] and [infinity] included, counts as [0.]. Unset,
-        the reach is [0.]: the panel keeps no room for the mark, and its ink may
-        cross the panel's edges.
+      - [reach], how far the ink of its rows goes past their positions, for the
+        rooms of its panels ({!Hugin.section-panels}). Unset, the panel keeps no
+        room for the mark, and its ink may cross the panel's edges.
 
       Raises [Invalid_argument] if:
       - two bindings bind one role or roles of one name;
@@ -2426,7 +2441,8 @@ val layout :
 
     Raises [Invalid_argument] if the least lengths of tracks with their gaps,
     protrusions and margin exceed a {!Size.Page}, naming a size at which the
-    figure lays out, if those lengths or the page's lie beyond the range of
+    figure lays out, and the text or mark whose ink takes most of what is
+    missing, if one does, if those lengths or the page's lie beyond the range of
     floats, as the height an aspect asks of a row under {!Size.Panels} may, or
     if a title, a channel's title or a tick label of a continuous scale holds a
     character that no face of the theme has, naming it. Category labels with

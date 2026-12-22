@@ -1541,7 +1541,7 @@ let beyond_floats e = Exn.invalid_arg ~sub:"beyond the range of floats" e
 let reaching_corners ratio r =
   let unit = Scale.linear ~domain:(0., 1.) () in
   Mark.v ~name:"reaching"
-    ~reach:(fun _ -> r)
+    ~reach:(Mark.past (fun _ -> r))
     [
       Mark.bind Role.x (num ~scale:unit (f64 [| 0.; 1. |]));
       Mark.bind Role.y (num ~scale:unit (f64 [| 0.; 1. |]));
@@ -2462,6 +2462,37 @@ let size_group =
           equal close (300. -. (2. *. margin)) (Box2.w b);
           equal close (Box2.w b /. 4.) (Box2.h b);
           equal close (Box2.h b +. (2. *. margin)) (snd (Layout.size l)));
+      cases "a page too short names the text that needs most of the rest"
+        ~id:fst
+        (let bars ?(name = "a") label =
+           layer
+             [
+               rect ~y:(strings [| name |]) ~x:(num (f64 [| 1. |])) ();
+               Hugin.text ~y:(strings [| name |])
+                 ~x:(num (f64 [| 1. |]))
+                 ~text:(const (Text.v label))
+                 ();
+             ]
+         in
+         let long = String.concat " " (List.init 20 (fun _ -> "tokens")) in
+         [
+           ("a long label", (bars long, Some long));
+           ("beside a panel", (grid [ [ bars "b" ]; [ bars long ] ], Some long));
+           ("a long name", (bars ~name:long "b", None));
+           ("both", (bars ~name:(long ^ long ^ long) long, None));
+         ])
+        (fun (_, (f, text)) ->
+          match lay (Size.figure 200. 200.) f with
+          | _ -> fail "it lays out"
+          | exception Invalid_argument m ->
+              let sub =
+                Option.map
+                  (fun t -> Printf.sprintf "most for the text %S of" t)
+                  text
+              in
+              equal ~msg:m bool (Option.is_some text)
+                (Option.is_some (String.find_first ~sub:"most for" m));
+              Option.iter (fun sub -> contains ~sub m) sub);
       test "a page too narrow names a width that lays it out" (fun () ->
           let f = plain ramp and height = Size.Panels 40. in
           let w, _ = Option.get (needs (Size.v ~width:(Page 1.) ~height) f) in

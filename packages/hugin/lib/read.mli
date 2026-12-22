@@ -10,10 +10,13 @@ module Ticks := Hugin_kit.Ticks
 (** {1:context Context} *)
 
 type ctx = {
-  theme : Theme.t;
+  texts : Texts.t;  (** Those of the figure's theme. *)
   scales : Resolved.fitted array;
   frozen : Ticks.t array;  (** Per scale. *)
 }
+
+val theme : ctx -> Theme.t
+(** [theme ctx] is the theme of [ctx]'s texts. *)
 
 (** {1:reading Reading} *)
 
@@ -63,6 +66,10 @@ val swatch :
     to other data takes the ink at half its opacity, so that the swatch shows
     only what the legend does. It is [None], with a warning, if a value lies
     outside its role's range ({!Role.limits}). *)
+
+val selection :
+  Figure.mark -> [ `All | `Mask of Nx.host Nx.bool_t ] -> sel option
+(** [selection m mask] is the rows of [m] that [mask] selects. *)
 
 val reach_rows :
   ctx ->

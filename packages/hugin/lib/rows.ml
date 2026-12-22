@@ -38,7 +38,7 @@ type t = {
   id : Common.id;
   shape : int array;
   index : int array;
-  theme : Theme.t;
+  texts : Texts.t;
   projection : Coord.projection;
   axes : fitted option * fitted option;
   domain : Box2.t;
@@ -69,6 +69,7 @@ let select r ks =
     index = pick r.index ks;
     cols = List.map (select_col ks) r.cols;
     dropped = pick r.dropped ks;
+    whole = None;
   }
 
 let present r =
@@ -288,7 +289,7 @@ let series r =
           s.past <- s.run :: s.past;
           s.run <- [])
     r.index;
-  let run ks = { (select r (Array.of_list (List.rev ks))) with whole = None } in
+  let run ks = select r (Array.of_list (List.rev ks)) in
   let runs s = if s.run = [] then s.past else s.run :: s.past in
   List.rev_map (fun s -> List.rev_map run (runs s)) !order
 
@@ -301,10 +302,7 @@ let glyphs c at l =
   Picture.group (List.rev (Text.Layout.fold run [] l))
 
 let text ?(halign = `Center) ?(valign = `Middle) r c at s =
-  let l =
-    Text.Layout.v ~halign ~valign ~fonts:(Theme.fonts r.theme)
-      ~size:(Theme.size r.theme) s
-  in
+  let l = Texts.set ~halign ~valign r.texts 1. s in
   (match Text.Layout.missing l with
   | [] -> ()
   | us ->

@@ -188,7 +188,7 @@ let angle = Role.value ~name:"angle"
 
 let needles ~x ~y ~angle:a () =
   Mark.v ~name:"needles"
-    ~reach:(fun _ -> 10.5)
+    ~reach:(Mark.past (fun _ -> 10.5))
     [ Mark.bind Role.x x; Mark.bind Role.y y; Mark.bind angle a ]
     (fun rows ->
       let xs, ys = Mark.points rows in

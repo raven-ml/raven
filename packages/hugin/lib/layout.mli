@@ -26,6 +26,10 @@ val warnings : t -> Common.warning list
 
 val resolved : t -> Resolved.t
 val theme : t -> Theme.t
+
+val texts : t -> Texts.t
+(** [texts l] is the texts that laying [l] out has set. *)
+
 val frozen : t -> Ticks.t array
 
 val rooms : t -> int -> Role.axis -> float -> float * float

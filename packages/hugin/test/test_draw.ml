@@ -2390,7 +2390,17 @@ let gen_labels =
          (Gen.float_range (-10.) 10.)
          (Gen.float_range (-10.) 10.))
   in
-  Gen.triple
+  let pp ppf (rows, (halign, valign), constant) =
+    let row ppf ((x, y, s), (a, dx, dy)) =
+      Format.fprintf ppf "%S at (%h, %h) turned %h, off (%h, %h)" s x y a dx dy
+    in
+    Format.fprintf ppf "@[<v>%s %s%s@ %a@]" (halign_of halign)
+      (valign_of valign)
+      (if constant then ", the first angle" else "")
+      (Format.pp_print_list row) rows
+  in
+  Gen.with_pp pp
+  @@ Gen.triple
     (Gen.list ~size:(Gen.int_range 1 3) row)
     (Gen.pair
        (Gen.of_list
@@ -2411,20 +2421,21 @@ let turned_labels (rows, (halign, valign), constant) =
   let dx = num (f64 (column (fun (_, (_, dx, _)) -> dx)))
   and dy = num (f64 (column (fun (_, (_, _, dy)) -> dy))) in
   let places = List.map fst rows in
-  let upright = labels ~dx ~dy ~halign ~valign places in
-  let point r =
+  let upright = labels ~dx ~dy ~halign ~valign places
+  and turned = labels ~angle:channel ~dx ~dy ~halign ~valign places in
+  (* Each figure keeps room for its own texts, so a point moves between them. *)
+  let point f r =
     let x, y, _ = List.nth places r in
-    Coord.point (panel upright).projection x y
+    let d = (panel f).domain in
+    (Box2.minx d +. (x *. Box2.w d), Box2.miny d +. (y *. Box2.h d))
   in
   let turn r ((m : Affine.t), g) =
-    let p = point r in
-    let x = P2.x p and y = P2.y p in
-    (Affine.(translate x y * rotate (angle r) * translate (-.x) (-.y) * m), g)
+    let x, y = point upright r and x', y' = point turned r in
+    (Affine.(translate x' y' * rotate (angle r) * translate (-.x) (-.y) * m), g)
   in
   let expected = List.mapi turn (mark_runs (drawn upright)) in
   equal ~msg:"a run per row" int (List.length rows) (List.length expected);
-  equal (list placed_run) expected
-    (mark_runs (drawn (labels ~angle:channel ~dx ~dy ~halign ~valign places)))
+  equal (list placed_run) expected (mark_runs (drawn turned))
 
 let texts_marks =
   group "text"
@@ -5152,7 +5163,7 @@ let positions_law (xs, ys, reach) =
   in
   let seen =
     seen_rows
-      ~reach:(fun _ -> reach)
+      ~reach:(Mark.past (fun _ -> reach))
       [
         Mark.bind Role.x (num ~scale:unit4 (f64 xs));
         Mark.bind Role.y (num ~scale:unit4 (f64 ys));
@@ -6239,7 +6250,7 @@ let rooms (p : Layout.panel) =
    4), that draws nothing. *)
 let reaching ?(bindings = []) r xs ys =
   Mark.v ~name:"reaching"
-    ~reach:(fun _ -> r)
+    ~reach:(Mark.past (fun _ -> r))
     ([ Mark.bind Role.x (at4 "x" xs); Mark.bind Role.y (at4 "y" ys) ] @ bindings)
     (fun _ -> Picture.empty)
 
@@ -6285,6 +6296,40 @@ let ink_law (symbol, (area, stroked), (w, h)) =
       ]
   in
   clear_of_edges (Size.panels w h) f
+
+(* The rooms of the panel of [labels], in a square [side] points on a side or
+   more, hold the texts: the ink lies clear of the axis lines, and the room of
+   an end is [0.] or the ink touches the line there. *)
+let texts_law ((rows, (halign, valign), _), side) =
+  let column f = num (f64 (Array.of_list (List.map f rows))) in
+  let f =
+    labels ~halign ~valign
+      ~angle:(column (fun (_, (a, _, _)) -> a))
+      ~dx:(column (fun (_, (_, dx, _)) -> dx))
+      ~dy:(column (fun (_, (_, _, dy)) -> dy))
+      (List.map fst rows)
+  in
+  let size = Size.panels side side in
+  clear_of_edges size f;
+  let d = drawn ~size f and p = panel ~size f in
+  let half = half_axis_line d in
+  let ink = Option.get (Picture.bounds (Picture.group (outermost mark_id d))) in
+  let left (i : Box2.t) (b : Box2.t) =
+    [
+      Box2.minx i -. Box2.minx b;
+      Box2.maxx b -. Box2.maxx i;
+      Box2.miny i -. Box2.miny b;
+      Box2.maxy b -. Box2.maxy i;
+    ]
+  in
+  (* A room is read off two boxes, within their rounding. *)
+  let kept room = room > 1e-9 in
+  cover "a room" (List.exists kept (rooms p));
+  cover "an end without one" (not (List.for_all kept (rooms p)));
+  cover "a panel longer than its square" (Box2.w p.box > side +. 1e-9);
+  List.iter2
+    (fun room left -> if kept room then equal near half left)
+    (rooms p) (left ink p.box)
 
 let gen_reaching =
   let at = Gen.float_range 0. 4. in
@@ -6347,7 +6392,7 @@ let inside_law (r, (w, h), ps) =
   cover "a row at an end" (Array.exists (fun u -> u = 0. || u = 1.) us);
   let xs, ys =
     rows_of ~size:(Size.panels w h)
-      ~reach:(fun _ -> r)
+      ~reach:(Mark.past (fun _ -> r))
       [
         Mark.bind Role.x (num ~scale:unit_scale (f64 us));
         Mark.bind Role.y (num ~scale:unit_scale (f64 vs));
@@ -6372,6 +6417,60 @@ let rooms_group =
         gen_inside inside_law;
       prop "a dot's ink lies in the panel, clear of the axis line" gen_ink
         ink_law;
+      prop "the rooms are the least that hold each text"
+        ~examples:
+          [
+            (* Each text reaches the end its point is far from. *)
+            ( ( [
+                  ((0.9, 0.5, "a long text"), (0., 0., 0.));
+                  ((0.1, 0.5, "a long text"), (Float.pi, 0., 0.));
+                ],
+                (`Right, `Middle),
+                false ),
+              20. );
+            ( ( [ ((0x1.fcf3975e8p-1, 0., "Hi"), (3.667, 1.76, 0.)) ],
+                (`Left, `Top),
+                false ),
+              5. );
+          ]
+        (Gen.pair gen_labels (Gen.float_range 5. 60.))
+        texts_law;
+      test "two texts that face each other keep their panel's aspect" (fun () ->
+          let f =
+            layer
+              [
+                Hugin.text ~halign:`Right
+                  ~angle:(num (f64 [| 0.; Float.pi |]))
+                  ~x:(at4 "x" [| 3.6; 0.4 |])
+                  ~y:(at4 "y" [| 2.; 2. |])
+                  ~text:(const (Text.v "a long text"))
+                  ();
+              ]
+            |> coord (Coord.cartesian ~aspect:1. ())
+          in
+          let size = Size.panels 20. 20. in
+          clear_of_edges size f;
+          let d = (panel ~size f).domain in
+          greater near ~than:0. (Box2.w d);
+          equal near (Box2.w d) (Box2.h d));
+      test "a row drawn alone has no part of a series cut by a dropped row"
+        (fun () ->
+          let runs xs ys =
+            Mark.v ~name:"runs" ~reach:Mark.drawn
+              [ Mark.bind Role.x (at4 "x" xs); Mark.bind Role.y (at4 "y" ys) ]
+              (fun rows ->
+                let bar r =
+                  let xs, ys = Mark.points r in
+                  Picture.stroke (Stroke.v 6.) Color.black
+                    (Path.polyline
+                       [| xs.(0); xs.(0) |]
+                       [| ys.(0); ys.(0) +. 8. |])
+                in
+                Picture.group (List.map bar (List.concat (Mark.series rows))))
+          in
+          equal (list near)
+            (rooms (panel (runs [| 0.; 4. |] [| 0.; 4. |])))
+            (rooms (panel (runs [| 0.; 2.; 4. |] [| 0.; nan; 4. |]))));
       prop "the rooms are the least that hold a mark's ink" gen_reaching
         least_law;
       prop "adding a mark shrinks no room, and one of reach 0 changes none"
@@ -6396,6 +6495,19 @@ let rooms_group =
           ( "an area",
             area ~x:(at4 "x" [| 0.; 4. |]) ~y:(at4 "y" [| 0.; 4. |]) () );
           ("an image", image (Nx.zeros Nx.uint8 [| 2; 2 |]));
+          ( "a text outside its domain",
+            Hugin.text ~x:(at4 "x" [| 5. |]) ~y:(at4 "y" [| 2. |])
+              ~text:(const (Text.v "long"))
+              () );
+          ( "a text whose offset is missing",
+            Hugin.text ~x:(at4 "x" [| 4. |]) ~y:(at4 "y" [| 4. |])
+              ~dx:(num (f64 [| nan |]))
+              ~text:(const (Text.v "long"))
+              () );
+          ( "a text at a place of the panel",
+            Hugin.text ~x:(const 1.) ~y:(const 1.)
+              ~text:(const (Text.v "long"))
+              () );
           ( "a mark that states no reach",
             Mark.v ~name:"m"
               [
@@ -6441,7 +6553,7 @@ let rooms_group =
             0.
           in
           let f =
-            Mark.v ~name:"m" ~reach
+            Mark.v ~name:"m" ~reach:(Mark.past reach)
               [
                 Mark.bind Role.x (at4 "x" [| 0.; 4. |]);
                 Mark.bind Role.size
@@ -6463,7 +6575,7 @@ let rooms_group =
             Scale.band ~symbols:[| Symbol.circle; Symbol.square |] ()
           in
           let f =
-            Mark.v ~name:"m" ~reach
+            Mark.v ~name:"m" ~reach:(Mark.past reach)
               [
                 Mark.bind Role.x (at4 "x" [| 0.; 4. |]);
                 Mark.bind Role.y (at4 "y" [| 2.; 2. |]);

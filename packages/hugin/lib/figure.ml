@@ -16,6 +16,7 @@ open Channel
 
 type rows = Rows.t
 type reducer = M4 | Cells | Raster | Fields
+type reach = Past of (rows -> float) | Drawn
 
 type binding =
   | B : {
@@ -32,7 +33,7 @@ type mark = {
   coord : Coord.t option;
   swatch : (rows -> Picture.t) option;
   given : binding list;
-  reach : (rows -> float) option;
+  reach : reach option;
   bindings : binding list;
   edges : int option * int option;
   draw : rows -> Picture.t;
@@ -100,13 +101,19 @@ let equal_binding (B b) (B b') =
       && equal_imply b.imply b'.imply
       && Option.equal equal_offset b.stack b'.stack
 
+let equal_reach r r' =
+  match (r, r') with
+  | Past f, Past f' -> f == f'
+  | Drawn, Drawn -> true
+  | (Past _ | Drawn), _ -> false
+
 let equal_mark (m : mark) (m' : mark) =
   String.equal m.kind m'.kind
   && Option.equal ( = ) m.reduce m'.reduce
   && Option.equal Coord.equal m.coord m'.coord
   && Array.equal Int.equal m.shape m'.shape
   && Option.equal ( == ) m.swatch m'.swatch
-  && Option.equal ( == ) m.reach m'.reach
+  && Option.equal equal_reach m.reach m'.reach
   && m.draw == m'.draw
   && List.equal equal_binding m.given m'.given
 

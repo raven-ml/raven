@@ -703,6 +703,9 @@ New:
 - `rect ~x:(centers (num xs)) ~y:(centers (num ys)) ~fill:(num z) ()` is a
   heatmap whose cells are centred on the points a field is sampled at, evenly
   spaced or not. `edges` takes the bounds of the cells instead.
+- Dots, lines and labels at the end of a domain are drawn whole inside the
+  frame, so a label past the end of the longest bar makes the bars shorter.
+  alpha3 cut them at the plot's edge.
 - `Mark.v` makes a mark of your own from channels and a function that draws a
   panel's rows. The function sees no row with a missing value, and
   `Mark.series` gives each line as the runs those rows cut it into.

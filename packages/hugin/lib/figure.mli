@@ -13,6 +13,7 @@ module Scale := Hugin_kit.Scale
 
 type rows = Rows.t
 type reducer = M4 | Cells | Raster | Fields
+type reach = Past of (rows -> float) | Drawn
 
 type binding =
   | B : {
@@ -30,7 +31,7 @@ type mark = {
   coord : Coord.t option;
   swatch : (rows -> Picture.t) option;
   given : binding list;  (** The bindings as given, which equality compares. *)
-  reach : (rows -> float) option;
+  reach : reach option;
   bindings : binding list;
       (** The bindings, each position given by edges lowered to the ends of its
           cells. *)
@@ -57,7 +58,7 @@ val make_mark :
   ?coord:Coord.t ->
   ?shape:int array ->
   ?swatch:(rows -> Picture.t) ->
-  ?reach:(rows -> float) ->
+  ?reach:reach ->
   binding list ->
   (rows -> Picture.t) ->
   mark

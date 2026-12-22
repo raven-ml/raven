@@ -65,9 +65,9 @@ type cx = {
   resolved : Resolved.t;
 }
 
-let em cx k = k *. Theme.size cx.ctx.theme
+let em cx k = k *. Theme.size (Read.theme cx.ctx)
 let page_h cx = snd (Layout.size cx.layout)
-let ink cx = Theme.ink cx.ctx.theme
+let ink cx = Theme.ink (Read.theme cx.ctx)
 
 (* [fractions cx box i axis] is the rooms that the scale [i] keeps along [axis]
    in a panel of box [box], as fractions of its side. *)
@@ -180,7 +180,7 @@ let colours cx (rows : Rows.t) =
   let fills =
     match Rows.get rows Role.fill with
     | Some cs -> cs
-    | None -> Array.make n (Theme.accent cx.ctx.theme)
+    | None -> Array.make n (Theme.accent (Read.theme cx.ctx))
   in
   let os = Rows.get rows Role.opacity in
   Array.mapi
@@ -575,42 +575,6 @@ type target = {
   mutable notes : warning list;
 }
 
-(* [selection m mask] is the rows of [m] that [mask] selects, [None] where it
-   selects none, as it does in a mark of no rows. The mask is read only along
-   the leading axes it varies along: along the others it selects blocks of
-   consecutive rows, as a facet on a leading axis does. *)
-let selection m mask =
-  if Array.mem 0 m.shape then None
-  else
-    match mask with
-    | `All -> Some Read.All
-    | `Mask k -> (
-        let shape = m.shape and ks = Nx.shape k in
-        let rank = Array.length shape and r = Array.length ks in
-        let varies a = a >= rank - r && ks.(a - rank + r) <> 1 in
-        let lead = ref rank in
-        while !lead > 0 && not (varies (!lead - 1)) do
-          decr lead
-        done;
-        let lead = !lead in
-        let block =
-          Array.fold_left ( * ) 1 (Array.sub shape lead (rank - lead))
-        in
-        let ends = Array.mapi (fun a d -> if a < lead then d else 1) shape in
-        let k = Nx.flatten (Nx.broadcast_to ends k) in
-        match Nx.to_array (Nx.positions k) with
-        | [||] -> None
-        | ids ->
-            let rows = Array.make (Array.length ids * block) 0 in
-            Array.iteri
-              (fun b id ->
-                let first = Int64.to_int id * block in
-                for i = 0 to block - 1 do
-                  rows.((b * block) + i) <- first + i
-                done)
-              ids;
-            Some (Read.Rows rows))
-
 (* [cut box p] is [p] painted only within [box], or [p] itself where it paints
    nothing beyond [box], so that a clip that cuts nothing costs nothing. Bounds
    beyond the range of floats pass the box. *)
@@ -662,7 +626,7 @@ let draw_occ cx occ part targets =
                (Pixels.gathered ~density:cx.density ~h:(page_h cx) (m.draw r))))
     in
     let selected f =
-      Option.bind (reading occ.mid (fun () -> selection m mask)) f
+      Option.bind (reading occ.mid (fun () -> Read.selection m mask)) f
     in
     match m.reduce with
     | Some M4 -> (
@@ -893,7 +857,7 @@ let afresh ~density l =
   let r = Layout.resolved l in
   let ctx =
     {
-      Read.theme = Layout.theme l;
+      Read.texts = Texts.v ~reused:(Layout.texts l) (Layout.theme l);
       scales = Array.of_list r.scales;
       frozen = Layout.frozen l;
     }
@@ -911,7 +875,7 @@ let afresh ~density l =
   let painted = List.map (paint cx notes) over in
   let beneath = List.map (paint cx notes) under in
   let w, h = Layout.size l in
-  let paper = Theme.paper ctx.theme in
+  let paper = Theme.paper (Read.theme ctx) in
   let paper =
     if Color.alpha paper = 0. then Picture.empty
     else Picture.fill paper (Path.rect (Box2.v 0. 0. w h))
