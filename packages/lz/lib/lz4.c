@@ -60,33 +60,6 @@
 #define BD_RESERVED 0x8Fu
 #define STORED 0x80000000u /* a block size's flag for a stored block */
 
-/* Bytes */
-
-static inline uint32_t le16(const uint8_t *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8;
-}
-
-static inline uint32_t le32(const uint8_t *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-         (uint32_t)p[3] << 24;
-}
-
-static inline uint64_t le64(const uint8_t *p) {
-  return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32;
-}
-
-static inline void put32(uint8_t *p, uint32_t v) {
-  p[0] = (uint8_t)v;
-  p[1] = (uint8_t)(v >> 8);
-  p[2] = (uint8_t)(v >> 16);
-  p[3] = (uint8_t)(v >> 24);
-}
-
-static inline void put64(uint8_t *p, uint64_t v) {
-  put32(p, (uint32_t)v);
-  put32(p + 4, (uint32_t)(v >> 32));
-}
-
 static inline void copy8(uint8_t *d, const uint8_t *s) { memcpy(d, s, 8); }
 static inline void copy16(uint8_t *d, const uint8_t *s) { memcpy(d, s, 16); }
 
@@ -182,8 +155,8 @@ static inline void wide_match(uint8_t *op, size_t off, size_t len) {
   } else {
     /* The first 8 bytes: the pattern's [off] bytes, repeated by a
        multiplication whose factor has a 1 every [off] bytes. */
-    uint64_t pattern = le64(m) & (((uint64_t)1 << (8 * off)) - 1);
-    put64(op, pattern * spread[off]);
+    uint64_t pattern = lz_load_le64(m) & (((uint64_t)1 << (8 * off)) - 1);
+    lz_store_le64(op, pattern * spread[off]);
     size_t step = period8[off];
     for (size_t i = 8; i < len; i += 8) copy8(op + i, op + i - step);
   }
@@ -287,7 +260,7 @@ LZ_NOINLINE enum outcome fast_sequences(struct block *b, struct cursor *c,
     ip += lit;
 
     const uint8_t *const at_offset = ip;
-    size_t off = le16(ip);
+    size_t off = lz_load_le16(ip);
     ip += 2;
     if (off == 0) return fail(b, MALFORMED, at_offset, "invalid zero offset");
     if (off > (size_t)(op - lo))
@@ -408,7 +381,7 @@ static enum outcome block_decode(struct block *b) {
        follows. */
     const uint8_t *const at_offset = ip;
     if (iend - ip < 2) return fail(b, ENDS_EARLY, at_offset, cut_sequence);
-    size_t off = le16(ip);
+    size_t off = lz_load_le16(ip);
     ip += 2;
     if (off == 0) return fail(b, MALFORMED, at_offset, "invalid zero offset");
     if (off > (size_t)(op - b->lo))
@@ -477,7 +450,7 @@ enum lz_status lz_lz4_block_decode(struct lz_io *io, struct lz_error *err) {
 /* The 5 bytes at [p], shifted to the top of a 64-bit word and multiplied
    by lz4's prime for 5 bytes: the product's top bits mix all 5. */
 static inline uint32_t hash(const uint8_t *p) {
-  return (uint32_t)(((le64(p) << 24) * 889523592379ull) >>
+  return (uint32_t)(((lz_load_le64(p) << 24) * 889523592379ull) >>
                     (64 - HASH_LOG));
 }
 
@@ -604,8 +577,7 @@ static size_t block_encode(const uint8_t *const src, size_t n,
         *token = (uint8_t)(lc << 4 | mc);
         op = put_length(op, lit);
         op = put_literals(op, anchor, lit, oend - op >= 16);
-        op[0] = (uint8_t)d;
-        op[1] = (uint8_t)(d >> 8);
+        lz_store_le16(op, (uint16_t)d);
         op = put_length(op + 2, len - MIN_MATCH);
 
         ip += len;
@@ -713,7 +685,7 @@ static enum lz_status frame_decode(struct lz_io *io, struct told *t,
 
   size_t max = max_block(id);
   /* A frame that states no content size allows any. */
-  uint64_t size = sized ? le64(src + size_at) : UINT64_MAX;
+  uint64_t size = sized ? lz_load_le64(src + size_at) : UINT64_MAX;
   struct lz_xxh32 h;
   if (flg & FLG_CONTENT_CHECKSUM) lz_xxh32_init(&h, 0);
   uint8_t *const first = io->dst + io->produced;
@@ -721,7 +693,7 @@ static enum lz_status frame_decode(struct lz_io *io, struct told *t,
 
   for (;;) {
     if (n - q < 4) return lz_truncated(err, io);
-    uint32_t word = le32(src + q);
+    uint32_t word = lz_load_le32(src + q);
     size_t at = q;
     q += 4;
     if (word == 0) break;
@@ -779,7 +751,7 @@ static enum lz_status frame_decode(struct lz_io *io, struct told *t,
     if (flg & FLG_BLOCK_CHECKSUM) {
       size_t sum = q + len;
       if (n - sum < 4) return lz_truncated(err, io);
-      if (lz_xxh32(0, src + q, len) != le32(src + sum))
+      if (lz_xxh32(0, src + q, len) != lz_load_le32(src + sum))
         return lz_malformed(err, sum, "incorrect block checksum");
       q += 4;
     }
@@ -792,7 +764,7 @@ static enum lz_status frame_decode(struct lz_io *io, struct told *t,
     return lz_malformed(err, size_at, "incorrect content size");
   if (flg & FLG_CONTENT_CHECKSUM) {
     if (n - q < 4) return lz_truncated(err, io);
-    if (lz_xxh32_digest(&h) != le32(src + q))
+    if (lz_xxh32_digest(&h) != lz_load_le32(src + q))
       return lz_malformed(err, q, "incorrect content checksum");
     q += 4;
   }
@@ -815,11 +787,11 @@ enum lz_status lz_lz4_frame_decode(struct lz_io *io, struct lz_error *err) {
       if (begins_magic(p, rest)) return lz_truncated(err, io);
       return lz_malformed(err, at, "unknown frame magic");
     }
-    uint32_t magic = le32(p);
+    uint32_t magic = lz_load_le32(p);
     if ((magic & SKIP_MASK) == SKIP_MAGIC) {
-      if (rest < 8 || le32(p + 4) > rest - 8)
+      if (rest < 8 || lz_load_le32(p + 4) > rest - 8)
         return lz_truncated(err, io);
-      io->consumed += 8 + (size_t)le32(p + 4);
+      io->consumed += 8 + (size_t)lz_load_le32(p + 4);
       continue;
     }
     if (magic == LEGACY_MAGIC)
@@ -857,11 +829,11 @@ static enum lz_status frame_encode(struct lz_io *io, uint16_t *table) {
   unsigned id = 4;
   while (id < BLOCK_ID_MAX && n > max_block(id)) id++;
   size_t block = max_block(id);
-  put32(dst, FRAME_MAGIC);
+  lz_store_le32(dst, FRAME_MAGIC);
   dst[4] = FLG_VERSION | FLG_INDEPENDENT | FLG_CONTENT_SIZE |
            FLG_CONTENT_CHECKSUM;
   dst[5] = (uint8_t)(id << 4);
-  put64(dst + 6, n);
+  lz_store_le64(dst + 6, n);
   dst[14] = (uint8_t)(lz_xxh32(0, dst + 4, 10) >> 8);
   uint8_t *op = dst + HEADER_SIZE;
 
@@ -876,10 +848,10 @@ static enum lz_status frame_encode(struct lz_io *io, uint16_t *table) {
     size_t cap = room - 4 < len - 1 ? room - 4 : len - 1;
     size_t c = block_encode(src + p, len, op + 4, cap, table);
     if (c != 0) {
-      put32(op, (uint32_t)c);
+      lz_store_le32(op, (uint32_t)c);
     } else {
       if (room - 4 < len) return LZ_NEED_OUTPUT;
-      put32(op, (uint32_t)len | STORED);
+      lz_store_le32(op, (uint32_t)len | STORED);
       memcpy(op + 4, src + p, len);
       c = len;
     }
@@ -888,8 +860,8 @@ static enum lz_status frame_encode(struct lz_io *io, uint16_t *table) {
   }
 
   if (oend - op < FOOTER_SIZE) return LZ_NEED_OUTPUT;
-  put32(op, 0);
-  put32(op + 4, lz_xxh32_digest(&h));
+  lz_store_le32(op, 0);
+  lz_store_le32(op + 4, lz_xxh32_digest(&h));
   io->consumed = n;
   io->produced = (size_t)(op + FOOTER_SIZE - dst);
   return LZ_DONE;
