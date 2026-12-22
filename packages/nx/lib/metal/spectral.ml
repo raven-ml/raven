@@ -179,7 +179,7 @@ let copy_words l = { w = Bytes.copy l.w; refs = l.refs }
 
 (* The links of a dependent division or square root, a group's meeting, a Givens
    rotation computed, and a reduction over a group by its fixed tree of eight
-   levels: estimates (nx_metal.mli, Time). *)
+   levels: estimates ({!Plan.cost}). *)
 let div_links = 16
 let barrier_links = 4
 let givens_links = 30

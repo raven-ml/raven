@@ -4516,7 +4516,7 @@ let term_cost (t : tape) =
 
 (* A link of a lane's chain as work: a lane's operations in the time of a link.
    A long chain a lane over many lanes is charged its lanes' links at the core's
-   lanes (nx_metal.mli, Time). *)
+   lanes ({!Plan.seconds}). *)
 let link_ops = int_of_float (Plan.op_rate /. Plan.lane_rate)
 
 (* The kernel of a direct scan: loop_scan_direct where the results step by one

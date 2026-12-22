@@ -204,11 +204,11 @@ let test_contract () =
   let launched = contracted d 64 64 64 in
   equal (list string) launched (made_tiles d)
 
-(* nx_metal.mli: a device keeps maps' plans up to 2 MiB, in groups by a hash of
-   every fact of their operands. Copies of one program over 1000 uint8 shapes of
-   1 to 25 rows of 1 to 40 elements, destination and load of one shape: about
-   0.5 MiB of plans, which 256 groups hold whole as long as their shapes spread
-   over the groups, so each copy keeps its plan. *)
+(* nx_metal.ml, Plans: a device keeps maps' plans up to 2 MiB, in groups by a
+   hash of every fact of their operands. Copies of one program over 1000 uint8
+   shapes of 1 to 25 rows of 1 to 40 elements, destination and load of one
+   shape: about 0.5 MiB of plans, which 256 groups hold whole as long as their
+   shapes spread over the groups, so each copy keeps its plan. *)
 let kept_rows = 25
 let kept_cols = 40
 

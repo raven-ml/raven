@@ -7,133 +7,66 @@
 
     [computes_on d] is [true] iff [d]'s processor ({!Rig.arch}) is of an Apple
     GPU family from ["Apple7"] on, such as ["Apple7"] for an M1 and ["Apple8"]
-    for an M2, and this library's metallib loads on [d]. Its kernels are checked
-    on GPUs of the Apple7 and Apple8 families, where every rule below holds. Two
-    rules rest on what the GPU does, so a later family may break them: it may
+    for an M2, and this library's GPU functions load on [d]. The first call for
+    [d], of [computes_on] or of a kernel, loads them, and a load that fails
+    answers [false] from [computes_on] and [Declined] from a kernel, as every
+    later call does. [computes_on d] raises {!Rig.Lost} if [d] is lost.
+
+    The kernels are checked on GPUs of the Apple7 and Apple8 families. Two rules
+    below rest on what those GPUs do, so a later family may break them. It may
     keep a [float32] or [bfloat16] subnormal ({b Subnormal numbers}), and its
-    matrix units may sum a tile's terms ({!section-contractions},
-    {!section-matrices}, {!section-metal_attention}) in another order or with
-    other roundings. The first call for [d], of [computes_on] or of a kernel,
-    loads the metallib, and a load that fails answers [false] from [computes_on]
-    and [Declined] from a kernel, as every later call does. [computes_on d]
-    raises {!Rig.Lost} if [d] is lost. Kernels claim through {!Nx_array.door}
-    until their work is submitted, and answer [Done] once it is on [d]'s
-    timeline; on a lost [d] they raise {!Rig.Lost}, as the door does. A call of
-    many launches may return only once most of them have run, and its arrays
-    stay claimed until then. Past its first submission, a call of one submission
-    or several raises only {!Rig.Lost}, which the commit after a submission
-    ({b Time}) may raise too, or the host's [Out_of_memory]; a destination it
-    writes, donated or given, then holds unspecified values. Several domains may
-    call its kernels concurrently. An operand another domain writes while a call
-    runs gives unspecified results.
+    matrix units, the circuits that multiply small matrices, may add in another
+    order or round otherwise ({!section-contractions}, {!section-matrices},
+    {!section-metal_attention}).
 
-    A call's first launch of a GPU function on [d] waits while Metal compiles
-    the function into a pipeline, and starts compiling the other functions of
-    its family, those of calls like it, without waiting for them. While they
-    compile, Metal starts and completes the process's GPU work later. A call
-    that weighs its launch against another function's, such as a transposed cast
-    against a map's tiles, waits for that function's pipeline too. A call of
-    several submissions waits so for the pipelines of all of them before its
-    first. A contraction's family is its operands' dtype and [b]'s layout
-    ({!section-contractions}). Metal may keep pipelines across processes, but
-    does not promise to. A map's direct forms of 32 bits, of a narrow float or
-    of bytes have functions of their own, so that a map that takes none of them
-    runs none of their code: they hold 0.44 MB of the metallib's 8.0 MB. The
-    matrix routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12
-    MB: the negated tiles, which a routine's negated product alone takes, and
-    the tiles that read a routine's options, which only a product takes that
-    fills one triangle of its output or starts its first range of sums from that
-    output.
+    {b Calls.} Kernels claim through {!Nx_array.door} until their work is
+    submitted, and answer [Done] once it is on [d]'s timeline. On a lost [d]
+    they raise {!Rig.Lost}, as the door does. A long call may return only once
+    most of its work has run, and its arrays stay claimed until then. Once it
+    has submitted work, a call raises only {!Rig.Lost} or the host's
+    [Out_of_memory], and its destinations then hold unspecified values. Several
+    domains may call the kernels concurrently. An operand that another domain
+    writes while a call runs gives unspecified results.
 
-    The loops' interpreters, which run a map's, a reduction's, a scan's or a
-    network's program, are specialised ({!Plan.specialised}): Metal compiles a
-    pipeline of one for each {e key}, the classes of kinds the program holds
-    (complex64's binary kinds and negation, its other unary kinds, 64-bit
-    integers' kinds and [float32]'s costly kinds), for a map of 4 elements a
-    thread outside tiles whether it takes quads, and, for a scan, how it folds
-    its chain, so that a pipeline holds the code of its calls' kinds alone. No
-    key holds complex64's kinds beside 64-bit integers' kinds; complex64's other
-    unary kinds share no key with another class, and no key but a map's; and no
-    key but a map's holds [float32]'s costly kinds beside complex64's or 64-bit
-    integers' kinds. A program that computes such kinds together runs in parts,
-    each launch of a key's classes passing the values the next reads through
-    temporaries of every element, in the call's workspace or a buffer of its
-    own; the parts give one launch's bits. A call that plans with an interpreter
-    ranks its paths as if Metal granted each key's groups 1024 threads, the most
-    it grants, without making their pipelines, then starts the pipelines of the
-    keys it launches together, waits for each, and splits its work by the
-    threads Metal grants each pipeline, which its registers bound. A key granted
-    fewer threads than its groups take is refused for the life of the process:
-    the call takes the path ranked next, of 1 element a thread for 4 and a
-    reduction's tape for its direct kernel, and declines only where no path's
-    key is granted. No bit depends on that path: reductions and scans fold their
-    terms in the order {b Association} states on each.
+    {b First calls.} A call that needs a GPU function no earlier call used waits
+    while Metal compiles it. The functions a call needs depend on its dtypes,
+    layouts and extents, and on the kinds of its program. Of the functions made
+    for a program's kinds or a transform's steps, [d] keeps the 256 made last,
+    and a call that needs another waits again. Metal goes on compiling functions
+    for calls like it in the background, and meanwhile starts and completes the
+    process's GPU work later. Metal may keep compiled functions across
+    processes, but does not promise to.
 
-    A kernel's work on [d] is one submission ({!Rig.Submission}) of
-    {e launches}, each of one GPU function of nx.metal's metallibs, which run in
-    order, or several such submissions in order ({b Time}). A kernel allocates
-    {e words} on the OCaml heap, a number its operands' extents do not change,
-    and keeps none once it returns but the submissions it keeps for later calls
-    on [d]: for each GPU function, those of at most 64 calls or parts of calls
-    that launch it first; of the specialised steps, the Fourier transforms'
-    ({!section-metal_fft}) and the direct scans' ({!section-metal_loops}), the
-    calls or parts holding at most 256 steps among them; and the plans of maps,
-    at most 2 MiB of them, none of over 8 KiB, in 256 groups of 8 KiB by a hash
-    of every fact of their operands, so that maps whose operands differ in any
-    fact, their shape alone included, spread over the groups alike. A map of the
-    same program value as an earlier map, over operands of the same dtypes,
-    layouts, paddings, fills and placement in memory, and of the same operands
-    sharing buffers, takes the earlier map's plan, and allocates a few words for
-    each operand in place of its planning's thousands. A call's values, its
-    launches' grids and words, go into blocks that rig keeps for the life of the
-    process ({!Rig.submit}): [32 + 16 w] bytes for each launch of a GPU function
-    of [w] words, in as many sets as submits were ever under way at once, each
-    as large as the largest submission it served. The exceptions are the calls
-    that split into more launches than their section keeps ({b Time}), whose
-    launches, and so whose words, grow with their extents: each takes a
-    submission of its own, which no later call reuses. A call's plan holds host
-    memory for each launch: about 200 bytes, 8 more for each of its words and 40
-    for each buffer it addresses, so about 48 MB for 10{^ 5} launches of 16
-    words and 4 buffers. On a Mac that memory is the GPU's too, so where a
-    section states the largest array a call takes, it states one that leaves
-    that room. Beside its arrays, a kernel takes {e workspace}, memory on [d]
-    for its temporaries, {e tickets}, zero 32-bit words its groups count on, and
-    {e constants}, tables of bytes that no launch writes, of the sizes its
-    section states. It keeps at most 64 MiB of workspace, 4 MiB of tickets and
-    16 constants of at most 64 MiB together for later calls on [d], and a call
-    that needs more takes buffers of its own, which return to [d] once its work
-    is done. Kept memory that a later call replaces returns once collected
-    ({!Rig.section-reclaim}), since another domain's call may still use it. A
-    kernel raises {!Rig.Out_of_memory} where [d] lacks that memory.
+    {b Time.} Metal ends work that holds the GPU too long, and [d] is then lost:
+    every later call on it raises {!Rig.Lost}, and after repeated losses macOS
+    may revoke the process's access to the GPU. So a call runs as {e launches},
+    each of one GPU function and estimated to take at most 50 ms, which run in
+    order as one submission ({!Rig.Submission}). A call estimated to take longer
+    than 10 s, or of more than 100,000 launches, runs as several submissions in
+    order. The estimates are meant to err high. A call that cannot be cut into
+    such launches is declined, as its section says.
 
-    {b Time.} Metal ends a command buffer that runs too long and the device is
-    lost: every later call on [d] raises {!Rig.Lost}, and after repeated losses
-    macOS may revoke the process's access to the GPU. Each launch's estimated
-    time on 7 cores each at the least share of bandwidth among nx.metal's GPUs,
-    is at most 50 ms, and longer work runs as several launches. The estimate
-    bounds a launch within its submission, and is meant to err high there; the
-    submission's own start is not estimated. It adds the time of the launch's
-    dispatch, then that of its most loaded core, which runs [⌈g / 7⌉] of its [g]
-    groups: the time of their memory traffic at the least share of its GPU's
-    bandwidth a core reads at among nx.metal's GPUs, counting every 128-byte
-    line its operands' elements could touch wherever they lie, once for each run
-    of touches a line or less apart, so that a line read again after the launch
-    has moved others counts again, the time of their work over the lanes they
-    fill at the GPU's sustained clock, and the time of its longest chain of
-    dependent steps, a thread's waits on its reads included, for each wave of
-    the groups its cores hold at once, as many as Metal lets a group of the
-    kernel have threads. Other than a padded load's decode, the operations each
-    section weighs are estimates. A call whose launches are estimated to take
-    longer than 10 s together, or of more than 10{^ 5} launches, runs as several
-    submissions in order, each of at most 10 s and 10{^ 5} launches. Once a call
-    has submitted work estimated past 39 ms, it commits the GPU's work
-    ({!Rig.Point.reached}), so that a command buffer holds at most 20 s of one
-    domain's calls.
+    {b Memory.} Beside its arrays, a call takes memory on [d], of the sizes its
+    section states: {e workspace} for its temporaries, {e tickets}, which are
+    zeroed 32-bit words, and {e constants}, which are tables that no launch
+    writes. It raises {!Rig.Out_of_memory} where [d] lacks that memory. For
+    later calls, [d] keeps at most 64 MiB of workspace, 4 MiB of tickets, and 16
+    constants of at most 64 MiB together. A call that needs more takes buffers
+    of its own, which return to [d] once its work is done. Kept memory that a
+    later call replaces returns once collected ({!Rig.section-reclaim}), since
+    another domain's call may still use it.
 
-    {b Float64 and complex128.} The GPU has no float64 arithmetic. A kernel
+    A call allocates {e words} on the OCaml heap, a number its operands' extents
+    do not change, and keeps none but what [d] keeps for later calls: at most 64
+    submissions for each GPU function that starts one, and at most 2 MiB of the
+    plans of maps. A call of more launches than its section says [d] keeps takes
+    a submission of its own, and its words grow with its launches. While it is
+    submitted, a call holds about 500 bytes of host memory a launch.
+
+    {b Float64 and complex128.} The GPU has no [float64] arithmetic. A kernel
     declines every call that computes on a [float64] or [complex128] value:
     arithmetic, casts between them and another dtype, comparisons and extremes.
-    Kernels that move bits alone compute at those dtypes.
+    Kernels that only move bits compute at those dtypes.
 
     {b Subnormal numbers.} At [float32] and [bfloat16], every kind of
     {!Nx_kernel.Prog} that computes a float reads a subnormal operand as a zero
@@ -147,15 +80,8 @@
     the bounds of {!Nx_kernel.Prog.section-complex_results} where no part of its
     computation underflows. [float16], the 8-bit floats and [float4_e2m1fn] keep
     subnormal operands and results, but their reductions and scans combine in
-    [float32], and those combines follow [float32]'s rule: a product of tiny
-    terms, reduced or scanned, whose running value falls below [2{^-126}] is a
-    zero. So a scan of [float8_e5m2] terms near [2{^-15}] whose ninth product
-    lies below it, then an infinity, gives NaN where a backend that keeps the
-    product gives the infinity.
-
-    Each section below states, for a family of kernels, what it computes, how
-    its float results associate and what bounds them, and the memory it takes.
-*)
+    [float32] by its rule, so a product of tiny terms whose running value falls
+    below [2{^-126}] is a zero. *)
 
 (** {1:moves Moves}
 

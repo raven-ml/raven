@@ -1876,17 +1876,17 @@ let facts_call c v st : A.any iarray * Nx_kernel.load iarray =
       let fill = if v = 0 then 3. else 5. in
       ([| z f32 |], [| Padded { x = x (); fill; pad }; Plain (x ()) |])
 
-(* nx_metal.mli: a map of the same program value over equal facts takes the
-   earlier plan, so facts that differ take their own: two calls of one program
-   whose operands differ in one fact, the first's plan kept, each give nx.cpu's
-   bits. A case counts where its two calls trace different launches: there its
-   fact changes the plan, so taking the first's would show. A shared buffer
-   changes only the plan's refs, which no trace holds: its case counts where the
-   call of one buffer comes first, whose plan, taken by the second, would read
-   one load's buffer for both. The first's plan was kept for the second where a
-   third call, of the first's operands, replays it: its words are the first's. A
-   count of the plans kept would miss a keep that drops plans of earlier bounds,
-   which a device keeps until newer ones push them out. *)
+(* nx_metal.ml, Plans: a map of the same program value over equal facts takes
+   the earlier plan, so facts that differ take their own: two calls of one
+   program whose operands differ in one fact, the first's plan kept, each give
+   nx.cpu's bits. A case counts where its two calls trace different launches:
+   there its fact changes the plan, so taking the first's would show. A shared
+   buffer changes only the plan's refs, which no trace holds: its case counts
+   where the call of one buffer comes first, whose plan, taken by the second,
+   would read one load's buffer for both. The first's plan was kept for the
+   second where a third call, of the first's operands, replays it: its words are
+   the first's. A count of the plans kept would miss a keep that drops plans of
+   earlier bounds, which a device keeps until newer ones push them out. *)
 let law_facts c =
   let _ = backend () in
   let st = Random.State.make [| c.fseed |] in
@@ -22228,9 +22228,9 @@ let labels keys = List.map (fun (k, cs) -> Plan.label k cs) keys
 let declared k cs =
   if Array.length cs = 0 then Kn.threads k else Plan.most_threads
 
-(* nx_metal.mli: no key holds complex64's kinds beside 64-bit integers' kinds;
-   complex64's other unary kinds share no key with another class, and no key but
-   a map's; and no key but a map's holds [float32]'s costly kinds beside
+(* loop.ml's admits: no key holds complex64's kinds beside 64-bit integers'
+   kinds; complex64's other unary kinds share no key with another class, and no
+   key but a map's; and no key but a map's holds [float32]'s costly kinds beside
    complex64's or 64-bit integers' kinds. *)
 let admitted k key =
   let has c = key.(c) = 1 in
@@ -22649,16 +22649,16 @@ let test_class_rule () =
        |]
        [| Plain a; Plain x |])
 
-(* nx_metal.mli: a call starts the pipelines of the keys it launches together,
-   then waits for each. A call that finds none of its keys kept, as every call
-   under [bound_keys 1] after [forget_keys], gives the bits and the launches of
-   the same call that finds them kept: a map of complex64's exp beside int64's
-   sum, a map of complex64's exp beside complex64's product and float32's sine,
-   a sum of complex64's exp, a Logsumexp of float32's exp, and a Logsumexp scan
-   of float32's real part of complex64's exp, each of at least two keys; and
-   float32 maps of 4 elements a thread by the key of quads, over [16; 4096], and
-   by the key of interleaved elements, over [16; 333] beside a row broadcast
-   along its first axis, which takes no quads. *)
+(* nx_metal.ml, Cold calls: a call starts the pipelines of the keys it launches
+   together, then waits for each. A call that finds none of its keys kept, as
+   every call under [bound_keys 1] after [forget_keys], gives the bits and the
+   launches of the same call that finds them kept: a map of complex64's exp
+   beside int64's sum, a map of complex64's exp beside complex64's product and
+   float32's sine, a sum of complex64's exp, a Logsumexp of float32's exp, and a
+   Logsumexp scan of float32's real part of complex64's exp, each of at least
+   two keys; and float32 maps of 4 elements a thread by the key of quads, over
+   [16; 4096], and by the key of interleaved elements, over [16; 333] beside a
+   row broadcast along its first axis, which takes no quads. *)
 let test_cold_calls () =
   let st = Random.State.make [| 7 |] in
   let c64 = D.Any D.Complex64 and i64 = D.Any D.Int64 in
@@ -22833,7 +22833,7 @@ let test_cold_calls () =
         (List.map2 apart want bits))
     calls
 
-(* nx_metal.mli: a part passes the values the next reads through temporaries,
+(* loop.ml, Parts: a part passes the values the next reads through temporaries,
    and the parts give one launch's bits, whatever the values' dtype. Each case's
    first part computes int64's comparison, a bool, and a value of one dtype:
    int64's square cast, or float32 elements cast or negated, among them -0,
@@ -23125,13 +23125,13 @@ let finite16 st s =
   Rig.Buffer.blit_from_string (Bytes.to_string r) 0 b 0 n;
   x
 
-(* nx_metal.mli: a call makes the pipelines of the keys it launches alone; a key
-   the device refused is launched by no later call, which takes the path ranked
-   next and gives the same bits: a map of (x + y) x, which no direct kernel
-   takes, at 4 elements a thread, then at 1; a direct sum of int32, and of
-   float16 into float32, and a centered Logsumexp of float16 into float32, then
-   by their tapes. A float32 sum's terms, finite, show any change of their
-   association in its bits. *)
+(* loop.mli: a call makes the pipelines of the keys it launches alone; a key the
+   device refused is launched by no later call, which takes the path ranked next
+   and gives the same bits: a map of (x + y) x, which no direct kernel takes, at
+   4 elements a thread, then at 1; a direct sum of int32, and of float16 into
+   float32, and a centered Logsumexp of float16 into float32, then by their
+   tapes. A float32 sum's terms, finite, show any change of their association in
+   its bits. *)
 let test_refused_keys () =
   let b = backend () in
   let d = b.device in
