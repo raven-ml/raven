@@ -106,36 +106,68 @@ let holds_threads b =
    ({!Codegen.program_kernel}). *)
 let member_kernel m = Codegen.program_kernel (body m)
 
-(* The kernels the members [ms] call, each once. A launch lowers members of one
-   kernel and as many arguments as one body. *)
-let bodies ms =
-  List.fold_left
-    (fun acc m ->
-      let b = member_kernel m and n = List.length (src_without_body m) in
-      if List.exists (fun (b', n') -> b' == b && n' = n) acc then acc
-      else (b, n) :: acc)
-    [] ms
+(* A launch being filled: its members, last first, the arguments they pass and
+   the buffers among them, the kernels they call and the shared memory of those.
+   A launch lowers members of one kernel and as many arguments as one body. *)
+type filled = {
+  members : t list;
+  count : int;
+  args : unit Tbl.t;
+  buffers : int;
+  kernels : (t * int) list;
+  memory : int;
+}
 
-(* The members [ms], in order, as launches that one program of [ren] holds, the
-   body of a kernel [b] declaring [memory b] bytes of shared memory. *)
+(* The members [ms], one at least, in order, as launches that one program of
+   [ren] holds, the body of a kernel [b] declaring [memory b] bytes of shared
+   memory. *)
 let fitted ~memory (ren : Renderer.t) ms =
   let limit = Setting.value Setting.max_kernel_buffers in
-  let fits ms =
-    let args = dedup_nodes (List.concat_map src_without_body ms) in
-    let buffers = List.filter (fun a -> addrspace a <> Some Dtype.Alu) args in
-    List.compare_length_with ms ren.launch_members <= 0
-    && List.compare_length_with args ren.launch_args <= 0
-    && (limit = 0 || List.compare_length_with buffers limit <= 0)
-    && List.fold_left (fun n (b, _) -> n + memory b) 0 (bodies ms)
-       <= ren.shared_max
+  let is_buffer a = addrspace a <> Some Dtype.Alu in
+  let start () =
+    {
+      members = [];
+      count = 0;
+      args = Tbl.create 16;
+      buffers = 0;
+      kernels = [];
+      memory = 0;
+    }
   in
-  let add launches m =
-    match launches with
-    | ms :: rest when fits (m :: ms) -> (m :: ms) :: rest
-    | _ -> [ m ] :: launches
+  (* [f] with [m], if it is its first member or fits. *)
+  let with_member f m =
+    let passed = src_without_body m in
+    let fresh =
+      List.filter (fun a -> not (Tbl.mem f.args a)) (dedup_nodes passed)
+    in
+    let b = member_kernel m and n = List.length passed in
+    let is_known = List.exists (fun (b', n') -> b' == b && n' = n) f.kernels in
+    let buffers = f.buffers + List.length (List.filter is_buffer fresh)
+    and memory = if is_known then f.memory else f.memory + memory b in
+    let fits =
+      f.count < ren.launch_members
+      && Tbl.length f.args + List.length fresh <= ren.launch_args
+      && (limit = 0 || buffers <= limit)
+      && memory <= ren.shared_max
+    in
+    if f.count > 0 && not fits then None
+    else begin
+      List.iter (fun a -> Tbl.replace f.args a ()) fresh;
+      let kernels = if is_known then f.kernels else (b, n) :: f.kernels in
+      let members = m :: f.members and count = f.count + 1 in
+      Some { f with members; count; buffers; kernels; memory }
+    end
   in
-  let launch = function [ m ] -> m | ms -> Shape.launch (List.rev ms) in
-  List.rev_map launch (List.fold_left add [] ms)
+  let add (full, f) m =
+    match with_member f m with
+    | Some f -> (full, f)
+    | None -> (f :: full, Option.get (with_member (start ()) m))
+  in
+  let launch f =
+    match f.members with [ m ] -> m | ms -> Shape.launch (List.rev ms)
+  in
+  let full, last = List.fold_left add ([], start ()) ms in
+  List.rev_map launch (last :: full)
 
 (* The class of a member, whose members alone share a launch: [Free] holds no
    threads, [Threads n] holds [n], and [Searched b] the threads that a search of

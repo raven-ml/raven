@@ -82,7 +82,10 @@
    most members. [launch/lower-256] lowers, for the host, the launch of 256
    alike pieces up to its C, and [launch/instructions/lower-800] that of 800 up
    to its instructions, which takes 3 times as long where each call is looked
-   for in the whole launch: the compile work that grows with the pieces. *)
+   for in the whole launch: the compile work that grows with the pieces.
+   [launch/split-1600] fits a launch of 1600 to what the host's programs hold,
+   which takes 25 times as long where each piece counts all the arguments
+   again. *)
 
 open Tolk
 
@@ -743,10 +746,10 @@ let launch_rows d =
         (fun run -> run ()))
     launch_cases
 
-(* The launch of [n] alike pieces, to lower for the host: its members' work
-   and the launch's own grow with the pieces, the cost of a first compile
-   before any compiler. *)
-let launch_kernel n =
+(* The call of the launch of [n] alike pieces, to split and lower for the host:
+   its members' work and the launch's own grow with the pieces, the cost of a
+   first compile before any compiler. *)
+let launch_call n =
   let linear, _ =
     Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (assembly "CPU" ~n ~width:64 ~k:1)
@@ -756,8 +759,10 @@ let launch_kernel n =
       (fun e -> Ops.op e = Call && Shape.is_launch (Ops.body e))
       (Ops.src linear)
   with
-  | Some e -> Ops.body e
+  | Some e -> e
   | None -> failwith "bench: no launch"
+
+let launch_kernel n = Ops.body (launch_call n)
 
 (* The launches on the host as tolk's own machine code, where tolk writes its
    instructions. *)
@@ -831,6 +836,9 @@ let launch device =
         ~setup:(fun () -> launch_kernel 256)
         "lower-256"
         (fun k -> Codegen.linearize k renderer);
+      Thumper.bench_with_setup "split-1600"
+        ~setup:(fun () -> launch_call 1600)
+        (Compile.split_launch renderer);
     ]
 
 (* Loops of lanes *)
