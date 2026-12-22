@@ -3460,6 +3460,74 @@ let centers_law (cs, transform) =
     (read (edges (num ~scale (f64 es))))
     (read (centers (num ~scale (f64 cs))))
 
+let f64_2x2 () = Nx.create Nx.float64 [| 2; 2 |] [| 1.; 2.; 3.; 4. |]
+
+(* Rows of codes of three inner and two outer bands, [-1] for none, on scales
+   padded by [pads], along [axis]. *)
+type nested = {
+  codes : int array;
+  outer : int array;
+  pads : float * float;
+  axis : [ `X | `Y ];
+}
+
+let pp_nested ppf c =
+  let ints ppf a = Array.iter (fun i -> Format.fprintf ppf " %d" i) a in
+  Format.fprintf ppf "inner%a, outer%a, paddings %g and %g along %s" ints
+    c.codes ints c.outer (fst c.pads) (snd c.pads)
+    (match c.axis with `X -> "x" | `Y -> "y")
+
+let gen_nested =
+  let open Gen in
+  let gen =
+    let* n = int_range 1 8 in
+    let size = constant n in
+    let pad = of_list [ 0.; 0.2; 1. ] in
+    let+ codes = array ~size (int_range (-1) 2)
+    and+ outer = array ~size (int_range (-1) 1)
+    and+ pads = pair pad pad
+    and+ axis = of_list [ `X; `Y ] in
+    { codes; outer; pads; axis }
+  in
+  with_pp pp_nested gen
+
+(* Law: a row of a position within another covers of its outer band what the
+   inner position alone covers of the axis, and a row missing either category is
+   dropped. *)
+let nested_law c =
+  let missing i = c.codes.(i) < 0 || c.outer.(i) < 0 in
+  let all = List.init (Array.length c.codes) Fun.id in
+  cover "a row of no category" (List.exists missing all);
+  cover "along y" (c.axis = `Y);
+  let position labels pad codes =
+    cat ~scale:(Scale.band ~padding:pad ()) ~labels (i32 codes)
+  in
+  let inner () = position [| "a"; "b"; "c" |] (fst c.pads) c.codes
+  and outer () = position [| "g"; "h" |] (snd c.pads) c.outer in
+  let role = match c.axis with `X -> Role.x | `Y -> Role.y in
+  let read ch =
+    let rows r =
+      let lo, hi = Mark.extent r c.axis in
+      let us, vs = Mark.positions r in
+      let mid = match c.axis with `X -> us | `Y -> vs in
+      List.mapi
+        (fun k i -> (i, (lo.(k), mid.(k), hi.(k))))
+        (Array.to_list (Mark.index r))
+    in
+    List.concat (seen_rows [ Mark.bind role ch ] rows)
+  in
+  let alone = read (inner ()) and around = read (outer ()) in
+  let expected i =
+    let lo, _, hi = List.assoc i around and a, m, b = List.assoc i alone in
+    let at u = lo +. (u *. (hi -. lo)) in
+    (i, (at a, at m, at b))
+  in
+  let near = float 1e-9 in
+  equal
+    (list (pair int (triple near near near)))
+    (List.map expected (List.filter (fun i -> not (missing i)) all))
+    (read (within (inner ()) (outer ())))
+
 (* The extents along x, on a scale of a stated domain, of cells given by
    centres, from the definition of [centers]. *)
 let centered =
@@ -3641,6 +3709,58 @@ let edges_cells =
             };
           ]
         gen_cells cells_law;
+      prop "a band within a band is that part of it"
+        ~examples:
+          [
+            {
+              codes = [| 0; 1; 2; 0 |];
+              outer = [| 1; 1; 0; -1 |];
+              pads = (0.2, 0.);
+              axis = `Y;
+            };
+          ]
+        gen_nested nested_law;
+      test "a mark over bands within bands is not drawn as cells" (fun () ->
+          let bars reduce =
+            let m, seen =
+              probe ?reduce
+                [
+                  Mark.bind Role.x (within (dim 0) (dim 1));
+                  Mark.bind Role.y (strings [| "a" |]);
+                  Mark.bind Role.fill (num (f64_2x2 ()));
+                ]
+                (fun r -> Mark.extent r `X)
+            in
+            ignore (drawn m);
+            only seen
+          in
+          equal (pair floats floats) (bars None) (bars (Some Mark.cells)));
+      test "rows of two bands within a band are not stacked together" (fun () ->
+          let extents stack =
+            rows_of
+              [
+                Mark.bind Role.x (within (dim 0) (dim 1));
+                Mark.bind ?stack
+                  ~imply:(Scale.linear ~domain:(0., 4.) ())
+                  Role.y
+                  (num (f64_2x2 ()));
+              ]
+              (fun r -> Mark.extent r `Y)
+          in
+          equal (pair floats floats) (extents None) (extents (Some `Zero)));
+      test "a line runs through the bands within a band" (fun () ->
+          equal
+            (list (list (array int)))
+            [ [ [| 0; 1; 2; 3 |] ] ]
+            (rows_of
+               [
+                 Mark.bind Role.x
+                   (within
+                      (strings [| "a"; "b"; "a"; "b" |])
+                      (strings [| "g"; "g"; "h"; "h" |]));
+                 Mark.bind Role.y (num (f64 [| 1.; 2.; 3.; 4. |]));
+               ]
+               (fun r -> List.map (List.map Mark.index) (Mark.series r))));
       prop "centers read as the edges halfway between them"
         ~examples:[ ([| 1.; 10.; nan; 1000. |], "log"); ([| 4.; 1. |], "sqrt") ]
         gen_centers centers_law;

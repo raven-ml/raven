@@ -275,7 +275,8 @@ let base : type r.
         | Position _ ->
             let a, b = room in
             lerp (a, 1. -. b)
-        | Encoding { map = Color | Shape | Pattern; _ } | Facet _ | Value ->
+        | Encoding { map = Color | Shape | Pattern; _ }
+        | Within _ | Facet _ | Value ->
             Fun.id
       in
       Some (by_value g, Float.nan)
@@ -400,14 +401,17 @@ let ticks ctx i =
 let position_room rooms (use : Role.use) i =
   match use with
   | Position { axis; _ } -> rooms i axis
-  | Facet _ | Encoding _ | Value -> (0., 0.)
+  | Within _ | Facet _ | Encoding _ | Value -> (0., 0.)
 
 (* [scaled ctx ~stroked ~rooms rd (B b as bd) index sel i] is, if the role of
    [b] maps the scale [i], the column of [b] at the rows [sel] on it, and the
    rows it misses. A position's values, zero, starts and band are in the panel's
-   normalised positions, which keep [rooms i axis]. *)
-let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
-    (B b as bd) index sel i =
+   normalised positions, which keep [rooms i axis]. The bands of a position made
+   of bands within bands are those of [inner], their middles and their width in
+   the band that holds them. *)
+let scaled ?(stack : (float array * float array) option)
+    ?(inner : (float array * float) option) ctx ~stroked ~rooms rd (B b as bd)
+    index sel i =
   let (F f as s) = ctx.scales.(i) in
   let room = position_room rooms b.role.use i in
   let place = lerp (fst room, 1. -. snd room) in
@@ -420,7 +424,7 @@ let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
           ?band:(Option.map width band) ?zero:(Option.map place zero)
           ?start:(Option.map (Array.map place) start)
           role values
-    | Facet _ | Encoding _ | Value ->
+    | Within _ | Facet _ | Encoding _ | Value ->
         column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
           ?start role values
   in
@@ -479,13 +483,20 @@ let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
       | Categories, Positions p ->
           let ks = ints rd p sel in
           let norm = Array.map (Scale.normalize_index f.scale) ks in
+          let band = Scale.bandwidth f.scale in
+          let norm, band =
+            match inner with
+            | None -> (norm, band)
+            | Some (us, w) ->
+                let within k u = u +. (band *. (us.(k) -. 0.5)) in
+                (Array.mapi within norm, band *. w)
+          in
           let values =
             match range with
             | By_index t ->
                 Array.map (fun k -> if k < 0 then missing else g t.(k)) ks
             | By_value _ -> Array.map fn norm
           in
-          let band = Scale.bandwidth f.scale in
           let col = column b.role values ~norm ~fn ~ticks ~cats:ks ~band in
           Some (col, Array.map (fun k -> k < 0) ks)
       | (Quantities | Instants | Categories), _ ->
@@ -647,6 +658,30 @@ let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
           rd.stacks := (reads, s) :: !(rd.stacks);
           s)
   in
+  (* The bands that the mark's rows take within the bands of the position
+     [bd]. *)
+  let inner (B b) =
+    let bands (role : _ Role.t) =
+      let index =
+        List.find_index
+          (fun (B b) -> String.equal b.role.name role.name)
+          m.bindings
+      in
+      Option.bind index (fun index ->
+          let bd = List.nth m.bindings index in
+          let read = scaled ctx ~stroked ~rooms rd bd index sel in
+          match Option.bind reads.(index) read with
+          | None -> None
+          | Some (Rows.Col c, _) -> (
+              match (Role.equal_range c.role.range Role.Floats, c.band) with
+              | Some Type.Equal, Some w -> Some ((c.values : float array), w)
+              | _ -> None))
+    in
+    match b.role.use with
+    | Position { axis = X; far = false } -> bands Role.x_in
+    | Position { axis = Y; far = false } -> bands Role.y_in
+    | _ -> None
+  in
   let col index (B b as bd) =
     match Channel.constant b.ch with
     | Some v -> column b.role (Array.make n v)
@@ -659,7 +694,8 @@ let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
         let col, miss =
           match
             Option.bind reads.(index)
-              (scaled ?stack ctx ~stroked ~rooms rd bd index sel)
+              (scaled ?stack ?inner:(inner bd) ctx ~stroked ~rooms rd bd index
+                 sel)
           with
           | Some col -> col
           | None -> unscaled ctx rd bd index sel
@@ -792,7 +828,7 @@ let reach_rows ctx m ~id projection ~warn reads =
     | None, None -> `None
     | None, Some i -> (
         match b.role.use with
-        | Position _ | Facet _ -> `None
+        | Position _ | Within _ | Facet _ -> `None
         | Encoding _ | Value -> (
             match b.role.range with
             | Role.Floats -> (

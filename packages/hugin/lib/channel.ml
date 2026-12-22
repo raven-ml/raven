@@ -74,6 +74,7 @@ type ('d, 'r) t =
   | Data : 'd data -> ('d, 'r) t
   | Map : ('r -> 'r) * ('d, 'r) t -> ('d, 'r) t
   | Cells : cells * int * ('d, 'r) t -> ('d, 'r) t
+  | Within : (string, 'r) t * (string, 'r) t -> (string, 'r) t
 
 let kind : type d. d lift -> d kind = function
   | Num _ -> Quantities
@@ -123,33 +124,41 @@ let rec equal : type d e r. r Role.range -> (d, r) t -> (e, r) t -> bool =
   | Map (f, c), Map (f', c') -> f == f' && equal r c c'
   | Cells (by, a, c), Cells (by', a', c') ->
       by = by' && Int.equal a a' && equal r c c'
+  | Within (i, o), Within (i', o') -> equal r i i' && equal r o o'
   | _ -> false
 
 let rec data : type d r. (d, r) t -> d data option = function
   | Const _ -> None
   | Data d -> Some d
   | Map (_, c) | Cells (_, _, c) -> data c
+  | Within (_, c) -> data c
 
 let rec constant : type d r. (d, r) t -> r option = function
   | Const v -> Some v
   | Map (f, c) -> Option.map f (constant c)
-  | Data _ | Cells _ -> None
+  | Data _ | Cells _ | Within _ -> None
 
 let rec mapping : type d r. (d, r) t -> r -> r = function
   | Map (f, c) ->
       let g = mapping c in
       fun v -> f (g v)
   | Cells (_, _, c) -> mapping c
+  | Within (_, c) -> mapping c
   | Const _ | Data _ -> Fun.id
 
 let keyed : type d r. (d, r) t -> bool = function
-  | Data _ | Cells _ -> true
+  | Data _ | Cells _ | Within _ -> true
   | Const _ | Map _ -> false
 
 let rec cells : type d r. (d, r) t -> (cells * int * (d, r) t) option = function
   | Cells (by, a, c) -> Some (by, a, c)
   | Map (_, c) -> cells c
-  | Const _ | Data _ -> None
+  | Const _ | Data _ | Within _ -> None
+
+let rec inner : type d r. (d, r) t -> (string, r) t option = function
+  | Within (i, _) -> Some i
+  | Map (_, c) -> inner c
+  | Const _ | Data _ | Cells _ -> None
 
 let edges_axis c = Option.map (fun (_, a, _) -> a) (cells c)
 
@@ -159,6 +168,7 @@ let rec with_data : type d r. (d, r) t -> d data -> (d, r) t =
   | Data _ -> Data d
   | Map (f, c) -> Map (f, with_data c d)
   | Cells (_, _, c) -> with_data c d
+  | Within (_, c) -> with_data c d
   | Const _ -> c
 
 let scale_kind : type d r. (d, r) t -> d Scale.kind option =
@@ -288,8 +298,22 @@ let centers (type d r) (c : (d, r) t) : (d, r) t =
   in
   Cells (Centers, axis, c)
 
-let varies : type d r. int array -> (d, r) t -> int -> bool =
+let within c outer =
+  let check c =
+    if Option.is_none (data c) then err "within" "a band is a constant";
+    if Option.is_some (edges_axis c) then
+      err "within" "a band is given by cells";
+    if Option.is_some (inner c) then
+      err "within" "a band is within a band already"
+  in
+  check c;
+  check outer;
+  Within (c, outer)
+
+let rec varies : type d r. int array -> (d, r) t -> int -> bool =
  fun shape c a ->
+  Option.fold ~none:false ~some:(fun i -> varies shape i a) (inner c)
+  ||
   match (axis_of shape a, edges_axis c, data c) with
   | None, _, _ | _, _, None -> false
   | Some a, Some k, Some _ -> axis_of shape k = Some a && shape.(a) > 1

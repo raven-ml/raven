@@ -210,13 +210,15 @@ let image h w at =
 
 (* [cells cx m panel reads ~rows ~full ~few sel] is the image whose pixels are
    the cells of the rows [sel], if they draw as one: [x] and [y] read band
-   scales without padding, the mark binds no [x2], [y2] or [stroke], and no two
-   rows share a cell. Past 4 × 4 cells per device pixel, only the rows of the
-   cells that raster output samples are read. *)
+   scales without padding, the mark binds no [x2], [y2], inner bands or
+   [stroke], and no two rows share a cell. Past 4 × 4 cells per device pixel,
+   only the rows of the cells that raster output samples are read. *)
 let cells cx m (panel : Layout.panel) reads ~rows ~full ~few sel =
   match (binding_index m Role.x, binding_index m Role.y) with
   | Some xi, Some yi
-    when not (binds m Role.x2 || binds m Role.y2 || binds m Role.stroke) -> (
+    when not
+           (binds m Role.x2 || binds m Role.y2 || binds m Role.x_in
+          || binds m Role.y_in || binds m Role.stroke) -> (
       match (band_cells cx reads xi, band_cells cx reads yi) with
       | Some nx, Some ny -> (
           let pos = rows (Some [ Role.x.name; Role.y.name ]) full sel in

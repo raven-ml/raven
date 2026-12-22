@@ -1,6 +1,7 @@
 # `03-bars`
 
-Bars: a `rect` over a band scale, its length from zero.
+Grouped bars: a `rect` over the bands of metrics `within` the bands of classes,
+its length from zero.
 
 ```bash
 dune exec ./main.exe

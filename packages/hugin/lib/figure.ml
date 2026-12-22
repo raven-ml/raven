@@ -546,9 +546,31 @@ let lower_binding fn ~rank ~length given (B b as bd) =
           in
           ([ x; x2 ], Some { name; at; n }))
 
-(* [lower fn ~shape given] is the bindings of [given] with each position given
-   by edges lowered, and those positions. *)
+(* [split fn b] is [b], and the binding of its inner bands if it is a position
+   made of bands within bands. *)
+let split fn (B b as bd) =
+  match (Channel.inner b.ch, data b.ch) with
+  | None, _ | _, None -> [ bd ]
+  | Some inner, Some outer -> (
+      let role : _ Role.t =
+        match b.role.name with
+        | "x" -> Role.x_in
+        | "y" -> Role.y_in
+        | name -> err fn "a band within a band is bound to %s, not x or y" name
+      in
+      match Role.equal_range b.role.range role.range with
+      | None -> assert false (* [x] and [y] map into floats. *)
+      | Some Type.Equal ->
+          [
+            B { b with ch = with_data b.ch outer };
+            B { role; ch = inner; imply = None; stack = None };
+          ])
+
+(* [lower fn ~shape given] is the bindings of [given] with each position made of
+   bands within bands split in two and each given by edges lowered, and the
+   positions given by edges. *)
 let lower fn ?(shape = [||]) given =
+  let given = List.concat_map (split fn) given in
   let rank = least_rank shape given in
   (* The centres of an index are as many as the other channels make its axis
      long: an index holds no tensor. *)

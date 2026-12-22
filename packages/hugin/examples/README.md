@@ -22,7 +22,7 @@ dune exec packages/hugin/examples/01-line/main.exe
 | [`01-line`](01-line/main.ml) | Lines over a step axis, one per seed, coloured by a `dim` | ![](01-line/line.png) |
 | [`01-line`](01-line/main.ml) | The same lines in `Theme.dark` | ![](01-line/line-dark.png) |
 | [`02-scatter`](02-scatter/main.ml) | Dots coloured by category and sized by a quantity, with two legends | ![](02-scatter/scatter.png) |
-| [`03-bars`](03-bars/main.ml) | Bars: a `rect` over a band scale, its length from zero | ![](03-bars/bars.png) |
+| [`03-bars`](03-bars/main.ml) | Grouped bars: a `rect` over bands `within` bands, its length from zero | ![](03-bars/bars.png) |
 | [`04-heatmap`](04-heatmap/main.ml) | A matrix as cells, its rows and columns read with `dim`, and a colour bar | ![](04-heatmap/heatmap.png) |
 | [`05-facets`](05-facets/main.ml) | Small multiples: one panel per category of `fx`, sharing every scale | ![](05-facets/facets.png) |
 | [`06-confusion-matrix`](06-confusion-matrix/main.ml) | Cells coloured by recall, their counts in a contrasting colour (`map_range`) | ![](06-confusion-matrix/confusion.png) |

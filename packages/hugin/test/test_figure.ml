@@ -668,6 +668,46 @@ let centers_ =
             ]);
     ]
 
+let within_ =
+  let band () = strings [| "a"; "b" |] in
+  group "within"
+    [
+      checks "raises unless both are categories bound to x or y"
+        [
+          ("an inner constant", refused (fun () -> within (const 0.5) (band ())));
+          ("an outer constant", refused (fun () -> within (band ()) (const 0.5)));
+          ( "an inner band within a band",
+            refused (fun () -> within (within (dim 0) (dim 1)) (band ())) );
+          ( "an outer band within a band",
+            refused (fun () ->
+                within (dim 0) (map_range Fun.id (within (dim 0) (dim 1)))) );
+          ( "an outer band of edges",
+            refused (fun () -> within (dim 0) (edges (dim 1))) );
+          ( "the edges of a band within a band",
+            refused ~sub:"categories" (fun () ->
+                rect ~x:(edges (within (band ()) (band ()))) ()) );
+          ( "an x2",
+            refused ~sub:"x2" (fun () ->
+                rule ~x:(band ()) ~x2:(within (band ()) (band ())) ()) );
+          ( "an opacity",
+            refused ~sub:"opacity" (fun () ->
+                dot ~x:(band ()) ~y:(band ())
+                  ~opacity:(within (band ()) (band ()))
+                  ()) );
+          ( "an x and a y",
+            made (fun () ->
+                dot
+                  ~x:(within (dim 0) (dim 1))
+                  ~y:(within (dim 0) (dim 1))
+                  ~size:(num (f32 [| 2; 3 |]))
+                  ()) );
+          ( "an inner band longer than the outer",
+            made (fun () ->
+                rect ~x:(within (band ()) (strings [| "g" |])) ~y:(band ()) ())
+          );
+        ];
+    ]
+
 let edges_ =
   let e n = f32 [| n |] in
   group "edges"
@@ -1782,6 +1822,7 @@ let () =
          index_;
          edges_;
          centers_;
+         within_;
          kind_;
          marks;
          area_;

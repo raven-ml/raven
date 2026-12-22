@@ -22,12 +22,14 @@ let of_mark (m : mark) =
     (fun (stacked, B b) ->
       Option.map
         (fun offset ->
-          let other =
-            if String.equal b.role.name Role.x.name then Role.y.name
-            else Role.x.name
+          let other, inner =
+            if String.equal b.role.name Role.x.name then
+              (Role.y.name, Role.y_in.name)
+            else (Role.x.name, Role.x_in.name)
           in
           let keys =
-            List.filter_map index_of [ other; Role.fx.name; Role.fy.name ]
+            List.filter_map index_of
+              [ other; inner; Role.fx.name; Role.fy.name ]
           in
           { stacked; offset; keys })
         b.stack)

@@ -268,7 +268,8 @@ let series r =
   in
   let cats =
     List.filter_map
-      (fun (Col c) -> match c.role.use with Position _ -> None | _ -> c.cats)
+      (fun (Col c) ->
+        match c.role.use with Position _ | Within _ -> None | _ -> c.cats)
       r.cols
   in
   let groups = Hashtbl.create 16 and order = ref [] in

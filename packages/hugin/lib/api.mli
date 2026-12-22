@@ -86,6 +86,10 @@ val map_range : ('r -> 'r) -> ('d, 'r) channel -> ('d, 'r) channel
 val unkeyed : ('d, 'r) channel -> ('d, 'r) channel
 val edges : ?axis:int -> ('d, float) channel -> ('d, float) channel
 val centers : ('d, float) channel -> ('d, float) channel
+
+val within :
+  (string, float) channel -> (string, float) channel -> (string, float) channel
+
 val edges_axis : ('d, 'r) channel -> int option
 val kind : ('d, 'r) channel -> 'd Scale.kind option
 val varies : int array -> ('d, 'r) channel -> int -> bool

@@ -50,6 +50,8 @@ type map =
 (** What a role is. *)
 type use =
   | Position of { axis : axis; far : bool }  (** [x], [y]; far: [x2], [y2]. *)
+  | Within of axis
+      (** {!x_in}, {!y_in}: the band of a position within its band. *)
   | Facet of axis  (** [fx], [fy]. *)
   | Encoding of { scale : string; map : map }
       (** [scale] is the role's default scale. *)
@@ -63,6 +65,14 @@ val x : ('d, float) t
 val x2 : ('d, float) t
 val y : ('d, float) t
 val y2 : ('d, float) t
+
+val x_in : ('d, float) t
+(** [x_in] is the role of the inner bands of an [x] made by [Hugin.within]. No
+    user binds it: {!Figure.make_mark} does. *)
+
+val y_in : ('d, float) t
+(** [y_in] is {!x_in} for [y]. *)
+
 val fill : ('d, Color.t) t
 val stroke : ('d, Color.t) t
 val opacity : ('d, float) t
@@ -80,15 +90,15 @@ val param : name:string -> equal:('r -> 'r -> bool) -> (unit, 'r) t
 
 val scale : use -> string option
 (** [scale u] is the name of the scale a role of use [u] reads by default: ["x"]
-    for [x] and [x2], ["fx"] for [fx], an encoding's [scale], [None] for
-    [Value]. *)
+    for [x] and [x2], ["fx"] for [fx], ["x.in"] for {!x_in}, an encoding's
+    [scale], [None] for [Value]. *)
 
 type shown = [ `Axis of axis | `Header of axis | `Legend ]
 
 val shown_on : use -> shown option
 (** [shown_on u] is the guide that shows the scale a role of use [u] reads: an
     axis for a position, a header for a facet, a legend for an encoding, [None]
-    for a value. *)
+    for an inner band or a value. *)
 
 val implied : use -> 'd Scale.kind -> 'd Scale.t option
 (** [implied u k] is what a role of use [u] implies on a scale of kind [k]
@@ -107,8 +117,8 @@ val limits : use -> limits option
     neither. *)
 
 val by_cell : string -> bool
-(** [by_cell n] is [true] iff [n] is the default scale of a position or facet,
-    which the innermost grid cell scopes. *)
+(** [by_cell n] is [true] iff [n] is the default scale of a position, an inner
+    band or a facet, which the innermost grid cell scopes. *)
 
 val by_kind : string -> bool
 (** [by_kind n] is [true] iff [n] is the default scale of an encoding, which a

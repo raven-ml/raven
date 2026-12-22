@@ -824,6 +824,59 @@ let unread view reads =
       | View.Zoom_of _ -> None)
     view
 
+(* [unnamed scales] warns of the bands within bands whose categories nothing in
+   the figure names: no axis, header or legend of a scale with them all, and no
+   text written on them. A scale that the outer bands read names the groups,
+   whatever its categories are called. *)
+let unnamed scales =
+  let names (F f) =
+    match f.kind with
+    | Quantities | Instants -> []
+    | Categories -> (
+        match Scale.domain f.scale with
+        | Scale.Categories (Labels l) -> Array.to_list l
+        | Scale.Categories (Indices ix) -> List.map snd (Array.to_list ix))
+  in
+  let within_of m m' =
+    match (m.m_use, m'.m_use) with
+    | Role.Within axis, Role.Position p ->
+        p.axis = axis && Nx.Ptree.Path.equal m.m_occ.mid m'.m_occ.mid
+    | _ -> false
+  in
+  let shown (F f) =
+    List.exists (fun m -> Option.is_some (Role.shown_on m.m_use)) f.members
+  in
+  let within m = match m.m_use with Role.Within _ -> true | _ -> false in
+  let writes m =
+    Option.is_some (find_binding Role.text m.m_occ.mark.bindings)
+  in
+  let warning (F f as s) =
+    let inner = names s in
+    let outer (F g) =
+      List.exists
+        (fun m -> List.exists (fun m' -> within_of m m') g.members)
+        f.members
+    in
+    let holds s =
+      let all = names s in
+      shown s
+      && (not (outer s))
+      && List.for_all (fun name -> List.mem name all) inner
+    in
+    match List.find_opt within (by_order f.members) with
+    | Some m when not (List.exists writes f.members || List.exists holds scales)
+      ->
+        let msg =
+          Printf.sprintf
+            "nothing names the categories of %S: colour the mark by them, or \
+             write them as text"
+            f.name
+        in
+        Some (m.m_occ.mid, msg)
+    | _ -> None
+  in
+  List.filter_map warning scales
+
 let colour_bar (F f) =
   (match f.kind with Categories -> false | Quantities | Instants -> true)
   && List.exists
@@ -1095,7 +1148,9 @@ let afresh view figure =
   let scales, zooms = zoom view nodes fitted in
   check_legends shaped scales;
   let warnings =
-    dedupe (in_order order (notes @ constants @ zooms) @ unread view reads)
+    dedupe
+      (in_order order (notes @ constants @ zooms @ unnamed scales)
+      @ unread view reads)
   in
   let cells =
     List.map

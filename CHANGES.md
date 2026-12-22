@@ -687,6 +687,9 @@ New:
 - A constant outside the range of its role, such as `~opacity:(const 2.)`,
   raises `Invalid_argument` when the mark is made. A value from data outside
   it, as `map_range` can give, drops its row with a warning.
+- `within c outer` is a position of bands within bands, for grouped bars:
+  `rect ~x:(within (dim 0) (dim 1)) ~y:(num scores) ~fill:(dim 0) ()`, their
+  error bars and labels alike.
 - `rect ~x:(centers (num xs)) ~y:(centers (num ys)) ~fill:(num z) ()` is a
   heatmap whose cells are centred on the points a field is sampled at, evenly
   spaced or not. `edges` takes the bounds of the cells instead.

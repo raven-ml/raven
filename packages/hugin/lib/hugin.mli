@@ -477,6 +477,29 @@ val centers : ('d, float) channel -> ('d, float) channel
     it holds one value, which leaves its cell no width, or if it varies along
     more than one axis. The mark it is bound in raises as for {!edges}. *)
 
+val within :
+  (string, float) channel -> (string, float) channel -> (string, float) channel
+(** [within c outer] is a position whose bands are those of [c] within those of
+    [outer]: a row lies in the band of its category in [c], the band of its
+    category in [outer] standing for the whole axis. With [scores] of shape
+    [[|2; 4|]], two metrics of four classes,
+    [rect ~x:(within (dim 0) (dim 1)) ~y:(num scores) ~fill:(dim 0) ()] draws
+    four groups of two bars side by side. A mark given the same position, such
+    as a {!rule} of the bars' errors or the {!text} of their values, lies on the
+    same bands, and a mark given [outer] alone spans each group.
+
+    [outer] reads the scale of the position, whose axis names its categories.
+    [c] reads a band scale of its own, ["x.in"] or ["y.in"], scoped as a
+    position's ({!section-scopes}), which no axis or legend shows. Its [padding]
+    parts the bands of a group, none by default, and [outer]'s the groups.
+    {!resolve} warns if nothing names the categories of [c]: neither a scale
+    with a legend, an axis or a header that has them all, nor a mark on these
+    bands with a [text].
+
+    Raises [Invalid_argument] if [c] or [outer] is a constant, or made by
+    {!edges}, {!centers} or [within]. The mark raises when it is made if the
+    channel is bound to a role other than [x] and [y]. *)
+
 val edges_axis : ('d, 'r) channel -> int option
 (** [edges_axis c] is [Some k] if [c] is given by {!edges} or {!centers} along
     the axis [k], under its {!map_range}s, and [None] otherwise. [k] is as given
@@ -969,13 +992,13 @@ val isoline :
     {2:scopes Scopes}
 
     A scale is fitted once per name, kind and {e scope}. The names ["x"], ["y"],
-    ["fx"] and ["fy"] are scoped by the innermost grid cell that holds the
-    channel, a layer's broadcast cells included ({!section-ids}), or by the
-    whole figure outside any grid, and every other name by the whole figure. So
-    the children of a {!layer} and the panels of a facet share every scale, and
-    the cells of a grid keep their own positions and facets and share the rest:
-    a figure has one colour legend however it is arranged. {!share} regroups one
-    name at one node.
+    ["x.in"], ["y.in"] ({!within}), ["fx"] and ["fy"] are scoped by the
+    innermost grid cell that holds the channel, a layer's broadcast cells
+    included ({!section-ids}), or by the whole figure outside any grid, and
+    every other name by the whole figure. So the children of a {!layer} and the
+    panels of a facet share every scale, and the cells of a grid keep their own
+    positions and facets and share the rest: a figure has one colour legend
+    however it is arranged. {!share} regroups one name at one node.
 
     A node {e lies in} the cells it draws in: a grid in each of its cells, a
     node that a layer repeats over a grid in each cell it is repeated in, and

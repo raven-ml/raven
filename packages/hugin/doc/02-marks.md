@@ -258,6 +258,35 @@ val stacked : Hugin.t =
 
 ![Figure of rect marks](02-marks.figures/17e38f891af99bd5dda7b2cf23603d28.svg)
 
+`within c outer` stands bars side by side instead: it divides each band of
+`outer` into the bands of `c`. A mark given the same x, such as the bars'
+errors, lies on the same bands:
+
+```ocaml {.run}
+let grouped =
+  let meth () = dim ~labels:[| "baseline"; "ours" |] 0 in
+  let task = dim ~title:"task" ~labels:[| "sort"; "search"; "parse" |] 1 in
+  let x = within (meth ()) task in
+  let score =
+    Nx.create Nx.float64 [| 2; 3 |] [| 0.61; 0.7; 0.52; 0.74; 0.72; 0.66 |]
+  and err =
+    Nx.create Nx.float64 [| 2; 3 |] [| 0.04; 0.02; 0.05; 0.03; 0.03; 0.04 |]
+  in
+  layer
+    [
+      rect ~x ~y:(num ~title:"score" score) ~fill:(meth ()) ();
+      rule ~x ~y:(num (Nx.sub score err)) ~y2:(num (Nx.add score err)) ();
+    ]
+```
+
+```output
+val grouped : Hugin.t =
+```
+
+![Figure of rect and rule marks](02-marks.figures/7e7640eedc4c095abd729c7e4fcb1ec6.svg)
+
+The axis names the tasks, and the colours name the methods.
+
 With `~x2`, a row spans from `x` to `x2`. A rect without a y channel spans
 the whole height of its panel, which shades a range of x:
 
@@ -460,4 +489,4 @@ Without `~levels`, lines lie at the steps of the scale, so
 alone it draws the lines without the fills. A line takes no colour from
 `z`: name lines in a legend by their `~stroke` or `~dash`, as above.
 
-<!-- quill 68a6a65297ce22dc1961a42e742b42b8 -->
+<!-- quill 5710f4fdf16d4a1e0a2936e9b4e35706 -->

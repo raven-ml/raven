@@ -317,7 +317,7 @@ let sized (F f) =
     (fun m ->
       match m.m_use with
       | Role.Encoding { map = Area; _ } -> true
-      | Role.Encoding _ | Position _ | Facet _ | Value -> false)
+      | Role.Encoding _ | Position _ | Within _ | Facet _ | Value -> false)
     f.members
 
 (* [stroked s] is [true] iff a channel the keys of [s] show is one of a line:

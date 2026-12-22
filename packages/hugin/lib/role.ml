@@ -49,6 +49,7 @@ type map = Color | Opacity | Area | Width | Shape | Pattern
 
 type use =
   | Position of { axis : axis; far : bool }
+  | Within of axis
   | Facet of axis
   | Encoding of { scale : string; map : map }
   | Value
@@ -61,7 +62,7 @@ let make : type r. string -> r range -> use -> ('d, r) t =
   let fits =
     match (use, range) with
     | Value, _ -> true
-    | Position _, Floats | Facet _, Panels -> true
+    | (Position _ | Within _), Floats | Facet _, Panels -> true
     | Encoding { map = Color; _ }, Colors -> true
     | Encoding { map = Opacity | Area | Width; _ }, Floats -> true
     | Encoding { map = Shape; _ }, Symbols -> true
@@ -80,7 +81,9 @@ let limits = function
   | Encoding { map = Area | Width; _ } ->
       let holds v = Float.is_finite v && v >= 0. in
       Some { holds; said = "finite and at least 0" }
-  | Encoding { map = Color | Shape | Pattern; _ } | Facet _ | Value -> None
+  | Encoding { map = Color | Shape | Pattern; _ } | Within _ | Facet _ | Value
+    ->
+      None
 
 let position axis ~far = Position { axis; far }
 let encoding scale map = Encoding { scale; map }
@@ -88,6 +91,8 @@ let x = make "x" Floats (position X ~far:false)
 let x2 = make "x2" Floats (position X ~far:true)
 let y = make "y" Floats (position Y ~far:false)
 let y2 = make "y2" Floats (position Y ~far:true)
+let x_in = make "x.in" Floats (Within X)
+let y_in = make "y.in" Floats (Within Y)
 let fill = make "fill" Colors (encoding "color" Color)
 let stroke = make "stroke" Colors (encoding "color" Color)
 let opacity = make "opacity" Floats (encoding "opacity" Opacity)
@@ -105,6 +110,8 @@ let names =
     x2.name;
     y.name;
     y2.name;
+    x_in.name;
+    y_in.name;
     fill.name;
     stroke.name;
     opacity.name;
@@ -134,6 +141,8 @@ let param ~name ~equal =
 let scale = function
   | Position { axis = X; _ } -> Some "x"
   | Position { axis = Y; _ } -> Some "y"
+  | Within X -> Some x_in.name
+  | Within Y -> Some y_in.name
   | Facet X -> Some "fx"
   | Facet Y -> Some "fy"
   | Encoding e -> Some e.scale
@@ -145,19 +154,21 @@ let shown_on : use -> shown option = function
   | Position p -> Some (`Axis p.axis)
   | Facet a -> Some (`Header a)
   | Encoding _ -> Some `Legend
-  | Value -> None
+  | Within _ | Value -> None
 
 let implied : type d. use -> d Scale.kind -> d Scale.t option =
  fun u k ->
   match (u, k) with
   | Encoding { map = Area; _ }, Scale.Quantitative ->
       Some (Scale.linear ~zero:true ())
-  | Position { axis = Y; _ }, Scale.Categorical ->
+  | (Position { axis = Y; _ } | Within Y), Scale.Categorical ->
       Some (Scale.band ~reverse:true ())
   | _ -> None
 
 let reads n u = scale u = Some n
-let by_cell n = List.exists (reads n) [ x.use; y.use; fx.use; fy.use ]
+
+let by_cell n =
+  List.exists (reads n) [ x.use; y.use; x_in.use; y_in.use; fx.use; fy.use ]
 
 let by_kind n =
   List.exists (reads n)

@@ -1314,6 +1314,22 @@ let resolved_scale =
 
 (* Resolved.warnings *)
 
+let inner () = within (strings [| "a"; "b" |]) (strings [| "g" |])
+
+(* [grouped ~fill marks] is two bars of one group layered with [marks]. *)
+let grouped ?fill marks =
+  layer (rect ~x:(inner ()) ~y:(num (f64 [| 1.; 2. |])) ?fill () :: marks)
+
+(* [by_dims ~labels ~fill ()] is three groups of two bars, the inner bands those
+   of the first axis with [labels], the outer those of the second. *)
+let by_dims ?labels ?fill () =
+  rect
+    ~x:
+      (within (dim ?labels 0)
+         (dim ?labels:(Option.map (fun _ -> [| "g"; "h"; "i" |]) labels) 1))
+    ~y:(num (Nx.ones Nx.float64 [| 2; 3 |]))
+    ?fill ()
+
 (* A figure, a view, and the ids and messages of its warnings. *)
 let warning_cases =
   [
@@ -1385,6 +1401,65 @@ let warning_cases =
         x: 2 finite values are missing for its scale
         fill: 1 code is outside its 1 labels
         |}
+    );
+    ( "bands within bands that nothing names are warned about",
+      grouped [],
+      View.empty,
+      [ path [ index 0 ] ],
+      __POS_OF__
+        {| nothing names the categories of "x.in": colour the mark by them, or write them as text |}
+    );
+    ( "bands within bands that a colour names are not",
+      grouped ~fill:(cat ~labels:[| "a"; "b"; "c" |] (i32 [| 0; 1 |])) [],
+      View.empty,
+      [],
+      __POS_OF__ {| |} );
+    ( "bands within bands of which a colour names one are",
+      grouped ~fill:(strings [| "a" |]) [],
+      View.empty,
+      [ path [ index 0 ] ],
+      __POS_OF__
+        {| nothing names the categories of "x.in": colour the mark by them, or write them as text |}
+    );
+    ( "bands of a dim that only the integers of the outer dim match are",
+      by_dims ~labels:[| "a"; "b" |] (),
+      View.empty,
+      [ root ],
+      __POS_OF__
+        {| nothing names the categories of "x.in": colour the mark by them, or write them as text |}
+    );
+    ( "bands of a dim whose integers the outer dim shows too are",
+      by_dims (),
+      View.empty,
+      [ root ],
+      __POS_OF__
+        {| nothing names the categories of "x.in": colour the mark by them, or write them as text |}
+    );
+    ( "bands of a dim that a colour names are not",
+      by_dims ~labels:[| "a"; "b" |] ~fill:(dim ~labels:[| "a"; "b" |] 0) (),
+      View.empty,
+      [],
+      __POS_OF__ {| |} );
+    ( "bands within bands that a text is written on are not",
+      grouped
+        [
+          Hugin.text ~x:(inner ()) ~y:(const 0.)
+            ~text:(strings [| "a"; "b" |])
+            ();
+        ],
+      View.empty,
+      [],
+      __POS_OF__ {| |} );
+    ( "bands within bands beside a text of the outer ones are",
+      grouped
+        [
+          Hugin.text ~x:(strings [| "g" |]) ~y:(const 0.)
+            ~text:(strings [| "g" |]) ();
+        ],
+      View.empty,
+      [ path [ index 0 ] ],
+      __POS_OF__
+        {| nothing names the categories of "x.in": colour the mark by them, or write them as text |}
     );
   ]
 
