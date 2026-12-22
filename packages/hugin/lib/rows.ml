@@ -313,12 +313,5 @@ let glyphs c at l =
 
 let text ?(halign = `Center) ?(valign = `Middle) r c at s =
   let l = Texts.set ~halign ~valign r.texts 1. s in
-  (match Text.Layout.missing l with
-  | [] -> ()
-  | us ->
-      r.warn
-        (Format.asprintf "the text %a has %s, which no face of the theme has"
-           Text.pp s
-           (String.concat ", "
-              (List.map (fun u -> Printf.sprintf "U+%04X" (Uchar.to_int u)) us))));
+  List.iter r.warn (Texts.flaws s l);
   glyphs c at l

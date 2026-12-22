@@ -71,6 +71,25 @@ val sub : t -> t
     [0.7 *. k] and [0.7 *. d -. 0.2]. It stands beside a superscript as {!sup}
     says. *)
 
+(** {1:shaping Shaping} *)
+
+val needs_shaping : t -> bool
+(** [needs_shaping t] is [true] iff [t] holds a character that is not read as
+    {!Layout} draws it, alone and from left to right ({!Layout.section-faces}).
+    These are the letters and marks
+    - of a script whose letters run right to left, as in Hebrew, Arabic, Syriac,
+      N'Ko and Adlam, or join, as in Mongolian;
+    - of a script with vowel signs that stand before the letter they follow in
+      text, or with letters that stack, as those of India and Sri Lanka,
+      Tibetan, Myanmar, Khmer, Balinese, Javanese, Cham and Chakma;
+    - of a Korean syllable written letter by letter, as in U+1100 U+1161 for
+      U+AC00,
+
+    and the digits that run right to left, as N'Ko's do. Other digits, currency
+    signs and punctuation are drawn as they are read. So is a text of the
+    presentation forms of Hebrew and Arabic letters (U+FB1D to U+FDFF and U+FE70
+    to U+FEFF) in the order they stand from left to right. *)
+
 (** {1:comparing Comparing and formatting} *)
 
 val equal : t -> t -> bool
@@ -121,9 +140,9 @@ module Layout : sig
       marks apart.
 
       Faces are not synthesized and characters are not shaped: each is drawn
-      with the one glyph its face maps it to, left to right in text order. A
-      combining mark composes with the character before it or stands on it
-      ({!section-marks}).
+      with the one glyph its face maps it to, left to right in text order, which
+      miswrites the scripts that {!needs_shaping} finds. A combining mark
+      composes with the character before it or stands on it ({!section-marks}).
 
       {1:lines Lines}
 

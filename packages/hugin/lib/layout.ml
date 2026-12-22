@@ -2096,27 +2096,18 @@ let solve em unit (size : Size.t) ~final root =
   (geometry em unit root b (Box2.v (m +. left) (m +. top) cw ch), (w, h))
 
 (* [check guides] raises if figure text of [guides] lacks a glyph, and is the
-   warnings of category labels that do. *)
+   warnings of the texts that are not drawn as they are written. *)
 let check guides =
-  let note (g : Guide.t) acc = function
-    | Guide.Text p | Label p -> (
+  let notes (g : Guide.t) = function
+    | Guide.Text p | Label p ->
         if not p.data then Guide.check_mapped g.spec.id p.text p.set;
-        match Guide.unmapped p.set with
-        | None -> acc
-        | Some chars ->
-            ( g.spec.id,
-              Format.asprintf
-                "the label %a has %s, which no face of the theme has" Text.pp
-                p.text chars )
-            :: acc)
-    | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> acc
+        List.map (fun flaw -> (g.spec.id, flaw)) (Texts.flaws p.text p.set)
+    | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> []
   in
-  let notes =
-    List.fold_left
-      (fun acc (g : Guide.t) -> List.fold_left (note g) acc g.elements)
-      [] guides
-  in
-  dedupe (List.rev notes)
+  dedupe
+    (List.concat_map
+       (fun (g : Guide.t) -> List.concat_map (notes g) g.elements)
+       guides)
 
 let attempt ?without texts (size : Size.t) (r : Resolved.t) =
   let scales = Array.of_list r.scales in

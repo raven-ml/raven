@@ -175,13 +175,6 @@ let width l = Box2.w (Text.Layout.box l)
 let height l = Box2.h (Text.Layout.box l)
 let longest f l = List.fold_left (fun m x -> Float.max m (f x)) 0. l
 
-let unmapped l =
-  match Text.Layout.missing l with
-  | [] -> None
-  | us ->
-      let char u = Printf.sprintf "U+%04X" (Uchar.to_int u) in
-      Some (String.concat ", " (List.map char us))
-
 let check_mapped id text l =
   Option.iter
     (fun chars ->
@@ -191,7 +184,7 @@ let check_mapped id text l =
          without %s, or load a face that has %s with Font.of_file and pass \
          ~theme:(Theme.v ~fonts:(Theme.fonts Theme.default @@ [ face ]) ())"
         pp_id id Text.pp text chars it it)
-    (unmapped l)
+    (Texts.unmapped l)
 
 (* Texts *)
 

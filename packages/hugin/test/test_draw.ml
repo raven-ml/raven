@@ -2688,6 +2688,19 @@ let texts_marks =
                 Mark.text r Color.black p (Text.v "Hi"))
           in
           equal (list (pair near near)) (at (layer [ centred ])) (at (label ())));
+      test "a text whose script needs shaping warns" (fun () ->
+          (* Beh and alef, which the default faces have. *)
+          let word = "\u{0628}\u{0627}" in
+          let mark =
+            Hugin.text ~x:(const 0.5) ~y:(const 0.5) ~text:(strings [| word |])
+              ()
+          in
+          match Drawing.warnings (drawn (layer [ mark ])) with
+          | [ (at, msg) ] ->
+              equal id mark_id at;
+              contains ~sub:word msg;
+              contains ~sub:"right to left" msg
+          | ws -> failf "%d warnings" (List.length ws));
       test "a character no face has warns" (fun () ->
           let d =
             drawn

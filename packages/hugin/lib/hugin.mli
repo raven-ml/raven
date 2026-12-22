@@ -841,7 +841,8 @@ val text :
     Characters without a colour of their own ({!Text.color}) are painted with
     [fill], the ink by default. Data are written as the [text] role writes them
     ({!section-roles}). A character that no face of the theme has is drawn as
-    its face's [.notdef] glyph, with a warning. *)
+    its face's [.notdef] glyph, with a warning, and so is a text whose script
+    needs shaping ({!Text.needs_shaping}) drawn letter by letter. *)
 
 val image :
   ?fx:(string, string) channel ->
@@ -2100,7 +2101,8 @@ module Mark : sig
       [valign] ({!Text.Layout.section-alignment}), [`Center] and [`Middle] by
       default, its characters without a colour of their own painted with [c]. A
       character that no face has is drawn as its face's [.notdef] glyph, with a
-      warning ({!warn}). *)
+      warning ({!warn}), and a script that needs shaping ({!Text.needs_shaping})
+      letter by letter, with another. *)
 
   val warn : rows -> string -> unit
   (** [warn rows msg] adds the warning [msg], about the mark's data, to the
@@ -2466,7 +2468,8 @@ val layout :
     if a title, a channel's title or a tick label of a continuous scale holds a
     character that no face of the theme has, naming it. Category labels with
     such characters are data: they are drawn with [.notdef] glyphs, with a
-    warning. *)
+    warning. A text whose script needs shaping ({!Text.needs_shaping}) is drawn
+    letter by letter, with a warning. *)
 
 val draw : ?prev:Drawing.t -> density:float -> Layout.t -> Drawing.t
 (** [draw ~prev ~density l] paints [l] at [density] device pixels per point. It

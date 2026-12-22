@@ -20,6 +20,15 @@ val v : ?reused:t -> Theme.t -> t
 val theme : t -> Theme.t
 (** [theme t] is the theme of [t]. *)
 
+val unmapped : Text.Layout.t -> string option
+(** [unmapped l] is the characters of [l] that no face has, written for a
+    message, if there are any. *)
+
+val flaws : Text.t -> Text.Layout.t -> string list
+(** [flaws text l] is a warning for each way in which [l], which sets [text],
+    does not write it: a character that no face has, or a script that needs
+    shaping ({!Text.needs_shaping}). *)
+
 val set :
   halign:Text.Layout.halign ->
   valign:Text.Layout.valign ->

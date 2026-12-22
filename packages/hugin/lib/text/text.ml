@@ -106,6 +106,42 @@ let color c t =
       match st.color with None -> { st with color = Some c } | Some _ -> st)
     t
 
+(* Tables of characters *)
+
+(* [bisect n cmp] is the [i] in [\[0;n\[] with [cmp i = 0], if any, where [cmp]
+   is negative below the sought index and positive above it. *)
+let bisect n cmp =
+  let rec search lo hi =
+    if lo >= hi then None
+    else
+      let mid = (lo + hi) / 2 in
+      let c = cmp mid in
+      if c = 0 then Some mid
+      else if c < 0 then search lo mid
+      else search (mid + 1) hi
+  in
+  search 0 n
+
+(* [run t ~width u] is the start in [t] of the run that holds [u], if any: [t]
+   holds [width] numbers a run, the first two its first and last characters. *)
+let run t ~width u =
+  let c = Uchar.to_int u in
+  bisect
+    (Array.length t / width)
+    (fun i ->
+      if c < t.(width * i) then -1 else if c > t.((width * i) + 1) then 1 else 0)
+  |> Option.map (( * ) width)
+
+let needs_shaping t =
+  let rec from s i =
+    i < String.length s
+    &&
+    let d = String.get_utf_8_uchar s i in
+    Option.is_some (run Shaping.ranges ~width:2 (Uchar.utf_decode_uchar d))
+    || from s (i + Uchar.utf_decode_length d)
+  in
+  List.exists (fun s -> from s.chars 0) t
+
 (* Lengths of scripts, in em of the text they stand beside. *)
 let script_size = 0.7
 let sup_shift = 0.4
@@ -226,20 +262,6 @@ let is_mark u =
    between them has its class or more, Unicode composes the two and a face has
    the result. *)
 
-(* [bisect n cmp] is the [i] in [\[0;n\[] with [cmp i = 0], if any, where [cmp]
-   is negative below the sought index and positive above it. *)
-let bisect n cmp =
-  let rec search lo hi =
-    if lo >= hi then None
-    else
-      let mid = (lo + hi) / 2 in
-      let c = cmp mid in
-      if c = 0 then Some mid
-      else if c < 0 then search lo mid
-      else search (mid + 1) hi
-  in
-  search 0 n
-
 (* [compose a m] is the character that Unicode composes [a] and the mark [m] to,
    if any. *)
 let compose a m =
@@ -249,12 +271,8 @@ let compose a m =
 
 (* [ccc u] is the canonical combining class of [u], [0] outside the marks. *)
 let ccc u =
-  let c = Uchar.to_int u and t = Compose.classes in
-  let run i =
-    if c < t.(3 * i) then -1 else if c > t.((3 * i) + 1) then 1 else 0
-  in
-  match bisect (Array.length t / 3) run with
-  | Some i -> t.((3 * i) + 2)
+  match run Compose.classes ~width:3 u with
+  | Some i -> Compose.classes.(i + 2)
   | None -> 0
 
 (* [decompose ~has u] is the characters [u] decomposes to canonically, if a face

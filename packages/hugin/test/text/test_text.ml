@@ -328,6 +328,47 @@ let lines =
             (Text.lines (Text.bold (Text.color Color.red (text t)))));
     ]
 
+let shaping =
+  group "needs_shaping"
+    [
+      cases "is true iff a letter is not read as it is drawn:"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("nothing", "", false);
+          ("Latin and Greek", "Loss \u{03BB} e\u{0301}", false);
+          ("Cyrillic", "\u{0416}", false);
+          ("Chinese", "\u{4E2D}", false);
+          ("Hebrew", "\u{05D0}", true);
+          ("Arabic after Latin", "of \u{0645}", true);
+          ("Arabic digits", "\u{0661}\u{0662}", false);
+          ("an Arabic presentation form", "\u{FEE3}", false);
+          ("N'Ko", "\u{07CA}", true);
+          ("N'Ko digits", "\u{07C1}\u{07C2}", true);
+          ("Adlam", "\u{1E900}", true);
+          ("Mongolian", "\u{1820}", true);
+          ("Devanagari", "\u{0915}\u{093F}", true);
+          ("Devanagari digits", "\u{0967}\u{0968}", false);
+          ("Bengali", "\u{0995}", true);
+          ("the taka sign", "\u{09F3}", false);
+          ("Sinhala", "\u{0D9A}", true);
+          ("Thai, written as it stands", "\u{0E40}\u{0E01}", false);
+          ("Tibetan", "\u{0F40}", true);
+          ("Myanmar", "\u{1000}", true);
+          ("Khmer", "\u{1780}", true);
+          ("Balinese", "\u{1B05}", true);
+          ("Javanese", "\u{A984}", true);
+          ("Cham", "\u{AA00}", true);
+          ("Chakma", "\u{11103}", true);
+          ("a Korean syllable", "\u{AC00}", false);
+          ("a Korean syllable in letters", "\u{1100}\u{1161}", true);
+        ]
+        (fun (_, s, expected) ->
+          equal bool expected (Text.needs_shaping (Text.v s));
+          equal bool expected
+            (Text.needs_shaping
+               (Text.concat [ Text.v "a"; Text.sup (Text.v s) ])));
+    ]
+
 let () =
   exit
     (run "hugin.text: Text"
@@ -336,6 +377,7 @@ let () =
          concatenation;
          styling;
          scaling;
+         shaping;
          equality;
          ordering;
          formatting;

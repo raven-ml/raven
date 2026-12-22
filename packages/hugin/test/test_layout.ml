@@ -3185,6 +3185,18 @@ let layout_group =
           let titled s () = lay (Size.panels 50. 50.) (title s (plain ramp)) in
           refused "it," (titled ("a" ^ unmapped ^ unmapped));
           refused "them," (titled (unmapped ^ "\u{4E2D}")));
+      test "a title and a label whose script needs shaping are warnings"
+        (fun () ->
+          (* Beh and alef, which the default faces have. *)
+          let word = "\u{0628}\u{0627}" in
+          let f =
+            rect ~x:(strings [| word; "b" |]) ~y:(num (f64 [| 1.; 2. |])) ()
+            |> title word
+          in
+          let ws = Layout.warnings (lay (Size.panels 50. 50.) f) in
+          equal (list string) [ ""; "axis.x" ]
+            (List.sort String.compare (ids ws));
+          List.iter (fun (_, msg) -> contains ~sub:"right to left" msg) ws);
       test "a row header's category no face draws is a warning" (fun () ->
           let fy = strings ~title:"layer" [| "a"; "b" ^ unmapped; "a"; "a" |] in
           let l =

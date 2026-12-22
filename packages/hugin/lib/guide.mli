@@ -102,14 +102,9 @@ type kind =
       (** A figure title, of the [whole] figure or of some of its cells. *)
   | Frame  (** The axis line of a side of a panel that shows no axis. *)
 
-val unmapped : Text.Layout.t -> string option
-(** [unmapped l] is the characters of [l] that no face has, written for a
-    message, if there are any. *)
-
 val check_mapped : Common.id -> Text.t -> Text.Layout.t -> unit
 (** [check_mapped id t l] raises [Invalid_argument], as [layout] of the guide
     [id], if a character of the figure text [t], set as [l], is in no face. *)
-
 
 val tier : kind -> int
 (** [tier k] is the tier of a guide of kind [k], from [0] outward: axes and

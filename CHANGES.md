@@ -684,9 +684,11 @@ New:
   Sans Math, cover Latin, Greek and mathematical notation, without Cyrillic or
   CJK. A title or tick label holding a character no face has raises
   `Invalid_argument`, and a category label draws it as a box with a warning.
-  `Font.of_file` loads another face for `Theme.v ~fonts`. A combining accent
-  stands on the letter before it, so `"σ\u{0302}"` draws σ̂, and `Text.sub` beside
-  `Text.sup` sets one under the other.
+  `Font.of_file` loads another face for `Theme.v ~fonts`. Scripts whose letters
+  join, change places or run right to left, such as Arabic, Hebrew and
+  Devanagari, are not shaped: each letter is drawn alone, with a warning. A
+  combining accent stands on the letter before it, so `"σ\u{0302}"` draws σ̂,
+  and `Text.sub` beside `Text.sup` sets one under the other.
 - `Size.figure w h` fixes the page and `Size.panels w h` each data area.
   `Size.v ~width:(Page 240.) ~height:(Panels 60.)` fixes a length per side, as
   for a column of a paper, whose figure is as tall as its rows ask.

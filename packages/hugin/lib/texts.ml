@@ -46,6 +46,30 @@ let v ?reused theme =
   in
   { theme; sets = ref Sets.empty; reused }
 
+let unmapped l =
+  match Text.Layout.missing l with
+  | [] -> None
+  | us ->
+      let char u = Printf.sprintf "U+%04X" (Uchar.to_int u) in
+      Some (String.concat ", " (List.map char us))
+
+let flaws text l =
+  let missing chars =
+    Format.asprintf "the text %a has %s, which no face of the theme has" Text.pp
+      text chars
+  in
+  let unshaped =
+    if not (Text.needs_shaping text) then []
+    else
+      [
+        Format.asprintf
+          "the text %a has letters that join, change places or run right to \
+           left, and each is drawn alone, from left to right"
+          Text.pp text;
+      ]
+  in
+  Option.to_list (Option.map missing (unmapped l)) @ unshaped
+
 let theme t = t.theme
 
 let set ~halign ~valign t k text =
