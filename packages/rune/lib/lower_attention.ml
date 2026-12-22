@@ -1174,6 +1174,52 @@ let sums acc ~slot ~size ~at ~jr =
     out = (fun loop i -> ld (Ops.after r [ loop ]) (int i));
   }
 
+(* [of_slot u ~tiles s x] is [x nt e] for each element [e] of a lane's
+   accumulator of each of [tiles] tiles [nt] that lies in slot [s], a row's, in
+   the tiles' order. *)
+let of_slot u ~tiles s x =
+  let f = u.f in
+  List.concat
+    (List.init tiles (fun nt ->
+         List.filter_map
+           (fun e -> if f.slot_of e = s then Some (x nt e) else None)
+           (List.init f.ec Fun.id)))
+
+(* [block id (n, w)] is the ranges of a launch over [n] blocks of [w] columns of
+   its output, a block a workgroup, and the first column of the workgroup's:
+   none and [0] for one block. Each block's workgroup computes the tile's scores
+   for itself. *)
+let block id (n, w) =
+  if n = 1 then ([], int 0)
+  else
+    let g = range Global (Int n) id in
+    ([ g ], Ops.O.(g * int w))
+
+(* [across u ~warp ~slot ~rows acc ~inside ~op ~init x] is, for each slot [s] of
+   a lane, [op]'s fold from [init s] of [x s] over the lanes that share the
+   slot's row, through workgroup memory at [slot] of [acc], a cell for each lane
+   of each of the workgroup's [rows] rows, written through [inside]; and the
+   memory after the writes. *)
+let across u ~warp ~slot ~rows acc ~inside ~op ~init x =
+  let f = u.f and tc = u.tc and lane = u.lane in
+  let sharers = 1 lsl count Nb tc.frag_c.lanes in
+  let buf = Shape.placeholder ~slot ~addrspace:Local [ rows * sharers ] acc in
+  let open Ops.O in
+  let at s =
+    ((warp * int f.m_) + coord tc.frag_c Mb lane (f.first_of s)) * int sharers
+  in
+  let share = share_of tc lane in
+  let put =
+    Ops.group
+      (List.init f.slots (fun s -> st (inside buf) (at s + share) (x s)))
+  in
+  let got = Ops.after buf [ put ] in
+  let total s =
+    List.fold_left op (init s)
+      (List.init sharers (fun i -> ld got (at s + int i)))
+  in
+  (Array.init f.slots total, got)
+
 (* [column u ~tiles t n] is the column of a block of [tiles] tiles of [N]
    columns that column [n] of tile [t]'s accumulator sums. On a core two tiles
    take their columns in turns, so that a lane, which holds one column of [B]
@@ -1243,7 +1289,7 @@ let core c a xs =
   let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
   let f = facts tc in
   let n_ = f.n_ and m_ = f.m_ and k_ = f.k_ and lanes = f.lanes in
-  let blocks, cols = c.vdims and kw = snd c.kdims in
+  let cols = snd c.vdims and kw = snd c.kdims in
   let ntiles = bk / n_ and vsteps = bk / k_ in
   let otiles = cols / n_ in
   let bq = c.warps * m_ in
@@ -1252,17 +1298,13 @@ let core c a xs =
   let threads = c.warps * lanes in
   let ec = f.ec in
   let slot_of = f.slot_of and slots = f.slots and first_of = f.first_of in
-  let sharers = 1 lsl count Nb tc.frag_c.lanes in
   let open Ops.O in
   let b, gtr, kh, group = groups a tiles_q in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
   let splits = c.splits in
   let gs = if Stdlib.(splits > 1) then Some (range Global (Int splits) 6) else None in
   (* The workgroup's block of the values' columns. *)
-  let gc =
-    if Stdlib.(blocks = 1) then None else Some (range Global (Int blocks) 2)
-  in
-  let first_col = match gc with Some g -> g * int cols | None -> int 0 in
+  let gc, first_col = block 2 c.vdims in
   let warp = range Local (Int c.warps) 3 in
   let lane = range Warp (Int lanes) 4 in
   let u = { f; tc; mul = c.mul; lane; loop = x.loop } in
@@ -1273,9 +1315,7 @@ let core c a xs =
   let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs sp in
   let jr = x.loop (Sym tiles) in
   let j = first + jr in
-  let at =
-    group @ Option.to_list gs @ Option.to_list gc @ [ warp; lane ]
-  in
+  let at = group @ Option.to_list gs @ gc @ [ warp; lane ] in
   let part r =
     (r.index * int splits) + Option.value gs ~default:(int 0)
   in
@@ -1309,7 +1349,6 @@ let core c a xs =
       [ Stdlib.(bq * row c.mul tc.dtype_in bk) ]
       tc.dtype_in
   in
-  let red = Shape.placeholder ~slot:slot_red ~addrspace:Local [ Stdlib.(bq * sharers) ] acc in
   let checks = Shape.placeholder ~slot:slot_checks ~addrspace:Local [ bk ] Bool in
   let key i = (j * int bk) + i in
   (* [copy inside src dst ~width ~first ~cols] stages the tile's keys of
@@ -1426,23 +1465,12 @@ let core c a xs =
     let l_old = Array.init slots (fun s -> ld (inside l_j) (int s)) in
     (* Each row's maximum over its lane's scores, then over its sharers'. *)
     let part s =
-      let mine =
-        List.concat
-          (List.init ntiles (fun nt ->
-               List.filter_map
-                 (fun e -> if slot_of e = s then Some x2.(nt).(e) else None)
-                 (List.init ec Fun.id)))
-      in
-      List.fold_left Ops.maximum m_old.(s) mine
+      List.fold_left Ops.maximum m_old.(s)
+        (of_slot u ~tiles:ntiles s (fun nt e -> x2.(nt).(e)))
     in
-    let red_at s = ((warp * int m_) + coord tc.frag_c Mb lane (first_of s)) * int sharers in
-    let red_w = inside red in
-    let red_st = Ops.group (List.init slots (fun s -> st red_w (red_at s + share) (part s))) in
-    let red_r = Ops.after red [ red_st ] in
-    let mx =
-      Array.init slots (fun s ->
-          List.fold_left Ops.maximum m_old.(s)
-            (List.init sharers (fun i -> ld red_r (red_at s + int i))))
+    let mx, red_r =
+      across u ~warp ~slot:slot_red ~rows:bq acc ~inside ~op:Ops.maximum
+        ~init:(Array.get m_old) part
     in
     let mu =
       Array.map
@@ -1456,11 +1484,7 @@ let core c a xs =
     let l_new =
       Array.init slots (fun s ->
           List.fold_left ( + ) (l_old.(s) * alpha.(s))
-            (List.concat
-               (List.init ntiles (fun nt ->
-                    List.filter_map
-                      (fun e -> if slot_of e = s then Some p.(nt).(e) else None)
-                      (List.init ec Fun.id)))))
+            (of_slot u ~tiles:ntiles s (fun nt e -> p.(nt).(e))))
     in
     (* o = α o + P V over the workgroup's block of V's columns, P rounded
        once to the values' dtype as each step's operand A. The block is
@@ -1500,16 +1524,10 @@ let core c a xs =
   in
   let m_out = Ops.after m [ loop ] and l_out = Ops.after ls [ loop ] in
   (* Each row's sum over its sharers, through workgroup memory. *)
-  let sums = Shape.placeholder ~slot:slot_sum ~addrspace:Local [ Stdlib.(bq * sharers) ] acc in
-  let sum_at s = ((warp * int m_) + coord tc.frag_c Mb lane (first_of s)) * int sharers in
-  let sums_st =
-    Ops.group (List.init slots (fun s -> st sums (sum_at s + share) (ld l_out (int s))))
-  in
-  let sums_r = Ops.after sums [ sums_st ] in
-  let total =
-    Array.init slots (fun s ->
-        List.fold_left ( + ) (fl acc 0.)
-          (List.init sharers (fun i -> ld sums_r (sum_at s + int i))))
+  let total, _ =
+    across u ~warp ~slot:slot_sum ~rows:bq acc ~inside:Fun.id ~op:( + )
+      ~init:(fun _ -> fl acc 0.)
+      (fun s -> ld l_out (int s))
   in
   let out = Arith.dtype a.out in
   let raw = raw c in
@@ -1956,16 +1974,6 @@ type dcore = {
          ({!block}). *)
 }
 
-(* [block id (n, w)] is the ranges of a launch over [n] blocks of [w] columns
-   of its output, a block a workgroup as the forward's, and the first column of
-   the workgroup's: none and [0] for one block. Each block's workgroup computes
-   the tile's scores and cotangents for itself. *)
-let block id (n, w) =
-  if n = 1 then ([], int 0)
-  else
-    let g = range Global (Int n) id in
-    ([ g ], Ops.O.(g * int w))
-
 (* [tiles_of ~stages ~jr ~inside ~tid ~threads ~n ~at ~shown ~stride operands]
    stages the tile of step [jr] of the tiles' loop for each operand [(src, buf,
    width, cols)], none where it has no column, and is the reader of an operand's
@@ -2042,7 +2050,6 @@ let derivative c a tr (part, cols) xs =
   let os, d = dargs a part xs in
   let x = d.x and tc = c.dtc and n = c.tile in
   let f = facts tc in
-  let sharers = 1 lsl count Nb tc.frag_c.lanes in
   let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
   let kt = fst c.kc * snd c.kc and vt_ = fst c.vc * snd c.vc in
   let gr = grouped a in
@@ -2313,14 +2320,8 @@ let derivative c a tr (part, cols) xs =
       Ops.group
         (List.init f.slots (fun s ->
              let mine =
-               List.concat
-                 (List.init ntiles (fun nt ->
-                      List.filter_map
-                        (fun e ->
-                          if f.slot_of e = s then
-                            Some (second_of weights.(nt).(e))
-                          else None)
-                        (List.init f.ec Fun.id)))
+               of_slot u ~tiles:ntiles s (fun nt e ->
+                   second_of weights.(nt).(e))
              in
              st r (int s) (List.fold_left ( + ) (ld r (int s)) mine)))
     in
@@ -2361,27 +2362,13 @@ let derivative c a tr (part, cols) xs =
     match rises with
     | None -> fun _ -> fl acc 0.
     | Some r ->
-        let shared =
-          Shape.placeholder ~slot:slot_rises ~addrspace:Local
-            [ Stdlib.(count * sharers) ]
-            acc
+        let total, _ =
+          across u ~warp ~slot:slot_rises ~rows:count acc ~inside:Fun.id
+            ~op:( + )
+            ~init:(fun _ -> fl acc 0.)
+            (r.out loop)
         in
-        let at s =
-          ((warp * int f.m_) + coord tc.frag_c Mb lane (f.first_of s))
-          * int sharers
-        in
-        let put =
-          Ops.group
-            (List.init f.slots (fun s ->
-                 st shared (at s + share) (r.out loop s)))
-        in
-        let got = Ops.after shared [ put ] in
-        let total =
-          Array.init f.slots (fun s ->
-              List.fold_left ( + ) (fl acc 0.)
-                (List.init sharers (fun i -> ld got (at s + int i))))
-        in
-        fun s -> total.(s)
+        Array.get total
   in
   let stores o =
     Ops.group
