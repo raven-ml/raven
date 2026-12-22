@@ -14,18 +14,28 @@ type ctx = {
   mutable outlines : (Font.t * (int, Path.t) Hashtbl.t) list;
 }
 
-(* What a stamp replaces in the leaves below it: their fill and stroke colours,
-   if given, and their pens, multiplied by [pen]. *)
-type style = { fills : Color.t option; strokes : Color.t option; pen : float }
-
-let plain = { fills = None; strokes = None; pen = 1. }
-
 let premultiplied c =
   let a = Color.alpha c in
   ( Color.r c *. a *. 255.,
     Color.g c *. a *. 255.,
     Color.b c *. a *. 255.,
     a *. 255. )
+
+(* The premultiplied colour of a leaf for the instance [i] of the stamp whose
+   tile it is drawn on, and the same for every [i] elsewhere. *)
+type ink = int -> float * float * float * float
+
+(* What a stamp replaces in the leaves below it: their fill and stroke inks, if
+   given, and their pens, multiplied by [pen]. *)
+type style = { fills : ink option; strokes : ink option; pen : float }
+
+let plain = { fills = None; strokes = None; pen = 1. }
+
+let solid color : ink =
+  let c = premultiplied color in
+  fun _ -> c
+
+let ink given color = match given with Some ink -> ink | None -> solid color
 
 let outline ctx font g =
   let table =
@@ -104,12 +114,11 @@ let compose far (m : Affine.t) (m' : Affine.t) =
   let terms = Float.max (x +. Float.abs m.x0) (y +. Float.abs m.y0) in
   (Affine.(m * m'), Float.max far terms)
 
-(* [samples clip m ~far box pixels] is the window [(x0, y0, w, h)] of the device
-   pixels within [clip] that the image [pixels] over [box], mapped through [m],
-   reaches, and the premultiplied colour of each, four floats in \[0;255\] per
-   pixel, row by row. A pixel takes the image pixel under its centre, or, where
-   the image is shown smaller than its pixels, the average of up to
-   [image_samples] by [image_samples] samples. *)
+(* [samples clip m ~far box pixels] is the window of the device pixels within
+   [clip] that the image [pixels] over [box], mapped through [m], reaches, as
+   [(x0, y0, s)], [s] holding their colours. A pixel takes the image pixel under
+   its centre, or, where the image is shown smaller than its pixels, the average
+   of up to [image_samples] by [image_samples] samples. *)
 let samples (clip : Surface.clip) m ~far box pixels =
   let shape = Nx.shape pixels in
   let rows = shape.(0) and cols = shape.(1) and chans = shape.(2) in
@@ -141,7 +150,7 @@ let samples (clip : Surface.clip) m ~far box pixels =
   and y1 = clamp clip.y0 clip.y1 (Float.ceil maxy) in
   let w = x1 - x0 and h = y1 - y0 in
   match Affine.invert m with
-  | None -> (x0, y0, 0, 0, [||])
+  | None -> (x0, y0, Surface.create 0 0)
   | Some inv ->
       let data =
         Bigarray.reshape_1
@@ -178,10 +187,12 @@ let samples (clip : Surface.clip) m ~far box pixels =
          from. It stays within the bound the interface states: [f] and [far] are
          measured from the corner of the page, of an opacity's layer, which
          moves them by at most the page's side, or of a stamp's tile, which
-         counts from its own corner. *)
+         counts from its own corner. No fixed allowance would do: far from the
+         origin, or under a map near singular, rounding passes it and picks the
+         pixel, and near the origin it takes centres that are off the line. *)
       let reach a b = Float.max (Float.abs a) (Float.abs b) in
-      let s = Float.max (reach m.xx m.yx) (reach m.xy m.yy) in
-      let ad = m.xx /. s *. (m.yy /. s) and bc = m.xy /. s *. (m.yx /. s) in
+      let l = Float.max (reach m.xx m.yx) (reach m.xy m.yy) in
+      let ad = m.xx /. l *. (m.yy /. l) and bc = m.xy /. l *. (m.yx /. l) in
       let kappa = (Float.abs ad +. Float.abs bc) /. Float.abs (ad -. bc) in
       let f = float (Int.max x1 y1) in
       (* The coefficients are scaled before the product, which would pass the
@@ -197,7 +208,7 @@ let samples (clip : Surface.clip) m ~far box pixels =
       let dv0 = slack ty hy0 and dv1 = slack ty hy1 in
       (* Ties between pixels take the larger. *)
       let du = Float.max du0 du1 and dv = Float.max dv0 dv1 in
-      let buf = Array.make (w * h * 4) 0. in
+      let s = Surface.create w h in
       let get i = float (Bigarray.Array1.unsafe_get data i) in
       for py = y0 to y1 - 1 do
         for px = x0 to x1 - 1 do
@@ -238,13 +249,58 @@ let samples (clip : Surface.clip) m ~far box pixels =
             done
           done;
           let o = (((py - y0) * w) + (px - x0)) * 4 in
-          buf.(o) <- !r /. n;
-          buf.(o + 1) <- !g /. n;
-          buf.(o + 2) <- !b /. n;
-          buf.(o + 3) <- !a /. n
+          Bigarray.Array1.unsafe_set s.px o (!r /. n);
+          Bigarray.Array1.unsafe_set s.px (o + 1) (!g /. n);
+          Bigarray.Array1.unsafe_set s.px (o + 2) (!b /. n);
+          Bigarray.Array1.unsafe_set s.px (o + 3) (!a /. n)
         done
       done;
-      (x0, y0, w, h, buf)
+      (x0, y0, s)
+
+(* Targets
+
+   A stamp draws its picture once per quarter-pixel phase, as planes: the
+   coverage of each leaf, or the pixels of each image, in order, on a tile. Each
+   instance then composites the planes at its position, with its own colours, as
+   drawing the picture there would. *)
+
+type plane =
+  | Coverage of { ink : ink; cov : float array }
+  | Pixels of Surface.t
+  | Layer of {
+      alpha : float;
+      planes : plane list;
+      clip : Surface.clip;  (** On the tile: cuts the layer as one primitive. *)
+      scratch : Surface.t;
+    }
+
+type tile = {
+  tw : int;
+  th : int;
+  mutable planes : plane list;  (** Last first. *)
+}
+
+(* Where a picture is drawn. *)
+type target = On of Surface.t | Tile of tile
+
+let start ctx target clip =
+  let w, h =
+    match target with On s -> (s.Surface.w, s.h) | Tile t -> (t.tw, t.th)
+  in
+  Cover.start ctx.cover ~w ~h clip
+
+let add tile plane = tile.planes <- plane :: tile.planes
+
+(* [paint ctx target clip rule ink] paints what was deposited since [start]. *)
+let paint ctx target clip rule ink =
+  match target with
+  | On s ->
+      let sr, sg, sb, sa = ink 0 in
+      Cover.paint ctx.cover s clip rule sr sg sb sa
+  | Tile t ->
+      let cov = Array.make (t.tw * t.th) 0. in
+      Cover.take ctx.cover clip rule cov ~ox:0 ~oy:0 ~dw:t.tw ~least:Cover.faint;
+      add t (Coverage { ink; cov })
 
 (* Clips *)
 
@@ -284,7 +340,7 @@ let pixel_rect m path =
 let device m b =
   try Option.map (Box2.transform m) (b ()) with Invalid_argument _ -> None
 
-let clip_by ctx ~w ~h (clip : Surface.clip) m rule path : Surface.clip =
+let clip_by ctx target (clip : Surface.clip) m rule path : Surface.clip =
   let box =
     match (device m (fun () -> Path.bounds path), clip.box) with
     | Some b, Some c -> Instances.meets b c
@@ -309,7 +365,7 @@ let clip_by ctx ~w ~h (clip : Surface.clip) m rule path : Surface.clip =
           in
           { x0; y0; x1; y1; mask; box }
     | None ->
-        Cover.start ctx.cover ~w ~h clip;
+        start ctx target clip;
         area ctx.cover m path;
         let x0, y0, x1, y1 = Cover.touched ctx.cover in
         if x1 <= x0 || y1 <= y0 then begin
@@ -372,26 +428,9 @@ let misses (clip : Surface.clip) m pen (p : Picture.t) =
       | Some b -> Option.is_none (Instances.meets b c)
       | None -> false)
 
-(* Planes
+(* Stamps *)
 
-   A stamp draws its picture once per quarter-pixel phase, as planes: the
-   coverage of each leaf, or the pixels of each image, in order, on a tile. Each
-   instance then composites the planes at its position, with its own colours, as
-   drawing the picture there would. *)
-
-type paint = Fills | Strokes | Fixed of (float * float * float * float)
-
-type plane =
-  | Coverage of { paint : paint; cov : float array }
-  | Pixels of float array  (** Premultiplied, four floats per pixel. *)
-  | Layer of {
-      alpha : float;
-      planes : plane list;
-      clip : Surface.clip;  (** On the tile: cuts the layer as one primitive. *)
-      scratch : Surface.t;
-    }
-
-(* [planar p] is [true] iff [p] holds no stamp, which planes cannot hold. *)
+(* [planar p] is [true] iff [p] holds no stamp. *)
 let rec planar (p : Picture.t) =
   match p with
   | Stamp _ -> false
@@ -403,105 +442,15 @@ let rec planar (p : Picture.t) =
       planar picture
   | Empty | Fill _ | Stroke _ | Glyphs _ | Image _ -> true
 
-(* [planes ctx ~w ~h clip m ~far ~fills ~strokes style p acc] adds to [acc], in
-   reverse order, the planes of [p] on a tile of [w] by [h] pixels, [far] being
-   as {!compose} grows it. Fills and strokes take the instance's colours if
-   [fills] and [strokes]. *)
-let rec planes ctx ~w ~h clip m ~far ~fills ~strokes style p acc =
-  let coverage paint rule acc deposit =
-    Cover.start ctx.cover ~w ~h clip;
-    deposit ();
-    let cov = Array.make (w * h) 0. in
-    Cover.take ctx.cover clip rule cov ~ox:0 ~oy:0 ~dw:w ~least:Cover.faint;
-    Coverage { paint; cov } :: acc
-  in
-  let fill_paint color =
-    if fills then Fills
-    else Fixed (premultiplied (Option.value style.fills ~default:color))
-  in
-  if Surface.is_shut clip || misses clip m style.pen p then acc
-  else
-    match (p : Picture.t) with
-    | Empty -> acc
-    | Fill { rule; color; path } ->
-        coverage (fill_paint color) rule acc (fun () -> area ctx.cover m path)
-    | Stroke { stroke; color; path } ->
-        let paint =
-          if strokes then Strokes
-          else Fixed (premultiplied (Option.value style.strokes ~default:color))
-        in
-        coverage paint `Nonzero acc (fun () ->
-            Pen.stroke ctx.cover clip m ~pen:style.pen stroke path)
-    | Glyphs { color; at; run } ->
-        let paint = fill_paint color in
-        let acc = ref acc in
-        for i = 0 to Run.length run - 1 do
-          let path = outline ctx (Run.font run) (Run.glyph run i) in
-          acc :=
-            coverage paint `Nonzero !acc (fun () ->
-                area ctx.cover (glyph_map m at run i) path)
-        done;
-        !acc
-    | Image { box; pixels } ->
-        let x0, y0, iw, ih, buf = samples clip m ~far box pixels in
-        let px = Array.make (w * h * 4) 0. in
-        for y = 0 to ih - 1 do
-          for x = 0 to iw - 1 do
-            let k = Surface.mask_at clip (x0 + x) (y0 + y) in
-            let s = ((y * iw) + x) * 4 and d = (((y0 + y) * w) + x0 + x) * 4 in
-            for c = 0 to 3 do
-              px.(d + c) <- buf.(s + c) *. k
-            done
-          done
-        done;
-        Pixels px :: acc
-    | Group ps ->
-        List.fold_left
-          (fun acc p ->
-            planes ctx ~w ~h clip m ~far ~fills ~strokes style p acc)
-          acc ps
-    | Clip { rule; path; picture } ->
-        let clip = clip_by ctx ~w ~h clip m rule path in
-        planes ctx ~w ~h clip m ~far ~fills ~strokes style picture acc
-    | Transform { m = m'; picture } -> (
-        (* As [Picture.transform], a map with no inverse paints nothing, and so
-           does one that overflows the range of floats. *)
-        let m, far = compose far m m' in
-        match Affine.invert m with
-        | None -> acc
-        | Some _ ->
-            planes ctx ~w ~h clip m ~far ~fills ~strokes style picture acc)
-    | Opacity { opacity = 0.; _ } -> acc
-    | Opacity { opacity; picture } ->
-        (* As [draw]: what the layer holds is clipped once, as a whole. *)
-        let open_clip = { clip with mask = None } in
-        let inner =
-          planes ctx ~w ~h open_clip m ~far ~fills ~strokes style picture []
-        in
-        Layer
-          {
-            alpha = opacity;
-            planes = List.rev inner;
-            clip;
-            scratch = Surface.create w h;
-          }
-        :: acc
-    | Tag { picture; _ } ->
-        planes ctx ~w ~h clip m ~far ~fills ~strokes style picture acc
-    | Stamp _ -> assert false
-
-(* [composite t clip ox oy ~tw ~th planes fill stroke] composites [planes], a
-   tile of [tw] by [th] pixels with its top left at [(ox, oy)] of [t], with the
-   premultiplied colours [fill] and [stroke] for the leaves that take them. *)
-let rec composite (t : Surface.t) (clip : Surface.clip) ox oy ~tw ~th planes
-    fill stroke =
+(* [composite t clip ox oy ~tw ~th planes i] composites [planes], a tile of [tw]
+   by [th] pixels with its top left at [(ox, oy)] of [t], for the instance
+   [i]. *)
+let rec composite (t : Surface.t) (clip : Surface.clip) ox oy ~tw ~th planes i =
   let x0 = Int.max clip.x0 ox and y0 = Int.max clip.y0 oy in
   let x1 = Int.min clip.x1 (ox + tw) and y1 = Int.min clip.y1 (oy + th) in
   let plane = function
-    | Coverage { paint; cov } ->
-        let sr, sg, sb, sa =
-          match paint with Fills -> fill | Strokes -> stroke | Fixed c -> c
-        in
+    | Coverage { ink; cov } ->
+        let sr, sg, sb, sa = ink i in
         for y = y0 to y1 - 1 do
           let row = (y - oy) * tw in
           for x = x0 to x1 - 1 do
@@ -512,25 +461,10 @@ let rec composite (t : Surface.t) (clip : Surface.clip) ox oy ~tw ~th planes
                 Surface.blend t.px (((y * t.w) + x) * 4) sr sg sb sa k
           done
         done
-    | Pixels px ->
-        for y = y0 to y1 - 1 do
-          for x = x0 to x1 - 1 do
-            let i = (((y - oy) * tw) + x - ox) * 4 in
-            let sa = Array.unsafe_get px (i + 3) in
-            if sa > 0. then
-              let k = Surface.mask_at clip x y in
-              if k > 0. then
-                Surface.blend t.px
-                  (((y * t.w) + x) * 4)
-                  (Array.unsafe_get px i)
-                  (Array.unsafe_get px (i + 1))
-                  (Array.unsafe_get px (i + 2))
-                  sa k
-          done
-        done
+    | Pixels px -> Surface.composite t clip px ox oy 1.
     | Layer { alpha; planes; clip = cut; scratch } ->
         Surface.clear scratch;
-        composite scratch (Surface.whole scratch) 0 0 ~tw ~th planes fill stroke;
+        composite scratch (Surface.whole scratch) 0 0 ~tw ~th planes i;
         Surface.fade scratch cut;
         Surface.composite t clip scratch ox oy alpha
   in
@@ -544,75 +478,74 @@ let rounding = 0.125
 (* Tiles larger than this are not worth drawing in sixteen phases. *)
 let max_tile = 1 lsl 16
 
-let rec draw ctx (t : Surface.t) clip m ~far style (p : Picture.t) =
+(* [draw ctx target clip m ~far style p] draws [p], mapped by [m], [far] being
+   as {!compose} grows it. *)
+let rec draw ctx target clip m ~far style (p : Picture.t) =
   if not (Surface.is_shut clip || misses clip m style.pen p) then
     match p with
     | Empty -> ()
     | Fill { rule; color; path } ->
-        Cover.start ctx.cover ~w:t.w ~h:t.h clip;
+        start ctx target clip;
         area ctx.cover m path;
-        paint ctx t clip rule (Option.value style.fills ~default:color)
+        paint ctx target clip rule (ink style.fills color)
     | Stroke { stroke; color; path } ->
-        Cover.start ctx.cover ~w:t.w ~h:t.h clip;
+        start ctx target clip;
         Pen.stroke ctx.cover clip m ~pen:style.pen stroke path;
-        paint ctx t clip `Nonzero (Option.value style.strokes ~default:color)
+        paint ctx target clip `Nonzero (ink style.strokes color)
     | Glyphs { color; at; run } ->
-        let color = Option.value style.fills ~default:color in
+        let ink = ink style.fills color in
         for i = 0 to Run.length run - 1 do
           let path = outline ctx (Run.font run) (Run.glyph run i) in
-          Cover.start ctx.cover ~w:t.w ~h:t.h clip;
+          start ctx target clip;
           area ctx.cover (glyph_map m at run i) path;
-          paint ctx t clip `Nonzero color
+          paint ctx target clip `Nonzero ink
         done
-    | Image { box; pixels } ->
-        let x0, y0, iw, ih, buf = samples clip m ~far box pixels in
-        for y = 0 to ih - 1 do
-          for x = 0 to iw - 1 do
-            let i = ((y * iw) + x) * 4 in
-            let sa = buf.(i + 3) in
-            if sa > 0. then
-              let k = Surface.mask_at clip (x0 + x) (y0 + y) in
-              if k > 0. then
-                Surface.blend t.px
-                  ((((y0 + y) * t.w) + x0 + x) * 4)
-                  buf.(i)
-                  buf.(i + 1)
-                  buf.(i + 2)
-                  sa k
-          done
-        done
-    | Group ps -> List.iter (draw ctx t clip m ~far style) ps
+    | Image { box; pixels } -> (
+        let x0, y0, shown = samples clip m ~far box pixels in
+        match target with
+        | On s -> Surface.composite s clip shown x0 y0 1.
+        | Tile t ->
+            let s = Surface.create t.tw t.th in
+            Surface.composite s clip shown x0 y0 1.;
+            add t (Pixels s))
+    | Group ps -> List.iter (draw ctx target clip m ~far style) ps
     | Clip { rule; path; picture } ->
-        draw ctx t
-          (clip_by ctx ~w:t.w ~h:t.h clip m rule path)
-          m ~far style picture
+        let clip = clip_by ctx target clip m rule path in
+        draw ctx target clip m ~far style picture
     | Transform { m = m'; picture } -> (
+        (* As [Picture.transform], a map with no inverse paints nothing, and so
+           does one that overflows the range of floats. *)
         let m, far = compose far m m' in
         match Affine.invert m with
         | None -> ()
-        | Some _ -> draw ctx t clip m ~far style picture)
+        | Some _ -> draw ctx target clip m ~far style picture)
     | Opacity { opacity = 0.; _ } -> ()
-    | Opacity { opacity; picture } -> (
-        match extent clip m ~pen:style.pen picture with
-        | None -> ()
-        | Some (x0, y0, x1, y1) ->
-            let layer = Surface.create (x1 - x0) (y1 - y0) in
-            let to_layer = Affine.translate (float (-x0)) (float (-y0)) in
-            let box = Option.map (Box2.transform to_layer) clip.box in
-            let m, far = compose far to_layer m in
-            draw ctx layer
-              { (Surface.whole layer) with box }
-              m ~far style picture;
-            Surface.composite t clip layer x0 y0 opacity)
+    | Opacity { opacity = alpha; picture } -> (
+        (* What the layer holds is clipped once, as a whole. *)
+        match target with
+        | Tile t ->
+            let layer = { t with planes = [] } in
+            draw ctx (Tile layer) { clip with mask = None } m ~far style picture;
+            let planes = List.rev layer.planes in
+            add t
+              (Layer { alpha; planes; clip; scratch = Surface.create t.tw t.th })
+        | On s -> (
+            match extent clip m ~pen:style.pen picture with
+            | None -> ()
+            | Some (x0, y0, x1, y1) ->
+                let layer = Surface.create (x1 - x0) (y1 - y0) in
+                let to_layer = Affine.translate (float (-x0)) (float (-y0)) in
+                let box = Option.map (Box2.transform to_layer) clip.box in
+                let m, far = compose far to_layer m in
+                draw ctx (On layer)
+                  { (Surface.whole layer) with box }
+                  m ~far style picture;
+                Surface.composite s clip layer x0 y0 alpha))
     | Stamp { picture; xs; ys; scales; fills; strokes } ->
-        stamp ctx t clip m ~far style picture xs ys scales fills strokes
-    | Tag { picture; _ } -> draw ctx t clip m ~far style picture
+        stamp ctx target clip m ~far style picture xs ys scales fills strokes
+    | Tag { picture; _ } -> draw ctx target clip m ~far style picture
 
-and paint ctx t clip rule color =
-  let sr, sg, sb, sa = premultiplied color in
-  Cover.paint ctx.cover t clip rule sr sg sb sa
-
-and stamp ctx t clip m ~far style picture xs ys scales fills strokes =
+and stamp ctx target clip m ~far style picture xs ys scales fills strokes =
   let lin = Affine.linear m in
   (* Instances that a tile can hold differ by a translation, under which the
      picture's clips cut each alike. The others may differ in scale or pen, so
@@ -623,9 +556,10 @@ and stamp ctx t clip m ~far style picture xs ys scales fills strokes =
   | None -> ()
   | Some extent -> (
       let instance i s =
+        let own c = Some (solid c) in
         {
-          fills = Instances.color fills i ~own:Option.some style.fills;
-          strokes = Instances.color strokes i ~own:Option.some style.strokes;
+          fills = Instances.color fills i ~own style.fills;
+          strokes = Instances.color strokes i ~own style.strokes;
           pen = style.pen /. s;
         }
       in
@@ -664,7 +598,7 @@ and stamp ctx t clip m ~far style picture xs ys scales fills strokes =
            a scale that is not finite or is 0 among them. *)
         match Affine.invert m with
         | None -> ()
-        | Some _ -> draw ctx t clip m ~far (instance i s) picture
+        | Some _ -> draw ctx target clip m ~far (instance i s) picture
       in
       let in_full () =
         for i = 0 to Array.length xs - 1 do
@@ -692,9 +626,9 @@ and stamp ctx t clip m ~far style picture xs ys scales fills strokes =
           let th = int_of_float (Float.ceil (Box2.maxy extent)) + 2 - by0 in
           if tw * th <= max_tile then Some (bx0, by0, tw, th) else None
       in
-      match tile with
-      | None -> in_full ()
-      | Some (bx0, by0, tw, th) ->
+      match (target, tile) with
+      | Tile _, _ | _, None -> in_full ()
+      | On s, Some (bx0, by0, tw, th) ->
           let phases = Array.make 16 None in
           let phase fx fy =
             let k = (fy * 4) + fx in
@@ -720,16 +654,23 @@ and stamp ctx t clip m ~far style picture xs ys scales fills strokes =
                        ((float fy /. 4.) -. float by0))
                     lin
                 in
-                let planes =
-                  List.rev
-                    (planes ctx ~w:tw ~h:th tile m ~far ~fills:(fills <> None)
-                       ~strokes:(strokes <> None) style picture [])
+                let own colors given =
+                  match colors with
+                  | None -> given
+                  | Some cs -> Some (fun i -> premultiplied cs.(i))
                 in
+                let style =
+                  {
+                    style with
+                    fills = own fills style.fills;
+                    strokes = own strokes style.strokes;
+                  }
+                in
+                let drawn = { tw; th; planes = [] } in
+                draw ctx (Tile drawn) tile m ~far style picture;
+                let planes = List.rev drawn.planes in
                 phases.(k) <- Some planes;
                 planes
-          in
-          let rgba a i =
-            Instances.color a i ~own:premultiplied (0., 0., 0., 0.)
           in
           (* Positions beyond floats show everywhere: the window clips them. *)
           let ps =
@@ -743,12 +684,12 @@ and stamp ctx t clip m ~far style picture xs ys scales fills strokes =
              exact. *)
           let tiled i x y =
             let qx = int_of_float (x *. 4.) and qy = int_of_float (y *. 4.) in
-            composite t clip
+            composite s clip
               ((qx asr 2) + bx0)
               ((qy asr 2) + by0)
               ~tw ~th
               (phase (qx land 3) (qy land 3))
-              (rgba fills i) (rgba strokes i)
+              i
           in
           (* Planes know only the clips within the picture. An instance within
              the box of the clips above has no leaf that misses it, one apart
@@ -784,7 +725,7 @@ let render ~density r =
   let ctx = { cover = Cover.create (); outlines = [] } in
   (* Row 0 shows the top of the page, its largest y. *)
   let top = Renderable.h r *. density in
-  draw ctx s (Surface.whole s)
+  draw ctx (On s) (Surface.whole s)
     Affine.(translate 0. top * scale density (-.density))
     ~far:top plain (Renderable.picture r);
   Surface.to_straight s
