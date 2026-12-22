@@ -1,8 +1,9 @@
 # Hvel Examples
 
 Each example is a program that runs with the test suite, and
-`main.expected` holds what it prints. The first six each solve one problem, and
-the last puts them together.
+`main.expected` holds what it prints. The first six each solve one of the
+problems of [the guide](../doc/index.md) at a larger size, and the last puts them
+together.
 
 | Example | Shows |
 |---|---|

@@ -10,6 +10,11 @@ two objects meet. Rune differentiates, batches and compiles every function.
 elements of geometric algebra, adds and multiplies them, and writes the result
 back to a tensor.
 
+[The guide](doc/index.md) starts from a first program and goes from problem to
+problem, and [`examples/`](examples/README.md) holds longer programs. A call runs
+one Nx operation for each term of its formula, so compile with `Rune.jit'` what
+runs often.
+
 hvel is a contrib package. It builds and tests against raven's main,
 releases on its own schedule and carries no API stability guarantee.
 
