@@ -22,6 +22,7 @@
    words are copied. */
 
 #include "names.h"
+#include "cx.h"
 
 namespace nx_fft {
 
@@ -35,8 +36,6 @@ D double ldgr(const double *p) { return *p; }
 D int32_t ldg(const int32_t *p) { return *p; }
 D void gstr(float *p, float v) { *p = v; }
 D void gstr(double *p, double v) { *p = v; }
-
-#include "fft.h"
 
 /* fft.h's read of the plan's tables: the point itself, which a reference
    keeps a read of memory. */
@@ -52,34 +51,36 @@ DEVICE cx<float> gld(const cx<float> *p, bool pair) {
     const float2_ v = *(const float2_ *)p;
     return {v.x, v.y};
   }
-  return {p->r, p->i};
+  return {p->re, p->im};
 }
 DEVICE cx<double> gld(const cx<double> *p, bool pair) {
   if (pair) {
     const double2_ v = *(const double2_ *)p;
     return {v.x, v.y};
   }
-  return {p->r, p->i};
+  return {p->re, p->im};
 }
 /* The same for a launch that reads points it then writes: LDS aside,
    every load is coherent. */
 template <class S> DEVICE cx<S> pld(const cx<S> *p, bool pair) { return gld(p, pair); }
 DEVICE void gst(cx<float> *p, cx<float> v, bool pair) {
   if (pair)
-    *(float2_ *)p = float2_{v.r, v.i};
+    *(float2_ *)p = float2_{v.re, v.im};
   else {
-    p->r = v.r;
-    p->i = v.i;
+    p->re = v.re;
+    p->im = v.im;
   }
 }
 DEVICE void gst(cx<double> *p, cx<double> v, bool pair) {
   if (pair)
-    *(double2_ *)p = double2_{v.r, v.i};
+    *(double2_ *)p = double2_{v.re, v.im};
   else {
-    p->r = v.r;
-    p->i = v.i;
+    p->re = v.re;
+    p->im = v.im;
   }
 }
+
+#include "fft.h"
 
 /* The layouts of a launch's sides, the source's from word [in] of the
    copied words [p] and the destination's after it, of one rank. */

@@ -29,6 +29,7 @@
      %{dep:src/loop.hip}
      %{dep:src/moves.hip}
      %{dep:src/fft.hip}
+     %{dep:../../gpu/cx.h}
      %{dep:../../gpu/fft.h}
      %{dep:src/sort.hip}
      %{dep:src/contract.hip}

@@ -32,6 +32,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "names.h"
+#include "cx.h"
+
 namespace nx_spectral {
 
 #include "sp_jacobi.h"
@@ -248,8 +251,8 @@ template <class T> D void sp_eye(const sp_args &p) {
 
 #define SP_T_f32 float
 #define SP_T_f64 double
-#define SP_T_c64 nx_spectral::cf
-#define SP_T_c128 nx_spectral::cd
+#define SP_T_c64 cf
+#define SP_T_c128 cd
 
 #define SPECTRAL(name, entry, fmt)                                            \
   extern "C" __global__ void __launch_bounds__(256)                           \

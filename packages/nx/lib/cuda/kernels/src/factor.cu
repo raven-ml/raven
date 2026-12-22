@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "names.h"
+#include "cx.h"
 
 namespace nx_factor {
 
@@ -150,7 +151,7 @@ template <typename R> NOINLINE void diag_zero_parts(const la_diag_params &p, int
 }
 
 template <typename T> __device__ void diag_zero(const la_diag_params &p) {
-  diag_zero_parts<R_of<T>>(p, cplx<T> ? 2 : 1);
+  diag_zero_parts<R_of<T>>(p, real_of<T>::cplx ? 2 : 1);
 }
 
 template <typename R> NOINLINE void nan_where_parts(const la_diag_params &p, int P) {
@@ -160,7 +161,7 @@ template <typename R> NOINLINE void nan_where_parts(const la_diag_params &p, int
 }
 
 template <typename T> __device__ void nan_where(const la_diag_params &p) {
-  nan_where_parts<R_of<T>>(p, cplx<T> ? 2 : 1);
+  nan_where_parts<R_of<T>>(p, real_of<T>::cplx ? 2 : 1);
 }
 
 /* QR panel: with P = 1, G is 16 (a half-warp a matrix, several a block)
@@ -214,7 +215,7 @@ template <typename R> NOINLINE void qr_out_parts(const la_qr_out_params &p, int 
 }
 
 template <typename T> __device__ void qr_out(const la_qr_out_params &p) {
-  qr_out_parts<R_of<T>>(p, cplx<T> ? 2 : 1);
+  qr_out_parts<R_of<T>>(p, real_of<T>::cplx ? 2 : 1);
 }
 
 /* Dense V of a panel, each element in turn. */
@@ -227,7 +228,7 @@ template <typename R> NOINLINE void dense_v_parts(const la_dense_params &p, int 
 }
 
 template <typename T> __device__ void dense_v(const la_dense_params &p) {
-  dense_v_parts<R_of<T>>(p, cplx<T> ? 2 : 1);
+  dense_v_parts<R_of<T>>(p, real_of<T>::cplx ? 2 : 1);
 }
 
 } /* namespace nx_factor */
@@ -236,8 +237,8 @@ template <typename T> __device__ void dense_v(const la_dense_params &p) {
 
 #define LA_T_f32 float
 #define LA_T_f64 double
-#define LA_T_c64 nx_factor::c64
-#define LA_T_c128 nx_factor::c128
+#define LA_T_c64 cf
+#define LA_T_c128 cd
 #define LA_T_any float
 #define LA_THREADS_trsm NX_LA_TRSM_THREADS
 #define LA_THREADS_gather 128

@@ -209,6 +209,7 @@ OBJECTS = [
         "lib/amd/kernels/src/loop.hip",
         "lib/amd/kernels/src/moves.hip",
         "lib/amd/kernels/src/fft.hip",
+        "lib/gpu/cx.h",
         "lib/gpu/fft.h",
         "lib/amd/kernels/src/sort.hip",
         "lib/amd/kernels/src/contract.hip",

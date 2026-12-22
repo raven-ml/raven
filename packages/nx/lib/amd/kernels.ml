@@ -1020,7 +1020,7 @@ let vgprs = function
   | Scatter_keys -> 49
   | Scatter_level_f32 -> 78
   | Scatter_level_f64 -> 78
-  | Fft_f32 -> 121
+  | Fft_f32 -> 117
   | Fft_f64 -> 133
   | Fft_real_f32 -> 26
   | Fft_real_f64 -> 38
@@ -1069,16 +1069,16 @@ let vgprs = function
   | La_trsm_c128 -> 38
   | La_lu_panel_f32 -> 79
   | La_lu_panel_f64 -> 83
-  | La_lu_panel_c64 -> 89
-  | La_lu_panel_c128 -> 97
+  | La_lu_panel_c64 -> 85
+  | La_lu_panel_c128 -> 93
   | La_chol_f32 -> 40
   | La_chol_f64 -> 46
   | La_chol_c64 -> 48
   | La_chol_c128 -> 58
   | La_qr_panel_f32 -> 164
   | La_qr_panel_f64 -> 168
-  | La_qr_panel_c64 -> 167
-  | La_qr_panel_c128 -> 173
+  | La_qr_panel_c64 -> 163
+  | La_qr_panel_c128 -> 171
   | La_gather -> 32
   | La_chol_finish -> 39
   | La_diag_zero -> 28

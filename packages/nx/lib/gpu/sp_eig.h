@@ -887,7 +887,6 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
   }
 }
 
-template <class R> D R cabs1(cx<R> x) { return fabs(x.re) + fabs(x.im); }
 template <class R> D void cscale(cx<R> *x, int k, R f) {
   #pragma unroll 1
   for (int i = 0; i <= k; i++) x[i] = x[i] * f;
@@ -920,7 +919,7 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
     bool pair = !cplx && wi[ki] != 0;
     int top = pair ? ki - 1 : ki;
     C lambda = {wr[top], wi[top]};
-    R smin = fmax(ulp * cabs1(lambda), smlnum);
+    R smin = fmax(ulp * mag1(lambda), smlnum);
     if (!pair) {
       x[ki] = {1, 0};
       #pragma unroll 1
@@ -946,11 +945,11 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
       R xmax = 0;
       if (!block) {
         C d = C{re(M(s, j, j)), im(M(s, j, j))} - lambda;
-        if (cabs1(d) < smin) d = {smin, 0};
-        R dm = cabs1(d), xj = cabs1(x[j]);
+        if (mag1(d) < smin) d = {smin, 0};
+        R dm = mag1(d), xj = mag1(x[j]);
         if (dm < 1 && xj > 1 && xj > bignum * dm) cscale(x, ki, 1 / xj);
         x[j] = cdiv(x[j], d);
-        xmax = cabs1(x[j]);
+        xmax = mag1(x[j]);
       } else {
         /* The 2 × 2 block by elimination with complete pivoting
            (xLALN2). */
@@ -959,11 +958,11 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
         int p = 0;
         #pragma unroll 1
         for (int q = 1; q < 4; q++)
-          if (cabs1(e4[q]) > cabs1(e4[p])) p = q;
-        if (cabs1(e4[p]) < smin) p = 0;
+          if (mag1(e4[q]) > mag1(e4[p])) p = q;
+        if (mag1(e4[p]) < smin) p = 0;
         int pr = p / 2, pc = p % 2;
         C u11 = e4[p], l21, u12, u22;
-        if (cabs1(u11) < smin) {
+        if (mag1(u11) < smin) {
           u11 = {smin, 0};
           l21 = u12 = {0, 0};
           u22 = {smin, 0};
@@ -971,10 +970,10 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
           l21 = cdiv(e4[(1 - pr) * 2 + pc], u11);
           u12 = e4[pr * 2 + 1 - pc];
           u22 = e4[(1 - pr) * 2 + 1 - pc] - l21 * u12;
-          if (cabs1(u22) < smin) u22 = {smin, 0};
+          if (mag1(u22) < smin) u22 = {smin, 0};
         }
         C b1 = x[j0 + pr], b2 = x[j0 + 1 - pr] - l21 * b1;
-        R bm = fmax(cabs1(b1), cabs1(b2)), um = fmin(cabs1(u22), cabs1(u11));
+        R bm = fmax(mag1(b1), mag1(b2)), um = fmin(mag1(u22), mag1(u11));
         if (um < 1 && bm > 1 && bm > bignum * um) {
           cscale(x, ki, 1 / bm);
           b1 = b1 / bm;
@@ -983,10 +982,10 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
         C y2 = cdiv(b2, u22), y1 = cdiv(b1 - u12 * y2, u11);
         x[j0 + 1 - pc] = y2;
         x[j0 + pc] = y1;
-        xmax = fmax(cabs1(y1), cabs1(y2));
+        xmax = fmax(mag1(y1), mag1(y2));
         R emax = 0;
         #pragma unroll 1
-        for (int q = 0; q < 4; q++) emax = fmax(emax, cabs1(e4[q]));
+        for (int q = 0; q < 4; q++) emax = fmax(emax, mag1(e4[q]));
         if (xmax > 1 && emax > 1 && xmax > bignum / emax) {
           cscale(x, ki, emax / bignum);
           xmax *= emax / bignum;
@@ -1070,7 +1069,7 @@ NOINLINE void eig_finish(const R *zx, R *vo, void *wsp, int64_t nb, int n,
       };
       R emax = 0;
       #pragma unroll 1
-      for (int i = 0; i < n; i++) emax = fmax(emax, cabs1(get(i)));
+      for (int i = 0; i < n; i++) emax = fmax(emax, mag1(get(i)));
       R f = emax > 0 ? 1 / emax : (R)1;
       /* Balancing undone: rows [lo, hi] scaled, the others swapped back
          in the order they were swapped out. */

@@ -6,9 +6,9 @@
 /* The factorisations' steps: cholesky, lu, qr and solve_triangular,
    batched, at float32, float64, complex64 and complex128. nx.cuda and
    nx.amd compile this file alike, inside a namespace of their own, after
-   their names.h and nx_kinds.h; each library's factor file reads a step's
-   parameters, a struct whose fields bear the names used here, and gives
-   the step its place: its matrix, its threads and its memory.
+   their names.h, cx.h and nx_kinds.h; each library's factor file reads a
+   step's parameters, a struct whose fields bear the names used here, and
+   gives the step its place: its matrix, its threads and its memory.
 
    Every routine computes in place in a C-contiguous matrix per batch
    element (a destination, or workspace, into which the plan copies the
@@ -31,95 +31,58 @@
 
 /* Scalars
 
-   T is float, double, c64 or c128 (nx_kinds.h's complex types), R its
-   part's type. Every update of the routines is mac or nmac: one fused
+   T is float, double, cf or cd (cx.h's complex types), R its part's
+   type. Every update of the routines is mac or nmac: one fused
    multiply-add on reals; on complex numbers two a part, the real part
    taking ar br then ai (-bi), the imaginary part ar bi then ai br, the
    order nx_kernel.mli numbers a complex contraction's terms in. */
 
-typedef nx_c64 c64;
-typedef nx_c128 c128;
+template <typename T> using R_of = typename real_of<T>::R;
 
-template <typename T> struct Part { typedef T type; };
-template <> struct Part<c64> { typedef float type; };
-template <> struct Part<c128> { typedef double type; };
-template <typename T> using R_of = typename Part<T>::type;
-
-template <typename T> constexpr bool cplx = false;
-template <> constexpr bool cplx<c64> = true;
-template <> constexpr bool cplx<c128> = true;
-
-D float re(float x) { return x; }
-D double re(double x) { return x; }
-D float re(c64 x) { return x.re; }
-D double re(c128 x) { return x.re; }
-D float im(float) { return 0; }
-D double im(double) { return 0; }
-D float im(c64 x) { return x.im; }
-D double im(c128 x) { return x.im; }
-
-template <typename T> D T mk(R_of<T> r, R_of<T> i) {
-  if constexpr (cplx<T>) {
-    T z;
-    z.re = r;
-    z.im = i;
-    return z;
-  } else {
-    (void)i;
-    return r;
-  }
-}
-
-template <typename T> D T zero() { return mk<T>(0, 0); }
-template <typename T> D T one() { return mk<T>(1, 0); }
-template <typename T> D T nan_() { return mk<T>(NAN, NAN); }
-template <typename T> D T neg(T x) { return mk<T>(-re(x), -im(x)); }
-template <typename T> D T conj_(T x) { return mk<T>(re(x), -im(x)); }
-template <typename T> D T conj_if(T x, bool c) { return c ? conj_(x) : x; }
+template <typename T> D T zero() { return elt<T>(0); }
+template <typename T> D T one() { return elt<T>(1); }
+template <typename T> D T nan_() { return elt<T>(NAN, NAN); }
+template <typename T> D T conj_if(T x, bool c) { return c ? conj(x) : x; }
 template <typename T> D bool is_zero(T x) { return re(x) == 0 && im(x) == 0; }
 
 /* c + a·b. */
 template <typename T> D T mac(T c, T a, T b) {
-  if constexpr (cplx<T>) {
+  if constexpr (real_of<T>::cplx) {
     R_of<T> r = fma_(a.re, b.re, c.re);
     r = fma_(-a.im, b.im, r);
     R_of<T> i = fma_(a.re, b.im, c.im);
     i = fma_(a.im, b.re, i);
-    return mk<T>(r, i);
+    return elt<T>(r, i);
   } else {
     return fma_(a, b, c);
   }
 }
 
 /* c − a·b, as c + (−a)·b. */
-template <typename T> D T nmac(T c, T a, T b) { return mac(c, neg(a), b); }
+template <typename T> D T nmac(T c, T a, T b) { return mac(c, -a, b); }
 template <typename T> D T mul(T a, T b) { return mac(zero<T>(), a, b); }
-
-/* LU's magnitude: |re| + |im|. */
-template <typename T> D R_of<T> mag(T x) {
-  if constexpr (cplx<T>) return abs_(re(x)) + abs_(im(x));
-  else return abs_(x);
-}
 
 /* x / d: on complex numbers each part divided by d's real part where d's
    imaginary part is zero, as Cholesky's diagonal is, else Smith's
-   quotient (nx_kinds.h's Fdiv). */
+   quotient (nx_kinds.h's Fdiv, on its own complex types). */
 D float divd(float x, float d) { return x / d; }
 D double divd(double x, double d) { return x / d; }
-D c64 divd(c64 x, c64 d) {
-  if (d.im == 0) return mk<c64>(x.re / d.re, x.im / d.re);
-  return nx_fdiv_c64(x, d);
+D cf divd(cf x, cf d) {
+  if (d.im == 0) return elt<cf>(x.re / d.re, x.im / d.re);
+  nx_c64 q = nx_fdiv_c64(nx_c64_of(x.re, x.im), nx_c64_of(d.re, d.im));
+  return {q.re, q.im};
 }
-D c128 divd(c128 x, c128 d) {
-  if (d.im == 0) return mk<c128>(x.re / d.re, x.im / d.re);
-  return nx_fdiv_c128(x, d);
+D cd divd(cd x, cd d) {
+  if (d.im == 0) return elt<cd>(x.re / d.re, x.im / d.re);
+  nx_c128 q = nx_fdiv_c128(nx_c128_of(x.re, x.im), nx_c128_of(d.re, d.im));
+  return {q.re, q.im};
 }
 
-D int64_t cdiv(int64_t a, int64_t b) { return (a + b - 1) / b; }
+D int64_t ceil_div(int64_t a, int64_t b) { return (a + b - 1) / b; }
 
 /* x of lane l + o of a segment of [w] lanes, else this lane's. */
 template <typename T> D T t_down(T x, int o, int w, unsigned mask) {
-  return mk<T>(seg_down(re(x), o, w, mask), seg_down(im(x), o, w, mask));
+  return elt<T>(seg_down(re(x), o, w, mask), seg_down(im(x), o, w, mask));
 }
 
 /* Triangular solve leaf */
@@ -274,7 +237,7 @@ template <typename T, class W> struct Lu {
 
   /* A row's candidate for step j. */
   D Cand<R> cand(const T *tile, int64_t r, int64_t ps, int64_t j) {
-    R mg = mag(tile[r * ldt + j]);
+    R mg = mag1(tile[r * ldt + j]);
     Cand<R> c;
     c.key = mg != mg ? (R)-1 : mg;
     c.pos = ps;
@@ -407,13 +370,13 @@ template <typename T, class W> D void chol_matrix(const W &p, int64_t z, T *tile
     R d = re(tile[j * ldt + j]);
     failed |= !(d > 0);
     R s = sqrt_(d);
-    for (int i = j + 1 + lane; i < nb; i += G) tile[i * ldt + j] = divd(tile[i * ldt + j], mk<T>(s, 0));
+    for (int i = j + 1 + lane; i < nb; i += G) tile[i * ldt + j] = divd(tile[i * ldt + j], elt<T>(s));
     meet(G, mask);
-    if (lane == 0) tile[j * ldt + j] = mk<T>(s, 0);
+    if (lane == 0) tile[j * ldt + j] = elt<T>(s);
     for (int i = j + 1 + lane; i < nb; i += G) {
       T l = tile[i * ldt + j];
       for (int c = j + 1; c <= i; c++)
-        tile[i * ldt + c] = nmac(tile[i * ldt + c], conj_(tile[c * ldt + j]), l);
+        tile[i * ldt + c] = nmac(tile[i * ldt + c], conj(tile[c * ldt + j]), l);
     }
     meet(G, mask);
   }
@@ -421,7 +384,7 @@ template <typename T, class W> D void chol_matrix(const W &p, int64_t z, T *tile
     for (int r = 0; r < nb; r++)
       for (int c = lane; c < nb; c += G) {
         T x = c == r ? tile[r * ldt + r]
-              : p.upper ? (c > r ? conj_(tile[c * ldt + r]) : zero<T>())
+              : p.upper ? (c > r ? conj(tile[c * ldt + r]) : zero<T>())
                         : (c < r ? tile[r * ldt + c] : zero<T>());
         a[r * lda + c * cs] = failed ? nan_<T>() : x;
       }
@@ -449,7 +412,7 @@ D void chol_finish_at(T *a, bool failed, int64_t e, int64_t i, int64_t j, int64_
     if (i > j && upper) a[e] = zero<T>();
     if (i >= j) return;
     if (upper) {
-      a[e] = conj_(a[e]);
+      a[e] = conj(a[e]);
     } else {
       a[j * n + i] = a[e];
       a[e] = zero<T>();
@@ -461,7 +424,7 @@ D void chol_finish_at(T *a, bool failed, int64_t e, int64_t i, int64_t j, int64_
     return;
   }
   if (!upper) return;
-  a[j * n + i] = conj_(a[e]);
+  a[j * n + i] = conj(a[e]);
   a[e] = zero<T>();
 }
 
@@ -525,8 +488,8 @@ D void dense_v_at(R *v, const R *f, int64_t z, int64_t e, int64_t r, int64_t c, 
 #define QSUP 32
 
 template <typename T, bool MAX> D T combine(T x, T y) {
-  if (MAX) return mk<T>(max_(re(x), re(y)), 0);
-  return mk<T>(re(x) + re(y), im(x) + im(y));
+  if (MAX) return elt<T>(max_(re(x), re(y)));
+  return x + y;
 }
 
 /* A value's partials of [nb] blocks combined by one warp, [part(b)] block
@@ -543,7 +506,7 @@ template <typename T, bool MAX, typename F> D T blocks_tree(int64_t nb, F part) 
       T y = t_down(x, o, 32, 0xffffffffu);
       if (ln + o < here) x = combine<T, MAX>(x, y);
     }
-    x = mk<T>(lane_of(re(x), 0), lane_of(im(x), 0));
+    x = elt<T>(lane_of(re(x), 0), lane_of(im(x), 0));
     total = s0 == 0 ? x : combine<T, MAX>(total, x);
   }
   return total;
@@ -632,11 +595,11 @@ template <typename T, class W> struct Qr {
       int64_t x = v0 + v, pa = 0;
       while ((pa + 1) * (2 * w - pa - 2) / 2 <= x) pa++;
       int64_t pb = x - pa * (2 * w - pa - 1) / 2 + pa + 1;
-      return mac(acc, conj_(vd(row, i, pa)), vd(row, i, pb));
+      return mac(acc, conj(vd(row, i, pa)), vd(row, i, pb));
     }
-    const T x = mk<T>(re(row[j]) * s * t, im(row[j]) * s * t);
-    if (v == 0) return mk<T>(fma_(re(x), re(x), fma_(im(x), im(x), re(acc))), 0);
-    return mac(acc, conj_(x), row[j + v]);
+    const T x = row[j] * s * t;
+    if (v == 0) return elt<T>(fma_(re(x), re(x), fma_(im(x), im(x), re(acc))));
+    return mac(acc, conj(x), row[j + v]);
   }
 
   /* This group's partials of [nv] values over the rows from [from], one
@@ -656,11 +619,11 @@ template <typename T, class W> struct Qr {
     for (int64_t b = h; b < my_nb && mode == MAIN; b += H) {
       T big = zero<T>();
       rows_of(b, [&](int64_t, const T *row) {
-        big = combine<T, true>(big, mk<T>(max_(abs_(re(row[j])), abs_(im(row[j]))), 0));
+        big = combine<T, true>(big, elt<T>(max_(abs_(re(row[j])), abs_(im(row[j])))));
       });
       for (int o = 8; o >= 1; o /= 2) big = combine<T, true>(big, t_down(big, o, 16, hmask));
       const R x = re(big);
-      if (hl == 0) pp[(b + 1) * most - 1] = mk<T>(x == 0 ? -(R)INFINITY : x - x == 0 ? (R)ilogb_(x) : 0, 0);
+      if (hl == 0) pp[(b + 1) * most - 1] = elt<T>(x == 0 ? -(R)INFINITY : x - x == 0 ? (R)ilogb_(x) : 0);
     }
     if (mode == MAIN) sync();
     for (int64_t t = h; t < my_nb * nv; t += H) {
@@ -686,13 +649,13 @@ template <typename T, class W> struct Qr {
     if (G < 32) { /* one block */
       for (int v = lane; v < nv; v += G) vals[v] = pp[v];
     } else {
-      e = re(blocks_tree<T, true>(nblocks, [&](int64_t b) { return mk<T>(exponent(b), 0); }));
+      e = re(blocks_tree<T, true>(nblocks, [&](int64_t b) { return elt<T>(exponent(b)); }));
       for (int v = lane / 32; v < nv; v += G / 32) {
         const T x = blocks_tree<T, false>(nblocks, [&](int64_t b) {
           const R d = exponent(b) - e; /* not a number of rows without x */
           const T y = pp[b * most + v];
           const int k = d < 0 && d > -(R)INFINITY ? (int)d * (v == 0 ? 2 : 1) : 0;
-          return k == 0 ? y : mk<T>(ldexp_(re(y), k), ldexp_(im(y), k));
+          return k == 0 ? y : elt<T>(ldexp_(re(y), k), ldexp_(im(y), k));
         });
         if (lane % 32 == 0) vals[v] = x;
       }
@@ -745,7 +708,7 @@ template <typename T, class W> struct Qr {
         knt++;
         for (int64_t i = max(lo, jr + 1) + lane; i < hi; i += G) {
           T &x = tile[(i - lo) * ldt + j];
-          x = mk<T>(re(x) * (1 / sf), im(x) * (1 / sf));
+          x = x * (1 / sf);
         }
         ar *= 1 / sf;
         ai *= 1 / sf;
@@ -758,13 +721,13 @@ template <typename T, class W> struct Qr {
     }
     T tau = zero<T>(), sigma = zero<T>();
     if (reflect) {
-      tau = mk<T>((beta - ar) / beta, -ai / beta);
-      sigma = divd(one<T>(), mk<T>(ar - beta, ai));
+      tau = elt<T>((beta - ar) / beta, -ai / beta);
+      sigma = divd(one<T>(), elt<T>(ar - beta, ai));
       for (int c = 0; c < knt; c++) beta *= sf;
       /* w_c = a_jc + conj(σ) s_c, s_c = 2^e times the sums. */
-      const T se = mk<T>(ldexp_(re(sigma), e), ldexp_(im(sigma), e));
+      const T se = elt<T>(ldexp_(re(sigma), e), ldexp_(im(sigma), e));
       for (int64_t c = j + 1 + lane; c < w; c += G)
-        tc[c] = mul(conj_(tau), mac(dr[c], conj_(se), vals[c - j]));
+        tc[c] = mul(conj(tau), mac(dr[c], conj(se), vals[c - j]));
     }
     if (lane == 0 && q == 0) ((T *)p.tau)[z * p.stau + c0 + j] = tau;
     ts[j * w + j] = tau; /* T's diagonal, for T below */
@@ -772,8 +735,8 @@ template <typename T, class W> struct Qr {
     for (int64_t i = max(lo, jr) + lane; i < hi && reflect; i += G) {
       T *row = tile + (i - lo) * ldt;
       if (i == jr) {
-        row[j] = mk<T>(beta, 0);
-        for (int64_t c = j + 1; c < w; c++) row[c] = mk<T>(re(row[c]) - re(tc[c]), im(row[c]) - im(tc[c]));
+        row[j] = elt<T>(beta);
+        for (int64_t c = j + 1; c < w; c++) row[c] = row[c] - tc[c];
         continue;
       }
       const T v = mul(row[j], sigma);
@@ -808,7 +771,7 @@ template <typename T, class W> struct Qr {
           }
           T x = zero<T>();
           for (int64_t c = r; c < i; c++) x = mac(x, ts[r * w + c], gram[c * (2 * w - c - 1) / 2 + (i - c - 1)]);
-          ts[r * w + i] = mul(neg(ti), x);
+          ts[r * w + i] = mul(-ti, x);
         }
         warp_meet(G == 16 ? hmask : 0xffffffffu);
       }
@@ -833,7 +796,7 @@ template <typename T, class W> D void qr_run(Qr<T, W> &s, bool many, T *gram, T 
   s.parity = 0;
   const int64_t steps = min(m - c0, w);
   /* Gram pairs' batches, and step j's values. */
-  const int64_t batches = cdiv(npair, most);
+  const int64_t batches = ceil_div(npair, most);
   auto nv = [&](int64_t j) { return (int)(w - j); };
   auto nvg = [&](int64_t i) { return (int)min(most, npair - i * most); };
 
@@ -905,7 +868,7 @@ template <typename T, class W> D void qr_run(Qr<T, W> &s, bool many, T *gram, T 
   for (int64_t c = lane; c < qc; c += G)
     for (int64_t r = 0; r < steps; r++) {
       T x = zero<T>();
-      for (int64_t s2 = r; s2 < steps; s2++) x = mac(x, ts[r * w + s2], conj_(s.vd(tile + c * s.ldt, c, s2)));
+      for (int64_t s2 = r; s2 < steps; s2++) x = mac(x, ts[r * w + s2], conj(s.vd(tile + c * s.ldt, c, s2)));
       M[r * qc + c] = x;
     }
   s.sync();

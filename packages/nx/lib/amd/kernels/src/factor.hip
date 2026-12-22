@@ -32,6 +32,7 @@
 #undef sqrt
 
 #include "names.h"
+#include "cx.h"
 
 namespace la {
 
@@ -176,7 +177,7 @@ template <typename T> DEVICE void lu_unit(const PanelWords &p, int64_t unit) {
 
 template <typename T> DEVICE void lu_panel(void) {
   const PanelWords p = panel_words();
-  const int64_t units = p.P > 1 ? p.matrices * p.P : cdiv(p.matrices, p.mats);
+  const int64_t units = p.P > 1 ? p.matrices * p.P : ceil_div(p.matrices, p.mats);
   const int64_t groups = uniform(la_staged[NX_LA_PANEL_GROUPS]);
   for (int64_t u = group_x(); u < units; u += groups) {
     lu_unit<T>(p, u);
@@ -216,7 +217,7 @@ template <int W> DEVICE void gather_words(const int64_t *w) {
                 matrices = uniform(w[NX_LA_GATHER_MATRICES]),
                 groups = uniform(w[NX_LA_GATHER_GROUPS]);
   const int64_t mp = m - c0, t2 = 2 * steps;
-  const int64_t outside = (n - pw) * W, blocks = cdiv(outside, GATHER_WORDS);
+  const int64_t outside = (n - pw) * W, blocks = ceil_div(outside, GATHER_WORDS);
   const int64_t per = blocks > 0 ? blocks : 1, units = matrices * per;
   const bool small = is_small(units);
 
@@ -307,7 +308,7 @@ template <typename T> DEVICE void chol(void) {
   p.upper = uniform(w[NX_LA_CHOL_UPPER]) != 0;
   const int g = (int)item() / G, lane = (int)item() % G;
   T *tile = (T *)(nx_la_lds + g * stride);
-  const int64_t units = cdiv(matrices, mats);
+  const int64_t units = ceil_div(matrices, mats);
 
   for (int64_t u = group_x(); u < units; u += groups) {
     barrier();
@@ -340,8 +341,8 @@ DEVICE void chol_finish(void) {
   switch (uniform(w[NX_LA_FINISH_FMT])) {
   case NX_LA_F32: chol_finish_t<float>(w); break;
   case NX_LA_F64: chol_finish_t<double>(w); break;
-  case NX_LA_C64: chol_finish_t<c64>(w); break;
-  default: chol_finish_t<c128>(w);
+  case NX_LA_C64: chol_finish_t<cf>(w); break;
+  default: chol_finish_t<cd>(w);
   }
 }
 
@@ -485,7 +486,7 @@ template <typename T> DEVICE void qr_unit(const QrWords &p, int64_t unit) {
 
 template <typename T> DEVICE void qr_panel(void) {
   const QrWords p = qr_words();
-  const int64_t units = p.P > 1 ? p.matrices * p.P : cdiv(p.matrices, p.mats);
+  const int64_t units = p.P > 1 ? p.matrices * p.P : ceil_div(p.matrices, p.mats);
   const int64_t groups = uniform(la_staged[NX_LA_QR_GROUPS]);
   for (int64_t u = group_x(); u < units; u += groups) {
     qr_unit<T>(p, u);
@@ -570,10 +571,10 @@ DEVICE void dense_v(void) {
     la::entry<double>();                                                      \
   }                                                                           \
   KERNEL SIZED(threads) void name##_c64(Words<words>) {                       \
-    la::entry<la::c64>();                                                     \
+    la::entry<cf>();                                                     \
   }                                                                           \
   KERNEL SIZED(threads) void name##_c128(Words<words>) {                      \
-    la::entry<la::c128>();                                                    \
+    la::entry<cd>();                                                    \
   }
 
 LA_FORMATS(la_trsm, NX_LA_TRSM_THREADS, NX_LA_TRSM_WORDS, trsm)

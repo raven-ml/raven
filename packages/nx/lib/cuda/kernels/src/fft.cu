@@ -19,6 +19,7 @@
 #define NX_CUDA_FFT_CU
 
 #include "names.h"
+#include "cx.h"
 
 namespace nx_fft {
 
@@ -28,14 +29,13 @@ D int quot(int x, uint64_t m) { return m ? (int)__umulhi((uint32_t)x, (uint32_t)
 
 /* Loads through the non-coherent path, so that they run ahead of shared
    memory's writes, and stores past L1: a real part's and a table's
-   index, which fft.h reads, then a point's. */
+   index, then a table's point and an operand's or a result's, which
+   fft.h reads and writes. */
 D float ldgr(const float *p) { return __ldg(p); }
 D double ldgr(const double *p) { return __ldg(p); }
 D int32_t ldg(const int32_t *p) { return __ldg(p); }
 D void gstr(float *p, float v) { __stcg(p, v); }
 D void gstr(double *p, double v) { __stcg(p, v); }
-
-#include "fft.h"
 
 D cx<float> ldg(const cx<float> *p) {
   float2 v = __ldg((const float2 *)p);
@@ -50,7 +50,7 @@ D cx<double> ldg(const cx<double> *p) {
    (fft.h's paired). */
 template <class S> D cx<S> gld(const cx<S> *p, bool pair) {
   if (pair) return ldg(p);
-  return {__ldg(&p->r), __ldg(&p->i)};
+  return {__ldg(&p->re), __ldg(&p->im)};
 }
 /* The same through the coherent path, for a launch that reads points it
    then writes. */
@@ -59,31 +59,33 @@ D cx<float> pld(const cx<float> *p, bool pair) {
     float2 v = *(const float2 *)p;
     return {v.x, v.y};
   }
-  return {p->r, p->i};
+  return {p->re, p->im};
 }
 D cx<double> pld(const cx<double> *p, bool pair) {
   if (pair) {
     double2 v = *(const double2 *)p;
     return {v.x, v.y};
   }
-  return {p->r, p->i};
+  return {p->re, p->im};
 }
 D void gst(cx<float> *p, cx<float> v, bool pair) {
   if (pair)
-    __stcg((float2 *)p, make_float2(v.r, v.i));
+    __stcg((float2 *)p, make_float2(v.re, v.im));
   else {
-    __stcg(&p->r, v.r);
-    __stcg(&p->i, v.i);
+    __stcg(&p->re, v.re);
+    __stcg(&p->im, v.im);
   }
 }
 D void gst(cx<double> *p, cx<double> v, bool pair) {
   if (pair)
-    __stcg((double2 *)p, make_double2(v.r, v.i));
+    __stcg((double2 *)p, make_double2(v.re, v.im));
   else {
-    __stcg(&p->r, v.r);
-    __stcg(&p->i, v.i);
+    __stcg(&p->re, v.re);
+    __stcg(&p->im, v.im);
   }
 }
+
+#include "fft.h"
 
 /* a / b for a, b >= 0, out of line: one copy of the 64-bit division. */
 NOINLINE int64_t div64(int64_t a, int64_t b) { return (int64_t)((uint64_t)a / (uint64_t)b); }

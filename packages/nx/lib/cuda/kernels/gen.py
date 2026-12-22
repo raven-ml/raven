@@ -74,6 +74,7 @@ CUBINS = [
         "lib/cuda/kernels/src/words.cuh",
         "lib/cuda/kernels/src/loop.cu",
         "lib/cuda/kernels/src/factor.cu",
+        "lib/gpu/cx.h",
         "lib/gpu/la.h",
         "lib/cuda/kernels/src/spectral.cu",
         "lib/cuda/kernels/src/names.h",

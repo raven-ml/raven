@@ -29,6 +29,7 @@
      %{dep:src/words.cuh}
      %{dep:src/loop.cu}
      %{dep:src/factor.cu}
+     %{dep:../../gpu/cx.h}
      %{dep:../../gpu/la.h}
      %{dep:src/spectral.cu}
      %{dep:src/names.h}

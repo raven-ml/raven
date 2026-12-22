@@ -3,15 +3,15 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The Fourier transforms, nx.cuda's and nx.amd's alike: complex
-   numbers, the butterflies, the twiddles, the inner FFT's passes in
-   shared memory, a real line's split and pre-pass, and a launch's step
-   from the library's view of its words. Each library includes it inside
-   its namespace, after its names.h and its definitions of quot, x / d
-   for x < 2^16 by d's word m, of ldgr and gstr, a real part's load and
-   store, and of ldg of a table's index. After it the library defines ldg
-   of a point of the plan's tables (through the non-coherent path where
-   it has one) and the point accesses gld, gst and pld.
+/* The Fourier transforms, nx.cuda's and nx.amd's alike: the
+   butterflies, the twiddles, the inner FFT's passes in shared memory, a
+   real line's split and pre-pass, and a launch's step from the library's
+   view of its words, on cx.h's complex numbers. Each library includes it
+   inside its namespace, after its names.h and cx.h, and after its
+   definitions of quot, x / d for x < 2^16 by d's word m, of ldgr and
+   gstr, a real part's load and store, of ldg of a table's index and of a
+   point of the plan's tables (through the non-coherent path where it has
+   one), and of the point accesses gld, gst and pld.
 
    The inner FFT holds a thread's butterflies (at most 16 complex64 or 8
    complex128 points) in one register array that every radix shares, with
@@ -25,23 +25,9 @@
 #ifndef NX_GPU_FFT_H
 #define NX_GPU_FFT_H
 
-/* Complex arithmetic */
-
-template <class S> struct cx {
-  S r, i;
-};
-
-template <class S> D cx<S> cadd(cx<S> a, cx<S> b) {
-  return {a.r + b.r, a.i + b.i};
-}
-template <class S> D cx<S> csub(cx<S> a, cx<S> b) {
-  return {a.r - b.r, a.i - b.i};
-}
-template <class S> D cx<S> cconj(cx<S> a) { return {a.r, -a.i}; }
-
 /* a w: two products and two fused multiply-adds. */
 template <class S> D cx<S> cmul(cx<S> a, cx<S> w) {
-  return {fma_(a.r, w.r, -(a.i * w.i)), fma_(a.r, w.i, a.i * w.r)};
+  return {fma_(a.re, w.re, -(a.im * w.im)), fma_(a.re, w.im, a.im * w.re)};
 }
 
 /* Butterflies: forward DFTs of 2, 3, 4, 5, 7, 8 and 16 points in natural
@@ -49,13 +35,12 @@ template <class S> D cx<S> cmul(cx<S> a, cx<S> w) {
 
 template <class S>
 D void dft4(cx<S> &a0, cx<S> &a1, cx<S> &a2, cx<S> &a3) {
-  cx<S> t0 = cadd(a0, a2), t1 = csub(a0, a2), t2 = cadd(a1, a3),
-        t3 = csub(a1, a3);
-  a0 = cadd(t0, t2);
-  a2 = csub(t0, t2);
-  /* -i t3 = (t3.i, -t3.r) */
-  a1 = {t1.r + t3.i, t1.i - t3.r};
-  a3 = {t1.r - t3.i, t1.i + t3.r};
+  cx<S> t0 = a0 + a2, t1 = a0 - a2, t2 = a1 + a3, t3 = a1 - a3;
+  a0 = t0 + t2;
+  a2 = t0 - t2;
+  /* -i t3 = (t3.im, -t3.re) */
+  a1 = {t1.re + t3.im, t1.im - t3.re};
+  a3 = {t1.re - t3.im, t1.im + t3.re};
 }
 
 template <class S, int R> struct dft;
@@ -63,8 +48,8 @@ template <class S, int R> struct dft;
 template <class S> struct dft<S, 2> {
   static D void run(cx<S> *v) {
     cx<S> a = v[0], b = v[1];
-    v[0] = cadd(a, b);
-    v[1] = csub(a, b);
+    v[0] = a + b;
+    v[1] = a - b;
   }
 };
 
@@ -78,25 +63,26 @@ template <class S> struct dft<S, 4> {
 template <class S> struct dft<S, 8> {
   static D void run(cx<S> *v) {
     const S c = S(0.70710678118654752440);
-    cx<S> b0 = cadd(v[0], v[4]), b1 = cadd(v[1], v[5]), b2 = cadd(v[2], v[6]),
-          b3 = cadd(v[3], v[7]);
-    cx<S> d0 = csub(v[0], v[4]), d1 = csub(v[1], v[5]), d2 = csub(v[2], v[6]),
-          d3 = csub(v[3], v[7]);
+    cx<S> b0 = v[0] + v[4], b1 = v[1] + v[5], b2 = v[2] + v[6],
+          b3 = v[3] + v[7];
+    cx<S> d0 = v[0] - v[4], d1 = v[1] - v[5], d2 = v[2] - v[6],
+          d3 = v[3] - v[7];
     dft4(b0, b1, b2, b3);
     v[0] = b0;
     v[2] = b1;
     v[4] = b2;
     v[6] = b3;
     /* e2 = -i d2; t0 = d0 + e2, t1 = d0 - e2 */
-    cx<S> t0 = {d0.r + d2.i, d0.i - d2.r}, t1 = {d0.r - d2.i, d0.i + d2.r};
+    cx<S> t0 = {d0.re + d2.im, d0.im - d2.re},
+          t1 = {d0.re - d2.im, d0.im + d2.re};
     /* e1 = c (p1, q1), e3 = c (p3, q3) */
-    S p1 = d1.r + d1.i, q1 = d1.i - d1.r;
-    S p3 = d3.i - d3.r, q3 = -(d3.r + d3.i);
+    S p1 = d1.re + d1.im, q1 = d1.im - d1.re;
+    S p3 = d3.im - d3.re, q3 = -(d3.re + d3.im);
     S sr = p1 + p3, si = q1 + q3, dr = p1 - p3, di = q1 - q3;
-    v[1] = {fma_(c, sr, t0.r), fma_(c, si, t0.i)};
-    v[5] = {fma_(-c, sr, t0.r), fma_(-c, si, t0.i)};
-    v[3] = {fma_(c, di, t1.r), fma_(-c, dr, t1.i)};
-    v[7] = {fma_(-c, di, t1.r), fma_(c, dr, t1.i)};
+    v[1] = {fma_(c, sr, t0.re), fma_(c, si, t0.im)};
+    v[5] = {fma_(-c, sr, t0.re), fma_(-c, si, t0.im)};
+    v[3] = {fma_(c, di, t1.re), fma_(-c, dr, t1.im)};
+    v[7] = {fma_(-c, di, t1.re), fma_(c, dr, t1.im)};
   }
 };
 
@@ -104,7 +90,7 @@ template <class S> struct dft<S, 8> {
    DFT4 over n1 into y[k2 + 4 k1]. */
 template <class S> struct dft<S, 16> {
   static D cx<S> w1(cx<S> x, S C, S Sn) {
-    return {fma_(x.r, C, x.i * Sn), fma_(x.i, C, -(x.r * Sn))};
+    return {fma_(x.re, C, x.im * Sn), fma_(x.im, C, -(x.re * Sn))};
   }
   static D void run(cx<S> *v) {
     const S c = S(0.70710678118654752440);
@@ -114,16 +100,16 @@ template <class S> struct dft<S, 16> {
       dft4(v[n1], v[n1 + 4], v[n1 + 8], v[n1 + 12]);
     /* u[n1][k2] is at v[n1 + 4 k2] */
     v[5] = w1(v[5], C, Sn);                                /* w^1 */
-    v[9] = {c * (v[9].r + v[9].i), c * (v[9].i - v[9].r)}; /* w^2 */
+    v[9] = {c * (v[9].re + v[9].im), c * (v[9].im - v[9].re)}; /* w^2 */
     v[13] = w1(v[13], Sn, C);                              /* w^3 = (S, -C) */
-    v[6] = {c * (v[6].r + v[6].i), c * (v[6].i - v[6].r)}; /* w^2 */
-    v[10] = {v[10].i, -v[10].r};                           /* w^4 = -i */
-    v[14] = {c * (v[14].i - v[14].r), -(c * (v[14].r + v[14].i))}; /* w^6 */
+    v[6] = {c * (v[6].re + v[6].im), c * (v[6].im - v[6].re)}; /* w^2 */
+    v[10] = {v[10].im, -v[10].re};                           /* w^4 = -i */
+    v[14] = {c * (v[14].im - v[14].re), -(c * (v[14].re + v[14].im))}; /* w^6 */
     v[7] = w1(v[7], Sn, C);                                        /* w^3 */
-    v[11] = {c * (v[11].i - v[11].r), -(c * (v[11].r + v[11].i))}; /* w^6 */
+    v[11] = {c * (v[11].im - v[11].re), -(c * (v[11].re + v[11].im))}; /* w^6 */
     {
       cx<S> t = w1(v[15], C, Sn); /* w^9 = -w^1 */
-      v[15] = {-t.r, -t.i};
+      v[15] = -t;
     }
     cx<S> u[16];
 #pragma unroll
@@ -194,12 +180,12 @@ template <class S, int P> struct dft_odd {
     cx<S> t[H + 1], d[H + 1];
 #pragma unroll
     for (int j = 1; j <= H; j++) {
-      t[j] = cadd(v[j], v[P - j]);
-      d[j] = csub(v[j], v[P - j]);
+      t[j] = v[j] + v[P - j];
+      d[j] = v[j] - v[P - j];
     }
     cx<S> a0 = v[0], y0 = v[0];
 #pragma unroll
-    for (int j = 1; j <= H; j++) y0 = cadd(y0, t[j]);
+    for (int j = 1; j <= H; j++) y0 = y0 + t[j];
     v[0] = y0;
 #pragma unroll
     for (int k = 1; k <= H; k++) {
@@ -207,18 +193,18 @@ template <class S, int P> struct dft_odd {
 #pragma unroll
       for (int j = 1; j <= H; j++) {
         const S cj = S(oddc<P>::c((j * k) % P));
-        m = {fma_(cj, t[j].r, m.r), fma_(cj, t[j].i, m.i)};
+        m = {fma_(cj, t[j].re, m.re), fma_(cj, t[j].im, m.im)};
       }
       const S s1 = S(oddc<P>::s(k % P));
-      cx<S> n = {s1 * d[1].r, s1 * d[1].i};
+      cx<S> n = {s1 * d[1].re, s1 * d[1].im};
 #pragma unroll
       for (int j = 2; j <= H; j++) {
         const S sj = S(oddc<P>::s((j * k) % P));
-        n = {fma_(sj, d[j].r, n.r), fma_(sj, d[j].i, n.i)};
+        n = {fma_(sj, d[j].re, n.re), fma_(sj, d[j].im, n.im)};
       }
       /* y_k = m - i n, y_(P-k) = m + i n */
-      v[k] = {m.r + n.i, m.i - n.r};
-      v[P - k] = {m.r - n.i, m.i + n.r};
+      v[k] = {m.re + n.im, m.im - n.re};
+      v[P - k] = {m.re - n.im, m.im + n.re};
     }
   }
 };
@@ -260,7 +246,7 @@ D cx<S> twq(const cx<S> *t, int m, int L, int half) {
   int h2 = half ? L >> 1 : L;
   bool up = m >= h2;
   cx<S> w = ldg(t + (up ? m - h2 : m));
-  if (up) w = {-w.r, -w.i};
+  if (up) w = -w;
   return w;
 }
 
@@ -355,32 +341,32 @@ D void run_fft(cx<S> *line, int j, const cx<S> *tw, int np, int tl, int l,
 
 /* A real line's bins X_k, X_(h-k) from its half-length transform's
    Z_k, Z_(h-k) (Z_h = Z_0), w = w_2h^k:
-   X_k = (E + U, E.i + V) / 2, X_(h-k) = (E.r - U, V - E.i) / 2, where
-   E = Z_k + conj Z_(h-k), G = Z_k - conj Z_(h-k), U = c G.i + s G.r,
-   V = s G.i - c G.r. */
+   X_k = (E + U, E.im + V) / 2, X_(h-k) = (E.re - U, V - E.im) / 2, where
+   E = Z_k + conj Z_(h-k), G = Z_k - conj Z_(h-k), U = c G.im + s G.re,
+   V = s G.im - c G.re. */
 template <class S>
 D void split_pair(cx<S> a, cx<S> b, cx<S> w, cx<S> &xk, cx<S> &xh) {
-  cx<S> bc = cconj(b);
-  cx<S> E = cadd(a, bc), G = csub(a, bc);
-  S U = fma_(w.r, G.i, w.i * G.r), V = fma_(-w.r, G.r, w.i * G.i);
+  cx<S> bc = conj(b);
+  cx<S> E = a + bc, G = a - bc;
+  S U = fma_(w.re, G.im, w.im * G.re), V = fma_(-w.re, G.re, w.im * G.im);
   const S half = S(0.5);
-  xk = {half * (E.r + U), half * (E.i + V)};
-  xh = {half * (E.r - U), half * (V - E.i)};
+  xk = {half * (E.re + U), half * (E.im + V)};
+  xh = {half * (E.re - U), half * (V - E.im)};
 }
 
 /* The half-length points of a real line from its bins X_k, X_(h-k), the
    imaginary parts of X_0 and X_h dropped by the caller, w = w_2h^k:
-   Z_k = (E.r - U, E.i + V), Z_(h-k) = (E.r + U, V - E.i), where
+   Z_k = (E.re - U, E.im + V), Z_(h-k) = (E.re + U, V - E.im), where
    E = X_k + conj X_(h-k), G = X_k - conj X_(h-k), with w' = conj w,
-   U = c G.i + s' G.r, V = c G.r - s' G.i. Returns them conjugated. */
+   U = c G.im + s' G.re, V = c G.re - s' G.im. Returns them conjugated. */
 template <class S>
 D void hpre_pair(cx<S> a, cx<S> b, cx<S> w, cx<S> &zk, cx<S> &zh) {
-  cx<S> bc = cconj(b);
-  cx<S> E = cadd(a, bc), G = csub(a, bc);
-  S sp = -w.i;
-  S U = fma_(w.r, G.i, sp * G.r), V = fma_(w.r, G.r, -(sp * G.i));
-  zk = {E.r - U, -(E.i + V)};
-  zh = {E.r + U, -(V - E.i)};
+  cx<S> bc = conj(b);
+  cx<S> E = a + bc, G = a - bc;
+  S sp = -w.im;
+  S U = fma_(w.re, G.im, sp * G.re), V = fma_(w.re, G.re, -(sp * G.im));
+  zk = {E.re - U, -(E.im + V)};
+  zh = {E.re + U, -(V - E.im)};
 }
 
 /* A step
@@ -411,15 +397,15 @@ D cx<S> fetch(const W &w, const fft_lines &ln, bool pin, int i, int r) {
     const int64_t nh = w.nh();
     const bool up = ld == NX_FFT_LD_HC && j > nh / 2;
     x = gld((const cx<S> *)w.src() + a + (up ? nh - j : j) * ps, pin);
-    if (up) x.i = -x.i;
-    if (ld == NX_FFT_LD_HC && j == 0) x.i = S(0);
+    if (up) x.im = -x.im;
+    if (ld == NX_FFT_LD_HC && j == 0) x.im = S(0);
   } else {
     const S *xr = (const S *)w.src() + a;
     const int64_t m = ld == NX_FFT_LD_RP ? 2 * j : j;
-    x.r = ldgr(xr + m * ps);
-    if (ld == NX_FFT_LD_RP) x.i = ldgr(xr + (m + 1) * ps);
+    x.re = ldgr(xr + m * ps);
+    if (ld == NX_FFT_LD_RP) x.im = ldgr(xr + (m + 1) * ps);
   }
-  if (w.conj_in()) x.i = -x.i;
+  if (w.conj_in()) x.im = -x.im;
   if (w.chirp_in()) x = cmul(x, ldg(w.chirp() + j));
   const int64_t gts = w.gts();
   if (gts) x = cmul(x, tw2<S>(w.glo(), w.ghi(), w.g_bits(), ln.bm[i] * r * gts));
@@ -444,14 +430,14 @@ D void put(const W &w, const fft_lines &ln, const cx<S> *sh, bool pout, int i, i
   else {
     /* y_k = x_0 + c_q, k = g^(-q); y_0 from slot L + 1. */
     const int q = k ? l - ldg(w.rlog() + k) : 0;
-    x = k ? cadd(cconj(line[padi<PS>(q == l ? 0 : q)]), line[padi<PS>(l)]) : line[padi<PS>(l + 1)];
+    x = k ? conj(line[padi<PS>(q == l ? 0 : q)]) + line[padi<PS>(l)] : line[padi<PS>(l + 1)];
   }
   const int post = w.post();
   if (post == NX_FFT_POST_BMUL)
-    x = cconj(cmul(x, ldg(w.bspec() + ko)));
+    x = conj(cmul(x, ldg(w.bspec() + ko)));
   else if (post == NX_FFT_POST_BFIN)
-    x = cmul(cconj(x), ldg(w.chirp() + ko));
-  if (w.conj_out()) x.i = -x.i;
+    x = cmul(conj(x), ldg(w.chirp() + ko));
+  if (w.conj_out()) x.im = -x.im;
   const int st = w.st();
   const int64_t ps = w.ps_out();
   if (st == NX_FFT_ST_C) {
@@ -459,8 +445,8 @@ D void put(const W &w, const fft_lines &ln, const cx<S> *sh, bool pout, int i, i
   } else {
     S *yr = (S *)w.dst() + a;
     const int64_t m = st == NX_FFT_ST_RP ? 2 * ko : ko;
-    gstr(yr + m * ps, x.r);
-    if (st == NX_FFT_ST_RP) gstr(yr + (m + 1) * ps, x.i);
+    gstr(yr + m * ps, x.re);
+    if (st == NX_FFT_ST_RP) gstr(yr + (m + 1) * ps, x.im);
   }
 }
 
@@ -483,19 +469,19 @@ template <class S, class W> D void ops(const W &w, cx<S> *line, int jt) {
       barrier();
       break;
     case NX_FFT_OP_BMUL:
-      for (int k = jt; k < l; k += tl) line[padi<PS>(k)] = cconj(cmul(line[padi<PS>(k)], ldg(w.bspec() + k)));
+      for (int k = jt; k < l; k += tl) line[padi<PS>(k)] = conj(cmul(line[padi<PS>(k)], ldg(w.bspec() + k)));
       barrier();
       break;
     case NX_FFT_OP_BFIN:
-      for (int k = jt; k < nh; k += tl) line[padi<PS>(k)] = cmul(cconj(line[padi<PS>(k)]), ldg(w.chirp() + k));
+      for (int k = jt; k < nh; k += tl) line[padi<PS>(k)] = cmul(conj(line[padi<PS>(k)]), ldg(w.chirp() + k));
       barrier();
       break;
     case NX_FFT_OP_RMUL:
       /* Rader: y_0 = A_0 + x_0 into slot L + 1, then conj(A B'). */
       for (int k = jt; k < l; k += tl) {
         cx<S> a = line[padi<PS>(k)];
-        if (k == 0) line[padi<PS>(l + 1)] = cadd(a, line[padi<PS>(l)]);
-        line[padi<PS>(k)] = cconj(cmul(a, ldg(w.bspec() + k)));
+        if (k == 0) line[padi<PS>(l + 1)] = a + line[padi<PS>(l)];
+        line[padi<PS>(k)] = conj(cmul(a, ldg(w.bspec() + k)));
       }
       barrier();
       break;
@@ -512,7 +498,7 @@ template <class S, class W> D void ops(const W &w, cx<S> *line, int jt) {
     case NX_FFT_OP_HPRE:
       for (int k = jt; k <= nh / 2; k += tl) {
         cx<S> a = line[padi<PS>(k)], b = line[padi<PS>(nh - k)], zk, zh;
-        if (k == 0) a.i = b.i = S(0);
+        if (k == 0) a.im = b.im = S(0);
         hpre_pair(a, b, tw2<S>(w.rlo(), w.rhi(), w.r_bits(), k), zk, zh);
         line[padi<PS>(k)] = zk;
         if (k && 2 * k != nh) line[padi<PS>(nh - k)] = zh;
@@ -589,7 +575,7 @@ template <class S, class W> D void real_pair(const W &w, int64_t l, int64_t k, b
   const cx<S> *x = (const cx<S> *)w.src();
   const int64_t a = w.in_at(l), psi = w.ps_in();
   cx<S> xa = gld(x + a + k * psi, pin), xb = gld(x + a + (h - k) * psi, pin), zk, zh;
-  if (k == 0) xa.i = xb.i = S(0);
+  if (k == 0) xa.im = xb.im = S(0);
   hpre_pair(xa, xb, wk, zk, zh);
   gst(y + o + k * pso, zk, pout);
   if (k && 2 * k != h) gst(y + o + (h - k) * pso, zh, pout);
