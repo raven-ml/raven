@@ -98,7 +98,9 @@ let isa general =
       Isa.isel_matcher = (fun _ -> Ops.Pattern_matcher.fold (fun () -> []));
       reads_lanes = false;
       pre_regalloc_matcher = rules (ready ~choices);
-      files = [ { registers = predicates; overflow = Into file }; file ];
+      files =
+        Fun.const [ { Isa.registers = predicates; overflow = Into file }; file ];
+      guards = true;
       choices;
       writes = (fun u -> if is_tied u then Over_first else Over_any);
       assign_spill_slot;

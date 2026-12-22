@@ -1135,15 +1135,23 @@ let select_instructions (isa : Isa.t) sink =
     decr slot;
     !slot
   in
-  let sink = Isa.ready slots sink in
+  let sink = Isa.ready isa slots sink in
   rewrite_down () (isa.isel_matcher sink) sink
 
-let allocate_registers (isa : Isa.t) lines =
-  let ctx = Isa.linear_ctx lines in
+let allocate_registers ?threads (isa : Isa.t) lines =
+  let ctx = Isa.linear_ctx ?threads lines in
   let lines = line_rewrite lines isa.pre_regalloc_matcher ctx in
   let lines = Regalloc.allocate isa ctx lines in
   let lines = isa.insert_linearized ctx lines in
   line_rewrite lines isa.post_regalloc_matcher ctx
+
+(* The threads of a workgroup of the program [info]. *)
+let threads (info : program_info) =
+  let on_axis = function
+    | Int n -> n
+    | Sym _ -> invalid_arg "a workgroup of symbolic threads"
+  in
+  Helpers.prod (List.map on_axis info.local_size)
 
 let do_linearize (ren : Renderer.t) info sink =
   let k = kernel_info sink in
@@ -1157,7 +1165,7 @@ let do_linearize (ren : Renderer.t) info sink =
     if Renderer.selects ren then Linearizer.by_need ~registers lines else lines
   in
   let sink = last lines in
-  let allocate isa = allocate_registers isa lines in
+  let allocate isa = allocate_registers ~threads:(threads info) isa lines in
   let lines = Option.fold ren.isa ~none:lines ~some:allocate in
   v Op.Program ~src:[ sink; v Op.Linear ~src:lines ] ~arg:(Program info)
 
@@ -1364,17 +1372,13 @@ let workgroup_align = 16
 
 (* The threads and shared bytes of the lowered kernel [low]. *)
 let threads_and_bytes (ren : Renderer.t) low =
-  let threads = function
-    | Int n -> n
-    | Sym _ -> invalid_arg "a workgroup of symbolic threads"
-  in
   let bytes u =
     if is Op.Buffer u && addrspace u = Some Dtype.Local then
       Helpers.round_up (max_numel u * Dtype.itemsize (dtype u)) workgroup_align
     else 0
   in
   let info = program_info_of_sink ~target:ren.target low in
-  ( Helpers.prod (List.map threads info.local_size),
+  ( threads info,
     List.fold_left (fun n u -> n + bytes u) 0 (toposort ~calls:Enter low) )
 
 (* The two as the disk keeps them, a sink of two constants. *)

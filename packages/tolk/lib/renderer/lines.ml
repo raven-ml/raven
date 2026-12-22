@@ -119,6 +119,7 @@ type ('operand, 'code) set = {
   is_apart : 'operand -> bool;
   is_read_in_place : Ops.t -> bool;
   reserve : Isa.linear_ctx -> int -> int;
+  in_frame : Ops.t -> bool;
   frame_address : int -> Ops.t;
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;
   next : regs:Ops.t list -> Ops.t -> Ops.t;
@@ -174,7 +175,7 @@ let before_allocation set ctx u =
   | None when Isa.is_copy u -> Some (listed u)
   | None -> (
       match op u with
-      | Op.Buffer when not (Selection.is_register u) ->
+      | Op.Buffer when (not (Selection.is_register u)) && set.in_frame u ->
           let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
           alone (set.frame_address (set.reserve ctx bytes))
       | Op.Range -> Some (start_loop set ctx u)
@@ -315,8 +316,8 @@ let operations =
 let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
-    ?(from_memory = fun _ _ _ -> None) ~files ~assign_spill_slot ~spill ~fill
-    ~framed ~asm set =
+    ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~files
+    ~assign_spill_slot ~spill ~fill ~framed ~asm set =
   let jump sink c place = (selection sink).jump ~holds:false c place in
   let after u =
     match allocated u with
@@ -329,6 +330,7 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
       reads_lanes;
       pre_regalloc_matcher = each (before_allocation set);
       files;
+      guards;
       choices = file_of set;
       writes = writes set;
       assign_spill_slot;

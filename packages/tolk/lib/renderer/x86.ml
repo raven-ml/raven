@@ -2274,6 +2274,7 @@ module Make () : S = struct
               || row.operands = [ Target ]
           | None -> false);
       reserve;
+      in_frame = Fun.const true;
       frame_address = (fun at -> ins Dtype.Uint64 lea (in_frame at));
       zero = (fun ~regs dt -> ins ~regs dt mov_imm32 [ zero ]);
       next =
@@ -2426,7 +2427,9 @@ module Make () : S = struct
 
   let isa =
     Lines.isa ~reads_lanes:false ~selection ~allocated ~from_memory
-      ~files:[ { registers = general_file @ vector_file; overflow = Frame } ]
+      ~files:
+        (Fun.const
+           [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
       ~assign_spill_slot ~spill ~fill ~framed
       ~asm:(Host.asm ~machine:em_x86_64 (fun lines -> assemble (listing lines)))
       set

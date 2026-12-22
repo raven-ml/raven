@@ -279,7 +279,9 @@ let isa m : Isa.t =
             v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
       reads_lanes = false;
       pre_regalloc_matcher = each (before_allocation m);
-      files = [ { registers = general m @ vector m; overflow = Frame } ];
+      files =
+        Fun.const [ { Isa.registers = general m @ vector m; overflow = Frame } ];
+      guards = false;
       choices = choices m;
       writes;
       assign_spill_slot;
@@ -316,13 +318,14 @@ let with_others o m : Isa.t =
   {
     (isa m) with
     files =
-      [
-        { registers = tokens o; overflow = Refused };
-        { registers = predicates o; overflow = Into scalars };
-        scalars;
-        general;
-        { registers = vector m; overflow = Frame };
-      ];
+      Fun.const
+        [
+          { Isa.registers = tokens o; overflow = Refused };
+          { registers = predicates o; overflow = Into scalars };
+          scalars;
+          general;
+          { registers = vector m; overflow = Frame };
+        ];
   }
 
 let renderer ?(wrap = Fun.id) m =

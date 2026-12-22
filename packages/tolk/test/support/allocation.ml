@@ -71,7 +71,7 @@ let constants ~is_fixed u =
    [r] may be. *)
 let crossing (isa : Isa.t) ~unit u =
   let file r =
-    List.find_opt (fun (f : Isa.file) -> List.memq r f.registers) isa.files
+    List.find_opt (fun (f : Isa.file) -> List.memq r f.registers) (isa.files 1)
   in
   let key (f : Isa.file) = slot (List.hd f.registers) in
   let into (from : Isa.file) (f : Isa.file) =

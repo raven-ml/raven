@@ -2104,6 +2104,7 @@ module Make () : S = struct
       is_apart = (function Apart _ -> true | _ -> false);
       is_read_in_place;
       reserve = Lines.reserve;
+      in_frame = Fun.const true;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       zero =
@@ -2221,12 +2222,13 @@ module Make () : S = struct
     Lines.isa ~reads_lanes:false
       ~selection:(Fun.const (selection cpu))
       ~files:
-        [
-          {
-            registers = general_file @ float_file @ vector_file;
-            overflow = Frame;
-          };
-        ]
+        (Fun.const
+           [
+             {
+               Isa.registers = general_file @ float_file @ vector_file;
+               overflow = Frame;
+             };
+           ])
       ~assign_spill_slot:(assign_spill_slot cpu) ~spill:(spill cpu)
       ~fill:(fill cpu) ~framed:(framed cpu)
       ~asm:(Host.asm ~machine:em_riscv (fun lines -> assemble (listing lines)))

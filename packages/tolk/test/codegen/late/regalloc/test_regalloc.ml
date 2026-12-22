@@ -743,7 +743,7 @@ let with_predicates o =
   let predicates : Isa.file =
     { registers = Toy.predicates o; overflow = Into general }
   in
-  { isa with files = [ predicates; general ] }
+  { isa with files = Fun.const [ predicates; general ] }
 
 (* A predicate kept in an integer buffer, set again in a loop. *)
 let predicate_in_buffer () =

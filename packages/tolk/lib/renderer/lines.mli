@@ -107,6 +107,9 @@ type ('operand, 'code) set = {
           compare, whose flags the next one may change, or a jump. *)
   reserve : Isa.linear_ctx -> int -> int;
       (** Makes room for that many bytes in the frame, at the place it gives. *)
+  in_frame : Ops.t -> bool;
+      (** Whether a buffer of the kernel's own is in the frame. One that is not
+          has its place from selection. *)
   frame_address : int -> Ops.t;  (** The address of a place in the frame. *)
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;  (** The start of a count. *)
   next : regs:Ops.t list -> Ops.t -> Ops.t;  (** A count plus one. *)
@@ -206,7 +209,8 @@ val isa :
   selection:(Ops.t -> ('operand, 'code) selection) ->
   ?allocated:(Ops.t -> (Ops.t * Ops.t list) option) ->
   ?from_memory:(Ops.t -> int -> Ops.t -> Ops.t option) ->
-  files:Isa.file list ->
+  ?guards:bool ->
+  files:(int -> Isa.file list) ->
   assign_spill_slot:(Isa.linear_ctx -> Ops.t -> int) ->
   spill:(int -> Ops.t -> Ops.t) ->
   fill:(int -> Ops.t -> Ops.t) ->
@@ -214,7 +218,7 @@ val isa :
   asm:(Ops.t -> Ops.t list -> string) ->
   ('operand, 'code) set ->
   Isa.t
-(** [isa ~reads_lanes ~selection ~allocated ~from_memory ~files
+(** [isa ~reads_lanes ~selection ~allocated ~from_memory ~guards ~files
      ~assign_spill_slot ~spill ~fill ~framed ~asm set] is the instruction set of
     a machine whose kernels have branches ({!Isa.with_branches}):
     - the instructions of a kernel [sink] are those of
@@ -222,9 +226,9 @@ val isa :
     - [set]'s rules make the list ready and allocated ({!before_allocation},
       {!after_allocation}), after [allocated], the set's own rewrite of an
       allocated line where it has one (defaults to none);
-    - [reads_lanes], [from_memory] (defaults to none), [files],
-      [assign_spill_slot], [spill], [fill] and [framed] are {!Isa.t}'s
-      [reads_lanes], [from_memory], [files], [assign_spill_slot], [spill],
-      [fill] and [insert_linearized];
+    - [reads_lanes], [from_memory] (defaults to none), [guards] (defaults to
+      [false]), [files], [assign_spill_slot], [spill], [fill] and [framed] are
+      {!Isa.t}'s [reads_lanes], [from_memory], [guards], [files],
+      [assign_spill_slot], [spill], [fill] and [insert_linearized];
     - the object of the program [prg] is [asm prg lines], with [lines] its
       allocated lines. *)

@@ -191,6 +191,7 @@ type linear_ctx = {
   vregs : unit -> int;
       (** The slot of a new virtual register, below every slot the list names.
       *)
+  threads : int;  (** The threads of a workgroup. *)
   mutable stack_size : int;
       (** The bytes of the frame: stack buffers, spilled registers and the
           caller's registers. *)
@@ -198,8 +199,9 @@ type linear_ctx = {
 (** The type for what the steps from a list of selected instructions to an
     allocated one share. *)
 
-val linear_ctx : Ops.t list -> linear_ctx
-(** [linear_ctx lines] is the context of the list [lines], its frame empty. *)
+val linear_ctx : ?threads:int -> Ops.t list -> linear_ctx
+(** [linear_ctx ~threads lines] is the context of the list [lines], its frame
+    empty, for workgroups of [threads] (default [1]). *)
 
 val listed :
   choices:(Ops.t -> Ops.t list) -> linear_ctx -> Ops.t -> Ops.t * Ops.t list
@@ -277,9 +279,14 @@ type t = {
           {{!lists}ready}: each compare is put before its readers ({!listed}),
           each loop is given its counter and jumps, and each stack buffer its
           place in the frame. *)
-  files : file list;
-      (** The register files, each before any it overflows into, in the order
-          they are allocated. *)
+  files : int -> file list;
+      (** [files n] is the register files that a thread has in a workgroup of
+          [n], each before any it overflows into, in the order they are
+          allocated. A GPU shares its registers among the threads it holds, and
+          starts no workgroup that it cannot hold whole. *)
+  guards : bool;
+      (** Whether an access of memory takes its gate as an operand. Where none
+          does, {!ready} gives a gated access a slot of its own. *)
   choices : Ops.t -> Ops.t list;
       (** The physical registers that may hold the value of an instruction that
           states none. *)
@@ -363,10 +370,10 @@ val window : Ops.t -> Ops.t -> (int * int) option
     elements of [buf] from [first] on, whatever the trip, and says so: [at]
     indexes or shrinks [buf] from a constant, or is [buf] itself. *)
 
-val ready : (unit -> int) -> Ops.t -> Ops.t
-(** [ready slots sink] is the lowered kernel [sink] as instructions are selected
-    for it. Each call of [slots] is the slot of a new register or stack buffer,
-    below every {!Op.Buffer}'s slot and every slot given before.
+val ready : t -> (unit -> int) -> Ops.t -> Ops.t
+(** [ready isa slots sink] is the lowered kernel [sink] as [isa]'s instructions
+    are selected for it. Each call of [slots] is the slot of a new register or
+    stack buffer, below every {!Op.Buffer}'s slot and every slot given before.
 
     Each buffer in registers is replaced, whatever its slot. One whose loads and
     stores reach disjoint runs of its elements, each from a constant, becomes a
@@ -377,7 +384,8 @@ val ready : (unit -> int) -> Ops.t -> Ops.t
     reads comes before every write. What a buffer in registers holds before its
     first store is unspecified, wherever it is placed.
 
-    Each gated access becomes one that is not:
+    Each gated access becomes one that is not, but for those of memory where
+    [isa] has [guards]:
     - of memory, at the address [where gate address slot], with [slot] a buffer
       in the frame, which a load finds its alternative in. Loads of one constant
       alternative share theirs, and so do the stores of one type and length;

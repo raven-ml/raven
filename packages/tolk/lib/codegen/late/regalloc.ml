@@ -1172,7 +1172,8 @@ let allocate (isa : Isa.t) ctx nodes =
   let origins = Array.init (List.length nodes) Fun.id in
   try
     let nodes, origins =
-      List.fold_left (allocate_file isa ctx) (nodes, origins) isa.files
+      List.fold_left (allocate_file isa ctx) (nodes, origins)
+        (isa.files ctx.threads)
     in
     List.iteri
       (fun i u ->

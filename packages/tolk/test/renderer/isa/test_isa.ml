@@ -399,14 +399,14 @@ let passed_registers =
   kernel [ Ops.store (at (o 1) (i32 0)) (Ops.load (first r) []) ]
 
 (* The storage a kernel is left with: each buffer's address space and size. *)
-let placed k =
+let placed isa k =
   let slots =
     let n = ref (-1) in
     fun () ->
       decr n;
       !n
   in
-  Isa.ready slots k |> Ops.toposort ~calls:Skip
+  Isa.ready isa slots k |> Ops.toposort ~calls:Skip
   |> List.filter (Ops.is Op.Buffer)
   |> List.map (fun u -> (Option.get (Ops.addrspace u), Shape.max_numel u))
   |> List.sort compare
@@ -414,8 +414,8 @@ let placed k =
 let addrspace = Testable.make ~equal:( = ) ~pp:Dtype.pp_addr_space
 let lowered k = Codegen.full_rewrite_to_sink k toy
 
-let buffers msg expected k =
-  equal (list (pair addrspace int)) ~msg expected (placed k)
+let buffers ?(isa = isa) msg expected k =
+  equal (list (pair addrspace int)) ~msg expected (placed isa k)
 
 let readied =
   group "readies a kernel"
@@ -431,6 +431,11 @@ let readied =
             buffers "a slot to write over"
               [ (Private, 1) ]
               (lowered gated_store));
+        test "an access that takes its gate needs no slot" (fun () ->
+            let isa = { isa with guards = true } in
+            let no_slot k = buffers ~isa "no slot" [] (lowered k) in
+            no_slot gated_load;
+            no_slot gated_store);
         test "a gated access of a register selects its value" (fun () ->
             values "read" [ 3; 3 ] (gated_registers 3);
             values "not read" [ 3; 0 ] (gated_registers 2);

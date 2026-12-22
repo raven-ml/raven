@@ -1765,6 +1765,7 @@ module Make () : S = struct
           | Some row -> List.mem row.mnemonic [ "cmp"; "fcmp" ]
           | None -> false);
       reserve = Lines.reserve;
+      in_frame = Fun.const true;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       zero = (fun ~regs dt -> ins ~regs dt (of_width 32 movz) [ imm 0; imm 0 ]);
@@ -1850,7 +1851,9 @@ module Make () : S = struct
 
   let isa =
     Lines.isa ~reads_lanes:true ~selection:(Fun.const selection)
-      ~files:[ { registers = general_file @ vector_file; overflow = Frame } ]
+      ~files:
+        (Fun.const
+           [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
       ~assign_spill_slot ~spill ~fill ~framed
       ~asm:
         (Host.asm ~machine:em_aarch64 (fun lines -> assemble (listing lines)))

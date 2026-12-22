@@ -152,7 +152,11 @@ let is_label u = code u = Some label_code
 
 (* Lists *)
 
-type linear_ctx = { vregs : unit -> int; mutable stack_size : int }
+type linear_ctx = {
+  vregs : unit -> int;
+  threads : int;
+  mutable stack_size : int;
+}
 
 let below us =
   let lowest = ref (List.fold_left (fun lo u -> Int.min lo (slot u)) 0 us) in
@@ -163,13 +167,13 @@ let below us =
 (* The register that the name [r] is a part of, or [r]. *)
 let whole r = match part_of r with Some (r, _, _) -> r | None -> r
 
-let linear_ctx lines =
+let linear_ctx ?(threads = 1) lines : linear_ctx =
   let names u =
     List.filter_map vdef (u :: regs u)
     |> List.map whole
     |> List.filter (fun r -> not (is Op.Call r))
   in
-  { vregs = below (List.concat_map names lines); stack_size = 0 }
+  { vregs = below (List.concat_map names lines); threads; stack_size = 0 }
 
 (* The compare whose flags the instruction with these operands reads. *)
 let compare_of operands =
@@ -377,7 +381,7 @@ let gated_store slot x =
 
 (* A slot that holds a constant, and one that nothing reads, serve every access
    that needs the like. *)
-let select_accesses slots sink =
+let select_accesses ~guards slots sink =
   let constants = Tbl.create 8 and unread = Hashtbl.create 8 in
   let storage x =
     let n = Shape.max_numel x in
@@ -406,14 +410,15 @@ let select_accesses slots sink =
   let of_alternative x = if is_constant x then of_constant x else storage x in
   let select u =
     match (op u, src u) with
+    | (Op.Load | Op.Store), [ at; _; _ ]
+      when guards && Option.is_none (register_of at) ->
+        None
     | Op.Load, [ _; _; _ ] -> Some (u, gated_load of_alternative u)
     | Op.Store, [ _; _; _ ] -> Some (u, gated_store to_drop u)
     | _ -> None
   in
   List.filter_map select (toposort ~calls:Skip sink)
   |> substitute ~calls:Skip ~pass:Fixed_point sink
-
-let ready slots sink = select_accesses slots (place_register_buffers slots sink)
 
 (* Instruction sets *)
 
@@ -431,7 +436,8 @@ type t = {
   isel_matcher : Ops.t -> (unit, Ops.t) Pattern_matcher.t;
   reads_lanes : bool;
   pre_regalloc_matcher : lines;
-  files : file list;
+  files : int -> file list;
+  guards : bool;
   choices : Ops.t -> Ops.t list;
   writes : Ops.t -> writes;
   assign_spill_slot : linear_ctx -> Ops.t -> int;
@@ -442,6 +448,9 @@ type t = {
   post_regalloc_matcher : lines;
   asm : Ops.t -> Ops.t -> string;
 }
+
+let ready isa slots sink =
+  place_register_buffers slots sink |> select_accesses ~guards:isa.guards slots
 
 (* A register an instruction defines. *)
 type defined = { name : Ops.t; choices : Ops.t list }
