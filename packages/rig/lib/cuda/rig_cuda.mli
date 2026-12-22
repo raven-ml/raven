@@ -68,8 +68,8 @@
     lock ([Rig]'s domains section), raise [Invalid_argument], having changed
     nothing. rig calls the functions of {!section-driver}, but [locate] and
     [peer], holding no lock ({!Rig_edge.section-drivers}); one called from such
-    a callback raises [Invalid_argument], having changed nothing, where it would
-    take a lock that the interrupted call holds.
+    a callback raises [Invalid_argument], having changed nothing, where it may
+    take a lock.
 
     {!Rig_edge} states how rig drives a device through its driver, and
     {!Rig_edge.section-calls} how it hands the driver work. *)

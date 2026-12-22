@@ -6,15 +6,13 @@
 (* Interrupt walks of CUDA's device. A call is made once for each allocation it
    makes, with another call of the driver from a Gc.Memprof callback at that
    allocation, on the calling thread. Inside a lock of the driver or an image's
-   lock, the callback's call raises Invalid_argument, having changed nothing: an
-   entry point of the driver's checks the thread's locks as it starts, and a
-   function of the driver's signature that takes the held lock again is refused
-   at the take. A free of page-locked memory takes no lock of OCaml's, and
-   returns from any callback. Between locks the call runs as any call does.
-   Through rig, a call from such a callback raises Invalid_argument inside a
-   lock and runs between locks, and the device is not lost. Other walks end the
-   call with an exception at each allocation, as an asynchronous exception does,
-   and check that the driver's state outlasts it whole. *)
+   lock, a callback's call that would take a lock raises Invalid_argument,
+   having changed nothing. A free of page-locked memory takes no lock of
+   OCaml's, and returns from any callback. Between locks the call runs as any
+   call does. Through rig, a call from such a callback raises Invalid_argument
+   inside a lock and runs between locks, and the device is not lost. Other walks
+   end the call with an exception at each allocation, as an asynchronous
+   exception does, and check that the driver's state outlasts it whole. *)
 
 open Windtrap
 module C = Rig_cuda
@@ -25,8 +23,8 @@ let maps = Rig_gpu_support.mapped
 
 let strf = Printf.sprintf
 
-(* The text of the driver's refusal of a take by a lock's holder. *)
-let retaken = "Rig_cuda: a lock taken again by the thread that holds it"
+(* The start of the refusal of the driver's [fn] inside a lock. *)
+let refused fn = "Rig_cuda." ^ fn ^ ": called from"
 
 let found : Rig_edge.entry_answer -> Rig_edge.entry = function
   | Entry e -> e
@@ -58,7 +56,8 @@ let entry_in_entry () =
   walk (fun g n ->
       let m = image g in
       let landing, landed =
-        Rig_support.landing seen retaken (fun () -> ignore (C.entry m "step"))
+        Rig_support.landing seen (refused "entry") (fun () ->
+            ignore (C.entry m "step"))
       in
       let reached =
         Rig_support.interrupted ~landing n (fun () ->
@@ -83,7 +82,7 @@ let free_in_map_host () =
       let r = require_some (maps (C.map_host g p 64)) in
       let unlocked = ref false in
       let landing, landed =
-        Rig_support.landing seen retaken (fun () ->
+        Rig_support.landing seen (refused "free") (fun () ->
             C.free g r;
             unlocked := not (S.locked p))
       in
