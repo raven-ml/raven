@@ -440,7 +440,7 @@ let tri_values c ~d ~e ~stride ~w ~nb ~n ~i0 ~cnt =
   set l K.sp_tri_values_n n;
   set l K.sp_tri_values_i0 i0;
   set l K.sp_tri_values_cnt cnt;
-  set l K.sp_tri_values_dg (Plan.divisor groups);
+  set l K.sp_tri_values_dg (Nx_gpu.Divide.word groups);
   let step =
     (n * sturm_links)
     + (cdiv n K.sp_rows * ((2 * barrier_links) + (4 * overlapped_links)))
@@ -547,11 +547,11 @@ let tridiagonal c ~a ~tw ~tp ~nb ~n =
    set l K.sp_td_stage_n n;
    set l K.sp_td_stage_parts f.parts;
    set l K.sp_td_stage_per tp;
-   set l K.sp_td_stage_dn (Plan.divisor n);
+   set l K.sp_td_stage_dn (Nx_gpu.Divide.word n);
    let phase p ~units =
      let l = copy_words l in
      set l K.sp_td_stage_phase p;
-     set l K.sp_td_stage_du (Plan.divisor units);
+     set l K.sp_td_stage_du (Nx_gpu.Divide.word units);
      l
    in
    let first = K.sp_td_stage_first and last = K.sp_td_stage_count in
@@ -727,8 +727,8 @@ let divide c ~dw ~dp ~dsrc ~esrc ~dstride ~nb ~n =
       set l K.sp_merge_n n;
       set l K.sp_merge_lev !lev;
       set l K.sp_merge_per dp;
-      set l K.sp_merge_du (Plan.divisor units);
-      set l K.sp_merge_dr (Plan.divisor rows);
+      set l K.sp_merge_du (Nx_gpu.Divide.word units);
+      set l K.sp_merge_dr (Nx_gpu.Divide.word rows);
       l
     in
     (* The merges a matrix, and a merge's elements' units: n columns of [big]
@@ -749,7 +749,7 @@ let divide c ~dw ~dp ~dsrc ~esrc ~dstride ~nb ~n =
      set l K.sp_dc_deflate_n n;
      set l K.sp_dc_deflate_lev !lev;
      set l K.sp_dc_deflate_per dp;
-     set l K.sp_dc_deflate_du (Plan.divisor per_matrix);
+     set l K.sp_dc_deflate_du (Nx_gpu.Divide.word per_matrix);
      let per = K.threads k and state = K.sp_deflate * 4 in
      resumed c k l ~first:K.sp_dc_deflate_first ~last:K.sp_dc_deflate_count
        ~count:merges ~per ~shared:0 ~q:K.sp_dc_deflate_q ~step:60
@@ -998,11 +998,11 @@ let bd_stage c ~a ~x ~st ~nb ~m ~n =
   set w K.sp_bd_stage_rs x.rs;
   set w K.sp_bd_stage_cs x.cs;
   set w K.sp_bd_stage_parts parts;
-  set w K.sp_bd_stage_dk (Plan.divisor (Int.min m n));
+  set w K.sp_bd_stage_dk (Nx_gpu.Divide.word (Int.min m n));
   let phase p ~units =
     let w = copy_words w in
     set w K.sp_bd_stage_phase p;
-    set w K.sp_bd_stage_du (Plan.divisor units);
+    set w K.sp_bd_stage_du (Nx_gpu.Divide.word units);
     w
   in
   let first = K.sp_bd_stage_first and last = K.sp_bd_stage_count in
@@ -1033,8 +1033,8 @@ let bd_triu c ~f ~x ~nb ~mm ~k:kk =
   set w K.sp_bd_triu_rs x.rs;
   set w K.sp_bd_triu_cs x.cs;
   set w K.sp_bd_triu_parts c.f.parts;
-  set w K.sp_bd_triu_du (Plan.divisor (kk * kk));
-  set w K.sp_bd_triu_dk (Plan.divisor kk);
+  set w K.sp_bd_triu_du (Nx_gpu.Divide.word (kk * kk));
+  set w K.sp_bd_triu_dk (Nx_gpu.Divide.word kk);
   let count = nb * kk * kk in
   elementwise c k w ~first:K.sp_bd_triu_first ~last:K.sp_bd_triu_count ~count
     ~bytes:(c.f.t + touched c x)
@@ -1058,8 +1058,8 @@ let bd_lift ?signs c ~(f : fmt) ~z ~s ~x ~nb ~k:kk ~rows ~cols =
   set w K.sp_bd_lift_cs x.cs;
   set w K.sp_bd_lift_zparts f.parts;
   set w K.sp_bd_lift_parts c.f.parts;
-  set w K.sp_bd_lift_du (Plan.divisor (rows * cols));
-  set w K.sp_bd_lift_dc (Plan.divisor cols);
+  set w K.sp_bd_lift_du (Nx_gpu.Divide.word (rows * cols));
+  set w K.sp_bd_lift_dc (Nx_gpu.Divide.word cols);
   let count = nb * rows * cols in
   elementwise c k w ~first:K.sp_bd_lift_first ~last:K.sp_bd_lift_count ~count
     ~bytes:
@@ -1224,8 +1224,8 @@ let bd_vectors c ~wsp ~l ~st ~s ~left:(left, rows, cols) ~right ~nb ~k:kk =
    set w K.sp_bd_halves_qs (dp / 4);
    set w K.sp_bd_halves_nb nb;
    set w K.sp_bd_halves_k kk;
-   set w K.sp_bd_halves_du (Plan.divisor kk2);
-   set w K.sp_bd_halves_dk (Plan.divisor kk);
+   set w K.sp_bd_halves_du (Nx_gpu.Divide.word kk2);
+   set w K.sp_bd_halves_dk (Nx_gpu.Divide.word kk);
    elementwise c k w ~first:K.sp_bd_halves_first ~last:K.sp_bd_halves_count
      ~count ~bytes:(4 + Plan.line)
      ~links:(divided ~count ~divides:2 8));

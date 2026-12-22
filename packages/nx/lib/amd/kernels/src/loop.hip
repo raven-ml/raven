@@ -556,7 +556,7 @@ DEVICE void write(gbyte *b, int64_t p, int dt, held h) {
 DEVICE int64_t passes(const u64 *w, int64_t L, int a) {
   const u64 m = wd(w, wd(w, NX_LOOP_SHAPE) + 2 * a + NX_AXIS_DIV);
   return is_small((int64_t)wd(w, NX_LOOP_NUMEL))
-             ? (int64_t)divide((uint32_t)L, m)
+             ? (int64_t)NX_DIVIDE(L, m)
              : (int64_t)((u64)L / m);
 }
 
@@ -572,10 +572,10 @@ DEVICE int64_t coordinate(const u64 *w, int64_t L, int a) {
 DEVICE uint32_t coordinate32(const u64 *w, uint32_t l, int a) {
   const u64 s = wd(w, NX_LOOP_SHAPE) + 2 * a;
   const uint32_t q = a + 1 < (int)wd(w, NX_LOOP_RANK)
-                         ? divide(l, wd(w, s + 2 + NX_AXIS_DIV))
+                         ? (uint32_t)NX_DIVIDE(l, wd(w, s + 2 + NX_AXIS_DIV))
                          : l;
   const uint32_t n = (uint32_t)wd(w, s + NX_AXIS_N);
-  return q - divide(l, wd(w, s + NX_AXIS_DIV)) * n;
+  return q - (uint32_t)NX_DIVIDE(l, wd(w, s + NX_AXIS_DIV)) * n;
 }
 
 /* The bytes [at] of a plain operand's elements of [bytes] at the first [V]

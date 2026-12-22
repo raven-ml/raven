@@ -75,7 +75,7 @@ let axes s ~at l =
     in
     word Kernels.axis_extent (L.dim l j);
     word Kernels.axis_stride (L.stride l j);
-    word Kernels.axis_divisor (Plan.divisor (L.dim l j))
+    word Kernels.axis_divisor (Nx_gpu.Divide.word (L.dim l j))
   done
 
 (* The axes of [l], of more than {!Kernels.copy_holds}, as a constant's key and
@@ -298,7 +298,7 @@ let row_axes s ~at ~width rows l =
     in
     word Kernels.axis_extent e;
     word Kernels.axis_stride stride;
-    word Kernels.axis_divisor (Plan.divisor e)
+    word Kernels.axis_divisor (Nx_gpu.Divide.word e)
   done
 
 (* The fewest bytes of every other element of [width] bytes a row takes for

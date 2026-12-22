@@ -1602,52 +1602,7 @@ let law_band (threads, need) =
   cover ~share:0.02 "stepped down" (g < need);
   stepped ~in_band:(band ~threads) ~need g
 
-(* plan.mli's divisor: device.h's [divide], here in 63-bit integers,
-   gives [n / d] for every unsigned 32-bit [n] and divisor [d]. Divisors:
-   1, powers of two and their neighbours, and any; numerators: 0, the
-   most, a multiple of [d] and its neighbours, and any. *)
-let most32 = (1 lsl 32) - 1
-
-let divided =
-  let open Gen in
-  let pp ppf (n, d) = Format.fprintf ppf "%d / %d" n d in
-  with_pp pp
-    (let* d =
-       frequency
-         [
-           (1, constant 1);
-           (1, constant most32);
-           ( 3,
-             let* k = int_range 1 31 in
-             let+ off = int_range (-1) 1 in
-             (1 lsl k) + off );
-           (3, int_range 1 most32);
-         ]
-     in
-     let+ n =
-       frequency
-         [
-           (1, constant 0);
-           (1, constant most32);
-           ( 3,
-             let* q = int_range 0 (most32 / d) in
-             let+ off = int_range (-1) 1 in
-             Int.max 0 (Int.min most32 ((q * d) + off)) );
-           (3, int_range 0 most32);
-         ]
-     in
-     (n, d))
-
-let law_divisor (n, d) =
-  let w = Plan.divisor d in
-  let m = Int64.to_int (Int64.logand w 0xffff_ffffL) in
-  let s = Int64.to_int (Int64.shift_right_logical w 32) in
-  (* ⌊n m / 2³²⌋ in 63 bits, m in two halves of 16 bits *)
-  let hi = ((n * (m lsr 16)) + ((n * (m land 0xffff)) lsr 16)) lsr 16 in
-  cover "a power of two" (d land (d - 1) = 0);
-  cover "an odd divisor past 2^16" (d land 1 = 1 && d > 1 lsl 16);
-  cover "the most numerator" (n = most32);
-  equal ~msg:(strf "%d / %d" n d) int (n / d) ((hi + n) lsr s)
+let most32 = Divide_cases.most32
 
 (* plan.mli: the counts around the band's edges. The rows of 256, 128 and
    64 work-items were measured on the R9700; those of 96 and 32 follow
@@ -2612,15 +2567,15 @@ let test_tickets () =
       done)
     [ (1, 0); (2, 0); (255, 50); (4096, 10); (65_535, 0) ]
 
-(* device.h's [divide] on the device, through the harness's [divided]:
-   each drawn numerator's quotient by its divisor's word is [n / d]. *)
+(* divide.h's NX_DIVIDE on the device, through the harness's [divided]: each
+   drawn numerator's quotient by its divisor's word is [n / d]. *)
 let law_device_divide pairs =
   let n = Array.length pairs in
   let num = Bytes.create (4 * n) and words = Bytes.create (8 * n) in
   Array.iteri
     (fun i (x, d) ->
       Bytes.set_int32_le num (4 * i) (Int32.of_int x);
-      Bytes.set_int64_le words (8 * i) (Plan.divisor d))
+      Bytes.set_int64_le words (8 * i) (Int64.of_int (Nx_gpu.Divide.word d)))
     pairs;
   let upload b =
     let d = zeroed (Bytes.length b) in
@@ -2637,13 +2592,13 @@ let law_device_divide pairs =
     (Array.map (fun (x, d) -> x / d) pairs)
     (Array.init n quotient)
 
-let divided_pairs = Gen.array ~size:(Gen.constant 4096) divided
+let divided_pairs = Gen.array ~size:(Gen.constant 4096) Divide_cases.divisions
 
-(* device.h's [split] on the device, through the harness's [split_axes]:
-   along an axis of extent [n], an index [i] has coordinate [i mod n] and
-   leaves [i / n], by the head {!Plan.axis} writes and by the extent
-   alone. A small space's indices are below 2^32 (by [divided]'s draws);
-   another's reach OCaml's [max_int], its extents past 2^32 included. *)
+(* device.h's [split] on the device, through the harness's [split_axes]: along
+   an axis of extent [n], an index [i] has coordinate [i mod n] and leaves [i /
+   n], by the head {!Plan.axis} writes and by the extent alone. A small space's
+   indices are below 2^32 (by [Divide_cases.divisions]' draws); another's reach
+   OCaml's [max_int], its extents past 2^32 included. *)
 let split_in ~small pairs =
   let n = Array.length pairs in
   let idx = Bytes.create (8 * n) and heads = Bytes.create (16 * n) in
@@ -2711,7 +2666,7 @@ let split_cases =
   in
   with_pp pp
     (pair
-       (array ~size:(constant 4096) divided)
+       (array ~size:(constant 4096) Divide_cases.divisions)
        (array ~size:(constant 4096) large))
 
 (* Every group of grids past 65,535 groups along x, up to 2^24, and of
@@ -5193,9 +5148,6 @@ let () =
                law_grid;
              prop "past_band steps any group size out of the band" banded
                law_band;
-             prop ~count:500
-               "divisor's word divides any unsigned 32-bit integer" divided
-               law_divisor;
              test "grids step past the measured band" test_grid_band;
              prop ~examples:attended_examples
                "each address of an attention lies in its array" attended
@@ -5321,8 +5273,8 @@ let () =
              test "the last group to take a ticket sees every part"
                test_tickets;
              test "grids past 65,535 groups along x, y and z" test_grids;
-             prop ~count:4 "device.h's divide gives each drawn quotient"
-               divided_pairs law_device_divide;
+             prop ~count:4 "NX_DIVIDE gives each drawn quotient" divided_pairs
+               law_device_divide;
              prop ~count:8 "device.h's split gives each index's coordinate"
                split_cases law_split;
            ];

@@ -694,8 +694,8 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
   Array.iter
     (fun e ->
       push_int ws e;
-      push ws
-        (if Plan.small numel then Plan.divisor !inner else Int64.of_int !inner);
+      push_int ws
+        (if Plan.small numel then Nx_gpu.Divide.word !inner else !inner);
       inner := !inner / e)
     w.ext;
   set K.loop_numel numel;

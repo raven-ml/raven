@@ -27,6 +27,7 @@
 
 #include <stdint.h>
 
+#include "divide.h"
 #include "kernels.h"
 #define KERNEL extern "C" __attribute__((global))
 /* A kernel whose groups have [n] work-items. */
@@ -38,14 +39,6 @@
    pointer's is a flat one, which also counts against LDS's accesses. */
 #define GLOBAL __attribute__((address_space(1)))
 typedef GLOBAL uint8_t gbyte;
-
-/* [n] / [d] for an unsigned 32-bit [n], by [d]'s word [m] from
-   Plan.divisor: a multiply-high, an add and a shift, where RDNA4's
-   division takes a reciprocal and its corrections. */
-DEVICE uint32_t divide(uint32_t n, uint64_t m) {
-  uint64_t t = ((uint64_t)n * (uint32_t)m) >> 32;
-  return (uint32_t)((t + n) >> (m >> 32));
-}
 
 /* A kernel's argument: [n] words, read through {!words}. */
 template <int n> struct Words {
@@ -97,7 +90,7 @@ DEVICE int wi(const int64_t *p, int64_t i) { return (int)uniform(p[i]); }
    word [m], [i] becoming the index over the axes before it. */
 DEVICE int64_t split(int64_t &i, int64_t n, uint64_t m, bool small) {
   if (small) {
-    const uint32_t l = (uint32_t)i, q = divide(l, m);
+    const uint32_t l = (uint32_t)i, q = (uint32_t)NX_DIVIDE(l, m);
     i = q;
     return l - q * (uint32_t)n;
   }

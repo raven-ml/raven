@@ -9,6 +9,7 @@
   nx_array
   nx_kernel
   nx_cuda
+  nx_gpu
   rig
   rig.cuda
   rig.cuda.abi
@@ -18,8 +19,12 @@
   windtrap)
  (foreign_stubs
   (language c)
-  (include_dirs ../../../lib/cuda)
-  (extra_deps sm_89.cubin harness.h ../../../lib/cuda/kernels.h)
+  (include_dirs ../../../lib/cuda ../../../lib/gpu)
+  (extra_deps
+   sm_89.cubin
+   harness.h
+   ../../../lib/cuda/kernels.h
+   ../../../lib/gpu/divide.h)
   (flags :standard -DNX_HARNESS_CUBIN=sm_89.cubin)
   (names nx_cuda_support_stubs)))
 

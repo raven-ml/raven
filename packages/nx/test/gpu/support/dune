@@ -1,0 +1,7 @@
+; The divisions nx_gpu's suite and the AMD suite's device law draw.
+
+(library
+ (name nx_gpu_cases)
+ (wrapped false)
+ (modules divide_cases)
+ (libraries windtrap))

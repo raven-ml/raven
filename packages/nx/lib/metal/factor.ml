@@ -351,7 +351,7 @@ let trsm_leaf c ~l ~conj ~unit ~x ~n ~r ~src ~whole =
   set w K.la_trsm_xcs x.cs;
   set w K.la_trsm_n n;
   set w K.la_trsm_r r;
-  set w K.la_trsm_rdiv (Plan.divisor r);
+  set w K.la_trsm_rdiv (Nx_gpu.Divide.word r);
   set w K.la_trsm_conj (Bool.to_int conj);
   set w K.la_trsm_unit (Bool.to_int unit);
   set w K.la_trsm_whole (Bool.to_int whole);
@@ -561,7 +561,7 @@ let lu_panel c ~a ~m ~n ~c0 ~w:wd ~piv ~k ~perm ~src =
     let head = if p > 1 then spread_head else r16 cand in
     set pw K.la_panel_per per;
     set pw K.la_panel_p p;
-    set pw K.la_panel_pdiv (Plan.divisor p);
+    set pw K.la_panel_pdiv (Nx_gpu.Divide.word p);
     set pw K.la_panel_spill_bytes (bytes per);
     set pw K.la_panel_pos (tile per);
     set pw K.la_panel_head head;
@@ -634,7 +634,7 @@ let lu_panel c ~a ~m ~n ~c0 ~w:wd ~piv ~k ~perm ~src =
         set w K.la_panel_lv_in at_in;
         set w K.la_panel_lv_out out;
         set w K.la_panel_n_in n_in;
-        set w K.la_panel_runs_div (Plan.divisor (cdiv n_in threads));
+        set w K.la_panel_runs_div (Nx_gpu.Divide.word (cdiv n_in threads));
         let read =
           if i = 0 then Int.min Plan.line slot_bytes else K.la_slot_head
         in
@@ -675,7 +675,7 @@ let lu_panel c ~a ~m ~n ~c0 ~w:wd ~piv ~k ~perm ~src =
       set w K.la_gather_fmt f.code;
       let blocks = Int.max 1 (cdiv ((n - wd) * f.bytes / 4) span) in
       set w K.la_gather_per blocks;
-      set w K.la_gather_pdiv (Plan.divisor blocks);
+      set w K.la_gather_pdiv (Nx_gpu.Divide.word blocks);
       (* A group: 2 steps rows of [span] words read and written, each row its
          own line, and the positions. *)
       let rows = 2 * steps in

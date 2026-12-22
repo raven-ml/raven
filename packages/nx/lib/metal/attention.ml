@@ -453,7 +453,7 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
           set_div K.att_tiles_div (ceil_div tq r);
           set_div K.att_chunks_div (ceil_div g c);
           set_div K.att_hk_div hk;
-          set K.att_rows_div (Plan.divisor r);
+          set K.att_rows_div (Nx_gpu.Divide.word r);
           set_div K.att_page_div page;
           let rest (s : site) i =
             if i < Array.length s.rest then s.rest.(i) else 0

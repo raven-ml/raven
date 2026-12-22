@@ -20,6 +20,7 @@
      %{dep:../../kernel/nx_kinds.h}
      %{dep:../../kernel/nx_kinds_real.h}
      %{dep:../../kernel/nx_kinds_complex.h}
+     %{dep:../../gpu/divide.h}
      %{dep:src/kernels.cu}
      %{dep:src/contract.cu}
      %{dep:src/combine.cuh}

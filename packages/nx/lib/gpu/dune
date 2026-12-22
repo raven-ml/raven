@@ -1,5 +1,6 @@
-; nx_gpu: what nx.cuda and nx.amd share. The headers are device code that
-; each one's kernels/gen.py compiles into its own code object.
+; nx_gpu: what nx.cuda and nx.amd share, and nx.metal's host the divisor
+; words. The headers are device code that each one's kernels/gen.py
+; compiles into its own code object.
 ; nx_gpu_fft_stubs.c makes the Fourier transforms' tables on the host in
 ; double-double arithmetic, without contraction, so that they have the same
 ; bits on every host.

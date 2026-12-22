@@ -65,6 +65,7 @@ CUBINS = [
         "lib/kernel/nx_kinds.h",
         "lib/kernel/nx_kinds_real.h",
         "lib/kernel/nx_kinds_complex.h",
+        "lib/gpu/divide.h",
         "lib/cuda/kernels/src/kernels.cu",
         "lib/cuda/kernels/src/contract.cu",
         "lib/cuda/kernels/src/combine.cuh",
@@ -177,7 +178,8 @@ def compile_cubin(nvcc, source, sources, directory):
 
 KERNELS_ML = "lib/cuda/kernels.ml"
 HEADER = nx / "lib/cuda/kernels.h"
-CLANG = ["clang", "-x", "c", "-std=c11", "-I", str(nx / "lib/kernel")]
+CLANG = ["clang", "-x", "c", "-std=c11", "-I", str(nx / "lib/kernel"),
+         "-I", str(nx / "lib/gpu")]
 
 # The arguments the host reads of a family's rows, in order: int, or a
 # variant type whose constructors are the identifiers the rows give,

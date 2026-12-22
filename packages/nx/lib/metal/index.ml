@@ -144,7 +144,7 @@ let is_wide n = n > 1 lsl 32
 
 (* The divisor of [e] for a launch of [wide] units. *)
 let divisor ~wide e =
-  if wide then Fft.divisor e else Int64.of_int (Plan.divisor e)
+  if wide then Fft.divisor e else Int64.of_int (Nx_gpu.Divide.word e)
 
 (* Writes [axes] as the move kernel reads them into [s] from word [at]. *)
 let put_axes s ~at ~wide axes =
@@ -554,7 +554,7 @@ let runs b ~ops ~at ~rows ~k starts ends =
   let tops = levels k (at + (8 * rows * (k + 2))) [] in
   let scan ~bottom ~dst ~src ~stride ~axes ~refs (n, chunks, top) =
     let w = runs_words K.Runs ~dst ~src ~top ~bottom ~axes ~n ~chunks ~stride in
-    Plan.set w K.runs_divisor (Plan.divisor chunks);
+    Plan.set w K.runs_divisor (Nx_gpu.Divide.word chunks);
     let refs =
       Array.of_list
         ({ Plan.word = K.runs_dst; slot = ws; write = true }

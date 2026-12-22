@@ -68,11 +68,9 @@ value nx_cuda_support_floors(value unit) {
   CAMLreturn(r);
 }
 
-/* An index over a loop's divisor, as loop.cu divides it. */
-value nx_cuda_support_loop_over(value l, value d, value small) {
-  int s = Bool_val(small);
-  return Val_long(
-      nx_loop_over(Long_val(l), nx_loop_divisor(Long_val(d), s), s));
+/* An index over a loop's divisor word [w], as loop.cu divides it. */
+value nx_cuda_support_loop_over(value l, value w, value small) {
+  return Val_long(nx_loop_over(Long_val(l), Long_val(w), Bool_val(small)));
 }
 
 /* CUDA, as the capability finds it */

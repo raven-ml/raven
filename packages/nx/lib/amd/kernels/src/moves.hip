@@ -878,7 +878,7 @@ DEVICE int32_t next_few(const window &x, int32_t P, int32_t j, int32_t &q) {
   for (; j < x.taps; j++) {
     const int32_t v = P - j * x.dil;
     if (v < 0) return x.taps;
-    const int32_t k = (int32_t)divide((uint32_t)v, (uint64_t)x.ms);
+    const int32_t k = (int32_t)NX_DIVIDE(v, x.ms);
     if (k * x.step == v && k < x.nwin) {
       q = k;
       return j;

@@ -7,7 +7,7 @@
 (library
  (name nx_metal)
  (public_name nx.metal)
- (libraries nx_array nx_kernel rig))
+ (libraries nx_array nx_gpu nx_kernel rig))
 
 ; The committed metallib as the value Metallib.metallib, once its stamp
 ; shows that gen.py built it from today's sources, in every tree,

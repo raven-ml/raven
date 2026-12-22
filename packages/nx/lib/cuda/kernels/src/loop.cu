@@ -553,7 +553,7 @@ __device__ __forceinline__ int64_t passes(const u64 *w, int64_t L, int a) {
 
 /* An axis of the loop as a coordinate along it takes it: its extent, its
    divisor and the next axis's, the last axis's 0 (kernels.h's
-   nx_loop_divisor), read once for many indices. */
+   nx_loop_over), read once for many indices. */
 typedef struct {
   int64_t n;
   u64 at, next;
@@ -577,8 +577,8 @@ __device__ __forceinline__ int64_t coordinate_on(loop_axis x, int64_t L,
 /* Index [l]'s coordinate along the loop axis [x], of a loop of fewer than
    2^32 indices (nx_loop_over's small case), in 32 bits. */
 __device__ __forceinline__ uint32_t coordinate32(loop_axis x, uint32_t l) {
-  uint32_t q = x.next != 0 ? (uint32_t)nx_loop_over(l, x.next, 1) : l;
-  return q - (uint32_t)nx_loop_over(l, x.at, 1) * (uint32_t)x.n;
+  uint32_t q = x.next != 0 ? (uint32_t)NX_DIVIDE(l, x.next) : l;
+  return q - (uint32_t)NX_DIVIDE(l, x.at) * (uint32_t)x.n;
 }
 
 /* Index [L]'s coordinate along axis [a] of the loop. */

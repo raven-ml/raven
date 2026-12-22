@@ -379,22 +379,6 @@ let tickets b n =
   b.ticket_bytes <- Int.max b.ticket_bytes (4 * n);
   0
 
-(* Division by an invariant integer (Granlund and Montgomery, 1994): for [s =
-   ⌈log₂ d⌉], [m = ⌊2³² (2^s - d) / d⌋ + 1] fits 32 bits, and [⌊n m / 2³²⌋ + n],
-   shifted right by [s], is [n / d] for every [n] below 2³². The divisor of a
-   number past 32 bits is 0, which no kernel reads. The word is m with s above
-   it, an int, so that no plan boxes it; m's quotient is taken 16 bits at a
-   time, since (2^s - d) 2³² passes 63 bits. *)
-let divisor d =
-  if d < 1 || d >= 1 lsl 32 then 0
-  else
-    let rec log2_up s = if 1 lsl s >= d then s else log2_up (s + 1) in
-    let s = log2_up 0 in
-    let a = ((1 lsl s) - d) lsl 16 in
-    let r = (a mod d) lsl 16 in
-    let m = ((a / d) lsl 16) + (r / d) + 1 in
-    m lor (s lsl 32)
-
 let words k = Bytes.make (8 * Kernels.words k) '\000'
 let set w i v = Bytes.set_int64_le w (8 * i) (Int64.of_int v)
 let group_memory = 32 * 1024

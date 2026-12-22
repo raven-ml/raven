@@ -27,9 +27,6 @@ module K = Kernels
 
 external kind_code : P.node -> int = "nx_cuda_kind" [@@noalloc]
 
-(* kernels.h's nx_loop_divisor. *)
-external divisor : int -> bool -> int = "nx_cuda_loop_divisor" [@@noalloc]
-
 (* Dtypes *)
 
 let code (D.Any d) = D.code d
@@ -679,7 +676,8 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
   Array.iter
     (fun e ->
       push_int ws e;
-      push_int ws (divisor !inner (numel < 1 lsl 32));
+      push_int ws
+        (if numel < 1 lsl 32 then Nx_gpu.Divide.word !inner else !inner);
       inner := !inner / e)
     w.ext;
   set K.loop_numel numel;

@@ -464,7 +464,6 @@ let fold (pad : Nx_kernel.pad) ~dst x =
   (* Whether 31 bits hold every index, padded position and tap's reach. *)
   let narrow = ref (small n = 1) in
   let fits v = if abs v >= 1 lsl 30 then narrow := false in
-  let divisor i d = Bytes.set_int64_le w (8 * i) (Plan.divisor d) in
   for a = 0 to r - 1 do
     let at = K.fold_ax + (a * K.fold_axis_words) in
     let lo = Iarray.get pad.lo a and hi = Iarray.get pad.hi a in
@@ -500,7 +499,7 @@ let fold (pad : Nx_kernel.pad) ~dst x =
           xshape.(win.axis);
         ];
       if win.step >= 1 && win.step < 1 lsl 30 then
-        divisor (at + K.fold_axis_ms) win.step
+        set w (at + K.fold_axis_ms) (Nx_gpu.Divide.word win.step)
       else narrow := false)
     pad.windows;
   set w K.fold_windows windows;

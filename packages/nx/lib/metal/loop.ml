@@ -1145,13 +1145,13 @@ let is_wide h = h.(0) land K.loop_wide <> 0
 (* [e]'s divisor for a loop of 64-bit indices where [wide], whose kernel divides
    by device.h's nx_divide, else for device.h's divide. *)
 let divisor ~wide e =
-  if not wide then Int64.of_int (Plan.divisor e)
+  if not wide then Int64.of_int (Nx_gpu.Divide.word e)
   else if e < 1 then 0L
   else Fft.divisor e
 
 (* Pushes onto [ws] [e]'s {!divisor}, without boxing a narrow loop's. *)
 let push_divisor ws ~wide e =
-  if wide then push ws (divisor ~wide e) else push_int ws (Plan.divisor e)
+  if wide then push ws (divisor ~wide e) else push_int ws (Nx_gpu.Divide.word e)
 
 (* Pushes onto [ws] the walk [w]'s extents, then their divisors, and sets the
    header [h]'s rank and indices. *)
@@ -2408,8 +2408,8 @@ let set_tiling h (tl : tiling) ~ext ~stage =
   seti h K.loop_tile_run shift;
   let run = 1 lsl shift in
   let plane = ta * (ceil_div tb run * run) in
-  seti h K.loop_tiles_a (Plan.divisor ta);
-  seti h K.loop_tiles (Plan.divisor plane);
+  seti h K.loop_tiles_a (Nx_gpu.Divide.word ta);
+  seti h K.loop_tiles (Nx_gpu.Divide.word plane);
   let n = Array.fold_left ( * ) 1 ext in
   n / (ext.(tl.a) * ext.(tl.b)) * plane
 
@@ -4787,7 +4787,8 @@ let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
   seti h K.loop_tickets (nf - 1);
   seti h K.loop_totals 0;
   seti h K.loop_carry carry;
-  seti h K.scan_divisor (Plan.divisor (if stepping then chunks else slices));
+  seti h K.scan_divisor
+    (Nx_gpu.Divide.word (if stepping then chunks else slices));
   seti h K.scan_slices slices;
   let table =
     table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) no_tape h

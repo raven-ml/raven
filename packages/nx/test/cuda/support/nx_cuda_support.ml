@@ -10,7 +10,12 @@ external kernels : unit -> string array = "nx_cuda_support_kernels"
 external bind_symbol : nativeint -> unit = "nx_cuda_support_bind"
 external attribute : int -> int = "nx_cuda_support_attribute"
 external floors : unit -> int * int * int = "nx_cuda_support_floors"
-external loop_over : int -> int -> bool -> int = "nx_cuda_support_loop_over"
+
+external loop_over_word : int -> int -> bool -> int
+  = "nx_cuda_support_loop_over"
+
+let loop_over l d small =
+  loop_over_word l (if small then Nx_gpu.Divide.word d else d) small
 
 module A = Nx_array
 

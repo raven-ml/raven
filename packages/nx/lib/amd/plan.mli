@@ -184,8 +184,8 @@ val small : int -> bool
 val axis : Bytes.t -> int -> int -> unit
 (** [axis w i n] stores the head of the record of an axis of extent [n]
     from word [i] of [w] ({!Kernels.axis_n}): [n], then its divisor word
-    ({!divisor}), [0] where [n] is [0] or at least [2³²], which a small
-    space never divides by. The operands' strides follow, from
+    ({!Nx_gpu.Divide.word}), [0] where [n] is [0] or at least [2³²], which a
+    small space never divides by. The operands' strides follow, from
     {!Kernels.axis_strides}.
 
     Raises [Invalid_argument] if [n] is negative. *)
@@ -226,14 +226,6 @@ val grid : ?per:int -> Kernels.t -> int -> int
     association may depend on it.
 
     Raises [Invalid_argument] if [per] is not positive. *)
-
-val divisor : int -> int64
-(** [divisor d] is the word by which device code divides an unsigned
-    32-bit integer by [d] without a division instruction, which RDNA4
-    lacks: its multiplier [m] in the low 32 bits and its shift [s] above,
-    so that [n / d] is [(⌊n m / 2³²⌋ + n) / 2^s] (device.h's [divide]).
-
-    Raises [Invalid_argument] unless [1 <= d < 2³²]. *)
 
 val shared_most : Kernels.t -> int
 (** [shared_most k] is the most dynamic LDS bytes a group of a launch of

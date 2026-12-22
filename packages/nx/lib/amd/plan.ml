@@ -145,18 +145,6 @@ let tickets b n =
   b.ticket_bytes <- Int.max b.ticket_bytes (4 * n);
   0
 
-(* Division by an invariant integer (Granlund and Montgomery, 1994): for
-   [s = ⌈log₂ d⌉], [m = ⌊2³² (2^s - d) / d⌋ + 1] fits 32 bits, and
-   [⌊n m / 2³²⌋ + n], shifted right by [s], is [n / d] for every [n] below
-   2³². *)
-let divisor d =
-  if d < 1 || d >= 1 lsl 32 then invalid_arg "Plan.divisor";
-  let rec log2_up s = if 1 lsl s >= d then s else log2_up (s + 1) in
-  let s = log2_up 0 in
-  let num = Int64.shift_left (Int64.of_int ((1 lsl s) - d)) 32 in
-  let m = Int64.add (Int64.unsigned_div num (Int64.of_int d)) 1L in
-  Int64.logor m (Int64.shift_left (Int64.of_int s) 32)
-
 let words k = Bytes.make (8 * Kernels.words k) '\000'
 let set w i v = Bytes.set_int64_le w (8 * i) (Int64.of_int v)
 
@@ -165,8 +153,7 @@ let small n = n < 1 lsl 32
 let axis w i n =
   if n < 0 then invalid_arg "Plan.axis: extent";
   set w (i + Kernels.axis_n) n;
-  let d = if n >= 1 && small n then divisor n else 0L in
-  Bytes.set_int64_le w (8 * (i + Kernels.axis_div)) d
+  set w (i + Kernels.axis_div) (Nx_gpu.Divide.word n)
 
 let layout w i l =
   let module L = Nx_array.Layout in

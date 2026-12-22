@@ -562,12 +562,6 @@ val zero : builder -> slot:int -> at:int -> int -> float
     Raises [Invalid_argument] if [at] or [n] is negative or not a multiple of 4.
 *)
 
-val divisor : int -> int
-(** [divisor d] is the word by which a kernel divides a number below [2{^32}] by
-    [d] (device.h's [divide]): a multiplier in its low 32 bits and a shift
-    above, by Granlund and Montgomery's division by an invariant integer; [0]
-    where [d] is not positive or at least [2{^32}], which no kernel reads. *)
-
 val finish : ?most:int -> builder -> t
 (** [finish ~most b] is [b]'s call. Its tickets slot is {!Tickets} where it took
     at most {!kept_tickets} bytes, and otherwise a {!Fresh} buffer that launches

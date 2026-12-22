@@ -11,6 +11,8 @@
   nx_amd
   nx_amd_support
   nx_kernel_cases
+  nx_gpu
+  nx_gpu_cases
   nx_gpu_kernels_support
   nx_kernels_support
   rig

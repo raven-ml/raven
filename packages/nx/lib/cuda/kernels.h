@@ -20,6 +20,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "divide.h"
+
 /* A function the host and the device both call. */
 #ifdef __CUDACC__
 #define NX_FN __host__ __device__ __forceinline__
@@ -831,24 +833,13 @@ enum {
    steps: 0 where the operand is contiguous across it. */
 #define NX_LOOP_PAD 7
 
-/* An axis's divisor, the product [d] >= 1 of the extents from it on, and an
-   index [l] >= 0 of the loop by it. A loop of 2^32 indices or more divides
-   in 64 bits by [d] itself. A [small] one's word holds s = ceil(log2 d) in
-   its high half and m = floor(2^32 (2^s - d) / d) + 1, below 2^32, in its
-   low one: l / d is l (2^32 + m) / 2^(32 + s), rounded down. It is exact for
-   every l below 2^32 (Granlund and Montgomery, 1994): (2^32 + m) d exceeds
-   2^(32 + s) by some e, 0 < e <= d <= 2^s, so the product exceeds l / d by
-   l e / (d 2^(32 + s)) < 1 / d, short of the next integer. */
-NX_FN uint64_t nx_loop_divisor(uint64_t d, int small) {
-  if (!small) return d;
-  int s = 0;
-  while (((uint64_t)1 << s) < d) s++;
-  return (((((uint64_t)1 << s) - d) << 32) / d + 1) | (uint64_t)s << 32;
-}
+/* An index [l] >= 0 of the loop by an axis's divisor, the product d >= 1
+   of the extents from it on: a loop of 2^32 indices or more divides in 64
+   bits by d itself, whose word [w] it is; a [small] one's [w] is
+   Nx_gpu.Divide.word's, for divide.h's NX_DIVIDE. */
 NX_FN int64_t nx_loop_over(int64_t l, uint64_t w, int small) {
   if (!small) return (int64_t)((uint64_t)l / w);
-  uint64_t t = ((uint64_t)(uint32_t)l * (uint32_t)w) >> 32;
-  return (int64_t)((t + (uint32_t)l) >> (w >> 32));
+  return NX_DIVIDE(l, w);
 }
 
 /* An instruction: its op, then its planes d, a, b and c of 12 bits from

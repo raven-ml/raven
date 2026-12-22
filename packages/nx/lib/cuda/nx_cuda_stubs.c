@@ -65,12 +65,8 @@ CAMLprim value nx_cuda_kind(value node) {
 
 /* Layouts */
 
-/* kernels.h's functions the host plans with, of OCaml ints: NX_GEMV_STAGE,
-   a loop's divisors, which fit one, and the spectral routines' layouts. */
-CAMLprim value nx_cuda_loop_divisor(value d, value small) {
-  return Val_long(nx_loop_divisor(Long_val(d), Bool_val(small)));
-}
-
+/* kernels.h's functions the host plans with, of OCaml ints: NX_GEMV_STAGE
+   and the spectral routines' layouts. */
 CAMLprim value nx_cuda_gemv_stage(value t) {
   return Val_long(NX_GEMV_STAGE(Long_val(t)));
 }

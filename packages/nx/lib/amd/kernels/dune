@@ -18,6 +18,7 @@
      %{dep:libc/string.h}
      %{dep:src/kernels.h}
      %{dep:src/device.h}
+     %{dep:../../gpu/divide.h}
      %{dep:src/dtypes.h}
      %{dep:../../array/nx_dtype.h}
      %{dep:../../kernel/nx_kernel.h}

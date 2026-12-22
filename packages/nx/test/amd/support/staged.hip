@@ -27,9 +27,9 @@ KERNEL SIZED(THREADS) void staged(Words<WORDS>) {
     if (i < gap || i >= gap_end) dst[i] = w[i];
 }
 
-/* divided, for device.h's divide: [count] quotients, the 32-bit word i
-   at [quot] the 32-bit numerator i at [num] divided by Plan.divisor's
-   64-bit word i at [divisor]. One group. */
+/* divided, for divide.h's NX_DIVIDE: [count] quotients, the 32-bit word i
+   at [quot] the 32-bit numerator i at [num] divided by the 64-bit word i
+   at [divisor] (Nx_gpu.Divide.word). One group. */
 
 enum { QUOT, NUM, DIVISOR, COUNT };
 
@@ -39,7 +39,7 @@ KERNEL SIZED(THREADS) void divided(Words<4>) {
   const uint32_t *num = address<uint32_t>(NUM);
   const uint64_t *divisor = address<uint64_t>(DIVISOR);
   for (int64_t i = item(); i < k[COUNT]; i += THREADS)
-    quot[i] = divide(num[i], divisor[i]);
+    quot[i] = NX_DIVIDE(num[i], divisor[i]);
 }
 
 /* split_axes, for device.h's split: [count] indices at [idx], each split

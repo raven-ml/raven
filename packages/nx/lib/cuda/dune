@@ -9,7 +9,7 @@
  (libraries nx_array nx_gpu nx_kernel rig)
  (foreign_stubs
   (language c)
-  (include_dirs ../kernel)
+  (include_dirs ../kernel ../gpu)
   (extra_deps kernels/embedded.cubin kernels.h ../kernel/nx_kernel.h)
   (flags :standard -DNX_CUDA_CUBIN=kernels/embedded.cubin)
   (names nx_cuda_stubs)))

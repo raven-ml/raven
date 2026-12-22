@@ -423,7 +423,7 @@ let axis_words kept =
     (fun i (e, sx, sv, sp) ->
       let at = K.sort_axis_words * i in
       set w (at + K.sort_axis_extent) e;
-      set w (at + K.sort_axis_div) (Plan.divisor e);
+      set w (at + K.sort_axis_div) (Nx_gpu.Divide.word e);
       set w (at + K.sort_axis_sx) sx;
       set w (at + K.sort_axis_sv) sv;
       set w (at + K.sort_axis_sp) sp)
@@ -455,7 +455,7 @@ let words k t ~extra =
   set w K.sort_carry t.carry;
   set w K.sort_skew t.skew;
   set w K.sort_n t.n;
-  set w K.sort_n_div (Plan.divisor t.n);
+  set w K.sort_n_div (Nx_gpu.Divide.word t.n);
   set w K.sort_count t.count;
   set w K.sort_sx t.sx;
   set w K.sort_sv t.sv;
@@ -636,7 +636,7 @@ let select c ws t ks =
     set w K.sort_cand_p cand_p.at;
     set w K.sort_pass pass;
     set w K.sort_units chunks;
-    set w K.sort_units_div (Plan.divisor chunks);
+    set w K.sort_units_div (Nx_gpu.Divide.word chunks);
     set w K.sort_pbytes pb;
     let most =
       in_wave ~gpu:c.gpu ~per_slice:chunks
@@ -803,7 +803,7 @@ let radix ?room c ws t ks ~reuse =
   set h K.sort_hist hist.at;
   set h K.sort_meta meta.at;
   set h K.sort_units chunks;
-  set h K.sort_units_div (Plan.divisor chunks);
+  set h K.sort_units_div (Nx_gpu.Divide.word chunks);
   let chunk = Int.min t.n K.sort_chunk in
   let most =
     in_wave ~gpu:c.gpu ~per_slice:chunks
@@ -849,7 +849,7 @@ let radix ?room c ws t ks ~reuse =
   set w K.sort_span span;
   set w K.sort_stride stride;
   set w K.sort_units parts;
-  set w K.sort_units_div (Plan.divisor parts);
+  set w K.sort_units_div (Nx_gpu.Divide.word parts);
   let ccost = ccost ~parts ~span and scost = scost ~parts ~span in
   let common = x_refs t @ [ read K.sort_hist hist; read K.sort_meta meta ] in
   for p = 0 to kb - 1 do
@@ -983,7 +983,7 @@ let merge c t ~g ~reuse =
     let w = words k t ~extra:(if final then K.sort_final else 0) in
     set w K.sort_stride stride;
     set w K.sort_units per;
-    set w K.sort_units_div (Plan.divisor per);
+    set w K.sort_units_div (Nx_gpu.Divide.word per);
     set w K.sort_span lg;
     let src =
       if j = 0 then []

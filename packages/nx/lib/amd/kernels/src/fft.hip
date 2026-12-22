@@ -361,7 +361,7 @@ DEVICE void pass_in(cx<S> *v, const cx<S> *line, int j, int Tl,
 #pragma unroll
       for (int r = 0; r < R; r++) v[k * R + r] = line[padi<PS>(b + r * Q)];
       if (Ns > 1) {
-        int m = (b - (int)divide((uint32_t)b, p.nsm) * Ns) * p.ts;
+        int m = (b - (int)NX_DIVIDE(b, p.nsm) * Ns) * p.ts;
 #pragma unroll
         for (int r = 1; r < R; r++)
           v[k * R + r] = cmul(v[k * R + r], twq(tw, m * r, L, half));
@@ -380,7 +380,7 @@ DEVICE void pass_out(const cx<S> *v, cx<S> *line, int j, int Tl,
   for (int k = 0; k < K; k++) {
     int b = j + Tl * k;
     if (b < Q) {
-      int base = (int)divide((uint32_t)b, p.nsm) * Ns * (R - 1) + b;
+      int base = (int)NX_DIVIDE(b, p.nsm) * Ns * (R - 1) + b;
 #pragma unroll
       for (int r = 0; r < R; r++) line[padi<PS>(base + r * Ns)] = v[k * R + r];
     }

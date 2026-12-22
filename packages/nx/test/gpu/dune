@@ -1,6 +1,7 @@
-; The tables of the private library nx_gpu, on the host, without a GPU.
+; The private library nx_gpu on the host, without a GPU: its tables and its
+; divisor words.
 
-(test
- (name test_fft_tables)
+(tests
+ (names test_fft_tables test_divide)
  (package nx)
- (libraries nx_gpu windtrap))
+ (libraries nx_gpu nx_gpu_cases windtrap))

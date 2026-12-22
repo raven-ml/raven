@@ -169,8 +169,8 @@ enum {
    p + L s_last + sum over a >= 1 of Q_a w_a, where the wrap
    w_a = s_(a-1) - n_a s_a is what a pass over axis a adds past its n_a
    steps: 0 where the operand is contiguous across it. An axis's divisor is
-   that product: its divisor word (Plan.divisor) in a loop of fewer than
-   2^32 indices, else itself. */
+   that product: its word (Nx_gpu.Divide.word) in a loop of fewer than 2^32
+   indices, else itself. */
 enum { NX_LOOP_PAD = 7 };
 
 /* An instruction: its op, then its planes d, a, b and c of 12 bits from
@@ -422,11 +422,10 @@ enum {
    dynamic LDS a window and work-item.
 
    With [narrow], every index, padded position and tap's reach fits 31
-   bits and the divisors 32: a windowed axis's [ms] is its step's
-   Plan.divisor word. A launch of NX_FOLD_FEW
-   windows or fewer then keeps each window's position and tap in
-   registers, the windows in the order of their axes, and divides by
-   device.h's divide. */
+   bits and the divisors 32: a windowed axis's [ms] is its step's word
+   (Nx_gpu.Divide.word). A launch of NX_FOLD_FEW windows or fewer then
+   keeps each window's position and tap in registers, the windows in the
+   order of their axes, and divides by divide.h's NX_DIVIDE. */
 enum { NX_FOLD_FEW = 3 };
 
 enum {
