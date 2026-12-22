@@ -443,104 +443,91 @@
 
     A transform's words grow with its axes and its lines' points. *)
 
+(** {1:attention_amd Attention}
+
+    [attention] computes every case {!Nx_kernel.S} offers. It sums by fused
+    multiply-adds. *)
+
+(** {2:attention_order Order}
+
+    A pair's [x] is its output 1 ({!Nx_kernel.section-attention}), whose [q·k]
+    adds its products in increasing dimension from [+0]. A row reads its keys in
+    {e blocks} of 64 counted from key 0, from the block holding its start up to
+    its length. It keeps a maximum [m], a sum [l] and [dv] elements [a], from
+    [-∞], [+0] and [+0]. A block in which the row has no visible pair leaves
+    them as they were. Any other block takes these steps:
+    + [m'] is the greatest of [m] and the visible pairs' [x], a NaN where one
+      is.
+    + Where [m'] is [-∞], the weights are [0], [α] is [1], and [m] and [l] stay.
+      Otherwise a visible pair's weight is [exp (x - m')] and a hidden one's
+      [0], [α] is [exp (m - m')], [l] becomes [α l + s] in one fused
+      multiply-add, and [m] becomes [m']. [s] sums the weights, the [j]th into
+      lane [j mod 8], each lane in order; then lane [i] takes lane [i + h] for
+      [i] below [h], for [h] = 4, 2 and 1.
+    + The weight of each visible pair that output 2 drops becomes [0].
+    + [a] becomes [α a + y] in one fused multiply-add an element. [y] adds the
+      weights times the values in increasing key from [+0], over the kept pairs
+      alone where a value is a NaN or an infinity.
+
+    Then [o] is [a / l + 0], rounded once, and [lse] is [m + log l], or [+∞]
+    where [m] is. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
+    {!Nx_kernel.Prog.Log}'s, and the pair program's outputs have the bits {!map}
+    gives them. [q·k] and [y] fuse each product into their sum.
+
+    So a row's bits depend on its own pairs, [dk], [dv] and the dtypes alone.
+    nx.cpu computes the same over one span of keys, with the same bits but for a
+    NaN's sign and payload. Where it cuts a row's keys into several spans, the
+    row is within its bounds.
+
+    A value at a pair that is hidden from a row or dropped, a NaN or an infinity
+    included, never reaches the row's [o]. A key below its lead index's start is
+    never read. *)
+
+(** {2:attention_bounds Bounds}
+
+    For a row that reads [t] keys, from its start up to its length, let [n] be
+    the blocks that hold one of them and [u] the accumulator's unit roundoff.
+    From key 0, [n = ⌈t / 64⌉], and a start within a block can add one. The
+    error factor ({!Nx_kernel.section-bounds}) of [q·k] is [γ(dk + 1)], and that
+    of [o]'s sum [γ(min (t + 1) (n + 64))]. The [ε] of
+    {!Nx_kernel.section-attention} is
+    [e{^λu} (11 n + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|],
+    [u' = u / (1 - u)] and [λ] being 3 in [float32] and 5 in [float64]. *)
+
+(** {2:attention_memory Memory}
+
+    A node of the pair program {e varies} along the loop's axes that its
+    coordinates read, and those of more than one element that its loads stride.
+    A call takes, for whole blocks of keys at each index of the lead axes, heads
+    and rows along which the output varies:
+    - for each of outputs 0 and 2, unless it is the constant [true], a byte a
+      key;
+    - for output 1, unless it is the score, an accumulator element a key. One
+      that reads the score varies along every axis.
+
+    {!map} computes them, and takes the workspace it states for their program.
+
+    The outputs take at most 64 MiB, or a row's bytes where those are more. A
+    call that would take more goes in {e bands} of lead indices, heads or rows,
+    which change no bit, and its words grow with its bands. *)
+
 include Nx_kernel.S
-
-(** {1:attention Attention}
-
-    [attention] computes every case of [q], [k] and [v] of float16, bfloat16,
-    float32 or float64 in an accumulator, [lse]'s dtype, of float32 or float64
-    and not narrower, over dense and paged keys.
-
-    {2:attention_order Order}
-
-    Each query row reads its keys in {e blocks} of 64 from key 0, a key below
-    its lead index's start or from its length on hidden and never read. It keeps
-    a maximum [m], a sum [l] and an accumulator [a] of [dv] elements, from [-∞],
-    [+0] and [+0]. For each block in which the row has a visible pair:
-    - each pair's score is the sum of the [dk] products of the row's and the
-      key's elements in the accumulator, added in increasing dimension from
-      [+0], each fused into its sum, times the scale rounded to the accumulator,
-      rewritten by the program's output 1;
-    - [m'] is the greatest of [m] and the block's visible scores, a NaN where
-      one is. Where it is [-∞], the block's weights are [0], [m] and [l] stay
-      and [α] is [1]; otherwise each visible pair's weight is [exp (x - m')],
-      [α = exp (m - m')], and [l] becomes [α l + s], one fused multiply-add, [s]
-      the weights summed term [j] into lane [j mod 8], lanes [i] and [i + 4],
-      then [i + 2], then [i + 1] added; then each weight of a visible pair that
-      output 2 drops is [0];
-    - [a] becomes [α a + p], one fused multiply-add an element, [p] the sum from
-      [+0] of each weight times its key's value, in increasing key, each product
-      fused into its sum.
-
-    At the end [o = a / l + 0] in the accumulator, rounded once to [o]'s dtype,
-    and [lse = m + log l], [+∞] where [m] is; a row of [l = 0] has [o = +0] and
-    [lse = -∞]. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
-    {!Nx_kernel.Prog.Log}'s. A value at a pair hidden from a row or dropped,
-    finite or not, never reaches its [o]; one at a kept pair counts whatever its
-    score. So a row's bits depend on its own pairs, [dk], [dv] and the dtypes
-    alone. This is nx.cpu's arithmetic over one span of keys: a row has nx.cpu's
-    bits, but for a NaN's sign and payload, where nx.cpu reads its keys in one
-    span, and is within nx.cpu's bounds where nx.cpu splits them, as it does in
-    a call of few rows over more than 512 keys.
-
-    {2:attention_bounds Bounds}
-
-    For a row that reads [t] keys, in [n] of the blocks of 64, barring overflow
-    and underflow, let [u] be the accumulator's unit roundoff and
-    [u' = u / (1 - u)]. In log space a rounding errs by at most [u'],
-    {!Nx_kernel.Prog.Exp}, within 2 ulps, by at most [5u'], and
-    {!Nx_kernel.Prog.Log} by a relative [e{^λu} - 1], [λ] being [3] in float32
-    and [5] in float64. A term of [l] takes an [exp], at most 7 roundings in its
-    lane and 3 in the lanes' tree, then one fused multiply-add a block and an
-    [α] each block after its own: at most [6n + 10]. A weight's share of [o]
-    takes its [exp] and those [α]s, [5n], and the division by [l], [6n + 11].
-    The differences the [exp]s take, which a weight scales, add [ln t]. So [ε]
-    ({!Nx_kernel.section-attention}) is
-    [e{^λu} (11n + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|].
-
-    A score's [q·k] is within [γ(dk + 1)] ({!Nx_kernel.section-bounds}). A term
-    of [o]'s sum takes at most [min (t, 64)] roundings in its block and one a
-    block from its own on: within [γ(min (t, 64) + n)], and, as each of the [n]
-    blocks holds a key the row reads, within [γ(t + 1)]. The weights apply in
-    the accumulator.
-
-    {2:attention_memory Launches and memory}
-
-    A call is one launch of units of rows, each of which reads its rows' keys in
-    order: a unit is up to 64 rows of a key head and 128 columns of [o] in
-    float32, and 32 and 64 in float64. No launch splits a row's keys, so a call
-    of few rows computes on as few compute units, however many its keys.
-
-    The program's outputs take workspace before it: output 0 and output 2, each
-    unless it is the constant [true], a byte a pair, and output 1, unless it is
-    the score, an accumulator element a pair, 4 bytes or 8. Each has an element
-    for each index of the axes it varies along and, along the keys, for whole
-    blocks of 64. [map] computes them, with the workspace it states, an output 1
-    that reads the score in place over the scores, which a launch stores first.
-
-    Where they would pass 64 MiB, the call goes in {e bands} of its lead
-    indices, key heads, query heads or rows, halved until each band's fit or it
-    holds one row, in order in the one submission. A band adds its launches and
-    changes no bit. So no call is too large for them: one whose single row
-    passes 64 MiB takes a workspace of its own, and raises {!Rig.Out_of_memory}
-    where [d] lacks it. *)
 
 (**/**)
 
 val bound_fresh : workspace:int -> tickets:int -> unit
-(** [bound_fresh ~workspace ~tickets] makes a call take buffers of its own
-    past [workspace] bytes of workspace and [tickets] bytes of tickets, in
-    place of 64 MiB and 4 MiB, so that tests reach them with small arrays.
-    It applies to calls planned after it returns.
+(** [bound_fresh ~workspace ~tickets] makes a call take buffers of its own past
+    [workspace] bytes of workspace and [tickets] bytes of tickets, in place of
+    64 MiB and 4 MiB, so that tests reach them with small arrays. It applies to
+    calls planned after it returns.
 
-    Raises [Invalid_argument] if a bound is negative or above its kept
-    size. *)
+    Raises [Invalid_argument] if a bound is negative or above its kept size. *)
 
 val contract_wide_k : int -> unit
-(** [contract_wide_k n] makes a Contracting call hold its contracted
-    indices in 8 bytes past a contracted extent of [n], at least 0 and at
-    most [2{^31} - 1], so that a test reaches them with few indices. It
-    applies to calls planned after it returns.
+(** [contract_wide_k n] makes a Contracting call hold its contracted indices in
+    8 bytes past a contracted extent of [n], at least 0 and at most
+    [2{^31} - 1], so that a test reaches them with few indices. It applies to
+    calls planned after it returns.
 
     Raises [Invalid_argument] if [n] is out of range. *)
 
@@ -557,75 +544,71 @@ val contract_plan :
   (Plan.t option, Nx_array.answer) result
 (** [contract_plan ~batch ~contracting ~segments ~acc ~dst ~init a b] is the
     plan {!contract} submits for these arguments, [None] for a call of no
-    launch, or the answer it gives without one. It runs nothing, so that
-    tests name the kernels and ranges their draws reach. *)
+    launch, or the answer it gives without one. It runs nothing, so that tests
+    name the kernels and ranges their draws reach. *)
 
 val contract_unit_tile : int option -> unit
-(** [contract_unit_tile rows] makes calls on the matrix units take the tile
-    of [rows] rows, 16 or 128, the ranges of {!section-matrix_units}
-    counting that tile's, so that tests reach each tile with small arrays;
-    [None] restores the stated tile. It applies to calls planned after it
-    returns.
+(** [contract_unit_tile rows] makes calls on the matrix units take the tile of
+    [rows] rows, 16 or 128, and count its ranges ({!section-matrix_units}), so
+    that tests reach each tile with small arrays. [None] restores the stated
+    tile. It applies to calls planned after it returns.
 
     Raises [Invalid_argument] if [rows] is another number. *)
 
 val bound_kept : int -> unit
-(** [bound_kept n] makes a device keep at most [n] bytes of submissions,
-    in place of 64 MiB, and a call of more bytes take a submission of its
-    own, so that tests reach both with small arrays;
-    {!Plan.kept_submissions} restores the library's bound. It applies to
-    calls planned after it returns, and a device drops the submissions
-    past it at its next keep.
+(** [bound_kept n] makes a device keep at most [n] bytes of submissions, in
+    place of 64 MiB, and a call of more take a submission of its own, so that
+    tests reach both with small arrays. {!Plan.kept_submissions} restores the
+    library's bound. It applies to calls planned after it returns, and a device
+    drops the submissions past it at its next keep.
 
     Raises [Invalid_argument] if [n] is negative or above 64 MiB. *)
 
 val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> rotations:int -> unit
-(** [bound_iterations ~sweeps ~steps ~qr ~rotations] sets the spectral
-    routines' limits ({!section-spectral_bounds}) to [sweeps] Jacobi
-    sweeps, [steps] steps of a secular equation, the first of them its
-    initial guess, which [~steps:1] leaves uncorrected, [qr max(10, h)] QR
-    iterations of [eig] an eigenvalue and [max(rotations k{^2}, k)]
-    rotations of the bidiagonal QR sweeps, so that tests reach each
-    failure with small matrices. [~sweeps:60 ~steps:30 ~qr:30
-    ~rotations:6], the initial limits, restores them. It applies to calls
-    planned after it returns.
+(** [bound_iterations ~sweeps ~steps ~qr ~rotations] sets the spectral routines'
+    limits ({!section-spectral_bounds}) to [sweeps] Jacobi sweeps, [steps]
+    iterates of a secular equation, its first guess among them, [qr max(10, h)]
+    QR iterations of [eig] an eigenvalue, [h] the order that balancing leaves to
+    iterate on, and [max(rotations k{^2}, k)] rotations of [svd]'s bidiagonal QR
+    sweeps, so that tests reach each failure with small matrices.
+    [~sweeps:60 ~steps:30 ~qr:30 ~rotations:6], the initial limits, restores
+    them. It applies to calls planned after it returns.
 
-    Raises [Invalid_argument] if [sweeps] or [steps] is below [1], or if
-    [qr] or [rotations] is negative. *)
+    Raises [Invalid_argument] if [sweeps] or [steps] is below [1], or if [qr] or
+    [rotations] is negative. *)
 
 val attention_bytes : int -> unit
-(** [attention_bytes n] makes an attention go in bands where what its program's
-    outputs store takes more than [n] bytes ({!section-attention_memory}), so
-    that a test reaches several bands with few rows. 64 MiB, the most, is the
-    initial limit. It applies to calls planned after it returns.
+(** [attention_bytes n] makes an attention go in bands where its program's
+    outputs take more than [n] bytes ({!section-attention_memory}), so that a
+    test reaches several bands with few rows. 64 MiB, the most, is the initial
+    limit. It applies to calls planned after it returns.
 
     Raises [Invalid_argument] if [n] is negative or above 64 MiB. *)
 
 val kept_calls : Rig.t -> int
-(** [kept_calls d] is the number of submissions kept for later calls on
-    [d], [0] before [d]'s first call. *)
+(** [kept_calls d] is the number of submissions kept for later calls on [d], [0]
+    before [d]'s first call. *)
 
 val kept_bytes : Rig.t -> int
-(** [kept_bytes d] is the bytes, as the preamble counts them, of the
-    submissions kept for later calls on [d], [0] before [d]'s first
-    call. *)
+(** [kept_bytes d] is the bytes of the submissions kept for later calls on [d],
+    [0] before [d]'s first call. A submission counts 1 KiB, and [32 (8 + r)]
+    bytes for each of its launches, of [r] references to buffers. *)
 
 val drop_kept : Rig.t -> unit
-(** [drop_kept d] drops every submission kept for later calls on [d], so
-    that a test counts the ones its calls keep. *)
+(** [drop_kept d] drops every submission kept for later calls on [d], so that a
+    test counts the ones its calls keep. *)
 
 val bound_constants : int -> unit
-(** [bound_constants n] makes a device keep at most [n] bytes of
-    constants, in place of 64 MiB, so that tests reach a call's own
-    constants with small ones. It applies to calls submitted after it
-    returns.
+(** [bound_constants n] makes a device keep at most [n] bytes of constants, in
+    place of 64 MiB, so that tests reach a call's own constants with small ones.
+    It applies to calls submitted after it returns.
 
     Raises [Invalid_argument] if [n] is negative or above 64 MiB. *)
 
 val kept_constants : Rig.t -> int
-(** [kept_constants d] is the number of constants kept for later calls on
-    [d], [0] before [d]'s first call. *)
+(** [kept_constants d] is the number of constants kept for later calls on [d],
+    [0] before [d]'s first call. *)
 
 val call :
   Rig.t ->
@@ -633,24 +616,23 @@ val call :
   read:Nx_array.any iarray ->
   Plan.t ->
   Nx_array.answer
-(** [call d ~written ~read c] is the answer of a kernel on [d] that planned
-    [c], claiming [written] and [read] through {!Nx_array.door}. *)
+(** [call d ~written ~read c] is the answer of a kernel on [d] that planned [c],
+    claiming [written] and [read] through {!Nx_array.door}. *)
 
 module Kernels = Kernels
-(** The code object's kernels and their words. For tests. *)
+(** The code object's kernels and their words. *)
 
 module Kept = Kept
-(** Entries by key within a byte budget, as a device keeps its
-    submissions. For tests. *)
+(** Entries by key within a byte budget, as a device keeps its submissions. *)
 
 module Plan = Plan
-(** Calls of the kernels, as a family plans them. For tests. *)
+(** Calls of the kernels, as a family plans them. *)
 
 module Sort = Sort
-(** The plans of sorts and numberings, and their bounds. For tests. *)
+(** The plans of sorts and numberings, and their bounds. *)
 
 module Attention = Attention
-(** The plans of attentions, and their bound. For tests. *)
+(** The plans of attentions, and their bound. *)
 
 val product :
   ?init_first:bool ->
@@ -667,17 +649,17 @@ val product :
   Nx_array.any ->
   Nx_array.answer
 (** [product ~acc ~init ~y a m] is the matrix routines' product
-    [y <- [y +] op(a) op(m)] of [a] [batch; rows; k] and [m]
-    [batch; k; cols] into [y] [batch; rows; cols], as one call, with the
-    routines' options: [init_first] starts the first range of k from [y];
-    [neg] negates [a]; [conj_a] and [conj_b] conjugate [a] and [m]; [tri]
-    computes only the tiles that hold an element of that triangle, the
-    diagonal included; [ranges] [s] cuts each output's [k'] terms,
-    [k' = 2k] for a complex [acc], into [S = min s ⌈k' / 32⌉] ranges, range
-    [i] taking the spans of 32 terms from [⌊i r / S⌋] to below
-    [⌊(i + 1) r / S⌋], [r = ⌈k' / 32⌉]. With [workspace], each matrix is copied
-    into a piece of the workspace laid out as it is in its buffer, the
-    product computed there and [y] copied back. [y] shares no byte with [a]
-    or [m]. For tests. *)
+    [y <- [y +] op(a) op(m)] of [a] [batch; rows; k] and [m] [batch; k; cols]
+    into [y] [batch; rows; cols], as one call. [y] shares no byte with [a] or
+    [m]. The options are the routines':
+    - [init_first] starts the first range of k from [y];
+    - [neg] negates [a], and [conj_a] and [conj_b] conjugate [a] and [m];
+    - [tri] computes only the tiles that hold an element of that triangle, the
+      diagonal included;
+    - [ranges] [s] cuts each output's [k'] terms, [k' = 2k] for a complex [acc],
+      into [S = min s ⌈k' / 32⌉] ranges, range [i] taking the spans of 32 terms
+      from [⌊i r / S⌋] to below [⌊(i + 1) r / S⌋], [r = ⌈k' / 32⌉];
+    - [workspace] copies each matrix into the workspace, laid out as it is in
+      its buffer, computes the product there and copies [y] back. *)
 
 (**/**)
