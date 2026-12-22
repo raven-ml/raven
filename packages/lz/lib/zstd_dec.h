@@ -162,15 +162,16 @@ void lz_fse_build(struct lz_zstd_cell *t, const int16_t *norm, unsigned max,
 
 /* Literals (zstd_dec_lit.c) */
 
-/* A block's literals: [len] bytes at [p], in the destination past the
-   block's output with [dest], else in the block or a stream's buffer.
-   LZ_ZSTD_SLACK readable bytes follow them unless [tight]. [at] is the
-   byte of the block that holds their Regenerated_Size. */
+/* A block's literals: [len] bytes at [p], in the block, a stream's buffer
+   or the destination. They are [tight] near the destination's end: fewer
+   than LZ_ZSTD_SLACK bytes follow them, and the block's output may run
+   into those not yet read. Otherwise that slack follows them and no copy
+   of the block writes on them. [at] is the byte of the block that holds
+   their Regenerated_Size. */
 struct lz_zstd_lits {
   const uint8_t *at;
   const uint8_t *p;
   size_t len;
-  bool dest;
   bool tight;
 };
 

@@ -423,7 +423,6 @@ static bool want_x2(size_t n, size_t len) {
 static bool place(const struct lz_zstd_dec *st, const struct lz_zstd_out *o,
                   size_t size, struct lz_zstd_lits *l) {
   l->len = size;
-  l->dest = !st->stream;
   l->tight = false;
   if (st->stream) {
     l->p = st->lits;
@@ -463,7 +462,6 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
     if (type == LIT_RAW && n - head - size >= LZ_ZSTD_SLACK) {
       l->p = s + head;
       l->len = size;
-      l->dest = false;
       l->tight = false;
       return (long)(head + size);
     }

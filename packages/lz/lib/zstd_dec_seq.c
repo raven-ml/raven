@@ -175,27 +175,27 @@ LZ_INLINE void match(uint8_t *op, size_t off, size_t n) {
 /* The block being executed: its start, the hard end of its output (the
    buffer's or the block limit's, whichever is first), the end of the
    output wide copies may reach, the literals' end, the byte an excess of
-   them is reported at, the bytes a wide literal copy needs after the
-   literals it copies, and whether the literals lie within the wide
-   copies' reach. */
+   them is reported at, and whether they are tight (zstd_dec.h). */
 struct run {
   uint8_t *ostart;
   uint8_t *hard;
   uint8_t *fast;
   const uint8_t *lit_end;
   const uint8_t *lit_at;
-  size_t lit_slack;
-  bool near;
+  bool tight;
   const struct lz_zstd_out *o;
 };
 
 /* [wide r op lit ll ml] is whether a sequence of [ll] literals at [lit]
-   and a match of [ml] may be copied wide at [op]. */
+   and a match of [ml] may be copied wide at [op]. With tight literals,
+   the first copy reads no further than their end, and the match's writes
+   stop before those not yet read. */
 LZ_INLINE bool wide(const struct run *r, const uint8_t *op, const uint8_t *lit,
                     size_t ll, size_t ml) {
-  return ll + r->lit_slack <= (size_t)(r->lit_end - lit) &&
+  size_t slack = r->tight ? LZ_ZSTD_SLACK : 0;
+  return ll + slack <= (size_t)(r->lit_end - lit) &&
          (ptrdiff_t)(ll + ml) <= r->fast - op &&
-         !(r->near && (ptrdiff_t)(ml + LZ_ZSTD_SLACK) > lit - op);
+         !(r->tight && (ptrdiff_t)(ml + LZ_ZSTD_SLACK) > lit - op);
 }
 
 /* [overflow r op k f] reports [k] bytes at [op] that pass the hard end:
@@ -290,12 +290,12 @@ LZ_NOINLINE const uint8_t *seq_byte(const struct lz_zstd_dec *st,
 }
 
 /* Section 3.1.1.3.2.1.2 and 3.1.1.5: [count] sequences from the bitstream
-   [s] of [len] bytes. Without [guard] the literals are out of the wide
-   copies' way, with slack after them, and the loop skips those checks. */
+   [s] of [len] bytes. [tight] is the literals' (zstd_dec.h): without it
+   the loop skips the checks that keep the wide copies off them. */
 LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
                         size_t count, const uint8_t *s, size_t len,
                         const uint8_t *lit,
-                        struct lz_zstd_fail *f, const bool guard) {
+                        struct lz_zstd_fail *f, const bool tight) {
   struct lz_bits b;
   if (!lz_bits_init(&b, s, len))
     return lz_zstd_malformed(f, len > 0 ? s + len - 1 : s, stream_zero);
@@ -311,9 +311,8 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
   const struct lz_zstd_out *o = r->o;
   uint8_t *const base = o->base;
   const uint8_t *const lit_end = r->lit_end;
-  const size_t lit_slack = guard ? r->lit_slack : 0;
+  const size_t slack = tight ? LZ_ZSTD_SLACK : 0;
   uint8_t *const fast = r->fast;
-  const bool near = guard && r->near;
   const uint64_t window = o->window;
   uint8_t *op = o->op;
 
@@ -353,10 +352,10 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
     }
 
     uint8_t *olit = op + ll;
-    if (LZ_UNLIKELY(ll + lit_slack > (size_t)(lit_end - lit) ||
+    if (LZ_UNLIKELY(ll + slack > (size_t)(lit_end - lit) ||
                     (ptrdiff_t)(ll + ml) > fast - op ||
                     off > (uint64_t)(olit - base) || off > window || off == 0 ||
-                    (near && (ptrdiff_t)(ml + LZ_ZSTD_SLACK) > lit - op))) {
+                    (tight && (ptrdiff_t)(ml + LZ_ZSTD_SLACK) > lit - op))) {
       op = slow(r, op, &lit, ll, ml, (size_t)off, f);
       if (op != NULL) continue;
       if (f->kind == LZ_MALFORMED) f->at = seq_byte(st, s, len, count - n);
@@ -382,8 +381,7 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
 static long run_base(struct lz_zstd_dec *st, const struct run *r, size_t n,
                      const uint8_t *s, size_t len, const uint8_t *lit,
                      struct lz_zstd_fail *f) {
-  if (r->near || r->lit_slack > 0)
-    return run_body(st, r, n, s, len, lit, f, true);
+  if (r->tight) return run_body(st, r, n, s, len, lit, f, true);
   return run_body(st, r, n, s, len, lit, f, false);
 }
 
@@ -392,8 +390,7 @@ LZ_TARGET_BMI2 static long run_bmi2(struct lz_zstd_dec *st, const struct run *r,
                                     size_t n, const uint8_t *s, size_t len,
                                     const uint8_t *lit,
                                     struct lz_zstd_fail *f) {
-  if (r->near || r->lit_slack > 0)
-    return run_body(st, r, n, s, len, lit, f, true);
+  if (r->tight) return run_body(st, r, n, s, len, lit, f, true);
   return run_body(st, r, n, s, len, lit, f, false);
 }
 #endif
@@ -415,17 +412,13 @@ long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   struct run r;
   size_t room = (size_t)(o->end - o->op);
   size_t hard = room < o->block_max ? room : o->block_max;
-  size_t fast = lz_zstd_reach(o);
   r.ostart = o->op;
   r.hard = o->op + hard;
-  r.fast = o->op + fast;
+  r.fast = o->op + lz_zstd_reach(o);
   r.lit_end = l->p + l->len;
   r.lit_at = l->at;
   r.o = o;
-  /* The wide copies end LZ_ZSTD_SLACK past [fast] at most: literals in
-     the destination before there are in their way. */
-  r.lit_slack = l->tight ? LZ_ZSTD_SLACK : 0;
-  r.near = l->dest && (size_t)(l->p - o->op) < fast + LZ_ZSTD_SLACK;
+  r.tight = l->tight;
 
   if (n == 0) return lz_zstd_malformed(f, s, header_past);
   size_t count = s[0], h = 1;
