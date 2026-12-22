@@ -277,14 +277,25 @@ template <class A> struct Staged {
     for (int i = 0; i < N / 2; i++) b[i] = ((const GLOBAL uint32_t *)e)[i];
   }
 
-  /* Element [i], of dtype [dt], widened. */
-  DEVICE_MEMBER A at(int i, int dt) const {
-    if (dt == NX_FLOAT64)
-      return sizeof(A) == 8 ? (A)__builtin_bit_cast(double, (u64)b[i]) : (A)0;
-    if (dt == NX_FLOAT32) return (A)__builtin_bit_cast(float, (uint32_t)b[i]);
-    const uint32_t h = packed ? (uint32_t)b[i / 2] >> (i % 2 * 16) & 0xffff : (uint32_t)b[i];
-    return dt == NX_BFLOAT16 ? (A)nx_bf16_to_float((uint16_t)h)
-                             : (A)(float)__builtin_bit_cast(_Float16, (uint16_t)h);
+  /* Makes [y] the elements, of dtype [dt], widened. The dtype is tested once,
+     so that whole pieces are written to LDS at a time. */
+  DEVICE_MEMBER void widen(A (&y)[N], int dt) const {
+    if (dt == NX_FLOAT64) {
+#pragma unroll
+      for (int i = 0; i < N; i++)
+        y[i] = sizeof(A) == 8 ? (A)__builtin_bit_cast(double, (u64)b[i]) : (A)0;
+    } else if (dt == NX_FLOAT32) {
+#pragma unroll
+      for (int i = 0; i < N; i++) y[i] = (A)__builtin_bit_cast(float, (uint32_t)b[i]);
+    } else {
+#pragma unroll
+      for (int i = 0; i < N; i++) {
+        const uint32_t h =
+            packed ? (uint32_t)b[i / 2] >> (i % 2 * 16) & 0xffff : (uint32_t)b[i];
+        y[i] = dt == NX_BFLOAT16 ? (A)nx_bf16_to_float((uint16_t)h)
+                                 : (A)(float)__builtin_bit_cast(_Float16, (uint16_t)h);
+      }
+    }
   }
 };
 
@@ -301,8 +312,10 @@ DEVICE void stage(A (&to)[R][ROW], const gbyte *x, int64_t step, int64_t n, cons
     const int64_t p = e < n ? at(r) : NONE;
     Staged<A> got;
     got.load(x, p == NONE ? NONE : p + e * step, step, n - e, dt);
+    A y[N];
+    got.widen(y, dt);
 #pragma unroll
-    for (int i = 0; i < N; i++) to[r][e + i] = got.at(i, dt);
+    for (int i = 0; i < N; i++) to[r][e + i] = y[i];
   }
 }
 
