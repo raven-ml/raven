@@ -66,16 +66,14 @@ let rec update a f =
   let v = Atomic.get a in
   if not (Atomic.compare_and_set a v (f v)) then update a f
 
-(* The functions the process took whose release has not finished, with the
-   process that took each. A function is listed before its take ([vacant]),
-   so that a release begins with no allocation, as an exception handler's
-   must, and an exception at any of its steps leaves it listed for
-   [finish_releases]. It leaves the list once given back, and, if its
-   release kept the memory [alloc_dma] gave, once that memory went back
-   too, or will go back only at the exit ([give_memory]). A list in an
-   atomic, so that a child of fork meets no held lock; the child finishes
-   none of its parent's. *)
-let unfinished = Atomic.make []
+(* The functions the process took whose release has not finished. A function is
+   listed before its take ([vacant]), so that a release begins with no
+   allocation, as an exception handler's must, and an exception at any of its
+   steps leaves it listed for [finish_releases]. It leaves the list once given
+   back, and, if its release kept the memory [alloc_dma] gave, once that memory
+   went back too, or will go back only at the exit ([give_memory]). None crosses
+   a fork: a child finishes none of its parent's. *)
+let unfinished = Per_process.make (fun _ -> Atomic.make [])
 
 (* What a function holds before its take returns: nothing, which its release
    gives back. Only a release reaches it, since a take returns the function
@@ -128,7 +126,7 @@ let vacant machine bus =
       passing = Lock.create ();
     }
   in
-  update unfinished (List.cons (Unix.getpid (), f));
+  update (Per_process.get unfinished) (List.cons f);
   f
 
 (* The functions [keep] keeps, by machine and bus, which the process takes no
@@ -147,11 +145,12 @@ let rec give_out f =
    stops its DMA and keeps its take, so that no open resets it and gives the
    memory out while the other GPU may write it. The take goes back once nothing
    lent remains: at the last [settle], at a take of its bus, or at a finish of
-   the releases. [lenders] lists, by process, the functions that lent and are
-   not yet given back whole, so that a take finds a parked one of its bus. *)
-let lenders = Atomic.make []
+   the releases. [lenders] lists the process's functions that lent and are not
+   yet given back whole, so that a take finds a parked one of its bus. *)
+let lenders = Per_process.make (fun _ -> Atomic.make [])
 
-let drop_lender f = update lenders (List.filter (fun (_, f') -> f' != f))
+let drop_lender f =
+  update (Per_process.get lenders) (List.filter (fun f' -> f' != f))
 
 (* Whether [f] lends memory that another function may still write: a
    mapping is out, or a function that unmapped it is not released and quiet
@@ -193,16 +192,15 @@ let stays f =
   && (not (Atomic.get f.kept))
   && Atomic.get f.memory <> Settled
 
-let rec listed f = function
-  | [] -> false
-  | (_, f') :: rest -> f' == f || listed f rest
-
-(* [f] leaves [unfinished] once given back, but while its memory stays, for
-   a finish to call [give_memory] again. The check allocates nothing, so the
-   frees after the release that call it cost no list. *)
+(* [f] leaves [unfinished] once given back, but while its memory stays, for a
+   finish to call [give_memory] again. The check allocates nothing, so the frees
+   after the release that call it cost no list. *)
 let delist f =
-  if Atomic.get f.given && (not (stays f)) && listed f (Atomic.get unfinished)
-  then update unfinished (List.filter (fun (_, f') -> f' != f))
+  if Atomic.get f.given && not (stays f) then begin
+    let mine = Per_process.get unfinished in
+    if List.memq f (Atomic.get mine) then
+      update mine (List.filter (fun f' -> f' != f))
+  end
 
 (* Gives back the memory [give_take] kept, once no region of the GPU's
    memory is out ([unretain]): the machine's release without [keep], then
@@ -268,9 +266,8 @@ let refusal =
   processor_refusal ~barriers:(barriers ()) ~big_endian:Sys.big_endian
 
 let refused machine bus =
-  let me = Unix.getpid () in
-  let parked (pid, f) =
-    pid = me && f.machine == machine && f.bus = bus
+  let parked f =
+    f.machine == machine && f.bus = bus
     && (settle_parked f;
         Atomic.get f.parked)
   in
@@ -284,7 +281,7 @@ let refused machine bus =
               "%s: its memory was given to another PCI function, which may \
                still write it, until the process exits"
               bus))
-  | None when List.exists parked (Atomic.get lenders) ->
+  | None when List.exists parked (Atomic.get (Per_process.get lenders)) ->
       Some
         (Error
            (strf
@@ -522,22 +519,17 @@ let finish f =
    ends no other. [Finished] stands for no exception yet. *)
 exception Finished
 
-let rec finish_from me first = function
+let rec finish_from first = function
   | [] -> if first != Finished then raise first
-  | (pid, f) :: rest -> (
-      if pid <> me then finish_from me first rest
-      else
-        match finish f with
-        | () -> finish_from me first rest
-        | exception e ->
-            finish_from me (if first == Finished then e else first) rest)
+  | f :: rest -> (
+      match finish f with
+      | () -> finish_from first rest
+      | exception e -> finish_from (if first == Finished then e else first) rest
+      )
 
 let finish_held () =
-  let me = Unix.getpid () in
-  finish_from me Finished (Atomic.get unfinished);
-  List.iter
-    (fun (pid, f) -> if pid = me then settle_parked f)
-    (Atomic.get lenders)
+  finish_from Finished (Atomic.get (Per_process.get unfinished));
+  List.iter settle_parked (Atomic.get (Per_process.get lenders))
 
 let finish_releases () =
   Lock.check "Function.finish_releases";
@@ -550,8 +542,8 @@ let reaching f = released f && not (Atomic.get f.quiet)
    count back, or the give-back sees the count and parks. [f] is listed at
    its first lend, before the count, so that a parked [f] is always listed. *)
 let lend f =
-  if not (List.exists (fun (_, f') -> f' == f) (Atomic.get lenders)) then
-    update lenders (List.cons (Unix.getpid (), f));
+  let mine = Per_process.get lenders in
+  if not (List.memq f (Atomic.get mine)) then update mine (List.cons f);
   Atomic.incr f.lent;
   if released f then begin
     ignore (Atomic.fetch_and_add f.lent (-1) : int);

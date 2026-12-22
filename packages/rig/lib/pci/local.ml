@@ -250,40 +250,38 @@ let give_back t s =
   if stopped then Sysmem.close s;
   stopped
 
-(* The functions processes hold physically, with the process that took each.
-   VFIO stops a function's DMA when its files close, at release or at exit;
-   closing a physical take's files stops nothing, so this library does, before
-   the memory the function reaches goes back to the system: then the memory
-   files that list no function go. A child of fork inherits the list, and acts
-   on none of it. The exit handler is registered when the library loads, before
-   a driver above it registers its own, so it runs after theirs: a driver stops
-   its GPU while it still reaches memory. It turns every function's bus
-   mastering off before it gives any back, since one function may write
-   memory another's take holds, such as a network adapter writing a GPU's
-   memory through its BAR (Memory.bus). The memory stays mapped, since other
-   domains may read it until the process ends. It is a list in an atomic, so
-   that a child of fork meets no held lock. An exit from a callback inside a
-   lock may hold a lock the handler takes: that take raises, the handler prints
-   it, and goes on with the other functions. *)
-let physical = Atomic.make []
-let hold t = update physical (List.cons (Unix.getpid (), t))
-let unhold t = update physical (List.filter (fun (_, t') -> t' != t))
+(* The functions the process holds physically. VFIO stops a function's DMA when
+   its files close, at release or at exit; closing a physical take's files stops
+   nothing, so this library does, before the memory the function reaches goes
+   back to the system: then the memory files that list no function go. None
+   crosses a fork: a child stops none of its parent's. The exit handler is
+   registered when the library loads, before a driver above it registers its
+   own, so it runs after theirs: a driver stops its GPU while it still reaches
+   memory. It turns every function's bus mastering off before it gives any back,
+   since one function may write memory another's take holds, such as a network
+   adapter writing a GPU's memory through its BAR (Memory.bus). The memory stays
+   mapped, since other domains may read it until the process ends. An exit from
+   a callback inside a lock may hold a lock the handler takes: that take raises,
+   the handler prints it, and goes on with the other functions. *)
+let physical = Per_process.make (fun _ -> Atomic.make [])
+let hold t = update (Per_process.get physical) (List.cons t)
+
+let unhold t =
+  update (Per_process.get physical) (List.filter (fun t' -> t' != t))
 
 let release_all () =
-  let pid = Unix.getpid () in
-  let each f (owner, t) =
-    if owner = pid then
-      try f t
-      with e ->
-        prerr_endline
-          (strf "releasing %s at exit: %s" t.bus (Printexc.to_string e))
+  let each f t =
+    try f t
+    with e ->
+      prerr_endline
+        (strf "releasing %s at exit: %s" t.bus (Printexc.to_string e))
   in
   let give_back t =
     match t.way with
     | Physical_take s -> ignore (give_back t s : bool)
     | Iommu_take _ -> ()
   in
-  let held = Atomic.get physical in
+  let held = Atomic.get (Per_process.get physical) in
   List.iter (each stop_dma) held;
   List.iter (each give_back) held;
   try Sysmem.exit ()
