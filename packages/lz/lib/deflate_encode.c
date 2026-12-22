@@ -31,10 +31,10 @@
    all input at once: it parses the caller's buffer in place.
 
    A streaming encoder copies its input into [win] and keeps the bytes of
-   the block not yet written, the last 32 KiB and the lookahead; the
-   whole-buffer one reads the caller's buffer. A block is written whole in
-   one call, after a check that it fits: a block that does not is kept and
-   written by the next call. */
+   the block not yet ended, the last 32 KiB and the lookahead; the
+   whole-buffer one reads the caller's buffer. A block is written whole
+   where it ends, after a check that it fits, which a step's blocks always
+   do (STEP_DATA). */
 
 #include "deflate_enc.h"
 
@@ -1055,15 +1055,12 @@ struct lz_deflate_tables {
   enum lz_wrap wrap;
   uint8_t parser;
   uint32_t depth, nice;
-  size_t pass, soft, seqmax;
-  bool stream;
+  size_t soft, seqmax;
   bool generic; /* the matchfinder rebases with the generic loop */
 
   /* The stream: its phase, checksum and length. */
-  bool begun;    /* the header is written */
-  bool finished; /* the final block is written */
-  bool done;     /* the trailer is written: the next call restarts */
-  bool ready;    /* the matchfinder is set up */
+  bool begun; /* the header is written */
+  bool ready; /* the matchfinder is set up */
   uint32_t check;
   uint64_t total;
   uint64_t bits; /* bits of the last partial byte */
@@ -1079,10 +1076,7 @@ struct lz_deflate_tables {
   size_t base;   /* the matchfinder's base */
   size_t block;  /* the open block's first byte */
   size_t recalc; /* where the lazy parsers next revise [min_len] */
-  size_t told;   /* where the parse's reported work ends (lz.h) */
   bool open;     /* a block is open */
-  bool held;     /* it has ended and waits to be written */
-  bool held_final;
   uint32_t min_len;
   uint32_t h[2];
   size_t nseq;
@@ -1121,6 +1115,17 @@ size_t lz_deflate_enc_mem(int level) {
   return window_at(parser, seq_store(parser)) + window_size(level);
 }
 
+/* [restart e] readies [e] for a new stream. */
+static void restart(struct lz_deflate_tables *e) {
+  e->begun = e->ready = e->open = false;
+  e->check = e->wrap == LZ_ZLIB ? 1 : 0;
+  e->total = 0;
+  e->bits = 0;
+  e->nbits = 0;
+  e->fill = 0;
+  e->pos = e->base = 0;
+}
+
 /* [create st n] allocates [st]'s tables for a stream, or for an encode of
    [n] bytes. Those hold at most [n / MIN_MATCH] matches, so a store of
    one more never fills: it ends no block that a full store would not. */
@@ -1146,29 +1151,15 @@ static struct lz_deflate_tables *create(const struct lz_deflate_enc *st,
   e->parser = parser;
   e->depth = levels[level].depth;
   e->nice = levels[level].nice;
-  e->pass = PASSTHROUGH(level);
   e->soft = soft;
   e->seqmax = seqmax;
-  e->stream = stream;
   e->generic = st->generic;
   e->mf = m + at_mf;
   e->seqs = (struct seq *)(m + at_seq);
   e->win = stream ? m + at_win : NULL;
   e->cap = cap;
-  e->check = wrap == LZ_ZLIB ? 1 : 0;
+  restart(e);
   return e;
-}
-
-static void restart(struct lz_deflate_tables *e) {
-  e->begun = e->finished = e->done = e->ready = false;
-  e->check = e->wrap == LZ_ZLIB ? 1 : 0;
-  e->total = 0;
-  e->bits = 0;
-  e->nbits = 0;
-  e->fill = 0;
-  e->pos = e->base = e->block = e->recalc = e->told = 0;
-  e->open = e->held = e->held_final = false;
-  e->nseq = 0;
 }
 
 /* Block statistics */
@@ -1255,7 +1246,8 @@ static uint32_t revise_min_len(const uint32_t *f, uint32_t depth) {
    [parse e buf end last] parses items from [e->pos] over [buf], whose
    bytes run to [end]; [last] says the input ends there. It returns
    BLOCK_END when the open block ends, at an item boundary, and NEED_MORE
-   when the next item needs bytes past [end]. */
+   when the next item needs bytes past [end]: it has then parsed every
+   item that begins at least LOOKAHEAD bytes before [end]. */
 
 enum { NEED_MORE, BLOCK_END };
 
@@ -1729,6 +1721,25 @@ static uint32_t checksum(enum lz_wrap wrap, uint32_t check, const uint8_t *p,
   return check;
 }
 
+/* [blocks e o buf end last] parses [buf], whose bytes run to [end], and
+   writes each block to [o] as it ends. It is LZ_DONE once the final block
+   is written, which only [last] allows, LZ_NEED_INPUT when the next item
+   needs bytes past [end], and LZ_NEED_OUTPUT when a block does not fit
+   [o]. */
+static enum lz_status blocks(struct lz_deflate_tables *e, struct out *o,
+                             const uint8_t *buf, size_t end, bool last) {
+  while (parse(e, buf, end, last) == BLOCK_END) {
+    bool final = last && e->pos == end;
+    e->b.freq[EOB]++;
+    if (!write_block(&e->b, o, buf + e->block, e->pos - e->block, e->seqs,
+                     final))
+      return LZ_NEED_OUTPUT;
+    e->open = false;
+    if (final) return LZ_DONE;
+  }
+  return LZ_NEED_INPUT;
+}
+
 /* [finish o wrap check total] writes the last partial byte and the
    trailer, or is false when they do not fit. */
 static bool finish(struct out *o, enum lz_wrap wrap, uint32_t check,
@@ -1787,18 +1798,9 @@ static enum lz_status whole(struct lz_deflate_enc *st, struct lz_io *io,
   if (st->t == NULL) st->t = create(st, n);
   struct lz_deflate_tables *e = st->t;
   if (e == NULL) return lz_fail(err, LZ_NOMEM, 0, NULL);
-  const uint8_t *buf = io->src;
-  for (;;) {
-    parse(e, buf, n, true);
-    bool final = e->pos == n;
-    e->b.freq[EOB]++;
-    if (!write_block(&e->b, &o, buf + e->block, e->pos - e->block, e->seqs,
-                     final))
-      return LZ_NEED_OUTPUT;
-    e->open = false;
-    if (final) break;
-  }
-  if (!finish(&o, st->wrap, check, n)) return LZ_NEED_OUTPUT;
+  if (blocks(e, &o, io->src, n, true) != LZ_DONE ||
+      !finish(&o, st->wrap, check, n))
+    return LZ_NEED_OUTPUT;
   io->consumed = n;
   io->produced = (size_t)(o.p - io->dst);
   return LZ_DONE;
@@ -1818,107 +1820,60 @@ static void slide(struct lz_deflate_tables *e) {
   e->base -= keep;
   e->block -= keep;
   e->recalc -= keep;
-  e->told = e->told > keep ? e->told - keep : 0;
 }
 
-/* [tell e w last] reports the bytes the next parse covers that no parse
-   has reported: up to the input's end under [last], else up to
-   LOOKAHEAD before it ([parse]). A parse that ends a block stops early,
-   and the next covers the rest. */
+/* [take e src n] copies the [n] bytes at [src] into the window, which has
+   room for a step's quota past what it keeps. */
+static void take(struct lz_deflate_tables *e, const uint8_t *src, size_t n) {
+  if (e->cap - e->fill < n) slide(e);
+  memcpy(e->win + e->fill, src, n);
+  e->check = checksum(e->wrap, e->check, src, n);
+  e->total += n;
+  e->fill += n;
+}
+
+/* [tell e w last] reports the bytes this step's parse covers: up to the
+   input's end under [last], else up to LOOKAHEAD before it ([parse]). */
 static void tell(struct lz_deflate_tables *e, struct lz_work *w, bool last) {
   size_t stop = last                    ? e->fill
                 : e->fill >= LOOKAHEAD ? e->fill - LOOKAHEAD + 1
                                         : 0;
-  size_t from = e->pos > e->told ? e->pos : e->told;
-  if (stop <= from) return;
-  e->told = stop;
-  lz_did(w, stop - from);
+  if (stop > e->pos) lz_did(w, stop - e->pos);
 }
 
-/* [take e src n] copies what fits of the [n] bytes at [src] into the
-   window, and is their count. */
-static size_t take(struct lz_deflate_tables *e, const uint8_t *src,
-                   size_t n) {
-  if (e->cap - e->fill < n) slide(e);
-  size_t k = e->cap - e->fill;
-  if (k > n) k = n;
-  memcpy(e->win + e->fill, src, k);
-  e->check = checksum(e->wrap, e->check, src, k);
-  e->total += k;
-  e->fill += k;
-  return k;
-}
-
+/* A step: take the input, write the blocks that end in it, and with
+   [last] the final block and the trailer. What it writes fits its run
+   (STEP_DATA), so no write here is checked. */
 static enum lz_status step(struct lz_deflate_enc *st, struct lz_io *io,
                            bool last, struct lz_error *err) {
   if (st->t == NULL) st->t = create(st, 0);
   struct lz_deflate_tables *e = st->t;
   if (e == NULL) return lz_fail(err, LZ_NOMEM, 0, NULL);
-  if (e->done) restart(e);
 
-  struct out o = {io->dst + io->produced, io->dst + io->dst_cap, e->bits,
-                  e->nbits};
-  enum lz_status s;
+  struct out o = {io->dst, io->dst + io->dst_cap, e->bits, e->nbits};
   if (!e->begun) {
-    size_t hs = header_size(e->wrap);
-    if ((size_t)(o.end - o.p) < hs) {
-      s = LZ_NEED_OUTPUT;
-      goto out;
-    }
     write_header(e->wrap, st->level, o.p);
-    o.p += hs;
+    o.p += header_size(e->wrap);
     e->begun = true;
   }
+  take(e, io->src, io->src_len);
+  io->consumed = io->src_len;
 
-  for (;;) {
-    if (e->held) {
-      size_t len = e->pos - e->block;
-      if (!write_block(&e->b, &o, e->win + e->block, len, e->seqs,
-                       e->held_final)) {
-        s = LZ_NEED_OUTPUT;
-        goto out;
-      }
-      e->held = false;
-      e->open = false;
-      e->finished = e->held_final;
-    }
-    if (e->finished) {
-      if (!finish(&o, e->wrap, e->check, e->total)) {
-        s = LZ_NEED_OUTPUT;
-        goto out;
-      }
-      e->done = true;
-      s = LZ_DONE;
-      goto out;
-    }
-    if (io->consumed < io->src_len)
-      io->consumed +=
-          take(e, io->src + io->consumed, io->src_len - io->consumed);
-    bool fin = last && io->consumed == io->src_len;
-
-    if (fin && e->total <= e->pass) {
-      literals(&e->b, e->win, e->fill, e->seqs);
-      e->open = true;
-      e->block = 0;
-      e->pos = e->fill;
-      e->held = e->held_final = true;
-      continue;
-    }
-    tell(e, io->work, fin);
-    if (parse(e, e->win, e->fill, fin) == BLOCK_END) {
-      e->b.freq[EOB]++;
-      e->held = true;
-      e->held_final = fin && e->pos == e->fill;
-      continue;
-    }
-    if (io->consumed < io->src_len) continue;
-    s = LZ_NEED_INPUT;
-    goto out;
+  enum lz_status s;
+  if (last && e->total <= PASSTHROUGH(st->level)) {
+    literals(&e->b, e->win, e->fill, e->seqs);
+    write_block(&e->b, &o, e->win, e->fill, e->seqs, true);
+    s = LZ_DONE;
+  } else {
+    tell(e, io->work, last);
+    s = blocks(e, &o, e->win, e->fill, last);
   }
-out:
+  if (s == LZ_DONE) finish(&o, e->wrap, e->check, e->total);
+
   io->produced = (size_t)(o.p - io->dst);
   e->bits = o.bits;
   e->nbits = o.n;
+  if (s == LZ_DONE) restart(e);
   return s;
 }
 
