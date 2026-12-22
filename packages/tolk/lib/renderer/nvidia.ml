@@ -342,7 +342,12 @@ let join_nearest ~waiter groups =
 
    The two groups to join are those waited for nearest to each other, so that
    little waits for a line it does not need, and raised for the same, so that a
-   wait for sources never waits for a result. *)
+   wait for sources never waits for a result.
+
+   Of seven loads, each then read in turn, the last makes a seventh group. Any
+   two in turn are waited for as near to each other, and the first two share a
+   counter, so that the last takes the one left. The first reader then waits for
+   both loads, and the second for nothing. *)
 let group waits =
   let waiters = Hashtbl.create 64 in
   let await at (w : Settle.wait) =
@@ -675,7 +680,7 @@ module Make () : S = struct
   let rc = c ()
   let pd = operand Pd [ (81, 3) ]
   let p at = operand P [ (at, 3) ]
-  let bits ?(at = 32) n = operand (Bits n) [ (at, n) ]
+  let immediate ?(at = 32) n = operand (Bits n) [ (at, n) ]
   let offset = operand (Signed 24) [ (40, 24) ]
 
   (* The guard that lets every thread run the instruction, and one that asks a
@@ -707,26 +712,30 @@ module Make () : S = struct
      An instruction of two or three sources takes one of them from a register,
      an immediate of 32 bits or the constants of the kernel. One that is no
      register stands in bits 32 to 63 wherever it is in the text, and the
-     register that stood there moves to 64. *)
+     register that stood there moves to 64.
+
+     The selection reads the constants by [mov], and by the [imad.wide] that
+     adds an index to a parameter. The other rows of a constant are there to
+     read what NVIDIA's compiler writes. *)
 
   type source = Reg | Imm | Const
 
   let sources = [ Reg; Imm; Const ]
-  let constant = operand Constant [ (38, 16) ]
-  let word = bits 32
+  let from_constants = operand Constant [ (38, 16) ]
+  let word = immediate 32
 
   (* The second of two, with the bits 9 to 11 of the opcode. *)
   let second ?(word = word) = function
     | Reg -> (0x200, rb)
     | Imm -> (0x800, word)
-    | Const -> (0xa00, constant)
+    | Const -> (0xa00, from_constants)
 
   (* The same, of an instruction that would take it as the third, and reads it
      by the third slot. *)
   let as_third ?(register = r ~slot:2 32) ?(word = word) = function
     | Reg -> (0x200, register)
     | Imm -> (0x400, word)
-    | Const -> (0x600, constant)
+    | Const -> (0x600, from_constants)
 
   (* The second and the third of three, and which of the two is no register. *)
   type sources = Registers | Second of source | Third of source
@@ -739,9 +748,9 @@ module Make () : S = struct
     function
     | Registers | Second Reg | Third Reg -> (0x200, rb, c ?units ())
     | Second Imm -> (0x800, word, c ?units ())
-    | Second Const -> (0xa00, constant, c ?units ())
+    | Second Const -> (0xa00, from_constants, c ?units ())
     | Third Imm -> (0x400, moved, word)
-    | Third Const -> (0x600, moved, constant)
+    | Third Const -> (0x600, moved, from_constants)
 
   (* Which sources are negated, each by the bit that its place has: 72 for the
      first, 63 for what stands at 32 and 75 at 64. An immediate has none. *)
@@ -834,7 +843,7 @@ module Make () : S = struct
         let form, b = second s in
         row "lop3" Alu (form lor 0x012)
           [ no_result 81; is_false 87 ]
-          [ rd (); ra; b; rc; bits 8 ~at:72 ])
+          [ rd (); ra; b; rc; immediate 8 ~at:72 ])
 
   (* [d, low, count, high] shifts the 64 bits of the two registers and keeps the
      half written. A count past the type's width shifts every bit out. By the
@@ -869,7 +878,7 @@ module Make () : S = struct
 
   (* [d, a, places, b]: each byte of [d], from the lowest, is the byte of the
      eight of [a], then [b], that four bits of [places] number. *)
-  let prmt = row "prmt" Alu 0x816 [] [ rd (); ra; bits 16; rc ]
+  let prmt = row "prmt" Alu 0x816 [] [ rd (); ra; immediate 16; rc ]
 
   (* Predicates
 
@@ -1022,24 +1031,24 @@ module Make () : S = struct
   let low_a = field 74 2 2
   let low_b = field 60 2 2
   let low_c = field 81 2 2
-  let halves = operand Halves [ (32, 32) ]
+  let in_halves = operand Halves [ (32, 32) ]
 
   let hadd2 =
     family [ Reg; Imm ] (fun s ->
-        let form, b = as_third ~word:halves s in
+        let form, b = as_third ~word:in_halves s in
         let low = if s = Reg then [ low_a; low_b ] else [ low_a ] in
         row "hadd2" Half (form lor 0x030) low
           [ rd (); ra; b; signs [ ("a", ra); ("b", b) ] ])
 
   let hmul2 =
     family [ Reg; Imm ] (fun s ->
-        let form, b = second ~word:halves s in
+        let form, b = second ~word:in_halves s in
         let low = if s = Reg then [ low_a; low_b ] else [ low_a ] in
         row "hmul2" Half (form lor 0x032) low [ rd (); ra; b ])
 
   let hfma2 mnemonic fixed =
     family [ Registers; Second Imm; Third Imm ] (fun s ->
-        let form, b, c = second_and_third ~word:halves s in
+        let form, b, c = second_and_third ~word:in_halves s in
         let low = if s = Registers then [ low_b ] else [] in
         (* A half at 64 has its sign at 84. *)
         let place = if s = Third Imm then "b" else "c" in
@@ -1130,8 +1139,8 @@ module Make () : S = struct
 
   type width = U8 | S8 | U16 | S16 | B32 | B64 | B128
 
-  let loaded = [ U8; S8; U16; S16; B32; B64; B128 ]
-  let stored = [ U8; U16; B32; B64; B128 ]
+  let load_widths = [ U8; S8; U16; S16; B32; B64; B128 ]
+  let store_widths = [ U8; U16; B32; B64; B128 ]
 
   let width = function
     | U8 -> ("u8", 0, 1)
@@ -1144,7 +1153,7 @@ module Make () : S = struct
 
   let load mnemonic opcode fixed address =
     family
-      (pairs loaded [ false; true ])
+      (pairs load_widths [ false; true ])
       (fun (w, guarded) ->
         let name, code, units = width w in
         row ~tied:guarded ~guarded
@@ -1154,7 +1163,7 @@ module Make () : S = struct
 
   let store mnemonic opcode fixed address =
     family
-      (pairs stored [ false; true ])
+      (pairs store_widths [ false; true ])
       (fun (w, guarded) ->
         let name, code, units = width w in
         row ~guarded
@@ -1417,14 +1426,14 @@ module Make () : S = struct
   let by_name = Lines.by_name rows
   let row_of = Lines.row_of by_name
   let ins = Lines.ins
-  let form = Lines.of_width
+  let of_width = Lines.of_width
   let none = imm 0
   let as_is = none (* no source negated *)
   let join dt n us = Isa.join dt ~reg:(Isa.one_of (runs n)) us
 
   (* The bits [32 * k] to [32 * k + 31] of [v], with their sign. *)
   let half k v = Int64.(shift_right (shift_left v (32 - (32 * k))) 32)
-  let constant v = ins Dtype.Uint32 (form Imm mov) [ imm64 v ]
+  let constant v = ins Dtype.Uint32 (of_width Imm mov) [ imm64 v ]
 
   (* The constant [v] of type [dt]. *)
   let constant_of dt v =
@@ -1467,6 +1476,24 @@ module Make () : S = struct
     | (Reg, b), (_, c) -> (Third Imm, b, c)
     | _, (_, c) -> (Third Imm, general b, c)
 
+  (* The bits of three sources by which [lop3] and [plop3] name a table. *)
+  let both = 0xc0
+  let either = 0xfc
+  let first = 0xf0
+  let one_alone = 0x3c
+  let alike = 0xc3
+  let second_alone = 0x0c
+  let chosen = 0xca
+  let logic dt table a (s, b) = ins dt (of_width s lop3) [ a; b; rz; imm table ]
+
+  (* The number by which a comparison of integers tells that they differ. *)
+  let differ = 5
+  let from_zero = [ none; imm differ ]
+  let not_zero x = ins Dtype.Bool (of_width (false, Imm) isetp) (x :: from_zero)
+
+  let of_bool p =
+    ins Dtype.Uint32 (of_width Reg iadd_carried) [ rz; rz; p; as_is ]
+
   (* 64 bits
 
      The halves of a value are its two registers, the low one first. *)
@@ -1483,13 +1510,11 @@ module Make () : S = struct
     let dt = dtype x and x' = general x in
     if is_ungated_load x || bits dt >= 32 then x'
     else if signed dt then ins Dtype.Int32 sgxt [ x'; imm (bits dt) ]
-    else
-      let mask = imm ((1 lsl bits dt) - 1) in
-      ins Dtype.Uint32 (form Imm lop3) [ x'; mask; rz; imm 0xc0 ]
+    else logic Dtype.Uint32 both x' (Imm, imm ((1 lsl bits dt) - 1))
 
   let shift dt mnemonic low count high =
     let s, count = count in
-    ins dt (form (mnemonic, s) shf) [ low; count; high ]
+    ins dt (of_width (mnemonic, s) shf) [ low; count; high ]
 
   let sign_of x = shift Dtype.Int32 "shf.r.s32.hi" rz (Imm, imm 31) x
 
@@ -1525,6 +1550,9 @@ module Make () : S = struct
     | Op.Shr, [ y; k ] when literal k = Some 32L -> snd (halves y)
     | _ -> fst (halves x)
 
+  (* The integer [x] in 32 bits: the low ones of 64. *)
+  let in_word x = if bits (dtype x) = 64 then low x else extended x
+
   (* A sum of 64 bits, or a difference: the high half takes the low one's
      carry. *)
   let sum64 dt ~negated a b =
@@ -1537,10 +1565,12 @@ module Make () : S = struct
     in
     let signs = imm (if negated then 2 else 0) in
     let regs = [ Isa.one_of general_file; Isa.one_of predicate_file ] in
-    let low = ins ~regs Dtype.Uint32 (form sl iadd_carry) [ al; bl; signs ] in
+    let low =
+      ins ~regs Dtype.Uint32 (of_width sl iadd_carry) [ al; bl; signs ]
+    in
     let carry = Isa.result low 1 in
     let high =
-      ins Dtype.Uint32 (form sh iadd_carried) [ ah; bh; carry; signs ]
+      ins Dtype.Uint32 (of_width sh iadd_carried) [ ah; bh; carry; signs ]
     in
     of_halves dt (low, high)
 
@@ -1555,7 +1585,7 @@ module Make () : S = struct
 
   (* Constants are read by words. *)
   let of_constants dt at =
-    let word at = ins Dtype.Uint32 (form Const mov) [ imm at ] in
+    let word at = ins Dtype.Uint32 (of_width Const mov) [ imm at ] in
     if bits dt = 64 then join dt 2 [ word at; word (at + 4) ]
     else
       let whole = word (at land -4) and past = 8 * (at land 3) in
@@ -1564,9 +1594,7 @@ module Make () : S = struct
         else shift Dtype.Uint32 "shf.r.u32.hi" rz (Imm, imm past) whole
       in
       if Dtype.is_bool dt then
-        let byte = [ x; imm 0xff; rz; imm 0xc0 ] in
-        let byte = ins Dtype.Uint32 (form Imm lop3) byte in
-        ins Dtype.Bool (form (false, Imm) isetp) [ byte; none; imm 5 ]
+        not_zero (logic Dtype.Uint32 both x (Imm, imm 0xff))
       else x
 
   (* What selection reads of the kernel: where its parameters and its shared
@@ -1610,7 +1638,7 @@ module Make () : S = struct
       else
         let index = Option.value (Gpu.narrower index) ~default:index in
         let i = extended index in
-        let wide s = form (signed (dtype index), s) imad_wide in
+        let wide s = of_width (signed (dtype index), s) imad_wide in
         if is Op.Param base then
           let scale = constant (Int64.of_int scale) in
           ins Dtype.Uint64 (wide (Third Const))
@@ -1628,11 +1656,11 @@ module Make () : S = struct
      bits. *)
   let near loads stores =
     let scaled base scale index =
-      let i = if bits (dtype index) = 64 then low index else extended index in
-      ins Dtype.Uint32 (form (Second Imm) imad) [ i; imm scale; base ]
+      let row = of_width (Second Imm) imad in
+      ins Dtype.Uint32 row [ in_word index; imm scale; base ]
     in
     let moved base n =
-      ins Dtype.Uint32 (form Imm iadd3) [ base; imm64 n; rz; as_is ]
+      ins Dtype.Uint32 (of_width Imm iadd3) [ base; imm64 n; rz; as_is ]
     in
     { loads; stores; scaled; moved }
 
@@ -1681,9 +1709,6 @@ module Make () : S = struct
     | 64 -> B64
     | 128 -> B128
     | _ -> invalid_arg (strf "an access of %d bits" b)
-
-  let not_zero x = ins Dtype.Bool (form (false, Imm) isetp) [ x; none; imm 5 ]
-  let of_bool p = ins Dtype.Uint32 (form Reg iadd_carried) [ rz; rz; p; as_is ]
 
   (* The bytes [places] of [a] and [b] ({!prmt}). *)
   let bytes_of a places b = ins Dtype.Uint32 prmt [ a; imm places; b ]
@@ -1739,9 +1764,9 @@ module Make () : S = struct
           match Ops.src u with
           | [ _; alt; gate ] ->
               ins dt'
-                (form (w, true) loads)
+                (of_width (w, true) loads)
                 ((alternative u alt :: from) @ [ none; general gate ])
-          | _ -> ins dt' (form (w, false) loads) from
+          | _ -> ins dt' (of_width (w, false) loads) from
         in
         if Dtype.is_bool dt then not_zero x else x
 
@@ -1753,7 +1778,7 @@ module Make () : S = struct
       match Ops.src from with [ _; _; gate ] -> general gate | _ -> holds
     in
     ins Dtype.Void
-      (form (access ~is_signed:false (8 * bytes)) ldgsts)
+      (of_width (access ~is_signed:false (8 * bytes)) ldgsts)
       [ into; imm64 past; source; imm64 disp; gate ]
 
   let stored_value places at x gates =
@@ -1772,7 +1797,7 @@ module Make () : S = struct
         let guard =
           match gates with [] -> [] | gate :: _ -> [ none; general gate ]
         in
-        ins Dtype.Void (form (w, guard <> []) stores) (into @ guard)
+        ins Dtype.Void (of_width (w, guard <> []) stores) (into @ guard)
 
   let stored places u =
     let at = nth u 0 and x = nth u 1 in
@@ -1802,15 +1827,6 @@ module Make () : S = struct
 
   (* Integers *)
 
-  (* The bits of three sources by which [lop3] and [plop3] name a table. *)
-  let both = 0xc0
-  let either = 0xfc
-  let one_alone = 0x3c
-  let alike = 0xc3
-  let second_alone = 0x0c
-  let chosen = 0xca
-  let logic dt table a (s, b) = ins dt (form s lop3) [ a; b; rz; imm table ]
-
   (* A half of a constant often leaves the other operand's as it is. *)
   let logic_half table a ((s, b) as source) =
     let zeros = s = Reg && b == rz
@@ -1825,22 +1841,21 @@ module Make () : S = struct
 
   let product64 dt a b =
     let wide is_signed a b =
-      ins dt (form (is_signed, Registers) imad_wide) [ a; b; rz ]
+      ins dt (of_width (is_signed, Registers) imad_wide) [ a; b; rz ]
     in
     match Gpu.factors a b with
     | Some (is_signed, a, b) -> wide is_signed (extended a) (extended b)
     | None ->
         let al, ah = halves a and bl, bh = halves b in
         let lows = wide false al bl in
-        let add a b c = ins Dtype.Uint32 (form Registers imad) [ a; b; c ] in
+        let add a b c =
+          ins Dtype.Uint32 (of_width Registers imad) [ a; b; c ]
+        in
         let high = add al bh (Isa.part lows 1) in
         of_halves dt (Isa.part lows 0, add ah bl high)
 
   let count k =
-    match literal k with
-    | Some v -> (Imm, imm64 v)
-    | None when bits (dtype k) = 64 -> (Reg, low k)
-    | None -> (Reg, extended k)
+    match literal k with Some v -> (Imm, imm64 v) | None -> (Reg, in_word k)
 
   (* How far past a half a constant count of a shift goes. *)
   let past_half k =
@@ -1898,7 +1913,7 @@ module Make () : S = struct
     let b () = nth u 1 in
     let sum a b =
       let s, b = source b in
-      ins dt (form s iadd3) [ general a; b; rz; as_is ]
+      ins dt (of_width s iadd3) [ general a; b; rz; as_is ]
     in
     let combined table =
       let a, b = constant_last a (b ()) in
@@ -1914,17 +1929,17 @@ module Make () : S = struct
             Some (sum a (Ops.cconst dt (`Int (Bigint.of_int64 (Int64.neg v)))))
         | None ->
             let srcs = [ general a; general (b ()); rz; imm 2 ] in
-            Some (ins dt (form Reg iadd3) srcs))
-    | Op.Neg -> Some (ins dt (form Reg iadd3) [ rz; general a; rz; imm 2 ])
+            Some (ins dt (of_width Reg iadd3) srcs))
+    | Op.Neg -> Some (ins dt (of_width Reg iadd3) [ rz; general a; rz; imm 2 ])
     | Op.Mul ->
         let a, b = constant_last a (b ()) in
         let s, b = source b in
         let s = if s = Reg then Registers else Second s in
-        Some (ins dt (form s imad) [ general a; b; rz ])
+        Some (ins dt (of_width s imad) [ general a; b; rz ])
     | Op.Mulacc ->
         let a, b = constant_last a (b ()) in
         let s, b, c = two_sources source b (nth u 2) in
-        Some (ins dt (form s imad) [ general a; b; c ])
+        Some (ins dt (of_width s imad) [ general a; b; c ])
     | Op.And -> combined both
     | Op.Or -> combined either
     | Op.Xor -> combined one_alone
@@ -1970,13 +1985,13 @@ module Make () : S = struct
   let float_sum source family dt ~negated a b =
     let a, b = if negated then (a, b) else constant_last a b in
     let s, b = if negated then (Reg, general b) else source b in
-    ins dt (form s family)
+    ins dt (of_width s family)
       [ general a; b; (if negated then negated_second else as_is) ]
 
   let float_product source family dt a b =
     let a, b = constant_last a b in
     let s, b = source b in
-    ins dt (form s family) [ general a; b ]
+    ins dt (of_width s family) [ general a; b ]
 
   (* The row changes the sign of the product and of [c], but none of an
      immediate, whose operand is then negated before. *)
@@ -1985,7 +2000,7 @@ module Make () : S = struct
       let a, b = constant_last a b in
       let s, b, c = two_sources source b c in
       Option.map
-        (fun signs -> ins dt (form s family) [ general a; b; c; imm signs ])
+        (fun signs -> ins dt (of_width s family) [ general a; b; c; imm signs ])
         (signs s)
     in
     let (product, addend), operands = Selection.multiply_add u in
@@ -2017,7 +2032,7 @@ module Make () : S = struct
     let a = nth u 0 and dt = Dtype.Bfloat16 in
     let sum signs =
       let srcs = [ general a; bf16_one; general (nth u 1); imm signs ] in
-      Some (ins dt (form (Second Imm) hfma2_bf16) srcs)
+      Some (ins dt (of_width (Second Imm) hfma2_bf16) srcs)
     in
     match Ops.op u with
     | Op.Add -> sum 0
@@ -2026,7 +2041,7 @@ module Make () : S = struct
         let srcs =
           [ general a; general (nth u 1); half_negative_zero; as_is ]
         in
-        Some (ins dt (form (Third Imm) hfma2_bf16) srcs)
+        Some (ins dt (of_width (Third Imm) hfma2_bf16) srcs)
     | Op.Mulacc -> float_mulacc source16 hfma2_bf16 dt u
     | _ -> None
 
@@ -2035,7 +2050,7 @@ module Make () : S = struct
     if bits dt = 16 then
       let wide = Ops.cast x Dtype.Float32 in
       Some (Ops.cast (Ops.alu wide Op.Trunc []) dt)
-    else Some (ins dt (form (bits dt) trunc) [ general x ])
+    else Some (ins dt (of_width (bits dt) trunc) [ general x ])
 
   let on_float u =
     match (Ops.op u, dtype u) with
@@ -2057,7 +2072,7 @@ module Make () : S = struct
   let comparison ~of_floats = function
     | Op.Cmplt -> 1
     | Op.Cmpeq -> 2
-    | _ -> if of_floats then 13 else 5
+    | _ -> if of_floats then 13 else differ
 
   let how u =
     let of_floats = Dtype.is_float (Selection.compared u) in
@@ -2070,16 +2085,16 @@ module Make () : S = struct
     match Selection.compared u with
     | Dtype.Float32 ->
         let s, b = source b in
-        let joined join = form (join, s) fsetp_joined in
-        Some (form s fsetp, joined, [ general a; b ])
+        let joined join = of_width (join, s) fsetp_joined in
+        Some (of_width s fsetp, joined, [ general a; b ])
     | dt when Dtype.is_int dt && bits dt < 64 ->
         let s, b =
           match literal b with
           | Some _ -> source (Selection.wide b)
           | None -> (Reg, extended b)
         in
-        let joined join = form (join, (signed dt, s)) isetp_joined in
-        Some (form (signed dt, s) isetp, joined, [ extended a; b ])
+        let joined join = of_width (join, (signed dt, s)) isetp_joined in
+        Some (of_width (signed dt, s) isetp, joined, [ extended a; b ])
     | _ -> None
 
   let compared u =
@@ -2091,15 +2106,15 @@ module Make () : S = struct
     | Dtype.Bool -> on_booleans u
     | Float64 ->
         let s, b = source64 b in
-        of_ (form s dsetp) [ general a; b ]
+        of_ (of_width s dsetp) [ general a; b ]
     | Float16 -> of_ hsetp2 [ general a; general b ]
     | Bfloat16 ->
         let wide x = Ops.cast x Dtype.Float32 in
         Some (Ops.alu (wide a) (Ops.op u) [ wide b ])
     | _ when bits dt = 64 ->
         let al, ah = halves a and (sl, bl), (sh, bh) = half_sources b in
-        let low = ins Dtype.Bool (form (false, sl) isetp) [ al; bl; cmp ] in
-        of_ (form (signed dt, sh) isetp_ex) [ ah; bh; low ]
+        let low = ins Dtype.Bool (of_width (false, sl) isetp) [ al; bl; cmp ] in
+        of_ (of_width (signed dt, sh) isetp_ex) [ ah; bh; low ]
     | _ -> Option.bind (in_32_bits u) (fun (row, _, sides) -> of_ row sides)
 
   (* Both or either of two booleans, by the compare that computes one of them
@@ -2124,7 +2139,7 @@ module Make () : S = struct
   let selected u =
     let dt = dtype u in
     let c = general (nth u 0) and a = nth u 1 and b = nth u 2 in
-    let choose dt a (s, b) = ins dt (form s sel) [ a; b; c ] in
+    let choose dt a (s, b) = ins dt (of_width s sel) [ a; b; c ] in
     if Dtype.is_bool dt then
       ins dt plop3 [ c; general a; general b; imm chosen ]
     else if bits dt = 64 then of_halves dt (on_halves (choose Dtype.Uint32) a b)
@@ -2151,16 +2166,16 @@ module Make () : S = struct
     | false, false -> if w > wx then extended x else low x
     | false, true ->
         let x = if wx = 64 then general x else extended x in
-        ins dt (form (w, (signed dx, max 32 wx)) i2f) [ x ]
+        ins dt (of_width (w, (signed dx, max 32 wx)) i2f) [ x ]
     | true, false when w < 32 -> through Dtype.Int32
-    | true, false -> ins dt (form ((signed dt, w), wx) f2i) [ general x ]
+    | true, false -> ins dt (of_width ((signed dt, w), wx) f2i) [ general x ]
     | true, true -> (
         match (dx, dt) with
         | Dtype.Float16, Dtype.Float32 -> ins dt f32_of_f16 [ general x ]
         | Bfloat16, Float32 -> shift dt "shf.l.u32" (general x) (Imm, imm 16) rz
         | Float32, Float16 -> ins dt f2fp_f16 [ rz; general x ]
         | Float32, Bfloat16 -> ins dt f2fp_bf16 [ rz; general x ]
-        | _ -> ins dt (form (w, wx) f2f) [ general x ])
+        | _ -> ins dt (of_width (w, wx) f2f) [ general x ])
 
   let computed u =
     let dt = dtype u in
@@ -2187,14 +2202,14 @@ module Make () : S = struct
         Option.map (fun u -> (row_of u, Ops.src_without_body u)) computing
       with
       | Some (Some row, srcs) -> (row, srcs)
-      | _ -> (plop3, [ general c; holds; holds; imm 0xf0 ])
+      | _ -> (plop3, [ general c; holds; holds; imm first ])
     in
     ins ~regs:[ test ] Dtype.Void row srcs
 
   (* The jump to [place] where the boolean [c] holds, or where it fails. *)
   let jump ~holds c place =
     let unless = imm (Bool.to_int (not holds)) in
-    ins Dtype.Void (form true bra) [ place; unless; test_of c ]
+    ins Dtype.Void (of_width true bra) [ place; unless; test_of c ]
 
   (* Threads *)
 
@@ -2229,7 +2244,9 @@ module Make () : S = struct
     | Ops.Wmma { dims = 8, 16, k; dtype_in; _ } ->
         let of_factor f =
           let dt = dtype u in
-          ins dt (form ((f, k), bits dt) hmma) (List.map general (Ops.src u))
+          ins dt
+            (of_width ((f, k), bits dt) hmma)
+            (List.map general (Ops.src u))
         in
         Option.map of_factor (factor_of dtype_in)
     | _ -> None
@@ -2291,10 +2308,10 @@ module Make () : S = struct
   let move x r =
     let ins row srcs = ins ~regs:[ r ] (dtype x) row srcs in
     match (is_predicate (Isa.rdef x), is_predicate r) with
-    | false, false -> ins (form Reg mov) [ x ]
-    | true, false -> ins (form Reg iadd_carried) [ rz; rz; x; as_is ]
-    | false, true -> ins (form (false, Imm) isetp) [ x; none; imm 5 ]
-    | true, true -> ins plop3 [ x; holds; holds; imm 0xf0 ]
+    | false, false -> ins (of_width Reg mov) [ x ]
+    | true, false -> ins (of_width Reg iadd_carried) [ rz; rz; x; as_is ]
+    | false, true -> ins (of_width (false, Imm) isetp) (x :: from_zero)
+    | true, true -> ins plop3 [ x; holds; holds; imm first ]
 
   let set : _ Lines.set =
     {
@@ -2316,7 +2333,8 @@ module Make () : S = struct
       reserve = Gpu.reserve;
       frame_address =
         (fun at ->
-          ins Dtype.Uint32 (form Imm iadd3) [ stack_pointer; imm at; rz; as_is ]);
+          ins Dtype.Uint32 (of_width Imm iadd3)
+            [ stack_pointer; imm at; rz; as_is ]);
       move;
     }
 
@@ -2331,10 +2349,12 @@ module Make () : S = struct
   let assign_spill_slot ctx _ = Gpu.reserve ctx 4
 
   let spill at r =
-    ins Dtype.Void (form (B32, false) stl) [ stack_pointer; imm at; r ]
+    ins Dtype.Void (of_width (B32, false) stl) [ stack_pointer; imm at; r ]
 
   let fill at r =
-    ins ~regs:[ r ] (dtype r) (form (B32, false) ldl) [ stack_pointer; imm at ]
+    ins ~regs:[ r ] (dtype r)
+      (of_width (B32, false) ldl)
+      [ stack_pointer; imm at ]
 
   (* The top of a thread's stack is a constant. The frame is below it. *)
   let stack_top = 0x28
@@ -2347,8 +2367,8 @@ module Make () : S = struct
       if bytes = 0 then []
       else
         [
-          into (form Const mov) [ imm stack_top ];
-          into (form Imm iadd3) [ stack_pointer; imm (-bytes); rz; as_is ];
+          into (of_width Const mov) [ imm stack_top ];
+          into (of_width Imm iadd3) [ stack_pointer; imm (-bytes); rz; as_is ];
         ]
     in
     frame @ enter @ lines @ [ ins Dtype.Void exit [ rz ] ]
