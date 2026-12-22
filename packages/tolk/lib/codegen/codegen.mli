@@ -151,7 +151,8 @@ val line_rewrite :
     its sources: each node is rebuilt on the results of its sources, and a rule
     of [m] that matches the rebuilt node gives its result, the node its users
     see, and the instructions that replace it; a node no rule matches stays. [l]
-    must list each node after its sources. *)
+    must list each node after its sources. It may list a node more than once:
+    later nodes read what its last one became. *)
 
 val pm_linearize_cleanups : (unit, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 (** [pm_linearize_cleanups] makes a gated {!Op.Store} a store inside an {!Op.If}

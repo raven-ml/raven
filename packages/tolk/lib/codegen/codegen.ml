@@ -1013,7 +1013,17 @@ let pm_linearize_cleanups =
       ])
 
 let line_rewrite lst m ctx =
-  Linearizer.rewrite_lines (fun _ -> Pattern_matcher.rewrite m ctx) lst
+  let replaced = Tbl.create 64 in
+  let find x = Option.value (Tbl.find_opt replaced x) ~default:x in
+  let rewrite u =
+    let nu = replace u ~src:(List.map find (src u)) in
+    let ret, lines =
+      Option.value (Pattern_matcher.rewrite m ctx nu) ~default:(nu, [ nu ])
+    in
+    Tbl.replace replaced u ret;
+    lines
+  in
+  List.concat_map rewrite lst
 
 let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
 

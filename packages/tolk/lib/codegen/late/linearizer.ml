@@ -9,15 +9,15 @@ open Ops
 
 (* Linearizing *)
 
-(* A node's place in the ideal order: its depth, the number of ranges it runs
-   inside, then its kind, then a parameter's slot. *)
+(* A node's place in the ideal order: its depth, the number of ranges and
+   branches it runs inside, then its kind, then a parameter's slot. *)
 type priority = { depth : int; kind : int; slot : int option }
 
 (* The kinds, a smaller one earlier in the ideal order: definitions first, in a
    fixed order; a loop's end before the other nodes of its depth, so that the
    loop closes as soon as its body is done; a range after them, so that it opens
    just before its body. *)
-let priority u =
+let priority ~branches u =
   let kind, slot =
     match (op u, arg u) with
     | Op.Param, Param p -> (-20, Some p.slot)
@@ -28,7 +28,7 @@ let priority u =
     | Op.Range, _ -> (5, None)
     | _ -> (0, None)
   in
-  { depth = Nodes.cardinal (ranges u); kind; slot }
+  { depth = Nodes.cardinal (ranges u) + List.length branches; kind; slot }
 
 let compare_priority p0 p1 =
   let c = Int.compare p0.depth p1.depth in
@@ -135,7 +135,7 @@ let run_in nodes =
 let linearize sink =
   let nodes = toposort ~calls:Skip sink in
   let lst = Array.of_list nodes and run_in = run_in nodes in
-  let sources u = src_without_body u @ run_in u in
+  let sources u = run_in u @ src_without_body u in
   let n = Array.length lst in
   let index = Tbl.create n in
   Array.iteri (fun i u -> Tbl.replace index u i) lst;
@@ -148,11 +148,7 @@ let linearize sink =
         count rest
   in
   Array.iter (fun u -> count (sources u)) lst;
-  let priority u =
-    let p = priority u in
-    { p with depth = p.depth + List.length (run_in u) }
-  in
-  let priorities = Array.map priority lst in
+  let priorities = Array.map (fun u -> priority ~branches:(run_in u) u) lst in
   (* Number the nodes in the ideal order. *)
   let structure =
     if Setting.value Setting.tuple_order then structure_ranks sink lst
@@ -284,18 +280,6 @@ let by_need ~registers lines =
   let is_last u = is_bound u || not (Tbl.mem read u) in
   List.iter (fun u -> if is_last u then place u) lines;
   List.rev !order
-
-(* Like [graph_rewrite], for the lines of a list. *)
-let rewrite_lines f lines =
-  let replaced = Tbl.create 64 in
-  let find x = Option.value (Tbl.find_opt replaced x) ~default:x in
-  let rewrite i u =
-    let nu = replace u ~src:(List.map find (src u)) in
-    let ret, lines = Option.value (f i nu) ~default:(nu, [ nu ]) in
-    Tbl.replace replaced u ret;
-    lines
-  in
-  List.concat (List.mapi rewrite lines)
 
 (* Chaining loops *)
 

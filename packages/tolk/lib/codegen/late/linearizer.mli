@@ -65,15 +65,6 @@ val by_need : registers:int -> Ops.t list -> Ops.t list
     keep their order: they are more than a processor has in flight, so chains of
     lines that could run together do only where [lines] lists them together. *)
 
-val rewrite_lines :
-  (int -> Ops.t -> (Ops.t * Ops.t list) option) -> Ops.t list -> Ops.t list
-(** [rewrite_lines f lines] is the list [lines], where each node comes after its
-    sources, with each line [u] replaced by [f]'s. With [i] the position of [u]
-    in [lines] and [u'] the node [u] on its rewritten sources, [f i u'] is the
-    node that later lines read in place of [u] and the lines that take its
-    place, or [None] to keep [u']. A node may be a line more than once: later
-    lines read what its last one became. *)
-
 (** {1:alone Work of one reader} *)
 
 val readers : Ops.t list -> Ops.t -> Ops.t list
