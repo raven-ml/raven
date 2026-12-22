@@ -8197,15 +8197,15 @@ let arange_runs () =
   equal (array Dtypes.value) (Array.init 16 exact)
     (List.assoc 0 (Run.on_host prg [ (1, floats) ]))
 
-(* [out[k, i] = w[i, k]] for the [n] rows of [w] and the first 4 of their 16
-   columns, both upcast whole. *)
-let flipped_kernel n =
-  let w = Shape.param ~shape:[ Int (16 * n) ] 1 Float32 in
-  let out = Shape.param ~shape:[ Int (4 * n) ] 0 Float32 in
+(* [out[k, i] = w[i, k]] for the [n] rows of [w], of [dt], and the first
+   [columns] of their 32 columns, both upcast whole. *)
+let flipped_kernel dt n columns =
+  let w = Shape.param ~shape:[ Int (32 * n) ] 1 dt in
+  let out = Shape.param ~shape:[ Int (columns * n) ] 0 dt in
   let open Ops.O in
-  let k = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let k = Ops.range ~axis_type:Weak (Int columns) [ 0 ] in
   let i = Ops.range ~axis_type:Weak (Int n) [ 1 ] in
-  let value = Ops.index w [ (i * int 16) + k ] in
+  let value = Ops.index w [ (i * int 32) + k ] in
   let whole =
     Opt.Split { axis = 0; amount = 0; target = Upcast; top = false }
   in
@@ -8213,18 +8213,22 @@ let flipped_kernel n =
     ~kernel:(Ops.kernel_info ~opts_to_apply:[ whole; whole ] ())
     [ Ops.end_ (Ops.store (Ops.index out [ (k * int n) + i ]) value) [ k; i ] ]
 
-(* One vector holds the 4 columns: each shuffle still takes lanes of at most two
-   vectors. *)
-let flips n () =
-  let prg = Codegen.to_program (flipped_kernel n) (Lazy.force host) in
+(* One vector holds several columns: each shuffle still takes lanes of at most
+   two vectors, though a row holds more lanes than there are rows. *)
+let flips dt n columns =
+  let kernel = flipped_kernel dt n columns in
+  let prg = Codegen.to_program kernel (Lazy.force host) in
   let uops = Ops.src (Ops.nth prg 1) in
   equal int ~msg:"stacks of lanes of more than two vectors, out of their order"
     0
     (List.length (List.filter Uops.gathered uops));
-  let value e = `Float (Float.of_int e) in
+  let value e =
+    if Dtype.is_bool dt then `Int (Bigint.of_int (Bool.to_int (e mod 3 = 0)))
+    else Dtype.truncate dt (`Int (Bigint.of_int e))
+  in
   equal (array Dtypes.value)
-    (Array.init (4 * n) (fun e -> value ((e mod n * 16) + (e / n))))
-    (List.assoc 0 (Run.on_host prg [ (1, Array.init (16 * n) value) ]))
+    (Array.init (columns * n) (fun e -> value ((e mod n * 32) + (e / n))))
+    (List.assoc 0 (Run.on_host prg [ (1, Array.init (32 * n) value) ]))
 
 (* Each step's vectors of [w] along [j] are the columns of the 8 rows of 4 lanes
    it loads along the sum: they are computed by a transpose, in pieces of 2
@@ -8734,7 +8738,20 @@ let vectors =
       cases
         "a host vector of several columns is gathered by a transpose of \
          two-vector shuffles"
-        ~id:(Printf.sprintf "%d rows") [ 4; 8; 16 ] (fun n -> flips n ());
+        ~id:(fun (dt, n, columns) ->
+          Format.asprintf "%d rows of %d %a" n columns Dtype.pp dt)
+        Dtype.
+          [
+            (Float32, 4, 4);
+            (Float32, 8, 4);
+            (Float32, 16, 4);
+            (Int16, 4, 8);
+            (Uint8, 4, 8);
+            (Uint8, 4, 16);
+            (Uint8, 8, 16);
+            (Bool, 4, 16);
+          ]
+        (fun (dt, n, columns) -> flips dt n columns);
       cases "a host vector that folds to a constant is"
         ~id:(fun (name, _, _) -> name)
         folded_vectors folds_vectors;

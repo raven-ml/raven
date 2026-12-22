@@ -360,16 +360,19 @@ let pm_constants =
    target computes as one shuffle. The [c] rows of [u] lanes are cut into pieces
    of [p] lanes, 16 bytes, the width within which every vector instruction set
    interleaves (SSE's and AVX's [unpck], NEON's [zip]): wider, a zip crosses
-   AVX's halves and costs more than the gather. For each piece, with [c >= p],
-   the [c] pieces' [p] columns are computed by the network: piece [j] of each
-   block of [p] rows is concatenated with pieces [p + j], [2p + j], ..., so that
-   block [b] of [y_j] is piece [bp + j]; then [log2 p] stages zip [z_j] with
-   [z_(j + p/2)] within blocks of [p] lanes, their low halves' lanes then their
-   high halves' making [z_2j] and [z_(2j+1)]; column [t] of the piece is [z_t].
-   [c] and [u] are powers of two and [c > 2]. A vector of several columns
-   concatenates them two vectors at a time. Gathered lane by lane, each column
-   took a target an insertion or a broadcast and a blend per lane. The lanes
-   move and are never computed. *)
+   AVX's halves and costs more than the gather. For each piece, the [c] pieces'
+   [p] columns are computed by the network on [n] vectors, the least of [c] and
+   [p]. Piece [j] of each block of [p] rows is concatenated with pieces [p + j],
+   [2p + j], ..., so that block [b] of [y_j] is piece [bp + j]; fewer rows than
+   [p] are one block, a piece each. Then [log2 n] stages zip [z_j] with [z_(j +
+   n/2)] within blocks of [p] lanes, their low halves' lanes then their high
+   halves' making [z_2j] and [z_(2j+1)]. Column [t] of the piece is [z_t], or,
+   of fewer rows than [p], [c] lanes of [z_(tc/p)], which holds [p/c] columns
+   one after another: 4 rows of 16 bytes end as 4 vectors of 4 columns. [c] and
+   [u] are powers of two and [c > 2]. A vector of several columns concatenates
+   them two vectors at a time. Gathered lane by lane, each column took a target
+   an insertion or a broadcast and a blend per lane. The lanes move and are
+   never computed. *)
 
 (* Lane [k] of each of the vectors [rows], of [width] lanes, read at the literal
    [at]. *)
@@ -401,7 +404,7 @@ let column lanes =
       let c = List.length rows and p = piece_lanes row in
       if
         List.for_all alike read && distinct && pow2 c && pow2 width && c > 2
-        && p >= 2 && c >= p
+        && p >= 2
       then Some { rows; width; k; at = nth (List.hd lanes) 1 }
       else None
 
@@ -444,7 +447,8 @@ let rec concat ~lane = function
 
 (* The [p] columns of [pieces], vectors of [p] lanes. *)
 let transposed ~lane p pieces =
-  let blocks = Array.length pieces / p in
+  let c = Array.length pieces in
+  let n = min c p and blocks = max 1 (c / p) in
   let y j = concat ~lane (List.init blocks (fun b -> pieces.((b * p) + j))) in
   let zip x y half =
     let pair b t =
@@ -455,10 +459,17 @@ let transposed ~lane p pieces =
     stack (List.concat (List.init blocks block))
   in
   let stage z =
-    Array.init p (fun j -> zip z.(j / 2) z.((j + p) / 2) (j mod 2))
+    Array.init n (fun j -> zip z.(j / 2) z.((j + n) / 2) (j mod 2))
   in
-  let rec stages n z = if n >= p then z else stages (2 * n) (stage z) in
-  stages 1 (Array.init p y)
+  let rec stages m z = if m >= n then z else stages (2 * m) (stage z) in
+  let z = stages 1 (Array.init n y) in
+  let held = p / n in
+  let column t =
+    let first = t mod held * c in
+    if held = 1 then z.(t)
+    else stack (List.init c (fun i -> lane z.(t / held) (first + i)))
+  in
+  Array.init p column
 
 (* Lane [i] of [x], indexed as the column [c] indexes its rows: an index by a
    bare constant into a stack is that stack's source. *)

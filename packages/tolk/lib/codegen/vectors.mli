@@ -76,8 +76,7 @@ val transposes : Ops.t -> Ops.t
     their [c] by [u] matrix, and a stack may hold several columns, one after
     another. Two or more columns of the same rows are computed together, as
     stacks of lanes of two vectors at a time, where [c] and [u] are powers of
-    two, [c] above 2, and [c] is at least [p], which is at least two: the lanes
-    of a row that 16 bytes hold, or all [u] of a shorter row. *)
+    two, [c] above 2 and [u] at least 2. *)
 
 val masks : Ops.t -> Ops.t
 (** [masks sink] is the kernel [sink] with the comparisons of integers that only

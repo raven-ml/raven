@@ -3817,9 +3817,10 @@ driver signals its own (D146).
   lane k of the same rows, c distinct vectors of u lanes (c and u powers of
   two, c > 2), two or more of them, are the columns of the matrix the rows
   hold and are computed together by an in-register transpose
-  (`Vectors.transposes`): in pieces of 16 bytes (p lanes, c >= p), each
-  piece's rows concatenated by blocks, then log2 p stages of zips within
-  blocks of p lanes, every step a stack of lanes of two vectors. A stack may
+  (`Vectors.transposes`): in pieces of 16 bytes (p lanes), each
+  piece's rows concatenated by blocks of p, then log2 (min c p) stages of zips
+  within blocks of p lanes, every step a stack of lanes of two vectors; of fewer
+  rows than p, each vector ends with p / c columns, one after another. A stack may
   hold several columns, one after another, as the 64 lanes of 4 unrolled terms
   by 16 outputs: the columns are then concatenated two vectors at a time.
 
