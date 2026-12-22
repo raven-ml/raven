@@ -2168,6 +2168,21 @@ let row_by_a_wide_index dt n =
     sizes = [ (1, dt, 6 * n); (2, Uint64, 1) ];
   }
 
+(* One element, loaded where a boolean holds that is known and read after a
+   store, plus one of [n] or 3, by the same boolean. *)
+let known_after_a_store held n =
+  let j = range n and zero = Ops.int 0 in
+  let set = Ops.store (at (buffer 3 1 Int32) zero) (i32 7) in
+  let known = Ops.after (Ops.const (`Bool held)) [ set ] in
+  let loaded = at (buffer 1 1 Int32) (Shape.valid zero known) in
+  let chosen = Ops.where known (at (buffer 2 n Int32) j) (i32 3) in
+  let stored = Ops.store (at (buffer 0 n Int32) j) (Ops.add loaded chosen) in
+  {
+    name = Printf.sprintf "%d loaded where %b, after a store" n held;
+    sink = unoptimized "known_after_a_store" [ Ops.end_ stored [ j ] ];
+    sizes = [ (1, Int32, 1); (2, Int32, n) ];
+  }
+
 (* The sum of the doubles of a loop's counts, in each of 2 elements. *)
 let counts_summed dt n =
   let rows = grid 2 and k = range ~axis:2 n in
@@ -2346,6 +2361,7 @@ let folded =
   @ [ seldom_chosen Int64 37; gated_by_a_load 65; counts_summed Float32 40 ]
   @ [ below_one_constant Int32 35 ]
   @ [ row_by_a_wide_index Float32 4; row_by_a_wide_index Int16 2 ]
+  @ [ known_after_a_store false 9; known_after_a_store true 9 ]
   @ List.concat_map
       (fun dt -> of_one_constant dt 9)
       Dtype.[ Float16; Float32; Float64 ]

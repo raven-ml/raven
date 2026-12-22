@@ -1481,8 +1481,13 @@ module Make () : S = struct
   let executing = Isa.reg exec
   let going_on = Isa.reg vcc
 
-  let mask x =
-    match literal x with Some 0L -> word 0L | Some _ -> word (-1L) | None -> x
+  let rec mask x =
+    match literal x with
+    | Some 0L -> word 0L
+    | Some _ -> word (-1L)
+    | None when is Op.After x ->
+        Ops.after (mask (nth x 0)) (List.tl (Ops.src x))
+    | None -> x
 
   let on_booleans in_scalar u =
     let two row a b = Some (on in_scalar Dtype.Bool row [ mask a; mask b ]) in
@@ -2022,8 +2027,10 @@ module Make () : S = struct
 
   (* The gate of an access: the mask of the threads that make it, a source past
      the operands of its row, which {!allocated} takes off. *)
-  let gate_of u =
-    match Ops.src u with [ _; _; gate ] -> [ mask gate ] | _ -> []
+  let gate_of in_scalar u =
+    match Ops.src u with
+    | [ _; _; gate ] -> [ to_scalars in_scalar (mask gate) ]
+    | _ -> []
 
   let from_memory k u =
     let { in_scalar; _ } = k in
@@ -2041,7 +2048,9 @@ module Make () : S = struct
         on in_scalar dt [ (None, List.assoc w s_load) ] [ at; imm64 disp ]
       else
         let { loads; at; disp; _ } = reached k at in
-        on in_scalar ~deps:(gate_of u) dt [ (None, loads w) ] (at @ [ disp ])
+        on in_scalar ~deps:(gate_of in_scalar u) dt
+          [ (None, loads w) ]
+          (at @ [ disp ])
     in
     if is_lone_bool then not_zero in_scalar ~scalar:(in_scalar u) x else x
 
@@ -2066,7 +2075,7 @@ module Make () : S = struct
           else to_vectors in_scalar x
         in
         let w = access ~is_signed:false (n * bits dt) in
-        on in_scalar ~deps:(gate_of u) Dtype.Void
+        on in_scalar ~deps:(gate_of in_scalar u) Dtype.Void
           [ (None, stores w) ]
           ((List.hd at :: x :: List.tl at) @ [ disp ])
 
