@@ -10,16 +10,18 @@
 
 #include "rig_edge.h"
 
-/* The largest page a host has: the array starts on one, so that its pages
-   hold nothing else whatever the host's page. */
-#define MOST_PAGE ((uintptr_t)1 << 16)
+/* The array starts on 2 MiB, the huge page of 4 KiB pages and more than any
+   host's page, so that its pages hold nothing else. Linux copies a huge page
+   early at a fork if a driver locked any of it (rig_aligned.c), and a driver
+   may lock these for the process's life. */
+#define WORDS_ALIGN ((uintptr_t)1 << 21)
 
 /* The process's zeroed data, resident once a word in a page is used. */
-static char lines[RIG_WORDS_BYTES + MOST_PAGE];
+static char lines[RIG_WORDS_BYTES + WORDS_ALIGN];
 
 _Atomic uint64_t *rig_words(void) {
-  return (_Atomic uint64_t *)(((uintptr_t)lines + MOST_PAGE - 1) &
-                              ~(MOST_PAGE - 1));
+  return (_Atomic uint64_t *)(((uintptr_t)lines + WORDS_ALIGN - 1) &
+                              ~(WORDS_ALIGN - 1));
 }
 
 /* Locks */

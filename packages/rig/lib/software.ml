@@ -6,15 +6,15 @@
 external state : nativeint -> nativeint = "caml_rig_software_new"
 external drop : nativeint -> unit = "caml_rig_software_drop"
 external malloc : int -> int = "caml_rig_software_alloc"
-external free : int -> unit = "caml_rig_software_free"
+external free : int -> int -> unit = "caml_rig_software_free"
 
 module D = struct
   type t = { self : nativeint; word : int }
 
-  (* A region is memory at [at] that [free] gives back from [base]: memory the
-     device allocated; [base] is 0 for its word and a mapping of host memory,
+  (* A region is memory at [at], whose [bytes] [free] gives back: memory the
+     device allocated; [bytes] is 0 for its word and a mapping of host memory,
      which [free] leaves alone. *)
-  type region = { at : int; base : int }
+  type region = { at : int; bytes : int }
   type image = Def.linked
 
   exception Fault of string
@@ -53,16 +53,16 @@ module D = struct
       compute_units = Dev.compute_units Dev.host;
       counters = [];
       capability = Capability (capability_key, ());
-      word = { at = d.word; base = 0 };
+      word = { at = d.word; bytes = 0 };
       bus = None;
       edge = d.self;
     }
 
   let alloc _ _ n =
     let at = malloc n in
-    if at = 0 then None else Some { at; base = at }
+    if at = 0 then None else Some { at; bytes = n }
 
-  let free _ r = if r.base <> 0 then free r.base
+  let free _ r = if r.bytes <> 0 then free r.at r.bytes
 
   (* Its memory is the host's, which no driver reports. *)
   let capacity _ = None
@@ -75,8 +75,8 @@ module D = struct
     }
 
   let peer _ _ = true
-  let map_peer _ _ r = Rig_edge.Maps { r with base = 0 }
-  let map_host _ p _ = Rig_edge.Maps { at = p; base = 0 }
+  let map_peer _ _ r = Rig_edge.Maps { r with bytes = 0 }
+  let map_host _ p _ = Rig_edge.Maps { at = p; bytes = 0 }
 
   (* rig asks no software device: its memory is the host's. *)
   let dma _ _ ~fn:_ =

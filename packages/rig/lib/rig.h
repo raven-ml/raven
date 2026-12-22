@@ -186,6 +186,12 @@ RIG_EXTERN size_t rig_host_cache_bytes(enum rig_cache c);
    caml_rig_counted, of type unit -> int. */
 RIG_EXTERN int rig_counted(void);
 
+/* rig_mapped_bytes () is the bytes of host memory rig holds mapped on Linux,
+   apart from the C library's heap, whose own counts leave them out: buffers,
+   those kept for reuse included, and a software device's memory. It is 0 on
+   another system. */
+RIG_EXTERN size_t rig_mapped_bytes(void);
+
 /* caml_rig_software_new, of type nativeint -> nativeint, is a new software
    device's C state over the word at its argument, as Rig.software makes it:
    a struct whose first field points to the device's struct rig_driver

@@ -1562,7 +1562,6 @@ type borrowed = [ `Some | `None | `Either ]
 (* Whether [d] maps [b]'s memory (rig.mli, Buffer.borrow). *)
 let maps d b : borrowed =
   let m = b.mem in
-  let heap_page = m.mkind = Heap && m.size >= B.paged_from in
   if b.on == d || m.owner == d then `Some
   else
     match (d.kind, m.mkind) with
@@ -1576,9 +1575,11 @@ let maps d b : borrowed =
        no file held for writing (rig.mli, Io.pages). *)
     | Gpu _, File _ -> `Either
     | (Host | Memory | Polled _), File _ -> `Some
-    (* A host buffer of fewer than [Rig.Buffer.paged_from] bytes may start on a
-       page. *)
-    | Polled _, Heap -> if heap_page then `Some else `Either
+    | (Polled _ | Gpu _), (Heap | Owned _)
+      when (m.owner.kind = Host || m.owner.kind = Memory)
+           && m.size < B.paged_from ->
+        `None
+    | Polled _, Heap -> `Some
     | Polled cfg, Owned _ when is_polled m.owner ->
         if cfg.peers then `Some else `Either
     | _ -> `Either

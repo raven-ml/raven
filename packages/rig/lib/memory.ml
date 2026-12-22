@@ -2282,7 +2282,7 @@ let host_buffer n =
   drain Dev.host;
   if n = 0 then host_records empty_keep (ba_address empty) 0
   else begin
-    (* What the C library is asked for, up to a page more ([heap_size] in
+    (* What the allocator is asked for, up to a page more ([heap_size] in
        rig_heap.c), must fit an [int]. *)
     if n > max_int - page then raise (Dev.Out_of_memory (Dev.host, n));
     return_idle ();
@@ -2290,7 +2290,7 @@ let host_buffer n =
     (* The reservation of what the buffer takes of the heap, whose refusal
        names [n], the allocation's bytes. The finaliser of the bytes' array
        gives it back from the step that makes them, and until then these
-       handlers: nothing polls between. A refusal of the C library runs the
+       handlers: nothing polls between. A refusal of the allocator runs the
        ladder, holding the reservation through its rounds, which stores the
        bytes in [made] as it makes them; [made] is made under a handler
        too, so the first try allocates nothing. *)
@@ -2571,6 +2571,16 @@ let pages (a : alloc) =
   | Pages _ | No_pages -> ());
   match e.pages with Pages ba -> ba_address ba | Unasked | No_pages -> -1
 
+(* Whether [a] is memory rig took from the C library's heap: the host's or a
+   software device's, of fewer than [aligned_from] bytes. *)
+let in_heap (a : alloc) =
+  a.size < aligned_from
+  &&
+  match a.keep with
+  | Heap _ -> true
+  | Nothing -> a.owner.software
+  | Bigarray _ -> false
+
 (* How [d] reaches the allocation [a] whose host address is [host]: constant
    answers, so asking builds nothing. *)
 type reach =
@@ -2591,6 +2601,10 @@ let[@inline] reach d (a : alloc) host =
     Empty
   else if Dev.is_host d then if host >= 0 then At_host else Cannot
   else if d.software && host >= 0 then Addressed
+  else if in_heap a then
+    (* A driver may lock what it maps, and a fork would then copy the C
+       library's heap around it early (rig_aligned.c). *)
+    Cannot
   else if host >= 0 && host mod page <> 0 && not (peer_memory d a) then
     (* [mapping] maps it as host memory, which a driver maps from a page
        ([map_host]). *)

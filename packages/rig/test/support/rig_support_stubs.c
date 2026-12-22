@@ -143,23 +143,22 @@ static int spawn(void *p) {
   pthread_detach(t);
   return 1;
 }
-/* Regions from 1 MiB, such as a staging memory's 32 MiB halves, are mapped
-   pages, which the C library never writes. The suites set MALLOC_PERTURB_,
-   under which glibc writes each byte of an allocation: a half would cost
-   32 MiB of writes and page faults where a copy touches a few pages. */
-#define MAPPED_FROM ((size_t)1 << 20)
+/* Regions are mapped pages, apart from the C library's heap, for two reasons.
+   A GPU may lock them, and a fork on Linux would copy the heap around them
+   early (rig_aligned.c). And the suites set MALLOC_PERTURB_, under which glibc
+   writes each byte of an allocation: a staging memory's 32 MiB half would cost
+   as many writes and page faults where a copy touches a few pages. */
+static _Atomic size_t regions; /* their bytes */
 static void *region_alloc(size_t n) {
-  if (n < MAPPED_FROM) {
-    void *p = NULL;
-    return posix_memalign(&p, rig_page_bytes(), n) == 0 ? p : NULL;
-  }
   void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
                  -1, 0);
-  return p == MAP_FAILED ? NULL : p;
+  if (p == MAP_FAILED) return NULL;
+  atomic_fetch_add(&regions, n);
+  return p;
 }
 static void region_free(void *p, size_t n) {
-  if (n < MAPPED_FROM) free(p);
-  else munmap(p, n);
+  munmap(p, n);
+  atomic_fetch_sub(&regions, n);
 }
 #endif
 
@@ -2201,14 +2200,16 @@ static intnat chunk_bytes(void) {
 }
 #endif
 
-/* The bytes the C heap holds allocated, or -1 where its allocator does not
-   say. */
+/* The bytes the C heap holds allocated, with those rig and the regions hold
+   mapped, or -1 where its allocator does not say. */
 value rig_test_heap_bytes(value unit) {
   (void)unit;
 #if defined(RIG_TEST_SANITIZER)
-  return Val_long((intnat)__sanitizer_get_current_allocated_bytes());
+  return Val_long((intnat)(__sanitizer_get_current_allocated_bytes() +
+                           rig_mapped_bytes() + atomic_load(&regions)));
 #elif defined(__APPLE__)
-  return Val_long(chunk_bytes());
+  intnat n = chunk_bytes();
+  return Val_long(n < 0 ? n : n + (intnat)atomic_load(&regions));
 #elif defined(__GLIBC__)
   size_t was = (size_t)-1, n = 0;
   for (int i = 0; i < FILLS && n != was; i++) {
@@ -2217,7 +2218,7 @@ value rig_test_heap_bytes(value unit) {
     struct mallinfo2 m = mallinfo2();
     n = m.uordblks + m.hblkhd;
   }
-  return Val_long((intnat)n);
+  return Val_long((intnat)(n + rig_mapped_bytes() + atomic_load(&regions)));
 #else
   return Val_long(-1);
 #endif

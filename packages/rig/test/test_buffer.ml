@@ -489,6 +489,29 @@ let page_law (m, n) =
   cover "of_string" (m = Of_string);
   equal ~msg:"on a page" int 0 (B.phase (host_buffer m n) page)
 
+(* The addresses from which and to which Linux maps the C library's heap, or
+   [None] on another system. *)
+let c_heap () =
+  if not (Sys.file_exists "/proc/self/maps") then None
+  else
+    In_channel.with_open_text "/proc/self/maps" In_channel.input_lines
+    |> List.find_opt (String.ends_with ~suffix:"[heap]")
+    |> Option.map (fun l -> Scanf.sscanf l "%x-%x" (fun a b -> (a, b)))
+
+(* On Linux, a host buffer of paged_from bytes or more lies outside the C
+   library's heap, whose huge pages a fork copies early where a driver locked
+   one of their pages. glibc places an allocation of fewer than 128 KiB in its
+   heap. *)
+let apart_law (m, n) =
+  cover "under 128 KiB" (n < 128 * kib);
+  let b = host_buffer m n in
+  match c_heap () with
+  | None -> skip ~reason:"the system names no C heap in /proc/self/maps" ()
+  | Some (first, last) ->
+      let at = Support.at b in
+      if at < last && at + n > first then
+        failf "%d bytes at %#x are in the C heap, %#x to %#x" n at first last
+
 (* An empty buffer allocates nothing: its driver is asked for nothing, and the
    work of its device addresses it at 0. *)
 let test_empty () =
@@ -755,6 +778,32 @@ let test_mapped_from_page () =
   equal ~msg:"reaches" bool true (Rig.reaches d m);
   is_none ~msg:"borrow" ~pp:(Testable.pp buffer) (B.borrow d b);
   equal ~msg:"mappings off a page" (list int) [] !off_page_maps
+
+(* No borrow of a driver's device is over memory of fewer than paged_from bytes
+   that rig made on the host or on a software device, wherever it starts. The
+   buffers kept are enough that the C library starts some on a page: a host
+   buffer of 8 KiB starts 8320 bytes after the one before, so on a page one time
+   in 32. *)
+let test_small () =
+  let d, p = P.open_ "buffer:small-host" in
+  let m = memory "buffer:small-memory" in
+  let on_page = ref 0 in
+  List.iter
+    (fun (owner, n) ->
+      let bs = List.init 512 (fun _ -> B.create owner n) in
+      List.iter
+        (fun b ->
+          if Support.at b mod page = 0 then incr on_page;
+          is_none ~pp:(Testable.pp buffer) (B.borrow d b))
+        bs)
+    [
+      (Rig.host, 8 * kib);
+      (Rig.host, B.paged_from - 1);
+      (m, 8 * kib);
+      (m, B.paged_from - 1);
+    ];
+  greater ~msg:"buffers on a page" int ~than:0 !on_page;
+  equal ~msg:"mappings" (list int) [] (P.host_maps p)
 
 (* A device that maps no host memory reaches none, and a borrow of host memory
    that starts on a page is [None], with no mapping asked of its driver. *)
@@ -2619,6 +2668,10 @@ let () =
                line_case line_law;
              prop "a host buffer of paged_from bytes or more starts on a page"
                page_case page_law;
+             prop
+               "a host buffer of paged_from bytes or more is apart from the C \
+                heap"
+               page_case apart_law;
              test "an empty buffer allocates nothing" test_empty;
              test "a buffer's memory runs on to whole words, no other memory's"
                test_whole_words;
@@ -2650,6 +2703,8 @@ let () =
                test_off_page;
              test "a driver maps host memory only from the start of a page"
                test_mapped_from_page;
+             test "a driver's device borrows no memory under paged_from bytes"
+               test_small;
              test "a device that maps no host memory borrows none"
                test_maps_no_host;
              test "a device that maps no host memory reaches no software device"

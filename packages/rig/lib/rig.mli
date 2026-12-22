@@ -312,7 +312,7 @@ val granules : t -> (int * int) list
     [[(0, 65536); (2097152, 2097152)]] for an NVIDIA GPU through its kernel
     driver, whose RM takes video memory in 64 KiB below 2 MiB and in 2 MiB
     from there. [[(0, 4)]] states no unit beyond the {!word}: {!host}, whose
-    budget counts the C library's memory, an io device and a {!software}
+    budget counts the host's memory, an io device and a {!software}
     device. For a device of another machine, it is that machine's
     device's. *)
 
@@ -914,7 +914,18 @@ val word : int
     {!close} of a device it opened runs as any close does. A child forked
     inside a driver's stop, from code the stop runs such as the driver's own,
     runs the rest of that stop on the state of the parent's driver, which rig
-    cannot prevent, and calls that driver no more once the stop returned. *)
+    cannot prevent, and calls that driver no more once the stop returned.
+
+    Linux copies memory that a driver locked for a device, and up to a huge
+    page around it, at another moment of a fork than the rest of the process.
+    What the parent's other threads write there during the fork may reach the
+    child in part, and a child whose C heap was copied so can abort in
+    [malloc]. No driver locks memory that rig took from the C library's heap:
+    the host buffers a device can borrow lie apart from it ({!Buffer.create}).
+    A bigarray of the program's that a device borrows ({!Buffer.of_bigarray})
+    may lie in it. A program that forks while other threads run makes such an
+    array with {!Buffer.export}, from a host buffer of at least
+    {!Buffer.paged_from} bytes. *)
 
 (** {2:errors Errors and failure}
 
@@ -1099,7 +1110,7 @@ val failure : unit -> string option
     that counts in it: its live buffers, its loaded images' code and its cache
     ({!budget}), each allocation by its whole words ({!section-words}). [Pinned]
     memory counts in the host's budget. A host buffer counts the bytes it takes
-    of the C library's memory: its whole words, at least 16 bytes for a
+    of the host's memory: its whole words, at least 16 bytes for a
     non-empty one, since the C library may start a smaller allocation on less
     than {!alignment}, and up to 112 more where it starts on 128 bytes
     ({!Buffer.create}). On Windows, where [free] releases no allocation aligned
@@ -1110,11 +1121,16 @@ val failure : unit -> string option
     buffer reachable and frees none runs out of memory however large its budget.
     - The host keeps returned buffers of {!Buffer.paged_from} bytes or more for
       reuse. A kept buffer that no allocation took through 2 whole major cycles
-      of the collector returns to the C library, as the cycle that completes
-      them ends, so a [Gc.full_major] returns every one that waits. Buffers of a
-      size that allocations take within every two cycles stay, as many as the
-      program held of that size at once. Pages of a host buffer that reuses none
-      fault in at their first write, in the call that writes them.
+      of the collector is freed as the cycle that completes them ends, so a
+      [Gc.full_major] frees every one that waits. Buffers of a size that
+      allocations take within every two cycles stay, as many as the program held
+      of that size at once. Pages of a host buffer that reuses none fault in at
+      their first write, in the call that writes them.
+    - On Linux, host buffers of {!Buffer.paged_from} bytes or more are mappings
+      of the process, which may hold 65,530 unless [vm.max_map_count] says
+      otherwise. Neighbours share one, so only a program that keeps tens of
+      thousands of such buffers, and freed those between them, nears the limit.
+      Past it an allocation raises {!Out_of_memory}, whatever memory is free.
     - On a driver's device, an allocation larger than the budget it counts in
       raises {!Out_of_memory} immediately, without freeing the cache.
     - An allocation that its budget or its driver refuses reclaims in rounds,
@@ -1222,7 +1238,7 @@ val charged : ?memory:memory -> t -> t
 val allocation : ?memory:memory -> t -> int -> int
 (** [allocation ~memory d n] is the bytes a buffer of [n] bytes of [d]'s memory
     of kind [memory] (default [Device], {!type-memory}) counts in the budget of
-    {!charged}[ ~memory d]: on {!host}, the bytes it takes of the C library's
+    {!charged}[ ~memory d]: on {!host}, the bytes it takes of the host's
     memory, its whole words, at least 16 bytes where [n > 0], and those its
     start takes; in another device's budget, the bytes its driver takes, its
     whole words in whole units of {!granules}; in the host's budget, its whole
@@ -1461,8 +1477,8 @@ module Buffer : sig
   (** {1:making Making buffers} *)
 
   val paged_from : int
-  (** [paged_from] is the least size from which {!create} starts a buffer of
-      {!Rig.host} on a page, so that devices can {!borrow} it: 64 KiB, or four
+  (** [paged_from] is the least size of a buffer of {!Rig.host} that {!create}
+      starts on a page, so that devices can {!borrow} it: 64 KiB, or four
       of the host's pages where those are more, as on 64 KiB pages. Starting on
       a page costs up to a page of slack, at most a quarter of the buffer. *)
 
@@ -1471,8 +1487,9 @@ module Buffer : sig
       (defaults to [Device]), with unspecified contents. An empty buffer
       allocates nothing. A non-empty one starts on [d]'s {!alignment}, and its
       memory runs on to whole words ({!Rig.section-words}). A host buffer of at
-      least {!paged_from} bytes starts on a page, so devices can {!borrow} it; a
-      smaller one of at least 128 bytes starts on 128 bytes, so threads that
+      least {!paged_from} bytes starts on a page, so devices can {!borrow} it,
+      and on Linux lies apart from the C library's heap ({!Rig.section-stops});
+      a smaller one of at least 128 bytes starts on 128 bytes, so threads that
       write it in pieces of whole 128-byte blocks share no cache line, on Apple
       silicon's 128-byte lines or x86's 64-byte ones.
 
@@ -1527,9 +1544,10 @@ module Buffer : sig
       other memory of its machine that the host addresses, an io device's memory
       through its pages included ({!Rig_edge.Io.pages}). A driver's device maps
       memory that the host addresses, other than its own driver's, only where it
-      starts on a page, which a host buffer under {!paged_from} bytes may not
-      ({!create}). It is [Some b] for [b] on [d]. The borrow keeps [b] reachable
-      and shares its memory, so work through it is ordered as work on [b], and a
+      starts on a page, and none that {!create} made on {!host} or on a
+      {!software} device with fewer than {!paged_from} bytes, wherever it
+      starts. It is [Some b] for [b] on [d]. The borrow keeps [b] reachable and
+      shares its memory, so work through it is ordered as work on [b], and a
       borrow of a borrow maps the memory the first one maps.
 
       Raises [Invalid_argument] if [b] is dead; {!Lost} if [d] is

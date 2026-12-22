@@ -498,10 +498,12 @@ void rig_forking(void);
 void rig_forked_parent(void);
 void rig_forked_child(void);
 
-/* [n] bytes starting on a multiple of [align], a power of two and a multiple
-   of a pointer's size, or NULL; only rig_aligned_free frees them. */
+/* [n] bytes, [n] positive, starting on a multiple of [align], a power of two
+   from a pointer's size to a page, or NULL; only rig_aligned_free of the same
+   [align] and [n] frees them. On Linux, bytes that start on a page are whole
+   pages that share no huge page with the C library's heap. */
 void *rig_aligned_alloc(size_t align, size_t n);
-void rig_aligned_free(void *p);
+void rig_aligned_free(void *p, size_t align, size_t n);
 
 /* Gives the processor to another thread, if one is ready. */
 void rig_yield(void);

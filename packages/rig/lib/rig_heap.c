@@ -814,19 +814,19 @@ static mlsize_t heap_cycle_bytes(mlsize_t mem, mlsize_t cap) {
 
 /* Reusing freed buffers
 
-   A buffer's memory goes back to the C library when the collector frees it,
-   and the library may return it to the system, so the next buffer of that
+   A buffer's memory goes back to the system when the collector frees it, on
+   Linux at once (rig_aligned.c), so the next buffer of that
    size faults its pages in again. Freed buffers are kept instead, each under
    its exact size, and the next allocation of that size takes the one freed
    last. A kept buffer that no allocation took through 2 whole major cycles of
-   the collector goes back to the library, as the cycle that completes them
+   the collector goes back to the system, as the cycle that completes them
    ends: since a take takes the newest of its size, those are the oldest.
    Buffers of a size that allocations take within every two cycles stay, as many
    as the program held of that size at once. A device's cache follows the same
    rule with 256 cycles (memory.ml, Epochs), as the collector's marking of its
    records costs what making them again does only over that many; a kept host
    buffer costs its memory alone. Of the 457 takes of max-pool-grad's chain over
-   8x64x56x56 float32 on 10 threads, two cycles left 37 to the library, one 82,
+   8x64x56x56 float32 on 10 threads, two cycles left 37 to the system, one 82,
    and keeping every buffer 15. A bound by the most bytes buffers held at once
    would be too low: buffers of one size wait while another size is made, so a
    program that reuses its sizes needs the most it held of each size at once,
@@ -902,11 +902,14 @@ static struct heap_entry *heap_over(size_t cap, uintnat seen) {
   return dropped;
 }
 
+/* The page, which [caml_rig_heap_init] reads once. */
+static size_t heap_page;
+
 /* Frees the kept buffers [e], linked by [older]: each starts on a page. */
 static void heap_free_list(struct heap_entry *e) {
   while (e) {
     struct heap_entry *next = e->older;
-    rig_aligned_free(e);
+    rig_aligned_free(e, heap_page, e->n);
     e = next;
   }
 }
@@ -1047,16 +1050,13 @@ static uintnat *heap_mark(struct caml_ba_array *b) {
   return (uintnat *)&b->dim[1];
 }
 
-/* Where [b]'s bytes were allocated, which [free] and [heap_keep] take. */
+/* Where [b]'s bytes were allocated, which [heap_return] takes. */
 static void *heap_base(struct caml_ba_array *b) {
   return (char *)b->data - (*heap_mark(b) & HEAP_OFFSET_MASK);
 }
 
 /* Buffers from this size start on a page, and the heap keeps them. */
 static size_t heap_kept_from;
-
-/* The page, which [caml_rig_heap_init] reads once. */
-static size_t heap_page;
 
 /* The alignment every host's [malloc] gives a request of at least as many
    bytes. A smaller request may start on less: FreeBSD's jemalloc packs those
@@ -1066,7 +1066,7 @@ static size_t heap_page;
 /* The bytes allocated for a buffer of [n] bytes starting on a multiple of
    [align]: [n] rounded up to whole words, which the buffer's memory runs on
    to (rig.mli's Order), and [align - MALLOC_ALIGN] more, to start on one,
-   unless the C library aligns it: [malloc] to MALLOC_ALIGN, given at least
+   unless its allocator aligns it: [malloc] to MALLOC_ALIGN, given at least
    MALLOC_ALIGN bytes, and [rig_aligned_alloc] to a page (heap_malloc). The
    caller keeps [n] a page below the largest [intnat] (Memory.host_buffer). */
 static size_t heap_size(size_t n, size_t align) {
@@ -1087,8 +1087,8 @@ static size_t heap_align(size_t n) {
   return n >= RIG_LINE_BYTES ? RIG_LINE_BYTES : 1;
 }
 
-/* The bytes a buffer of [n] bytes takes of the C library's memory, which
-   its reservation and the collector's pacing count. */
+/* The bytes a buffer of [n] bytes takes of the host's memory, which its
+   reservation and the collector's pacing count. */
 static size_t heap_footprint(size_t n) { return heap_size(n, heap_align(n)); }
 
 value caml_rig_heap_footprint(value v_n) {
@@ -1112,7 +1112,7 @@ struct heap_proxy {
 
 /* Returns the reservation of [f] bytes of a buffer made when [cycle]
    cycles were seen ended, and the [size] bytes at [base] allocated for it
-   to the cache or the C library. */
+   to the cache or to where [heap_malloc] took them. */
 static void heap_return(intnat f, uintnat cycle, void *base, size_t size) {
   uintnat seen = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
   atomic_fetch_sub_explicit(&heap_bytes.v, f, memory_order_relaxed);
@@ -1235,12 +1235,11 @@ static value heap_bigarray(void *base, void *data, size_t n, mlsize_t room) {
   return ba;
 }
 
-/* The [heap_size] bytes of the C library for [n] bytes starting on a
-   multiple of [align], or NULL; [*base] is what [free] takes, or
-   [rig_aligned_free] for a page. A page comes from [rig_aligned_alloc], a
-   smaller [align] from an allocation [align - MALLOC_ALIGN] bytes larger: on
-   fudge (Core Ultra 5 235, glibc) [posix_memalign] of 8 bytes on 128 took
-   33 ns, [malloc] 5.5. */
+/* The [heap_size] bytes for [n] bytes starting on a multiple of [align], or
+   NULL; [*base] is what frees them: [rig_aligned_free] for a page, which
+   [rig_aligned_alloc] gives, else [free]. A smaller [align] is found in an
+   allocation [align - MALLOC_ALIGN] bytes larger: on fudge (Core Ultra 5
+   235, glibc) [posix_memalign] of 8 bytes on 128 took 33 ns, [malloc] 5.5. */
 static void *heap_malloc(size_t n, size_t align, void **base) {
   size_t size = heap_size(n, align);
   if (align <= MALLOC_ALIGN) return *base = malloc(size);

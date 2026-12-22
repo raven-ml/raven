@@ -200,15 +200,20 @@ struct software {
   _Atomic uint64_t *word;
 };
 
-/* [v_n] bytes of host memory, on a page from 64 KiB on, or 0. */
-value caml_rig_software_alloc(value v_n) {
-  size_t n = (size_t)Long_val(v_n);
-  void *p = rig_aligned_alloc(n >= (1 << 16) ? rig_page_bytes() : 64, n);
-  return Val_long((intnat)p);
+/* Where [n] bytes of a software device start: on a page from 64 KiB on. */
+static size_t software_align(size_t n) {
+  return n >= (1 << 16) ? rig_page_bytes() : 64;
 }
 
-value caml_rig_software_free(value v_p) {
-  rig_aligned_free((void *)Long_val(v_p));
+/* [v_n] bytes of host memory, or 0. */
+value caml_rig_software_alloc(value v_n) {
+  size_t n = (size_t)Long_val(v_n);
+  return Val_long((intnat)rig_aligned_alloc(software_align(n), n));
+}
+
+value caml_rig_software_free(value v_p, value v_n) {
+  size_t n = (size_t)Long_val(v_n);
+  rig_aligned_free((void *)Long_val(v_p), software_align(n), n);
   return Val_unit;
 }
 

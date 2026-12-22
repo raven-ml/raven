@@ -272,10 +272,11 @@ static inline uint8_t *rig_place(const struct rig_args *a, uint8_t *args) {
 
    rig keeps every device's timeline word in one static array of RIG_SLOTS
    lines of RIG_LINE bytes, the word of slot [i] in the first 8 bytes of
-   line [i]. The array starts on a 64 KiB boundary and fills its pages,
-   which hold nothing else, so a driver may map them whole. It lives for
-   the process, and a slot's word passes from one device to the next that
-   takes the slot. rig_words () is its first line. */
+   line [i]. The array starts on a 2 MiB boundary and fills its pages, which
+   hold nothing else, so a driver may map them whole. With pages of 4 KiB it
+   fills its huge pages, of 2 MiB, as well.
+   It lives for the process, and a slot's word passes from one device to the
+   next that takes the slot. rig_words () is its first line. */
 #define RIG_SLOTS 65536
 #define RIG_LINE 64
 #define RIG_WORDS_BYTES ((size_t)RIG_SLOTS * RIG_LINE)

@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 (* rig_edge.h's host facts, as Rig_edge_primitive and C callers reach them: the
-   page size, the timed wait and the signal mask. *)
+   page size, the timeline words, the timed wait and the signal mask. *)
 
 open Windtrap
 module P = Rig_edge_primitive
@@ -22,6 +22,17 @@ let page_is_a_power_of_two =
       let n = P.page_bytes () in
       greater ~msg:"the page size" int ~than:0 n;
       equal ~msg:"its bits below the top one" int 0 (n land (n - 1)))
+
+(* Timeline words *)
+
+(* The array's place in rig_edge.h: a driver locks its pages, and a fork on
+   Linux copies the huge pages they are part of early. *)
+let words_fill_huge_pages =
+  test "the timeline words start on 2 MiB and fill whole ones" (fun () ->
+      let huge = 2 * 1024 * 1024 in
+      let at, n = P.words () in
+      equal ~msg:"past a multiple of 2 MiB" (pair int int) (0, 0)
+        (at mod huge, n mod huge))
 
 (* Timed wait *)
 
@@ -89,6 +100,7 @@ let () =
     (run "rig.edge"
        [
          group "page" [ page_is_a_power_of_two ];
+         group "timeline words" [ words_fill_huge_pages ];
          group "wait"
            [ unsignalled_wait_ends_at_its_deadline; broadcast_ends_wait ];
          group "signals" [ mask_blocks_all_but_faults ];
