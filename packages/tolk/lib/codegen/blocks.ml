@@ -63,6 +63,14 @@ let step rs r st =
         | Sym _ -> None)
   | _ -> None
 
+(* Those of [l] for which [f] is greatest. One alone is not measured. *)
+let greatest f = function
+  | ([] | [ _ ]) as l -> l
+  | l ->
+      let measured = List.map (fun x -> (f x, x)) l in
+      let most = List.fold_left (fun n (m, _) -> max n m) min_int measured in
+      List.filter_map (fun (m, x) -> if m = most then Some x else None) measured
+
 (* The loop of the kernel of nodes [all] that runs in blocks, if any. A weak
    loop's steps are independent, so a block computes what the whole loop would
    for its iterations. A serial loop ({!Axis_type.Loop}), whose iterations may
@@ -96,16 +104,9 @@ let block_loop all =
     && (not (List.exists (Postrange.misses r) effects))
     && not (List.memq r repeated)
   in
-  let score r = (min (trips r) fill, apart r, trips r) in
-  let better (a, sa) b =
-    let sb = score b in
-    if Stdlib.compare sb sa > 0 then (b, sb) else (a, sa)
-  in
-  match List.filter qualifies all with
-  | r :: rs when effects <> [] ->
-      let best, _ = List.fold_left better (r, score r) rs in
-      Some best
-  | _ -> None
+  let filled r = min (trips r) fill in
+  let loops = if List.is_empty effects then [] else List.filter qualifies all in
+  List.nth_opt (loops |> greatest filled |> greatest apart |> greatest trips) 0
 
 let bounds ~names slot dt n =
   let rec fresh i base =
