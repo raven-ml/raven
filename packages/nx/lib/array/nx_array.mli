@@ -321,7 +321,11 @@ val max_operands : int
     which claiming an operand answers, come before [Off_host],
     [Repeated_elements] and [Overlapping], so a dead operand is [Dead_buffer]
     whatever else is wrong with it. C answers [Val_int] of [nx_array.h]'s code,
-    whose enum lists the constructors in this order. *)
+    whose enum lists the constructors in this order.
+
+    Which faults a kernel looks for is its own contract's to state: {!door}
+    finds a dead, a read-only, a repeating or an overlapping array, and a kernel
+    may leave its operands' dtypes and shapes to its caller. *)
 type answer =
   | Done
   | Declined

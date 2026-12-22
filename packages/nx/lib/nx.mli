@@ -1471,30 +1471,32 @@ val scatter :
     updates, with no [+0] added, so a [-0.] element and [-0.] updates give
     [-0.]; [Max] and [Min] give the largest or smallest of the element and its
     updates, or a NaN where one of them is. Where no update lands, the element
-    keeps its bits, a signalling NaN's included. A position outside [\[0, d)]
-    writes nothing. A float [Add] gives the same bits on every run, adding in an
-    order its kernel library states. For finite operands, barring overflow, it
-    is within [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and
-    its [n] updates ({!section-dtypes}). Without {!donate} it costs a copy of
-    [x]; [scatter ~axis p u (donate x)] writes only the updates, into [x]'s
-    memory, where {!donate} lets the consumer write there. Where [x] is cut
-    along [axis], each device writes the updates whose positions fall in its
-    window, reading [p] and [u] whole along [axis] ({!section-routing}): each
-    element takes its updates in their order on one device. Where [p] and [u]
-    are cut along [axis], unless [x] has {!Nx_array.Layout.max_rank} axes, where
-    they are read whole ({!section-routing}), each device combines the updates
-    it holds into its window of [x], and these partial results close by
-    [combine] in the order of the tiles of [u], moving as a {!sum}'s over a cut
-    axis do and never [u]: each tile of [u] holding updates sends a partial of
-    each device's window of [x], with a [Set]'s flag of the elements it wrote,
+    keeps its bits, a signalling NaN's included, except where [p] and [u] are
+    cut along [axis] (below). A position outside [\[0, d)] writes nothing. A
+    float [Add] gives the same bits on every run, adding in an order its kernel
+    library states. For finite operands, barring overflow, it is within
+    [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and its [n]
+    updates ({!section-dtypes}). Without {!donate} it costs a copy of [x];
+    [scatter ~axis p u (donate x)] writes only the updates, into [x]'s memory,
+    where {!donate} lets the consumer write there. Where [x] is cut along
+    [axis], each device writes the updates whose positions fall in its window,
+    reading [p] and [u] whole along [axis] ({!section-routing}): each element
+    takes its updates in their order on one device. Where [p] and [u] are cut
+    along [axis], unless [x] has {!Nx_array.Layout.max_rank} axes, where they
+    are read whole ({!section-routing}), each device combines the updates it
+    holds into its window of [x], and these partial results close by [combine]
+    in the order of the tiles of [u], moving as a {!sum}'s over a cut axis do
+    and never [u]: each tile of [u] holding updates sends a partial of each
+    device's window of [x], with a [Set]'s flag of the elements it wrote,
     whatever the size of [u]. Two updates of one element differ only along
     [axis], so the later tile holds the later in C order. [Set] keeps the last,
     from the last tile holding one, and [Max] and [Min] the bits one device
     gives, a NaN where one of them is. An [Add]'s integer result is exact. For
     finite operands, barring overflow, an [Add]'s float or complex element is
     within [γ(k + t) (|x| + Σ|u|)] of the exact sum, [k] its updates and [t] the
-    tiles of [u] holding updates. An element no update lands on keeps its value;
-    a NaN stays a NaN, its sign and payload unpromised.
+    tiles of [u] holding updates. With [p] and [u] so cut, an element no update
+    lands on keeps its value, except that a NaN's sign and payload are
+    unspecified and that an [Add] gives a subnormal as the set's kernels add it.
 
     Raises [Invalid_argument] if [axis] is not an axis of [x], [p]'s or [u]'s
     rank is not [x]'s, one does not broadcast to [x]'s shape with [p]'s extent
@@ -2920,15 +2922,14 @@ val conv :
     [x[b, p · stride + q · dilation - lo…, i]] times
     [w[j, q…, i]], an element outside [x] reading zero. The kernel is not
     flipped. [x] is padded along each spatial axis by [padding]'s [(lo, hi)]
-    (default none), a negative one cutting; [stride] and [dilation] default
-    to ones; and [t = (s + lo + hi - e) / stride + 1], none where the padded
-    axis is shorter than [e], the dilated kernel's extent
-    [dilation (k - 1) + 1]. A kernel extent of [0] sums no term, [e] being
-    [0], and so does a group of no input channel: each element is then
-    [init]'s, bit for bit, or [+0] without [init]. Under [groups]
-    (default [1]) the channels split into [groups] runs, output channels
-    [g · o / groups] to [(g + 1) · o / groups - 1] reading input run [g]
-    alone.
+    (default none), a negative one cutting; [stride] and [dilation] default to
+    ones; and [t = (s + lo + hi - e) / stride + 1], none where the padded axis
+    is shorter than [e], the dilated kernel's extent [dilation (k - 1) + 1]. A
+    kernel extent of [0] sums no term, [e] being [0], and so does a group of no
+    input channel: each element is then [init]'s, a [-0] included, or [+0]
+    without [init]. Under [groups] (default [1]) the channels split into
+    [groups] runs, output channels [g · o / groups] to
+    [(g + 1) · o / groups - 1] reading input run [g] alone.
 
     Each output sums its [K] products, one per tap and channel of its group,
     from [+0] in the carrier, as {!contract} does; [init] (default none),
@@ -3307,8 +3308,9 @@ val diag : ?k:int -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     [complex128], and [float32]'s for the other floats and [complex64].
     [aᴴ] is the conjugate transpose, the transpose of a real [a].
 
-    A result has its operand's dtype, except a real result ({!svd}'s
-    singular values, {!svdvals}' and {!eigvalsh}'s values, {!eigh}'s
+    {!lu}'s permutation and the ranks {!lstsq} and {!matrix_rank} give are
+    [int64]. Every other result has its operand's dtype, except a real result
+    ({!svd}'s singular values, {!svdvals}' and {!eigvalsh}'s values, {!eigh}'s
     eigenvalues, {!slogdet}'s logarithm, {!lstsq}'s residuals and singular
     values, the norms {!vector_norm} and {!matrix_norm}, and {!cond}) and
     {!eig}'s and {!eigvals}' complex results, each of which takes its dtype
@@ -3320,8 +3322,8 @@ val diag : ?k:int -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     {!cast} gives for the NaN and infinities each function states.
 
     Each matrix of a batch is computed on its own, and data never raises: a
-    matrix whose factorisation fails, as each function states, is NaN in its
-    own results alone. For a finite [a],
+    matrix whose factorisation fails, as each function states, is NaN in its own
+    results alone, and its rank is [-1]. For a finite [a],
     [all ~axes:[ -2; -1 ] (isfinite (cholesky a))] tests which matrices of a
     batch are positive definite.
 
@@ -3627,13 +3629,13 @@ val cond :
     and under [Ortho] each divides by [√N].
 
     {!val-fft}, {!ifft}, {!rfft}, {!irfft}, {!hfft} and {!ihfft} compute by
-    their set's kernel library ({!Nx_kernel.S.c2c}, [r2c] and [c2r]) in the
-    precision their doc names, then multiply each part by [norm]'s factor [c],
-    computed at float64 and rounded to that precision. Barring overflow and
-    underflow, a result is within [c] times the bound the kernel library states
-    for its transform of those points, plus [3u] of each part's magnitude, [u]
-    that precision's unit roundoff, and, where the result's dtype is narrower,
-    its rounding into it.
+    their set's kernel library ({!Nx_kernel.S.c2c}, [r2c] and [c2r]), {!val-fft}
+    and {!ifft} in their operand's precision and the others in the one their doc
+    names, then multiply each part by [norm]'s factor [c], computed at float64
+    and rounded to that precision. Barring overflow and underflow, a result is
+    within [c] times the bound the kernel library states for its transform of
+    those points, plus [3u] of each part's magnitude, [u] that precision's unit
+    roundoff, and, where the result's dtype is narrower, its rounding into it.
 
     Each raises [Invalid_argument] if the operand is 0-d, if [axes] is empty,
     if an axis is outside the operand's rank or repeats, if [s] does not give
@@ -7187,8 +7189,9 @@ module Prim : sig
       raises with [m] under its own name. *)
 
   val eval : by:string -> 'r t -> 'r
-  (** [eval ~by op] is [op]'s meaning under the rule, as the vocabulary's
-      functions apply it. *)
+  (** [eval ~by op] applies [op] as nx's functions apply theirs, and is its
+      result: {!section-prim} states what computes it. [by] names the caller in
+      what it raises. *)
 
   (** {1:consumers Consumers}
 

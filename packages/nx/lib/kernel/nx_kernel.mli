@@ -48,7 +48,7 @@
     compute, or a {e refusal}, which names what is wrong with an operand. Any
     case may be [Declined], within the bounds {!S.section-loops} states for
     loops. nx raises a refusal as {!Nx_array.refused} does, a [Wrong_dtype] or a
-    [Shape_mismatch] as an error of its own, and after a decline raises
+    [Shape_mismatch] as a bug in nx, and after a decline raises
     [Invalid_argument] and computes nothing in the library's place.
 
     The caller must pass a call that fits. A kernel need not check that it does,
@@ -374,16 +374,16 @@ type combine = Set | Add | Max | Min
     [p]'s terms are numbered [2p] and [2p + 1], [ar·br] and [ai·(-bi)] in
     the real part, [ar·bi] and [ai·br] in the imaginary part.
 
-    An output's products sum from [+0] in its library's association, and
-    its [init] element, as the accumulator holds it, is then added to their
-    sum in one addition, so that [init] does not sit in the running sum
-    while the products add: an [init] of [-0] and products summing to [+0]
-    give [+0]. The result rounds once into the destination. An output
-    without products, where the contracted extent is [0] or its segments
-    give it none, is its [init] element as the accumulator holds it,
-    rounded into the destination, or [+0] without [init]. No addition
-    touches it, so an [init] of [-0] stays [-0] and a NaN [init] keeps its
-    bits. *)
+    An output's products sum from [+0] in its library's association, and its
+    [init] element, as the accumulator holds it, is then added to their sum in
+    one addition, so that [init] does not sit in the running sum while the
+    products add: an [init] of [-0] and products summing to [+0] give [+0]. The
+    result rounds once into the destination. An output without products, where
+    the contracted extent is [0] or its segments give it none, is its [init]
+    element as the accumulator holds it, rounded into the destination, or [+0]
+    without [init]. No addition touches it, so an [init] of [-0] stays [-0], and
+    a NaN [init] keeps its bits where the destination's dtype is the
+    accumulator's. *)
 
 val accumulates : ('v, 's) Nx_array.Dtype.t -> bool
 (** [accumulates dt] is [true] iff a contraction computes in [dt]: every
