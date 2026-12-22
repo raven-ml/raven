@@ -1172,8 +1172,8 @@
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above). [eigh] with [v] declines past order about 28,900,
-    and [svd] with the vectors past [k] of about 14,400, where a group prepares a
-    merge of divide and conquer's deflation; [svd] declines for [s] alone past
+    and [svd] with the vectors past [k] of about 14,400, where a group prepares
+    a merge of divide and conquer's deflation; [svd] declines for [s] alone past
     [k] of about 52,900, where a step of bisection counts a whole matrix's
     eigenvalues. [eig] declines past order about 35,900, where balancing
     composes a matrix's permutation in one thread, two dependent reads a row,
@@ -1222,10 +1222,9 @@
     [2{^-126}] in magnitude [±2{^-126}], its sign kept; a real value has a [+0]
     imaginary part and its column of [v] [+0] imaginary parts.
 
-    [eigh] past 32 takes workspace of at most [n² + 62 n] elements of
-    [a]'s dtype, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w] alone,
-    and with [v] [2 n² + 795 n] elements up to order 255 and
-    [2 n² + 675 n + 1,171,456] past it, its products' copies and sums included,
+    [eigh] past 32 takes workspace of at most [n² + 62 n] elements of [a]'s
+    dtype, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w] alone, and
+    with [v] [2 n² + 1,840 n] elements, its products' copies and sums included,
     [3 n² + 82 n] floats, [8 n] ints and 24 bytes; [svd] past [M = max(m, n)] of
     32, for [s] alone, at most [k² + 102 k + 128] elements of [a]'s dtype, [7 k]
     floats, [6 k] ints and 36 bytes a matrix, and where [M > k]
@@ -1235,11 +1234,11 @@
     matrix where [k <= 32], and past it [k² + 102 k + 128] elements,
     [14 k² + 190 k + 8,192] floats and 36 bytes, and where [M > k]
     [M k + 2 M + k + b (2 M + 4 k + 2 c)] elements more; and where [M > k], for
-    its products' sums at most [1,171,456] elements a matrix; [eig],
-    [n² + 97 n + 1,024] elements for [w] alone, and with [v] at most
-    [3 n² + 97 n + 1,024] up to order 512 and [n² + 1,604 n + 1,024] past it,
-    [4 n] floats, [n] ints and 148 bytes of the iteration's state a matrix, a
-    scratch, the largest of [4 n] bytes, past order 75
+    its products' sums at most [64 b min(c, 1,024)] elements a matrix, [c = k]
+    for [s] alone; [eig], [n² + 97 n + 1,024] elements for [w] alone, and with
+    [v] at most [3 n² + 97 n + 1,024] up to order 512 and [n² + 1,604 n + 1,024]
+    past it, [4 n] floats, [n] ints and 148 bytes of the iteration's state a
+    matrix, a scratch, the largest of [4 n] bytes, past order 75
     [min(8 n², 4,096 + 2{^17} t)] bytes, and [4 (b + 1) ⌈n / 127⌉] bytes and
     past order 127 [128 (b + 1)] elements more, [t] an element's bytes and
     [b = min(n, 512)], and for its products' sums and copies at most

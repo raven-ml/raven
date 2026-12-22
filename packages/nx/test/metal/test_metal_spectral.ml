@@ -2277,9 +2277,8 @@ let eig_workspace ~t ~vectors n =
 
 (* eigh's plans take at most the workspace nx_metal.mli states past order 32:
    [n² + 62 n] elements, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w]
-   alone; with [v], [2 n² + 795 n] elements up to order 255 and [2 n² + 675 n +
-   1,171,456] past it, [3 n² + 82 n] floats, [8 n] ints and 24 bytes; and for
-   alignment 512 bytes a matrix and 2 KiB a call. *)
+   alone; with [v], [2 n² + 1,840 n] elements, [3 n² + 82 n] floats, [8 n] ints
+   and 24 bytes; and for alignment 512 bytes a matrix and 2 KiB a call. *)
 let test_eigh_planned_workspace () =
   let check (D.Any d as dt) ~vectors ~nb n =
     let host d s = A.Any (A.create Rig.host d (Iarray.of_array s)) in
@@ -2291,9 +2290,7 @@ let test_eigh_planned_workspace () =
         (Iarray.of_array [| Nx_kernel.Plain x |])
     in
     let elements, words, bytes =
-      if vectors then
-        let more = if n <= 255 then 795 * n else (675 * n) + 1_171_456 in
-        ((2 * n * n) + more, (3 * n * n) + (90 * n), 24)
+      if vectors then ((2 * n * n) + (1_840 * n), (3 * n * n) + (90 * n), 24)
       else ((n * n) + (62 * n), 9 * n, 32)
     in
     let per = (D.bytes d 1 * elements) + (4 * words) + bytes + 512 in
@@ -2320,7 +2317,7 @@ let test_eigh_planned_workspace () =
               check dt ~vectors ~nb:1 n;
               check dt ~vectors ~nb:3 n)
             [ false; true ])
-        [ 33; 64; 130; 255; 256; 512; 1282; 2048; 2914 ])
+        [ 33; 64; 130; 256; 512; 1026; 1282; 2048; 2914 ])
     floats
 
 (* The workspace bytes nx_metal.mli states for svd of one m x n matrix of more
@@ -2332,11 +2329,13 @@ let test_eigh_planned_workspace () =
    2) + 2 M] elements, [k] floats and 36 bytes where [k <= 32], and past it [14
    k² + 190 k + 8,192] floats beside [s]'s elements, and where [M > k] [M k + 2
    M + k + b (2 M + 4 k + 2 c)] elements more; for its products' sums at most
-   1,171,456 elements where [M > k]; alignment is left to the caller. *)
+   [64 b min(c, 1,024)] elements where [M > k], [c = k] for [s] alone; alignment
+   is left to the caller. *)
 let svd_workspace ~t ?f m n =
   let mm = Int.max m n and k = Int.min m n in
-  let b = Int.min k 128 and sums = if mm > k then 1_171_456 else 0 in
+  let b = Int.min k 128 in
   let c = match f with Some Nx_kernel.Complete -> mm | _ -> k in
+  let sums = if mm > k then 64 * b * Int.min c 1_024 else 0 in
   let past ~c ~floats =
     let first =
       if mm > k then
@@ -2383,6 +2382,7 @@ let test_svd_planned_workspace () =
       (1000, 200);
       (65536, 64);
       (2049, 2048);
+      (20_000, 1100);
       (1 lsl 30, 1);
       (4_000_000, 4);
       (3_000_000, 33);
@@ -2403,11 +2403,11 @@ let test_svd_planned_workspace () =
     floats
 
 (* eigh past 32 takes [n² + 62 n] elements, [3 n] floats, [6 n] ints and 32
-   bytes a matrix for [w] alone, and up to order 255 [2 n² + 795 n] elements, [3
-   n² + 82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512
-   bytes a matrix and 2 KiB a call; an [a] that is not C-contiguous [m n]
-   elements more a matrix, for its copy; svd past 32 and eig as [svd_workspace]
-   and [eig_workspace], and alignment at most 512 bytes a matrix and 2 KiB a
+   bytes a matrix for [w] alone, and [2 n² + 1,840 n] elements, [3 n² + 82 n]
+   floats, [8 n] ints and 24 bytes with [v], alignment at most 512 bytes a
+   matrix and 2 KiB a call; an [a] that is not C-contiguous [m n] elements more
+   a matrix, for its copy; svd past 32 and eig as [svd_workspace] and
+   [eig_workspace], and alignment at most 512 bytes a matrix and 2 KiB a
    call. *)
 let test_memory () =
   let b = metal () in

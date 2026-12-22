@@ -1122,16 +1122,39 @@ let block_t q b0 =
   let off = b0 / qb * q.c.batch * q.tb * q.tb in
   { mem = Work q.ts; off; sb = q.tb * q.tb; rs = q.tb; cs = 1 }
 
-(* x <- (I - V op(T) Vᴴ) x, V h x kb, x h x cols, through two pieces of kb x
-   cols. The last product takes x's transpose where x's columns are not
-   neighbours: a complex product writes only neighbours in place. *)
+(* The ranges of a product Vᴴ x of [k] terms: chains of at most [length] fused
+   multiply-adds up to [most_chains] ranges, and past them chains that grow with
+   [k], as the bounds do. Where V's elements are equal, as those of a matrix of
+   equal elements are, a chain's roundings all go one way, and its error grows
+   as its length. *)
+let most_chains = 64
+
+let chains c ~length ~k =
+  let terms = if c.f.cx then 2 * k else k in
+  Int.min most_chains (cdiv terms length)
+
+(* The longest chain of a block's Vᴴ x. On matrices of four constant blocks and
+   of equal elements, eigh at order 4,096 loses 0.73 of its bound with one chain
+   of 4,096 and 0.20 with chains of 256. *)
+let apply_chain = 256
+
+(* The most columns of x a block's products update at once: a range's sums take
+   an element an output, so that they stay within 2^23 elements whatever x's
+   columns, and 128 x 1,024 outputs in 4 ranges or more fill half the GPU's
+   waves. *)
+let apply_cols = 1024
+
+(* x <- (I - V op(T) Vᴴ) x, V h x kb, x h x cols, a block of columns at a time
+   through two pieces of its kb rows. The last product takes x's transpose where
+   x's columns are not neighbours: a complex product writes only neighbours in
+   place. *)
 let apply_block c v t ~conj_t x ~h ~kb ~cols =
-  if cols > 0 then begin
+  let columns x ~cols =
     let mark = Plan.mark c.b in
     let w1 = work c ~rows:kb ~cols in
     let w2 = work c ~rows:kb ~cols in
     product c ~init:false ~neg:false ~conj_a:true
-      ~ranges:(Contract.ranges ~rows:kb ~cols ~k:h)
+      ~ranges:(chains c ~length:apply_chain ~k:h)
       w1 (tr v) x ~rows:kb ~cols ~k:h;
     product c ~init:false ~neg:false ~conj_a:conj_t
       ~ranges:(Contract.ranges ~rows:kb ~cols ~k:kb)
@@ -1147,22 +1170,18 @@ let apply_block c v t ~conj_t x ~h ~kb ~cols =
         ~ranges:(Contract.ranges ~rows:cols ~cols:h ~k:kb)
         (tr x) (tr w2) (tr v) ~rows:cols ~cols:h ~k:kb;
     Plan.release c.b mark
-  end
+  in
+  let c0 = ref 0 in
+  while !c0 < cols do
+    columns (at x 0 !c0) ~cols:(Int.min apply_cols (cols - !c0));
+    c0 := !c0 + apply_cols
+  done
 
-(* The ranges of the [k] terms of a product Vᴴ V, from which a block's T is
-   built: chains of at most [gram_chain] fused multiply-adds up to [gram_most]
-   ranges, and past them chains that grow with [k], as the bounds do. Where V's
-   elements are equal, as those of a matrix of equal elements are, a chain's
-   roundings all go one way: its error grows as its length, T then fits V less
-   well, and I - V T Vᴴ loses orthogonality. On such matrices eigh and svd lose
-   up to 1.84 of their bound with chains of up to 511, 0.69 with 128, 0.54 with
-   64 and 0.35 with 32. *)
+(* The longest chain of the Vᴴ V from which a block's T is built: past it T fits
+   V less well, and I - V T Vᴴ loses orthogonality. On such matrices eigh and
+   svd lose up to 1.84 of their bound with chains of up to 511, 0.69 with 128,
+   0.54 with 64 and 0.35 with 32. *)
 let gram_chain = 32
-let gram_most = 64
-
-let gram_ranges c ~k =
-  let terms = if c.f.cx then 2 * k else k in
-  Int.min gram_most (cdiv terms gram_chain)
 
 (* A block's T, [w] x [w], from its dense [v], [h] x [w], and the T of each of
    its panels on [t]'s diagonal: T12 = -T1 (V1ᴴ V2) T2. *)
@@ -1173,8 +1192,9 @@ let join_t c ~v ~t ~h ~w =
     let mark = Plan.mark c.b in
     let g = work c ~rows:!jo ~cols:jb in
     let x = work c ~rows:!jo ~cols:jb in
-    product c ~init:false ~neg:false ~conj_a:true ~ranges:(gram_ranges c ~k:h) g
-      (tr v) (at v 0 !jo) ~rows:!jo ~cols:jb ~k:h;
+    product c ~init:false ~neg:false ~conj_a:true
+      ~ranges:(chains c ~length:gram_chain ~k:h)
+      g (tr v) (at v 0 !jo) ~rows:!jo ~cols:jb ~k:h;
     product c ~init:false ~neg:false x t g ~rows:!jo ~cols:jb ~k:!jo;
     product c (at t 0 !jo) x (at t !jo !jo) ~rows:!jo ~cols:jb ~k:jb;
     Plan.release c.b mark;
@@ -1250,7 +1270,7 @@ let reflectors_of c a ~tau:(slot, tau) ~stride ~m ~k ~conj =
       let g = work c ~rows:jb ~cols:jb in
       let vj = at v !jo !jo in
       product c ~init:false ~neg:false ~conj_a:true
-        ~ranges:(gram_ranges c ~k:(h - !jo))
+        ~ranges:(chains c ~length:gram_chain ~k:(h - !jo))
         g (tr vj) vj ~rows:jb ~cols:jb ~k:(h - !jo);
       let l = words K.Sp_larft in
       address l K.sp_larft_tm (place_of c (at t !jo !jo)) ~write:true;

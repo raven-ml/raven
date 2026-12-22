@@ -110,9 +110,10 @@ val apply : reflectors -> view -> cols:int -> diagonal:bool -> unit
 (** [apply q x ~cols ~diagonal] plans [x <- Q x] for the matrices [x] of [m] x
     [cols], whose rows or whose columns are of neighbouring elements, into the
     builder [q] was planned into. Under [diagonal] the matrices are zero off
-    their diagonals, and the products skip those zeros. It takes
-    [2 cols min(n, 128)] elements a matrix and gives them back, its products'
-    copies aside.
+    their diagonals, and the products skip those zeros. With [w = min(k, 128)]
+    and [c = min(cols, 1,024)], it takes [2 c w] elements a matrix, and for its
+    products' sums at most [64 c w], up to 64 ranges of [w] x [c] outputs, and
+    gives them back, its products' copies aside.
 
     Raises {!Decline}. *)
 

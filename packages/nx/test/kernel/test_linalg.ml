@@ -164,8 +164,8 @@ let pp_few_case ppf c =
 (* The least orders found where a reduction that rounds a subnormal norm loses
    its vectors' orthogonality, and those whose reflectors' products have the
    most terms that round one way: svd's quarters of order 330 and 360, and equal
-   elements at 480, and at 520, past 512 terms, where a library may split a
-   sum. *)
+   elements at 480, and at 520 and 1040, past 512 terms and 1024 columns, where
+   a library may split a sum and an update. *)
 let few_cases =
   let at dts rows =
     List.concat_map
@@ -186,6 +186,7 @@ let few_cases =
       (`Svd, Quarters, 330);
       (`Eigh, Equal, 480);
       (`Eigh, Equal, 520);
+      (`Eigh, Quarters, 1040);
       (`Svd, Equal, 480);
     ]
   @ at

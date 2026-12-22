@@ -68,6 +68,10 @@ let test_qr_edge (dt, m, n, complete) =
   let b = metal () in
   b.around (fun () -> law_qr b (fixed ~seed:(if complete then 1 else 4) dt m n))
 
+(* 1060 columns right of the one block of reflectors, which updates 1024 at a
+   time. *)
+let test_qr_wide (D.Any d) = test_qr_edge (D.Any d, 40, 1100, false)
+
 (* Placement *)
 
 module Plan = Nx_metal.Plan
@@ -1419,6 +1423,10 @@ let laws () =
               Format.asprintf "%a %dx%d%s" pp_dtype dt m n
                 (if complete then " complete" else ""))
             qr_edges test_qr_edge;
+          cases "a QR's block updates more than 1024 columns"
+            ~id:(Format.asprintf "%a" pp_dtype)
+            D.[ Any Float32; Any Complex64 ]
+            test_qr_wide;
         ];
       group "bits are a function of the values alone"
         [
