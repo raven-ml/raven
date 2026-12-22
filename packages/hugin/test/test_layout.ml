@@ -2514,7 +2514,9 @@ let homogeneous_figures =
     ( "a legend and a title",
       title "Load" (dot ~x:(num ramp) ~y:(num ramp) ~fill ()) );
     ( "facets and a colour bar",
-      rect ~x:(num ramp) ~y:(num ramp) ~fill:(num ~title:"z" ramp)
+      rect
+        ~x:(centers (num ramp))
+        ~y:(num ramp) ~fill:(num ~title:"z" ramp)
         ~fx:(strings [| "p"; "q"; "p"; "q" |])
         () );
   ]

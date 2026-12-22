@@ -71,14 +71,19 @@ type 'd data = {
   title : string option;
 }
 
+(** What the values of a position given by cells are: their edges, one more than
+    the cells, or their centres. *)
+type cells = Edges | Centers
+
 type ('d, 'r) t =
   | Const : 'r -> ('d, 'r) t
   | Data : 'd data -> ('d, 'r) t
   | Map : ('r -> 'r) * ('d, 'r) t -> ('d, 'r) t
-  | Edges : int * ('d, 'r) t -> ('d, 'r) t
-      (** [Edges (k, c)]: [c] holds the edges of cells along the axis [k] of its
-          mark's shape ([Hugin.edges]). A mark lowers it when it is made
-          ([Figure.make_mark]), so no mark's bindings hold it. *)
+  | Cells : cells * int * ('d, 'r) t -> ('d, 'r) t
+      (** [Cells (by, k, c)]: [c] holds the edges or the centres of cells along
+          the axis [k] of its mark's shape ([Hugin.edges], [Hugin.centers]). A
+          mark lowers it when it is made ([Figure.make_mark]), so no mark's
+          bindings hold it. *)
 
 val equal : 'r Role.range -> ('d, 'r) t -> ('e, 'r) t -> bool
 
@@ -96,13 +101,14 @@ val keyed : ('d, 'r) t -> bool
     included, made it: its mark draws keys in the legend of its scale. *)
 
 val edges_axis : ('d, 'r) t -> int option
-(** [edges_axis c] is [Some k] if [c] is [Edges (k, _)] under its maps. *)
+(** [edges_axis c] is [Some k] if [c] is [Cells (_, k, _)] under its maps. *)
 
-val edges_inner : ('d, 'r) t -> ('d, 'r) t option
-(** [edges_inner c] is [Some c'] if [c] is [Edges (_, c')] under its maps. *)
+val cells : ('d, 'r) t -> (cells * int * ('d, 'r) t) option
+(** [cells c] is [Some (by, k, c')] if [c] is [Cells (by, k, c')] under its
+    maps. *)
 
 val with_data : ('d, 'r) t -> 'd data -> ('d, 'r) t
-(** [with_data c d] is [c] without its [Edges] node, holding [d] in place of its
+(** [with_data c d] is [c] without its [Cells] node, holding [d] in place of its
     data, under the same maps. *)
 
 val scale_kind : ('d, 'r) t -> 'd Scale.kind option
@@ -157,6 +163,7 @@ val const : 'r -> ('d, 'r) t
 val map_range : ('r -> 'r) -> ('d, 'r) t -> ('d, 'r) t
 val unkeyed : ('d, 'r) t -> ('d, 'r) t
 val edges : ?axis:int -> ('d, 'r) t -> ('d, 'r) t
+val centers : ('d, 'r) t -> ('d, 'r) t
 
 (** {1:shapes Shapes} *)
 

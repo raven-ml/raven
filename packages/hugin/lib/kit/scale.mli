@@ -591,3 +591,9 @@ val pp : Format.formatter -> 'd t -> unit
 val unclamped : 'd t -> 'd t option
 (** [unclamped s] is [Some s'] if [s] clamps, [s'] being [s] without [clamp],
     and [None] otherwise. *)
+
+val along : float t -> float -> float -> float -> float
+(** [along s a b r] is the quantity as far from [a] towards [b] as [r] is from
+    [0.] to [1.], as the transform of [s] spaces them, whatever its domain: on a
+    log scale [along s 1. 100. 0.5] is [10.]. It is [nan] or
+    {{!section-missing}missing} if [a] or [b] is. *)

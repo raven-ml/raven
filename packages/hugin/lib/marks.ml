@@ -750,6 +750,10 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
   let is_length p p2 = quantitative p && alone p p2 in
   let sx, sy =
     match (stack, is_length x x2, is_length y y2) with
+    | None, true, true ->
+        err "rect"
+          "x and y are both a length, from zero: give the centers or the edges \
+           of the cells on one of them, or its other end x2 or y2"
     | None, _, _ -> (None, None)
     | Some s, false, true -> (None, Some s)
     | Some s, true, false -> (Some s, None)

@@ -3391,6 +3391,116 @@ let cells_law c =
       cells_agree c rows ~along ~cell by_edges by_hand
   | l, l' -> failf "drawn %d and %d times" (List.length l) (List.length l')
 
+(* Centres in increasing or decreasing order, and the name of the scale that
+   spaces them. They stand apart, since the rounding of an edge is read against
+   the length of the domain, which one cell can fill. *)
+let gen_centers =
+  let open Gen in
+  let pp ppf (values, transform) =
+    Format.fprintf ppf "%s" transform;
+    Array.iter (Format.fprintf ppf " %.17g") values
+  in
+  with_pp pp
+    (let* n = int_range 2 6 in
+     let+ first = float_range 0.5 100.
+     and+ gaps = array ~size:(constant (n - 1)) (float_range 0.5 20.)
+     and+ missing =
+       frequency
+         [ (3, constant None); (1, map Option.some (int_range 0 (n - 1))) ]
+     and+ down = bool
+     and+ transform = of_list [ "linear"; "log"; "sqrt" ] in
+     let up = Array.append [| first |] gaps in
+     for i = 1 to n - 1 do
+       up.(i) <- up.(i - 1) +. up.(i)
+     done;
+     let values = if down then Array.init n (fun i -> up.(n - 1 - i)) else up in
+     Option.iter (fun i -> values.(i) <- nan) missing;
+     (values, transform))
+
+(* Law: a mark given the centres of cells reads as the mark given their edges,
+   each halfway between two centres once transformed, and an outer one as far
+   past its centre as the other edge of its cell lies before it. *)
+let centers_law (cs, transform) =
+  cover "a missing centre" (Array.exists Float.is_nan cs);
+  cover "on a log scale" (transform = "log");
+  cover "on a power scale" (transform = "sqrt");
+  cover "two centres" (Array.length cs = 2);
+  let scale, forward, inverse =
+    match transform with
+    | "log" -> (Scale.log (), Float.log, Float.exp)
+    | "sqrt" ->
+        ( Scale.pow ~exponent:0.5 (),
+          (fun x -> Float.copy_sign (Float.sqrt (Float.abs x)) x),
+          fun x -> Float.copy_sign (x *. x) x )
+    | _ -> (Scale.linear (), Fun.id, Fun.id)
+  in
+  let n = Array.length cs in
+  let ts = Array.map forward cs in
+  let half i = (ts.(i + 1) -. ts.(i)) /. 2. in
+  let es =
+    Array.init (n + 1) (fun e ->
+        inverse
+          (if e = 0 then ts.(0) -. half 0
+           else if e = n then ts.(n - 1) +. half (n - 2)
+           else ts.(e - 1) +. half (e - 1)))
+  in
+  let read x =
+    seen_rows
+      [
+        Mark.bind Role.x x; Mark.bind Role.y (num (Nx.ones Nx.float64 [| n |]));
+      ]
+      (fun r ->
+        let a, b = Mark.extent r `X in
+        ((Mark.edges r `X, Mark.index r), (a, b)))
+  in
+  let near = float 1e-9 in
+  equal
+    (list
+       (pair (pair (option int) (array int)) (pair (array near) (array near))))
+    (read (edges (num ~scale (f64 es))))
+    (read (centers (num ~scale (f64 cs))))
+
+(* The extents along x, on a scale of a stated domain, of cells given by
+   centres, from the definition of [centers]. *)
+let centered =
+  let days = Scale.time ~domain:(Time.v S 0L, Time.v S 345_600L) () in
+  let second = Scale.time ~domain:(Time.v S 0L, Time.v S 4L) () in
+  let times scale r ts = Mark.bind Role.x (centers (time ~scale r (i64 ts))) in
+  [
+    ( "days, cut at noon",
+      times days S [| 86_400L; 172_800L; 259_200L |],
+      [| 0.125; 0.375; 0.625 |],
+      [| 0.375; 0.625; 0.875 |] );
+    ( "seconds, cut at half ones",
+      times second S [| 1L; 2L; 3L |],
+      [| 0.125; 0.375; 0.625 |],
+      [| 0.375; 0.625; 0.875 |] );
+    ( "nanoseconds, cut at half ones rounded down",
+      times
+        (Scale.time ~domain:(Time.v Ns 0L, Time.v Ns 4L) ())
+        Ns [| 1L; 2L; 3L |],
+      [| 0.; 0.25; 0.5 |],
+      [| 0.25; 0.5; 0.75 |] );
+    ( "centuries in nanoseconds",
+      times
+        (Scale.time
+           ~domain:(Time.v S (-4_000_000_000L), Time.v S 4_000_000_000L)
+           ())
+        Ns
+        [| -3_200_000_000_000_000_000L; 0L; 3_200_000_000_000_000_000L |],
+      [| -0.1; 0.3; 0.7 |],
+      [| 0.3; 0.7; 1.1 |] );
+    ( "instants whose middle one is masked",
+      Mark.bind Role.x
+        (centers
+           (time ~scale:second
+              ~valid:(bools [| true; true; false; true |])
+              S
+              (i64 [| 0L; 1L; 2L; 3L |]))),
+      [| -0.125 |],
+      [| 0.125 |] );
+  ]
+
 (* [edges_of ws] is the edges of cells of widths [ws], from [0.]. *)
 let edges_of ws =
   let e = Array.make (Array.length ws + 1) 0. in
@@ -3531,6 +3641,34 @@ let edges_cells =
             };
           ]
         gen_cells cells_law;
+      prop "centers read as the edges halfway between them"
+        ~examples:[ ([| 1.; 10.; nan; 1000. |], "log"); ([| 4.; 1. |], "sqrt") ]
+        gen_centers centers_law;
+      cases "cells given by centres reach halfway to the next"
+        ~id:(fun (n, _, _, _) -> n)
+        centered
+        (fun (_, x, a, b) ->
+          equal (pair floats floats) (a, b)
+            (rows_of [ x ] (fun r -> Mark.extent r `X)));
+      test "the centres of an index are its integers" (fun () ->
+          let unit4 = Scale.linear ~domain:(-0.5, 3.5) () in
+          let (a, b), (c, d) =
+            rows_of
+              [
+                Mark.bind Role.x (centers (index ~scale:unit4 1));
+                Mark.bind Role.y (centers (index ~scale:unit4 0));
+                Mark.bind Role.fill (num (Nx.zeros Nx.float64 [| 1; 4 |]));
+              ]
+              (fun r -> (Mark.extent r `X, Mark.extent r `Y))
+          in
+          equal (list floats)
+            [
+              [| 0.; 0.25; 0.5; 0.75 |];
+              [| 0.25; 0.5; 0.75; 1. |];
+              Array.make 4 0.;
+              Array.make 4 0.25;
+            ]
+            [ a; b; c; d ]);
       prop ~count:20 "show no paper between neighbours"
         ~examples:
           [
@@ -6549,7 +6687,8 @@ let marks_v =
                Mark.bind Role.fill (cats ());
                Mark.bind Role.stroke (const Color.red);
              ],
-             rect ~x ~y ~fill:(cats ()) ~stroke:(const Color.red) () );
+             rect ~x:(centers x) ~y ~fill:(cats ()) ~stroke:(const Color.red) ()
+           );
            ( "a segment if it binds a stroke",
              [ Mark.bind Role.stroke (cats ()) ],
              rule ~x ~stroke:(cats ()) () );

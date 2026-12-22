@@ -211,6 +211,32 @@ val histogram_figure : Hugin.t =
 
 ![Figure of rect marks](02-marks.figures/c00aa0bad54d0a33582394ba5b82adf9.svg)
 
+`centers` reads the points where a field is sampled as the centres of cells,
+whose edges lie halfway between them. The axes are then in the units of the
+samples, and marks at those units, such as isolines, lie over the cells they
+come from:
+
+```ocaml {.run}
+let sampled =
+  let xs = Nx.linspace Nx.float64 0. 10. 21 in
+  let ys = Nx.reshape [| 13; 1 |] (Nx.linspace Nx.float64 0. 3. 13) in
+  let x = num ~title:"time (s)" xs and y = num ~title:"depth (m)" ys in
+  let z = num ~title:"signal" (Nx.mul (Nx.sin xs) (Nx.exp (Nx.neg ys))) in
+  layer
+    [
+      rect ~x:(centers x) ~y:(centers y) ~fill:z ();
+      isoline ~x ~y ~z ();
+    ]
+```
+
+```output
+val sampled : Hugin.t =
+```
+
+![Figure of rect and isoline marks](02-marks.figures/36306cb2d35c15092a40230bead03db5.svg)
+
+Two bare quantities would each be a length from zero, so `rect ~x ~y` raises.
+
 With `~stack`, the lengths that share an x are laid end to end in the order
 of their rows, positive ones up from zero and negative ones down, so a matrix
 of three series over four quarters makes four stacked bars. `` `Expand ``

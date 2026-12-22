@@ -45,6 +45,7 @@ let const = Channel.const
 let map_range = Channel.map_range
 let unkeyed = Channel.unkeyed
 let edges = Channel.edges
+let centers = Channel.centers
 let edges_axis = Channel.edges_axis
 let kind = Channel.scale_kind
 let varies = Channel.varies

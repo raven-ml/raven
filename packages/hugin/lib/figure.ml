@@ -8,6 +8,7 @@ module Text = Hugin_text.Text
 module Picture = Hugin_vg.Picture
 module Scale = Hugin_kit.Scale
 module Stack = Hugin_kit.Stack
+module Time = Hugin_kit.Time
 open Common
 open Channel
 
@@ -331,18 +332,114 @@ let check_stacks fn bindings =
 
 (* Edges *)
 
-(* A position given by edges ([Channel.Edges]) is lowered when its mark is made.
+(* A position given by edges ([Channel.Cells]) is lowered when its mark is made.
    [x] bound to [edges ~axis c], [c] holding [n + 1] values, becomes [x] bound
    to the first [n] values and [x2] to the last [n], laid along the axis, so
    that every stage after reads the two ends of each cell as it would read them
    bound by hand. A value missing in [c] is missing in both cells it bounds, by
    the masks both ends share. With the edges 0, 1 and 3 along the last axis of a
    mark of shape [[|2; 2|]], [x] holds 0 and 1 and [x2] holds 1 and 3, each of
-   shape [[|1; 2|]], which broadcasts over the first axis. *)
+   shape [[|1; 2|]], which broadcasts over the first axis.
+
+   Centres are first turned into edges. *)
 
 (* One position given by edges: its role's name, the axis it runs along, counted
    from the first, and its number of cells. *)
 type cells = { name : string; at : int; n : int }
+
+(* [neighbours n] is, for each of the [n + 1] edges of the cells centred on [n
+   >= 2] values, the first [i] of the two centres [i] and [i + 1] that place it,
+   and its distance from [i] in halves of theirs: [1], or [-1] and [3] for the
+   outer edges, each as far from its centre as the cell's other edge. *)
+let neighbours n =
+  Array.init (n + 1) (fun e ->
+      let i = Int.max 0 (Int.min (n - 2) (e - 1)) in
+      (i, (2 * (e - i)) - 1))
+
+(* [halfway r counts] is, in its resolution, the instant [halves] halves of the
+   way from the count [i] of [counts], in the resolution [r], to the next, for
+   the [halves] of {!neighbours}. A finer resolution keeps a half whole where
+   the counts fit in it, and elsewhere it is rounded down. An instant past the
+   first or the last one representable is that one. *)
+let halfway r counts =
+  let fits n =
+    Int64.compare (Int64.abs n) (Int64.div Int64.max_int 4000L) < 0
+  in
+  let r, k =
+    match r with
+    | Time.S when Array.for_all fits counts -> (Time.Ms, 1000L)
+    | Time.Ms when Array.for_all fits counts -> (Time.Us, 1000L)
+    | Time.Us when Array.for_all fits counts -> (Time.Ns, 1000L)
+    | r -> (r, 1L)
+  in
+  let half n = Int64.shift_right n 1 and odd n = Int64.logand n 1L in
+  let add n d =
+    let s = Int64.add n d in
+    if Int64.compare d 0L >= 0 && Int64.compare s n < 0 then Int64.max_int
+    else if Int64.compare d 0L < 0 && Int64.compare s n > 0 then Int64.min_int
+    else s
+  in
+  let at (i, halves) =
+    let a = Int64.mul k counts.(i) and b = Int64.mul k counts.(i + 1) in
+    (* Halves first, since [b - a] can overflow: half of it, rounded down, and
+       up. *)
+    let down =
+      Int64.sub
+        (Int64.sub (half b) (half a))
+        (Int64.logand (odd a) (odd (Int64.lognot b)))
+    in
+    let up = Int64.add down (Int64.logxor (odd a) (odd b)) in
+    if halves < 0 then add a (Int64.neg up)
+    else if halves = 1 then add a down
+    else add b down
+  in
+  (r, at)
+
+(* [edged d ~cells] is the data of the edges of the cells whose centres [d]
+   holds, [cells] being their number for an index. An edge between centres one
+   of which is missing is missing. *)
+let edged (type d) (d : d data) ~cells : d data =
+  let edges : type a b.
+      (a, b) Nx.dtype ->
+      int ->
+      none:a ->
+      (int * int -> a) ->
+      (a, b, Nx.host) Nx.t =
+   fun dtype n ~none at ->
+    (* No centre leaves one edge, which bounds no cell. *)
+    if n = 0 then Nx.full dtype [| 1 |] none
+    else Nx.create dtype [| n + 1 |] (Array.map at (neighbours n))
+  in
+  let quantities spec cs =
+    let spec = Option.value spec ~default:(Scale.linear ()) in
+    edges Nx.float64 (Array.length cs) ~none:0. (fun (i, halves) ->
+        Scale.along spec cs.(i) cs.(i + 1) (Float.of_int halves /. 2.))
+  in
+  let mask shape valid =
+    Option.map
+      (fun v ->
+        let v = Nx.to_array (Nx.broadcast_to shape v) in
+        edges Nx.bool (Array.length v) ~none:true (fun (i, _) ->
+            v.(i) && v.(i + 1)))
+      valid
+  in
+  match d.lift with
+  | Num { x; valid } ->
+      let cs = Nx.to_array (Nx.cast Nx.float64 x) in
+      let valid = mask (Nx.shape x) valid in
+      { d with lift = Num { x = quantities d.spec cs; valid } }
+  | Floats cs ->
+      { d with lift = Num { x = quantities d.spec cs; valid = None } }
+  | Index _ ->
+      let edge e = Float.of_int e -. 0.5 in
+      { d with lift = Floats (Array.init (cells () + 1) edge) }
+  | Time { counts; resolution; valid } ->
+      let cs = Nx.to_array (Nx.cast Nx.int64 counts) in
+      let resolution, at = halfway resolution cs in
+      let valid = mask (Nx.shape counts) valid in
+      let counts = edges Nx.int64 (Array.length cs) ~none:0L at in
+      { d with lift = Time { counts; resolution; valid } }
+  | Dim _ | Cat _ | Strings _ -> d
 
 (* [ends fn name e valid ~rank ~at] is the first and the last [n] of the [n + 1]
    values of [e], each laid along the axis [at] of a shape of rank [rank], and
@@ -406,10 +503,13 @@ let least_rank shape given =
           | None -> r))
     (Array.length shape) given
 
-let lower_binding fn ~rank given (B b as bd) =
-  match edges_inner b.ch with
+(* [lower_binding fn ~rank ~length given b] is the bindings of [b], one of
+   [given], and where its cells lie if it is a position given by cells. [length
+   at] is the length of the mark's axis [at]. *)
+let lower_binding fn ~rank ~length given (B b as bd) =
+  match cells b.ch with
   | None -> ([ bd ], None)
-  | Some inner -> (
+  | Some (by, k, inner) -> (
       let name = b.role.name in
       if Option.is_some (edges_axis inner) then
         err fn "the edges of %s are given by edges" name;
@@ -423,12 +523,16 @@ let lower_binding fn ~rank given (B b as bd) =
         err fn "%s is bound beside a %s given by edges" far.name name;
       if Option.is_some b.stack then
         err fn "%s is given by edges and stacked" name;
-      let k = Option.get (edges_axis b.ch) in
       let at = if k < 0 then rank + k else k in
       match (Role.equal_range b.role.range Role.Floats, data inner) with
       | None, _ -> err fn "edges are bound to %s, which is neither x nor y" name
       | Some _, None -> err fn "the edges of %s are a constant" name
       | Some Type.Equal, Some d ->
+          let d =
+            match by with
+            | Edges -> d
+            | Centers -> edged d ~cells:(fun () -> length at)
+          in
           let near, far_data, n = cut fn name d ~rank ~at in
           let x = B { b with ch = with_data b.ch near }
           and x2 =
@@ -446,7 +550,23 @@ let lower_binding fn ~rank given (B b as bd) =
    by edges lowered, and those positions. *)
 let lower fn ?(shape = [||]) given =
   let rank = least_rank shape given in
-  let lowered = List.map (lower_binding fn ~rank given) given in
+  (* The centres of an index are as many as the other channels make its axis
+     long: an index holds no tensor. *)
+  let length at =
+    let shape' =
+      List.fold_left
+        (fun s (B b) ->
+          match
+            (cells b.ch, Option.bind (data b.ch) (fun d -> lift_shape d.lift))
+          with
+          | None, Some s' -> Option.value (broadcast s s') ~default:s
+          | _ -> s)
+        shape given
+    in
+    let at = at - (rank - Array.length shape') in
+    if at < 0 then 1 else shape'.(at)
+  in
+  let lowered = List.map (lower_binding fn ~rank ~length given) given in
   (List.concat_map fst lowered, List.filter_map snd lowered)
 
 (* [check_cells fn shape cells] raises unless the axis of each position given by

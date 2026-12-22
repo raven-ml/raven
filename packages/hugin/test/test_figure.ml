@@ -611,6 +611,63 @@ let index_ =
         ];
     ]
 
+let centers_ =
+  let n k = f32 [| k |] in
+  group "centers"
+    [
+      checks
+        "raises iff its channel holds no centres, or one alone, or varies \
+         along two axes"
+        [
+          ("a constant", refused (fun () -> centers (const 0.5)));
+          ("a dim", refused ~sub:"bands" (fun () -> centers (dim 0)));
+          ("categories", refused (fun () -> centers (cat codes)));
+          ("edges", refused (fun () -> centers (edges (num e4))));
+          ("centres", refused (fun () -> centers (centers (num v))));
+          ("one centre", refused ~sub:"edges" (fun () -> centers (num (n 1))));
+          ("two axes", refused ~sub:"two axes" (fun () -> centers (num m)));
+          ("two centres", made (fun () -> centers (num (n 2))));
+          ("no centre", made (fun () -> centers (num (n 0))));
+          ("a column", made (fun () -> centers (num (f32 [| 3; 1 |]))));
+          ("an index", made (fun () -> centers (index 0)));
+          ("instants", made (fun () -> centers (time Time.S t4)));
+        ];
+      checks "makes its mark raise iff its cells do not fit the mark"
+        [
+          ( "three centres beside two",
+            refused (fun () -> rect ~x:(centers (num v)) ~y:(num (n 2)) ()) );
+          ( "centres of edges",
+            refused (fun () -> rect ~x:(edges (centers (num v))) ()) );
+          ( "x2 beside",
+            refused (fun () -> rect ~x:(centers (num v)) ~x2:(num v) ()) );
+          ( "three centres beside three",
+            made (fun () -> rect ~x:(centers (num v)) ~y:(num v) ()) );
+          ( "no centre beside no value",
+            made (fun () -> rect ~x:(centers (num (n 0))) ~y:(num (n 0)) ()) );
+          ( "a grid by its samples",
+            made (fun () ->
+                rect
+                  ~x:(centers (num v))
+                  ~y:(centers (num (f32 [| 2; 1 |])))
+                  ~fill:(num m) ()) );
+          ( "a grid by its indices",
+            made (fun () ->
+                rect
+                  ~x:(centers (index 1))
+                  ~y:(centers (index 0))
+                  ~fill:(num m) ()) );
+        ];
+      test "edges_axis names the axis the centres vary along" (fun () ->
+          equal
+            (list (option int))
+            [ Some (-1); Some (-2); Some 0 ]
+            [
+              edges_axis (centers (num v));
+              edges_axis (centers (num (f32 [| 3; 1 |])));
+              edges_axis (centers (index 0));
+            ]);
+    ]
+
 let edges_ =
   let e n = f32 [| n |] in
   group "edges"
@@ -640,7 +697,7 @@ let edges_ =
           );
           ( "bound to opacity",
             refused (fun () ->
-                rect ~x:(num v) ~y:(num v) ~opacity:(edges (num e4)) ()) );
+                rect ~x:(dim 0) ~y:(num v) ~opacity:(edges (num e4)) ()) );
           ( "bound to x2",
             refused (fun () ->
                 mark
@@ -1724,6 +1781,7 @@ let () =
          dim_;
          index_;
          edges_;
+         centers_;
          kind_;
          marks;
          area_;

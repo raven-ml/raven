@@ -687,6 +687,9 @@ New:
 - A constant outside the range of its role, such as `~opacity:(const 2.)`,
   raises `Invalid_argument` when the mark is made. A value from data outside
   it, as `map_range` can give, drops its row with a warning.
+- `rect ~x:(centers (num xs)) ~y:(centers (num ys)) ~fill:(num z) ()` is a
+  heatmap whose cells are centred on the points a field is sampled at, evenly
+  spaced or not. `edges` takes the bounds of the cells instead.
 - `Mark.v` makes a mark of your own from channels and a function that draws a
   panel's rows. The function sees no row with a missing value, and
   `Mark.series` gives each line as the runs those rows cut it into.

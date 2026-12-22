@@ -451,11 +451,38 @@ val edges : ?axis:int -> ('d, float) channel -> ('d, float) channel
     channel is bound to a role other than [x] and [y] or stacked ({!Mark.bind}),
     or if [x2] is bound beside an [x] of edges or [y2] beside a [y] of edges. *)
 
+val centers : ('d, float) channel -> ('d, float) channel
+(** [centers c] is a position given by the centres of cells: it is {!edges} of
+    the edges halfway between consecutive values of [c], as the transform of
+    [c]'s own scale spaces them ({!Scale.section-continuous}), so at equal
+    ratios on a [Scale.log]. An outer edge lies as far from its centre as the
+    cell's other edge. A field sampled at [xs] and [ys], of shapes [[|m|]] and
+    [[|n; 1|]], is a heatmap of [n × m] cells:
+    [rect ~x:(centers (num xs)) ~y:(centers (num ys)) ~fill:(num field) ()].
+
+    The values of [c] are laid where [c] would lay them as a position, along the
+    one axis its tensor varies on, or the axis its {!index} names:
+    [centers (index 1)] centres cell [j] on [j], for as many cells as the mark's
+    other channels make axis [1] long. A missing value drops the rows of its
+    cell and of the cells beside it. The instants of edges are kept to half of
+    the resolution of [c], or to the resolution itself if it is nanoseconds or
+    its counts are too large for a finer one. An outer edge beyond the instants
+    of that resolution is the last of them.
+
+    Making the mark reads the values of [c], where other channels are read by
+    {!resolve} and {!draw}.
+
+    Raises [Invalid_argument] if [c] is a constant, a {!dim} or categories,
+    whose bands are cells already, if it is given by {!edges} or [centers], if
+    it holds one value, which leaves its cell no width, or if it varies along
+    more than one axis. The mark it is bound in raises as for {!edges}. *)
+
 val edges_axis : ('d, 'r) channel -> int option
-(** [edges_axis c] is [Some k] if [c] is [edges ~axis:k c'], under its
-    {!map_range}s, [k] as given, and [None] otherwise. A mark chooses with it
-    what it binds, as with {!kind}: {!rect} takes an [x] of edges for the ends
-    of a cell. *)
+(** [edges_axis c] is [Some k] if [c] is given by {!edges} or {!centers} along
+    the axis [k], under its {!map_range}s, and [None] otherwise. [k] is as given
+    to {!edges} and {!index}, and counts from the last for other centres. A mark
+    chooses with it what it binds, as with {!kind}: {!rect} takes an [x] of
+    edges for the ends of a cell. *)
 
 val const : 'r -> ('d, 'r) channel
 (** [const v] is [v] for every row, in the range of the role it is bound to
@@ -629,7 +656,7 @@ val rect :
   t
 (** [rect ()] draws, for each row, the rectangle that its extents along x and y
     span ({!Mark.extent}). Its extent along x is:
-    - with [x] given by edges ({!edges}), its cell;
+    - with [x] given by {!edges} or {!centers}, its cell;
     - with [x] and [x2], the hull of the two, an end on a band scale standing
       for its band;
     - with [x] alone on a band scale, its band; if [y] reads a continuous scale,
@@ -675,7 +702,8 @@ val rect :
     Rects are reduced by {!Mark.cells}.
 
     Raises [Invalid_argument] if [x2] is given without [x] or [y2] without [y],
-    or if [stack] is given and not exactly one of [x] and [y] is a length. *)
+    if [x] and [y] are both lengths, which would draw every rectangle from the
+    panel's origin, or if [stack] is given and neither is. *)
 
 val rule :
   ?x:('x, float) channel ->
@@ -789,9 +817,10 @@ val image :
 
     Each image covers \[[0];[w]\] on the scale ["x"] and \[[0];[h]\] on the
     scale ["y"], its row [0] at the top, so that marks layered over it draw in
-    pixel coordinates: [image] implies [nice] off on both scales and [reverse]
-    on ["y"] ({!Mark.bind}). Pixels are square and their panel has no axes,
-    whatever marks it holds: [image] implies
+    pixel coordinates, the centre of pixel [(i, j)] being at
+    [(j + 0.5, i + 0.5)] as boxes given in pixels have it: [image] implies
+    [nice] off on both scales and [reverse] on ["y"] ({!Mark.bind}). Pixels are
+    square and their panel has no axes, whatever marks it holds: [image] implies
     [Coord.cartesian ~aspect:1. ~axes:false ()] ({!Mark.v}). A {!val-coord}
     takes the place of the whole of it, so
     [coord (Coord.cartesian ~aspect:1. ())] shows the pixel axes, as any [coord]
@@ -1790,10 +1819,10 @@ end
 
 (** Marks.
 
-    {!Mark.v} makes a mark from channel bindings and a draw function. Nothing is
-    read when a mark is made: {!draw} reads each binding's data, reduced where
-    it lives, and calls the draw function once for each panel the mark has a row
-    to draw in, with that panel's rows. *)
+    {!Mark.v} makes a mark from channel bindings and a draw function. Only
+    {!centers} is read when a mark is made: {!draw} reads each binding's data,
+    reduced where it lives, and calls the draw function once for each panel the
+    mark has a row to draw in, with that panel's rows. *)
 module Mark : sig
   (** {1:bindings Bindings} *)
 

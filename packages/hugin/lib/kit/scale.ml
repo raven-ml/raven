@@ -952,3 +952,7 @@ let transform s : transform =
   | Custom c -> Custom c.name
 
 let unclamped s = if is_set s.clamp then Some { s with clamp = None } else None
+
+let along s a b r =
+  let t = forward s.transform a b in
+  backward s.transform a b (t a +. (r *. (t b -. t a)))
