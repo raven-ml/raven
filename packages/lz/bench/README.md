@@ -57,6 +57,11 @@ snappy.
 `text`, `columns` and `random` are lz / vendor on the bench's corpora,
 from the same runs.
 
+zlib and gzip have no encode row: they write deflate's stream with 6 and
+18 bytes more and a checksum. Timed in the same runs on Silesia, lz's
+were at most 1.5 % slower than its deflate at each level, and lz / vendor
+within 0.02 of deflate's.
+
 Re-run, from the tree's root, with the vendors built under the directory
 `VENDORS` names (default `~/wt/lz-vendors`). Fetch Silesia once into the
 output directory; the script writes the other corpora and every encoding
@@ -88,24 +93,6 @@ there:
 | encode deflate 7 | 125 | 112 | 1.12 | 67141525 | 67141220 | 44 | 1.25 | 1.17 | 1.04 |
 | encode deflate 8 | 78 | 70 | 1.11 | 66766136 | 66765833 | 28 | 1.19 | 1.18 | 0.99 |
 | encode deflate 9 | 63 | 56 | 1.12 | 66714790 | 66714506 | 21 | 1.16 | 1.14 | 0.99 |
-| encode zlib 1 | 327 | 339 | 0.96 | 73504846 | 73504309 |  | 1.01 | 0.98 | 0.96 |
-| encode zlib 2 | 257 | 256 | 1.00 | 71069713 | 71069293 |  | 1.04 | 1.00 | 0.97 |
-| encode zlib 3 | 239 | 234 | 1.02 | 70169058 | 70168649 |  | 1.08 | 1.04 | 0.97 |
-| encode zlib 4 | 226 | 218 | 1.04 | 69472218 | 69471864 |  | 1.10 | 1.08 | 0.97 |
-| encode zlib 5 | 193 | 183 | 1.05 | 68169696 | 68169412 |  | 1.21 | 1.05 | 1.00 |
-| encode zlib 6 | 163 | 150 | 1.09 | 67511966 | 67511687 |  | 1.13 | 1.13 | 1.01 |
-| encode zlib 7 | 125 | 111 | 1.13 | 67141531 | 67141226 |  | 1.23 | 1.16 | 1.04 |
-| encode zlib 8 | 78 | 69 | 1.13 | 66766142 | 66765839 |  | 1.16 | 1.18 | 1.00 |
-| encode zlib 9 | 63 | 56 | 1.12 | 66714796 | 66714512 |  | 1.16 | 1.14 | 1.00 |
-| encode gzip 1 | 327 | 339 | 0.96 | 73504858 | 73504321 |  | 1.00 | 0.98 | 0.95 |
-| encode gzip 2 | 258 | 256 | 1.01 | 71069725 | 71069305 |  | 1.05 | 1.00 | 0.97 |
-| encode gzip 3 | 239 | 234 | 1.02 | 70169070 | 70168661 |  | 1.12 | 1.04 | 0.97 |
-| encode gzip 4 | 227 | 218 | 1.04 | 69472230 | 69471876 |  | 1.16 | 1.08 | 0.97 |
-| encode gzip 5 | 192 | 183 | 1.05 | 68169708 | 68169424 |  | 1.21 | 1.06 | 1.00 |
-| encode gzip 6 | 164 | 150 | 1.09 | 67511978 | 67511699 |  | 1.16 | 1.12 | 1.01 |
-| encode gzip 7 | 125 | 111 | 1.13 | 67141543 | 67141238 |  | 1.23 | 1.16 | 1.03 |
-| encode gzip 8 | 78 | 69 | 1.13 | 66766154 | 66765851 |  | 1.16 | 1.18 | 0.99 |
-| encode gzip 9 | 63 | 56 | 1.12 | 66714808 | 66714524 |  | 1.16 | 1.14 | 0.99 |
 | encode zstd 1 | 686 | 671 | 1.02 | 73180821 | 73213483 |  | 1.05 | 0.99 | 1.12 |
 | encode zstd 2 | 583 | 565 | 1.03 | 69310028 | 69316336 |  | 1.04 | 1.02 | 1.09 |
 | encode zstd 3 | 451 | 421 | 1.07 | 66127023 | 66121945 |  | 1.04 | 0.97 | 0.91 |
@@ -142,7 +129,7 @@ Where lz is under its vendor on Silesia:
   one: the AVX2 build's 32-byte copies, pattern shuffles and deferred
   copies. Compiling lz with `-mavx2 -mbmi2` changes nothing, so the lead
   is in that code, not the instruction set.
-- encode deflate, zlib and gzip 1, 3.5 %: cause not known.
+- encode deflate 1, 3.5 %: cause not known.
 - encode zstd 4, 0.3 %: double fast keeps its hash and chain logs
   spilled, and shifts by a variable without BMI2.
 - encode zstd 5, 3.7 %: the row search's candidate loop.

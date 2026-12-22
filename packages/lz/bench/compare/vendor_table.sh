@@ -64,9 +64,7 @@ done
 
 rows="decode deflate|decode zlib|decode gzip|decode zstd 1|decode zstd 3|\
 decode zstd 12|decode zstd 19|decode lz4 block|decode lz4 frame|decode snappy"
-for f in deflate zlib gzip; do
-  for l in 1 2 3 4 5 6 7 8 9; do rows="$rows|encode $f $l"; done
-done
+for l in 1 2 3 4 5 6 7 8 9; do rows="$rows|encode deflate $l"; done
 for l in 1 2 3 4 5 6 7 8 9 10 11 12; do rows="$rows|encode zstd $l"; done
 rows="$rows|encode lz4 block|encode lz4 frame|encode snappy|crc32"
 

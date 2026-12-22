@@ -1,7 +1,7 @@
-(* lz's side of bench/README.md's table: whole-buffer [encode] and
-   [decode] of every format and level, and CRC-32, timed from OCaml as a
-   user calls them. vendor_table.c times the vendors with the same rows,
-   buffers and protocol; vendor_table.sh runs both.
+(* lz's side of bench/README.md's table: whole-buffer [decode] of every format,
+   [encode] at every level (zlib and gzip encode as deflate does), and CRC-32,
+   timed from OCaml as a user calls them. vendor_table.c times the vendors with
+   the same rows, buffers and protocol; vendor_table.sh runs both.
 
      vendor_table.exe [-r ROW] DATA DECODE_RUNS ENCODE_RUNS CORPUS...
      vendor_table.exe raw DATA
@@ -21,10 +21,7 @@ open Bigarray
 let create n = Array1.create int8_unsigned c_layout n
 
 let read path =
-  let s = In_channel.with_open_bin path In_channel.input_all in
-  let b = create (String.length s) in
-  String.iteri (fun i c -> Array1.unsafe_set b i (Char.code c)) s;
-  b
+  Lz_support.of_string (In_channel.with_open_bin path In_channel.input_all)
 
 let best runs f =
   let t = ref infinity in
@@ -77,12 +74,6 @@ let encoders =
       levels "deflate" 9 Lz.Deflate.bound
         (fun level -> Lz.Deflate.encode ~level)
         Lz.Deflate.decode;
-      levels "zlib" 9 Lz.Zlib.bound
-        (fun level -> Lz.Zlib.encode ~level)
-        Lz.Zlib.decode;
-      levels "gzip" 9 Lz.Gzip.bound
-        (fun level -> Lz.Gzip.encode ~level)
-        Lz.Gzip.decode;
       levels "zstd" 12 Lz.Zstd.bound
         (fun level -> Lz.Zstd.encode ~level)
         Lz.Zstd.decode;

@@ -125,16 +125,6 @@ static size_t ld_raw_enc(struct task *t) {
                                      t->dst_cap);
 }
 
-static size_t ld_zlib_enc(struct task *t) {
-  return libdeflate_zlib_compress(t->state, t->src, t->src_len, t->dst,
-                                  t->dst_cap);
-}
-
-static size_t ld_gzip_enc(struct task *t) {
-  return libdeflate_gzip_compress(t->state, t->src, t->src_len, t->dst,
-                                  t->dst_cap);
-}
-
 /* zlib: a stream reset per run, raw (window bits -15), zlib (15) or gzip
    (31) by [level] for a decoder. */
 
@@ -340,10 +330,6 @@ static void corpus(struct ctx *c) {
       encode(c, row, "zlib", z_enc, level, &z, ld_raw_dec, c->ld);
       deflateEnd(&z);
     }
-    snprintf(row, sizeof row, "encode zlib %d", level);
-    encode(c, row, "libdeflate", ld_zlib_enc, level, ld, ld_zlib_dec, c->ld);
-    snprintf(row, sizeof row, "encode gzip %d", level);
-    encode(c, row, "libdeflate", ld_gzip_enc, level, ld, ld_gzip_dec, c->ld);
     libdeflate_free_compressor(ld);
   }
   for (int level = 1; level <= 12; level++) {
