@@ -10496,6 +10496,28 @@ let splits_rows_of_vectors () =
   in
   equal (option sint) (Some (Int 56)) (split_of prg)
 
+(* [out[a * 4096 + b * 64] = 1] for [a] and [b] below 64: both loops fill a
+   host, and every trip of either moves the store past a line. *)
+let splits_the_first_of_alike_loops first =
+  let loop k = Ops.range ~axis_type:Weak ~dtype:Int32 (Int 64) [ k ] in
+  let a = loop first and b = loop (1 - first) in
+  let out = float_param (64 * 4096) 0 in
+  let n = Ops.int ~dtype:Int32 in
+  let at = Ops.O.((a * n 4096) + (b * n 64)) in
+  let store = Ops.store (Ops.index out [ at ]) (Ops.float 1.) in
+  let kernel = Ops.kernel_info () in
+  let split = Blocks.split (Ops.sink ~kernel [ Ops.end_ store [ a; b ] ]) in
+  (* The bound of the loop that splits is the launch's. *)
+  let is_block u =
+    Ops.is Range u
+    && Ops.op_in_backward_slice_with_self ~calls:Skip (Ops.nth u 0) [ Param ]
+  in
+  equal
+    (list (list int))
+    [ [ first ] ]
+    (List.filter is_block (Ops.toposort ~calls:Skip split)
+    |> List.map Ops.axis_id)
+
 (* A kernel whose buffers take the slots 0 and 2, and which reads a variable:
    the block's bounds take the first two slots past the buffers', and the
    variable the first past theirs, so that a launch finds each by its slot. *)
@@ -10695,6 +10717,8 @@ let blocks =
         splits_rows_of_lines;
       test "a loop of vector stores counts the bytes they move at a trip"
         splits_rows_of_vectors;
+      cases "of loops alike in all of it, the first splits"
+        ~id:(Printf.sprintf "loop %d") [ 0; 1 ] splits_the_first_of_alike_loops;
       test "stores of separate loops split none" leaves_separate_loops;
       test "a store of no loop splits none" leaves_a_store_of_no_loop;
       test "a reduction's loop is never split" leaves_a_reduction;

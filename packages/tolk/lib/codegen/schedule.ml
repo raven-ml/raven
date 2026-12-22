@@ -657,7 +657,7 @@ let storage_order ~scope ~entry { writes; order; edges; _ } =
   in
   let made_here b = Tbl.mem written b && (not (on_disk b)) && not (given b) in
   let counted e =
-    List.filter made_here (dedup_nodes (List.map whole (Memory.taken e)))
+    dedup_nodes (List.filter made_here (List.map whole (Memory.taken e)))
   in
   let storage = Array.map counted entries in
   (* The kernels left to take each storage, and the storage made so far. *)

@@ -17,8 +17,9 @@ val split : Ops.t -> Ops.t
     host; of those, the one that gives the most blocks whose stores share no
     cache line of 128 bytes, its trips times the fraction of a line by which
     every store to memory moves at a trip, a store whose step is no constant
-    moving a whole line; of those, the one of most trips. It is [sink] if no
-    loop can. A loop can run in blocks if:
+    moving a whole line; of those, the one of most trips, the first in
+    {!Ops.toposort}'s order. It is [sink] if no loop can. A loop can run in
+    blocks if:
     - it is an output loop no optimisation claimed ({!Ops.Axis_type.Weak}), of
       at least two iterations, whose bound the launch computes
       ({!Ops.known_at_launch});
