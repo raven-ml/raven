@@ -965,7 +965,21 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   (* after the loops that blocks and barriers depend on are known, and before
      they are chained, which puts the branches in their order. A compiler moves
      what only a gated store reads under its gate itself *)
-  let sink = if Renderer.selects ren then Branches.split sink else sink in
+  let sink =
+    if not (Renderer.selects ren) then sink
+    else
+      let split = Branches.split sink in
+      (* A side taken of a selection leaves constants to compute with, which a
+         compiler folds. What folds in every lane at once is a scalar in each,
+         which its readers then read as one. The lanes of transposes stay as
+         they were made because [pm_cast_const] has cast the constants that
+         number them, and a fold takes a lane by a bare one: this comes after
+         it. *)
+      if split == sink then sink
+      else
+        rewrite () (Shape.symbolic_simple ++ Vectors.pm_constants) split
+        |> rewrite_once () Uop_weak.pm_cast_const
+  in
   let sink =
     (* hardware ranges are no longer loops; preserve their already lowered
        bounds *)

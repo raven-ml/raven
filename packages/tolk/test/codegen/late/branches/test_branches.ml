@@ -192,6 +192,14 @@ let selections =
             r.out.(k) <-
               (if r.a.(i) < 1 then busied (x + 1) (k mod width)
                else busied x i + 1)) );
+    ( "what is computed of one of two values of a row",
+      rowwise
+        [ write out cell O.(j - (chosen (busy (read b cell) j) (i32 7) * j)) ],
+      fun r ->
+        each_cell (fun i k ->
+            let j = k mod width in
+            let x = if r.a.(i) < 1 then busied r.b.(k) j else 7 in
+            r.out.(k) <- j - (x * j)) );
     ( "two values of a row, where a cell is gated",
       rowwise [ write out (if_ in_cell cell) (chosen (busy (read b cell) j) i) ],
       fun r ->
@@ -508,6 +516,18 @@ let around =
     shape "a store of a selection that a loop does not change is two"
       (rowwise [ write out cell (chosen (busy (read b cell) j) zero) ])
       ~branches:2 ~gates:0 any;
+    shape "what a side leaves only constants to folds"
+      (let x = chosen (busy (read b cell) j) (i32 7) in
+       rowwise [ write out cell (Ops.where O.(x < zero) O.(x lxor i32 100) x) ])
+      ~branches:2 ~gates:0
+      (fun nodes _ ->
+        let folds u =
+          Op.Set.mem (Ops.op u) Op.Set.elementwise
+          && (not (Ops.is_literal u))
+          && List.for_all Ops.is_literal (Ops.src u)
+        in
+        equal int ~msg:"operations on constants" 0
+          (List.length (List.filter folds nodes)));
     shape "a store of a selection that reads for one side is two"
       (let column k = read (buffer (5 + k) cells) j in
        let total =

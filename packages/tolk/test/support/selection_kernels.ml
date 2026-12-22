@@ -2174,6 +2174,25 @@ let seldom_chosen dt n =
     (Ops.where (Ops.alu half Cmpeq [ like half 1 ]) x (like x (-1)))
     (i, j, Shape.valid Ops.O.((j * Ops.int 1) + i) always)
 
+(* A row's elements where the low bits of another's are below a polynomial of a
+   third's, which is 7 where a column's is not below 3: the comparison then
+   holds in every lane at once. *)
+let below_one_constant dt n =
+  let ((_, j, _) as rows) = grid n in
+  let row slot = at (buffer slot n dt) j in
+  let low = Ops.alu (row 3) And [ like (row 3) 3 ] in
+  let is_low = Ops.lt (at (buffer 4 1 dt) (Ops.int 0)) (like (row 3) 3) in
+  let x = polynomial (polynomial (row 5)) in
+  let bound = Ops.where is_low x (like x 7) in
+  stored_rows
+    (Format.asprintf "%d %a below a polynomial or a constant" n Dtype.pp dt)
+    (List.map
+       (fun slot -> (slot, dt, if slot = 4 then 1 else n))
+       [ 1; 2; 3; 4; 5 ])
+    (buffer 0 n dt)
+    (Ops.where (Ops.lt low bound) (row 1) (row 2))
+    rows
+
 (* Two stores, one where the element at a loaded place is large and the place is
    inside, the other in the first 4 trips. *)
 let gated_by_a_load n =
@@ -2225,6 +2244,7 @@ let folded =
   @ [ kept Uint32 1 7; kept Float16 1 63; kept Float16 3 70 ]
   @ [ outside Float16 1 63; outside Float16 3 70 ]
   @ [ seldom_chosen Int64 37; gated_by_a_load 65; counts_summed Float32 40 ]
+  @ [ below_one_constant Int32 35 ]
   @ List.concat_map
       (fun n ->
         [
