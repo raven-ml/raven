@@ -332,66 +332,76 @@ let no_memory = Array.length open_failures + 1
 
 let count () = Ok (gpus ())
 
-(* The handlers write the word from the host: no work addresses it. [gpu]
-   refused a negative [i]. *)
+(* The device over what [open_device] made. The handlers write the word from the
+   host: no work addresses it. *)
+let device ~word self =
+  let guard = Mutex.create () in
+  let family, budget, cores = device_facts self in
+  let word =
+    {
+      Rig_edge.address = None;
+      host = Some (Nativeint.to_int word);
+      handle = 0n;
+    }
+  in
+  let arch = if family > 0 then strf "Apple%d" family else "Mac2" in
+  let align = if family > 0 then apple_align else mac_align in
+  let tables =
+    ref
+      (Some
+         {
+           pipelines = Codes.empty;
+           unloads = 0;
+           regions = Handles.empty;
+           frees = 0;
+         })
+  in
+  let icb = icb self guard tables align in
+  let cap = { Rig_metal_abi.align; icb; split } in
+  let facts =
+    {
+      Rig_edge.arch;
+      budget;
+      queues = [ { name = "COMPUTE:0"; runs = [ Fill; Launch ] } ];
+      copy_engine = None;
+      completion = Host;
+      waits = false;
+      may_block = true;
+      hang_ms = None;
+      maps_host = true;
+      host_addresses = true;
+      mapped = false;
+      alignment = region_align;
+      (* Metal states no unit it takes a buffer's memory in. *)
+      granules = [ (0, 4) ];
+      (* No public API of Metal states the GPU's caches. *)
+      cache_bytes = None;
+      compute_units = (if cores > 0 then Some cores else None);
+      counters = [];
+      capability = Rig_metal_abi.declare cap;
+      word;
+      bus = None;
+      edge = Nativeint.of_int self;
+    }
+  in
+  Ok { self; facts; cap; guard; tables }
+
+(* An exception as the device is made, such as an asynchronous one, stops what
+   [open_device] made, which nothing else names yet. Nothing polls between its
+   answer and the handler. [gpu] refused a negative [i]. *)
 let open_ ~word i =
   guarded "Rig_metal.gpu" @@ fun () ->
   if i > 0 then Error (strf "no such GPU; Metal sees %d" (gpus ()))
   else
-    let guard = Mutex.create () in
     let self = open_device word in
     if self = -no_memory then raise Out_of_memory
     else if self < 0 then Error open_failures.(-self - 1)
     else
-      let family, budget, cores = device_facts self in
-      let word =
-        {
-          Rig_edge.address = None;
-          host = Some (Nativeint.to_int word);
-          handle = 0n;
-        }
-      in
-      let arch = if family > 0 then strf "Apple%d" family else "Mac2" in
-      let align = if family > 0 then apple_align else mac_align in
-      let tables =
-        ref
-          (Some
-             {
-               pipelines = Codes.empty;
-               unloads = 0;
-               regions = Handles.empty;
-               frees = 0;
-             })
-      in
-      let icb = icb self guard tables align in
-      let cap = { Rig_metal_abi.align; icb; split } in
-      let facts =
-        {
-          Rig_edge.arch;
-          budget;
-          queues = [ { name = "COMPUTE:0"; runs = [ Fill; Launch ] } ];
-          copy_engine = None;
-          completion = Host;
-          waits = false;
-          may_block = true;
-          hang_ms = None;
-          maps_host = true;
-          host_addresses = true;
-          mapped = false;
-          alignment = region_align;
-          (* Metal states no unit it takes a buffer's memory in. *)
-          granules = [ (0, 4) ];
-          (* No public API of Metal states the GPU's caches. *)
-          cache_bytes = None;
-          compute_units = (if cores > 0 then Some cores else None);
-          counters = [];
-          capability = Rig_metal_abi.declare cap;
-          word;
-          bus = None;
-          edge = Nativeint.of_int self;
-        }
-      in
-      Ok { self; facts; cap; guard; tables }
+      match device ~word self with
+      | d -> d
+      | exception e ->
+          stop_ring self;
+          reraise e
 
 (* Facts *)
 

@@ -78,6 +78,23 @@ let walk attempt =
   in
   from 1
 
+(* An open that an exception ends at any allocation leaves no run state. *)
+let test_opens () =
+  if not (S.present ()) then
+    skip ~reason:"the machine has no METAL GPU rig drives" ();
+  let opener = M.gpu 0 and word = Rig_gpu_support.Host.word () in
+  let held = M.runs () in
+  let rec from n =
+    let made = ref (Error "not made") in
+    let reached =
+      Rig_support.interrupted n (fun () -> made := opener.make ~word)
+    in
+    Result.iter (fun g -> M.stop g ~fault:None) !made;
+    equal ~msg:(strf "from allocation %d, run states" n) int held (M.runs ());
+    if reached then from (n + 1)
+  in
+  from 1
+
 (* The pipelines on the device before the walked entry. A table that grew in
    place, as a stdlib Hashtbl of its first size does, would grow at the
    33rd. *)
@@ -371,6 +388,7 @@ let () =
        [
          group "an exception at any allocation"
            [
+             test "of an open leaves no device running" test_opens;
              test
                "of a pipeline leaves every earlier one recordable, and the \
                 pipeline held only by its image"

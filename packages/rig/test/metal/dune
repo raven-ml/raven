@@ -30,6 +30,7 @@
  (libraries
   rig
   rig_edge
+  rig_gpu_support
   rig_metal
   rig_metal_abi
   rig_metal_support
