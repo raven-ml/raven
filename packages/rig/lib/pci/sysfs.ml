@@ -89,7 +89,10 @@ let locked m bus (f : 's. 's lock -> ('a, string) result) =
         match flock fd with
         | exception Unix.Unix_error ((EAGAIN | EWOULDBLOCK), _, _) ->
             Error
-              (strf "%s is taken already; find who holds it: lsof %s" bus file)
+              (strf
+                 "%s is taken already, or a child forked while it was taken \
+                  still runs; find who holds it: lsof %s"
+                 bus file)
         | exception Unix.Unix_error (e, _, _) ->
             Error
               (strf "locking %s with %s: %s" bus file (Unix.error_message e))

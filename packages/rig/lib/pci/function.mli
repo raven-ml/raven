@@ -53,7 +53,9 @@
     Behind an IOMMU, Linux turns a function's bus mastering off when the last
     descriptor of its files closes. A child of [fork] that has not run [exec]
     holds copies of them, so the function keeps mastering the bus, after its
-    {!release} too, until that child closes them or exits.
+    {!release} too, until that child closes them or exits. A function taken
+    physically stops at its release, but stays locked by such a child: a take of
+    it is refused until the child exits or runs [exec].
 
     A take changes the function's legacy interrupts until its release ({!take}),
     and a release turns bus mastering off. A function taken physically also gets
