@@ -414,7 +414,8 @@ val assert_compile : bool t
     [false]. Reaches {!Process}. *)
 
 val rewrite_stack_limit : int t
-(** [rewrite_stack_limit] bounds the work list of {!Ops.graph_rewrite}, from
+(** [rewrite_stack_limit] is how many entries the work list of
+    {!Ops.graph_rewrite} may hold past one for each node of its graph, from
     [REWRITE_STACK_LIMIT]. Defaults to [250000]. Reaches {!Process}. *)
 
 val debug_linearize : bool t

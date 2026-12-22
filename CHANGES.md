@@ -246,9 +246,13 @@ covers files.
   compiler: `tolk` writes their machine code itself, as for a target that names
   the renderer (`CUDA:NVIDIA:sm_89`). It is off by default. It has run on a GPU
   of 8.9 alone, where the few kernels timed took 1 to 4.6 times as long as
-  NVRTC's. A kernel of very many divisions compiles far more slowly than with
-  NVRTC, 22 s against 2 for `Nx.betainc`, and `Nx.betaincinv`'s may take over
-  12 GB.
+  NVRTC's. A kernel of many divisions compiles far more slowly than with NVRTC:
+  in float32, 18 s against 2 for `Nx.betainc`, and 212 s and 1.3 GB against 11 s
+  and 0.4 GB for `Nx.betaincinv`. The largest float64 kernels, of over 2,000
+  divisions, had not compiled after 10 minutes.
+- `tolk` no longer refuses a large kernel as a rewrite that never settles: the
+  bound grows with the kernel. A rule that makes new nodes without end now
+  raises where it is tried before a node's sources too, instead of hanging.
 - On the CPU, `Rune.jit` of a float sum with a maximum and a minimum of one axis
   no longer raises where the axis has 257 to 32767 elements and no divisor from
   128 to 256, as 257 and 2049 do.

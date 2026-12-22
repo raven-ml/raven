@@ -4936,6 +4936,12 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
        rule applies. An entry whose dependency is not done waits for it instead
        of spinning. *)
     let limit = Setting.value Setting.rewrite_stack_limit in
+    (* Past an entry for each node of [root], the list holds the rewrites under
+       way, which [limit] bounds. The nodes are counted once the list is longer
+       than that alone. Those met are no measure: a rule that makes new nodes
+       without end meets them as fast as it leaves entries. *)
+    let given = lazy (List.length (toposort ~calls root)) in
+    let is_endless n = n > limit && n > limit + Lazy.force given in
     (* An entry waits in [waits], chained from its dependency's row in the order
        the entries began to wait, by the entries' last ints. *)
     let wait d l stage other =
@@ -4975,6 +4981,10 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
                   invalid_arg
                     "graph_rewrite does not terminate: a bottom-up rewrite \
                      cycles";
+                if is_endless (Tbl.length seen) then
+                  invalid_arg
+                    "graph_rewrite does not terminate: a bottom-up rewrite \
+                     goes through too many nodes";
                 Tbl.replace seen current ();
                 match bpm_rewrite (Local.add rows current) with
                 | next when next == placeholder -> current
@@ -5024,7 +5034,7 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
     Work.push work root_l down root_l 0;
     Local.set rows root_l 1 placeholder;
     while not (Work.is_empty work) do
-      if Work.length work > limit then
+      if is_endless (Work.length work) then
         invalid_arg
           "graph_rewrite does not terminate: its work list is too long";
       let l = Work.top work 0

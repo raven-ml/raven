@@ -1227,6 +1227,16 @@ let directions =
 
 let sin u = Ops.alu u Op.Sin []
 
+(* Every rewrite makes a new node. *)
+let one_more =
+  Pm.v (fun () ->
+      [
+        Pm.rule (P.op ~name:"n" Op.Const) (fun m ->
+            match Ops.arg (m "n") with
+            | Const (`Int n) -> Some (Ops.const (`Int (Bigint.succ n)))
+            | _ -> None);
+      ])
+
 let three_to_four =
   Pm.v (fun () ->
       [
@@ -1601,6 +1611,14 @@ let rewriting =
           rejects (fun () ->
               Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() three
                 (rules three_to_four)));
+      cases "rejects a rule that makes new nodes without end" ~id:fst directions
+        (fun (_, rules) ->
+          Setting.context
+            [ B (Setting.rewrite_stack_limit, 8) ]
+            (fun () ->
+              rejects (fun () ->
+                  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() three
+                    (rules one_more))));
       cases "rejects a replacement that depends on the node it replaces"
         ~id:(fun (what, _, _) -> what)
         (let s = sin (fvar "a") and x = fvar "a" and y = fvar "b" in
@@ -1635,14 +1653,14 @@ let rewriting =
           rejects (fun () ->
               Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
                 (Ops.sink [ staged ]) (Before_sources m)));
-      test "rejects a work list longer than rewrite_stack_limit" (fun () ->
+      test "rewrites a graph of more nodes than rewrite_stack_limit" (fun () ->
           let wide = Ops.sink (List.init 64 (fun n -> Ops.int n)) in
           Setting.context
             [ B (Setting.rewrite_stack_limit, 8) ]
             (fun () ->
-              rejects (fun () ->
-                  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() wide
-                    (After_sources (Pm.v (fun () -> []))))));
+              equal uop wide
+                (Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() wide
+                   (After_sources (Pm.v (fun () -> []))))));
       test "a rewrite after one an exception ended rewrites as a fresh domain"
         (fun () ->
           let raising =

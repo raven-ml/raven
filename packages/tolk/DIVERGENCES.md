@@ -3359,8 +3359,8 @@ held only on another machine is no reason.
   comgr, NVRTC and MTLCompiler run in the worker through ctypes, so such a
   candidate is dropped only after its compile ends, and a compile that hangs
   hangs its search. tolk bounds a candidate by its size instead:
-  one of `BEAM_UOPS_MAX` instructions or more is dropped before it is compiled
-  (D115), and lowering raises past `REWRITE_STACK_LIMIT`.
+  one of `BEAM_UOPS_MAX` instructions or more is lowered to its end and dropped
+  before it is compiled (D115).
 - **Reason:** (a): tinygrad bounds a candidate as one unit in a worker
   process. A tolk candidate is lowered on a domain (D5), which no
   signal stops, and a process with domains cannot fork; a limit would reach
@@ -12737,3 +12737,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a loop written with
   the identity of another has its own` and `› a kernel left with two loops of
   one identity is refused`.
+
+## D726. A rewrite is bounded by the graph it is given
+
+- **tinygrad:** `uop/ops.py` `RewriteContext.unified_rewrite`, which refuses a
+  stack of more than `REWRITE_STACK_LIMIT` entries, and follows a node's
+  rewrites before its sources until one comes back.
+- **tolk:** `Ops.graph_rewrite`.
+- **Differs:** the work list may hold an entry for each node of the graph given,
+  and `REWRITE_STACK_LIMIT` more. The rewrites that follow each other at one
+  node before its sources are bounded alike.
+- **Reason:** (b) and (e). Raven's benches compile a float64 kernel of 2,641
+  divisions, whose selection into NVIDIA's instructions passes 250,000 entries
+  and settles. A rule before the sources that makes a new node at each rewrite
+  never comes back to one, and runs without end in tinygrad.
+- **Pinned by:** the Ops suite's `graph_rewrite › rewrites a graph of more nodes
+  than rewrite_stack_limit` and `rejects a rule that makes new nodes without
+  end`.

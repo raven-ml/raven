@@ -1682,8 +1682,9 @@ val graph_rewrite : calls:calls -> pass:pass -> ctx:'ctx -> t -> 'ctx rules -> t
     stays weak.
 
     Raises [Invalid_argument] if a {!Fixed_point} rewrite does not terminate: a
-    rule before the sources cycles, the work list exceeds
-    {!Setting.rewrite_stack_limit}, or a node's rewrite depends on itself, and
+    rule before the sources cycles, a node's rewrite depends on itself, or more
+    rewrites are under way, or follow each other at one node before its sources,
+    than [u] has nodes and {!Setting.rewrite_stack_limit} together. Raises
     {!Bottom_up_gate} as that exception's description says. *)
 
 val substitute :
