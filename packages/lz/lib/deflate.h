@@ -66,7 +66,6 @@ struct lz_deflate_dec {
 void lz_deflate_dec_init(struct lz_deflate_dec *st, enum lz_wrap wrap,
                          bool stream);
 void lz_deflate_dec_reset(struct lz_deflate_dec *st);
-void lz_deflate_dec_free(struct lz_deflate_dec *st);
 enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
                                  bool final, struct lz_error *err);
 

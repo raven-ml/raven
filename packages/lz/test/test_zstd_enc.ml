@@ -289,7 +289,9 @@ let checksums =
     ~examples:kinds (Gen.pair Lz_support.recipe level) (fun (r, level) ->
       let s = Lz_support.build r in
       cover_input r s level;
-      let digest = Int64.logand (Lz.Xxh64.string s) 0xFFFFFFFFL in
+      let digest =
+        Int64.logand (Lz.xxh64 0L (Lz_support.of_string s)) 0xFFFFFFFFL
+      in
       List.iter
         (fun (name, z) ->
           equal int

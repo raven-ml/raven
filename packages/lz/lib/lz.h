@@ -41,7 +41,7 @@
      the bytes taken before. [msg] is a static string from the format's
      fixed set, with no input bytes; NULL for LZ_TRUNCATED and LZ_TOO_LONG.
    - After LZ_ERROR the state is dead: the stubs never call the entry on it
-     again; reset is only called after LZ_DONE.
+     again; a decoder is reset only after LZ_DONE.
    - An encoder's output depends only on the input bytes, the level and
      where [last] was set: never on how the input was sliced across calls,
      nor on the instruction set the host has. It returns LZ_DONE once the
@@ -219,21 +219,21 @@ static inline enum lz_status lz_fail(struct lz_error *err, int kind,
      void lz_F_dec_reset(struct lz_F_dec *st);  a fresh stream after
                                                 LZ_DONE, keeps its
                                                 allocations
-     void lz_F_dec_free(struct lz_F_dec *st);   frees them
+     void lz_F_dec_free(struct lz_F_dec *st);   frees them, for a
+                                                state that has any
      enum lz_status lz_F_decode(struct lz_F_dec *st, struct lz_io *io,
                                 bool final, struct lz_error *err);
 
    and every encoder state F:
 
      void lz_F_enc_init(struct lz_F_enc *st, int level, bool stream);
-     void lz_F_enc_reset(struct lz_F_enc *st);
      void lz_F_enc_free(struct lz_F_enc *st);
      enum lz_status lz_F_encode(struct lz_F_enc *st, struct lz_io *io,
                                 bool last, struct lz_error *err);
      size_t lz_F_bound(size_t n);
 
-   An encoder fails only with LZ_NOMEM. [lz_F_enc_init] allocates
-   nothing: tables are allocated at the first [lz_F_encode], so that the
-   stubs can report a refusal. */
+   An encoder begins a new stream at the call after LZ_DONE. It fails only
+   with LZ_NOMEM. [lz_F_enc_init] allocates nothing: tables are allocated
+   at the first [lz_F_encode], so that the stubs can report a refusal. */
 
 #endif

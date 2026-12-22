@@ -217,8 +217,8 @@ let checksums =
          List.map (row size)
            [
              ("crc32", fun b -> ignore (Lz.Crc32.bigbytes b));
-             ("adler32", fun b -> ignore (Lz.Adler32.bigbytes b));
-             ("xxh64", fun b -> ignore (Lz.Xxh64.bigbytes b));
+             ("adler32", fun b -> ignore (Lz.adler32 1l b));
+             ("xxh64", fun b -> ignore (Lz.xxh64 0L b));
            ])
        sizes)
 

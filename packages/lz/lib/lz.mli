@@ -737,24 +737,12 @@ end
 
 (**/**)
 
-(* For the tests: the checksums the formats carry, called as {!Crc32}'s
-   functions are. [~adler] defaults to 1 and continues a running value as
-   [~crc] does; [~seed] defaults to 0 and continues nothing. *)
+(* For the tests and benches: the checksums of all of a buffer that the formats
+   carry, [adler32] continued from a running value, the others from a seed. *)
 
-module Adler32 : sig
-  val bigbytes : ?adler:int32 -> bigbytes -> int32
-  val string : ?adler:int32 -> ?first:int -> ?length:int -> string -> int32
-end
-
-module Xxh32 : sig
-  val bigbytes : ?seed:int32 -> bigbytes -> int32
-  val string : ?seed:int32 -> ?first:int -> ?length:int -> string -> int32
-end
-
-module Xxh64 : sig
-  val bigbytes : ?seed:int64 -> bigbytes -> int64
-  val string : ?seed:int64 -> ?first:int -> ?length:int -> string -> int64
-end
+val adler32 : int32 -> bigbytes -> int32
+val xxh32 : int32 -> bigbytes -> int32
+val xxh64 : int64 -> bigbytes -> int64
 
 (* For the tests, which hold every path of a kernel to the same bits: the
    paths this host can run, each by its name and run through the same

@@ -613,8 +613,7 @@ static size_t huf_describe(uint8_t *dst, size_t cap, const struct ze_huf *h) {
   return direct;
 }
 
-/* [huf_stream dst cap s n tab] codes [s] backward into one stream, each
-   entry of [tab] a code above its length's 8 bits: its length or 0. */
+/* [huf_stream]'s loop: with [check], it watches the end of [dst]. */
 LZ_INLINE size_t huf_loop(uint8_t *dst, size_t cap, const uint8_t *s,
                           size_t n, const uint32_t *tab, bool check) {
   struct bw b;
@@ -764,12 +763,6 @@ static bool flat(const uint8_t *s, size_t n, int strat) {
   return bits >= whole || whole - bits < 16 * (uint64_t)m;
 }
 
-static bool all_equal(const uint8_t *s, size_t n) {
-  for (size_t i = 1; i < n; i++)
-    if (s[i] != s[0]) return false;
-  return true;
-}
-
 /* A compressed section's header (section 3.1.1.3.1.1): its size follows
    from [n] alone, since a section is kept only below [n] bytes. One
    stream under HUF_FOUR literals, with 10-bit sizes; four above, with
@@ -852,7 +845,7 @@ static size_t lits(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
                    int strat, bool suspect, bool bmi2) {
   bool same;
   if (n < LIT_MIN || (suspect && n >= FLAT_MIN && flat(s, n, strat))) {
-    same = n > 0 && all_equal(s, n);
+    same = n > 0 && ze_all_equal(s, n);
   } else {
     unsigned count[256], max;
     same = hist(count, s, n, &max) == n;
@@ -892,8 +885,6 @@ static size_t fse_bits(const int16_t *norm, unsigned log, unsigned top,
 
 /* One field's table choice. */
 struct field {
-  const struct ze_seq *seq;
-  unsigned shift;
   unsigned max;
   unsigned log;
   const struct ze_fse *dflt;
@@ -1142,11 +1133,11 @@ static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
   size_t bits = seq_codes(ss, counts);
   uint8_t *modes = p++;
   struct field fs[3] = {
-      {ss->seq, 0, LL_MAX, LL_LOG, &d->ll, LL_MAX, &prev->ll, prev->ll_mode,
+      {LL_MAX, LL_LOG, &d->ll, LL_MAX, &prev->ll, prev->ll_mode,
        &next->ll, &next->ll_mode},
-      {ss->seq, 16, OF_MAX, OF_LOG, &d->of, OF_DEFAULT_MAX, &prev->of,
+      {OF_MAX, OF_LOG, &d->of, OF_DEFAULT_MAX, &prev->of,
        prev->of_mode, &next->of, &next->of_mode},
-      {ss->seq, 8, ML_MAX, ML_LOG, &d->ml, ML_MAX, &prev->ml, prev->ml_mode,
+      {ML_MAX, ML_LOG, &d->ml, ML_MAX, &prev->ml, prev->ml_mode,
        &next->ml, &next->ml_mode},
   };
   int mode[3];

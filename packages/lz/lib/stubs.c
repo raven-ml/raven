@@ -344,7 +344,9 @@ struct codec {
                            struct lz_error *err);
   enum lz_status (*encode)(void *st, struct lz_io *io, bool last,
                            struct lz_error *err);
+  /* A decoder's, for the stream after LZ_DONE. */
   void (*reset)(void *st);
+  /* NULL for a state that allocates nothing. */
   void (*free)(void *st);
   /* The bytes the state holds outside the heap, for a codec whose state
      allocates as its streams need, which each step tells the collector
@@ -410,7 +412,7 @@ static value decode_whole(const struct codec *c, void *st, value src,
   struct lz_error err;
   enum lz_status s = whole(c, st, &io, &err);
   reacquire(&k);
-  c->free(st);
+  if (c->free) c->free(st);
   if (s == LZ_ERROR) CAMLreturn(error_result(&err, 0));
   CAMLreturn(ok_progress(io.consumed, io.produced));
 }
@@ -455,7 +457,7 @@ struct box {
 static void box_finalize(value v) {
   struct box *b = Box_val(v);
   if (b->st == NULL) return;
-  b->codec->free(b->st);
+  if (b->codec->free) b->codec->free(b->st);
   caml_stat_free(b->st);
   b->st = NULL;
 }
@@ -661,21 +663,16 @@ static enum lz_status deflate_decode(void *st, struct lz_io *io, bool final,
 
 static void deflate_dec_reset(void *st) { lz_deflate_dec_reset(st); }
 
-static void deflate_dec_free(void *st) { lz_deflate_dec_free(st); }
-
 static enum lz_status deflate_encode(void *st, struct lz_io *io, bool last,
                                      struct lz_error *err) {
   return lz_deflate_encode(st, io, last, err);
 }
-
-static void deflate_enc_reset(void *st) { lz_deflate_enc_reset(st); }
 
 static void deflate_enc_free(void *st) { lz_deflate_enc_free(st); }
 
 static const struct codec deflate_dec = {
     .decode = deflate_decode,
     .reset = deflate_dec_reset,
-    .free = deflate_dec_free,
     .members = false,
     .release = RELEASE_DEFLATE_DECODE,
 };
@@ -683,14 +680,12 @@ static const struct codec deflate_dec = {
 static const struct codec gzip_dec = {
     .decode = deflate_decode,
     .reset = deflate_dec_reset,
-    .free = deflate_dec_free,
     .members = true,
     .release = RELEASE_DEFLATE_DECODE,
 };
 
 static const struct codec deflate_enc = {
     .encode = deflate_encode,
-    .reset = deflate_enc_reset,
     .free = deflate_enc_free,
     .run = LZ_DEFLATE_ENC_RUN,
     .quota = LZ_DEFLATE_ENC_QUOTA,
@@ -751,8 +746,6 @@ static enum lz_status zstd_encode(void *st, struct lz_io *io, bool last,
   return lz_zstd_encode(st, io, last, err);
 }
 
-static void zstd_enc_reset(void *st) { lz_zstd_enc_reset(st); }
-
 static void zstd_enc_free(void *st) { lz_zstd_enc_free(st); }
 
 static size_t zstd_enc_held(const void *st) { return lz_zstd_enc_held(st); }
@@ -768,7 +761,6 @@ static const struct codec zstd_dec = {
 
 static const struct codec zstd_enc = {
     .encode = zstd_encode,
-    .reset = zstd_enc_reset,
     .free = zstd_enc_free,
     .held = zstd_enc_held,
     .run = LZ_ZSTD_ENC_RUN,
@@ -888,39 +880,39 @@ CAMLprim value lz_lzf_decode_stub(value src, value dst) {
   return simple_decode(lz_lzf_decode, RELEASE_LZF_DECODE, src, dst);
 }
 
-/* Checksums. A checksum's work is its input, known before it starts: a
-   call below lz.ml's threshold takes the [noalloc] entry, which neither
+/* Checksums. A CRC-32's work is its input, known before it starts: a call
+   below lz.ml's threshold takes the [noalloc] entry, which neither
    allocates nor releases the lock, and a longer one the entry that
    releases it at its start. A string's bytes may move during a
    collection, so a string never releases the lock. Native code passes
    unboxed values; the [_byte] entries serve bytecode. */
 
-static void release_now(struct call *k) {
-  start(k, 0);
-  release(k);
-}
-
-static const uint8_t *str_at(value s, intnat first) {
-  return (const uint8_t *)String_val(s) + first;
-}
-
-static const uint8_t *ba_at(value b, intnat first) {
-  return ba_data(b) + first;
-}
-
 /* CRC-32, as an OCaml [int] in [0, 2^32). */
 
-intnat lz_crc32_ba(intnat crc, value b, intnat first, intnat len) {
-  return (intnat)lz_crc32((uint32_t)crc, ba_at(b, first), (size_t)len);
+intnat lz_crc32_ba(intnat crc, value b) {
+  return (intnat)lz_crc32((uint32_t)crc, ba_data(b), ba_len(b));
 }
 
-CAMLprim value lz_crc32_ba_byte(value crc, value b, value first, value len) {
-  return Val_long(
-      lz_crc32_ba(Long_val(crc), b, Long_val(first), Long_val(len)));
+CAMLprim value lz_crc32_ba_byte(value crc, value b) {
+  return Val_long(lz_crc32_ba(Long_val(crc), b));
+}
+
+CAMLprim value lz_crc32_ba_long(value crc, value b) {
+  CAMLparam1(b);
+  uint32_t c = (uint32_t)Long_val(crc);
+  const uint8_t *p = ba_data(b);
+  size_t n = ba_len(b);
+  struct call k;
+  start(&k, 0);
+  release(&k);
+  c = lz_crc32(c, p, n);
+  reacquire(&k);
+  CAMLreturn(Val_long((intnat)c));
 }
 
 intnat lz_crc32_str(intnat crc, value s, intnat first, intnat len) {
-  return (intnat)lz_crc32((uint32_t)crc, str_at(s, first), (size_t)len);
+  const uint8_t *p = (const uint8_t *)String_val(s) + first;
+  return (intnat)lz_crc32((uint32_t)crc, p, (size_t)len);
 }
 
 CAMLprim value lz_crc32_str_byte(value crc, value s, value first, value len) {
@@ -928,125 +920,22 @@ CAMLprim value lz_crc32_str_byte(value crc, value s, value first, value len) {
       lz_crc32_str(Long_val(crc), s, Long_val(first), Long_val(len)));
 }
 
-CAMLprim value lz_crc32_ba_long(value crc, value b, value first, value len) {
-  CAMLparam1(b);
-  uint32_t c = (uint32_t)Long_val(crc);
-  const uint8_t *p = ba_at(b, Long_val(first));
-  size_t n = (size_t)Long_val(len);
-  struct call k;
-  release_now(&k);
-  c = lz_crc32(c, p, n);
-  reacquire(&k);
-  CAMLreturn(Val_long((intnat)c));
+/* The checksums only the formats' kernels take, for the tests and
+   benches: each of all of [b], holding the lock. */
+
+CAMLprim value lz_adler32_ba(value adler, value b) {
+  uint32_t a = (uint32_t)Int32_val(adler);
+  return caml_copy_int32((int32_t)lz_adler32(a, ba_data(b), ba_len(b)));
 }
 
-/* Adler-32 */
-
-uint32_t lz_adler32_ba(uint32_t a, value b, intnat first, intnat len) {
-  return lz_adler32(a, ba_at(b, first), (size_t)len);
+CAMLprim value lz_xxh32_ba(value seed, value b) {
+  uint32_t s = (uint32_t)Int32_val(seed);
+  return caml_copy_int32((int32_t)lz_xxh32(s, ba_data(b), ba_len(b)));
 }
 
-CAMLprim value lz_adler32_ba_byte(value a, value b, value first, value len) {
-  return caml_copy_int32((int32_t)lz_adler32_ba((uint32_t)Int32_val(a), b,
-                                                Long_val(first),
-                                                Long_val(len)));
-}
-
-uint32_t lz_adler32_str(uint32_t a, value s, intnat first, intnat len) {
-  return lz_adler32(a, str_at(s, first), (size_t)len);
-}
-
-CAMLprim value lz_adler32_str_byte(value a, value s, value first,
-                                   value len) {
-  return caml_copy_int32((int32_t)lz_adler32_str((uint32_t)Int32_val(a), s,
-                                                 Long_val(first),
-                                                 Long_val(len)));
-}
-
-CAMLprim value lz_adler32_ba_long(value a, value b, value first, value len) {
-  CAMLparam1(b);
-  uint32_t c = (uint32_t)Int32_val(a);
-  const uint8_t *p = ba_at(b, Long_val(first));
-  size_t n = (size_t)Long_val(len);
-  struct call k;
-  release_now(&k);
-  c = lz_adler32(c, p, n);
-  reacquire(&k);
-  CAMLreturn(caml_copy_int32((int32_t)c));
-}
-
-/* XXH32 */
-
-uint32_t lz_xxh32_ba(uint32_t seed, value b, intnat first, intnat len) {
-  return lz_xxh32(seed, ba_at(b, first), (size_t)len);
-}
-
-CAMLprim value lz_xxh32_ba_byte(value seed, value b, value first,
-                                value len) {
-  return caml_copy_int32((int32_t)lz_xxh32_ba((uint32_t)Int32_val(seed), b,
-                                              Long_val(first),
-                                              Long_val(len)));
-}
-
-uint32_t lz_xxh32_str(uint32_t seed, value s, intnat first, intnat len) {
-  return lz_xxh32(seed, str_at(s, first), (size_t)len);
-}
-
-CAMLprim value lz_xxh32_str_byte(value seed, value s, value first,
-                                 value len) {
-  return caml_copy_int32((int32_t)lz_xxh32_str((uint32_t)Int32_val(seed), s,
-                                               Long_val(first),
-                                               Long_val(len)));
-}
-
-CAMLprim value lz_xxh32_ba_long(value seed, value b, value first,
-                                value len) {
-  CAMLparam1(b);
-  uint32_t c = (uint32_t)Int32_val(seed);
-  const uint8_t *p = ba_at(b, Long_val(first));
-  size_t n = (size_t)Long_val(len);
-  struct call k;
-  release_now(&k);
-  c = lz_xxh32(c, p, n);
-  reacquire(&k);
-  CAMLreturn(caml_copy_int32((int32_t)c));
-}
-
-/* XXH64 */
-
-uint64_t lz_xxh64_ba(uint64_t seed, value b, intnat first, intnat len) {
-  return lz_xxh64(seed, ba_at(b, first), (size_t)len);
-}
-
-CAMLprim value lz_xxh64_ba_byte(value seed, value b, value first,
-                                value len) {
-  return caml_copy_int64((int64_t)lz_xxh64_ba((uint64_t)Int64_val(seed), b,
-                                              Long_val(first),
-                                              Long_val(len)));
-}
-
-uint64_t lz_xxh64_str(uint64_t seed, value s, intnat first, intnat len) {
-  return lz_xxh64(seed, str_at(s, first), (size_t)len);
-}
-
-CAMLprim value lz_xxh64_str_byte(value seed, value s, value first,
-                                 value len) {
-  return caml_copy_int64((int64_t)lz_xxh64_str((uint64_t)Int64_val(seed), s,
-                                               Long_val(first),
-                                               Long_val(len)));
-}
-
-CAMLprim value lz_xxh64_ba_long(value seed, value b, value first,
-                                value len) {
-  CAMLparam1(b);
-  uint64_t c = (uint64_t)Int64_val(seed);
-  const uint8_t *p = ba_at(b, Long_val(first));
-  size_t n = (size_t)Long_val(len);
-  struct call k;
-  release_now(&k);
-  c = lz_xxh64(c, p, n);
-  reacquire(&k);
-  CAMLreturn(caml_copy_int64((int64_t)c));
+CAMLprim value lz_xxh64_ba(value seed, value b) {
+  uint64_t s = (uint64_t)Int64_val(seed);
+  return caml_copy_int64((int64_t)lz_xxh64(s, ba_data(b), ba_len(b)));
 }
 
 /* Paths, for the tests that hold every path of a kernel to the same bits.

@@ -1,8 +1,7 @@
-/* Loads and stores of 16-, 32- and 64-bit values in a fixed byte order,
-   at any address. Every multi-byte field, bit buffer and word a kernel
-   hashes or compares goes through them, so that what a kernel reads and
-   writes never depends on the host's order. On a host of the same order
-   each is one load or store; on the other, that and a byte swap. */
+/* Loads and stores in a fixed byte order, at any address, so that what a
+   kernel reads and writes never depends on the host's. On a host of the
+   same order each is one load or store; on the other, that and a byte
+   swap. */
 
 #ifndef LZ_BYTEORDER_H
 #define LZ_BYTEORDER_H
@@ -59,37 +58,10 @@ LZ_INLINE void lz_store_le64(uint8_t *p, uint64_t v) {
 
 /* Big-endian */
 
-LZ_INLINE uint16_t lz_load_be16(const uint8_t *p) {
-  uint16_t v;
-  memcpy(&v, p, 2);
-  return LZ_BIG_ENDIAN ? v : __builtin_bswap16(v);
-}
-
-LZ_INLINE uint32_t lz_load_be32(const uint8_t *p) {
-  uint32_t v;
-  memcpy(&v, p, 4);
-  return LZ_BIG_ENDIAN ? v : __builtin_bswap32(v);
-}
-
 LZ_INLINE uint64_t lz_load_be64(const uint8_t *p) {
   uint64_t v;
   memcpy(&v, p, 8);
   return LZ_BIG_ENDIAN ? v : __builtin_bswap64(v);
-}
-
-LZ_INLINE void lz_store_be16(uint8_t *p, uint16_t v) {
-  if (!LZ_BIG_ENDIAN) v = __builtin_bswap16(v);
-  memcpy(p, &v, 2);
-}
-
-LZ_INLINE void lz_store_be32(uint8_t *p, uint32_t v) {
-  if (!LZ_BIG_ENDIAN) v = __builtin_bswap32(v);
-  memcpy(p, &v, 4);
-}
-
-LZ_INLINE void lz_store_be64(uint8_t *p, uint64_t v) {
-  if (!LZ_BIG_ENDIAN) v = __builtin_bswap64(v);
-  memcpy(p, &v, 8);
 }
 
 #endif

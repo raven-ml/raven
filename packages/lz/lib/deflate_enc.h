@@ -8,9 +8,7 @@
    final block and the trailer, always fits the run. deflate_encode.c
    derives the run from its block lengths and checks it at compile time.
 
-   After LZ_DONE the next call begins a new stream: the encoder resets
-   itself, so [lz_deflate_enc_reset] is needed only to drop a stream
-   midway. */
+   After LZ_DONE the next call begins a new stream. */
 
 #ifndef LZ_DEFLATE_ENC_H
 #define LZ_DEFLATE_ENC_H
@@ -37,7 +35,6 @@ struct lz_deflate_enc {
 size_t lz_deflate_enc_mem(int level);
 void lz_deflate_enc_init(struct lz_deflate_enc *st, enum lz_wrap wrap,
                          int level, bool stream);
-void lz_deflate_enc_reset(struct lz_deflate_enc *st);
 void lz_deflate_enc_free(struct lz_deflate_enc *st);
 enum lz_status lz_deflate_encode(struct lz_deflate_enc *st, struct lz_io *io,
                                  bool last, struct lz_error *err);

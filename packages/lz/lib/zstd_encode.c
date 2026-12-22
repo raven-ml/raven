@@ -472,12 +472,6 @@ static void correct(struct ze_work *w, uint32_t block_idx) {
   ms->base += c;
 }
 
-static bool all_same(const uint8_t *s, size_t n) {
-  for (size_t i = 1; i < n; i++)
-    if (s[i] != s[0]) return false;
-  return true;
-}
-
 /* [block w src n last o] writes one block of the [n] bytes at [src]. */
 static void block(struct ze_work *w, const uint8_t *src, size_t n, bool last,
                   struct sink *o) {
@@ -504,7 +498,7 @@ static void block(struct ze_work *w, const uint8_t *src, size_t n, bool last,
     size_t c =
         ze_body(body, n, ss, prev, next, &w->dflt, w->p.strat, w->bmi2);
     if (c && c < n - ((n >> 6) + 2)) {
-      if (c < RLE_MAX && all_same(src, n)) {
+      if (c < RLE_MAX && ze_all_equal(src, n)) {
         uint8_t h[4];
         ze_wr24(h, (uint32_t)last | (BLOCK_RLE << 1) | ((uint32_t)n << 3));
         h[3] = src[0];
@@ -697,10 +691,6 @@ void lz_zstd_enc_init(struct lz_zstd_enc *st, int level, bool stream) {
   st->first = 1;
   st->limit = INDEX_LIMIT;
   st->bmi2 = lz_cpu_bmi2();
-}
-
-void lz_zstd_enc_reset(struct lz_zstd_enc *st) {
-  if (st->w) begin(st->w);
 }
 
 void lz_zstd_enc_free(struct lz_zstd_enc *st) {

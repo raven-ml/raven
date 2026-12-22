@@ -119,7 +119,6 @@ let ref_xxh64 seed s =
 type checksum = {
   name : string;
   bigbytes : int64 -> Lz.bigbytes -> int64;
-  string : int64 -> ?first:int -> ?length:int -> string -> int64;
   reference : int64 -> string -> int64;
   value : int64 -> int64;
       (* A running value or seed of the checksum drawn from any int64. *)
@@ -144,9 +143,6 @@ let crc32 =
     name = "CRC-32";
     bigbytes =
       (fun c b -> Int64.of_int (Lz.Crc32.bigbytes ~crc:(Int64.to_int c) b));
-    string =
-      (fun c ?first ?length s ->
-        Int64.of_int (Lz.Crc32.string ~crc:(Int64.to_int c) ?first ?length s));
     reference = (fun c s -> u32 (ref_crc32 (i32 c) s));
     value = width32;
     paths = Lz.Paths.crc32;
@@ -155,10 +151,7 @@ let crc32 =
 let adler32 =
   {
     name = "Adler-32";
-    bigbytes = (fun c b -> u32 (Lz.Adler32.bigbytes ~adler:(i32 c) b));
-    string =
-      (fun c ?first ?length s ->
-        u32 (Lz.Adler32.string ~adler:(i32 c) ?first ?length s));
+    bigbytes = (fun c b -> u32 (Lz.adler32 (i32 c) b));
     reference = (fun c s -> u32 (ref_adler32 (i32 c) s));
     value = adler_valid;
     paths = Lz.Paths.adler32;
@@ -167,10 +160,7 @@ let adler32 =
 let xxh32 =
   {
     name = "XXH32";
-    bigbytes = (fun c b -> u32 (Lz.Xxh32.bigbytes ~seed:(i32 c) b));
-    string =
-      (fun c ?first ?length s ->
-        u32 (Lz.Xxh32.string ~seed:(i32 c) ?first ?length s));
+    bigbytes = (fun c b -> u32 (Lz.xxh32 (i32 c) b));
     reference = (fun c s -> u32 (ref_xxh32 (i32 c) s));
     value = width32;
     paths = [];
@@ -179,9 +169,7 @@ let xxh32 =
 let xxh64 =
   {
     name = "XXH64";
-    bigbytes = (fun c b -> Lz.Xxh64.bigbytes ~seed:c b);
-    string =
-      (fun c ?first ?length s -> Lz.Xxh64.string ~seed:c ?first ?length s);
+    bigbytes = Lz.xxh64;
     reference = ref_xxh64;
     value = Fun.id;
     paths = [];
@@ -331,16 +319,12 @@ let saturating n =
   let b = Lz_support.of_string s in
   List.iter (fun c -> agrees c (c.value 0xFFF0FFF0L) s b) checksums
 
-(* 1 MiB, the size from which each module's [bigbytes] releases the domain lock.
-   The paths release nothing, and the drawn lengths cover their loops. *)
+(* 1 MiB, the size from which [Crc32.bigbytes] releases the domain lock. The
+   other checksums release nothing, and the drawn lengths cover their loops. *)
 let large () =
   let s = Lz_support.corpus Random (1 lsl 20) in
-  let b = Lz_support.of_string s in
-  List.iter
-    (fun c ->
-      let v = c.value 0x0123456789ABCDEFL in
-      equal ~msg:c.name hex (c.reference v s) (c.bigbytes v b))
-    checksums
+  let v = crc32.value 0x0123456789ABCDEFL in
+  equal hex (crc32.reference v s) (crc32.bigbytes v (Lz_support.of_string s))
 
 (* CRC-32 and Adler-32 continue a running value: the checksum of [a ^ b] is the
    checksum of [b] from the checksum of [a]. *)
@@ -351,15 +335,13 @@ let continued =
 let continues (a, b, v) =
   List.iter
     (fun c ->
+      let sum v s = c.bigbytes v (Lz_support.of_string s) in
       let v = c.value v in
-      let whole = c.string v (a ^ b) in
-      equal ~msg:c.name hex whole (c.string (c.string v a) b);
-      let ba = Lz_support.of_string a and bb = Lz_support.of_string b in
-      equal ~msg:c.name hex whole (c.bigbytes (c.bigbytes v ba) bb))
+      equal ~msg:c.name hex (sum v (a ^ b)) (sum (sum v a) b))
     [ crc32; adler32 ]
 
-(* [string ~first ~length] is [bigbytes] of the substring, and [string ~first]
-   of the bytes from [first] on. *)
+(* [Crc32.string ~first ~length] is [Crc32.bigbytes] of the substring, and
+   [Crc32.string ~first] of the bytes from [first] on. *)
 let range_input =
   Gen.(
     let* s = string_of ~size:(int_range 0 400) char in
@@ -370,17 +352,14 @@ let range_input =
     (s, first, length, v))
 
 let substring (s, first, length, v) =
-  let sum c v t = c.bigbytes v (Lz_support.of_string t) in
-  List.iter
-    (fun c ->
-      let v = c.value v in
-      equal ~msg:c.name hex
-        (sum c v (String.sub s first length))
-        (c.string v ~first ~length s);
-      equal ~msg:(c.name ^ ", no length") hex
-        (sum c v (String.sub s first (String.length s - first)))
-        (c.string v ~first s))
-    checksums
+  let crc = Int64.to_int (width32 v) in
+  let sum t = Lz.Crc32.bigbytes ~crc (Lz_support.of_string t) in
+  equal Windtrap.int
+    (sum (String.sub s first length))
+    (Lz.Crc32.string ~crc ~first ~length s);
+  equal ~msg:"no length" Windtrap.int
+    (sum (String.sub s first (String.length s - first)))
+    (Lz.Crc32.string ~crc ~first s)
 
 (* Ranges that name no bytes of "abc". *)
 let ranges =
@@ -423,14 +402,20 @@ let () =
                  bad (fun () -> Lz.Crc32.string ~crc "abc");
                  bad (fun () ->
                      Lz.Crc32.bigbytes ~crc (Lz_support.of_string "abc")));
+             (* [first] at the string's end names its empty tail. *)
+             prop "string ~first ~length is bigbytes of the substring"
+               ~examples:[ ("abc", 3, 0, 0L) ]
+               range_input substring;
+             cases "a range outside the string raises Invalid_argument" ~id:name
+               ranges (fun (first, length) ->
+                 raises_match Exn.invalid_arg (fun () ->
+                     Lz.Crc32.string ~first ?length "abc"));
            ];
          group "checksums"
            [
              cases "a sum of a check input is its check value" ~id:check_name
                checks (fun (c, v, s, expected) ->
-                 equal ~msg:"string" hex expected (c.string v s);
-                 equal ~msg:"bigbytes" hex expected
-                   (c.bigbytes v (Lz_support.of_string s)));
+                 equal hex expected (c.bigbytes v (Lz_support.of_string s)));
              cases "the references give the check values" ~id:check_name checks
                (fun (c, v, s, expected) -> equal hex expected (c.reference v s));
              test
@@ -448,17 +433,6 @@ let () =
              test "1 MiB agrees with the reference" large;
              prop "CRC-32 and Adler-32 continue a running value" continued
                continues;
-             (* [first] at the string's end names its empty tail. *)
-             prop "string ~first ~length is bigbytes of the substring"
-               ~examples:[ ("abc", 3, 0, 0L) ]
-               range_input substring;
-             cases "a range outside the string raises Invalid_argument" ~id:name
-               ranges (fun (first, length) ->
-                 let bad f = raises_match Exn.invalid_arg f in
-                 bad (fun () -> Lz.Crc32.string ~first ?length "abc");
-                 bad (fun () -> Lz.Adler32.string ~first ?length "abc");
-                 bad (fun () -> Lz.Xxh32.string ~first ?length "abc");
-                 bad (fun () -> Lz.Xxh64.string ~first ?length "abc"));
            ];
          group "Paths"
            [

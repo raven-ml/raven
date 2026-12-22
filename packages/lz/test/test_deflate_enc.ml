@@ -366,7 +366,9 @@ let zlib_adler =
     (fun (r, level) ->
       let s = Lz_support.build r in
       let z = Lz.Zlib.encode_string ~level s in
-      let adler = Int32.to_int (Lz.Adler32.string s) land 0xffffffff in
+      let adler =
+        Int32.to_int (Lz.adler32 1l (Lz_support.of_string s)) land 0xffffffff
+      in
       equal int ~msg:"ADLER32" adler (be32 z (String.length z - 4)))
 
 (* RFC 1952, 2.3.1: FLG's bits FEXTRA, FNAME and FCOMMENT. *)

@@ -344,30 +344,19 @@ end
 
 (* Checksums *)
 
-(* From this many bytes a checksum of a bigarray releases the runtime lock:
-   the smallest power of two whose call, at the fastest checksum's vector
-   speed, lasts at least 100 times a release and reacquisition with the
-   systhreads library linked and a second domain running. Below it the
-   [noalloc] entry runs: it neither allocates nor releases. *)
-let release_bytes = 1 lsl 20
-
-let range name s first length =
-  let n = String.length s in
-  let length = match length with Some l -> l | None -> n - first in
-  if first < 0 || length < 0 || first > n - length then
-    invalid_arg (Printf.sprintf "Lz.%s.string: range out of bounds" name);
-  length
-
 module Crc32 = struct
-  external small :
-    (int[@untagged]) ->
-    bigbytes ->
-    (int[@untagged]) ->
-    (int[@untagged]) ->
-    (int[@untagged]) = "lz_crc32_ba_byte" "lz_crc32_ba"
+  (* From this many bytes [bigbytes] releases the runtime lock: the smallest
+     power of two whose call, at the fastest path's vector speed, lasts at least
+     100 times a release and reacquisition with the systhreads library linked
+     and a second domain running. Below it the [noalloc] entry runs: it neither
+     allocates nor releases. *)
+  let release_bytes = 1 lsl 20
+
+  external small : (int[@untagged]) -> bigbytes -> (int[@untagged])
+    = "lz_crc32_ba_byte" "lz_crc32_ba"
   [@@noalloc]
 
-  external long : int -> bigbytes -> int -> int -> int = "lz_crc32_ba_long"
+  external long : int -> bigbytes -> int = "lz_crc32_ba_long"
 
   external str :
     (int[@untagged]) ->
@@ -384,97 +373,20 @@ module Crc32 = struct
 
   let bigbytes ?(crc = 0) b =
     check "bigbytes" crc;
-    let n = Array1.dim b in
-    if n >= release_bytes then long crc b 0 n else small crc b 0 n
+    if Array1.dim b >= release_bytes then long crc b else small crc b
 
   let string ?(crc = 0) ?(first = 0) ?length s =
     check "string" crc;
-    str crc s first (range "Crc32" s first length)
+    let n = String.length s in
+    let length = match length with Some l -> l | None -> n - first in
+    if first < 0 || length < 0 || first > n - length then
+      invalid_arg "Lz.Crc32.string: range out of bounds";
+    str crc s first length
 end
 
-module Adler32 = struct
-  external small :
-    (int32[@unboxed]) ->
-    bigbytes ->
-    (int[@untagged]) ->
-    (int[@untagged]) ->
-    (int32[@unboxed]) = "lz_adler32_ba_byte" "lz_adler32_ba"
-  [@@noalloc]
-
-  external long : int32 -> bigbytes -> int -> int -> int32
-    = "lz_adler32_ba_long"
-
-  external str :
-    (int32[@unboxed]) ->
-    string ->
-    (int[@untagged]) ->
-    (int[@untagged]) ->
-    (int32[@unboxed]) = "lz_adler32_str_byte" "lz_adler32_str"
-  [@@noalloc]
-
-  let bigbytes ?(adler = 1l) b =
-    let n = Array1.dim b in
-    if n >= release_bytes then long adler b 0 n else small adler b 0 n
-
-  let string ?(adler = 1l) ?(first = 0) ?length s =
-    str adler s first (range "Adler32" s first length)
-end
-
-module Xxh32 = struct
-  external small :
-    (int32[@unboxed]) ->
-    bigbytes ->
-    (int[@untagged]) ->
-    (int[@untagged]) ->
-    (int32[@unboxed]) = "lz_xxh32_ba_byte" "lz_xxh32_ba"
-  [@@noalloc]
-
-  external long : int32 -> bigbytes -> int -> int -> int32
-    = "lz_xxh32_ba_long"
-
-  external str :
-    (int32[@unboxed]) ->
-    string ->
-    (int[@untagged]) ->
-    (int[@untagged]) ->
-    (int32[@unboxed]) = "lz_xxh32_str_byte" "lz_xxh32_str"
-  [@@noalloc]
-
-  let bigbytes ?(seed = 0l) b =
-    let n = Array1.dim b in
-    if n >= release_bytes then long seed b 0 n else small seed b 0 n
-
-  let string ?(seed = 0l) ?(first = 0) ?length s =
-    str seed s first (range "Xxh32" s first length)
-end
-
-module Xxh64 = struct
-  external small :
-    (int64[@unboxed]) ->
-    bigbytes ->
-    (int[@untagged]) ->
-    (int[@untagged]) ->
-    (int64[@unboxed]) = "lz_xxh64_ba_byte" "lz_xxh64_ba"
-  [@@noalloc]
-
-  external long : int64 -> bigbytes -> int -> int -> int64
-    = "lz_xxh64_ba_long"
-
-  external str :
-    (int64[@unboxed]) ->
-    string ->
-    (int[@untagged]) ->
-    (int[@untagged]) ->
-    (int64[@unboxed]) = "lz_xxh64_str_byte" "lz_xxh64_str"
-  [@@noalloc]
-
-  let bigbytes ?(seed = 0L) b =
-    let n = Array1.dim b in
-    if n >= release_bytes then long seed b 0 n else small seed b 0 n
-
-  let string ?(seed = 0L) ?(first = 0) ?length s =
-    str seed s first (range "Xxh64" s first length)
-end
+external adler32 : int32 -> bigbytes -> int32 = "lz_adler32_ba"
+external xxh32 : int32 -> bigbytes -> int32 = "lz_xxh32_ba"
+external xxh64 : int64 -> bigbytes -> int64 = "lz_xxh64_ba"
 
 (* Paths *)
 

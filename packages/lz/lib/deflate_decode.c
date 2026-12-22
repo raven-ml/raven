@@ -496,9 +496,6 @@ void lz_deflate_dec_reset(struct lz_deflate_dec *st) {
   st->bitsleft = 0;
 }
 
-/* The buffer is the stubs'. */
-void lz_deflate_dec_free(struct lz_deflate_dec *st) { (void)st; }
-
 /* [wrap st io] moves a streaming decoder's empty run to the buffer's
    start once a run and the slack no longer fit after it. The output
    behind becomes the window's earlier segment: the member's bytes in it,

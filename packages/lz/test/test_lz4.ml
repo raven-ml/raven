@@ -92,7 +92,9 @@ let le16 n = String.init 2 (fun i -> Char.chr ((n lsr (8 * i)) land 0xff))
 let le32 n = String.init 4 (fun i -> Char.chr ((n lsr (8 * i)) land 0xff))
 let le64 n = le32 (n land 0xffffffff) ^ le32 (n lsr 32)
 let byte n = String.make 1 (Char.chr n)
-let xxh32 s = Int32.to_int (Lz.Xxh32.string s) land 0xffffffff
+
+let xxh32 s =
+  Int32.to_int (Lz.xxh32 0l (Lz_support.of_string s)) land 0xffffffff
 
 (* FLG: the version 01 in bits 7-6, then B.Indep, B.Checksum, C.Size,
    C.Checksum, a reserved bit and DictID. BD: the block maximum size in bits

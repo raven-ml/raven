@@ -98,7 +98,9 @@ let deflate_work w =
 let zlib_work w =
   let body, data = deflate_work (w - 2) in
   ( "\x78\x01" ^ body
-    ^ be 4 (Int32.to_int (Lz.Adler32.string data) land 0xffff_ffff),
+    ^ be 4
+        (Int32.to_int (Lz.adler32 1l (Lz_support.of_string data))
+        land 0xffff_ffff),
     String.length data )
 
 (* A gzip member (RFC 1952) whose header, 10 bytes, and blocks before the last
@@ -175,7 +177,10 @@ let snappy_work w =
    with no checksum or content size: 7 bytes of header. *)
 let lz4_frame blocks =
   let desc = "\x60\x40" in
-  let hc = Int32.to_int (Int32.shift_right_logical (Lz.Xxh32.string desc) 8) in
+  let hc =
+    Int32.to_int
+      (Int32.shift_right_logical (Lz.xxh32 0l (Lz_support.of_string desc)) 8)
+  in
   "\x04\x22\x4D\x18" ^ desc
   ^ byte (hc land 0xff)
   ^ String.concat "" blocks ^ le 4 0

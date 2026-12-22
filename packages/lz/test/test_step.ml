@@ -81,7 +81,7 @@ let long_stream name =
   if !held > 0 then put 0 (8 - !held);
   let raw = Buffer.contents out in
   (match name with
-  | "zlib" -> Buffer.add_int32_be b (Lz.Adler32.string raw)
+  | "zlib" -> Buffer.add_int32_be b (Lz.adler32 1l (Lz_support.of_string raw))
   | "gzip" ->
       Buffer.add_int32_le b (Int32.of_int (Lz.Crc32.string raw));
       Buffer.add_int32_le b (Int32.of_int (String.length raw))

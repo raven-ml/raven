@@ -132,6 +132,12 @@ static const uint8_t ze_ml_code[128] = {
     42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42,
     42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42};
 
+static inline bool ze_all_equal(const uint8_t *s, size_t n) {
+  for (size_t i = 1; i < n; i++)
+    if (s[i] != s[0]) return false;
+  return true;
+}
+
 /* [ze_code ll ml off] is the three fields' codes of a sequence. */
 LZ_INLINE uint32_t ze_code(uint32_t ll, uint32_t ml, uint32_t off) {
   uint32_t m = ml - 3;

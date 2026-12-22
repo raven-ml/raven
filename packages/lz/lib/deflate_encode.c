@@ -1950,10 +1950,6 @@ void lz_deflate_enc_init(struct lz_deflate_enc *st, enum lz_wrap wrap,
   lz_deflate_enc_path(st, PATHS - 1);
 }
 
-void lz_deflate_enc_reset(struct lz_deflate_enc *st) {
-  if (st->t != NULL) restart(st->t);
-}
-
 void lz_deflate_enc_free(struct lz_deflate_enc *st) {
   if (st->t != NULL) lz_free(st->t);
   st->t = NULL;

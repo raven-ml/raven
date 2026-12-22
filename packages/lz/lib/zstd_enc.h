@@ -39,7 +39,6 @@ struct lz_zstd_enc {
    49 MiB at level 12, and never shrink. */
 size_t lz_zstd_enc_held(const struct lz_zstd_enc *st);
 void lz_zstd_enc_init(struct lz_zstd_enc *st, int level, bool stream);
-void lz_zstd_enc_reset(struct lz_zstd_enc *st);
 void lz_zstd_enc_free(struct lz_zstd_enc *st);
 enum lz_status lz_zstd_encode(struct lz_zstd_enc *st, struct lz_io *io,
                               bool last, struct lz_error *err);

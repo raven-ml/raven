@@ -743,7 +743,10 @@ let too_far_and_past =
 
 let be32 n = String.init 4 (fun i -> Char.chr ((n lsr (8 * (3 - i))) land 0xff))
 let le32 n = String.init 4 (fun i -> Char.chr ((n lsr (8 * i)) land 0xff))
-let adler s = Int32.to_int (Lz.Adler32.string s) land 0xffffffff
+
+let adler s =
+  Int32.to_int (Lz.adler32 1l (Lz_support.of_string s)) land 0xffffffff
+
 let crc s = Lz.Crc32.string s
 
 (* CMF and FLG with FCHECK set (RFC 1950, 2.2). *)
