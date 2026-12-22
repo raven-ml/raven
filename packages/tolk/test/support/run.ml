@@ -199,6 +199,10 @@ let instructions () =
   | exception Renderer.Uncomputable reason -> Windtrap.skip ~reason ()
   | r -> Checked.renderer r
 
+(* The elements past which a buffer is as long as its values: no test holds as
+   many. *)
+let most_held = 1 lsl 31
+
 let on ?vars d prg buffers =
   let info =
     match Ops.arg prg with
@@ -211,11 +215,12 @@ let on ?vars d prg buffers =
     | Some values -> values
     | None -> Array.make size (Dtype.truncate p.dtype (`Int Bigint.zero))
   in
-  let memory =
-    List.map
-      (fun ((p, size) as pn) -> (pn, storage d p ~size (initial pn)))
-      params
+  let hold ((p, size) as pn) =
+    let values = initial pn in
+    let size = if size > most_held then Array.length values else size in
+    ((p, size), storage d p ~size values)
   in
+  let memory = List.map hold params in
   (* The call passes each buffer parameter as the run's slot of its number, and
      each positional scalar as itself, which [vars] binds; a positional scalar
      that is no parameter, as the rows of a host program in blocks, which only
@@ -241,9 +246,9 @@ let on ?vars d prg buffers =
   let device = (Tolk_engine.target d).device in
   let arg slot =
     match
-      List.find_opt (fun ((p : Ops.param_arg), _) -> p.slot = slot) params
+      List.find_opt (fun (((p : Ops.param_arg), _), _) -> p.slot = slot) memory
     with
-    | Some (p, size) ->
+    | Some ((p, size), _) ->
         Shape.param ~shape:[ Int size ] ~device ~phase:p.phase ~align:p.align
           slot p.dtype
     | None -> (

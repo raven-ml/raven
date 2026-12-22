@@ -54,8 +54,11 @@ val on_host :
     launch reads, as the rows of a host program in blocks. A slot below the last
     that no parameter takes holds the [int32] [0].
 
-    Raises [Invalid_argument] if an array's length is not its buffer's size, and
-    as {!Tolk_engine.link_call} and {!Tolk_engine.run} do. *)
+    A parameter of more than [2]{^ [31]} elements, whose places need 64 bits,
+    has as many as its array instead: [prg] reaches no other.
+
+    Raises [Invalid_argument] if another array's length is not its buffer's
+    size, and as {!Tolk_engine.link_call} and {!Tolk_engine.run} do. *)
 
 val on :
   ?vars:(string * int) list ->

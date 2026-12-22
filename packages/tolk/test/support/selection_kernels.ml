@@ -1883,6 +1883,35 @@ let summed_in_place dt width =
     (Ops.where flag value (like value 7))
     rows
 
+(* Elements of a buffer said to hold 2^33, whose places are therefore of 64
+   bits: each is past 2^31, and as much is taken from it, so that the first 8
+   elements are read. A gate makes the places a thread's own on a GPU. *)
+let far_places dt n =
+  let ((_, _, place) as rows) = grid n in
+  let far = 1 lsl 31 in
+  let is_first = Ops.lt place (like place (n - 2)) in
+  let k = at (buffer 1 n Dtype.Int64) (Shape.valid place is_first) in
+  let k = Ops.alu (Ops.alu k And [ like k 7 ]) Xor [ like k far ] in
+  stored_rows
+    (Format.asprintf "%d of %a at places past 32 bits" n Dtype.pp dt)
+    [ (1, Dtype.Int64, n); (2, dt, 8) ]
+    (buffer 0 n dt)
+    (at (buffer 2 (1 lsl 33) dt) (Ops.add k (like k (-far))))
+    rows
+
+(* The first elements, and the greatest number past them, as wider integers. *)
+let or_most dt n =
+  let ((_, _, place) as rows) = grid n in
+  let is_first = Ops.lt place (like place (n - 2)) in
+  let x = at (buffer 1 n dt) (Shape.valid place is_first) in
+  let most = Shape.const_like x (Dtype.max dt :> Dtype.const) in
+  stored_rows
+    (Format.asprintf "%d of %a or the greatest, widened" n Dtype.pp dt)
+    [ (1, dt, n) ]
+    (buffer 0 n Dtype.Int32)
+    (Ops.cast (Ops.where is_first x most) Int32)
+    rows
+
 (* One of three elements reads itself, and the others' lanes fold to 1. *)
 let one_in_place dt =
   let ((_, j, place) as rows) = grid 3 in
@@ -2090,6 +2119,8 @@ let folded =
   @ List.concat_map
       (fun dt -> List.map (gathered_inside dt) [ 11; 12; 35 ])
       Dtype.[ Int32; Int64 ]
+  @ [ far_places Int32 11; far_places Uint8 11 ]
+  @ [ or_most Uint8 11; or_most Uint16 11 ]
   @ [ copied_apart 33 ]
   @ [ kept Uint32 1 7; kept Float16 1 63; kept Float16 3 70 ]
   @ [ outside Float16 1 63; outside Float16 3 70 ]
