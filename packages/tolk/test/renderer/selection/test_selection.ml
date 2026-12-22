@@ -136,6 +136,108 @@ let gathers_its_lanes a =
   let out = Run.on_host (compile (gathers a)) [ (1, first); (2, second) ] in
   equal_stored (Array.of_list want) (List.assoc 0 out)
 
+(* Conversions *)
+
+(* A value of the places of a trip and of its lanes, before it is cast. The weak
+   types have no width of their own. *)
+type placed =
+  | Count (* Their sum, a weak integer. *)
+  | Typed of Dtype.t (* Their sum in a type. *)
+  | Halves of Dtype.t
+    (* The trip, and a half more in the first two lanes, in a float. *)
+  | Roots of Dtype.t (* The square roots of the lanes, in a float. *)
+  | Below of int (* Whether their sum is below a number. *)
+
+type conversion = {
+  placed : placed;
+  from : int; (* The place of the first lane. *)
+  negated : bool;
+  lanes : int;
+  into : Dtype.t;
+}
+
+let trips = 3
+
+(* A row is one element longer than its lanes, so the two loops stay two. *)
+let row c = c.lanes + 1
+
+let converted c =
+  let trip = range ~axis:0 trips and lane = range ~axis:1 c.lanes in
+  let signed x = if c.negated then Ops.neg x else x in
+  let first = signed trip and second = signed Ops.O.(lane + int c.from) in
+  let value =
+    match c.placed with
+    | Count -> Ops.add first second
+    | Typed dt -> Ops.cast (Ops.add first second) dt
+    | Halves dt ->
+        let half = signed (Ops.float 0.5) and none = Ops.float 0. in
+        let more = Ops.where Ops.O.(lane < int 2) half none in
+        Ops.add (Ops.cast first dt) (Ops.cast more dt)
+    | Roots dt -> Ops.alu (Ops.cast Ops.O.(lane + int c.from) dt) Sqrt []
+    | Below n -> Ops.lt (Ops.add first second) (Ops.int n)
+  in
+  let cell = Ops.O.((trip * int (row c)) + lane) in
+  let out = at (buffer 0 (trips * row c) c.into) cell in
+  let upcast =
+    Opt.Split { axis = 1; amount = c.lanes; target = Upcast; top = false }
+  in
+  sink ~opts:[ upcast ] "converted"
+    [ Ops.end_ (Ops.store out (Ops.cast value c.into)) [ trip; lane ] ]
+
+let pp_conversion ppf c =
+  let pp_placed ppf = function
+    | Count -> Format.pp_print_string ppf "trip + lane"
+    | Typed dt -> Format.fprintf ppf "trip + lane in %a" Dtype.pp dt
+    | Halves dt -> Format.fprintf ppf "trip + 1/2 or 0 in %a" Dtype.pp dt
+    | Roots dt -> Format.fprintf ppf "the root of lane in %a" Dtype.pp dt
+    | Below n -> Format.fprintf ppf "trip + lane < %d" n
+  in
+  Format.fprintf ppf "%a as %a, %d lanes from %d%s" pp_placed c.placed Dtype.pp
+    c.into c.lanes c.from
+    (if c.negated then ", negated" else "")
+
+let conversion =
+  let open Gen in
+  let real = of_list Dtype.[ Weak_float; Weak_float; Float32; Float64 ] in
+  let* into = of_list every in
+  let+ placed =
+    frequency
+      [
+        (2, constant Count);
+        (2, map (fun dt -> Typed dt) (of_list every));
+        (4, map (fun dt -> Halves dt) real);
+        (1, map (fun dt -> Roots dt) real);
+        (1, map (fun n -> Below n) (int_range (-9) 20));
+      ]
+  and+ from = int_range 0 15
+  (* A float below 0 has no value in an unsigned type. *)
+  and+ negated = if Dtype.is_unsigned into then constant false else bool
+  and+ lanes = int_range 2 16 in
+  { placed; from; negated; lanes; into }
+
+let converts_each_lane c =
+  let weak_float =
+    match c.placed with
+    | Halves Dtype.Weak_float | Roots Dtype.Weak_float -> true
+    | _ -> false
+  in
+  cover "a weak float into a float" (weak_float && Dtype.is_float c.into);
+  cover "a weak float into an integer" (weak_float && Dtype.is_int c.into);
+  cover "a weak integer" (c.placed = Count);
+  let k = converted c in
+  let want = Array.make (trips * row c) (of_int c.into 0) in
+  let write (_, i, v) = want.(i) <- v in
+  List.iter write (Interpreter.writes ~buffers:[] k);
+  equal_stored want (List.assoc 0 (Run.on_host (compile k) []))
+
+(* A fraction of no width of its own, in lanes: alone, and beside a place that
+   every lane adds. *)
+let fractions =
+  List.map
+    (fun placed ->
+      { placed; from = 0; negated = false; lanes = 4; into = Float32 })
+    [ Roots Weak_float; Halves Weak_float ]
+
 (* Kernels of more *)
 
 let writes k =
@@ -424,6 +526,9 @@ let () =
            ~examples:(List.concat_map patterns every)
            (Gen.with_pp pp_arrangement arrangement)
            gathers_its_lanes;
+         prop "a vector converts as its lanes do" ~count:200 ~examples:fractions
+           (Gen.with_pp pp_conversion conversion)
+           converts_each_lane;
          group "a kernel writes what the interpreter computes"
            (List.map writes (kernels @ chosen @ folded));
          cases "a kernel reads and writes in its frame"

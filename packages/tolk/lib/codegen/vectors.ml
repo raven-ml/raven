@@ -91,15 +91,19 @@ let rec lanes_of ~any x =
       Some (List.init n (fun k -> Lanes.at x [ k ]))
   | _ -> None
 
+(* Whether [x] is a place, a weak integer. A weak float has fractions to
+   keep. *)
+let is_place x = Dtype.equal (dtype x) Weak_int
+
 (* Whether [x] is a boolean computed from places alone. Its lane is cheap to
    compute apart, so what reads a stack of such lanes is a vector whether or not
    they are one comparison ([mask]): the gates of a padding by rows are not. A
    comparison of values computed apart would be moved into the vector and
    out. *)
 let compares_places x =
-  let is_place s = Dtype.equal (dtype s) Weak_int || is_literal s in
-  let gate u = is_elementwise u && not (is_place u) in
-  let reads_places u = List.for_all (fun s -> gate s || is_place s) (src u) in
+  let is_given s = is_place s || is_literal s in
+  let gate u = is_elementwise u && not (is_given u) in
+  let reads_places u = List.for_all (fun s -> gate s || is_given s) (src u) in
   Dtype.is_bool (dtype x)
   && gate x
   && List.for_all reads_places (toposort ~calls:Skip ~gate x)
@@ -196,8 +200,9 @@ let counted vs b =
     else if within (vmin places) && within (vmax places) then Int32
     else Int64
   in
-  if vs.selects && is Op.Cast b && weak places && Dtype.mem dt vs.dtypes then
-    Option.bind (lanes_of ~any:weak places) (sum_in_lanes sums)
+  if vs.selects && is Op.Cast b && is_place places && Dtype.mem dt vs.dtypes
+  then
+    Option.bind (lanes_of ~any:is_place places) (sum_in_lanes sums)
     |> Option.map (fun sum -> reshape (cast sum dt) (shape b))
   else None
 
