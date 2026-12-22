@@ -30,29 +30,19 @@
     A call's first launch of a GPU function on [d] waits while Metal compiles
     the function into a pipeline, and starts compiling the other functions of
     its family, those of calls like it, without waiting for them. While they
-    compile, Metal starts and completes the process's GPU work later: on an M1
-    Max, where Metal's cache holds none of a family's pipelines, a process's
-    first call of the family took up to about 0.3 s, and each call after it up
-    to about 0.13 s until the family was built. A call that weighs its launch
-    against another function's, such as a transposed cast against a map's tiles,
-    waits for that function's pipeline too. A call of several submissions waits
-    so for the pipelines of all of them before its first. A contraction's family
-    is its operands' dtype and [b]'s layout ({!section-contractions}). The first
-    time a machine runs this version of them, a family's functions compiled
-    together took about 0.5 s for casts ({b Time}), 0.6 s for direct reductions
-    along a row and 22.7 s for attention's ({!section-metal_attention}), whose
-    first call waits up to 1.5 s for its own function. Metal keeps pipelines
-    across processes. On an M1 Max, a process's first call, a [float32]
-    contraction of 64 rows, columns and terms, takes about 220 ms where Metal's
-    cache holds none of its pipelines and 150 ms where it holds them; the first
-    call of another family, about 45 ms and 5 ms; and a call whose pipelines are
-    made, 0.3 ms. A map's direct forms of 32 bits, of a narrow float or of bytes
-    have functions of their own, so that a map that takes none of them runs none
-    of their code: they hold 0.44 MB of the metallib's 8.0 MB. The matrix
-    routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB:
-    the negated tiles, which a routine's negated product alone takes, and the
-    tiles that read a routine's options, which only a product takes that fills
-    one triangle of its output or starts its first range of sums from that
+    compile, Metal starts and completes the process's GPU work later. A call
+    that weighs its launch against another function's, such as a transposed cast
+    against a map's tiles, waits for that function's pipeline too. A call of
+    several submissions waits so for the pipelines of all of them before its
+    first. A contraction's family is its operands' dtype and [b]'s layout
+    ({!section-contractions}). Metal may keep pipelines across processes, but
+    does not promise to. A map's direct forms of 32 bits, of a narrow float or
+    of bytes have functions of their own, so that a map that takes none of them
+    runs none of their code: they hold 0.44 MB of the metallib's 8.0 MB. The
+    matrix routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12
+    MB: the negated tiles, which a routine's negated product alone takes, and
+    the tiles that read a routine's options, which only a product takes that
+    fills one triangle of its output or starts its first range of sums from that
     output.
 
     The loops' interpreters, which run a map's, a reduction's, a scan's or a
@@ -65,23 +55,19 @@
     key holds complex64's kinds beside 64-bit integers' kinds; complex64's other
     unary kinds share no key with another class, and no key but a map's; and no
     key but a map's holds [float32]'s costly kinds beside complex64's or 64-bit
-    integers' kinds. On an M1 Max, where Metal's cache holds none of them, a
-    key's pipeline compiles in about 1 s at most. A program that computes such
-    kinds together runs in parts, each launch of a key's classes passing the
-    values the next reads through temporaries of every element, in the call's
-    workspace or a buffer of its own; the parts give one launch's bits. A call
-    that plans with an interpreter ranks its paths as if Metal granted each
-    key's groups 1024 threads, the most it grants, without making their
-    pipelines, then starts the pipelines of the keys it launches together, waits
-    for each, and splits its work by the threads Metal grants each pipeline,
-    which its registers bound. On an M1 Max, where Metal's cache holds none of
-    them and no other compile of nx.metal runs, a call waits about as long as
-    for the slowest of them: 900 ms for two keys that compile in 860 and 770 ms
-    alone. A key granted fewer threads than its groups take is refused for the
-    life of the process: the call takes the path ranked next, of 1 element a
-    thread for 4 and a reduction's tape for its direct kernel, and declines only
-    where no path's key is granted. No bit depends on that path: reductions and
-    scans fold their terms in the order {b Association} states on each.
+    integers' kinds. A program that computes such kinds together runs in parts,
+    each launch of a key's classes passing the values the next reads through
+    temporaries of every element, in the call's workspace or a buffer of its
+    own; the parts give one launch's bits. A call that plans with an interpreter
+    ranks its paths as if Metal granted each key's groups 1024 threads, the most
+    it grants, without making their pipelines, then starts the pipelines of the
+    keys it launches together, waits for each, and splits its work by the
+    threads Metal grants each pipeline, which its registers bound. A key granted
+    fewer threads than its groups take is refused for the life of the process:
+    the call takes the path ranked next, of 1 element a thread for 4 and a
+    reduction's tape for its direct kernel, and declines only where no path's
+    key is granted. No bit depends on that path: reductions and scans fold their
+    terms in the order {b Association} states on each.
 
     A kernel's work on [d] is one submission ({!Rig.Submission}) of
     {e launches}, each of one GPU function of nx.metal's metallibs, which run in
@@ -126,22 +112,17 @@
     time on 7 cores each at the least share of bandwidth among nx.metal's GPUs,
     is at most 50 ms, and longer work runs as several launches. The estimate
     bounds a launch within its submission, and is meant to err high there; the
-    submission's own start, about 21 us of a lone call's 25 us on an M1 Max, is
-    not estimated. It adds the time of the launch's dispatch, 1.37 us at most
-    for an empty kernel in a chain of dependent dispatches on an M1 Max, then
-    that of its most loaded core, which runs [⌈g / 7⌉] of its [g] groups: the
-    time of their memory traffic at 7.08 GB/s, the least share of its GPU's
-    bandwidth a core of the M1 to M4 GPUs reads at, 0.85 of the M3 Pro's 150
-    GB/s over its 18 cores, counting every 128-byte line its operands' elements
-    could touch wherever they lie, once for each run of touches a line or less
-    apart, so that a line read again after the launch has moved others counts
-    again, the time of their work over the lanes they fill at 0.91 of a
-    [float32] operation a lane and a cycle, the rate independent [fma]s reach on
-    an M1 Max, at the GPU's sustained clock, and the time of its longest chain
-    of dependent steps, a thread's waits on its reads included, for each wave of
+    submission's own start is not estimated. It adds the time of the launch's
+    dispatch, then that of its most loaded core, which runs [⌈g / 7⌉] of its [g]
+    groups: the time of their memory traffic at the least share of its GPU's
+    bandwidth a core reads at among nx.metal's GPUs, counting every 128-byte
+    line its operands' elements could touch wherever they lie, once for each run
+    of touches a line or less apart, so that a line read again after the launch
+    has moved others counts again, the time of their work over the lanes they
+    fill at the GPU's sustained clock, and the time of its longest chain of
+    dependent steps, a thread's waits on its reads included, for each wave of
     the groups its cores hold at once, as many as Metal lets a group of the
-    kernel have threads. A dependent step's time, a dependent read's and a
-    padded load's decode are measured, on an M1 Max; the operations each other
+    kernel have threads. Other than a padded load's decode, the operations each
     section weighs are estimates. A call whose launches are estimated to take
     longer than 10 s together, or of more than 10{^ 5} launches, runs as several
     submissions in order, each of at most 10 s and 10{^ 5} launches. Once a call
@@ -444,12 +425,11 @@
 
     A program makes a key for each such scan it calls that differs in them,
     whatever its shape or strides. A call starts the pipelines of its new keys
-    together with its interpreters' and waits for each: on an M1 Max, about 150
-    to 210 ms a key, and about 1 ms where Metal's cache holds it, which it does
-    not promise. [d] keeps the functions of the 256 keys made last, of every
-    specialised function together, whatever their use since; one that drops out
-    is made again at its next use. A key granted fewer threads than its groups
-    take is refused as an interpreter's is, and the scan runs on the tape.
+    together with its interpreters' and waits for each. [d] keeps the functions
+    of the 256 keys made last, of every specialised function together, whatever
+    their use since; one that drops out is made again at its next use. A key
+    granted fewer threads than its groups take is refused as an interpreter's
+    is, and the scan runs on the tape.
 
     A [Logsumexp] or [Moments] scan cuts each slice into blocks of [G] tiles of
     [256 v / W] terms, [v] the elements a thread takes, 4 or 1. Its group takes
@@ -715,14 +695,13 @@
     where its terms are contiguous, a scaled one's scale blocks along k must be
     a multiple of 8 terms or all of them. Otherwise it copies an unscaled one in
     C order, and writes a scaled one's products with its scales, 4 bytes an
-    element: Q8_0's blocks stored with their columns contiguous take that pass,
-    about 0.7 ns an element of the weight on the M1 Max. Its other operand is
-    copied where its terms are not contiguous, and written as its products where
-    scaled. Its sums take 4 bytes of workspace an output, and a last pass adds
-    them into [dst], where there is an [init], [dst] is neither [float32] nor of
-    the dtype of an unscaled [float16] or [bfloat16] other operand, or it shares
-    memory with an operand; a [Rows] call's with an [init] also takes 4 bytes a
-    row for its rows' buckets.
+    element: Q8_0's blocks stored with their columns contiguous take that pass.
+    Its other operand is copied where its terms are not contiguous, and written
+    as its products where scaled. Its sums take 4 bytes of workspace an output,
+    and a last pass adds them into [dst], where there is an [init], [dst] is
+    neither [float32] nor of the dtype of an unscaled [float16] or [bfloat16]
+    other operand, or it shares memory with an operand; a [Rows] call's with an
+    [init] also takes 4 bytes a row for its rows' buckets.
 
     {b Time.} The tiles run in blocks of [c] tiles: of 4 rows of tiles by all
     the columns of tiles where both number 8 or more, else of one row. A core
@@ -738,50 +717,45 @@
     and at least 32, as Q8_0's and MXFP4's are; it reads other weights an
     element at a time, slower. A [float4_e2m1fn] weight's runs of 8 elements are
     read as words where its first element starts on 4 bytes and its steps are
-    whole words: 16 rows of MXFP4's 5760 x 2880 stored k x n take about 0.42 ms
-    on the M1 Max, and 0.66 ms where the weight starts 2 bytes into a word.
-    Launches take whole ranges in windows of the most tiles within a launch's
-    time, a multiple of [lcm (G, c)] tiles, else of [c] tiles, else of one,
-    while a window holds at least a wave of the GPU's groups or every tile. Else
-    each launch takes one unit over a chunk of k, a multiple of 32 terms, in
-    increasing k, resuming the sums before it, the largest unit whose 32 terms
-    fit; else smaller windows. A scaled operand's products take a thread an
-    element, in launches of the most elements within a launch's time. An integer
-    call off the matrix units takes its outputs in one launch where that fits a
-    launch's time, else in windows of 1, 1/2, 1/4 … of them, each over the
-    longest chunks of k that fit, the ones of the fewest launches. A
+    whole words. Launches take whole ranges in windows of the most tiles within
+    a launch's time, a multiple of [lcm (G, c)] tiles, else of [c] tiles, else
+    of one, while a window holds at least a wave of the GPU's groups or every
+    tile. Else each launch takes one unit over a chunk of k, a multiple of 32
+    terms, in increasing k, resuming the sums before it, the largest unit whose
+    32 terms fit; else smaller windows. A scaled operand's products take a
+    thread an element, in launches of the most elements within a launch's time.
+    An integer call off the matrix units takes its outputs in one launch where
+    that fits a launch's time, else in windows of 1, 1/2, 1/4 … of them, each
+    over the longest chunks of k that fit, the ones of the fewest launches. A
     [Contracting] one takes chunks of its prepass's list instead: a launch
     takes, of every group's indices, those in each [J]th block of the list, so
     that long groups run together and a launch's indices stay within its time
     wherever the longest groups lie. It takes at least the launches of the call
     whose indices are all in one group, which it can't tell apart before the ids
     are read: 10 million indices in 10 million groups take about 950 launches,
-    6.1 s on the M1 Max, and 100 million in 1000 groups about 270. A [Rows]
-    call's prepass is one launch of one group, which reads the ids and then,
-    where it sorts the rows, the buckets twice for each chunk of 2048 buckets: a
-    call whose prepass takes longer than a launch's time computes in pieces of
-    fewer rows ({b Memory}); a tile of its weighs its own reads of [b]. The sort
-    takes 0.5 to 1 ns a row for each 2048 groups on the M1 Max, which the thread
-    an output spares: 1 million rows of 16 terms and one column in 1 million
-    groups take about 18 ms. A [Contracting] call's prepass counts and lists its
-    indices a part a group, and scans each batch element's counts in one group,
-    2048 counts at a time, in launches of the most groups within a launch's
-    time. Where one group would take longer, it lists the call's groups in
-    windows of the most that fit, one after another, each reading every id
-    twice: past about 5.5 million groups, or 14 million indices in 100,000
-    groups. The lists, and so the bits, are those of one window. A vector call's
-    threadgroups of 128 threads each take a column group, [4 (32 / S) c] columns
-    of [c] a lane, 1 for [float32], 4 for [float4_e2m1fn] and 2 for the other
-    keys, and a pass of rows: 2 for [float16] and [bfloat16] past one row
-    outside [Rows] calls, else 1. Over a weight of columns contiguous, its
-    threadgroups are of 256 threads and 4 bytes of threadgroup memory a sum of
-    each, at most 8, a lane holding 16 bytes of an unscaled weight's adjacent
-    columns and a pass one row, or 8 adjacent columns of a scaled one and a pass
-    4 rows but for [Rows] calls and one row. A column group's passes run
-    together, and its launches take the most column groups within a launch's
-    time, each pass weighing a read of its columns' weight. No bit depends on
-    the launches. A [float32] call of 4096 rows, columns and terms takes 6
-    launches. *)
+    and 100 million in 1000 groups about 270. A [Rows] call's prepass is one
+    launch of one group, which reads the ids and then, where it sorts the rows,
+    the buckets twice for each chunk of 2048 buckets: a call whose prepass takes
+    longer than a launch's time computes in pieces of fewer rows ({b Memory}); a
+    tile of its weighs its own reads of [b]. A [Contracting] call's prepass
+    counts and lists its indices a part a group, and scans each batch element's
+    counts in one group, 2048 counts at a time, in launches of the most groups
+    within a launch's time. Where one group would take longer, it lists the
+    call's groups in windows of the most that fit, one after another, each
+    reading every id twice: past about 5.5 million groups, or 14 million indices
+    in 100,000 groups. The lists, and so the bits, are those of one window. A
+    vector call's threadgroups of 128 threads each take a column group,
+    [4 (32 / S) c] columns of [c] a lane, 1 for [float32], 4 for [float4_e2m1fn]
+    and 2 for the other keys, and a pass of rows: 2 for [float16] and [bfloat16]
+    past one row outside [Rows] calls, else 1. Over a weight of columns
+    contiguous, its threadgroups are of 256 threads and 4 bytes of threadgroup
+    memory a sum of each, at most 8, a lane holding 16 bytes of an unscaled
+    weight's adjacent columns and a pass one row, or 8 adjacent columns of a
+    scaled one and a pass 4 rows but for [Rows] calls and one row. A column
+    group's passes run together, and its launches take the most column groups
+    within a launch's time, each pass weighing a read of its columns' weight. No
+    bit depends on the launches. A [float32] call of 4096 rows, columns and
+    terms takes 6 launches. *)
 
 (** {1:metal_fft Fourier transforms}
 
@@ -846,19 +820,15 @@
     A Bluestein line's tables are its kernel, [8 m] bytes, its chirp, [8 n], and
     past 4096 points its FFT's roots, [m / 128] bytes and 8 KiB. The host makes
     the kernel by an FFT of [m] points on one thread, in [32 m] bytes of its own
-    memory and in time that grows as [m log m]: on an M1 Max, about 0.2 s at [m]
-    of [2{^20}], 0.9 s at [2{^22}] and 3.8 s at [2{^24}]. A first call at a new
-    [n] waits for it. Later ones do too where the tables together pass the 64
-    MiB of constants a device keeps, as they do past [n] of about 2.7 million,
-    or where other calls' constants have replaced them.
+    memory and in time that grows as [m log m]. A first call at a new [n] waits
+    for it. Later ones do too where the tables together pass the 64 MiB of
+    constants a device keeps, as they do past [n] of about 2.7 million, or where
+    other calls' constants have replaced them.
 
     A line of [l] points other than 4096, a line of [n] points or one of a
     longer line's, or a convolution's FFT, runs a {e step}, a GPU function
     specialised to [l] and the line's convolution. A call's first use of new
-    steps waits while Metal makes them, together: on an M1 Max, about 0.1 s for
-    the first and 15 ms for each other, a convolution's about 0.25 s and 35 ms,
-    and a process's first call about 0.2 s more; where Metal's cache holds a
-    step, which it does not promise, about 1 ms. A call along [a] axes, each of
+    steps waits while Metal makes them, together. A call along [a] axes, each of
     at most [2{^32}] points, uses at most [4 a] steps. [d] keeps the functions
     of the 256 steps made last, whatever their use since; one that drops out is
     made again at its next use.

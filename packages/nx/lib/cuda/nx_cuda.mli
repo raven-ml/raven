@@ -196,9 +196,7 @@
     bits of position folds each target's run by the tree. But where the
     updates have one column and each target takes 64 of them or more on
     average, tiles of 1024 positions first sum each target's updates in
-    shared memory, and only those sums are sorted: 16M updates into 1024
-    targets take 0.74 ms so on [sm_89], where keying and sorting the
-    updates alone take 1.1 ms, before their fold. *)
+    shared memory, and only those sums are sorted. *)
 
 (** {2:moves_memory Memory}
 
@@ -430,10 +428,7 @@
 
     [svd] first factors each matrix of [M ≥ 4096] rows ([a]ᴴ's where
     [m < n]) and [M ≥ 4 k] as Q R, applying Q's reflectors and never
-    forming Q, then reduces R alone. On an RTX 5000 Ada fewer rows lose to
-    the factorization's own launches, 20% at 2048 x 128; at 4096 rows
-    shapes lose at most 4% and gain up to 10%, and past both bounds every
-    shape measured gains, 5 times at float32 65536 x 64. *)
+    forming Q, then reduces R alone. *)
 
 (** {1:sorting Sorts and numbering}
 
@@ -487,8 +482,7 @@
     The plans a device keeps for later transforms take at most 64 MiB of
     the 192 MiB it keeps. A plan's tables are made on the host,
     Bluestein's kernel by an FFT of [m] points in double-double
-    arithmetic, in time that grows as [m log m]: seconds for [m] of
-    millions. A plan of more than 64 MiB, which no device keeps, is made
+    arithmetic, in time that grows as [m log m]. A plan of more than 64 MiB, which no device keeps, is made
     again for each call. A transform takes workspace of at most [3m]
     complex points a line of the axis that needs most, [m = n] for a
     7-smooth [n] and [m = 4n] otherwise, and none for lines of at most 512

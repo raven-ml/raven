@@ -257,7 +257,7 @@
     precision along its axes, of at most [9n] complex points and 3 KiB for
     a line of [n] points. A constant is made on the host, Bluestein's
     kernel by an FFT of [m] points in double-double arithmetic, in time
-    that grows as [m log m]: seconds for [m] of millions. A constant of
+    that grows as [m log m]. A constant of
     more than 64 MiB, which no device keeps, is made again for each call.
     A transform takes workspace of at most [3m] complex points a line of
     the axis that needs most, [m = n] for a 7-smooth [n] and [m = 4n]
