@@ -111,26 +111,56 @@ let compared u =
   let x = nth u 0 in
   dtype (if is_literal x then nth u 1 else x)
 
-let in_turn ~in_vector u =
-  (* A comparison of integers, or several joined. *)
-  let rec is_compared c =
-    match op c with
-    | Op.And | Op.Or -> is_bool c && List.for_all is_compared (src c)
-    | _ -> compares c && Dtype.is_int (compared c)
+let at_most c =
+  let below_or_equal a b =
+    is Op.Cmplt a && is Op.Cmpeq b
+    && Dtype.is_float (compared a)
+    && List.for_all2 ( == ) (src a) (src b)
   in
-  let is_held c =
-    let runs_inside r = not (Nodes.mem r (ranges c)) in
-    List.exists runs_inside (Nodes.to_list (ranges u))
+  match (op c, src c) with
+  | Op.Or, [ a; b ] when below_or_equal a b || below_or_equal b a ->
+      Some (nth a 0, nth a 1)
+  | _ -> None
+
+let in_turn ~by_flags sink =
+  (* How many nodes read each boolean joined of others. *)
+  let readers =
+    lazy
+      (let readers = Tbl.create 16 in
+       let count c =
+         let n = Option.value (Tbl.find_opt readers c) ~default:0 in
+         Tbl.replace readers c (n + 1)
+       in
+       let is_joined c = (is Op.And c || is Op.Or c) && is_bool c in
+       let note u = List.iter count (List.filter is_joined (src u)) in
+       List.iter note (toposort ~calls:Skip sink);
+       readers)
   in
-  match src u with
-  | [ c; a; b ]
-    when lanes u = 1 && (not (in_vector u)) && is_compared c && not (is_held c)
-    -> (
+  let is_read_once c = Tbl.find_opt (Lazy.force readers) c = Some 1 in
+  let in_turn u c a b =
+    let rec are_by_flags c =
+      by_flags u c
+      ||
+      match op c with
+      | Op.And | Op.Or -> is_bool c && List.for_all are_by_flags (src c)
+      | _ -> false
+    in
+    let is_held =
+      let runs_inside r = not (Nodes.mem r (ranges c)) in
+      List.exists runs_inside (Nodes.to_list (ranges u))
+    in
+    if by_flags u c || (not (are_by_flags c)) || is_held || not (is_read_once c)
+    then None
+    else
       match (op c, src c) with
       | Op.And, [ p; q ] -> Some (where p (where q a b) b)
       | Op.Or, [ p; q ] -> Some (where p a (where q a b))
-      | _ -> None)
-  | _ -> None
+      | _ -> None
+  in
+  fun u ->
+    match (op u, src u) with
+    | Op.Where, [ c; a; b ] -> in_turn u c a b
+    | _ -> None
 
 (* Lanes *)
 

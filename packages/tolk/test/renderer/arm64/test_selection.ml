@@ -44,6 +44,11 @@ let copies_four_registers k =
         (lines s))
     (listing (compile k.sink))
 
+let masks_comparisons (k, masks) =
+  let s = listing (compile k.sink) in
+  equal ~msg:"comparisons in registers" int masks
+    (List.length (List.filter (contains "cset") (lines s)))
+
 let keeps_rows k =
   satisfies ~claim:"multiplies vectors of a row, their lanes in order" string
     (fun s ->
@@ -172,6 +177,13 @@ let () =
            ~id:(fun k -> k.name)
            [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
            copies_four_registers;
+         cases "selections share a condition, and one alone selects in turn"
+           ~id:(fun (k, _) -> k.name)
+           [
+             (selected_by_two ~readers:1 Int64, 0);
+             (selected_by_two ~readers:4 Float64, 2);
+           ]
+           masks_comparisons;
          cases "a loop that only stores takes vectors"
            ~id:(fun k -> k.name)
            [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
@@ -192,18 +204,19 @@ let () =
            extrema takes_its_extremum;
          (* Where [x < 3] or [3 < x] fails: of signed integers, greater or
             equal; of unsigned ones, higher or same; of floats, not less, a NaN
-            included. *)
+            included. Where a float is not at most 3: higher, a NaN included. *)
          cases "a branch jumps past where its gate fails"
            ~id:(fun ((k : kernel), _) -> k.name)
-           (List.concat_map
-              (fun above ->
-                [
-                  (gated_rows ~above Uint32, "b.hs");
-                  (gated_rows ~above Int64, "b.ge");
-                  (gated_rows ~above Float32, "b.pl");
-                  (gated_rows ~above Uint8, "b.hs");
-                ])
-              [ false; true ])
+           ((gated_rows At_most Float32, "b.hi")
+           :: List.concat_map
+                (fun side ->
+                  [
+                    (gated_rows side Uint32, "b.hs");
+                    (gated_rows side Int64, "b.ge");
+                    (gated_rows side Float32, "b.pl");
+                    (gated_rows side Uint8, "b.hs");
+                  ])
+                [ Below; Above ])
            branches_unless;
          group "a listing"
            [

@@ -1915,6 +1915,8 @@ module Make () : S = struct
       indexed = indexed cpu;
       reinterpreted = reinterpreted cpu;
       computed = computed cpu;
+      (* A selection reads a register. *)
+      by_flags = (fun _ _ -> false);
       select_pointer = select_general Dtype.Uint64;
       (* A jump compares registers alone. *)
       bound = (fun n -> general (wide n));

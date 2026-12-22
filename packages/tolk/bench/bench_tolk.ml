@@ -362,6 +362,7 @@ let instruction_kernels =
     "log_prob_or_inf";
     "tanh_4096";
     "wrapped_axpy";
+    "grid_cells";
   ]
 
 let x86 =

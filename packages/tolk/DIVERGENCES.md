@@ -12453,14 +12453,18 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py`, which puts each comparison in a register,
   joins them there and tests the result.
-- **tolk:** `Selection.in_turn`; the last rewrites of `X86` and `Arm64`.
-- **Differs:** a scalar chosen by several comparisons of integers, joined by
-  `and` or `or`, is chosen by one, one of whose sides is chosen by the next,
-  unless a loop holds the condition.
+- **tolk:** `Selection.in_turn`, in `Lines.isel_matcher`; the `by_flags` of
+  `X86` and `Arm64`.
+- **Differs:** a scalar chosen by several comparisons joined by `and` or `or` is
+  chosen by one, one of whose sides is chosen by the next, where nothing else
+  reads the condition and no loop holds it.
 - **Reason:** (d): a selection reads the flags that a comparison sets.
-  `x86/wrapped_axpy` in `bench/bench_tolk.ml` measures it: 1.3 times as long.
+  `x86/wrapped_axpy` and `x86/grid_cells` in `bench/bench_tolk.ml` measure it:
+  1.3 and 1.2 times as long.
 - **Pinned by:** the Selection suite, the kernel `24 elements at places chosen
-  by comparisons`.
+  by comparisons` and the selections by comparisons of floats; the X86 and
+  Arm64 selection suites, `selections share a condition, and one alone selects
+  in turn`.
 
 ## D651. A test that a constant divides an index compares two parts of it
 

@@ -224,6 +224,28 @@ let zero_at_most ~denied dt =
     ~named:(if denied then " zero unless at most" else " zero where at most")
     Where [ dt; dt ] build
 
+(* A selection of [dt] by comparisons of the floats [by], joined and alone. *)
+let select_ordered (name, holds) by dt =
+  computation ~named:(" by " ^ name) Where [ by; by; dt; dt ] (function
+    | [ a; b; x; y ] -> Ops.where (holds a b) x y
+    | _ -> assert false)
+
+let orders =
+  let at_most a b = Ops.bitwise_or (Ops.lt a b) (Ops.eq a b) in
+  let is_nan x = Ops.ne x x in
+  [
+    ("at most", at_most);
+    ("not at most", fun a b -> Ops.logical_not (at_most a b));
+    ("not less", fun a b -> Ops.logical_not (Ops.lt a b));
+    ("a number", fun a _ -> Ops.eq a a);
+    ("at most or a NaN", fun a b -> Ops.bitwise_or (at_most a b) (is_nan b));
+    ( "less and different",
+      fun a b -> Ops.bitwise_and (Ops.lt a b) (Ops.ne b (like b 1)) );
+    ( "neither less nor equal to 1",
+      fun a b ->
+        Ops.logical_not (Ops.bitwise_or (Ops.lt a b) (Ops.eq a (like a 1))) );
+  ]
+
 (* A selection of which one or both values are the constants [a] and [b]. *)
 let select_constants (a, b) dt =
   let named =
@@ -372,6 +394,12 @@ let computations =
       on ints (by_constant Cmplt 1);
       on floats (select_by Cmpeq Int32);
       on floats (select_by Cmpne Uint16);
+      List.concat_map
+        (fun order ->
+          on floats (fun by -> select_ordered order by Int64)
+          @ on fast (fun by -> select_ordered order by Uint8)
+          @ on fast (fun by -> select_ordered order by Float64))
+        orders;
       List.concat_map (fun into -> on every (cast into)) every;
       List.concat_map
         (fun least ->
@@ -670,14 +698,23 @@ let between dt =
     sizes = [ (1, dt, 24) ];
   }
 
-(* Rows added to others where a column's element is below 3, or is [above] it,
-   and 1 stored in those rows where another's element is below 5, or above it,
-   and not 2. *)
-let gated_rows ~above dt =
+(* How the numbers that open a gate compare with a constant. *)
+type side = Below | Above | At_most
+
+(* Rows added to others where a column's element is on a [side] of 3, and 1
+   stored in those rows where another's element is on that side of 5 and not
+   2. *)
+let gated_rows side dt =
   let i = range 6 and j = range ~axis:1 7 in
   let open Ops.O in
   let x = at (buffer 1 6 dt) i in
-  let below n u = if above then like u n < u else u < like u n in
+  let below n u =
+    let n = like u n in
+    match side with
+    | Below -> u < n
+    | Above -> n < u
+    | At_most -> Ops.bitwise_or (u < n) (Ops.eq u n)
+  in
   let cell = (i * int 7) + j in
   let read slot = at (buffer slot 42 dt) (Shape.valid cell (below 3 x)) in
   let y = at (buffer 2 42 dt) cell in
@@ -687,7 +724,10 @@ let gated_rows ~above dt =
   {
     name =
       Format.asprintf "rows of %a gated%s" Dtype.pp dt
-        (if above then " above" else "");
+        (match side with
+        | Below -> ""
+        | Above -> " above"
+        | At_most -> " at most");
     sink =
       sink "gated_rows"
         [
@@ -1345,9 +1385,9 @@ let kernels =
         (fun dt -> [ gated dt ~lanes:1; gated dt ~lanes:8 ])
         Dtype.[ Uint8; Int32; Float16; Float32; Float64 ];
       List.concat_map
-        (fun above ->
-          List.map (gated_rows ~above) Dtype.[ Uint32; Int64; Float32; Uint8 ])
-        [ false; true ];
+        (fun side ->
+          List.map (gated_rows side) Dtype.[ Uint32; Int64; Float32; Uint8 ])
+        [ Below; Above; At_most ];
       List.map between Dtype.[ Uint32; Int64; Float32; Uint8 ];
       List.map constant every;
       [ decided; two_gates ];
@@ -1635,6 +1675,28 @@ let statuses dt n =
     sizes = [ (1, Uint8, n); (2, Uint8, n); (3, dt, n) ];
   }
 
+(* One condition, of a float and a number of [dt], by which [readers] selections
+   choose. *)
+let selected_by_two ~readers dt =
+  let i = range 24 in
+  let x = at (buffer 1 24 Float64) i and y = at (buffer 2 24 dt) i in
+  let holds = Ops.bitwise_and (Ops.lt x (like x 3)) (Ops.lt y (like y 5)) in
+  let element slot = at (buffer slot 24 Int64) i in
+  let choices =
+    List.init readers (fun k -> Ops.where holds (element (4 + k)) (element 3))
+  in
+  let sum = List.fold_left Ops.add (element 3) choices in
+  {
+    name =
+      Format.asprintf "%d selections by a float64 and a %a" readers Dtype.pp dt;
+    sink =
+      sink "selected_by_two"
+        [ Ops.end_ (Ops.store (at (buffer 0 24 Int64) i) sum) [ i ] ];
+    sizes =
+      (1, Float64, 24) :: (2, dt, 24)
+      :: List.init (readers + 1) (fun k -> (3 + k, Dtype.Int64, 24));
+  }
+
 (* Kernels whose stores read what they write, or of which lanes fold away. *)
 
 let grid ?(rows = 1) width =
@@ -1906,7 +1968,9 @@ let folded =
       [ 2; 5; 9; 17; 33 ]
 
 let chosen =
-  statuses Int32 33 :: statuses Int64 33 :: total ~n:300 Add Float32
+  selected_by_two ~readers:1 Int64
+  :: selected_by_two ~readers:4 Float64
+  :: statuses Int32 33 :: statuses Int64 33 :: total ~n:300 Add Float32
   :: total ~n:1300 Add Float64 :: spaced_rows Float32 32 :: spaced_rows Int32 6
   :: loops_of_rows Float32 64 :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
   :: List.concat_map
@@ -1947,6 +2011,7 @@ let countings =
     Ops.alu x op [ Shape.const_like x (`Int (Bigint.of_int n)) ]
   in
   let above x = Ops.lt (like x 3) x in
+  let at_most n x = Ops.bitwise_or (than Cmplt n x) (than Cmpeq n x) in
   let max_i32 = 0x7fff_ffff and max_u32 = 0xffff_ffff in
   [
     ("a signed one is less", Dtype.Int32, than Cmplt 10, [ (-5, 10); (12, 13) ]);
@@ -1954,6 +2019,7 @@ let countings =
     ("one differs", Int64, than Cmpne 10, [ (3, 10); (9, 10) ]);
     ("one is equal", Int32, than Cmpeq 4, [ (3, 5); (7, 8) ]);
     ("a float is less", Float32, than Cmplt 10, [ (2, 10); (10, 11) ]);
+    ("a float is at most", Float64, at_most 10, [ (2, 11); (10, 11) ]);
     ( "3 is less than a signed one",
       Int32,
       above,

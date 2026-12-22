@@ -373,6 +373,11 @@ module Make () : S = struct
         vex ~pp:(float_pp t) (typed "vcmp" t) 0xc2 (rvm (width t) @ [ imm8 ])
         |> reading (snd t))
 
+  let vucomis =
+    family words (fun w ->
+        let pp = if w = 32 then np else p66 in
+        vex ~pp (typed "vucomi" (w, w)) 0x2e (rm 128) |> reading w)
+
   let fused ?commutes mnemonic opcode =
     family float_types (fun ((elt, _) as t) ->
         let opcode = if scalar t then opcode + 1 else opcode in
@@ -656,6 +661,7 @@ module Make () : S = struct
         [ vmov ];
         all [ vadd; vsub; vmul; vdiv; vmin; vmax ];
         all [ vsqrt; vround; vcmp ];
+        all [ vucomis ];
         all (List.map snd (fused231 @ fused213));
         all [ vcvtsi2 ];
         all [ vcvtt2si ];
@@ -995,7 +1001,9 @@ module Make () : S = struct
 
   (* The files values are computed in *)
 
-  (* A comparison of floats gives a mask, and one of integers sets flags. *)
+  (* A comparison of floats gives a mask, and one of integers sets flags. One of
+     floats sets them too where a jump or a selection of general registers reads
+     it alone. *)
   let gives_mask u = compares u && Dtype.is_float (compared u)
 
   (* The operations through which what a value is made of is looked for. Each
@@ -1154,7 +1162,6 @@ module Make () : S = struct
                  negation_of_bits
             :: on ~dtype:Dtype.ints Op.Set.alu composed
             :: on ~dtype:Dtype.ints Op.Set.alu widened
-            :: on (Op.Set.of_list [ Op.Where ]) (in_turn ~in_vector)
             :: steps);
         Cstyle.pm_defined_div_shift;
         Cstyle.create_non_native_float_pats narrow_floats;
@@ -1759,8 +1766,21 @@ module Make () : S = struct
     | Some b -> ins dt (of_width w family_imm) [ general a; b ]
     | None -> ins dt (of_width w family) [ general a; general b ]
 
+  (* What the comparison [c] of floats has the flags of [vucomis] say, if one
+     condition says it: its operands and the condition. The flags are those of
+     unsigned integers, and of a NaN those of less and of equal at once, so that
+     only greater and not less are false of it. *)
+  let ordered_flags c =
+    match (Ops.op c, Ops.src c) with
+    | _ when lanes c > 1 -> None
+    | Op.Cmplt, [ a; b ] when gives_mask c -> Some (b, a, A)
+    | Op.Cmpeq, [ a; b ] when gives_mask c && a == b -> Some (a, a, Ae)
+    | Op.Cmpne, [ a; b ] when gives_mask c && a == b -> Some (a, a, B)
+    | _ -> Option.map (fun (a, b) -> (b, a, Ae)) (at_most c)
+
   (* The compare whose flags say whether the boolean [c] holds, and their
-     condition. *)
+     condition. A comparison of floats that a loop holds is compared again each
+     trip too: a mask of it would be tested again each trip. *)
   let rec flags c =
     let compare w condition a b =
       let a, b, condition =
@@ -1773,26 +1793,38 @@ module Make () : S = struct
       in
       (ins Dtype.Void row [ general a; b ], condition)
     in
-    if from_floats c then
-      let w = mask_width c in
-      compare w Ne (ins (uint_of w) (of_width w gpr_of_vmov) [ c ]) zero
-    else
-      match inverted c with
-      | Some x ->
-          let compare, condition = flags x in
-          (compare, opposite condition)
-      | None when compares c ->
-          let dt = compared c in
-          let condition =
-            match Ops.op c with
-            | Op.Cmplt -> if signed dt then L else B
-            | Op.Cmpeq -> E
-            | _ -> Ne
-          in
-          compare (bits dt) condition (nth c 0) (nth c 1)
-      | None when is Op.And c ->
-          (ins Dtype.Void test [ general (nth c 0); general (nth c 1) ], Ne)
-      | None -> compare 8 Ne c zero
+    match (inverted c, ordered_flags c) with
+    | Some x, _ ->
+        let compare, condition = flags x in
+        (compare, opposite condition)
+    | None, Some (a, b, condition) ->
+        let row = of_width (bits (dtype a)) vucomis in
+        (ins Dtype.Void row [ vector 1 a; vector 1 b ], condition)
+    | None, None when from_floats c ->
+        let w = mask_width c in
+        compare w Ne (ins (uint_of w) (of_width w gpr_of_vmov) [ c ]) zero
+    | None, None when compares c ->
+        let dt = compared c in
+        let condition =
+          match Ops.op c with
+          | Op.Cmplt -> if signed dt then L else B
+          | Op.Cmpeq -> E
+          | _ -> Ne
+        in
+        compare (bits dt) condition (nth c 0) (nth c 1)
+    | None, None when is Op.And c ->
+        (ins Dtype.Void test [ general (nth c 0); general (nth c 1) ], Ne)
+    | None, None -> compare 8 Ne c zero
+
+  (* An opposite of a comparison is left joined, though [flags] reads one: in
+     turn, a binary search of several lanes runs them one after another and
+     takes 1.2 to 1.35 times as long. *)
+  let by_flags u c =
+    (not (in_vector u))
+    && (Option.is_some (ordered_flags c)
+       || compares c
+          && (not (Dtype.is_bool (compared c)))
+          && not (from_floats c))
 
   (* Where [c] holds, [a], and [b] elsewhere, in general registers of [w] bits.
      It is written over [b], or over [a] if only [b] is the same on every trip
@@ -1911,14 +1943,6 @@ module Make () : S = struct
         let sum = List.fold_left (fun s c -> wide vpadd [ s; c ]) c rest in
         wide vpadd [ low; wide vpsll_imm [ sum; imm 32 ] ]
 
-  (* Whether the booleans [a] and [b] are that one float is below another and
-     that the two are equal: a kernel has no comparison for either. *)
-  let or_equal a b =
-    let holds x o y = is o x && Ops.op y = Op.Cmpeq in
-    (holds a Op.Cmplt b || holds b Op.Cmplt a)
-    && gives_mask a
-    && List.for_all2 ( == ) (Ops.src a) (Ops.src b)
-
   (* [u], a float or lanes, where an instruction computes all of it. A load may
      be made anew from an address that [is_settled], which the kernel stores at
      no more. *)
@@ -1972,7 +1996,7 @@ module Make () : S = struct
         | Some a, _ -> row b vpandn [ held n w a; value 1 ]
         | None, Some a -> row b vpandn [ held n w a; value 0 ]
         | None, None -> row b vpand [ value 0; value 1 ])
-    | Op.Or when or_equal (nth u 0) (nth u 1) ->
+    | Op.Or when Option.is_some (at_most u) ->
         Some (float_mask ~predicate:le_os n (nth u 0))
     | Op.Or -> row b vpor [ value 0; value 1 ]
     | Op.Xor -> row b vpxor [ value 0; value 1 ]
@@ -2220,6 +2244,7 @@ module Make () : S = struct
       indexed;
       reinterpreted;
       computed = computed ~is_settled;
+      by_flags;
       select_pointer = select_general Dtype.Uint64 64;
       bound;
       jump =
@@ -2272,7 +2297,7 @@ module Make () : S = struct
         (fun u ->
           match row_of u with
           | Some row ->
-              List.mem row.mnemonic [ "cmp"; "test" ]
+              List.mem row.mnemonic [ "cmp"; "test"; "vucomiss"; "vucomisd" ]
               || (row.operands = [ Target ] && row != call_code)
           | None -> false);
       reserve;

@@ -192,9 +192,9 @@ module Make () : S = struct
           [ R (w, rd); R (32, rn) ])
 
   (* Conditions on the flags of a compare, each beside its inverse, one bit
-     away: equal or not, unsigned not less or less, less or not of floats,
-     signed not less or less. A NaN compares neither equal nor less by [mi], and
-     less by [lt]. *)
+     away: equal or not, unsigned not less or less, less or not of floats, more
+     or not of floats, signed not less or less. A NaN compares neither equal nor
+     less by [mi], more by [hi], and less by [lt]. *)
 
   let eq = 0
   let ne = 1
@@ -202,6 +202,8 @@ module Make () : S = struct
   let lo = 3
   let mi = 4
   let pl = 5
+  let hi = 8
+  let ls = 9
   let ge = 10
   let lt = 11
   let inverse c = c lxor 1
@@ -214,6 +216,8 @@ module Make () : S = struct
       (lo, "lo");
       (mi, "mi");
       (pl, "pl");
+      (hi, "hi");
+      (ls, "ls");
       (ge, "ge");
       (lt, "lt");
     ]
@@ -917,7 +921,6 @@ module Make () : S = struct
                   Some (negate_bits u));
               on ~dtype:native (Op.Set.of_list [ Op.Bitcast ]) negation_of_bits;
               on ~dtype:Dtype.ints Op.Set.alu composed;
-              on (Op.Set.of_list [ Op.Where ]) (in_turn ~in_vector);
               on (Op.Set.of_list [ Op.Cast ]) (fun u -> steps u (nth u 0));
             ]);
         Cstyle.pm_defined_shift;
@@ -1292,17 +1295,24 @@ module Make () : S = struct
       in
       ins Dtype.Void row operands
     in
-    if not (compares c) then (compare c (imm 0), ne)
-    else
-      let dt = compared c in
-      let condition =
-        match Ops.op c with
-        | Op.Cmplt ->
-            if Dtype.is_float dt then mi else if signed dt then lt else lo
-        | Op.Cmpeq -> eq
-        | _ -> ne
-      in
-      (compare (wide (nth c 0)) (wide (nth c 1)), condition)
+    match at_most c with
+    | Some (a, b) -> (compare (wide a) (wide b), ls)
+    | None when compares c ->
+        let dt = compared c in
+        let condition =
+          match Ops.op c with
+          | Op.Cmplt ->
+              if Dtype.is_float dt then mi else if signed dt then lt else lo
+          | Op.Cmpeq -> eq
+          | _ -> ne
+        in
+        (compare (wide (nth c 0)) (wide (nth c 1)), condition)
+    | None -> (compare c (imm 0), ne)
+
+  let by_flags u c =
+    (not (in_vector u))
+    && (Option.is_some (at_most c)
+       || (compares c && not (Dtype.is_bool (compared c))))
 
   (* Where [c] holds, [a], and [b] elsewhere, in general registers of [w]
      bits. *)
@@ -1686,6 +1696,7 @@ module Make () : S = struct
       indexed;
       reinterpreted;
       computed;
+      by_flags;
       select_pointer = select_general Dtype.Uint64 64;
       bound;
       jump =

@@ -60,6 +60,9 @@ type ('operand, 'code) selection = {
   computed : Ops.t -> Ops.t option;
       (** An operation on values ({!Op.Set.elementwise}) or a vector of scalars
           ({!Op.Stack}), and [None] if no instruction computes all of it. *)
+  by_flags : Ops.t -> Ops.t -> bool;
+      (** [by_flags u c] is whether the selection [u] by the boolean [c] reads
+          the flags that one comparison sets ({!Selection.in_turn}). *)
   select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
       (** [select_pointer c a b] is the pointer [a] where [c] holds, and [b]
           elsewhere. *)
@@ -80,10 +83,11 @@ type ('operand, 'code) selection = {
     to select in turn. *)
 
 val isel_matcher :
-  ('operand, 'code) selection -> (unit, Ops.t) Ops.Pattern_matcher.t
-(** [isel_matcher selection] is the rewrites of {!Isa.t.isel_matcher}. An
-    operation on vectors that no instruction computes is made of those on their
-    lanes.
+  ('operand, 'code) selection -> Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t
+(** [isel_matcher selection sink] is the rewrites of {!Isa.t.isel_matcher} for
+    the kernel [sink]. A selection by several comparisons is made in turn where
+    {!Selection.in_turn} makes it so. An operation on vectors that no
+    instruction computes is made of those on their lanes.
 
     Raises [Invalid_argument], naming the set, the operation and its type, on
     one that no instruction computes: a scalar operation that [computed] lacks,

@@ -164,15 +164,24 @@ val statuses : Dtype.t -> int -> kernel
 (** [statuses dt n] is which of [n] statuses are still [-1] once one is [0]
     where a first flag is set and [4] where a second is. *)
 
+val selected_by_two : readers:int -> Dtype.t -> kernel
+(** [selected_by_two ~readers dt] is the sum of [readers] selections by one
+    condition, that a float64 is below 3 and a [dt] below 5. *)
+
 val folded : kernel list
 (** [folded] is kernels whose stores read what they write, exchange rows, are
     gated by their own selection or store nowhere, or of which lanes or loops
     fold away. *)
 
-val gated_rows : above:bool -> Dtype.t -> kernel
-(** [gated_rows ~above dt] is rows of 7 added to others where an element of a
-    column of 6 is below 3, or above it if [above], and 1 stored where another
-    element is below 5 and not 2, or above 5 and not 2. *)
+type side =
+  | Below
+  | Above
+  | At_most  (** The type for how the numbers of a gate compare with one. *)
+
+val gated_rows : side -> Dtype.t -> kernel
+(** [gated_rows side dt] is rows of 7 added to others where an element of a
+    column of 6 is on [side] of 3, and 1 stored where another element is on that
+    side of 5 and not 2. *)
 
 val chosen : kernel list
 (** [chosen] is such kernels of lengths beside the multiples of a vector's. *)

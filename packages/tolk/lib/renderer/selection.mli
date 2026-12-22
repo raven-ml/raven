@@ -100,14 +100,23 @@ val compares : Ops.t -> bool
 val compared : Ops.t -> Dtype.t
 (** [compared u] is the type the comparison [u] reads its operands at. *)
 
-val in_turn : in_vector:(Ops.t -> bool) -> Ops.t -> Ops.t option
-(** [in_turn ~in_vector u] is the selection [u] by several comparisons of
-    integers, joined by [and] or [or], as one by the first of them, one of whose
-    sides selects by the others in its turn. Each then reads the flags that its
-    comparison sets, where joined each would be put in a register. It is [None]
-    elsewhere, where [u] is lanes or computed in a vector register, as
-    [in_vector] tells, and where a loop holds the condition, which is better
-    computed whole before it. *)
+val at_most : Ops.t -> (Ops.t * Ops.t) option
+(** [at_most c] is [Some (a, b)] if the boolean [c] is that the float [a] is
+    less than [b] or equal to it, and [None] otherwise: a kernel has no one
+    comparison for it, where a machine does. *)
+
+val in_turn :
+  by_flags:(Ops.t -> Ops.t -> bool) -> Ops.t -> Ops.t -> Ops.t option
+(** [in_turn ~by_flags sink u] is the selection [u] of the kernel [sink] by
+    several comparisons, joined by [and] or [or], as one by the first of them,
+    one of whose sides selects by the others in its turn. Each then reads the
+    flags that its comparison sets, where joined each would be put in a
+    register. [by_flags u c] is whether [u] reads the flags of one comparison
+    for [c], and is [false] of a [u] that is lanes or in a vector register.
+
+    It is [None] elsewhere, where another node reads the condition too, which
+    they share better joined than each compares again, and where a loop holds
+    the condition, which is better computed whole before it. *)
 
 (** {1:lanes Lanes} *)
 

@@ -51,6 +51,7 @@ type ('operand, 'code) selection = {
   indexed : Ops.t -> Ops.t;
   reinterpreted : Ops.t -> Ops.t;
   computed : Ops.t -> Ops.t option;
+  by_flags : Ops.t -> Ops.t -> bool;
   select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
   bound : Ops.t -> Ops.t;
   jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
@@ -72,7 +73,7 @@ let computed s u =
       Shape.stack (List.init n at)
   | None -> refuse s u
 
-let select s u =
+let select s ~in_turn u =
   let is_value x = not Selection.(in_memory x || is_register x) in
   match (op u, src u) with
   | _ when is_literal u -> None
@@ -101,15 +102,18 @@ let select s u =
       | None -> refuse s u
       | Some x when x == u -> None
       | selected -> selected)
-  | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
-      Some (computed s u)
+  | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast -> (
+      match in_turn u with
+      | Some _ as turned -> turned
+      | None -> Some (computed s u))
   | _ -> None
 
-let isel_matcher s =
+let isel_matcher s sink =
+  let in_turn = Selection.in_turn ~by_flags:s.by_flags sink in
   Pattern_matcher.v (fun () ->
       [
         Pattern_matcher.rule (Upat.v ~op:Op.Set.all ~name:"u" ()) (fun m ->
-            select s (m "u"));
+            select s ~in_turn (m "u"));
       ])
 
 (* Around allocation *)
@@ -325,7 +329,7 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
   in
   Isa.with_branches ~jump
     {
-      isel_matcher = (fun sink -> isel_matcher (selection sink));
+      isel_matcher = (fun sink -> isel_matcher (selection sink) sink);
       reads_lanes;
       pre_regalloc_matcher = each (before_allocation set);
       files;

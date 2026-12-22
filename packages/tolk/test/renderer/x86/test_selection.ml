@@ -42,6 +42,11 @@ let keeps_masks_in_vectors k =
     (fun s -> not (contains "neg " s || contains "vpextrd" s))
     (listing (compile k.sink))
 
+let masks_comparisons (k, masks) =
+  let s = listing (compile k.sink) in
+  equal ~msg:"comparisons in registers" int masks
+    (List.length (List.filter (contains "vcmpsd") (lines s)))
+
 let keeps_rows k =
   satisfies ~claim:"multiplies whole rows, their lanes in order" string
     (fun s ->
@@ -153,6 +158,13 @@ let () =
            ~id:(fun k -> k.name)
            [ greatest_of_rows 3; greatest_of_rows 4 ]
            keeps_masks_in_vectors;
+         cases "selections share a condition, and one alone selects in turn"
+           ~id:(fun (k, _) -> k.name)
+           [
+             (selected_by_two ~readers:1 Int64, 0);
+             (selected_by_two ~readers:4 Float64, 2);
+           ]
+           masks_comparisons;
          cases "a loop that only stores takes vectors"
            ~id:(fun k -> k.name)
            [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
