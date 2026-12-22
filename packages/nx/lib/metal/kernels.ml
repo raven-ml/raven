@@ -584,6 +584,8 @@ type t =
   | Runs_carry
   | Runs_positions
   | Scatter_one
+  | Scatter_atomic
+  | Scatter_image
   | Scatter_keys
   | Scatter_last
   | Scatter_level_4
@@ -1266,6 +1268,8 @@ let all =
     Runs_carry;
     Runs_positions;
     Scatter_one;
+    Scatter_atomic;
+    Scatter_image;
     Scatter_keys;
     Scatter_last;
     Scatter_level_4;
@@ -1948,118 +1952,120 @@ let index = function
   | Runs_carry -> 564
   | Runs_positions -> 565
   | Scatter_one -> 566
-  | Scatter_keys -> 567
-  | Scatter_last -> 568
-  | Scatter_level_4 -> 569
-  | Scatter_level_8 -> 570
-  | Fold_0 -> 571
-  | Fold_1 -> 572
-  | Fold_2 -> 573
-  | Fold_3 -> 574
-  | Fold_n -> 575
-  | Fold_w -> 576
-  | Sp_eigh_jacobi_f32 -> 577
-  | Sp_eigh_jacobi_c64 -> 578
-  | Sp_svd_jacobi_f32 -> 579
-  | Sp_svd_jacobi_c64 -> 580
-  | Sp_td_stage -> 581
-  | Sp_td_step_f32 -> 582
-  | Sp_td_step_c64 -> 583
-  | Sp_td_hemv -> 584
-  | Sp_td_diag -> 585
-  | Sp_td_zinit -> 586
-  | Sp_td_out -> 587
-  | Sp_dc_leaves -> 588
-  | Sp_dc_scatter -> 589
-  | Sp_dc_prepare -> 590
-  | Sp_dc_deflate -> 591
-  | Sp_dc_rotate -> 592
-  | Sp_dc_rank -> 593
-  | Sp_dc_gather -> 594
-  | Sp_dc_secular -> 595
-  | Sp_dc_product -> 596
-  | Sp_dc_sort -> 597
-  | Sp_dc_place -> 598
-  | Sp_larft -> 599
-  | Sp_tri_bounds -> 600
-  | Sp_tri_bisect -> 601
-  | Sp_eye -> 602
-  | Sp_bd_stage -> 603
-  | Sp_bd_triu -> 604
-  | Sp_bd_lift -> 605
-  | Sp_bd_col_f32 -> 606
-  | Sp_bd_col_c64 -> 607
-  | Sp_bd_row_f32 -> 608
-  | Sp_bd_row_c64 -> 609
-  | Sp_bd_tgk -> 610
-  | Sp_bd_halves -> 611
-  | Sp_bd_values -> 612
-  | Sp_eig_in_f32 -> 613
-  | Sp_eig_in_c64 -> 614
-  | Sp_eig_count_f32 -> 615
-  | Sp_eig_count_c64 -> 616
-  | Sp_eig_colcnt_f32 -> 617
-  | Sp_eig_colcnt_c64 -> 618
-  | Sp_eig_iso_f32 -> 619
-  | Sp_eig_iso_c64 -> 620
-  | Sp_eig_perm_f32 -> 621
-  | Sp_eig_perm_c64 -> 622
-  | Sp_eig_rows_f32 -> 623
-  | Sp_eig_rows_c64 -> 624
-  | Sp_eig_big_f32 -> 625
-  | Sp_eig_big_c64 -> 626
-  | Sp_eig_scale_f32 -> 627
-  | Sp_eig_scale_c64 -> 628
-  | Sp_eig_hd_f32 -> 629
-  | Sp_eig_hd_c64 -> 630
-  | Sp_eig_vcopy_f32 -> 631
-  | Sp_eig_vcopy_c64 -> 632
-  | Sp_eig_clear_f32 -> 633
-  | Sp_eig_clear_c64 -> 634
-  | Sp_eig_qr_f32 -> 635
-  | Sp_eig_qr_c64 -> 636
-  | Sp_eig_drain_f32 -> 637
-  | Sp_eig_drain_c64 -> 638
-  | Sp_eig_w_f32 -> 639
-  | Sp_eig_w_c64 -> 640
-  | Sp_eig_norms_f32 -> 641
-  | Sp_eig_norms_c64 -> 642
-  | Sp_eig_xinit_f32 -> 643
-  | Sp_eig_xinit_c64 -> 644
-  | Sp_eig_block_f32 -> 645
-  | Sp_eig_block_c64 -> 646
-  | Sp_eig_zcopy_f32 -> 647
-  | Sp_eig_zcopy_c64 -> 648
-  | Sp_eig_zx_f32 -> 649
-  | Sp_eig_zx_c64 -> 650
-  | Sp_eig_finish -> 651
-  | Attention_tile_f32_64_32 -> 652
-  | Attention_tile_f32_64_64 -> 653
-  | Attention_tile_f32_64_128 -> 654
-  | Attention_tile_f32_128_32 -> 655
-  | Attention_tile_f32_128_64 -> 656
-  | Attention_tile_f32_128_128 -> 657
-  | Attention_tile_f32_w_32 -> 658
-  | Attention_tile_f32_w_64 -> 659
-  | Attention_tile_f32_w_128 -> 660
-  | Attention_tile_f16_64_32 -> 661
-  | Attention_tile_f16_64_64 -> 662
-  | Attention_tile_f16_64_128 -> 663
-  | Attention_tile_f16_128_32 -> 664
-  | Attention_tile_f16_128_64 -> 665
-  | Attention_tile_f16_128_128 -> 666
-  | Attention_tile_f16_w_32 -> 667
-  | Attention_tile_f16_w_64 -> 668
-  | Attention_tile_f16_w_128 -> 669
-  | Attention_tile_bf16_64_32 -> 670
-  | Attention_tile_bf16_64_64 -> 671
-  | Attention_tile_bf16_64_128 -> 672
-  | Attention_tile_bf16_128_32 -> 673
-  | Attention_tile_bf16_128_64 -> 674
-  | Attention_tile_bf16_128_128 -> 675
-  | Attention_tile_bf16_w_32 -> 676
-  | Attention_tile_bf16_w_64 -> 677
-  | Attention_tile_bf16_w_128 -> 678
+  | Scatter_atomic -> 567
+  | Scatter_image -> 568
+  | Scatter_keys -> 569
+  | Scatter_last -> 570
+  | Scatter_level_4 -> 571
+  | Scatter_level_8 -> 572
+  | Fold_0 -> 573
+  | Fold_1 -> 574
+  | Fold_2 -> 575
+  | Fold_3 -> 576
+  | Fold_n -> 577
+  | Fold_w -> 578
+  | Sp_eigh_jacobi_f32 -> 579
+  | Sp_eigh_jacobi_c64 -> 580
+  | Sp_svd_jacobi_f32 -> 581
+  | Sp_svd_jacobi_c64 -> 582
+  | Sp_td_stage -> 583
+  | Sp_td_step_f32 -> 584
+  | Sp_td_step_c64 -> 585
+  | Sp_td_hemv -> 586
+  | Sp_td_diag -> 587
+  | Sp_td_zinit -> 588
+  | Sp_td_out -> 589
+  | Sp_dc_leaves -> 590
+  | Sp_dc_scatter -> 591
+  | Sp_dc_prepare -> 592
+  | Sp_dc_deflate -> 593
+  | Sp_dc_rotate -> 594
+  | Sp_dc_rank -> 595
+  | Sp_dc_gather -> 596
+  | Sp_dc_secular -> 597
+  | Sp_dc_product -> 598
+  | Sp_dc_sort -> 599
+  | Sp_dc_place -> 600
+  | Sp_larft -> 601
+  | Sp_tri_bounds -> 602
+  | Sp_tri_bisect -> 603
+  | Sp_eye -> 604
+  | Sp_bd_stage -> 605
+  | Sp_bd_triu -> 606
+  | Sp_bd_lift -> 607
+  | Sp_bd_col_f32 -> 608
+  | Sp_bd_col_c64 -> 609
+  | Sp_bd_row_f32 -> 610
+  | Sp_bd_row_c64 -> 611
+  | Sp_bd_tgk -> 612
+  | Sp_bd_halves -> 613
+  | Sp_bd_values -> 614
+  | Sp_eig_in_f32 -> 615
+  | Sp_eig_in_c64 -> 616
+  | Sp_eig_count_f32 -> 617
+  | Sp_eig_count_c64 -> 618
+  | Sp_eig_colcnt_f32 -> 619
+  | Sp_eig_colcnt_c64 -> 620
+  | Sp_eig_iso_f32 -> 621
+  | Sp_eig_iso_c64 -> 622
+  | Sp_eig_perm_f32 -> 623
+  | Sp_eig_perm_c64 -> 624
+  | Sp_eig_rows_f32 -> 625
+  | Sp_eig_rows_c64 -> 626
+  | Sp_eig_big_f32 -> 627
+  | Sp_eig_big_c64 -> 628
+  | Sp_eig_scale_f32 -> 629
+  | Sp_eig_scale_c64 -> 630
+  | Sp_eig_hd_f32 -> 631
+  | Sp_eig_hd_c64 -> 632
+  | Sp_eig_vcopy_f32 -> 633
+  | Sp_eig_vcopy_c64 -> 634
+  | Sp_eig_clear_f32 -> 635
+  | Sp_eig_clear_c64 -> 636
+  | Sp_eig_qr_f32 -> 637
+  | Sp_eig_qr_c64 -> 638
+  | Sp_eig_drain_f32 -> 639
+  | Sp_eig_drain_c64 -> 640
+  | Sp_eig_w_f32 -> 641
+  | Sp_eig_w_c64 -> 642
+  | Sp_eig_norms_f32 -> 643
+  | Sp_eig_norms_c64 -> 644
+  | Sp_eig_xinit_f32 -> 645
+  | Sp_eig_xinit_c64 -> 646
+  | Sp_eig_block_f32 -> 647
+  | Sp_eig_block_c64 -> 648
+  | Sp_eig_zcopy_f32 -> 649
+  | Sp_eig_zcopy_c64 -> 650
+  | Sp_eig_zx_f32 -> 651
+  | Sp_eig_zx_c64 -> 652
+  | Sp_eig_finish -> 653
+  | Attention_tile_f32_64_32 -> 654
+  | Attention_tile_f32_64_64 -> 655
+  | Attention_tile_f32_64_128 -> 656
+  | Attention_tile_f32_128_32 -> 657
+  | Attention_tile_f32_128_64 -> 658
+  | Attention_tile_f32_128_128 -> 659
+  | Attention_tile_f32_w_32 -> 660
+  | Attention_tile_f32_w_64 -> 661
+  | Attention_tile_f32_w_128 -> 662
+  | Attention_tile_f16_64_32 -> 663
+  | Attention_tile_f16_64_64 -> 664
+  | Attention_tile_f16_64_128 -> 665
+  | Attention_tile_f16_128_32 -> 666
+  | Attention_tile_f16_128_64 -> 667
+  | Attention_tile_f16_128_128 -> 668
+  | Attention_tile_f16_w_32 -> 669
+  | Attention_tile_f16_w_64 -> 670
+  | Attention_tile_f16_w_128 -> 671
+  | Attention_tile_bf16_64_32 -> 672
+  | Attention_tile_bf16_64_64 -> 673
+  | Attention_tile_bf16_64_128 -> 674
+  | Attention_tile_bf16_128_32 -> 675
+  | Attention_tile_bf16_128_64 -> 676
+  | Attention_tile_bf16_128_128 -> 677
+  | Attention_tile_bf16_w_32 -> 678
+  | Attention_tile_bf16_w_64 -> 679
+  | Attention_tile_bf16_w_128 -> 680
 
 let name = function
   | Copy -> "copy"
@@ -2629,6 +2635,8 @@ let name = function
   | Runs_carry -> "runs_carry"
   | Runs_positions -> "runs_positions"
   | Scatter_one -> "scatter_one"
+  | Scatter_atomic -> "scatter_atomic"
+  | Scatter_image -> "scatter_image"
   | Scatter_keys -> "scatter_keys"
   | Scatter_last -> "scatter_last"
   | Scatter_level_4 -> "scatter_level_4"
@@ -3310,6 +3318,8 @@ let family = function
   | Runs_carry -> 64
   | Runs_positions -> 64
   | Scatter_one -> 64
+  | Scatter_atomic -> 64
+  | Scatter_image -> 64
   | Scatter_keys -> 64
   | Scatter_last -> 64
   | Scatter_level_4 -> 64
@@ -3991,6 +4001,8 @@ let threads = function
   | Runs_carry -> 256
   | Runs_positions -> 256
   | Scatter_one -> 256
+  | Scatter_atomic -> 256
+  | Scatter_image -> 256
   | Scatter_keys -> 256
   | Scatter_last -> 256
   | Scatter_level_4 -> 256
@@ -4672,6 +4684,8 @@ let words = function
   | Runs_carry -> 31
   | Runs_positions -> 14
   | Scatter_one -> 30
+  | Scatter_atomic -> 30
+  | Scatter_image -> 28
   | Scatter_keys -> 29
   | Scatter_last -> 32
   | Scatter_level_4 -> 42
@@ -5920,6 +5934,16 @@ let scatter_one_sa = 8
 let scatter_one_op = 9
 let scatter_one_held = 10
 let scatter_one_words = 30
+let scatter_image_dst = 0
+let scatter_image_x = 1
+let scatter_image_axes = 2
+let scatter_image_first = 3
+let scatter_image_count = 4
+let scatter_image_how = 5
+let scatter_image_op = 6
+let scatter_image_back = 7
+let scatter_image_held = 8
+let scatter_image_words = 28
 let scatter_keys_keys = 0
 let scatter_keys_idx = 1
 let scatter_keys_axes = 2

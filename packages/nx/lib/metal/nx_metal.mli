@@ -1035,17 +1035,27 @@
 
     With [~unique], or updates of extent 1 along the axis, a launch moves each
     update to its target for [Set], in units as [assemble] does, and combines
-    each into its element for the others, a thread an update. Otherwise the call
-    sorts the updates by target. An {e entry} is one update, or the row of them
-    along the innermost axes that [idx] steps 0 along, as where whole rows
-    scatter: a launch writes each entry's target as its key, a radix sort orders
-    the keys, stably, and a launch moves each target's last entry for [Set]. The
-    others combine each target's entries in [⌈⌈log₂ m⌉ / 8⌉] passes, at least
-    one, for updates of extent [m] along the axis. A pass combines, for each 256
-    consecutive blocks of the positions the pass before combined, the values of
-    those blocks: a thread combines at most 256 values in a pass, however many
-    updates share a target, and the launches and their estimates depend on the
-    operands' shapes and layouts alone.
+    each into its element for the others, a thread an update. Without either,
+    [Add] at the integers of 32 and 64 bits, and [Max] and [Min] at those of 32
+    bits and at [float32], combine each update into its element by atomics, a
+    thread an update and without workspace: the order in which a target's
+    updates land changes no bit. At [float32] a launch first writes into [dst]
+    an image of each element of [into] whose order as an integer is the
+    combine's, any NaN winning over every number, and another turns the images
+    back after the updates: the elements no update lands on still get [into]'s
+    bits. A launch's estimate counts all its updates on one target, whatever
+    [idx] holds.
+
+    Every other call sorts the updates by target. An {e entry} is one update, or
+    the row of them along the innermost axes that [idx] steps 0 along, as where
+    whole rows scatter: a launch writes each entry's target as its key, a radix
+    sort orders the keys, stably, and a launch moves each target's last entry
+    for [Set]. The others combine each target's entries in [⌈⌈log₂ m⌉ / 8⌉]
+    passes, at least one, for updates of extent [m] along the axis. A pass
+    combines, for each 256 consecutive blocks of the positions the pass before
+    combined, the values of those blocks: a thread combines at most 256 values
+    in a pass, however many updates share a target, and the launches and their
+    estimates depend on the operands' shapes and layouts alone.
 
     A float [Add] so gives [x + S] at a target [x] of [n >= 1] updates, [S]
     their sum by the complete binary tree over the positions along the axis: at

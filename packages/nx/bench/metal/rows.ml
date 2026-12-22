@@ -2817,10 +2817,10 @@ let moves =
     move_row ~slow:14 "scatter_set_perm_unique_f32" "scatter_set_perm" f32
       ~bytes:(scattered ~n:m ~targets:m)
       scatter_set_perm;
-    move_row ~slow:138 "scatter_add_bins_i64" "scatter_add_bins" (D.Any D.Int64)
+    move_row ~slow:5 "scatter_add_bins_i64" "scatter_add_bins" (D.Any D.Int64)
       ~bytes:((16 * (1 lsl 22)) + (16 * 1024))
       scatter_add_bins;
-    move_row ~slow:109 "scatter_max_rand1m_f32" "scatter_max_rand1m" f32
+    move_row ~slow:3 "scatter_max_rand1m_f32" "scatter_max_rand1m" f32
       ~bytes:(scattered ~n:m ~targets:(1 lsl 20))
       scatter_max_rand1m;
     move_row ~slow:1 "assemble_cat_f32" "assemble_cat" f32

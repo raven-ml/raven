@@ -144,7 +144,9 @@ type cost = {
           link, a dependent read of device memory {!read_links} and one that
           hits cache {!fetch_links}. A thread's reads that wait on each other or
           on a full queue count {!read_links} each, over the reads it keeps in
-          flight: {!core_share} bounds traffic, not waits. *)
+          flight: {!core_share} bounds traffic, not waits. Atomics that may all
+          land on one word take turns across groups, so those of the groups that
+          run at once count together, {!link_atomics} a link. *)
 }
 (** The type for a launch's counts.
 
@@ -209,6 +211,11 @@ val fetch_links : int
 (** [fetch_links] is 3, the links of a dependent read that hits cache: the M1
     Max takes at most 2.3 links a read at 1.296 GHz in the products of [eig]'s
     multishift QR, two reads a term, a group of 128 threads alone on a core. *)
+
+val link_atomics : int
+(** [link_atomics] is 16, the atomic additions, maxima or minima on one 32-bit
+    word of device memory in a link: 2.5 ns each, 1.7 times the 1.44 ns the M1
+    Max takes at worst, every update of a launch on one word. *)
 
 val divide_ops : int
 (** [divide_ops] is 16, the [float32] operations of a thread's quotient of a

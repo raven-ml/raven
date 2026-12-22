@@ -133,6 +133,10 @@ type t = {
    0.85 is the M1's fraction above, assumed of every GPU. The share bounds
    traffic; a group that waits on its reads counts the waits in its chain.
 
+   Atomics on one word take turns, whatever core runs them: on the M1 Max each
+   takes 1.44 ns, a 32-bit add or maximum, at any values. 16 a link are 2.5 ns
+   each, 1.7 times that, as no M1 is at hand to measure.
+
    A launch has a fixed cost, the command processor's, which no count of the
    launch's states. It bounds microseconds: a choice between plans of different
    launch counts. Measured on the M1 Max, scaled to the M1 by the clock alone
@@ -151,6 +155,7 @@ let op_rate = 0.91 *. nominal_clock
 let lane_rate = 25.0e6
 let read_links = 16
 let fetch_links = 3
+let link_atomics = 16
 let divide_ops = 16
 let wide_divide_ops = 96
 let native_divide_ops = 4096

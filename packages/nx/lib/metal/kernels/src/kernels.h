@@ -2571,6 +2571,10 @@ enum {
   X(runs_carry, NX_FAMILY_INDEX, NX_RUNS_THREADS, NX_RUNS_WORDS)            \
   X(runs_positions, NX_FAMILY_INDEX, NX_RUNS_THREADS, NX_POSITIONS_WORDS)     \
   X(scatter_one, NX_FAMILY_INDEX, NX_SCATTER_THREADS, NX_SCATTER_ONE_WORDS)   \
+  X(scatter_atomic, NX_FAMILY_INDEX, NX_SCATTER_THREADS,                      \
+    NX_SCATTER_ONE_WORDS)                                                     \
+  X(scatter_image, NX_FAMILY_INDEX, NX_SCATTER_THREADS,                       \
+    NX_SCATTER_IMAGE_WORDS)                                                   \
   X(scatter_keys, NX_FAMILY_INDEX, NX_SCATTER_THREADS, NX_SCATTER_KEYS_WORDS) \
   X(scatter_last, NX_FAMILY_INDEX, NX_SCATTER_THREADS, NX_SCATTER_LAST_WORDS) \
   X(scatter_level_4, NX_FAMILY_INDEX, NX_SCATTER_THREADS,                     \
@@ -2745,6 +2749,14 @@ enum {
    element at its place there, by [op] at [how]'s dtype, and nothing where p
    lies outside [0, d).
 
+   Where the order of a target's updates changes no bit and 32-bit atomics
+   compute [op], scatter_atomic does what scatter_one does, for any updates
+   a target: Add at the integers of 32 and 64 bits, Max and Min at those of
+   32 and at float32. A float32 [dst] then holds [op]'s images of its
+   elements, which order as [op] does: scatter_image writes the image of
+   the elements [first] to [count] - 1 of [x] into [dst], or, where [back],
+   the elements of the images in [x].
+
    Otherwise updates go by entries, each a row of [cols] units or elements,
    along which the positions step 0 and [dst] by one: an update alone where
    [cols] is 1. [dst] holds [targets] such rows, and an entry's key is its
@@ -2782,6 +2794,20 @@ enum {
   NX_SCATTER_ONE_OP,
   NX_SCATTER_ONE_HELD,
   NX_SCATTER_ONE_WORDS = NX_SCATTER_ONE_HELD + NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS,
+};
+
+enum {
+  NX_SCATTER_IMAGE_DST,
+  NX_SCATTER_IMAGE_X,
+  NX_SCATTER_IMAGE_AXES,
+  NX_SCATTER_IMAGE_FIRST,
+  NX_SCATTER_IMAGE_COUNT,
+  NX_SCATTER_IMAGE_HOW,
+  NX_SCATTER_IMAGE_OP,
+  NX_SCATTER_IMAGE_BACK,
+  NX_SCATTER_IMAGE_HELD,
+  NX_SCATTER_IMAGE_WORDS =
+      NX_SCATTER_IMAGE_HELD + NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS,
 };
 
 enum {

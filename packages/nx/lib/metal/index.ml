@@ -1040,12 +1040,12 @@ let elements_of dt ~sa axes =
   { axes = merge axes; sa; log = log2 bits; bytes = bits / 8 }
 
 (* Adds the launches that combine each update of [src] into its element by [c],
-   a thread each, where a target takes one update at most. *)
-let scatter_one b c dt ~dst ~src ~idx:(slot, at) ~d ~sa axes =
+   a thread each: by [Scatter_one] where a target takes one update at most, or
+   by [Scatter_atomic] at the combines {!combining} gives it. *)
+let scatter_each b k c dt ~dst ~src ~idx:(slot, at) ~d ~sa axes =
   let u = elements_of dt ~sa axes in
   let count = count_of u.axes in
   let wide = is_wide count in
-  let k = K.Scatter_one in
   let w = Plan.words k in
   Plan.set w K.scatter_one_dst dst.at;
   Plan.set w K.scatter_one_x src.at;
@@ -1063,6 +1063,17 @@ let scatter_one b c dt ~dst ~src ~idx:(slot, at) ~d ~sa axes =
     :: { Plan.word = K.scatter_one_idx; slot; write = false }
     :: axes
   in
+  (* The links the atomics of the groups that run at once wait, every update of
+     them on one target: the shapes don't tell how many are. *)
+  let waits groups =
+    if k <> K.Scatter_atomic then 0
+    else
+      let gpu = Plan.gpu_of b in
+      let wave = Plan.resident ~gpu k ~shared:0 * Plan.cores gpu in
+      let atomics = D.bits dt / 32 in
+      ((Int.min groups wave * K.threads k * atomics) + Plan.link_atomics - 1)
+      / Plan.link_atomics
+  in
   (* A scatter's move, that reads dst's element first and combines. *)
   let cost per groups =
     let m = move_cost ~mode:(Scatter { idx = (slot, at); d }) u per groups in
@@ -1070,12 +1081,50 @@ let scatter_one b c dt ~dst ~src ~idx:(slot, at) ~d ~sa axes =
       m with
       bytes = 2 * m.bytes;
       ops = m.ops + (K.threads k * groups * 2 * add_ops);
-      chain = m.chain + Plan.read_links;
+      chain = m.chain + Plan.read_links + waits groups;
     }
   in
   launches b k
     ~at:(K.scatter_one_first, K.scatter_one_count)
     ~cost ~count w (Array.of_list refs)
+
+(* How the updates that may share a target combine: by atomics on dst's words,
+   where their order changes no bit and 32-bit atomics compute the combine; by
+   atomics on the images of dst's elements; or sorted by target. *)
+type combining = Atomics | Atomics_on_images | Sorted
+
+let combining (type v s) (c : Nx_kernel.combine) (dt : (v, s) D.t) =
+  match (c, dt) with
+  | Add, (D.Int32 | D.Uint32 | D.Int64 | D.Uint64) -> Atomics
+  | (Max | Min), (D.Int32 | D.Uint32) -> Atomics
+  | (Max | Min), D.Float32 -> Atomics_on_images
+  | _ -> Sorted
+
+(* Adds the launches that write the images by [c] of [src]'s float32 elements
+   into [dst], or, where [back], the elements of the images [src] holds. *)
+let scatter_image b c ~back ~dst ~src axes =
+  let u = elements_of D.Float32 ~sa:0 axes in
+  let count = count_of u.axes in
+  let wide = is_wide count in
+  let k = K.Scatter_image in
+  let w = Plan.words k in
+  Plan.set w K.scatter_image_dst dst.at;
+  Plan.set w K.scatter_image_x src.at;
+  Plan.set w K.scatter_image_how (how_at D.Float32 ~wide u ~dst ~src);
+  set_op w K.scatter_image_op c;
+  Plan.set w K.scatter_image_back (Bool.to_int back);
+  let axes =
+    set_axes b w ~held:K.scatter_image_held ~at:K.scatter_image_axes ~wide
+      u.axes
+  in
+  let refs =
+    { Plan.word = K.scatter_image_dst; slot = dst.slot; write = true }
+    :: { Plan.word = K.scatter_image_x; slot = src.slot; write = false }
+    :: axes
+  in
+  launches b k
+    ~at:(K.scatter_image_first, K.scatter_image_count)
+    ~cost:(move_cost ~mode:Copy u) ~count w (Array.of_list refs)
 
 (* A scatter's entries sorted by target: [n] of [cols] units or elements each,
    in the axes [axes]; the [targets] rows of dst; their keys, of 4 or 8 bytes,
@@ -1361,12 +1410,20 @@ let scatter ~gpu ~ops (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
     let in_place =
       A.buffer into == A.buffer dst && L.equal (A.layout into) (A.layout dst)
     in
-    if not in_place then begin
-      let xs = strides_of into in
-      let axis a e = ax e ~sd:(Iarray.get ds a) ~ss:xs.(a) ~si:0 in
+    let axes_of strides =
+      Array.mapi
+        (fun a e -> ax e ~sd:(Iarray.get ds a) ~ss:strides.(a) ~si:0)
+        ys
+    in
+    let once = unique || us.(axis) <= 1 in
+    let way = combining c dt in
+    let imaged = way = Atomics_on_images && (not once) && numel us > 0 in
+    if imaged then
+      scatter_image b c ~back:false ~dst:d ~src:(site b ops (A.Any into))
+        (axes_of (strides_of into))
+    else if not in_place then
       move b ~mode:Copy ~bits ~dst:d ~src:(site b ops (A.Any into))
-        (Array.mapi axis ys)
-    end;
+        (axes_of (strides_of into));
     if numel us > 0 then begin
       let ss = strides_of u and si = strides_of idx in
       let axes =
@@ -1380,7 +1437,7 @@ let scatter ~gpu ~ops (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
       let idx = (slot b ops idx, 8 * L.offset (A.layout idx)) in
       let extent = ys.(axis) and m = us.(axis) in
       match c with
-      | Set when unique || m = 1 ->
+      | Set when once ->
           move b ~mode:(Scatter { idx; d = extent }) ~bits ~dst:d ~src ~sa axes
       | Set ->
           let u = unitize ~bits ~dst:d ~src ~sa axes in
@@ -1389,8 +1446,14 @@ let scatter ~gpu ~ops (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
           in
           scatter_last b ~dst:d ~src u
             (sorted b ~idx ~d:extent ~sa:u.sa ~cells u.axes)
-      | (Add | Max | Min) when unique || m = 1 ->
-          scatter_one b c dt ~dst:d ~src ~idx ~d:extent ~sa axes
+      | (Add | Max | Min) when once ->
+          scatter_each b K.Scatter_one c dt ~dst:d ~src ~idx ~d:extent ~sa axes
+      | (Add | Max | Min) when way <> Sorted ->
+          scatter_each b K.Scatter_atomic c dt ~dst:d ~src ~idx ~d:extent ~sa
+            axes;
+          if imaged then
+            scatter_image b c ~back:true ~dst:d ~src:d
+              (axes_of (strides_of dst))
       | Add | Max | Min ->
           scatter_levels b c dt ~dst:d ~src ~m
             (sorted b ~idx ~d:extent ~sa ~cells:(numel ys) (merge axes))

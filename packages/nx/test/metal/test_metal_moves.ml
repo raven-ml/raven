@@ -1419,10 +1419,9 @@ let tree_examples =
 let hot_cases =
   Nx_kernel.
     [
-      (Add, D.Any D.Int64);
       (Add, D.Any D.Uint8);
       (Add, D.Any D.Int4);
-      (Max, D.Any D.Float32);
+      (Max, D.Any D.Bfloat16);
       (Min, D.Any D.Uint64);
       (Min, D.Any D.Complex64);
       (Set, D.Any D.Float32);
@@ -1434,15 +1433,61 @@ let test_hot (combine, d) =
   in
   check_scatter c (scattered (backend ()) c)
 
+(* nx_metal.mli's scatters by atomics: every update of [g] groups on one of
+   three targets gives nx.cpu's result, in launches cut down to a group's
+   too. *)
+let atomic_combines =
+  Nx_kernel.
+    [
+      (Add, D.Any D.Int32);
+      (Add, D.Any D.Uint32);
+      (Add, D.Any D.Int64);
+      (Add, D.Any D.Uint64);
+      (Max, D.Any D.Int32);
+      (Min, D.Any D.Int32);
+      (Max, D.Any D.Uint32);
+      (Min, D.Any D.Uint32);
+      (Max, D.Any D.Float32);
+      (Min, D.Any D.Float32);
+    ]
+
+let crowds =
+  let pp ppf (c, D.Any dt) =
+    Format.fprintf ppf "%s of %s" (combine_name c) (D.name dt)
+  in
+  Gen.pair (Gen.of_list ~pp atomic_combines) (Gen.int_range 1 9)
+
+(* An element of [d] but a NaN, which would win over every other update. *)
+let rec number d r =
+  let e = element d r in
+  if nan_of d e then number d r else e
+
+let law_crowded ((combine, d), g) =
+  let (D.Any dt) = d in
+  cover "Add of 64 bits" (combine = Nx_kernel.Add && D.bits dt = 64);
+  cover "Add of 32 bits" (combine = Nx_kernel.Add && D.bits dt = 32);
+  cover "Max of float32" (combine = Nx_kernel.Max && d = D.Any D.Float32);
+  cover "Min of float32" (combine = Nx_kernel.Min && d = D.Any D.Float32);
+  cover "an extreme of int32" (combine <> Nx_kernel.Add && d = D.Any D.Int32);
+  cover "an extreme of uint32" (combine <> Nx_kernel.Add && d = D.Any D.Uint32);
+  let m = (g * K.threads K.Scatter_atomic) + 1 in
+  let c =
+    scatter_example d combine ~draw:number ~ts:[| 3 |] ~axis:0 ~m [| 1L |]
+  in
+  let metal = backend () in
+  check_scatter c (scattered metal c);
+  S.at_budgets (fun () -> [| elements (scattered metal c) |])
+
 (* Scatters of updates of rank 5 and 6 whose axes nothing merges, past those a
-   launch's words hold, give nx.cpu's result: the updates and the positions are
-   read backwards from their axes' order in memory. *)
+   launch's words hold, give nx.cpu's result: the updates, the positions and
+   [into] are read backwards from their axes' order in memory. *)
 let deep_cases =
   Nx_kernel.
     [
       (Set, false, D.Any D.Int8);
       (Add, true, D.Any D.Float32);
       (Add, false, D.Any D.Int32);
+      (Max, false, D.Any D.Float32);
       (Max, false, D.Any D.Int64);
     ]
 
@@ -1467,7 +1512,7 @@ let test_deep (combine, unique, d) =
         {
           combine;
           saxis = axis;
-          into = operand d ts (plain r) (fun _ -> element d rs);
+          into = operand d ts v (fun _ -> element d rs);
           sidx = int64s us v place;
           updates = operand d us v (fun _ -> element d rs);
           sviews = [];
@@ -1481,7 +1526,12 @@ let test_deep (combine, unique, d) =
           (fun (t : Plan.traced) ->
             let at =
               match t.kernel with
-              | K.Scatter_one -> Some K.scatter_one_how
+              | K.Scatter_one | Scatter_atomic -> Some K.scatter_one_how
+              (* The images of [into]; dst, whose images go back, is a run. *)
+              | Scatter_image
+                when Bytes.get_int64_le t.words (8 * K.scatter_image_back) = 0L
+                ->
+                  Some K.scatter_image_how
               | Scatter_keys -> Some K.scatter_keys_how
               | Scatter_last | Scatter_level_4 | Scatter_level_8 ->
                   Some K.scatter_last_how
@@ -1584,6 +1634,11 @@ let fragile (D.Any dt) =
       0x80000000;
       0;
       0x7F800000;
+      0xFF800000;
+      0xFF800001;
+      0x7FFFFFFF;
+      0x7F7FFFFF;
+      0xFF7FFFFF;
       0x3F800000;
     ]
   in
@@ -1688,13 +1743,13 @@ let law_flushed (n, seed) =
     (Float.abs (got -. sum))
 
 (* nx_metal.mli's workspace: a scatter without [~unique] of [n] entries of
-   [cols] updates, over three passes. *)
+   [cols] updates, over three passes or by atomics, which take none. *)
 let test_scatter_memory () =
   let metal = backend () in
   let module Kn = (val metal.kernels) in
   let make d s = A.create metal.device d (Iarray.of_array s) in
   let n = 1 lsl 20 and d = 1000 in
-  let held (type a s) (dt : (a, s) D.t) combine cols =
+  let held (type a s) ?(sorts = true) (dt : (a, s) D.t) combine cols =
     let into = make dt [| d; cols |] and dst = make dt [| d; cols |] in
     let u = make dt [| n; cols |] in
     let col =
@@ -1706,7 +1761,11 @@ let test_scatter_memory () =
       Option.get (A.move (M.Broadcast (Iarray.of_array [| n; cols |])) col)
     in
     let value = Int.max 4 (D.bits dt / 8) in
-    let entry = if combine = Nx_kernel.Set then 28 else 28 + (value * cols) in
+    let entry =
+      if not sorts then 0
+      else if combine = Nx_kernel.Set then 28
+      else 28 + (value * cols)
+    in
     Kernels_cases.loop_held metal
       ~bound:(Rig.allocation metal.device ((entry * n) + 65536))
       (fun () ->
@@ -1717,7 +1776,9 @@ let test_scatter_memory () =
   held D.Float32 Set 1;
   held D.Float32 Add 1;
   held D.Uint8 Max 4;
-  held D.Int64 Add 2
+  held D.Int64 Max 2;
+  held ~sorts:false D.Int64 Add 2;
+  held ~sorts:false D.Float32 Max 1
 
 (* Budgets down to a group's *)
 
@@ -2019,6 +2080,8 @@ let () =
              cases "every update on one target combines in order"
                ~id:(fun (c, D.Any dt) -> combine_name c ^ " of " ^ D.name dt)
                hot_cases test_hot;
+             prop "every update on one target combines by atomics" crowds
+               law_crowded;
              prop "64-bit divisions and keys give the same bits"
                (Gen.pair scatters (Gen.int_range 0 6))
                law_widths;

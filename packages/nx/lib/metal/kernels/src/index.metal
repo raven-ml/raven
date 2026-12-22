@@ -587,6 +587,119 @@ void scatter_one(constant one_words &w [[buffer(0)]],
   combine_into(false, w.dst, p.dst + q * w.sa, how, w.op, v);
 }
 
+/* Scatters by atomics
+
+   A target's updates land in any order, each by atomics that always store,
+   so that an update waits for the others of its word once: a loop of
+   compare-and-swaps may run again for each of them. */
+
+/* The NaNs of one sign. */
+constant uint nx_nans = 0x7FFFFF;
+
+/* The image by [op] of the float32 of bits [b], one to one on 32 bits.
+   Max's orders [-inf < ... < -0 < +0 < ... < +inf < NaNs], as a sort key
+   does but for the negative NaNs, which it takes from below [-inf] to the
+   top. Min's takes the positive ones from above [+inf] to the bottom. */
+static inline uint image_of(uint b, ulong op) {
+  const uint key = (b >> 31) != 0 ? ~b : b | 0x80000000u;
+  return op == NX_SCATTER_MAX ? key - nx_nans : key + nx_nans;
+}
+
+/* The bits whose image by [op] is [i]. */
+static inline uint imaged(uint i, ulong op) {
+  const uint key = op == NX_SCATTER_MAX ? i + nx_nans : i - nx_nans;
+  return (key >> 31) != 0 ? key & 0x7FFFFFFFu : ~key;
+}
+
+/* [word] by [v], its Max or Min by [op]. The load spares the atomic where
+   [v] has lost: [word] only grows, or falls. */
+template <typename A, typename T>
+static inline void extreme_at(device A *word, T v, ulong op) {
+  const T now = metal::atomic_load_explicit(word, metal::memory_order_relaxed);
+  if (op == NX_SCATTER_MAX) {
+    if (v > now)
+      metal::atomic_fetch_max_explicit(word, v, metal::memory_order_relaxed);
+  } else if (v < now) {
+    metal::atomic_fetch_min_explicit(word, v, metal::memory_order_relaxed);
+  }
+}
+
+NX_KERNEL(NX_SCATTER_THREADS)
+void scatter_atomic(constant one_words &w [[buffer(0)]],
+                    uint g [[threadgroup_position_in_grid]],
+                    uint t [[thread_index_in_threadgroup]]) {
+  const ulong k = w.first + nx_thread(g, t, NX_SCATTER_THREADS);
+  if (k >= w.count) return;
+  const ulong how = w.how;
+  const int rank = int(field(how, NX_HOW_RANK, 8));
+  constant long *axes = rank <= NX_MOVE_HOLDS ? w.held : w.axes;
+  const places p = places_of(axes, rank, k, field(how, NX_HOW_WIDE, 1) != 0);
+  const long q = w.idx[p.idx];
+  if (q < 0 || q >= w.d) return;
+  const long at = p.dst + q * w.sa;
+  const int dt = int(field(how, NX_HOW_DTYPE, 5));
+  device metal::atomic_uint *words = (device metal::atomic_uint *)w.dst;
+
+  /* Of 64 bits: the low word, then the high one with the low one's carry. */
+  if (dt == NX_INT64 || dt == NX_UINT64) {
+    const uint2 v = ((device const uint2 *)w.x)[p.src];
+    const uint was = metal::atomic_fetch_add_explicit(
+        &words[2 * at], v.x, metal::memory_order_relaxed);
+    const uint high = v.y + uint(was + v.x < was);
+    if (high != 0)
+      metal::atomic_fetch_add_explicit(&words[2 * at + 1], high,
+                                       metal::memory_order_relaxed);
+    return;
+  }
+
+  const uint v = ((device const uint *)w.x)[p.src];
+  if (w.op == NX_SCATTER_ADD)
+    metal::atomic_fetch_add_explicit(&words[at], v,
+                                     metal::memory_order_relaxed);
+  else if (dt == NX_INT32)
+    extreme_at((device metal::atomic_int *)&words[at], int(v), w.op);
+  else extreme_at(&words[at], dt == NX_FLOAT32 ? image_of(v, w.op) : v, w.op);
+}
+
+struct image_words {
+  device uint *dst;
+  device const uint *x;
+  constant long *axes;
+  ulong first;
+  ulong count;
+  ulong how;
+  ulong op;
+  ulong back;
+  long held[NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS];
+};
+
+NX_FIELD(image_words, dst, NX_SCATTER_IMAGE_DST);
+NX_FIELD(image_words, x, NX_SCATTER_IMAGE_X);
+NX_FIELD(image_words, axes, NX_SCATTER_IMAGE_AXES);
+NX_FIELD(image_words, first, NX_SCATTER_IMAGE_FIRST);
+NX_FIELD(image_words, count, NX_SCATTER_IMAGE_COUNT);
+NX_FIELD(image_words, how, NX_SCATTER_IMAGE_HOW);
+NX_FIELD(image_words, op, NX_SCATTER_IMAGE_OP);
+NX_FIELD(image_words, back, NX_SCATTER_IMAGE_BACK);
+NX_FIELD(image_words, held, NX_SCATTER_IMAGE_HELD);
+NX_SIZE(image_words, NX_SCATTER_IMAGE_WORDS);
+
+NX_KERNEL(NX_SCATTER_THREADS)
+void scatter_image(constant image_words &w [[buffer(0)]],
+                   uint g [[threadgroup_position_in_grid]],
+                   uint t [[thread_index_in_threadgroup]]) {
+  const ulong k = w.first + nx_thread(g, t, NX_SCATTER_THREADS);
+  if (k >= w.count) return;
+  const int rank = int(field(w.how, NX_HOW_RANK, 8));
+  constant long *axes = rank <= NX_MOVE_HOLDS ? w.held : w.axes;
+  const places p =
+      places_of(axes, rank, k, field(w.how, NX_HOW_WIDE, 1) != 0);
+  const uint v = w.x[p.src];
+  w.dst[p.dst] = w.back != 0 ? imaged(v, w.op) : image_of(v, w.op);
+}
+
+/* Scatters by a sort */
+
 /* Entry [i]'s key, of 32 or 64 bits by [how]. */
 static inline ulong key_at(device const uchar *keys, ulong i, ulong how) {
   return field(how, NX_HOW_KEY32, 1) != 0 ? ((device const uint *)keys)[i]
