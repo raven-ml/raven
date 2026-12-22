@@ -156,6 +156,28 @@ let made_for ((t : Helpers.Target.t), machine_code) =
       in
       equal renderer_w (renderer_named name t) r
 
+(* The first that the setting names of a GPU's renderers. *)
+let preferred =
+  [
+    ([ "NVIDIA" ], "CUDA::sm_89", "NVIDIA");
+    ([ "NVIDIA" ], "NV::sm_89", "NVIDIA");
+    ([ "NVIDIA"; "CUDA" ], "CUDA::sm_89", "NVIDIA");
+    ([ "HIP"; "CUDA"; "NVIDIA" ], "CUDA::sm_89", "CUDA");
+    ([ "HIP" ], "CUDA::sm_89", "CUDA");
+    ([ "NVIDIA" ], "METAL::Apple9", "METAL");
+    ([ "NVIDIA" ], "CUDA:CUDA:sm_89", "CUDA");
+    ([ "NVIDIA" ], "CPU::x86_64,x86-64-v3", "CLANG");
+  ]
+
+let prefers (names, target, name) =
+  let t = target_of_string target in
+  let want =
+    match renderer_named name t with r -> Ok r | exception e -> Error e
+  in
+  Setting.context
+    [ B (Setting.gpu_renderers, names) ]
+    (fun () -> equal renderer_or_error want (answer t))
+
 let refused =
   [
     "QCOM";
@@ -289,6 +311,19 @@ let renderer =
           raises_match
             (Exn.invalid_arg ~sub:(Printf.sprintf "'%s'" device))
             (fun () -> Device.renderer (on device)));
+      cases "has the first that the setting names of a GPU's renderers"
+        ~id:(fun (names, target, _) ->
+          Printf.sprintf "%s for %s" (String.concat "," names) target)
+        preferred prefers;
+      cases "raises on a name of the setting that no GPU's renderer has"
+        ~id:Fun.id [ "nvidia"; "CLANG" ] (fun name ->
+          let names = [ "NVIDIA"; name ] in
+          Setting.context
+            [ B (Setting.gpu_renderers, names) ]
+            (fun () ->
+              raises_match
+                (Exn.invalid_arg ~sub:(Printf.sprintf "'%s'" name))
+                (fun () -> Device.renderer (target_of_string "CUDA::sm_89"))));
       test
         "raises Failure as the renderer does when its compiler's library is \
          missing, keeping no renderer for the target"

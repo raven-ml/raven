@@ -10,7 +10,8 @@
    the call, on the host and on a GPU: the tests tagged no-clang run where CC
    names no program, no-nvrtc where no NVRTC is found, and broken-nvrtc where
    NVRTC_PATH names a file that is no library. The tests tagged machine-code run
-   where MACHINE_CODE is set and PATH names no directory. *)
+   where MACHINE_CODE is set and PATH names no directory, and gpu-renderers
+   where GPU_RENDERERS names NVIDIA's instructions and no NVRTC is found. *)
 
 open Windtrap
 open Rune_support
@@ -231,6 +232,20 @@ let broken_nvrtc () =
       | _ -> false)
     (gpu_call s)
 
+(* tolk writes the instructions of NVIDIA's GPUs of 8.0 to 8.9 itself. *)
+let without_gpu_compiler () =
+  let d, (module S : Nx.Devices) = on_nvidia () in
+  (match Tolk_engine.renderer d with
+  | _ -> ()
+  | exception Failure why when String.includes ~affix:"capability" why ->
+      skip ~reason:why ());
+  let x = host_x () in
+  let f x = Nx.add x (Nx.sum (Nx.mul x x)) in
+  let before = Rune.evaluations () in
+  let got = codes (Rune.jit' f (Nx.place S.on x)) in
+  equal ~msg:"evaluated" int 0 (Rune.evaluations () - before);
+  equal codes_t (codes (f x)) got
+
 let () =
   exit
     (run "Rune.jit where it cannot compile"
@@ -261,6 +276,9 @@ let () =
               programs computes_as_eager;
          tag "no-nvrtc"
          @@ test "a call on a GPU raises the Failure naming nvrtc" without_nvrtc;
+         tag "gpu-renderers"
+         @@ test "under GPU_RENDERERS a call on a GPU needs no compiler"
+              without_gpu_compiler;
          tag "broken-nvrtc"
          @@ test "a call on a GPU raises Compile_error naming nvrtc"
               broken_nvrtc;

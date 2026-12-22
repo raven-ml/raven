@@ -2327,7 +2327,8 @@ module Make () : S = struct
     if not (List.mem sm [ 80; 86; 87; 89 ]) then
       Printf.ksprintf failwith
         "kernels in NVIDIA instructions need a compute capability of 8.0, 8.6, \
-         8.7 or 8.9, and this one is %s"
+         8.7 or 8.9, and this one is %s: NVRTC compiles for it once \
+         GPU_RENDERERS is unset"
         target.arch;
     let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
     let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in

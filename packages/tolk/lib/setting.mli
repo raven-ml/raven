@@ -382,6 +382,13 @@ val machine_code : bool t
     from [MACHINE_CODE]. Defaults to [false]. Reaches {!Output}: it chooses the
     renderer of a host's kernels ({!Device.val-renderer}). *)
 
+val gpu_renderers : string list t
+(** [gpu_renderers] names renderers that GPUs' kernels are to have, the
+    preferred first, of the devices that have them ({!Device.val-renderer}),
+    from [GPU_RENDERERS]: a [,]-separated list, empty items dropped. [NVIDIA]
+    writes the instructions of NVIDIA's GPUs without NVIDIA's compiler. Defaults
+    to [[]], each device's first renderer. Reaches {!Output}. *)
+
 val cc : string t
 (** [cc] is the program {!Compiler_cpu.clang} runs, from [CC], read when the
     compiler is made. Defaults to ["clang"]. Reaches {!Process}. *)

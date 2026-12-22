@@ -2770,7 +2770,10 @@ gate read a set; merged into D93.
   setting `MACHINE_CODE`, `Device.renderer` renders for a host's target that
   names no renderer with its machine's: `X86`, as `DEV=CPU:X86` does, `ARM64` or
   `RISCV64`. `X86` raises `Renderer.Uncomputable` on a processor below
-  x86-64-v3, so that `Rune.jit` evaluates the program.
+  x86-64-v3, so that `Rune.jit` evaluates the program. Under the setting
+  `GPU_RENDERERS`, a list of names, a GPU's target that names no renderer has
+  the first in the list that its device has, where tinygrad's `DEV` names
+  one renderer for each device it lists.
 - **Reason:** (c). rig places values on devices, and a target read from the
   environment applies to every device of the process; a malformed `DEV`
   meant for another program failed every program linking tolk. A program
@@ -3169,7 +3172,8 @@ encodes its barriers (D146).
     keys on that width in `BEAM`'s entry, without `JITBEAM`'s, since the
     width overrides both.
   - `MACHINE_CODE` reaches output: it chooses the host's renderer, and
-    rune's jit keeps what it compiles by device alone.
+    rune's jit keeps what it compiles by device alone. So does
+    `GPU_RENDERERS`, of a GPU's.
   - `CC`, `CUDA_PATH` and `ROCM_PATH` reach the process: they are read when
     a compiler is made, and its table names the tools and options they pick
     (D113).

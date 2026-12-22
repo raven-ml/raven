@@ -2329,6 +2329,7 @@ let other_values () =
     [
       ("DEFAULT_INT", "long");
       ("EMULATED_DTYPES", "long");
+      ("GPU_RENDERERS", "NVIDIA");
       ("HCQ_NUM_SDMA", "2");
       ("JITBEAM", "1");
     ]

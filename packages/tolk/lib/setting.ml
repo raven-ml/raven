@@ -284,10 +284,12 @@ let ignore_beam_cache = bool ~reach:Process "IGNORE_BEAM_CACHE" false
 let disable_fast_idiv = bool ~reach:Output "DISABLE_FAST_IDIV" true
 let max_kernel_buffers = int ~reach:Output "MAX_KERNEL_BUFFERS" 0
 
-let emulated_dtypes =
-  let names = String.split_on_char ',' (read "EMULATED_DTYPES" Result.ok "") in
+let names ~reach key =
+  let names = String.split_on_char ',' (read key Result.ok "") in
   let show names = String.concat "," (List.map literal names) in
-  v ~reach:Output ~show "EMULATED_DTYPES" (List.filter (fun x -> x <> "") names)
+  v ~reach ~show key (List.filter (fun x -> x <> "") names)
+
+let emulated_dtypes = names ~reach:Output "EMULATED_DTYPES"
 
 let default_float = string ~reach:Output "DEFAULT_FLOAT" "float32"
 let default_int = string ~reach:Output "DEFAULT_INT" "int32"
@@ -322,6 +324,7 @@ let beam_strict_mode = bool ~reach:Process "BEAM_STRICT_MODE" false
 let beam_log_surpass_max = bool ~reach:Process "BEAM_LOG_SURPASS_MAX" false
 let beam_debug = int ~reach:Process "BEAM_DEBUG" 0
 let machine_code = bool ~reach:Output "MACHINE_CODE" false
+let gpu_renderers = names ~reach:Output "GPU_RENDERERS"
 let cc = string ~reach:Process "CC" "clang"
 let cuda_path = string ~reach:Process "CUDA_PATH" ""
 let rocm_path = string ~reach:Process "ROCM_PATH" "/opt/rocm"

@@ -30,14 +30,20 @@ val renderer : Helpers.Target.t -> Renderer.t
       compiler;
     - ["AMD"]: ["HIP"], {!Cstyle.hip}.
 
+    A GPU's target that names none has the first renderer in
+    {!Setting.gpu_renderers}, on the calling domain, that is one of its
+    device's. The setting is a preference: a device that has none of those it
+    names has its first.
+
     A renderer is made once for each name and target, and later calls return
     that one, on every domain: calls made concurrently from several domains
     return one renderer.
 
     Raises [Invalid_argument] naming [t]'s device if it is not one of these
-    devices, the renderer [t] names if it is none of its device's, or [t]'s
-    architecture if it is malformed or unknown; {!Renderer.Uncomputable} as
-    {!X86.renderer} does for a processor below x86-64-v3; and [Failure] as the
-    renderer does if its compiler's library is missing, and as
-    {!Nvidia.renderer} does for a GPU of another generation. It keeps no
-    renderer for [t] where it raises. *)
+    devices, the renderer [t] names if it is none of its device's, a name of
+    {!Setting.gpu_renderers} that no GPU's renderer has, if [t] is a GPU's and
+    names none, or [t]'s architecture if it is malformed or unknown;
+    {!Renderer.Uncomputable} as {!X86.renderer} does for a processor below
+    x86-64-v3; and [Failure] as the renderer does if its compiler's library is
+    missing, and as {!Nvidia.renderer} does for a GPU of another generation. It
+    keeps no renderer for [t] where it raises. *)

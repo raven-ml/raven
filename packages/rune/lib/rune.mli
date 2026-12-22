@@ -1640,29 +1640,30 @@ val jit :
     which its first byte lies past an address that is a multiple of 16), and
     whether the caller donated it; together with tolk's settings that shape what
     it compiles, the search widths [BEAM] and [JITBEAM] among them where no
-    [beam] is given, and whether tolk's [DEBUG] is 2 or more. A view thus reads
-    in place, without a copy, from a program compiled for its layout and phase.
-    Pieces of an argument cut over several devices that have one layout, on
-    devices for which tolk compiles one program (the host's processors, or GPUs
-    of one vendor and architecture), start at their phase modulo the greatest
-    power of two up to 16 modulo which their phases agree. Such pieces at
-    different phases, as views of one host value cut evenly are on devices of
-    host memory, run one compiled kernel. Each result that takes no donated
-    argument's memory is fresh, at the placement eager computation gives it. A
-    value [f] captures on another device, which [f] places where the program
-    computes, is copied there once per program, which holds the copy. A program
-    on one device holds the storage of the values it computes from its first
-    call on, so that a call allocates only its results, and a call of it returns
-    once its work is submitted, as an operation does ({!Nx.section-waiting}),
-    except that it waits where the host reads a flag, a {!switch}'s before each
-    branch ({!section-rules}) and an {!iterate}'s stop before each trip, and
-    where it runs a {!callback} ({!section-evaluated}). A result that a kernel
-    of its own computes, as {!Nx.val-attention}'s and a scatter's are, is the
-    storage that kernel writes, once: a second result of that value is a copy.
-    Where such a result, or a loop's final carry, takes the memory of a donated
-    argument it does not read ({!section-donation}), it is computed there; a
-    carry of a dtype of fewer than eight bits, which the loop holds unpacked, is
-    stored there packed.
+    [beam] is given and the renderers that [GPU_RENDERERS] names
+    ({!Tolk.Setting.gpu_renderers}), and whether tolk's [DEBUG] is 2 or more. A
+    view thus reads in place, without a copy, from a program compiled for its
+    layout and phase. Pieces of an argument cut over several devices that have
+    one layout, on devices for which tolk compiles one program (the host's
+    processors, or GPUs of one vendor and architecture), start at their phase
+    modulo the greatest power of two up to 16 modulo which their phases agree.
+    Such pieces at different phases, as views of one host value cut evenly are
+    on devices of host memory, run one compiled kernel. Each result that takes
+    no donated argument's memory is fresh, at the placement eager computation
+    gives it. A value [f] captures on another device, which [f] places where the
+    program computes, is copied there once per program, which holds the copy. A
+    program on one device holds the storage of the values it computes from its
+    first call on, so that a call allocates only its results, and a call of it
+    returns once its work is submitted, as an operation does
+    ({!Nx.section-waiting}), except that it waits where the host reads a flag, a
+    {!switch}'s before each branch ({!section-rules}) and an {!iterate}'s stop
+    before each trip, and where it runs a {!callback} ({!section-evaluated}). A
+    result that a kernel of its own computes, as {!Nx.val-attention}'s and a
+    scatter's are, is the storage that kernel writes, once: a second result of
+    that value is a copy. Where such a result, or a loop's final carry, takes
+    the memory of a donated argument it does not read ({!section-donation}), it
+    is computed there; a carry of a dtype of fewer than eight bits, which the
+    loop holds unpacked, is stored there packed.
 
     A value of eight bits or more that the program stores, to compute it once
     for several readers, or for a loop that reads it in storage
@@ -1928,7 +1929,8 @@ val jit :
     whatever the process compiled before, it has the same kernels where the
     same version of raven and the same compiler compile it: the system's
     Clang on the host, NVRTC on NVIDIA GPUs, MTLCompiler on Apple's and comgr
-    on AMD's, each at one version. A variant whose kernels are searched
+    on AMD's, each at one version, or raven itself where
+    {!Tolk.Setting.gpu_renderers} says so. A variant whose kernels are searched
     ({!section-search}) is the exception: a search chooses by timing, so two
     searches may choose kernels that combine a sum's terms in different
     orders.

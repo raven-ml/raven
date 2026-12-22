@@ -3090,6 +3090,7 @@ let other_values () =
       ("DEFAULT_FLOAT", "half");
       ("DEFAULT_INT", "long");
       ("EMULATED_DTYPES", "long");
+      ("GPU_RENDERERS", "NVIDIA");
       ("JITBEAM", "1");
     ]
   in

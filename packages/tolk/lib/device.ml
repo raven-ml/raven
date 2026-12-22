@@ -23,14 +23,31 @@ let renderers_of = function
   | "AMD" -> [ ("HIP", Cstyle.hip) ]
   | device -> invalid_arg (strf "no device named '%s'" device)
 
+let gpus = [ "METAL"; "CUDA"; "NV"; "AMD" ]
+
+(* The first that the setting names of a GPU's renderers [own], if any. *)
+let preferred own =
+  let named = Setting.value Setting.gpu_renderers in
+  let is_known n =
+    List.exists (fun d -> List.mem_assoc n (renderers_of d)) gpus
+  in
+  let refuse n =
+    invalid_arg (strf "GPU_RENDERERS: no GPU has a renderer '%s'" n)
+  in
+  Option.iter refuse (List.find_opt (Fun.negate is_known) named);
+  List.find_opt (fun n -> List.mem_assoc n own) named
+
 (* The name of the renderer of a target that names none. *)
 let own_name (t : Helpers.Target.t) =
-  if t.device = "CPU" && Setting.value Setting.machine_code then
+  let own = renderers_of t.device in
+  let first = fst (List.hd own) in
+  if List.mem t.device gpus then Option.value (preferred own) ~default:first
+  else if Setting.value Setting.machine_code then
     match (Cpu_arch.of_string t.arch).machine with
     | "x86_64" -> "X86"
     | "arm64" -> "ARM64"
     | _ -> "RISCV64"
-  else fst (List.hd (renderers_of t.device))
+  else first
 
 (* A renderer is a function of its name and target, which also key the programs
    it compiles, so each pair makes one. Domains compile concurrently. *)

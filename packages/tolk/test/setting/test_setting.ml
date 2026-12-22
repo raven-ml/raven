@@ -79,6 +79,7 @@ let defaults =
     D (Setting.beam_log_surpass_max, bool, false);
     D (Setting.beam_debug, int, 0);
     D (Setting.machine_code, bool, false);
+    D (Setting.gpu_renderers, list string, []);
     D (Setting.cc, string, "clang");
     D (Setting.cuda_path, string, "");
     D (Setting.rocm_path, string, "/opt/rocm");
@@ -746,6 +747,7 @@ let outputs =
       B (dmc, true);
       B (emulated_dtypes, [ "half" ]);
       B (expand_ssa, true);
+      B (gpu_renderers, [ "NVIDIA" ]);
       B (jitbeam, Some 0);
       B (machine_code, true);
       B (max_kernel_buffers, 8);
@@ -825,6 +827,7 @@ let variables =
       ("BEAM_LOG_SURPASS_MAX", key beam_log_surpass_max);
       ("BEAM_DEBUG", key beam_debug);
       ("MACHINE_CODE", key machine_code);
+      ("GPU_RENDERERS", key gpu_renderers);
       ("CC", key cc);
       ("CUDA_PATH", key cuda_path);
       ("ROCM_PATH", key rocm_path);
@@ -899,6 +902,10 @@ let library_settings =
                   list string,
                   [ "half"; "bfloat16"; " " ] );
             ]);
+      test "gpu_renderers reads names separated by ','" (fun () ->
+          read_at_start
+            [ ("GPU_RENDERERS", Some "NVIDIA,CUDA") ]
+            [ D (Setting.gpu_renderers, list string, [ "NVIDIA"; "CUDA" ]) ]);
       test "a program fails when it starts if a setting's variable is refused"
         (fun () -> fails_at_start ~sub:"DEBUG" [ ("DEBUG", Some "two") ]);
       test "cachesize refuses a negative CACHESIZE when the program starts"

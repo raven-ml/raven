@@ -149,9 +149,10 @@
 ; directory of the sandbox. The tests tagged no-clang run in a second process,
 ; where CC names a program that does not exist; machine-code in a third, where
 ; MACHINE_CODE is set and PATH names no directory; no-nvrtc in a fourth, where
-; NVRTC_PATH names no file and LD_LIBRARY_PATH no directory; broken-nvrtc in a
-; fifth, where NVRTC_PATH names a file that is no library. It opens this
-; machine's first GPU, so it holds the lock GPU tests share.
+; NVRTC_PATH names no file and LD_LIBRARY_PATH no directory; gpu-renderers in a
+; fifth, where GPU_RENDERERS is set too; broken-nvrtc in a sixth, where
+; NVRTC_PATH names a file that is no library. It opens this machine's first GPU,
+; so it holds the lock GPU tests share.
 
 (test
  (package rune)
@@ -176,6 +177,8 @@
      --exclude-tag
      no-nvrtc
      --exclude-tag
+     gpu-renderers
+     --exclude-tag
      broken-nvrtc)
     (setenv
      CC
@@ -194,7 +197,12 @@
      (setenv
       LD_LIBRARY_PATH
       ""
-      (run %{test} --tag no-nvrtc)))
+      (progn
+       (run %{test} --tag no-nvrtc)
+       (setenv
+        GPU_RENDERERS
+        NVIDIA
+        (run %{test} --tag gpu-renderers)))))
     (setenv
      NVRTC_PATH
      ./not_a_library
