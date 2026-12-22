@@ -446,81 +446,39 @@
 
 (** {1:sorting Sorts and numbering}
 
-    [sort] and [unique] compute every dtype, every layout of their operand,
-    direction and number of kept elements, and keys of any number of columns,
-    into C-contiguous destinations. They use only integer arithmetic on the
-    elements' bits, so their results are the contract's exact ones, subnormal
-    numbers included.
+    [sort] and [unique] compute every dtype, layout of their operand, direction,
+    number of kept elements and number of key columns, into C-contiguous
+    destinations. No sort or numbering is declined. Both compare integers made
+    of the elements' bits, so subnormal numbers sort by their values.
 
-    An element's key has [k] bytes: the element's, or one where it has fewer
-    than 8 bits. A sort's launches depend on its slices' length [n]:
-    - A slice of at most 4096 elements, 2048 of [complex128], sorts in a group's
-      threadgroup memory: one launch. One of more than 512 elements, and at most
-      2048 of 8 bytes or 1024 of 16, sorts as one run instead (below) where its
-      estimate is less that way and its elements are contiguous or narrower than
-      a byte: one launch.
-    - A longer slice that keeps at most a quarter of that is selected: a launch
-      zeroes the selects, a round of radix select takes a launch for each of the
-      [k] key bytes and of the [p] bytes of [n - 1], a launch gathers the
-      elements kept and one sorts them: [k + p + 3] launches.
-    - Any other slice sorts by radix or by runs and merges, whichever its
-      estimate is less for, and by radix where [k] is 1 and [n] passes [2{^17}],
-      or past [2{^31}] elements. By radix, a launch zeroes the digit counts, one
-      counts the digits of every byte of the keys, then each byte takes a launch
-      that moves the elements, after one that counts where a slice has several
-      parts: [2 + k] or [2 + 2k] launches. A slice takes parts enough for a few
-      groups a core, at most 256, and more where a part's launch would pass 50
-      ms. A byte that every key of a slice shares is skipped within its
-      launches. By runs and merges, a launch sorts each run of [R] elements of a
-      slice in a group, [R] 4096 for elements of at most 4 bytes and 1024 for
-      wider ones, then each of [M = ⌈log2 ⌈n / R⌉⌉] launches merges pairs of
-      runs into one: [1 + M] launches.
-
-    Where a slice's elements, of a byte or more, are not contiguous, as along
-    the first axis of a matrix, a sort copies its slices contiguous into
-    workspace first, in a copy's launches, where its estimate is less that way,
-    but for slices that fit a group and 1-byte elements of an [x] of at most 32
-    MiB, which it reads where they lie. Slices beside one another along the last
-    axis of the others, each element a 128-byte line from its slice's next, are
-    estimated to read each line once for as many of them as a line holds and a
-    wave of the M1's groups runs at once. A launch whose estimate passes 50 ms
-    runs as several, each over a range of its groups, and the call then takes a
-    submission of its own. A sort whose values or positions share a byte with
-    [x], as where the values are [x], sorts a copy of [x] in workspace, made in
-    a copy's launches, unless it selects or merges runs, whose launches that
-    store read no [x]. Arrays over one buffer share a byte where the bytes their
-    elements reach do. Each launch's unit of work, a group's, is bounded
-    whatever the extents, so no sort or numbering is declined.
-
-    A numbering of [r > 0] rows of [w > 0] columns zeroes its bit words in one
-    launch, sorts the rows a column at a time from the last, each column as a
-    sort of 8-byte keys, then numbers them in four launches. A numbering of no
-    row takes one launch. A numbering of more than 8 columns takes a submission
-    of its own.
+    A [sort] may store over [x], as where its values are [x]: the results are
+    those of a sort of a copy of [x].
 
     {2:sorts_memory Memory}
 
-    Workspace a call, [e] an element's bytes (one below 8 bits), [c] the block's
-    4096 elements (2048 of [complex128]):
-    - block: none.
-    - select: [count * 1088] bytes of state, [count * 2112] from [2{^32}]
-      elements a slice, and [count * c * (e + 8)] of candidates.
-    - radix: [count * k * 256 * 8] bytes of digit counts, 16 from [2{^32}]
-      elements a slice; [count * 4] of masks; [count * P * 256 * 4] where a
-      slice has [P > 1] parts, 8 from [2{^32}]; and about [count * n * (e + 4)],
-      [e + 8] from [2{^32}], for a buffer where [k >= 2] and a second where
-      [k >= 3]. The second lies in the positions where a sort of 32-bit
-      elements, below [2{^32}] a slice, keeps every element of slices whose
-      positions follow one another.
-    - runs and merges: about [count * n * (e + 4)] bytes for a buffer where
-      [M >= 1] and a second where [M >= 2]. The second lies in the positions
-      where a sort of elements of at most 4 bytes keeps every element of slices
-      whose positions follow one another and share no byte with [x].
-    - numbering: about 64 bytes a row: 40 of order, numbers and first rows, 24
-      of a column's sort buffers.
+    A [sort] takes workspace by the length [n] of its slices, [e] being an
+    element's bytes, 1 below 8 bits:
+    - None for a slice of at most 4096 elements, 2048 of [complex128].
+    - For a longer slice that keeps at most a quarter of those: 1088 bytes a
+      slice, and [e + 8] bytes for each of 4096 elements, 2048 of [complex128].
+    - For any other: at most two buffers of about [n (e + 4)] bytes a slice, and
+      counts of [2048 e + 4] bytes a slice and 1 KiB for each part it is cut
+      into. A slice has at most 256 parts, more where a part would take past 50
+      ms. One buffer is enough for elements of at most 4 bytes, below [2{^32}] a
+      slice, where the sort keeps every element and the slices' positions follow
+      one another.
 
-    A sort that copies [x] first takes [count * n * e] bytes more. A call whose
-    workspace passes 64 MiB takes a buffer of its own. *)
+    From [2{^32}] elements a slice, the 1088 bytes are 2112, the counts double
+    and a buffer takes [n (e + 8)] bytes.
+
+    A sort takes [x]'s bytes more where it first copies [x]. It may do so where
+    a destination shares a byte with [x], or where the elements of a slice of
+    [x] are not contiguous.
+
+    A numbering takes about 64 bytes a row.
+
+    [d] keeps no submission of a numbering of more than 8 columns, nor of a call
+    that takes more launches so that each stays within 50 ms. *)
 
 (** {1:metal_index Gathers, scatters, assemblies and folds}
 

@@ -4,10 +4,9 @@
   ---------------------------------------------------------------------------*)
 
 (* nx.metal's sorts on the machine's Metal GPU 0, skipping without one: each
-   path nx_metal.mli names (Sorts and numbering) gives nx.cpu's bits and takes
-   the launches the section states, under the hidden bounds that reach 64-bit
-   positions and carries, many parts, split launches and buffers of a call's own
-   with small arrays. *)
+   path of sort.ml gives nx.cpu's bits and takes its launches, under the hidden
+   bounds that reach 64-bit positions and carries, many parts, split launches
+   and buffers of a call's own with small arrays. *)
 
 open Windtrap
 module A = Nx_array
@@ -157,11 +156,11 @@ let x_layout c =
   done;
   L.v ~strides:(Iarray.of_array strides) (Iarray.of_array s)
 
-(* nx_metal.mli's block length: 4096 elements, 2048 of 16 bytes. *)
+(* The longest slice a block sorts: 4096 elements, 2048 of 16 bytes. *)
 let cap (D.Any dt) = if D.bits dt = 128 then 2048 else 4096
 
-(* nx_metal.mli's run: 4096 elements of at most 4 bytes, 1024 of wider ones; and
-   the longest slice that sorts as one run. *)
+(* A run of runs and merges: 4096 elements of at most 4 bytes, 1024 of wider
+   ones; and the longest slice that sorts as one run. *)
 let run_length (D.Any dt) = if D.bits dt <= 32 then 4096 else 1024
 
 let one_run_most (D.Any dt) =
@@ -169,7 +168,7 @@ let one_run_most (D.Any dt) =
 
 let one_run c = c.n > 512 && c.n <= one_run_most c.dt
 
-(* The paths nx_metal.mli lets [c]'s slices take. *)
+(* The paths [c]'s slices may take. *)
 let ways c =
   let cap = cap c.dt in
   if c.n <= cap then Block :: (if one_run c then [ Merge ] else [])
@@ -206,7 +205,7 @@ let check_path c p =
   match forced c with
   | Some f -> equal ~msg:"the forced path" path_t f p
   | None ->
-      equal ~msg:"a path nx_metal.mli allows" (list path_t) [ p ]
+      equal ~msg:"a path its slices may take" (list path_t) [ p ]
         (List.filter (( = ) p) (ways c))
 
 let key_bytes (D.Any dt) = Int.max 1 (D.bits dt / 8)
@@ -341,10 +340,10 @@ let strided c =
   let (D.Any dt) = c.dt in
   c.n > 1 && D.bits dt >= 8 && abs (L.stride (x_layout c) (axis c)) <> 1
 
-(* nx_metal.mli's launches of each path, unsplit, after a copy's where x is
-   copied: one block; [k + p + 3] to select, [p] the positions' bytes; [2 + k]
-   or [2 + 2k] by radix, the [k] counts where a slice has several parts; [1 + M]
-   by runs and merges. *)
+(* The launches of each path, unsplit, after a copy's where x is copied: one
+   block; [k + p + 3] to select, [p] the positions' bytes; [2 + k] or [2 + 2k]
+   by radix, the [k] counts where a slice has several parts; [1 + M] by runs and
+   merges. *)
 let check_launches c p launches =
   let k = key_bytes c.dt in
   let copies = kernel_count "copy" launches in
@@ -707,7 +706,7 @@ let merge_gen =
 
 let merge_cases = Gen.with_pp pp_case merge_gen
 
-(* nx_metal.mli: runs and merges give nx.cpu's bits in [1 + M] launches; the
+(* Runs and merges give nx.cpu's bits in [1 + M] launches. nx_metal.mli: the
    second pass buffer lies in the positions where the sort keeps every element
    of slices of at most 4 bytes whose positions follow one another. *)
 let law_merges c =
@@ -1149,18 +1148,14 @@ let law_mid m =
   equal ~msg:"bits outside the values" (array int) (others before)
     (others (read ()))
 
-(* nx_metal.mli: a sort into values that are x itself is declined in a
-   block, as one run and by radix, at every width; past a block's length
-   it sorts by runs and merges, as nx.cpu sorts a copy of x. *)
 (* Shared bytes
 
-   Values or positions over x's buffer: the values x itself, or the
-   positions where x is int64; the values apart from x after its last
-   element, or over some of x's elements; or the positions over some of
-   x's elements. A sort shares a byte with x where the bytes their
-   elements reach do (nx_metal.mli), and then sorts a copy of x unless
-   it selects or merges runs; a destination that shares a byte with x
-   and is not x is refused (Nx_array.door). *)
+   Values or positions over x's buffer: the values x itself, or the positions
+   where x is int64; the values apart from x after its last element, or over
+   some of x's elements; or the positions over some of x's elements. A sort
+   shares a byte with x where the bytes their elements reach do, and then sorts
+   a copy of x (nx_metal.mli) unless it selects or merges runs; a destination
+   that shares a byte with x and is not x is refused (Nx_array.door). *)
 
 type place =
   | Same  (** The values are x. *)
@@ -1443,7 +1438,7 @@ let overlap_examples =
 
 (* Plans of any length
 
-   nx_metal.mli's launches and workspace of each path, planned from the
+   The launches of each path and nx_metal.mli's workspace, planned from the
    operands' facts with no buffer, at shapes up to 2^31 elements, a core holding
    one group of each kernel, the fewest. A line gives the path and its launches,
    their estimate together, the longest launch's and the workspace. The
@@ -1604,9 +1599,7 @@ let test_long_plans () =
             in
             List.init (2 + k + counts) (fun _ -> "radix")
         in
-        equal
-          ~msg:(what ^ ", launches by nx_metal.mli")
-          int (List.length path) (List.length ks);
+        equal ~msg:(what ^ ", launches") int (List.length path) (List.length ks);
         at_most ~msg:(what ^ ", workspace") int
           ~than:
             (stated dt ~n ~count ~keep ~parts:(slice_parts p) ~copied ~merged)
