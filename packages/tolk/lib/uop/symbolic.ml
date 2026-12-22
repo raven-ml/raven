@@ -156,9 +156,16 @@ let by_priority valids =
   in
   List.map snd (List.stable_sort order keyed)
 
+(* A load runs where the gates around it fail too, so its own gate must survive
+   what they assume: only index arithmetic that reads no memory takes an
+   assumption. One element's load is addressed by an index, and a load of
+   several, which memory coalescing makes, by a shrink of its buffer, with no
+   index. *)
+let reads_memory u =
+  op_in_backward_slice_with_self ~calls:Skip u [ Op.Index; Op.Load ]
+
 let simplify_valid valid =
-  (* a condition of an index's, never one that reads another index *)
-  if op_in_backward_slice_with_self ~calls:Skip valid [ Op.Index ] then None
+  if reads_memory valid then None
   else
     let valids = by_priority (split_uop valid Op.And) in
     let given ret clause =
@@ -285,15 +292,8 @@ let pm_move_where_on_load =
           (fun m -> where_on_load (logical_not (m "cond")) (m "x") (m "zero"));
       ])
 
-(* Index arithmetic alone: a load in [x] runs where [cond] fails too, so its own
-   gate must survive the assumption. One element's load is addressed by an
-   index, and a load of several, which memory coalescing makes, by a shrink of
-   its buffer, with no index: [x] reaches neither. *)
 let gated_given_valid cond x i =
-  if
-    (not (Dtype.equal (dtype x) Dtype.Weak_int))
-    || op_in_backward_slice_with_self ~calls:Skip x [ Op.Index; Op.Load ]
-  then None
+  if (not (Dtype.equal (dtype x) Dtype.Weak_int)) || reads_memory x then None
   else Some (where cond (uop_given_valid ~try_simplex:false cond x) i)
 
 let pm_simplify_valid =

@@ -35,7 +35,9 @@ val simplify_valid : Ops.t -> Ops.t option
     simplified knowing that the clauses before it hold ({!uop_given_valid}),
     after removing duplicates and ordering the clauses so that one whose
     expression others depend on, then one of tighter bounds, comes first. It is
-    [None] if nothing changes or [valid] involves an {!Op.Index}. *)
+    [None] if nothing changes or [valid] involves an {!Op.Index} or an
+    {!Op.Load}: a load in a clause runs whatever the others, so it keeps its own
+    gate. *)
 
 val pm_simplify_valid : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_simplify_valid] simplifies each boolean conjunction with

@@ -415,6 +415,26 @@ let short_blocks =
       fun () -> (mxfp4_product ~t:16 ~k:1504 ~n:8, x86) );
   ]
 
+(* [out[i, j] = if i < 4 && b[i, j] < 40 then y[i] else 5] for [i] and [j] below
+   8, where [b] has 4 rows and each row is read whole: the comparison reads [b]
+   on every trip, and only its own gate keeps it to the rows there are. *)
+let compared_rows () =
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int 8) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 8) [ 1 ] in
+  let at slot n i =
+    Ops.index (Shape.param ~shape:[ Int n ] slot Float32) [ i ]
+  in
+  let cell = (i * int 8) + j and inside = i < int 4 in
+  let b = at 1 32 (Shape.valid cell inside) in
+  let chosen = Ops.where (inside land (b < float 40.)) (at 2 8 i) (float 5.) in
+  let columns =
+    Opt.Split { axis = 1; amount = 8; target = Upcast; top = false }
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[ columns ] ())
+    [ Ops.end_ (Ops.store (at 0 64 cell) chosen) [ i; j ] ]
+
 (* The golden of a case is a sink of the lowered kernel and the program, less
    its binary. *)
 let recorded row = Golden.sink (row "name" ^ ".golden")
@@ -542,6 +562,9 @@ let stages =
         [
           cases "a sum whose last block is short, reading" ~id:fst short_blocks
             (fun (_, k) -> short_block (k ()));
+          test "rows compared under the gate they are read under" (fun () ->
+              equal (list string) []
+                (strays (Codegen.full_rewrite_to_sink (compared_rows ()) x86)));
           test "a staged product of float32 cast to bfloat16 over K = 440"
             (staged_cast_product ~src:Float32 ~n:1320);
           test "a staged product of float16 cast to bfloat16 over K = 440"

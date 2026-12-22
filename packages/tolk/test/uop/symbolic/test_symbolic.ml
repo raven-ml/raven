@@ -366,6 +366,15 @@ let simplify_valid =
           equal some None
             (Symbolic.simplify_valid
                Ops.O.((load < float 1.) land (a < int 3) land (a < int 5))));
+      test "is None if valid involves a load of several elements" (fun () ->
+          (* The load runs whatever valid, so [a < 3] says nothing of its own
+             gate. *)
+          let inside = Ops.O.(a < int 3) in
+          let run =
+            Ops.v Op.Shrink ~src:[ buf; Shape.valid a inside; Ops.int 4 ]
+          in
+          let loaded = Ops.O.(Ops.load run [] < Ops.broadcast (float 1.) 4) in
+          equal some None (Symbolic.simplify_valid Ops.O.(inside land loaded)));
       prop "has valid's value" simplify_valid_case keeps_conjunction;
     ]
 
