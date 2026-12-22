@@ -175,19 +175,23 @@ let base_and_offset idx =
 
 (* Survey *)
 
+(* How a load is read: as a lane of a vector beside others, into every lane of a
+   register, or alone by an operation on scalars. *)
+type reading = Lane | Every_lane | Alone
+
 (* What [memory_coalescing] learns of a sink in one pass over its nodes: the
    groups of its accesses; in [read], the loads of 16-bit floats and of bytes
    read other than as the value a store puts in shared memory, since those
    copied there may merge further; in [apart], the loads of bytes and the
-   register memory a computation reads one lane at a time; in [packed], the
-   loads that are stored or are a lane of a vector; in [summed], the vector that
-   each element of register memory is stored from, at its offset. The groups
-   leave out the loads that fill whole registers ({!note_fills}). *)
+   register memory a computation reads one lane at a time; in [readings], how
+   each load is read, where tolk fills vector registers; in [summed], the vector
+   that each element of register memory is stored from, at its offset. The
+   groups leave out the loads that fill whole registers ([only_fills]). *)
 type survey = {
   groups : group list;
   read : unit Tbl.t;
   apart : unit Tbl.t;
-  packed : unit Tbl.t;
+  readings : reading list Tbl.t;
   summed : (Bigint.t * t) list Tbl.t;
 }
 
@@ -229,51 +233,51 @@ let read_apart apart u =
             Tbl.replace apart s ())
       (src u)
 
-(* Records in [packed] each load that [u] stores or reads as a lane of a
-   vector. *)
-let note_packed packed u =
-  let vector () = is_elementwise u && shape u <> [] in
-  if op u = Op.Stack || op u = Op.Store || vector () then
-    List.iter (fun s -> if op s = Op.Load then Tbl.replace packed s ()) (src u)
-
 (* Records in [summed] the vector of 16 bytes or more that the store [u] at
    [offset] of register memory takes a lane of. *)
 let note_summed summed u base offset =
   let buf = nth (nth u 0) 0 in
   if op u = Op.Store && base = None && addrspace buf = Some Dtype.Reg then
-    match src (nth u 1) with
-    | [ x; _ ]
-      when op (nth u 1) = Op.Index
-           && max_numel x * Dtype.itemsize (dtype x) >= 16 ->
+    match Lanes.lane_of (nth u 1) with
+    | Some (x, _) when max_numel x * Dtype.itemsize (dtype x) >= 16 ->
         Tbl.push summed (buf_uop buf) (offset, x)
     | _ -> ()
 
-(* Records in [filling] each float that [u] reads into every lane of a register
-   of [bytes], and in [others] each that it reads otherwise. A machine loads one
-   element into every lane as it loads a vector, where a lane of a loaded vector
-   takes a shuffle for each register it fills, if operations read no lane. An
-   operation on vectors reads an element for all its lanes as a scalar, and for
-   some as a stack that repeats it. *)
-let note_fills ~bytes filling others u =
-  let note tbl s =
-    if op s = Op.Load && Dtype.is_float (dtype s) then Tbl.replace tbl s ()
-  in
+(* Records in [readings] how [u] reads each load, where a register is of
+   [bytes]. A store reads a lane, as it may merge. An operation on vectors reads
+   an element for all its lanes as a scalar, and for some as a stack that
+   repeats it. *)
+let note_readings ~bytes readings u =
+  let note reading s = if op s = Op.Load then Tbl.push readings s reading in
   let rec by_register = function
     | [] -> ()
     | s :: _ as lanes ->
-        let n = bytes / Dtype.itemsize (dtype s) in
+        (* Numbers of no width yet are wider than any register. *)
+        let n = Int.max 1 (bytes / Dtype.itemsize (dtype s)) in
         let held = List.take n lanes in
         let fills =
           List.compare_length_with held 1 > 0 && List.for_all (( == ) s) held
         in
-        List.iter (note (if fills then filling else others)) held;
+        List.iter (note (if fills then Every_lane else Lane)) held;
         by_register (List.drop n lanes)
   in
   match op u with
   | Op.After -> ()
-  | Op.Stack when Dtype.(mem (dtype u) floats) -> by_register (src u)
-  | _ when is_elementwise u && shape u <> [] -> List.iter (note filling) (src u)
-  | _ -> List.iter (note others) (src u)
+  | Op.Stack -> by_register (src u)
+  | Op.Store -> List.iter (note Lane) (src u)
+  | _ when is_elementwise u && shape u <> [] ->
+      List.iter (note Every_lane) (src u)
+  | _ -> List.iter (note Alone) (src u)
+
+(* Whether [u] is a float that [readings] has read only into every lane. A
+   machine loads one element into every lane as it loads a vector, where a lane
+   of a loaded vector takes a shuffle for each register it fills. *)
+let only_fills readings u =
+  let is_read = function
+    | [] -> false
+    | readings -> List.for_all (( = ) Every_lane) readings
+  in
+  Dtype.is_float (dtype u) && is_read (Tbl.listed readings u)
 
 (* The depth of a node is the greatest pair, in lexicographic order, of counts
    of global and of shared stores on a chain it waits on, itself included.
@@ -285,16 +289,14 @@ let survey (r : Renderer.t) sink =
   let groups = ref [] in
   let depths = Tbl.create 16 in
   let read = Tbl.create 16 and apart = Tbl.create 16 in
-  let packed = Tbl.create 16 and summed = Tbl.create 16 in
-  let filling = Tbl.create 16 and others = Tbl.create 16 in
+  let readings = Tbl.create 16 and summed = Tbl.create 16 in
   let depth_of u = Option.value (Tbl.find_opt depths u) ~default:(0, 0) in
   let visit u =
     if r.half8 || r.byte_words then note_reads read u;
     read_apart apart u;
-    note_packed packed u;
-    (match (r.isa, r.registers) with
-    | Some { reads_lanes = false; _ }, Some { bytes; _ } ->
-        note_fills ~bytes filling others u
+    (match r.registers with
+    | Some { bytes; _ } when Renderer.fills_vectors r ->
+        note_readings ~bytes readings u
     | _ -> ());
     let waits =
       List.fold_left (fun d s -> max d (depth_of s)) (0, 0) (src_without_body u)
@@ -327,17 +329,20 @@ let survey (r : Renderer.t) sink =
     end
   in
   List.iter visit (toposort ~calls:Skip sink);
+  let reads_lanes = match r.isa with Some i -> i.reads_lanes | None -> true in
   (* A gated load selects its address, which one access does once. *)
   let merging g =
-    let merges u = Tbl.mem others u || not (Tbl.mem filling u) in
     let merging (o, us) =
-      match List.filter merges us with [] -> None | us -> Some (o, us)
+      match List.filter (Fun.negate (only_fills readings)) us with
+      | [] -> None
+      | us -> Some (o, us)
     in
-    if is_literal g.key.valid then
+    if is_literal g.key.valid && not reads_lanes then
       { g with offsets = List.filter_map merging g.offsets }
     else g
   in
-  { groups = List.map merging (groups_of groups); read; apart; packed; summed }
+  let groups = List.map merging (groups_of groups) in
+  { groups; read; apart; readings; summed }
 
 (* Lengths *)
 
@@ -399,7 +404,9 @@ let lengths (r : Renderer.t) s g register =
     List.exists (fun (_, us) -> List.exists (Tbl.mem s.apart) us) g.offsets
   in
   let longs_held () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && held g in
-  let is_lone u = op u = Op.Load && not (Tbl.mem s.packed u) in
+  let is_lone u =
+    op u = Op.Load && List.for_all (( = ) Alone) (Tbl.listed s.readings u)
+  in
   let fills = Renderer.fills_vectors r in
   match register with
   | _ when fills && all_accesses is_lone g -> [ 1 ]

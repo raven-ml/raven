@@ -29,6 +29,16 @@ let uniform x =
   | s :: _ when is Op.Expand x && shape s = [] -> Some s
   | _ -> None
 
+let rec lane_of u =
+  match (op u, src u) with
+  | Op.Bitcast, [ x ]
+    when Dtype.itemsize (dtype x) = Dtype.itemsize (dtype u)
+         && Dtype.is_bool (dtype x) = Dtype.is_bool (dtype u) ->
+      lane_of x
+  | Op.Index, [ v; k ] when max_numel v > 1 && is_literal k ->
+      Some (v, Dtype.Value.to_int (vmax k))
+  | _ -> None
+
 let permuted lanes sizes order =
   let lanes = Array.of_list lanes in
   let stride axis = Helpers.prod (List.drop (axis + 1) sizes) in

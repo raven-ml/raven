@@ -24,6 +24,10 @@ val uniform : Ops.t -> Ops.t option
 (** [uniform x] is the scalar that every lane of [x] is, if [x] expands a scalar
     or stacks one. *)
 
+val lane_of : Ops.t -> (Ops.t * int) option
+(** [lane_of u] is the vector and the place that the scalar [u] holds the bits
+    of a lane of, if it is one at a constant place. *)
+
 val permuted : 'a list -> int list -> int list -> 'a list
 (** [permuted lanes sizes order] is the lanes of the permutation by [order] of a
     value of sizes [sizes] whose lanes are [lanes]. *)

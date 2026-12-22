@@ -1480,7 +1480,7 @@ module Make () : S = struct
 
   let gathered cpu u =
     let lane x =
-      match (literal x, lane_of x) with
+      match (literal x, Lanes.lane_of x) with
       | Some v, _ -> Some (Bits v)
       | None, Some (v, k) -> Some (Lane (v, k))
       | None, None -> Some (Scalar x)

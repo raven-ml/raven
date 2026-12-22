@@ -1068,7 +1068,7 @@ module Make () : S = struct
     let dt = dtype x in
     let w = bits dt in
     let repeated v k = ins dt (of_width w dup) [ v; imm k ] in
-    match (literal x, lane_of x) with
+    match (literal x, Lanes.lane_of x) with
     | _ when lanes x > 1 -> x
     | Some v, _ -> constant w n v
     | None, _ when is Op.After x && Ops.is_literal (Ops.without_after x) ->
@@ -1217,13 +1217,13 @@ module Make () : S = struct
      register's, or [x] itself. *)
   let part w x =
     let place_after v k i l =
-      match lane_of l with
+      match Lanes.lane_of l with
       | Some (v', k') -> v' == v && k' = k + i
       | None -> false
     in
     match Ops.src x with
     | first :: _ when is Op.Stack x -> (
-        match lane_of first with
+        match Lanes.lane_of first with
         | Some (v, k)
           when k mod (vector_bits / w) = 0
                && List.for_all Fun.id (List.mapi (place_after v k) (Ops.src x))
@@ -1419,7 +1419,7 @@ module Make () : S = struct
   let repeated_lane x =
     let s = uniform x in
     let is_loaded s = is Op.Load s && not (is_register (nth s 0)) in
-    match lane_of s with
+    match Lanes.lane_of s with
     | _ when lanes s > 1 || Ops.is_literal s -> None
     | Some lane -> if bits (dtype s) > 16 then Some lane else None
     | None -> if bits (dtype s) > 16 || is_loaded s then Some (s, 0) else None
@@ -1524,7 +1524,7 @@ module Make () : S = struct
         | _ -> Some (ins dt bsl [ mask; value a; value b ]))
     | Op.Stack ->
         let lane x =
-          match (literal x, lane_of x) with
+          match (literal x, Lanes.lane_of x) with
           | Some v, _ -> Bits (if is_bool x then Int64.neg v else v)
           | None, Some (v, k) when is_bool x ->
               (* The low bits of a wider mask are a mask. Narrower ones are made
@@ -1627,7 +1627,7 @@ module Make () : S = struct
     let v = nth u 0 and k = nth u 1 in
     if lanes v = 1 then v
     else
-      match lane_of u with
+      match Lanes.lane_of u with
       | Some (v, k) -> extracted (dtype u) k v
       | None -> Selection.indexed (fun i -> lane i v) (lanes v) k
 

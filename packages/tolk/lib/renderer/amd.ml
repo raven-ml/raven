@@ -2132,7 +2132,7 @@ module Make () : S = struct
     let v = nth u 0 and at = nth u 1 in
     if lanes v = 1 then v
     else
-      match lane_of u with
+      match Lanes.lane_of u with
       | None -> Selection.indexed (fun i -> lane i v) (lanes v) at
       | Some (v, n) ->
           let w = bits (dtype v) in

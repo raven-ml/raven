@@ -1036,7 +1036,7 @@ module Make () : S = struct
     &&
     match Ops.op u with
     | Op.Bitcast -> Dtype.is_float (dtype (nth u 0))
-    | Op.Index when Option.is_some (lane_of u) ->
+    | Op.Index when Option.is_some (Lanes.lane_of u) ->
         let v = nth u 0 in
         is Op.Bitcast v && Dtype.is_float (dtype (nth v 0))
     | Op.After -> first [ nth u 0 ]
@@ -1329,7 +1329,7 @@ module Make () : S = struct
      leaves them. *)
   and crossed dt x =
     let w = bits (dtype x) in
-    match lane_of x with
+    match Lanes.lane_of x with
     | Some (v, k) when not (is_bool x) -> past dt (k * w) (vector 1 v)
     | _ -> moved dt w (general x)
 
@@ -2022,7 +2022,7 @@ module Make () : S = struct
           else Lane (vector (lanes v) x, k')
         in
         let lane x =
-          match (literal x, lane_of x) with
+          match (literal x, Lanes.lane_of x) with
           | Some v, _ -> Bits (if is_bool x then Int64.neg v else v)
           | None, Some (v, k) -> lane_at v k
           | None, None when is_loaded x && (w < 32 || is_settled (nth x 0)) ->
@@ -2035,9 +2035,9 @@ module Make () : S = struct
         in
         let x = uniform u in
         let read =
-          if is_bool u then List.filter_map lane_of (Ops.src u) else []
+          if is_bool u then List.filter_map Lanes.lane_of (Ops.src u) else []
         in
-        if x != u && Option.is_none (lane_of x) then Some (held n w x)
+        if x != u && Option.is_none (Lanes.lane_of x) then Some (held n w x)
         else if List.compare_length_with read n = 0 then
           Some (masks w (List.map mask_at read))
         else Some (gather ~anew:is_settled dt w (List.map lane (Ops.src u)))

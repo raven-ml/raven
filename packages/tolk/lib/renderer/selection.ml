@@ -192,15 +192,6 @@ let below n =
 
 let uniform x = Option.value (Lanes.uniform x) ~default:x
 
-let rec lane_of u =
-  match (op u, src u) with
-  | Op.Bitcast, [ x ]
-    when bits (dtype x) = bits (dtype u) && is_bool x = is_bool u ->
-      lane_of x
-  | Op.Index, [ v; k ] when lanes v > 1 && is_literal k ->
-      Some (v, Dtype.Value.to_int (vmax k))
-  | _ -> None
-
 type extremum = Least | Greatest
 
 let extremum u =
@@ -323,14 +314,16 @@ let rec compared_width ?(left = followed) ~in_vector u =
   | Op.Load -> if is_register (nth u 0) then None else Some 8
   | _ when compares u && not (is_bool (nth u 0)) -> Some (bits (compared u))
   | Op.Cast -> Some (bits (dtype (nth u 0)))
-  | Op.Stack -> from (Option.map fst (List.find_map lane_of (src u)))
+  | Op.Stack -> from (Option.map fst (List.find_map Lanes.lane_of (src u)))
   | _ ->
       let is_whole x = lanes x = lanes u && in_vector x in
       from (List.find_opt is_whole (src u))
 
 let mask_width ~in_vector register u =
   let fitting n = register / below ((2 * n) - 1) in
-  let vectors = if is Op.Stack u then List.filter_map lane_of (src u) else [] in
+  let vectors =
+    if is Op.Stack u then List.filter_map Lanes.lane_of (src u) else []
+  in
   let width = Option.value (compared_width ~in_vector u) ~default:32 in
   let narrowest w (v, _) = min w (fitting (lanes v)) in
   List.fold_left narrowest (min width (fitting (lanes u))) vectors

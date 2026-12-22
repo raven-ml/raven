@@ -137,10 +137,6 @@ val uniform : Ops.t -> Ops.t
 (** [uniform x] is the scalar that each lane of [x] is, if [x] is a stack of
     one, and [x] otherwise. *)
 
-val lane_of : Ops.t -> (Ops.t * int) option
-(** [lane_of u] is the vector and the place that the scalar [u] holds the bits
-    of a lane of, if it is one at a constant place. *)
-
 (** The type for what a selection by [<] gives of its two operands. *)
 type extremum =
   | Least  (** [x] where [x < y], and [y] elsewhere. *)
