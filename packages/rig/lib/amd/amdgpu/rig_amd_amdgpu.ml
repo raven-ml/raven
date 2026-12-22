@@ -278,6 +278,9 @@ type registration = {
   mutable maps : int;
 }
 
+(* What a memory is: the path's own, or another's that it maps. *)
+type kind = Own | Borrowed of registration | Peer | View
+
 (* A machine's AMD GPUs in bus order, read once, with the topology node of each
    the kernel driver holds. A GPU the driver did not hold at the last look is
    looked at again at each use: a process may start while a driver-less session
@@ -323,8 +326,8 @@ and kfd = {
          kernel driver lets a process acquire one once *)
   mutable vms : int Ids.t;
       (* the render node through which it acquired each, by GPU id *)
-  mutable event_page : (int * int * int) option;
-      (* its handle, host address and GPU, offered to KFD and never freed *)
+  mutable event_page : mem Amd.memory option;
+      (* offered to KFD and never freed *)
   mutable page_held : bool; (* KFD holds the event page *)
   mutable page_taken : bool;
       (* a CREATE_EVENT that offered the page failed where KFD may have taken
@@ -348,12 +351,12 @@ and gpu = {
   machine : Rig_pci.Machine.t; (* its machine's files, at the path's root *)
   version : int; (* KFD's, major * 1000 + minor *)
   drm : int; (* its render node *)
-  hdp : int option; (* the register whose store flushes the HDP *)
+  mutable hdp : int option; (* the register whose store flushes the HDP *)
   clock_khz : int;
   clock : int; (* its clock's reader, for the process *)
   cus : int array; (* its active compute units, as cu_bitmap lays them out *)
   cache_bytes : int option;
-  mutable doorbells : (int64 * int) option; (* the page: offset, address *)
+  mutable doorbells : int; (* the page's address, or 0 before it is mapped *)
   mutable events_mapped : bool;
   mutable stable : int;
       (* the context of [drm] that holds the stable power state for the device
@@ -365,6 +368,15 @@ and gpu = {
   faulted : string option Atomic.t;
       (* the first fault the kernel driver reported in the address space *)
   links : int list; (* the topology nodes this GPU has a link to *)
+}
+
+and mem = {
+  mutable handle : int; (* set before the path gives it, once *)
+  bytes : int;
+  at : int; (* the process's addresses, unmapped at the free *)
+  kind : kind;
+  owner : gpu; (* the GPU it was allocated for *)
+  vram : bool; (* whether it is the GPU's memory *)
 }
 
 let fresh () =
@@ -429,17 +441,6 @@ let the_kfd process ~dev =
           reraise e)
 
 (* Memory *)
-
-type kind = Own | Borrowed of registration | Peer | View
-
-type mem = {
-  mutable handle : int; (* set before the path gives it, once *)
-  bytes : int;
-  at : int; (* the process's addresses, unmapped at the free *)
-  kind : kind;
-  owner : gpu; (* the GPU it was allocated for *)
-  vram : bool; (* whether it is the GPU's memory *)
-}
 
 (* Maps or unmaps [handle] for GPU [gpu]. Raises [Unix.Unix_error], [EIO] if
    KFD did not reach the GPU: an exception made once, so that the raise
@@ -759,17 +760,19 @@ let remap_hdp fd gpu_id =
   match reserve page with
   | exception Unix.Unix_error _ -> None
   | at -> (
-      match kfd_alloc fd gpu_id at page Mmio ~writable:true with
-      | exception Unix.Unix_error _ ->
+      match
+        let mapped = Some at in
+        let handle, offset = kfd_alloc fd gpu_id at page Mmio ~writable:true in
+        (try ignore (map_file fd at page offset : int)
+         with Unix.Unix_error _ as e ->
+           quietly (fun () -> kfd_free fd handle);
+           raise e);
+        mapped
+      with
+      | mapped -> mapped
+      | exception e -> (
           unmap_mem at page;
-          None
-      | handle, offset -> (
-          match map_file fd at page offset with
-          | p -> Some p
-          | exception Unix.Unix_error _ ->
-              quietly (fun () -> kfd_free fd handle);
-              unmap_mem at page;
-              None))
+          match e with Unix.Unix_error _ -> None | e -> reraise e))
 
 (* KFD 1.14 asks a process to enable its runtime before using queues, and
    refuses a second enable as busy. *)
@@ -900,12 +903,12 @@ let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
           machine;
           version;
           drm;
-          hdp = remap_hdp fd node.gpu_id;
+          hdp = None;
           clock = clock fd node.gpu_id;
           clock_khz;
           cus;
           cache_bytes = cache_bytes ~l2_kib ~mall;
-          doorbells = None;
+          doorbells = 0;
           events_mapped = false;
           stable = 0;
           devices = 0;
@@ -915,6 +918,7 @@ let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
         }
       in
       let ok = Ok g and table = Ids.add node.gpu_id g kfd.acquired in
+      g.hdp <- remap_hdp fd node.gpu_id;
       kfd.acquired <- table;
       ok
 
@@ -929,7 +933,7 @@ let event_page_bytes = 0x8000
 
 let arm k id =
   match k.event_page with
-  | Some (_, host, _) -> store64 (host + (8 * id)) id
+  | Some m -> store64 (m.address + (8 * id)) id
   | None -> ()
 
 (* The process's event page, made with a signal event of its own, which no
@@ -952,16 +956,12 @@ let arm k id =
    the host never arms, and the GPU's sleeps may wait out their bound. *)
 let page_for fd g =
   let k = g.kfd in
-  let handle, owner =
+  if Option.is_none k.event_page then
+    k.event_page <- alloc fd g Amd.Host event_page_bytes;
+  let { handle; owner; _ } =
     match k.event_page with
-    | Some (handle, _, owner) -> (handle, owner)
-    | None -> (
-        match alloc fd g Amd.Host event_page_bytes with
-        | None -> raise (Amd.Fault "no memory for the event page")
-        | Some m ->
-            let page = Some (m.data.handle, m.address, g.node.gpu_id) in
-            k.event_page <- page;
-            (m.data.handle, g.node.gpu_id))
+    | Some m -> m.data
+    | None -> raise (Amd.Fault "no memory for the event page")
   in
   (if not k.page_held then
      let taken = k.page_taken in
@@ -975,21 +975,22 @@ let page_for fd g =
      | exception Unix.Unix_error (e, _, _) ->
          if e <> EINVAL && e <> EBUSY then k.page_taken <- true;
          fault "making the event page" e);
-  if owner <> g.node.gpu_id && not g.events_mapped then
+  if owner != g && not g.events_mapped then
     check "mapping the event page" (fun () ->
         map_gpu fd handle g.node.gpu_id true);
   g.events_mapped <- true
 
 (* A device *)
 
-(* A queue KFD made: its id, and its doorbell's host address once mapped, [0]
-   before. Each is made, with the list that holds it, before KFD's request,
-   and takes the id and the doorbell by plain stores, so that no allocation
-   or poll comes between a request and its record. *)
+(* A queue: KFD's id, [-1] before KFD makes it, its doorbell's host address once
+   mapped, [0] before, and its memory. Each is made before the first request to
+   KFD and takes the answers by plain stores, so that no allocation or poll
+   comes between a request and its record. *)
 type made = {
   mutable id : int;
   mutable bell : int;
-  mems : mem Amd.memory list;
+  mutable eop : mem Amd.memory option; (* its end-of-pipe buffer *)
+  mutable save : mem Amd.memory option; (* its context save area *)
 }
 
 type device = {
@@ -1087,70 +1088,63 @@ let save_bytes (n : Topology.node) =
 let doorbell d off =
   let g = d.gpu in
   let base = Int64.logand off (Int64.lognot 0x1fffL) in
-  let page_at =
-    match g.doorbells with
-    | Some (_, at) -> at
-    | None ->
-        let at =
-          check "mapping the doorbell page" (fun () ->
-              map_file d.fd 0 0x2000 base)
-        in
-        g.doorbells <- Some (base, at);
-        at
-  in
-  page_at + Int64.to_int (Int64.sub off base)
+  if g.doorbells = 0 then
+    g.doorbells <-
+      check "mapping the doorbell page" (fun () -> map_file d.fd 0 0x2000 base);
+  g.doorbells + Int64.to_int (Int64.sub off base)
+
+(* Gives back the memory of [q], which KFD does not hold, each by [free]. *)
+let free_queue free q =
+  Option.iter free q.eop;
+  Option.iter free q.save
 
 let queue d kind ~ring ~bytes ~read ~write =
   let compute = kind <> `Sdma in
-  let gpu_mem what n =
-    if not compute then Ok None
-    else
-      match alloc d.fd d.gpu Amd.Gpu n with
-      | Some m -> Ok (Some m)
-      | None -> Error (Amd.Lacking (strf "no GPU memory for a queue's %s" what))
-  in
-  let address = function Some (m : _ Amd.memory) -> m.address | None -> 0 in
   let node = d.gpu.node in
-  let* eop = gpu_mem "end-of-pipe buffer" eop_bytes in
-  let* save =
-    let give_back () = Option.iter (free d.fd d.gpu) eop in
-    match gpu_mem "context save area" (save_bytes node) with
-    | Ok _ as s -> s
-    | Error _ as e ->
-        give_back ();
-        e
-    | exception (Amd.Fault _ as e) ->
-        give_back ();
-        raise e
+  let q = { id = -1; bell = 0; eop = None; save = None } in
+  let give_back () = if q.id < 0 then free_queue (free d.fd d.gpu) q in
+  let address = function Some (m : _ Amd.memory) -> m.address | None -> 0 in
+  let held what m =
+    if compute && Option.is_none m then
+      Error (Amd.Lacking (strf "no GPU memory for a queue's %s" what))
+    else Ok ()
   in
-  let taken = List.filter_map Fun.id [ eop; save ] in
-  let kind : queue =
-    match kind with `Pm4 -> Pm4 | `Aql -> Aql | `Sdma -> Sdma
-  in
-  let q = { id = -1; bell = 0; mems = taken } in
-  let listed = q :: d.queues in
   match
-    kfd_queue d.fd kind node.gpu_id ring bytes (address eop)
-      (if compute then eop_bytes else 0)
-      (address save)
-      (if compute then node.cwsr else 0)
-      (if compute then node.ctl_stack else 0)
-      write read
+    if compute then q.eop <- alloc d.fd d.gpu Amd.Gpu eop_bytes;
+    let* () = held "end-of-pipe buffer" q.eop in
+    if compute then q.save <- alloc d.fd d.gpu Amd.Gpu (save_bytes node);
+    let* () = held "context save area" q.save in
+    let kind : queue =
+      match kind with `Pm4 -> Pm4 | `Aql -> Aql | `Sdma -> Sdma
+    in
+    let listed = q :: d.queues in
+    match
+      kfd_queue d.fd kind node.gpu_id ring bytes (address q.eop)
+        (if compute then eop_bytes else 0)
+        (address q.save)
+        (if compute then node.cwsr else 0)
+        (if compute then node.ctl_stack else 0)
+        write read
+    with
+    | exception Unix.Unix_error (e, _, _) ->
+        let why = strf "making a KFD queue: %s" (message e) in
+        Error (if e = ENOMEM then Amd.Lacking why else Amd.Refused why)
+    | id, doorbell_offset ->
+        (* Listed before its doorbell is mapped, so that stop destroys it. *)
+        q.id <- id;
+        d.queues <- listed;
+        q.bell <-
+          Amd.Lock.protect d.gpu.kfd.process.opening (fun () ->
+              doorbell d doorbell_offset);
+        Ok q.bell
   with
-  | exception Unix.Unix_error (e, _, _) ->
-      List.iter (free d.fd d.gpu) taken;
-      let why = strf "making a KFD queue: %s" (message e) in
-      Error (if e = ENOMEM then Amd.Lacking why else Amd.Refused why)
-  | id, doorbell_offset ->
-      (* Listed before its doorbell is mapped, so that stop destroys it. *)
-      q.id <- id;
-      d.queues <- listed;
-      let bell =
-        Amd.Lock.protect d.gpu.kfd.process.opening (fun () ->
-            doorbell d doorbell_offset)
-      in
-      q.bell <- bell;
-      Ok bell
+  | Ok _ as r -> r
+  | Error _ as r ->
+      give_back ();
+      r
+  | exception e ->
+      give_back ();
+      reraise e
 
 (* Destroys the queue whose doorbell is at [bell] and gives back its memory.
    The queue leaves the list with nothing between KFD's destroy and the store
@@ -1166,7 +1160,7 @@ let retire d bell =
       | exception Unix.Unix_error (e, _, _) ->
           fault "destroying a KFD queue" e);
       d.queues <- rest;
-      List.iter (free d.fd d.gpu) q.mems
+      free_queue (free d.fd d.gpu) q
 
 (* KFD takes a ring's size, a power of two, as 32 bits (kfd_ioctl.h, ring_size
    of kfd_ioctl_create_queue_args). *)
@@ -1353,7 +1347,7 @@ let stop d ~fault:_ =
       d.queues
   in
   let give_back m = try free d.fd d.gpu m with Amd.Fault _ -> () in
-  List.iter (fun q -> List.iter give_back q.mems) gone;
+  List.iter (free_queue give_back) gone;
   d.queues <- kept;
   if kept <> [] then `Unknown
   else begin

@@ -371,15 +371,17 @@ let test_first_open () =
   walk [ "the_kfd"; "acquire" ];
   walk [ "page_for" ]
 
-(* A later open, with one exception at each allocation of the path's making
-   of a queue: the path's stop, which the device calls on the exception,
-   destroys the queue, so the process holds none, and the GPU opens again. *)
+(* A later open, with one exception at each allocation of the path's making of a
+   queue: the path's stop, which the device calls on the exception, destroys the
+   queue, so the process holds none, nor any GPU memory made for it, and the GPU
+   opens again. *)
 let test_queue_raised () =
   needs_amdgpu ();
   again "before the walk";
   let none = Some 0 in
   equal ~msg:"the KFD queues held before the walk" (option int) none
     (S.queues ());
+  let memory = S.vram 0 in
   let rec walk n =
     let opened = ref (Error "not reached") in
     let reached =
@@ -390,6 +392,9 @@ let test_queue_raised () =
     equal
       ~msg:(strf "from allocation %d, the KFD queues held" n)
       (option int) none (S.queues ());
+    equal
+      ~msg:(strf "from allocation %d, the bytes of GPU memory held" n)
+      (option int) memory (S.vram 0);
     again (strf "from allocation %d" n);
     if reached then walk (n + 1) else n - 1
   in
