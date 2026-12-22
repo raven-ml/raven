@@ -46,6 +46,27 @@ let gguf =
                      (Nx_io_unix.load path Nx_io.Gguf.decode
                      |> Result.error_to_failure)));
              flips_load_or_fail Nx_io.Gguf.decode ~upto:300 (read path)));
+      (* 4096 float32 arrays over the same 1 MiB, at an alignment of 1 and a
+         position no float32 is mapped at: a copy of each takes 4 GiB. *)
+      test "arrays that share bytes are refused, whatever they would take"
+        (limited (fun () ->
+             let count = 4096 and extent = 1 lsl 18 in
+             let string s = le_bytes 8 (String.length s) ^ s in
+             let array i =
+               string (Printf.sprintf "%04d" i)
+               ^ le_bytes 4 1 ^ le_bytes 8 extent ^ le_bytes 4 0 ^ le_bytes 8 0
+             in
+             let header =
+               "GGUF" ^ le_bytes 4 3 ^ le_bytes 8 count ^ le_bytes 8 1
+               ^ string "general.alignment" ^ le_bytes 4 4 ^ le_bytes 4 1
+               ^ String.concat "" (List.init count array)
+             in
+             equal ~msg:"the data's position" int 1 (String.length header land 3);
+             let path =
+               Io_support.file (header ^ String.make (4 * extent) 'x')
+             in
+             fails ~path ~naming:{|"0001" is at offset 0|} (fun () ->
+                 Nx_io_unix.load path Nx_io.Gguf.decode)));
     ]
 
 let npz =

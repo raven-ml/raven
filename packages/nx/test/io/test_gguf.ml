@@ -56,17 +56,18 @@ let kv key v =
 
 let align a n = (n + a - 1) / a * a
 
-(* [laid_out ?magic ?version ?alignment ?shift kvs tensors] is a GGUF file of
+(* [laid_out ?magic ?version ?alignment ?stated kvs tensors] is a GGUF file of
    the encoded key-values [kvs] and of [tensors], each a name, a type tag, a
    logical shape and its bytes, with the position in the file of each tensor's
-   bytes. Each tensor's data starts on a multiple of [alignment], [shift] bytes
-   later, and the file ends where the last ends. *)
-let laid_out ?(magic = "GGUF") ?(version = 3) ?(alignment = 32) ?(shift = 0) kvs
+   bytes. Each tensor's data starts on the next multiple of [alignment], and the
+   file ends where the last ends. The header gives the tensors the offsets
+   [stated], by default those of their data. *)
+let laid_out ?(magic = "GGUF") ?(version = 3) ?(alignment = 32) ?stated kvs
     tensors =
   let offsets, _ =
     List.fold_left
       (fun (offsets, next) (_, _, _, data) ->
-        let off = align alignment next + shift in
+        let off = align alignment next in
         (off :: offsets, off + String.length data))
       ([], 0) tensors
   in
@@ -82,7 +83,8 @@ let laid_out ?(magic = "GGUF") ?(version = 3) ?(alignment = 32) ?(shift = 0) kvs
     ^ u64 (List.length tensors)
     ^ u64 (List.length kvs)
     ^ String.concat "" kvs
-    ^ String.concat "" (List.map2 info tensors offsets)
+    ^ String.concat ""
+        (List.map2 info tensors (Option.value stated ~default:offsets))
   in
   let data = Buffer.create 256 in
   List.iter2
@@ -96,8 +98,8 @@ let laid_out ?(magic = "GGUF") ?(version = 3) ?(alignment = 32) ?(shift = 0) kvs
     ^ Buffer.contents data,
     List.map (( + ) start) offsets )
 
-let gguf ?magic ?version ?alignment ?shift kvs tensors =
-  fst (laid_out ?magic ?version ?alignment ?shift kvs tensors)
+let gguf ?magic ?version ?alignment ?stated kvs tensors =
+  fst (laid_out ?magic ?version ?alignment ?stated kvs tensors)
 
 (* Metadata of every value type, at the bounds of each. *)
 let metadata : (string * Gguf.value) list =
@@ -127,24 +129,30 @@ let q8_0 = 8
 
 (* Tensors, each a name, a type tag, a logical shape and its bytes, with the
    dtype and the shape nx loads it at, and its type. A Q8_0 row of 64 elements
-   is two blocks of 34 bytes. *)
+   is two blocks of 34 bytes. An empty tensor has the position of the one after
+   it, or the end of the file. *)
 let gguf_tensors =
   [
     ("f32", 0, [ 2; 3 ], pattern 24 1, "float32", [| 2; 3 |], Gguf.F32);
     ("f16", 1, [ 3 ], pattern 6 2, "float16", [| 3 |], Gguf.F16);
+    ("no row", q8_0, [ 0; 64 ], "", "uint8", [| 0; 68 |], Gguf.Q8_0);
     ("q8_0", q8_0, [ 2; 64 ], pattern 136 3, "uint8", [| 2; 68 |], Gguf.Q8_0);
     ("empty", 0, [ 0; 3 ], "", "float32", [| 0; 3 |], Gguf.F32);
   ]
 
 (* [gguf_layout ?version ?alignment ?shift ()] is the file of [metadata] and
-   [gguf_tensors], and the position of each tensor's bytes. *)
-let gguf_layout ?version ?alignment ?shift () =
+   [gguf_tensors], and the position of each tensor's bytes. With an [alignment],
+   the header is longer by [shift] bytes. *)
+let gguf_layout ?version ?alignment ?(shift = 0) () =
   let kvs =
     match alignment with
     | None -> metadata
-    | Some a -> ("general.alignment", Gguf.Uint32 a) :: metadata
+    | Some a ->
+        ("general.alignment", Gguf.Uint32 a)
+        :: ("shift", String (String.make shift 'x'))
+        :: metadata
   in
-  laid_out ?version ?alignment ?shift
+  laid_out ?version ?alignment
     (List.map (fun (k, v) -> kv k v) kvs)
     (List.map
        (fun (n, tag, shape, data, _, _, _) -> (n, tag, shape, data))
@@ -260,9 +268,9 @@ let tensors =
   group "Gguf.tensors and info"
     [
       cases
-        "a tensor loads its bytes as stored, at any offset of the file, over \
-         the file's pages where the offset is a multiple of its element's size \
-         and into memory of its own elsewhere"
+        "a tensor loads its bytes as stored, at any position in the file, over \
+         the file's pages where it is a multiple of its element's size and \
+         into memory of its own elsewhere"
         ~id:(fun (v, a, s) ->
           Printf.sprintf "version %d, alignment %s, shift %d" v
             (Option.fold ~none:"default" ~some:string_of_int a)
@@ -430,29 +438,6 @@ let tensors =
                 (1 of 2)") (fun () ->
               Gguf.import (fun g -> ignore (Gguf.info "a" g, Gguf.info "b" g)) g);
           Gguf.import ~unread:(String.equal "b") (reads [ "a" ]) g);
-      test "two tensors at one position load the same bytes" (fun () ->
-          let s =
-            gguf [] [ ("a", 0, [ 1 ], "abcd"); ("b", 0, [ 1 ], "efgh") ]
-          in
-          (* b's offset, after its name, rank, extent and type. *)
-          let info = gstring "b" ^ le 1 4 ^ u64 1 ^ le 0 4 in
-          let b = Bytes.of_string s in
-          Bytes.blit_string (u64 0) 0 b
-            (byte_offset s info + String.length info)
-            8;
-          let g =
-            Nx_io_unix.load (file (Bytes.to_string b)) Nx_io.Gguf.decode
-            |> Result.error_to_failure
-          in
-          let t = Gguf.tensors g in
-          equal ~msg:"a"
-            (triple string (array int) string)
-            ("float32", [| 1 |], "abcd")
-            (stored (find t "a"));
-          equal ~msg:"b"
-            (triple string (array int) string)
-            ("float32", [| 1 |], "abcd")
-            (stored (find t "b")));
     ]
 
 let loads =
@@ -482,7 +467,6 @@ let loads =
            ("a dimension's high bit", gguf [] [ ("w", 0, [ -1 ], "abcd") ]);
            ( "dimensions whose product overflows",
              gguf [] [ ("w", 0, [ 1 lsl 40; 1 lsl 40 ], "abcd") ] );
-           ("an offset off the alignment", gguf ~shift:1 [] one);
            ( "an alignment not a power of two",
              gguf ~alignment:24 [ kv "general.alignment" (Uint32 24) ] one );
            ( "an alignment of zero",
@@ -492,6 +476,22 @@ let loads =
            ("data cut short", cut (gguf [] one) 1);
          ]
          (fun (name, bytes) -> rejects Nx_io.Gguf.decode ~name bytes));
+      cases
+        "a tensor anywhere but on the alignment past the one before fails, \
+         naming it"
+        ~id:fst
+        [
+          ( "the first after a gap",
+            ([ 32; 64 ], {|"a" is at offset 32, not at 0|}) );
+          ("the bytes of another", ([ 0; 0 ], {|"b" is at offset 0, not at 32|}));
+          ("off the alignment", ([ 0; 4 ], {|"b" is at offset 4, not at 32|}));
+          ("a gap", ([ 0; 64 ], {|"b" is at offset 64, not at 32|}));
+          ("another order", ([ 32; 0 ], {|"a" is at offset 32, not at 0|}));
+        ]
+        (fun (name, (stated, naming)) ->
+          let tensor n = (n, 0, [ 1 ], "abcd") in
+          let whole = gguf ~stated [] [ tensor "a"; tensor "b" ] in
+          rejects ~naming Nx_io.Gguf.decode ~name (whole ^ String.make 128 'x'));
     ]
 
 (* Parts *)
@@ -674,9 +674,9 @@ let joins =
          [
            ("no split key", []);
            ( "a count of 0, as in a file gguf-split merged",
-             split_keys ~tensors:4 0 0 );
+             split_keys ~tensors:(List.length plain) 0 0 );
            ( "a count of 1, as in a file gguf-split split into one part",
-             split_keys ~tensors:4 0 1 );
+             split_keys ~tensors:(List.length plain) 0 1 );
            ( "a count of 1 beside the number and the total of no file",
              [
                ("split.no", String "x");

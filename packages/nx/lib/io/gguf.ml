@@ -358,16 +358,22 @@ let layout name dtype shape =
       stored.(rank - 1) <- row / elements * bytes;
       (D.Any D.Uint8, stored, Array.fold_left ( * ) 1 stored)
 
+(* Each tensor's data starts where the data before it ends, padded to the
+   alignment, and the first's at [data_start]. ggml's reader, gguf.cpp, refuses
+   any other offset. So no two tensors share bytes, and all take no more than
+   the file. *)
 let read_tensors file ~data_start ~alignment infos =
   let file_len = B.length file in
   let by_name = Hashtbl.create (Array.length infos) in
-  let tensor (name, dtype, dims, offset) =
+  let tensor next (name, dtype, dims, offset) =
     if name = "" then Fail.malformed "a tensor has an empty name";
     if Hashtbl.mem by_name name then
       Fail.malformedf "tensor %S is named twice" name;
-    if offset mod alignment <> 0 then
-      Fail.malformedf "tensor %S is at offset %d, not a multiple of %d" name
-        offset alignment;
+    if offset <> next then
+      Fail.malformedf
+        "tensor %S is at offset %d, not at %d, the first aligned one after the \
+         data before it"
+        name offset next;
     let shape = Array.of_list (List.rev (Array.to_list dims)) in
     let check shape =
       Option.iter
@@ -382,10 +388,11 @@ let read_tensors file ~data_start ~alignment infos =
     let b = B.view file ~first:(data_start + offset) ~length:len in
     let layout = Nx_array.Layout.contiguous (Iarray.of_array stored) in
     Hashtbl.add by_name name { dtype; shape };
-    (name, Storage.value ~big:false b dt layout)
+    let next = (offset + len + alignment - 1) / alignment * alignment in
+    (next, (name, Storage.value ~big:false b dt layout))
   in
-  let tensors = Archive.of_list (List.map tensor (Array.to_list infos)) in
-  (tensors, by_name)
+  let _, tensors = List.fold_left_map tensor 0 (Array.to_list infos) in
+  (Archive.of_list tensors, by_name)
 
 let read name file =
   let file_len = B.length file in

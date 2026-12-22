@@ -63,12 +63,16 @@
     entry once. An entry whose stated CRC-32 is 0 is read unchecked, since
     PyTorch states 0 when told to compute none.
 
-    {b Large files.} A small file may hold large arrays, compressed or, in HDF5,
-    never written. {!Npz.nbytes}, {!Image.nbytes}, {!Tiff.nbytes} and
-    {!Hdf5.nbytes} give their bytes without decoding them, so that a program can
-    refuse a file first. An audio file holds {!Audio.length} times
-    {!Audio.channels} samples, of at most 8 bytes each. The arrays of an npy,
-    SafeTensors or GGUF file take no more bytes than the file.
+    {b Large files.} A small file may hold large arrays: compressed, in HDF5
+    never written, or in a PyTorch checkpoint of repeated elements.
+    {!Npz.nbytes}, {!Image.nbytes}, {!Tiff.nbytes} and {!Hdf5.nbytes} give their
+    bytes without decoding them, so that a program can refuse a file first. An
+    audio file holds {!Audio.length} times {!Audio.channels} samples, of at most
+    8 bytes each, and a text file at most one element a byte. The arrays of an
+    npy, SafeTensors or GGUF file take no more bytes than the file. The storages
+    of a PyTorch checkpoint, which its tensors share, take at most 1032 times
+    the file's bytes. A tensor may repeat its storage's elements, so a copy of
+    it may take far more: its {!Nx.nbytes}.
 
     A read of a TIFF or HDF5 file decompresses each chunk whole, so it also
     holds a chunk and up to a second copy of it. A chunk may be larger than the
@@ -671,9 +675,10 @@ module Gguf : sig
 
   val decode : name:string -> Rig.Buffer.t -> (t, string) result
   (** [decode ~name b] is the contents of the GGUF file of bytes [b]. The file's
-      {e alignment} is its [general.alignment], or 32 without one. Each array's
-      data may start at any multiple of the alignment within the data after the
-      header, so two arrays may share bytes or leave bytes between them.
+      {e alignment} is its [general.alignment], or 32 without one. The arrays'
+      data follow the header in the order it lists them, each at the first
+      multiple of the alignment at or after the end of the one before, so no two
+      arrays share bytes.
 
       It is [Error] as {!section-errors} states, and:
       - if the file does not start with the GGUF magic, its version is not 2 or
@@ -682,8 +687,8 @@ module Gguf : sig
         twice;
       - if its [general.alignment] is not a [uint32] power of two;
       - if it gives an array an empty name, a type this function does not know,
-        a row that is not a whole number of blocks, or a position that is not a
-        multiple of the alignment;
+        a row that is not a whole number of blocks, or a position other than the
+        one stated above;
       - if the file ends before an array's data. *)
 
   val join : t list -> (t, string) result
