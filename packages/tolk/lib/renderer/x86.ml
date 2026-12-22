@@ -1998,10 +1998,21 @@ module Make () : S = struct
         let w = if n = 1 then max 32 w else w in
         Some (choice dt w n u)
     | Op.Stack ->
+        (* A lane of [v] is the low lane of [w] bits of the wider one it is
+           narrowed from. *)
+        let lane_at v k =
+          match Ops.src v with
+          | [ x ]
+            when is Op.Cast v
+                 && List.for_all Dtype.is_int [ dtype v; dtype x ]
+                 && bits (dtype x) > w ->
+              Lane (vector (lanes v) x, k * (bits (dtype x) / w))
+          | _ -> Lane (held (lanes v) w v, k)
+        in
         let lane x =
           match (literal x, lane_of x) with
           | Some v, _ -> Bits (if is_bool x then Int64.neg v else v)
-          | None, Some (v, k) -> Lane (held (lanes v) w v, k)
+          | None, Some (v, k) -> lane_at v k
           | None, None when is_loaded x && (w < 32 || is_settled (nth x 0)) ->
               Scalar x
           | None, None -> Lane (held 1 w x, 0)

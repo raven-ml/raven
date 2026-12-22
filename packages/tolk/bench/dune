@@ -71,10 +71,11 @@
 ; 1024 float32 sines computed in float64, in two halves and past 640 lines,
 ; invert_permutation the inverse of 64 int32 positions, each found among all,
 ; first_row 4 int64 values in the first of rows of zeros, squared_norms the
-; squared norms of 10000 pairs of float64 values, take_or_own 1000 int32
-; values, each its own or, by a flag, the one at a stored position, row_sums
-; the sums of rows of 32 float32 values, sum_of_matmuls the sum of two products
-; of float32 matrices, choose_by_flag one of two float64 matrices by one stored
+; squared norms of 10000 pairs of float64 values, first_places the first place
+; of each of 160 int64 numbers among 64 stored, take_or_own 1000 int32 values,
+; each its own or, by a flag, the one at a stored position, row_sums the sums
+; of rows of 32 float32 values, sum_of_matmuls the sum of two products of
+; float32 matrices, choose_by_flag one of two float64 matrices by one stored
 ; flag, log_prob_or_inf the log densities of 32 rows of 8 float64 values, or
 ; -inf where a value of the row or a stored flag says so, tanh_4096 of 4096
 ; float32 values, wrapped_axpy 31 float64 sums with multiples of a ring's
@@ -124,6 +125,7 @@
    invert_permutation.graph
    first_row.graph
    squared_norms.graph
+   first_places.graph
    take_or_own.graph
    row_sums.graph
    sum_of_matmuls.graph
