@@ -11,8 +11,7 @@ dune exec contrib/hvel/examples/01-hand-camera/main.exe
   `room_of_hand`, `hand_of_camera`, `camera_of_part`. The chain is
   `room_of_part`, whose `Motion.translation` is the part's place.
 - The second line is the same three motions with two exchanged. It is 15 cm
-  from the part, and nothing in the numbers says so. The names in the program
-  do.
+  from the part. Only the names in the program show the mistake.
 - `Motion.inverse room_of_hand` is `hand_of_room`. Before `room_of_next` in a
   chain it gives `hand_of_next`, the same pose seen from the hand. The hand's z
   axis points down, so a move down of 32 cm is positive there.
