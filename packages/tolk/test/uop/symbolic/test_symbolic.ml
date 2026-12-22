@@ -590,6 +590,24 @@ let idle_stores =
             (rewrite (Ops.after f [ idle [ stored ] ]));
           equal uop (Ops.end_ store [ i ])
             (rewrite (Ops.end_ (idle [ stored ]) [ i ])));
+      test "nothing follows a group of them" (fun () ->
+          let idles = Ops.group [ idle [ read ]; idle [ i ] ] in
+          equal uop (Ops.v Op.Noop) (rewrite (Ops.end_ idles [ i ]));
+          equal uop f (rewrite (Ops.after f [ idles ]));
+          equal uop (raw Sink [ last ]) (rewrite (raw Sink [ idles; last ]));
+          equal uop (Ops.after f [ store ])
+            (rewrite (Ops.after f [ idle [ idles; store ] ])));
+      test "a group left with a loop alone is nothing" (fun () ->
+          let left = raw After [ raw Stack []; i ] in
+          equal uop (Ops.v Op.Noop) (rewrite (Ops.end_ left [ i ]));
+          equal uop f (rewrite (Ops.after f [ left ])));
+      test "a group of effects stays whole" (fun () ->
+          let whole = raw Sink [ Ops.group [ store; last ] ] in
+          equal uop whole (rewrite whole));
+      test "nothing follows one at a place that reads a variable" (fun () ->
+          let at = Ops.index out [ var "v" 0 7 ] in
+          equal uop f (rewrite (Ops.after f [ idle [ at ] ]));
+          equal uop (Ops.v Op.Noop) (rewrite (Ops.end_ (idle [ at ]) [ i ])));
       test "a loop starts after what it names" (fun () ->
           let loop = Ops.range ~dtype:Void (Sym (idle [ read ])) [ 1 ] in
           equal uop loop (rewrite loop));

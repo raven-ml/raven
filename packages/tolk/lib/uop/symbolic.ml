@@ -307,7 +307,7 @@ let pm_simplify_valid =
 
 (* The effects that [u] is or waits for, the last of each chain. *)
 let effects u =
-  let silent = Op.Set.of_list [ Op.Range; Op.Noop; Op.After ] in
+  let silent = Op.Set.of_list [ Op.Range; Op.Noop; Op.Stack; Op.After ] in
   let seen = Tbl.create 16 and found = ref [] in
   let rec visit u =
     if not (Tbl.mem seen u) then begin
@@ -322,11 +322,20 @@ let effects u =
   visit u;
   List.rev !found
 
-(* What runs before a store that writes nothing, or else [y]. *)
+(* Whether [u] does nothing: a no-op, or the group of no effects. *)
+let is_nothing u =
+  match (op u, src u) with Op.Noop, _ | Op.Stack, [] -> true | _ -> false
+
+(* What runs before a store that writes nothing, or else [y]. A group that has
+   an effect is no such store and stays whole, with all it waits for. *)
 let before_idle y =
-  if op y = Op.Noop then []
-  else if op y <> Op.After || op (nth y 0) <> Op.Noop then [ y ]
-  else match effects y with [] -> [] | es -> [ group es ]
+  let idle = is_nothing y || (op y = Op.After && is_nothing (nth y 0)) in
+  if not idle then [ y ]
+  else
+    match effects y with
+    | [] -> []
+    | _ when is_group y -> [ y ]
+    | es -> [ group es ]
 
 let pm_idle_stores =
   let x = Upat.v ~op:(Op.Set.of_list [ Op.Sink; Op.End; Op.After ]) ~name:"x" in
