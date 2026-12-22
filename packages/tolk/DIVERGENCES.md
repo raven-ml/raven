@@ -12087,19 +12087,22 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `codegen/decomp/op.py`, `fast_idiv`, which leaves a dividend that
   can be negative to the compiler after it.
-- **tolk:** `Decomp_op.fast_idiv`.
+- **tolk:** `Decomp_op.fast_idiv`, `Decomp_op.late_patterns`.
 - **Differs:** a dividend that can be negative is multiplied as it is where 32
   bits, or its type if wider, hold the product, and the quotient of a negative
-  dividend, which the shift rounds down, gains one. Elsewhere, and by a power of
-  two, it is its magnitude, divided in the unsigned type of its width, with its
-  sign. An int64 of any magnitude is still divided by the instruction that
-  divides.
+  dividend, which the shift rounds down, gains one. Elsewhere it is its
+  magnitude, divided in the unsigned type of its width, with its sign. An int64
+  of any magnitude is still divided by the instruction that divides. A remainder
+  by a power of two is the low bits of the dividend, biased as its quotient
+  biases it, less the bias. The bias is chosen in the dividend's type, where
+  tinygrad chooses it between weak constants, which int32 computes.
 - **Reason:** (d): D553's. In `bench/bench_tolk.ml`, `x86/remainder_100_i8`
   times the product and `x86/remainder_200` the magnitude. An int8 multiplied in
   int16 is faster on x86-64 and up to 1.3 times slower on an NVIDIA GPU, so one
   width serves every target.
 - **Pinned by:** the Decomp_op suite, `fast_idiv x d rounds a dividend of any
-  sign towards zero` and `fast_idiv divides every int8 by every positive one`;
+  sign towards zero`, `fast_idiv divides every int8 by every positive one` and
+  `a remainder by a power of two is low bits, at every int8`;
   the Selection suite, the operations named `TRUNCDIV by …`; the Codegen suite's
   `idiv_fast` kernels.
 

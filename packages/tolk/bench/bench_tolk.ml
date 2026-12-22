@@ -293,11 +293,13 @@ let lorenz =
 
 (* Host kernels *)
 
-(* An element of a buffer a host's kernel reads. The dividends of remainder_200
-   and remainder_100_i8 are of either sign, and some are past the divisor. *)
+(* An element of a buffer a host's kernel reads. The dividends of remainder_200,
+   remainder_16 and remainder_100_i8 are of either sign, and some are past the
+   divisor. *)
 let host_element kernel dt n i : Dtype.value =
   match kernel with
-  | "remainder_200" -> `Int (Bigint.of_int ((i * 7919 mod 100003) - 50001))
+  | "remainder_200" | "remainder_16" ->
+      `Int (Bigint.of_int ((i * 7919 mod 100003) - 50001))
   | "remainder_100_i8" -> `Int (Bigint.of_int ((i * 37 mod 256) - 128))
   | _ -> element dt n i
 
@@ -351,6 +353,7 @@ let instruction_kernels =
     "decode_2_bits";
     "remainder_3";
     "remainder_200";
+    "remainder_16";
     "remainder_100_i8";
     "most_201";
     "rolled_rows";

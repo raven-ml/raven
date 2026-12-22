@@ -414,6 +414,7 @@ let computations =
           Cmpeq;
         ];
       on Dtype.[ Int32; Uint32 ] (by_constant Xor 0x12345678);
+      on Dtype.[ Int64; Uint64 ] (by_constant Shl 40);
       List.concat_map
         (fun op ->
           List.concat_map (fun dt -> on (divisors dt) (by_divisor op dt)) ints)

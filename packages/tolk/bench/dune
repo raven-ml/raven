@@ -62,7 +62,8 @@
 ; NaN everywhere, by a flag, decode_2_bits a product by a matrix whose
 ; blocks of bytes hold weights of 2 bits and their scales, remainder_3 which of
 ; 3 values 255 remainders by 3 are, remainder_200 the remainders by 200 of 4096
-; int32 values of any sign, remainder_100_i8 those by 100 of 4096 int8 values,
+; int32 values of any sign, remainder_16 those by 16, remainder_100_i8 the
+; remainders by 100 of 4096 int8 values,
 ; most_201 the greatest of 201 int32 values,
 ; rolled_rows a complex product of rows read from their second value on,
 ; complex_rows one of rows apart, masked_take 4096 positions masked to a size
@@ -122,6 +123,7 @@
    decode_2_bits.graph
    remainder_3.graph
    remainder_200.graph
+   remainder_16.graph
    remainder_100_i8.graph
    most_201.graph
    rolled_rows.graph

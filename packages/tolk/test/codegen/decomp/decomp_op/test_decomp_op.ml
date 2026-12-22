@@ -773,7 +773,7 @@ let late_graphs =
     ]
 
 (* A truncating division or remainder by a positive constant, of a dividend of
-   any integer type and range, lowered with Shr and fast_idiv. *)
+   any integer type and range, lowered with Shr, And and fast_idiv. *)
 let trunc_case =
   let open Gen in
   let* dt = of_list ~pp:Dtype.pp integers in
@@ -820,14 +820,48 @@ let truncations_keep_values =
           [ Ops.const (`Int d) ]
       in
       let renderer = if narrow then nothing else everything in
-      let r = late_with ~disable_fast_idiv:false ~renderer (ops [ Shr ]) e in
+      let r =
+        late_with ~disable_fast_idiv:false ~renderer (ops [ Shr; And ]) e
+      in
       cover "a shift alone" (has Shr r && not (has Mul r));
+      cover "low bits" (has And r && not (has Where r));
+      cover "low bits of a dividend that can be negative"
+        (has And r && has Where r);
       cover "a product and a shift" (has Shr r && has Mul r);
       cover "widened" (has Cast r);
       cover "kept" (has Truncdiv r || has Truncmod r);
       equal const
         (`Int (if remainder then Bigint.rem a d else Bigint.div a d))
         (at [ ("a", `Int a) ] r))
+
+(* The remainder by each power of two of every int8, and of those that are not
+   negative: the low bits, which no product, shift or division computes. That of
+   dividends below the power is the dividend. *)
+let remainders_of_every_int8 =
+  test "a remainder by a power of two is low bits, at every int8" (fun () ->
+      let lower =
+        late_with ~disable_fast_idiv:false (ops [ Shr; And; Neg; Sub ])
+      in
+      let law least most d =
+        let x = v ~dtype:Int8 "x" least most in
+        let r = lower (Ops.alu x Truncmod [ Ops.int d ]) in
+        if most < d then equal Uops.uop x r;
+        List.iter
+          (fun op -> equal ~msg:(Op.name op) bool false (has op r))
+          Op.[ Mul; Shr; Truncdiv; Truncmod ];
+        for n = least to most do
+          equal const
+            ~msg:(Printf.sprintf "%d rem %d" n d)
+            (i (n mod d))
+            (at [ ("x", i n) ] r)
+        done
+      in
+      List.iter
+        (fun d ->
+          law (-128) 127 d;
+          law 0 127 d;
+          law (1 - d) (d - 1) d)
+        [ 2; 4; 8; 16; 32; 64 ])
 
 (* The integer expressions the other late rules rewrite, over x, y and z of [dt]
    in [lo, hi]. *)
@@ -1374,6 +1408,7 @@ let late =
     [
       group "rewrite each graph as its golden states" late_graphs;
       truncations_keep_values;
+      remainders_of_every_int8;
       late_rules_keep_values;
       unsigned_negations_keep_values;
       signed_negations_keep_values;

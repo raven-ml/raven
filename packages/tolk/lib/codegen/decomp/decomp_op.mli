@@ -91,6 +91,11 @@ val late_patterns :
       two, read in the integer's type, to a right shift, rounding negative
       dividends up first; and, unless [disable_fast_idiv], a truncating division
       or remainder by any other constant with {!fast_idiv} where it applies;
+    - unless [disable_fast_idiv], a truncating remainder of an integer [x] by
+      such a power [c] to the low bits [x land (c - 1)] if [ops] has {!Op.And},
+      and where [x] can be negative to [((x + b) land (c - 1)) - b], [b] being
+      what a division adds: [c - 1] for a negative [x], else [0]. Where no [x]
+      reaches [c], it is [x];
     - multiplications by [-1] to {!Op.Neg}, and additions of a negation to
       {!Op.Sub}, if [ops] has them;
     - if [ops] has {!Op.Cmplt}, negated comparisons of integers with constants

@@ -193,6 +193,20 @@ let power_of_two reading x c =
 let shift_of reading x c =
   match power_of_two reading x c with Some v when v > 0 -> Some v | _ -> None
 
+(* What [x] gains so that a quotient by [c], a power of two, that rounds down
+   rounds towards zero: [c - 1] where [x] is negative. [None] if it never is. A
+   choice of weak constants is made in int32, which costs a compiler nothing;
+   where [in_type], it is made in [x]'s type, so that no lane is widened. *)
+let bias ~in_type x c =
+  let number u = if in_type then cast u (dtype x) else u in
+  if Dtype.Value.(vmin x >= of_int 0) then None
+  else Some (where O.(x < int 0) (number O.(c - int 1)) (number (int 0)))
+
+(* Whether [x] divided by [c] is zero, so that the remainder is [x]. *)
+let is_below x c =
+  let q = alu x Truncdiv [ c ] in
+  Dtype.Value.(vmin q >= of_int 0 && vmax q <= of_int 0)
+
 let rule = Pattern_matcher.rule
 
 (* [rules] where [cond] holds, and otherwise none. *)
@@ -394,6 +408,7 @@ let late_patterns ~disable_fast_idiv ops =
   let int_value u = match value u with `Int z -> Some z | _ -> None in
   let fast ctx m = Option.bind (int_value (m "d")) (fast_idiv ctx (m "x")) in
   let boolean name = var ~dtype:[ Bool ] name in
+  let bias = bias ~in_type:(not disable_fast_idiv) in
   Pattern_matcher.v (fun () ->
       List.concat
         [
@@ -432,6 +447,21 @@ let late_patterns ~disable_fast_idiv ops =
                     (fun v -> O.(m "x" lsl int v))
                     (shift_of `Product (m "x") (m "c")));
             ];
+          only
+            ((not disable_fast_idiv) && has And)
+            [
+              rule (cmod x_int c) (fun m ->
+                  let x = m "x" and c = m "c" in
+                  let low x = O.(x land (c - int 1)) in
+                  let remainder _ =
+                    if is_below x c then x
+                    else
+                      match bias x c with
+                      | None -> low x
+                      | Some b -> O.(low (x + b) - b)
+                  in
+                  Option.map remainder (shift_of `Quotient x c));
+            ];
           only (has Shr)
             (List.concat
                [
@@ -445,15 +475,9 @@ let late_patterns ~disable_fast_idiv ops =
                    rule (cdiv x_int c) (fun m ->
                        Option.map
                          (fun v ->
-                           let x = m "x" in
-                           let below =
-                             where O.(x < int 0) O.(m "c" - int 1) (int 0)
-                           in
-                           let x =
-                             if Dtype.Value.(vmin x >= of_int 0) then x
-                             else O.(x + below)
-                           in
-                           O.(x lsr int v))
+                           match bias (m "x") (m "c") with
+                           | None -> O.(m "x" lsr int v)
+                           | Some b -> O.((m "x" + b) lsr int v))
                          (shift_of `Quotient (m "x") (m "c")));
                  ];
                  only (not disable_fast_idiv)

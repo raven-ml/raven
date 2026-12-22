@@ -17,7 +17,7 @@
 # pending: wall_time of launch/cuda/alike-64, launch/cuda/products-16 and launch/cuda/compile-256, to record on a quiet machine
 # pending: wall_time of lanes/heun-64, to record on a quiet machine
 # pending: wall_time of every x86/ row, to record on a quiet machine
-# pending: wall_time of host/scatter_add, host/scatter_rows, host/store_mask, host/binary_search, host/remainder_200 and host/remainder_100_i8, to record on a quiet machine
+# pending: wall_time of host/scatter_add, host/scatter_rows, host/store_mask, host/binary_search, host/remainder_200, host/remainder_16 and host/remainder_100_i8, to record on a quiet machine
 # pending: chains/lower-divisions and chains/lower-divisions-fresh, to record on a quiet machine
 
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=20	1.206e+07	1.199e+07 1.200e+07 1.201e+07 1.201e+07 1.202e+07 1.202e+07 1.203e+07 1.204e+07 1.204e+07 1.205e+07 1.206e+07 1.206e+07 1.207e+07 1.209e+07 1.210e+07 1.210e+07 1.210e+07 1.211e+07 1.212e+07 1.213e+07
@@ -222,7 +222,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of lanes/heun-64, to record on a quiet machine
 # pending: wall_time of every x86/ row, to record on a quiet machine
-# pending: wall_time of host/scatter_add, host/scatter_rows, host/store_mask, host/binary_search, host/remainder_200 and host/remainder_100_i8, to record on a quiet machine
+# pending: wall_time of host/scatter_add, host/scatter_rows, host/store_mask, host/binary_search, host/remainder_200, host/remainder_16 and host/remainder_100_i8, to record on a quiet machine
 # pending: wall_time of chains/lower-divisions, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh under load 55.6 on 14 cores
 
