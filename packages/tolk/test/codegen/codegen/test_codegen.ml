@@ -10459,6 +10459,33 @@ let keeps_a_shrunk_loop () =
   equal (option sint) (Some (Int 4)) (split_of prg);
   equal int ~msg:"selections" 0 (count Where (Ops.src (Ops.nth prg 1)))
 
+(* [out[p[i]] = max(not (i / 100), y[i])] over 67 elements: in instructions, a
+   block of eight vectors of 8 lanes and one of the 3 elements left over, whose
+   positions are read after the vectors. Past the first block [y] holds no
+   vector. *)
+let splits_a_store_at_read_positions () =
+  let n = 67 in
+  let ints f = Array.init n (fun i -> `Int (Bigint.of_int (f i))) in
+  let param slot dt = Shape.param ~shape:[ Int n ] slot dt in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot dt = Ops.index (param slot dt) [ i ] in
+  let hundred = Ops.int ~dtype:Uint64 100 in
+  let quotient = Ops.alu (Ops.cast i Uint64) Truncdiv [ hundred ] in
+  let greatest = Ops.const ~dtype:Uint64 (Dtype.max Uint64 :> Dtype.const) in
+  let value = Ops.alu (Ops.alu quotient Xor [ greatest ]) Max [ at 2 Uint64 ] in
+  let place = Ops.load (at 1 Int64) [] in
+  let k =
+    Ops.sink ~kernel:(Ops.kernel_info ())
+      [
+        Ops.end_ (Ops.store (Ops.index (param 0 Uint64) [ place ]) value) [ i ];
+      ]
+  in
+  let buffers = [ (1, ints (fun i -> i * 2 mod n)); (2, ints Fun.id) ] in
+  let prg = Codegen.to_program k (Run.instructions ()) in
+  equal (array Dtypes.value)
+    (Array.make n (Dtype.max Uint64))
+    (List.assoc 0 (Run.on_host prg buffers))
+
 (* An index of a buffer of 2^25 elements, past the 2^31 / 127 a block count of
    up to 127 would multiply, stays 32 bits wide. *)
 let keeps_narrow_indices () =
@@ -10541,6 +10568,8 @@ let blocks =
       test "a serial loop is never split" leaves_a_serial_loop;
       test "a loop shrunk by its guard splits at its shrunk end, unguarded"
         keeps_a_shrunk_loop;
+      test "a loop of vectors that stores at positions it reads splits"
+        splits_a_store_at_read_positions;
       test "a split loop of 2^25 iterations keeps 32-bit indices"
         keeps_narrow_indices;
       test "a split loop's estimates count its whole loop past 2^31"

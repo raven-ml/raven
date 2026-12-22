@@ -130,6 +130,19 @@ and condition at depth =
 
 type kernel = { sink : Ops.t; buffers : (int * Dtype.value array) list }
 
+(* Small integers in each buffer of [sink]. *)
+let filled sink =
+  let params = List.filter (Ops.is Op.Param) (Ops.toposort ~calls:Skip sink) in
+  let elements u =
+    let dt = Ops.dtype u in
+    let low, high = if Dtype.is_unsigned dt then (0, 18) else (-6, 18) in
+    let elements =
+      array ~size:(Gen.constant (Shape.max_numel u)) (int_range low high)
+    in
+    map (fun a -> ((Ops.param_arg_of u).slot, Array.map (of_int dt) a)) elements
+  in
+  all (List.map elements params)
+
 let kernel =
   let* rows = int_range 1 4 in
   let* width = of_list [ 1; 2; 3; 5; 7; 8; 9; 16; 17; 33 ] in
@@ -192,17 +205,43 @@ let kernel =
       ~kernel:(Ops.kernel_info ~name:"drawn" ())
       [ Ops.end_ (Ops.group stores) [ i; j ] ]
   in
-  let params = List.filter (Ops.is Op.Param) (Ops.toposort ~calls:Skip sink) in
-  let filled u =
-    let dt = Ops.dtype u in
-    let low, high = if Dtype.is_unsigned dt then (0, 18) else (-6, 18) in
-    let elements =
-      array ~size:(Gen.constant (Shape.max_numel u)) (int_range low high)
-    in
-    map (fun a -> ((Ops.param_arg_of u).slot, Array.map (of_int dt) a)) elements
-  in
-  let+ buffers = all (List.map filled params) in
+  let+ buffers = filled sink in
   { sink; buffers }
+
+(* A kernel of one row stores integers in an order that it reads. Half the rows
+   are longer than eight vectors by less than one, which leaves a loop of whole
+   vectors no trip past the eighth. Half the values are compared with a quotient
+   of the count that is constant over many trips. *)
+let positions = outputs + (List.length sizes * List.length types)
+
+let scattered =
+  let* dt = of_list Dtype.ints in
+  let past_eight_vectors =
+    let* lanes = of_list [ 4; 8; 16 ] in
+    map (fun left -> (8 * lanes) + left) (int_range 1 (lanes - 1))
+  in
+  let* n = one_of [ int_range 1 200; past_eight_vectors ] in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let length = function Table -> 13 | _ -> n in
+  let at = { length; places = [ (Rows, i) ]; own = [] } in
+  let compared =
+    let+ d = of_list [ 7; 64; 100 ] and+ negated = bool and+ y = leaf at dt in
+    let count = Ops.cast i dt in
+    let q = alu Truncdiv count [ like count d ] in
+    alu Max (if negated then alu Xor q [ like q (-1) ] else q) [ y ]
+  in
+  let* v = one_of [ compared; bind (int_range 1 3) (fun d -> value at d dt) ] in
+  let place = Ops.load (Ops.index (buffer positions Int64 n) [ i ]) [] in
+  let store = Ops.store (Ops.index (buffer 0 dt n) [ place ]) v in
+  let sink =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"scattered" ())
+      [ Ops.end_ store [ i ] ]
+  in
+  let+ buffers = filled sink and+ order = permutation (List.init n Fun.id) in
+  let order = Array.of_list (List.map (of_int Dtype.Int64) order) in
+  let others = List.remove_assoc positions buffers in
+  { sink; buffers = (positions, order) :: others }
 
 let pp ppf k = Format.pp_print_string ppf (Uir.render ~color:false k.sink)
 
@@ -231,4 +270,8 @@ let () =
        [
          prop "a kernel writes what the interpreter computes" ~count:300
            (with_pp pp kernel) writes_what_it_computes;
+         prop
+           "a kernel that stores in an order it reads writes what the \
+            interpreter computes"
+           ~count:300 (with_pp pp scattered) writes_what_it_computes;
        ])
