@@ -87,19 +87,45 @@ let st buf i v = Ops.store (Ops.index buf [ i ]) v
    elsewhere, where it reads nothing. *)
 let ld_gated buf i c = Ops.load (Ops.index buf [ Ops.where c i Ops.invalid ]) []
 let range ty bound id = Ops.range ~axis_type:ty bound [ id ]
+
+(* A kernel's loops: [loops ()] makes one of as many trips as it is given, of an
+   identity past those of the kernel's launch, which are below [launch_ranges],
+   and of every loop made before it. Each kernel makes one, so that a call
+   builds the same kernel each time. *)
+let launch_ranges = 7
+
+let loops () =
+  let made = ref 0 in
+  fun trips ->
+    let id = launch_ranges + !made in
+    incr made;
+    range Loop trips id
+
+(* [by_trips loop] is [loop] that makes one loop of each count of trips: what is
+   reduced over one count shares it. *)
+let by_trips loop =
+  let made = Ops.Tbl.create 2 in
+  fun trips ->
+    match Ops.Tbl.find_opt made trips with
+    | Some r -> r
+    | None ->
+        let r = loop (Ops.Sym trips) in
+        Ops.Tbl.add made trips r;
+        r
+
 let weak u = Ops.cast u Weak_int
 let ( &&: ) = Ops.bitwise_and
 let fl dt x = Ops.float ~dtype:dt x
 let i64 u = Ops.cast u Int64
 
-(* [guard ~outer id c body] runs [body inside] where [c] holds, [c] the
-   same for every thread of a workgroup: a loop of [c]'s trips, [0] or [1]
-   ({!Tolk.Op.Range}). [inside buf] is [buf] read or written in it, within
-   the guard [outer] reads it through: every buffer the body touches is read
-   through [inside], so that no effect or load of the body runs outside the
-   loop, where a skipped tile would run it. *)
-let guard ?(outer = Fun.id) id c body =
-  let g = range Loop (Sym (weak c)) id in
+(* [guard ~outer loop c body] runs [body inside] where [c] holds, [c] the same
+   for every thread of a workgroup: a loop of [c]'s trips, [0] or [1]
+   ({!Tolk.Op.Range}). [inside buf] is [buf] read or written in it, within the
+   guard [outer] reads it through: every buffer the body touches is read through
+   [inside], so that no effect or load of the body runs outside the loop, where
+   a skipped tile would run it. *)
+let guard ?(outer = Fun.id) loop c body =
+  let g = loop (Ops.Sym (weak c)) in
   let inside buf = Ops.after (outer buf) [ g ] in
   Ops.end_ (body inside) [ g ]
 
@@ -119,9 +145,6 @@ let slot_vote = 108
 let slot_seen = 109
 let slot_votes = 116
 
-(* The range id of the loop over a vote's warps ({!vote}). *)
-let id_votes = 250
-
 (* Arguments
 
    A kernel takes, in slot order: [o], [lse], [q], [k], [v], the page table
@@ -138,6 +161,9 @@ type args = {
   len : Ops.t option;
   start : Ops.t option;
   caps : Ops.t array;
+  loop : Ops.sint -> Ops.t;  (** The kernel's {!loops}. *)
+  queries : Ops.t -> Ops.t;
+      (** The loops over a tile's queries, one of each count ({!classes}). *)
 }
 
 (* The head of [rest] where [present], and what follows it. *)
@@ -154,6 +180,7 @@ let args a xs =
       let rows, rest = next by_rows rest in
       let len, rest = next a.lengths rest in
       let start, rest = next a.starts rest in
+      let loop = loops () in
       {
         o;
         lse;
@@ -165,6 +192,8 @@ let args a xs =
         len;
         start;
         caps = Array.of_list rest;
+        loop;
+        queries = by_trips loop;
       }
   | _ -> invalid_arg "Lower_attention: arguments"
 
@@ -318,10 +347,6 @@ let score ?reads a x ~inside ~b ~row ~key ~seen raw =
   let outs = outputs a (operands a x ~inside ~b ~row ~key ~ok:reads raw) in
   (base2 a ~seen outs, kept outs)
 
-(* The first range id of the tile classes' reduces over a capture's
-   queries, two a capture, past the kernels' own ids. *)
-let slot_cap_range = 300
-
 (* An integer dtype of whole bytes, whose order a bitwise not reverses. *)
 let integer (D.Any dt) =
   (D.is D.Signed dt || D.is D.Unsigned dt) && D.bits dt >= 8
@@ -386,16 +411,12 @@ let classes a x ~inside ~b ~kh ~rows:(r0, r1) ~keys:(k0, k1) =
                 Ops.bitwise_xor u
                   (Ops.const ~dtype:(Ops.dtype u) (`Int Bigint.minus_one))
               in
-              let greatest id f =
-                let t = range Loop (Sym n) id in
+              let greatest f =
+                let t = x.queries n in
                 let v = ld (inside x.caps.(c)) (at + ((t0 + t) * int (st 1))) in
                 Ops.reduce (f v) Max [ t ]
               in
-              let id = Stdlib.(slot_cap_range + (2 * c)) in
-              [
-                [ not (greatest id not) ];
-                [ greatest Stdlib.(id + 1) Fun.id ];
-              ]
+              [ [ not (greatest not) ]; [ greatest Fun.id ] ]
             else
               let lo, hi = bounds l.dt in
               [ consts l.dt lo; consts l.dt hi ])
@@ -424,15 +445,15 @@ let classes a x ~inside ~b ~kh ~rows:(r0, r1) ~keys:(k0, k1) =
       in
       Some (Ops.logical_not (truth outs.(1)), truth outs.(0))
 
-(* [vote ~inside ~over seen] is whether a pair of [seen], a thread's, is visible
-   to some thread of the ranges [over], each with its count, [[]] for the thread
-   alone, read inside the guard of a tile of unknown class. tolk stages a reduce
-   through workgroup memory, a cell a thread, which each thread then reads
-   whole: over [[warp; lane]] every thread's cell, 256 a thread at 8 CUDA warps.
-   So the warps' vote reduces over the lanes, then the first lane of each warp
-   stores its warp's in a cell of its own, which each thread reads: 40 cells at
-   8 CUDA warps. *)
-let vote ~inside ~over seen =
+(* [vote ~loop ~inside ~over seen] is whether a pair of [seen], a thread's, is
+   visible to some thread of the ranges [over], each with its count, [[]] for
+   the thread alone, read inside the guard of a tile of unknown class. tolk
+   stages a reduce through workgroup memory, a cell a thread, which each thread
+   then reads whole: over [[warp; lane]] every thread's cell, 256 a thread at 8
+   CUDA warps. So the warps' vote reduces over the lanes, then the first lane of
+   each warp stores its warp's in a cell of its own, which each thread reads: 40
+   cells at 8 CUDA warps. *)
+let vote ~loop ~inside ~over seen =
   let any = inside (Array.fold_left Ops.bitwise_or (Ops.O.bool false) seen) in
   let zero = Ops.int ~dtype:Int32 0 in
   match over with
@@ -448,7 +469,7 @@ let vote ~inside ~over seen =
           (Ops.index (inside cells) [ Ops.where first warp Ops.invalid ])
           mine
       in
-      let w = range Loop (Int warps) id_votes in
+      let w = loop (Ops.Int warps) in
       let all =
         Ops.reduce (ld (Ops.after (inside cells) [ put ]) w) Max [ w ]
       in
@@ -457,22 +478,19 @@ let vote ~inside ~over seen =
       let all = Ops.reduce (Ops.cast any Int32) Max (List.map fst over) in
       Ops.ne all zero
 
-(* The range id of the guard of a tile's mask, past each kernel's own. *)
-let id_mask = 11
-
-(* [carried ~inside ~at ~shown ~read ~mask n] is the visibility of a thread's
-   [n] pairs, carried in a register set at each step of the ranges [at]: [read],
-   whether each pair is within its row's span, overwritten with [mask inside],
-   each pair's mask, under a guard on [not shown] that a workgroup takes as
-   one. *)
-let carried ~inside ~at ~shown ~read ~mask n =
+(* [carried ~loop ~inside ~at ~shown ~read ~mask n] is the visibility of a
+   thread's [n] pairs, carried in a register set at each step of the ranges
+   [at]: [read], whether each pair is within its row's span, overwritten with
+   [mask inside], each pair's mask, under a guard on [not shown] that a
+   workgroup takes as one. *)
+let carried ~loop ~inside ~at ~shown ~read ~mask n =
   let r = Shape.placeholder ~slot:slot_seen ~addrspace:Reg [ max 1 n ] Bool in
   let set_all r vs =
     Ops.group (Array.to_list (Array.mapi (fun i v -> st r (int i) v) vs))
   in
   let reads = set_all (inside (Ops.after r at)) read in
   let masked =
-    guard ~outer:inside id_mask (Ops.logical_not shown) (fun inside ->
+    guard ~outer:inside loop (Ops.logical_not shown) (fun inside ->
         set_all (inside (Ops.after r [ reads ])) (mask inside))
   in
   let seen = inside (Ops.after r [ reads; masked ]) in
@@ -486,17 +504,16 @@ let reads_capture (p : P.t) =
   let captures = Array.init (Iarray.length p.ins) (fun j -> j > 0) in
   (Scalar.depends p captures).(Iarray.get p.outs 0)
 
-(* [skipping a x ~at ~b ~kh ~span ~rows ~keys ~over ~ids pairs body] is [body
-   inside seen] in guards that skip a tile its classes hide, and a tile of
-   unknown class where the span and the mask show no pair of the threads of the
-   ranges [over]. [pairs] are a thread's [(row, key)] in the tile, and
-   [seen.(i)] whether the span and the mask show pair [i]; the body ands it with
-   the pair's table entry, which it reads with the tile's rows. A mask that
-   reads a capture runs only in a tile of unknown class: in a tile its classes
-   show, a pair is shown where its key is within the span. The vote is carried
-   out of its guard in a register set at each step of the ranges [at]. *)
-let skipping a x ~at ~b ~kh ~span:sp ~rows ~keys ~over
-    ~ids:(id0, id1, id2) pairs body =
+(* [skipping a x ~at ~b ~kh ~span ~rows ~keys ~over pairs body] is [body inside
+   seen] in guards that skip a tile its classes hide, and a tile of unknown
+   class where the span and the mask show no pair of the threads of the ranges
+   [over]. [pairs] are a thread's [(row, key)] in the tile, and [seen.(i)]
+   whether the span and the mask show pair [i]; the body ands it with the pair's
+   table entry, which it reads with the tile's rows. A mask that reads a capture
+   runs only in a tile of unknown class: in a tile its classes show, a pair is
+   shown where its key is within the span. The vote is carried out of its guard
+   in a register set at each step of the ranges [at]. *)
+let skipping a x ~at ~b ~kh ~span:sp ~rows ~keys ~over pairs body =
   let read =
     Array.map (fun ((row : row), key) -> row.live &&: holds sp key) pairs
   in
@@ -506,21 +523,25 @@ let skipping a x ~at ~b ~kh ~span:sp ~rows ~keys ~over
       pairs read
   in
   match classes a x ~inside:Fun.id ~b ~kh ~rows ~keys with
-  | None -> guard id0 (Ops.O.bool true) (fun inside -> body inside (mask inside))
+  | None ->
+      guard x.loop (Ops.O.bool true) (fun inside -> body inside (mask inside))
   | Some (hidden, shown) ->
-      guard id0 (Ops.logical_not hidden) (fun inside ->
+      guard x.loop (Ops.logical_not hidden) (fun inside ->
           let r = Shape.placeholder ~slot:slot_vote ~addrspace:Reg [ 1 ] Bool in
           let set = st (inside (Ops.after r at)) (int 0) shown in
           let voted =
-            guard ~outer:inside id1 (Ops.logical_not shown) (fun inside ->
-                st (inside (Ops.after r [ set ])) (int 0) (vote ~inside ~over (mask inside)))
+            guard ~outer:inside x.loop (Ops.logical_not shown) (fun inside ->
+                st
+                  (inside (Ops.after r [ set ]))
+                  (int 0)
+                  (vote ~loop:x.loop ~inside ~over (mask inside)))
           in
           let run = ld (Ops.after r [ set; voted ]) (int 0) in
-          guard ~outer:inside id2 run (fun inside ->
+          guard ~outer:inside x.loop run (fun inside ->
               if not (reads_capture a.prog) then body inside (mask inside)
               else
                 body inside
-                  (carried ~inside ~at ~shown ~read ~mask
+                  (carried ~loop:x.loop ~inside ~at ~shown ~read ~mask
                      (Array.length pairs))))
 
 (* Whether {!classes} leaves a pair of the tile of [rows] and [keys] to see. *)
@@ -857,15 +878,22 @@ let stage ?(row0 = int 0) ~tid ~threads ~n ~at ~stride src dst ~width ~first
                   ])
                v)))
 
-(* A lane's product unit: a core's fragment facts, the core as the kernel
-   names it, how a step multiplies, and the lane. A step runs on the
-   hardware's core ({!Ops.wmma}), which takes the operands in the other order
-   where [transposed]: [Dᵀ = Bᵀ Aᵀ + Cᵀ] holds each lane's elements where the
-   core's fragments place them; or on an FFMA micro-tile ({!ffma}), one fused
-   multiply-add an element of [C] and a coordinate of [K], in [K]'s order. *)
+(* A lane's product unit: a core's fragment facts, the core as the kernel names
+   it, how a step multiplies, the lane and the kernel's {!loops}. A step runs on
+   the hardware's core ({!Ops.wmma}), which takes the operands in the other
+   order where [transposed]: [Dᵀ = Bᵀ Aᵀ + Cᵀ] holds each lane's elements where
+   the core's fragments place them; or on an FFMA micro-tile ({!ffma}), one
+   fused multiply-add an element of [C] and a coordinate of [K], in [K]'s
+   order. *)
 type mul = Wmma of { transposed : bool } | Fma
 
-type product_unit = { f : facts; tc : Tc.t; mul : mul; lane : Ops.t }
+type product_unit = {
+  f : facts;
+  tc : Tc.t;
+  mul : mul;
+  lane : Ops.t;
+  loop : Ops.sint -> Ops.t;
+}
 
 (* [row mul dt w] is the elements of a staged row of [w] elements of [dt] in
    workgroup memory for a unit that multiplies by [mul]: on a core [w] and 8
@@ -949,16 +977,15 @@ let mma u ~transposed ~steps a b ~acc =
   in
   go 0 acc
 
-(* [products u ~id ~steps ~tiles ?scale r ~at a b] is the stores that add to
-   each accumulator [t] of [tiles] of the unit's [C], in the lane's registers
-   [r] after [at], the products of [steps] steps of [K]: [a] is the [A]
-   operand ({!step_operand}) and [b t k0 ~k ~n] reads [B] at the step's first
-   coordinate [k0] of [K]. Each old element [i] is first [scale i] times its
-   value. On a core the steps unroll ({!mma}); on FFMA they loop, range id
-   [id], a step a trip, so that one step's operands, four coordinates of [K]
-   for each of four rows of [A] and for each tile of [B], are all a lane
-   holds of them. *)
-let products u ~id ~steps ~tiles ?scale r ~at a b =
+(* [products u ~steps ~tiles ?scale r ~at a b] is the stores that add to each
+   accumulator [t] of [tiles] of the unit's [C], in the lane's registers [r]
+   after [at], the products of [steps] steps of [K]: [a] is the [A] operand
+   ({!step_operand}) and [b t k0 ~k ~n] reads [B] at the step's first coordinate
+   [k0] of [K]. Each old element [i] is first [scale i] times its value. On a
+   core the steps unroll ({!mma}); on FFMA they loop, a step a trip, so that one
+   step's operands, four coordinates of [K] for each of four rows of [A] and for
+   each tile of [B], are all a lane holds of them. *)
+let products u ~steps ~tiles ?scale r ~at a b =
   let f = u.f in
   let add r ~old product =
     let at t e = Stdlib.((t * f.ec) + e) in
@@ -988,7 +1015,7 @@ let products u ~id ~steps ~tiles ?scale r ~at a b =
                       st r (int i) (scale i (ld r (int i))))))
              scale)
       in
-      let kk = range Loop (Int steps) id in
+      let kk = u.loop (Int steps) in
       let k0 = Ops.O.(kk * int f.k_) in
       Ops.end_
         (add (Ops.after r (at @ scaled @ [ kk ])) ~old:same (fun t acc ->
@@ -1082,15 +1109,15 @@ let split ~most ~step d =
   (n, ceil_div (ceil_div d n) step * step)
 
 (* [dots u ~acc ~slot ~inside ~at ~tiles terms] is a lane's elements [.(t).(e)]
-   of [tiles] accumulators of [N] of [Σ A Bᵀ] over [terms] in turn, each [(id,
-   (n, w), a, b)] summed over [n] chunks of [w] dimensions: [a first] is the [A]
+   of [tiles] accumulators of [N] of [Σ A Bᵀ] over [terms] in turn, each [((n,
+   w), a, b)] summed over [n] chunks of [w] dimensions: [a first] is the [A]
    operand of the chunk from dimension [first] ({!step_operand}), and [b first]
    stages the chunk and reads it at [~row ~dim]. Terms of one chunk on a core
    are the products' values, each the next's accumulator. Otherwise the
-   accumulators stay in registers [slot], set to zero at each step of the
-   ranges [at] and carried across each term's chunks' loop, range id [id], and
-   on FFMA each chunk's steps' loop, range id [id + 20] ({!products}), in [K]'s
-   order: a term's products and their order are one chunk's. *)
+   accumulators stay in registers [slot], set to zero at each step of the ranges
+   [at] and carried across each term's chunks' loop, and on FFMA each chunk's
+   steps' loop ({!products}), in [K]'s order: a term's products and their order
+   are one chunk's. *)
 let dots u ~acc ~slot ~inside ~at ~tiles terms =
   let f = u.f in
   let reads b first =
@@ -1099,12 +1126,11 @@ let dots u ~acc ~slot ~inside ~at ~tiles terms =
       read ~row:Ops.O.(int Stdlib.(t * f.n_) + n) ~dim:Ops.O.(k0 + k)
   in
   match u.mul with
-  | Wmma { transposed }
-    when List.for_all (fun (_, (n, _), _, _) -> n = 1) terms ->
+  | Wmma { transposed } when List.for_all (fun ((n, _), _, _) -> n = 1) terms ->
       Array.init tiles (fun t ->
           let d =
             List.fold_left
-              (fun d (_, (_, w), a, b) ->
+              (fun d ((_, w), a, b) ->
                 let b = reads b (int 0) in
                 mma u ~transposed ~steps:(w / f.k_) (a (int 0))
                   (fun kk -> b t (int Stdlib.(kk * f.k_)))
@@ -1120,12 +1146,12 @@ let dots u ~acc ~slot ~inside ~at ~tiles terms =
       let init = Ops.group (List.init size (fun i -> st here (int i) (fl acc 0.))) in
       let ends =
         List.fold_left
-          (fun before (id, (n, w), a, b) ->
-            let c = range Loop (Int n) id in
+          (fun before ((n, w), a, b) ->
+            let c = u.loop (Int n) in
             let first = Ops.O.(c * int w) in
             let sum =
-              products u ~id:Stdlib.(id + 20) ~steps:(w / f.k_) ~tiles r
-                ~at:(before @ [ c ]) (a first) (reads b first)
+              products u ~steps:(w / f.k_) ~tiles r ~at:(before @ [ c ])
+                (a first) (reads b first)
             in
             [ Ops.end_ sum [ c ] ])
           [ init ] terms
@@ -1161,14 +1187,14 @@ let column u ~tiles t n =
       Ops.O.(int Stdlib.((t / 2 * 2 * n_) + (t mod 2)) + (n * int 2))
   | _ -> Ops.O.(int Stdlib.(t * n_) + n)
 
-(* [accumulate u s ~id ~inside ~tiles ~steps ~scale p read] adds to the sums
-   [s] [P B] for a block of [tiles] tiles of [N] columns, over [steps] steps
-   of [K], range id [id] on FFMA ({!products}): [p] is the [A] operand
-   ({!step_operand}), and [read ~row ~col] reads [B]'s block, staged. Each old
-   element [i] is [scale i] times its value. *)
-let accumulate u s ~id ~inside ~tiles ~steps ~scale p read =
+(* [accumulate u s ~inside ~tiles ~steps ~scale p read] adds to the sums [s] [P
+   B] for a block of [tiles] tiles of [N] columns, over [steps] steps of [K]
+   ({!products}): [p] is the [A] operand ({!step_operand}), and [read ~row ~col]
+   reads [B]'s block, staged. Each old element [i] is [scale i] times its
+   value. *)
+let accumulate u s ~inside ~tiles ~steps ~scale p read =
   let f = u.f in
-  products u ~id ~steps ~tiles ~scale (s.reg inside) ~at:[] p (fun t k0 ~k ~n ->
+  products u ~steps ~tiles ~scale (s.reg inside) ~at:[] p (fun t k0 ~k ~n ->
       read
         ~row:Ops.O.(k0 + key_of f.keymap f.k_ k)
         ~col:(column u ~tiles t n))
@@ -1239,13 +1265,13 @@ let core c a xs =
   let first_col = match gc with Some g -> g * int cols | None -> int 0 in
   let warp = range Local (Int c.warps) 3 in
   let lane = range Warp (Int lanes) 4 in
-  let u = { f; tc; mul = c.mul; lane } in
+  let u = { f; tc; mul = c.mul; lane; loop = x.loop } in
   let tid = (warp * int lanes) + lane in
   let base = (gt * int bq) + (warp * int m_) in
   let row_of r = row_at a ~b ~kh (base + r) in
   let sp = span a x b in
   let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs sp in
-  let jr = range Loop (Sym tiles) 5 in
+  let jr = x.loop (Sym tiles) in
   let j = first + jr in
   let at =
     group @ Option.to_list gs @ Option.to_list gc @ [ warp; lane ]
@@ -1382,8 +1408,7 @@ let core c a xs =
     let s =
       dots u ~acc ~slot:slot_s ~inside ~at:(jr :: at) ~tiles:ntiles
         [
-          ( 13,
-            c.kdims,
+          ( c.kdims,
             qa,
             fun first -> reader ~stride (Ops.after ks [ chunk first ]) ~w:kw );
         ]
@@ -1453,7 +1478,7 @@ let core c a xs =
       let chained, pa = chain_a u ~inside ~tile:(ps, warp * int m_) p in
       let sync = Ops.group (staged @ chained) in
       let vs = Ops.after vs [ sync ] in
-      accumulate u o ~id:15 ~inside ~tiles:otiles ~steps:vsteps
+      accumulate u o ~inside ~tiles:otiles ~steps:vsteps
         ~scale:(fun i v -> v * alpha.(slot_of Stdlib.(i mod ec)))
         (pa sync)
         (fun ~row ~col -> reader ~stride vs ~w:cols ~row ~dim:col)
@@ -1470,7 +1495,7 @@ let core c a xs =
     Ops.end_
       (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows ~keys
          ~over:[ (warp, c.warps); (lane, lanes) ]
-         ~ids:(7, 8, 9) pairs body)
+         pairs body)
       [ jr ]
   in
   let m_out = Ops.after m [ loop ] and l_out = Ops.after ls [ loop ] in
@@ -1799,8 +1824,22 @@ let dargs a part xs =
       let start, rest = next a.starts rest in
       let nc = Array.length a.loads in
       let caps = Array.of_list (List.filteri (fun i _ -> i < nc) rest) in
+      let loop = loops () in
       let x o lse =
-        { o; lse; q; k; v; table = None; rows = None; len; start; caps }
+        {
+          o;
+          lse;
+          q;
+          k;
+          v;
+          table = None;
+          rows = None;
+          len;
+          start;
+          caps;
+          loop;
+          queries = by_trips loop;
+        }
       in
       let os = Array.of_list os in
       (match (part, List.filteri (fun i _ -> i >= nc) rest) with
@@ -1885,7 +1924,7 @@ let delta_kernel a xs =
           let whole =
             if Stdlib.(steps = 0) then ld (Ops.after r [ init ]) (int 0)
             else
-              let s = range Loop (Int steps) 2 in
+              let s = loops () (Int steps) in
               let r_s = Ops.after r [ init; s ] in
               let sum = add (ld r_s (int 0)) (s * int delta_cols) delta_cols in
               let summed = Ops.end_ (st r_s (int 0) sum) [ s ] in
@@ -2018,7 +2057,7 @@ let derivative c a tr (part, cols) xs =
   let gc, first_col = block 2 cols in
   let warp = range Local (Int warps) 3 in
   let lane = range Warp (Int f.lanes) 4 in
-  let u = { f; tc; mul = c.dmul; lane } in
+  let u = { f; tc; mul = c.dmul; lane; loop = x.loop } in
   let tid = (warp * int f.lanes) + lane in
   let at = group @ gc @ [ warp; lane ] in
   let block0 = g * int count in
@@ -2073,7 +2112,7 @@ let derivative c a tr (part, cols) xs =
         (fun i -> key_at a x ~inside:Fun.id ~b ~kh ~within:(i < int a.tk) i),
         fun buf ~inside _ (r : row) -> ld_gated (inside buf) r.index r.live )
   in
-  let jr = range Loop (Sym tiles) 5 in
+  let jr = x.loop (Sym tiles) in
   let tile s = (from + s) * int n in
   let pairs =
     lane_pairs ~tiles:ntiles ~ec:f.ec (fun nt e ->
@@ -2137,9 +2176,9 @@ let derivative c a tr (part, cols) xs =
     let regs = sums acc ~slot ~size:Stdlib.(tiles * f.ec) ~at ~jr in
     { dst; regs; tiles; width; by }
   in
-  (* The sums, and the products that add to them: their range id, the slot
-     their weights chain through, a pair's weight of [(κ p, κ, second)], and
-     the staged tile and its columns. *)
+  (* The sums, and the products that add to them: the slot their weights chain
+     through, a pair's weight of [(κ p, κ, second)], and the staged tile and its
+     columns. *)
   let weighed (p, _, _) = p and second_of (_, _, r) = r () in
   let outs, adds =
     match (part, d.along) with
@@ -2147,9 +2186,8 @@ let derivative c a tr (part, cols) xs =
         let o = summed os.(0) slot_acc c.vw a.dv None in
         let dropped_second (_, kept, r) = dropped acc ~kept (r ()) in
         ( [ o ],
-          some t.dv (fun _ -> (15, slot_p, weighed, tdv, vt_, o))
-          @ if moved then [ (16, slot_rbar, dropped_second, td, vt_, o) ]
-            else [] )
+          some t.dv (fun _ -> (slot_p, weighed, tdv, vt_, o))
+          @ if moved then [ (slot_rbar, dropped_second, td, vt_, o) ] else [] )
     | _ ->
         let by_p =
           match part with
@@ -2161,8 +2199,8 @@ let derivative c a tr (part, cols) xs =
           else Some (summed os.(0) slot_acc c.kw a.dk (Some a.scale))
         in
         ( Option.to_list by_rbar @ Option.to_list by_p,
-          some by_p (fun o -> (15, slot_p, weighed, td, vt_, o))
-          @ some by_rbar (fun o -> (16, slot_rbar, second_of, ts, kt, o)) )
+          some by_p (fun o -> (slot_p, weighed, td, vt_, o))
+          @ some by_rbar (fun o -> (slot_rbar, second_of, ts, kt, o)) )
   in
   (* Forward, a lane's sums of its rows' [ṙ], a slot a row. *)
   let rises =
@@ -2180,13 +2218,13 @@ let derivative c a tr (part, cols) xs =
           shows a x ~b ~kh ~rows ~keys)
         ~stride sources
     in
-    (* The term of {!dots}, range id [id], of the held [src], of [width]
-       columns, by the staged [tile], each [N] of it an accumulator. On a core
-       its operand is loaded in the lanes; on FFMA, whose operand is four rows'
-       dimensions a lane, a chunk is copied into [buf] at each tile. The copy
-       names the tiles' range [jr], though its rows are every tile's: so does
-       every copy into workgroup memory, a rule the suites' loop law holds. *)
-    let term id ((_, cols) as chunks) src buf width tile =
+    (* The term of {!dots} of the held [src], of [width] columns, by the staged
+       [tile], each [N] of it an accumulator. On a core its operand is loaded in
+       the lanes; on FFMA, whose operand is four rows' dimensions a lane, a
+       chunk is copied into [buf] at each tile. The copy names the tiles' range
+       [jr], though its rows are every tile's: so does every copy into workgroup
+       memory, a rule the suites' loop law holds. *)
+    let term ((_, cols) as chunks) src buf width tile =
       let operand first =
         let load =
           match u.mul with
@@ -2218,14 +2256,12 @@ let derivative c a tr (part, cols) xs =
                      (coord tc.frag_a Mb lane e)
                      (k0 + coord tc.frag_a Kb lane e))))
       in
-      (id, chunks, operand, fun first ~row ~dim -> tile ~row ~dim:(first + dim))
+      (chunks, operand, fun first ~row ~dim -> tile ~row ~dim:(first + dim))
     in
     let dots slot terms =
       dots u ~acc ~slot ~inside ~at:(jr :: at) ~tiles:ntiles terms
     in
-    let s =
-      dots slot_s [ term 13 c.kc first slot_qrows a.dk (staged ts ~w:kt) ]
-    in
+    let s = dots slot_s [ term c.kc first slot_qrows a.dk (staged ts ~w:kt) ] in
     (* A call of [lse] alone has values of no column and reads no [ō]. *)
     let y =
       match (d.along, terms) with
@@ -2235,10 +2271,9 @@ let derivative c a tr (part, cols) xs =
       | _, [] -> Array.make_matrix ntiles f.ec (fl acc 0.)
       | _, terms ->
           dots slot_dp
-            (List.mapi
-               (fun i (src, buf, width, tile, w, chunks) ->
-                 term (if i = 0 then 14 else 17) chunks src buf width
-                   (staged tile ~w))
+            (List.map
+               (fun (src, buf, width, tile, w, chunks) ->
+                 term chunks src buf width (staged tile ~w))
                terms)
     in
     (* Each pair's [κ p] as [o] sums it, whether it is kept, and its second
@@ -2258,7 +2293,7 @@ let derivative c a tr (part, cols) xs =
                   second ~inside e row ~seen ~kept ~back p y.(nt).(e) )))
     in
     (* The weights by the staged operand, read along its rows. *)
-    let add (id, chain, weight, buf, w, o) =
+    let add (chain, weight, buf, w, o) =
       let tile = staged buf ~w in
       let chained_buf =
         local chain tc.dtype_in count (row u.mul tc.dtype_in n)
@@ -2267,7 +2302,8 @@ let derivative c a tr (part, cols) xs =
         chain_a u ~inside ~tile:(chained_buf, warp * int f.m_)
           (Array.map (Array.map weight) weights)
       in
-      accumulate u o.regs ~id ~inside ~tiles:o.tiles ~steps:Stdlib.(n / f.k_)
+      accumulate u o.regs ~inside ~tiles:o.tiles
+        ~steps:Stdlib.(n / f.k_)
         ~scale:(fun _ v -> v)
         (pa (Ops.group chained))
         (fun ~row ~col -> tile ~row ~dim:(first_col + col))
@@ -2291,7 +2327,7 @@ let derivative c a tr (part, cols) xs =
     (* Products that add to one sum run in turn, each after the one before. *)
     let added =
       List.fold_left
-        (fun added ((_, _, _, _, _, o) as a) ->
+        (fun added (chain, weight, buf, w, o) ->
           let before =
             List.filter_map
               (fun (o', g) -> if o' == o then Some g else None)
@@ -2305,8 +2341,7 @@ let derivative c a tr (part, cols) xs =
                 reg = (fun inside -> Ops.after (o.regs.reg inside) before);
               }
           in
-          let id, chain, weight, buf, w, _ = a in
-          added @ [ (o, add (id, chain, weight, buf, w, { o with regs })) ])
+          added @ [ (o, add (chain, weight, buf, w, { o with regs })) ])
         [] adds
     in
     Ops.group (List.map snd added @ some rises rise)
@@ -2316,7 +2351,7 @@ let derivative c a tr (part, cols) xs =
     Ops.end_
       (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows ~keys
          ~over:[ (warp, warps); (lane, f.lanes) ]
-         ~ids:(7, 8, 9) pairs body)
+         pairs body)
       [ jr ]
   in
   (* Forward, each row's [l̇se]: its lanes' sums of [ṙ] summed over the lanes

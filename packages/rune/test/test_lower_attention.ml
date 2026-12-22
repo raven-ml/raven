@@ -1069,6 +1069,42 @@ let windowed_id (t, ds, paged, d) =
   Printf.sprintf "%s %s d%d%s" (target_id t) (dtypes_id ds) d
     (if paged then " paged by rows" else "")
 
+(* The derivative's kernels of a call whose rows each see the keys of their own
+   document, from one captured integer a row to another: on CUDA's core, whose
+   tiles are staged one ahead, so that a step classes two tiles by the captures'
+   least and greatest over their rows. *)
+let documents () =
+  let row_ints f =
+    Nx.create Nx.int64 [| 128; 1 |]
+      (Array.init 128 (fun i -> Int64.of_int (f i)))
+  in
+  let first = row_ints (fun i -> i / 32 * 32)
+  and past = row_ints (fun i -> ((i / 32) + 1) * 32) in
+  let f () =
+    let z () = Nx.full Nx.bfloat16 [| 2; 2; 128; 64 |] 0.5 in
+    let q = z () and k = z () and v = z () in
+    let mask (p : Nx.host Nx.pair) =
+      Nx.logical_and (Nx.less_equal first p.k) (Nx.less p.k past)
+    in
+    Nx.cast Nx.float32
+      (fst (Nx.attention ~mask ~acc:Nx.float32 ~kv:(Dense { k; v }) q))
+  in
+  match Lowered.derivative_kernels ~target:cuda f with
+  | [ Some ks ] -> ks
+  | _ -> fail "the derivative takes its default"
+
+(* The identities that two ranges of a kernel have. *)
+let shared_ids (name, ast) =
+  let ids =
+    List.filter_map
+      (fun u -> if O.op u = Tolk.Op.Range then Some (O.axis_id u) else None)
+      (O.toposort ~calls:Skip ast)
+  in
+  let twice id = List.length (List.filter (( = ) id) ids) > 1 in
+  List.map
+    (fun id -> (name, id))
+    (List.sort_uniq compare (List.filter twice ids))
+
 let () =
   exit
     (run "Lower_attention"
@@ -1108,6 +1144,16 @@ let () =
                default"
               long_heads
            :: List.map ffma_derivative ffma_derivative_cases);
+         group "a kernel's ranges"
+           [
+             test "have an identity each" (fun () ->
+                 let ks = documents () in
+                 at_least ~msg:"kernels" Testable.int ~than:2 (List.length ks);
+                 equal ~msg:"identities two ranges have"
+                   Testable.(list (pair string (list int)))
+                   []
+                   (List.concat_map shared_ids ks));
+           ];
          group "a window of keys from each row's start"
            [
              cases "shares workgroup memory" ~id:windowed_id windowed_cases
