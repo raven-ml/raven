@@ -4046,7 +4046,9 @@ val searchsorted :
 
     It is a binary search of [⌈log₂ (m + 1)⌉] rounds, each a gather of one key
     of [s] per key of [v]. Where [s] is not in order, each result is still in
-    [[0, m]].
+    [[0, m]]. The rounds are as many for one key as for a thousand, so seek keys
+    known together in one call. A loop that learns its keys one at a time can
+    bisect a 1-d host [s] within {!Host.read}.
 
     In ascending [s], with [l] and [r] a key's [`Left] and [`Right] counts, the
     keys of [s] equal to it hold the ranks from [l + 1] to [r], counted from
@@ -4200,10 +4202,11 @@ val quantile :
 
     The median is [quantile [| 0.5 |]]. The quantiles of each group of elements,
     or of the elements a mask keeps, are [Nx_ragged.quantile] of the rows
-    [Nx_ragged.of_ids] groups by id. An element whose id is outside
-    [\[0, segments)] is left out. A weighted quantile [q] steps from element to
-    element, where {!quantile} interpolates. With [o = argsort x], it is
-    [take o x] at {!inverse_cdf}[ (take o w)] of [q], which never picks an
+    [Nx_ragged.of_ids] groups by id: one call for every group, where a loop of
+    {!quantile} pays a call's fixed cost for each. An element whose id is
+    outside [\[0, segments)] is left out. A weighted quantile [q] steps from
+    element to element, where {!quantile} interpolates. With [o = argsort x], it
+    is [take o x] at {!inverse_cdf}[ (take o w)] of [q], which never picks an
     element of zero weight and picks the last one of positive weight at
     [q = 1.].
 
