@@ -2312,33 +2312,23 @@ let law_plain_scan c =
     scan_monoids;
   let want = Support.cpu.around (fun () -> run_plain_scan Support.cpu c) in
   let got, launches = Plan.traced (fun () -> run_plain_scan b c) in
-  (* Where terms and results both step by one, the scan tiles: its launch takes
-     LDS beside its kernel's own. One slice's terms do along any axis. Slices of
-     one term have no axis to scan, which a walk drops: they are no plain
-     scan's, and loop_scan's. *)
+  (* One slice's terms step by one along any axis. Slices of one term have no
+     axis to scan, which a walk drops: they are no plain scan's, and
+     loop_scan's. *)
   let strided = c.layout = Axis0 && c.slices > 1 in
-  let tiles = not (strided || c.layout = Strided_dst) in
   let plain = c.terms > 1 in
   cover "strided terms" (strided && plain);
   cover "strided terms past a chunk" (strided && chunks > 1);
   cover "slices of one term" (not plain);
-  let took =
-    List.filter_map
-      (fun (l : Plan.traced) ->
-        if l.kernel = Nx_amd.Kernels.Loop_plain_scan then Some (l.shared > 0)
-        else None)
-      launches
+  let count kernel =
+    List.length
+      (List.filter (fun (l : Plan.traced) -> l.kernel = kernel) launches)
   in
   equal (Kernels_cases.same_values c.dt) want got;
-  equal ~msg:"loop_plain_scan's launches, whether each tiles" (list bool)
-    (if plain then [ tiles ] else [])
-    took;
-  equal ~msg:"loop_scan's launches" int
-    (if plain then 0 else 1)
-    (List.length
-       (List.filter
-          (fun (l : Plan.traced) -> l.kernel = Nx_amd.Kernels.Loop_scan)
-          launches))
+  equal ~msg:"loop_plain_scan's launches" int (Bool.to_int plain)
+    (count Nx_amd.Kernels.Loop_plain_scan);
+  equal ~msg:"loop_scan's launches" int (Bool.to_int (not plain))
+    (count Nx_amd.Kernels.Loop_scan)
 
 (* Memory *)
 
