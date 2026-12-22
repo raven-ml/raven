@@ -590,6 +590,9 @@ module Make () : S = struct
   let v_bfe_i32 = three "v_bfe_i32" 0x211
   let v_add3_u32 = three "v_add3_u32" 0x255
 
+  (* [d, a, n, b]: [d = (a << n) + b]. *)
+  let v_lshl_add_u32 = three "v_lshl_add_u32" 0x246
+
   (* [d, a, b, bytes]: each byte of [bytes] names one of [d]'s, 0 to 3 being
      [b]'s, 4 to 7 [a]'s, and 12 a zero. *)
   let v_perm_b32 =
@@ -893,7 +896,7 @@ module Make () : S = struct
         both [ v_or_b32; v_xor_b32; v_add_nc_u32; v_sub_nc_u32 ];
         both [ v_add_f32; v_sub_f32; v_mul_f32; v_add_f64; v_mul_f64 ];
         all [ v_mul_lo_u32; v_mad_u32_u24 ];
-        all [ v_bfe_u32; v_bfe_i32; v_add3_u32; v_perm_b32 ];
+        all [ v_bfe_u32; v_bfe_i32; v_add3_u32; v_lshl_add_u32; v_perm_b32 ];
         all [ v_add_co_u32; v_sub_co_u32; v_add_co_ci_u32; v_sub_co_ci_u32 ];
         all [ v_mad_co_u64_u32; v_mad_co_i64_i32; v_add_f16 ];
         all [ v_sub_f16; v_mul_f16 ];
@@ -1408,6 +1411,10 @@ module Make () : S = struct
     let v = Int64.(shift_right (shift_left v 32) 32) in
     Ops.cconst Dtype.Int32 (`Int (Bigint.of_int64 v))
 
+  (* The opposite of the integer [x] of 32 bits at most, if [x] is a
+     constant. *)
+  let opposite x = Option.map (fun v -> word (Int64.neg v)) (literal x)
+
   let shifted_by in_scalar (scalar, vector) dt x n =
     if in_scalar x then on in_scalar dt scalar [ x; n ]
     else on_two in_scalar ~commutes:false dt vector n x
@@ -1607,15 +1614,32 @@ module Make () : S = struct
     let fits x = bits (dtype u) = 32 && fits 24 x in
     fits (nth u 0) && fits (nth u 1)
 
+  (* [a + b], in the line that computes one of them where that is a sum or a
+     shift. *)
+  let sum in_scalar dt a b =
+    let onto c x =
+      let by row a b = Some (on in_scalar dt row [ a; b; c ]) in
+      match (Ops.op x, Ops.src x) with
+      | _ when in_scalar x -> None
+      | Op.Shl, [ a; n ] -> by v_lshl_add_u32 a (count in_scalar n)
+      | Op.Add, [ a; b ] -> by v_add3_u32 a b
+      | Op.Sub, [ a; b ] -> Option.bind (opposite b) (by v_add3_u32 a)
+      | _ -> None
+    in
+    match List.find_map (fun (c, x) -> onto c x) [ (b, a); (a, b) ] with
+    | Some x -> x
+    | None -> on_two in_scalar dt v_add_nc_u32 a b
+
   let on_integers in_scalar u =
     let dt = dtype u in
     let two ?commutes row a b = Some (on_two in_scalar ?commutes dt row a b) in
     let shift row a n = two ~commutes:false row (count in_scalar n) a in
     match (Ops.op u, Ops.src u) with
-    | Op.Add, [ a; b ] -> two v_add_nc_u32 a b
-    | Op.Sub, [ a; b ] when literal b <> None ->
-        two v_add_nc_u32 a (word (Int64.neg (Option.get (literal b))))
-    | Op.Sub, [ a; b ] -> two ~commutes:false v_sub_nc_u32 a b
+    | Op.Add, [ a; b ] -> Some (sum in_scalar dt a b)
+    | Op.Sub, [ a; b ] -> (
+        match opposite b with
+        | Some b -> Some (sum in_scalar dt a b)
+        | None -> two ~commutes:false v_sub_nc_u32 a b)
     | Op.Neg, [ a ] -> two ~commutes:false v_sub_nc_u32 (word 0L) a
     | Op.Mul, [ a; b ] when is_mad u ->
         Some (on in_scalar dt v_mad_u32_u24 [ a; b; word 0L ])
@@ -1958,7 +1982,7 @@ module Make () : S = struct
       @ index
       @ if is_apart then [] else [ word disp ]
     in
-    let add = on_two k.in_scalar Dtype.Uint32 v_add_nc_u32 in
+    let add = sum k.in_scalar Dtype.Uint32 in
     let sum =
       match terms with [] -> word 0 | x :: rest -> List.fold_left add x rest
     in
@@ -1968,9 +1992,9 @@ module Make () : S = struct
   and near_pointer k at =
     if is Op.Index (Ops.without_after at) || is Op.Shrink (Ops.without_after at)
     then
-      let sum, disp = near k at in
+      let place, disp = near k at in
       let disp = Ops.int ~dtype:Dtype.Uint32 disp in
-      on_two k.in_scalar Dtype.Uint32 v_add_nc_u32 sum disp
+      sum k.in_scalar Dtype.Uint32 place disp
     else at
 
   let reached_near k at =

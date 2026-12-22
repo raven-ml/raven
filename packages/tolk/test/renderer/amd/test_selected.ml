@@ -91,6 +91,27 @@ let mask_lines joined =
   listing (compile (sink "masks" [ Ops.end_ store [ i ] ]))
   |> String.split_on_char '\n' |> List.filter is_of_masks |> String.concat "\n"
 
+let by_8 x = Ops.alu x Shl [ i32 3 ]
+
+(* The instructions that add and move left in what [build] makes of three int32s
+   of a thread, past the one that makes the index bytes. *)
+let sum_lines build =
+  let index = Ops.special (Ops.Int 8) "lidx0" in
+  let x slot = Ops.load (at (buffer slot 8 Int32) index) [] in
+  let store =
+    Ops.store (at (buffer 0 8 Int32) index) (build (x 1) (x 2) (x 3))
+  in
+  let instruction line =
+    List.hd (String.split_on_char ' ' (String.trim line))
+  in
+  let is_sum name =
+    let has prefix = String.starts_with ~prefix name in
+    List.exists has [ "v_add"; "v_sub"; "v_lshl" ]
+  in
+  listing (compile (sink "sums" [ store ]))
+  |> String.split_on_char '\n' |> List.map instruction |> List.filter is_sum
+  |> List.tl
+
 let () =
   exit
     (run "Tolk.Amd selected"
@@ -109,13 +130,12 @@ let () =
              expect (listing (compile elementwise.sink))
              @@ __POS_OF__
                   {|
+               v_bfe_u32 v0, v0, 0, 10
                s_mov_b32 s2, ttmp9
                s_wait_alu 0xfffe
                s_lshl_b32 s2, s2, 7
-               v_bfe_u32 v0, v0, 0, 10
-               v_lshlrev_b32_e32 v0, 2, v0
                s_wait_alu 0xfffe
-               v_add_nc_u32_e32 v0, s2, v0
+               v_lshl_add_u32 v0, v0, 2, s2
                v_lshlrev_b32_e32 v0, 2, v0
                s_load_b64 s[2:3], s[0:1], 8
                s_wait_kmcnt 0
@@ -159,6 +179,29 @@ let () =
                v_cmp_lt_f64_e64 s3, s[10:11], s[8:9]
                s_and_not1_b32 s3, s5, s3
                |});
+         cases "a sum of three, or of a shift, is one line"
+           ~id:(fun (name, _, _) -> name)
+           [
+             ("a + b + c", (fun a b c -> Ops.O.(a + b + c)), [ "v_add3_u32" ]);
+             ( "c + (a + b)",
+               (fun a b c -> Ops.O.(c + (a + b))),
+               [ "v_add3_u32" ] );
+             ( "a - 3 + b",
+               (fun a b _ -> Ops.O.(a - i32 3 + b)),
+               [ "v_add3_u32" ] );
+             ("8 a + b", (fun a b _ -> Ops.O.(by_8 a + b)), [ "v_lshl_add_u32" ]);
+             ("b + 8 a", (fun a b _ -> Ops.O.(b + by_8 a)), [ "v_lshl_add_u32" ]);
+             (* Each reader of a shift adds to what it moves, and one of a sum
+                adds its terms. *)
+             ( "(8 a + b) (8 a + c)",
+               (fun a b c -> Ops.O.((by_8 a + b) * (by_8 a + c))),
+               [ "v_lshl_add_u32"; "v_lshl_add_u32" ] );
+             ( "(a + b + c) (a + b + b)",
+               (fun a b c -> Ops.O.((a + b + c) * (a + b + b))),
+               [ "v_add3_u32"; "v_add3_u32" ] );
+           ]
+           (fun (_, build, expected) ->
+             equal (list string) expected (sum_lines build));
          (* [-a * b + c], then [a * b - c]. *)
          test "a multiply-add negates its product, or what it adds" (fun () ->
              let i = range 1024 in

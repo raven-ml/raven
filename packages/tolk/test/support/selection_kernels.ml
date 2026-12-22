@@ -364,6 +364,22 @@ let rotation op n dt =
       let right = Dtype.bitsize dt - n in
       Ops.alu (Ops.alu x Shl [ like x n ]) op [ Ops.alu x Shr [ like x right ] ])
 
+(* Sums of a value moved left and another, alone and where either is read
+   again. *)
+let sums_of_shifts dt =
+  let sum named build =
+    computation ~named Add [ dt; dt ] (function
+      | [ x; y ] -> build (Ops.alu x Shl [ like x 3 ]) y
+      | _ -> assert false)
+  in
+  Ops.O.
+    [
+      sum " of a shift" (fun shifted y -> shifted + y);
+      sum " to a shift" (fun shifted y -> y + shifted);
+      sum " of a shift read again" (fun shifted y -> (shifted + y) * shifted);
+      sum " read again" (fun shifted y -> (shifted + y) * (shifted + y + y));
+    ]
+
 (* A product plus a constant, of two values or of one and a constant, and a
    constant less a product. *)
 let plus_constant dt =
@@ -605,6 +621,8 @@ let computations =
             (fun op -> on Dtype.uints (rotation op n))
             Op.[ Add; Or ])
         [ 1; 7 ];
+      List.concat_map sums_of_shifts
+        Dtype.[ Int8; Uint16; Int32; Uint32; Int64 ];
       on fast plus_constant;
       on fast from_constant;
       on fast line;

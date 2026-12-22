@@ -1253,6 +1253,9 @@ ff000bd62061fe0378563412	v_mad_u32_u24 v255, v32, v48, 0x12345678
 100055d620610205	v_add3_u32 v16, v32, v48, v64
 100055d620ff010578563412	v_add3_u32 v16, v32, 0x12345678, v64
 100055d62061fe0378563412	v_add3_u32 v16, v32, v48, 0x12345678
+100046d620610205	v_lshl_add_u32 v16, v32, v48, v64
+100046d620ff010578563412	v_lshl_add_u32 v16, v32, 0x12345678, v64
+100046d62061fe0378563412	v_lshl_add_u32 v16, v32, v48, 0x12345678
 100044d620610205	v_perm_b32 v16, v32, v48, v64
 100044d62061fe0378563412	v_perm_b32 v16, v32, v48, 0x12345678
 102000d730810200	v_add_co_u32 v16, s32, v48, v64
@@ -4200,12 +4203,12 @@ ffff34d910200000	ds_store_b64 v16, v[32:33], offset:65535
 ff007cdb10200000	ds_store_b128 v16, v[32:35], offset:255
 00017cdb10200000	ds_store_b128 v16, v[32:35], offset:256
 ffff7cdb10200000	ds_store_b128 v16, v[32:35], offset:65535
-c7d9a0bf	s_branch .L0
+bfd9a0bf	s_branch .L0
 1300a0bf	s_branch .L1
-c5d9a1bf	s_cbranch_scc0 .L0
-c4d9a2bf	s_cbranch_scc1 .L0
-c3d9a5bf	s_cbranch_execz .L0
-c2d9a6bf	s_cbranch_execnz .L0
+bdd9a1bf	s_cbranch_scc0 .L0
+bcd9a2bf	s_cbranch_scc1 .L0
+bbd9a5bf	s_cbranch_execz .L0
+bad9a6bf	s_cbranch_execnz .L0
 c14e80be	s_barrier_signal -1
 ffff94bf	s_barrier_wait -1
 0000b0bf	s_endpgm
