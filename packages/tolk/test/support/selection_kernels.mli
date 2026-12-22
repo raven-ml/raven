@@ -198,6 +198,14 @@ val countings : (string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list) list
 val counting : string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list -> Ops.t
 (** [counting c] is the kernel of the loop [c]. *)
 
+val leaving : threads:int -> held:int -> Ops.t
+(** [leaving ~threads ~held] is a kernel of 8 steps, shared by [threads] threads
+    of a group, that leave a loop after different trips. The step [i] counts up
+    from the element [i] of the buffer 1, once at least and until 10, sums on
+    each trip the count times each of its [held] elements of the buffer 2, from
+    [i * held] on, and stores in the buffer 0 that sum, its elements and its
+    last count, added. *)
+
 val scalars : Ops.t
 (** [scalars] selects, divides and converts scalars. *)
 

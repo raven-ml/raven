@@ -2176,6 +2176,48 @@ let countings =
     ("3 is less than an unsigned one", Uint32, above, [ (max_u32 - 2, 0) ]);
   ]
 
+(* Each of 8 steps of [i] counts up from its element in a register, once at
+   least and until 10, and sums on each trip the count times each of [held]
+   elements of its own, which are all read before the loop and again after. *)
+let leaving ~threads ~held =
+  let steps = 8 in
+  let i = range steps and zero = Ops.int 0 in
+  let register slot from =
+    let cell = Shape.placeholder ~slot ~addrspace:Reg [ 1 ] Int32 in
+    Ops.after cell [ Ops.store (at (Ops.after cell [ i ]) zero) from ]
+  in
+  let own k =
+    at (buffer 2 (steps * held) Int32) Ops.O.((i * int held) + int k)
+  in
+  let own = List.init held (fun k -> Ops.load (own k) []) in
+  let first = Ops.load (at (buffer 1 steps Int32) i) [] in
+  let count = register 1 first and sum = register 2 (i32 0) in
+  let loop = Ops.loop 1 in
+  let before cell = at (Ops.after cell [ loop ]) zero in
+  let next = Ops.add (before count) (i32 1) in
+  let add sum x = Ops.add sum (Ops.mul x next) in
+  let body =
+    Ops.group
+      [
+        Ops.store (at count zero) next;
+        Ops.store (at sum zero) (List.fold_left add (before sum) own);
+      ]
+  in
+  let left = Ops.backedge body ~loop ~cond:(Ops.lt next (i32 10)) in
+  let after cell = at (Ops.after cell [ left ]) zero in
+  let total = List.fold_left Ops.add (after sum) own in
+  let opts =
+    if threads = 1 then []
+    else
+      [ Opt.Split { axis = 0; amount = threads; target = Local; top = false } ]
+  in
+  sink ~opts "leaving"
+    [
+      Ops.end_
+        (Ops.store (at (buffer 0 steps Int32) i) (Ops.add total (after count)))
+        [ i ];
+    ]
+
 (* A selection by a compare, a division and a conversion of scalars. *)
 let scalars =
   let i = range 10 in

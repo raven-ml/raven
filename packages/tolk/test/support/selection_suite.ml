@@ -313,6 +313,26 @@ let counts_while m ((_, dt, _, runs) as c) =
       equal_stored [| of_int dt until |] (List.assoc 0 out))
     runs
 
+(* 300 values are more than any processor here has registers for. *)
+let leaves_after_its_own_trips m (threads, held) =
+  let from = [| 9; -3; 10; 4; 0; 25; 8; 3 |] in
+  let own = Array.init (8 * held) (fun k -> (k * 7 mod 23) - 11) in
+  let of_step i =
+    let mine = Array.sub own (i * held) held in
+    let all = Array.fold_left ( + ) 0 mine in
+    let rec trip count sum =
+      let count = count + 1 in
+      let sum = sum + (all * count) in
+      if count < 10 then trip count sum else sum + all + count
+    in
+    trip from.(i) 0
+  in
+  let ints = Array.map (of_int Dtype.Int32) in
+  let out = m.run (compile m (leaving ~threads ~held)) in
+  equal_stored
+    (ints (Array.init 8 of_step))
+    (List.assoc 0 (out [ (1, ints from); (2, ints own) ]))
+
 (* Counts from 3 to 10 in a register, and stores the count. *)
 let counts_in_a_register m () =
   let zero = Ops.int 0 in
@@ -498,6 +518,11 @@ let tests m =
     cases "a loop runs again while"
       ~id:(fun (name, _, _, _) -> name)
       countings (counts_while m);
+    cases "threads leave a loop after trips of their own"
+      ~id:(fun (threads, held) ->
+        Printf.sprintf "%d threads, %d values held" threads held)
+      (List.concat_map (fun n -> [ (n, 1); (n, 300) ]) m.threads)
+      (leaves_after_its_own_trips m);
     test "a loop counts in a register" (counts_in_a_register m);
     cases "a register is stored where a gate holds, the first step"
       ~id:string_of_bool [ true; false ]
