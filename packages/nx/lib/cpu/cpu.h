@@ -823,10 +823,12 @@ typedef struct {
 } nx_contract_runs;
 
 /* An array's layout as nx_array_layout reads it: its rank, its extents
-   then its strides, and its first element. */
+   then its strides, and its first element. It has room for one axis past an
+   array's: a segmented call's frame gives dst and init the groups' axis
+   (gemm_segments.c). */
 typedef struct {
   int rank;
-  int64_t dim[2 * NX_MAX_RANK];
+  int64_t dim[2 * (NX_MAX_RANK + 1)];
   int64_t offset;
 } nx_layout;
 

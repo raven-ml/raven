@@ -134,9 +134,7 @@ static __attribute__((noinline)) int frame_of(frame *f, value vbatch,
     f->at[B] = (int)xb;
     f->ya = nb + ba;
     f->yb = nb + fa + bb;
-    if (f->yb > y.rank || y.rank >= NX_MAX_RANK ||
-        (f->init && (f->yb > i.rank || i.rank >= NX_MAX_RANK)))
-      return NX_SHAPE;
+    if (f->yb > y.rank || (f->init && f->yb > i.rank)) return NX_SHAPE;
     inserted(&l[DST], &y, f->yb, f->g);
     if (f->init) inserted(&l[INIT], &i, f->yb, f->g);
   } else {

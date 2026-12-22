@@ -1366,6 +1366,30 @@ let test_acc_refused (b : Support.backend) () =
             (plain (g.g x))))
     D.[ Any Float16; Any Bfloat16; Any Bool ]
 
+(* Rows whose result has as many axes as a layout, 32: a's row [i], [2 i + 1]
+   and [2 i + 2], times b's group [ids.(i)], the identity then the columns
+   exchanged, and no product for row 2, whose id is no group's. *)
+let test_widest_rows (b : Support.backend) () =
+  let module K = (val b.kernels) in
+  let f32s s xs = Support.on b (A.of_array D.Float32 (Iarray.of_array s) xs) in
+  let wide s = Array.concat [ [| 3 |]; Array.make 30 1; [| s |] ] in
+  let a = f32s (wide 2) [| 1.; 2.; 3.; 4.; 5.; 6. |] in
+  let groups = f32s [| 2; 2; 2 |] [| 1.; 0.; 0.; 1.; 0.; 1.; 1.; 0. |] in
+  let ids = Support.on b (A.of_array D.Int64 [| 3 |] [| 1L; 0L; 2L |]) in
+  let check ~msg init want =
+    let dst = f32s (wide 2) (Array.make 6 0.) in
+    equal ~msg Elements.answer A.Done
+      (K.contract ~batch:[||]
+         ~contracting:[| (31, 1) |]
+         ~segments:(Some (Rows { ids; a_axis = 0; b_axis = 0 }))
+         ~acc:f32 ~dst ~init (plain a) (plain groups));
+    equal ~msg (array float_exact) want (A.to_array (A.to_device Rig.host dst))
+  in
+  check ~msg:"no init" None [| 2.; 1.; 3.; 4.; 0.; 0. |];
+  check ~msg:"an init"
+    (Some (f32s (wide 2) (Array.make 6 10.)))
+    [| 12.; 11.; 13.; 14.; 10.; 10. |]
+
 (* The suite *)
 
 (* Complex outputs with a part not finite beside a finite one. *)
@@ -1424,6 +1448,10 @@ let laws ?paths ~examples (d : Support.declared) =
       prop ~examples:seg_examples
         "a segmented contraction is each group's contraction"
         (deferred_seg seg_case) (forced law_segmented);
+      test
+        "a Rows contraction whose result has as many axes as a layout is \
+         computed"
+        (check (fun b () -> test_widest_rows b ()));
       prop "an output's bits do not depend on the groups of the other indices"
         seg_case (run law_ids);
       prop
