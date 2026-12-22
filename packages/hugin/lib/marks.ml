@@ -569,12 +569,10 @@ let drawn d xe ye i =
   let b = box xe ye i in
   if no_area_within d b then None else Some b
 
-(* [fill_boxes rows c bs] fills the rectangles [bs] with [c] as one fill. *)
-let fill_boxes rows c bs =
-  let p =
-    List.fold_left (fun p b -> Path.append (Path.rect b) p) Path.empty bs
-  in
-  Picture.fill c (Mark.project rows p)
+(* [boxes_path rows bs] is the outlines of the rectangles [bs], cut. *)
+let boxes_path rows bs =
+  Mark.project rows
+    (List.fold_left (fun p b -> Path.append (Path.rect b) p) Path.empty bs)
 
 let draw_each rows d fills strokes pen =
   let xe = Mark.extent rows `X and ye = Mark.extent rows `Y in
@@ -677,38 +675,29 @@ let draw_cells rows d ex ey cs strokes pen =
       | Some l -> Hashtbl.replace lattices k (i :: l)
     end
   done;
-  let paint cells c =
+  (* The areas of a lattice, each with what lies under the areas after it. *)
+  let areas cells =
     match (ex, ey) with
     | Some ax, Some ay when ax <> ay ->
+        let under i = [ next i [ ax ]; next i [ ay ]; next i [ ax; ay ] ] in
         List.map
-          (fun i ->
-            let reach = [ next i [ ax ]; next i [ ay ]; next i [ ax; ay ] ] in
-            fill_boxes rows (c i)
-              (own i :: List.filter_map (Option.map own) reach))
+          (fun i -> ([ i ], List.filter_map (Option.map own) (under i)))
           cells
     | Some a, _ | None, Some a ->
         let along = if Option.is_some ex then `X else `Y in
-        let joins j i = next j [ a ] = Some i && Color.equal (c i) (c j) in
-        let rec runs acc run = function
-          | [] -> List.rev (List.rev run :: acc)
-          | i :: rest -> (
-              match run with
-              | j :: _ when joins j i -> runs acc (i :: run) rest
-              | _ -> runs (List.rev run :: acc) [ i ] rest)
+        let joins j i = next j [ a ] = Some i && Color.equal cs.(i) cs.(j) in
+        let add i = function
+          | (j :: _ as run) :: runs when joins j i -> (i :: run) :: runs
+          | runs -> [ i ] :: runs
         in
-        let fill_run = function
-          | [] -> Picture.empty
-          | first :: _ as run ->
-              let last = List.nth run (List.length run - 1) in
-              let under =
-                match next last [ a ] with
-                | Some j -> lap xe ye last j along
-                | None -> []
-              in
-              fill_boxes rows (c first) (List.map own run @ under)
+        let under last =
+          Option.fold ~none:[]
+            ~some:(fun j -> lap xe ye last j along)
+            (next last [ a ])
         in
-        List.map fill_run
-          (match cells with [] -> [] | i :: rest -> runs [] [ i ] rest)
+        List.rev_map
+          (fun run -> (List.rev run, under (List.hd run)))
+          (List.fold_left (fun runs i -> add i runs) [] cells)
     | None, None -> []
   in
   let draw_lattice k =
@@ -717,13 +706,13 @@ let draw_cells rows d ex ey cs strokes pen =
         (fun i j -> compare index.(i) index.(j))
         (Hashtbl.find lattices k)
     in
-    let alpha = Color.alpha cs.(List.hd cells) in
-    if List.for_all (fun i -> Float.equal (Color.alpha cs.(i)) alpha) cells then
-      let opaque i = Color.with_alpha 1. cs.(i) in
-      let p = Picture.group (paint cells opaque) in
-      if alpha < 1. then Picture.opacity alpha p else p
-    else
-      Picture.group (List.map (fun i -> fill_boxes rows cs.(i) [ own i ]) cells)
+    let areas = Array.of_list (areas cells) in
+    let colour (run, _) = cs.(List.hd run) in
+    Picture.touching (Array.map colour areas)
+      ~alone:(fun k -> boxes_path rows (List.map own (fst areas.(k))))
+      ~over:(fun k ->
+        let run, under = areas.(k) in
+        boxes_path rows (List.map own run @ under))
   in
   let outlines =
     List.init n (fun i ->
@@ -1193,28 +1182,14 @@ let draw_contour rows =
   (* The first step reaches down and the last up beyond the domain. *)
   let lo k = if k = 0 then Float.neg_infinity else levels.(k) in
   let hi k = if k = steps - 1 then Float.infinity else levels.(k + 1) in
-  let alpha = Color.alpha colours.(0) in
-  let one_alpha =
-    Array.for_all (fun c -> Float.equal (Color.alpha c) alpha) colours
-  in
-  (* Steps of one alpha are nested regions painted opaque, region [k] holding
-     the steps from [k] up, faded as one: no step shows the paper through its
-     shared edges. Steps of mixed alphas would show each other through the
-     regions above them, so they are bands side by side. *)
   let paint first f =
-    let o = opacities.(first) in
-    let region k =
-      let path =
-        Pgon2.to_path (Field2.isoband ~lo:(lo k) ~hi:Float.infinity f)
-      in
-      Picture.fill (Color.with_alpha 1. colours.(k)) (Mark.project rows path)
-    and band k =
-      let path = Pgon2.to_path (Field2.isoband ~lo:(lo k) ~hi:(hi k) f) in
-      Picture.fill (fade o colours.(k)) (Mark.project rows path)
+    let band lo hi =
+      Mark.project rows (Pgon2.to_path (Field2.isoband ~lo ~hi f))
     in
-    if one_alpha then
-      Picture.opacity (alpha *. o) (Picture.group (List.init steps region))
-    else Picture.group (List.init steps band)
+    Picture.touching
+      (Array.map (fade opacities.(first)) colours)
+      ~alone:(fun k -> band (lo k) (hi k))
+      ~over:(fun k -> band (lo k) Float.infinity)
   in
   fields rows (Option.get (Mark.normalized rows Role.fill)) paint
 

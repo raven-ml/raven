@@ -91,6 +91,16 @@ let opacity a picture =
   | _ when a = 1. -> picture
   | _ -> Opacity { opacity = a; picture }
 
+let touching colors ~alone ~over =
+  let alpha k = Color.alpha colors.(k) in
+  let paint f = group (List.init (Array.length colors) f) in
+  if colors = [||] then Empty
+  else if Array.for_all (fun c -> Float.equal (Color.alpha c) (alpha 0)) colors
+  then
+    opacity (alpha 0)
+      (paint (fun k -> fill (Color.with_alpha 1. colors.(k)) (over k)))
+  else paint (fun k -> fill colors.(k) (alone k))
+
 let copy_attribute name n = function
   | None -> None
   | Some a ->

@@ -997,9 +997,66 @@ let layers =
       (0, 0, 0, 0) );
   ]
 
+(* Areas of the given widths side by side on a page one pixel high, each
+   reaching under the given number of areas after it. *)
+let gen_touching =
+  let open Gen in
+  let* n = int_range 1 6 and+ one_alpha = bool in
+  let size = constant n in
+  let+ widths = array ~size (float_range 2. 5.)
+  and+ colors = array ~size gen_color
+  and+ alphas = array ~size (float_range 0.1 1.)
+  and+ under = array ~size (int_range 1 n) in
+  let alpha k = if one_alpha then alphas.(0) else alphas.(k) in
+  (widths, Array.mapi (fun k c -> Color.with_alpha (alpha k) c) colors, under)
+
+(* Law: a pixel inside one area shows the area's colour alone. If the colours
+   share one alpha, a pixel that two areas share has it too, so nothing of the
+   backdrop shows through. *)
+let touching_law (widths, colors, under) =
+  let n = Array.length widths in
+  let ends = Array.make (n + 1) 0. in
+  Array.iteri (fun k w -> ends.(k + 1) <- ends.(k) +. w) widths;
+  let span a b = rect ends.(a) 0. (ends.(b) -. ends.(a)) 1. in
+  let page = Float.of_int (Float.to_int ends.(n)) in
+  let img =
+    render page 1.
+      (Picture.touching colors
+         ~alone:(fun k -> span k (k + 1))
+         ~over:(fun k -> span k (Int.min n (k + 1 + under.(k)))))
+  in
+  let level v = Float.to_int (Float.round (255. *. v)) in
+  let one_alpha =
+    Array.for_all
+      (fun c -> Float.equal (Color.alpha c) (Color.alpha colors.(0)))
+      colors
+  in
+  cover "colours of one alpha" (n > 1 && one_alpha);
+  cover "colours of several alphas" (not one_alpha);
+  for x = 0 to Float.to_int page - 1 do
+    let x0 = Float.of_int x in
+    let inside k = ends.(k) <= x0 && x0 +. 1. <= ends.(k + 1) in
+    let msg = Printf.sprintf "pixel %d" x in
+    let r, g, b, a = rgba img 0 x in
+    match List.find_opt inside (List.init n Fun.id) with
+    | Some k ->
+        let c = colors.(k) in
+        let near m v v' = at_most ~msg:(msg ^ m) int ~than:1 (abs (v - v')) in
+        near ", alpha" (level (Color.alpha c)) a;
+        near ", red" (level (Color.r c)) r;
+        near ", green" (level (Color.g c)) g;
+        near ", blue" (level (Color.b c)) b
+    | None ->
+        if one_alpha then
+          at_most ~msg:(msg ^ ", shared, alpha") int ~than:1
+            (abs (a - level (Color.alpha colors.(0))))
+  done
+
 let compositing =
   group "compositing"
     [
+      prop "areas that touch show their own colours, and no backdrop between"
+        gen_touching touching_law;
       prop "fills composite source-over on encoded components"
         (Gen.pair gen_color gen_color)
         over_formula;

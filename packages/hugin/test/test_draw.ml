@@ -2837,6 +2837,13 @@ let report_seams =
         [ Opaque; Opacity 0.5; One_alpha 0.5 ])
     [ 2.; fine_density ]
 
+(* [over_white ~o c] is the red, green and blue levels of [c], faded by [o],
+   over white paper. *)
+let over_white ?(o = 1.) c =
+  let a = Color.alpha c *. o in
+  let on v = byte ((a *. v) +. (1. -. a)) in
+  [| on (Color.r c); on (Color.g c); on (Color.b c) |]
+
 (* [stripes (paint, bands)] draws a field equal to its x, from -0.5 to 1.5, on a
    fill scale of domain 0 to 1 stepping at [bands] equal steps, and states that
    the middle of each step's stripe, and each stripe beyond the domain, shows
@@ -2860,11 +2867,6 @@ let stripes (paint, bands) =
   let projection = (panel ~size f).projection in
   let scheme = paint_scheme paint in
   let o = match paint with Opacity a -> a | _ -> 1. in
-  let over_white c =
-    let a = Color.alpha c *. o in
-    let on v = byte ((a *. v) +. (1. -. a)) in
-    [| on (Color.r c); on (Color.g c); on (Color.b c) |]
-  in
   let edge k = Float.of_int k /. Float.of_int bands in
   let mid k = (edge k +. edge (k + 1)) /. 2. in
   let alphas =
@@ -2875,13 +2877,45 @@ let stripes (paint, bands) =
   let check ~msg x k =
     let p = Coord.point projection ((x +. 0.5) /. 2.) 0.5 in
     let c = Scheme.color scheme (mid k) in
-    equal ~msg (array level) (over_white c) (Array.sub (levels_at img p) 0 3)
+    equal ~msg (array level) (over_white ~o c) (Array.sub (levels_at img p) 0 3)
   in
   for k = 0 to bands - 1 do
     check ~msg:(Printf.sprintf "step %d" k) (mid k) k
   done;
   check ~msg:"below the domain" (-0.25) 0;
   check ~msg:"above the domain" 1.25 (bands - 1)
+
+(* [legend_shows paint] draws a contour of four steps along x with its legend,
+   and states that the middle of each step, on the map and in the colour bar,
+   shows the step's colour over the white paper. *)
+let legend_shows paint =
+  let bands = 4 in
+  let scale = stepped_fill paint bands in
+  let z = Nx.broadcast_to [| 2; 9 |] (Nx.linspace Nx.float64 0. 1. 9) in
+  let f = layer [ contour ~fill:(num ~scale z) () ] in
+  let d =
+    drawn ~theme:(Theme.v ~paper:Color.white ()) ~size:(Size.panels 200. 100.) f
+  in
+  let img = Raster.render ~density:1. (Drawing.renderable d) in
+  let bar = path [ Field "legend"; Field "color"; Field "num" ] in
+  let box =
+    List.map (fun (_, _, p) -> Option.get (Path.bounds p)) (fills bar d)
+    |> List.fold_left
+         (fun acc b -> Some (Option.fold ~none:b ~some:(Box2.union b) acc))
+         None
+    |> Option.get
+  in
+  let projection = (panel ~size:(Size.panels 200. 100.) f).projection in
+  for k = 0 to bands - 1 do
+    let u = (Float.of_int k +. 0.5) /. Float.of_int bands in
+    let shown p = Array.sub (levels_at img p) 0 3 in
+    let expected = over_white (Scheme.color (paint_scheme paint) u) in
+    let msg = Printf.sprintf "step %d" k in
+    equal ~msg:(msg ^ " on the map") (array level) expected
+      (shown (Coord.point projection u 0.5));
+    equal ~msg:(msg ^ " in the legend") (array level) expected
+      (shown (P2.v (P2.x (Box2.mid box)) (Box2.miny box +. (u *. Box2.h box))))
+  done
 
 (* Isolines *)
 
@@ -3155,6 +3189,10 @@ let contours =
           equal (list color) expected (colours mark_id);
           equal (list color) expected
             (colours (path [ Field "legend"; Field "color"; Field "num" ])));
+      cases "a contour's legend shows the colours its steps show"
+        ~id:(Format.asprintf "%a" pp_paint)
+        [ Opaque; One_alpha 0.5; Mixed_alphas ]
+        legend_shows;
       test "each field is faded by its own opacity" (fun () ->
           let scale = Scale.linear ~scheme:(paint_scheme Mixed_alphas) () in
           let colours opacity shape =

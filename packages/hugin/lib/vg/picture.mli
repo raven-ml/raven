@@ -141,8 +141,8 @@
     stays within one device pixel of its place and loses its antialiasing as [k]
     grows, and [k] may vary along it.
 
-    Translucent regions painted over one another show each other. To nest
-    regions of one alpha [a], paint them opaque under [opacity a]. *)
+    Translucent regions painted over one another show each other. Those of one
+    alpha [a] are painted opaque under [opacity a], as {!touching} does. *)
 
 open Hugin_gg
 open Hugin_font
@@ -271,6 +271,18 @@ val opacity : float -> t -> t
     [opacity 0. p] paints nothing and keeps the {!val-bounds} and tags of [p].
 
     Raises [Invalid_argument] if [a] is not in \[[0];[1]\]. *)
+
+val touching :
+  Color.t array -> alone:(int -> Path.t) -> over:(int -> Path.t) -> t
+(** [touching cs ~alone ~over] paints areas that {{!section-touching}touch}:
+    area [k], [alone k], in the colour [cs.(k)]. [over k] is area [k] and any
+    part of the areas after it.
+
+    If the colours share one alpha, each is painted opaque on [over k], in
+    order, and the whole is faded by that alpha. The backdrop then shows nowhere
+    along an edge between area [k] and a later one where [over k] covers its
+    pixels whole. Otherwise each area is painted on [alone k], and some of the
+    backdrop shows along the edges. *)
 
 val stamp :
   ?fills:Color.t array ->

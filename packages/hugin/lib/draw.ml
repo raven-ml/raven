@@ -761,15 +761,16 @@ let stepped box ~vertical colour levels =
   let x = Box2.minx box and y = Box2.miny box in
   let w = Box2.w box and h = Box2.h box in
   let n = Array.length levels - 1 in
-  let step k =
-    let a = levels.(k) and b = levels.(Int.min n (k + 2)) in
-    let rest =
-      if vertical then Box2.v x (y +. (a *. h)) w ((b -. a) *. h)
-      else Box2.v (x +. (a *. w)) y ((b -. a) *. w) h
-    in
-    Picture.fill (colour ((a +. levels.(k + 1)) /. 2.)) (Path.rect rest)
+  let steps k m =
+    let a = levels.(k) and b = levels.(Int.min n (k + m)) in
+    Path.rect
+      (if vertical then Box2.v x (y +. (a *. h)) w ((b -. a) *. h)
+       else Box2.v (x +. (a *. w)) y ((b -. a) *. w) h)
   in
-  Picture.group (List.init n step)
+  Picture.touching
+    (Array.init n (fun k -> colour ((levels.(k) +. levels.(k + 1)) /. 2.)))
+    ~alone:(fun k -> steps k 1)
+    ~over:(fun k -> steps k 2)
 
 (* [keyers cx s entry] is each mark that draws the key of [entry] in the legend
    of the scale [s], with the indices of its bindings that read [s], in the
