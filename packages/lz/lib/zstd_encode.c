@@ -382,13 +382,16 @@ static unsigned split(const struct ze_work *w, unsigned end, uint32_t m,
   return at;
 }
 
-/* contract: [cut w src left] is the next block's size, from 1 to
-   [ZE_BLOCK], given the [left] bytes known at [src]: all of them when
-   [left < ZE_BLOCK]. It reads at most [ZE_BLOCK] bytes at [src], keeps
-   any scratch it needs in [struct ze_work] (add fields as you need), and
-   depends only on those bytes, [w->saved] and [w->p] so that a stream
-   and a whole-buffer encode cut alike. The rule is the design's
-   (cleanroom3, design.md). */
+/* [cut w src left] is the next block's size, from 1 to [ZE_BLOCK], given
+   the [left] bytes known at [src], which are the input's last when they are
+   fewer than [ZE_BLOCK]. A block has one set of entropy tables, which code
+   bytes of two kinds worse than a set for each, so the block ends where the
+   counts of its bytes change enough to pay for another block, by the
+   strategy's [cut_rules]. Until the frame's blocks have saved 3 bytes, a
+   header's cost, a block is whole. The size depends only on [ZE_BLOCK]
+   bytes at [src], those past the block's end included, or on [left] when
+   it is less, and on [w->saved] and [w->p]: a stream that holds as many
+   bytes cuts as a whole-buffer encode does. */
 static size_t cut(struct ze_work *w, const uint8_t *src, size_t left) {
   if (left < ZE_BLOCK) return left;
   if (w->saved < 3) return ZE_BLOCK;

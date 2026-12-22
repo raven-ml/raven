@@ -875,15 +875,15 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
   return hs + c;
 }
 
-/* contract: [lits dst cap s n prev next strat suspect bmi2] writes the
-   literals section of the [n] literals at [s] (RFC 8878, 3.1.1.3.1) into
-   [dst] of [cap] bytes and is its length, or 0 when it does not fit. It
-   chooses among raw, RLE, compressed with a new Huffman table (built in
-   [next->huf]) and compressed with [prev]'s table where [prev] holds a
-   usable one (treeless), by the rule of the design (cleanroom3,
-   design.md). Every outcome that does not build a new table leaves
-   [prev]'s table in [next]. [suspect] is true when the block's sequences
-   suggest the literals are incompressible. */
+/* [lits dst cap s n prev next strat suspect bmi2] writes the literals
+   section of the [n] literals at [s] (RFC 8878, 3.1.1.3.1) into [dst] of
+   [cap] bytes and is its length, or 0 when it does not fit. Literals of
+   one value are RLE. Others are Huffman-coded, with a new table built in
+   [next->huf] or with [prev]'s, when that saves enough ([lits_huf]), and
+   raw otherwise. Fewer than LIT_MIN literals are never worth a table, and
+   where [suspect] says the block's sequences suggest incompressible
+   literals, a sample ([flat]) can spare counting them all. Unless a new
+   table is written, [next] takes [prev]'s. */
 static size_t lits(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
                    const struct ze_entropy *prev, struct ze_entropy *next,
                    int strat, bool suspect, bool bmi2) {
@@ -941,13 +941,13 @@ struct field {
   uint8_t *next_mode;
 };
 
-/* contract: [field_table dst cap f n strat counts len] picks the mode of
-   one sequence field (predefined, RLE, compressed with a new table,
-   repeat; RFC 8878, 3.1.1.3.2.1) from the counts of its codes, builds the
-   chosen table into [*f->next], writes the mode's description at [dst]
-   and sets [*len] to the bytes written: the mode, or -1 if the
-   description does not fit [cap]. The rule is the design's (cleanroom3,
-   design.md). */
+/* [field_table dst cap f n strat counts len] picks the mode of one
+   sequence field (predefined, RLE, compressed with a new table, repeat;
+   RFC 8878, 3.1.1.3.2.1): the one whose description and codes take the
+   fewest bits by the counts of its codes. It builds the chosen table into
+   [*f->next], writes the mode's description at [dst] and sets [*len] to
+   the bytes written: the mode, or -1 if the description does not fit
+   [cap]. */
 static int field_table(uint8_t *dst, size_t cap, const struct field *f,
                        size_t n, int strat, const unsigned counts[2][64],
                        size_t *len) {
