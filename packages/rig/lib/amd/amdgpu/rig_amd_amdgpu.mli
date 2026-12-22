@@ -179,16 +179,15 @@ val gpu : ?measure:Rig_amd.measure -> int -> Rig_amd.t Rig_edge.opener
     its render node did not keep, is lost, and the waits for its work never end.
     No render node keeps one before Linux 6.7.
 
-    {b Tracing.} Thread traces are offered by [Rig_amd_pci], which owns the
-    GPU. Here the [trace] of a device's {!Rig_amd.capability} is always
-    [None]. A trace, once started, writes into its buffers through the
-    process's address space until a stop that the process's queue runs
-    turns it off, and the kernel driver never turns it off. The kernel
-    driver may take the process's queues off the GPU at any time to run
-    other work, then move the trace's buffers and the tables that map the
-    address space, and a trace still running then writes into memory the
-    process may no longer own. After a fault of the process's work, the
-    kernel driver runs none of the process's queues again, so no stop can
+    {b Tracing.} Thread traces are offered by [Rig_amd_pci], which owns the GPU.
+    Here the [trace] of a device's capability is always [None]. A trace, once
+    started, writes into its buffers through the process's address space until a
+    stop that the process's queue runs turns it off, and the kernel driver never
+    turns it off. The kernel driver may take the process's queues off the GPU at
+    any time to run other work, then move the trace's buffers and the tables
+    that map the address space, and a trace still running then writes into
+    memory the process may no longer own. After a fault of the process's work,
+    the kernel driver runs none of the process's queues again, so no stop can
     run.
 
     {2:stable The stable power state}

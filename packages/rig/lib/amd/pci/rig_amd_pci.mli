@@ -185,14 +185,14 @@ val gpu :
 
 (** {1:tracing Tracing}
 
-    A device opened with [~trace:true] makes thread traces, and its
-    {!Rig_amd.capability} holds the trace buffers {!Rig_amd.make} takes, 1 GiB
-    on a GPU of 4 shader engines, for the device's life: GPU memory the host
-    reaches through the BAR, or host memory where the BAR has no room. While the
-    device is open, an open of the same GPU without [~trace:true] fails as one
-    of a GPU this process holds, and so does an open with it while an untraced
-    device is open. The open turns the GC's clock gating off for the device's
-    life. {!gpu} lists the GPUs and machines an open with [~trace:true] refuses.
+    A device opened with [~trace:true] makes thread traces, and its capability
+    holds the trace buffers {!Rig_amd.make} takes, 1 GiB on a GPU of 4 shader
+    engines, for the device's life: GPU memory the host reaches through the BAR,
+    or host memory where the BAR has no room. While the device is open, an open
+    of the same GPU without [~trace:true] fails as one of a GPU this process
+    holds, and so does an open with it while an untraced device is open. The
+    open turns the GC's clock gating off for the device's life. {!gpu} lists the
+    GPUs and machines an open with [~trace:true] refuses.
 
     The device's stop ({!Rig_amd.val-stop}) turns a running trace off. A process
     killed mid-trace runs no stop, and the trace writes on into its windows

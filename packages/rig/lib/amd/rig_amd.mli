@@ -54,16 +54,15 @@
     {- Once rig loses or closes the device, {!val-stop} ends it
        ({!section-stop}).}}
 
-    Unless a value says otherwise, a function that calls the path returns
-    the path's refusal of its arguments as [None] or [Error], and raises
-    {!Fault} for any other failure of the GPU or the path. {!val-free}
-    and {!val-stop} never raise it. Any domain may call any
-    value concurrently with others, except the C functions and {!val-stop},
-    which rig calls as {!Rig_edge.Driver} states. {!val-sleep} may run
-    beside the C functions. The [scratch] of the device's {!capability},
-    and an opener's [make], called from a callback inside a lock ([Rig]'s
-    domains section), raise [Invalid_argument], having changed nothing
-    ({!Rig_edge.section-drivers}).
+    Unless a value says otherwise, a function that calls the path returns the
+    path's refusal of its arguments as [None] or [Error], and raises {!Fault}
+    for any other failure of the GPU or the path. {!val-free} and {!val-stop}
+    never raise it. Any domain may call any value concurrently with others,
+    except the C functions and {!val-stop}, which rig calls as
+    {!Rig_edge.Driver} states. {!val-sleep} may run beside the C functions. The
+    [scratch] of the device's capability, and an opener's [make], called from a
+    callback inside a lock ([Rig]'s domains section), raise [Invalid_argument],
+    having changed nothing ({!Rig_edge.section-drivers}).
 
     A program names a GPU through a path's opener:
     {[
@@ -224,10 +223,6 @@
 
 include Rig_edge.Driver
 
-val capability : t -> Rig_amd_abi.Capability.t
-(** [capability g] is the record [g]'s facts carry as [capability]
-    ({!val-facts}). *)
-
 (** {1:this This driver}
 
     {2:facts Facts}
@@ -263,7 +258,7 @@ val capability : t -> Rig_amd_abi.Capability.t
       both compute units of a processor, and code in CU mode on one, so the
       processor holds every group whole in either mode. A planner for code
       compiled in CU mode, as tolk's is, has two compute units to a unit;
-    - [capability], {!capability}, declared with {!Rig_amd_abi.declare};
+    - [capability], {!Rig_amd_abi.Capability.t}, under {!Rig_amd_abi.key};
     - [word], the device's timeline word, as {b Word.} below states;
     - [bus], the path's [bus], the GPU's PCI function.
 
@@ -743,18 +738,17 @@ val make :
     [measure], it measures those counters ({!section-measures}), and loads
     the kernel that reads its VMID.
 
-    With [~trace:true] (defaults to [false]), it takes the GPU's stable
-    power state through [p]'s [stable_power] and makes the device's thread
-    trace buffers, its {!capability}'s [trace], which it holds until its
-    stop. The buffers take 256 MiB per shader engine, across the GPU's
-    dies, of [p]'s [Bar] memory ({!type-place}), or of its [Host] memory
-    where [p] has no [Bar] memory with room. A trace writes into its windows
-    through the device's address space until a stop on the GPU turns it
-    off, and a stop may never run, as when the process dies mid-trace. So a
-    path passes [~trace:true] only where nothing but the device changes the
-    buffers or the tables that map them while a trace runs, and where the
-    memory a trace writes stays the path's after the process dies, until
-    the GPU stops writing.
+    With [~trace:true] (defaults to [false]), it takes the GPU's stable power
+    state through [p]'s [stable_power] and makes the device's thread trace
+    buffers, its capability's [trace], which it holds until its stop. The
+    buffers take 256 MiB per shader engine, across the GPU's dies, of [p]'s
+    [Bar] memory ({!type-place}), or of its [Host] memory where [p] has no [Bar]
+    memory with room. A trace writes into its windows through the device's
+    address space until a stop on the GPU turns it off, and a stop may never
+    run, as when the process dies mid-trace. So a path passes [~trace:true] only
+    where nothing but the device changes the buffers or the tables that map them
+    while a trace runs, and where the memory a trace writes stays the path's
+    after the process dies, until the GPU stops writing.
 
     A failed [make] gives back what it took once
     [p]'s [stop] returns [`Stopped], and keeps it otherwise. It calls [stop]
@@ -850,6 +844,10 @@ end
        on the SIMDs of a single CU of the WGP".}} *)
 
 (**/**)
+
+(* [capability g] is the record [g]'s facts declare, which a program finds under
+   {!Rig_amd_abi.key}. *)
+val capability : t -> Rig_amd_abi.Capability.t
 
 (* [hold_sleeps f] makes each later {!val-sleep} that reads the word unmoved
    call [f ()] before the path's sleep, until the next [hold_sleeps]: a test

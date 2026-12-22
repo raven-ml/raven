@@ -154,11 +154,6 @@ val gpu : int -> t Rig_edge.opener
 
 include Rig_edge.Driver with type t := t
 
-val capability : t -> Rig_cuda_abi.t
-(** [capability g] is [g]'s record for compiled code, which [g]'s facts
-    declare ({!Rig_cuda_abi.declare}): the functions of the CUDA library [g]
-    was opened with. *)
-
 (** {1:facts Facts}
 
     {t
@@ -178,7 +173,7 @@ val capability : t -> Rig_cuda_abi.t
       | [granules]       | [[(0, 512)]], as the GPU's pool takes memory     |
       | [cache_bytes]    | [CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE], [None] if 0 |
       | [compute_units]  | [CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT], SMs  |
-      | [capability]     | {!Rig_cuda_abi.t} ({!val-capability})            |
+      | [capability]     | {!Rig_cuda_abi.t}, under {!Rig_cuda_abi.key}     |
       | [word]           | The word [make] was given, registered            |
       | [bus]            | [cuDeviceGetPCIBusId], in lowercase              |
       | [capacity]       | [cuMemGetInfo]'s free and total                  |
@@ -587,10 +582,10 @@ val capability : t -> Rig_cuda_abi.t
     only once both streams are idle or one has met an error, after which CUDA
     runs none of the context's queued work, as the 615 driver does (CUDA's
     reference states only that such an error is returned to every later call).
-    Compiled code may still call the [symbol] function of {!val-capability}
-    after {!stop}, and rig's {!free} and {!unload} may come after the GPU has
-    opened again, since the device's modules lie in the GPU's primary context,
-    which the process keeps. *)
+    Compiled code may still call {!Rig_cuda_abi.t.symbol} after {!stop}, and
+    rig's {!free} and {!unload} may come after the GPU has opened again, since
+    the device's modules lie in the GPU's primary context, which the process
+    keeps. *)
 
 (** {1:references References}
     - {{:https://docs.nvidia.com/cuda/cuda-driver-api/}CUDA Driver API}: Primary
@@ -614,6 +609,10 @@ val capability : t -> Rig_cuda_abi.t
       newer, and 4,096 below Volta. *)
 
 (**/**)
+
+(* [capability g] is the record [g]'s facts declare, which a program finds under
+   {!Rig_cuda_abi.key}. *)
+val capability : t -> Rig_cuda_abi.t
 
 val replays : t -> int * int
 (** [replays g] is [(played, plain)]: the runs [g]'s submits played through a

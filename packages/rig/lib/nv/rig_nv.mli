@@ -81,10 +81,6 @@
 
 include Rig_edge.Driver
 
-val capability : t -> Rig_nv_abi.Gpu.t
-(** [capability g] is [g]'s GPU as compiled code sees it, which [g]'s facts
-    declare ({!Rig_nv_abi.declare}). *)
-
 (** {1:facts Facts}
 
     {t
@@ -103,7 +99,7 @@ val capability : t -> Rig_nv_abi.Gpu.t
       | [alignment]      | [4096]: each path allocates whole pages of 4 KiB.                               |
       | [cache_bytes]    | The path's {!field-cache_bytes}.                                                |
       | [compute_units]  | The path's {!field-compute_units}, the enabled SMs.                             |
-      | [capability]     | {!val-capability} ({!Rig_nv_abi.declare}).                                      |
+      | [capability]     | The GPU as compiled code sees it, {!Rig_nv_abi.Gpu.t}, under {!Rig_nv_abi.key}. |
       | [word]           | The word [make] was given, mapped through the path.                             |
       | [bus]            | The path's {!field-bus}.                                                        |
       | [capacity]       | The path's {!field-budget} and {!field-available}.                              |
@@ -812,6 +808,10 @@ val is_gpu : vendor:int -> class_:int -> bool
     GPU [i] of every other. *)
 
 (**/**)
+
+(* [capability g] is the record [g]'s facts declare, which a program finds under
+   {!Rig_nv_abi.key}. *)
+val capability : t -> Rig_nv_abi.Gpu.t
 
 (* [rm t] is the RM of the path of [t], with the RM's device object of the GPU
    and what the path read of the GPU, for the suites that ask the RM for what

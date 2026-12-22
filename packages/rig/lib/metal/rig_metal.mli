@@ -115,9 +115,9 @@ val count : unit -> (int, string) result
 
 val gpu : int -> t Rig_edge.opener
 (** [gpu i] is the opener of GPU [i], named ["METAL"] for [0] and ["METAL:i"]
-    otherwise. Its [make] opens a new device on each call, with a Metal
-    command queue, a timeline and a {!val-capability} of its own, even while
-    an earlier device of the GPU is open or its work still runs.
+    otherwise. Its [make] opens a new device on each call, with a Metal command
+    queue, a timeline and a capability of its own, even while an earlier device
+    of the GPU is open or its work still runs.
 
     [make] is [Error] with the reason if the Mac has no GPU [i] ({!count}), if
     the Mac lacks what {!section-opening} requires, or if Metal cannot make the
@@ -134,16 +134,6 @@ val gpu : int -> t Rig_edge.opener
     functions as in {!section-work}. *)
 
 include Rig_edge.Driver with type t := t
-
-val capability : t -> Rig_metal_abi.t
-(** [capability d] is [d]'s record for compiled code, which [d]'s facts
-    declare ({!Rig_metal_abi.declare}). A program holds the [Rig.t] that
-    {!Rig.open_} returned, never [d], and gets the record under
-    {!Rig_metal_abi.key}. Its [align] is [4] on an Apple GPU
-    family, the minimum constant buffer offset alignment of Apple's Metal
-    feature set tables. The tables give none for Mac families, where [align]
-    is [256], a multiple of every smaller power of two, which costs only
-    padding. *)
 
 (** {1:facts Facts}
 
@@ -163,7 +153,7 @@ val capability : t -> Rig_metal_abi.t
       | [alignment]      | [256] ({!section-memory})                      |
       | [cache_bytes]    | [None]: no API of Metal states it              |
       | [compute_units]  | The GPU's cores, from the IORegistry           |
-      | [capability]     | {!Rig_metal_abi.t} ({!val-capability})         |
+      | [capability]     | {!Rig_metal_abi.t}, under {!Rig_metal_abi.key} |
       | [word]           | The word [make] was given, which no work reads |
       | [bus]            | [None]                                         |
       | [capacity]       | [None]                                         |
@@ -187,6 +177,11 @@ val capability : t -> Rig_metal_abi.t
     [None] where the entry has no such property, where it is not an integer of
     at least [1], and where the I/O Registry gives no entry; the device opens
     either way.
+
+    The capability's {!Rig_metal_abi.t.align} is [4] on an Apple GPU family, the
+    minimum constant buffer offset alignment of Apple's Metal feature set
+    tables. The tables give none for Mac families, where it is [256], a multiple
+    of every smaller power of two, which costs only padding.
 
     The device's queue waits only for the device's own work, so rig waits on
     the host for the points a submission waits for, before it hands the
@@ -550,6 +545,10 @@ val capability : t -> Rig_metal_abi.t
       alignment, and buffer contents limited only by the buffer's length. *)
 
 (**/**)
+
+(* [capability g] is the record [g]'s facts declare, which a program finds under
+   {!Rig_metal_abi.key}. *)
+val capability : t -> Rig_metal_abi.t
 
 (* For rig's tests. *)
 
