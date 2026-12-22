@@ -32,8 +32,18 @@ struct lz_zstd_cell {
   uint32_t base;
 };
 
+/* A sequence field's decoding table: 1 << [log] [cells], which are [own],
+   a block's, or [dflt], the predefined ones, or NULL before the frame's
+   first. [dflt] is [built] at its first use and serves every frame. */
+struct lz_zstd_table {
+  const struct lz_zstd_cell *cells;
+  unsigned log;
+  bool built;
+  struct lz_zstd_cell own[512], dflt[64];
+};
+
 /* The decoder of one stream of frames. The whole-buffer decode keeps it on
-   the stub's stack, which bounds its size (about 24 KiB), and allocates
+   the stub's stack, which bounds its size (about 26 KiB), and allocates
    nothing: the destination is the window and holds each block's literals
    at its end. A streaming decoder writes into the buffer the stubs lend
    it (lz.h), asking for a larger one when a frame header fixes a larger
@@ -74,15 +84,11 @@ struct lz_zstd_dec {
   uint64_t skip;
 
   /* What a compressed block inherits from the previous ones of its frame:
-     the repeat offsets, the Huffman table and the three FSE tables. */
+     the repeat offsets, the Huffman table and the tables of the literals
+     lengths, the offsets and the match lengths, in that order. */
   uint64_t rep[3];
   uint8_t huf;
-  bool seq_tables;
-  bool defaults;
-  uint8_t ll_log, of_log, ml_log;
-  const struct lz_zstd_cell *ll, *of, *ml;
-  struct lz_zstd_cell ll_t[512], of_t[256], ml_t[512];
-  struct lz_zstd_cell ll_d[64], of_d[32], ml_d[64];
+  struct lz_zstd_table tables[3];
   uint16_t huf1[2048];
   uint32_t huf2[2048];
 

@@ -63,53 +63,61 @@ static const uint8_t of_extra[OF_MAX + 1] = {
     0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
 
-static void build_defaults(struct lz_zstd_dec *st) {
-  lz_fse_build(st->ll_d, ll_default, LL_MAX, LL_DEFAULT_LOG, ll_base,
-               ll_extra);
-  lz_fse_build(st->ml_d, ml_default, ML_MAX, ML_DEFAULT_LOG, ml_base,
-               ml_extra);
-  lz_fse_build(st->of_d, of_default, OF_DEFAULT_MAX, OF_DEFAULT_LOG, of_base,
-               of_extra);
-  st->defaults = true;
-}
+/* A field's codes: the largest, its table's largest accuracy log, what
+   each code decodes as, and the predefined distribution. */
+struct field {
+  unsigned max, log_max;
+  const uint32_t *base;
+  const uint8_t *extra;
+  const int16_t *dflt;
+  unsigned dflt_max, dflt_log;
+};
+
+/* The fields, in the order the block describes their tables. */
+enum { LL, OF, ML };
+
+static const struct field fields[3] = {
+    [LL] = {LL_MAX, LL_LOG, ll_base, ll_extra, ll_default, LL_MAX,
+            LL_DEFAULT_LOG},
+    [OF] = {OF_MAX, OF_LOG, of_base, of_extra, of_default, OF_DEFAULT_MAX,
+            OF_DEFAULT_LOG},
+    [ML] = {ML_MAX, ML_LOG, ml_base, ml_extra, ml_default, ML_MAX,
+            ML_DEFAULT_LOG}};
 
 /* Tables */
 
-/* [table st mode s n max log_max own deflt dlog base extra tp lp f] sets
-   [*tp] and [*lp] to the table of [mode] (Table 15), reading its
-   description from [s]; [own] is where a table of this block goes. It is
-   the description's size, or -1 with [f] set.
-   Repeat_Mode keeps the table in place. */
-static long table(struct lz_zstd_dec *st, unsigned mode, const uint8_t *s,
-                  size_t n, unsigned max, unsigned log_max,
-                  struct lz_zstd_cell *own, const struct lz_zstd_cell *deflt,
-                  unsigned dlog, const uint32_t *base, const uint8_t *extra,
-                  const struct lz_zstd_cell **tp, uint8_t *lp,
+/* [table t c mode s n f] sets [t] to the table of [mode] (Table 15) for
+   the codes [c], reading its description from [s]. It is the description's
+   size, or -1 with [f] set. Repeat_Mode keeps the table in place. */
+static long table(struct lz_zstd_table *t, const struct field *c,
+                  unsigned mode, const uint8_t *s, size_t n,
                   struct lz_zstd_fail *f) {
   switch (mode) {
   case SEQ_BASIC:
-    if (!st->defaults) build_defaults(st);
-    *tp = deflt;
-    *lp = (uint8_t)dlog;
+    if (!t->built)
+      lz_fse_build(t->dflt, c->dflt, c->dflt_max, c->dflt_log, c->base,
+                   c->extra);
+    t->built = true;
+    t->cells = t->dflt;
+    t->log = c->dflt_log;
     return 0;
   case SEQ_RLE:
     if (n == 0) return lz_zstd_malformed(f, s, rle_past);
-    if (s[0] > max) return lz_zstd_malformed(f, s, rle_big);
-    own[0].next = 0;
-    own[0].bits = 0;
-    own[0].extra = extra[s[0]];
-    own[0].base = base[s[0]];
-    *tp = own;
-    *lp = 0;
+    if (s[0] > c->max) return lz_zstd_malformed(f, s, rle_big);
+    t->own[0].next = 0;
+    t->own[0].bits = 0;
+    t->own[0].extra = c->extra[s[0]];
+    t->own[0].base = c->base[s[0]];
+    t->cells = t->own;
+    t->log = 0;
     return 1;
   case SEQ_FSE: {
     int16_t norm[256];
-    unsigned log;
-    long k = lz_fse_ncount(norm, &max, &log, log_max, s, n, f);
+    unsigned max = c->max;
+    long k = lz_fse_ncount(norm, &max, &t->log, c->log_max, s, n, f);
     if (k < 0) return -1;
-    lz_fse_build(own, norm, max, log, base, extra);
-    *tp = own;
-    *lp = (uint8_t)log;
+    lz_fse_build(t->own, norm, max, t->log, c->base, c->extra);
+    t->cells = t->own;
     return k;
   }
   default:
@@ -261,12 +269,13 @@ LZ_NOINLINE const uint8_t *seq_byte(const struct lz_zstd_dec *st,
   struct lz_bits b;
   if (!lz_bits_init(&b, s, len)) return s + len - 1;
   if (i == 0) return s + lz_bits_byte(&b);
-  size_t ls = lz_bits_read(&b, st->ll_log);
-  size_t os = lz_bits_read(&b, st->of_log);
-  size_t ms = lz_bits_read(&b, st->ml_log);
+  size_t ls = lz_bits_read(&b, st->tables[LL].log);
+  size_t os = lz_bits_read(&b, st->tables[OF].log);
+  size_t ms = lz_bits_read(&b, st->tables[ML].log);
   for (size_t k = 1;; k++) {
-    const struct lz_zstd_cell *L = &st->ll[ls], *M = &st->ml[ms],
-                              *O = &st->of[os];
+    const struct lz_zstd_cell *L = &st->tables[LL].cells[ls],
+                              *M = &st->tables[ML].cells[ms],
+                              *O = &st->tables[OF].cells[os];
     lz_bits_reload(&b);
     lz_bits_read(&b, O->extra);
     lz_bits_reload(&b);
@@ -291,10 +300,12 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
   if (!lz_bits_init(&b, s, len))
     return lz_zstd_malformed(f, len > 0 ? s + len - 1 : s, stream_zero);
 
-  const struct lz_zstd_cell *llt = st->ll, *oft = st->of, *mlt = st->ml;
-  size_t lls = lz_bits_read(&b, st->ll_log);
-  size_t ofs = lz_bits_read(&b, st->of_log);
-  size_t mls = lz_bits_read(&b, st->ml_log);
+  const struct lz_zstd_cell *llt = st->tables[LL].cells,
+                            *oft = st->tables[OF].cells,
+                            *mlt = st->tables[ML].cells;
+  size_t lls = lz_bits_read(&b, st->tables[LL].log);
+  size_t ofs = lz_bits_read(&b, st->tables[OF].log);
+  size_t mls = lz_bits_read(&b, st->tables[ML].log);
   lz_bits_reload(&b);
   uint64_t rep0 = st->rep[0], rep1 = st->rep[1], rep2 = st->rep[2];
   const struct lz_zstd_out *o = r->o;
@@ -436,32 +447,14 @@ long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   const uint8_t *modes_at = s + h;
   unsigned modes = s[h++];
   if ((modes & 3) != 0) return lz_zstd_malformed(f, modes_at, reserved);
-  struct {
-    unsigned mode, max, log_max, dlog;
-    struct lz_zstd_cell *own;
-    const struct lz_zstd_cell *deflt;
-    const uint32_t *base;
-    const uint8_t *extra;
-    const struct lz_zstd_cell **tp;
-    uint8_t *lp;
-  } t[3] = {
-      {modes >> 6, LL_MAX, LL_LOG, LL_DEFAULT_LOG, st->ll_t, st->ll_d, ll_base,
-       ll_extra, &st->ll, &st->ll_log},
-      {(modes >> 4) & 3, OF_MAX, OF_LOG, OF_DEFAULT_LOG, st->of_t, st->of_d,
-       of_base, of_extra, &st->of, &st->of_log},
-      {(modes >> 2) & 3, ML_MAX, ML_LOG, ML_DEFAULT_LOG, st->ml_t, st->ml_d,
-       ml_base, ml_extra, &st->ml, &st->ml_log},
-  };
   for (int i = 0; i < 3; i++) {
-    if (t[i].mode == SEQ_REPEAT && !st->seq_tables)
+    unsigned mode = modes >> (6 - 2 * i) & 3;
+    if (mode == SEQ_REPEAT && st->tables[i].cells == NULL)
       return lz_zstd_malformed(f, modes_at, no_table);
-    long k = table(st, t[i].mode, s + h, n - h, t[i].max, t[i].log_max,
-                   t[i].own, t[i].deflt, t[i].dlog, t[i].base, t[i].extra,
-                   t[i].tp, t[i].lp, f);
+    long k = table(&st->tables[i], &fields[i], mode, s + h, n - h, f);
     if (k < 0) return -1;
     h += (size_t)k;
   }
-  st->seq_tables = true;
 
   return run_seqs(st, &r, count, s + h, n - h, l->p, f);
 }

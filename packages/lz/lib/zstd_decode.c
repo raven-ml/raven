@@ -56,7 +56,7 @@ void lz_zstd_dec_init(struct lz_zstd_dec *st, uint64_t window_max,
                       bool stream) {
   st->window_max = window_max;
   st->stream = stream;
-  st->defaults = false;
+  for (int i = 0; i < 3; i++) st->tables[i].built = false;
   st->in = NULL;
   st->lits = NULL;
   st->cap = 0;
@@ -187,7 +187,7 @@ static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
   st->rep[1] = 4;
   st->rep[2] = 8;
   st->huf = 0;
-  st->seq_tables = false;
+  for (int i = 0; i < 3; i++) st->tables[i].cells = NULL;
   st->fresh = true;
   if (st->checked) lz_xxh64_init(&st->hash, 0);
   if (!st->stream) return LZ_DONE;
