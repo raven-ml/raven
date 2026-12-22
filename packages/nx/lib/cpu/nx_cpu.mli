@@ -356,67 +356,78 @@
 
 (** {1:matrices Matrices}
 
-    [cholesky], [lu], [qr], [solve_triangular], [eigh], [svd] and [eig]
-    compute every case that fits. A matrix's results are a function of its
-    values alone, whatever its batch, its layout or the threads. A destination
-    of [solve_triangular] identical to [a] or [b] is accepted: they are then
-    read from copies the call holds, and the results are those of a fresh
-    destination. For the vectors of a matrix, [k] its lesser extent and [l] its
-    greater, the call holds until it returns at most about [7 k²] elements for
-    [eigh], [3 l k + 9 k²] for [svd] and [5 k²] for [eig], in a batch for each
-    matrix in hand.
+    A matrix's results are a function of its values alone, whatever its batch or
+    its layout. A destination of [solve_triangular] may be identical to [a] or
+    [b]. The results are then those of a fresh destination.
 
-    With [γ] as {!Nx_kernel.section-bounds} defines it, [ε(k) = k η], [u] the
-    dtype's unit roundoff and [η] its least positive subnormal (2{^-149} or
-    2{^-1074}), [k] doubled on complex dtypes, and [|·|] taken elementwise, the
-    bounds below hold. Their [ε] terms bound what rounding below the least
+    [qr]'s [q] is the product of [k] Householder reflectors [I - τ v vᴴ], its
+    first [k] columns when reduced, whole when complete. [r]'s diagonal is real,
+    of either sign. *)
+
+(** {2:matrices_bounds Bounds}
+
+    With [γ] as {!Nx_kernel.section-bounds} defines it, [u] the dtype's unit
+    roundoff, [ε(k) = k η], [η] the dtype's least positive subnormal, [2{^-149}]
+    or [2{^-1074}], [k] doubled on complex dtypes, and [|·|] taken elementwise,
+    the bounds below hold. Their [ε] terms bound what rounding below the least
     normal number adds.
     - [cholesky]: [L Lᴴ = a + Δ] with
-      [|Δ_ij| <= γ(n + 1) (|L| |Lᴴ|)_ij + ε(n + 1) (1 + L_jj)]. The
-      [Upper] factor is the [Lower] one's conjugate transpose, bit for bit.
+      [|Δ_ij| <= γ(n + 1) (|L| |Lᴴ|)_ij + ε(n + 1) (1 + L_jj)]. The [Upper]
+      factor is the [Lower] one's conjugate transpose, bit for bit.
     - [lu]: [L U = P a + Δ] with
-      [|Δ_ij| <= γ(2k) (|L| |U|)_ij + ε(2k) (1 + |U_pp|)], [p = min(i, j)]
-      and [P] the rows' permutation.
+      [|Δ_ij| <= γ(2k) (|L| |U|)_ij + ε(2k) (1 + |U_pp|)], [p = min(i, j)] and
+      [P] the rows' permutation.
     - [qr]: with [g = γ(k (2m + 10))] and [h = ε(k (2m + 10))], each column
       [a_j] has [‖a_j - q r_j‖₂ <= g ‖a_j‖₂ + √m h], and each element of
-      [qᴴq - I] is at most [g] in magnitude. [q] is the product of [k]
-      Householder reflectors [I - τ v vᴴ], its first [k] columns when
-      reduced, whole when complete, and [r]'s diagonal is real, of either
-      sign.
-    - [solve_triangular]: [(op a + Δ) x = b + δ] with [|Δ| <= γ(2n) |op a|]
-      and [|δ_i| <= ε(2n) (1 + |(op a)_ii|)] for each column of [b], [op a]
-      the triangle read, conjugate-transposed under [adjoint], ones on its
-      diagonal under [unit_diagonal].
+      [qᴴq - I] is at most [g] in magnitude.
+    - [solve_triangular]: [(op a + Δ) x = b + δ] with [|Δ| <= γ(2n) |op a|] and
+      [|δ_i| <= ε(2n) (1 + |(op a)_ii|)] for each column of [b], [op a] the
+      triangle read, conjugate-transposed under [adjoint], ones on its diagonal
+      under [unit_diagonal].
     - [eigh]: with [g = γ(16n)] and [h = ε(16n)],
-      [‖a - v diag w vᴴ‖_F <= g ‖a‖_F + h] and [‖vᴴv - I‖_F <= g]; each
-      eigenvalue within [g ‖a‖₂ + h] of the exact one, with [v] or without.
-      The values of a call without vectors, of [eigh] or [svd], have the bits
-      of those of the call with them, except where one call takes the two-stage
-      reduction and the other does not ({!with_two_stage}), from order 128 at
-      the least.
-    - [svd]: with [g = γ(16 max(m, n) + 100)] and
-      [h = ε(16 max(m, n) + 100)], [‖a - u diag s vh‖_F <= g ‖a‖_F + h]
-      over [u]'s first [k] columns and [vh]'s first [k] rows,
-      [‖uᴴu - I‖_F <= g] and [‖vh vhᴴ - I‖_F <= g], reduced or complete;
-      each singular value within [g ‖a‖₂ + h] of the exact one, with
-      [vectors] or without. The 100 is the iteration's test of convergence
-      on the bidiagonal, which drops a superdiagonal element below
-      [max(10, min(100, u{^-1/8})) u] times its neighbours.
-    - [eig]: [a] is first balanced, [b = D⁻¹ Pᵀ a P D] with [P] a
-      permutation and [D] diagonal, of powers of 2 that bring each row's
-      norm near its column's; [D = I] where they are equal already, as on
-      a normal matrix or one with [|a_ij| = |a_ji|]. With [g = γ(16n)]
-      and [h = ε(16n)], [w] is the spectrum of [a + E] with
-      [‖D⁻¹ Pᵀ E P D‖_F <= g ‖b‖_F + h], with [v] or without, and each
-      column [v_j] has [|‖v_j‖₂ - 1| <= g] and
-      [‖D⁻¹ Pᵀ (a v_j - w_j v_j)‖₂ <= (g ‖b‖_F + h) ‖D⁻¹ Pᵀ v_j‖₂]. On
-      real [a], [w]'s values that are not real come in adjacent conjugate
-      pairs, the one of positive imaginary part first, with conjugate
-      columns of [v]; a real value has a [+0] imaginary part and its
-      column of [v] [+0] imaginary parts. [w] is in the order the Schur
-      form's diagonal leaves it, and each column of [v] has an element of
-      largest magnitude real, positive on complex [a]. Values alone may
-      differ from the vectors' call's. *)
+      [‖a - v diag w vᴴ‖_F <= g ‖a‖_F + h] and [‖vᴴv - I‖_F <= g]. Each
+      eigenvalue is within [g ‖a‖₂ + h] of [a]'s, with [v] or without.
+    - [svd]: with [g = γ(16 max(m, n) + 100)] and [h = ε(16 max(m, n) + 100)],
+      [‖a - u diag s vh‖_F <= g ‖a‖_F + h] over [u]'s first [k] columns and
+      [vh]'s first [k] rows, [‖uᴴu - I‖_F <= g] and [‖vh vhᴴ - I‖_F <= g],
+      reduced or complete. Each singular value is within [g ‖a‖₂ + h] of [a]'s,
+      with [vectors] or without.
+    - [eig]: it balances [a] into [b = D⁻¹ Pᵀ a P D], [P] a permutation and [D]
+      diagonal, of powers of 2 that bring each row's norm near its column's.
+      [D = I] where they are equal already, as on a normal matrix or one with
+      [|a_ij| = |a_ji|]. With [g = γ(16n)] and [h = ε(16n)], [w] is the spectrum
+      of [a + E] with [‖D⁻¹ Pᵀ E P D‖_F <= g ‖b‖_F + h], with [v] or without.
+      Each column [v_j] has [|‖v_j‖₂ - 1| <= g] and
+      [‖D⁻¹ Pᵀ (a v_j - w_j v_j)‖₂ <= (g ‖b‖_F + h) ‖D⁻¹ Pᵀ v_j‖₂]. *)
+
+(** {2:values_alone Values alone}
+
+    [eigh] without [v], and [svd] without [vectors], give the bits of the values
+    that they give with them where the lesser extent is below 128. From there
+    on, and for [eig] at any order, the two may differ. *)
+
+(** {2:eig_order Order of [eig]'s results}
+
+    [w] is in the order the Schur form's diagonal leaves it. Each column of [v]
+    has an element of largest magnitude real, positive on complex [a].
+
+    On real [a], the values of [w] that are not real come in adjacent conjugate
+    pairs, the one of positive imaginary part first, with conjugate columns of
+    [v]. A real value has a [+0] imaginary part, and its column of [v] has [+0]
+    imaginary parts. *)
+
+(** {2:matrices_memory Memory}
+
+    A call holds, until it returns, the copies its products take
+    ({!section-contraction_memory}) and, for each matrix it computes at once, at
+    most one a thread, at most about this many elements of [a]'s dtype. [k] is
+    the matrix's lesser extent and [l] its greater, and terms of a lower order
+    in the extents are left out:
+    - [n²] for [solve_triangular];
+    - [288 m] for [lu];
+    - [m n] for [qr];
+    - [7 k²] for [eigh], [3 l k + 9 k²] for [svd] and [5 k²] for [eig], with the
+      vectors or without. *)
 
 (** {1:kernels Kernels} *)
 
