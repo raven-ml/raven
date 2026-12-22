@@ -127,8 +127,9 @@ type steps =
       {!fit} sets it.
     - [nice], whether {!fit} rounds a fitted domain outward while the data cover
       three quarters of it ({!section-nice}). Unset counts as [true].
-    - [zero], whether {!fit} widens a fitted domain to include [0.]
-      ({!section-nice}). Unset counts as [false].
+    - [zero], whether {!fit} widens a fitted domain to hold where lengths start:
+      [0.], or half a power below the data on a log scale ({!section-nice}).
+      Unset counts as [false].
     - [clamp], whether normalised values are clamped into \[[0];[1]\]. Unset
       counts as [false].
     - [reverse], whether normalised values run from [1] to [0]. Unset counts as
@@ -200,6 +201,7 @@ val log :
   ?name:string ->
   ?domain:float * float ->
   ?nice:bool ->
+  ?zero:bool ->
   ?clamp:bool ->
   ?reverse:bool ->
   ?steps:steps ->
@@ -212,8 +214,10 @@ val log :
   float t
 (** [log ~base ()] is a logarithmic scale in base [base], which defaults to
     [10.] and must be finite and greater than [1.]. Its domain must be positive,
-    and its default domain is \[[1];[base]\]. It takes no [zero], since [0.] is
-    missing on a log scale.
+    and its default domain is \[[1];[base]\]. A log scale has no zero, so [zero]
+    leaves room below the least value instead: a fitted domain starts half a
+    power lower ({!section-nice}). [~zero:false] declines the [zero] a mark
+    implies.
 
     The rules for ticks, tick labels and minor ticks ({!module-Ticks}) that name
     an {e integer base} mean a base that is an integer from [2] to [16]; a
@@ -453,8 +457,10 @@ val invert_index : string t -> float -> int option
     {2:nice Nice domains}
 
     [zero] and [nice] change fitted domains only. [zero] widens a domain to
-    include [0.] if [0.] is not {{!section-missing}missing} for the scale: never
-    on a log scale. [nice] then rounds the ends of a domain that is not
+    include [0.] if [0.] is not {{!section-missing}missing} for the scale. On a
+    log scale it divides the lower end by the square root of the base, unless
+    that gives [0.], so that a length from the lower end spans at least half a
+    power. [nice] then rounds the ends of a domain that is not
     {{!section-continuous}constant} outward, as far as its {e coverage floor}
     allows: the domain before rounding must cover at least [0.75] of the rounded
     one, lengths measured in the metric of the scale's transform and, on a

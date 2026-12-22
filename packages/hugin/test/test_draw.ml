@@ -3709,6 +3709,26 @@ let edges_cells =
             };
           ]
         gen_cells cells_law;
+      cases "every bar on a log scale has a length unless it declines zero"
+        ~id:(fun (n, _, _) -> n)
+        [
+          ("unset", Scale.log (), [| 0.25; 0.5; 1. |]);
+          ("declined", Scale.log ~zero:false (), [| 0.; 1. /. 3.; 1. |]);
+        ]
+        (fun (_, scale, expected) ->
+          let v = f64 [| 1.; 10.; 1000. |] in
+          let lo, hi =
+            rows_of
+              [
+                Mark.bind Role.x (strings [| "a"; "b"; "c" |]);
+                Mark.bind
+                  ~imply:(Scale.linear ~zero:true ())
+                  Role.y (num ~scale v);
+              ]
+              (fun r -> Mark.extent r `Y)
+          in
+          equal floats [| 0.; 0.; 0. |] lo;
+          equal (array near) expected hi);
       prop "a band within a band is that part of it"
         ~examples:
           [

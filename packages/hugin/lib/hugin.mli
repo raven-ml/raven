@@ -687,9 +687,12 @@ val rect :
       ({!Theme.section-ranges}), so that bars stand apart, while a cell of a
       heatmap, whose [y] reads a band scale too, implies none;
     - with [x] alone on a quantitative scale, a {e length}: from zero to [x],
-      zero being clamped into the domain, so that on a log scale a length
-      starts at the domain's lower end. [rect] implies [zero] on the scale of a
-      length ({!section-merging});
+      zero being clamped into the domain. [rect] implies [zero] on the scale of
+      a length ({!section-merging}). On a log scale, which has no zero, a length
+      starts at the domain's lower end, at least half a power of the base below
+      the least value unless the scale sets its domain or [zero]
+      ({!Scale.section-nice}): lengths order the values, and their ratios mean
+      nothing;
     - with [x] alone on a temporal scale, its instant, so that a span of time
       takes [x] and [x2];
     - without [x], the whole panel.

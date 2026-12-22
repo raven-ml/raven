@@ -71,7 +71,8 @@ keeps its default:
   otherwise.
 - `~nice:false` keeps the fitted domain at the data's extent instead of
   rounding it outward to round numbers.
-- `~zero:true` widens the domain to include zero.
+- `~zero:true` widens the domain to include zero, or, on a log scale, to
+  start half a power below the data.
 - `~reverse:true` runs the scale from 1 to 0.
 - `~clamp:true` clamps values outside the domain to its ends.
 - `~padding` (band scales) is the fraction of each band left empty.

@@ -694,6 +694,9 @@ New:
 - A constant outside the range of its role, such as `~opacity:(const 2.)`,
   raises `Invalid_argument` when the mark is made. A value from data outside
   it, as `map_range` can give, drops its row with a warning.
+- On a fitted `Scale.log`, bars, areas and stems start at least half a power of
+  the base below the least value, so that the least one shows. The least
+  `~size` shows too. `Scale.log ~zero:false` starts at the data.
 - `within c outer` is a position of bands within bands, for grouped bars:
   `rect ~x:(within (dim 0) (dim 1)) ~y:(num scores) ~fill:(dim 0) ()`, their
   error bars and labels alike.

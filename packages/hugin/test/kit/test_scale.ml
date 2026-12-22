@@ -966,6 +966,20 @@ let gen_floor =
          Gen.map on_asinh gen_moderate;
        ])
 
+(* A base, whether the scale is nice, the least observed value and the decades
+   from it to the greatest. *)
+let gen_log_least =
+  let open Gen in
+  with_pp
+    (fun ppf (base, nice, least, decades) ->
+      Format.fprintf ppf "base %h, nice %b, least %h, %h decades" base nice
+        least decades)
+    (let+ base = of_list [ 1.5; 2.; Float.exp 1.; 10.; 16. ]
+     and+ nice = bool
+     and+ e = float_range (-290.) 290.
+     and+ decades = frequency [ (1, constant 0.); (4, float_range 0. 8.) ] in
+     (base, nice, 10. ** e, decades))
+
 (* The floor is checked against lengths computed in the metric of the transform,
    whose rounding a ratio inherits. *)
 let floor_tolerance = 1e-12
@@ -1103,9 +1117,45 @@ let nice =
             (ends (fit_floats 3. 7. (Scale.linear ~zero:true ())));
           equal ends_w (-10., 0.)
             (ends (fit_floats (-9.2) (-3.) (Scale.linear ~zero:true ()))));
-      test "zero never reaches a log scale" (fun () ->
-          let s = Scale.imply (Scale.linear ~zero:true ()) (Scale.log ()) in
-          equal ends_w (1., 10.) (ends (fit_floats 1.5 9. s)));
+      cases "zero lowers a log domain by half a power"
+        ~id:(fun (n, _, _, _) -> n)
+        [
+          ("then nice rounds it", Scale.log (), (1., 90.), (0.1, 100.));
+          ( "of one value",
+            Scale.log ~nice:false (),
+            (10., 10.),
+            (10. /. Float.sqrt 10., 10.) );
+          ( "in base 2",
+            Scale.log ~base:2. ~nice:false (),
+            (8., 60.),
+            (8. /. Float.sqrt 2., 60.) );
+          ( "but not to zero",
+            Scale.log ~nice:false (),
+            (Float.succ 0., 1.),
+            (Float.succ 0., 1.) );
+          ( "but not a domain that is set",
+            Scale.log ~domain:(2., 9.) (),
+            (1., 90.),
+            (2., 9.) );
+          ( "but not where the scale declines it",
+            Scale.log ~zero:false ~nice:false (),
+            (1., 90.),
+            (1., 90.) );
+        ]
+        (fun (_, scale, observed, expected) ->
+          let lo, hi = observed in
+          let s = Scale.imply (Scale.linear ~zero:true ()) scale in
+          equal ends_w expected (ends (fit_floats lo hi s)));
+      prop "on a log scale zero leaves half a power below the least value"
+        gen_log_least (fun (base, nice, least, decades) ->
+          cover "one value" (decades = 0.);
+          cover "nice" nice;
+          let s =
+            Scale.imply (Scale.linear ~zero:true ()) (Scale.log ~base ~nice ())
+          in
+          let lo, _ = ends (fit_floats least (least *. (10. ** decades)) s) in
+          at_least ieee ~than:(0.5 -. 1e-9)
+            (Float.log (least /. lo) /. Float.log base));
       prop "the data cover three quarters of a nice domain" gen_floor
         (fun { spec; s; t } ->
           let lo, hi = ends s in

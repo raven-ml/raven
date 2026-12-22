@@ -235,12 +235,12 @@ let linear ?name ?domain ?nice ?zero ?clamp ?reverse ?steps ?ticks ?notation
   make "linear" Quantitative Linear ?name ?domain:(floats domain) ?nice ?zero
     ?clamp ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown ()
 
-let log ?(base = 10.) ?name ?domain ?nice ?clamp ?reverse ?steps ?ticks
+let log ?(base = 10.) ?name ?domain ?nice ?zero ?clamp ?reverse ?steps ?ticks
     ?notation ?scheme ?areas ?unknown () =
   if not (Float.is_finite base && base > 1.) then
     err "log" "base %a is not finite above 1" Float_print.pp base;
-  make "log" Quantitative (Log base) ?name ?domain:(floats domain) ?nice ?clamp
-    ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown ()
+  make "log" Quantitative (Log base) ?name ?domain:(floats domain) ?nice ?zero
+    ?clamp ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown ()
 
 let symlog ?(constant = 1.) ?name ?domain ?nice ?zero ?clamp ?reverse ?steps
     ?ticks ?notation ?scheme ?areas ?unknown () =
@@ -614,17 +614,23 @@ let log_floats base a b =
     in
     floored len (a, b) (keep a (fst ends), keep b (snd ends))
 
+(* [from_zero tf a b] is \[[a];[b]\] widened to [0.], or, on a log scale, by
+   half a power of the base below [a]. *)
+let from_zero tf a b =
+  match tf with
+  | Log base ->
+      let a' = a /. Float.sqrt base in
+      ((if missing tf a' then a else a'), b)
+  | _ when missing tf 0. -> (a, b)
+  | _ -> (Float.min a 0., Float.max b 0.)
+
 let fit_domain : type d. d t -> d domain -> d domain =
  fun s d ->
   let nice = Option.value ~default:true s.nice in
   match check_domain "fit" s.transform d with
   | Floats (a, b) ->
       let tf = s.transform in
-      let a, b =
-        if is_set s.zero && not (missing tf 0.) then
-          (Float.min a 0., Float.max b 0.)
-        else (a, b)
-      in
+      let a, b = if is_set s.zero then from_zero tf a b else (a, b) in
       if nice && not (is_constant tf a b) then
         let a, b =
           match tf with
