@@ -184,9 +184,15 @@ let less ~high =
   }
 
 let interval ~low ~high =
+  let width = Nx.sub high low in
+  (* Measured from the nearer end, so each infinity gives its end exactly. *)
+  let point u =
+    let upper = Nx.greater_s u 0. in
+    let part = Nx.mul width (Nx.sigmoid (Nx.where upper (Nx.neg u) u)) in
+    Nx.where upper (Nx.sub high part) (Nx.add low part)
+  in
   let forward u =
-    let width = Nx.sub high low in
-    let x = Nx.add low (Nx.mul width (Nx.sigmoid u)) in
+    let x = point u in
     let above = Nx.greater x low and below = Nx.less x high in
     let x = Nx.where above x (up low) in
     let x = Nx.where below x (down high) in
@@ -211,9 +217,7 @@ let interval ~low ~high =
     | Support.Less b -> Support.Interval (lowest low, highest (at b))
     | _ -> Support.Interval (lowest low, highest high)
   in
-  let bounds =
-    monotone (fun x -> Nx.add low (Nx.mul (Nx.sub high low) (Nx.sigmoid x)))
-  in
+  let bounds = monotone point in
   {
     name = "interval";
     holds = [ low; high ];

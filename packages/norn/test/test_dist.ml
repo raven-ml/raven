@@ -4014,6 +4014,12 @@ let bounds =
                 lo_hi
                   (D.uniform ~low:(vec [| 0.; 2. |]) ~high:(vec [| 1.; 5. |]))
             ) );
+          (* [low + (high - low)] rounds off [high] at both. *)
+          ( "uniform whose width rounds",
+            ( ([| -3.; -3. |], [| 0.1; 0.3 |]),
+              fun () ->
+                lo_hi (D.uniform ~low:(f64 (-3.)) ~high:(vec [| 0.1; 0.3 |])) )
+          );
           ( "dirichlet",
             ( ([| 0.; 0. |], [| 1.; 1. |]),
               fun () -> lo_hi (D.dirichlet ~concentration:(vec [| 1.; 1. |])) )
