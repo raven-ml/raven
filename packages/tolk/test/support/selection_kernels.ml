@@ -224,6 +224,17 @@ let zero_at_most ~denied dt =
     ~named:(if denied then " zero unless at most" else " zero where at most")
     Where [ dt; dt ] build
 
+(* [x], and zero where it is at most 1, or where 1 is at most it if [above]. *)
+let zero_from_one ~above dt =
+  computation
+    ~named:(if above then " zero from one" else " zero to one")
+    Where [ dt ]
+    (fun xs ->
+      let x = List.hd xs in
+      let one = like x 1 in
+      let a, b = if above then (one, x) else (x, one) in
+      Ops.where (Ops.bitwise_or (Ops.lt a b) (Ops.eq a b)) (like x 0) x)
+
 (* A selection of [dt] by comparisons of the floats [by], joined and alone. *)
 let select_ordered (name, holds) by dt =
   computation ~named:(" by " ^ name) Where [ by; by; dt; dt ] (function
@@ -409,6 +420,9 @@ let computations =
       List.concat_map
         (fun denied ->
           on fast (fun dt -> moved_bits (zero_at_most ~denied dt) dt))
+        [ true; false ];
+      List.concat_map
+        (fun above -> on floats (zero_from_one ~above))
         [ true; false ];
       List.concat_map
         (fun constants -> on whole_or_fast (select_constants constants))
@@ -1680,6 +1694,26 @@ let loops_of_rows dt n =
     sizes = [ (1, dt, 3 * n) ];
   }
 
+(* Where [x] is at most [y], or is not if [denied], as booleans stored. *)
+let ordered ~denied dt n =
+  let i = range n in
+  let x = at (buffer 1 n dt) i and y = at (buffer 2 n dt) i in
+  let at_most = Ops.bitwise_or (Ops.lt x y) (Ops.eq x y) in
+  let holds = if denied then Ops.logical_not at_most else at_most in
+  {
+    name =
+      Format.asprintf "%d %a %s" n Dtype.pp dt
+        (if denied then "not at most others" else "at most others");
+    sink =
+      unoptimized "ordered"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 n Uint8) i) (Ops.cast holds Uint8))
+            [ i ];
+        ];
+    sizes = [ (0, Uint8, n); (1, dt, n); (2, dt, n) ];
+  }
+
 (* Which of [n] statuses are still -1 once one is 0 where a first flag is set
    and 4 where a second is. *)
 let statuses dt n =
@@ -2057,6 +2091,14 @@ let folded =
         ])
       [ 2; 5; 9; 17; 33 ]
 
+let ordered_floats =
+  List.concat_map
+    (fun dt ->
+      List.concat_map
+        (fun n -> [ ordered ~denied:false dt n; ordered ~denied:true dt n ])
+        [ 1; 64 ])
+    Dtype.[ Float32; Float64 ]
+
 let chosen =
   coded_where_flagged 5 :: searched Int64 32 :: searched Float64 35
   :: selected_by_two ~readers:1 Int64
@@ -2083,6 +2125,7 @@ let chosen =
       by_joined_conditions 3;
       placed_by_comparisons 24;
     ]
+  @ ordered_floats
 
 (* Loops *)
 

@@ -102,8 +102,12 @@ val compared : Ops.t -> Dtype.t
 
 val at_most : Ops.t -> (Ops.t * Ops.t) option
 (** [at_most c] is [Some (a, b)] if the boolean [c] is that the float [a] is
-    less than [b] or equal to it, and [None] otherwise: a kernel has no one
-    comparison for it, where a machine does. *)
+    less than [b] or equal to it, or each of its lanes is, and [None] otherwise:
+    a kernel has no one comparison for it, where a machine does. *)
+
+val inverted : Ops.t -> Ops.t option
+(** [inverted u] is [Some x] if [u] is the opposite of the booleans [x], being
+    equal to [false] or unlike [true], and [None] otherwise. *)
 
 val in_turn :
   by_flags:(Ops.t -> Ops.t -> bool) -> Ops.t -> Ops.t -> Ops.t option

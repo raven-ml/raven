@@ -313,7 +313,7 @@ c153831a	csel    w1, w30, w3, pl
 41b0831a	csel    w1, w2, w3, lt
 4150839a	csel    x1, x2, x3, pl
 c0d8ff54	b.eq    .L0
-20780054	b.eq    .L1
+80780054	b.eq    .L1
 81d8ff54	b.ne    .L0
 62d8ff54	b.hs    .L0
 43d8ff54	b.lo    .L0
@@ -345,7 +345,7 @@ c117038b	add     x1, x30, x3, lsl #5
 0fd5ff10	adr     x15, .L0
 f0d4ff10	adr     x16, .L0
 ded4ff10	adr     x30, .L0
-21740010	adr     x1, .L1
+81740010	adr     x1, .L1
 e1479f1a	cset    w1, pl
 e0479f1a	cset    w0, pl
 ef479f1a	cset    w15, pl
@@ -359,7 +359,7 @@ e1579f1a	cset    w1, mi
 e1b79f1a	cset    w1, ge
 e1a79f1a	cset    w1, lt
 98feff17	b       .L0
-93030014	b       .L1
+96030014	b       .L1
 20003fd6	blr     x1
 00003fd6	blr     x0
 e0013fd6	blr     x15
@@ -788,6 +788,9 @@ e11bc34f	fmla    v1.2d, v31.2d, v3.d[1]
 4124c36e	fcmgt   v1.8h, v2.8h, v3.8h
 41e4a36e	fcmgt   v1.4s, v2.4s, v3.4s
 41e4e36e	fcmgt   v1.2d, v2.2d, v3.2d
+4124436e	fcmge   v1.8h, v2.8h, v3.8h
+41e4236e	fcmge   v1.4s, v2.4s, v3.4s
+41e4636e	fcmge   v1.2d, v2.2d, v3.2d
 4140e21e	fcvt    s1, h2
 41c0e21e	fcvt    d1, h2
 41c0231e	fcvt    h1, s2

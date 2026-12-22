@@ -1649,18 +1649,6 @@ module Make () : S = struct
     let operand k = vector n (nth u k) in
     ins Dtype.Bool row [ operand 0; operand 1; imm predicate ]
 
-  (* The booleans that [u] is the opposite of, if it is one's: equal to [false]
-     or unlike [true]. *)
-  let inverted u =
-    let unlike = match Ops.op u with Op.Cmpeq -> 0L | _ -> 1L in
-    match Ops.src u with
-    | [ x; y ]
-      when (is Op.Cmpeq u || is Op.Cmpne u)
-           && is_bool x
-           && literal (uniform y) = Some unlike ->
-        Some x
-    | _ -> None
-
   (* The comparison [u] of integers, as 32 bits. *)
   let widened u =
     let wide x =

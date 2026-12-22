@@ -84,6 +84,14 @@ let copies_four_registers k =
     (fun s -> List.length (List.filter is_store (lines s)) >= 4)
     (listing (compile k.sink))
 
+let compares_once k =
+  satisfies ~claim:"compares two floats by one instruction" string
+    (fun s ->
+      List.for_all
+        (fun second -> not (contains second s))
+        [ "or  "; "vmor"; "feq"; "vmfeq" ])
+    (listing (compile k.sink))
+
 let combines_vectors k =
   satisfies ~claim:"combines lanes of 256 bits" string
     (fun s ->
@@ -232,6 +240,9 @@ let () =
              test "halves" (has_none_of of_halves programs_of_vectors);
            ];
          test "every row is selected" selects_every_row;
+         cases "whether a float is at most another is one comparison"
+           ~id:(fun k -> k.name)
+           ordered_floats compares_once;
          group "a listing"
            [
              test "of a product by tiles of 8 x 8" (fun () ->

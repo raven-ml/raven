@@ -384,6 +384,7 @@ module Make () : S = struct
   (* Masks, as wide as the elements compared. *)
   let fcmeq = on_vectors "fcmeq" 0x4e20e400
   let fcmgt = on_vectors "fcmgt" 0x6ea0e400
+  let fcmge = on_vectors "fcmge" 0x6e20e400
 
   (* Conversions. Between floats, by the width read, then the one written. *)
   let fcvt =
@@ -572,7 +573,7 @@ module Make () : S = struct
         all [ fadd; fsub; fmul; fdiv; fneg; fsqrt; frintz ];
         all [ fcmp; fcsel ];
         all (List.map snd fused);
-        all [ fmla; fmls; fmla_lane; fmls_lane; fmul_lane; fcmeq; fcmgt ];
+        all [ fmla; fmls; fmla_lane; fmls_lane; fmul_lane; fcmeq; fcmgt; fcmge ];
         all [ fcvt; scvtf; ucvtf; fcvtzs; fcvtzu ];
         all [ fcvtl; fcvtl2; fcvtn; vscvtf; vucvtf; vfcvtzs; vfcvtzu ];
         all [ vadd; vsub; vneg; vmul; mla; smin; umin; smax; umax ];
@@ -1282,7 +1283,7 @@ module Make () : S = struct
 
   (* The compare whose flags say whether the boolean [c] holds, and their
      condition. *)
-  let flags c =
+  let rec flags c =
     let compare a b =
       let dt = dtype a in
       let row, operands =
@@ -1295,9 +1296,12 @@ module Make () : S = struct
       in
       ins Dtype.Void row operands
     in
-    match at_most c with
-    | Some (a, b) -> (compare (wide a) (wide b), ls)
-    | None when compares c ->
+    match (at_most c, inverted c) with
+    | Some (a, b), _ -> (compare (wide a) (wide b), ls)
+    | None, Some c ->
+        let compare, condition = flags c in
+        (compare, inverse condition)
+    | None, None when compares c ->
         let dt = compared c in
         let condition =
           match Ops.op c with
@@ -1307,7 +1311,7 @@ module Make () : S = struct
           | _ -> ne
         in
         (compare (wide (nth c 0)) (wide (nth c 1)), condition)
-    | None -> (compare c (imm 0), ne)
+    | None, None -> (compare c (imm 0), ne)
 
   let by_flags u c =
     (not (in_vector u))
@@ -1345,6 +1349,9 @@ module Make () : S = struct
       Some (ins dt (of_width w family) [ x; y; general c ])
     in
     match Ops.op u with
+    | _ when compares u || Option.is_some (at_most u) ->
+        let compare, condition = flags u in
+        Some (ins dt cset [ imm condition; compare ])
     | Op.Add when is Op.Mul (a ()) -> with_product madd (b ()) (a ())
     | Op.Add when is Op.Mul (b ()) -> with_product madd (a ()) (b ())
     | Op.Sub when is Op.Mul (b ()) -> with_product msub (a ()) (b ())
@@ -1368,9 +1375,6 @@ module Make () : S = struct
     | Op.Truncdiv ->
         on ~a:(wide (a ())) ~b:(wide (b ())) (if signed dt then sdiv else udiv)
     | Op.Where -> Some (select_general dt w (a ()) (b ()) (nth u 2))
-    | _ when compares u ->
-        let compare, condition = flags u in
-        Some (ins dt cset [ imm condition; compare ])
     | _ -> None
 
   (* The products of two lanes of 64 bits, from those of their halves: the
@@ -1474,7 +1478,10 @@ module Make () : S = struct
     | Op.Mul -> binary fmul vmul
     | Op.Fdiv -> floats fdiv [ value 0; value 1 ]
     | Op.And -> Some (ins dt vand [ value 0; value 1 ])
-    | Op.Or -> Some (ins dt vorr [ value 0; value 1 ])
+    | Op.Or -> (
+        match at_most u with
+        | Some (a, b) -> on fcmge [ vector n b; vector n a ]
+        | None -> Some (ins dt vorr [ value 0; value 1 ]))
     | Op.Xor -> Some (ins dt veor [ value 0; value 1 ])
     | Op.Neg ->
         if is_float then floats fneg [ value 0 ] else on vneg [ value 0 ]

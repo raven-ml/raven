@@ -122,6 +122,16 @@ let at_most c =
       Some (nth a 0, nth a 1)
   | _ -> None
 
+let inverted u =
+  let unlike = if is Op.Cmpeq u then 0L else 1L in
+  match src u with
+  | [ x; y ]
+    when (is Op.Cmpeq u || is Op.Cmpne u)
+         && is_bool x
+         && literal (Option.value (Lanes.uniform y) ~default:y) = Some unlike ->
+      Some x
+  | _ -> None
+
 let in_turn ~by_flags sink =
   (* How many nodes read each boolean joined of others. *)
   let readers =

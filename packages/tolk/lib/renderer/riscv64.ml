@@ -294,6 +294,7 @@ module Make () : S = struct
 
   let feq = fcompare "feq" 0xa0002053
   let flt = fcompare "flt" 0xa0001053
+  let fle = fcompare "fle" 0xa0000053
 
   (* The bits of a float, from a general register or to one, which the sign
      fills. *)
@@ -497,6 +498,8 @@ module Make () : S = struct
   let vmfne = lanes [ fvv; fvf ] "vmfne" 0x1c
   let vmflt = lanes [ fvv; fvf ] "vmflt" 0x1b
   let vmfgt = lanes [ fvf ] "vmfgt" 0x1d
+  let vmfle = lanes [ fvv; fvf ] "vmfle" 0x19
+  let vmfge = lanes [ fvf ] "vmfge" 0x1f
 
   let on_masks mnemonic number =
     row (mnemonic ^ ".mm") (op number mvv) [ V rd; V rs2; V rs1 ]
@@ -617,7 +620,7 @@ module Make () : S = struct
         all [ shadd; sext ];
         [ add_uw; zext_h; min_; minu; max_; maxu ];
         all [ load; loadu; store; fload; fstore ];
-        all [ fadd; fsub; fmul; fdiv; fsqrt; fsgnjn; feq; flt ];
+        all [ fadd; fsub; fmul; fdiv; fsqrt; fsgnjn; feq; flt; fle ];
         all (List.map snd fused);
         [ fsgnj ];
         all [ fmv_of_x; x_of_fmv ];
@@ -631,7 +634,7 @@ module Make () : S = struct
         all (List.map snd vfused);
         [ vfsqrt ];
         all [ vmseq; vmsne; vmsltu; vmslt; vmsgtu; vmsgt ];
-        all [ vmfeq; vmfne; vmflt; vmfgt ];
+        all [ vmfeq; vmfne; vmflt; vmfgt; vmfle; vmfge ];
         [ vmand; vmor; vmxor; vmxnor ];
         all [ vmerge; splat; vslidedown; vslideup; slide1down; vrgather ];
         all [ vfcvt; vof_uint; vof_sint; vto_uint; vto_sint ];
@@ -1291,19 +1294,27 @@ module Make () : S = struct
         Some (on vmxor (on vmand (on vmxor b rest) a) rest)
     | _ -> None
 
+  (* Whether the booleans [u] are one comparison of numbers. *)
+  let compares_numbers u =
+    Option.is_some (at_most u) || (compares u && not (is_bool (nth u 0)))
+
   (* The comparison [u] of lanes, as a mask. *)
   let compared_lanes cpu u =
-    let dt = compared u in
-    let compare family reversed =
-      binary ~reversed cpu Dtype.Bool (lanes u) family (nth u 0) (nth u 1)
+    let on (a, b) family reversed =
+      binary ~reversed cpu Dtype.Bool (lanes u) family a b
     in
-    let either family = compare family family in
-    match Ops.op u with
-    | Op.Cmpeq -> either (if Dtype.is_float dt then vmfeq else vmseq)
-    | Op.Cmpne -> either (if Dtype.is_float dt then vmfne else vmsne)
-    | _ when Dtype.is_float dt -> compare vmflt vmfgt
-    | _ when signed dt -> compare vmslt vmsgt
-    | _ -> compare vmsltu vmsgtu
+    match at_most u with
+    | Some operands -> on operands vmfle vmfge
+    | None -> (
+        let dt = compared u in
+        let compare = on (nth u 0, nth u 1) in
+        let either family = compare family family in
+        match Ops.op u with
+        | Op.Cmpeq -> either (if Dtype.is_float dt then vmfeq else vmseq)
+        | Op.Cmpne -> either (if Dtype.is_float dt then vmfne else vmsne)
+        | _ when Dtype.is_float dt -> compare vmflt vmfgt
+        | _ when signed dt -> compare vmslt vmsgt
+        | _ -> compare vmsltu vmsgtu)
 
   (* The instruction that writes the mask [m], into [gate]. Like a compare of
      flags it has type [Void], so that each merge has its own right before
@@ -1329,8 +1340,7 @@ module Make () : S = struct
 
   (* The booleans [c] as the mask of a merge of [n] lanes. *)
   let gate_of cpu n c =
-    if in_vector c && compares c && not (is_bool (nth c 0)) then
-      into_gate (compared_lanes cpu c)
+    if in_vector c && compares_numbers c then into_gate (compared_lanes cpu c)
     else ins Dtype.Void vmv_whole [ gate; mask_of n c ]
 
   (* The booleans [x] as ones and zeros of [dt]. *)
@@ -1485,25 +1495,30 @@ module Make () : S = struct
      0. A constant that fits is in the instruction where [in_place] holds of
      it. *)
   let comparison ?(in_place = Fun.const true) c =
-    let dt = compared c in
-    let a = wide (nth c 0) and b = wide (nth c 1) in
-    let is_equality = Ops.op c <> Op.Cmplt in
-    let holds = Ops.op c <> Op.Cmpeq in
-    if Dtype.is_float dt then
-      let row = of_width (bits dt) (if is_equality then feq else flt) in
-      (row, [ floating a; floating b ], true, holds <> is_equality)
-    else
-      let row, row_imm =
-        if is_equality then (xor, xor_imm)
-        else if signed dt then (slt, slt_imm)
-        else (sltu, sltu_imm)
-      in
-      let row, b =
-        match literal b with
-        | Some v when is_near v && in_place v -> (row_imm, imm64 v)
-        | _ -> (row, general b)
-      in
-      (row, [ general a; b ], (not is_equality) || Dtype.is_bool dt, holds)
+    match at_most c with
+    | Some (a, b) ->
+        let row = of_width (bits (dtype a)) fle in
+        (row, [ floating a; floating b ], true, true)
+    | None ->
+        let dt = compared c in
+        let a = wide (nth c 0) and b = wide (nth c 1) in
+        let is_equality = Ops.op c <> Op.Cmplt in
+        let holds = Ops.op c <> Op.Cmpeq in
+        if Dtype.is_float dt then
+          let row = of_width (bits dt) (if is_equality then feq else flt) in
+          (row, [ floating a; floating b ], true, holds <> is_equality)
+        else
+          let row, row_imm =
+            if is_equality then (xor, xor_imm)
+            else if signed dt then (slt, slt_imm)
+            else (sltu, sltu_imm)
+          in
+          let row, b =
+            match literal b with
+            | Some v when is_near v && in_place v -> (row_imm, imm64 v)
+            | _ -> (row, general b)
+          in
+          (row, [ general a; b ], (not is_equality) || Dtype.is_bool dt, holds)
 
   (* Whether the comparison [c] holds, as 0 or 1. *)
   let compared_alone c =
@@ -1525,7 +1540,7 @@ module Make () : S = struct
      ([fused]). *)
   let flags c =
     let row, srcs, holds =
-      if compares c then
+      if compares c || Option.is_some (at_most c) then
         let row, srcs, _, holds = comparison ~in_place:(Int64.equal 0L) c in
         (row, srcs, holds)
       else (xor_imm, [ general c; imm 0 ], true)
@@ -1594,6 +1609,7 @@ module Make () : S = struct
       | _ -> None
     in
     match Ops.op u with
+    | _ when compares u || Option.is_some (at_most u) -> Some (compared_alone u)
     | Op.Add -> (
         match (shifted a, shifted (b ()), literal (b ())) with
         | Some (row, i), _, _ -> on i (b ()) row
@@ -1618,7 +1634,6 @@ module Make () : S = struct
         match if cpu.zbb then extremum u (min_, minu, max_, maxu) else None with
         | Some row -> on (wide (b ())) (wide (nth u 2)) row
         | None -> Some (select_general dt a (b ()) (nth u 2)))
-    | _ when compares u -> Some (compared_alone u)
     | _ -> None
 
   (* The operation [u] on floats alone. *)
@@ -1881,8 +1896,7 @@ module Make () : S = struct
     match Ops.op u with
     | Op.Cast -> converted cpu u
     | Op.Stack -> Some (gathered cpu u)
-    | _ when n > 1 && compares u && not (is_bool (nth u 0)) ->
-        Some (compared_lanes cpu u)
+    | _ when n > 1 && compares_numbers u -> Some (compared_lanes cpu u)
     | _ when n > 1 && is_bool u -> on_masks u
     | _ when n > 1 -> on_vector cpu u
     | _ when is_float_alone cpu (dtype u) -> on_floating cpu u

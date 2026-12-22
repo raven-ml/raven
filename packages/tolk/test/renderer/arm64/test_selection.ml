@@ -56,6 +56,13 @@ let keeps_rows k =
            [ "zip"; "uzp"; "trn"; "ext"; "ins "; "tbl" ])
     (listing (compile k.sink))
 
+let compares_once k =
+  satisfies ~claim:"compares two floats by one instruction" string
+    (fun s ->
+      (not (contains "orr " s || contains "fcmeq" s))
+      && List.length (List.filter (contains "cset") (lines s)) <= 1)
+    (listing (compile k.sink))
+
 let combines_vectors k =
   satisfies ~claim:"combines 16 bytes" string
     (fun s -> contains "smax    v" s || contains "add     v" s)
@@ -197,6 +204,9 @@ let () =
          test "a kernel leaves the machine's state as it found it"
            leaves_the_state_it_found;
          test "every row is selected" selects_every_row;
+         cases "whether a float is at most another is one comparison"
+           ~id:(fun k -> k.name)
+           ordered_floats compares_once;
          cases "the least or the greatest of integers takes its sign's"
            ~id:(fun ((c : computation), _) -> c.name)
            extrema takes_its_extremum;

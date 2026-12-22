@@ -192,6 +192,10 @@ val gated_rows : side -> Dtype.t -> kernel
     column of 6 is on [side] of 3, and 1 stored where another element is on that
     side of 5 and not 2. *)
 
+val ordered_floats : kernel list
+(** [ordered_floats] is kernels that store whether each float of one buffer is
+    at most that of another, or whether it is not. *)
+
 val chosen : kernel list
 (** [chosen] is such kernels of lengths beside the multiples of a vector's. *)
 
