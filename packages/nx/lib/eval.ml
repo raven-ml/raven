@@ -884,13 +884,30 @@ let composite ~by args f =
   if together args then f ()
   else
     let part name place (Ptree.P x) =
-      (name, place, Prim.placement x, Composite.Value x)
+      let at = Prim.placement x in
+      ({ Route.name; written = name; place; at }, Composite.Value x)
     in
     let arg = function
       | Arg (name, x) -> List.[ part name "Nx.place" (Ptree.P x) ]
       | Parts (name, place, xs) -> List.map (part name place) xs
     in
     Composite.call ~by (List.concat_map arg args) f
+
+let rec all_whole_at : type d. d Devices.placement -> d any list -> bool =
+ fun p xs ->
+  match xs with [] -> true | Any x :: xs -> whole_at p x && all_whole_at p xs
+
+let all_whole (type d) : d any list -> bool = function
+  | [] -> true
+  | Any x :: _ as xs -> all_whole_at (Prim.placement x) xs
+
+let numbered ~by xs f =
+  if all_whole xs then f ()
+  else
+    let operand i (Any x) =
+      (Route.operand i (Prim.placement x), Composite.Value x)
+    in
+    Composite.call ~by (List.mapi operand xs) f
 
 (* Notes, inside a composite, how [op]'s results [r] derive from its
    operands that derive from an argument ({!Composite.note}): those of the
@@ -1167,14 +1184,13 @@ let broadcast ~by s x =
 let owned ~by f y =
   match y with
   | Handle _ | Traced _ -> f y
-  | Array _ | Shards _ ->
+  | Array _ | Shards _ -> (
       let h = Donate.donate ~by y in
       Composite.alias h y;
       let moved = f h in
-      let z =
-        match moved with
-        | Handle { over = Array r } -> Array { r with dead = None }
-        | Array _ | Shards _ | Handle _ | Traced _ -> Donate.live moved
-      in
-      Composite.alias z moved;
-      z
+      match moved with
+      | Handle { over = Array r } ->
+          let z = Array { r with dead = None } in
+          Composite.alias z moved;
+          z
+      | Array _ | Shards _ | Handle _ | Traced _ -> Donate.live moved)

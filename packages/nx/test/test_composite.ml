@@ -218,6 +218,243 @@ let law (c, at) =
 
 module S2 = (val Nx.devices [ m 0; m 1 ])
 
+(* Functions that compute over values they derive from their arguments, one that
+   only broadcasts them included, each with the names its refusals give its
+   arguments: a function of several operations, its interface's; an operation,
+   its operands' numbers. *)
+
+type entry = {
+  title : string;
+  f : string;
+  given : (string * Nx.host Nx.float64_t) list;
+  compute : (string -> S2.d Nx.float64_t) -> float array;
+}
+
+let entry ?title f given compute =
+  { title = Option.value title ~default:f; f; given; compute }
+
+(* Distinct small integers of shape [s], so that a sum by parts is exact. *)
+let whole_numbers s =
+  let n = Array.fold_left ( * ) 1 s in
+  Nx.reshape s (Nx.cast Nx.float64 (Nx.arange Nx.int64 1 (n + 1) 1))
+
+let positions l = Nx.create Nx.float64 [| List.length l |] (Array.of_list l)
+
+let table =
+  let x = whole_numbers in
+  let edges = positions [ 0.; 2.; 4.; 9. ]
+  and mask = positions [ 0.; 1.; 1.; 0. ] in
+  let out = Nx.to_array in
+  let mm = Nx.Pattern.v "i j, j k, k l -> i l | j k" in
+  let bool v = Nx.cast Nx.bool v and int v = Nx.cast Nx.int64 v in
+  let spread = Nx.add (x [| 4; 4 |]) (Nx.mul_s (Nx.eye Nx.float64 4) 99.) in
+  let key = Nx.Rng.place S2.on (Nx.Rng.key 0) in
+  [
+    entry "Nx.add"
+      [ ("operand 0", x [| 4; 4 |]); ("operand 1", x [| 4 |]) ]
+      (fun v -> out (Nx.add (v "operand 0") (v "operand 1")));
+    entry "Nx.sub" ~title:"Nx.sub of a stretched axis"
+      [ ("operand 0", x [| 1; 4 |]); ("operand 1", x [| 4; 1 |]) ]
+      (fun v -> out (Nx.sub (v "operand 0") (v "operand 1")));
+    entry "Nx.less"
+      [ ("operand 0", x [| 4 |]); ("operand 1", x [| 2; 4; 4 |]) ]
+      (fun v ->
+        out (Nx.cast Nx.float64 (Nx.less (v "operand 0") (v "operand 1"))));
+    entry "Nx.greater"
+      [ ("operand 0", x [| 4; 4 |]); ("operand 1", x [| 4; 1 |]) ]
+      (fun v ->
+        out (Nx.cast Nx.float64 (Nx.greater (v "operand 0") (v "operand 1"))));
+    entry "Nx.where"
+      [
+        ("operand 0", mask);
+        ("operand 1", x [| 4; 1 |]);
+        ("operand 2", x [| 4; 4 |]);
+      ]
+      (fun v ->
+        out (Nx.where (bool (v "operand 0")) (v "operand 1") (v "operand 2")));
+    entry "Nx.lerp"
+      [
+        ("operand 0", x [| 4; 4 |]);
+        ("operand 1", x [| 4; 1 |]);
+        ("operand 2", x [| 4 |]);
+      ]
+      (fun v -> out (Nx.lerp (v "operand 0") (v "operand 1") (v "operand 2")));
+    entry "Nx.matmul"
+      [ ("operand 0", x [| 2; 4; 4 |]); ("operand 1", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.matmul (v "operand 0") (v "operand 1")));
+    entry "Nx.contract"
+      [
+        ("operand 0", x [| 2; 4 |]);
+        ("operand 1", x [| 4; 2 |]);
+        ("operand 2", x [| 2; 1 |]);
+      ]
+      (fun v ->
+        out
+          (Nx.contract Nx.float64 ~init:(v "operand 2")
+             (Nx.Pattern.v "i j, j k -> k i | j")
+             (v "operand 0") (v "operand 1")));
+    entry "Nx.take_along_axis"
+      [ ("operand 0", positions [ 3.; 0. ]); ("operand 1", x [| 4; 4 |]) ]
+      (fun v ->
+        let p = Nx.unsqueeze ~axes:[ 0 ] (v "operand 0") in
+        out (Nx.take_along_axis ~axis:1 (int p) (v "operand 1")));
+    entry "Nx.scatter"
+      [
+        ("operand 0", x [| 1; 2 |]);
+        ("operand 1", x [| 1; 2 |]);
+        ("operand 2", x [| 4; 4 |]);
+      ]
+      (fun v ->
+        out
+          (Nx.scatter ~axis:1
+             (int (v "operand 0"))
+             (v "operand 1") (v "operand 2")));
+    entry "Nx.vecdot"
+      [ ("a", x [| 4; 2; 4 |]); ("b", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.vecdot ~axis:0 (v "a") (v "b")));
+    entry "Nx.outer"
+      [ ("a", x [| 4 |]); ("b", x [| 4 |]) ]
+      (fun v -> out (Nx.outer (v "a") (v "b")));
+    entry "Nx.outer" ~title:"Nx.outer of matrices"
+      [ ("a", x [| 4; 2 |]); ("b", x [| 2; 4 |]) ]
+      (fun v -> out (Nx.outer (v "a") (v "b")));
+    entry "Nx.cross"
+      [ ("a", x [| 4; 3 |]); ("b", x [| 3 |]) ]
+      (fun v -> out (Nx.cross (v "a") (v "b")));
+    entry "Nx.kron"
+      [ ("a", x [| 2; 4 |]); ("b", x [| 4; 2 |]) ]
+      (fun v -> out (Nx.kron (v "a") (v "b")));
+    entry "Nx.tile"
+      [ ("x", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.tile [| 2; 1; 3 |] (v "x")));
+    entry "Nx.repeat"
+      [ ("x", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.repeat 2 (v "x")));
+    entry "Nx.stack"
+      [ ("operand 0", x [| 4; 4 |]); ("operand 1", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.stack ~axis:1 [ v "operand 0"; v "operand 1" ]));
+    entry "Nx.combine_patches"
+      [ ("p", x [| 4; 2; 4 |]) ]
+      (fun v ->
+        out
+          (Nx.combine_patches ~stride:[| 2 |] ~output_size:[| 8 |]
+             ~kernel_size:[| 2 |] (v "p")));
+    entry "Nx.extract"
+      [ ("c", mask); ("x", x [| 4 |]) ]
+      (fun v -> out (Nx.extract ~size:3 ~fill:0. (v "c") (v "x")));
+    entry "Nx.slice"
+      [ ("idx.(1)", mask); ("x", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.slice [ Nx.A; Nx.M (bool (v "idx.(1)")) ] (v "x")));
+    entry "Nx.einsum"
+      [ ("x1", x [| 4; 2 |]); ("x2", x [| 2; 4 |]); ("x3", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.einsum mm [ v "x1"; v "x2"; v "x3" ]));
+    entry "Nx.multi_dot"
+      [ ("x1", x [| 4; 4 |]); ("x2", x [| 4; 4 |]); ("x3", x [| 4; 2 |]) ]
+      (fun v -> out (Nx.multi_dot [ v "x1"; v "x2"; v "x3" ]));
+    entry "Nx.matrix_power"
+      [ ("a", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.matrix_power (v "a") 3));
+    entry "Nx.searchsorted_along_axis"
+      [ ("s", x [| 4; 4 |]); ("v", x [| 4; 2 |]) ]
+      (fun v ->
+        out
+          (Nx.cast Nx.float64
+             (Nx.searchsorted_along_axis ~axis:1 ~side:`Left (v "s") (v "v"))));
+    entry "Nx.histogram"
+      [ ("e1", edges); ("x1", x [| 4 |]); ("e2", edges); ("x2", x [| 4 |]) ]
+      (fun v ->
+        out
+          (Nx.cast Nx.float64
+             (Nx.histogram [ (v "e1", v "x1"); (v "e2", v "x2") ])));
+    entry "Nx.weighted_histogram"
+      [ ("weights", x [| 4 |]); ("e1", edges); ("x1", x [| 4 |]) ]
+      (fun v ->
+        out (Nx.weighted_histogram ~weights:(v "weights") [ (v "e1", v "x1") ]));
+    entry "Nx.rms_norm"
+      [ ("scale", x [| 4 |]); ("x", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.rms_norm ~scale:(v "scale") (v "x")));
+    entry "Nx.rms_norm" ~title:"Nx.rms_norm of donated values"
+      [ ("scale", x [| 4 |]); ("x", x [| 4; 4 |]) ]
+      (fun v ->
+        out (Nx.rms_norm ~scale:(Nx.donate (v "scale")) (Nx.donate (v "x"))));
+    entry "Nx.standardize"
+      [ ("scale", x [| 4 |]); ("shift", x [| 4; 1 |]); ("x", x [| 4; 4 |]) ]
+      (fun v ->
+        out (Nx.standardize ~scale:(v "scale") ~shift:(v "shift") (v "x")));
+    entry "Nx.softmax"
+      [ ("where", mask); ("x", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.softmax ~axes:[ 0 ] ~where:(bool (v "where")) (v "x")));
+    entry "Nx.solve"
+      [ ("a", spread); ("b", x [| 4 |]) ]
+      (fun v -> out (Nx.solve (v "a") (v "b")));
+    entry "Nx.stft"
+      [ ("win", x [| 4 |]); ("x", x [| 2; 8 |]) ]
+      (fun v ->
+        out
+          (Nx.real Nx.float64
+             (Nx.stft Nx.complex128 ~window:4 ~win:(v "win") (v "x"))));
+    entry "Nx.dct"
+      [ ("x", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.dct ~axes:[ 0 ] (v "x")));
+    entry "Nx.rearrange"
+      [ ("x", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.rearrange (Nx.Pattern.v "a b -> (b a)") (v "x")));
+    entry "Nx.correlate"
+      [ ("x", x [| 4; 8 |]); ("kernel", x [| 3 |]) ]
+      (fun v -> out (Nx.correlate (v "x") (v "kernel")));
+    entry "Nx.conv"
+      [ ("x", x [| 4; 8; 2 |]); ("w", x [| 2; 3; 2 |]); ("init", x [| 2 |]) ]
+      (fun v -> out (Nx.conv ~init:(v "init") (v "x") (v "w")));
+    entry "Nx.conv_transpose"
+      [ ("x", x [| 4; 8; 2 |]); ("w", x [| 2; 3; 2 |]) ]
+      (fun v -> out (Nx.conv_transpose (v "x") (v "w")));
+    entry "Nx.inverse_cdf"
+      [ ("w", x [| 4 |]); ("u", positions [ 0.; 0.25; 0.5; 1. ]) ]
+      (fun v -> out (Nx.cast Nx.float64 (Nx.inverse_cdf (v "w") (v "u"))));
+    entry "Nx.Rng.beta"
+      [ ("a", x [| 4; 4 |]); ("b", x [| 4 |]) ]
+      (fun v -> out (Nx.Rng.beta ~key (v "a") (v "b")));
+    entry "Nx.Rng.beta" ~title:"Nx.Rng.beta of a stretched axis"
+      [ ("a", x [| 1; 4 |]); ("b", x [| 4; 1 |]) ]
+      (fun v -> out (Nx.Rng.beta ~key (v "a") (v "b")));
+    entry "Nx.Rng.truncated_normal"
+      [ ("lower", mask); ("upper", x [| 4; 4 |]) ]
+      (fun v -> out (Nx.Rng.truncated_normal ~key (v "lower") (v "upper")));
+    entry "Nx.Rng.randint"
+      [ ("low", mask); ("high", Nx.add_s (x [| 4; 1 |]) 1.) ]
+      (fun v ->
+        let draws = Nx.Rng.randint ~key ~low:(int (v "low")) (int (v "high")) in
+        out (Nx.cast Nx.float64 draws));
+    entry "Nx.Rng.gamma"
+      [ ("a", x [| 4; 1 |]); ("key", x [| 4; 2 |]) ]
+      (fun v ->
+        let key = Nx.Rng.of_tensor (Nx.cast Nx.int32 (v "key")) in
+        out (Nx.Rng.gamma ~key (v "a")));
+  ]
+
+(* Every placement of the arguments, each whole or split along an axis, a key
+   not along its words. *)
+let named_everywhere e =
+  let along name x =
+    let r = if name = "key" then Nx.ndim x - 1 else Nx.ndim x in
+    S2.on :: List.init r (fun axis -> S2.split ~axis)
+  in
+  let candidates name = along name (List.assoc name e.given) in
+  let run at =
+    e.compute (fun name -> Nx.place (at name) (List.assoc name e.given))
+  in
+  let whole = run (fun _ -> S2.on) in
+  let rec each at = function
+    | [] ->
+        equal
+          (array (float_rel ~rel:1e-12 ~abs:1e-12))
+          whole
+          (remedied ~by:e.f ~candidates at run)
+    | (name, x) :: rest ->
+        List.iter (fun p -> each ((name, p) :: at) rest) (along name x)
+  in
+  each [] e.given
+
 let message f =
   match f () with
   | _ -> "no refusal"
@@ -409,6 +646,10 @@ let () =
                "a composite's refusal names the caller's argument and the \
                 place that resolves it"
                placed_case law;
+             cases
+               ~id:(fun e -> e.title)
+               "a function names its argument wherever each lies" table
+               named_everywhere;
              stateful ~count:50
                "Nx.composite names the outermost frame's argument, \
                 passes over one the remedy leaves, and leaves no state"

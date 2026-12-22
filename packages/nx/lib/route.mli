@@ -262,17 +262,24 @@ type t = {
   compute : compute;
 }
 
-type named = {
-  by : string;
+type argument = {
   name : string;
+  written : string;
   place : string;
   at : unit Devices.placement;
-  read : unit Devices.placement;
 }
+(** The type for what a refusal names: its [name], how the remedy's call writes
+    it, the function that places it, as ["Nx.place"], and its placement [at]. *)
+
+val operand : int -> 'd Devices.placement -> argument
+(** [operand i p] is an operation's operand [i], at [p]: ["operand 0"],
+    ["operand 1"], …, written ["x"], ["y"], ["z"], ["x3"], …, which ["Nx.place"]
+    places. *)
+
+type named = { by : string; argument : argument; read : unit Devices.placement }
 (** The type for the argument of a composite operation that an operand derives
-    from, which a refusal names in its place: the composite [by], the argument's
-    [name], the function that places it, as ["Nx.place"], its placement [at],
-    and the placement [read] at which the operand would be read. *)
+    from, which a refusal names in its place: the composite [by], the
+    [argument], and the placement [read] at which the operand would be read. *)
 
 val route :
   by:string ->
@@ -309,9 +316,8 @@ val route :
     are sums over other groups, or where [addend] is a sum over other groups
     than the results'. Where [named i q] (default [None]) is [Some n] for the
     operand [i] a refusal names, and [q] the placement that puts it as the
-    remedy needs, the message names [n] in its place: [n.by], then [n.name],
-    [n.at], [n.place] and [n.read] where the preamble's message names the
-    operand, its placement, [Nx.place] and its remedy. *)
+    remedy needs, the message names [n] in its place: [n.by] and [n.argument]
+    for [by] and {!operand}[ i], and [n.read] for its remedy. *)
 
 val backward :
   rule -> int -> int array -> 'd Devices.placement -> 'd Devices.placement

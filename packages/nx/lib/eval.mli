@@ -202,6 +202,15 @@ val composite : by:string -> 'd arg list -> (unit -> 'a) -> 'a
     a sum, no operation over values derived from them alone refuses one: there
     it is [f ()], which notes nothing and allocates nothing more. *)
 
+val all_whole : 'd any list -> bool
+(** [all_whole xs] is [true] iff [xs] all lie whole at one placement, none a
+    sum: where {!numbered} is its body. It allocates nothing. *)
+
+val numbered : by:string -> 'd any list -> (unit -> 'a) -> 'a
+(** [numbered ~by xs f] is {!composite} over the operands [xs] of one operation
+    that [f] broadcasts or moves first: a refusal names them by number, as the
+    operation's own does ({!Route.operand}). *)
+
 val apply1 :
   by:string ->
   Nx_kernel.Prog.op1 ->

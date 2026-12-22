@@ -351,6 +351,7 @@ let reshape b (k : 'd key) : 'd key =
   if Array.exists (fun e -> e < 0) b || count b <> count have then
     invalid_argf "%s: a batch of shape %a holds %d keys, not %a" by pp_shape
       have (count have) pp_shape b;
+  Eval.composite ~by [ Parts ("k", "Nx.Rng.place", [ Ptree.P k ]) ] @@ fun () ->
   Eval.move ~by (Reshape (Iarray.of_array (Array.append b [| 2 |]))) k
 
 let walk c k = of_tensor (Ptree.Walk.tensor c k)
@@ -429,6 +430,9 @@ let fold_in_tensor (k : 'd key) (i : (int64, D.int64_elt, 'd) Value.t) : 'd key
   let by = "Nx.Rng.fold_in_tensor" in
   let shape = Prim.broadcast_shape ~by (batch k) (Prim.shape i) in
   if Option.is_none (Eval.owner i) then bare_key ~by k;
+  Eval.composite ~by
+    [ Parts ("k", "Nx.Rng.place", [ Ptree.P k ]); Arg ("i", i) ]
+  @@ fun () ->
   let w = pack dispatched ~by k in
   let ins : D.any iarray = [| D.Any D.Uint64; D.Any D.Int64 |] in
   let v = E.(bitcast D.Uint64 (input 1 D.Int64)) in
@@ -572,6 +576,17 @@ let place p k =
 let placement (k : 'd key) = Prim.placement k
 
 (* Samplers *)
+
+(* [f ()], the body of the sampler [by] over its parameters [args] and its key,
+   each stretched to the draw's shape: a refusal names the caller's argument, in
+   its own axes. *)
+let sampler ~by ?key args f =
+  let key =
+    match key with
+    | None -> []
+    | Some k -> [ Eval.Parts ("key", "Nx.Rng.place", [ Ptree.P k ]) ]
+  in
+  Eval.composite ~by (args @ key) f
 
 let bits_programs = programs ()
 
@@ -718,6 +733,7 @@ let bernoulli_programs = programs ()
 
 let bernoulli ?key p =
   let by = "Nx.Rng.bernoulli" in
+  sampler ~by ?key [ Arg ("p", p) ] @@ fun () ->
   let p = Donate.read ~by p in
   require ~by "p" probability p;
   let dt = Prim.dtype p in
@@ -819,6 +835,11 @@ let require_range (type v r) ~by s (low : (v, r, 'd) Value.t option)
 
 let randint ?key ?low high =
   let by = "Nx.Rng.randint" in
+  let args = [ Eval.Arg ("high", high) ] in
+  let args =
+    match low with None -> args | Some l -> Eval.Arg ("low", l) :: args
+  in
+  sampler ~by ?key args @@ fun () ->
   let high = Donate.read ~by high in
   let low = Option.map (Donate.read ~by) low in
   let dt = Prim.dtype high in
@@ -891,6 +912,7 @@ let word_at ~by p v =
 let permute ?key ~n i =
   let by = "Nx.Rng.permute" in
   if n < 1 then invalid_argf "%s: n is %d, not at least 1" by n;
+  sampler ~by ?key [ Arg ("i", i) ] @@ fun () ->
   let i = Donate.read ~by i in
   refuse ~by "i"
     (Printf.sprintf "[0, %d)" n)
@@ -994,6 +1016,7 @@ let gamma_programs = programs ()
 
 let gamma ?key a =
   let by = "Nx.Rng.gamma" in
+  sampler ~by ?key [ Arg ("a", a) ] @@ fun () ->
   let a = Donate.read ~by a in
   require ~by "a" positive a;
   let dt = Prim.dtype a in
@@ -1027,6 +1050,7 @@ let beta_programs = programs ()
 
 let beta ?key a b =
   let by = "Nx.Rng.beta" in
+  sampler ~by ?key [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
   let a = Donate.read ~by a in
   let b = Donate.read ~by b in
   require ~by "a" positive a;
@@ -1106,6 +1130,7 @@ let von_mises_programs = programs ()
 
 let von_mises ?key kappa =
   let by = "Nx.Rng.von_mises" in
+  sampler ~by ?key [ Arg ("k", kappa) ] @@ fun () ->
   let kappa = Donate.read ~by kappa in
   require ~by "k" non_negative kappa;
   let dt = Prim.dtype kappa in
@@ -1228,6 +1253,7 @@ let poisson_programs = programs ()
 
 let poisson ?key rate =
   let by = "Nx.Rng.poisson" in
+  sampler ~by ?key [ Arg ("rate", rate) ] @@ fun () ->
   let rate = Donate.read ~by rate in
   require ~by "rate" int32_rate rate;
   let dt = Prim.dtype rate in
@@ -1297,6 +1323,7 @@ let binomial_programs = programs ()
 
 let binomial ?key (count : (int32, D.int32_elt, 'd) Value.t) prob =
   let by = "Nx.Rng.binomial" in
+  sampler ~by ?key [ Arg ("n", count); Arg ("p", prob) ] @@ fun () ->
   let count = Donate.read ~by count in
   let prob = Donate.read ~by prob in
   require_counts ~by "n" count;
@@ -1434,6 +1461,7 @@ let truncated_normal_programs = programs ()
 
 let truncated_normal ?key lower upper =
   let by = "Nx.Rng.truncated_normal" in
+  sampler ~by ?key [ Arg ("lower", lower); Arg ("upper", upper) ] @@ fun () ->
   let lower = Donate.read ~by lower in
   let upper = Donate.read ~by upper in
   require ~by "lower" not_nan lower;
@@ -1627,6 +1655,7 @@ let divisor ~lit c w first rest =
   E.(d * down)
 
 let dirichlet_by ~by ~width ?key a =
+  sampler ~by ?key [ Arg ("a", a) ] @@ fun () ->
   let a = Donate.read ~by a in
   let s = Prim.shape a in
   let r = Array.length s in
@@ -1749,6 +1778,7 @@ let categorical_programs = programs ()
 
 let categorical ?key ?(axis = -1) logits =
   let by = "Nx.Rng.categorical" in
+  sampler ~by ?key [ Arg ("logits", logits) ] @@ fun () ->
   let s = Prim.shape logits in
   let dt = Prim.dtype logits in
   let a =

@@ -314,6 +314,15 @@ let between m ~from left right =
       | None -> None
       | Some j -> Some (String.sub m start (j - start), j))
 
+(* How a remedy writes the argument [name]: an operand by its letter. *)
+let written name =
+  match Scanf.sscanf_opt name "operand %d%!" Fun.id with
+  | None -> name
+  | Some 0 -> "x"
+  | Some 1 -> "y"
+  | Some 2 -> "z"
+  | Some k -> Printf.sprintf "x%d" k
+
 let remedied ~by ~candidates args run =
   let at = ref args in
   let tried = ref [] in
@@ -338,7 +347,7 @@ let remedied ~by ~candidates args run =
                     between m ~from:i " and is read at " "; Nx" )
                 with
                 | Some (p, _), Some (q, _)
-                  when String.ends_with ~suffix:(") " ^ name) m ->
+                  when String.ends_with ~suffix:(") " ^ written name) m ->
                     Some (name, p, q)
                 | _ -> None)
         in

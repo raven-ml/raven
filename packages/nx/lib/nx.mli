@@ -470,16 +470,18 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     An operation raises [Invalid_argument] where two operands cut one result
     axis over different devices or tiles, where a device needs a window of an
     operand it does not hold, and where operands lie alone on two devices or on
-    two sets. The message names the function, the operand, numbered from [0] in
-    the order the operation reads them, where it lies, where it is read, and the
-    {!place} that puts it there, writing the set as [s], a device by its name, a
-    mesh's axes as ["g0"], ["g1"], … in the read placement's order, and the
-    operands as [x], [y], [z], then [x3], [x4], …:
+    two sets. The message names the function, the operand, numbered from [0],
+    the positional arguments before the labelled ones, where it lies, where it
+    is read, and the {!place} that puts it there, writing the set as [s], a
+    device by its name, a mesh's axes as ["g0"], ["g1"], … in the read
+    placement's order, and the operands as [x], [y], [z], then [x3], [x4], …:
 
     {v
     Nx.matmul: operand 1 lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
     at split ~axis:0 [CUDA:0; CUDA:1]; Nx.place (Placement.split ~axis:0 s) y
     v}
+
+    A value given twice may go by the number, or the name, of its first place.
 
     A function that computes by several operations over values it derives from
     its arguments, as {!reduce_ranges} does by gathers and maps of its rows and

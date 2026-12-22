@@ -128,6 +128,8 @@ let contract ~by ?sum ?(sizes = []) ?init dt (p : Pattern.t) a b =
       let la = List.nth operands 0 and lb = List.nth operands 1 in
       let na = List.concat la and nb = List.concat lb in
       let ~batch, ~contracting, ~kernel = lower na nb (List.concat result) in
+      let addend = match init with None -> [] | Some i -> [ Value.Any i ] in
+      Eval.numbered ~by (Any a :: Any b :: addend) @@ fun () ->
       let init =
         match init with
         | None -> None
@@ -250,7 +252,9 @@ let matmul ~by ?sum a b =
     let la = if ra <= 2 then [||] else Array.sub sa 0 (ra - 2) in
     let lb = Array.sub sb 0 (rb - 2) in
     match Prim.merge la lb with
-    | Ok lead -> matmul_broadcast ~by ?sum lead la lb a b
+    | Ok lead ->
+        Eval.numbered ~by [ Any a; Any b ] @@ fun () ->
+        matmul_broadcast ~by ?sum lead la lb a b
     | Error _ ->
         invalid_argf "%s: the leading axes do not broadcast; %s" by (both ())
 

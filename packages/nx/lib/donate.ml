@@ -35,13 +35,18 @@ let donate (type v s d) ~by (x : (v, s, d) Value.t) : (v, s, d) Value.t =
       Prim.alive ~by x;
       x
 
-(* A handle's arrays as a live value, which the operation reads: a value of
-   its own, since [over] may be the donated value, whose word is dead. *)
+(* A handle's arrays as a live value, which the operation reads: a value of its
+   own, since [over] may be the donated value, whose word is dead. Inside a
+   composite it derives as the handle does. *)
 let live (type v s d) (x : (v, s, d) Value.t) : (v, s, d) Value.t =
   match x with
   | Value.Handle { over; _ } ->
-      Prim.of_arrays (Prim.placement over) ~shape:(Prim.shape over)
-        (Prim.arrays over)
+      let y =
+        Prim.of_arrays (Prim.placement over) ~shape:(Prim.shape over)
+          (Prim.arrays over)
+      in
+      Composite.alias y x;
+      y
   | Value.Array _ | Value.Shards _ | Value.Traced _ -> x
 
 let is_handle (type v s d) (x : (v, s, d) Value.t) =
@@ -57,7 +62,6 @@ let lent (type v s d) (x : (v, s, d) Value.t) : (v, s, d) Value.t =
   | Value.Handle _ ->
       let y = live x in
       Iarray.iter (fun a -> Rig.Buffer.share (A.buffer a)) (Prim.arrays y);
-      Composite.alias y x;
       y
   | Value.Array _ | Value.Shards _ | Value.Traced _ -> x
 

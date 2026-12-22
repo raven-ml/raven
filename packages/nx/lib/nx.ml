@@ -620,13 +620,23 @@ let same_shape = Prim.same_shape
 let alive_all ~by xs = List.iter (fun (Value.Any x) -> Prim.alive ~by x) xs
 
 (* A call that broadcasts its operands, then reads the broadcasts in one
-   operation whose result is of [dt], which consumes the handles the
-   broadcasts passed on. *)
+   operation whose result is of [dt], which consumes the handles the broadcasts
+   passed on. Under {!Eval.numbered} a refusal states an operand's placement and
+   remedy in its own axes. Operands whole at one placement, which nothing
+   refuses, call [spread2] at once, so that they allocate no closure. *)
+let spread2 ~by s k dt a b =
+  Eval.apply2 ~by k dt (Eval.broadcast ~by s a) (Eval.broadcast ~by s b)
+
+let whole_together a b =
+  let p = Prim.placement a in
+  Eval.whole_at p a && Eval.whole_at p b
+
 let broadcast2 ~by k dt a b =
   if same_shape a b then Eval.apply2 ~by k dt a b
   else
     let s = Prim.broadcast_shape ~by (shape a) (shape b) in
-    Eval.apply2 ~by k dt (Eval.broadcast ~by s a) (Eval.broadcast ~by s b)
+    if whole_together a b then spread2 ~by s k dt a b
+    else Eval.numbered ~by [ Any a; Any b ] @@ fun () -> spread2 ~by s k dt a b
 
 let binary ~by k a b = broadcast2 ~by k (dtype a) a b
 
@@ -657,8 +667,11 @@ let equal a b = comparison ~by:"Nx.equal" (Compare Equal) a b
 let not_equal a b = comparison ~by:"Nx.not_equal" (Compare Not_equal) a b
 let less a b = comparison ~by:"Nx.less" (Compare Less) a b
 let less_equal a b = comparison ~by:"Nx.less_equal" (Compare Less_equal) a b
-(* [a > b] as [b < a]: the operation reads the operands swapped. *)
-let swapped ~by k a b = comparison ~by k b a
+(* [a > b] as [b < a]: the operation reads the operands swapped, and a refusal
+   numbers them as the caller gave them. *)
+let swapped ~by k a b =
+  if whole_together a b then comparison ~by k b a
+  else Eval.numbered ~by [ Any a; Any b ] @@ fun () -> comparison ~by k b a
 
 let greater a b = swapped ~by:"Nx.greater" (Compare Less) a b
 let greater_equal a b = swapped ~by:"Nx.greater_equal" (Compare Less_equal) a b
@@ -696,6 +709,10 @@ let greater_s x c = compared_by ~by:"Nx.greater_s" (Compare Less) c x
 let greater_equal_s x c =
   compared_by ~by:"Nx.greater_equal_s" (Compare Less_equal) c x
 
+let spread3 ~by s k c x y =
+  Eval.apply3 ~by k (Eval.broadcast ~by s c) (Eval.broadcast ~by s x)
+    (Eval.broadcast ~by s y)
+
 let ternary ~by k c x y =
   if same_shape c x && same_shape x y then Eval.apply3 ~by k c x y
   else
@@ -704,8 +721,10 @@ let ternary ~by k c x y =
         (Prim.broadcast_shape ~by (shape c) (shape x))
         (shape y)
     in
-    Eval.apply3 ~by k (Eval.broadcast ~by s c) (Eval.broadcast ~by s x)
-      (Eval.broadcast ~by s y)
+    if whole_together c x && whole_together x y then spread3 ~by s k c x y
+    else
+      Eval.numbered ~by [ Any c; Any x; Any y ] @@ fun () ->
+      spread3 ~by s k c x y
 
 let where c x y = ternary ~by:"Nx.where" Where c x y
 let fma a b c = ternary ~by:"Nx.fma" Fma a b c
@@ -1085,10 +1104,29 @@ let broadcast_all ~by shapes =
 
 let broadcast_shapes ss = broadcast_all ~by:"Nx.broadcast_shapes" ss
 
+(* Whether the values of [xs] lie whole at one placement, where nothing refuses
+   one, so that no name is made. *)
+let list_whole = function
+  | [] -> true
+  | x :: _ as xs -> List.for_all (Eval.whole_at (Prim.placement x)) xs
+
+(* [f ()], the body of [by] over the list [xs], whose values a refusal
+   numbers. *)
+let list_numbered ~by xs f =
+  if list_whole xs then f ()
+  else Eval.numbered ~by (List.map (fun x -> Value.Any x) xs) f
+
+(* [f ()], the body of [by] over the list [xs], documented as [[x1; …; xn]]. *)
+let list_named ~by xs f =
+  if list_whole xs then f ()
+  else
+    let arg i x = Eval.Arg ("x" ^ string_of_int (i + 1), x) in
+    Eval.composite ~by (List.mapi arg xs) f
+
 let broadcast_arrays xs =
   let by = "Nx.broadcast_arrays" in
   let s = broadcast_all ~by (List.map shape xs) in
-  List.map (Eval.broadcast ~by s) xs
+  list_numbered ~by xs @@ fun () -> List.map (Eval.broadcast ~by s) xs
 
 (* Input [i] along axis [i], but for [`Xy] the first two exchanged. *)
 let meshgrid ~indexing xs =
@@ -1106,6 +1144,7 @@ let meshgrid ~indexing xs =
   let lens = Array.of_list (List.map numel xs) in
   let s = Array.make n 0 in
   Array.iteri (fun i d -> s.(along i) <- d) lens;
+  list_numbered ~by xs @@ fun () ->
   List.mapi
     (fun i x ->
       let col = Array.init n (fun a -> if a = along i then 0 else -1) in
@@ -1326,6 +1365,9 @@ let concatenate_by ~by ~axis:a xs =
 
 let concatenate ~axis xs = concatenate_by ~by:"Nx.concatenate" ~axis xs
 
+(* The argument [name] of a composite where the caller gave [v]. *)
+let given name = function Some v -> [ Eval.Arg (name, v) ] | None -> []
+
 let stack ?axis:(a = 0) xs =
   let by = "Nx.stack" in
   match xs with
@@ -1358,6 +1400,7 @@ let stack ?axis:(a = 0) xs =
         let y = Eval.broadcast ~by lead x in
         if a = 0 then y else permute ~by order y
       in
+      list_numbered ~by xs @@ fun () ->
       let pieces = List.mapi (fun k x -> (region unit a k 1, lift x)) xs in
       assemble ~by (dtype x0) s' (D.zero (dtype x0)) pieces
 
@@ -1729,12 +1772,14 @@ let tile reps x =
       reps pp_value x;
   if Array.exists (fun n -> n < 0) reps then
     invalid_argf "%s: reps %a has a negative entry" by pp_shape reps;
+  Eval.composite ~by [ Arg ("x", x) ] @@ fun () ->
   let x = unsqueeze_by ~by ~axes:(List.init (r - k) Fun.id) x in
   stretch ~by ~outer:true reps x
 
 let repeat ?axis n x =
   let by = "Nx.repeat" in
   if n < 0 then invalid_argf "%s: count %d is negative" by n;
+  Eval.composite ~by [ Arg ("x", x) ] @@ fun () ->
   let x, a = along ~by axis x in
   stretch ~by ~outer:false
     (Array.init (ndim x) (fun i -> if i = a then n else 1))
@@ -1754,7 +1799,9 @@ let rearrange_by ~by ?(sizes = []) p x =
   | [] ->
       Prim.alive ~by x;
       x
-  | moves -> List.fold_left (fun x mv -> Eval.move ~by mv x) x moves
+  | moves ->
+      Eval.composite ~by [ Arg ("x", x) ] @@ fun () ->
+      List.fold_left (fun x mv -> Eval.move ~by mv x) x moves
 
 let rearrange ?sizes p x = rearrange_by ~by:"Nx.rearrange" ?sizes p x
 
@@ -2237,6 +2284,7 @@ let slice_by ~by idx x =
 let get p x = slice_by ~by:"Nx.get" (List.map (fun i -> I i) p) x
 
 let take_by ~by ?axis p x =
+  Eval.numbered ~by [ Any p; Any x ] @@ fun () ->
   let x, a = along ~by axis x in
   take_axis ~by a p x
 
@@ -2254,6 +2302,7 @@ let take_along ~by a p x =
   let off s = Array.mapi (fun i d -> if i = a then 1 else d) s in
   let b = Prim.broadcast_shape ~by (off sp) (off sx) in
   let at d = Array.mapi (fun i e -> if i = a then d else e) b in
+  Eval.numbered ~by [ Any p; Any x ] @@ fun () ->
   Eval.eval ~by
     (Value.Gather
        {
@@ -2565,6 +2614,7 @@ let scatter ?(combine = Set) ~axis:a p u x =
   if not (fits u) then
     invalid_argf "%s: updates %a do not broadcast to %a" by pp_value u pp_shape
       s;
+  Eval.numbered ~by [ Any p; Any u; Any x ] @@ fun () ->
   let p = Eval.broadcast ~by s p and u = Eval.broadcast ~by s u in
   scattered ~by ~axis:a combine p u x
 
@@ -2695,7 +2745,8 @@ let contract ?sizes ?init ?sum dt p a b =
   Contraction.contract ~by:"Nx.contract" ?sum ?sizes ?init dt p a b
 
 let einsum ?sizes ?sum p xs =
-  Contraction.einsum ~by:"Nx.einsum" ?sum ?sizes p xs
+  let by = "Nx.einsum" in
+  list_named ~by xs @@ fun () -> Contraction.einsum ~by ?sum ?sizes p xs
 
 let matmul ?sum a b = Contraction.matmul ~by:"Nx.matmul" ?sum a b
 let matmul_by ~by a b = Contraction.matmul ~by a b
@@ -2708,14 +2759,8 @@ let operand k x = E.input k (dtype x)
 (* [x] rounded once to [dt]: itself at [dt], as {!E.cast} gives it. *)
 let at dt x = E.cast dt x
 
-(* The map [prog] over [xs] broadcast together, its one result of [dt]: its
-   operand [k] reads [xs]' element [k]. One pass over the operands. *)
-let run_map (type v s) ~by (dt : (v, s) D.t) xs prog =
-  let s =
-    List.fold_left
-      (fun s (Value.Any x) -> Prim.broadcast_shape ~by s (shape x))
-      [||] xs
-  in
+(* The map [prog] over [xs], each broadcast to [s], its one result of [dt]. *)
+let map_to (type v s) ~by (dt : (v, s) D.t) s xs prog =
   let layout = contiguous ~by s in
   let load (Value.Any x) = Value.Plain (Eval.broadcast ~by s x) in
   let loads = Iarray.of_list (List.map load xs) in
@@ -2724,6 +2769,23 @@ let run_map (type v s) ~by (dt : (v, s) D.t) xs prog =
       (Value.Map { layout; prog; outs = Value.[ dt ]; loads; at = None })
   in
   y
+
+(* Whether each of [xs] is of shape [s]. *)
+let rec all_have_shape s = function
+  | [] -> true
+  | Value.Any x :: xs -> Prim.has_shape x s && all_have_shape s xs
+
+(* The map [prog] over [xs] broadcast together, its one result of [dt]: its
+   operand [k] reads [xs]' element [k]. One pass over the operands, which a
+   refusal states as {!broadcast2}'s does. *)
+let run_map ~by dt xs prog =
+  let s =
+    List.fold_left
+      (fun s (Value.Any x) -> Prim.broadcast_shape ~by s (shape x))
+      [||] xs
+  in
+  if Eval.all_whole xs || all_have_shape s xs then map_to ~by dt s xs prog
+  else Eval.numbered ~by xs @@ fun () -> map_to ~by dt s xs prog
 
 let operand_dtypes xs =
   Iarray.of_list (List.map (fun (Value.Any x) -> D.Any (dtype x)) xs)
@@ -3938,6 +4000,7 @@ let softmax (type s d) ?(axes = [ -1 ]) ?(scale = 1.) ?where
   let x = Donate.read ~by x in
   let s = shape x and dt = dtype x in
   let axes = reduced_axes ~by x (Some axes) in
+  Eval.composite ~by (given "where" where @ [ Arg ("x", x) ]) @@ fun () ->
   let c = mask_of ~by s where in
   if numel x = 0 then x
   else
@@ -4005,6 +4068,7 @@ let log_softmax (type s d) ?(axes = [ -1 ]) ?(scale = 1.) ?where
   let x = Donate.read ~by x in
   let s = shape x and dt = dtype x in
   let axes = reduced_axes ~by x (Some axes) in
+  Eval.composite ~by (given "where" where @ [ Arg ("x", x) ]) @@ fun () ->
   let c = mask_of ~by s where in
   if numel x = 0 then x
   else
@@ -4154,6 +4218,10 @@ let rms_one_pass (type s d w) ~by (w : (float, w) D.t) axes ~eps ~n
   in
   affine ~by dt w [ Value.Any x; Any v ] y g None
 
+(* The arguments of a normalisation as its interface names them. *)
+let norm_args ?scale ?shift x =
+  given "scale" scale @ given "shift" shift @ [ Eval.Arg ("x", x) ]
+
 (* One reduction of the squares, a map of each lane's scale, then one map
    of [x] by its lane's scale and [scale]: no array of [x]'s size but the
    result, as [normalised] runs it, or {!rms_one_pass} for a traced [x] at
@@ -4161,6 +4229,7 @@ let rms_one_pass (type s d w) ~by (w : (float, w) D.t) axes ~eps ~n
 let rms_norm (type s d) ?(axes = [ -1 ]) ?(eps = 1e-6) ?scale
     (x : (float, s, d) t) : (float, s, d) t =
   let by = "Nx.rms_norm" in
+  Eval.composite ~by (norm_args ?scale x) @@ fun () ->
   let x = Donate.read ~by x in
   let s = shape x and dt = dtype x in
   let axes = reduced_axes ~by x (Some axes) in
@@ -4223,6 +4292,7 @@ let rms_norm (type s d) ?(axes = [ -1 ]) ?(eps = 1e-6) ?scale
 let standardize (type s d) ?(axes = [ -1 ]) ?(eps = 1e-5) ?scale ?shift
     (x : (float, s, d) t) : (float, s, d) t =
   let by = "Nx.standardize" in
+  Eval.composite ~by (norm_args ?scale ?shift x) @@ fun () ->
   let x = Donate.read ~by x in
   let s = shape x and dt = dtype x in
   let axes = reduced_axes ~by x (Some axes) in
@@ -4341,7 +4411,7 @@ let paired (type c a d) ~by (dt : (Complex.t, c) D.t) s
 let complex_of (type c a d) ~by (dt : (Complex.t, c) D.t)
     ~(re : (float, a, d) t) ~(im : (float, a, d) t) : (Complex.t, c, d) t =
   let s = Prim.broadcast_shape ~by (shape re) (shape im) in
-  paired ~by dt s ~re ~im
+  Eval.numbered ~by [ Any re; Any im ] @@ fun () -> paired ~by dt s ~re ~im
 
 let complex dt ~re ~im = complex_of ~by:"Nx.complex" dt ~re ~im
 
@@ -4536,7 +4606,10 @@ let vdot_by ~by ?sum a b =
   let flat x = flat_by ~by x in
   Contraction.matmul ~by ?sum (conjugate_by ~by (flat a)) (flat b)
 
-let vdot ?sum a b = vdot_by ~by:"Nx.vdot" ?sum a b
+let vdot ?sum a b =
+  let by = "Nx.vdot" in
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
+  vdot_by ~by ?sum a b
 
 (* [a × b] along [axis]: component [i] is [a(i+1) b(i+2) - a(i+2) b(i+1)],
    indices mod 3, one map over the six components broadcast back to three.
@@ -4564,6 +4637,7 @@ let cross (type v s d) ?(axis = -1) (a : (v, s, d) t) (b : (v, s, d) t) :
         invalid_argf "%s: %a has no 3 elements along axis %d" by pp_value x
           axis)
     [ a; b ];
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
   let component x j =
     let rs = Array.map whole (shape x) in
     rs.(own x) <- { start = j; count = 1; step = 1 };
@@ -4626,6 +4700,7 @@ let inner ?sum a b =
 
 let outer a b =
   let by = "Nx.outer" in
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
   mul_by ~by
     (unsqueeze_by ~by ~axes:[ 1 ] (flat_by ~by a))
     (unsqueeze_by ~by ~axes:[ 0 ] (flat_by ~by b))
@@ -4648,6 +4723,7 @@ let vecdot ?axis:(along = -1) ?sum a b =
   Prim.alive ~by b;
   let l = Array.length lead in
   let full = Array.append lead [| k |] in
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
   let last x i = Eval.broadcast ~by full (moveaxis_by ~by i (-1) x) in
   Contraction.along ~by ?sum
     ~batch:(Iarray.init l (fun i -> (i, i)))
@@ -4710,10 +4786,13 @@ let kron a b =
     Eval.broadcast ~by spread
       (Eval.mapped ~by (Iarray.of_list (List.map entry slots)) x)
   in
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
   let p = mul_by ~by (at `A a) (at `B b) in
   Eval.owned ~by (Eval.reshape ~by (Array.init r (fun i -> sa.(i) * sb.(i)))) p
 
-let multi_dot xs = Contraction.chain ~by:"Nx.multi_dot" xs
+let multi_dot xs =
+  let by = "Nx.multi_dot" in
+  list_named ~by xs @@ fun () -> Contraction.chain ~by xs
 
 (* Linear algebra *)
 
@@ -4971,6 +5050,7 @@ type transpose = Transpose | Adjoint
 let solve_triangular ?(triangle = Lower) ?transpose ?(unit_diag = false) a b =
   let by = "Nx.solve_triangular" in
   square_matrices ~by a;
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
   let a, b, vector = columns ~by ~rows:(dim (-1) a) a b in
   let solved adjoint b =
     routine ~by
@@ -4998,7 +5078,10 @@ let solve_by ~by a b =
   in
   back ~by vector (solved Upper false (solved Lower true b))
 
-let solve a b = solve_by ~by:"Nx.solve" a b
+let solve a b =
+  let by = "Nx.solve" in
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
+  solve_by ~by a b
 
 let inv_by ~by a =
   square_matrices ~by a;
@@ -5020,6 +5103,7 @@ let matrix_power a n =
     invalid_argf "%s: %a is boolean" by pp_value a;
   if n < 0 then routine_dtype ~by a;
   Prim.alive ~by a;
+  Eval.composite ~by [ Arg ("a", a) ] @@ fun () ->
   let k = Stdlib.abs n in
   if n = 0 then
     let s = shape a in
@@ -5080,6 +5164,7 @@ let lstsq (type v s r d) ?rtol (dt : (float, r) D.t) (a : (v, s, d) t)
   let by = "Nx.lstsq" in
   let a = Donate.read ~by a in
   let b = Donate.read ~by b in
+  Eval.composite ~by [ Arg ("a", a); Arg ("b", b) ] @@ fun () ->
   matrices ~by a;
   let m = dim (-2) a and n = dim (-1) a in
   let tol = cutoff ~by rtol a in
@@ -5603,6 +5688,7 @@ let searchsorted ~side s v =
   keyed ~by s;
   if ndim s = 2 && (ndim v <> 2 || Prim.dim v 1 <> Prim.dim s 1) then
     invalid_argf "%s: rows %a sought among rows %a" by pp_value v pp_value s;
+  Eval.composite ~by [ Arg ("s", s); Arg ("v", v) ] @@ fun () ->
   search ~by side s v
 
 (* [lifted] with each probe gathered from its own lane. *)
@@ -5617,6 +5703,7 @@ let searchsorted_along_axis ~axis:a ~side s v =
   let b = Prim.broadcast_shape ~by (off s) (off v) in
   let lead = Array.mapi (fun i d -> if i = a then Prim.dim v a else d) b in
   let (Key (kd, w)) = key_of (dtype s) in
+  Eval.composite ~by [ Arg ("s", s); Arg ("v", v) ] @@ fun () ->
   let ks = keys ~by ~merge:true kd w s and kv = keys ~by ~merge:true kd w v in
   let compared q = against (take_along ~by a q ks) kv in
   lifted ~by ~at:(beside v) ~m:(Prim.dim s a) ~lead side compared
@@ -5812,6 +5899,7 @@ let extract ?size ?fill c x =
   sized ~by size;
   let fill = Option.map (const ~by (dtype x)) fill in
   Prim.alive ~by x;
+  Eval.composite ~by [ Arg ("c", c); Arg ("x", x) ] @@ fun () ->
   let held =
     elementwise ~by D.Bool [ Any c ] (not_zero (dtype c) (operand 0 c))
   in
@@ -5926,8 +6014,18 @@ let unmasked ~by idx x =
 
 let has_mask idx = List.exists (function M _ -> true | _ -> false) idx
 
-let slice idx x =
-  let by = "Nx.slice" in
+(* The data [idx] holds, each entry named by its place in it. *)
+let idx_args idx =
+  let entry i =
+    let name = Printf.sprintf "idx.(%d)" i in
+    function
+    | T p | D (p, _) -> [ Eval.Arg (name, p) ]
+    | M m -> [ Eval.Arg (name, m) ]
+    | I _ | L _ | R _ | Rs _ | A | N -> []
+  in
+  List.concat (List.mapi entry idx)
+
+let slice_entries ~by idx x =
   if not (has_mask idx) then slice_by ~by idx x
   else
     let entries, x, masks = unmasked ~by idx x in
@@ -5958,14 +6056,6 @@ let fits_masks ~by entries v x =
     invalid_argf "%s: %a does not broadcast to the selection of %a" by
       pp_value v pp_value x
 
-(* Whether [x], [w] and [init] lie whole at [x]'s placement, where no operation
-   of a body refuses an operand derived from them, so that the body runs without
-   {!Eval.composite}'s arguments and closure. It allocates nothing. *)
-let whole_together ?init x w =
-  let p = Prim.placement x in
-  Eval.whole_at p x && Eval.whole_at p w
-  && match init with None -> true | Some i -> Eval.whole_at p i
-
 (* Whether the data [idx] holds lies whole at [p]. It allocates nothing. *)
 let rec entries_whole_at p = function
   | [] -> true
@@ -5973,17 +6063,17 @@ let rec entries_whole_at p = function
   | M m :: idx -> Eval.whole_at p m && entries_whole_at p idx
   | (I _ | L _ | R _ | Rs _ | A | N) :: idx -> entries_whole_at p idx
 
-(* [set]'s arguments as its refusals name them, an entry of data by its place in
-   [idx]: its body broadcasts each to the selection. *)
-let set_args idx v x =
-  let entry i =
-    let name = Printf.sprintf "idx.(%d)" i in
-    function
-    | T p | D (p, _) -> [ Eval.Arg (name, p) ]
-    | M m -> [ Eval.Arg (name, m) ]
-    | I _ | L _ | R _ | Rs _ | A | N -> []
-  in
-  List.concat (List.mapi entry idx) @ [ Eval.Arg ("v", v); Arg ("x", x) ]
+let slice idx x =
+  let by = "Nx.slice" in
+  let p = Prim.placement x in
+  (* Naming the entries would make a string for each. *)
+  if Eval.whole_at p x && entries_whole_at p idx then slice_entries ~by idx x
+  else
+    match idx_args idx with
+    | [] -> slice_entries ~by idx x
+    | args ->
+        Eval.composite ~by (args @ [ Arg ("x", x) ]) @@ fun () ->
+        slice_entries ~by idx x
 
 (* [v] is checked against each mask's count once its positions are read. *)
 let set_entries ~by idx v x =
@@ -6005,10 +6095,12 @@ let set_entries ~by idx v x =
 
 let set idx v x =
   let by = "Nx.set" in
-  if whole_together x v && entries_whole_at (Prim.placement x) idx then
+  let p = Prim.placement x in
+  if Eval.whole_at p x && Eval.whole_at p v && entries_whole_at p idx then
     set_entries ~by idx v x
   else
-    Eval.composite ~by (set_args idx v x) @@ fun () -> set_entries ~by idx v x
+    Eval.composite ~by (idx_args idx @ [ Arg ("v", v); Arg ("x", x) ])
+    @@ fun () -> set_entries ~by idx v x
 
 (* Quantiles and histograms *)
 
@@ -6145,14 +6237,24 @@ let tally (type w r d) ~by flat bins (updates : (w, r, d) t) : (w, r, d) t =
   let updates = flat_by ~by updates in
   unflat_fresh ~by bins (scattered ~by Add flat updates zeros)
 
+(* The arguments [[ (e1, x1); …; (ed, xd) ]] by those names. *)
+let dim_args dims =
+  let named k (e, x) =
+    let at name = name ^ string_of_int (k + 1) in
+    [ Eval.Arg (at "e", e); Eval.Arg (at "x", x) ]
+  in
+  List.concat (List.mapi named dims)
+
 let histogram dims =
   let by = "Nx.histogram" in
+  Eval.composite ~by (dim_args dims) @@ fun () ->
   let dims, _ = binned ~by [] dims in
   let flat, bins = cells ~by dims in
   tally ~by flat bins (fill ~by (placement flat) D.Int64 [| numel flat |] 1L)
 
 let weighted_histogram ~weights dims =
   let by = "Nx.weighted_histogram" in
+  Eval.composite ~by (Arg ("weights", weights) :: dim_args dims) @@ fun () ->
   let dims, points = binned ~by [ Value.Any weights ] dims in
   if D.is D.Boolean (dtype weights) then
     invalid_argf "%s: boolean weights %a have no sum" by pp_value weights;
@@ -6341,8 +6443,9 @@ let combine_patches_by ~by ?stride ?padding ?dilation ~output_size ~kernel_size
     (at dt E.(operand 0 folded + const w (D.zero w)))
 
 let combine_patches ?stride ?padding ?dilation ~output_size ~kernel_size p =
-  combine_patches_by ~by:"Nx.combine_patches" ?stride ?padding ?dilation
-    ~output_size ~kernel_size p
+  let by = "Nx.combine_patches" in
+  Eval.composite ~by [ Arg ("p", p) ] @@ fun () ->
+  combine_patches_by ~by ?stride ?padding ?dilation ~output_size ~kernel_size p
 
 (* The result of [shape] of a convolution of [x] by [w] that sums no term:
    [init]'s element, its bits kept, or [+0]. One map loads every operand,
@@ -6608,10 +6711,8 @@ let correlate ?(padding = `Valid) x kernel =
   let out = Array.append lead (Array.map snd runs) in
   (* Its body reshapes [x] and the kernel: a refusal of an operand derived from
      them names the argument's place. *)
-  if whole_together x kernel then correlated ~by ~ks ~lo ~hi ~out x kernel
-  else
-    Eval.composite ~by [ Arg ("x", x); Arg ("kernel", kernel) ] @@ fun () ->
-    correlated ~by ~ks ~lo ~hi ~out x kernel
+  Eval.composite ~by [ Arg ("x", x); Arg ("kernel", kernel) ] @@ fun () ->
+  correlated ~by ~ks ~lo ~hi ~out x kernel
 
 (* Segments and ranges *)
 
@@ -7479,11 +7580,7 @@ let by_groups ~by groups w =
 (* A convolution's arguments as its refusals name them: its body reshapes and
    permutes [w], so a refusal of an operand derived from it names the place of
    [w] itself. *)
-let conv_args ?init x w =
-  let init =
-    match init with Some i -> [ Eval.Arg ("init", i) ] | None -> []
-  in
-  Eval.Arg ("x", x) :: Arg ("w", w) :: init
+let conv_args ?init x w = Eval.Arg ("x", x) :: Arg ("w", w) :: given "init" init
 
 let conv ?init ?stride ?padding ?dilation ?groups x w =
   let by = "Nx.conv" in
@@ -7499,13 +7596,9 @@ let conv ?init ?stride ?padding ?dilation ?groups x w =
   let p = Array.concat [ [| 0; 1; k + 2 |]; Array.init k (fun i -> 2 + i) ] in
   let lo = Array.map fst padding and hi = Array.map snd padding in
   let interior = Array.make k 0 in
-  if whole_together ?init x w then
-    windows_of ~by ?init ~stride ~lo ~hi ~interior ~dilation x
-      (permute ~by p (by_groups ~by groups w))
-  else
-    Eval.composite ~by (conv_args ?init x w) @@ fun () ->
-    windows_of ~by ?init ~stride ~lo ~hi ~interior ~dilation x
-      (permute ~by p (by_groups ~by groups w))
+  Eval.composite ~by (conv_args ?init x w) @@ fun () ->
+  windows_of ~by ?init ~stride ~lo ~hi ~interior ~dilation x
+    (permute ~by p (by_groups ~by groups w))
 
 (* [conv_transpose]'s convolution of [x] by [w] permuted by [p] and reversed
    along its taps. *)
@@ -7556,11 +7649,8 @@ let conv_transpose ?init ?stride ?padding ?dilation ?groups x w =
   let hi = Array.init k (fun i -> target.(i) + span i - spread i - lo.(i)) in
   (* [[g; og; k…; cg]] to [[g; cg; og; k…]], the taps reversed. *)
   let p = Array.concat [ [| 0; k + 2; 1 |]; Array.init k (fun i -> 2 + i) ] in
-  if whole_together ?init x w then
-    transposed ~by ?init ~groups ~p ~lo ~hi ~stride ~dilation x w
-  else
-    Eval.composite ~by (conv_args ?init x w) @@ fun () ->
-    transposed ~by ?init ~groups ~p ~lo ~hi ~stride ~dilation x w
+  Eval.composite ~by (conv_args ?init x w) @@ fun () ->
+  transposed ~by ?init ~groups ~p ~lo ~hi ~stride ~dilation x w
 
 let ceil_padding ?stride ?dilation ~kernel_size s =
   let by = "Nx.ceil_padding" in
@@ -7940,6 +8030,7 @@ let attention_op (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
     @ List.map (fun (Captured (_, x)) -> Value.Any x) captures
   in
   alive_all ~by operands;
+  Eval.numbered ~by operands @@ fun () ->
   (* A capture is lent: one returned from [mask], [score] or [keep] lives, as
      one an operation of theirs reads does. *)
   let load (Captured (_, x)) =
@@ -8022,7 +8113,7 @@ let attention (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
          && (cut_pages k || cut_pages v) ->
       let args =
         [ Eval.Arg ("q", q); Arg ("k", k); Arg ("v", v); Arg ("table", table) ]
-        @ Option.to_list (Option.map (fun r -> Eval.Arg ("rows", r)) rows)
+        @ given "rows" rows
       in
       Eval.composite ~by args @@ fun () ->
       let table =
@@ -8472,6 +8563,7 @@ let trigonometric (type s d) ~by family ~inverse ?(type_ = Type_2) ?axes
   else
     (* At [x]'s compute format, rounded once to its dtype. *)
     let (Formats (f, c)) = formats (dtype x) D.Complex64 in
+    Eval.composite ~by [ Arg ("x", x) ] @@ fun () ->
     cast_by ~by (dtype x) (run f c (cast_by ~by f x))
 
 let dct ?type_ ?axes ?norm x =
@@ -8563,6 +8655,7 @@ let stft dt ~window ?step ?win x =
   if window > dim (-1) x then
     invalid_argf "%s: window %d exceeds the last axis of %a" by window pp_value
       x;
+  Eval.composite ~by (given "win" win @ [ Arg ("x", x) ]) @@ fun () ->
   let w = taper ~by x (dtype x) ~window win in
   let frames = sliding_window_by ~by ~window ~step x in
   rfft_by ~by dt (mul_by ~by frames w)
@@ -8585,6 +8678,7 @@ let istft dt ~window ?step ?win ?length z =
   | _ -> ());
   let frames = dim (-2) z in
   let points = ((frames - 1) * step) + window in
+  Eval.composite ~by (given "win" win @ [ Arg ("z", z) ]) @@ fun () ->
   let w = taper ~by z dt ~window win in
   (* Overlap-add is the adjoint of taking the frames. *)
   let added t =
@@ -8814,6 +8908,7 @@ module Ptree = struct
         Path.t -> (v, r, d) tensor -> (v, r, d) tensor -> (v, r, d) tensor =
      fun p a b ->
       same_shape ~by p a b;
+      Eval.numbered ~by [ Any a; Any b ] @@ fun () ->
       List.iter2
         (fun u w ->
           acc := binary ~by (Binary Add) !acc (vdot_by ~by u w))
@@ -8867,6 +8962,7 @@ module Ptree = struct
     let k = read k in
     let f : type v r. Path.t -> (v, r, d) tensor -> (v, r, d) tensor =
      fun _ a ->
+      Eval.numbered ~by [ Any k; Any a ] @@ fun () ->
       let a = read a in
       Option.value ~default:a (scaled ~by k a)
     in
@@ -8882,6 +8978,7 @@ module Ptree = struct
         Path.t -> (v, r, d) tensor -> (v, r, d) tensor -> (v, r, d) tensor =
      fun p a b ->
       same_shape ~by p a b;
+      Eval.numbered ~by [ Any k; Any a; Any b ] @@ fun () ->
       let b = read b in
       match scaled ~by k (read a) with
       | Some ka -> binary ~by (Binary Add) ka b
@@ -9005,6 +9102,8 @@ let check s ok data fail =
         let read (v, e) = P (fill ~by at dt [||] v) :: read e in
         Datum (Value.( :: ) (Eval.broadcast ~by target x, d), read)
   in
+  let operands = Value.Any ok :: List.map (fun (P x) -> Value.Any x) leaves in
+  Eval.numbered ~by operands @@ fun () ->
   let (Datum (d, read)) = datum leaves in
   let fail i e = fail i (Ptree.rebuild s ~like:skeleton (read e)) in
   Eval.eval ~by (Value.Check { ok; data = d; fail; lanes = 0 })

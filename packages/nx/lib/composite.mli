@@ -29,15 +29,10 @@
 (** The type for a value of any dtype and brand. *)
 type value = Value : ('v, 's, 'd) Value.t -> value
 
-val call :
-  by:string ->
-  (string * string * unit Devices.placement * value) list ->
-  (unit -> 'a) ->
-  'a
-(** [call ~by args f] is [f ()], with each [(name, place, at, x)] of [args]
-    the argument [name] of the composite [by], which the function [place]
-    places, [x] lying at [at]. Several values may share a name: the parts
-    of one structure, which its own function places. *)
+val call : by:string -> (Route.argument * value) list -> (unit -> 'a) -> 'a
+(** [call ~by args f] is [f ()], with each [(a, x)] of [args] the argument [a]
+    of the composite [by], [x] lying at [a.at]. Several values may share a name:
+    the parts of one structure, which its own function places. *)
 
 val idle : unit -> bool
 (** [idle ()] is [true] iff no composite's extent is open on the calling

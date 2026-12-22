@@ -111,14 +111,15 @@ val remedied :
   (string * 'd Nx.Placement.t) list ->
   ((string -> 'd Nx.Placement.t) -> 'a) ->
   'a
-(** [remedied ~by ~candidates args run] is [run at] for the placements [at]
-    of the arguments, starting at [args], once it returns. Each refusal of
-    [run at] must read
-    [by: name lies at p and is read at q; place (e) name] for an
-    argument [name] of [args], its placement [p] at [at], and [q] the format
-    of one of [candidates name] other than [p]; [run] is then called again
-    with [name] there. It fails the test at a refusal that is not so, or
-    that repeats an earlier one. *)
+(** [remedied ~by ~candidates args run] is [run at] for the placements [at] of
+    the arguments, starting at [args], once it returns. Each refusal of [run at]
+    must read [by: name lies at p and is read at q; place (e) name] for an
+    argument [name] of [args], its placement [p] at [at], and [q] the format of
+    one of [candidates name] other than [p]; [run] is then called again with
+    [name] there. An argument that [by] numbers is named ["operand 0"],
+    ["operand 1"], …, and its remedy ends in the letter nx writes for it. It
+    fails the test at a refusal that is not so, or that repeats an earlier one.
+*)
 
 (** {1:bits Bits to place} *)
 

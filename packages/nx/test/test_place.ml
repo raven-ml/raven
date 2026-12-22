@@ -2470,7 +2470,7 @@ let partials =
           let x = Nx.place (Mem.split ~axis:0) (iota [| 4; 3 |]) in
           equal (placement ()) ~msg:"beside" Mem.on (Nx.beside x);
           raises_match
-            (Exn.invalid_arg ~sub:"Nx.add: operand 1 lies at split ~axis:1")
+            (Exn.invalid_arg ~sub:"Nx.add: operand 1 lies at split ~axis:0")
             (fun () ->
               Nx.add x (Nx.arange_at (Nx.placement x) Nx.float32 0 3 1));
           equal

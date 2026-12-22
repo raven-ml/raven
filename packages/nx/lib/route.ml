@@ -27,13 +27,14 @@ type t = {
   compute : compute;
 }
 
-type named = {
-  by : string;
+type argument = {
   name : string;
+  written : string;
   place : string;
   at : unit Devices.placement;
-  read : unit Devices.placement;
 }
+
+type named = { by : string; argument : argument; read : unit Devices.placement }
 
 (* The operands' placements join in the union, a placement of the operation's
    loops: over the results' axes, then each factor [f] that [rule] reduces at
@@ -340,38 +341,32 @@ let gathers r i p s =
 
 (* Refusals *)
 
-(* The name the remedy of a refusal gives operand [i]. *)
-let name = function
-  | 0 -> "x"
-  | 1 -> "y"
-  | 2 -> "z"
-  | i -> "x" ^ string_of_int i
+let operand i at =
+  let written =
+    match i with 0 -> "x" | 1 -> "y" | 2 -> "z" | i -> "x" ^ string_of_int i
+  in
+  { name = "operand " ^ string_of_int i; written; place = "Nx.place"; at }
 
-(* Raises: operand [i], at [p], is read at [q]. The remedy places it there, or
-   the argument it derives from where [named] knows one. *)
-let refuse ~by ~named i p q =
+(* What a refusal by [by] of operand [i], at [p] and read at [q], names: the
+   argument it derives from where [named] knows one, else the operand. *)
+let refused ~by ~named i p q =
   match named i q with
-  | Some n ->
-      invalid_argf "%s: %s lies at %a and is read at %a; %s (%a) %s" n.by n.name
-        Devices.pp_placement n.at Devices.pp_placement n.read n.place
-        Devices.pp_call n.read n.name
-  | None ->
-      invalid_argf
-        "%s: operand %d lies at %a and is read at %a; Nx.place (%a) %s" by i
-        Devices.pp_placement p Devices.pp_placement q Devices.pp_call q (name i)
+  | Some n -> n
+  | None -> { by; argument = operand i p; read = q }
+
+(* Raises: operand [i], at [p], is read at [q], where the remedy places it. *)
+let refuse ~by ~named i p q =
+  let { by; argument = a; read } = refused ~by ~named i p q in
+  invalid_argf "%s: %s lies at %a and is read at %a; %s (%a) %s" by a.name
+    Devices.pp_placement a.at Devices.pp_placement read a.place Devices.pp_call
+    read a.written
 
 (* Raises: operand [i] lies at [p], a sum the operation does not keep, or
-   [what]. The remedy closes it where it lies, or the argument it derives
-   from where [named] knows one. *)
+   [what]. The remedy closes it where it lies. *)
 let unkept ~by ~named ?(what = "a sum the operation does not keep") i p =
-  let q = Devices.closed p in
-  match named i q with
-  | Some n ->
-      invalid_argf "%s: %s lies at %a, %s; %s (%a) %s" n.by n.name
-        Devices.pp_placement n.at what n.place Devices.pp_call n.read n.name
-  | None ->
-      invalid_argf "%s: operand %d lies at %a, %s; Nx.place (%a) %s" by i
-        Devices.pp_placement p what Devices.pp_call q (name i)
+  let { by; argument = a; read } = refused ~by ~named i p (Devices.closed p) in
+  invalid_argf "%s: %s lies at %a, %s; %s (%a) %s" by a.name
+    Devices.pp_placement a.at what a.place Devices.pp_call read a.written
 
 (* Routes *)
 

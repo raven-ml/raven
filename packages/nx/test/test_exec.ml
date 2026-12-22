@@ -1040,8 +1040,8 @@ let routing =
           check "solve, rows cut" ~factored:2 (placed solve) solve rows;
           raises
             (Invalid_argument
-               "Nx.solve: operand 1 lies at split ~axis:1 [m2; m3] and is read \
-                at on [m2; m3]; Nx.place (Placement.on s) y") (fun () ->
+               "Nx.solve: b lies at split ~axis:1 [m2; m3] and is read at on \
+                [m2; m3]; Nx.place (Placement.on s) b") (fun () ->
               solve (a (Nx.beside columns)) columns));
       test "every function takes a value at any placement" test_every_placement;
       test "a scatter's updates cut beside a target whole on each device \

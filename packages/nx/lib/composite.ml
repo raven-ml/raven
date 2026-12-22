@@ -20,9 +20,7 @@ type frame = {
 and node =
   | Argument of {
       frame : frame;
-      name : string;
-      place : string;
-      at : unit Devices.placement;
+      argument : Route.argument;
       origin : node option;
     }
   | Made of {
@@ -93,8 +91,8 @@ let call ~by args f =
   in
   frame.args <-
     List.map
-      (fun (name, place, at, v) ->
-        (key v, Argument { frame; name; place; at; origin = find s v }))
+      (fun (argument, v) ->
+        (key v, Argument { frame; argument; origin = find s v }))
       args;
   s.frames <- frame :: s.frames;
   let finally () =
@@ -133,7 +131,8 @@ let named x q =
         if not (List.memq n !seen) then begin
           seen := n :: !seen;
           match n with
-          | Argument { frame; name; place; at; origin } ->
+          | Argument { frame; argument; origin } ->
+              let at = argument.at in
               let read = if Devices.partial at then q else Devices.closed q in
               let outer =
                 match !best with
@@ -145,7 +144,7 @@ let named x q =
                 && (not (Atomic.get frame.ended))
                 && not (Devices.equal read at)
               then begin
-                let n = { Route.by = frame.by; name; place; at; read } in
+                let n = { Route.by = frame.by; argument; read } in
                 best := Some (frame.depth, n)
               end;
               Option.iter (fun o -> walk o q) origin
