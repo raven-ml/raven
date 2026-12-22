@@ -176,14 +176,18 @@ val placed :
 
 val listing :
   row_of:(Ops.t -> ('operand, 'code) Listing.row option) ->
-  arguments:(label:(Ops.t -> int) -> 'operand list -> Ops.t list -> 'arg list) ->
+  arguments:
+    (label:(Ops.t -> int) ->
+    ('operand, 'code) Listing.row ->
+    Ops.t list ->
+    'arg list) ->
   Ops.t list ->
   ('operand, 'code, 'arg) Listing.line list
 (** [listing ~row_of ~arguments lines] is the listing of the allocated [lines],
-    with their tables after them. [arguments ~label operands nodes] is the
-    arguments of a row, given the nodes that stand for its operands and what it
-    waits for, first its {!Listing.row.results}. [label] numbers what a label or
-    a table marks. *)
+    with their tables after them. [arguments ~label row nodes] is the arguments
+    of [row], given the nodes that stand for its operands and what it waits for,
+    first its {!Listing.row.results}. [label] numbers what a label or a table
+    marks. *)
 
 (** {1:sets Instruction sets} *)
 

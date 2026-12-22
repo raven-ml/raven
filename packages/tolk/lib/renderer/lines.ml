@@ -239,7 +239,7 @@ let listing ~row_of ~arguments lines =
             List.init row.results (Isa.result u)
             @ if row.tied then List.tl srcs else srcs
         in
-        Some (Listing.Ins (row, arguments ~label row.operands nodes))
+        Some (Listing.Ins (row, arguments ~label row nodes))
   in
   (* Tables stand after the code, the widest first, each on a multiple of its
      size, so that no vector loaded from one crosses a line of the cache, and a

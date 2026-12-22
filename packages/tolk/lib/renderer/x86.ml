@@ -2411,7 +2411,9 @@ module Make () : S = struct
     | _, [] -> invalid_arg "an instruction lacks an operand"
     | M _ :: _, _ -> invalid_arg "an address is four operands"
 
-  let listing = Lines.listing ~row_of ~arguments
+  let listing =
+    let arguments ~label (row : row) = arguments ~label row.operands in
+    Lines.listing ~row_of ~arguments
 
   (* The renderer *)
 

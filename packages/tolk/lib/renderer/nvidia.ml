@@ -2265,7 +2265,7 @@ module Make () : S = struct
     in
     frame @ enter @ lines @ [ ins Dtype.Void exit [ rz ] ]
 
-  let arguments ~label operands srcs =
+  let arguments ~label (row : row) srcs =
     let argument { Word.kind; _ } u =
       match kind with
       | Rd _ | R _ | Pd | P | Bd | B ->
@@ -2273,7 +2273,7 @@ module Make () : S = struct
       | Target -> Label (label u)
       | _ -> Immediate (Int64.to_int (integer u))
     in
-    List.map2 argument operands (List.take (List.length operands) srcs)
+    List.map2 argument row.operands (List.take (List.length row.operands) srcs)
 
   let listing = Lines.listing ~row_of ~arguments
 

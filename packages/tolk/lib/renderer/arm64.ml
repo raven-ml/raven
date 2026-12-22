@@ -1842,7 +1842,9 @@ module Make () : S = struct
         Register (register u) :: arguments ~label operands srcs
     | _ -> invalid_arg "an instruction lacks an operand"
 
-  let listing = Lines.listing ~row_of ~arguments
+  let listing =
+    let arguments ~label (row : row) = arguments ~label row.operands in
+    Lines.listing ~row_of ~arguments
 
   (* The renderer *)
 

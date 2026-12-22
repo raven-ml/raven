@@ -2236,7 +2236,9 @@ module Make () : S = struct
     | line :: rest -> line :: fused rest
     | [] -> []
 
-  let listing lines = fused (Lines.listing ~row_of ~arguments lines)
+  let listing lines =
+    let arguments ~label (row : row) = arguments ~label row.operands in
+    fused (Lines.listing ~row_of ~arguments lines)
 
   (* The renderer *)
 
