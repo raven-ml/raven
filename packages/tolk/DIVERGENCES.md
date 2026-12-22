@@ -11987,8 +11987,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   holds and none elsewhere, with what computes for it alone, if that is a loop
   or 64 operations, or if the gate reads from memory in the innermost loop only
   what the store's address does. Other stores select their address as
-  tinygrad's. The stores of a loop that share a gate share the branch, which
-  goes around the loop where the gate does not change in it. The branch is
+  tinygrad's. The stores of a loop share the branch of what their gates have in
+  common, which goes around the loop where it does not change there. The branch is
   listed and given registers as any other loop, as an `If`, a jump and an
   `Endif`, without a counter. What only a branch reads is placed in it,
   constants included.

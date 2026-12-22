@@ -42,8 +42,10 @@ val split : Ops.t -> Ops.t
     compute alike. A load that either store must wait for ({!Order.loads_first})
     runs before both.
 
-    The stores of one loop that run as often and under the same clauses share a
-    branch, unless something that runs on every trip must stand between them.
+    The stores of one loop that run as often share a branch where the clauses
+    that all of them have hold, or else those under the same clauses share one,
+    unless something that runs on every trip must stand between them. A store
+    keeps its other clauses in the branch, as a gate or a branch of its own.
     Clauses that gate every effect of a loop and do not change in it are the
     loop's: the branch is around the loop, and is taken once for all of its
     trips.

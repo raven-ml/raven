@@ -98,6 +98,25 @@ let gated =
         each rows (fun i ->
             let p = r.a.(i) * 7 in
             if p < cells then r.out.(p) <- r.out.(p) + i) );
+    ( "the greatest that a column places, and where one landed",
+      (let p = O.(read a i * i32 7) in
+       let inside = O.(p < i32 cells) in
+       let is_greater = O.(read out (if_ inside p) < i) in
+       kernel
+         [
+           over i
+             [
+               write out (if_ Ops.(O.( land ) inside is_greater) p) i;
+               write other (if_ inside p) (i32 1);
+             ];
+         ]),
+      fun r ->
+        each rows (fun i ->
+            let p = r.a.(i) * 7 in
+            if p < cells then begin
+              r.out.(p) <- Int.max r.out.(p) i;
+              r.other.(p) <- 1
+            end) );
     ( "what another store left",
       (let first = write out (if_ in_row i) (busy (read b i) i) in
        let left = read (Ops.after out [ first ]) zero in
@@ -500,6 +519,16 @@ let around =
       (let _, k, _ = List.nth gated 4 in
        k)
       ~branches:1 ~gates:0 any;
+    shape "stores share a branch where what both gates ask holds"
+      (let _, k, _ = List.nth gated 5 in
+       k)
+      ~branches:1 ~gates:1
+      (fun nodes found ->
+        let is_write u =
+          Ops.is Op.Store u && Ops.addrspace (Ops.nth u 0) <> Some Dtype.Reg
+        in
+        equal bool ~msg:"both stores in it" true
+          (List.for_all (runs_in (List.hd found)) (List.filter is_write nodes)));
     shape "a gate on the count of a loop is a branch"
       (kernel [ over i [ write out (if_ of_count i) (read b i) ] ])
       ~branches:1 ~gates:0 any;

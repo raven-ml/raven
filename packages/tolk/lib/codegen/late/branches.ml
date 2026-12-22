@@ -194,17 +194,25 @@ let pays nodes { members; clauses; skipped; _ } =
   || List.fold_left (fun n u -> n + count u) 0 nodes >= misprediction
 
 (* The branches of [sink] to choose from. First those of the effects of one
-   loop, or of the kernel, that run as often and under the same clauses, the
-   outermost first. Then that of each store by itself. *)
+   loop, or of the kernel, that run as often, the outermost first: of them all,
+   under the clauses that they share, then of those under the same clauses. Then
+   that of each store by itself. *)
 let candidates sink nodes =
   let held = held nodes and readers = Linearizer.readers nodes in
-  let alike d0 d1 =
-    List.equal ( == ) (held d0) (held d1)
-    && runs_in_all (ranges d0) d1
-    && runs_in_all (ranges d1) d0
+  let as_often d0 d1 =
+    runs_in_all (ranges d0) d1 && runs_in_all (ranges d1) d0
+  in
+  let alike d0 d1 = List.equal ( == ) (held d0) (held d1) in
+  let groups same effects =
+    List.map snd (Helpers.group_by Fun.id same effects)
+  in
+  let sharing effects =
+    match groups alike effects with
+    | [ _ ] as all -> all
+    | several -> effects :: several
   in
   let branch members =
-    match held (List.hd members) with
+    match meet (List.map held members) with
     | [] -> None
     | clauses -> branch nodes readers members clauses
   in
@@ -212,8 +220,7 @@ let candidates sink nodes =
     let body = if is Op.End u then Some (nth u 0) else None in
     let body = if u == sink then Some sink else body in
     Option.fold body ~none:[] ~some:effects
-    |> Helpers.group_by Fun.id alike
-    |> List.map snd
+    |> groups as_often |> List.concat_map sharing
   in
   let alone = List.filter is_store nodes |> List.map (fun st -> [ st ]) in
   List.concat_map of_body (List.rev nodes) @ alone
