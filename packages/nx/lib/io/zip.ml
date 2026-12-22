@@ -561,10 +561,10 @@ let valid_name name =
          component <> "" && component <> "." && component <> "..")
        (String.split_on_char '/' name)
 
-(* Every entry has ZIP64 sizes and offset and the archive a ZIP64 end record, as
-   numpy's np.savez writes them, so that no reader takes a 32-bit field at its
-   marker value for the value itself. ZIP64 needs version 4.5 (4.4.3), and the
-   writer states itself as UNIX, version 3.0 (4.4.2). *)
+(* Every entry has ZIP64 sizes and offset: its local header is written before
+   its sizes are known, and no reader takes a 32-bit field of its central record
+   at its marker value for the value itself. ZIP64 needs version 4.5 (4.4.3),
+   and the writer states itself as UNIX, version 3.0 (4.4.2). *)
 let zip64_version = 45
 let made_by = 0x031e
 
@@ -629,15 +629,18 @@ let close_out archive =
     (List.rev archive.entries_rev);
   let central_size = archive.offset - central_offset in
   let count = List.length archive.entries_rev in
-  let zip64_end = archive.offset in
-  write_string archive
-    (le32 zip64_end_signature ^ le64 zip64_end_size ^ le16 made_by
-   ^ le16 zip64_version ^ le32 0 ^ le32 0 ^ le64 count ^ le64 count
-   ^ le64 central_size ^ le64 central_offset);
-  write_string archive
-    (le32 locator_signature ^ le32 0 ^ le64 zip64_end ^ le32 1);
-  (* The classic end record holds each value that fits its field, and the marker
-     otherwise, as Python's zipfile writes it. *)
+  (* The end record holds each value that fits its field, and the marker
+     otherwise, or where the value is the marker's: a ZIP64 end record then
+     states them all. An archive of no entry is the end record alone (4.3.1). *)
+  if count >= marker16 || Int.max central_size central_offset >= marker32 then begin
+    let zip64_end = archive.offset in
+    write_string archive
+      (le32 zip64_end_signature ^ le64 zip64_end_size ^ le16 made_by
+     ^ le16 zip64_version ^ le32 0 ^ le32 0 ^ le64 count ^ le64 count
+     ^ le64 central_size ^ le64 central_offset);
+    write_string archive
+      (le32 locator_signature ^ le32 0 ^ le64 zip64_end ^ le32 1)
+  end;
   let count = Int.min count marker16 in
   write_string archive
     (le32 end_signature ^ le16 0 ^ le16 0 ^ le16 count ^ le16 count

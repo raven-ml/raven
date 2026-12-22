@@ -681,10 +681,10 @@ let xorshift n =
    entries: the classic end record's 16-bit count is then the count itself. *)
 let without_zip64_end s =
   let eocd = String.length s - 22 in
-  if String.sub s (eocd - 20) 4 <> "PK\006\007" then s
-  else
-    let record = Int64.to_int (String.get_int64_le s (eocd - 12)) in
-    String.sub s 0 record ^ String.sub s eocd 22
+  equal ~msg:"the ZIP64 locator" string "PK\006\007"
+    (String.sub s (eocd - 20) 4);
+  let record = Int64.to_int (String.get_int64_le s (eocd - 12)) in
+  String.sub s 0 record ^ String.sub s eocd 22
 
 let one = Nx.P (Nx.zeros Nx.int8 [| 1 |])
 
@@ -798,10 +798,11 @@ let load_npz =
       (* The save and each load take about 0.3 s on fudge, nx.io's own cost of
          4.5 us an entry; the comparison takes the names, and every entry's
          bytes in one array. *)
-      test
-        "an archive of 65535 entries, the most a 16-bit count holds, loads as \
-         itself, with or without a ZIP64 end record" (fun () ->
-          let names = List.init 65535 string_of_int in
+      cases
+        "an archive of 65535 entries, the most a 16-bit count holds, or of one \
+         more loads as itself"
+        ~id:string_of_int [ 65535; 65536 ] (fun count ->
+          let names = List.init count string_of_int in
           let a = Archive.of_list (List.map (fun n -> (n, one)) names) in
           let whole = read (saved ".npz" Nx_io.Npz.encode a) in
           let all a =
@@ -819,8 +820,9 @@ let load_npz =
               in
               equal (list string) (List.sort compare names)
                 (Archive.names loaded);
-              equal (array int) (Array.make 65535 0) (all loaded))
-            [ whole; without_zip64_end whole ]);
+              equal (array int) (Array.make count 0) (all loaded))
+            (if count = 65535 then [ whole; without_zip64_end whole ]
+             else [ whole ]));
       cases
         "entries of other names than an npy file's are ignored, whatever they \
          hold"
@@ -1015,6 +1017,12 @@ let load_npz =
 let save_npz =
   group "Npz.encode"
     [
+      test "an archive of no entry is an end record alone" (fun () ->
+          (* APPNOTE 4.3.1: "A ZIP file containing only an 'end of central
+             directory record' is considered an empty ZIP file". *)
+          equal string
+            ("PK\005\006" ^ String.make 18 '\000')
+            (Nx_io.to_string (Nx_io.Npz.encode (Archive.of_list []))));
       prop "an archive saved as npz loads as itself" ~examples:[ [] ]
         (Gen.with_pp pp_entries (archives npy_dtypes))
         (fun entries ->
