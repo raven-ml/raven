@@ -550,9 +550,7 @@ let ulps n x =
   let dtype = Nx.dtype x in
   Nx.mul_s (Nx.clamp ~min:(Num.tiny dtype) (Nx.abs x)) (n *. Num.eps dtype)
 
-(* The least multiple of [d] that moves some component [xᵢ] by [ulps 1.]: a
-   component [d] does not move bounds no step, its ratio infinite where [xᵢ = 0]
-   too. *)
+(* A lane of no component bounds no step. *)
 let ulp_along x d =
   if width x = 0 then
     Nx.full_at (Nx.beside x) (Nx.dtype x) (lanes x) Float.infinity
@@ -562,7 +560,7 @@ let ulp_along x d =
    every component, so it moves the estimate by rounding at most, as a step that
    flips between the floats either side of a zero does. A step that leaves a
    finite [xᵢ] where it was is within [ε |xᵢ|]: at most half an ulp, and 0 at a
-   zero or subnormal [xᵢ], where such a sum is exact. *)
+   zero or subnormal [xᵢ], whose neighbours any nonzero step reaches. *)
 let still x step =
   every
     (Nx.less_equal (Nx.abs step) (Nx.mul_s (Nx.abs x) (Num.eps (Nx.dtype x))))
