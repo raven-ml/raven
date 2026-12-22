@@ -12664,13 +12664,14 @@ follows it, a shrink of several axes included, which neither proves per axis.
   once, subnormals kept. Operands near the ends of the exponent range, and zeros,
   infinities and NaNs, are computed in a loop of one trip or none. An integer
   quotient is truncated from the estimate of `1/x` in float32 and corrected by
-  its remainder. No renderer has seeds yet but those the suite makes, and the C
-  renderers keep their compilers' division.
+  its remainder. `Nvidia` and `Amd` have seeds, and the C renderers keep their
+  compilers' division.
 - **Reason:** (e): a GPU has no instruction that rounds a quotient or a root
   once, or that divides integers, and a power is not a root rounded once.
 - **Pinned by:** the Exact suite (`test/codegen/decomp/exact`), against the
   host's operations, and `Bigint`'s for integers: with seeds as wrong as
-  `Renderer.seeds` allows on the host, and with NVIDIA's on CUDA.
+  `Renderer.seeds` allows on the host, with NVIDIA's on CUDA, and in the
+  instructions of `Nvidia` and of `Amd`.
 
 ## D720. AMD's instructions are tolk's own
 

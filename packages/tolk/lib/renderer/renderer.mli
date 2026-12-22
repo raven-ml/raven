@@ -226,8 +226,9 @@ type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
     from [2]{^ [-480]} to below [2]{^ [480]} in {!Dtype.Float64}, each is within
     a relative error of [1.25 * 2]{^ [-20]}, but that [reciprocal_sqrt x] is a
     NaN if [x] is negative. Besides, [reciprocal 0.] is [infinity],
-    [reciprocal infinity] is [0.], and [reciprocal_sqrt neg_infinity] is a NaN.
-    At any other [x] either may be any value. *)
+    [reciprocal infinity] is [0.], and [reciprocal] of a quiet NaN and
+    [reciprocal_sqrt neg_infinity] are NaNs. At any other [x] either may be any
+    value. *)
 
 type t = private {
   name : string;

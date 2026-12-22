@@ -29,9 +29,11 @@ let like x u = bitcast u (dtype x)
 
 (* [e] in the place of the exponent field. *)
 let field f e = Bigint.(shift_left (of_int e) f.mantissa)
-let infinity_bits f = field f ((2 * f.bias) + 1)
 let sign_bit f = Bigint.(shift_left one) (Dtype.bitsize f.bits - 1)
 let magnitude f u = O.(u land z Bigint.(pred (sign_bit f)))
+
+(* The bits of 2^e. Those of positive floats are in the order of the floats. *)
+let power f e = cconst f.bits (`Int (field f (f.bias + e)))
 
 (* The float after the positive [x]. *)
 let next x = like x O.(bits x + int 1)
@@ -111,83 +113,65 @@ let is_rare x =
     else (bits x, f)
   in
   let size = magnitude f high in
-  let power e = z (field f (f.bias + e)) in
-  let least = power (-f.ordinary) and past = power f.ordinary in
+  let least = power f (-f.ordinary) and past = power f f.ordinary in
   O.((size < least) lor (size >= past))
 
 (* Every operand *)
 
-(* [split x] is [(s, e, splits)], where [splits] is whether x is finite and not
-   0. There |x| is [s * 2^(e - bias)], with [s] in [[1, 2)], and elsewhere [s]
-   is |x|. *)
-let split x =
-  let f = format x in
-  let size = magnitude f (bits x) in
-  let subnormal = O.(size < z (field f 1)) in
-  let scale = f.mantissa + 1 in
-  let normal =
-    let x = like x size in
-    bits (where subnormal O.(x * float (Float.ldexp 1. scale)) x)
-  in
-  let s = O.(normal land z Bigint.(pred (field f 1)) lor z (field f f.bias)) in
-  let e =
-    O.(
-      cast (normal lsr int f.mantissa) Int32
-      - where subnormal (int scale) (int 0))
-  in
-  let splits = O.((int 0 < size) land (size < z (infinity_bits f))) in
-  (like x (where splits s size), e, splits)
+(* The bits of the power of two [t] such that [x t^2] is ordinary, for a finite
+   [x] above 0, given its bits. It is 1 where [x] is ordinary. *)
+let scaling f x =
+  let least = power f (-f.ordinary) and past = power f f.ordinary in
+  where O.(x < least) past (where O.(x < past) (power f 0) least)
 
-(* [n / 2^k] rounded to an integer, ties to even, for [k > 0]. *)
-let shift_rounded n k =
-  let one = const_like n (`Int Bigint.one) in
-  let odd = O.((n lsr k) land int 1) in
-  O.((n + (one lsl (k - int 1)) - int 1 + odd) lsr k)
+(* RN (a / b): the quotient [q] of |a| and |b| scaled to ordinary operands,
+   scaled back by [c^2]. A GPU may have few units for float64, so what bits can
+   tell or make is left to them.
 
-(* RN (a / b): the quotient [q] of the significands with the exponent it has
-   after scaling.
+   [q c] is exact, unless [q c c] is beyond the largest float or below half of
+   the least, where it rounds as that does. So [scaled] is [q c^2] rounded once.
 
-   Where that makes a subnormal, the bits it loses are rounded from a/b itself.
-   [q] is the float nearest to the significands' quotient, so that quotient is
-   [q], or lies on the side of [q] that the remainder's sign tells. [n] is four
-   times [q]'s significand and one more or one less for that side, which keeps
-   it on the same side of every float and midpoint of the subnormals as the
-   quotient. Rounded once as an integer, it is the bits of the result, the least
-   normal float's where it rounds up to that.
+   Where it is not subnormal, that is exact. Elsewhere [q] is a/b, but for
+   [c^2], rounded to p bits. The midpoint of two subnormals has p bits at most,
+   so where one is between [q c^2] and a/b, it is [q c^2]: [q] stands for a tie,
+   and the remainder [r], if not 0, tells on which side of it a/b is.
 
-   Where an operand does not split, the result is the product of |a| by the seed
-   of 1/|b|, which is exact at 0 and at infinity: 0, infinity, or a NaN. *)
+   [lost] is what the last rounding left out, exact, times 2^bias, by which half
+   of the least subnormal is 2^-(p - 1). There is a tie where it is that, and it
+   was rounded to the wrong side where [r] has its sign: a/b rounds to the next
+   float on that side, [up] or [down]. [r] is never -0. Where [lost] is infinite
+   or a NaN, no bit was lost.
+
+   The estimate [special] is 0, infinite or a NaN where an operand is, and there
+   it is the quotient. Its seed reads no signaling NaN, which the scaling has
+   made quiet. *)
 let quotient_of_any (seeds : Renderer.seeds) a b =
   let f = format a in
-  let sa, ea, a_splits = split a and sb, eb, b_splits = split b in
+  let size x = magnitude f (bits x) in
+  let ua = size a and ub = size b in
+  let ta = scaling f ua and tb = scaling f ub and one = power f 0 in
+  let ordinary u t = O.(like a u * like a (t + t - one)) in
+  let sa = ordinary ua ta and sb = ordinary ub tb in
   let q = quotient seeds sa sb in
-  let remainder = fma (neg sb) q sa in
-  let e = O.(cast (bits q lsr int f.mantissa) Int32 + ea - eb) in
-  let normal = O.(bits q + (cast (ea - eb) f.bits lsl int f.mantissa)) in
-  let subnormal =
-    let significand =
-      O.(bits q land z Bigint.(pred (field f 1)) lor z (field f 1))
-    in
-    let if_ c = cast c f.bits in
-    let n =
-      O.(
-        (significand * int 4)
-        + if_ (remainder > float 0.)
-        - if_ (remainder < float 0.))
-    in
-    let k = minimum (maximum O.(int 3 - e) (int 3)) (int (f.mantissa + 4)) in
-    shift_rounded n (cast k f.bits)
+  let r = fma (neg sb) q sa and c = like a O.(tb + one - ta) in
+  let once = O.(q * c) in
+  let scaled = O.(once * c) in
+  let unit = const_like a (`Float (Float.ldexp 1. f.bias)) in
+  let lost = fma once O.(c * unit) (neg O.(scaled * unit)) in
+  let signed x = cast (bits x) (if is_double x then Int64 else Int32) in
+  let half = power f (-f.mantissa) in
+  let up = O.(eq (bits lost) half land (int 0 < signed r)) in
+  let down =
+    O.(eq (bits lost) (half lor z (sign_bit f)) land (signed r < int 0))
   in
-  let finite =
-    let least = int 1 and past = int ((2 * f.bias) + 1) in
-    where
-      O.(e < least)
-      subnormal
-      (where O.(e < past) normal (const_like normal (`Int (infinity_bits f))))
+  let u = bits scaled in
+  let finite = where up O.(u + int 1) (where down O.(u - int 1) u) in
+  let special = bits O.(sa * seeds.reciprocal sb) in
+  let is_finite =
+    O.((int 0 < special) land (special < power f (Int.succ f.bias)))
   in
-  let special = where O.(b <> b) b O.(sa * seeds.reciprocal sb) in
   let sign = O.(bits a lxor bits b land z (sign_bit f)) in
-  like a O.(where (a_splits land b_splits) finite (bits special) lor sign)
+  like a O.(where is_finite finite special lor sign)
 
 (* RN (sqrt x) for an [x] that is not ordinary: scaled by an even power of two,
    it is, and its root is never subnormal, so that it scales back exactly. *)
@@ -268,7 +252,9 @@ let unsigned_quotient (seeds : Renderer.seeds) a b =
 
 (* The quotient of two integers, by their magnitudes. *)
 let integer_quotient seeds a b =
-  let within n x = Dtype.Value.(of_int (Int.neg n) < vmin x && vmax x < of_int n) in
+  let within n x =
+    Dtype.Value.(of_int (Int.neg n) < vmin x && vmax x < of_int n)
+  in
   if within (1 lsl 17) a && within (1 lsl 24) b then small_quotient seeds a b
   else
     let dt = dtype a in
@@ -327,10 +313,10 @@ let branch fresh ~rare ~common value =
   let last = store (at [ first; trip ]) (value inside) in
   load (at [ end_ last [ trip ] ]) []
 
-(* Float64's quotient, rounded, is float32's for any operands, in 67 nodes where
-   this one takes 114. But NVIDIA's GPUs have few float64 units. On an RTX 5000
-   Ada, 8 divisions of each of 4 million elements, 1 operand in 100 subnormal,
-   took 587 us with it in the branch and take 101 us with this. *)
+(* Float64's quotient, rounded, is float32's for any operands, in fewer nodes.
+   But NVIDIA's GPUs have few float64 units. On an RTX 5000 Ada, 8 divisions of
+   each of 4 million elements, 1 operand in 100 subnormal, take 435 us with it
+   in the branch and 62 us with this. *)
 let divide seeds fresh a b =
   branch fresh
     ~rare:O.(is_rare a lor is_rare b)

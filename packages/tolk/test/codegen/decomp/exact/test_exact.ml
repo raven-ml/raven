@@ -6,7 +6,8 @@
 
 (* Division and square roots made from seeds, against the host's own, and those
    of integers against [Bigint]'s. On the host the seeds are C expressions as
-   wrong as [Renderer.seeds] allows; on CUDA they are the processor's. *)
+   wrong as [Renderer.seeds] allows; on a GPU they are the processor's, in C for
+   CUDA, and in the instructions that tolk writes for NVIDIA and AMD. *)
 
 open Windtrap
 open Tolk
@@ -85,6 +86,10 @@ type target = {
     Ops.t -> (int * Dtype.value array) list -> (int * Dtype.value array) list;
 }
 
+let on_cuda prg buffers =
+  let listing = Selection_kernels.listing prg in
+  On_card.run ~listing (fun () -> Run.on (Gpus.gpu "CUDA") prg buffers)
+
 let targets =
   let host name error =
     {
@@ -94,16 +99,26 @@ let targets =
       run = (fun prg buffers -> Run.on_host prg buffers);
     }
   in
-  let cuda () = Gpus.gpu "CUDA" in
+  let instructions name kind =
+    let machine = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ] in
+    {
+      name = name ^ "'s instructions";
+      vectors = false;
+      renderer = machine.renderer;
+      run = machine.run;
+    }
+  in
   [
     host "seeds too low" Low;
     host "seeds too high" High;
     {
       name = "CUDA";
       vectors = false;
-      renderer = (fun () -> with_seeds nvidia (Run.renderer (cuda ())));
-      run = (fun prg buffers -> Run.on (cuda ()) prg buffers);
+      renderer = (fun () -> with_seeds nvidia (Run.renderer (Gpus.gpu "CUDA")));
+      run = on_cuda;
     };
+    instructions "NVIDIA" "CUDA";
+    instructions "AMD" "AMD";
   ]
 
 (* The kernel that stores [f] of element [i] of each of its inputs. *)
@@ -234,12 +249,11 @@ let end_divisors f =
   (scaled f a ea, scaled f b eb)
 
 (* [a * 2^e / b], as a quotient of normal floats, for an [e] that makes it
-   subnormal or nearly so. *)
+   subnormal or nearly so. Either operand or none is ordinary. *)
 let spread f a b e =
   let open Gen in
-  let+ eb = int_range (-2) 2 in
-  let shift = -f.least / 2 in
-  (scaled f a (e + eb + shift), scaled f b (eb + shift))
+  let+ eb = int_range (f.p + 4) (-f.least - 2) in
+  (scaled f a (e + eb), scaled f b eb)
 
 (* Near the midpoints of subnormals, of [k] bits. *)
 let subnormal_midpoints f =
@@ -256,6 +270,20 @@ let short_quotients f =
   let* e = int_range (f.least - f.p - 1) (f.least + 1) in
   let t = Int64.logor (low_bits (Int64.of_int t) bits) 1L in
   spread f (Int64.mul (Int64.of_int c) t) (Int64.of_int c) e
+
+(* Quotients at the midpoint of the greatest subnormal and the least normal
+   float, and as little below it as can be, which rounds to it, then to the
+   least normal, and is the greatest subnormal. None is between it and the least
+   normal. *)
+let least_normals f =
+  let greatest = Int64.pred (power f.p) in
+  let quotients eb =
+    [
+      (scaled f greatest (eb + f.least - 1), Float.ldexp 1. eb);
+      (scaled f (Int64.pred greatest) (eb + f.least), scaled f greatest eb);
+    ]
+  in
+  List.concat_map quotients [ f.p + 4; f.ordinary; -f.least - 2 ]
 
 (* The zeros, infinities and NaN, and the two ends of each range. *)
 let extremes f =
@@ -329,6 +357,9 @@ let divisions target f =
         (subnormal_midpoints f);
       law "subnormal quotients, at midpoints" ~covers:subnormal
         (short_quotients f);
+      test "the least normal quotients" (fun () ->
+          let pairs = Array.of_list (least_normals f) in
+          ignore (is_quotient f run pairs : float array));
       test "extremes" (fun () ->
           let xs = extremes f in
           List.concat_map (fun a -> List.map (fun b -> (a, b)) xs) xs
@@ -638,11 +669,9 @@ let nvidia_double =
   in
   let within name error =
     cases name ~id:(Printf.sprintf "low half %x") [ 0; 0xffffffff ] (fun low ->
-        let cuda = Gpus.gpu "CUDA" in
-        let program =
-          Codegen.to_program (kernel error low) (Run.renderer cuda)
-        in
-        let errors = List.assoc 0 (Run.on cuda program []) in
+        let renderer = Run.renderer (Gpus.gpu "CUDA") in
+        let program = Codegen.to_program (kernel error low) renderer in
+        let errors = List.assoc 0 (on_cuda program []) in
         let worst = Array.fold_left Dtype.Value.max (`Float 0.) errors in
         at_most float_exact ~than:0x1.4p-20 (Dtype.Value.to_float worst))
   in

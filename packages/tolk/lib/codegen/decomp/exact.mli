@@ -19,6 +19,11 @@
     the same sequence on scaled operands, in a branch: a loop of one trip or
     none ({!Op.Range}).
 
+    The target must keep subnormals, as operands and as results, in products and
+    multiply-adds of {!Dtype.Float32} and {!Dtype.Float64}, and for a root in
+    comparisons. An Apple GPU takes those of {!Dtype.Float32} for zeros, so this
+    module can't divide its floats.
+
     An integer quotient, rounded towards zero, is an estimate from the seed of
     the divisor's reciprocal, corrected by the remainder it leaves. *)
 

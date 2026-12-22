@@ -1,4 +1,4 @@
 (test
  (name test_exact)
  (package tolk)
- (libraries windtrap tolk tolk_test tolk_run tolk_gpus rig))
+ (libraries windtrap tolk tolk_test tolk_run tolk_gpus tolk_vendor rig))
