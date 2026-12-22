@@ -97,11 +97,12 @@ val open_ : string -> (Rig.t, string) result
     {!Rig.software}[ name], or {!Rig.open_} of GPU [N]'s opener of its path.
     For every device [d] it opens, [open_ (Rig.name d)] is [Ok d].
 
-    It lists no path: the opener's own [Error] says when the path has no
-    GPU [N]. Opening a GPU starts its driver in this process, so that a
-    child this process forks may not open it. A program that forks children
-    to use a GPU, such as a benchmark whose cases run in forked workers,
-    asks {!opens} instead.
+    It lists no path: the opener's own [Error] says when the path has no GPU
+    [N]. Opening a GPU starts its driver in this process, and a child forked
+    later may then fail to open it, as through CUDA
+    ({!Rig_cuda.section-opening}). A program that forks children to use a GPU,
+    such as a benchmark whose cases run in forked workers, asks {!opens}
+    instead.
 
     [Error why] if [name] is no name, [why] listing the kinds, or with the
     open's [Error]. Raises as {!Rig.open_} does. *)
@@ -128,6 +129,5 @@ val opens : string -> (unit, string) result
     process has ever spawned a domain, and wherever the system has no [fork],
     such as on Windows. A process that cannot fork calls {!val-open_}. Call it
     before the process starts a thread where that is possible: the child waits
-    for no call of rig's in its parent but the first {!Rig_metal.count} or open
-    of a Metal GPU, and a lock that another thread holds inside the C library or
-    a vendor's at the fork stays held in it. *)
+    for no call of rig's in its parent, but a lock that another thread holds
+    inside the C library or a vendor's at the fork stays held in it. *)

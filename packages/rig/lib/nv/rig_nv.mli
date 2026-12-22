@@ -389,8 +389,11 @@ include Rig_edge.Driver
     gives the device up ({!Rig.lose}). Work that completes after a fault
     raises nothing.
 
-    A wait for work that runs long lasts until the work ends, unless the
-    path bounds progress: rig then loses the device past that bound.
+    A wait for work that runs long lasts until the work ends, unless rig or the
+    RM ends it first. If the path bounds progress, rig loses the device past
+    that bound. If a kernel keeps other work from the compute engine, or holds a
+    GPU with a display too long, the RM may end its channel, which is a fault as
+    above ([Rig_nv_nvidia]).
 
     {!val-stop} ignores its [fault]. It ends the path's registration of the
     channels ({!field-unregister}) and frees them, which makes the RM

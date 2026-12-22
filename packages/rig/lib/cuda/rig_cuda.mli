@@ -207,11 +207,10 @@ include Rig_edge.Driver with type t := t
     memory, may wait for the GPU's work.
 
     The streams wait on any aligned 64-bit word the device's work addresses,
-    whoever writes it. A submission's waits go to its stream in batches, as
-    many as it carries. On a GPU that drives a display, the display's
-    watchdog ends a kernel that runs too long
-    ([CU_DEVICE_ATTRIBUTE_KERNEL_EXEC_TIMEOUT]). Nothing else bounds the
-    GPU's work in time ({!section-failure}). *)
+    whoever writes it. A submission's waits go to its stream in batches, as many
+    as it carries. On a GPU that drives a display, the display's watchdog ends a
+    kernel that runs too long ([CU_DEVICE_ATTRIBUTE_KERNEL_EXEC_TIMEOUT]). rig
+    bounds none of the GPU's work in time ({!section-failure}). *)
 
 (** {1:work Work}
 

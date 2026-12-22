@@ -192,7 +192,9 @@ val close : t -> unit
       every device of that machine, including those still opening, and opens on
       that machine are [Error] from then on.
     - On any other lost [d], [close] runs its owed stop, or waits for the close
-      or open that runs it ({!section-stops}). An io device ends immediately.
+      or open that runs it ({!section-stops}).
+    - An io device runs no work, so [close] waits only for its library's calls
+      in flight, such as a read of a file ({!Rig_edge.Io}).
     - A close that an exception cut short, such as [Sys.Break], or one of [d]'s
       driver in its stop or in a free, finishes when [close] is called again, at
       an open of [d]'s name that ends [d], or at a close of its machine's host.
@@ -819,6 +821,10 @@ val word : int
     loss comes [n] ms or more after its work stalled. Only a wait checks the
     bound, so no device is lost to a hang while nothing waits for it.
 
+    A GPU's driver may itself end a kernel that runs too long, or that keeps
+    other work from the GPU, which is a fault ({!section-loss}). The driver's
+    library says what is known of its bound.
+
     A program bounds a wait with {!Point.wait_for}. To give up on a
     device's work, it loses the device ({!lose}) and closes it, and the
     device's stop ends the work as its driver states ({!section-stops}).
@@ -912,10 +918,14 @@ val word : int
 
 (** {2:errors Errors and failure}
 
-    An exception raised inside a call to rig leaves rig's own state
-    consistent: its devices, names, timelines, stamps and memory. Every later
-    call behaves as its doc states as far as that state decides it. No later
-    call waits on the call the exception ended, and no name stays opening.
+    An exception raised inside a call to rig leaves rig's own state consistent:
+    its devices, names, timelines, stamps and memory. Every later call behaves
+    as its doc states as far as that state decides it. No later call waits on
+    the call the exception ended, and no name stays opening. In bytecode,
+    though, after an exception that a finaliser or a [Gc.Memprof] callback
+    raises inside a driver's call, a later call may wait for good, and a later
+    call on that thread, on any device, may raise [Invalid_argument] as inside a
+    lock.
 
     An {e asynchronous} exception is one the runtime raises where the call
     allocates OCaml values or polls, such as [Sys.Break],

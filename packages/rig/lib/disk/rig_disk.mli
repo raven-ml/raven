@@ -37,13 +37,15 @@
     {!replace} replaces a file whole, so that after a crash its path holds the
     old file or the whole new one.
 
-    The disk is never lost ({!Rig.Lost}). A copy or barrier whose access to a
-    file fails raises [Sys_error] naming the file, and a borrow raises it or
-    is [None] ({!borrows}). Every function may be called from any domain,
-    concurrently with others, and copies of disk buffers from several domains
-    run in parallel. In a forked child, inherited buffers and new ones read
-    and write their files as in the parent, whatever a parent thread was
-    doing at the fork.
+    A copy or barrier whose access to a file fails raises [Sys_error] naming the
+    file, and a borrow raises it or is [None] ({!borrows}). Neither loses the
+    disk. {!Rig.fail}, {!Rig.lose} and {!Rig.close} do, for the rest of the
+    process: uses of its buffers then raise {!Rig.Lost}, as do {!of_file} and
+    {!create_file} where they would otherwise be [Ok]. Every function may be
+    called from any domain, concurrently with others, and copies of disk buffers
+    from several domains run in parallel. In a forked child, inherited buffers
+    and new ones read and write their files as in the parent, whatever a parent
+    thread was doing at the fork.
 
     {b References.}
     {ul
@@ -180,10 +182,11 @@ val barrier : file -> unit
     and so does every later one. The system reports such a failure once, and
     the bytes it could not store may be lost.
 
-    Raises [Invalid_argument] from a callback inside a lock
-    ({!descriptors}). Raises [Sys_error] for a failure to store the file's
-    bytes, as above, or if the file cannot be reopened ({!descriptors}), and
-    {!Rig.Lost} if work it waits for is on a lost device. *)
+    Raises [Invalid_argument] from a callback inside a lock ({!descriptors}).
+    Raises [Sys_error] for a failure to store the file's bytes, as above, or if
+    the file cannot be reopened ({!descriptors}), and {!Rig.Lost} if work it
+    waits for is on a lost device, or if the disk is lost and [f] holds a byte
+    or more. *)
 
 (** {1:replacing Replacing a file} *)
 

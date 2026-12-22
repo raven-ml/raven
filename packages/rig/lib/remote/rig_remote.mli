@@ -312,14 +312,15 @@ val close : t -> unit
     listening, or immediately if [j] has closed. On a failed [j] it only closes
     each machine's host, which stops the machine's lost devices, so their memory
     returns ({!Rig.section-stops}), and returns without waiting for their work.
-    After a close, {!failed} of [j] is [None], and the process may start another
-    job. A job that fails during [close] ends as a failed job does
-    ({!section-failure}): [close] returns once every connection has closed, up
-    to about the silence bound and a second after the failure, or after an abort
-    that left later behind a message. [close]'s wait for the agents returns to
-    OCaml at least every 200 ms, where a pending [Sys.Break] from Ctrl-C raises:
-    [j] then stays open, its closes sent, and a later [close] of [j], or the
-    process's exit, waits for it again.
+    After a close, the process may start another job, and {!failed} of [j] is
+    [None] if [j] closed in order, and its root cause if it failed, before the
+    close or during it. A job that fails during [close] ends as a failed job
+    does ({!section-failure}): [close] returns once every connection has closed,
+    up to about the silence bound and a second after the failure, or after an
+    abort that left later behind a message. [close]'s wait for the agents
+    returns to OCaml at least every 200 ms, where a pending [Sys.Break] from
+    Ctrl-C raises: [j] then stays open, its closes sent, and a later [close] of
+    [j], or the process's exit, waits for it again.
 
     Raises [Invalid_argument] as {!Rig.close} does, such as from a callback
     inside a call of rig's on the same thread. *)
