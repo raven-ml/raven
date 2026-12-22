@@ -1214,6 +1214,12 @@
       without, and each column [v_j] has [|‖v_j‖₂ - 1| <= g] and
       [‖D⁻¹ Pᵀ (a′ v_j - w_j v_j)‖₂ <= (g ‖b‖_F + h) ‖D⁻¹ Pᵀ v_j‖₂].
 
+    No analysis of rounding gives the bounds of [eigh] and [svd] past 32: tests
+    hold results to them, on random matrices and on deficient, graded and
+    clustered ones, of few distinct rows and of equal elements. The last two,
+    scanned at orders 33 to 1,100 and tried up to 6,144 with [eigh] and 4,096
+    with [svd], lose the most orthogonality found, under 0.4 of [g].
+
     [eigh]'s [w] ascends. [svd]'s [s] descends. [eig]'s [w] is in the order the
     Schur form's diagonal leaves it, and each column of [v] has an element of
     largest magnitude real and positive. On real [a], [w]'s values that are not
