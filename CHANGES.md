@@ -690,6 +690,8 @@ New:
 - `Size.figure w h` fixes the page and `Size.panels w h` each data area.
   `Size.v ~width:(Page 240.) ~height:(Panels 60.)` fixes a length per side, as
   for a column of a paper, whose figure is as tall as its rows ask.
+- A point of a `line` with a missing one on each side, or alone in its series,
+  is a dot as wide as the line.
 - `isoline` strokes the lines of a field sampled on a grid at levels in the
   field's units, on the colour scale of a `contour`'s fills.
   `Scale.linear ~steps` steps a colour scale, and its bar, at its ticks or at

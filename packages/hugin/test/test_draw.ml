@@ -1409,6 +1409,36 @@ let lines =
           in
           equal (list int) [ 2 ]
             (List.map (fun (_, _, p) -> subpaths p) (strokes mark_id d)));
+      test "a row alone in its run is a dot of the line's width at its point"
+        (fun () ->
+          let x = f64 [| 0.; 1.; 2.; 3.; 4.; 5.; 6. |]
+          and y = f64 [| 1.; nan; 2.; 3.; nan; 9.; nan |] in
+          let scale = Scale.linear ~domain:(0., 4.) () in
+          let m =
+            layer
+              [
+                line ~x:(num x) ~y:(num ~scale y) ~stroke:(const Color.red)
+                  ~width:(const 6.) ~dash:(const Dash.dashed) ();
+              ]
+          in
+          let p = panel m and d = drawn m in
+          (* The point at 9 lies beyond the domain. *)
+          let at = in_domain p 0. 0.25 in
+          let sides (_, c, path) =
+            let b = Option.get (Path.bounds path) in
+            (c, Box2.[ minx b; maxx b; miny b; maxy b ])
+          in
+          let x = P2.x at and y = P2.y at in
+          equal
+            (list (pair color (list near)))
+            [ (Color.red, [ x -. 3.; x +. 3.; y -. 3.; y +. 3. ]) ]
+            (List.map sides (fills mark_id d)));
+      test "a line of one row is a dot, and a filled one nothing" (fun () ->
+          let one = num (f64 [| 1. |]) in
+          let count f = List.length (fills mark_id (drawn (layer [ f ]))) in
+          equal (pair int int) (1, 0)
+            ( count (line ~y:one ()),
+              count (line ~fill:(const Color.red) ~y:one ()) ));
       test "a filled line fills each series closed under even-odd, unstroked"
         (fun () ->
           let d = drawn (layer [ line ~fill:(const Color.red) ~y () ]) in

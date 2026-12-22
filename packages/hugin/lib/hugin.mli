@@ -630,6 +630,8 @@ val line :
       default. A curve breaks where a row is dropped ({!Curve.section-runs}).
     - Without [fill], each series is stroked with [stroke] at [width], the
       theme's line width by default, broken by [dash], {!Dash.solid} by default.
+      A row alone between two breaks, or in its series, is a dot as wide as the
+      line.
     - With [fill], each series is closed and filled under the even-odd rule, and
       outlined only if [stroke] is given.
 

@@ -410,10 +410,22 @@ let closed path =
        ~close:(fun (p, _) -> (Path.close p, false))
        (Path.empty, false) path)
 
-(* [draw_series runs path] paints the series of runs [runs] along [path], given
-   in normalised positions. A fill fills the region [path] closes within the
-   domain, and a stroke strokes [path] within it. *)
-let draw_series runs path =
+(* [dots runs r] is a circle of radius [r] about the point of each of [runs]
+   that has one row, through which no curve goes. *)
+let dots runs r =
+  let dot path run =
+    match Mark.points run with
+    | [| x |], [| y |] when finite x ->
+        Path.append (Path.circle (P2.v x y) r) path
+    | _ -> path
+  in
+  List.fold_left dot Path.empty runs
+
+(* [draw_series ~points runs path] paints the series of runs [runs] along
+   [path], given in normalised positions. A fill fills the region [path] closes
+   within the domain, and a stroke strokes [path] within it, and with [points]
+   the runs of one row. *)
+let draw_series ~points runs path =
   let rows = List.hd runs in
   let th = Mark.theme rows in
   let instead =
@@ -450,8 +462,11 @@ let draw_series runs path =
           | None -> Picture.empty);
         ]
   | None ->
-      let c = Option.value stroke ~default:(Theme.accent th) in
-      Picture.stroke (pen width dash) (fade o c) (Mark.project rows path)
+      let c = fade o (Option.value stroke ~default:(Theme.accent th)) in
+      let line = Picture.stroke (pen width dash) c (Mark.project rows path) in
+      if points then
+        Picture.group [ line; Picture.fill c (dots runs (width /. 2.)) ]
+      else line
 
 let draw_line rows =
   let curve =
@@ -459,7 +474,7 @@ let draw_line rows =
   in
   let series runs =
     let us, vs = List.split (List.map Mark.positions runs) in
-    draw_series runs (Curve.path curve (broken us) (broken vs))
+    draw_series ~points:true runs (Curve.path curve (broken us) (broken vs))
   in
   Picture.group (List.map series (Mark.series rows))
 
@@ -470,9 +485,10 @@ let swatch_line rows =
   | Some _ ->
       let y0, y1 = Mark.extent rows `Y in
       let box = Box2.of_pts (P2.v x0.(0) y0.(0)) (P2.v x1.(0) y1.(0)) in
-      draw_series [ rows ] (Path.rect box)
+      draw_series ~points:false [ rows ] (Path.rect box)
   | None ->
-      draw_series [ rows ] (Path.polyline [| x0.(0); x1.(0) |] [| 0.5; 0.5 |])
+      draw_series ~points:false [ rows ]
+        (Path.polyline [| x0.(0); x1.(0) |] [| 0.5; 0.5 |])
 
 (* The curves whose piece between two points depends on those two points alone
    and stays within their bounding box, which M4 draws as the whole curve
