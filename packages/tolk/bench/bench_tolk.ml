@@ -347,6 +347,8 @@ let instruction_kernels =
     "sin_wide";
     "first_row";
     "take_or_own";
+    "row_sums";
+    "sum_of_matmuls";
   ]
 
 let x86 =

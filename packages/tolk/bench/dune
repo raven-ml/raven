@@ -70,10 +70,11 @@
 ; and the greatest of two, eighths 4096 float64 values divided by 8, sin_wide
 ; 1024 float32 sines computed in float64, in two halves and past 640 lines,
 ; first_row 4 int64 values in the first of rows of zeros, take_or_own 1000
-; int32 values, each its own or, by a flag, the one at a stored position, and
-; the Heuristic suite's gpt_oss_kv and vecmat_1000, products of 512 and 1000
-; outputs, which take lanes, and matvec_tall, 8 products of 2^20 values, whose
-; lanes leave its launch 2 blocks.
+; int32 values, each its own or, by a flag, the one at a stored position,
+; row_sums the sums of rows of 32 float32 values, sum_of_matmuls the sum of two
+; products of float32 matrices, and the Heuristic suite's gpt_oss_kv and
+; vecmat_1000, products of 512 and 1000 outputs, which take lanes, and
+; matvec_tall, 8 products of 2^20 values, whose lanes leave its launch 2 blocks.
 
 (rule
  (target host_kernels.ml)
@@ -116,6 +117,8 @@
    sin_wide.graph
    first_row.graph
    take_or_own.graph
+   row_sums.graph
+   sum_of_matmuls.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)
    ../test/codegen/opt/heuristic/vecmat_1000.golden

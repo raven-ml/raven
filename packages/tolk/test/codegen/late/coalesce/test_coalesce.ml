@@ -270,7 +270,10 @@ let lengths =
               Ops.store (at b (place k)) (value ~dtype k)
             else Ops.load (at b (place k)) []
           in
-          let sink = Ops.sink (List.init 4 reach) in
+          let sink =
+            if access = Op.Store then Ops.sink (List.init 4 reach)
+            else Ops.sink [ Shape.stack (List.init 4 reach) ]
+          in
           let lanes =
             Ops.toposort ~calls:Enter (coalesce ~renderer sink)
             |> List.filter (Ops.is access)
@@ -919,6 +922,42 @@ let wide =
 
 let merges_as_values =
   [
+    cases "consecutive loads that scalar operations read"
+      ~id:(fun (name, _, _, _) -> name)
+      [
+        ("merge for a compiler", wide, false, [ 4 ]);
+        ("stay apart in instructions", selecting, false, [ 1; 1; 1; 1 ]);
+        ( "merge in instructions where a vector reads one",
+          selecting,
+          true,
+          [ 4 ] );
+      ]
+      (fun (_, renderer, packed, expected) ->
+        let lanes = List.init 4 (load_at buf) in
+        let vector = if packed then [ Shape.stack lanes ] else [] in
+        let sums = List.map (fun l -> Ops.O.(l + l)) lanes in
+        equal (list int) expected
+          (widths Op.Load (coalesce ~renderer (Ops.sink (sums @ vector)))));
+    cases "register memory stored from two vectors"
+      ~id:(fun (name, _, _) -> name)
+      [
+        ("merges for a compiler", wide, [ 8 ]);
+        ("merges by each in instructions", selecting, [ 4; 4 ]);
+      ]
+      (fun (_, renderer, expected) ->
+        let sums =
+          List.init 2 (fun v ->
+              let x =
+                Shape.stack (List.init 4 (fun k -> value ((4 * v) + k)))
+              in
+              Ops.O.(x + x))
+        in
+        let store i =
+          let lane = Ops.index (List.nth sums (i / 4)) [ Ops.int (i mod 4) ] in
+          Ops.store (at (register Dtype.Float32 8) (Ops.int i)) lane
+        in
+        equal (list int) expected
+          (widths Op.Store (coalesce ~renderer (Ops.sink (List.init 8 store)))));
     cases "loads at indices ordered after a store merge as at their values, at"
       ~id:(fun (name, _, _, _) -> name)
       ordered_cases

@@ -178,10 +178,18 @@ let base_and_offset idx =
 (* What [memory_coalescing] learns of a sink in one pass over its nodes: the
    groups of its accesses; in [read], the loads of 16-bit floats and of bytes
    read other than as the value a store puts in shared memory, since those
-   copied there may merge further; in [apart], the loads of bytes and the register
-   memory a computation reads one lane at a time. The groups leave out the loads
-   that fill whole registers ({!note_fills}). *)
-type survey = { groups : group list; read : unit Tbl.t; apart : unit Tbl.t }
+   copied there may merge further; in [apart], the loads of bytes and the
+   register memory a computation reads one lane at a time; in [packed], the
+   loads that are stored or are a lane of a vector; in [summed], the vector that
+   each element of register memory is stored from, at its offset. The groups
+   leave out the loads that fill whole registers ({!note_fills}). *)
+type survey = {
+  groups : group list;
+  read : unit Tbl.t;
+  apart : unit Tbl.t;
+  packed : unit Tbl.t;
+  summed : (Bigint.t * t) list Tbl.t;
+}
 
 (* Records in [read] each load of 16-bit floats or bytes that [u] reads other
    than as the value it stores in shared memory. *)
@@ -221,6 +229,25 @@ let read_apart apart u =
             Tbl.replace apart s ())
       (src u)
 
+(* Records in [packed] each load that [u] stores or reads as a lane of a
+   vector. *)
+let note_packed packed u =
+  let vector () = is_elementwise u && shape u <> [] in
+  if op u = Op.Stack || op u = Op.Store || vector () then
+    List.iter (fun s -> if op s = Op.Load then Tbl.replace packed s ()) (src u)
+
+(* Records in [summed] the vector of 16 bytes or more that the store [u] at
+   [offset] of register memory takes a lane of. *)
+let note_summed summed u base offset =
+  let buf = nth (nth u 0) 0 in
+  if op u = Op.Store && base = None && addrspace buf = Some Dtype.Reg then
+    match src (nth u 1) with
+    | [ x; _ ]
+      when op (nth u 1) = Op.Index
+           && max_numel x * Dtype.itemsize (dtype x) >= 16 ->
+        Tbl.push summed (buf_uop buf) (offset, x)
+    | _ -> ()
+
 (* Records in [filling] each float that [u] reads into every lane of a register
    of [bytes], and in [others] each that it reads otherwise. A machine loads one
    element into every lane as it loads a vector, where a lane of a loaded vector
@@ -258,11 +285,13 @@ let survey (r : Renderer.t) sink =
   let groups = ref [] in
   let depths = Tbl.create 16 in
   let read = Tbl.create 16 and apart = Tbl.create 16 in
+  let packed = Tbl.create 16 and summed = Tbl.create 16 in
   let filling = Tbl.create 16 and others = Tbl.create 16 in
   let depth_of u = Option.value (Tbl.find_opt depths u) ~default:(0, 0) in
   let visit u =
     if r.half8 || r.byte_words then note_reads read u;
     read_apart apart u;
+    note_packed packed u;
     (match (r.isa, r.registers) with
     | Some { reads_lanes = false; _ }, Some { bytes; _ } ->
         note_fills ~bytes filling others u
@@ -287,13 +316,14 @@ let survey (r : Renderer.t) sink =
         (addrspace buf <> Some Dtype.Reg || r.vector_lanes > 1)
         && (not (volatile buf))
         && not (is_invalid idx)
-      then
+      then (
         let base, offset = base_and_offset idx in
         let depth =
           if addrspace buf = Some Dtype.Global then (fst waits, 0) else waits
         in
         let valid = get_valid idx_u in
-        add groups { op = op u; buf; base; valid; arg = arg u; depth } offset u
+        note_summed summed u base offset;
+        add groups { op = op u; buf; base; valid; arg = arg u; depth } offset u)
     end
   in
   List.iter visit (toposort ~calls:Skip sink);
@@ -307,7 +337,7 @@ let survey (r : Renderer.t) sink =
       { g with offsets = List.filter_map merging g.offsets }
     else g
   in
-  { groups = List.map merging (groups_of groups); read; apart }
+  { groups = List.map merging (groups_of groups); read; apart; packed; summed }
 
 (* Lengths *)
 
@@ -361,16 +391,20 @@ let register_bytes (r : Renderer.t) g =
    a register one at a time, so a register of them loads as one access. 64-bit
    integers merge where they are [held]: Clang writes a run of such stores one
    by one, constants at a third of the speed of a register at a time. For an
-   instruction set every type merges. *)
+   instruction set every type merges, but for loads that scalars alone read,
+   each of which would be taken out of its register. *)
 let lengths (r : Renderer.t) s g register =
   let dt = dtype g.key.buf in
   let read_alone () =
     List.exists (fun (_, us) -> List.exists (Tbl.mem s.apart) us) g.offsets
   in
   let longs_held () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && held g in
+  let is_lone u = op u = Op.Load && not (Tbl.mem s.packed u) in
+  let selects = Renderer.selects r in
   match register with
+  | _ when selects && all_accesses is_lone g -> [ 1 ]
   | Some bytes
-    when Renderer.selects r
+    when selects
          || Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
             && not (read_alone ())
          || longs_held () ->
@@ -402,13 +436,22 @@ let lengths (r : Renderer.t) s g register =
    alone, made it 2.5 times as long. C moves 3 lanes as 4, so they move whole
    only where they end the memory, which is declared with a fourth there:
    elsewhere it would be another's. A mask is no boolean's storage in C, so
-   booleans move alone. *)
+   booleans move alone. An instruction set has no compiler to take apart the
+   lanes of two vectors that move as one: each vector's move alone there. *)
 let register_length (r : Renderer.t) s g run =
   let dt = dtype g.key.buf and buf = buf_uop g.key.buf in
   if Dtype.equal dt Dtype.Bool || Tbl.mem s.apart buf then 1
   else
     let bytes = match r.registers with Some r -> r.bytes | None -> 16 in
-    let l = Int.min (bytes / Dtype.itemsize dt) (List.length run) in
+    let from o =
+      let is_at (o', _) = Bigint.equal o o' in
+      if not (Renderer.selects r) then None
+      else Option.map snd (List.find_opt is_at (Tbl.listed s.summed buf))
+    in
+    let first = from (List.hd run) in
+    let is_beside o = Option.equal ( == ) first (from o) in
+    let beside = List.length (List.take_while is_beside run) in
+    let l = Int.min (bytes / Dtype.itemsize dt) beside in
     let n = max_numel buf in
     let ends () =
       g.key.base = None

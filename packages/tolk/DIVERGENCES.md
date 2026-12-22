@@ -11706,15 +11706,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
     not at all for a processor that has none;
   - they merge whatever their base index is a multiple of, but for loads of
     bytes;
+  - loads that scalar operations alone read stay apart;
+  - an accumulator's lanes merge as far as one vector is stored in them;
   - a load of a float that only fills whole registers merges with nothing,
     unless the machine's operations read one lane of a register for all of their
     own (`Isa.t`'s `reads_lanes`).
 - **Reason:** (d): Clang packs the accesses that tolk leaves apart for it, and
   nothing packs them after an instruction set. A machine loads an element into
-  every lane without a shuffle. `x86/matmul` and `x86/gpt_oss_kv` in
-  `bench/bench_tolk.ml` measure it: byte loads merged at any base made a decoder's
-  loop longer.
-- **Pinned by:** the Coalesce suite, `the rows of a matrix of odd rows are` and
+  every lane without a shuffle. Taking a lane that a scalar reads out of its
+  register is an instruction, and two vectors that are accumulated apart and move
+  as one are put together and taken apart on every trip. `x86/matmul`,
+  `x86/gpt_oss_kv`, `x86/row_sums` and `x86/sum_of_matmuls` in
+  `bench/bench_tolk.ml` measure it: byte loads merged at any base made a
+  decoder's loop longer.
+- **Pinned by:** the Coalesce suite, `the rows of a matrix of odd rows are`,
   `eight consecutive loads of floats, each repeated in a vector of 32 bytes,
   are`; the X86 selection suite, whose rows for lanes of 8, 16 and 64 bits `every
   row is selected` reaches.
