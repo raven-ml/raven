@@ -35,7 +35,7 @@
     but for a NaN's sign and payload, which are unspecified. An element's bits
     do not depend on the extents of the axes its kernel maps over, but for a
     contraction's rows and columns ({!section-contraction_order}) and an
-    attention's query rows and heads ({!section-cpu_attention}).
+    attention's query rows and heads ({!section-attention_spans}).
 
     A kernel computes a kind of {!Nx_kernel.Prog} with the bits of the function
     of its name in [nx_kinds.h], NaNs aside, on every architecture. So [Exp2] is
@@ -276,114 +276,83 @@
     - for a [c2r], a complex copy of its lines, of [n / 2] points each for an
       even [n >= 512], and, along several axes, a copy of its operand. *)
 
-(** {1:cpu_attention Attention}
+(** {1:cpu_attention Attention} *)
 
-    [attention] computes every case of [q], [k] and [v] of float16, bfloat16,
-    float32 or float64 in an accumulator, [lse]'s dtype, of float32 or float64
-    and not narrower. Each query row reads its keys in {e blocks} of 64 from key
-    0, from the block holding its lead index's start up to its length, a key
-    below the start hidden and never read. A row then has the bits of the call
-    whose mask hides the keys below its start, as the blocks before the start's
-    hold no visible pair. It keeps a maximum [m], a sum [l] and an accumulator
-    [a] of [dv] elements, from [-∞], [+0] and [+0]. For each block in which the
-    row has a visible pair:
-    - each pair's score is the sum of the [dk] products of the row's and the
-      key's elements in the accumulator, added in increasing dimension from
-      [+0], each fused into its sum, times the scale rounded to the accumulator,
-      rewritten by the program's output 1;
-    - [m'] is the greatest of [m] and the block's visible scores, a NaN where
-      one is. Where it is [-∞], the block's weights are [0], [m] and [l] are
-      left as they were and [α] is [1]; otherwise each weight is [exp (x - m')],
-      [0] at a hidden pair, [α = exp (m - m')], and [l] becomes [α l + s], one
-      fused multiply-add, [s] the block's weights summed term [j] into lane
-      [j mod 8], lanes [i] and [i + 4], then [i + 2], then [i + 1] added; then
-      each weight of a visible pair the program's output 2 drops is [0];
-    - [a] becomes [α a + p], one fused multiply-add for each element, [p] the
-      sum from [+0] of each weight times its key's value, in increasing key,
-      each product fused into its sum, over the block's keys, a hidden or
-      dropped pair's weight [0] included, whatever [m']; where a value of the
-      block hidden from the row or dropped is a NaN or an infinity, over its
-      kept pairs alone. So a value at a kept pair counts wherever its block
-      lies, its score [-∞] included: a NaN there, or an infinity of weight [0],
-      makes [a] a NaN. A block in which the row has no visible pair leaves its
-      state as it was. Where the row's keys split into spans (below), each
-      span's blocks run so from [-∞], [+0] and [+0], and the spans holding a key
-      from the start up to the length join the first in increasing key: for a
-      span's [m_s], [l_s] and [a_s], where [m_s > m], [α = exp (m - m_s)], [l]
-      becomes [α l + l_s], [a] becomes [α a + a_s] and [m] becomes [m_s];
-      otherwise [β = exp (m_s - m)], [1] where both are [-∞], [l] becomes
-      [β l_s + l], [a] becomes [β a_s + a] and [m] a NaN where [m_s] is, each
-      one fused multiply-add. At the end, [o = a / l + 0] in the accumulator,
-      rounded once to [o]'s dtype: the [+0] makes [+0] a [-0] that [α a + p]
-      leaves of zero products, as [α = 0] does of a negative [a].
-      [lse = m + log l], [+∞] where [m] is; a row of [l = 0] has [o = +0] and
-      [lse = -∞]. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
-      {!Nx_kernel.Prog.Log}'s. So a value at a pair hidden from a row or
-      dropped, finite or not, never reaches its [o], and a row's bits depend on
-      its own pairs, [dk], [dv], the dtypes and its spans alone. An output 2 of
-      the constant [true] drops no weight.
+(** {2:attention_order Order}
 
-    The program runs, as [map] computes it, for the pairs of the blocks the
-    kernel reads: its output 0 for a block before its keys are read, its output
-    1 on the block's scores, its output 2 on the block's pairs. A program whose
-    output 0 or 2 is the constant [true], or whose output 1 is its operand 0,
-    runs no node for it. The rows of a lead index's key head go in {e units}:
-    [h] consecutive query heads of its group, [h] the lesser of the group's size
-    and 64, and [⌊64 / h⌋] consecutive rows of each. Where one unit holds a key
-    head's rows, [tq <= ⌊64 / h⌋], and its [n = ⌈tk / 64⌉] blocks are more than
-    a span's, its keys split into spans of [max 8 ⌈n / 64⌉] blocks from key 0, a
-    unit each: the shape alone sets them, never the threads. Before a unit reads
-    its blocks, it runs the ranges of output 0 ({!Nx_kernel.Prog.val-ranges})
-    over each block's box: the unit's lead index, heads and rows, the block's 64
-    keys, and each load's least and greatest element over them, a load of fewer
-    than 8 bits taking its dtype's ends. A block whose ranges hide every pair is
-    skipped, and one whose ranges show every pair is read without running output
-    0. Where output 0 reads neither the score, nor a coordinate of the lead axes
-    or the heads, nor a load that steps along one, and there are more units than
-    the rows of one query head fill, as with several lead indices or key heads,
-    or a group of more than 64 heads, the classes are taken once a call, at lead
-    index 0 and head 0: the ranges first, then output 0 at every pair of a block
-    they leave mixed, which is read, or skipped, without running it again where
-    it shows or hides all its pairs.
+    A pair's [x] is its output 1 ({!Nx_kernel.section-attention}), whose [q·k]
+    adds its products in increasing dimension from [+0]. A row reads its keys in
+    {e blocks} of 64 counted from key 0, from the block holding its start up to
+    its length. It keeps a maximum [m], a sum [l] and [dv] elements [a], from
+    [-∞], [+0] and [+0]. A block in which the row has no visible pair leaves
+    them as they were. Any other block takes these steps:
+    + [m'] is the greatest of [m] and the visible pairs' [x], a NaN where one
+      is.
+    + Where [m'] is [-∞], the weights are [0], [α] is [1], and [m] and [l] stay.
+      Otherwise a visible pair's weight is [exp (x - m')] and a hidden one's
+      [0], [α] is [exp (m - m')], [l] becomes [α l + s] in one fused
+      multiply-add, and [m] becomes [m']. [s] sums the weights, the [j]th into
+      lane [j mod 8], each lane in order; then lane [i] takes lane [i + h] for
+      [i] below [h], for [h] = 4, 2 and 1.
+    + The weight of each visible pair that output 2 drops becomes [0].
+    + [a] becomes [α a + y] in one fused multiply-add an element. [y] adds the
+      weights times the values in increasing key from [+0], over the kept pairs
+      alone where a value is a NaN or an infinity.
 
-    Keys and values of the accumulator's dtype whose dimension steps one
-    element are read in place, keys only in float32 and for fewer than 12
-    rows of a key head; others are copied into the accumulator by blocks.
-    Each thread holds at most [w (128 dk + 192 dv + 8192) + 12288] bytes of
-    host memory for the call, [w] the accumulator's bytes, and
-    [2 ⌈tk / 64⌉] more where output 0 is not constant; the call at most
-    [tq ⌈tk / 64⌉] bytes where output 0 is shared so, and at most 1 MiB more
-    for output 0 at the blocks its classes leave mixed, and [w (dv + 2)] per
-    row and span where keys split. The call then holds
-    the ranges' bounds: for each load they read, two elements per lead
-    index, unit and block along the axes the load steps on, and 16 bytes
-    per index of each lead axis, per unit's heads, per unit's rows and per
-    block.
+    Then [o] is [a / l + 0], rounded once, and [lse] is [m + log l], or [+∞]
+    where [m] is. A row of [l = 0] has [o = +0] and [lse = -∞]. [exp] and [log]
+    are {!Nx_kernel.Prog.Exp}'s and {!Nx_kernel.Prog.Log}'s, and the pair
+    program's outputs have the bits [map] gives them. [q·k] and [y] fuse each
+    product into their sum, and [y] takes the weights in the accumulator.
 
-    For a row that reads [t] keys, in [n] of the blocks of 64, barring
-    overflow and underflow, let [u] be the accumulator's unit roundoff,
-    [u' = u / (1 - u)], [b] a bound on the visible scores' magnitudes and
-    [L] the exact log-sum-exp of the row's computed scores. In log space a
-    rounding errs by at most [u'], as [|ln (1 + δ)| ≤ u'] where [|δ| ≤ u],
-    and {!Nx_kernel.Prog.Exp}, within 2 ulps, by at most [5u'].
-    {!Nx_kernel.Prog.Log}, within 1 ulp in float32 and 2 in float64, errs
-    by a relative [e{^λu} - 1], [λ] being [3] and [5]. Then [l] is within
-    [(6n + 10 + ln t) u'] of its exact value in log space, [lse] is within
-    [e{^λu} (6n + 10 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|] of [L], and
-    each weight [w] for an element of [o], which holds that element's
-    rounding of the division by [l], has
-    [|ln w - (x - L)| ≤ 2bu + (11n + 11 + ln t) u'], as attention.c
-    derives. nx.cpu's [ε] ({!Nx_kernel.section-attention}) is
-    [e{^λu} (11n + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|], which
-    bounds [lse]'s error and keeps each weight's [δ] within
-    [(1 + u) ε + (2b + ln t) u + 5u'].
+    A value at a pair that is hidden from a row or dropped, a NaN or an infinity
+    included, never reaches the row's [o]. A key below its lead index's start is
+    never read, and a row has the bits of the call without starts whose output 0
+    hides the keys below its start. A row's bits depend on its own pairs, [dk],
+    [dv], the dtypes and its {{!section-attention_spans}spans} alone. *)
 
-    A score's [q·k] rounds [dk] times, within [γ(dk + 1)]. [o]'s sum
-    rounds a term once at each fused product of its block from its own
-    on, at most [min (t, 64)] times, and once at each [α a + p] from its
-    block's on, at most [n] times: within [γ(min (t, 64) + n)], and, as
-    each of the [n] blocks holds a key it reads, within [γ(t + 1)]. The
-    value product takes the weights in the accumulator. *)
+(** {2:attention_spans Spans}
+
+    A call of few rows cuts its keys into {e spans}, by its extents alone. Let
+    [h = min (hq / hk) 64], [n = ⌈tk / 64⌉] and [z = max 8 ⌈n / 64⌉]. Where
+    [tq <= ⌊64 / h⌋] and [n > z], a span is [z] blocks, counted from key 0. Any
+    other call has one span.
+
+    Each span that holds a key from the row's start up to its length keeps an
+    [m], [l] and [a] of its own, and they join the first's in increasing key.
+    With [mₛ], [lₛ] and [aₛ] the span's:
+    - where [mₛ > m], [α = exp (m - mₛ)], [l] becomes [α l + lₛ], [a] becomes
+      [α a + aₛ] and [m] becomes [mₛ];
+    - otherwise [β = exp (mₛ - m)], or [1] where both are [-∞], [l] becomes
+      [β lₛ + l], [a] becomes [β aₛ + a], and [m] a NaN where [mₛ] is.
+
+    Each is one fused multiply-add. *)
+
+(** {2:attention_bounds Bounds}
+
+    Let [u] be the accumulator's unit roundoff and [u' = u / (1 - u)]. The error
+    factor ({!Nx_kernel.section-bounds}) of [q·k] is [γ(dk + 1)].
+
+    For a row that reads [t] keys, from its start up to its length, let [n] be
+    the blocks that hold one of them. From key 0, [n = ⌈t / 64⌉], and a start
+    within a block can add one. The factor of [o]'s sum is [γ(min (t, 64) + n)],
+    at most [γ(t + 1)]. The [ε] of {!Nx_kernel.section-attention} is
+    [e{^λu} (11 n + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|], [λ] being 3
+    in [float32] and 5 in [float64]. [lse] alone is within that with [6 n + 10]
+    in place of [11 n + 11]. *)
+
+(** {2:attention_memory Memory}
+
+    With [w] the bytes of an accumulator element, a call holds, until it
+    returns:
+    - for each thread, at most [w (128 dk + 192 dv + 8192) + 12288] bytes;
+    - unless output 0 is the constant [true], [2 ⌈tk / 64⌉] bytes for each
+      thread, [tq ⌈tk / 64⌉] bytes and at most 1 MiB, and, for each load that
+      output 0 reads, two elements for each block of keys at each index of the
+      lead axes, heads and rows along which it steps, and 16 bytes for each
+      index of those axes and each block;
+    - for a call of several {{!section-attention_spans}spans}, at most
+      [2 w (dv + 2)] bytes for each row and span, and for 64 rows more. *)
 
 (** {1:matrices Matrices}
 

@@ -404,7 +404,7 @@ let case =
     ~tk:(frequency [ (1, constant 0); (4, int_range 1 5) ])
     ~dk:(int_range 1 4) ~dv:(int_range 1 3)
 
-(* Cases of several blocks of keys and several units of rows (nx_cpu.mli): keys
+(* Cases of several blocks of keys and several units of rows (attention.c): keys
    past a block of 64 with a partial last block, keys of several spans, a
    group's rows past a unit's (a unit holds [⌊64 / g⌋] rows of each of a group's
    [g] heads), and a group of more heads than a unit holds. Each accumulator is
