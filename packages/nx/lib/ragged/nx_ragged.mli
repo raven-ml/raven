@@ -28,7 +28,9 @@
 type ('v, 's, 'd) t
 (** The type for ragged arrays of values of type ['v] stored as ['s] on the set
     ['d]. Its offsets are 1-D with at least one entry, never decrease, start at
-    [0] or later and end at [dim 0 values] or earlier. *)
+    [0] or later and end at [dim 0 values] or earlier. It holds the donated
+    offsets or values it is given ({!Nx.donate}) as live values over their
+    memory, which nothing then writes in place. *)
 
 (** {1:make Ragged arrays} *)
 

@@ -45,7 +45,10 @@ type ('s, 'd) t
 val v : ?lo:(float, 's, 'd) Nx.t -> (float, 's, 'd) Nx.t -> ('s, 'd) t
 (** [v ~lo hi] is the number [hi + lo], exactly. [lo] defaults to zero. The two
     broadcast against each other. A pair already normalised is returned
-    unchanged.
+    unchanged. Without [lo], the number holds a donated [hi] ({!Nx.donate}) as a
+    live value over its memory, which nothing then writes in place. A program
+    that lets a compiled call write over a number makes it of a live [hi] and
+    donates the number ({!Nx.Ptree.donate}).
 
     Raises [Invalid_argument] unless the dtype is float32 or float64, or if the
     shapes do not broadcast. *)

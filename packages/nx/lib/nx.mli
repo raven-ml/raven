@@ -7175,8 +7175,10 @@ module Prim : sig
       It lends in the body of its {!Nx.composite}, or before it and names the
       lent value there. It leaves an argument that one operation reads to that
       operation, which may write over the memory or return it as it ends. A
-      function that keeps an argument, as a structure's constructor does, leaves
-      it too: a compiled call finds the donation there by {!donated}.
+      structure's walk leaves the arrays it is given as they are, since a
+      compiled call finds the donation there by {!donated}. A function that
+      builds a value which several later operations read lends the arguments the
+      value keeps.
 
       Raises [Invalid_argument] naming [by] if [x] has ended ({!dead}). It
       allocates nothing where the result is [x]. *)
