@@ -31,8 +31,8 @@ let largest_gap m = largest_gap m.base (m.base + m.length) m.live
 
 (* An allocation is aligned, inside the space and apart from every live range.
    [None] is accepted only where the fit bound does not promise a range: no free
-   range of [m + m / 8] addresses, [m] being [max n 16 + a]. [covered] registers
-   the outcomes the generator reaches: on one domain only, since on two the
+   range of [m + m / 16] addresses, [m] being [n + a]. [covered] registers the
+   outcomes the generator reaches: on one domain only, since on two the
    scheduler decides which interleaving, and so which outcome, a case meets. *)
 let alloc_judge ~covered align n m got =
   let cover name b = if covered then cover name b in
@@ -45,7 +45,9 @@ let alloc_judge ~covered align n m got =
   cover "a refused request" refused;
   cover "no addresses left" none;
   cover "a request right at the bound"
-    ((not refused) && fits ~gap ~div:8 n a && not (fits ~gap ~div:8 (n + 1) a));
+    ((not refused) && fits ~gap n a && not (fits ~gap (n + 1) a));
+  cover "a few addresses beside a live range"
+    ((not refused) && m.live <> [] && gap < 480 && fits ~gap n a);
   cover "aligned to the size beyond the default"
     ((not refused) && Option.is_none align && a > 4096 && not none);
   cover "addresses handed out again after a free"
@@ -60,7 +62,7 @@ let alloc_judge ~covered align n m got =
         (Format.pp_print_option pp_hex)
         align
   | Ok None ->
-      if fits ~gap ~div:8 (max n 16) a then
+      if fits ~gap n a then
         failf "None for %d addresses aligned to 0x%x with %d free in a row" n a
           gap
   | Ok (Some x) ->
@@ -135,22 +137,23 @@ let live = among hex space (fun m -> List.map fst m.live)
    nothing. The model remembers which hand-out it came from. *)
 let allocation = abstract "a" ~pp:(fun ppf (_, a, _) -> pp_hex ppf a)
 
-(* The sizes right at the fit bound of a free range of [g] addresses: [n] that
-   fits with its alignment [a] where [n + 1] would not. *)
-let at_bound g =
-  let m = room ~div:8 g in
+(* The sizes right at the fit bound of a free range of [g] addresses, asked with
+   [align]: [n] that fits with its alignment [a] where [n + 1] would not. *)
+let at_bound g align =
+  let m = room g in
   List.filter_map
     (fun k ->
-      let a = 4096 lsl k in
+      let a = align lsl k in
       let n = m - a in
-      if n >= 1 && alignment n = a then Some n else None)
+      if n >= 1 && alignment ~align n = a then Some n else None)
     (List.init 40 Fun.id)
 
 (* Sizes at the bound the largest free range sets, and at the space's length. *)
 let edges =
   among int space (fun m ->
       let g = largest_gap m in
-      [ g / 4; (g / 4) + 1; g / 2; m.length; m.length + 1 ] @ at_bound g)
+      [ 1; g / 4; (g / 4) + 1; g / 2; m.length; m.length + 1 ]
+      @ List.concat_map (at_bound g) [ 1; 4096 ])
 
 let bases =
   Gen.of_list ~pp:pp_hex
@@ -161,6 +164,8 @@ let lengths =
     [
       0;
       24;
+      24;
+      100;
       4096;
       0x3000;
       0x1_0000;
@@ -195,12 +200,15 @@ let sizes =
           ] );
     ]
 
-let aligns =
+let some_align =
   Gen.of_list
     ~pp:
       (Format.pp_print_option
          ~none:(fun ppf () -> Format.fprintf ppf "_")
          pp_hex)
+
+let aligns =
+  some_align
     [
       None;
       None;
@@ -218,6 +226,10 @@ let aligns =
       Some (-4096);
       Some min_int;
     ]
+
+(* Alignments for the edges: the default, and one that lets ranges lie side by
+   side in a few addresses. *)
+let edge_aligns = some_align [ None; Some 1 ]
 
 (* Spaces that hold ranges, for the test on two domains: a create runs in a
    program's prefix only, so a refused one tests nothing there, and a space with
@@ -240,9 +252,9 @@ let commands ~covered ~spaces =
       (aligns @-> sizes @-> space ^-> judges (option hex))
       alloc_judge alloc;
     command "alloc"
-      (space ^-> edges ^-> judges (option hex))
-      (fun m n got -> alloc_judge None n m got)
-      (fun s n -> alloc_held s n);
+      (edge_aligns @-> space ^-> edges ^-> judges (option hex))
+      (fun align m n got -> alloc_judge align n m got)
+      (fun align s n -> alloc_held ?align s n);
     command "free" (space ^-> live ^-> returns unit) free free_at;
     command "remember"
       (space ^-> live ^-> makes allocation)

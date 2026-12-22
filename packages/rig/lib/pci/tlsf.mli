@@ -13,7 +13,7 @@
 
     The bound costs fit, a sixteenth at most. A request of [n] bytes aligned to
     [a] succeeds while a free block of [m + m / 16] bytes exists, [m] being
-    [max n 16 + a], and may fail with a smaller one that would fit.
+    [n + a], and may fail with a smaller one that would fit.
 
     The allocator's owner calls one function at a time. An exception inside a
     call, such as an asynchronous one where it allocates or polls, leaves
@@ -29,7 +29,7 @@ type t
 
 val create : base:int -> int -> t
 (** [create ~base n] is an allocator of the [n] addresses from [base] on, all
-    free. The smallest block it hands out is 16 bytes.
+    free.
 
     Raises [Invalid_argument] if [n < 0]. *)
 
@@ -40,14 +40,14 @@ val length : t -> int
 (** [length a] is the number of addresses [a] manages. *)
 
 val alloc : ?align:int -> ?below:int -> t -> int -> int option
-(** [alloc a n] is the first address of a new block of at least [n] bytes, a
-    multiple of [align] (defaults to [1]), or [None] as the fit bound allows.
-    With [below], the block ends at or below that address. A bound below the
-    range's end gives the first such block in address order, or [None] if no
-    free block holds it there, and that search walks the blocks. A bound at or
-    past the end bounds nothing.
+(** [alloc a n] is the first address of a new block of [n] bytes, a multiple of
+    [align] (defaults to [1]), or [None] as the fit bound allows. With [below],
+    the block ends at or below that address. A bound below the range's end gives
+    the first such block in address order, or [None] if no free block holds it
+    there, and that search walks the blocks. A bound at or past the end bounds
+    nothing.
 
-    Raises [Invalid_argument] if [n < 0] or [align <= 0]. *)
+    Raises [Invalid_argument] if [n <= 0] or [align <= 0]. *)
 
 val free : t -> int -> bool
 (** [free a x] frees the block {!alloc} returned at [x], and is [true] iff there

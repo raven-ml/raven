@@ -42,12 +42,13 @@ val largest_gap : int -> int -> (int * int) list -> int
 (** [largest_gap lo hi live] is the length of the longest run of addresses from
     [lo] up to [hi] that no [(address, length)] range of [live] covers. *)
 
-val fits : gap:int -> div:int -> int -> int -> bool
-(** [fits ~gap ~div n a] is [m + m / div <= gap] for [m = n + a], without
-    overflow. *)
+val fits : gap:int -> int -> int -> bool
+(** [fits ~gap n a] is whether the allocators' fit bound promises [n] addresses
+    aligned to [a] from a free range of [gap]: [m + m / 16 <= gap] for
+    [m = n + a], without overflow. *)
 
-val room : div:int -> int -> int
-(** [room ~div gap] is the largest [m] with [m + m / div <= gap]. *)
+val room : int -> int
+(** [room gap] is the largest [m] with [m + m / 16 <= gap]. *)
 
 val on_linux : bool
 (** [on_linux] is [true] iff this machine has [/sys/bus/pci]. *)

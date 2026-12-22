@@ -500,7 +500,7 @@ let free_unheld () =
 (* A new range of the process's own addresses that holds [n] bytes aligned
    to [align]. A process out of addresses has no room. *)
 let own_range ~align n =
-  let fits = 2 * (Int.max n 16 + align) in
+  let fits = 2 * (n + align) in
   let length = (Int.max !own_length fits + huge - 1) / huge * huge in
   let base =
     match region length with

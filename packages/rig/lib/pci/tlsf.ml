@@ -26,9 +26,6 @@ let second_bits = 4
 let classes = 1 lsl second_bits
 let levels = Sys.int_size
 
-(* The smallest block handed out: a smaller tail stays with its block. *)
-let min_block = 16
-
 type state = Taken | Free | Unlinked
 
 type block = {
@@ -229,8 +226,7 @@ let round_up n a = (n + a - 1) / a * a
 let take_from t ~align b req =
   let gap = round_up (t.base + b.start) align - t.base - b.start in
   let at = b.start + gap in
-  (* The tail above the request is free, unless smaller than a block. *)
-  let tail = b.size - gap - req >= min_block in
+  let tail = b.size > gap + req in
   let got = Some (t.base + at) in
   let ab = if gap = 0 then b else unlinked t.blocks at in
   let rest = if tail then unlinked t.blocks (at + req) else nil in
@@ -267,24 +263,25 @@ let first_below t ~align ~below req =
   walk t.bottom
 
 let alloc ?(align = 1) ?below t n =
-  if n < 0 then invalid_argf "Tlsf.alloc: %d bytes" n;
+  if n <= 0 then invalid_argf "Tlsf.alloc: %d bytes, expected more than 0" n;
   if align <= 0 then invalid_argf "Tlsf.alloc: align %d" align;
-  let req = Int.max min_block n in
-  (* A block of [req + align - 1] bytes holds the request wherever it starts.
-     None is larger than the range, and the sum could wrap past [max_int]. *)
-  if req > t.length - align + 1 then None
+  (* A block of [n + align - 1] bytes holds the request wherever it starts. None
+     is larger than the range, and the sum could wrap past [max_int]. *)
+  if n > t.length - align + 1 then None
   else
     match below with
-    | Some below when below < t.base + t.length ->
-        first_below t ~align ~below req
+    | Some below when below < t.base + t.length -> first_below t ~align ~below n
     | _ ->
-        let need = round_class (req + align - 1) in
+        (* The fit bound, with [m = n + align]: a size under 32 is a class of
+           its own, so [need] is [m - 1], and above, rounding adds less than
+           [m / 16]. *)
+        let need = round_class (n + align - 1) in
         (* Rounding wraps below 0 only for a range within 2^57 of [max_int]. *)
         if need < 0 then None
         else
           let f = first need in
           let b = suitable t f (second f need) in
-          if b == nil then None else take_from t ~align b req
+          if b == nil then None else take_from t ~align b n
 
 (* A free allocates nothing, so that a caller frees inside a section that
    must not allocate. *)

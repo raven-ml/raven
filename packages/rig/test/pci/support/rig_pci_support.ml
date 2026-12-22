@@ -59,19 +59,19 @@ let largest_gap lo hi live =
   in
   max gap (hi - at)
 
-let fits ~gap ~div n a =
+let fits ~gap n a =
   n <= gap
   && a <= gap - n
   &&
   let m = n + a in
-  m <= gap - (m / div)
+  m <= gap - (m / 16)
 
-(* [gap - gap / (div + 1)] is within a few of the answer. *)
-let room ~div gap =
-  let fits m = m <= gap - (m / div) in
+(* [gap - gap / 17] is within a few of the answer. *)
+let room gap =
+  let fits m = m <= gap - (m / 16) in
   let rec down m = if fits m then m else down (m - 1) in
   let rec up m = if fits (m + 1) then up (m + 1) else m in
-  up (down (gap - (gap / (div + 1))))
+  up (down (gap - (gap / 17)))
 
 let on_linux = Sys.file_exists "/sys/bus/pci/devices"
 
