@@ -2816,6 +2816,14 @@ let vmax u = snd (min_max u)
 let overflows u dt =
   Value.( < ) (vmin u) (Dtype.min dt) || Value.( < ) (Dtype.max dt) (vmax u)
 
+let uncast_int u =
+  match (u.op, u.src) with
+  | Op.Cast, [ x ]
+    when Dtype.is_int u.dtype && Dtype.is_int x.dtype
+         && not (overflows x u.dtype) ->
+      Some x
+  | _ -> None
+
 (* A node with no derived bounds reads as a weak integer's whole range, and
    arithmetic on it stays near that: a bound so far out is no knowledge of the
    value. *)

@@ -40,13 +40,8 @@ let parse_valid v =
    of. *)
 let rec below_casts ((e, side) as bound) =
   let c = match side with `Le c | `Ge c -> c in
-  match src e with
-  | [ x ]
-    when op e = Op.Cast
-         && Dtype.is_int (dtype x)
-         && (not (overflows x (dtype e)))
-         && exact (dtype x) [ `Int c ] ->
-      bound :: below_casts (x, side)
+  match uncast_int e with
+  | Some x when exact (dtype x) [ `Int c ] -> bound :: below_casts (x, side)
   | _ -> [ bound ]
 
 (* What the clause [v] states of integers: its {!parse_valid}, and where it

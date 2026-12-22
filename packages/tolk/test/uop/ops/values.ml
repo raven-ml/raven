@@ -948,6 +948,31 @@ let overflowing =
                rows));
     ]
 
+let uncast_ints =
+  group "uncast_int"
+    [
+      cases "is the integer whose every value a cast to an integer keeps"
+        ~id:(fun (what, _, _, _) -> what)
+        [
+          ("0 to 255 at uint8", weak_var "x" 0 255, Dtype.Uint8, true);
+          ("0 to 256 at uint8", weak_var "x" 0 256, Dtype.Uint8, false);
+          ("-1 to 3 at uint8", weak_var "x" (-1) 3, Dtype.Uint8, false);
+          ("-128 to 127 at int8", weak_var "x" (-128) 127, Dtype.Int8, true);
+          ("0 to 3 at float32", weak_var "x" 0 3, Dtype.Float32, false);
+          ("a float32 at int32", fvar ~dtype:Float32 "x", Dtype.Int32, false);
+        ]
+        (fun (_, x, dt, keeps) ->
+          equal (option bool)
+            (if keeps then Some true else None)
+            (Option.map (( == ) x) (Ops.uncast_int (Ops.cast x dt))));
+      cases "is None of a node that is no cast" ~id:fst
+        [
+          ("an operation", Ops.O.(weak_var "x" 0 3 + int 1));
+          ("a bitcast", Ops.bitcast (var ~dtype:Int8 "x" 0 10) Dtype.Uint8);
+        ]
+        (fun (_, u) -> equal bool true (Option.is_none (Ops.uncast_int u)));
+    ]
+
 let no_ints =
   group "fits_no_int"
     [
@@ -1411,6 +1436,7 @@ let groups =
     bounds_group;
     operand_bounds_group;
     overflowing;
+    uncast_ints;
     no_ints;
     exactness;
     exec_alu;

@@ -772,6 +772,11 @@ val operand_bounds : t -> t -> Dtype.value * Dtype.value
 val overflows : t -> Dtype.t -> bool
 (** [overflows u dt] is [true] iff [u]'s bounds reach outside [dt]'s. *)
 
+val uncast_int : t -> t option
+(** [uncast_int u] is the integer [x] that [u] casts to an integer type that
+    holds [x]'s bounds, so that [u] has [x]'s value. It is [None] of another
+    node. *)
+
 val fits_no_int : t -> bool
 (** [fits_no_int u] is [true] iff [u]'s bounds are known and neither
     {!Dtype.Int64} nor {!Dtype.Uint64} holds them: no machine integer can carry

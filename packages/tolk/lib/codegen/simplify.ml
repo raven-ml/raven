@@ -717,11 +717,7 @@ let load_collapse red =
    value, if [u] reads [r] by comparisons of its count with constants alone. *)
 let turns r u =
   let rec counts x =
-    x == r
-    || op x = Op.Cast
-       && Dtype.is_int (dtype x)
-       && (not (overflows (nth x 0) (dtype x)))
-       && counts (nth x 0)
+    x == r || Option.fold ~none:false ~some:counts (uncast_int x)
   in
   let turn x =
     match (op x, src x) with
