@@ -230,10 +230,7 @@ let emit_whole sink s ~close =
   done;
   if close then sink.close ()
 
-(* [cropped crop r s ~close sink] gives [sink] the subpath [s], closed if
-   [close], as [crop r] cuts it: [Path.crop] for an area, [Path.cut] for a
-   stroke. *)
-let cropped crop r s ~close sink =
+let path_of s ~close =
   let path = ref Path.empty in
   emit_whole
     {
@@ -245,189 +242,28 @@ let cropped crop r s ~close sink =
       close = (fun () -> path := Path.close !path);
     }
     s ~close;
+  !path
+
+(* [cropped crop r s ~close sink] gives [sink] the subpath [s], closed if
+   [close], as [crop r] cuts it: [Path.crop] for an area, [Path.cut] for a
+   stroke. *)
+let cropped crop r s ~close sink =
   Path.fold
     ~move:(fun () -> sink.move)
     ~line:(fun () -> sink.line)
     ~cubic:(fun () -> sink.cubic)
-    ~close:sink.close () (crop r !path)
+    ~close:sink.close ()
+    (crop r (path_of s ~close))
 
 let area m r q sink =
   iter_subs m (Path.crop ~m Instances.far q) (fun s ->
       if all_inside r s then emit_whole sink s ~close:true
       else cropped Path.crop r s ~close:true sink)
 
-(* Dashed outlines cut to a box: the pieces of a polyline within it, each a run
-   of commands with the length along the subpath before it. *)
-
-(* Polygons: vertices, each with the edge that arrives at it from the previous
-   one: a line, or a cubic through two control points. *)
-type poly = {
-  mutable px : float array;
-  mutable py : float array;
-  mutable cubic : bool array;
-  mutable c : float array;  (** Four control coordinates per vertex. *)
-  mutable n : int;
-}
-
-let poly () =
-  {
-    px = Array.make 16 0.;
-    py = Array.make 16 0.;
-    cubic = Array.make 16 false;
-    c = Array.make 64 0.;
-    n = 0;
-  }
-
-let vertex p ?(c = [||]) x y =
-  if p.n = Array.length p.px then begin
-    let k = p.n in
-    p.px <- Array.append p.px (Array.make k 0.);
-    p.py <- Array.append p.py (Array.make k 0.);
-    p.cubic <- Array.append p.cubic (Array.make k false);
-    p.c <- Array.append p.c (Array.make (4 * k) 0.)
-  end;
-  p.px.(p.n) <- x;
-  p.py.(p.n) <- y;
-  p.cubic.(p.n) <- Array.length c = 4;
-  if Array.length c = 4 then Array.blit c 0 p.c (4 * p.n) 4;
-  p.n <- p.n + 1
-
 let flatness = 0.0005
 
-(* [chords x0 y0 x1 y1 x2 y2 x3 y3 f] calls [f] on the end of each chord of the
-   cubic within [flatness] of it, as [Path.flatten] cuts it. *)
-let chords x0 y0 x1 y1 x2 y2 x3 y3 f =
-  let dd ax ay bx by cx cy =
-    Float.hypot (ax -. (2. *. bx) +. cx) (ay -. (2. *. by) +. cy)
-  in
-  let d = Float.max (dd x0 y0 x1 y1 x2 y2) (dd x1 y1 x2 y2 x3 y3) in
-  let k = Float.ceil (Float.sqrt (0.75 *. d /. flatness)) in
-  let n =
-    if Float.is_nan k then 1
-    else int_of_float (Float.min 65536. (Float.max 1. k))
-  in
-  let at t a b c d =
-    let u = 1. -. t in
-    (u *. u *. u *. a)
-    +. (3. *. u *. u *. t *. b)
-    +. (3. *. u *. t *. t *. c)
-    +. (t *. t *. t *. d)
-  in
-  for i = 1 to n - 1 do
-    let t = float i /. float n in
-    f (at t x0 x1 x2 x3) (at t y0 y1 y2 y3)
-  done;
-  f x3 y3
-
-(* [polygon r s p] sets [p] to the polygon of [s], its curves that do not lie
-   within [r] flattened. *)
-let polygon r s p =
-  p.n <- 0;
-  vertex p s.xs.(0) s.ys.(0);
-  let i = ref 1 in
-  for k = 0 to s.nk - 1 do
-    if Bytes.get s.kinds k = 'L' then begin
-      vertex p s.xs.(!i) s.ys.(!i);
-      incr i
-    end
-    else begin
-      let j = !i in
-      let x0 = s.xs.(j - 1) and y0 = s.ys.(j - 1) in
-      if
-        inside r s.xs.(j) s.ys.(j)
-        && inside r s.xs.(j + 1) s.ys.(j + 1)
-        && inside r s.xs.(j + 2) s.ys.(j + 2)
-        && inside r x0 y0
-      then
-        vertex p
-          ~c:[| s.xs.(j); s.ys.(j); s.xs.(j + 1); s.ys.(j + 1) |]
-          s.xs.(j + 2)
-          s.ys.(j + 2)
-      else
-        chords x0 y0 s.xs.(j) s.ys.(j)
-          s.xs.(j + 1)
-          s.ys.(j + 1)
-          s.xs.(j + 2)
-          s.ys.(j + 2)
-          (fun x y -> vertex p x y);
-      i := !i + 3
-    end
-  done
-
-let length out x0 y0 x1 y1 =
-  match out with
-  | None -> Float.hypot (x1 -. x0) (y1 -. y0)
-  | Some (o : Affine.t) ->
-      let dx = x1 -. x0 and dy = y1 -. y0 in
-      Float.hypot ((o.xx *. dx) +. (o.xy *. dy)) ((o.yx *. dx) +. (o.yy *. dy))
-
-(* [dashes out r s ~piece sink] gives [sink] the pieces of [s] within [r], each
-   preceded by [piece] of the length before it, measured in [out]'s
-   coordinates. *)
-let dashes out r s ~piece sink =
-  let p = poly () in
-  polygon r s p;
-  if s.closed then vertex p p.px.(0) p.py.(0);
-  let dist = ref 0. and open_ = ref false in
-  let start d x y =
-    if not !open_ then begin
-      piece d;
-      sink.move x y;
-      open_ := true
-    end
-  in
-  for i = 1 to p.n - 1 do
-    let ax = p.px.(i - 1) and ay = p.py.(i - 1) in
-    let bx = p.px.(i) and by = p.py.(i) in
-    if p.cubic.(i) then begin
-      let c = p.c and k = 4 * i in
-      start !dist ax ay;
-      sink.cubic c.(k) c.(k + 1) c.(k + 2) c.(k + 3) bx by;
-      let px = ref ax and py = ref ay in
-      chords ax ay c.(k)
-        c.(k + 1)
-        c.(k + 2)
-        c.(k + 3)
-        bx by
-        (fun x y ->
-          dist := !dist +. length out !px !py x y;
-          px := x;
-          py := y)
-    end
-    else begin
-      let ex = bx -. ax and ey = by -. ay in
-      let t0 = ref 0. and t1 = ref 1. in
-      (* Touching the box, along an edge or at a corner, counts as meeting it,
-         as it would not: nothing paints along a line or at a point. *)
-      let edge q d =
-        if q = 0. then (if d < 0. then t1 := -1.)
-        else
-          let t = d /. q in
-          if q < 0. then (if t > !t0 then t0 := t) else if t < !t1 then t1 := t
-      in
-      edge (-.ex) (ax -. Box2.minx r);
-      edge ex (Box2.maxx r -. ax);
-      edge (-.ey) (ay -. Box2.miny r);
-      edge ey (Box2.maxy r -. ay);
-      let len = length out ax ay bx by in
-      if !t0 > !t1 then open_ := false
-      else begin
-        if !t0 > 0. then open_ := false;
-        start (!dist +. (!t0 *. len)) (ax +. (!t0 *. ex)) (ay +. (!t0 *. ey));
-        (* The end exactly, where it is kept, so that a closed subpath returns
-           to its start. *)
-        if !t1 = 1. then sink.line bx by
-        else begin
-          sink.line (ax +. (!t1 *. ex)) (ay +. (!t1 *. ey));
-          open_ := false
-        end
-      end;
-      dist := !dist +. len
-    end
-  done
-
-let outline ?out m r ~points ~dashed q ~piece sink =
-  let sink = mapped out sink in
+let outline ?out m r ~box ~reach ~points ~dashed q ~piece raw =
+  let sink = mapped out raw in
   iter_subs m (Path.cut ~m Instances.far q) (fun s ->
       if is_point s then
         begin if points && inside r s.xs.(0) s.ys.(0) then begin
@@ -445,7 +281,17 @@ let outline ?out m r ~points ~dashed q ~piece sink =
         piece 0.;
         emit_whole sink s ~close:s.closed
       end
-      else if dashed then dashes out r s ~piece sink
+      else if dashed then
+        (* In the pen's coordinates, where its dashes are measured. *)
+        let out = Option.value out ~default:Affine.id in
+        Path.near ~tolerance:flatness
+          ~m:(Option.value (Affine.invert out) ~default:Affine.id)
+          box ~reach ~along:reach
+          ~start:(fun l x y ->
+            piece l;
+            raw.move x y)
+          ~line:raw.line ~stop:ignore
+          (Path.transform out (path_of s ~close:s.closed))
       else begin
         piece 0.;
         cropped Path.cut r s ~close:s.closed sink
@@ -719,10 +565,10 @@ let stroke t b ctx s color path =
   | out ->
       let out = Option.join out in
       let dashed = is_dashed ctx.d pen in
-      let reach = Stroke.reach s *. (ctx.pen *. Affine.stretch ctx.m) in
+      let reach = limit (Stroke.reach s *. (ctx.pen *. Affine.stretch ctx.m)) in
       let cut = grown ctx.cut reach in
       t.stroke b ctx { style = s; pen; frame; dashed } color (fun ~piece sink ->
-          outline ?out ctx.m cut
+          outline ?out ctx.m cut ~box:ctx.cut ~reach
             ~points:(Stroke.cap s <> `Square)
             ~dashed path ~piece sink)
 

@@ -1064,6 +1064,167 @@ let polyline_copies () =
   ys.(1) <- 10.;
   equal segs_exact [ M (0., 0.); L (1., 1.); L (2., 0.) ] (segs p)
 
+(* Near a box *)
+
+(* A polyline, open or closed, a map that keeps angles, a box, and the reach and
+   length along of a pen. *)
+let gen_near =
+  let open Gen in
+  let+ pts = list ~size:(int_range 2 5) (gen_point 100.)
+  and+ closed = bool
+  and+ k = float_range 0.25 4.
+  and+ turn = float_range 0. 6.3
+  and+ w = float_range 1. 60.
+  and+ h = float_range 1. 60.
+  and+ reach = float_range 0.1 60.
+  and+ along = float_range 0. 20. in
+  (pts, closed, Affine.(scale k k * rotate turn), Box2.v 0. 0. w h, reach, along)
+
+(* Law: [near] gives points of the path at their length along it, and gives the
+   points of each segment that passes within the reach of the box which lie
+   beside the box, or within the length along of such a point or of an end
+   within the reach. *)
+let near_law (pts, closed, m, b, reach, along) =
+  let pts = if closed then pts @ [ List.hd pts ] else pts in
+  let p =
+    match pts with
+    | [] -> Path.empty
+    | (x, y) :: rest ->
+        let p =
+          List.fold_left
+            (fun p (x, y) -> Path.line_to (pt x y) p)
+            (Path.move_to (pt x y) Path.empty)
+            (if closed then
+               List.filteri (fun i _ -> i < List.length rest - 1) rest
+             else rest)
+        in
+        if closed then Path.close p else p
+  in
+  (* The straight pieces given: each its ends, with their lengths. *)
+  let pieces = ref [] and cur = ref (0., 0., 0.) in
+  Path.near ~tolerance:0.1 ~m b ~reach ~along
+    ~start:(fun l x y -> cur := (l, x, y))
+    ~line:(fun x y ->
+      let l, x0, y0 = !cur in
+      let next = (l +. Float.hypot (x -. x0) (y -. y0), x, y) in
+      pieces := (!cur, next) :: !pieces;
+      cur := next)
+    ~stop:ignore p;
+  let at (l0, x0, y0) (l1, x1, y1) l =
+    let t = if l1 > l0 then (l -. l0) /. (l1 -. l0) else 0. in
+    (x0 +. (t *. (x1 -. x0)), y0 +. (t *. (y1 -. y0)))
+  in
+  let close (x, y) (x', y') = Float.hypot (x -. x') (y -. y') < 1e-6 in
+  let given l q =
+    List.exists
+      (fun (((l0, _, _) as e0), ((l1, _, _) as e1)) ->
+        l0 -. 1e-9 <= l && l <= l1 +. 1e-9 && close q (at e0 e1 l))
+      !pieces
+  in
+  let distance (x, y) =
+    let q = P2.transform m (pt x y) in
+    let off v lo hi = Float.max 0. (Float.max (lo -. v) (v -. hi)) in
+    Float.hypot
+      (off (P2.x q) (Box2.minx b) (Box2.maxx b))
+      (off (P2.y q) (Box2.miny b) (Box2.maxy b))
+  in
+  let inv = Option.get (Affine.invert m) in
+  let corners =
+    List.map
+      (fun (x, y) -> P2.transform inv (pt x y))
+      [
+        (Box2.minx b, Box2.miny b);
+        (Box2.maxx b, Box2.miny b);
+        (Box2.maxx b, Box2.maxy b);
+        (Box2.minx b, Box2.maxy b);
+      ]
+  in
+  let total = ref 0. and samples = 64 in
+  let segment (ax, ay) (bx, by) =
+    let len = Float.hypot (bx -. ax) (by -. ay) in
+    let e0 = (!total, ax, ay) and e1 = (!total +. len, bx, by) in
+    let point k = len *. Float.of_int k /. Float.of_int samples in
+    let q k = at e0 e1 (!total +. point k) in
+    let reached =
+      len > 0.
+      && List.exists
+           (fun k -> distance (q k) < reach -. 1e-6)
+           (List.init (samples + 1) Fun.id)
+    in
+    cover "a segment beyond the reach" (not reached);
+    if reached then begin
+      let ts =
+        List.map
+          (fun c ->
+            (((P2.x c -. ax) *. (bx -. ax)) +. ((P2.y c -. ay) *. (by -. ay)))
+            /. len)
+          corners
+      in
+      let lo = List.fold_left Float.min infinity ts -. along
+      and hi = List.fold_left Float.max neg_infinity ts +. along in
+      let starts = distance (ax, ay) < reach -. 1e-6
+      and ends = distance (bx, by) < reach -. 1e-6 in
+      cover "an end apart from the part beside the box"
+        ((starts && along < lo) || (ends && hi < len -. along));
+      cover "a segment cut on both sides" (lo > 0. && hi < len);
+      let needed k =
+        let t = point k in
+        (lo +. 1e-6 <= t && t <= hi -. 1e-6)
+        || (starts && t <= along -. 1e-6)
+        || (ends && t >= len -. along +. 1e-6)
+      in
+      let missed k = needed k && not (given (!total +. point k) (q k)) in
+      equal ~msg:"lengths of needed points not given" (list float_eq) []
+        (List.filter missed (List.init (samples + 1) Fun.id)
+        |> List.map (fun k -> !total +. point k))
+    end;
+    total := !total +. len;
+    (e0, e1)
+  in
+  let rec segments = function
+    | a :: (b :: _ as rest) ->
+        let s = segment a b in
+        s :: segments rest
+    | _ -> []
+  in
+  let all = segments pts in
+  let astray (l, x, y) =
+    let on (((l0, _, _) as e0), ((l1, _, _) as e1)) =
+      l0 -. 1e-6 <= l && l <= l1 +. 1e-6 && close (x, y) (at e0 e1 l)
+    in
+    not (List.exists on all)
+  in
+  equal ~msg:"points given that are not the path's at their length"
+    (list (triple float_eq float_eq float_eq))
+    []
+    (List.filter astray (List.concat_map (fun (e0, e1) -> [ e0; e1 ]) !pieces))
+
+let near_box =
+  group "near"
+    [
+      prop "near gives what a dashed pen shows in the box, at its length"
+        gen_near near_law;
+      cases "a piece starts at its length, and says if its subpath ends"
+        ~id:(fun (n, _, _) -> n)
+        [
+          (* It enters 2 before the box, turns inside it and leaves 2 after. *)
+          ( "a corner within the box",
+            Path.polyline [| -20.; 5.; 5. |] [| 5.; 5.; 40. |],
+            [ "start 18 -2 5"; "line 5 5"; "line 5 12"; "stop false" ] );
+          ( "an end within the box",
+            Path.polyline [| -20.; 5. |] [| 5.; 5. |],
+            [ "start 18 -2 5"; "line 5 5"; "stop true" ] );
+          ("beyond the reach", Path.polyline [| -20.; 50. |] [| 12.; 12. |], []);
+        ]
+        (fun (_, p, expected) ->
+          let calls = ref [] in
+          let note fmt = Printf.ksprintf (fun s -> calls := s :: !calls) fmt in
+          Path.near ~tolerance:0.1 ~m:Affine.id (Box2.v 0. 0. 10. 10.) ~reach:1.
+            ~along:2. ~start:(note "start %g %g %g") ~line:(note "line %g %g")
+            ~stop:(note "stop %b") p;
+          equal (list string) expected (List.rev !calls));
+    ]
+
 (* Sizes from a thousandth to a thousand. *)
 let gen_size = Gen.map (fun e -> 10. ** e) (Gen.float_range (-3.) 3.)
 
@@ -1502,6 +1663,7 @@ let () =
          types;
          building;
          cropping;
+         near_box;
          shapes;
          gaps;
          flattening;

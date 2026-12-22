@@ -115,6 +115,34 @@ val cut : ?m:Affine.t -> Box2.t -> t -> t
     subpath's pieces beyond it drawing ink only as near [b] as the pen
     reaches. *)
 
+val near :
+  tolerance:float ->
+  m:Affine.t ->
+  Box2.t ->
+  reach:float ->
+  along:float ->
+  start:(float -> float -> float -> unit) ->
+  line:(float -> float -> unit) ->
+  stop:(bool -> unit) ->
+  t ->
+  unit
+(** [near ~tolerance ~m b ~reach ~along ~start ~line ~stop p] gives the pieces
+    of [p], flattened within [tolerance] ({!flatten}), that a dashed stroke
+    needs to draw what it shows in [b], [p] being mapped by [m]. The pen reaches
+    at most [reach] beyond [p], after [m]. A straight segment within that reach
+    shows in [b] the dashes beside [b], which the segment's normals through [b]
+    bound, those whose caps reach there, at most [along] farther along it, and
+    the joins at its ends. So it keeps its part beside [b] and what lies at each
+    end within the reach, longer by [along], a length in the coordinates of [p].
+    The others keep nothing.
+
+    [start l x y] starts a piece at [(x, y)], at the length [l] along its
+    subpath, [line x y] continues it, and [stop e] ends it, [e] being [true] iff
+    it ends where the subpath does. If [m] has no inverse, there are none.
+
+    Raises [Invalid_argument] if [b] grown by [reach] is not finite, or if
+    [tolerance] is not positive. *)
+
 (** {1:shapes Shapes} *)
 
 val rect : Box2.t -> t

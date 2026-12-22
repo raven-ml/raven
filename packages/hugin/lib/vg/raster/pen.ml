@@ -20,8 +20,6 @@ open Hugin_vg_instances
 type t = {
   cover : Cover.t;
   m : Affine.t;  (** From the stroke's coordinates to the device. *)
-  inv : Affine.t;
-      (** Its inverse; strokes are drawn only under maps that have one. *)
   hw : float;  (** Half the line width. *)
   cap : Stroke.cap;
   join : Stroke.join;
@@ -31,17 +29,8 @@ type t = {
           coordinates. *)
   step : float;  (** The largest angle of an arc's chord within [tol]. *)
   reach : float;  (** How far the pen paints from the path, in pixels. *)
-  pt : float array;
-      (** A point [crossing] or [far_arc] finds, or a vector [unit] does. *)
-  wx0 : float;
-      (** The window grown by the reach of the pen: what lies outside it paints
-          nothing visible. *)
-  wy0 : float;
-  wx1 : float;
-  wy1 : float;
-  page : float array;
-      (** The window itself, [[|x0; y0; x1; y1|]]: where a dash's ink must lie
-          to show. *)
+  pt : float array;  (** A point [far_arc] finds, or a vector [unit] does. *)
+  page : Box2.t;  (** The window, in pixels. *)
   cur : float array;  (** The outline's first and last device points. *)
 }
 
@@ -59,7 +48,6 @@ let create cover (clip : Surface.clip) m k s =
   {
     cover;
     m;
-    inv = Option.value (Affine.invert m) ~default:Affine.id;
     hw;
     cap = Stroke.cap s;
     join = Stroke.join s;
@@ -68,11 +56,10 @@ let create cover (clip : Surface.clip) m k s =
     step = (if r <= 0.1 then Float.pi /. 2. else chord_angle r);
     reach;
     pt = Array.make 2 0.;
-    wx0 = float clip.x0 -. reach;
-    wy0 = float clip.y0 -. reach;
-    wx1 = float clip.x1 +. reach;
-    wy1 = float clip.y1 +. reach;
-    page = [| float clip.x0; float clip.y0; float clip.x1; float clip.y1 |];
+    page =
+      Box2.v (float clip.x0) (float clip.y0)
+        (float (clip.x1 - clip.x0))
+        (float (clip.y1 - clip.y0));
     cur = Array.make 4 0.;
   }
 
@@ -124,10 +111,10 @@ let far_arc p x y nx ny sweep n =
     let k = 1. /. Float.cos h in
     let tx = x +. (k *. (p.pt.(0) -. x)) and ty = y +. (k *. (p.pt.(1) -. y)) in
     let cx = dev_x p tx ty and cy = dev_y p tx ty in
-    Float.max ax (Float.max bx cx) < page.(0)
-    || Float.min ax (Float.min bx cx) > page.(2)
-    || Float.max ay (Float.max by cy) < page.(1)
-    || Float.min ay (Float.min by cy) > page.(3)
+    Float.max ax (Float.max bx cx) < Box2.minx page
+    || Float.min ax (Float.min bx cx) > Box2.maxx page
+    || Float.max ay (Float.max by cy) < Box2.miny page
+    || Float.min ay (Float.min by cy) > Box2.maxy page
   in
   (* Indices past 2{^53} are whole floats further apart than 1: a span with no
      index between its ends is one chord. *)
@@ -240,7 +227,7 @@ let cap p x y dx dy =
 (* [polyline p xs ys n ~closed ~dx ~dy] strokes the subpath of the [n] points of
    [xs] and [ys], no two consecutive ones equal. A single point has the
    direction [(dx, dy)], or none if both are [0.]. *)
-let polyline p xs ys n ~closed ~dx ~dy =
+let polyline p xs ys n ~closed ~starts ~ends ~dx ~dy =
   if n = 1 then begin
     let x = xs.(0) and y = ys.(0) in
     match p.cap with
@@ -294,7 +281,9 @@ let polyline p xs ys n ~closed ~dx ~dy =
     end
     else begin
       line_to p (xs.(n - 1) -. (uy.(l) *. hw)) (ys.(n - 1) +. (ux.(l) *. hw));
-      cap p xs.(n - 1) ys.(n - 1) ux.(l) uy.(l)
+      if ends then cap p xs.(n - 1) ys.(n - 1) ux.(l) uy.(l)
+      else
+        line_to p (xs.(n - 1) +. (uy.(l) *. hw)) (ys.(n - 1) -. (ux.(l) *. hw))
     end;
     for i = l downto 1 do
       line_to p (xs.(i) +. (uy.(i) *. hw)) (ys.(i) -. (ux.(i) *. hw));
@@ -318,7 +307,7 @@ let polyline p xs ys n ~closed ~dx ~dy =
     end
     else begin
       line_to p (xs.(0) +. (uy.(0) *. hw)) (ys.(0) -. (ux.(0) *. hw));
-      cap p xs.(0) ys.(0) (-.ux.(0)) (-.uy.(0))
+      if starts then cap p xs.(0) ys.(0) (-.ux.(0)) (-.uy.(0))
     end;
     close p
   end
@@ -461,54 +450,20 @@ let restart d =
 
 let is_dash d = d.index land 1 = 0
 
-(* [back_to_end d] is how far back from where [d] stands the last dash ended,
-   and [ended d] that dash's length. *)
-let back_to_end d =
-  let n = Array.length d.pattern and i = d.index in
-  let used = d.pattern.(i) -. d.rest in
-  if i land 1 = 1 then used else used +. d.pattern.((i + n - 1) mod n)
-
-let ended d =
-  let n = Array.length d.pattern and i = d.index in
-  d.pattern.(if i land 1 = 1 then i - 1 else (i + n - 2) mod n)
-
-(* [on_to_start d] is how far on from where [d] stands the next dash starts, and
-   [starting d] that dash's length. *)
-let on_to_start d =
-  let n = Array.length d.pattern and i = d.index in
-  if i land 1 = 1 then d.rest else d.rest +. d.pattern.((i + 1) mod n)
-
-let starting d =
-  let n = Array.length d.pattern and i = d.index in
-  d.pattern.(if i land 1 = 1 then (i + 1) mod n else (i + 2) mod n)
-
 (* Subpaths *)
 
 type subpaths = {
   pen : t;
   dashes : dashes option;
   raw : points;  (** The subpath being flattened. *)
-  piece : points;
-      (** The dash being cut: its ends, the vertices it passes and where its
-          segment crosses the grown window. A dash in progress always holds its
-          start here, so that a piece ended mid-dash is never its caps alone. *)
+  piece : points;  (** The dash being cut. *)
   spine : points;
       (** The points of the subpath that stripping it keeps: dashes are cut from
           the polyline of these alone. *)
   kept : points;
-  last : float array;  (** The direction of the last segment dashed. *)
-  drift : float array;
-      (** The magnitudes of the steps that moved the pattern along the subpath,
-          summed. Each step rounds a few operations on values within twice its
-          magnitude, so the phase is exact to within a few [epsilon_float] times
-          this. *)
-  walked : float array;
-      (** How far the walk of a segment has gone, along it from the point where
-          its device line crosses the page's middle, then the origin and
-          position of the run it left. *)
 }
 
-let stroke_points s pts ~closed ~ends ~dx ~dy =
+let stroke_points s pts ~closed ~dash:ends ~starts ~stops ~dx ~dy =
   let p = s.pen in
   let ddx, ddy = strip p pts s.kept ~closed ~ends in
   if closed && s.kept.n < 3 then unstripped pts s.kept;
@@ -520,277 +475,90 @@ let stroke_points s pts ~closed ~ends ~dx ~dy =
   in
   polyline p s.kept.xs s.kept.ys s.kept.n
     ~closed:(closed && s.kept.n > 1)
-    ~dx ~dy
+    ~starts ~ends:stops ~dx ~dy
 
-let flush_piece s ~dx ~dy =
-  if s.piece.n > 0 then begin
-    stroke_points s s.piece ~closed:false ~ends:true ~dx ~dy;
-    s.piece.n <- 0
-  end
-
-(* [crossing p ~x v sx sy tx ty] sets [p.pt] to the point of the segment from
-   the device point [(sx, sy)] to [(tx, ty)] on the line [x = v] if [x], and [y
-   = v] otherwise, mapped back to the stroke's coordinates: its other device
-   coordinate is measured from the end nearer it, as [Cover] cuts its edges. *)
-let crossing p ~x v sx sy tx ty =
-  let dx = if x then v else Cover.at v sy ty sx tx in
-  let dy = if x then Cover.at v sx tx sy ty else v in
-  let i = p.inv in
-  p.pt.(0) <- (i.xx *. dx) +. (i.xy *. dy) +. i.x0;
-  p.pt.(1) <- (i.yx *. dx) +. (i.yy *. dy) +. i.y0
-
-(* [lone s ox oy ux uy a b] strokes, as a piece of its own, the part from [a] to
-   [b] of the line from [(ox, oy)] along [(ux, uy)]. *)
-let[@inline] lone s ox oy ux uy a b =
-  push s.piece (ox +. (ux *. a)) (oy +. (uy *. a));
-  push s.piece (ox +. (ux *. b)) (oy +. (uy *. b));
-  flush_piece s ~dx:ux ~dy:uy
-
-(* The walk of a segment's dashes is a sequence of runs along it, each walked
-   from an origin near it, so that its points keep the precision of their place:
-   positions in a run are measured from its origin, and runs are placed by their
-   distance along the segment from the point [z] where its device line crosses
-   the page's middle ([s.walked] holds how far from [z] the walk has gone, then
-   the origin and position it left the last run at). Between runs, the pattern
-   advances by the length skipped. *)
-
-(* [skip s d ~page ~ux ~uy ~gap nx ny nl] moves the walk on by [gap], not
-   walked, to the position [nl] from the origin [(nx, ny)]. A dash in progress
-   ends at its own end, and one in progress where the walk resumes starts at its
-   own start, so that every piece is a dash of the pattern, with its caps: a
-   dash across the whole gap stays one piece. Of the dashes wholly within the
-   gap, ends included, only a cap can reach the page, and with caps that reach
-   along the line the one that reaches nearest is drawn: the last to end if the
-   page lies ahead, the first to start if it lies behind. The caps of the others
-   reach less far onto it. *)
-let[@inline] skip s d ~page ~ux ~uy ~gap nx ny nl =
-  let ox = s.walked.(1) and oy = s.walked.(2) and l = s.walked.(3) in
-  let caps = match s.pen.cap with `Butt -> false | `Round | `Square -> true in
-  let across = is_dash d && d.rest > gap in
-  if is_dash d && not across then begin
-    let e = l +. d.rest in
-    push s.piece (ox +. (ux *. e)) (oy +. (uy *. e))
-  end;
-  if not across then flush_piece s ~dx:ux ~dy:uy;
-  if caps && page = `Behind then begin
-    let on = on_to_start d and len = starting d in
-    if on +. len <= gap then lone s ox oy ux uy (l +. on) (l +. on +. len)
-  end;
-  advance d gap;
-  if caps && page = `Ahead then begin
-    let back = back_to_end d and len = ended d in
-    if back +. len < gap then lone s nx ny ux uy (nl -. back -. len) (nl -. back)
-  end;
-  if is_dash d && not across then begin
-    let a = nl -. (d.pattern.(d.index) -. d.rest) in
-    push s.piece (nx +. (ux *. a)) (ny +. (uy *. a))
-  end;
-  s.drift.(0) <- s.drift.(0) +. gap +. Float.abs nl;
-  s.walked.(0) <- s.walked.(0) +. gap
-
-(* [run s d ~ox ~oy ~zo ~l0 ~l1 ~ux ~uy ~hi] walks the dashes from [l0] to [l1]
-   along the segment from the origin [(ox, oy)], which lies [zo] from [z],
-   skipping first to its start what the walk has not reached; [hi] is the end of
-   the page's run, from [z]. A run the walk has gone past is left out. The piece
-   of a dash still in progress at its end stays open, with no point there: what
-   walks on gives its next one, so that stripping a piece moves none of its
-   dash's ends to a run's edge. *)
-let[@inline] run s d ~ox ~oy ~zo ~l0 ~l1 ~ux ~uy ~hi =
-  let cur = s.walked.(0) in
-  if cur <= zo +. l1 then begin
-    (* A run that the walk has reached goes on from there, with no skip, so that
-       its piece runs on across the two. *)
-    let l0 =
-      if cur < zo +. l0 then begin
-        let gap = zo +. l0 -. cur in
-        let page = if hi <= cur then `Behind else `Ahead in
-        skip s d ~page ~ux ~uy ~gap ox oy l0;
-        l0
-      end
-      else Float.min l1 (cur -. zo)
-    in
-    s.walked.(0) <- zo +. l1;
-    s.walked.(1) <- ox;
-    s.walked.(2) <- oy;
-    s.walked.(3) <- l1;
-    let pos = ref l0 and continue = ref true in
-    while !continue do
-      s.drift.(0) <- s.drift.(0) +. Float.abs !pos;
-      if is_dash d && s.piece.n = 0 then
-        push s.piece (ox +. (ux *. !pos)) (oy +. (uy *. !pos));
-      if !pos +. d.rest <= l1 then begin
-        pos := !pos +. d.rest;
-        if is_dash d then begin
-          push s.piece (ox +. (ux *. !pos)) (oy +. (uy *. !pos));
-          flush_piece s ~dx:ux ~dy:uy
-        end;
-        next d
-      end
-      else begin
-        d.rest <- d.rest -. (l1 -. !pos);
-        continue := false
-      end
-    done
-  end
-
-(* How many periods of its pattern a pen's half width may span for the walk to
-   take every dash whose cap reaches the page. *)
-let cap_periods = 16.
-
-(* [dash_segment s d ax ay bx by] cuts into dashes the segment from [(ax, ay)]
-   to [(bx, by)], walking only the parts that can put ink on the page.
-
-   A dash's ink is the band of its path out to half the pen's width, its caps at
-   its ends and the joins where it passes a vertex. A point of the band at arc
-   length [t] shows only if [t] lies within the page's projection onto the
-   segment, and a cap reaches no farther along it than the pen's half width. So
-   the walk covers the page's projection, grown by a pixel to absorb rounding
-   and by that half width where caps reach along the line, and a pixel at each
-   end of the segment that lies within the pen's reach of the page, where its
-   joins are; it skips the rest. Every dash whose cap reaches the page is drawn,
-   since where the edges of two caps cross a pixel their coverages add, so that
-   a cap within a nearer one still shows there. A pen wider than [cap_periods]
-   periods of its pattern instead grows the walk by a pixel alone: of the dashes
-   it skips, only the one whose cap reaches nearest the page is drawn, on each
-   side, which covers the others but for those sums. The cost is the page's
-   extent and the segment's ends in dashes, and at most [cap_periods] periods
-   each way. A pattern whose period, along the segment, is below a thousandth of
-   a pixel is drawn solid there. *)
-let dash_segment s d ax ay bx by =
+(* [dash_piece s d] is the functions that draw the dashes of the pieces of a
+   subpath [Path.near] gives them. An end of a dash is an end of the pattern or
+   of the subpath, which has a cap, or one of the piece, off the page, which has
+   none. *)
+let dash_piece s d =
   let p = s.pen in
-  (* Halved, so that a segment longer than the floats keeps its direction. *)
-  let hx = (0.5 *. bx) -. (0.5 *. ax) and hy = (0.5 *. by) -. (0.5 *. ay) in
-  let half = Float.hypot hx hy in
-  let len = 2. *. half in
-  if len > 0. then begin
-    s.drift.(0) <- s.drift.(0) +. len;
-    let ux = hx /. half and uy = hy /. half in
-    s.last.(0) <- ux;
-    s.last.(1) <- uy;
-    (* A pixel along the segment, in the stroke's coordinates. *)
-    let m = p.m in
-    let px_len =
-      Float.hypot ((m.xx *. ux) +. (m.xy *. uy)) ((m.yx *. ux) +. (m.yy *. uy))
-    in
-    let dd = 1. /. px_len in
-    let sx = dev_x p ax ay and sy = dev_y p ax ay in
-    let tx = dev_x p bx by and ty = dev_y p bx by in
-    (* Where the segment enters and leaves the grown window, by Liang and
-       Barsky: the last of its entries and the first of its exits along it. *)
-    let px = ref ax and py = ref ay and qx = ref bx and qy = ref by in
-    let missed = ref false in
-    for k = 0 to 1 do
-      let x = k = 0 in
-      let a = if x then sx else sy and b = if x then tx else ty in
-      let lo = if x then p.wx0 else p.wy0 and hi = if x then p.wx1 else p.wy1 in
-      if a = b then (if a < lo || a > hi then missed := true)
-      else begin
-        if (a < b && a < lo) || (a > b && a > hi) then begin
-          crossing p ~x (if a < b then lo else hi) sx sy tx ty;
-          let ex = p.pt.(0) and ey = p.pt.(1) in
-          if ((ex -. !px) *. ux) +. ((ey -. !py) *. uy) > 0. then begin
-            px := ex;
-            py := ey
-          end
-        end;
-        if (a < b && b > hi) || (a > b && b < lo) then begin
-          crossing p ~x (if a < b then hi else lo) sx sy tx ty;
-          let lx = p.pt.(0) and ly = p.pt.(1) in
-          if ((lx -. !qx) *. ux) +. ((ly -. !qy) *. uy) < 0. then begin
-            qx := lx;
-            qy := ly
-          end
-        end
-      end
-    done;
-    let px = !px and py = !py and qx = !qx and qy = !qy in
-    let starts = px = ax && py = ay and ends = qx = bx && qy = by in
-    if !missed || not (((qx -. px) *. ux) +. ((qy -. py) *. uy) > 0.) then begin
-      flush_piece s ~dx:ux ~dy:uy;
-      advance d len
+  let x = ref 0. and y = ref 0. and ux = ref 0. and uy = ref 0. in
+  let starts = ref true and far = ref 0. in
+  let flush stops =
+    if s.piece.n > 0 then
+      stroke_points s s.piece ~closed:false ~dash:true ~starts:!starts ~stops
+        ~dx:!ux ~dy:!uy;
+    s.piece.n <- 0;
+    starts := true
+  in
+  let start l x0 y0 =
+    restart d;
+    advance d l;
+    far := Float.abs d.offset +. l;
+    x := x0;
+    y := y0;
+    if is_dash d then begin
+      starts := l = 0.;
+      push s.piece x0 y0
     end
-    else if d.period *. px_len < 0.001 then begin
-      (* Solid: the piece in progress goes on through it. *)
-      if s.piece.n = 0 then push s.piece px py;
-      push s.piece qx qy;
-      advance d len;
-      if not ends then flush_piece s ~dx:ux ~dy:uy
-    end
-    else begin
-      (* A dash ended where the segment starts. *)
-      if not (is_dash d) then flush_piece s ~dx:ux ~dy:uy;
-      advance d (Float.hypot (px -. ax) (py -. ay));
-      (* A dash in progress goes on from where the segment enters the grown
-         window: its start, or a point from which no cap reaches the page. *)
-      if is_dash d && s.piece.n = 0 then push s.piece px py;
-      (* [z], and the page's projection from it, a pixel wider each way. *)
-      let page = p.page in
-      let mx = Float.abs (tx -. sx) >= Float.abs (ty -. sy) in
-      crossing p ~x:mx
-        (if mx then 0.5 *. (page.(0) +. page.(2))
-         else 0.5 *. (page.(1) +. page.(3)))
-        sx sy tx ty;
-      let zx = p.pt.(0) and zy = p.pt.(1) in
-      let i = p.inv in
-      let lo = ref Float.infinity and hi = ref Float.neg_infinity in
-      for c = 0 to 3 do
-        let dx = page.(if c = 0 || c = 3 then 0 else 2) in
-        let dy = page.(if c < 2 then 1 else 3) in
-        let cx = (i.xx *. dx) +. (i.xy *. dy) +. i.x0 in
-        let cy = (i.yx *. dx) +. (i.yy *. dy) +. i.y0 in
-        let a = ((cx -. zx) *. ux) +. ((cy -. zy) *. uy) in
-        lo := Float.min !lo a;
-        hi := Float.max !hi a
-      done;
-      let cap_reach =
-        match p.cap with
-        | (`Round | `Square) when p.hw <= cap_periods *. d.period -> p.hw
-        | `Butt | `Round | `Square -> 0.
+  in
+  let line x1 y1 =
+    let x0 = !x and y0 = !y in
+    let hx = (0.5 *. x1) -. (0.5 *. x0) and hy = (0.5 *. y1) -. (0.5 *. y0) in
+    let half = Float.hypot hx hy in
+    if half > 0. then begin
+      let len = 2. *. half in
+      ux := hx /. half;
+      uy := hy /. half;
+      let px_len =
+        Float.hypot
+          ((p.m.xx *. !ux) +. (p.m.xy *. !uy))
+          ((p.m.yx *. !ux) +. (p.m.yy *. !uy))
       in
-      let lo = !lo -. dd -. cap_reach and hi = !hi +. dd +. cap_reach in
-      let pz = ((px -. zx) *. ux) +. ((py -. zy) *. uy) in
-      let qz = ((qx -. zx) *. ux) +. ((qy -. zy) *. uy) in
-      s.drift.(0) <- s.drift.(0) +. Float.abs pz +. Float.abs qz;
-      s.walked.(0) <- pz;
-      s.walked.(1) <- px;
-      s.walked.(2) <- py;
-      s.walked.(3) <- 0.;
-      if starts then
-        run s d ~ox:px ~oy:py ~zo:pz ~l0:0.
-          ~l1:(Float.min dd (qz -. pz))
-          ~ux ~uy ~hi;
-      if Float.max lo pz < Float.min hi qz then
-        run s d ~ox:zx ~oy:zy ~zo:0. ~l0:(Float.max lo pz) ~l1:(Float.min hi qz)
-          ~ux ~uy ~hi;
-      if ends then begin
-        run s d ~ox:qx ~oy:qy ~zo:qz
-          ~l0:(Float.max (-.dd) (pz -. qz))
-          ~l1:0. ~ux ~uy ~hi;
-        (* A dash in progress goes on through the segment's end. *)
-        if is_dash d then push s.piece bx by
+      if d.period *. px_len < 0.001 then begin
+        if s.piece.n = 0 then push s.piece x0 y0;
+        advance d len;
+        push s.piece x1 y1
       end
       else begin
-        let gap = qz -. s.walked.(0) in
-        if gap > 0. then begin
-          let page = if hi <= s.walked.(0) then `Behind else `Ahead in
-          skip s d ~page ~ux ~uy ~gap qx qy 0.
+        if not (is_dash d) then flush true;
+        let pos = ref 0. in
+        let at l = push s.piece (x0 +. (!ux *. l)) (y0 +. (!uy *. l)) in
+        while !pos +. d.rest <= len do
+          if is_dash d then begin
+            if s.piece.n = 0 then at !pos;
+            at (!pos +. d.rest);
+            flush true
+          end;
+          pos := !pos +. d.rest;
+          next d
+        done;
+        if is_dash d then begin
+          if s.piece.n = 0 then at !pos;
+          push s.piece x1 y1
         end;
-        (* A dash in progress runs on to where the segment leaves the grown
-           window, beyond which nothing of it shows. *)
-        if is_dash d then push s.piece qx qy;
-        flush_piece s ~dx:ux ~dy:uy;
-        advance d (Float.hypot (bx -. qx) (by -. qy))
-      end
+        d.rest <- d.rest -. (len -. !pos)
+      end;
+      far := !far +. len;
+      x := x1;
+      y := y1
     end
-  end
-
-(* The rounding of the walk's phase per unit of drift, with a margin over the
-   few operations each step rounds. *)
-let walk_rounding = 8. *. epsilon_float
+  in
+  (* A dash that would start past the end of its subpath by no more than the
+     rounding of its phase starts at it: that rounding differs between pages. *)
+  let stop ends =
+    if ends && (not (is_dash d)) && d.rest <= 16. *. epsilon_float *. !far then begin
+      flush true;
+      push s.piece !x !y
+    end;
+    flush ends
+  in
+  (start, line, stop)
 
 (* [subpath s ~closed] strokes the flattened subpath in [s.raw]. *)
 let subpath s ~closed =
-  let raw = s.raw in
+  let raw = s.raw and p = s.pen in
   if raw.n > 0 then begin
     let moves = ref false in
     for i = 1 to raw.n - 1 do
@@ -798,32 +566,36 @@ let subpath s ~closed =
     done;
     match s.dashes with
     | Some d when !moves ->
-        restart d;
-        s.drift.(0) <- Float.abs d.offset;
         let spine = s.spine in
-        let ux, uy = strip s.pen raw spine ~closed ~ends:false in
-        s.last.(0) <- ux;
-        s.last.(1) <- uy;
-        if spine.n = 1 && is_dash d then push s.piece spine.xs.(0) spine.ys.(0);
-        for i = 0 to spine.n - 2 do
-          dash_segment s d spine.xs.(i) spine.ys.(i) spine.xs.(i + 1)
-            spine.ys.(i + 1)
-        done;
-        let l = spine.n - 1 in
-        if closed && l > 0 then
-          dash_segment s d spine.xs.(l) spine.ys.(l) spine.xs.(0) spine.ys.(0);
-        (* A dash that would start past the end by no more than the walk's
-           rounding, taken as eight [epsilon_float] times its drift, starts at
-           it: that rounding differs between pages, and puts a dash that starts
-           at the end, as on a closed subpath a whole number of periods long, on
-           either side of it. *)
-        if (not (is_dash d)) && d.rest <= walk_rounding *. s.drift.(0) then begin
-          let e = if closed then 0 else l in
-          push s.piece spine.xs.(e) spine.ys.(e)
-        end;
-        flush_piece s ~dx:s.last.(0) ~dy:s.last.(1)
+        let dx, dy = strip p raw spine ~closed ~ends:false in
+        if spine.n = 1 then begin
+          restart d;
+          if is_dash d then begin
+            push s.piece spine.xs.(0) spine.ys.(0);
+            stroke_points s s.piece ~closed:false ~dash:true ~starts:true
+              ~stops:true ~dx ~dy;
+            s.piece.n <- 0
+          end
+        end
+        else begin
+          if closed then push spine spine.xs.(0) spine.ys.(0);
+          let start, line, stop = dash_piece s d in
+          (* Of the dashes that end beside the page, the cap of the nearest
+             covers those of the others, and it ends within a period. *)
+          let along =
+            match p.cap with
+            | `Butt -> p.tol
+            | `Round | `Square -> p.tol +. Float.min p.hw d.period
+          in
+          Path.near ~tolerance:p.tol ~m:p.m p.page ~reach:p.reach ~along ~start
+            ~line ~stop
+            (Path.polyline
+               (Array.sub spine.xs 0 spine.n)
+               (Array.sub spine.ys 0 spine.n))
+        end
     | _ ->
-        stroke_points s raw ~closed:(closed && !moves) ~ends:false ~dx:0. ~dy:0.
+        stroke_points s raw ~closed:(closed && !moves) ~dash:false ~starts:true
+          ~stops:true ~dx:0. ~dy:0.
   end;
   raw.n <- 0
 
@@ -836,7 +608,6 @@ let subpath s ~closed =
 let in_range p k s =
   let fits l = Float.is_finite (l *. k) in
   Float.is_finite p.tol && p.tol > 0. && Float.is_finite p.hw
-  && Float.is_finite p.wx0
   && Float.is_finite (Box2.maxx Instances.far +. (2. *. p.reach))
   && fits (Stroke.dash_offset s)
   && List.for_all fits (Stroke.dash s)
@@ -854,6 +625,17 @@ let widest_windowed = 0.1 *. 65536. *. 65536.
 let stroke cover clip m ~pen:k s path =
   let pen = create cover clip m k s in
   if in_range pen k s then begin
+    (* A cut point lies a reach beyond [far], so its cap stays outside it. *)
+    let path = Path.cut ~m (Box2.grow pen.reach Instances.far) path in
+    (* A dashed stroke is measured in units near a pixel, a power of two away,
+       so that no length along the page leaves the floats. *)
+    let pen, k, path =
+      if Stroke.dash s = [] then (pen, k, path)
+      else
+        let u = Float.ldexp 1. (snd (Float.frexp (Affine.stretch m))) in
+        let k = k *. u and m = Affine.(m * scale (1. /. u) (1. /. u)) in
+        (create cover clip m k s, k, Path.transform (Affine.scale u u) path)
+    in
     let dashes = dashes pen k s and kept = points () in
     let s =
       {
@@ -864,13 +646,8 @@ let stroke cover clip m ~pen:k s path =
         (* A solid stroke reads no spine. *)
         spine = (if Option.is_none dashes then kept else points ());
         kept;
-        last = [| 0.; 0. |];
-        drift = [| 0. |];
-        walked = Array.make 4 0.;
       }
     in
-    (* A cut point lies a reach beyond [far], so its cap stays outside it. *)
-    let far = Box2.grow pen.reach Instances.far in
     (* A solid stroke's curves are flattened to a tenth of a pixel where the map
        takes them onto the page grown by the pen's reach, tested forward through
        the map. Near the page that takes chords in proportion to the square root
@@ -881,9 +658,7 @@ let stroke cover clip m ~pen:k s path =
     let within =
       match dashes with
       | None when pen.reach <= widest_windowed ->
-          let pg = pen.page in
-          let w = pg.(2) -. pg.(0) and h = pg.(3) -. pg.(1) in
-          Some (m, Box2.grow pen.reach (Box2.v pg.(0) pg.(1) w h))
+          Some (m, Box2.grow pen.reach pen.page)
       | None | Some _ -> None
     in
     Path.flatten ~tolerance:pen.tol ?within Affine.id
@@ -892,6 +667,6 @@ let stroke cover clip m ~pen:k s path =
         push s.raw x y)
       ~line:(fun () x y -> push s.raw x y)
       ~close:(fun () -> subpath s ~closed:true)
-      () (Path.cut ~m far path);
+      () path;
     subpath s ~closed:false
   end

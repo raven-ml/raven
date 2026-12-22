@@ -556,6 +556,36 @@ let crossing h x0 y0 x1 y1 =
     let t = (v1 -. h.c) /. d in
     on_edge h (lerp x1 x0 t) (lerp y1 y0 t)
 
+(* [halves m b] is the half-planes of the points that [m] takes to the inner
+   side of each edge of [b]. *)
+let halves (m : Affine.t) b =
+  let row_x = (m.xx, m.xy, m.x0) and row_y = (m.yx, m.yy, m.y0) in
+  [
+    half row_x (Box2.minx b) ~lower:true;
+    half row_x (Box2.maxx b) ~lower:false;
+    half row_y (Box2.miny b) ~lower:true;
+    half row_y (Box2.maxy b) ~lower:false;
+  ]
+
+(* [reaches hs x0 y0 x1 y1] is a point of the segment from [(x0, y0)] to [(x1,
+   y1)] within every half-plane of [hs], if it has one. *)
+let reaches hs x0 y0 x1 y1 =
+  let rec go x0 y0 x1 y1 = function
+    | [] -> Some (x0, y0)
+    | h :: hs -> (
+        let cross () = crossing h x0 y0 x1 y1 in
+        match (within h x0 y0, within h x1 y1) with
+        | true, true -> go x0 y0 x1 y1 hs
+        | false, false -> None
+        | true, false ->
+            let x, y = cross () in
+            go x0 y0 x y hs
+        | false, true ->
+            let x, y = cross () in
+            go x y x1 y1 hs)
+  in
+  go x0 y0 x1 y1 hs
+
 (* [section t0 t1 a b c d] is the control values of the part of the cubic
    coordinate between [t0] and [t1]. *)
 let section t0 t1 a b c d =
@@ -816,15 +846,7 @@ let cropped ~fill (m : Affine.t) b p =
   in
   if maps_within m b p || fits () then p
   else
-    let row_x = (m.xx, m.xy, m.x0) and row_y = (m.yx, m.yy, m.y0) in
-    let halves =
-      [
-        half row_x (Box2.minx b) ~lower:true;
-        half row_x (Box2.maxx b) ~lower:false;
-        half row_y (Box2.miny b) ~lower:true;
-        half row_y (Box2.maxy b) ~lower:false;
-      ]
-    in
+    let halves = halves m b in
     let cut_all subs h =
       List.rev (List.fold_left (fun acc s -> cut_by h s acc) [] subs)
     in
@@ -849,6 +871,95 @@ let cropped ~fill (m : Affine.t) b p =
 
 let crop ?(m = Affine.id) b p = cropped ~fill:true m b p
 let cut ?(m = Affine.id) b p = cropped ~fill:false m b p
+
+(* Near a box *)
+
+let near ~tolerance ~m b ~reach ~along ~start ~line ~stop p =
+  (* The box in the coordinates of [p], and the pen's reach about it. *)
+  let corners =
+    match Affine.invert m with
+    | None -> []
+    | Some i ->
+        List.concat_map
+          (fun x ->
+            List.map
+              (fun y -> P2.transform i (P2.v x y))
+              [ Box2.miny b; Box2.maxy b ])
+          [ Box2.minx b; Box2.maxx b ]
+  and reached = halves m (Box2.grow reach b) in
+  let inside x y = List.for_all (fun h -> within h x y) reached in
+  (* The current point, its length along the subpath, and whether a piece runs
+     up to it. *)
+  let cx = ref 0. and cy = ref 0. and len = ref 0. and running = ref false in
+  let halt ends =
+    if !running then stop ends;
+    running := false
+  in
+  let segment x y =
+    let ax = !cx and ay = !cy in
+    let hx = (0.5 *. x) -. (0.5 *. ax) and hy = (0.5 *. y) -. (0.5 *. ay) in
+    let half = Float.hypot hx hy in
+    if half > 0. then begin
+      let vx = hx /. half and vy = hy /. half in
+      (* Lengths are measured from [(zx, zy)], a point of the segment within the
+         reach, so that what lies there keeps its precision however far the
+         segment's ends. *)
+      let beside (zx, zy) =
+        let along_v x y = ((x -. zx) *. vx) +. ((y -. zy) *. vy) in
+        let a = along_v ax ay and e = along_v x y in
+        let at t =
+          if t <= a then (ax, ay)
+          else if t >= e then (x, y)
+          else (zx +. (vx *. t), zy +. (vy *. t))
+        in
+        let part t0 t1 =
+          if t0 > a || not !running then begin
+            halt false;
+            let x, y = at t0 in
+            start (!len +. (t0 -. a)) x y;
+            running := true
+          end;
+          let x, y = at t1 in
+          line x y;
+          if t1 < e then halt false
+        in
+        let ts = List.map (fun c -> along_v (P2.x c) (P2.y c)) corners in
+        let clamp t = Float.min e (Float.max a t) in
+        let lo = clamp (List.fold_left Float.min infinity ts) in
+        let hi = clamp (List.fold_left Float.max neg_infinity ts) in
+        let lo = Float.max a (lo -. along) and hi = Float.min e (hi +. along) in
+        (* What lies at an end within the reach joins the part beside the box or
+           is a part of its own. *)
+        let first = inside ax ay and last = inside x y in
+        let lo = if first && lo <= a +. along then a else lo in
+        let hi = if last && hi >= e -. along then e else hi in
+        if first && lo > a then part a (a +. along);
+        part lo hi;
+        if last && hi < e then part (e -. along) e
+      in
+      (match reaches reached ax ay x y with
+      | None -> halt false
+      | Some z -> beside z);
+      len := !len +. (2. *. half);
+      cx := x;
+      cy := y
+    end
+  in
+  let sx = ref 0. and sy = ref 0. in
+  if corners <> [] then begin
+    flatten ~tolerance Affine.id
+      ~move:(fun () x y ->
+        halt true;
+        sx := x;
+        sy := y;
+        cx := x;
+        cy := y;
+        len := 0.)
+      ~line:(fun () x y -> segment x y)
+      ~close:(fun () -> segment !sx !sy)
+      () p;
+    halt true
+  end
 
 (* Comparing and formatting *)
 
