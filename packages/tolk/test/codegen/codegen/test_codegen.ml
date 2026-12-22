@@ -7319,6 +7319,49 @@ let shared_ranges =
           equal (array Dtypes.value) [| `Float 22. |] (List.assoc 0 out));
     ]
 
+(* Elements at places read under a gate
+
+   Trips 4 to 7 each read a place and access the element there. The trips before
+   them access neither. *)
+
+let at_read_places dt ~scatters =
+  let open Ops.O in
+  let r = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
+  let at slot n dt i = Ops.index (Shape.param ~shape:[ Int n ] slot dt) [ i ] in
+  let gated i = Shape.valid i (Ops.int 3 < r) in
+  let place = gated (Ops.load (at 1 4 dt (gated (r - Ops.int 4))) []) in
+  let out, from = if scatters then (place, r) else (r, place) in
+  let store =
+    Ops.store (at 0 8 Float32 out) (Ops.load (at 2 8 Float32 from) [])
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+    [ Ops.end_ store [ r ] ]
+
+let read_places =
+  cases "an element at a place read under the element's gate is"
+    ~id:(fun (dt, scatters, _) ->
+      Format.asprintf "%s at an %a"
+        (if scatters then "stored" else "loaded")
+        Dtype.pp dt)
+    (List.concat_map
+       (fun dt ->
+         [
+           (dt, false, [| 0.; 0.; 0.; 0.; 7.; 1.; 4.; 2. |]);
+           (dt, true, [| 0.; 5.; 7.; 0.; 6.; 0.; 0.; 4. |]);
+         ])
+       Dtype.[ Int32; Int64 ])
+    (fun (dt, scatters, expected) ->
+      let kernel = at_read_places dt ~scatters in
+      let prg = Codegen.to_program kernel (Lazy.force host) in
+      let places = Array.map (fun i -> `Int (Bigint.of_int i)) [| 7; 1; 4; 2 |]
+      and elements = Array.init 8 (fun i -> `Float (Float.of_int i))
+      and zeros = Array.make 8 (`Float 0.) in
+      let out = Run.on_host prg [ (0, zeros); (1, places); (2, elements) ] in
+      equal (array Dtypes.value)
+        (Array.map (fun x -> `Float x) expected)
+        (List.assoc 0 out))
+
 (* Lanes of an unrolled reduce
 
    When every lane of an unrolled reduce reads an Invalid index, the lanes are
@@ -14280,6 +14323,7 @@ let () =
            lanes;
            invalid_lanes;
            shared_ranges;
+           read_places;
            odd_accumulators;
            unselected_sum;
            weak_max;

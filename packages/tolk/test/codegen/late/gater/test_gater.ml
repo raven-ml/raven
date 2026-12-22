@@ -20,14 +20,25 @@ let kernel name =
   Golden.graph (name ^ "_moved.golden") (fun () ->
       move (Golden.sink (name ^ ".golden")))
 
+(* Under [-u], the whole output of the cases. *)
+let recorded_moves =
+  if not Golden.updating then []
+  else
+    [
+      Golden.graph "moves_output.golden" (fun () ->
+          Ops.sink (List.map move (Ops.src (Golden.sink "moves_input.golden"))));
+    ]
+
 (* Generated accesses: a load or a store through an index of one to three
    indices, the load possibly selected under a gate. An index is a variable,
    possibly gated by one of two gates or a negation, and a gated variable is
    possibly gated again, offset as an emulated wide element's word, or ordered
-   after a store. *)
+   after a store. An index is also an element read under the gate it has itself,
+   as a gather's through a pad. *)
 type index =
   | Plain of int
   | Gated of int * index
+  | Read of int * int
   | Offset of index
   | After of index
 
@@ -45,10 +56,14 @@ let x = Ops.variable ~dtype:Float32 "x" (`Float (-1.)) (`Float 1.)
 
 (* Twice the indices' range, for the offset words. *)
 let buf = Shape.param ~shape:[ Int 128 ] 0 Float32
+let places = Shape.param ~shape:[ Int 64 ] 1 Int32
 
 let rec index_of = function
   | Plain n -> idx n
   | Gated (gate, i) -> Ops.where gates.(gate) (index_of i) Ops.invalid
+  | Read (gate, n) ->
+      let gated i = Ops.where gates.(gate) i Ops.invalid in
+      gated (Ops.load (Ops.index places [ gated (idx n) ]) [])
   | Offset i -> Ops.O.((index_of i * int 2) + int 1)
   | After i -> Ops.after (index_of i) [ Ops.store (Ops.index buf [ idx 1 ]) x ]
 
@@ -76,6 +91,9 @@ let index =
         Gated (outer, i) );
       (1, map (fun i -> Offset i) gated);
       (1, map (fun i -> After i) gated);
+      ( 1,
+        let+ gate = gate and+ n = int_range 0 1 in
+        Read (gate, n) );
     ]
 
 let sink_of ~indices =
@@ -113,6 +131,7 @@ let evaluated =
 
 let write = triple int int Dtypes.value
 let elements = Array.init 128 (fun i -> `Float (Float.of_int i +. 0.5))
+let held_places = Array.init 64 (fun i -> `Int (Bigint.of_int (127 - i)))
 
 let vars b =
   [
@@ -126,7 +145,7 @@ let vars b =
 (* What the accesses under [u] compute: the value of each load, and the writes
    of the stores. *)
 let computed b u =
-  let vars = vars b and buffers = [ (0, elements) ] in
+  let vars = vars b and buffers = [ (0, elements); (1, held_places) ] in
   let loads = List.filter (fun a -> Ops.op a <> Op.Store) (Ops.src u) in
   ( List.map (Interpreter.eval ~vars ~buffers) loads,
     Interpreter.writes ~vars ~buffers u )
@@ -231,6 +250,17 @@ let offset_gated =
 let after_gated =
   reaches (fun a -> Ops.op a = Op.After && gated_value (Ops.nth a 0))
 
+(* Whether [u] gates an element read under the same gate. *)
+let read_gated =
+  reaches (fun a ->
+      gated_value a
+      &&
+      match (Ops.op (Ops.nth a 1), Ops.src (Ops.nth a 1)) with
+      | Op.Load, [ p ] ->
+          let i = Ops.nth p 1 in
+          gated_value i && Ops.nth i 0 == Ops.nth a 0
+      | _ -> false)
+
 (* The loads and stores of [u] whose address holds {!Ops.invalid}, which no
    target renders. *)
 let invalid_addresses u =
@@ -288,7 +318,8 @@ let pm_move_gates_from_index =
              equal Uops.uop
                (case "moves_output.golden" cell)
                (move (case "moves_input.golden" cell)))
-        :: List.map kernel kernels);
+         :: List.map kernel kernels
+        @ recorded_moves);
       prop "leaves no access through a first index gated by invalid" accesses
         (fun u ->
           cover "an access reads through a gated first index"
@@ -300,6 +331,7 @@ let pm_move_gates_from_index =
           cover "an address gates a gated index again" (gated_twice u);
           cover "an address offsets a gated index" (offset_gated u);
           cover "an address orders a gated index after a store" (after_gated u);
+          cover "an address is read under its own gate" (read_gated u);
           equal (list Uops.uop) [] (invalid_addresses (move u)));
       cases "leaves no invalid value in an address of each kernel" ~id:Fun.id
         kernels (fun name ->
@@ -310,6 +342,7 @@ let pm_move_gates_from_index =
           cover "an access reads where its gate fails" (gate_fails b u);
           cover "an address offsets a gated index" (offset_gated u);
           cover "an address orders a gated index after a store" (after_gated u);
+          cover "an address is read under its own gate" (read_gated u);
           equal
             (pair (list Dtypes.const) (list write))
             (computed b u)

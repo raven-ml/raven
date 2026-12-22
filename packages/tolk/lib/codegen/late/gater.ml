@@ -52,7 +52,8 @@ let pm_move_gates_from_index =
                Some (store ~gate (ungate (m "mop") gate) (m "data")));
            (* A selection under a load's own gate is the load, reading the
               selection's other value, cast to the load's type, where the gate
-              fails. *)
+              fails. An invalid value is none to read: the selection is then a
+              gated index, whose gate its access takes. *)
            rule
              Upat.(
                where (var "gate")
@@ -60,5 +61,7 @@ let pm_move_gates_from_index =
                     [ wild; var "gate" ~dtype:[ Dtype.Bool ] ]
                     ~name:"l")
                  (var "a"))
-             (fun m -> Some (move_where_load (m "l") (m "a")));
+             (fun m ->
+               let a = m "a" in
+               if is_invalid a then None else Some (move_where_load (m "l") a));
          ]))
