@@ -830,7 +830,6 @@ let capacity g = (live g).ops.capacity ()
 (* Memory *)
 
 let alloc g (kind : Rig_edge.memory) n =
-  if n < 1 then invalid_argf "Rig_amd.alloc: %d bytes, expected at least 1" n;
   let ops = (live g).ops in
   let place = match kind with Device -> Gpu | Pinned -> Host | Mapped -> Bar in
   if place = Bar && not g.mapped then None
@@ -899,7 +898,6 @@ let dma g r ~fn =
 let flush g = flush_hdp g.self
 
 let map_host g a n =
-  if n < 1 then invalid_argf "Rig_amd.map_host: %d bytes, expected at least 1" n;
   let ops = (live g).ops in
   match ops.map_host with
   | None -> Rig_edge.Never

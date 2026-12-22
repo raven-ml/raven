@@ -297,16 +297,6 @@ let placed g bin =
 
 (* Misuse *)
 
-let misuse () =
-  S.with_ @@ fun { g; _ } ->
-  let raises fn f =
-    raises_match ~msg:fn (Exn.invalid_arg ~sub:("Rig_amd." ^ fn ^ ":")) f
-  in
-  let page = H.pages 4096 in
-  raises "alloc" (fun () -> A.alloc g Pinned 0);
-  raises "map_host" (fun () -> A.map_host g page 0);
-  H.free_pages page 4096
-
 (* What rig_amd_room answers for a part the device does not run. *)
 let c_room () =
   let never = room_answer in
@@ -330,11 +320,7 @@ let c_room () =
     (E.room g [| E.raw ~queue:(-1) ~work:none () |])
 
 let misuse =
-  group "misuse"
-    [
-      test "each misuse the interface states raises" misuse;
-      test "the C room refuses what part refuses" c_room;
-    ]
+  group "misuse" [ test "the C room refuses what part refuses" c_room ]
 
 (* Images *)
 

@@ -1877,12 +1877,6 @@ let aligned_256 n =
   equal int 0 (gpu r mod 256);
   Rig_metal.free t.g r
 
-let empty_regions () =
-  let t = dev () in
-  let invalid f = raises_match Exn.invalid_arg f in
-  invalid (fun () -> Rig_metal.alloc t.g Rig_edge.Device 0);
-  invalid (fun () -> Rig_metal.map_host t.g (H.pages page) 0)
-
 let no_peer () =
   let t = dev () in
   let other = second () in
@@ -1970,7 +1964,6 @@ let memory =
         ~examples:[ 1; 2; 255; 256; 257; 4095; 4096; page; page + 1 ]
         (Gen.int_range 1 (64 lsl 20))
         aligned_256;
-      test "alloc and map_host refuse no bytes" empty_regions;
       test "another device of the GPU maps none of its memory" no_peer;
       test "no other function reaches its memory, and it has no bus" no_dma;
       test "free releases an allocation's or a mapping's buffer" given_back;

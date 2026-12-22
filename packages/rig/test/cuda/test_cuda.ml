@@ -566,12 +566,6 @@ let failed_fill () =
   equal string ~msg:"copied before the word" data
     (H.read (H.at dst) 64)
 
-let no_bytes () =
-  S.with_ @@ fun { g; _ } ->
-  let raises name f = raises_match ~msg:name Exn.invalid_arg f in
-  raises "alloc of 0 bytes" (fun () -> C.alloc g Device 0);
-  raises "map_host of 0 bytes" (fun () -> C.map_host g (word g) 0)
-
 let work =
   group "work"
     [
@@ -579,7 +573,6 @@ let work =
         fills_in_a_fresh_domain;
       test "a failed fill loses the device, and its value still drains"
         failed_fill;
-      test "an allocation or a mapping of no bytes raises" no_bytes;
     ]
 
 (* Images *)

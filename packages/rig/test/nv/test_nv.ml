@@ -625,12 +625,6 @@ let doubles t =
 
 let launch () = S.with_ doubles
 
-let misuse () =
-  S.with_driver @@ fun g ->
-  let raises name f = raises_match ~msg:name Exn.invalid_arg f in
-  raises "alloc of 0 bytes" (fun () -> N.alloc g Device 0);
-  raises "map_host of 0 bytes" (fun () -> N.map_host g (host (S.word g)) 0)
-
 (* A wait on another device's word in host memory wherever the process placed
    it, such as above 2^40, the widest address a channel's semaphore names: a
    Polled device's. *)
@@ -687,7 +681,6 @@ let work =
   group "work"
     [
       test "a kernel scheduled from a ring entry computes" launch;
-      test "an allocation or mapping of no bytes raises" misuse;
       test "a wait holds work on another device's host word above 2^40"
         high_word;
       test "a submission waits in its channels on 300 producers" many_waits;

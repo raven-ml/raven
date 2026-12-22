@@ -1440,7 +1440,6 @@ let unmade () = invalid_arg "Rig_nv: memory its path did not make"
 let made (r : _ reg) = match r.mem with Some m -> m | None -> unmade ()
 
 let alloc (T d) (memory : Rig_edge.memory) n =
-  if n < 1 then invalid_argf "Rig_nv.alloc: %d bytes, expected at least 1" n;
   let l = live d in
   let p = l.path in
   retire_all d l;
@@ -1489,7 +1488,6 @@ let map_peer (T d) (T _) (R r) : region Rig_edge.mapping =
       stored c Outside_windows r.bytes v (p.map_peer (made r))
 
 let map_host (T d) a n : region Rig_edge.mapping =
-  if n < 1 then invalid_argf "Rig_nv.map_host: %d bytes, expected at least 1" n;
   let p = (live d).path in
   match p.map_host with
   | None -> Never

@@ -438,7 +438,6 @@ let enter d (r : region) n =
       reraise e
 
 let alloc d _ n =
-  if n < 1 then invalid_argf "Rig_metal.alloc: %d bytes, expected at least 1" n;
   match alloc_buffer d.self n with
   | None -> None
   | Some r as some ->
@@ -446,8 +445,6 @@ let alloc d _ n =
       some
 
 let map_host d p n =
-  if n < 1 then
-    invalid_argf "Rig_metal.map_host: %d bytes, expected at least 1" n;
   match map_buffer d.self p n with
   | (Never | No_room) as refused -> refused
   | Maps r as mapped ->

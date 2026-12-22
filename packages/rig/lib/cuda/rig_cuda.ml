@@ -550,7 +550,6 @@ external over : int -> int -> bool = "caml_rig_cuda_over"
 
 (* CUDA maps no GPU memory for the host: [Mapped] is [None]. *)
 let alloc g (memory : Rig_edge.memory) n =
-  if n < 1 then invalid_argf "Rig_cuda.alloc: %d bytes, expected at least 1" n;
   match memory with
   | Device -> if over g.self n then None else allocated g Device n
   | Pinned -> allocated g Host n
@@ -596,8 +595,6 @@ let refusal s : _ Rig_edge.mapping =
    exception before the region is made drops the count, which would otherwise
    keep the range locked for good. *)
 let map_host g a n : region Rig_edge.mapping =
-  if n < 1 then
-    invalid_argf "Rig_cuda.map_host: %d bytes, expected at least 1" n;
   if not g.facts.maps_host then Never
   else
     let out = [| 0; 0 |] in

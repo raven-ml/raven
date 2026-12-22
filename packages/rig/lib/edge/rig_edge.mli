@@ -556,24 +556,23 @@ type grown =
     through [Rig_edge_primitive].
 
     rig guarantees these properties, so that a driver checks none of them:
-    {ul
-    {- it frees each region at most once, on its device, and never again
-       after a [free] of it raised;}
-    {- it frees a region only after every {!Driver.val-map_peer} region over
-       it;}
-    {- it calls {!Driver.peer} and {!Driver.val-map_peer} with two distinct
-       devices of the driver;}
-    {- it calls {!Driver.val-dma} only with a region {!Driver.val-alloc}
-       made, on a device that is not lost;}
-    {- it unloads each image once, never while a call of
-       {!Driver.val-prepare} or {!Driver.val-entry} on it runs, and calls
-       those only on a loaded image;}
-    {- it stores into the window of [Mapped] memory only inside its own
-       calls, and calls {!Driver.flush} at the end of each, on the thread
-       that stored, and it calls {!Driver.val-stop} neither during the
-       stores nor during the flush;}
-    {- it bounds hangs itself ([hang_ms]), so {!Driver.sleep} never times out
-       work.}} *)
+    - it asks {!Driver.val-alloc} and {!Driver.val-map_host} for at least one
+      byte;
+    - it frees each region at most once, on its device, and never again after a
+      [free] of it raised;
+    - it frees a region only after every {!Driver.val-map_peer} region over it;
+    - it calls {!Driver.peer} and {!Driver.val-map_peer} with two distinct
+      devices of the driver;
+    - it calls {!Driver.val-dma} only with a region {!Driver.val-alloc} made, on
+      a device that is not lost;
+    - it unloads each image once, never while a call of {!Driver.val-prepare} or
+      {!Driver.val-entry} on it runs, and calls those only on a loaded image;
+    - it stores into the window of [Mapped] memory only inside its own calls,
+      and calls {!Driver.flush} at the end of each, on the thread that stored,
+      and it calls {!Driver.val-stop} neither during the stores nor during the
+      flush;
+    - it bounds hangs itself ([hang_ms]), so {!Driver.sleep} never times out
+      work. *)
 module type Driver = sig
   type t
   (** The type for open devices of the driver. *)
