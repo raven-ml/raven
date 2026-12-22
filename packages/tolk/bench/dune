@@ -54,8 +54,10 @@
 ; multiply_add_1027 a product plus an array, whose length no vector divides,
 ; scatter_add rune's 1048576 float32 values added into 16 by int64 positions,
 ; scatter_rows its rows set by their positions, store_mask 65536 float32
-; values stored where a mask holds, binary_search rune's search of
-; 60 segments of sorted int64 values for 8 positions each,
+; values stored where a mask holds, binary_search a search of 60 segments of
+; sorted int64 values for 8 positions each, which tests both ends of its
+; interval and halves their sum each round, rank_search rune's search for the
+; same, with one comparison a round,
 ; normal_f64 rune's float64 normal sampler of 1024 values (its compile bench's
 ; rng/normal-f64), any_10000 whether one of 10000 int32 values is -1,
 ; gather_or_nan 128 rows of 128 float64 values gathered by clamped positions, or
@@ -117,6 +119,7 @@
    select_mask.graph
    multiply_add_1027.graph
    binary_search.graph
+   rank_search.graph
    scatter_add.graph
    scatter_rows.graph
    store_mask.graph

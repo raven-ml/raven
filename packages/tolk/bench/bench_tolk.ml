@@ -351,6 +351,7 @@ let instruction_kernels =
     "scatter_rows";
     "store_mask";
     "binary_search";
+    "rank_search";
     "sin_nested_8";
     "normal_f64";
     "any_10000";

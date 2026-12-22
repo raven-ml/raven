@@ -812,26 +812,25 @@ let per_block u bs blocks c =
 (* [owned u e] is [u], [Bs; g], read at each group [e], [Bs; m]. *)
 let owned u e = Bits.take u (Shape.ndim u - 1) e
 
-(* [first_above cum ~n ~g e t] is, for each [e] and [t] of [Bs; m], the least
-   index [r < n] whose running count [cum.{r, e}] of group [e]'s indices,
-   [cum] of [Bs; n g], passes [t], or [n]: the index of group [e]'s rank
-   [t]. A search of [\[lo, hi)] halves it while it holds an index. *)
+(* [first_above cum ~n ~g e t] is, for each group [e] and [t] of [Bs; m], the
+   least index [r < n] whose running count [cum.{r, e}] of [e]'s indices, [cum]
+   of [Bs; n g], passes [t], or [n]: the index of group [e]'s rank [t], and [n]
+   where it has no such rank. It is one of the [c] from [r], which end by [n]:
+   [r + c <= n + 1]. Each step reads the last count of their first half, below
+   [n], and keeps that half or the rest, as [c - half] candidates either way: of
+   an odd [c], one more than the first half has. *)
 let first_above cum ~n ~g e t =
   let axis = Shape.ndim cum - 1 in
-  let rec go steps lo hi =
-    if steps = 0 then lo
+  let rec go c r =
+    if c = 1 then r
     else
-      let mid = Ops.div ~rounding:`Trunc (Ops.add lo hi) (int lo 2) in
-      let v = Bits.take cum axis (Ops.add (Ops.mul mid (int mid g)) e) in
-      let open_ = Ops.lt lo hi in
-      let right = Ops.bitwise_and open_ (Ops.le v t) in
-      let left = Ops.bitwise_and open_ (Ops.lt t v) in
-      let lo = Ops.where right (Ops.add mid (int mid 1)) lo in
-      let hi = Ops.where left mid hi in
-      go (steps - 1) lo hi
+      let half = c / 2 in
+      let last = Ops.add r (int r (half - 1)) in
+      let at = Ops.add (Ops.mul last (int last g)) e in
+      let passed = Ops.le (Bits.take ~clamped:true cum axis at) t in
+      go (c - half) (Ops.where passed (Ops.add r (int r half)) r)
   in
-  let rec bits k = if 1 lsl k > n then k else bits (k + 1) in
-  go (bits 0) (int t 0) (int t n)
+  go (n + 1) (int t 0)
 
 let route ~budget o ~g ~c =
   let s = extents o in
@@ -928,15 +927,13 @@ let route ~budget o ~g ~c =
         let most = Shape.rop back Op.Max [ nb + 1 ] in
         Ops.sub (int most n) most
     | Some cum ->
-        (* Each slot's group, its rank in it, and its index where the rank
-           is below the group's count. *)
+        (* Each slot's group, its rank in it, and that rank's index. *)
         let e = per_block owner bs blocks c in
         let slots = bs @ [ last ] in
         let sigma = lay (Shape.arange ~dtype:Int64 last) [ nb ] slots in
         let t = Ops.sub sigma (Ops.mul (owned start e) (int sigma c)) in
         let cum = Shape.reshape cum (dims (bs @ [ n * g ])) in
-        let r = first_above cum ~n ~g e t in
-        Ops.where (Ops.lt t (owned count e)) r (int r n)
+        first_above cum ~n ~g e t
   in
   { blocks; slot; row = Ops.contiguous row; owner; start; spans; count; used }
 

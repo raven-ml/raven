@@ -2222,24 +2222,37 @@ let blocked_examples =
       init = Some (Array.make 6 0x80000000L);
     }
   in
-  (* 400 indices in 3 groups, a quarter in none: past the host's budget of
-     comparisons, the indices route by the running count's search. *)
-  let long =
+  (* Past the host's budget of comparisons, the indices route by the running
+     count's search. Small whole values that differ, so that an index at
+     another's slot shows. *)
+  let searched n g group =
+    let raws k =
+      Array.init k (fun i ->
+          let v = Int32.bits_of_float (Float.of_int ((i * 7 mod 31) - 15)) in
+          Int64.logand (Int64.of_int32 v) 0xFFFFFFFFL)
+    in
+    let ids = Array.init n (fun r -> Int64.of_int (group r)) in
     {
       one with
-      ek = [| 400 |];
-      araws = ones 800;
-      braws = ones 400;
-      seg =
-        Some
-          (Contracting
-             ( 0,
-               3,
-               Array.init 400 (fun r ->
-                   if r mod 4 = 3 then -1L else Int64.of_int (r mod 3)) ));
+      ek = [| n |];
+      araws = raws (2 * n);
+      braws = raws n;
+      seg = Some (Contracting (0, g, ids));
     }
   in
-  [ one; two; none; long ]
+  (* 400 indices in 3 groups, a quarter in none. *)
+  let long = searched 400 3 (fun r -> if r mod 4 = 3 then -1 else r mod 3) in
+  (* [n] indices in 4 groups: group [2] is the last index alone, group [3] is
+     empty and the first indices are in none. The search halves [n + 1], so [n]
+     is drawn about the power of two where it takes one step more. *)
+  let ends n =
+    searched n 4 (fun r ->
+        if r = n - 1 then 2
+        else if r < 3 then -1
+        else if r mod 5 = 0 then 1
+        else 0)
+  in
+  [ one; two; none; long; ends 255; ends 256; ends 257 ]
 
 let blocked_contractions =
   contractions ~count:16 ~examples:blocked_examples
