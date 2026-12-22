@@ -132,10 +132,10 @@ let subnormal_block_of run =
 (* Symmetric matrices of few distinct rows, element (i, j) of order [n]: groups
    of neighbouring rows, alike but in their own group ([Clusters]) or by the
    distance of their groups ([Distances]); four constant blocks; rank 1, its
-   rows repeating by threes. What rounding leaves of one after a reduction's
-   step has as few distinct rows, so that it shrinks by the unit roundoff a step
-   until it is subnormal. *)
-type few = Clusters | Distances | Quarters | Repeats
+   rows repeating by threes; one constant ([Equal]). What rounding leaves of one
+   after a reduction's step has as few distinct rows, so that it shrinks by the
+   unit roundoff a step until it is subnormal. *)
+type few = Clusters | Distances | Quarters | Repeats | Equal
 
 let few_element few n i j =
   let group k i = i * k / n in
@@ -145,6 +145,7 @@ let few_element few n i j =
   | Quarters -> (
       match (group 2 i, group 2 j) with 0, 0 -> 0.7 | 1, 1 -> 0.9 | _ -> 0.2)
   | Repeats -> float_of_int (((i mod 3) + 1) * ((j mod 3) + 1)) /. 3.
+  | Equal -> 0.7
 
 type few_case = { fr : [ `Eigh | `Svd ]; fdt : D.any; few : few; order : int }
 
@@ -156,12 +157,15 @@ let pp_few_case ppf c =
     | Clusters -> "clusters"
     | Distances -> "distances"
     | Quarters -> "quarters"
-    | Repeats -> "repeats")
+    | Repeats -> "repeats"
+    | Equal -> "equal elements")
     c.order
 
 (* The least orders found where a reduction that rounds a subnormal norm loses
-   its vectors' orthogonality, and svd's quarters of order 330 and 360, whose
-   reflectors' products have the most terms that round one way. *)
+   its vectors' orthogonality, and those whose reflectors' products have the
+   most terms that round one way: svd's quarters of order 330 and 360, and equal
+   elements at 480, and at 520, past 512 terms, where a library may split a
+   sum. *)
 let few_cases =
   let at dts rows =
     List.concat_map
@@ -180,6 +184,9 @@ let few_cases =
       (`Svd, Repeats, 178);
       (`Svd, Quarters, 186);
       (`Svd, Quarters, 330);
+      (`Eigh, Equal, 480);
+      (`Eigh, Equal, 520);
+      (`Svd, Equal, 480);
     ]
   @ at
       D.[ Any Float64; Any Complex128 ]
