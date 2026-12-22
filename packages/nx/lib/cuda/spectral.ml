@@ -198,9 +198,10 @@ let launch c f entry ?(gy = 1) ?(gz = 1) ~gx ~threads ?(shared = 0) args =
 (* [c <- op(a) op(b)], plus [c] where [acc], negated where [neg], over
    [nz] matrices of the scratch at the bytes [cb], [ab] and [bb]:
    row-major, [op] 0 as it lies, 1 transposed, 2 conjugate-transposed. Its
-   ranges of k are each matrix's: few tiles over a long k split it. *)
-let gemm c f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb ~sc ~acc ~neg
-    ~nz =
+   ranges of k, at least [least], are each matrix's: few tiles over a long
+   k split it. The workspace it takes returns once it is planned. *)
+let gemm ?(least = 1) c f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb
+    ~sc ~acc ~neg ~nz =
   if m > 0 && n > 0 && nz > 0 then begin
     let (D.Any dt) = f.dt in
     let view at ~sb ~rs ~cs ~rows ~cols =
@@ -215,7 +216,7 @@ let gemm c f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb ~sc ~acc ~neg
       if o = 0 then view at ~sb:s ~rs:ld ~cs:1 ~rows ~cols
       else view at ~sb:s ~rs:1 ~cs:ld ~rows ~cols
     in
-    let ranges = C.ranges ~rows:m ~cols:n ~k in
+    let ranges = Int.max least (C.ranges ~rows:m ~cols:n ~k) in
     let o =
       {
         C.init_first = false;
@@ -226,11 +227,19 @@ let gemm c f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb ~sc ~acc ~neg
         ranges = Some ranges;
       }
     in
+    let mark = C.mark c.b in
     C.product c.b o ~acc:f.dt ~init:acc
       ~y:(view cb ~sb:sc ~rs:ldc ~cs:1 ~rows:m ~cols:n)
       (op opa ab ~ld:lda ~s:sa ~rows:m ~cols:k)
-      (op opb bb ~ld:ldb ~s:sb ~rows:k ~cols:n)
+      (op opb bb ~ld:ldb ~s:sb ~rows:k ~cols:n);
+    C.release c.b mark
   end
+
+(* The ranges of VᴴV's [k] terms, V a block of reflectors: 32 terms each, or an
+   eighth of them. The block's T is built from VᴴV, and I − V T Vᴴ is only as
+   unitary as T matches V. On a matrix of equal elements the terms are equal,
+   and the roundings of one long chain all go one way. *)
+let gram_ranges k = Int.min 8 (cdiv k 32)
 
 (* eigh *)
 
@@ -374,9 +383,9 @@ and eigh_large c f ~a ~w ~v ~nb ~n =
           let vc = wsb + (vco * t)
           and tm = wsb + (tto * t)
           and g = wsb + (go * t) in
-          gemm c f ~cb:g ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:m ~lda:nbk ~ldb:nbk
-            ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-            ~nz:nb;
+          gemm c f ~least:(gram_ranges m) ~cb:g ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:m
+            ~lda:nbk ~ldb:nbk ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st
+            ~acc:false ~neg:false ~nz:nb;
           launch c f "larft" ~gx:(grid_of nb) ~threads:32
             [
               plus ws (tto * t); plus ws (go * t);
@@ -460,9 +469,9 @@ and svd_large c f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
         ~gx:(blocks (nb * mr * nbk) 256)
         ~threads:256
         (base @ [ N j0; N nbk; N side ]);
-      gemm c f ~cb:gg ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:mr ~lda:nbk ~ldb:nbk
-        ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-        ~nz:nb;
+      gemm c f ~least:(gram_ranges mr) ~cb:gg ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:mr
+        ~lda:nbk ~ldb:nbk ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false
+        ~neg:false ~nz:nb;
       let tau = if side = 1 then l B.taup else l B.tauq in
       launch c f "larft" ~gx:(grid_of nb) ~threads:32
         [

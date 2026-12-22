@@ -290,10 +290,10 @@ let launch b f k ~groups ?(shared = 0) ?(per = 0) ?(span = 0) ?bd args =
    row-major, [op] 0 as it lies, 1 transposed, 2 conjugate-transposed,
    rows [lda], [ldb], [ldc] and matrices [sa], [sb], [sc] elements apart.
    The contraction's product, in the ranges of k each matrix's extents
-   give, so that no result's bits depend on the batch. The workspace it
-   takes returns once it is planned. *)
-let gemm b f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb ~sc ~acc
-    ~neg ~nz =
+   give, at least [least], so that no result's bits depend on the batch.
+   The workspace it takes returns once it is planned. *)
+let gemm ?(least = 1) b f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb
+    ~sc ~acc ~neg ~nz =
   if m > 0 && n > 0 && nz > 0 then begin
     let view at ~s ~rs ~cs ~rows ~cols =
       let l =
@@ -313,7 +313,7 @@ let gemm b f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb ~sc ~acc
         neg;
         conj_a = opa = 2;
         conj_b = opb = 2;
-        ranges = Some (Contract.ranges ~rows:m ~cols:n ~k);
+        ranges = Some (Int.max least (Contract.ranges ~rows:m ~cols:n ~k));
       }
     in
     let mark = Plan.mark b in
@@ -323,6 +323,12 @@ let gemm b f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb ~sc ~acc
       (op opb bb ~ld:ldb ~s:sb ~rows:k ~cols:n);
     Plan.release b mark
   end
+
+(* The ranges of VᴴV's [k] terms, V a block of reflectors: 32 terms each, or an
+   eighth of them. The block's T is built from VᴴV, and I − V T Vᴴ is only as
+   unitary as T matches V. On a matrix of equal elements the terms are equal,
+   and the roundings of one long chain all go one way. *)
+let gram_ranges k = Int.min 8 (cdiv k 32)
 
 (* eigh *)
 
@@ -463,9 +469,9 @@ and eigh_large b f ~a ~w ~v ~nb ~n =
           let vc = wsb + (vco * t)
           and tm = wsb + (tto * t)
           and g = wsb + (go * t) in
-          gemm b f ~cb:g ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:m ~lda:nbk ~ldb:nbk
-            ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-            ~nz:nb;
+          gemm b f ~least:(gram_ranges m) ~cb:g ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:m
+            ~lda:nbk ~ldb:nbk ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st
+            ~acc:false ~neg:false ~nz:nb;
           td K.Sp_larft ~groups:(Over (nb, 1))
             [
               plus ws (tto * t); plus ws (go * t);
@@ -548,9 +554,9 @@ and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
       launch b f ~bd:l K.Sp_bd_vcopy
         ~groups:(Over (nb * mr * nbk, 256))
         (base @ [ N j0; N nbk; N side ]);
-      gemm b f ~cb:gg ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:mr ~lda:nbk ~ldb:nbk
-        ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-        ~nz:nb;
+      gemm b f ~least:(gram_ranges mr) ~cb:gg ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:mr
+        ~lda:nbk ~ldb:nbk ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false
+        ~neg:false ~nz:nb;
       let tau = if side = 1 then l.taup else l.tauq in
       launch b f K.Sp_larft ~groups:(Over (nb, 1)) ~per:l.per
         [ plus ws l.tm; plus ws l.gg; plus ws (tau + (j0 * t)); N nb; N nbk ];

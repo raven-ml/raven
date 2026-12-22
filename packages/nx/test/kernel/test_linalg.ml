@@ -160,7 +160,8 @@ let pp_few_case ppf c =
     c.order
 
 (* The least orders found where a reduction that rounds a subnormal norm loses
-   its vectors' orthogonality. *)
+   its vectors' orthogonality, and svd's quarters of order 330 and 360, whose
+   reflectors' products have the most terms that round one way. *)
 let few_cases =
   let at dts rows =
     List.concat_map
@@ -178,7 +179,11 @@ let few_cases =
       (`Svd, Clusters, 178);
       (`Svd, Repeats, 178);
       (`Svd, Quarters, 186);
+      (`Svd, Quarters, 330);
     ]
+  @ at
+      D.[ Any Float64; Any Complex128 ]
+      [ (`Svd, Quarters, 360); (`Svd, Clusters, 656) ]
 
 (* ‖x y − t‖_F, x y contracted over axis [over] of each matrix by nx.cpu at
    complex128, which rounds an element of it fewer than 100 times: far below the

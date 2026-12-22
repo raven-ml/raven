@@ -424,7 +424,9 @@
        bytes, and as many again with [M = k] where it factors [a] as Q R
        first;}
     {- [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.}}
-    Alignment adds at most 512 bytes a matrix and 2 KiB a call.
+    Alignment adds at most 512 bytes a matrix and 2 KiB a call. Each
+    product takes, while it runs, the workspace
+    {!section-contraction_memory} states for a contraction of its matrices.
 
     [svd] first factors each matrix of [M ≥ 4096] rows ([a]ᴴ's where
     [m < n]) and [M ≥ 4 k] as Q R, applying Q's reflectors and never
