@@ -56,12 +56,13 @@ val swatch :
   n:int ->
   k:int ->
   float ->
-  Rows.t
+  Rows.t option
 (** [swatch ctx m ~id proj ~warn ~scale ~reads ~n ~k u] is the one row of the
     swatch of [m] for entry [k] of [n] at the normalised value [u] of the scale
     [scale], which the bindings of the indices [reads] read. A colour role bound
     to other data takes the ink at half its opacity, so that the swatch shows
-    only what the legend does. *)
+    only what the legend does. It is [None], with a warning, if a value lies
+    outside its role's range ({!Role.limits}). *)
 
 val reach_rows :
   ctx ->

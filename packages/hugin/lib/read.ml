@@ -362,6 +362,30 @@ let column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
       start;
     }
 
+(* [drop_outside ~warn ~drawn role vs miss] adds to the missing values [miss]
+   those of the values [vs] for [role] outside its range, which a [map_range] or
+   a size below its scale's domain can give and no mark can draw, and warns that
+   the [drawn] they belong to are not drawn. Every value that a scale gives a
+   mark passes here. *)
+let drop_outside (type r) ~warn ~drawn (role : (_, r) Role.t) (vs : r array)
+    miss =
+  match (role.range, Role.limits role.use) with
+  | Role.Floats, Some { holds; said } ->
+      let outside = ref false in
+      Array.iteri
+        (fun i v ->
+          if not (miss.(i) || holds v) then begin
+            vs.(i) <- Float.nan;
+            miss.(i) <- true;
+            outside := true
+          end)
+        vs;
+      if !outside then
+        warn
+          (Printf.sprintf "%s: %s whose value is not %s are not drawn" role.name
+             drawn said)
+  | _ -> ()
+
 (* [zero s] is the normalised value of [0.] clamped into the domain of [s]. *)
 let zero (s : float Scale.t) =
   let (Scale.Floats (a, b)) = Scale.domain s in
@@ -640,6 +664,8 @@ let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
           | Some col -> col
           | None -> unscaled ctx rd bd index sel
         in
+        let (Rows.Col { role; values; _ }) = col in
+        drop_outside ~warn ~drawn:"rows" role values miss;
         (match b.role.range with
         | Role.Colors -> ()
         | _ -> Array.iteri (fun i x -> if x then dropped.(i) <- true) miss);
@@ -684,6 +710,7 @@ let neutral_alpha = 0.5
 
 let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
   let stroked = stroked m in
+  let dropped = ref false in
   let col index (B b) =
     match Channel.constant b.ch with
     | Some v -> Some (column b.role [| v |])
@@ -695,6 +722,10 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
             let fn = fn s range missing (mapping b.ch) in
             let ticks = ticks ctx scale in
             let column = column ~norm:[| u |] ~fn ~ticks in
+            let values = [| fn u |] in
+            let miss = [| Float.is_nan u |] in
+            drop_outside ~warn ~drawn:"keys" b.role values miss;
+            if miss.(0) then dropped := true;
             Some
               (match f.kind with
               | Categories ->
@@ -702,16 +733,15 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
                     Option.value ~default:(-1) (Scale.invert_index f.scale u)
                   in
                   let band = Scale.bandwidth f.scale in
-                  column ~cats:[| k |] ~band b.role [| fn u |]
+                  column ~cats:[| k |] ~band b.role values
               | Quantities ->
                   column ?levels:(levels ctx scale)
                     ~normalize:
                       (Scale.normalize
                          (Option.value ~default:f.scale
                             (Scale.unclamped f.scale)))
-                    ~zero:(zero f.scale) b.role
-                    [| fn u |]
-              | Instants -> column b.role [| fn u |]))
+                    ~zero:(zero f.scale) b.role values
+              | Instants -> column b.role values))
     | None -> (
         match b.role.range with
         | Role.Colors ->
@@ -722,20 +752,24 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
         | Role.Param _ ->
             None)
   in
-  {
-    Rows.id;
-    shape = [| n |];
-    index = [| k |];
-    theme = ctx.theme;
-    projection;
-    axes = (None, None);
-    domain = unit_square;
-    cut = unit_square;
-    cols = List.filter_map Fun.id (List.mapi col m.bindings);
-    dropped = [| false |];
-    edges = (None, None);
-    warn;
-  }
+  let cols = List.filter_map Fun.id (List.mapi col m.bindings) in
+  if !dropped then None
+  else
+    Some
+      {
+        Rows.id;
+        shape = [| n |];
+        index = [| k |];
+        theme = ctx.theme;
+        projection;
+        axes = (None, None);
+        domain = unit_square;
+        cut = unit_square;
+        cols;
+        dropped = [| false |];
+        edges = (None, None);
+        warn;
+      }
 
 (* The reach of a mark *)
 
@@ -764,9 +798,17 @@ let reach_rows ctx m ~id projection ~warn reads =
                   base ctx ~stroked ~steps:false b.role.use b.role.range i
                 with
                 | None -> `None
-                | Some (range, missing) ->
+                | Some (range, missing) -> (
                     let f = fn ctx.scales.(i) range missing (mapping b.ch) in
-                    `Col (column b.role [| Float.max (f 0.) (f 1.) |]))
+                    let ends = [| f 0.; f 1. |] and miss = [| false; false |] in
+                    drop_outside ~warn:ignore ~drawn:"" b.role ends miss;
+                    match
+                      List.filter (Fun.negate Float.is_nan) (Array.to_list ends)
+                    with
+                    | [] -> `None
+                    | v :: vs ->
+                        `Col (column b.role [| List.fold_left Float.max v vs |])
+                    ))
             | Role.Colors -> `Col (column b.role [| ink () |])
             | Role.Symbols -> (
                 match base ctx ~stroked b.role.use b.role.range i with

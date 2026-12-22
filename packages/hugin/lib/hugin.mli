@@ -115,6 +115,15 @@
     colour ({!Scale.unknown}), by default no paint, and leaves its row drawn and
     fitted. Lines break where rows are dropped.
 
+    A value can also lie outside the range of its role: a position that is not
+    finite, an opacity outside \[[0];[1]\], a [size] or a [width] that is
+    negative or not finite. A constant outside it is a mistake in the program,
+    and {!Mark.v} raises [Invalid_argument]. Any other value outside it comes
+    from data, through a {!map_range} or as a size below its scale's stated
+    domain: it reads as missing and its row is dropped, with a warning, but the
+    row still counts in its scales' domains and its stack. A legend's entry
+    whose value lies outside it keeps its label and has no key, with a warning.
+
     {2:panels Panels, rooms and ink}
 
     A panel maps each continuous domain of its positions onto its side less a
@@ -2164,7 +2173,8 @@ module Mark : sig
       - [shape] has a negative dimension;
       - the channels and [shape] do not broadcast, or a {!Hugin.dim} or a
         {!Hugin.index} does not fit their shape ({!Hugin.section-data});
-      - a position given by {!Hugin.edges} breaks a rule it states. *)
+      - a position given by {!Hugin.edges} breaks a rule it states;
+      - a constant lies outside its role's range ({!Hugin.section-missing}). *)
 end
 
 (** {1:stages Stages} *)

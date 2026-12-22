@@ -95,6 +95,17 @@ val implied : use -> 'd Scale.kind -> 'd Scale.t option
     beyond what its mark does: [zero] for an area on quantities, [reverse] for a
     vertical position on categories. *)
 
+type limits = {
+  holds : float -> bool;  (** The numbers the role takes. *)
+  said : string;  (** What they are, such as ["in [0;1]"]. *)
+}
+
+val limits : use -> limits option
+(** [limits u] is the range of a role of use [u] among the floats, [None] if it
+    takes any or holds none. {!Figure} refuses a constant outside it and {!Read}
+    drops the rows of other values outside it, so a mark's draw function meets
+    neither. *)
+
 val by_cell : string -> bool
 (** [by_cell n] is [true] iff [n] is the default scale of a position or facet,
     which the innermost grid cell scopes. *)

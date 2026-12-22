@@ -684,6 +684,9 @@ New:
   field's units, on the colour scale of a `contour`'s fills.
   `Scale.linear ~steps` steps a colour scale, and its bar, at its ticks or at
   values of its own.
+- A constant outside the range of its role, such as `~opacity:(const 2.)`,
+  raises `Invalid_argument` when the mark is made. A value from data outside
+  it, as `map_range` can give, drops its row with a warning.
 - The key of a category in a legend is drawn by the marks that show it, so
   dots of "data" and a line of "fit" are keyed by a dot and a line, and
   `unkeyed c` keeps a channel's marks out of its legend's keys.

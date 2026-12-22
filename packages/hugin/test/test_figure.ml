@@ -1599,6 +1599,36 @@ let mark_ =
                 Mark.broadcast ~shape:[| 2 |] [ Mark.bind Role.fill (dim 0) ])
           );
         ];
+      checks "v raises iff a constant lies outside its role's range"
+        (let constant role v () = mark [ Mark.bind role (const v) ] in
+         [
+           ("an opacity of 0", made (constant Role.opacity 0.));
+           ("an opacity of 1", made (constant Role.opacity 1.));
+           ( "an opacity just past 1",
+             refused ~sub:"opacity" (constant Role.opacity (Float.succ 1.)) );
+           ("an opacity of nan", refused (constant Role.opacity nan));
+           ("a size of 0", made (constant Role.size 0.));
+           ("a negative size", refused ~sub:"size" (constant Role.size (-1.)));
+           ("an infinite size", refused (constant Role.size infinity));
+           ("a width of 0", made (constant Role.width 0.));
+           ("a width of nan", refused ~sub:"width" (constant Role.width nan));
+           ("a position off the panel", made (constant Role.x (-3.)));
+           ("a position of nan", refused ~sub:"x" (constant Role.x nan));
+           ( "a constant a function takes past 1",
+             refused (fun () ->
+                 mark
+                   [
+                     Mark.bind Role.opacity
+                       (map_range (fun o -> 4. *. o) (const 0.5));
+                   ]) );
+           ( "bars",
+             refused ~sub:"opacity 2 is not in [0;1]" (fun () ->
+                 rect ~x:(dim 0) ~y:(num v) ~opacity:(const 2.) ()) );
+           ( "cells",
+             refused ~sub:"opacity 2 is not in [0;1]" (fun () ->
+                 rect ~x:(dim 1) ~y:(dim 0) ~fill:(num m) ~opacity:(const 2.) ())
+           );
+         ]);
       checks "v raises iff its bindings or its shape break a rule it states"
         [
           ( "a role bound twice",

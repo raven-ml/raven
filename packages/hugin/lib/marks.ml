@@ -64,9 +64,7 @@ let or_const rows role v =
 
 (* [fade_alpha o a] is the alpha [a] at the opacity [o], or [a] if [o] is
    missing, and [fade o c] is [c] at the opacity [o]. *)
-let fade_alpha o a =
-  if Float.is_nan o then a else a *. Float.min 1. (Float.max 0. o)
-
+let fade_alpha o a = if Float.is_nan o then a else a *. o
 let fade o c = Color.with_alpha (fade_alpha o (Color.alpha c)) c
 
 (* [faded rows cs] is [cs] at each row's opacity. *)
@@ -342,13 +340,7 @@ let draw_dot rows =
       let size i = match areas with Some a -> a.(i) | None -> area in
       let row i =
         let a = angles.(i) in
-        if
-          not
-            (finite xs.(i)
-            && finite ys.(i)
-            && finite a
-            && finite (size i)
-            && size i >= 0.)
+        if not (finite xs.(i) && finite ys.(i) && finite a && finite (size i))
         then Picture.empty
         else
           let m = Affine.(translate xs.(i) ys.(i) * rotate a) in
@@ -368,8 +360,7 @@ let reach_dot rows =
   and symbol =
     Option.value (first_value rows Role.symbol) ~default:Symbol.circle
   in
-  if not (finite area && area >= 0.) then 0.
-  else far rows (Symbol.path paint area symbol) +. half_outline rows
+  far rows (Symbol.path paint area symbol) +. half_outline rows
 
 let dot ?fill ?stroke ?opacity ?size ?symbol ?angle ?fx ?fy ~x ~y () =
   make "dot" ~reduce:Mark.raster ~swatch:draw_dot ~reach:reach_dot

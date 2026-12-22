@@ -71,6 +71,17 @@ let make : type r. string -> r range -> use -> ('d, r) t =
   if not fits then err "Role" "the use of %s maps outside its range" name;
   { name; range; use }
 
+type limits = { holds : float -> bool; said : string }
+
+let limits = function
+  | Position _ -> Some { holds = Float.is_finite; said = "finite" }
+  | Encoding { map = Opacity; _ } ->
+      Some { holds = (fun v -> v >= 0. && v <= 1.); said = "in [0;1]" }
+  | Encoding { map = Area | Width; _ } ->
+      let holds v = Float.is_finite v && v >= 0. in
+      Some { holds; said = "finite and at least 0" }
+  | Encoding { map = Color | Shape | Pattern; _ } | Facet _ | Value -> None
+
 let position axis ~far = Position { axis; far }
 let encoding scale map = Encoding { scale; map }
 let x = make "x" Floats (position X ~far:false)

@@ -829,11 +829,11 @@ let paint cx notes (g : Guide.t) =
               ~reads:(fun i -> List.mem i is)
               ~n:entries ~k:entry u
           in
-          Option.value occ.mark.swatch ~default:Marks.key rows
+          Option.map (Option.value occ.mark.swatch ~default:Marks.key) rows
         in
         Picture.tag
           { Picture.id; rows = Picture.Rows [| entry |] }
-          (Picture.group (List.map swatch (keyers cx scale entry)))
+          (Picture.group (List.filter_map swatch (keyers cx scale entry)))
   in
   let p = Picture.group (List.map element g.elements) in
   match g.spec.kind with

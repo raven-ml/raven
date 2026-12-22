@@ -374,6 +374,72 @@ let missing_kinds =
       num ~scale:log (f64 [| 1.; 2. |]) );
   ]
 
+(* Values outside the range of their role that data gives: each mark, given the
+   channel of that role for its two rows, and the second row's value. *)
+let outside_ranges =
+  (* Clear of the panel's edges, whose rooms the rows still ask for. *)
+  let two = num ~scale:unit_scale (f64 [| 0.3; 0.7 |]) in
+  let names = strings [| "a"; "b" |] in
+  let dots opacity = dot ~x:two ~y:two ~opacity () in
+  let sized size = dot ~x:two ~y:two ~size () in
+  let bars opacity = rect ~x:names ~y:two ~opacity () in
+  let cells opacity = rect ~x:names ~y:(strings [| "p"; "p" |]) ~opacity () in
+  let rules width = rule ~x:two ~width () in
+  [
+    ("dots of opacity 2", dots, 2.);
+    ("dots of opacity nan", dots, nan);
+    ("bars of opacity 2", bars, 2.);
+    ("bars of opacity nan", bars, nan);
+    ("cells of opacity 2", cells, 2.);
+    ("cells of opacity nan", cells, nan);
+    ("cells of a negative opacity", cells, -0.5);
+    ("dots of a negative size", sized, -1.);
+    ("rules of infinite width", rules, Float.infinity);
+  ]
+
+(* A row whose value lies outside its role's range is drawn as if that value
+   were missing, and warns. *)
+let outside_range (_, mark, v) =
+  let draw valid =
+    let z = num ~scale:unit_scale ~valid:(bools valid) (f64 [| 0.; 1. |]) in
+    drawn (layer [ mark (map_range (fun u -> if u > 0.5 then v else 0.25) z) ])
+  in
+  let outside = draw [| true; true |] and missing = draw [| true; false |] in
+  equal (list id) [ mark_id ] (warned outside);
+  equal (list id) [] (warned missing);
+  equal picture_t (picture missing) (picture outside)
+
+(* Marks of three categories, each keyed in a legend by the channel of a role
+   that takes the last one's value outside its range. *)
+let outside_keys =
+  let x () = num ~scale:unit_scale (f64 [| 0.2; 0.5; 0.8 |]) in
+  let g () = strings ~scale:(Scale.band ~name:"g" ()) [| "a"; "b"; "c" |] in
+  let past limit v u = if u > limit then v else 0.5 in
+  [
+    ( "a dot's opacity",
+      dot ~x:(x ()) ~y:(x ()) ~fill:(g ())
+        ~opacity:(map_range (past 0.7 2.) (g ()))
+        () );
+    ( "a rect's opacity",
+      rect ~x:(x ()) ~y:(const 0.5) ~fill:(g ())
+        ~opacity:(map_range (past 0.7 (-1.)) (g ()))
+        () );
+    ( "a rule's width",
+      rule ~x:(x ()) ~stroke:(g ()) ~width:(map_range (past 4. (-1.)) (g ())) ()
+    );
+  ]
+
+let outside_key (_, mark) =
+  let d = drawn (layer [ mark ]) in
+  let legend = path [ Field "legend"; Field "g"; Field "cat" ] in
+  equal (list id) [ mark_id; legend ] (warned d);
+  equal
+    (list (array int))
+    [ [| 0 |]; [| 1 |] ]
+    (List.filter_map
+       (function Picture.Rows ([| _ |] as entry), _ -> Some entry | _ -> None)
+       (tags legend d))
+
 (* A dropped row is drawn nowhere and fits no scale, so the other rows are where
    they are without it. *)
 let missing_drops (_, y, kept) =
@@ -391,6 +457,24 @@ let missing_values =
       cases "a missing value drops its row"
         ~id:(fun (n, _, _) -> n)
         missing_kinds missing_drops;
+      cases "a value outside its role's range warns, and its row is not drawn"
+        ~id:(fun (n, _, _) -> n)
+        outside_ranges outside_range;
+      cases "a key outside its role's range warns and is not drawn" ~id:fst
+        outside_keys outside_key;
+      test "a size below its scale's stated domain warns" (fun () ->
+          let scale = Scale.linear ~domain:(1., 2.) () in
+          let z = f64 [| 0.; 1. |] in
+          let d =
+            drawn
+              (layer
+                 [
+                   dot ~x:(num z) ~y:(num z)
+                     ~size:(num ~scale (f64 [| 2.; 0. |]))
+                     ();
+                 ])
+          in
+          equal (list id) [ mark_id ] (warned d));
       test "a line is cut at the domain's edge, its stroke drawn whole"
         (fun () ->
           let f =

@@ -257,9 +257,17 @@ let check_ends fn bindings (a : _ Role.t) (b : _ Role.t) =
       | _ -> ())
   | _, None -> ()
 
-let check_binding fn shape (B b) =
+(* [check_constant fn b] raises if [b] binds a constant outside its role's
+   range. *)
+let check_constant fn (B b) =
+  match (b.role.range, Role.limits b.role.use, Channel.constant b.ch) with
+  | Role.Floats, Some { holds; said }, Some v when not (holds v) ->
+      err fn "the %s %a is not %s" b.role.name Float_print.pp v said
+  | _ -> ()
+
+let check_binding fn shape (B b as bd) =
   match data b.ch with
-  | None -> ()
+  | None -> check_constant fn bd
   | Some d -> (
       (match (Role.scale b.role.use, d.spec, d.title) with
       | None, Some _, _ ->
