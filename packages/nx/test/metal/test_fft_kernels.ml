@@ -1953,7 +1953,7 @@ let test_c2c () =
 (* Wide sides *)
 
 (* The bound a test lowers [wide] to: the span of a step's rows, a halved line's
-   8192 floats, the least nx_metal.mli allows. *)
+   8192 floats, the least bound_fft_wide allows. *)
 let wide_least = (2 * step_points) - 1
 let span_most = (1 lsl 31) - 1
 
@@ -2546,12 +2546,12 @@ let key_caches =
     ]
 
 (* Values that only a convolution or a pre-pass computes stay finite under their
-   lines' thresholds, the least that apply, as nx_metal.mli argues them. Lines
-   of one value at the threshold, [v + i v] where complex: a c2r of 8192 points,
-   all of whose bins its pre-pass makes from [v + i v] (bins 0 and 4096 read as
-   [v]); Bluestein's line of 1031 points in a c2c, and halved, of 2062 points,
-   in an r2c and a c2r. Each output is finite and its first, the exact sum [n
-   v], or [n (v + i v)] for the c2c, lies within the bound. *)
+   lines' thresholds, the least that apply, as fft.ml argues them. Lines of one
+   value at the threshold, [v + i v] where complex: a c2r of 8192 points, all of
+   whose bins its pre-pass makes from [v + i v] (bins 0 and 4096 read as [v]);
+   Bluestein's line of 1031 points in a c2c, and halved, of 2062 points, in an
+   r2c and a c2r. Each output is finite and its first, the exact sum [n v], or
+   [n (v + i v)] for the c2c, lies within the bound. *)
 let test_convolution_overflow () =
   let d = S.device () in
   let at m = below ((1. -. Float.ldexp 1. (-17)) *. Float.ldexp 1. 124 /. m) in

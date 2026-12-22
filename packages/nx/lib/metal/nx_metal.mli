@@ -382,127 +382,67 @@
 (** {1:metal_fft Fourier transforms}
 
     [c2c] computes a [complex64] transform, [r2c] one of [float32] points into
-    [complex64] bins and [c2r] one of [complex64] bins into [float32] points,
-    along axes of at most [2{^32}] points. A line of [n] points of no prime
-    factor past 7 runs an FFT of its points, and any other Rader's or
-    Bluestein's convolution: Rader's where [n] is a prime whose [n - 1] has no
-    prime factor past 7 and is at most 4096, Bluestein's otherwise, of the
-    7-smooth length [m] from [2n - 1] to [2 (2n - 1)] that costs least; along an
-    [r2c]'s or a [c2r]'s last axis of even [n], the line of [n / 2] points runs,
-    by Bluestein's where not 7-smooth. A line of at most 4096 points runs in a
-    group of threads, its points in threadgroup memory, in passes of DFTs, each
-    pass past the first multiplying its points by roots of [n] first: its
-    factors 2 first, three at a time as 8-point DFTs, then a 2- or 4-point DFT
-    for those left, where the line then takes at most 256 threads, each taking
-    [⌊8 / R⌋] of a pass's [n / R] [R]-point DFTs, as every power of two up to
-    2048 does; else four at a time as 16-point DFTs, then a 2-, 4- or 8-point
-    DFT; then its 7s, its 5s and its 3s. A longer line of [n = s M] points runs
-    [M] lines of [s] points, multiplies each point by a root of [n], then runs
-    [s] lines of [M] points, each the same way while [M] passes 4096, between
-    transposes through workspace: at most [⌈log₂ n / 8⌉] lengths of lines, each
-    of at most 4096 points. A line its layout does not keep in rows goes through
-    workspace and back, its bits unchanged. At [n = 4096], where 16 lines or
-    more lie side by side, one element apart, and a line's consecutive points
-    lie at most 8 KiB apart, the three passes run instead as two launches of 16
-    lines a group, the first pass, then the other two, through workspace: a
-    choice of speed, made from the layout, that computes the same bits. Lines of
-    at most 2048 points that lie one element apart run side by side, a group's
-    lines' same points together, where no side is scattered or wide, in place of
-    moving them into rows: the same bits too.
+    [complex64] bins and [c2r] one of [complex64] bins into [float32] points.
+    Each declines operands of other dtypes that have an element, and an axis of
+    more than [2{^32}] points.
 
-    A convolution runs its FFT of [m] points twice, each point of the first
-    FFT's result multiplied by a kernel's between, then conjugated: in the
-    line's group where [m] is at most 4096, else as longer lines, the chirps and
-    the kernel's product in the transposes. Rader's, of [m = n - 1] points,
-    loads point [g{^s}] as its point [s], [g] the least primitive root of [n],
-    and gives bin 0 the sum of the first FFT's bin 0 and point 0, and bin
-    [g{^-s}] the sum of point 0 and the conjugate of the second FFT's point [s].
-    Bluestein's multiplies point [j] by the chirp [e{^-πi j² / n}] and pads to
-    [m] points with zeros, and gives bin [k < n] the conjugate of the second
-    FFT's point [k] times the chirp's [k]. The kernels and the chirps are
-    rounded as the roots are.
+    A {e line} is the points along the transformed axis at one index of the
+    others. Its bits depend on its points alone, whatever its array's layout,
+    batch or offset. An [Inverse] transform is the conjugate of the [Forward]
+    transform of the conjugated operand, bit for bit, signs of zeros included.
 
-    Along an [r2c]'s or a [c2r]'s last axis, a line of odd [n] runs as a complex
-    line of real points: an [r2c] stores its bins up to [n / 2], and a [c2r]
-    completes its bins by [X{_ n-k} = conj X{_ k}] as it loads them and stores
-    the real parts. A line of even [n] runs as a line of [h = n / 2] complex
-    points [x{_ 2j} + i x{_ 2j+1}]: an [r2c] splits its FFT's points [k] and
-    [h - k] into bins [k] and [h - k], bin [h] from bin 0's pair, and a [c2r]
-    makes its points [k] and [h - k] from bins [k] and [h - k] before its FFT,
-    each pair with the root [w{_ n}{^ k}]: within the line's group, the root
-    from one table, and past 4096 points [h], in launches of their own, a
-    product of two. A [c2r] along several axes runs the others first, into
-    workspace. The transforms decline those of other dtypes of an element or
-    more, and those along an axis of more than [2{^32}] points; one of no
-    element writes nothing, and an [r2c] of no point stores bins of [+0]. Each
-    part of a root is the [float32] nearest its exact value, unless that value
-    lies within [2{^-98}] of a halfway point, from tables made in double-double
-    arithmetic on the host.
+    A call waits while Metal compiles the functions of the lengths it needs, at
+    most 4 an axis ({b First calls}). *)
 
-    A Bluestein line's tables are its kernel, [8 m] bytes, its chirp, [8 n], and
-    past 4096 points its FFT's roots, [m / 128] bytes and 8 KiB. The host makes
-    the kernel by an FFT of [m] points on one thread, in [32 m] bytes of its own
-    memory and in time that grows as [m log m]. A first call at a new [n] waits
-    for it. Later ones do too where the tables together pass the 64 MiB of
-    constants a device keeps, as they do past [n] of about 2.7 million, or where
-    other calls' constants have replaced them.
+(** {2:fft_bounds Bounds}
 
-    A line of [l] points other than 4096, a line of [n] points or one of a
-    longer line's, or a convolution's FFT, runs a {e step}, a GPU function
-    specialised to [l] and the line's convolution. A call's first use of new
-    steps waits while Metal makes them, together. A call along [a] axes, each of
-    at most [2{^32}] points, uses at most [4 a] steps. [d] keeps the functions
-    of the 256 steps made last, whatever their use since; one that drops out is
-    made again at its next use.
+    A line of [n] points is {e smooth} where [n] has no prime factor past 7. It
+    is a {e Rader} line where [n] is a prime past 7 whose [n - 1] is smooth and
+    at most 4096, and a {e Bluestein} line otherwise, which runs a convolution
+    of [m] points, a smooth length from [2n - 1] to [4n - 2]. Along the last
+    axis of an [r2c] or a [c2r] of even [n], a line of [n / 2] points runs in
+    its place. It is a Bluestein line where it is not smooth.
 
-    A line of [n] points [x] whose parts lie below its threshold in magnitude,
-    the least of those that apply to it: [(1 - 2{^-17}) (π/2) 2{^115}] for a
-    complex 7-smooth line of at most 4096 points, [(1 - 2{^-17}) 2{^124} / n]
-    for a real one or a longer one, [2{^108}] for a Rader line and
-    [(1 - 2{^-17}) 2{^124} / m{^2}] for a Bluestein line, gives a result within
-    [e 2{^-24} √n ‖x‖₂ + c n 2{^-126}] of its exact transform in norm, [‖x‖₂]
-    the norm of its points, a [c2r]'s those of the line its bins complete, bin
-    0's and bin [n / 2]'s imaginary parts dropped; [e = 5.35 log₂ n] for a
-    7-smooth [n] and [91 log₂ n + 236] for another, but along an [r2c]'s last
-    axis of even [n], [e(n / 2) + 11], and a [c2r]'s, [e(n / 2) + 20]; and
-    [c = 13.29], [42] for a Rader line and [76 √n + 72] for a Bluestein line,
-    along an [r2c]'s or a [c2r]'s last axis of even [n] the [c] of the line of
-    [n / 2] points, which covers the flushing of its split or its pre-pass too,
-    and which is never a Rader line: Bluestein's convolution computes it where
-    [n / 2] is a prime past 7. The second term bounds the flushing of subnormals
-    ({b Subnormal numbers}): each operation on a part errs by less than
-    [2{^-126}] where it flushes, twice that for a product by a root, and the
-    arithmetic that remains carries the error to the result multiplied by at
-    most its norm; over the line's loads and each pass's products and levels of
-    sums, its steps' in turn, that is [c n 2{^-126}], [c] a bound over every
-    sequence of passes, finite since a pass's share falls with the points before
-    it (7.52 at 4096, 12.98 at 2187). A convolution's [c] sums the same over its
-    loads, its products, both FFTs and its sums, with the norm of the kernel's
-    product and the FFT after it, which grows as [√n] for Bluestein's. No value
-    a complex 7-smooth line of at most 4096 points computes, intermediate sums
-    included, exceeds [4n/π] times its largest part in magnitude, so the exact
-    values stay below [2{^128}] under [(π/2) 2{^115}], and the margin [2{^-17}]
-    keeps their roundings finite. A real 7-smooth line's or a longer one's stay
-    within [(2 + 2√2) n] times it: each value a sum over at most [n] points of
-    at most twice a point's part each; an [r2c]'s split's two operands, from the
-    sum and the rotated difference of its FFT's points [k] and [h - k], each
-    within [√2 n] times it, as those points lie within [√2 n / 2] times it, and
-    their sum twice a bin's real part; and a [c2r]'s pre-pass's points' parts
-    within [2 + 2√2] times the bins'. A convolution's values stay below
-    [2{^128}] under its own threshold. Rader's: its FFTs within [4m/π] times
-    their points' parts, the kernel's within [√n / m] in magnitude, so within
-    [(16√2/π²) m √n] times the line's largest part. Bluestein's: the chirped
-    points within [√2] times it in magnitude, so the first FFT's values within
-    [√2 n] times; the kernel's within [(2n - 1) / m]; the second FFT's values,
-    partial sums included, and the chirps' products after it within
-    [√2 n (2n - 1)], at most [(√2/2) m (m + 1)] times, below [2{^123.6}] under
-    the threshold. A halved line's split at most doubles that and its pre-pass
-    multiplies it by [2 + 2√2], below [2{^126}]. The line of parts [±m] whose
-    bin 1 is greatest reaches [2{^128}] near [(π/2) 2{^115}], and past it a part
-    of the result may be infinite or NaN. An [Inverse] transform is the
-    conjugate of the [Forward] transform of the conjugated operand, bit for bit,
-    signs of zeros included. A line's bits depend on its points alone, whatever
-    its array's layout, batch or offset. *)
+    The result of a line of [n] points [x] is within
+    [e 2{^-24} √n ‖x‖₂ + c n 2{^-126}] of its exact transform in norm, where
+    each part of [x] lies below the line's threshold in magnitude. [‖x‖₂] is the
+    norm of [x], for a [c2r] the points its bins complete, with the imaginary
+    parts of bins 0 and [n / 2] dropped. The second term bounds the flushing of
+    subnormals ({b Subnormal numbers}).
+
+    [e] is:
+    - [5.35 log₂ n] for a smooth line, and [91 log₂ n + 236] for any other;
+    - along the last axis of even [n], [e] of [n / 2] points, plus [11] for an
+      [r2c] and [20] for a [c2r].
+
+    [c] is [13.29] for a smooth line, [42] for a Rader line and [76 √n + 72] for
+    a Bluestein line. Along the last axis of even [n] it is [c] of [n / 2]
+    points.
+
+    The threshold is the least of those that apply. Past it, a part of the
+    result may be infinite or a NaN:
+    - [(1 - 2{^-17}) (π/2) 2{^115}] for a smooth complex line of at most 4096
+      points;
+    - [(1 - 2{^-17}) 2{^124} / n] for a real line, and for a longer one;
+    - [2{^108}] for a Rader line;
+    - [(1 - 2{^-17}) 2{^124} / m{^2}] for a Bluestein line. *)
+
+(** {2:fft_memory Memory}
+
+    Let [m] be a line's points where it is smooth, [n - 1] for a Rader line and
+    a Bluestein line's [m]. A transform takes workspace of at most [24 m] bytes
+    a line of the axis that needs most, and none for lines of [m <= 4096] whose
+    points lie one element apart in the operand and in [dst]. A [c2r] along
+    several axes also takes a copy of its operand.
+
+    A line's tables are constants. A Bluestein line's take [8 m] bytes for its
+    kernel, [8 n] for its chirp and, past 4096 points, [m / 128] and 8 KiB for
+    its roots. Any other line's take less. The host makes the kernel on one
+    thread, in [32 m] bytes of its own memory and in time that grows as
+    [m log m]. A first call at a new [n] waits for it. So does every call where
+    the tables pass the 64 MiB of constants that [d] keeps, as past [n] of about
+    2.7 million, or where other calls' constants have replaced them. The process
+    also keeps, on the OCaml heap, the plans of the 64 lines it planned last. *)
 
 (** {1:sorting Sorts and numbering}
 

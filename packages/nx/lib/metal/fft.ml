@@ -1569,6 +1569,23 @@ let step_kernel ~line ~step ~path ~lines ~shared =
   && (line.how = Smooth || Array.length line.steps > 1)
   && not line.real
 
+(* Overflow
+
+   Under its threshold (nx_metal.mli, Bounds) no value of a line, partial sums
+   included, reaches 2^128. Let v be its points' largest part.
+
+   A complex 7-smooth line of at most 4096 points stays within (4n/π) v, and the
+   margin 2^-17 keeps the roundings finite. A longer or a real one stays within
+   (2 + 2√2) n v: each value sums at most n points of twice a part; a split adds
+   two operands within √2 n v; a pre-pass's points are within 2 + 2√2 times the
+   bins.
+
+   Rader's FFTs stay within 4m/π times their points' parts and its kernel within
+   √n / m, so its values within (16√2/π²) m √n v. Bluestein's chirped points are
+   within √2 v and its kernel within (2n - 1) / m, so its values within √2 n (2n
+   - 1) v, at most (√2/2) m (m + 1) v, below 2^123.6. A halved line's split
+   doubles that and its pre-pass takes it 2 + 2√2 times, below 2^126. *)
+
 (* The flushing term's factor, the least upper bound over every sequence of
    passes; a test derives it from the passes' layers. *)
 let flush_scale = 13.29
