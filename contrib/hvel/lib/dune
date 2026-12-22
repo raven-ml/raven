@@ -1,0 +1,7 @@
+; hvel: geometry on tensors. It links nx alone.
+
+(library
+ (name hvel)
+ (public_name hvel)
+ (private_modules algebra)
+ (libraries nx))

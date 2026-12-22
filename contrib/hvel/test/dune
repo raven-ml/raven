@@ -1,0 +1,4 @@
+(tests
+ (names test_algebra)
+ (package hvel)
+ (libraries hvel hvel_compiled nx rig rune windtrap))

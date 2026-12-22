@@ -1,0 +1,227 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** Geometry on tensors.
+
+    An object such as a point, a plane or a line is held in an {!Nx} tensor
+    whose last axis holds its numbers. A point is the three numbers [x], [y] and
+    [z]. The axes before the last are the {e batch}. A tensor of shape [[32; 3]]
+    is 32 points, and one of shape [[3]] is one point. A quantity such as a
+    distance is one {!number} per object, and its shape is the batch alone.
+    Batches broadcast by {!Nx}'s rule, which aligns them on their last axis.
+
+    {!Algebra} computes with such objects by formulas. *)
+
+type ('b, 'd) number = (float, 'b, 'd) Nx.t
+(** The type for one number per object. Its shape is the batch. *)
+
+(** Formulas of geometric algebra.
+
+    Geometric algebra computes with planes, lines and other objects of space by
+    adding and multiplying them. It starts from vectors and their
+    {e geometric product} [u * v]. The product is associative, it distributes
+    over sums, and the square [u * u] of a vector is the number [|u|²]. Two
+    vectors at a right angle anticommute, [u * v = -(v * u)], because the square
+    of [u + v] is then [|u|² + |v|²]. Their product stands for the plane of the
+    two, with a sense of turn from [u] to [v].
+
+    Every vector is a sum of {e generators}, each times a number. [E 1], [E 2]
+    and [E 3] are the vectors of length 1 along the x, y and z axes. Two more,
+    [Infinity] and [Origin], give objects a place. A product of different
+    generators is a {e blade}, and the number of its generators is its
+    {e grade}. An {e element} is a sum of {e parts}, each a blade times its
+    {e coefficient}, which is a float or one {!number} per object. The product
+    of two elements is an element.
+
+    A plane, the points [x] with [n · x = k], is the element [n + k Infinity] of
+    grade 1. A point [x] is [x + |x|² / 2 Infinity + Origin], of grade 1 too.
+    The line of direction [d] through a point [p] has grade 2. It has the three
+    numbers of [d] on [E 2 * E 3], [E 3 * E 1] and [E 1 * E 2], and those of the
+    cross product [p × d] on [E 1 * Infinity], [E 2 * Infinity] and
+    [E 3 * Infinity]. A {!Algebra.type-basis} lists the blades that a tensor's
+    numbers belong to. {!Algebra.read} makes the element of a tensor, and
+    {!Algebra.write} the tensor of an element.
+
+    A product from both sides by one vector mirrors. Let [n] be a vector of
+    length 1. For a vector [v] along [n], [n * v * n] is [v], since [n * n] is
+    1. For a [v] across [n] it is [-v], since the two anticommute. The image of
+    [v] in the mirror through the origin across [n] is the opposite,
+    [-(n * v * n)]. A plane [p] in place of [n] puts the mirror where the plane
+    is. In the image of a product [u * v] the two signs cancel, so the image of
+    an element [l] of grade 2 is [p * l * p], which {!Algebra.sandwich}
+    computes. This mirrors lines in planes whose normals have length 1:
+
+    {[
+    let plane = Algebra.[ [ E 1 ]; [ E 2 ]; [ E 3 ]; [ Infinity ] ]
+
+    let line =
+      Algebra.
+        [
+          [ E 2; E 3 ];
+          [ E 3; E 1 ];
+          [ E 1; E 2 ];
+          [ E 1; Infinity ];
+          [ E 2; Infinity ];
+          [ E 3; Infinity ];
+        ]
+
+    let mirror p l =
+      let p = Algebra.read plane p and l = Algebra.read line l in
+      Algebra.(write line (-sandwich p l))
+    ]}
+
+    The minus sign keeps the line's direction. The numbers of [d] are on
+    products of two vectors, so the element of a line is a turn about it,
+    counterclockwise seen from the tip of [d]. A mirror reverses turns. A wheel
+    that turns counterclockwise seen from one end of its axle has an image that
+    turns clockwise seen from the image of that end. [sandwich p l] is the image
+    of the turn. As a line it points away from the image of [d], and its
+    opposite points along it.
+
+    The product [q * p] of two planes is the motion that mirrors in [p] and then
+    in [q]. Products of motions compose in the same order.
+
+    Unless a value's doc says otherwise:
+    - The blades of a result depend on the formula and its bases, never on a
+      tensor's numbers. A part whose coefficient is the float zero is dropped
+      and costs no operation, and it hides a NaN or an infinity that it
+      multiplies. A part whose tensors cancel stays, with numbers that are zero
+      up to rounding.
+    - Floats are computed at float64. The terms of a part are added in an
+      unspecified order, and a result is exact where the dtype holds each
+      product and sum exactly.
+    - A result has the dtype of the formula's tensors and lies on their devices.
+      Its batch is what the batches of all of them broadcast to. An operation on
+      two elements whose batches do not broadcast raises [Invalid_argument].
+    - An operation reads no number on the host, so a formula can be
+      differentiated, mapped and compiled.
+
+    [Algebra.( … )] opens the module for one formula. Inside it [+], [-], [*],
+    [read], [write] and [exp] are this module's. *)
+module Algebra : sig
+  (** {1:bases Generators and bases} *)
+
+  (** The type for generators. The inner product of [Infinity] with [Origin] is
+      -1, so [Origin * Infinity + Infinity * Origin] is -2. Any two other
+      generators that differ anticommute. *)
+  type generator =
+    | E of int
+        (** [E i] has square 1 for [i > 0] and square -1 for [i < 0]. There is
+            no [E 0]. *)
+    | Infinity  (** The point at infinity, a vector of square 0. *)
+    | Origin  (** The point at the origin, a vector of square 0. *)
+
+  type basis = generator list list
+  (** The type for bases. A basis is a list of blades, and gives the coefficient
+      of its [i]th blade the [i]th place of a tensor's last axis. A blade is the
+      list of its generators, and the empty list is the number 1. Exchanging two
+      generators changes a blade's sign, so [[E 2; E 1]] is the opposite of
+      [[E 1; E 2]]. The blade [[Infinity; Origin]] is the outer product of the
+      two ({!wedge}), which is [Infinity * Origin + 1]. Any other blade is the
+      geometric product of its generators.
+
+      A function that takes a basis raises [Invalid_argument] if it is empty or
+      holds a blade twice, in any order of its generators. One that takes a
+      blade raises if it holds a generator twice or holds [E 0]. *)
+
+  val blades : generator list -> basis
+  (** [blades gs] is every blade of the generators [gs], by grade and then in
+      the order of [gs]. [blades [E 1; E 2]] is
+      [[[]; [E 1]; [E 2]; [E 1; E 2]]], and [n] generators have [2ⁿ] blades. *)
+
+  (** {1:elements Elements} *)
+
+  type ('b, +'d) t
+  (** The type for elements whose tensors have the element format ['b] and lie
+      on the devices ['d]. *)
+
+  val read : basis -> (float, 'b, 'd) Nx.t -> ('b, 'd) t
+  (** [read basis x] is the sum of the blades of [basis], each times the number
+      at its place in [x]'s last axis.
+
+      Raises [Invalid_argument] if [x]'s last axis is not as long as [basis]. *)
+
+  val write : basis -> ('b, 'd) t -> (float, 'b, 'd) Nx.t
+  (** [write basis a] is the tensor that [read basis] takes to [a]. Its last
+      axis is as long as [basis], and holds zero for a blade that [a] lacks.
+
+      Raises [Invalid_argument] if [a] has a part on a blade that is not in
+      [basis], and names the blade. Raises [Invalid_argument] if [a] is made of
+      floats alone, which give the result no dtype. *)
+
+  val of_number : ('b, 'd) number -> ('b, 'd) t
+  (** [of_number x] is [x] on the blade [[]]. *)
+
+  val to_number : ('b, 'd) t -> ('b, 'd) number
+  (** [to_number a] is the number that {!of_number} takes to [a]. The inner
+      product of two elements [u] and [v] of grade 1 is
+      [to_number (grade 0 (u * v))]. For a point and a plane whose normal has
+      length 1, it is the distance from the plane, positive on the side that the
+      normal points to.
+
+      Raises [Invalid_argument] if [a] has a part of another grade than 0, or if
+      it is made of floats alone. *)
+
+  val of_float : float -> ('b, 'd) t
+  (** [of_float c] is [c] on the blade [[]]. A constant that rounding keeps from
+      zero, as [cos (Float.pi /. 2.)], keeps its part. *)
+
+  val blade : generator list -> ('b, 'd) t
+  (** [blade gs] is the blade [gs] with coefficient 1, as [blade [Infinity]]. *)
+
+  val pp : Format.formatter -> ('b, 'd) t -> unit
+  (** [pp ppf a] prints [a] as a sum, such as [1 + 2 e1^e2 - e3^infinity]. A
+      tensor that holds one number prints as the number, which is read from its
+      device, and any other, a traced one included, as its shape. *)
+
+  (** {1:operations Operations} *)
+
+  val ( + ) : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
+  (** [a + b] is the sum of [a] and [b]. *)
+
+  val ( - ) : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
+  (** [a - b] is the difference of [a] and [b]. *)
+
+  val ( ~- ) : ('b, 'd) t -> ('b, 'd) t
+  (** [-a] is the opposite of [a]. *)
+
+  val ( * ) : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
+  (** [a * b] is the geometric product of [a] and [b]. *)
+
+  val wedge : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
+  (** [wedge a b] is the outer product of [a] and [b]. The outer product of two
+      blades is the blade of the generators of both, in order, and zero where
+      they share one. The outer product of two planes is the line in which they
+      meet, times the sine of their angle. *)
+
+  val reverse : ('b, 'd) t -> ('b, 'd) t
+  (** [reverse a] is [a] with the generators of each blade in the opposite
+      order. [reverse (a * b)] is [reverse b * reverse a]. *)
+
+  val grade : int -> ('b, 'd) t -> ('b, 'd) t
+  (** [grade k a] is the parts of [a] on the blades of [k] generators. *)
+
+  val sandwich : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
+  (** [sandwich m x] is the parts of [m * x * reverse m] of the grades that [x]
+      has. Where [m] is a motion it is [x] moved, and where [m] is a plane it is
+      the image of [x], times -1 for an [x] of odd grade. The parts of other
+      grades, which are dropped, are then zero up to rounding. Twice an [m]
+      gives four times the result. *)
+
+  val exp : ('b, 'd) t -> ('b, 'd) t
+  (** [exp a] is the exponential of [-a / 2], for a {e twist} [a]. It is the
+      motion after following [a] for one unit of time. A part of [a] on
+      [[E i; E j]] is an angular velocity, in radians, that turns [E i] towards
+      [E j]. A part on [[E i; Infinity]] is the velocity along [E i] of the
+      point at the origin. The element of a line is the twist that turns about
+      it by one radian. The exponent has half of [a] since {!sandwich}
+      multiplies by the motion twice. The derivative of [exp] is finite at the
+      zero twist too.
+
+      Raises [Invalid_argument] if [a] has a part on any other blade or on one
+      that holds an [E i] of square -1. Raises [Invalid_argument] if [a] turns
+      in two planes that share no generator, as [[E 1; E 2]] and [[E 3; E 4]]
+      do, which takes four dimensions. *)
+end

@@ -2,7 +2,7 @@
 
 Packages built on Raven's core libraries that sit outside the 1.0 commitment.
 Each one is its own dune project with its own version and opam metadata.
-`ymir`, `jord`, `alda` and `mynd` keep their own
+`ymir`, `jord`, `alda`, `mynd` and `hvel` keep their own
 `CHANGES.md`.
 
 | Package                   | What it does                                                         |
@@ -11,6 +11,7 @@ Each one is its own dune project with its own version and opam metadata.
 | [**jord**](jord/)         | Earth observation: systems, grids, warps, products                   |
 | [**alda**](alda/)         | Signals: windows, spectra, filters, resampling                       |
 | [**mynd**](mynd/)         | Images: colour, sampling, resizing, median and other filters, masks  |
+| [**hvel**](hvel/)         | Geometry: formulas of geometric algebra on arrays                    |
 
 ## Policy
 

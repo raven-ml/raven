@@ -1,0 +1,762 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Windtrap
+module A = Hvel.Algebra
+
+let f64 = Nx.float64
+let vec xs = Nx.create f64 [| List.length xs |] (Array.of_list xs)
+let row basis xs = A.read basis (vec xs)
+let floats x = Nx.to_array (Nx.cast f64 x)
+
+(* Equal numbers, where [0.] is [-0.] and a NaN is equal to nothing. *)
+let exactly = array (float Float.min_float)
+let near eps = array (float eps)
+let axes = A.[ [ E 1 ]; [ E 2 ]; [ E 3 ] ]
+let plane = axes @ A.[ [ Infinity ] ]
+let sphere = plane @ A.[ [ Origin ] ]
+
+let line =
+  A.
+    [
+      [ E 2; E 3 ];
+      [ E 3; E 1 ];
+      [ E 1; E 2 ];
+      [ E 1; Infinity ];
+      [ E 2; Infinity ];
+      [ E 3; Infinity ];
+    ]
+
+(* The algebras the products are checked in, by their generators. *)
+let conformal = A.[ E 1; E 2; E 3; Infinity; Origin ]
+let spacetime = A.[ E (-1); E 1; E 2; E 3 ]
+let mixed = A.[ E 7; Infinity; E (-3); Origin ]
+
+let algebras =
+  [ ("conformal", conformal); ("spacetime", spacetime); ("mixed", mixed) ]
+
+(* A dense reference *)
+
+(* Another model of the algebra. A generator is a matrix of [2ⁿ] by [2ⁿ]
+   integers or halves, the geometric product is the product of matrices, and the
+   blades' matrices are linearly independent. *)
+module Dense = struct
+  let mat rows = Nx.create f64 [| 2; 2 |] (Array.of_list rows)
+  let one = mat [ 1.; 0.; 0.; 1. ]
+  let flip = mat [ 1.; 0.; 0.; -1. ]
+  let plus = mat [ 0.; 1.; 1.; 0. ]
+  let minus = mat [ 0.; 1.; -1.; 0. ]
+
+  (* [m] at site [i] of [n], after a [flip] at each site before it. Two of these
+     at different sites anticommute, and each has the square of its [m]. *)
+  let site n i m =
+    let factor j = if j < i then flip else if j = i then m else one in
+    List.fold_left Nx.kron (Nx.ones f64 [| 1; 1 |]) (List.init n factor)
+
+  (* The matrix of each of [gs]. With [p² = 1] and [q² = -1], [p + q] and [(q -
+     p) / 2] have square 0 and inner product -1. *)
+  let generators gs =
+    let n = List.length gs in
+    let index g = Option.get (List.find_index (( = ) g) gs) in
+    let null c d =
+      let p = site n (index A.Infinity) plus in
+      let q = site n (index A.Origin) minus in
+      Nx.add (Nx.mul_s p c) (Nx.mul_s q d)
+    in
+    function
+    | A.E i as g -> site n (index g) (if i > 0 then plus else minus)
+    | A.Infinity -> null 1. 1.
+    | A.Origin -> null (-0.5) 0.5
+
+  (* [outer gs us b] is the outer product of the vectors [us] and [b], of grade
+     [k]: [u ∧ b = (u b + (-1)ᵏ b u) / 2]. *)
+  let outer gs us (k, b) =
+    let wedge u (k, b) =
+      let u = generators gs u in
+      let bu = Nx.matmul b u in
+      let sum = (if k mod 2 = 0 then Nx.add else Nx.sub) (Nx.matmul u b) bu in
+      (k + 1, Nx.mul_s sum 0.5)
+    in
+    snd (List.fold_right wedge us (k, b))
+
+  let blade gs b = outer gs b (0, Nx.eye f64 (1 lsl List.length gs))
+
+  (* The matrix of the element whose coefficients on [basis] are [x]'s last
+     axis. *)
+  let of_numbers gs basis x =
+    let n = 1 lsl List.length gs in
+    let blades = Nx.stack (List.map (blade gs) basis) in
+    let flat = Nx.reshape [| List.length basis; n * n |] blades in
+    let batch = Array.sub (Nx.shape x) 0 (Nx.ndim x - 1) in
+    Nx.reshape (Array.append batch [| n; n |]) (Nx.matmul x flat)
+end
+
+let same_matrix a b = equal exactly (floats a) (floats b)
+
+(* [table gs f] is [f a b] over every pair of blades of [gs], as coefficients on
+   the blades: the axes are [a], [b] and the result's. *)
+let table gs f =
+  let all = A.blades gs in
+  let eye = Nx.eye f64 (List.length all) in
+  let a = A.read all (Nx.unsqueeze ~axes:[ 1 ] eye) and b = A.read all eye in
+  Dense.of_numbers gs all (A.write all (f a b))
+
+let products =
+  let cases name check =
+    cases name ~id:fst algebras (fun (_, gs) -> check gs)
+  in
+  let matrices gs = Nx.stack (List.map (Dense.blade gs) (A.blades gs)) in
+  [
+    cases "the geometric product is the product of matrices" (fun gs ->
+        let m = matrices gs in
+        same_matrix
+          (Nx.matmul (Nx.unsqueeze ~axes:[ 1 ] m) m)
+          (table gs A.( * )));
+    cases "so it is where the coefficients are floats" (fun gs ->
+        let all = A.blades gs in
+        let one = A.of_number (Nx.scalar f64 1.) in
+        let product a b = A.(write all (one * (blade a * blade b))) in
+        let rows =
+          List.map (fun a -> Nx.stack (List.map (product a) all)) all
+        in
+        let m = matrices gs in
+        same_matrix
+          (Nx.matmul (Nx.unsqueeze ~axes:[ 1 ] m) m)
+          (Dense.of_numbers gs all (Nx.stack rows)));
+    cases "the outer product is the antisymmetric product" (fun gs ->
+        let outer a b = Dense.(outer gs a (List.length b, blade gs b)) in
+        let all = A.blades gs in
+        let rows = List.map (fun a -> Nx.stack (List.map (outer a) all)) all in
+        same_matrix (Nx.stack rows) (table gs A.wedge));
+    cases "reverse reverses the vectors of a blade" (fun gs ->
+        let reversed b = Dense.blade gs (List.rev b) in
+        let all = A.blades gs in
+        let a = A.reverse (A.read all (Nx.eye f64 (List.length all))) in
+        same_matrix
+          (Nx.stack (List.map reversed all))
+          (Dense.of_numbers gs all (A.write all a)));
+    cases "grade keeps the blades of that many vectors" (fun gs ->
+        let all = A.blades gs in
+        let a = A.read all (Nx.ones f64 [| List.length all |]) in
+        for k = -1 to List.length gs + 1 do
+          let kept b = if List.length b = k then 1. else 0. in
+          equal exactly
+            (Array.of_list (List.map kept all))
+            (floats (A.write all (A.grade k a)))
+        done);
+  ]
+
+(* Drawn elements *)
+
+(* A blade as a list whose order gives its sign, some blades of an algebra so
+   written, and an integer for each. *)
+let pp_generator ppf = function
+  | A.E i -> Format.fprintf ppf "E (%d)" i
+  | A.Infinity -> Format.pp_print_string ppf "Infinity"
+  | A.Origin -> Format.pp_print_string ppf "Origin"
+
+let pp_list pp ppf l =
+  let pp_sep ppf () = Format.pp_print_string ppf "; " in
+  Format.fprintf ppf "[%a]" (Format.pp_print_list ~pp_sep pp) l
+
+let pp_basis = pp_list (pp_list pp_generator)
+
+let basis_of blades =
+  let open Gen in
+  let* chosen = subsequence blades in
+  let* chosen = permutation chosen in
+  let blade b rest =
+    let+ b = permutation b and+ rest = rest in
+    b :: rest
+  in
+  let+ basis = List.fold_right blade chosen (constant []) in
+  if basis = [] then [ [] ] else basis
+
+let element_of blades =
+  let open Gen in
+  with_pp
+    (fun ppf (basis, xs) ->
+      Format.fprintf ppf "%a on %a"
+        (pp_list Format.pp_print_float)
+        (Array.to_list xs) pp_basis basis)
+    (let* basis = basis_of blades in
+     let n = List.length basis in
+     let+ xs = array ~size:(constant n) (int_range (-8) 8) in
+     (basis, Array.map Float.of_int xs))
+
+let all = A.blades conformal
+let of_drawn (basis, xs) = A.read basis (Nx.create f64 [| Array.length xs |] xs)
+
+(* An element is compared by its numbers on every blade. *)
+let numbers a = floats (A.write all a)
+let element = Testable.contramap numbers exactly
+let any = element_of all
+let of_grade k = element_of (List.filter (fun b -> List.length b = k) all)
+
+let laws =
+  [
+    prop "the geometric product is associative" (Gen.triple any any any)
+      (fun (a, b, c) ->
+        Law.associative element A.( * ) (of_drawn a, of_drawn b, of_drawn c));
+    prop "the outer product is associative" (Gen.triple any any any)
+      (fun (a, b, c) ->
+        Law.associative element A.wedge (of_drawn a, of_drawn b, of_drawn c));
+    prop "products distribute over sums" (Gen.triple any any any)
+      (fun (a, b, c) ->
+        let abc = (of_drawn a, of_drawn b, of_drawn c) in
+        Law.distributive element A.( * ) ~over:A.( + ) abc;
+        Law.distributive element A.( * ) ~over:A.( - ) abc;
+        Law.distributive element A.wedge ~over:A.( + ) abc);
+    prop "a - b is a + (-b)" (Gen.pair any any) (fun (a, b) ->
+        let a = of_drawn a and b = of_drawn b in
+        equal element A.(a + -b) A.(a - b));
+    prop "reverse (a * b) is reverse b * reverse a" (Gen.pair any any)
+      (fun (a, b) ->
+        let a = of_drawn a and b = of_drawn b in
+        equal element A.(reverse b * reverse a) (A.reverse A.(a * b)));
+    prop "a vector's square is its squared length" (element_of axes)
+      (fun ((_, xs) as v) ->
+        let v = of_drawn v in
+        let length2 = Array.fold_left (fun s x -> s +. (x *. x)) 0. xs in
+        let zero = A.(v - v) in
+        equal element A.(zero + of_float length2) A.(v * v));
+    prop "sandwich is m * x * reverse m on the grades of x" (Gen.pair any any)
+      (fun (m, ((basis, _) as x)) ->
+        let grades = List.sort_uniq Int.compare (List.map List.length basis) in
+        cover "one grade" (List.length grades = 1);
+        cover "several grades" (List.length grades > 1);
+        let m = of_drawn m and x = of_drawn x in
+        let whole = A.(m * x * reverse m) in
+        let kept = List.map (fun k -> A.grade k whole) grades in
+        equal element
+          (List.fold_left A.( + ) (A.of_float 0.) kept)
+          (A.sandwich m x));
+    prop "a product of vectors keeps the grade of what it moves"
+      Gen.(triple (of_grade 1) (of_grade 1) (bind (int_range 0 5) of_grade))
+      (fun (p, q, x) ->
+        let m = A.(of_drawn p * of_drawn q) and x = of_drawn x in
+        equal element A.(m * x * reverse m) (A.sandwich m x);
+        equal element
+          (A.sandwich (of_drawn p) (A.sandwich (of_drawn q) x))
+          (A.sandwich m x));
+  ]
+
+(* Tensors *)
+
+(* A float of any kind, special ones included. *)
+let any_numbers basis =
+  Gen.array ~size:(Gen.constant (List.length basis)) Gen.any_float
+
+let tensors =
+  [
+    prop "write basis inverts read basis exactly"
+      Gen.(
+        with_pp
+          (fun ppf (b, xs) ->
+            Format.fprintf ppf "%a on %a"
+              (pp_list (fun ppf -> Format.fprintf ppf "%h"))
+              (Array.to_list xs) pp_basis b)
+          (let* basis = basis_of all in
+           let+ xs = any_numbers basis in
+           (basis, xs)))
+      (fun (basis, xs) ->
+        cover "a NaN" (Array.exists Float.is_nan xs);
+        cover "a blade out of order"
+          (List.exists (fun b -> not (List.mem b all)) basis);
+        equal (array float_exact) xs
+          (floats (A.write basis (of_drawn (basis, xs)))));
+    test "exchanging two generators changes the sign" (fun () ->
+        let a = row [ [ A.E 1; A.E 2; A.Infinity ] ] [ 3. ] in
+        equal exactly [| -3. |]
+          (floats (A.write [ [ A.E 2; A.E 1; A.Infinity ] ] a));
+        equal exactly [| 3. |]
+          (floats (A.write [ [ A.E 2; A.Infinity; A.E 1 ] ] a)));
+    test "write gives zero to a blade the element lacks" (fun () ->
+        let a = row axes [ 1.; 2.; 3. ] in
+        equal exactly [| 0.; 1.; 2.; 3.; 0. |]
+          (floats (A.write ([ [] ] @ axes @ [ [ A.Origin ] ]) a)));
+    test "blades lists by grade, then in the order given" (fun () ->
+        let blade = Testable.structural ~pp:(pp_list pp_generator) in
+        equal (list blade)
+          A.
+            [
+              [];
+              [ Origin ];
+              [ E 2 ];
+              [ E 1 ];
+              [ Origin; E 2 ];
+              [ Origin; E 1 ];
+              [ E 2; E 1 ];
+              [ Origin; E 2; E 1 ];
+            ]
+          (A.blades A.[ Origin; E 2; E 1 ]);
+        equal (list blade) [ [] ] (A.blades []));
+    test "to_number inverts of_number" (fun () ->
+        let x = Nx.create f64 [| 2; 2 |] [| 1.; -0.; Float.nan; infinity |] in
+        let y = A.to_number (A.of_number x) in
+        equal (array int) [| 2; 2 |] (Nx.shape y);
+        equal (array float_exact) (floats x) (floats y));
+    test "a donated tensor is read whole" (fun () ->
+        let x = vec [ 1.; 2.; 3. ] in
+        equal exactly [| 1.; 2.; 3. |]
+          (floats (A.write axes (A.read axes (Nx.donate x)))));
+    test "one basis serves two dtypes" (fun () ->
+        let twice x = A.(write axes (of_float 2. * read axes x)) in
+        equal exactly [| 2.; 4.; 6. |] (floats (twice (vec [ 1.; 2.; 3. ])));
+        equal exactly [| 2.; 4.; 6. |]
+          (floats (twice (Nx.cast Nx.float16 (vec [ 1.; 2.; 3. ])))));
+  ]
+
+(* What vanishes *)
+
+let vanishing =
+  let nan_plane = row plane [ 0.; 0.; 1.; Float.nan ] in
+  [
+    test "a part that is zero by construction hides a NaN" (fun () ->
+        equal exactly [| 0.; 0.; 1. |]
+          (floats
+             (A.write
+                (List.map (fun v -> v @ [ A.Infinity ]) axes)
+                A.(wedge nan_plane (blade [ Infinity ]))));
+        let p = row plane [ 1.; 2.; 3.; 4. ] in
+        equal exactly [| 1.; 2.; 3.; 4. |]
+          (floats (A.write plane A.(p + (of_float 0. * nan_plane)))));
+    test "floats that cancel leave no part" (fun () ->
+        let one = A.of_number (Nx.scalar f64 1.) in
+        let a = A.(blade [ E 1 ] + blade [ E 2 ] - blade [ E 1 ]) in
+        equal exactly [| 1. |] (floats (A.write [ [ A.E 2 ] ] A.(one * a))));
+    test "floats are computed in float64" (fun () ->
+        let x = A.of_number (Nx.scalar Nx.float32 3.) in
+        equal exactly [| 3. |]
+          (floats A.(to_number (of_float 1e-60 * (of_float 1e60 * x)))));
+    test "tensors that cancel leave a part of zeros" (fun () ->
+        let v = row axes [ 1.; 2.; 3. ] in
+        raises_match (Exn.invalid_arg ~sub:"e1^e2, e1^e3, e2^e3") (fun () ->
+            A.to_number A.(v * v));
+        equal exactly [| 14. |] (floats (A.to_number (A.grade 0 A.(v * v)))));
+    test "a dropped part keeps its batch and its dtype" (fun () ->
+        let many = A.read plane (Nx.ones Nx.float32 [| 3; 4 |]) in
+        let a = A.write axes (A.grade 2 many) in
+        equal (array int) [| 3; 3 |] (Nx.shape a);
+        equal exactly (Array.make 9 0.) (floats a);
+        equal exactly (Array.make 3 0.)
+          (floats (A.to_number A.(of_float 0. * many))));
+  ]
+
+(* Batches *)
+
+let shape_of f s t =
+  let x = A.read axes (Nx.ones f64 (Array.append s [| 3 |])) in
+  let y = A.read axes (Nx.ones f64 (Array.append t [| 3 |])) in
+  Nx.shape (f x y)
+
+let operations =
+  A.
+    [
+      ("( * )", ( * ));
+      ("( + )", ( + ));
+      ("( - )", ( - ));
+      ("wedge", wedge);
+      ("sandwich", sandwich);
+    ]
+
+let batches =
+  [
+    cases "batches broadcast"
+      ~id:(fun (s, t, _) ->
+        Format.asprintf "%a and %a" Nx.pp_shape s Nx.pp_shape t)
+      [
+        ([||], [||], [||]);
+        ([| 0 |], [||], [| 0 |]);
+        ([| 0 |], [| 1 |], [| 0 |]);
+        ([| 4 |], [||], [| 4 |]);
+        ([| 2; 1 |], [| 3 |], [| 2; 3 |]);
+        ([| 2; 0; 1 |], [| 5 |], [| 2; 0; 5 |]);
+      ]
+      (fun (s, t, batch) ->
+        let write f a b = A.write all (f a b) in
+        List.iter
+          (fun (msg, f) ->
+            equal ~msg (array int)
+              (Array.append batch [| 32 |])
+              (shape_of (write f) s t))
+          operations;
+        equal ~msg:"to_number" (array int) batch
+          (shape_of (fun a b -> A.to_number (A.grade 0 A.(a * b))) s t);
+        equal ~msg:"exp" (array int) (Array.append s [| 32 |])
+          (shape_of
+             (fun a _ -> A.(write all (exp (wedge a (blade [ Infinity ])))))
+             s t));
+    prop "a batch is computed object by object" (Gen.pair any any)
+      (fun ((a, xs), (b, ys)) ->
+        let several xs =
+          Nx.stack
+            (List.map
+               (fun c -> Nx.mul_s (vec (Array.to_list xs)) c)
+               [ 1.; -2.; 3. ])
+        in
+        let f x y = A.(write all (sandwich (read a x) (read b y))) in
+        let xs = several xs and ys = several ys in
+        let each i = floats (f (Nx.get [ i ] xs) (Nx.get [ i ] ys)) in
+        equal exactly (Array.concat (List.init 3 each)) (floats (f xs ys)));
+    cases "batches that do not broadcast raise, naming the function" ~id:fst
+      operations (fun (name, f) ->
+        raises_match
+          (Exn.invalid_arg
+             ~sub:
+               ("Hvel.Algebra." ^ name
+              ^ ": batches [2] and [3] do not broadcast"))
+          (fun () -> shape_of (fun a b -> A.write all (f a b)) [| 2 |] [| 3 |]));
+  ]
+
+(* Refusals *)
+
+let refusals =
+  let x3 = Nx.ones f64 [| 3 |] in
+  let v = A.read axes x3 in
+  let twist b = A.(read [ b ] (Nx.ones f64 [| 1 |])) in
+  let refuse name sub f = (name, sub, fun () -> ignore (f ())) in
+  [
+    cases "a misuse raises and names itself"
+      ~id:(fun (name, _, _) -> name)
+      [
+        refuse "read, a wrong last axis" "Algebra.read: a basis of 4 blades"
+          (fun () -> A.read plane x3);
+        refuse "read, no axis" "Algebra.read: a basis of 3 blades" (fun () ->
+            A.read axes (Nx.scalar f64 1.));
+        refuse "read, an empty basis" "Algebra.read: the basis is empty"
+          (fun () -> A.read [] (Nx.ones f64 [| 0 |]));
+        refuse "write, an empty basis" "Algebra.write: the basis is empty"
+          (fun () -> A.write [] v);
+        refuse "a blade twice" "Algebra.read: the basis holds e1^e2 twice"
+          (fun () ->
+            A.read A.[ [ E 1; E 2 ]; [ E 2; E 1 ] ] (Nx.ones f64 [| 2 |]));
+        refuse "a generator twice" "Algebra.blade: a blade holds e(-1) twice"
+          (fun () -> A.blade A.[ E (-1); E 1; E (-1) ]);
+        refuse "E 0" "Algebra.write: E 0" (fun () -> A.write [ [ A.E 0 ] ] v);
+        refuse "write, parts outside the basis"
+          "Algebra.write: the basis lacks e2, e3" (fun () ->
+            A.write [ [ A.E 1 ] ] v);
+        refuse "write, floats alone" "Algebra.write: the element is made of"
+          (fun () -> A.write axes (A.blade [ A.E 1 ]));
+        refuse "to_number, another grade" "Algebra.to_number" (fun () ->
+            A.to_number v);
+        refuse "to_number, floats alone" "Algebra.to_number: the element is"
+          (fun () -> A.to_number (A.of_float 2.));
+        refuse "exp, a number" "Algebra.exp: a twist has no part on 1"
+          (fun () -> A.exp (twist []));
+        refuse "exp, a vector" "Algebra.exp: a twist has no part on e1"
+          (fun () -> A.exp (twist [ A.E 1 ]));
+        refuse "exp, the origin" "no part on e1^origin" (fun () ->
+            A.exp (twist A.[ E 1; Origin ]));
+        refuse "exp, the null pair" "no part on infinity^origin" (fun () ->
+            A.exp (twist A.[ Infinity; Origin ]));
+        refuse "exp, a negative square" "no part on e(-1)^e1" (fun () ->
+            A.exp (twist A.[ E 1; E (-1) ]));
+        refuse "exp, a negative square and infinity" "no part on e(-1)^infinity"
+          (fun () -> A.exp (twist A.[ E (-1); Infinity ]));
+        refuse "exp, two planes" "Algebra.exp: a twist turns in one plane"
+          (fun () -> A.exp A.(twist [ E 1; E 2 ] + twist [ E 3; E 4 ]));
+      ]
+      (fun (_, sub, f) -> raises_match (Exn.invalid_arg ~sub) f);
+  ]
+
+(* The exponential *)
+
+(* The power series of [exp (-a / 2)], by the geometric product. *)
+let series a =
+  let u = A.(of_float (-0.5) * a) in
+  let rec go n term sum =
+    if n > 60 then sum
+    else
+      let term = A.(of_float (1. /. Float.of_int n) * (term * u)) in
+      go (n + 1) term A.(sum + term)
+  in
+  go 1 (A.of_float 1.) (A.of_float 1.)
+
+(* An angular velocity of length [angle] along a drawn axis, then a velocity. *)
+let twist_of angle ((x, y, z), (u, v, w)) =
+  let c = angle /. Float.sqrt ((x *. x) +. (y *. y) +. (z *. z)) in
+  [ c *. x; c *. y; c *. z; u; v; w ]
+
+let velocities =
+  let open Gen in
+  let coordinate = float_range (-2.) 2. in
+  let vector = triple coordinate coordinate coordinate in
+  pair
+    (such_that
+       (fun (x, y, z) -> Float.abs x +. Float.abs y +. Float.abs z > 0.1)
+       vector)
+    vector
+
+(* Where the series ends, half an angle squared is 0.05. *)
+let angles =
+  [ 0.; 1e-9; 1e-4; 1e-2; 0.44; 0.447; 0.448; 0.45; 1.; Float.pi; 6.3; 9. ]
+
+let point =
+  Nx.stack [ vec [ 0.; 0.; 0. ]; vec [ 1.; 0.; 0. ]; vec [ 1.; 2.; 3. ] ]
+
+(* The point [x] is [x + |x|² / 2 infinity + origin]. *)
+let of_point x =
+  let half = A.of_number (Nx.mul_s (Nx.vecdot x x) 0.5) in
+  A.(read axes x + (half * blade [ Infinity ]) + blade [ Origin ])
+
+let moved m x =
+  Nx.slice [ Nx.A; Nx.R (0, 3) ] (A.write sphere (A.sandwich m (of_point x)))
+
+let exponential =
+  let floats_at x = floats (A.write all x) in
+  [
+    cases "exp is its power series" ~id:string_of_float angles (fun angle ->
+        List.iter
+          (fun axes ->
+            let a = row line (twist_of angle axes) in
+            equal (near 1e-12) (floats_at (series a)) (floats_at (A.exp a)))
+          [
+            ((1., 0., 0.), (0., 0., 0.));
+            ((0., 0., 1.), (1., 2., 3.));
+            ((1., -2., 0.5), (0.3, 1., -2.));
+          ]);
+    prop "exp of a drawn twist is its power series"
+      Gen.(pair (one_of [ float_range 0. 0.4; float_range 0.4 10. ]) velocities)
+      (fun (angle, v) ->
+        cover ~share:0.3 "in the series' range" (angle < 0.4);
+        let a = row line (twist_of angle v) in
+        equal (near 1e-10) (floats_at (series a)) (floats_at (A.exp a)));
+    test "exp in the plane, and of turns that share a generator" (fun () ->
+        let one = A.of_number (Nx.scalar f64 1.) in
+        let four = A.blades A.[ E 1; E 2; E 3; E 4; Infinity ] in
+        List.iter
+          (fun a ->
+            let a = A.(one * a) in
+            equal (near 1e-12)
+              (floats (A.write four (series a)))
+              (floats (A.write four (A.exp a))))
+          A.
+            [
+              blade [ E 1; E 2 ] + blade [ E 2; Infinity ];
+              blade [ E 1; E 2 ]
+              + (of_float 0.5 * blade [ E 1; E 3 ])
+              - blade [ E 1; E 4 ]
+              + blade [ E 4; Infinity ];
+            ]);
+    test "a twist of floats is computed as one of tensors" (fun () ->
+        List.iter
+          (fun angle ->
+            let twist = twist_of angle ((1., -2., 0.5), (0.3, 1., -2.)) in
+            let exact =
+              List.fold_left2
+                (fun a b c -> A.(a + (of_float c * blade b)))
+                (A.of_float 0.) line twist
+            in
+            let one = A.of_number (Nx.scalar f64 1.) in
+            equal (near 1e-15)
+              (floats_at (A.exp (row line twist)))
+              (floats_at A.(one * exp exact)))
+          angles);
+    test "a turn is counterclockwise and a shift is along its velocity"
+      (fun () ->
+        let quarter = A.(of_float (Float.pi /. 2.) * blade [ E 1; E 2 ]) in
+        equal (near 1e-12)
+          [| 0.; 0.; 0.; 0.; 1.; 0.; -2.; 1.; 3. |]
+          (floats (moved (A.exp quarter) point));
+        let shift = row line [ 0.; 0.; 0.; 4.; 5.; -6. ] in
+        equal exactly
+          [| 4.; 5.; -6.; 5.; 5.; -6.; 5.; 7.; -3. |]
+          (floats (moved (A.exp shift) point)));
+    test "a line is the twist that turns about it" (fun () ->
+        (* Half a turn about the line through (1, 0, 0) along z, whose moment is
+           (1, 0, 0) × (0, 0, 1) = (0, -1, 0). *)
+        let axis = row line [ 0.; 0.; 1.; 0.; -1.; 0. ] in
+        equal (near 1e-12)
+          [| 2.; 0.; 0.; 1.; 0.; 0.; 1.; -2.; 3. |]
+          (floats (moved (A.exp A.(of_float Float.pi * axis)) point)));
+  ]
+
+(* The mirror of the module's preamble *)
+
+let mirror p l =
+  let p = A.read plane p and l = A.read line l in
+  A.(write line (-sandwich p l))
+
+let mirrors =
+  [
+    cases "a mirrored line runs along the image of its direction"
+      ~id:(fun (name, _, _, _) -> name)
+      [
+        (* The plane, the line's direction and moment, the image's. *)
+        ( "across the plane z = 2, through (1, 0, 0)",
+          [ 0.; 0.; 1.; 2. ],
+          [ 0.; 0.; 1.; 0.; -1.; 0. ],
+          [ 0.; 0.; -1.; 0.; 1.; 0. ] );
+        ( "in the plane z = 0",
+          [ 0.; 0.; 1.; 0. ],
+          [ 1.; 0.; 0.; 0.; 0.; -5. ],
+          [ 1.; 0.; 0.; 0.; 0.; -5. ] );
+        (* The x axis goes to the line along x through (0, 0, 4). *)
+        ( "beside the plane z = 2",
+          [ 0.; 0.; 1.; 2. ],
+          [ 1.; 0.; 0.; 0.; 0.; 0. ],
+          [ 1.; 0.; 0.; 0.; 4.; 0. ] );
+      ]
+      (fun (_, p, l, image) ->
+        equal exactly (Array.of_list image) (floats (mirror (vec p) (vec l))));
+  ]
+
+(* Planes *)
+
+let planes =
+  [
+    test "two mirrors make a motion" (fun () ->
+        (* Across z = 0, then across z = 1.5, is a shift by 3 along z. *)
+        let first = row plane [ 0.; 0.; 1.; 0. ] in
+        let second = row plane [ 0.; 0.; 1.; 1.5 ] in
+        equal exactly
+          [| 0.; 0.; 3.; 1.; 0.; 3.; 1.; 2.; 6. |]
+          (floats (moved A.(second * first) point)));
+    test "the outer product of two planes is the line in which they meet"
+      (fun () ->
+        (* x = 1 and y = 2 meet in the line through (1, 2, 0) along z. The
+           second plane's normal has length 3, and the line's numbers have it
+           too. *)
+        let p = row plane [ 1.; 0.; 0.; 1. ] in
+        let q = row plane [ 0.; 3.; 0.; 6. ] in
+        equal exactly
+          [| 0.; 0.; 3.; 6.; -3.; 0. |]
+          (floats (A.write line (A.wedge p q))));
+    test "a point and a plane give the signed distance" (fun () ->
+        let p = row plane [ 0.; 0.; 1.; 2. ] in
+        equal exactly [| -2.; -2.; 1. |]
+          (floats (A.to_number (A.grade 0 A.(of_point point * p)))));
+  ]
+
+(* Transformations *)
+
+(* A formula through every operation: a twist moves a plane and a line, and a
+   point is measured against the plane. *)
+let formula x =
+  let batch = List.init (Nx.ndim x - 1) (fun _ -> Nx.A) in
+  let part a b basis = A.read basis (Nx.slice (batch @ [ Nx.R (a, b) ]) x) in
+  let m = A.exp (part 0 6 line) in
+  let p = A.sandwich m (part 6 10 plane) in
+  let l = A.sandwich (A.reverse m) (part 10 16 line) in
+  let q = part 16 19 axes in
+  Nx.concatenate ~axis:(-1)
+    [
+      A.write line A.(l - wedge p q);
+      A.write [ [] ] (A.grade 0 A.(p * q * of_float 3.));
+    ]
+
+let loss x = Nx.sum ~axes:[ -1 ] (Nx.sin (formula x))
+
+let input angle =
+  let twist = twist_of angle ((1., -2., 0.5), (0.3, 1., -2.)) in
+  vec
+    (twist @ [ 0.5; -0.3; 1.1; 0.7 ]
+    @ [ 0.2; 0.9; -0.4; 1.; -1.; 0.6 ]
+    @ [ 0.1; -0.8; 0.3 ])
+
+(* Central differences along each number, computed as a batch. *)
+let differences f x =
+  let n = Nx.numel x and h = 1e-5 in
+  let step = Nx.mul_s (Nx.eye f64 n) h in
+  Nx.div_s (Nx.sub (f (Nx.add x step)) (f (Nx.sub x step))) (2. *. h)
+
+let exp_loss x = Nx.sum (Nx.sin (A.write all (A.exp (A.read line x))))
+
+let transformations =
+  let at = cases ~id:string_of_float in
+  [
+    at "grad is the limit of differences" angles (fun angle ->
+        let x = input angle in
+        equal (near 1e-8)
+          (floats (differences loss x))
+          (floats (Rune.grad' loss x)));
+    at "vmap is the batch" [ 0.; 1. ] (fun angle ->
+        let xs = Nx.stack [ input angle; Nx.mul_s (input 1.) 0.5 ] in
+        equal (near 1e-14)
+          (floats (formula xs))
+          (floats (Rune.vmap' formula xs)));
+    at "a compiled formula gives its numbers and derivatives" [ 0.; 1. ]
+      (fun angle ->
+        Compiled.here ();
+        let xs = Nx.stack [ input angle; Nx.mul_s (input 1.) 0.5 ] in
+        equal (near 1e-13) (floats (formula xs)) (floats (Rune.jit' formula xs));
+        let grad = Rune.grad' (fun x -> Nx.sum (loss x)) in
+        equal (near 1e-13) (floats (grad xs)) (floats (Rune.jit' grad xs)));
+    test "an element is used in several formulas" (fun () ->
+        Compiled.here ();
+        let floor = row plane [ 0.; 0.; 1.; 2. ] in
+        let height x = A.to_number (A.grade 0 A.(floor * of_point x)) in
+        equal exactly [| -2.; -2.; 1. |] (floats (Rune.jit' height point));
+        equal exactly [| -2.; -2.; 1. |] (floats (height point)));
+    at "exp's float32 derivative is right to its rounding"
+      [ 0.; 1e-4; 1e-2; 0.44; 0.45; 3. ] (fun angle ->
+        let x = twist_of angle ((1., -2., 0.5), (0.3, 1., -2.)) in
+        let x = Nx.cast Nx.float32 (vec x) in
+        equal (near 1e-6)
+          (floats (Rune.grad' exp_loss (Nx.cast f64 x)))
+          (floats (Rune.grad' exp_loss x)));
+    at "exp's derivative is finite at a great angle" [ 1e4; 1e9 ] (fun angle ->
+        let x = vec (twist_of angle ((1., -2., 0.5), (0.3, 1., -2.))) in
+        let g = floats (Rune.grad' exp_loss (Nx.cast Nx.float32 x)) in
+        equal (list bool)
+          (List.init 6 (fun _ -> true))
+          (List.map Float.is_finite (Array.to_list g)));
+  ]
+
+(* Printing *)
+
+let printing =
+  let print a = Format.asprintf "%a" A.pp a in
+  [
+    test "pp prints a sum" (fun () ->
+        let v = row axes [ -1.; 0.1; 2. ] in
+        let lines =
+          A.
+            [
+              print v;
+              print (of_float 1.5 - (v * blade [ Infinity ]));
+              print (of_float 0.);
+              print (-blade [ E 2; E (-1) ] - blade [ Infinity; Origin ]);
+              print (read axes (Nx.ones f64 [| 2; 5; 3 |]) + of_float 1.);
+            ]
+        in
+        expect (String.concat "\n" lines)
+        @@ __POS_OF__
+             {|
+      -e1 + 0.1 e2 + 2 e3
+      1.5 + e1^infinity - 0.1 e2^infinity - 2 e3^infinity
+      0
+      e(-1)^e2 - infinity^origin
+      1 + [2; 5] e1 + [2; 5] e2 + [2; 5] e3
+      |});
+    test "pp prints a traced tensor as its shape" (fun () ->
+        Compiled.here ();
+        let printed = ref "" in
+        let f x =
+          printed := print (A.read [ [ A.E 1 ] ] x);
+          x
+        in
+        ignore (Rune.jit' f (vec [ 1. ]));
+        equal string "[] e1" !printed);
+  ]
+
+let () =
+  exit
+    (run "hvel algebra"
+       [
+         group "products" products;
+         group "laws" laws;
+         group "tensors" tensors;
+         group "vanishing" vanishing;
+         group "batches" batches;
+         group "refusals" refusals;
+         group "exp" exponential;
+         group "mirrors" mirrors;
+         group "planes" planes;
+         group "transformations" transformations;
+         group "printing" printing;
+       ])

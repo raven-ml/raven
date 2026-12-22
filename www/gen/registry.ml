@@ -83,6 +83,7 @@ let contrib =
     ("jord", None);
     ("alda", None);
     ("mynd", None);
+    ("hvel", None);
   ]
 
 (* The landing page's code tabs, in order, with what each library is. Each tab

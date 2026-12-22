@@ -1,0 +1,54 @@
+(lang dune 3.21)
+
+(name hvel)
+
+(source
+ (github raven-ml/raven))
+
+(authors "Thibaut Mattio <thibaut.mattio@gmail.com>")
+
+(maintainers "Thibaut Mattio <thibaut.mattio@gmail.com>")
+
+(license ISC)
+
+(documentation "https://github.com/raven-ml/raven/tree/main/contrib/hvel")
+
+(bug_reports "https://github.com/raven-ml/raven/issues")
+
+(version 1.0.0~beta1)
+
+(implicit_transitive_deps false)
+
+(generate_opam_files true)
+
+; Labelled tuples, which the interface returns, are in OCaml since 5.4.
+
+(package
+ (name hvel)
+ (synopsis "Geometry for OCaml")
+ (description
+  "Formulas of geometric algebra over Nx tensors. A tensor's numbers are read as the coefficients of products of vectors, a formula adds, multiplies and moves them, and its result is written back to a tensor. A product that is zero by construction is never computed. Every operation is a composition of nx operations, so rune differentiates, batches and compiles it.")
+ (depends
+  (ocaml
+   (>= 5.4.0))
+  dune
+  (nx
+   (>= 1.0.0~beta1))
+  (rune
+   (and
+    :with-test
+    (>= 1.0.0~beta1)))
+  (rig
+   (and
+    :with-test
+    (>= 1.0.0~beta1)))
+  (tolk
+   (and
+    :with-test
+    (>= 1.0.0~beta1)))
+  (windtrap
+   (and
+    :with-test
+    (>= 0.3.1))))
+ (tags
+  (geometry geometric-algebra robotics graphics science)))

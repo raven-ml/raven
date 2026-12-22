@@ -75,6 +75,7 @@ Packages in [`contrib/`](contrib/) build against every change to the core and re
 |     | [**jord**](contrib/jord/)             | rasterio  | Earth observation: systems, grids, warps, products                   |
 |     | [**alda**](contrib/alda/)             | SciPy     | Signals: windows, spectra, filters, resampling                       |
 |     | [**mynd**](contrib/mynd/)             | Pillow    | Images: colour, sampling, resizing, median and other filters, masks  |
+|     | [**hvel**](contrib/hvel/)             | clifford  | Geometry: formulas of geometric algebra on arrays                    |
 
 ## Getting started
 

@@ -1,0 +1,436 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+let invalid_argf fmt = Format.kasprintf invalid_arg fmt
+
+(* Generators *)
+
+type generator = E of int | Infinity | Origin
+type basis = generator list list
+
+(* The inner product of two generators, the one statement of the metric. *)
+let dot u v =
+  match (u, v) with
+  | E i, E j when i = j -> if i > 0 then 1. else -1.
+  | Infinity, Origin | Origin, Infinity -> -1.
+  | _ -> 0.
+
+(* The [e]s by index, then infinity, then the origin. *)
+let compare_generators u v =
+  match (u, v) with
+  | E i, E j -> Int.compare i j
+  | E _, _ -> -1
+  | _, E _ -> 1
+  | _ -> Stdlib.compare u v
+
+let pp_generator ppf = function
+  | E i when i < 0 -> Format.fprintf ppf "e(%d)" i
+  | E i -> Format.fprintf ppf "e%d" i
+  | Infinity -> Format.pp_print_string ppf "infinity"
+  | Origin -> Format.pp_print_string ppf "origin"
+
+(* Blades *)
+
+(* A blade is the outer product of the generators of a list. The keys of
+   [Blades] are increasing, so each blade has one key, up to its sign. Fewer
+   generators come first. *)
+module Blades = Map.Make (struct
+  type t = generator list
+
+  let compare a b =
+    match List.compare_lengths a b with
+    | 0 -> List.compare compare_generators a b
+    | c -> c
+end)
+
+let pp_blade ppf = function
+  | [] -> Format.pp_print_string ppf "1"
+  | b ->
+      let pp_sep ppf () = Format.pp_print_char ppf '^' in
+      Format.pp_print_list ~pp_sep pp_generator ppf b
+
+(* [prepend s u b] is [s (u ∧ b)] as a sign and a key, [None] if [b] holds [u].
+   Each generator that [u] passes changes the sign. *)
+let rec prepend s u = function
+  | [] -> Some (s, [ u ])
+  | v :: rest as b ->
+      let c = compare_generators u v in
+      if c = 0 then None
+      else if c < 0 then Some (s, u :: b)
+      else Option.map (fun (s, rest) -> (s, v :: rest)) (prepend (-.s) u rest)
+
+(* [contract s u b] is the terms of [s (u ⌋ b)], the inner product of [u] with
+   each generator of [b] in turn, times what [b] is without it. *)
+let rec contract s u = function
+  | [] -> []
+  | v :: rest ->
+      let after =
+        List.map (fun (s, rest) -> (s, v :: rest)) (contract (-.s) u rest)
+      in
+      if dot u v = 0. then after else (s *. dot u v, rest) :: after
+
+(* [times a b] is the geometric product of two blades. A vector [u] times a
+   blade is [u ∧ b + u ⌋ b], so the first generator of [u ∧ a] comes off by [(u
+   ∧ a) b = u (a b) - (u ⌋ a) b]. *)
+let times a b =
+  let rec terms s a b =
+    match a with
+    | [] -> [ (s, b) ]
+    | u :: a ->
+        let multiplied (s, b) =
+          Option.to_list (prepend s u b) @ contract s u b
+        in
+        let contracted (s, a) = terms s a b in
+        List.concat_map multiplied (terms s a b)
+        @ List.concat_map contracted (contract (-.s) u a)
+  in
+  let add sum (s, b) =
+    let plus old =
+      let s = s +. Option.value old ~default:0. in
+      if s = 0. then None else Some s
+    in
+    Blades.update b plus sum
+  in
+  List.fold_left add Blades.empty (terms 1. a b)
+
+(* [key ~by b] is the sign and the key of the blade [b] of a caller. *)
+let key ~by b =
+  let prepend u (s, k) =
+    if u = E 0 then invalid_argf "%s: E 0 is no generator" by;
+    match prepend s u k with
+    | Some b -> b
+    | None -> invalid_argf "%s: a blade holds %a twice" by pp_generator u
+  in
+  List.fold_right prepend b (1., [])
+
+let blades generators =
+  let rec choose k = function
+    | _ when k = 0 -> [ [] ]
+    | [] -> []
+    | u :: rest -> List.map (List.cons u) (choose (k - 1) rest) @ choose k rest
+  in
+  List.concat_map
+    (fun k -> choose k generators)
+    (List.init (List.length generators + 1) Fun.id)
+
+(* Coefficients *)
+
+(* [(c, None)] is the float [c], which the formula fixes. [(c, Some x)] is [c]
+   times the tensor [x] of one number per object. A sign or a constant factor
+   thus costs no operation until a sum or a tensor needs it. *)
+type ('b, +'d) coefficient = float * (float, 'b, 'd) Nx.t option
+
+let scaled c x =
+  if c = 1. then x else if c = -1. then Nx.neg x else Nx.mul_s x c
+
+let product (c, x) (d, y) =
+  match (x, y) with
+  | None, z | z, None -> (c *. d, z)
+  | Some x, Some y -> (c *. d, Some (Nx.mul x y))
+
+let quotient (c, x) (d, y) =
+  match (x, y) with
+  | x, None -> (c /. d, x)
+  | None, Some y -> (c /. d, Some (Nx.recip y))
+  | Some x, Some y -> (c /. d, Some (Nx.div x y))
+
+(* The floats are added among themselves, so that constants cancel exactly, and
+   then to the tensors. Of these the positive ones come first: the sum starts
+   with no negation, and each product it adds or subtracts is one that a
+   compiler can fuse with the addition. *)
+let sum terms =
+  let split = function c, None -> Either.Left c | c, Some x -> Right (c, x) in
+  let floats, tensors = List.partition_map split terms in
+  let float = List.fold_left ( +. ) 0. floats in
+  let tensors = List.filter (fun (c, _) -> c <> 0.) tensors in
+  let positive, others = List.partition (fun (c, _) -> c > 0.) tensors in
+  let add acc (c, x) =
+    if c = -1. then Nx.sub acc x else Nx.add acc (scaled c x)
+  in
+  match positive @ others with
+  | [] -> (float, None)
+  | [ (c, x) ] when float = 0. -> (c, Some x)
+  | (c, x) :: rest ->
+      let x = List.fold_left add (scaled c x) rest in
+      (1., Some (if float = 0. then x else Nx.add_s x float))
+
+(* Elements *)
+
+(* [parts] holds no coefficient that is the float zero. [source] is the batch of
+   the tensors the element was computed from and one of them, which gives a
+   result its dtype and its placement. Both outlive the parts that vanish, so
+   the shape of a result depends on the shapes of a formula's tensors alone. *)
+type ('b, +'d) t = {
+  parts : ('b, 'd) coefficient Blades.t;
+  source : (int array * (float, 'b, 'd) Nx.t) option;
+}
+
+let of_terms source terms =
+  let add parts (k, term) = Blades.add_to_list k term parts in
+  let coefficient _ terms =
+    match sum (List.rev terms) with 0., None -> None | c -> Some c
+  in
+  let terms = List.fold_left add Blades.empty terms in
+  { parts = Blades.filter_map coefficient terms; source }
+
+let join ~by a b =
+  match (a.source, b.source) with
+  | None, source | source, None -> source
+  | Some (s, x), Some (s', _) -> (
+      match Nx.broadcast_shapes [ s; s' ] with
+      | batch -> Some (batch, x)
+      | exception Invalid_argument _ ->
+          invalid_argf "%s: batches %a and %a do not broadcast" by Nx.pp_shape s
+            Nx.pp_shape s')
+
+let scalar source c = of_terms source [ ([], c) ]
+let of_float c = scalar None (c, None)
+
+let of_number x =
+  let x = Nx.Prim.lent ~by:"Hvel.Algebra.of_number" x in
+  scalar (Some (Nx.shape x, x)) (1., Some x)
+
+let blade b =
+  let s, k = key ~by:"Hvel.Algebra.blade" b in
+  of_terms None [ (k, (s, None)) ]
+
+(* Operations *)
+
+let map_parts f a = { a with parts = Blades.mapi f a.parts }
+let select keep a = { a with parts = Blades.filter (fun k _ -> keep k) a.parts }
+let scale s a = map_parts (fun _ (c, x) -> (s *. c, x)) a
+let neg a = scale (-1.) a
+
+let add ~by a b =
+  let source = join ~by a b in
+  of_terms source (Blades.bindings a.parts @ Blades.bindings b.parts)
+
+(* [multiply ~keep a b] is the terms of [a b] on the blades [k], from [i] of [a]
+   and [j] of [b], with [keep i j k]. The others are not computed. *)
+let multiply ~by ~keep a b =
+  let source = join ~by a b in
+  let terms (i, x) (j, y) =
+    let blades = Blades.filter (fun k _ -> keep i j k) (times i j) in
+    if Blades.is_empty blades then []
+    else
+      let c, z = product x y in
+      List.map (fun (k, s) -> (k, (s *. c, z))) (Blades.bindings blades)
+  in
+  let parts = Blades.bindings b.parts in
+  let terms p = List.concat_map (terms p) parts in
+  of_terms source (List.concat_map terms (Blades.bindings a.parts))
+
+let everything _ _ _ = true
+let outer i j k = List.length k = List.length i + List.length j
+let grade n a = select (fun k -> List.length k = n) a
+
+(* Reversing [n] vectors takes [n (n - 1) / 2] exchanges of neighbours. *)
+let reverse a =
+  let sign k =
+    let n = List.length k in
+    if n * (n - 1) / 2 mod 2 = 0 then 1. else -1.
+  in
+  map_parts (fun k (c, x) -> (sign k *. c, x)) a
+
+let sandwich m x =
+  let by = "Hvel.Algebra.sandwich" in
+  let grades =
+    List.map (fun (k, _) -> List.length k) (Blades.bindings x.parts)
+  in
+  let keep _ _ k = List.mem (List.length k) grades in
+  multiply ~by ~keep (multiply ~by ~keep:everything m x) (reverse m)
+
+(* Tensors *)
+
+let pp_blades ppf parts =
+  let pp_sep ppf () = Format.pp_print_string ppf ", " in
+  let blades = List.map fst (Blades.bindings parts) in
+  Format.pp_print_list ~pp_sep pp_blade ppf blades
+
+(* [keys ~by basis] is the sign and the key of each blade of [basis]. *)
+let keys ~by basis =
+  if basis = [] then invalid_argf "%s: the basis is empty" by;
+  let keys = List.map (key ~by) basis in
+  let add seen (_, k) =
+    if Blades.mem k seen then
+      invalid_argf "%s: the basis holds %a twice" by pp_blade k;
+    Blades.add k () seen
+  in
+  ignore (List.fold_left add Blades.empty keys);
+  keys
+
+let read basis x =
+  let by = "Hvel.Algebra.read" in
+  let keys = keys ~by basis in
+  let shape = Nx.shape x in
+  let last = Array.length shape - 1 in
+  let n = List.length basis in
+  if last < 0 || shape.(last) <> n then
+    invalid_argf "%s: a basis of %d blades reads a last axis of %d, got %a" by n
+      n Nx.pp_shape shape;
+  let x = Nx.Prim.lent ~by x in
+  let batch = List.init last (fun _ -> Nx.A) in
+  let part i (s, k) = (k, (s, Some (Nx.slice (batch @ [ Nx.I i ]) x))) in
+  of_terms (Some (Array.sub shape 0 last, x)) (List.mapi part keys)
+
+(* [numbers ~by a] is the function from a coefficient of [a] to its tensor over
+   the batch of [a]. *)
+let numbers ~by a =
+  match a.source with
+  | None -> invalid_argf "%s: the element is made of floats alone" by
+  | Some (batch, like) -> (
+      function
+      | c, None -> Nx.broadcast_to batch (Nx.scalar_like like c)
+      | c, Some x -> Nx.broadcast_to batch (scaled c x))
+
+let write basis a =
+  let by = "Hvel.Algebra.write" in
+  let keys = keys ~by basis in
+  let inside k = List.exists (fun (_, k') -> k = k') keys in
+  let outside = select (fun k -> not (inside k)) a in
+  if not (Blades.is_empty outside.parts) then
+    invalid_argf "%s: the basis lacks %a" by pp_blades outside.parts;
+  let number = numbers ~by a in
+  let coefficient (s, k) =
+    match Blades.find_opt k a.parts with
+    | None -> number (0., None)
+    | Some (c, x) -> number (s *. c, x)
+  in
+  Nx.stack ~axis:(-1) (List.map coefficient keys)
+
+let to_number a =
+  let by = "Hvel.Algebra.to_number" in
+  let others = select (fun k -> k <> []) a in
+  if not (Blades.is_empty others.parts) then
+    invalid_argf "%s: the element is no number, it has parts on %a" by pp_blades
+      others.parts;
+  let scalar = Blades.find_opt [] a.parts in
+  numbers ~by a (Option.value scalar ~default:(0., None))
+
+(* The exponential *)
+
+let apply on_float on_tensor = function
+  | c, None -> (on_float c, None)
+  | c, Some x -> (1., Some (on_tensor (scaled c x)))
+
+(* Below this [h²] the functions of [turning] are their series in [h²]. The
+   closed forms lose the third's digits as [h] nears zero, and the derivative of
+   the square root is infinite there. Seven terms leave the second derivatives
+   at float64's rounding. *)
+let series_below = 0.05
+
+(* [turning x], for [x = h²], is [cos h], [sin h / h] and [(sin h / h - cos h) /
+   2h²]. *)
+let turning x =
+  let rec factorial n =
+    if n = 0 then 1. else Float.of_int n *. factorial (n - 1)
+  in
+  let series coefficient x =
+    let term k =
+      let s = if k mod 2 = 0 then 1. else -1. in
+      (s *. coefficient k, None)
+    in
+    let add term rest = sum [ product x rest; term ] in
+    List.fold_right add (List.init 7 term) (0., None)
+  in
+  (* Each branch reads an argument it is finite at, since the derivative of a
+     choice is NaN where that of the branch not taken is infinite. *)
+  let small, large, choose =
+    match x with
+    | c, None -> (x, x, fun a b -> if c < series_below then a else b)
+    | c, Some x ->
+        let x = scaled c x in
+        let below = Nx.less_s x series_below in
+        let tensor (c, y) =
+          match y with None -> Nx.full_like x c | Some y -> scaled c y
+        in
+        let choose a b = (1., Some (Nx.where below (tensor a) (tensor b))) in
+        let zero = (0., None) and one = (1., None) and x = (1., Some x) in
+        (choose x zero, choose one x, choose)
+  in
+  let h = apply sqrt Nx.sqrt large in
+  let cos_h = apply cos Nx.cos h in
+  let sinc_h = quotient (apply sin Nx.sin h) h in
+  let third =
+    quotient
+      (sum [ sinc_h; product (-1., None) cos_h ])
+      (product (2., None) large)
+  in
+  ( choose (series (fun k -> 1. /. factorial (2 * k)) small) cos_h,
+    choose (series (fun k -> 1. /. factorial ((2 * k) + 1)) small) sinc_h,
+    choose
+      (series (fun k -> Float.of_int (k + 1) /. factorial ((2 * k) + 3)) small)
+      third )
+
+(* Let [u] be [-a / 2]. Its square is [q - h²], where [h] is a number and [q = u
+   ∧ u] holds infinity, so that [q² = 0]. As [q] commutes with [u], a function
+   [f] of the square is [f (-h²) + q f' (-h²)]. The exponential of [u] is [cosh
+   r + u sinh r / r] for [r² = u²], two functions of the square, and their
+   values and derivatives at [-h²] are those of [turning]. *)
+let exp a =
+  let by = "Hvel.Algebra.exp" in
+  (* The keys are increasing, so the second [E] is positive as the first is. *)
+  let in_twist = function [ E i; (E _ | Infinity) ] -> i > 0 | _ -> false in
+  let others = select (fun k -> not (in_twist k)) a in
+  if not (Blades.is_empty others.parts) then
+    invalid_argf "%s: a twist has no part on %a" by pp_blades others.parts;
+  let times keep a b = multiply ~by ~keep a b in
+  let of_grade n _ _ k = List.length k = n in
+  let turn = select (fun k -> not (List.mem Infinity k)) a in
+  let twice = times outer turn turn in
+  if not (Blades.is_empty twice.parts) then
+    invalid_argf "%s: a twist turns in one plane, this one has %a" by pp_blades
+      twice.parts;
+  let u = scale (-0.5) a and q = scale 0.25 (times outer a a) in
+  let h2 =
+    Blades.find_opt [] (scale (-0.25) (times (of_grade 0) turn turn)).parts
+  in
+  let cos_h, sinc_h, third = turning (Option.value h2 ~default:(0., None)) in
+  let number = scalar a.source and ( + ) = add ~by in
+  number cos_h
+  + times outer (number sinc_h) (u + scale 0.5 q)
+  + times outer (number third) (times (of_grade 2) u q)
+
+(* Printing *)
+
+(* Whether a coefficient prints with a minus, and its text after it: its number
+   where it holds one that the host can read, and else the shape of its
+   batch. *)
+let coefficient_text (c, x) =
+  let number v =
+    let minus = Float.sign_bit v && not (Float.is_nan v) in
+    let pp = Nx.Dtype.pp_value ~digits:8 Nx.float64 in
+    (minus, Format.asprintf "%a" pp (if minus then -.v else v))
+  in
+  let shape x = (false, Format.asprintf "%a" Nx.pp_shape (Nx.shape x)) in
+  match x with
+  | None -> number c
+  | Some x when Nx.numel x <> 1 -> shape x
+  | Some x -> (
+      match Nx.item (List.init (Nx.ndim x) (fun _ -> 0)) x with
+      | v -> number (c *. v)
+      | exception Invalid_argument _ -> shape x)
+
+let pp ppf a =
+  let pp_part k coefficient first =
+    let minus, text = coefficient_text coefficient in
+    if not first then Format.fprintf ppf "@ %c " (if minus then '-' else '+')
+    else if minus then Format.pp_print_char ppf '-';
+    if k = [] then Format.pp_print_string ppf text
+    else if text = "1" then pp_blade ppf k
+    else Format.fprintf ppf "%s %a" text pp_blade k;
+    false
+  in
+  Format.pp_open_hovbox ppf 0;
+  if Blades.fold pp_part a.parts true then Format.pp_print_char ppf '0';
+  Format.pp_close_box ppf ()
+
+(* Operators *)
+
+let wedge a b = multiply ~by:"Hvel.Algebra.wedge" ~keep:outer a b
+let ( ~- ) = neg
+let ( * ) a b = multiply ~by:"Hvel.Algebra.( * )" ~keep:everything a b
+let ( - ) a b = add ~by:"Hvel.Algebra.( - )" a (neg b)
+let ( + ) a b = add ~by:"Hvel.Algebra.( + )" a b
