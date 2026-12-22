@@ -194,16 +194,16 @@ let checked s what =
 
 let continuation = 0x10
 
-(* The messages of [s] from [i] to [last], and the continuation blocks
-   they name, each an address and a length. A version-1 message's prefix
-   is a type and a size of 2 bytes, flags and 3 reserved bytes; a
-   version-2 one's a type of a byte, a size of 2, flags and, with [crt],
-   a creation order of 2. A version-2 block ends in a gap shorter than a
+(* The messages of [s] from [i] to [last]. The continuation blocks they name,
+   each an address and a length, are added to [blocks]. A version-1 message's
+   prefix is a type and a size of 2 bytes, flags and 3 reserved bytes; a
+   version-2 one's a type of a byte, a size of 2, flags and, with [crt], a
+   creation order of 2. A version-2 block ends in a gap shorter than a
    prefix. *)
-let messages r ~v2 ~crt s i last what =
+let messages r blocks ~v2 ~crt s i last what =
   let prefix = if not v2 then 8 else if crt then 6 else 4 in
-  let rec go i acc conts =
-    if i + prefix > last then (List.rev acc, List.rev conts)
+  let rec go i acc =
+    if i + prefix > last then List.rev acc
     else begin
       let kind, len, flags =
         if v2 then (byte s i, u16 s (i + 1), byte s (i + 3))
@@ -212,21 +212,18 @@ let messages r ~v2 ~crt s i last what =
       if i + prefix + len > last then
         Fail.malformedf "%s ends inside a message" what;
       let data = String.sub s (i + prefix) len in
-      let conts =
-        if kind <> continuation then conts
-        else begin
-          let f = r.form in
-          need data 0 (f.offsets + f.lengths) "a continuation message";
-          let pos = defined r.form data 0 "a continuation block" in
-          let n = size r.form data r.form.offsets in
-          take r n;
-          (pos, n) :: conts
-        end
-      in
-      go (i + prefix + len) ({ kind; flags; data } :: acc) conts
+      if kind = continuation then begin
+        let f = r.form in
+        need data 0 (f.offsets + f.lengths) "a continuation message";
+        let pos = defined f data 0 "a continuation block" in
+        let n = size f data f.offsets in
+        take r n;
+        Queue.add (pos, n) blocks
+      end;
+      go (i + prefix + len) ({ kind; flags; data } :: acc)
     end
   in
-  go i [] []
+  go i []
 
 (* The most bytes before a version-2 header's first message: its
    signature, version, flags, four times, two attribute counts and a size
@@ -269,11 +266,11 @@ let header r at =
       (c, first, first + n, flags land 4 <> 0)
     end
   in
-  let ms, conts = messages r ~v2 ~crt chunk first last what in
-  let rec blocks todo acc =
-    match todo with
-    | [] -> List.concat (List.rev acc)
-    | (pos, n) :: rest ->
+  let blocks = Queue.create () in
+  let rec go acc =
+    match Queue.take_opt blocks with
+    | None -> List.concat (List.rev acc)
+    | Some (pos, n) ->
         let what = Printf.sprintf "the continuation block at byte %d" pos in
         let c = get r ~pos n in
         let first, last =
@@ -285,10 +282,9 @@ let header r at =
             (4, n - 4)
           end
         in
-        let ms, conts = messages r ~v2 ~crt c first last what in
-        blocks (rest @ conts) (ms :: acc)
+        go (messages r blocks ~v2 ~crt c first last what :: acc)
   in
-  blocks conts [ ms ]
+  go [ messages r blocks ~v2 ~crt chunk first last what ]
 
 (* Groups (FMT3, III.A.1, III.B, III.C, III.D, IV.A.2.c, g and r) *)
 

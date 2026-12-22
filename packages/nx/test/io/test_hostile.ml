@@ -163,6 +163,16 @@ let hdf5 =
                |> Result.error_to_failure
              in
              equal (list string) [ "/" ] (List.map H.Group.path gs)));
+      test "a header of any number of continuation blocks is read"
+        (limited (fun () ->
+             (* Each block (FMT3, IV.A.2.q) is of no byte. *)
+             let block = (0x10, le_bytes 8 hdf5_root ^ le_bytes 8 0) in
+             let messages = link_info :: List.init 200_000 (fun _ -> block) in
+             let gs, _ =
+               Nx_io_unix.load (file (hdf5_file messages)) Nx_io.Hdf5.decode
+               |> Result.error_to_failure
+             in
+             equal (list string) [ "/" ] (List.map H.Group.path gs)));
       test "a group of a long name and many groups below it loads"
         (limited (fun () ->
              (* The groups' paths take 5 GB in all. *)
