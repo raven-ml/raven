@@ -353,217 +353,132 @@
 
 (** {1:matrices Matrices}
 
-    [cholesky], [lu], [qr] and [solve_triangular] compute every case
-    {!Nx_kernel.S} offers. A matrix's results are a function of its values
-    alone, whatever its batch or its layout. *)
+    The routines compute every case {!Nx_kernel.S} offers. A matrix's results
+    are a function of its values alone, whatever its batch or its layout. *)
 
 (** {2:matrices_order Order of operations}
 
-    Each element of [cholesky]'s, [lu]'s and [solve_triangular]'s results
-    takes the operations of the unblocked right-looking algorithm, whatever
-    the extents. Its updates come in step order (from the last row for an
-    upper [op a]), each one fused multiply-add into its own value, a
-    complex one two for each of its real and imaginary parts, its terms in
-    the order {!Nx_kernel.section-contraction} numbers them, and its
-    division last. A division by a complex number whose imaginary part is
-    [0], as Cholesky's pivots are, divides the dividend's real and
-    imaginary parts by the divisor's real part, and any other is [Fdiv]'s
-    ({!Nx_kernel.Prog}). A Cholesky pivot is the square root of its
-    element's real part.
+    Each element of [cholesky]'s, [lu]'s and [solve_triangular]'s results takes
+    the operations of the unblocked right-looking algorithm. Its updates come in
+    step order, from the last row for an upper [op a], and its division last.
+    Each update is one fused multiply-add into its own value, or two for each
+    part of a complex one, its terms in the order
+    {!Nx_kernel.section-contraction} numbers them. A division by a complex
+    number whose imaginary part is [0], as Cholesky's pivots are, divides each
+    part of the dividend by the divisor's real part. Any other is [Fdiv]'s
+    ({!Nx_kernel.Prog}). A Cholesky pivot is the square root of its element's
+    real part.
 
-    A [qr] past its one launch ({!section-matrices_memory}) applies each
-    block's reflectors by products. A product of [r] x [c] outputs of [k]
-    terms each cuts an output's [K] real terms ([2k] at a complex dtype)
-    into [R = ⌈K / 32⌉] spans of 32, and range [s] of [S] takes the spans
-    from [⌊s R / S⌋] to below [⌊(s + 1) R / S⌋], with
-    [S = min (⌈k / 512⌉, ⌈128 / t⌉)] where [t = ⌈r / 64⌉ ⌈c / 64⌉] is below
-    64 and [k] at least 2048, and [S = 1] otherwise. Each range is summed
-    in increasing k, one fused multiply-add a term, from [+0], or from the
-    output's own value for the first range of a product that updates it;
-    the ranges' sums are added in increasing k.
-
-    A [qr]'s panels, of at most 16 columns, take Householder steps in column
-    order. Step [j]'s sums over the rows below its diagonal, of [|x_i|²] and
-    of [conj(x_i) a_ic] for each later column [c], run over the matrix's rows
-    in blocks of 256 from row 0. A block sums [x_i 2{^-e}], [e] the exponent
-    of the largest real or imaginary part of its [x_i], [0] where that is
-    infinite. A block's rows go to 16 lanes by row modulo 16, each lane's sum
-    from [+0] in increasing row, one fused multiply-add a term, two for
-    [|x_i|²] and each part of a complex product; lane [l] then adds lane [l +
-    8]'s, [l + 4]'s, [l + 2]'s and [l + 1]'s, in turn. Each block's sums are
-    multiplied by the power of two that brings its [e] to the largest of the
-    blocks whose [x_i] are not all zero. The blocks from the panel's first go
-    32 to a group, combined by the same tree over 32 lanes, [l + 16] first,
-    and the groups' sums are added in increasing order. The reflector is
-    xLARFG's: [β = -sign(Re α) ‖(α, x)‖₂], taken again of [x] and [α]
-    multiplied by [2{^102}] ([2{^969}]) while [|β|] is below [2{^-102}]
-    ([2{^-969}]), at most 20 times, [τ = (β - α) / β], [σ = 1 / (α - β)] and
-    [v = (1, σ x)]. A later column takes [w_c = conj(τ) (a_jc + conj(σ) s_c)],
-    [s_c] its sum, and [a_ic - w_c v_i], one fused multiply-add. T is xLARFT's
-    from the sums of [conj(v_ia) v_ib], [T_ri = -τ_i Σ T_rc g_ci] summed from
-    [+0] in increasing [c]. The one launch's [q] is [I - V M], [M = T V1ᴴ],
-    each element of [M] summed from [+0] and each of [q] from its identity
-    element, in increasing step. *)
+    [qr]'s [q] is the product of [k] Householder reflectors [I - τ v vᴴ], its
+    first [k] columns when reduced, whole when complete. [r]'s diagonal is real,
+    of either sign. *)
 
 (** {2:matrices_bounds Bounds}
 
-    With [γ] as {!Nx_kernel.section-bounds} defines it, [ν(k) = k η], [u]
-    the dtype's unit roundoff and [η] its least positive subnormal
-    (2{^-149} or 2{^-1074}), [k] doubled on complex dtypes, and [|·|] taken
-    elementwise, the bounds below hold. Their [ν] terms bound what rounding
-    below the least normal number adds.
-    {ul
-    {- [cholesky]: [L Lᴴ = a + Δ] with
-       [|Δ_ij| <= γ(n + 1) (|L| |Lᴴ|)_ij + ν(n + 1) (1 + L_jj)]. The
-       [Upper] factor is the [Lower] one's conjugate transpose, bit for
-       bit.}
-    {- [lu]: [L U = P a + Δ] with
-       [|Δ_ij| <= γ(k + 2) (|L| |U|)_ij + ν(k + 2) (1 + |U_pp|)],
-       [p = min(i, j)] and [P] the rows' permutation.}
-    {- [qr]: with [g = γ(k (2m + 10))] and [h = ν(k (2m + 10))], each
-       column [a_j] has [‖a_j - q r_j‖₂ <= g ‖a_j‖₂ + √m h], and each
-       element of [qᴴq - I] is at most [g] in magnitude. [q] is the product
-       of [k] Householder reflectors [I - τ v vᴴ], its first [k] columns
-       when reduced, whole when complete, and [r]'s diagonal is real, of
-       either sign.}
-    {- [solve_triangular]: [(op a + Δ) x = b + δ] with
-       [|Δ| <= γ(n + 2) |op a|] and [|δ_i| <= ν(n + 2) (1 + |(op a)_ii|)]
-       for each column of [b], [op a] the triangle read,
-       conjugate-transposed under [adjoint], ones on its diagonal under
-       [unit_diagonal].}} *)
+    With [γ] as {!Nx_kernel.section-bounds} defines it, [u] the dtype's unit
+    roundoff, [ν(k) = k η], [η] the dtype's least positive subnormal, [2{^-149}]
+    or [2{^-1074}], [k] doubled on complex dtypes, and [|·|] taken elementwise,
+    the bounds below hold. Their [ν] terms bound what rounding below the least
+    normal number adds.
+    - [cholesky]: [L Lᴴ = a + Δ] with
+      [|Δ_ij| <= γ(n + 1) (|L| |Lᴴ|)_ij + ν(n + 1) (1 + L_jj)]. The [Upper]
+      factor is the [Lower] one's conjugate transpose, bit for bit.
+    - [lu]: [L U = P a + Δ] with
+      [|Δ_ij| <= γ(k + 2) (|L| |U|)_ij + ν(k + 2) (1 + |U_pp|)], [p = min(i, j)]
+      and [P] the rows' permutation.
+    - [qr]: with [g = γ(k (2m + 10))] and [h = ν(k (2m + 10))], each column
+      [a_j] has [‖a_j - q r_j‖₂ <= g ‖a_j‖₂ + √m h], and each element of
+      [qᴴq - I] is at most [g] in magnitude.
+    - [solve_triangular]: [(op a + Δ) x = b + δ] with [|Δ| <= γ(n + 2) |op a|]
+      and [|δ_i| <= ν(n + 2) (1 + |(op a)_ii|)] for each column of [b], [op a]
+      the triangle read, conjugate-transposed under [adjoint], ones on its
+      diagonal under [unit_diagonal]. *)
+
+(** {2:spectral_bounds Bounds of the spectral routines}
+
+    [eigh], [svd] and [eig] iterate, each up to a limit. A matrix that has not
+    converged by then is NaN in every result. Otherwise, with [γ] and [ν] as
+    above, and [θ(k) = k t], [t] the dtype's least normal number, [2{^-126}] or
+    [2{^-1022}], and [k] doubled on complex dtypes:
+    - [eigh]: with [g = γ(16n)] and [h = ν(16n)],
+      [‖a - v diag w vᴴ‖_F <= g ‖a‖_F + h] and [‖vᴴv - I‖_F <= g]. Each
+      eigenvalue is within [g ‖a‖₂ + h] of [a]'s with [v], and within
+      [g ‖a‖₂ + θ(16n)] without.
+    - [svd]: with [g = γ(16 max(m, n) + 100)] and [h = ν(16 max(m, n) + 100)],
+      [‖a - u diag s vh‖_F <= g ‖a‖_F + h] over [u]'s first [k] columns and
+      [vh]'s first [k] rows, [‖uᴴu - I‖_F <= g] and [‖vh vhᴴ - I‖_F <= g],
+      reduced or complete. Each singular value is within [g ‖a‖₂ + h] of [a]'s
+      with [vectors], and within [g ‖a‖₂ + θ(16 max(m, n) + 100)] without.
+    - [eig]: it balances [a] into [b = D⁻¹ Pᵀ a P D], [P] a permutation and [D]
+      diagonal, of powers of 2 that bring each row's norm near its column's.
+      With [g = γ(16n)] and [h = ν(16n)], [w] is the spectrum of [a + E] with
+      [‖D⁻¹ Pᵀ E P D‖_F <= g ‖b‖_F + h], with [v] or without. Each column [v_j]
+      has [|‖v_j‖₂ - 1| <= g] and
+      [‖D⁻¹ Pᵀ (a v_j - w_j v_j)‖₂ <= (g ‖b‖_F + h) ‖D⁻¹ Pᵀ v_j‖₂]. *)
+
+(** {2:eig_order Order of [eig]'s results}
+
+    [w] is in the order the Schur form's diagonal leaves it. Each column of [v]
+    has an element of largest magnitude real and positive.
+
+    On real [a], the values of [w] that are not real come in adjacent conjugate
+    pairs, the one of positive imaginary part first, with conjugate columns of
+    [v]. A real value has a [+0] imaginary part, and its column of [v] has [+0]
+    imaginary parts. *)
 
 (** {2:matrices_memory Memory}
 
-    With [e] the bytes of an element, [w = min(n, 64)] (32 at [complex128]),
-    [b = min(k, 64)] and [B = max(n, c)], [c] [q]'s columns, each routine takes
-    at most these bytes of workspace a matrix:
-    - [cholesky]: past order 64 (32 at [complex128]), [4] and the larger of
-      [3 (n - w) (w e + 16)] and [64 (n - 48) e].
-    - [solve_triangular]: [n² e] where [a]'s batch axes do not merge into one
-      strided axis, and past order 64 (32 at [complex128])
-      [4 + (n + 2 r) (n e + 16)] more, [r] [b]'s columns.
-    - [lu]: [m ((w + 1) e + 16) + p (3 w e + e + 117)], [p = ⌈m / 128⌉] in a
-      batch of fewer than 32 matrices of more than 512 rows, [1] otherwise; past
-      64 columns (32 at [complex128]) [(m + 2n) (n e + 16)] where that is more.
-    - [qr]: [e (k + m n + (m + 800) (w' + 2) + w'²)], [w' = min(n, 16)]. Past 16
-      columns or 1024 rows, or where [(64 + n + n² + n (n - 1) / 2 + n c) e]
-      exceeds 32 KiB,
-      [e (m b + ⌈k / b⌉ b² + 2 b B) + (b + 2 B) m e + 16 (m + 2 B)] more, and
-      where [m] is at least 2048 [S ⌈b / h⌉ h ⌈B' / v⌉ v e'] more and
-      [4 ⌈b / 32⌉ ⌈B / 16⌉] bytes of tickets: [S = min (⌈m / 512⌉, 128)], the
-      most ranges of its products ({!section-matrices_order}), [B' = B] and
-      [e' = e] at a real dtype, [2 B] and [e / 2] at a complex one, and [h] x
-      [v] the tile its products take, one of 128 x 128, 64 x 64, 32 x 32 and 8 x
-      256 at [float32] and [complex64], of 64 x 64, 32 x 32 and 8 x 128 at
-      [float64] and [complex128]. Its [m n] elements copy [a], which a [qr] that
-      takes no more reads in place where it is C-contiguous.
+    [cholesky], [lu], [solve_triangular] and [qr] take at most this workspace
+    for each matrix, in elements of its dtype and bytes, [c] being [q]'s columns
+    and [w] the lesser of [n] and 64, or 32 at [complex128]:
+    - [cholesky]: none up to order [w], and [max (3 (n - w) w) (64 (n - 48))]
+      elements and [48 (n - w) + 4] bytes past it.
+    - [lu]: [m (w + 1) + p (3 w + 1)] elements and [16 m + 117 p] bytes, [p]
+      being [⌈m / 128⌉] in a batch of fewer than 32 matrices of more than 512
+      rows, and 1 otherwise. Past [w] columns, [(m + 2 n) n] elements and
+      [16 (m + 2 n)] bytes where these take more.
+    - [solve_triangular], of [r] columns of [b]: none up to order [w], and
+      [(n + 2 r) n] elements and [16 (n + 2 r) + 4] bytes past it.
+    - [qr], with [w' = min n 16]: [k + m n + (m + 800) (w' + 2) + w'²] elements,
+      which hold a copy of [a].
 
-    A [cholesky] or [solve_triangular] past order 64, an [lu] past 64
-    columns (32 at [complex128] for each) or of more than 512 rows in a
-    batch of fewer than 32 matrices, and a [qr] that takes the second
-    workspace above launch a number of functions that grows with their
-    extents, so their words grow with them. *)
+    A [solve_triangular] also copies an [a] whose batch axes do not merge into
+    one strided axis, into [n²] elements a matrix.
 
-(** {1:spectral Spectral routines}
+    A [qr] takes one launch for at most 16 columns, 1024 rows, and 32 KiB of
+    [64 + n + n² + n (n - 1) / 2 + n c] elements. With [b = min k 64] and
+    [B = max n c], any other takes [2 (m + b) B + 2 m b + b² ⌈k / b⌉] elements
+    and [16 (m + 2 B)] bytes a matrix more. From 2048 rows, it also takes
+    [128 S (B + 127)] elements, or [64 S (B + 127)] at [float64] and
+    [complex128], for its products' [S = min ⌈m / 512⌉ 128] ranges, and
+    [⌈b / 32⌉ ⌈B / 16⌉] tickets.
 
-    [eigh], [svd] and [eig] compute every case {!Nx_kernel.S} offers. A
-    matrix's results are a function of its values alone, whatever its
-    batch or its layout.
+    Alignment adds at most 4 KiB a call.
 
-    [eigh] of order at most 32 and [svd] of both extents at most 32 rotate
-    each matrix in LDS by cyclic Jacobi. Past them, [eigh] reduces a matrix
-    to a tridiagonal one by Householder reflectors in panels of 32
-    columns, then finds its eigenvalues by bisection, or with [v] by
-    divide and conquer on leaves of 32, and applies the reflectors to the
-    eigenvectors; [svd] reduces a matrix to a bidiagonal one, then finds
-    its singular values by bisection on its Golub-Kahan matrix, or with
-    [vectors] by implicit QR sweeps, and applies the reflectors to the
-    vectors. [eig] balances each matrix, reduces it to Hessenberg form and
-    to Schur form by shifted QR in one group, then finds the eigenvectors
-    by back substitution and multiplies them by the Schur vectors.
+    The words of a call on large matrices grow with their extents, the spectral
+    routines' included. *)
 
-    The products between these steps sum as {!section-contraction_order} states, a
-    matrix they update as their [init], each in ranges of k that its
-    matrices' extents alone set. *)
+(** {2:spectral_memory Memory of the spectral routines}
 
-(** {2:spectral_bounds Bounds}
+    [eigh] past order 32, [svd] past 32 rows or columns, and [eig] take at most
+    this workspace for each matrix, in elements of [a]'s dtype, reals of its
+    precision and bytes. [M] is [max(m, n)], and [c] the columns of the factor
+    of [M] rows, [0] without [vectors].
+    - [eigh]: with [v], [2 n² + 98 n + 66 ⌈n / 256⌉ + 2113] elements,
+      [3 n² + 77 n] reals and [24 n + 112] bytes. Without,
+      [n² + 66 n + 66 ⌈n / 256⌉ + 2113] elements, [3 n] reals and 96 bytes.
+    - [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k + 2113]
+      elements, [2 k² + 263 k + 260] reals and [768 k + 892] bytes. Where
+      [M >= 4096] and [M >= 4 k], as many again with [k] for [M].
+    - [eig], with [v] or without: [4 n² + n] elements, [2 n² + 4 n] reals and 16
+      bytes.
 
-    [eigh], [svd] and [eig] iterate: Jacobi to 60 sweeps, a secular
-    equation to 30 steps, the first of them its initial guess, and a
-    step's equation over three poles, where it takes one, to 40
-    iterations, the bidiagonal QR sweeps to [6 k{^2}] rotations, [k] the
-    smaller extent, and [eig] to [30 max(10, h)] QR iterations an
-    eigenvalue, [h] the order balancing leaves to iterate on. Past that
-    limit [eig] splits the block it iterates on at its last subdiagonal
-    element of magnitude at most [u ‖B‖_F], [u] the dtype's unit roundoff
-    and [B] the block, and iterates again on what remains; a block with
-    no such element has not converged. A matrix on which an iteration
-    does not converge within its limit, or that holds a NaN or an
-    infinity where it is read, is NaN in every result. Otherwise, with
-    [γ] as {!Nx_kernel.section-bounds} defines it, [ν(k) = k η] and
-    [θ(k) = k t], [η] the dtype's least positive subnormal (2{^-149} or
-    2{^-1074}) and [t] its least normal number (2{^-126} or 2{^-1022}),
-    [k] doubled on complex dtypes:
-    {ul
-    {- [eigh]: with [g = γ(16n)] and [h = ν(16n)],
-       [‖a - v diag w vᴴ‖_F <= g ‖a‖_F + h] and [‖vᴴv - I‖_F <= g]; each
-       eigenvalue within [g ‖a‖₂ + h] of the exact one with [v], and within
-       [g ‖a‖₂ + θ(16n)] without.}
-    {- [svd]: with [g = γ(16 max(m, n) + 100)] and
-       [h = ν(16 max(m, n) + 100)], [‖a - u diag s vh‖_F <= g ‖a‖_F + h]
-       over [u]'s first [k] columns and [vh]'s first [k] rows,
-       [‖uᴴu - I‖_F <= g] and [‖vh vhᴴ - I‖_F <= g], reduced or complete;
-       each singular value within [g ‖a‖₂ + h] of the exact one with
-       [vectors], and within [g ‖a‖₂ + θ(16 max(m, n) + 100)] without.}
-    {- [eig]: it balances [a] into [b = D⁻¹ Pᵀ a P D], [P] a permutation
-       and [D] diagonal, of powers of 2 that bring each row's norm near its
-       column's; [D = I] where they are equal already. With [g = γ(16n)]
-       and [h = ν(16n)], [w] is the spectrum of [a + E] with
-       [‖D⁻¹ Pᵀ E P D‖_F <= g ‖b‖_F + h], with [v] or without, and each
-       column [v_j] has [|‖v_j‖₂ - 1| <= g] and
-       [‖D⁻¹ Pᵀ (a v_j - w_j v_j)‖₂ <= (g ‖b‖_F + h) ‖D⁻¹ Pᵀ v_j‖₂].}}
-
-    [eigh]'s [w] ascends. [svd]'s [s] descends. [eig]'s [w] is in the
-    order the Schur form's diagonal leaves it, and each column of [v] has
-    an element of largest magnitude real and positive. On real [a], [w]'s
-    values that are not real come in adjacent conjugate pairs, the one of
-    positive imaginary part first, with conjugate columns of [v]; a real
-    value has a [+0] imaginary part and its column of [v] [+0] imaginary
-    parts. *)
-
-(** {2:spectral_memory Memory}
-
-    [eigh], [svd] and [eig] copy an [a] that is not C-contiguous into workspace,
-    its elements in C order. [eigh] past order 32, [svd] past 32 rows or
-    columns, and [eig] take workspace of elements of [a]'s dtype, reals of its
-    precision and bytes, for a matrix of order [n], or of [m] x [n] with
-    [M = max(m, n)] and [c] [u]'s columns ([vh]'s rows where [m < n], [0]
-    without [vectors]):
-    - [eigh]: [n² + 65 n + 2048] elements, [3 n] reals and 16 bytes, and with
-      [v] [n² + 32 n] elements, [3 n² + 75 n - 2 l (32 - l)] reals and
-      [24 n + 16] bytes more, [l = n - 32 (⌈n / 32⌉ - 1)];
-    - [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k + 2048]
-      elements, [2 k² + 263 k + 260] reals and [4 (192 k + 223)] bytes, and as
-      many again with [M = k] where it factors [a] as Q R first;
-    - [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.
-
-    Alignment adds at most 512 bytes a matrix and 2 KiB a call. Each product
-    takes, while it runs, the workspace and tickets
-    {!section-contraction_memory} states for a contraction of its matrices; no
-    other step takes a ticket. [eigh] and [svd] reflect [q] columns by a block
-    of at most 32 reflectors [V] of [r] rows, [r] at most [n] or [M], through
-    two products cut into ranges: [Vᴴ V], into the larger of [min (8, ⌈r / 32⌉)]
-    and [min (128, ⌈r / 512⌉)], and [Vᴴ] times the columns, into [⌈r / 256⌉]. A
-    range's sums are at most [1024 (⌈q / 32⌉ + 1)] elements, [q = 32] for
-    [Vᴴ V].
-
-    Past order 32, [eigh]'s launches, and so its words, grow with [n], and
-    past 32 rows or columns [svd]'s with [k].
-
-    [svd] first factors each matrix of [M ≥ 4096] rows ([a]ᴴ's where
-    [m < n]) and [M ≥ 4 k] as Q R, applying Q's reflectors and never
-    forming Q, then reduces R alone: nx.cuda's rule, which no timing on
-    RDNA4 has yet chosen. *)
+    An [a] that is not C-contiguous is copied first. Alignment adds at most 512
+    bytes a matrix and 2 KiB a call. The largest of a call's products takes the
+    workspace of a {{!section-contraction_memory}contraction} of its matrices
+    too, and may take tickets as one does. For an [eigh] or an [svd], the ranges
+    of that product take at most [max 2{^14} (1024 (⌈p / 32⌉ + 1) ⌈M / 256⌉)]
+    elements a matrix, [p] being [max(c, k)], and [n] for an [eigh]. *)
 
 include Nx_kernel.S
 
