@@ -679,7 +679,7 @@ let law_nans (Nan_case { dt; rows; n; bytes }) =
 
 let mem = Nx_support.memory
 
-module Cpu3 = (val Nx.devices [ mem 0; mem 1; mem 3 ])
+module Cpu3 = (val Nx_support.devices [ mem 0; mem 1; mem 3 ])
 
 let raise_rows =
   let x = Nx.create Nx.float32 [| 2; 3 |] (Array.make 6 1.) in

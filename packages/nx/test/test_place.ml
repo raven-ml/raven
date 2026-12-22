@@ -16,7 +16,7 @@ module M = Nx_array.Move
    Rig.Buffer.copy. *)
 let m d = if d = 3 then Nx_array_support.off_host () else Nx_support.memory d
 
-module S4 = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module S4 = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 module One = (val Nx.devices [ m 2 ])
 
 let mesh = Nx.Mesh.v S4.v [ ("a", 2); ("b", 2) ]
@@ -667,7 +667,7 @@ let reshape_case = Gen.with_pp pp_reshape reshape_case
 
 (* Four software devices, computed by nx.cpu: a reshape of a strided window
    copies it. *)
-module Mem = (val Nx.devices (List.init 4 Nx_support.memory))
+module Mem = (val Nx_support.devices (List.init 4 Nx_support.memory))
 
 let on_mem = over Mem.v (Nx.Mesh.v Mem.v [ ("a", 2); ("b", 2) ])
 
@@ -826,7 +826,7 @@ let reshapes =
    of two does. *)
 
 (* Two software devices, computed by nx.cpu. *)
-module Mem2 = (val Nx.devices (List.init 2 Nx_support.memory))
+module Mem2 = (val Nx_support.devices (List.init 2 Nx_support.memory))
 
 (* The host value of [s] counting from [0] in C order. *)
 let iota s =

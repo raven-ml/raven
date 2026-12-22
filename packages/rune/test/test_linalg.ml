@@ -218,7 +218,9 @@ let in_grad () =
 (* Devices *)
 
 module One = (val Nx.devices [ Nx_support.memory 1 ])
-module Two = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+
+module Two =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 let on_software () =
   Rune_support.Compiled.set One.v;

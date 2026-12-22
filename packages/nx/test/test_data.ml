@@ -14,7 +14,7 @@ module D = Nx_array.Dtype
 
 let m = Nx_support.memory
 
-module S2 = (val Nx.devices [ m 0; m 1 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
 
 let invalid ~by f = raises_match (Exn.invalid_arg ~sub:(by ^ ": ")) f
 let f32 = Nx.float32

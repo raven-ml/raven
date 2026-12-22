@@ -298,7 +298,8 @@ val layouts : by:string -> 'r prim -> Nx_array.Layout.t array
     C-contiguous from offset 0: a loop's own layout, which its rule requires
     so, or the contiguous layout of the result's shape.
 
-    It leaves a loop's dtypes to {!check_dtypes}.
+    It decides the whole of whether [op]'s call fits its kernel ({!Nx_kernel}),
+    which a kernel need not check.
 
     Raises [Invalid_argument] naming [by] where [op]'s operands break its
     rule, a loop of no loads with no placement or one with loads that names
@@ -306,14 +307,6 @@ val layouts : by:string -> 'r prim -> Nx_array.Layout.t array
     an axis its shape lacks ({!Devices.window}), a reduction or a scan of
     no loads one that is a sum, or a scan of no loads one its carry does not
     lie at. *)
-
-val check_dtypes : by:string -> 'r prim -> unit
-(** [check_dtypes ~by op] raises [Invalid_argument] naming [by] where a loop
-    [op]'s loads, results or coordinates do not fit its program
-    ({!Nx_kernel.map_refusal}, {!Nx_kernel.reduce_refusal},
-    {!Nx_kernel.scan_refusal}). {!val-route} and {!val-results} check so; every
-    kernel library refuses such a loop too, so an operation that goes straight
-    to its kernel asks this only to name what it refused. *)
 
 val summable : by:string -> ('v, 's) dtype -> unit
 (** [summable ~by dt] raises [Invalid_argument] naming [by] unless a value
@@ -353,9 +346,9 @@ val route : by:string -> 'r prim -> routed
     from a carry by its carry, which lies there. Any other operation of no
     operands lies on the host.
 
-    Raises as {!check_dtypes} and {!val-layouts} do, then as {!Route.route}
-    does, and where a result at a sum, a map's, a creation's or a
-    contraction's, is of a dtype not {!summable}. *)
+    Raises as {!val-layouts} does, then as {!Route.route} does, and where a
+    result at a sum, a map's, a creation's or a contraction's, is of a dtype not
+    {!summable}. *)
 
 val results_at :
   unit Devices.placement ->
@@ -411,21 +404,25 @@ val node1 :
   ('v, 's) dtype ->
   Nx_kernel.Prog.t option
 
-val node2 : Nx_kernel.Prog.op2 -> ('a, 'b) dtype -> Nx_kernel.Prog.t option
+val node2 :
+  Nx_kernel.Prog.op2 ->
+  ('a, 'b) dtype ->
+  ('v, 's) dtype ->
+  Nx_kernel.Prog.t option
 
 val node3 :
   Nx_kernel.Prog.op3 ->
   ('c, 'e) dtype ->
   ('a, 'b) dtype ->
   Nx_kernel.Prog.t option
-(** [nodeN k x …] is [Some] the program {!Nx_kernel.Prog.of_node} makes of
-    the one node [k] reading its operands in order, over an operand of [x]
-    into [y] for [node1 k x y], two of [x] for [node2 k x], and one of [c]
-    then two of [x] for [node3 k c x]. It is [None] where [k] does not take
-    them ({!Nx_kernel.Prog.accepts1} and its siblings). A program is kept
-    once made: a call that finds it allocates nothing. Domains may call it
-    concurrently; two that find its slot empty at once each make an equal
-    program. *)
+(** [nodeN k x …] is [Some] the program {!Nx_kernel.Prog.of_node} makes of the
+    one node [k] reading its operands in order, over an operand of [x] into [y]
+    for [node1 k x y], two of [x] into [y] for [node2 k x y], and one of [c]
+    then two of [x] for [node3 k c x]. It is [None] where [k] does not take them
+    ({!Nx_kernel.Prog.accepts1} and its siblings) or does not give [y]. A
+    program is kept once made: a call that finds it allocates nothing. Domains
+    may call it concurrently; two that find its slot empty at once each make an
+    equal program. *)
 
 val op1 :
   by:string ->
@@ -453,22 +450,23 @@ val op3 :
     shape, with result dtype [dt] ([op3]'s: its second operand's).
 
     Raises [Invalid_argument] naming [by] where [k] does not take the operands'
-    dtypes ({!Nx_kernel.Prog.accepts2} and its siblings). *)
+    dtypes into [dt] ({!node1} and its siblings). *)
 
 val literal2 :
   by:string ->
   swapped:bool ->
   Nx_kernel.Prog.op2 ->
   ('v, 's) dtype ->
+  ('w, 'r) dtype ->
   'v ->
   Nx_kernel.Prog.t
-(** [literal2 ~by ~swapped k dt c] is the program of [k] over one operand of
-    [dt] and the literal [c] of [dt], held in the program: [k x c], or [k c x]
-    where [swapped]. Each call makes its program, and nothing is kept
-    between calls.
+(** [literal2 ~by ~swapped k x y c] is the program of [k] over one operand of
+    [x] and the literal [c] of [x], held in the program, into [y]: [k] of the
+    operand and [c], or of [c] and the operand where [swapped]. Each call makes
+    its program.
 
-    Raises [Invalid_argument] naming [by] and [c] where [dt] does not hold [c]
-    ({!check_value}), and naming [by] where [k] does not take [dt]. *)
+    Raises [Invalid_argument] naming [by] and [c] where [x] does not hold [c]
+    ({!check_value}), and naming [by] where [k] does not take [x] into [y]. *)
 
 val contract_shape :
   by:string ->

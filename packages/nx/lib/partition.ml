@@ -238,12 +238,15 @@ let windows : type r d.
             off_first e ~by here op summed
         | Some _ | None -> op
       in
-      let contiguous w = L.contiguous (Route.extents w.(j)) in
-      let layouts = Array.map contiguous ws in
+      let op = at_device here op in
+      let layouts = Prim.layouts ~by op in
+      let cut l w = L.shape l = Route.extents w.(j) in
+      if not (Array.for_all2 cut layouts ws) then
+        invalid_arg "Partition.windows: a window's results are not its extents";
       let into =
         Option.map (fun (Value.Any v) -> Value.Any (e.piece v j)) into
       in
-      e.run ~by ?into ~origin here layouts (at_device here op)
+      e.run ~by ?into ~origin here layouts op
     in
     let copies j = computes j && source p j <> j in
     let rs =

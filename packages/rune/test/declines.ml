@@ -22,7 +22,7 @@ let run () =
     List.init 2 (fun k ->
         Result.get_ok (Rig.software (Printf.sprintf "declines-%d" k)))
   in
-  let module S = (val Nx.devices ds) in
+  let module S = (val Nx_support.devices ds) in
   let x () =
     Nx.place (S.split ~axis:0)
       (Nx.create Nx.float32 [| 8 |] [| 1.; -2.; 3.; 0.5; 1.5; -1.; 2.; 0.25 |])

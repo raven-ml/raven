@@ -678,12 +678,9 @@ let greater_equal a b = swapped ~by:"Nx.greater_equal" (Compare Less_equal) a b
 
 (* Scalar forms: the literal [c], of [x]'s dtype, written into the program of
    one map over [x], as [full] writes its value, read second or, [swapped],
-   first. No value holds it, and the map takes {!Eval.apply}'s fast path. *)
+   first ({!Eval.literal}). *)
 
-let literal ~by ~swapped k dt x c =
-  Eval.apply ~by (Prim.literal2 ~by ~swapped k (dtype x) c) dt x
-
-let scalar_binary ~by k x c = literal ~by ~swapped:false k (dtype x) x c
+let scalar_binary ~by k x c = Eval.literal ~by ~swapped:false k (dtype x) x c
 let add_s x c = scalar_binary ~by:"Nx.add_s" (Binary Add) x c
 let sub_s x c = scalar_binary ~by:"Nx.sub_s" (Binary Sub) x c
 let mul_s x c = scalar_binary ~by:"Nx.mul_s" (Binary Mul) x c
@@ -693,13 +690,13 @@ let mod_s x c = scalar_binary ~by:"Nx.mod_s" (Binary Mod) x c
 let maximum_s x c = scalar_binary ~by:"Nx.maximum_s" (Binary Maximum) x c
 let minimum_s x c = scalar_binary ~by:"Nx.minimum_s" (Binary Minimum) x c
 
-let reversed ~by k c x = literal ~by ~swapped:true k (dtype x) x c
+let reversed ~by k c x = Eval.literal ~by ~swapped:true k (dtype x) x c
 let rsub_s c x = reversed ~by:"Nx.rsub_s" (Binary Sub) c x
 let rdiv_s c x = reversed ~by:"Nx.rdiv_s" (Binary (quotient (dtype x))) c x
 let rpow_s c x = reversed ~by:"Nx.rpow_s" (Binary Pow) c x
 
-let compared ~by k x c = literal ~by ~swapped:false k D.Bool x c
-let compared_by ~by k c x = literal ~by ~swapped:true k D.Bool x c
+let compared ~by k x c = Eval.literal ~by ~swapped:false k D.Bool x c
+let compared_by ~by k c x = Eval.literal ~by ~swapped:true k D.Bool x c
 let equal_s x c = compared ~by:"Nx.equal_s" (Compare Equal) x c
 let not_equal_s x c = compared ~by:"Nx.not_equal_s" (Compare Not_equal) x c
 let less_s x c = compared ~by:"Nx.less_s" (Compare Less) x c
@@ -3603,7 +3600,7 @@ let mean (type v s d) ?axes ?(keepdims = false) (x : (v, s, d) t) :
   let n = reduced_count s axes in
   let over_count y =
     let dt = dtype y in
-    literal ~by ~swapped:false (Binary Fdiv) dt y
+    Eval.literal ~by ~swapped:false (Binary Fdiv) dt y
       (D.of_float dt (Float.of_int n))
   in
   (* An integer mean of no term has no value, where the result has an
@@ -6936,7 +6933,7 @@ let ranges_of ~by c ~lo ~hi x =
       let (D.Any w) = Nx_kernel.carrier (D.Any dt) in
       let zero = D.zero w in
       let s = fold_ranges ~by Add ~l ~r (cast_by ~by w x) (empty w zero) in
-      cast_by ~by dt (literal ~by ~swapped:false (Binary Add) w s zero)
+      cast_by ~by dt (Eval.literal ~by ~swapped:false (Binary Add) w s zero)
 
 (* Bounds and rows read as their own values, through a composite. *)
 let over_ranges ~by f ~lo ~hi x =
@@ -8206,7 +8203,8 @@ let times_real ~by k x =
    program, a complex [x] part by part, as {!times_real} does. *)
 let scaled ~by c x =
   let times y =
-    literal ~by ~swapped:false (Binary Mul) (dtype y) y (D.of_float (dtype y) c)
+    Eval.literal ~by ~swapped:false (Binary Mul) (dtype y) y
+      (D.of_float (dtype y) c)
   in
   if c = 1. then x else complex_parts ~by times x
 

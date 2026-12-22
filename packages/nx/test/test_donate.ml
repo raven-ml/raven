@@ -63,7 +63,8 @@ let fresh_at s xs =
   Nx.add a (Nx.zeros_like a)
 
 (* Two software devices: a placement onto them borrows the host's memory. *)
-module Two = (val Nx.devices [ Nx_support.memory 1; Nx_support.memory 2 ])
+module Two =
+  (val Nx_support.devices [ Nx_support.memory 1; Nx_support.memory 2 ])
 
 let test_dies_at_the_donation () =
   let x = fresh [| 1.; 2. |] in
@@ -1029,7 +1030,7 @@ let test_scatter_in_place () =
    on each device of its set, which that device reads by a view of its
    window, and beside one placed on the same device by a call of its own:
    the result lies where the donor does, over its memory. *)
-module Pair = (val Nx.devices [ device; Nx_support.memory 0 ])
+module Pair = (val Nx_support.devices [ device; Nx_support.memory 0 ])
 
 let test_beside_in_place () =
   let n = 1 lsl 16 in

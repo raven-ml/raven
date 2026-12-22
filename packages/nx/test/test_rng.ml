@@ -14,8 +14,8 @@ module Rng = Nx.Rng
 
 let m = Nx_support.memory
 
-module S2 = (val Nx.devices [ m 0; m 1 ])
-module S4 = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
+module S4 = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 module Count = (val Nx.devices ~kernels:(module Nx_support.Counting) [ m 3 ])
 
 let message f =

@@ -592,10 +592,12 @@ module Shape = struct
   (* Whether a scale of shape [s] fits an operand of shape [x]: of its rank,
      each extent dividing the operand's, 0 only along an empty axis. *)
   let scale_fits x s =
-    Array.length s = Array.length x
-    && Array.for_all2
-         (fun d e -> if e = 0 then d = 0 else e > 0 && d mod e = 0)
-         x s
+    let fit = ref (Array.length s = Array.length x) in
+    for i = 0 to Array.length x - 1 do
+      if !fit then
+        fit := if s.(i) = 0 then x.(i) = 0 else s.(i) > 0 && x.(i) mod s.(i) = 0
+    done;
+    !fit
 
   let check_scale name x = function
     | Some s when not (scale_fits x s) ->

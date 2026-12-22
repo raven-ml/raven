@@ -12,10 +12,10 @@ module A = Nx_array
 let m = Nx_support.memory
 
 module S1 = (val Nx.devices [ m 2 ])
-module S2 = (val Nx.devices [ m 0; m 1 ])
-module S3 = (val Nx.devices [ m 0; m 1; m 2 ])
-module S4 = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
-module Twin = (val Nx.devices [ m 0; m 1 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
+module S3 = (val Nx_support.devices [ m 0; m 1; m 2 ])
+module S4 = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
+module Twin = (val Nx_support.devices [ m 0; m 1 ])
 
 (* One set unpacked twice. *)
 let named_twice = Nx.devices [ m 3 ]

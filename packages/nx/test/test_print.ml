@@ -13,8 +13,8 @@ module L = Nx_array.Layout
 
 let m = Nx_support.memory
 
-module S2 = (val Nx.devices [ m 0; m 1 ])
-module Twin = (val Nx.devices [ m 0; m 1 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
+module Twin = (val Nx_support.devices [ m 0; m 1 ])
 
 let printed x = Nx.to_string x
 

@@ -15,7 +15,7 @@ module P = Nx.Ptree
 let m = Nx_support.memory
 
 module S = (val Nx.devices [ m 0 ])
-module S2 = (val Nx.devices [ m 0; m 1 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
 
 type host = Nx.host
 type f32 = host Nx.float32_t

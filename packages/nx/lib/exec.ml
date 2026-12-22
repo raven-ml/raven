@@ -43,13 +43,24 @@ let kernels_of ~by ~op set : (module Nx_kernel.S) =
          compiler stages it"
         by Devices.pp set op
 
+(* Raises for the refusal [r] a kernel answered for [arrays]. Nx passes a kernel
+   only calls that fit it, so one that finds a dtype or a shape amiss met an
+   error of Nx's, and the exception says so. *)
+let refusal ~by r arrays =
+  match (r : A.answer) with
+  | Wrong_dtype | Shape_mismatch ->
+      A.refused
+        (by ^ ": a bug in Nx, whose call does not fit its kernel")
+        r arrays
+  | _ -> A.refused by r arrays
+
 (* A kernel's answer: [Done], a refusal raised naming [dsts] then [ops], or
    [Declined] passed on. *)
 let ran ~by answer dsts ops =
   match (answer : A.answer) with
   | Done -> true
   | Declined -> false
-  | refusal -> A.refused by refusal (Array.to_list (Array.append dsts ops))
+  | r -> refusal ~by r (Array.to_list (Array.append dsts ops))
 
 (* Views *)
 
@@ -76,18 +87,21 @@ let one (type v s d) (x : (v, s, d) Value.t) =
   | Value.Shards _ | Value.Handle _ | Value.Traced _ ->
       Iarray.get (Prim.arrays x) 0
 
-(* A maker of fresh results at their form's placement, on one device: the
-   first over [into]'s array where it is given. The layout of a result it
-   makes is C-contiguous from offset 0, as {!Prim.val-layouts} states for
-   every operation but a movement, a bitcast and a placement, which make no
-   fresh result, and as a partition lays out each device's results, so it
-   lays out the result as it is. *)
+(* A maker of fresh results at their form's placement, on one device: the first
+   over [into]'s array where it is given. The layout of a result it makes is
+   C-contiguous from offset 0, as {!Prim.val-layouts} states for every operation
+   but a movement, a bitcast and a placement, which make no fresh result, and as
+   a partition lays out each device's results, so it lays out the result as it
+   is. [into]'s array must be laid out so too. *)
 let alloc (type v s d e) ?(into : e Value.any option) k
     (f : (v, s, d) Value.form) : (v, s, d) Value.t =
   let p = f.placement in
   match into with
   | Some (Value.Any x) when k = 0 ->
-      Value.Array { at = p; a = A.expect f.dtype (A.Any (one x)); dead = None }
+      let a = A.expect f.dtype (A.Any (one x)) in
+      if not (L.equal (A.layout a) f.layout) then
+        invalid_arg "Exec.alloc: the memory to reuse is laid out otherwise";
+      Value.Array { at = p; a; dead = None }
   | Some _ | None ->
       let a = fresh_over f.dtype f.layout (rig_of p) in
       Value.Array { at = p; a; dead = None }
@@ -367,17 +381,13 @@ let call : type r.
     | Value.Move _ | Value.Bitcast _ | Value.Place _ | Value.Check _ ->
         invalid_arg "Exec.call: an operation no kernel computes"
   in
-  (* A loop that does not fit its program raises in its rule's words, whether
-     the library refused it or declined. *)
-  if answer <> Done then Prim.check_dtypes ~by op;
   match answer with
   | Done -> true
   | Declined -> false
-  | refusal ->
+  | e ->
       let (Prim.Operands xs) = Prim.operands op in
       let operand (Value.Any x) = A.Any (one x) in
-      A.refused by refusal
-        (Iarray.to_list (dsts op r) @ List.map operand xs)
+      refusal ~by e (Iarray.to_list (dsts op r) @ List.map operand xs)
 
 (* Raises for [op], whose kernels on [d] declined it. A routine is named by its
    routine, a reduction and a scan by what they compute, as ["Reduce Sum and
@@ -432,8 +442,7 @@ let mapped (type w r d) ~by (module K : Nx_kernel.S) (at : d Devices.placement)
   | Done -> Value.Array { at; a = dst; dead = None }
   | Declined ->
       map_declined ~by ~kernels:K.name (A.device dst) p (Iarray.to_list p.ins)
-  | refusal ->
-      A.refused by refusal (A.Any dst :: List.map any (Iarray.to_list loads))
+  | r -> refusal ~by r (A.Any dst :: List.map any (Iarray.to_list loads))
 
 (* Windows *)
 
@@ -927,47 +936,41 @@ let map ~by kernels at p dt x loads =
 (* Eager contractions without the operation: building one, its rule and its
    result's layout take about 50 ns, 12 to 14% of a contraction up to 16x16.
 
-   The contraction of live arrays on one device, at physically one placement
-   whose set has kernels, computed by them without building the operation into
-   a result of the shape its rule gives; a decline raises. [None] elsewhere and
-   where the pairs do not fit the operands: the operation decides those. *)
+   The contraction of live arrays at physically one placement whose set has
+   kernels, computed by them into a result of the shape its rule gives; a call
+   the rule refuses and a decline raise. [None] elsewhere, for the operation. *)
 let contract (type v s a b c e d) ~by ~batch ~contracting ~acc
     (dt : (v, s) D.t) (x : (a, b, d) Value.t) (y : (c, e, d) Value.t)
     (init : (v, s, d) Value.t option) : (v, s, d) Value.t option =
-  match (x, y) with
-  | Value.Array rx, Value.Array ry
-    when rx.at == ry.at && rx.dead == None && ry.dead == None -> (
-      let at = rx.at in
-      let array =
-        match init with
-        | None -> Some None
-        | Some (Value.Array ri) when ri.at == at && ri.dead == None ->
-            Some (Some ri.a)
-        | Some _ -> None
-      in
+  let start =
+    match init with
+    | None -> Some None
+    | Some (Value.Array i as z) when beside x z -> Some (Some i.a)
+    | Some _ -> None
+  in
+  match (x, y, start, live_kernels x) with
+  | ( Value.Array { at; a; _ },
+      Value.Array { a = b; _ },
+      Some init',
+      Some (module K) )
+    when beside x y -> (
       let shape =
-        Nx_kernel.Shape.contract ~batch ~contracting ~segments:None
-          (Iarray.to_array (L.shape (A.layout rx.a)), None)
-          (Iarray.to_array (L.shape (A.layout ry.a)), None)
+        Prim.contract_shape ~by ~batch ~contracting ~segments:None ~acc x y init
+          None None
       in
-      match (array, shape, Devices.kernels (Devices.set at)) with
-      | Some array, Ok shape, Some (module K) -> (
-          let dst = A.create (rig_of at) dt (Iarray.of_array shape) in
-          match
-            K.contract ~batch ~contracting ~segments:None ~acc ~dst
-              ~init:array
-              { array = A.Any rx.a; scale = None }
-              { array = A.Any ry.a; scale = None }
-          with
-          | Done -> Some (Value.Array { at; a = dst; dead = None })
-          | Declined ->
-              let dtype i = D.Any (A.dtype i) in
-              let init = Option.to_list (Option.map dtype array) in
-              refuses ~by ~kernels:K.name "Contract" (A.device dst)
-                (dtype rx.a :: dtype ry.a :: init)
-          | refusal ->
-              let init = Option.to_list (Option.map (fun i -> A.Any i) array) in
-              A.refused by refusal
-                (A.Any dst :: A.Any rx.a :: A.Any ry.a :: init))
-      | _ -> None)
+      let dst = A.create (rig_of at) dt (Iarray.of_array shape) in
+      match
+        K.contract ~batch ~contracting ~segments:None ~acc ~dst ~init:init'
+          { array = A.Any a; scale = None }
+          { array = A.Any b; scale = None }
+      with
+      | Done -> Some (Value.Array { at; a = dst; dead = None })
+      | Declined ->
+          let dtype i = D.Any (A.dtype i) in
+          let init = Option.to_list (Option.map dtype init') in
+          refuses ~by ~kernels:K.name "Contract" (A.device dst)
+            (dtype a :: dtype b :: init)
+      | r ->
+          let init = Option.to_list (Option.map (fun i -> A.Any i) init') in
+          refusal ~by r (A.Any dst :: A.Any a :: A.Any b :: init))
   | _ -> None

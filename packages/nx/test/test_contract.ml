@@ -300,7 +300,8 @@ let pp_float_dtype ppf (F dt) = Format.pp_print_string ppf (D.name dt)
 
 (* A contraction *)
 
-module S2 = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+module S2 =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 (* [text] with each of its names [rename] maps written as its image. *)
 let renamed rename text =
@@ -2579,9 +2580,9 @@ module Scaled = struct
 
   (* Placements *)
 
-  module S2 = (val Nx.devices (List.init 2 Nx_support.memory))
-  module S3 = (val Nx.devices (List.init 3 Nx_support.memory))
-  module S4 = (val Nx.devices (List.init 4 Nx_support.memory))
+  module S2 = (val Nx_support.devices (List.init 2 Nx_support.memory))
+  module S3 = (val Nx_support.devices (List.init 3 Nx_support.memory))
+  module S4 = (val Nx_support.devices (List.init 4 Nx_support.memory))
 
   (* [n] finite values, by position. *)
   let some n = Array.init n (fun i -> List.nth finite (i * 7 mod 8))

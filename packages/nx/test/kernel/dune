@@ -25,7 +25,7 @@
   test_attention
   test_fft)
  (modules
-  (:standard \ test_prog test_shape))
+  (:standard \ test_prog test_shape test_checked))
  (libraries
   nx_array
   nx_array_gen
@@ -51,13 +51,15 @@
    cpu
    (run %{test}))))
 
-; Programs and shapes, through nx.cpu alone.
+; Programs and shapes, and the kernels that check a call, through nx.cpu
+; alone.
 
 (tests
  (package nx)
- (names test_prog test_shape)
- (modules test_prog test_shape)
+ (names test_prog test_shape test_checked)
+ (modules test_prog test_shape test_checked)
  (libraries
+  nx_checked
   nx_array
   nx_array_gen
   nx_array_support

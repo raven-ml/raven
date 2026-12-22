@@ -18,8 +18,8 @@ module P = Nx.Ptree
 let m = Nx_support.memory
 
 module S = (val Nx.devices [ m 0 ])
-module S2 = (val Nx.devices [ m 0; m 1 ])
-module Two = (val Nx.devices [ m 2; m 3 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
+module Two = (val Nx_support.devices [ m 2; m 3 ])
 module C = Nx_support.Counting
 module Count = (val Nx.devices ~kernels:(module C) [ m 1 ])
 
@@ -1023,7 +1023,7 @@ let cut_a, _ = polled ~host_visible:true "nx-check-cut-a"
 let cut_b, _ = polled ~host_visible:true "nx-check-cut-b"
 let cut_from, _ = polled "nx-check-cut-from"
 
-module Cut = (val Nx.devices ~kernels:(module Nx_cpu) [ cut_a; cut_b ])
+module Cut = (val Nx_support.devices ~kernels:(module Nx_cpu) [ cut_a; cut_b ])
 module From = (val Nx.devices [ cut_from ])
 
 (* A shape of rank 1 or 2, the axis the flags are cut along, and the false

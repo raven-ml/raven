@@ -13,7 +13,7 @@ open Nx_support
 
 let m = Nx_support.memory
 
-module S = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module S = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 
 let mesh = Nx.Mesh.v S.v [ ("a", 2); ("b", 2) ]
 
@@ -216,7 +216,7 @@ let law (c, at) =
    domain's state: each call's refusal is named as nx.mli states, whatever
    the calls before it did, a collection, an exception or a domain. *)
 
-module S2 = (val Nx.devices [ m 0; m 1 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
 
 (* Functions that compute over values they derive from their arguments, one that
    only broadcasts them included, each with the names its refusals give its

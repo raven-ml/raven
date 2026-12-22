@@ -15,7 +15,7 @@ let set =
   lazy
     (match Nx_kernels_support.amd () with
     | None -> None
-    | Some b -> Some (Nx.devices ~kernels:b.kernels [ b.device ]))
+    | Some b -> Some (Nx_support.devices ~kernels:b.kernels [ b.device ]))
 
 let draws s =
   prop ~count:10

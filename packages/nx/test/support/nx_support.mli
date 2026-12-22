@@ -10,6 +10,11 @@ val memory : int -> Rig.t
     memory is the host's and its work runs in this process
     ({!Rig.software}). *)
 
+val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Nx.Devices)
+(** [devices ?kernels ds] is {!Nx.devices}[ ?kernels ds] whose kernels raise on
+    a call whose arrays do not fit it by {!Nx_kernel}'s rules, naming what does
+    not. A set without kernels stays without. *)
+
 (** nx.cpu, counting each call of its entries, named ["nx.test"]. *)
 module Counting : sig
   include Nx_kernel.S

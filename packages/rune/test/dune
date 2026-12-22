@@ -322,7 +322,7 @@
  (package rune)
  (name test_jit_debug)
  (modules test_jit_debug search declines)
- (libraries nx rig rune rune_support tolk windtrap)
+ (libraries nx nx_support rig rune rune_support tolk windtrap)
  (action
   (setenv
    RUNE_JIT_DEBUG

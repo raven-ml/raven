@@ -16,7 +16,7 @@ let set =
   lazy
     (match Nx_kernels_support.gpus () with
     | [] -> None
-    | b :: _ -> Some (Nx.devices ~kernels:b.kernels [ b.device ]))
+    | b :: _ -> Some (Nx_support.devices ~kernels:b.kernels [ b.device ]))
 
 let draws s =
   prop ~count:2

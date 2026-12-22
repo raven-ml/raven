@@ -147,5 +147,9 @@ val equal : t -> t -> bool
     offset: by the canonical form, iff they have one shape and map every index
     to the same position. It allocates nothing. *)
 
+val same_shape : t -> t -> bool
+(** [same_shape l l'] is [true] iff [l] and [l'] have the same shape. It
+    allocates nothing. *)
+
 val pp : Format.formatter -> t -> unit
 (** [pp] formats a layout's shape, strides and offset. *)

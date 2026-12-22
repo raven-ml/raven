@@ -24,9 +24,9 @@ let numel s = Array.fold_left ( * ) 1 s
 let axes rank = List.init rank Fun.id
 
 module Set1 = (val Nx.devices [ m 0 ])
-module Set2 = (val Nx.devices [ m 0; m 1 ])
-module Set3 = (val Nx.devices [ m 0; m 1; m 2 ])
-module Set4 = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module Set2 = (val Nx_support.devices [ m 0; m 1 ])
+module Set3 = (val Nx_support.devices [ m 0; m 1; m 2 ])
+module Set4 = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 
 let mesh4 = Nx.Mesh.v Set4.v [ ("a", 2); ("b", 2) ]
 

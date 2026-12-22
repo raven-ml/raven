@@ -1,3 +1,10 @@
+; Kernels that raise on a call that does not fit.
+
+(library
+ (name nx_checked)
+ (modules nx_checked)
+ (libraries nx_array nx_kernel rig))
+
 ; Devices and kernel libraries for nx's suites.
 
 (library
@@ -5,6 +12,7 @@
  (modules nx_support log10_golden)
  (libraries
   nx
+  nx_checked
   nx_array
   nx_array_support
   nx_kernel

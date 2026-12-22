@@ -28,7 +28,7 @@ let gpu =
 let set =
   lazy
     (let d = gpu () in
-     Nx.devices ~kernels:(module Nx_cuda) [ d ])
+     Nx_support.devices ~kernels:(module Nx_cuda) [ d ])
 
 let host dt s xs =
   Nx.Repr.of_array Nx.Host.v (A.of_array dt (Iarray.of_array s) xs)

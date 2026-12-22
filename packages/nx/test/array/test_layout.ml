@@ -444,7 +444,9 @@ let test_no_allocation () =
     (words (fun () -> Bool.to_int (L.is_contiguous l)));
   equal ~msg:"is_distinct" zero 0.
     (words (fun () -> Bool.to_int (L.is_distinct l)));
-  equal ~msg:"equal" zero 0. (words (fun () -> Bool.to_int (L.equal l l')))
+  equal ~msg:"equal" zero 0. (words (fun () -> Bool.to_int (L.equal l l')));
+  equal ~msg:"same_shape" zero 0.
+    (words (fun () -> Bool.to_int (L.same_shape l l')))
 
 (* Movements *)
 
@@ -672,7 +674,8 @@ let law_equal (a, b) =
   cover "the same map" same;
   cover "different maps" (not same);
   let claim = if same then "equal: one map" else "not equal: different maps" in
-  satisfies ~claim (pair layout layout) (fun (a, b) -> L.equal a b = same) (a, b)
+  satisfies ~claim (pair layout layout) (fun (a, b) -> L.equal a b = same) (a, b);
+  equal ~msg:"same_shape" bool true (L.same_shape a b)
 
 let law_equivalence pair = Law.equivalence layout pair
 
@@ -693,8 +696,8 @@ let other_shapes =
   ]
 
 let test_other_shapes (_, (s, s')) =
-  satisfies ~claim:"not equal" (pair layout layout)
-    (fun (a, b) -> not (L.equal a b))
+  satisfies ~claim:"neither equal nor of one shape" (pair layout layout)
+    (fun (a, b) -> not (L.equal a b || L.same_shape a b))
     (L.contiguous (Iarray.of_array s), L.contiguous (Iarray.of_array s'))
 
 (* Flags and span *)

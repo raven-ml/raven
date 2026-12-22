@@ -221,7 +221,7 @@ let raw (type v s d) (x : (v, s, d) Nx.t) =
 (* Placements *)
 
 module Two =
-  (val Nx.devices
+  (val Nx_support.devices
          ~kernels:(module Nx_support.Counting)
          [ Nx_support.memory 0; Nx_support.memory 1 ])
 

@@ -595,7 +595,7 @@ let test_footprint_stand_ins () =
 let test_footprint_devices () =
   let layers = 4 and dim = 64 and batch = 32 in
   let ds = [ Nx_support.memory 2; Nx_support.memory 3 ] in
-  let module S = (val Nx.devices ds) in
+  let module S = (val Nx_support.devices ds) in
   let ws =
     Nx.place (S.split ~axis:1)
       (Nx.mul_s

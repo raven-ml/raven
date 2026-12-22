@@ -58,6 +58,8 @@ let is_contiguous l = flags l land contiguous_flag <> 0
 let is_distinct l = flags l land distinct_flag <> 0
 
 let ints_equal (a : int iarray) (b : int iarray) =
+  a == b
+  ||
   let n = Iarray.length a in
   n = Iarray.length b
   &&
@@ -67,11 +69,11 @@ let ints_equal (a : int iarray) (b : int iarray) =
   done;
   !i = n
 
+let same_shape l l' = ints_equal l.shape l'.shape
+
 let equal l l' =
   l == l'
-  || l.offset = l'.offset
-     && ints_equal l.shape l'.shape
-     && ints_equal l.strides l'.strides
+  || (l.offset = l'.offset && same_shape l l' && ints_equal l.strides l'.strides)
 
 (* Building *)
 
@@ -341,7 +343,7 @@ external coalesce_into : t array -> int array -> int = "nx_array_coalesce"
 let coalesce ls =
   let n = Array.length ls in
   if n < 1 then invalid_arg "Layout.coalesce: no layout";
-  if not (Array.for_all (fun l -> ints_equal ls.(0).shape l.shape) ls) then
+  if not (Array.for_all (same_shape ls.(0)) ls) then
     invalid_arg "Layout.coalesce: layouts of different shapes";
   let out = Array.make (1 + max_rank + (n * (1 + max_rank))) 0 in
   let e = coalesce_into ls out in

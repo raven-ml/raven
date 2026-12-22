@@ -16,7 +16,7 @@ module D = Nx_array.Dtype
 let invalid ~by f = raises_match (Exn.invalid_arg ~sub:(by ^ ": ")) f
 let m = Nx_support.memory
 
-module S2 = (val Nx.devices [ m 0; m 1 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
 
 let numel s = Array.fold_left ( * ) 1 s
 
@@ -710,7 +710,7 @@ let test_range_donated () =
    of four devices, cut along its rows or its columns over two of them or
    four, or over a 2×2 mesh along both. *)
 
-module S4 = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module S4 = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 
 let mesh = Nx.Mesh.v S4.v [ ("a", 2); ("b", 2) ]
 

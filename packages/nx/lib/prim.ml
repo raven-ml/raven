@@ -114,23 +114,39 @@ let rec layout_shape : type v s d. (v, s, d) t -> int iarray =
 let scale_shape (type d) (sc : d scale) =
   match sc with Exponent x -> shape x | Value x -> shape x
 
-let rec has_dims : type v s d. (v, s, d) t -> int array -> int -> bool =
- fun x s i -> i = Array.length s || (dim x i = s.(i) && has_dims x s (i + 1))
+(* Whether [a] is [s], a value's shape on several devices or a caller's, read in
+   place up to the first extent that differs. *)
+let are_extents (a : int iarray) (s : int array) =
+  let n = Iarray.length a in
+  n = Array.length s
+  &&
+  let i = ref 0 in
+  while !i < n && Iarray.unsafe_get a !i = Array.unsafe_get s !i do
+    incr i
+  done;
+  !i = n
 
-let has_shape x s = rank x = Array.length s && has_dims x s 0
+let rec has_shape : type v s d. (v, s, d) t -> int array -> bool =
+ fun x s ->
+  match x with
+  | Array _ | Traced _ -> are_extents (L.shape (own_layout x)) s
+  | Shards { shape; _ } -> shape = s
+  | Handle { over; _ } -> has_shape over s
 
-let rec layouts_equal la lb i =
-  i = L.rank la || (L.dim la i = L.dim lb i && layouts_equal la lb (i + 1))
+(* Whether [x]'s shape is [l]'s. *)
+let rec has_shape_of : type v s d. (v, s, d) t -> L.t -> bool =
+ fun x l ->
+  match x with
+  | Array _ | Traced _ -> L.same_shape (own_layout x) l
+  | Shards { shape; _ } -> are_extents (L.shape l) shape
+  | Handle { over; _ } -> has_shape_of over l
 
-let rec dims_equal x y i =
-  i = rank x || (dim x i = dim y i && dims_equal x y (i + 1))
-
-let same_shape (type v s w r d) (x : (v, s, d) t) (y : (w, r, d) t) =
-  match (x, y) with
-  | Array { a; _ }, Array { a = b; _ } ->
-      let la = Nx_array.layout a and lb = Nx_array.layout b in
-      L.rank la = L.rank lb && layouts_equal la lb 0
-  | _ -> rank x = rank y && dims_equal x y 0
+let rec same_shape : type v s w r d. (v, s, d) t -> (w, r, d) t -> bool =
+ fun x y ->
+  match x with
+  | Array _ | Traced _ -> has_shape_of y (own_layout x)
+  | Shards { shape; _ } -> has_shape y shape
+  | Handle { over; _ } -> same_shape over y
 
 let pp_shape ppf s =
   Format.fprintf ppf "[%s]"
@@ -1136,19 +1152,8 @@ let load_shape (type d) ~by (l : d load) =
       check_value ~by (dtype x) fill;
       shaped ~by (Shape.padded pad (shape x))
 
-(* Whether [x]'s shape is [l]'s, allocating nothing. *)
-let has_layout_shape x l =
-  let r = L.rank l in
-  rank x = r
-  &&
-  let i = ref 0 in
-  while !i < r && dim x !i = L.dim l !i do
-    incr i
-  done;
-  !i = r
-
-(* A loop's arrays as Nx_kernel's rules read them, in place: its loads, a
-   map's results, a reduction's reductions and their results. *)
+(* A loop's arrays as Nx_kernel's rules read them, in place: its loads, a map's
+   results, a reduction's reductions and their results. *)
 let loads_view =
   {
     Nx_kernel.arrays = Iarray.length;
@@ -1238,7 +1243,7 @@ let check_loads (type d) ~by ~what layout (loads : d load iarray) =
     let l = Iarray.get loads i in
     let fits =
       match l with
-      | Plain x -> has_layout_shape x layout
+      | Plain x -> has_shape_of x layout
       | Padded _ -> load_shape ~by l = Iarray.to_array (L.shape layout)
     in
     if not fits then
@@ -1263,10 +1268,12 @@ let check_at (type d) ~by ~what ?(sums = false) layout (loads : d load iarray)
   | Some p -> Devices.check_rank ~by p (L.rank layout)
   | None -> ()
 
-(* A map's loads' shapes and its placement. {!check_dtypes} checks the rest of
-   a loop's rule, here and below. *)
-let check_map (type d) ~by layout (loads : d load iarray)
-    (at : d Devices.placement option) =
+(* A map's rule: its program's, its loads' shapes and its placement. *)
+let check_map (type d q) ~by layout prog (outs : (d, q) outs)
+    (loads : d load iarray) (at : d Devices.placement option) =
+  refused_by ~by
+    (Nx_kernel.map_refusal prog ~rank:(L.rank layout) ~dsts:outs_view outs
+       ~loads:loads_view loads);
   check_loads ~by ~what:"map" layout loads;
   check_at ~by ~what:"map" ~sums:true layout loads at
 
@@ -1277,18 +1284,28 @@ let reduced_shape ~by layout axes rs =
     (Shape.reduce ~axes ~reductions:reductions_view rs
        (Iarray.to_array (L.shape layout)))
 
-(* A reduction's loads' shapes and its placement; its results' shape. *)
-let check_reduce (type d r) ~by layout axes (rs : (d, r) reductions)
+(* A reduction's rule: its program's, its loads' shapes and its placement; its
+   results' shape. *)
+let check_reduce (type d r) ~by layout axes prog (rs : (d, r) reductions)
     (loads : d load iarray) at =
+  refused_by ~by
+    (Nx_kernel.reduce_refusal prog ~rank:(L.rank layout)
+       ~reductions:reductions_view rs ~dsts:results_view rs ~loads:loads_view
+       loads);
   check_loads ~by ~what:"reduction" layout loads;
   check_at ~by ~what:"reduction" layout loads at;
   reduced_shape ~by layout axes rs
 
-(* A scan's loads' shapes, its placement, and its carry's shape, which
-   {!Nx_kernel.Shape.carry} gives, and placement: one of no loads lies where
-   the scan does. *)
-let check_scan (type d) ~by layout axis (loads : d load iarray)
-    (carry : d any option) at =
+(* A scan's rule: its program's, its loads' shapes, its placement, and its
+   carry's shape, which {!Nx_kernel.Shape.carry} gives, and placement: one of no
+   loads lies where the scan does. *)
+let check_scan (type d a) ~by layout axis prog (r : (d, a) reduction)
+    (loads : d load iarray) (carry : d any option) at =
+  refused_by ~by
+    (Nx_kernel.scan_refusal prog ~rank:(L.rank layout) (reduction_kind r)
+       ~output:(output r) ~dsts:reduction_view r
+       ?carry:(Option.map (fun (Any c) -> D.Any (dtype c)) carry)
+       ~loads:loads_view loads);
   check_loads ~by ~what:"scan" layout loads;
   check_at ~by ~what:"scan" layout loads at;
   let y = shaped ~by (Shape.scan ~axis (Iarray.to_array (L.shape layout))) in
@@ -2389,13 +2406,13 @@ let attention_shapes (type v s w r a d) ~by (prog : P.t) (acc : (float, a) D.t)
 let layouts : type r. by:string -> r prim -> L.t array =
  fun ~by op ->
   match op with
-  | Map { layout; loads; at; _ } ->
-      check_map ~by layout loads at;
+  | Map { layout; prog; outs; loads; at } ->
+      check_map ~by layout prog outs loads at;
       [| layout |]
-  | Reduce { layout; axes; reductions; loads; at; _ } ->
-      [| contiguous (check_reduce ~by layout axes reductions loads at) |]
-  | Scan { layout; axis; loads; carry; at; _ } ->
-      check_scan ~by layout axis loads carry at;
+  | Reduce { layout; axes; prog; reductions; loads; at } ->
+      [| contiguous (check_reduce ~by layout axes prog reductions loads at) |]
+  | Scan { layout; axis; prog; reduction; loads; carry; at } ->
+      check_scan ~by layout axis prog reduction loads carry at;
       [| layout |]
   | Gather { axis; idx; x } -> [| contiguous (gather_shape ~by axis idx x) |]
   | Gather_ranges { size; starts; ends; x } ->
@@ -2453,30 +2470,10 @@ let layouts : type r. by:string -> r prim -> L.t array =
       in
       [| contiguous o; contiguous lse |]
 
-let check_dtypes (type r) ~by (op : r prim) =
-  match op with
-  | Map { layout; prog; outs; loads; _ } ->
-      refused_by ~by
-        (Nx_kernel.map_refusal prog ~rank:(L.rank layout) ~dsts:outs_view outs
-           ~loads:loads_view loads)
-  | Reduce { layout; prog; reductions = rs; loads; _ } ->
-      refused_by ~by
-        (Nx_kernel.reduce_refusal prog ~rank:(L.rank layout)
-           ~reductions:reductions_view rs ~dsts:results_view rs
-           ~loads:loads_view loads)
-  | Scan { layout; prog; reduction = r; loads; carry; _ } ->
-      refused_by ~by
-        (Nx_kernel.scan_refusal prog ~rank:(L.rank layout) (reduction_kind r)
-           ~output:(output r) ~dsts:reduction_view r
-           ?carry:(Option.map (fun (Any c) -> D.Any (dtype c)) carry)
-           ~loads:loads_view loads)
-  | _ -> ()
-
 type routed = { route : Route.t option; layouts : L.t array }
 
 let route : type r. by:string -> r prim -> routed =
  fun ~by op ->
-  check_dtypes ~by op;
   let layouts = layouts ~by op in
   match op with
   | Place _ | Check _ -> { route = None; layouts }
@@ -2540,7 +2537,6 @@ let results : type r.
     r prim ->
     r =
  fun ~by m op ->
-  check_dtypes ~by op;
   let layouts = layouts ~by op in
   (* A placement and a check have no route: the one lies at its own
      placement and the other has no result. *)
@@ -2585,16 +2581,12 @@ let op3_codes = 1 + code3 Fma
 
 let dtypes = List.length D.all
 
-(* The one-node programs made so far, by kind and dtypes, each made once: a
-   map that finds its program builds none. A slot that two domains fill at
-   once keeps either's program; they are equal. *)
-let nodes1 : P.t option array =
-  Array.make (op1_codes * dtypes * dtypes) None
-
-let nodes2 : P.t option array = Array.make (op2_codes * dtypes) None
-
-let nodes3 : P.t option array =
-  Array.make (op3_codes * dtypes * dtypes) None
+(* The one-node programs made so far, by kind and dtypes, each made once: a map
+   that finds its program builds none. A slot that two domains fill at once
+   keeps either's program; they are equal. *)
+let nodes1 : P.t option array = Array.make (op1_codes * dtypes * dtypes) None
+let nodes2 : P.t option array = Array.make (op2_codes * dtypes * dtypes) None
+let nodes3 : P.t option array = Array.make (op3_codes * dtypes * dtypes) None
 
 (* [p] kept at [table.(i)]. *)
 let kept table i p =
@@ -2609,12 +2601,15 @@ let node1 k x y =
   | None when not (P.accepts1 k x y) -> None
   | None -> kept nodes1 i (P.of_node ~ins:[| D.Any x |] (Op1 (k, D.Any y, 0)))
 
-let node2 k x =
-  let i = (code2 k * dtypes) + D.code x in
+let node2 k x y =
+  let i = (((code2 k * dtypes) + D.code x) * dtypes) + D.code y in
   match nodes2.(i) with
   | Some _ as p -> p
   | None when not (P.accepts2 k x) -> None
-  | None -> kept nodes2 i (P.of_node ~ins:[| D.Any x; D.Any x |] (Op2 (k, 0, 1)))
+  | None ->
+      let p = P.of_node ~ins:[| D.Any x; D.Any x |] (Op2 (k, 0, 1)) in
+      let (D.Any dt) = P.dtype p 2 in
+      if D.equal dt y then kept nodes2 i p else None
 
 let node3 k c x =
   let i = (((code3 k * dtypes) + D.code c) * dtypes) + D.code x in
@@ -2629,13 +2624,13 @@ let node3 k c x =
    first where [swapped]. A program of three nodes, made at each call: it holds
    the literal's bits, so no two calls share a program. Its operands are
    [P.identity]'s. *)
-let literal2 ~by ~swapped k dt c =
-  check_value ~by dt c;
-  if not (P.accepts2 k dt) then
-    refused ~by (P.Op2 (k, 0, 1)) [| D.Any dt; D.Any dt |];
-  let ins = (P.identity dt).ins in
+let literal2 ~by ~swapped k x y c =
+  check_value ~by x c;
+  if Option.is_none (node2 k x y) then
+    refused ~by (P.Op2 (k, 0, 1)) [| D.Any x; D.Any x |];
+  let ins = (P.identity x).ins in
   let op : P.node = if swapped then Op2 (k, 1, 0) else Op2 (k, 0, 1) in
-  P.v ~ins [| In 0; Const (Iarray.get ins 0, P.bits dt c); op |] ~outs:[| 2 |]
+  P.v ~ins [| In 0; Const (Iarray.get ins 0, P.bits x c); op |] ~outs:[| 2 |]
 
 (* The map of [prog] over [loads], into [dt]. *)
 let one_node prog dt loads =
@@ -2663,7 +2658,7 @@ let ins3 c x : D.any iarray =
   [| D.Any (dtype c); i; i |]
 
 let op2 ~by k dt x y =
-  match node2 k (dtype x) with
+  match node2 k (dtype x) dt with
   | Some prog -> one_node prog dt [| Plain x; Plain y |]
   | None -> refused ~by (P.Op2 (k, 0, 1)) (ins2 x)
 

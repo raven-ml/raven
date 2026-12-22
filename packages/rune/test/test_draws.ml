@@ -19,8 +19,8 @@ module R = Nx_rng_support
 
 let m = Nx_support.memory
 
-module Two = (val Nx.devices [ m 0; m 1 ])
-module Four = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module Two = (val Nx_support.devices [ m 0; m 1 ])
+module Four = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 
 let dirichlet = List.find (fun k -> R.name k = "dirichlet") R.samplers
 

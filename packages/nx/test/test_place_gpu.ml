@@ -19,7 +19,8 @@ let gpu () =
   | Ok d -> Nx.devices [ d ]
   | Error why -> skip ~reason:why ()
 
-module Mem = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+module Mem =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 let law_gpu (Nx_support.Bits a, from_split) =
   let module G = (val gpu ()) in

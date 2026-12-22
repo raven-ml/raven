@@ -2591,7 +2591,7 @@ let test_placed_calls () =
 
 (* A set of the host and a software device: a program over it computes on the
    host. *)
-let pair_set = lazy (Nx.devices [ Rig.host; Nx_support.memory 3 ])
+let pair_set = lazy (Nx_support.devices [ Rig.host; Nx_support.memory 3 ])
 
 let test_constant_result () =
   Compiled.here ();
@@ -2718,7 +2718,7 @@ let test_evaluated_memory () =
         Result.get_ok
           (Rig.software (Printf.sprintf "rune-evaluated-%d" k)))
   in
-  let module S = (val Nx.devices rigs) in
+  let module S = (val Nx_support.devices rigs) in
   let n = 65536 in
   let value = n / 2 * 4 in
   let x = Nx.place (S.split ~axis:0) (Nx.zeros f32 [| n |]) in
@@ -2769,7 +2769,7 @@ let test_in_place ~checked () =
         Result.get_ok
           (Rig.software (Printf.sprintf "rune-in-place-%d" k)))
   in
-  let module S = (val Nx.devices rigs) in
+  let module S = (val Nx_support.devices rigs) in
   let n = 65536 in
   let share = n / 2 * 4 in
   let fill k =
@@ -2834,7 +2834,7 @@ type donating = {
 
 let cut2_set =
   lazy
-    (Nx.devices
+    (Nx_support.devices
        (List.init 2 (fun k ->
             Result.get_ok (Rig.software (Printf.sprintf "rune-donating-%d" k)))))
 
@@ -9384,7 +9384,7 @@ let test_sharded_bound ~n ~d ~layers () =
         let name = Printf.sprintf "rune-sharded-%d-%d-%d" n d k in
         Result.get_ok (Rig.software name))
   in
-  let module S = (val Nx.devices ds) in
+  let module S = (val Nx_support.devices ds) in
   let fill i k =
     Array.init k (fun j -> 0.1 *. sin (Float.of_int ((i * 7919) + j)))
   in

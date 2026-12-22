@@ -18,7 +18,8 @@ module C = Nx_support.Counting
 module Count = (val Nx.devices ~kernels:(module C) [ Nx_support.memory 0 ])
 
 module Count2 =
-  (val Nx.devices ~kernels:(module C)
+  (val Nx_support.devices
+         ~kernels:(module C)
          [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 let invalid ~sub f = raises_match (Exn.invalid_arg ~sub) f
@@ -752,6 +753,24 @@ let ill_formed () =
             at = None;
           } )
   in
+  let accumulated name acc =
+    Case
+      ( name,
+        Contract
+          {
+            batch = [||];
+            contracting = [| (0, 0) |];
+            acc;
+            out = f32;
+            a = x;
+            b = x;
+            init = None;
+            a_scale = None;
+            b_scale = None;
+            segments = None;
+            sum = false;
+          } )
+  in
   [
     extreme "a maximum of no term" Nx.Prim.[ Monoid (Max, 0, f32) ];
     extreme "a position of a minimum of no term" Nx.Prim.[ Arg (Min, 0, f32) ];
@@ -862,6 +881,21 @@ let ill_formed () =
             fail = (fun _ _ -> Failure "fails");
             lanes = 0;
           } );
+    Case
+      ( "a real transform into another precision",
+        Fft (R2c { dtype = Nx.complex128; axes = [| 0 |]; x }) );
+    Case
+      ( "a transform into reals of another precision",
+        Fft
+          (C2r
+             {
+               dtype = Nx.float64;
+               axes = [| 0 |];
+               n = 4;
+               x = Nx.cast Nx.complex64 x;
+             }) );
+    accumulated "a contraction in bool" (D.Any D.Bool);
+    accumulated "a contraction in float16" (D.Any D.Float16);
   ]
   @ misplaced ()
 
@@ -2008,7 +2042,7 @@ let twins =
 (* Placements: a traced result lies where its eager twin does, and a call
    the route refuses raises the same message eagerly and traced. *)
 
-module Mem4 = (val Nx.devices (List.init 4 Nx_support.memory))
+module Mem4 = (val Nx_support.devices (List.init 4 Nx_support.memory))
 
 let mesh4 = Nx.Mesh.v Mem4.v [ ("a", 2); ("b", 2) ]
 
@@ -3705,6 +3739,10 @@ let () =
                    a scatter that adds bools: test.by: Add does not take bool
                    an assembly's piece of another shape than its region: test.by: piece 0 has shape [2; 3], its region [1; 3]
                    data of another shape: test.by: datum 0 has shape [2], the flag [3]
+                   a real transform into another precision: test.by: a transform of float32 into complex128
+                   a transform into reals of another precision: test.by: a transform of complex64 into float64
+                   a contraction in bool: test.by: an accumulator of bool
+                   a contraction in float16: test.by: an accumulator of float16
                    a map of no loads that names no placement: test.by: a map of no loads names no placement
                    a map of loads that names a placement: test.by: a map of 1 loads names a placement
                    a map of no loads at a cut of an axis it lacks: test.by: axis 1 is cut and the shape has rank 1

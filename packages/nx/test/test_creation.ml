@@ -13,7 +13,7 @@ module D = Nx_array.Dtype
 
 let m = Nx_support.memory
 
-module S2 = (val Nx.devices [ m 0; m 1 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
 module C = Nx_support.Counting
 module Count = (val Nx.devices ~kernels:(module C) [ m 2 ])
 

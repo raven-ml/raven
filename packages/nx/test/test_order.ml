@@ -670,7 +670,8 @@ let along_case =
 let has_nan (type v s) (dt : (v, s) D.t) (xs : v array) =
   match D.kind dt with D.Float -> Array.exists Float.is_nan xs | _ -> false
 
-module S2 = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+module S2 =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 let law_along (Along_case { dt; axis; s; vs; t; ws; sorted; view; cut }) =
   let r = Array.length s in
@@ -1671,7 +1672,8 @@ let law_quantile (Quantile_case (dt, u, s, a, qs, vs)) =
     qs
 
 module Counted2 =
-  (val Nx.devices ~kernels:(module Nx_support.Counting)
+  (val Nx_support.devices
+         ~kernels:(module Nx_support.Counting)
          [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 (* Each device's copy of [y], whole on each, in C order. *)

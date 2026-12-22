@@ -513,7 +513,8 @@ let bits a = Array.map Int64.bits_of_float (Nx.to_array a)
    mask hides the same pairs. nx.mli's bound over parts doubles [η] and takes
    [ε] three times the parts' plus a Logsumexp of two: within four times the
    one-device sum of bounds. *)
-module Two = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+module Two =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 (* [c] cut: dense keys of twice its length, without ALiBi, a captured mask made
    causal. *)

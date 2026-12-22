@@ -45,7 +45,8 @@
   test_windows
   test_stack
   test_sums
-  test_alone)
+  test_alone
+  test_fits)
  (modules
   (:standard \ test_widths test_check_remote test_place_gpu))
  (libraries

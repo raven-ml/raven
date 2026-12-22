@@ -20,9 +20,9 @@ let f32 = Nx.float32
 let m = Nx_support.memory
 
 module One = (val Nx.devices [ m 0 ])
-module Two = (val Nx.devices [ m 0; m 1 ])
-module Three = (val Nx.devices [ m 0; m 1; m 2 ])
-module Four = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module Two = (val Nx_support.devices [ m 0; m 1 ])
+module Three = (val Nx_support.devices [ m 0; m 1; m 2 ])
+module Four = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 
 let mesh = Nx.Mesh.v Four.v [ ("x", 2); ("y", 2) ]
 
@@ -1881,7 +1881,7 @@ let others =
   Array.init 2 (fun k ->
       Result.get_ok (Rig.software (Printf.sprintf "other-%d" k)))
 
-module Other = (val Nx.devices (Array.to_list others))
+module Other = (val Nx_support.devices (Array.to_list others))
 
 (* A set no kernel library computes on: a software device and a device that does
    not run on the host. *)
@@ -2052,7 +2052,7 @@ let bare_detour () =
 (* The other set shares a device with the program's: of a value cut across
    it, the piece already on that device moves nowhere, so only the other
    device's piece is copied there and back. *)
-module Both = (val Nx.devices [ m 1; others.(0) ])
+module Both = (val Nx_support.devices [ m 1; others.(0) ])
 
 let shared_device () =
   Compiled.here ();
@@ -2102,7 +2102,7 @@ let held_rigs =
   List.init 2 (fun k ->
       Result.get_ok (Rig.software (Printf.sprintf "place-held-%d" k)))
 
-module Held = (val Nx.devices held_rigs)
+module Held = (val Nx_support.devices held_rigs)
 
 let held set =
   let n = 65536 in
@@ -2367,7 +2367,9 @@ let flat ?(ns = [ 2; 4; 8; 16 ]) what counts =
 (* [inner] is the step's input width and [hidden] its hidden one, by default
    [32] and [16 + n]. *)
 let programs ?(inner = 32) ?hidden n =
-  let module S = (val Nx.devices (Array.to_list (Array.sub sixteen 0 n))) in
+  let module S =
+    (val Nx_support.devices (Array.to_list (Array.sub sixteen 0 n)))
+  in
   let hidden = Option.value hidden ~default:(16 + n) in
   let x =
     Nx.place (Nx.Placement.split ~axis:0 S.v) (value [| 4 * n; inner |])
@@ -2561,7 +2563,9 @@ let partials set =
    Their widths are that step's none, so that no program of one is the
    other's. *)
 let mapped_programs n =
-  let module S = (val Nx.devices (Array.to_list (Array.sub sixteen 0 n))) in
+  let module S =
+    (val Nx_support.devices (Array.to_list (Array.sub sixteen 0 n)))
+  in
   let hidden = 48 + n in
   let x = Nx.place (Nx.Placement.split ~axis:0 S.v) (value [| n; 4; 32 |]) in
   let on = Nx.Placement.on S.v in
@@ -2635,7 +2639,9 @@ let positions ~seed ~bound shape =
 
 (* Each operation's programs over [n] devices ({!keys}), in order. *)
 let partial_programs n =
-  let module S = (val Nx.devices (Array.to_list (Array.sub sixteen 0 n))) in
+  let module S =
+    (val Nx_support.devices (Array.to_list (Array.sub sixteen 0 n)))
+  in
   let rows = 6 * n and width = 2 + n in
   let cut = Nx.Placement.split ~axis:0 S.v and on = Nx.Placement.on S.v in
   let x = Nx.place cut (integers [| rows; width |]) in

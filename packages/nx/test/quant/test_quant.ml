@@ -1474,7 +1474,7 @@ let codes_and_scales =
 (* Placement *)
 
 (* Four software devices, computed by nx.cpu. *)
-module Mem = (val Nx.devices (List.init 4 Nx_support.memory))
+module Mem = (val Nx_support.devices (List.init 4 Nx_support.memory))
 
 let mesh = Nx.Mesh.v Mem.v [ ("a", 2); ("b", 2) ]
 
@@ -1650,13 +1650,13 @@ let placement_law ((_, w), c) =
 module C = Nx_support.Counting
 
 module Counted =
-  (val Nx.devices ~kernels:(module C) (List.init 4 Nx_support.memory))
+  (val Nx_support.devices ~kernels:(module C) (List.init 4 Nx_support.memory))
 
 module Counted_one =
   (val Nx.devices ~kernels:(module C) [ Nx_support.memory 0 ])
 
 module Counted_two =
-  (val Nx.devices
+  (val Nx_support.devices
          ~kernels:(module C)
          [ Nx_support.memory 0; Nx_support.memory 1 ])
 
@@ -2114,8 +2114,8 @@ let experts_of ?(e = 4) ?(k = 256) format =
   in
   (w, ids, random_floats [| 12; k |])
 
-module Mem_two = (val Nx.devices (List.init 2 Nx_support.memory))
-module Mem_three = (val Nx.devices (List.init 3 Nx_support.memory))
+module Mem_two = (val Nx_support.devices (List.init 2 Nx_support.memory))
+module Mem_three = (val Nx_support.devices (List.init 3 Nx_support.memory))
 
 (* A Q4_K stack and its routed rows; an init, or none; the devices the experts
    are split over, 1 for a stack whole on the host; and whether the product is

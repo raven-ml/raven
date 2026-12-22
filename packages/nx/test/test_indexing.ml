@@ -520,7 +520,7 @@ let test_traced_mask () =
         (Nx.shape (Nx.slice Nx.[ T (Nx.positions ~size:1 t) ] x)))
 
 module Counted2 =
-  (val Nx.devices
+  (val Nx_support.devices
          ~kernels:(module Nx_support.Counting)
          [ Nx_support.memory 0; Nx_support.memory 1 ])
 
@@ -848,7 +848,8 @@ let test_many_held (n, k) =
    others' at the union of their cuts: an entry cut along its own axis of the
    selection beside the first is refused, named as the operand of its rank among
    the entries, and computes once placed whole on each device. *)
-module Two = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+module Two =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 let set_cut (second, third) =
   let at p = Nx.T (Nx.place p (held [| 2 |] [| 0; 3 |])) in

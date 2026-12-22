@@ -19,7 +19,7 @@ module C = Nx_support.Counting
 let m = Nx_support.memory
 
 module Count = (val Nx.devices ~kernels:(module C) [ m 0 ])
-module Count2 = (val Nx.devices ~kernels:(module C) [ m 0; m 1 ])
+module Count2 = (val Nx_support.devices ~kernels:(module C) [ m 0; m 1 ])
 
 let elements x =
   A.to_array (require_some (Nx.Repr.array ~by:"test" (Nx.place Nx.Host.on x)))
@@ -36,8 +36,8 @@ let f32 x = Int32.float_of_bits (Int32.bits_of_float x)
 
 (* Placements *)
 
-module Set3 = (val Nx.devices [ m 0; m 1; m 2 ])
-module Set4 = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module Set3 = (val Nx_support.devices [ m 0; m 1; m 2 ])
+module Set4 = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 
 let mesh4 = Nx.Mesh.v Set4.v [ ("a", 2); ("b", 2) ]
 
@@ -2629,7 +2629,8 @@ let test_pack_freed () =
   equal ~msg:"packs noted, a scatter done" int 2 (List.length !Noting.seen);
   equal ~msg:"both dead, a scatter done" bool true (all_some (dead ()));
   Noting.reset Refuses;
-  raises_match (Exn.invalid_arg ~sub:"test: ") (fun () -> P.scatter P.pt P.ut);
+  raises_match (Exn.invalid_arg ~sub:"test: a bug in Nx") (fun () ->
+      P.scatter P.pt P.ut);
   equal ~msg:"packs noted, a scatter refused" int 2 (List.length !Noting.seen);
   equal ~msg:"both dead, a scatter refused" bool true (all_some (dead ()));
   Noting.reset Raises;
@@ -2662,7 +2663,7 @@ let test_closing_peaks () =
         let name = Printf.sprintf "nx-partial-peak-%d" k in
         Result.get_ok (Rig.software name))
   in
-  let module S = (val Nx.devices ds) in
+  let module S = (val Nx_support.devices ds) in
   let rows = 512 and cols = 512 in
   let el = rows * cols and c = 262144 in
   let split axis x = Nx.place (S.split ~axis) x in
@@ -3435,7 +3436,8 @@ module Cpu_sets = struct
 end
 
 module Blocked_sets = struct
-  let on ds = Nx.devices ~kernels:(module Nx_support.Blocked) (List.map m ds)
+  let on ds =
+    Nx_support.devices ~kernels:(module Nx_support.Blocked) (List.map m ds)
 
   module One = (val on [ 0 ])
   module Three = (val on [ 0; 1; 2 ])
@@ -4248,8 +4250,10 @@ let law_shifted (c, n, w, seed) =
 
 (* nx.cpu, counting its loop positions and products, over three and four
    software devices. *)
-module Count3 = (val Nx.devices ~kernels:(module C) [ m 0; m 1; m 2 ])
-module Count4 = (val Nx.devices ~kernels:(module C) [ m 0; m 1; m 2; m 3 ])
+module Count3 = (val Nx_support.devices ~kernels:(module C) [ m 0; m 1; m 2 ])
+
+module Count4 =
+  (val Nx_support.devices ~kernels:(module C) [ m 0; m 1; m 2; m 3 ])
 
 (* What a case counts. *)
 type traffic = Positions | Products
@@ -4939,7 +4943,7 @@ let law_cut_add (Add_case (dt, of_parts, n, m, seed)) =
    2]] is cut along its two channels, two groups of one, and [w] along its
    channels of a group; a kernel is cut along its taps beside [x] whole. The
    data are ones, so every sum is exact. *)
-module Two = (val Nx.devices [ m 0; m 1 ])
+module Two = (val Nx_support.devices [ m 0; m 1 ])
 
 let x_groups () = Nx.ones D.Float32 [| 1; 10; 2 |]
 let w_groups () = Nx.ones D.Float32 [| 2; 1; 1 |]

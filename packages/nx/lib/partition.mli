@@ -166,8 +166,12 @@ val windows :
     no sum is {!identity} there, and a contraction of an [init] that is a sum
     beside an [a] and a [b] that are none is a copy of [init]'s term there.
 
+    Each device's operation is checked against its rule ({!Prim.val-layouts}),
+    since nothing below checks that its call fits.
+
     Raises what [e]'s steps raise, and [Invalid_argument] as an internal fault
-    where an operand does not hold a window a device reads ({!read}). *)
+    where an operand does not hold a window a device reads ({!read}), or a
+    device's operation has results of other shapes than its windows. *)
 
 type ('v, 's, 'd) held
 (** The type for a value's pieces with the windows they hold, from which

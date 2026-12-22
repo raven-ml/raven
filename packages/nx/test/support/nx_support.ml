@@ -3,11 +3,21 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-let devices =
+let memories =
   Array.init 4 (fun k ->
       Result.get_ok (Rig.software (Printf.sprintf "m%d" k)))
 
-let memory k = devices.(k)
+let memory k = memories.(k)
+
+let checked (module K : Nx_kernel.S) : (module Nx_kernel.S) =
+  (module Nx_checked.Make (K))
+
+let devices ?kernels ds =
+  match kernels with
+  | Some k -> Nx.devices ~kernels:(checked k) ds
+  | None when List.for_all Rig.runs_on_host ds ->
+      Nx.devices ~kernels:(checked (module Nx_cpu)) ds
+  | None -> Nx.devices ds
 
 module Counting = struct
   include Nx_cpu

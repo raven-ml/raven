@@ -15,7 +15,7 @@ module D = Nx_array.Dtype
 let m = Nx_support.memory
 let by = "test_sums"
 
-module Mem = (val Nx.devices (List.init 4 m))
+module Mem = (val Nx_support.devices (List.init 4 m))
 
 let line = Nx.Mesh.v Mem.v [ ("x", 4) ]
 let grid = Nx.Mesh.v Mem.v [ ("a", 2); ("b", 2) ]
@@ -694,7 +694,7 @@ let pp_narrow ppf c =
   Format.fprintf ppf "[%d; %d] by [%d; %d] over %d, seed %d" c.nm c.nk c.nk
     c.nn c.over c.nseed
 
-module Two = (val Nx.devices [ m 0; m 1 ])
+module Two = (val Nx_support.devices [ m 0; m 1 ])
 
 let gamma n u = n *. u /. (1. -. (n *. u))
 

@@ -986,10 +986,11 @@ let eval3 ~by k c x y =
   v
 
 (* No traced operand and no live [Extent] is the condition under which {!eval}
-   performs nothing, checked on the operands before the operation is built.
-   Live arrays at physically one placement whose set has kernels, where [k]
-   takes their dtypes, then compute by {!Exec.map}, and every other operand
-   by {!run} of the operation. *)
+   performs nothing, checked on the operands before the operation is built. Live
+   arrays of one shape at physically one placement whose set has kernels, where
+   [k] takes their dtypes into [dt], then compute by {!Exec.map}, and every
+   other operand by {!run} of the operation, whose rule decides whether it
+   fits. *)
 let fast1 ~by k dt x =
   match (x, Exec.live_kernels x, Prim.node1 k (Prim.dtype x) dt) with
   | Array { at; a; _ }, Some kernels, Some p ->
@@ -997,9 +998,9 @@ let fast1 ~by k dt x =
   | _ -> fst (run ~by (Prim.op1 ~by k dt x))
 
 let fast2 ~by k dt x y =
-  match (x, y, Exec.live_kernels x, Prim.node2 k (Prim.dtype x)) with
+  match (x, y, Exec.live_kernels x, Prim.node2 k (Prim.dtype x) dt) with
   | Array { at; a; _ }, Array { a = b; _ }, Some kernels, Some p
-    when Exec.beside x y ->
+    when Exec.beside x y && Prim.same_shape x y ->
       Exec.map ~by kernels at p dt a [| Nx_kernel.Plain a; Nx_kernel.Plain b |]
   | _ -> fst (run ~by (Prim.op2 ~by k dt x y))
 
@@ -1012,7 +1013,8 @@ let fast3 ~by k c x y =
       Array { a = b; _ },
       Some kernels,
       Some p )
-    when Exec.beside c x && Exec.beside c y ->
+    when Exec.beside c x && Exec.beside c y && Prim.same_shape c x
+         && Prim.same_shape x y ->
       let loads : Nx_kernel.load iarray =
         [| Plain ca; Plain a; Plain b |]
       in
@@ -1057,7 +1059,8 @@ let map_of prog dt x =
   let layout = A.Layout.contiguous (Iarray.of_array (Prim.shape x)) in
   Map { layout; prog; outs = [ dt ]; loads = [| Plain x |]; at = None }
 
-let apply ~by prog dt x =
+let literal ~by ~swapped k dt x c =
+  let prog = Prim.literal2 ~by ~swapped k (Prim.dtype x) dt c in
   match (x, Exec.live_kernels x) with
   | Array { at; a; _ }, Some kernels when quiet () ->
       let y = Exec.map ~by kernels at prog dt a [| Nx_kernel.Plain a |] in

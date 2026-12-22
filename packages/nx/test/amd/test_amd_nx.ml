@@ -16,7 +16,7 @@ let set =
   lazy
     (Option.map
        (fun (b : Nx_kernels_support.backend) ->
-         Nx.devices ~kernels:b.kernels [ b.device ])
+         Nx_support.devices ~kernels:b.kernels [ b.device ])
        (Nx_kernels_support.amd ()))
 
 let set () =

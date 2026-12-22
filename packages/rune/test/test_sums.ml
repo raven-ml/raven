@@ -13,7 +13,7 @@ open Windtrap
 let f64 = Nx.float64
 let m = Nx_support.memory
 
-module Four = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module Four = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 
 let invalid ~sub f = raises_match (Exn.invalid_arg ~sub) f
 let k_rows = Four.split ~axis:0

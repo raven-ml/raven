@@ -235,21 +235,28 @@ val apply3 :
   ('v, 's, 'd) t
 (** [applyN ~by k dt x …] is {!eval} of the one-node map [k] ({!Prim.op1} to
     {!Prim.op3}), with result dtype [dt] ([apply3]'s: its second operand's).
-    With no live [Extent] and no traced operand, live arrays at physically
-    one placement whose set has kernels, where [k] takes their dtypes,
-    compute by one {!Exec.map} of the program {!Prim.node1} to {!Prim.node3}
-    keep, which builds no operation and may share the layout of [x]
-    ([apply3]'s second operand). Other operands compute by {!run} of the
+    With no live [Extent] and no traced operand, live arrays of one shape at
+    physically one placement whose set has kernels, where [k] takes their dtypes
+    into [dt], compute by one {!Exec.map} of the program {!Prim.node1} to
+    {!Prim.node3} keep, which builds no operation and may share the layout of
+    [x] ([apply3]'s second operand). Other operands compute by {!run} of the
     operation, whose rule raises on operands it does not take. *)
 
-val apply :
-  by:string -> Nx_kernel.Prog.t -> ('w, 'r) dtype -> ('v, 's, 'd) t ->
+val literal :
+  by:string ->
+  swapped:bool ->
+  Nx_kernel.Prog.op2 ->
+  ('w, 'r) dtype ->
+  ('v, 's, 'd) t ->
+  'v ->
   ('w, 'r, 'd) t
-(** [apply ~by p dt x] is {!eval} of the map of the program [p] over [x], of
-    [x]'s shape, with result dtype [dt]; [p] must read one operand of [x]'s
-    dtype and give [dt], as {!Prim.literal2}'s programs do. With no live
-    [Extent], a live array whose set has kernels computes by one
-    {!Exec.map}, which builds no operation, as {!apply1} does. *)
+(** [literal ~by ~swapped k dt x c] is {!eval} of the map over [x] of
+    {!Prim.literal2}'s program of [k] and the literal [c], read first where
+    [swapped] and second otherwise, with result dtype [dt]. No value holds [c].
+    With no live [Extent], a live array whose set has kernels computes by one
+    {!Exec.map}, which builds no operation, as {!apply2} does.
+
+    Raises [Invalid_argument] as {!Prim.literal2} does. *)
 
 val contract :
   by:string ->

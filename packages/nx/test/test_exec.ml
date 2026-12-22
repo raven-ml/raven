@@ -17,15 +17,15 @@ module C = Nx_support.Counting
 let m = Nx_support.memory
 
 module Count = (val Nx.devices ~kernels:(module C) [ m 0 ])
-module Count2 = (val Nx.devices ~kernels:(module C) [ m 0; m 1 ])
+module Count2 = (val Nx_support.devices ~kernels:(module C) [ m 0; m 1 ])
 
 module Count4 =
-  (val Nx.devices ~kernels:(module C) [ m 0; m 1; m 2; m 3 ])
+  (val Nx_support.devices ~kernels:(module C) [ m 0; m 1; m 2; m 3 ])
 
 module Dec = (val Nx.devices ~kernels:(module Nx_support.Declining) [ m 1 ])
 
 module Dec2 =
-  (val Nx.devices ~kernels:(module Nx_support.Declining) [ m 0; m 1 ])
+  (val Nx_support.devices ~kernels:(module Nx_support.Declining) [ m 0; m 1 ])
 
 (* Counting nx.cpu, declining the one-node maps of a copy, [Neg], [Add],
    [Less] and [Where], every [Logsumexp] and [Arg] reduction, sort and
@@ -80,9 +80,14 @@ module Factoring = struct
 end
 
 module Factor = (val Nx.devices ~kernels:(module Factoring) [ m 3 ])
-module Factor2 = (val Nx.devices ~kernels:(module Factoring) [ m 2; m 3 ])
+
+module Factor2 =
+  (val Nx_support.devices ~kernels:(module Factoring) [ m 2; m 3 ])
+
 module Refuse = (val Nx.devices ~kernels:(module Refusing) [ m 2 ])
-module Refuse2 = (val Nx.devices ~kernels:(module Refusing) [ m 2; m 3 ])
+
+module Refuse2 =
+  (val Nx_support.devices ~kernels:(module Refusing) [ m 2; m 3 ])
 
 let invalid ~by f = raises_match (Exn.invalid_arg ~sub:(by ^ ": ")) f
 let elements x =
@@ -437,6 +442,77 @@ let to_count x = Nx.place Count.on x
 let raised f =
   match f () with _ -> "no exception" | exception Invalid_argument m -> m
 
+(* Calls that do not fit, by what does not, with the function that raises. *)
+let misfits =
+  let module P = Nx_kernel.Prog in
+  let floats n = to_count (Nx.zeros Nx.float64 [| n |]) in
+  let bools () = to_count (on_host Plain D.Bool [| 2 |] [| true; false |]) in
+  let eval op () = ignore (Nx.Prim.eval ~by:"test" op) in
+  let layout = Nx_array.Layout.contiguous [| 2 |] in
+  let map prog out loads =
+    eval (Nx.Prim.Map { layout; prog; outs = [ out ]; loads; at = None })
+  in
+  let sum prog k loads =
+    eval
+      (Nx.Prim.Reduce
+         {
+           layout;
+           axes = [| 0 |];
+           prog;
+           reductions = Nx.Prim.[ Monoid (Sum, k, D.Float64) ];
+           loads;
+           at = None;
+         })
+  in
+  let f64 = P.identity D.Float64 in
+  [
+    ( "shapes that do not broadcast",
+      "Nx.add",
+      fun () ->
+        let a = floats 2 and b = floats 3 in
+        fun () -> ignore (Nx.add a b) );
+    ( "a dtype the operation does not take, beside a creation",
+      "Nx.add",
+      fun () ->
+        let a = bools () in
+        let c = Nx.zeros_like a in
+        fun () -> ignore (Nx.add a c) );
+    ( "a sum of booleans",
+      "Nx.sum",
+      fun () ->
+        let a = bools () in
+        fun () -> ignore (Nx.sum a) );
+    ( "a running sum of booleans",
+      "Nx.cumsum",
+      fun () ->
+        let a = bools () in
+        fun () -> ignore (Nx.cumsum a) );
+    ( "a load of another dtype than its program's operand",
+      "test",
+      fun () -> map f64 D.Float64 [| Plain (bools ()) |] );
+    ( "a result of another dtype than its program's output",
+      "test",
+      fun () -> map f64 D.Int8 [| Plain (floats 2) |] );
+    ( "more loads than the program's operands",
+      "test",
+      fun () -> map f64 D.Float64 [| Plain (floats 2); Plain (floats 2) |] );
+    ( "a coordinate past the loop's axes",
+      "test",
+      fun () ->
+        let prog = P.v ~ins:f64.ins [| P.In 0; P.Coord 1 |] ~outs:[| 1 |] in
+        map prog D.Int64 [| Plain (floats 2) |] );
+    ( "a reduction of an output the program lacks",
+      "test",
+      fun () -> sum f64 1 [| Plain (floats 2) |] );
+    ( "a convolution's first value of another shape than its result",
+      "Nx.conv",
+      fun () ->
+        let x = to_count (Nx.zeros Nx.float32 [| 1; 4; 1 |])
+        and w = to_count (Nx.zeros Nx.float32 [| 1; 3; 1 |])
+        and init = to_count (Nx.zeros Nx.float32 [| 1; 6; 1 |]) in
+        fun () -> ignore (Nx.conv ~dilation:[| max_int |] ~init x w) );
+  ]
+
 let kernels =
   group "devices ~kernels"
     [
@@ -447,27 +523,12 @@ let kernels =
           at_least int ~than:1 (C.calls ()));
       (* nx checks that a call fits before it calls a kernel (nx_kernel.mli). *)
       cases "a call that does not fit raises before any kernel call"
-        ~id:(fun (name, _) -> name)
-        [
-          ( "shapes that do not broadcast",
-            fun () ->
-              let a = to_count (on_host Plain D.Float32 [| 2 |] [| 1.; 2. |])
-              and b =
-                to_count (on_host Plain D.Float32 [| 3 |] [| 1.; 2.; 3. |])
-              in
-              fun () -> ignore (Nx.add a b) );
-          ( "a dtype the operation does not take, beside a creation",
-            fun () ->
-              let a =
-                to_count (on_host Plain D.Bool [| 2 |] [| true; false |])
-              in
-              let c = Nx.zeros_like a in
-              fun () -> ignore (Nx.add a c) );
-        ]
-        (fun (_, make) ->
+        ~id:(fun (name, _, _) -> name)
+        misfits
+        (fun (_, by, make) ->
           let call = make () in
           C.reset ();
-          invalid ~by:"Nx.add" call;
+          invalid ~by call;
           equal ~msg:"kernel calls" int 0 (C.calls ()));
       test "a dtype the operation does not take raises naming the function"
         (fun () ->

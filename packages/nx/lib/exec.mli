@@ -56,12 +56,11 @@ val windows :
   'r Value.prim ->
   'r
 (** [windows ~by ?into p layouts op] is [op] computed at the one-device
-    placement [p], where its operands must lie, its results of the shapes
-    of [layouts] ({!Prim.val-layouts}), fresh and C-contiguous but the
-    first, which is over [into]'s array where it is given: memory of a
-    donated operand ({!Donate.called}) that holds the first result. It is the
-    kernels that refuse a loop's dtypes and coordinates: the call computes
-    nothing and raises as {!Prim.check_dtypes} does.
+    placement [p], where its operands must lie, its results of the shapes of
+    [layouts] ({!Prim.val-layouts}), fresh and C-contiguous but the first, which
+    is over [into]'s array where it is given: memory of a donated operand
+    ({!Donate.called}) that holds the first result. It checks nothing: [layouts]
+    come from the rule that decided that the call fits its kernel.
 
     Raises [Invalid_argument] as an internal fault for a [Place] or a
     [Check]. *)
@@ -172,9 +171,10 @@ val contract :
   ('v, 's, 'd) Value.t option ->
   ('v, 's, 'd) Value.t option
 (** [contract ~by ~batch ~contracting ~acc dt a b init] is [Some] the
-    contraction [Value.Contract] of [a] and [b] from [init] into [dt], where
-    its operands are live arrays on one device at physically one placement
-    whose set has kernels and its pairs fit them: it builds no operation and
-    allocates the C-contiguous result of the shape
-    {!Nx_kernel.Shape.contract} gives. [None] otherwise, for the operation
-    to decide. *)
+    contraction [Value.Contract] of [a] and [b] from [init] into [dt], where its
+    operands are live arrays at physically one placement whose set has kernels:
+    it builds no operation and allocates the C-contiguous result of the shape
+    {!Prim.contract_shape} gives. [None] otherwise, for the operation.
+
+    Raises [Invalid_argument] naming [by] as {!Prim.contract_shape} does, and
+    where the kernels decline. *)

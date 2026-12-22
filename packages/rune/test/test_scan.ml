@@ -826,7 +826,8 @@ let test_scopes_inside () =
 
 (* Under transformations *)
 
-module Two = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+module Two =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 let device k = Nx.Placement.device Two.v (Nx_support.memory k)
 let put at dt shape o = Nx.place at (Operand.make dt shape o)

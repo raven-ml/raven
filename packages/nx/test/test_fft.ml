@@ -823,8 +823,10 @@ let test_frequency_rows () =
   equal ~msg:"fftfreq 1" (array float_exact) [| 0. |]
     (Nx.to_array (Nx.fftfreq Nx.float32 1))
 
-module S2 = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
-module S4 = (val Nx.devices (List.init 4 Nx_support.memory))
+module S2 =
+  (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
+
+module S4 = (val Nx_support.devices (List.init 4 Nx_support.memory))
 
 (* The _at forms are their host forms at their placement, and raise naming
    themselves where it cuts an axis their value lacks. *)

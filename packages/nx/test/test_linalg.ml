@@ -2534,7 +2534,7 @@ module Declining = struct
 end
 
 module One = (val Nx.devices ~kernels:(module Filling) [ m 0 ])
-module Two = (val Nx.devices ~kernels:(module Filling) [ m 0; m 1 ])
+module Two = (val Nx_support.devices ~kernels:(module Filling) [ m 0; m 1 ])
 
 let read x =
   A.to_array (Option.get (Nx.Repr.array ~by:"test" (Nx.place Nx.Host.on x)))
@@ -2756,7 +2756,7 @@ let test_split () =
 (* Matrices of no columns factor into an empty [l] and [u] and a permutation
    with elements, which every device of a cut batch computes. *)
 let test_split_empty () =
-  let module Cpu2 = (val Nx.devices [ m 0; m 1 ]) in
+  let module Cpu2 = (val Nx_support.devices [ m 0; m 1 ]) in
   let a = Nx.zeros D.Float32 [| 4; 3; 0 |] in
   let perm, l, u = Nx.lu (Nx.place (Cpu2.split ~axis:0) a) in
   equal ~msg:"l" (array int) [| 4; 3; 0 |] (Nx.shape l);

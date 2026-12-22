@@ -15,7 +15,9 @@ open Operand
 open Cases
 open Compose
 open Witness
-module Two = (val Nx.devices [ Nx_support.memory 1; Nx_support.memory 2 ])
+
+module Two =
+  (val Nx_support.devices [ Nx_support.memory 1; Nx_support.memory 2 ])
 
 let invalid ~sub f = raises_match (Exn.invalid_arg ~sub) f
 let floats = array float_exact

@@ -15,8 +15,8 @@ module L = Nx_array.Layout
 
 let m = Nx_support.memory
 
-module S2 = (val Nx.devices [ m 0; m 1 ])
-module S4 = (val Nx.devices [ m 0; m 1; m 2; m 3 ])
+module S2 = (val Nx_support.devices [ m 0; m 1 ])
+module S4 = (val Nx_support.devices [ m 0; m 1; m 2; m 3 ])
 module Other = (val Nx.devices [ m 2 ])
 
 let f32 = Nx.float32

@@ -317,7 +317,7 @@ let values =
 
 (* Along the first axis [x] is read whole on each device; along another it folds
    where it lies. *)
-module Cpu3 = (val Nx.devices (List.map Nx_support.memory [ 0; 1; 3 ]))
+module Cpu3 = (val Nx_support.devices (List.map Nx_support.memory [ 0; 1; 3 ]))
 
 let test_cut () =
   let x = level 36 4 |> Nx.reshape [| 9; 4 |] in

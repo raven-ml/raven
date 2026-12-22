@@ -271,7 +271,7 @@ let values_within bound n =
        ])
 
 (* Each device a window of the lanes, along the last axis. *)
-module Mem = (val Nx.devices (List.init 4 Nx_support.memory))
+module Mem = (val Nx_support.devices (List.init 4 Nx_support.memory))
 
 let cut_lanes x = Nx.place (Nx.Placement.split ~axis:(Nx.ndim x - 1) Mem.v) x
 
