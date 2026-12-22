@@ -45,7 +45,7 @@ The numbers that no entry has any more: 1, 2, 7, 10, 14, 15, 16, 18, 19, 20, 21,
 102, 107, 108, 109, 110, 112, 117, 118, 119, 120, 121, 122, 125, 127, 128, 129,
 130, 134, 135, 142, 143, 144, 145, 149, 155, 156, 158, 161, 162, 164, 168, 171,
 176, 179, 181, 184, 185, 193, 198, 199, 211, 264, 325, 332, 338, 341, 346, 355,
-429, 431, 432, 434, 435, 469, 506.
+429, 431, 432, 434, 435, 469, 506, 600, 601, 640, 644, 680, 681, 720, 721.
 
 An entry states each part as briefly as it can be stated exactly. Differs
 states the rule with every exception, condition and scope limit, and what
@@ -11689,60 +11689,6 @@ folded to another value.
 - **Pinned by:** the Selection suite, `an operation is what the interpreter
   computes` and the kernels named `… between bounds`.
 
-## D600. arm64's instructions are tolk's own
-
-- **tinygrad:** none: its one host instruction set is `renderer/x86.py`'s, and
-  an arm64 host compiles C or LLVM's IR.
-- **tolk:** `Arm64`, over the rows of `Listing` that `X86` has too.
-- **Differs:** an instruction is a row, as in D560: its word, and the place in it
-  of each operand. A listing's bytes are those LLVM's assembler gives its text,
-  but for the operations of Apple's matrix unit, which it does not name. In a
-  listing of 2^18 lines or more each conditional jump, which reaches 1 MiB, is
-  its inverse over a jump that reaches 128.
-- **Reason:** (b): `Rune.jit` on an arm64 host without Clang.
-- **Pinned by:** the Arm64 suite, every test.
-
-## D601. arm64's instructions are selected as x86-64's are
-
-- **tinygrad:** none, as for D600; `renderer/x86.py` for what `X86` ports of it.
-- **tolk:** `Arm64.renderer`; `Selection` and `Lines`, which `X86` shares.
-- **Differs:** D544 to D546, D549 and D556 hold for arm64 too, but for what its
-  registers and instructions are:
-  - a vector has 16 bytes, and an integer alone is always in a general register;
-  - floats multiply by one lane of a register, so what a product repeats is
-    loaded as a vector where its neighbours are read too;
-  - a float16 computes in its own type where the target has `fp16`, its
-    multiply-adds too; elsewhere it computes in float32, as on x86-64, and so
-    does a bfloat16 everywhere;
-  - a division by -1 wraps, as `Ops.exec_alu`'s does, so only shifts are kept
-    from counts past the width (`Cstyle.pm_defined_shift`);
-  - the frame is laid from its top down, so the registers that a kernel saves
-    are in reach of one instruction under stack buffers of any size;
-  - x18, which is the system's, and x29 are never written.
-
-  No instruction for sums of products of bytes, or of Apple's matrix unit, is
-  selected.
-- **Reason:** (b), as for D600.
-- **Pinned by:** the Selection suite on an arm64 host; the Arm64 selection suite
-  (`test/renderer/arm64/test_selection.ml`), whose listings every host checks.
-
-## D640. riscv64's instructions are tolk's own
-
-- **tinygrad:** none: its one host instruction set is `renderer/x86.py`'s, and
-  a riscv64 host compiles C or LLVM's IR.
-- **tolk:** `Riscv64`, over the rows of `Listing` that `X86` and `Arm64` have
-  too.
-- **Differs:** an instruction is a row, as in D600. A listing's bytes are those
-  LLVM's assembler gives its text with neither relaxation nor compression. A
-  conditional jump, which reaches 4 KiB, is its inverse over a jump to its
-  label's address where the label may be farther. A vector instruction whose
-  result may be in no register it reads says so, and the encoder refuses the
-  overlap that a processor may refuse. It refuses `v0` as a vector of an
-  instruction that reads it as a mask, which LLVM's assembler encodes and
-  processors trap on.
-- **Reason:** (b): `Rune.jit` on a riscv64 host without Clang.
-- **Pinned by:** the Riscv64 suite, every test.
-
 ## D641. A riscv64 kernel is compiled without relaxation or jump tables
 
 - **tinygrad:** `runtime/support/compiler_cpu.py`: `-march=rv64g` alone, whose
@@ -11782,38 +11728,6 @@ folded to another value.
 - **Pinned by:** the Regalloc suite, `values`, whose lists have such an
   instruction; the Riscv64 suite, `refuses a result over an operand where the
   manual does`, which each kernel of the selection suites passes.
-
-## D644. riscv64's instructions are selected as arm64's are
-
-- **tinygrad:** none, as for D640; `renderer/x86.py` for what `X86` ports of it.
-- **tolk:** `Riscv64.renderer`; `Selection` and `Lines`, which `X86` and `Arm64`
-  share.
-- **Differs:** D544 to D546, D549, D556 and D601 hold for riscv64 too, but for
-  what its registers and instructions are:
-  - a vector has the bytes that the target's `zvl` extension states, 16 without
-    one, and up to 64. A processor without vectors computes each lane alone, and
-    the instructions of `zba`, `zbb`, `zfh` and `zfhmin` are selected where the
-    target names them;
-  - the lanes an instruction computes and their width are the processor's state.
-    Each instruction on lanes carries them as a constant, and `vsetivli` goes in
-    where they change once the list is allocated, or before a loop that ends as
-    it starts;
-  - a mask has one bit for each lane, and the line before the merge that reads it
-    writes it in `v0`, as a compare writes flags for its reader;
-  - an operation takes a number beside a vector from a register of floats or of
-    integers, on either side;
-  - an integer of 32 bits stays extended to 64 by its sign;
-  - a conditional jump compares two registers by itself;
-  - floats are selected as their bits, in general registers;
-  - a table starts at a multiple of 8 bytes, as a processor may refuse a number
-    that does not start at one of its size;
-  - `gp` and `tp`, which are the system's, are never written.
-
-  No instruction on groups of registers is selected.
-- **Reason:** (b), as for D640.
-- **Pinned by:** the Selection suite on a riscv64 host; the Riscv64 selection
-  suite (`test/renderer/riscv64/test_selection.ml`), whose listings every host
-  checks, with the lanes set on each path to each instruction.
 
 ## D645. A selection or a boolean that folds keeps its shape
 
@@ -12011,41 +11925,6 @@ folded to another value.
   comparisons` and `a float product with a factor 0 is 0 where its others
   overflow`; the kernels `invalid_lanes` that `test_codegen.ml` records.
 
-## D680. NVIDIA's instructions are tolk's own
-
-- **tinygrad:** none of its own: `renderer/cstyle.py` `CUDARenderer` writes C for
-  NVRTC, and `renderer/nir.py` `NAKRenderer` calls Mesa's compiler.
-- **tolk:** `Nvidia.rows`, `Nvidia.assemble`, `Nvidia.reader`, `Nvidia.print`, over
-  the rows of `Listing` and the encoder of `Word`; `Nvidia.renderer`, which
-  selects them.
-- **Differs:** an instruction is a row, as in D560, and its word is the bits of
-  its operands in the places the row gives. The row that writes a word reads it
-  back. The rows are those of the compute capabilities 8.0, 8.6, 8.7 and 8.9,
-  and hold what kernels use. No assembler names these instructions, so their
-  text is tolk's. They are selected where the renderer is `NVIDIA`; that of a
-  target that names none is `CUDA`.
-- **Reason:** (b): `Rune.jit` on an NVIDIA GPU without NVRTC.
-- **Pinned by:** the Nvidia suite, every test; the suite of Nvidia's rows, which
-  runs each that computes on a GPU.
-
-## D681. Waits between instructions are a pass over a listing
-
-- **tinygrad:** none: the compilers it calls write the waits.
-- **tolk:** `Settle.settle`; `Nvidia.settle`, `Nvidia.touches` and `Nvidia.need`.
-- **Differs:** the processor starts an instruction before the one it depends on
-  is done, unless its word says to wait. `Settle` finds the waits of a listing
-  once its registers are allocated, from what each line touches and a table of
-  times, and knows no processor. At a label or a jump it waits for every line
-  before it, so it follows no path, where NVRTC carries a wait along each.
-  `Nvidia` gives it the table of Ampere and Ada and writes its waits into the
-  words, as delays and the six counters. A word keeps a source only for the next
-  one, and only if that one takes it, where NVRTC also keeps it past others.
-- **Reason:** (b), as for D680.
-- **Pinned by:** the Settle suite and the suite of Nvidia's waits, which follow
-  every path with a checker that shares no code with the pass; the suite of
-  Nvidia's launches; that of Nvidia's times, which settles NVRTC's own kernels
-  again and compares what they compute.
-
 ## D682. A register is a run of units, in one of several files
 
 - **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, whose
@@ -12062,8 +11941,8 @@ folded to another value.
   end of a branch would leave in two places leaves its register instead, so a
   branch may write a register that was written before it. x86-64, arm64 and
   riscv64 have one file, which overflows into the frame.
-- **Reason:** (b): `Rune.jit` on a GPU without its vendor's compiler, as for
-  D680 and D720. A number of 64 bits takes two of its registers in a row, and
+- **Reason:** (b): `Rune.jit` on a GPU without its vendor's compiler (`Nvidia`,
+  `Amd`). A number of 64 bits takes two of its registers in a row, and
   its predicates and scalars cannot be stored in memory.
 - **Pinned by:** the Regalloc suite, `runs` and `lists of runs`, whose lists
   have runs of one to four units, physical runs on lines of their own, loops,
@@ -12092,38 +11971,6 @@ folded to another value.
   host's operations, and `Bigint`'s for integers: with seeds as wrong as
   `Renderer.seeds` allows on the host, with NVIDIA's on CUDA, and in the
   instructions of `Nvidia` and of `Amd`.
-
-## D720. AMD's instructions are tolk's own
-
-- **tinygrad:** `renderer/amd/dsl.py` writes AMD's words for kernels written by
-  hand, from AMD's published tables. No renderer selects them:
-  `renderer/cstyle.py` `HIPRenderer` writes C for comgr, and
-  `renderer/llvmir.py` `AMDLLVMRenderer` text for LLVM.
-- **tolk:** `Amd.rows`, `Amd.assemble`, `Amd.reader`, `Amd.print`, over the rows
-  of `Listing` and the encoder of `Word`.
-- **Differs:** as D680, for gfx1200 and gfx1201 in waves of 32 threads. LLVM's
-  assembler reads the text. A comparison names the mask it writes, in the longer
-  encoding alone. `Amd.renderer` selects the instructions, for a target that
-  names it.
-- **Reason:** (b): `Rune.jit` on an AMD GPU without comgr.
-- **Pinned by:** the Amd suite, every test, over the words that LLVM's assembler
-  gives.
-
-## D721. An AMD kernel waits by instructions of its own
-
-- **tinygrad:** none: the compilers it calls write the waits.
-- **tolk:** `Amd.settle`.
-- **Differs:** as D681, by a pass of its own: what an AMD line waits for is the
-  place of another in a queue and takes no count of cycles, and it waits by a
-  line between the others. The counters of loads, the scalars that a vector line has read, and the
-  sums of products of matrices are waited for; delays that only save time are
-  not written. A scalar counts as read by vector lines if any line of the kernel
-  reads it so, where LLVM looks at the paths before.
-- **Reason:** (b), as for D720.
-- **Pinned by:** the suite of AMD's waits: a checker that follows every path and
-  shares no code with the pass, held to LLVM's own kernels, whose waits are
-  dropped and settled again, and drawn listings. The suite of the selection
-  runs them on an AMD GPU, where there is one.
 
 ## D722. A reduction read through padding is stored
 

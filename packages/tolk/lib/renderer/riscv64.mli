@@ -123,7 +123,9 @@ val lanes_read : Ops.t -> (int * int) option
 val renderer : Helpers.Target.t -> Renderer.t
 (** [renderer target] is the renderer of kernels for a riscv64 host in these
     instructions ({!Lines.renderer}). Those of an extension are selected where
-    the target's features name it, and a kernel without [V] computes every lane
-    alone.
+    the target's features name it. A vector holds as many bytes as the target's
+    registers ({!Cpu_arch}), and never takes a group of them; a kernel without
+    [V] computes every lane alone. No kernel writes [gp] or [tp], which are the
+    system's.
 
     Raises [Invalid_argument] if [target] is another machine's. *)

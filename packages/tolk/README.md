@@ -88,7 +88,9 @@ the file's own module reads as the file does. Those of code generation, under
 | `Program_key` | a program's key, in memory and on disk |
 | `Shared_compiles` | a text several workers render, compiled once |
 
-And under `lib/renderer/`:
+And under `lib/renderer/`, where tinygrad selects a processor's instructions for
+x86-64 alone. The others are tolk's own, for hosts without Clang and GPUs without
+their vendor's compiler, and their interfaces say what they do:
 
 | module | what it holds |
 |---|---|
@@ -102,7 +104,7 @@ And under `lib/renderer/`:
 | `Riscv64` | riscv64's instructions, their encoding and the renderer that selects them |
 | `Word` | instructions that are fields of one word, written and read back |
 | `Nvidia` | NVIDIA's instructions, their encoding, the waits between them and the renderer that selects them |
-| `Amd` | AMD's instructions, their encoding and the waits between them |
+| `Amd` | AMD's instructions, their encoding, the waits between them and the renderer that selects them |
 
 ## Exclusions
 
