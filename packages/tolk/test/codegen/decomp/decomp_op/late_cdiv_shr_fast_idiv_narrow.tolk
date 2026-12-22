@@ -1,4 +1,4 @@
-# tolk D656 golden=2b92e9af1de598bed7e8ad068e363352
+# tolk D571 D656 golden=2b92e9af1de598bed7e8ad068e363352
 0 Ops.STACK dtypes.void []
 1 Ops.PARAM dtypes.u32 [0] ParamArg(slot=-1, dtype=dtypes.u32, vmin_vmax=(0, 1000), name="u", addrspace=AddrSpace.ALU)
 2 Ops.CONST dtypes.weakint [] 8
@@ -47,14 +47,39 @@
 45 Ops.CAST dtypes.i32 [44] dtypes.i32
 46 Ops.ADD dtypes.i32 [8, 45]
 47 Ops.SHR dtypes.i32 [46, 23]
-48 Ops.CONST dtypes.weakint [] 1171
-49 Ops.MUL dtypes.i32 [6, 48]
-50 Ops.CONST dtypes.weakint [] 13
-51 Ops.SHR dtypes.i32 [49, 50]
-52 Ops.MUL dtypes.i32 [11, 51]
-53 Ops.MUL dtypes.i32 [52, 41]
-54 Ops.ADD dtypes.i32 [6, 53]
-55 Ops.CAST dtypes.i64 [20] dtypes.i64
-56 Ops.SINK dtypes.void [36, 38, 39, 47, 10, 51, 54, 14, 15, 17, 19, 21, 24, 26, 27, 29, 31, 55]
-57 Ops.SINK dtypes.void [35, 56]
+48 Ops.CONST dtypes.weakint [] 31
+49 Ops.SHR dtypes.i32 [8, 48]
+50 Ops.XOR dtypes.i32 [8, 49]
+51 Ops.MUL dtypes.i32 [49, 41]
+52 Ops.ADD dtypes.i32 [50, 51]
+53 Ops.CAST dtypes.u32 [52] dtypes.u32
+54 Ops.MUL dtypes.u32 [53, 4]
+55 Ops.SHR dtypes.u32 [54, 20]
+56 Ops.CAST dtypes.i32 [55] dtypes.i32
+57 Ops.XOR dtypes.i32 [56, 49]
+58 Ops.ADD dtypes.i32 [57, 51]
+59 Ops.CONST dtypes.weakint [] 1171
+60 Ops.MUL dtypes.i32 [6, 59]
+61 Ops.CONST dtypes.weakint [] 13
+62 Ops.SHR dtypes.i32 [60, 61]
+63 Ops.MUL dtypes.i32 [11, 62]
+64 Ops.MUL dtypes.i32 [63, 41]
+65 Ops.ADD dtypes.i32 [6, 64]
+66 Ops.MUL dtypes.i32 [8, 59]
+67 Ops.SHR dtypes.i32 [66, 61]
+68 Ops.ADD dtypes.i32 [67, 51]
+69 Ops.MUL dtypes.i32 [11, 68]
+70 Ops.MUL dtypes.i32 [69, 41]
+71 Ops.ADD dtypes.i32 [8, 70]
+72 Ops.CONST dtypes.weakint [] 2
+73 Ops.SHR dtypes.u32 [54, 72]
+74 Ops.CAST dtypes.i32 [73] dtypes.i32
+75 Ops.XOR dtypes.i32 [74, 49]
+76 Ops.ADD dtypes.i32 [75, 51]
+77 Ops.MUL dtypes.i32 [30, 76]
+78 Ops.MUL dtypes.i32 [77, 41]
+79 Ops.ADD dtypes.i32 [8, 78]
+80 Ops.CAST dtypes.i64 [20] dtypes.i64
+81 Ops.SINK dtypes.void [36, 38, 39, 47, 58, 62, 65, 68, 71, 17, 19, 21, 24, 26, 27, 29, 79, 80]
+82 Ops.SINK dtypes.void [35, 81]
 

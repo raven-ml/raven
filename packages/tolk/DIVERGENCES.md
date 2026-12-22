@@ -12076,20 +12076,25 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Selection suite, the operations named `SHL by … in 32
   bits to …` and `SHR by … in 32 bits to …`.
 
-## D571. Where instructions are selected, a signed division by a constant multiplies
+## D571. A signed division by a constant multiplies too
 
 - **tinygrad:** `codegen/decomp/op.py`, `fast_idiv`, which leaves a dividend that
   can be negative to the compiler after it.
-- **tolk:** `Decomp_op.signed_idiv`, by `Decomp_op.uncompiled_patterns`.
-- **Differs:** an int32 of any sign divided by a constant is its magnitude
-  multiplied and shifted in 64 bits, with its sign. An int64 is divided by the
-  instruction that divides.
-- **Reason:** (d): x86-64 and arm64 have no vector instruction that divides
-  integers, so each lane was divided alone, at five times Clang's time. riscv64's
-  divides a lane at a time. `x86/remainder_3` in
-  `bench/bench_tolk.ml` measures it.
-- **Pinned by:** the Decomp_op suite, `signed_idiv x d is x / d rounded towards
-  zero`; the Selection suite, the operations named `TRUNCDIV by …`.
+- **tolk:** `Decomp_op.fast_idiv`.
+- **Differs:** a dividend that can be negative is multiplied as it is where 32
+  bits, or its type if wider, hold the product, and the quotient of a negative
+  dividend, which the shift rounds down, gains one. Elsewhere, and by a power of
+  two, it is its magnitude, divided in the unsigned type of its width, with its
+  sign. An int64 of any magnitude is still divided by the instruction that
+  divides.
+- **Reason:** (d): D553's. In `bench/bench_tolk.ml`, `x86/remainder_100_i8`
+  times the product and `x86/remainder_200` the magnitude. An int8 multiplied in
+  int16 is faster on x86-64 and up to 1.3 times slower on an NVIDIA GPU, so one
+  width serves every target.
+- **Pinned by:** the Decomp_op suite, `fast_idiv x d rounds a dividend of any
+  sign towards zero` and `fast_idiv divides every int8 by every positive one`;
+  the Selection suite, the operations named `TRUNCDIV by …`; the Codegen suite's
+  `idiv_fast` kernels.
 
 ## D572. Where instructions are selected, a reduction of integers unrolls two vectors
 

@@ -293,12 +293,22 @@ let lorenz =
 
 (* Host kernels *)
 
+(* An element of a buffer a host's kernel reads. The dividends of remainder_200
+   and remainder_100_i8 are of either sign, and some are past the divisor. *)
+let host_element kernel dt n i : Dtype.value =
+  match kernel with
+  | "remainder_200" -> `Int (Bigint.of_int ((i * 7919 mod 100003) - 50001))
+  | "remainder_100_i8" -> `Int (Bigint.of_int ((i * 37 mod 256) - 128))
+  | _ -> element dt n i
+
 let host_kernel ?renderer (kernel, text) =
   Thumper.group kernel
     [
       Thumper.bench_with_setup
         ~setup:(fun () ->
-          compiled ?renderer ~scratch:(values element) Rig.host
+          compiled ?renderer
+            ~scratch:(values (host_element kernel))
+            Rig.host
             (lorenz_kernel ~heuristic:true text))
         "heuristic"
         (fun run -> run ());
@@ -340,6 +350,8 @@ let instruction_kernels =
     "gather_or_nan";
     "decode_2_bits";
     "remainder_3";
+    "remainder_200";
+    "remainder_100_i8";
     "most_201";
     "rolled_rows";
     "complex_rows";

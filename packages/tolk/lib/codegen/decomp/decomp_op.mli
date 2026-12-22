@@ -22,15 +22,13 @@ val fast_idiv : Renderer.t -> Ops.t -> Bigint.t -> Ops.t option
     [x]'s values from [0] to its upper bound. It shifts the powers of two out of
     [d] first when the product would overflow [x]'s type, and otherwise computes
     in the next wider integer type if [r] supports it
-    ({!Renderer.supported_dtypes}). It is [const_like x 0] if [x]'s upper bound
-    is below [d], and [None] if [d] is not positive, [x] can be negative, or no
-    such computation fits. *)
-
-val signed_idiv : Ops.t -> Bigint.t -> Ops.t option
-(** [signed_idiv x d] is the {!Dtype.Int32} [x], of any sign, divided by the
-    constant [d], rounding towards zero: [x]'s magnitude multiplied and shifted
-    right in {!Dtype.Uint64}, with [x]'s sign. It is [None] if [x] is of another
-    type, or if [d] is below [2] or is not an {!Dtype.Int32}. *)
+    ({!Renderer.supported_dtypes}). Where [x] can be negative, it computes
+    [((x * m) >> s) + 1] for a negative [x], in 32 bits or in [x]'s type if that
+    is wider, unless [d] is a power of two or the product doesn't fit; then
+    [x]'s magnitude is divided, in the unsigned type of [x]'s width, and given
+    [x]'s sign. It is zero if no magnitude of [x] reaches [d], and [None] if [d]
+    is not positive or no such computation fits, as none does a
+    {!Dtype.Weak_int} that can be negative. *)
 
 (** {1:threefry Threefry} *)
 
@@ -116,7 +114,6 @@ val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
       equality of integers needs one selected constant;
     - a float divided by a power of two to its product by the reciprocal, where
       its type holds it;
-    - an {!Dtype.Int32} divided by a constant with {!signed_idiv};
     - the conversion of a shift of wider lanes, by a constant below the narrower
       width, to the shift of the narrower lanes, where their low bits are the
       same;
