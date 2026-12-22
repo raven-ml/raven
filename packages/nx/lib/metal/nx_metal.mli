@@ -56,12 +56,15 @@
     later call replaces returns once collected ({!Rig.section-reclaim}), since
     another domain's call may still use it.
 
-    A call allocates {e words} on the OCaml heap, a number its operands' extents
-    do not change, and keeps none but what [d] keeps for later calls: at most 64
+    A call allocates {e words} on the OCaml heap for each of its launches, so
+    they grow with its operands' extents where larger ones take more launches.
+    Making a Fourier transform's tables takes more, which grow with a line's
+    points, and the process keeps its lines' plans ({!section-fft_memory}). Any
+    other words a call leaves are what [d] keeps for later calls: at most 64
     submissions for each GPU function that starts one, and at most 2 MiB of the
     plans of maps. A call of more launches than its section says [d] keeps takes
-    a submission of its own, and its words grow with its launches. While it is
-    submitted, a call holds about 500 bytes of host memory a launch.
+    a submission of its own, made anew at each call. While it is submitted, a
+    call holds about 500 bytes of host memory a launch.
 
     {b Float64 and complex128.} The GPU has no [float64] arithmetic. A kernel
     declines every call that computes on a [float64] or [complex128] value:
@@ -122,8 +125,8 @@
 
     A map of the same program value ({!Nx_kernel.Prog.t}) as an earlier one,
     over operands of the same dtypes, layouts, paddings, fills and placement in
-    memory, can take that map's plan. A program that is called again is
-    therefore best built once. *)
+    memory, the same ones sharing buffers, can take that map's plan. A program
+    that is called again is therefore best built once. *)
 
 (** {2:loops_order Association}
 
@@ -404,7 +407,7 @@
     A line's tables are constants. A Bluestein line's take [8 m] bytes for its
     kernel, [8 n] for its chirp and, past 4096 points, [m / 128] and 8 KiB for
     its roots. Any other line's take less. The host makes the kernel on one
-    thread, in [32 m] bytes of its own memory and in time that grows as
+    thread, in [32 m] bytes of the OCaml heap and in time that grows as
     [m log m]. A first call at a new [n] waits for it. So does every call where
     the tables pass the 64 MiB of constants that [d] keeps, as past [n] of about
     2.7 million, or where other calls' constants have replaced them. The process
@@ -547,7 +550,9 @@
       and [P] the rows' permutation.
     - [qr]: with [g = γ(k (2m + 10))] and [h = ν(k (2m + 10))], each column
       [a′_j] has [‖a′_j - q r_j‖₂ <= g ‖a′_j‖₂ + √m h], and each element of
-      [qᴴq - I] is at most [g] in magnitude.
+      [qᴴq - I] is at most [g] in magnitude. [q] is the product of [k]
+      Householder reflectors [I - τ v vᴴ], its first [k] columns when reduced,
+      whole when complete, and [r]'s diagonal is real, of either sign.
     - [solve_triangular]: [(op a′ + Δ) x = b′ + δ] with
       [|Δ| <= γ(n + 2) |op a′|] and [|δ_i| <= ν(n + 2) (1 + |(op a′)_ii|)] for
       each column of [b′]. *)
@@ -657,7 +662,10 @@
 
     [attention] computes every case {!Nx_kernel.S} offers at a [float32]
     accumulator. It declines a [float64] one, and a call of so many keys that 32
-    query rows over all of them are estimated past the 50 ms of a launch. *)
+    query rows over all of them are estimated past the 50 ms of a launch. It
+    also declines a pair program of which {!map} would decline a part that takes
+    workspace ({!section-attention_memory}), such as one that computes on a
+    [float64] value. *)
 
 (** {2:attention_order Order}
 
