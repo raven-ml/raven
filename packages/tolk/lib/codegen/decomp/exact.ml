@@ -327,6 +327,10 @@ let branch fresh ~rare ~common value =
   let last = store (at [ first; trip ]) (value inside) in
   load (at [ end_ last [ trip ] ]) []
 
+(* Float64's quotient, rounded, is float32's for any operands, in 67 nodes where
+   this one takes 114. But NVIDIA's GPUs have few float64 units. On an RTX 5000
+   Ada, 8 divisions of each of 4 million elements, 1 operand in 100 subnormal,
+   took 587 us with it in the branch and take 101 us with this. *)
 let divide seeds fresh a b =
   branch fresh
     ~rare:O.(is_rare a lor is_rare b)
