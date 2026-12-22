@@ -1493,24 +1493,27 @@ module Make () : S = struct
     | _ when bits dt = 64 -> by (if signed dt then v_cmp_i64 else v_cmp_u64) a b
     | _ -> by (if signed dt then v_cmp_i32 else v_cmp_u32) (whole a) (whole b)
 
-  let selected in_scalar u =
-    let dt = dtype u in
-    let c = nth u 0 and a = nth u 1 and b = nth u 2 in
+  (* [a] in the threads where [c] holds, and [b] in the others. *)
+  let by_thread in_scalar dt c a b =
+    let choose dt a b = on in_scalar dt v_cndmask_b32 [ b; a; mask c ] in
     if Dtype.is_bool dt then
       let and_ = on in_scalar dt s_and_b32 [ mask c; mask a ] in
       let and_not = on in_scalar dt s_and_not1_b32 [ mask b; mask c ] in
       on in_scalar dt s_or_b32 [ and_; and_not ]
-    else if in_scalar u then
+    else if bits dt = 64 then
+      on_halves in_scalar (choose Dtype.Uint32) a b
+      |> of_halves in_scalar ~scalar:false dt
+    else choose dt a b
+
+  let selected in_scalar u =
+    let dt = dtype u in
+    let c = nth u 0 and a = nth u 1 and b = nth u 2 in
+    if Dtype.is_bool dt || not (in_scalar u) then by_thread in_scalar dt c a b
+    else
       let deps = [ test in_scalar c ] in
       if bits dt = 64 then
         on in_scalar ~deps dt [ (None, s_cselect_b64) ] [ a; b ]
       else on in_scalar ~deps dt s_cselect_b32 [ a; b ]
-    else
-      let choose dt a b = on in_scalar dt v_cndmask_b32 [ b; a; mask c ] in
-      if bits dt = 64 then
-        on_halves in_scalar (choose Dtype.Uint32) a b
-        |> of_halves in_scalar ~scalar:false dt
-      else choose dt a b
 
   (* Integers *)
 
@@ -1942,15 +1945,18 @@ module Make () : S = struct
       let place = if in_scalar buf then to_scalars else to_vectors in
       Isa.copy ~reg (Ops.after (place in_scalar x) [ buf ])
 
-  (* [x], loaded where [gate] holds, and [alt] in the other threads. *)
+  (* [x], loaded where [gate] holds, and [alt] in the other threads. [x] is
+     selected and its address may be made of parts of registers, which have no
+     shape: a node above it, left to be selected, could not be asked for its
+     lanes. *)
   let gated in_scalar dt n gate x alt =
-    if n = 1 then Ops.where gate x alt
+    if n = 1 then by_thread in_scalar dt gate x alt
     else
       let alt = packed in_scalar dt (List.init n (fun k -> lane k alt)) in
       let units = units_of dt n in
       let unit k =
         let part x = if units = 1 then x else Isa.part x k in
-        on in_scalar Dtype.Uint32 v_cndmask_b32 [ part alt; part x; mask gate ]
+        by_thread in_scalar Dtype.Uint32 gate (part x) (part alt)
       in
       if units = 1 then unit 0
       else join dt vector_runs units (List.init units unit)

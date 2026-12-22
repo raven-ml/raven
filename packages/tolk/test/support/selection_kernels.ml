@@ -1885,18 +1885,21 @@ let summed_in_place dt width =
 
 (* Elements of a buffer said to hold 2^33, whose places are therefore of 64
    bits: each is past 2^31, and as much is taken from it, so that the first 8
-   elements are read. A gate makes the places a thread's own on a GPU. *)
-let far_places dt n =
+   elements are read. A gate makes the places a thread's own on a GPU, and
+   another is the read's own where [gated]. *)
+let far_places ?(gated = false) dt n =
   let ((_, _, place) as rows) = grid n in
   let far = 1 lsl 31 in
   let is_first = Ops.lt place (like place (n - 2)) in
   let k = at (buffer 1 n Dtype.Int64) (Shape.valid place is_first) in
   let k = Ops.alu (Ops.alu k And [ like k 7 ]) Xor [ like k far ] in
+  let k = Ops.add k (like k (-far)) in
   stored_rows
-    (Format.asprintf "%d of %a at places past 32 bits" n Dtype.pp dt)
+    (Format.asprintf "%d of %a at %splaces past 32 bits" n Dtype.pp dt
+       (if gated then "gated " else ""))
     [ (1, Dtype.Int64, n); (2, dt, 8) ]
     (buffer 0 n dt)
-    (at (buffer 2 (1 lsl 33) dt) (Ops.add k (like k (-far))))
+    (at (buffer 2 (1 lsl 33) dt) (if gated then Shape.valid k is_first else k))
     rows
 
 (* The first elements, and the greatest number past them, as wider integers. *)
@@ -2120,6 +2123,7 @@ let folded =
       (fun dt -> List.map (gathered_inside dt) [ 11; 12; 35 ])
       Dtype.[ Int32; Int64 ]
   @ [ far_places Int32 11; far_places Uint8 11 ]
+  @ [ far_places ~gated:true Int32 11; far_places ~gated:true Int64 11 ]
   @ [ or_most Uint8 11; or_most Uint16 11 ]
   @ [ copied_apart 33 ]
   @ [ kept Uint32 1 7; kept Float16 1 63; kept Float16 3 70 ]
