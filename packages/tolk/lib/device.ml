@@ -20,7 +20,7 @@ let renderers_of = function
       ]
   | "METAL" -> [ ("METAL", Cstyle.metal) ]
   | "CUDA" | "NV" -> [ ("CUDA", Cstyle.cuda); ("NVIDIA", Nvidia.renderer) ]
-  | "AMD" -> [ ("HIP", Cstyle.hip) ]
+  | "AMD" -> [ ("HIP", Cstyle.hip); ("AMD", Amd.renderer) ]
   | device -> invalid_arg (strf "no device named '%s'" device)
 
 let gpus = [ "METAL"; "CUDA"; "NV"; "AMD" ]

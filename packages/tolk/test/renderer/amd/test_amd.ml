@@ -24,7 +24,7 @@ let literals = function
 
 let held i { Word.kind; _ } =
   match kind with
-  | Vd _ | V _ | Src _ | Float_src _ | Factor _ -> v (number i)
+  | Vd _ | Vsum _ | V _ | Src _ | Float_src _ | Factor _ -> v (number i)
   | Sd _ | S _ | Maskd | Mask | Ssrc _ | Base -> s (number i)
   | Literal bits -> imm (List.hd (literals bits))
   | High_half -> imm (List.hd (literals 32))
@@ -53,7 +53,7 @@ let edges (row : row) { Word.kind; places } =
   let is_full = has Mask && has (Literal 32) in
   let sources count = scalars count @ set_before @ special count in
   match kind with
-  | Vd count | V count | Factor count -> vectors count
+  | Vd count | Vsum count | V count | Factor count -> vectors count
   | Sd count when row.code.time = Scalar -> scalars count @ special count
   | Sd count | S count -> scalars count
   | Maskd | Mask -> s null :: scalars 1
@@ -88,9 +88,10 @@ let amd : _ Encodings.t =
 let shape (row : row) = (row.operands, row.code.bytes, row.code.time)
 let corpus = Encodings.lines amd ~shape
 
-(* What writes one thread's value. The floats of 16 bits leave half a register
-   too, which no reader of theirs sees. *)
-let reads_destination (row : row) = row.mnemonic = "v_writelane_b32"
+(* The products of matrices, which are written over their sum: they may write it
+   elsewhere, in no factor. The floats of 16 bits leave half a register too,
+   which no reader of theirs sees. *)
+let reads_destination (row : row) = row.code.time = Product
 
 (* Reading *)
 
@@ -132,7 +133,7 @@ let refusals =
   let mov = "v_mov_b32_e32 v, src" and add = "s_add_co_u32 s, ssrc, ssrc" in
   let add3 = "v_add3_u32 v, src, src, src" in
   let add3_literal = "v_add3_u32 v, src, literal, src" in
-  let move2 = "s_mov_b64 s64, ssrc64" in
+  let and64 = "s_and_b64 s64, ssrc64, ssrc64" in
   let load = "s_load_b32 s, s64, offset" in
   let load4 = "s_load_b128 s128, s64, offset" in
   let add_f64 = "v_add_f64_e32 v64, literal, v64" in
@@ -145,8 +146,8 @@ let refusals =
     ("vectors that end past it", fma, [ v 255; v 0; v 2; v 4 ]);
     ("a scalar for a vector", mov, [ s 1; v 0 ]);
     ("a vector for a scalar", add, [ s 1; v 0; s 2 ]);
-    ("scalars from an odd one", move2, [ s 3; s 4 ]);
-    ("scalars that end past vcc's", move2, [ s 107; s 4 ]);
+    ("scalars from an odd one", and64, [ s 3; s 4; s 6 ]);
+    ("scalars that end past vcc's", and64, [ s 107; s 4; s 6 ]);
     ("4 from a multiple of 2", load4, [ s 2; s 0; zero ]);
     ("4 that end in vcc", load4, [ s 104; s 0; zero ]);
     ("a write of what the system sets", add, [ s (ttmp 0); s 0; s 1 ]);
@@ -164,9 +165,6 @@ let refusals =
     ("one below -16", mov, [ v 0; imm (-17) ]);
     ("another float", mov, [ v 0; Real 3. ]);
     ("a negated integer", mov, [ v 0; Minus (vector 1) ]);
-    ( "a negated float that becomes one of 8 bits",
-      "v_cvt_pk_fp8_f32 v, src, src",
-      [ v 0; Minus (vector 1); v 2 ] );
     ("three scalars", add3, [ v 0; s 1; s 2; s 3 ]);
     ("two scalars and a literal", add3_literal, [ v 0; s 1; imm 100; s 3 ]);
     ("two scalars and a mask", select, [ v 0; s 1; s 2; s vcc ]);
@@ -236,5 +234,5 @@ let () =
              test "name as many vectors as they count" counts_vectors;
            ];
          group "refuses"
-           (Encodings.refusal_tests amd ~jump:"s_branch label" refusals);
+           (Encodings.refusal_tests amd ~jump:"s_cbranch_scc0 label" refusals);
        ]

@@ -125,7 +125,7 @@ let arg { Word.kind; _ } =
   in
   let constant_of n = constant (Immediate n) in
   match kind with
-  | Vd count | V count | Factor count -> vectors count
+  | Vd count | Vsum count | V count | Factor count -> vectors count
   | Sd count | S count -> scalars count
   | Maskd | Mask -> scalars 1
   | Base -> scalars 2

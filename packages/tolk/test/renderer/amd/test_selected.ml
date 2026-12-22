@@ -1,0 +1,188 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(* Kernels written in AMD's instructions. Without a GPU, their lists are
+   checked: the registers after allocation, and the waits once settled. *)
+
+open Windtrap
+open Tolk
+open Selection_kernels
+
+let renderer =
+  lazy
+    (Checked.renderer
+       (Amd.renderer (Kernel_calls.target_of_string "AMD:AMD:gfx1201")))
+
+(* The program of [k], its waits checked. *)
+let compile k =
+  let prg = Selection_kernels.compile (Lazy.force renderer) k in
+  Amd_waits.check (Amd_waits.read (listing prg));
+  prg
+
+let elementwise = elementwise 1024
+
+(* The kernel a device finds in the object of the program of [k]. *)
+let loaded sink =
+  let prg = compile sink in
+  match Ops.arg (List.hd (List.rev (Ops.src prg))) with
+  | Ops.Bytes elf ->
+      let co = require_ok (Rig_amd_abi.Code_object.of_string elf) in
+      equal string "gfx1201" (Rig_amd_abi.Code_object.target co);
+      let name = List.hd (Rig_amd_abi.Code_object.kernels co) in
+      require_some (Rig_amd_abi.Code_object.kernel co name)
+  | _ -> fail "a program without an object"
+
+let is_loaded () =
+  let { wave32; kernarg_size; group_segment; private_segment; hidden; _ } :
+      Rig_amd_abi.Code_object.kernel =
+    loaded elementwise.sink
+  in
+  equal ~msg:"waves of 32" bool true wave32;
+  equal ~msg:"arguments" int 32 kernarg_size;
+  equal ~msg:"shared memory" int 0 group_segment;
+  equal ~msg:"frame" int 0 private_segment;
+  equal ~msg:"implicit arguments" int 0 (List.length hidden)
+
+(* What is added to an address leaves it 64 bits, whatever the elements are. *)
+let has_whole_addresses dt =
+  let lines = Selection_kernels.lines (listing (compile (first dt).sink)) in
+  let addresses =
+    List.filter (String.starts_with ~prefix:"s_load_b64 ") lines
+  in
+  equal int 2 (List.length addresses)
+
+(* Compiles each operation, for one thread, whose values are in scalars where
+   they may be, and in lanes of 8, most of whose values are in vectors. *)
+let is_checked (c : computation) =
+  ignore (compile (one c 1));
+  ignore (compile (one ~threads:8 c 4))
+
+(* Products of matrices on each tensor core of the renderer: of whole tiles, and
+   of some padded, where the threads of a tile store more or less of it. *)
+let tensor_products =
+  let of_core n (core : Tc.t) =
+    List.map
+      (fun sizes -> tensor_product ~core:n sizes core.dtype_in core.dtype_out)
+      [ (32, 32, 32); (32, 16, 14); (30, 16, 16); (16, 13, 24) ]
+  in
+  List.concat (List.mapi of_core (Tc.amd "gfx1201"))
+
+(* A value is in scalars where a group has one thread, and mostly in vectors
+   where it has 8: other instructions compute it. *)
+let card = Vendor.machine "AMD" ~widths:[ 1; 2; 4; 8; 16 ] ~threads:[ 1; 8 ]
+
+let () =
+  exit
+    (run "Tolk.Amd selected"
+       [
+         test "a GPU of another generation is refused with Failure" (fun () ->
+             raises_match (Exn.failure ~sub:"GPU_RENDERERS") (fun () ->
+                 Amd.renderer (Kernel_calls.target_of_string "AMD:AMD:gfx1100")));
+         cases "a group starts, however many registers its threads ask for"
+           ~id:(fun (threads, held) ->
+             Printf.sprintf "%d threads, %d held" threads held)
+           [ (128, 300); (320, 190); (512, 200); (1024, 120) ]
+           (fun (threads, held) ->
+             let entry = loaded (holding ~threads ~held) in
+             at_least int ~than:threads entry.max_threads);
+         test "a listing" (fun () ->
+             expect (listing (compile elementwise.sink))
+             @@ __POS_OF__
+                  {|
+               s_mov_b32 s2, ttmp9
+               s_wait_alu 0xfffe
+               s_lshl_b32 s2, s2, 7
+               v_bfe_u32 v0, v0, 0, 10
+               v_lshlrev_b32_e32 v0, 2, v0
+               s_wait_alu 0xfffe
+               v_add_nc_u32_e32 v0, s2, v0
+               v_lshlrev_b32_e32 v0, 2, v0
+               s_load_b64 s[2:3], s[0:1], 8
+               s_wait_kmcnt 0
+               global_load_b128 v[4:7], v0, s[2:3], offset:0
+               s_load_b64 s[2:3], s[0:1], 16
+               s_wait_kmcnt 0
+               global_load_b128 v[8:11], v0, s[2:3], offset:0
+               s_wait_loadcnt 0
+               v_mul_f32_e32 v1, v4, v8
+               s_load_b64 s[2:3], s[0:1], 24
+               s_wait_kmcnt 0
+               global_load_b128 v[12:15], v0, s[2:3], offset:0
+               s_wait_loadcnt 0
+               v_add_f32_e32 v16, v1, v12
+               v_mul_f32_e32 v1, v5, v9
+               v_add_f32_e32 v17, v1, v13
+               v_mul_f32_e32 v1, v6, v10
+               v_add_f32_e32 v18, v1, v14
+               v_mul_f32_e32 v1, v7, v11
+               v_add_f32_e32 v19, v1, v15
+               s_load_b64 s[2:3], s[0:1], 0
+               s_wait_kmcnt 0
+               global_store_b128 v0, v[16:19], s[2:3], offset:0
+               s_endpgm
+               |});
+         (* A load extends the bytes it reads, and what its gate leaves is not
+            extended. *)
+         test "what a gate leaves of a load is extended once chosen" (fun () ->
+             expect (listing (compile (or_most Uint8 11).sink))
+             @@ __POS_OF__
+                  {|
+                       s_mov_b32 s2, ttmp9
+                       s_wait_alu 0xfffe
+                       s_lshl_b32 s2, s2, 2
+                       v_bfe_u32 v0, v0, 0, 10
+                       s_wait_alu 0xfffe
+                       v_add_nc_u32_e32 v0, s2, v0
+                       v_cmp_lt_i32_e64 s2, v0, 11
+                       s_mov_b32 s90, exec_lo
+                       s_and_b32 vcc_lo, exec_lo, s2
+                       s_mov_b32 exec_lo, vcc_lo
+                       s_wait_alu 0xf1ff
+                       s_cbranch_execz .L0
+                       v_lshlrev_b32_e32 v1, 0, v0
+                       s_load_b64 s[2:3], s[0:1], 8
+                       v_cmp_lt_i32_e64 s4, v0, 9
+                       s_and_saveexec_b32 vcc_lo, s4
+                       s_wait_kmcnt 0
+                       global_load_u8 v1, v1, s[2:3], offset:0
+                       s_mov_b32 exec_lo, vcc_lo
+                       s_wait_loadcnt 0
+                       s_wait_alu 0xf1ff
+                       v_cndmask_b32_e64 v1, -1, v1, s4
+                       v_bfe_u32 v1, v1, 0, 8
+                       v_lshlrev_b32_e32 v0, 2, v0
+                       s_load_b64 s[2:3], s[0:1], 0
+                       s_wait_kmcnt 0
+                       global_store_b32 v0, v1, s[2:3], offset:0
+               .L0:
+                       s_mov_b32 exec_lo, s90
+               .L1:
+                       s_endpgm
+               |});
+         test "a device finds the kernel in its object" is_loaded;
+         cases "a buffer's address is 64 bits"
+           ~id:(Format.asprintf "%a" Dtype.pp)
+           Dtype.[ Uint8; Uint16; Uint32; Float32 ]
+           has_whole_addresses;
+         group "registers and waits are right"
+           [
+             cases "of an operation"
+               ~id:(fun (c : computation) -> c.name)
+               computations is_checked;
+             cases "of a kernel"
+               ~id:(fun (k : kernel) -> k.name)
+               (kernels @ chosen @ folded @ tensor_products)
+               (fun k -> ignore (compile k.sink));
+             cases "of threads that leave a loop"
+               ~id:(Printf.sprintf "%d values held") [ 1; 300 ] (fun held ->
+                 ignore (compile (leaving ~threads:8 ~held)));
+           ];
+         group "on AMD"
+           (Vendor.agrees "AMD" elementwise
+            :: Vendor.agrees "AMD" (first Uint32)
+            :: Selection_suite.tests card
+           @ List.map (Vendor.agrees "AMD") tensor_products);
+       ])

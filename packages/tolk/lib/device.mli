@@ -28,7 +28,8 @@ val renderer : Helpers.Target.t -> Renderer.t
     - ["CUDA"] and ["NV"]: ["CUDA"], {!Cstyle.cuda}, and ["NVIDIA"],
       {!Nvidia.renderer}, which writes the GPU's instructions and needs no
       compiler;
-    - ["AMD"]: ["HIP"], {!Cstyle.hip}.
+    - ["AMD"]: ["HIP"], {!Cstyle.hip}, and ["AMD"], {!Amd.renderer}, which
+      writes the GPU's instructions and needs no compiler.
 
     A GPU's target that names none has the first renderer in
     {!Setting.gpu_renderers}, on the calling domain, that is one of its
@@ -45,5 +46,5 @@ val renderer : Helpers.Target.t -> Renderer.t
     names none, or [t]'s architecture if it is malformed or unknown;
     {!Renderer.Uncomputable} as {!X86.renderer} does for a processor below
     x86-64-v3; and [Failure] as the renderer does if its compiler's library is
-    missing, and as {!Nvidia.renderer} does for a GPU of another generation. It
-    keeps no renderer for [t] where it raises. *)
+    missing, and as {!Nvidia.renderer} and {!Amd.renderer} do for a GPU of
+    another generation. It keeps no renderer for [t] where it raises. *)

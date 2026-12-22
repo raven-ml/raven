@@ -89,6 +89,11 @@ named:
   recorded programs, loops, a gather and the `DEBUG` reports on Metal, CUDA,
   NV and AMD through rig, each skipping where the machine has no such GPU.
 
+- **AMD's instructions:** no kernel that `Amd.renderer` writes has run on a
+  GPU. The `on AMD` group of `renderer/amd/test_selected.ml` runs them on a
+  gfx1200 or a gfx1201 beside comgr's code for the same kernels, which must
+  write the same bits.
+
 ## Coverage and mutation
 
 The library carries windtrap's coverage and mutation backends, which do

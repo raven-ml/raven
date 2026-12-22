@@ -228,6 +228,11 @@ val holding : threads:int -> held:int -> Ops.t
     [lxor] the sum: it holds them all at once. The more threads, the fewer
     registers a GPU has for each. *)
 
+val or_most : Dtype.t -> int -> kernel
+(** [or_most dt n] stores as int32 the first [n - 2] elements of a buffer of
+    [n], each read by a gated load, and the greatest [dt] in place of the
+    others. *)
+
 val tensor_product :
   ?core:int -> int * int * int -> Dtype.t -> Dtype.t -> kernel
 (** [tensor_product ~core (rows, inner, columns) dt dt'] is the product into

@@ -12623,7 +12623,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   of `Listing` and the encoder of `Word`.
 - **Differs:** as D680, for gfx1200 and gfx1201 in waves of 32 threads. LLVM's
   assembler reads the text. A comparison names the mask it writes, in the longer
-  encoding alone. No renderer selects the instructions yet.
+  encoding alone. `Amd.renderer` selects the instructions, for a target that
+  names it.
 - **Reason:** (b): `Rune.jit` on an AMD GPU without comgr.
 - **Pinned by:** the Amd suite, every test, over the words that LLVM's assembler
   gives.
@@ -12641,7 +12642,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (b), as for D720.
 - **Pinned by:** the suite of AMD's waits: a checker that follows every path and
   shares no code with the pass, held to LLVM's own kernels, whose waits are
-  dropped and settled again, and drawn listings. No test runs them on a GPU.
+  dropped and settled again, and drawn listings. The suite of the selection
+  runs them on an AMD GPU, where there is one.
 
 ## D722. A reduction read through padding is stored
 

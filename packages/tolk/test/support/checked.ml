@@ -27,6 +27,14 @@ let starts_with_one_of prefixes u =
   Option.fold (Isa.code u) ~none:false ~some:(fun code ->
       List.exists (starts code) prefixes)
 
+(* The scalar instructions of AMD that write [scc]. *)
+let amd_flags =
+  let sums = [ "s_add_co_"; "s_sub_co_" ] and tests = [ "s_cmp_" ] in
+  let bits = [ "s_and_"; "s_or_"; "s_xor_" ] in
+  let shifts = [ "s_lshl_"; "s_lshr_"; "s_ashr_"; "s_bfe_" ] in
+  starts_with_one_of (sums @ bits @ shifts @ tests)
+
+let amd_together = starts_with_one_of [ "s_barrier_"; "v_wmma_" ]
 let nvidia_together = starts_with_one_of [ "bar.sync"; "hmma." ]
 let none = Fun.const false
 
@@ -40,6 +48,7 @@ let renderer (r : Renderer.t) =
     | "RISCV64" -> (none, none)
     (* A compare writes a predicate, a register like others. *)
     | "NVIDIA" -> (none, nvidia_together)
+    | "AMD" -> (amd_flags, amd_together)
     | name -> invalid_arg ("what sets the flags of " ^ name ^ " is not stated")
   in
   match r.isa with

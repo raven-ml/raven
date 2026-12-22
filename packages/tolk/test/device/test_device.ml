@@ -34,6 +34,7 @@ let renderer_named = function
   | "CUDA" -> Cstyle.cuda
   | "NVIDIA" -> Nvidia.renderer
   | "HIP" -> Cstyle.hip
+  | "AMD" -> Amd.renderer
   | name -> failf "no renderer is named %s" name
 
 let pp_renderer ppf (r : Renderer.t) =
@@ -130,6 +131,7 @@ let gen_target =
               "CUDA";
               "NVIDIA";
               "HIP";
+              "AMD";
             ] );
       ]
   and+ arch = of_list ~pp:Format.pp_print_string (arches device) in
@@ -148,9 +150,10 @@ let made_for ((t : Helpers.Target.t), machine_code) =
   | Error _ -> ()
   | Ok r ->
       cover "a target with an interface has a renderer" (t.interface <> "");
+      cover "an AMD GPU's own instructions" (r.name = "AMD");
       cover "a target that names no renderer has its machine's"
         (machine_code && t.device = "CPU" && t.renderer = "");
-      cover "a GPU's own instructions" (r.name = "NVIDIA");
+      cover "an NVIDIA GPU's own instructions" (r.name = "NVIDIA");
       let name =
         if t.renderer = "" then own_renderer ~machine_code t else t.renderer
       in
@@ -164,6 +167,8 @@ let preferred =
     ([ "NVIDIA"; "CUDA" ], "CUDA::sm_89", "NVIDIA");
     ([ "HIP"; "CUDA"; "NVIDIA" ], "CUDA::sm_89", "CUDA");
     ([ "HIP" ], "CUDA::sm_89", "CUDA");
+    ([ "AMD"; "NVIDIA" ], "CUDA::sm_89", "NVIDIA");
+    ([ "NVIDIA"; "AMD" ], "AMD::gfx1201", "AMD");
     ([ "NVIDIA" ], "METAL::Apple9", "METAL");
     ([ "NVIDIA" ], "CUDA:CUDA:sm_89", "CUDA");
     ([ "NVIDIA" ], "CPU::x86_64,x86-64-v3", "CLANG");
@@ -303,6 +308,7 @@ let renderer =
             (target_of_string "CUDA::sm_89", true);
             (target_of_string "CUDA:NVIDIA:sm_89", false);
             (target_of_string "NV:NVIDIA:sm_89", false);
+            (target_of_string "AMD:AMD:gfx1201", false);
           ]
         Gen.(pair gen_placed_target bool)
         made_for;

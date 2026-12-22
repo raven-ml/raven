@@ -236,6 +236,11 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=AMD`, `Rune.jit` compiles for AMD's RDNA4 GPUs (`gfx1200`,
+  `gfx1201`) without AMD's compiler: `tolk` writes their machine code itself, as
+  for a target that names the renderer (`AMD:AMD:gfx1201`). It is off by
+  default. No kernel of it has run on an AMD GPU yet, nor been compared with
+  comgr's.
 - With `GPU_RENDERERS=NVIDIA` (`Setting.gpu_renderers`), `Rune.jit` runs on
   NVIDIA GPUs of compute capability 8.0, 8.6, 8.7 and 8.9 without NVIDIA's
   compiler: `tolk` writes their machine code itself, as for a target that names

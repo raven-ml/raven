@@ -441,7 +441,7 @@ let bare l =
 
 (* A row of [i], with an operand for each register it names. *)
 let line labels i =
-  let part : Amd.part =
+  let part : Amd.time =
     match i.part with
     | Scalar -> Scalar
     | Vector -> Vector

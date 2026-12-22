@@ -29,6 +29,8 @@
     in a row. Scalars start at a multiple of their count, or of 4 for more. *)
 type kind =
   | Vd of int  (** The vectors written. *)
+  | Vsum of int
+      (** The sum that a product of matrices is added to and written over. *)
   | V of int  (** Vectors read. *)
   | Sd of int  (** The scalars written. *)
   | S of int  (** Scalars read. *)
@@ -62,9 +64,9 @@ type kind =
           are zeros. *)
   | Target  (** A label to jump to. *)
 
-(** The type for the part of the processor that runs an instruction, or what it
-    does there. *)
-type part =
+(** The type for what the time of an instruction depends on: what of the
+    processor runs it, or what it does there. *)
+type time =
   | Scalar
   | Vector
   | Product  (** Of matrices. *)
@@ -77,7 +79,7 @@ type part =
   | Wait  (** Waits for other instructions, and {!val-settle} writes it. *)
   | Control
 
-type row = (kind, part) Word.row
+type row = (kind, time) Word.row
 (** The type for rows. *)
 
 val rows : unit -> row list
@@ -117,7 +119,7 @@ val m0 : int
 val exec : int
 (** [exec] is the mask of the threads that compute. *)
 
-type line = (kind Word.operand, part Word.code, arg) Listing.line
+type line = (kind Word.operand, time Word.code, arg) Listing.line
 (** The type for the lines of a listing. *)
 
 val vectors : line list -> int
@@ -183,3 +185,15 @@ val reader : row list -> string -> int -> (row * arg list) option
     stands at.
 
     [reader rows] does once the work that does not depend on the code. *)
+
+(** {1:renderer The renderer} *)
+
+val renderer : Helpers.Target.t -> Renderer.t
+(** [renderer target] writes the kernels of an AMD GPU in these instructions.
+    They are planned as those that comgr compiles ({!Amd_plan}).
+
+    A value that every thread of a workgroup computes alike ({!Uniform}) is in
+    scalars where scalar instructions compute it, and any other in vectors.
+
+    Raises [Failure] if [target] is neither a [gfx1200] nor a [gfx1201]: its
+    vendor's compiler can still compute what this renderer can't. *)
