@@ -95,14 +95,6 @@ type line = {
 let uses l = List.concat l.operands
 let defs l = List.concat l.results
 let rec root r = match r.merged with Some r -> root r | None -> r
-
-(* The lines that run: instructions, where a register is stated, and where a
-   loop starts and ends. The others state orders and constants. *)
-let runs u =
-  match op u with
-  | Op.Call | Op.Buffer | Op.Range | Op.If | Op.Endif -> true
-  | _ -> false
-
 let opens_loop u = is Op.Range u || is Op.If u
 
 (* A copy between two units that became one. *)
@@ -144,7 +136,7 @@ let loops nodes =
   Array.iteri
     (fun i u ->
       if opens_loop u then Tbl.replace opened u i
-      else if runs u && not (Isa.is_label u) then List.iter (read i) (src u))
+      else if not (Isa.is_label u) then List.iter (read i) (src u))
     nodes;
   let current = ref None in
   Array.mapi
@@ -237,9 +229,7 @@ let read_lines (isa : Isa.t) ~size has nodes =
         | units -> Some (List.concat units))
     | None -> Tbl.find_opt named name
   in
-  let defined =
-    Array.map (fun u -> if runs u then Isa.defined isa u else []) nodes
-  in
+  let defined = Array.map (Isa.defined isa) nodes in
   Array.iteri (fun i -> List.iter (define i)) defined;
   let read i s =
     match Isa.vdef s with
@@ -1002,7 +992,6 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
    to [allocate] that it comes of. *)
 let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
   let replaced = Tbl.create (Array.length lines) in
-  let find u = Option.value (Tbl.find_opt replaced u) ~default:u in
   (* Each physical register is made once. *)
   let made = Hashtbl.create 32 in
   let reg ?(units = 1) p =
@@ -1013,15 +1002,15 @@ let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
         Hashtbl.replace made (units, p) r;
         r
   in
-  (* What an instruction reads for its operand [u] of another file's register. A
-     part, an order or a cast of a line that was replaced is of the new line, as
-     the next file's lines name its registers so. *)
+  (* What a line reads for its source [u], but for a register of this file. A
+     part, an order, a cast or a place that names a line that was replaced is of
+     the new line, as the next file's lines name its registers so. *)
   let rec operand_of u =
     match Tbl.find_opt replaced u with
     | Some u' -> u'
     | None -> (
         match op u with
-        | Op.Shrink | Op.After | Op.Cast | Op.Bitcast ->
+        | Op.Shrink | Op.After | Op.Cast | Op.Bitcast | Op.Noop ->
             let srcs = src u in
             let srcs' = List.map operand_of srcs in
             let u' =
@@ -1091,11 +1080,11 @@ let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
     in
     let placed u = (u, fills @ (u :: List.filter_map spill now.written)) in
     let u', lines =
-      if l.is_gone then (find (List.hd (src_without_body u)), [ gone ])
+      if l.is_gone then (operand_of (List.hd (src_without_body u)), [ gone ])
       else if List.exists (fun r -> is_made homes.(r.id)) (defs l) then
-        (u, [ gone ])
+        (gone, [ gone ])
       else if is Op.Call u then placed (instruction now l)
-      else placed (replace u ~src:(List.map find (src u)))
+      else placed (replace u ~src:(List.map operand_of (src u)))
     in
     if u' != u then Tbl.replace replaced u u';
     List.map (fun u -> (u, origins.(i))) lines

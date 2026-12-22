@@ -773,6 +773,11 @@ let with_lines ops f matcher =
   let u = Upat.v ~op:(Op.Set.of_list ops) ~name:"u" () in
   Pattern_matcher.(append (fold (fun () -> [ rule_ctx u on ])) matcher)
 
+let is_line u =
+  match op u with
+  | Op.Call | Op.Buffer | Op.Binary | Op.Range | Op.If | Op.Endif -> true
+  | _ -> false
+
 let before_allocation isa =
   let lines = Option.fold isa.meeting ~none:range_lines ~some:meeting_lines in
   with_lines Op.[ Range; Backedge; End ] lines isa.pre_regalloc_matcher

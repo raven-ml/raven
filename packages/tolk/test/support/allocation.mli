@@ -16,7 +16,10 @@
     - {b Evictions.} A value still to be read leaves its register, for a
       definition or a fill, only where each register that could be taken holds
       one too, in one of its units if it has several. Fills that end a loop put
-      back what it started with, and are left out. *)
+      back what it started with, and are left out.
+    - {b Finished lists.} A program's list holds {{!Tolk.Isa.is_line}lines}
+      alone, and every register that an instruction one reaches defines is
+      physical. *)
 
 open Tolk
 
@@ -27,11 +30,11 @@ exception Broken of string
 val checked :
   ?together:(Ops.t -> bool) -> sets_flags:(Ops.t -> bool) -> Isa.t -> Isa.t
 (** [checked ~together ~sets_flags isa] is [isa], whose lists are each checked
-    once allocated. Give it to a renderer to check each kernel a suite compiles.
-    A kernel's list is checked on the domain that compiles it, which raises
-    {!Broken}. [together] holds for the instructions that all threads run
-    together, and defaults to none. [sets_flags] holds for those that change the
-    flags a compare sets. *)
+    once allocated, and once finished. Give it to a renderer to check each
+    kernel a suite compiles. A kernel's list is checked on the domain that
+    compiles it, which raises {!Broken}. [together] holds for the instructions
+    that all threads run together, and defaults to none. [sets_flags] holds for
+    those that change the flags a compare sets. *)
 
 val allocate :
   sets_flags:(Ops.t -> bool) -> Isa.t -> Ops.t list -> Ops.t list * Ops.t list

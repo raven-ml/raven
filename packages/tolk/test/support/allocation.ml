@@ -932,6 +932,31 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   in
   ignore (List.fold_left follow [] after)
 
+(* Finished lists *)
+
+let check_finished lin =
+  let is_line u =
+    if not (Isa.is_line u) then
+      broken "a finished list has a %s" (Op.name (Ops.op u))
+  in
+  List.iter is_line (Ops.src lin);
+  let is_physical r =
+    match Isa.rdef r with exception Invalid_argument _ -> false | _ -> true
+  in
+  (* Orders still name register buffers, which are no instruction's. *)
+  let rec is_made u =
+    match (Ops.op u, Ops.src u) with
+    | (Op.After | Op.Cast | Op.Bitcast | Op.Shrink), u :: _ -> is_made u
+    | o, _ -> o = Op.Call
+  in
+  let is_placed u =
+    let value = if is_made u && Isa.vdef u <> None then [ u ] else [] in
+    if not (List.for_all is_physical (value @ Isa.regs u)) then
+      broken "a finished list reaches %s as it was before allocation"
+        (Option.value (Isa.code u) ~default:(Op.name (Ops.op u)))
+  in
+  List.iter is_placed (Ops.toposort ~calls:Skip lin)
+
 (* Checked instruction sets *)
 
 (* The list a domain is allocating, as it was ready for it, reversed, the
@@ -964,7 +989,7 @@ let checked ?together ~sets_flags (isa : Isa.t) =
       if Option.is_some own then own else rewrite (Isa.before_allocation isa)
     in
     let lines = Option.fold rewritten ~none:[ u ] ~some:snd in
-    l.ready <- List.rev_append lines l.ready;
+    l.ready <- List.rev_append (List.filter Isa.is_line lines) l.ready;
     own
   in
   let note move u =
@@ -1002,6 +1027,10 @@ let checked ?together ~sets_flags (isa : Isa.t) =
         let noted u' = note (From_memory (source, u, k)) u' in
         Option.map noted (isa.from_memory u k load));
     insert_linearized = check_then_insert;
+    asm =
+      (fun prg lin ->
+        check_finished lin;
+        isa.asm prg lin);
   }
 
 let allocate ~sets_flags isa lines =

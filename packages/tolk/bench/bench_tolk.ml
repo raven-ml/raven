@@ -1072,29 +1072,32 @@ let outputs =
    [lower-divisions] lowers [divisions] divisions to instructions of NVIDIA's
    GPUs, where each has a branch for its rare operands, and
    [lower-gated-divisions] those of a store with a gate, which has a branch
-   around theirs. *)
+   around theirs. [compile-divisions-float64] makes the program of
+   [wide_divisions] of float64, whose values are read by the halves of their
+   registers, and its text for the disk cache, as a first call does. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
 let summed_registers = 2_000
 let divisions = 100
+let wide_divisions = 25
 
-let element ?gate slot n i =
+let element ?gate ?(dt = Dtype.Float32) slot n i =
   let i = Ops.int ~dtype:Int32 i in
   Ops.index
-    (Shape.param ~shape:[ Int n ] slot Float32)
+    (Shape.param ~shape:[ Int n ] slot dt)
     [ Option.fold gate ~none:i ~some:(Shape.valid i) ]
 
 let kernel ?gate name r =
-  Ops.sink ~kernel:(Ops.kernel_info ~name ())
-    [ Ops.store (element ?gate 0 1 0) r ]
+  let out = element ?gate ~dt:(Ops.dtype r) 0 1 0 in
+  Ops.sink ~kernel:(Ops.kernel_info ~name ()) [ Ops.store out r ]
 
 (* [n] steps, each [op] of the one before it and a value, plus another, stored
    where the first value is under 1 if [is_gated]. *)
-let chain ?(is_gated = false) name op n () =
-  let a = Ops.load (element 2 1 0) [] and b = Ops.load (element 3 1 0) [] in
+let chain ?(is_gated = false) ?dt name op n () =
+  let load slot = Ops.load (element ?dt slot 1 0) [] in
+  let first = load 1 and a = load 2 and b = load 3 in
   let step r _ = Ops.alu (Ops.alu r op [ a ]) Add [ b ] in
-  let first = Ops.load (element 1 1 0) [] in
   let gate = if is_gated then Some Ops.O.(first < float 1.) else None in
   kernel ?gate name (List.fold_left step first (List.init n Fun.id))
 
@@ -1160,7 +1163,11 @@ let chains =
         "lower-divisions"
         (fun k -> Codegen.linearize k nvidia)
     @ staged ~setup:(chain ~is_gated:true "gated-divisions" Fdiv divisions)
-        "lower-gated-divisions" (fun k -> Codegen.linearize k nvidia))
+        "lower-gated-divisions" (fun k -> Codegen.linearize k nvidia)
+    @ staged ~setup:(chain ~dt:Float64 "divisions_float64" Fdiv wide_divisions)
+        "compile-divisions-float64" (fun k ->
+          Graph.to_string (Codegen.compile (Codegen.linearize k nvidia) nvidia))
+    )
 
 (* These groups compile kernels in their setups. Warm the disk cache in
    Thumper's workers so each GPU setup owns its device and buffers. *)

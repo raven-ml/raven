@@ -141,10 +141,10 @@ val is_label : Ops.t -> bool
 (** {1:lists Lists}
 
     Selected instructions are listed ({!Linearizer.linearize}), and the list is
-    readied for allocation ({!before_allocation}). In a ready list:
-    - each node comes after its sources. The lines that run are calls, register
-      buffers, ranges, branches and their ends; the others state orders and
-      constants;
+    readied for allocation: rewritten by {!before_allocation}, and left with the
+    {{!is_line}lines} alone. In a ready list:
+    - each line comes after those that it reads, itself or through orders, parts
+      and casts, which are no lines;
     - an instruction that returns a value has a register for it, and one that
       reads flags stands just after the compare that sets them, but for the
       {!Op.If} of the branch that a jump starts;
@@ -188,6 +188,12 @@ val is_label : Ops.t -> bool
     - a shared register written where threads have parted is read only there;
     - a shared register that overflows into one that each thread has is moved
       there and back by instructions that hold while some threads wait. *)
+
+val is_line : Ops.t -> bool
+(** [is_line u] is [true] iff [u] is a line of a ready list: an instruction, a
+    buffer, which states a register or memory, a table of bytes, or where a loop
+    or a branch starts or ends. Any other node, such as an order, a constant or
+    a part of a register, is read by the lines that need it. *)
 
 type linear_ctx = {
   vregs : unit -> int;

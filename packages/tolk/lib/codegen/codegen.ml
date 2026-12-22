@@ -1300,11 +1300,16 @@ let select_instructions (isa : Isa.t) sink =
   List.iter refuse_body (toposort ~calls:Skip sink);
   Isa.select isa sink
 
+(* An order or a part that stayed a line would keep, in the program, the
+   instructions as they were before allocation. After it, a [Noop] stands for
+   each copy and constant that left the list. *)
 let allocate_registers ~threads (isa : Isa.t) lines =
   let ctx = Isa.linear_ctx lines in
   let lines = line_rewrite lines (Isa.before_allocation isa) ctx in
+  let lines = List.filter Isa.is_line lines in
   let lines = Regalloc.allocate ~threads isa ctx lines in
   let lines = isa.insert_linearized ctx lines in
+  let lines = List.filter Isa.is_line lines in
   line_rewrite lines (Isa.after_allocation isa) ctx
 
 (* The threads of a workgroup of the program [info]. *)

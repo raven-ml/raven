@@ -12124,3 +12124,20 @@ folded to another value.
   though it compiles without lanes.
 - **Pinned by:** `lanes sum` of the Codegen suite and of the shared instruction
   suite; `linearizer_fail_1_metal.tolk`.
+
+## D729. A machine's list keeps its lines alone
+
+- **tinygrad:** `codegen/__init__.py` `do_linearize`, whose list keeps every node
+  of the linearized graph through allocation.
+- **tolk:** `Codegen.allocate_registers`, `Isa.is_line`.
+- **Differs:** where a renderer has instructions, the orders, constants, casts
+  and parts of registers leave the list before allocation, and the `Noop` of each
+  copy or constant that allocation takes out leaves it after. The program's sink
+  stays as it was selected, as tinygrad's does.
+- **Reason:** (d): such a line reaches the instructions as they were before
+  allocation, so a program held both. Lowering, assembling and writing 25
+  float64 divisions for NVIDIA GPUs (`chains/compile-divisions-float64-fresh`)
+  allocates 36.8 M words, where it allocated 41.5 M. Its baseline is still to be
+  recorded.
+- **Pinned by:** `Allocation.checked` (`test/support`), which every suite of an
+  instruction set compiles its kernels through.
