@@ -2829,6 +2829,36 @@ let product =
        pseed;
      })
 
+(* The cases the drawn ones reach too seldom for every run to: a triangle's
+   tiles past one of 128, and a product of no term. *)
+let product_examples =
+  let c =
+    {
+      acc = F32;
+      batch = 2;
+      rows = 150;
+      cols = 140;
+      k = 40;
+      lay_a = Rows;
+      lay_m = Rows;
+      lay_y = Rows;
+      init = true;
+      init_first = false;
+      neg = true;
+      conj_a = false;
+      conj_b = false;
+      tri = Some `Lower;
+      ranges = None;
+      workspace = false;
+      pseed = 1;
+    }
+  in
+  [
+    c;
+    { c with acc = C64; tri = Some `Upper; conj_a = true; lay_y = Columns };
+    { c with rows = 9; cols = 5; k = 0; tri = None };
+  ]
+
 (* [y <- [y +] op(a) op(m)] computed on the host, exact on [grid]'s
    values. *)
 let reference c ~y ~a ~m =
@@ -4727,8 +4757,8 @@ let () =
            ];
          group "products"
            [
-             prop "a product is its exact sum on exact values" product
-               law_product;
+             prop "a product is its exact sum on exact values"
+               ~examples:product_examples product law_product;
              prop ~examples:[ skipped_tiles ]
                "a product has the bits of its stated association" bits law_bits;
            ];
