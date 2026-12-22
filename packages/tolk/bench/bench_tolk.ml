@@ -33,8 +33,9 @@
 
    [chains] orders a kernel of one chain of 10,000 operations, whose steps tie
    in the linear order all down the chain, and renders a flat sum of 8,000
-   loads, written as several functions: their costs grow with the chain, not
-   its square.
+   loads, written as several functions, and lowers a chain of 100 divisions to
+   NVIDIA's instructions, each division a branch: their costs grow with the
+   chain, not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations. [x86] runs some
@@ -936,9 +937,11 @@ let outputs =
    and a sum a step, whose steps tie in the linear order all down the chain,
    and [render-sum] a sum of [summed_loads] loads, flat expressions declared
    as their text grows long, in a kernel long enough to be written as several
-   functions. *)
+   functions. [lower-divisions] lowers [divisions] divisions to instructions of
+   NVIDIA's GPUs, where each has a branch for its rare operands. *)
 let chain_length = 10_000
 let summed_loads = 8_000
+let divisions = 100
 
 let element slot n i =
   Ops.index
@@ -948,11 +951,12 @@ let element slot n i =
 let kernel name r =
   Ops.sink ~kernel:(Ops.kernel_info ~name ()) [ Ops.store (element 0 1 0) r ]
 
-let affine_chain () =
+(* [n] steps, each [op] of the one before it and a value, plus another. *)
+let chain name op n () =
   let a = Ops.load (element 2 1 0) [] and b = Ops.load (element 3 1 0) [] in
-  let step r _ = Ops.alu (Ops.alu r Mul [ a ]) Add [ b ] in
-  let steps = List.init (chain_length / 2) Fun.id in
-  kernel "affine" (List.fold_left step (Ops.load (element 1 1 0) []) steps)
+  let step r _ = Ops.alu (Ops.alu r op [ a ]) Add [ b ] in
+  let first = Ops.load (element 1 1 0) [] in
+  kernel name (List.fold_left step first (List.init n Fun.id))
 
 let summed () =
   let n = summed_loads in
@@ -963,9 +967,18 @@ let summed () =
 
 let chains =
   let bench = Thumper.bench_with_setup in
+  let affine = chain "affine" Mul (chain_length / 2) in
+  let nvidia =
+    Nvidia.renderer
+      { target with device = "CUDA"; renderer = "NVIDIA"; arch = "sm_89" }
+  in
   Thumper.group "chains"
-    (staged ~setup:affine_chain "linearize" Linearizer.linearize
-    @ [ bench ~setup:summed "render-sum" (fun l -> renderer.render l) ])
+    (staged ~setup:affine "linearize" Linearizer.linearize
+    @ [ bench ~setup:summed "render-sum" (fun l -> renderer.render l) ]
+    @ staged
+        ~setup:(chain "divisions" Fdiv divisions)
+        "lower-divisions"
+        (fun k -> Codegen.linearize k nvidia))
 
 (* These groups compile kernels in their setups. Warm the disk cache in
    Thumper's workers so each GPU setup owns its device and buffers. *)
