@@ -227,17 +227,40 @@ let once f =
         Tbl.replace found u x;
         x
 
-let written_units stated units u =
-  let of_register k (r, choices) =
-    let first = Units.offset r and units = units r in
-    let alone = match choices with c :: _ -> Isa.units c = 1 | [] -> true in
-    let unit j r =
-      let cs = List.map (fun c -> Isa.reg (slot c + first + j)) choices in
-      { r; cs; k; alone }
-    in
-    List.mapi unit units
+(* [f], run once for each list, of which the registers of a file share few. *)
+let once_a_list f =
+  let found = ref [] in
+  fun l ->
+    match List.assq_opt l !found with
+    | Some x -> x
+    | None ->
+        let x = f l in
+        found := (l, x) :: !found;
+        x
+
+let written_units stated units =
+  let from =
+    once_a_list (fun choices ->
+        let at = Hashtbl.create 4 in
+        fun k ->
+          match Hashtbl.find_opt at k with
+          | Some cs -> cs
+          | None ->
+              let cs = List.map (fun c -> Isa.reg (slot c + k)) choices in
+              Hashtbl.replace at k cs;
+              cs)
   in
-  List.concat (List.mapi of_register (stated u))
+  fun u ->
+    let of_register k (r, choices) =
+      let first = Units.offset r and units = units r in
+      let alone = match choices with c :: _ -> Isa.units c = 1 | [] -> true in
+      let unit j r =
+        let cs = from choices (first + j) in
+        { r; cs; k; alone }
+      in
+      List.mapi unit units
+    in
+    List.concat (List.mapi of_register (stated u))
 
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 let is_gone l = is_call l.before && Ops.is Op.Noop l.after
@@ -294,7 +317,7 @@ let name r =
    A register here is a unit. Those merged are one, named by one number, and may
    take the units that each may. *)
 
-let same_choices = List.equal ( == )
+let same_choices cs cs' = cs == cs' || List.equal ( == ) cs cs'
 
 let registers_of written units lines =
   let one_with = Tbl.create 16 and choices = Tbl.create 64 in
@@ -396,16 +419,19 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   let past = List.filter (fun r -> not (List.memq r held)) (registers 1) in
   let is_left c = not (List.exists (Fun.flip List.memq past) (of_physical c)) in
   let is_left = once is_left in
-  let left (r, choices) = (r, List.filter is_left choices) in
+  let left (r, choices) =
+    (r, if past = [] then choices else List.filter is_left choices)
+  in
   let stated = once (fun u -> List.map left (stated isa u)) in
   let units = Units.of_list isa before in
   let written = once (written_units stated units) in
   let given = Tbl.create 32 in
   let give r = List.iter (fun p -> Tbl.replace given p ()) (of_physical r) in
+  let give_all = once_a_list (List.iter give) in
   let give_line u =
     if Ops.is Op.Buffer u then
       if slot u >= 0 then give u else Tbl.replace given u ();
-    List.iter (fun (_, choices) -> List.iter give choices) (stated u)
+    List.iter (fun (_, choices) -> give_all choices) (stated u)
   in
   List.iter give_line before;
   let is_fixed r =
