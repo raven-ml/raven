@@ -6892,6 +6892,7 @@ module Prim : sig
         b : ('c, 'e, 'd) nx;
         init : ('v, 's, 'd) nx option;  (** Of the result's shape. *)
         a_scale : 'd scale option;
+            (** With an [acc] {!Nx_kernel.scales} takes, as [b_scale]. *)
         b_scale : 'd scale option;
         segments : (int64, Dtype.int64_elt, 'd) nx Nx_kernel.segments option;
         sum : bool;

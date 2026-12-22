@@ -268,14 +268,13 @@
 
 (** {1:contractions Contraction}
 
-    [contract] computes every contraction {!Nx_kernel.S} offers, of
-    operands, [init] and results of any dtype through any layout, scaled or
-    segmented. It declines a scale with an integer or complex accumulator.
-    An element enters the accumulator, and a sum enters [dst], as
-    {!Nx_kernel.Prog.Cast} stores it. A scale multiplies each element,
-    rounded once into the accumulator, its value as a cast stores it, where
-    an [Exponent] code [e] stands for [2{^e - 127}]. An integer sum wraps in
-    the accumulator, so every association gives it the same bits. *)
+    [contract] computes every contraction {!Nx_kernel.S} offers, of operands,
+    [init] and results of any dtype through any layout, scaled or segmented. An
+    element enters the accumulator, and a sum enters [dst], as
+    {!Nx_kernel.Prog.Cast} stores it. A scale multiplies each element, rounded
+    once into the accumulator, its value as a cast stores it, where an
+    [Exponent] code [e] stands for [2{^e - 127}]. An integer sum wraps in the
+    accumulator, so every association gives it the same bits. *)
 
 (** {2:contraction_sums Float sums}
 

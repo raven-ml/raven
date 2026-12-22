@@ -405,6 +405,10 @@ val accumulates : ('v, 's) Nx_array.Dtype.t -> bool
 (** [accumulates dt] is [true] iff a contraction computes in [dt]: every
     dtype but booleans and floats narrower than [float32]. *)
 
+val scales : ('v, 's) Nx_array.Dtype.t -> bool
+(** [scales dt] is [true] iff a contraction in [dt] takes an operand's scale
+    ({!type-scale}): [float32] and [float64]. *)
+
 (** The type for a block scale of a contraction operand's array: an array of
     its rank, each extent dividing the operand's, [0] only along an empty
     axis. The operand's element at index [i] is in the {e scale block} [i]
@@ -998,15 +1002,16 @@ module type S = sig
       {[
       dst[B, I, J] = init[B, I, J] + Σ_K a[B, I, K] · b[B, K, J]
       ]}
-      computed in [acc], summed in the library's order and rounded once
-      into [dst], each operand's elements times their scales, each group of
-      [segments] as {!Nx_kernel.type-segments} states. [init] has [dst]'s
-      shape and is added to the products' sum, which starts from [+0], as
-      {!Nx_kernel.section-contraction} states, as is an output without
-      products. Integers wrap in [acc].
-      [a], [b], [init] and [dst] may be of any dtypes: an element enters
-      [acc], and the sum enters [dst], as {!Nx_kernel.Prog.Cast} stores it. It
-      takes an [acc] that {!Nx_kernel.accumulates} accepts. *)
+      computed in [acc], summed in the library's order and rounded once into
+      [dst], each operand's elements times their scales, each group of
+      [segments] as {!Nx_kernel.type-segments} states. [init] has [dst]'s shape
+      and is added to the products' sum, which starts from [+0], as
+      {!Nx_kernel.section-contraction} states, as is an output without products.
+      Integers wrap in [acc]. [a], [b], [init] and [dst] may be of any dtypes:
+      an element enters [acc], and the sum enters [dst], as
+      {!Nx_kernel.Prog.Cast} stores it. It takes an [acc] that
+      {!Nx_kernel.accumulates} accepts, and a scale only with one that
+      {!Nx_kernel.scales} accepts. *)
 
   (** {1:fft Fourier transforms}
 

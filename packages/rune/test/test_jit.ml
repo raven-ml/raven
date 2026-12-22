@@ -1534,6 +1534,48 @@ let test_quant_decodes () =
     (fun (msg, eager) y -> equal ~msg bits_t eager y)
     expected (Batch.run calls)
 
+(* A complex product takes no block scale, so a packed matrix enters it decoded.
+   Scales of one and small whole entries make every sum exact, whatever its
+   order. *)
+let test_complex_quants () =
+  Compiled.here ();
+  let n = 3 and k = 64 in
+  let q8_0 =
+    (* A block's float16 scale, 0x3C00 for 1, then its 32 int8 values. *)
+    Nx.init Nx.uint8
+      [| n; k / 32 * 34 |]
+      (fun i ->
+        match i.(1) mod 34 with
+        | 0 -> 0x00
+        | 1 -> 0x3C
+        | j -> ((i.(0) * 5) + j) mod 7)
+  in
+  let codes =
+    Nx.init Nx.uint8 [| n; k / 2 |] (fun i -> (i.(0) + i.(1)) * 37 land 255)
+  in
+  let scales = Nx.full Nx.uint8 [| n; k / 32 |] 127 in
+  let x =
+    Nx.init Nx.complex64 [| 2; k |] (fun i ->
+        {
+          Complex.re = float_of_int (i.(0) - (i.(1) mod 3));
+          im = float_of_int (i.(1) mod 5);
+        })
+  in
+  let pattern = Nx.Pattern.v "r i, o i -> r o | i" in
+  let check msg make b =
+    let read y = (bits (Nx.real f32 y), bits (Nx.imag f32 y)) in
+    let product b =
+      Nx.contract Nx.complex64 pattern x (Nx_quant.matrix f32 (make b))
+    in
+    let want =
+      Nx.contract Nx.complex64 pattern x (Nx_quant.dequant f32 (make b))
+    in
+    equal ~msg (pair bits_t bits_t) (read want)
+      (read (Rune.jit T.(tensor @-> returns tensor) product b))
+  in
+  check "q8_0" (Nx_quant.blocks Q8_0) q8_0;
+  check "mxfp4" (Nx_quant.mxfp4 ~scales) codes
+
 (* Exact unary functions *)
 
 type unary = {
@@ -10079,6 +10121,10 @@ let () =
                 the table a lane"
                test_lanes_of_runs;
              test "nx.quant's decodes compile" test_quant_decodes;
+             test
+               "a compiled complex product with a packed matrix is that of its \
+                decoded values"
+               test_complex_quants;
              Windtrap.cases
                "an MXFP4 product is within its bound of the exact one"
                ~id:(Format.asprintf "%a" Mxfp4_products.pp)

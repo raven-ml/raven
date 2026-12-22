@@ -3850,6 +3850,65 @@ let matrix_product_law ((_, w, X { x; _ }), init, sum) =
         (fun () -> Nx.matmul ~sum m (Nx.matrix_transpose x))
   end
 
+(* A complex dtype. *)
+type cdt = C : (Complex.t, 'b) Nx.dtype -> cdt
+
+let complexes = [ C Nx.complex64; C Nx.complex128 ]
+let cdt = Gen.of_list ~pp:(fun ppf (C dt) -> D.pp ppf dt) complexes
+
+(* [reads] of a complex result: its two parts. *)
+let reads_complex ~msg direct through =
+  let part name of_ =
+    reads
+      ~msg:(msg ^ ", " ^ name)
+      (fun () -> of_ (direct ()))
+      (fun () -> of_ (through ()))
+  in
+  part "real part" (fun y -> Nx.real Nx.float64 y);
+  part "imaginary part" (fun y -> Nx.imag Nx.float64 y)
+
+(* [x]'s values as a [dt], the imaginary parts its own, exchanged end to end. *)
+let complex_of dt x =
+  let x = Nx.cast Nx.float32 x in
+  Nx.complex dt ~re:x ~im:(Nx.flip x)
+
+(* A contraction in a complex dtype, which takes no scale, reads the values a
+   matrix's weight decodes to. A real input enters it at float32. *)
+let complex_products =
+  let open Gen in
+  with_pp
+    (fun ppf ((p, _, _), (C dt, init)) ->
+      Format.fprintf ppf "%a@,in %a, init %b" pp_product p D.pp dt init)
+    (pair matrix_products (pair cdt bool))
+
+let complex_product_law (((_, w, X { x; _ }), _, _), (C dt, init)) =
+  let _, n, _ = dims w in
+  List.iter
+    (fun f -> cover ("a " ^ format_name f ^ " weight") (format_of w = f))
+    formats;
+  cover "complex64" (D.name dt = D.name Nx.complex64);
+  cover "complex128" (D.name dt = D.name Nx.complex128);
+  cover "from an init" init;
+  let m = Nx_quant.matrix Nx.float32 w and v = Nx_quant.dequant Nx.float32 w in
+  let init =
+    if init then
+      Some (complex_of dt (Nx.arange_f Nx.float32 0. (float_of_int n) 1.))
+    else None
+  in
+  let second, first = linear_patterns (Nx.ndim x) in
+  let by input x =
+    reads_complex
+      ~msg:(input ^ ", the matrix second")
+      (fun () -> Nx.contract dt ?init second x v)
+      (fun () -> Nx.contract dt ?init second x m);
+    reads_complex
+      ~msg:(input ^ ", the matrix first")
+      (fun () -> Nx.contract dt ?init first v x)
+      (fun () -> Nx.contract dt ?init first m x)
+  in
+  by "a complex input" (complex_of dt x);
+  by "a real input" (Nx.cast Nx.float32 x)
+
 (* [products] draws no input that extends a leading axis of one element of the
    stack, which [Nx.matmul] would first drop from it. *)
 let stack_product_law (_, w, X { x; _ }) =
@@ -4087,6 +4146,46 @@ let matrix_experts_law ((_, w, ids, X { x; _ }), sum, init) =
   reads ~msg:"Nx.matmul_segments by its exchange"
     (fun () -> Nx_quant.apply_experts ~sum ?init ~ids w x)
     (fun () -> Nx.matmul_segments ~sum ?init ids x (Nx.swapaxes 1 2 m))
+
+(* The contraction in [dt] of [x]'s rows with the stack [m], its last two axes
+   exchanged, segmented by [ids], as {!Nx.matmul_segments} builds one. *)
+let contract_experts dt ids x m =
+  Nx.Prim.eval ~by:"test.experts"
+    (Contract
+       {
+         batch = [||];
+         contracting = [| (1, 1) |];
+         acc = D.Any dt;
+         out = dt;
+         a = x;
+         b = m;
+         init = None;
+         a_scale = None;
+         b_scale = None;
+         segments = Some (Rows { ids; a_axis = 0; b_axis = 0 });
+         sum = false;
+       })
+
+let complex_experts =
+  Gen.with_pp
+    (fun ppf (e, C dt) -> Format.fprintf ppf "%a@,in %a" pp_experts e D.pp dt)
+    (Gen.pair experts cdt)
+
+let complex_experts_law ((_, w, ids, X { x; _ }), C dt) =
+  let e = (Nx_quant.shape w).(0) and k = Nx.dim (-1) x in
+  let p = Nx.numel ids in
+  let x = Nx.broadcast_to (Array.append (Nx.shape ids) [| k |]) x in
+  let x = complex_of dt (Nx.reshape [| p; k |] x) and ids = Nx.flatten ids in
+  cover "an MXFP4 weight" (format_of w = Mxfp4);
+  cover "a GGUF weight" (format_of w <> Mxfp4);
+  cover "fewer positions than experts" (0 < p && p < e);
+  cover "as many positions as experts, or more" (0 < e && e <= p);
+  cover "an id out of range"
+    (Array.exists (fun i -> i < 0L || i >= Int64.of_int e) (Nx.to_array ids));
+  let read v () = contract_experts dt ids x (Nx.swapaxes 1 2 v) in
+  reads_complex ~msg:"rows segmented by expert"
+    (read (Nx_quant.dequant Nx.float32 w))
+    (read (Nx_quant.matrix Nx.float32 w))
 
 (* [take_law]'s positions. *)
 let ids_of p axes strides =
@@ -4400,6 +4499,14 @@ let matrix_group =
         "Nx.matmul_segments by a stack's exchange is apply_experts, from its \
          init, bit for bit"
         matrix_experts matrix_experts_law;
+      prop ~count:300
+        "a complex contraction over its inputs is that of its decoded values, \
+         bit for bit"
+        complex_products complex_product_law;
+      prop ~count:200
+        "a complex contraction of rows segmented by expert is that of its \
+         decoded values, bit for bit"
+        complex_experts complex_experts_law;
       prop ~count:200
         "Nx.take of it, and of its exchange, is dequant of take, bit for bit"
         (Gen.pair takes fdt) matrix_take_law;

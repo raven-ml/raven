@@ -434,6 +434,13 @@ val find : (float, 'b, 'd) Nx.t -> 'd t option
       positions cut across devices, that can differ from where {!apply_experts}
       puts its result.
 
+    A complex contraction takes no block scale ({!Nx_kernel.scales}): it first
+    decodes a matrix of a block format at float32, as {!dequant} does, and holds
+    the decoded weight, 4 bytes an element, until the product has run. Compiled,
+    its elements may be formed as they are summed. Under segments, fewer
+    positions than experts decode one matrix a position, as {!apply_experts}
+    states.
+
     {b Lookups.} [Nx.take ~axis p m] is [dequant dt (take ~axis p w)], along
     another axis than the last, at positions constant along the inputs' axis.
     Positions are known constant by their layout, a view that repeats one

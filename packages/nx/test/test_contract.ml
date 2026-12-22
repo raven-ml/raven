@@ -3051,9 +3051,47 @@ module Scaled = struct
        one device's bits"
       grouped grouped_law
 
+  (* One scaled product of int8 codes, exact in every accumulator. *)
+  let refuses_scale (D.Any acc) =
+    let codes = Nx.zeros Nx.int8 [| 1; 4 |] in
+    let scaled first =
+      let scale = Some (P.Value (Nx.ones Nx.float32 [| 1; 1 |])) in
+      Nx.Prim.eval ~by:"test.scaled"
+        (Contract
+           {
+             batch = [||];
+             contracting = [| (1, 1) |];
+             acc = D.Any acc;
+             out = acc;
+             a = codes;
+             b = codes;
+             init = None;
+             a_scale = (if first then scale else None);
+             b_scale = (if first then None else scale);
+             segments = None;
+             sum = false;
+           })
+    in
+    let refusal =
+      Invalid_argument
+        ("test.scaled: a scale with an accumulator of " ^ D.name acc)
+    in
+    raises ~msg:"the first operand's" refusal (fun () -> scaled true);
+    raises ~msg:"the second's" refusal (fun () -> scaled false)
+
   let group =
     group "scales and segments"
-      [ within_bound; no_products; placements; partials; by_groups ]
+      [
+        cases "a scale is refused where the accumulator takes none, by name"
+          ~id:(fun (D.Any acc) -> D.name acc)
+          [ D.Any Nx.complex64; D.Any Nx.complex128; D.Any Nx.int32 ]
+          refuses_scale;
+        within_bound;
+        no_products;
+        placements;
+        partials;
+        by_groups;
+      ]
 end
 
 (* Convolution: Nx.conv against its sum over the taps computed in OCaml, on

@@ -474,17 +474,16 @@
 
     [contract] computes a contraction, unsegmented or of [Rows] or [Contracting]
     segments, of operands, scales, [init] and [dst] of any dtype but [float64]
-    and [complex128]: into a [float32] accumulator, and into a [complex64] or an
-    integer one of unscaled operands. Each element and [init] enter the
-    accumulator, and the sum enters [dst], by their casts. An unsegmented or
-    [Rows] call's float sums run on the matrix units. It declines every other
-    call, a [Rows] one of [2{^32} - 1] groups or more, and a [Contracting] one
-    whose [dst] does not merge its groups with its batch axes, its row axes and
-    its column axes each into one axis. Its [dst] may be of any layout, strided,
-    offset, with negative strides or its axes stored apart, where every other
-    kernel but the loops' takes only C-contiguous destinations
-    ({!Nx_kernel.check_dst}). A [float16] or [bfloat16] product is exact in
-    [float32]. A sum reads a subnormal element of [a], [b] or [init] of
+    and [complex128]: into a [float32], [complex64] or integer accumulator. Each
+    element and [init] enter the accumulator, and the sum enters [dst], by their
+    casts. An unsegmented or [Rows] call's float sums run on the matrix units.
+    It declines every other call, a [Rows] one of [2{^32} - 1] groups or more,
+    and a [Contracting] one whose [dst] does not merge its groups with its batch
+    axes, its row axes and its column axes each into one axis. Its [dst] may be
+    of any layout, strided, offset, with negative strides or its axes stored
+    apart, where every other kernel but the loops' takes only C-contiguous
+    destinations ({!Nx_kernel.check_dst}). A [float16] or [bfloat16] product is
+    exact in [float32]. A sum reads a subnormal element of [a], [b] or [init] of
     [float32] or [complex64] as a zero of its sign; an output of no terms is
     [init]'s cast, unread by a sum.
 

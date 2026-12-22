@@ -75,6 +75,9 @@ let accumulates (type v s) (dt : (v, s) D.t) =
   | D.Float -> D.bits dt >= 32
   | D.Complex | D.Signed | D.Unsigned -> true
 
+let scales (type v s) (dt : (v, s) D.t) =
+  match dt with D.Float32 | D.Float64 -> true | _ -> false
+
 type direction = Forward | Inverse
 
 let same_precision (type v s w t) (x : (v, s) D.t) (y : (w, t) D.t) =

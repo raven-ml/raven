@@ -532,12 +532,14 @@ let init_to ~by shape i =
 let wide (type b d) (x : (float, b, d) Nx.t) =
   match Nx.dtype x with Nx.Dtype.Float64 -> true | _ -> false
 
-(* The accumulator of a product with [x], and whether an accumulator is
-   float64. *)
+(* The accumulator of a product with [x], whether an accumulator is float64, and
+   whether its products take scales. *)
 let acc_of x : Nx.Dtype.any = if wide x then Any Nx.float64 else Any Nx.float32
 
 let wide_acc (Nx.Dtype.Any acc) =
   match acc with Nx.Dtype.Float64 -> true | _ -> false
+
+let scaled_acc (Nx.Dtype.Any acc) = Nx_kernel.scales acc
 
 (* A weight as a contraction's operand: its elements, of [[| …; n |]] then
    [inner] once reshaped, [k] as one axis or as its blocks and their values
@@ -552,21 +554,24 @@ type 'd stored =
     }
       -> 'd stored
 
-(* [stored ~wide ws w] is [w], of shape [ws], as the operand of a product summed
-   at float64 where [wide], else at float32. MXFP4 summed at float32 is its
-   codes as float4 values and its scales as their groups' exponents, and Q8_0
-   its quants as int8 and its float16 scales as values, both read where they
-   lie; Q6_K is its quants, unpacked and less 32, as int8 and its sub-blocks'
-   scales as values. Each element times its scale is the value [dequant] gives,
-   exact in the sum. A float weight is its values as stored, read where they
-   lie, exact in the sum. Any other weight is its values at float32: Q4_K's each
-   formed once as [dequant] forms it ({!centred} sums bfloat16 and float16 rows
-   that share a matrix), and an MXFP4 value past float32's range, which
-   [dequant] makes infinite, would be finite at float64. *)
-let stored ~wide ws w =
+(* [stored ~acc ws w] is [w], of shape [ws], as the operand of a product summed
+   in [acc]: float32, float64, or a complex dtype, whose product takes no scale
+   ({!Nx_kernel.scales}) and reads the values of a weight held scaled at
+   float32. MXFP4 summed at float32 is its codes as float4 values and its scales
+   as their groups' exponents, and Q8_0 its quants as int8 and its float16
+   scales as values, both read where they lie; Q6_K is its quants, unpacked and
+   less 32, as int8 and its sub-blocks' scales as values. Each element times its
+   scale is the value [dequant] gives, exact in the sum. A float weight is its
+   values as stored, read where they lie, exact in the sum. Any other weight is
+   its values at float32: Q4_K's each formed once as [dequant] forms it
+   ({!centred} sums bfloat16 and float16 rows that share a matrix), and an MXFP4
+   value past float32's range, which [dequant] makes infinite, would be finite
+   at float64. *)
+let stored ~acc ws w =
+  let wide = wide_acc acc and scaled = scaled_acc acc in
   let k = ws.(Array.length ws - 1) in
   match w with
-  | Mxfp4 { codes; scales } when not wide ->
+  | Mxfp4 { codes; scales } when scaled && not wide ->
       let elements = Nx.bitcast Nx.float4_e2m1fn codes in
       Stored
         {
@@ -575,7 +580,7 @@ let stored ~wide ws w =
           scales = Some (Exponent scales);
           blocks = [ k / mxfp4_group ];
         }
-  | Blocks { format = Q8_0; blocks } ->
+  | Blocks { format = Q8_0; blocks } when scaled ->
       let b = split ~bytes:q8_0_bytes blocks and nb = k / qk8_0 in
       let elements = Nx.bitcast Nx.int8 (bytes b half_bytes q8_0_bytes) in
       let d = Nx.bitcast Nx.float16 (bytes b 0 half_bytes) in
@@ -586,7 +591,7 @@ let stored ~wide ws w =
           scales = Some (Value d);
           blocks = [ nb; 1 ];
         }
-  | Blocks { format = Q6_K; blocks } ->
+  | Blocks { format = Q6_K; blocks } when scaled ->
       let b = split ~bytes:q6_k_bytes blocks in
       let g = groups b in
       let q, d = q6_k_parts b in
@@ -608,7 +613,7 @@ let stored ~wide ws w =
       Stored { elements; inner; scales = None; blocks = [] }
   | Float { values } ->
       Stored { elements = values; inner = [ k ]; scales = None; blocks = [] }
-  | Mxfp4 _ | Blocks { format = Mxfp4_blocks | Q4_K | Iq4_nl; _ } ->
+  | Mxfp4 _ | Blocks _ ->
       Stored { elements = values w; inner = [ k ]; scales = None; blocks = [] }
 
 (* The position of the axis [a] among the axes [ax]. *)
@@ -813,8 +818,7 @@ let product ?sum ?init ~by ~acc ~out w ws x =
          && not (computes_now (Nx.zeros_at (Nx.beside x) Nx.int8 [| 0 |])) ->
       centred ?sum ?init ~by ~out x ws blocks
   | Mxfp4 _ | Blocks _ | Float _ ->
-      let wide = wide_acc acc in
-      scaled ?sum ?init ~by ~acc ~out x ws (stored ~wide ws w)
+      scaled ?sum ?init ~by ~acc ~out x ws (stored ~acc ws w)
 
 let apply ?sum ?init w x =
   let ws = shape w in
@@ -953,11 +957,12 @@ let whole t =
    product of fewer rows than experts forms each element of the whole stack as
    it sums it, in one kernel on sm_89, where the gathered form takes eight and
    three times as long. *)
-let gathers ~wide ~now w =
+let gathers ~acc ~now w =
   match w with
-  | Mxfp4 _ -> wide
-  | Blocks { format = Q8_0 | Q6_K; _ } | Float _ -> false
-  | Blocks { format = Q4_K; _ } -> wide || now ()
+  | Mxfp4 _ -> wide_acc acc || not (scaled_acc acc)
+  | Blocks { format = Q8_0 | Q6_K; _ } -> not (scaled_acc acc)
+  | Float _ -> false
+  | Blocks { format = Q4_K; _ } -> wide_acc acc || now ()
   | Blocks { format = Mxfp4_blocks | Iq4_nl; _ } -> true
 
 (* [positions lead t] is [t], [[| lead…; n |]], as [[| p; n |]], [p] the
@@ -982,7 +987,6 @@ let unpositioned lead t =
    (Nx_kernel.S.contract), so a row's bits depend on the shapes, its row and
    its expert. *)
 let experts ~by ~sum ~acc ~out ?init ~ids w x =
-  let wide = wide_acc acc in
   let lead = Nx.shape ids in
   let p = Array.fold_left ( * ) 1 lead in
   let ids = Nx.flatten ids in
@@ -994,7 +998,7 @@ let experts ~by ~sum ~acc ~out ?init ~ids w x =
          untraced unless an interpretation stages the call. *)
       let own = lazy (Nx.arange_at (Nx.beside ids) Nx.int64 0 p 1) in
       let now () = computes_now (Lazy.force own) in
-      if not (gathers ~wide ~now w) then (w, ids)
+      if not (gathers ~acc ~now w) then (w, ids)
       else
         let inside =
           Nx.logical_and
@@ -1006,7 +1010,7 @@ let experts ~by ~sum ~acc ~out ?init ~ids w x =
         (take ~axis:0 at w, Nx.where inside own (Nx.full_like ids (-1L)))
   in
   let ws = shape w in
-  let (Stored { inner; _ } as s) = stored ~wide ws w in
+  let (Stored { inner; _ } as s) = stored ~acc ws w in
   let n = ws.(1) in
   let a = unmerged (List.tl inner) (Nx.position_rows lead x) in
   let init =

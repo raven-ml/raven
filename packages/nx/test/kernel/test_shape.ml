@@ -88,6 +88,12 @@ let test_accumulates () =
     (where (fun d -> not (boolean d || narrow_float d)))
     (where (fun (D.Any dt) -> Nx_kernel.accumulates dt))
 
+let test_scales () =
+  equal (list string)
+    (where (fun (D.Any dt) ->
+         match dt with D.Float32 | D.Float64 -> true | _ -> false))
+    (where (fun (D.Any dt) -> Nx_kernel.scales dt))
+
 let precision (D.Any dt) =
   match dt with
   | D.Float32 | D.Complex64 -> Some 32
@@ -1237,6 +1243,7 @@ let () =
                 float32"
                test_accumulates;
            ];
+         group "scales" [ test "holds for float32 and float64" test_scales ];
          group "same_precision"
            [
              test "pairs float32 and complex64, and float64 and complex128"

@@ -98,29 +98,27 @@
 
 (** {1:contractions Contractions}
 
-    [contract] computes every contraction in [float32], [float64],
-    [complex64], [complex128] or an integer of 4 to 64 bits, of [a], [b]
-    and [init] of any dtype, into a [dst] of any dtype, at any layout, with
-    or without segments, scaled in [float32] and [float64] alone, and
-    declines the others. Each
-    element of [a], [b] and [init] enters [acc] as [Cast] casts
-    it. That is exact where [acc] holds its value: [float32] holds [bool],
-    [bit], the integers of at most 16 bits and the floats of at most 32;
-    [float64] also [int32], [uint32] and [float64]; a complex dtype what its
-    parts' dtype holds and the complex numbers of at most its width; an
-    integer [acc] of [w] bits every integer modulo [2^w]. Otherwise it
-    rounds once as [Cast] rounds it: an integer or a float to the nearest
-    value of a float [acc], a complex number by its real part into a real
-    one, a float toward zero and saturated into an integer one. An integer
-    sum is exact modulo [2^w] whatever the order. A [dst] of another dtype
-    than [acc] takes the sum in [acc] rounded once, as [Cast] rounds it.
-    An element of a scaled operand enters [acc] as its [Cast] times its
-    scale block's scale, the scale read into [acc] ([Cast] of a [Value],
-    [2^(e - 127)] of a code [e], NaN of [255]), the product rounded once. So
-    a scale multiplies each element, rounded once into [acc], at any contracted
-    extent. Each scaled operand adds one unit roundoff of [acc] per term
-    to the bound, barring overflow of an element times its scale, which
-    gives an infinite term where the exact one is finite. *)
+    [contract] computes every contraction {!Nx_kernel.S} offers, in [float32],
+    [float64], [complex64], [complex128] or an integer of 4 to 64 bits, of [a],
+    [b] and [init] of any dtype, into a [dst] of any dtype, at any layout, with
+    or without segments, scaled in [float32] and [float64]. Each element of [a],
+    [b] and [init] enters [acc] as [Cast] casts it. That is exact where [acc]
+    holds its value: [float32] holds [bool], [bit], the integers of at most 16
+    bits and the floats of at most 32; [float64] also [int32], [uint32] and
+    [float64]; a complex dtype what its parts' dtype holds and the complex
+    numbers of at most its width; an integer [acc] of [w] bits every integer
+    modulo [2^w]. Otherwise it rounds once as [Cast] rounds it: an integer or a
+    float to the nearest value of a float [acc], a complex number by its real
+    part into a real one, a float toward zero and saturated into an integer one.
+    An integer sum is exact modulo [2^w] whatever the order. A [dst] of another
+    dtype than [acc] takes the sum in [acc] rounded once, as [Cast] rounds it.
+    An element of a scaled operand enters [acc] as its [Cast] times its scale
+    block's scale, the scale read into [acc] ([Cast] of a [Value], [2^(e - 127)]
+    of a code [e], NaN of [255]), the product rounded once. So a scale
+    multiplies each element, rounded once into [acc], at any contracted extent.
+    Each scaled operand adds one unit roundoff of [acc] per term to the bound,
+    barring overflow of an element times its scale, which gives an infinite term
+    where the exact one is finite. *)
 
 (** {2:contraction_order Order}
 

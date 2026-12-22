@@ -488,8 +488,9 @@ val contract_shape :
     which {!results} applies to [Contract].
 
     Raises [Invalid_argument] naming [by] where the pairs, the scales or the
-    segments do not fit [a] and [b], [init] has another shape, or [acc] is a
-    boolean or a float narrower than float32. *)
+    segments do not fit [a] and [b], [init] has another shape, [acc] is a
+    boolean or a float narrower than float32, or there is a scale and [acc] is
+    neither float32 nor float64. *)
 
 val scale_shape : 'd scale -> int array
 (** [scale_shape s] is the shape of [s]'s array. *)

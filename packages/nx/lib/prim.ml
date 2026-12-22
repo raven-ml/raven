@@ -2289,7 +2289,11 @@ let contract_shape ~by ~batch ~contracting ~segments ~acc a b init a_scale
     b_scale =
   (let (D.Any dt) = acc in
    if not (Nx_kernel.accumulates dt) then
-     invalid_argf "%s: an accumulator of %s" by (D.name dt));
+     invalid_argf "%s: an accumulator of %s" by (D.name dt);
+   if
+     (Option.is_some a_scale || Option.is_some b_scale)
+     && not (Nx_kernel.scales dt)
+   then invalid_argf "%s: a scale with an accumulator of %s" by (D.name dt));
   let segments =
     Option.map
       (fun (g : _ Nx_kernel.segments) : Shape.t Nx_kernel.segments ->
