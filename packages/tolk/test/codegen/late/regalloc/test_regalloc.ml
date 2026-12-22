@@ -853,6 +853,22 @@ let through_files () =
   equal (list int) [ 10; 11; 12; 13; 14 ]
     (all_stored ~isa:(Toy.with_others o few) ((x :: ps) @ List.map store_of ps))
 
+(* Two lines that differ only in which value of one predicate they read. *)
+let same_but_for_time () =
+  let o = { Toy.predicates = 1; scalars = 2; tokens = 0 } in
+  let x = made (-1) 10 in
+  let p k =
+    Ops.ins
+      ~regs:[ vreg ~choices:(Toy.predicates o) (-2 - k) ]
+      x "ADD"
+      [ i32 k ]
+  in
+  let p0 = p 0 and p1 = p 1 in
+  let g0 = Ops.ins p0 "ADD" [ i32 5 ] and g1 = Ops.ins p1 "ADD" [ i32 5 ] in
+  equal (list int) [ 15; 16 ]
+    (all_stored ~isa:(Toy.with_others o few)
+       [ x; p0; g0; p1; g1; store_of g0; store_of g1 ])
+
 (* Branches
 
    [branch jump body] is the lines of a branch that [jump place] skips. *)
@@ -936,6 +952,8 @@ let units_of_runs =
       test "a file that overflows nowhere refuses a value moved in a loop"
         moved_in_loop;
       test "values overflow through files into the frame" through_files;
+      test "lines that read one register at two times are two values"
+        same_but_for_time;
       test "a register its file holds in part alone is refused" no_whole_choice;
       test "a run that moves for one unit takes the others along" run_moves;
       test "a value a loop reads is filled before it" filled_before_loop;
@@ -1116,7 +1134,8 @@ let rec run_instr b files ~own s = function
       write b "st" (if k = n then own else Isa.part own k);
       s
   | Predicate i ->
-      (* three at once, one more than a machine of other files holds *)
+      (* three at once, one more than a machine of other files holds, each read
+         by a line that says nothing else of its own *)
       let choices =
         match files.others with [] -> general files.units | p :: _ -> p
       in
@@ -1125,8 +1144,13 @@ let rec run_instr b files ~own s = function
         line b
           (Ops.ins ~regs:[ reg ] (anew b (nth s.singles i)) "ADD" [ i32 k ])
       in
-      let xs = List.map make [ 2; 3; 4 ] in
-      List.iter (write b "st") xs;
+      let read x = line b (Ops.ins x "ADD" [ i32 1 ]) in
+      let both k =
+        let x = make k in
+        (x, read x)
+      in
+      let xs, reads = List.split (List.map both [ 2; 3; 4 ]) in
+      List.iter (write b "st") (xs @ reads);
       let alone = if files.others = [] then s.alone else xs @ s.alone in
       { s with singles = xs @ s.singles; alone }
   | Copy_across (i, f) ->

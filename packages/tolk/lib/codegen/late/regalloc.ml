@@ -1022,7 +1022,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
 
 (* The lines of a file's allocation, each followed by the line of the list given
    to [allocate] that it comes of. *)
-let rewrite (isa : Isa.t) lines allocated homes origins =
+let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
   let replaced = Tbl.create (Array.length lines) in
   let find u = Option.value (Tbl.find_opt replaced u) ~default:u in
   (* Each physical register is made once. *)
@@ -1074,12 +1074,19 @@ let rewrite (isa : Isa.t) lines allocated homes origins =
       | _ when is_physical r -> r
       | units -> real written units
     in
+    (* A register that goes by its instruction, and that a later file places, is
+       named: two instructions that read one physical register at two times
+       would be one node. *)
+    let own = function
+      | [] -> Isa.vreg (ctx.vregs ()) (dtype u) (isa.choices u)
+      | units -> real written units
+    in
     let u =
-      match (defs l, srcs) with
+      match (l.defs, srcs) with
       | _ :: _, first :: rest ->
           let regs =
             match Isa.regs u with
-            | [] -> List.map (real written) l.defs
+            | [] -> List.map own l.defs
             | stated -> List.map2 define stated l.defs
           in
           ins ~dtype:(dtype u) ~regs first (Option.get (Isa.code u)) rest
@@ -1149,7 +1156,7 @@ let allocate_file (isa : Isa.t) (ctx : Isa.linear_ctx) (nodes, origins)
     (* A copy that is gone reads nothing. *)
     let lives = if is_merged then find_lives lines count else lives in
     let allocated, homes = scan isa ~size ~new_home lines lives in
-    rewrite isa lines allocated homes origins
+    rewrite isa ctx lines allocated homes origins
   with Refused_at (i, s) -> raise (Refused_at (origins.(i), s))
 
 (* Whether a line writes a register that no file gave a physical one. *)
