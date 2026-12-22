@@ -718,6 +718,101 @@ let sequences =
         (fun (_, s) -> malformed ~at:(14 + String.length s - 1) (frame s));
     ]
 
+(* Repeated tables *)
+
+(* Section 3.1.1.3.2.1.1: Repeat_Mode takes the field's table from the frame's
+   last block with sequences, whichever mode gave it. Every block here has the
+   literals "abcd" and one sequence: codes 4, 2 and 0 for a literals length of
+   4, Offset_Value 4 and a match of 3. *)
+
+(* A field: its place in Symbol_Compression_Modes, its code, and the width of a
+   predefined table's state with the state that gives the code (Appendix A). *)
+let fields = [ (6, 4, (6, 4)); (4, 2, (5, 14)); (2, 0, (6, 0)) ]
+
+(* A mode of a field with code [c]: its number, its table's description, and the
+   width and value of its first state. *)
+let predefined _ state = (0, "", state)
+let rle_mode c _ = (1, byte c, (0, 0))
+
+let fse c _ =
+  ( 2,
+    ncount ~log:5 (List.init (c + 1) (fun i -> if i = c then 32 else 0)),
+    (5, 0) )
+
+let modes = [ ("predefined", predefined); ("RLE", rle_mode); ("FSE", fse) ]
+
+(* [one_match ~repeat tables] is the block whose fields are in the modes
+   [tables], or with [repeat] in Repeat_Mode, its bitstream written for
+   [tables]: an end mark, the three states, then the offset's 2 extra bits. *)
+let one_match ?last ~repeat tables =
+  let described =
+    List.map2 (fun mode (_, c, state) -> mode c state) tables fields
+  in
+  let number =
+    List.fold_left2
+      (fun acc (at, _, _) (mode, _, _) ->
+        acc lor ((if repeat then 3 else mode) lsl at))
+      0 fields described
+  in
+  let bits =
+    List.fold_left
+      (fun acc (_, _, (width, state)) -> (acc lsl width) lor state)
+      1 described
+    lsl 2
+  in
+  compressed ?last
+    (raw_literals "abcd" ^ "\x01" ^ byte number
+    ^ (if repeat then ""
+       else String.concat "" (List.map (fun (_, d, _) -> d) described))
+    ^ le ((high bits / 8) + 1) bits)
+
+let repeated_tables =
+  let triples =
+    List.concat_map
+      (fun l ->
+        List.concat_map (fun o -> List.map (fun m -> [ l; o; m ]) modes) modes)
+      modes
+  in
+  (* Each field in another mode than in [tables]. *)
+  let others tables =
+    let next = function
+      | "predefined" -> rle_mode
+      | "RLE" -> fse
+      | _ -> predefined
+    in
+    List.map (fun (name, _) -> next name) tables
+  in
+  let id tables = String.concat ", " (List.map fst tables) in
+  group "repeated tables"
+    [
+      cases "a table repeats past blocks without sequences" ~id triples
+        (fun tables ->
+          let given = List.map snd tables in
+          let s =
+            windowed 0
+            ^ one_match ~last:false ~repeat:false (others tables)
+            ^ one_match ~last:false ~repeat:false given
+            ^ one_match ~last:false ~repeat:true given
+            ^ compressed ~last:false (raw_literals "xy" ^ "\x00")
+            ^ raw ~last:false "z"
+            ^ one_match ~repeat:true given
+          in
+          let out = "abcddddabcddddabcddddxyzabcdddd" in
+          decodes s out;
+          equal Lz_support.decoded ~msg:"a byte a step" (Ok out)
+            (Result.map fst
+               (Lz_support.stepped ~cut:(fun _ -> 1) (Lz.Zstd.decoder ()) s)));
+      cases "a frame repeats no table of the frame before" ~id triples
+        (fun tables ->
+          let given = List.map snd tables in
+          let before = windowed 0 ^ one_match ~repeat:false given in
+          (* Symbol_Compression_Modes follows the headers, the literals' header
+             and 4 bytes, and Number_of_Sequences. *)
+          malformed ~field:"Repeat_Mode"
+            ~at:(String.length before + 15)
+            (before ^ windowed 0 ^ one_match ~repeat:true given));
+    ]
+
 (* Frame content *)
 
 let content =
@@ -1032,6 +1127,7 @@ let () =
          blocks;
          literals;
          sequences;
+         repeated_tables;
          content;
          destinations;
          window;
