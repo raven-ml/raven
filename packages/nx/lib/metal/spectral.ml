@@ -8,9 +8,10 @@
    operand (read in place where C-contiguous, else copied) --> eigh: Jacobi (n
    <= 32), else the tridiagonal reduction in panels, then bisection for w alone,
    or divide and conquer and the panels' reflectors applied for v --> svd:
-   Jacobi (both extents <= 32), the identity's columns where k = 0, else for the
-   values bidiagonalisation and bisection on the Golub-Kahan matrix --> eig,
-   values: load, Hessenberg in ranges of columns, QR in slices of sweeps, w
+   Jacobi (both extents <= 32), the identity's columns where k = 0, else a QR
+   where not square (factor.ml), then Jacobi (k <= 32), or for the values
+   bidiagonalisation and bisection on the Golub-Kahan matrix --> eig, values:
+   load, Hessenberg in ranges of columns, QR in slices of sweeps, w
 
    This follows nx.amd's spectral.ml, its orders of operations and workspace
    layouts. A step's units, a group's or a thread's as kernels.h states, split
@@ -123,6 +124,7 @@ let fmt_of_dtype = function
   | D.Any _ -> None
 
 let fmt_of (x : O.operand) = fmt_of_dtype x.dtype
+let dtype f = if f.cx then D.Any D.Complex64 else D.Any D.Float32
 let pick f (f32, c64) = if f.cx then c64 else f32
 
 (* Calls *)
@@ -134,7 +136,7 @@ type call = { b : Plan.builder; f : fmt; lim : limits; gpu : Plan.gpu }
 (* Raised while planning a call one of whose units alone passes the budget, or
    one of whose kernels Metal grants fewer threads than its group: the call
    declines. *)
-exception Decline
+exception Decline = Factor.Decline
 
 (* A place: a slot and a byte in it. *)
 type place = int * int
@@ -142,6 +144,19 @@ type place = int * int
 let of_array c (x : O.operand) =
   let (D.Any dt) = x.dtype in
   (Plan.slot c.b x.buffer, L.offset x.layout * D.bytes dt 1)
+
+let batch_of (x : O.operand) =
+  let l = x.layout in
+  let n = ref 1 in
+  for i = 0 to L.rank l - 3 do
+    n := !n * L.dim l i
+  done;
+  !n
+
+let dims (x : O.operand) =
+  let l = x.layout in
+  let r = L.rank l in
+  (L.dim l (r - 2), L.dim l (r - 1))
 
 let ws c bytes = (Plan.workspace c.b, Plan.take c.b bytes)
 let plus ((s, at) : place) n = (s, at + n)
@@ -492,7 +507,7 @@ let matrix x dt l =
    where 2. *)
 let gemm c ~nb ~y ~a ~m ~rows ~cols ~k ~lda ~ldb ~ldc ~opa ~opb ~init =
   if rows > 0 && cols > 0 && k > 0 then begin
-    let dt = if c.f.cx then D.Any D.Complex64 else D.Any D.Float32 in
+    let dt = dtype c.f in
     let view x ~rs ~cs ~r ~cl =
       let l =
         L.v ~offset:x.off
@@ -955,10 +970,8 @@ let eigh_large c ~a ~w ~v ~nb ~n =
 
 (* svd *)
 
-(* A large svd's workspace a matrix, as byte offsets: its arrays of elements (g,
-   wv, tauq, taup), of reals (d, e) and of ints (state); [pt] a column's
-   partials past a chunk, of max(2, K − 1) elements a chunk, where M passes one.
-   g is M x K, M >= K. *)
+(* The bidiagonal reduction's workspace a matrix, as byte offsets: its arrays of
+   elements (g, K x K, wv, tauq, taup) and of floats (d, e). *)
 type bd = {
   g : int;
   wv : int;
@@ -966,38 +979,26 @@ type bd = {
   taup : int;
   d : int;
   e : int;
-  st : int;
-  pt : int;
   per : int;
 }
 
-(* The rows of a chunk (kernels.h's NX_SP_BD_CHUNK). *)
-let chunk = K.sp_bd_chunk
-
-(* The partials' elements a matrix: a sum and a maximum a chunk of x, or a sum a
-   chunk of each of K − 1 columns, where M passes a chunk. *)
-let bd_partials ~mm ~k =
-  if mm > chunk then Int.max 2 (k - 1) * cdiv mm chunk else 0
-
-let bd_layout ~mm ~k ~t =
+let bd_layout ~k ~t =
   let o = ref 0 in
   let field n w =
     let at = !o in
     o := !o + (n * w);
     at
   in
-  let g = field (mm * k) t in
-  let wv = field (Int.max mm k) t in
+  let g = field (k * k) t in
+  let wv = field k t in
   let tauq = field k t in
   let taup = field k t in
   let d = field k 4 in
   let e = field k 4 in
-  let pt = field (bd_partials ~mm ~k) t in
-  let st = field K.sp_st_words 4 in
-  { g; wv; tauq; taup; d; e; st; pt; per = r256 !o }
+  { g; wv; tauq; taup; d; e; per = r256 !o }
 
 (* [l]'s words from word [at] on, as kernels.h's NX_SP_BDL orders them, each set
-   in place: a list of the pairs would allocate 54 words a step. *)
+   in place: a list of the pairs would allocate 42 words a step. *)
 let bd_words w ~at l =
   set w (at + K.sp_bdl_per) l.per;
   set w (at + K.sp_bdl_g) l.g;
@@ -1005,186 +1006,183 @@ let bd_words w ~at l =
   set w (at + K.sp_bdl_tauq) l.tauq;
   set w (at + K.sp_bdl_taup) l.taup;
   set w (at + K.sp_bdl_d) l.d;
-  set w (at + K.sp_bdl_e) l.e;
-  set w (at + K.sp_bdl_st) l.st;
-  set w (at + K.sp_bdl_pt) l.pt
+  set w (at + K.sp_bdl_e) l.e
 
-(* A bidiagonal step's words: the workspace, M, K and the column [col] where
-   [col] is given, the format's parts, and the layout. *)
-let bd_col c k ~wsp ~l ~mm ~kk ~col =
+(* Where a step stores its matrices: element (i, j) of matrix b at [b sb + i rs
+   + j cs] elements from [at]. *)
+type strided = { at : place; sb : int; rs : int; cs : int }
+
+let row_major at ~rows ~cols = { at; sb = rows * cols; rs = cols; cs = 1 }
+
+(* S, the transpose of an m x n matrix where m < n, M x K, of the [nb] matrices
+   at [a], scaled, into [x], and each one's flag and exponent into [st]. *)
+let bd_stage c ~a ~x ~st ~nb ~m ~n =
+  let k = K.Sp_bd_stage and parts = c.f.parts in
+  let w = words k in
+  address w K.sp_bd_stage_a a ~write:false;
+  address w K.sp_bd_stage_x x.at ~write:true;
+  address w K.sp_bd_stage_st st ~write:true;
+  set w K.sp_bd_stage_rows m;
+  set w K.sp_bd_stage_cols n;
+  set w K.sp_bd_stage_sb x.sb;
+  set w K.sp_bd_stage_rs x.rs;
+  set w K.sp_bd_stage_cs x.cs;
+  set w K.sp_bd_stage_parts parts;
+  set w K.sp_bd_stage_dk (Plan.divisor (Int.min m n));
+  let phase p ~units =
+    let w = copy_words w in
+    set w K.sp_bd_stage_phase p;
+    set w K.sp_bd_stage_du (Plan.divisor units);
+    w
+  in
+  let first = K.sp_bd_stage_first and last = K.sp_bd_stage_count in
+  let run = K.sp_scan_run in
+  let runs = cdiv (m * n * parts) run in
+  (* A matrix's scan words cleared; a run of a's floats scanned; an element
+     staged. *)
+  elementwise c k (phase 0 ~units:1) ~first ~last ~count:nb ~bytes:8 ~links:2;
+  elementwise c k (phase 1 ~units:runs) ~first ~last ~count:(nb * runs)
+    ~bytes:(run * 4)
+    ~links:(divided ~count:(nb * runs) ~divides:1 (run * 4));
+  elementwise c k
+    (phase 2 ~units:(m * n))
+    ~first ~last
+    ~count:(nb * m * n)
+    ~bytes:(4 * c.f.t)
+    ~links:(divided ~count:(nb * m * n) ~divides:2 8)
+
+(* The traffic of a store into [x] by threads that take its rows' elements in
+   order: a line each where those elements lie apart. *)
+let stored c x = if x.cs = 1 then c.f.t else Plan.line
+
+(* The k x k upper triangle of the [nb] mm x k matrices at [f] into [x]. *)
+let bd_triu c ~f ~x ~nb ~mm ~k:kk =
+  let k = K.Sp_bd_triu in
+  let w = words k in
+  address w K.sp_bd_triu_f f ~write:false;
+  address w K.sp_bd_triu_x x.at ~write:true;
+  set w K.sp_bd_triu_m mm;
+  set w K.sp_bd_triu_k kk;
+  set w K.sp_bd_triu_sb x.sb;
+  set w K.sp_bd_triu_rs x.rs;
+  set w K.sp_bd_triu_cs x.cs;
+  set w K.sp_bd_triu_parts c.f.parts;
+  set w K.sp_bd_triu_du (Plan.divisor (kk * kk));
+  set w K.sp_bd_triu_dk (Plan.divisor kk);
+  let count = nb * kk * kk in
+  elementwise c k w ~first:K.sp_bd_triu_first ~last:K.sp_bd_triu_count ~count
+    ~bytes:(c.f.t + stored c x)
+    ~links:(divided ~count ~divides:2 8)
+
+(* The [nb] k x k matrices at [z], bordered by the identity to [rows] x [cols],
+   into [x]; NaN where [s] says the matrix failed. *)
+let bd_lift c ~z ~s ~x ~nb ~k:kk ~rows ~cols =
+  let k = K.Sp_bd_lift in
+  let w = words k in
+  address w K.sp_bd_lift_z z ~write:false;
+  address w K.sp_bd_lift_s s ~write:false;
+  address w K.sp_bd_lift_x x.at ~write:true;
+  set w K.sp_bd_lift_k kk;
+  set w K.sp_bd_lift_rows rows;
+  set w K.sp_bd_lift_cols cols;
+  set w K.sp_bd_lift_sb x.sb;
+  set w K.sp_bd_lift_rs x.rs;
+  set w K.sp_bd_lift_cs x.cs;
+  set w K.sp_bd_lift_parts c.f.parts;
+  set w K.sp_bd_lift_du (Plan.divisor (rows * cols));
+  set w K.sp_bd_lift_dc (Plan.divisor cols);
+  let count = nb * rows * cols in
+  elementwise c k w ~first:K.sp_bd_lift_first ~last:K.sp_bd_lift_count ~count
+    ~bytes:(c.f.t + 4 + stored c x)
+    ~links:(divided ~count ~divides:2 8)
+
+(* s from [lam], k values a matrix, s_j its element [at + j step], scaled back
+   by the stage's exponents in [st]. *)
+let bd_values c ~lam ~st ~s ~nb ~k:kk ~at ~step =
+  let k = K.Sp_bd_values in
+  let w = words k in
+  address w K.sp_bd_values_lam lam ~write:false;
+  address w K.sp_bd_values_st st ~write:false;
+  address w K.sp_bd_values_s s ~write:true;
+  set w K.sp_bd_values_k kk;
+  set w K.sp_bd_values_at at;
+  set w K.sp_bd_values_step step;
+  elementwise c k w ~first:K.sp_bd_values_first ~last:K.sp_bd_values_count
+    ~count:(nb * kk) ~bytes:16 ~links:8
+
+(* A bidiagonal step's words: the workspace, g's extents, the column [col], the
+   format's parts, and the layout. *)
+let bd_col c k ~wsp ~l ~kk ~col =
   let w = words k in
   address w K.sp_bd_col_ws wsp ~write:true;
-  set w K.sp_bd_col_m mm;
+  set w K.sp_bd_col_m kk;
   set w K.sp_bd_col_k kk;
   set w K.sp_bd_col_c col;
   set w K.sp_bd_col_parts c.f.parts;
   bd_words w ~at:K.sp_bd_col_layout l;
   w
 
-(* Bidiagonalisation (xGEBD2) of the [nb] m x n matrices at [a] into the
-   workspace at [wsp]: g, M x K, a or aᴴ, reduced to Q B Pᴴ, B's diagonal and
-   superdiagonal into d and e. *)
-let bidiagonal c ~a ~wsp ~l ~nb ~m ~n =
+(* Bidiagonalisation (xGEBD2) of the [nb] k x k matrices g of the workspace at
+   [wsp]: g reduced to Q B Pᴴ, B's diagonal and superdiagonal into d and e. *)
+let bidiagonal c ~wsp ~l ~nb ~k:kk =
   let f = c.f and t = c.f.t in
-  let mm = Int.max m n and kk = Int.min m n in
   let threads = K.sp_threads in
   let shared = K.sp_shared in
+  let first = K.sp_bd_col_first and last = K.sp_bd_col_count in
   let group_step k w ~links ~bytes =
-    steps c k w ~first:K.sp_bd_col_first ~last:K.sp_bd_col_count ~count:nb
-      ~per:1 ~shared
-      (busy ~threads ~bytes ~chain:links)
-  in
-  (let k = K.Sp_bd_stage in
-   let w = words k in
-   address w K.sp_bd_stage_a a ~write:false;
-   address w K.sp_bd_stage_ws wsp ~write:true;
-   set w K.sp_bd_stage_m mm;
-   set w K.sp_bd_stage_k kk;
-   set w K.sp_bd_stage_rows m;
-   set w K.sp_bd_stage_cols n;
-   set w K.sp_bd_stage_parts f.parts;
-   bd_words w ~at:K.sp_bd_stage_layout l;
-   set w K.sp_bd_stage_dm (Plan.divisor mm);
-   let phase p ~units =
-     let w = copy_words w in
-     set w K.sp_bd_stage_phase p;
-     set w K.sp_bd_stage_du (Plan.divisor units);
-     w
-   in
-   let first = K.sp_bd_stage_first and last = K.sp_bd_stage_count in
-   let run = K.sp_scan_run in
-   let runs = cdiv (m * n * f.parts) run in
-   (* A matrix's scan words cleared; a run of a's floats scanned; an element
-      staged. *)
-   elementwise c k (phase 0 ~units:1) ~first ~last ~count:nb ~bytes:8 ~links:2;
-   elementwise c k (phase 1 ~units:runs) ~first ~last ~count:(nb * runs)
-     ~bytes:(run * 4)
-     ~links:(divided ~count:(nb * runs) ~divides:1 (run * 4));
-   elementwise c k
-     (phase 2 ~units:(m * n))
-     ~first ~last
-     ~count:(nb * m * n)
-     ~bytes:(4 * t)
-     ~links:(divided ~count:(nb * m * n) ~divides:2 8));
-  (* A step of column [col] past a chunk, a group a unit of [count]: [phase],
-     the column's [chunks] and the divisors of them and of the columns past
-     [col]. *)
-  let pass = cdiv chunk threads in
-  let chunked k ~col ~phase ~chunks ~count ~bytes ~links =
-    let w = words k in
-    address w K.sp_bd_chunk_ws wsp ~write:true;
-    set w K.sp_bd_chunk_m mm;
-    set w K.sp_bd_chunk_k kk;
-    set w K.sp_bd_chunk_c col;
-    set w K.sp_bd_chunk_parts f.parts;
-    set w K.sp_bd_chunk_phase phase;
-    set w K.sp_bd_chunk_chunks chunks;
-    set w K.sp_bd_chunk_dchunks (Plan.divisor chunks);
-    set w K.sp_bd_chunk_dcols (Plan.divisor (kk - col - 1));
-    bd_words w ~at:K.sp_bd_chunk_layout l;
-    steps c k w ~first:K.sp_bd_chunk_first ~last:K.sp_bd_chunk_count ~count
-      ~per:1 ~shared
+    steps c k w ~first ~last ~count:nb ~per:1 ~shared
       (busy ~threads ~bytes ~chain:links)
   in
   for col = 0 to kk - 1 do
-    let rows = mm - col and cols = kk - col - 1 in
+    let rows = kk - col and cols = kk - col - 1 in
     (* A reflector over [len] elements: its norm's two reductions, a division
        and square roots, its scaling. *)
     let reflector len =
       (cdiv len threads * 3 * mac f)
       + (2 * tree_links) + (3 * div_links) + (2 * barrier_links)
     in
-    if rows - 1 > chunk then begin
-      (* x's partials and their close, again scaled where the sum left the safe
-         range, then x scaled: the norm's passes, the close's passes over the
-         chunks and the scalar part's roots and divisions. *)
-      let q = cdiv (rows - 1) chunk in
-      let close = (cdiv q threads * 2) + (2 * tree_links) + (6 * div_links) in
-      let units = nb * q in
-      let at = divided ~count:units ~divides:1 0 in
-      chunked K.Sp_bd_lsum ~col ~phase:0 ~chunks:q ~count:units
-        ~bytes:(chunk * t)
-        ~links:((pass * (mac f + 2)) + (2 * tree_links) + at);
-      chunked K.Sp_bd_lfin ~col ~phase:0 ~chunks:q ~count:nb ~bytes:(8 * q)
-        ~links:close;
-      chunked K.Sp_bd_lsum ~col ~phase:1 ~chunks:q ~count:units
-        ~bytes:(chunk * t)
-        ~links:((pass * (mac f + (div_links * f.parts))) + tree_links + at);
-      chunked K.Sp_bd_lfin ~col ~phase:1 ~chunks:q ~count:nb ~bytes:(4 * q)
-        ~links:close;
-      chunked K.Sp_bd_lscale ~col ~phase:0 ~chunks:q ~count:units
-        ~bytes:(2 * chunk * t)
-        ~links:((pass * ((div_links * f.parts) + mac f)) + at)
-    end
-    else begin
-      let k = pick f K.(Sp_bd_left_f32, Sp_bd_left_c64) in
-      group_step k
-        (bd_col c k ~wsp ~l ~mm ~kk ~col)
-        ~links:(reflector rows)
-        ~bytes:(2 * rows * t)
-    end;
-    if cols > 0 && rows > chunk then begin
-      (* w's partials, a chunk of a column each, then each column's close. *)
-      let q = cdiv rows chunk in
-      let units = nb * cols * q in
-      chunked K.Sp_bd_whc ~col ~phase:0 ~chunks:q ~count:units
-        ~bytes:(2 * chunk * t)
-        ~links:
-          ((pass * mac f) + (2 * tree_links) + divided ~count:units ~divides:2 0);
-      chunked K.Sp_bd_whfin ~col ~phase:0 ~chunks:q ~count:(nb * cols)
-        ~bytes:(q * t)
-        ~links:
-          ((cdiv q threads * mac f)
-          + (2 * tree_links)
-          + divided ~count:(nb * cols) ~divides:1 0)
-    end;
+    (let k = pick f K.(Sp_bd_left_f32, Sp_bd_left_c64) in
+     group_step k
+       (bd_col c k ~wsp ~l ~kk ~col)
+       ~links:(reflector rows)
+       ~bytes:(2 * rows * t));
     if cols > 0 then begin
-      if rows <= chunk then begin
-        let w = bd_col c K.Sp_bd_wh ~wsp ~l ~mm ~kk ~col in
-        steps c K.Sp_bd_wh w ~first:K.sp_bd_col_first ~last:K.sp_bd_col_count
-          ~count:(nb * cols) ~per:1 ~shared
-          (busy ~threads
-             ~bytes:(2 * rows * t)
-             ~chain:((cdiv rows threads * mac f) + (2 * tree_links)))
-      end;
-      let w = bd_col c K.Sp_bd_updl ~wsp ~l ~mm ~kk ~col in
-      elementwise c K.Sp_bd_updl w ~first:K.sp_bd_col_first
-        ~last:K.sp_bd_col_count
+      steps c K.Sp_bd_wh
+        (bd_col c K.Sp_bd_wh ~wsp ~l ~kk ~col)
+        ~first ~last ~count:(nb * cols) ~per:1 ~shared
+        (busy ~threads
+           ~bytes:(2 * rows * t)
+           ~chain:((cdiv rows threads * mac f) + (2 * tree_links)));
+      elementwise c K.Sp_bd_updl
+        (bd_col c K.Sp_bd_updl ~wsp ~l ~kk ~col)
+        ~first ~last
         ~count:(nb * rows * cols)
         ~bytes:(4 * t)
         ~links:(2 * mac f);
       let k = pick f K.(Sp_bd_right_f32, Sp_bd_right_c64) in
       group_step k
-        (bd_col c k ~wsp ~l ~mm ~kk ~col)
+        (bd_col c k ~wsp ~l ~kk ~col)
         ~links:(reflector cols + cdiv cols threads + barrier_links)
         ~bytes:(4 * cols * Int.max t (Plan.line / 4));
-      let rest = rows - 1 in
-      if rest > 0 then begin
-        (* A thread's row: its sum over the row's [cols] elements, each of its
-           own line, which the group's neighbouring rows share. *)
-        let w = bd_col c K.Sp_bd_wn ~wsp ~l ~mm ~kk ~col in
-        elementwise c K.Sp_bd_wn w ~first:K.sp_bd_col_first
-          ~last:K.sp_bd_col_count ~count:(nb * rest)
-          ~bytes:((cols * t) + t)
-          ~links:(cols * mac f);
-        let w = bd_col c K.Sp_bd_updr ~wsp ~l ~mm ~kk ~col in
-        elementwise c K.Sp_bd_updr w ~first:K.sp_bd_col_first
-          ~last:K.sp_bd_col_count
-          ~count:(nb * rest * cols)
-          ~bytes:(4 * t)
-          ~links:(2 * mac f)
-      end
+      (* A thread's row: its sum over the row's [cols] elements, each of its own
+         line, which the group's neighbouring rows share. *)
+      elementwise c K.Sp_bd_wn
+        (bd_col c K.Sp_bd_wn ~wsp ~l ~kk ~col)
+        ~first ~last ~count:(nb * cols)
+        ~bytes:((cols * t) + t)
+        ~links:(cols * mac f);
+      elementwise c K.Sp_bd_updr
+        (bd_col c K.Sp_bd_updr ~wsp ~l ~kk ~col)
+        ~first ~last
+        ~count:(nb * cols * cols)
+        ~bytes:(4 * t)
+        ~links:(2 * mac f)
     end
   done
 
-(* s alone of the [nb] m x n matrices at [a], past Jacobi's extents:
-   bidiagonalisation, then bisection on the Golub-Kahan matrix, whose
-   eigenvalues are ±σ. *)
-let svd_values c ~a ~s ~nb ~m ~n =
-  let mm = Int.max m n and kk = Int.min m n in
-  let l = bd_layout ~mm ~k:kk ~t:c.f.t in
-  let wsp = ws c (nb * l.per) in
-  bidiagonal c ~a ~wsp ~l ~nb ~m ~n;
+(* s of the bidiagonals of the workspace at [wsp], by bisection on their
+   Golub-Kahan matrices, whose eigenvalues are ±σ. *)
+let bd_bisect c ~wsp ~l ~st ~s ~nb ~k:kk =
   let dt = ws c ((nb * 2 * kk * 4 * 2) + (nb * kk * 4)) in
   let et = plus dt (nb * 2 * kk * 4) in
   let lam = plus et (nb * 2 * kk * 4) in
@@ -1200,15 +1198,76 @@ let svd_values c ~a ~s ~nb ~m ~n =
      ~bytes:12 ~links:4);
   tri_bisect c ~d:dt ~e:et ~stride:(2 * kk) ~w:lam ~nb ~n:(2 * kk) ~i0:kk
     ~cnt:kk;
-  let k = K.Sp_bd_values in
-  let w = words k in
-  address w K.sp_bd_values_ws wsp ~write:false;
-  address w K.sp_bd_values_lam lam ~write:false;
-  address w K.sp_bd_values_s s ~write:true;
-  set w K.sp_bd_values_k kk;
-  bd_words w ~at:K.sp_bd_values_layout l;
-  elementwise c k w ~first:K.sp_bd_values_first ~last:K.sp_bd_values_count
-    ~count:(nb * kk) ~bytes:8 ~links:8
+  bd_values c ~lam ~st ~s ~nb ~k:kk ~at:(kk - 1) ~step:(-1)
+
+(* A destination of an svd's factor, C-contiguous, the [t] of a matrix's
+   elements read by rows, or by columns where S is a's transpose: S = U Σ Vᴴ
+   makes a's u the transpose of Vᴴ and its vh the transpose of U. *)
+let factor_view c (x : O.operand) ~rows ~cols ~wide =
+  let rs, cs = if wide then (1, cols) else (cols, 1) in
+  { at = of_array c x; sb = rows * cols; rs; cs }
+
+(* svd past the small path: S = Q R where M > K, then R's svd, by Jacobi where K
+   allows, else through its bidiagonal, and Q applied to R's U. *)
+let svd_large c ~a ~s ~vectors ~nb ~m ~n =
+  let mm = Int.max m n and kk = Int.min m n and wide = m < n in
+  let t = c.f.t in
+  let st = ws c (nb * K.sp_st_words * 4) in
+  if kk > K.sp_jacobi && Option.is_some vectors then raise Decline;
+  let l = bd_layout ~k:kk ~t in
+  let bidiagonal_values fill =
+    let wsp = ws c (nb * l.per) in
+    fill { at = plus wsp l.g; sb = l.per / t; rs = 1; cs = kk };
+    bidiagonal c ~wsp ~l ~nb ~k:kk;
+    bd_bisect c ~wsp ~l ~st ~s ~nb ~k:kk
+  in
+  if mm = kk then bidiagonal_values (fun x -> bd_stage c ~a ~x ~st ~nb ~m ~n)
+  else begin
+    let f = ws c (nb * mm * kk * t) in
+    bd_stage c ~a ~x:(row_major f ~rows:mm ~cols:kk) ~st ~nb ~m ~n;
+    let mark = Plan.mark c.b in
+    let q =
+      Factor.factor ~gpu:c.gpu c.b (dtype c.f) ~batch:nb
+        { mem = Work (snd f); off = 0; sb = mm * kk; rs = kk; cs = 1 }
+        ~m:mm ~n:kk ~keep:(Option.is_some vectors)
+    in
+    (* R lies in f: without vectors the reflectors' pieces are done with. *)
+    if Option.is_none vectors then Plan.release c.b mark;
+    let triu x = bd_triu c ~f ~x ~nb ~mm ~k:kk in
+    if kk > K.sp_jacobi then bidiagonal_values triu
+    else begin
+      let mark = Plan.mark c.b in
+      let square () = ws c (nb * kk * kk * t) in
+      let r = square () and lam = ws c (nb * kk * 4) in
+      triu (row_major r ~rows:kk ~cols:kk);
+      let uv = Option.map (fun _ -> (square (), square ())) vectors in
+      svd_jacobi c ~a:r ~s:lam ~vectors:uv ~nb ~m:kk ~n:kk ~uc:kk ~vr:kk;
+      bd_values c ~lam ~st ~s ~nb ~k:kk ~at:0 ~step:1;
+      match (vectors, uv) with
+      | Some (u, vh), Some (zu, zvh) ->
+          (* a's factor of M rows, or columns, and its other one. *)
+          let long, short = if wide then (vh, u) else (u, vh) in
+          let view x =
+            let rows, cols = dims x in
+            factor_view c x ~rows ~cols ~wide
+          in
+          let cols = if wide then fst (dims vh) else snd (dims u) in
+          let x = view long in
+          bd_lift c ~z:zu ~s ~x ~nb ~k:kk ~rows:mm ~cols;
+          bd_lift c ~z:zvh ~s ~x:(view short) ~nb ~k:kk ~rows:kk ~cols:kk;
+          Plan.release c.b mark;
+          Factor.apply q
+            {
+              mem = Op long.buffer;
+              off = L.offset long.layout;
+              sb = x.sb;
+              rs = x.rs;
+              cs = x.cs;
+            }
+            ~cols
+      | _ -> ()
+    end
+  end
 
 (* eig *)
 
@@ -1968,19 +2027,6 @@ let eig_run c ~a ~w ~v ~ends ~nb ~n =
 
 (* Calls *)
 
-let batch_of (x : O.operand) =
-  let l = x.layout in
-  let n = ref 1 in
-  for i = 0 to L.rank l - 3 do
-    n := !n * L.dim l i
-  done;
-  !n
-
-let dims (x : O.operand) =
-  let l = x.layout in
-  let r = L.rank l in
-  (L.dim l (r - 2), L.dim l (r - 1))
-
 (* [x]'s [nb] matrices of [rows] x [cols] as a C-contiguous place: [x] itself
    where it is C-contiguous, else its copy in the workspace: by the
    contraction's, which flushes subnormal elements as the routines read them, or
@@ -2062,11 +2108,10 @@ let svd_of_facts ~gpu ~s ?vectors x =
         ~vectors:
           (Option.map (fun (u, vh) -> (of_array c u, of_array c vh)) vectors)
         ~nb ~m ~n ~uc ~vr
-    else if Option.is_some vectors then raise Decline
     else
-      svd_values c
+      svd_large c
         ~a:(source c x ~nb ~rows:m ~cols:n)
-        ~s:(of_array c s) ~nb ~m ~n
+        ~s:(of_array c s) ~vectors ~nb ~m ~n
 
 let svd ~gpu (xs : O.t) =
   let vectors =

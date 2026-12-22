@@ -45,13 +45,13 @@ module O = Operands
    complex, and its dtype. *)
 type fmt = { code : int; bytes : int; cx : bool; dt : D.any }
 
-let fmt_of (x : O.operand) =
-  match x.dtype with
+let fmt_of_dtype = function
   | D.Any D.Float32 as dt -> Some { code = K.la_f32; bytes = 4; cx = false; dt }
   | D.Any D.Complex64 as dt ->
       Some { code = K.la_c64; bytes = 8; cx = true; dt }
   | D.Any _ -> None
 
+let fmt_of (x : O.operand) = fmt_of_dtype x.dtype
 let pick f (f32, c64) = if f.cx then c64 else f32
 
 (* The most rows of a solve's leaf, and the columns of an LU panel and the order
@@ -1083,102 +1083,151 @@ let dense_v c ~f:fv ~v ~m ~n ~c0 ~w:wd =
     ~count:((m - c0) * wd * c.batch)
     ~bytes:(2 * c.f.bytes)
 
-(* QR past the one launch (xGEQRT, xORGQR): the operand copied into the
-   workspace, blocks of [qb] columns, each of panels of the panel width; a
-   panel's reflectors applied to the rest of its block, the block's T built from
-   its panels' (T12 = -T1 (V1ᴴ V2) T2), then the columns right of the block
-   updated once, by products of k = qb. Q is formed from the identity's columns
-   by the blocks in reverse. *)
-let qr_blocked c ~xv ~q:(qp, qv) ~r:rp ~m ~n ~qc ~k =
-  let wq = qr_width and batch = c.batch in
-  let qb = 4 * wq in
-  let nblk = cdiv k qb and big = Int.max n qc and tb = Int.min qb k in
-  let e = c.f.bytes in
-  let tau = ws c (batch * k * e) in
-  let fv = work c ~rows:m ~cols:n in
-  let vbuf = Plan.take c.b (batch * m * tb * e) in
-  let tbytes = batch * nblk * tb * tb * e in
-  let tbig = Plan.take c.b tbytes in
-  let w1 = Plan.take c.b (batch * tb * big * e) in
-  let w2 = Plan.take c.b (batch * tb * big * e) in
-  copy c xv fv ~rows:m ~cols:n;
-  (* T's blocks below their diagonal stay zero. *)
-  zero c tbig ~bytes:tbytes;
-  let vview ~h ~w = { mem = Work vbuf; off = 0; sb = h * w; rs = w; cs = 1 } in
-  let tview b0 =
-    {
-      mem = Work tbig;
-      off = b0 / qb * batch * tb * tb;
-      sb = tb * tb;
-      rs = tb;
-      cs = 1;
-    }
-  in
-  (* x <- (I - V op(T) Vᴴ) x, V h x kb, x h x cols: three products. *)
-  let apply v tv ~conj_t x ~h ~kb ~cols =
-    if cols > 0 then begin
-      let wv1 = { mem = Work w1; off = 0; sb = kb * cols; rs = cols; cs = 1 } in
-      let wv2 = { wv1 with mem = Work w2 } in
-      product c ~init:false ~neg:false ~conj_a:true
-        ~ranges:(Contract.ranges ~rows:kb ~cols ~k:h)
-        wv1 (tr v) x ~rows:kb ~cols ~k:h;
-      product c ~init:false ~neg:false ~conj_a:conj_t
-        ~ranges:(Contract.ranges ~rows:kb ~cols ~k:kb)
-        wv2
-        (if conj_t then tr tv else tv)
-        wv1 ~rows:kb ~cols ~k:kb;
+(* QR past the one launch (xGEQRT, xORGQR): blocks of [qb] columns, each of
+   panels of the panel width; a panel's reflectors applied to the rest of its
+   block, the block's T built from its panels' (T12 = -T1 (V1ᴴ V2) T2), then the
+   columns right of the block updated once, by products of k = qb. *)
+let qb = 4 * qr_width
+
+(* The reflectors of the matrices [a], m x n, factored in place: Q = I - V T Vᴴ
+   over the blocks of the [k] = min m n columns, R the upper triangle of [a].
+   [ts] holds the blocks' T, tb x tb each, and [vs] one block's dense V at a
+   time, bytes of the workspace. *)
+type reflectors = {
+  c : call;
+  a : view;
+  m : int;
+  n : int;
+  k : int;
+  tb : int;
+  ts : int;
+  vs : int;
+}
+
+let block_v q ~h ~w = { mem = Work q.vs; off = 0; sb = h * w; rs = w; cs = 1 }
+
+let block_t q b0 =
+  let off = b0 / qb * q.c.batch * q.tb * q.tb in
+  { mem = Work q.ts; off; sb = q.tb * q.tb; rs = q.tb; cs = 1 }
+
+(* x <- (I - V op(T) Vᴴ) x, V h x kb, x h x cols, through two pieces of kb x
+   cols. The last product takes x's transpose where x's columns are not
+   neighbours: a complex product writes only neighbours in place. *)
+let apply_block c v t ~conj_t x ~h ~kb ~cols =
+  if cols > 0 then begin
+    let mark = Plan.mark c.b in
+    let w1 = work c ~rows:kb ~cols in
+    let w2 = work c ~rows:kb ~cols in
+    product c ~init:false ~neg:false ~conj_a:true
+      ~ranges:(Contract.ranges ~rows:kb ~cols ~k:h)
+      w1 (tr v) x ~rows:kb ~cols ~k:h;
+    product c ~init:false ~neg:false ~conj_a:conj_t
+      ~ranges:(Contract.ranges ~rows:kb ~cols ~k:kb)
+      w2
+      (if conj_t then tr t else t)
+      w1 ~rows:kb ~cols ~k:kb;
+    if x.cs = 1 then
       product c
         ~ranges:(Contract.ranges ~rows:h ~cols ~k:kb)
-        x v wv2 ~rows:h ~cols ~k:kb
-    end
-  in
+        x v w2 ~rows:h ~cols ~k:kb
+    else
+      product c
+        ~ranges:(Contract.ranges ~rows:cols ~cols:h ~k:kb)
+        (tr x) (tr w2) (tr v) ~rows:cols ~cols:h ~k:kb;
+    Plan.release c.b mark
+  end
+
+(* The QR of [a]'s matrices in place. Without [keep] the reflectors past the
+   last update of [a] are not formed: R alone is asked for. *)
+let factor_blocks c a ~m ~n ~keep =
+  let k = Int.min m n in
+  let tb = Int.min qb k and e = c.f.bytes in
+  let tau = ws c (c.batch * k * e) in
+  let formed = keep || n > qr_width in
+  let piece bytes = if formed then Plan.take c.b bytes else 0 in
+  let vs = piece (c.batch * m * tb * e) in
+  let tbytes = c.batch * cdiv k qb * tb * tb * e in
+  let ts = piece tbytes in
+  let q = { c; a; m; n; k; tb; ts; vs } in
+  (* T's blocks below their diagonal stay zero. *)
+  if formed then zero c ts ~bytes:tbytes;
   let b0 = ref 0 in
   while !b0 < k do
     let bb = Int.min qb (k - !b0) and hb = m - !b0 in
-    let tbv = tview !b0 in
+    let t = block_t q !b0 and right = n - !b0 - bb in
     let j0 = ref !b0 in
     while !j0 < !b0 + bb do
-      let jb = Int.min wq (!b0 + bb - !j0) and h = m - !j0 and jo = !j0 - !b0 in
-      let vv = vview ~h ~w:jb in
-      qr_panel c ~f:fv ~m ~n ~c0:!j0 ~w:jb ~tau ~k ~v:vv ~t:(at tbv jo jo) ~qc
-        ~ldto:tb ~st:(tb * tb) ();
-      apply vv (at tbv jo jo) ~conj_t:true
-        (at fv !j0 (!j0 + jb))
-        ~h ~kb:jb
-        ~cols:(!b0 + bb - !j0 - jb);
-      j0 := !j0 + wq
+      let jb = Int.min qr_width (!b0 + bb - !j0) in
+      let h = m - !j0 and jo = !j0 - !b0 in
+      if keep || !j0 + jb < n then begin
+        let v = block_v q ~h ~w:jb and t = at t jo jo in
+        qr_panel c ~f:a ~m ~n ~c0:!j0 ~w:jb ~tau ~k ~v ~t ~qc:0 ~ldto:tb
+          ~st:(tb * tb) ();
+        apply_block c v t ~conj_t:true
+          (at a !j0 (!j0 + jb))
+          ~h ~kb:jb
+          ~cols:(!b0 + bb - !j0 - jb)
+      end
+      else qr_panel c ~f:a ~m ~n ~c0:!j0 ~w:jb ~tau ~k ~qc:0 ();
+      j0 := !j0 + jb
     done;
-    (* The block's dense V, then T's blocks above its panels' diagonals. *)
-    let vv = vview ~h:hb ~w:bb in
-    dense_v c ~f:fv ~v:vv ~m ~n ~c0:!b0 ~w:bb;
-    let jo = ref wq in
-    while !jo < bb do
-      let jb = Int.min wq (bb - !jo) in
-      let g = { mem = Work w1; off = 0; sb = !jo * jb; rs = jb; cs = 1 } in
-      let xg = { g with mem = Work w2 } in
-      product c ~init:false ~neg:false ~conj_a:true
-        ~ranges:(Contract.ranges ~rows:!jo ~cols:jb ~k:hb)
-        g (tr vv) (at vv 0 !jo) ~rows:!jo ~cols:jb ~k:hb;
-      product c ~init:false ~neg:false xg tbv g ~rows:!jo ~cols:jb ~k:!jo;
-      product c (at tbv 0 !jo) xg (at tbv !jo !jo) ~rows:!jo ~cols:jb ~k:jb;
-      jo := !jo + wq
-    done;
-    apply vv tbv ~conj_t:true
-      (at fv !b0 (!b0 + bb))
-      ~h:hb ~kb:bb
-      ~cols:(n - !b0 - bb);
+    if keep || right > 0 then begin
+      (* The block's dense V, then T's blocks above its panels' diagonals. *)
+      let v = block_v q ~h:hb ~w:bb in
+      dense_v c ~f:a ~v ~m ~n ~c0:!b0 ~w:bb;
+      let jo = ref qr_width in
+      while !jo < bb do
+        let jb = Int.min qr_width (bb - !jo) in
+        let mark = Plan.mark c.b in
+        let g = work c ~rows:!jo ~cols:jb in
+        let x = work c ~rows:!jo ~cols:jb in
+        product c ~init:false ~neg:false ~conj_a:true
+          ~ranges:(Contract.ranges ~rows:!jo ~cols:jb ~k:hb)
+          g (tr v) (at v 0 !jo) ~rows:!jo ~cols:jb ~k:hb;
+        product c ~init:false ~neg:false x t g ~rows:!jo ~cols:jb ~k:!jo;
+        product c (at t 0 !jo) x (at t !jo !jo) ~rows:!jo ~cols:jb ~k:jb;
+        Plan.release c.b mark;
+        jo := !jo + qr_width
+      done;
+      apply_block c v t ~conj_t:true
+        (at a !b0 (!b0 + bb))
+        ~h:hb ~kb:bb ~cols:right
+    end;
     b0 := !b0 + qb
   done;
-  qr_out c ~f:(Some fv) ~q:qp ~r:rp ~m ~n ~qc;
-  let b0 = ref ((k - 1) / qb * qb) in
+  q
+
+(* x <- Q x, x m x cols, by the blocks in reverse. Under [identity], x is the
+   identity's first columns: a block leaves the columns before its first. *)
+let apply_q q x ~cols ~identity =
+  let b0 = ref ((q.k - 1) / qb * qb) in
   while !b0 >= 0 do
-    let bb = Int.min qb (k - !b0) and hb = m - !b0 in
-    let vv = vview ~h:hb ~w:bb in
-    dense_v c ~f:fv ~v:vv ~m ~n ~c0:!b0 ~w:bb;
-    apply vv (tview !b0) ~conj_t:false (at qv !b0 !b0) ~h:hb ~kb:bb
-      ~cols:(qc - !b0);
+    let bb = Int.min qb (q.k - !b0) and h = q.m - !b0 in
+    let c0 = if identity then !b0 else 0 in
+    let v = block_v q ~h ~w:bb in
+    dense_v q.c ~f:q.a ~v ~m:q.m ~n:q.n ~c0:!b0 ~w:bb;
+    apply_block q.c v (block_t q !b0) ~conj_t:false (at x !b0 c0) ~h ~kb:bb
+      ~cols:(cols - c0);
     b0 := !b0 - qb
   done
+
+(* Q and R stored: the operand copied into the workspace and factored there, Q
+   formed from the identity's columns. *)
+let qr_blocked c ~xv ~q:(qp, qv) ~r:rp ~m ~n ~qc =
+  let a = work c ~rows:m ~cols:n in
+  copy c xv a ~rows:m ~cols:n;
+  let q = factor_blocks c a ~m ~n ~keep:true in
+  qr_out c ~f:(Some a) ~q:qp ~r:rp ~m ~n ~qc;
+  apply_q q qv ~cols:qc ~identity:true
+
+(* svd's QR *)
+
+let factor ~gpu b dt ~batch a ~m ~n ~keep =
+  match fmt_of_dtype dt with
+  | None -> invalid_arg "Factor.factor: a dtype it does not compute"
+  | Some f -> factor_blocks { b; f; batch; gpu } a ~m ~n ~keep
+
+let apply q x ~cols = apply_q q x ~cols ~identity:false
 
 (* Routines *)
 
@@ -1370,7 +1419,6 @@ let qr ~gpu (xs : O.t) =
         in
         qr_panel c ~f:fv ~m ~n ~c0:0 ~w:n ~tau ~k ~qr:(qp, rp) ~qc ()
       end
-      else
-        qr_blocked c ~xv ~q:(qp, of_dst q ~rows:m ~cols:qc) ~r:rp ~m ~n ~qc ~k;
+      else qr_blocked c ~xv ~q:(qp, of_dst q ~rows:m ~cols:qc) ~r:rp ~m ~n ~qc;
       Ok (Plan.finish_some ~most:8 c.b)
     end

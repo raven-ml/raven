@@ -325,31 +325,69 @@ NX_FIELD(bd_layout, tauq, NX_SP_BDL_TAUQ);
 NX_FIELD(bd_layout, taup, NX_SP_BDL_TAUP);
 NX_FIELD(bd_layout, d, NX_SP_BDL_D);
 NX_FIELD(bd_layout, e, NX_SP_BDL_E);
-NX_FIELD(bd_layout, st, NX_SP_BDL_ST);
-NX_FIELD(bd_layout, pt, NX_SP_BDL_PT);
 NX_SIZE(bd_layout, NX_SP_BDL_WORDS);
 
 struct sp_bd_stage_words {
   device const float *a;
-  device uchar *ws;
-  long M, K, rows, cols, parts, phase, du, dm;
-  bd_layout l;
-  long first, count;
+  device float *x;
+  device int *st;
+  long rows, cols, sb, rs, cs, parts, phase, du, dk, first, count;
 };
 NX_FIELD(sp_bd_stage_words, a, NX_SP_BD_STAGE_A);
-NX_FIELD(sp_bd_stage_words, ws, NX_SP_BD_STAGE_WS);
-NX_FIELD(sp_bd_stage_words, M, NX_SP_BD_STAGE_M);
-NX_FIELD(sp_bd_stage_words, K, NX_SP_BD_STAGE_K);
+NX_FIELD(sp_bd_stage_words, x, NX_SP_BD_STAGE_X);
+NX_FIELD(sp_bd_stage_words, st, NX_SP_BD_STAGE_ST);
 NX_FIELD(sp_bd_stage_words, rows, NX_SP_BD_STAGE_ROWS);
 NX_FIELD(sp_bd_stage_words, cols, NX_SP_BD_STAGE_COLS);
+NX_FIELD(sp_bd_stage_words, sb, NX_SP_BD_STAGE_SB);
+NX_FIELD(sp_bd_stage_words, rs, NX_SP_BD_STAGE_RS);
+NX_FIELD(sp_bd_stage_words, cs, NX_SP_BD_STAGE_CS);
 NX_FIELD(sp_bd_stage_words, parts, NX_SP_BD_STAGE_PARTS);
 NX_FIELD(sp_bd_stage_words, phase, NX_SP_BD_STAGE_PHASE);
 NX_FIELD(sp_bd_stage_words, du, NX_SP_BD_STAGE_DU);
-NX_FIELD(sp_bd_stage_words, dm, NX_SP_BD_STAGE_DM);
-NX_FIELD(sp_bd_stage_words, l, NX_SP_BD_STAGE_LAYOUT);
+NX_FIELD(sp_bd_stage_words, dk, NX_SP_BD_STAGE_DK);
 NX_FIELD(sp_bd_stage_words, first, NX_SP_BD_STAGE_FIRST);
 NX_FIELD(sp_bd_stage_words, count, NX_SP_BD_STAGE_COUNT);
 NX_SIZE(sp_bd_stage_words, NX_SP_BD_STAGE_WORDS);
+
+struct sp_bd_triu_words {
+  device const float *f;
+  device float *x;
+  long M, K, sb, rs, cs, parts, du, dk, first, count;
+};
+NX_FIELD(sp_bd_triu_words, f, NX_SP_BD_TRIU_F);
+NX_FIELD(sp_bd_triu_words, x, NX_SP_BD_TRIU_X);
+NX_FIELD(sp_bd_triu_words, M, NX_SP_BD_TRIU_M);
+NX_FIELD(sp_bd_triu_words, K, NX_SP_BD_TRIU_K);
+NX_FIELD(sp_bd_triu_words, sb, NX_SP_BD_TRIU_SB);
+NX_FIELD(sp_bd_triu_words, rs, NX_SP_BD_TRIU_RS);
+NX_FIELD(sp_bd_triu_words, cs, NX_SP_BD_TRIU_CS);
+NX_FIELD(sp_bd_triu_words, parts, NX_SP_BD_TRIU_PARTS);
+NX_FIELD(sp_bd_triu_words, du, NX_SP_BD_TRIU_DU);
+NX_FIELD(sp_bd_triu_words, dk, NX_SP_BD_TRIU_DK);
+NX_FIELD(sp_bd_triu_words, first, NX_SP_BD_TRIU_FIRST);
+NX_FIELD(sp_bd_triu_words, count, NX_SP_BD_TRIU_COUNT);
+NX_SIZE(sp_bd_triu_words, NX_SP_BD_TRIU_WORDS);
+
+struct sp_bd_lift_words {
+  device const float *z, *s;
+  device float *x;
+  long K, rows, cols, sb, rs, cs, parts, du, dc, first, count;
+};
+NX_FIELD(sp_bd_lift_words, z, NX_SP_BD_LIFT_Z);
+NX_FIELD(sp_bd_lift_words, s, NX_SP_BD_LIFT_S);
+NX_FIELD(sp_bd_lift_words, x, NX_SP_BD_LIFT_X);
+NX_FIELD(sp_bd_lift_words, K, NX_SP_BD_LIFT_K);
+NX_FIELD(sp_bd_lift_words, rows, NX_SP_BD_LIFT_ROWS);
+NX_FIELD(sp_bd_lift_words, cols, NX_SP_BD_LIFT_COLS);
+NX_FIELD(sp_bd_lift_words, sb, NX_SP_BD_LIFT_SB);
+NX_FIELD(sp_bd_lift_words, rs, NX_SP_BD_LIFT_RS);
+NX_FIELD(sp_bd_lift_words, cs, NX_SP_BD_LIFT_CS);
+NX_FIELD(sp_bd_lift_words, parts, NX_SP_BD_LIFT_PARTS);
+NX_FIELD(sp_bd_lift_words, du, NX_SP_BD_LIFT_DU);
+NX_FIELD(sp_bd_lift_words, dc, NX_SP_BD_LIFT_DC);
+NX_FIELD(sp_bd_lift_words, first, NX_SP_BD_LIFT_FIRST);
+NX_FIELD(sp_bd_lift_words, count, NX_SP_BD_LIFT_COUNT);
+NX_SIZE(sp_bd_lift_words, NX_SP_BD_LIFT_WORDS);
 
 struct sp_bd_col_words {
   device uchar *ws;
@@ -366,26 +404,6 @@ NX_FIELD(sp_bd_col_words, l, NX_SP_BD_COL_LAYOUT);
 NX_FIELD(sp_bd_col_words, first, NX_SP_BD_COL_FIRST);
 NX_FIELD(sp_bd_col_words, count, NX_SP_BD_COL_COUNT);
 NX_SIZE(sp_bd_col_words, NX_SP_BD_COL_WORDS);
-
-struct sp_bd_chunk_words {
-  device uchar *ws;
-  long M, K, c, parts, phase, chunks, dchunks, dcols;
-  bd_layout l;
-  long first, count;
-};
-NX_FIELD(sp_bd_chunk_words, ws, NX_SP_BD_CHUNK_WS);
-NX_FIELD(sp_bd_chunk_words, M, NX_SP_BD_CHUNK_M);
-NX_FIELD(sp_bd_chunk_words, K, NX_SP_BD_CHUNK_K);
-NX_FIELD(sp_bd_chunk_words, c, NX_SP_BD_CHUNK_C);
-NX_FIELD(sp_bd_chunk_words, parts, NX_SP_BD_CHUNK_PARTS);
-NX_FIELD(sp_bd_chunk_words, phase, NX_SP_BD_CHUNK_PHASE);
-NX_FIELD(sp_bd_chunk_words, chunks, NX_SP_BD_CHUNK_CHUNKS);
-NX_FIELD(sp_bd_chunk_words, dchunks, NX_SP_BD_CHUNK_DCHUNKS);
-NX_FIELD(sp_bd_chunk_words, dcols, NX_SP_BD_CHUNK_DCOLS);
-NX_FIELD(sp_bd_chunk_words, l, NX_SP_BD_CHUNK_LAYOUT);
-NX_FIELD(sp_bd_chunk_words, first, NX_SP_BD_CHUNK_FIRST);
-NX_FIELD(sp_bd_chunk_words, count, NX_SP_BD_CHUNK_COUNT);
-NX_SIZE(sp_bd_chunk_words, NX_SP_BD_CHUNK_WORDS);
 
 struct sp_bd_tgk_words {
   device uchar *ws;
@@ -404,18 +422,17 @@ NX_FIELD(sp_bd_tgk_words, count, NX_SP_BD_TGK_COUNT);
 NX_SIZE(sp_bd_tgk_words, NX_SP_BD_TGK_WORDS);
 
 struct sp_bd_values_words {
-  device uchar *ws;
   device const float *lam;
+  device const int *st;
   device float *s;
-  long K;
-  bd_layout l;
-  long first, count;
+  long K, at, step, first, count;
 };
-NX_FIELD(sp_bd_values_words, ws, NX_SP_BD_VALUES_WS);
 NX_FIELD(sp_bd_values_words, lam, NX_SP_BD_VALUES_LAM);
+NX_FIELD(sp_bd_values_words, st, NX_SP_BD_VALUES_ST);
 NX_FIELD(sp_bd_values_words, s, NX_SP_BD_VALUES_S);
 NX_FIELD(sp_bd_values_words, K, NX_SP_BD_VALUES_K);
-NX_FIELD(sp_bd_values_words, l, NX_SP_BD_VALUES_LAYOUT);
+NX_FIELD(sp_bd_values_words, at, NX_SP_BD_VALUES_AT);
+NX_FIELD(sp_bd_values_words, step, NX_SP_BD_VALUES_STEP);
 NX_FIELD(sp_bd_values_words, first, NX_SP_BD_VALUES_FIRST);
 NX_FIELD(sp_bd_values_words, count, NX_SP_BD_VALUES_COUNT);
 NX_SIZE(sp_bd_values_words, NX_SP_BD_VALUES_WORDS);
@@ -651,9 +668,19 @@ NX_KERNEL(NX_SP_THREADS) void sp_eye(SP_ARGS(sp_eye_words)) {
 }
 
 NX_KERNEL(NX_SP_THREADS) void sp_bd_stage(SP_ARGS(sp_bd_stage_words)) {
-  sp::bd_stage(SP_GRP, SP_UNITS, w.a, w.ws, w.M, int(w.K), w.rows, w.cols,
-               int(w.parts), int(w.phase), ulong(w.du), ulong(w.dm), w.l,
+  sp::bd_stage(SP_GRP, SP_UNITS, w.a, w.x, w.st, w.rows, w.cols, w.sb, w.rs,
+               w.cs, int(w.parts), int(w.phase), ulong(w.du), ulong(w.dk),
                w.first, w.count);
+}
+
+NX_KERNEL(NX_SP_THREADS) void sp_bd_triu(SP_ARGS(sp_bd_triu_words)) {
+  sp::bd_triu(SP_GRP, SP_UNITS, w.f, w.x, w.M, w.K, w.sb, w.rs, w.cs,
+              int(w.parts), ulong(w.du), ulong(w.dk), w.first, w.count);
+}
+
+NX_KERNEL(NX_SP_THREADS) void sp_bd_lift(SP_ARGS(sp_bd_lift_words)) {
+  sp::bd_lift(SP_GRP, SP_UNITS, w.z, w.s, w.x, w.K, w.rows, w.cols, w.sb, w.rs,
+              w.cs, int(w.parts), ulong(w.du), ulong(w.dc), w.first, w.count);
 }
 
 #define SP_COL w.ws, w.M, int(w.K), int(w.c), w.l, w.first, w.count
@@ -674,42 +701,6 @@ NX_KERNEL(NX_SP_THREADS) void sp_bd_wh(SP_ARGS(sp_bd_col_words)) {
   else
     sp::bd_wh<sp::cf>(SP_GRP, SP_UNITS, (threadgroup float *)lds, SP_COL);
 }
-
-/* The steps of a column past a chunk, at the format [parts] names. */
-#define SP_BOTH(f, ...)                                                       \
-  if (w.parts == 1)                                                           \
-    sp::f<float>(__VA_ARGS__);                                                \
-  else                                                                        \
-    sp::f<sp::cf>(__VA_ARGS__)
-#define SP_SH (threadgroup float *)lds
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_lsum(SP_ARGS(sp_bd_chunk_words)) {
-  SP_BOTH(bd_lsum, SP_GRP, SP_UNITS, SP_SH, w.ws, w.M, int(w.c), int(w.phase),
-          w.chunks, ulong(w.dchunks), w.l, w.first, w.count);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_lfin(SP_ARGS(sp_bd_chunk_words)) {
-  SP_BOTH(bd_lfin, SP_GRP, SP_UNITS, SP_SH, w.ws, w.M, int(w.c), int(w.phase),
-          w.chunks, w.l, w.first, w.count);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_lscale(SP_ARGS(sp_bd_chunk_words)) {
-  SP_BOTH(bd_lscale, SP_GRP, SP_UNITS, w.ws, w.M, int(w.c), w.chunks,
-          ulong(w.dchunks), w.l, w.first, w.count);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_whc(SP_ARGS(sp_bd_chunk_words)) {
-  SP_BOTH(bd_whc, SP_GRP, SP_UNITS, SP_SH, w.ws, w.M, int(w.K), int(w.c),
-          w.chunks, ulong(w.dchunks), ulong(w.dcols), w.l, w.first, w.count);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_whfin(SP_ARGS(sp_bd_chunk_words)) {
-  SP_BOTH(bd_whfin, SP_GRP, SP_UNITS, SP_SH, w.ws, int(w.K), int(w.c),
-          w.chunks, ulong(w.dcols), w.l, w.first, w.count);
-}
-
-#undef SP_SH
-#undef SP_BOTH
 
 NX_KERNEL(NX_SP_THREADS) void sp_bd_updl(SP_ARGS(sp_bd_col_words)) {
   if (w.parts == 1)
@@ -748,7 +739,7 @@ NX_KERNEL(NX_SP_THREADS) void sp_bd_tgk(SP_ARGS(sp_bd_tgk_words)) {
 }
 
 NX_KERNEL(NX_SP_THREADS) void sp_bd_values(SP_ARGS(sp_bd_values_words)) {
-  sp::bd_values(SP_GRP, SP_UNITS, w.ws, int(w.K), w.lam, w.s, w.l, w.first,
+  sp::bd_values(SP_GRP, SP_UNITS, w.lam, w.st, w.s, w.K, w.at, w.step, w.first,
                 w.count);
 }
 

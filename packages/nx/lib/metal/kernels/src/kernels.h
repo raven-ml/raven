@@ -2964,14 +2964,11 @@ enum {
   X(sp_tri_bisect, NX_FAMILY_SPECTRAL, NX_SP_HALF, NX_SP_TRI_BISECT_WORDS)    \
   X(sp_eye, NX_FAMILY_SPECTRAL, NX_SP_THREADS, NX_SP_EYE_WORDS)               \
   X(sp_bd_stage, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_STAGE_WORDS)          \
+  X(sp_bd_triu, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_TRIU_WORDS)            \
+  X(sp_bd_lift, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_LIFT_WORDS)            \
   X(sp_bd_left_f32, NX_FAMILY_SVD_F32, NX_SP_THREADS, NX_SP_BD_COL_WORDS)     \
   X(sp_bd_left_c64, NX_FAMILY_SVD_C64, NX_SP_THREADS, NX_SP_BD_COL_WORDS)     \
   X(sp_bd_wh, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_COL_WORDS)               \
-  X(sp_bd_lsum, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_CHUNK_WORDS)           \
-  X(sp_bd_lfin, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_CHUNK_WORDS)           \
-  X(sp_bd_lscale, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_CHUNK_WORDS)         \
-  X(sp_bd_whc, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_CHUNK_WORDS)            \
-  X(sp_bd_whfin, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_CHUNK_WORDS)          \
   X(sp_bd_updl, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_COL_WORDS)             \
   X(sp_bd_right_f32, NX_FAMILY_SVD_F32, NX_SP_THREADS, NX_SP_BD_COL_WORDS)    \
   X(sp_bd_right_c64, NX_FAMILY_SVD_C64, NX_SP_THREADS, NX_SP_BD_COL_WORDS)    \
@@ -3366,8 +3363,8 @@ enum {
 };
 
 /* A large svd's workspace layout, words of each bd step's parameters:
-   the bytes of a matrix's workspace and the byte offsets of its arrays,
-   [pt]'s the partials of a column past a chunk. */
+   the bytes of a matrix's workspace and the byte offsets of its
+   arrays. */
 enum {
   NX_SP_BDL_PER,
   NX_SP_BDL_G,
@@ -3376,22 +3373,17 @@ enum {
   NX_SP_BDL_TAUP,
   NX_SP_BDL_D,
   NX_SP_BDL_E,
-  NX_SP_BDL_ST,
-  NX_SP_BDL_PT,
   NX_SP_BDL_WORDS,
 };
 
-/* A large svd's state words a matrix, at the layout's [st]. */
+/* An svd's stage's words a matrix past the small path: whether it is
+   finite, the exponent its elements were scaled by, and the stage's
+   scan. */
 enum {
   NX_SP_ST_OK,
   NX_SP_ST_EX,
   NX_SP_ST_BAD,
   NX_SP_ST_BIG,
-  NX_SP_ST_SCALED,
-  NX_SP_ST_KNT,
-  NX_SP_ST_SCRE,
-  NX_SP_ST_SCIM,
-  NX_SP_ST_XBIG,
   NX_SP_ST_WORDS,
 };
 
@@ -3399,25 +3391,67 @@ enum {
    reads. */
 enum { NX_SP_SCAN_RUN = 256 };
 
-/* sp_bd_stage: g of the m x n matrices at [a], M x K, in phase [phase]:
-   0 a thread a matrix, 1 a thread a run of NX_SP_SCAN_RUN floats, 2 a
-   thread an element; [du] the divisor (divide) of the phase's units a
-   matrix, and [dm] M's. */
+/* sp_bd_stage: S, a or aᵀ where a is wide, M x K, of the m x n matrices
+   at [a], scaled, into [x], element (i, j) of matrix b at b sb + i rs +
+   j cs, and each matrix's NX_SP_ST_WORDS into [st], in phase [phase]: 0 a
+   thread a matrix, 1 a thread a run of NX_SP_SCAN_RUN floats, 2 a thread
+   an element; [du] the divisor (divide) of the phase's units a matrix,
+   and [dk] K's. */
 enum {
   NX_SP_BD_STAGE_A,
-  NX_SP_BD_STAGE_WS,
-  NX_SP_BD_STAGE_M,
-  NX_SP_BD_STAGE_K,
+  NX_SP_BD_STAGE_X,
+  NX_SP_BD_STAGE_ST,
   NX_SP_BD_STAGE_ROWS,
   NX_SP_BD_STAGE_COLS,
+  NX_SP_BD_STAGE_SB,
+  NX_SP_BD_STAGE_RS,
+  NX_SP_BD_STAGE_CS,
   NX_SP_BD_STAGE_PARTS,
   NX_SP_BD_STAGE_PHASE,
   NX_SP_BD_STAGE_DU,
-  NX_SP_BD_STAGE_DM,
-  NX_SP_BD_STAGE_LAYOUT,
-  NX_SP_BD_STAGE_FIRST = NX_SP_BD_STAGE_LAYOUT + NX_SP_BDL_WORDS,
+  NX_SP_BD_STAGE_DK,
+  NX_SP_BD_STAGE_FIRST,
   NX_SP_BD_STAGE_COUNT,
   NX_SP_BD_STAGE_WORDS,
+};
+
+/* sp_bd_triu: the K x K upper triangle of the M x K matrices at [f] into
+   [x], placed as the stage's S. */
+enum {
+  NX_SP_BD_TRIU_F,
+  NX_SP_BD_TRIU_X,
+  NX_SP_BD_TRIU_M,
+  NX_SP_BD_TRIU_K,
+  NX_SP_BD_TRIU_SB,
+  NX_SP_BD_TRIU_RS,
+  NX_SP_BD_TRIU_CS,
+  NX_SP_BD_TRIU_PARTS,
+  NX_SP_BD_TRIU_DU,
+  NX_SP_BD_TRIU_DK,
+  NX_SP_BD_TRIU_FIRST,
+  NX_SP_BD_TRIU_COUNT,
+  NX_SP_BD_TRIU_WORDS,
+};
+
+/* sp_bd_lift: the K x K matrices at [z], bordered by the identity to
+   [rows] x [cols], into [x], placed as the stage's S; NaN where the
+   matrix's first value in [s] is. */
+enum {
+  NX_SP_BD_LIFT_Z,
+  NX_SP_BD_LIFT_S,
+  NX_SP_BD_LIFT_X,
+  NX_SP_BD_LIFT_K,
+  NX_SP_BD_LIFT_ROWS,
+  NX_SP_BD_LIFT_COLS,
+  NX_SP_BD_LIFT_SB,
+  NX_SP_BD_LIFT_RS,
+  NX_SP_BD_LIFT_CS,
+  NX_SP_BD_LIFT_PARTS,
+  NX_SP_BD_LIFT_DU,
+  NX_SP_BD_LIFT_DC,
+  NX_SP_BD_LIFT_FIRST,
+  NX_SP_BD_LIFT_COUNT,
+  NX_SP_BD_LIFT_WORDS,
 };
 
 /* sp_bd_left, sp_bd_wh, sp_bd_updl, sp_bd_right, sp_bd_wn, sp_bd_updr:
@@ -3436,32 +3470,6 @@ enum {
   NX_SP_BD_COL_WORDS,
 };
 
-/* The rows of a chunk: a column's sums past it are taken in chunks of
-   it, combined in chunk order. */
-enum { NX_SP_BD_CHUNK = 65536 };
-
-/* sp_bd_lsum, sp_bd_lfin, sp_bd_lscale, sp_bd_whc, sp_bd_whfin: the
-   steps of column [c] past a chunk, in [phase] (lsum and lfin); [chunks]
-   the column's chunks, [dchunks] their divisor (divide), [dcols] the
-   divisor of the K − c − 1 columns past c. lsum, lscale and whc take a
-   group a chunk, lfin a group a matrix, whfin a group a column, each
-   NX_SP_SHARED bytes of threadgroup memory. */
-enum {
-  NX_SP_BD_CHUNK_WS,
-  NX_SP_BD_CHUNK_M,
-  NX_SP_BD_CHUNK_K,
-  NX_SP_BD_CHUNK_C,
-  NX_SP_BD_CHUNK_PARTS,
-  NX_SP_BD_CHUNK_PHASE,
-  NX_SP_BD_CHUNK_CHUNKS,
-  NX_SP_BD_CHUNK_DCHUNKS,
-  NX_SP_BD_CHUNK_DCOLS,
-  NX_SP_BD_CHUNK_LAYOUT,
-  NX_SP_BD_CHUNK_FIRST = NX_SP_BD_CHUNK_LAYOUT + NX_SP_BDL_WORDS,
-  NX_SP_BD_CHUNK_COUNT,
-  NX_SP_BD_CHUNK_WORDS,
-};
-
 /* sp_bd_tgk: B's Golub-Kahan tridiagonal into [dt] and [et], 2K floats a
    matrix each. */
 enum {
@@ -3475,15 +3483,16 @@ enum {
   NX_SP_BD_TGK_WORDS,
 };
 
-/* sp_bd_values: s from the tridiagonal's eigenvalues [lam], K a
-   matrix. */
+/* sp_bd_values: s from [lam], K a matrix, s_j its element [at] + j
+   [step], and the stage's [st]. */
 enum {
-  NX_SP_BD_VALUES_WS,
   NX_SP_BD_VALUES_LAM,
+  NX_SP_BD_VALUES_ST,
   NX_SP_BD_VALUES_S,
   NX_SP_BD_VALUES_K,
-  NX_SP_BD_VALUES_LAYOUT,
-  NX_SP_BD_VALUES_FIRST = NX_SP_BD_VALUES_LAYOUT + NX_SP_BDL_WORDS,
+  NX_SP_BD_VALUES_AT,
+  NX_SP_BD_VALUES_STEP,
+  NX_SP_BD_VALUES_FIRST,
   NX_SP_BD_VALUES_COUNT,
   NX_SP_BD_VALUES_WORDS,
 };

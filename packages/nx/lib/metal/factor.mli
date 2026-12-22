@@ -41,6 +41,54 @@ val solve_triangular :
 (** [solve_triangular ~gpu t ~adjoint ~unit_diagonal xs] plans
     {!Nx_kernel.S.solve_triangular}. *)
 
+(** {1:svd The QR an svd takes first} *)
+
+exception Decline
+(** Raised by a planner below for a step that finds no launches: its call
+    declines. *)
+
+(** The memory a view lies in: the buffer of the call's operand [k]
+    ({!Operands}) from its first byte, or the workspace from a byte, a piece
+    {!Plan.take} gave. *)
+type mem = Op of int | Work of int
+
+type view = { mem : mem; off : int; sb : int; rs : int; cs : int }
+(** Matrices of [mem]: element [(i, j)] of matrix [z] at
+    [off + z sb + i rs + j cs], in elements. *)
+
+type reflectors
+(** Householder reflectors whose product is the unitary factor of a QR. *)
+
+val factor :
+  gpu:Plan.gpu ->
+  Plan.builder ->
+  Nx_array.Dtype.any ->
+  batch:int ->
+  view ->
+  m:int ->
+  n:int ->
+  keep:bool ->
+  reflectors
+(** [factor ~gpu b dt ~batch a ~m ~n ~keep] plans into [b] the QR, in place, of
+    the [batch] matrices [a] of [dt], [m] x [n] with [m >= n >= 1], one after
+    another and row-major: their upper triangles then hold R. With [keep] the
+    reflectors serve {!apply}; without, R alone is of use. They hold pieces of
+    [b]'s workspace, [n + w (m + w ⌈n / 128⌉)] elements a matrix,
+    [w = min(n, 128)], and τ's [n] alone without [keep] where [n <= 32]; the
+    steps take [2 n w] more, their products' copies and sums aside, and give
+    them back.
+
+    Raises [Invalid_argument] if [dt] is neither [float32] nor [complex64], and
+    {!Decline}. *)
+
+val apply : reflectors -> view -> cols:int -> unit
+(** [apply q x ~cols] plans [x <- Q x] for the matrices [x] of [m] x [cols], of
+    any strides, into the builder [q] was planned into. It takes
+    [2 cols min(n, 128)] elements a matrix and gives them back, its products'
+    copies aside.
+
+    Raises {!Decline}. *)
+
 (**/**)
 
 val bound_lu : rows:int option -> unit
