@@ -306,46 +306,45 @@ let rewrite_lines f lines =
    sink. *)
 
 let is_loop u = match op u with Op.End | Op.Backedge -> true | _ -> false
-let union d0 d1 = d0 @ List.filter (fun x -> not (List.memq x d0)) d1
 
 let rec pairs = function
   | x :: (y :: _ as rest) -> (x, y) :: pairs rest
   | _ -> []
 
 let add_control_flow sink =
-  (* Each node's ranges and loops, in the order they are met, a range or a loop
-     itself last; and each loop or sink with its children, the loops not yet
-     nested that it depends on and whose range they depend on. *)
-  let deps = Tbl.create 256 and nested = Tbl.create 64 and families = ref [] in
-  let visit u =
-    let d =
-      List.fold_left
-        (fun d s -> union d (Tbl.find deps s))
-        [] (src_without_body u)
-    in
-    if is_loop u || op u = Op.Sink then begin
-      let inside x = op u = Op.Sink || List.memq (nth u 1) (Tbl.find deps x) in
-      let children =
-        List.filter
-          (fun x -> is_loop x && (not (Tbl.mem nested x)) && inside x)
-          d
-      in
-      List.iter (fun x -> Tbl.replace nested x ()) children;
-      families := (u, children) :: !families
-    end;
-    let own = op u = Op.Range || is_loop u in
-    Tbl.replace deps u (if own then d @ [ u ] else d)
+  let nodes = toposort ~calls:Skip sink in
+  let loops = List.filter is_loop nodes in
+  (* The loops that run inside each range, in the order they are met. *)
+  let inside = Tbl.create 64 in
+  let enter x =
+    List.iter (fun r -> Tbl.push inside r x) (Nodes.to_list (ranges x))
   in
-  List.iter visit (toposort ~calls:Skip sink);
-  let subs = ref [] in
-  (* A loop's children run one after another, those that depend on fewer of
-     their siblings first, the first inside the loop's range. The ordering
-     dependency goes on the range's bound, wrapped in an AFTER, so that a range
-     keeps one source. *)
-  let chain (parent, children) =
+  List.iter enter (List.rev loops);
+  (* The loops each node is or depends on, as a set of bits. *)
+  let bits = Tbl.create 64 and before = Tbl.create 256 in
+  List.iteri (fun i x -> Tbl.replace bits x Bigint.(shift_left one i)) loops;
+  let bit u = Option.value (Tbl.find_opt bits u) ~default:Bigint.zero in
+  let union f = List.fold_left (fun set u -> Bigint.logor set (f u)) in
+  let visit u =
+    let set = union (Tbl.find before) (bit u) (src_without_body u) in
+    Tbl.replace before u set
+  in
+  List.iter visit nodes;
+  let nested = Tbl.create 64 and subs = ref [] in
+  (* A loop's or the sink's children run one after another, those that depend on
+     fewer of their siblings first, the first inside the loop's range. The
+     ordering dependency goes on the range's bound, wrapped in an AFTER, so that
+     a range keeps one source. *)
+  let chain parent =
+    let is_sink = op parent = Op.Sink in
+    let children =
+      (if is_sink then loops else Tbl.listed inside (nth parent 1))
+      |> List.filter (fun x -> not (Tbl.mem nested x))
+    in
+    List.iter (fun x -> Tbl.replace nested x ()) children;
+    let family = union bit Bigint.zero children in
     let siblings_before x =
-      List.length
-        (List.filter (fun u -> List.memq u (Tbl.find deps x)) children)
+      Bigint.(popcount (logand (Tbl.find before x) family))
     in
     let order =
       List.map (fun x -> (siblings_before x, x)) children
@@ -354,18 +353,16 @@ let add_control_flow sink =
     in
     let after_previous (x, y) =
       let r = nth y 1 in
-      if List.memq r (Tbl.find deps x) then
+      if Nodes.mem r (ranges x) || (is_loop x && nth x 1 == r) then
         invalid_arg
           (Printf.sprintf "range %s would run after a loop that depends on it"
              (range_str r));
       subs := (r, replace ~src:[ after (nth r 0) [ x ] ] r) :: !subs
     in
-    let sequence =
-      if op parent = Op.Sink then order else nth parent 1 :: order
-    in
-    List.iter after_previous (pairs sequence)
+    List.iter after_previous
+      (pairs (if is_sink then order else nth parent 1 :: order))
   in
-  List.iter chain (List.rev !families);
+  List.iter chain (loops @ [ sink ]);
   substitute ~calls:Skip ~pass:Fixed_point sink (List.rev !subs)
 
 (* Splitting ends *)

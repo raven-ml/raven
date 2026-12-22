@@ -413,6 +413,62 @@ let pm_split_ends =
           equal (list Uops.uop) (closed k) (closed (split k)));
     ]
 
+(* The pass by what each node depends on: a loop's children are the loops not
+   yet nested that it depends on and that depend on its range. *)
+let chained_by_dependences sink =
+  let deps = Ops.Tbl.create 256 and nested = Ops.Tbl.create 64 in
+  let subs = ref [] in
+  let depends x u = List.memq u (Ops.Tbl.find deps x) in
+  let after (x, y) =
+    let r = Ops.nth y 1 in
+    let bound = Ops.after (Ops.nth r 0) [ x ] in
+    subs := (r, Ops.replace ~src:[ bound ] r) :: !subs
+  in
+  let visit u =
+    let of_source s = Ops.Tbl.find deps s in
+    let before =
+      List.concat_map of_source (Ops.src_without_body u)
+      |> List.fold_left (fun d x -> if List.memq x d then d else x :: d) []
+      |> List.rev
+    in
+    let is_sink = Ops.op u = Op.Sink in
+    if is_end u || is_sink then begin
+      let is_child x =
+        is_end x
+        && (not (Ops.Tbl.mem nested x))
+        && (is_sink || depends x (Ops.nth u 1))
+      in
+      let children = List.filter is_child before in
+      List.iter (fun x -> Ops.Tbl.replace nested x ()) children;
+      let siblings x = List.length (List.filter (depends x) children) in
+      let order =
+        List.stable_sort
+          (fun x y -> Int.compare (siblings x) (siblings y))
+          children
+      in
+      let first = if is_sink then order else Ops.nth u 1 :: order in
+      if first <> [] then
+        List.iter after
+          (List.combine
+             (List.take (List.length first - 1) first)
+             (List.tl first))
+    end;
+    let own = is_end u || Ops.op u = Op.Range in
+    Ops.Tbl.replace deps u (if own then before @ [ u ] else before)
+  in
+  List.iter visit (Ops.toposort ~calls:Skip sink);
+  Ops.substitute ~calls:Skip ~pass:Fixed_point sink (List.rev !subs)
+
+(* Two ends of one range. *)
+let twice_ended () =
+  let r = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+  let ended slot =
+    Ops.end_
+      (Ops.store (Ops.index (fbuf slot) [ r ]) (Ops.float ~dtype:Float32 1.))
+      [ r ]
+  in
+  Ops.sink [ ended 1; ended 2 ]
+
 let add_control_flow =
   group "add_control_flow"
     [
@@ -426,6 +482,15 @@ let add_control_flow =
         (fun () ->
           rejects (fun () ->
               Linearizer.add_control_flow (Golden.sink "cyclic.golden")));
+      test "a range that two ends close is rejected by name" (fun () ->
+          raises_match
+            (Exn.invalid_arg ~sub:"would run after a loop that depends on it")
+            (fun () -> Linearizer.add_control_flow (twice_ended ())));
+      prop "chains loops as their dependences do" ~examples:unsplit_kernels
+        kernels_gen (fun k ->
+          let k = split k in
+          equal Uops.uop (chained_by_dependences k)
+            (Linearizer.add_control_flow k));
     ]
 
 (* What runs in a branch of instructions, the range bounded by a jump, beside
