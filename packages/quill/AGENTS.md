@@ -24,6 +24,7 @@ its first cell declares.
   that layout by hand; a change to it changes them too. They leave out the
   rule that globs the installed `.cmi` files: the libraries they link are
   built in this workspace, whose interfaces dune writes before it links.
+  They keep `-g`, which a cached runner's other two programs drop for size.
 - A library a test links is a `:with-test` dependency of package `quill`
   in `dune-project` (nx, norn, hugin, talon today).
 - The math font, `lib/html/fonts/math-400.woff2`, and

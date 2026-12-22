@@ -1960,6 +1960,10 @@ translates pandas code into talon.
 
 ### Quill
 
+- A runner that `quill` keeps under `~/.cache/quill/runners` takes 59 MB where it
+  took 194, for a notebook that declares nx and hugin. Each runner is built anew
+  once, in a new folder; the folders from before can be deleted.
+
 Notebooks that are Markdown pages.
 
 We rewrote `quill` for beta1 around the notebook file. A notebook is a

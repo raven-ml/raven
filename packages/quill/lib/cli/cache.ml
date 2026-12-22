@@ -53,6 +53,9 @@ let substitute vars template =
    the path when compiling so a shared cache cannot give the runner another
    installation's .cmt.
 
+   runner_env and runner_full are linked for the imports they record and never
+   run, so they drop -g: debug information is most of a bytecode program.
+
    runner_data.c also depends on the .cmi files of the installed directories its
    generator reads, which runner_deps.sexp globs: a library whose archive is
    installed before the .cmi of a module it gained changes neither executable
@@ -72,6 +75,7 @@ let template =
 (executable
  (name runner_env)
  (modules runner_env)
+ (ocamlc_flags (:standard \ -g))
  (modes byte)
  (link_flags (:standard -linkall))
  (libraries quill${plain}))
@@ -80,7 +84,7 @@ let template =
  (name runner_full)
  (modules runner_full)
  (ocamlc_flags
-  (:standard
+  ((:standard \ -g)
    -set-runtime-default
    standard_library_default=%{ocaml-config:standard_library}))
  (modes byte)
@@ -134,6 +138,10 @@ let stanzas libraries =
 (* The project *)
 
 let dune_project = ("dune-project", "(lang dune 3.21)\n")
+
+(* The one target a run needs. dune's default target would also link
+   self-contained programs of the two import lists. *)
+let target = "runner.bc.exe"
 
 (* The project's files, by path. *)
 let files libraries = [ dune_project; ("dune", stanzas libraries) ]
@@ -402,7 +410,7 @@ let first_build ~check dir libraries =
   Printf.eprintf "quill: building the runner for %s, kept in %s\n%!"
     (declaration libraries) dir;
   write_files dir (files libraries);
-  let* ok, _ = dune ~check ~show:true dir [ "build" ] in
+  let* ok, _ = dune ~check ~show:true dir [ "build"; "./" ^ target ] in
   if not ok then
     Error
       (Printf.sprintf "the runner for %s did not build" (declaration libraries))
@@ -411,7 +419,7 @@ let first_build ~check dir libraries =
 (* Later builds are silent unless they fail: dune does nothing unless an
    installed library changed. *)
 let build ~check dir libraries =
-  let* ok, out = dune ~check ~show:false dir [ "build" ] in
+  let* ok, out = dune ~check ~show:false dir [ "build"; "./" ^ target ] in
   if ok then Ok ()
   else
     Error
@@ -445,8 +453,7 @@ let runner ~check ~rebuild libraries =
           forget ();
           raise e
   with
-  | result ->
-      Result.map (fun () -> dir / "_build" / "default" / "runner.bc.exe") result
+  | result -> Result.map (fun () -> dir / "_build" / "default" / target) result
   | exception Sys_error e ->
       Error (Printf.sprintf "the runner cache %s: %s" cache e)
   | exception Unix.Unix_error (e, _, path) ->
