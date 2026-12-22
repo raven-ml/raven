@@ -5,7 +5,7 @@
 
 /* eigh past the small path: a = Q T Qᴴ with T real tridiagonal, as
    LAPACK's blocked xHETRD computes it (lower), then T's eigensystem
-   (sp_stedc.h), then v = Q Z by the reflectors' blocks (xUNMTR's xLARFB).
+   (sp_stedc.h), then v = Q Z by the reflectors' blocks (factor.ml).
 
    The reduction takes panels of NB columns. For each column c of a
    panel, td_step (one group a matrix) brings the column up to date with
@@ -31,11 +31,10 @@ namespace sp {
 
 #define NB NX_SP_TNB
 
-/* Workspace a matrix, [per] bytes apart: A (n²), W (n x NB), Vc
-   (n x NB, row-major), T and G (NB²), τ (n); d, e (float); flags ok and
-   the scale's exponent. */
+/* Workspace a matrix, [per] bytes apart: A (n²), W (n x NB), τ (n); d, e
+   (float); flags ok and the scale's exponent. */
 template <class T> struct td_ws {
-  device T *a, *w, *vc, *t, *g, *tau;
+  device T *a, *w, *tau;
   device float *d, *e;
   device int *ok, *ex;
   device metal::atomic_uint *scan;
@@ -51,10 +50,7 @@ static inline td_ws<T> td_of(device uchar *base, long b, int n, ulong per,
   device uchar *p = base + ulong(b) * per;
   ws.a = (device T *)p;
   ws.w = (device T *)(p += nn * tb);
-  ws.vc = (device T *)(p += ulong(n) * NB * tb);
-  ws.t = (device T *)(p += ulong(n) * NB * tb);
-  ws.g = (device T *)(p += NB * NB * tb);
-  ws.tau = (device T *)(p += NB * NB * tb);
+  ws.tau = (device T *)(p += ulong(n) * NB * tb);
   ws.d = (device float *)(p + ulong(n) * tb);
   ws.e = ws.d + n;
   ws.ok = (device int *)(ws.e + n);
@@ -243,28 +239,6 @@ static inline void td_diag(grp g, long gx, long ngx, device uchar *wsp, int n,
     const int c = int(split(b, n, small));
     const td_ws<float> ws = td_of<float>(wsp, b, n, per, P * sizeof(float));
     ws.d[c] = ws.a[(c + ulong(c) * n) * P];
-  }
-}
-
-/* Vc (row-major (n − j0 − 1) x nbk) the panel's reflectors, zeros above
-   their units; then G = Vcᴴ Vc runs as a product, then larft
-   (sp_block.h). A thread an element of the matrices' Vc. */
-static inline void td_vcopy(grp g, long gx, long ngx, device uchar *wsp, int n,
-                            int j0, int nbk, int P, ulong per, long first,
-                            long count) {
-  const int m = n - j0 - 1;
-  const long els = long(m) * nbk;
-  const bool small = is_small(count);
-  for (long x = first + gx * g.nthr + g.tid; x < count; x += ngx * g.nthr) {
-    long b = x;
-    const int k = int(split(b, els, small));
-    long row = k;
-    const int p = int(split(row, nbk, small)), r = j0 + 1 + int(row);
-    const td_ws<float> ws = td_of<float>(wsp, b, n, per, P * sizeof(float));
-    const int c = j0 + p;
-    for (int q = 0; q < P; q++)
-      ws.vc[ulong(k) * P + q] =
-          r < c + 1 ? 0.0f : ws.a[(r + ulong(c) * n) * P + q];
   }
 }
 

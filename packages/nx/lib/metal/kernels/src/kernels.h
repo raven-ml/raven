@@ -2927,7 +2927,6 @@ enum {
   X(sp_td_step_c64, NX_FAMILY_EIGH_C64, NX_SP_THREADS, NX_SP_TD_STEP_WORDS)   \
   X(sp_td_hemv, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_TD_HEMV_WORDS)           \
   X(sp_td_diag, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_TD_DIAG_WORDS)           \
-  X(sp_td_vcopy, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_TD_VCOPY_WORDS)         \
   X(sp_td_zinit, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_TD_ZINIT_WORDS)         \
   X(sp_td_out, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_TD_OUT_WORDS)             \
   X(sp_dc_leaves, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_DC_LEAVES_WORDS)       \
@@ -3113,20 +3112,6 @@ enum {
   NX_SP_TD_DIAG_FIRST,
   NX_SP_TD_DIAG_COUNT,
   NX_SP_TD_DIAG_WORDS,
-};
-
-/* sp_td_vcopy: the reflectors of the panel of [nbk] columns from [j0]
-   into Vc, a thread an element of it. */
-enum {
-  NX_SP_TD_VCOPY_WS,
-  NX_SP_TD_VCOPY_N,
-  NX_SP_TD_VCOPY_J0,
-  NX_SP_TD_VCOPY_NBK,
-  NX_SP_TD_VCOPY_PARTS,
-  NX_SP_TD_VCOPY_PER,
-  NX_SP_TD_VCOPY_FIRST,
-  NX_SP_TD_VCOPY_COUNT,
-  NX_SP_TD_VCOPY_WORDS,
 };
 
 /* sp_td_zinit: Z from the real n x n matrices at [q], [qs] floats apart,

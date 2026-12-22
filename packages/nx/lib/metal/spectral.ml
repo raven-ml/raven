@@ -449,12 +449,9 @@ let tri_bisect c ~d ~e ~stride ~w ~nb ~n ~i0 ~cnt =
 (* eigh past Jacobi *)
 
 (* The tridiagonal reduction's workspace a matrix (sp_tridiag.h): A, n²
-   elements, W and Vc, n x NB each, T and G, NB² each, and τ, n, of the format's
-   elements; d and e, n floats each; the flag and exponent and the stage's two
-   scan words. *)
-let td_per f n =
-  let nb = K.sp_tnb in
-  r256 ((((n * n) + (2 * n * nb) + (2 * nb * nb) + n) * f.t) + (2 * n * 4) + 16)
+   elements, W, n x NB, and τ, n, of the format's elements; d and e, n floats
+   each; the flag and exponent and the stage's two scan words. *)
+let td_per f n = r256 ((((n * n) + (n * K.sp_tnb) + n) * f.t) + (2 * n * 4) + 16)
 
 (* Divide and conquer's workspace a matrix (sp_stedc.h): Q, Qt and S, n² floats
    each, ten arrays of n floats, five of n ints, two words and each root's
@@ -860,67 +857,6 @@ let divide c ~dw ~dp ~dsrc ~esrc ~dstride ~nb ~n =
     incr lev
   done
 
-(* v = Q Z, the reduction's panels' block reflectors applied to Z, the last
-   panel first (xUNMTR's xLARFB). *)
-let back c ~tw ~tp ~z ~nb ~n =
-  let f = c.f and t = c.f.t and nn = n * n and tnb = K.sp_tnb in
-  let st = tp / t and base = snd tw and zb = snd z in
-  let w2 = ws c (nb * tnb * n * t) in
-  let vco = nn + (n * tnb) in
-  let tto = vco + (n * tnb) in
-  let go = tto + (tnb * tnb) in
-  let work = Work base and zw = Work zb and w2w = Work (snd w2) in
-  let at off = { on = work; off; s = st } in
-  let j0 = ref ((n - 1) / tnb * tnb) in
-  while !j0 >= 0 do
-    let nbk = Int.min tnb (n - !j0) and m = n - !j0 - 1 in
-    if m > 0 then begin
-      (let k = K.Sp_td_vcopy in
-       let l = words k in
-       address l K.sp_td_vcopy_ws tw ~write:true;
-       set l K.sp_td_vcopy_n n;
-       set l K.sp_td_vcopy_j0 !j0;
-       set l K.sp_td_vcopy_nbk nbk;
-       set l K.sp_td_vcopy_parts f.parts;
-       set l K.sp_td_vcopy_per tp;
-       elementwise c k l ~first:K.sp_td_vcopy_first ~last:K.sp_td_vcopy_count
-         ~count:(nb * m * nbk)
-         ~bytes:(2 * t) ~links:4);
-      let vc = at vco and tm = at tto and g = at go in
-      gemm c ~nb ~y:g ~a:vc ~m:vc ~rows:nbk ~cols:nbk ~k:m ~lda:nbk ~ldb:nbk
-        ~ldc:nbk ~opa:2 ~opb:0 ~init:false;
-      (let k = K.Sp_larft in
-       let l = words k in
-       address l K.sp_larft_tm (plus tw (tto * t)) ~write:true;
-       address l K.sp_larft_g (plus tw (go * t)) ~write:false;
-       address l K.sp_larft_tau
-         (plus tw ((go + (tnb * tnb) + !j0) * t))
-         ~write:false;
-       set l K.sp_larft_nbk nbk;
-       set l K.sp_larft_parts f.parts;
-       set l K.sp_larft_ldt tnb;
-       set l K.sp_larft_tper tp;
-       set l K.sp_larft_gper tp;
-       set l K.sp_larft_tauper tp;
-       (* Column i's thread 0 sums i products, each a multiply-add and
-          overlapped reads, then the group meets twice. *)
-       each c k l ~first:K.sp_larft_first ~last:K.sp_larft_count ~nb ~shared:0
-         ~chain:
-           ((nbk * (nbk - 1) / 2 * (mac f + overlapped_links))
-           + (nbk * 2 * barrier_links))
-         ~bytes:(3 * tnb * tnb * t));
-      let wv = at nn and zs = { on = zw; off = !j0 + 1; s = nn } in
-      let w2 = { on = w2w; off = 0; s = tnb * n } in
-      gemm c ~nb ~y:wv ~a:vc ~m:zs ~rows:nbk ~cols:n ~k:m ~lda:nbk ~ldb:n ~ldc:n
-        ~opa:2 ~opb:1 ~init:false;
-      gemm c ~nb ~y:w2 ~a:tm ~m:wv ~rows:nbk ~cols:n ~k:nbk ~lda:tnb ~ldb:n
-        ~ldc:n ~opa:0 ~opb:0 ~init:false;
-      gemm c ~nb ~y:zs ~a:w2 ~m:vc ~rows:n ~cols:m ~k:nbk ~lda:n ~ldb:nbk ~ldc:n
-        ~opa:1 ~opb:1 ~init:true
-    end;
-    j0 := !j0 - tnb
-  done
-
 (* w and, where given, v of the [nb] n x n Hermitian matrices at [a], past
    Jacobi's order: the tridiagonal reduction, then for w alone bisection on T,
    else divide and conquer and the back-transformation. *)
@@ -928,9 +864,10 @@ let eigh_large c ~a ~w ~v ~nb ~n =
   let tp = td_per c.f n in
   let tw = ws c (nb * tp) in
   tridiagonal c ~a ~tw ~tp ~nb ~n;
-  let nn = n * n and tnb = K.sp_tnb in
+  let nn = n * n and t = c.f.t in
   let dstride = tp / 4 in
-  let dsrc = plus tw ((nn + (2 * n * tnb) + (2 * tnb * tnb) + n) * c.f.t) in
+  let tau = plus tw ((nn + (n * K.sp_tnb)) * t) in
+  let dsrc = plus tau (n * t) in
   let esrc = plus dsrc (n * 4) in
   match v with
   | None ->
@@ -952,7 +889,16 @@ let eigh_large c ~a ~w ~v ~nb ~n =
        set l K.sp_td_zinit_parts c.f.parts;
        elementwise c k l ~first:K.sp_td_zinit_first ~last:K.sp_td_zinit_count
          ~count:(nb * nn) ~bytes:(2 * c.f.t) ~links:4);
-      back c ~tw ~tp ~z ~nb ~n;
+      (* v = Q Z: column j's reflector lies in A from row j + 1 on. *)
+      let columns at ~sb =
+        { Factor.mem = Work (snd at); off = 1; sb; rs = 1; cs = n }
+      in
+      let q =
+        Factor.householder ~gpu:c.gpu c.b (dtype c.f) ~batch:nb
+          (columns tw ~sb:(tp / t))
+          ~tau:(snd tau) ~stride:tp ~m:(n - 1) ~k:(n - 1) ~conj:false
+      in
+      Factor.apply q (columns z ~sb:nn) ~cols:n ~diagonal:false;
       td_out c ~tw ~tp ~d:dd ~ds:(dp / 4)
         ~dcx:(Some (fx, dp / 4))
         ~z:(Some z) ~w ~v:(Some v) ~nb ~n

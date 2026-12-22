@@ -1210,8 +1210,9 @@
 
     [eigh] past 32 takes workspace of at most [n² + 161 n + 2048] elements of
     [a]'s dtype, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w] alone,
-    and [5 n² + 129 n + 2048] elements, [3 n² + 82 n] floats, [8 n] ints and 24
-    bytes with [v], its products' copies included; [svd] past [M = max(m, n)] of
+    and with [v] [2 n² + 795 n] elements up to order 255 and
+    [2 n² + 675 n + 1,171,456] past it, its products' copies and sums included,
+    [3 n² + 82 n] floats, [8 n] ints and 24 bytes; [svd] past [M = max(m, n)] of
     32, for [s] alone, at most [k² + 102 k + 128] elements of [a]'s dtype, [7 k]
     floats, [6 k] ints and 36 bytes a matrix, and where [M > k]
     [M k + 2 M + k + b (2 M + 4 k)] elements more, [b = min(k, 128)]; with the
@@ -1219,8 +1220,8 @@
     at most [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 36 bytes a
     matrix where [k <= 32], and past it [k² + 102 k + 128] elements,
     [14 k² + 190 k + 8,192] floats and 36 bytes, and where [M > k]
-    [M k + 2 M + k + b (2 M + 4 k + 2 c)] elements more; and where [M > k], for its
-    products' sums at most [1,171,456] elements a matrix; [eig],
+    [M k + 2 M + k + b (2 M + 4 k + 2 c)] elements more; and where [M > k], for
+    its products' sums at most [1,171,456] elements a matrix; [eig],
     [n² + 97 n + 1,024] elements for [w] alone, and with [v] at most
     [3 n² + 97 n + 1,024] up to order 512 and [n² + 1,604 n + 1,024] past it,
     [4 n] floats, [n] ints and 148 bytes of the iteration's state a matrix, a

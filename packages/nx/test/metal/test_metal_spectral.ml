@@ -2354,11 +2354,11 @@ let test_svd_planned_workspace () =
     floats
 
 (* eigh past 32 takes [n² + 161 n + 2048] elements, [3 n] floats, [6 n] ints and
-   32 bytes a matrix for [w] alone, and [5 n² + 129 n + 2048] elements, [3 n² +
-   82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512 bytes a
-   matrix and 2 KiB a call; an [a] that is not C-contiguous [m n] elements more
-   a matrix, for its copy; svd past 32 and eig as [svd_workspace] and
-   [eig_workspace], and alignment at most 512 bytes a matrix and 2 KiB a
+   32 bytes a matrix for [w] alone, and up to order 255 [2 n² + 795 n] elements,
+   [3 n² + 82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512
+   bytes a matrix and 2 KiB a call; an [a] that is not C-contiguous [m n]
+   elements more a matrix, for its copy; svd past 32 and eig as [svd_workspace]
+   and [eig_workspace], and alignment at most 512 bytes a matrix and 2 KiB a
    call. *)
 let test_memory () =
   let b = metal () in
@@ -2396,7 +2396,7 @@ let test_memory () =
         (fun () ->
           equal answer A.Done (Kn.eigh ~w a);
           wait w);
-      let per = (4 * ((8 * n * n) + (219 * n) + 2048)) + 24 + 512 in
+      let per = (4 * ((5 * n * n) + (885 * n))) + 24 + 512 in
       Kernels_cases.loop_held b
         ~bound:((nb * per) + 2048)
         (fun () ->

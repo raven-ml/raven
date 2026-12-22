@@ -127,20 +127,6 @@ NX_FIELD(sp_td_diag_words, first, NX_SP_TD_DIAG_FIRST);
 NX_FIELD(sp_td_diag_words, count, NX_SP_TD_DIAG_COUNT);
 NX_SIZE(sp_td_diag_words, NX_SP_TD_DIAG_WORDS);
 
-struct sp_td_vcopy_words {
-  device uchar *ws;
-  long n, j0, nbk, parts, per, first, count;
-};
-NX_FIELD(sp_td_vcopy_words, ws, NX_SP_TD_VCOPY_WS);
-NX_FIELD(sp_td_vcopy_words, n, NX_SP_TD_VCOPY_N);
-NX_FIELD(sp_td_vcopy_words, j0, NX_SP_TD_VCOPY_J0);
-NX_FIELD(sp_td_vcopy_words, nbk, NX_SP_TD_VCOPY_NBK);
-NX_FIELD(sp_td_vcopy_words, parts, NX_SP_TD_VCOPY_PARTS);
-NX_FIELD(sp_td_vcopy_words, per, NX_SP_TD_VCOPY_PER);
-NX_FIELD(sp_td_vcopy_words, first, NX_SP_TD_VCOPY_FIRST);
-NX_FIELD(sp_td_vcopy_words, count, NX_SP_TD_VCOPY_COUNT);
-NX_SIZE(sp_td_vcopy_words, NX_SP_TD_VCOPY_WORDS);
-
 struct sp_td_zinit_words {
   device const float *q;
   device float *z;
@@ -582,11 +568,6 @@ NX_KERNEL(NX_SP_THREADS) void sp_td_hemv(SP_ARGS(sp_td_hemv_words)) {
 NX_KERNEL(NX_SP_THREADS) void sp_td_diag(SP_ARGS(sp_td_diag_words)) {
   sp::td_diag(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.parts), ulong(w.per),
               w.first, w.count);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_td_vcopy(SP_ARGS(sp_td_vcopy_words)) {
-  sp::td_vcopy(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.j0), int(w.nbk),
-               int(w.parts), ulong(w.per), w.first, w.count);
 }
 
 NX_KERNEL(NX_SP_THREADS) void sp_td_zinit(SP_ARGS(sp_td_zinit_words)) {
