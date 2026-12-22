@@ -3094,7 +3094,9 @@ let simt_index_ops = 256
    303 operations, up to 669 where b is 32 MB, and with two casts into integers
    565 to 1088, all but about 100 of them this charge's. Where a core runs one
    group, a thread took 1.4 us a term, 2 us with two casts and 3 us with two
-   into integers. The bench's int32 row holds the GPU time to the estimate. *)
+   into integers. The bench's int32 row holds the GPU time to the estimate.
+   These are at the GPU's full clock: {!Plan.budget} leaves the margin for the
+   lower one a launch may find after idle. *)
 type term = { ops : int; links : int }
 
 let simt_term ~casts ~whole =

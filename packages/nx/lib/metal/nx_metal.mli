@@ -756,31 +756,32 @@
     wherever the longest groups lie. It takes at least the launches of the call
     whose indices are all in one group, which it can't tell apart before the ids
     are read: 10 million indices in 10 million groups take about 950 launches,
-    and 100 million in 1000 groups about 270. A [Rows] call's prepass is one
-    launch of one group, which reads the ids and then, where it sorts the rows,
-    the buckets twice for each chunk of 2048 buckets: a call whose prepass takes
-    longer than a launch's time computes in pieces of fewer rows ({b Memory}); a
-    tile of its weighs its own reads of [b]. The sort takes 0.5 to 1 ns a row
-    for each 2048 groups on the M1 Max, which the thread an output spares: 1
-    million rows of 16 terms and one column in 1 million groups take about 18
-    ms. A [Contracting] call's prepass counts and lists its indices a part a
-    group, and scans each batch element's counts in one group, 2048 counts at a
-    time, in launches of the most groups within a launch's time. Where one group
-    would take longer, it lists the call's groups in windows of the most that
-    fit, one after another, each reading every id twice: past about 5.5 million
-    groups, or 14 million indices in 100,000 groups. The lists, and so the bits,
-    are those of one window. A vector call's threadgroups of 128 threads each
-    take a column group, [4 (32 / S) c] columns of [c] a lane, 1 for [float32],
-    4 for [float4_e2m1fn] and 2 for the other keys, and a pass of rows: 2 for
-    [float16] and [bfloat16] past one row outside [Rows] calls, else 1. Over a
-    weight of columns contiguous, its threadgroups are of 256 threads and 4
-    bytes of threadgroup memory a sum of each, at most 8, a lane holding 16
-    bytes of an unscaled weight's adjacent columns and a pass one row, or 8
-    adjacent columns of a scaled one and a pass 4 rows but for [Rows] calls and
-    one row. A column group's passes run together, and its launches take the
-    most column groups within a launch's time, each pass weighing a read of its
-    columns' weight. No bit depends on the launches. A [float32] call of 4096
-    rows, columns and terms takes 6 launches. *)
+    6.1 s on the M1 Max, and 100 million in 1000 groups about 270. A [Rows]
+    call's prepass is one launch of one group, which reads the ids and then,
+    where it sorts the rows, the buckets twice for each chunk of 2048 buckets: a
+    call whose prepass takes longer than a launch's time computes in pieces of
+    fewer rows ({b Memory}); a tile of its weighs its own reads of [b]. The sort
+    takes 0.5 to 1 ns a row for each 2048 groups on the M1 Max, which the thread
+    an output spares: 1 million rows of 16 terms and one column in 1 million
+    groups take about 18 ms. A [Contracting] call's prepass counts and lists its
+    indices a part a group, and scans each batch element's counts in one group,
+    2048 counts at a time, in launches of the most groups within a launch's
+    time. Where one group would take longer, it lists the call's groups in
+    windows of the most that fit, one after another, each reading every id
+    twice: past about 5.5 million groups, or 14 million indices in 100,000
+    groups. The lists, and so the bits, are those of one window. A vector call's
+    threadgroups of 128 threads each take a column group, [4 (32 / S) c] columns
+    of [c] a lane, 1 for [float32], 4 for [float4_e2m1fn] and 2 for the other
+    keys, and a pass of rows: 2 for [float16] and [bfloat16] past one row
+    outside [Rows] calls, else 1. Over a weight of columns contiguous, its
+    threadgroups are of 256 threads and 4 bytes of threadgroup memory a sum of
+    each, at most 8, a lane holding 16 bytes of an unscaled weight's adjacent
+    columns and a pass one row, or 8 adjacent columns of a scaled one and a pass
+    4 rows but for [Rows] calls and one row. A column group's passes run
+    together, and its launches take the most column groups within a launch's
+    time, each pass weighing a read of its columns' weight. No bit depends on
+    the launches. A [float32] call of 4096 rows, columns and terms takes 6
+    launches. *)
 
 (** {1:metal_fft Fourier transforms}
 
