@@ -92,10 +92,11 @@ val pm_unpin_effects : (unit, Ops.t) Ops.Pattern_matcher.t
 val pm_reduce_unparented : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_reduce_unparented] removes from a sum, product or maximum ({!Op.Reduce})
     the ranges its value does not run inside: a sum over such ranges is
-    multiplied by the product of their sizes, and a product raised to it, where
-    that product is positive; where it is not, the reduction is its operation's
-    identity. The sum of a [-0.] so computed is [-0.], where adding the terms to
-    [0.] gives [0.] ({!Op.Reduce}).
+    multiplied by the number of steps they make, the product of their sizes with
+    a negative one counted as [0], and a product raised to it; where they make
+    none, the reduction is its operation's identity. Its type stays its own,
+    whatever the sizes'. The sum of a [-0.] so computed is [-0.], where adding
+    the terms to [0.] gives [0.] ({!Op.Reduce}).
 
     Raises [Invalid_argument] if a source of the reduction after its value is
     not a range. *)

@@ -12678,3 +12678,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Simplify suite's `pm_simplify_ranges`: ranges that merge,
   whose sizes may be negative, that are known to run no trip, and whose
   sizes' product may leave their type.
+
+## D724. A reduction counts its steps as a number
+
+- **tinygrad:** `codegen/simplify.py` `reduce_unparented` and
+  `pm_reduce_collapse`, which multiply the value by the sizes, or raise it to
+  them, in the wider of the two types.
+- **tolk:** `Simplify.pm_reduce_unparented` and `Simplify.pm_reduce_collapse`.
+- **Differs:** a size counts as a weak integer, and as 0 where it is negative,
+  so that the reduction stays in its own type. Sizes that are no constants fold
+  one after the other, where their product could pass 64 bits.
+- **Reason:** (e): sizes read from memory. A `uint32` product over an `int32`
+  size is computed in `int64`, which does not wrap, and a comparison after it
+  reads the high bits; two negative sizes make a positive count, where the
+  reduction is its identity.
+- **Pinned by:** the Simplify suite's `pm_reduce_unparented › a reduction keeps
+  its value and type at any sizes` and `pm_reduce_collapse › a selected sum
+  keeps its value and type at any size`.

@@ -857,6 +857,86 @@ let sum_keeps_value pass (s, cs) =
   | Some b -> keeps_value "the sum" b u (pass u)
   | None -> assume false
 
+(* Reductions of a value of the type [dt] over ranges whose sizes are variables
+   of [sized] that may be negative: the value reads none of them, or is selected
+   where the first is below a variable. *)
+type counted = {
+  dt : Dtype.t;
+  sized : Dtype.t;
+  rop : Op.t;
+  value : int;
+  ns : int list;
+  below : int option;
+}
+
+let pp_counted ppf { dt; sized; rop; value; ns; below } =
+  Format.fprintf ppf "%a of %d in %a over %a trips in %a%a" Op.pp rop value
+    Dtype.pp dt
+    Format.(
+      pp_print_list ~pp_sep:(fun ppf () -> fprintf ppf " by ") pp_print_int)
+    ns Dtype.pp sized
+    Format.(pp_print_option (fun ppf b -> fprintf ppf ", where r < %d" b))
+    below
+
+let counted ~selected =
+  let open Gen in
+  let extreme = [ -0x8000_0000; -0x7fff_ffff; 0x7fff_ffff ] in
+  with_pp pp_counted
+    (let+ dt = of_list Dtype.(Bool :: Float32 :: Weak_int :: ints)
+     and+ sized = of_list Dtype.[ Weak_int; Int32; Int64 ]
+     and+ rop = of_list (if selected then [ Op.Add ] else Op.[ Add; Mul; Max ])
+     and+ value = int_range 1 127
+     and+ ns =
+       list ~size:(int_range 1 (if selected then 1 else 3)) (int_range (-3) 6)
+     and+ below =
+       if selected then
+         map Option.some (one_of [ int_range (-3) 8; of_list extreme ])
+       else constant None
+     in
+     { dt; sized; rop; value; ns; below })
+
+let count_keeps_value pass { dt; sized; rop; value; ns; below } =
+  cover "a value narrower than the sizes"
+    (Dtype.itemsize dt < Dtype.itemsize sized);
+  if Option.is_none below then
+    cover "two negative sizes"
+      (List.length (List.filter (fun n -> n < 0) ns) = 2);
+  let size name = var ~dtype:sized name (-0x8000_0000) 0x7fff_ffff in
+  let name k = Printf.sprintf "n%d" k in
+  let rs =
+    List.mapi
+      (fun k _ ->
+        Ops.range ~axis_type:Weak ~dtype:sized (Sym (size (name k))) [ k ])
+      ns
+  in
+  let x = var ~dtype:dt "x" 0 127 in
+  let body =
+    if Option.is_none below then x
+    else
+      let zero = if Dtype.is_bool dt then Ops.bool false else Ops.int 0 in
+      Ops.where Ops.O.(List.hd rs < size "b") x zero
+  in
+  let u = Ops.reduce body rop rs in
+  let after = pass u in
+  cover "a boolean reduced without its ranges"
+    (Dtype.is_bool dt && ranges after = []);
+  equal Dtypes.dtype dt (Ops.dtype after);
+  let vars =
+    List.mapi (fun k n -> (name k, i n)) ns
+    @ List.map (fun b -> ("b", i b)) (Option.to_list below)
+  in
+  let vars =
+    if Dtype.is_float dt then
+      ("x", `Float (Float.of_int (1 + (value mod 2)))) :: vars
+    else if Dtype.is_bool dt then ("x", `Bool (value mod 2 = 0)) :: vars
+    else ("x", i value) :: vars
+  in
+  equal Dtypes.const (Interpreter.eval ~vars u) (Interpreter.eval ~vars after);
+  (* A float power of a count read from memory takes logarithms, which round. *)
+  if rop <> Op.Mul || not (Dtype.is_float dt) then
+    equal ~msg:"computed" Dtypes.const (Interpreter.eval ~vars u)
+      (Interpreter.eval ~vars (rewrite Symbolic.sym after))
+
 let unparented =
   let r0 = range 4 0 and r1 = range 5 1 in
   let x = Ops.cast r0 Float32 in
@@ -881,6 +961,9 @@ let unparented =
               unparent (reduce [ x; r0; s ])));
       cases "a reduction keeps its value over a range that may run no time"
         ~id:pp_reduction reductions_by_size reduces_by_size;
+      prop ~count:300 "a reduction keeps its value and type at any sizes"
+        (counted ~selected:false)
+        (count_keeps_value unparent);
       group "removes each case's ranges as its golden states"
         [ rewrites_as_recorded "reduce_unparented" unparent ];
       keeps_values "reduce_unparented" unparent;
@@ -896,6 +979,9 @@ let collapsing =
   in
   group "pm_reduce_collapse"
     [
+      prop ~count:300 "a selected sum keeps its value and type at any size"
+        (counted ~selected:true)
+        (count_keeps_value collapse);
       test "a comparison of a product is solved by a rounded-up division"
         (fun () ->
           equal uop

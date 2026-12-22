@@ -396,39 +396,56 @@ let pm_unpin_effects =
 
 let no_range u = not (op_in_backward_slice_with_self ~calls:Skip u [ Op.Range ])
 
-(* A reduction over ranges its value ignores folds the value once per run of
-   them, [n] times, [n] the product of their sizes: a sum multiplies it by [n],
-   a product raises it to [n], and a maximum, or a bool sum or product (an or,
-   an and), which are idempotent, is the value. Ranges that run no time, as a
-   variable's of size 0, make the reduction its identity, where the sum of an
-   infinity would be NaN and the maximum the value. *)
+(* The number of steps of the range [r]: none where its size is negative. It is
+   a weak integer, a number of no width: a reduction folded by it stays in its
+   own type, where the size's could be wider. *)
+let steps r =
+  let n = cast (nth r 0) Weak_int in
+  if V.(vmin n >= of_int 0) then n else maximum n (int 0)
+
+(* [folded], what [n] steps of a reduction by [rop] make of a value, or the
+   reduction's identity where there is no step: the sum of an infinity would be
+   NaN, and the maximum the value. *)
+let over_steps rop n folded =
+  let identity = identity_element rop (dtype folded) in
+  where O.(int 0 < n) folded (const_like folded identity)
+
+(* The {!steps} of the ranges [rs], one count for all the constant sizes and one
+   for each other: the product of sizes read from memory could pass every
+   integer type. *)
+let counts rs =
+  let fixed, read = List.partition is_const (List.map steps rs) in
+  match fixed with [] -> read | n :: ns -> uprod n ns :: read
+
+(* A reduction over ranges its value ignores folds the value once per step of
+   them, a count [n] of {!counts} at a time: a sum multiplies it by [n], a
+   product raises it to [n], and a maximum, or a bool sum or product (an or, an
+   and), which are idempotent, is the value. *)
 let reduce_unparented red =
   let value = nth red 0 and rngs = List.tl (src red) in
   if not (List.for_all (fun x -> op x = Op.Range) rngs) then
     invalid_arg "some reduce srcs aren't ranges";
   match arg red with
-  | Reduce { op = (Op.Add | Op.Max | Op.Mul) as rop; _ } -> (
+  | Reduce { op = (Op.Add | Op.Max | Op.Mul) as rop; _ } ->
       let within = ranges value in
       let parented, unparented =
         List.partition (fun x -> Nodes.mem x within) rngs
       in
-      match unparented with
-      | [] -> None
-      | r :: rs ->
-          let ret =
-            if List.is_empty parented then value
-            else replace red ~src:(value :: parented)
-          in
-          let n = uprod (nth r 0) (List.map (fun r -> nth r 0) rs) in
-          let folded =
-            match rop with
-            | _ when Dtype.equal (dtype red) Dtype.Bool -> ret
-            | Op.Add -> O.(ret * n)
-            | Op.Mul -> pow ret n
-            | _ -> ret
-          in
-          let identity = identity_element rop (dtype red) in
-          Some (where O.(int 0 < n) folded (const_like ret identity)))
+      let fold u n =
+        over_steps rop n
+          (match rop with
+          | _ when Dtype.equal (dtype red) Dtype.Bool -> u
+          | Op.Add -> O.(u * n)
+          | Op.Mul -> pow u n
+          | _ -> u)
+      in
+      if List.is_empty unparented then None
+      else
+        let ret =
+          if List.is_empty parented then value
+          else replace red ~src:(value :: parented)
+        in
+        Some (List.fold_left fold ret (counts unparented))
   | _ -> None
 
 let pm_reduce_unparented =
@@ -438,26 +455,25 @@ let pm_reduce_unparented =
             reduce_unparented (m "red"));
       ])
 
-(* The sum of [value] over the part of [r] within [lower, upper). A float sum of
-   no terms is 0 whatever the value, where 0 times an infinity is NaN. *)
+(* The sum of [value] over the part of [r] within [lower, upper), counted as
+   {!steps} are. *)
 let sum_between ?lower ?upper r value =
   if not (no_range value) then None
   else
-    let size = nth r 0 in
-    let hi = match upper with Some u -> minimum u size | None -> size in
+    let number u = cast u Dtype.Weak_int in
+    let size = number (nth r 0) in
+    let hi =
+      match upper with Some u -> minimum (number u) size | None -> size
+    in
     let lo =
-      match lower with
-      | Some l -> maximum l (int 0)
-      | None -> const_like r (`Int Bigint.zero)
+      match lower with Some l -> maximum (number l) (int 0) | None -> int 0
     in
     let count = maximum O.(hi - lo) (int 0) in
-    if Dtype.is_float (dtype value) then
-      Some
-        (where
-           O.(int 0 < count)
-           O.(count * value)
-           (const_like value (`Float 0.)))
-    else Some O.(count * value)
+    (* An integer times no term is 0 already. *)
+    match dtype value with
+    | Dtype.Bool -> Some (over_steps Op.Add count value)
+    | dt when Dtype.is_int dt -> Some O.(count * value)
+    | _ -> Some (over_steps Op.Add count O.(count * value))
 
 (* Solving [x + y] against [c] for [x] computes [x + y] and [c - y], which is
    exact for integers where neither wraps. *)
