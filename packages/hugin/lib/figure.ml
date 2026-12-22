@@ -14,7 +14,7 @@ open Channel
 (* Marks and figures *)
 
 type rows = Rows.t
-type reducer = M4 | Cells | Raster
+type reducer = M4 | Cells | Raster | Fields
 
 type binding =
   | B : {

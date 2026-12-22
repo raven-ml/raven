@@ -46,7 +46,7 @@ val edges : rows -> [ `X | `Y ] -> int option
 val projection : rows -> Coord.projection
 val panel_domain : rows -> Hugin_gg.Box2.t
 val project : rows -> Path.t -> Path.t
-val series : rows -> rows list
+val series : rows -> rows list list
 val theme : rows -> Theme.t
 
 val text :

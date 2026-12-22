@@ -687,6 +687,9 @@ New:
 - A constant outside the range of its role, such as `~opacity:(const 2.)`,
   raises `Invalid_argument` when the mark is made. A value from data outside
   it, as `map_range` can give, drops its row with a warning.
+- `Mark.v` makes a mark of your own from channels and a function that draws a
+  panel's rows. The function sees no row with a missing value, and
+  `Mark.series` gives each line as the runs those rows cut it into.
 - The key of a category in a legend is drawn by the marks that show it, so
   dots of "data" and a line of "fit" are keyed by a dot and a line, and
   `unkeyed c` keeps a channel's marks out of its legend's keys.

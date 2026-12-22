@@ -62,10 +62,8 @@ let or_const rows role v =
   | Some vs -> vs
   | None -> Array.make (Mark.length rows) v
 
-(* [fade_alpha o a] is the alpha [a] at the opacity [o], or [a] if [o] is
-   missing, and [fade o c] is [c] at the opacity [o]. *)
-let fade_alpha o a = if Float.is_nan o then a else a *. o
-let fade o c = Color.with_alpha (fade_alpha o (Color.alpha c)) c
+(* [fade o c] is [c] at the opacity [o]. *)
+let fade o c = Color.with_alpha (Color.alpha c *. o) c
 
 (* [faded rows cs] is [cs] at each row's opacity. *)
 let faded rows cs =
@@ -337,11 +335,9 @@ let draw_dot rows =
       let colour cs i =
         match cs with Some cs -> cs.(i) | None -> Color.black
       in
-      let size i = match areas with Some a -> a.(i) | None -> area in
       let row i =
         let a = angles.(i) in
-        if not (finite xs.(i) && finite ys.(i) && finite a && finite (size i))
-        then Picture.empty
+        if not (finite xs.(i) && finite ys.(i) && finite a) then Picture.empty
         else
           let m = Affine.(translate xs.(i) ys.(i) * rotate a) in
           tag
@@ -379,24 +375,26 @@ let dot ?fill ?stroke ?opacity ?size ?symbol ?angle ?fx ?fy ~x ~y () =
 
 (* Lines *)
 
-(* [style rows xs (name, role) ~default equal] is the value of [role] of the
-   first row of the series [rows] that is not dropped, a row at [xs.(i)] being
-   dropped where that is [nan], with a warning naming [name] if it varies along
-   the series. *)
-let style rows xs (name, role) ~default equal =
-  match Mark.get rows role with
-  | None -> default
-  | Some vs ->
-      let first = ref (-1) and varies = ref false in
-      Array.iteri
-        (fun i v ->
-          if finite xs.(i) then
-            if !first < 0 then first := i
-            else if not (equal v vs.(!first)) then varies := true)
-        vs;
-      if !varies then
-        Mark.warn rows (Printf.sprintf "the %s varies along a series" name);
-      if !first < 0 then default else vs.(!first)
+(* [style runs (name, role) ~default equal] is the value of [role] of the first
+   row of the series of runs [runs], with a warning naming [name] if it varies
+   along the series. *)
+let style runs (name, role) ~default equal =
+  match List.filter_map (fun run -> Mark.get run role) runs with
+  | [] -> default
+  | vs :: _ as all ->
+      let first = vs.(0) in
+      if List.exists (Array.exists (fun v -> not (equal v first))) all then
+        Mark.warn (List.hd runs)
+          (Printf.sprintf "the %s varies along a series" name);
+      first
+
+(* [broken vs] is the arrays [vs] end to end, one of each run of a series, with
+   a [nan] between two, where a curve through them breaks. *)
+let broken vs =
+  match vs with
+  | [] -> [||]
+  | v :: rest ->
+      Array.concat (v :: List.concat_map (fun v -> [ [| nan |]; v ]) rest)
 
 (* [closed p] is [p] with every subpath closed. *)
 let closed path =
@@ -410,28 +408,28 @@ let closed path =
        ~close:(fun (p, _) -> (Path.close p, false))
        (Path.empty, false) path)
 
-(* [draw_series rows xs path] paints the series [rows] along [path], given in
-   normalised positions, a row at [xs.(i)] being dropped where that is [nan]. A
-   fill fills the region [path] closes within the domain, and a stroke strokes
-   [path] within it. *)
-let draw_series rows xs path =
+(* [draw_series runs path] paints the series of runs [runs] along [path], given
+   in normalised positions. A fill fills the region [path] closes within the
+   domain, and a stroke strokes [path] within it. *)
+let draw_series runs path =
+  let rows = List.hd runs in
   let th = Mark.theme rows in
-  let o = style rows xs ("opacity", Role.opacity) ~default:1. Float.equal in
+  let o = style runs ("opacity", Role.opacity) ~default:1. Float.equal in
   let width =
-    style rows xs ("width", Role.width) ~default:(em rows line_em) Float.equal
+    style runs ("width", Role.width) ~default:(em rows line_em) Float.equal
   in
-  let dash = style rows xs ("dash", Role.dash) ~default:Dash.solid Dash.equal in
+  let dash = style runs ("dash", Role.dash) ~default:Dash.solid Dash.equal in
   let stroke =
     Option.map
       (fun _ ->
-        style rows xs ("stroke", Role.stroke) ~default:Color.transparent
+        style runs ("stroke", Role.stroke) ~default:Color.transparent
           Color.equal)
       (Mark.get rows Role.stroke)
   in
   match Mark.get rows Role.fill with
   | Some _ ->
       let fill =
-        style rows xs ("fill", Role.fill) ~default:Color.transparent Color.equal
+        style runs ("fill", Role.fill) ~default:Color.transparent Color.equal
       in
       Picture.group
         [
@@ -451,9 +449,9 @@ let draw_line rows =
   let curve =
     Option.value (first_value rows curve_param) ~default:Curve.linear
   in
-  let series s =
-    let us, vs = Mark.positions s in
-    draw_series s us (Curve.path curve us vs)
+  let series runs =
+    let us, vs = List.split (List.map Mark.positions runs) in
+    draw_series runs (Curve.path curve (broken us) (broken vs))
   in
   Picture.group (List.map series (Mark.series rows))
 
@@ -464,9 +462,9 @@ let swatch_line rows =
   | Some _ ->
       let y0, y1 = Mark.extent rows `Y in
       let box = Box2.of_pts (P2.v x0.(0) y0.(0)) (P2.v x1.(0) y1.(0)) in
-      draw_series rows x0 (Path.rect box)
+      draw_series [ rows ] (Path.rect box)
   | None ->
-      draw_series rows x0 (Path.polyline [| x0.(0); x1.(0) |] [| 0.5; 0.5 |])
+      draw_series [ rows ] (Path.polyline [| x0.(0); x1.(0) |] [| 0.5; 0.5 |])
 
 (* The curves whose piece between two points depends on those two points alone
    and stays within their bounding box, which M4 draws as the whole curve
@@ -499,13 +497,13 @@ let line ?x ?stroke ?fill ?width ?dash ?opacity ?(curve = Curve.linear) ?fx ?fy
 
 (* Areas *)
 
-(* [paint_area rows xs path] fills [path], given in normalised positions, with
-   the fill of the series [rows], a row at [xs.(i)] being dropped where that is
-   [nan]. *)
-let paint_area rows xs path =
+(* [paint_area runs path] fills [path], given in normalised positions, with the
+   fill of the series of runs [runs]. *)
+let paint_area runs path =
+  let rows = List.hd runs in
   let accent = Theme.accent (Mark.theme rows) in
-  let o = style rows xs ("opacity", Role.opacity) ~default:1. Float.equal in
-  let fill = style rows xs ("fill", Role.fill) ~default:accent Color.equal in
+  let o = style runs ("opacity", Role.opacity) ~default:1. Float.equal in
+  let fill = style runs ("fill", Role.fill) ~default:accent Color.equal in
   Picture.fill (fade o fill) (Mark.project rows path)
 
 (* Each series is the region between its curve and its baseline: [y2], or else
@@ -514,14 +512,15 @@ let draw_area rows =
   let curve =
     Option.value (first_value rows curve_param) ~default:Curve.linear
   in
-  let series s =
-    let us, vs = Mark.positions s in
-    let base =
-      match Mark.get s Role.y2 with
-      | Some y2 -> y2
-      | None -> fst (Mark.extent s `Y)
-    in
-    paint_area s us (Curve.area curve ~x0:us ~y0:base us vs)
+  let base run =
+    match Mark.get run Role.y2 with
+    | Some y2 -> y2
+    | None -> fst (Mark.extent run `Y)
+  in
+  let series runs =
+    let us, vs = List.split (List.map Mark.positions runs) in
+    let us = broken us and y0 = broken (List.map base runs) in
+    paint_area runs (Curve.area curve ~x0:us ~y0 us (broken vs))
   in
   Picture.group (List.map series (Mark.series rows))
 
@@ -529,7 +528,7 @@ let draw_area rows =
 let swatch_area rows =
   let x0, x1 = Mark.extent rows `X and y0, y1 = Mark.extent rows `Y in
   let box = Box2.of_pts (P2.v x0.(0) y0.(0)) (P2.v x1.(0) y1.(0)) in
-  paint_area rows x0 (Path.rect box)
+  paint_area [ rows ] (Path.rect box)
 
 let area ?x ?y2 ?fill ?opacity ?(curve = Curve.linear) ?stack ?fx ?fy ~y () =
   if Option.is_some stack && Option.is_some y2 then
@@ -564,13 +563,11 @@ let outline rows d strokes pen b i =
       in
       Picture.stroke pen cs.(i) edge
 
-(* [drawn d xe ye i] is row [i]'s rectangle if it draws one: it is not dropped
-   and meets the domain [d] in some area or none at all. *)
+(* [drawn d xe ye i] is row [i]'s rectangle if it draws one, meeting the domain
+   [d] in some area or having none at all. *)
 let drawn d xe ye i =
-  if not (finite (fst xe).(i) && finite (fst ye).(i)) then None
-  else
-    let b = box xe ye i in
-    if no_area_within d b then None else Some b
+  let b = box xe ye i in
+  if no_area_within d b then None else Some b
 
 (* [fill_boxes rows c bs] fills the rectangles [bs] with [c] as one fill. *)
 let fill_boxes rows c bs =
@@ -785,8 +782,7 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
 
 (* Rules *)
 
-(* [segments rows] is each row's segment, in normalised positions, [nan] where
-   the row is dropped. *)
+(* [segments rows] is each row's segment, in normalised positions. *)
 let segments rows =
   let get r = Mark.get rows r in
   match (get Role.x, get Role.x2, get Role.y, get Role.y2) with
@@ -1095,15 +1091,13 @@ let draw_image rows =
       let index = Mark.index rows and lead = lead px in
       let d = domain rows in
       let image i =
-        if not (finite x0.(i) && finite y0.(i)) then Picture.empty
-        else
-          let box = Box2.of_pts (at x0.(i) y0.(i)) (at x1.(i) y1.(i)) in
-          let picture = Picture.image box (rgba (datum px lead index.(i))) in
-          if
-            inside (Box2.minx d, Box2.maxx d) xe i
-            && inside (Box2.miny d, Box2.maxy d) ye i
-          then picture
-          else Picture.clip (Mark.project rows (Path.rect d)) picture
+        let box = Box2.of_pts (at x0.(i) y0.(i)) (at x1.(i) y1.(i)) in
+        let picture = Picture.image box (rgba (datum px lead index.(i))) in
+        if
+          inside (Box2.minx d, Box2.maxx d) xe i
+          && inside (Box2.miny d, Box2.maxy d) ye i
+        then picture
+        else Picture.clip (Mark.project rows (Path.rect d)) picture
       in
       Picture.group (List.init (Mark.length rows) image)
 
@@ -1145,25 +1139,26 @@ let image ?fx ?fy px =
 let strictly_monotone a =
   let n = Array.length a in
   let rec go i s =
-    i >= n - 1
-    || (finite a.(i + 1) && Float.compare a.(i + 1) a.(i) = s && go (i + 1) s)
+    i >= n - 1 || (Float.compare a.(i + 1) a.(i) = s && go (i + 1) s)
   in
   n < 2
-  || Array.for_all finite a
-     &&
-     let s = Float.compare a.(1) a.(0) in
-     s <> 0 && go 0 s
+  ||
+  let s = Float.compare a.(1) a.(0) in
+  s <> 0 && go 0 s
 
 (* [fields rows vs draw] is [draw first f] for each field [f] of the mark, the
-   values [vs] over its grid, [first] being the row of its first sample. *)
+   values [vs] over its grid, [first] being the row of its first sample. A field
+   whose every row is dropped, as by its opacity, is not drawn. Only a missing
+   position drops some rows of a field, which then has no grid: [Draw] warns of
+   it, for a mark sees no row of a field that misses them all. *)
 let fields rows vs draw =
   let shape = Mark.shape rows in
   let rank = Array.length shape in
   let n = shape.(rank - 2) and m = shape.(rank - 1) in
   let xs = Option.get (Mark.get rows Role.x)
   and ys = Option.get (Mark.get rows Role.y) in
-  let field k =
-    let first = k * n * m in
+  let index = Mark.index rows and size = n * m in
+  let field first =
     let cols = Array.init m (fun j -> xs.(first + j))
     and rows_y = Array.init n (fun i -> ys.(first + (i * m))) in
     if not (strictly_monotone cols && strictly_monotone rows_y) then begin
@@ -1174,7 +1169,18 @@ let fields rows vs draw =
       let z = Nx.create Nx.float64 [| n; m |] (Array.sub vs first (n * m)) in
       draw first (Field2.v ~xs:cols ~ys:rows_y z)
   in
-  Picture.group (List.init (Mark.length rows / (n * m)) field)
+  let rec go acc first =
+    if first = Array.length index then Picture.group (List.rev acc)
+    else
+      let of_field i = index.(i) / size = index.(first) / size in
+      let next = ref (first + 1) in
+      while !next < Array.length index && of_field !next do
+        incr next
+      done;
+      if !next - first = size then go (field first :: acc) !next
+      else go acc !next
+  in
+  go [] 0
 
 let draw_contour rows =
   let colour = Option.get (Mark.range rows Role.fill) in
@@ -1207,8 +1213,7 @@ let draw_contour rows =
       Picture.fill (fade o colours.(k)) (Mark.project rows path)
     in
     if one_alpha then
-      Picture.opacity (fade_alpha o alpha)
-        (Picture.group (List.init steps region))
+      Picture.opacity (alpha *. o) (Picture.group (List.init steps region))
     else Picture.group (List.init steps band)
   in
   fields rows (Option.get (Mark.normalized rows Role.fill)) paint
@@ -1247,7 +1252,7 @@ let sampled name ?swatch ?x ?y each bindings draw =
       if varies shape c (-2) || varies shape c (-1) then
         err name "%s can vary along the grid" channel)
     (List.filter_map Fun.id each);
-  Mark.v ~name ?swatch bindings draw
+  Mark.v ~name ~reduce:Figure.Fields ?swatch bindings draw
 
 let named name c = Option.map (fun c -> (name, Any c)) c
 

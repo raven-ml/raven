@@ -644,25 +644,33 @@ let draw_occ cx occ part targets =
           Read.rows ?only cx.ctx rd ~id:occ.mid proj ~axes:t.axes
             ~domain:(domain t.panel) ~rooms:(fractions cx box) ~warn reads sel)
     in
+    (* [present rd sel f] is [f] of the rows a mark sees, if there is one. A
+       field that misses a position may leave none, so the warning is here. *)
+    let present rd sel f =
+      let all = rows None rd sel in
+      if m.reduce = Some Fields && Rows.unplaced all then
+        warn "a field with a missing position";
+      let r = Rows.present all in
+      if Rows.length r = 0 then None else Some (f r)
+    in
     let drawn rd sel =
-      let r = rows None rd sel in
-      clipped
-        (tagged occ.mid r.index
-           (Pixels.gathered ~density:cx.density ~h:(page_h cx) (m.draw r)))
+      present rd sel (fun r ->
+          clipped
+            (tagged occ.mid r.index
+               (Pixels.gathered ~density:cx.density ~h:(page_h cx) (m.draw r))))
     in
     let selected f =
-      Option.map f (reading occ.mid (fun () -> selection m mask))
+      Option.bind (reading occ.mid (fun () -> selection m mask)) f
     in
     match m.reduce with
     | Some M4 -> (
         match reading occ.mid (fun () -> m4 cx m t.panel reads mask) with
-        | Some (Read.Rows [||]) -> None
-        | Some kept -> Some (drawn few kept)
+        | Some kept -> drawn few kept
         | None -> selected (drawn full))
     | Some Cells ->
         selected (fun sel ->
             match cells cx m t.panel reads ~rows ~full ~few sel with
-            | Some p -> clipped p
+            | Some p -> Some (clipped p)
             | None -> drawn full sel)
     | Some Raster ->
         selected (fun sel ->
@@ -672,10 +680,10 @@ let draw_occ cx occ part targets =
               | Read.Rows r -> Array.length r
             in
             if n > raster_rows || float n > device_pixels cx box then
-              let r = rows None full sel in
-              tagged occ.mid r.index (rasterised cx (clipped (m.draw r)))
+              present full sel (fun r ->
+                  tagged occ.mid r.index (rasterised cx (clipped (m.draw r))))
             else drawn full sel)
-    | None -> selected (drawn full)
+    | Some Fields | None -> selected (drawn full)
   in
   List.iter
     (fun t ->

@@ -693,6 +693,7 @@ let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
       cut = cut m ~rooms reads;
       cols;
       dropped;
+      whole = None;
       edges = m.edges;
       warn;
     }
@@ -767,6 +768,7 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
         cut = unit_square;
         cols;
         dropped = [| false |];
+        whole = None;
         edges = (None, None);
         warn;
       }
@@ -844,6 +846,7 @@ let reach_rows ctx m ~id projection ~warn reads =
       cut = unit_square;
       cols;
       dropped = [| false |];
+      whole = None;
       edges = (None, None);
       warn;
     }

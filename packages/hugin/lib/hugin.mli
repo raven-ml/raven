@@ -110,10 +110,10 @@
     channel is [false] there, or if its scale cannot place it
     ({{!Scale.section-missing}missing values}), such as a value that is not
     positive on a log scale or a code outside its labels. A row with a missing
-    value is {e dropped}: it is drawn nowhere and no scale is fitted to it.
-    Colours are the exception: a missing colour paints its scale's unknown
-    colour ({!Scale.unknown}), by default no paint, and leaves its row drawn and
-    fitted. Lines break where rows are dropped.
+    value is {e dropped}: no mark sees it, so it is drawn nowhere, and no scale
+    is fitted to it. Colours are the exception: a missing colour paints its
+    scale's unknown colour ({!Scale.unknown}), by default no paint, and leaves
+    its row drawn and fitted. Lines break where rows are dropped.
 
     A value can also lie outside the range of its role: a position that is not
     finite, an opacity outside \[[0];[1]\], a [size] or a [width] that is
@@ -436,9 +436,9 @@ val edges : ?axis:int -> ('d, float) channel -> ('d, float) channel
     covers the interval from value [i] to value [i + 1] ({!Mark.extent}). The
     row's position is the middle of that interval once normalised, as a position
     on a band scale is the centre of its band. A missing value drops the rows of
-    both cells it bounds. [c] keeps its scale and title, and its scale is fitted
-    to the edges of the cells not dropped. Likewise for [y] and [y2]. A
-    histogram's bins are cells:
+    both cells it bounds, and the others still tile. [c] keeps its scale and
+    title, and its scale is fitted to the edges of the cells not dropped.
+    Likewise for [y] and [y2]. A histogram's bins are cells:
     [rect ~x:(edges (num h.edges)) ~y:(num h.count) ()] ({!Stats.bins}).
 
     The mark's shape has at least the axes that [axis] names. A channel of
@@ -832,8 +832,8 @@ val contour :
     ({!Mark.range}). The first step reaches down and the last up beyond the
     levels, so a sample beyond the scale's domain takes the colour of the step
     at its nearer end. Missing samples cut holes. A field whose columns' x or
-    rows' y are not strictly monotone once normalised draws nothing, with a
-    warning.
+    rows' y miss a value or are not strictly monotone once normalised draws
+    nothing, with a warning.
 
     If the steps' colours share one alpha, {e region} [0] is the field's domain
     and region [k] the part of it where the field's normalised values are at
@@ -909,8 +909,8 @@ val isoline :
 
     Missing samples cut holes. An infinite level draws nothing. So do, with a
     warning, a level that the scale has no place for, such as [0.] on a log
-    scale, and a field whose columns' x or rows' y are not strictly monotone
-    once normalised. [levels] is copied.
+    scale, and a field whose columns' x or rows' y miss a value or are not
+    strictly monotone once normalised. [levels] is copied.
 
     Raises [Invalid_argument] if a level is NaN, if [z] is a constant, if the
     mark's shape has fewer than two axes, if [x] or [y] can vary along the axis
@@ -1764,10 +1764,10 @@ module Role : sig
 
   val value : name:string -> (float, float) t
   (** [value ~name] is the role [name] whose values are the quantities of its
-      channel as they are, [nan] where missing: it reads no scale, contributes
-      to no domain and yields no guide, so a channel given to it has neither a
-      [scale] nor a [title] ({!Mark.v}). It gives a draw function values that
-      are neither positions nor colours, such as a cart's angle.
+      channel as they are: it reads no scale, contributes to no domain and
+      yields no guide, so a channel given to it has neither a [scale] nor a
+      [title] ({!Mark.v}). It gives a draw function values that are neither
+      positions nor colours, such as a cart's angle.
 
       Raises [Invalid_argument] if [name] is empty or is the name of a role
       above. *)
@@ -1793,7 +1793,7 @@ end
     {!Mark.v} makes a mark from channel bindings and a draw function. Nothing is
     read when a mark is made: {!draw} reads each binding's data, reduced where
     it lives, and calls the draw function once for each panel the mark has a row
-    in, with that panel's rows. *)
+    to draw in, with that panel's rows. *)
 module Mark : sig
   (** {1:bindings Bindings} *)
 
@@ -1834,11 +1834,11 @@ module Mark : sig
   (** {1:rows Rows}
 
       The rows of a mark in one panel are those its facet channels put there, in
-      the order of their data. A {e dropped} row ({!Hugin.section-missing})
-      keeps its place: {!positions}, {!points} and {!extent} put it at [nan],
-      which {!Picture.stamp}, {!Curve.path} and {!Path} skip or break at, while
-      {!index} gives its datum and {!get} and {!normalized} its own values,
-      missing only where they are missing.
+      the order of their data, without the {e dropped} ones
+      ({!Hugin.section-missing}). So a draw function meets no missing value but
+      a colour, which is then its scale's unknown colour, and there is a row, or
+      it is not called. {!index} gives each row's datum, and {!series} the runs
+      that dropped rows cut a line into.
 
       A panel's normalised positions run over the unit square of its box, from
       its bottom left corner. The panel maps the domain of each scale onto its
@@ -1848,11 +1848,11 @@ module Mark : sig
       another. A draw function cuts geometry at it and leaves ink whole: it
       joins {!positions} into paths and gives them to {!project}, which cuts
       them at the domain's edges, and places symbols and texts at {!points},
-      which are [nan] outside it. Ink is cut only where it has no geometry to
-      cut, as {!image} cuts an image at the domain. Such a function draws
-      rightly under {!Hugin.clip} too, where {!draw} cuts its picture at the
-      panel's box. Rows are valid only during the call of the function given
-      them. *)
+      which are [nan] outside it: {!Picture.stamp} and {!Path} skip those. Ink
+      is cut only where it has no geometry to cut, as {!image} cuts an image at
+      the domain. Such a function draws rightly under {!Hugin.clip} too, where
+      {!draw} cuts its picture at the panel's box. Rows are valid only during
+      the call of the function given them. *)
 
   type rows
   (** The type for the rows of a mark in one panel. *)
@@ -1874,10 +1874,8 @@ module Mark : sig
   val get : rows -> ('d, 'r) Role.t -> 'r array option
   (** [get rows r] is [Some vs], the value of each row for the role [r] in its
       range, positions in the panel's normalised positions and a constant
-      repeated, or [None] if the mark binds no channel to [r]. A missing value
-      is the unknown colour of its scale for a colour, [nan] for a float, the
-      first symbol of its scale for a symbol, the first dash pattern of its
-      scale for a dash and the empty text for a text. The array is fresh. *)
+      repeated, or [None] if the mark binds no channel to [r]. A missing colour
+      is the unknown colour of its scale. The array is fresh. *)
 
   val normalized : rows -> ('d, 'r) Role.t -> float array option
   (** [normalized rows r] is [Some us], the value of each row for the role [r]
@@ -1898,7 +1896,8 @@ module Mark : sig
       the value of the category whose step holds [u] ({!Scale.invert}).
 
       For [nan], or where a role needs a category and no step holds [u], [f u]
-      is the value {!get} gives a missing value, without applying {!map_range}.
+      is the unknown colour of the scale for a colour, [nan] for a float, and
+      the scale's first symbol or dash pattern, without applying {!map_range}.
       With [range rows r = Some f], [get rows r] is
       [Option.map (Array.map f) (normalized rows r)]. *)
 
@@ -1937,14 +1936,14 @@ module Mark : sig
       ({!get}), [0.5] for a position the mark does not bind, the centre of its
       band on a band scale, the end of its interval for a stacked position
       ({!bind}) and the middle of its cell for a position given by edges
-      ({!Hugin.edges}). A dropped row is at [(nan, nan)], and a position outside
-      the domain is kept. The arrays are fresh. *)
+      ({!Hugin.edges}). A position outside the domain is kept. The arrays are
+      fresh. *)
 
   val points : rows -> float array * float array
   (** [points rows] is [(xs, ys)], row [i] being at [(xs.(i), ys.(i))] in points
-      on the page: its {!positions} mapped by the panel's projection. A dropped
-      row and a row whose position lies outside the domain are at [(nan, nan)].
-      The arrays are fresh. *)
+      on the page: its {!positions} mapped by the panel's projection. A row
+      whose position lies outside the domain is at [(nan, nan)]. The arrays are
+      fresh. *)
 
   val extent : rows -> [ `X | `Y ] -> float array * float array
   (** [extent rows `X] is [(a, b)], the interval of the panel's normalised
@@ -1961,9 +1960,8 @@ module Mark : sig
       - for [x] on a temporal scale and for a constant [x], from [x] to [x];
       - if the mark binds no [x], from [0.] to [1.].
 
-      Ends outside the domain are kept. A dropped row covers [(nan, nan)].
-      [extent rows `Y] is likewise along y, with [y] and [y2]. The arrays are
-      fresh. *)
+      Ends outside the domain are kept. [extent rows `Y] is likewise along y,
+      with [y] and [y2]. The arrays are fresh. *)
 
   val edges : rows -> [ `X | `Y ] -> int option
   (** [edges rows `X] is [Some k] if the mark's [x] is given by edges
@@ -2000,13 +1998,15 @@ module Mark : sig
       axes by positive factors, so a path keeps the sense of its arcs and the
       orientation of its closed subpaths. *)
 
-  val series : rows -> rows list
-  (** [series rows] is [rows] split into {e series}: two rows are in one series
-      iff they have the same index along every axis of the mark's shape but the
-      last and the same category in every channel that reads a band scale and is
-      bound to a role other than [x], [x2], [y] and [y2]. A missing category
-      counts as one category of its own. Series are in the order of their first
-      rows and keep their rows in order. *)
+  val series : rows -> rows list list
+  (** [series rows] is [rows] split into {e series}, each given as its {e runs}:
+      two rows are in one series iff they have the same index along every axis
+      of the mark's shape but the last and the same category in every channel
+      that reads a band scale and is bound to a role other than [x], [x2], [y]
+      and [y2], a missing category counting as one of its own. A dropped row
+      between two rows of a series parts them into two runs, where a line
+      breaks. Series are in the order of their first rows and keep their rows in
+      order, and neither a series nor a run is empty. *)
 
   val theme : rows -> Theme.t
   (** [theme rows] is the theme of the layout being drawn. *)
@@ -2052,14 +2052,14 @@ module Mark : sig
       positions and facets are constant along them, when they have more than
       four rows per device-pixel column of the panel and per run, the first,
       last, lowest and highest rows of each run of consecutive rows whose [x]
-      lies in one column, and the first row of each run of dropped rows. Columns
-      are the device pixels at the density {!draw} is given, cut at the ends of
-      the x domain, where the path is cut; the rows beyond the panel's pixels
-      make one column on each side. The domain's ends lie in it, and a row on
-      another edge of a column lies in the column after. Only the rows in the
-      panel make runs: the rows of a series that its facets put in other panels
-      neither join nor split them. It applies when [x] and [y] read continuous
-      scales, the projection is affine and the mark binds no [dash] other than
+      lies in one column, and the breaks where rows are dropped. Columns are the
+      device pixels at the density {!draw} is given, cut at the ends of the x
+      domain, where the path is cut; the rows beyond the panel's pixels make one
+      column on each side. The domain's ends lie in it, and a row on another
+      edge of a column lies in the column after. Only the rows in the panel make
+      runs: the rows of a series that its facets put in other panels neither
+      join nor split them. It applies when [x] and [y] read continuous scales,
+      the projection is affine and the mark binds no [dash] other than
       [const Dash.solid].
 
       A mark naming it strokes each series as a path through its points, whose

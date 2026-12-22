@@ -45,6 +45,7 @@ type t = {
   cut : Box2.t;
   cols : col list;
   dropped : bool array;
+  whole : t option;
   edges : int option * int option;
   warn : string -> unit;
 }
@@ -57,6 +58,7 @@ let select_col ks (Col c) =
       c with
       values = pick c.values ks;
       norm = Option.map (fun a -> pick a ks) c.norm;
+      unclamped = Option.map (fun a -> pick a ks) c.unclamped;
       cats = Option.map (fun a -> pick a ks) c.cats;
       start = Option.map (fun a -> pick a ks) c.start;
     }
@@ -68,6 +70,15 @@ let select r ks =
     cols = List.map (select_col ks) r.cols;
     dropped = pick r.dropped ks;
   }
+
+let present r =
+  if not (Array.exists Fun.id r.dropped) then r
+  else
+    let kept = ref [] in
+    for i = Array.length r.dropped - 1 downto 0 do
+      if not r.dropped.(i) then kept := i :: !kept
+    done;
+    { (select r (Array.of_list !kept)) with whole = Some r }
 
 (* Observing *)
 
@@ -146,12 +157,22 @@ let position r role : position option =
             }
       | None -> None)
 
+let unplaced r =
+  let missing role =
+    match position r role with
+    | Some p -> Array.exists Float.is_nan p.us
+    | None -> false
+  in
+  missing Role.x || missing Role.y
+
 let edges r = function `X -> fst r.edges | `Y -> snd r.edges
 
 let positions r =
   let n = length r in
   let at role =
-    match position r role with Some p -> p.us | None -> Array.make n 0.5
+    match position r role with
+    | Some p -> Array.copy p.us
+    | None -> Array.make n 0.5
   in
   (* A position given by edges is the middle of its cell. *)
   let mid axis near far =
@@ -161,15 +182,7 @@ let positions r =
         let a = at near and b = at far in
         Array.init n (fun i -> (a.(i) +. b.(i)) /. 2.)
   in
-  let us = mid `X Role.x Role.x2 and vs = mid `Y Role.y Role.y2 in
-  let xs = Array.make n Float.nan and ys = Array.make n Float.nan in
-  for i = 0 to n - 1 do
-    if not r.dropped.(i) then begin
-      xs.(i) <- us.(i);
-      ys.(i) <- vs.(i)
-    end
-  done;
-  (xs, ys)
+  (mid `X Role.x Role.x2, mid `Y Role.y Role.y2)
 
 (* A row lies in the box where the panel cuts, its edges included. *)
 let points r =
@@ -215,11 +228,9 @@ let extent r axis =
         | _ -> ends p i)
   in
   for i = 0 to n - 1 do
-    if not r.dropped.(i) then begin
-      let a, b = cover i in
-      lo.(i) <- a;
-      hi.(i) <- b
-    end
+    let a, b = cover i in
+    lo.(i) <- a;
+    hi.(i) <- b
   done;
   (lo, hi)
 
@@ -242,9 +253,16 @@ let tiles r axis =
 
 let project r p = Path.transform (Coord.affine r.projection) (Path.crop r.cut p)
 
+(* A series being split: the rows of its run so far and its runs before it, each
+   latest first. *)
+type split = { mutable run : int list; mutable past : int list list }
+
 (* Two rows are in one series iff they share their index along every axis but
-   the last and their category in every band channel that is not a position. *)
+   the last and their category in every band channel that is not a position. A
+   dropped row between two rows of a series, which only the whole holds, ends a
+   run. *)
 let series r =
+  let r = Option.value r.whole ~default:r in
   let last =
     match Array.length r.shape with 0 -> 1 | k -> max 1 r.shape.(k - 1)
   in
@@ -257,14 +275,21 @@ let series r =
   Array.iteri
     (fun i datum ->
       let key = (datum / last, List.map (fun a -> a.(i)) cats) in
-      match Hashtbl.find_opt groups key with
-      | Some l -> l := i :: !l
-      | None ->
-          let l = ref [ i ] in
-          Hashtbl.add groups key l;
-          order := l :: !order)
+      match (Hashtbl.find_opt groups key, r.dropped.(i)) with
+      | None, true -> ()
+      | None, false ->
+          let s = { run = [ i ]; past = [] } in
+          Hashtbl.add groups key s;
+          order := s :: !order
+      | Some s, false -> s.run <- i :: s.run
+      | Some { run = []; _ }, true -> ()
+      | Some s, true ->
+          s.past <- s.run :: s.past;
+          s.run <- [])
     r.index;
-  List.rev_map (fun l -> select r (Array.of_list (List.rev !l))) !order
+  let run ks = { (select r (Array.of_list (List.rev ks))) with whole = None } in
+  let runs s = if s.run = [] then s.past else s.run :: s.past in
+  List.rev_map (fun s -> List.rev_map run (runs s)) !order
 
 let glyphs c at l =
   let run acc colour o run =

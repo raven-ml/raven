@@ -75,12 +75,19 @@ let probe ?reduce ?shape ?reach bindings read =
 let only seen =
   match !seen with [ x ] -> x | l -> failf "drawn %d times" (List.length l)
 
-(* [rows_of bindings read] is [read] of the one panel of a mark of
-   [bindings]. *)
-let rows_of ?(size = Size.panels 100. 100.) ?shape ?reach bindings read =
+(* [seen_rows bindings read] is [read] of each panel a mark of [bindings] is
+   drawn in, in no panel if its every row is dropped. *)
+let seen_rows ?(size = Size.panels 100. 100.) ?shape ?reach bindings read =
   let m, seen = probe ?shape ?reach bindings read in
   ignore (drawn ~size m);
-  only seen
+  List.rev !seen
+
+(* [rows_of bindings read] is [read] of the one panel of a mark of
+   [bindings]. *)
+let rows_of ?size ?shape ?reach bindings read =
+  match seen_rows ?size ?shape ?reach bindings read with
+  | [ x ] -> x
+  | l -> failf "drawn %d times" (List.length l)
 
 (* Walking pictures *)
 
@@ -448,8 +455,7 @@ let missing_drops (_, y, kept) =
   in
   let xs, ys = points [| 0.; 1.; 2. |] y
   and xs', ys' = points [| 0.; 2. |] kept in
-  let dropped a = [| a.(0); nan; a.(1) |] in
-  equal (pair floats floats) (dropped xs', dropped ys') (xs, ys)
+  equal (pair floats floats) (xs', ys') (xs, ys)
 
 let missing_values =
   group "missing values"
@@ -585,17 +591,20 @@ let roles =
    scale, and a masked row is dropped. *)
 let time_positions (counts, valid) =
   cover "a masked row" (Array.exists not valid);
-  let (us, _), s =
-    rows_of
+  let kept =
+    List.filteri (fun i _ -> valid.(i)) (Array.to_list counts) |> Array.of_list
+  in
+  match
+    seen_rows
       [ Mark.bind Role.x (time ~valid:(bools valid) Us (i64 counts)) ]
       (fun r -> (Mark.positions r, Option.get (Mark.scale r `X Scale.Temporal)))
-  in
-  let expected =
-    Array.mapi
-      (fun i n -> if valid.(i) then Scale.normalize s (Time.v Us n) else nan)
-      counts
-  in
-  equal floats expected us
+  with
+  | [] -> equal int 0 (Array.length kept)
+  | [ ((us, _), s) ] ->
+      equal floats
+        (Array.map (fun n -> Scale.normalize s (Time.v Us n)) kept)
+        us
+  | l -> failf "drawn %d times" (List.length l)
 
 let gen_time_rows =
   let open Gen in
@@ -3286,6 +3295,39 @@ let read_cells r =
     Mark.positions r,
     Mark.scale r `X Scale.Quantitative )
 
+(* [cells_agree c rows ~along ~cell by_edges by_hand] states the law below for
+   the rows [rows] of [c] that are not dropped, [cell f] being the cell of the
+   datum [f], and [f + along] the datum of the next one. *)
+let cells_agree c rows ~along ~cell
+    (edged, index, (x, x2), (xe, ye), (us, vs), sx)
+    (plain, index', (x', x2'), (xe', ye'), (_, vs'), sx') =
+  let n = Array.length c.values - 1 in
+  equal ~msg:"Mark.edges"
+    (pair (option int) (option int))
+    (Some (if c.first then 0 else 1), None)
+    (edged, plain);
+  equal ~msg:"index" (list int) rows (Array.to_list index);
+  equal ~msg:"index by hand" (array int) index' index;
+  let x = Option.get x and x2 = Option.get x2 in
+  equal ~msg:"x" floats (Option.get x') x;
+  equal ~msg:"x2" floats (Option.get x2') x2;
+  equal ~msg:"extent along x" (pair floats floats) xe' xe;
+  equal ~msg:"extent along y" (pair floats floats) ye' ye;
+  equal ~msg:"y positions" floats vs' vs;
+  equal ~msg:"x scale" (option fscale) sx' sx;
+  Array.iteri
+    (fun i f ->
+      let msg = Printf.sprintf "row %d" f in
+      equal ~msg:(msg ^ ", middle") near ((x.(i) +. x2.(i)) /. 2.) us.(i);
+      if cell f + 1 < n then
+        Option.iter
+          (fun j ->
+            equal
+              ~msg:(msg ^ ", its x2 and the next x")
+              float_exact x2.(i) x.(j))
+          (Array.find_index (Int.equal (f + along)) index))
+    index
+
 (* Law: a mark whose x is given by edges reads as the mark given the two ends by
    hand, but for [Mark.edges] and its positions: its rows tile, row [i]'s x2
    being the next row's x along the axis, and each is at the middle of its cell.
@@ -3298,39 +3340,18 @@ let cells_law c =
   cover "along the first axis" c.first;
   cover "stacked" c.stack;
   cover "one cell" (n = 1);
-  let edged, index, (x, x2), (xe, ye), (us, vs), sx =
-    rows_of (cells_bindings c ~edges:true) read_cells
-  in
-  let plain, index', (x', x2'), (xe', ye'), (_, vs'), sx' =
-    rows_of (cells_bindings c ~edges:false) read_cells
-  in
-  equal ~msg:"Mark.edges"
-    (pair (option int) (option int))
-    (Some (if c.first then 0 else 1), None)
-    (edged, plain);
-  equal ~msg:"index" (array int) index' index;
-  let x = Option.get x and x2 = Option.get x2 in
-  equal ~msg:"x" floats (Option.get x') x;
-  equal ~msg:"x2" floats (Option.get x2') x2;
-  equal ~msg:"extent along x" (pair floats floats) xe' xe;
-  equal ~msg:"extent along y" (pair floats floats) ye' ye;
-  equal ~msg:"y positions" floats vs' vs;
-  equal ~msg:"x scale" (option fscale) sx' sx;
   let along = if c.first then c.k else 1 in
-  Array.iteri
-    (fun i f ->
-      let cell = if c.first then f / c.k else f mod n in
-      let msg = Printf.sprintf "row %d" i in
-      if cell + 1 < n then
-        equal
-          ~msg:(msg ^ ", its x2 and the next x")
-          float_exact x2.(i)
-          x.(Option.get (Array.find_index (Int.equal (f + along)) index));
-      let dropped = missing c.values.(cell) || missing c.values.(cell + 1) in
-      equal ~msg:(msg ^ ", dropped") bool dropped (Float.is_nan us.(i));
-      if not dropped then
-        equal ~msg:(msg ^ ", middle") near ((x.(i) +. x2.(i)) /. 2.) us.(i))
-    index
+  let cell f = if c.first then f / c.k else f mod n in
+  let kept f =
+    not (missing c.values.(cell f) || missing c.values.(cell f + 1))
+  in
+  let rows = List.filter kept (List.init (n * c.k) Fun.id) in
+  let read edges = seen_rows (cells_bindings c ~edges) read_cells in
+  match (read true, read false) with
+  | [], [] -> equal (list int) [] rows
+  | [ by_edges ], [ by_hand ] ->
+      cells_agree c rows ~along ~cell by_edges by_hand
+  | l, l' -> failf "drawn %d and %d times" (List.length l) (List.length l')
 
 (* [edges_of ws] is the edges of cells of widths [ws], from [0.]. *)
 let edges_of ws =
@@ -3515,6 +3536,13 @@ let edges_cells =
                 ~x:(edges (num e4))
                 ~y:(num (f64 [| 1.; nan; 3. |]))
                 ~fill:(dim 0) () );
+          ( "a missing edge drops its two cells, and the others tile",
+            [ 2; 2 ],
+            fun () ->
+              rect
+                ~x:(edges (num (f64 [| 0.; 1.; 2.; nan; 4.; 5.; 6. |])))
+                ~y:(num (Nx.ones Nx.float64 [| 6 |]))
+                () );
           ( "a transparent cell between runs",
             [ 1; 3 ],
             fun () ->
@@ -4427,33 +4455,137 @@ let binds =
 
 (* Mark rows *)
 
-(* The rows of a probe of x [0; 1; 2; 3] and y [0; nan; 2; 3], read by
-   [read]. *)
-let with_dropped read =
-  rows_of
-    [
-      Mark.bind Role.x (num (f64 [| 0.; 1.; 2.; 3. |]));
-      Mark.bind Role.y (num (f64 [| 0.; nan; 2.; 3. |]));
-    ]
-    read
+(* A user's mark, which says nothing of missing rows: a disc of each row's area
+   at its point. [Path.circle] raises on a [nan] radius. *)
+let discs ~x ~y ~size =
+  Mark.v ~name:"discs"
+    [ Mark.bind Role.x x; Mark.bind Role.y y; Mark.bind Role.size size ]
+    (fun rows ->
+      let xs, ys = Mark.points rows in
+      let areas = Option.get (Mark.get rows Role.size) in
+      let disc i =
+        let r = Float.sqrt (areas.(i) /. Float.pi) in
+        Picture.fill Color.black (Path.circle (P2.v xs.(i) ys.(i)) r)
+      in
+      Picture.group (List.init (Mark.length rows) disc))
+
+(* The marks that read a channel besides their positions, each given an opacity
+   for its two data: lines of equations, or fields. *)
+let of_two_data =
+  let field = Nx.init Nx.float64 [| 2; 3; 3 |] (fun i -> Float.of_int i.(1)) in
+  let per_field o = Nx.reshape [| 2; 1; 1 |] o in
+  let frame = dot ~x:(num (f64 [| 0.; 1. |])) ~y:(num (f64 [| 0.; 1. |])) () in
+  [
+    ( "abline",
+      second_id,
+      fun opacity ->
+        layer
+          [
+            frame;
+            abline
+              ~slope:(num (f64 [| 1.; 0.5 |]))
+              ~intercept:(const 0.) ~opacity:(opacity Fun.id) ();
+          ] );
+    ( "contour",
+      mark_id,
+      fun opacity ->
+        layer [ contour ~fill:(num field) ~opacity:(opacity per_field) () ] );
+    ( "isoline",
+      mark_id,
+      fun opacity ->
+        layer [ isoline ~z:(num field) ~opacity:(opacity per_field) () ] );
+  ]
+
+(* A mark one of whose two data is missing draws half the leaves it draws whole,
+   with no warning. *)
+let drops_datum (_, mark, figure) =
+  let count os =
+    let d =
+      drawn (figure (fun shape -> num ~scale:unit_scale (shape (f64 os))))
+    in
+    equal (list id) [] (warned d);
+    List.length (List.concat_map leaves (outermost mark d))
+  in
+  let whole = count [| 0.5; 1. |] in
+  greater int ~than:0 whole;
+  equal int (whole / 2) (count [| nan; 1. |]);
+  equal int (whole / 2) (count [| 0.5; nan |])
+
+(* A mark of fields that misses positions, and whether another of its fields has
+   them all. *)
+let unplaced_fields =
+  let field shape = num (Nx.init Nx.float64 shape (fun i -> Float.of_int i.(0)))
+  and none = [| nan; nan; nan |] in
+  [
+    ( "a contour without one x",
+      contour ~x:(num (f64 [| 0.; nan; 2. |])) ~fill:(field [| 3; 3 |]) (),
+      false );
+    ( "a contour without x",
+      contour ~x:(num (f64 none)) ~fill:(field [| 3; 3 |]) (),
+      false );
+    ( "isolines without y",
+      isoline
+        ~y:(num (Nx.reshape [| 3; 1 |] (f64 none)))
+        ~z:(field [| 3; 3 |])
+        (),
+      false );
+    ( "two contours, the first without x",
+      contour
+        ~x:
+          (num
+             (Nx.create Nx.float64 [| 2; 1; 3 |]
+                (Array.append none [| 0.; 1.; 2. |])))
+        ~fill:
+          (num (Nx.init Nx.float64 [| 2; 3; 3 |] (fun i -> Float.of_int i.(1))))
+        (),
+      true );
+  ]
 
 let mark_rows =
   group "Mark rows"
     [
-      test "a dropped row keeps its own values in get and normalized" (fun () ->
-          (* The x domain is [0, 3], fitted to the rows kept. *)
-          let nx, gx, ny =
-            with_dropped (fun r ->
-                ( Mark.normalized r Role.x,
-                  Mark.get r Role.x,
-                  Mark.normalized r Role.y ))
+      test "a draw function sees no dropped row" (fun () ->
+          let index, xs, ys =
+            rows_of
+              [
+                Mark.bind Role.x (num (f64 [| 0.; 1.; 2.; 3. |]));
+                Mark.bind Role.y (num (f64 [| 0.; nan; 2.; 3. |]));
+              ]
+              (fun r ->
+                (Mark.index r, Mark.get r Role.x, Mark.normalized r Role.y))
           in
+          (* The domains are [0, 3], fitted to the rows kept. *)
+          let kept = Some [| 0.; 2. /. 3.; 1. |] in
           equal
-            (triple (option floats) (option floats) (option floats))
-            ( Some [| 0.; 1. /. 3.; 2. /. 3.; 1. |],
-              Some [| 0.; 1. /. 3.; 2. /. 3.; 1. |],
-              Some [| 0.; nan; 2. /. 3.; 1. |] )
-            (nx, gx, ny));
+            (triple (array int) (option floats) (option floats))
+            ([| 0; 2; 3 |], kept, kept)
+            (index, xs, ys));
+      test "a mark whose every row is dropped is not drawn" (fun () ->
+          equal int 0
+            (List.length
+               (seen_rows [ Mark.bind Role.x (num (f64 [| nan |])) ] ignore)));
+      test "a user's mark needs no word about missing rows" (fun () ->
+          let d =
+            drawn
+              (layer
+                 [
+                   discs
+                     ~x:(num (f64 [| 1.; 2.; 3. |]))
+                     ~y:(num (f64 [| 1.; 2.; 3. |]))
+                     ~size:(num (f64 [| 1.; nan; 2. |]));
+                 ])
+          in
+          equal int 2 (List.length (fills mark_id d)));
+      cases "a missing opacity drops its line or its field"
+        ~id:(fun (n, _, _) -> n)
+        of_two_data drops_datum;
+      cases "a field that misses a position warns and is not drawn"
+        ~id:(fun (n, _, _) -> n)
+        unplaced_fields
+        (fun (_, mark, some) ->
+          let d = drawn (layer [ mark ]) in
+          equal (list id) [ mark_id ] (warned d);
+          equal bool some (List.concat_map leaves (outermost mark_id d) <> []));
     ]
 
 (* Mark.get, Mark.range *)
@@ -4509,7 +4641,7 @@ let gets =
               (fun r -> Mark.get r Role.fill)
           in
           equal color Color.red (Option.get c).(1));
-      test "a missing symbol is the first of its scale" (fun () ->
+      test "a symbol's range is its scale's first at nan" (fun () ->
           let symbols = [| Symbol.square; Symbol.circle |] in
           let s =
             rows_of
@@ -4518,19 +4650,12 @@ let gets =
                   (cat ~scale:(Scale.band ~symbols ()) ~labels:[| "a"; "b" |]
                      (i32 [| 1; 9 |]));
               ]
-              (fun r -> Mark.get r Role.symbol)
+              (fun r -> Mark.range r Role.symbol)
           in
           equal
             (Testable.make ~pp:Symbol.pp ~equal:Symbol.equal)
             Symbol.square
-            (Option.get s).(1));
-      test "a missing text is empty" (fun () ->
-          let t =
-            rows_of
-              [ Mark.bind Role.text (num (f64 [| 1.5; nan |])) ]
-              (fun r -> Mark.get r Role.text)
-          in
-          equal text_t (Text.v "") (Option.get t).(1));
+            ((Option.get s) nan));
       test "a parameter's constant is given per row, under its role only"
         (fun () ->
           let k = Role.param ~name:"k" ~equal:Int.equal in
@@ -4690,8 +4815,8 @@ let gen_positions =
 
 (* Law: positions are normalised and kept outside the domain, points are their
    projection inside it and [nan] elsewhere, and the extent of an x alone runs
-   from zero to it; a dropped row is at [nan] in all three. On the domain [0, 4]
-   normalising is a division by 4, so [near] compares. *)
+   from zero to it. On the domain [0, 4] normalising is a division by 4, so
+   [near] compares. *)
 let positions_law (xs, ys, reach) =
   let rows = List.init (Array.length xs) Fun.id in
   let dropped i = not (Float.is_finite xs.(i) && Float.is_finite ys.(i)) in
@@ -4700,51 +4825,51 @@ let positions_law (xs, ys, reach) =
     0. <= u && u <= 1. && 0. <= v && v <= 1.
   in
   let unit4 = Scale.linear ~domain:(0., 4.) () in
-  let (us, vs), (px, py), (a, b), proj, d =
-    rows_of
+  let kept = List.filter (fun i -> not (dropped i)) rows in
+  cover "a dropped row" (List.exists dropped rows);
+  let read r =
+    ( Mark.positions r,
+      Mark.points r,
+      Mark.extent r `X,
+      Mark.projection r,
+      Mark.panel_domain r )
+  in
+  let seen =
+    seen_rows
       ~reach:(fun _ -> reach)
       [
         Mark.bind Role.x (num ~scale:unit4 (f64 xs));
         Mark.bind Role.y (num ~scale:unit4 (f64 ys));
       ]
-      (fun r ->
-        ( Mark.positions r,
-          Mark.points r,
-          Mark.extent r `X,
-          Mark.projection r,
-          Mark.panel_domain r ))
+      read
   in
-  (* The scale's normalised positions, mapped onto the panel's domain. *)
-  let on_x u = Box2.minx d +. (u *. Box2.w d)
-  and on_y v = Box2.miny d +. (v *. Box2.h d) in
-  let in_room i =
-    let u = on_x (xs.(i) /. 4.) and v = on_y (ys.(i) /. 4.) in
-    (not (dropped i))
-    && (not (inside i))
-    && 0. <= u && u <= 1. && 0. <= v && v <= 1.
-  in
-  cover "a dropped row" (List.exists dropped rows);
-  cover "a row in the domain"
-    (List.exists (fun i -> (not (dropped i)) && inside i) rows);
-  cover "a row outside the domain"
-    (List.exists (fun i -> (not (dropped i)) && not (inside i)) rows);
-  cover "a row in a room" (List.exists in_room rows);
-  List.iter
-    (fun i ->
-      let msg = Printf.sprintf "row %d" i in
-      if dropped i then
-        equal ~msg floats (Array.make 6 nan)
-          [| us.(i); vs.(i); px.(i); py.(i); a.(i); b.(i) |]
-      else begin
+  equal ~msg:"panels drawn" int (if kept = [] then 0 else 1) (List.length seen);
+  let check ((us, vs), (px, py), (a, b), proj, d) =
+    (* The scale's normalised positions, mapped onto the panel's domain. *)
+    let on_x u = Box2.minx d +. (u *. Box2.w d)
+    and on_y v = Box2.miny d +. (v *. Box2.h d) in
+    let in_room i =
+      let u = on_x (xs.(i) /. 4.) and v = on_y (ys.(i) /. 4.) in
+      (not (inside i)) && 0. <= u && u <= 1. && 0. <= v && v <= 1.
+    in
+    cover "a row in the domain" (List.exists inside kept);
+    cover "a row outside the domain"
+      (List.exists (fun i -> not (inside i)) kept);
+    cover "a row in a room" (List.exists in_room kept);
+    equal int (List.length kept) (Array.length us);
+    List.iteri
+      (fun k i ->
+        let msg = Printf.sprintf "row %d" i in
         let u = on_x (xs.(i) /. 4.) and v = on_y (ys.(i) /. 4.) in
-        equal ~msg (pair near near) (u, v) (us.(i), vs.(i));
-        equal ~msg (pair near near) (on_x 0., u) (a.(i), b.(i));
+        equal ~msg (pair near near) (u, v) (us.(k), vs.(k));
+        equal ~msg (pair near near) (on_x 0., u) (a.(k), b.(k));
         if inside i then
           let p = Coord.point proj u v in
-          equal ~msg (pair near near) (P2.x p, P2.y p) (px.(i), py.(i))
-        else equal ~msg floats [| nan; nan |] [| px.(i); py.(i) |]
-      end)
-    rows
+          equal ~msg (pair near near) (P2.x p, P2.y p) (px.(k), py.(k))
+        else equal ~msg floats [| nan; nan |] [| px.(k); py.(k) |])
+      kept
+  in
+  List.iter check seen
 
 (* Extents, from the spec of [Mark.extent]. *)
 let extents =
@@ -4926,48 +5051,69 @@ let projects =
 
 (* Law: [series] splits the rows of a line by their index along the leading axes
    and their category in every channel on a band scale other than the positions,
-   a missing category being one of its own, in order of first rows. Here [m]
-   series of [n] rows each, coloured by codes of two labels, some outside them,
-   beside a categorical x. *)
+   a missing category being one of its own, in order of first rows, and each
+   series where a row of its own is dropped. Here [m] series of [n] rows each,
+   coloured by codes of two labels, some outside them, beside a categorical
+   x. *)
 let gen_series =
   let open Gen in
-  let* m = int_range 1 3 and+ n = int_range 1 4 in
-  let+ codes = array ~size:(constant (m * n)) (int_range (-1) 2) in
-  (m, n, codes)
+  let* m = int_range 1 3 and+ n = int_range 1 6 in
+  let size = constant (m * n) in
+  let+ codes = array ~size (int_range (-1) 2)
+  and+ dropped =
+    array ~size (frequency [ (3, constant false); (1, constant true) ])
+  in
+  (n, codes, dropped)
 
-let series_law (m, n, codes) =
+let series_law (n, codes, dropped) =
+  let rows = List.init (Array.length codes) Fun.id in
+  let kept = List.filter (fun k -> not dropped.(k)) rows in
   let category k = if codes.(k) = 0 || codes.(k) = 1 then codes.(k) else -1 in
   let key k = (k / n, category k) in
-  let expected =
+  let keys =
     List.fold_left
-      (fun acc k ->
-        match List.assoc_opt (key k) acc with
-        | Some ks -> (key k, k :: ks) :: List.remove_assoc (key k) acc
-        | None -> (key k, [ k ]) :: acc)
-      []
-      (List.init (m * n) Fun.id)
-    |> List.map (fun (_, ks) -> Array.of_list (List.rev ks))
-    |> List.sort (fun a b -> compare a.(0) b.(0))
+      (fun keys k -> if List.mem (key k) keys then keys else keys @ [ key k ])
+      [] kept
   in
-  cover "a missing category" (Array.exists (fun c -> c < 0 || c > 1) codes);
-  cover "a series split by its stroke" (List.length expected > m);
+  (* Two kept rows of a series are in one run iff no dropped one lies
+     between. *)
+  let runs of_key =
+    let own = List.filter (fun k -> key k = of_key) rows in
+    let gaps k =
+      List.length (List.filter (fun j -> j < k && dropped.(j)) own)
+    in
+    let own = List.filter (fun k -> not dropped.(k)) own in
+    List.map
+      (fun g -> Array.of_list (List.filter (fun k -> gaps k = g) own))
+      (List.sort_uniq Int.compare (List.map gaps own))
+  in
+  let expected = List.map runs keys in
+  cover "a missing category" (List.exists (fun k -> category k < 0) kept);
+  cover "a series split by its stroke"
+    (List.length keys
+    > List.length (List.sort_uniq Int.compare (List.map (fun k -> k / n) kept))
+    );
+  cover "a series of two runs"
+    (List.exists (fun runs -> List.length runs > 1) expected);
+  let shape = [| Array.length codes / n; n |] in
+  let y = Array.map (fun d -> if d then nan else 0.) dropped in
   let got =
-    rows_of
+    seen_rows
       [
         Mark.bind Role.x (strings (Array.init n string_of_int));
-        Mark.bind Role.y (num (Nx.zeros Nx.float64 [| m; n |]));
+        Mark.bind Role.y (num (Nx.create Nx.float64 shape y));
         Mark.bind Role.stroke
           (cat ~labels:[| "p"; "q" |]
-             (Nx.create Nx.int32 [| m; n |] (Array.map Int32.of_int codes)));
+             (Nx.create Nx.int32 shape (Array.map Int32.of_int codes)));
       ]
-      (fun r -> List.map Mark.index (Mark.series r))
+      (fun r -> List.map (List.map Mark.index) (Mark.series r))
   in
-  equal (list (array int)) expected got
+  equal (list (list (array int))) expected (List.concat got)
 
 let mark_series =
   group "Mark.series"
     [
-      prop "series split rows by leading axes and categories" gen_series
+      prop "series split rows by leading axes, categories and gaps" gen_series
         series_law;
     ]
 
@@ -5085,15 +5231,14 @@ let gathering =
 (* [m4_reference column ys rows] is what M4 keeps of the rows [rows] of one
    series in one panel, given in order: of each run of consecutive rows in one
    column, [column i], its first and last rows and the first rows of its lowest
-   and highest values; of each run of rows dropped, where [ys] is [nan], its
-   first row. *)
+   and highest values. A run of rows dropped, where [ys] is [nan], ends one. *)
 let m4_reference column ys rows =
   let gap = -1 in
   let kept = ref [] and bin = ref None in
   let flush () =
     match !bin with
     | None -> ()
-    | Some (key, first, _, _, _) when key = gap -> kept := first :: !kept
+    | Some (key, _, _, _, _) when key = gap -> ()
     | Some (_, first, final, lo, hi) ->
         kept := first :: final :: lo :: hi :: !kept
   in
@@ -5405,7 +5550,10 @@ let inks_alike t =
     (* The whole line's stroke varies along it by shape, so m4 leaves it whole:
        its reference draws every row. *)
     if whole then
-      equal ~msg:"rows of the whole line" int (Nx.numel y)
+      equal ~msg:"rows of the whole line" int
+        (Array.fold_left
+           (fun n v -> if Float.is_nan v then n else n + 1)
+           0 (Nx.to_array y))
         (List.fold_left
            (fun acc -> function
              | Picture.Rows rows, _ -> acc + Array.length rows | _ -> acc)
@@ -5430,7 +5578,7 @@ let m4s =
           equal (list int) [ 200 ] (List.map Array.length kept));
       cases
         "m4 keeps the first, last, lowest and highest rows of each run in a \
-         column, and the first of each dropped run"
+         column"
         ~id:fst m4_inputs m4_series;
       test "m4 keeps every row when x is in no order" (fun () ->
           let n = 1001 in

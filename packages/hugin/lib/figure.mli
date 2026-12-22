@@ -12,7 +12,7 @@ module Scale := Hugin_kit.Scale
 (** {1:marks Marks} *)
 
 type rows = Rows.t
-type reducer = M4 | Cells | Raster
+type reducer = M4 | Cells | Raster | Fields
 
 type binding =
   | B : {

@@ -221,10 +221,10 @@ val needles_figure : Hugin.t =
 ![Figure of needles marks](05-rendering-and-extending.figures/d54a1413ac5eed5e1c7428b9b8082414.svg)
 
 `Mark.points` gives each row's point on the page, in points, with the y
-axis pointing up. A dropped row, or one outside the domain, is at NaN, and a
-path through NaN leaves a gap, so the mark needs no check of its own. The
-needles are a figure like any other: they layer, facet and fit their x and y
-scales.
+axis pointing up. A row with a missing value never reaches the mark, and one
+outside the domain is at NaN, where a path leaves a gap, so the mark needs no
+check of its own. The needles are a figure like any other: they layer, facet
+and fit their x and y scales.
 
 
 ```ocaml {.run}

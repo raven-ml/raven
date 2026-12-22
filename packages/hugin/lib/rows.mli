@@ -60,7 +60,9 @@ type t = {
           on a scale, the image of that scale's domain, and the unit square
           along another. *)
   cols : col list;
-  dropped : bool array;
+  dropped : bool array;  (** Which rows are dropped, none of {!present} ones. *)
+  whole : t option;
+      (** The rows of which {!present} left some out, for {!series}. *)
   edges : int option * int option;
       (** The axes, counted from the first, along which the positions on x and
           on y are given by edges, as [Mark.edges] gives them. *)
@@ -69,6 +71,13 @@ type t = {
 
 val select : t -> int array -> t
 (** [select r ks] is the rows [ks] of [r], in that order. *)
+
+val present : t -> t
+(** [present r] is the rows of [r] that are not dropped: those a mark sees. The
+    functions below but {!normalized} and {!get} take such rows. *)
+
+val unplaced : t -> bool
+(** [unplaced r] is [true] iff the x or the y of a row of [r] is missing. *)
 
 (** {1:observing Observing} *)
 
@@ -95,7 +104,7 @@ val positions : t -> float array * float array
 val points : t -> float array * float array
 val extent : t -> [ `X | `Y ] -> float array * float array
 val project : t -> Path.t -> Path.t
-val series : t -> t list
+val series : t -> t list list
 
 val glyphs : Color.t -> P2.t -> Text.Layout.t -> Picture.t
 (** [glyphs c at l] is the glyph runs of [l] with its anchor at [at], in [c]
