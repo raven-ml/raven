@@ -9,18 +9,12 @@
    bits: its 32 bits are [s1 | s2 << 8 | length << 16 | count << 24],
    which writes both bytes at once and advances by [count]. Double
    symbols cost a larger table and pay off on large, compressible
-   sections.
-
-   In a whole-buffer decode the literals go to the destination past the
-   block's output; near its end the output may run into them, and
-   zstd_dec_seq.c then keeps its wide copies off those still unread. */
+   sections. */
 
 #include "cpu.h"
 #include "zstd_dec.h"
 
 #define HUF_CELLS (1 << HUF_LOG)
-
-enum { HUF_NONE, HUF_X1, HUF_X2 };
 
 static const char header_past[] = "Literals_Section_Header past the block";
 static const char regen_big[] = "Regenerated_Size above Block_Maximum_Size";
@@ -45,8 +39,8 @@ static const char stream_inexact[] = "Huffman-coded stream not read exactly";
 /* Section 4.2.1.2: the weights of up to 255 symbols, FSE-coded in the [n]
    bytes at [s] by two states that take turns over one table of accuracy
    log at most 6. The stream ends when a state's update reads past its
-   start: the other state's symbol is the last weight. It is the number
-   of weights, or -1 with [f] set. */
+   start: the other state's symbol is the last weight, the 255th at most.
+   It is the number of weights, or -1 with [f] set. */
 static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
                        struct lz_zstd_fail *f) {
   int16_t norm[256];
@@ -67,14 +61,12 @@ static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
   if (b.used > 64) return lz_zstd_malformed(f, codes, weights_inexact);
 
   int count = 0;
-  for (int k = 0;; k ^= 1) {
-    if (count == 255) break;
+  for (int k = 0; count < 254; k ^= 1) {
     const struct lz_zstd_cell *c = &t[st[k]];
     w[count++] = (uint8_t)c->base;
     st[k] = c->next + lz_bits_read(&b, c->bits);
     lz_bits_reload(&b);
     if (b.used > 64) {
-      if (count == 255) break;
       w[count++] = (uint8_t)t[st[k ^ 1]].base;
       return count;
     }
@@ -317,23 +309,24 @@ LZ_INLINE size_t bursts(const struct lane l[4], uint8_t *const o[4],
 
 /* Section 3.1.1.3.1.6: four streams, of sizes from the jump table at [s],
    each regenerating a quarter of the [n] literals, rounded up, but the
-   last. [x2] selects the double-symbol table. Every stream must end where
-   its bits do. It is 0, or -1 with [f] set. */
-LZ_INLINE int four_body(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
-                        size_t n, const uint8_t *s, size_t len,
+   last. Every stream must end where its bits do. It is 0, or -1 with [f]
+   set. */
+LZ_INLINE int four_body(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
+                        const uint8_t *s, size_t len,
                         struct lz_zstd_fail *f) {
+  const bool x2 = st->huf == 2;
   size_t size[4];
   size[0] = lz_load_le16(s);
   size[1] = lz_load_le16(s + 2);
   size[2] = lz_load_le16(s + 4);
   size_t three = size[0] + size[1] + size[2];
-  if (three + 6 >= len) return lz_zstd_malformed(f, s, jump_past);
-  size[3] = len - 6 - three;
+  if (three + JUMP_TABLE >= len) return lz_zstd_malformed(f, s, jump_past);
+  size[3] = len - JUMP_TABLE - three;
 
   const uint8_t *first[4];
   uint8_t *o[4], *end[4];
   size_t seg = (n + 3) / 4;
-  first[0] = s + 6;
+  first[0] = s + JUMP_TABLE;
   for (int k = 1; k < 4; k++) first[k] = first[k - 1] + size[k - 1];
   for (int k = 0; k < 4; k++) {
     o[k] = out + (size_t)k * seg;
@@ -374,27 +367,25 @@ LZ_INLINE int four_body(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
   return 0;
 }
 
-static int four_base(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
-                     size_t n, const uint8_t *s, size_t len,
-                     struct lz_zstd_fail *f) {
-  return four_body(st, x2, out, n, s, len, f);
+static int four_base(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
+                     const uint8_t *s, size_t len, struct lz_zstd_fail *f) {
+  return four_body(st, out, n, s, len, f);
 }
 
 #if LZ_BMI2
-LZ_TARGET_BMI2 static int four_bmi2(const struct lz_zstd_dec *st, bool x2,
+LZ_TARGET_BMI2 static int four_bmi2(const struct lz_zstd_dec *st,
                                     uint8_t *out, size_t n, const uint8_t *s,
                                     size_t len, struct lz_zstd_fail *f) {
-  return four_body(st, x2, out, n, s, len, f);
+  return four_body(st, out, n, s, len, f);
 }
 #endif
 
-static int four_streams(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
-                        size_t n, const uint8_t *s, size_t len,
-                        struct lz_zstd_fail *f) {
+static int four_streams(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
+                        const uint8_t *s, size_t len, struct lz_zstd_fail *f) {
 #if LZ_BMI2
-  if (lz_cpu_has(LZ_CPU_BMI2)) return four_bmi2(st, x2, out, n, s, len, f);
+  if (lz_cpu_has(LZ_CPU_BMI2)) return four_bmi2(st, out, n, s, len, f);
 #endif
-  return four_base(st, x2, out, n, s, len, f);
+  return four_base(st, out, n, s, len, f);
 }
 
 /* Section 3.1.1.3.1.6: one stream; as four_streams. */
@@ -414,27 +405,27 @@ static bool want_x2(size_t n, size_t len) {
   return n >= 4096 && len * 8 < n * 7;
 }
 
-/* [place st o size l] puts [l] where [size] decoded literals go: a
-   stream's buffer, or the destination at the first byte the block's wide
-   copies cannot write, or as near it as they fit before the end. There
-   the next blocks' output soon lands on the lines the literals brought
-   into the cache. It is false when the destination cannot hold them, nor
-   then the block's output. */
-static bool place(const struct lz_zstd_dec *st, const struct lz_zstd_out *o,
-                  size_t size, struct lz_zstd_lits *l) {
+/* [place st o size l] is where [size] decoded literals go, which [l] then
+   holds: a stream's buffer, or the destination at the first byte the
+   block's wide copies cannot write, or as near it as they fit before the
+   end. There the next blocks' output soon lands on the lines the literals
+   brought into the cache. It is NULL when the destination cannot hold
+   them, nor then the block's output. */
+static uint8_t *place(const struct lz_zstd_dec *st, const struct lz_zstd_out *o,
+                      size_t size, struct lz_zstd_lits *l) {
   l->len = size;
   l->tight = false;
   if (st->stream) {
     l->p = st->lits;
-    return true;
+    return st->lits;
   }
   size_t room = (size_t)(o->end - o->op);
-  if (size > room) return false;
+  if (size > room) return NULL;
   size_t at = lz_zstd_reach(o) + LZ_ZSTD_SLACK;
   if (at > room - size) at = room - size;
   l->p = o->op + at;
   l->tight = room - at - size < LZ_ZSTD_SLACK;
-  return true;
+  return o->op + at;
 }
 
 /* Section 3.1.1.3.1.1: the header, then raw, repeated or Huffman-coded
@@ -465,8 +456,8 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
       l->tight = false;
       return (long)(head + size);
     }
-    if (!place(st, o, size, l)) return lz_zstd_too_long(f);
-    uint8_t *buf = (uint8_t *)l->p;
+    uint8_t *buf = place(st, o, size, l);
+    if (buf == NULL) return lz_zstd_too_long(f);
     if (type == LIT_RLE) {
       memset(buf, s[head], size);
       return (long)(head + 1);
@@ -486,31 +477,28 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   size_t csize = (size_t)(h >> (4 + bits[format])) & mask;
   const uint8_t *csize_at = s + (format < 2 ? 1 : 2);
   bool four = format != 0;
-  size_t min = four ? 10 : 1;
+  size_t min = four ? JUMP_TABLE + 4 : 1; /* a byte for each stream */
   if (size > st->block_max) return lz_zstd_malformed(f, s, regen_big);
   if (four && size < FOUR_MIN) return lz_zstd_malformed(f, s, regen_four);
   if (csize > n - head) return lz_zstd_malformed(f, csize_at, csize_past);
   if (csize < min) return lz_zstd_malformed(f, csize_at, csize_small);
 
   const uint8_t *c = s + head;
-  bool x2;
-  if (type == 2) {
+  if (type == LIT_HUF) {
     long tree = huf_table(st->huf1, c, csize, f);
     if (tree < 0) return -1;
     c += tree;
     csize -= (size_t)tree;
     if (csize < min) return lz_zstd_malformed(f, csize_at, csize_small);
-    x2 = four && want_x2(size, csize);
-    if (x2) huf_double(st->huf2, st->huf1);
-    st->huf = x2 ? HUF_X2 : HUF_X1;
-  } else {
-    if (st->huf == HUF_NONE) return lz_zstd_malformed(f, s, no_tree);
-    x2 = st->huf == HUF_X2;
+    st->huf = four && want_x2(size, csize) ? 2 : 1;
+    if (st->huf == 2) huf_double(st->huf2, st->huf1);
+  } else if (st->huf == 0) {
+    return lz_zstd_malformed(f, s, no_tree);
   }
 
-  if (!place(st, o, size, l)) return lz_zstd_too_long(f);
-  uint8_t *buf = (uint8_t *)l->p;
-  int k = four ? four_streams(st, x2, buf, size, c, csize, f)
+  uint8_t *buf = place(st, o, size, l);
+  if (buf == NULL) return lz_zstd_too_long(f);
+  int k = four ? four_streams(st, buf, size, c, csize, f)
                : one_stream(st, buf, size, c, csize, f);
   if (k < 0) return -1;
   return (long)(c - s + csize);

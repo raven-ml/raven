@@ -635,8 +635,8 @@ LZ_INLINE size_t huf_streams(uint8_t *dst, size_t cap, const uint8_t *s,
                              size_t n, const uint32_t *tab, bool four) {
   if (!four) return huf_stream(dst, cap, s, n, tab);
 
-  if (cap < 6 + 4) return 0;
-  size_t seg = (n + 3) / 4, at = 6;
+  if (cap < JUMP_TABLE + 4) return 0;
+  size_t seg = (n + 3) / 4, at = JUMP_TABLE;
   for (int k = 0; k < 4; k++) {
     size_t len = k < 3 ? seg : n - 3 * seg;
     size_t c = huf_stream(dst + at, cap - at, s + k * seg, len, tab);

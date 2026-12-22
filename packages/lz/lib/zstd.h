@@ -73,7 +73,7 @@ struct lz_zstd_dec {
      the repeat offsets, the Huffman table and the tables of the literals
      lengths, the offsets and the match lengths, in that order. */
   uint64_t rep[3];
-  uint8_t huf;
+  uint8_t huf; /* literals a cell of its table gives: 1, up to 2, 0 for none */
   struct lz_zstd_table tables[3];
   uint16_t huf1[2048];
   uint32_t huf2[2048];

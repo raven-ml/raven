@@ -29,6 +29,10 @@ enum { SEQ_BASIC, SEQ_RLE, SEQ_FSE, SEQ_REPEAT };
 /* The fewest literals coded as four streams (RFC 8878's erratum 7297). */
 #define FOUR_MIN 6
 
+/* The bytes of four streams' Jump_Table, the sizes of the first three
+   (section 3.1.1.3.1.6). */
+#define JUMP_TABLE 6
+
 /* The least Number_of_Sequences that takes three bytes (section
    3.1.1.3.2.1). */
 #define LONG_NBSEQ 0x7F00u
