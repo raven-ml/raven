@@ -195,6 +195,10 @@ module Make () : S = struct
   (* The address of a label, in two instructions: [auipc], then [addi]. *)
   let lla = row "lla" 0x00000017 [ X rd; Target Pcrel ]
 
+  (* Calls the function at a label, in two instructions: [auipc], then
+     [jalr]. *)
+  let call = row "call" 0x00000097 [ Target Pcrel ]
+
   (* Loads and stores of general registers. A load extends what it reads by its
      sign, or by zeros. *)
 
@@ -619,7 +623,7 @@ module Make () : S = struct
         all [ fmv_of_x; x_of_fmv ];
         all [ fcvt; to_sint; to_uint; of_sint; of_uint ];
         all [ branch ];
-        [ jr; jalr; ret; lla; vsetvli; vsetivli ];
+        [ jr; jalr; call; ret; lla; vsetvli; vsetivli ];
         all [ vle; vse ];
         all [ vadd; vsub; vrsub; vminu; vmin; vmaxu; vmax; vand; vor; vxor ];
         all [ vsll; vsrl; vsra; vmul; vdivu; vdiv; vremu; vrem; vmacc ];
@@ -774,7 +778,9 @@ module Make () : S = struct
 
   (* The bytes of an instruction. *)
   let size (row : row) =
-    match row.operands with [ _; Target Pcrel ] -> 8 | _ -> 4
+    match row.operands with
+    | [ _; Target Pcrel ] | [ Target Pcrel ] -> 8
+    | _ -> 4
 
   (* Holds an address or a constant for the next instruction. *)
   let scratch = 31
@@ -837,6 +843,11 @@ module Make () : S = struct
     let _, low = split d in
     0x00000013 lor (rd_ lsl rd) lor (rd_ lsl rs1) lor ((low land 0xfff) lsl 20)
 
+  (* The second instruction of [call]. *)
+  let jump_low d =
+    let _, low = split d in
+    0x000080e7 lor ((low land 0xfff) lsl 20)
+
   let add_instruction code ~distance (row : row) args =
     let add_word word = Buffer.add_int32_le code (Int32.of_int word) in
     let place word operand arg = word lor field row ~distance operand arg in
@@ -846,6 +857,7 @@ module Make () : S = struct
     match (row.operands, args) with
     | [ _; Target Pcrel ], [ Register d; Label l ] ->
         add_word (add_low (distance l) d)
+    | [ Target Pcrel ], [ Label l ] -> add_word (jump_low (distance l))
     | _ -> ()
 
   let assemble lines =
@@ -1886,6 +1898,7 @@ module Make () : S = struct
          return to. *)
       Host.arguments = range 10 17;
       call = jalr;
+      call_code = call;
       address;
       written =
         List.map number (general_file @ float_file @ vector_file)
@@ -1927,7 +1940,8 @@ module Make () : S = struct
     | Some { operands = [ _; _; Target _ ]; _ } -> true
     | _ -> false
 
-  let calls u = match row_of u with Some row -> row == jalr | None -> false
+  let calls u =
+    match row_of u with Some row -> row == jalr || row == call | None -> false
 
   (* How many lanes the instruction [u] is on, and their type or 0, if it is on
      lanes: the source after those that its row's operands are. *)
@@ -2174,6 +2188,9 @@ module Make () : S = struct
         :: arguments ~label operands srcs
     | Imm _ :: operands, u :: srcs ->
         Immediate (integer u) :: arguments ~label operands srcs
+    (* A call comes first, as it writes registers. *)
+    | [ Target _ ], _ :: code :: _ when is Op.Binary code ->
+        [ Label (label code) ]
     | Target _ :: operands, u :: srcs ->
         Label (label u) :: arguments ~label operands srcs
     | (X _ | F _ | V _ | Apart _ | V0) :: operands, u :: srcs ->

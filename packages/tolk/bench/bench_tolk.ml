@@ -76,13 +76,12 @@
    launch, on the host and on the first CUDA GPU: 64 alike pieces of 64 rows of
    [2^x], and 16 products of a [64; 1024] matrix and a vector, each piece a
    reduce. [launch/instructions] runs them on the host as tolk's own machine
-   code, whose programs hold one piece each, and a product of a [128; 8192]
-   matrix before 1600 pieces of 64 elements, which takes 1.6 times as long on 14
-   cores where the launch runs the product first. [launch/cuda/compile-256] runs
-   NVRTC, past its cache, on the source of the program that 256 alike such
-   pieces run as, alike launches of CUDA's most members. [launch/lower-256]
-   lowers, for the host, the launch of 256 alike pieces up to its instructions,
-   the compile work that grows with the pieces. *)
+   code, and a product of a [128; 8192] matrix before 1600 pieces of 64
+   elements. [launch/cuda/compile-256] runs NVRTC, past its cache, on the source
+   of the program that 256 alike such pieces run as, alike launches of CUDA's
+   most members. [launch/lower-256] lowers, for the host, the launch of 256
+   alike pieces up to its instructions, the compile work that grows with the
+   pieces. *)
 
 open Tolk
 

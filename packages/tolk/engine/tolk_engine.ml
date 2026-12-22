@@ -941,41 +941,6 @@ let launch b on call prg d : Rig_program.launch =
     shared = fixed 0;
   }
 
-(* The members of a launch, each the call of a program, on [d]. Those whose grid
-   and work are known run at once, on a thread for each block that their work
-   together fills. One whose work only a run knows then runs in turn, on as many
-   threads as its own blocks take. Under [b.separate] all run in turn, each
-   timed alone. *)
-let members b calls d =
-  let on = device_index b d in
-  let launch c = launch b on c (Ops.body c) d in
-  let in_turn c = add_part b on (Launch (launch c)) in
-  if b.separate then List.iter in_turn calls
-  else
-    let member c =
-      let l = launch c in
-      match (l.groups, Hcq2.estimate_uop c) with
-      | ( ({ terms = [||]; add = groups }, _, _),
-          { ops = Int ops; mem = Int bytes; _ } ) ->
-          Either.Left (work ~ops ~bytes, groups, l)
-      | _ -> Right l
-    in
-    let known, others = List.partition_map member calls in
-    let total = List.fold_left (fun n (w, _, _) -> n + w) 0 known in
-    (* A thread takes the last groups one by one, so those of most work come
-       last ({!Rig.Submission.at_once}). *)
-    let by_group (w, n, _) (w', n', _) = Int.compare (w / n) (w' / n') in
-    let launches =
-      List.map (fun (_, _, l) -> l) (List.stable_sort by_group known)
-    in
-    add_part b on
-      (At_once
-         {
-           workers = max 1 (total / block_work);
-           launches = Iarray.of_list launches;
-         });
-    List.iter (fun l -> add_part b on (Launch l)) others
-
 (* Copies *)
 
 (* The copy [call] makes: a copy part of the source's device or the
@@ -1045,16 +1010,12 @@ and call b e =
     args;
   match (Ops.op prg, args) with
   | Op.Store, _ -> copy b c
-  (* A program, or a launch of programs, that is passed no buffer writes
-     nothing. *)
+  (* A program that is passed no buffer writes nothing. *)
   | Op.Program, [] -> ()
-  | Op.Sink, [] when Shape.is_launch prg -> ()
   | Op.Program, first :: _ ->
       let d = b.named (name first) in
       let on = device_index b d in
       add_part b on (Launch (launch b on c prg d))
-  | Op.Sink, first :: _ when Shape.is_launch prg ->
-      members b (Shape.launch_members c) (b.named (name first))
   | o, _ -> fail b.fn "%s is no call to run" (Format.asprintf "%a" Op.pp o)
 
 (* Linked schedules *)

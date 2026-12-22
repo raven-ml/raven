@@ -347,13 +347,17 @@ val to_string :
     none of [sections], or a local symbol, whose binding is [0], follows
     another. *)
 
+val code_align : int
+(** [code_align] is the alignment that {!of_code} asks for, in bytes: a line of
+    a processor's cache, [64]. *)
+
 val of_code : machine:int -> symbol:string -> string -> string
 (** [of_code ~machine ~symbol code] is an object whose image is the machine
     code [code], which [symbol] names. It is a 64-bit little-endian
     relocatable object ([ET_REL]) for [machine] ([e_machine]), with:
     {ul
     {- one section the image holds, [.text], executable and not writable,
-       which is [code] and asks for an alignment of 64 bytes;}
+       which is [code] and asks for an alignment of {!code_align} bytes;}
     {- one symbol after the null one, the global function [symbol], at offset
        [0] and as long as [code];}
     {- no relocation.}}

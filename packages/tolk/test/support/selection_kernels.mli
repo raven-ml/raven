@@ -232,6 +232,10 @@ val calls_an_address : Ops.t
     [entry] holds ({!Ops.Address}) on the buffer 0, between two stores of one
     vector, which it holds over the call. *)
 
+val calls_programs : Ops.t
+(** [calls_programs] is a launch of two calls of one kernel, which instructions
+    make calls of its program. *)
+
 val uncallable : (string * Ops.t) list
 (** [uncallable] is kernels with a call that no instruction set makes, by what
     is wrong with it. *)
@@ -240,8 +244,8 @@ val all : int list -> Ops.t list
 (** [all widths] is {!one} of every computation at each of [widths], {!gathers}
     of every pattern, {!kernels}, {!runs_of_frame}, {!run_over_itself},
     {!reversed_in_frame} past the 2047 bytes of riscv64's displacements,
-    {!gated_read}, {!halves_of_one}, a {!table}, {!calls_an_address} and the
-    loops of {!countings}. *)
+    {!gated_read}, {!halves_of_one}, a {!table}, {!calls_an_address},
+    {!calls_programs} and the loops of {!countings}. *)
 
 (** {1:programs Programs} *)
 

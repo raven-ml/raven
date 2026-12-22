@@ -43,6 +43,11 @@ val member : indexed -> Ops.t -> member
 (** [member i body] is the member whose kernel is [i] and whose body is [body],
     the {!Op.Linear} of the instructions of [sink i]. *)
 
+val of_program : nargs:int -> Ops.t -> member
+(** [of_program ~nargs prg] is the member that is the compiled program [prg], in
+    instructions, whose calls pass [nargs] arguments. The launch's code holds
+    its code as it is. *)
+
 val program : Renderer.t -> Ops.t -> member list -> Ops.t
 (** [program ren launch members] is the kernel that runs the launch [launch],
     [members] its calls' members, in their order. It holds its estimates and is

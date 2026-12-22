@@ -76,7 +76,7 @@
 438b8c6c00000080	mov     ecx, dword ptr [r12 + 2*r13 - 2147483648]
 438b8c6cffffff7f	mov     ecx, dword ptr [r12 + 2*r13 + 2147483647]
 8b0dcffeffff	mov     ecx, dword ptr [rip + .L0]
-8b0d99360000	mov     ecx, dword ptr [rip + .L1]
+8b0da3360000	mov     ecx, dword ptr [rip + .L1]
 4a8b4c8a40	mov     rcx, qword ptr [rdx + 4*r9 + 64]
 4a8b448a40	mov     rax, qword ptr [rdx + 4*r9 + 64]
 4a8b7c8a40	mov     rdi, qword ptr [rdx + 4*r9 + 64]
@@ -137,7 +137,7 @@
 4b8b8c6c00000080	mov     rcx, qword ptr [r12 + 2*r13 - 2147483648]
 4b8b8c6cffffff7f	mov     rcx, qword ptr [r12 + 2*r13 + 2147483647]
 488b0db0fdffff	mov     rcx, qword ptr [rip + .L0]
-488b0d79350000	mov     rcx, qword ptr [rip + .L1]
+488b0d83350000	mov     rcx, qword ptr [rip + .L1]
 4288548940	mov     byte ptr [rcx + 4*r9 + 64], dl
 8810	mov     byte ptr [rax], dl
 881424	mov     byte ptr [rsp], dl
@@ -194,7 +194,7 @@
 4388946c00000080	mov     byte ptr [r12 + 2*r13 - 2147483648], dl
 4388946cffffff7f	mov     byte ptr [r12 + 2*r13 + 2147483647], dl
 8815bdfcffff	mov     byte ptr [rip + .L0], dl
-881587340000	mov     byte ptr [rip + .L1], dl
+881591340000	mov     byte ptr [rip + .L1], dl
 4288448940	mov     byte ptr [rcx + 4*r9 + 64], al
 42887c8940	mov     byte ptr [rcx + 4*r9 + 64], dil
 4688448940	mov     byte ptr [rcx + 4*r9 + 64], r8b
@@ -259,7 +259,7 @@
 664389946c00000080	mov     word ptr [r12 + 2*r13 - 2147483648], dx
 664389946cffffff7f	mov     word ptr [r12 + 2*r13 + 2147483647], dx
 6689156bfbffff	mov     word ptr [rip + .L0], dx
-66891534330000	mov     word ptr [rip + .L1], dx
+6689153e330000	mov     word ptr [rip + .L1], dx
 664289448940	mov     word ptr [rcx + 4*r9 + 64], ax
 6642897c8940	mov     word ptr [rcx + 4*r9 + 64], di
 664689448940	mov     word ptr [rcx + 4*r9 + 64], r8w
@@ -320,7 +320,7 @@
 4389946c00000080	mov     dword ptr [r12 + 2*r13 - 2147483648], edx
 4389946cffffff7f	mov     dword ptr [r12 + 2*r13 + 2147483647], edx
 891560faffff	mov     dword ptr [rip + .L0], edx
-89152a320000	mov     dword ptr [rip + .L1], edx
+891534320000	mov     dword ptr [rip + .L1], edx
 4289448940	mov     dword ptr [rcx + 4*r9 + 64], eax
 42897c8940	mov     dword ptr [rcx + 4*r9 + 64], edi
 4689448940	mov     dword ptr [rcx + 4*r9 + 64], r8d
@@ -381,7 +381,7 @@
 4b89946c00000080	mov     qword ptr [r12 + 2*r13 - 2147483648], rdx
 4b89946cffffff7f	mov     qword ptr [r12 + 2*r13 + 2147483647], rdx
 48891541f9ffff	mov     qword ptr [rip + .L0], rdx
-4889150a310000	mov     qword ptr [rip + .L1], rdx
+48891514310000	mov     qword ptr [rip + .L1], rdx
 4a89448940	mov     qword ptr [rcx + 4*r9 + 64], rax
 4a897c8940	mov     qword ptr [rcx + 4*r9 + 64], rdi
 4e89448940	mov     qword ptr [rcx + 4*r9 + 64], r8
@@ -442,7 +442,7 @@ c680ffffff7f05	mov     byte ptr [rax + 2147483647], 5
 43c6846c0000008005	mov     byte ptr [r12 + 2*r13 - 2147483648], 5
 43c6846cffffff7f05	mov     byte ptr [r12 + 2*r13 + 2147483647], 5
 c60502f8ffff05	mov     byte ptr [rip + .L0], 5
-c605cb2f000005	mov     byte ptr [rip + .L1], 5
+c605d52f000005	mov     byte ptr [rip + .L1], 5
 42c644894000	mov     byte ptr [rcx + 4*r9 + 64], 0
 42c644894001	mov     byte ptr [rcx + 4*r9 + 64], 1
 42c644894002	mov     byte ptr [rcx + 4*r9 + 64], 2
@@ -505,7 +505,7 @@ c605cb2f000005	mov     byte ptr [rip + .L1], 5
 6643c7846c000000800500	mov     word ptr [r12 + 2*r13 - 2147483648], 5
 6643c7846cffffff7f0500	mov     word ptr [r12 + 2*r13 + 2147483647], 5
 66c70543f6ffff0500	mov     word ptr [rip + .L0], 5
-66c7050a2e00000500	mov     word ptr [rip + .L1], 5
+66c705142e00000500	mov     word ptr [rip + .L1], 5
 6642c74489400000	mov     word ptr [rcx + 4*r9 + 64], 0
 6642c74489400100	mov     word ptr [rcx + 4*r9 + 64], 1
 6642c7448940ffff	mov     word ptr [rcx + 4*r9 + 64], -1
@@ -573,7 +573,7 @@ c780ffffff7f05000000	mov     dword ptr [rax + 2147483647], 5
 43c7846c0000008005000000	mov     dword ptr [r12 + 2*r13 - 2147483648], 5
 43c7846cffffff7f05000000	mov     dword ptr [r12 + 2*r13 + 2147483647], 5
 c70516f4ffff05000000	mov     dword ptr [rip + .L0], 5
-c705dc2b000005000000	mov     dword ptr [rip + .L1], 5
+c705e62b000005000000	mov     dword ptr [rip + .L1], 5
 42c744894000000000	mov     dword ptr [rcx + 4*r9 + 64], 0
 42c744894001000000	mov     dword ptr [rcx + 4*r9 + 64], 1
 42c7448940ffffffff	mov     dword ptr [rcx + 4*r9 + 64], -1
@@ -641,7 +641,7 @@ c705dc2b000005000000	mov     dword ptr [rip + .L1], 5
 4bc7846c0000008005000000	mov     qword ptr [r12 + 2*r13 - 2147483648], 5
 4bc7846cffffff7f05000000	mov     qword ptr [r12 + 2*r13 + 2147483647], 5
 48c705c4f1ffff05000000	mov     qword ptr [rip + .L0], 5
-48c7058929000005000000	mov     qword ptr [rip + .L1], 5
+48c7059329000005000000	mov     qword ptr [rip + .L1], 5
 4ac744894000000000	mov     qword ptr [rcx + 4*r9 + 64], 0
 4ac744894001000000	mov     qword ptr [rcx + 4*r9 + 64], 1
 4ac7448940ffffffff	mov     qword ptr [rcx + 4*r9 + 64], -1
@@ -728,7 +728,7 @@ b9ffffffff	mov     ecx, 4294967295
 4e8d448a40	lea     r8, [rdx + 4*r9 + 64]
 4e8d7c8a40	lea     r15, [rdx + 4*r9 + 64]
 488d0d94efffff	lea     rcx, [rip + .L0]
-488d0d5d270000	lea     rcx, [rip + .L1]
+488d0d67270000	lea     rcx, [rip + .L1]
 4863ca	movsxd  rcx, edx
 4863c2	movsxd  rax, edx
 4863fa	movsxd  rdi, edx
@@ -1045,25 +1045,25 @@ c4e3fbf0ca05	rorx    rcx, rdx, 5
 0f9fc1	setg    cl
 0f9ec1	setle   cl
 0f84d8eaffff	je      .L0
-0f84a2220000	je      .L1
+0f84ac220000	je      .L1
 0f85cceaffff	jne     .L0
-0f8596220000	jne     .L1
+0f85a0220000	jne     .L1
 0f82c0eaffff	jb      .L0
-0f828a220000	jb      .L1
+0f8294220000	jb      .L1
 0f83b4eaffff	jae     .L0
-0f837e220000	jae     .L1
+0f8388220000	jae     .L1
 0f87a8eaffff	ja      .L0
-0f8772220000	ja      .L1
+0f877c220000	ja      .L1
 0f869ceaffff	jbe     .L0
-0f8666220000	jbe     .L1
+0f8670220000	jbe     .L1
 0f8c90eaffff	jl      .L0
-0f8c5a220000	jl      .L1
+0f8c64220000	jl      .L1
 0f8d84eaffff	jge     .L0
-0f8d4e220000	jge     .L1
+0f8d58220000	jge     .L1
 0f8f78eaffff	jg      .L0
-0f8f42220000	jg      .L1
+0f8f4c220000	jg      .L1
 0f8e6ceaffff	jle     .L0
-0f8e36220000	jle     .L1
+0f8e40220000	jle     .L1
 0f44ca	cmove   ecx, edx
 480f44ca	cmove   rcx, rdx
 0f45ca	cmovne  ecx, edx
@@ -1085,6 +1085,8 @@ c4e3fbf0ca05	rorx    rcx, rdx, 5
 0f4eca	cmovle  ecx, edx
 480f4eca	cmovle  rcx, rdx
 ffd1	call    rcx
+e819eaffff	call    .L0
+e8ee210000	call    .L1
 c3	ret
 c5f877	vzeroupper
 c4a17a104c8a40	vmovss  xmm1, dword ptr [rdx + 4*r9 + 64]
@@ -1146,7 +1148,7 @@ c4817a104c6c80	vmovss  xmm1, dword ptr [r12 + 2*r13 - 128]
 c4817a108c6c7fffffff	vmovss  xmm1, dword ptr [r12 + 2*r13 - 129]
 c4817a108c6c00000080	vmovss  xmm1, dword ptr [r12 + 2*r13 - 2147483648]
 c4817a108c6cffffff7f	vmovss  xmm1, dword ptr [r12 + 2*r13 + 2147483647]
-c5fa100da2e8ffff	vmovss  xmm1, dword ptr [rip + .L0]
+c5fa100d98e8ffff	vmovss  xmm1, dword ptr [rip + .L0]
 c5fa100d6a200000	vmovss  xmm1, dword ptr [rip + .L1]
 c4a17b104c8a40	vmovsd  xmm1, qword ptr [rdx + 4*r9 + 64]
 c4a178104c8a40	vmovups xmm1, xmmword ptr [rdx + 4*r9 + 64]
@@ -1206,7 +1208,7 @@ c4817a11546c80	vmovss  dword ptr [r12 + 2*r13 - 128], xmm2
 c4817a11946c7fffffff	vmovss  dword ptr [r12 + 2*r13 - 129], xmm2
 c4817a11946c00000080	vmovss  dword ptr [r12 + 2*r13 - 2147483648], xmm2
 c4817a11946cffffff7f	vmovss  dword ptr [r12 + 2*r13 + 2147483647], xmm2
-c5fa111529e7ffff	vmovss  dword ptr [rip + .L0], xmm2
+c5fa11151fe7ffff	vmovss  dword ptr [rip + .L0], xmm2
 c5fa1115f11e0000	vmovss  dword ptr [rip + .L1], xmm2
 c4a17a11448940	vmovss  dword ptr [rcx + 4*r9 + 64], xmm0
 c4a17a117c8940	vmovss  dword ptr [rcx + 4*r9 + 64], xmm7
@@ -1336,7 +1338,7 @@ c4816a584c6c80	vaddss  xmm1, xmm2, dword ptr [r12 + 2*r13 - 128]
 c4816a588c6c7fffffff	vaddss  xmm1, xmm2, dword ptr [r12 + 2*r13 - 129]
 c4816a588c6c00000080	vaddss  xmm1, xmm2, dword ptr [r12 + 2*r13 - 2147483648]
 c4816a588c6cffffff7f	vaddss  xmm1, xmm2, dword ptr [r12 + 2*r13 + 2147483647]
-c5ea580d5ae4ffff	vaddss  xmm1, xmm2, dword ptr [rip + .L0]
+c5ea580d50e4ffff	vaddss  xmm1, xmm2, dword ptr [rip + .L0]
 c5ea580d221c0000	vaddss  xmm1, xmm2, dword ptr [rip + .L1]
 c5e858cb	vaddps  xmm1, xmm2, xmm3
 c4a168584c8b40	vaddps  xmm1, xmm2, xmmword ptr [rbx + 4*r9 + 64]
@@ -1502,7 +1504,7 @@ c483690a4c6c8005	vroundss xmm1, xmm2, dword ptr [r12 + 2*r13 - 128], 5
 c483690a8c6c7fffffff05	vroundss xmm1, xmm2, dword ptr [r12 + 2*r13 - 129], 5
 c483690a8c6c0000008005	vroundss xmm1, xmm2, dword ptr [r12 + 2*r13 - 2147483648], 5
 c483690a8c6cffffff7f05	vroundss xmm1, xmm2, dword ptr [r12 + 2*r13 + 2147483647], 5
-c4e3690a0d30e0ffff05	vroundss xmm1, xmm2, dword ptr [rip + .L0], 5
+c4e3690a0d26e0ffff05	vroundss xmm1, xmm2, dword ptr [rip + .L0], 5
 c4e3690a0df617000005	vroundss xmm1, xmm2, dword ptr [rip + .L1], 5
 c4a3690a4c8b4000	vroundss xmm1, xmm2, dword ptr [rbx + 4*r9 + 64], 0
 c4a3690a4c8b4001	vroundss xmm1, xmm2, dword ptr [rbx + 4*r9 + 64], 1
@@ -1584,7 +1586,7 @@ c48379084c6c8005	vroundps xmm1, xmmword ptr [r12 + 2*r13 - 128], 5
 c48379088c6c7fffffff05	vroundps xmm1, xmmword ptr [r12 + 2*r13 - 129], 5
 c48379088c6c0000008005	vroundps xmm1, xmmword ptr [r12 + 2*r13 - 2147483648], 5
 c48379088c6cffffff7f05	vroundps xmm1, xmmword ptr [r12 + 2*r13 + 2147483647], 5
-c4e379080dcfddffff05	vroundps xmm1, xmmword ptr [rip + .L0], 5
+c4e379080dc5ddffff05	vroundps xmm1, xmmword ptr [rip + .L0], 5
 c4e379080d9515000005	vroundps xmm1, xmmword ptr [rip + .L1], 5
 c4a379084c8a4000	vroundps xmm1, xmmword ptr [rdx + 4*r9 + 64], 0
 c4a379084c8a4001	vroundps xmm1, xmmword ptr [rdx + 4*r9 + 64], 1
@@ -1682,7 +1684,7 @@ c4816ac24c6c8005	vcmpss  xmm1, xmm2, dword ptr [r12 + 2*r13 - 128], 5
 c4816ac28c6c7fffffff05	vcmpss  xmm1, xmm2, dword ptr [r12 + 2*r13 - 129], 5
 c4816ac28c6c0000008005	vcmpss  xmm1, xmm2, dword ptr [r12 + 2*r13 - 2147483648], 5
 c4816ac28c6cffffff7f05	vcmpss  xmm1, xmm2, dword ptr [r12 + 2*r13 + 2147483647], 5
-c5eac20d28dbffff05	vcmpss  xmm1, xmm2, dword ptr [rip + .L0], 5
+c5eac20d1edbffff05	vcmpss  xmm1, xmm2, dword ptr [rip + .L0], 5
 c5eac20def12000005	vcmpss  xmm1, xmm2, dword ptr [rip + .L1], 5
 c4a16ac24c8b4000	vcmpss  xmm1, xmm2, dword ptr [rbx + 4*r9 + 64], 0
 c4a16ac24c8b4001	vcmpss  xmm1, xmm2, dword ptr [rbx + 4*r9 + 64], 1
@@ -1776,7 +1778,7 @@ c48269b94c6c80	vfmadd231ss xmm1, xmm2, dword ptr [r12 + 2*r13 - 128]
 c48269b98c6c7fffffff	vfmadd231ss xmm1, xmm2, dword ptr [r12 + 2*r13 - 129]
 c48269b98c6c00000080	vfmadd231ss xmm1, xmm2, dword ptr [r12 + 2*r13 - 2147483648]
 c48269b98c6cffffff7f	vfmadd231ss xmm1, xmm2, dword ptr [r12 + 2*r13 + 2147483647]
-c4e269b90dc0d8ffff	vfmadd231ss xmm1, xmm2, dword ptr [rip + .L0]
+c4e269b90db6d8ffff	vfmadd231ss xmm1, xmm2, dword ptr [rip + .L0]
 c4e269b90d87100000	vfmadd231ss xmm1, xmm2, dword ptr [rip + .L1]
 c4e269b8cb	vfmadd231ps xmm1, xmm2, xmm3
 c4a269b84c8b40	vfmadd231ps xmm1, xmm2, xmmword ptr [rbx + 4*r9 + 64]
@@ -2192,7 +2194,7 @@ c483694a4c6c8060	vblendvps xmm1, xmm2, xmmword ptr [r12 + 2*r13 - 128], xmm6
 c483694a8c6c7fffffff60	vblendvps xmm1, xmm2, xmmword ptr [r12 + 2*r13 - 129], xmm6
 c483694a8c6c0000008060	vblendvps xmm1, xmm2, xmmword ptr [r12 + 2*r13 - 2147483648], xmm6
 c483694a8c6cffffff7f60	vblendvps xmm1, xmm2, xmmword ptr [r12 + 2*r13 + 2147483647], xmm6
-c4e3694a0d2ccfffff60	vblendvps xmm1, xmm2, xmmword ptr [rip + .L0], xmm6
+c4e3694a0d22cfffff60	vblendvps xmm1, xmm2, xmmword ptr [rip + .L0], xmm6
 c4e3694a0df206000060	vblendvps xmm1, xmm2, xmmword ptr [rip + .L1], xmm6
 c4a3694a4c8b4000	vblendvps xmm1, xmm2, xmmword ptr [rbx + 4*r9 + 64], xmm0
 c4a3694a4c8b4070	vblendvps xmm1, xmm2, xmmword ptr [rbx + 4*r9 + 64], xmm7
@@ -2335,7 +2337,7 @@ c4827d794c6c80	vpbroadcastw ymm1, word ptr [r12 + 2*r13 - 128]
 c4827d798c6c7fffffff	vpbroadcastw ymm1, word ptr [r12 + 2*r13 - 129]
 c4827d798c6c00000080	vpbroadcastw ymm1, word ptr [r12 + 2*r13 - 2147483648]
 c4827d798c6cffffff7f	vpbroadcastw ymm1, word ptr [r12 + 2*r13 + 2147483647]
-c4e27d790dcbcbffff	vpbroadcastw ymm1, word ptr [rip + .L0]
+c4e27d790dc1cbffff	vpbroadcastw ymm1, word ptr [rip + .L0]
 c4e27d790d92030000	vpbroadcastw ymm1, word ptr [rip + .L1]
 c4a27d584c8a40	vpbroadcastd ymm1, dword ptr [rdx + 4*r9 + 64]
 c4a27d594c8a40	vpbroadcastq ymm1, qword ptr [rdx + 4*r9 + 64]
@@ -2449,7 +2451,7 @@ c48179704c6c8005	vpshufd xmm1, xmmword ptr [r12 + 2*r13 - 128], 5
 c48179708c6c7fffffff05	vpshufd xmm1, xmmword ptr [r12 + 2*r13 - 129], 5
 c48179708c6c0000008005	vpshufd xmm1, xmmword ptr [r12 + 2*r13 - 2147483648], 5
 c48179708c6cffffff7f05	vpshufd xmm1, xmmword ptr [r12 + 2*r13 + 2147483647], 5
-c5f9700de8c8ffff05	vpshufd xmm1, xmmword ptr [rip + .L0], 5
+c5f9700ddec8ffff05	vpshufd xmm1, xmmword ptr [rip + .L0], 5
 c5f9700daf00000005	vpshufd xmm1, xmmword ptr [rip + .L1], 5
 c4a179704c8a4000	vpshufd xmm1, xmmword ptr [rdx + 4*r9 + 64], 0
 c4a179704c8a4001	vpshufd xmm1, xmmword ptr [rdx + 4*r9 + 64], 1

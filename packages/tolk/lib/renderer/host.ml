@@ -9,11 +9,28 @@ open Ops
 type ('operand, 'code) calls = {
   arguments : int list;
   call : ('operand, 'code) Listing.row;
+  call_code : ('operand, 'code) Listing.row;
   address : int;
   written : int list;
 }
 
-(* The call [u] of a function at an address, if a kernel makes such a call. *)
+(* The code of the program [prg], as a table of its caller's, which a listing
+   places at a multiple of its size: that of a loader's place for code. *)
+let code_of prg =
+  match arg (nth prg 3) with
+  | Bytes obj ->
+      let o = Result.get_ok (Rig_elf.of_string obj) in
+      let is_code (s : Rig_elf.section) = s.offset = Some 0 in
+      let s = Option.get (Seq.find is_code (Iarray.to_seq o.sections)) in
+      let code =
+        Bytes.make (Helpers.round_up s.length Rig_elf.code_align) '\000'
+      in
+      Bytes.blit_string o.file s.at code 0 s.length;
+      v Op.Binary ~arg:(Bytes (Bytes.unsafe_to_string code))
+  | _ -> assert false
+
+(* The call [u] of a function at an address or of a program, if a kernel makes
+   such a call. *)
 let called c ~general ~pointer u =
   let fixed n = Isa.one_of [ Isa.reg n ] in
   let in_place n x =
@@ -23,15 +40,22 @@ let called c ~general ~pointer u =
   let is_held x =
     Selection.(in_memory x || is_bool x) || Dtype.is_int (dtype x)
   in
-  match (arg (body u), src_without_body u) with
-  | Native { code = Address; _ }, f :: args
-    when dtype u = Dtype.Void
-         && List.for_all is_held args
-         && List.compare_lengths args c.arguments <= 0 ->
+  let call row f args =
+    if
+      dtype u = Dtype.Void
+      && List.for_all is_held args
+      && List.compare_lengths args c.arguments <= 0
+    then
       let places = List.take (List.length args) c.arguments in
       let regs = List.map fixed (c.address :: c.written) in
-      let srcs = in_place c.address f :: List.map2 in_place places args in
-      Some (group [ Lines.ins ~regs Dtype.Int64 c.call srcs ])
+      let srcs = f :: List.map2 in_place places args in
+      Some (group [ Lines.ins ~regs Dtype.Int64 row srcs ])
+    else None
+  in
+  match (arg (body u), src_without_body u) with
+  | Native { code = Address; _ }, f :: args ->
+      call c.call (in_place c.address f) args
+  | Program _, args -> call c.call_code (code_of (body u)) args
   | _ -> None
 
 let own c ~general ~pointer u =
@@ -56,7 +80,7 @@ let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
     ~supports_float4:computes_vectors
     ~vector_lanes:(if computes_vectors then max_int else 1)
     ~has_local:false ~local_threads_max:1 ~simd_threads:1
-    ~global_max:[ 1; 0; 0 ] ~launch_members:1 ~packed_args:true ~extra_matcher
+    ~global_max:[ 1; 0; 0 ] ~packed_args:true ~extra_matcher
     ~code_for_op:Lines.code_for_op
     ~native:(fun dt -> not (Dtype.mem dt Dtype.fp8s))
     ~fma

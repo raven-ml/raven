@@ -10777,12 +10777,14 @@ let call_unordered () =
   named_kernel "call_unordered" [ Ops.end_ call [ i ] ]
 
 (* [call_loop] with the body a program, linearized for the host. *)
-let program_call body =
+let program_call ?precompile body =
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
   let i = loop 4 0 in
   named_kernel "call_program"
     [
-      Ops.end_ (Ops.call (named "mul" body) [ element c i; element a i ]) [ i ];
+      Ops.end_
+        (Ops.call ?precompile (named "mul" body) [ element c i; element a i ])
+        [ i ];
     ]
 
 let mul_kernel () =
@@ -11167,9 +11169,13 @@ let calls =
           let body =
             Codegen.to_program (mul_kernel ()) (Lazy.force host_clang)
           in
-          let host = Lazy.force host_clang in
-          raises_match (Exn.invalid_arg ~sub:"compiled program") (fun () ->
-              ignore (Codegen.to_program (program_call body) host)));
+          let refused ren =
+            raises_match (Exn.invalid_arg ~sub:"compiled program") (fun () ->
+                let caller = program_call ~precompile:true body in
+                ignore (Codegen.to_program caller ren))
+          in
+          refused (Lazy.force host_clang);
+          refused (instructing (fresh_table ())));
       test "a body's load that no store orders reads what was there before"
         (runs_on_host call_unordered
            [ (1, int_values [ 3; 5; 7; 9 ]) ]

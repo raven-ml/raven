@@ -152,28 +152,17 @@ let compiling =
           match calls_of (Compile.lower_and_compile ~targets l) with
           | [ c0; c1 ] -> equal uop (Ops.body c0) (Ops.body c1)
           | cs -> failf "two calls, not %d" (List.length cs));
-      test
-        "keeps a launch whose target's programs hold one kernel, its members \
-         the calls of their programs" (fun () ->
+      test "makes each launch one call of a program" (fun () ->
           let call () = Ops.call plus_one [ storage 4; storage 4 ] in
           let first = [ call (); call () ] and second = [ call (); call () ] in
           let l = linear [ call (); Shape.launch first; Shape.launch second ] in
           let compiled = Compile.lower_and_compile ~targets l in
-          match calls_of compiled with
-          | [ alone; l0; l1 ] ->
-              let prg = Ops.body alone in
-              let of_program c =
-                Ops.replace c ~src:(prg :: List.tl (Ops.src c))
-              in
-              equal uops ~msg:"the first launch's calls"
-                (List.map of_program first)
-                (Shape.launch_members l0);
-              equal uops ~msg:"the second's"
-                (List.map of_program second)
-                (Shape.launch_members l1);
-              equal uop ~msg:"compiled again" compiled
-                (Compile.lower_and_compile ~targets compiled)
-          | cs -> failf "three calls, not %d" (List.length cs));
+          equal
+            (list (Testable.make ~pp:Op.pp ~equal:Op.equal))
+            [ Program; Program; Program ]
+            (compiled_bodies compiled);
+          equal uop ~msg:"compiled again" compiled
+            (Compile.lower_and_compile ~targets compiled));
       test "compiles the kernels of one key once, each on its call's device"
         (fun () ->
           let fresh = float_of_int (Ops.unique_num ()) in

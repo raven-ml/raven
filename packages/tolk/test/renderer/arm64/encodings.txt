@@ -313,7 +313,7 @@ c153831a	csel    w1, w30, w3, pl
 41b0831a	csel    w1, w2, w3, lt
 4150839a	csel    x1, x2, x3, pl
 c0d8ff54	b.eq    .L0
-c0770054	b.eq    .L1
+e0770054	b.eq    .L1
 81d8ff54	b.ne    .L0
 62d8ff54	b.hs    .L0
 43d8ff54	b.lo    .L0
@@ -343,7 +343,7 @@ c117038b	add     x1, x30, x3, lsl #5
 4fd5ff10	adr     x15, .L0
 30d5ff10	adr     x16, .L0
 1ed5ff10	adr     x30, .L0
-01740010	adr     x1, .L1
+21740010	adr     x1, .L1
 e1479f1a	cset    w1, pl
 e0479f1a	cset    w0, pl
 ef479f1a	cset    w15, pl
@@ -357,12 +357,13 @@ e1579f1a	cset    w1, mi
 e1b79f1a	cset    w1, ge
 e1a79f1a	cset    w1, lt
 9afeff17	b       .L0
-92030014	b       .L1
+93030014	b       .L1
 20003fd6	blr     x1
 00003fd6	blr     x0
 e0013fd6	blr     x15
 00023fd6	blr     x16
 c0033fd6	blr     x30
+93feff97	bl      .L0
 c0035fd6	ret
 41404039	ldrb    w1, [x2, #16]
 40404039	ldrb    w0, [x2, #16]

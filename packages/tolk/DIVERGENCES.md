@@ -8481,9 +8481,8 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   program's bodies; `Shape.call_accesses` in `Shape.program_info_of_sink`;
   `Compile.split_launch` and `Renderer.t.launch_members`,
   `Renderer.t.launch_args` and `Renderer.t.launch_locals`;
-  `Compile.stays_whole` and `Tolk_engine`'s `members`, over
-  `Rig.Submission.at_once`. The goldens record no program whose schedule holds a
-  launch.
+  `Launcher.of_program`, `Codegen.pack_calls` and `Host.code_of`. The goldens
+  record no program whose schedule holds a launch.
 - **Differs:**
   - Calls of one device that run in either order run as one launch whose
     members are their kernels, each lowered and compiled as a kernel of its
@@ -8565,17 +8564,14 @@ A division by zero was defined. tinygrad's codegen guards the divisor
     buffers. Every subset of a launch is a launch, so splitting one is always
     legal; past its member limit a CUDA launch runs as several, alike chunks
     one program.
-  - A limit of 1 says that a program holds one kernel, as an ISA renderer's
-    does. The launch is then not split: each member is compiled as the kernel it
-    is, one program with every other call of that kernel, and the host's pool
-    runs the members as one job, a chunk a block of any of them, on a thread
-    for each block that their work fills. What a GPU saves by one launch, the
-    host saves by waking its cores once, and not at all for work that fills no
-    two blocks. A member whose work only a run knows runs after them, alone.
-    Clang's renderer keeps joining members: a call of rig's for each member
-    costs more than a call inside one program, and with its members apart
-    jera's `minimize-bfgs-convex-16/compiled` takes 1.39 times as long on one
-    thread, `ode-solve-kvaerno5-robertson/compiled` 1.32.
+  - In a host's instructions a member's body is the code of the program its
+    kernel is alone, which every launch that has the member copies: it stands
+    in the launch's code as a table does, once, at a multiple of 64 bytes. The
+    launch is a kernel like any other, whose calls write what a program reads
+    in one block of its frame. With a call of rig's for each member instead,
+    jera's `minimize-bfgs-convex-16/compiled` takes 1.43 times as long on one
+    thread and `ode-solve-kvaerno5-robertson/compiled` 1.29, and 1.38 and 1.25
+    times as long as Clang's launches.
   - A launch's members have their own kernels, heuristics and gates: a member
     reading shared storage reads it as a parameter passed once; no arithmetic
     is shared across members, as fused kernels did, since `Schedule.schedule`

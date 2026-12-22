@@ -125,12 +125,6 @@ val link :
       ({!Tolk.Ops.type-estimates}): into a block for each 2{^16} operations or
       for each 2{^18} bytes, whichever gives more; at least one block and at
       most one per iteration.
-    - A launch whose members are programs of their own
-      ({!Tolk.Compile.section-launches}) runs them at once
-      ({!Rig.Submission.at_once}), each in blocks by its own work, on as many
-      threads as the work of all of them fills blocks, so that work which fills
-      fewer than two wakes none. A member whose work only a run knows runs after
-      them, in turn, as a kernel launched alone does.
     - A copy is a copy part of a submission of its source's device, or else of
       its destination's, where that device copies and reaches both sides and
       they are both GPU memory or both memory the host computes on

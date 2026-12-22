@@ -280,6 +280,7 @@ module Make () : S = struct
 
   (* The function called may write rax, where its address is. *)
   let call = row ~tied:true ~digit:2 (Legacy 32) "call" 0xff [ R (64, Rm) ]
+  let call_code = legacy "call" 0xe8 [ Target ]
   let ret = legacy "ret" 0xc3 []
   let vzeroupper = vex ~pp:np "vzeroupper" 0x77 []
 
@@ -650,7 +651,7 @@ module Make () : S = struct
         all [ shl_imm; shr_imm; sar_imm; shlx; sarx; shrx; rorx ];
         all [ setcc; jump ];
         all [ cmov ];
-        [ call; ret; vzeroupper ];
+        [ call; call_code; ret; vzeroupper ];
         all [ vload; vstore; vmov_of_gpr; gpr_of_vmov ];
         [ vmov ];
         all [ vadd; vsub; vmul; vdiv; vmin; vmax ];
@@ -2190,6 +2191,7 @@ module Make () : S = struct
       (* By System V. A function may write each register that a kernel may. *)
       Host.arguments = [ rdi; rsi; rdx; rcx; 8; 9 ];
       call;
+      call_code;
       address = rax;
       written = (rdx :: caller) @ List.map number vector_file;
     }
@@ -2271,7 +2273,7 @@ module Make () : S = struct
           match row_of u with
           | Some row ->
               List.mem row.mnemonic [ "cmp"; "test" ]
-              || row.operands = [ Target ]
+              || (row.operands = [ Target ] && row != call_code)
           | None -> false);
       reserve;
       in_frame = Fun.const true;
@@ -2412,6 +2414,9 @@ module Make () : S = struct
         :: arguments ~label operands srcs
     | Imm _ :: operands, u :: srcs ->
         Immediate (integer u) :: arguments ~label operands srcs
+    (* A call comes first, as it writes registers. *)
+    | [ Target ], _ :: code :: _ when is Op.Binary code ->
+        [ Label (label code) ]
     | Target :: operands, u :: srcs ->
         Label (label u) :: arguments ~label operands srcs
     | (R _ | V _) :: operands, u :: srcs ->

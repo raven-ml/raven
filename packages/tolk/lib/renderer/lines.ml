@@ -247,10 +247,6 @@ let placed ~stack_pointer ~size u =
 
 (* Listings *)
 
-(* The bytes of a line of the cache, at a multiple of which [Rig_elf.of_code]
-   places the code. *)
-let cache_line = 64
-
 let listing ~row_of ~arguments lines =
   let labels = Tbl.create 16 in
   let label u =
@@ -282,7 +278,7 @@ let listing ~row_of ~arguments lines =
     match arg u with
     | Bytes bytes when is Op.Binary u ->
         let n = String.length bytes in
-        let align = max 1 (min cache_line (n land -n)) in
+        let align = max 1 (min Rig_elf.code_align (n land -n)) in
         Some (align, Listing.[ Align align; Mark (label u); Data bytes ])
     | _ -> None
   in

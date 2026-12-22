@@ -1222,6 +1222,37 @@ let one_body name () =
   equal int ~msg:"bodies" 1 (occurrences "void member(" src);
   equal int ~msg:"calls" 16 (occurrences "member(" src - 1)
 
+(* [test] on what Clang compiles, whichever renderer the host has. *)
+let in_c test () =
+  ignore (Run.clang ());
+  Setting.context [ B (Setting.machine_code, false) ] test
+
+(* The bytes of the host's program that runs [n] products of one kernel, a
+   launch from two on. *)
+let bytes_of_alike n =
+  let one = sixteen Matmul Float32 in
+  let p = { one with pieces = List.init n (fun _ -> List.hd one.pieces) } in
+  let binary e =
+    match Ops.src e with
+    | prg :: _ when Ops.op prg = Program ->
+        List.find_map
+          (fun u ->
+            match Ops.arg u with
+            | Bytes b when Ops.op u = Binary -> Some (String.length b)
+            | _ -> None)
+          (Ops.src prg)
+    | _ -> None
+  in
+  let linear, _ = schedule (sink "CPU" p) in
+  match List.filter_map binary (Ops.src (compiled "CPU" linear)) with
+  | [ bytes ] -> bytes
+  | ps -> failf "%d programs" (List.length ps)
+
+let shared_code () =
+  let alone = bytes_of_alike 1 and sixteen = bytes_of_alike 16 in
+  less int ~msg:"what sixteen more add" ~than:(4 * alone)
+    (bytes_of_alike 32 - sixteen)
+
 let out_of_line name attribute () =
   equal int ~msg:"bodies out of line" 1
     (occurrences attribute (alike_source name))
@@ -1300,9 +1331,9 @@ let in_pairs = List.init 8 (fun _ -> 2)
    two members. *)
 let limits =
   [
-    ( "one kernel a program, whose launch stays whole",
+    ( "one member",
       (fun () -> split ~launch_members:1 Elementwise),
-      [ 16 ] );
+      List.init 16 (fun _ -> 1) );
     ( "at most 2 members",
       (fun () -> split ~launch_members:2 Elementwise),
       in_pairs );
@@ -1927,12 +1958,14 @@ let () =
            ];
          group "to_program › launches"
            [
-             test "on the host, members of one kernel are one body"
-               (one_body "CPU");
+             test "on the host, members of one kernel share their code"
+               shared_code;
+             test "in C, members of one kernel are one body"
+               (in_c (one_body "CPU"));
              test "on CUDA, members of one kernel are one body"
                (one_body "CUDA");
-             test "on the host, each member's body is out of line"
-               (out_of_line "CPU" "noinline");
+             test "in C, each member's body is out of line"
+               (in_c (out_of_line "CPU" "noinline"));
              test "on CUDA, each member's body is out of line"
                (out_of_line "CUDA" "__noinline__");
            ];

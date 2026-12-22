@@ -1006,6 +1006,7 @@ let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
 
 type lower_ctx = {
   ren : Renderer.t;
+  launch : bool; (* whether the kernel is the one that runs a launch *)
   names : (string, t list) Hashtbl.t;
   rules : (lower_ctx, t) Pattern_matcher.t; (* [pm_lower_calls] *)
 }
@@ -1054,10 +1055,15 @@ let pm_lower_calls =
       [
         rule_ctx
           (Upat.op Op.Call ~name:"call" ~allow_any_len:true ~src:[ body ])
-          (fun ctx m -> Some (lower_call ctx (m "call") (m "b")));
+          (fun ctx m ->
+            (* A launch in instructions calls its members' programs as they are
+               ({!pack_calls}). *)
+            if ctx.launch && is Op.Program (m "b") then None
+            else Some (lower_call ctx (m "call") (m "b")));
       ])
 
-let lower_ctx ren = { ren; names = Hashtbl.create 8; rules = pm_lower_calls }
+let lower_ctx ?(launch = false) ren =
+  { ren; launch; names = Hashtbl.create 8; rules = pm_lower_calls }
 
 (* Steps of a program *)
 
@@ -1114,6 +1120,68 @@ let pack_args ?split sink params =
   in
   let loads = List.map load (Renderer.Tiny_elf.layout params) in
   substitute ~calls:Skip ~pass:Fixed_point sink (List.map2 read params loads)
+
+(* A program takes its arguments as bytes and its trips as arguments of its own
+   ({!pack_args}). A call of one, in the loop [trips] that runs it once or not
+   at all, writes the bytes in the frame, where every call of the kernel writes
+   its own, one after the other. *)
+let pack_call block call trips =
+  let prg = body call and args = Array.of_list (src_without_body call) in
+  let params = kernel_params prg and split = (kernel_info (nth prg 0)).split in
+  let passed p =
+    let slot = (param_arg_of p).slot in
+    let x = args.(slot) in
+    match split with
+    | Some s when slot = s.hi -> sint_to_uop s.iterations
+    | _ -> if is Op.Refparam x then nth x 1 else x
+  in
+  let at = after block trips in
+  let write p (offset, dt) =
+    let k = Bigint.of_int (offset / Dtype.itemsize dt) in
+    let at = index (bitcast at dt) [ cconst Int32 (`Int k) ] in
+    (* The first trip is an argument of its own, and no program reads it
+       here. *)
+    match split with
+    | Some s when (param_arg_of p).slot = s.lo -> None
+    | _ -> Some (store at (cast (passed p) dt))
+  in
+  let writes =
+    List.map2 write params (Renderer.Tiny_elf.layout params)
+    |> List.filter_map Fun.id
+  in
+  let bounds (s : split) =
+    List.map (fun slot -> cast args.(slot) Dtype.Int64) [ s.lo; s.hi ]
+  in
+  let bounds = Option.fold split ~none:[] ~some:bounds in
+  replace call ~src:(prg :: after at writes :: bounds)
+
+let pm_pack_calls =
+  let call =
+    Upat.op Op.Call ~name:"call" ~allow_any_len:true
+      ~src:[ Upat.v ~op:(ops [ Op.Program ]) () ]
+  in
+  pm (fun () ->
+      [
+        rule_ctx (Upat.op Op.End ~name:"e" ~allow_any_len:true ~src:[ call ])
+          (fun block m ->
+            let e = m "e" in
+            Some (with_first e (pack_call block (m "call") (List.tl (src e)))));
+      ])
+
+let pack_calls sink =
+  (* A program that reads nothing, as one whose stores all fold, still takes an
+     address. *)
+  let words u =
+    if is Op.Call u && is Op.Program (body u) then
+      Int.max 1 (List.length (kernel_params (body u)))
+    else 0
+  in
+  let most u n = Int.max n (words u) in
+  match List.fold_right most (toposort ~calls:Skip sink) 0 with
+  | 0 -> sink
+  | n ->
+      let block = Shape.placeholder ~slot:0 ~addrspace:Private [ n ] Uint64 in
+      rewrite_once block pm_pack_calls sink
 
 (* [sink] in [isa]'s instructions. A body it calls would keep the nodes of its
    own list, which no instruction set encodes. *)
@@ -1235,10 +1303,15 @@ let member_samples c samples =
   let args = List.filter_mapi passed (src_without_body c) in
   { samples with args }
 
+(* Whether a launch's members are programs that its kernel calls, in a frame of
+   its own and to come back: in a host's instructions. *)
+let calls_programs (ren : Renderer.t) =
+  Renderer.selects ren && not ren.has_local
+
 (* The kernel that runs the launch [ast]. Members of one kernel are lowered
    once, each from the kernel its own program is made from, searched on the
    samples of its first call. *)
-let launch_kernel ?beam ?samples ?lowered ren ast =
+let launch_kernel ?beam ?samples ?lowered ~program ren ast =
   let ctx = lower_ctx ren and members = Tbl.create 8 in
   let member c =
     let ast = Program_key.kernel (Ops.body c)
@@ -1247,24 +1320,33 @@ let launch_kernel ?beam ?samples ?lowered ren ast =
     | Some (n, m) when n = nargs -> m
     | _ ->
         let samples = Option.map (member_samples c) samples in
-        let low = lower_kernel ?beam ?samples ?lowered ctx ast in
-        let indexed = Launcher.indexed ~nargs low in
-        let sink = Launcher.sink indexed in
-        let name = numbered ctx "member" sink in
-        let body = body_of_lines name (Linearizer.linearize sink) in
-        let m = Launcher.member indexed body in
+        let m =
+          if calls_programs ren then
+            Launcher.of_program ~nargs (program ?beam ?samples ?lowered ast ren)
+          else
+            let low = lower_kernel ?beam ?samples ?lowered ctx ast in
+            let indexed = Launcher.indexed ~nargs low in
+            let sink = Launcher.sink indexed in
+            let name = numbered ctx "member" sink in
+            let body = body_of_lines name (Linearizer.linearize sink) in
+            Launcher.member indexed body
+        in
         Tbl.replace members ast (nargs, m);
         m
   in
   Launcher.program ren ast (List.map member (src ast))
 
-let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
+let linearized ?beam ?samples ?optimize ?lowered ~program ast (ren : Renderer.t)
+    =
+  let launch = Shape.is_launch ast in
   let ast =
-    if Shape.is_launch ast then launch_kernel ?beam ?samples ?lowered ren ast
+    if launch then launch_kernel ?beam ?samples ?lowered ~program ren ast
     else ast
   in
   let low =
-    lower_kernel ?beam ?samples ?optimize ?lowered (lower_ctx ren) ast
+    lower_kernel ?beam ?samples ?optimize ?lowered
+      (lower_ctx ~launch:(launch && calls_programs ren) ren)
+      ast
   in
   let info = program_info_of_sink ~target:ren.target low in
   let low = with_estimates low in
@@ -1272,14 +1354,12 @@ let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
     let k = kernel_info low in
     if ren.packed_args && k.kernel then
       let split = if Renderer.selects ren then k.split else None in
-      pack_args ?split low info.params
+      pack_calls (pack_args ?split low info.params)
     else low
   in
   do_linearize ren info
     (Option.fold ren.isa ~none:low ~some:(fun isa ->
          select_instructions isa low))
-
-let linearize ?optimize ast ren = linearized ?optimize ast ren
 
 let compile prg ren =
   match List.map op (src prg) with
@@ -1317,11 +1397,11 @@ exception Unkept
 
 (* The program of [ast] up to its source, made or read back from disk.
    [only_read] raises [Unkept] where it would render. *)
-let rendered_program ?beam ?samples ?lowered ~only_read ast ren =
+let rendered_program ?beam ?samples ?lowered ~program ~only_read ast ren =
   let render () =
     if only_read then raise_notrace Unkept;
     do_render ren
-      (linearized ?beam ?samples ?lowered (Program_key.kernel ast) ren)
+      (linearized ?beam ?samples ?lowered ~program (Program_key.kernel ast) ren)
   in
   if not (kept_on_disk ast ren) then render ()
   else
@@ -1330,13 +1410,17 @@ let rendered_program ?beam ?samples ?lowered ~only_read ast ren =
 
 let programs_made = Atomic.make 0
 let programs () = Atomic.get programs_made
+let to_program_cache : (string, Ops.t) Helpers.Memo.t = Helpers.Memo.create ()
 
 (* A program read back is compiled, or assembled, as a made one is, so it shows
    its source from DEBUG 4 and its instructions from 7. [only_read] makes the
    program from what the disk keeps alone, and raises [Unkept] for want of it,
    before it shows anything. *)
-let made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
-  let prg = rendered_program ?beam ?samples ?lowered ~only_read ast ren in
+let rec made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
+  let prg =
+    rendered_program ?beam ?samples ?lowered ~program:program_of ~only_read ast
+      ren
+  in
   let compile =
     if Renderer.selects ren || not only_read then
       Renderer.Compiler.compile_cached
@@ -1351,13 +1435,14 @@ let made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
 
 (* Each kernel's program is made once: a domain that asks for one being made
    waits for it rather than making it again. *)
-let to_program_cache : (string, Ops.t) Helpers.Memo.t = Helpers.Memo.create ()
-
-let program_of ?beam ?samples ?lowered ast ren =
+and program_of ?beam ?samples ?lowered ast ren =
   Helpers.Memo.get to_program_cache (Program_key.v ast ren) (fun () ->
       made_program ?beam ?samples ?lowered ~only_read:false ast ren)
 
 let to_program ?beam ?samples ast ren = program_of ?beam ?samples ast ren
+
+let linearize ?optimize ast ren =
+  linearized ?optimize ~program:program_of ast ren
 
 let read ast ren =
   try
@@ -1439,7 +1524,9 @@ let render_pending ?lowered (ast, (ren : Renderer.t)) =
     None
   end
   else
-    let prg = rendered_program ?lowered ~only_read:false ast ren in
+    let prg =
+      rendered_program ?lowered ~program:program_of ~only_read:false ast ren
+    in
     show_source prg;
     let key = Program_key.v ast ren and text = Compiled_text.v ren prg in
     Some { ren; key; prg; text }

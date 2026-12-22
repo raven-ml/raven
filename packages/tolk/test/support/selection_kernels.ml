@@ -2084,6 +2084,15 @@ let calls_an_address =
   let call = Ops.call (Ops.native Address) [ entry; written ] in
   sink "call" [ Ops.store (out 2 [ call ]) twice ]
 
+let calls_programs =
+  let twice =
+    let x = Ops.load (elements 1 Dtype.Int64 4) [] in
+    sink "twice" [ Ops.store (elements 0 Dtype.Int64 4) (Ops.add x x) ]
+  in
+  let storage () = Ops.new_buffer "CPU" 4 Int64 in
+  let call () = Ops.call twice [ storage (); storage () ] in
+  Ops.body (Shape.launch [ call (); call () ])
+
 let uncallable =
   let returned =
     Ops.call (Ops.native ~returns:(Ops.Scalar Int32) Address) [ entry ]
@@ -2099,7 +2108,7 @@ let uncallable =
 let all widths =
   List.concat
     [
-      [ calls_an_address ];
+      [ calls_an_address; calls_programs ];
       List.concat_map (fun c -> List.map (one c) widths) computations;
       List.map (fun k -> k.sink) kernels;
       [ reversed_in_frame 375 ];

@@ -563,25 +563,28 @@ let same_bits_in_any_blocks (m, blocks, seed) =
   not_equal ~msg:"the sums are written" (array int64) (Array.make m 0L) one;
   equal (array int64) one (sums_in ~seed ~blocks m 64)
 
-(* [out[i] = 2 a[i]] over the first [extent] of [m] floats (defaults to all): a
-   kernel that moves 8 bytes for each operation. *)
-let doubled ?extent m =
+(* [out[i] = 2 (a1[i] + ... + an[i])] over the first [extent] of [m] floats
+   (defaults to all), [n] being [inputs] (defaults to [1]), and [plus] added, a
+   variable: with one input, a kernel that moves 8 bytes for each operation. It
+   stores nothing if not [writes], behind a gate that never holds. *)
+let doubled ?extent ?(inputs = 1) ?plus ?(writes = true) m =
   let extent = Option.value extent ~default:(Ops.Int m) in
   let name =
     match extent with
-    | Int _ -> Printf.sprintf "doubled_%d" m
+    | Int _ -> Printf.sprintf "doubled_%d_%d" m inputs
     | Sym _ -> "doubled_some"
   in
   let buffer slot = Shape.placeholder ~slot [ m ] Float32 in
   let i = Ops.range ~axis_type:Weak extent [ 0 ] in
+  let at slot = Ops.index (buffer slot) [ i ] in
+  let others = List.init (inputs - 1) (fun k -> at (k + 2)) in
+  let sum = List.fold_left Ops.add (at 1) others in
+  let twice = Ops.O.(sum * Ops.float 2.) in
+  let plus' v = Ops.O.(twice + Ops.cast v Float32) in
+  let stored = Option.fold ~none:twice ~some:plus' plus in
+  let place = if writes then i else Shape.valid i Ops.O.(at 1 < at 1) in
   Ops.sink ~kernel:(Ops.kernel_info ~name ())
-    [
-      Ops.end_
-        (Ops.store
-           (Ops.index (buffer 0) [ i ])
-           Ops.O.(Ops.index (buffer 1) [ i ] * Ops.float 2.))
-        [ i ];
-    ]
+    [ Ops.end_ (Ops.store (Ops.index (buffer 0) [ place ]) stored) [ i ] ]
 
 let doubled_program =
   let compiled = Hashtbl.create 8 in
@@ -615,104 +618,151 @@ let doubles_in_blocks (m, seed) =
   let out = List.assoc 0 (Run.on_host prg [ (1, floats a) ]) in
   equal values (floats (Array.map (fun x -> 2. *. x) a)) out
 
-(* A member of a launch on the host: a kernel of [m] floats, its storage, its
-   call and the values it writes. *)
+(* A kernel of a launch's members: of [m] floats, its calls pass [inputs]
+   buffers, of which it reads all but the last [unread], and it adds [plus], one
+   of {!variables}. Without [writes] it does none of it: its program is
+   empty. *)
+type kind = {
+  m : int;
+  inputs : int;
+  unread : int;
+  plus : string option;
+  writes : bool;
+}
+
+let kind ?(inputs = 1) ?(unread = 0) ?plus ?(writes = true) m =
+  { m; inputs; unread; plus; writes }
+
+(* The variables that a member may read, and what a run binds them to. *)
+let variables = [ ("v", 42); ("w", 7) ]
+
+(* A member of a launch on the host: its storage, its call and the values it
+   writes. *)
 type member = {
   out : Ops.t * Rig.Buffer.t;
-  inp : Ops.t * Rig.Buffer.t;
+  given : (Ops.t * Rig.Buffer.t) list;
   call : Ops.t;
   doubles : float array;
 }
 
-let member kernel m ~seed =
-  let a = Array.init m (fun x -> Float.of_int ((x + (seed * 7919)) mod 2001)) in
+(* A call of the kernel [kind], over its first [extent] floats. *)
+let member ?extent { m; inputs; unread; plus; writes } ~seed =
+  let input k =
+    Array.init m (fun x ->
+        Float.of_int ((x + (((seed * 8) + k) * 7919)) mod 2001))
+  in
   let storage xs =
     (Ops.new_buffer "CPU" m Float32, Run.buffer host Float32 (floats xs))
   in
-  let out = storage (Array.make m nan) and inp = storage a in
-  let doubles = Array.map (fun x -> 2. *. x) a in
-  { out; inp; call = Ops.call kernel [ fst out; fst inp ]; doubles }
+  let inputs' = List.init inputs input in
+  let out = storage (Array.make m nan) and given = List.map storage inputs' in
+  let read = List.take (inputs - unread) inputs' in
+  let added = Option.fold plus ~none:0 ~some:(Fun.flip List.assoc variables) in
+  let sum x = List.fold_left (fun s a -> s +. a.(x)) 0. read in
+  let variable name =
+    Ops.variable name (Dtype.Value.of_int 0) (Dtype.Value.of_int 100)
+  in
+  let plus = Option.map variable plus in
+  let kernel = doubled ?extent ~inputs:(inputs - unread) ?plus ~writes m in
+  {
+    out;
+    given;
+    call = Ops.call kernel (List.map fst (out :: given));
+    doubles =
+      Array.init m (fun x ->
+          if writes then (2. *. sum x) +. Float.of_int added else nan);
+  }
 
 (* The launch of [members] linked, compiled to instructions iff
    [machine_code]. *)
 let launched ~machine_code members =
   let launch = Shape.launch (List.map (fun m -> m.call) members) in
-  let bound = List.concat_map (fun m -> [ m.out; m.inp ]) members in
+  let bound = List.concat_map (fun m -> m.out :: m.given) members in
   Setting.context
     [ B (Setting.machine_code, machine_code) ]
     (fun () ->
       Engine.link ~devices ~bound (compile (Ops.v Op.Linear ~src:[ launch ])))
 
-(* [m] wrote the doubles of its first [n] floats (defaults to all) alone. *)
-let wrote ?n m =
-  let n = Option.value n ~default:(Array.length m.doubles) in
-  let expected = Array.mapi (fun i x -> if i < n then x else nan) m.doubles in
-  equal values (floats expected) (Run.values Float32 (snd m.out))
+let wrote m = equal values (floats m.doubles) (Run.values Float32 (snd m.out))
 
-(* A launch of a kernel [doubled m] for each [(m, seed)] of [drawn]: each member
-   writes its own values, whether their work is worth the pool or not. *)
+(* A launch of a member for each [(kind, seed)] of [drawn]: each writes what its
+   kernel does alone, whether their work is worth the pool or not. *)
 let launch_doubles machine_code drawn =
-  let sizes = List.map fst drawn in
-  let elements = List.fold_left ( + ) 0 sizes in
-  let largest = List.fold_left max 0 sizes in
-  (* [doubled] moves 8 bytes an element, and 2^18 of them fill a block. *)
-  cover "work below two blocks" (8 * elements < 1 lsl 19);
-  cover "work past two blocks" (8 * elements > 1 lsl 19);
+  let kinds = List.map fst drawn in
+  let some f = List.exists f kinds in
+  let bytes = List.map (fun k -> 4 * k.m * (k.inputs - k.unread + 1)) kinds in
+  let total = List.fold_left ( + ) 0 bytes in
+  let largest = List.fold_left max 0 bytes in
+  (* 2^18 bytes fill a block. *)
+  cover "work below two blocks" (total < 1 lsl 19);
+  cover "work past two blocks" (total > 1 lsl 19);
   cover "one member of most of the work"
-    (List.length drawn > 2
-    && 8 * largest > 1 lsl 20
-    && 10 * largest > 9 * elements);
-  cover "members alike"
-    (List.length drawn > 1 && List.length (List.sort_uniq Int.compare sizes) = 1);
-  let members = List.map (fun (m, seed) -> member (doubled m) m ~seed) drawn in
-  Engine.run (launched ~machine_code members) [||];
+    (List.length drawn > 2 && largest > 1 lsl 20 && 10 * largest > 9 * total);
+  let distinct = List.sort_uniq compare kinds in
+  cover "members alike" (List.length drawn > 1 && List.length distinct = 1);
+  cover "members of several kernels, some alike"
+    (List.length distinct > 1 && List.compare_lengths distinct drawn < 0);
+  cover "a member of more buffers than registers pass"
+    (some (fun k -> k.inputs > 7));
+  cover "a member that leaves arguments unread" (some (fun k -> k.unread > 0));
+  cover "a member that reads a variable" (some (fun k -> k.plus <> None));
+  cover "one that does both" (some (fun k -> k.unread > 0 && k.plus <> None));
+  cover "a member that does nothing" (some (fun k -> not k.writes));
+  cover "a launch that does nothing"
+    (List.for_all (fun k -> not k.writes) kinds);
+  cover "many members" (List.length drawn > 100);
+  let members = List.map (fun (kind, seed) -> member kind ~seed) drawn in
+  let is_read (name, _) = some (fun k -> k.writes && k.plus = Some name) in
+  Engine.run
+    ~vars:(List.filter is_read variables)
+    (launched ~machine_code members)
+    [||];
   List.iter wrote members
 
 (* Between them, they meet every cover of [launch_doubles]. *)
 let launch_examples =
-  [ [ (64, 1); (64, 2) ]; [ (3, 1); (400_000, 2); (1000, 3) ] ]
+  [
+    [ (kind 64, 1); (kind 64, 2) ];
+    [ (kind ~unread:2 ~inputs:4 ~plus:"v" 3, 1); (kind 8, 2) ];
+    [ (kind ~writes:false 3, 1); (kind ~writes:false 8, 2) ];
+    [ (kind ~inputs:9 3, 1); (kind 400_000, 2); (kind ~inputs:2 1000, 3) ];
+    List.init 1000 (fun i -> (kind ~inputs:(1 + (i mod 2)) (1 + (i mod 3)), i));
+  ]
 
 let gen_launch =
   let open Gen in
-  let few = of_list [ 1; 3; 64; 1000 ] and many = of_list [ 70_000; 400_000 ] in
-  let member m = pair m (int_range 0 1000) in
-  let some m = list ~size:(int_range 1 6) (member m) in
+  let few = of_list [ 1; 3; 64; 1000 ] and many = of_list [ 70_000; 200_000 ] in
+  let kind m =
+    let* m = m and+ inputs = int_range 1 9 in
+    let+ unread = int_range 0 (Int.min 2 (inputs - 1))
+    and+ plus = of_list [ None; Some "v"; Some "w" ]
+    and+ writes = frequency [ (7, constant true); (1, constant false) ] in
+    { m; inputs; unread; plus; writes }
+  in
+  let some kinds =
+    let member = pair (of_list kinds) (int_range 0 1000) in
+    list ~size:(int_range 1 8) member
+  in
+  let of_kinds m = bind (list ~size:(int_range 1 3) (kind m)) some in
   one_of
     [
-      some few;
-      some many;
-      (let* m = one_of [ few; many ] in
-       list ~size:(int_range 2 6) (member (constant m)));
-      (let+ before = some few
-       and+ m = member (constant 400_000)
-       and+ after = some few in
+      of_kinds few;
+      of_kinds many;
+      (let+ before = of_kinds few
+       and+ m = pair (kind (constant 400_000)) (int_range 0 1000)
+       and+ after = of_kinds few in
        before @ (m :: after));
     ]
 
-(* A member of as many iterations as a run says runs after the others, which run
-   in the order of their groups' work ({!Tolk_engine.link}). *)
+(* No schedule makes a launch of a member whose iterations a run says
+   ({!Launches}). *)
 let launch_of_some () =
-  let m = 200_000 in
-  let n = Ops.variable "n" (Dtype.Value.of_int 1) (Dtype.Value.of_int m) in
-  let some = member (doubled ~extent:(Sym n) m) m ~seed:1 in
-  let large = member (doubled m) m ~seed:2 in
-  let small = member (doubled 64) 64 ~seed:3 in
-  let s = launched ~machine_code:true [ some; large; small ] in
-  List.iter
-    (fun n ->
-      let (), events =
-        Rig.Profile.take (fun () -> Engine.run ~vars:[ ("n", n) ] s [||])
-      in
-      let names =
-        List.filter_map
-          (function Rig.Profile.Work w -> Some w.name | _ -> None)
-          events
-      in
-      equal (list string) [ "doubled_64, doubled_200000, doubled_some" ] names;
-      wrote large;
-      wrote small;
-      wrote ~n some)
-    [ 3; m ]
+  let n = Ops.variable "n" (Dtype.Value.of_int 1) (Dtype.Value.of_int 64) in
+  let some = member ~extent:(Sym n) (kind 64) ~seed:1
+  and all = member (kind 64) ~seed:2 in
+  let refused machine_code () = launched ~machine_code [ some; all ] in
+  raises_match (Exn.invalid_arg ?sub:None) (refused true);
+  raises_match (Exn.invalid_arg ?sub:None) (refused false)
 
 (* The blocks of a launch as {!Tolk_engine.link} states them: one for each 2^16
    operations or for each 2^18 bytes, whichever gives more, at least one and at
@@ -748,13 +798,13 @@ let in_blocks =
         block_rows
         (fun (_, extent, ops, bytes, expected) ->
           equal (pair int int) expected (Engine.blocks ~extent ~ops ~bytes));
-      prop ~count:20 ~examples:launch_examples
+      prop ~count:12 ~examples:launch_examples
         "a launch's members each write their values" gen_launch
         (launch_doubles false);
-      prop ~count:60 ~examples:launch_examples
+      prop ~count:20 ~examples:launch_examples
         "a launch's members each write their values, in instructions" gen_launch
         (launch_doubles true);
-      test "a launch's member whose work a run says runs after the others"
+      test "a launch of a member of as many iterations as a run says is refused"
         launch_of_some;
       prop ~count:60
         ~examples:[ (512, 1, 0); (17, 17, 1); (17, 3, 2); (17, 10, 3) ]

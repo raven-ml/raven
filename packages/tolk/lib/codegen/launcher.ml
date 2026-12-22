@@ -71,6 +71,22 @@ let indexed ~nargs low =
 
 let sink i = i.sink
 
+(* The named variables among the parameters [params] of a kernel of split
+   [split], each with its slot. A variable is passed as the launch's, which a
+   run binds. *)
+let variables split params =
+  let variable p =
+    let a = param_arg_of p in
+    let is_bound (s : split) = a.slot = s.lo || a.slot = s.hi in
+    if
+      a.name = None
+      || addrspace p <> Some Dtype.Alu
+      || Option.fold ~none:false ~some:is_bound split
+    then None
+    else Some (a.slot, replace p ~arg:(Param { a with slot = -1 }))
+  in
+  List.filter_map variable params
+
 let member { low; params; specials; indices; slots; _ } body =
   let k = match arg low with Kernel k -> k | _ -> assert false in
   let slot_of p = (param_arg_of p).slot in
@@ -81,28 +97,28 @@ let member { low; params; specials; indices; slots; _ } body =
         (s, Option.fold ~none:Dtype.Int32 ~some:dtype lo))
       k.split
   in
-  let is_bound p =
-    match k.split with
-    | Some s -> slot_of p = s.lo || slot_of p = s.hi
-    | None -> false
-  in
-  (* A named variable is passed as the launch's, which a run binds. *)
-  let variable p =
-    let a = param_arg_of p in
-    if a.name <> None && addrspace p = Some Dtype.Alu && not (is_bound p) then
-      Some (a.slot, replace p ~arg:(Param { a with slot = -1 }))
-    else None
-  in
   {
     body;
     slots;
-    variables = List.filter_map variable params;
+    variables = variables k.split params;
     indices;
     split;
     (* The member's hardware indices are now parameters, which count no
        iterations: its lines count under the indices they replace, as its own
        program's do, so that the launch states its members' work. *)
     estimates = Blocks.estimates k (specials @ src body);
+  }
+
+let of_program ~nargs prg =
+  let k = match arg (nth prg 0) with Kernel k -> k | _ -> assert false
+  and params = kernel_params prg in
+  {
+    body = prg;
+    slots = max nargs (free_slot [ Op.Param ] params);
+    variables = variables k.split params;
+    indices = [];
+    split = Option.map (fun s -> (s, Dtype.Int64)) k.split;
+    estimates = Option.get k.estimates;
   }
 
 let sizes kind m =
@@ -148,19 +164,23 @@ let total count = List.fold_left (fun n (m, _) -> n + count m) 0
 
 (* The call of the member [m] for the launch's call [c] where [cond] holds: in a
    loop of one trip or none, of identity [id]. It passes [c]'s arguments, the
-   variables the launch binds and [passed] of the trip, each in its slot, and
-   then the trip, which keeps the call in its loop. Each member is a call of its
-   own, since a call's storage argument is a parameter, which no selection
-   picks: a launch's source grows with its members. The body is out of line:
-   inlined, a compiler compiles it again at each call. *)
+   variables the launch binds and [passed] of the trip, each in its slot, the
+   last two in place of an argument that the member does not read, and then the
+   trip, which keeps the call in its loop. Each member is a call of its own,
+   since a call's storage argument is a parameter, which no selection picks: a
+   launch's source grows with its members. The body is out of line: inlined, a
+   compiler compiles it again at each call. *)
 let call_where cond id m c passed =
   let trip =
     range ~axis_type:Loop (Sym O.(where cond (int 1) (int 0))) [ id ]
   in
   let args = Array.make m.slots (int 0) in
   List.iteri (Array.set args) (src_without_body c);
-  List.iter (fun (slot, x) -> args.(slot) <- x) (m.variables @ passed trip);
-  let args = Array.to_list args @ [ cast trip Dtype.Int32 ] in
+  (* What a program is passed is written in the loop, which keeps its call
+     there. *)
+  let kept = if is Op.Program m.body then int 0 else trip in
+  List.iter (fun (slot, x) -> args.(slot) <- x) (m.variables @ passed kept);
+  let args = Array.to_list args @ [ cast kept Dtype.Int32 ] in
   end_ (call ~precompile:true m.body args) [ trip ]
 
 (* The loop's bound reads only the workgroup index where a member holds a

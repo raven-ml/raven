@@ -235,6 +235,7 @@ module Make () : S = struct
 
   (* The function called may write the register its address is in. *)
   let blr = row ~tied:true "blr" 0xd63f0000 [ R (64, rn) ]
+  let bl = row "bl" 0x94000000 [ Target Imm26 ]
   let ret = row "ret" 0xd65f03c0 []
 
   (* Loads and stores. Those of general registers narrower than 32 bits fill the
@@ -561,7 +562,7 @@ module Make () : S = struct
         all [ sxt ];
         all [ csel ];
         all [ jump ];
-        [ add_scaled; adr; cset; b; blr; ret ];
+        [ add_scaled; adr; cset; b; blr; bl; ret ];
         all [ ldr; str; vldr; vstr ];
         all [ vmov_of_gpr; gpr_of_vmov ];
         all [ fadd; fsub; fmul; fdiv; fneg; fsqrt; frintz ];
@@ -1669,6 +1670,7 @@ module Make () : S = struct
          restore, and of a vector register at least the upper half. *)
       Host.arguments = List.init 8 Fun.id;
       call = blr;
+      call_code = bl;
       address;
       written =
         List.filter is_written (List.map number (general_file @ vector_file));
@@ -1761,7 +1763,7 @@ module Make () : S = struct
       is_read_in_place =
         (fun u ->
           match row_of u with
-          | Some { operands = [ Target _ ]; _ } -> true
+          | Some ({ operands = [ Target _ ]; _ } as row) -> row != bl
           | Some row -> List.mem row.mnemonic [ "cmp"; "fcmp" ]
           | None -> false);
       reserve = Lines.reserve;
@@ -1800,7 +1802,7 @@ module Make () : S = struct
       Option.is_none (displacement_field 64 (Lines.frame_size ctx))
     in
     let calls u =
-      match row_of u with Some row -> row == blr | None -> false
+      match row_of u with Some row -> row == blr || row == bl | None -> false
     in
     let saves =
       if is_far || List.exists calls lines then saves @ [ save link ] else saves
@@ -1837,6 +1839,9 @@ module Make () : S = struct
         Element (register v, small k) :: arguments ~label operands srcs
     | Imm _ :: operands, u :: srcs ->
         Immediate (integer u) :: arguments ~label operands srcs
+    (* A call comes first, as it writes registers. *)
+    | [ Target _ ], _ :: code :: _ when is Op.Binary code ->
+        [ Label (label code) ]
     | Target _ :: operands, u :: srcs ->
         Label (label u) :: arguments ~label operands srcs
     | (R _ | Sp _ | V _) :: operands, u :: srcs ->

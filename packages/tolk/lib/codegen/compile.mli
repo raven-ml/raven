@@ -23,20 +23,13 @@
     launch's member, asks for a beam search, whose timings a concurrent
     compilation would disturb, they are made in order.
 
-    {b Launches.} A launch ({!Shape.launch}) that its target cannot run as one
-    program is first split, in order, into launches that it can
-    ({!section-launches}). Where the target's programs hold one kernel, a launch
-    stays one call, whose members each call their own program.
+    {b Launches.} A launch ({!Shape.launch}) that its target cannot run is first
+    split, in order, into launches that it can ({!section-launches}).
 
     {b Searches.} A beam search times a kernel's candidates on the values that
     one run passes it ({!section-samples}). *)
 
 (** {1:launches Launches a target can run}
-
-    On a target whose {!Renderer.t.launch_members} is [1], whose programs hold
-    one kernel, a launch is not split: each member is compiled as a kernel that
-    runs alone, and shares its program with every call of that kernel. On any
-    other target a launch becomes programs of several members each.
 
     A member that fixes its threads or reduces may share values between a
     workgroup's threads through shared memory and barriers. The launch selects
@@ -86,10 +79,9 @@ val lower_and_compile :
   Ops.t
 (** [lower_and_compile ~search ~targets linear] is [linear] with its launches
     split, and the body of each call that is a kernel ({!Op.Sink} with
-    {!Ops.type-kernel_info}), outside the bodies of the calls but for a launch's
-    members that keep programs of their own ({!section-launches}), replaced by
-    its compiled program ({!Codegen.to_program}). The device [d] compiles for
-    the target [targets d]. [search] is {!Codegen.to_program}'s [beam].
+    {!Ops.type-kernel_info}), outside the bodies of the calls, replaced by its
+    compiled program ({!Codegen.to_program}). The device [d] compiles for the
+    target [targets d]. [search] is {!Codegen.to_program}'s [beam].
 
     Raises as {!Codegen.to_program} and {!Device.renderer} do,
     [Invalid_argument] if a kernel's first storage argument names no device, and
@@ -114,13 +106,12 @@ val compile_linear :
       order, from [-1] down, so that the result depends on what [linear]
       computes and on nothing the process made before.
 
-    Each call of the result is a call of a compiled {!Op.Program} (a kernel); of
-    a launch whose members call such programs ({!Shape.is_launch}); or of an
-    {!Op.Store} of its second argument's storage into its first's (a copy); an
-    {!Op.End} of ranges around such calls, which run once for each combination
-    of the ranges' values, the last range varying fastest; or an {!Op.Backedge}
-    of a range and a flag around them, which run once per trip of the range
-    while the flag's boolean holds.
+    Each call of the result is a call of a compiled {!Op.Program} (a kernel), or
+    of an {!Op.Store} of its second argument's storage into its first's (a
+    copy); an {!Op.End} of ranges around such calls, which run once for each
+    combination of the ranges' values, the last range varying fastest; or an
+    {!Op.Backedge} of a range and a flag around them, which run once per trip of
+    the range while the flag's boolean holds.
 
     Raises as {!lower_and_compile} does. *)
 
@@ -146,6 +137,5 @@ val kernels : (unit -> 'a) -> 'a * kernel list
 
 val split_launch : ?lowered:Codegen.lowered -> Renderer.t -> Ops.t -> Ops.t list
 (** [split_launch ~lowered ren e] is the launch [e] as launches that [ren] can
-    run ({!lower_and_compile}), [e] itself where its programs hold one kernel,
-    the kernels it lowers for their threads kept in [lowered]
-    ({!Codegen.workgroup}). *)
+    run ({!lower_and_compile}), the kernels it lowers for their threads kept in
+    [lowered] ({!Codegen.workgroup}). *)

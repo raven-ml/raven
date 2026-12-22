@@ -657,10 +657,9 @@ val is_kernel_call : precompile:bool -> Ops.t -> bool
 val is_launch : Ops.t -> bool
 (** [is_launch u] is [true] iff [u] is a launch: a kernel's {!Op.Sink} whose
     sources are calls of kernels compiled on their own ({!Ops.type-call_info}),
-    or of the {!Op.Program}s those became, its members. A launch runs its
-    members at once, each lowered as a kernel of its own
-    ({!Codegen.to_program}), so a member must touch no element that another
-    writes. *)
+    its members. A launch runs its members at once, each lowered as a kernel of
+    its own ({!Codegen.to_program}), so a member must touch no element that
+    another writes. *)
 
 val launch : Ops.t list -> Ops.t
 (** [launch calls] is the call of the launch of the kernel calls [calls]: its

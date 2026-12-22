@@ -59,18 +59,6 @@ let to_compile targets calls =
   let found c = Option.map (fun k -> (c, k)) (get_call_to_compile targets c) in
   List.filter_map found calls
 
-(* Whether the call [c] on a target of [r]'s calls a launch that stays whole, as
-   the target's programs hold one kernel: each member becomes a program. *)
-let stays_whole (r : Renderer.t) c =
-  r.launch_members = 1 && Shape.is_launch (body c)
-
-(* The calls whose kernels [c]'s programs are of: the members of a launch that
-   {!stays_whole}, or [c]. *)
-let program_calls targets c =
-  match get_call_to_compile targets c with
-  | Some (_, r) when stays_whole r c -> Shape.launch_members c
-  | Some _ | None -> [ c ]
-
 (* Collecting kernels *)
 
 type kernel = {
@@ -212,13 +200,11 @@ let split_read ~read (ren : Renderer.t) e =
   @ List.concat_map (fun (_, ms) -> fitted ~memory ren (List.rev ms)) classes
 
 let split_launch ?lowered ren e =
-  if stays_whole ren e then [ e ]
-  else
-    let kernels = read_kernels ren e in
-    let read =
-      Codegen.workgroups ?lowered (List.map (fun b -> (b, ren)) kernels)
-    in
-    split_read ~read:(List.combine kernels read) ren e
+  let kernels = read_kernels ren e in
+  let read =
+    Codegen.workgroups ?lowered (List.map (fun b -> (b, ren)) kernels)
+  in
+  split_read ~read:(List.combine kernels read) ren e
 
 (* [linear] with each launch as launches its target can run, in loops too. The
    kernels whose threads the splits read are read first, on several domains
@@ -228,7 +214,6 @@ let split_launches ?lowered targets linear =
   let launches =
     List.filter (fun c -> Shape.is_launch (body c)) (calls linear)
     |> to_compile targets
-    |> List.filter (fun (c, (_, ren)) -> not (stays_whole ren c))
   in
   let same (b, ren) (b', ren') = b == b' && ren == ren' in
   let add reads read =
@@ -334,10 +319,9 @@ let call_samples env c : Search.samples =
 
 (* The samples of each program key of [calls] that asks for a search, those of
    its first call in [linear] that some run makes. *)
-let samples targets linear calls =
+let samples linear calls =
   let compiled = Tbl.create 64 in
   List.iter (fun (c, a) -> Tbl.replace compiled c a) calls;
-  let runs (c, env) = List.map (fun c -> (c, env)) (program_calls targets c) in
   List.fold_left
     (fun acc (c, env) ->
       match Tbl.find_opt compiled c with
@@ -346,8 +330,7 @@ let samples targets linear calls =
           if List.mem_assoc key acc then acc
           else (key, call_samples env c) :: acc
       | Some _ | None -> acc)
-    []
-    (List.concat_map runs (running linear))
+    [] (running linear)
 
 (* The kernel [b], or each member of the launch [b], whose own sink no search
    optimises, asking for a beam search of the width [f w] in place of [w]. *)
@@ -374,15 +357,12 @@ let lower_and_compile ?search ~targets linear =
   (* The kernels the splits lower for their threads, kept for their programs. *)
   let lowered = Codegen.lowered () in
   let linear = split_launches ~lowered targets linear in
-  let called = calls linear in
-  let calls =
-    to_compile targets (List.concat_map (program_calls targets) called)
-  in
+  let calls = to_compile targets (calls linear) in
   let samples, calls =
     match search with
     | None -> ([], calls)
     | Some _ ->
-        let samples = samples targets linear calls in
+        let samples = samples linear calls in
         (samples, List.map (fun (c, k) -> (c, unsampled samples k)) calls)
   in
   (* A program made or kept on disk is read on the calling domain: a read took
@@ -391,32 +371,14 @@ let lower_and_compile ?search ~targets linear =
      domain. *)
   Codegen.to_programs ?beam:search ~samples ~lowered (List.map snd calls);
   (* Each kernel now finds its program kept. *)
-  let programs = Tbl.create 64 in
-  let make (c, (ast, ren)) =
+  let compiled (c, (ast, ren)) =
     let key = Codegen.program_key ast ren in
     let samples = List.assoc_opt key samples in
     let prg = Codegen.to_program ?beam:search ?samples ast ren in
     note prg key ast ren;
-    Tbl.replace programs c prg
+    (c, with_first c prg)
   in
-  List.iter make calls;
-  (* A launch that stays whole calls the programs of its members' calls, on its
-     own parameters. *)
-  let compiled c =
-    let b = body c in
-    match Tbl.find_opt programs c with
-    | Some prg -> Some (c, with_first c prg)
-    | None when Shape.is_launch b ->
-        let member m call =
-          Option.fold ~none:m ~some:(with_first m) (Tbl.find_opt programs call)
-        in
-        let members = List.map2 member (src b) (Shape.launch_members c) in
-        Some (c, with_first c (replace b ~src:members))
-    | None -> None
-  in
-  let changed = List.filter (fun (c, c') -> c != c') in
-  substitute ~calls:Skip ~pass:Fixed_point linear
-    (changed (List.filter_map compiled called))
+  substitute ~calls:Skip ~pass:Fixed_point linear (List.map compiled calls)
 
 (* Compiling schedules *)
 

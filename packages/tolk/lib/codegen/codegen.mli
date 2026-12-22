@@ -250,6 +250,12 @@ val to_program :
     ({!Ops.type-call_info}), so that a compiler compiles the body once. The
     launch's estimates are the sum of its members'.
 
+    Where [ren] writes instructions ({!Renderer.selects}), a member's body is
+    the code of its own program, kept as any program is, which the launch's code
+    holds once. The launch writes what a member reads into its frame before each
+    call, all in one block: of eight bytes for each parameter of the member of
+    most, however many members there are.
+
     [ast] is a kernel's sink. [to_program ast ren] and
     [compile (linearize ast ren) ren] are equal programs: [to_program] is the
     pipeline that keeps what it makes, {!linearize} and {!compile} the one that
@@ -288,10 +294,9 @@ val to_program :
 
     Raises [Invalid_argument] if [ast] is not an {!Op.Sink} with kernel
     information, if a call of a sink inside it has no name, if it calls a body
-    or is a launch and [ren] has an instruction set, if a launch's member has a
-    symbolic launch dimension or split, or as {!full_rewrite_to_sink} does.
-    Raises {!Renderer.Compiler.Compile_error} if the compiler rejects the
-    source. *)
+    and [ren] has an instruction set, if a launch's member has a symbolic launch
+    dimension or split, or as {!full_rewrite_to_sink} does. Raises
+    {!Renderer.Compiler.Compile_error} if the compiler rejects the source. *)
 
 val to_programs :
   ?beam:search ->

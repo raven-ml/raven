@@ -3518,19 +3518,15 @@ let reads_storage_written c i =
 let is_kernel_sink u =
   op u = Op.Sink && match arg u with Kernel _ -> true | _ -> false
 
-let is_call ~precompile c =
+let is_kernel_call ~precompile c =
   op c = Op.Call
+  && is_kernel_sink (nth c 0)
   && match arg c with Call i -> i.precompile = precompile | _ -> false
 
-let is_kernel_call ~precompile c =
-  is_call ~precompile c && is_kernel_sink (nth c 0)
-
 let is_launch u =
-  let member c =
-    is_call ~precompile:true c
-    && (is_kernel_sink (nth c 0) || op (nth c 0) = Op.Program)
-  in
-  is_kernel_sink u && src u <> [] && List.for_all member (src u)
+  is_kernel_sink u
+  && src u <> []
+  && List.for_all (is_kernel_call ~precompile:true) (src u)
 
 (* The launch's parameters are its calls' arguments, each once, storage first:
    members then read one parameter where they share storage. *)
@@ -3696,7 +3692,7 @@ let accessed u =
 
 (* The slots of the buffer parameters of its caller that the call [c] writes and
    reads, through the loads and stores of its body, an instruction list or a
-   sink, and of the calls the body makes. *)
+   sink, and of the calls the body makes, or as the program it calls states. *)
 let rec call_accesses c =
   let b = nth c 0 in
   let nodes =
@@ -3713,16 +3709,20 @@ let rec call_accesses c =
       | Some p -> [ (param_arg_of p).slot ]
       | None -> []
   in
-  List.fold_left
-    (fun (w, r) u ->
-      match accessed u with
-      | Some (`Write, slot) -> (passed slot @ w, r)
-      | Some (`Read, slot) -> (w, passed slot @ r)
-      | None when op u = Op.Call ->
-          let cw, cr = call_accesses u in
-          (List.concat_map passed cw @ w, List.concat_map passed cr @ r)
-      | None -> (w, r))
-    ([], []) nodes
+  match arg b with
+  | Program info ->
+      (List.concat_map passed info.outs, List.concat_map passed info.ins)
+  | _ ->
+      List.fold_left
+        (fun (w, r) u ->
+          match accessed u with
+          | Some (`Write, slot) -> (passed slot @ w, r)
+          | Some (`Read, slot) -> (w, passed slot @ r)
+          | None when op u = Op.Call ->
+              let cw, cr = call_accesses u in
+              (List.concat_map passed cw @ w, List.concat_map passed cr @ r)
+          | None -> (w, r))
+        ([], []) nodes
 
 (* The launch size [size] with each named variable it reads in slot [-1], as the
    launch binds it by name; a nameless scalar is its call's argument in its

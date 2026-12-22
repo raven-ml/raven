@@ -18,6 +18,8 @@ type ('operand, 'code) calls = {
           and the end of those it runs. *)
   call : ('operand, 'code) Listing.row;
       (** Calls the function whose address [address] holds. *)
+  call_code : ('operand, 'code) Listing.row;
+      (** Calls the function that a label is at, which the code holds. *)
   address : int;  (** A general register that a function may write. *)
   written : int list;  (** The others that it may write, of every kind. *)
 }
@@ -31,8 +33,9 @@ val own :
   Ops.t option
 (** [own calls ~general ~pointer] is {!Lines.selection.own} for a host, with its
     [general] and its [pointer]. A barrier is what runs before it. A call is of
-    a function at an address ({!Ops.Address}) on integers and addresses, which
-    returns nothing and has no more arguments than [calls.arguments]. *)
+    a function at an address ({!Ops.Address}), or of a compiled program, whose
+    code the caller's then holds once, on integers and addresses. It returns
+    nothing and has no more arguments than [calls.arguments]. *)
 
 val asm : machine:int -> (Ops.t list -> string) -> Ops.t -> Ops.t list -> string
 (** [asm ~machine assemble] is {!Lines.isa}'s [asm] for the ELF machine
