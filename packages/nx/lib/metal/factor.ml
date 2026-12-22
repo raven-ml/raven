@@ -845,13 +845,26 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
   let q_links g =
     if Option.is_some qr then cdiv m g * qc * wd * mac_ops fm else 0
   in
+  (* What a group that factors [mats] whole panels moves: the matrix, Q and R
+     where the panel is all of it; else the panel's rows, loaded then stored,
+     each the lines it may touch where the matrix has more columns, V and T. *)
+  let traffic mats =
+    let row = wd * fm.bytes in
+    let lines =
+      if n = wd then row else (cdiv (row - 1) Plan.line + 1) * Plan.line
+    in
+    mats
+    *
+    if Option.is_some qr then ((m * n) + (m * qc) + (qc * n)) * fm.bytes
+    else (2 * mp * lines) + ((mp + wd) * row)
+  in
   let one_group =
     let chain =
       (steps * qr_step_links c ~rows:mp ~g:threads ~w:wd ~nblocks)
       + q_links threads
     in
     Plan.seconds ~gpu:c.gpu ~threads ~groups:(1, 1, 1)
-      (busy ~threads ~bytes:(2 * mp * wd * fm.bytes) ~chain 1)
+      (busy ~threads ~bytes:(traffic 1) ~chain 1)
     <= Plan.allowed ()
   in
   let bpc =
@@ -924,7 +937,6 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
         ~small:(mp <= 16 && wd <= 16 && nblocks = 1)
         ~head:0 ~bytes:whole
     in
-    let traffic mats = mats * ((m * n) + (m * qc) + (qc * n)) * fm.bytes in
     let chain g =
       (steps * qr_step_links c ~rows:mp ~g ~w:wd ~nblocks) + q_links g
     in
@@ -937,7 +949,7 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
       set w K.la_qr_stride whole;
       launches c kernel w ~first:K.la_qr_first ~last:K.la_qr_count
         ~count:(cdiv c.batch mats) ~per:1 ~shared:(mats * whole)
-        (busy ~threads ~bytes:(traffic mats) ~chain:(chain g))
+        (busy ~threads ~bytes:(traffic (Int.min mats c.batch)) ~chain:(chain g))
     end
     else begin
       set w K.la_qr_g threads;

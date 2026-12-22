@@ -660,6 +660,25 @@ let law_budget ?only c =
         [ Plan.budget; sqrt (least *. Plan.budget); least ])
     (held_calls ?only c)
 
+(* qr of large matrices whose last panel has few rows and columns, which one
+   group factors: it plans, and each launch keeps within the budget. Needs no
+   GPU. *)
+let test_last_panel (D.Any d) =
+  List.iter
+    (fun (m, n) ->
+      let what = strf "%s %d x %d" (D.name d) m n in
+      let x = A.Any (A.create Rig.host d (Iarray.of_array [| m; n |])) in
+      let ls = launches (Qr Reduced) [| x |] in
+      greater ~msg:(what ^ ": launches") int ~than:0 (Array.length ls);
+      Array.iter
+        (fun (l : Plan.launch) ->
+          at_most ~msg:(what ^ ", a launch") float_exact ~than:Plan.budget
+            (Plan.seconds ~gpu:Nx_metal_support.declared
+               ~threads:(K.threads l.kernel) ~groups:l.groups
+               ~resident:l.resident l.cost))
+        ls)
+    [ (1666, 1665); (2370, 2369); (2408, 2408); (2409, 2408); (3001, 3000) ]
+
 (* Panels past their old limits
 
    At a budget of 30 us, which keeps a product's least launch (3.9 us) but not
@@ -1468,6 +1487,10 @@ let laws () =
           prop "every deep QR's launch is within the budget, without the GPU"
             deep
             (law_budget ~only:(String.equal "qr"));
+          cases "qr plans at any size of its last panel"
+            ~id:(Format.asprintf "%a" pp_dtype)
+            [ D.Any D.Float32; D.Any D.Complex64 ]
+            test_last_panel;
           prop ~examples:deep_examples
             "a QR's tile lies in the group's memory only with its partials" deep
             law_placed;
