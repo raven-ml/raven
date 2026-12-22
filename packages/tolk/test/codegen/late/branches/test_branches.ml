@@ -131,6 +131,49 @@ let let_in =
   let gate = chosen O.(read b i < i32 2) O.(read b cell < i32 (-1)) in
   read b (if_ gate O.((read a i * i32 cells) + i))
 
+(* [x] and the first 6 operations of [busy x y], and what they give. *)
+let short = List.init 3 succ
+let some x y = List.fold_left (fun x k -> O.(x lxor (y + i32 k))) x short
+let somed x y = List.fold_left (fun x k -> x lxor (y + k)) x short
+
+(* [on] where a row's element and a cell's are both low, and [off] elsewhere. *)
+let chosen_twice on off = Ops.where Ops.(O.( land ) in_row in_cell) on off
+
+(* The sum of 8 elements of [b], each loaded under the gate of its row, and its
+   number elsewhere, and that sum. *)
+let gated_sum =
+  let load k =
+    let past = k * width in
+    let place = O.((cell + i32 past) % i32 cells) in
+    chosen (read b (if_ in_row place)) (i32 k)
+  in
+  List.fold_left O.( + ) (load 0) (List.init 7 (fun k -> load (k + 1)))
+
+let gated_summed r i k =
+  let term n = if r.a.(i) < 1 then r.b.((k + (n * width)) mod cells) else n in
+  List.fold_left ( + ) 0 (List.init 8 term)
+
+(* The sum of 5 elements of [b], each read where its row's gate holds, and past
+   the end of [b] where it does not, and that sum. *)
+let far_sum =
+  let load k =
+    let place = O.((read a i * i32 cells) + ((cell + i32 k) % i32 cells)) in
+    read b (if_ in_row place)
+  in
+  List.fold_left O.( + ) (load 0) (List.init 4 (fun k -> load (k + 1)))
+
+let far_summed r i k =
+  if r.a.(i) < 1 then
+    List.fold_left ( + ) 0 (List.init 5 (fun n -> r.b.((k + n) mod cells)))
+  else 0
+
+(* Two stores whose selections each leave out little. *)
+let little =
+  [
+    write out cell (chosen (some (read b cell) j) i);
+    write other cell (chosen (some i (read b cell)) j);
+  ]
+
 let selections =
   [
     ( "one of two values of a row",
@@ -194,6 +237,42 @@ let selections =
         each_cell (fun i k ->
             let x = if r.b.(i) < 2 then r.b.(i) else 0 in
             r.out.(k) <- (if r.a.(i) < 1 then busied x (k mod width) else 5)) );
+    ( "one of two values of a row and a cell",
+      rowwise [ write out cell (chosen_twice (busy (read b cell) j) i) ],
+      fun r ->
+        each_cell (fun i k ->
+            let x = r.b.(k) in
+            let is_low = r.a.(i) < 1 && x < 2 in
+            r.out.(k) <- (if is_low then busied x (k mod width) else i)) );
+    ( "what gated loads read, or their other values",
+      rowwise [ write out cell gated_sum ],
+      fun r -> each_cell (fun i k -> r.out.(k) <- gated_summed r i k) );
+    ( "what loads read that a gate keeps from past the end",
+      rowwise [ write out cell far_sum ],
+      fun r -> each_cell (fun i k -> r.out.(k) <- far_summed r i k) );
+    ( "what such loads read, where a cell lets it through",
+      rowwise [ write out (if_ in_cell cell) far_sum ],
+      fun r ->
+        each_cell (fun i k -> if r.b.(k) < 2 then r.out.(k) <- far_summed r i k)
+    );
+    ( "what such loads read, by a gated store and one of every cell",
+      rowwise
+        [
+          write out (if_ in_cell cell) far_sum;
+          write other cell O.(far_sum + far_sum);
+        ],
+      fun r ->
+        each_cell (fun i k ->
+            let x = far_summed r i k in
+            if r.b.(k) < 2 then r.out.(k) <- x;
+            r.other.(k) <- x + x) );
+    ( "a little of one of two values, by several stores",
+      rowwise little,
+      fun r ->
+        each_cell (fun i k ->
+            let j = k mod width and x = r.b.(k) in
+            r.out.(k) <- (if r.a.(i) < 1 then somed x j else i);
+            r.other.(k) <- (if r.a.(i) < 1 then somed i x else j)) );
   ]
 
 (* The sum of [x] over [loop] in the buffer [acc], started in the loops
@@ -432,6 +511,18 @@ let around =
     shape "a selection of the place that a load reads stays"
       (rowwise [ write out cell (read b (chosen (busy j cell) j)) ])
       ~branches:0 ~gates:0 any;
+    shape "what selects the place that a load reads counts for no split"
+      (let far = read b (chosen (busy j cell) j) in
+       rowwise [ write out cell O.(chosen (read b cell) zero + far) ])
+      ~branches:0 ~gates:0 any;
+    shape "a selection that a loop changes in part is two, by the other part"
+      (rowwise [ write out cell (chosen_twice (busy (read b cell) j) zero) ])
+      ~branches:2 ~gates:0 any;
+    shape "stores of selections that leave out enough together are two each"
+      (rowwise little) ~branches:2 ~gates:0 any;
+    shape "a store of what loads read under its own gate is one"
+      (rowwise [ write out (if_ in_row cell) far_sum ])
+      ~branches:1 ~gates:0 any;
     shape "a selection that leaves out little stays"
       (rowwise [ write out cell (chosen (read b cell) zero) ])
       ~branches:0 ~gates:0 any;

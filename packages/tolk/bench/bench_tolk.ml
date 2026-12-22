@@ -350,6 +350,8 @@ let instruction_kernels =
     "take_or_own";
     "row_sums";
     "sum_of_matmuls";
+    "choose_by_flag";
+    "log_prob_or_inf";
   ]
 
 let x86 =

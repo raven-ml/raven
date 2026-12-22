@@ -11982,13 +11982,14 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** nothing. Its compilers take the selection out of the loop.
 - **tolk:** `Branches.split`.
-- **Differs:** a store to memory whose value selects by a condition that its
+- **Differs:** a store to memory whose value selects by clauses that its
   innermost loop does not change becomes a store of each side, in a branch each,
-  if that leaves 8 operations of the loop out, loads included. Of several such
-  conditions the first alone splits it.
+  if that leaves 8 operations of the loop's stores out, loads included. Of
+  several such selections the one that leaves out most alone splits the store.
 - **Reason:** (d): both sides were computed on every trip, for one of them. A
   solver's kernels compute a step's 40 terms where a row has not converged and
-  copy it where it has. `x86/gather_or_nan` in `bench/bench_tolk.ml` measures it.
+  copy it where it has. `x86/gather_or_nan`, `x86/choose_by_flag` and
+  `x86/log_prob_or_inf` in `bench/bench_tolk.ml` measure it.
 - **Pinned by:** the Branches suite, `a store of` and `a branch`; the Selection
   suite, the kernels named `rows of … chosen by a column`.
 

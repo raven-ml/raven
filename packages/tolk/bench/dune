@@ -73,9 +73,12 @@
 ; first_row 4 int64 values in the first of rows of zeros, take_or_own 1000
 ; int32 values, each its own or, by a flag, the one at a stored position,
 ; row_sums the sums of rows of 32 float32 values, sum_of_matmuls the sum of two
-; products of float32 matrices, and the Heuristic suite's gpt_oss_kv and
-; vecmat_1000, products of 512 and 1000 outputs, which take lanes, and
-; matvec_tall, 8 products of 2^20 values, whose lanes leave its launch 2 blocks.
+; products of float32 matrices, choose_by_flag one of two float64 matrices by
+; one stored flag, log_prob_or_inf the log densities of 32 rows of 8 float64
+; values, or -inf where a value of the row or a stored flag says so, and the
+; Heuristic suite's gpt_oss_kv and vecmat_1000, products of 512 and 1000
+; outputs, which take lanes, and matvec_tall, 8 products of 2^20 values, whose
+; lanes leave its launch 2 blocks.
 
 (rule
  (target host_kernels.ml)
@@ -121,6 +124,8 @@
    take_or_own.graph
    row_sums.graph
    sum_of_matmuls.graph
+   choose_by_flag.graph
+   log_prob_or_inf.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)
    ../test/codegen/opt/heuristic/vecmat_1000.golden
