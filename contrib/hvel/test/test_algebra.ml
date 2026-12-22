@@ -345,6 +345,14 @@ let vanishing =
         let x = A.of_number (Nx.scalar Nx.float32 3.) in
         equal exactly [| 3. |]
           (floats A.(to_number (of_float 1e-60 * (of_float 1e60 * x)))));
+    test "a float that rounding keeps from zero keeps its part" (fun () ->
+        let c = cos (Float.pi /. 2.) in
+        let a =
+          A.(of_number (Nx.scalar f64 1.) + (of_float c * blade [ E 1 ]))
+        in
+        raises_match (Exn.invalid_arg ~sub:"e1") (fun () -> A.to_number a);
+        equal (array float_exact) [| c |]
+          (floats (A.write [ [ A.E 1 ] ] (A.grade 1 a))));
     test "tensors that cancel leave a part of zeros" (fun () ->
         let v = row axes [ 1.; 2.; 3. ] in
         raises_match (Exn.invalid_arg ~sub:"e1^e2, e1^e3, e2^e3") (fun () ->
@@ -625,8 +633,55 @@ let mirror p l =
   let p = A.read plane p and l = A.read line l in
   A.(write line (-sandwich p l))
 
+(* The same images, computed on vectors: [x - 2 (n · x - k) n]. *)
+let reflect (n, k) x =
+  let along = Nx.sub_s (Nx.vecdot n x) k in
+  Nx.sub x (Nx.mul (Nx.mul_s along 2.) n)
+
+let directions =
+  Gen.of_list
+    [
+      [ 1.; 0.; 0. ];
+      [ 0.; 0.; -1. ];
+      [ 0.6; 0.; -0.8 ];
+      [ 2. /. 7.; -3. /. 7.; 6. /. 7. ];
+    ]
+
+let places =
+  let coordinate = Gen.map Float.of_int (Gen.int_range (-5) 5) in
+  Gen.(
+    map (fun (x, y, z) -> [ x; y; z ]) (triple coordinate coordinate coordinate))
+
+let plane_of (n, k) = A.read plane (Nx.concatenate ~axis:0 [ n; vec [ k ] ])
+
+(* The line from [a] to [b]: its direction, then its moment. *)
+let line_from a b =
+  let d = Nx.sub b a in
+  Nx.concatenate ~axis:0 [ d; Nx.cross a d ]
+
 let mirrors =
   [
+    prop "the opposite of sandwich is the image of a point, a plane and a line"
+      Gen.(quad directions directions places places)
+      (fun (n, m, a, b) ->
+        let n = vec n and m = vec m and a = vec a and b = vec b in
+        let k = 2.5 in
+        let image basis x = A.(write basis (-sandwich (plane_of (n, k)) x)) in
+        let a' = reflect (n, k) a and b' = reflect (n, k) b in
+        equal ~msg:"a point" (near 1e-12)
+          (floats (A.write sphere (of_point a')))
+          (floats (image sphere (of_point a)));
+        equal ~msg:"a line" (near 1e-12)
+          (floats (line_from a' b'))
+          (floats (image line (A.read line (line_from a b))));
+        (* The plane through [a] across [m], whose image is through [a'] across
+           the image of [m]. *)
+        let through n x =
+          Nx.concatenate ~axis:0 [ n; Nx.unsqueeze ~axes:[ 0 ] (Nx.vecdot n x) ]
+        in
+        equal ~msg:"a plane" (near 1e-12)
+          (floats (through (reflect (n, 0.) m) a'))
+          (floats (image plane (A.read plane (through m a)))));
     cases "a mirrored line runs along the image of its direction"
       ~id:(fun (name, _, _, _) -> name)
       [
@@ -670,6 +725,15 @@ let planes =
         equal exactly
           [| 0.; 0.; 3.; 6.; -3.; 0. |]
           (floats (A.write line (A.wedge p q))));
+    test "the outer product of parallel planes is their distance" (fun () ->
+        let p = row plane [ 0.; 0.; 1.; -1. ] in
+        let q = row plane [ 0.; 0.; 1.; 2. ] in
+        equal exactly
+          [| 0.; 0.; 0.; 0.; 0.; 3. |]
+          (floats (A.write line (A.wedge p q)));
+        equal exactly
+          [| 0.; 0.; 0.; 0.; 0.; -3. |]
+          (floats (A.write line (A.wedge q p))));
     test "a point and a plane give the signed distance" (fun () ->
         let p = row plane [ 0.; 0.; 1.; 2. ] in
         equal exactly [| -2.; -2.; 1. |]
@@ -744,6 +808,48 @@ let transformations =
               (Array.map Float.neg value)
               (floats (derivative (derivative f) x)))
           [ 0.; 1e-9; 1e-3; 0.1; 0.2236; 0.2237; 0.3; 1.; 3. ]);
+    at "forward mode is the limit of differences" angles (fun angle ->
+        let x = input angle and v = Nx.sin (input 1.) in
+        let along t = formula (Nx.add x (Nx.mul_s v t)) in
+        let y, dy = Rune.jvp' formula x v in
+        let h = 1e-5 in
+        equal (near 1e-14) (floats (formula x)) (floats y);
+        equal (near 1e-8)
+          (floats (Nx.div_s (Nx.sub (along h) (along (-.h))) (2. *. h)))
+          (floats dy));
+    at "second derivatives, reverse over reverse and forward over reverse"
+      angles (fun angle ->
+        let x = input angle and v = Nx.sin (input 1.) in
+        let grad = Rune.grad' loss in
+        let along t = grad (Nx.add x (Nx.mul_s v t)) in
+        let h = 1e-5 in
+        let _, forward = Rune.jvp' grad x v in
+        let reverse = Rune.grad' (fun x -> Nx.vecdot (grad x) v) x in
+        equal ~msg:"differences" (near 1e-6)
+          (floats (Nx.div_s (Nx.sub (along h) (along (-.h))) (2. *. h)))
+          (floats forward);
+        equal ~msg:"reverse" (near 1e-11) (floats forward) (floats reverse));
+    at "vmap of grad is the grad of each" [ 0.; 1. ] (fun angle ->
+        let xs = [ input angle; Nx.mul_s (input 1.) 0.5 ] in
+        equal (near 1e-13)
+          (floats (Nx.stack (List.map (Rune.grad' loss) xs)))
+          (floats (Rune.vmap' (Rune.grad' loss) (Nx.stack xs))));
+    test "vmap over one operand holds the other" (fun () ->
+        let floor = vec [ 0.; 0.6; 0.8; 2. ] in
+        let lines =
+          Nx.stack
+            [ vec [ 0.; 0.; 1.; 0.; -1.; 0. ]; vec [ 1.; 0.; 2.; 3.; 1.; 0. ] ]
+        in
+        equal (near 1e-15)
+          (floats (mirror floor lines))
+          (floats (Rune.vmap' (mirror floor) lines));
+        let read = A.read plane floor in
+        equal (near 1e-15)
+          (floats (A.write line (A.sandwich read (A.read line lines))))
+          (floats
+             (Rune.vmap'
+                (fun l -> A.write line (A.sandwich read (A.read line l)))
+                lines)));
     at "vmap is the batch" [ 0.; 1. ] (fun angle ->
         let xs = Nx.stack [ input angle; Nx.mul_s (input 1.) 0.5 ] in
         equal (near 1e-14)
@@ -775,6 +881,51 @@ let transformations =
         equal (list bool)
           (List.init 6 (fun _ -> true))
           (List.map Float.is_finite (Array.to_list g)));
+  ]
+
+(* Devices *)
+
+(* Two devices whose work this process computes. *)
+module Two =
+  (val Nx.devices
+         (List.map
+            (fun name -> Result.get_ok (Rig.software name))
+            [ "hvel-0"; "hvel-1" ]))
+
+let lies at x =
+  let text p = Format.asprintf "%a" Nx.Placement.pp p in
+  equal string (text at) (text (Nx.placement x))
+
+let devices =
+  let second =
+    Nx.Placement.device Two.v (List.nth (Nx.Devices.to_list Two.v) 1)
+  in
+  let xs = Nx.stack (List.map input [ 0.; 0.3; 1.; 3. ]) in
+  [
+    cases "a result lies where its operands do" ~id:fst
+      [
+        ("whole on two devices", Two.on);
+        ("on one of two", second);
+        ("a batch cut across two", Two.split ~axis:0);
+      ]
+      (fun (_, at) ->
+        let y = formula (Nx.place at xs) in
+        lies at y;
+        equal (near 1e-15) (floats (formula xs)) (floats y);
+        (* A formula that adds a float's part to the tensors'. *)
+        let points = Nx.slice [ Nx.A; Nx.R (0, 3) ] xs in
+        let y = A.write sphere (of_point (Nx.place at points)) in
+        lies at y;
+        equal (near 1e-15)
+          (floats (A.write sphere (of_point points)))
+          (floats y));
+    cases "a result whose parts vanish lies on its operands' devices" ~id:fst
+      [ ("whole on two devices", Two.on); ("on one of two", second) ]
+      (fun (_, at) ->
+        let x = Nx.place at (Nx.slice [ Nx.A; Nx.R (0, 3) ] xs) in
+        let y = A.(write axes (of_float 0. * read axes x)) in
+        lies at y;
+        equal exactly (Array.make 12 0.) (floats y));
   ]
 
 (* Printing *)
@@ -828,5 +979,6 @@ let () =
          group "mirrors" mirrors;
          group "planes" planes;
          group "transformations" transformations;
+         group "devices" devices;
          group "printing" printing;
        ])
