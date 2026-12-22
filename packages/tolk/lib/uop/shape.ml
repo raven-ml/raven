@@ -2599,6 +2599,8 @@ let symbolic_simple =
                           Op.Cmpeq;
                           Op.Div;
                           Op.Mod;
+                          Op.Truncdiv;
+                          Op.Truncmod;
                           Op.Param;
                           Op.Extern;
                           Op.Special;

@@ -407,6 +407,11 @@ let bounds_group =
             ~key:[ "from"; "lo"; "hi"; "to" ]
             cast_bounds;
         ];
+      test "of the least int8 divided by -1 are that int8" (fun () ->
+          let least = variable Dtype.Int8 (i (-128)) (i (-128)) "x" in
+          check_bounds
+            (Ops.alu least Truncdiv [ Ops.int (-1) ])
+            (int_bounds (-128) (-128)));
       prop "hold every value an expression of integers takes"
         (Gen.pair Nodes.gen_recipe gen_point) (fun (r, (x0, x1)) ->
           let u = Nodes.build (Nodes.leaves ()) r in

@@ -12514,16 +12514,18 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Decomp_op suite, `late_cdiv_shr.golden`,
   `late_cdiv_shr_fast_idiv.golden` and `late_cdiv_shr_fast_idiv_narrow.golden`.
 
-## D657. A truncating division by one is its dividend
+## D657. A truncating division folds where a floor division does
 
 - **tinygrad:** `uop/symbolic.py` `symbolic_simple`, which folds a floor
-  division by 1 alone.
+  division by 1, and a floor division or remainder whose bounds meet, alone.
 - **tolk:** `Shape.symbolic_simple`.
-- **Differs:** a truncating division by 1 is its dividend too.
+- **Differs:** a truncating division by 1 is its dividend too, and a truncating
+  division or remainder whose bounds meet is that constant: `x rem 1` is 0.
 - **Reason:** (d): rune's integer division truncates, and nothing folds it where
   tolk selects instructions.
 - **Pinned by:** the Shape suite, `x + 0, x lxor 0, x lor 0, x lsl 0, x lsr 0, x
-  * 1 and x // 1 are x`.
+  * 1 and x // 1 are x` and `symbolic_simple folds a node whose bounds are equal
+  to that constant`.
 
 ## D651. A test that a constant divides an index compares two parts of it
 

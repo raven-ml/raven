@@ -816,10 +816,10 @@ val symbolic_simple : (unit, Ops.t) Ops.Pattern_matcher.t
     - {b selections}: a selection between equal values is that value, and a
       selection by a constant is the branch it picks, each keeping the
       selection's type and shape;
-    - {b bounds}: a less-than or equality comparison, division, remainder,
-      variable or {!Op.Special} whose bounds are equal is that constant, and so
-      is a range with a constant end and one value; an {!Op.End} or {!Op.Reduce}
-      drops the ranges that became constants;
+    - {b bounds}: a less-than or equality comparison, a division or remainder of
+      either rounding, a variable or {!Op.Special} whose bounds are equal is
+      that constant, and so is a range with a constant end and one value; an
+      {!Op.End} or {!Op.Reduce} drops the ranges that became constants;
     - {b ordering}: an arithmetic operation or cast of scalar values ordered
       after effects ({!Op.After}), whose last source is not {!Ops.invalid}, is
       computed from the values and ordered after the effects, so that folding it

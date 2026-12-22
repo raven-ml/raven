@@ -1288,7 +1288,7 @@ let symbolic_selections =
 
 let bounds =
   let v = var "v" (-10) 10 in
-  let s = var ~dtype:Int32 "s" (-10) 10 in
+  let s = var ~dtype:Int32 "s" (-10) 10 and z = Ops.int ~dtype:Int32 0 in
   group "bounds"
     [
       cases
@@ -1300,6 +1300,9 @@ let bounds =
           ("a // 9", Ops.O.(a // int 9), Ops.int 0);
           (* 10 to 14 divided by 5 is 2 *)
           ("[10, 14] // 5", Ops.O.(var "v" 10 14 // int 5), Ops.int 2);
+          ("v truncdiv 11", Ops.alu v Truncdiv [ Ops.int 11 ], Ops.int 0);
+          ("v truncmod 1", Ops.alu v Truncmod [ Ops.int 1 ], Ops.int 0);
+          ("s truncmod -1", Ops.alu s Truncmod [ Ops.int (-1) ], z);
           ("a variable of one value", var "one" 1 1, Ops.int 1);
           ( "an extern of one value",
             Ops.replace ~op:Op.Extern (var "e" 3 3),
