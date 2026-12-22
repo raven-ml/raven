@@ -482,18 +482,39 @@ let parts = function
   | Blocks { blocks; _ } -> [ P blocks ]
   | Float { values } -> [ P values ]
 
-(* [f ()], the body of [by] over the weight [w], whose parts are named [w]
-   and placed by {!place}, and [args]: a refusal inside names the argument
-   its operand derives from, as a cut along [k] that splits a block where
-   the decoding or the product reads it whole. *)
+(* A function of a weight's parts, whatever their dtype. *)
+type 'd part_map = { f : 'v 's. ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t }
+
+(* [map m w] is [w] with [m.f] of each part. *)
+let map { f } = function
+  | Mxfp4 { codes; scales } -> Mxfp4 { codes = f codes; scales = f scales }
+  | Blocks { format; blocks } -> Blocks { format; blocks = f blocks }
+  | Float { values } -> Float { values = f values }
+
+(* [lent ~by t] is [t] as [by] reads it in several operations: a donated value
+   ({!Nx.donate}) as a live one over its memory, which the first operation to
+   read the handle would free. Placed where it lies, it is that value. *)
+let lent ~by t =
+  if Nx.Prim.donated t then Nx.Prim.eval ~by (Place (Nx.placement t, t)) else t
+
+let lent_parts ~by w = map { f = (fun t -> lent ~by t) } w
+
+(* The weight [w] as a composite's argument. *)
+let weight_arg w = Nx.Parts ("w", "Nx_quant.place", parts w)
+
+(* [f w], the body of [by] over the weight [w], its parts {!lent}, named [w] and
+   placed by {!place}, and over [args]: a refusal inside names the argument its
+   operand derives from, as a cut along [k] that splits a block where the
+   decoding or the product reads it whole. *)
 let composite ~by w args f =
-  Nx.composite ~by (Parts ("w", "Nx_quant.place", parts w) :: args) f
+  let w = lent_parts ~by w in
+  Nx.composite ~by (weight_arg w :: args) (fun () -> f w)
 
 (* Products *)
 
 let dequant dt w =
   let by = "Nx_quant.dequant" in
-  composite ~by w [] (fun () -> Nx.cast dt (values w))
+  composite ~by w [] (fun w -> Nx.cast dt (values w))
 
 (* [check_input ws xs] checks the shapes of a product of the weight [ws] and the
    input [xs]. *)
@@ -826,7 +847,7 @@ let apply ?sum ?init w x =
   let by = "Nx_quant.apply" in
   composite ~by w
     (with_init init [ Arg ("x", x) ])
-    (fun () -> product ?sum ?init ~by ~acc:(acc_of x) ~out:(Nx.dtype x) w ws x)
+    (fun w -> product ?sum ?init ~by ~acc:(acc_of x) ~out:(Nx.dtype x) w ws x)
 
 (* Quantising. Q8_0 as ggml's quantize_row_q8_0_ref stores a block of 32
    float32 values [v]: [d = amax / 127] for the block's greatest magnitude
@@ -862,16 +883,8 @@ let quantized x =
 
 let quantize_q8_0 x =
   let by = "Nx_quant.quantize_q8_0" in
+  let x = lent ~by x in
   Nx.composite ~by [ Arg ("x", x) ] (fun () -> quantized x)
-
-(* A function of a weight's parts, whatever their dtype. *)
-type 'd part_map = { f : 'v 's. ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t }
-
-(* [map m w] is [w] with [m.f] of each part. *)
-let map { f } = function
-  | Mxfp4 { codes; scales } -> Mxfp4 { codes = f codes; scales = f scales }
-  | Blocks { format; blocks } -> Blocks { format; blocks = f blocks }
-  | Float { values } -> Float { values = f values }
 
 let take ~axis p w =
   let r = Array.length (shape w) in
@@ -888,8 +901,12 @@ let take ~axis p w =
          "Nx_quant.take: axis %d is the weight's last axis, which a gather \
           would cut across blocks"
          axis);
-  composite ~by:"Nx_quant.take" w
-    [ Arg ("p", p) ]
+  let by = "Nx_quant.take" in
+  (* One operation reads each part of [w], so a donated one is not lent; each
+     reads [p]. *)
+  let p = lent ~by p in
+  Nx.composite ~by
+    [ weight_arg w; Arg ("p", p) ]
     (fun () -> map { f = (fun t -> Nx.take ~axis:a p t) } w)
 
 (* Experts *)
@@ -1032,9 +1049,10 @@ let experts_by = "Nx_quant.apply_experts"
 
 let apply_experts ?(sum = false) ?init ~ids w x =
   check_experts (shape w) (Nx.shape ids) (Nx.shape x);
+  let ids = lent ~by:experts_by ids in
   composite ~by:experts_by w
     (with_init init [ Arg ("ids", ids); Arg ("x", x) ])
-    (fun () ->
+    (fun w ->
       let acc = acc_of x and out = Nx.dtype x in
       experts ~by:experts_by ~sum ~acc ~out ?init ~ids w x)
 
@@ -1384,9 +1402,14 @@ let refused (type v s w r a b d e) ~by (c : (a, b, d, e) Nx.Ptree.Walk.cursor)
 let admit ~by x =
   match Nx.Prim.refusal ~by x with Some m -> invalid_arg m | None -> ()
 
-(* Refuses [w]'s parts under [by] where one has ended, as by its donation: the
-   calls that decode it would refuse it under their own names. *)
-let alive ~by w = List.iter (fun (Nx.P t) -> admit ~by t) (parts w)
+(* [admitted ~by x] is [x] {!lent}, refused as {!admit} refuses it. *)
+let admitted ~by x =
+  admit ~by x;
+  lent ~by x
+
+(* [w] with its parts {!admitted}: the calls that decode it would refuse them
+   under their own names. *)
+let admitted_parts ~by w = map { f = (fun t -> admitted ~by t) } w
 
 type representation = {
   stored : Nx.Prim.interpretation;
@@ -1507,7 +1530,8 @@ and joined : type v s d.
           match List.map weight rest with
           | exception Exit -> None
           | ws ->
-              List.iter (alive ~by) (w :: ws);
+              let w = admitted_parts ~by w in
+              let ws = List.map (admitted_parts ~by) ws in
               Some (matrix dt (join ~axis w ws))))
 
 and answer : type r. by:string -> r Nx.Prim.t -> r option =
@@ -1529,13 +1553,13 @@ and answer : type r. by:string -> r Nx.Prim.t -> r option =
       } -> (
       match (read a, read b, segments) with
       | Elements, Packed { w; exchanged }, None ->
-          alive ~by w;
+          let w = admitted_parts ~by w in
           admit ~by a;
           Option.iter (admit ~by) init;
           read_product ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:false
             a ~exchanged w
       | Packed { w; exchanged }, Elements, None ->
-          alive ~by w;
+          let w = admitted_parts ~by w in
           admit ~by b;
           Option.iter (admit ~by) init;
           read_product ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:true
@@ -1547,17 +1571,17 @@ and answer : type r. by:string -> r Nx.Prim.t -> r option =
              && Nx.ndim a = 2
              && Iarray.length batch = 0
              && Iarray.to_list contracting = [ (1, 1) ] ->
-          alive ~by w;
+          let w = admitted_parts ~by w in
           admit ~by a;
           Option.iter (admit ~by) init;
-          admit ~by ids;
+          let ids = admitted ~by ids in
           Some (experts ~by ~sum ~acc ~out ?init ~ids w a)
       | _ -> None)
   | Gather { axis; idx; x } -> (
       match read x with
       | Packed { w; exchanged } ->
-          alive ~by w;
-          admit ~by idx;
+          let w = admitted_parts ~by w in
+          let idx = admitted ~by idx in
           gathered ~by ~exchanged axis idx (Nx.dtype x) w
       | Elements -> None)
   | Move (Permute p, x) -> (

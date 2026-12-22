@@ -5231,6 +5231,106 @@ let float_group =
             (fun () -> f m));
     ]
 
+(* Donated arguments *)
+
+(* A weight of each format and one of float values, of a shape, by its name. *)
+let weights_of =
+  ("float", fun s -> Nx_quant.float (random_floats s))
+  :: List.map (fun f -> (format_name f, random_weight ~format:f)) formats
+
+(* Nx.donate: a function of several operations reads a donated argument as a
+   value over its memory. Each function is called on live arguments and on
+   donated copies, and gives the same bits. A copy's memory is its own: memory a
+   live value reads is never freed under a handle. *)
+let donation_group =
+  let same ~msg call =
+    let want = bits (call ~donated:false) in
+    equal ~msg (array int64) want (bits (call ~donated:true))
+  in
+  let given ~donated x = if donated then Nx.donate (Nx.copy x) else x in
+  let given_weight ~donated w =
+    if donated then
+      let copied = Nx.Ptree.map description (fun _ t -> Nx.copy t) w in
+      Nx.Ptree.donate description copied
+    else w
+  in
+  let of_weights name law =
+    cases (name ^ " of donated arguments has the bits of live ones")
+      ~id:fst weights_of (fun (_, weight) -> law weight)
+  in
+  let at_each law =
+    List.iter (fun (F d as at) -> law (D.name d.dtype) at) fdts
+  in
+  group "donated arguments"
+    [
+      of_weights "dequant" (fun weight ->
+          at_each (fun msg (F d) ->
+              let w = weight [| 3; 256 |] in
+              same ~msg (fun ~donated ->
+                  Nx_quant.dequant d.dtype (given_weight ~donated w))));
+      of_weights "apply" (fun weight ->
+          at_each (fun msg (F d) ->
+              let w = weight [| 2; 3; 256 |] in
+              let x = Nx.cast d.dtype (random_floats [| 2; 4; 256 |]) in
+              let init = Nx.cast d.dtype (random_floats [| 2; 4; 3 |]) in
+              same ~msg (fun ~donated ->
+                  Nx_quant.apply ~init:(given ~donated init)
+                    (given_weight ~donated w) (given ~donated x))));
+      (* Fewer positions than experts, whose matrices are gathered first where
+         the format decodes, and more. *)
+      of_weights "apply_experts" (fun weight ->
+          at_each (fun msg (F d) ->
+              List.iter
+                (fun p ->
+                  let w = weight [| 4; 3; 256 |] in
+                  let ids =
+                    positions (List.init p (fun i -> (i * 5 mod 6) - 1))
+                  in
+                  let x = Nx.cast d.dtype (random_floats [| p; 256 |]) in
+                  same ~msg:(Printf.sprintf "%d positions, %s" p msg)
+                    (fun ~donated ->
+                      Nx_quant.apply_experts ~ids:(given ~donated ids)
+                        (given_weight ~donated w) (given ~donated x)))
+                [ 3; 12 ]));
+      of_weights "take" (fun weight ->
+          let w = weight [| 4; 3; 256 |] and p = positions [ 2; -1; 0 ] in
+          same ~msg:"its values" (fun ~donated ->
+              Nx_quant.dequant Nx.float32
+                (Nx_quant.take ~axis:0 (given ~donated p)
+                   (given_weight ~donated w))));
+      cases "quantize_q8_0 of a donated value has the bits of a live one"
+        ~id:(fun (F d) -> D.name d.dtype)
+        fdts
+        (fun (F d) ->
+          let x = Nx.cast d.dtype (random_floats [| 3; 64 |]) in
+          same ~msg:"its values" (fun ~donated ->
+              Nx_quant.dequant Nx.float32
+                (Nx_quant.quantize_q8_0 (given ~donated x))));
+      cases "a refused product leaves a donated weight readable" ~id:fst
+        weights_of (fun (_, weight) ->
+          let w = weight [| 2; 5; 256 |] in
+          let handle = given_weight ~donated:true w in
+          refused ~by:"Nx_quant.apply" (fun () ->
+              Nx_quant.apply handle (random_floats [| 3; 1; 256 |]));
+          equal (array int64)
+            (bits (Nx_quant.dequant Nx.float32 w))
+            (bits (Nx_quant.dequant Nx.float32 handle)));
+      (* The matrix is no handle, so every read of it gives its values. *)
+      of_weights "each of two reads of a matrix" (fun weight ->
+          let w = weight [| 4; 256 |] in
+          let x = random_floats [| 2; 256 |] and p = positions [ 2; 0 ] in
+          let reads m =
+            [ Nx.matmul x (Nx.matrix_transpose m); Nx.take ~axis:0 p m ]
+          in
+          let want = List.map bits (reads (Nx_quant.matrix Nx.float32 w)) in
+          let m = Nx_quant.matrix Nx.float32 (given_weight ~donated:true w) in
+          equal (list (array int64)) want (List.map bits (reads m));
+          equal ~msg:"read again"
+            (list (array int64))
+            want
+            (List.map bits (reads m)));
+    ]
+
 let () =
   exit
     (run "nx quant"
@@ -5246,4 +5346,5 @@ let () =
          walk_group;
          matrix_group;
          float_group;
+         donation_group;
        ])
