@@ -613,6 +613,14 @@ typedef struct {
 #define NX_SP_LEAF 32
 #define NX_SP_BD_NB 32
 
+/* The most shared bytes eig's Schur step holds a single-precision matrix
+   in: with its block's reduction words, at most 1 KiB, and the 1 KiB an
+   SM reserves a block, a third of sm_89's 100 KiB, so that three blocks
+   share an SM. At two, complex64 64x64 ran 23% slower held. A
+   double-precision matrix is not held: its steps wait on sm_89's float64
+   units, and holding complex128 32x32 vectors cost 52%. */
+#define NX_SP_EIG_HELD_BYTES 31744
+
 /* Jacobi's matrices a group and their shared bytes: eigh's of order n,
    svd's of m x n, g its M x K orientation. A group's dynamic shared
    memory is at most NX_SP_JACOBI_SMEM: sm_89's 99 KiB less the 6 KiB of

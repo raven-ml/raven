@@ -1144,10 +1144,10 @@ let vgprs = function
   | Sp_bd_vcopy -> 35
   | Sp_bd_rank -> 30
   | Sp_bd_out -> 56
-  | Sp_eig_schur_f32 -> 118
-  | Sp_eig_schur_f64 -> 139
-  | Sp_eig_schur_c64 -> 131
-  | Sp_eig_schur_c128 -> 152
+  | Sp_eig_schur_f32 -> 103
+  | Sp_eig_schur_f64 -> 137
+  | Sp_eig_schur_c64 -> 114
+  | Sp_eig_schur_c128 -> 146
   | Sp_eig_norms -> 26
   | Sp_eig_vectors_f32 -> 79
   | Sp_eig_vectors_f64 -> 112
@@ -2086,6 +2086,7 @@ let sp_tnb = 32
 let sp_leaf = 32
 let sp_bd_nb = 32
 let sp_jacobi = 32
+let sp_eig_held_bytes = 40448
 let sp_st_m = 0
 let sp_st_iter = 1
 let sp_st_sweeps = 2

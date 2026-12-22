@@ -1745,6 +1745,12 @@ enum {
   /* Jacobi's orders: eigh of order at most this, svd of both extents at
      most this. */
   NX_SP_JACOBI = 32,
+  /* The most LDS bytes eig's Schur step holds a single-precision matrix
+     in: with its group's reduction words, at most 3 KiB, a third of a
+     WGP's 128 KiB, so that three groups share a WGP, as nx.cuda's rule
+     on an SM; not timed on RDNA4. A double-precision matrix is not
+     held. */
+  NX_SP_EIG_HELD_BYTES = 40448,
 };
 
 /* A large svd's state words a matrix, from NX_SP_BD_ST. */

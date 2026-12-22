@@ -725,6 +725,13 @@ let eig_schur f =
   by f K.Sp_eig_schur_f32 K.Sp_eig_schur_f64 K.Sp_eig_schur_c64
     K.Sp_eig_schur_c128
 
+(* The LDS bytes eig's Schur step adds for a matrix it holds: H, the
+   reflectors' column and, for the vectors, Z, at leading dimension n | 1;
+   single precision only, at most sp_eig_held_bytes (eig_held_bytes). *)
+let eig_held f n ~vec =
+  let bytes = (((if vec then 2 else 1) * (n lor 1) * n) + n) * f.t in
+  if f.r <> 4 || bytes > K.sp_eig_held_bytes then 0 else bytes
+
 let eig_dev b f ~a ~w ~v ~nb ~n =
   if nb > 0 && n > 0 then begin
     let per = eig_per n ~t:f.t ~r:f.r and schur = eig_schur f in
@@ -732,7 +739,7 @@ let eig_dev b f ~a ~w ~v ~nb ~n =
     let vec = v <> Null in
     let eig = launch b f ~per in
     eig schur ~groups:(Over (nb, 1))
-      ~shared:(K.threads schur * (f.r + 4))
+      ~shared:((K.threads schur * (f.r + 4)) + eig_held f n ~vec)
       [ a; w; wsp; N (Bool.to_int vec); N nb; N n ];
     if vec then begin
       let g = Over (nb * n, 128) in

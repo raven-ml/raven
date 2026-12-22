@@ -30,7 +30,12 @@
 
 #include "sp_block.h"
 
-#define M(x, i, j) (x)[(size_t)(i) + (size_t)(j) * n]
+/* Element (i, j) of H, Z or S, column-major with leading dimension ld:
+   n in the workspace, n | 1 for a matrix held in shared memory, whose
+   rows then fall in distinct banks. It replaces sp_block.h's, and the
+   header's end undefines it. */
+#undef M
+#define M(x, i, j) (x)[(size_t)(i) + (size_t)(j) * ld]
 #define KEXSH 10
 
 template <class T> struct eig_ws {
@@ -65,8 +70,9 @@ template <class T> struct eig_ws {
    scale takes, outside [lo, hi], the index each was swapped with, inside,
    its scale. */
 template <class T>
-NOINLINE void gebal(T *a, int n, int *plo, int *phi, typename real_of<T>::R *scale,
-             typename real_of<T>::R *sh, int *si) {
+NOINLINE void gebal(T *a, int n, int ld, int *plo, int *phi,
+                    typename real_of<T>::R *scale, typename real_of<T>::R *sh,
+                    int *si) {
   typedef typename real_of<T>::R R;
   const int t = tid(), nt = nthr();
   int k = 0, l = n - 1;
@@ -158,7 +164,7 @@ NOINLINE void gebal(T *a, int n, int *plo, int *phi, typename real_of<T>::R *sca
     #pragma unroll 1
     for (int i = k; i <= l; i++) {
       R c = bnorm(&M(a, k, i), l - k + 1, 1, sh);
-      R r = bnorm(&M(a, i, k), l - k + 1, n, sh);
+      R r = bnorm(&M(a, i, k), l - k + 1, ld, sh);
       R best = -1;
       int bi = 0;
       #pragma unroll 1
@@ -203,7 +209,7 @@ NOINLINE void gebal(T *a, int n, int *plo, int *phi, typename real_of<T>::R *sca
 /* Whether H's subdiagonal element (k, k − 1) is negligible in the active
    block [lo, hi] (Ahues and Tisseur's test, as xLAHQR). */
 template <class T>
-NOINLINE bool negligible(const T *h, int n, int k, int lo, int hi,
+NOINLINE bool negligible(const T *h, int ld, int k, int lo, int hi,
                   typename real_of<T>::R smlnum) {
   typedef typename real_of<T>::R R;
   const R ulp = 2 * lim<R>::eps();
@@ -232,7 +238,7 @@ NOINLINE bool negligible(const T *h, int n, int k, int lo, int hi,
    element of order u² that each sweep keeps at that order, it compares
    the coupling with the diagonals alone. */
 template <class T>
-NOINLINE int split_block(const T *h, int n, int l, int i,
+NOINLINE int split_block(const T *h, int ld, int l, int i,
                   typename real_of<T>::R *sh) {
   typedef typename real_of<T>::R R;
   R norm = 0;
@@ -262,8 +268,8 @@ template <class R> D cx<R> csqrt(cx<R> a) {
    where it finds nowhere. The limit is xLAHQR's, without its last step,
    whose result xLAHQR does not test. */
 template <class R>
-NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, R *wr, R *wi,
-             cx<R> *z, R *sh, int q) {
+NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
+                    R *wr, R *wi, cx<R> *z, R *sh, int q) {
   typedef cx<R> T;
   const int t = tid(), nt = nthr();
   const R ulp = 2 * lim<R>::eps();
@@ -310,7 +316,7 @@ NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, R *wr, R *wi,
     for (;; its++) {
       barrier();
       int k = i;
-      while (k > l && !negligible(h, n, k, lo, hi, smlnum)) k--;
+      while (k > l && !negligible(h, ld, k, lo, hi, smlnum)) k--;
       l = k;
       barrier();
       if (l > lo && t == 0) M(h, l, l - 1) = T{0, 0};
@@ -450,7 +456,7 @@ NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, R *wr, R *wi,
     }
     if (l < i) {
       /* Split by the normwise test, then iterate again on what remains. */
-      int k = split_block(h, n, l, i, sh);
+      int k = split_block(h, ld, l, i, sh);
       if (k == l) return false;
       barrier();
       if (t == 0) M(h, k, k - 1) = T{0, 0};
@@ -565,8 +571,8 @@ NOINLINE void lanv2(R *a, R *b, R *c, R *d, R *rt1r, R *rt1i, R *rt2r, R *rt2i,
    2 block in xLANV2's form under [wantt]. Splits a block and returns
    false as the complex one does. */
 template <class R>
-NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *wr, R *wi, R *z,
-             R *sh, int q) {
+NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
+                    R *wi, R *z, R *sh, int q) {
   const int t = tid(), nt = nthr();
   const R ulp = 2 * lim<R>::eps();
   if (lo == hi) {
@@ -589,7 +595,7 @@ NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *wr, R *wi, R *z,
     for (;; its++) {
       barrier();
       int k = i;
-      while (k > l && !negligible(h, n, k, lo, hi, smlnum)) k--;
+      while (k > l && !negligible(h, ld, k, lo, hi, smlnum)) k--;
       l = k;
       barrier();
       if (l > lo && t == 0) M(h, l, l - 1) = 0;
@@ -722,7 +728,7 @@ NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *wr, R *wi, R *z,
     }
     if (l < i - 1) {
       /* Split by the normwise test, then iterate again on what remains. */
-      int k = split_block(h, n, l, i, sh);
+      int k = split_block(h, ld, l, i, sh);
       if (k == l) return false;
       barrier();
       if (t == 0) M(h, k, k - 1) = 0;
@@ -770,10 +776,20 @@ NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *wr, R *wi, R *z,
   return true;
 }
 
+/* The shared bytes of a held matrix of order [n]: H and, for the
+   vectors, Z at leading dimension n | 1, and the reflectors' column. */
+template <class T> D size_t eig_held_bytes(int n, int vectors) {
+  return ((size_t)(vectors ? 2 : 1) * (n | 1) * n + n) * sizeof(T);
+}
+
 /* Schur: w, and S and Z for the vectors, of matrix b, QR to sp_qr(q)
-   sweeps an eigenvalue (lahqr).
+   sweeps an eigenvalue (lahqr). A single-precision matrix whose
+   eig_held_bytes are at most NX_SP_EIG_HELD_BYTES is held in shared
+   memory through every step, and S and Z are stored once at the end, so
+   that its steps wait on no cache.
    Launch a power of two threads, one block per matrix (looping), shared
-   memory 2 × nthr() words of R and int. */
+   memory 2 × nthr() words of R and int, and after them a held matrix's
+   eig_held_bytes. */
 template <class T>
 D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
                  int64_t nb, int n, int q) {
@@ -787,7 +803,12 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
   #pragma unroll 1
   for (int64_t b = bid_x(); b < nb; b += ngx()) {
     eig_ws<T> ws(wsp, b, n);
-    T *h = ws.h, *z = ws.z;
+    const bool held =
+        sizeof(R) == 4 && eig_held_bytes<T>(n, vectors) <= NX_SP_EIG_HELD_BYTES;
+    const int ld = held ? n | 1 : n;
+    T *h = held ? (T *)(si + nt) : ws.h;
+    T *vcol = held ? h + (size_t)ld * n : ws.x;
+    T *z = held ? vcol + n : ws.z;
     /* a, row-major, into H, column-major; its scan. */
     R big = 0, nan = 0;
     #pragma unroll 1
@@ -795,30 +816,32 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
       T x = a[b * nn + k];
       nan += (re(x) - re(x)) + (im(x) - im(x));
       big = fmax(big, fmax(fabs(re(x)), fabs(im(x))));
-      h[(k % n) * n + k / n] = x;
+      M(h, k / n, k % n) = x;
     }
     bool ok = bsum(nan, sh) == 0;
     int lo = 0, hi = n - 1, e = 0;
     if (ok) {
       /* Balanced first, then scaled: xGEEV scales first, which flushes
          entries balancing would bring near the others. */
-      gebal(h, n, &lo, &hi, ws.scale, sh, si);
+      gebal(h, n, ld, &lo, &hi, ws.scale, sh, si);
       big = 0;
       #pragma unroll 1
-      for (size_t k = t; k < nn; k += nt)
-        big = fmax(big, fmax(fabs(re(h[k])), fabs(im(h[k]))));
+      for (size_t k = t; k < nn; k += nt) {
+        const T x = M(h, k % n, k / n);
+        big = fmax(big, fmax(fabs(re(x)), fabs(im(x))));
+      }
       big = bmax(big, sh);
       const R small = sqrt(lim<R>::tiny()) / ulp;
       e = scale_exp(big, small, 1 / small);
       if (e != 0)
         #pragma unroll 1
-        for (size_t k = t; k < nn; k += nt) h[k] = scaled(h[k], e);
+        for (size_t k = t; k < nn; k += nt)
+          M(h, k % n, k / n) = scaled(M(h, k % n, k / n), e);
       /* Hessenberg (xGEHD2): reflector i in column i below the
          subdiagonal. */
       #pragma unroll 1
       for (int i = t; i < n; i += nt) ws.tau[i] = elt<T>((R)0);
       barrier();
-      T *vcol = ws.x;
       #pragma unroll 1
       for (int i = lo; i < hi; i++) {
         T *alpha = &M(h, i + 1, i);
@@ -831,8 +854,8 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
         for (int p = t; p < hi - i; p += nt)
           vcol[p] = p == 0 ? elt<T>((R)1) : M(h, i + 1 + p, i);
         barrier();
-        larf_right(vcol, tau, hi + 1, hi - i, &M(h, 0, i + 1), n);
-        larf_left(vcol, conj(tau), hi - i, n - i - 1, &M(h, i + 1, i + 1), n);
+        larf_right(vcol, tau, hi + 1, hi - i, &M(h, 0, i + 1), ld);
+        larf_left(vcol, conj(tau), hi - i, n - i - 1, &M(h, i + 1, i + 1), ld);
         (void)al;
       }
       barrier();
@@ -840,26 +863,33 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
          H's subdiagonal is cleared. */
       if (vectors) {
         #pragma unroll 1
-        for (size_t k = t; k < nn; k += nt) z[k] = elt<T>((R)(k % (n + 1) == 0));
+        for (size_t k = t; k < nn; k += nt)
+          M(z, k % n, k / n) = elt<T>((R)(k % n == k / n));
         barrier();
-        T *v = ws.x + nn - n;
         #pragma unroll 1
         for (int i = hi - 1; i >= lo; i--) {
           #pragma unroll 1
           for (int p = t; p < hi - i; p += nt)
-            v[p] = p == 0 ? elt<T>((R)1) : M(h, i + 1 + p, i);
+            vcol[p] = p == 0 ? elt<T>((R)1) : M(h, i + 1 + p, i);
           barrier();
-          larf_left(v, ws.tau[i], hi - i, hi - i, &M(z, i + 1, i + 1), n);
+          larf_left(vcol, ws.tau[i], hi - i, hi - i, &M(z, i + 1, i + 1), ld);
         }
       }
       #pragma unroll 1
       for (size_t k = t; k < nn; k += nt)
-        if ((int)(k % n) > (int)(k / n) + 1) h[k] = elt<T>((R)0);
+        if ((int)(k % n) > (int)(k / n) + 1) M(h, k % n, k / n) = elt<T>((R)0);
       barrier();
-      ok = lahqr(vectors != 0, n, lo, hi, h, ws.wr, ws.wi, vectors ? z : NULL,
-                 sh, q);
+      ok = lahqr(vectors != 0, n, ld, lo, hi, h, ws.wr, ws.wi,
+                 vectors ? z : NULL, sh, q);
     }
     barrier();
+    /* S and Z for the vectors' steps, which read the workspace. */
+    if (held && vectors)
+      #pragma unroll 1
+      for (size_t k = t; k < nn; k += nt) {
+        ws.h[k] = M(h, k % n, k / n);
+        ws.z[k] = M(z, k % n, k / n);
+      }
     if (t == 0) {
       ws.ok[0] = ok;
       ws.ok[1] = e;
@@ -912,6 +942,7 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
     eig_ws<T> ws(wsp, b, n);
     if (!ws.ok[0]) continue;
     const T *s = ws.h;
+    const int ld = n;
     const R *wr = ws.wr, *wi = ws.wi;
     T *xm = ws.x;
     C *x = ws.xs + (size_t)ki * n;
@@ -1029,6 +1060,7 @@ template <class T> D void eig_norms(void *wsp, int64_t nb, int n) {
     int j = (int)split(b, n, small);
     eig_ws<T> ws(wsp, b, n);
     const T *s = ws.h;
+    const int ld = n;
     R c = 0;
     #pragma unroll 1
     for (int i = 0; i < j; i++) c += mag1(M(s, i, j));
@@ -1139,3 +1171,4 @@ NOINLINE void eig_finish(const R *zx, R *vo, void *wsp, int64_t nb, int n,
   }
 }
 
+#undef M

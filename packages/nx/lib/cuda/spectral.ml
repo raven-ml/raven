@@ -616,13 +616,20 @@ and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
 let eig_threads f n =
   if n <= 32 then 32 else if f.r = 8 then 64 else if n <= 128 then 128 else 256
 
+(* The shared bytes eig's Schur step adds for a matrix it holds: H, the
+   reflectors' column and, for the vectors, Z, at leading dimension n | 1;
+   single precision only, at most sp_eig_held_bytes (eig_held_bytes). *)
+let eig_held f n ~vec =
+  let bytes = (((if vec then 2 else 1) * (n lor 1) * n) + n) * f.t in
+  if f.r <> 4 || bytes > K.sp_eig_held_bytes then 0 else bytes
+
 let eig_dev b f ~a ~w ~v ~nb ~n =
   if nb > 0 && n > 0 then begin
     let per = sp_eig_per n ~t:f.t ~r:f.r and th = eig_threads f n in
     let wsp = take b (nb * per) in
     let vec = v <> Null in
     launch b f "eig_schur" ~gx:(grid_of nb) ~threads:th
-      ~shared:(th * (f.r + 4))
+      ~shared:((th * (f.r + 4)) + eig_held f n ~vec)
       [ a; w; wsp; N (Bool.to_int vec); N nb; N n ];
     if vec then begin
       let g = grid_of (cdiv (nb * n) 128) in

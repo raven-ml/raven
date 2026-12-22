@@ -579,6 +579,7 @@ let sp_groups = 256
 let sp_tnb = 32
 let sp_leaf = 32
 let sp_bd_nb = 32
+let sp_eig_held_bytes = 31744
 let sp_jacobi_smem = 95232
 
 module Nx_sp_bd = struct
