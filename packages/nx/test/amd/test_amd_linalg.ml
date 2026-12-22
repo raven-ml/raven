@@ -195,31 +195,32 @@ let operand (b : Support.backend) ~transposed m n =
     A.v D.Float32 (A.Layout.v ~strides:[| 1; m |] [| m; n |]) (A.buffer base)
   else A.v D.Float32 (A.Layout.contiguous [| m; n |]) (A.buffer base)
 
-(* An eigh with [v] of order [n] takes [2n² + 97 n + 2048] elements,
-   [3 n² + 78 n - 2 l (32 - l)] reals and [24 n + 32] bytes, [l] its last
-   leaf's order; and [n²] elements more where [a] is transposed, which it
-   copies. Its products are of at most [n] x [n] outputs of 32 terms, which
-   update a matrix, and [32] x [n] of [n]. *)
+(* An eigh with [v] of order [n] takes [2 n² + 98 n + 66 ⌈n / 256⌉ + 2113]
+   elements, [3 n² + 77 n] reals and [24 n + 112] bytes; and [n²] elements more
+   where [a] is transposed, which it copies. Its products are of at most [n] x
+   [n] outputs of 32 terms, which update a matrix, and [32] x [n] of [n]. *)
 let test_loop_eigh ~n ~transposed (b : Support.backend) () =
   let module K = (val b.kernels) in
   let a = operand b ~transposed n n in
   let w = A.create b.device D.Float32 [| n |] in
   let v = A.create b.device D.Float32 [| n; n |] in
-  let l = n - (32 * (((n + 31) / 32) - 1)) in
   let copy = if transposed then n * n else 0 in
-  let elements = (2 * n * n) + (97 * n) + 2048 + copy in
-  let reals = (3 * n * n) + (78 * n) - (2 * l * (32 - l)) in
-  let own = (4 * (elements + reals)) + (24 * n) + 32 in
+  let elements =
+    (2 * n * n) + (98 * n) + (66 * ((n + 255) / 256)) + 2113 + copy
+  in
+  let reals = (3 * n * n) + (77 * n) in
+  let own = (4 * (elements + reals)) + (24 * n) + 112 in
   let bound = held b.device ~own ~block:(n, n) [ (n, n, 32, true) ] in
   Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
           equal answer A.Done (K.eigh ~w ~v a);
           Rig.Buffer.wait (A.buffer v) Read_write))
 
-(* A reduced svd of [m] x [n], [M = max (m, n)] and [k = min (m, n)],
-   takes [M (2k + 33) + k² + 66 k + 2048] elements, [2 k² + 263 k + 260]
-   reals and [4 (192 k + 203)] bytes. Its products are of at most [k] x [M]
-   outputs of 32 terms, which update a matrix, and [32] x [k] of [M]. *)
+(* A reduced svd of [m] x [n], [M = max (m, n)] below 4096 and [k = min (m, n)],
+   takes [M (2 k + 32) + 66 ⌈M / 32⌉ + k² + 66 k + 2113] elements, [2 k² + 263 k
+   + 260] reals and [768 k + 892] bytes; and [m n] elements more where [a] is
+   transposed, which it copies. Its products are of at most [k] x [M] outputs of
+   32 terms, which update a matrix, and [32] x [k] of [M]. *)
 let test_loop_svd ~m ~n ~transposed (b : Support.backend) () =
   let module K = (val b.kernels) in
   let a = operand b ~transposed m n in
@@ -228,9 +229,13 @@ let test_loop_svd ~m ~n ~transposed (b : Support.backend) () =
   let u = A.create b.device D.Float32 [| m; k |] in
   let vh = A.create b.device D.Float32 [| k; n |] in
   let copy = if transposed then m * n else 0 in
-  let elements = (mm * ((2 * k) + 33)) + (k * k) + (66 * k) + 2048 + copy in
+  let elements =
+    (mm * ((2 * k) + 32))
+    + (66 * ((mm + 31) / 32))
+    + (k * k) + (66 * k) + 2113 + copy
+  in
   let reals = (2 * k * k) + (263 * k) + 260 in
-  let own = (4 * (elements + reals)) + (4 * ((192 * k) + 203)) in
+  let own = (4 * (elements + reals)) + (768 * k) + 892 in
   let bound = held b.device ~own ~block:(mm, k) [ (k, mm, 32, true) ] in
   Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
