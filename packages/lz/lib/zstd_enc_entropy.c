@@ -589,8 +589,7 @@ LZ_INLINE size_t huf_streams(uint8_t *dst, size_t cap, const uint8_t *s,
     if (!c) return 0;
     if (k < 3) {
       if (c > 0xFFFF) return 0;
-      dst[2 * k] = (uint8_t)c;
-      dst[2 * k + 1] = (uint8_t)(c >> 8);
+      lz_store_le16(dst + 2 * k, (uint16_t)c);
     }
     at += c;
   }
@@ -1025,8 +1024,8 @@ static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
     *p++ = (uint8_t)n;
   } else {
     *p++ = 0xFF;
-    *p++ = (uint8_t)(n - LONG_NBSEQ);
-    *p++ = (uint8_t)((n - LONG_NBSEQ) >> 8);
+    lz_store_le16(p, (uint16_t)(n - LONG_NBSEQ));
+    p += 2;
   }
   if (n == 0) {
     memcpy(next->fse, prev->fse, sizeof next->fse);

@@ -294,8 +294,7 @@ static void put_header(struct sink *o, const struct ze_params *p, bool sized,
     h[k++] = (uint8_t)n;
     break;
   case 1:
-    h[k] = (uint8_t)(n - 256);
-    h[k + 1] = (uint8_t)((n - 256) >> 8);
+    lz_store_le16(h + k, (uint16_t)(n - 256));
     k += 2;
     break;
   case 2:

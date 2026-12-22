@@ -896,10 +896,8 @@ static void write_stored(struct out *o, const uint8_t *data, size_t len,
       *p++ = (uint8_t)acc;
       acc >>= 8;
     }
-    p[0] = (uint8_t)k;
-    p[1] = (uint8_t)(k >> 8);
-    p[2] = (uint8_t)~k;
-    p[3] = (uint8_t)(~k >> 8);
+    lz_store_le16(p, (uint16_t)k);
+    lz_store_le16(p + 2, (uint16_t)~k);
     memcpy(p + 4, data, k);
     p += 4 + k;
     data += k;
