@@ -590,11 +590,10 @@ let half_length tf a' b' =
   let t = forward tf a' b' in
   fun x y -> (t y /. 2.) -. (t x /. 2.)
 
-(* [log_floats base a b] rounds \[[a];[b]\] to whole powers of [base] if both
-   pass the floor, and otherwise to the nearest values outward of its log
-   family, or, if fewer than five of these lie in it, as a linear domain
-   rounds. *)
-let log_floats base a b =
+(* One outward rounding of \[[a];[b]\]. Powers of [base] when they keep the
+   floor, else the log family's outward values, or a linear rounding when
+   fewer than five of the family lie in the domain. *)
+let log_step base a b =
   let tf = Log base in
   let len = half_length tf a b in
   let keep x x' = if missing tf x' then x else x' in
@@ -613,6 +612,30 @@ let log_floats base a b =
         (lo, hi)
     in
     floored len (a, b) (keep a (fst ends), keep b (snd ends))
+
+let same_ends (a, b) (c, d) = Float.equal a c && Float.equal b d
+
+(* [log_floats base a b] is that rounding, followed while the next one still
+   covers [a] and [b] at the floor. A rounding of both ends that is not a
+   fixed point, and whose own nice domain covers less than the floor of the
+   data, is not taken: fitting those ends would replace them. From [5e35] to
+   [4.5e36] in base [e], the linear rounding is [5e35] to [5e36], and fitting
+   that takes powers of [e] the data do not cover, so the domain stays. One
+   end may still move, as [3] to [20] in base 2 rounds to [2] to [20]. *)
+let log_floats base a b =
+  let len0 = half_length (Log base) a b in
+  let covers_data (lo, hi) = covers (len0 a b) (len0 lo hi) in
+  let rec close rounds lo hi =
+    let ends = log_step base lo hi in
+    if rounds = 8 || same_ends ends (lo, hi) then ends
+    else if covers_data ends then close (rounds + 1) (fst ends) (snd ends)
+    else (lo, hi)
+  in
+  let ends = close 0 a b in
+  let again = log_step base (fst ends) (snd ends) in
+  if same_ends ends again then ends
+  else if Float.equal (fst ends) a || Float.equal (snd ends) b then ends
+  else (a, b)
 
 let fit_domain : type d. d t -> d domain -> d domain =
  fun s d ->

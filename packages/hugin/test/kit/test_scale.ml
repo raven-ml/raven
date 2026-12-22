@@ -1044,6 +1044,15 @@ let nice =
           let fit a b = ends (fit_floats a b (Scale.log ~base:2. ())) in
           equal ends_w (2., 32.) (fit 3. 30.);
           equal ends_w (2., 20.) (fit 3. 20.));
+      test "a log domain stays when the next rounding breaks the floor"
+        (fun () ->
+          (* Linear rounding gives [5e35; 5e36]. Fitting that takes powers of
+             [e], which cover less than three quarters of the data, so the
+             domain is left as it is, and fitting it again changes nothing. *)
+          let lo = 5.000000000000001e35 and hi = 4.5000000000000006e36 in
+          let spec = Scale.log ~base:(Float.exp 1.) () in
+          equal ends_w (lo, hi) (ends (fit_floats lo hi spec));
+          equal ends_w (lo, hi) (ends (fit_floats lo hi spec)));
       test "symlog rounds to signed powers, zero and the constant" (fun () ->
           let fit a b = ends (fit_floats a b (Scale.symlog ())) in
           equal ends_w (-100., 1000.) (fit (-42.) 250.);

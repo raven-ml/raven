@@ -479,7 +479,11 @@ val invert_index : string t -> float -> int option
       base; otherwise the powers whose exponents are multiples of the decimal
       step for a tenth of the span of the exponents of the domain's ends, a step
       of at least [1]. If fewer than five of these lie in the domain, an end
-      rounds as on a linear scale;
+      rounds as on a linear scale. That rounding is followed while the next
+      one still covers the data at the floor. A rounding of both ends that
+      the same rule would replace, and whose replacement covers less than
+      the floor of the data, is not taken: the domain stays, and fitting it
+      again changes nothing;
     - on symlog scales of constant [c], an end farther than [c] from zero to a
       power of ten or its negation, or to [c] or [-c] if that power is within
       [c] of zero, and an end within [c] of zero to [0.], [c] or [-c];
