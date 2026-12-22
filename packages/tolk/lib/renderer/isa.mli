@@ -361,8 +361,11 @@ val defined : t -> Ops.t -> defined list
     A range bounded by [where c 1 0] is a loop of one trip where [c] holds and
     of none elsewhere ({!Branches}). In instructions it is a {e branch}, unless
     something reads its count. A branch counts nothing. Its lines are a compare,
-    the jump past the branch, the {!Op.If}, what runs in the branch, and the
-    {!Op.Endif}, which ends as the {!label} the jump goes to.
+    the jump past the branch, the {!Op.If}, what runs in the branch, the
+    {!Op.Endif}, and once allocated the {!label} the jump goes to. The [If]
+    reads the place of that label. The [Endif] reads the [If] and, where the
+    branch {{!gives_value}gives a value}, a place for the branch's lines
+    elsewhere ({!Lines.listing}).
 
     Any other range is a loop. One of [n] trips:
     - counts in a register buffer of the range's type, zero before the loop and
@@ -442,5 +445,6 @@ val before_allocation : t -> lines
 
 val after_allocation : t -> lines
 (** [after_allocation isa] is the rewrites from allocated lines to the machine's
-    instructions and labels. They raise [Invalid_argument] on an {!Op.Endif}
-    that {!t.post_regalloc_matcher} rewrites. *)
+    instructions and labels. The bounds of a branch stay among them. They raise
+    [Invalid_argument] on an {!Op.Endif} that {!t.post_regalloc_matcher}
+    rewrites. *)

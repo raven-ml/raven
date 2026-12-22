@@ -223,7 +223,42 @@ let arguments argument (row : _ Listing.row) nodes =
   in
   snd (List.fold_left_map next nodes row.operands)
 
-let listing ~row_of ~arguments lines =
+type jumps = { turned : Ops.t -> Ops.t -> Ops.t; always : Ops.t -> Ops.t }
+
+(* [lines] with those of each branch that has a place for them after the others.
+ * The jump past them becomes one to them:
+ *
+ *        jump .L0 unless c             jump .L1 if c
+ *        body                     .L0: ...
+ *   .L0: ...                           exit
+ *        exit                     .L1: body
+ *                                      jump .L0
+ *)
+let set_aside jumps lines =
+  (* The lines before the end of the branch they are in and those set aside of
+     them, both reversed, and the lines from that end on. *)
+  let rec go kept aside = function
+    | branch :: rest when is Op.If branch -> (
+        let body, inner, left = go [] [] rest in
+        let aside = inner @ aside in
+        match (left, kept) with
+        | [], _ -> invalid_arg "a branch has no end"
+        | e :: rest, jump :: before when List.length (src e) = 2 ->
+            let place = nth e 1 in
+            let back = jumps.always (nth branch 0) in
+            let aside = (back :: body) @ (Isa.label place :: aside) in
+            go (jumps.turned jump place :: before) aside rest
+        | _ :: rest, _ -> go (body @ kept) aside rest)
+    | u :: rest when not (is Op.Endif u) -> go (u :: kept) aside rest
+    | rest -> (kept, aside, rest)
+  in
+  let kept, aside, _ = go [] [] lines in
+  List.rev (aside @ kept)
+
+let listing ?aside ~row_of ~arguments lines =
+  let lines =
+    Option.fold aside ~none:lines ~some:(fun j -> set_aside j lines)
+  in
   let labels = Tbl.create 16 in
   let label u =
     match Tbl.find_opt labels u with

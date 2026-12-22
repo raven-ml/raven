@@ -2442,7 +2442,20 @@ module Make () : S = struct
     in
     Lines.arguments argument row srcs
 
-  let listing = Lines.listing ~row_of ~arguments
+  (* Past 128 KiB of lines threads wait for their instructions, those that they
+     skip among them. *)
+  let aside =
+    let turned jump place =
+      match Ops.src_without_body jump with
+      | _ :: unless :: test ->
+          let unless = imm (1 - Int64.to_int (integer unless)) in
+          Ops.replace jump ~src:(Ops.body jump :: place :: unless :: test)
+      | _ -> invalid_arg "a jump past a branch has a test"
+    in
+    let always place = ins Dtype.Void (of_width false bra) [ place ] in
+    { Lines.turned; always }
+
+  let listing = Lines.listing ~aside ~row_of ~arguments
 
   let asm prg lines =
     let stack_bytes = Gpu.bytes Private lines in

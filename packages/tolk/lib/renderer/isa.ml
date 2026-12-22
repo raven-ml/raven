@@ -504,12 +504,12 @@ let is_branch r =
 
 (* Once selected, a store to a register buffer is an instruction that defines
    the register of its name. One to memory defines none. *)
+let writes_buffer u =
+  match op u with
+  | Op.Store -> Option.is_some (register_of (nth u 0))
+  | _ -> List.exists is_vreg (regs u)
+
 let gives_value e =
-  let writes_buffer u =
-    match op u with
-    | Op.Store -> Option.is_some (register_of (nth u 0))
-    | _ -> List.exists is_vreg (regs u)
-  in
   match (op e, src e) with
   | Op.End, [ last; r ] ->
       writes_buffer last && (is_branch r || Option.is_some (branch_condition r))
@@ -674,13 +674,18 @@ let start_branch r =
   let branch = v Op.If ~src:(target :: List.tl (src r)) in
   (branch, jumped jump @ [ branch ])
 
+(* The end of a branch that gives a value also names the place where the
+   branch's lines stand if a listing sets them aside. *)
 let range_lines u =
   match (op u, src u) with
   | Op.Range, _ when is_branch u -> Some (start_branch u)
   | Op.Range, _ -> Some (u, [ u; label u ])
   | Op.Backedge, [ _; _; jump ] -> Some (jump, jumped jump)
-  | Op.End, [ _; branch ] when is Op.If branch ->
-      let e = v Op.Endif ~src:[ branch ] in
+  | Op.End, [ last; branch ] when is Op.If branch ->
+      let aside =
+        if writes_buffer last then [ v Op.Noop ~src:[ branch ] ] else []
+      in
+      let e = v Op.Endif ~src:(branch :: aside) in
       Some (e, [ e ])
   | _ -> None
 
@@ -724,7 +729,7 @@ let before_allocation isa =
   let lines = Option.fold isa.meeting ~none:range_lines ~some:meeting_lines in
   with_lines Op.[ Range; Backedge; End ] lines isa.pre_regalloc_matcher
 
-(* The place of a branch, which its {!Op.If} reads first. *)
+(* The place past a branch, which its {!Op.If} reads first. *)
 let after_allocation isa =
-  let left e = Some (e, [ label (nth (nth e 0) 0) ]) in
+  let left e = Some (e, [ e; label (nth (nth e 0) 0) ]) in
   with_lines [ Op.Endif ] left isa.post_regalloc_matcher

@@ -4,8 +4,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Tests of Tolk.Lines: what selection refuses. The hosts' suites hold the rest,
-   by the kernels they run. *)
+(* Tests of Tolk.Lines: what selection refuses, and where the lines of a branch
+   stand. The hosts' suites hold the rest, by the kernels they run. *)
 
 open Windtrap
 open Tolk
@@ -52,6 +52,51 @@ let load =
 
 let a, b, c = Ops.(int 0, int 1, int 2)
 
+(* Lines of no operand, a jump taken where a test fails and the one taken where
+   it holds, and the plain jump. *)
+let row ?(operands = []) name =
+  Listing.row ~kind:(fun `Label -> "l") name operands ()
+
+let jumping = List.map (row ~operands:[ `Label ]) [ "unless"; "when"; "jump" ]
+
+let rows =
+  Lines.by_name (jumping @ List.map row [ "one"; "two"; "three"; "end" ])
+
+let line name srcs =
+  Ops.call (Ops.native ~returns:(Scalar Void) (Symbol name)) srcs
+
+(* A branch around [body], past the place that its first node is. One that
+   [gives] a value has a place for its lines. *)
+let branch ~gives n body =
+  let past = Ops.v Op.Noop ~arg:(String (string_of_int n)) in
+  let start = Ops.v Op.If ~src:[ past ] in
+  let place = if gives then [ Ops.v Op.Noop ~src:[ start ] ] else [] in
+  (line "unless l" [ past ] :: start :: body)
+  @ [ Ops.v Op.Endif ~src:(start :: place); Isa.label past ]
+
+let listed ?aside lines =
+  let arguments ~label row nodes =
+    let label_of `Label = function
+      | u :: nodes -> Some (label u, nodes)
+      | [] -> None
+    in
+    Lines.arguments label_of row nodes
+  in
+  let text : _ Listing.line -> string = function
+    | Mark l -> Printf.sprintf ".L%d:" l
+    | Ins (row, ls) ->
+        String.concat " " (row.mnemonic :: List.map (Printf.sprintf ".L%d") ls)
+    | Align _ | Data _ -> fail "a table was listed"
+  in
+  List.map text
+    (Lines.listing ?aside ~row_of:(Lines.row_of rows) ~arguments lines)
+
+let aside =
+  {
+    Lines.turned = (fun _ place -> line "when l" [ place ]);
+    always = (fun place -> line "jump l" [ place ]);
+  }
+
 let () =
   exit
     (run "Tolk.Lines"
@@ -74,5 +119,40 @@ let () =
                  raises_match
                    (Exn.invalid_arg ~sub:"load r, m: it lacks an operand")
                    (fun () -> Lines.arguments argument load [ a; b ]));
+           ];
+         group "listing"
+           [
+             test "a branch's lines stay where they are" (fun () ->
+                 equal (list string)
+                   [ "unless .L0"; "one"; ".L0:"; "end" ]
+                   (listed
+                      (branch ~gives:true 0 [ line "one" [] ]
+                      @ [ line "end" [] ])));
+             test "those of a branch that gives a value stand after the others"
+               (fun () ->
+                 equal (list string)
+                   [ "when .L0"; ".L1:"; "end"; ".L0:"; "one"; "jump .L1" ]
+                   (listed ~aside
+                      (branch ~gives:true 0 [ line "one" [] ]
+                      @ [ line "end" [] ])));
+             test "those of another stay, but for what gives a value in it"
+               (fun () ->
+                 let inner = branch ~gives:true 1 [ line "two" [] ] in
+                 let body = (line "one" [] :: inner) @ [ line "three" [] ] in
+                 equal (list string)
+                   [
+                     "unless .L0";
+                     "one";
+                     "when .L1";
+                     ".L2:";
+                     "three";
+                     ".L0:";
+                     "end";
+                     ".L1:";
+                     "two";
+                     "jump .L2";
+                   ]
+                   (listed ~aside
+                      (branch ~gives:false 0 body @ [ line "end" [] ])));
            ];
        ])

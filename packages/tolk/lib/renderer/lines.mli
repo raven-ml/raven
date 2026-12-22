@@ -191,7 +191,16 @@ val arguments :
 
     Raises [Invalid_argument], naming [row], if one has no argument. *)
 
+type jumps = {
+  turned : Ops.t -> Ops.t -> Ops.t;
+      (** [turned jump place] is the jump to [place] where [jump], an allocated
+          line, jumps nowhere. *)
+  always : Ops.t -> Ops.t;  (** [always place] is the jump to [place]. *)
+}
+(** The type for the jumps by which a branch's lines stand elsewhere. *)
+
 val listing :
+  ?aside:jumps ->
   row_of:(Ops.t -> ('operand, 'code) Listing.row option) ->
   arguments:
     (label:(Ops.t -> int) ->
@@ -200,11 +209,14 @@ val listing :
     'arg list) ->
   Ops.t list ->
   ('operand, 'code, 'arg) Listing.line list
-(** [listing ~row_of ~arguments lines] is the listing of the allocated [lines],
-    with their tables after them. [arguments ~label row nodes] is the arguments
-    of [row], given the nodes that stand for its operands and what it waits for,
-    first its {!Listing.row.results}. [label] numbers what a label or a table
-    marks. *)
+(** [listing ~aside ~row_of ~arguments lines] is the listing of the allocated
+    [lines], with their tables after them. With [aside], the lines of each
+    branch that {{!Isa.gives_value}gives a value} stand after the other lines,
+    which end the kernel, and jump back: such a branch is an exception to what
+    the kernel has computed already, so a thread that skips it reads on.
+    [arguments ~label row nodes] is the arguments of [row], given the nodes that
+    stand for its operands and what it waits for, first its
+    {!Listing.row.results}. [label] numbers what a label or a table marks. *)
 
 (** {1:sets Instruction sets} *)
 
