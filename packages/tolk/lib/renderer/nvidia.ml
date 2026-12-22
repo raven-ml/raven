@@ -1909,28 +1909,57 @@ module Make () : S = struct
         Some (of_halves dt halves)
     | _ -> None
 
+  (* The terms of a sum, each with whether it is subtracted. *)
+  let terms (u, is_minus) =
+    match Ops.op u with
+    | Op.Add -> [ (nth u 0, is_minus); (nth u 1, is_minus) ]
+    | Op.Sub -> [ (nth u 0, is_minus); (nth u 1, not is_minus) ]
+    | _ -> [ (u, is_minus) ]
+
+  (* A sum or difference of 32 bits at most, of three terms where a side is one
+     itself. The first two sources are never both subtracted, which no word can
+     say: the first term is not, and a constant, which goes second, is negated
+     instead. *)
+  let sum u =
+    let dt = dtype u in
+    let constant v = Ops.cconst dt (`Int (Bigint.of_int64 v)) in
+    let without_minus (x, is_minus) =
+      match literal x with
+      | Some v when is_minus -> (constant (Int64.neg v), false)
+      | _ -> (x, is_minus)
+    in
+    let three =
+      match List.map (fun side -> (side, terms side)) (terms (u, false)) with
+      | [ (_, [ a ]); (_, b) ] -> a :: b
+      | sides -> snd (List.hd sides) @ List.map fst (List.tl sides)
+    in
+    let is_constant (x, _) = is_immediate x in
+    let sources =
+      let three = List.map without_minus three in
+      match List.partition is_constant three with
+      | [ k ], a :: rest -> a :: k :: rest
+      | _ -> three
+    in
+    let term i =
+      Option.fold ~none:(constant 0L) ~some:fst (List.nth_opt sources i)
+    in
+    let s, b = source (term 1) in
+    (* An immediate has no sign, nor a bit for one. *)
+    let signed = List.filteri (fun i _ -> s = Reg || i <> 1) sources in
+    let sign i (_, is_minus) = if is_minus then 1 lsl i else 0 in
+    let signs = List.fold_left ( + ) 0 (List.mapi sign signed) in
+    ins dt (of_width s iadd3)
+      [ general (term 0); b; general (term 2); imm signs ]
+
   let on_integers u =
     let dt = dtype u and a = nth u 0 in
     let b () = nth u 1 in
-    let sum a b =
-      let s, b = source b in
-      ins dt (of_width s iadd3) [ general a; b; rz; as_is ]
-    in
     let combined table =
       let a, b = constant_last a (b ()) in
       Some (logic dt table (general a) (source b))
     in
     match Ops.op u with
-    | Op.Add ->
-        let a, b = constant_last a (b ()) in
-        Some (sum a b)
-    | Op.Sub -> (
-        match literal (b ()) with
-        | Some v ->
-            Some (sum a (Ops.cconst dt (`Int (Bigint.of_int64 (Int64.neg v)))))
-        | None ->
-            let srcs = [ general a; general (b ()); rz; imm 2 ] in
-            Some (ins dt (of_width Reg iadd3) srcs))
+    | Op.Add | Op.Sub -> Some (sum u)
     | Op.Neg -> Some (ins dt (of_width Reg iadd3) [ rz; general a; rz; imm 2 ])
     | Op.Mul ->
         let a, b = constant_last a (b ()) in

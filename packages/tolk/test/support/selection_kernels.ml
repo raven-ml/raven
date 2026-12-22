@@ -355,6 +355,23 @@ let line dt =
       let x = List.hd xs in
       Ops.alu x Mulacc [ like x 5; like x 3 ])
 
+(* Sums whose terms are sums and differences, constants among them. *)
+let sums_of_three dt =
+  let sum named build =
+    computation ~named Add [ dt; dt; dt ] (function
+      | [ x; y; z ] -> build (x, y, z, like x 3)
+      | _ -> assert false)
+  in
+  Ops.O.
+    [
+      sum " of a sum" (fun (x, y, z, _) -> x + y + z);
+      sum " of two sums" (fun (x, y, z, _) -> x + y + (y + z));
+      sum " less two" (fun (x, y, z, _) -> x - y - z);
+      sum " less a difference" (fun (x, y, z, _) -> x - (y - z));
+      sum " from 3 less two" (fun (x, y, _, three) -> three - x - y);
+      sum " less 3" (fun (x, y, _, three) -> x - y - three);
+    ]
+
 (* [x] without its bits from [n] on. *)
 let low n x =
   let mask = `Int Bigint.(sub (shift_left one n) one) in
@@ -513,6 +530,7 @@ let computations =
         (fun by -> on Dtype.[ Int64; Uint64; Float64 ] (select_converted by))
         Dtype.[ Int32; Uint32 ];
       on ints not_less;
+      List.concat_map sums_of_three Dtype.[ Int8; Uint16; Int32; Uint32; Int64 ];
       on Dtype.[ Int32; Uint32 ] select_joined;
       on ints (by_constant Cmplt 1);
       on floats (select_by Cmpeq Int32);
