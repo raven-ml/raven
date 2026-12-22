@@ -2936,6 +2936,95 @@ let svdvals_row ~slow m n =
   let spec = strf "svdvals float32 %s" (dims [| m; n |]) in
   { name; bytes = 4 * ((m * n) + k); slow; make; spec }
 
+(* A [shape] array of [dt] on [g], its parts drawn from [-1, 1): of full rank,
+   unlike fresh values, whose sines leave divide and conquer nothing to
+   merge. *)
+let drawn g (D.Any d as dt) shape =
+  let parts = if D.is D.Complex d then 2 else 1 in
+  let st = Random.State.make [| 7 |] in
+  let flat =
+    A.of_array D.Float32
+      (Iarray.of_list [ parts * numel shape ])
+      (Array.init
+         (parts * numel shape)
+         (fun _ -> Random.State.float st 2. -. 1.))
+  in
+  let flat = A.to_device g flat in
+  match dt with
+  | D.Any D.Float32 | D.Any D.Complex64 ->
+      A.Any
+        (A.v d (A.Layout.contiguous (Iarray.of_array shape)) (A.buffer flat))
+  | _ -> invalid_arg "Rows.drawn"
+
+(* svd through Nx.svd of [b] matrices of [m] by [n] elements of [dt], drawn,
+   into fresh results each call, as a user calls it. The check, by
+   nx_metal.mli's bounds with g = γ(16 max(m, n) + 100), over the batch: ‖a − u
+   diag s vᴴ‖_F <= g ‖a‖_F over the first k columns and rows, ‖uᴴu − I‖_F and
+   ‖vᴴv − I‖_F <= √b g. The bounds' h = ν(·) term is dropped, as eigh_row's. *)
+let svd_row ?(factors = Nx.Reduced) ~slow dt shape =
+  let b, m, n =
+    match shape with
+    | [| b; m; n |] -> (b, m, n)
+    | _ -> invalid_arg "Rows.svd_row"
+  in
+  let k = Int.min m n and complete = factors = Nx.Complete in
+  let name =
+    strf "svd/%s-%s%s" (dname dt) (dims shape)
+      (if complete then "-complete" else "")
+  in
+  let make ~check g =
+    let module G = (val Nx.devices ~kernels:(module Nx_metal) [ g ]) in
+    let (A.Any x) = drawn g dt shape in
+    let xv = Nx.Repr.of_array G.v x in
+    let call () = Nx.svd ~factors Nx.float32 xv in
+    let last = ref (call ()) in
+    let run () = last := call () in
+    let wait () =
+      let u, s, vh = !last in
+      Nx.sync u;
+      Nx.sync s;
+      Nx.sync vh
+    in
+    if check then begin
+      let host t = Nx.cast Nx.complex128 (to_host ~by:"Nx.svd" t) in
+      let u, s, vh = !last in
+      let a = host xv and u = host u and s = host s and vh = host vh in
+      let norm x =
+        let sq = Nx.item [] (Nx.sum (Nx.mul x (Nx.conjugate x))) in
+        Float.sqrt sq.Complex.re
+      in
+      let adjoint x = Nx.conjugate (Nx.matrix_transpose x) in
+      let fail what got bound =
+        if not (got <= bound) then
+          failwith (strf "%s: %s is %g, past %g" name what got bound)
+      in
+      let g = gamma32 ((16 * Int.max m n) + 100) in
+      let uk = Nx.slice [ A; A; R (0, k) ] u in
+      let vk = Nx.slice [ A; R (0, k); A ] vh in
+      let back = Nx.matmul (Nx.mul uk (Nx.reshape [| b; 1; k |] s)) vk in
+      fail "‖a − u diag s vᴴ‖_F" (norm (Nx.sub a back)) (g *. norm a);
+      let orthonormal what x =
+        let order = (Nx.shape x).(2) in
+        fail what
+          (norm (Nx.sub (Nx.matmul (adjoint x) x) (Nx.eye Nx.complex128 order)))
+          (Float.sqrt (float b) *. g)
+      in
+      orthonormal "‖uᴴu − I‖_F" u;
+      orthonormal "‖vᴴv − I‖_F" (adjoint vh)
+    end;
+    { run; wait }
+  in
+  let (D.Any d) = dt in
+  let uc = if complete then m else k and vr = if complete then n else k in
+  (* The operand's bytes and the results'. *)
+  let bytes = b * (D.bytes d ((m * n) + (m * uc) + (vr * n)) + (4 * k)) in
+  let spec =
+    strf "svd%s %s %s"
+      (if complete then "-complete" else "")
+      (dname dt) (dims shape)
+  in
+  { name; bytes; slow; make; spec }
+
 (* [x]'s elements as complex numbers, on the host. *)
 let complexes ~by x =
   Nx.Repr.read ~by (Nx.cast Nx.complex64 x) (fun a ->
@@ -3035,14 +3124,17 @@ let eig_row ~values ~slow dt n =
    256 and 1024: a launch takes about 17 + 0.018 n µs at order n, and its
    launches grow with the order alone (eigvalsh's 568, 2277 and 4558 at 256,
    1024 and 2048), so 2048 reaches nothing 1024 does not. svdvals' bidiagonal
-   reduction, 6 launches a column of about 13 + 0.045 n µs, square at 384², and
-   tall at 20,000 x 64, each reflector over its 20,000 rows. eig, about 0.12 n
+   reduction, 2 launches a column, square at 384², and after a QR, over its rows
+   in groups, tall at 20,000 x 64, and at 2^20 x 8, where a step's sums take a
+   launch of their own. svd with vectors takes nx.cuda's rows' shapes: batches
+   by Jacobi at orders 8 and 32, by divide and conquer at 256, and a tall matrix
+   by a QR first; and one matrix past Jacobi, at 256 and 1024. eig, about 0.12 n
    µs a launch, past order 75, by the multishift QR, and with vectors past 127,
-   in two blocks of rows of back substitution, at 128. 2^20 x 8 sums its columns
-   in chunks. Its words vary by up to about 90 a call: rig's cache takes back a
-   call's result buffer only once the collector has collected it, which so few
-   words a call do not bring about between every two calls, and a call that
-   comes first allocates from the driver. *)
+   in two blocks of rows of back substitution, at 128. svdvals' words at 2^20 x
+   8 vary by up to about 90 a call: rig's cache takes back a call's result
+   buffer only once the collector has collected it, which so few words a call do
+   not bring about between every two calls, and a call that comes first
+   allocates from the driver. *)
 let spectrals =
   [
     eigh_row ~values:true ~slow:4100 256;
@@ -3050,8 +3142,16 @@ let spectrals =
     eigh_row ~values:true ~slow:6000 1024;
     eigh_row ~values:false ~slow:4200 1024;
     svdvals_row ~slow:1400 20_000 64;
-    svdvals_row ~slow:14000 384 384;
+    svdvals_row ~slow:13000 384 384;
     svdvals_row ~slow:190 (1 lsl 20) 8;
+    svd_row ~slow:380 (D.Any D.Float32) [| 16384; 8; 8 |];
+    svd_row ~slow:2600 (D.Any D.Float32) [| 1024; 32; 32 |];
+    svd_row ~slow:2700 (D.Any D.Complex64) [| 1024; 32; 32 |];
+    svd_row ~factors:Nx.Complete ~slow:2600 (D.Any D.Float32) [| 1024; 32; 32 |];
+    svd_row ~slow:1500 (D.Any D.Float32) [| 64; 256; 256 |];
+    svd_row ~slow:510 (D.Any D.Float32) [| 1; 65536; 64 |];
+    svd_row ~slow:13000 (D.Any D.Float32) [| 1; 256; 256 |];
+    svd_row ~slow:8300 (D.Any D.Float32) [| 1; 1024; 1024 |];
     eig_row ~values:true ~slow:13000 (D.Any D.Float32) 128;
     eig_row ~values:false ~slow:15000 (D.Any D.Float32) 128;
     eig_row ~values:true ~slow:19000 (D.Any D.Complex64) 128;
