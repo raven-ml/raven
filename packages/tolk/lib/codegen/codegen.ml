@@ -926,10 +926,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   in
   (* a compiler makes these vectors itself, and a renderer's own rewrites cut
      them to its registers *)
-  let sink =
-    if Renderer.selects ren then Vectors.masks (Vectors.stack_lanes sink)
-    else sink
-  in
+  let sink = if Renderer.selects ren then Vectors.masks sink else sink in
   let sink = decomposed ren sink in
   let sink = if ren.vector_lanes > 1 then Vectors.transposes sink else sink in
   (* commit every const still bare so no renderer reads one *)
