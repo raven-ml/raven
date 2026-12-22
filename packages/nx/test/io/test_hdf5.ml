@@ -1528,6 +1528,28 @@ let values =
            fails ~path:(fixture file) ~naming (fun () -> H.values d);
            fails ~path:(fixture file) ~naming (fun () ->
                H.window d ~start:[| 0 |] ~shape:[| 1 |])));
+      cases "an unknown message a reader must understand refuses its dataset"
+        ~id:(Printf.sprintf "type 0x%02x") [ 0x18; 0x19 ] (fun kind ->
+          (* FMT3 IV.A.1.a: bit 7 of a message's flags tells a reader to fail
+             where it does not know the message's type, and it may ignore the
+             message otherwise. 0x17 is the last type FMT3 defines. The
+             attribute's message starts 16 bytes before its name. *)
+          let x = Nx.create Nx.int32 [| 2 |] [| 1l; 2l |] in
+          let attributes = [ ("mark", H.String "s") ] in
+          let whole =
+            Nx_io.to_string (H.encode [ ("x", H.dataset ~attributes x) ])
+          in
+          let values flags =
+            let b = Bytes.of_string whole in
+            let at = byte_offset whole "mark" - 16 in
+            Bytes.set_uint16_le b at kind;
+            Bytes.set_uint8 b (at + 4) flags;
+            let b = Rig.Buffer.of_string (Bytes.to_string b) in
+            let _, ds = H.decode ~name:"f" b |> Result.error_to_failure in
+            H.values (List.hd ds)
+          in
+          equal packed (Nx.P x) (values 0 |> Result.error_to_failure);
+          fails ~path:"f" ~naming:"/x: message type" (fun () -> values 0x80));
       (let file = "hdf5_fletcher_flipped.h5" in
        test "a chunk whose byte is flipped raises, naming it" (fun () ->
            fails ~path:(fixture file) ~naming:"/fletcher: chunk at [8], byte "

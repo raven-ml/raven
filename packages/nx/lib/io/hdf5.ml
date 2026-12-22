@@ -883,7 +883,7 @@ let attribute_kind = 0x0C
 let attribute_info = 0x15
 
 (* The last message type FMT3 defines. *)
-let known = 0x18
+let known = 0x17
 
 let message (t : header) kind =
   match List.find_opt (fun m -> m.kind = kind) t.messages with
