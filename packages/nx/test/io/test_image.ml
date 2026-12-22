@@ -729,6 +729,13 @@ let decoding =
         (fun ty ->
           refuses
             (with_chunk (chunk ty "nx") (read (fixture "png_filters.png"))));
+      test "a JPEG's Huffman table of no code is read" (fun () ->
+          (* T.81's Table B.5 lets each of a table's 16 counts be 0. *)
+          let jpeg = read (fixture "jpeg_baseline.jpg") in
+          let table = "\xff\xc4\x00\x13\x13" ^ String.make 16 '\000' in
+          equal packed
+            (Nx.P (decode jpeg))
+            (Nx.P (decode (String.sub jpeg 0 2 ^ table ^ after 2 jpeg))));
       cases
         "files other encoders wrote load with the file's channels, as Pillow \
          decodes them"

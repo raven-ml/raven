@@ -209,7 +209,7 @@ static jpeg_status build_huffman(jpeg_huffman *table, const uint8_t counts[16],
       return JPEG_TABLE;
     code <<= 1;
   }
-  if (count != value_count || count == 0)
+  if (count != value_count)
     return JPEG_TABLE;
   memcpy(table->values, values, count);
   table->max_code[17] = INT32_MAX;
