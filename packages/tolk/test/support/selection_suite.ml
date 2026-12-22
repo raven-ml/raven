@@ -303,6 +303,65 @@ let writes_a_run_over_itself m dt =
   equal_stored (Array.sub cells 4 3)
     (List.assoc 0 (m.run (compile m (run_over_itself dt)) [ (1, x) ]))
 
+(* Indices *)
+
+(* The element of a buffer in [memory] at each of [places], whose index is a sum
+   that may wrap in its type [of_]. *)
+type gather = {
+  memory : Dtype.addr_space;
+  of_ : Dtype.t;
+  dt : Dtype.t;
+  values : Dtype.value array;
+  places : int array;
+}
+
+let gather =
+  let open Gen in
+  let* memory = of_list Dtype.[ Global; Local; Reg ] in
+  let* of_ = of_list ~pp:Dtype.pp Dtype.ints in
+  let* dt = of_list ~pp:Dtype.pp every in
+  let* n = int_range 1 9 in
+  let+ values = array ~size:(constant n) (Dtypes.value_of dt)
+  and+ places = array ~size:(int_range 1 9) (int_range 0 (n - 1)) in
+  { memory; of_; dt; values; places }
+
+let pp_gather ppf g =
+  Format.fprintf ppf "%a, %d elements of %s at %a of %a" Dtype.pp g.dt
+    (Array.length g.values)
+    (match g.memory with
+    | Global -> "global memory"
+    | Local -> "shared memory"
+    | _ -> "the frame")
+    (Testable.pp (array int))
+    g.places Dtype.pp g.of_
+
+let gathers_at_indices m g =
+  let n = Array.length g.values and trips = Array.length g.places in
+  let held = buffer 1 n g.dt in
+  let from =
+    if g.memory = Global then held
+    else
+      let own = Shape.placeholder ~slot:3 ~addrspace:g.memory [ n ] g.dt in
+      let k = range ~axis:1 n in
+      let filled = Ops.store (at own k) (Ops.load (at held k) []) in
+      Ops.after own [ Ops.end_ filled [ k ] ]
+  in
+  let i = range trips in
+  let past = Ops.load (at (buffer 2 trips g.of_) i) [] in
+  let eight = Ops.const ~dtype:g.of_ (of_int g.of_ 8 :> Dtype.const) in
+  let place = Ops.add past eight in
+  let x = Ops.load (at from place) [] in
+  let store = Ops.end_ (Ops.store (at (buffer 0 trips g.dt) i) x) [ i ] in
+  let before k = Dtype.truncate g.of_ (of_int g.of_ (k - 8)) in
+  let out =
+    m.run
+      (compile m (sink "gather" [ store ]))
+      [ (1, g.values); (2, Array.map before g.places) ]
+  in
+  cover "narrow, in shared memory" (g.memory = Local && Dtype.itemsize g.of_ < 4);
+  cover "narrow, in the frame" (g.memory = Reg && Dtype.itemsize g.of_ < 4);
+  equal_stored (Array.map (Array.get g.values) g.places) (List.assoc 0 out)
+
 (* Loops *)
 
 let counts_while m ((_, dt, _, runs) as c) =
@@ -579,6 +638,9 @@ let tests m =
     test "a kernel reads the far end of its frame" (reads_back_its_frame m);
     cases "a kernel writes 3 lanes over some it read" ~id:Dtype.name overlaps
       (writes_a_run_over_itself m);
+    prop "a kernel reads at indices of every integer type" ~count:150
+      (Gen.with_pp pp_gather gather)
+      (gathers_at_indices m);
     cases "a loop runs again while"
       ~id:(fun (name, _, _, _) -> name)
       countings (counts_while m);
