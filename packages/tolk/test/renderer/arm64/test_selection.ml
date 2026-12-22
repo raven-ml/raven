@@ -34,6 +34,11 @@ let computes_vectors k =
       && contains "str     q" s)
     s
 
+let loads_one_by_one k =
+  satisfies ~claim:"loads an element at a time" string
+    (fun s -> not (contains "ldr     q" s))
+    (listing (compile k.sink))
+
 let copies_four_registers k =
   satisfies ~claim:"stores 64 bytes a trip" string
     (fun s ->
@@ -195,8 +200,17 @@ let () =
            masks_comparisons;
          cases "a loop that only stores takes vectors"
            ~id:(fun k -> k.name)
-           [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
+           [
+             loops_of_rows Float32 64;
+             loops_of_rows Int32 67;
+             loops_of_rows ~ends:1 Int32 67;
+             two_widths 67;
+           ]
            computes_vectors;
+         cases "a loop whose trips store over each other loads one by one"
+           ~id:(fun k -> k.name)
+           [ stored_twice Int32 64 ]
+           loads_one_by_one;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]

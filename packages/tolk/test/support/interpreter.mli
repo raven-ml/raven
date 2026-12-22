@@ -146,3 +146,20 @@ val writes :
     neither an index of storage by one integer nor a vector of storage, or it
     stores through a vector a value that is not a stack of the vector's length.
 *)
+
+val run :
+  buffers:(int * Dtype.value array) list ->
+  Ops.t ->
+  (int * Dtype.value array) list
+(** [run ~buffers u] is what [buffers] hold once the effects under [u] have run
+    in order, unlike the set {!writes} gives: the effects of a sink or a group
+    each in turn, and the trips of an {!Tolk.Op.End}'s ranges in theirs, the
+    range greatest by {!Tolk.Ops.compare_range_arg} innermost. A trip reads what
+    the trips before it wrote where what it reads names the loop's range
+    ({!Tolk.Ops.val-ranges}). A read that names no range of a loop runs before
+    the loop, once, as a program's does, unless an {!Tolk.Op.After} orders it.
+    Lanes ({!Tolk.Ops.Axis_type.Upcast}) are one trip: each store reads for all
+    of them, then writes them.
+
+    Raises [Invalid_argument] as {!writes} does, or if [u] holds an effect other
+    than those, or a loop whose end reads storage or a range. *)

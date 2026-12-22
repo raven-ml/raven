@@ -1956,15 +1956,89 @@ let copied dt n =
 
 (* Each of 3 rows of [n] elements copied, plus one, by a loop of the kernel's
    own. *)
-let loops_of_rows dt n =
+let loops_of_rows ?(ends = 2) dt n =
   let i = range 3 and j = Ops.range ~axis_type:Loop (Int n) [ 1 ] in
   let row slot = at (buffer slot (3 * n) dt) Ops.O.((i * Ops.int n) + j) in
   let copy = Ops.store (row 0) (Ops.add (row 1) (like (row 1) 1)) in
   {
-    name = Format.asprintf "loops of rows of %d %a" n Dtype.pp dt;
-    sink = sink "loops" [ Ops.end_ (Ops.end_ copy [ j ]) [ i ] ];
+    name =
+      Format.asprintf "loops of rows of %d %a%s" n Dtype.pp dt
+        (if ends = 1 then ", in one end" else "");
+    sink =
+      sink "loops"
+        [
+          (if ends = 1 then Ops.end_ copy [ j; i ]
+           else Ops.end_ (Ops.end_ copy [ j ]) [ i ]);
+        ];
     sizes = [ (1, dt, 3 * n) ];
   }
+
+(* A loop of the kernel's own over [n] trips, of the stores [body] makes. *)
+let own_loop name n body sizes =
+  let j = Ops.range ~axis_type:Loop (Int n) [ 1 ] in
+  { name; sink = sink "loop" [ Ops.end_ (Ops.group (body j)) [ j ] ]; sizes }
+
+(* A trip stores an element, then the one after it, which the next stores
+   over. *)
+let stored_twice dt n =
+  let a = at (buffer 0 (n + 1) dt) in
+  let x slot j = at (buffer slot n dt) j in
+  own_loop
+    (Format.asprintf "%d trips that each store 2 %a of one buffer" n Dtype.pp dt)
+    n
+    (fun j ->
+      [ Ops.store (a j) (x 1 j); Ops.store (a Ops.O.(j + int 1)) (x 2 j) ])
+    [ (0, dt, n + 1); (1, dt, n); (2, dt, n) ]
+
+(* A trip stores an element and copies the one after it, as it was. *)
+let read_ahead dt n =
+  let a = at (buffer 0 (n + 1) dt) in
+  own_loop
+    (Format.asprintf "%d trips that read ahead of a store of %a" n Dtype.pp dt)
+    n
+    (fun j ->
+      [
+        Ops.store (a j) (at (buffer 1 n dt) j);
+        Ops.store (at (buffer 2 n dt) j) (a Ops.O.(j + int 1));
+      ])
+    [ (0, dt, n + 1); (1, dt, n) ]
+
+(* A trip adds the first element as it was before the loop, though the first
+   trip stores over it: its place names no range. *)
+let adds_first dt n =
+  let a = at (buffer 0 n dt) in
+  own_loop
+    (Format.asprintf "%d trips that add the first %a stored" n Dtype.pp dt)
+    n
+    (fun j ->
+      [ Ops.store (a j) (Ops.add (a (Ops.int 0)) (at (buffer 1 n dt) j)) ])
+    [ (0, dt, n); (1, dt, n) ]
+
+(* Two buffers of unlike widths, stored by one loop. *)
+let two_widths n =
+  let more slot dt j =
+    let x = at (buffer (slot + 1) n dt) j in
+    Ops.store (at (buffer slot n dt) j) (Ops.add x (like x 1))
+  in
+  own_loop
+    (Printf.sprintf "%d trips that store a byte and an int64" n)
+    n
+    (fun j -> [ more 0 Uint8 j; more 2 Int64 j ])
+    [ (1, Uint8, n); (3, Int64, n) ]
+
+(* The elements plus their sum, whose loop has the range of the store's. *)
+let plus_their_sum dt n =
+  let x j = at (buffer 1 n dt) j in
+  own_loop
+    (Format.asprintf "%d %a plus their sum" n Dtype.pp dt)
+    n
+    (fun j ->
+      [
+        Ops.store
+          (at (buffer 0 n dt) j)
+          (Ops.add (x j) (Ops.reduce (x j) Op.Add [ j ]));
+      ])
+    [ (1, dt, n) ]
 
 (* Where [x] is at most [y], or is not if [denied], as booleans stored. *)
 let ordered ~denied dt n =
@@ -2537,6 +2611,7 @@ let chosen =
   :: total ~n:300 Add Float32 :: total ~n:1300 Add Float64
   :: spaced_rows Float32 32 :: spaced_rows Int32 6 :: loops_of_rows Float32 64
   :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
+  :: loops_of_rows ~ends:1 Int32 67
   :: List.concat_map
        (fun n ->
          [
@@ -2920,3 +2995,16 @@ let innermost ~is_jump s =
         | _ -> loops (l :: last) rest)
   in
   loops [] (lines s)
+
+(* Loops of which a trip may read or store over what another trip stores. *)
+let in_order =
+  List.concat_map
+    (fun n ->
+      [
+        stored_twice Int32 n;
+        read_ahead Float32 n;
+        adds_first Int32 n;
+        two_widths n;
+        plus_their_sum Int32 n;
+      ])
+    [ 1; 2; 3; 5; 7; 67 ]

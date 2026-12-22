@@ -245,7 +245,7 @@ let fractions =
 
 (* Kernels of more *)
 
-let writes m k =
+let writes ?(in_order = false) m k =
   let small dt =
     Gen.map
       (fun n -> if Dtype.is_bool dt then `Bool (n > 0) else of_int dt n)
@@ -278,10 +278,17 @@ let writes m k =
         let _, want, _ = List.find (fun (s, _, _) -> s = slot) runs in
         want.(i) <- Run.stored v
       in
-      List.iter write (Interpreter.writes ~buffers k.sink);
+      let ran =
+        let start = List.map (fun (slot, want, _) -> (slot, want)) runs in
+        if in_order then Interpreter.run ~buffers:start k.sink
+        else (
+          List.iter write (Interpreter.writes ~buffers k.sink);
+          start)
+      in
       List.iter
-        (fun (slot, want, got) ->
-          equal_stored ~msg:(Printf.sprintf "slot %d" slot) want got)
+        (fun (slot, _, got) ->
+          let msg = Printf.sprintf "slot %d" slot in
+          equal_stored ~msg (List.assoc slot ran) got)
         runs)
 
 let moves_runs_of_its_frame m ((dt, n) as run) =
@@ -622,6 +629,8 @@ let tests m =
       (converts_each_lane m);
     group "a kernel writes what the interpreter computes"
       (List.map (writes m) (kernels @ chosen @ folded));
+    group "a loop writes what its trips do in turn"
+      (List.map (writes ~in_order:true m) in_order);
     cases "a kernel reads and writes in its frame"
       ~id:(fun (dt, n) -> Format.asprintf "%d %a" n Dtype.pp dt)
       runs

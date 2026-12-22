@@ -84,6 +84,11 @@ let keeps_rows k =
            [ "vslide"; "vrgather"; "vcompress" ])
     (listing (compile k.sink))
 
+let loads_one_by_one k =
+  satisfies ~claim:"loads an element at a time" string
+    (fun s -> not (contains "vle" s))
+    (listing (compile k.sink))
+
 let copies_four_registers k =
   let is_store l = String.starts_with ~prefix:"vse" (String.trim l) in
   satisfies ~claim:"stores four registers a trip" string
@@ -227,8 +232,17 @@ let () =
            copies_four_registers;
          cases "a loop that only stores takes vectors"
            ~id:(fun k -> k.name)
-           [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
+           [
+             loops_of_rows Float32 64;
+             loops_of_rows Int32 67;
+             loops_of_rows ~ends:1 Int32 67;
+             two_widths 67;
+           ]
            computes_vectors;
+         cases "a loop whose trips store over each other loads one by one"
+           ~id:(fun k -> k.name)
+           [ stored_twice Int32 64 ]
+           loads_one_by_one;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]

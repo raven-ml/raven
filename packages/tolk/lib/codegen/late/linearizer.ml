@@ -402,17 +402,15 @@ let add_control_flow sink =
 
 (* Splitting ends *)
 
-(* An end closes the ranges among its sources and those its other sources run
-   inside. *)
-let do_split_ends e =
+let closed_ranges e =
   let closed s = if op s = Op.Range then [ s ] else Nodes.to_list (ranges s) in
-  let rngs =
-    Helpers.dedup (module Ops) (List.concat_map closed (List.tl (src e)))
-  in
-  let innermost_first =
-    List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0) rngs
-  in
-  Some (List.fold_left (fun ret r -> end_ ret [ r ]) (nth e 0) innermost_first)
+  List.concat_map closed (List.tl (src e))
+  |> Helpers.dedup (module Ops)
+  |> List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0)
+
+let do_split_ends e =
+  let close ret r = end_ ret [ r ] in
+  Some (List.fold_left close (nth e 0) (closed_ranges e))
 
 let pm_split_ends =
   Pattern_matcher.(

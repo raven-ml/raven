@@ -803,3 +803,62 @@ let writes ?(vars = []) ?(params = []) ?(buffers = []) u =
       (Array.to_list (Array.sub p.nodes 0 p.count))
   in
   List.sort_uniq compare_write (List.concat_map store stores)
+
+let run ~buffers u =
+  let memory = List.map (fun (slot, a) -> (slot, Array.copy a)) buffers in
+  let write (slot, i, v) = (List.assoc slot memory).(i) <- v in
+  let replace = Ops.substitute ~calls:Skip ~pass:Fixed_point in
+  (* [u] with the values it reads in no loop left to run. *)
+  let settle u =
+    let nodes = Ops.toposort ~calls:Skip u in
+    let addresses =
+      List.filter_map
+        (fun u ->
+          match Ops.op u with
+          | Op.Store | Load -> Some (Ops.nth u 0)
+          | _ -> None)
+        nodes
+    in
+    let is_read u =
+      match Ops.op u with
+      | Op.Index -> not (List.memq u addresses)
+      | Load | Reduce -> true
+      | _ -> false
+    in
+    let is_ordered u =
+      List.exists (fun u -> Ops.op u = Op.After) (Ops.toposort ~calls:Skip u)
+    in
+    let value u =
+      if
+        is_read u && Ops.Nodes.cardinal (Ops.ranges u) = 0 && not (is_ordered u)
+      then Some (u, Shape.const_like u (eval ~buffers:memory u))
+      else None
+    in
+    replace u (List.filter_map value nodes)
+  in
+  let rec perform u =
+    match (Ops.op u, Ops.src u) with
+    | Store, _ -> List.iter write (writes ~buffers:memory u)
+    | Sink, effects -> List.iter perform effects
+    | After, _ :: effects when Ops.is_group u -> List.iter perform effects
+    | End, body :: ranges ->
+        let is_loop r = Ops.axis_type r <> Ops.Axis_type.Upcast in
+        ranges |> List.filter is_loop
+        |> List.sort Ops.compare_range_arg
+        |> loops body
+    | _ -> invalid_arg "cannot run an effect that is no store, end or group"
+  and loops body = function
+    | [] -> perform body
+    | r :: inner ->
+        let trips =
+          match eval (Ops.nth r 0) with
+          | `Int n -> Bigint.to_int n
+          | _ -> invalid_arg "a loop's end is not an integer"
+        in
+        for i = 0 to trips - 1 do
+          let at = Shape.const_like r (`Int (Bigint.of_int i)) in
+          loops (settle (replace body [ (r, at) ])) inner
+        done
+  in
+  perform (settle u);
+  memory

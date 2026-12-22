@@ -12,9 +12,10 @@ let consecutive ~varies r i =
   | [ t ] -> t == r
   | _ -> false
 
-(* The types moved by the trips of [r], which the store [st] takes alone, or
-   [None] if it cannot take several at once. *)
-let moved r st =
+(* The types moved by the trips of [r], which the store [st] takes, or [None] if
+   it cannot take several at once. [written] is the storage that the stores of
+   the loop write. *)
+let moved ~written r st =
   let varying =
     let held = Tbl.create 16 in
     let add u =
@@ -30,12 +31,14 @@ let moved r st =
     | _ -> None
   in
   let at = nth st 0 in
-  let stored = storage_base (nth at 0) in
   let is_loaded u =
     u == at
     ||
     match place u with
-    | Some buf -> storage_base buf != stored
+    | Some buf -> (
+        match Uniform.storages buf with
+        | [] -> false
+        | read -> not (List.exists (fun b -> List.memq b written) read))
     | None -> false
   in
   let arithmetic = Tbl.create 16 in
@@ -53,6 +56,7 @@ let moved r st =
     ok
   in
   match src st with
+  (* A third source is a gate: lanes of which some store need a masked store. *)
   | [ at; value ]
     when Option.is_some (place at) && Shape.max_numel value = 1 && takes value
     ->
@@ -60,51 +64,93 @@ let moved r st =
       Some (dtype (nth at 0) :: dtype value :: types)
   | _ -> None
 
-let take (ren : Renderer.t) sink =
-  let lanes_of bytes u =
-    match src u with
-    | [ st; r ]
-      when op st = Op.Store && op r = Op.Range && axis_type r = Axis_type.Loop
-      -> (
-        let in_lanes x = axis_type x = Axis_type.Upcast in
-        let inside = Nodes.to_list (ranges st) in
-        match Option.map Bigint.to_int (Shape.known_size (Sym (nth r 0))) with
-        | Some n when not (List.exists in_lanes inside) ->
-            let widest ts =
-              List.fold_left (fun w t -> max w (Dtype.itemsize t)) 1 ts
-            in
-            let lanes = Option.map (fun ts -> bytes / widest ts) (moved r st) in
-            Option.bind lanes (fun lanes ->
-                if 1 < lanes && lanes < n then Some (st, r, n, lanes) else None)
-        | _ -> None)
-    | _ -> None
+let effects body = if is_group body then List.tl (src body) else [ body ]
+
+(* The types that the trips of [r] move, if [stores], which it closes, can all
+   take several at once. Two that write one storage cannot: where trip [r]
+   stores [a[r]], then [a[r + 1]], trip [r + 1] stores over the second. *)
+let all_moved r stores =
+  let storages = List.map (fun st -> Uniform.storages (nth st 0)) stores in
+  let written = List.concat storages in
+  let types = List.map (moved ~written r) stores in
+  let distinct = Helpers.dedup (module Ops) written in
+  if
+    List.exists List.is_empty storages
+    || List.exists Option.is_none types
+    || List.compare_lengths written distinct <> 0
+  then None
+  else Some (List.concat_map Option.get types)
+
+(* A loop to run in vectors: the ranges its end closes, [r] the innermost and
+   the others [around] it. *)
+type loop = { body : t; r : t; around : t list; trips : int; lanes : int }
+
+(* The loop that [u] ends, if it can run in vectors of [bytes]. One whose trips
+   threads may share, as [can_split] tells, stays whole. *)
+let vector_loop ~can_split bytes u =
+  let in_lanes x = axis_type x = Axis_type.Upcast in
+  let is_free r =
+    match axis_type r with
+    | Axis_type.Loop -> true
+    | Weak -> not (can_split r)
+    | _ -> false
   in
-  (* Another loop may close [r] too, in vectors of other lanes: the lanes are in
-     the names of the ranges made. *)
-  let in_vectors (st, r, n, lanes) =
-    let axis ?axis_type k trips =
-      let id = axis_id r @ [ lanes; k ] in
-      range ?axis_type ~dtype:(dtype r) (Int trips) id
-    in
-    let loop at ranges =
-      end_ (substitute ~calls:Skip ~pass:Fixed_point st [ (r, at) ]) ranges
-    in
-    let vector = axis 0 (n / lanes) and lane = axis ~axis_type:Upcast 1 lanes in
-    let whole = loop O.((vector * int lanes) + lane) [ lane; vector ] in
-    let left = n mod lanes in
+  match if op u = Op.End then Linearizer.closed_ranges u else [] with
+  | r :: around when is_free r -> (
+      let body = nth u 0 in
+      let stores = effects body in
+      let trips = Shape.known_size (Sym (nth r 0)) in
+      match Option.map Bigint.to_int trips with
+      | Some trips
+        when stores <> []
+             && List.for_all (is Op.Store) stores
+             && not (List.exists in_lanes (Nodes.to_list (ranges body))) ->
+          let widest = List.fold_left (fun w t -> max w (Dtype.itemsize t)) 1 in
+          Option.bind (all_moved r stores) (fun types ->
+              let lanes = bytes / widest types in
+              if lanes > 1 && lanes <= trips then
+                Some { body; r; around; trips; lanes }
+              else None)
+      | _ -> None)
+  | _ -> None
+
+(* [l] by vectors, then the trips they leave by one, within the ranges around
+   it. Another loop may close [l.r] too, in vectors of other lanes: the lanes
+   are in the names of the ranges made. *)
+let in_vectors { body; r; around; trips; lanes } =
+  let axis ?(axis_type = axis_type r) k n =
+    range ~axis_type ~dtype:(dtype r) (Int n) (axis_id r @ [ lanes; k ])
+  in
+  let loop at ranges =
+    end_ (substitute ~calls:Skip ~pass:Fixed_point body [ (r, at) ]) ranges
+  in
+  let vector = axis 0 (trips / lanes) in
+  let lane = axis ~axis_type:Axis_type.Upcast 1 lanes in
+  let whole = loop O.((vector * int lanes) + lane) [ lane; vector ] in
+  let left = trips mod lanes in
+  let both =
     if left = 0 then whole
     else
-      let rest = axis 2 left and kept = n - left in
+      let rest = axis 2 left and kept = trips - left in
       group [ whole; loop O.(int kept + rest) [ rest ] ]
   in
+  if around = [] then both else end_ both around
+
+let take (ren : Renderer.t) sink =
   let emulates =
     List.exists
       (fun u -> Decomp_dtype.emulates ren (dtype u))
       (toposort ~calls:Skip sink)
   in
   match ren.registers with
-  | Some { bytes; _ } when Renderer.fills_vectors ren && not emulates ->
-      let loop u = Option.map (fun l -> (u, in_vectors l)) (lanes_of bytes u) in
-      substitute ~calls:Skip ~pass:Fixed_point sink
-        (List.filter_map loop (toposort ~calls:Skip sink))
+  | Some { bytes; _ }
+    when Renderer.fills_vectors ren
+         && (not (Setting.value Setting.noopt))
+         && not emulates ->
+      let nodes = toposort ~calls:Skip sink in
+      let can_split = Blocks.can_split nodes in
+      let loop u =
+        Option.map (fun l -> (u, in_vectors l)) (vector_loop ~can_split bytes u)
+      in
+      substitute ~calls:Skip ~pass:Fixed_point sink (List.filter_map loop nodes)
   | _ -> sink

@@ -10,22 +10,25 @@
     the host's cores ({!Ops.type-split}): each block runs the iterations from
     one parameter, its first, up to another. *)
 
+val can_split : Ops.t list -> Ops.t -> bool
+(** [can_split nodes r] is [true] iff the kernel of [nodes] can run its loop [r]
+    in blocks:
+    - it is an output loop no optimisation claimed ({!Ops.Axis_type.Weak}), of
+      at least two iterations, whose bound the launch computes
+      ({!Ops.known_at_launch});
+    - every store to memory, call and code runs in it ({!Postrange.misses}),
+      since each block runs every effect of the kernel, and there is one;
+    - no back edge repeats it ({!Postrange.in_backedges}). *)
+
 val split : Ops.t -> Ops.t
-(** [split sink] is the lowered kernel [sink] whose loop that can run in blocks
+(** [split sink] is the lowered kernel [sink] whose loop that can ({!can_split})
     runs the iterations of one block, recorded in {!Ops.kernel_info.split}: of
     the loops that can, the one of most trips up to 32, the blocks that fill a
     host; of those, the one that gives the most blocks whose stores share no
     cache line of 128 bytes, its trips times the fraction of a line by which
     every store to memory moves at a trip, a store whose step is no constant
     moving a whole line; of those, the one of most trips, the first in
-    {!Ops.toposort}'s order. It is [sink] if no loop can. A loop can run in
-    blocks if:
-    - it is an output loop no optimisation claimed ({!Ops.Axis_type.Weak}), of
-      at least two iterations, whose bound the launch computes
-      ({!Ops.known_at_launch});
-    - every store to memory, call and code runs in it ({!Postrange.misses}),
-      since each block runs every effect of the kernel;
-    - no back edge repeats it ({!Postrange.in_backedges}). *)
+    {!Ops.toposort}'s order. It is [sink] if no loop can. *)
 
 val bounds : names:string list -> int -> Dtype.t -> Dtype.value -> Ops.t * Ops.t
 (** [bounds ~names slot dt n] is the parameters of a block's first iteration, in

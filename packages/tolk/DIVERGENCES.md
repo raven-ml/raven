@@ -12224,22 +12224,26 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a copy takes four
   registers a trip`.
 
-## D576. Where tolk fills vector registers, loops inside a kernel that only store take vectors
+## D576. Where tolk fills vector registers, loops that only store take vectors
 
-- **tinygrad:** no counterpart: a range that is none of a kernel's axes stays a
-  serial loop, which the compiler makes vectors of.
+- **tinygrad:** no counterpart: a kernel's optimisations give lanes to one of
+  its loops, and none to a range that is no axis of it. The compiler makes
+  vectors of the others.
 - **tolk:** `Store_lanes`.
-- **Differs:** a loop of a constant number of trips that stores consecutive elements
-  it computes from elements loaded the same way, from other buffers or the place
+- **Differs:** a loop whose trips threads cannot share, of a constant number of
+  trips that stores consecutive elements, of one buffer or of several, computed
+  from elements loaded the same way, from buffers it does not store or the place
   it writes, takes a register's lanes a trip, and the trips left over a loop of
   their own.
 - **Reason:** (d): nothing makes vectors after selection. An attention that fills and
   copies its 64 outputs so took 8.5 times Clang's time, and a loop of lanes copies
-  its carries so each trip. `x86/loop_of_rows` in `bench/bench_tolk.ml` measures
-  it.
-- **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a loop that only
-  stores takes vectors`; the Selection suite, the kernels named `loops of rows
-  of …`.
+  its carries so each trip. A solver's step over lanes that stop apart is several
+  such loops, of which one took lanes: 9.3 times Clang's time, and 1.07 with each.
+  `x86/loop_of_rows` and `lanes/heun-64` in `bench/bench_tolk.ml` measure it.
+- **Pinned by:** the Store_lanes suite; the X86, Arm64 and Riscv64 selection
+  suites, `a loop that only stores takes vectors`; the Selection suite, the
+  kernels named `loops of rows of …` and `a loop writes what its trips do in
+  turn`.
 
 ## D577. In a kernel, nothing waits on what a store that writes nothing read
 

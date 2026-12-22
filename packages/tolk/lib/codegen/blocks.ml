@@ -71,41 +71,44 @@ let greatest f = function
       let most = List.fold_left (fun n (m, _) -> max n m) min_int measured in
       List.filter_map (fun (m, x) -> if m = most then Some x else None) measured
 
-(* The loop of the kernel of nodes [all] that runs in blocks, if any. A weak
-   loop's steps are independent, so a block computes what the whole loop would
-   for its iterations. A serial loop ({!Axis_type.Loop}), whose iterations may
-   read each other's writes, never qualifies, nor does a loop a back edge
+(* A weak loop's steps are independent, so a block computes what the whole loop
+   would for its iterations. A serial loop ({!Axis_type.Loop}), whose iterations
+   may read each other's writes, never qualifies, nor does a loop a back edge
    repeats: each block would repeat it apart, around a condition another block
-   writes.
-
-   Of the loops that qualify, the one that runs in blocks fills the most of a
-   host, its trips up to [fill]; of those that fill as much, the one that gives
-   the most blocks whose stores share no cache line: its trips times the
-   fraction of a [line] by which every store moves at a trip, a store of no
-   constant step moving a whole line. Blocks that share a line contend for it,
-   and where the loop runs along what they load, each block reads that
-   fraction of each line: a loop of 64 trips over consecutive float32 values
-   gives 2 such blocks, a loop of 56 trips over rows of them 56. Of loops
-   that give as many, the longest runs. *)
-let block_loop all =
+   writes. *)
+let can_split all =
   let effects = List.filter is_effect all in
-  let stores = List.filter (is Op.Store) effects in
+  let repeated = Postrange.in_backedges all in
+  fun r ->
+    is Op.Range r
+    && axis_type r = Axis_type.Weak
+    && known_at_launch r
+    && trips r >= 2
+    && effects <> []
+    && (not (List.exists (Postrange.misses r) effects))
+    && not (List.memq r repeated)
+
+(* The loop of the kernel of nodes [all] that runs in blocks, if any.
+
+   Of the loops that can, the one that runs in blocks fills the most of a host,
+   its trips up to [fill]; of those that fill as much, the one that gives the
+   most blocks whose stores share no cache line: its trips times the fraction of
+   a [line] by which every store moves at a trip, a store of no constant step
+   moving a whole line. Blocks that share a line contend for it, and where the
+   loop runs along what they load, each block reads that fraction of each line:
+   a loop of 64 trips over consecutive float32 values gives 2 such blocks, a
+   loop of 56 trips over rows of them 56. Of loops that give as many, the
+   longest runs. *)
+let block_loop all =
+  let writes u = is_effect u && is Op.Store u in
+  let stores = List.filter writes all in
   let ranges = List.filter (is Op.Range) all in
   let apart r =
     let steps = List.filter_map (step ranges r) stores in
     trips r * List.fold_left min line steps
   in
-  let repeated = Postrange.in_backedges all in
-  let qualifies r =
-    is Op.Range r
-    && axis_type r = Axis_type.Weak
-    && known_at_launch r
-    && trips r >= 2
-    && (not (List.exists (Postrange.misses r) effects))
-    && not (List.memq r repeated)
-  in
   let filled r = min (trips r) fill in
-  let loops = if List.is_empty effects then [] else List.filter qualifies all in
+  let loops = List.filter (can_split all) all in
   List.nth_opt (loops |> greatest filled |> greatest apart |> greatest trips) 0
 
 let bounds ~names slot dt n =

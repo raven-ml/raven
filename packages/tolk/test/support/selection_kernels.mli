@@ -162,9 +162,18 @@ val spaced_rows : Dtype.t -> int -> kernel
 val copied : Dtype.t -> int -> kernel
 (** [copied dt n] is the copy of the [n] elements of a buffer. *)
 
-val loops_of_rows : Dtype.t -> int -> kernel
-(** [loops_of_rows dt n] copies each of 3 rows of [n] elements, plus one, by a
-    loop of the kernel's own. *)
+val loops_of_rows : ?ends:int -> Dtype.t -> int -> kernel
+(** [loops_of_rows ~ends dt n] copies each of 3 rows of [n] elements, plus one,
+    by a loop of the kernel's own, which an end of its own closes, or the rows'
+    if [ends] is [1] (defaults to [2]). *)
+
+val stored_twice : Dtype.t -> int -> kernel
+(** [stored_twice dt n] stores two elements a trip, the second of which the next
+    trip stores over. *)
+
+val two_widths : int -> kernel
+(** [two_widths n] stores [n] bytes and [n] {!Tolk.Dtype.Int64}, one more than
+    others, by one loop. *)
 
 val greatest_of_rows : int -> kernel
 (** [greatest_of_rows n] is the greatest integer of each of [n] rows, which a
@@ -204,6 +213,11 @@ val ordered_floats : kernel list
 
 val chosen : kernel list
 (** [chosen] is such kernels of lengths beside the multiples of a vector's. *)
+
+val in_order : kernel list
+(** [in_order] is loops of which a trip reads or stores what another trip
+    stores, or that store two buffers or read their own sum. They write what
+    {!Interpreter.run} computes. *)
 
 val countings : (string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list) list
 (** [countings] is loops that add one to the buffer 0 while a comparison holds
