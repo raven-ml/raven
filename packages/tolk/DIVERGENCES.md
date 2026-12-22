@@ -12466,6 +12466,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Arm64 selection suites, `selections share a condition, and one alone selects
   in turn`.
 
+## D656. Where instructions are selected, a vector is read from lanes computed anyway
+
+- **tinygrad:** `codegen/__init__.py` `do_devectorize`, which computes each lane
+  apart, and so once.
+- **tolk:** `Vectors.stack_lanes`, once types are settled.
+- **Differs:** an address reads the lanes of vectors computed apart (D141), and
+  what else reads them reads the vector. Where the chain of operations that ends
+  in the vector is longer than the vector has lanes, the vector is the stack of
+  those lanes, and the chain is computed once. Lanes that only the place of a
+  gated access reads do not count, where the place runs over a range that its
+  gate does not: a branch may then compute them only where the gate opens.
+- **Reason:** (d): a compiler finds the lanes itself. Each round of a binary
+  search gives the next one's address, and was computed twice.
+  `x86/binary_search` in `bench/bench_tolk.ml` measures it: 1.4 times as long.
+- **Pinned by:** the X86 selection suite, `the rounds of a search are computed
+  once` and `lanes read only in a branch are computed there`; the Selection
+  suite, the kernels named `places of`.
+
 ## D651. A test that a constant divides an index compares two parts of it
 
 - **tinygrad:** `uop/divandmod.py` and `uop/symbolic.py`, which compute the

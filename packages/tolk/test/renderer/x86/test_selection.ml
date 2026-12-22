@@ -37,6 +37,18 @@ let selects_nothing k =
     (fun s -> not (contains "blend" s))
     (listing (compile k.sink))
 
+(* No address reads the last round's place: it alone is a vector's, of two
+   registers. *)
+let selects_a_round k =
+  let is_selection = contains "blend" in
+  equal ~msg:"selections of vectors" int 2
+    (List.length (List.filter is_selection (lines (listing (compile k.sink)))))
+
+let computes_codes_in_vectors k =
+  satisfies ~claim:"computes on vectors what every row stores" string
+    (contains "vpxor   ymm")
+    (listing (compile k.sink))
+
 let keeps_masks_in_vectors k =
   satisfies ~claim:"moves no mask through a general register" string
     (fun s -> not (contains "neg " s || contains "vpextrd" s))
@@ -154,6 +166,14 @@ let () =
            ~id:(fun k -> k.name)
            [ statuses Int32 32; statuses Int64 32 ]
            selects_nothing;
+         cases "the rounds of a search are computed once"
+           ~id:(fun k -> k.name)
+           [ searched Int64 32; searched Float64 32 ]
+           selects_a_round;
+         cases "lanes read only in a branch are computed there"
+           ~id:(fun k -> k.name)
+           [ coded_where_flagged 5 ]
+           computes_codes_in_vectors;
          cases "a scalar's comparisons choose where they are computed"
            ~id:(fun k -> k.name)
            [ greatest_of_rows 3; greatest_of_rows 4 ]

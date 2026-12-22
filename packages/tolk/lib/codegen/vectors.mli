@@ -87,3 +87,14 @@ val masks : Ops.t -> Ops.t
     the terms in every lane plus a vector of the constants. Where the whole
     stack is not one, its halves are looked at in turn, down to 4 lanes. A stack
     holding a comparison that a gate reads too is left as it is. *)
+
+val stack_lanes : Ops.t -> Ops.t
+(** [stack_lanes sink] is the kernel [sink] with each vector that ends a chain
+    of operations the kernel computes lane by lane anyway, as {!index} does for
+    an address, replaced by the stack of those lanes, where the chain has more
+    operations than the vector has lanes: putting a vector together takes a move
+    for each lane, and computing the chain again an operation for each link.
+
+    A lane is computed anyway unless only the place of a gated access reads it
+    and the place runs over a range that its gate does not: the gate may then
+    become a branch, and the lane is computed only where it opens. *)

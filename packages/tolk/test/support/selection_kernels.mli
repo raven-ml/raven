@@ -164,6 +164,15 @@ val statuses : Dtype.t -> int -> kernel
 (** [statuses dt n] is which of [n] statuses are still [-1] once one is [0]
     where a first flag is set and [4] where a second is. *)
 
+val searched : Dtype.t -> int -> kernel
+(** [searched dt n] is the places of [n] keys in a sorted table of 32 elements,
+    each found by halving the table five times. *)
+
+val coded_where_flagged : int -> kernel
+(** [coded_where_flagged rows] is 32 numbers a row, each made of an element by
+    24 operations, and, in the rows whose flag is set, the elements of a table
+    at the places they give. *)
+
 val selected_by_two : readers:int -> Dtype.t -> kernel
 (** [selected_by_two ~readers dt] is the sum of [readers] selections by one
     condition, that a float64 is below 3 and a [dt] below 5. *)

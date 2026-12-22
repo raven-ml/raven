@@ -1675,6 +1675,46 @@ let statuses dt n =
     sizes = [ (1, Uint8, n); (2, Uint8, n); (3, dt, n) ];
   }
 
+(* Each element's code is stored, and gives the place of an element of a table
+   that a row reads where its flag is set. *)
+let coded_where_flagged rows =
+  let i = range rows and j = range ~axis:1 32 in
+  let cell = Ops.O.((i * int 32) + j) in
+  let mix code k =
+    if k mod 2 = 0 then Ops.add code (like code ((k * 37) + 1))
+    else Ops.alu code Xor [ like code ((k * 91) + 5) ]
+  in
+  let x = at (buffer 1 (rows * 32) Int32) cell in
+  let code = List.fold_left mix x (List.init 24 Fun.id) in
+  let flag = at (buffer 2 rows Uint8) i in
+  let place = Ops.cast (Ops.bitwise_and code (like code 63)) Weak_int in
+  let set = Ops.ne flag (like flag 0) in
+  let entry = at (buffer 3 64 Int32) (Shape.valid place set) in
+  {
+    name = Format.asprintf "%d rows of codes, looked up by a flag" rows;
+    sink =
+      unoptimized "coded_where_flagged"
+        [
+          Ops.end_
+            (Ops.group
+               [
+                 Ops.store (at (buffer 0 (rows * 32) Int32) cell) code;
+                 Ops.store
+                   (at (buffer 4 (rows * 32) Int32) (Shape.valid cell set))
+                   entry;
+               ])
+            [ i; j ];
+        ];
+    sizes =
+      [
+        (0, Int32, rows * 32);
+        (1, Int32, rows * 32);
+        (2, Uint8, rows);
+        (3, Int32, 64);
+        (4, Int32, rows * 32);
+      ];
+  }
+
 (* One condition, of a float and a number of [dt], by which [readers] selections
    choose. *)
 let selected_by_two ~readers dt =
@@ -1695,6 +1735,27 @@ let selected_by_two ~readers dt =
     sizes =
       (1, Float64, 24) :: (2, dt, 24)
       :: List.init (readers + 1) (fun k -> (3 + k, Dtype.Int64, 24));
+  }
+
+(* Each round adds its step to a place where the last of the elements it steps
+   over is below the key, so no place passes the table. *)
+let searched dt n =
+  let i = range n in
+  let key = at (buffer 1 n dt) i in
+  let round place step =
+    let last = Ops.add place (like place (step - 1)) in
+    let x = at (buffer 2 32 dt) (Ops.cast last Weak_int) in
+    Ops.where (Ops.lt x key) (Ops.add place (like place step)) place
+  in
+  let place =
+    List.fold_left round (Ops.int ~dtype:Int64 0) [ 16; 8; 4; 2; 1 ]
+  in
+  {
+    name = Format.asprintf "%d places of %a" n Dtype.pp dt;
+    sink =
+      unoptimized "searched"
+        [ Ops.end_ (Ops.store (at (buffer 0 n Int64) i) place) [ i ] ];
+    sizes = [ (1, dt, n); (2, dt, 32) ];
   }
 
 (* Kernels whose stores read what they write, or of which lanes fold away. *)
@@ -1968,7 +2029,8 @@ let folded =
       [ 2; 5; 9; 17; 33 ]
 
 let chosen =
-  selected_by_two ~readers:1 Int64
+  coded_where_flagged 5 :: searched Int64 32 :: searched Float64 35
+  :: selected_by_two ~readers:1 Int64
   :: selected_by_two ~readers:4 Float64
   :: statuses Int32 33 :: statuses Int64 33 :: total ~n:300 Add Float32
   :: total ~n:1300 Add Float64 :: spaced_rows Float32 32 :: spaced_rows Int32 6
