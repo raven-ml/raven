@@ -144,8 +144,9 @@ val pm_select_max : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_select_max] rewrites [max a b] to [where (a < b) b a], and the
     complement of the greatest of two integers' complements to the least of
     them, [where (b < a) b a]: the forms instructions for a maximum and a
-    minimum are selected from ({!Selection.val-extremum}). Run it top down: a
-    complement must be met before the maximum under it.
+    minimum are selected from ({!Selection.val-extremum}). A complement whose
+    lanes are its constants' alone stays. Run it top down: a complement must be
+    met before the maximum under it.
 
     A rewrite of comparisons takes such a selection apart, and computes twice
     one whose value something else reads. So it runs after them. *)

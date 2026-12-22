@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `MACHINE_CODE=1`, a kernel that takes the least of a vector and one
+  constant compiles, where it was refused. So do, on x86-64, a selection of
+  constants by an integer and a float comparison joined, and a lane of floats'
+  bits at a loaded place.
 - With `GPU_RENDERERS=AMD`, `Rune.jit` compiles for AMD's RDNA4 GPUs (`gfx1200`,
   `gfx1201`) without AMD's compiler: `tolk` writes their machine code itself, as
   for a target that names the renderer (`AMD:AMD:gfx1201`). It is off by

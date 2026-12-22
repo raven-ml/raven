@@ -1616,6 +1616,53 @@ let changed_by_two_files n =
     sizes = [ (1, Int32, n); (2, Float32, n) ];
   }
 
+(* The least of each element of two registers and the number of its register, as
+   a kernel says it: the complement of the greatest of their complements. The
+   lanes of each register have one constant. *)
+let least_by_register dt =
+  let n = 2 * held dt in
+  let i = range n in
+  let x = at (buffer 1 n dt) i in
+  let complement x = Ops.alu x Xor [ like x (-1) ] in
+  let number = Ops.cast (Ops.alu i Truncdiv [ Ops.int (held dt) ]) dt in
+  let least = complement (Ops.alu (complement x) Max [ complement number ]) in
+  {
+    name = Format.asprintf "the least of %a and their register's" Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 0 n ]
+        "least_by_register"
+        [ Ops.end_ (Ops.store (at (buffer 0 n dt) i) least) [ i ] ];
+    sizes = [ (1, dt, n) ];
+  }
+
+(* The least of a row's element and a number that is -1 at each column, found
+   once the kernel has lanes: a column is no NaN. *)
+let least_of_rows dt =
+  let rows = 2 and columns = held dt in
+  let i = range rows and j = range ~axis:1 columns in
+  let place = Ops.O.((i * Ops.int columns) + j) in
+  let complement x = Ops.alu x Xor [ like x (-1) ] in
+  let column = Ops.cast j Float64 in
+  let int n = Ops.const ~dtype:dt (of_int dt n :> Dtype.const) in
+  let zero = Ops.where (Ops.alu column Cmpne [ column ]) (int 1) (int 0) in
+  let most = Ops.alu zero Max [ complement (at (buffer 1 rows dt) i) ] in
+  {
+    name = Format.asprintf "the least of rows of %a and -1" Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 1 columns ]
+        "least_of_rows"
+        [
+          Ops.end_
+            (Ops.store
+               (at (buffer 0 (rows * columns) dt) place)
+               (complement most))
+            [ i; j ];
+        ];
+    sizes = [ (1, dt, rows) ];
+  }
+
 (* A lane of the bits of 8 floats, at a place loaded as the kernel runs, with
    some of them changed. *)
 let changed_at_a_loaded_place =
@@ -1741,6 +1788,8 @@ let kernels =
         by_comparisons ~of_:(Fun.const 2) Int64 Int16 [ First 1; Second 1 ];
       ];
       [ changed_by_two_files 9; changed_at_a_loaded_place ];
+      List.map least_by_register Dtype.[ Int32; Uint32; Int64; Uint64 ];
+      List.map least_of_rows Dtype.[ Int32; Int64 ];
     ]
 
 (* Kernels whose lanes {!Heuristic} chooses. *)

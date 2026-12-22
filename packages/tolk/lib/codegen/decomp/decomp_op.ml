@@ -614,7 +614,7 @@ let rec complement ?(left = 3) u =
   let is_ones c = Dtype.Value.(vmin c = ones) in
   match (constant u, op u, src u) with
   | Some c, _, _ ->
-      Some (const_like u (Dtype.Value.(ones - vmin c) :> Dtype.const))
+      Some (const ~dtype:dt (Dtype.Value.(ones - vmin c) :> Dtype.const))
   | _, Op.Xor, [ x; y ] when Option.fold (constant y) ~none:false ~some:is_ones
     ->
       Some x
@@ -633,16 +633,15 @@ let rec complement ?(left = 3) u =
       Option.map (fun x -> cast x dt) (complement x)
   | _ -> None
 
-(* The complement of one of [ops] as what it complements twice. *)
-let of_complements ops =
-  let x = Upat.op Op.Xor ~name:"x" ~src:[ Upat.v ~op:ops (); Upat.var "y" ] in
-  Pattern_matcher.rule x (fun m ->
-      let x = m "x" in
-      let a = nth x 0 in
-      match complement x with
-      | Some y when y == a && is_int x ->
-          Option.map (in_shape_of x) (complement a)
-      | _ -> None)
+let complement_of ops =
+  Upat.op Op.Xor ~name:"u" ~src:[ Upat.v ~op:ops (); Upat.wild ]
+
+(* The complement [u] of an integer as what it complements twice. *)
+let complemented_twice u =
+  let a = nth u 0 in
+  match complement u with
+  | Some y when y == a && is_int u -> complement a
+  | _ -> None
 
 (* A division by a power of two is the product by its reciprocal, where that is
    a float of the type: both round one number. *)
@@ -760,7 +759,15 @@ let on_choice x =
 let pm_select_max =
   Pattern_matcher.v (fun () ->
       [
-        of_complements (Op.Set.of_list [ Op.Max ]);
+        (* One whose lanes were its constants' alone stays: nothing after these
+           rules reads a scalar expanded to lanes. *)
+        rule
+          (complement_of (Op.Set.of_list [ Op.Max ]))
+          (fun m ->
+            let u = m "u" in
+            match complemented_twice u with
+            | Some x as least when equal_shape (shape x) (shape u) -> least
+            | _ -> None);
         rule
           (Upat.op Op.Max ~src:[ Upat.var "a"; Upat.var "b" ])
           (fun m -> Some (greatest (m "a") (m "b")));
@@ -797,7 +804,9 @@ let uncompiled_patterns =
   let rule p f = rule p (fun m -> Option.map (in_shape_of (m "u")) (f m)) in
   Pattern_matcher.v (fun () ->
       [
-        of_complements (Op.Set.of_list [ Op.Where; Op.Cast ]);
+        rule
+          (complement_of (Op.Set.of_list [ Op.Where; Op.Cast ]))
+          (fun m -> complemented_twice (m "u"));
         rule (Upat.op Op.Max ~name:"u") (fun m -> repeated_max (m "u"));
         rule
           (Upat.op Op.Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
