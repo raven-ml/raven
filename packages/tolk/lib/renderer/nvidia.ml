@@ -1483,6 +1483,7 @@ module Make () : S = struct
   let one_alone = 0x3c
   let alike = 0xc3
   let second_alone = 0x0c
+  let not_first = 0x0f
   let chosen = 0xca
   let logic dt table a (s, b) = ins dt (of_width s lop3) [ a; b; rz; imm table ]
 
@@ -1984,13 +1985,16 @@ module Make () : S = struct
       let srcs = [ general (nth u 0); general (nth u 1); holds; imm table ] in
       Some (ins Dtype.Bool plop3 srcs)
     in
-    match Ops.op u with
-    | Op.And | Op.Mul -> pair both
-    | Op.Or | Op.Add -> pair either
-    | Op.Xor | Op.Cmpne -> pair one_alone
-    | Op.Cmpeq -> pair alike
-    | Op.Cmplt -> pair second_alone
-    | _ -> None
+    match (Selection.inverted u, Ops.op u) with
+    | Some x, _ ->
+        let srcs = [ general x; holds; holds; imm not_first ] in
+        Some (ins Dtype.Bool plop3 srcs)
+    | None, (Op.And | Op.Mul) -> pair both
+    | None, (Op.Or | Op.Add) -> pair either
+    | None, (Op.Xor | Op.Cmpne) -> pair one_alone
+    | None, Op.Cmpeq -> pair alike
+    | None, Op.Cmplt -> pair second_alone
+    | None, _ -> None
 
   (* Floats *)
 
@@ -2097,22 +2101,43 @@ module Make () : S = struct
 
   (* Comparisons *)
 
-  (* The number of a comparison. That of floats that are not equal holds for a
+  (* A comparison of [a] and [b], of type [dt], by its number. *)
+  type comparison = { dt : Dtype.t; a : Ops.t; b : Ops.t; number : int }
+
+  (* The comparison of numbers that the boolean [u] is, if it is one. The number
+     of an opposite is the other bits, and that of floats then holds for a
      NaN. *)
-  let comparison ~of_floats = function
-    | Op.Cmplt -> 1
-    | Op.Cmpeq -> 2
-    | _ -> if of_floats then 13 else differ
+  let rec comparison u =
+    let of_sides dt a b number =
+      let wide x = Ops.cast x Dtype.Float32 in
+      if Dtype.equal dt Bfloat16 then
+        { dt = Float32; a = wide a; b = wide b; number }
+      else { dt; a; b; number }
+    in
+    match (Selection.at_most u, Selection.inverted u) with
+    | Some (a, b), _ -> Some (of_sides (Selection.compared (nth u 0)) a b 3)
+    | None, Some c ->
+        let opposite c =
+          let every = if Dtype.is_float c.dt then 15 else 7 in
+          { c with number = c.number lxor every }
+        in
+        Option.map opposite (comparison c)
+    | None, None when Selection.compares u ->
+        let dt = Selection.compared u in
+        let number =
+          match Ops.op u with
+          | Op.Cmplt -> 1
+          | Op.Cmpeq -> 2
+          | _ -> if Dtype.is_float dt then 13 else differ
+        in
+        if Dtype.is_bool dt then None
+        else Some (of_sides dt (nth u 0) (nth u 1) number)
+    | None, None -> None
 
-  let how u =
-    let of_floats = Dtype.is_float (Selection.compared u) in
-    imm (comparison ~of_floats (Ops.op u))
-
-  (* What compares the sides of [u] in 32 bits: its row alone, its row joined to
-     a boolean, and the sides. *)
-  let in_32_bits u =
-    let a = nth u 0 and b = nth u 1 in
-    match Selection.compared u with
+  (* What compares in 32 bits: its row alone, its row joined to a boolean, and
+     the sides. *)
+  let in_32_bits { dt; a; b; _ } =
+    match dt with
     | Dtype.Float32 ->
         let s, b = source b in
         let joined join = of_width (join, s) fsetp_joined in
@@ -2127,54 +2152,45 @@ module Make () : S = struct
         Some (of_width (signed dt, s) isetp, joined, [ extended a; b ])
     | _ -> None
 
-  (* The comparison [u], or the one of number [cmp] of the same sides. *)
-  let compared ?cmp u =
-    let a = nth u 0 and b = nth u 1 in
-    let dt = Selection.compared u in
-    let cmp = Option.value cmp ~default:(how u) in
-    let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ cmp ])) in
-    match dt with
-    | Dtype.Bool -> on_booleans u
-    | Float64 ->
-        let s, b = source64 b in
-        of_ (of_width s dsetp) [ general a; b ]
-    | Float16 -> of_ hsetp2 [ general a; general b ]
-    | Bfloat16 ->
-        let wide x = Ops.cast x Dtype.Float32 in
-        Some (Ops.alu (wide a) (Ops.op u) [ wide b ])
-    | _ when bits dt = 64 ->
-        let al, ah = halves a and (sl, bl), (sh, bh) = half_sources b in
-        let low = ins Dtype.Bool (of_width (false, sl) isetp) [ al; bl; cmp ] in
-        of_ (of_width (signed dt, sh) isetp_ex) [ ah; bh; low ]
-    | _ -> Option.bind (in_32_bits u) (fun (row, _, sides) -> of_ row sides)
-
-  (* [a <= b] of floats, which a kernel has no one comparison for. *)
-  let at_most u =
-    let compared (a, b) =
-      let is_bf16 = Dtype.equal (Selection.compared (Ops.lt a b)) Bfloat16 in
-      let wide x = if is_bf16 then Ops.cast x Dtype.Float32 else x in
-      compared ~cmp:(imm 3) (Ops.lt (wide a) (wide b))
+  let compared u =
+    let by ({ dt; a; b; number } as c) =
+      let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ imm number ])) in
+      match dt with
+      | Dtype.Float64 ->
+          let s, b = source64 b in
+          of_ (of_width s dsetp) [ general a; b ]
+      | Float16 -> of_ hsetp2 [ general a; general b ]
+      | _ when bits dt = 64 ->
+          let al, ah = halves a and (sl, bl), (sh, bh) = half_sources b in
+          let low = of_width (false, sl) isetp in
+          let low = ins Dtype.Bool low [ al; bl; imm number ] in
+          of_ (of_width (signed dt, sh) isetp_ex) [ ah; bh; low ]
+      | _ -> Option.bind (in_32_bits c) (fun (row, _, sides) -> of_ row sides)
     in
-    Option.bind (Selection.at_most u) compared
+    Option.bind (comparison u) by
 
   (* Both or either of two booleans, by the compare that computes one of them
      where there is one. *)
   let joined u =
-    let join =
-      match Ops.op u with
-      | Op.And | Op.Mul -> Some Op.And
-      | Op.Or | Op.Add -> Some Op.Or
-      | _ -> None
+    let onto join other c =
+      let by c =
+        let of_ (_, joined, sides) =
+          let srcs = sides @ [ general other; imm c.number ] in
+          ins Dtype.Bool (joined join) srcs
+        in
+        Option.map of_ (in_32_bits c)
+      in
+      Option.bind (comparison c) by
     in
-    let onto other c =
-      match (join, if compares c then in_32_bits c else None) with
-      | Some join, Some (_, joined, sides) ->
-          Some (ins Dtype.Bool (joined join) (sides @ [ general other; how c ]))
-      | _ -> None
+    let by join =
+      match onto join (nth u 0) (nth u 1) with
+      | Some _ as joined -> joined
+      | None -> onto join (nth u 1) (nth u 0)
     in
-    match onto (nth u 0) (nth u 1) with
-    | Some _ as joined -> joined
-    | None -> onto (nth u 1) (nth u 0)
+    match Ops.op u with
+    | Op.And | Op.Mul -> by Op.And
+    | Op.Or | Op.Add -> by Op.Or
+    | _ -> None
 
   let selected u =
     let dt = dtype u in
@@ -2225,10 +2241,9 @@ module Make () : S = struct
         Some (packed dt (List.map general xs))
     | _ when lanes u > 1 -> None
     | Op.Cast -> Some (converted u)
-    | Op.Cmplt | Op.Cmpeq | Op.Cmpne -> compared u
     | Op.Where -> Some (selected u)
     | _ when Dtype.is_bool dt ->
-        List.find_map (fun by -> by u) [ at_most; joined; on_booleans ]
+        List.find_map (fun by -> by u) [ compared; joined; on_booleans ]
     | _ when Dtype.is_float dt -> on_float u
     | _ when bits dt = 64 -> on_integers64 u
     | _ -> on_integers u

@@ -45,21 +45,41 @@ let lists =
         [ 1; 300 ] (fun held -> is_checked (leaving ~threads:8 ~held));
     ]
 
-let is_float_comparison line =
-  List.exists (fun name -> contains name line) [ "fsetp"; "dsetp"; "hsetp2" ]
-
+(* The predicate that [test] makes of two elements of a type, and the
+   instructions it takes: one, or one for each half of 64 bits, and none that
+   computes on predicates. *)
 let comparisons =
-  cases "a float at most another takes one comparison"
-    ~id:(Format.asprintf "%a" Dtype.pp)
-    Dtype.[ Float16; Bfloat16; Float32; Float64 ]
-    (fun dt ->
-      let x = Ops.load (at (buffer 1 1 dt) (Ops.int 0)) [] in
-      let y = Ops.load (at (buffer 2 1 dt) (Ops.int 0)) [] in
-      let is_at_most = Ops.bitwise_or (Ops.lt x y) (Ops.eq x y) in
+  let is_compare line =
+    List.exists
+      (fun name -> contains name line)
+      [ "isetp"; "fsetp"; "dsetp"; "hsetp2" ]
+  in
+  let less = ("less", Ops.lt) and equal_to = ("equal", Ops.eq) in
+  let at_most =
+    ("at most", fun x y -> Ops.bitwise_or (Ops.lt x y) (Ops.eq x y))
+  in
+  let opposite (name, test) =
+    ("not " ^ name, fun x y -> Ops.logical_not (test x y))
+  in
+  let on tests dts =
+    List.concat_map (fun t -> List.map (fun dt -> (t, dt)) dts) tests
+  in
+  let ints = Dtype.[ Int8; Int32; Uint32; Int64; Uint64 ] in
+  let floats = Dtype.[ Float16; Bfloat16; Float32; Float64 ] in
+  let plain = [ less; equal_to ] in
+  cases "a comparison takes one instruction, as its opposite does"
+    ~id:(fun ((name, _), dt) -> Format.asprintf "%s, of %a" name Dtype.pp dt)
+    (on (plain @ List.map opposite plain) (ints @ floats)
+    @ on [ at_most; opposite at_most ] floats)
+    (fun ((_, test), dt) ->
+      let load slot = Ops.load (at (buffer slot 1 dt) (Ops.int 0)) [] in
       let out = at (buffer 0 1 Dtype.Bool) (Ops.int 0) in
-      let k = sink "at_most" [ Ops.store out is_at_most ] in
+      let k = sink "compared" [ Ops.store out (test (load 1) (load 2)) ] in
       let listed = lines (listing (compile (Lazy.force renderer) k)) in
-      equal int 1 (List.length (List.filter is_float_comparison listed)))
+      let count has = List.length (List.filter has listed) in
+      let is_long = Dtype.is_int dt && Dtype.bitsize dt = 64 in
+      equal int (if is_long then 2 else 1) (count is_compare);
+      equal int 0 (count (contains "plop3")))
 
 let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
 

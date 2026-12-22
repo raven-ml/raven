@@ -323,6 +323,11 @@ let orders =
     ("at most or a NaN", fun a b -> Ops.bitwise_or (at_most a b) (is_nan b));
     ( "less and different",
       fun a b -> Ops.bitwise_and (Ops.lt a b) (Ops.ne b (like b 1)) );
+    ( "not less and different",
+      fun a b ->
+        Ops.bitwise_and (Ops.logical_not (Ops.lt a b)) (Ops.ne b (like b 1)) );
+    ( "at most and different",
+      fun a b -> Ops.bitwise_and (at_most a b) (Ops.ne b (like b 1)) );
     ( "neither less nor equal to 1",
       fun a b ->
         Ops.logical_not (Ops.bitwise_or (Ops.lt a b) (Ops.eq a (like a 1))) );
