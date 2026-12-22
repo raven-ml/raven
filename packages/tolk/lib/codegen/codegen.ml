@@ -795,7 +795,8 @@ let decomposed (ren : Renderer.t) sink =
     |> List.filter (fun o -> not (Op.equal o Op.Mulacc))
     |> ops
   in
-  (* A target with seeds has these two from [Exact]. *)
+  (* A target with seeds has these two from [Exact], and its integer quotients,
+     which no decomposition asks for. *)
   let supported_ops =
     if Option.is_none ren.seeds then supported_ops
     else Op.Set.union supported_ops (ops [ Op.Fdiv; Op.Sqrt ])

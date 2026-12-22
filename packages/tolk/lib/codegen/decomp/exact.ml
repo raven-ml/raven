@@ -247,7 +247,8 @@ let unsigned_quotient (seeds : Renderer.seeds) a b =
   let w = Dtype.bitsize dt in
   let z =
     if is_literal b then
-      let d = Dtype.Value.to_z (vmin b) in
+      (* A quotient by 0 may be any integer: that by 1. *)
+      let d = Bigint.max Bigint.one (Dtype.Value.to_z (vmin b)) in
       cconst dt (`Int Bigint.(pred (shift_left one w) / d))
     else
       let scale = float (raised *. 0x1p-32) in
@@ -358,12 +359,21 @@ let rewrite_integer seeds u =
   let q = integer_quotient seeds a b in
   if is Op.Truncdiv u then q else O.(a - (q * b))
 
+(* A seed is a function of a scalar. *)
+let scalar u =
+  let n = max_numel u in
+  if n = 1 then u
+  else
+    Printf.ksprintf invalid_arg "no seed computes a vector: %s of %d lanes"
+      (Op.name (op u))
+      n
+
 let lower seeds sink =
   let fresh = fresh_numbers sink in
   let rule ops dtype f =
     let op = Op.Set.of_list ops in
     Pattern_matcher.rule (Upat.v ~op ~dtype ~name:"u" ()) (fun m ->
-        Some (f (m "u")))
+        Some (f (scalar (m "u"))))
   in
   let rules =
     Pattern_matcher.v (fun () ->

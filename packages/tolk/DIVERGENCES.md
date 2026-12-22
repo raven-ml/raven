@@ -12570,20 +12570,22 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `codegen/decomp/op.py` and `codegen/decomp/transcendental.py`: a
   target without `FDIV` keeps its reciprocals, and one without `SQRT` takes a
-  root as `xpow(d, 0.5)`.
+  root as `xpow(d, 0.5)`. An integer's `TRUNCDIV` and `TRUNCMOD` are left to the
+  target.
 - **tolk:** `Exact.lower`, which `Codegen` runs for a renderer with
   `Renderer.seeds`.
 - **Differs:** a quotient, a reciprocal and a root are computed from the
   processor's estimates of `1/x` and `1/sqrt x` and from multiply-adds, rounded
   once, subnormals kept. Operands near the ends of the exponent range, and zeros,
-  infinities and NaNs, are computed in a loop of one trip or none. No renderer
-  has seeds yet but those the suite makes, and the C renderers keep their
-  compilers' division.
+  infinities and NaNs, are computed in a loop of one trip or none. An integer
+  quotient is truncated from the estimate of `1/x` in float32 and corrected by
+  its remainder. No renderer has seeds yet but those the suite makes, and the C
+  renderers keep their compilers' division.
 - **Reason:** (e): a GPU has no instruction that rounds a quotient or a root
-  once, and a power is not a root rounded once.
+  once, or that divides integers, and a power is not a root rounded once.
 - **Pinned by:** the Exact suite (`test/codegen/decomp/exact`), against the
-  host's operations: with seeds as wrong as `Renderer.seeds` allows on the host,
-  and with NVIDIA's on CUDA.
+  host's operations, and `Bigint`'s for integers: with seeds as wrong as
+  `Renderer.seeds` allows on the host, and with NVIDIA's on CUDA.
 
 ## D720. AMD's instructions are tolk's own
 

@@ -407,11 +407,17 @@ let dividing dt operands =
     ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
     [ Ops.end_ (Ops.group stores) [ i ] ]
 
-(* [run pairs] divides as [Bigint] does. *)
+(* [run pairs] divides as [Bigint] does, but that the least number by -1, whose
+   quotient [dt] does not hold, is itself. *)
 let divides_integers target dt operands =
   let program =
     fixture (fun () ->
         Codegen.to_program (dividing dt operands) (target.renderer ()))
+  in
+  let least = Dtype.Value.to_z (Dtype.min dt) in
+  let quotient a b =
+    if Bigint.equal a least && Bigint.equal b Bigint.minus_one then a
+    else Bigint.div a b
   in
   fun pairs ->
     let n = Array.length pairs in
@@ -421,7 +427,7 @@ let divides_integers target dt operands =
     in
     let out = target.run (program ()) [ (1, operand fst); (2, operand snd) ] in
     let line i (a, b) =
-      let expected = [ Bigint.div a b; Bigint.rem a b ] in
+      let expected = [ quotient a b; Bigint.rem a b ] in
       let results =
         List.map (fun k -> Dtype.Value.to_z (List.assoc k out).(i)) [ 0; 3 ]
       in
@@ -437,6 +443,7 @@ let integers target dt =
   let open Gen in
   let least = Dtype.Value.to_z (Dtype.min dt)
   and greatest = Dtype.Value.to_z (Dtype.max dt) in
+  let signed = Bigint.sign least < 0 in
   let holds x = Bigint.leq least x && Bigint.leq x greatest in
   let any = map Dtype.Value.to_z (Dtypes.value_of dt) in
   (* An integer of any number of bits. *)
@@ -444,20 +451,16 @@ let integers target dt =
     let+ x = any and+ k = int_range 0 (Dtype.bitsize dt - 1) in
     Bigint.shift_right x k
   in
-  let divisor = such_that (fun b -> not (Bigint.equal b Bigint.zero)) spread in
+  let not_0 = such_that (fun b -> not (Bigint.equal b Bigint.zero)) in
+  let divisor = not_0 spread in
   (* A multiple of the divisor, or a neighbour of one. *)
-  let near_multiple =
-    let+ b = divisor and+ a = spread and+ d = int_range (-1) 1 in
+  let near_multiple dividend divisor =
+    let+ b = divisor and+ a = dividend and+ d = int_range (-1) 1 in
     let near = Bigint.(a - rem a b + of_int d) in
     ((if holds near then near else a), b)
   in
-  let overflows (a, b) =
-    Bigint.equal a least && Bigint.equal b Bigint.minus_one
-  in
   let law name operands pairs =
-    prop name ~count:20
-      (batch (such_that (fun p -> not (overflows p)) pairs))
-      (divides_integers target dt operands)
+    prop name ~count:20 (batch pairs) (divides_integers target dt operands)
   in
   let both load = (load 1, load 2) in
   let constants =
@@ -476,10 +479,83 @@ let integers target dt =
       (map (fun b -> (c, b)) divisor)
   in
   let constants = List.filter holds constants in
+  let least_by_minus_one =
+    let run = divides_integers target dt both in
+    test "the least number by -1 is itself" (fun () ->
+        run [| (least, Bigint.minus_one) |])
+  in
+  (* Operands whose bounds the kernel states: a dividend below 2^17 and a
+     divisor below 2^24 are divided as floats. *)
+  let bounded =
+    let dividend = Bigint.of_int 0x1ffff and divisor = Bigint.of_int 0xffffff in
+    let within limit x =
+      let bound n = Ops.cconst dt (`Int n) in
+      if signed then
+        Ops.(maximum (minimum x (bound limit)) (bound (Bigint.neg limit)))
+      else Ops.O.(x land bound limit)
+    in
+    let operands load = (within dividend (load 1), within divisor (load 2)) in
+    let below limit = map (fun x -> Bigint.rem x limit) spread in
+    law "operands of known bounds" operands
+      (one_of
+         [
+           near_multiple (below dividend) (not_0 (below divisor));
+           near_multiple (below dividend) (not_0 (below dividend));
+           pair (constant dividend) (not_0 (below divisor));
+         ])
+  in
+  let wide = Dtype.bitsize dt > 16 in
   group (Dtype.name dt)
-    (law "any operands" both (pair any divisor)
-    :: law "near a multiple" both near_multiple
-    :: (List.map by_constant constants @ List.map of_constant constants))
+    (List.concat
+       [
+         [
+           law "any operands" both (pair any divisor);
+           law "near a multiple" both (near_multiple spread divisor);
+         ];
+         (if wide then [ bounded ] else []);
+         (if signed then [ least_by_minus_one ] else []);
+         List.map by_constant constants;
+         List.map of_constant constants;
+       ])
+
+(* What no kernel of [Codegen.to_program] gives [Exact.lower]. *)
+let alone =
+  let lower =
+    let named x = Ops.ins ~dtype:(Ops.dtype x) x "seed" [] in
+    Exact.lower { reciprocal = named; reciprocal_sqrt = named }
+  in
+  let by_zero dt =
+    let zero = Ops.cconst dt (`Int Bigint.zero) in
+    let sink = lower (dividing dt (fun load -> (load 1, zero))) in
+    let divides u = Ops.(is Op.Truncdiv u || is Op.Truncmod u) in
+    let left = List.filter divides (Ops.toposort ~calls:Skip sink) in
+    equal (list Uops.uop) [] left
+  in
+  let refuses (dt, op) =
+    let four slot =
+      let buffer = Shape.param ~shape:[ Int 4 ] slot dt in
+      Ops.load (Shape.shrink buffer [ Some (Int 0, Int 4) ]) []
+    in
+    let operands = if op = Op.Sqrt then [] else [ four 2 ] in
+    let sink = Ops.sink [ Ops.alu (four 1) op operands ] in
+    raises_match
+      (Exn.invalid_arg ~sub:(Op.name op ^ " of 4 lanes"))
+      (fun () -> lower sink)
+  in
+  group "lower"
+    [
+      cases "divides by the constant 0" ~id:Dtype.name Dtype.ints by_zero;
+      cases "refuses vectors by name"
+        ~id:(fun (dt, op) -> Op.name op ^ " " ^ Dtype.name dt)
+        Dtype.
+          [
+            (Float32, Op.Fdiv);
+            (Float64, Sqrt);
+            (Int32, Truncdiv);
+            (Int16, Truncmod);
+          ]
+        refuses;
+    ]
 
 (* Quotients of quotients, in and around a loop, in which one result is the next
    one's operand. *)
@@ -570,4 +646,4 @@ let on target =
       group "kernels" (nests target);
     ]
 
-let () = exit (run "Tolk.Exact" (nvidia_double :: List.map on targets))
+let () = exit (run "Tolk.Exact" (nvidia_double :: alone :: List.map on targets))

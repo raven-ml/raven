@@ -216,10 +216,11 @@ type registers = {
 (** The type for a target's vector register file. *)
 
 type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
-(** The type for the estimates from which a processor's quotients and square
-    roots are computed. Each is a function from a scalar [x] of {!Dtype.Float32}
-    or {!Dtype.Float64} to the node that computes it in [x]'s type:
-    [reciprocal x] is [1 / x] and [reciprocal_sqrt x] is [1 / sqrt x].
+(** The type for the estimates from which a processor's quotients, of floats and
+    of integers, and square roots are computed. Each is a function from a scalar
+    [x] of {!Dtype.Float32} or {!Dtype.Float64} to the node that computes it in
+    [x]'s type: [reciprocal x] is [1 / x] and [reciprocal_sqrt x] is
+    [1 / sqrt x].
 
     Where the magnitude of [x] is from [2]{^ [-56]} to below [2]{^ [56]}, or
     from [2]{^ [-480]} to below [2]{^ [480]} in {!Dtype.Float64}, each is within
@@ -378,9 +379,9 @@ type t = private {
           is fixed per target, at the part measured, as [units] is: a part of
           another cache takes the same programs at another speed. *)
   seeds : seeds option;
-      (** The estimates from which code generation computes quotients and square
-          roots, rounded once ({!Exact}), and [None] if the target computes its
-          own. *)
+      (** The estimates from which code generation computes the quotients of
+          floats and of integers, the remainders of integers and the square
+          roots ({!Exact}), and [None] if the target computes its own. *)
   extra_matcher : (unit, Ops.t) Ops.Pattern_matcher.t;
       (** The rewrites the target needs after every other. *)
   launch_members : int;
@@ -539,6 +540,6 @@ val with_isa : Isa.t -> t -> t
     instructions [r] must list ({!t.render}). *)
 
 val with_seeds : name:string -> seeds -> t -> t
-(** [with_seeds ~name s r] is [r] computing quotients and square roots from [s],
-    with [name] added to its name. Other seeds need another [name]: a program is
-    kept under its renderer's name ({!Codegen.program_key}). *)
+(** [with_seeds ~name s r] is [r] with {!t.seeds} [s] and [name] added to its
+    name. Other seeds need another [name]: a program is kept under its
+    renderer's name ({!Codegen.program_key}). *)

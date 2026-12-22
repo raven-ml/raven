@@ -24,10 +24,11 @@
 
 val lower : Renderer.seeds -> Ops.t -> Ops.t
 (** [lower seeds sink] is the kernel [sink] with each {!Op.Fdiv} and {!Op.Sqrt}
-    of scalars, and each {!Op.Truncdiv} and {!Op.Truncmod}, computed from
-    [seeds]. A quotient or a remainder by zero is any integer. A float narrower
-    than a {!Dtype.Float32} is computed in one and rounded from there, which
-    gives the same float as one rounding.
+    and each {!Op.Truncdiv} and {!Op.Truncmod}, of scalars, computed from
+    [seeds]. The least integer divided by [-1] is itself, with the remainder
+    [0]. A quotient or a remainder by [0] is any integer. A float narrower than
+    a {!Dtype.Float32} is computed in one and rounded from there, which gives
+    the same float as one rounding.
 
     It is for a lowered kernel, whose loops are not chained yet
     ({!Linearizer.add_control_flow}) and whose reciprocals are quotients, as
