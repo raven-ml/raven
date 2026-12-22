@@ -1968,7 +1968,7 @@ module Make () : S = struct
     | Some row when row != vmv_whole && List.exists is_lanes row.operands -> (
         let add n = function M _ -> n + 2 | _ -> n + 1 in
         let read = List.fold_left add 0 row.operands in
-        let read = if Isa.regs u = [] || row.tied then read else read - 1 in
+        let read = if row.tied then read else read - Lines.results row u in
         match
           Option.bind (List.nth_opt (Ops.src_without_body u) read) literal
         with

@@ -2268,16 +2268,16 @@ module Make () : S = struct
   let set_executing x = ins ~regs:[ executing ] Dtype.Uint32 scalar_move [ x ]
 
   let allocated u =
-    let narrowed row =
+    let narrowed (row : row) =
       let srcs = Ops.src_without_body u in
-      let results = if Isa.regs u = [] then 0 else 1 in
-      let own = List.length row.Listing.operands - results in
+      let own = List.length row.operands - Lines.results row u in
       match List.drop own srcs with
+      | [] -> None
       | [ mask ] ->
           let u = Ops.replace u ~src:(Ops.body u :: List.take own srcs) in
           let narrow = ins Dtype.Void s_and_saveexec_b32 [ going_on; mask ] in
           Some (u, [ narrow; u; set_executing going_on ])
-      | _ -> None
+      | _ -> refuse row "it waits for more than its gate"
     in
     match row_of u with
     | Some row when row == s_cbranch_execz || row == s_cbranch_execnz ->

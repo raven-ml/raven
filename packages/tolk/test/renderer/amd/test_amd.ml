@@ -221,6 +221,29 @@ let counts_vectors () =
   equal ~msg:"to 7" int 8 (vectors lines);
   equal ~msg:"none" int 0 (vectors [ List.nth lines 2 ])
 
+(* An access waits for the mask of the threads that make it, and nothing
+   else. *)
+let waits_for_its_gate () =
+  let target = Kernel_calls.target_of_string "AMD:AMD:gfx1201" in
+  let isa = Option.get (renderer target).isa in
+  let gate = Isa.reg 4 in
+  let load gates =
+    let row = Encodings.row amd "ds_load_b32 v, v, offset" in
+    let regs = [ Isa.reg (vector 0) ] in
+    Lines.ins ~regs Dtype.Uint32 row (Isa.reg (vector 1) :: Ops.int 0 :: gates)
+  in
+  let lines gates =
+    let u = load gates in
+    Ops.Pattern_matcher.rewrite isa.post_regalloc_matcher (Isa.linear_ctx []) u
+    |> Option.fold ~none:1 ~some:(fun (_, lines) -> List.length lines)
+  in
+  equal ~msg:"with no gate" int 1 (lines []);
+  equal ~msg:"between two lines, with one" int 3 (lines [ gate ]);
+  raises_match
+    (Exn.invalid_arg
+       ~sub:"ds_load_b32 v, v, offset: it waits for more than its gate")
+    (fun () -> lines [ gate; gate ])
+
 let () =
   exit
   @@ run "Amd"
@@ -234,5 +257,7 @@ let () =
              test "name as many vectors as they count" counts_vectors;
            ];
          group "refuses"
-           (Encodings.refusal_tests amd ~jump:"s_cbranch_scc0 label" refusals);
+           (test "an access of two gates" waits_for_its_gate
+           :: Encodings.refusal_tests amd ~jump:"s_cbranch_scc0 label" refusals
+           );
        ]

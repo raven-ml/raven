@@ -172,6 +172,11 @@ val placed :
 
 (** {1:listings Listings} *)
 
+val results : ('operand, 'code) Listing.row -> Ops.t -> int
+(** [results row u] is how many of [row]'s first operands are registers that [u]
+    defines, an instruction of it: its {!Listing.row.results}, or none if [u]
+    defines none. The others stand for sources. *)
+
 val arguments :
   ('operand -> Ops.t list -> ('arg * Ops.t list) option) ->
   ('operand, 'code) Listing.row ->

@@ -211,6 +211,10 @@ let placed ~stack_pointer ~size u =
 
 (* Listings *)
 
+(* An instruction that defines no register writes none by its operands, or one
+   that a source names. *)
+let results (row : _ Listing.row) u = if Isa.regs u = [] then 0 else row.results
+
 let arguments argument (row : _ Listing.row) nodes =
   let next nodes operand =
     match argument operand nodes with
@@ -236,13 +240,9 @@ let listing ~row_of ~arguments lines =
     | None -> None
     | Some (row : _ Listing.row) ->
         let srcs = src_without_body u in
-        let nodes =
-          if Isa.regs u = [] then srcs
-          else
-            List.init row.results (Isa.result u)
-            @ if row.tied then List.tl srcs else srcs
-        in
-        Some (Listing.Ins (row, arguments ~label row nodes))
+        let returned = List.init (results row u) (Isa.result u) in
+        let read = if returned <> [] && row.tied then List.tl srcs else srcs in
+        Some (Listing.Ins (row, arguments ~label row (returned @ read)))
   in
   (* Tables stand after the code, the widest first, each on a multiple of its
      size, so that no vector loaded from one crosses a line of the cache, and a
