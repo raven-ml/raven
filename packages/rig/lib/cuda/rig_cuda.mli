@@ -64,11 +64,11 @@
     call any function of this module, at the same time as other domains. A
     function that waits for CUDA lets other domains run while it waits.
 
-    {!count} and an opener's [make], called from a callback inside a lock
-    ([Rig]'s domains section), raise [Invalid_argument], having changed nothing.
-    rig calls the functions of {!section-driver}, but [locate] and [peer],
-    holding no lock ({!Rig_edge.section-drivers}); one called from such a
-    callback raises [Invalid_argument], having changed nothing, where it would
+    {!count}, {!buses} and an opener's [make], called from a callback inside a
+    lock ([Rig]'s domains section), raise [Invalid_argument], having changed
+    nothing. rig calls the functions of {!section-driver}, but [locate] and
+    [peer], holding no lock ({!Rig_edge.section-drivers}); one called from such
+    a callback raises [Invalid_argument], having changed nothing, where it would
     take a lock that the interrupted call holds.
 
     {!Rig_edge} states how rig drives a device through its driver, and
