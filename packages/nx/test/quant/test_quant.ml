@@ -3533,13 +3533,18 @@ let apply_group =
          [
            ("a 0-d value", apply (fun () -> Nx.scalar Nx.float32 1.));
            ("a last axis of another size", apply (fun () -> x [| 3; 32 |]));
-           ( "batch axes that do not broadcast",
-             apply (fun () -> x [| 3; 1; 64 |]) );
            ( "an init that does not broadcast to the result",
              ignored (fun () ->
                  Nx_quant.apply ~init:(x [| 2; 4 |]) (w ()) (x [| 3; 64 |])) );
          ])
         (fun (_, f) -> refused ~by:"Nx_quant.apply" f);
+      cases "refuses batch axes that do not broadcast, naming both"
+        ~id:format_name formats (fun format ->
+          let w = random_weight ~format [| 2; 5; 256 |] in
+          raises
+            (Invalid_argument
+               "Nx_quant.apply: batch axes [3] and [2] do not broadcast")
+            (fun () -> Nx_quant.apply w (random_floats [| 3; 1; 256 |])));
     ]
 
 let experts_group =

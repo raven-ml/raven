@@ -516,8 +516,8 @@ let dequant dt w =
   let by = "Nx_quant.dequant" in
   composite ~by w [] (fun w -> Nx.cast dt (values w))
 
-(* [check_input ws xs] checks the shapes of a product of the weight [ws] and the
-   input [xs]. *)
+(* [check_input ws xs] checks the last axis of the input [xs] of a product of
+   the weight [ws]. {!scaled} checks the batch axes, which it broadcasts. *)
 let check_input ws xs =
   let fn = "Nx_quant.apply" in
   let wr = Array.length ws and xr = Array.length xs in
@@ -527,15 +527,7 @@ let check_input ws xs =
     invalid_arg
       (strf "%s: x's last axis is %d, the weight's inputs are %d" fn
          xs.(xr - 1)
-         k);
-  let lead_x = if xr = 1 then [||] else Array.sub xs 0 (xr - 2)
-  and lead_w = Array.sub ws 0 (wr - 2) in
-  match Nx.broadcast_shapes [ lead_x; lead_w ] with
-  | _ -> ()
-  | exception Invalid_argument _ ->
-      invalid_arg
-        (strf "%s: batch axes %s and %s do not broadcast" fn (pp_shape lead_x)
-           (pp_shape lead_w))
+         k)
 
 (* [init_to ~by shape i] is a product's init [i] broadcast to the result's
    [shape], as Nx.contract broadcasts its own. *)
@@ -696,7 +688,14 @@ let scaled ?(sum = false) ?init ~by ~acc ~out x ws (Stored { inner; _ } as s) =
   let n = ws.(wr - 2) in
   let lead_w = Array.sub ws 0 (wr - 2) in
   let lead_x = if xr <= 2 then [||] else Array.sub xs 0 (xr - 2) in
-  let lead = Nx.broadcast_shapes [ lead_x; lead_w ] in
+  let lead =
+    match Nx.broadcast_shapes [ lead_x; lead_w ] with
+    | lead -> lead
+    | exception Invalid_argument _ ->
+        invalid_arg
+          (strf "%s: batch axes %s and %s do not broadcast" by (pp_shape lead_x)
+             (pp_shape lead_w))
+  in
   let l = Array.length lead in
   let holds s i =
     let j = i - (l - Array.length s) in
