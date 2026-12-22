@@ -1087,15 +1087,15 @@ let vgprs = function
   | Sp_svd_jacobi_f64 -> 140
   | Sp_svd_jacobi_c64 -> 116
   | Sp_svd_jacobi_c128 -> 152
-  | Sp_td_stage -> 25
-  | Sp_td_col_f32 -> 58
-  | Sp_td_col_f64 -> 72
-  | Sp_td_col_c64 -> 75
-  | Sp_td_col_c128 -> 108
-  | Sp_td_hemv_f32 -> 42
-  | Sp_td_hemv_f64 -> 49
-  | Sp_td_hemv_c64 -> 51
-  | Sp_td_hemv_c128 -> 72
+  | Sp_td_stage -> 21
+  | Sp_td_col_f32 -> 53
+  | Sp_td_col_f64 -> 67
+  | Sp_td_col_c64 -> 70
+  | Sp_td_col_c128 -> 95
+  | Sp_td_hemv_f32 -> 37
+  | Sp_td_hemv_f64 -> 44
+  | Sp_td_hemv_c64 -> 46
+  | Sp_td_hemv_c128 -> 67
   | Sp_td_diag -> 25
   | Sp_td_vcopy -> 29
   | Sp_larft -> 47
@@ -1110,19 +1110,19 @@ let vgprs = function
   | Sp_dc_product -> 155
   | Sp_dc_sort -> 17
   | Sp_tri_bisect -> 63
-  | Sp_bd_stage -> 45
-  | Sp_bd_col_f32 -> 112
-  | Sp_bd_col_f64 -> 140
-  | Sp_bd_col_c64 -> 118
-  | Sp_bd_col_c128 -> 156
-  | Sp_bd_qr_f32 -> 88
-  | Sp_bd_qr_f64 -> 103
-  | Sp_bd_qr_c64 -> 92
-  | Sp_bd_qr_c128 -> 123
-  | Sp_bd_row_f32 -> 115
-  | Sp_bd_row_f64 -> 136
-  | Sp_bd_row_c64 -> 138
-  | Sp_bd_row_c128 -> 160
+  | Sp_bd_stage -> 41
+  | Sp_bd_col_f32 -> 107
+  | Sp_bd_col_f64 -> 135
+  | Sp_bd_col_c64 -> 93
+  | Sp_bd_col_c128 -> 151
+  | Sp_bd_qr_f32 -> 91
+  | Sp_bd_qr_f64 -> 98
+  | Sp_bd_qr_c64 -> 87
+  | Sp_bd_qr_c128 -> 117
+  | Sp_bd_row_f32 -> 110
+  | Sp_bd_row_f64 -> 131
+  | Sp_bd_row_c64 -> 133
+  | Sp_bd_row_c128 -> 155
   | Sp_bd_tgk -> 33
   | Sp_bd_values -> 31
   | Sp_bd_ginit -> 52
@@ -1137,10 +1137,10 @@ let vgprs = function
   | Sp_bd_vcopy -> 35
   | Sp_bd_rank -> 30
   | Sp_bd_out -> 56
-  | Sp_eig_schur_f32 -> 127
-  | Sp_eig_schur_f64 -> 143
-  | Sp_eig_schur_c64 -> 137
-  | Sp_eig_schur_c128 -> 156
+  | Sp_eig_schur_f32 -> 118
+  | Sp_eig_schur_f64 -> 139
+  | Sp_eig_schur_c64 -> 131
+  | Sp_eig_schur_c128 -> 152
   | Sp_eig_norms -> 26
   | Sp_eig_vectors_f32 -> 79
   | Sp_eig_vectors_f64 -> 112

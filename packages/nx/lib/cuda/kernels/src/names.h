@@ -93,6 +93,14 @@ template <class T> using four = T[4];
 #define lane_first(x) __shfl_sync(0xffffffffu, x, 0)
 #define lane_lead(x, w) __shfl_sync(0xffffffffu, x, 0, w)
 
+/* The maximum of the nthr() / 32 values of [sh], at every thread. */
+template <class R> D R warps_max(const R *sh) {
+  R x = sh[0];
+  #pragma unroll 1
+  for (int k = 1; k < nthr() / 32; k++) x = fmax(x, sh[k]);
+  return x;
+}
+
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __float_as_uint(x)
 #define f64_bits(x) __double_as_longlong(x)

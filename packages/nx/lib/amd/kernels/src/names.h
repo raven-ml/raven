@@ -138,19 +138,41 @@ D int sp_sweeps(int) { return (int)uniform(staged()[NX_SP_SWEEPS]); }
 #define SP_BD(l, f, F) ((l)[NX_SP_BD_##F])
 #define sp_rotations(l) ((int)uniform(staged()[NX_SP_ROTATIONS]))
 
-/* Lane [l + o]'s [x] at lane l of a wave, l + o < 32, else its own: the
-   wave's lanes exchange through ds_bpermute, 32 bits at a time. */
+/* Lane l + o's [x] at the lanes l without bit [o], a power of two below
+   32: those a tree of o from high to low reads. The other lanes' values,
+   which it drops, are any lane's. An [o] the compiler knows takes a move
+   between lanes, any other ds_bpermute, which holds each lane's index in
+   a register and waits for LDS. The registers count: a SIMD holds 12 waves
+   of a kernel of up to 120 VGPRs and 10 of one of up to 144, and
+   sp_eig_schur_f32 takes 118. Every lane of the wave calls it. */
+D uint32_t lane_down(uint32_t x, int o) {
+  if (!__builtin_constant_p(o))
+    return __builtin_amdgcn_ds_bpermute((tid() + o) << 2, x);
+  /* dpp8 would do the last three, but LLVM 22 doesn't mark its machine
+     instruction convergent, as it does these, and sinks it into a branch
+     that alone reads its result, where the lanes it reads are off. */
+  switch (o) {
+  case 16:
+    return __builtin_amdgcn_permlanex16(x, x, 0x76543210, 0xfedcba98, false,
+                                        false);
+  case 8: /* row_ror:8 */
+    return __builtin_amdgcn_update_dpp(x, x, 0x128, 0xf, 0xf, false);
+  case 4: /* row_ror:12 */
+    return __builtin_amdgcn_update_dpp(x, x, 0x12c, 0xf, 0xf, false);
+  case 2: /* quad_perm:[2,3,0,1] */
+    return __builtin_amdgcn_update_dpp(x, x, 0x4e, 0xf, 0xf, false);
+  default: /* quad_perm:[1,0,3,2] */
+    return __builtin_amdgcn_update_dpp(x, x, 0xb1, 0xf, 0xf, false);
+  }
+}
 D float lane_down(float x, int o) {
-  const int l = tid() & 31, s = l + o < 32 ? l + o : l;
-  return __builtin_bit_cast(
-      float, __builtin_amdgcn_ds_bpermute(s << 2, __builtin_bit_cast(int, x)));
+  return __builtin_bit_cast(float,
+                            lane_down(__builtin_bit_cast(uint32_t, x), o));
 }
 D double lane_down(double x, int o) {
-  const int l = tid() & 31, s = l + o < 32 ? l + o : l;
   const uint64_t b = __builtin_bit_cast(uint64_t, x);
-  const uint32_t lo = __builtin_amdgcn_ds_bpermute(s << 2, (int)(uint32_t)b);
-  const uint32_t hi = __builtin_amdgcn_ds_bpermute(s << 2, (int)(b >> 32));
-  return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
+  const uint64_t hi = lane_down((uint32_t)(b >> 32), o);
+  return __builtin_bit_cast(double, hi << 32 | lane_down((uint32_t)b, o));
 }
 /* Lane 0's [x], at every lane of the wave. */
 D float lane_first(float x) {
@@ -162,6 +184,16 @@ D double lane_first(double x) {
   const uint32_t lo = __builtin_amdgcn_readlane((int)(uint32_t)b, 0);
   const uint32_t hi = __builtin_amdgcn_readlane((int)(b >> 32), 0);
   return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
+}
+
+/* The maximum of the nthr() / 32 values of [sh], at every work-item, by a
+   tree over a wave's lanes: a loop holds more registers. The lanes past
+   the values repeat them, which a maximum allows. */
+template <class R> D R warps_max(const R *sh) {
+  R x = sh[tid() % 32 % (nthr() / 32)];
+#pragma unroll
+  for (int o = 16; o > 0; o >>= 1) x = fmax(x, lane_down(x, o));
+  return lane_first(x);
 }
 
 /* At each of an aligned group of [w] lanes, w a power of two, the

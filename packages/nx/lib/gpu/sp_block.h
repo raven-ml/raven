@@ -39,17 +39,15 @@ template <class T> D T bsum(T x, T *sh) {
   barrier();
   return warp_sum(tid() % 32 < nthr() / 32 ? sh[tid() % 32] : T{});
 }
-/* A maximum takes any order: a warp's by shuffles, then the warps'. */
+/* A maximum takes any order: a warp's by shuffles, then the warps' by
+   names.h's warps_max. */
 template <class R> D R bmax(R x, R *sh) {
   #pragma unroll
   for (int o = 16; o > 0; o >>= 1) x = fmax(x, lane_down(x, o));
   barrier();
   if (tid() % 32 == 0) sh[tid() / 32] = x;
   barrier();
-  x = sh[0];
-  #pragma unroll 1
-  for (int k = 1; k < nthr() / 32; k++) x = fmax(x, sh[k]);
-  return x;
+  return warps_max(sh);
 }
 /* The first index of the largest value; [x] is -1 where a thread has
    none. */
