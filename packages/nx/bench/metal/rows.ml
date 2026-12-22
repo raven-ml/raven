@@ -2891,19 +2891,24 @@ let fresh_matrix g m n =
     (A.buffer floats)
 
 (* eigh through Nx.eigh, or Nx.eigvalsh where [values], of an [n] by [n] float32
-   matrix of fresh values, its lower triangle read, into fresh values each call,
-   as a user calls it. The check, by nx_metal.mli's bounds with g = γ(16n): with
-   vectors, ‖a − v diag w vᵀ‖_F <= g ‖a‖_F and ‖vᵀv − I‖_F <= g; the values' sum
-   within n g ‖a‖_F of a's trace, as each value is within g ‖a‖₂ of a's. The
-   bounds' h = ν(·) term is dropped: below 2^-100 of them for fresh values near
-   1. *)
-let eigh_row ~values ~slow n =
+   matrix of fresh values, or of [batch] of them, its lower triangle read, into
+   fresh values each call, as a user calls it. The check, by nx_metal.mli's
+   bounds with g = γ(16n), over a batch of b in the Frobenius norm of the whole:
+   with vectors, ‖a − v diag w vᵀ‖_F <= g ‖a‖_F and ‖vᵀv − I‖_F <= √b g; the
+   values' sum within √b n g ‖a‖_F of a's traces', as each value is within g
+   ‖a‖₂ of a's. The bounds' h = ν(·) term is dropped: below 2^-100 of them for
+   fresh values near 1. *)
+let eigh_row ?batch ~values ~slow n =
+  let shape = match batch with None -> [| n; n |] | Some b -> [| b; n; n |] in
+  let b = Option.value batch ~default:1 in
   let name =
-    strf "eigh/float32-%s%s" (dims [| n; n |]) (if values then "-w" else "")
+    strf "eigh/float32-%s%s" (dims shape) (if values then "-w" else "")
   in
   let make ~check g =
     let module G = (val Nx.devices ~kernels:(module Nx_metal) [ g ]) in
-    let xv = Nx.Repr.of_array G.v (fresh_matrix g n n) in
+    let floats = A.buffer (fresh_matrix g (b * n) n) in
+    let layout = A.Layout.contiguous (Iarray.of_array shape) in
+    let xv = Nx.Repr.of_array G.v (A.v D.Float32 layout floats) in
     let call () =
       if values then (Nx.eigvalsh Nx.float32 xv, None)
       else
@@ -2930,28 +2935,27 @@ let eigh_row ~values ~slow n =
         if not (got <= bound) then
           failwith (strf "%s: %s is %g, past %g" name what got bound)
       in
+      let trace = Nx.sum (Nx.mul a (Nx.eye Nx.float64 n)) in
       fail "|Σ w − tr a|"
-        (Float.abs (Nx.item [] (Nx.sum w) -. Nx.item [] (Nx.trace a)))
-        (float n *. g *. fa);
+        (Float.abs (Nx.item [] (Nx.sum w) -. Nx.item [] trace))
+        (Float.sqrt (float b) *. float n *. g *. fa);
       Option.iter
         (fun v ->
           let v = Nx.cast Nx.float64 (to_host ~by:"Nx.eigh" v) in
           let vt = Nx.matrix_transpose v in
-          let back = Nx.matmul (Nx.mul v (Nx.reshape [| 1; n |] w)) vt in
+          let back = Nx.matmul (Nx.mul v (Nx.reshape [| b; 1; n |] w)) vt in
           fail "‖a − v diag w vᵀ‖_F" (frobenius (Nx.sub a back)) (g *. fa);
           fail "‖vᵀv − I‖_F"
             (frobenius (Nx.sub (Nx.matmul vt v) (Nx.eye Nx.float64 n)))
-            g)
+            (Float.sqrt (float b) *. g))
         v
     end;
     { run; wait }
   in
   (* The operand's bytes and the results'. *)
-  let bytes = 4 * ((n * n) + n + if values then 0 else n * n) in
+  let bytes = 4 * b * ((n * n) + n + if values then 0 else n * n) in
   let spec =
-    strf "%s float32 %s"
-      (if values then "eigvalsh" else "eigh")
-      (dims [| n; n |])
+    strf "%s float32 %s" (if values then "eigvalsh" else "eigh") (dims shape)
   in
   { name; bytes; slow; make; spec }
 
@@ -3167,23 +3171,24 @@ let eig_row ~values ~slow dt n =
 
 (* Each routine's rows run its paths at the smallest orders that reach them and,
    past those, where the work that grows with the order is most of a launch's
-   time. eigh past order 32 (panels, then bisection or divide and conquer) at
-   256 and 1024: a launch takes about 17 + 0.018 n µs at order n, and its
-   launches grow with the order alone (eigvalsh's 568, 2277 and 4558 at 256,
-   1024 and 2048), so 2048 reaches nothing 1024 does not. svdvals' bidiagonal
-   reduction, 2 launches a column, square at 384², and after a QR, over its rows
-   in groups, tall at 20,000 x 64, and at 2^20 x 8, where a step's sums take a
-   launch of their own. svd with vectors takes nx.cuda's rows' shapes: batches
-   by Jacobi at orders 8 and 32, by divide and conquer at 256, and a tall matrix
-   by a QR first; and one matrix past Jacobi, at 256 and 1024. eig, about 0.12 n
-   µs a launch, past order 75, by the multishift QR, and with vectors past 127,
-   in two blocks of rows of back substitution, at 128. svdvals' words at 2^20 x
-   8 vary by up to about 90 a call: rig's cache takes back a call's result
-   buffer only once the collector has collected it, which so few words a call do
-   not bring about between every two calls, and a call that comes first
-   allocates from the driver. *)
+   time. eigh by Jacobi, a batch at order 32; past it (panels, then bisection or
+   divide and conquer) at 256 and 1024: a launch takes about 17 + 0.018 n µs at
+   order n, and its launches grow with the order alone (eigvalsh's 568, 2277 and
+   4558 at 256, 1024 and 2048), so 2048 reaches nothing 1024 does not. svdvals'
+   bidiagonal reduction, 2 launches a column, square at 384², and after a QR,
+   over its rows in groups, tall at 20,000 x 64, and at 2^20 x 8, where a step's
+   sums take a launch of their own. svd with vectors takes nx.cuda's rows'
+   shapes: batches by Jacobi at orders 8 and 32, by divide and conquer at 256,
+   and a tall matrix by a QR first; and one matrix past Jacobi, at 256 and 1024.
+   eig, about 0.12 n µs a launch, past order 75, by the multishift QR, and with
+   vectors past 127, in two blocks of rows of back substitution, at 128.
+   svdvals' words at 2^20 x 8 vary by up to about 90 a call: rig's cache takes
+   back a call's result buffer only once the collector has collected it, which
+   so few words a call do not bring about between every two calls, and a call
+   that comes first allocates from the driver. *)
 let spectrals =
   [
+    eigh_row ~batch:1024 ~values:false ~slow:800 32;
     eigh_row ~values:true ~slow:4100 256;
     eigh_row ~values:false ~slow:3700 256;
     eigh_row ~values:true ~slow:6000 1024;

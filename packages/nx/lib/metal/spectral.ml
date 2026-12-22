@@ -308,16 +308,21 @@ let svd_per f m n =
   done;
   !per
 
-(* The links of a group's Jacobi on its [per] matrices at the limit of sweeps:
+(* The links of eigh's Jacobi, a group's [per] matrices at the limit of sweeps:
    [np - 1] rounds a sweep, each a rotation computed, its updates of [elements]
-   spread over a matrix's threads, and the meetings. *)
+   spread over a matrix's threads, and three meetings; then the sweep's test,
+   two meetings and a tree. A round of 32 columns is estimated at 2.6 µs at
+   float32 and 5.5 at complex64. On the M1 Max, over 1024 groups of 32 x 32
+   matrices whose every pair rotates, it took a core 1.8 to 2.3 µs a group at
+   float32 and 2.8 to 3.2 at complex64. A lone group's took 4.0 µs at float32:
+   7.4 ms at the limit of sweeps. *)
 let jacobi_chain c ~per ~np ~elements ~extra =
   let gs = K.sp_threads / per in
   let round =
-    givens_links + tree_links + (4 * barrier_links)
-    + (cdiv elements gs * 2 * mac c.f)
+    givens_links + (3 * barrier_links) + (cdiv elements gs * 2 * mac c.f)
   in
-  (c.lim.sweeps * (np - 1) * round) + extra
+  (c.lim.sweeps * (((np - 1) * round) + tree_links + (2 * barrier_links)))
+  + extra
 
 let eigh_jacobi c ~a ~w ~v ~nb ~n =
   let k = pick c.f K.(Sp_eigh_jacobi_f32, Sp_eigh_jacobi_c64) in

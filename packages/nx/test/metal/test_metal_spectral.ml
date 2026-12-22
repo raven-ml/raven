@@ -334,7 +334,7 @@ let test_svd_shapes dt =
    complete: a batch of four matrices, one of a third of the full rank, one
    graded from 1 to 2^-60, one of two clusters and one drawn, which converge in
    different sweeps in one group or several. *)
-let test_svd_orders dt =
+let test_jacobi_orders dt =
   let b = metal () in
   let check m n =
     let r = Random.State.make [| m; n; 1 |] in
@@ -394,7 +394,7 @@ let bounds_laws () =
       cases "svd at every small shape that shares a group" ~id:pp_dt floats
         test_svd_shapes;
       cases "svd at every order Jacobi takes, deficient and graded" ~id:pp_dt
-        floats test_svd_orders;
+        floats test_jacobi_orders;
       cases
         "svd of matrices of rank 10 at 2^50 over rows of the least subnormal"
         ~id:pp_dt floats
