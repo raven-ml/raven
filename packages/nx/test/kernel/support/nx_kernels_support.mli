@@ -102,8 +102,8 @@ type backend = {
   scan_order : bool;
       (** [scan_order] is [true] iff it also states that every scan
           associates as nx.cpu's does, in its chunks: nx.cpu's. nx_cuda.mli
-          states its own association for a [Sum], [Max] or [Min] scan along
-          the destination's innermost axis. *)
+          states its own association for a [Sum] scan at its carrier's dtype
+          along the destination's innermost axis. *)
   contract_sums : sums;
       (** [contract_sums] is how it states it adds a float contraction's
           products. *)

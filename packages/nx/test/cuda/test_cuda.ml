@@ -388,9 +388,9 @@ let other_cases =
   and+ seed = int in
   (k, len, carried, seed)
 
-(* nx_cuda.mli's chunks are nx_cpu.mli's, word for word: nx.cpu's bits are the
-   reference. Products of terms near 1, so that they stay finite. A carry is of
-   the terms' carrier: float32 for the narrow floats. *)
+(* nx_cuda.mli: a scan outside nx.cuda's own order has nx.cpu's bits. Products
+   of terms near 1, so that they stay finite. A carry is of the terms' carrier:
+   float32 for the narrow floats. *)
 let law_other_order (k, len, carried, seed) =
   cover "past a chunk" (len > 4096);
   cover "from a carry" carried;

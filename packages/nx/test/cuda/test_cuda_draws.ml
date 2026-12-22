@@ -28,8 +28,8 @@ let draws s =
           ~dtypes:[ Float16; Bfloat16; Float32; Float64 ]
           ~shapes:[ Zero; One; Block; Row ] s c))
 
-(* nx_cuda.mli: a kernel allocates a number of words its operands' extents do
-   not change. An eager binomial is one map of a program too wide for a launch,
+(* nx_cuda.mli: the words a loop allocates are bounded whatever its operands'
+   extents. An eager binomial is one map of a program too wide for a launch,
    which nx.cuda runs in parts. The budget is the words one warm draw took once
    nx.cuda's search for the parts spanned a launch's nodes, 18.2M on fudge
    (2026-11-26), with a quarter's margin; a search over the whole rest of the
