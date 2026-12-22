@@ -18,6 +18,12 @@ type machine = {
   widths : int list;
       (** The lanes to compute an operation in, among
           {!Selection_kernels.widths}. *)
+  threads : int list;
+      (** The threads of a group to compute an operation in, each dividing the
+          kernel's trips in every one of [widths]. A value that is the same in a
+          group's threads may be computed once for all, by other instructions
+          than one that differs: a GPU tests both with [1] and more. A host has
+          [1]. *)
 }
 (** The type for machines that run a renderer's kernels. *)
 

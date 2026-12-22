@@ -7,6 +7,7 @@ type machine = {
   run :
     Ops.t -> (int * Dtype.value array) list -> (int * Dtype.value array) list;
   widths : int list;
+  threads : int list;
 }
 
 let compile m k = Selection_kernels.compile (m.renderer ()) k
@@ -21,12 +22,12 @@ let equal_stored ?msg want out =
 
 let program m =
   let made = Hashtbl.create 512 in
-  fun (c : computation) width ->
-    match Hashtbl.find_opt made (c.name, width) with
+  fun (c : computation) threads width ->
+    match Hashtbl.find_opt made (c.name, threads, width) with
     | Some prg -> prg
     | None ->
-        let prg = compile m (one c width) in
-        Hashtbl.replace made (c.name, width) prg;
+        let prg = compile m (one ~threads c width) in
+        Hashtbl.replace made (c.name, threads, width) prg;
         prg
 
 (* The value of [c] on one element of each source. *)
@@ -78,13 +79,13 @@ let computes m (c : computation) =
         Array.init steps (fun j -> value (List.map (fun a -> a.(j)) inputs))
       in
       let buffers = List.mapi (fun k a -> (k + 1, a)) inputs in
-      List.iter
-        (fun width ->
-          let out = List.assoc 0 (m.run (program c width) buffers) in
-          let first a = Array.sub a 0 (stored width) in
-          let msg = Printf.sprintf "in %d lanes" width in
-          equal_stored ~msg (first want) (first out))
-        m.widths)
+      let run threads width =
+        let out = List.assoc 0 (m.run (program c threads width) buffers) in
+        let first a = Array.sub a 0 (stored width) in
+        let msg = Printf.sprintf "in %d lanes, by %d threads" width threads in
+        equal_stored ~msg (first want) (first out)
+      in
+      List.iter (fun threads -> List.iter (run threads) m.widths) m.threads)
 
 (* Lanes *)
 

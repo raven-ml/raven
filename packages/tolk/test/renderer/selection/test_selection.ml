@@ -10,6 +10,7 @@ let host =
     Selection_suite.renderer = Run.instructions;
     run = (fun prg buffers -> Run.on_host prg buffers);
     widths;
+    threads = [ 1 ];
   }
 
 (* A launch of [groups] blocks of [threads] iterations each runs those of the

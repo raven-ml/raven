@@ -466,7 +466,7 @@ let steps = 384
 let widths = [ 1; 2; 3; 4; 5; 7; 8; 16; 32 ]
 let stored width = steps / width * width
 
-let one c width =
+let one ?(threads = 1) c width =
   let i = range (stored width) in
   let source k s = at (buffer (k + 1) steps s.dt) i in
   let x = c.build (List.mapi source c.sources) in
@@ -475,7 +475,12 @@ let one c width =
     else if width <= 16 then [ upcast 0 width ]
     else [ upcast 0 16; upcast 0 (width / 16) ]
   in
-  sink ~opts "one"
+  let shared =
+    if threads = 1 then []
+    else
+      [ Opt.Split { axis = 0; amount = threads; target = Local; top = false } ]
+  in
+  sink ~opts:(opts @ shared) "one"
     [ Ops.end_ (Ops.store (at (buffer 0 steps (Ops.dtype x)) i) x) [ i ] ]
 
 (* Lanes *)

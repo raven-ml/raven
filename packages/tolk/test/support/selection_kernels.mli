@@ -67,10 +67,11 @@ val stored : int -> int
 (** [stored width] is the elements that {!one} stores: the greatest multiple of
     [width] up to {!steps}. *)
 
-val one : computation -> int -> Ops.t
-(** [one c width] is the kernel that stores [c] of each of the first
+val one : ?threads:int -> computation -> int -> Ops.t
+(** [one ~threads c width] is the kernel that stores [c] of each of the first
     [stored width] elements of the buffers 1 and on in the buffer 0, [width] at
-    a time. *)
+    a time, [threads] threads of a group sharing them. [threads] defaults to [1]
+    and divides [stored width / width]. *)
 
 (** {1:lanes Lanes} *)
 
