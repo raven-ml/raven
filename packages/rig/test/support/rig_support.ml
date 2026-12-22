@@ -1202,6 +1202,113 @@ let interrupted ?(stacks = true) ?(from = fun _ -> true) ?(landing = Raise) n f
       ended profile;
       raise e
 
+(* Poll walks *)
+
+exception Injected
+
+let blocked () = Thread.sigmask SIG_BLOCK []
+let bytecode = Sys.backend_type <> Native
+
+(* The handler counts the poll points: it sends the signal again each time it
+   runs, which the runtime blocks until the handler returns, so the next poll
+   point runs it once more.
+
+   In bytecode the exit from a handler runs pending handlers again until none is
+   pending, so a handler that sends its signal again would run there for good. A
+   run at the call stack of the run before it is such a repeat, or the next turn
+   of a loop whose body neither applies nor allocates. It sends nothing, and the
+   next allocation counts and sends again, from a memory profile: the walk lands
+   at the exit once, then at the allocation. The poll points between them,
+   applications, go unwalked: a poll runs a pending signal's handler, a
+   finaliser or a memory profile's callback, and a signal pending at the exit
+   runs there, a finaliser after a collection, a callback at an allocation, so
+   none runs first at the next application. Native code polls every turn of such
+   a loop. *)
+let polling ?(once = bytecode) n f =
+  let me = Thread.id (Thread.self ()) in
+  let left = ref n and armed = ref true in
+  (* Counts a poll point and sends the signal for the next, or raises at the
+     [n]-th. *)
+  let reach () =
+    if !left > 1 then begin
+      decr left;
+      interrupt ()
+    end
+    else begin
+      left := 0;
+      if once then armed := false else interrupt ();
+      raise Injected
+    end
+  in
+  (* The handler's call stack when it last ran, its own frame first, and whether
+     it sent nothing since. *)
+  let last = ref [||] and paused = ref false in
+  let handle _ =
+    if !armed then
+      if Thread.id (Thread.self ()) <> me then interrupt ()
+      else if bytecode then begin
+        let here =
+          Printexc.raw_backtrace_entries (Printexc.get_callstack max_int)
+        in
+        if here = !last then paused := true
+        else begin
+          last := here;
+          reach ()
+        end
+      end
+      else reach ()
+  in
+  (* An allocation where a Ctrl-C could land resumes: neither the handler's own,
+     of its call stack, which [last] begins with while paused, nor one under
+     rig's mask, as within a call of a driver. *)
+  let resume (a : Gc.Memprof.allocation) =
+    let s = Printexc.raw_backtrace_entries a.callstack in
+    if
+      !paused && !armed
+      && Thread.id (Thread.self ()) = me
+      && (not (Array.length s > 0 && s.(0) = !last.(0)))
+      && not (List.mem Sys.sigint (blocked ()))
+    then begin
+      paused := false;
+      last := [||];
+      reach ()
+    end;
+    None
+  in
+  let profile =
+    if not bytecode then None
+    else
+      let tracker =
+        {
+          Gc.Memprof.null_tracker with
+          alloc_minor = resume;
+          alloc_major = resume;
+        }
+      in
+      Some (Gc.Memprof.start ~sampling_rate:1. ~callstack_size:1 tracker)
+  in
+  let stop () =
+    Option.iter
+      (fun p ->
+        Gc.Memprof.stop ();
+        Gc.Memprof.discard p)
+      profile
+  in
+  Sys.set_signal Sys.sigint (Sys.Signal_handle handle);
+  interrupt ();
+  (* [armed] is cleared first, in line: in bytecode the application of [stop]
+     polls. *)
+  match f () with
+  | () ->
+      armed := false;
+      stop ();
+      !left = 0
+  | exception e ->
+      armed := false;
+      stop ();
+      if e != Injected then raise e;
+      true
+
 (* Calls inside a lock *)
 
 let inside_lock f =

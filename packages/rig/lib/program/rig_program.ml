@@ -1441,8 +1441,9 @@ let pass p q d =
     q.buffers.(i) <- bound p j d
   done
 
-(* Drops the inputs and copy ends [q]'s buffers held, so a loaded program
-   keeps no caller's buffer past its run. *)
+(* Drops the inputs and copy ends [q]'s buffers held, so a loaded program keeps
+   no caller's buffer past its run. A run that raises drops them itself
+   ([drop]). *)
 let unpass q =
   for x = 0 to Array.length q.input_slots - 1 do
     q.buffers.(fst q.input_slots.(x)) <- unset
@@ -1481,18 +1482,11 @@ let prepare_step p k (q : prepared) d =
   for x = 0 to Array.length q.moving - 1 do
     let e = q.moving.(x) in
     let held = match e.from.base with Input j -> bound p j d | _ -> e.held in
-    let o =
-      try value_at p k e.from.offset
-      with Overflow ->
-        unpass q;
-        invalid "a copy's offset past an int"
-    in
+    let o = sum_at p k "a copy's offset" e.from.offset in
     let n = B.length held in
-    if o < 0 || o > n - e.count then begin
-      unpass q;
+    if o < 0 || o > n - e.count then
       invalid "a copy of %d bytes from byte %d of a buffer of %d bytes" e.count
-        o n
-    end;
+        o n;
     q.buffers.(e.index) <-
       (if o = 0 && e.count = n then held
        else B.view held ~first:o ~length:e.count)
@@ -1512,17 +1506,13 @@ let submit_step p timer k (spec : submit) copies step =
   let q = copies.(if Array.length copies = 2 then k else 0) in
   let d = spec.device in
   prepare_step p k q d;
-  match
+  let point =
     match timer with
     | None -> Rig.submit q.sub ~buffers:q.buffers ~args:q.args
     | Some t -> Rig.Timer.submit t step q.sub ~buffers:q.buffers ~args:q.args
-  with
-  | point ->
-      unpass q;
-      set_last p d point
-  | exception e ->
-      unpass q;
-      raise e
+  in
+  unpass q;
+  set_last p d point
 
 (* The buffer of [base] on its own device, for copy [k] of the ints. *)
 let base_buffer p k = function
@@ -1632,7 +1622,7 @@ let rec exec (p : here) timer k = function
   | Lsubmit { spec; copies; step } -> submit_step p timer k spec copies step
   | Lsend { end_; outbound; count } -> send_step p k end_ outbound count
   | Lloop { trips; trip; flag; body } ->
-      (* A loop without closures: a run allocates only its answer. *)
+      (* Without closures, so a trip allocates none. *)
       let n = sum_at p k "a loop's trips" trips in
       let i = ref 0 in
       while
@@ -1693,30 +1683,51 @@ let check_held fn =
      ^ ": called from a signal handler, finaliser or Gc.Memprof callback \
         inside a lock of the calling thread's")
 
-(* Takes a program's lock, after [check_held]. A take by the thread that
-   holds it, a run from a callback inside a run of the same program, raises
-   having taken nothing. A signal handler that runs inside a contended take
-   may raise a [Sys_error] of its own. *)
-let lock m =
+(* [f ()] holding a program's lock, after [check_held]. An exception at any
+   point, a Ctrl-C's included, gives the lock back: [Mutex.protect] leaves no
+   point where one could land with the lock held and no handler, in bytecode
+   either. A take by the thread that holds the lock, a run from a callback
+   inside a run of the same program, raises having taken nothing. A [Sys_error]
+   that a signal handler, finaliser or Gc.Memprof callback raises once [f] has
+   started passes: [held] tells it from the take's. One raised inside a
+   contended take, or as [run] is entered, does not. [run] is made before the
+   match, so that an error of a callback that runs at its allocation passes
+   too. *)
+let with_lock m f =
   check_held "run";
-  match Mutex.lock m with
-  | () -> ()
-  | exception Sys_error w when String.starts_with ~prefix:"Mutex.lock:" w ->
+  let held = ref false in
+  let run () =
+    held := true;
+    f ()
+  in
+  match Mutex.protect m run with
+  | v -> v
+  | exception Sys_error w
+    when (not !held) && String.starts_with ~prefix:"Mutex.lock:" w ->
       invalid_arg "Rig_program.run: called on the thread that runs it"
 
-(* The lock without [Mutex.protect]'s closure: a run allocates only its
-   answer. *)
-let run_here (p : here) (f : frame) =
-  lock p.lock;
-  match run_steps ~timer:None p f with
-  | points ->
-      unbind p;
-      Mutex.unlock p.lock;
-      points
-  | exception e ->
-      unbind p;
-      Mutex.unlock p.lock;
-      raise e
+(* Drops the inputs of a run that raised, whichever step it had reached. *)
+let drop (p : here) =
+  let rec step = function
+    | Lsubmit { copies; _ } -> Array.iter unpass copies
+    | Lloop { body; _ } -> Array.iter step body
+    | Lmove _ | Lsend _ -> ()
+  in
+  Array.iter step p.steps;
+  unbind p
+
+(* A run of [p] under its lock, its inputs dropped as it ends. *)
+let run_held ~timer p f =
+  with_lock p.lock @@ fun () ->
+  try
+    let ends = run_steps ~timer p f in
+    unbind p;
+    ends
+  with e ->
+    drop p;
+    raise e
+
+let run_here p f = run_held ~timer:None p f
 
 (* Timing *)
 
@@ -1734,24 +1745,13 @@ let check_unlooped (t : t) =
    this one's work is waited for. *)
 let time_here (p : here) (f : frame) =
   let timer = Rig.Timer.make (Iarray.length p.t.steps) in
-  lock p.lock;
-  match run_steps ~timer:(Some timer) p f with
-  | exception e ->
-      unbind p;
-      Mutex.unlock p.lock;
-      Rig.Timer.drop timer;
-      raise e
-  | ends -> (
-      unbind p;
-      Mutex.unlock p.lock;
-      match
-        Array.iter Rig.Point.wait ends;
-        Rig.Timer.read timer
-      with
-      | times -> (ends, times)
-      | exception e ->
-          Rig.Timer.drop timer;
-          raise e)
+  try
+    let ends = run_held ~timer:(Some timer) p f in
+    Array.iter Rig.Point.wait ends;
+    (ends, Rig.Timer.read timer)
+  with e ->
+    Rig.Timer.drop timer;
+    raise e
 
 (* Programs of another machine *)
 
@@ -1949,18 +1949,16 @@ let run_words p sub ~times ~slots (f : frame) =
 (* Drops the run's inputs, as [unbind] does. *)
 let unbind_there p = Array.fill p.slots 0 (Array.length p.slots) unset
 
-(* [run_words] under the lock, as [run_here] takes it. *)
+(* [run_words] under the lock, as [run_held] takes it. *)
 let submit_there p sub ~times ~slots (f : frame) =
-  lock p.lock;
-  match run_words p sub ~times ~slots f with
-  | point ->
-      unbind_there p;
-      Mutex.unlock p.lock;
-      point
-  | exception e ->
-      unbind_there p;
-      Mutex.unlock p.lock;
-      raise e
+  with_lock p.lock @@ fun () ->
+  try
+    let point = run_words p sub ~times ~slots f in
+    unbind_there p;
+    point
+  with e ->
+    unbind_there p;
+    raise e
 
 let run_there p (f : frame) =
   [| submit_there p p.sub ~times:no_times ~slots:p.slots f |]

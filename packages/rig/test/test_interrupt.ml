@@ -22,7 +22,7 @@
    Poll walks. A call runs once for each poll point it reaches, in native code
    and in bytecode, where every application of an OCaml function and every exit
    from a handler polls too, with a SIGINT whose handler raises at that point
-   ([polling]). After it rig is consistent as above, and on a device that ran
+   ([S.polling]). After it rig is consistent as above, and on a device that ran
    the call before, the device and the host hold what they held before and the
    buffers the caller keeps free: the call leaks neither memory that a driver's
    call made nor a claim. *)
@@ -34,8 +34,8 @@ module P = Rig_support.Polled
 module Sub = Rig.Submission
 module S = Rig_support
 
-(* What an interrupted allocation raises. *)
-exception Injected
+(* What an interrupted allocation raises, as a poll point does ([S.polling]). *)
+exception Injected = S.Injected
 
 let outcome f =
   match f () with
@@ -149,123 +149,7 @@ let interrupting a site f =
 
 let freed b = if B.free b then "freed" else "kept"
 
-(* The signals the calling thread blocks. *)
-let blocked () = Thread.sigmask SIG_BLOCK []
-let bytecode = Sys.backend_type <> Native
-
-(* [polling n f] is [f ()] with SIGINT's handler run at each poll point of the
-   calling thread from [f]'s start on, and raising [Injected] at the [n]-th, as
-   a Ctrl-C lands at a poll point. Allocations poll, and in bytecode so does
-   every application of an OCaml function and every exit from a handler. The
-   handler counts the poll points: it sends the signal again each time it runs,
-   which the runtime blocks until the handler returns, so the next poll point
-   runs it once more. rig blocks signals across its calls to a driver but in the
-   driver's waits, so the walk lands only where a Ctrl-C can. Is whether [f]
-   reached the [n]-th poll point. The handler is left in place, for a forked
-   child: the signal it sent last lands at a later poll point, where it does
-   nothing.
-
-   In native code every poll point from the [n]-th on raises until [f] returns,
-   so handlers that poll meet it again, as the allocation walk's do: a handler's
-   first step must not poll. In bytecode, where every application polls, the
-   walk raises once, as one Ctrl-C does: a handler gives back what its call took
-   by applying a function, under a lock that only an application takes.
-
-   In bytecode the exit from a handler runs pending handlers again until none is
-   pending, so a handler that sends its signal again would run there for good. A
-   run at the call stack of the run before it is such a repeat, or the next turn
-   of a loop whose body neither applies nor allocates. It sends nothing, and the
-   next allocation counts and sends again, from a memory profile: the walk lands
-   at the exit once, then at the allocation. The poll points between them,
-   applications, go unwalked: a poll runs a pending signal's handler, a
-   finaliser or a memory profile's callback, and a signal pending at the exit
-   runs there, a finaliser after a collection, a callback at an allocation, so
-   none runs first at the next application. Native code polls every turn of such
-   a loop. *)
-let polling n f =
-  let me = Thread.id (Thread.self ()) in
-  let left = ref n and armed = ref true in
-  (* Counts a poll point and sends the signal for the next, or raises at the
-     [n]-th. *)
-  let reach () =
-    if !left > 1 then begin
-      decr left;
-      S.interrupt ()
-    end
-    else begin
-      left := 0;
-      if bytecode then armed := false else S.interrupt ();
-      raise Injected
-    end
-  in
-  (* The handler's call stack when it last ran, its own frame first, and whether
-     it sent nothing since. *)
-  let last = ref [||] and paused = ref false in
-  let handle _ =
-    if !armed then
-      if Thread.id (Thread.self ()) <> me then S.interrupt ()
-      else if bytecode then begin
-        let here =
-          Printexc.raw_backtrace_entries (Printexc.get_callstack max_int)
-        in
-        if here = !last then paused := true
-        else begin
-          last := here;
-          reach ()
-        end
-      end
-      else reach ()
-  in
-  (* An allocation where a Ctrl-C could land resumes: neither the handler's own,
-     of its call stack, which [last] begins with while paused, nor one under
-     rig's mask, as within a call of a driver. *)
-  let resume (a : Gc.Memprof.allocation) =
-    let s = Printexc.raw_backtrace_entries a.callstack in
-    if
-      !paused && !armed
-      && Thread.id (Thread.self ()) = me
-      && (not (Array.length s > 0 && s.(0) = !last.(0)))
-      && not (List.mem Sys.sigint (blocked ()))
-    then begin
-      paused := false;
-      last := [||];
-      reach ()
-    end;
-    None
-  in
-  let profile =
-    if not bytecode then None
-    else
-      let tracker =
-        {
-          Gc.Memprof.null_tracker with
-          alloc_minor = resume;
-          alloc_major = resume;
-        }
-      in
-      Some (Gc.Memprof.start ~sampling_rate:1. ~callstack_size:1 tracker)
-  in
-  let stop () =
-    Option.iter
-      (fun p ->
-        Gc.Memprof.stop ();
-        Gc.Memprof.discard p)
-      profile
-  in
-  Sys.set_signal Sys.sigint (Sys.Signal_handle handle);
-  S.interrupt ();
-  (* [armed] is cleared first, in line: in bytecode the application of [stop]
-     polls. *)
-  match f () with
-  | () ->
-      armed := false;
-      stop ();
-      !left = 0
-  | exception e ->
-      armed := false;
-      stop ();
-      if e != Injected then raise e;
-      true
+let blocked = S.blocked
 
 (* The device an interrupted operation runs on: one just opened, or one the
    operation ran on once, which made what the device keeps for good, and whose
@@ -412,7 +296,7 @@ let staged_call =
 let[@inline never] polled n call op d bs =
   let f = call.ready op d bs in
   Gc.full_major ();
-  polling n f
+  S.polling n f
 
 (* A device opened for [op]'s call [call] as [start] says, its name, its driver,
    the call's buffers, and on a device that ran [op] once what it holds before
@@ -1654,7 +1538,7 @@ let interrupt_stop how n =
       in
       Gc.full_major ();
       let mask = blocked () in
-      let reached = polling n call in
+      let reached = S.polling n call in
       equal ~msg:"the thread's mask" (list int) mask (blocked ());
       Rig.close d;
       equal ~msg:"stops" int 1 (P.stops p);
@@ -1712,7 +1596,7 @@ let interrupt_reopen n =
       in
       Gc.full_major ();
       let mask = blocked () in
-      let reached = polling n call in
+      let reached = S.polling n call in
       reads := None;
       equal ~msg:"the thread's mask" (list int) mask (blocked ());
       Rig.close d;
@@ -1757,7 +1641,7 @@ let interrupt_refused n =
       let call () = ignore (B.borrow d h : B.t option) in
       Gc.full_major ();
       let mask = blocked () in
-      let reached = polling n call in
+      let reached = S.polling n call in
       equal ~msg:"the thread's mask" (list int) mask (blocked ());
       equal ~msg:"the buffer" string "freed" (freed h);
       equal ~msg:"what the device and the host hold"
@@ -1789,7 +1673,7 @@ let interrupt_unmapped n =
       let call () = Rig.Point.wait (take_once reads) in
       Gc.full_major ();
       let mask = blocked () in
-      let reached = polling n call in
+      let reached = S.polling n call in
       reads := None;
       equal ~msg:"the thread's mask" (list int) mask (blocked ());
       Rig.close d;

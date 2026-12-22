@@ -772,6 +772,31 @@ val interrupted :
     [true]), the profile records no call stacks, which [from] then sees empty:
     a walk whose [from] reads only state runs in about half the time. *)
 
+exception Injected
+(** What {!polling} raises at a poll point. *)
+
+val blocked : unit -> int list
+(** [blocked ()] is the signals the calling thread blocks. *)
+
+val polling : ?once:bool -> int -> (unit -> unit) -> bool
+(** [polling ~once n f] is [f ()] with SIGINT's handler run at each poll point
+    of the calling thread from [f]'s start on, and raising {!Injected} at the
+    [n]-th, as a Ctrl-C lands at a poll point. It is whether [f] reached the
+    [n]-th poll point. Allocations poll, native code polls at each turn of a
+    loop, and bytecode polls at every application of an OCaml function and every
+    exit from a handler. rig blocks signals across its calls to a driver but in
+    the driver's waits, so the walk lands only where a Ctrl-C can.
+
+    With [once], the walk raises once, as one Ctrl-C does. Without it, every
+    poll point from the [n]-th on raises until [f] returns, so handlers that
+    poll meet it again, as they do {!interrupted}'s [Raise]: a handler's first
+    step must not poll. [once] defaults to [false] in native code and to [true]
+    in bytecode, where every application polls: a handler gives back what its
+    call took by applying a function.
+
+    SIGINT's handler is left in place, for a forked child: the signal it sent
+    last lands at a later poll point, where it does nothing. *)
+
 val counted : unit -> int
 (** [counted ()] is the number of counted calls the calling thread is inside
     ([rig_counted] in [rig.h]): calls of a driver that a device's stop never

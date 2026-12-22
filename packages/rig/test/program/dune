@@ -15,6 +15,33 @@
  (deps
   (glob_files ../fixtures/*.o)))
 
+; In bytecode every application of an OCaml function polls, so the walk runs
+; there too, from a byte_complete executable, whose stubs are linked in: the
+; test stanza runs the native one alone.
+
+(test
+ (package rig)
+ (name test_interrupt)
+ (modules test_interrupt)
+ (modes exe byte_complete)
+ (libraries
+  rig
+  rig_edge_primitive
+  rig_program
+  rig_support
+  rig_host_support
+  windtrap)
+ (deps
+  (glob_files ../fixtures/*.o)))
+
+(rule
+ (package rig)
+ (alias runtest)
+ (deps
+  (glob_files ../fixtures/*.o))
+ (action
+  (run %{dep:test_interrupt.bc.exe})))
+
 ; A description on each GPU driver the machine has that runs launches, with
 ; the kernels of each driver's conformance fixtures.
 
