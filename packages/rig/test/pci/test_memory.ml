@@ -2488,6 +2488,17 @@ let as_at_start (memory, addresses) x =
 let gpu_index = Gen.of_list ~pp:Format.pp_print_int [ 0; 1 ]
 
 let release_commands =
+  let free =
+    command "free (writes a table)"
+      ~pre:(fun r -> r.peers = 0)
+      (regions ^-> returns bool)
+      free_ref free_sys
+  and release =
+    command "release"
+      (pairs ^-> gpu_index @-> returns unit)
+      (fun m i -> m.released.(i) <- true)
+      (fun s i -> Function.release s.gpus.(i).t_fn)
+  in
   [
     command "create"
       (Gen.unit @-> makes pairs)
@@ -2507,15 +2518,13 @@ let release_commands =
       (pairs ^-> gpu_index @-> regions ^-> makes regions)
       map_peer_ref map_peer_sys;
     (* The peers' frees come first: a region's free leaves a peer's mapping on
-       addresses the space gives out again. *)
-    command "free (writes a table)"
-      ~pre:(fun r -> r.peers = 0)
-      (regions ^-> returns bool)
-      free_ref free_sys;
-    command "release"
-      (pairs ^-> gpu_index @-> returns unit)
-      (fun m i -> m.released.(i) <- true)
-      (fun s i -> Function.release s.gpus.(i).t_fn);
+       addresses the space gives out again. A free of a region whose GPU was
+       released takes both commands, so each is listed twice, to be drawn twice
+       as often. *)
+    free;
+    free;
+    release;
+    release;
     command "capacity as at the start"
       ~pre:(fun m -> not (List.exists (fun r -> r.owning) (live_regions m)))
       (pairs ^-> returns bool)

@@ -275,18 +275,22 @@ let riscv_stated =
 (* Code for one processor runs on another that has its extensions and registers
    at least as long, so shorter registers never bar longer ones. *)
 let riscv_runs =
-  let processor =
+  let extensions =
     Gen.(
-      pair
-        (map
-           (fun kept ->
-             List.filteri (fun i _ -> List.nth kept i) (List.tl riscv_names))
-           (list ~size:(constant (List.length riscv_names - 1)) bool))
-        (of_list [ 0; 16; 32; 64; 128; 8192 ]))
+      map
+        (fun kept ->
+          List.filteri (fun i _ -> List.nth kept i) (List.tl riscv_names))
+        (list ~size:(constant (List.length riscv_names - 1)) bool))
+  in
+  (* The two lengths are drawn together, so that neither has V in one case in
+     five. *)
+  let lengths =
+    let length = Gen.of_list [ 0; 16; 32; 64; 128; 8192 ] in
+    Gen.(frequency [ (1, constant (0, 0)); (4, pair length length) ])
   in
   prop "a processor runs the code of one it has the extensions and lengths of"
-    (Gen.pair processor processor)
-  @@ fun ((names, bytes), (more, longer)) ->
+    (Gen.triple extensions extensions lengths)
+  @@ fun (names, more, (bytes, longer)) ->
   let all = List.sort_uniq String.compare (names @ more) in
   let host = riscv64 ~vector_bytes:(max bytes longer) all in
   let code = riscv64 ~vector_bytes:bytes names in

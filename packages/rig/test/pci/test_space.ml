@@ -159,12 +159,17 @@ let bases =
   Gen.of_list ~pp:pp_hex
     [ 0; 0; 4096; 0x1234; 1 lsl 40; 0x2000_0000_0000; -1; min_int ]
 
+(* The short lengths repeat: only in such a space does a range lie within a few
+   addresses of a live one. *)
 let lengths =
   Gen.of_list ~pp:pp_hex
     [
       0;
       24;
       24;
+      24;
+      24;
+      100;
       100;
       4096;
       0x3000;
@@ -227,9 +232,9 @@ let aligns =
       Some min_int;
     ]
 
-(* Alignments for the edges: the default, and one that lets ranges lie side by
-   side in a few addresses. *)
-let edge_aligns = some_align [ None; Some 1 ]
+(* Alignments for the edges: the default, and more often one that lets ranges
+   lie side by side in a few addresses, which takes two such requests. *)
+let edge_aligns = some_align [ None; Some 1; Some 1 ]
 
 (* Spaces that hold ranges, for the test on two domains: a create runs in a
    program's prefix only, so a refused one tests nothing there, and a space with
@@ -241,8 +246,16 @@ let roomy =
 
 let alloc align n s = alloc_held ?align s n
 
+(* An alloc at the sizes [edges] names, mostly served. Only a program's prefix
+   can draw it, as it reads the model: the test on two domains lists it twice,
+   so that the prefix leaves live ranges to free and to remember. *)
+let edge_alloc ~covered =
+  command "alloc"
+    (edge_aligns @-> space ^-> edges ^-> judges (option hex))
+    (fun align m n got -> alloc_judge ~covered align n m got)
+    (fun align s n -> alloc_held ?align s n)
+
 let commands ~covered ~spaces =
-  let alloc_judge = alloc_judge ~covered in
   [
     command "create"
       (spaces @-> makes space)
@@ -250,11 +263,8 @@ let commands ~covered ~spaces =
       (fun (base, n) -> Space.create ~base n);
     command "alloc"
       (aligns @-> sizes @-> space ^-> judges (option hex))
-      alloc_judge alloc;
-    command "alloc"
-      (edge_aligns @-> space ^-> edges ^-> judges (option hex))
-      (fun align m n got -> alloc_judge align n m got)
-      (fun align s n -> alloc_held ?align s n);
+      (alloc_judge ~covered) alloc;
+    edge_alloc ~covered;
     command "free" (space ^-> live ^-> returns unit) free free_at;
     command "remember"
       (space ^-> live ^-> makes allocation)
@@ -418,7 +428,8 @@ let () =
                (commands ~covered:true ~spaces:(Gen.pair bases lengths));
              stateful "two domains allocate and free at once" ~domains:2
                ~count:50
-               (commands ~covered:false ~spaces:roomy);
+               (edge_alloc ~covered:false
+               :: commands ~covered:false ~spaces:roomy);
              test "creating a space allocates nothing but its handle" test_lazy;
              test "freeing every range makes the space whole" test_whole;
              test

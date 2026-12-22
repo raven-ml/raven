@@ -1442,10 +1442,19 @@ let extreme =
       max_int;
     ]
 
+(* One in four fits: any three of the integers above seldom do. *)
 let transfer_g =
   let open Gen in
-  let+ src = extreme and+ dst = extreme and+ length = extreme in
-  { Rig_remote_abi.src; dst; length }
+  let transfer start length =
+    let+ src = start and+ dst = start and+ length = length in
+    { Rig_remote_abi.src; dst; length }
+  in
+  let of_ints = of_list ~pp:Format.pp_print_int in
+  frequency
+    [
+      (3, transfer extreme extreme);
+      (1, transfer (of_ints [ 0; 1; 5; (1 lsl 60) - 5 ]) (of_ints [ 1; 5 ]));
+    ]
 
 (* A transfer fits iff its length is positive and each end, its start plus its
    length summed without wrapping, is a byte from 0 to 2^60. *)

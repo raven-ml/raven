@@ -65,15 +65,26 @@ let distinct l =
        (fun acc x -> if List.mem x acc then acc else x :: acc)
        [] l)
 
+(* The block of the counter [name] of [g]. *)
+let block_of g name =
+  match Counter.layout g [ name ] with
+  | Ok { counters = [ c ]; _ } -> c.block
+  | _ -> fail ("no block for " ^ name)
+
 (* A GPU of each processor the table knows, and a profile of its counters, each
-   listed once. *)
+   listed once: of any blocks, or of one, which lacks registers more often. *)
 let profiles =
   Gen.with_pp
     (fun ppf (g, names) ->
       Format.fprintf ppf "%s: %s" (Gpu.processor g) (String.concat ", " names))
     (let open Gen in
      let* g = of_list [ gfx12; gfx11; gfx942 ] in
-     let names = Array.of_list (Counter.names g) in
+     let all = Counter.names g in
+     let* names =
+       let+ whole = bool and+ one = of_list all in
+       let alike n = block_of g n = block_of g one in
+       Array.of_list (if whole then all else List.filter alike all)
+     in
      let+ picks =
        list ~size:(int_range 0 16) (int_range 0 (Array.length names - 1))
      in
@@ -91,12 +102,7 @@ let slots g block =
 
 (* Whether [names] asks more counters of a block than its registers. *)
 let overflows g names =
-  let block name =
-    match Counter.layout g [ name ] with
-    | Ok { counters = [ c ]; _ } -> c.block
-    | _ -> fail ("no block for " ^ name)
-  in
-  let blocks = List.map block names in
+  let blocks = List.map (block_of g) names in
   List.exists
     (fun b -> List.length (List.filter (( = ) b) blocks) > slots g b)
     blocks

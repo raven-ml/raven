@@ -1063,6 +1063,19 @@ let idle_commands =
       (fun ppf n -> Format.fprintf ppf "%d cycles" n)
       (Gen.int_range 1 (2 * epoch))
   in
+  (* Listed twice, to be drawn twice as often: a take of memory cached over an
+     epoch ago needs a use, cycles, and another use of its size. *)
+  let use =
+    command "use"
+      (idle_world ^-> sizes @-> judges (list seen))
+      (fun m n r ->
+        match outcome r with
+        | [ take; give ] ->
+            take_model m n take;
+            give_model m (fst (Option.get take.taken)) give
+        | calls -> failf "a use saw %d calls" (List.length calls))
+      use_system
+  in
   [
     command "open"
       (Gen.unit @-> makes idle_world)
@@ -1077,15 +1090,8 @@ let idle_commands =
       (idle_world ^-> held ^-> judges seen)
       (fun m at r -> give_model m at (outcome r))
       give_system;
-    command "use"
-      (idle_world ^-> sizes @-> judges (list seen))
-      (fun m n r ->
-        match outcome r with
-        | [ take; give ] ->
-            take_model m n take;
-            give_model m (fst (Option.get take.taken)) give
-        | calls -> failf "a use saw %d calls" (List.length calls))
-      use_system;
+    use;
+    use;
     command "tick"
       (idle_world ^-> ticks @-> judges (list seen))
       (fun m n r ->
