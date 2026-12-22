@@ -635,7 +635,9 @@ multi-device is out of scope, see README.
     bounds, as a NaN constant has. tinygrad folds int8 `(y + 100) < 0` for `y`
     in `[0, 50]` to `false`, which is `true` at 40. A signed `p - k` is computed
     as `p + (2^width - k)`, whose ends both wrap once where `p >= k`: it keeps
-    its bounds, so a gather at it is neither clamped nor tested.
+    its bounds, so a gather at it is neither clamped nor tested. An unsigned
+    `p xor k` is the complement of `p` where `k` is the type's greatest value
+    too, where tinygrad reads `-1` alone.
   - **Wrapping rules.** tinygrad: `uop/symbolic.py` `symbolic` (`(x // c1) //
     c2`, `c0 + x < c1`, `-x < -y`, `-x < c`, the maximum from a selection),
     `reduce_mul_chain` (a factor out of a maximum), `fits`, `uop_given_valid`

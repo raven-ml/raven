@@ -2644,11 +2644,14 @@ let binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
       else Some (add c one, zero)
   | Op.Mod when lt zero s1_min -> Some (zero, sub s1_max one)
   | Op.Mod when lt s1_max zero -> Some (add s1_min one, zero)
+  (* a complement, by all the bits of the type: [k - x] *)
   | Op.Xor
-    when equal s1_min (`Int Bigint.minus_one)
-         && equal s1_max (`Int Bigint.minus_one)
-         && ints [ s0_min; s0_max ] ->
-      Some (`Int (Bigint.lognot (z s0_max)), `Int (Bigint.lognot (z s0_min)))
+    when c1
+         && ints [ s0_min; s0_max ]
+         && (equal s1_min (`Int Bigint.minus_one)
+            || (Dtype.is_unsigned u.dtype && equal s1_min (Dtype.max u.dtype)))
+    ->
+      Some (sub s1_min s0_max, sub s1_min s0_min)
   | (Op.Or | Op.Xor)
     when int_op && ints [ s0_max; s1_max ] && le zero s0_min && le zero s1_min
     ->

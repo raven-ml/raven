@@ -778,6 +778,12 @@ let bounds_group =
           check_bounds Ops.O.(y * int 4) (full Int8);
           check_bounds Ops.O.(y lsl int 2) (full Int8);
           check_bounds Ops.O.(u lxor int (-1)) (full Uint8);
+          check_bounds
+            (Ops.bitwise_not (var ~dtype:Uint8 "v" 0 1))
+            (int_bounds 254 255);
+          check_bounds
+            (Ops.bitwise_not (var ~dtype:Int8 "v" 0 1))
+            (int_bounds (-2) (-1));
           check_bounds Ops.O.(y + int 50) (int_bounds 50 100);
           check_bounds Ops.O.(weak_var "w" 0 50 * int 4) (int_bounds 0 200));
       test "of an integer cast to a signed type it leaves wrap" (fun () ->
