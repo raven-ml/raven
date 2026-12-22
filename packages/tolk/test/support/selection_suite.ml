@@ -333,6 +333,26 @@ let leaves_after_its_own_trips m (threads, held) =
     (ints (Array.init 8 of_step))
     (List.assoc 0 (out [ (1, ints from); (2, ints own) ]))
 
+(* A loop of 2^26 (x - 100) + 3 trips, or of none where that is negative: its
+   length fits in 32 bits at most, and at least does not. *)
+let counts_a_long_length m x =
+  let places = 5 in
+  let read = Ops.load (at (buffer 1 1 Int8) (Ops.int 0)) [] in
+  let length =
+    Ops.O.(((Ops.cast read Int64 - int 100) * int 0x4000000) + int 3)
+  in
+  let i = Ops.range ~dtype:Int64 (Sym length) [ 0 ] in
+  let store = Ops.store (at (buffer 0 places Int32) i) (Ops.cast i Int32) in
+  let ints = Array.map (of_int Dtype.Int32) in
+  let out =
+    m.run
+      (compile m (sink "length" [ Ops.end_ store [ i ] ]))
+      [ (0, ints (Array.make places (-1))); (1, [| of_int Int8 x |]) ]
+  in
+  let trips = if x = 100 then 3 else 0 in
+  let want i = if i < trips then i else -1 in
+  equal_stored (ints (Array.init places want)) (List.assoc 0 out)
+
 (* Counts from 3 to 10 in a register, and stores the count. *)
 let counts_in_a_register m () =
   let zero = Ops.int 0 in
@@ -523,6 +543,8 @@ let tests m =
         Printf.sprintf "%d threads, %d values held" threads held)
       (List.concat_map (fun n -> [ (n, 1); (n, 300) ]) m.threads)
       (leaves_after_its_own_trips m);
+    cases "a loop of a length of 64 bits" ~id:string_of_int [ 100; 99; 36; -28 ]
+      (counts_a_long_length m);
     test "a loop counts in a register" (counts_in_a_register m);
     cases "a register is stored where a gate holds, the first step"
       ~id:string_of_bool [ true; false ]
