@@ -318,8 +318,8 @@ static void hc_rebase(struct hc *mf) {
    with the best so far [best] at [*qp]: the same search, out of line.
    Until a chain candidate counts, an entry is rejected on its first 4
    bytes; after, on the 4 bytes ending at the best length, which rejects
-   most at one load. Kept out of line, this costs the parsers' hot paths nothing
-   on input where walks are short. */
+   most at one load. Kept out of line, this costs the parsers' hot paths
+   nothing on input where walks are short. */
 LZ_NOINLINE uint32_t hc_walk_on(const struct hc *mf, const uint8_t *base,
                                 const uint8_t *in, ptrdiff_t c, int32_t floor,
                                 uint32_t best, uint32_t max, uint32_t nice,
@@ -1270,8 +1270,8 @@ static void begin(struct lz_deflate_tables *e, const uint8_t *buf, size_t end,
   e->recalc = pos + 10000;
 }
 
-/* [ends e pos end last nseq] says whether the open block ends after the
-   item that stopped at [pos]. */
+/* [ends e pos end last nseq] holds when the open block, of [nseq] matches,
+   ends after the item that stopped at [pos]. */
 LZ_INLINE bool ends(struct lz_deflate_tables *e, size_t pos, size_t end,
                     bool last, size_t nseq) {
   size_t len = pos - e->block;
@@ -1366,7 +1366,7 @@ LZ_INLINE bool better(uint32_t cur_len, uint32_t cur_dist, uint32_t len,
 /* The parsers keep their position, the matchfinder's base and the ends
    as pointers into [buf], and the parse state of [e] in locals. */
 
-#define PARSE_ENTRY(nhash)                                                    \
+#define PARSE_ENTRY()                                                         \
   const uint8_t *const end = buf + end_at;                                   \
   const uint8_t *const stop =                                                \
       last ? end : buf + (end_at >= LOOKAHEAD ? end_at - LOOKAHEAD + 1 : 0); \
@@ -1507,8 +1507,8 @@ LZ_INLINE void lazy_item(struct lz_deflate_tables *e, struct hc *mf,
                          const uint8_t *end, uint32_t *h3p, uint32_t *h4p,
                          struct seq **seqp, const uint8_t **runp,
                          uint32_t *freq, uint32_t min_len, uint32_t depth,
-                         uint32_t nice0,
-                         const bool lazy2, const bool long_, const bool fast) {
+                         uint32_t nice0, const bool lazy2, const bool long_,
+                         const bool fast) {
   const bool stats = true;
   const uint8_t *in = *inp;
   struct seq *seq = *seqp;
