@@ -77,6 +77,13 @@ let rec is_natural i =
   | Op.Add | Op.Mul | Op.Shl -> List.for_all is_natural (src i)
   | _ -> false
 
+let wide x =
+  let dt = dtype x in
+  if is_bool x || bits dt >= 32 then x
+  else
+    let dt' = if signed dt then Dtype.Int32 else Uint32 in
+    if is_literal x then cconst dt' (value x) else cast x dt'
+
 (* Machines that clear the upper half *)
 
 module Upper_cleared = struct
@@ -191,6 +198,19 @@ let rec paired w = function
 (* Accesses of vectors *)
 
 type memory = { base : t; index : t option; scale : int; disp : int64 }
+
+let rec address ~pointer at =
+  match op at with
+  | Op.Bitcast -> address ~pointer (nth at 0)
+  | Op.After ->
+      let m = address ~pointer (nth at 0) in
+      { m with base = ordered m.base (List.tl (src at)) }
+  | Op.Index | Op.Shrink ->
+      let scale = Dtype.itemsize (dtype at) in
+      let index, c, deps = terms (nth at 1) in
+      let base = ordered (pointer (nth at 0)) deps in
+      { base; index; scale; disp = Int64.(mul c (of_int scale)) }
+  | _ -> { base = at; index = None; scale = 1; disp = 0L }
 
 let is_power_of_two n = n land (n - 1) = 0
 let past m b = { m with disp = Int64.(add m.disp (of_int (b / 8))) }

@@ -2185,6 +2185,15 @@ module Make () : S = struct
     in
     if is_moved then general n else n
 
+  let calls =
+    {
+      (* By System V. A function may write each register that a kernel may. *)
+      Host.arguments = [ rdi; rsi; rdx; rcx; 8; 9 ];
+      call;
+      address = rax;
+      written = (rdx :: caller) @ List.map number vector_file;
+    }
+
   (* The selection of the kernel [sink]. Each store and call of [sink] that may
      write what a settled address [at] reaches comes before it, so what is there
      changes no more. *)
@@ -2218,11 +2227,7 @@ module Make () : S = struct
           jump_if
             (if holds then condition else opposite condition)
             place compare);
-      (* By System V. A function may write each register that a kernel may. *)
-      arguments = [ rdi; rsi; rdx; rcx; 8; 9 ];
-      call;
-      address = rax;
-      written = (rdx :: caller) @ List.map number vector_file;
+      own = Host.own calls ~general ~pointer;
     }
 
   (* Lists *)
@@ -2270,10 +2275,12 @@ module Make () : S = struct
               || row.operands = [ Target ]
           | None -> false);
       reserve;
-      in_frame;
-      frame_address = lea;
+      frame_address = (fun at -> ins Dtype.Uint64 lea (in_frame at));
       zero = (fun ~regs dt -> ins ~regs dt mov_imm32 [ zero ]);
-      add_imm;
+      next =
+        (fun ~regs count ->
+          let dt = dtype count in
+          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
       below;
       unless = jump_if Ge;
       back = jump_if L;
@@ -2419,11 +2426,10 @@ module Make () : S = struct
   let em_x86_64 = 62 (* ELF's number of the machine *)
 
   let isa =
-    Lines.isa ~machine:em_x86_64 ~reads_lanes:false ~selection ~allocated
-      ~from_memory
+    Lines.isa ~reads_lanes:false ~selection ~allocated ~from_memory
       ~files:[ { registers = general_file @ vector_file; overflow = Frame } ]
       ~assign_spill_slot ~spill ~fill ~framed
-      ~assemble:(fun lines -> assemble (listing lines))
+      ~asm:(Host.asm ~machine:em_x86_64 (fun lines -> assemble (listing lines)))
       set
 
   (* The features that the rows need are x86-64-v3's. *)
@@ -2444,8 +2450,7 @@ module Make () : S = struct
 
   let renderer (target : Helpers.Target.t) =
     let cpu = check_target target.arch in
-    Lines.renderer ~name:"X86" ~registers:(Cpu_arch.registers cpu)
-      ~extra_matcher
+    Host.renderer ~name:"X86" ~registers:(Cpu_arch.registers cpu) ~extra_matcher
       ~fma:(fun dt -> Dtype.mem dt Dtype.[ Float32; Float64 ])
       ~isa
       ~print:(fun lines -> print (listing lines))

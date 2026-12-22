@@ -969,12 +969,7 @@ module Make () : S = struct
 
   (* The integer [x] with the bits above its own as its value has them, where an
      instruction reads them. *)
-  let wide x =
-    let dt = dtype x in
-    if in_vector x || is_bool x || bits dt >= 32 then x
-    else
-      let dt' = if signed dt then Dtype.Int32 else Uint32 in
-      if Ops.is_literal x then Ops.cconst dt' (Ops.value x) else Ops.cast x dt'
+  let wide x = if in_vector x then x else Selection.wide x
 
   (* [a + v]. *)
   let plus dt a v =
@@ -992,20 +987,15 @@ module Make () : S = struct
     ins Dtype.Uint64 add_scaled [ base; index; imm (log2_bytes (8 * scale)) ]
 
   let rec address at =
-    match Ops.op at with
-    | Op.Bitcast -> address (nth at 0)
-    | Op.After ->
-        let m = address (nth at 0) in
-        { m with base = ordered m.base (List.tl (Ops.src at)) }
-    | Op.Index | Op.Shrink ->
-        let scale = Dtype.itemsize (dtype at) in
-        let index, c, deps = terms (nth at 1) in
-        let base = ordered (pointer (nth at 0)) deps in
-        { base; index; scale; disp = Int64.(mul c (of_int scale)) }
-    | Op.Binary ->
-        let base = ins Dtype.Uint64 adr [ at ] in
-        { base; index = None; scale = 1; disp = 0L }
-    | _ -> { base = at; index = None; scale = 1; disp = 0L }
+    let m = Selection.address ~pointer at in
+    let base =
+      match (Ops.op m.base, Ops.src m.base) with
+      | Op.Binary, _ -> ins Dtype.Uint64 adr [ m.base ]
+      | Op.After, table :: deps when is Op.Binary table ->
+          ordered (ins Dtype.Uint64 adr [ table ]) deps
+      | _ -> m.base
+    in
+    { m with base }
 
   (* The address [at] in one register. *)
   and pointer at =
@@ -1672,8 +1662,19 @@ module Make () : S = struct
 
   let address = 16 (* of a function called *)
 
-  let selection =
+  let calls =
     let is_written n = n <> address && (n >= file || not (List.mem n callee)) in
+    {
+      (* By AAPCS64. A function may write each general register that it need not
+         restore, and of a vector register at least the upper half. *)
+      Host.arguments = List.init 8 Fun.id;
+      call = blr;
+      address;
+      written =
+        List.filter is_written (List.map number (general_file @ vector_file));
+    }
+
+  let selection =
     {
       Lines.name = "ARM64";
       rows = by_name;
@@ -1690,13 +1691,7 @@ module Make () : S = struct
         (fun ~holds c place ->
           let compare, condition = flags c in
           jump_if (if holds then condition else inverse condition) place compare);
-      (* By AAPCS64. A function may write each general register that it need not
-         restore, and of a vector register at least the upper half. *)
-      arguments = List.init 8 Fun.id;
-      call = blr;
-      address;
-      written =
-        List.filter is_written (List.map number (general_file @ vector_file));
+      own = Host.own calls ~general ~pointer;
     }
 
   (* Lists *)
@@ -1771,10 +1766,13 @@ module Make () : S = struct
           | Some row -> List.mem row.mnemonic [ "cmp"; "fcmp" ]
           | None -> false);
       reserve = Lines.reserve;
-      in_frame;
-      frame_address = of_width 64 add_imm;
+      frame_address =
+        (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       zero = (fun ~regs dt -> ins ~regs dt (of_width 32 movz) [ imm 0; imm 0 ]);
-      add_imm;
+      next =
+        (fun ~regs count ->
+          let dt = dtype count in
+          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
       below;
       unless = jump_if ge;
       back = jump_if lt;
@@ -1852,11 +1850,11 @@ module Make () : S = struct
   let em_aarch64 = 183 (* ELF's number of the machine *)
 
   let isa =
-    Lines.isa ~machine:em_aarch64 ~reads_lanes:true
-      ~selection:(Fun.const selection)
+    Lines.isa ~reads_lanes:true ~selection:(Fun.const selection)
       ~files:[ { registers = general_file @ vector_file; overflow = Frame } ]
       ~assign_spill_slot ~spill ~fill ~framed
-      ~assemble:(fun lines -> assemble (listing lines))
+      ~asm:
+        (Host.asm ~machine:em_aarch64 (fun lines -> assemble (listing lines)))
       set
 
   let renderer (target : Helpers.Target.t) =
@@ -1870,7 +1868,7 @@ module Make () : S = struct
     let fma dt =
       Dtype.mem dt Dtype.[ Float32; Float64 ] || (fp16 && dt = Dtype.Float16)
     in
-    Lines.renderer ~name:"ARM64" ~registers:(Cpu_arch.registers cpu)
+    Host.renderer ~name:"ARM64" ~registers:(Cpu_arch.registers cpu)
       ~extra_matcher:(extra_matcher ~fp16) ~fma ~isa
       ~print:(fun lines -> print (listing lines))
       target

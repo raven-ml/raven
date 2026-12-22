@@ -1877,9 +1877,22 @@ module Make () : S = struct
   let jump_if c place flags =
     ins Dtype.Void (of_width c branch) [ place; flags ]
 
-  let selection cpu =
+  let calls =
     let address = 6 in
     let is_written n = n <> address && not (List.mem n callee) in
+    {
+      (* By the RISC-V ABIs. A function may write each register that it need not
+         restore. Its address is in none that a processor takes for one to
+         return to. *)
+      Host.arguments = range 10 17;
+      call = jalr;
+      address;
+      written =
+        List.map number (general_file @ float_file @ vector_file)
+        |> List.filter is_written;
+    }
+
+  let selection cpu =
     {
       Lines.name = "RISCV64";
       rows = by_name;
@@ -1897,15 +1910,7 @@ module Make () : S = struct
         (fun ~holds c place ->
           let compare, condition = flags c in
           jump_if (if holds then condition else inverse condition) place compare);
-      (* By the RISC-V ABIs. A function may write each register that it need not
-         restore. Its address is in none that a processor takes for one to
-         return to. *)
-      arguments = range 10 17;
-      call = jalr;
-      address;
-      written =
-        List.map number (general_file @ float_file @ vector_file)
-        |> List.filter is_written;
+      own = Host.own calls ~general ~pointer:(pointer cpu);
     }
 
   (* Lists *)
@@ -2100,11 +2105,14 @@ module Make () : S = struct
       is_apart = (function Apart _ -> true | _ -> false);
       is_read_in_place;
       reserve = Lines.reserve;
-      in_frame;
-      frame_address = of_width 64 add_imm;
+      frame_address =
+        (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       zero =
         (fun ~regs dt -> ins ~regs dt (of_width 64 add_imm) [ zero; imm 0 ]);
-      add_imm;
+      next =
+        (fun ~regs count ->
+          let dt = dtype count in
+          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
       below = (fun count n -> ins Dtype.Void slt [ condition; count; n ]);
       unless = jump_if eq;
       back = jump_if ne;
@@ -2211,7 +2219,7 @@ module Make () : S = struct
   let em_riscv = 243 (* ELF's number of the machine *)
 
   let isa cpu =
-    Lines.isa ~machine:em_riscv ~reads_lanes:false
+    Lines.isa ~reads_lanes:false
       ~selection:(Fun.const (selection cpu))
       ~files:
         [
@@ -2222,7 +2230,7 @@ module Make () : S = struct
         ]
       ~assign_spill_slot:(assign_spill_slot cpu) ~spill:(spill cpu)
       ~fill:(fill cpu) ~framed:(framed cpu)
-      ~assemble:(fun lines -> assemble (listing lines))
+      ~asm:(Host.asm ~machine:em_riscv (fun lines -> assemble (listing lines)))
       (set cpu)
 
   let renderer (target : Helpers.Target.t) =
@@ -2251,7 +2259,7 @@ module Make () : S = struct
     let fma dt =
       Dtype.(mem dt [ Float16; Float32; Float64 ]) && not (is_emulated cpu dt)
     in
-    Lines.renderer ~name:"RISCV64" ~registers ~extra_matcher:(extra_matcher cpu)
+    Host.renderer ~name:"RISCV64" ~registers ~extra_matcher:(extra_matcher cpu)
       ~fma ~isa:(isa cpu)
       ~print:(fun lines -> print (listing lines))
       target

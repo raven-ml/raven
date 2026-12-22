@@ -55,10 +55,7 @@ type ('operand, 'code) selection = {
   select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
   bound : Ops.t -> Ops.t;
   jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
-  arguments : int list;
-  call : ('operand, 'code) Listing.row;
-  address : int;
-  written : int list;
+  own : Ops.t -> Ops.t option;
 }
 
 let refuse s u =
@@ -76,34 +73,10 @@ let computed s u =
       Shape.stack (List.init n at)
   | None -> refuse s u
 
-(* The call [u] of a function at an address. *)
-let called s u =
-  let fixed n = Isa.one_of [ Isa.reg n ] in
-  let in_place n x =
-    let x = if Selection.in_memory x then s.pointer x else cast x Dtype.Int64 in
-    Isa.copy ~reg:(fixed n) (s.general x)
-  in
-  let is_held x =
-    Selection.(in_memory x || is_bool x) || Dtype.is_int (dtype x)
-  in
-  match (arg (body u), src_without_body u) with
-  | Native { code = Address; _ }, f :: args
-    when dtype u = Dtype.Void
-         && List.for_all is_held args
-         && List.compare_lengths args s.arguments <= 0 ->
-      let places = List.take (List.length args) s.arguments in
-      let regs = List.map fixed (s.address :: s.written) in
-      let srcs = in_place s.address f :: List.map2 in_place places args in
-      group [ ins ~regs Dtype.Int64 s.call srcs ]
-  | _ -> refuse s u
-
 let select s u =
   let is_value x = not Selection.(in_memory x || is_register x) in
   match (op u, src u) with
   | _ when is_literal u -> None
-  | Op.Param, _ ->
-      let n = List.nth s.arguments (param_arg_of u).slot in
-      Some (Isa.copy (Isa.reg n))
   | Op.Refparam, [ _; p ] -> Some p
   | Op.Load, _ -> Some (s.loaded u)
   | Op.Store, _ -> Some (s.stored u)
@@ -122,10 +95,10 @@ let select s u =
   | Op.Range, [ n ] when dtype u <> Dtype.Void && not (Isa.is_branch u) ->
       let bound = s.bound n in
       if bound == n then None else Some (replace u ~src:[ bound ])
-  (* A workgroup of the host is one thread, which waits for no other. *)
-  | Op.Barrier, effects -> Some (group effects)
-  | (Op.If | Op.Endif | Op.Special), _ -> refuse s u
-  | Op.Call, _ when not (is_instruction s.rows u) -> Some (called s u)
+  | (Op.If | Op.Endif), _ -> refuse s u
+  | Op.Call, _ when is_instruction s.rows u -> None
+  | (Op.Param | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ -> (
+      match s.own u with None -> refuse s u | selected -> selected)
   | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
       Some (computed s u)
   | _ -> None
@@ -147,10 +120,9 @@ type ('operand, 'code) set = {
   is_apart : 'operand -> bool;
   is_read_in_place : Ops.t -> bool;
   reserve : Isa.linear_ctx -> int -> int;
-  in_frame : int -> Ops.t list;
-  frame_address : ('operand, 'code) Listing.row;
+  frame_address : int -> Ops.t;
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;
-  add_imm : (int * ('operand, 'code) Listing.row) list;
+  next : regs:Ops.t list -> Ops.t -> Ops.t;
   below : Ops.t -> Ops.t -> Ops.t;
   unless : Ops.t -> Ops.t -> Ops.t;
   back : Ops.t -> Ops.t -> Ops.t;
@@ -189,11 +161,7 @@ let start_loop set (ctx : Isa.linear_ctx) u =
 let end_loop set u =
   let count = nth u 1 in
   let range = nth count 1 in
-  let dt = dtype count in
-  let add_imm = of_width (max 32 (Selection.bits dt)) set.add_imm in
-  let next =
-    ins ~regs:(Isa.regs (nth count 0)) dt add_imm [ count; Selection.imm 1 ]
-  in
+  let next = set.next ~regs:(Isa.regs (nth count 0)) count in
   let flags = set.below next (nth range 0) in
   let u = replace u ~src:[ nth u 0; range; trips range; flags ] in
   (u, [ next; flags; u ])
@@ -209,8 +177,7 @@ let before_allocation set ctx u =
       match op u with
       | Op.Buffer when not (Selection.is_register u) ->
           let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
-          let at = set.in_frame (set.reserve ctx bytes) in
-          alone (ins Dtype.Uint64 set.frame_address at)
+          alone (set.frame_address (set.reserve ctx bytes))
       | Op.Range -> Some (start_loop set ctx u)
       | Op.End when is Op.After (nth u 1) -> Some (end_loop set u)
       | Op.Backedge -> Some (listed (nth u 2))
@@ -320,7 +287,7 @@ let listing ~row_of ~arguments lines =
   let tables = List.stable_sort wider (List.filter_map table lines) in
   List.filter_map line lines @ List.concat_map snd tables
 
-(* Renderers *)
+(* Instruction sets *)
 
 let operations =
   Op.
@@ -346,9 +313,11 @@ let operations =
       Mulacc;
     ]
 
-let isa ~machine ~reads_lanes ~selection ?(allocated = fun _ -> None)
+let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
+
+let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     ?(from_memory = fun _ _ _ -> None) ~files ~assign_spill_slot ~spill ~fill
-    ~framed ~assemble set =
+    ~framed ~asm set =
   let jump sink c place = (selection sink).jump ~holds:false c place in
   let after u =
     match allocated u with
@@ -369,27 +338,5 @@ let isa ~machine ~reads_lanes ~selection ?(allocated = fun _ -> None)
       from_memory;
       insert_linearized = framed;
       post_regalloc_matcher = each (fun _ -> after);
-      asm =
-        (fun _ lines ->
-          assemble (Ops.src lines)
-          |> Rig_elf.of_code ~machine ~symbol:Compiled_text.symbol);
+      asm = (fun prg lines -> asm prg (Ops.src lines));
     }
-
-let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
-  (* What a kernel follows, in place of a compiler's name. The encoder is in the
-     digest of this library. *)
-  let compiler =
-    Renderer.Compiler.v
-      ~cachekey:(fun () -> name ^ " instructions")
-      (fun _ -> invalid_argf "%s compiles no source" name)
-  in
-  let computes_vectors = Option.is_some registers in
-  Renderer.v ~name ?registers
-    ~private_max:(Renderer.host_stack * 3 / 4)
-    ~supports_float4:computes_vectors
-    ~vector_lanes:(if computes_vectors then max_int else 1)
-    ~has_local:false ~local_threads_max:1 ~simd_threads:1
-    ~global_max:[ 1; 0; 0 ] ~launch_members:1 ~packed_args:true ~extra_matcher
-    ~code_for_op:(List.map (fun o -> (o, fun _ _ -> "")) operations)
-    ~native:(fun dt -> not (Dtype.mem dt Dtype.fp8s))
-    ~fma ~compiler ~isa ~render:print target

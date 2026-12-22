@@ -67,6 +67,10 @@ val terms : Ops.t -> Ops.t option * int64 * Ops.t list
 (** [terms i] is [(x, c, deps)] where the index [i] is [x + c], an [x] of [None]
     being zero, read after [deps]. *)
 
+val wide : Ops.t -> Ops.t
+(** [wide x] is the integer [x] in 32 bits at least, those above its own as its
+    value has them. *)
+
 (** {2:upper_cleared Machines that clear the upper half}
 
     An instruction of x86-64 or arm64 on 32 bits clears the 32 bits above them
@@ -163,6 +167,11 @@ type memory = {
   disp : int64;  (** In bytes. *)
 }
 (** The type for addresses: [base + scale * index + disp]. *)
+
+val address : pointer:(Ops.t -> Ops.t) -> Ops.t -> memory
+(** [address ~pointer at] is the address [at], whose base is [pointer] of the
+    address or the storage that [at] indexes. The effects that [at] runs after
+    are its base's. *)
 
 val load_parts :
   load:(int -> memory -> Ops.t) ->

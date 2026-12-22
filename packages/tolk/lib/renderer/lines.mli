@@ -71,14 +71,10 @@ type ('operand, 'code) selection = {
       (** [jump ~holds c place] is the jump to the label of [place] where the
           boolean [c] holds, or where it fails if not [holds]: a loop's jump
           back, and a branch's past what it runs ({!Isa.with_branches}). *)
-  arguments : int list;
-      (** The general registers of a function's arguments, the kernel's own
-          first three being the address of its arguments, then the first trip
-          and the end of those it runs. *)
-  call : ('operand, 'code) Listing.row;
-      (** Calls the function whose address [address] holds. *)
-  address : int;  (** A general register that a function may write. *)
-  written : int list;  (** The others that it may write, of every kind. *)
+  own : Ops.t -> Ops.t option;
+      (** What the machine does its own way: an {!Op.Param}, an {!Op.Special},
+          an {!Op.Barrier}, an {!Op.Wmma} or an {!Op.Call} that is no
+          instruction. It is [None] for one that the set has not. *)
 }
 (** The type for what selection asks of an instruction set. Each function is
     given a node whose sources are not selected, and gives instructions or nodes
@@ -88,13 +84,11 @@ val isel_matcher :
   ('operand, 'code) selection -> (unit, Ops.t) Ops.Pattern_matcher.t
 (** [isel_matcher selection] is the rewrites of {!Isa.t.isel_matcher}. An
     operation on vectors that no instruction computes is made of those on their
-    lanes. A call of a function at an address ({!Ops.Address}) takes integers
-    and addresses.
+    lanes.
 
     Raises [Invalid_argument], naming the set, the operation and its type, on
-    one that no instruction computes: another call, one that returns a value or
-    has more arguments than [arguments], and a scalar operation that [computed]
-    lacks. *)
+    one that no instruction computes: a scalar operation that [computed] lacks,
+    or one that [own] does. *)
 
 (** {1:allocation Around allocation} *)
 
@@ -115,12 +109,9 @@ type ('operand, 'code) set = {
           compare, whose flags the next one may change, or a jump. *)
   reserve : Isa.linear_ctx -> int -> int;
       (** Makes room for that many bytes in the frame, at the place it gives. *)
-  in_frame : int -> Ops.t list;  (** A place in the frame, as operands. *)
-  frame_address : ('operand, 'code) Listing.row;
-      (** The address of the place that [in_frame]'s operands are. *)
+  frame_address : int -> Ops.t;  (** The address of a place in the frame. *)
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;  (** The start of a count. *)
-  add_imm : (int * ('operand, 'code) Listing.row) list;
-      (** A register plus a constant, by their width, 32 or 64 bits. *)
+  next : regs:Ops.t list -> Ops.t -> Ops.t;  (** A count plus one. *)
   below : Ops.t -> Ops.t -> Ops.t;
       (** The compare of a count with a bound, both signed. *)
   unless : Ops.t -> Ops.t -> Ops.t;
@@ -205,10 +196,14 @@ val listing :
     waits for, the one it returns first. [label] numbers what a label or a table
     marks. *)
 
-(** {1:renderers Instruction sets and renderers} *)
+(** {1:sets Instruction sets} *)
+
+val code_for_op : (Op.t * (string list -> Dtype.t -> string)) list
+(** [code_for_op] is {!Renderer.t.code_for_op} for a renderer whose set computes
+    every operation that {!isel_matcher} selects. No source is written, so the
+    text of each is empty. *)
 
 val isa :
-  machine:int ->
   reads_lanes:bool ->
   selection:(Ops.t -> ('operand, 'code) selection) ->
   ?allocated:(Ops.t -> (Ops.t * Ops.t list) option) ->
@@ -218,12 +213,12 @@ val isa :
   spill:(int -> Ops.t -> Ops.t) ->
   fill:(int -> Ops.t -> Ops.t) ->
   framed:(Isa.linear_ctx -> Ops.t list -> Ops.t list) ->
-  assemble:(Ops.t list -> string) ->
+  asm:(Ops.t -> Ops.t list -> string) ->
   ('operand, 'code) set ->
   Isa.t
-(** [isa ~machine ~reads_lanes ~selection ~allocated ~from_memory ~files
-     ~assign_spill_slot ~spill ~fill ~framed ~assemble set] is the instruction
-    set of a machine whose kernels have branches ({!Isa.with_branches}):
+(** [isa ~reads_lanes ~selection ~allocated ~from_memory ~files
+     ~assign_spill_slot ~spill ~fill ~framed ~asm set] is the instruction set of
+    a machine whose kernels have branches ({!Isa.with_branches}):
     - the instructions of a kernel [sink] are those of
       [{!isel_matcher} (selection sink)], a branch's jump among them;
     - [set]'s rules make the list ready and allocated ({!before_allocation},
@@ -233,19 +228,5 @@ val isa :
       [assign_spill_slot], [spill], [fill] and [framed] are {!Isa.t}'s
       [reads_lanes], [from_memory], [files], [assign_spill_slot], [spill],
       [fill] and [insert_linearized];
-    - the machine code of the allocated lines is [assemble lines], in an object
-      for the ELF machine [machine] ({!Rig_elf.of_code}). *)
-
-val renderer :
-  name:string ->
-  registers:Renderer.registers option ->
-  extra_matcher:(unit, Ops.t) Ops.Pattern_matcher.t ->
-  fma:(Dtype.t -> bool) ->
-  isa:Isa.t ->
-  print:(Ops.t list -> string) ->
-  Helpers.Target.t ->
-  Renderer.t
-(** [renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target] is the
-    renderer of the host's kernels that selects [isa]'s instructions, with
-    [print] their text. They compute every type but the floats of 8 bits, each
-    lane alone if [registers] is [None], and no source is compiled. *)
+    - the object of the program [prg] is [asm prg lines], with [lines] its
+      allocated lines. *)

@@ -95,6 +95,8 @@ And under `lib/renderer/`:
 | `Listing` | machine instructions as data, and the lists of them that make a kernel |
 | `Selection` | what selecting a kernel's instructions asks of its nodes, whatever the instruction set |
 | `Lines` | the lists of instructions of a set of rows, around allocation and to a listing |
+| `Host` | what the instruction sets of host processors share: a function's arguments and calls, and a renderer's limits |
+| `Cuda_plan` | how kernels are planned for NVIDIA's GPUs, whichever renderer writes their code |
 | `Arm64` | arm64's instructions, their encoding and the renderer that selects them |
 | `Riscv64` | riscv64's instructions, their encoding and the renderer that selects them |
 | `Word` | instructions that are fields of one word, written and read back |

@@ -3054,52 +3054,8 @@ let cuda_kernel ?(copies = []) ?(prefix = []) l ~name kernel bufs uops =
   (* Its own definitions first, then the functions it calls. *)
   render_kernel l ~prefix:(defines @ prefix) ~name kernel bufs uops
 
-(* sm_89's facts are an RTX 5000 Ada's: its 100 SMs, and a copy's least trip
-   from memory, 0.32 us, times one SM's peak fill, 44 GB/s, which is 14080 bytes
-   (a microbenchmark of one-stage cp.async copies of 16 bytes on a small grid,
-   and of one workgroup's copies a trip; DRAM 533 GB/s). Sustaining 90% of a
-   peak takes "about 1.3x" the bytes in flight of minimum latency times peak
-   throughput (Volkov, "Understanding Latency Hiding on GPUs",
-   UCB/EECS-2016-143, Sec. 6, printed p. 84): 18304. Other parts are unmeasured
-   and keep 0. *)
-let sm89_units = 100
-let sm89_in_flight = 18304
-
-(* sm_89's L2 is that of the part its facts were measured on, fudge's RTX 5000
-   Ada: 64 MiB, its CUDA's cudaDevAttrL2CacheSize. Other sm_89 parts hold other
-   caches and take the same programs ({!Renderer.t.l2}). *)
-let sm89_l2 = 64 * 1024 * 1024
-
-(* The registers the heuristic lets a thread's values hold
-   ({!Renderer.t.thread_registers}): a thread holds at most 255 32-bit registers
-   on every compute capability ("Maximum number of 32-bit registers per thread",
-   the CUDA guide's technical specifications), and past it ptxas spills.
-   Measured on sm_89, every kernel ptxas compiled without spilling counted at
-   most 261, every spilling one 416 or more (D503). *)
-let cuda_thread_registers = 255
-
 let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
-  let arch = target.arch in
-  let tensor_cores = Tc.cuda arch in
-  let ver =
-    match number_from 3 arch with
-    | Some v -> v
-    | None -> invalid_arg (strf "%S has no compute capability" arch)
-  in
-  let native dt =
-    ((not (Dtype.equal dt Dtype.Float16)) || ver >= 53)
-    && ((not (Dtype.equal dt Dtype.Bfloat16)) || ver >= 80)
-    && ((not (Dtype.mem dt Dtype.fp8_ocp)) || ver >= 89)
-    && not (Dtype.mem dt Dtype.fp8_fnuz)
-  in
-  (* __hfma "Performs half fused multiply-add in round-to-nearest-even mode ...
-     rounding the result once", and likewise of nv_bfloat16 (cuda_fp16.h,
-     cuda_bf16.h, CUDA 13.4), where the capability has the type. *)
-  let fma dt =
-    Dtype.mem dt Dtype.[ Float32; Float64 ]
-    || (Dtype.equal dt Dtype.Float16 && ver >= 53)
-    || (Dtype.equal dt Dtype.Bfloat16 && ver >= 80)
-  in
+  let ver = Cuda_plan.capability target in
   let compiler = compiler () in
   (* cp.async "Requires sm_80 or higher" (PTX ISA §9.7.10.28.3.1). A kernel that
      copies asynchronously renders its barriers to wait for the copies. *)
@@ -3120,9 +3076,6 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
     render (cuda_kernel ~copies) l uops
   in
   let name = if sync then "CUDARenderer without cp.async" else "CUDARenderer" in
-  let units, in_flight, l2 =
-    if ver = 89 then (sm89_units, sm89_in_flight, sm89_l2) else (0, 0, 0)
-  in
   (* A launch of 64 members runs fastest, and NVRTC's time a member, least at 16
      to 32, grows steeply past 64. On fudge with CUDA 13, 256 alike pieces run
      in 40, 31, 25-26, 27 and 33 us at caps of 16, 32, 64, 128 and 256 members,
@@ -3130,23 +3083,9 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
      launch's program (tolk's bench rows [launch/cuda/compile-256] and
      [launch/cuda/alike-64]). *)
   let launch_members = 64 in
-  (* NVRTC compiles without --ftz, and PTX's float multiplies keep subnormals
-     ("By default, subnormal numbers are supported", PTX ISA §9.7.4.4, of half
-     precision and bfloat16 too). On an RTX 5000 Ada, gpt-oss-20b's MXFP4 gate
-     and up product at 512 tokens took 831 us with its codes decoded through the
-     subnormal [2^-127], 888 with a select that avoids it. *)
-  let full_rate_subnormals = true in
-  (* A block holds at most 1024 threads ("Maximum number of threads per block",
-     the CUDA guide's compute capabilities). *)
-  let local_threads_max = 1024 in
-  Renderer.v ~name ~half8:true ~byte_words:cuda_lang.byte_words
-    ~thread_registers:cuda_thread_registers ~full_rate_subnormals
-    ~launch_members ~launch_args:512
-    ~global_max:[ 2147483647; 65535; 65535 ]
-    ~local_max:[ 1024; 1024; 64 ] ~local_threads_max ~shared_max:49152
-    ~async_copy ~tensor_cores ~units ~in_flight ~l2
+  Cuda_plan.renderer ~name ~async_copy ~launch_members
     ~extra_matcher:(cuda_extra_matcher ver) ~code_for_op:cuda_lang.code_for_op
-    ~native ~fma ~render:render_cuda ~compiler target
+    ~render:render_cuda ~compiler target
 
 (* A cubin on every device: the disk cache keeps the GPU's code, which the
    driver loads as it is, where it would translate PTX at each load and keep its
