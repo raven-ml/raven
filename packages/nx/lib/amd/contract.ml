@@ -1769,12 +1769,7 @@ let read_call ~batch ~contracting ~segments ~acc ~(dst : A.any) ~init
   }
 
 let plan ~batch ~contracting ~segments ~acc ~dst ~init oa ob =
-  let ct, cx = ct_of acc in
-  let scaled =
-    Option.is_some oa.Nx_kernel.scale || Option.is_some ob.Nx_kernel.scale
-  in
-  if scaled && (cx || not (ct_float ct)) then Error A.Declined
-  else if L.numel (layout dst) = 0 then Ok None
+  if L.numel (layout dst) = 0 then Ok None
   else
     let b = Plan.make () in
     let c = read_call ~batch ~contracting ~segments ~acc ~dst ~init oa ob in

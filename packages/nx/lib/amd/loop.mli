@@ -5,14 +5,14 @@
 
 (** A loop's launches of loop.hip.
 
-    A plan takes a call nx.amd found nothing to refuse in, and lowers it to
-    the words of its launches (kernels.h, Loops): its walk over the loop's
-    axes, its operands' descriptors and its program's tape, one submission
-    in all. A call too wide for one launch runs in parts: its outputs or
-    its reductions split, its program cut at nodes mapped into temporaries
-    in the workspace. A launch's association follows the call's extents
-    and dtypes alone, so a result's bits depend on its terms' values alone,
-    whatever the parts. Each answers [None] for a loop of no element. *)
+    A plan takes a call that fits, and lowers it to the words of its launches
+    (kernels.h, Loops): its walk over the loop's axes, its operands' descriptors
+    and its program's tape, one submission in all. A call too wide for one
+    launch runs in parts: its outputs or its reductions split, its program cut
+    at nodes mapped into temporaries in the workspace. A launch's association
+    follows the call's extents and dtypes alone, so a result's bits depend on
+    its terms' values alone, whatever the parts. Each answers [None] for a loop
+    of no element. *)
 
 val map :
   Nx_kernel.Prog.t ->

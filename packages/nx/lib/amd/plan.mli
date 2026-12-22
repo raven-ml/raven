@@ -5,13 +5,12 @@
 
 (** Calls of the code object's kernels: one submission each.
 
-    A family plans a kernel call that nx.amd found nothing to refuse in as
-    one {e call}: launches of the code object's kernels, run in order in
-    one submission, and the {e slots} they address, the buffers a submit
-    passes. A plan makes no buffer and touches no device: a slot names an
-    array's buffer, the device's workspace or tickets, a buffer of a size
-    the door makes once it accepts the call and frees once the call is
-    submitted, or a constant the door finds or makes once it accepts the
+    A family plans a kernel call that fits as one {e call}: launches of the code
+    object's kernels, run in order in one submission, and the {e slots} they
+    address, the buffers a submit passes. A plan makes no buffer and touches no
+    device: a slot names an array's buffer, the device's workspace or tickets, a
+    buffer of a size the door makes once it accepts the call and frees once the
+    call is submitted, or a constant the door finds or makes once it accepts the
     call, so a plan the door abandons leaves nothing behind.
 
     A launch's parameters are 64-bit words, which its kernel reads at the

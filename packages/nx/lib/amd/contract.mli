@@ -5,12 +5,12 @@
 
 (** A contraction's launches of contract.hip.
 
-    A plan takes a call nx.amd found nothing to refuse in and lowers it to
-    one call ({!Plan}): packs of the operands a kernel does not read where
-    they lie; per window of one launch's bounds, a segmented call's
-    prepass and a launch of the contraction; and a pack of y out of the
-    workspace. Its association follows the dtypes, the scales and segments
-    given and the extents alone, never a layout or an alignment. *)
+    A plan takes a call that fits and lowers it to one call ({!Plan}): packs of
+    the operands a kernel does not read where they lie; per window of one
+    launch's bounds, a segmented call's prepass and a launch of the contraction;
+    and a pack of y out of the workspace. Its association follows the dtypes,
+    the scales and segments given and the extents alone, never a layout or an
+    alignment. *)
 
 val plan :
   batch:(int * int) iarray ->
@@ -24,9 +24,8 @@ val plan :
   Nx_kernel.operand ->
   (Plan.t option, Nx_array.answer) result
 (** [plan ~batch ~contracting ~segments ~acc ~dst ~init a b] plans
-    {!Nx_kernel.S.contract} of a call whose shapes fit, [init] of [dst]'s
-    dtype: [Ok None] for a [dst] of no element. It is [Error Declined] for
-    a scale with an integer or complex [acc]. *)
+    {!Nx_kernel.S.contract} of a call that fits: [Ok None] for a [dst] of no
+    element. *)
 
 (** {1:routines The matrix routines' products}
 

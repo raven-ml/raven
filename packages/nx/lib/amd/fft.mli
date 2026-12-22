@@ -5,12 +5,12 @@
 
 (** A transform's launches of fft.hip.
 
-    A plan takes a transform nx.amd found nothing to refuse in and lowers it
-    to launches of fft and fft_real, their words, the workspace they share
-    and a {!Plan.Constant} of each line length's tables, which the door
-    makes once it accepts the call. A line's arithmetic depends on its
-    points and its precision alone, so a result's bits do not depend on
-    its layout, its batch or the launches it runs as. *)
+    A plan takes a transform that fits and lowers it to launches of fft and
+    fft_real, their words, the workspace they share and a {!Plan.Constant} of
+    each line length's tables, which the door makes once it accepts the call. A
+    line's arithmetic depends on its points and its precision alone, so a
+    result's bits do not depend on its layout, its batch or the launches it runs
+    as. *)
 
 val c2c :
   Nx_kernel.direction ->
@@ -18,9 +18,9 @@ val c2c :
   dst:(Complex.t, 's) Nx_array.t ->
   (Complex.t, 's) Nx_array.t ->
   Plan.t option
-(** [c2c d ~axes ~dst x] plans {!Nx_kernel.S.c2c} of operands it refuses
-    nothing in, as one call, [None] where it has no launch. A table's
-    bytes raise [Out_of_memory] where the host has no memory for them. *)
+(** [c2c d ~axes ~dst x] plans {!Nx_kernel.S.c2c} of a call that fits, as one
+    call, [None] where it has no launch. A table's bytes raise [Out_of_memory]
+    where the host has no memory for them. *)
 
 val r2c :
   axes:int iarray ->

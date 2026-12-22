@@ -5,15 +5,14 @@
 
 (** The factorisations' launches of factor.hip, one call a routine.
 
-    A plan takes a call nx.amd found nothing to refuse in, of a dtype
-    {!Nx_kernel.full_precision} takes, and lowers it to one {!Plan.t}: a copy of
-    an operand its steps do not read in place, then the steps and the
-    contraction's products ({!Contract.product}), the routine's own matrices
-    and its steps' scratch in the workspace. Each element
-    of [cholesky], [lu] and [solve_triangular] takes the operations of the
-    unblocked right-looking algorithm, so their bits do not depend on the
-    blocking; no result's bits depend on the batch. A call of no element plans
-    [None]. *)
+    A plan takes a call that fits, of a dtype {!Nx_kernel.full_precision} takes,
+    and lowers it to one {!Plan.t}: a copy of an operand its steps do not read
+    in place, then the steps and the contraction's products
+    ({!Contract.product}), the routine's own matrices and its steps' scratch in
+    the workspace. Each element of [cholesky], [lu] and [solve_triangular] takes
+    the operations of the unblocked right-looking algorithm, so their bits do
+    not depend on the blocking; no result's bits depend on the batch. A call of
+    no element plans [None]. *)
 
 val cholesky :
   Nx_kernel.triangle -> dst:Nx_array.any -> Nx_array.any -> Plan.t option

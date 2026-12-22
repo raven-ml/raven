@@ -5,9 +5,9 @@
 
 (** Gathers, scatters, assemblies and folds: a call's launches of moves.hip.
 
-    Each plans a call that fits and that nx.amd found nothing to refuse in, as
-    one call ({!Plan}); [None] where it has no element to write. A launch's grid
-    follows its work alone and changes no bit. *)
+    Each plans a call that fits, as one call ({!Plan}); [None] where it has no
+    element to write. A launch's grid follows its work alone and changes no bit.
+*)
 
 type index := (int64, Nx_array.Dtype.int64_elt) Nx_array.t
 type planned := (Plan.t option, Nx_array.answer) result
