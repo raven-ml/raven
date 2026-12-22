@@ -19,7 +19,7 @@ type kind =
   | Maskd
   | Mask
   | Src of int
-  | Float_src of int
+  | Negated of int
   | Ssrc of int
   | Base
   | Literal of int
@@ -46,14 +46,7 @@ type time =
   | Control
 
 type row = (kind, time) Word.row
-
-type arg =
-  | Register of int
-  | Minus of int
-  | Immediate of int
-  | Real of float
-  | Label of int
-
+type arg = Register of int | Immediate of int | Real of float | Label of int
 type line = (kind Word.operand, time Word.code, arg) Listing.line
 type settled = Settled of line list
 
@@ -82,8 +75,13 @@ let registers (row : row) args =
         let written = named count n in
         ((if row.tied then written @ reads else reads), written @ writes)
     | Maskd, Register n -> (reads, named 1 n @ writes)
-    | (V count | S count | Src count | Ssrc count | Factor count), Register n
-    | Float_src count, (Register n | Minus n) ->
+    | ( ( V count
+        | S count
+        | Src count
+        | Negated count
+        | Ssrc count
+        | Factor count ),
+        Register n ) ->
         (named count n @ reads, writes)
     | Base, Register n -> (named 2 n @ reads, writes)
     | Mask, Register n -> (named 1 n @ reads, writes)
@@ -178,7 +176,7 @@ let to_bits row ~distance ({ Word.kind; _ } as operand) arg =
         match List.assoc_opt v floats with
         | Some bits -> bits
         | None -> refuse "%h is no constant of a source" v)
-    | Minus _ | Label _ -> refuse_kind row
+    | Label _ -> refuse_kind row
   in
   match (kind, arg) with
   | (Vd count | Vsum count | V count | Factor count), Register n ->
@@ -189,9 +187,8 @@ let to_bits row ~distance ({ Word.kind; _ } as operand) arg =
   | S count, Register n -> scalars count n
   | (Maskd | Mask), Register n when n <> vcc + 1 -> scalars 1 n ~others:[ zero ]
   | Base, Register n -> scalars 2 n ~others:[ set_before ] / 2
-  | Float_src count, Minus n -> source count (Register n) lor (1 lsl 9)
   | Ssrc _, Register n when is_vector n -> refuse_kind row
-  | (Src count | Float_src count | Ssrc count), _ -> source count arg
+  | (Src count | Negated count | Ssrc count), _ -> source count arg
   | Literal 32, Immediate n when n < 0 -> Word.signed row operand n
   (* An assembler reads these as integers of 64 bits. *)
   | High_half, Immediate n when 0 < n && n <= most_integer ->
@@ -210,8 +207,8 @@ let check (row : row) args =
   let time = row.code.time in
   let add taken { Word.kind; _ } arg =
     match (kind, arg) with
-    | (Src n | Float_src n | Ssrc n), (Register r | Minus r)
-      when not (is_vector r || r = null) ->
+    | (Src n | Negated n | Ssrc n), Register r when not (is_vector r || r = null)
+      ->
         (r, n) :: taken
     | Mask, Register r when r <> null -> (r, 1) :: taken
     | (Literal _ | High_half), _ -> (literal, 1) :: taken
@@ -257,13 +254,7 @@ let of_bits ~next ({ Word.kind; _ } as operand) bits =
       if is_vector bits then Some (Register bits) else None
   | Sd _ | S _ | Maskd | Mask -> Some (Register bits)
   | Base -> Some (Register (2 * bits))
-  | Src _ | Ssrc _ -> source bits
-  | Float_src _ -> (
-      let negated = bits lsr 9 = 1 in
-      match source (bits land 0x1ff) with
-      | Some (Register n) when negated -> Some (Minus n)
-      | _ when negated -> None
-      | arg -> arg)
+  | Src _ | Negated _ | Ssrc _ -> source bits
   | Offset { signed = true; _ } ->
       Some (Immediate (Word.of_signed operand bits))
   | Literal _ | High_half | Displacement | Offset _ | Signed_factors | Count
@@ -308,7 +299,6 @@ let add_arg b row { Word.kind; _ } arg =
   let add fmt = Printf.bprintf b fmt in
   let add_source count = function
     | Register n -> add "%s" (register_name count n)
-    | Minus n -> add "-%s" (register_name count n)
     | Immediate n -> add "%d" n
     | Real v -> add "%.1f" v
     | Label _ -> refuse_kind row
@@ -319,7 +309,15 @@ let add_arg b row { Word.kind; _ } arg =
       add_source count (Register n)
   | (Maskd | Mask), Register _ -> add_source 1 arg
   | Base, Register _ -> add_source 2 arg
-  | (Src count | Float_src count | Ssrc count), _ -> add_source count arg
+  | (Src count | Ssrc count), _ -> add_source count arg
+  | Negated count, Register _ ->
+      add "-";
+      add_source count arg
+  | Negated count, _ ->
+      (* The negation of a constant, where "-1" is a constant of its own. *)
+      add "neg(";
+      add_source count arg;
+      add ")"
   | (Literal _ | High_half | Waited), Immediate n ->
       add "%#x" (n land 0xffff_ffff)
   | (Displacement | Count), Immediate n -> add "%d" n
@@ -340,7 +338,8 @@ let kind_name { Word.kind; _ } =
   | Vd n | Vsum n | V n | Factor n -> sized "v" n
   | Sd n | S n -> sized "s" n
   | Maskd | Mask -> "mask"
-  | Src n | Float_src n -> sized "src" n
+  | Src n -> sized "src" n
+  | Negated n -> sized "-src" n
   | Ssrc n -> sized "ssrc" n
   | Base -> "s64"
   | Literal _ | High_half -> "literal"
@@ -387,12 +386,12 @@ module Make () : S = struct
       match kind with
       | Literal bits -> operand kind (after, bits)
       | High_half -> operand kind (after, 32)
-      | Float_src _ -> { Word.kind; places = [ format.source i; (61 + i, 1) ] }
       | _ -> operand kind (format.source i)
     in
     let named i kind =
       let at, n = format.source i in
-      if is_literal kind then [ field at n literal ] else []
+      if is_literal kind then [ field at n literal ]
+      else match kind with Negated _ -> [ bit (61 + i) ] | _ -> []
     in
     let bytes =
       if List.exists is_literal sources then format.bytes + 4 else format.bytes
@@ -559,11 +558,11 @@ module Make () : S = struct
      short one a literal for the first. *)
   type binary = { long : row; short : (int option * row) list }
 
-  let binary ?(source = Src 1) ?(count = 1) ?literal mnemonic opcode =
+  let binary ?(count = 1) ?literal mnemonic opcode =
     {
       long =
         compute vop3 (mnemonic ^ "_e64") (0x100 + opcode) (vd3 count)
-          [ source; source ];
+          [ Src count; Src count ];
       short =
         or_literal ?literal [ 0 ] [ Src count; V count ]
           (compute vop2 (mnemonic ^ "_e32") opcode (vd count));
@@ -627,30 +626,37 @@ module Make () : S = struct
 
   (* Floats *)
 
-  let v_add_f32 = binary ~source:(Float_src 1) "v_add_f32" 0x03
-  let v_sub_f32 = binary ~source:(Float_src 1) "v_sub_f32" 0x04
-  let v_mul_f32 = binary ~source:(Float_src 1) "v_mul_f32" 0x08
-  let binary_f64 = binary ~source:(Float_src 2) ~count:2 ~literal:High_half
+  let v_add_f32 = binary "v_add_f32" 0x03
+  let v_sub_f32 = binary "v_sub_f32" 0x04
+  let v_mul_f32 = binary "v_mul_f32" 0x08
+  let binary_f64 = binary ~count:2 ~literal:High_half
   let v_add_f64 = binary_f64 "v_add_f64" 0x02
   let v_mul_f64 = binary_f64 "v_mul_f64" 0x06
 
   let half mnemonic opcode =
-    or_literal ~literal:(Literal 16) [ 1 ]
-      [ Float_src 1; Float_src 1 ]
+    or_literal ~literal:(Literal 16) [ 1 ] [ Src 1; Src 1 ]
       (compute vop3 mnemonic opcode (vd3 1))
 
   let v_add_f16 = half "v_add_f16_e64" 0x132
   let v_sub_f16 = half "v_sub_f16_e64" 0x133
   let v_mul_f16 = half "v_mul_f16_e64" 0x135
 
+  (* [d, a, b, c]: [d = a * b + c], by whether it takes the opposite of the
+     product and of [c]. A literal is never negated. *)
   let fma ?literal ?(count = 1) mnemonic opcode =
-    let source = Float_src count in
-    or_literal ?literal [ 1; 2 ] [ source; source; source ]
-      (compute vop3 mnemonic opcode (vd3 count))
+    let source negated = if negated then Negated count else Src count in
+    family
+      [ (false, false); (true, false); (false, true); (true, true) ]
+      (fun (product, addend) ->
+        let at = if addend then [ 1 ] else [ 1; 2 ] in
+        or_literal ?literal at
+          [ source product; Src count; source addend ]
+          (compute vop3 mnemonic opcode (vd3 count)))
 
   let v_fma_f16 = fma ~literal:(Literal 16) "v_fma_f16" 0x248
   let v_fma_f32 = fma "v_fma_f32" 0x213
   let v_fma_f64 = fma ~literal:High_half ~count:2 "v_fma_f64" 0x214
+  let fused_f64 = List.assoc (false, false) v_fma_f64
 
   (* [m, a, b]: [m] is the mask of the threads where it holds, with zeros for
      those that do not run. [Ne] holds for a NaN, and the others do not. *)
@@ -671,7 +677,7 @@ module Make () : S = struct
 
   let float_compares ~literal count name opcode =
     compares ~is_float:true name opcode
-      (or_literal ~literal [ 1 ] [ Float_src count; Float_src count ])
+      (or_literal ~literal [ 1 ] [ Src count; Src count ])
 
   let v_cmp_f16 = float_compares ~literal:(Literal 16) 1 "f16" 0x00
   let v_cmp_f32 = float_compares ~literal:(Literal 32) 1 "f32" 0x10
@@ -864,7 +870,9 @@ module Make () : S = struct
   let rows =
     let all families = List.concat_map (List.map snd) families in
     let both = List.concat_map (fun { long; short } -> long :: all [ short ]) in
-    let compares = List.concat_map (fun family -> all (List.map snd family)) in
+    let every families =
+      List.concat_map (fun f -> all (List.map snd f)) families
+    in
     List.concat
       [
         all [ s_mov_b32; s_cselect_b32; s_add_co_u32; s_sub_co_u32 ];
@@ -889,10 +897,10 @@ module Make () : S = struct
         all [ v_add_co_u32; v_sub_co_u32; v_add_co_ci_u32; v_sub_co_ci_u32 ];
         all [ v_mad_co_u64_u32; v_mad_co_i64_i32; v_add_f16 ];
         all [ v_sub_f16; v_mul_f16 ];
-        all [ v_fma_f16; v_fma_f32; v_fma_f64 ];
+        every [ v_fma_f16; v_fma_f32; v_fma_f64 ];
         [ v_lshlrev_b64; v_lshrrev_b64; v_ashrrev_i64 ];
-        compares [ v_cmp_f16; v_cmp_f32; v_cmp_f64; v_cmp_i32; v_cmp_u32 ];
-        compares [ v_cmp_i64; v_cmp_u64 ];
+        every [ v_cmp_f16; v_cmp_f32; v_cmp_f64; v_cmp_i32; v_cmp_u32 ];
+        every [ v_cmp_i64; v_cmp_u64 ];
         [ v_wmma_f32_f16; v_wmma_f32_bf16; v_wmma_f16_f16; v_wmma_bf16_bf16 ];
         [ v_wmma_i32_iu8; v_wmma_f32_fp8; v_wmma_f32_bf8 ];
         all [ s_load ];
@@ -1330,13 +1338,13 @@ module Make () : S = struct
     let source taken { Word.kind; _ } x =
       let x = after_effects in_scalar x in
       match kind with
-      | (Src _ | Float_src _ | Ssrc _) when inline x <> None ->
+      | (Src _ | Negated _ | Ssrc _) when inline x <> None ->
           (taken, Option.get (inline x))
-      | (Src _ | Float_src _) when in_scalar x && literal x = None ->
+      | (Src _ | Negated _) when in_scalar x && literal x = None ->
           if List.memq x taken then (taken, x)
           else if List.length taken < room then (x :: taken, x)
           else (taken, to_vectors in_scalar x)
-      | Src _ | Float_src _ | V _ | Factor _ -> (taken, to_vectors in_scalar x)
+      | Src _ | Negated _ | V _ | Factor _ -> (taken, to_vectors in_scalar x)
       | Ssrc _ | S _ | Base -> (taken, to_scalars in_scalar x)
       | Literal _ | High_half -> (taken, Option.get (as_literal kind x))
       | _ -> (taken, x)
@@ -1674,7 +1682,9 @@ module Make () : S = struct
     | Op.Add, [ a; b ] -> Some (sum a b)
     | Op.Sub, [ a; b ] -> Some (difference a b)
     | Op.Mul, [ a; b ] -> Some (product a b)
-    | Op.Mulacc, abc -> Some (on in_scalar dt fma abc)
+    | Op.Mulacc, _ ->
+        let signs, (a, b, c) = Selection.multiply_add u in
+        Some (on in_scalar dt (List.assoc signs fma) [ a; b; c ])
     | Op.Trunc, [ a ] -> Some (on in_scalar dt [ (None, trunc) ] [ a ])
     | _ -> None
 
@@ -1693,7 +1703,7 @@ module Make () : S = struct
     | Float64 ->
         (* No line subtracts, and this rounds once as well. *)
         let minus_one = Ops.cconst dt (`Float (-1.)) in
-        let difference a b = on in_scalar dt v_fma_f64 [ minus_one; b; a ] in
+        let difference a b = on in_scalar dt fused_f64 [ minus_one; b; a ] in
         on_floats in_scalar u ~sum:(two v_add_f64) ~difference
           ~product:(two v_mul_f64) ~fma:v_fma_f64 ~trunc:v_trunc_f64
     | Float16 ->
@@ -1739,7 +1749,7 @@ module Make () : S = struct
     let of_high = if signed (dtype x) then v_cvt_f64_i32 else v_cvt_f64_u32 in
     let high = on in_scalar dt [ (None, of_high) ] [ high ] in
     let low = on in_scalar dt [ (None, v_cvt_f64_u32) ] [ low ] in
-    on in_scalar dt v_fma_f64 [ high; Ops.cconst dt (`Float two_to_32); low ]
+    on in_scalar dt fused_f64 [ high; Ops.cconst dt (`Float two_to_32); low ]
 
   (* The halves of the integer of 64 bits that the float64 [x] truncates to: its
      quotient by 2{^32}, rounded down, and what that leaves. *)
@@ -1749,7 +1759,7 @@ module Make () : S = struct
     let f v = Ops.cconst Dtype.Float64 (`Float v) in
     let scaled = on_two in_scalar Dtype.Float64 v_mul_f64 whole (f 0x1p-32) in
     let high = on_f64 [ (None, v_floor_f64) ] [ scaled ] in
-    let low = on_f64 v_fma_f64 [ high; f (-.two_to_32); whole ] in
+    let low = on_f64 fused_f64 [ high; f (-.two_to_32); whole ] in
     let to_high = if signed dt then v_cvt_i32_f64 else v_cvt_u32_f64 in
     let convert row x = on in_scalar Dtype.Uint32 [ (None, row) ] [ x ] in
     of_halves in_scalar ~scalar:false dt
@@ -2353,7 +2363,7 @@ module Make () : S = struct
   (* The registers that an operand of [kind] is, where it is some. *)
   let units_of_kind = function
     | Vd n | Vsum n | V n | Factor n | Sd n | S n -> Some n
-    | Src n | Float_src n | Ssrc n -> Some n
+    | Src n | Negated n | Ssrc n -> Some n
     | Base -> Some 2
     | Maskd | Mask -> Some 1
     | _ -> None

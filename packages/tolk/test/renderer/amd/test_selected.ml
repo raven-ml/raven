@@ -124,6 +124,58 @@ let () =
                global_store_b128 v0, v[16:19], s[2:3], offset:0
                s_endpgm
                |});
+         (* [-a * b + c], then [a * b - c]. *)
+         test "a multiply-add negates its product, or what it adds" (fun () ->
+             let i = range 1024 in
+             let x slot = at (buffer slot 1024 Float32) i in
+             let neg x = Ops.alu x Neg [] in
+             let store slot a c =
+               Ops.store
+                 (at (buffer slot 1024 Float32) i)
+                 (Ops.alu a Mulacc [ x 3; c ])
+             in
+             let stores =
+               Ops.group
+                 [ store 0 (neg (x 2)) (x 4); store 1 (x 2) (neg (x 4)) ]
+             in
+             expect (listing (compile (sink "signs" [ Ops.end_ stores [ i ] ])))
+             @@ __POS_OF__
+                  {|
+               s_mov_b32 s2, ttmp9
+               s_wait_alu 0xfffe
+               s_ashr_i32 s3, s2, 31
+               s_wait_alu 0xfffe
+               s_lshl_b64 s[4:5], s[2:3], 2
+               s_load_b64 s[6:7], s[0:1], 16
+               s_wait_kmcnt 0
+               s_wait_alu 0xfffe
+               s_add_nc_u64 s[6:7], s[6:7], s[4:5]
+               s_load_b32 s3, s[6:7], 0
+               s_load_b64 s[6:7], s[0:1], 24
+               s_wait_kmcnt 0
+               s_wait_alu 0xfffe
+               s_add_nc_u64 s[6:7], s[6:7], s[4:5]
+               s_load_b32 s6, s[6:7], 0
+               s_load_b64 s[8:9], s[0:1], 32
+               s_wait_kmcnt 0
+               s_add_nc_u64 s[4:5], s[8:9], s[4:5]
+               s_load_b32 s4, s[4:5], 0
+               s_wait_kmcnt 0
+               s_wait_alu 0xfffe
+               v_mov_b32_e32 v0, s4
+               v_fma_f32 v1, -s3, s6, v0
+               s_lshl_b32 s2, s2, 2
+               s_wait_alu 0xfffe
+               v_mov_b32_e32 v2, s2
+               s_load_b64 s[4:5], s[0:1], 0
+               s_wait_kmcnt 0
+               global_store_b32 v2, v1, s[4:5], offset:0
+               v_fma_f32 v0, s3, s6, -v0
+               s_load_b64 s[2:3], s[0:1], 8
+               s_wait_kmcnt 0
+               global_store_b32 v2, v0, s[2:3], offset:0
+               s_endpgm
+               |});
          (* A load extends the bytes it reads, and what its gate leaves is not
             extended. *)
          test "what a gate leaves of a load is extended once chosen" (fun () ->

@@ -12472,7 +12472,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py`, whose multiply-add is `vfmadd` alone.
 - **tolk:** `Selection.negation_of_bits` and `Selection.multiply_add`; the
-  multiply-adds of `X86`, `Arm64`, `Riscv64` and `Nvidia`.
+  multiply-adds of `X86`, `Arm64`, `Riscv64`, `Nvidia` and `Amd`.
 - **Differs:** a multiply-add whose factor or term is an opposite is the
   instruction that negates the product or the term. NaNs may differ in their
   sign.
@@ -12480,7 +12480,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   constant. `x86/tanh_4096` in `bench/bench_tolk.ml` measures it: 1.07 times as
   long.
 - **Pinned by:** the Selection suite, the operations named `MULACC … of`; the
-  X86, Arm64 and Riscv64 suites, the encodings.
+  X86, Arm64, Riscv64 and Amd suites, the encodings.
 
 ## D650. A gated load takes a selection's other value only where it is one to read
 

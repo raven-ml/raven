@@ -24,7 +24,7 @@ let literals = function
 
 let held i { Word.kind; _ } =
   match kind with
-  | Vd _ | Vsum _ | V _ | Src _ | Float_src _ | Factor _ -> v (number i)
+  | Vd _ | Vsum _ | V _ | Src _ | Negated _ | Factor _ -> v (number i)
   | Sd _ | S _ | Maskd | Mask | Ssrc _ | Base -> s (number i)
   | Literal bits -> imm (List.hd (literals bits))
   | High_half -> imm (List.hd (literals 32))
@@ -58,12 +58,8 @@ let edges (row : row) { Word.kind; places } =
   | Sd count | S count -> scalars count
   | Maskd | Mask -> s null :: scalars 1
   | Base -> scalars 2 @ set_before
-  | Src count ->
+  | Src count | Negated count ->
       vectors count @ (if is_full then [] else sources count) @ constants
-  | Float_src count ->
-      let negate = function Register n -> Minus n | arg -> arg in
-      let registers = vectors count @ sources count in
-      registers @ List.map negate registers @ constants
   | Ssrc count -> sources count @ constants
   | Literal bits -> List.map imm (literals bits)
   | High_half ->
@@ -164,7 +160,6 @@ let refusals =
     ("a constant past 64", mov, [ v 0; imm 65 ]);
     ("one below -16", mov, [ v 0; imm (-17) ]);
     ("another float", mov, [ v 0; Real 3. ]);
-    ("a negated integer", mov, [ v 0; Minus (vector 1) ]);
     ("three scalars", add3, [ v 0; s 1; s 2; s 3 ]);
     ("two scalars and a literal", add3_literal, [ v 0; s 1; imm 100; s 3 ]);
     ("two scalars and a mask", select, [ v 0; s 1; s 2; s vcc ]);

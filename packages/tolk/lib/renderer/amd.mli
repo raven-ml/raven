@@ -39,7 +39,8 @@ type kind =
   | Src of int
       (** A source of a vector line: vectors, scalars, or a constant. An
           instruction reads no more than two scalars and literals. *)
-  | Float_src of int  (** The same, where registers may be negated. *)
+  | Negated of int
+      (** The same, of a float whose opposite the instruction takes. *)
   | Ssrc of int  (** Scalars, or a constant. *)
   | Base
       (** The address in two scalars that a scalar load starts from. The load
@@ -92,7 +93,6 @@ type arg =
   | Register of int
       (** A register, or the first of some, by the number that a source names it
           by. The scalars are 0 to 105. *)
-  | Minus of int  (** The same, negated. *)
   | Immediate of int  (** A source that is an integer is one from -16 to 64. *)
   | Real of float
       (** 0.5, 1, 2, 4 and their negations, of the source's type. *)

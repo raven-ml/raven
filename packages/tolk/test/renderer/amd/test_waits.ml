@@ -129,7 +129,7 @@ let arg { Word.kind; _ } =
   | Sd count | S count -> scalars count
   | Maskd | Mask -> scalars 1
   | Base -> scalars 2
-  | Src count | Float_src count ->
+  | Src count | Negated count ->
       frequency [ (3, vectors count); (2, scalars count); (1, constant_of 1) ]
   | Ssrc count -> frequency [ (4, scalars count); (1, constant_of 1) ]
   | Target -> map (fun l -> Label l) (int_range 0 (labels - 1))
