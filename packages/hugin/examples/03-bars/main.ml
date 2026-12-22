@@ -1,4 +1,4 @@
-(* Grouped scores: a bar per class, coloured by metric, side by side. *)
+(* Accuracy per class: a bar each, in its own colour. *)
 
 open Hugin
 

@@ -37,7 +37,7 @@ A role fixes what a constant means and which scale a channel reads:
 | `fx`, `fy` | the panel to draw in | `"fx"`, `"fy"` |
 
 A mark without a colour channel paints with the theme's accent colour, and
-`rule` and `text` with its ink.
+`rule`, `abline`, `isoline` and `text` with its ink.
 
 ## Dots
 

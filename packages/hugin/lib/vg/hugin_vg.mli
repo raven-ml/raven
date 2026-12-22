@@ -14,7 +14,8 @@
     - [hugin.vg.pdf] writes them as PDF documents.
 
     The renderers are separate libraries so that a program links only those it
-    uses; they depend on [nx.io] for PNG encoding and compression.
+    uses. The raster and SVG renderers encode PNG with [nx.io], and the PDF
+    renderer compresses with [lz].
 
     Points, boxes, affine maps, paths, stroke styles and colours come from
     {!Hugin_gg}, whose {{!Hugin_gg.section-conventions}conventions}
