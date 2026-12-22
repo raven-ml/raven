@@ -40,12 +40,7 @@ type launch = {
   shared : value;
 }
 
-type part =
-  | Words of view
-  | Copy of copy
-  | Launch of launch
-  | At_once of { workers : int; launches : launch iarray }
-
+type part = Words of view | Copy of copy | Launch of launch
 type submit = { device : int; parts : part iarray }
 
 type step =
@@ -188,12 +183,6 @@ let check_copy t sizes { src; dst; length } =
       broken "a copy between overlapping bytes %d and %d of one buffer" a b
   | _ -> ()
 
-(* A part's launches, in order. *)
-let launches_of = function
-  | Launch l -> Iarray.of_list [ l ]
-  | At_once { launches; _ } -> launches
-  | Words _ | Copy _ -> Iarray.of_list []
-
 (* A launch's scalars with its refs' offsets, which rig reads in the parameters
    at each ref's [at]. *)
 let with_offsets refs scalars =
@@ -227,8 +216,7 @@ let check_launch t sizes
 let check_part t sizes = function
   | Words v -> check_view t sizes v
   | Copy c -> check_copy t sizes c
-  | (Launch _ | At_once _) as p ->
-      Iarray.iter (check_launch t sizes) (launches_of p)
+  | Launch l -> check_launch t sizes l
 
 let rec check_step t sizes ndev = function
   | Submit s ->
@@ -287,7 +275,7 @@ let check t sizes devices =
    byte, then its arguments. *)
 
 let magic = "rig.program\n"
-let version = 18
+let version = 19
 
 module R = struct
   exception Malformed of int * string
@@ -620,17 +608,11 @@ module D = struct
   let part =
     let words = case1 view (fun v -> Words v)
     and copy = case1 copy (fun c -> Copy c)
-    and one = case1 launch (fun l -> Launch l)
-    and at_once =
-      case2 int (array launch) (fun workers launches ->
-          At_once { workers; launches })
-    in
-    variant "a part" [ Arm words; Arm copy; Arm one; Arm at_once ]
-      (fun b -> function
+    and launch = case1 launch (fun l -> Launch l) in
+    variant "a part" [ Arm words; Arm copy; Arm launch ] (fun b -> function
       | Words v -> words.put b v
       | Copy c -> copy.put b c
-      | Launch l -> one.put b l
-      | At_once { workers; launches } -> at_once.put b workers launches)
+      | Launch l -> launch.put b l)
 
   let submit =
     record (fun device parts : submit -> { device; parts })
@@ -773,15 +755,13 @@ type frame = { inputs : B.t array; ints : int array }
    often as they name it: [written] for a [Write] or an [Unordered] ref's and a
    copy's [dst]. *)
 let iter_bases f (s : submit) =
-  let launch l = Iarray.iter (fun r -> f r.place.base (r.use <> Read)) l.refs in
   Iarray.iter
     (function
       | Words _ -> ()
       | Copy { src; dst; _ } ->
           f src.base false;
           f dst.base true
-      | Launch l -> launch l
-      | At_once { launches; _ } -> Iarray.iter launch launches)
+      | Launch l -> Iarray.iter (fun r -> f r.place.base (r.use <> Read)) l.refs)
     s.parts
 
 (* Each input's access, as its steps use it: [Read_write] where a step writes
@@ -840,10 +820,12 @@ let binds (t : t) =
    image and its function. *)
 let launches (t : t) =
   let acc = ref [] in
-  let launch { image; name; _ } = acc := (image, name) :: !acc in
+  let part = function
+    | Launch { image; name; _ } -> acc := (image, name) :: !acc
+    | Words _ | Copy _ -> ()
+  in
   let rec step = function
-    | Submit s ->
-        Iarray.iter (fun p -> Iarray.iter launch (launches_of p)) s.parts
+    | Submit s -> Iarray.iter part s.parts
     | Loop { body; _ } -> Iarray.iter step body
     | Move _ | Send _ -> ()
   in
@@ -1091,8 +1073,6 @@ let prepared p k (s : submit) =
         let src = side src length in
         Sub.copy ~src ~dst:(side dst length)
     | Launch l -> launch l
-    | At_once { workers; launches } ->
-        Sub.at_once ~workers (Iarray.to_array (Iarray.map launch launches))
   in
   let parts = Iarray.to_array (Iarray.map part s.parts) in
   let sub = Sub.make ~keep:p.kept p.devices.(d) parts in
@@ -1138,7 +1118,7 @@ let prepared p k (s : submit) =
         { index = !n; scalars = Array.of_list scalars; geometry } :: !blocks;
     incr n
   in
-  Iarray.iter (fun p -> Iarray.iter launch (launches_of p)) s.parts;
+  Iarray.iter (function Launch l -> launch l | Words _ | Copy _ -> ()) s.parts;
   {
     sub;
     buffers = Array.of_list (List.rev !buffers);

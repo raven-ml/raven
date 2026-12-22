@@ -39,12 +39,6 @@ val executable : int -> bool
 (** [executable a] is [true] iff the page holding the address [a] is mapped
     executable in the process. *)
 
-val note_thread : nativeint
-(** [note_thread] is the address of a C function
-    [void f(void *threads, uint64_t n)] for a launch to call. It stores a word
-    of the calling thread's own in the first zero word of the [n] at [threads],
-    unless one holds it, and returns 50 us later. *)
-
 val workers : unit -> int
 (** [workers ()] is the most threads a launch on [Rig.host] runs on: the
     pool's performance cores. *)

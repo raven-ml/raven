@@ -7,10 +7,9 @@
    that no image holds; a load of linked.c, which adds a lookup in the process;
    a load of many.c, 2,000 relocations; and a load of affine.c while an image
    holds it, which finds that image's link. A launch of an empty kernel, on the
-   host, on a software device and over one group per worker; 64 of them in turn
-   and at once; two submissions of 64 with parameters and buffers, submitted in
-   turn; and a compute-bound kernel over 4 Mi floats, in 4 groups per
-   worker, then over 64 Ki floats at once with 512 launches of a few. *)
+   host, on a software device and over one group per worker; 64 of them in turn;
+   two submissions of 64 with parameters and buffers, submitted in turn; and a
+   compute-bound kernel over 4 Mi floats, in 4 groups per worker. *)
 
 module B = Rig.Buffer
 module Sub = Rig.Submission
@@ -82,8 +81,7 @@ let launch_rows =
   and all = launch empty "empty" ~groups:workers ~threads:1 in
   let launch, args = part empty "empty" ~groups:1 ~threads:1 in
   let launches = Array.make 64 launch and args = Array.make 64 args in
-  let apart = (Sub.make Rig.host launches, args)
-  and at_once = (Sub.make Rig.host [| Sub.at_once ~workers launches |], args) in
+  let apart = (Sub.make Rig.host launches, args) in
   (* Two submissions of 64 launches of what a compiled kernel passes, 40 bytes
      of parameters, four of them buffers, one written, each submitted in
      turn, as a compiled program's steps are. *)
@@ -108,7 +106,6 @@ let launch_rows =
       Thumper.bench "workers-empty" (submit all [||]);
       Thumper.bench "apart-64" (submit apart [||]);
       Thumper.bench "in-turn-2x64" in_turn;
-      Thumper.bench "at-once-64" (submit at_once [||]);
     ]
 
 let scale_rows =
@@ -118,30 +115,11 @@ let scale_rows =
   Bigarray.Array1.fill x 1.;
   let buffers = [| B.of_bigarray x |] in
   let groups = 4 * workers in
-  (* The scaling of [length] floats from the [first]. *)
-  let scale ~first ~groups length =
-    let set b =
-      Bytes.set_int64_le b 0 (Int64.of_int (4 * first));
-      Bytes.set_int64_le b 8 (Int64.of_int length)
-    in
-    let threads = (length + groups - 1) / groups in
-    let refs = Sub.[| write 0 ~at:0 |] in
-    part image "scale" ~refs ~params:16 ~set ~groups ~threads
-  in
-  let whole, args = scale ~first:0 ~groups n in
-  let uneven =
-    Array.init 513 (fun i ->
-        if i < 512 then scale ~first:(i * 16) ~groups:1 16
-        else scale ~first:8192 ~groups 65536)
-  in
-  let at_once = Sub.at_once ~workers (Array.map fst uneven) in
-  Thumper.group "split"
-    [
-      Thumper.bench "scale-4Mi"
-        (submit (Sub.make Rig.host [| whole |], [| args |]) buffers);
-      Thumper.bench "one-large-among-512"
-        (submit (Sub.make Rig.host [| at_once |], Array.map snd uneven) buffers);
-    ]
+  let set b = Bytes.set_int64_le b 8 (Int64.of_int n) in
+  let threads = (n + groups - 1) / groups in
+  let refs = Sub.[| write 0 ~at:0 |] in
+  let whole = launch image "scale" ~refs ~params:16 ~set ~groups ~threads in
+  Thumper.group "split" [ Thumper.bench "scale-4Mi" (submit whole buffers) ]
 
 let () =
   exit (Thumper.run "rig_host" [ load_rows; launch_rows; scale_rows ])

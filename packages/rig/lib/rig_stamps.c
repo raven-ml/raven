@@ -493,17 +493,12 @@ static void sub_args(struct rig_sub *s, struct rig_args *a, value v_params,
 }
 
 /* Part [v_i] launches the function [v_code], [v_launch] with [v_params]
-   parameter bytes and the refs [v_refs], stored from [v_at] on, the first of
-   a set of [v_more] launches more on at most [v_workers] threads
-   (rig_edge.h). */
+   parameter bytes and the refs [v_refs], stored from [v_at] on. */
 value caml_rig_sub_launch(value v_s, value v_i, value v_code, value v_launch,
-                          value v_params, value v_refs, value v_at,
-                          value v_more, value v_workers) {
+                          value v_params, value v_refs, value v_at) {
   struct rig_sub *s = Sub_val(v_s);
   struct rig_part *p = &s->parts[Int_val(v_i)];
   p->kind = RIG_LAUNCH;
-  p->more = Int_val(v_more);
-  p->workers = Int_val(v_workers);
   p->launch.code = (uint64_t)Long_val(v_code);
   p->launch.launch = (const void *)Nativeint_val(v_launch);
   sub_args(s, &p->launch.args, v_params, v_refs, v_at);
@@ -513,7 +508,7 @@ value caml_rig_sub_launch(value v_s, value v_i, value v_code, value v_launch,
 value caml_rig_sub_launch_byte(value *argv, int argn) {
   (void)argn;
   return caml_rig_sub_launch(argv[0], argv[1], argv[2], argv[3], argv[4],
-                             argv[5], argv[6], argv[7], argv[8]);
+                             argv[5], argv[6]);
 }
 
 /* Part [v_i] calls the C function [v_f] on [v_params] parameter bytes and the

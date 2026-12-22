@@ -358,18 +358,13 @@ type 'region facts = {
     own constant, which rig does not read, and the driver's interface states it.
 
     A driver must keep three properties:
-    {ul
-    {- {e Prefix order}: the work handed to each queue runs in the order it
-       was handed, but for the launches of one [Rig.Submission.at_once]
-       ([more] in [rig_edge.h]), which may run in any order or at the same
-       time.}
-    {- {e Device order}: a value's work starts after the previous value's
-       work has completed, on every queue. The driver's [submit] meets it by
-       making its work wait for the queue that completed the previous
-       value.}
-    {- {e Observable completion}: the host learns, through the word, that a
-       prefix of the values has completed, or learns that the device
-       faulted.}} *)
+    - {e Prefix order}: the work handed to each queue runs in the order it was
+      handed.
+    - {e Device order}: a value's work starts after the previous value's work
+      has completed, on every queue. The driver's [submit] meets it by making
+      its work wait for the queue that completed the previous value.
+    - {e Observable completion}: the host learns, through the word, that a
+      prefix of the values has completed, or learns that the device faulted. *)
 
 (** {1:memory Memory} *)
 

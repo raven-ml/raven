@@ -120,10 +120,6 @@ val launch : ?refs:ref array -> ?label:string -> func -> params:int -> part
 (** [launch ~refs ~label f ~params] is
     {!Rig.Submission.launch}[ ~refs ~label f ~params]. *)
 
-val at_once : workers:int -> part array -> part
-(** [at_once ~workers launches] is
-    {!Rig.Submission.at_once}[ ~workers launches]. *)
-
 val c_call : ?refs:ref array -> nativeint -> params:int -> part
 (** [c_call ~refs f ~params] is {!Rig.Submission.c_call}[ ~refs f ~params]. *)
 

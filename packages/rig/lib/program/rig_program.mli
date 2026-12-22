@@ -202,13 +202,6 @@ type part =
           is a [Slot] end ({!Rig.Submission.type-side}), whose buffer each run
           passes. *)
   | Launch of launch
-  | At_once of { workers : int; launches : launch iarray }
-      (** Launches that need no order among themselves, on at most [workers]
-          threads of a host ({!Rig.Submission.at_once}).
-
-          {b Warning.} {!load} cannot check this, and {!run} does not: in every
-          run, with the inputs it passes, no byte that one of them writes may be
-          read or written by another. *)
 
 type submit = { device : int; parts : part iarray }
 (** The type for submissions: [parts] on device [device]. Memory of another

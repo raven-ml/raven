@@ -92,11 +92,6 @@ let kcopy ~image src dst bytes =
       shared = fixed 0;
     }
 
-(* The launches [parts], at once. *)
-let at_once parts =
-  let launch = function G.Launch l -> l | _ -> invalid_arg "at_once" in
-  G.At_once { workers = 2; launches = Iarray.of_list (List.map launch parts) }
-
 (* A submit on [device] of [parts]. *)
 let submit device parts = G.Submit { device; parts }
 
@@ -1254,11 +1249,11 @@ let test_both_uses () =
 
 (* Part *)
 
-(* Launches at once each run with their own parameters, constant and the run's,
-   and their own groups, after the part before them and before the part after
-   them. From [x], the first part makes [x + 1]; launch [i] adds [i], in a word
-   of its own; and the last doubles the words, as many as the ints say. *)
-let test_at_once () =
+(* A submit's launches each run with their own parameters, constant and the
+   run's, and their own groups, in turn. From [x], the first makes [x + 1]; the
+   launch [i] of the next adds [i], in a word of its own; and the last doubles
+   the words, as many as the ints say. *)
+let test_launches () =
   let word i = place ~offset:(8 * i) (Memory 0) in
   let affine ?(n = fixed 1) ~src ~dst ~a ~c () =
     let refs : _ iarray =
@@ -1267,17 +1262,18 @@ let test_at_once () =
         { G.at = 8; use = Read; place = src };
       |]
     in
-    {
-      G.image = 0;
-      name = "affine";
-      label = "affine";
-      params = String.make 40 '\000';
-      scalars = [| scalar 16 n; scalar 24 a; scalar 32 c |];
-      refs;
-      groups = (n, fixed 1, fixed 1);
-      threads = one;
-      shared = fixed 0;
-    }
+    G.Launch
+      {
+        image = 0;
+        name = "affine";
+        label = "affine";
+        params = String.make 40 '\000';
+        scalars = [| scalar 16 n; scalar 24 a; scalar 32 c |];
+        refs;
+        groups = (n, fixed 1, fixed 1);
+        threads = one;
+        shared = fixed 0;
+      }
   in
   let count = 5 in
   let add i =
@@ -1295,15 +1291,18 @@ let test_at_once () =
       steps =
         [|
           submit 0
-            [|
-              Launch
-                (affine ~src:(input 0) ~dst:(word count) ~a:(fixed 1)
-                   ~c:(fixed 1) ());
-              At_once { workers = 3; launches = Iarray.init count add };
-              Launch
-                (affine ~n:(int_at 0) ~src:(all 0) ~dst:(input 1) ~a:(fixed 2)
-                   ~c:(fixed 0) ());
-            |];
+            (Iarray.concat
+               [
+                 [|
+                   affine ~src:(input 0) ~dst:(word count) ~a:(fixed 1)
+                     ~c:(fixed 1) ();
+                 |];
+                 Iarray.init count add;
+                 [|
+                   affine ~n:(int_at 0) ~src:(all 0) ~dst:(input 1) ~a:(fixed 2)
+                     ~c:(fixed 0) ();
+                 |];
+               ]);
         |];
     }
   in
@@ -1889,8 +1888,6 @@ let gen_t =
         map (fun v -> Words v) view;
         map (fun c -> (Copy c : G.part)) copy;
         map (fun l -> Launch l) launch;
-        (let+ workers = n and+ launches = few launch in
-         At_once { workers; launches });
       ]
   in
   let rec step depth =
@@ -1976,7 +1973,7 @@ let test_version () =
   let s = Bytes.of_string (G.to_string (base (fst (polled "version")))) in
   Bytes.set_int64_le s version_at 7L;
   expect (require_error (G.of_string (Bytes.to_string s)))
-  @@ __POS_OF__ {|a program description of format version 7, not 18|}
+  @@ __POS_OF__ {|a program description of format version 7, not 19|}
 
 let test_cut_version () =
   let s = G.to_string (base (fst (polled "cut-version"))) in
@@ -2243,20 +2240,6 @@ let breaks =
                 };
             |];
         }),
-      one );
-    ( "a ref of the last launch at once past its memory",
-      (fun d ->
-        with_part
-          (at_once
-             [
-               fill ~image:0 ~groups:1 (input 0) 0;
-               kcopy ~image:0 (input 0) (at 65) 8;
-             ])
-          (base d)),
-      one );
-    ( "a launch at once of no image",
-      (fun d ->
-        with_part (at_once [ fill ~image:1 ~groups:1 (input 0) 0 ]) (base d)),
       one );
   ]
 
@@ -3567,8 +3550,8 @@ let tests =
         test "a base a copy alone names leaves the refs' bases in place"
           test_renumbered;
         test "a launch's label names its work in profiles" test_label;
-        test "launches at once run with their own values, between other parts"
-          test_at_once;
+        test "a submit's launches run in turn with their own values"
+          test_launches;
       ];
     group "step"
       [

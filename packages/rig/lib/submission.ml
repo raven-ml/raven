@@ -48,26 +48,12 @@ type side = Slot of int | Buffer of buffer
    submission lists among its copies as made. *)
 type copy = { src : side; dst : side; box : box option }
 
-(* One part as a driver takes it. The first launch of an {!at_once} states it:
-   the [more] launches after it are of it too, and it runs on at most [workers]
-   threads. Both are [0] on any other launch. *)
-type piece =
+type part =
   | Words of { words : buffer; uses : (int * Def.access) array }
   | C_call of { call : nativeint; params : int; refs : ref array }
   | Copy of copy
   | Set of { dst : side; byte : char }
-  | Launch of {
-      fn : func;
-      label : string;
-      params : int;
-      refs : ref array;
-      more : int;
-      workers : int;
-    }
-
-(* A part is the pieces it makes: several for an [at_once], which [make] lays
-   end to end. *)
-type part = piece array
+  | Launch of { fn : func; label : string; params : int; refs : ref array }
 
 (* The most parameter bytes of a launch or a C call: a block of 32 bytes and
    twice its parameters rounded up to 16 ([rig_block_bytes]) within the
@@ -108,7 +94,7 @@ let check_args fn params refs =
 let c_call ?(refs = [||]) call ~params =
   let refs = Array.copy refs in
   check_args "c_call" params refs;
-  [| C_call { call; params; refs } |]
+  C_call { call; params; refs }
 
 (* Refuses fewer parameters than [f] reads, or a ref past them, where the
    driver states them, naming the launch by its [label]. *)
@@ -135,21 +121,7 @@ let launch ?(refs = [||]) ?label f ~params =
   let refs = Array.copy refs and label = Option.value label ~default:f.fname in
   check_args "launch" params refs;
   check_reads f label params refs;
-  [| Launch { fn = f; label; params; refs; more = 0; workers = 0 } |]
-
-(* A driver holds the count of workers in an int. *)
-let most_workers = 0x7fff_ffff
-
-let at_once ~workers launches =
-  if workers < 1 then invalid_argf "Rig.Submission.at_once: %d workers" workers;
-  let workers = min workers most_workers in
-  let more = Array.length launches - 1 in
-  let piece i = function
-    | [| Launch ({ workers = 0; _ } as l) |] ->
-        if i = 0 then Launch { l with more; workers } else Launch l
-    | _ -> invalid_argf "Rig.Submission.at_once: part %d is no launch" i
-  in
-  Array.mapi piece launches
+  Launch { fn = f; label; params; refs }
 
 (* Refuses a copy whose ends are one slot or a negative one, whose buffer
    end is dead or whose [dst] buffer admits only reads, or whose two buffer
@@ -177,11 +149,11 @@ let copy ~src ~dst =
   | Buffer b when Buffer.access b = Def.Read ->
       invalid_argf "Rig.%s: into a buffer that admits only reads" fn
   | Slot _ | Buffer _ -> ());
-  [| Copy { src; dst; box = None } |]
+  Copy { src; dst; box = None }
 
 (* Internal: rig's own boxes and fills, checked where they are made. *)
-let box ~src ~dst x = [| Copy { src; dst; box = Some x } |]
-let set ~dst byte = [| Set { dst; byte } |]
+let box ~src ~dst x = Copy { src; dst; box = Some x }
+let set ~dst byte = Set { dst; byte }
 
 (* The caller's [uses] is copied, as a C call's refs are. *)
 let words ?(uses = [||]) b =
@@ -200,7 +172,7 @@ let words ?(uses = [||]) b =
         if fst uses.(j) = k then invalid_argf "Rig.%s: slot %d used twice" fn k
       done)
     uses;
-  [| Words { words = b; uses } |]
+  Words { words = b; uses }
 
 (* The C form *)
 
@@ -212,16 +184,8 @@ external sub_new :
   = "caml_rig_sub_new_byte" "caml_rig_sub_new"
 
 external sub_launch :
-  c ->
-  int ->
-  int ->
-  nativeint ->
-  int ->
-  slot_ref array ->
-  int ->
-  int ->
-  int ->
-  unit = "caml_rig_sub_launch_byte" "caml_rig_sub_launch"
+  c -> int -> int -> nativeint -> int -> slot_ref array -> int -> unit
+  = "caml_rig_sub_launch_byte" "caml_rig_sub_launch"
 
 external sub_part : c -> int -> int -> int array -> int -> unit
   = "caml_rig_sub_part"
@@ -1037,7 +1001,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
           incr m
       | Launch l ->
           let e = l.fn.fentry and slots = slot_refs l.refs in
-          sub_launch c i e.code e.launch l.params slots !r l.more l.workers;
+          sub_launch c i e.code e.launch l.params slots !r;
           let most = Option.value e.threads ~default:0 in
           let t = Launch_block { label = l.label; bytes = l.params; most } in
           block i t most l.refs;
@@ -1082,7 +1046,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
 let make ?keep ?(fixed = []) d parts =
   let fn = "Submission.make" in
   Dev.check_held fn;
-  let parts = Array.concat (Array.to_list parts) in
+  let parts = Array.copy parts in
   let named = named_buffers fixed parts in
   let held = Claim.kept fn (fst named) in
   match build keep ~fixed ~named ~held d parts with

@@ -47,26 +47,6 @@ let poke_params ?(params = Bytes.create 16) ~offset value =
 let c_call ?(params = 16) ?(refs = [| Sub.write 0 ~at:0 |]) fn =
   Sub.c_call ~refs fn ~params
 
-(* Parts at once *)
-
-let at_once_refused =
-  let buffer () = B.create Rig.host 8 in
-  [
-    ("a copy", fun () -> buffer_copy (buffer ()) (buffer ()));
-    ("a C call", fun () -> c_call Support.poke);
-    ("words", fun () -> Sub.words (buffer ()));
-    ("launches at once", fun () -> Sub.at_once ~workers:2 [||]);
-  ]
-
-(* A launch at once with none takes no element of a submit's values. *)
-let test_at_once_empty () =
-  let d = memory "submission:at-once-empty" in
-  Rig.Point.wait
-    (submit
-       (Sub.make d [| Sub.at_once ~workers:1 [||]; c_call Support.poke |])
-       ~buffers:[| B.create d 8 |]
-       ~args:(values (poke_params ~offset:0 7)))
-
 (* Submissions *)
 
 (* A submission keeps the buffers it was made with, whatever the caller's parts
@@ -971,17 +951,6 @@ let tests =
           test_words_uses;
         test "words refuse a negative or repeated slot of their uses"
           test_words_slots;
-      ];
-    group "at_once"
-      [
-        cases "a part that is no launch is refused" ~id:fst at_once_refused
-          (fun (_, part) ->
-            raises_match (Exn.invalid_arg ~sub:"at_once") (fun () ->
-                Sub.at_once ~workers:1 [| part () |]));
-        test "no launches are no part" test_at_once_empty;
-        test "fewer than one worker is refused" (fun () ->
-            raises_match (Exn.invalid_arg ~sub:"0 workers") (fun () ->
-                Sub.at_once ~workers:0 [||]));
       ];
     group "make"
       [

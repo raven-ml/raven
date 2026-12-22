@@ -21,7 +21,7 @@ let shared_dir = Filename.concat Filename.parent_dir_name "fixtures"
 
 let obj f =
   match f with
-  | "affine" | "calling" | "ready" | "waiting" -> S.fixture ~dir:shared_dir f
+  | "affine" | "calling" | "waiting" -> S.fixture ~dir:shared_dir f
   | _ -> S.fixture ~dir:"fixtures" f
 
 let load_on d o = require_ok ~pp:Format.pp_print_string (Rig.Image.load d o)
@@ -74,7 +74,6 @@ let collect ?(on = [ Rig.host ]) () =
 
 let software = lazy (Result.get_ok (Rig.software "host:software"))
 let software_affine = lazy (load_on (Lazy.force software) (obj "affine"))
-let software_blocks = lazy (load_on (Lazy.force software) (obj "blocks"))
 
 (* A buffer of [d] holding the words [xs]. *)
 let words_on d xs =
@@ -245,8 +244,8 @@ let test_host_parts () =
       ("words", Sub.words b);
     ]
 
-(* A submission's C call, copy and launch run in order: the copy reads what the
-   C call wrote, and the launch what the copy wrote. *)
+(* A submission's C call, copy and launches run in order: each reads what the
+   part before it wrote. *)
 let test_software_parts () =
   let d = Lazy.force software in
   let affine =
@@ -259,20 +258,23 @@ let test_software_parts () =
           c_call ~refs:[| write 0 ~at:0 |] Rig_support.bump ~params:8;
           copy ~src:(Slot 0) ~dst:(Slot 1);
           launch ~refs:[| write 2 ~at:0; read 1 ~at:8 |] affine ~params:40;
+          launch ~refs:[| write 3 ~at:0; read 2 ~at:8 |] affine ~params:40;
         |]
   in
-  let set b =
-    Bytes.set_int64_le b 16 3L;
-    Bytes.set_int64_le b 24 10L;
-    Bytes.set_int64_le b 32 1L
+  let scaled a c =
+    let set b =
+      Bytes.set_int64_le b 16 3L;
+      Bytes.set_int64_le b 24 a;
+      Bytes.set_int64_le b 32 c
+    in
+    values ~set ~grid:{ one with threads = (3, 1, 1) } 40
   in
-  let grid = { one with threads = (3, 1, 1) } in
-  let args = [| values 8; values ~set ~grid 40 |] in
-  let src = words_on d [| 1; 2; 3 |] in
-  let tmp = words_on d [| 0; 0; 0 |] and out = words_on d [| 0; 0; 0 |] in
-  let p = Rig.submit s ~buffers:[| src; tmp; out |] ~args in
+  let args = [| values 8; scaled 10L 1L; scaled 2L 5L |] in
+  let src = words_on d [| 1; 2; 3 |] and tmp = words_on d [| 0; 0; 0 |] in
+  let first = words_on d [| 0; 0; 0 |] and out = words_on d [| 0; 0; 0 |] in
+  let p = Rig.submit s ~buffers:[| src; tmp; first; out |] ~args in
   done_ ~msg:"when submit returns" d p;
-  equal (array int) [| 21; 21; 31 |] (read_words out)
+  equal (array int) [| 47; 47; 67 |] (read_words out)
 
 (* The launches no host queue runs, as rig.mli's Launches states them. *)
 let max_axis = (1 lsl 32) - 1
@@ -422,7 +424,7 @@ let host_code_tests =
       test "a load that loses its exchange takes the winner's link"
         test_lost_exchange;
       test "the host's queue runs only launches" test_host_parts;
-      test "a software device runs a C call, a copy and a launch in order"
+      test "a software device runs a C call, a copy and two launches in order"
         test_software_parts;
       test "a software device refuses words and the launches the host refuses"
         test_software_refused;
@@ -636,35 +638,6 @@ let blocks =
   let image = lazy (load "blocks") and lock = Mutex.create () in
   fun () -> Mutex.protect lock (fun () -> Lazy.force image)
 
-(* A launch of [image]'s blocks.c for each grid of [gs], stated independent, on
-   at most [workers] threads, with what each counted and logged: each thread's
-   count and the calls. *)
-let run_at_once ~device ~workers image gs =
-  let fn = require_some (Rig.Image.resolve image "blocks") in
-  let part i _ =
-    let refs = Sub.[| write (2 * i) ~at:0; write ((2 * i) + 1) ~at:8 |] in
-    Sub.launch ~refs fn ~params:16
-  in
-  let made g =
-    let n = size g.groups * size g.threads in
-    let log = Array.make (2 + (2 * size g.groups)) 0 in
-    log.(1) <- Array.length log;
-    [| words_on device (Array.make n 0); words_on device log |]
-  in
-  let buffers = Array.map made gs in
-  let s = Sub.make device [| Sub.at_once ~workers (Array.mapi part gs) |] in
-  ignore
-    (Rig.submit s
-       ~buffers:(Array.concat (Array.to_list buffers))
-       ~args:(Array.map (fun grid -> values ~grid 16) gs));
-  let ran bs =
-    let log = read_words bs.(1) in
-    ( read_words bs.(0),
-      List.init (log.(0) / 2) (fun r -> (log.(2 + (2 * r)), log.(3 + (2 * r))))
-    )
-  in
-  Array.map ran buffers
-
 (* blocks.c over [g]: each thread's count and the calls it logged. *)
 let run_blocks g =
   let n = size g.groups * size g.threads in
@@ -677,10 +650,13 @@ let run_blocks g =
        (words [| counts; log |]));
   (Array.init n (fun i -> Int64.to_int counts.{i}), records log)
 
-(* Every thread of [g] ran once, and each call's range is whole consecutive
-   groups. *)
-let check_split g (counts, calls) =
+(* Every thread ran once, and each call's range is whole consecutive groups. *)
+let test_split g =
   let groups = size g.groups and t = size g.threads in
+  cover "one group" (groups = 1);
+  cover "one thread a group" (t = 1);
+  cover "more groups than workers" (groups > S.workers ());
+  let counts, calls = run_blocks g in
   equal ~msg:"each thread's runs" (array int) (Array.make (groups * t) 1) counts;
   List.iter
     (fun (first, end_) ->
@@ -689,126 +665,6 @@ let check_split g (counts, calls) =
       less ~msg:"a call's range" int ~than:end_ first)
     calls;
   at_most ~msg:"calls" int ~than:groups (List.length calls)
-
-let test_split g =
-  let groups = size g.groups in
-  cover "one group" (groups = 1);
-  cover "one thread a group" (size g.threads = 1);
-  cover "more groups than workers" (groups > S.workers ());
-  check_split g (run_blocks g)
-
-(* One launch, a few of few groups, or, half the time, such a few with one among
-   them of more groups than the pool's threads claim one by one (rig_pool.h,
-   Jobs). *)
-let at_once_case =
-  let open Gen in
-  let small =
-    let+ groups = frequency [ (1, constant 1); (1, int_range 2 5) ]
-    and+ threads = int_range 1 4 in
-    { groups = (groups, 1, 1); threads = (threads, 1, 1) }
-  in
-  let few = list ~size:(int_range 4 (4 + (2 * S.workers ()))) small in
-  let around_large =
-    let+ before = few
-    and+ extra = int_range 0 40
-    and+ after = frequency [ (1, constant []); (1, few) ] in
-    let groups = (16 * S.workers ()) + extra in
-    before @ ({ one with groups = (groups, 1, 1) } :: after)
-  in
-  let grids =
-    map Array.of_list
-      (frequency
-         [ (1, list ~size:(constant 1) small); (1, few); (2, around_large) ])
-  in
-  pair (one_of [ int_range 1 3; constant (S.workers ()) ]) grids
-
-let pp_at_once ppf (workers, gs) =
-  Format.fprintf ppf "%d workers: %a" workers
-    (Format.pp_print_array ~pp_sep:Format.pp_print_space pp_grid)
-    gs
-
-let at_once_case = Gen.with_pp pp_at_once at_once_case
-
-let test_at_once (device, image) (workers, gs) =
-  let groups = Array.map (fun g -> size g.groups) gs in
-  let total = Array.fold_left ( + ) 0 groups in
-  let most = Array.fold_left Int.max 0 groups and n = Array.length gs in
-  cover "one launch" (n = 1);
-  cover "one group in all" (total = 1);
-  cover "a launch of most of the groups among others" (n > 1 && 2 * most > total);
-  cover "more launches than workers" (n > S.workers ());
-  Array.iter2 check_split gs (run_at_once ~device ~workers (image ()) gs)
-
-(* The launches of ready.c for each count of groups of [groups], at once on
-   [device] on at most [workers] threads, run on no more: each call notes its
-   thread and holds it, so that the pool's others would come. *)
-let test_workers device workers groups =
-  let image = load_on device (obj "ready") in
-  let fn = require_some (Rig.Image.resolve image "ready") in
-  let threads = S.words 64 in
-  let set b =
-    Bytes.set_int64_le b 8 (Int64.of_int (S.address threads));
-    Bytes.set_int64_le b 16 (Int64.of_nativeint S.note_thread);
-    Bytes.set_int64_le b 32 64L
-  in
-  let part i _ = Sub.launch ~refs:Sub.[| write i ~at:0 |] fn ~params:40 in
-  let args n = values ~set ~grid:{ one with groups = (n, 1, 1) } 40 in
-  ignore
-    (Rig.submit
-       (Sub.make device [| Sub.at_once ~workers (Array.mapi part groups) |])
-       ~buffers:(Array.map (fun _ -> words_on device [| 0 |]) groups)
-       ~args:(Array.map args groups));
-  let noted = ref 0 in
-  for i = 0 to 63 do
-    if threads.{i} <> 0L then incr noted
-  done;
-  at_least ~msg:"threads" int ~than:1 !noted;
-  at_most ~msg:"threads" int ~than:workers !noted
-
-(* Each launch at once reads what the part before them wrote, and the part after
-   them what each of them wrote: [x + 1], then [(i + 2) * (x + 1) + i] by the
-   launch [i] of one thread, then that doubled. *)
-let test_at_once_between device =
-  let affine =
-    require_some (Rig.Image.resolve (load_on device (obj "affine")) "affine")
-  in
-  let n = 40 in
-  let part out in_ =
-    Sub.launch ~refs:Sub.[| write out ~at:0; read in_ ~at:8 |] affine ~params:40
-  in
-  let args ?(offset = 0) ~n ~a ~c () =
-    let set b =
-      Bytes.set_int64_le b 0 (Int64.of_int offset);
-      Bytes.set_int64_le b 16 (Int64.of_int n);
-      Bytes.set_int64_le b 24 (Int64.of_int a);
-      Bytes.set_int64_le b 32 (Int64.of_int c)
-    in
-    values ~set ~grid:{ one with groups = (n, 1, 1) } 40
-  in
-  let s =
-    Sub.make device
-      [|
-        part 1 0;
-        Sub.at_once ~workers:(S.workers ()) (Array.make n (part 2 1));
-        part 3 2;
-      |]
-  in
-  let x = words_on device [| 4 |] and y = words_on device [| 0 |] in
-  let z = words_on device (Array.make n 0) in
-  let out = words_on device (Array.make n 0) in
-  let middle i = args ~offset:(8 * i) ~n:1 ~a:(i + 2) ~c:i () in
-  ignore
-    (Rig.submit s ~buffers:[| x; y; z; out |]
-       ~args:
-         (Array.concat
-            [
-              [| args ~n:1 ~a:1 ~c:1 () |];
-              Array.init n middle;
-              [| args ~n ~a:2 ~c:0 () |];
-            ]));
-  equal (array int)
-    (Array.init n (fun i -> 2 * ((5 * (i + 2)) + i)))
-    (read_words out)
 
 (* The host's and a software device's units are the threads its launches run on,
    the pool's. *)
@@ -1233,32 +1089,6 @@ let launch_tests =
         test_run_bound;
       prop "a launch runs every thread once, in calls of whole groups" grid_case
         test_split;
-      prop
-        "launches at once each run every thread once, in calls of their groups"
-        at_once_case (fun gs -> test_at_once (Rig.host, blocks) gs);
-      prop
-        "a software device's launches at once each run every thread once, in \
-         calls of their groups"
-        at_once_case (fun gs ->
-          let d = Lazy.force software in
-          test_at_once (d, fun () -> Lazy.force software_blocks) gs);
-      cases "launches at once run on no more than their workers"
-        ~id:(fun (name, _, _) -> name)
-        [
-          ("one launch, on one", 1, [| 4 * S.workers () |]);
-          ("one launch, on two", 2, [| 4 * S.workers () |]);
-          ("several, on one", 1, Array.make (4 * S.workers ()) 1);
-          ("several, on two", 2, [| 1; 4 * S.workers (); 1 |]);
-        ]
-        (fun (_, workers, groups) ->
-          test_workers Rig.host workers groups;
-          test_workers (Lazy.force software) workers groups);
-      test "launches at once follow the part before them and precede the next"
-        (fun () -> test_at_once_between Rig.host);
-      test
-        "a software device's launches at once follow the part before them and \
-         precede the next" (fun () ->
-          test_at_once_between (Lazy.force software));
       test "a device's compute units are the most threads a launch runs on"
         test_compute_units;
       stateful ~domains:2 ~steps:0 ~count:30

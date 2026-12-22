@@ -47,8 +47,6 @@ split/scale-4Mi	wall_time	batch=1	n=20	2.307e-02	2.306e-02 2.307e-02 2.307e-02 2
 
 launch/apart-64	alloc_words	exact	0
 launch/apart-64	wall_time	batch=4096	n=20	8.035e-07	8.015e-07 8.020e-07 8.025e-07 8.027e-07 8.030e-07 8.031e-07 8.031e-07 8.032e-07 8.032e-07 8.033e-07 8.036e-07 8.037e-07 8.043e-07 8.047e-07 8.049e-07 8.050e-07 8.070e-07 8.103e-07 8.121e-07 8.197e-07
-launch/at-once-64	alloc_words	exact	0
-launch/at-once-64	wall_time	batch=2048	n=20	3.228e-06	3.081e-06 3.152e-06 3.154e-06 3.178e-06 3.184e-06 3.185e-06 3.201e-06 3.212e-06 3.214e-06 3.225e-06 3.231e-06 3.233e-06 3.234e-06 3.244e-06 3.258e-06 3.260e-06 3.275e-06 3.514e-06 4.193e-06 6.308e-06
 launch/empty	alloc_words	exact	0
 launch/empty	wall_time	batch=131072	n=20	5.878e-08	5.792e-08 5.795e-08 5.805e-08 5.806e-08 5.817e-08 5.820e-08 5.861e-08 5.869e-08 5.875e-08 5.878e-08 5.878e-08 5.879e-08 5.880e-08 5.883e-08 5.883e-08 5.887e-08 5.888e-08 5.892e-08 5.907e-08 5.933e-08
 launch/in-turn-2x64	alloc_words	exact	0

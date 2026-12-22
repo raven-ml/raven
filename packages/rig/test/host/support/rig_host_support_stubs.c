@@ -8,7 +8,6 @@
 
 #define _GNU_SOURCE
 
-#include <stdatomic.h>
 #include <stdint.h>
 
 #define CAML_NAME_SPACE
@@ -35,7 +34,6 @@
 #include <stdio.h>
 #endif
 
-#include "rig_clock.h"
 #include "rig_pool.h"
 
 value rig_host_test_address(value v_b) {
@@ -126,24 +124,4 @@ value rig_host_test_executable(value v_a) {
 value rig_host_test_workers(value unit) {
   (void)unit;
   return Val_int(rig_pool_performance_cores());
-}
-
-/* The address of [own] is its thread's alone while the thread lives. */
-static void note_thread(void *threads, uint64_t n) {
-  static _Thread_local char own;
-  _Atomic int64_t *at = threads;
-  int64_t self = (int64_t)(intptr_t)&own;
-  for (uint64_t i = 0; i < n; i++) {
-    int64_t held = 0;
-    if (atomic_compare_exchange_strong(&at[i], &held, self) || held == self)
-      break;
-  }
-  uint64_t start = rig_now_ns();
-  while (rig_now_ns() - start < 50000) {
-  }
-}
-
-value rig_host_test_note_thread(value unit) {
-  (void)unit;
-  return caml_copy_nativeint((intnat)&note_thread);
 }

@@ -1159,15 +1159,11 @@ let is_loop : Rig_program.step -> bool = function
 (* For each step that [b] assembled, in step order, a [Submit] step's device
    and the names of the kernels it launches. *)
 let launches (b : builder) =
-  let labels : Rig_program.part -> string list = function
-    | Launch { label; _ } -> [ label ]
-    | At_once { launches; _ } ->
-        List.map
-          (fun (l : Rig_program.launch) -> l.label)
-          (Iarray.to_list launches)
-    | Words _ | Copy _ -> []
+  let label : Rig_program.part -> string option = function
+    | Launch { label; _ } -> Some label
+    | Words _ | Copy _ -> None
   in
-  let names parts = List.concat_map labels (Iarray.to_list parts) in
+  let names parts = List.filter_map label (Iarray.to_list parts) in
   let step : Rig_program.step -> _ = function
     | Submit { device; parts; _ } ->
         Some (Dynarray.get b.rigs device, names parts)
