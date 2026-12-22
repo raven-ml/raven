@@ -4,7 +4,8 @@
 
 - A dependency on anything but nx, or a call to `Rune.jit`.
 - A formula or a basis written in two places.
-- A check of arguments outside `Kind`, or a message that names another function.
+- A check of arguments outside `Kind`, but for `Motion.of_matrix`, or a message
+  that names another function.
 - A wrapper around tensors, or a second way to compute a formula for speed.
 - A part dropped where neither the formula nor the doc says so.
 

@@ -301,7 +301,7 @@ from `opam install raven`:
 
 - [Ymir](https://github.com/raven-ml/raven/tree/main/contrib/ymir): astronomy: units, frames, FITS, photometry, cosmology
 - [Mynd](https://github.com/raven-ml/raven/tree/main/contrib/mynd): images: colour, sampling, resizing, filters, masks
-- [Hvel](https://github.com/raven-ml/raven/tree/main/contrib/hvel): geometry: formulas of geometric algebra on arrays
+- [Hvel](https://github.com/raven-ml/raven/tree/main/contrib/hvel): geometry: rigid motions, lines, planes, spheres and circles
 
 ## Getting started
 

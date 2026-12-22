@@ -33,9 +33,12 @@ guarantee.
 - A formula is written in elements or on vectors, whichever is plainer and
   keeps its digits far from the origin. A builder subtracts two positions
   before it multiplies either.
+- The numbers of a sphere and a circle hold squared positions, so a product of
+  two of them holds cubes and more. `Sphere.meet` takes a difference first, and
+  `Circle.normalize` computes around the circle's center.
 - A meeting computes the miss first and `hit` is its negation, so a NaN counts
-  as a hit. On a miss it computes with two objects that meet, or returns a
-  constant one.
+  as a hit. On a miss it returns a constant object, and `Line.meet_sphere` the
+  point nearest to the center.
 - A plane among the spheres is the opposite of the plane's element. Its
   outside is then the side of its normal, and one `signed_distance` serves
   spheres, points and planes.
@@ -71,5 +74,8 @@ guarantee.
 - The radius of a point is the root of a rounding, about the distance to the
   origin times the root of the dtype's epsilon. A tolerance on a sphere's
   radius or `signed_distance` near zero must allow for it.
+- A formula that loses its digits away from the origin passes every suite but
+  the scenes of `Space.far`. A function that returns or reads a round object
+  has one, in float32.
 - `v * v` has parts of grade 2 whose numbers are zero, since an element sees
   no cancellation between tensors.

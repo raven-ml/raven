@@ -45,8 +45,13 @@
       type states. Every function here returns such numbers, up to rounding.
       Free numbers, such as a network's output, a mean or an optimiser's step,
       must go through the kind's [normalize] first. No function checks that they
-      did. Eight free numbers move a point and a line through it to a point and
-      a line that miss each other, and a loss can then be small at a wrong pose.
+      did. Free numbers used as a motion move a point off a line that goes
+      through it, so a loss can be small at a wrong pose. Any six numbers are a
+      twist. Five numbers whose last is positive are a sphere, which may have no
+      points ({!Sphere}).
+    - A length, and the scale of numbers that may have any, must have a sixth
+      power that the dtype holds. In float32 it is then between 1e-6 and 1e6.
+      Beyond, a function may return 0, an infinity, NaN or a miss.
     - Angles are in radians and turn counterclockwise seen from the tip of the
       axis. Frames are right-handed.
     - Every function can be differentiated, mapped and compiled, and reads no
@@ -67,7 +72,9 @@
 *)
 
 type ('b, 'd) number = (float, 'b, 'd) Nx.t
-(** One number per object. Its shape is the batch. *)
+(** One number per object. Its shape is the batch, [[32]] for 32 objects. No
+    function can tell a tensor of shape [[32; 1]] from a batch of two axes, and
+    it then broadcasts against the 32 objects. *)
 
 type ('b, 'd) point = (float, 'b, 'd) Nx.t
 (** 3 numbers, the coordinates. *)
@@ -90,14 +97,17 @@ type ('b, 'd) plane = (float, 'b, 'd) Nx.t
 type ('b, 'd) sphere = (float, 'b, 'd) Nx.t
 (** 5 numbers, a vector [v], then [k] and [w]. The sphere is the points [x] with
     [v · x = k + w |x|² / 2]. A sphere of center [c] and radius [r] is
-    [(c, (|c|² - r²) / 2, 1)], a point is a sphere of radius 0, and a plane is
-    [(-n, -k, 0)], a sphere whose center is at infinity on the side its normal
-    points away from. A positive multiple of the five numbers is the same
-    sphere. *)
+    [(c, (|c|² - r²) / 2, 1)]. A point is a sphere of radius 0. A plane is
+    [(-n, -k, 0)], the limit of spheres whose centers go to infinity on the side
+    opposite its normal.
+
+    A positive multiple of the five numbers is the same sphere. A negative
+    multiple has the same points, with its inside and outside exchanged, so
+    {!Sphere.signed_distance} and {!Sphere.inner_product} change sign. *)
 
 type ('b, 'd) circle = (float, 'b, 'd) Nx.t
 (** 10 numbers, the products [u_i v_j - u_j v_i], where [u] is [(n, k, 0)] for
-    the plane that holds the circle, and [v] any sphere [(c, k, 1)] that cuts
+    the plane that holds the circle, and [v] any sphere [(c, h, 1)] that cuts
     the plane in it. The pairs [(i, j)] are [(1, 2)], [(1, 3)], [(1, 4)],
     [(1, 5)], [(2, 3)], [(2, 4)], [(2, 5)], [(3, 4)], [(3, 5)] and [(4, 5)]. The
     numbers depend on the origin as a line's do. They are read with
@@ -113,7 +123,8 @@ type ('b, 'd) motion = (float, 'b, 'd) Nx.t
 type ('b, 'd) twist = (float, 'b, 'd) Nx.t
 (** 6 numbers, an angular velocity, then the linear velocity of the body's point
     at the origin. The six numbers of a line are the twist that turns around it
-    by one radian per unit of time. *)
+    by one radian per unit of time. Twists given in one frame add. That of an
+    arm's tool is the sum of its joints' lines, each times its rate. *)
 
 (** {1:motions Motions} *)
 
@@ -152,7 +163,8 @@ module Motion : sig
       chain of [world_of_base] and [base_of_tool] is [world_of_tool].
 
       A step in the tool's own frame is therefore added at the end, and a step
-      in the world's at the start.
+      in the world's at the start. The motion that moves nothing, to start a
+      fold with, is {!exp} of the zero twist.
 
       Raises [Invalid_argument] on the empty list. *)
 
@@ -212,16 +224,20 @@ module Twist : sig
   (** [linear v] is the velocity at the origin. *)
 
   val velocity : ('b, 'd) twist -> ('b, 'd) point -> ('b, 'd) vector
-  (** [velocity v p] is the velocity at [p] of a body that moves with [v]. *)
+  (** [velocity v p] is the velocity at [p], given in the frame of [v], of a
+      body that moves with [v]. *)
 
   val move : ('b, 'd) motion -> ('b, 'd) twist -> ('b, 'd) twist
   (** [move world_of_tool v] is [v] in the world's coordinates, where [v] is
-      given in the tool's. *)
+      given in the tool's. A force and its torque about the origin, as six
+      numbers [(force, torque)], move alike. *)
 end
 
 (** {1:objects Objects}
 
-    In every module, [move m x] is [x] moved by [m], and [x] keeps its size.
+    In every module, [move m x] is [x] moved by [m]. A motion keeps lengths and
+    angles. A mirror reverses turns, so no motion gives a mirror image.
+    {!Algebra} has its formula.
 
     A function that measures to a point is in the module of the other object,
     and takes the point last. A meeting is in the module of the object whose
@@ -232,21 +248,22 @@ end
 
     Two objects may miss each other. A meeting returns [~hit], which is [false]
     where they do. Two directions are parallel where the sine of their angle is
-    at most 8 times the epsilon of the dtype. Where two objects touch, [~hit]
-    depends on rounding. A NaN in an argument counts as a hit, so that the NaN
-    of the result is kept.
+    at most 8 times the epsilon of the dtype. Rounding adds up over many moves,
+    and can turn parallel objects further than that. Where two objects touch,
+    [~hit] depends on rounding. A NaN in the numbers that decide counts as a
+    hit, so that the NaN of the result is kept.
 
-    On a miss, what a meeting returns beside [~hit] is a finite object of its
-    kind that stands for no intersection, and its gradient is finite. A program
-    must select with [~hit], which has no axis for the object's numbers:
+    On a miss, what a meeting returns beside [~hit] is a finite placeholder of
+    its kind, and its gradient is finite. A program must select with [~hit],
+    which has no axis for the object's numbers:
 
     {[
       let ~point, ~hit = Line.meet_plane line floor in
       let point = Nx.where (Nx.unsqueeze ~axes:[ -1 ] hit) point start
     ]}
 
-    A meeting with the result of another meeting must also select with the first
-    [~hit]. *)
+    where [start] is the point to keep on a miss. A program that computes with
+    the result of a meeting must select with its [~hit] there too. *)
 
 (** Points. *)
 module Point : sig
@@ -290,8 +307,8 @@ module Line : sig
     (first:('b, 'd) point * second:('b, 'd) point)
   (** [closest_points l k] is the point of [l] nearest to [k], then the point of
       [k] nearest to [l]. The distance between them is the distance between the
-      lines. Where [l] and [k] are parallel, it is one pair among those at that
-      distance. *)
+      lines. Where [l] and [k] are parallel ({!section-meetings}), it is one
+      pair among those at that distance. *)
 
   val direction : ('b, 'd) line -> ('b, 'd) vector
   (** [direction l] is the direction of [l]. *)
@@ -310,9 +327,10 @@ module Line : sig
       center. Their gradient grows without bound as [l] nears a tangent. It
       misses where [s] is a plane, which {!meet_plane} takes.
 
-      A line extends both ways. A ray from [a] towards [b] enters [s] where
-      [hit] holds and [enter] is ahead of [a], in the sense that the dot product
-      of [enter - a] and [b - a] is positive. *)
+      A line extends both ways. A ray from [a] towards [b] meets [s] where [hit]
+      holds and [leave] is ahead of [a], in the sense that the dot product of
+      [leave - a] and [b - a] is positive. If [enter] is not ahead of [a] too,
+      the ray starts inside [s]. *)
 
   val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) line
   (** [normalize l] is the line that the six numbers [l] stand for, such as a
@@ -366,14 +384,16 @@ end
     each argument. A mean has the mean of the centers, and its squared radius is
     the mean of the squared radii less the centers' mean squared distance to
     their mean. That can be negative, as for the mean of two points, and no
-    point satisfies the five numbers then.
+    point satisfies the five numbers then. {!Sphere.signed_distance} is then the
+    distance to the center.
 
     The five numbers hold a squared distance to the origin. With [d] the
     greatest distance of the centers to the origin and [ε] the dtype's epsilon,
     an inner product has an error of about [d² ε], a radius [r] of about
     [d² ε / r], and the radius of a point, which should be 0, of about [d √ε].
     {!Sphere.signed_distance} has the radius's error, so for a point it is
-    coarser than {!Point.distance}. Where that matters, a program must work in a
+    coarser than {!Point.distance}. The gradient by the five numbers of a point
+    is large for the same reason. Where that matters, a program must work in a
     frame near the spheres, or keep centers and radii and measure with
     {!Point.distance}. *)
 module Sphere : sig
@@ -404,9 +424,10 @@ module Sphere : sig
   (** [center s] is the center of [s]. It is not finite for a plane. *)
 
   val radius : ('b, 'd) sphere -> ('b, 'd) number
-  (** [radius s] is the radius of [s], and infinite for a plane. It is 0 for
-      five numbers that no point satisfies, as rounding may leave those of a
-      point. [inner_product s s] is negative there. *)
+  (** [radius s] is the radius of [s], and infinite for a plane. Its gradient is
+      NaN for a plane. It is 0 for five numbers that no point satisfies, as
+      rounding may leave those of a point. [inner_product s s] is negative
+      there. *)
 
   val signed_distance : ('b, 'd) sphere -> ('b, 'd) point -> ('b, 'd) number
   (** [signed_distance s p] is the distance from [p] to the surface of [s],
@@ -435,8 +456,8 @@ module Sphere : sig
     ('b, 'd) sphere ->
     (circle:('b, 'd) circle * hit:'d Nx.bool_t)
   (** [meet s t] is the circle where [s] and [t] cross. Its normal points from
-      [t]'s center to [s]'s. It misses where they have one center, and where
-      both are planes, which {!Plane.meet} takes. *)
+      [t]'s center to [s]'s. It misses where the centers are equal up to
+      rounding, and where both are planes, which {!Plane.meet} takes. *)
 end
 
 (** Circles. *)
@@ -446,8 +467,8 @@ module Circle : sig
     normal:('b, 'd) vector ->
     radius:('b, 'd) number ->
     ('b, 'd) circle
-  (** [make ~center ~normal ~radius] is the circle around [center] in the plane
-      across [normal]. *)
+  (** [make ~center ~normal ~radius] is the circle of center [center] and radius
+      [radius], whose sign is dropped, in the plane across [normal]. *)
 
   val through :
     ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) circle
@@ -474,7 +495,9 @@ module Circle : sig
   (** [normalize c] is the circle that the ten numbers [c] stand for, such as a
       mean of circles or a filter's estimate. It is [c] where [c] is a circle,
       and commutes with {!move}. [c] must be close to a circle whose radius is
-      not zero. Elsewhere it is NaN or any circle. *)
+      not zero. Elsewhere it is NaN or any circle. With the [d] and [ε] of
+      {!Sphere}, rounding turns the normal of a circle of radius [r] by up to
+      about [d² ε / r²]. *)
 end
 
 (** {1:formulas Formulas} *)
@@ -494,11 +517,12 @@ end
     Every vector is a sum of {e basis vectors}, each times a number. [E 1],
     [E 2] and [E 3] have length 1 and lie along the x, y and z axes. Two more,
     [Infinity] and [Origin], give objects a place. The algebra sets their
-    squares to 0, and the square of [E i] to -1 for a negative [i]. A {e blade}
-    is a product of different basis vectors, with a correction where it holds
-    both [Infinity] and [Origin] ({!Algebra.blade}). The number of its vectors
-    is its {e grade}. An {e element} is a sum of {e parts}, each a blade times
-    its {e coefficient}, which is a float or one {!number} per object.
+    squares to 0. The kinds use [E 1] to [E 3]. Other indices serve formulas of
+    other spaces, and [E i] has square -1 for a negative [i]. A {e blade} is a
+    product of different basis vectors, with a correction where it holds both
+    [Infinity] and [Origin] ({!Algebra.blade}). The number of its vectors is its
+    {e grade}. An {e element} is a sum of {e parts}, each a blade times its
+    {e coefficient}, which is a float or one {!number} per object.
 
     An object of space is an element. The plane of the points [x] with
     [n · x = k] is [n + k Infinity], and a point [x] is
@@ -522,10 +546,6 @@ end
     let mirror p l = Algebra.(to_line (-sandwich (of_plane p) (of_line l)))
     ]}
 
-    The minus sign keeps the line's direction. The element of a line is a turn
-    about it, counterclockwise seen from the tip of its direction, and a mirror
-    reverses turns.
-
     The product [q * p] of two such planes is the {e motion} that mirrors in [p]
     and then in [q]. Products of motions compose in the same order.
 
@@ -541,10 +561,7 @@ end
       formula's tensors. An operation on batches that do not broadcast raises
       [Invalid_argument].
     - An operation reads no number on the host, so a formula can be
-      differentiated, mapped and compiled.
-
-    Inside [Algebra.( … )], [+], [-], [*], [read], [write] and [exp] are this
-    module's. *)
+      differentiated, mapped and compiled. *)
 module Algebra : sig
   (** {1:bases Basis vectors and bases} *)
 
@@ -559,9 +576,9 @@ module Algebra : sig
     | Origin  (** The point at the origin, a vector of square 0. *)
 
   type basis = basis_vector list list
-  (** The type for bases. A basis is a list of blades, and gives the coefficient
-      of its [i]th blade the [i]th place of a tensor's last axis. A blade is the
-      list of its vectors, and stands for what {!blade} makes of the list.
+  (** The type for lists of blades, each given as the list of its vectors that
+      {!blade} takes. The coefficient of the [i]th blade has the [i]th place of
+      a tensor's last axis.
 
       {!read} and {!write} raise [Invalid_argument] if a basis is empty, if
       {!blade} raises on one of its blades, or if two of its blades are equal up
@@ -672,9 +689,10 @@ module Algebra : sig
 
       Where [m] is a motion with [m * reverse m] equal to 1, it is [x] moved.
       Where [m] is a plane whose normal has length 1, its opposite
-      [-sandwich m x] is the mirror image of a point, a plane or a line [x]. The
-      image of a line runs along the image of its direction. In both cases the
-      parts of other grades, which are dropped, are zero up to rounding.
+      [-sandwich m x] is the mirror image of a point, a plane, a line or a
+      sphere [x]. The image of a line runs along the image of its direction. The
+      minus sign keeps that direction, and the inside of a sphere. In both cases
+      the parts of other grades, which are dropped, are zero up to rounding.
 
       Twice an [m] gives four times the result. *)
 
@@ -704,11 +722,12 @@ module Algebra : sig
       [Invalid_argument] if [x]'s last axis has the wrong size.
 
       [to_k a] is the tensor of kind [k] whose element is a multiple of [a].
-      Where the type of the kind states a scale, [to_k] divides by a number to
-      reach it. It is NaN where that number is zero. It does nothing else for
-      free numbers, so a sum of two lines must still go through
-      {!Line.normalize}. It raises [Invalid_argument] if [a] has a part on a
-      blade that the kind lacks, or if [a] is made of floats alone.
+      Where the type fixes a length, as a line's direction, or a point's weight,
+      [to_k] divides by a number to reach it. It is not finite where that number
+      is zero. It does nothing else for free numbers, so a sum of two lines must
+      still go through {!Line.normalize}. It raises [Invalid_argument] if [a]
+      has a part on a blade that the kind lacks, or if [a] is made of floats
+      alone.
 
       For any of these kinds, [sandwich (of_motion m) (of_k x)] is [x] moved by
       [m]. *)
@@ -750,14 +769,16 @@ module Algebra : sig
       [Sphere.of_plane p] it is therefore the opposite of [of_plane p]. *)
 
   val to_sphere : ('b, 'd) t -> ('b, 'd) sphere
-  (** [to_sphere a] is the numbers of [a], undivided. A sphere has any scale,
-      which multiplies {!Sphere.inner_product}. *)
+  (** [to_sphere a] is the numbers of [a], undivided, with their sign. *)
 
   val of_circle : ('b, 'd) circle -> ('b, 'd) t
   (** [of_circle c] is the outer product of the plane that holds [c] and a
       sphere that cuts the plane in [c]. *)
 
   val to_circle : ('b, 'd) t -> ('b, 'd) circle
-  (** [to_circle a] is [a] with a plane whose normal has length 1. The circle of
-      {!Sphere.meet} is [to_circle (wedge (of_sphere s) (of_sphere t))]. *)
+  (** [to_circle a] is [a] with a plane whose normal has length 1. Near the
+      origin the circle of {!Sphere.meet} is
+      [to_circle (wedge (of_sphere s) (of_sphere t))]. This formula multiplies
+      two positions before it subtracts them, so away from the origin it loses
+      digits that {!Sphere.meet} keeps. *)
 end
