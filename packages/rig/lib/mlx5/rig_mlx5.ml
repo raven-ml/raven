@@ -137,43 +137,18 @@ and qp = {
 
 external reraise : exn -> 'a = "%reraise"
 
-(* [take m] takes [m], counted from before the take, so that a signal handler
-   that runs inside a contended take sees it held. An exception that ends the
-   take gives the count back first, having taken nothing: one a handler
-   raised, or the error-checking [Mutex]'s [Sys_error] for a take by the
-   thread that holds [m], which only a call that skipped its check makes and
-   which raises [Invalid_argument]. *)
-let take m =
-  Rig_edge_primitive.hold ();
-  match Mutex.lock m with
-  | () -> ()
-  | exception e -> (
-      Rig_edge_primitive.unhold ();
-      match e with
-      | Sys_error why when String.starts_with ~prefix:"Mutex.lock:" why ->
-          invalid_arg
-            "Rig_mlx5: a lock taken again by the thread that holds it, from a \
-             signal handler, finaliser or Gc.Memprof callback"
-      | e -> reraise e)
-
-(* Gives [m] back, then its count, with nothing between that allocates or
-   polls. *)
-let give m =
-  Mutex.unlock m;
-  Rig_edge_primitive.unhold ()
-
-(* [with_lock nic f] is [f ()] holding [nic]'s lock, taken as the last step
-   before the handler and given back as the first step of both exits, where
-   nothing allocates or polls, so an exception anywhere in [f], an
-   asynchronous one too, leaves the lock free and the count right. *)
+(* [with_lock nic f] is [f ()] holding [nic]'s lock, counted from before the
+   take, so that a signal handler that runs inside a contended take sees it
+   held, to after the give. An exception anywhere, an asynchronous one too,
+   leaves the lock and the count as they were before the call. *)
 let with_lock nic f =
-  take nic.lock;
-  match f () with
+  Rig_edge_primitive.hold ();
+  match Mutex.protect nic.lock f with
   | x ->
-      give nic.lock;
+      Rig_edge_primitive.unhold ();
       x
   | exception e ->
-      give nic.lock;
+      Rig_edge_primitive.unhold ();
       reraise e
 
 (* A function a caller outside rig makes, and that may take a lock, runs as
