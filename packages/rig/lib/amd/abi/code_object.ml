@@ -265,13 +265,19 @@ let next r =
   | 0xdf -> answer r k_map (uint r 4)
   | _ -> raise_notrace Malformed
 
-(* Skips the rest of the value whose header [next] read as [kind]. *)
-let rec rest r kind =
-  if kind = k_arr || kind = k_map then
-    let n = if kind = k_map then 2 * r.n else r.n in
-    for _ = 1 to n do
-      rest r (next r)
-    done
+(* The values that follow the header [next] read as [kind]. *)
+let values r kind =
+  if kind = k_map then 2 * r.n else if kind = k_arr then r.n else 0
+
+(* Skips the rest of the value whose header [next] read as [kind], by the count
+   of the values still to come: a value may nest as deep as it has bytes, which
+   a stack would not hold. *)
+let rest r kind =
+  let left = ref (values r kind) in
+  while !left > 0 do
+    let kind = next r in
+    left := !left - 1 + values r kind
+  done
 
 (* Whether the [len] bytes at [at] of [r]'s string are [k]. *)
 let is r at len k =
@@ -401,20 +407,14 @@ let notes (o : Rig_elf.t) ~owner ~kind =
 
 (* What a kernel's metadata says of it: its most work-items, its argument
    segment's size, [0] if not given, its implicit arguments and where its
-   explicit ones end. [hidden] is by decreasing offset while the note is read,
-   by increasing offset after. *)
+   explicit ones end. [hidden] is the last read first while the note is read, by
+   increasing offset after. *)
 type meta = {
   mutable threads : int;
   mutable kernarg : int;
   mutable hidden : (hidden * int) list;
   mutable explicit : int;
 }
-
-(* [a] in [hs], by decreasing offset, after the arguments of its offset. The
-   metadata lists the arguments by increasing offset, so [a] goes first. *)
-let rec insert ((_, at) as a) = function
-  | ((_, b) as h) :: hs when b > at -> h :: insert a hs
-  | hs -> a :: hs
 
 (* Reads an argument of the kernel [m] describes: an implicit one joins
    [m.hidden], and an explicit one moves [m.explicit] to where its bytes end.
@@ -440,7 +440,7 @@ let arg r m =
     let at = !kind_at and len = !kind_len in
     if !offset < 0 || is r at len hidden_none then ()
     else if is_hidden r at len then
-      m.hidden <- insert (hidden_of r at len hiddens, !offset) m.hidden
+      m.hidden <- (hidden_of r at len hiddens, !offset) :: m.hidden
     else m.explicit <- Int.max m.explicit (!offset + !size)
   end
 
@@ -490,7 +490,10 @@ let read_metadata file (at, len) kernels =
             done
           else rest r v
       done;
-      m.hidden <- List.rev m.hidden;
+      m.hidden <-
+        List.stable_sort
+          (fun (_, a) (_, b) -> Int.compare a b)
+          (List.rev m.hidden);
       if !name = "" then acc else (!name, m) :: acc
   in
   let kernels = ref kernels in
@@ -617,7 +620,7 @@ let descriptors (o : Rig_elf.t) =
         Some (String.sub s.name 0 n, offset)
     | Image _ | Undefined | Absolute _ | Outside _ -> None
   in
-  let rec first = function
+  let[@tail_mod_cons] rec first = function
     | ((a, _) as k) :: (b, _) :: rest when String.equal a b -> first (k :: rest)
     | k :: rest -> k :: first rest
     | [] -> []

@@ -63,10 +63,12 @@ let section obj name =
 let header obj i = Int64.to_int (String.get_int64_le obj 40) + (64 * i)
 let entry obj table i = (section obj table).at + (24 * i)
 
-(* A section header's sh_type and sh_addr; a symbol's st_value; a relocation's
-   r_offset, r_info and r_addend. *)
+(* A section header's sh_type, sh_addr, sh_offset and sh_size; a symbol's
+   st_value; a relocation's r_offset, r_info and r_addend. *)
 let sh_type = 4
 let sh_addr = 16
+let sh_offset = 24
+let sh_size = 32
 let st_value = 8
 let r_offset = 0
 let r_info = 8
@@ -81,22 +83,26 @@ let index obj name =
 
 let kernarg_key = ".kernarg_segment_size"
 
-(* The hidden fixture with a single kernel's metadata and its kernarg size
-   encoded as [value]. Replacing the note keeps every descriptor unchanged. *)
-let metadata_size value =
+(* The hidden fixture with [metadata] as its metadata note, written at the
+   object's end. Its type is AMDGPUUsage's NT_AMDGPU_METADATA. *)
+let with_metadata metadata =
   let obj = hidden () in
-  let note = section obj ".note" in
-  let metadata =
-    "\x81\xaeamdhsa.kernels\x91\x82\xa5.name\xa5plain\xb5" ^ kernarg_key ^ value
-  in
   let len = String.length metadata in
-  let obj = patch obj (note.at + 4) (set_u32 len) in
-  let obj =
-    patch obj (note.at + 20) (fun b at -> Bytes.blit_string metadata 0 b at len)
-  in
-  patch obj
-    (header obj (index obj ".note") + 32)
-    (set_u64 (20 + ((len + 3) / 4 * 4)))
+  let b = Buffer.create (String.length obj + len + 24) in
+  Buffer.add_string b obj;
+  List.iter (Buffer.add_int32_le b) [ 7l; Int32.of_int len; 32l ];
+  Buffer.add_string b "AMDGPU\000\000";
+  Buffer.add_string b metadata;
+  Buffer.add_string b (String.make (-len land 3) '\000');
+  let at = String.length obj and header = header obj (index obj ".note") in
+  let obj = patch (Buffer.contents b) (header + sh_offset) (set_u64 at) in
+  patch obj (header + sh_size) (set_u64 (String.length obj - at))
+
+(* A single kernel's metadata, its kernarg size encoded as [value]. *)
+let metadata_size value =
+  with_metadata
+    ("\x81\xaeamdhsa.kernels\x91\x82\xa5.name\xa5plain\xb5" ^ kernarg_key
+   ^ value)
 
 (* Kernel [name]'s descriptor with KERNARG_SIZE set to [size]. Zero leaves the
    size unspecified for a dispatch with a nonnull argument pointer. *)
@@ -384,6 +390,19 @@ let reading =
               (Group_size X, 44);
             ]
             (List.filteri (fun i _ -> i < 4) k.hidden));
+      test "a metadata value nested 200,000 arrays deep reads in a small stack"
+        (fun () ->
+          (* The value of the key "x", which no reader knows, ends in a nil. *)
+          let deep = String.make 200_000 '\x91' in
+          let obj = with_metadata ("\x81\xa1x" ^ deep ^ "\xc0") in
+          let gc = Gc.get () in
+          Gc.set { gc with stack_limit = 1 lsl 16 };
+          let co =
+            Fun.protect ~finally:(fun () -> Gc.set gc) (fun () -> read obj)
+          in
+          equal (list string)
+            (Code_object.kernels (read (hidden ())))
+            (Code_object.kernels co));
       cases "an unspecified descriptor size uses the metadata" ~id:fst
         [ ("every", 288); ("plain", 8) ]
         (fun (name, size) ->
