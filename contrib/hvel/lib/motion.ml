@@ -63,10 +63,11 @@ let of_matrix a =
   let by = "Hvel.Motion.of_matrix" in
   let shape = Nx.shape a in
   let n = Array.length shape in
-  if n < 2 || shape.(n - 2) <> 4 || shape.(n - 1) <> 4 then
+  let rows = if n < 2 then 0 else shape.(n - 2) in
+  if (rows <> 3 && rows <> 4) || shape.(n - 1) <> 4 then
     Algebra.invalid_argf
-      "%s: a matrix has 4 by 4 numbers on its last axes, got %a" by Nx.pp_shape
-      shape;
+      "%s: a matrix has 3 by 4 or 4 by 4 numbers on its last axes, got %a" by
+      Nx.pp_shape shape;
   let a = Nx.Prim.lent ~by a in
   let last = Numbers.item 3 a in
   let shift = follow (Kind.read Kind.shift (Numbers.part 0 3 last)) in

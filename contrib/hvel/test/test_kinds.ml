@@ -429,15 +429,19 @@ let shapes =
              "Hvel.Line.move: a motion of shape [2; 8] and a line of shape [3; \
               6] do not broadcast") (fun () ->
             Line.move (Nx.ones f64 [| 2; 8 |]) (Nx.ones f64 [| 3; 6 |])));
-    test "of_matrix refuses what is not 4 by 4" (fun () ->
+    test "of_matrix takes the first three rows" (fun () ->
+        let a = draw 0 Matrix [| 2; 5 |] in
+        let rows = Nx.slice [ Nx.A; Nx.A; Nx.R (0, 3) ] a in
+        same 0. (Motion.of_matrix a) (Motion.of_matrix rows));
+    test "of_matrix refuses other shapes" (fun () ->
         List.iter
           (fun (shape, text) ->
             raises
               (Invalid_argument
-                 ("Hvel.Motion.of_matrix: a matrix has 4 by 4 numbers on its \
-                   last axes, got " ^ text))
+                 ("Hvel.Motion.of_matrix: a matrix has 3 by 4 or 4 by 4 \
+                   numbers on its last axes, got " ^ text))
               (fun () -> Motion.of_matrix (Nx.ones f64 shape)))
-          [ ([| 4 |], "[4]"); ([| 3; 4 |], "[3; 4]"); ([| 4; 3 |], "[4; 3]") ]);
+          [ ([| 4 |], "[4]"); ([| 2; 4 |], "[2; 4]"); ([| 4; 3 |], "[4; 3]") ]);
   ]
 
 (* Transformations *)

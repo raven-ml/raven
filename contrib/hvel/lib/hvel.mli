@@ -139,10 +139,10 @@ module Motion : sig
       turned by [q] is [chain [ of_translation p; of_quaternion_wxyz q ]]. *)
 
   val of_matrix : (float, 'b, 'd) Nx.t -> ('b, 'd) motion
-  (** [of_matrix a] is the motion of the matrices [a], whose last two axes are 4
-      by 4. [a] multiplies columns [(x, y, z, 1)], so its last column holds the
-      translation. Its upper left 3 by 3 block must be a rotation, which is not
-      checked. Its last row is not read. *)
+  (** [of_matrix a] is the motion of the matrices [a], whose last two axes are 3
+      by 4 or 4 by 4. [a] multiplies columns [(x, y, z, 1)], so its last column
+      holds the translation. Its first 3 by 3 block must be a rotation, which is
+      not checked. A fourth row is not read. *)
 
   (** {1:composing Composing} *)
 
@@ -194,7 +194,8 @@ module Motion : sig
       takes it. *)
 
   val to_matrix : ('b, 'd) motion -> (float, 'b, 'd) Nx.t
-  (** [to_matrix m] is [m] as {!of_matrix} takes it. *)
+  (** [to_matrix m] is the 4 by 4 matrices of [m], as {!of_matrix} takes them.
+  *)
 end
 
 (** Velocities of rigid motions. *)
