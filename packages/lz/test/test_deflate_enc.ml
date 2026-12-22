@@ -8,7 +8,7 @@ open Windtrap
 let kib = 1024
 let levels = List.init 9 (fun i -> i + 1)
 
-(* lz.mli: an encoder's quota for deflate, zlib and gzip. *)
+(* The most input deflate_enc.h's encoder takes for one run. *)
 let quota = 65_536
 
 (* Deflate, zlib and gzip share one signature. *)
@@ -67,9 +67,7 @@ let decode (module F : Family) z n =
    does: step [k] is given at most the [k]th of [cuts] bytes from the first byte
    not yet taken, and all that is left once [cuts] runs out, with [~last:true]
    once the slice reaches [s]'s end. It is the stream and the slices given, as
-   [(length, last)]. It fails the test unless the walk ends at a step with
-   [~last:true] that takes all of its slice and returns [Done], the only step
-   that may (lz.mli). *)
+   [(length, last)]. *)
 let steps e ~cuts s =
   let n = String.length s in
   let all = Lz_support.of_string s in
@@ -82,12 +80,8 @@ let steps e ~cuts s =
     in
     let last = at + len = n in
     let given = (len, last) :: given in
-    match Lz.Encoder.step e ~last (Bigarray.Array1.sub all at len) add with
-    | Lz.Done taken when last && taken = len -> List.rev given
-    | Done taken -> failf "Done %d on %d bytes with ~last:%b" taken len last
-    | More taken when last && taken = len ->
-        failf "More %d on the last %d bytes" taken len
-    | More taken -> go (at + taken) rest (k + 1) given
+    Lz.Encoder.step e ~last (Bigarray.Array1.sub all at len) add;
+    if last then List.rev given else go (at + len) rest (k + 1) given
   in
   let given = go 0 cuts 0 [] in
   (Buffer.contents out, given)
@@ -124,9 +118,9 @@ let kinds =
     (fun i r -> (r, List.nth formats (i mod 3), ((i + 5) mod 9) + 1))
     Lz_support.every_kind
 
-(* An encoder keeps at most about 300 KiB of input and takes a quota of 64 KiB a
-   step (lz.mli), so past 300 KiB and two quotas its window must move: 448 KiB
-   of text, at levels 1, 6 and 9. *)
+(* An encoder keeps at most about 300 KiB of input (lz.mli) and takes 64 KiB a
+   run, so past 300 KiB and two runs its window must move: 448 KiB of text, at
+   levels 1, 6 and 9. *)
 let past_window =
   List.map2
     (fun level f -> (Lz_support.Corpus (Text, 448 * kib), f, level))
@@ -239,43 +233,6 @@ let strings =
 
 (* Encoder *)
 
-(* Each row's input is given to a step all that is left, with [~last] as the row
-   says, at a level. Seven quotas, 448 KiB, pass the input an encoder keeps,
-   about 300 KiB, and two quotas (lz.mli), so its window moves before the last
-   steps, at level 1 as at the others. *)
-let quota_rows =
-  let more = List.init 6 (fun _ -> Lz.More quota) in
-  Lz.
-    [
-      (6, quota, true, [ Done quota ]);
-      (6, quota, false, [ More quota ]);
-      (6, quota + 1, true, [ More quota; Done 1 ]);
-      (6, quota + 1, false, [ More quota; More 1 ]);
-      (6, (2 * quota) + 1, true, [ More quota; More quota; Done 1 ]);
-      (6, (2 * quota) + 1, false, [ More quota; More quota; More 1 ]);
-      (1, 7 * quota, true, more @ [ Done quota ]);
-      (6, 7 * quota, true, more @ [ Done quota ]);
-    ]
-
-let quota_steps =
-  cases "a step takes all of src up to the quota and the quota of a longer src"
-    ~id:(fun ((name, _), (level, n, last, _)) ->
-      Printf.sprintf "%s, level %d, %d bytes, ~last:%b" name level n last)
-    (List.concat_map (fun f -> List.map (fun r -> (f, r)) quota_rows) formats)
-    (fun ((_, (module F : Family)), (level, n, last, expected)) ->
-      let e = F.encoder ~level () in
-      let all = Lz_support.of_string (Lz_support.corpus Text n) in
-      let rec go at =
-        if at = n && not last then []
-        else
-          let src = Bigarray.Array1.sub all at (n - at) in
-          match Lz.Encoder.step e ~last src ignore with
-          | Lz.Done k -> [ Lz.Done k ]
-          | More 0 -> [ More 0 ] (* A step that takes nothing ends the walk. *)
-          | More k -> More k :: go (at + k)
-      in
-      equal (list Lz_support.step) expected (go 0))
-
 (* Two streams for one encoder and the level at which the law holds them. Half
    the time, a stream of 64 bytes to 1 KiB after a prefix of 2 to 8 KiB of the
    same corpus. The short stream empties only the heads it hashes. The prefix,
@@ -310,8 +267,8 @@ let after_prefix =
     levels
 
 let streams =
-  prop "after Done, the next step begins a new stream" ~examples:after_prefix
-    (Gen.pair stream_pair format)
+  prop "after a step with ~last:true, the next begins a new stream"
+    ~examples:after_prefix (Gen.pair stream_pair format)
     (fun (((ra, rb), level), (_, (module F : Family))) ->
       let a = Lz_support.build ra and b = Lz_support.build rb in
       let nb = String.length b in
@@ -469,7 +426,7 @@ let () =
          group "encode" [ round_trip; short ];
          group "bound" [ bound; noise_bound; negative; largest ];
          group "encode_string" [ strings ];
-         group "Encoder" [ quota_steps; streams; empty ];
+         group "Encoder" [ streams; empty ];
          group "formats" [ cut_free ];
          group "Deflate" [ levels_outside; default_level ];
          group "Zlib" [ zlib_adler ];

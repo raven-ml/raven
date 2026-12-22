@@ -19,12 +19,13 @@ CAMLprim value lz_bytesrw_stage(value b, value first, value dst, value n) {
   return Val_unit;
 }
 
-/* [unstage src first b n] copies the [n] bytes of [src] from [first] to
-   the start of [b]. */
-CAMLprim value lz_bytesrw_unstage(value src, value first, value b, value n) {
+/* [unstage src first b at n] copies the [n] bytes of [src] from [first] to
+   [b] from [at]. */
+CAMLprim value lz_bytesrw_unstage(value src, value first, value b, value at,
+                                  value n) {
   if (Long_val(n) == 0) return Val_unit;
-  memcpy(Bytes_val(b), (const unsigned char *)Caml_ba_data_val(src) +
-                           Long_val(first),
+  memcpy(Bytes_val(b) + Long_val(at),
+         (const unsigned char *)Caml_ba_data_val(src) + Long_val(first),
          (size_t)Long_val(n));
   return Val_unit;
 }

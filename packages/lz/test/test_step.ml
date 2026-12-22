@@ -1116,35 +1116,27 @@ let encodings =
   ]
 
 (* [encode_walk ~lend e input ~piece] steps [e] over [input], at most [piece]
-   bytes a step, with ~last:true on the steps that reach its end, until [Done],
-   and checks that each step applies [f] once. [lend k run] is applied in the
-   [f] of step [k], counted from 0, once the run is copied. It is the stream
-   written and the number of steps. *)
+   bytes a step, with ~last:true on the one that reaches its end. [lend k run]
+   is applied to the [k]th run, counted from 0, once it is copied. It is the
+   stream written and the number of runs. *)
 let encode_walk ?(lend = fun _ _ -> ()) e input ~piece =
   let src = Lz_support.of_string input and n = String.length input in
   let out = Buffer.create n in
-  let rec go pos k =
-    let len = min piece (n - pos) in
-    let applied = ref 0 in
-    let f run =
-      incr applied;
-      Buffer.add_string out (Lz_support.to_string run);
-      lend k run
-    in
-    let r =
-      Lz.Encoder.step e
-        ~last:(pos + len = n)
-        (Bigarray.Array1.sub src pos len)
-        f
-    in
-    if !applied <> 1 then failf "step %d applied f %d times" k !applied;
-    match r with
-    | Done _ -> k + 1
-    | More 0 -> failf "step %d took nothing" k
-    | More t -> go (pos + t) (k + 1)
+  let runs = ref 0 in
+  let f run =
+    let k = !runs in
+    incr runs;
+    Buffer.add_string out (Lz_support.to_string run);
+    lend k run
   in
-  let steps = go 0 0 in
-  (Buffer.contents out, steps)
+  let rec go pos =
+    let len = min piece (n - pos) in
+    let last = pos + len = n in
+    Lz.Encoder.step e ~last (Bigarray.Array1.sub src pos len) f;
+    if not last then go (pos + len)
+  in
+  go 0;
+  (Buffer.contents out, !runs)
 
 (* An input in at most about 64 steps of at least [piece] bytes. *)
 let pieces_of input piece = max piece ((String.length input / 64) + 1)
@@ -1161,14 +1153,14 @@ let encoder_reentry =
       let src = Lz_support.of_string "hello" in
       raises_match ~msg:"a step from f" invalid (fun () ->
           Lz.Encoder.step e ~last:true src (fun _ ->
-              ignore (Lz.Encoder.step e ~last:true empty ignore)));
+              Lz.Encoder.step e ~last:true empty ignore));
       raises_match ~msg:"a step after" invalid (fun () ->
           Lz.Encoder.step e ~last:true src ignore))
 
 let encoder_allocating =
   let src = Lz_support.of_string "hello" in
   let first e f = Lz.Encoder.step e ~last:false src f in
-  let next e = ignore (Lz.Encoder.step e ~last:true empty ignore : Lz.step) in
+  let next e = Lz.Encoder.step e ~last:true empty ignore in
   [
     {
       row = "deflate's first step";
@@ -1187,7 +1179,7 @@ let encoder_allocating =
       fresh =
         (fun () ->
           let e = Lz.Zstd.encoder () in
-          ignore (first e ignore : Lz.step);
+          first e ignore;
           e);
       call = (fun e f -> Lz.Encoder.step e ~last:true empty f);
       next;
@@ -1199,10 +1191,10 @@ let encoder_refused =
     "a step that cannot allocate raises Out_of_memory without applying f, \
      kills the encoder, and frees what it allocated"
     ~id:(fun a -> a.row)
-    encoder_allocating (refusals Lz_support.step)
+    encoder_allocating (refusals unit)
 
 (* The refused step changes nothing: the held step writes the stream of its
-   input, and after its Done a step writes the same stream again. *)
+   input, and after its last step it writes the same stream again. *)
 let encoder_other_step =
   cases
     "a step from another domain or thread, while one blocks in f, raises \
@@ -1214,7 +1206,7 @@ let encoder_other_step =
       let n = String.length input in
       let e = enc.encoder () in
       let out = Buffer.create 128 in
-      let r =
+      let () =
         held from
           (fun hold ->
             Lz.Encoder.step e ~last:true (Lz_support.of_string input)
@@ -1225,7 +1217,6 @@ let encoder_other_step =
             raises_match ~msg:"a step while another runs" invalid (fun () ->
                 Lz.Encoder.step e ~last:true (Lz_support.of_string input) ignore))
       in
-      equal Lz_support.step ~msg:"the held step" (Done n) r;
       let stream = Buffer.contents out in
       let dst = Lz_support.create n in
       equal
@@ -1239,13 +1230,17 @@ let encoder_other_step =
 
 let encoder_raising enc =
   let gen = Gen.triple Lz_support.recipe piece Gen.nat in
-  prop "an exception from f propagates and kills the encoder" gen
+  prop "an exception from f propagates and kills the encoder"
+    ~examples:[ (Lz_support.Corpus (Text, 448 * kib), 448 * kib, 2) ]
+    gen
     (fun (r, piece, at) ->
       let input = Lz_support.build r in
       let piece = pieces_of input piece in
-      let _, steps = encode_walk (enc.encoder ()) input ~piece in
-      let at = at mod steps in
-      cover "f raising after the first step" (at > 0);
+      let _, runs = encode_walk (enc.encoder ()) input ~piece in
+      let at = at mod runs in
+      cover "f raising after the first run" (at > 0);
+      cover "f raising on a later run of one step"
+        (at > 0 && piece >= String.length input);
       let e = enc.encoder () in
       let lend k _ = if k = at then raise Exit in
       raises ~msg:"the exception of f" Exit (fun () ->
@@ -1272,15 +1267,15 @@ let encoder_overwrite enc =
       let input = Lz_support.build r in
       let piece = pieces_of input piece in
       let stream, _ = encode_walk (enc.encoder ()) input ~piece in
-      (* The first step that wrote bytes. *)
+      (* The first run that holds bytes. *)
       let first = ref max_int in
       let lend k run =
         if Bigarray.Array1.dim run > 0 then first := min !first k;
         complement run
       in
-      let written, steps = encode_walk ~lend (enc.encoder ()) input ~piece in
+      let written, runs = encode_walk ~lend (enc.encoder ()) input ~piece in
       equal run_w stream written;
-      cover "bytes written before the last step" (!first < steps - 1))
+      cover "bytes written before the last run" (!first < runs - 1))
 
 let () =
   exit

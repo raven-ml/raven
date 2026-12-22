@@ -204,12 +204,10 @@ which come before the rest of the channel.
 
 ## An encoder writing to a channel
 
-Each encoder step takes all of its input up to a quota, 64 KiB for
-deflate, zlib and gzip and 128 KiB for Zstandard, and its run always has
-room for the output the step owes. The encoder may keep input until more
-arrives, so a run may be empty. A step with `~last:true` that takes all
-of its input writes the input kept and the stream's end, and returns
-`Done`.
+Each encoder step takes all of its input and applies `f` to each run of
+output, in order. The encoder may keep input until more arrives, so a run
+may be empty. A step with `~last:true` also writes the input kept and the
+stream's end.
 `encode_channel` reads from one channel and writes the stream to
 another:
 
@@ -217,15 +215,13 @@ another:
 let encode_channel e ic oc =
   let buf = bytes 65536 in
   let write run = Out_channel.output_bigarray oc run 0 (dim run) in
-  let rec go start len last =
-    match Lz.Encoder.step e ~last (Bigarray.Array1.sub buf start len) write with
-    | Lz.Done _ -> ()
-    | More k when k < len -> go (start + k) (len - k) last
-    | More _ ->
-        let n = In_channel.input_bigarray ic buf 0 (dim buf) in
-        go 0 n (n = 0)
+  let rec go () =
+    let n = In_channel.input_bigarray ic buf 0 (dim buf) in
+    let last = n = 0 in
+    Lz.Encoder.step e ~last (Bigarray.Array1.sub buf 0 n) write;
+    if not last then go ()
   in
-  go 0 0 false
+  go ()
 ```
 
 ```output

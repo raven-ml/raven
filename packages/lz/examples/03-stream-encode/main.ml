@@ -24,25 +24,17 @@ let of_string s =
 
 let to_string b n = String.init n (fun i -> Char.chr b.{i})
 
-(* [step_all e ~last src f] steps [e] until it has taken all of [src]. A
-   step takes at most its format's quota, so a long [src] takes several. *)
-let rec step_all e ~last src f =
-  match Lz.Encoder.step e ~last src f with
-  | Lz.Done _ -> ()
-  | More k when k = Array1.dim src -> ()
-  | More k -> step_all e ~last (Array1.sub src k (Array1.dim src - k)) f
-
-(* [encode_in pieces] is the Zstandard stream of the concatenation of
-   [pieces], one step for each piece. *)
+(* [encode_in pieces] is the Zstandard stream of the concatenation of [pieces],
+   one step for each piece. *)
 let encode_in pieces =
   let e = Lz.Zstd.encoder () in
   let out = Buffer.create 4096 in
   let keep run = Buffer.add_string out (to_string run (Array1.dim run)) in
   let rec go = function
     | [] -> ()
-    | [ p ] -> step_all e ~last:true (of_string p) keep
+    | [ p ] -> Lz.Encoder.step e ~last:true (of_string p) keep
     | p :: rest ->
-        step_all e ~last:false (of_string p) keep;
+        Lz.Encoder.step e ~last:false (of_string p) keep;
         go rest
   in
   go pieces;
@@ -67,7 +59,7 @@ let () =
         let text =
           String.concat "" (List.init batch (fun i -> line ((b * batch) + i)))
         in
-        step_all e ~last:(b = batches - 1) (of_string text) write
+        Lz.Encoder.step e ~last:(b = batches - 1) (of_string text) write
       done);
   let stream = In_channel.with_open_bin file In_channel.input_all in
   Printf.printf "%d lines, %d bytes, into %s\n" lines (String.length all)

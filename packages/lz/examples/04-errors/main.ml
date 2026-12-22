@@ -67,7 +67,7 @@ let () =
       (String.init (Array1.dim run) (fun i -> Char.chr run.{i}))
   in
   let e = Lz.Zstd.encoder () in
-  ignore (Lz.Encoder.step e ~last:true (of_string text) keep : Lz.step);
+  Lz.Encoder.step e ~last:true (of_string text) keep;
   let d = Lz.Zstd.decoder ~window:1024 () in
   let src = of_string (Buffer.contents zst) in
   (match Lz.Decoder.step d ~last:true src ignore with

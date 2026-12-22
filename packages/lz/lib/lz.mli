@@ -23,31 +23,32 @@
     destination size large enough for the stream of any [n] bytes.
 
     A {e decoder} ({!Decoder.t}) or an {e encoder} ({!Encoder.t}) keeps one
-    stream's state across calls, for input that arrives in pieces or whose
-    size is not known ({!section-steps}). Each call is a {e step}. A step
-    reads its input [src] from the start, {e takes} a prefix of it, and
-    applies the program's [f] to its {e run}, the bytes it produced, which
-    may be empty ({!Decoder.step}, {!Encoder.step}). It returns [More k]
-    when it took [k] bytes and the stream goes on, and [Done k] when the
-    stream ended after [k] bytes. A step with [~last:true] says that the
-    input ends with [src].
+    stream's state across calls, for input that arrives in pieces or whose size
+    is not known ({!section-steps}). Each call is a {e step}. A step reads its
+    input [src] from the start, {e takes} a prefix of it, and applies the
+    program's [f] to its {e run}, the bytes it produced, which may be empty
+    ({!Decoder.step}, {!Encoder.step}). A decoder's step has one run and returns
+    [More k] when it took [k] bytes and the stream goes on, and [Done k] when
+    the stream ended after [k] bytes. An encoder's step takes all of [src], in
+    as many runs as that needs. A step with [~last:true] says that the input
+    ends with [src].
 
-    A decoder or an encoder holds one bigarray, its {e buffer}, and lends
-    the run from it. The run is valid until [f] returns. A later step
-    writes over it, so [f] must copy or write out the bytes the program
-    keeps. A decoder's run is part of its window, which later output
-    copies from, so [f] must not write it. A write there changes later
-    output, and only a checksum detects it. An encoder never reads its run
-    back, and [f] may write it.
+    A decoder or an encoder holds one bigarray, its {e buffer}, and lends the
+    run from it. The run is valid until [f] returns. A later run writes over it,
+    so [f] must copy or write out the bytes the program keeps. A decoder's run
+    is part of its window, which later output copies from, so [f] must not write
+    it. A write there changes later output, and only a checksum detects it. An
+    encoder never reads its run back, and [f] may write it.
 
     The life cycle of a decoder or an encoder:
     + make it with its format's [decoder] or [encoder];
-    + step it on the input in order, each step from the first byte the last
-      one did not take;
-    + give [~last:true] to the step that reaches the input's end, and to
-      each step after it while it returns [More], on the bytes not yet
+    + step it on the input in order, each step from the first byte the last one
+      did not take;
+    + give [~last:true] to the step that reaches the input's end, and to each
+      decoder's step after it while it returns [More], on the bytes not yet
       taken, an empty input once all are;
-    + after [Done], step it on a new stream, or drop it.
+    + after a decoder's [Done] or an encoder's step with [~last:true], step it
+      on a new stream, or drop it.
 
     A decoder that returns [Error] is {e dead}, and so is a decoder or an
     encoder whose step raised, from [f] or with [Out_of_memory] when it
@@ -87,27 +88,27 @@
     waiting. Other domains run, but every minor collection stops all
     domains, so it waits for the call to end.
 
-    Since the collector never moves a buffer's bytes, a call releases the
-    domain lock once it has done a threshold of work, and takes it back when
-    it returns. A decode's work is the bytes it has read and written. An
-    encode's work is its input, counted before it is compressed. A
-    whole-buffer encode counts all of its input at its start. A deflate, zlib
-    or gzip encoder step counts the input it compresses, which includes input
-    that earlier steps took ({!Encoder}), and compresses each byte once
-    8 KiB of input follow it, or with [~last:true]. A Zstandard encoder
-    step counts all the input it holds that no block has compressed yet, once
-    that passes 128 KiB or the step has [~last:true], so input it keeps counts
-    again in the step that compresses it. It also counts the bytes of its
-    window it moves to make room for new input, over 4 MiB at levels 9 to 12.
-    The threshold is 8 KiB, except 4 KiB when deflate, zlib or gzip encodes
-    and 16 KiB when LZ4 or Snappy decodes. An LZW or LZF decode releases the
-    lock at its first check. So a short call holds the lock whatever the size
-    of its input and destination, and a long one releases it whatever the size
-    of its input: a decode of a few KiB that writes megabytes releases it, and
-    a step on a few bytes that writes a few hundred holds it, unless it moves
-    a Zstandard window. While the lock is released, another thread of the
-    domain may take it, and the call then waits on return until that thread
-    yields it.
+    Since the collector never moves a buffer's bytes, a call releases the domain
+    lock once it has done a threshold of work, and takes it back when it
+    returns. An encoder's step does so for each of its runs, and takes the lock
+    back to apply [f]. A decode's work is the bytes it has read and written. An
+    encode's work is its input, counted before it is compressed. A whole-buffer
+    encode counts all of its input at its start. A deflate, zlib or gzip encoder
+    step counts the input it compresses, which includes input that earlier steps
+    took ({!Encoder}), and compresses each byte once 8 KiB of input follow it,
+    or with [~last:true]. A Zstandard encoder step counts all the input it holds
+    that no block has compressed yet, once that passes 128 KiB or the step has
+    [~last:true], so input it keeps counts again in the step that compresses it.
+    It also counts the bytes of its window it moves to make room for new input,
+    over 4 MiB at levels 9 to 12. The threshold is 8 KiB, except 4 KiB when
+    deflate, zlib or gzip encodes and 16 KiB when LZ4 or Snappy decodes. An LZW
+    or LZF decode releases the lock at its first check. So a short call holds
+    the lock whatever the size of its input and destination, and a long one
+    releases it whatever the size of its input: a decode of a few KiB that
+    writes megabytes releases it, and a step on a few bytes that writes a few
+    hundred holds it, unless it moves a Zstandard window. While the lock is
+    released, another thread of the domain may take it, and the call then waits
+    on return until that thread yields it.
 
     A call checks its work between the units it works in: a format's blocks
     and members, each 32 KiB of a decode's output except a Zstandard decode's,
@@ -217,14 +218,12 @@ type progress = { consumed : int; produced : int }
 
 (** {1:steps Decoders and encoders}
 
-    A decoder's step takes all of [src] unless the stream ends inside it
-    or its run is {e full}. A run is full once it holds the decoder's
-    {e run capacity}, the most bytes one run holds ({!Decoder}). A
-    Zstandard run is also full once it holds bytes and its next block
-    might pass that capacity or the end of the decoder's buffer. An
-    encoder's step takes all of [src] up to the encoder's {e quota}, the
-    most input one step takes, and so exactly the quota of a longer [src]
-    ({!Encoder}). The next step begins at the first byte not taken.
+    A decoder's step takes all of [src] unless the stream ends inside it or its
+    run is {e full}. A run is full once it holds the decoder's {e run capacity},
+    the most bytes one run holds ({!Decoder}). A Zstandard run is also full once
+    it holds bytes and its next block might pass that capacity or the end of the
+    decoder's buffer. The next step begins at the first byte not taken. An
+    encoder's step takes all of [src], whatever its length.
 
     A decoder or encoder is {e busy} while a step on it runs, [f]
     included. A step applies [f] with the domain lock held, and [f] may
@@ -297,54 +296,42 @@ end
 
 (** Encoders.
 
-    An encoder's buffer is 384 KiB for deflate, zlib and gzip and about
-    256 KiB for Zstandard, allocated when the encoder is made. Outside the
-    OCaml heap it holds a window of its input and its match finder: for
-    deflate, zlib and gzip about 0.4 MiB at level 1 and 1.1 MiB at the other
-    levels, allocated at its first step. A Zstandard encoder holds 256 KiB
-    of input from its first step, and at its first step that writes output a
-    window and match finder for its stream: for a stream of more than
-    128 KiB, from level 1 to 12, about 2.3, 3.5, 6, 7.2, 7.7, 7.7, 10, 10,
-    19, 29, 29 and 49 MiB; for a stream of at most 128 KiB, sized to it, at
-    most about 2.5 MiB, and 1.5 MiB for 64 KiB. The collector paces itself
-    to what an encoder holds. After [Done], an encoder's next step begins a
-    new stream with the same window and match finder, emptied, and allocates
-    only when that stream needs larger ones. A Zstandard encoder empties and
-    searches its level's whole match finder for each stream of more than
-    128 KiB, and [Zstd.encode] sizes its tables to an input smaller than the
-    level's window size ({!Zstd}). So a program that encodes many Zstandard
-    buffers gives those smaller than the level's window size to [encode],
-    and steps one encoder over each of the others with [~last:true]. The
-    encoder keeps its window and match finder, 49 MiB at level 12, where
-    each [encode] of such a buffer allocates its tables for the call.
+    An encoder's buffer is 384 KiB for deflate, zlib and gzip and about 256 KiB
+    for Zstandard, allocated when the encoder is made. Outside the OCaml heap it
+    holds a window of its input and its match finder: for deflate, zlib and gzip
+    about 0.4 MiB at level 1 and 1.1 MiB at the other levels, allocated at its
+    first step. A Zstandard encoder holds 256 KiB of input from its first step,
+    and at its first step that writes output a window and match finder for its
+    stream: for a stream of more than 128 KiB, from level 1 to 12, about 2.3,
+    3.5, 6, 7.2, 7.7, 7.7, 10, 10, 19, 29, 29 and 49 MiB; for a stream of at
+    most 128 KiB, sized to it, at most about 2.5 MiB, and 1.5 MiB for 64 KiB.
+    The collector paces itself to what an encoder holds. After a step with
+    [~last:true], an encoder's next step begins a new stream with the same
+    window and match finder, emptied, and allocates only when that stream needs
+    larger ones. A Zstandard encoder empties and searches its level's whole
+    match finder for each stream of more than 128 KiB, and [Zstd.encode] sizes
+    its tables to an input smaller than the level's window size ({!Zstd}). So a
+    program that encodes many Zstandard buffers gives those smaller than the
+    level's window size to [encode], and steps one encoder over each of the
+    others with [~last:true]. The encoder keeps its window and match finder, 49
+    MiB at level 12, where each [encode] of such a buffer allocates its tables
+    for the call.
 
-    An encoder's quota is 65,536 bytes for deflate, zlib and gzip, and
-    131,072 for Zstandard. A step's run always has room for the output the
-    step owes.
-
-    An encoder may keep input it has taken, at most about 300 KiB for
-    deflate, zlib and gzip and 128 KiB for Zstandard, until more arrives
-    or a step with [~last:true] takes all of its [src]. A step with
-    [~last:true] that takes only its quota keeps input as a step without
-    it does. So a run may be shorter than its input's encoding, or empty,
-    and a step's work grows with its input and with the kept input it
-    writes out. A step with [~last:true] that takes all of [src], an empty
-    [src] included, writes the kept input and the stream's end and returns
-    [Done], and only such a step returns [Done]. A fresh encoder so
-    stepped on no input writes the format's empty stream.
-
-    A step that returns [More k] has taken the first [k] bytes of [src],
-    and the program must pass the rest to the next step. Nothing detects
-    their loss, and a stream written without them decodes without error to
-    an input that lacks them. *)
+    An encoder may keep input it has taken, at most about 300 KiB for deflate,
+    zlib and gzip and 128 KiB for Zstandard, until more arrives or a step has
+    [~last:true]. So a step's output may be shorter than its input's encoding,
+    or empty, and its work grows with its input and with the kept input it
+    writes out. *)
 module Encoder : sig
   type t
   (** The type for encoders. *)
 
-  val step : t -> last:bool -> bigbytes -> (bigbytes -> unit) -> step
-  (** [step e ~last src f] encodes a prefix of [src] into the stream,
-      applies [f] once to its run, and returns how much of [src] it
-      took. *)
+  val step : t -> last:bool -> bigbytes -> (bigbytes -> unit) -> unit
+  (** [step e ~last src f] encodes all of [src] into the stream and applies [f]
+      to each run of the output, in order. A run may be empty. With [~last:true]
+      it also writes the input kept and the stream's end, and the next step
+      begins a new stream. The step reads [src] between runs, so [f] must not
+      write it. *)
 end
 
 (** {1:formats Formats}

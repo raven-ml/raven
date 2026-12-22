@@ -634,12 +634,7 @@ let encoded fmt ~level s =
   let e = fmt.encoder ~level () in
   let b = Buffer.create (String.length s) in
   let f run = Buffer.add_string b (Lz_support.to_string run) in
-  let rec go src =
-    match Lz.Encoder.step e ~last:true src f with
-    | Done _ -> ()
-    | More k -> go (Bigarray.Array1.sub src k (Bigarray.Array1.dim src - k))
-  in
-  go (Lz_support.of_string s);
+  Lz.Encoder.step e ~last:true (Lz_support.of_string s) f;
   Buffer.contents b
 
 (* [spread n k] adds [n / most_slices] bytes to a slice length [k], so that a

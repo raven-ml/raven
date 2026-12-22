@@ -182,9 +182,8 @@ let encode_steps kind =
       let rec go at =
         let len = min (1 lsl 20) (n - at) in
         let last = at + len = n in
-        match Lz.Encoder.step e ~last (Array1.sub raw at len) ignore with
-        | Lz.Done _ -> ()
-        | More k -> go (at + k)
+        Lz.Encoder.step e ~last (Array1.sub raw at len) ignore;
+        if not last then go (at + len)
       in
       go 0)
 
@@ -193,10 +192,7 @@ let encode_steps kind =
 let encode_short kind =
   Thumper.bench_with_setup "encode deflate 6 of 256 B with one encoder"
     ~setup:(fun () -> (input kind 256, Lz.Deflate.encoder ~level:6 ()))
-    (fun (src, e) ->
-      match Lz.Encoder.step e ~last:true src ignore with
-      | Lz.Done _ -> ()
-      | More _ -> failwith "a stream of 256 bytes took two steps")
+    (fun (src, e) -> Lz.Encoder.step e ~last:true src ignore)
 
 let corpus (name, kind) =
   Thumper.group name
@@ -256,9 +252,7 @@ let fresh_encoders =
         (input Text (64 lsl 10), live))
       (fun (src, _) ->
         let e = Lz.Zstd.encoder ~level () in
-        match Lz.Encoder.step e ~last:true src ignore with
-        | Lz.Done _ -> ()
-        | More _ -> failwith "a stream of 64 KiB took two steps")
+        Lz.Encoder.step e ~last:true src ignore)
   in
   Thumper.group "fresh encoders" [ row 3; row 12 ]
 

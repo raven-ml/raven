@@ -226,20 +226,39 @@ let decode_step d s =
     | Error e -> failf "%a" Lz.pp_error e
 
 (* [take_flush e w] is a step of [e] over [w] bytes of text without [~last],
-   which must take them all, then a step with [~last:true] on no input, which
-   must end the stream. Their work is the [w] bytes the encoder compresses,
-   whichever step counts them (lz.mli, Buffers and the domain lock): under 8
-   KiB, a deflate encoder compresses them only in the flush, since it compresses
-   a byte once 8 KiB of input follow it or the step has [~last:true], and a
-   Zstandard encoder counts them only in the flush, since it counts held input
-   once that passes 128 KiB or the step has [~last:true]. *)
+   then a step with [~last:true] on no input. Their work is the [w] bytes the
+   encoder compresses, whichever step counts them (lz.mli, Buffers and the
+   domain lock): under 8 KiB, a deflate encoder compresses them only in the
+   flush, since it compresses a byte once 8 KiB of input follow it or the step
+   has [~last:true], and a Zstandard encoder counts them only in the flush,
+   since it counts held input once that passes 128 KiB or the step has
+   [~last:true]. *)
 let take_flush e w =
   let src = Lz_support.of_string (text w) in
   fun () ->
-    equal Lz_support.step ~msg:"taken" (More w)
-      (Lz.Encoder.step e ~last:false src ignore);
-    equal Lz_support.step ~msg:"the flush" (Done 0)
-      (Lz.Encoder.step e ~last:true (Lz_support.create 0) ignore)
+    Lz.Encoder.step e ~last:false src ignore;
+    Lz.Encoder.step e ~last:true (Lz_support.create 0) ignore
+
+(* The releases made since the run before, at each run of a step after its
+   first. A Zstandard encoder keeps the first run's input, so that run
+   compresses and releases nothing; 1 MiB is several runs of each encoder, and
+   each run after it compresses more than the threshold. *)
+let encoder_runs =
+  cases "an encoder step releases the lock for each of its runs" ~id:fst
+    [
+      ("deflate", fun () -> Lz.Deflate.encoder ~level:1 ());
+      ("Zstandard", fun () -> Lz.Zstd.encoder ~level:1 ());
+    ]
+    (fun (_, encoder) ->
+      let e = encoder () and src = Lz_support.of_string (text mib) in
+      let seen = ref [] in
+      Lz.Encoder.step e ~last:true src (fun _ ->
+          seen := Lz.releases () :: !seen);
+      let runs = List.rev !seen in
+      at_least int ~msg:"runs" ~than:3 (List.length runs);
+      List.iteri
+        (fun i n -> equal int ~msg:(Printf.sprintf "run %d" (i + 2)) 1 n)
+        (List.map2 ( - ) (List.tl runs) (List.rev (List.tl (List.rev runs)))))
 
 (* An LZW or LZF decode of [n] bytes of text, and the releases it made. *)
 let lzw_text n =
@@ -297,6 +316,7 @@ let thresholds =
       "a Zstandard encoder taking input, then flushing, releases once the \
        input reaches 8 KiB"
       zstd_encode (fun w -> take_flush (Lz.Zstd.encoder ~level:3 ()) w);
+    encoder_runs;
     (* Text of 16 KiB compresses to less than 16 KiB: its input and output are
        under the 32 KiB a decode checks after. *)
     cases "an LZW decode releases at its first check"
@@ -364,10 +384,9 @@ let tiny_steps e s =
     else
       let len = min 100 (n - at) in
       let sub = Bigarray.Array1.sub src at len in
-      let r, k =
+      let (), k =
         releases (fun () -> Lz.Encoder.step e ~last:false sub ignore)
       in
-      equal Lz_support.step ~msg:"taken" (More len) r;
       go (at + len) (acc + k)
   in
   go 0 0
@@ -396,21 +415,19 @@ let zstd_window_move () =
   let rec feed at =
     if at < fed then (
       let len = min quota (fed - at) in
-      equal Lz_support.step ~msg:"taken" (More len)
-        (Lz.Encoder.step e ~last:false (Bigarray.Array1.sub s at len) ignore);
+      Lz.Encoder.step e ~last:false (Bigarray.Array1.sub s at len) ignore;
       feed (at + len))
   in
   feed 0;
-  (* A step of 100 bytes at [at]: its result, the length of its run, the
-     releases it made and the work it had counted at the last. *)
+  (* A step of 100 bytes at [at]: the releases it made and the work it had
+     counted at the last. It writes nothing. *)
   let hundred at =
     let run = ref (-1) in
-    let r, k, w =
+    let (), k, w =
       released (fun () ->
           Lz.Encoder.step e ~last:false (Bigarray.Array1.sub s at 100) (fun b ->
               run := Bigarray.Array1.dim b))
     in
-    equal Lz_support.step ~msg:"taken" (More 100) r;
     equal int ~msg:"the run" 0 !run;
     (k, w)
   in

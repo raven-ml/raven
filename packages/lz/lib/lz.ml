@@ -79,7 +79,7 @@ external dec_step :
   state -> bool -> bigbytes -> bigbytes -> (lent, error) result
   = "lz_dec_step"
 
-external enc_step : state -> bool -> bigbytes -> bigbytes -> outcome
+external enc_step : state -> bool -> bigbytes -> int -> bigbytes -> outcome
   = "lz_enc_step"
 
 external run_size : state -> int = "lz_run_size"
@@ -147,8 +147,15 @@ module Encoder = struct
 
   let step e ~last src f =
     enter "Lz.Encoder.step" e;
-    match enc_step e.st last src e.buf with
-    | o -> lend e o f
+    let n = Array1.dim src in
+    let rec go pos =
+      let o = enc_step e.st last src pos e.buf in
+      f (Array1.sub e.buf o.start o.len);
+      let pos = pos + o.taken in
+      if pos < n then go pos
+    in
+    match go 0 with
+    | () -> leave e
     | exception x ->
         kill e;
         raise x

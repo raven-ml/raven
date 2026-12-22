@@ -8,19 +8,18 @@
     writer that turns the bytes written on it and writes the result on
     [w]. Each format's module has the four filters ({!section-formats}).
 
-    A filter steps its format's {!Lz.Decoder.t} or {!Lz.Encoder.t} over
-    the slices it gets, and copies at most 64 KiB of a slice at a time
-    into a bigarray, its {e staged input}, for the step. However long the
-    stream and its slices, it holds the decoder or encoder, the staged
-    input and a copy of one run. Zstandard's window is the only part that
-    grows with the input, up to [?window] as for {!Lz.Zstd.decoder}. A
-    writer filter writes each run on [w] from the [f] of the step that
-    lends it, and writes nothing for an empty run. An encoder keeps input
-    ({!Lz.Encoder}), so a write on a compressing filter's writer may write
-    nothing on [w], and a later write on it many slices. A filter bounds
-    no stream's decoded bytes, so a program that reads a stream it does
-    not trust must count the bytes the filter delivers, and stop once
-    they pass its limit.
+    A filter steps its format's {!Lz.Decoder.t} or {!Lz.Encoder.t} over the
+    slices it gets, and copies at most 64 KiB of a slice at a time into a
+    bigarray, its {e staged input}, for the step. However long the stream and
+    its slices, it holds the decoder or encoder, the staged input and a copy of
+    one step's output. Zstandard's window is the only part that grows with the
+    input, up to [?window] as for {!Lz.Zstd.decoder}. A writer filter writes
+    each run on [w] from the [f] of the step that lends it, and writes nothing
+    for an empty run. An encoder keeps input ({!Lz.Encoder}), so a write on a
+    compressing filter's writer may write nothing on [w], and a later write on
+    it many slices. A filter bounds no stream's decoded bytes, so a program that
+    reads a stream it does not trust must count the bytes the filter delivers,
+    and stop once they pass its limit.
 
     Unless a value's doc says otherwise, a filter follows bytesrw's
     conventions for filters ([Bytesrw.Bytes.Reader.filter],

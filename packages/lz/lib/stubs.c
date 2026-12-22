@@ -625,14 +625,19 @@ CAMLprim value lz_dec_step(value v, value last, value src, value buf) {
       ok(lent(io.consumed, io.run, io.produced - io.run, fin, buf)));
 }
 
-CAMLprim value lz_enc_step(value v, value last, value src, value buf) {
-  CAMLparam4(v, last, src, buf);
+/* One run of an encoder's step: [src]'s bytes from [pos], at most a
+   quota of them. */
+CAMLprim value lz_enc_step(value v, value last, value src, value pos,
+                           value buf) {
+  CAMLparam5(v, last, src, pos, buf);
   struct box k = *Box_val(v);
   struct call c;
   start(&c, k.codec->release);
   struct lz_io io = io_of(src, buf, &c);
   struct lz_error err;
   bool l = Bool_val(last);
+  io.src += Long_val(pos);
+  io.src_len -= (size_t)Long_val(pos);
   if (io.src_len > k.codec->quota) {
     io.src_len = k.codec->quota;
     l = false;

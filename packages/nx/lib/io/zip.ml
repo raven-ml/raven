@@ -466,7 +466,6 @@ let write_string archive s =
 let open_out sink =
   { sink; offset = 0; entries_rev = []; deflate = lazy (Lz.Deflate.encoder ()) }
 
-(* The encoder's quota: one step takes a sample whole and ends its stream. *)
 let sample_size = 64 * 1024
 
 (* Copies the first [n] bytes of [s], an npy header, to [b]. *)
@@ -501,21 +500,19 @@ type writing = Stored | Deflated of bytes | Deflating
 let writing archive header (data : bytes) =
   let size = String.length header + Array1.dim data in
   let n = Int.min sample_size size in
-  let w = ref Stored in
+  let stream = Array1.create int8_unsigned c_layout n in
+  let length = ref 0 in
   let sample run =
     let k = Array1.dim run in
-    if k >= n then ()
-    else if n < size then w := Deflating
-    else begin
-      let b = Array1.create int8_unsigned c_layout k in
-      Array1.blit run b;
-      w := Deflated b
-    end
+    if !length + k < n then Array1.blit run (Array1.sub stream !length k);
+    length := !length + k
   in
-  let e = Lazy.force archive.deflate in
-  match Lz.Encoder.step e ~last:true (prefix header data n) sample with
-  | Lz.Done _ -> !w
-  | Lz.More _ -> invalid_arg "Zip.writing: a sample past the encoder's quota"
+  Lz.Encoder.step
+    (Lazy.force archive.deflate)
+    ~last:true (prefix header data n) sample;
+  if !length >= n then Stored
+  else if n < size then Deflating
+  else Deflated (Array1.sub stream 0 !length)
 
 (* Writes [header] and [data] to the archive as [w] says. Returns their CRC-32
    and their size as written. *)
@@ -539,14 +536,8 @@ let write_entry archive w header (data : bytes) =
         archive.sink run;
         written := !written + Array1.dim run
       in
-      let rec push ~last src pos =
-        let n = Array1.dim src - pos in
-        match Lz.Encoder.step e ~last (Array1.sub src pos n) out with
-        | Lz.More k when k < n -> push ~last src (pos + k)
-        | Lz.More _ | Lz.Done _ -> ()
-      in
-      push ~last:false (bytes_of_string header) 0;
-      push ~last:true data 0;
+      Lz.Encoder.step e ~last:false (bytes_of_string header) out;
+      Lz.Encoder.step e ~last:true data out;
       (crc, !written)
 
 (* The longest name of an entry, whose length is a 16-bit field (4.4.10). *)

@@ -19,7 +19,10 @@ type step =
   (Lz.step, Lz.error) result
 
 let decoding d ~last src f = Lz.Decoder.step d ~last src f
-let encoding e ~last src f = Ok (Lz.Encoder.step e ~last src f)
+let encoding e ~last src f =
+  Lz.Encoder.step e ~last src f;
+  let n = Array1.dim src in
+  Ok (if last then Lz.Done n else Lz.More n)
 
 (* Bytes after a deflate or zlib stream written on a decompressing writer, which
    cannot hand them back. *)
@@ -46,7 +49,7 @@ let guard broken (step : step) ~last src f =
 external stage : bytes -> int -> Lz.bigbytes -> int -> unit = "lz_bytesrw_stage"
 [@@noalloc]
 
-external unstage : Lz.bigbytes -> int -> bytes -> int -> unit
+external unstage : Lz.bigbytes -> int -> bytes -> int -> int -> unit
   = "lz_bytesrw_unstage"
 [@@noalloc]
 
@@ -112,12 +115,12 @@ let rest i =
 
 (* Readers
 
-   A read returns the next piece of the last run, of at most [slice_length]
-   bytes, and steps when the run is used up: on the staged input, on the next
-   slice of [r], and with [~last:true] once [r] has returned its end. The run is
-   copied out in [f], since it is lent only until [f] returns, so the reader
-   holds at most one run's copy. At [Done] the bytes the codec did not take go
-   back to [r]. *)
+   A read returns the next piece of the last step's output, of at most
+   [slice_length] bytes, and steps when it is used up: on the staged input, on
+   the next slice of [r], and with [~last:true] once [r] has returned its end.
+   Each run is copied out in [f], since it is lent only until [f] returns, after
+   the step's earlier ones, so the reader holds at most one step's output. At
+   [Done] the bytes the codec did not take go back to [r]. *)
 
 type reading = Open | Ended | Fin | Failed of exn
 
@@ -132,10 +135,14 @@ let reads fmt (step : step) ?(pos = 0) ?slice_length r =
   let step = guard (fun x -> state := Failed x) step in
   let lend run =
     let n = Array1.dim run in
-    if n > Bytes.length !out then out := Bytes.create n;
-    unstage run 0 !out n;
-    out_pos := 0;
-    out_len := n
+    if !out_pos = !out_len then begin
+      out_pos := 0;
+      out_len := 0
+    end;
+    if !out_len + n > Bytes.length !out then
+      out := Bytes.extend !out 0 (!out_len + n - Bytes.length !out);
+    unstage run 0 !out !out_len n;
+    out_len := !out_len + n
   in
   let fail (e : Lz.error) =
     try Bytes.Reader.error fmt r ~pos:(base + e.at) e
@@ -195,7 +202,7 @@ let writes fmt (step : step) ?(pos = 0) ?slice_length ~eod w =
       if first < n then begin
         let length = min most (n - first) in
         if length > Bytes.length !buf then buf := Bytes.create length;
-        unstage run first !buf length;
+        unstage run first !buf 0 length;
         Bytes.Writer.write w (Bytes.Slice.make !buf ~first:0 ~length);
         out (first + length)
       end

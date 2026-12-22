@@ -145,18 +145,12 @@ let png_encode ~ppm ~srgb data ~width ~height ~channels sink =
   in
   let add run = copy run 0 in
   let encoder = Lz.Zlib.encoder () in
-  let rec give ~last src pos =
-    let n = Array1.dim src - pos in
-    match Lz.Encoder.step encoder ~last (Array1.sub src pos n) add with
-    | Lz.More k when k < n -> give ~last src (pos + k)
-    | Lz.More _ | Lz.Done _ -> ()
-  in
   let row = Array1.create int8_unsigned c_layout ((width * channels) + 1) in
   for y = 0 to height - 1 do
     png_filter_row data row y channels;
-    give ~last:false row 0
+    Lz.Encoder.step encoder ~last:false row add
   done;
-  give ~last:true (Array1.sub row 0 0) 0;
+  Lz.Encoder.step encoder ~last:true (Array1.sub row 0 0) add;
   if !fill > 0 then flush ();
   emit (png_chunk "IEND" "" 0)
 

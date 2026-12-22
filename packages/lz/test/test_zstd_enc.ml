@@ -11,7 +11,7 @@ let kib = 1024
 let mib = 1024 * kib
 let levels = List.init 12 (fun i -> i + 1)
 
-(* An encoder's quota, lz.mli's. *)
+(* The most input zstd_enc.h's encoder takes for one run. *)
 let quota = 131_072
 
 (* Buffers *)
@@ -71,9 +71,9 @@ let steps e ~cuts s =
       match cuts with [] -> (n - at, []) | c :: r -> (min c (n - at), r)
     in
     let src = Lz_support.of_string (String.sub s at len) in
-    match Lz.Encoder.step e ~last:(at + len = n) src add with
-    | Lz.Done _ -> ()
-    | More taken -> go (at + taken) rest (k + 1)
+    let last = at + len = n in
+    Lz.Encoder.step e ~last src add;
+    if not last then go (at + len) rest (k + 1)
   in
   go 0 cuts 0;
   Buffer.contents out
@@ -479,85 +479,9 @@ let stepped_round_trip =
       equal Lz_support.decoded (Ok s) (decode z (String.length s));
       equal Lz_support.decoded (Ok s) (decode_stepped z))
 
-(* [quota_steps e s] steps [e] over [s] with [~last:true], each step given all
-   that is left: the [k] of every [More k], then [Done]'s. *)
-let quota_steps e s =
-  let n = String.length s in
-  let all = Lz_support.of_string s in
-  let rec go at ks =
-    let rest = Bigarray.Array1.sub all at (n - at) in
-    match Lz.Encoder.step e ~last:true rest ignore with
-    | Lz.Done k -> (List.rev ks, k)
-    | More 0 -> fail "a step took nothing"
-    | More k -> go (at + k) (k :: ks)
-  in
-  go 0 []
-
-let quotas =
-  test "every step takes the quota until the rest fits in one" (fun () ->
-      let s = Lz_support.corpus Text mib in
-      match quota_steps (Lz.Zstd.encoder ()) s with
-      | [], _ -> fail "Done before the last byte was taken"
-      | ks, last ->
-          equal (list int) ~msg:"the steps before the last"
-            (List.map (fun _ -> quota) ks)
-            ks;
-          equal int ~msg:"Done takes the rest"
-            (mib - (quota * List.length ks))
-            last;
-          at_most int ~msg:"the rest is at most the quota" ~than:quota last)
-
-(* [step_rules e plan s] steps [e] over [s], step k given at most the k-th of
-   [plan]'s sizes with its [~last], then the rest with [~last:true] until Done,
-   and checks that each step takes all of its [src] up to the quota and returns
-   Done exactly when it had [~last:true] and took all of its [src]. *)
-let step_rules e plan s =
-  let n = String.length s in
-  let rec go at plan k =
-    if k > n + 100 then fail "the steps make no progress";
-    let len, last, rest =
-      match plan with
-      | [] -> (n - at, true, [])
-      | (c, last) :: rest -> (min c (n - at), last, rest)
-    in
-    let src = Lz_support.of_string (String.sub s at len) in
-    let got = Lz.Encoder.step e ~last src ignore in
-    let taken = match got with Lz.Done j | More j -> j in
-    equal int ~msg:"takes all of src up to the quota" (min len quota) taken;
-    cover "a ~last:true step that takes only the quota" (last && taken < len);
-    cover "a ~last:true step on no input" (last && len = 0);
-    cover "a ~last:false step that takes all of src" ((not last) && taken = len);
-    cover "a ~last:false step past the quota" ((not last) && len > quota);
-    cover "Done before the input's end" (last && taken = len && at + len < n);
-    equal Lz_support.step
-      ~msg:(Printf.sprintf "step %d, %d bytes, ~last:%b" k len last)
-      (if last && taken = len then Lz.Done len else More taken)
-      got;
-    match (got, plan) with Done _, [] -> () | _ -> go (at + taken) rest (k + 1)
-  in
-  go 0 plan 0
-
-let only_done =
-  prop
-    "a step takes src up to the quota, Done only with ~last:true on all of it"
-    ~examples:
-      [
-        (* The quota of 128 KiB + 1 with ~last:false, then a byte. *)
-        (Lz_support.Corpus (Columns, (128 * kib) + 1), 5, [ (200_000, false) ]);
-        (* The quota of 128 KiB + 1 with ~last:true, then a byte. *)
-        (Lz_support.Corpus (Columns, (128 * kib) + 1), 3, [ (200_000, true) ]);
-        (* An empty stream before the input's one byte, then the byte with
-           ~last:false. *)
-        (Byte 'a', 1, [ (0, false); (0, true); (1, false) ]);
-      ]
-    (Gen.triple Lz_support.recipe level
-       (Gen.list ~size:(Gen.int_range 0 8) (Gen.pair cut Gen.bool)))
-    (fun (r, level, plan) ->
-      step_rules (Lz.Zstd.encoder ~level ()) plan (Lz_support.build r))
-
-let after_done =
+let after_last =
   let past = Lz_support.Corpus (Columns, (128 * kib) + 1) in
-  prop "after Done, the next step begins a new frame"
+  prop "after a step with ~last:true, the next begins a new frame"
     ~examples:[ (past, Lz_support.Byte 'a', 9); (Byte 'a', past, 12) ]
     (Gen.triple Lz_support.recipe Lz_support.recipe level)
     (fun (ra, rb, level) ->
@@ -666,8 +590,7 @@ let () =
            ];
          group "encode" [ round_trip; large_round_trip ];
          group "encode_string" [ encode_string ];
-         group "encoder"
-           [ stepped_round_trip; quotas; only_done; after_done; cut_free ];
+         group "encoder" [ stepped_round_trip; after_last; cut_free ];
          group "paths"
            [
              test "the generic path is first" (fun () ->
