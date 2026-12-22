@@ -1616,6 +1616,25 @@ let changed_by_two_files n =
     sizes = [ (1, Int32, n); (2, Float32, n) ];
   }
 
+(* A lane of the bits of 8 floats, at a place loaded as the kernel runs, with
+   some of them changed. *)
+let changed_at_a_loaded_place =
+  let n = 8 in
+  let bits = Ops.bitcast (Ops.load (elements 1 Float32 n) []) Int32 in
+  let place = Ops.load (at (buffer 2 1 Int32) (Ops.int 0)) [] in
+  let lane = Ops.index bits [ Ops.alu place And [ like place (n - 1) ] ] in
+  {
+    name = "the bits of a float at a loaded place, changed";
+    sink =
+      sink "changed_at_a_loaded_place"
+        [
+          Ops.store
+            (at (buffer 0 1 Int32) (Ops.int 0))
+            (Ops.alu lane Xor [ like lane 5 ]);
+        ];
+    sizes = [ (1, Float32, n); (2, Int32, 1) ];
+  }
+
 let kernels =
   List.concat
     [
@@ -1721,7 +1740,7 @@ let kernels =
           [ First 0; Second 1; Second 2; Second 3 ];
         by_comparisons ~of_:(Fun.const 2) Int64 Int16 [ First 1; Second 1 ];
       ];
-      [ changed_by_two_files 9 ];
+      [ changed_by_two_files 9; changed_at_a_loaded_place ];
     ]
 
 (* Kernels whose lanes {!Heuristic} chooses. *)

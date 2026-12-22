@@ -2129,11 +2129,13 @@ module Make () : S = struct
 
   let indexed u =
     let v = nth u 0 and k = nth u 1 in
-    if lanes v = 1 then v
+    (* Made of lanes that vector registers hold, an integer is in one. *)
+    let held x = if in_vector u then x else general x in
+    if lanes v = 1 then held v
     else if from_floats u then crossed (dtype u) u
     else if Ops.is_literal k then
       extracted (dtype u) (Dtype.Value.to_int (Ops.vmax k)) v
-    else Selection.indexed (fun i -> lane i v) (lanes v) k
+    else held (Selection.indexed (fun i -> lane i v) (lanes v) k)
 
   let loaded u =
     let at = nth u 0 and dt = dtype u and n = lanes u in
