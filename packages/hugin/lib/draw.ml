@@ -769,11 +769,53 @@ let keyers cx s u =
   in
   List.fold_left once [] marks |> List.rev_map (fun m -> (m.m_occ, reading m))
 
+(* [repeated cx s keys] is a warning, if two [keys] of the legend of the scale
+   [s] look the same, each key being its normalised value and the row of each
+   mark that draws it. The categories past the theme's last look take its first
+   one again. A figure that sets the looks, on the scale or by [map_range],
+   chose which are the same, as two greys that alternate along a genome are. *)
+let repeated cx s keys =
+  let (F f) = cx.ctx.scales.(s) in
+  let same (occ, rows) (occ', rows') =
+    Nx.Ptree.Path.equal occ.mid occ'.mid && Rows.alike rows rows'
+  in
+  let rec find seen = function
+    | [] -> None
+    | (_, []) :: rest -> find seen rest
+    | (u, key) :: rest -> (
+        match List.find_opt (fun (_, k) -> List.equal same k key) seen with
+        | Some (u', _) -> Some (u', u)
+        | None -> find ((u, key) :: seen) rest)
+  in
+  match f.kind with
+  | Quantities | Instants -> None
+  | Categories ->
+      let chosen =
+        Option.is_some (Scale.scheme f.scale)
+        || Option.is_some (Scale.symbols f.scale)
+        || Option.is_some (Scale.dashes f.scale)
+        || not (List.exists (fun m -> m.m_keyed) f.members)
+      in
+      let name u =
+        let k = Option.get (Scale.invert_index f.scale u) in
+        match Scale.domain f.scale with
+        | Scale.Categories (Scale.Labels l) -> l.(k)
+        | Scale.Categories (Scale.Indices ix) -> snd ix.(k)
+      in
+      let warning (u, u') =
+        Printf.sprintf
+          "%S has the key of %S: a ~scheme, ~symbols or ~dashes of their \
+           scale's own can tell them apart"
+          (name u') (name u)
+      in
+      if chosen then None else Option.map warning (find [] keys)
+
 (* [paint cx notes g] is the picture of the guide [g] but its lines and ticks,
    tagged with its id unless it is a figure title. *)
 let paint cx notes (g : Guide.t) =
   let id = g.spec.id in
   let warn msg = notes := (id, msg) :: !notes in
+  let keys = ref [] in
   let glyphs colour (p : Guide.placed) =
     if p.turned then
       Picture.transform
@@ -801,22 +843,28 @@ let paint cx notes (g : Guide.t) =
             Picture.image box px)
     | Swatch { box; scale; entry; entries; u } ->
         let proj = Coord.project (Coord.cartesian ()) box in
-        let swatch (occ, is) =
-          let rows =
-            Read.swatch cx.ctx occ.mark ~id proj ~warn ~scale
-              ~reads:(fun i -> List.mem i is)
-              ~n:entries ~k:entry u
-          in
-          Option.map (Option.value occ.mark.swatch ~default:Marks.key) rows
+        let row (occ, is) =
+          Read.swatch cx.ctx occ.mark ~id proj ~warn ~scale
+            ~reads:(fun i -> List.mem i is)
+            ~n:entries ~k:entry u
+          |> Option.map (fun rows -> (occ, rows))
         in
+        let key = List.filter_map row (keyers cx scale u) in
+        let swatch (occ, rows) =
+          Option.value occ.mark.swatch ~default:Marks.key rows
+        in
+        keys := (u, key) :: !keys;
         Picture.tag
           { Picture.id; rows = Picture.Rows [| entry |] }
-          (Picture.group (List.filter_map swatch (keyers cx scale u)))
+          (Picture.group (List.map swatch key))
   in
   let p = Picture.group (List.map element g.elements) in
   match g.spec.kind with
   | Title _ -> p
-  | Axis _ | Legend _ | Frame -> tag_node id p
+  | Axis _ | Frame -> tag_node id p
+  | Legend { scale; _ } ->
+      Option.iter warn (repeated cx scale (List.rev !keys));
+      tag_node id p
 
 (* [rules cx gs] is the axis lines and ticks of [gs], painted opaque and faded
    as one, so that where two meet or overlap they show one tone. An axis line

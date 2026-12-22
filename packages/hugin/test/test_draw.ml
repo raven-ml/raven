@@ -4605,6 +4605,62 @@ let legends_figures =
             (list (pair int string))
             [ (0, "abc"); (1, "d") ]
             (List.rev !keys));
+      cases "two keys that look the same warn:"
+        ~id:(fun (name, _, _) -> name)
+        (let names n = Array.init n (Printf.sprintf "c%d") in
+         let color ?scheme ?ticks n =
+           Scale.band ~name:"color" ?scheme ?ticks
+             ~domain:(Scale.Labels (names n))
+             ()
+         in
+         let dots ?symbol channel n =
+           let symbol =
+             Option.map (fun s -> strings ~scale:s (names n)) symbol
+           in
+           let fill = channel (names n) in
+           dot ~x:(num (xs n)) ~y:(num (xs n)) ~fill ?symbol ()
+         in
+         let on ?scheme ?ticks n = strings ~scale:(color ?scheme ?ticks n) in
+         let greys = Scheme.palette Color.[| black; gray 0.5 |] in
+         let grey _ = Color.gray 0.5 in
+         [
+           ("ten colours for ten", dots (on 10) 10, None);
+           ("ten colours for eleven", dots (on 11) 11, Some ("c10", "c0"));
+           ( "the first pair of the keys shown",
+             dots (on ~ticks:[| "c1"; "c2"; "c11"; "c12" |] 13) 13,
+             Some ("c11", "c1") );
+           ( "three of twelve shown",
+             dots (on ~ticks:[| "c0"; "c1"; "c2" |] 12) 12,
+             None );
+           ( "ten colours and as many symbols for eleven",
+             dots ~symbol:(color 11) (on 11) 11,
+             None );
+           ( "a dot and a line of one colour",
+             layer
+               [
+                 dots (on 11) 10;
+                 line
+                   ~x:(num (xs 2))
+                   ~y:(num (xs 2))
+                   ~stroke:(on 11 [| "c10"; "c10" |])
+                   ();
+               ],
+             None );
+           ("a scheme of the scale", dots (on ~scheme:greys 3) 3, None);
+           ( "one colour by map_range",
+             layer [ dots (fun a -> map_range grey (on 3 a)) 3; legend "color" ],
+             None );
+           ( "no legend shown",
+             layer [ dots (on 11) 11; legend ~show:false "color" ],
+             None );
+         ])
+        (fun (_, f, pair) ->
+          match (Drawing.warnings (drawn f), pair) with
+          | [], None -> ()
+          | [ (at, msg) ], Some (later, first) ->
+              equal (list id) (legends (drawn f)) [ at ];
+              contains ~sub:(later ^ "\" has the key of \"" ^ first) msg
+          | ws, _ -> equal (list string) [] (List.map snd ws));
       test "an inside legend lies midway between the edges' places" (fun () ->
           equal (list near)
             [

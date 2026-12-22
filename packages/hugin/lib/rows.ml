@@ -72,6 +72,16 @@ let select r ks =
     whole = None;
   }
 
+let alike r r' =
+  let same (Col c) (Col c') =
+    match Role.equal_range c.role.range c'.role.range with
+    | Some Type.Equal ->
+        String.equal c.role.name c'.role.name
+        && Array.equal (Role.equal_in c.role.range) c.values c'.values
+    | None -> false
+  in
+  List.equal same r.cols r'.cols
+
 let present r =
   if not (Array.exists Fun.id r.dropped) then r
   else

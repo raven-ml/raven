@@ -77,6 +77,10 @@ val present : t -> t
 (** [present r] is the rows of [r] that are not dropped: those a mark sees. The
     functions below but {!normalized} and {!get} take such rows. *)
 
+val alike : t -> t -> bool
+(** [alike r r'] is [true] iff [r] and [r'] bind the same roles, in one order,
+    to the same values. *)
+
 val unplaced : t -> bool
 (** [unplaced r] is [true] iff the x or the y of a row of [r] is missing. *)
 

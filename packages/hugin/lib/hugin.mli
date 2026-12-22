@@ -1094,7 +1094,10 @@ val isoline :
     draw it. So where dots of ["data"] and a line of ["fit"] share a colour
     scale, a dot keys ["data"] and a line ["fit"]. A key shows its mark's own
     paint, which may be hard to see on the paper: a white line over a dark field
-    has a white key.
+    has a white key. The theme's palette, symbols and dash patterns start again
+    past their last. Two categories of a legend whose keys then look the same
+    give a warning, unless the figure chose the looks: the scale sets a scheme,
+    symbols or patterns, or only {!map_range} channels read it.
 
     A guide is titled by the distinct titles that its explicit axes ({!axis},
     one per panel it serves) or legend ({!legend}) set, or if they set none, by
