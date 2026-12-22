@@ -28,14 +28,16 @@ let vectors = "riscv64,rv64gc,v,zvl256b"
 let each = "riscv64,rv64gc,v,zba,zbb,zfh,zfhmin,zvfh,zvfhmin,zvl256b"
 let longest = "riscv64,rv64gc,v,zba,zbb,zfh,zfhmin,zvfh,zvfhmin,zvl512b"
 
-(* An element alone and vectors that fill a register select every row. *)
+(* An element alone and vectors that fill a register select every row but those
+   of [programs_of_longest] and [sum_of_floats]. *)
 let programs = lazy (List.map (compile each) (all [ 1; 16 ]))
 
-(* Each operation on 8 lanes, and the larger kernels, for processors that lack
-   extensions. *)
-let programs_lacking arch =
+(* Each operation on some lanes, and the larger kernels, for processors that
+   lack extensions. Without vectors each lane is the same code again, so two
+   show it. *)
+let programs_lacking ~lanes arch =
   lazy
-    (List.map (fun c -> compile arch (one c 8)) computations
+    (List.map (fun c -> compile arch (one c lanes)) computations
     @ List.map (fun (k : kernel) -> compile arch k.sink) (kernels @ chosen))
 
 (* Lanes past the 31st, whose number is in a register: one of a vector before a
@@ -51,9 +53,13 @@ let programs_of_longest =
       gathered (List.init 64 (fun i -> if i < 40 then First i else Second i));
     ]
 
-let programs_of_base = programs_lacking base
-let programs_of_vectors = programs_lacking vectors
+let programs_of_base = programs_lacking ~lanes:2 base
+let programs_of_vectors = programs_lacking ~lanes:8 vectors
 let compile = compile each
+
+(* The sum that keeps a register of floats over its loop, which moves one float
+   to another. *)
+let sum_of_floats = lazy [ compile (total ~n:300 Add Float32).sink ]
 
 (* The bits in all of the lanes that the line [l] sets, or 0. *)
 let bits_set l =
@@ -183,7 +189,7 @@ let selects_every_row () =
   let note_all program = List.iter note (Ops.src (Ops.nth program 1)) in
   List.iter
     (fun programs -> List.iter note_all (Lazy.force programs))
-    [ programs_of_base; programs_of_vectors; programs; programs_of_longest ];
+    [ programs; programs_of_longest; sum_of_floats ];
   let missing (row : Riscv64.row) =
     not (Hashtbl.mem selected row.name || List.mem row.mnemonic unselected)
   in
