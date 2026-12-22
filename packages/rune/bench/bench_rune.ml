@@ -2139,6 +2139,26 @@ let on_gpu g name c =
           c.at D.on)
     (fun call -> call ())
 
+(* 2^20 incomplete betas in the instructions that tolk writes for NVIDIA's GPUs:
+   one straight kernel of 401 divisions and roots, each with a branch for rare
+   operands. *)
+let betainc_call =
+  {
+    at =
+      (fun at ->
+        let draw k least most =
+          let u = Nx.Rng.uniform ~key:(Nx.Rng.key k) f32 [| 1 lsl 20 |] in
+          Nx.place at (Nx.add_s (Nx.mul_s u (most -. least)) least)
+        in
+        let a = draw 90 0.5 20. and b = draw 91 0.5 20. in
+        let x = draw 92 0.01 0.99 in
+        let f = Rune.jit' (fun x -> Nx.betainc a b x) in
+        fun () ->
+          Tolk.Setting.context
+            [ B (Tolk.Setting.gpu_renderers, [ "NVIDIA" ]) ]
+            (fun () -> ignore (synced (f x))));
+  }
+
 (* Attention compiled: o of [hq] query heads over [hk] key heads of [tk]
    keys, [tq] query rows of [d] (default 64), at [dt], accumulating in
    float32, under no
@@ -3821,7 +3841,8 @@ let gpu_groups g =
         (* The remat's backward calls also allocate an exact number of words.
            Changes to lowering or launch order can regroup them. *)
         [
-          timed "Cuda" [];
+          timed "Cuda"
+            [ on_gpu g "betainc-float32-1M-own-instructions" betainc_call ];
           Thumper.group "CudaWords"
             [ on_gpu g "remat-chains-2x4-grad-hit" remat_chains ];
         ]
