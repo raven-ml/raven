@@ -1612,7 +1612,6 @@ module Make () : S = struct
     match (Ops.op u, Ops.src u) with
     | Op.Neg, _ -> Some (negate_bits u)
     | Op.Add, [ a; b ] -> Some (sum a b)
-    | Op.Sub, [ a; b ] when literal b <> None -> Some (sum a (Ops.neg b))
     | Op.Sub, [ a; b ] -> Some (difference a b)
     | Op.Mul, [ a; b ] -> Some (product a b)
     | Op.Mulacc, abc -> Some (on in_scalar dt fma abc)
@@ -1634,7 +1633,7 @@ module Make () : S = struct
     | Float64 ->
         (* No line subtracts, and this rounds once as well. *)
         let minus_one = Ops.cconst dt (`Float (-1.)) in
-        let difference a b = on in_scalar dt v_fma_f64 [ b; minus_one; a ] in
+        let difference a b = on in_scalar dt v_fma_f64 [ minus_one; b; a ] in
         on_floats in_scalar u ~sum:(two v_add_f64) ~difference
           ~product:(two v_mul_f64) ~fma:v_fma_f64 ~trunc:v_trunc_f64
     | Float16 ->

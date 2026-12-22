@@ -2193,6 +2193,35 @@ let below_one_constant dt n =
     (Ops.where (Ops.lt low bound) (row 1) (row 2))
     rows
 
+(* What is computed of a polynomial of a row's elements where a column's is
+   below 3, and of 100 elsewhere, where only that constant is left to compute
+   with. *)
+let of_one_constant dt n =
+  let ((_, j, _) as rows) = grid n in
+  let x = at (buffer 1 n dt) j in
+  let is_low = Ops.lt (at (buffer 2 1 dt) (Ops.int 0)) (like x 3) in
+  let v = Ops.where is_low (polynomial (polynomial x)) (like x 100) in
+  let is_wide int = Dtype.bitsize int = Dtype.bitsize dt in
+  let bits = Ops.bitcast v (List.find is_wide Dtype.sints) in
+  let greatest =
+    Shape.const_like bits (Dtype.max (Ops.dtype bits) :> Dtype.const)
+  in
+  let ordered =
+    Ops.where (Ops.lt bits (like bits 0)) Ops.O.(bits lxor greatest) bits
+  in
+  List.map
+    (fun (what, value) ->
+      stored_rows
+        (Format.asprintf "%s %d %a or a constant" what n Dtype.pp dt)
+        [ (1, dt, n); (2, dt, 1) ]
+        (buffer 0 n (Ops.dtype value))
+        value rows)
+    [
+      ("elements less", Ops.sub x v);
+      ("one less", Ops.sub (like x 1) v);
+      ("the order of", ordered);
+    ]
+
 (* Two stores, one where the element at a loaded place is large and the place is
    inside, the other in the first 4 trips. *)
 let gated_by_a_load n =
@@ -2245,6 +2274,9 @@ let folded =
   @ [ outside Float16 1 63; outside Float16 3 70 ]
   @ [ seldom_chosen Int64 37; gated_by_a_load 65; counts_summed Float32 40 ]
   @ [ below_one_constant Int32 35 ]
+  @ List.concat_map
+      (fun dt -> of_one_constant dt 9)
+      Dtype.[ Float16; Float32; Float64 ]
   @ List.concat_map
       (fun n ->
         [
