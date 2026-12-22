@@ -488,4 +488,123 @@ let readied =
             buffers "storage" [ (Private, 2) ] passed_registers);
       ])
 
-let () = exit (run "Tolk.Isa" [ registers; runs; instructions; ready; readied ])
+(* Meetings *)
+
+let rows = Arm64.rows ()
+let named name = List.find (fun (r : Arm64.row) -> r.mnemonic = name) rows
+let row_of = Lines.row_of (Lines.by_name rows)
+let entries = Toy.tokens { predicates = 0; scalars = 0; tokens = 8 }
+
+(* arm64's set, whose threads part at every loop and branch. An address of a
+   place stands for a GPU's line that keeps the threads which enter, and a store
+   of it, of no other operand, for the one that waits for them. *)
+let parting =
+  let target =
+    {
+      Helpers.Target.empty with
+      device = "CPU";
+      renderer = "ARM64";
+      arch = "arm64,armv8.2-a,fp16";
+    }
+  in
+  let arm64 = Arm64.renderer target in
+  let isa = Option.get arm64.isa in
+  let files n =
+    { Isa.registers = entries; overflow = Refused } :: isa.files n
+  in
+  let enter place =
+    Lines.ins ~regs:[ Isa.one_of entries ] Dtype.Uint64 (named "adr") [ place ]
+  in
+  let leave entry = Lines.ins Dtype.Void (named "str") [ entry ] in
+  let parts _ _ = true in
+  Renderer.with_isa
+    (Isa.with_meetings ~parts ~enter ~leave { isa with files })
+    arm64
+
+let enters u = match Isa.regs u with [ r ] -> List.memq r entries | _ -> false
+
+let leaves u =
+  match (row_of u, Ops.src_without_body u) with
+  | Some row, [ entry ] -> row == named "str" && enters entry
+  | _ -> false
+
+(* What is wrong with where the threads of the allocated [lines] meet. *)
+let misplaced lines =
+  let lines = Array.of_list lines in
+  let first u = List.nth_opt (Ops.src_without_body u) 0 in
+  let labels = Ops.Tbl.create 8 and wrong = ref [] in
+  let found i what = wrong := Printf.sprintf "line %d %s" i what :: !wrong in
+  let label i u =
+    let place = Option.get (first u) in
+    if Ops.Tbl.mem labels place then found i "is a second label of its place";
+    Ops.Tbl.replace labels place i
+  in
+  Array.iteri (fun i u -> if Isa.is_label u then label i u) lines;
+  let place u = Option.bind (first u) (Ops.Tbl.find_opt labels) in
+  (* The entries not left yet, innermost first, and the stretches of the list
+     from an entry to the label where its threads meet. *)
+  let visit (inside, stretches) (i, u) =
+    if enters u then ((i, u) :: inside, stretches)
+    else if not (leaves u) then (inside, stretches)
+    else
+      match inside with
+      | (start, entry) :: outer
+        when Isa.rdef entry == Isa.rdef (Option.get (first u)) ->
+          if place entry <> Some (i + 1) then
+            found i "is not followed by where its threads meet";
+          (outer, (start, i + 1) :: stretches)
+      | _ ->
+          found i "leaves what was not entered last";
+          (inside, stretches)
+  in
+  let inside, stretches = Seq.fold_left visit ([], []) (Array.to_seqi lines) in
+  List.iter (fun (i, _) -> found i "is never left") inside;
+  let jump i u =
+    match place u with
+    | Some at when Option.is_some (row_of u) && not (enters u) ->
+        let holds (first, last) k = first < k && k <= last in
+        if not (List.exists (fun s -> holds s i) stretches) then
+          found i "jumps where no thread meets another";
+        if List.exists (fun s -> holds s i <> holds s at) stretches then
+          found i "jumps past where its threads meet"
+    | _ -> ()
+  in
+  Array.iteri jump lines;
+  List.rev !wrong
+
+(* [o[i] = i] for each [i] below [trips]. *)
+let counts_to trips =
+  let i = Ops.range ~axis_type:Weak trips [ 0 ] in
+  kernel [ Ops.end_ (Ops.store (at (o 4) i) (Ops.cast i Int32)) [ i ] ]
+
+let bounds =
+  let read = Ops.load (at a (Ops.int 0)) [] in
+  let selected = Ops.where Ops.O.(read < Ops.int 1) (Ops.int 1) (Ops.int 0) in
+  [
+    ("a constant", Ops.Int 4);
+    ("a value read", Sym (Ops.cast read Weak_int));
+    ("a selection", Sym selected);
+  ]
+
+let meetings =
+  let lines k = Ops.src (Ops.nth (Codegen.linearize k parting) 1) in
+  let wrong k = misplaced (lines k) in
+  group "meetings"
+    [
+      test "the threads of each loop and branch meet after it" (fun () ->
+          let kernels = Selection_kernels.all [ 1; 4 ] in
+          let found = List.mapi (fun i k -> (i, wrong k)) kernels in
+          equal
+            (list (pair int (list string)))
+            []
+            (List.filter (fun (_, wrong) -> wrong <> []) found));
+      cases "those of a counted loop meet once, whatever its bound" ~id:fst
+        bounds (fun (_, trips) ->
+          let lines = lines (counts_to trips) in
+          equal (list string) [] (misplaced lines);
+          equal int 1 (List.length (List.filter enters lines)));
+    ]
+
+let () =
+  exit
+    (run "Tolk.Isa" [ registers; runs; instructions; ready; readied; meetings ])
