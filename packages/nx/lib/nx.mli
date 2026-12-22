@@ -72,8 +72,19 @@ val dtype : ('v, 's, 'd) t -> ('v, 's) dtype
     dtype by their types; {!cast} changes it. There is one value per constructor
     of {!Dtype.t}, named in lowercase. Every NaN result follows the NaN rule
     ({!Dtype.section-stores}): where this page leaves its sign and payload
-    unspecified, it is still signalling only where an operand is a
-    signalling NaN. *)
+    unspecified, it is still signalling only where an operand is a signalling
+    NaN.
+
+    A dtype's {e carrier} is the dtype sums and products add in: [float32] for a
+    float narrower than it, [int8] and [uint8] for [int4] and [uint4], [bool]
+    for [bit], else the dtype itself ({!Nx_kernel.carrier}). A function of a
+    narrower float computes in the carrier, or more precisely, and rounds once
+    into its result, unless its doc says otherwise.
+
+    Unless a doc says otherwise, [u] in an error bound is the carrier's unit
+    roundoff, that of its parts for a complex dtype, and the bound is on the
+    result before it rounds into a narrower float, which adds its own error.
+    There [γ(k, v) = k v / (1 - k v)], and [γ(k)] is [γ(k, u)]. *)
 
 module Dtype = Nx_array.Dtype
 (** Dtypes: their constructors, element types and properties. *)
@@ -431,9 +442,9 @@ val place : 'e Placement.t -> ('v, 's, 'd) t -> ('v, 's, 'e) t
     element per term of the group, and receives the others' parts; where no axis
     has one, it adds its whole window, receiving that window of each other term.
     A float or complex sum of [t] terms is within [γ(t - 1, u) Σ|term|] of its
-    terms' exact sum, [γ(n, u) = n u / (1 - n u)] and [u] the dtype's unit
-    roundoff, part by part for a complex one, and an integer sum wraps as one
-    addition does. Every addition is the kernels' [Add]: the set needs kernels.
+    terms' exact sum, [u] the dtype's own unit roundoff, part by part for a
+    complex one, and an integer sum wraps as one addition does. Every addition
+    is the kernels' [Add]: the set needs kernels.
 
     A value that is no sum placed as a sum at [p] holds its window on the first
     device of each group, and the additive identity, [-0] for floats and complex
@@ -1458,33 +1469,30 @@ val scatter :
     [u] holds one update per position. A target's updates apply in C order of
     [u]: [Set] (default) keeps the last; [Add] gives the element plus its
     updates, with no [+0] added, so a [-0.] element and [-0.] updates give
-    [-0.], a narrow float summed in float32 and rounded once; [Max] and [Min]
-    give the largest or smallest of the element and its updates, or a NaN where
-    one of them is. Where no update lands, the element keeps its bits, a
-    signalling NaN's included. A position outside [\[0, d)] writes nothing. A
-    float [Add] gives the same bits on every run, adding in an order its kernel
-    library states. For finite operands, barring overflow, it is within
-    [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and its [n]
-    updates before a narrow float's rounding: [γ(k) = k u / (1 - k u)], [u] the
-    unit roundoff of float32 for a narrow float, else of the dtype's parts.
-    Without {!donate} it costs a copy of [x]; [scatter ~axis p u (donate x)]
-    writes only the updates, into [x]'s memory, where {!donate} lets the
-    consumer write there. Where [x] is cut along [axis], each device writes the
-    updates whose positions fall in its window, reading [p] and [u] whole along
-    [axis] ({!section-routing}): each element takes its updates in their order
-    on one device. Where [p] and [u] are cut along [axis], unless [x] has
-    {!Nx_array.Layout.max_rank} axes, where they are read whole
-    ({!section-routing}), each device combines the updates it holds into its
-    window of [x], and these partial results close by [combine] in the order of
-    the tiles of [u], moving as a {!sum}'s over a cut axis do and never [u]:
-    each tile of [u] holding updates sends a partial of each device's window of
-    [x], with a [Set]'s flag of the elements it wrote, whatever the size of [u].
-    Two updates of one element differ only along [axis], so the later tile holds
-    the later in C order. [Set] keeps the last, from the last tile holding one,
-    and [Max] and [Min] the bits one device gives, a NaN where one of them is.
-    An [Add]'s integer result is exact. For finite operands, barring overflow,
-    an [Add]'s float or complex element is within [γ(k + t) (|x| + Σ|u|)] of the
-    exact sum before a narrow float's rounding, [k] its updates and [t] the
+    [-0.]; [Max] and [Min] give the largest or smallest of the element and its
+    updates, or a NaN where one of them is. Where no update lands, the element
+    keeps its bits, a signalling NaN's included. A position outside [\[0, d)]
+    writes nothing. A float [Add] gives the same bits on every run, adding in an
+    order its kernel library states. For finite operands, barring overflow, it
+    is within [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and
+    its [n] updates ({!section-dtypes}). Without {!donate} it costs a copy of
+    [x]; [scatter ~axis p u (donate x)] writes only the updates, into [x]'s
+    memory, where {!donate} lets the consumer write there. Where [x] is cut
+    along [axis], each device writes the updates whose positions fall in its
+    window, reading [p] and [u] whole along [axis] ({!section-routing}): each
+    element takes its updates in their order on one device. Where [p] and [u]
+    are cut along [axis], unless [x] has {!Nx_array.Layout.max_rank} axes, where
+    they are read whole ({!section-routing}), each device combines the updates
+    it holds into its window of [x], and these partial results close by
+    [combine] in the order of the tiles of [u], moving as a {!sum}'s over a cut
+    axis do and never [u]: each tile of [u] holding updates sends a partial of
+    each device's window of [x], with a [Set]'s flag of the elements it wrote,
+    whatever the size of [u]. Two updates of one element differ only along
+    [axis], so the later tile holds the later in C order. [Set] keeps the last,
+    from the last tile holding one, and [Max] and [Min] the bits one device
+    gives, a NaN where one of them is. An [Add]'s integer result is exact. For
+    finite operands, barring overflow, an [Add]'s float or complex element is
+    within [γ(k + t) (|x| + Σ|u|)] of the exact sum, [k] its updates and [t] the
     tiles of [u] holding updates. An element no update lands on keeps its value;
     a NaN stays a NaN, its sign and payload unpromised.
 
@@ -1497,8 +1505,8 @@ val scatter :
     Elementwise operations compute where their operands lie and give a new
     value. Binary operations, {!fma}, {!lerp} and {!where} broadcast: aligned at
     their last axes, two extents are equal or one of them is [1], which
-    stretches. Integers wrap. The float formats narrower than 32 bits compute at
-    [float32] and round once.
+    stretches. Integers wrap, and narrower floats round once
+    ({!section-dtypes}).
 
     Each raises [Invalid_argument] naming itself if the shapes do not broadcast,
     or if its operation does not take the operands' dtype: what each takes is
@@ -1773,9 +1781,8 @@ end
     0.] and [pow 1. nan] are [1.]. Which NaN, its sign and its payload are
     unspecified.
 
-    The formats narrower than 32 bits compute at float32 and round once
-    ({!section-arith}). Where a bound is in ulps, their result is within one
-    ulp of the exact value rounded to their dtype. A format without
+    Where a bound is in ulps, the result of a format narrower than 32 bits is
+    within one ulp of the exact value rounded to its dtype. A format without
     infinities or NaN stores such a value as {!cast} does: [log] of a
     [float8_e4m3fn] zero is [-448.].
 
@@ -2349,20 +2356,19 @@ val where : 'd bool_t -> ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     totals, move, and a float result may round otherwise ({!section-closing}).
 
     Barring overflow and underflow, a float sum of [n] terms is within
-    [γ(β(n)) Σ|x|] of the exact sum, [γ] and [β] as {!Nx_kernel.section-bounds}
-    defines them, a float product within a relative [γ(n - 1)], and a complex
-    one within a normwise relative [γ(2n - 2)]. A {!mean} is such a sum divided
-    by [n]. {!var} and {!std} are within the bound {!var} states, a {!logsumexp}
-    within the bound the kernels' library states, and {!logmeanexp} is that less
-    [log n]. {!cumsum} of floats and complex numbers is within [γ(n - 1) Σ|x|]
-    of the exact sum of a result's [n] terms, part by part for a complex one,
-    and {!cumprod} within a product's bound.
+    [γ(β(n)) Σ|x|] of the exact sum, [γ] as {!section-dtypes} defines it and [β]
+    as {!Nx_kernel.section-bounds} does, a float product within a relative
+    [γ(n - 1)], and a complex one within a normwise relative [γ(2n - 2)]. A
+    {!mean} is such a sum divided by [n]. {!var} and {!std} are within the bound
+    {!var} states, a {!logsumexp} within the bound the kernels' library states,
+    and {!logmeanexp} is that less [log n]. {!cumsum} of floats and complex
+    numbers is within [γ(n - 1) Σ|x|] of the exact sum of a result's [n] terms,
+    part by part for a complex one, and {!cumprod} within a product's bound.
 
     A float result that a NaN reaches is a NaN; which NaN, its sign and its
     payload are unspecified. A complex number with a NaN part is a NaN to
-    {!prod}, {!max}, {!min}, their positions and scans; {!sum} and
-    {!cumsum} add the parts apart. The float
-    formats narrower than 32 bits accumulate at [float32] and round once.
+    {!prod}, {!max}, {!min}, their positions and scans; {!sum} and {!cumsum} add
+    the parts apart.
 
     Each raises [Invalid_argument] naming itself for an axis outside [x]'s rank
     or repeated, or a dtype it does not take. The host computes every dtype
@@ -2530,15 +2536,14 @@ val logcumsumexp : ?axis:int -> (float, 's, 'd) t -> (float, 's, 'd) t
     result is [+∞] from a [+∞] element on, and [-∞] while every element is
     [-∞].
 
-    It is the kernels' [Logsumexp] scan ({!Nx_kernel.section-scans}),
-    within the bound their library states. The result at an index is a
-    function of the elements up to it alone: the logcumsumexp of a prefix
-    of the axis is the prefix of the logcumsumexp, bit for bit. On nx.cpu
-    ({!Nx_cpu.section-state_scans}), where the elements up to [i] have a
-    finite maximum, the result before its rounding to the dtype is within
-    [(7 D + 6 ln (i + 1)) u + u|r|] of the exact [r], to first order, with
-    [D = max 0 (2⌈log₂ (i + 1)⌉ - 1)] and [u] the unit roundoff of
-    [float32] for the floats narrower than it, else of the dtype.
+    It is the kernels' [Logsumexp] scan ({!Nx_kernel.section-scans}), within the
+    bound their library states. The result at an index is a function of the
+    elements up to it alone: the logcumsumexp of a prefix of the axis is the
+    prefix of the logcumsumexp, bit for bit. On nx.cpu
+    ({!Nx_cpu.section-state_scans}), where the elements up to [i] have a finite
+    maximum, the result is within [(7 D + 6 ln (i + 1)) u + u|r|] of the exact
+    [r], to first order, with [D = max 0 (2⌈log₂ (i + 1)⌉ - 1)] and [u] as
+    {!section-dtypes} defines it.
 
     Raises [Invalid_argument] naming itself for an axis outside [x]'s
     rank. *)
@@ -2558,13 +2563,11 @@ val ewma : ?axis:int -> alpha:float -> (float, 's, 'd) t -> (float, 's, 'd) t
     4096 elements, [2{^1023}] at 2047 and zeros elsewhere, is [+0.], where
     the recurrence gives [2{^-1026}].
 
-    Barring overflow and underflow, with [alpha] rounded into the format it
-    computes in and [u] that format's unit roundoff, element [i] is within
-    [γ(i δ + 2D + 1) Mᵢ] of the exact average, [γ] as
-    {!Nx_kernel.section-bounds} defines it, [D = max(0, 2⌈log₂(i+1)⌉ - 1)],
-    [Mᵢ] the greatest magnitude of [x₀] to [xᵢ], and [δ] [0] for
-    [alpha >= 1/2], else [1]. Each weight carries the roundings of
-    [1 - alpha] and of the products of slopes that compose it, at most one
+    Barring overflow and underflow, with [alpha] rounded into the carrier,
+    element [i] is within [γ(i δ + 2D + 1) Mᵢ] of the exact average,
+    [D = max(0, 2⌈log₂(i+1)⌉ - 1)], [Mᵢ] the greatest magnitude of [x₀] to [xᵢ],
+    and [δ] [0] for [alpha >= 1/2], else [1]. Each weight carries the roundings
+    of [1 - alpha] and of the products of slopes that compose it, at most one
     per later element, which weights that fall by half or more each element
     absorb; each composition rounds one weighted sum at most [Mᵢ].
 
@@ -2573,8 +2576,7 @@ val ewma : ?axis:int -> alpha:float -> (float, 's, 'd) t -> (float, 's, 'd) t
 
 (** {2:activations Activations}
 
-    Floats only, each computed in [float32] for the formats narrower than 32
-    bits and rounded once. *)
+    Floats only. *)
 
 val sigmoid : (float, 's, 'd) t -> (float, 's, 'd) t
 (** [sigmoid x] is [1 / (1 + exp (-x))], in [[0, 1]]: [+0.] and [1.] only
@@ -2604,19 +2606,17 @@ val softmax :
     [0.], in a lane holding a NaN too. A lane that holds none is [0.]
     throughout.
 
-    It takes [d = scale (x - e)], [e] the lane's element of greatest
-    [scale x], then [exp d], their sum as {!sum} sums, and [exp d] over the
-    sum, each step rounded once. At every float dtype it holds, beside its
-    operand, its result and each lane's greatest element and sum: no other
-    array of the operand's size. Barring overflow and underflow, to first
-    order in the unit roundoff [u] of the format it computes in, and before
-    a narrow float's rounding, an element is within a relative
-    [(b + |d| + ln n + 11) u] of its exact value, where [n] counts the
-    elements of its lane, held or not, and [b] is [β(n)]
-    ({!Nx_kernel.section-bounds}) on one device and [β(m) + t - 1] over cut
-    axes, [m] and [t] as for a {!sum} ({!section-closing}). A [scale] whose
-    magnitude is not a power of two, rounded into the format and multiplied,
-    adds [2u (|d| + ln n)].
+    It takes [d = scale (x - e)], [e] the lane's element of greatest [scale x],
+    then [exp d], their sum as {!sum} sums, and [exp d] over the sum, each step
+    rounded once. At every float dtype it holds, beside its operand, its result
+    and each lane's greatest element and sum: no other array of the operand's
+    size. Barring overflow and underflow, to first order in [u]
+    ({!section-dtypes}), an element is within a relative
+    [(b + |d| + ln n + 11) u] of its exact value, where [n] counts the elements
+    of its lane, held or not, and [b] is [β(n)] ({!Nx_kernel.section-bounds}) on
+    one device and [β(m) + t - 1] over cut axes, [m] and [t] as for a {!sum}
+    ({!section-closing}). A [scale] whose magnitude is not a power of two,
+    rounded into the format and multiplied, adds [2u (|d| + ln n)].
 
     Raises [Invalid_argument] naming itself for an axis outside [x]'s rank
     or repeated, or a [where] that does not broadcast to [x]'s shape. *)
@@ -2636,11 +2636,10 @@ val log_softmax :
 
     It takes [d], [exp d] and their sum as {!softmax} does, then the sum's
     {!log} and [d] less it, each step rounded once. Barring overflow and
-    underflow, to first order in [u], and before a narrow float's rounding,
-    an element [r] is within [(b + |d| + 6 ln n + 5) u + u |r|] of its exact
-    value, [b], [n] and [u] as for {!softmax}; to first order, that error is
-    the relative error of [exp r]. A [scale] whose magnitude is not a power
-    of two adds [2u (|d| + ln n)]. *)
+    underflow, to first order in [u], an element [r] is within
+    [(b + |d| + 6 ln n + 5) u + u |r|] of its exact value, [b], [n] and [u] as
+    for {!softmax}; to first order, that error is the relative error of [exp r].
+    A [scale] whose magnitude is not a power of two adds [2u (|d| + ln n)]. *)
 
 val rms_norm :
   ?axes:int list ->
@@ -2662,12 +2661,11 @@ val rms_norm :
     Barring overflow and underflow, and for [k u < 1/4], it is within
     [k u / (1 - 4 k u)] of the exact value, relatively, where
     [k = (β(n) + 9) / 2], or [(β(n) + 11) / 2] with [scale], [β] as
-    {!Nx_kernel.section-bounds} defines it, and [u] is the unit roundoff of the
-    format it computes in, before a narrow float's rounding: a square takes one
-    rounding and their sum [β(n)], the mean and [eps] two more, which the root
-    halves, and the root, the reciprocal, the product and [scale]'s one each.
-    Over cut axes [β(m) + t - 1] stands in place of [β(n)], [m] and [t] as for a
-    {!sum} ({!section-closing}).
+    {!Nx_kernel.section-bounds} defines it: a square takes one rounding and
+    their sum [β(n)], the mean and [eps] two more, which the root halves, and
+    the root, the reciprocal, the product and [scale]'s one each. Over cut axes
+    [β(m) + t - 1] stands in place of [β(n)], [m] and [t] as for a {!sum}
+    ({!section-closing}).
 
     A lane whose squares would overflow, or with [~eps:0.] underflow to
     [0], is normalised as its elements times a power of two, [eps] scaled
@@ -2706,13 +2704,11 @@ val standardize :
     of a lane of equal elements, up to [2{^17}] of them at [float32] and
     [2{^46}] at [float64].
 
-    Barring overflow and underflow, to first order in the unit roundoff [u]
-    and before a narrow float's rounding, an element of exact value [y] is
-    within [(F / 2s + 11u/2) |y| + (b + 1) u A / √s], [s] the exact
-    [v + eps], [A] the lane's mean absolute deviation, and [F] the
-    variance's bound and [b] its depth, as {!var} states them. [scale]
-    multiplies that by [|scale|], and the affine adds [u |scale · y|] and
-    [u |scale · y + shift|].
+    Barring overflow and underflow, to first order in [u], an element of exact
+    value [y] is within [(F / 2s + 11u/2) |y| + (b + 1) u A / √s], [s] the exact
+    [v + eps], [A] the lane's mean absolute deviation, and [F] the variance's
+    bound and [b] its depth, as {!var} states them. [scale] multiplies that by
+    [|scale|], and the affine adds [u |scale · y|] and [u |scale · y + shift|].
 
     A lane whose squares would overflow, or with [~eps:0.] underflow to
     [0], is normalised as its elements times a power of two, [eps] scaled
@@ -2787,20 +2783,17 @@ val contract :
     gives a NaN imaginary part. A result narrower than an operand is a
     {!cast} of a wider contraction's.
 
-    The sum's accumulator is [dt]'s carrier ({!Nx_kernel.carrier}): [float32]
-    for a float narrower than it, [int8] and [uint8] for [int4] and [uint4],
-    else [dt]. Integers wrap. The products sum from [+0], in an order each
-    kernel library states, never a function of the order a pattern lists its
-    names, and [init] is then added to their sum, so that a large [init] costs
-    the products none of their low bits. An output of no products is [init]'s
-    element as the accumulator holds it, rounded once, or [+0] without [init]:
-    no addition touches it. Barring overflow and underflow, before rounding it
-    is within [u|r| + (1 + u) γ(β(K), u) Σ|a||b|] of the exact
-    [r = init + Σ a·b] of its [K] products, [√2 γ(β(2K), u)] in place of
-    [γ(β(K), u)] for a complex one, with its summed names whole on each device.
-    Here [γ(n, v) = n v / (1 - n v)], [β] is as {!Nx_kernel.section-bounds}
-    defines it, [u] is the accumulator's unit roundoff, and the [u|r|] term is
-    [0] without [init]. Over summed names cut across devices, [β(m) + t - 1]
+    The sum's accumulator is [dt]'s carrier ({!section-dtypes}). Integers wrap.
+    The products sum from [+0], in an order each kernel library states, never a
+    function of the order a pattern lists its names, and [init] is then added to
+    their sum, so that a large [init] costs the products none of their low bits.
+    An output of no products is [init]'s element as the accumulator holds it,
+    rounded once, or [+0] without [init]: no addition touches it. Barring
+    overflow and underflow, it is within [u|r| + (1 + u) γ(β(K)) Σ|a||b|] of the
+    exact [r = init + Σ a·b] of its [K] products, [√2 γ(β(2K))] in place of
+    [γ(β(K))] for a complex one, with its summed names whole on each device.
+    Here [β] is as {!Nx_kernel.section-bounds} defines it, and the [u|r|] term
+    is [0] without [init]. Over summed names cut across devices, [β(m) + t - 1]
     stands in place of [β(K)] and [β(2m) + t - 1] of [β(2K)], [m] the most
     products a window holds and [t] the windows holding products. With
     [~sum:true] (default [false]) over cut summed names, it is the devices'
@@ -2831,9 +2824,9 @@ val einsum :
     names, for each index of [p]'s result, at the operands' dtype, each [xi]
     read where its names take their indices, so that one that repeats a name
     reads its diagonal. It is a tree of {!contract}s of two operands, each
-    summing in the dtype's carrier, as {!contract} does, and leaving its value
-    there, so that the result rounds once. [sizes] is as {!contract}'s. A sum
-    in a wider dtype is the einsum of the operands cast into it.
+    leaving its value in the carrier, so that the result rounds once. [sizes] is
+    as {!contract}'s. A sum in a wider dtype is the einsum of the operands cast
+    into it.
 
     The summed names one operand alone holds are summed in it first, in the
     carrier. [~sum:true] (default [false]) applies to the last contraction
@@ -2860,10 +2853,9 @@ val einsum :
     let y = Nx.einsum mmv [ a; b; v ]
     ]}
 
-    Before rounding the result is within [γ(N, 2u) Σ |x1| ⋯ |xn|] of the exact
-    sum, where [N = Σ (K + 1)] over the contractions and the sums within one
-    operand, each summing [K] products or elements per element of its
-    result, and [γ] and [u] are as {!contract} states.
+    The result is within [γ(N, 2u) Σ |x1| ⋯ |xn|] of the exact sum, where
+    [N = Σ (K + 1)] over the contractions and the sums within one operand, each
+    summing [K] products or elements per element of its result.
 
     Raises [Invalid_argument] if [p] has more than 11 operands or other than
     [n]; the dtype is a boolean; an operand's rank is not the number of
@@ -2939,30 +2931,24 @@ val conv :
     alone.
 
     Each output sums its [K] products, one per tap and channel of its group,
-    from [+0], in the dtype's carrier, as {!contract} does; [init] (default
-    none), broadcast to the result's shape, is then added to that sum in
-    the carrier in one addition, as {!contract} adds its [init], and the
-    result rounds once: the float formats narrower than 32 bits sum at
-    [float32]. Integers wrap. Before rounding it is within
-    [u|r| + (1 + u) γ(β(K), u) Σ|x||w|] of the exact [r = init + Σ x·w],
-    the [u|r|] term [0] without [init], [γ], [β] and [u] as {!contract}
-    states, with [β(m) + t - 1] in
-    place of [β(K)] over channels cut across devices, [m] and [t] as
-    {!contract} states them. On one device it gives
-    the same bits on every run of the same computation ({!section-reductions}),
-    computing as follows:
-    - Unless a group has one input and one output channel,
-      [c' = c / groups], it is one {!contract} of [x]'s windows with [w],
-      from [init], batched over the groups:
-      an output's products are numbered [q · c' + i], [q] the tap's place
-      in C order of the taps' indices and [i] the channel among the [c']
-      its group reads, and summed as {!contract} sums them. [x] padded is a
-      copy of [x], or [x] itself where nothing pads it, and its windows a
-      view of it.
-    - With one of each, as a depthwise convolution has, it is one
-      reduction over [x]'s padded windows, never stored, of the products
-      numbered [q], the tap's place, summed as {!sum} does into the
-      carrier, to which [init] is then added.
+    from [+0] in the carrier, as {!contract} does; [init] (default none),
+    broadcast to the result's shape, is then added to that sum in the carrier in
+    one addition, as {!contract} adds its [init]. Integers wrap. It is within
+    [u|r| + (1 + u) γ(β(K)) Σ|x||w|] of the exact [r = init + Σ x·w], the [u|r|]
+    term [0] without [init], [β] as {!contract} states it, with [β(m) + t - 1]
+    in place of [β(K)] over channels cut across devices, [m] and [t] as
+    {!contract} states them. On one device it gives the same bits on every run
+    of the same computation ({!section-reductions}), computing as follows:
+    - Unless a group has one input and one output channel, [c' = c / groups], it
+      is one {!contract} of [x]'s windows with [w], from [init], batched over
+      the groups: an output's products are numbered [q · c' + i], [q] the tap's
+      place in C order of the taps' indices and [i] the channel among the [c']
+      its group reads, and summed as {!contract} sums them. [x] padded is a copy
+      of [x], or [x] itself where nothing pads it, and its windows a view of it.
+    - With one of each, as a depthwise convolution has, it is one reduction over
+      [x]'s padded windows, never stored, of the products numbered [q], the
+      tap's place, summed as {!sum} does into the carrier, to which [init] is
+      then added.
 
     Raises [Invalid_argument] if [x] has fewer than three axes; [w] has
     another rank; [stride], [padding] or [dilation] do not have [K] entries;
@@ -3075,15 +3061,14 @@ val kron : ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 
 val multi_dot : ('v, 's, 'd) t list -> ('v, 's, 'd) t
 (** [multi_dot [x1; …; xn]] is the matrix product [x1 x2 ⋯ xn] of [n >= 2]
-    operands. The middle ones are matrices; a 1-d [x1] is a row and a 1-d
-    [xn] a column, and the result drops their unit axis. It multiplies in
-    the order of fewest multiply-adds, an [m × k] by a [k × p] doing
-    [m k p]; of orders doing as many, the one that splits the chain earliest,
-    within each part too, so the order is a function of the shapes alone.
-    A count past [max_int] counts as [max_int], so orders past it tie.
-    Each product sums in the dtype's carrier, as {!contract} does, and
-    leaves its value there, so the result rounds once, within the bound
-    {!einsum} states for its tree.
+    operands. The middle ones are matrices; a 1-d [x1] is a row and a 1-d [xn] a
+    column, and the result drops their unit axis. It multiplies in the order of
+    fewest multiply-adds, an [m × k] by a [k × p] doing [m k p]; of orders doing
+    as many, the one that splits the chain earliest, within each part too, so
+    the order is a function of the shapes alone. A count past [max_int] counts
+    as [max_int], so orders past it tie. Each product leaves its value in the
+    carrier, so the result rounds once, within the bound {!einsum} states for
+    its tree.
 
     Raises [Invalid_argument] if [n < 2], an operand has another rank, or
     adjacent inner extents differ. *)
@@ -3226,11 +3211,10 @@ val attention :
     [w = (1 + u) (2η + ε) + (2b + ln tk) u + 5u/(1 - u)]. Here [M] is the
     element's [Σ p |v|] over the row's kept keys at their exact weights [p], at
     most its greatest [|v|], [ε] is the bound the kernels' library states for
-    attention's [lse] of [tk] keys, and [γ] is as {!contract} defines it. Where
-    the value product takes the weights rounded to [v]'s dtype, the bound adds
-    [g (u{_v} e{^w} M + 2{^-25} Σ |v|)], where
-    [g = (1 + u{_q}) (1 + γ(tk + 1, 2u))], [u{_v}] is [v]'s unit roundoff, and
-    the sum, for float16 alone, is over the kept keys whose exact weight is
+    attention's [lse] of [tk] keys. Where the value product takes the weights
+    rounded to [v]'s dtype, the bound adds [g (u{_v} e{^w} M + 2{^-25} Σ |v|)],
+    where [g = (1 + u{_q}) (1 + γ(tk + 1, 2u))], [u{_v}] is [v]'s unit roundoff,
+    and the sum, for float16 alone, is over the kept keys whose exact weight is
     below [2{^-14} e{^w}]. Without [score], [η] is
     [((1 + u)² (1 + γ(dk + 1, 2u)) - 1) a], about [(2dk + 4) u a], and [b] is at
     most [a], where [a] is the greatest [|scale| Σ |q k|] of a visible key. The
@@ -3738,11 +3722,10 @@ val rfft :
   ?norm:fft_norm ->
   (float, 's, 'd) t ->
   (Complex.t, 'c, 'd) t
-(** [rfft dt x] is the forward transform of the real [x] along [axes], the
-    last of them keeping bins [0] to [n/2] of its [n] points, the others
-    being redundant: one bin for [n = 0]. It computes at the wider of [x]'s
-    precision and [dt]'s, the formats narrower than 32 bits at [float32], and
-    rounds the scaled result once to [dt]. *)
+(** [rfft dt x] is the forward transform of the real [x] along [axes], the last
+    of them keeping bins [0] to [n/2] of its [n] points, the others being
+    redundant: one bin for [n = 0]. It computes at the higher precision of [x]'s
+    carrier and [dt]'s and rounds the scaled result once to [dt]. *)
 
 val irfft :
   (float, 'r) dtype ->
@@ -3804,23 +3787,21 @@ val dct :
 (** [dct x] is the discrete cosine transform of type [type_] (default
     [Type_2]) of [x] along each of [axes]: of [n] points [x[j]], type II is
     [y[k] = 2 Σ_j x[j] cos (πk(2j + 1) / 2n)], type I
-    [y[k] = x[0] + (-1)^k x[n-1] + 2 Σ_(0<j<n-1) x[j] cos (πjk / (n-1))],
-    type III [y[k] = x[0] + 2 Σ_(j>0) x[j] cos (πj(2k + 1) / 2n)] and type IV
-    [y[k] = 2 Σ_j x[j] cos (π(2j + 1)(2k + 1) / 4n)]. Under [Forward] it
-    divides by the transform's logical length, [2 (n - 1)] for type I and
-    [2n] otherwise, and under [Ortho] it is the orthonormal transform. A
-    copy of [x]'s shape and dtype. It computes the formats narrower than 32
-    bits at [float32] and rounds the result once.
+    [y[k] = x[0] + (-1)^k x[n-1] + 2 Σ_(0<j<n-1) x[j] cos (πjk / (n-1))], type
+    III [y[k] = x[0] + 2 Σ_(j>0) x[j] cos (πj(2k + 1) / 2n)] and type IV
+    [y[k] = 2 Σ_j x[j] cos (π(2j + 1)(2k + 1) / 4n)]. Under [Forward] it divides
+    by the transform's logical length, [2 (n - 1)] for type I and [2n]
+    otherwise, and under [Ortho] it is the orthonormal transform. A copy of
+    [x]'s shape and dtype.
 
     Along one axis it computes by one complex transform of [L] points of its
     set's kernel library. Barring overflow and underflow, the result [ŷ] before
     [norm]'s scaling is within [‖ŷ - y‖₂ <= a (ε + b) u √L ‖x‖₂] of the exact
-    [y], [u] the unit roundoff of the precision it computes in and [ε] the
-    constant the kernel library states for that transform: type I has
-    [L = 2 (n - 1)], [a = √2] and [b = 0]; type II [L = n], [a = 2], and [b = 8]
-    at float32 and [11] at float64, from its twiddles' angles, cosines and
-    sines; type III [L = 4n], [a = √2] and [b = 0]; type IV [L = 2n] and type
-    II's [a] and [b]. Along several axes the [ε + b] add and the [a √L]
+    [y], [ε] the constant the kernel library states for that transform: type I
+    has [L = 2 (n - 1)], [a = √2] and [b = 0]; type II [L = n], [a = 2], and
+    [b = 8] at float32 and [11] at float64, from its twiddles' angles, cosines
+    and sines; type III [L = 4n], [a = √2] and [b = 0]; type IV [L = 2n] and
+    type II's [a] and [b]. Along several axes the [ε + b] add and the [a √L]
     multiply. [norm]'s factor and [Ortho]'s end weights, [√2] and [1/√2], each
     add [3u] of what they scale, [‖x‖₂] being that of the weighted operand where
     [Ortho] weighs an end of [x], and a format narrower than 32 bits adds its
@@ -3930,12 +3911,12 @@ val stft :
   ?win:(float, 's, 'd) t ->
   (float, 's, 'd) t ->
   (Complex.t, 'c, 'd) t
-(** [stft dt ~window x] is the short-time transform of [x] along its last
-    axis: frames of [window] samples, one every [step] (default [window / 4],
-    at least [1]), each multiplied by [win] and transformed by {!rfft}.
-    [[…; n]] gives [[…; frames; window / 2 + 1]], time first, with
-    [frames = (n - window) / step + 1]; samples past the last whole frame are
-    dropped. [win] defaults to [hann (dtype x) window], and
+(** [stft dt ~window x] is the short-time transform of [x] along its last axis:
+    frames of [window] samples, one every [step] (default [window / 4], at least
+    [1]), each multiplied by [win] and transformed by {!rfft}. The products
+    round to [x]'s dtype. [[…; n]] gives [[…; frames; window / 2 + 1]], time
+    first, with [frames = (n - window) / step + 1]; samples past the last whole
+    frame are dropped. [win] defaults to [hann (dtype x) window], and
     [ones (dtype x) [| window |]] frames without a taper.
 
     Raises [Invalid_argument] if [x] is 0-d, [window] or [step] is below [1],
@@ -3952,10 +3933,11 @@ val istft :
 (** [istft dt ~window z] is the signal whose {!stft} under the same [window],
     [step] and [win] is [z]: each frame inverted by {!irfft}, multiplied by
     [win], summed back where it was taken, and divided by the sum of [win]'s
-    squares landing there. [[…; frames; window / 2 + 1]] gives
-    [[…; (frames - 1) step + window]], or [length] samples, cut or extended with
-    zeros. A sample every frame's [win] holds at zero carries nothing and is
-    [0.], as sample [0] is under the default taper.
+    squares landing there, each step rounded to [dt].
+    [[…; frames; window / 2 + 1]] gives [[…; (frames - 1) step + window]], or
+    [length] samples, cut or extended with zeros. A sample every frame's [win]
+    holds at zero carries nothing and is [0.], as sample [0] is under the
+    default taper.
 
     Raises [Invalid_argument] if [z] has fewer than two axes, [window] is below
     [1], [step] is outside [[1, window]], the last axis is not
@@ -4085,12 +4067,11 @@ val inverse_cdf : (float, 's, 'd) t -> (float, 's, 'd) t -> 'd int64_t
     interval [\[c{_i-1}, c{_i})] holds [t = p · c{_n-1}] rounded to [w]'s
     dtype, where [n] is [w]'s length, [c] is
     [cummax (where (greater_s w 0.) (cumsum w) (zeros_like w))] and
-    [c{_-1} = 0]. The result has [u]'s shape. A zero weight's interval is
-    empty, so it is never chosen. A point whose [t] is [c{_n-1}], as
-    [p = 1.]'s is, takes the last positive weight. Each [c{_i}] is within
-    [γ(n − 1) Σw] of the exact prefix sum, where [γ(k) = k ε / (1 − k ε)]
-    and [ε] is [w]'s unit roundoff. It costs a prefix sum and a running
-    maximum over [w], and a binary search per point.
+    [c{_-1} = 0]. The result has [u]'s shape. A zero weight's interval is empty,
+    so it is never chosen. A point whose [t] is [c{_n-1}], as [p = 1.]'s is,
+    takes the last positive weight. Each [c{_i}] is within [γ(n − 1) Σw] of the
+    exact prefix sum, with [w]'s own unit roundoff for [u]. It costs a prefix
+    sum and a running maximum over [w], and a binary search per point.
 
     Raises [Invalid_argument] if [w] or [u] is not 1-d, or if [w] is
     empty. Fails a {!check} with [Invalid_argument] naming the element if a
@@ -4190,19 +4171,16 @@ val quantile :
     statistics around [h = q (n - 1)], rounded once to float64, in the sort
     order: with [a] and [b] the elements at [floor h] and [floor h + 1] and [f]
     the fraction [h - floor h], it is [a + f (b - a)], and [(1 - f) a + f b]
-    where finite [a] and [b] lie too far apart for [b - a] to be finite. [f]
-    is rounded once to the precision the interpolation computes in, float64
-    for float64 and float32 for the other floats, which round the result once
-    into their dtype. The quantile is [a] exactly where [f], so rounded, is
-    zero or [a] equals [b]. Between finite [a] and [b] it is finite; an
-    infinity beside a finite statistic gives that infinity, and [-∞] beside
-    [+∞] gives NaN. To first order in that precision's unit roundoff [u], and
-    barring underflow, it is within [3u (|a| + |b|)] of [a + f (b - a)] at
-    float64 and within [4u (|a| + |b|)] at float32, [f] the float64
-    fraction. NaN sorts last, so it reaches the upper quantiles. One sort,
-    which keeps the least elements up to the greatest statistic read, serves
-    every probability, and the number of kernels does not grow with the
-    number of probabilities.
+    where finite [a] and [b] lie too far apart for [b - a] to be finite. [f] is
+    rounded once to the carrier. The quantile is [a] exactly where [f], so
+    rounded, is zero or [a] equals [b]. Between finite [a] and [b] it is finite;
+    an infinity beside a finite statistic gives that infinity, and [-∞] beside
+    [+∞] gives NaN. To first order in [u], and barring underflow, it is within
+    [3u (|a| + |b|)] of [a + f (b - a)] at float64 and within [4u (|a| + |b|)]
+    at float32, [f] the float64 fraction. NaN sorts last, so it reaches the
+    upper quantiles. One sort, which keeps the least elements up to the greatest
+    statistic read, serves every probability, and the number of kernels does not
+    grow with the number of probabilities.
 
     The median is [quantile [| 0.5 |]]. The quantiles of each group of elements,
     or of the elements a mask keeps, are [Nx_ragged.quantile] of the rows
@@ -4239,11 +4217,10 @@ val weighted_histogram :
   ((float, 's, 'd) t * (float, 's, 'd) t) list ->
   ('w, 'r, 'd) t
 (** [weighted_histogram ~weights dims] is {!histogram}[ dims]'s cells, each
-    holding the sum of its points' weights in [weights]' dtype. [weights]
-    has the coordinates' shape, one weight a point. Each cell sums its
-    points' weights in C order into [0], as {!scatter}'s [Add] does, so a
-    narrow float sums in float32 and rounds once. A cell no point lands in
-    is [+0].
+    holding the sum of its points' weights in [weights]' dtype. [weights] has
+    the coordinates' shape, one weight a point. Each cell sums its points'
+    weights in C order into [0], as {!scatter}'s [Add] does. A cell no point
+    lands in is [+0].
 
     Sums and counts by a cell index the caller holds, such as a group's id or
     the bin [⌊(x - lo) / w⌋] of bins of one width [w], are {!reduce_segments} of
@@ -4315,11 +4292,9 @@ val combine_patches :
     [+0]. With one geometry, the sum of [extract_patches x * y] is the sum of
     [x * combine_patches y].
 
-    The sums add from [+0] in an order the kernel library states, the
-    float formats narrower than 32 bits at [float32], rounded once. A float
-    sum keeps the bound of a {!sum} of its terms ({!section-reductions}).
-    Integers wrap.
-    Every dtype but booleans.
+    The sums add from [+0] in an order the kernel library states. A float sum
+    keeps the bound of a {!sum} of its terms ({!section-reductions}). Integers
+    wrap. Every dtype but booleans.
 
     Raises [Invalid_argument] as {!extract_patches} does on the geometry, if
     [output_size] does not have one entry per kernel axis or has a negative
@@ -4357,10 +4332,9 @@ val correlate :
     [kernel = [|1.; 10.; 100.; 1000.|]], [`Same] gives
     [[|2100.; 3210.; 4321.; 5432.; 6543.; 7654.; 765.|]].
 
-    Each value sums one product per element of [kernel], from [+0], in an
-    order fixed by the shapes, as {!sum} adds. The float formats narrower
-    than 32 bits multiply and sum at [float32] and round once. Integers wrap.
-    Every dtype but booleans.
+    Each value sums one product per element of [kernel], from [+0], in an order
+    fixed by the shapes, as {!sum} adds. Integers wrap. Every dtype but
+    booleans.
 
     The correlation coefficient of two samples is
     [dot a b / sqrt (dot a a * dot b b)], where [a] and [b] are their deviations
@@ -4379,13 +4353,12 @@ val correlate :
     clips into [[0, n]] for [n] rows, so a range may reach past either end of
     [x].
 
-    {!reduce_segments} and {!reduce_ranges} fold each segment's or range's
-    rows, in row order, by a {!combine}:
-    - [Add] sums from [+0], so a sum of [-0.] rows is [+0.]; the float formats
-      narrower than 32 bits sum at [float32] and round once, and integers
-      wrap. Every dtype but booleans.
-    - [Max] and [Min] keep each element's greatest or least across the rows
-      as {!maximum} orders them, or a NaN where one is, as {!max} does. Every
+    {!reduce_segments} and {!reduce_ranges} fold each segment's or range's rows,
+    in row order, by a {!combine}:
+    - [Add] sums from [+0], so a sum of [-0.] rows is [+0.]. Integers wrap.
+      Every dtype but booleans.
+    - [Max] and [Min] keep each element's greatest or least across the rows as
+      {!maximum} orders them, or a NaN where one is, as {!max} does. Every
       dtype.
     - [Set] keeps the last row.
 
@@ -4625,17 +4598,16 @@ val moments_ranges :
     make its mean NaN, and infinities of one sign make it that infinity. The
     variance is NaN where the mean is not finite.
 
-    It computes in the carrier ({!Nx_kernel.carrier}) and stores each result
-    as {!cast} does, so a NaN is [+0.] in [float4_e2m1fn] and a value past
-    the greatest saturates in [float8_e4m3fn] and [float4_e2m1fn]. Let [R] be
-    the rows' greatest less their least, [V] their variance, [u] the
-    carrier's unit roundoff and [D] the tree's depth bound. For
-    [2 ≤ k ≤ 1/u], to first order in [u] and barring underflow, the mean in
-    the carrier is within [7 D u R + u|μ|] of the exact one and the variance
-    within [(2 D + 5) u V + (7 D² - 3 D) u R √V]. The rounding into the dtype
-    adds its own. One row is exact, except that a [-0.] row's mean is [+0.].
-    Within that bound, finite rows have a finite mean and a variance that is
-    [+∞] only past the dtype's greatest value.
+    It computes in the carrier ({!section-dtypes}) and stores each result as
+    {!cast} does, so a NaN is [+0.] in [float4_e2m1fn] and a value past the
+    greatest saturates in [float8_e4m3fn] and [float4_e2m1fn]. Let [R] be the
+    rows' greatest less their least, [V] their variance and [D] the tree's depth
+    bound. For [2 ≤ k ≤ 1/u], to first order in [u] and barring underflow, the
+    mean in the carrier is within [7 D u R + u|μ|] of the exact one and the
+    variance within [(2 D + 5) u V + (7 D² - 3 D) u R √V]. The rounding into the
+    dtype adds its own. One row is exact, except that a [-0.] row's mean is
+    [+0.]. Within that bound, finite rows have a finite mean and a variance that
+    is [+∞] only past the dtype's greatest value.
 
     A derivative of a result, as rune takes one, is that of this computation,
     and over a range of finite rows depends on those rows alone. The
@@ -5251,8 +5223,8 @@ module Ptree : sig
       the sum in walk order, over each array [a] of the vector and [y]'s array
       [b] at its path, of [vdot (cast dt a) (cast dt b)] for floats and of the
       same over the real parts, then the imaginary parts, stored in [dt], for
-      complex arrays. The [0] it starts from lies whole on each device of the
-      placement of [x]'s first array in walk order.
+      complex arrays, each addition rounded to [dt]. The [0] it starts from lies
+      whole on each device of the placement of [x]'s first array in walk order.
 
       Raises [Invalid_argument] naming [Nx.Ptree.dot] if [x] holds no
       array. *)
@@ -5261,11 +5233,10 @@ module Ptree : sig
   (** [norm s dt x] is [x]'s Euclidean norm, [sqrt (dot s dt x x)] in exact
       arithmetic, computed so that no square overflows: each coordinate is
       divided by their greatest magnitude [m], and [m] multiplies the root of
-      the quotients' sum of squares. It computes in [dt]'s carrier, float32 for
-      a narrower float, and rounds once to [dt], so it is finite wherever the
-      norm is: [+∞] where a coordinate is infinite and none is NaN, NaN where
-      one is NaN, [0] of no coordinate. Its constants lie as {!dot}'s [0]
-      does.
+      the quotients' sum of squares. It computes in [dt]'s carrier, so it is
+      finite wherever the norm is: [+∞] where a coordinate is infinite and none
+      is NaN, NaN where one is NaN, [0] of no coordinate. Its constants lie as
+      {!dot}'s [0] does.
 
       Raises [Invalid_argument] naming [Nx.Ptree.norm] if [x] holds no
       array. *)
@@ -5609,9 +5580,8 @@ module Rng : sig
       cuts an axis the draw's shape lacks, and where a device of [p] does not
       hold [key], naming the {!place} to write. A sampler with array parameters
       draws where they lie, reading [key] beside them as an operation reads its
-      operands ({!Nx.section-routing}). Float draws compute at float64 for
-      float64 and at float32 for the other floats, and round once to their
-      dtype.
+      operands ({!Nx.section-routing}). Float draws compute in the carrier
+      ({!Nx.section-dtypes}).
 
       A batch of keys broadcasts with a sampler's array parameters, as an
       operation's operands broadcast, and the shape a sampler takes as an
@@ -5684,8 +5654,8 @@ module Rng : sig
     ?key:host key -> (float, 's) dtype -> int array -> (float, 's, host) t
   (** [normal dt shape] is standard normal draws, by the Box-Muller transform:
       draws [2q] and [2q + 1] in C order are the cosine's and the sine's of one
-      transform, of the {!uniform} draws [2q] and [2q + 1] at the compute dtype,
-      the first raised to the least positive such draw, so that every draw is
+      transform, of the {!uniform} draws [2q] and [2q + 1] in the carrier, the
+      first raised to the least positive such draw, so that every draw is
       finite.
 
       Raises [Invalid_argument] if an extent is negative. *)
@@ -5701,9 +5671,9 @@ module Rng : sig
   val exponential :
     ?key:host key -> (float, 's) dtype -> int array -> (float, 's, host) t
   (** [exponential dt shape] is exponential draws of rate 1, by inverting the
-      distribution at [1 - u]: draw [j] is [-log (1 - u)], [u] {!uniform}'s
-      draw [j] from the same key at the compute dtype. So a draw is finite,
-      and never negative.
+      distribution at [1 - u]: draw [j] is [-log (1 - u)], [u] {!uniform}'s draw
+      [j] from the same key in the carrier. So a draw is finite, and never
+      negative.
 
       Raises [Invalid_argument] if an extent is negative. *)
 
@@ -5840,17 +5810,16 @@ module Rng : sig
       come in either order, an infinite one leaves its side open, and equal
       ones give the bound. Draw [j] in C order is the [x] with
       [Φ(x) = (1 - u) Φ(lower) + u Φ(upper)], [Φ] the normal distribution
-      function ({!ndtr}), and [u] {!uniform}'s draw [j] from the same key at
-      float64 for float64 and at float32 otherwise, floored at its least
-      positive value. It inverts the smaller of the masses below and above
-      [x], held as logarithms in the tails, so that bounds far out on one side
-      keep their digits, and its cost does not depend on the interval's mass.
-      A draw lies in the interval, and within 2 ulps at float32, or 3 at
-      float64, of a value within [6ε] of the exact solution rounded to the
-      dtype ({!Nx.section-transcendental}), [ε] being [2{^-23}] at float32
-      and [2{^-52}] at float64, however far out the bounds lie. The masses at each
-      bound are computed once per element of the bound as given, so a scalar
-      bound costs one.
+      function ({!ndtr}), and [u] {!uniform}'s draw [j] from the same key in the
+      carrier, floored at its least positive value. It inverts the smaller of
+      the masses below and above [x], held as logarithms in the tails, so that
+      bounds far out on one side keep their digits, and its cost does not depend
+      on the interval's mass. A draw lies in the interval, and within 2 ulps at
+      float32, or 3 at float64, of a value within [6ε] of the exact solution
+      rounded to the dtype ({!Nx.section-transcendental}), [ε] being [2{^-23}]
+      at float32 and [2{^-52}] at float64, however far out the bounds lie. The
+      masses at each bound are computed once per element of the bound as given,
+      so a scalar bound costs one.
 
       Raises [Invalid_argument] if the shapes do not broadcast or an element of
       [lower] or [upper] is NaN. *)
@@ -5877,13 +5846,13 @@ module Rng : sig
       with a batch of keys, without [axis]; broadcast [logits] for several
       draws of one row.
 
-      It is the {!argmax} of the logits plus Gumbel noise [-log e], computed at
-      float64 for float64 and float32 for the other floats, [e] an exponential
-      draw formed from [b] random bits, 53 at float64 and 32 otherwise, that
-      keeps its relative precision near 0. The noise is bounded, so a category
-      whose logit lies more than [(b + 1) ln 2 + ln ((b + 1) ln 2)] below its
-      row's largest, about 26 at float32 and 41 at float64, is never drawn:
-      its probability is below [e{^-26}] or [e{^-41}].
+      It is the {!argmax} of the logits plus Gumbel noise [-log e], computed in
+      the carrier, [e] an exponential draw formed from [b] random bits, 53 at
+      float64 and 32 otherwise, that keeps its relative precision near 0. The
+      noise is bounded, so a category whose logit lies more than
+      [(b + 1) ln 2 + ln ((b + 1) ln 2)] below its row's largest, about 26 at
+      float32 and 41 at float64, is never drawn: its probability is below
+      [e{^-26}] or [e{^-41}].
 
       Raises [Invalid_argument] if [axis] is not an axis of [logits] or has no
       element, or if a row's largest logit is not finite: [+inf], NaN, or a row
@@ -6121,12 +6090,12 @@ end
 
     {b Bounds.} Over [t] windows holding terms, at most [m] each, and barring
     overflow and underflow, a float sum is within [γ(β(m) + t - 1) Σ|x|] of the
-    exact sum, [γ] and [β] as {!Nx_kernel.section-bounds} defines them, and a
-    {!logsumexp} within [ε + ε{_t}], [ε] the largest bound the kernels' library
-    states for the logsumexp of a window's terms and [ε{_t}] its bound for one
-    of [t] terms. A product, {!cumsum} and {!cumprod} keep their bounds on one
-    device ({!section-reductions}). A {!mean} is such a sum divided by [n], and
-    a {!logmeanexp} such a {!logsumexp} less [log n], [n] the terms of all the
+    exact sum, [β] as {!Nx_kernel.section-bounds} defines it, and a {!logsumexp}
+    within [ε + ε{_t}], [ε] the largest bound the kernels' library states for
+    the logsumexp of a window's terms and [ε{_t}] its bound for one of [t]
+    terms. A product, {!cumsum} and {!cumprod} keep their bounds on one device
+    ({!section-reductions}). A {!mean} is such a sum divided by [n], and a
+    {!logmeanexp} such a {!logsumexp} less [log n], [n] the terms of all the
     windows. Other functions state theirs in [m] and [t].
 
     {b Memory.} Closing partials, each device computes its share of the result
@@ -6212,8 +6181,8 @@ end
     linear in its sums does.
 
     Closed, a sum of [t] terms is within {!contract}'s bound plus
-    [γ(t, u) Σ|term|], [u] the result dtype's unit roundoff: each term rounds
-    once into the dtype, then [t - 1] additions do (Higham,
+    [γ(t, u) Σ|term|], here with [u] the result dtype's own unit roundoff: each
+    term rounds once into the dtype, then [t - 1] additions do (Higham,
     {e Accuracy and Stability of Numerical Algorithms}, §4.2 and Lemma 3.3).
     Where the dtype is the accumulator's, the terms round nothing, the bound is
     [γ(t - 1, u) Σ|term|], and the sum of a product without [init] closes to the
@@ -6551,8 +6520,8 @@ module Prim : sig
         (** A check's data: values whose elements at one index its failure
             receives, in order. *)
 
-  (** What a loop's reduction makes of one output of its program. It computes
-      in the output's carrier ({!Nx_kernel.carrier}). *)
+  (** What a loop's reduction makes of one output of its program. It computes in
+      the output's carrier ({!section-dtypes}). *)
   type ('d, _) reduction =
     | Monoid :
         Nx_kernel.monoid * int * ('v, 's) dtype
@@ -6761,18 +6730,17 @@ module Prim : sig
         -> 'r t
         (** The reduction of [prog]'s output over the indices along [axis] up to
             each index's, inclusive, as {!Nx_kernel.S.scan} says: a running
-            [Moments] is the running mean and variance, a running variance
-            being [+∞] or NaN where the squared deviations of the terms up to
-            it overflow, barring which {!Nx_kernel.section-scans}' bounds
-            hold. Its results have [layout]'s shape and are C-contiguous. On
-            one device, or along an axis no device cuts, the scan of a prefix of the axis is the
-            prefix of the scan, bit for bit. [prog] reads
-            coordinates as a map's. With [Some c], of a [Sum], [Prod], [Max]
-            or [Min], each slice continues from its element of [c], [S.scan]'s
-            carry, of the results' shape but extent [1] along [axis] and of
-            the output's carrier ({!Nx_kernel.carrier}). [at] is refused as
-            a reduction's is, and so is a carry that does not lie at
-            [Some p]. *)
+            [Moments] is the running mean and variance, a running variance being
+            [+∞] or NaN where the squared deviations of the terms up to it
+            overflow, barring which {!Nx_kernel.section-scans}' bounds hold. Its
+            results have [layout]'s shape and are C-contiguous. On one device,
+            or along an axis no device cuts, the scan of a prefix of the axis is
+            the prefix of the scan, bit for bit. [prog] reads coordinates as a
+            map's. With [Some c], of a [Sum], [Prod], [Max] or [Min], each slice
+            continues from its element of [c], [S.scan]'s carry, of the results'
+            shape but extent [1] along [axis] and of the output's carrier
+            ({!section-dtypes}). [at] is refused as a reduction's is, and so is
+            a carry that does not lie at [Some p]. *)
     | Gather : {
         axis : int;
         idx : (int64, Dtype.int64_elt, 'd) nx;
