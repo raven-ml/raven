@@ -67,11 +67,13 @@ static void outer_units(int64_t lo, int64_t hi, int worker, void *ctx) {
 
 /* Copies operand [o] of [r] into scratch (nx_cpu_take) of the dtype [dt],
    cast where it is not [src]'s, where its runs lie in C order, groups [gs]
-   in turn, skipping runs it steps 0 along but the contracted ones, and
-   lays [r] out over it in [x]: 0 if the scratch could not be allocated.
-   The copies hold the operand's elements, O(a + b) for a and b. A scaled
-   operand is never copied: its contraction reads it along spans
-   (nx_gemm_spanned). */
+   in turn, skipping runs it steps 0 along but the contracted ones of
+   several elements, which must merge in a and b alike, and lays [r] out
+   over it in [x]: 0 if the scratch could not be allocated. A contraction
+   without a pair still has a contracted run, of one element, beside as
+   many as NX_MAX_RANK others. The copies hold the operand's elements,
+   O(a + b) for a and b. A scaled operand is never copied: its contraction
+   reads it along spans (nx_gemm_spanned). */
 int nx_gemm_stage_runs(nx_contract_runs *r, int o, const int *gs, int dt,
                        const nx_array *src, nx_array *x) {
   nx_loop l = {.first = {0, r->offset[o]}};
@@ -80,7 +82,8 @@ int nx_gemm_stage_runs(nx_contract_runs *r, int o, const int *gs, int dt,
   for (int t = 0; t < 3; t++) {
     int g = gs[t];
     for (int k = 0; k < r->runs[g]; k++) {
-      if (r->stride[o][g][k] == 0 && g != CON) continue;
+      if (r->stride[o][g][k] == 0 && (g != CON || r->extent[g][k] == 1))
+        continue;
       l.extent[rank] = r->extent[g][k];
       l.step[1][rank] = r->stride[o][g][k];
       at[rank++] = &r->stride[o][g][k];
