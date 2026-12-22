@@ -475,6 +475,9 @@ module Make () : S = struct
   (* [d, a, b]: in each 64 bits, the product of the low 32 of [a] and [b]. *)
   let vpmuludq = on_vectors ~commutes:true (vex "vpmuludq" 0xf4)
 
+  (* The same, of signed integers. *)
+  let vpmuldq = on_vectors ~commutes:true (vex ~map:m0f38 "vpmuldq" 0x28)
+
   (* The compares of 64-bit integers came later, in another map. *)
   let vpcmpeq =
     ints ~commutes:true "vpcmpeq" [ (8, 0x74); (16, 0x75); (32, 0x76) ]
@@ -670,7 +673,7 @@ module Make () : S = struct
         all [ vcvtdq2ps; vcvtdq2pd; vcvttps2dq; vcvttpd2dq ];
         all [ vpadd; vpsub; vpcmpeq; vpcmpgt ];
         all [ vpmins; vpmaxs; vpminu; vpmaxu ];
-        all [ vpmullw; vpmulld; vpmuludq; vpand; vpandn; vpor; vpxor ];
+        all [ vpmullw; vpmulld; vpmuludq; vpmuldq; vpand; vpandn; vpor; vpxor ];
         all [ vpsll_imm; vpsrl_imm; vpsra_imm; vpsllv; vpsrlv; vpsrav ];
         all [ vblendvps; vpblendvb ];
         all [ vpmovsx; vpmovzx ];
@@ -1924,12 +1927,14 @@ module Make () : S = struct
     let crossed x a b =
       if fits 32 x then [] else [ on vpmuludq [ high a; b ] ]
     in
-    let low = on vpmuludq [ a; b ] in
-    match crossed x a b @ crossed y b a with
-    | [] -> low
-    | c :: rest ->
-        let sum = List.fold_left (fun s c -> wide vpadd [ s; c ]) c rest in
-        wide vpadd [ low; wide vpsll_imm [ sum; imm 32 ] ]
+    if fits_signed 32 x && fits_signed 32 y then on vpmuldq [ a; b ]
+    else
+      let low = on vpmuludq [ a; b ] in
+      match crossed x a b @ crossed y b a with
+      | [] -> low
+      | c :: rest ->
+          let sum = List.fold_left (fun s c -> wide vpadd [ s; c ]) c rest in
+          wide vpadd [ low; wide vpsll_imm [ sum; imm 32 ] ]
 
   (* [u], a float or lanes, where an instruction computes all of it. A load may
      be made anew from an address that [is_settled], which the kernel stores at

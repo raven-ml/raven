@@ -48,10 +48,15 @@ let integer u =
 let imm64 v = cconst Int64 (`Int (Bigint.of_int64 v))
 let imm n = imm64 (Int64.of_int n)
 
-let fits w x =
+let within least most x =
   let z v = Dtype.Value.to_z v in
-  Bigint.leq Bigint.zero (z (vmin x))
-  && Bigint.lt (z (vmax x)) (Bigint.shift_left Bigint.one w)
+  Bigint.leq least (z (vmin x)) && Bigint.lt (z (vmax x)) most
+
+let fits w x = within Bigint.zero (Bigint.shift_left Bigint.one w) x
+
+let fits_signed w x =
+  let beyond = Bigint.shift_left Bigint.one (w - 1) in
+  within (Bigint.neg beyond) beyond x
 
 (* Addresses *)
 

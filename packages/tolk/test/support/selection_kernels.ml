@@ -358,6 +358,20 @@ let product_of_low ~both dt =
     | [ x; y ] -> Ops.mul (low 32 x) (if both then low 32 y else y)
     | _ -> assert false)
 
+(* The product, of 64 bits, of two integers of 32, or of one and a constant. *)
+let long_product by dt =
+  let wide = if Dtype.is_unsigned dt then Dtype.Uint64 else Int64 in
+  let product x y = Ops.mul (Ops.cast x wide) y in
+  match by with
+  | None ->
+      computation ~named:" in 64 bits" Mul [ dt; dt ] (function
+        | [ x; y ] -> product x (Ops.cast y wide)
+        | _ -> assert false)
+  | Some n ->
+      let named = Printf.sprintf " by %d in 64 bits" n in
+      computation ~named Mul [ dt ] (fun xs ->
+          product (List.hd xs) (Ops.int ~dtype:wide n))
+
 (* [a * b + c] with the opposite of each operand in [signs]. *)
 let negated_operands signs dt =
   let opposite negated x = if negated then Ops.alu x Neg [] else x in
@@ -506,6 +520,9 @@ let computations =
       List.concat_map
         (fun both -> on wide (product_of_low ~both))
         [ true; false ];
+      List.concat_map
+        (fun by -> on Dtype.[ Int32; Uint32 ] (long_product by))
+        [ None; Some 0x51eb851f ];
       on floats (fun dt -> bitcast (bits_of dt) dt);
       on floats (fun dt -> bitcast dt (bits_of dt));
     ]

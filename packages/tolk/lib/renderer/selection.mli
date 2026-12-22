@@ -58,6 +58,9 @@ val imm : int -> Ops.t
 val fits : int -> Ops.t -> bool
 (** [fits w x] is [true] iff the integer [x] has no bits but its low [w]. *)
 
+val fits_signed : int -> Ops.t -> bool
+(** [fits_signed w x] is [true] iff [x] is a signed integer of [w] bits. *)
+
 (** {1:addresses Addresses} *)
 
 val in_memory : Ops.t -> bool

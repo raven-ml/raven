@@ -473,8 +473,11 @@ module Make () : S = struct
   let ushl = ints "ushl" 0x6e204400
 
   (* The products, of 64 bits, of two 32-bit integers each. *)
-  let umull =
-    row "umull" 0x2ea0c000 (V (full 64, rd) :: vectors (half 32) [ rn; rm ])
+  let long_product mnemonic word =
+    row mnemonic word (V (full 64, rd) :: vectors (half 32) [ rn; rm ])
+
+  let umull = long_product "umull" 0x2ea0c000
+  let smull = long_product "smull" 0x0ea0c000
 
   let bitwise ?tied mnemonic word =
     row ?tied mnemonic word (vectors (full 8) [ rd; rn; rm ])
@@ -579,7 +582,7 @@ module Make () : S = struct
         all [ vadd; vsub; vneg; vmul; mla; smin; umin; smax; umax ];
         all [ cmeq; cmtst; cmgt; cmhi ];
         all [ sshl; ushl; shl; sshr; ushr; sxtl; sxtl2; uxtl; uxtl2 ];
-        [ movi; umull; vand; vorr; veor; bsl ];
+        [ movi; umull; smull; vand; vorr; veor; bsl ];
         all [ dup_of_gpr; dup; ins_of_gpr; ins_of_lane; umov ];
         all [ zip1; zip2; uzp1; uzp2 ];
         [ ext ];
@@ -1384,7 +1387,8 @@ module Make () : S = struct
     let on family srcs = ins dt (of_width 32 family) srcs in
     let a = vector 2 x and b = vector 2 y in
     let low v = on uzp1 [ v; v ] and high v = on uzp2 [ v; v ] in
-    let has_high v = not (fits 32 v) in
+    let signed = fits_signed 32 x && fits_signed 32 y in
+    let has_high v = not (signed || fits 32 v) in
     let crossed =
       match (has_high x, has_high y) with
       | false, false -> None
@@ -1392,7 +1396,8 @@ module Make () : S = struct
       | false, true -> Some (on vmul [ low a; high b ])
       | true, true -> Some (on mla [ on vmul [ high a; low b ]; low a; high b ])
     in
-    let product = ins dt umull [ low a; low b ] in
+    let row = if signed then smull else umull in
+    let product = ins dt row [ low a; low b ] in
     let add_crossed c =
       let c = on zip1 [ constant 64 2 0L; c ] in
       ins dt (of_width 64 vadd) [ product; c ]
