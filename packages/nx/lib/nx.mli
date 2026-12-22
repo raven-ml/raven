@@ -18,28 +18,12 @@
     placement with an [_at] form, or at another value's placement with a [_like]
     form ({!section-creation}).
 
-    An operation computes where its operands lie. {!place} moves a value,
-    and an operation whose operands do not lie together raises, naming the
-    {!place} to write ({!section-routing}). Between devices an operation
-    moves only bytes that no placement of its operands could have put where
-    its result lies: the partial results of a reduction, a contraction, a
-    scan, a gather or a scatter along a cut axis, or of an attention over
-    cut keys, and the parts of the result they close into, which exist
-    only once it computes; and, on
-    a set of devices of several architectures, each window that devices of
-    several of them hold, which the devices of one compute and copy to the
-    others ({!section-reductions}, {!section-routing}). It also moves a
-    gather's or a scatter's positions that it cannot read where they lie,
-    so that the values they index keep their cuts, though a {!place} could
-    have put them there ({!section-routing}). A check, passing or not,
-    takes one element of each datum, the element at the first false flag
-    where one is false, by a reduction of its flags and gathers of the
-    datum, whose partial results move as above where the flags or the
-    datum are cut. It moves that element to the device that checks, the
-    first that holds a flag, where it lies elsewhere
-    ({!section-waiting}). A contraction asked for its
-    sum moves nothing: its result is the devices' terms, which {!place}
-    closes ({!section-contraction}). *)
+    An operation computes where its operands lie. {!place} moves a value, and an
+    operation whose operands do not lie together raises, naming the {!place} to
+    write. Between devices an operation moves only what {!section-moves} lists:
+    bytes that no placement of its operands could have put where its result
+    lies, a gather's or a scatter's positions, and the element a check reports.
+*)
 
 (** {1:values Values}
 
@@ -262,7 +246,7 @@ module Placement : sig
       order it lists them, the first major; term [0] is its {e first}. A product
       asked for its sum lists the mesh axes that cut its summed axis as the cut
       lists them. {!place} closes a sum, and a contraction asked for its sum
-      over a summed axis cut across devices gives one ({!section-contraction}).
+      over a summed axis cut across devices gives one ({!section-sums}).
       [partial m [] cuts] is [mesh m cuts].
 
       Raises [Invalid_argument] as {!mesh} does, and for a name in [sums]
@@ -424,111 +408,6 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     Raises [Invalid_argument] if [ds] is empty or repeats a device, or if
     [kernels] does not compute on one of [ds]. *)
 
-(** {2:routing Routing}
-
-    Each device computes its window of an operation's result from the windows of
-    the operands it holds. So a result whose bits {!Nx_kernel} fixes, an
-    integer, a boolean, an extreme, a position, a movement's, a gather's or a
-    map of kinds {!Nx_kernel.Prog} defines exactly, has the bits one device
-    gives, wherever its operands lie, a NaN's sign and payload aside. A float or
-    complex result may round otherwise, within the bound its function states: a
-    reduction or a scan over a cut axis ({!section-reductions}), a {!scatter}'s
-    [Add] or an {!val-attention}, and a contraction cut along any axis, whose
-    association follows its extents ({!section-contraction}). Where some
-    device's windows hold elements, a device whose windows of the results hold
-    none computes nothing. The result lies at the union of the operands' cuts,
-    joined in operand order, or, where that order cannot read an operand where
-    it lies, with a gather's or a scatter's positions last. A cut of an axis
-    that becomes a result axis cuts that axis over the same devices. A cut of an
-    axis read whole cuts nothing. A cut of an axis that a reduction or a
-    contraction sums makes the devices compute by partials where every operand
-    holding the axis is cut alike, and cuts nothing in the result; so does one
-    of the axis a gather reads at positions, and one of the axis along which a
-    scatter reads its positions and updates, but where the partials, stacked
-    along a new axis, would pass {!Nx_array.Layout.max_rank} axes: a gather
-    whose result has that many axes, or a [complex128] one of one fewer, and a
-    scatter into one of that many read the axis whole. One along a scan's axis
-    stays in it, and so does one along the axis a scatter writes at positions,
-    each device writing the updates that land in its window. A product asked for
-    its sum leaves the result a sum over the devices that cut the axis instead
-    ({!section-contraction}). An operand whole on every device is read by a view
-    of each device's window.
-
-    On a set whose devices are of several architectures ({!Rig.arch}), such as a
-    GPU beside a software device under a compiler, each step that computes
-    windows held by several devices, an operation's results, its partials or a
-    part of its closing, computes each such window on the devices of the
-    architecture of the first device in the placement's order that holds it, and
-    copies it to the others. Each element of a value whole on each device, or of
-    a window repeated along a mesh's axis, so holds equal bits on every device
-    that holds it. A closing cuts its result into parts across the devices, so a
-    whole value's elements may come from devices of several architectures.
-
-    An operation raises [Invalid_argument] where two operands cut one result
-    axis over different devices or tiles, where a device needs a window of an
-    operand it does not hold, and where operands lie alone on two devices or on
-    two sets. The message names the function, the operand, numbered from [0],
-    the positional arguments before the labelled ones, where it lies, where it
-    is read, and the {!place} that puts it there, writing the set as [s], a
-    device by its name, a mesh's axes as ["g0"], ["g1"], … in the read
-    placement's order, and the operands as [x], [y], [z], then [x3], [x4], …:
-
-    {v
-    Nx.matmul: operand 1 lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
-    at split ~axis:0 [CUDA:0; CUDA:1]; Nx.place (Placement.split ~axis:0 s) y
-    v}
-
-    A value given twice may go by the number, or the name, of its first place.
-
-    A function that computes by several operations over values it derives from
-    its arguments, as {!reduce_ranges} does by gathers and maps of its rows and
-    bounds, raises in their place where one of them refuses an operand derived
-    from an argument: the message names the function, the argument as its
-    documentation names it, where it lies, and the call of the argument's
-    placing function, {!place} for a value, that reads the operand where the
-    operation needs it, the placement moved back through each operation between
-    them ({!composite}). An argument that the remedy leaves where it lies is
-    passed over for the next. Over [lo] and [x] split along their rows and
-    columns over the same devices:
-
-    {v
-    Nx.reduce_ranges: x lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
-    at on [CUDA:0; CUDA:1]; Nx.place (Placement.on s) x
-    v}
-
-    An operation linear in its operands that are sums ({!Placement.partial}),
-    over the same groups, keeps them sums, each device computing on its terms:
-    {!add}, {!sub} and {!where} by a condition that is no sum, a value that is
-    none joining on each group's first device, [-0] or [+0] standing in for it
-    elsewhere; {!neg}; {!mul} and a float {!div} by a value that is none; a cast
-    between floats or between complex numbers; {!sum} and a float {!mean} along
-    uncut axes; movements, {!copy} and {!take}; and the products
-    ({!section-contraction}). A value made at a sum holds its elements on each
-    group's first device. Any other operation raises, naming the {!place} that
-    closes the operand:
-
-    {v
-    Nx.exp: operand 0 lies at partial [CUDA:0; CUDA:1], a sum the operation
-    does not keep; Nx.place (Placement.on s) x
-    v}
-
-    Closing a kept result equals closing first within the roundings each
-    term passes, but where a term overflows that the sum would not, where
-    terms that are zeros of both signs are negated or scaled, which may
-    change a zero's sign, and where terms are scaled by an infinity or
-    divided by zero, which may give a NaN where closing first gives an
-    infinity.
-
-    Where neither order reads a gather's or a scatter's positions where
-    they lie, the result lies where the other operands put it, and the
-    positions move to where its devices read them before they compute.
-    Each device receives the positions its window reads that it lacks,
-    [8] bytes each, and a position the operation broadcasts moves once. No
-    other operand moves.
-
-    A traced operation raises it as eager execution would
-    ({!Prim.results}). *)
-
 val place : 'e Placement.t -> ('v, 's, 'd) t -> ('v, 's, 'e) t
 (** [place p x] is [x]'s elements at [p]. Each device of [p] holds its window
     over [x]'s own memory where [x] already lies there, or where the host
@@ -576,12 +455,12 @@ val beside : ('v, 's, 'd) t -> 'd Placement.t
     along axis [0], [arange_at (placement x) float32 0 3 1] is split along its
     only axis, which [add x] reads along axis [1], and raises. *)
 
-(** {3:composites Functions of several operations}
+(** {2:composites Functions of several operations}
 
     A library that computes a function by several operations, as
     [Nx_quant.apply_experts] does, names the function's arguments in its
-    refusals as nx's own functions do ({!section-routing}) by running its
-    body under {!composite}. *)
+    refusals as nx's own functions do ({!section-refusals}) by running its body
+    under {!composite}. *)
 
 (** The type for a composite's argument. *)
 type 'd arg =
@@ -594,22 +473,21 @@ type 'd arg =
           ["Nx_quant.place"]. *)
 
 val composite : by:string -> 'd arg list -> (unit -> 'a) -> 'a
-(** [composite ~by args f] is [f ()], the body of the operation [by] over
-    its arguments [args], each named as the caller's interface names it.
-    An operation [f] calls that refuses an operand derived from an
-    argument, by movements or any other operations, raises as
-    {!section-routing} states but naming [by], the argument, where it lies
-    (the part's placement, for a structure), and the call of the argument's
-    placing function that reads the operand where the operation needs it:
-    the first argument, in operand order, that the remedy places elsewhere
-    than it lies, of the outermost such call around [f]. An operand derived
-    from none keeps the operation's own message. Each operation inside [f]
-    notes its operands, holding no value alive; on another domain than the
-    one [f] started on, nothing is noted. Where every argument lies whole
-    at one placement, none cut across devices and none a sum, no operation
-    over values derived from them alone refuses one, and [composite] is
-    [f ()], noting nothing and allocating nothing beyond what [f ()]
-    does. *)
+(** [composite ~by args f] is [f ()], the body of the operation [by] over its
+    arguments [args], each named as the caller's interface names it. An
+    operation [f] calls that refuses an operand derived from an argument, by
+    movements or any other operations, raises as {!section-refusals} states but
+    naming [by], the argument, where it lies (the part's placement, for a
+    structure), and the call of the argument's placing function that reads the
+    operand where the operation needs it: the first argument, in operand order,
+    that the remedy places elsewhere than it lies, of the outermost such call
+    around [f]. An operand derived from none keeps the operation's own message.
+    Each operation inside [f] notes its operands, holding no value alive; on
+    another domain than the one [f] started on, nothing is noted. Where every
+    argument lies whole at one placement, none cut across devices and none a
+    sum, no operation over values derived from them alone refuses one, and
+    [composite] is [f ()], noting nothing and allocating nothing beyond what
+    [f ()] does. *)
 
 (** {1:creation Creation}
 
@@ -2467,65 +2345,18 @@ val where : 'd bool_t -> ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     one device it gives the same bits on every run of the same computation, for
     the same values, shapes, dtypes, placement and devices ({!Nx_kernel}); on
     nx.cpu ({!Nx_cpu.section-sums}) its order of association depends on the
-    shape alone. Over axes cut across devices, each device reduces the part its
-    window holds, and only partial results move instead of [x]'s elements: one
-    per output and window holding terms; for {!argmax} and {!argmin}, each
-    device's extreme and its position. Each device computes its share of the
-    result piece by piece, each piece of at most 256 KiB of the partials of
-    every device, its own included, but in one piece where the result is
-    narrower than a byte and the host does not address the device's memory. It
-    combines a piece's partials one at a time, in C order of the windows' first
-    indices, each with the combination of those before it, and a {!logsumexp}'s
-    at once by the kernels. The partials of {!var} and {!std} are the mean,
-    whole, and two sums of deviations. Beside its operand, a device so holds at
-    most the larger of its partials and the result, its share of the result, and
-    at a time a piece's partials, at most 256 KiB but where one element's are
-    more or the share is one piece, and [m] of the piece's results of at most
-    [256 / N] KiB each, [N] the windows holding terms: [m = 2] for {!argmax},
-    {!argmin}, {!var} and {!std}, which finish a piece by a second map, and
-    [m = 1] for the others. A contraction over cut summed axes, a {!scatter} of
-    updates cut along its axis and an {!val-attention} over cut keys hold so
-    too, with [m = 2] for a contraction with [init], a {!scatter}'s [Add] and an
-    attention, whose partials are its output and its logsumexp. A {!scatter}'s
-    [Set] holds a flag per element of its partials beside them. {!Prim.eval} of
-    a [Reduce] of several reductions holds the partials of all at once. So a
-    {!sum}, {!prod}, {!max} or {!min} computed in pieces, whose reduced axes are
-    cut into [N] windows, each holding terms and partials of [r] bytes, and
-    whose result of [r] bytes is whole on every device, holds on each device,
-    beside its operand, at most [r + r ⌈e / N⌉ / e] bytes and [256 (1 + 1 / N)]
-    KiB more, [e] the extent of the result's first axis of at least [N]
-    elements. Where the result has no such axis, it holds at most [2r] bytes and
-    [256 (1 + 1 / N)] KiB more. Integer and boolean reductions, extremes and
-    their positions keep the bits they have on one device. A float or complex
-    {!sum}, {!prod}, {!mean}, {!var}, {!std}, {!logsumexp} or {!logmeanexp} over
-    cut axes has the kernels' association over each window's terms and, over the
-    partials, their combination in turn, the kernels' association for
-    {!logsumexp} and {!logmeanexp}. It may differ from the result on one device
-    within the bounds below, and is the same on every run for a given placement
-    and set of devices. Barring overflow and underflow, a float sum of [n] terms
-    is within [γ(β(n)) Σ|x|] of the exact sum on one device, [γ] and [β] as
-    {!Nx_kernel.section-bounds} defines them, and within [γ(β(m) + t - 1) Σ|x|]
-    over cut axes, [m] the most terms a window holds and [t] the windows holding
-    terms. A float product is within a relative [γ(n - 1)], a complex one within
-    a normwise relative [γ(2n - 2)], on one device as over cut axes. A {!mean}
-    is such a sum divided by [n]. {!var} and {!std} are within the bound {!var}
-    states. A {!logsumexp} is within [ε + ε{_t}] of the exact one, [ε] the
-    largest bound the kernels' library states for the logsumexp of a window's
-    terms and [ε{_t}] its bound for one of [t] terms, [t] the windows holding
-    terms, and {!logmeanexp} is that less [log n].
+    shape alone. Over axes cut across devices only partial results, or a scan's
+    totals, move, and a float result may round otherwise ({!section-closing}).
 
-    A scan along an axis cut across devices scans each device's window alone.
-    The windows' totals, one row each, move only to the devices whose window of
-    the results in the same rows holds elements, and scan once in the windows'
-    order; each window but the first combines each of its results with the
-    totals' scan of the windows before it. Over integers and booleans, and for
-    {!cummax} and {!cummin}, it keeps the bits it has on one device. Barring
-    overflow and underflow, {!cumsum} of floats and complex numbers is within
-    [γ(n - 1) Σ|x|] of the exact sum of a result's [n] terms, part by part for a
-    complex one, and {!cumprod} within a product's bound above, on one device as
-    over cut axes ({!Nx_kernel.section-bounds}). {!ewma} and {!logcumsumexp}
-    read their axis whole on each device, so a value cut along it raises
-    ({!section-routing}).
+    Barring overflow and underflow, a float sum of [n] terms is within
+    [γ(β(n)) Σ|x|] of the exact sum, [γ] and [β] as {!Nx_kernel.section-bounds}
+    defines them, a float product within a relative [γ(n - 1)], and a complex
+    one within a normwise relative [γ(2n - 2)]. A {!mean} is such a sum divided
+    by [n]. {!var} and {!std} are within the bound {!var} states, a {!logsumexp}
+    within the bound the kernels' library states, and {!logmeanexp} is that less
+    [log n]. {!cumsum} of floats and complex numbers is within [γ(n - 1) Σ|x|]
+    of the exact sum of a result's [n] terms, part by part for a complex one,
+    and {!cumprod} within a product's bound.
 
     A float result that a NaN reaches is a NaN; which NaN, its sign and its
     payload are unspecified. A complex number with a NaN part is a NaN to
@@ -2611,25 +2442,23 @@ val var :
     an element is NaN or infinite. It is [+∞] only where the variance passes
     the dtype's greatest value.
 
-    The population variance is the mean [c], then the sums of the
-    deviations [d = x - c] and of their squares, each summed as {!sum}
-    sums, and [(Σ d² - Σ d (Σ d / n)) / n], [+0] where that is negative:
-    on one device the kernels' moments, which every kernel library
-    computes so, and over axes cut across devices these sums. A lane whose
-    squares or sums would overflow takes these moments of its elements
-    times a power of two and scales the result back; {!std} also scales a
-    lane whose squares underflow. Barring
-    overflow and underflow, to first order in the unit roundoff [u], the
-    mean is within [E = b u M + u|μ|] of the exact [μ], [M] the mean of
-    the elements' magnitudes, and the variance within
-    [F = (b + 5) u V + 2 (b + 1) u E √V + (3b + 7) u E²] of the exact
-    [V], where [b] is [β(n)] ({!Nx_kernel.section-bounds}) on one device
-    and [β(m) + t - 1] over cut axes, [m] and [t] as for a {!sum}
-    ({!section-reductions}). A library may state a sharper bound. A [ddof]
-    scales it by a relative [2u] more, then one rounding to the dtype. A
-    variance the dtype holds
-    as a subnormal, where the squares underflow before the sum, can err by
-    [n / (n - ddof) + 1] of the least subnormal more, [0] included.
+    The population variance is the mean [c], then the sums of the deviations
+    [d = x - c] and of their squares, each summed as {!sum} sums, and
+    [(Σ d² - Σ d (Σ d / n)) / n], [+0] where that is negative: on one device the
+    kernels' moments, which every kernel library computes so, and over axes cut
+    across devices these sums. A lane whose squares or sums would overflow takes
+    these moments of its elements times a power of two and scales the result
+    back; {!std} also scales a lane whose squares underflow. Barring overflow
+    and underflow, to first order in the unit roundoff [u], the mean is within
+    [E = b u M + u|μ|] of the exact [μ], [M] the mean of the elements'
+    magnitudes, and the variance within
+    [F = (b + 5) u V + 2 (b + 1) u E √V + (3b + 7) u E²] of the exact [V], where
+    [b] is [β(n)] ({!Nx_kernel.section-bounds}) on one device and [β(m) + t - 1]
+    over cut axes, [m] and [t] as for a {!sum} ({!section-closing}). A library
+    may state a sharper bound. A [ddof] scales it by a relative [2u] more, then
+    one rounding to the dtype. A variance the dtype holds as a subnormal, where
+    the squares underflow before the sum, can err by [n / (n - ddof) + 1] of the
+    least subnormal more, [0] included.
 
     Its derivative, as rune takes one, is the variance's wherever the variance
     is finite, and unspecified where it is [+∞].
@@ -2656,12 +2485,11 @@ val std :
 
 val logsumexp :
   ?axes:int list -> ?keepdims:bool -> (float, 's, 'd) t -> (float, 's, 'd) t
-(** [logsumexp ~axes x] is [log Σ exp x], computed as
-    [m + log Σ exp (x - m)] for the elements' greatest [m], so no term
-    overflows: [-∞] of no element or of elements all [-∞], [+∞] where an
-    element is [+∞] and none is NaN. On one device, its error is the bound
-    the kernels' library states; over axes cut across devices, the bound of
-    {!section-reductions}. *)
+(** [logsumexp ~axes x] is [log Σ exp x], computed as [m + log Σ exp (x - m)]
+    for the elements' greatest [m], so no term overflows: [-∞] of no element or
+    of elements all [-∞], [+∞] where an element is [+∞] and none is NaN. On one
+    device, its error is the bound the kernels' library states; over axes cut
+    across devices, the bound of {!section-closing}. *)
 
 val logmeanexp :
   ?axes:int list -> ?keepdims:bool -> (float, 's, 'd) t -> (float, 's, 'd) t
@@ -2786,9 +2614,9 @@ val softmax :
     [(b + |d| + ln n + 11) u] of its exact value, where [n] counts the
     elements of its lane, held or not, and [b] is [β(n)]
     ({!Nx_kernel.section-bounds}) on one device and [β(m) + t - 1] over cut
-    axes, [m] and [t] as for a {!sum} ({!section-reductions}). A [scale]
-    whose magnitude is not a power of two, rounded into the format and
-    multiplied, adds [2u (|d| + ln n)].
+    axes, [m] and [t] as for a {!sum} ({!section-closing}). A [scale] whose
+    magnitude is not a power of two, rounded into the format and multiplied,
+    adds [2u (|d| + ln n)].
 
     Raises [Invalid_argument] naming itself for an axis outside [x]'s rank
     or repeated, or a [where] that does not broadcast to [x]'s shape. *)
@@ -2834,12 +2662,12 @@ val rms_norm :
     Barring overflow and underflow, and for [k u < 1/4], it is within
     [k u / (1 - 4 k u)] of the exact value, relatively, where
     [k = (β(n) + 9) / 2], or [(β(n) + 11) / 2] with [scale], [β] as
-    {!Nx_kernel.section-bounds} defines it, and [u] is the unit roundoff
-    of the format it computes in, before a narrow float's rounding: a
-    square takes one rounding and their sum [β(n)], the mean and [eps] two
-    more, which the root halves, and the root, the reciprocal, the product
-    and [scale]'s one each. Over cut axes [β(m) + t - 1] stands in place
-    of [β(n)], [m] and [t] as for a {!sum} ({!section-reductions}).
+    {!Nx_kernel.section-bounds} defines it, and [u] is the unit roundoff of the
+    format it computes in, before a narrow float's rounding: a square takes one
+    rounding and their sum [β(n)], the mean and [eps] two more, which the root
+    halves, and the root, the reciprocal, the product and [scale]'s one each.
+    Over cut axes [β(m) + t - 1] stands in place of [β(n)], [m] and [t] as for a
+    {!sum} ({!section-closing}).
 
     A lane whose squares would overflow, or with [~eps:0.] underflow to
     [0], is normalised as its elements times a power of two, [eps] scaled
@@ -2934,73 +2762,9 @@ val bitcast : ('w, 'r) dtype -> ('v, 's, 'd) t -> ('w, 'r, 'd) t
     ({!section-reductions}); on nx.cpu its order of association depends on the
     shapes alone. A NaN result's sign and payload are unspecified.
 
-    Over operands cut across devices, each device computes its window of
-    the result from its windows of the operands. Where both operands' paired
-    summed axes are cut alike, the devices that hold one window of the
-    result compute it together: each contracts the products its windows
-    hold, adding [-0] where there is an [init], and only these partial
-    sums move, in the accumulator, added one at a time in C order of the
-    windows' first indices, piece by piece, as a reduction's partials are
-    ({!section-reductions}); [init] is then added
-    to that sum in the accumulator, and the result rounded once. Where the
-    first windows hold every product, as an axis of fewer elements than its
-    cuts can leave, each window of the result has the bits of that window's
-    contraction on one device. An
-    operand whole on every device is read at the other's cut; summed axes
-    cut otherwise raise ({!section-routing}). [Nx_quant.apply_experts],
-    which multiplies each row by its expert's matrix, computes so too with
-    the experts or the inputs cut across devices: each device sums its own
-    experts' rows, every row over its window of the inputs, or, over a mesh
-    that cuts both, its own experts' rows over its window of the inputs.
-    Integer contractions keep the bits they have on one device. A float or
-    complex one may differ from it within the bound {!contract} states, and
-    is the same on every run for a given placement and set of devices:
-    float32 [[1e7; -1e7; 0.1; 0]] by ones gives [0.] on one nx.cpu device
-    and [0.1] cut two ways along its summed axis.
-
-    A product ({!contract}, the last contraction of an {!einsum}, {!matmul},
-    {!dot}, {!vdot}, {!tensordot}, {!inner}, {!vecdot}, {!matmul_segments},
-    [Nx_quant.apply] and [Nx_quant.apply_experts]) given [~sum:true] keeps the
-    sum its cut summed axes make, where its terms lie, and moves nothing
-    ({!Placement.partial}): each device contracts its windows' products into the
-    accumulator, the first of its group's adding [init] to them and the others
-    [-0], so that [init] joins once, in that term, and rounds that term once
-    into the result's dtype. The terms are numbered in C order of the windows'
-    first indices. {!place} closes the sum later, after the linear work a model
-    does on it, as a tensor-parallel layer closes once after its residual add
-    ({!section-routing}). A product whose summed axes no device cuts is the same
-    with [~sum:true] as without.
-
-    A product of rows by the matrices their ids name ({!matmul_segments},
-    [Nx_quant.apply_experts]) keeps its sum over cut matrices too. A row's
-    products lie in the terms of the devices that hold its matrix: one device
-    where the matrices alone are cut, one for each window of the inputs where
-    those are cut. The row takes its row of [init] in the first of these terms,
-    or in the first term where its id names no matrix, and [-0] in the others.
-    Each term rounds once. Over cut matrices alone a row's other terms are
-    zeros, so the closed sum keeps the row's one rounding. Over cut inputs
-    closing adds a row's rounded terms and rounds again.
-
-    A product with an operand that is a sum, or an [init] that is one, is a sum
-    too, with [~sum:true] or without, and its cut summed axes then give terms of
-    it as [~sum:true] has them, so that nothing moves: each device contracts the
-    products its windows hold, of its own term of the operand, and adds to them
-    its own term of an [init] that is a sum. Such an [init] is a sum over the
-    result's groups, its terms numbered as the result's; over other groups the
-    product raises, naming the {!place} that closes [init]. Where neither
-    operand is a sum and no device cuts a summed axis, the products are no sum,
-    and the result is a sum over [init]'s groups: each group's first device adds
-    the products to its term of [init], and the other devices' terms are
-    [init]'s. Two operands that are sums raise, as an operation that is not
-    linear in its sums does ({!section-routing}).
-
-    Closed, a sum of [t] terms is within {!contract}'s bound plus
-    [γ(t, u) Σ|term|], [u] the result dtype's unit roundoff: each term rounds
-    once into the dtype, then [t - 1] additions do (Higham,
-    {e Accuracy and Stability of Numerical Algorithms}, §4.2 and Lemma 3.3).
-    Where the dtype is the accumulator's, the terms round nothing, the bound is
-    [γ(t - 1, u) Σ|term|], and the sum of a product without [init] closes to the
-    bits of the product without [~sum:true]. *)
+    Over summed axes cut across devices only partial results move
+    ({!section-closing}), and nothing for a product asked for its sum with
+    [~sum:true] ({!section-sums}). *)
 
 val contract :
   ?sizes:(string * int) list ->
@@ -3023,27 +2787,24 @@ val contract :
     gives a NaN imaginary part. A result narrower than an operand is a
     {!cast} of a wider contraction's.
 
-    The sum's accumulator is [dt]'s carrier ({!Nx_kernel.carrier}):
-    [float32] for a float narrower than it, [int8] and [uint8] for [int4]
-    and [uint4], else [dt]. Integers wrap. The products sum from [+0], in
-    an order each kernel library states, never a function of the order a
-    pattern lists its names, and [init] is then added to their sum, so
-    that a large [init] costs the products none of their low bits. An
-    output of no products is [init]'s element as the accumulator holds it,
-    rounded once, or [+0] without [init]: no addition touches it.
-    Barring overflow and underflow, before rounding it is within
-    [u|r| + (1 + u) γ(β(K), u) Σ|a||b|] of the exact [r = init + Σ a·b]
-    of its [K] products, [√2 γ(β(2K), u)] in place of [γ(β(K), u)] for a
-    complex one, with its summed names whole on each device. Here
-    [γ(n, v) = n v / (1 - n v)], [β] is as {!Nx_kernel.section-bounds}
-    defines it, [u] is the accumulator's unit roundoff, and the [u|r|]
-    term is [0] without [init]. Over summed names cut across devices,
-    [β(m) + t - 1] stands in place of [β(K)] and [β(2m) + t - 1] of
-    [β(2K)], [m] the most products a window holds and [t] the windows
-    holding products.
-    With [~sum:true] (default [false]) over cut summed names, it is the
-    devices' terms, which close within the bound {!section-contraction}
-    adds.
+    The sum's accumulator is [dt]'s carrier ({!Nx_kernel.carrier}): [float32]
+    for a float narrower than it, [int8] and [uint8] for [int4] and [uint4],
+    else [dt]. Integers wrap. The products sum from [+0], in an order each
+    kernel library states, never a function of the order a pattern lists its
+    names, and [init] is then added to their sum, so that a large [init] costs
+    the products none of their low bits. An output of no products is [init]'s
+    element as the accumulator holds it, rounded once, or [+0] without [init]:
+    no addition touches it. Barring overflow and underflow, before rounding it
+    is within [u|r| + (1 + u) γ(β(K), u) Σ|a||b|] of the exact
+    [r = init + Σ a·b] of its [K] products, [√2 γ(β(2K), u)] in place of
+    [γ(β(K), u)] for a complex one, with its summed names whole on each device.
+    Here [γ(n, v) = n v / (1 - n v)], [β] is as {!Nx_kernel.section-bounds}
+    defines it, [u] is the accumulator's unit roundoff, and the [u|r|] term is
+    [0] without [init]. Over summed names cut across devices, [β(m) + t - 1]
+    stands in place of [β(K)] and [β(2m) + t - 1] of [β(2K)], [m] the most
+    products a window holds and [t] the windows holding products. With
+    [~sum:true] (default [false]) over cut summed names, it is the devices'
+    terms, which close within the bound {!section-sums} adds.
 
     A donated [init] receives the result in its memory where {!donate} lets
     the consumer write there and the result's names are the batch names, then
@@ -4773,10 +4534,10 @@ val matmul_segments :
     row over its window of them. Either closes by partials, the result rounded
     once, or stays the devices' terms with [~sum:true]: each term rounds once,
     and closing a sum over cut inputs rounds again. [init] joins once either way
-    ({!section-contraction}). [init] lies whole on each device, whatever cuts
-    the rows or the matrices, or cut with [ids] and [x]'s rows along that axis.
-    Cut another way beside cut rows, or beside cut matrices, the call raises
-    naming the {!place} of [init].
+    ({!section-sums}). [init] lies whole on each device, whatever cuts the rows
+    or the matrices, or cut with [ids] and [x]'s rows along that axis. Cut
+    another way beside cut rows, or beside cut matrices, the call raises naming
+    the {!place} of [init].
 
     {[
     (* ids : [| tokens; 4 |], x : [| tokens; 1; k |], w : [| e; k; n |] *)
@@ -6234,6 +5995,260 @@ module Rng : sig
   (**/**)
 end
 
+(** {1:routing Values cut across devices}
+
+    An operation computes where its operands lie. This section states where the
+    result of operands cut across devices ({!section-devices}) lies, which
+    operands an operation refuses, and what moves between devices. Operands that
+    lie whole on one device, as host values do, need none of it.
+
+    Each device computes its window of a result from the windows of the operands
+    it holds. An operand whole on every device is read by a view of each
+    device's window. Where some device's windows hold elements, a device whose
+    windows of the results hold none computes nothing.
+
+    A result whose bits {!Nx_kernel} fixes, an integer, a boolean, an extreme, a
+    position, a movement's, a gather's or a map of kinds {!Nx_kernel.Prog}
+    defines exactly, has the bits one device gives, wherever its operands lie, a
+    NaN's sign and payload aside. A float or complex result may round otherwise,
+    within the bound its function states: a reduction or a scan over a cut axis,
+    a {!scatter}'s [Add] or an {!val-attention}, and a contraction cut along any
+    axis, whose association follows its extents. For a given placement and set
+    of devices, it is the same on every run. The contraction of float32
+    [[1e7; -1e7; 0.1; 0]] by ones is [0.] on one nx.cpu device, and [0.1] cut
+    two ways along its summed axis.
+
+    {2:cuts Where a result lies}
+
+    The result lies at the union of the operands' cuts, joined in operand order,
+    or, where that order cannot read an operand where it lies, with a gather's
+    or a scatter's positions last. A cut of an axis
+    - that becomes a result axis cuts that axis over the same devices;
+    - read whole cuts nothing;
+    - that a reduction or a contraction sums, that a gather reads at positions,
+      or along which a scatter reads its positions and updates, cuts nothing in
+      the result: the devices compute partial results ({!section-closing}),
+      where every operand holding the axis is cut alike or whole on every
+      device, a whole one being read at the others' cut. A contraction's summed
+      axes cut otherwise raise. A product asked for its sum leaves the result a
+      sum over the devices that cut the axis instead ({!section-sums});
+    - along a scan's axis, or along the axis a scatter writes at positions,
+      stays in it, each device writing the updates that land in its window.
+
+    Partial results stacked along a new axis may pass
+    {!Nx_array.Layout.max_rank} axes. A gather whose result has that many axes,
+    or a [complex128] one of one fewer, and a scatter into one of that many read
+    the axis whole instead.
+
+    Where neither order reads a gather's or a scatter's positions where they
+    lie, the result lies where the other operands put it, and the positions move
+    to where its devices read them before they compute. No other operand moves.
+
+    {2:refusals Refusals}
+
+    An operation raises [Invalid_argument] where two operands cut one result
+    axis over different devices or tiles, where a device needs a window of an
+    operand it does not hold, and where operands lie alone on two devices or on
+    two sets. The message names the function, the operand, numbered from [0],
+    the positional arguments before the labelled ones, where it lies, where it
+    is read, and the {!place} that puts it there, writing the set as [s], a
+    device by its name, a mesh's axes as ["g0"], ["g1"], … in the read
+    placement's order, and the operands as [x], [y], [z], then [x3], [x4], …:
+
+    {v
+    Nx.matmul: operand 1 lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
+    at split ~axis:0 [CUDA:0; CUDA:1]; Nx.place (Placement.split ~axis:0 s) y
+    v}
+
+    A value given twice may go by the number, or the name, of its first place.
+
+    A function that computes by several operations over values it derives from
+    its arguments, as {!reduce_ranges} does by gathers and maps of its rows and
+    bounds, raises in their place where one of them refuses an operand derived
+    from an argument: the message names the function, the argument as its
+    documentation names it, where it lies, and the call of the argument's
+    placing function, {!place} for a value, that reads the operand where the
+    operation needs it, the placement moved back through each operation between
+    them ({!composite}). An argument that the remedy leaves where it lies is
+    passed over for the next. Over [lo] and [x] split along their rows and
+    columns over the same devices:
+
+    {v
+    Nx.reduce_ranges: x lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
+    at on [CUDA:0; CUDA:1]; Nx.place (Placement.on s) x
+    v}
+
+    A traced operation raises as eager execution would ({!Prim.results}).
+
+    {2:closing Partial results}
+
+    Over a cut axis that a reduction, a contraction, a gather, a {!scatter} or
+    an {!val-attention} combines along, each device computes a partial result, a
+    {e partial}, over its own window, and the partials {e close} into the
+    result. In place of the elements combined, only they move: one per output
+    and window holding terms; for {!argmax} and {!argmin}, each device's extreme
+    and its position; for {!var} and {!std}, the mean, whole, and two sums of
+    deviations; for an attention, its output and its logsumexp. A contraction's
+    are in its accumulator.
+
+    {b Order.} The kernels associate each window's terms as on one device. The
+    partials are then combined one at a time, in C order of the windows' first
+    indices, each with the combination of those before it, and a {!logsumexp}'s
+    or a {!logmeanexp}'s at once by the kernels. Where a contraction has an
+    [init], each device adds [-0] to its products, [init] is added to the
+    partials' sum in the accumulator, and the result rounded once. Where the
+    first windows hold every product, as an axis of fewer elements than its cuts
+    can leave, each window of the result has the bits of that window's
+    contraction on one device.
+
+    [Nx_quant.apply_experts], which multiplies each row by its expert's matrix,
+    computes so too with the experts or the inputs cut across devices: each
+    device sums its own experts' rows, every row over its window of the inputs,
+    or, over a mesh that cuts both, its own experts' rows over its window of the
+    inputs.
+
+    {b Scans.} Along a cut axis each device scans its window alone, and the
+    result keeps the cut. The windows' totals, one row each, move whole, and
+    only to the devices whose window of the results in the same rows holds
+    elements. Each of these scans the totals in the windows' order; each window
+    but the first combines each of its results with the totals' scan of the
+    windows before it. Beside its operand, a device so holds, for {!cumsum},
+    {!cumprod}, {!cummax} and {!cummin}, its window of the result in the
+    carrier, and in the dtype too where that is narrower, and at most two rows
+    of its window per window holding terms, the totals and their scan, both in
+    the carrier. {!ewma} and {!logcumsumexp} read their axis whole on each
+    device, so a value cut along it raises.
+
+    {b Bounds.} Over [t] windows holding terms, at most [m] each, and barring
+    overflow and underflow, a float sum is within [γ(β(m) + t - 1) Σ|x|] of the
+    exact sum, [γ] and [β] as {!Nx_kernel.section-bounds} defines them, and a
+    {!logsumexp} within [ε + ε{_t}], [ε] the largest bound the kernels' library
+    states for the logsumexp of a window's terms and [ε{_t}] its bound for one
+    of [t] terms. A product, {!cumsum} and {!cumprod} keep their bounds on one
+    device ({!section-reductions}). A {!mean} is such a sum divided by [n], and
+    a {!logmeanexp} such a {!logsumexp} less [log n], [n] the terms of all the
+    windows. Other functions state theirs in [m] and [t].
+
+    {b Memory.} Closing partials, each device computes its share of the result
+    piece by piece, each piece of at most 256 KiB of the partials of every
+    device, its own included, but in one piece where the result is narrower than
+    a byte and the host does not address the device's memory. Beside its
+    operand, a device so holds at most the larger of its partials and the
+    result, its share of the result, and at a time a piece's partials, at most
+    256 KiB but where one element's are more or the share is one piece, and [m]
+    of the piece's results of at most [256 / N] KiB each, [N] the windows
+    holding terms: [m = 2] for {!argmax}, {!argmin}, {!var} and {!std}, which
+    finish a piece by a second map, and [m = 1] for the others. A contraction
+    over cut summed axes, a {!scatter} of updates cut along its axis and an
+    {!val-attention} over cut keys hold so too, with [m = 2] for a contraction
+    with [init], a {!scatter}'s [Add] and an attention. A {!scatter}'s [Set]
+    holds a flag per element of its partials beside them. {!Prim.eval} of a
+    [Reduce] of several reductions holds the partials of all at once. So a
+    {!sum}, {!prod}, {!max} or {!min} computed in pieces, whose reduced axes are
+    cut into [N] windows, each holding terms and partials of [r] bytes, and
+    whose result of [r] bytes is whole on every device, holds on each device,
+    beside its operand, at most [r + r ⌈e / N⌉ / e] bytes and [256 (1 + 1 / N)]
+    KiB more, [e] the extent of the result's first axis of at least [N]
+    elements. Where the result has no such axis, it holds at most [2r] bytes and
+    [256 (1 + 1 / N)] KiB more.
+
+    {2:sums Sums}
+
+    An operation linear in its operands that are sums ({!Placement.partial}),
+    over the same groups, keeps them sums, each device computing on its terms:
+    {!add}, {!sub} and {!where} by a condition that is no sum, a value that is
+    none joining on each group's first device, [-0] or [+0] standing in for it
+    elsewhere; {!neg}; {!mul} and a float {!div} by a value that is none; a cast
+    between floats or between complex numbers; {!sum} and a float {!mean} along
+    uncut axes; movements, {!copy} and {!take}; and the products, below. A value
+    made at a sum holds its elements on each group's first device. Any other
+    operation raises, naming the {!place} that closes the operand:
+
+    {v
+    Nx.exp: operand 0 lies at partial [CUDA:0; CUDA:1], a sum the operation
+    does not keep; Nx.place (Placement.on s) x
+    v}
+
+    Closing a kept result equals closing first within the roundings each term
+    passes, but where a term overflows that the sum would not, where terms that
+    are zeros of both signs are negated or scaled, which may change a zero's
+    sign, and where terms are scaled by an infinity or divided by zero, which
+    may give a NaN where closing first gives an infinity.
+
+    A product ({!contract}, the last contraction of an {!einsum}, {!matmul},
+    {!dot}, {!vdot}, {!tensordot}, {!inner}, {!vecdot}, {!matmul_segments},
+    [Nx_quant.apply] and [Nx_quant.apply_experts]) given [~sum:true] keeps the
+    sum its cut summed axes make, where its terms lie, and moves nothing
+    ({!Placement.partial}): each device contracts its windows' products into the
+    accumulator, the first of its group's adding [init] to them and the others
+    [-0], so that [init] joins once, in that term, and rounds that term once
+    into the result's dtype. The terms are numbered in C order of the windows'
+    first indices. {!place} closes the sum later, after the linear work a model
+    does on it, as a tensor-parallel layer closes once after its residual add. A
+    product whose summed axes no device cuts is the same with [~sum:true] as
+    without.
+
+    A product of rows by the matrices their ids name ({!matmul_segments},
+    [Nx_quant.apply_experts]) keeps its sum over cut matrices too. A row's
+    products lie in the terms of the devices that hold its matrix: one device
+    where the matrices alone are cut, one for each window of the inputs where
+    those are cut. The row takes its row of [init] in the first of these terms,
+    or in the first term where its id names no matrix, and [-0] in the others.
+    Each term rounds once. Over cut matrices alone a row's other terms are
+    zeros, so the closed sum keeps the row's one rounding. Over cut inputs
+    closing adds a row's rounded terms and rounds again.
+
+    A product with an operand that is a sum, or an [init] that is one, is a sum
+    too, with [~sum:true] or without, and its cut summed axes then give terms of
+    it as [~sum:true] has them, so that nothing moves: each device contracts the
+    products its windows hold, of its own term of the operand, and adds to them
+    its own term of an [init] that is a sum. Such an [init] is a sum over the
+    result's groups, its terms numbered as the result's; over other groups the
+    product raises, naming the {!place} that closes [init]. Where neither
+    operand is a sum and no device cuts a summed axis, the products are no sum,
+    and the result is a sum over [init]'s groups: each group's first device adds
+    the products to its term of [init], and the other devices' terms are
+    [init]'s. Two operands that are sums raise, as an operation that is not
+    linear in its sums does.
+
+    Closed, a sum of [t] terms is within {!contract}'s bound plus
+    [γ(t, u) Σ|term|], [u] the result dtype's unit roundoff: each term rounds
+    once into the dtype, then [t - 1] additions do (Higham,
+    {e Accuracy and Stability of Numerical Algorithms}, §4.2 and Lemma 3.3).
+    Where the dtype is the accumulator's, the terms round nothing, the bound is
+    [γ(t - 1, u) Σ|term|], and the sum of a product without [init] closes to the
+    bits of the product without [~sum:true].
+
+    {2:architectures Several architectures}
+
+    On a set whose devices are of several architectures ({!Rig.arch}), such as a
+    GPU beside a software device under a compiler, each step that computes
+    windows held by several devices, an operation's results, its partials or a
+    part of its closing, computes each such window on the devices of the
+    architecture of the first device in the placement's order that holds it, and
+    copies it to the others. Each element of a value whole on each device, or of
+    a window repeated along a mesh's axis, so holds equal bits on every device
+    that holds it. A closing cuts its result into parts across the devices, so a
+    whole value's elements may come from devices of several architectures.
+
+    {2:moves What moves}
+
+    Between devices an operation moves only
+    - partial results, the parts of the result they close into and a scan's
+      totals, which exist only once it computes ({!section-closing});
+    - on a set of several architectures, each window that devices of several of
+      them hold ({!section-architectures});
+    - the positions of a gather or a scatter that it cannot read where they lie
+      ({!section-cuts}), so that the values they index keep their cuts, though a
+      {!place} could have put them there: each device receives those its window
+      reads that it lacks, [8] bytes each, a position the operation broadcasts
+      once;
+    - for a check, passing or not, one element of each datum, the element at the
+      first false flag where one is false, found by a reduction of its flags and
+      gathers of the datum, whose partial results move as above where the flags
+      or the datum are cut. It moves to the device that checks, the first that
+      holds a flag, where it lies elsewhere ({!section-waiting}). *)
+
 (** {1:printing Printing} *)
 
 val pp : Format.formatter -> ('v, 's, 'd) t -> unit
@@ -6884,8 +6899,8 @@ module Prim : sig
         segments : (int64, Dtype.int64_elt, 'd) nx Nx_kernel.segments option;
         sum : bool;
             (** Whether the result is the sum the devices' terms make
-                ({!section-contraction}), as it is with an [a], a [b] or an
-                [init] that is a sum. *)
+                ({!section-sums}), as it is with an [a], a [b] or an [init] that
+                is a sum. *)
       }
         -> ('v, 's, 'd) nx t
         (** The contraction of [a] with [b] by the pairs [batch] and
@@ -7401,19 +7416,18 @@ module Prim : sig
       A device whose windows of the results are all empty computes nothing, but
       the first, where every device's are, and on a set of several architectures
       a device receives the windows that a device of another architecture
-      computes for it ({!section-routing}).
+      computes for it ({!section-architectures}).
 
       A [Check] is the check of one flag on one device, which [e]'s [run]
-      receives. A check of several flags becomes one whose flag is whether
-      every flag holds and whose data are the C-order position of the first
-      false and each datum's element there. One [Arg] reduction of the flags
-      gives that flag and the position, and gathers along each axis of more
-      than one element give each element, each operation computed as its
-      partition. The one flag is checked on the first device, in its
-      placement's order, that holds it, each datum placed there. Its moves
-      between devices are those the module's preamble lists. A check of no
-      flag computes nothing. Eager execution computes each check it leaves
-      pending so ({!section-waiting}).
+      receives. A check of several flags becomes one whose flag is whether every
+      flag holds and whose data are the C-order position of the first false and
+      each datum's element there. One [Arg] reduction of the flags gives that
+      flag and the position, and gathers along each axis of more than one
+      element give each element, each operation computed as its partition. The
+      one flag is checked on the first device, in its placement's order, that
+      holds it, each datum placed there. Its moves between devices are those
+      {!section-moves} lists. A check of no flag computes nothing. Eager
+      execution computes each check it leaves pending so ({!section-waiting}).
 
       Raises [Invalid_argument] naming [by] where [op]'s operands break its
       rule or its route, as eager execution raises, and what [e]'s steps

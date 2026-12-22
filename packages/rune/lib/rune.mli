@@ -1735,8 +1735,8 @@ val jit :
     operation as eager computation does ({!Nx.section-routing}): every device
     computes its windows of the results from its windows of the operands, in
     kernels of its own, a reduction over a cut axis closes to a whole value, as
-    a contraction does unless asked for its sum ({!Nx.section-contraction}), and
-    a window moves from one device to another only where eager computation moves
+    a contraction does unless asked for its sum ({!Nx.section-sums}), and a
+    window moves from one device to another only where eager computation moves
     it and the program's results, checks or loop carries depend on the copy.
     Each value's placement is eager's, uneven windows included, and a device
     whose windows of an operation's results are all empty computes nothing for
@@ -1783,9 +1783,9 @@ val jit :
     cut value reads its window's coordinates, as {!Nx.tril}, a creation at the
     cut placement or {!Nx.argmax} along an axis no device cuts does, its launch
     on each device passes the window's start, so that its program is every
-    device's. A fold, scan, gather or scatter over a cut axis passes so its
-    tile's start, and the start of each device's part of the result it gathers,
-    so that its programs are every device's too. *)
+    device's. A reduction, contraction, scan, gather or scatter over a cut axis
+    passes so its tile's start, and the start of each device's part of the
+    result it gathers, so that its programs are every device's too. *)
 
 (** {2:search Search}
 
@@ -2062,49 +2062,45 @@ val jit :
     products, a complex one's its complex products. A real contraction
     ({!Nx.matmul}, {!Nx.dot}, {!Nx.einsum}, {!Nx.contract}) holds
     {!Nx.contract}'s bound, with [β(K) + 1] for [β(K)] on a tensor core of
-    [float32] operands, as Apple's GPUs have, and each part of a complex one
-    the bound of its row, which implies {!Nx.contract}'s. A scatter adds
-    [n] updates [ui] to [x]. [E] and [L] are the ulp bounds of {!Nx.exp} and
-    {!Nx.log}, an exact function's that of its [Nx] doc,
-    [D = max 0 (2⌈log₂ n⌉ - 1)], [B = (β + 2) u M] for [M] the mean of the
-    terms' magnitudes. A part [r] of a complex result is that part with
-    [init]. {!Nx.logcumsumexp}'s bound needs [n] exact in the
-    accumulator, and {!Nx.var}'s [V] precedes its [ddof] scale, which rounds
-    once more. {!Nx.standardize}'s [F] is {!Nx.var}'s bound, and its [s], [A]
-    and affine terms, {!Nx.rms_norm}'s [k], and the [d], [n] and [scale] term
-    of {!Nx.softmax} and {!Nx.log_softmax} are as their docs state. The
-    compiler adds at most 256 terms of a float sum, a tensor core's products
-    counted, into one running sum before adding that sum into another, in
-    order. Two kinds of sum keep one running sum: a sum over a range whose
-    trip count is not a constant, as one read from memory (a gate that runs
-    a range's trips or none counts them), and, on a GPU, any sum whose
-    accumulators pass 320 bytes a thread, [float32] past 80 accumulators
-    and [float64] past 40, a staged tensor core's tile among them. Their
-    bounds are a single chain's: those stated here with [n - 1] in place of
-    [β(n)] and [2K + 1] in place of [β(K)]. Over axes cut across devices,
-    each device sums the terms or products of its window, at most [m], and
-    the partial sums of the [t] windows holding any are added in turn, as
-    eager computation adds them ({!Nx.section-reductions}): the bounds of
-    {!Nx.sum}, a contraction, {!Nx.var} and {!Nx.standardize} hold with [m]
-    in place of [n] and [K] and with [t - 1] added to [β], and
-    {!Nx.softmax}'s and {!Nx.log_softmax}'s with [β(m) + t - 1] in place of
-    [β]. {!Nx.logsumexp}
-    over cut axes is within [ε + ε{_t}], as {!Nx.section-reductions}
-    states, [ε] the largest of its row's bounds for the windows' terms and
-    [ε{_t}] its row's bound for [t] terms. A product asked for its sum
-    ([~sum:true], {!Nx.section-contraction}) rounds each of its [t] terms
-    into its dtype, and its closing adds them there: closed, it is within
-    the contraction's bound plus [γ(t, v) Σ|term|], [v] the dtype's unit
-    roundoff, as eager computation's is.
-    A complex sum adds each part as a real one. A sum, product or
-    extreme with a NaN term is NaN. Terms all [-0.] sum to [+0.], or to [-0.] in
-    a scatter. Special values are eager's, and a variance is never negative. A
-    product of integer codes by block scales of values, as [Q8_0]'s, that a
-    device's tensor cores take multiplies each block's partial sum by its
-    scale: an operand times a code, or a partial sum, may overflow or
-    underflow before the scale reduces or raises it, giving NaN or an infinity
-    where eager, scaling each element, gives a value, and an infinite scale
-    may give an infinity where eager gives a NaN.
+    [float32] operands, as Apple's GPUs have, and each part of a complex one the
+    bound of its row, which implies {!Nx.contract}'s. A scatter adds [n] updates
+    [ui] to [x]. [E] and [L] are the ulp bounds of {!Nx.exp} and {!Nx.log}, an
+    exact function's that of its [Nx] doc, [D = max 0 (2⌈log₂ n⌉ - 1)],
+    [B = (β + 2) u M] for [M] the mean of the terms' magnitudes. A part [r] of a
+    complex result is that part with [init]. {!Nx.logcumsumexp}'s bound needs
+    [n] exact in the accumulator, and {!Nx.var}'s [V] precedes its [ddof] scale,
+    which rounds once more. {!Nx.standardize}'s [F] is {!Nx.var}'s bound, and
+    its [s], [A] and affine terms, {!Nx.rms_norm}'s [k], and the [d], [n] and
+    [scale] term of {!Nx.softmax} and {!Nx.log_softmax} are as their docs state.
+    The compiler adds at most 256 terms of a float sum, a tensor core's products
+    counted, into one running sum before adding that sum into another, in order.
+    Two kinds of sum keep one running sum: a sum over a range whose trip count
+    is not a constant, as one read from memory (a gate that runs a range's trips
+    or none counts them), and, on a GPU, any sum whose accumulators pass 320
+    bytes a thread, [float32] past 80 accumulators and [float64] past 40, a
+    staged tensor core's tile among them. Their bounds are a single chain's:
+    those stated here with [n - 1] in place of [β(n)] and [2K + 1] in place of
+    [β(K)]. Over axes cut across devices, each device sums the terms or products
+    of its window, at most [m], and the partial sums of the [t] windows holding
+    any are added in turn, as eager computation adds them
+    ({!Nx.section-closing}): the bounds of {!Nx.sum}, a contraction, {!Nx.var}
+    and {!Nx.standardize} hold with [m] in place of [n] and [K] and with [t - 1]
+    added to [β], and {!Nx.softmax}'s and {!Nx.log_softmax}'s with
+    [β(m) + t - 1] in place of [β]. {!Nx.logsumexp} over cut axes is within
+    [ε + ε{_t}], as {!Nx.section-closing} states, [ε] the largest of its row's
+    bounds for the windows' terms and [ε{_t}] its row's bound for [t] terms. A
+    product asked for its sum ([~sum:true], {!Nx.section-sums}) rounds each of
+    its [t] terms into its dtype, and its closing adds them there: closed, it is
+    within the contraction's bound plus [γ(t, v) Σ|term|], [v] the dtype's unit
+    roundoff, as eager computation's is. A complex sum adds each part as a real
+    one. A sum, product or extreme with a NaN term is NaN. Terms all [-0.] sum
+    to [+0.], or to [-0.] in a scatter. Special values are eager's, and a
+    variance is never negative. A product of integer codes by block scales of
+    values, as [Q8_0]'s, that a device's tensor cores take multiplies each
+    block's partial sum by its scale: an operand times a code, or a partial sum,
+    may overflow or underflow before the scale reduces or raises it, giving NaN
+    or an infinity where eager, scaling each element, gives a value, and an
+    infinite scale may give an infinity where eager gives a NaN.
 
     {b Attention.} A compiled {!Nx.val-attention} on a GPU folds each query row
     over its keys in tiles, with a running maximum, sum and accumulator, and on
@@ -2382,22 +2378,20 @@ val jit :
     kernels a call with donated arguments and a loop holding a callback whose
     outputs it stacks raise too, since nx stacks the rows.
 
-
-    {b Fully sharded training.} Rajbhandari et al., "ZeRO: Memory
-    Optimizations Toward Training Trillion Parameter Models" (SC 2020, §5),
-    partition the parameters [P], gradients [G] and optimiser state [O]
-    over [n] devices, gather each layer's parameters where it runs, reduce
-    each gradient onto the device that updates it and update in place.
-    Written with placement, the three cut along axis 0 and each layer's
-    weights placed whole on every device inside its calls, one call
-    forward, one backward by {!vjp} and one update per layer, its state
-    donated ({!Nx.donate}), each call of such a step compiles over the
-    devices, its forward and backward calls gathering a cut argument. A
-    gathered value is an assembly, storage of its own, each piece freed by
-    its last reader ({!section-compiled}); a call reduces each gradient's
-    partial sums in pieces of at most [C = 256] KiB, as nx does
-    ({!Nx.section-reductions}); and the update writes each piece of its
-    results over the piece of the state it is donated on that device
+    {b Fully sharded training.} Rajbhandari et al., "ZeRO: Memory Optimizations
+    Toward Training Trillion Parameter Models" (SC 2020, §5), partition the
+    parameters [P], gradients [G] and optimiser state [O] over [n] devices,
+    gather each layer's parameters where it runs, reduce each gradient onto the
+    device that updates it and update in place. Written with placement, the
+    three cut along axis 0 and each layer's weights placed whole on every device
+    inside its calls, one call forward, one backward by {!vjp} and one update
+    per layer, its state donated ({!Nx.donate}), each call of such a step
+    compiles over the devices, its forward and backward calls gathering a cut
+    argument. A gathered value is an assembly, storage of its own, each piece
+    freed by its last reader ({!section-compiled}); a call reduces each
+    gradient's partial sums in pieces of at most [C = 256] KiB, as nx does
+    ({!Nx.section-closing}); and the update writes each piece of its results
+    over the piece of the state it is donated on that device
     ({!section-donation}), with the bits it gives undonated. Adam's update,
     written elementwise, so holds beside the state at most one temporary of
     a share. For layers [relu (h w)] of [L] bytes of weights, a step so

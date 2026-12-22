@@ -4,9 +4,9 @@
   ---------------------------------------------------------------------------*)
 
 (** Combining along a cut axis: operations whose route computes by partials
-    ({!Route.Partials}). {!Nx.section-routing}, {!Nx.section-reductions} and
-    {!Nx.section-contraction} state what they compute, their bounds and the
-    memory they hold.
+    ({!Route.Partials}). {!Nx.section-cuts}, {!Nx.section-closing} and
+    {!Nx.section-sums} state what they compute, their bounds and the memory they
+    hold.
 
     A reduction, a scan without carry, a contraction, a gather, a scatter or an
     attention {e combines} terms, and its {e combined} axes are those it

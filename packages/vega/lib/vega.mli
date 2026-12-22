@@ -163,18 +163,18 @@
     leaf's draws. Under a step that sums over a leaf ({!lars_step},
     {!muon_step}, {!lamb_step}, {!adafactor_step}), a leaf cut across devices is
     the exception. Its bits depend on its placement, since a float sum over a
-    cut axis rounds as {!Nx.section-reductions} and {!Nx.section-contraction}
-    state, and {!muon_step} chooses its product by the cut ({!section-muon}).
-    Two states stepped at equal counters draw alike at equal paths, as identical
-    sub-models with a state each, or two models in one process, do: each store
-    is still unbiased, but their rounding errors correlate. The counter is an
-    input of every step: a state re-made at each step, by its [*_init], repeats
-    its draws, and a value whose update is below half a spacing then stalls as
-    under rounding to nearest. Thread the state from step to step. Under
-    [Rune.jit] the draws are the same, so a compiled step stores an element
-    apart from an eager one only where its float32 value differs, and then by
-    one spacing. No two stores read one word of draws, so a compiled step
-    computes each store's draws where it stores.
+    cut axis rounds as {!Nx.section-closing} states, and {!muon_step} chooses
+    its product by the cut ({!section-muon}). Two states stepped at equal
+    counters draw alike at equal paths, as identical sub-models with a state
+    each, or two models in one process, do: each store is still unbiased, but
+    their rounding errors correlate. The counter is an input of every step: a
+    state re-made at each step, by its [*_init], repeats its draws, and a value
+    whose update is below half a spacing then stalls as under rounding to
+    nearest. Thread the state from step to step. Under [Rune.jit] the draws are
+    the same, so a compiled step stores an element apart from an eager one only
+    where its float32 value differs, and then by one spacing. No two stores read
+    one word of draws, so a compiled step computes each store's draws where it
+    stores.
 
     A step raises [Invalid_argument] on a parameter of 8 or 4 bits. Stored
     rounded to nearest, it would lose every update below half a spacing, and
@@ -659,19 +659,19 @@ val lars_step :
     factor [u vᴴ]. The velocity holds the leaf's two parts, as every state
     does ({!section-structures}).
 
-    A leaf cut across devices ({!Nx.section-devices}) along an axis that
-    stacks its matrices steps where it lies, each device stepping the
-    matrices it holds. So does a real leaf cut along the rows or along the
-    columns of its matrices. Each step of the iteration then multiplies the
-    matrix by its transpose in the product that sums over the cut axis, a
-    square whose side is the extent of the axis that is not cut. Each device
-    holds that square whole, multiplies it by itself and moves one partial
-    sum of it at each step of the iteration ({!Nx.section-contraction}), so
-    a leaf is best cut along the longer axis of its matrices. A leaf cut
-    along neither sums over its longer axis, which gives the smaller square.
-    The step of a leaf cut along an axis of its matrices differs by rounding
-    from the step of the same leaf uncut or cut along the other axis. Up to
-    rounding each has the properties of [orth d] stated above.
+    A leaf cut across devices ({!Nx.section-devices}) along an axis that stacks
+    its matrices steps where it lies, each device stepping the matrices it
+    holds. So does a real leaf cut along the rows or along the columns of its
+    matrices. Each step of the iteration then multiplies the matrix by its
+    transpose in the product that sums over the cut axis, a square whose side is
+    the extent of the axis that is not cut. Each device holds that square whole,
+    multiplies it by itself and moves one partial sum of it at each step of the
+    iteration ({!Nx.section-closing}), so a leaf is best cut along the longer
+    axis of its matrices. A leaf cut along neither sums over its longer axis,
+    which gives the smaller square. The step of a leaf cut along an axis of its
+    matrices differs by rounding from the step of the same leaf uncut or cut
+    along the other axis. Up to rounding each has the properties of [orth d]
+    stated above.
 
     A cut along an axis merged into the columns is a cut along the columns
     where a reshape keeps it ({!Nx.section-shapes}). A real leaf must be cut

@@ -343,7 +343,7 @@ val apply_experts :
     ({!Nx.section-routing}). A weight's values do not depend on where its parts
     lie. The results of {!apply} and {!apply_experts} are the same on every run
     for a given placement. With [~sum:true], both keep the sum where its terms
-    lie, as {!Nx.matmul} does ({!Nx.section-contraction}).
+    lie, as {!Nx.matmul} does ({!Nx.section-sums}).
 
     {b Cut along [n] or a leading axis.} Each device decodes its own rows. Cut
     along a stack's experts, {!apply_experts} sums each device's experts' rows,
