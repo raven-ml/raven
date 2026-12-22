@@ -9,6 +9,8 @@ module S = Rig_cuda_support
 module H = Rig_gpu_support.Host
 module B = Rig.Buffer
 
+let second = 1_000_000_000
+let address r = Option.get (C.locate r).address
 let host r = Option.get (C.locate r).host
 let still = Rig_gpu_support.still
 
@@ -25,11 +27,13 @@ let sticky name f =
   | exception C.Fault why ->
       contains ~msg:name ~sub:"CUDA_ERROR_ILLEGAL_ADDRESS" why
 
-(* Value 1 stores to address 0; value 2, queued behind it, would copy into a
-   watched host buffer and write the word. Value 3, of no parts, submitted after
-   the fault through rig, makes no CUDA call; the wait for it commits and meets
-   the fault, which loses the device, and its close stops it. An image loaded
-   before the fault serves the calls that need one after it. *)
+(* Value 1 runs a kernel until [flag] is set, then stores to address 0. The flag
+   is set once value 2 is queued behind it, since a fault refuses every later
+   submit. Value 2 would copy into a watched host buffer and write the word.
+   Value 3, of no parts, submitted after the fault through rig, makes no CUDA
+   call; the wait for it commits and meets the fault, which loses the device, and
+   its close stops it. An image loaded before the fault serves the calls that
+   need one after it. *)
 let faults () =
   let ({ S.d; g } as t) = S.open_ () in
   let image = S.loaded (require_ok (C.image g (S.fixture "kernels.ptx"))) in
@@ -41,11 +45,15 @@ let faults () =
   S.write_gpu
     (Nativeint.of_int (Rig.Submission.address addresses src))
     (String.make 64 'x');
+  let flag = require_some (C.alloc g Pinned 8) in
+  H.set64 (host flag) 0;
+  let spin = S.launch t "spin" (address flag) (10 * second) in
   equal int ~msg:"value 1" 1
-    (Rig.Point.value (S.submit_work t [ S.launch t "fault" 0 0 ]));
+    (Rig.Point.value (S.submit_work t [ spin; S.launch t "fault" 0 0 ]));
   ignore
     (S.submit t
        Rig.Submission.[| copy ~src:(Buffer src) ~dst:(Buffer watched) |]);
+  H.set64 (host flag) 1;
   raises_match
     (function
       | C.Fault why ->
