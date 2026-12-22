@@ -156,38 +156,34 @@ let split sink =
 
 (* Estimates *)
 
-(* The counts are in the index's type, which a whole loop's count outgrows past
-   2^31 operations, so a count that reads no other variable is evaluated
-   exactly, a constant node past an [int]. *)
-let whole_loop split lines (e : estimates) =
-  let param slot =
-    List.find (fun u -> is_variable u && (param_arg_of u).slot = slot) lines
+(* [lines] with the trips of its loops those of the whole split loop. The bounds
+   go in before the count: the loop's iterations are most often a constant,
+   whose products are exact, where those of [hi - lo] wrap in the index's type.
+   A split over a variable's count still counts in the variable's type: a count
+   that wraps costs a launch blocks and never an iteration, as a block's
+   iterations come from the extent alone. *)
+let whole_loop split lines =
+  let at u n = Some (u, sint_to_uop ~dtype:(dtype u) n) in
+  let bound u =
+    match (param_arg_of u).slot with
+    | slot when slot = split.lo -> at u (Int 0)
+    | slot when slot = split.hi -> at u split.iterations
+    | _ -> None
   in
-  let lo = param split.lo and hi = param split.hi in
-  let is_bound v = v == lo || v == hi in
-  let bounds_only u =
-    List.for_all
-      (fun v -> (not (is_variable v)) || is_bound v)
-      (toposort ~calls:Skip u)
+  let bounds = List.filter_map bound (List.filter is_variable lines) in
+  let trips n = substitute ~calls:Skip ~pass:Fixed_point n bounds in
+  let whole u =
+    if is Op.Range u && known_at_launch u then
+      replace u ~src:[ trips (nth u 0) ]
+    else u
   in
-  let count = function
-    | Int _ as n -> n
-    | Sym u as n -> (
-        match split.iterations with
-        | Int trips when bounds_only u ->
-            let bound v () = if expr v = expr hi then trips else 0 in
-            let n = sym_compile_z n bound () in
-            if Bigint.fits_int n then Int (Bigint.to_int n)
-            else Sym (const (`Int n))
-        | trips ->
-            let first = int ~dtype:(dtype lo) 0
-            and past = sint_to_uop ~dtype:(dtype hi) trips in
-            ssimplify
-              (substitute ~calls:Skip ~pass:Fixed_point u
-                 [ (lo, first); (hi, past) ]))
-  in
-  { ops = count e.ops; lds = count e.lds; mem = count e.mem }
+  List.map whole lines
 
 let estimates (k : kernel_info) lines =
-  let e = Renderer.Estimates.of_uops ~ignore_indexing:true lines in
-  match k.split with None -> e | Some split -> whole_loop split lines e
+  let count = Renderer.Estimates.of_uops ~ignore_indexing:true in
+  match k.split with
+  | None -> count lines
+  | Some split ->
+      let folded = function Int _ as n -> n | Sym u -> ssimplify u in
+      let e = count (whole_loop split lines) in
+      { e with lds = folded e.lds; mem = folded e.mem }

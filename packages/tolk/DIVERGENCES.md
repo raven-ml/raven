@@ -2096,7 +2096,8 @@ cubin again, measured with the driver's cache missing.
   splits the loop each store's address reads`, `› of loops each store's
   address reads that fill a host, the one of most blocks of whole lines
   splits`, `› a split loop's estimates count its whole loop past 2^31`, `›
-  stores of separate loops split none`, `› a store of no loop splits none`,
+  a split loop's estimates count a loop of loaded int64 trips`, `› stores of
+  separate loops split none`, `› a store of no loop splits none`,
   `› a reduction's loop is never split`, `› a serial loop is never split`,
   `› a loop shrunk by its guard splits at its shrunk end, unguarded`, `› a
   split loop of 2^25 iterations keeps 32-bit indices` and `› a split's bounds

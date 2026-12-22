@@ -10725,6 +10725,26 @@ let counts_a_large_loop () =
   | Some { ops = Sym u; _ } -> failf "the operations count %a" Ops.pp u
   | None -> failf "a program has estimates"
 
+(* A loop as long as a loaded int64 says counts its greatest, 2^63 - 1 trips of
+   at least a product and a sum, in each of the 64 rows that split: past an
+   int64, where a wrapped count is negative and the kernel looks idle. *)
+let counts_loaded_trips () =
+  let i = Ops.range ~axis_type:Weak (Int 64) [ 0 ] in
+  let trips = Ops.index (Shape.param ~shape:[ Int 64 ] 1 Int64) [ i ] in
+  let j = Ops.range ~axis_type:Loop (Sym trips) [ 1 ] in
+  let x = Ops.cast j Float32 in
+  let sum = Ops.reduce Ops.O.(x * x) Op.Add [ j ] in
+  let prg =
+    in_blocks
+      [ Ops.end_ (Ops.store (Ops.index (float_param 64 0) [ i ]) sum) [ i ] ]
+  in
+  match (kernel_info (Ops.nth prg 0)).estimates with
+  | Some { ops; _ } ->
+      let ops = Shape.sym_compile_z ops (fun _ () -> 0) () in
+      let least = Bigint.(mul (of_int 128) (of_int64 Int64.max_int)) in
+      at_least (Testable.with_compare Bigint.compare Dtypes.z) ~than:least ops
+  | None -> failf "a program has estimates"
+
 (* Loops bounded by memory
 
    A loop's trips may be what memory holds, as [j < x[0]], read through an
@@ -10782,6 +10802,8 @@ let blocks =
         keeps_narrow_indices;
       test "a split loop's estimates count its whole loop past 2^31"
         counts_a_large_loop;
+      test "a split loop's estimates count a loop of loaded int64 trips"
+        counts_loaded_trips;
       test
         "a split's bounds and a variable take slots of their own past buffers \
          that skip one"
