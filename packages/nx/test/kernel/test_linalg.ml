@@ -123,10 +123,10 @@ let test_subnormal_block (b : Support.backend) { routine; bdt = dt; bits } =
             (values y.(2)))
         (run b (Svd (Some Reduced)) [| x |])
 
-let subnormal_block_of ?(held = block_cases) run =
+let subnormal_block_of run =
   cases
     ~id:(Format.asprintf "%a" pp_block_case)
-    "eigh and svd keep their relations where a block is subnormal" held
+    "eigh and svd keep their relations where a block is subnormal" block_cases
     (run test_subnormal_block)
 
 (* Symmetric matrices of few distinct rows, element (i, j) of order [n]: groups
@@ -262,10 +262,11 @@ let test_few (b : Support.backend) { fr; fdt = dt; few; order = n } =
             v)
         (run b (Svd (Some Reduced)) [| x |])
 
-let few_of ?(held = few_cases) run =
+let few_of run =
   cases
     ~id:(Format.asprintf "%a" pp_few_case)
-    "eigh and svd keep their relations on few distinct rows" held (run test_few)
+    "eigh and svd keep their relations on few distinct rows" few_cases
+    (run test_few)
 
 (* lu's pivot (nx_kernel.mli): a scan of the column from the diagonal down that
    moves to each later row of greater magnitude, |re| + |im| on complex numbers,
@@ -735,7 +736,7 @@ let batch_calls =
     ("solve_triangular", fun c -> (solve c, solve_operands c));
     ("eigh", fun c -> (Eigh true, [| eigh_operand c |]));
     ("svd's values", svd None);
-    ("svd", fun c -> svd (Some (factors c)) { c with r = min c.r 32 });
+    ("svd", fun c -> svd (Some (factors c)) c);
     ("eig", fun c -> (Eig true, [| eig_operand c |]));
   ]
 
@@ -983,19 +984,11 @@ let test_metal_declines (b : Support.backend) () =
   each D.Complex128 D.Float64 D.Complex128
 
 (* nx.metal computes the calls nx_metal.mli states: cholesky, lu and
-   solve_triangular of any order; eigh and eig of any order, svd with vectors of
-   at most 32 rows or at most 32 columns and svd's values of any order. *)
+   solve_triangular of any order; eigh, svd and eig of any order. *)
 let metal (d : Support.declared) =
-  let on held f c =
-    assume (held c);
+  let any f c =
     let b = Support.opened d in
     b.around (fun () -> f b c)
-  in
-  let any = on (fun _ -> true) in
-  let svd_short =
-    on (fun c ->
-        let m, n, _ = svd_operand (one c) in
-        Int.min m n <= 32)
   in
   let run f x =
     let b = Support.opened d in
@@ -1005,13 +998,11 @@ let metal (d : Support.declared) =
     [
       test "every routine declines at float64 and complex128"
         (run (fun b () -> test_metal_declines b ()));
-      (* svd past 32 rows and columns declines with the vectors. *)
-      subnormal_block_of run
-        ~held:(List.filter (fun c -> c.routine = `Eigh) block_cases);
-      few_of run ~held:(List.filter (fun c -> c.fr = `Eigh) few_cases);
+      subnormal_block_of run;
+      few_of run;
       prop "a matrix eigh fails on is NaN alone" case (any law_eigh_fails);
       prop "a matrix svd fails on is NaN alone" case
-        (svd_short (law_svd_fails ~past_block:false));
+        (any (law_svd_fails ~past_block:false));
       prop "a matrix eig fails on is NaN alone" case (any law_eig_fails);
       prop "eigh reads the lower triangle and the diagonal's real parts" case
         (any law_eigh_reads);

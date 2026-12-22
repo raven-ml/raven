@@ -1128,15 +1128,18 @@
       columns, then for [w] alone bisection on [T], and with [v] divide and
       conquer on [T], its leaves of 32 by Jacobi, and the panels' reflectors
       applied to its vectors;
-    - [svd] with the vectors where [k = min(m, n)] is at most 32, and [s] alone
-      of any extents. Both at most 32, by one-sided cyclic Jacobi in a group's
-      threadgroup memory; of [k = 0], its factors the identity's columns. Past
-      32, [a′], or its transpose where [m < n], is scaled by the power of 2 that
-      brings its largest part to at least 1 and below 2, and, where it is not
-      square, factored as [q r], as [qr] factors it. Then [r]'s svd is by Jacobi
-      where [k <= 32], [q] applied to its left vectors; and past it [s] is by
-      reduction of [r], or of the square [a′], to a bidiagonal matrix in panels
-      of 32 columns and bisection on its Golub-Kahan matrix;
+    - [svd], with the vectors or without, [k = min(m, n)]: where [m] and [n] are
+      at most 32, by one-sided cyclic Jacobi in a group's threadgroup memory; of
+      [k = 0], its factors the identity's columns. Past 32, [a′], or its
+      transpose where [m < n], is scaled by the power of 2 that brings its
+      largest part to at least 1 and below 2, and, where it is not square,
+      factored as [q r], as [qr] factors it. Then [r]'s svd is by Jacobi where
+      [k <= 32]; past it, by reduction of [r], or of the square [a′], to a
+      bidiagonal matrix in panels of 32 columns, then on its Golub-Kahan matrix,
+      a tridiagonal of order [2k] and eigenvalues [±s], by bisection for [s]
+      alone, and with the vectors by [eigh]'s divide and conquer, the halves of
+      its vectors made orthonormal by a QR each and the panels' reflectors
+      applied to them. [q] is applied to the left vectors last;
     - [eig], with [v] or without: each matrix balanced, reduced to Hessenberg
       form [H = Qᴴ b Q] in panels of 32 columns and to Schur form [H = Z S Zᴴ]
       by shifted QR, then for [v] the eigenvectors of [S] by back substitution
@@ -1154,13 +1157,17 @@
       before the group's next.
 
     A call declines where one step of one matrix is estimated past one launch's
-    50 ms ({b Time}, above). [eig] declines past order about 35,900, where
-    balancing composes a matrix's permutation in one thread, two dependent reads
-    a row, and passes it, and at [complex64] with [v] past 25,200, where a
-    double-shift sweep of a block of 75 rows or less, over its rows and columns
-    of [H] and [Z], passes it; its workspace (below) is then about 6 GB a matrix
-    at [float32], 11 at [complex64] for [w] alone and 6 with [v]. [eig] plans
-    the launches its limits below allow a matrix that does not converge, and
+    50 ms ({b Time}, above). [eigh] with [v] declines past order about 28,900,
+    and [svd] with the vectors past [k] of about 14,400, where a group prepares a
+    merge of divide and conquer's deflation; [svd] declines for [s] alone past
+    [k] of about 52,900, where a step of bisection counts a whole matrix's
+    eigenvalues. [eig] declines past order about 35,900, where balancing
+    composes a matrix's permutation in one thread, two dependent reads a row,
+    and passes it, and at [complex64] with [v] past 25,200, where a double-shift
+    sweep of a block of 75 rows or less, over its rows and columns of [H] and
+    [Z], passes it; its workspace (below) is then about 6 GB a matrix at
+    [float32], 11 at [complex64] for [w] alone and 6 with [v]. [eig] plans the
+    launches its limits below allow a matrix that does not converge, and
     computes a call however many they are and whatever their estimate, past a
     call's 10 s ({b Time}) among them: a matrix that converges leaves the
     launches past its last empty. Every other call of them declines. Each
@@ -1208,14 +1215,16 @@
     32, for [s] alone, at most [k² + 102 k + 128] elements of [a]'s dtype, [7 k]
     floats, [6 k] ints and 36 bytes a matrix, and where [M > k]
     [M k + 2 M + k + b (2 M + 4 k)] elements more, [b = min(k, 128)]; with the
-    vectors, at most [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 36
-    bytes a matrix, [c] the columns of the factor of [M] rows, [k] or, complete,
-    [M];
-    and where [M > k], for its products' sums at most [1,171,456] elements a
-    matrix; [eig], [n² + 97 n + 1,024] elements for [w] alone, and with [v] at
-    most [3 n² + 97 n + 1,024] up to order 512 and [n² + 1,604 n + 1,024] past
-    it, [4 n] floats, [n] ints and 148 bytes of the iteration's state a matrix,
-    a scratch, the largest of [4 n] bytes, past order 75
+    vectors, [c] the columns of the factor of [M] rows, [k] or, complete, [M],
+    at most [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 36 bytes a
+    matrix where [k <= 32], and past it [k² + 102 k + 128] elements,
+    [14 k² + 190 k + 8,192] floats and 36 bytes, and where [M > k]
+    [M k + 2 M + k + b (2 M + 4 k + 2 c)] elements more; and where [M > k], for its
+    products' sums at most [1,171,456] elements a matrix; [eig],
+    [n² + 97 n + 1,024] elements for [w] alone, and with [v] at most
+    [3 n² + 97 n + 1,024] up to order 512 and [n² + 1,604 n + 1,024] past it,
+    [4 n] floats, [n] ints and 148 bytes of the iteration's state a matrix, a
+    scratch, the largest of [4 n] bytes, past order 75
     [min(8 n², 4,096 + 2{^17} t)] bytes, and [4 (b + 1) ⌈n / 127⌉] bytes and
     past order 127 [128 (b + 1)] elements more, [t] an element's bytes and
     [b = min(n, 512)], and for its products' sums and copies at most

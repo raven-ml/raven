@@ -9,7 +9,7 @@
    however its steps split into launches and whatever its batch; a matrix past
    an iteration's limit NaN alone; an operand's results those of a′, its
    subnormal elements zeros of their sign; calls in a loop holding one call's
-   workspace; the calls the section does not state declined. *)
+   workspace; the plans of large calls within a launch's budget. *)
 
 open Windtrap
 module A = Nx_array
@@ -41,19 +41,9 @@ let pp_dt = Format.asprintf "%a" pp_dtype
 (* The demand that a law's cases take each of [floats]. *)
 let cover_dtype dt = List.iter (fun d -> cover (pp_dt d) (d = dt)) floats
 
-(* The calls of svd with vectors nx_metal.mli states: of at most 32 rows or of
-   at most 32 columns. *)
-let svd_short c =
-  let m, n, _ = svd_operand c in
-  Int.min m n <= 32
-
-(* [f] on the cases [held] holds. *)
-let on held f c =
-  assume (held c);
+let on f c =
   let b = metal () in
   b.around (fun () -> f b c)
-
-let everything _ = true
 
 (* Calls *)
 
@@ -221,67 +211,154 @@ let check_splits ~msg b ?k r x =
 
 (* Bounds *)
 
-(* Of singular's a past Jacobi's extents, of 33 to 161 rows or columns and as
+(* Of singular's a past Jacobi's extents, of 33 to 80 rows or columns and as
    many or fewer of the other, the values alone are |σ|'s within svd_bound max
-   |σ|. *)
-let law_svd_values (b : Support.backend) c =
-  let big = 33 + c.n in
-  let small = 1 + (c.seed mod big) in
-  let m, n = if c.seed / 7 mod 2 = 0 then (big, small) else (small, big) in
-  cover "past 32 both" (small > 32);
-  cover "wide" (m < n);
-  cover "tall" (m > n);
+   |σ|, and svd's relations hold, reduced or complete. *)
+let law_svd_past_jacobi (b : Support.backend) c =
+  let dt = if is_complex c.dt then D.Any Complex64 else D.Any Float32 in
+  let big = 33 + (c.n mod 48) in
+  let small =
+    match c.seed mod 3 with
+    | 0 -> big
+    | 1 -> 33 + (c.r mod (big - 32))
+    | _ -> 1 + (c.r mod 32)
+  in
+  let m, n = if c.seed / 3 mod 2 = 0 then (big, small) else (small, big) in
+  let f = factors c in
+  cover "a square matrix" (m = n);
+  cover "Q R first, Jacobi" (big > small && small <= 32);
+  cover "Q R first of a tall matrix, divide and conquer" (m > n && n > 32);
+  cover "Q R first of a wide matrix, divide and conquer" (n > m && m > 32);
+  cover "complete factors past 32" (small > 32 && big > small && f = Complete);
   let r = Random.State.make [| c.seed |] in
-  let draw = [| repeating; clustered; graded |].(c.seed mod 3) in
-  let sigma = Array.init (min m n) (draw r) in
-  check_singular b ~vectors:Unchecked c.dt ~m ~n
-    (singular c.dt ~m ~n r sigma)
-    sigma
+  let draw = [| repeating; clustered; graded |].(c.seed / 6 mod 3) in
+  let sigma = Array.init small (draw r) in
+  let x = singular dt ~m ~n r sigma in
+  check_singular b ~vectors:Unchecked dt ~m ~n x sigma;
+  Option.iter
+    (fun y ->
+      let uc, vr = svd_columns f ~m ~n in
+      check_svd ~underflow:b.underflow dt ~e:0 ~count:1 ~m ~n ~uc ~vr (values x)
+        (values y.(0))
+        (values y.(1))
+        (values y.(2)))
+    (run b (Svd (Some f)) [| x |])
 
-(* svd's relations by Jacobi alone, and past 32 rows or columns by a QR first,
-   on tall matrices and on wide ones. *)
-let law_svd_short b c =
-  let m, n, _ = svd_operand c in
-  cover "by Jacobi alone" (Int.max m n <= 32);
-  cover "Q R first of a tall matrix" (m > 32 && n > 0);
-  cover "Q R first of a wide matrix" (n > 32 && m > 0);
-  law_svd bounds b c
-
-(* svd's values of order 40 and 70 whose reduction meets columns and rows of
-   zeros, or of parts whose squares are below the least normal number: the zero
-   matrix, one of rank 8, and values graded from 1 to 1e-30. *)
-let test_svd_deficient_values dt =
+(* svd of orders 40 and 70, and of a tall and a wide matrix, whose reduction
+   meets columns and rows of zeros, or of parts whose squares are below the
+   least normal number, and whose Golub-Kahan matrix has many values at or near
+   0, whose vectors' halves may vanish: the zero matrix, one of rank 8, values
+   graded from 1 to 1e-30, two clusters, and half the values below 1e-6. The
+   residual then rests on the halves' QR taking its columns in descending order
+   of σ: in ascending order it is 1e7 u at rank 8. *)
+let test_svd_deficient_past_jacobi dt =
   let b = metal () in
   let r = Random.State.make [| 26 |] in
+  let relations ~m ~n x f =
+    Option.iter
+      (fun y ->
+        let uc, vr = svd_columns f ~m ~n in
+        check_svd ~underflow:b.underflow dt ~e:0 ~count:1 ~m ~n ~uc ~vr
+          (values x)
+          (values y.(0))
+          (values y.(1))
+          (values y.(2)))
+      (run b (Svd (Some f)) [| x |])
+  in
   b.around (fun () ->
       List.iter
-        (fun n ->
+        (fun (m, n) ->
+          let k = Int.min m n in
+          let part i = float_of_int i /. float_of_int (k - 1) in
           List.iter
             (fun value ->
-              let sigma = Array.init n value in
-              check_singular b ~vectors:Unchecked dt ~m:n ~n
-                (singular dt ~m:n ~n r sigma)
-                sigma)
+              let sigma = Array.init k value in
+              let x = singular dt ~m ~n r sigma in
+              check_singular b ~vectors:Unchecked dt ~m ~n x sigma;
+              List.iter (relations ~m ~n x) [ Nx_kernel.Reduced; Complete ])
             [
               Fun.const 0.;
               (fun i -> if i < 8 then 1. /. float_of_int (i + 1) else 0.);
-              (fun i -> 10. ** (-30. *. float_of_int i /. float_of_int (n - 1)));
+              (fun i -> 10. ** (-30. *. part i));
+              (fun i -> if 2 * i < k then 1. else 1e-3);
+              (fun i -> if 2 * i < k then 1. else 1e-6 *. part i);
             ])
-        [ 40; 70 ])
+        [ (40, 40); (70, 70); (75, 40); (40, 75) ])
+
+(* svd past the products' blocks of 128 columns finds known values, its vectors'
+   relations on sampled elements: an order past one block, a tall and a wide
+   matrix past two. *)
+let test_svd_blocks dt =
+  let b = metal () in
+  let r = Random.State.make [| 27 |] in
+  b.around (fun () ->
+      List.iter
+        (fun (m, n, draw) ->
+          let sigma = Array.init (Int.min m n) (draw r) in
+          check_singular b ~vectors:(Sampled 64) dt ~m ~n
+            (singular dt ~m ~n r sigma)
+            sigma)
+        [ (161, 161, graded); (300, 257, clustered); (129, 300, repeating) ])
+
+let alone f x =
+  let b = metal () in
+  b.around (fun () -> f b x)
+
+let test_svd_small () =
+  let b = metal () in
+  b.around (fun () ->
+      test_svd_tiny_rows b ();
+      test_svd_spread_row bounds b ())
+
+(* svd of two matrices at shapes from 1 to 32 rows and columns, whose Jacobi
+   groups hold from one matrix to a group's threads of them. *)
+let test_svd_shapes dt =
+  let b = metal () in
+  let sizes = [ 1; 2; 3; 5; 8; 13; 26; 31; 32 ] in
+  let check m n =
+    let r = Random.State.make [| m; n |] in
+    let v = Array.init (2 * m * n) (fun _ -> draw r dt) in
+    let x = of_values dt [| 2; m; n |] v in
+    match (run b (Svd (Some Reduced)) [| x |], run b (Svd None) [| x |]) with
+    | Some y, Some y' ->
+        let k = min m n and s = values y.(0) in
+        check_svd ~underflow:b.underflow dt ~e:0 ~count:2 ~m ~n ~uc:k ~vr:k v s
+          (values y.(1))
+          (values y.(2));
+        check_values bounds dt ~e:0 ~count:2 ~m ~n v s (values y'.(0))
+    | _ -> failf "svd of %d x %d declined" m n
+  in
+  b.around (fun () -> List.iter (fun m -> List.iter (check m) sizes) sizes)
 
 let bounds_laws () =
   group "each result meets its relation within its bound"
     [
-      prop "eigh within γ(16n)" case (on everything (law_eigh bounds));
-      prop "eigh finds a known spectrum" case (on everything law_eigh_spectrum);
-      prop "svd of 32 rows or columns within its bound" case
-        (on svd_short law_svd_short);
-      prop "svd's values past 32 find a known spectrum" case
-        (on everything law_svd_values);
-      cases "svd's values of deficient and graded matrices" ~id:pp_dt floats
-        test_svd_deficient_values;
-      prop "eig within γ(16n)" case (on everything (law_eig bounds));
-      prop "eig finds a known spectrum" case (on everything law_eig_spectrum);
+      prop "eigh within γ(16n)" case (on (law_eigh bounds));
+      prop "eigh finds a known spectrum" case (on law_eigh_spectrum);
+      prop "svd within γ(16 max (m, n) + 100)" case (on (law_svd bounds));
+      prop "svd finds a known spectrum" case (on law_svd_spectrum);
+      prop "svd past 32 within its bound" case (on law_svd_past_jacobi);
+      cases "svd of deficient, graded and clustered matrices" ~id:pp_dt floats
+        test_svd_deficient_past_jacobi;
+      cases "svd past the products' blocks" ~id:pp_dt floats test_svd_blocks;
+      prop
+        "svd of parts at the least subnormal, below the least normal and near 1"
+        spread
+        (on (law_svd_spread bounds));
+      test
+        "svd of a row whose rest is below the least normal number over u, or \
+         the least subnormal"
+        test_svd_small;
+      cases "svd at every small shape that shares a group" ~id:pp_dt floats
+        test_svd_shapes;
+      cases
+        "svd of matrices of rank 10 at 2^50 over rows of the least subnormal"
+        ~id:pp_dt floats
+        (alone (test_svd_deficient bounds));
+      cases "svd of 16384 matrices of order 2" ~id:pp_dt floats
+        (alone (test_svd_pairs bounds));
+      prop "eig within γ(16n)" case (on (law_eig bounds));
+      prop "eig finds a known spectrum" case (on law_eig_spectrum);
     ]
 
 (* Splitting *)
@@ -546,6 +623,22 @@ let test_bidiagonal_splits dt =
                 (List.length (List.filter starts traced)))
             [ (col, "column"); (row, "row") ]))
 
+(* svd's vectors past 32, of a batch of tall matrices with complete factors,
+   give the bits of the default budget at budgets that split their steps. *)
+let test_vector_splits dt =
+  let b = metal () in
+  let r = Random.State.make [| 28 |] in
+  let m = 70 and n = 40 and count = 40 in
+  let x =
+    of_values dt [| count; m; n |]
+      (Array.init (count * m * n) (fun _ -> draw r dt))
+  in
+  b.around (fun () ->
+      let _, first, most =
+        check_splits ~msg:"svd's vectors" b (Svd (Some Complete)) x
+      in
+      greater ~msg:"launches at the least budget" int ~than:first most)
+
 (* Bisection, each launch at most 7, 50 and 300 of its steps, gives the bits of
    a launch of all of them, in as many launches as a value's 128 halvings of a
    test and a Sturm count each, and its last test, need: svd's values of two 40
@@ -676,6 +769,7 @@ let splitting () =
       cases "balancing's steps" ~id:pp_dt floats test_balance_splits;
       cases "Jacobi's groups" ~id:pp_dt floats test_jacobi_splits;
       cases "svd's bidiagonal steps" ~id:pp_dt floats test_bidiagonal_splits;
+      cases "svd's vectors past 32" ~id:pp_dt floats test_vector_splits;
       cases "eig's QR slices" ~id:pp_dt floats test_eig_slices;
     ]
 
@@ -683,7 +777,7 @@ let splitting () =
 
 (* A batch of two matrices through each layout, transposed, stepped, padded and
    reversed, gives the bits of its C-contiguous copy: eigh and svd by Jacobi,
-   svd by a QR first, svd's values past 32 and eig's values. *)
+   svd by a QR first, svd past 32 and eig's values. *)
 let test_layouts dt =
   let b = metal () in
   let r = Random.State.make [| 13 |] in
@@ -709,6 +803,7 @@ let test_layouts dt =
           ("svd of a tall matrix", Svd (Some Complete), dense 40 5);
           ("svd of a wide matrix", Svd (Some Complete), dense 5 40);
           ("svd's values", Svd None, dense 40 35);
+          ("svd past 32", Svd (Some Reduced), dense 40 35);
           ("eig's values", Eig false, dense 6 6);
         ])
 
@@ -743,10 +838,10 @@ let check_limit ?m b r ~dt ~n ~bad ~good =
 (* One sweep of Jacobi, at order 8, on R of a 40 x 8 matrix and in divide and
    conquer's leaves of 32 at order 40: a diagonal matrix converges in it, a
    dense one does not. One step of a root of divide and conquer's secular
-   equation at order 40: a diagonal matrix deflates every value and solves none,
-   a dense one's roots do not converge in it. 10 QR sweeps in all: an upper
-   triangular matrix deflates without one, the cyclic permutation of order 8
-   does not converge in them. *)
+   equation, for eigh at order 40 and svd at 80: a diagonal matrix deflates
+   every value and solves none, a dense one's roots do not converge in it. 10 QR
+   sweeps in all: an upper triangular matrix deflates without one, the cyclic
+   permutation of order 8 does not converge in them. *)
 let test_limits dt =
   let b = metal () in
   let r = Random.State.make [| 8 |] in
@@ -779,7 +874,14 @@ let test_limits dt =
             [ Svd (Some Reduced); Svd (Some Complete); Svd None ]);
       limited ~secular:1 (fun () ->
           check_limit b (Eigh true) ~dt ~n:leaves ~bad:(hermitian r dt leaves)
-            ~good:(diagonal leaves));
+            ~good:(diagonal leaves);
+          let n = 80 in
+          List.iter
+            (fun k ->
+              check_limit b k ~dt ~n
+                ~bad:(Array.init (n * n) (fun _ -> draw r dt))
+                ~good:(diagonal n))
+            [ Svd (Some Reduced); Svd (Some Complete) ]);
       limited ~qr:1 (fun () ->
           let upper =
             Array.mapi
@@ -1022,7 +1124,9 @@ let test_subnormal dt =
       check_flushed b (Svd (Some Reduced)) dt [| m; k |] g;
       let m = 40 and k = 35 in
       let g = sprinkle r dt (dense (m * k)) ~at:[ 0; 41; 700 ] in
-      check_flushed b (Svd None) dt [| m; k |] g;
+      List.iter
+        (fun rt -> check_flushed b rt dt [| m; k |] g)
+        [ Svd (Some Reduced); Svd None ];
       (* A row whose one element off the diagonal is subnormal, which balancing
          isolates on a′. *)
       let row = 2 in
@@ -1915,7 +2019,7 @@ let eig_schur () =
       cases "the cyclic permutation finds the roots of unity" ~id:pp_dt floats
         test_eig_cyclic;
       prop "orders 1 to 3 and around 75" ~count:36 orders_case
-        (on everything law_eig_orders);
+        (on law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
       cases "a full log ends a launch" ~id:pp_dt [ D.Any D.Float32 ]
         test_eig_full_log;
@@ -2039,9 +2143,9 @@ let test_tall_splits dt =
   in
   b.around (fun () -> List.iter check [ Svd None; Svd (Some Reduced) ])
 
-(* The plan of svd of [nb] m x n matrices at [dt], with the vectors [f] asks
-   for, on facts alone: no GPU, no buffer. *)
-let svd_plan ?f ?(nb = 1) (D.Any d as dt) m n =
+(* svd's planning of [nb] m x n matrices at [dt], with the vectors [f] asks for,
+   on facts alone: no GPU, no buffer. *)
+let svd_planned ?f ?(nb = 1) dt m n =
   let facts buffer dt shape =
     {
       Nx_metal.Operands.dtype = dt;
@@ -2059,16 +2163,27 @@ let svd_plan ?f ?(nb = 1) (D.Any d as dt) m n =
         (facts 2 dt [| nb; m; uc |], facts 3 dt [| nb; vr; n |]))
       f
   in
+  Nx_metal.Spectral.svd_of_facts ~gpu:declared
+    ~s:(facts 0 (D.Any D.Float32) [| nb; Int.min m n |])
+    ?vectors
+    (facts 1 dt [| nb; m; n |])
+
+(* The plan of {!svd_planned}, and its call's name. *)
+let svd_plan ?f ?nb (D.Any d as dt) m n =
   let msg = Printf.sprintf "%s %d x %d" (D.name d) m n in
-  match
-    Nx_metal.Spectral.svd_of_facts ~gpu:declared
-      ~s:(facts 0 (D.Any D.Float32) [| nb; Int.min m n |])
-      ?vectors
-      (facts 1 dt [| nb; m; n |])
-  with
+  match svd_planned ?f ?nb dt m n with
   | Error a -> failf "%s: %a" msg pp_answer a
   | Ok None -> failf "%s: no plan" msg
   | Ok (Some p) -> (msg, p)
+
+(* Each launch of the plan [p] keeps within the budget. *)
+let within_budget (what, (p : Plan.t)) =
+  Array.iter
+    (fun (l : Plan.launch) ->
+      at_most ~msg:(what ^ ", a launch") float_exact ~than:Plan.budget
+        (Plan.seconds ~gpu:declared ~threads:(K.threads l.kernel)
+           ~groups:l.groups ~resident:l.resident l.cost))
+    (Plan.unroll p.runs)
 
 (* svd plans for tall float32 and complex64 matrices of 2^33 bytes, whose
    workspace fills a 32 GiB device, and the values' for matrices nearly square,
@@ -2076,14 +2191,7 @@ let svd_plan ?f ?(nb = 1) (D.Any d as dt) m n =
    below memory, and each launch keeps within the budget. *)
 let test_tall_plans () =
   List.iter
-    (fun (nb, dt, m, n, f) ->
-      let what, p = svd_plan ?f ~nb dt m n in
-      Array.iter
-        (fun (l : Plan.launch) ->
-          at_most ~msg:(what ^ ", a launch") float_exact ~than:Plan.budget
-            (Plan.seconds ~gpu:declared ~threads:(K.threads l.kernel)
-               ~groups:l.groups ~resident:l.resident l.cost))
-        (Plan.unroll p.runs))
+    (fun (nb, dt, m, n, f) -> within_budget (svd_plan ?f ~nb dt m n))
     (List.concat_map
        (fun (D.Any d as dt) ->
          let tall (k, f) = (1, dt, (1 lsl 33) / (D.bytes d 1 * k), k, f) in
@@ -2097,6 +2205,7 @@ let test_tall_plans () =
              (1, Some Nx_kernel.Reduced);
              (4, Some Reduced);
              (32, Some Reduced);
+             (256, Some Reduced);
            ]
          @ List.map near
              [
@@ -2109,6 +2218,21 @@ let test_tall_plans () =
              ])
        floats)
 
+(* svd plans up to the orders nx_metal.mli states and declines past them, each
+   launch of its plans within the budget. *)
+let test_svd_orders () =
+  List.iter
+    (fun dt ->
+      List.iter
+        (fun (f, below, past) ->
+          within_budget (svd_plan ?f dt below below);
+          match svd_planned ?f dt past past with
+          | Error A.Declined -> ()
+          | Error a -> failf "order %d: %a" past pp_answer a
+          | Ok _ -> failf "order %d: a plan" past)
+        [ (Some Nx_kernel.Reduced, 14_400, 14_600); (None, 52_900, 53_500) ])
+    floats
+
 let tall () =
   group "tall columns"
     [
@@ -2116,7 +2240,10 @@ let tall () =
         floats test_tall_values;
       cases "no bit follows a tall column's launches" ~id:pp_dt floats
         test_tall_splits;
+      test "svd of tall and wide matrices of more than 32 columns" (fun () ->
+          alone test_svd_tall ());
       test "svd plans below memory" test_tall_plans;
+      test "svd plans to the orders the interface states" test_svd_orders;
     ]
 
 (* Memory *)
@@ -2152,21 +2279,27 @@ let eig_workspace ~t ~vectors n =
    for or without: with [M = max(m, n)], [k = min(m, n)] and [b = min(k, 128)],
    for [s] alone [k² + 102 k + 128] elements, [7 k] floats, [6 k] ints and 36
    bytes, and where [M > k] [M k + 2 M + k + b (2 M + 4 k)] elements more; with
-   the vectors [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 36
-   bytes, [c] the columns of the factor of [M] rows; for its products' sums at
-   most 1,171,456 elements where [M > k]; alignment is left to the caller. *)
+   the vectors, [c] the columns of the factor of [M] rows, [k (3 M + 2 c + 4 k +
+   2) + 2 M] elements, [k] floats and 36 bytes where [k <= 32], and past it [14
+   k² + 190 k + 8,192] floats beside [s]'s elements, and where [M > k] [M k + 2
+   M + k + b (2 M + 4 k + 2 c)] elements more; for its products' sums at most
+   1,171,456 elements where [M > k]; alignment is left to the caller. *)
 let svd_workspace ~t ?f m n =
   let mm = Int.max m n and k = Int.min m n in
   let b = Int.min k 128 and sums = if mm > k then 1_171_456 else 0 in
+  let c = match f with Some Nx_kernel.Complete -> mm | _ -> k in
+  let past ~c ~floats =
+    let first =
+      if mm > k then
+        (mm * k) + (2 * mm) + k + (b * ((2 * mm) + (4 * k) + (2 * c)))
+      else 0
+    in
+    (t * ((k * k) + (102 * k) + 128 + first + sums)) + (4 * floats) + 36
+  in
   match f with
-  | None ->
-      let first =
-        if mm > k then (mm * k) + (2 * mm) + k + (b * ((2 * mm) + (4 * k)))
-        else 0
-      in
-      (t * ((k * k) + (102 * k) + 128 + first + sums)) + (4 * 13 * k) + 36
-  | Some f ->
-      let c = match f with Nx_kernel.Reduced -> k | Complete -> mm in
+  | None -> past ~c:0 ~floats:(13 * k)
+  | Some _ when k > 32 -> past ~c ~floats:((14 * k * k) + (190 * k) + 8_192)
+  | Some _ ->
       (t * ((k * ((3 * mm) + (2 * c) + (4 * k) + 2)) + (2 * mm) + sums))
       + (4 * k) + 36
 
@@ -2212,8 +2345,7 @@ let test_svd_planned_workspace () =
         (fun (m, n) ->
           List.iter
             (fun f ->
-              let held = f <> Some Nx_kernel.Complete || m <= 65536 in
-              if held && (f = None || Int.min m n <= 32) then begin
+              if f <> Some Nx_kernel.Complete || m <= 65536 then begin
                 check dt m n f 1;
                 check dt m n f 3
               end)
@@ -2288,22 +2420,6 @@ let test_memory () =
               equal answer A.Done (Kn.eig ~w ~v a);
               wait v))
         [ (16, 3); (80, 3); (520, 1) ])
-
-(* Declines *)
-
-(* svd's vectors past 32 rows and columns decline. *)
-let test_declines dt =
-  let b = metal () in
-  let module Kn = (val b.kernels) in
-  let (D.Any dt) = dt in
-  let m s = A.create b.device dt (Iarray.of_array s) in
-  let re s = A.create b.device D.Float32 (Iarray.of_array s) in
-  let declines msg got = equal ~msg answer A.Declined got in
-  b.around (fun () ->
-      declines "svd's vectors of order 33"
-        (Kn.svd ~s:(re [| 33 |])
-           ~vectors:(~u:(m [| 33; 33 |]), ~vh:(m [| 33; 33 |]))
-           (m [| 33; 33 |])))
 
 (* eig's vectors *)
 
@@ -2884,12 +3000,11 @@ let eig_vectors () =
     ]
 
 let rest () =
-  group "memory and declines"
+  group "memory and plans"
     [
       test "calls in a loop hold one call's workspace" test_memory;
       test "svd's plans take the workspace the interface states"
         test_svd_planned_workspace;
-      cases "calls past stated paths decline" ~id:pp_dt floats test_declines;
       prop ~count:30 "eig's values plan below the stated orders" eig_orders
         law_eig_plans;
     ]

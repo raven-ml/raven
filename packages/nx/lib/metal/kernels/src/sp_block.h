@@ -205,29 +205,32 @@ static inline void larf_right(grp g, P v, T tau, int m, int k, Q c, int n) {
 /* T of the block reflector I − V T Vᴴ = H(0) ⋯ H(nbk − 1) (xLARFT,
    forward, columnwise) of the matrices [first, count), from G = Vᴴ V,
    nbk x nbk: T(i, i) = τ_i, T(0:i, i) = −τ_i T(0:i, 0:i) G(0:i, i), T's
-   rows NX_SP_TNB apart. [tm], [gm] and [tau] are matrix 0's, each next
-   one's [per] bytes on. One group of at least [nbk] threads a matrix:
-   eigh's and svd's panels alike. */
+   rows [ldt] apart, τ_i conjugated where [conj_tau]. [tm], [gm] and [tau]
+   are matrix 0's, each next one's [tper], [gper] and [tauper] bytes on. One
+   group of at least [nbk] threads a matrix. */
 template <class T>
 static inline void larft(grp g, long gx, long ngx, device uchar *tm,
                          device const uchar *gm, device const uchar *tau,
-                         long first, long count, int nbk, ulong per) {
+                         long first, long count, int nbk, ulong ldt,
+                         bool conj_tau, ulong tper, ulong gper,
+                         ulong tauper) {
   for (long b = first + gx; b < count; b += ngx) {
-    device T *t = (device T *)(tm + ulong(b) * per);
-    device const T *gb = (device const T *)(gm + ulong(b) * per);
-    device const T *taub = (device const T *)(tau + ulong(b) * per);
+    device T *t = (device T *)(tm + ulong(b) * tper);
+    device const T *gb = (device const T *)(gm + ulong(b) * gper);
+    device const T *taub = (device const T *)(tau + ulong(b) * tauper);
     for (int i = 0; i < nbk; i++) {
       const int j = g.tid;
+      const T ti = conj_tau ? conj(T(taub[i])) : T(taub[i]);
       T y = elt<T>(0);
       if (j < i) {
         for (int p = j; p < i; p++)
-          y += T(t[j * NX_SP_TNB + p]) * T(gb[p * nbk + i]);
-        y = -(T(taub[i]) * y);
+          y += T(t[j * ldt + p]) * T(gb[p * nbk + i]);
+        y = -(ti * y);
       }
       barrier();
-      if (j < i) t[j * NX_SP_TNB + i] = y;
-      if (j == i) t[i * NX_SP_TNB + i] = taub[i];
-      if (j > i && j < nbk) t[j * NX_SP_TNB + i] = elt<T>(0);
+      if (j < i) t[j * ldt + i] = y;
+      if (j == i) t[i * ldt + i] = ti;
+      if (j > i && j < nbk) t[j * ldt + i] = elt<T>(0);
       barrier();
     }
   }

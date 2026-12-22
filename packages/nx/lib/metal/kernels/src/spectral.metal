@@ -12,8 +12,9 @@
    sp_tridiag.h, sp_stedc.h: eigh past it, xHETRD's blocked
      tridiagonalisation, then divide and conquer (xSTEDC, leaves of 32 by
      the Jacobi kernel) or, for values alone, bisection.
-   sp_bd.h: svd past it, bidiagonalisation (xGEBD2), then bisection on
-     the Golub-Kahan tridiagonal or, with vectors, implicit QR (xBDSQR).
+   sp_bd.h: svd past it, bidiagonalisation (xGEBRD), then on the
+     Golub-Kahan tridiagonal sp_stedc.h's bisection or, with vectors, its
+     divide and conquer.
    sp_eig.h: eig, balancing, Hessenberg, Schur by QR (xLAHQR) and back
      substitution (xTREVC3).
 
@@ -260,14 +261,18 @@ NX_SIZE(sp_dc_secular_words, NX_SP_DC_SECULAR_WORDS);
 struct sp_larft_words {
   device uchar *tm;
   device const uchar *g, *tau;
-  long nbk, parts, per, first, count;
+  long nbk, parts, ldt, conj, tper, gper, tauper, first, count;
 };
 NX_FIELD(sp_larft_words, tm, NX_SP_LARFT_TM);
 NX_FIELD(sp_larft_words, g, NX_SP_LARFT_G);
 NX_FIELD(sp_larft_words, tau, NX_SP_LARFT_TAU);
 NX_FIELD(sp_larft_words, nbk, NX_SP_LARFT_NBK);
 NX_FIELD(sp_larft_words, parts, NX_SP_LARFT_PARTS);
-NX_FIELD(sp_larft_words, per, NX_SP_LARFT_PER);
+NX_FIELD(sp_larft_words, ldt, NX_SP_LARFT_LDT);
+NX_FIELD(sp_larft_words, conj, NX_SP_LARFT_CONJ);
+NX_FIELD(sp_larft_words, tper, NX_SP_LARFT_TPER);
+NX_FIELD(sp_larft_words, gper, NX_SP_LARFT_GPER);
+NX_FIELD(sp_larft_words, tauper, NX_SP_LARFT_TAUPER);
 NX_FIELD(sp_larft_words, first, NX_SP_LARFT_FIRST);
 NX_FIELD(sp_larft_words, count, NX_SP_LARFT_COUNT);
 NX_SIZE(sp_larft_words, NX_SP_LARFT_WORDS);
@@ -309,13 +314,14 @@ NX_SIZE(sp_tri_bisect_words, NX_SP_TRI_BISECT_WORDS);
 
 struct sp_eye_words {
   device float *x;
-  long nz, r, c, parts;
+  long r, c, parts, first, count;
 };
 NX_FIELD(sp_eye_words, x, NX_SP_EYE_X);
-NX_FIELD(sp_eye_words, nz, NX_SP_EYE_NZ);
 NX_FIELD(sp_eye_words, r, NX_SP_EYE_R);
 NX_FIELD(sp_eye_words, c, NX_SP_EYE_C);
 NX_FIELD(sp_eye_words, parts, NX_SP_EYE_PARTS);
+NX_FIELD(sp_eye_words, first, NX_SP_EYE_FIRST);
+NX_FIELD(sp_eye_words, count, NX_SP_EYE_COUNT);
 NX_SIZE(sp_eye_words, NX_SP_EYE_WORDS);
 
 NX_FIELD(bd_layout, per, NX_SP_BDL_PER);
@@ -373,12 +379,13 @@ NX_FIELD(sp_bd_triu_words, count, NX_SP_BD_TRIU_COUNT);
 NX_SIZE(sp_bd_triu_words, NX_SP_BD_TRIU_WORDS);
 
 struct sp_bd_lift_words {
-  device const float *z, *s;
+  device const float *z, *s, *r;
   device float *x;
-  long K, rows, cols, sb, rs, cs, parts, du, dc, first, count;
+  long K, rows, cols, sb, rs, cs, zparts, parts, du, dc, first, count;
 };
 NX_FIELD(sp_bd_lift_words, z, NX_SP_BD_LIFT_Z);
 NX_FIELD(sp_bd_lift_words, s, NX_SP_BD_LIFT_S);
+NX_FIELD(sp_bd_lift_words, r, NX_SP_BD_LIFT_R);
 NX_FIELD(sp_bd_lift_words, x, NX_SP_BD_LIFT_X);
 NX_FIELD(sp_bd_lift_words, K, NX_SP_BD_LIFT_K);
 NX_FIELD(sp_bd_lift_words, rows, NX_SP_BD_LIFT_ROWS);
@@ -386,6 +393,7 @@ NX_FIELD(sp_bd_lift_words, cols, NX_SP_BD_LIFT_COLS);
 NX_FIELD(sp_bd_lift_words, sb, NX_SP_BD_LIFT_SB);
 NX_FIELD(sp_bd_lift_words, rs, NX_SP_BD_LIFT_RS);
 NX_FIELD(sp_bd_lift_words, cs, NX_SP_BD_LIFT_CS);
+NX_FIELD(sp_bd_lift_words, zparts, NX_SP_BD_LIFT_ZPARTS);
 NX_FIELD(sp_bd_lift_words, parts, NX_SP_BD_LIFT_PARTS);
 NX_FIELD(sp_bd_lift_words, du, NX_SP_BD_LIFT_DU);
 NX_FIELD(sp_bd_lift_words, dc, NX_SP_BD_LIFT_DC);
@@ -427,16 +435,35 @@ NX_FIELD(sp_bd_tgk_words, first, NX_SP_BD_TGK_FIRST);
 NX_FIELD(sp_bd_tgk_words, count, NX_SP_BD_TGK_COUNT);
 NX_SIZE(sp_bd_tgk_words, NX_SP_BD_TGK_WORDS);
 
+struct sp_bd_halves_words {
+  device const float *q;
+  device float *h;
+  long qs, nb, K, du, dk, first, count;
+};
+NX_FIELD(sp_bd_halves_words, q, NX_SP_BD_HALVES_Q);
+NX_FIELD(sp_bd_halves_words, h, NX_SP_BD_HALVES_H);
+NX_FIELD(sp_bd_halves_words, qs, NX_SP_BD_HALVES_QS);
+NX_FIELD(sp_bd_halves_words, nb, NX_SP_BD_HALVES_NB);
+NX_FIELD(sp_bd_halves_words, K, NX_SP_BD_HALVES_K);
+NX_FIELD(sp_bd_halves_words, du, NX_SP_BD_HALVES_DU);
+NX_FIELD(sp_bd_halves_words, dk, NX_SP_BD_HALVES_DK);
+NX_FIELD(sp_bd_halves_words, first, NX_SP_BD_HALVES_FIRST);
+NX_FIELD(sp_bd_halves_words, count, NX_SP_BD_HALVES_COUNT);
+NX_SIZE(sp_bd_halves_words, NX_SP_BD_HALVES_WORDS);
+
 struct sp_bd_values_words {
   device const float *lam;
-  device const int *st;
+  device const int *st, *dcx;
   device float *s;
-  long K, at, step, first, count;
+  long K, stride, es, at, step, first, count;
 };
 NX_FIELD(sp_bd_values_words, lam, NX_SP_BD_VALUES_LAM);
 NX_FIELD(sp_bd_values_words, st, NX_SP_BD_VALUES_ST);
+NX_FIELD(sp_bd_values_words, dcx, NX_SP_BD_VALUES_DCX);
 NX_FIELD(sp_bd_values_words, s, NX_SP_BD_VALUES_S);
 NX_FIELD(sp_bd_values_words, K, NX_SP_BD_VALUES_K);
+NX_FIELD(sp_bd_values_words, stride, NX_SP_BD_VALUES_STRIDE);
+NX_FIELD(sp_bd_values_words, es, NX_SP_BD_VALUES_ES);
 NX_FIELD(sp_bd_values_words, at, NX_SP_BD_VALUES_AT);
 NX_FIELD(sp_bd_values_words, step, NX_SP_BD_VALUES_STEP);
 NX_FIELD(sp_bd_values_words, first, NX_SP_BD_VALUES_FIRST);
@@ -640,10 +667,12 @@ NX_KERNEL(NX_SP_THREADS) void sp_dc_place(SP_ARGS(sp_merge_words)) {
 NX_KERNEL(NX_SP_WAVE) void sp_larft(SP_ARGS(sp_larft_words)) {
   if (w.parts == 1)
     sp::larft<float>(SP_GRP, SP_UNITS, w.tm, w.g, w.tau, w.first, w.count,
-                     int(w.nbk), ulong(w.per));
+                     int(w.nbk), ulong(w.ldt), w.conj != 0, ulong(w.tper),
+                     ulong(w.gper), ulong(w.tauper));
   else
     sp::larft<sp::cf>(SP_GRP, SP_UNITS, w.tm, w.g, w.tau, w.first, w.count,
-                      int(w.nbk), ulong(w.per));
+                      int(w.nbk), ulong(w.ldt), w.conj != 0, ulong(w.tper),
+                      ulong(w.gper), ulong(w.tauper));
 }
 
 NX_KERNEL(NX_SP_HALF) void sp_tri_bounds(SP_ARGS(sp_tri_bounds_words)) {
@@ -662,10 +691,11 @@ NX_KERNEL(NX_SP_HALF) void sp_tri_bisect(SP_ARGS(sp_tri_bisect_words)) {
 /* x[z] = the r x c identity's first rows and columns: an svd's unitary
    factors where k = 0. */
 NX_KERNEL(NX_SP_THREADS) void sp_eye(SP_ARGS(sp_eye_words)) {
-  const long per = w.r * w.c, all = w.nz * per;
-  const bool small = sp::is_small(all);
+  const long per = w.r * w.c;
+  const bool small = sp::is_small(w.count);
   const long nt = long(nthr);
-  for (long q = long(gx) * nt + item; q < all; q += long(ngx) * nt) {
+  for (long q = w.first + long(gx) * nt + item; q < w.count;
+       q += long(ngx) * nt) {
     long z = q, k = sp::split(z, per, small);
     const long col = sp::split(k, w.c, small);
     w.x[q * w.parts] = float(k == col);
@@ -685,8 +715,9 @@ NX_KERNEL(NX_SP_THREADS) void sp_bd_triu(SP_ARGS(sp_bd_triu_words)) {
 }
 
 NX_KERNEL(NX_SP_THREADS) void sp_bd_lift(SP_ARGS(sp_bd_lift_words)) {
-  sp::bd_lift(SP_GRP, SP_UNITS, w.z, w.s, w.x, w.K, w.rows, w.cols, w.sb, w.rs,
-              w.cs, int(w.parts), ulong(w.du), ulong(w.dc), w.first, w.count);
+  sp::bd_lift(SP_GRP, SP_UNITS, w.z, w.s, w.r, w.x, w.K, w.rows, w.cols, w.sb,
+              w.rs, w.cs, int(w.zparts), int(w.parts), ulong(w.du),
+              ulong(w.dc), w.first, w.count);
 }
 
 #define SP_BD_COL(sfx, T)                                                    \
@@ -709,9 +740,14 @@ NX_KERNEL(NX_SP_THREADS) void sp_bd_tgk(SP_ARGS(sp_bd_tgk_words)) {
              w.count);
 }
 
+NX_KERNEL(NX_SP_THREADS) void sp_bd_halves(SP_ARGS(sp_bd_halves_words)) {
+  sp::bd_halves(SP_GRP, SP_UNITS, w.q, ulong(w.qs), w.h, w.nb, w.K,
+                ulong(w.du), ulong(w.dk), w.first, w.count);
+}
+
 NX_KERNEL(NX_SP_THREADS) void sp_bd_values(SP_ARGS(sp_bd_values_words)) {
-  sp::bd_values(SP_GRP, SP_UNITS, w.lam, w.st, w.s, w.K, w.at, w.step, w.first,
-                w.count);
+  sp::bd_values(SP_GRP, SP_UNITS, w.lam, ulong(w.stride), w.st, w.dcx,
+                ulong(w.es), w.s, w.K, w.at, w.step, w.first, w.count);
 }
 
 /* eig's steps */

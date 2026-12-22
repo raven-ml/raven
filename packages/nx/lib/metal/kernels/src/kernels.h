@@ -2522,13 +2522,16 @@ enum {
   NX_LA_QR_OUT_WORDS,
 };
 
-/* la_dense_v: the dense V of f's columns [c0, c0 + w), rows [c0, m). A
-   thread an element, from [first] to [count] - 1. */
+/* la_dense_v: the dense V of f's columns [c0, c0 + w), rows [c0, m),
+   element (i, j) of f's matrix z at z sf + i rs + j cs. A thread an element,
+   from [first] to [count] - 1. */
 enum {
   NX_LA_DENSE_F,
   NX_LA_DENSE_V,
   NX_LA_DENSE_M,
-  NX_LA_DENSE_N,
+  NX_LA_DENSE_SF,
+  NX_LA_DENSE_RS,
+  NX_LA_DENSE_CS,
   NX_LA_DENSE_C0,
   NX_LA_DENSE_W,
   NX_LA_DENSE_FMT,
@@ -2950,6 +2953,7 @@ enum {
   X(sp_bd_row_f32, NX_FAMILY_SVD_F32, NX_SP_THREADS, NX_SP_BD_COL_WORDS)      \
   X(sp_bd_row_c64, NX_FAMILY_SVD_C64, NX_SP_THREADS, NX_SP_BD_COL_WORDS)      \
   X(sp_bd_tgk, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_TGK_WORDS)              \
+  X(sp_bd_halves, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_HALVES_WORDS)        \
   X(sp_bd_values, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_VALUES_WORDS)        \
   X(sp_eig_in_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_in_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
@@ -3253,15 +3257,20 @@ enum {
   NX_SP_DC_SECULAR_WORDS,
 };
 
-/* sp_larft: T of the block reflector of [nbk] columns from G and τ, a
-   group a matrix, the matrices' T, G and τ [per] bytes apart. */
+/* sp_larft: T, its rows [ldt] elements apart, of the block reflector of
+   [nbk] columns from G and τ, or conj(τ) where [conj], a group a matrix, the
+   matrices' T, G and τ [tper], [gper] and [tauper] bytes apart. */
 enum {
   NX_SP_LARFT_TM,
   NX_SP_LARFT_G,
   NX_SP_LARFT_TAU,
   NX_SP_LARFT_NBK,
   NX_SP_LARFT_PARTS,
-  NX_SP_LARFT_PER,
+  NX_SP_LARFT_LDT,
+  NX_SP_LARFT_CONJ,
+  NX_SP_LARFT_TPER,
+  NX_SP_LARFT_GPER,
+  NX_SP_LARFT_TAUPER,
   NX_SP_LARFT_FIRST,
   NX_SP_LARFT_COUNT,
   NX_SP_LARFT_WORDS,
@@ -3302,14 +3311,16 @@ enum {
   NX_SP_TRI_BISECT_WORDS,
 };
 
-/* sp_eye: [nz] matrices at [x], each the r x c identity's first rows and
-   columns, in [parts] floats an element; a thread an element. */
+/* sp_eye: matrices at [x], each the identity's first [r] rows and [c]
+   columns, in [parts] floats an element; a thread an element, from [first] to
+   [count] - 1. */
 enum {
   NX_SP_EYE_X,
-  NX_SP_EYE_NZ,
   NX_SP_EYE_R,
   NX_SP_EYE_C,
   NX_SP_EYE_PARTS,
+  NX_SP_EYE_FIRST,
+  NX_SP_EYE_COUNT,
   NX_SP_EYE_WORDS,
 };
 
@@ -3417,10 +3428,13 @@ enum {
 
 /* sp_bd_lift: the K x K matrices at [z], bordered by the identity to
    [rows] x [cols], into [x], placed as the stage's S; NaN where the
-   matrix's first value in [s] is. */
+   matrix's first value in [s] is. [z] has [zparts] floats an element.
+   Where [r] is given, K x K matrices of floats, column j is negated where
+   its element (j, j) is negative. */
 enum {
   NX_SP_BD_LIFT_Z,
   NX_SP_BD_LIFT_S,
+  NX_SP_BD_LIFT_R,
   NX_SP_BD_LIFT_X,
   NX_SP_BD_LIFT_K,
   NX_SP_BD_LIFT_ROWS,
@@ -3428,6 +3442,7 @@ enum {
   NX_SP_BD_LIFT_SB,
   NX_SP_BD_LIFT_RS,
   NX_SP_BD_LIFT_CS,
+  NX_SP_BD_LIFT_ZPARTS,
   NX_SP_BD_LIFT_PARTS,
   NX_SP_BD_LIFT_DU,
   NX_SP_BD_LIFT_DC,
@@ -3467,13 +3482,33 @@ enum {
   NX_SP_BD_TGK_WORDS,
 };
 
-/* sp_bd_values: s from [lam], K a matrix, s_j its element [at] + j
-   [step], and the stage's [st]. */
+/* sp_bd_halves: the halves of the Golub-Kahan matrices' eigenvectors, K x K
+   each, into [h]: the [nb] matrices' left halves, then their right ones.
+   [q] holds a matrix's vectors, [qs] floats a matrix. */
+enum {
+  NX_SP_BD_HALVES_Q,
+  NX_SP_BD_HALVES_H,
+  NX_SP_BD_HALVES_QS,
+  NX_SP_BD_HALVES_NB,
+  NX_SP_BD_HALVES_K,
+  NX_SP_BD_HALVES_DU,
+  NX_SP_BD_HALVES_DK,
+  NX_SP_BD_HALVES_FIRST,
+  NX_SP_BD_HALVES_COUNT,
+  NX_SP_BD_HALVES_WORDS,
+};
+
+/* sp_bd_values: s from [lam], [stride] floats a matrix, s_j its element [at]
+   + j [step], and the stage's [st]; where [dcx] is given, [es] ints a matrix,
+   its two words are the solver's failure flag and its exponent. */
 enum {
   NX_SP_BD_VALUES_LAM,
   NX_SP_BD_VALUES_ST,
+  NX_SP_BD_VALUES_DCX,
   NX_SP_BD_VALUES_S,
   NX_SP_BD_VALUES_K,
+  NX_SP_BD_VALUES_STRIDE,
+  NX_SP_BD_VALUES_ES,
   NX_SP_BD_VALUES_AT,
   NX_SP_BD_VALUES_STEP,
   NX_SP_BD_VALUES_FIRST,

@@ -1070,18 +1070,20 @@ let qr_out c ~f:fv ~q ~r ~m ~n ~qc =
 
 (* Dense V of the panel of columns [c0, c0 + w) of [fv]'s matrices of [m] x [n]:
    rows [c0, m), its unit diagonal and zeros above it, into [v]. *)
-let dense_v c ~f:fv ~v ~m ~n ~c0 ~w:wd =
+let dense_v c ~f:fv ~v ~m ~c0 ~w:wd =
   let w = words K.La_dense_v in
   address w K.la_dense_f (place_of c fv) ~write:false;
   address w K.la_dense_v (place_of c v) ~write:true;
   set w K.la_dense_m m;
-  set w K.la_dense_n n;
+  set w K.la_dense_sf fv.sb;
+  set w K.la_dense_rs fv.rs;
+  set w K.la_dense_cs fv.cs;
   set w K.la_dense_c0 c0;
   set w K.la_dense_w wd;
   set w K.la_dense_fmt c.f.code;
   elementwise c K.La_dense_v w ~first:K.la_dense_first ~last:K.la_dense_count
     ~count:((m - c0) * wd * c.batch)
-    ~bytes:(2 * c.f.bytes)
+    ~bytes:(c.f.bytes + if fv.cs = 1 then c.f.bytes else Plan.line)
 
 (* QR past the one launch (xGEQRT, xORGQR): blocks of [qb] columns, each of
    panels of the panel width; a panel's reflectors applied to the rest of its
@@ -1089,15 +1091,14 @@ let dense_v c ~f:fv ~v ~m ~n ~c0 ~w:wd =
    columns right of the block updated once, by products of k = qb. *)
 let qb = 4 * qr_width
 
-(* The reflectors of the matrices [a], m x n, factored in place: Q = I - V T Vᴴ
-   over the blocks of the [k] = min m n columns, R the upper triangle of [a].
-   [ts] holds the blocks' T, tb x tb each, and [vs] one block's dense V at a
-   time, bytes of the workspace. *)
+(* The reflectors in the first [k] columns of the matrices [a], of [m] rows,
+   below their diagonal: Q = I - V T Vᴴ over the blocks of those columns. [ts]
+   holds the blocks' T, tb x tb each, and [vs] one block's dense V at a time,
+   bytes of the workspace. *)
 type reflectors = {
   c : call;
   a : view;
   m : int;
-  n : int;
   k : int;
   tb : int;
   ts : int;
@@ -1137,6 +1138,24 @@ let apply_block c v t ~conj_t x ~h ~kb ~cols =
     Plan.release c.b mark
   end
 
+(* A block's T, [w] x [w], from its dense [v], [h] x [w], and the T of each of
+   its panels on [t]'s diagonal: T12 = -T1 (V1ᴴ V2) T2. *)
+let join_t c ~v ~t ~h ~w =
+  let jo = ref qr_width in
+  while !jo < w do
+    let jb = Int.min qr_width (w - !jo) in
+    let mark = Plan.mark c.b in
+    let g = work c ~rows:!jo ~cols:jb in
+    let x = work c ~rows:!jo ~cols:jb in
+    product c ~init:false ~neg:false ~conj_a:true
+      ~ranges:(Contract.ranges ~rows:!jo ~cols:jb ~k:h)
+      g (tr v) (at v 0 !jo) ~rows:!jo ~cols:jb ~k:h;
+    product c ~init:false ~neg:false x t g ~rows:!jo ~cols:jb ~k:!jo;
+    product c (at t 0 !jo) x (at t !jo !jo) ~rows:!jo ~cols:jb ~k:jb;
+    Plan.release c.b mark;
+    jo := !jo + qr_width
+  done
+
 (* The QR of [a]'s matrices in place. Without [keep] the reflectors past the
    last update of [a] are not formed: R alone is asked for. *)
 let factor_blocks c a ~m ~n ~keep =
@@ -1148,7 +1167,7 @@ let factor_blocks c a ~m ~n ~keep =
   let vs = piece (c.batch * m * tb * e) in
   let tbytes = c.batch * cdiv k qb * tb * tb * e in
   let ts = piece tbytes in
-  let q = { c; a; m; n; k; tb; ts; vs } in
+  let q = { c; a; m; k; tb; ts; vs } in
   (* T's blocks below their diagonal stay zero. *)
   if formed then zero c ts ~bytes:tbytes;
   let b0 = ref 0 in
@@ -1174,21 +1193,8 @@ let factor_blocks c a ~m ~n ~keep =
     if keep || right > 0 then begin
       (* The block's dense V, then T's blocks above its panels' diagonals. *)
       let v = block_v q ~h:hb ~w:bb in
-      dense_v c ~f:a ~v ~m ~n ~c0:!b0 ~w:bb;
-      let jo = ref qr_width in
-      while !jo < bb do
-        let jb = Int.min qr_width (bb - !jo) in
-        let mark = Plan.mark c.b in
-        let g = work c ~rows:!jo ~cols:jb in
-        let x = work c ~rows:!jo ~cols:jb in
-        product c ~init:false ~neg:false ~conj_a:true
-          ~ranges:(Contract.ranges ~rows:!jo ~cols:jb ~k:hb)
-          g (tr v) (at v 0 !jo) ~rows:!jo ~cols:jb ~k:hb;
-        product c ~init:false ~neg:false x t g ~rows:!jo ~cols:jb ~k:!jo;
-        product c (at t 0 !jo) x (at t !jo !jo) ~rows:!jo ~cols:jb ~k:jb;
-        Plan.release c.b mark;
-        jo := !jo + qr_width
-      done;
+      dense_v c ~f:a ~v ~m ~c0:!b0 ~w:bb;
+      join_t c ~v ~t ~h:hb ~w:bb;
       apply_block c v t ~conj_t:true
         (at a !b0 (!b0 + bb))
         ~h:hb ~kb:bb ~cols:right
@@ -1197,15 +1203,67 @@ let factor_blocks c a ~m ~n ~keep =
   done;
   q
 
-(* x <- Q x, x m x cols, by the blocks in reverse. Under [identity], x is the
-   identity's first columns: a block leaves the columns before its first. *)
-let apply_q q x ~cols ~identity =
+(* The reflectors that [a]'s columns hold below their diagonal, of [m] rows and
+   [k] columns, their τ at [tau], a matrix's [stride] bytes from the last's,
+   conjugated under [conj]: each block's T, its panels' by sp_larft. *)
+let reflectors_of c a ~tau:(slot, tau) ~stride ~m ~k ~conj =
+  let tb = Int.min qb k and e = c.f.bytes in
+  let vs = Plan.take c.b (c.batch * m * tb * e) in
+  let tbytes = c.batch * cdiv k qb * tb * tb * e in
+  let ts = Plan.take c.b tbytes in
+  let q = { c; a; m; k; tb; ts; vs } in
+  zero c ts ~bytes:tbytes;
+  let b0 = ref 0 in
+  while !b0 < k do
+    let w = Int.min qb (k - !b0) and h = m - !b0 in
+    let v = block_v q ~h ~w and t = block_t q !b0 in
+    dense_v c ~f:a ~v ~m ~c0:!b0 ~w;
+    let jo = ref 0 in
+    while !jo < w do
+      let jb = Int.min qr_width (w - !jo) in
+      let mark = Plan.mark c.b in
+      let g = work c ~rows:jb ~cols:jb in
+      let vj = at v !jo !jo in
+      product c ~init:false ~neg:false ~conj_a:true
+        ~ranges:(Contract.ranges ~rows:jb ~cols:jb ~k:(h - !jo))
+        g (tr vj) vj ~rows:jb ~cols:jb ~k:(h - !jo);
+      let l = words K.Sp_larft in
+      address l K.sp_larft_tm (place_of c (at t !jo !jo)) ~write:true;
+      address l K.sp_larft_g (place_of c g) ~write:false;
+      address l K.sp_larft_tau (slot, tau + ((!b0 + !jo) * e)) ~write:false;
+      set l K.sp_larft_nbk jb;
+      set l K.sp_larft_parts (if c.f.cx then 2 else 1);
+      set l K.sp_larft_ldt tb;
+      set l K.sp_larft_conj (Bool.to_int conj);
+      set l K.sp_larft_tper (tb * tb * e);
+      set l K.sp_larft_gper (jb * jb * e);
+      set l K.sp_larft_tauper stride;
+      (* A column's thread 0 sums a product a column before it, each a read,
+         then the group meets twice. *)
+      let chain =
+        (jb * (jb - 1) / 2 * (mac_ops c.f + Plan.read_links))
+        + (jb * 2 * barrier_links)
+      in
+      launches c K.Sp_larft l ~first:K.sp_larft_first ~last:K.sp_larft_count
+        ~count:c.batch ~per:1
+        (busy ~threads:(K.threads K.Sp_larft) ~bytes:(3 * jb * jb * e) ~chain);
+      Plan.release c.b mark;
+      jo := !jo + qr_width
+    done;
+    join_t c ~v ~t ~h ~w;
+    b0 := !b0 + qb
+  done;
+  q
+
+(* x <- Q x, x m x cols, by the blocks in reverse. Under [diagonal], x is zero
+   off its diagonal: a block leaves the columns before its first. *)
+let apply_q q x ~cols ~diagonal =
   let b0 = ref ((q.k - 1) / qb * qb) in
   while !b0 >= 0 do
     let bb = Int.min qb (q.k - !b0) and h = q.m - !b0 in
-    let c0 = if identity then !b0 else 0 in
+    let c0 = if diagonal then !b0 else 0 in
     let v = block_v q ~h ~w:bb in
-    dense_v q.c ~f:q.a ~v ~m:q.m ~n:q.n ~c0:!b0 ~w:bb;
+    dense_v q.c ~f:q.a ~v ~m:q.m ~c0:!b0 ~w:bb;
     apply_block q.c v (block_t q !b0) ~conj_t:false (at x !b0 c0) ~h ~kb:bb
       ~cols:(cols - c0);
     b0 := !b0 - qb
@@ -1218,7 +1276,7 @@ let qr_blocked c ~xv ~q:(qp, qv) ~r:rp ~m ~n ~qc =
   copy c xv a ~rows:m ~cols:n;
   let q = factor_blocks c a ~m ~n ~keep:true in
   qr_out c ~f:(Some a) ~q:qp ~r:rp ~m ~n ~qc;
-  apply_q q qv ~cols:qc ~identity:true
+  apply_q q qv ~cols:qc ~diagonal:true
 
 (* svd's QR *)
 
@@ -1227,7 +1285,15 @@ let factor ~gpu b dt ~batch a ~m ~n ~keep =
   | None -> invalid_arg "Factor.factor: a dtype it does not compute"
   | Some f -> factor_blocks { b; f; batch; gpu } a ~m ~n ~keep
 
-let apply q x ~cols = apply_q q x ~cols ~identity:false
+let householder ~gpu b dt ~batch a ~tau ~stride ~m ~k ~conj =
+  match fmt_of_dtype dt with
+  | None -> invalid_arg "Factor.householder: a dtype it does not compute"
+  | Some f ->
+      reflectors_of { b; f; batch; gpu } a
+        ~tau:(Plan.workspace b, tau)
+        ~stride ~m ~k ~conj
+
+let apply = apply_q
 
 (* Routines *)
 

@@ -81,9 +81,35 @@ val factor :
     Raises [Invalid_argument] if [dt] is neither [float32] nor [complex64], and
     {!Decline}. *)
 
-val apply : reflectors -> view -> cols:int -> unit
-(** [apply q x ~cols] plans [x <- Q x] for the matrices [x] of [m] x [cols], of
-    any strides, into the builder [q] was planned into. It takes
+val householder :
+  gpu:Plan.gpu ->
+  Plan.builder ->
+  Nx_array.Dtype.any ->
+  batch:int ->
+  view ->
+  tau:int ->
+  stride:int ->
+  m:int ->
+  k:int ->
+  conj:bool ->
+  reflectors
+(** [householder ~gpu b dt ~batch a ~tau ~stride ~m ~k ~conj] plans into [b] the
+    blocks of [H(0) ⋯ H(k - 1)], [H(j) = I - τ_j v vᴴ], for the [batch] matrices
+    [a] of [dt], [m] x [k] with [m >= k >= 1]: [v] is column [j] of [a] below
+    its diagonal, 1 at row [j] and 0 above, what [a] holds there unread. The [k]
+    τ of matrix [z] lie from byte [tau + z stride] of the workspace; under
+    [conj] they are read conjugated. The reflectors hold [w (m + w ⌈k / 128⌉)]
+    elements a matrix of [b]'s workspace, [w = min(k, 128)], and read [a] when
+    applied; the steps take [2 w w] more and give them back.
+
+    Raises [Invalid_argument] if [dt] is neither [float32] nor [complex64], and
+    {!Decline}. *)
+
+val apply : reflectors -> view -> cols:int -> diagonal:bool -> unit
+(** [apply q x ~cols ~diagonal] plans [x <- Q x] for the matrices [x] of [m] x
+    [cols], whose rows or whose columns are of neighbouring elements, into the
+    builder [q] was planned into. Under [diagonal] the matrices are zero off
+    their diagonals, and the products skip those zeros. It takes
     [2 cols min(n, 128)] elements a matrix and gives them back, its products'
     copies aside.
 

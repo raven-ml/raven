@@ -1462,7 +1462,7 @@ static inline void qr_out_t(constant qr_out_words &w, long g, int P) {
 struct dense_words {
   device const float *f;
   device float *v;
-  long m, n, c0, w, fmt, first, count;
+  long m, sf, rs, cs, c0, w, fmt, first, count;
 };
 
 NX_FIELD(dense_words, f, NX_LA_DENSE_F);
@@ -1470,14 +1470,15 @@ NX_FIELD(dense_words, m, NX_LA_DENSE_M);
 NX_FIELD(dense_words, count, NX_LA_DENSE_COUNT);
 NX_SIZE(dense_words, NX_LA_DENSE_WORDS);
 
-/* Dense V of a panel from f's columns [c0, c0 + w): rows [c0, m). f is
-   copied unflushed: it is the factorisation's own result, never an
+/* Dense V of a panel from f's columns [c0, c0 + w): rows [c0, m), its units
+   and the zeros above them written, not read. f is copied unflushed: it is the factorisation's own result, never an
    operand. */
 static inline void dense_v_t(constant dense_words &w, long g, int P) {
   const long h = w.m - w.c0, nv = h * w.w;
   const long z = g / nv, e = g - z * nv;
   const long r = e / w.w, c = e - r * w.w;
-  device const float *x = w.f + (z * w.m * w.n + (w.c0 + r) * w.n + w.c0 + c) * P;
+  device const float *x =
+      w.f + (z * w.sf + (w.c0 + r) * w.rs + (w.c0 + c) * w.cs) * P;
   device float *v = w.v + (z * nv + e) * P;
   v[0] = r > c ? x[0] : r == c ? 1.0f : 0.0f;
   if (P == 2) v[1] = r > c ? x[1] : 0.0f;

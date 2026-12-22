@@ -20,9 +20,26 @@
    date, and its last group makes the right reflector. Each reads the
    trailing matrix once, as a product with a reflector.
 
-   B's singular values come by bisection on the Golub-Kahan matrix
-   (sp_stedc.h's tri_bisect), the symmetric tridiagonal of zero diagonal
-   whose eigenvalues are ±σ.
+   B's singular values alone come by bisection (sp_stedc.h's tri_bisect) on
+   the Golub-Kahan matrix T, the symmetric tridiagonal of order 2K and zero
+   diagonal whose eigenvalues are ±σ. With vectors, eigh's divide and
+   conquer takes T: the vector of +σ_j holds y_j, B's right vector over √2,
+   at its even rows and x_j, the left one over √2, at its odd rows. Both
+   halves are then made orthonormal by a Householder QR, X = U R and
+   Y = V R', each column taking the sign of its R(j, j), and Q U and P V are
+   S's vectors.
+
+   Why the QRs keep the residual. T's pairs give B Y = X S + O(u ‖B‖), and
+   (x_j, −y_j) is as good a vector of −σ_j, so xᵢᵀ x_j and yᵢᵀ y_j are
+   O(u ‖B‖ / max(σᵢ, σ_j)): the halves of a value near 0 are neither
+   orthogonal nor of one length, and may vanish. The columns go in
+   descending order of σ. While σ_j is large beside u ‖B‖, R(i, j), i < j,
+   is O(u ‖B‖ / σᵢ), so R S differs from S by R(i, j) σ_j, O(u ‖B‖) as
+   σ_j <= σᵢ, and so does R'. The columns after those lie, whatever their
+   halves held, in the complements of accurate singular subspaces, where B
+   is itself O(u ‖B‖), as their σ are. In another order R(i, j) σ_j has no
+   such bound: a column would be corrected against one of a smaller σ, as
+   far from orthogonal to it as that σ is near 0.
 
    g is column-major, element (i, j) at g[i + j K]. A matrix's workspace
    lies at the byte offsets its layout gives (bd_layout), which the host
@@ -85,14 +102,13 @@ static inline bd_ws<T> bd_of(device uchar *base, long b,
    of 2 that brings its largest part into [1, 2), so that no norm of a
    column overflows; 0 and flagged where a is not finite. Element (i, j)
    of matrix b lands at x[b sb + i rs + j cs]. [st] holds NX_SP_ST_WORDS a
-   matrix. Three phases over the units from [first] to [count] − 1: 0
-   clears a matrix's scan words and its ticket, a thread a matrix; 1 scans a run of
-   NX_SP_SCAN_RUN of a's floats for one that is not finite and for the
-   largest magnitude, a thread a run (matrix, run); 2 stages an element, a
-   thread an element (matrix, element), element 0 writing the flag and the
-   exponent. A maximum and a flag do not depend on the order the runs
-   reach them. [du] and [dk] are the divisor words of a phase's units a
-   matrix and of K. */
+   matrix. Three phases over the units from [first] to [count] − 1: 0 clears a
+   matrix's scan words and its ticket, a thread a matrix; 1 scans a run of
+   NX_SP_SCAN_RUN of a's floats for one that is not finite and for the largest
+   magnitude, a thread a run (matrix, run); 2 stages an element, a thread an
+   element (matrix, element), element 0 writing the flag and the exponent. A
+   maximum and a flag do not depend on the order the runs reach them. [du] and
+   [dk] are the divisor words of a phase's units a matrix and of K. */
 static inline void bd_stage(grp g, long gx, long ngx, device const float *a,
                             device float *x, device int *stp, long m, long n,
                             long sb, long rs, long cs, int P, int phase,
@@ -162,24 +178,29 @@ static inline void bd_triu(grp g, long gx, long ngx, device const float *f,
 }
 
 /* X = [Z 0; 0 I], [rows] x [cols], from the K x K matrices of [z],
-   row-major, into [x] at the stage's places; NaN where the matrix's first
-   value in [s] is, as a matrix that failed has it. [du] and [dc] are the
-   divisor words of rows cols and of cols. */
+   row-major, [zp] floats an element, into [x] at the stage's places; NaN
+   where the matrix's first value in [s] is, as a matrix that failed has it.
+   Under [r], K x K floats a matrix, column j is negated where r(j, j) < 0.
+   [du] and [dc] are the divisor words of rows cols and of cols. */
 static inline void bd_lift(grp g, long gx, long ngx, device const float *z,
-                           device const float *s, device float *x, long K,
-                           long rows, long cols, long sb, long rs, long cs,
-                           int P, ulong du, ulong dc, long first, long count) {
+                           device const float *s, device const float *r,
+                           device float *x, long K, long rows, long cols,
+                           long sb, long rs, long cs, int zp, int P, ulong du,
+                           ulong dc, long first, long count) {
   const bool small = is_small(count), inner = is_small(rows * cols);
   ELEMENTS(u) {
     long b = u;
     long i = split(b, rows * cols, du, small);
     const long j = split(i, cols, dc, inner);
-    device const float *v = z + (b * K * K + i * K + j) * P;
+    const bool core = i < K && j < K;
+    device const float *v = z + (b * K * K + i * K + j) * zp;
     device float *to = x + (b * sb + i * rs + j * cs) * P;
     const float s0 = s[b * K];
+    const bool neg = core && r && r[b * K * K + j * K + j] < 0;
     for (int p = 0; p < P; p++)
       to[p] = s0 != s0           ? nan_()
-              : i < K && j < K   ? v[p]
+              : core && p < zp   ? (neg ? -v[p] : v[p])
+              : core             ? 0.0f
               : i == j && p == 0 ? 1.0f
                                  : 0.0f;
   }
@@ -193,8 +214,10 @@ template <class T> struct bd_refl {
 };
 
 /* The reflector of α and [q] = ‖x‖². The stage leaves ‖g‖ at least 1, so an
-   ‖x‖ below 2^-48, under u² ‖g‖, counts as 0, and s x is then 0; past it a
-   square that flushes is below 2^-30 of the sum, and nothing overflows. */
+   ‖x‖ below 2^-48, under u² ‖g‖, counts as 0, and s x is then 0: at most 2K
+   of them, of norm under √(2K) u² ‖g‖ together, below a rounding of ‖g‖ at any
+   order. Past it a square that flushes is below 2^-30 of the sum, and nothing
+   overflows. */
 template <class T> static inline bd_refl<T> bd_reflector(T alpha, float q) {
   const float ar = re(alpha), ai = im(alpha);
   bd_refl<T> h;
@@ -431,8 +454,8 @@ static inline void bd_row(grp g, long gx, long ngx, threadgroup uchar *ldsp,
   }
 }
 
-/* The Golub-Kahan tridiagonal of B for bisection: zero diagonal and
-   d0, e0, d1, … below it, 2K of each a matrix. */
+/* B's Golub-Kahan matrix T: a zero diagonal and d0, e0, d1, … below it, 2K
+   of each a matrix. */
 static inline void bd_tgk(grp g, long gx, long ngx, device uchar *wsp, int K,
                           device float *dt, device float *et,
                           constant bd_layout &l, long first, long count) {
@@ -447,19 +470,41 @@ static inline void bd_tgk(grp g, long gx, long ngx, device uchar *wsp, int K,
   }
 }
 
-/* s_j = max(λ, 0) 2^-e, λ = lam[b K + at + j step] of matrix b and e its
-   stage's exponent; +0 for a zero, NaN for a matrix that is not finite or
-   whose λ is NaN. */
+/* The halves of T's vectors of its K largest values, descending, from the
+   2K x 2K [q], a column a vector of ascending values: matrix z < nb of [h],
+   K x K, row-major, holds X of matrix z, its rows q's odd ones, and matrix
+   nb + z holds Y, its even ones. [du] and [dk] are the divisor words of K²
+   and of K. */
+static inline void bd_halves(grp g, long gx, long ngx, device const float *q,
+                             ulong qs, device float *h, long nb, long K,
+                             ulong du, ulong dk, long first, long count) {
+  const bool small = is_small(count), inner = is_small(K * K);
+  ELEMENTS(u) {
+    long z = u;
+    long i = split(z, K * K, du, small);
+    const long j = split(i, K, dk, inner);
+    const bool left = z < nb;
+    h[u] = q[ulong(left ? z : z - nb) * qs + ulong(2 * i + left) +
+             ulong(2 * K - 1 - j) * ulong(2 * K)];
+  }
+}
+
+/* s_j = max(λ, 0) 2^-e, λ = lam[b stride + at + j step] of matrix b and e its
+   stage's exponent, and the solver's, [dcx]'s second word, where given; +0
+   for a zero, NaN for a matrix that is not finite, whose λ is NaN, or whose
+   solver failed, [dcx]'s first word. */
 static inline void bd_values(grp g, long gx, long ngx, device const float *lam,
-                             device const int *stp, device float *s, long K,
-                             long at, long step, long first, long count) {
+                             ulong stride, device const int *stp,
+                             device const int *dcx, ulong es, device float *s,
+                             long K, long at, long step, long first,
+                             long count) {
   ELEMENTS(q) {
     const long b = q / K, j = q % K;
     device const int *st = stp + b * NX_SP_ST_WORDS;
-    const float x = lam[b * K + at + j * step];
-    s[q] = st[NX_SP_ST_OK] && x == x
-               ? ldexp_(fmax_(x, 0.0f), -st[NX_SP_ST_EX]) + 0.0f
-               : nan_();
+    const float x = lam[ulong(b) * stride + ulong(at + j * step)];
+    const bool ok = st[NX_SP_ST_OK] && !(dcx && dcx[ulong(b) * es]);
+    const int ex = st[NX_SP_ST_EX] + (dcx ? dcx[ulong(b) * es + 1] : 0);
+    s[q] = ok && x == x ? ldexp_(fmax_(x, 0.0f), -ex) + 0.0f : nan_();
   }
 }
 
