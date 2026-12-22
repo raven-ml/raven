@@ -87,7 +87,7 @@ val product :
     of [batch; k; cols], [y] of [batch; rows; cols], of [acc]'s dtype and
     any layouts, [acc] [float32], [float64], [complex64] or [complex128],
     [op] [o]'s negation and conjugations. Each output's sum is a fused
-    multiply-add sum ({!Nx_amd.section-fused}) in the ranges [o.ranges]
+    multiply-add sum ({!Nx_amd.section-contraction_order}) in the ranges [o.ranges]
     gives, else the model's; with [o.init_first] its first range starts
     from [y] and the ranges' sums are added in increasing k. Its error
     factor is that section's, [γ(K + 1)] or [γ(2K + 1)] for a complex
