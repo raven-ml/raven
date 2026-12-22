@@ -581,6 +581,31 @@ let names =
                 why);
     ]
 
+(* A child forked while another thread of its parent opens a GPU waits for
+   nothing of that open. The thread reads a machine whose GPU's id is a pipe: it
+   is inside the read once the pipe opens for writing, until the pipe closes. *)
+let forked_beside () =
+  Rig_support.needs_fork ();
+  let held = r9700 () and other = r9700 () in
+  let id = Filename.concat held (nodes ^ "1/gpu_id") in
+  Sys.remove id;
+  Unix.mkfifo id 0o600;
+  let open_ root () = Rig_gpu_support.opened (P.gpu_under ~root 0) in
+  let thread = Thread.create (fun () -> ignore (open_ held ())) () in
+  let pipe = Unix.openfile id [ O_WRONLY ] 0 in
+  (* The open may read the id again: it is gone by then, so no read waits for a
+     writer. *)
+  let finally () =
+    Sys.remove id;
+    Unix.close pipe;
+    Thread.join thread
+  in
+  Fun.protect ~finally @@ fun () ->
+  let answer () = Result.map ignore (open_ other ()) in
+  contains
+    ~sub:(Filename.concat other "dev/kfd")
+    (require_error (Rig_support.fork_result ~what:"an open" answer))
+
 (* An open reads the machine's files under its root: the GPUs listed there, read
    at its first open and kept, and the kernel driver's files. *)
 let opening =
@@ -612,6 +637,7 @@ let opening =
           add root (display "0000:c1:00.0");
           equal int ~msg:"the GPUs listed" 2 (counted ~root ());
           equal string "no GPU 1; the machine has 1 AMD GPUs" (refusal ~root 1));
+      test "a child forked while a thread opens a GPU opens one" forked_beside;
     ]
 
 let () =

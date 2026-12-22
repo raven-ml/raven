@@ -11,9 +11,9 @@
    /sys/devices/virtual/kfd/kfd/topology. *)
 
 (* The process's KFD state (its file, each GPU's address space, the event page)
-   is made under [opening]; a device's queues and events are its own. Any domain
-   may call the path's functions. Its locks ([Rig_amd.Lock]) hold no other but
-   [opening], which [queue] takes under a device's growth lock. *)
+   is made under its [opening]; a device's queues and events are its own. Any
+   domain may call the path's functions. Its locks ([Rig_amd.Lock]) hold no
+   other but [opening], which [queue] takes under a device's growth lock. *)
 
 let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
@@ -256,8 +256,6 @@ let opened path what f =
 
 (* The process's KFD *)
 
-let opening = Amd.Lock.create ()
-
 (* The process's tables are immutable maps, each changed by one store of a map
    made first, so an exception leaves them whole. *)
 module Ids = Map.Make (Int)
@@ -280,18 +278,43 @@ type registration = {
   mutable maps : int;
 }
 
-(* The process's KFD state. KFD serves a file only to the process that opened it
-   (kfd_chardev.c, kfd_ioctl): a forked child makes a state of its own, which
-   starts empty, and the parent's address spaces, event page, views and host
-   mappings stay in the parent's state, which the GPUs the child inherits still
-   name.
+(* A machine's AMD GPUs in bus order, read once, with the topology node of each
+   the kernel driver holds. A GPU the driver did not hold at the last look is
+   looked at again at each use: a process may start while a driver-less session
+   holds it detached, and open it once the driver holds it again. A node once
+   found is kept, as the process's KFD state is tied to it. *)
+type machine = {
+  root : string;
+  gpus : (string * (Topology.node, string) result) array;
+  look : Amd.Lock.t;
+}
+
+(* What a process keeps, with the locks over it. A forked child makes its own,
+   which starts empty ([here]): a thread of its parent may have held a lock, and
+   KFD serves a file only to the process that opened it (kfd_chardev.c,
+   kfd_ioctl). The parent's address spaces, event page, views and host mappings
+   stay in the parent's, which the GPUs the child inherits still name. A
+   grandchild that got its dead grandparent's pid, where the process between
+   them opened nothing, takes the grandparent's for its own, and KFD refuses its
+   requests with EBADF. *)
+type process = {
+  pid : int;
+  opening : Amd.Lock.t;
+  mutable state : kfd option; (* once it opened KFD's file, under [opening] *)
+  reading : Amd.Lock.t;
+  mutable machines : machine list;
+      (* the machine as each root shows it, read at the root's first use that
+         reads it, under [reading] *)
+}
+
+(* The process's KFD state.
 
    KFD writes a fault of any GPU to every exception event of its kind in the
    process (kfd_events.c, kfd_signal_vm_fault_event and kfd_signal_reset_event),
    so one of each reports all that more would. They last as long as the
    process. *)
-type kfd = {
-  pid : int; (* the process that opened the file *)
+and kfd = {
+  process : process;
   fd : int;
   memory : int; (* the exception event for memory *)
   hardware : int; (* the exception event for hardware *)
@@ -306,12 +329,14 @@ type kfd = {
   mutable page_taken : bool;
       (* a CREATE_EVENT that offered the page failed where KFD may have taken
          it *)
+  views_lock : Amd.Lock.t;
   mutable views : int Pairs.t;
       (* the views of another GPU's memory, by its handle and the viewing GPU's
          id, under [views_lock]: KFD maps a memory once per GPU, so the first
          view maps it and the last view's free unmaps it. A count changes with
          its MAP or UNMAP, so that a free never unmaps a mapping a new view
          counts on *)
+  registry_lock : Amd.Lock.t;
   mutable registry : registration list; (* under [registry_lock] *)
 }
 
@@ -333,7 +358,7 @@ and gpu = {
   mutable stable : int;
       (* the context of [drm] that holds the stable power state for the device
          that measures counters, or 0: the kernel driver numbers contexts from 1
-         (amdgpu_ctx.c, amdgpu_ctx_alloc). Under [opening] *)
+         (amdgpu_ctx.c, amdgpu_ctx_alloc). Under the process's [opening] *)
   mutable devices : int;
       (* its devices open or opening in the process, under [opening] *)
   mutable measuring : bool; (* one of them measures counters *)
@@ -342,21 +367,30 @@ and gpu = {
   links : int list; (* the topology nodes this GPU has a link to *)
 }
 
-let views_lock = Amd.Lock.create ()
-let registry_lock = Amd.Lock.create ()
+let fresh () =
+  {
+    pid = Unix.getpid ();
+    opening = Amd.Lock.create ();
+    state = None;
+    reading = Amd.Lock.create ();
+    machines = [];
+  }
 
-(* The state of the last process to open KFD's file, set under [opening]. *)
-let kfd : kfd option ref = ref None
+let process = Atomic.make (fresh ())
 
-(* [mine ()] is the state of this process, if it opened KFD's file. A forked
-   child sees its parent's until it opens its own. *)
-let mine () =
-  match !kfd with Some k as s when k.pid = Unix.getpid () -> s | _ -> None
+(* What this process keeps. *)
+let rec here () =
+  let p = Atomic.get process in
+  if p.pid = Unix.getpid () then p
+  else begin
+    ignore (Atomic.compare_and_set process p (fresh ()) : bool);
+    here ()
+  end
 
 (* The process's first open makes its state from [dev/kfd], and later opens take
-   it whatever their [dev]. *)
-let the_kfd ~dev =
-  match mine () with
+   it whatever their [dev]. Under [opening]. *)
+let the_kfd process ~dev =
+  match process.state with
   | Some k -> Ok k
   | None -> (
       let path = Filename.concat dev "kfd" in
@@ -366,7 +400,7 @@ let the_kfd ~dev =
         let hardware = kfd_event fd Hardware 0 in
         let k =
           {
-            pid = Unix.getpid ();
+            process;
             fd;
             memory;
             hardware;
@@ -375,13 +409,15 @@ let the_kfd ~dev =
             event_page = None;
             page_held = false;
             page_taken = false;
+            views_lock = Amd.Lock.create ();
             views = Pairs.empty;
+            registry_lock = Amd.Lock.create ();
             registry = [];
           }
         in
         (* The answer is made first: nothing raises once the state is stored. *)
         let ok = Ok k in
-        kfd := Some k;
+        process.state <- Some k;
         ok
       with
       | ok -> ok
@@ -423,7 +459,7 @@ let refusal e : _ Rig_edge.mapping =
    MAP, so that nothing allocates between the MAP and its count. *)
 let take_view k handle gpu : unit Rig_edge.mapping =
   let key = (handle, gpu) in
-  Amd.Lock.protect views_lock @@ fun () ->
+  Amd.Lock.protect k.views_lock @@ fun () ->
   let n = Option.value ~default:0 (Pairs.find_opt key k.views) in
   let counted = Pairs.add key (n + 1) k.views in
   match if n = 0 then map_gpu k.fd handle gpu true with
@@ -439,7 +475,7 @@ let take_view k handle gpu : unit Rig_edge.mapping =
    leaves the count and the mapping in step. *)
 let give_view k handle gpu =
   let key = (handle, gpu) in
-  Amd.Lock.protect views_lock @@ fun () ->
+  Amd.Lock.protect k.views_lock @@ fun () ->
   match Pairs.find key k.views - 1 with
   | 0 -> (
       let removed = Pairs.remove key k.views in
@@ -535,7 +571,7 @@ let free fd g (m : mem Amd.memory) =
       check "freeing GPU memory" (fun () -> kfd_free fd p.handle);
       unmap_mem p.at p.bytes
   | Borrowed e ->
-      Amd.Lock.protect registry_lock @@ fun () ->
+      Amd.Lock.protect g.kfd.registry_lock @@ fun () ->
       if e.maps > 1 then e.maps <- e.maps - 1
       else begin
         (* The last region's free unlists the registration with nothing
@@ -578,7 +614,7 @@ let map_host fd g a n : mem Amd.memory option Rig_edge.mapping =
   let region data =
     Rig_edge.Maps (Some { Amd.address = a; host = Some a; data })
   in
-  Amd.Lock.protect registry_lock @@ fun () ->
+  Amd.Lock.protect g.kfd.registry_lock @@ fun () ->
   match List.find_opt inside g.kfd.registry with
   | Some e ->
       let r = region (data e) in
@@ -742,17 +778,6 @@ let runtime_from = 1014
 let runtime_enable fd =
   try kfd_runtime_enable fd with Unix.Unix_error (EBUSY, _, _) -> ()
 
-(* A machine's AMD GPUs in bus order, read once, with the topology node of each
-   the kernel driver holds. A GPU the driver did not hold at the last look is
-   looked at again at each use: a process may start while a driver-less session
-   holds it detached, and open it once the driver holds it again. A node once
-   found is kept, as the process's KFD state is tied to it. *)
-type machine = {
-  root : string;
-  gpus : (string * (Topology.node, string) result) array;
-  look : Amd.Lock.t;
-}
-
 let machine_at root =
   let node bus = (bus, Topology.node root bus) in
   let* buses = Topology.gpus root in
@@ -779,19 +804,17 @@ let gpus_of m =
          (bus, Result.map (fun (n : Topology.node) -> n.gpu) node))
        (nodes m))
 
-(* The machine as each root shows it, read at the root's first use that reads
-   it: a read that fails is not kept, so the next use reads again. *)
-let machines : machine list ref = ref []
-let machines_lock = Amd.Lock.create ()
-
+(* The machine as [root] shows it. A read that fails is not kept, so the next
+   use reads again. *)
 let topology root =
   let* m =
-    Amd.Lock.protect machines_lock @@ fun () ->
-    match List.find_opt (fun m -> m.root = root) !machines with
+    let p = here () in
+    Amd.Lock.protect p.reading @@ fun () ->
+    match List.find_opt (fun (m : machine) -> m.root = root) p.machines with
     | Some m -> Ok m
     | None ->
         let* m = machine_at root in
-        machines := m :: !machines;
+        p.machines <- m :: p.machines;
         Ok m
   in
   Ok (nodes m)
@@ -1039,7 +1062,7 @@ let leave d =
     end
   in
   fun () ->
-    if Amd.Lock.protect opening uncount && d.event <> 0 then
+    if Amd.Lock.protect d.gpu.kfd.process.opening uncount && d.event <> 0 then
       quietly (fun () -> kfd_destroy_event d.fd d.event)
 
 let eop_bytes = 0x1000
@@ -1123,7 +1146,8 @@ let queue d kind ~ring ~bytes ~read ~write =
       q.id <- id;
       d.queues <- listed;
       let bell =
-        Amd.Lock.protect opening (fun () -> doorbell d doorbell_offset)
+        Amd.Lock.protect d.gpu.kfd.process.opening (fun () ->
+            doorbell d doorbell_offset)
       in
       q.bell <- bell;
       Ok bell
@@ -1309,7 +1333,7 @@ let take drm ctx =
    set, as the level changed between the read and the ask, is then undone as far
    as the context recorded the level it found. *)
 let stable_power g () =
-  Amd.Lock.protect opening @@ fun () ->
+  Amd.Lock.protect g.kfd.process.opening @@ fun () ->
   match g.stable <- new_ctx g.drm with
   | exception Unix.Unix_error (e, _, _) -> Error (refused e)
   | () -> take g.drm g.stable
@@ -1452,9 +1476,10 @@ let open_ ?measure ~root ~word i =
     Error (strf "no GPU %d; the machine has %d AMD GPUs" i (Array.length gpus))
   else
     let* node = snd gpus.(i) in
+    let process = here () in
     let* g =
-      Amd.Lock.protect opening @@ fun () ->
-      let* kfd = the_kfd ~dev:(Filename.concat root "dev") in
+      Amd.Lock.protect process.opening @@ fun () ->
+      let* kfd = the_kfd process ~dev:(Filename.concat root "dev") in
       acquire kfd ~root ~gpus ~bus:(fst gpus.(i)) node
     in
     let d =
@@ -1469,7 +1494,7 @@ let open_ ?measure ~root ~word i =
       }
     in
     let enter () =
-      Amd.Lock.protect opening @@ fun () ->
+      Amd.Lock.protect process.opening @@ fun () ->
       check "reading KFD's exception events" (fun () -> read_fault g);
       match Atomic.get g.faulted with
       | Some why ->
@@ -1536,8 +1561,9 @@ let age_from = 1014
 
 let event_age () =
   Amd.Lock.guarded "Rig_amd_amdgpu.event_age" @@ fun () ->
-  Amd.Lock.protect opening @@ fun () ->
-  match the_kfd ~dev:"/dev" with
+  let p = here () in
+  Amd.Lock.protect p.opening @@ fun () ->
+  match the_kfd p ~dev:"/dev" with
   | Error _ -> false
   | Ok { fd; _ } -> (
       match kfd_version fd with
@@ -1549,6 +1575,6 @@ let page_fault i =
   let* gpus = topology "/" in
   let* node = snd gpus.(i) in
   let acquired k = Ids.find_opt node.gpu_id k.acquired in
-  match Option.bind (mine ()) acquired with
+  match Option.bind (here ()).state acquired with
   | None -> Error "the process has not opened the GPU"
   | Some g -> Ok (Option.map fault_message (page_fault g.drm))

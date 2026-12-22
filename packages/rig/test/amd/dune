@@ -20,6 +20,7 @@
   rig_edge_primitive
   rig_gpu_support
   rig_support
+  threads.posix
   unix
   windtrap)
  (deps
