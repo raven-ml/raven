@@ -743,6 +743,8 @@ let wrap_examples =
     example ~windowed:(2, 1) Sum i32 [| 6; 3; 3 |] [| 1; 2 |];
     example ~windowed:(2, 1) Sum i32 [| 8; 2; 4 |] [| 1; 2 |];
     example ~windowed:(1, 1) Sum i32 [| 3; 8; 2 |] [| 2 |];
+    example ~windowed:(1, 1) Sum i32 [| 3; 8; 3 |] [| 2 |];
+    example ~windowed:(2, 1) Sum i32 [| 3; 4; 5 |] [| 2 |];
   ]
 
 (* The first [m] elements along axis [a] of [x]. *)

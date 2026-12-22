@@ -1782,16 +1782,19 @@ __device__ __forceinline__ T short_term(const S *q) {
 
 /* [r]'s first 16 / P: the folds of 16 / P outputs from [q], along the
    last kept axis [sk] apart, before the [O]th, lane u P + t of [v]
-   holding output u's term t before the P lanes' tree. */
+   holding output u's term t before the P lanes' tree. Along [one]
+   axis, of any extent, term t lies t past the first; a window's last axis
+   is of 2^ln. */
 template <class T, int P, class S, int DT>
 __device__ __forceinline__ void short_fill(u64 (&r)[8], const S *q, int rk,
                                            T e, int64_t o, short_walk g) {
   T v[16];
+  bool one = g.R == g.n;
 #pragma unroll
   for (int u = 0; u < 16 / P; u++)
 #pragma unroll
     for (int t = 0; t < P; t++) {
-      int64_t at = g.rows ? t : (t >> g.ln) * (g.n + g.wrap) + (t & (g.n - 1));
+      int64_t at = one ? t : (t >> g.ln) * (g.n + g.wrap) + (t & (g.n - 1));
       v[u * P + t] = t < g.R && o + u < g.O
                          ? plain_at<T>(rk, e, short_term<T, S, DT>(
                                                   q + u * g.sk + at))
