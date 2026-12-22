@@ -650,7 +650,7 @@ let tree_add b ~axis ~dst idx u g =
        count of entries and their sums, then the sort's own. nx_amd.mli's
        bound: a unit takes 49 bytes, [w] a column's sum and [w] an entry's,
        the sort's two buffers 24 and its parts' counts 1; its histogram and
-       the regions' rounding stay within 17 KiB. *)
+       the regions' rounding stay within 21 KiB. *)
     let ws = Plan.workspace b in
     let take word bytes =
       let at = Plan.take b (up8 bytes) in
