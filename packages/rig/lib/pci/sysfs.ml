@@ -58,20 +58,25 @@ type 's lock = { files : t; bus : string; fd : Unix.file_descr }
 external reraise : exn -> 'a = "%reraise"
 
 (* Closes the lock's descriptor, which would otherwise hold the lock until the
-   process exits. An exception other than [Unix_error] from the close is one
-   a signal handler raised as the close entered its blocking section, before
-   close(2): the close is made again, then the exception passes. Linux frees
-   a descriptor whatever its close answers, but for EBADF, which a descriptor
-   that was not open gives, and only a bug of this library's closes such a
-   one (close(2), NOTES). *)
+   process exits. An exception other than [Unix_error] from the close is one a
+   signal handler raised as the close entered its blocking section, before
+   close(2): the close is made again, then the exception passes. One raised once
+   it closed, as the handler's scope ends, only passes. Linux frees a descriptor
+   whatever its close answers, but for EBADF, which a descriptor that was not
+   open gives, and only a bug of this library's closes such a one (close(2),
+   NOTES). *)
 let rec unlock fd =
-  match Unix.close fd with
+  let closed = ref false in
+  match
+    Unix.close fd;
+    closed := true
+  with
   | () -> ()
   | exception (Unix.Unix_error (EBADF, _, _) as e) ->
       Fail.bug "closing a function's lock" (fun () -> raise e)
   | exception Unix.Unix_error _ -> ()
   | exception e ->
-      unlock fd;
+      if not !closed then unlock fd;
       reraise e
 
 let locked m bus (f : 's. 's lock -> ('a, string) result) =

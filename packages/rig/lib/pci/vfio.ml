@@ -79,19 +79,20 @@ let opened r fd =
   Array.unsafe_set r.slots r.n fd;
   r.n <- r.n + 1
 
-(* Each descriptor is dropped as its close returns, with nothing between
-   that allocates or polls, so that a close called again after an exception
-   closes the rest and none twice: their numbers may be files opened since.
-   Linux frees a descriptor whatever its close answers, but for EBADF, which a
-   descriptor that was not open gives, and only a bug of this library's
-   closes such a one (close(2), NOTES). *)
+(* Each descriptor is dropped as its close returns, inside the handler, with
+   nothing between that allocates or polls, so that a close called again after
+   an exception closes the rest and none twice: their numbers may be files
+   opened since. Linux frees a descriptor whatever its close answers, but for
+   EBADF, which a descriptor that was not open gives, and only a bug of this
+   library's closes such a one (close(2), NOTES). *)
 let rec close_fds r =
   if r.n > 0 then
     let fd = Array.unsafe_get r.slots (r.n - 1) in
-    match Unix.close fd with
-    | () ->
-        r.n <- r.n - 1;
-        close_fds r
+    match
+      Unix.close fd;
+      r.n <- r.n - 1
+    with
+    | () -> close_fds r
     | exception (Unix.Unix_error (EBADF, _, _) as e) ->
         r.n <- r.n - 1;
         Fail.bug "closing a descriptor of a take" (fun () -> raise e)
