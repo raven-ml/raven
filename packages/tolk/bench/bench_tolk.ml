@@ -357,6 +357,7 @@ let instruction_kernels =
     "multiply_add_1027";
     "scatter_add";
     "scatter_rows";
+    "scatter_most";
     "store_mask";
     "binary_search";
     "rank_search";

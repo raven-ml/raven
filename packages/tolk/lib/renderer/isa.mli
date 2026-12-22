@@ -423,7 +423,11 @@ val ready : t -> Ops.t -> Ops.t
     [isa] has [guards]:
     - of memory, at the address [where gate address slot], with [slot] a buffer
       in the frame, which a load finds its alternative in. Loads of one constant
-      alternative share theirs, and so do the stores of one type and length;
+      alternative share theirs, and so do the stores of one type and length. A
+      store whose gate has read its place stores there again what it read where
+      those clauses fail, if the load runs in the store's loops and no other,
+      under no gate, and the kernel has no other store to that storage, no call
+      and no barrier;
     - of a register, a load is the selection of its value or the alternative,
       and a store stores the selection of the value or what the register holds
       on that trip of the loops around the store. *)

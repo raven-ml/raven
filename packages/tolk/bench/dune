@@ -53,7 +53,9 @@
 ; one of two arrays of 4096 float32 elements by a stored mask,
 ; multiply_add_1027 a product plus an array, whose length no vector divides,
 ; scatter_add rune's 1048576 float32 values added into 16 by int64 positions,
-; scatter_rows its rows set by their positions, store_mask 65536 float32
+; scatter_rows its rows set by their positions, scatter_most the greatest of
+; 262144 int32 values into 4096 by int64 positions, in the chunks that threads
+; share, store_mask 65536 float32
 ; values stored where a mask holds, binary_search a search of 60 segments of
 ; sorted int64 values for 8 positions each, which tests both ends of its
 ; interval and halves their sum each round, rank_search rune's search for the
@@ -122,6 +124,7 @@
    rank_search.graph
    scatter_add.graph
    scatter_rows.graph
+   scatter_most.graph
    store_mask.graph
    normal_f64.graph
    any_10000.graph

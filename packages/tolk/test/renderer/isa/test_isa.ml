@@ -278,17 +278,17 @@ let toy =
   Toy.renderer ~wrap:(Allocation.checked ~sets_flags:Toy.sets_flags) machine
 
 (* The last value stored at each element. *)
-let left (trace : Toy.store list) =
+let left stores =
   let last = Hashtbl.create 64 in
-  List.iter
-    (fun (s : Toy.store) -> Hashtbl.replace last (s.slot, s.element) s.value)
-    trace;
+  List.iter (fun (slot, i, x) -> Hashtbl.replace last (slot, i) x) stores;
   Hashtbl.fold (fun (slot, i) x acc -> (slot, i, x) :: acc) last []
   |> List.sort (fun (s, i, _) (s', i', _) -> compare (s, i) (s', i'))
 
 let written k =
   let prg = Codegen.linearize k toy in
-  left (Toy.run ~inputs:(Kernel_opts.inputs k) (Ops.src (Ops.nth prg 1)))
+  Toy.run ~inputs:(Kernel_opts.inputs k) (Ops.src (Ops.nth prg 1))
+  |> List.map (fun (s : Toy.store) -> (s.slot, s.element, s.value))
+  |> left
 
 let kernel ?(opts = []) loops =
   Ops.sink ~kernel:(Ops.kernel_info ~opts_to_apply:opts ()) loops
@@ -348,6 +348,40 @@ let gated_store =
   let i = Ops.range ~dtype:Int32 (Int 4) [ 0 ] in
   let inside = Shape.valid i O.(Ops.load (at a i) [] < i32 2) in
   kernel [ Ops.end_ (Ops.store (at (o 4) inside) (i32 5)) [ i ] ]
+
+(* [o[0] = a[i] if x < a[i]] in each trip [i], [x] what [read o i] loads, with
+   the stores [aside i x] between the two. The gate is on the store where the
+   kernel is [lowered], and on its place before. *)
+let greatest ~lowered (read, aside) =
+  let o = o 3 and i = Ops.range ~dtype:Int32 (Int 4) [ 0 ] in
+  let x = read o i and y = Ops.load (at a i) [] in
+  let first = Ops.after o (i :: aside i x) in
+  let gate = O.(x < y) in
+  let st =
+    if lowered then Ops.store ~gate (at first (i32 0)) y
+    else Ops.store (at first (Shape.valid (i32 0) gate)) y
+  in
+  kernel [ Ops.end_ (Ops.group (st :: aside i x)) [ i ] ]
+
+let each_trip o i = Ops.load (at (Ops.after o [ i ]) (i32 0)) []
+let before_all o _ = Ops.load (at o (i32 0)) []
+let nothing _ _ = []
+
+(* What the last trip of a loop inside [i]'s loads there, held in a register. *)
+let in_loop o i =
+  let r = buffer ~slot:0 Int32 and j = Ops.range ~dtype:Int32 (Int 2) [ 1 ] in
+  let x = Ops.load (at (Ops.after o [ i; j ]) (i32 0)) [] in
+  let held = Ops.end_ (Ops.store (at (Ops.after r [ i ]) (i32 0)) x) [ j ] in
+  Ops.load (at (Ops.after r [ held ]) (i32 0)) []
+
+(* A call that is given [o]. *)
+let passed _ x =
+  let place = at (Ops.after (o 3) [ x ]) (i32 0) in
+  [ Ops.call (Ops.native (Ops.Symbol "f")) [ place ] ]
+
+(* A store at a place of [o] that the column [a] gives, 0 in two trips. *)
+let elsewhere i x =
+  [ Ops.store (at (Ops.after (o 3) [ x ]) (Ops.load (at a i) [])) (i32 5) ]
 
 (* [r] starts at 7 and is [i] where [a[i] < 2]; [o] is [r], then [r] where
    [gate] holds. *)
@@ -456,6 +490,34 @@ let readied =
             buffers "a slot to write over"
               [ (Private, 1) ]
               (lowered gated_store));
+        cases "a store whose gate read its place"
+          ~id:(fun (name, _, _) -> name)
+          [
+            ("in its trip, writes there again", (each_trip, nothing), []);
+            ( "before the loop, writes elsewhere",
+              (before_all, nothing),
+              [ (Dtype.Private, 1) ] );
+            ( "before another store, writes elsewhere",
+              (each_trip, elsewhere),
+              [ (Private, 1) ] );
+            ( "before a barrier, writes elsewhere",
+              (each_trip, fun _ x -> [ Ops.barrier [ x ] ]),
+              [ (Private, 1) ] );
+            ( "in a loop inside its trip, writes elsewhere",
+              (in_loop, nothing),
+              [ (Private, 1); (Reg, 1) ] );
+          ]
+          (fun (_, reads, slots) ->
+            let k = greatest ~lowered:false reads in
+            equal (list Kernel_opts.write)
+              (left (Kernel_opts.writes k))
+              (written k);
+            buffers "slots" slots (greatest ~lowered:true reads));
+        test "a store whose gate read its place before a call writes elsewhere"
+          (fun () ->
+            buffers "slots"
+              [ (Private, 1) ]
+              (greatest ~lowered:true (each_trip, passed)));
         test "an access that takes its gate needs no slot" (fun () ->
             let isa = { isa with guards = true } in
             let no_slot k = buffers ~isa "no slot" [] (lowered k) in

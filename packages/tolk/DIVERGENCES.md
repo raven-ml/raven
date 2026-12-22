@@ -11657,14 +11657,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `AddrSpace.LOCAL`.
   tinygrad keeps every register buffer of several elements in memory. A gated
   load or store of a register reads it on each trip of the loops around it,
-  where tinygrad's may read it once, before them. A register that has a gated
-  store is given zeros at the kernel's start, where tinygrad's holds what the
-  machine left there until its gate holds once.
+  where tinygrad's may read it once, before them. A store of memory whose gate
+  has read its place stores there again what it read where those clauses fail,
+  and selects its address by the others alone, in a kernel with no call and no
+  barrier. A register that has a gated store is given zeros at the kernel's
+  start, where tinygrad's holds what the machine left there until its gate
+  holds once.
 - **Reason:** (a): an instruction set is a value (D528), so what two of them
   share is a value beside its type. (d) for the windows: in memory, each
   accumulator of an unrolled sum is loaded and stored at each step. (e) for the
   trips: a step whose gate fails gave the register back what it held before the
-  loop. (e) for the zeros: D542 refuses a register read before any write. (b)
+  loop. (d) for the store of what a gate read: the next trip's load of the place
+  waited for the address to be selected, `x86/scatter_most` in
+  `bench/bench_tolk.ml`. (e) for the zeros: D542 refuses a register read before
+  any write. (b)
   for the frame, `Rune.jit` on a GPU without its vendor's compiler: `LOCAL` is
   there the memory a workgroup shares, and its threads would write over each
   other's frames.
@@ -11995,7 +12001,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.
-  `x86/scatter_add`, `x86/scatter_rows` and `x86/store_mask` in
+  `x86/scatter_add`, `x86/scatter_rows`, `x86/scatter_most` and `x86/store_mask` in
   `bench/bench_tolk.ml` measure it.
 - **Pinned by:** the Branches suite (`test/codegen/late/branches`); the
   Linearizer suite, `what only a branch reads is in it`; the Selection

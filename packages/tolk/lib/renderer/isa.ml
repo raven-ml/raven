@@ -379,11 +379,56 @@ let gated_load slot x =
     let slot = slot alt in
     load (after (where gate at slot) [ store slot alt ]) []
 
-let gated_store slot x =
+(* What the place of the store [st] holds before it, if [c] reads it: a load of
+   the same index in the same loops, with none of [effects], the kernel's
+   stores, calls and barriers, that may change the place between the two. No
+   other trip of a weak range writes a place that this one reads
+   ({!Axis_type.Weak}), and threads write what another has read only past a
+   barrier. *)
+let found_by effects st c =
+  let at = nth st 0 in
+  let may_change u =
+    (not (is Op.Store u)) || (u != st && buf_uop (nth u 0) == buf_uop at)
+  in
+  let is_place at' =
+    is Op.Index at'
+    && without_after (nth at 0) == without_after (nth at' 0)
+    && List.equal ( == ) (List.tl (src at)) (List.tl (src at'))
+  in
+  let around = ranges st in
+  let in_trip x =
+    let loops = ranges x in
+    Nodes.cardinal loops = Nodes.cardinal around
+    && List.for_all (Fun.flip Nodes.mem around) (Nodes.to_list loops)
+  in
+  let finds x =
+    match src x with
+    | [ at' ] when is Op.Load x -> is_place at' && in_trip x
+    | _ -> false
+  in
+  if (not (is Op.Index at)) || List.exists may_change effects then None
+  else
+    backward_slice_with_self ~calls:Skip c
+    |> Nodes.to_list |> List.find_opt finds
+
+(* A gate that has read the place it stores to stores there again what it read:
+   the next trip's load of the place then waits for no address. *)
+let gated_store effects slot x =
   let at = nth x 0 and value = nth x 1 and gate = nth x 2 in
   if Option.is_some (register_of at) then
     store at (where gate value (held x at))
-  else store (where gate at (slot value)) value
+  else
+    let found = found_by effects x in
+    let reads, others =
+      List.partition (fun c -> Option.is_some (found c)) (split_uop gate Op.And)
+    in
+    let value =
+      match List.find_map found reads with
+      | None -> value
+      | Some old -> where (Shape.conj reads) value old
+    in
+    if others = [] then store at value
+    else store (where (Shape.conj others) at (slot value)) value
 
 (* A slot that holds a constant, and one that nothing reads, serve every access
    that needs the like. *)
@@ -414,17 +459,20 @@ let select_accesses ~guards slots sink =
       (fun x slot -> Hashtbl.replace unread (key x) slot)
   in
   let of_alternative x = if is_constant x then of_constant x else storage x in
+  let nodes = toposort ~calls:Skip sink in
+  let effects =
+    List.filter (fun u -> List.mem (op u) Op.[ Store; Call; Barrier ]) nodes
+  in
   let select u =
     match (op u, src u) with
     | (Op.Load | Op.Store), [ at; _; _ ]
       when guards && Option.is_none (register_of at) ->
         None
     | Op.Load, [ _; _; _ ] -> Some (u, gated_load of_alternative u)
-    | Op.Store, [ _; _; _ ] -> Some (u, gated_store to_drop u)
+    | Op.Store, [ _; _; _ ] -> Some (u, gated_store effects to_drop u)
     | _ -> None
   in
-  List.filter_map select (toposort ~calls:Skip sink)
-  |> substitute ~calls:Skip ~pass:Fixed_point sink
+  List.filter_map select nodes |> substitute ~calls:Skip ~pass:Fixed_point sink
 
 (* Instruction sets *)
 
