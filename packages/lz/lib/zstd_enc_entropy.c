@@ -21,33 +21,6 @@
 
 #define INF ((size_t)-1)
 
-/* -256 log2(x / 256), rounded down, for x below 256: the cost in 1/256
-   bits of a symbol of probability x / 256. */
-static const uint16_t kinv[256] = {
-    0, 2048, 1792, 1642, 1536, 1453, 1386, 1329, 1280, 1236, 1197, 1162,
-    1130, 1100, 1073, 1047, 1024, 1001, 980, 960, 941, 923, 906, 889,
-    874, 859, 844, 830, 817, 804, 791, 779, 768, 756, 745, 734,
-    724, 714, 704, 694, 685, 676, 667, 658, 650, 642, 633, 626,
-    618, 610, 603, 595, 588, 581, 574, 567, 561, 554, 548, 542,
-    535, 529, 523, 517, 512, 506, 500, 495, 489, 484, 478, 473,
-    468, 463, 458, 453, 448, 443, 438, 434, 429, 424, 420, 415,
-    411, 407, 402, 398, 394, 390, 386, 382, 377, 373, 370, 366,
-    362, 358, 354, 350, 347, 343, 339, 336, 332, 329, 325, 322,
-    318, 315, 311, 308, 305, 302, 298, 295, 292, 289, 286, 282,
-    279, 276, 273, 270, 267, 264, 261, 258, 256, 253, 250, 247,
-    244, 241, 239, 236, 233, 230, 228, 225, 222, 220, 217, 215,
-    212, 209, 207, 204, 202, 199, 197, 194, 192, 190, 187, 185,
-    182, 180, 178, 175, 173, 171, 168, 166, 164, 162, 159, 157,
-    155, 153, 151, 149, 146, 144, 142, 140, 138, 136, 134, 132,
-    130, 128, 126, 123, 121, 119, 117, 115, 114, 112, 110, 108,
-    106, 104, 102, 100, 98, 96, 94, 93, 91, 89, 87, 85,
-    83, 82, 80, 78, 76, 74, 73, 71, 69, 67, 66, 64,
-    62, 61, 59, 57, 55, 54, 52, 50, 49, 47, 46, 44,
-    42, 41, 39, 37, 36, 34, 33, 31, 30, 28, 26, 25,
-    23, 22, 20, 19, 17, 16, 14, 13, 11, 10, 8, 7,
-    5, 4, 2, 1,
-};
-
 /* Bit writer */
 
 /* Bits go in least significant first and are stored forward; the reader
@@ -696,13 +669,6 @@ static size_t lit_gain(size_t n) { return (n >> 7) + 4; }
 /* A suspect section of FLAT_MIN literals or more is first sampled. */
 #define FLAT_MIN 4096
 
-/* [lg256 x] is 256 log2 x for x >= 1, from [kinv] on the top 8 bits. */
-static unsigned lg256(uint32_t x) {
-  unsigned e = lz_high_bit(x);
-  uint32_t m = e >= 7 ? x >> (e - 7) : x << (7 - e);
-  return 256 * e + 256 - kinv[m];
-}
-
 /* [flat s n strat] is true when a sample of [s], one byte in 17 at the
    fast strategies and one in 5 at the others, would save by its entropy
    less than [lit_gain] asks of the whole, 1/16 bit a literal: the
@@ -713,9 +679,9 @@ static bool flat(const uint8_t *s, size_t n, int strat) {
   unsigned count[256] = {0};
   size_t step = strat <= ZE_DFAST ? 17 : 5, m = 0;
   for (size_t i = 0; i < n; i += step, m++) count[s[i]]++;
-  uint64_t bits = 0, lm = lg256((uint32_t)m);
+  uint64_t bits = 0, lm = ze_lg256((uint32_t)m);
   for (unsigned v = 0; v < 256; v++)
-    if (count[v]) bits += (uint64_t)count[v] * (lm - lg256(count[v]));
+    if (count[v]) bits += (uint64_t)count[v] * (lm - ze_lg256(count[v]));
   uint64_t whole = 2048 * (uint64_t)m;
   return bits >= whole || whole - bits < 16 * (uint64_t)m;
 }
@@ -828,7 +794,7 @@ static size_t fse_bits(const int16_t *norm, unsigned log, unsigned top,
     if (!count[s]) continue;
     unsigned c = fse_cells(norm[s]);
     if (!c) return INF;
-    bits += (size_t)count[s] * (256 * log - lg256(c));
+    bits += (size_t)count[s] * (256 * log - ze_lg256(c));
   }
   return bits;
 }

@@ -312,26 +312,9 @@ static void put_header(struct sink *o, const struct ze_params *p, bool sized,
 
 /* Block cuts */
 
-/* 256 log2(m / 128) for m from 128 to 255, rounded. */
-static const uint8_t lg_frac[128] = {
-    0,   3,   6,   9,   11,  14,  17,  20,  22,  25,  28,  30,  33,  36,
-    38,  41,  44,  46,  49,  51,  54,  56,  59,  61,  63,  66,  68,  71,
-    73,  75,  78,  80,  82,  85,  87,  89,  92,  94,  96,  98,  100, 103,
-    105, 107, 109, 111, 113, 116, 118, 120, 122, 124, 126, 128, 130, 132,
-    134, 136, 138, 140, 142, 144, 146, 148, 150, 152, 154, 155, 157, 159,
-    161, 163, 165, 167, 169, 170, 172, 174, 176, 178, 179, 181, 183, 185,
-    186, 188, 190, 192, 193, 195, 197, 198, 200, 202, 203, 205, 207, 208,
-    210, 212, 213, 215, 216, 218, 220, 221, 223, 224, 226, 228, 229, 231,
-    232, 234, 235, 237, 238, 240, 241, 243, 244, 246, 247, 249, 250, 252,
-    253, 255};
-
 /* [xlg x] is 256 x log2 x, 0 for 0: the bits, in 1/256, that [x] symbols
    of a part of [x] symbols would take if each were alone. */
-static uint64_t xlg(uint32_t x) {
-  unsigned e = lz_high_bit(x | 1);
-  uint32_t m = ((x << 7) >> e) & 127;
-  return (uint64_t)x * (256 * e + lg_frac[m]);
-}
+static uint64_t xlg(uint32_t x) { return x ? (uint64_t)x * ze_lg256(x) : 0; }
 
 /* [xlg_of w x] is [xlg x], from the table when [x] is in it. */
 static uint64_t xlg_of(const struct ze_work *w, uint32_t x) {
