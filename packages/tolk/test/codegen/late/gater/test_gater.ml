@@ -34,7 +34,8 @@ let recorded_moves =
    possibly gated by one of two gates or a negation, and a gated variable is
    possibly gated again, offset as an emulated wide element's word, or ordered
    after a store. An index is also an element read under the gate it has itself,
-   as a gather's through a pad. *)
+   as a gather's through a pad. Where one of its gates fails, a gated variable
+   is outside every buffer, so that an access that lost a gate raises. *)
 type index =
   | Plain of int
   | Gated of int * index
@@ -57,18 +58,23 @@ let x = Ops.variable ~dtype:Float32 "x" (`Float (-1.)) (`Float 1.)
 (* Twice the indices' range, for the offset words. *)
 let buf = Shape.param ~shape:[ Int 128 ] 0 Float32
 let places = Shape.param ~shape:[ Int 64 ] 1 Int32
+let gated gate i = Ops.where gates.(gate) i Ops.invalid
 
-let rec index_of = function
-  | Plain n -> idx n
-  | Gated (gate, i) -> Ops.where gates.(gate) (index_of i) Ops.invalid
+(* [index_of ~under i] is the index [i] inside the gates [under]. *)
+let rec index_of ?(under = []) = function
+  | Plain n ->
+      let past i gate = Ops.O.(i + Ops.where gates.(gate) (int 0) (int 128)) in
+      List.fold_left past (idx n) under
+  | Gated (gate, i) -> gated gate (index_of ~under:(gate :: under) i)
   | Read (gate, n) ->
-      let gated i = Ops.where gates.(gate) i Ops.invalid in
-      gated (Ops.load (Ops.index places [ gated (idx n) ]) [])
-  | Offset i -> Ops.O.((index_of i * int 2) + int 1)
-  | After i -> Ops.after (index_of i) [ Ops.store (Ops.index buf [ idx 1 ]) x ]
+      let place = Ops.index places [ index_of (Gated (gate, Plain n)) ] in
+      gated gate (Ops.load place [])
+  | Offset i -> Ops.O.((index_of ~under i * int 2) + int 1)
+  | After i ->
+      Ops.after (index_of ~under i) [ Ops.store (Ops.index buf [ idx 1 ]) x ]
 
 let access { indices; store; select } =
-  let at = Ops.index buf (List.map index_of indices) in
+  let at = Ops.index buf (List.map (fun i -> index_of i) indices) in
   if store then Ops.store at x
   else
     let l = Ops.load at [] in
