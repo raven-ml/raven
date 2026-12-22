@@ -333,6 +333,19 @@ let leaves_after_its_own_trips m (threads, held) =
     (ints (Array.init 8 of_step))
     (List.assoc 0 (out [ (1, ints from); (2, ints own) ]))
 
+let keeps_what_it_read m (threads, again) =
+  let a = Array.init 8 (fun i -> 100 + (7 * i)) in
+  let b = Array.init 8 (fun i -> (5 * i) - 17) in
+  let of_step i =
+    let first = i - (i mod threads) in
+    a.(first) - if again then b.(first) else 0
+  in
+  let ints = Array.map (of_int Dtype.Int32) in
+  let out = m.run (compile m (overwritten ~threads ~again)) in
+  equal_stored
+    (ints (Array.init 8 of_step))
+    (List.assoc 0 (out [ (1, ints a); (2, ints b) ]))
+
 let counts_its_own_trips m (threads, held) =
   let trips = [| 3; 0; 5; 1; 0; 8; 2; 4 |] in
   let own = Array.init (8 * held) (fun k -> (k * 7 mod 23) - 11) in
@@ -574,6 +587,12 @@ let tests m =
         Printf.sprintf "%d threads, %d values held" threads held)
       (List.concat_map (fun n -> [ (n, 1); (n, 300) ]) m.threads)
       (leaves_after_its_own_trips m);
+    cases "what is read of shared memory outlives a store over it"
+      ~id:(fun (threads, again) ->
+        Printf.sprintf "%d threads, read %s" threads
+          (if again then "twice" else "once"))
+      (List.concat_map (fun n -> [ (n, false); (n, true) ]) m.threads)
+      (keeps_what_it_read m);
     cases "threads count trips of their own"
       ~id:(fun (threads, held) ->
         Printf.sprintf "%d threads, %d values held" threads held)

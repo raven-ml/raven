@@ -198,6 +198,13 @@ val countings : (string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list) list
 val counting : string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list -> Ops.t
 (** [counting c] is the kernel of the loop [c]. *)
 
+val overwritten : threads:int -> again:bool -> Ops.t
+(** [overwritten ~threads ~again] runs 8 steps, in groups of [threads]. Each
+    group's first element of the buffer 1 is read back from shared memory by all
+    its threads, before each stores its own element of the buffer 2 over what it
+    stored. A step stores in the buffer 0 what it read, less what it then reads
+    at that place if [again]. *)
+
 val leaving : threads:int -> held:int -> Ops.t
 (** [leaving ~threads ~held] is a kernel of 8 steps, shared by [threads] threads
     of a group, that leave a loop after different trips. The step [i] counts up

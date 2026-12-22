@@ -2249,6 +2249,28 @@ let leaving ~threads ~held =
         [ i ];
     ]
 
+let overwritten ~threads ~again =
+  let steps = 8 in
+  let own = if threads = 1 then Ops.Axis_type.Loop else Weak in
+  let i = Ops.range ~axis_type:own (Int steps) [ 0 ] and zero = Ops.int 0 in
+  let shared = Shape.placeholder ~slot:3 ~addrspace:Local [ threads ] Int32 in
+  let set effects slot =
+    let x = Ops.load (at (buffer slot steps Int32) i) [] in
+    let into = at (Ops.after shared effects) in
+    Ops.barrier [ Ops.store (into (Ops.mod_ i (Ops.int threads))) x ]
+  in
+  let first stored = Ops.load (at (Ops.after shared [ stored ]) zero) [] in
+  let x = first (set [ i ] 1) in
+  let over = set [ Ops.barrier [ x ] ] 2 in
+  let out = at (Ops.after (buffer 0 steps Int32) [ over ]) i in
+  let out = Ops.store out (if again then Ops.sub x (first over) else x) in
+  let opts =
+    if threads = 1 then []
+    else
+      [ Opt.Split { axis = 0; amount = threads; target = Local; top = false } ]
+  in
+  sink ~opts "overwritten" [ Ops.end_ out [ i ] ]
+
 (* Each of 8 steps of [i] runs 3 times a loop of as many trips as its element
    says, and sums on each trip what the counts of both loops make of each of
    [held] elements of its own, which are read before the loops and after. *)
