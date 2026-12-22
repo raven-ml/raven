@@ -561,8 +561,8 @@ let transfer_by fn ~src ~dst =
     refused fn Shape_mismatch [ Any dst; Any src ];
   if not (Layout.is_distinct dst.layout) then
     refused fn Repeated_elements [ Any dst; Any src ];
-  let bits = Dtype.bits src.dtype in
-  if bits < 8 && not (hosted dst.buffer) then
+  let bits = Dtype.bits src.dtype and n = Layout.numel dst.layout in
+  if n > 0 && bits < 8 && not (hosted dst.buffer) then
     refused fn Off_host [ Any dst; Any src ];
   if hosted src.buffer && hosted dst.buffer then blit fn ~src ~dst
   else begin
@@ -578,7 +578,6 @@ let transfer_by fn ~src ~dst =
           copy_runs src dst
         else begin
           let side = if on_device then device src else Rig.host in
-          let n = Layout.numel dst.layout in
           let buffer = Buffer.create side (Dtype.bytes dst.dtype n) in
           let stage = { dst with layout = l; buffer } in
           if hosted src.buffer then blit fn ~src ~dst:stage
@@ -592,10 +591,8 @@ let transfer_by fn ~src ~dst =
        share memory, and are moved. It also refuses a dead or Read destination
        with no element, which then moves nothing. *)
     let moved () =
-      if
-        Layout.numel dst.layout > 0
-        && not (Buffer.share_byte (span_bytes src) (span_bytes dst))
-      then move ()
+      if n > 0 && not (Buffer.share_byte (span_bytes src) (span_bytes dst)) then
+        move ()
     in
     match door ~written:[| Any dst |] ~read:[| Any src |] moved () with
     | Done -> ()

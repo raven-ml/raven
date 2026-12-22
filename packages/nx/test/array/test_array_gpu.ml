@@ -3,9 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* to_device and copy of views on a GPU whose memory the host does not
-   address: the GPU packs them, or the host gathers their runs. It skips
-   without such a GPU. *)
+(* to_device and copy of views on a GPU whose memory the host does not address:
+   the GPU packs them, or the host gathers their runs. They skip without such a
+   GPU. Copies of no element run on any GPU. *)
 
 open Windtrap
 module A = Nx_array
@@ -16,7 +16,6 @@ module B = Rig.Buffer
 
 let layout = Testable.make ~pp:L.pp ~equal:L.equal
 let device = Testable.make ~pp:Rig.pp ~equal:Rig.equal
-
 let gpu = lazy (Result.to_option (Rig_gpus.first ()))
 
 let off_host () =
@@ -77,8 +76,8 @@ let test_views () =
     (slice [ (0, 4, 1); (1, 1, 1) ] q);
   moves "int4 column on the GPU" d want (slice [ (0, 4, 1); (1, 1, 1) ] q)
 
-(* A copy of a view of a GPU's memory is a fresh C-contiguous array on the
-   GPU holding the view's elements. *)
+(* A copy of a view of a GPU's memory is a fresh C-contiguous array on the GPU
+   holding the view's elements. *)
 let test_copy () =
   let d = off_host () in
   let m = A.to_device d (iota D.Int16 [| 8; 8 |]) in
@@ -100,10 +99,32 @@ let test_copy () =
       ("transposed", Option.get (A.move (M.Permute [| 1; 0 |]) m));
     ]
 
+(* A copy or a transfer of no element moves nothing, whatever its elements'
+   width and the memory of its arrays. *)
+let test_empty () =
+  let d =
+    match Lazy.force gpu with Some d -> d | None -> skip ~reason:"no GPU" ()
+  in
+  let moves_none (D.Any dt) =
+    let make d = A.create d dt [| 2; 0; 3 |] in
+    let c = A.copy (make d) in
+    equal ~msg:(D.name dt ^ " copy: device") device d (A.device c);
+    equal
+      ~msg:(D.name dt ^ " copy: layout")
+      layout
+      (L.contiguous [| 2; 0; 3 |])
+      (A.layout c);
+    A.transfer ~src:(make d) ~dst:(make d);
+    A.transfer ~src:(make Rig.host) ~dst:(make d);
+    A.transfer ~src:(make d) ~dst:(make Rig.host)
+  in
+  List.iter moves_none [ D.Any D.Int4; D.Any D.Float4_e2m1fn; D.Any D.Float32 ]
+
 let () =
   exit
     (run "nx_array on a GPU"
        [
          test "to_device packs views of a GPU's memory" test_views;
          test "copy makes a fresh array on the GPU" test_copy;
+         test "copy and transfer of no element move nothing" test_empty;
        ])

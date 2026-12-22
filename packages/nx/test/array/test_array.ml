@@ -1295,7 +1295,8 @@ let test_to_device_layouts () =
 
 (* transfer stores its source's elements, wherever its memory lies, into the
    elements at odd indices of an array whose memory lies anywhere, and no
-   other element; a sub-byte destination off the host raises. *)
+   other element; a sub-byte destination off the host that holds an element
+   raises. *)
 let law_transfer (Case (a, m), (src_lies, dst_lies)) =
   let check : type v s. (v, s) A.t -> unit =
    fun src ->
@@ -1312,7 +1313,8 @@ let law_transfer (Case (a, m), (src_lies, dst_lies)) =
     cover "from io memory" (src_lies = Io_memory);
     cover "into off the host" (dst_lies = Off_host_memory);
     cover "into io memory" (dst_lies = Io_memory);
-    if D.bits dt < 8 && dst_lies <> Host_memory then
+    if D.bits dt < 8 && dst_lies <> Host_memory && L.numel (A.layout dst) > 0
+    then
       raises_match (Exn.invalid_arg ~sub:"host") (fun () ->
           A.transfer ~src ~dst)
     else begin
@@ -1464,7 +1466,7 @@ let half ~flip s base k =
 (* transfer through held devices stores what the host's transfer stores
    between host arrays of the same layouts: every byte of the destination's
    buffer, its other elements included, ends as the host's. A sub-byte
-   destination the host does not address raises. *)
+   destination that holds an element the host does not address raises. *)
 let law_transfer_held ((Case (a, m), flip), r) =
   let check : type v s. (v, s) A.t -> (v, s) A.t -> unit =
    fun a v ->
@@ -1486,6 +1488,8 @@ let law_transfer_held ((Case (a, m), flip), r) =
       (sides (fun ss ds -> ss <> On_host && ds <> On_host));
     cover "a sub-byte source off the host"
       (sides (fun ss _ -> bits < 8 && ss <> On_host));
+    cover "no sub-byte element into a held device"
+      (sides (fun _ ds -> bits < 8 && ds <> On_host && n = 0));
     cover "spans that share bytes" (shared (fun k -> k = Interleaved && n > 1));
     cover "onto itself" (shared (fun k -> k = Itself));
     cover "a transpose onto itself" (shared (fun k -> k = Turned));
@@ -1507,7 +1511,7 @@ let law_transfer_held ((Case (a, m), flip), r) =
           in
           let big = A.to_device (device_of ds) before in
           let dst = odd ~flip s big in
-          if bits < 8 && ds <> On_host then
+          if bits < 8 && ds <> On_host && n > 0 then
             raises_match (Exn.invalid_arg ~sub:"host") (fun () ->
                 A.transfer ~src ~dst)
           else begin

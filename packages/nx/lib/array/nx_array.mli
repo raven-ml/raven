@@ -209,10 +209,10 @@ val transfer : src:('v, 's) t -> dst:('v, 's) t -> unit
     neighbour included.
 
     Raises [Invalid_argument] if the shapes differ, a buffer is dead, [dst]
-    reaches an element twice ({!Layout.is_distinct}), [dst]'s elements are
-    narrower than a byte and the host does not address its memory, [dst]'s
-    memory is [Read], or [dst] shares a byte with [src] without being
-    identical to it ({!section-kernels}). *)
+    reaches an element twice ({!Layout.is_distinct}), [dst] holds elements
+    narrower than a byte in memory the host does not address, [dst]'s memory
+    is [Read], or [dst] shares a byte with [src] without being identical to
+    it ({!section-kernels}). *)
 
 val copy : ('v, 's) t -> ('v, 's) t
 (** [copy a] is a fresh C-contiguous array on [a]'s device holding [a]'s
