@@ -98,11 +98,13 @@ let give m =
   Mutex.unlock m;
   Rig_edge_primitive.unhold ()
 
-(* [locked m f r] is [f r] holding [m]. [m] is taken as the last step before
-   the handler and given back as the first step of both exits, where nothing
-   allocates or polls, so an exception anywhere in [f], an asynchronous one
-   too, leaves it free for the next call and the stop, and the count right.
-   [f] is a toplevel function, so a call makes no closure. *)
+(* [locked m f r] is [f r] holding [m]. [m] is taken as the last step before the
+   handler and given back as the first step of both exits, where native code
+   neither allocates nor polls, so an exception anywhere in [f], an asynchronous
+   one too, leaves it free for the next call and the stop, and the count right.
+   Bytecode polls as the take ends and as the give starts: an exception raised
+   there, such as a finaliser's, leaves it held. [f] is a toplevel function, so
+   a call makes no closure. *)
 let locked m f r =
   take m;
   match f r with
@@ -470,12 +472,12 @@ let cell d (r : region) =
       | c -> c
       | exception Not_found -> no_region)
 
-(* Zeroes [r]'s cell under [d.guard], so that no icb addresses [r], then
-   frees [r]'s buffer; the next [enter] drops the cell. [cell] allocates
-   nothing, and nothing from the take of the guard to its give allocates or
-   polls, so no exception ends the free halfway: one that ends the take,
-   such as one a signal handler raised inside a contended take, ends it
-   before it changed anything. *)
+(* Zeroes [r]'s cell under [d.guard], so that no icb addresses [r], then frees
+   [r]'s buffer; the next [enter] drops the cell. [cell] allocates nothing, and
+   native code neither allocates nor polls from the take of the guard to its
+   give, so no exception ends the free halfway there: one that ends the take,
+   such as one a signal handler raised inside a contended take, ends it before
+   it changed anything. *)
 let free d r =
   let c = cell d r in
   take d.guard;
@@ -648,13 +650,13 @@ let entry (i : image) f =
       give i.guard;
       reraise x
 
-(* Takes [i]'s pipelines out of the ones an icb records, then releases them,
-   its builds and its library; a build not answered yet is freed by its
-   answer, so the unload waits for none. rig unloads an image once, so from
-   the take of the guard to its give the unload allocates nothing and polls
+(* Takes [i]'s pipelines out of the ones an icb records, then releases them, its
+   builds and its library; a build not answered yet is freed by its answer, so
+   the unload waits for none. rig unloads an image once, so from the take of the
+   guard to its give the unload allocates nothing and, in native code, polls
    nowhere: an exception cannot end it with pipelines held, or with one an icb
-   still records. One that ends the take ends it before it changed anything.
-   The next entry drops them from the device's table. *)
+   still records. One that ends the take ends it before it changed anything. The
+   next entry drops them from the device's table. *)
 let unload d (i : image) =
   take d.guard;
   i.unloaded <- true;

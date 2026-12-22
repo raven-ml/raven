@@ -126,6 +126,10 @@
       lock its thread holds, without taking it. What it did before stays
       done, as after any exception there, and a {!Driver.stop} that raised so
       gives its GPU back as {!Driver.stop} states.
+    - The library's calls block no signal; a driver's functions do, around them
+      ([rig_mask] in [rig_edge.h]). In a program that calls the library
+      directly, a signal handler's exception ends a call wherever it allocates
+      or polls, unless the program blocks the signal.
 
     A message names what failed and, where something grants what is missing, the
     command, privilege or setting that grants it.

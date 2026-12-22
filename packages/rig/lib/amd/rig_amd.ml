@@ -72,9 +72,11 @@ module Lock = struct
     Rig_edge_primitive.unhold ()
 
   (* [protect m f] is [f ()] holding [m], taken as the last step before the
-     handler and given back as the first step of both exits, where nothing
-     allocates or polls, so an exception anywhere in [f], an asynchronous one
-     too, leaves [m] free and the count right. *)
+     handler and given back as the first step of both exits, where native code
+     neither allocates nor polls, so an exception anywhere in [f], an
+     asynchronous one too, leaves [m] free and the count right. Bytecode polls
+     as the take ends and as the give starts: an exception raised there, such as
+     a finaliser's, leaves [m] held. *)
   let protect m f =
     take m;
     match f () with
@@ -1172,9 +1174,9 @@ let entry m f =
 (* An entry makes its launch at once, with nothing to start ahead. *)
 let prepare _ _ ~still_ms:_ = true
 
-(* The image's code is in a region rig frees; the launches [entry] made go
-   here. rig unloads an image once, so past its take the unload allocates
-   nothing and polls nowhere: an exception cannot end it with launches held.
+(* The image's code is in a region rig frees; the launches [entry] made go here.
+   rig unloads an image once, so past its take the unload allocates nothing and,
+   in native code, polls nowhere: an exception cannot end it with launches held.
    One that ends the take ends it before it changed anything. *)
 let unload _ m =
   Lock.take m.lock;

@@ -56,5 +56,5 @@ val try_take : t -> bool
     taken nothing, if a holder has it, the calling thread included. *)
 
 val give : t -> unit
-(** [give l] gives back [l], which {!take} took, with nothing that allocates or
-    polls. *)
+(** [give l] gives back [l], which {!take} took, with nothing that allocates or,
+    in native code, polls. *)

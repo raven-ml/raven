@@ -60,15 +60,15 @@ let unblocked f x =
 
 let spawn f x = masked (fun () -> Thread.create f x)
 
-(* [settled f x y] is [f x y], a step whole when made again after a Ctrl-C
-   cut it, made again until it returns. On Windows, where OCaml has no
-   signal masks, a signal's handler runs at a poll point of any thread, rig's
-   own included, and as a lock's take, a join, a write or a close starts to
-   wait, before it waits; elsewhere, in a wait that unblocks signals. Its
-   [Sys.Break] would leave what the step restores half made. Any other
-   exception passes. It allocates nothing. The retry is no tail call, so that
-   the compiler puts no poll at [settled]'s entry, before its handler: every
-   poll is [f]'s, inside it. *)
+(* [settled f x y] is [f x y], a step whole when made again after a Ctrl-C cut
+   it, made again until it returns. On Windows, where OCaml has no signal masks,
+   a signal's handler runs at a poll point of any thread, rig's own included,
+   and as a lock's take, a join, a write or a close starts to wait, before it
+   waits; elsewhere, in a wait that unblocks signals. Its [Sys.Break] would
+   leave what the step restores half made. Any other exception passes. It
+   allocates nothing. The retry is no tail call, so that the compiler puts no
+   poll at [settled]'s entry, before its handler: in native code every poll is
+   [f]'s, inside it. *)
 let rec settled f x y =
   match f x y with
   | r -> r
@@ -696,16 +696,15 @@ let held () =
     released = false;
   }
 
-(* Ends [a]'s listening, once: wakes the acceptor through [waker], waits for
-   it, and closes the socket, the pair and the connections no join named. A
-   handshake that ends once [a] stopped closes its own connection. It takes
-   no signal, even in its wait for the acceptor, which ends as soon as the
-   acceptor reads [waker]. Under the shield nothing allocates or polls:
-   [Thread.join] blocks in a section that runs only signal handlers, all
-   blocked here. Should an exception come, the shield ends before it is
-   raised again. The connections no join named close after the shield, in
-   a loop whose polls may cut it, which leaves only those not yet closed
-   open. *)
+(* Ends [a]'s listening, once: wakes the acceptor through [waker], waits for it,
+   and closes the socket, the pair and the connections no join named. A
+   handshake that ends once [a] stopped closes its own connection. It takes no
+   signal, even in its wait for the acceptor, which ends as soon as the acceptor
+   reads [waker]. Under the shield native code neither allocates nor polls:
+   [Thread.join] blocks in a section that runs only signal handlers, all blocked
+   here. Should an exception come, the shield ends before it is raised again.
+   The connections no join named close after the shield, in a loop whose polls
+   may cut it, which leaves only those not yet closed open. *)
 let stop a () =
   Mutex.lock a.lock;
   a.stopped <- true;

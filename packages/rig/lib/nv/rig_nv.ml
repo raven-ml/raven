@@ -102,10 +102,11 @@ let give_lock l =
   Mutex.unlock l.mutex;
   Rig_edge_primitive.unhold ()
 
-(* [l] is taken as the last step before the handler and given back as the
-   first step of both exits, where nothing allocates or polls, so an
-   exception anywhere in [f], an asynchronous one too, leaves it free and
-   the count right. *)
+(* [l] is taken as the last step before the handler and given back as the first
+   step of both exits, where native code neither allocates nor polls, so an
+   exception anywhere in [f], an asynchronous one too, leaves it free and the
+   count right. Bytecode polls as the take ends and as the give starts: an
+   exception raised there, such as a finaliser's, leaves it held. *)
 let protect l f =
   take_lock l;
   match f () with
@@ -1749,9 +1750,9 @@ let entry c name =
 let prepare _ _ ~still_ms:_ = true
 
 (* An image holds of its device its code region, which rig frees, and its
-   functions' launches. rig unloads an image once, so past its take the
-   unload allocates nothing and polls nowhere: an exception cannot end it
-   with launches held. One that ends the take ends it before it changed
+   functions' launches. rig unloads an image once, so past its take the unload
+   allocates nothing and, in native code, polls nowhere: an exception cannot end
+   it with launches held. One that ends the take ends it before it changed
    anything. *)
 let unload (T _) c =
   take_lock c.lock;

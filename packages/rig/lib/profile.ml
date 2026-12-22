@@ -87,10 +87,11 @@ let recording () =
 
 let enabled () = match recording () with [] -> false | _ -> true
 
-(* Drops [p]'s pending entries one at a time, then takes no more. Each
-   entry leaves [p] before its drop, with nothing that allocates or polls
-   between, so an exception between two drops leaves the rest in [p] and
-   none is dropped twice. *)
+(* Drops [p]'s pending entries one at a time, then takes no more. Each entry
+   leaves [p] before its drop, with nothing between that allocates or, in native
+   code, polls, so an exception between two drops leaves the rest in [p] and
+   none is dropped twice. Bytecode polls as it applies the drop: an exception
+   raised there loses that drop. *)
 let rec close p =
   match Atomic.get p.pending with
   | (Open ([], _) | Reading ([], _)) as before ->

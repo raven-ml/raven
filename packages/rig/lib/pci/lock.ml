@@ -55,9 +55,11 @@ let give m =
   Rig_edge_primitive.unhold ()
 
 (* [protect m f] is [f ()] holding [m], taken as the last step before the
-   handler and given back as the first step of both exits, where nothing
-   allocates or polls, so an exception anywhere in [f], an asynchronous one
-   too, leaves [m] free and the count right. *)
+   handler and given back as the first step of both exits, where native code
+   neither allocates nor polls, so an exception anywhere in [f], an asynchronous
+   one too, leaves [m] free and the count right. Bytecode polls as the take ends
+   and as the give starts: an exception raised there, such as a finaliser's,
+   leaves [m] held. *)
 let protect m f =
   take m;
   match f () with
