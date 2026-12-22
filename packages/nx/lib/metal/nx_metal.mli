@@ -575,7 +575,11 @@
 
     They iterate, each up to a limit, and a matrix that has not converged by
     then is NaN in every result. [eig] submits the launches its limit allows,
-    even past 10 s. Those a matrix leaves after it converges do nothing. *)
+    even past 10 s. Those a matrix leaves after it converges do nothing.
+
+    They also decline a call one of whose GPU functions Metal lets run on too
+    few threads. The factors [svd] stores where [k] is [0] are the identity's
+    columns and rows. *)
 
 (** {3:spectral_bounds Bounds}
 
