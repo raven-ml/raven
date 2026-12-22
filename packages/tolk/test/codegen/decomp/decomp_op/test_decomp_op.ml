@@ -863,6 +863,31 @@ let remainders_of_every_int8 =
           law (1 - d) (d - 1) d)
         [ 2; 4; 8; 16; 32; 64 ])
 
+(* The sign of a divisor changes no remainder and only the sign of a quotient.
+   The least int8 has no magnitude in its type, and divides as it is. *)
+let divisions_by_negatives =
+  test "a division by a negative int8 is by its magnitude" (fun () ->
+      let lower = late_with ~disable_fast_idiv:false (ops [ Shr; And; Neg ]) in
+      let x = v ~dtype:Int8 "x" (-128) 127 in
+      let by o d = Ops.alu x o [ Ops.int d ] in
+      for d = 1 to 127 do
+        equal Uops.uop (lower (by Truncmod d)) (lower (by Truncmod (-d)));
+        equal Uops.uop
+          (lower (Ops.O.( ~- ) (by Truncdiv d)))
+          (lower (by Truncdiv (-d)))
+      done;
+      keeps lower (by Truncmod (-128));
+      keeps lower (by Truncdiv (-128)))
+
+let least_by_minus_one =
+  test "the least int8 divided by -1 wraps to itself" (fun () ->
+      let lower = late_with ~disable_fast_idiv:false (ops [ Shr; And; Neg ]) in
+      let x = v ~dtype:Int8 "x" (-128) 127 in
+      let q = lower (Ops.alu x Truncdiv [ Ops.int (-1) ]) in
+      equal Dtypes.const
+        (`Int (Bigint.of_int (-128)))
+        (at [ ("x", `Int (Bigint.of_int (-128))) ] q))
+
 (* The integer expressions the other late rules rewrite, over x, y and z of [dt]
    in [lo, hi]. *)
 let late_expressions dt (lo, hi) =
@@ -1409,6 +1434,8 @@ let late =
       group "rewrite each graph as its golden states" late_graphs;
       truncations_keep_values;
       remainders_of_every_int8;
+      divisions_by_negatives;
+      least_by_minus_one;
       late_rules_keep_values;
       unsigned_negations_keep_values;
       signed_negations_keep_values;

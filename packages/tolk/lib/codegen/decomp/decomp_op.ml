@@ -207,6 +207,16 @@ let is_below x c =
   let q = alu x Truncdiv [ c ] in
   Dtype.Value.(vmin q >= of_int 0 && vmax q <= of_int 0)
 
+(* The quotient or remainder [o] of [x] by the magnitude of a negative [c],
+   unless [c] is the least value of [x]'s type, which holds no such
+   magnitude. *)
+let by_magnitude x o c =
+  let least = Dtype.Value.to_z (Dtype.min (dtype x)) in
+  match value c with
+  | `Int z when Bigint.sign z < 0 && Bigint.lt least z ->
+      Some (alu x o [ z_const (Bigint.neg z) ])
+  | _ -> None
+
 let rule = Pattern_matcher.rule
 
 (* [rules] where [cond] holds, and otherwise none. *)
@@ -446,6 +456,16 @@ let late_patterns ~disable_fast_idiv ops =
                   Option.map
                     (fun v -> O.(m "x" lsl int v))
                     (shift_of `Product (m "x") (m "c")));
+            ];
+          only (not disable_fast_idiv)
+            [
+              rule
+                (cmod (var ~dtype:Dtype.sints "x") c)
+                (fun m -> by_magnitude (m "x") Truncmod (m "c"));
+              rule
+                (cdiv (var ~dtype:Dtype.sints "x") c)
+                (fun m ->
+                  Option.map O.( ~- ) (by_magnitude (m "x") Truncdiv (m "c")));
             ];
           only
             ((not disable_fast_idiv) && has And)

@@ -12101,14 +12101,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   of any magnitude is still divided by the instruction that divides. A remainder
   by a power of two is the low bits of the dividend, biased as its quotient
   biases it, less the bias. The bias is chosen in the dividend's type, where
-  tinygrad chooses it between weak constants, which int32 computes.
+  tinygrad chooses it between weak constants, which int32 computes. A division
+  by a negative constant, but for the type's least value, is by its magnitude,
+  and its quotient negated.
 - **Reason:** (d): D553's. In `bench/bench_tolk.ml`, `x86/remainder_100_i8`
   times the product and `x86/remainder_200` the magnitude. An int8 multiplied in
   int16 is faster on x86-64 and up to 1.3 times slower on an NVIDIA GPU, so one
   width serves every target.
 - **Pinned by:** the Decomp_op suite, `fast_idiv x d rounds a dividend of any
-  sign towards zero`, `fast_idiv divides every int8 by every positive one` and
-  `a remainder by a power of two is low bits, at every int8`;
+  sign towards zero`, `fast_idiv divides every int8 by every positive one`,
+  `a remainder by a power of two is low bits, at every int8` and `a division by
+  a negative int8 is by its magnitude`; x86's Selection suite, `a quotient and a
+  remainder by one negative constant divide once`; the Codegen suite, `with
+  DISABLE_FAST_IDIV=0, by -3 multiplies and shifts as by 3`;
   the Selection suite, the operations named `TRUNCDIV by …`; the Codegen suite's
   `idiv_fast` kernels.
 

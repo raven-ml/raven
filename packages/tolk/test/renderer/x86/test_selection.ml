@@ -88,6 +88,34 @@ let holds_its_tile (height, width) =
         (List.filter (contains "[rsp") body)
   | loops -> failf "%d innermost loops in\n%s" (List.length loops) s
 
+(* The kernel of the quotients of [dt] by -3 and, if [both], the remainders
+   divides as often as that of the quotients alone. *)
+let divides_once (dt, dividing) =
+  let divisions ~both =
+    let i = range 32 in
+    let x = at (buffer 1 32 dt) i in
+    let stored slot o =
+      Ops.store (at (buffer slot 32 dt) i) (Ops.alu x o [ Ops.int (-3) ])
+    in
+    let quotients = stored 0 Op.Truncdiv in
+    let stores =
+      if both then [ quotients; stored 2 Op.Truncmod ] else [ quotients ]
+    in
+    let k =
+      let eight =
+        Opt.Split { axis = 0; amount = 8; target = Upcast; top = false }
+      in
+      sink ~opts:[ eight ] "divided" [ Ops.end_ (Ops.group stores) [ i ] ]
+    in
+    let divides l =
+      List.exists (fun m -> String.starts_with ~prefix:m l) dividing
+    in
+    List.length (List.filter divides (lines (listing (compile k))))
+  in
+  let alone = divisions ~both:false in
+  greater int ~than:0 alone;
+  equal int alone (divisions ~both:true)
+
 let recorded k =
   print_string (listing (compile k));
   expect (output ())
@@ -194,6 +222,10 @@ let () =
              (selected_by_two ~readers:4 Float64, 2);
            ]
            masks_comparisons;
+         cases "a quotient and a remainder by one negative constant divide once"
+           ~id:(fun (dt, _) -> Format.asprintf "%a" Dtype.pp dt)
+           Dtype.[ (Int32, [ "vpmuludq"; "vpmuldq" ]); (Int64, [ "idiv" ]) ]
+           divides_once;
          cases "a loop that only stores takes vectors"
            ~id:(fun k -> k.name)
            [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]

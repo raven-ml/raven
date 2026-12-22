@@ -3258,10 +3258,17 @@ let divisions =
               in
               has Shr rem;
               lacks Truncmod rem));
-      cases "a division by a divisor that is not positive is no shift"
-        ~id:(fun (o, d) -> Format.asprintf "%a by %d" Op.pp o d)
-        [ (Op.Truncdiv, -3); (Truncdiv, 0); (Truncmod, -3); (Truncmod, 0) ]
-        (fun (o, d) ->
+      cases "with DISABLE_FAST_IDIV=0, by -3 multiplies and shifts as by 3"
+        ~id:(Format.asprintf "%a" Op.pp) [ Op.Truncdiv; Truncmod ] (fun o ->
+          Setting.context fast_idiv (fun () ->
+              let uops =
+                instructions_of
+                  [ Ops.alu (loaded ~size:4 Int32 3) o [ Ops.int (-3) ] ]
+              in
+              has Shr uops;
+              lacks o uops));
+      cases "a division by zero is no shift" ~id:(Format.asprintf "%a" Op.pp)
+        [ Op.Truncdiv; Truncmod ] (fun o ->
           Setting.context fast_idiv (fun () ->
               lacks Shr
                 (instructions_of
@@ -3269,7 +3276,7 @@ let divisions =
                      Ops.alu
                        (Ops.range ~axis_type:Weak (Int 20) [ 0 ])
                        o
-                       [ Ops.int d ];
+                       [ Ops.int 0 ];
                    ])));
       test "a remainder the fast division declines stays a remainder" (fun () ->
           Setting.context fast_idiv (fun () ->

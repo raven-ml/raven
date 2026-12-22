@@ -96,6 +96,9 @@ val late_patterns :
       and where [x] can be negative to [((x + b) land (c - 1)) - b], [b] being
       what a division adds: [c - 1] for a negative [x], else [0]. Where no [x]
       reaches [c], it is [x];
+    - unless [disable_fast_idiv], for a signed [x] and a constant [-c] other
+      than its type's least value, a truncating [x rem -c] to [x rem c] and
+      [x / -c] to [-(x / c)];
     - multiplications by [-1] to {!Op.Neg}, and additions of a negation to
       {!Op.Sub}, if [ops] has them;
     - if [ops] has {!Op.Cmplt}, negated comparisons of integers with constants

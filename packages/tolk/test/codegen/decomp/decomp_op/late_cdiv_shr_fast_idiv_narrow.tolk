@@ -72,15 +72,20 @@
 70 Ops.MUL dtypes.i32 [11, 69]
 71 Ops.MUL dtypes.i32 [70, 41]
 72 Ops.ADD dtypes.i32 [8, 71]
-73 Ops.CONST dtypes.weakint [] 2
-74 Ops.SHR dtypes.u32 [55, 73]
-75 Ops.CAST dtypes.i32 [74] dtypes.i32
-76 Ops.XOR dtypes.i32 [75, 50]
-77 Ops.ADD dtypes.i32 [76, 52]
-78 Ops.MUL dtypes.i32 [30, 77]
-79 Ops.MUL dtypes.i32 [78, 41]
-80 Ops.ADD dtypes.i32 [8, 79]
-81 Ops.CAST dtypes.i64 [20] dtypes.i64
-82 Ops.SINK dtypes.void [36, 38, 39, 48, 59, 63, 66, 69, 72, 17, 19, 21, 24, 26, 27, 29, 80, 81]
-83 Ops.SINK dtypes.void [35, 82]
+73 Ops.CONST dtypes.weakint [] 683
+74 Ops.MUL dtypes.i32 [6, 73]
+75 Ops.CONST dtypes.weakint [] 11
+76 Ops.SHR dtypes.i32 [74, 75]
+77 Ops.MUL dtypes.i32 [76, 41]
+78 Ops.CONST dtypes.weakint [] 2
+79 Ops.SHR dtypes.u32 [55, 78]
+80 Ops.CAST dtypes.i32 [79] dtypes.i32
+81 Ops.XOR dtypes.i32 [80, 50]
+82 Ops.ADD dtypes.i32 [81, 52]
+83 Ops.MUL dtypes.i32 [30, 82]
+84 Ops.MUL dtypes.i32 [83, 41]
+85 Ops.ADD dtypes.i32 [8, 84]
+86 Ops.CAST dtypes.i64 [20] dtypes.i64
+87 Ops.SINK dtypes.void [36, 38, 39, 48, 59, 63, 66, 69, 72, 17, 77, 21, 24, 26, 27, 29, 85, 86]
+88 Ops.SINK dtypes.void [35, 87]
 
