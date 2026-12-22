@@ -210,6 +210,11 @@ let gguf_dtypes =
       (TQ1_0, "TQ1_0");
       (TQ2_0, "TQ2_0");
       (MXFP4, "MXFP4");
+      (NVFP4, "NVFP4");
+      (Q1_0, "Q1_0");
+      (Q2_0, "Q2_0");
+      (F8_E4M3, "F8_E4M3");
+      (PTQ1_0, "PTQ1_0");
     ]
 
 let gguf_dtype =
@@ -306,6 +311,7 @@ let tensors =
           ("i64", 27, Gguf.I64, D.Any D.Int64);
           ("f64", 28, Gguf.F64, D.Any D.Float64);
           ("bf16", 30, Gguf.BF16, D.Any D.Bfloat16);
+          ("f8_e4m3", 43, Gguf.F8_E4M3, D.Any D.Float8_e4m3fn);
         ]
         (fun (name, tag, ty, D.Any dt) ->
           let data = pattern (D.bytes dt 6) 5 in
@@ -353,6 +359,10 @@ let tensors =
           (34, Gguf.TQ1_0, 256, 54);
           (35, Gguf.TQ2_0, 256, 66);
           (39, Gguf.MXFP4, 32, 17);
+          (40, Gguf.NVFP4, 64, 36);
+          (41, Gguf.Q1_0, 128, 18);
+          (42, Gguf.Q2_0, 64, 18);
+          (143, Gguf.PTQ1_0, 128, 28);
         ]
         (fun (tag, ty, elements, bytes) ->
           (* Two rows of three blocks. *)

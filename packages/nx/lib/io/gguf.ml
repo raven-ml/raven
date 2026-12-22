@@ -51,6 +51,11 @@ type dtype =
   | TQ1_0
   | TQ2_0
   | MXFP4
+  | NVFP4
+  | Q1_0
+  | Q2_0
+  | F8_E4M3
+  | PTQ1_0
 
 type tensor_info = { dtype : dtype; shape : int array }
 
@@ -116,6 +121,11 @@ let dtype_of_tag = function
   | 34 -> TQ1_0
   | 35 -> TQ2_0
   | 39 -> MXFP4
+  | 40 -> NVFP4
+  | 41 -> Q1_0
+  | 42 -> Q2_0
+  | 43 -> F8_E4M3
+  | 143 -> PTQ1_0
   | tag -> Fail.malformedf "tensor type %d is unknown" tag
 
 (* The block sizes are those of ggml's block structures: a Q8_0 block is a
@@ -129,6 +139,7 @@ let storage = function
   | I16 -> Scalar (D.Any D.Int16)
   | I32 -> Scalar (D.Any D.Int32)
   | I64 -> Scalar (D.Any D.Int64)
+  | F8_E4M3 -> Scalar (D.Any D.Float8_e4m3fn)
   | Q4_0 -> Blocks { elements = 32; bytes = 18 }
   | Q4_1 -> Blocks { elements = 32; bytes = 20 }
   | Q5_0 -> Blocks { elements = 32; bytes = 22 }
@@ -153,6 +164,10 @@ let storage = function
   | TQ1_0 -> Blocks { elements = 256; bytes = 54 }
   | TQ2_0 -> Blocks { elements = 256; bytes = 66 }
   | MXFP4 -> Blocks { elements = 32; bytes = 17 }
+  | NVFP4 -> Blocks { elements = 64; bytes = 36 }
+  | Q1_0 -> Blocks { elements = 128; bytes = 18 }
+  | Q2_0 -> Blocks { elements = 64; bytes = 18 }
+  | PTQ1_0 -> Blocks { elements = 128; bytes = 28 }
 
 (* Header decoding *)
 

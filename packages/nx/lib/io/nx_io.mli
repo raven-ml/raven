@@ -573,9 +573,9 @@ module Gguf : sig
     | Array of value array
 
   (** The type for GGUF storage types. [F32], [F16], [BF16], [F64], [I8], [I16],
-      [I32] and [I64] are the scalar types, which load as float32, float16,
-      bfloat16, float64, int8, int16, int32 and int64. The others are block
-      formats. *)
+      [I32], [I64] and [F8_E4M3] are the scalar types, which load as float32,
+      float16, bfloat16, float64, int8, int16, int32, int64 and float8_e4m3fn.
+      The others are block formats. *)
   type dtype =
     | F32
     | F16
@@ -609,6 +609,11 @@ module Gguf : sig
     | TQ1_0
     | TQ2_0
     | MXFP4
+    | NVFP4
+    | Q1_0
+    | Q2_0
+    | F8_E4M3
+    | PTQ1_0
 
   type tensor_info = {
     dtype : dtype;  (** The type the array is stored as. *)

@@ -295,8 +295,9 @@ val gguf_weight :
     is stored as ({!Nx_io.Gguf.info}):
     - [F32], [F16], [BF16] or [F64] at [dt]: the array, as
       {!Nx_io.Archive.float} reads it.
-    - [F32], [F16] or [BF16] at another dtype: [Nx_quant.matrix dt w], [w] the
-      weight {!Nx_quant.float} makes of the array at its stored dtype.
+    - [F32], [F16] or [BF16] at another dtype, and [F8_E4M3]:
+      [Nx_quant.matrix dt w], [w] the weight {!Nx_quant.float} makes of the
+      array at its stored dtype.
     - [Q8_0], [Q4_K], [Q6_K], [IQ4_NL] or [MXFP4]: [Nx_quant.matrix dt w], [w]
       the weight {!Nx_quant.blocks} makes of its blocks.
 

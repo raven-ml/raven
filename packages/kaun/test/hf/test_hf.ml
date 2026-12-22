@@ -1212,6 +1212,7 @@ let float_types =
     Float_type ("F32", 0, Nx.float32);
     Float_type ("F16", 1, Nx.float16);
     Float_type ("BF16", 30, Nx.bfloat16);
+    Float_type ("F8_E4M3", 43, Nx.float8_e4m3fn);
     Float_type ("F64", 28, Nx.float64);
   ]
 
@@ -1378,7 +1379,8 @@ let weight_refusals =
       fun () -> Hf.gguf_weight Nx.float32 "v" (weights ()) );
     ( "a float vector at another dtype",
       "Kaun_hf.gguf_weight: u: type F16 at shape [4], held at float32 only as \
-       a matrix of 2 axes or more; cast it with Nx_io.Archive.float",
+       a matrix of 2 axes or more; read it with Nx_io.Archive.tensor and cast \
+       it",
       fun () -> Hf.gguf_weight Nx.float32 "u" (weights ()) );
   ]
 

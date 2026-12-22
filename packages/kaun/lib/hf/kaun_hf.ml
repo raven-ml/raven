@@ -589,6 +589,11 @@ let gguf_type_name : Nx_io.Gguf.dtype -> string = function
   | TQ1_0 -> "TQ1_0"
   | TQ2_0 -> "TQ2_0"
   | MXFP4 -> "MXFP4"
+  | NVFP4 -> "NVFP4"
+  | Q1_0 -> "Q1_0"
+  | Q2_0 -> "Q2_0"
+  | F8_E4M3 -> "F8_E4M3"
+  | PTQ1_0 -> "PTQ1_0"
 
 let shape_string s =
   "[" ^ String.concat "; " (Array.to_list (Array.map string_of_int s)) ^ "]"
@@ -629,16 +634,17 @@ let gguf_weight (type b) ?shape (dt : (float, b) Nx.dtype) name g :
         if Array.length info.shape < 2 then
           fail
             "type %s at shape %s, held at %s only as a matrix of 2 axes or \
-             more; cast it with Nx_io.Archive.float"
+             more; read it with Nx_io.Archive.tensor and cast it"
             (gguf_type_name info.dtype)
             (shape_string info.shape) (Nx.Dtype.name dt);
         Nx_quant.matrix dt
-          (Nx_quant.float (Nx_io.Archive.float stored name entries))
+          (Nx_quant.float (Nx_io.Archive.tensor stored name entries))
   in
   match info.dtype with
   | F32 -> float Nx.float32
   | F16 -> float Nx.float16
   | BF16 -> float Nx.bfloat16
+  | F8_E4M3 -> float Nx.float8_e4m3fn
   | F64 when Nx.Dtype.equal dt Nx.float64 -> Nx_io.Archive.float dt name entries
   | F64 ->
       fail

@@ -53,6 +53,11 @@ type dtype =
   | TQ1_0
   | TQ2_0
   | MXFP4
+  | NVFP4
+  | Q1_0
+  | Q2_0
+  | F8_E4M3
+  | PTQ1_0
 
 type tensor_info = { dtype : dtype; shape : int array }
 type t
