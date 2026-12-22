@@ -1613,8 +1613,9 @@ DEVICE void plain_rows(const u64 *w, int ct, int rk, int ld, int carrier,
 /* A short reduction's walk: its outputs' first terms [so] apart where
    [rows], else where place puts them; the last axis's extent [n], 2^[ln]
    where a power of two, and [wrap], the step from its end to the next
-   term; the last kept axis's stride [sk]; its outputs [O] of [R] terms,
-   [U] a work-item, and the lanes [P] of one. */
+   term, 0 where the terms lie along that axis alone; the last kept axis's
+   stride [sk]; its outputs [O] of [R] terms, [U] a work-item, and the lanes
+   [P] of one. */
 struct short_walk {
   bool rows;
   int64_t so, n, wrap, sk, O;
@@ -1623,19 +1624,17 @@ struct short_walk {
 
 /* [r]'s first 16 / P: the folds of 16 / P outputs from [q], along the
    last kept axis [sk] apart, before the [O]th, lane u P + t of [v]
-   holding output u's term t before the P lanes' tree. Along [one]
-   axis, of any extent, term t lies t past the first; a window's last axis
-   is of 2^ln. */
+   holding output u's term t before the P lanes' tree. Term t lies t past
+   the first, and [wrap] more for each end of the last axis before it. */
 template <class T, int P, class S, int DT>
 DEVICE void short_fill(u64 (&r)[8], const GLOBAL S *q, int rk, T e,
                        int64_t o, short_walk g) {
   T v[16];
-  bool one = g.R == g.n;
 #pragma unroll
   for (int u = 0; u < 16 / P; u++)
 #pragma unroll
     for (int t = 0; t < P; t++) {
-      int64_t at = one ? t : (t >> g.ln) * (g.n + g.wrap) + (t & (g.n - 1));
+      int64_t at = t + (t >> g.ln) * g.wrap;
       v[u * P + t] =
           t < g.R && o + u < g.O
               ? plain_at(rk, e, term_at<T, DT>(q + u * g.sk + at))
@@ -1712,7 +1711,7 @@ DEVICE void plain_short(const u64 *w, const u64 *d, int ct, int rk, int ld,
      [sk], and their lanes' terms are placed by shifts. */
   bool along = true;
   if (!g.rows) {
-    g.wrap = rank > 1 ? (int64_t)wd(d, 1 + rank) : 0;
+    g.wrap = R == g.n ? 0 : (int64_t)wd(d, 1 + rank);
     g.ln = __builtin_ctzll((u64)g.n);
     int ka = rank - (R == g.n ? 2 : 3);
     g.sk = 1;
