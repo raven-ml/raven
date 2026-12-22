@@ -3,11 +3,12 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+module Box2 = Hugin_gg.Box2
 module Text = Hugin_text.Text
 
-(* Texts set, by size, alignment and text. *)
+(* Texts set, by size, width, alignment and text. *)
 module Sets = Map.Make (struct
-  type t = float * Text.Layout.halign * Text.Layout.valign * Text.t
+  type t = float * float * Text.Layout.halign * Text.Layout.valign * Text.t
 
   let rank_h : Text.Layout.halign -> int = function
     | `Left -> 0
@@ -21,15 +22,18 @@ module Sets = Map.Make (struct
     | `Baseline -> 3
     | `Bottom -> 4
 
-  let compare (s, h, v, t) (s', h', v', t') =
+  let compare (s, w, h, v, t) (s', w', h', v', t') =
     let c = Float.compare s s' in
     if c <> 0 then c
     else
-      let c = Int.compare (rank_h h) (rank_h h') in
+      let c = Float.compare w w' in
       if c <> 0 then c
       else
-        let c = Int.compare (rank_v v) (rank_v v') in
-        if c <> 0 then c else Text.compare t t'
+        let c = Int.compare (rank_h h) (rank_h h') in
+        if c <> 0 then c
+        else
+          let c = Int.compare (rank_v v) (rank_v v') in
+          if c <> 0 then c else Text.compare t t'
 end)
 
 type t = {
@@ -72,20 +76,26 @@ let flaws text l =
 
 let theme t = t.theme
 
-let set ~halign ~valign t k text =
-  let size = k *. Theme.size t.theme in
-  let key = (size, halign, valign, text) in
+let hold ~halign ~valign t size width text =
+  let key = (size, width, halign, valign, text) in
   match Sets.find_opt key !(t.sets) with
   | Some l -> l
   | None ->
-      (* Only the texts used are kept, so a chain of layouts each given the
+      (* Only the texts used are kept: a chain of layouts each given the
          previous one holds the texts of its last two at most. *)
       let l =
         match Sets.find_opt key t.reused with
         | Some l -> l
         | None ->
-            Text.Layout.v ~halign ~valign ~fonts:(Theme.fonts t.theme) ~size
-              text
+            Text.Layout.v ~width ~halign ~valign ~fonts:(Theme.fonts t.theme)
+              ~size text
       in
       t.sets := Sets.add key l !(t.sets);
       l
+
+let set ~halign ~valign ?(width = infinity) t k text =
+  let size = k *. Theme.size t.theme in
+  let l = hold ~halign ~valign t size infinity text in
+  (* A text that fits is one layout at every width. *)
+  if Box2.w (Text.Layout.box l) <= width then l
+  else hold ~halign ~valign t size width text

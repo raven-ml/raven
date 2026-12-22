@@ -32,9 +32,11 @@ val flaws : Text.t -> Text.Layout.t -> string list
 val set :
   halign:Text.Layout.halign ->
   valign:Text.Layout.valign ->
+  ?width:float ->
   t ->
   float ->
   Text.t ->
   Text.Layout.t
-(** [set ~halign ~valign t k text] is [text] set at [k] em, which [t] then
-    holds. *)
+(** [set ~halign ~valign ~width t k text] is [text] set at [k] em, in lines at
+    most [width] wide ({!Text.Layout.v}), which [t] then holds. [width] defaults
+    to [infinity]. *)

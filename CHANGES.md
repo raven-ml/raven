@@ -620,8 +620,8 @@ behave differently:
   ``share [ ("color", `Independent) ] (grid rows)`` gives each cell its own
   colour scale and legend.
 - `grid rows` lines up the data areas of each row and column, and the axis
-  titles of neighbours, and a title longer than its panel lengthens its row or
-  column. alpha3 cut the figure into equal cells, inset each plot by its own
+  titles of neighbours, and a title longer than its panel breaks at its spaces.
+  alpha3 cut the figure into equal cells, inset each plot by its own
   labels and let a long title run into the next cell.
 - `grid ~gap` is the room between cells, in em, beyond what their axes and
   titles take, where alpha3's was a fraction of the figure's size.

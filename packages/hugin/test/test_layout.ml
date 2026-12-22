@@ -218,6 +218,19 @@ let set_box ?bold t =
     Affine.(translate (P2.x t.at) (P2.y t.at) * turn)
     (Text.Layout.box set)
 
+(* [names l id] is what each label of the horizontal axis [id] of [l] reads,
+   with the box that holds its lines: they are centred on one tick. *)
+let names l id =
+  let centre b = (Box2.minx b +. Box2.maxx b) /. 2. in
+  let add acc t =
+    let b = set_box t and s = Run.text t.run in
+    match acc with
+    | (s', b') :: rest when Float.abs (centre b -. centre b') < 1e-6 ->
+        (s' ^ " " ^ s, Box2.union b' b) :: rest
+    | _ -> (s, b) :: acc
+  in
+  List.rev (List.fold_left add [] (labels l id))
+
 let is_legend (tag : Picture.tag) =
   List.mem (Nx.Ptree.Path.Field "legend") (Nx.Ptree.Path.segments tag.id)
 
@@ -574,6 +587,39 @@ let gen_long =
            (Gen.pair (Gen.int_range 0 ((c.rows * c.cols) - 1)) gen_near)
            (Gen.pair (Gen.of_list title_pool) (Gen.of_list title_pool))))
   |> Gen.with_pp pp_case
+
+(* What lies under a title: marks with an aspect or none, names along the panel,
+   or a legend above it. *)
+type under = Bare of float option | Names | Entries
+
+let pp_under ppf = function
+  | Bare a ->
+      Format.fprintf ppf "bare %a" Format.(pp_print_option pp_print_float) a
+  | Names -> Format.pp_print_string ppf "names"
+  | Entries -> Format.pp_print_string ppf "entries"
+
+let gen_under =
+  Gen.frequency
+    [
+      (2, Gen.map (fun a -> Bare a) (Gen.option (Gen.float_range 0.3 3.)));
+      (1, Gen.constant Names);
+      (1, Gen.constant Entries);
+    ]
+  |> Gen.with_pp pp_under
+
+(* [under_title power u] is [u], its y values up to the power of ten [power]. *)
+let under_title power u =
+  let kinds = [| "hydroxychloroquine"; "none"; "low dose"; "high dose" |] in
+  let up = 10. ** Float.of_int power in
+  let y = num (f64 (Array.init 4 (fun i -> up *. Float.of_int i))) in
+  let x = num (f64 [| 0.; 1.; 2.; 3. |]) in
+  match u with
+  | Bare None -> dot ~x ~y ()
+  | Bare (Some aspect) ->
+      dot ~x ~y () |> coord (Coord.cartesian ~aspect:(aspect /. up) ())
+  | Names -> dot ~x:(strings kinds) ~y ()
+  | Entries ->
+      layer [ dot ~x ~y ~fill:(strings kinds) (); legend ~side:`Top "color" ]
 
 let figure_of c =
   let marks (a, b) =
@@ -1119,7 +1165,7 @@ let gen_named =
         | `Figure (w, h) -> Printf.sprintf "figure %g x %g" w h))
 
 let named_law c =
-  let names =
+  let texts =
     Array.init c.n (fun i -> pool.((i + c.offset) mod Array.length pool))
   in
   let scale () = Scale.band ~reverse:c.reverse ~padding:c.padding () in
@@ -1128,8 +1174,8 @@ let named_law c =
   in
   let f =
     rect
-      ~y:(dim ~scale:(scale ()) ~labels:names 0)
-      ~x:(dim ~scale:(scale ()) ~labels:names 1)
+      ~y:(dim ~scale:(scale ()) ~labels:texts 0)
+      ~x:(dim ~scale:(scale ()) ~labels:texts 1)
       ~fill:(num m) ()
   in
   let f = if c.aspect then coord (Coord.cartesian ~aspect:1. ()) f else f in
@@ -1157,11 +1203,11 @@ let named_law c =
         lay (Size.figure w h) f
   in
   (* An empty name is labelled by a text with no glyph. *)
-  let shown = List.filter (( <> ) "") (Array.to_list names) in
-  let xs = labels l "axis.x" and ys = labels l "axis.y" in
-  equal (slist string String.compare) shown (words xs);
+  let shown = List.filter (( <> ) "") (Array.to_list texts) in
+  let xs = names l "axis.x" and ys = labels l "axis.y" in
+  equal (slist string String.compare) shown (List.map fst xs);
   equal (slist string String.compare) shown (words ys);
-  clear_along across_x (List.map set_box xs);
+  clear_along across_x (List.map snd xs);
   clear_along down_y (List.map set_box ys)
 
 let one_name =
@@ -1401,30 +1447,32 @@ let guides_group =
         ~examples:[ one_name ] gen_named named_law;
       test "explicit ticks of an axis of names are each labelled, clear apart"
         (fun () ->
-          let names = Array.init 12 (fun i -> Printf.sprintf "name %d" i) in
-          let ticks = Array.sub names 0 6 in
+          let given = Array.init 12 (fun i -> Printf.sprintf "name %d" i) in
+          let ticks = Array.sub given 0 6 in
           let l =
             lay (Size.panels 20. 20.)
               (dot
-                 ~x:(strings ~scale:(Scale.band ~ticks ()) names)
+                 ~x:(strings ~scale:(Scale.band ~ticks ()) given)
                  ~y:(num (f64 (Array.init 12 Float.of_int)))
                  ())
           in
-          let xs = labels l "axis.x" in
-          equal (list string) (Array.to_list ticks) (words xs);
-          clear_along across_x (List.map set_box xs));
+          let xs = names l "axis.x" in
+          equal (list string) (Array.to_list ticks) (List.map fst xs);
+          clear_along across_x (List.map snd xs));
       test "names given to a band scale are each labelled, clear apart"
         (fun () ->
-          let names = Array.init 12 (fun i -> Printf.sprintf "name %d" i) in
+          let given = Array.init 12 (fun i -> Printf.sprintf "name %d" i) in
           let l =
             lay (Size.panels 30. 30.)
-              (dot ~x:(strings names)
+              (dot ~x:(strings given)
                  ~y:(num (f64 (Array.init 12 Float.of_int)))
                  ())
           in
-          let xs = labels l "axis.x" in
-          equal (slist string String.compare) (Array.to_list names) (words xs);
-          clear_along across_x (List.map set_box xs));
+          let xs = names l "axis.x" in
+          equal
+            (slist string String.compare)
+            (Array.to_list given) (List.map fst xs);
+          clear_along across_x (List.map snd xs));
       test "indices in decimal are labelled at a stride" (fun () ->
           let n = 30 in
           let m =
@@ -2268,10 +2316,8 @@ let two_fields ?(more = []) on =
   let field k = layer (plain ~fill:(num ramp) ramp :: on k) in
   grid [ field 0 :: field 1 :: more ] |> share [ ("color", `Shared) ]
 
-(* [bottom l s] and [top l s] are the edges of the set box of the one run
-   [s]. *)
+(* [bottom l s] is the lower edge of the set box of the one run [s]. *)
 let bottom l s = Box2.miny (set_box (text l s))
-let top l s = Box2.maxy (set_box (text l s))
 
 let placement_group =
   group "Where guides stand"
@@ -2301,21 +2347,232 @@ let placement_group =
                 (Box2.miny wide -. tick -. pad)
                 (Box2.maxy (set_box t)))
             (labels l "1.axis.x"));
-      test "a title longer than its panel lengthens it, and titles line up"
+      test "a title longer than its panel breaks, and last lines line up"
         (fun () ->
-          let tall = "a y title longer than its panel" in
           let first =
-            dot ~x:(num ramp) ~y:(num ~title:tall ramp) ()
+            dot ~x:(num ramp)
+              ~y:(num ~title:"a y title longer than its panel" ramp)
+              ()
             |> title "a title longer than its panel"
           in
           let l =
             lay (Size.panels 60. 60.) (grid [ [ first; title "b" bare ] ])
           in
-          let panel = List.hd (boxes l) in
-          at_least float_exact ~than:(top l tall) (Box2.maxy panel);
+          equal close 60. (Box2.w (List.hd (boxes l)));
+          equal close 60. (Box2.h (List.hd (boxes l)));
+          let across, up =
+            List.partition
+              (fun t -> not t.turned)
+              (List.filter (fun t -> not (is_label t)) (texts l))
+          in
+          let last = List.nth across (List.length across - 2) in
+          equal string "a title longer than its panel b"
+            (String.concat " " (words across));
+          equal string "a y title longer than its panel"
+            (String.concat " " (words up));
+          equal close (P2.y last.at) (P2.y (text l "b").at));
+      test "a panel is as long as the longest word of its title" (fun () ->
+          let l =
+            lay (Size.panels 20. 60.) (title "of incomprehensibility" bare)
+          in
           equal close
-            (P2.y (text l "a title longer than its panel").at)
-            (P2.y (text l "b").at));
+            (Box2.w (set_box ~bold:true (text l "incomprehensibility")))
+            (Box2.w (List.hd (boxes l))));
+      prop "a title breaks only where its next word would pass its panel"
+        ~examples:
+          [
+            ((6, 0), Bare (Some 1.), `Figure 350.);
+            ((12, 6), Bare None, `Panels 200.);
+            ((8, 0), Names, `Panels 60.);
+            ((8, 0), Entries, `Panels 60.);
+          ]
+        (Gen.with_pp
+           (fun ppf ((n, power), under, size) ->
+             let name, w =
+               match size with
+               | `Figure w -> ("figure", w)
+               | `Panels w -> ("panels", w)
+             in
+             Format.fprintf ppf "%d words over %a, y to 1e%d, %s %g" n pp_under
+               under power name w)
+           (Gen.triple
+              (Gen.pair (Gen.int_range 1 40) (Gen.int_range (-3) 9))
+              gen_under
+              (Gen.one_of
+                 [
+                   Gen.map (fun w -> `Figure w) (Gen.float_range 350. 700.);
+                   Gen.map (fun w -> `Panels w) (Gen.float_range 20. 300.);
+                 ])))
+        (fun ((n, power), under, size) ->
+          let word i = String.make (1 + (i * 7 mod 9)) 'n' in
+          let words' = List.init n word in
+          let f = title (String.concat " " words') (under_title power under) in
+          let l =
+            match size with
+            | `Figure w -> lay (Size.figure w 900.) f
+            | `Panels w -> lay (Size.panels w 60.) f
+          in
+          let lines = List.filter (fun t -> t.id = "") (texts l) in
+          let panel = Box2.w (List.hd (boxes l)) in
+          cover "one line" (List.length lines = 1);
+          cover "several lines" (List.length lines > 1);
+          cover "a panel longer than it was given"
+            (match size with
+            | `Figure _ -> false
+            | `Panels w -> panel > w +. 1.);
+          let width s =
+            Box2.w (Text.Layout.box (setting ~bold:true ~size:(1.2 *. em) s))
+          in
+          let rec breaks = function
+            | a :: (b :: _ as rest) ->
+                let next = List.hd (String.split_on_char ' ' b) in
+                greater float_exact ~than:panel (width (a ^ " " ^ next));
+                breaks rest
+            | _ -> ()
+          in
+          equal string (String.concat " " words')
+            (String.concat " " (words lines));
+          List.iter
+            (fun s -> at_most float_exact ~than:(panel +. 1e-9) (width s))
+            (words lines);
+          breaks (words lines));
+      test "the names of an axis break to clear each other" (fun () ->
+          let given =
+            [| "random forest"; "gradient boosting"; "net"; "nearest mean" |]
+          in
+          let l =
+            lay (Size.panels 240. 60.)
+              (rect ~x:(strings given) ~y:(num ramp) ())
+          in
+          equal close 240. (Box2.w (List.hd (boxes l)));
+          equal int 7 (List.length (labels l "axis.x"));
+          let xs = names l "axis.x" in
+          equal (list string) (Array.to_list given) (List.map fst xs);
+          clear_along across_x (List.map snd xs));
+      test "only the names beside a longer word break for it" (fun () ->
+          let given =
+            [|
+              "control"; "low dose"; "high dose"; "hydroxychloroquine"; "none";
+            |]
+          in
+          let l =
+            lay (Size.panels 300. 60.)
+              (rect ~x:(strings given)
+                 ~y:(num (f64 [| 1.; 2.; 3.; 4.; 5. |]))
+                 ())
+          in
+          equal close 300. (Box2.w (List.hd (boxes l)));
+          equal (list string)
+            [
+              "control";
+              "low dose";
+              "high";
+              "dose";
+              "hydroxychloroquine";
+              "none";
+            ]
+            (words (labels l "axis.x")));
+      test "a lone name breaks to fit its panel and asks for no more" (fun () ->
+          let lone = "of incomprehensibility" in
+          let l =
+            lay (Size.panels 40. 60.)
+              (rect ~x:(strings [| lone |]) ~y:(num (f64 [| 1. |])) ())
+          in
+          equal close 40. (Box2.w (List.hd (boxes l)));
+          equal (list string)
+            [ "of"; "incomprehensibility" ]
+            (words (labels l "axis.x")));
+      test "a name leaves room for a longer word beside it" (fun () ->
+          let f =
+            rect
+              ~x:(strings [| "incomprehensible"; "red blue" |])
+              ~y:(num (f64 [| 1.; 2. |]))
+              ()
+          in
+          let height = Size.Panels 60. in
+          let w, _ = Option.get (needs (Size.v ~width:(Page 20.) ~height) f) in
+          let l = lay (Size.v ~width:(Page w) ~height) f in
+          equal (list string)
+            [ "incomprehensible"; "red"; "blue" ]
+            (words (labels l "axis.x")));
+      test "a header breaks above its panel" (fun () ->
+          let kinds =
+            strings [| "low dose"; "high dose"; "low dose"; "none" |]
+          in
+          let l =
+            lay (Size.panels 36. 60.)
+              (dot ~x:(num ramp) ~y:(num ramp) ~fx:kinds ())
+          in
+          equal (list string)
+            [ "low"; "dose"; "high"; "dose"; "none" ]
+            (headers l));
+      test "a legend wraps alike on a taller page" (fun () ->
+          let count n = num (f64 (Array.init n Float.of_int)) in
+          let named n s = strings (Array.init n (Printf.sprintf s)) in
+          (* Two legends stacked in one place take more height than each asks
+             for, and take it from the panel below, whose y title breaks
+             again. *)
+          let above =
+            layer
+              [
+                dot ~x:(count 6) ~y:(count 6) ~fill:(named 6 "%d")
+                  ~symbol:(named 6 "%d'") ();
+                legend ~side:(`Inside `Top_left) "color";
+                legend ~side:(`Inside `Top_left) "symbol";
+              ]
+          in
+          let below =
+            let kind name =
+              strings ~scale:(Scale.band ~name ())
+                (Array.init 14 (fun i -> if i mod 2 = 0 then "a" else "b"))
+            in
+            layer
+              [
+                dot ~x:(count 14)
+                  ~y:
+                    (num ~title:"one title of words that fit"
+                       (f64 (Array.init 14 Float.of_int)))
+                  ~fill:(kind "p") ~symbol:(kind "q") ();
+                line ~x:(count 14) ~y:(count 14)
+                  ~stroke:
+                    (strings
+                       ~scale:(Scale.band ~name:"run" ())
+                       (Array.init 14 (Printf.sprintf "r%d")))
+                  ();
+                legend ~side:`Bottom "run";
+                legend ~side:`Right "p";
+                legend ~side:`Right "q";
+              ]
+          in
+          let rows h =
+            let l = lay (Size.figure 154. h) (grid [ [ above ]; [ below ] ]) in
+            let start acc t =
+              match acc with
+              | (y, ts) :: rest when Float.abs (y -. P2.y t.at) < 1e-6 ->
+                  (y, Run.text t.run :: ts) :: rest
+              | _ -> (P2.y t.at, [ Run.text t.run ]) :: acc
+            in
+            List.rev_map
+              (fun (_, ts) -> List.rev ts)
+              (List.fold_left start [] (labels l "1.legend.run.cat"))
+          in
+          equal (list (list string)) (rows 900.) (rows 458.));
+      cases "a figure too small names the text that takes most"
+        ~id:(fun (n, _, _, _) -> n)
+        [
+          ( "a title",
+            Size.figure 80. 200.,
+            title "of incomprehensibility" bare,
+            "most for the title \"of incomprehensibility\"" );
+          ( "the names beside a panel",
+            Size.figure 80. 200.,
+            rect ~x:(num ramp)
+              ~y:(strings [| "a"; "a very very long name"; "c"; "d" |])
+              (),
+            "most for the text \"a very very long name\" of axis.y" );
+        ]
+        (fun (_, size, f, sub) ->
+          raises_match (Exn.invalid_arg ~sub) (fun () -> lay size f));
       test "a title shorter than its panel clears no corner" (fun () ->
           let f =
             dot ~x:(num ramp) ~y:(num ~title:"a y title over its panel" ramp) ()
@@ -2462,8 +2719,7 @@ let size_group =
           equal close (300. -. (2. *. margin)) (Box2.w b);
           equal close (Box2.w b /. 4.) (Box2.h b);
           equal close (Box2.h b +. (2. *. margin)) (snd (Layout.size l)));
-      cases "a page too short names the text that needs most of the rest"
-        ~id:fst
+      cases "a page too short names the text or name that takes most" ~id:fst
         (let bars ?(name = "a") label =
            layer
              [
@@ -2476,23 +2732,16 @@ let size_group =
          in
          let long = String.concat " " (List.init 20 (fun _ -> "tokens")) in
          [
-           ("a long label", (bars long, Some long));
-           ("beside a panel", (grid [ [ bars "b" ]; [ bars long ] ], Some long));
-           ("a long name", (bars ~name:long "b", None));
-           ("both", (bars ~name:(long ^ long ^ long) long, None));
+           ("a long label", (bars long, long));
+           ("beside a panel", (grid [ [ bars "b" ]; [ bars long ] ], long));
+           ("a long name", (bars ~name:long "b", long));
+           ("both", (bars ~name:(long ^ long ^ long) long, long ^ long ^ long));
          ])
         (fun (_, (f, text)) ->
           match lay (Size.figure 200. 200.) f with
           | _ -> fail "it lays out"
           | exception Invalid_argument m ->
-              let sub =
-                Option.map
-                  (fun t -> Printf.sprintf "most for the text %S of" t)
-                  text
-              in
-              equal ~msg:m bool (Option.is_some text)
-                (Option.is_some (String.find_first ~sub:"most for" m));
-              Option.iter (fun sub -> contains ~sub m) sub);
+              contains ~sub:(Printf.sprintf "most for the text %S of" text) m);
       test "a page too narrow names a width that lays it out" (fun () ->
           let f = plain ramp and height = Size.Panels 40. in
           let w, _ = Option.get (needs (Size.v ~width:(Page 1.) ~height) f) in

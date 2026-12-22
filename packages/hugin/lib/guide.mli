@@ -130,8 +130,11 @@ type t = {
   spec : spec;
   length : float;  (** Of the side it was laid along. *)
   bounds : Box2.t option;  (** Of every element it may draw, in its frame. *)
-  least : float;  (** The length its side needs. *)
-  wrap : float;  (** The length a horizontal legend's rows wrapped at. *)
+  reach : float;  (** The length of its side that its texts or rows take. *)
+  least : float;
+      (** The length its side needs: [reach], or if its texts break, what their
+          longest words take. *)
+  wrap : float;  (** The length its texts or rows broke at. *)
   elements : element list;
 }
 
@@ -165,7 +168,17 @@ val lay :
     axis's ticks lie along the side less [rooms], the lengths kept at its low
     and high ends, and [side d] is the least length of a side whose ticks lie
     along [d] points. A horizontal legend sets as many entries per row as fit in
-    [wrap]. A hidden guide draws nothing. *)
+    [wrap]. Titles, the title of a colour bar, headers above and below, and the
+    names of a horizontal axis break at their spaces: each name at its share of
+    an image of the domain [wrap] long, or at what a longer word beside it
+    leaves, the others at [wrap]. A hidden guide draws nothing. *)
+
+val clip : t -> t
+(** [clip g] is [g] with {!field-bounds} that end where its side does. *)
+
+val breaks : cx -> spec -> bool
+(** [breaks cx g] is [false] iff [g] is a legend of entries, whose rows wrap in
+    place of its texts. *)
 
 val protrusion : t -> sides
 (** [protrusion g] is the depth of [g] on its side and its reach past the ends

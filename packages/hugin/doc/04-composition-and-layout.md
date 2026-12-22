@@ -155,8 +155,8 @@ panel, so a reference line appears in each.
 ## Titles and coordinates
 
 `title` sets a bold title above a figure, aligned with the left edge of its
-data areas by default. Titles nest, and a grid of titled cells labels each
-panel:
+data areas by default. A title longer than its data area breaks at its spaces.
+Titles nest, and a grid of titled cells labels each panel:
 
 ```ocaml {.run}
 let titled =

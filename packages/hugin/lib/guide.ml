@@ -151,6 +151,7 @@ type t = {
   spec : spec;
   length : float;
   bounds : Box2.t option;
+  reach : float;
   least : float;
   wrap : float;
   elements : element list;
@@ -165,11 +166,11 @@ let with_ticks ticks cx = { cx with ticks }
 let theme cx = Texts.theme cx.texts
 let em cx k = k *. Theme.size (theme cx)
 
-let set cx ?(halign = `Left) ?(valign = `Baseline) k text =
-  Texts.set ~halign ~valign cx.texts k text
+let set cx ?(halign = `Left) ?(valign = `Baseline) ?width k text =
+  Texts.set ~halign ~valign ?width cx.texts k text
 
-let place cx ?halign ?valign ?(turned = false) ~data k text at =
-  { text; set = set cx ?halign ?valign k text; at; data; turned }
+let place cx ?halign ?valign ?width ?(turned = false) ~data k text at =
+  { text; set = set cx ?halign ?valign ?width k text; at; data; turned }
 
 let width l = Box2.w (Text.Layout.box l)
 let height l = Box2.h (Text.Layout.box l)
@@ -360,18 +361,19 @@ let ends side length labels =
       in
       [ moved 0.; moved length ]
 
-(* [laid g length ~wrap ~least ~counted elements] is [g] drawing [elements],
-   bounded by those and the elements [counted] that thinning removed. *)
-let laid g length ~wrap ~least ~counted elements =
+(* [laid g length ~wrap ~reach ~least ~counted elements] is [g] drawing
+   [elements], bounded by those and the elements [counted] that thinning
+   removed. *)
+let laid g length ~wrap ~reach ~least ~counted elements =
   let bounds = hull (List.concat_map boxes (counted @ elements)) in
-  { spec = g; length; bounds; least; wrap; elements }
+  { spec = g; length; bounds; reach; least; wrap; elements }
 
 (* Laying out *)
 
-(* [scaled cx side ~off ~at s ~labelled t] is the ticks [t] of the scale [s],
-   [off] beyond [side], and their labels if [labelled]. The position [u] lies at
-   [at u] along the side. *)
-let scaled cx side ~off ~at s ~labelled (t : Ticks.t) =
+(* [scaled cx side ~off ~at s t] is the ticks [t] of the scale [s], [off] beyond
+   [side], and [label ?width tk], which sets the label of the tick [tk] in lines
+   at most [width] wide. The position [u] lies at [at u] along the side. *)
+let scaled cx side ~off ~at s (t : Ticks.t) =
   let tick = em cx tick_em in
   let rule d u = (pt side (at u) off, pt side (at u) (off +. d)) in
   let rules =
@@ -380,13 +382,32 @@ let scaled cx side ~off ~at s ~labelled (t : Ticks.t) =
   in
   let halign, valign = label_align side in
   let d = off +. tick +. em cx pad_em in
-  let label (tk : Ticks.tick) =
-    place cx ~halign ~valign ~data:(categorical s) label_em (tick_text tk)
+  let label ?width (tk : Ticks.tick) =
+    place cx ~halign ~valign ?width ~data:(categorical s) label_em
+      (tick_text tk)
       (pt side (at tk.position) d)
   in
-  (Rules rules, if labelled then List.map label t.major else [])
+  (Rules rules, label)
 
 let label p = Label p
+
+(* [shares cx ~wrap ticks words] is the width of each name of the horizontal
+   axis of [ticks] whose domain's image is [wrap] long, so that each clears the
+   next: their distance less a clearance, or less if the name beside it has a
+   word longer than that, which takes the rest. [words] is the names in their
+   longest words. *)
+let shares cx ~wrap (ticks : Ticks.tick list) words =
+  let rec go before ticks words =
+    match (ticks, words) with
+    | (a : Ticks.tick) :: (b :: _ as ticks), w :: (w' :: _ as words) ->
+        let apart = Float.abs (b.position -. a.position) in
+        let share = (apart *. wrap) -. em cx clear_em in
+        let beside w = Float.min share ((2. *. share) -. width w.set) in
+        Float.min before (beside w') :: go (beside w) ticks words
+    | _ :: _, _ -> [ before ]
+    | [], _ -> []
+  in
+  List.map (Float.max 0.) (go wrap ticks words)
 
 let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
     s (t : Ticks.t) =
@@ -397,7 +418,22 @@ let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
     let start = if horizontal side then a else b in
     start +. along side (length -. a -. b) u
   in
-  let rules, labels = scaled cx side ~off:0. ~at s ~labelled t in
+  (* An axis of names keeps every label, and its side needs the room they take
+     rather than dropping any. Along a horizontal side each breaks to clear the
+     next. *)
+  let named = named s in
+  let breaks = named && horizontal side in
+  let rules, label_at = scaled cx side ~off:0. ~at s t in
+  let ticks = if labelled then t.major else [] in
+  let labels, words =
+    if not breaks then
+      let labels = List.map (fun tk -> label_at tk) ticks in
+      (labels, labels)
+    else
+      let words = List.map (label_at ~width:0.) ticks in
+      let set width tk = label_at ~width tk in
+      (List.map2 set (shares cx ~wrap ticks words) ticks, words)
+  in
   let lines =
     if grid then
       let line (tk : Ticks.tick) =
@@ -406,15 +442,27 @@ let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
       [ Grid_lines (List.map line t.major) ]
     else []
   in
-  (* An axis of names keeps every label, and its side needs the room they take
-     rather than dropping any. *)
-  let named = named s in
   let kept = if named then labels else thin cx side labels in
-  let least = if named then side_of (room cx side t.major labels) else 0. in
-  laid g length ~wrap ~least
+  let needed labels =
+    if named then side_of (room cx side ticks labels) else 0.
+  in
+  (* A lone name has no other to clear: it breaks to fit the axis, and a word
+     longer than that passes its ends. *)
+  let reach =
+    if breaks then
+      Float.max (needed labels)
+        (side_of (longest (fun p -> width p.set) labels))
+    else needed labels
+  in
+  laid g length ~wrap ~reach ~least:(needed words)
     ~counted:(List.map label (labels @ ends side length labels))
     ((Line (pt side 0. 0., pt side length 0.) :: rules :: lines)
     @ List.map label kept)
+
+(* [reach side p] is the length of [p] along [side]. *)
+let reach side p =
+  let b = text_box p in
+  if horizontal side then Box2.w b else Box2.h b
 
 let header cx g ~length ~wrap s cat title =
   let halign, valign = label_align g.side in
@@ -427,18 +475,22 @@ let header cx g ~length ~wrap s cat title =
         check_mapped g.id t (set cx label_em t);
         Text.concat [ t; Text.v " "; category_text s cat ]
   in
-  let p =
-    place cx ~halign ~valign ~data:true label_em text
+  (* Beyond a vertical side a header reads across it, and breaking it would only
+     lengthen its reach. *)
+  let within width =
+    let width = if horizontal g.side then width else infinity in
+    place cx ~halign ~valign ~width ~data:true label_em text
       (pt g.side (length /. 2.) (em cx pad_em))
   in
-  let b = text_box p in
-  laid g length ~wrap ~counted:[] [ Text p ]
-    ~least:(if horizontal g.side then Box2.w b else Box2.h b)
+  let p = within wrap in
+  laid g length ~wrap ~reach:(reach g.side p)
+    ~least:(reach g.side (within 0.))
+    ~counted:[] [ Text p ]
 
-(* [titled cx side ~length ~off align k text] is [text] set at [k] em [off]
-   beyond [side], reading along it, from bottom to top on the left and right. It
-   needs its length of the side. *)
-let titled cx side ~length ~off align k text =
+(* [titled cx side ~length ~off ~width align k text] is [text] set at [k] em
+   [off] beyond [side], reading along it, from bottom to top on the left and
+   right, in lines at most [width] long. *)
+let titled cx side ~length ~off ~width align k text =
   let a =
     match align with `Left -> 0. | `Center -> length /. 2. | `Right -> length
   in
@@ -446,25 +498,25 @@ let titled cx side ~length ~off align k text =
   let valign =
     match side with `Top | `Left -> `Bottom | `Bottom | `Right -> `Top
   in
-  place cx ~halign:align ~valign ~turned ~data:false k text (pt side a off)
-
-(* [reach side p] is the length of [p] along [side]. *)
-let reach side p =
-  let b = text_box p in
-  if horizontal side then Box2.w b else Box2.h b
+  place cx ~halign:align ~valign ~width ~turned ~data:false k text
+    (pt side a off)
 
 let title cx g ~length ~wrap align k text =
-  let p = titled cx g.side ~length ~off:(em cx title_gap_em) align k text in
-  laid g length ~wrap ~least:(reach g.side p) ~counted:[] [ Text p ]
+  let within width =
+    titled cx g.side ~length ~off:(em cx title_gap_em) ~width align k text
+  in
+  let p = within wrap in
+  laid g length ~wrap ~reach:(reach g.side p)
+    ~least:(reach g.side (within 0.))
+    ~counted:[] [ Text p ]
 
 (* A colour bar is an axis beyond a strip of its scale's colours. *)
 let colour_bar cx g ~length ~wrap ~title scale (t : Ticks.t) =
   let side = g.side and gap = em cx gap_em in
   let off = gap +. em cx bar_em in
   let s = cx.scales.(scale) in
-  let rules, labels =
-    scaled cx side ~off ~at:(along side length) s ~labelled:true t
-  in
+  let rules, label_at = scaled cx side ~off ~at:(along side length) s t in
+  let labels = List.map (fun tk -> label_at tk) t.major in
   let box = Box2.of_pts (pt side 0. gap) (pt side length off) in
   let bar = Bar { box; scale; vertical = not (horizontal side) } in
   let deep p =
@@ -475,12 +527,15 @@ let colour_bar cx g ~length ~wrap ~title scale (t : Ticks.t) =
     +. em cx (tick_em +. pad_em)
     +. longest deep labels +. em cx title_gap_em
   in
-  let title =
-    Option.map (titled cx side ~length ~off:beyond `Center 1.) title
+  let within width =
+    Option.to_list
+      (Option.map (titled cx side ~length ~off:beyond ~width `Center 1.) title)
   in
-  let least = Option.fold ~none:0. ~some:(reach side) title in
-  let title = Option.to_list (Option.map (fun p -> Text p) title) in
-  laid g length ~wrap ~least
+  let set = within wrap in
+  let title = List.map (fun p -> Text p) set in
+  laid g length ~wrap
+    ~reach:(longest (reach side) set)
+    ~least:(longest (reach side) (within 0.))
     ~counted:(List.map label (labels @ ends side length labels))
     ((bar :: rules :: title) @ List.map label (thin cx side labels))
 
@@ -565,7 +620,7 @@ let legend cx g ~length ~wrap ~ncol ~titles scale (t : Ticks.t) =
       @ swatches @ List.map label labels
     in
     match hull (List.concat_map boxes elements) with
-    | None -> laid g length ~wrap ~least:0. ~counted:[] []
+    | None -> laid g length ~wrap ~reach:0. ~least:0. ~counted:[] []
     | Some block ->
         let gap = em cx gap_em in
         let dx, dy =
@@ -575,11 +630,20 @@ let legend cx g ~length ~wrap ~ncol ~titles scale (t : Ticks.t) =
           | `Bottom -> (0., gap)
           | `Top -> (0., -.(gap +. Box2.maxy block))
         in
-        laid g length ~wrap ~least ~counted:[] (List.map (shift dx dy) elements)
+        laid g length ~wrap ~reach:least ~least ~counted:[]
+          (List.map (shift dx dy) elements)
 
 let lay cx g ~length ~rooms ~side ~across ~wrap =
   let empty =
-    { spec = g; length; bounds = None; least = 0.; wrap; elements = [] }
+    {
+      spec = g;
+      length;
+      bounds = None;
+      reach = 0.;
+      least = 0.;
+      wrap;
+      elements = [];
+    }
   in
   match g.kind with
   | Title { text; _ } when Text.equal text no_text -> empty
@@ -605,7 +669,7 @@ let lay cx g ~length ~rooms ~side ~across ~wrap =
       legend cx g ~length ~wrap ~ncol:guide.ncol ~titles scale cx.ticks.(scale)
   | Frame ->
       (* The line an axis draws on the side, and nothing else. *)
-      laid g length ~wrap ~least:0. ~counted:[]
+      laid g length ~wrap ~reach:0. ~least:0. ~counted:[]
         [ Line (pt g.side 0. 0., pt g.side length 0.) ]
 
 let protrusion g =
@@ -625,6 +689,26 @@ let protrusion g =
       | `Right -> { across with right = pos (Box2.maxx b) }
       | `Top -> { along with top = pos (-.Box2.miny b) }
       | `Bottom -> { along with bottom = pos (Box2.maxy b) })
+
+let clip g =
+  let within (b : Box2.t) =
+    let cut lo hi =
+      let lo = Float.max 0. lo in
+      (lo, Float.max 0. (Float.min g.length hi -. lo))
+    in
+    if horizontal g.spec.side then
+      let x, w = cut (Box2.minx b) (Box2.maxx b) in
+      Box2.v x (Box2.miny b) w (Box2.h b)
+    else
+      let y, h = cut (Box2.miny b) (Box2.maxy b) in
+      Box2.v (Box2.minx b) y (Box2.w b) h
+  in
+  { g with bounds = Option.map within g.bounds }
+
+let breaks cx g =
+  match g.kind with
+  | Legend { scale; _ } -> bar cx.scales.(scale)
+  | Axis _ | Title _ | Frame -> true
 
 let is_bar g = List.exists (function Bar _ -> true | _ -> false) g.elements
 
@@ -766,6 +850,7 @@ let equal g g' =
   && equal_side g.spec.side g'.spec.side
   && Float.equal g.length g'.length
   && Option.equal Box2.equal g.bounds g'.bounds
+  && Float.equal g.reach g'.reach
   && Float.equal g.least g'.least
   && List.equal equal_element g.elements g'.elements
 

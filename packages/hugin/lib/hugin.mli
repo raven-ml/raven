@@ -1571,9 +1571,9 @@ module Size : sig
         if that is less than they need.
       - [Panels l], a track of weight [k] ({!grid}) is [k *. l] points long, and
         the page is as long as its tracks, gaps, protrusions and margin need. A
-        track grows past that to hold a title, header or legend longer than it,
-        or the labels of an axis of names, and a panel with an aspect sets its
-        height from its width. *)
+        track grows past that to hold a legend longer than it, or a word of a
+        title, of a header or of the names along it, and a panel with an aspect
+        sets its height from its width. *)
   type length = Page of float | Panels of float
 
   type t
@@ -2432,17 +2432,23 @@ val layout :
     stands past what its own panel or grid has on that side. Titles of figures
     share a band where they lie the theme's gap ({!Theme.section-lengths})
     apart, and the legends of a side where the side is long enough for them one
-    after another; another starts a band further out. Bands, and the rows that
-    legend entries above or below their panels wrap into, are decided at the
-    shortest lengths the figure can take.
+    after another; another starts a band further out. Bands, the rows that
+    legend entries above or below their panels wrap into, and the lines that
+    texts break into are decided at the shortest lengths the figure can take.
 
-    Axes, headers and legends need their panel's side to be as long as they are,
-    and titles their cell's: a title longer than its panel lengthens its row or
-    column, and a panel of a fixed aspect keeps its ratio, centred in a cell
-    long enough for it. Every guide stands out from the data areas of its row or
-    column. Break a long title with a newline to keep the panel small. Inside
-    legends take no step: the panel at their place needs their width and height,
-    each with a pad on both sides, as its least width and height.
+    Titles, headers and names break at their spaces to fit: a title within its
+    cell's side, the title of a colour bar within the bar, a header above or
+    below its panel within the panel, and each name of a horizontal axis within
+    its share of the axis, or what a longer word beside it leaves. A text that
+    fits stays on one line, and a newline breaks it where you choose. The titles
+    of legends of entries, and names and headers beside a panel, do not break.
+    Then axes, headers and legends need their panel's side to be as long as they
+    are, and titles their cell's: a title whose longest word is longer than its
+    panel lengthens its row or column, and a panel of a fixed aspect keeps its
+    ratio, centred in a cell long enough for it. Every guide stands out from the
+    data areas of its row or column. Inside legends take no step: the panel at
+    their place needs their width and height, each with a pad on both sides, as
+    its least width and height.
 
     Each grid makes each gap the largest protrusions that meet it from either
     side plus its gap ({!val-grid}), and shares the length left among its tracks
@@ -2462,7 +2468,7 @@ val layout :
 
     Raises [Invalid_argument] if the least lengths of tracks with their gaps,
     protrusions and margin exceed a {!Size.Page}, naming a size at which the
-    figure lays out, and the text or mark whose ink takes most of what is
+    figure lays out, and the text, guide or mark that takes most of what is
     missing, if one does, if those lengths or the page's lie beyond the range of
     floats, as the height an aspect asks of a row under {!Size.Panels} may, or
     if a title, a channel's title or a tick label of a continuous scale holds a

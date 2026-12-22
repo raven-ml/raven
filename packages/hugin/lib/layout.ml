@@ -35,14 +35,18 @@
 
    Axes, headers and legends need their panel's length, titles their cell's: a
    panel of a fixed aspect lies centred in its cell. Once its ticks and rows are
-   frozen, a guide's depth and least length do not depend on its side's length,
-   and which legends share a band is decided once. So the layout is four solves:
+   frozen and its texts broken, a guide's depth and the length it takes do not
+   depend on its side's length, and which legends share a band is decided once.
+   So the layout is four solves:
    - without guides;
    - with the guides of the first choice of ticks;
    - with those of the frozen choice, each legend in a band of its own, a
      horizontal one with an entry a row, which gives the shortest sides the
-     figure can take; rows wrap and legends share bands there;
-   - with every guide's length as its side's least. *)
+     figure can take; rows wrap and legends share bands there. A text longer
+     than its side there breaks, which deepens its guide, so this solve is
+     repeated until each text fits or is down to its longest word;
+   - with the rows and bands so chosen. A text that this leaves longer than its
+     side breaks again. *)
 
 open Hugin_float_text
 module P2 = Hugin_gg.P2
@@ -2002,6 +2006,39 @@ let rec map f node geo =
       let guides = List.map2 (fun (block, _) x -> (block, x)) g.guides guides in
       Grid { g with cells = List.map2 cell g.cells geo.kids; guides }
 
+(* [guides node] is every guide of [node]. *)
+let rec guides = function
+  | Panel p -> p.guides
+  | Grid g ->
+      List.map snd g.guides @ List.concat_map (fun c -> guides c.node) g.cells
+
+(* What a figure is laid out without, to tell what it takes. *)
+type part =
+  | Ink of id (* Of a mark, past its positions. *)
+  | Guides of id
+  | Titles of id (* Those of the figure or cell [id]. *)
+
+let equal_part p p' =
+  match (p, p') with
+  | Ink id, Ink id' | Guides id, Guides id' | Titles id, Titles id' ->
+      Nx.Ptree.Path.equal id id'
+  | (Ink _ | Guides _ | Titles _), _ -> false
+
+let part_of (g : Guide.spec) =
+  match g.kind with
+  | Title _ -> Titles g.id
+  | Axis _ | Legend _ | Frame -> Guides g.id
+
+(* [less part node] is [node] less its guides that are [part]. *)
+let rec less part node =
+  let kept g = not (equal_part (part_of g) part) in
+  match node with
+  | Panel p -> Panel { p with guides = List.filter kept p.guides }
+  | Grid g ->
+      let cell c = { c with node = less part c.node } in
+      let guides = List.filter (fun (_, g) -> kept g) g.guides in
+      Grid { g with cells = List.map cell g.cells; guides }
+
 let rec strip = function
   | Panel p -> Panel { p with guides = [] }
   | Grid g ->
@@ -2011,8 +2048,8 @@ let rec strip = function
 (* [lay cx asks slot node geo] is [node] with its guides laid out beside the
    data areas of [geo], axes keeping the rooms of [asks]. [slot geo x] is the
    specification of the guide [x], the length of its side, the length its rows
-   wrap at, and its band and start if parted. A legend or a title not parted
-   takes a band of its own. *)
+   and texts break at, and its band and start if parted. A legend or a title not
+   parted takes a band of its own. *)
 let lay cx asks slot node geo =
   let bands = ref 0 in
   let one geo x =
@@ -2053,7 +2090,8 @@ type t = {
   lwarnings : warning list;
 }
 
-exception Needs of float * float
+(* The size a figure needs, and its guides. *)
+exception Needs of (float * float) * Guide.t list
 
 (* [up x] is [x] rounded up to the hundredth of a point that sizes are named
    in. *)
@@ -2092,7 +2130,10 @@ let solve em unit (size : Size.t) ~final root =
       | _ -> nh)
   in
   if final && (w < ow +. nw || h < oh +. nh) then
-    raise (Needs (Float.max w (up (ow +. nw)), Float.max h (up (oh +. nh))));
+    raise
+      (Needs
+         ( (Float.max w (up (ow +. nw)), Float.max h (up (oh +. nh))),
+           List.map (fun l -> l.guide) (guides root) ));
   (geometry em unit root b (Box2.v (m +. left) (m +. top) cw ch), (w, h))
 
 (* [check guides] raises if figure text of [guides] lacks a glyph, and is the
@@ -2109,10 +2150,16 @@ let check guides =
        (fun (g : Guide.t) -> List.concat_map (notes g) g.elements)
        guides)
 
-let attempt ?without texts (size : Size.t) (r : Resolved.t) =
+let attempt ?without:left_out texts (size : Size.t) (r : Resolved.t) =
   let scales = Array.of_list r.scales in
+  let without =
+    match left_out with
+    | Some (Ink id) -> Some id
+    | Some (Guides _ | Titles _) | None -> None
+  in
   let asks = gather ?without texts r scales in
   let root = build r asks scales in
+  let root = Option.fold ~none:root ~some:(fun p -> less p root) left_out in
   let cx = Guide.cx texts scales in
   let em = Theme.size (Texts.theme texts) in
   let unit =
@@ -2138,7 +2185,12 @@ let attempt ?without texts (size : Size.t) (r : Resolved.t) =
   let side geo g = guide_length em (frame geo g) g in
   let geo, _ = solve ~final:false (strip root) in
   let cx = Guide.with_ticks (Guide.choose cx (lengths Fun.id root geo)) cx in
-  let at_side geo g = (g, side geo g, side geo g, None) in
+  (* The texts of an axis lie along the image of its domain. *)
+  let wrap geo g =
+    let hull = frame geo g in
+    axis_image asks hull g (guide_length em hull g)
+  in
+  let at_side geo g = (g, side geo g, wrap geo g, None) in
   let laid = lay cx asks at_side root geo in
   let geo, _ = solve ~final:false laid in
   let frozen = Guide.choose cx (lengths spec laid geo) in
@@ -2147,14 +2199,70 @@ let attempt ?without texts (size : Size.t) (r : Resolved.t) =
      legend and title in a band of its own, a solve gives the shortest sides the
      figure can take. Rows wrap and legends share bands at those lengths, and the
      lengths they then need are what the final solve gives their sides at
-     least. *)
-  let shortest geo l = (spec l, side geo (spec l), 0., None) in
-  let laid = lay cx asks shortest laid geo in
-  let geo, _ = solve ~final:false laid in
-  let laid =
-    part em (lay cx asks (fun geo l -> at_side geo (spec l)) laid geo)
+     least.
+
+     Each text starts on one line, the least depth it can have. A text that
+     passes its side breaks, which deepens its guide and may shorten other sides,
+     so the solve is repeated until each text fits or is down to its longest
+     word. On one line a text also takes room past the ends of its side, which it
+     gives back when it breaks. So it breaks at the length its side has without
+     that room, or, if it would fit there, at the length it has with it. The
+     length a text breaks at only falls, and its lines change only at the length
+     of a run of its words, so the solves end. *)
+  let one_line geo l =
+    let g = spec l in
+    (g, side geo g, (if Guide.breaks cx g then infinity else 0.), None)
   in
-  let geo, page = solve ~final:true laid in
+  let passes (geo, l) =
+    let g = spec l in
+    Guide.breaks cx g
+    && l.guide.reach > Float.max l.guide.least (side geo g)
+    && wrap geo g < l.guide.wrap
+  in
+  let passed laid geo =
+    fold
+      (fun any n geo -> any || List.exists passes (beside n geo))
+      false laid geo
+  in
+  let break geo l =
+    let g = spec l in
+    let wrap = if passes (geo, l) then wrap geo g else l.guide.wrap in
+    (g, side geo g, wrap, None)
+  in
+  let rec shortest laid =
+    let geo, _ = solve ~final:false laid in
+    if not (passed laid geo) then (laid, geo)
+    else
+      let clip geo l =
+        if passes (geo, l) then { l with guide = Guide.clip l.guide } else l
+      in
+      let longest, _ = solve ~final:false (map clip laid geo) in
+      let geo = if passed laid longest then longest else geo in
+      shortest (lay cx asks break laid geo)
+  in
+  let laid, geo = shortest (lay cx asks one_line laid geo) in
+  let rows geo l =
+    let g = spec l in
+    let wrap = if Guide.breaks cx g then l.guide.wrap else wrap geo g in
+    (g, side geo g, wrap, None)
+  in
+  (* With the rows and bands of those lengths a side is as long or longer, save
+     where a panel with an aspect, or one that holds inside legends stacked in
+     one place, takes length from another. A text that then passes its side
+     breaks again, and each side counts as the shortest it has been: on one
+     that the page made longer, legends and titles would share bands that a
+     shorter one does not hold. *)
+  let again geo l =
+    let g, side, wrap, place = break geo l in
+    (g, Float.min side l.guide.length, wrap, place)
+  in
+  let rec final laid =
+    let laid = part em laid in
+    let geo, page = solve ~final:true laid in
+    if passed laid geo then final (lay cx asks again laid geo)
+    else (laid, geo, page)
+  in
+  let laid, geo, page = final (lay cx asks rows laid geo) in
   let place geo l =
     (spec l, side geo (spec l), l.guide.wrap, Some (l.band, l.start))
   in
@@ -2216,22 +2324,57 @@ let attempt ?without texts (size : Size.t) (r : Resolved.t) =
     lwarnings = r.warnings @ flats @ notes;
   }
 
-(* [most texts size r ~need] is, if the ink of one mark makes [r] need most of
-   what [need] exceeds the page of [size] by, the ask of its longest ink. Only an
-   ask that binds on the shortest side adds to it, and each mark that has one is
-   left out in turn, that of the longest ink first. *)
-let most texts (size : Size.t) (r : Resolved.t) ~need =
-  let excess (w, h) =
+(* What takes room: the ink of a mark or a guide, [long] points of it, and the
+   text that draws it, if one does. *)
+type claim = { long : float; by : part; text : Text.t option }
+
+(* [claim missing g] is what [g] takes of the sides that lack the lengths
+   [missing], if it is as much as half of what one lacks. *)
+let claim (dw, dh) (g : Guide.t) =
+  let bounds = Option.value g.bounds ~default:(Box2.v 0. 0. 0. 0.) in
+  let of_side across lacks =
+    let along = Bool.equal across (horizontal g.spec.side) in
+    let long =
+      if Option.is_some (Guide.inside g.spec) then
+        if across then Box2.w bounds else Box2.h bounds
+      else if along then g.least
+      else on (Guide.protrusion g) g.spec.side
+    in
+    let extent b = if across then Box2.w b else Box2.h b in
+    let longer m = function
+      | Guide.Text p | Label p ->
+          let l = extent (Guide.text_box p) in
+          if l > fst m then (l, Some p.text) else m
+      | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> m
+    in
+    if lacks > 0. && long >= lacks /. 2. then
+      let text = snd (List.fold_left longer (0., None) g.elements) in
+      [ { long; by = part_of g.spec; text } ]
+    else []
+  in
+  of_side true dw @ of_side false dh
+
+(* [most texts size r ~need ~guides] is, if one mark or guide makes [r] need
+   most of what [need] exceeds the page of [size] by, its longest claim. [guides]
+   are those that need it. Of a mark's ink, only an ask that binds on the
+   shortest side adds to it. Each that has a claim is left out in turn, that of
+   the longest first. *)
+let most texts (size : Size.t) (r : Resolved.t) ~need ~guides =
+  let missing (w, h) =
     let over (length : Size.length) l =
       match length with Page l' -> l -. l' | Panels _ -> 0.
     in
-    over size.width w +. over size.height h
+    (over size.width w, over size.height h)
+  in
+  let excess need =
+    let w, h = missing need in
+    w +. h
   in
   let accounts k =
     let left =
       match attempt ~without:k.by texts size r with
       | l -> l.page
-      | exception Needs (w, h) -> (w, h)
+      | exception Needs (need, _) -> need
     in
     excess left <= excess need /. 2.
   in
@@ -2240,37 +2383,41 @@ let most texts (size : Size.t) (r : Resolved.t) ~need =
       let d = flat e in
       binding e.low d @ binding e.high d
     in
-    on x @ on y
+    let claim (k : ask) = { long = k.ink; by = Ink k.by; text = k.text } in
+    List.map claim (on x @ on y)
   in
   let asks = gather texts r (Array.of_list r.scales) in
-  let longest = List.stable_sort (fun k k' -> Float.compare k'.ink k.ink) in
+  let claims =
+    List.concat_map binding (Array.to_list asks)
+    @ List.concat_map (claim (missing need)) guides
+  in
   let rec first = function
     | [] -> None
     | k :: _ when accounts k -> Some k
-    | k :: ks ->
-        first (List.filter (fun k' -> not (Nx.Ptree.Path.equal k.by k'.by)) ks)
+    | k :: ks -> first (List.filter (fun k' -> not (equal_part k'.by k.by)) ks)
   in
-  first (longest (List.concat_map binding (Array.to_list asks)))
+  first (List.stable_sort (fun k k' -> Float.compare k'.long k.long) claims)
 
-let pp_ask ppf k =
-  match k.text with
-  | Some t ->
-      Format.fprintf ppf "the text %a of %a" Literal.pp
-        (String.concat "\n" (Text.lines t))
-        pp_id k.by
-  | None -> Format.fprintf ppf "the ink of %a" pp_id k.by
+let pp_claim ppf k =
+  let pp_text ppf t = Literal.pp ppf (String.concat "\n" (Text.lines t)) in
+  match (k.by, k.text) with
+  | Titles _, Some t -> Format.fprintf ppf "the title %a" pp_text t
+  | (Ink id | Guides id), Some t ->
+      Format.fprintf ppf "the text %a of %a" pp_text t pp_id id
+  | (Ink id | Guides id | Titles id), None ->
+      Format.fprintf ppf "the ink of %a" pp_id id
 
 let layout ?prev ?(theme = Theme.default) (size : Size.t) r =
   let texts = Texts.v ?reused:(Option.map (fun l -> l.texts) prev) theme in
   match attempt texts size r with
   | l -> l
-  | exception Needs (w, h) ->
+  | exception Needs (need, guides) ->
       (* The size a figure too small names is one that lays it out. Each named
          size is strictly larger than the one tried, and an attempt whose
-         choices of ticks, rows and bands are those of the attempt before lays
-         out at the size that attempt named. So the attempts are at most one
-         more than the changes of choice up to the widest need: at most three
-         retries over 15,000 random figures. *)
+         choices of ticks, breaks, rows and bands are those of the attempt
+         before lays out at the size that attempt named. So the attempts are at
+         most one more than the changes of choice up to the widest need: at most
+         three retries over 15,000 random figures. *)
       let rec fits w h =
         (* The size tried is the one named, to the hundredth printed. *)
         let w = up w and h = up h in
@@ -2282,14 +2429,14 @@ let layout ?prev ?(theme = Theme.default) (size : Size.t) r =
         in
         match attempt texts size r with
         | _ -> (w, h)
-        | exception Needs (w, h) -> fits w h
+        | exception Needs ((w, h), _) -> fits w h
       in
-      let most = most texts size r ~need:(w, h) in
-      let w, h = fits w h in
+      let most = most texts size r ~need ~guides in
+      let w, h = fits (fst need) (snd need) in
       err "layout" "the figure needs %s × %s pt, more than %a%a"
         (Float_print.f 2 w) (Float_print.f 2 h) Size.pp size
         (Format.pp_print_option (fun ppf ->
-             Format.fprintf ppf ", most for %a" pp_ask))
+             Format.fprintf ppf ", most for %a" pp_claim))
         most
 
 (* Observing and comparing *)
