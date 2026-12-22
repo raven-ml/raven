@@ -14,7 +14,10 @@
     steps: each {!Op.End} is split to close one range ({!pm_split_ends}), and
     the loops that share an enclosing loop are chained, each range after the
     loop it must follow ({!add_control_flow}). {!linearize} then lists the nodes
-    in a topological order, as close as it can to an ideal one. *)
+    in a topological order, as close as it can to an ideal one.
+
+    A branch that gives a value ({!Isa.gives_value}) is an operation. It is
+    chained to nothing, and runs where what reads its value needs it. *)
 
 (** {1:order Linearizing} *)
 
@@ -50,12 +53,14 @@ val linearize : Ops.t -> Ops.t list
 
 val by_need : registers:int -> Ops.t list -> Ops.t list
 (** [by_need ~registers lines] is [lines], where each node comes after its
-    sources, in an order that holds few values at once. Ranges, the ends of
-    loops and branches and the sink keep their places, and each line stays
-    between the same two of them. There, a line that no other reads comes right
-    after what computes it, in the order of [lines], and of the sources of a
-    line the one whose computation holds the most values is computed first (R.
-    Sethi and J. D. Ullman,
+    sources, in an order that holds few values at once. A branch that gives a
+    value ({!Isa.gives_value}) counts as one line, which reads what its lines
+    read of others, and its own lines are put in order by the same rule. Other
+    ranges, the ends of loops and branches and the sink keep their places, and
+    each line stays between the same two of them. There, a line that no other
+    reads comes right after what computes it, in the order of [lines], and of
+    the sources of a line the one whose computation holds the most values is
+    computed first (R. Sethi and J. D. Ullman,
     {e The Generation of Optimal Code for Arithmetic Expressions}, JACM 17(4),
     1970). A buffer comes before the other lines: a register may hold its value
     when the list starts.
@@ -63,7 +68,10 @@ val by_need : registers:int -> Ops.t list -> Ops.t list
     Between two of them, more than 512 instructions whose lines hold at most 8
     values at once for each of the target's [registers] for lanes, of which it
     may have none, keep their order: so long a block runs faster where [lines]
-    lists together the chains of lines that do not wait for each other. *)
+    lists together the chains of lines that do not wait for each other.
+
+    Raises [Invalid_argument] if a line reads what only a branch that gives a
+    value computes. *)
 
 (** {1:alone Work of one reader} *)
 
@@ -94,7 +102,12 @@ val add_control_flow : Ops.t -> Ops.t
 (** [add_control_flow sink] is [sink] with its loops chained in the order they
     run. Each range has one end. A loop is nested in the first loop, in
     {!Ops.toposort}'s order, whose range it runs inside ({!Ops.val-ranges}), or
-    in the sink if there is none. The loops nested in the same one are its
+    in the sink if there is none. A branch that gives a value
+    ({!Isa.gives_value}) follows none of the others: its range runs after that
+    of the loop it is nested in, and otherwise after what it tests alone. The
+    order of a load in it and a store is a dependence by then
+    ({!Order.loads_first}). That of two stores to memory is not, and one in such
+    a branch would lose its turn. The other loops nested in the same one are its
     children, ordered by the number of their siblings each depends on, fewest
     first, then in the order {!Ops.toposort}[ ~calls:Skip] of [sink] meets them.
     Each child runs after the one before it; the first child of a loop runs

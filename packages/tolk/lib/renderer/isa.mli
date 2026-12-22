@@ -385,6 +385,11 @@ val is_branch : Ops.t -> bool
 (** [is_branch u] is [true] iff [u] is the range of a branch, in a kernel of
     selected instructions. *)
 
+val gives_value : Ops.t -> bool
+(** [gives_value u] is [true] iff [u] ends a branch whose last line writes a
+    register buffer, selected or not. Such a branch is an operation: what it
+    leaves is read through that buffer. *)
+
 (** {1:readying Readying a kernel} *)
 
 val register_of : Ops.t -> Ops.t option

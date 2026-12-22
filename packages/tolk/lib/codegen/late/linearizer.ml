@@ -222,7 +222,47 @@ let is_bound u =
 let window = 512
 let files = 8
 
-let by_need ~registers lines =
+(* [lines] with each branch that gives a value as one line, its end, and by that
+   end the branch's lines, their body listed by [list], and what they read of
+   others. *)
+let folded ~list lines =
+  let branches = Tbl.create 16 and within = Tbl.create 16 in
+  let rec body_of r body = function
+    | u :: before when u == r -> (body, before)
+    | u :: before -> body_of r (u :: body) before
+    | [] -> invalid_arg "a branch ends before its start"
+  in
+  let rec fold after = function
+    | [] -> after
+    | e :: before when Isa.gives_value e ->
+        let r = nth e 1 in
+        let body, before = body_of r [] before in
+        List.iter (fun u -> Tbl.replace within u ()) body;
+        Tbl.replace branches e ((r :: list body) @ [ e ]);
+        fold (e :: after) before
+    | u :: before -> fold (u :: after) before
+  in
+  let lines = fold [] (List.rev lines) in
+  let reads = Tbl.create 16 in
+  let read_by e own =
+    let is_own = Tbl.create 16 in
+    List.iter (fun u -> Tbl.replace is_own u ()) own;
+    List.concat_map src_without_body own
+    |> List.filter (Fun.negate (Tbl.mem is_own))
+    |> Helpers.dedup (module Ops)
+    |> Tbl.replace reads e
+  in
+  Tbl.iter read_by branches;
+  let sources u =
+    match Tbl.find_opt reads u with Some us -> us | None -> src_without_body u
+  in
+  if List.exists (fun u -> List.exists (Tbl.mem within) (sources u)) lines then
+    invalid_arg "a line reads what only a branch computes";
+  (lines, branches, sources)
+
+let rec by_need ~registers lines =
+  let lines, branches, sources = folded ~list:(by_need ~registers) lines in
+  let is_bound u = is_bound u && not (Tbl.mem branches u) in
   (* The lines between two bounds are a block, and a bound is one by itself. *)
   let block = Tbl.create 256 and blocks = ref 0 in
   let number u =
@@ -242,7 +282,7 @@ let by_need ~registers lines =
     let b = Tbl.find block u in
     let hold s = if is_held s && with_ u s then Tbl.replace live s () in
     Tbl.remove live u;
-    List.iter hold (src_without_body u);
+    List.iter hold (sources u);
     if is Op.Call u then sizes.(b) <- sizes.(b) + 1;
     most_held.(b) <- Int.max most_held.(b) (Tbl.length live)
   in
@@ -256,8 +296,7 @@ let by_need ~registers lines =
   let most_first a b = Int.compare (needed b) (needed a) in
   let operands u =
     if is_bound u || keeps_order u then []
-    else
-      List.stable_sort most_first (List.filter (with_ u) (src_without_body u))
+    else List.stable_sort most_first (List.filter (with_ u) (sources u))
   in
   let holds u = if is_held u then 1 else 0 in
   (* An operand is computed while those before it are held. *)
@@ -275,7 +314,8 @@ let by_need ~registers lines =
     if not (Tbl.mem placed u) then begin
       Tbl.replace placed u ();
       List.iter place (operands u);
-      order := u :: !order
+      let own = Option.value (Tbl.find_opt branches u) ~default:[ u ] in
+      order := List.rev_append own !order
     end
   in
   (* A register that holds a value before the list starts does from the
@@ -325,11 +365,12 @@ let add_control_flow sink =
      a range keeps one source. *)
   let chain parent =
     let is_sink = op parent = Op.Sink in
-    let children =
+    let operations, children =
       (if is_sink then loops else Tbl.listed inside (nth parent 1))
       |> List.filter (fun x -> not (Tbl.mem nested x))
+      |> List.partition Isa.gives_value
     in
-    List.iter (fun x -> Tbl.replace nested x ()) children;
+    List.iter (fun x -> Tbl.replace nested x ()) (operations @ children);
     let family = union bit Bigint.zero children in
     let siblings_before x =
       Bigint.(popcount (logand (Tbl.find before x) family))
@@ -348,7 +389,13 @@ let add_control_flow sink =
       subs := (r, replace ~src:[ after (nth r 0) [ x ] ] r) :: !subs
     in
     List.iter after_previous
-      (pairs (if is_sink then order else nth parent 1 :: order))
+      (pairs (if is_sink then order else nth parent 1 :: order));
+    (* An operation runs where what reads it needs it, but in its loop. *)
+    let is_in r x = Nodes.mem r (ranges (nth x 1)) in
+    if not is_sink then
+      let r = nth parent 1 in
+      List.filter (fun x -> not (is_in r x)) operations
+      |> List.iter (fun x -> after_previous (r, x))
   in
   List.iter chain (loops @ [ sink ]);
   substitute ~calls:Skip ~pass:Fixed_point sink (List.rev !subs)

@@ -502,6 +502,19 @@ let is_branch r =
   let past = without_after (nth r 0) in
   is Op.Call past && dtype past = Dtype.Void
 
+(* Once selected, a store to a register buffer is an instruction that defines
+   the register of its name. One to memory defines none. *)
+let gives_value e =
+  let writes_buffer u =
+    match op u with
+    | Op.Store -> Option.is_some (register_of (nth u 0))
+    | _ -> List.exists is_vreg (regs u)
+  in
+  match (op e, src e) with
+  | Op.End, [ last; r ] ->
+      writes_buffer last && (is_branch r || Option.is_some (branch_condition r))
+  | _ -> false
+
 (* The ranges of [sink] whose count is read: an order or a loop's end reads
    none. *)
 let counted sink =

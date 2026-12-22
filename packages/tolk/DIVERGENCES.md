@@ -12069,10 +12069,12 @@ follows it, a shrink of several axes included, which neither proves per axis.
 ## D568. Where instructions are selected, a block computes first what needs most
 
 - **tinygrad:** `codegen/late/linearizer.py`, whose order is every renderer's.
-- **tolk:** `Linearizer.by_need`.
+- **tolk:** `Linearizer.by_need`, `Linearizer.add_control_flow`.
 - **Differs:** between two ends of loops or branches, the lines are put in the
   order of Sethi and Ullman: each line after what computes it, of its sources the
-  one that holds the most values first. More than 512 instructions that hold at
+  one that holds the most values first. A branch that gives a value, as a
+  division has for its rare operands, is one line of that order, and is not
+  chained to the loops beside it. More than 512 instructions that hold at
   most 8 values for each register of the target keep tinygrad's order.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
@@ -12081,6 +12083,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
   lanes together, likely as a processor runs together only what it holds at
   once. `x86/sin_wide` measures it: 1.2 times as long listed half after half,
   though tinygrad's order holds 101 values of lanes for 16 registers.
+  Chained, the branches of divisions run those that depend on the fewest others
+  first, and no line moves past one. `Nx.betainc` on NVIDIA, 401 divisions and
+  roots, then holds 253 registers and stores 491 more, for 146 and none.
 
   Both numbers are measured on x86-64, a Core Ultra 5 235, and untimed on arm64
   and on riscv64 with vectors. Over 139 kernels with inputs of floats and one
@@ -12095,7 +12100,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   longer, the worst 2.65 times. A vector there is moved to or from the stack at
   an address in a register, which takes three instructions past 2 KiB. Without
   vectors, riscv64 states no registers, and every block is listed by need.
-- **Pinned by:** the Linearizer suite, `by_need`.
+- **Pinned by:** the Linearizer suite, `by_need`, and `branches › it is a line of
+  its block to by_need, and stays whole`.
 
 ## D569. Where instructions are selected, a division by a power of two is a product
 

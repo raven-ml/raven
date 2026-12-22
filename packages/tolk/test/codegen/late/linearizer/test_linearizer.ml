@@ -241,6 +241,140 @@ let kernels_gen =
     (fun ppf k -> Format.pp_print_string ppf (Graph.to_string k))
     (Gen.map kernel (Gen.list ~size:(Gen.int_range 1 3) (item 3)))
 
+(* Generated operations: values that branches give, as an instruction set
+   selects them. A step computes from two of the values it is given: those of
+   the loops and branches it is in, and what the steps before it there made. A
+   branch jumps on one of them, reads memory of its own, and writes what its
+   last step makes over a register that holds another. A loop stores what its
+   last step makes. *)
+type step =
+  | Sum of int * int
+  | Branch of { test : int; common : int; body : step list }
+  | Repeat of { trips : int; body : step list }
+
+let rec step depth =
+  let open Gen in
+  let value = int_range 0 9 in
+  let sum = map (fun (a, b) -> Sum (a, b)) (pair value value) in
+  if depth = 0 then sum
+  else
+    let body = list ~size:(int_range 1 4) (step (depth - 1)) in
+    let branch =
+      let+ test = value and+ common = value and+ body = body in
+      Branch { test; common; body }
+    and repeat =
+      let+ trips = int_range 1 4 and+ body = body in
+      Repeat { trips; body }
+    in
+    frequency [ (2, sum); (3, branch); (1, repeat) ]
+
+let operations steps =
+  let count = ref 0 in
+  let fresh () =
+    incr count;
+    !count
+  in
+  let zero = Ops.int ~dtype:Int32 0 in
+  let input = Shape.param ~shape:[ Int 4 ] 0 Dtype.Int32 in
+  let load ?(after = []) n =
+    Ops.load (Ops.index (Ops.after input after) [ Ops.int ~dtype:Int32 n ]) []
+  in
+  let nth given k = List.nth given (k mod List.length given) in
+  let rec made given steps = List.fold_left make given steps
+  and make given = function
+    | Sum (a, b) -> Ops.add (nth given a) (nth given b) :: given
+    | Branch { test; common; body } ->
+        let register =
+          Shape.placeholder ~addrspace:Dtype.Reg ~slot:(fresh ()) [ 1 ]
+            Dtype.Int32
+        in
+        let at deps = Ops.index (Ops.after register deps) [ zero ] in
+        let first = Ops.store (at []) (nth given common) in
+        let flags = Ops.ins ~dtype:Void zero "cmp" [ nth given test ] in
+        let past = Ops.ins ~dtype:Void flags "jge" [] in
+        let r = Ops.range ~dtype:Int32 (Int 1) [ fresh () ] in
+        let r = Ops.replace r ~src:[ past ] in
+        let x = List.hd (made (load ~after:[ r ] 2 :: given) body) in
+        let last = Ops.store (at [ first; r ]) x in
+        Ops.load (at [ Ops.end_ last [ r ] ]) [] :: given
+    | Repeat { trips; body } ->
+        let out = Shape.param ~shape:[ Int 4 ] (fresh ()) Dtype.Int32 in
+        let r = Ops.range ~dtype:Int32 (Int trips) [ fresh () ] in
+        let x = List.hd (made (r :: given) body) in
+        let last = Ops.store (Ops.index out [ r ]) x in
+        let left = Ops.after out [ Ops.end_ last [ r ] ] in
+        Ops.load (Ops.index left [ zero ]) [] :: given
+  in
+  let store n x =
+    let out = Shape.param ~shape:[ Int 64 ] (1000 + n) Dtype.Int32 in
+    Ops.store (Ops.index out [ zero ]) x
+  in
+  Ops.sink (List.mapi store (made [ load 0; load 1 ] steps))
+
+(* A branch in two loops that tests a value from outside them, where another
+   that reads the counts of both is there already. *)
+let tested_outside =
+  let branch = Branch { test = 3; common = 0; body = [ Sum (0, 0) ] } in
+  let inner = Repeat { trips = 2; body = [ Sum (0, 1); branch ] } in
+  operations [ Repeat { trips = 2; body = [ inner ] } ]
+
+let operations_gen =
+  Gen.with_pp
+    (fun ppf k -> Format.pp_print_string ppf (Graph.to_string k))
+    (Gen.map operations (Gen.list ~size:(Gen.int_range 1 5) (step 3)))
+
+(* Which nodes of a kernel run in the range [r]: those that depend on it, and
+   those that others alone which do read. *)
+let runs_in nodes r =
+  let readers = Linearizer.readers nodes and found = Ops.Tbl.create 64 in
+  let visit u =
+    let by_readers =
+      match List.filter (( != ) r) (readers u) with
+      | [] -> false
+      | us -> List.for_all (Ops.Tbl.mem found) us
+    in
+    if u != r && (Ops.Nodes.mem r (Ops.ranges u) || by_readers) then
+      Ops.Tbl.replace found u ()
+  in
+  List.iter visit (List.rev nodes);
+  Ops.Tbl.mem found
+
+(* Between a branch's range and its end stand only lines that run in it. *)
+let branches_whole sink lines =
+  let runs_in = runs_in (Ops.toposort ~calls:Skip sink) in
+  let at = positions lines in
+  let whole e =
+    let r = Ops.nth e 1 in
+    let first = at r in
+    let body = List.take (at e - first - 1) (List.drop (first + 1) lines) in
+    equal ~msg:"lines of others in a branch" (list Uops.uop) []
+      (List.filter (Fun.negate (runs_in r)) body)
+  in
+  List.iter whole (List.filter Isa.gives_value lines)
+
+let cover_operations sink =
+  let nodes = Ops.toposort ~calls:Skip sink in
+  let ends = List.filter Isa.gives_value nodes in
+  let ranges_of e = Ops.Nodes.to_list (Ops.ranges (Ops.nth e 0)) in
+  let is_in kind e =
+    let is_around r = r != Ops.nth e 1 && Isa.is_branch r = kind in
+    List.exists is_around (ranges_of e)
+  in
+  let after e e' =
+    e != e' && List.memq e (Ops.toposort ~calls:Skip (Ops.nth e' 1))
+  in
+  let missed e =
+    let r = Ops.nth e 1 in
+    let is_missed r' = r' != r && not (Ops.Nodes.mem r' (Ops.ranges r)) in
+    List.length (List.filter is_missed (ranges_of e))
+  in
+  cover "a branch whose test misses two ranges it is in"
+    (List.exists (fun e -> missed e >= 2) ends);
+  cover "a branch in a branch" (List.exists (is_in true) ends);
+  cover "a branch in a loop" (List.exists (is_in false) ends);
+  cover "a branch that tests what another gives"
+    (List.exists (fun e -> List.exists (after e) ends) ends)
+
 let compiled sink =
   Linearizer.linearize (Linearizer.add_control_flow (to_special (split sink)))
 
@@ -414,7 +548,8 @@ let pm_split_ends =
     ]
 
 (* The pass by what each node depends on: a loop's children are the loops not
-   yet nested that it depends on and that depend on its range. *)
+   yet nested that it depends on and that depend on its range. A branch that
+   gives a value is not chained to the others, but runs in the loop. *)
 let chained_by_dependences sink =
   let deps = Ops.Tbl.create 256 and nested = Ops.Tbl.create 64 in
   let subs = ref [] in
@@ -440,6 +575,11 @@ let chained_by_dependences sink =
       in
       let children = List.filter is_child before in
       List.iter (fun x -> Ops.Tbl.replace nested x ()) children;
+      let operations, children = List.partition Isa.gives_value children in
+      let is_outside x = not (depends (Ops.nth x 1) (Ops.nth u 1)) in
+      if not is_sink then
+        List.filter is_outside operations
+        |> List.iter (fun x -> after (Ops.nth u 1, x));
       let siblings x = List.length (List.filter (depends x) children) in
       let order =
         List.stable_sort
@@ -491,6 +631,10 @@ let add_control_flow =
           let k = split k in
           equal Uops.uop (chained_by_dependences k)
             (Linearizer.add_control_flow k));
+      prop "chains the loops around operations, and leaves these where they are"
+        ~examples:[ tested_outside ] operations_gen (fun k ->
+          equal Uops.uop (chained_by_dependences k)
+            (Linearizer.add_control_flow k));
     ]
 
 (* What runs in a branch of instructions, the range bounded by a jump, beside
@@ -540,6 +684,48 @@ let branches =
           let left = Ops.store (at (buffer 2) 0) (imm 3) in
           let x = Ops.load (at (Ops.after (buffer 2) [ left ]) 0) [] in
           equal (list place) [ `Before; `In ] (places [ left; x ] [ x ] []));
+      prop "only what runs in a branch that gives a value stands in it"
+        ~examples:[ tested_outside ] operations_gen (fun k ->
+          cover_operations k;
+          let k = Linearizer.add_control_flow k in
+          let lines = Linearizer.linearize k in
+          is_topological k lines;
+          loops_nest lines;
+          branches_whole k lines);
+      prop "it is a line of its block to by_need, and stays whole"
+        ~examples:[ tested_outside ] operations_gen (fun k ->
+          let k = Linearizer.add_control_flow k in
+          let lines =
+            Linearizer.by_need ~registers:16 (Linearizer.linearize k)
+          in
+          is_topological k lines;
+          loops_nest lines;
+          branches_whole k lines);
+      cases "a branch whose line another reads is refused"
+        ~id:(function `Line -> "a line" | `Branch -> "a line of a branch")
+        [ `Line; `Branch ]
+        (fun reader ->
+          let around n body x =
+            let r =
+              Ops.replace
+                (Ops.range ~dtype:Int32 (Int 1) [ n ])
+                ~src:[ Ops.nth branch 0 ]
+            in
+            let register =
+              Shape.placeholder ~addrspace:Dtype.Reg ~slot:n [ 1 ] Dtype.Int32
+            in
+            let last = Ops.store (at (Ops.after register [ r ]) 0) x in
+            (r :: body) @ [ last; Ops.end_ last [ r ] ]
+          in
+          let x = Ops.ins (i32 7) "imm" [] in
+          let y = Ops.ins x "inc" [] in
+          let read =
+            match reader with `Line -> [ y ] | `Branch -> around 1 [ y ] y
+          in
+          raises_match
+            (Exn.invalid_arg ~sub:"a line reads what only a branch computes")
+            (fun () ->
+              Linearizer.by_need ~registers:16 (around 0 [ x ] x @ read)));
     ]
 
 (* Binary operations over values that are lines of their own. *)
