@@ -2477,8 +2477,8 @@ module Make () : S = struct
              ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
              Op.Cast)
           (fun m ->
-            let x = Decomp_dtype.f2f (m "x") Dtype.Float32 dt in
-            Some (bitcast x dt))
+            let bits = bitcast (m "x") Dtype.Uint32 in
+            Some (bitcast (Decomp_dtype.f2f bits Dtype.Float32 dt) dt))
       in
       Ops.Pattern_matcher.v (fun () -> List.map of_float32 Dtype.fp8_ocp)
     in

@@ -164,6 +164,20 @@ let moved_bits c dt =
 let like x n = Shape.const_like x (of_int (Ops.dtype x) n :> Dtype.const)
 let select dt = alu Where [ Dtype.Bool; dt; dt ]
 
+(* Conversions to and from the float of 8 bits [small]. A kernel holds one as a
+   byte, so its bits are read and written, and any NaN is written as ones. *)
+let to_small small from =
+  computation ~named:(Format.asprintf " to %a of" Dtype.pp small) Cast [ from ]
+    (fun xs ->
+      let x = List.hd xs in
+      let bits = Ops.bitcast (Ops.cast x small) Uint8 in
+      Ops.where (Ops.ne x x) (like bits 0xff) bits)
+
+let of_small small into =
+  computation
+    ~named:(Format.asprintf " to %a from %a in" Dtype.pp into Dtype.pp small)
+    Cast [ Uint8 ] (fun xs -> Ops.cast (Ops.bitcast (List.hd xs) small) into)
+
 (* A selection by a comparison of other numbers. *)
 let select_by op by dt =
   computation
@@ -510,6 +524,9 @@ let computations =
           @ on fast (fun by -> select_ordered order by Float64))
         orders;
       List.concat_map (fun into -> on every (cast into)) every;
+      List.concat_map
+        (fun small -> on floats (to_small small) @ on floats (of_small small))
+        Dtype.fp8_ocp;
       List.concat_map
         (fun least ->
           on ints (least_or_most ~least)
