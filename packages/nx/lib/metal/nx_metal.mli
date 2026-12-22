@@ -452,310 +452,166 @@
 
 (** {1:contractions Contraction}
 
-    [contract] computes a contraction, unsegmented or of [Rows] or [Contracting]
-    segments, of operands, scales, [init] and [dst] of any dtype but [float64]
-    and [complex128]: into a [float32], [complex64] or integer accumulator. Each
-    element and [init] enter the accumulator, and the sum enters [dst], by their
-    casts. An unsegmented or [Rows] call's float sums run on the matrix units.
-    It declines every other call, a [Rows] one of [2{^32} - 1] groups or more,
-    and a [Contracting] one of [2{^32}] outputs or contracted indices or more, a
-    [complex64] output counting as two. Its [dst] may be of any layout, strided,
-    offset, with negative strides or its axes stored apart, where every other
-    kernel but the loops' takes only C-contiguous destinations; a [Contracting]
-    call's is to merge its groups with its batch axes, its row axes and its
-    column axes each into one axis, as a C-contiguous one does, or the call
-    declines. A [float16] or [bfloat16] product is exact in [float32]. A sum
-    reads a subnormal element of [a], [b] or [init] of [float32] or [complex64]
-    as a zero of its sign; an output of no terms is [init]'s cast, unread by a
-    sum.
+    [contract] computes unsegmented and segmented calls into [float32],
+    [complex64] and the integers. Operands, scales, [init] and [dst] may be of
+    any dtype but [float64] and [complex128]. Axes {e merge} where one stride
+    steps through all their elements in C order. [contract] declines:
+    - a [float64] or [complex128] accumulator or array;
+    - a [Rows] call of [2{^32} - 1] groups or more;
+    - a [Contracting] call of [2{^32}] outputs or contracted indices or more, a
+      [complex64] output counting as two;
+    - a [Contracting] call unless [dst]'s groups and batch axes merge, its row
+      axes merge and its column axes merge, as a C-contiguous one's do, or a
+      [complex64] call's [dst] is of another dtype.
 
-    The tiles of a [float32] call hold its operands' elements as [float16] where
-    both operands are of [float16], [float8_e4m3fn], [float8_e5m2],
-    [float4_e2m1fn], [int8], [uint8], [int4], [uint4], [bool] or [bit], dtypes
-    all of whose values [float16] holds; else as [bfloat16] where both are of
-    [bfloat16] or of those but [float16]; else as [float32]. That dtype is the
-    call's {e stage}, [float32] for a scaled call. A call that neither the
-    vector kernels (below) nor a loader takes on its own dtypes, of an unscaled
-    operand not of its stage's dtype, is the call of that operand's cast into it
-    ({!Nx_kernel.Prog.Cast}): the cast is made at each call, so a weight that
-    many calls read is cheaper cast once. The call of the casts follows the
-    rules below at its own dtypes, the vector kernels' and their association
-    included.
+    Any other call's [dst] may be of any layout.
 
-    A scale ({!Nx_kernel.type-scale}) multiplies each element, rounded once into
-    [float32]. A [Value] multiplies the element's cast by its own, a [float32]
-    multiplication under {b Subnormal numbers}. An [Exponent] code [e]
-    multiplies by [2{^e - 127}] through the element's bits, never through a
-    float scale: code 255 gives NaN; NaN, the infinities and the zeros keep
-    their value; an element subnormal in [float32] reads as a zero of its sign;
-    the product is an infinity past the largest [float32], a zero of its sign
-    below [2{^-126}], and exact otherwise.
+    A scale multiplies each element's cast into [float32], rounded once. A
+    [Value] is cast into [float32] and multiplies under {b Subnormal numbers}.
+    An [Exponent] code [e] multiplies exactly by [2{^e - 127}], with these
+    exceptions: code 255 gives NaN, an element subnormal in [float32] reads as a
+    zero of its sign, and a product is a zero of its sign below [2{^-126}] and
+    an infinity past the largest [float32].
 
-    A scaled [float32] call whose tiles' rows ([a], or [b] where [n <= 16 < m])
-    are unscaled and whose columns are a weight as a model stores it reads the
-    weight and its scale where they lie, through tiles made for their dtypes,
-    its {e loaders}: [float4_e2m1fn] by [Exponent] codes, and [int8] by [Value]s
-    of [float16] or [float32], each with rows of [float32], [float16] or
-    [bfloat16]. Each element times its scale is as above, so no bit depends on
-    the loaders. A call of fewer than [2{^32}] terms takes them at every tile
-    but 64 x 64 where each of the weight's runs fits its scale, and a weight
-    narrower than a byte has no negative stride and its columns or its terms
-    contiguous. Its batch axes and its groups' axis fit where the scale holds
-    one block along them, or blocks of one element; its terms and its columns
-    where each block is whole, the blocks along every axis of more than one
-    element but the run's innermost are of one element, and the scale's strides
-    merge over its blocks. A weight whose terms make two runs, the inner
-    contiguous, as Q8_0's blocks of 32 quants between their scales, is read
-    where it lies too, its terms along its columns, where its batch and free
-    axes each merge.
+    An integer output is exact modulo [2{^w}], [w] its accumulator's bits. A
+    [float32] or [complex64] one is a sum of fused multiply-adds, which follow
+    {b Subnormal numbers}, as do the additions of its partial sums. *)
 
-    A [complex64] call of an operand of another dtype is the call of that
-    operand's cast into [complex64], made at each call. One of an [init] and a
-    [dst] of another dtype casts [init] into a [complex64] temporary, computes
-    into it, and casts it into [dst].
+(** {2:contraction_order Association}
 
-    A [complex64] call computes its {e real form}, a [float32] call of [m] rows,
-    [2n] columns and [2K] terms. Row [i]'s terms [2p] and [2p + 1] are [a]'s
-    element [p]'s parts [ar] and [ai]; [b]'s element at term [p] and column [j]
-    is the real block of terms [2p], [2p + 1] and columns [2j], [2j + 1] that
-    holds [br], [bi] above [-bi], [br]. Column [2j] is the real part's sum, of
-    [ar·br] then [ai·(-bi)] a product, and column [2j + 1] the imaginary part's,
-    of [ar·bi] then [ai·br]: the products' real terms in the order
-    {!Nx_kernel.section-contraction} numbers them.
+    An output's bits depend on its terms and [init], the call's dtypes and
+    extents, its kind of segments and whether it is scaled. They do not depend
+    on a layout, the ids of other rows or groups, the GPU's model, or the
+    launches and submissions the call takes.
 
-    An integer call is exact modulo [2{^w}], [w] its accumulator's bits: each
-    element and [init] enter the accumulator by their casts, the products and
-    their sum wrap, and the sum enters [dst] by its cast. Where [a] and [b] are
-    both integers of 8 bits or fewer or booleans, the matrix units compute it as
-    a [float16] call of its extents: each product of two such values is below
-    [2{^16}] in magnitude, so a sum of 256 of them is an integer below [2{^24}],
-    which [float32] holds, and each block of 256 terms of a range sums at
-    [float32], then adds into a 64-bit integer sum. Other integer calls, of
-    wider integers or of floats, take a thread an output for each range of k,
-    which reads each element at its own dtype, [S] as tiles' with [T] the groups
-    of 256 outputs and [G] 384. Neither changes a bit by its association.
+    Let [B] be the batch elements, [m] the rows, [n] the columns and [K] an
+    output's terms, in a [Contracting] call its group's. A [complex64] call
+    follows the rules below with [2n] for [n] and [2K] for [K], since its real
+    and imaginary parts are columns of their own, whose terms
+    {!Nx_kernel.section-contraction} numbers.
 
-    A [Rows] call's id is read as an [int64] and tested [0 <= id < g] whole: an
-    id below 0 or past [g], [2{^32} + 1] included, puts its row in no group. A
-    prepass puts each row in a bucket, its batch element's group or the bucket
-    of no group, and lists the rows bucket after bucket. Tiles of 32 x 64 where
-    [m >= 16 g], [m] a batch element's rows, else of 16 x 64, each hold rows of
-    one bucket in any order and multiply its group's [b]; the tiles of the
-    bucket of no group compute no product, so their outputs are [init] alone, or
-    [+0]. All batch elements' rows take at most
-    [⌈batch m / R⌉ + min (batch g + 1) (batch m) - 1] rows of tiles of [R] rows,
-    [T] being those times the tiles of 64 the columns take, [G] 288 for 32 x 64
-    at [float32] and [float16] and 544 at [bfloat16], and as 16 x 64's
-    otherwise. A row's sum is the association above whichever tile holds it, so
-    no bit depends on the ids or on the other rows' groups. An integer [Rows]
-    call takes the thread an output, which reads its row's group's [b], and so
-    does a float one of many groups for its products, whose rows no prepass
-    sorts. That is one that the vector kernels do not take, of [k <= 128] and
-    [256 k n <= batch g], or of more than [2{^22}] groups a batch element, [n]
-    and [k] the call's own at [complex64]. Its association is the one below with
-    [T] the groups of 256 outputs of the call, a [complex64] one's those of its
-    real form, and [G] 384: up to 128 terms, one range, as the tiles'.
+    An output's terms make [r = ⌈K / 32⌉] {e spans} of 32, the last of the terms
+    left, and the spans make [S] {e ranges}. Range [s] takes the spans from
+    [⌊s r / S⌋] to below [⌊(s + 1) r / S⌋] and sums from [+0] in increasing k,
+    one fused multiply-add a term. The ranges' sums are added in increasing k,
+    then [init], and the result rounds once into [dst].
 
-    A [Contracting] call takes a thread an output, as the other integer calls,
-    at every accumulator. A prepass lists each batch element's contracted
-    indices by group, each group's in increasing order, after testing each id as
-    a [Rows] call's. An output's terms are its group's products in that order,
-    numbered from 0, and its [K] the group's count: [r] and [S] below follow
-    from that count, each range of the group's own terms, with [T] the groups of
-    256 outputs of the call and [G] 384. A [float32] call's sums are fused
-    multiply-adds of the elements' casts, or of their products with their
-    scales; a [complex64] call's thread computes a column of its real form,
-    whose outputs [T] counts. An output of a group without terms has no
-    products. So no bit depends on the ids but through the output's own group's
-    count.
+    [S] is [1] where [2 T >= G], else [max 1 (min (min 64 ⌊r / 8⌋) ⌈G / T⌉)],
+    with [T] the call's {e tiles} of outputs, in rows x columns:
+    - An unsegmented call's are 16 x 64 where [m <= 16]; else 64 x 16 where
+      [n <= 16], unless into [complex64]; else 64 x 64 where they number 96 or
+      more; else 32 x 32. Tiles of [R x C] number [T = B ⌈m / R⌉ ⌈n / C⌉].
+    - A [Rows] call of [g] groups has 32 x 64 where [m >= 16 g], else 16 x 64.
+      Tiles of [R] rows number
+      [T = (⌈B m / R⌉ + min (B g + 1) (B m) - 1) ⌈n / 64⌉].
+    - A [Contracting] call, and a [Rows] call of {e many groups}, one where
+      [g > 2{^22}] or where [K <= 128] and [256 K n <= B g], has tiles of 256
+      outputs. [T] is its outputs over 256, rounded up.
 
-    {b Association.} A call computes tiles of outputs: of 16 x 64 where the
-    rows, or the columns where [n <= 16 < m], are at most 16, [m] and [n] the
-    rows' and columns' extents multiplied; else of 64 x 64 where the call has at
-    least 96 of them, the batch elements times the tiles of 64 its rows and
-    columns take; else of 32 x 32. An output's [r = ⌈K / 32⌉] spans of 32 terms
-    go in [S] ranges, range [s] taking the spans from [⌊s r / S⌋] to below
-    [⌊(s + 1) r / S⌋]. With [T] the call's tiles, [S = 1] where [2 T >= G], else
-    [S = max 1 (min (min 64 ⌊r / 8⌋) ⌈G / T⌉)]. [G] is 192 for tiles of 64 x 64
-    at [float32] and [float16], 384 at [bfloat16]; 416, 384 and 736 for 32 x 32
-    at [float32], [float16] and [bfloat16]; 160, 352 and 352 for 16 x 64, at the
-    call's stage. Each range sums from [+0] in increasing k, one fused
-    multiply-add a term. The ranges' sums add in increasing k, rounding each
-    addition, then [init], and the result rounds once into [dst]. So a call's
-    bits depend on its dtypes, whether it is scaled and its extents alone. A
-    [complex64] call follows these rules as its real form, and its tiles' rows
-    are always [a]'s. Each range is one running sum, of up to [K] products, so
-    [β(n)] is [2n + 1] ({!Nx_kernel.section-bounds}). A term passes at most [K]
-    roundings, and one more for each operand of a [Value] scale, so the error
-    factor is [γ(K + σ)], [σ] those operands, within [γ(β(K))]. A [complex64]
-    part is within [γ(2K)] of the sum of its [2K] terms' magnitudes, so its
-    error factor is [√2 γ(2K)], within [√2 γ(β(2K)) = √2 γ(4K + 1)]. Each
-    multiply-add and addition follows {b Subnormal numbers} at [float32].
+    [G] follows from the tile and the call's {e stage}:
+    {v
+    tile               float32   float16   bfloat16
+    16 x 64, 64 x 16       160       352        352
+    32 x 32                416       384        736
+    64 x 64                192       192        384
+    32 x 64                288       288        544
+    256 outputs            384       384        384
+    v}
+    The stage of a scaled or a [complex64] call is [float32]. Another call's is
+    [float16] where both operands are of [float16], [float8_e4m3fn],
+    [float8_e5m2], [float4_e2m1fn], [int8], [uint8], [int4], [uint4], [bool] or
+    [bit]; else [bfloat16] where both are of [bfloat16] or of those but
+    [float16]; else [float32]. *)
 
-    A [float32] call takes the {e vector kernels} instead where its wider
-    operand is of a key and its other operand of [float32], [float16] or
-    [bfloat16], or scaled. The keys and their bounds on a call's rows are: 11
-    for [float4_e2m1fn] by [Exponent] codes and 3 for [int8] by [Value]s of
-    [float16] or [float32], 16 for both in a [Rows] call; 2 for unscaled
-    [float16] and [bfloat16]; 1 for unscaled [float32]. Their bounds on [K] are
-    [2{^20}] for the unscaled keys, [2{^19}] for the scaled keys, [2{^18}] in a
-    [Rows] call. The wider operand is [b] where the rows number at most [b]'s
-    bound a batch element, the columns at least 256 and [K] at most [b]'s bound;
-    else, but in a [Rows] call, [a] where the columns number at most [a]'s
-    bound, the rows at least 256 and [K] at most [a]'s bound. A call without
-    terms takes the tiles' path. There an output's [r = ⌈K / 32⌉] spans of 32
-    terms are dealt to [S = min 32 (2{^⌊log₂ r⌋})] lanes, span [j] to lane
-    [j mod S]; each lane sums its terms from [+0] in increasing k, one fused
-    multiply-add a term; the lanes' sums combine by halving, lane [l] adding
-    lane [l + h]'s for [h = S/2, ..., 1]; then [init], and one rounding into
-    [dst]. A [Rows] row of no group is [init] alone, or [+0]. So a vector call's
-    bits depend on its dtypes, whether it is scaled and [K] alone, and change
-    where its rows or [K] cross a key's bounds or its columns 256: these
-    constants are part of the contract. The error factor is the tiles'
-    [γ(K + σ)].
+(** {2:contraction_lanes Lanes}
 
-    {b Memory.} An operand is first copied in C order into workspace, but where
-    loaders read it in place, unless its batch, free and contracting axes each
-    merge into one axis, its terms contiguous where its free axes give the
-    tiles' rows ([a], or [b] where [n <= 16 < m]), its terms or its columns
-    contiguous otherwise. So is an [init] whose axes do not merge or that shares
-    memory with [dst] through another layout. A [complex64] call's [a] must have
-    its terms contiguous to be read in place. Where [S > 1], the launches cut k,
-    there is an [init], [dst] is of neither [float32] nor the operands' dtype or
-    shares memory with an operand, or a [complex64] [dst]'s columns are not
-    contiguous, each range's sums take 4 bytes of workspace an output, 8 a
-    [complex64] one, and a last pass adds them into [dst]. An integer call's
-    sums take 8 bytes an output, and the last pass is skipped only where the
-    matrix units store into an integer [dst] of the accumulator's 32 or 64 bits.
-    An operand narrower than a byte is widened into workspace in C order, a byte
-    an element, where the matrix units read it or its axes do not merge, but
-    where loaders read it, and so is such an [init] whose axes do not merge. A
-    scaled operand's products with its scales are written into workspace in C
-    order, 4 bytes an element, but where loaders read it. The casts of a call
-    take one buffer of their distinct elements at the stage's dtype, an axis of
-    stride 0 being one element there, of at most 64 MiB: past it the call is cut
-    into pieces, each a call of a box of the outputs (ranges of batch elements,
-    of [a]'s rows and of [b]'s columns, every term) that keeps the call's
-    exchange, tiles, [S] and vector kernels, so no bit changes. Pieces take
-    whole batch elements first; else, in each batch element, the operand whose
-    cast takes at most 32 MiB is cast once and the other is cut, or both are cut
-    within 32 MiB each, the smaller cast again for each piece of the larger:
-    [p - 1] more casts of it for [p] pieces of the larger. A piece holds at
-    least a row of [a] or a column of [b] with its terms. Where such a line's
-    cast passes its share (what the other's cast leaves, or 32 MiB), the piece's
-    call casts it in chunks of terms into a band of at most its share in
-    workspace, before the tiles' launches of each chunk, which read the band in
-    its place: each term of the line is read once more, and each chunk reads and
-    writes its sums, 4 bytes an output a range. A call the vector kernels take
-    casts each such line whole, and any call a line whose terms make several
-    runs of strides: its buffer holds [k] elements of each such line at the
-    stage's dtype, and the call raises {!Rig.Out_of_memory} where [d] lacks
-    them; beside such a line, a line of the other operand takes a band of what
-    it leaves of 64 MiB, and a band of a span of terms a range at least. Each
-    piece casts and computes in submissions of its own, after the piece before,
-    reading the operand not cast again: a 12 GB [int8] weight cut beside an [a]
-    of 32 MiB reads about 40% more bytes than the call uncut, and a [Rows] call
-    runs its prepass each piece. A piece's casts, its call and its copy each run
-    as several submissions where their launches pass 10 s, as a call does.
-    Without terms, a last pass alone writes [dst]. A [Rows] call's [b] is copied
-    with its groups after its batch where its batch, contracting and free axes
-    do not each merge, and its ids where their batch axes do not. Its prepass
-    takes 4 bytes a row of a bucket, and for the tiles 4 more of a list, 12 a
-    tile row of the bound and 8 a bucket. A [Contracting] call's prepass takes 4
-    bytes a contracted index of a batch element, 8 a group of a batch element
-    and 8 more a batch element, and 4 a group of a window ({b Time}) for each
-    part of a batch element's indices, in parts of at least 4096 indices, of at
-    most [2{^22}] such counts together or one part; its float sums take 4 bytes
-    an output a range, its real form's for [complex64], the most ranges a group
-    of [K] terms takes. A call whose [dst] does not merge its batch axes, its
-    row axes and its column axes each into one axis computes in pieces as above,
-    each into a temporary of [dst]'s dtype in C order, then copies it into
-    [dst]: the temporary takes the pieces' buffer, or half of it beside casts,
-    which take the other half, and a piece is cut further, along its batch, then
-    its rows, then its columns, down to one output, until its temporary fits.
-    Each piece's copy reads and writes its outputs once more and is a launch of
-    its own. A [complex64] call whose [dst] is of another dtype computes so too,
-    its temporaries [complex64] and cast into [dst]. A [Contracting] call is
-    never cut: its casts take a buffer of 8 bytes a distinct element of each
-    operand cast, and 8 an output where [dst] is of another dtype, whatever
-    their size, and it raises {!Rig.Out_of_memory} where [d] lacks them. A call
-    but a [Contracting] one of [2{^31}] outputs or more computes in pieces as
-    above, each of fewer, cut the same way. A [Rows] call of more rows than its
-    prepass reads in a launch's time, about 1.8 million of 8 groups, 96,000 of
-    100,000 groups, and 12 million where it sorts none, computes so too, in
-    pieces of whole batch elements, else of fewer rows of one: each piece's
-    prepass takes workspace for its own rows, and no bit changes. A contraction
-    takes no ticket. A call of more than 8 launches takes a submission of its
-    own.
+    An unsegmented or [Rows] call into [float32] sums in {e lanes} instead where
+    it has few rows and many columns, or few columns and many rows. Its {e wide}
+    operand is [b] where [n >= 256], or, in an unsegmented call, [a] where
+    [m >= 256]. The other operand is scaled, or of [float32], [float16] or
+    [bfloat16]. The other extent, [m] or [n], and [K] are at most:
+    {v
+    wide operand                          m or n      K   in a Rows call
+    float32, unscaled                          1   2^20
+    float16 or bfloat16, unscaled              2   2^20
+    int8 by float16 or float32 Values          3   2^19         16, 2^18
+    float4_e2m1fn by Exponent codes           11   2^19         16, 2^18
+    v}
+    Where the operands' own dtypes do not give lanes, an unscaled operand counts
+    as of the stage's, but in a [Rows] call of many groups. These bounds are
+    part of the contract, since a call's bits change across them.
 
-    A vector call reads its wider operand where it lies where its terms are
-    contiguous or form Q8_0's blocks of a multiple of 32 contiguous terms, or
-    where its columns are contiguous and its terms merge. A [float4_e2m1fn] one
-    must also start at a whole byte, with even strides and none negative, and
-    where its terms are contiguous, a scaled one's scale blocks along k must be
-    a multiple of 8 terms or all of them. Otherwise it copies an unscaled one in
-    C order, and writes a scaled one's products with its scales, 4 bytes an
-    element: Q8_0's blocks stored with their columns contiguous take that pass.
-    Its other operand is copied where its terms are not contiguous, and written
-    as its products where scaled. Its sums take 4 bytes of workspace an output,
-    and a last pass adds them into [dst], where there is an [init], [dst] is
-    neither [float32] nor of the dtype of an unscaled [float16] or [bfloat16]
-    other operand, or it shares memory with an operand; a [Rows] call's with an
-    [init] also takes 4 bytes a row for its rows' buckets.
+    Span [j] goes to lane [j mod S] of [S = min 32 (2{^⌊log₂ r⌋})]. Each lane
+    sums its terms from [+0] in increasing k, one fused multiply-add a term. For
+    [h = S/2, ..., 1] in turn, each lane [l < h] then adds lane [l + h]'s sum to
+    its own. [init] is added to lane 0's sum, and the result rounds once into
+    [dst]. *)
 
-    {b Time.} The tiles run in blocks of [c] tiles: of 4 rows of tiles by all
-    the columns of tiles where both number 8 or more, else of one row. A core
-    holds as many tiles' groups at once as its 64 KiB of threadgroup memory and
-    its 3072 threads allow. A launch weighs the rows of [a] and the columns of
-    [b] its tiles read, once each, as the cache serves them, 4 bytes an output
-    of a range's sum, twice where it resumes one, 2 operations a product, 4 for
-    tiles of 16 x 64, and a chain of a step a term. A loader weighs its weight's
-    bytes an element, and 512 operations an element it holds. A cast is a map of
-    its own, before the call of the casts. A loader over a weight of terms
-    contiguous reads 4 to 16 terms at a time, with one scale, at least where the
-    weight's blocks and its scale's blocks along k are of a multiple of 16 terms
-    and at least 32, as Q8_0's and MXFP4's are; it reads other weights an
-    element at a time, slower. A [float4_e2m1fn] weight's runs of 8 elements are
-    read as words where its first element starts on 4 bytes and its steps are
-    whole words. Launches take whole ranges in windows of the most tiles within
-    a launch's time, a multiple of [lcm (G, c)] tiles, else of [c] tiles, else
-    of one, while a window holds at least a wave of the GPU's groups or every
-    tile. Else each launch takes one unit over a chunk of k, a multiple of 32
-    terms, in increasing k, resuming the sums before it, the largest unit whose
-    32 terms fit; else smaller windows. A scaled operand's products take a
-    thread an element, in launches of the most elements within a launch's time.
-    An integer call off the matrix units takes its outputs in one launch where
-    that fits a launch's time, else in windows of 1, 1/2, 1/4 … of them, each
-    over the longest chunks of k that fit, the ones of the fewest launches. A
-    [Contracting] one takes chunks of its prepass's list instead: a launch
-    takes, of every group's indices, those in each [J]th block of the list, so
-    that long groups run together and a launch's indices stay within its time
-    wherever the longest groups lie. It takes at least the launches of the call
-    whose indices are all in one group, which it can't tell apart before the ids
-    are read: 10 million indices in 10 million groups take about 950 launches,
-    and 100 million in 1000 groups about 270. A [Rows] call's prepass is one
-    launch of one group, which reads the ids and then, where it sorts the rows,
-    the buckets twice for each chunk of 2048 buckets: a call whose prepass takes
-    longer than a launch's time computes in pieces of fewer rows ({b Memory}); a
-    tile of its weighs its own reads of [b]. A [Contracting] call's prepass
-    counts and lists its indices a part a group, and scans each batch element's
-    counts in one group, 2048 counts at a time, in launches of the most groups
-    within a launch's time. Where one group would take longer, it lists the
-    call's groups in windows of the most that fit, one after another, each
-    reading every id twice: past about 5.5 million groups, or 14 million indices
-    in 100,000 groups. The lists, and so the bits, are those of one window. A
-    vector call's threadgroups of 128 threads each take a column group,
-    [4 (32 / S) c] columns of [c] a lane, 1 for [float32], 4 for [float4_e2m1fn]
-    and 2 for the other keys, and a pass of rows: 2 for [float16] and [bfloat16]
-    past one row outside [Rows] calls, else 1. Over a weight of columns
-    contiguous, its threadgroups are of 256 threads and 4 bytes of threadgroup
-    memory a sum of each, at most 8, a lane holding 16 bytes of an unscaled
-    weight's adjacent columns and a pass one row, or 8 adjacent columns of a
-    scaled one and a pass 4 rows but for [Rows] calls and one row. A column
-    group's passes run together, and its launches take the most column groups
-    within a launch's time, each pass weighing a read of its columns' weight. No
-    bit depends on the launches. A [float32] call of 4096 rows, columns and
-    terms takes 6 launches. *)
+(** {2:contraction_bounds Bounds}
+
+    Each range or lane is one running sum of up to [K] products, so [β(n)] is
+    [2n + 1] ({!Nx_kernel.section-bounds}). The error factor into [float32] is
+    [γ(K + σ)], [σ] the operands scaled by a [Value]. Into [complex64] it is
+    [√2 γ(2K)], and each part is within [γ(2K)] of the sum of its [2K] terms'
+    magnitudes. *)
+
+(** {2:contraction_memory Memory}
+
+    A contraction takes no ticket, and keeps no submission of more than 8
+    launches for later calls. Its workspace is at most the sum of:
+    - for an operand, a copy of its elements in their dtype, one a byte where
+      narrower. An operand of a byte or more an element takes none where its
+      batch, free and contracting axes each merge and its terms are contiguous
+      or, for [b], its columns. Where an unsegmented call but a [complex64] one
+      has [n <= 16 < m], that holds of [a]'s rows in place of [b]'s columns;
+    - for a scaled operand, 4 bytes an element in place of that copy, its
+      products with its scales;
+    - for an [init] whose batch, row and column axes do not each merge, or that
+      shares memory with [dst] through another layout, a copy, and one of ids
+      whose batch axes do not merge;
+    - for each range of an output, 4 bytes, or 8 into [complex64] or an integer.
+      In lanes an output has one range, and in a [Contracting] call as many as a
+      group of every contracted index;
+    - in a [Rows] call, 8 bytes a row, 12 a row of tiles, 8 a group of each
+      batch element and 16 more;
+    - in a [Contracting] call, for each batch element, 4 bytes a contracted
+      index, 8 a group and 8 more, then 16 MiB, or 4 bytes a group of each batch
+      element where that is more. Of many millions of groups, the call reads its
+      ids several times over, so its time grows with the product of its groups
+      and its contracted indices.
+
+    A scaled weight takes no workspace where it is [float4_e2m1fn] by [Exponent]
+    codes or [int8] by [float16] or [float32] [Value]s, the other operand is
+    unscaled, and:
+    - it is [b], or [a] where an unsegmented call has [n <= 16 < m];
+    - its axes merge as above and its terms are contiguous, or, for [int8], are
+      evenly spaced runs of a multiple of 32 contiguous terms. A [float4_e2m1fn]
+      one has no negative stride and starts each column on a byte;
+    - each scale covers a multiple of 8 contiguous terms of one column, of one
+      batch element or all, and of one group or all, and the scales are
+      contiguous;
+    - the call sums in lanes, or is neither segmented by [Contracting], a [Rows]
+      call of many groups, nor of 64 x 64 tiles.
+
+    An unscaled operand of another dtype than the stage's or [complex64] is cast
+    at each call, so a weight that many calls read is cheaper cast once. The
+    casts, each axis of stride 0 at one element, take a buffer beside the
+    workspace. It also holds a temporary where [dst]'s batch, row and column
+    axes do not each merge, or where a [complex64] call's [dst] is of another
+    dtype.
+
+    The buffer takes at most 64 MiB. A call that needs more runs in {e pieces},
+    boxes of its outputs that each take submissions of their own and may read or
+    cast an operand again. So does a call of [2{^31}] outputs or more, and a
+    [Rows] call of more rows than one launch sorts by group. Pieces change no
+    bit. A row of [a] or a column of [b] whose cast alone passes the buffer is
+    cast in parts, through at most 64 MiB of workspace or 32 terms a range of
+    each group.
+
+    Two calls take a larger buffer, and raise {!Rig.Out_of_memory} where the
+    device lacks it. A [Contracting] call is never cut. A call that sums in
+    lanes, is into [complex64], or has an operand whose terms do not merge casts
+    such a row or column whole. *)
 
 (** {1:metal_fft Fourier transforms}
 

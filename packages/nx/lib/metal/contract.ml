@@ -1937,7 +1937,7 @@ let blocks_of l axes =
 (* Bands
 
    A cast operand's line that passes its share of a mixed call's buffer
-   (nx_metal.mli's Contraction) is read from a band in workspace: before
+   (nx_metal.ml's [recast]) is read from a band in workspace: before
    each chunk of the tiles' launches, contract_band casts the chunk's
    terms of each range [s] into the band from its term [s L], [L] the
    chunk's terms, and the tiles read the operand there. *)

@@ -12726,8 +12726,8 @@ let law_bits c =
       cover (Nx_metal.Kernels.name k)
         (List.exists (fun (t : Plan.traced) -> t.kernel = k) launches))
     tile_kernels;
-  (* nx_metal.mli: sums take workspace and a last pass into dst where there is
-     no term, more than one range, an init, or a dst of neither float32 nor the
+  (* contract.ml: sums take workspace and a last pass into dst where there is no
+     term, more than one range, an init, or a dst of neither float32 nor the
      operands' dtype. *)
   let passes =
     c.bk = 0 || p.ranges > 1 || c.binit || (c.bdst <> 0 && c.bdst <> c.stage)
@@ -13506,7 +13506,7 @@ let law_int_bits c =
     else 0
   in
   cover "several ranges" (List.exists (fun t -> ranges t > 1) launches);
-  (* nx_metal.mli: operands of 8 bits or fewer go on the half units. *)
+  (* contract.mli: operands of 8 bits or fewer go on the half units. *)
   if c.ik > 0 then
     equal ~msg:"on the half units" bool narrow
       (List.exists (fun (t : Plan.traced) -> int_tile t.kernel) launches)
@@ -14391,7 +14391,7 @@ let loaders ~rows ~scaled =
       String.starts_with ~prefix name && by name = scaled && not (banded_twin k))
     (Array.to_list Nx_metal.Kernels.all)
 
-(* nx_metal.mli: a call that takes a loader stages its operands through loaders
+(* contract.ml: a call that takes a loader stages its operands through loaders
    alone ([keyed]); any other call through none. *)
 let check_loaders ~keyed launches =
   let staging k = is_tile k || grouped_tile k || int_tile k || is_loader k in
@@ -15361,7 +15361,7 @@ let rthreads_examples =
 let rthreads_examples =
   List.concat_map (fun c -> [ (c, false); (c, true) ]) rthreads_examples
 
-(* nx_metal.mli: a float Rows call of k at most 128 and k n at most a 256th of
+(* contract.mli: a float Rows call of k at most 128 and k n at most a 256th of
    its groups, all batch elements' together, takes a thread an output, any other
    of these the grouped tiles, and both give the bits of the one association; a
    call cut into pieces takes the whole call's. *)
@@ -15669,7 +15669,7 @@ let skips l =
     (A.Layout.shape l);
   hi - lo > !reached
 
-(* nx_metal.mli: the loaders' keys, the weights the models store: b's dtype,
+(* contract.ml: the loaders' keys, the weights the models store: b's dtype,
    whether its scale is of Exponent codes and a Value scale's dtype, each by a
    of float32, float16 or bfloat16. *)
 let loader_keys =
@@ -15804,7 +15804,7 @@ let test_step_row (row, fits) =
   | `K _, Some st -> equal int 1 st.rk
   | _, None -> ()
 
-(* nx_metal.mli: whether a call of an unscaled a of [a] and a b of [b] scaled by
+(* contract.ml: whether a call of an unscaled a of [a] and a b of [b] scaled by
    [s], of [shape] laid out as [l], takes a loader at [tile]: a loader's key, at
    a tile other than 64 x 64, b's scale of one block or of blocks of one element
    along each of b's [lead] axes before its terms and columns, and a b narrower
@@ -15818,7 +15818,7 @@ let loader_key ~a ~b = function
           kb = b && exp = s.sexp && (exp || s.sdt = sdt) && List.mem a ka)
         loader_keys
 
-(* nx_metal.mli: the dtype a scaled call's tiles' rows of [d], scaled by [s],
+(* contract.ml: the dtype a scaled call's tiles' rows of [d], scaled by [s],
    enter a loader at: their cast into float32, unscaled and of no loader's rows'
    dtype. *)
 let entered d (s : sspec option) =
@@ -16102,7 +16102,7 @@ let law_scaled_bits w =
   in
   check_loaders ~keyed launches;
   cover_kernels (loaders ~rows:false ~scaled:true) launches;
-  (* nx_metal.mli: a loader reads a scaled b and its scales where they lie,
+  (* contract.ml: a loader reads a scaled b and its scales where they lie,
      without the workspace of its products. *)
   if keyed then equal (list string) [] (scale_passes launches);
   let _, _, sums, sum, _ =
@@ -16305,7 +16305,7 @@ let vector_own ~m ~n ~k da sa db sb =
   && ((bb > 0 && other da sa && m <= bb && n >= 256 && k <= tb)
      || (ba > 0 && other db sb && n <= ba && m >= 256 && k <= ta))
 
-(* nx_metal.mli: whether a loader takes a scaled float32 call on its operands'
+(* contract.ml: whether a loader takes a scaled float32 call on its operands'
    own dtypes: its tiles' rows ([b] and [a] where exchanged) unscaled, of
    float32, float16 or bfloat16, and its columns a weight it reads in place, at
    a tile but 64 x 64. *)
@@ -16726,8 +16726,8 @@ let contraction_plans launches =
   in
   List.length (List.filter first launches)
 
-(* The bands nx_metal.mli's Contraction gives each box of [sizes] (its casts'
-   bytes of a and of b) within [w]: none where the vector kernels take the call
+(* The bands nx_metal.ml's [recast] gives each box of [sizes] (its casts' bytes
+   of a and of b) within [w]: none where the vector kernels take the call
    ([vector]) or the box fits [w]; else each cast line past its share, what the
    other's cast leaves where that takes at most [w / 2], else [w / 2]. Only one
    line of [lines] (a's and b's bytes) of an operand [can] band is banded; the
@@ -18437,13 +18437,12 @@ let vector_lanes r =
   let rec up s = if 2 * s <= r && s < 32 then up (2 * s) else s in
   if r <= 0 then 0 else up 1
 
-(* nx_metal.mli's vector association: span j of r = ⌈k / 32⌉ to lane j mod S,
-   each lane's terms summed from +0 by fused multiply-adds in increasing k; for
-   h = S/2, ..., 1, lane l < h adds lane l + h's sum to its own; then init. An
-   output of no product is init, or +0. Of the terms [(a.(a0 + kk), b.(b0 +
-   kk))]: the S spans that start at a multiple of S, one a lane, summed
-   together, each lane's terms in increasing k, so that the processor overlaps
-   the lanes' sums. *)
+(* nx_metal.mli's Lanes: span j of r = ⌈k / 32⌉ to lane j mod S, each lane's
+   terms summed from +0 by fused multiply-adds in increasing k; for h = S/2,
+   ..., 1, lane l < h adds lane l + h's sum to its own; then init. An output of
+   no product is init, or +0. Of the terms [(a.(a0 + kk), b.(b0 + kk))]: the S
+   spans that start at a multiple of S, one a lane, summed together, each lane's
+   terms in increasing k, so that the processor overlaps the lanes' sums. *)
 let vectored_at ~k ~init a a0 b b0 =
   let r = (k + 31) / 32 in
   if k = 0 then Option.value init ~default:0.
@@ -19204,7 +19203,7 @@ let law_vector_bits c =
   cover "a Rows call over columns contiguous, the vector kernels"
     (vector && c.xkn && segmented);
   cover "the vector kernels after a copy or products" (vector && passes);
-  (* nx_metal.mli: a vector call's sums take a last pass into dst where there is
+  (* contract.ml: a vector call's sums take a last pass into dst where there is
      an init or dst is of neither float32 nor its other operand's unscaled
      float16 or bfloat16; here dst shares no memory with an operand. *)
   let last =
@@ -20655,7 +20654,7 @@ let law_kbits c =
   cover "two pairs, the first segmented" (c.kother > 0 && not c.ksecond);
   cover "two pairs, the second segmented" (c.kother > 0 && c.ksecond);
   cover "terms past a part of the prepass" (k > 4096);
-  (* nx_metal.mli: parts of at least 4096 indices; the scan takes 2048 counts, a
+  (* contract.ml: parts of at least 4096 indices; the scan takes 2048 counts, a
      group's parts in turn, a chunk. *)
   let parts = (k + 4095) / 4096 in
   cover "a group of several parts past the scan's first chunk"
@@ -20852,7 +20851,7 @@ let kmany_case =
        let kc = { kc with kbatch; km = 1; kn = 2; kother = 0; kview } in
        { kc = { kc with kseg; kg }; kallowed }))
 
-(* nx_metal.mli: the prepass lists the groups in windows where one takes longer
+(* contract.ml: the prepass lists the groups in windows where one takes longer
    than a launch's time, and its launches take the most threadgroups that fit:
    every output keeps the bits of its group's own terms. The windows follow one
    another and hold every group once. *)
@@ -20899,7 +20898,7 @@ let kmany_examples =
     { kc = kbits_of ~kids:Outside K_int 3000 1 1 10 40; kallowed = 1.2e-4 };
   ]
 
-(* nx_metal.mli: a launch takes chunks of many groups' indices, so the launches
+(* contract.ml: a launch takes chunks of many groups' indices, so the launches
    don't multiply the groups by the indices: ten million indices in ten million
    groups take at most 1000. Planned from layouts alone. *)
 let test_many_group_launches () =

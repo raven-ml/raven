@@ -15,10 +15,10 @@
 
 (** The type for the dtype a tile stages its operands in, whose values each
     convert to [float32] exactly. A loader reads a weight of another dtype and
-    stages its elements' casts (nx_metal.mli's Contraction). [I8] stages an
-    integer call's bytes, of integers of 8 bits or fewer or booleans, as
-    [float16]: its tiles sum each block of 256 terms at [float32], below
-    [2{^24}], so exactly, and add the blocks in 64-bit integers. *)
+    stages its elements' casts. [I8] stages an integer call's bytes, of integers
+    of 8 bits or fewer or booleans, as [float16]: its tiles sum each block of
+    256 terms at [float32], below [2{^24}], so exactly, and add the blocks in
+    64-bit integers. *)
 type stage = F32 | F16 | Bf16 | I8
 
 (** The type for tiles of outputs: 64 x 64, 32 x 32 and 16 x 64, and a [Rows]
@@ -187,14 +187,14 @@ val estimate :
 (** {1:vector Vector kernels} *)
 
 (** A call of few rows over a weight of a key: an output's [r = ⌈k / 32⌉] spans
-    of 32 terms go to [S] lanes (nx_metal.mli's vector association). A
-    threadgroup takes a column group for one pass of [pass] rows; the grid's x
-    is the passes, so a column group's passes run together and share its weight
-    in the caches. An n x k threadgroup of {!threads} threads holds [32 / S]
-    columns of [width] a lane in each SIMD-group. A k x n one, of a weight of
-    columns contiguous, of {!kn_threads}, holds column blocks of [S / rho']
-    SIMD-groups, [rho' = min] {!rho}[ S], each SIMD-group [rho'] spans of
-    [32 / rho'] lanes of [width] columns. *)
+    of 32 terms go to [S] lanes (nx_metal.mli's Lanes). A threadgroup takes a
+    column group for one pass of [pass] rows; the grid's x is the passes, so a
+    column group's passes run together and share its weight in the caches. An n
+    x k threadgroup of {!threads} threads holds [32 / S] columns of [width] a
+    lane in each SIMD-group. A k x n one, of a weight of columns contiguous, of
+    {!kn_threads}, holds column blocks of [S / rho'] SIMD-groups, [rho' = min]
+    {!rho}[ S], each SIMD-group [rho'] spans of [32 / rho'] lanes of [width]
+    columns. *)
 module Vector : sig
   (** The type for the keys of the wider operand: [float32], [float16] and
       [bfloat16] unscaled, [float4_e2m1fn] by [Exponent] codes, and [int8] by
@@ -618,7 +618,6 @@ val scale_steps :
 (** [scale_steps ~nk ?axis l sl groups] is the steps of a scale laid out as [sl]
     of a [b] laid out as [l], over [b]'s axes [groups] (batch, staged rows,
     inner), its staged rows its columns where [nk], and a [Rows] call's axis of
-    groups [axis]. It is [None] where a run does not fit (nx_metal.mli's
-    loaders), a step or a block's elements lie outside signed 32 bits, or [b]'s
-    terms number [2{^32}] or more, and the call then reads [b]'s products with
-    its scales from workspace. *)
+    groups [axis]. It is [None] where a run does not fit, a step or a block's
+    elements lie outside signed 32 bits, or [b]'s terms number [2{^32}] or more,
+    and the call then reads [b]'s products with its scales from workspace. *)
