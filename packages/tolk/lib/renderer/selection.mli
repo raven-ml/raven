@@ -165,6 +165,13 @@ val same : lane -> lane -> bool
 (** [same l l'] is [true] iff [l] and [l'] are one lane, one value or the same
     bits. *)
 
+val narrowed_from : int -> Ops.t -> int -> Ops.t * int
+(** [narrowed_from w v k] is [(x, k')] where the low [w] bits of the lane [k] of
+    [v] are the lane [k'] of [x], counted in [w] bits. Where [v] is an integer
+    cast to a narrower type, [x] is what it is cast from, and where that is
+    shifted right by a constant multiple of [w], what is shifted: the high half
+    of a lane is read where it is. *)
+
 val paired : int -> lane list -> lane list option
 (** [paired w lanes] is [lanes], of [w] bits each and the first lowest, as half
     as many of twice the width, where they go by pairs: two neighbours of one

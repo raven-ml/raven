@@ -255,6 +255,10 @@ val tensor_product :
     types, or by plain loops without [core]. A size that is no multiple of the
     core's is padded to one. *)
 
+val high_halves : Dtype.t * Dtype.t -> kernel
+(** [high_halves (from, into)] stores the high halves of 32 integers of [from]
+    as integers of [into], half as wide, 16 at a time. *)
+
 val scalars : Ops.t
 (** [scalars] selects, divides and converts scalars. *)
 

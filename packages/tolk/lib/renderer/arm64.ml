@@ -1118,9 +1118,11 @@ module Make () : S = struct
   let in_place v lanes =
     List.length (List.filter Fun.id (List.mapi (is_in_place v) lanes))
 
-  (* The lane twice as wide that [l] is the low half of. *)
-  let at_even_place = function
-    | Lane (v, k) when k mod 2 = 0 -> Some (Lane (v, k / 2))
+  (* The lane twice as wide that [l] is the low half of, or the high half. *)
+  let as_half half l =
+    let place = match half with `Low -> 0 | `High -> 1 in
+    match l with
+    | Lane (v, k) when k mod 2 = place -> Some (Lane (v, k / 2))
     | _ -> None
 
   (* [gather dt w lanes] is the vector of [lanes], of [w] bits each: what one
@@ -1160,13 +1162,20 @@ module Make () : S = struct
     let best, most = List.fold_left more (None, 0) lanes in
     if n < 4 || 2 * most >= n then written_over best dt w lanes
     else
-      let wider = if w < 64 then List.filter_map at_even_place lanes else [] in
-      if List.compare_lengths wider lanes = 0 then narrowed dt w wider
-      else halved dt w lanes
+      let narrowed half =
+        let wider = List.filter_map (as_half half) lanes in
+        if w < 64 && List.compare_lengths wider lanes = 0 then
+          Some (narrowed dt w half wider)
+        else None
+      in
+      match List.find_map narrowed [ `Low; `High ] with
+      | Some u -> u
+      | None -> halved dt w lanes
 
-  (* The low halves of the lanes [wider], of [2 * w] bits: those of two
-     registers are narrowed into one at once. *)
-  and narrowed dt w wider =
+  (* The low or the high halves of the lanes [wider], of [2 * w] bits: those of
+     two registers are narrowed into one at once. *)
+  and narrowed dt w half wider =
+    let family = match half with `Low -> uzp1 | `High -> uzp2 in
     let held = vector_bits / (2 * w) in
     let low = gather dt (2 * w) (List.take held wider) in
     let high =
@@ -1174,7 +1183,7 @@ module Make () : S = struct
       | [] -> low
       | rest -> gather dt (2 * w) rest
     in
-    ins dt (of_width w uzp1) [ low; high ]
+    ins dt (of_width w family) [ low; high ]
 
   (* The first lanes and the rest, joined. *)
   and halved dt w lanes =
@@ -1415,17 +1424,6 @@ module Make () : S = struct
     | Some lane -> if bits (dtype s) > 16 then Some lane else None
     | None -> if bits (dtype s) > 16 || is_loaded s then Some (s, 0) else None
 
-  (* The vector and the place, counted in [w] bits, of what the lane [k] of [v]
-     is the low bits of, as a narrowed integer is of a wider one. *)
-  let rec low_bits w v k =
-    let is_int x = Dtype.mem (dtype x) Dtype.ints in
-    if
-      is Op.Cast v && is_int v
-      && is_int (nth v 0)
-      && bits (dtype (nth v 0)) > bits (dtype v)
-    then low_bits w (nth v 0) k
-    else (v, k * bits (dtype v) / w)
-
   (* The instructions for the least or the greatest of lanes of integers, where
      [u] selects it. *)
   let extremum_of u =
@@ -1534,7 +1532,7 @@ module Make () : S = struct
               let w' = max w (mask_width v) in
               Lane (mask (lanes v) w' v, k * w' / w)
           | None, Some (v, k) ->
-              let v, k = low_bits w v k in
+              let v, k = narrowed_from w v k in
               Lane (v, k)
           | None, None when is_bool x ->
               Scalar (ins dt (of_width (max 32 w) neg) [ x ])
@@ -1578,9 +1576,14 @@ module Make () : S = struct
     | false, true when w = wx ->
         row w (if signed dx then vscvtf else vucvtf) [ x ]
     | true, false | false, true -> None
+    | false, false when n > 1 && w < wx ->
+        let lane k =
+          let x, k = narrowed_from w u k in
+          Lane (vector n x, k)
+        in
+        Some (gather dt w (List.init n lane))
     | false, false when n > 1 ->
-        let x = if wx < w then part w x else (x, 0) in
-        Some (resized dt ~signed:(signed dx) wx w x)
+        Some (resized dt ~signed:(signed dx) wx w (part w x))
     | false, false when w <= wx -> Some (general x)
     | false, false when wx = 32 ->
         let is_zero_above =

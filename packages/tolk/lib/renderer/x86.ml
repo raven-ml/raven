@@ -2016,16 +2016,10 @@ module Make () : S = struct
         let w = if n = 1 then max 32 w else w in
         Some (choice dt w n u)
     | Op.Stack ->
-        (* A lane of [v] is the low lane of [w] bits of the wider one it is
-           narrowed from. *)
         let lane_at v k =
-          match Ops.src v with
-          | [ x ]
-            when is Op.Cast v
-                 && List.for_all Dtype.is_int [ dtype v; dtype x ]
-                 && bits (dtype x) > w ->
-              Lane (vector (lanes v) x, k * (bits (dtype x) / w))
-          | _ -> Lane (held (lanes v) w v, k)
+          let x, k' = narrowed_from w v k in
+          if x == v then Lane (held (lanes v) w v, k)
+          else Lane (vector (lanes v) x, k')
         in
         let lane x =
           match (literal x, lane_of x) with
@@ -2086,9 +2080,11 @@ module Make () : S = struct
     | Float64, Int32 -> row bx vcvttpd2dq [ x ]
     | _ when is_float dx || is_float dt -> None
     | _ when n > 1 && w <= wx ->
-        Some
-          (if w = wx then x
-           else gather dt w (List.init n (fun i -> Lane (x, i * (wx / w)))))
+        let lane k =
+          let x, k = narrowed_from w u k in
+          Lane (vector n x, k)
+        in
+        Some (if w = wx then x else gather dt w (List.init n lane))
     | _ when n > 1 ->
         row ((wx, w), b) (if signed dx then vpmovsx else vpmovzx) [ x ]
     | _ when w <= wx -> Some (general x)

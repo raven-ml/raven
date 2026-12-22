@@ -117,6 +117,10 @@ let selects_every_row () =
   in
   equal (list string) [ "b label" ] (List.filter_map unselected (Arm64.rows ()))
 
+let reads_high_halves k =
+  equal ~msg:"shifts" (list string) []
+    (List.filter (contains "shr ") (lines (listing (compile k.sink))))
+
 let recorded k =
   print_string (listing (compile k));
   expect (output ())
@@ -201,6 +205,11 @@ let () =
            ~id:tile
            [ (4, 16); (6, 16); (8, 8) ]
            holds_its_tile;
+         cases "the high halves of lanes are read without a shift"
+           ~id:(fun k -> k.name)
+           (List.map high_halves
+              Dtype.[ (Int64, Int32); (Uint64, Uint32); (Uint32, Uint16) ])
+           reads_high_halves;
          test "a kernel leaves the machine's state as it found it"
            leaves_the_state_it_found;
          test "every row is selected" selects_every_row;

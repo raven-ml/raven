@@ -117,6 +117,26 @@ let narrowed_shift op n (from_, into) =
       let count = Shape.const_like wide (of_int Uint32 n :> Dtype.const) in
       Ops.cast (Ops.alu wide op [ count ]) into)
 
+(* The bits of an integer from the [n]th, as a narrower one, and where [again]
+   beside another reader of the shift. *)
+let bits_from ?(again = false) n (from_, into) =
+  let named =
+    Format.asprintf " by %d to %a%s" n Dtype.pp into
+      (if again then ", read again" else "")
+  in
+  computation ~named Shr [ from_ ] (fun xs ->
+      let x = List.hd xs in
+      let count = Shape.const_like x (of_int from_ n :> Dtype.const) in
+      let shifted = Ops.alu x Shr [ count ] in
+      let narrowed = Ops.cast shifted into in
+      if again then
+        Ops.alu narrowed Xor [ Ops.cast (Ops.alu shifted Xor [ x ]) into ]
+      else narrowed)
+
+(* The high half of an integer, as one of half its width. *)
+let high_half ?again (from_, into) =
+  bits_from ?again (Dtype.bitsize into) (from_, into)
+
 let bits_of dt =
   let w = Dtype.bitsize dt in
   List.find (fun u -> Dtype.bitsize u = w) Dtype.uints
@@ -503,6 +523,20 @@ let computations =
                 (narrowed_shift op n))
             [ 4; 9 ])
         Op.[ Shl; Shr ];
+      on
+        Dtype.
+          [
+            (Int64, Int32);
+            (Uint64, Int32);
+            (Int32, Int16);
+            (Uint32, Uint16);
+            (Int16, Int8);
+          ]
+        high_half;
+      on Dtype.[ (Int64, Int32); (Uint32, Uint16) ] (high_half ~again:true);
+      on [ 32; 48 ] (fun n -> bits_from n Dtype.(Uint64, Uint16));
+      (* From within a lane of 32 bits. *)
+      [ bits_from 38 Dtype.(Uint64, Uint32) ];
       on numbers (fun dt -> alu Neg [ dt ]);
       on floats (fun dt -> alu Trunc [ dt ]);
       on floats (fun dt -> alu Sqrt [ dt ]);
@@ -1986,6 +2020,21 @@ let searched dt n =
       unoptimized "searched"
         [ Ops.end_ (Ops.store (at (buffer 0 n Int64) i) place) [ i ] ];
     sizes = [ (1, dt, n); (2, dt, 32) ];
+  }
+
+(* The high halves of 32 elements, 16 at a time. *)
+let high_halves (from_, into) =
+  let i = range 32 in
+  let half = (high_half (from_, into)).build [ at (buffer 1 32 from_) i ] in
+  let sixteen =
+    Opt.Split { axis = 0; amount = 16; target = Upcast; top = false }
+  in
+  {
+    name = Format.asprintf "%a of %a" Dtype.pp into Dtype.pp from_;
+    sink =
+      sink ~opts:[ sixteen ] "high_halves"
+        [ Ops.end_ (Ops.store (at (buffer 0 32 into) i) half) [ i ] ];
+    sizes = [ (0, into, 32); (1, from_, 32) ];
   }
 
 (* Kernels whose stores read what they write, or of which lanes fold away. *)

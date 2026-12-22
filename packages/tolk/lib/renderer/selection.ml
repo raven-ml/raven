@@ -223,6 +223,27 @@ let same l l' =
   | Bits a, Bits b -> Int64.equal a b
   | _ -> false
 
+let narrowed_from w v k =
+  let is_int x = Dtype.mem (dtype x) Dtype.ints in
+  (* [at]: the first of the bits, in each lane of [v]. *)
+  let rec from v at =
+    let here = (v, ((k * bits (dtype v)) + at) / w) in
+    match src v with
+    | [ x ]
+      when is Op.Cast v && is_int v && is_int x
+           && bits (dtype x) > bits (dtype v) ->
+        from x at
+    | [ x; count ] when is Op.Shr v && is_int v -> (
+        match literal (uniform count) with
+        | Some c
+          when Int64.(rem c (of_int w)) = 0L
+               && at + w + Int64.to_int c <= bits (dtype v) ->
+            from x (at + Int64.to_int c)
+        | _ -> here)
+    | _ -> here
+  in
+  from v 0
+
 let rec paired w = function
   | [] -> Some []
   | a :: b :: rest ->

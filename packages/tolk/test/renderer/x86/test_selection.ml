@@ -116,6 +116,16 @@ let divides_once (dt, dividing) =
   greater int ~than:0 alone;
   equal int alone (divisions ~both:true)
 
+(* The halves of lanes of 64 bits are paired by one instruction, and no lane is
+   shifted, in a vector or alone. *)
+let reads_high_halves (from, into) =
+  let code = lines (listing (compile (high_halves (from, into)).sink)) in
+  let shifts l = List.exists (fun s -> contains s l) [ "vpsr"; "shr"; "sar" ] in
+  equal ~msg:"shifts" (list string) [] (List.filter shifts code);
+  if Dtype.bitsize from = 64 then
+    greater int ~msg:"halves paired" ~than:0
+      (List.length (List.filter (contains "vshufps") code))
+
 let recorded k =
   print_string (listing (compile k));
   expect (output ())
@@ -238,6 +248,10 @@ let () =
            ~id:tile
            [ (4, 16); (6, 16) ]
            holds_its_tile;
+         cases "the high halves of lanes are read without a shift"
+           ~id:(fun pair -> (high_halves pair).name)
+           Dtype.[ (Int64, Int32); (Uint64, Uint32); (Uint32, Uint16) ]
+           reads_high_halves;
          test "a kernel leaves the machine's state as it found it"
            leaves_the_state_it_found;
          test "every row is selected" selects_every_row;
