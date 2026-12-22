@@ -87,7 +87,7 @@ FAST(const struct lz_deflate_dec *st, struct cursor *c, uint8_t *out0,
     }
 
     /* A code longer than the root, an end of block, or a symbol no
-       stream sends, which the slow loop reports from its first bit. */
+       stream sends, left at its first bit for the caller to report. */
     if (LZ_UNLIKELY(e & E_X)) {
       if (KIND(e) == K_SUB) {
         e = SUB(lt, e);
@@ -127,7 +127,7 @@ FAST(const struct lz_deflate_dec *st, struct cursor *c, uint8_t *out0,
 
     /* A match reaching before [out0] reads the window's earlier segment,
        or before the stream's start; the latter is left at its distance
-       code for the slow loop to report. */
+       code for the caller to report. */
     size_t have = (size_t)(out - out0);
     if (LZ_UNLIKELY(dist > have)) {
       if (dist > have + st->ext) {

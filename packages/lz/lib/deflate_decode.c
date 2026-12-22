@@ -236,20 +236,20 @@ static inline int64_t byte_of(int64_t bit) {
   return bit >= 0 ? bit / 8 : -((-bit + 7) / 8);
 }
 
-/* [peek t root bits &e &v] decodes the symbol at the bottom of [bits]
-   through table [t]: [e] is its entry, [v] its value with the extra bits
-   added (for an entry that is not E_X), and the result is the number of
-   bits it takes. Bits past those the buffer holds read as zero; the
-   result tells the caller whether the decode used them. */
-static inline unsigned peek(const uint32_t *t, unsigned root, uint64_t bits,
-                            uint32_t *e, uint32_t *v) {
-  uint32_t x = t[low(bits, root)];
-  if ((x & E_X) && KIND(x) == K_SUB)
-    x = t[VALUE(x) + low(bits >> TAKES(x), CODE_LEN(x))];
-  *e = x;
-  if (!(x & E_X))
-    *v = VALUE(x) + (uint32_t)(low(bits, TAKES(x)) >> CODE_LEN(x));
-  return TAKES(x);
+/* [find t root bits] is the entry in table [t] of the symbol at the bottom
+   of [bits]. Bits past those the buffer holds read as zero: [TAKES] of the
+   entry tells the caller whether the lookup used them. */
+static inline uint32_t find(const uint32_t *t, unsigned root, uint64_t bits) {
+  uint32_t e = t[low(bits, root)];
+  if ((e & E_X) && KIND(e) == K_SUB)
+    e = t[VALUE(e) + low(bits >> TAKES(e), CODE_LEN(e))];
+  return e;
+}
+
+/* [extra e bits] is the extra bits of the symbol of [e], an entry that is
+   not E_X, at the bottom of [bits]. */
+static inline uint32_t extra(uint32_t e, uint64_t bits) {
+  return (uint32_t)(low(bits, TAKES(e)) >> CODE_LEN(e));
 }
 
 /* Matches */
@@ -336,6 +336,8 @@ static inline uint8_t *wide(uint8_t *d, const uint8_t *s, size_t n,
    the destination. */
 #define FAST_IN 32
 #define FAST_OUT (3 + MAX_MATCH + 48)
+_Static_assert(FAST_OUT <= LZ_INFLATE_SLACK,
+               "a step's wide stores stay off the window ahead of them");
 
 /* How the fast loop ended. On an error the cursor is at the first bit of
    the code that is wrong. */
@@ -810,14 +812,14 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
     case M_LENS: {
       uint32_t total = st->nlen + st->ndist;
       while (st->index < total) {
-        uint32_t e = st->precode[low(bitbuf, PRECODE_BITS)];
+        uint32_t e = find(st->precode, PRECODE_BITS, bitbuf);
         uint32_t n = TAKES(e), sym = VALUE(e);
         if (n > bitsleft) {
           PULL();
           continue;
         }
         int64_t at = HERE();
-        uint32_t x = (uint32_t)(low(bitbuf, n) >> CODE_LEN(e));
+        uint32_t x = extra(e, bitbuf);
         uint32_t val = sym < 16 ? sym : 0;
         uint32_t count = sym < 16 ? 1 : (sym == 18 ? 11 : 3) + x;
         if (sym == 16) {
@@ -866,15 +868,15 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
          before the room for its match, so that a step, which only stops
          at a full run, and the whole-buffer decode refuse it alike. */
       for (;;) {
-        uint32_t e, d, v = 0, dist = 0;
-        unsigned n = peek(st->litlen, st->litlen_bits, bitbuf, &e, &v);
+        uint32_t e = find(st->litlen, st->litlen_bits, bitbuf);
+        unsigned n = TAKES(e);
         if (n > bitsleft) {
           PULL();
           continue;
         }
         if (e & E_LIT) {
           if (out == out_end) FULL(HERE());
-          *out++ = (uint8_t)v;
+          *out++ = (uint8_t)VALUE(e);
           DROP(n);
           continue;
         }
@@ -884,21 +886,24 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
           mode = M_BLOCK;
           break;
         }
-        unsigned m = peek(st->dist, DIST_BITS, bitbuf >> n, &d, &dist);
+        uint32_t d = find(st->dist, DIST_BITS, bitbuf >> n);
+        unsigned m = TAKES(d);
         if (n + m > bitsleft) {
           PULL();
           continue;
         }
         if (d & E_X) FAIL(byte_of(BITPOS() + n), "invalid distance code");
+        uint32_t len = VALUE(e) + extra(e, bitbuf);
+        uint32_t dist = VALUE(d) + extra(d, bitbuf >> n);
         if (dist > (size_t)(out - out0) + st->ext)
           FAIL(byte_of(BITPOS() + n), "invalid distance too far back");
         size_t room = (size_t)(out_end - out);
-        if (v > room && (room == 0 || !st->stream)) FULL(HERE());
+        if (len > room && (room == 0 || !st->stream)) FULL(HERE());
         DROP(n + m);
-        uint32_t k = v < room ? v : (uint32_t)room;
+        uint32_t k = len < room ? len : (uint32_t)room;
         out = copy(out, out0, hist, dist, k);
-        if (k < v) {
-          st->match_len = v - k;
+        if (k < len) {
+          st->match_len = len - k;
           st->match_dist = dist;
           mode = M_MATCH;
           goto full;
