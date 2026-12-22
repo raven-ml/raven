@@ -24,8 +24,6 @@
 
 #include "checksum_paths.h"
 
-#define ADLER_MOD 65521u
-
 /* The most bytes, a multiple of the block, after which the sums are
    reduced: RFC 1950 section 8.2's 5552 bytes keep s2 within 32 bits. Each
    vector lane stays far below it. */

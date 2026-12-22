@@ -16,23 +16,12 @@
    steps: four accumulators over 16- or 32-byte stripes, convergence, the
    length, the tail, the avalanche. */
 
+#include "byteorder.h"
 #include "checksum.h"
 #include "checksum_paths.h"
 #include "cpu.h"
 
 #include <string.h>
-
-/* Little-endian loads, which compilers turn into one load on the hosts lz
-   builds on. */
-
-static inline uint32_t le32(const uint8_t *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-         (uint32_t)p[3] << 24;
-}
-
-static inline uint64_t le64(const uint8_t *p) {
-  return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32;
-}
 
 /* CRC-32 */
 
@@ -64,7 +53,7 @@ uint32_t lz_crc32_bytes(uint32_t r, const uint8_t *p, size_t n) {
 uint32_t lz_crc32_slice8(uint32_t r, const uint8_t *p, size_t n) {
   const uint32_t(*t)[256] = crc32_table;
   for (; n >= 8; p += 8, n -= 8) {
-    uint32_t a = r ^ le32(p), b = le32(p + 4);
+    uint32_t a = r ^ lz_load_le32(p), b = lz_load_le32(p + 4);
     r = t[7][a & 0xff] ^ t[6][(a >> 8) & 0xff] ^ t[5][(a >> 16) & 0xff] ^
         t[4][a >> 24] ^ t[3][b & 0xff] ^ t[2][(b >> 8) & 0xff] ^
         t[1][(b >> 16) & 0xff] ^ t[0][b >> 24];
@@ -73,8 +62,6 @@ uint32_t lz_crc32_slice8(uint32_t r, const uint8_t *p, size_t n) {
 }
 
 /* Adler-32 */
-
-#define ADLER_MOD 65521u
 
 /* With s1, s2 < 65521 at the start of a block of n bytes of 255, s2 grows
    by at most 255 n (n + 1) / 2 + (n + 1) (65521 - 1): 5552 is the largest
@@ -143,10 +130,10 @@ static size_t xxh32_stripes(uint32_t acc[4], const uint8_t *p, size_t n) {
   uint32_t a = acc[0], b = acc[1], c = acc[2], d = acc[3];
   size_t done = n & ~(size_t)15;
   for (const uint8_t *e = p + done; p < e; p += 16) {
-    a = xxh32_round(a, le32(p));
-    b = xxh32_round(b, le32(p + 4));
-    c = xxh32_round(c, le32(p + 8));
-    d = xxh32_round(d, le32(p + 12));
+    a = xxh32_round(a, lz_load_le32(p));
+    b = xxh32_round(b, lz_load_le32(p + 4));
+    c = xxh32_round(c, lz_load_le32(p + 8));
+    d = xxh32_round(d, lz_load_le32(p + 12));
   }
   acc[0] = a, acc[1] = b, acc[2] = c, acc[3] = d;
   return done;
@@ -160,7 +147,8 @@ static uint32_t xxh32_finish(const uint32_t acc[4], uint32_t seed,
                                  rotl32(acc[2], 12) + rotl32(acc[3], 18)
                            : seed + P32_5;
   h += (uint32_t)total;
-  for (; n >= 4; p += 4, n -= 4) h = rotl32(h + le32(p) * P32_3, 17) * P32_4;
+  for (; n >= 4; p += 4, n -= 4)
+    h = rotl32(h + lz_load_le32(p) * P32_3, 17) * P32_4;
   for (; n > 0; p++, n--) h = rotl32(h + *p * P32_5, 11) * P32_1;
   h ^= h >> 15;
   h *= P32_2;
@@ -226,61 +214,26 @@ static inline uint64_t xxh64_merge(uint64_t h, uint64_t acc) {
   return (h ^ xxh64_round(0, acc)) * P64_1 + P64_4;
 }
 
-static void xxh64_seed(uint64_t acc[4], uint64_t seed) {
-  acc[0] = seed + P64_1 + P64_2;
-  acc[1] = seed + P64_2;
-  acc[2] = seed;
-  acc[3] = seed - P64_1;
-}
-
 static size_t xxh64_stripes(uint64_t acc[4], const uint8_t *p, size_t n) {
   uint64_t a = acc[0], b = acc[1], c = acc[2], d = acc[3];
   size_t done = n & ~(size_t)31;
   for (const uint8_t *e = p + done; p < e; p += 32) {
-    a = xxh64_round(a, le64(p));
-    b = xxh64_round(b, le64(p + 8));
-    c = xxh64_round(c, le64(p + 16));
-    d = xxh64_round(d, le64(p + 24));
+    a = xxh64_round(a, lz_load_le64(p));
+    b = xxh64_round(b, lz_load_le64(p + 8));
+    c = xxh64_round(c, lz_load_le64(p + 16));
+    d = xxh64_round(d, lz_load_le64(p + 24));
   }
   acc[0] = a, acc[1] = b, acc[2] = c, acc[3] = d;
   return done;
 }
 
-static uint64_t xxh64_finish(const uint64_t acc[4], uint64_t seed,
-                             uint64_t total, const uint8_t *p, size_t n) {
-  uint64_t h = seed + P64_5;
-  if (total >= 32) {
-    h = rotl64(acc[0], 1) + rotl64(acc[1], 7) + rotl64(acc[2], 12) +
-        rotl64(acc[3], 18);
-    for (int i = 0; i < 4; i++) h = xxh64_merge(h, acc[i]);
-  }
-  h += total;
-  for (; n >= 8; p += 8, n -= 8)
-    h = rotl64(h ^ xxh64_round(0, le64(p)), 27) * P64_1 + P64_4;
-  if (n >= 4) {
-    h = rotl64(h ^ (uint64_t)le32(p) * P64_1, 23) * P64_2 + P64_3;
-    p += 4, n -= 4;
-  }
-  for (; n > 0; p++, n--) h = rotl64(h ^ *p * P64_5, 11) * P64_1;
-  h ^= h >> 33;
-  h *= P64_2;
-  h ^= h >> 29;
-  h *= P64_3;
-  h ^= h >> 32;
-  return h;
-}
-
-uint64_t lz_xxh64(uint64_t seed, const uint8_t *p, size_t n) {
-  uint64_t acc[4];
-  xxh64_seed(acc, seed);
-  size_t done = xxh64_stripes(acc, p, n);
-  return xxh64_finish(acc, seed, n, p + done, n - done);
-}
-
 void lz_xxh64_init(struct lz_xxh64 *h, uint64_t seed) {
   memset(h, 0, sizeof *h);
   h->seed = seed;
-  xxh64_seed(h->acc, seed);
+  h->acc[0] = seed + P64_1 + P64_2;
+  h->acc[1] = seed + P64_2;
+  h->acc[2] = seed;
+  h->acc[3] = seed - P64_1;
 }
 
 void lz_xxh64_update(struct lz_xxh64 *h, const uint8_t *p, size_t n) {
@@ -303,7 +256,29 @@ void lz_xxh64_update(struct lz_xxh64 *h, const uint8_t *p, size_t n) {
 }
 
 uint64_t lz_xxh64_digest(const struct lz_xxh64 *h) {
-  return xxh64_finish(h->acc, h->seed, h->total, h->buf, h->buffered);
+  const uint64_t *acc = h->acc;
+  const uint8_t *p = h->buf;
+  size_t n = h->buffered;
+  uint64_t r = h->seed + P64_5;
+  if (h->total >= 32) {
+    r = rotl64(acc[0], 1) + rotl64(acc[1], 7) + rotl64(acc[2], 12) +
+        rotl64(acc[3], 18);
+    for (int i = 0; i < 4; i++) r = xxh64_merge(r, acc[i]);
+  }
+  r += h->total;
+  for (; n >= 8; p += 8, n -= 8)
+    r = rotl64(r ^ xxh64_round(0, lz_load_le64(p)), 27) * P64_1 + P64_4;
+  if (n >= 4) {
+    r = rotl64(r ^ (uint64_t)lz_load_le32(p) * P64_1, 23) * P64_2 + P64_3;
+    p += 4, n -= 4;
+  }
+  for (; n > 0; p++, n--) r = rotl64(r ^ *p * P64_5, 11) * P64_1;
+  r ^= r >> 33;
+  r *= P64_2;
+  r ^= r >> 29;
+  r *= P64_3;
+  r ^= r >> 32;
+  return r;
 }
 
 /* The paths */

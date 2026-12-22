@@ -18,6 +18,9 @@ typedef uint32_t lz_adler32_fn(uint32_t adler, const uint8_t *p, size_t n);
 uint32_t lz_crc32_slice8(uint32_t r, const uint8_t *p, size_t n);
 uint32_t lz_crc32_bytes(uint32_t r, const uint8_t *p, size_t n);
 
+/* The modulus of Adler-32's two sums. */
+#define ADLER_MOD 65521u
+
 uint32_t lz_adler32_generic(uint32_t adler, const uint8_t *p, size_t n);
 
 /* The constants that fold a 16-byte vector over the message D bits after

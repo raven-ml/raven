@@ -922,8 +922,10 @@ CAMLprim value lz_xxh32_ba(value seed, value b) {
 }
 
 CAMLprim value lz_xxh64_ba(value seed, value b) {
-  uint64_t s = (uint64_t)Int64_val(seed);
-  return caml_copy_int64((int64_t)lz_xxh64(s, ba_data(b), ba_len(b)));
+  struct lz_xxh64 h;
+  lz_xxh64_init(&h, (uint64_t)Int64_val(seed));
+  lz_xxh64_update(&h, ba_data(b), ba_len(b));
+  return caml_copy_int64((int64_t)lz_xxh64_digest(&h));
 }
 
 /* Zstandard's encoders with match finders whose indices start at [first]
