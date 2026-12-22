@@ -58,3 +58,66 @@ let seed u =
   | Some name, [ x ] when name = reciprocal -> Some (Reciprocal, x)
   | Some name, [ x ] when name = reciprocal_sqrt -> Some (Reciprocal_sqrt, x)
   | _ -> None
+
+(* Memories of threads *)
+
+let is_in space u = Ops.is Op.Buffer u && Ops.addrspace u = Some space
+let is_shared = is_in Dtype.Local
+
+let bytes_of u =
+  Helpers.round_up (Shape.max_numel u * Dtype.itemsize (Ops.dtype u)) 16
+
+let bytes space lines =
+  List.filter (is_in space) lines
+  |> List.fold_left (fun bytes u -> bytes + bytes_of u) 0
+
+let shared_places sink =
+  let slot u = (Ops.param_arg_of u).slot in
+  let place at u = (at + bytes_of u, (slot u, at)) in
+  let buffers = List.filter is_shared (Ops.toposort ~calls:Skip sink) in
+  let placed = snd (List.fold_left_map place 0 buffers) in
+  fun u -> List.assoc (slot u) placed
+
+let frame (ctx : Isa.linear_ctx) =
+  if ctx.stack_size = 0 then []
+  else
+    [
+      Shape.placeholder ~slot:0 ~addrspace:Private [ ctx.stack_size ]
+        Dtype.Uint8;
+    ]
+
+(* Integers of 64 bits *)
+
+let narrower x =
+  match (Ops.op x, Ops.src x) with
+  | Op.Cast, [ y ]
+    when Dtype.is_int (Ops.dtype x)
+         && Dtype.is_int (Ops.dtype y)
+         && Dtype.itemsize (Ops.dtype y) <= 4 ->
+      Some y
+  | _ -> None
+
+let factors a b =
+  let of_sign is_signed =
+    let dt = if is_signed then Dtype.Int32 else Uint32 in
+    let factor x =
+      match (Selection.literal x, narrower x) with
+      | Some v, _ ->
+          let whole =
+            if is_signed then Int64.of_int32 (Int64.to_int32 v)
+            else Int64.logand v 0xffff_ffffL
+          in
+          if Int64.equal v whole then
+            Some (Ops.cconst dt (`Int (Bigint.of_int64 v)))
+          else None
+      | None, Some y
+        when Selection.signed (Ops.dtype y) = is_signed || Selection.fits 31 y
+        ->
+          Some y
+      | None, _ -> None
+    in
+    match (factor a, factor b) with
+    | Some a, Some b -> Some (is_signed, a, b)
+    | _ -> None
+  in
+  match of_sign true with Some _ as f -> f | None -> of_sign false

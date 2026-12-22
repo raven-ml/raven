@@ -50,3 +50,40 @@ val seeds : Renderer.seeds
 
 val seed : Ops.t -> (seed * Ops.t) option
 (** [seed u] is [Some (s, x)] iff [u] is what {!seeds} makes of [x] for [s]. *)
+
+(** {1:memories Memories of threads}
+
+    A workgroup's threads share one, and each has a frame of its own. A list
+    names what it takes of each by its buffers there. *)
+
+val is_shared : Ops.t -> bool
+(** [is_shared u] is [true] iff [u] is a buffer in the shared memory of a
+    workgroup. *)
+
+val shared_places : Ops.t -> Ops.t -> int
+(** [shared_places sink] is [place], such that the shared buffer [b] of the
+    kernel [sink] starts at the byte [place b] of its workgroup's memory, a
+    multiple of 16. *)
+
+val frame : Isa.linear_ctx -> Ops.t list
+(** [frame ctx] is the line that says how many bytes the frame of [ctx] has, a
+    buffer of them ([Dtype.Private]), or none if it has none. It is no
+    instruction. *)
+
+val bytes : Dtype.addr_space -> Ops.t list -> int
+(** [bytes space lines] is the bytes that the buffers in [space] among [lines]
+    take, each rounded up to a multiple of 16. *)
+
+(** {1:wide Integers of 64 bits}
+
+    What a machine whose registers have 32 bits asks of them. *)
+
+val narrower : Ops.t -> Ops.t option
+(** [narrower x] is the integer of 32 bits or fewer that [x], of 64, is a cast
+    of, if it is one. *)
+
+val factors : Ops.t -> Ops.t -> (bool * Ops.t * Ops.t) option
+(** [factors a b] is [Some (is_signed, a', b')] if [a'] and [b'], of 32 bits at
+    most, have the values of [a] and [b], read with a sign iff [is_signed]. The
+    product of [a] and [b] is then that of [a'] and [b'], extended to 32 bits
+    each by its own type. *)
