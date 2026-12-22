@@ -207,7 +207,10 @@
     ({!Rig_amd_abi.Code_object.type-kernel}). It makes the kernel's launch and
     grows the device's scratch memory to the kernel's private segment. It
     answers [No_memory n], having made nothing, if the GPU has no memory for the
-    [n] bytes of that scratch. It answers [Refused] for a kernel:
+    [n] bytes of that scratch. The scratch it replaces goes back once the
+    kernels that use it are done, at the next growth, a {!Rig.free_cache}, an
+    {!val-alloc} that finds no memory, or {!val-stop}. It answers [Refused] for
+    a kernel:
     - that reads an implicit argument that is a runtime's service ([Other] of
       {!Rig_amd_abi.Code_object.type-hidden});
     - that reads its dispatch packet, on a GPU of one die;
@@ -340,40 +343,38 @@ include Rig_edge.Driver
     [Rig.Buffer.submit_copy] then submits a box of that many rows that
     sub-windows do not copy in several submissions.
 
-    {!val-grow} then makes, of [Pinned] memory of the first power of two
-    from 4096 bytes that holds twice what the parts need and at most
-    [most_ring], a segment, with its plane of [Host_read] memory, or for
-    each ring they exceed a new queue of the path's on a new ring, with read
-    and write positions of its own at 0 ([queue] of {!type-path}). The next
-    [room] that needs them installs them once the device reached every
-    value submitted, and every [room] answers [RIG_LATER] until then, so
-    the device's work ends while other threads submit: later work goes to
-    the new queue, whose doorbell is another, and the replaced queue, which
-    read every packet, runs beside it until the next growth or {!val-stop}
-    destroys it ([retire] of {!type-path}) and gives back its ring. A growth
-    whose parts need more than a queue a growth made and no [room] installed
-    replaces that queue, which ran no work. It makes the new queue first
-    and then destroys the one it replaces. Where the path answers [Full]
-    for the new one, as over [Rig_amd_pci], it destroys the old one first
-    and makes the new one in its slot, so over [Rig_amd_pci] a path holds at
-    most two queues of a kind. Segments and rings never shrink.
-    {!val-grow} answers [Short n] if the path lacks [n] bytes of memory, or
-    another resource for a queue, having made nothing that stays and kept
-    what a growth handed, and raises {!Fault} if the path refuses a queue
-    for another reason. A copy in linear copies takes a packet for each
-    1 GiB of each row it moves (4 MiB on SDMA engines before 4.4.2 and on
-    5.0 and 5.1). The device does not run:
-    {ul
-    {- a copy of one byte or more on ["COMPUTE:0"];}
-    {- words on an AQL queue that are not whole packets;}
-    {- a launch whose parameters end before its kernel's explicit arguments
-       do ([explicit_size] of {!Rig_amd_abi.Code_object.type-kernel});}
-    {- a launch whose grid or group has an empty axis, whose groups have more
-       work-items than its kernel's [max_threads], or whose shared memory
-       exceeds the GPU's local data share less the kernel's group segment;}
-    {- on a GPU of several dies, a launch of [2{^32}] work-items or more
-       along an axis;}
-    {- a part with an [after] index not below its own.}}
+    {!val-grow} then makes, of [Pinned] memory of the first power of two from
+    4096 bytes that holds twice what the parts need and at most [most_ring], a
+    segment, with its plane of [Host_read] memory, or for each ring they exceed
+    a new queue of the path's on a new ring, with read and write positions of
+    its own at 0 ([queue] of {!type-path}). The next [room] that needs them
+    installs them once the device reached every value submitted, and every
+    [room] answers [RIG_LATER] until then, so the device's work ends while other
+    threads submit: later work goes to the new queue, whose doorbell is another,
+    and the replaced queue, which read every packet, runs beside it until the
+    next growth, a {!Rig.free_cache} or {!val-stop} destroys it ([retire] of
+    {!type-path}) and gives back its ring. A growth whose parts need more than a
+    queue a growth made and no [room] installed replaces that queue, which ran
+    no work. It makes the new queue first and then destroys the one it replaces.
+    Where the path answers [Full] for the new one, as over [Rig_amd_pci], it
+    destroys the old one first and makes the new one in its slot, so over
+    [Rig_amd_pci] a path holds at most two queues of a kind. Segments and rings
+    never shrink. {!val-grow} answers [Short n] if the path lacks [n] bytes of
+    memory, or another resource for a queue, having made nothing that stays and
+    kept what a growth handed, and raises {!Fault} if the path refuses a queue
+    for another reason. A copy in linear copies takes a packet for each 1 GiB of
+    each row it moves (4 MiB on SDMA engines before 4.4.2 and on 5.0 and 5.1).
+    The device does not run:
+    - a copy of one byte or more on ["COMPUTE:0"];
+    - words on an AQL queue that are not whole packets;
+    - a launch whose parameters end before its kernel's explicit arguments do
+      ([explicit_size] of {!Rig_amd_abi.Code_object.type-kernel});
+    - a launch whose grid or group has an empty axis, whose groups have more
+      work-items than its kernel's [max_threads], or whose shared memory exceeds
+      the GPU's local data share less the kernel's group segment;
+    - on a GPU of several dies, a launch of [2{^32}] work-items or more along an
+      axis;
+    - a part with an [after] index not below its own.
 
     On PM4 and SDMA rings, the queues read none of a submission's packets
     before all of them are placed, since [submit] moves the write position

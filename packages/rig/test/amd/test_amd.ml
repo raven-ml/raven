@@ -884,6 +884,45 @@ let scratch_launch () =
   let p = image ~of_:launch_code t in
   equal string ~msg:"out" (multiples 5 64) (scratch_stores t p)
 
+(* [binary] with [n] bytes of scratch per lane for each kernel that takes some:
+   the second word of its descriptor (llvm's AMDGPUUsage, Kernel Descriptor),
+   which the file holds at a multiple of 64 bytes. *)
+let with_scratch n { binary; co } =
+  let b = Bytes.of_string binary in
+  let taken =
+    (Option.get (Abi.Code_object.kernel co "scratch")).private_segment
+  in
+  for i = 0 to (Bytes.length b / 64) - 1 do
+    let at = (64 * i) + 4 in
+    if Bytes.get_int32_le b at = Int32.of_int taken then
+      Bytes.set_int32_le b at (Int32.of_int n)
+  done;
+  (taken, code_of (lazy (Bytes.to_string b)))
+
+(* A kernel that takes more scratch replaces the device's, which a retire gives
+   back once its work is done. *)
+let replaced_scratch () =
+  S.with_ @@ fun t ->
+  gfx1201_only t;
+  let held () =
+    match S.vram 0 with
+    | Some n -> n
+    | None -> skip ~reason:"KFD shows no count of this process's GPU memory" ()
+  in
+  let taken, larger = with_scratch 32768 (Lazy.force launch_code) in
+  let run of_ =
+    let p = image ~of_ t in
+    equal string ~msg:"out" (multiples 5 64) (scratch_stores t p);
+    p
+  in
+  let ps = [ run launch_code; run larger ] in
+  let before = held () in
+  A.retire t.g;
+  at_least int ~msg:"the GPU memory given back"
+    ~than:(Abi.Scratch.size (A.capability t.g).gpu taken)
+    (before - held ());
+  ignore (Sys.opaque_identity ps)
+
 (* [n] words of [t]'s compute queue that do nothing, [n] a multiple of 16:
    PM4 NOPs, or AQL packets of the vendor's format that each run an indirect
    buffer of one PM4 NOP, in a word of [t]'s memory the work holds. *)
@@ -1615,6 +1654,8 @@ let launching =
         launch_segments_hw;
       test "a launch of a kernel that takes scratch computes" scratch_launch;
       test "an AQL compute ring grows, its scratch kept" aql_growth;
+      test "a retire gives back the scratch a larger one replaced"
+        replaced_scratch;
       cases "a submission of launches of 8 KiB of arguments each runs whole"
         ~id:string_of_int [ 1; 128; 300; 1000 ] wide_launches;
       stateful ~count:18 ~steps:8 ~domains:2

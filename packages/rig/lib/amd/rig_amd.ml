@@ -675,16 +675,20 @@ let install st (r, retired) p v =
   st.installed <- p;
   st.pending <- None
 
+(* Gives back [m]: a free the path refuses loses the memory, which no caller can
+   act on. *)
+let give_back m = try free_mem m with Fault _ -> ()
+
 (* Frees the retired scratch the word passed, one at a time: each leaves the
    list before its free, so an exception leaves the rest for the next call. *)
-let rec retire self st =
+let rec free_retired self st =
   let word = read_word self in
   match List.find_opt (fun r -> word >= r.until) st.retired with
   | None -> ()
   | Some r ->
       st.retired <- List.filter (fun r' -> r' != r) st.retired;
-      free_mem r.buffer;
-      retire self st
+      give_back r.buffer;
+      free_retired self st
 
 (* Installs a published scratch the queue took, and frees the retired ones the
    word passed. *)
@@ -694,7 +698,7 @@ let settle_scratch self st =
       let taken = scratch_taken self in
       if taken > 0 then install st (retiring st) p taken
   | None -> ());
-  retire self st
+  free_retired self st
 
 (* [grow_scratch] under the device's guard, on a device not stopped. *)
 let grow_held self (ops : ops) (g : Abi.Gpu.t) ~aql st n =
@@ -740,7 +744,7 @@ let grow_held self (ops : ops) (g : Abi.Gpu.t) ~aql st n =
                 Served
             | Some (old, _) ->
                 st.pending <- pending;
-                free_mem old;
+                give_back old;
                 Served
             | None ->
                 st.pending <- pending;
@@ -751,6 +755,11 @@ let grow_scratch g n =
   match g.live with
   | None -> Stopped
   | Some l -> grow_held g.self l.ops g.gpu ~aql:g.aql l.scratch n
+
+(* Gives back the replaced scratch no work reads, unless [g] stopped. *)
+let settle g =
+  Lock.protect g.guard @@ fun () ->
+  match g.live with None -> () | Some l -> settle_scratch g.self l.scratch
 
 (* The capability's [scratch]: [g]'s scratch grown for [n] bytes per lane.
    Compiled code calls it outside rig's calls, so it runs guarded. *)
@@ -833,11 +842,14 @@ let alloc g (kind : Rig_edge.memory) n =
   let ops = (live g).ops in
   let place = match kind with Device -> Gpu | Pinned -> Host | Mapped -> Bar in
   if place = Bar && not g.mapped then None
-  else answer ops n (fun m -> ops.alloc m place n)
-
-(* Gives back [m]: a free the path refuses loses the memory, which no caller can
-   act on. *)
-let give_back m = try free_mem m with Fault _ -> ()
+  else
+    let make m = ops.alloc m place n in
+    match answer ops n make with
+    | Some _ as r -> r
+    | None ->
+        (* Replaced scratch may hold the room. *)
+        settle g;
+        answer ops n make
 
 (* Gives back each of [ms] after a failure, past an exception from a free, so
    that the cleanup goes on: the handler allocates nothing, and a free an
@@ -1680,7 +1692,7 @@ let kinds l = [| (l.compute :> [ `Pm4 | `Aql | `Sdma ]); `Sdma |]
    has gone, so that an exception leaves the rest for the next call or the
    stop, whose frees of memory gone already do nothing ([free_mem]). Its
    doorbell is cleared before its queue's retire, which none repeats. *)
-let rec retire ?(keep = []) g l =
+let rec retire_parts ?(keep = []) g l =
   let s, c, k, s', c', k' = growth_state g.self in
   let held = keep @ [ s; c; k; s'; c'; k' ] in
   match List.find_opt (fun p -> not (List.mem p.id held)) l.parts with
@@ -1691,7 +1703,7 @@ let rec retire ?(keep = []) g l =
       if bell <> 0 then l.ops.retire bell;
       List.iter give_back p.mems;
       l.parts <- List.filter (fun p' -> p' != p) l.parts;
-      retire ~keep g l
+      retire_parts ~keep g l
 
 (* New memory for a growth, of each of [sizes]' bytes at its place, listed in
    [l.parts] as one part named by the first before anything else may raise,
@@ -1785,7 +1797,7 @@ let make_queue l m =
 let grow g =
   Lock.protect g.growth @@ fun () ->
   let l = live g in
-  retire g l;
+  retire_parts g l;
   let segment, compute, copy = needed g.self in
   if segment = 0 && compute = 0 && copy = 0 then Rig_edge.Grown
   else
@@ -1814,7 +1826,7 @@ let grow g =
     in
     match memory with
     | Error n ->
-        retire g l;
+        retire_parts g l;
         Short n
     | Ok (s, queues) -> (
         let rec make full = function
@@ -1827,7 +1839,7 @@ let grow g =
         in
         match make [] queues with
         | Error n ->
-            retire g l;
+            retire_parts g l;
             Short n
         | Ok full ->
             List.iter (fun m -> unhand g.self m.q) queues;
@@ -1835,7 +1847,7 @@ let grow g =
               List.map (fun m -> m.part.id) queues
               @ Option.to_list (Option.map (fun (p, _) -> p.id) s)
             in
-            retire ~keep g l;
+            retire_parts ~keep g l;
             let again m =
               match make_queue l m with
               | Ok () -> ()
@@ -1867,8 +1879,9 @@ let grow g =
             then raise (Fault "no host memory for a growth's record");
             Grown)
 
-(* What a growth replaced goes back at the next growth. *)
-let retire _ = ()
+let retire g =
+  settle g;
+  Lock.protect g.growth (fun () -> retire_parts g (live g))
 
 (* Stop *)
 
