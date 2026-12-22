@@ -49,6 +49,8 @@ val of_string : string -> (t, string) result
     - a relocation is of another type than the three this module reads;
     - an attribute of a [.nv.info] section it reads runs past the section's
       end, or one of the three attributes holds less than its 8 bytes;
+    - a [.nv.constantI] section of the image is of a bank [I] over [31], which
+      no instruction names;
     - a relocation's symbol is not in the image, or the bytes it patches lie
       past the end of the laid-out sections or, for an [SHT_REL]
       relocation, past the end of their section. *)
@@ -69,7 +71,7 @@ val kernels : t -> string list
     sections. *)
 
 type bank = {
-  index : int;  (** The bank's index, from [0]. *)
+  index : int;  (** The bank's index, from [0] to [31]. *)
   offset : int;  (** The offset of its contents. *)
   bytes : int;  (** Its size. *)
 }

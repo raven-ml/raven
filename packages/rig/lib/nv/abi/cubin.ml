@@ -113,8 +113,8 @@ let after ~prefix name =
   if String.starts_with ~prefix name then String.length prefix else -1
 
 (* An .nv.info section with an attribute that runs past its end, or with one the
-   reader reads whose data is too short, which [of_string] returns as its
-   error. *)
+   reader reads whose data is too short, or a constant bank no kernel names,
+   which [of_string] returns as its error. *)
 exception Malformed of string
 
 (* The attributes the reader reads hold a symbol's index and a 32-bit value
@@ -183,11 +183,20 @@ let bank_of name =
       if i < n && name.[i] >= '0' && name.[i] <= '9' then digits (i + 1) else i
     in
     let stop = digits start in
-    match int_of_string_opt (String.sub name start (stop - start)) with
-    | None -> None
-    | Some i when stop = n -> Some (i, -1)
-    | Some i when name.[stop] = '.' -> Some (i, stop + 1)
-    | Some _ -> None
+    (* A number too long for an int is past every bank. *)
+    let index =
+      Option.value ~default:max_int
+        (int_of_string_opt (String.sub name start (stop - start)))
+    in
+    if stop = start then None
+    else if stop = n then Some (index, -1)
+    else if name.[stop] = '.' then Some (index, stop + 1)
+    else None
+
+(* The highest constant bank an instruction names, in 5 bits (NAK's
+   sm70_encode.rs, set_src_cb). A bank without an owner joins every kernel's
+   list, so the bound also keeps each short. *)
+let max_bank = 31
 
 (* [banks] with [b], in place of the bank of its index if there is one. *)
 let set_bank banks b =
@@ -277,6 +286,10 @@ let read_kernels (o : Rig_elf.t) names =
     | _ when code_at >= 0 -> ()
     | _ when shared_at >= 0 ->
         at name shared_at (fun r -> { r with shared_bytes = s.size })
+    | Some _, Some (index, _) when index > max_bank ->
+        raise_notrace
+          (Malformed
+             (strf "section %S holds a constant bank past %d" name max_bank))
     | Some offset, Some (index, owner) ->
         let b = { index; offset; bytes = s.size } in
         let add r = { r with banks = set_bank r.banks b } in

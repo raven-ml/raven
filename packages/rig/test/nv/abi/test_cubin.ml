@@ -642,6 +642,24 @@ let kernels =
             (Cubin.kernel c "k10");
           equal ~msg:"a code section outside the image" (option kernel) None
             (Cubin.kernel c "dead"));
+      cases "a constant bank past the 32 an instruction names is refused"
+        ~id:(fun (n, _) -> n)
+        [
+          (".nv.constant31", true);
+          (".nv.constant31.k", true);
+          (".nv.constant32", false);
+          (".nv.constant32.k", false);
+          (".nv.constant99999999999999999999", false);
+        ]
+        (fun (name, reads) ->
+          let obj = write [ code "k" 16; section ~align:4 name "BANK" ] in
+          if reads then
+            let k = require_some (Cubin.kernel (read obj) "k") in
+            equal (list int) [ 31 ]
+              (List.map (fun (b : Cubin.bank) -> b.index) k.banks)
+          else
+            contains ~sub:"constant bank past 31"
+              (require_error ~pp:pp_cubin (Cubin.of_string obj)));
       cases
         "a truncated .nv.info attribute, or one the reader reads cut short, is \
          refused"
