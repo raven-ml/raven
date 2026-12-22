@@ -46,29 +46,36 @@ type t = {
   layouts : (module Defs.RELEASE);  (** The layouts of the driver's release. *)
   release : int;  (** The release's number, such as [615]. *)
 }
-(** The type for the process's client of the RM. *)
+(** The type for a process's client of the RM. *)
 
-val client : dev:string -> (t, string) result
-(** [client ~dev] is the process's client of the RM, opened at its first call
-    from the control file in the directory [dev]. Later calls return it
-    whatever their [dev], since a process has one client of the machine's
-    kernel driver. A child of [fork] makes its own at its first call, from a
-    control file it opens, and leaves its parent's as it is. It is [Error] if
-    the kernel driver's release is none of {!Defs.releases}. *)
+type process
+(** The type for what a process holds of NVIDIA's kernel driver: its client and
+    its unified memory, and the lock their makes take. *)
+
+val process : process option -> process
+(** [process parent] is a process that holds neither, a child of [fork] of
+    [parent] if there is one: its address space then holds a copy of the
+    parent's reservation ({!unified}). It leaves [parent] as it is and takes no
+    lock of its. *)
+
+val client : process -> dev:string -> (t, string) result
+(** [client o ~dev] is [o]'s client of the RM, opened at its first call from the
+    control file in the directory [dev]. Later calls return it whatever their
+    [dev], since a process has one client of the machine's kernel driver. It is
+    [Error] if the kernel driver's release is none of {!Defs.releases}. *)
 
 type unified = {
   uvm : int;  (** [/dev/nvidia-uvm]. *)
   low : Va.t;  (** The GPU's addresses of memory the host maps too. *)
 }
-(** The type for the process's unified memory. *)
+(** The type for a process's unified memory. *)
 
-val unified : t -> dev:string -> (unified, string) result
-(** [unified c ~dev] is the process's unified memory, opened at its first call
-    from the files in the directory [dev]: the unified memory driver, tied to
-    the process's address space, and the GPU's addresses of memory the host
-    maps too, reserved in the process from 384 GiB to [2{^40}]. Later calls
-    return it, and a child of [fork] makes its own, as {!client} does: its
-    reservation replaces the child's copy of its parent's. *)
+val unified : process -> t -> dev:string -> (unified, string) result
+(** [unified o c ~dev] is [o]'s unified memory, opened at its first call from
+    the files in the directory [dev]: the unified memory driver, tied to the
+    process's address space, and the GPU's addresses of memory the host maps
+    too, reserved in the process from 384 GiB to [2{^40}]. Later calls return
+    it. A child of [fork]'s reservation replaces its copy of its parent's. *)
 
 val handle : unit -> int
 (** [handle ()] is a handle for an object the process names itself, one no

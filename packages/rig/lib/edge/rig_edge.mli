@@ -526,6 +526,11 @@ type grown =
     between, and must give it back first in both the return and the raise,
     as [Mutex.protect] does.
 
+    A child of [fork] runs one thread, and a lock that another thread of its
+    parent held at the fork stays held in it. A driver's [make] must therefore
+    wait for no lock of its parent's in such a child: it takes locks of the
+    child's own, or returns [Error] before it takes any.
+
     rig calls the driver's functions but {!Driver.locate} and {!Driver.peer}
     with the calling thread's signals blocked,
     all but those a fault raises ([rig_mask] in [rig_edge.h]), and gives the

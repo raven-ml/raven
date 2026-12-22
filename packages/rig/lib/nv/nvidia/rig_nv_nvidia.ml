@@ -3,13 +3,13 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Any domain may call any function. A GPU's objects are made once, under
-   [gpus_lock], and kept for the process, its registered channels and whether a
-   device of it is open under the same lock; the users of every range are kept
-   under [ranges_lock]. Both, and the RM's client lock, are [Rig_nv.Lock]s,
-   none taken while another is held; the GPUs' addresses ([Va]) take none.
-   An open checks the locks its thread holds as it starts, before it takes
-   any.
+(* Any domain may call any function. What a process holds of the kernel driver
+   is one record ([process]) with its locks in it. A GPU's objects are made
+   once, under [gpus_lock], and kept for the process, its registered channels
+   under the same lock; the users of every range are kept under [ranges_lock].
+   Both, and the RM's client lock, are [Rig_nv.Lock]s, none taken while another
+   is held; the GPUs' addresses ([Va]) take none. An open checks the locks its
+   thread holds as it starts, before it takes any.
 
    References:
    - NVIDIA's open-gpu-kernel-modules, releases 570.144, 580, 610, 615 and 620:
@@ -59,7 +59,36 @@ let bits = Rm.bits
 
 (* GPUs *)
 
-type gpu = {
+(* A GPU's first objects, which its usage reads through and an open builds on:
+   its device file, registered with the client's control file, and the RM's
+   device and subdevice of the GPU. Made at the GPU's first use and kept for the
+   process. *)
+type base = { path : string; device : int; subdevice : int }
+
+(* What the process [pid] holds of the kernel driver. A child of fork makes a
+   record of its own ([mine]), since the driver refuses it its parent's client,
+   and leaves its parent's alone: a thread of its parent's may have held one of
+   its locks at the fork.
+
+   A pid names a process only while it lives, so in a fork tree whose pids wrap,
+   a descendant given the pid of an ancestor that made a record takes it as its
+   own, and the driver refuses it; rig's PCI paths key their state by pid the
+   same way. *)
+type process = {
+  pid : int;
+  rm : Rm.process;
+  gpus_lock : Rig_nv.Lock.t;
+  ranges_lock : Rig_nv.Lock.t;
+  mutable bases : (string * base) list; (* by bus address *)
+  mutable gpus : gpu list; (* the GPUs made *)
+  mutable refusals : (int * int) list; [@atomic]
+      (* the pairs of GPUs, by number, that refused each other peer access, both
+         ways, for the life of the process: one value, stored with one store as
+         a GPU joins [gpus], and read under no lock *)
+}
+
+and gpu = {
+  process : process; (* that made it *)
   c : Rm.t;
   u : Rm.unified;
   root : string; (* the machine's root *)
@@ -161,15 +190,30 @@ and uvm_free = {
 external reraise : exn -> 'a = "%reraise"
 
 let key : mem Type.Id.t = Type.Id.make ()
-let gpus_lock = Rig_nv.Lock.create ()
 
-(* The pairs of GPUs, by number, that refused each other peer access, both
-   ways, for the life of the process, by process as [gpus]: one value, so
-   that a GPU's refusals are stored with one store as it joins [gpus]. *)
-let peer_refusals : (int * (int * int)) list Atomic.t = Atomic.make []
+(* The record of the last process to ask for its own. *)
+let current : process option Atomic.t = Atomic.make None
 
-(* Whether GPU [i] refused GPU [j] peer access in this process. *)
-let refuses i j = List.mem (Unix.getpid (), (i, j)) (Atomic.get peer_refusals)
+let rec mine () =
+  let pid = Unix.getpid () in
+  match Atomic.get current with
+  | Some p when p.pid = pid -> p
+  | parent ->
+      let p =
+        {
+          pid;
+          rm = Rm.process (Option.map (fun p -> p.rm) parent);
+          gpus_lock = Rig_nv.Lock.create ();
+          ranges_lock = Rig_nv.Lock.create ();
+          bases = [];
+          gpus = [];
+          refusals = [];
+        }
+      in
+      if Atomic.compare_and_set current parent (Some p) then p else mine ()
+
+(* Whether [g] and GPU [j] refused each other peer access. *)
+let refuses g j = List.mem (g.index, j) g.process.refusals
 
 (* [f] over a file of [g]'s the RM maps memory through: each mapping has its
    own, as the driver keeps one mapping context per file. [Ok None] if the
@@ -668,8 +712,6 @@ let alloc g (kind : Rig_nv.place) n =
   | Gpu -> alloc_video g ~cpu:false n
   | Bar -> alloc_video g ~cpu:true n
 
-let ranges_lock = Rig_nv.Lock.create ()
-
 (* Counts the view [v] of [g] over [r], mapping [r] for [g] first if [g] has
    none: whether [g] maps it. Under [ranges_lock]. A new GPU's mapping joins
    [r.users] uncounted before the call, and [v] takes it before the count. *)
@@ -718,17 +760,17 @@ let map_peer g (m : mem Rig_nv.memory) :
     mem Rig_nv.memory option Rig_edge.mapping =
   let viewed = m.data in
   let refused =
-    match viewed.video with Some u -> refuses g.index u | None -> false
+    match viewed.video with Some u -> refuses g u | None -> false
   in
   if refused then Never
   else
     let v = { viewed with user = viewed.user } in
     let view = Rig_edge.Maps (Some (memory v)) in
-    Rig_nv.Lock.protect ranges_lock @@ fun () ->
+    Rig_nv.Lock.protect g.process.ranges_lock @@ fun () ->
     if take g viewed.range v then view else No_room
 
-let free _ (m : mem Rig_nv.memory) =
-  Rig_nv.Lock.protect ranges_lock m.data.user.release
+let free g (m : mem Rig_nv.memory) =
+  Rig_nv.Lock.protect g.process.ranges_lock m.data.user.release
 
 (* Another function's DMA
 
@@ -807,7 +849,7 @@ let register g ch =
       Va.free g.u.low base channel_range;
       e
   | Ok () ->
-      Rig_nv.Lock.protect gpus_lock (fun () ->
+      Rig_nv.Lock.protect g.process.gpus_lock (fun () ->
           g.channels <- (ch, base) :: g.channels);
       Ok ()
 
@@ -830,7 +872,7 @@ let unregister g ch =
       "unregistering a GPU channel"
   in
   let free =
-    Rig_nv.Lock.protect gpus_lock @@ fun () ->
+    Rig_nv.Lock.protect g.process.gpus_lock @@ fun () ->
     let gone, kept = List.partition (fun (c, _) -> c = ch) g.channels in
     let left = gone @ g.left in
     g.channels <- kept;
@@ -955,12 +997,8 @@ let enabled_sms c subdevice =
   let n = get p G.num_sm in
   Ok (if n > 0 then Some n else None)
 
-(* The GPUs made, by process and bus address, under [gpus_lock]: a child of
-   fork makes its own, with its own client ([Rm.client]). *)
-let gpus : ((int * string) * gpu) list ref = ref []
-
-(* Enables peer access between [g] and each of [others], the GPUs opened
-   before it: the numbers of those that refuse it. *)
+(* Enables peer access between [g] and each of [others], the GPUs opened before
+   it: the numbers of those that refuse it. *)
 let refused_by g others =
   List.filter_map
     (fun g' ->
@@ -976,15 +1014,7 @@ let refused_by g others =
       | Error _ -> Some g'.index)
     others
 
-(* A GPU's first objects, which its usage reads through and an open builds on:
-   its device file, registered with the client's control file, and the RM's
-   device and subdevice of the GPU. Made at the GPU's first use and kept for
-   the process, by process and bus address, as [gpus], under [gpus_lock]. *)
-type base = { path : string; device : int; subdevice : int }
-
-let bases : ((int * string) * base) list ref = ref []
-
-let make_base c ~dev ~pid bus =
+let make_base o c ~dev bus =
   Rm.undoing @@ fun taken ->
   let rm = Rm.rm c in
   let* cards = cards c in
@@ -1017,28 +1047,27 @@ let make_base c ~dev ~pid bus =
          (Some (params D.Nv2080_alloc.sizeof)))
   in
   let b = { path; device; subdevice } in
-  Ok (b, ((pid, bus), b) :: !bases)
+  Ok (b, (bus, b) :: o.bases)
 
-(* GPU [bus]'s base, under [gpus_lock]. *)
-let base c ~dev bus =
-  let pid = Unix.getpid () in
-  match List.assoc_opt (pid, bus) !bases with
+(* GPU [bus]'s base, under [o]'s [gpus_lock]. *)
+let base o c ~dev bus =
+  match List.assoc_opt bus o.bases with
   | Some b -> Ok b
   | None -> (
-      match make_base c ~dev ~pid bus with
+      match make_base o c ~dev bus with
       | Error _ as e -> e
       | Ok (b, bases') ->
-          bases := bases';
+          o.bases <- bases';
           Ok b)
 
-(* GPU [bus]'s objects, made at its first open and kept for the process,
-   under [gpus_lock], with the values [gpus] and [peer_refusals] take as it
-   joins them: the refusals of [others], the GPUs opened before it. A failed
-   open, and one an exception ends, gives back what it took, last first. *)
-let make_gpu c um ~dev ~index ~others ~pid bus =
+(* GPU [bus]'s objects, made at its first open and kept for the process, under
+   [o]'s [gpus_lock], with the values its [gpus] and [refusals] take as it joins
+   them: the refusals of the GPUs opened before it. A failed open, and one an
+   exception ends, gives back what it took, last first. *)
+let make_gpu o c um ~dev ~index bus =
   Rm.undoing @@ fun taken ->
   let rm = Rm.rm c in
-  let* { path; device; subdevice } = base c ~dev bus in
+  let* { path; device; subdevice } = base o c ~dev bus in
   let alloc ~parent cls f size =
     let p = params size in
     f p;
@@ -1103,6 +1132,7 @@ let make_gpu c um ~dev ~index ~others ~pid bus =
   taken (fun () -> Va.free um.Rm.low doorbell usermode_bytes);
   let g =
     {
+      process = o;
       c;
       u = um;
       root = Filename.dirname dev;
@@ -1183,32 +1213,25 @@ let make_gpu c um ~dev ~index ~others ~pid bus =
     | Some m -> { g with flush = Some m.Rig_nv.address }
     | None -> g
   in
-  let refused = refused_by g others in
+  let refused = refused_by g o.gpus in
   let pairs =
-    List.concat_map (fun i -> [ (pid, (index, i)); (pid, (i, index)) ]) refused
-    @ Atomic.get peer_refusals
+    List.concat_map (fun i -> [ (index, i); (i, index) ]) refused @ o.refusals
   in
-  Ok (g, ((pid, bus), g) :: !gpus, pairs)
+  Ok (g, g :: o.gpus, pairs)
 
-let gpu c u ~dev ~index bus =
-  Rig_nv.Lock.protect gpus_lock @@ fun () ->
-  let pid = Unix.getpid () in
-  match List.assoc_opt (pid, bus) !gpus with
+let gpu o c u ~dev ~index bus =
+  Rig_nv.Lock.protect o.gpus_lock @@ fun () ->
+  match List.find_opt (fun g -> g.bus = bus) o.gpus with
   | Some g -> Ok g
-  | None ->
-      let others =
-        List.filter_map
-          (fun ((p, _), g) -> if p = pid then Some g else None)
-          !gpus
-      in
+  | None -> (
       (* What the GPU joins is made inside the make, whose handler gives the
          GPU back, and nothing allocates from its return to the stores. *)
-      match make_gpu c u ~dev ~index ~others ~pid bus with
+      match make_gpu o c u ~dev ~index bus with
       | Error _ as e -> e
       | Ok (g, gpus', pairs) ->
-          gpus := gpus';
-          Atomic.set peer_refusals pairs;
-          Ok g
+          o.gpus <- gpus';
+          o.refusals <- pairs;
+          Ok g)
 
 (* Of the RM's heap, whose size is the budget, the bytes free: HEAP_FREE,
    "the available amount of video memory", out of HEAP_SIZE, "the total ram
@@ -1238,7 +1261,7 @@ let path g =
     alloc = alloc g;
     map_host = Some (map_host g);
     index = g.index;
-    reaches = (fun i -> not (refuses g.index i));
+    reaches = (fun i -> not (refuses g i));
     map_peer = map_peer g;
     free = free g;
     bus = Some g.bus;
@@ -1286,9 +1309,10 @@ let nth_bus ~root i =
 let nth_gpu ~root i =
   let* bus = nth_bus ~root i in
   let dev = Filename.concat root "dev" in
-  let* c = Rm.client ~dev in
-  let* u = Rm.unified c ~dev in
-  gpu c u ~dev ~index:i bus
+  let o = mine () in
+  let* c = Rm.client o.rm ~dev in
+  let* u = Rm.unified o.rm c ~dev in
+  gpu o c u ~dev ~index:i bus
 
 let open_ ?(wrap = Fun.id) ~root ~word i =
   Rig_nv.Lock.guarded "Rig_nv_nvidia.gpu" @@ fun () ->
@@ -1408,7 +1432,8 @@ let usage ~window i =
     Error (bus ^ " is not active: the kernel may have suspended it")
   else
     let dev = Filename.concat root "dev" in
-    let* c = Rm.client ~dev in
-    let* b = Rig_nv.Lock.protect gpus_lock (fun () -> base c ~dev bus) in
+    let o = mine () in
+    let* c = Rm.client o.rm ~dev in
+    let* b = Rig_nv.Lock.protect o.gpus_lock (fun () -> base o c ~dev bus) in
     let* busy = busy c b.subdevice ~window in
     Ok { busy }
