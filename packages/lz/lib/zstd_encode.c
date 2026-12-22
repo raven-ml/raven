@@ -38,7 +38,7 @@
 #define CUT_SPANS (LZ_ZSTD_BLOCK_MAX / CUT_SPAN)
 #define XLG_TAB 4097
 
-/* How each class of strategies cuts: spans of [CUT_SPAN << shift] bytes,
+/* How each strategy cuts: spans of [CUT_SPAN << shift] bytes,
    counts of one byte in [step], read eight neighbouring bytes at a time,
    and a cut kept when the counts say it saves [gain] bytes, plus [noise]
    half-bits a byte value present: the gain that the sampling alone
@@ -50,11 +50,10 @@ struct cut_rule {
   unsigned shift, step, gain, noise;
 };
 
-static const struct cut_rule cut_rules[4] = {
-    {1, 512, 2400, 2}, /* fast */
-    {0, 128, 1200, 2}, /* double fast */
-    {0, 8, 1200, 4},   /* greedy, lazy */
-    {0, 8, 300, 4},    /* lazy2 */
+static const struct cut_rule cut_rules[] = {
+    [ZE_FAST] = {1, 512, 2400, 2}, [ZE_DFAST] = {0, 128, 1200, 2},
+    [ZE_GREEDY] = {0, 8, 1200, 4}, [ZE_LAZY] = {0, 8, 1200, 4},
+    [ZE_LAZY2] = {0, 8, 300, 4},
 };
 
 /* The index a block may not end past, so that positions keep below 2^31:
@@ -106,16 +105,14 @@ static const struct ze_params levels[3][12] = {
      {14, 15, 14, 4, 4, 24, ZE_LAZY2}},
 };
 
-
 struct ze_work {
-  /* The frame: its parameters once its first block is cut, whether it
-     ended, the input taken and hashed, the bytes its blocks saved, the
-     repeat offsets, the current entropy tables and the index no block
+  /* The frame, while [open]: its parameters, [fixed] once its first block
+     is cut, the hash of its input, the bytes its blocks saved, the repeat
+     offsets, the current entropy tables and the index no block
      ends past. */
-  struct ze_params p;
+  bool open;
   bool fixed;
-  bool done;
-  uint64_t taken;
+  struct ze_params p;
   int64_t saved;
   uint32_t rep[2];
   int cur;
@@ -240,10 +237,15 @@ static void put(struct sink *o, const void *s, size_t n) {
   o->p += n;
 }
 
+/* A block's header (section 3.1.1.2). */
+static uint32_t block_header(bool last, unsigned type, size_t size) {
+  return (uint32_t)last | (type << 1) | ((uint32_t)size << 3);
+}
+
 static void put_block_header(struct sink *o, bool last, unsigned type,
                              size_t size) {
   uint8_t h[3];
-  ze_wr24(h, (uint32_t)last | (type << 1) | ((uint32_t)size << 3));
+  ze_wr24(h, block_header(last, type, size));
   put(o, h, 3);
 }
 
@@ -297,29 +299,42 @@ static uint64_t xlg_of(const struct ze_work *w, uint32_t x) {
   return x < XLG_TAB ? w->xlg[x] : xlg(x);
 }
 
+/* [present w end sym] sets [sym] to the byte values that spans [0, end)
+   hold, and is their number. */
+static unsigned present(const struct ze_work *w, unsigned end,
+                        uint8_t sym[256]) {
+  unsigned ns = 0;
+  for (unsigned v = 0; v < 256; v++)
+    if (w->cum[end][v]) sym[ns++] = (uint8_t)v;
+  return ns;
+}
+
+/* [cost w a b m sym ns] is the bits, in 1/256, that the entropy of spans
+   [a, b) gives their counts, [m] a span: n log2 n for their number less
+   x log2 x for each value's, the values being among the [ns] of [sym]. */
+static int64_t cost(const struct ze_work *w, unsigned a, unsigned b,
+                    uint32_t m, const uint8_t *sym, unsigned ns) {
+  const uint16_t *lo = w->cum[a], *hi = w->cum[b];
+  uint64_t f = 0;
+  for (unsigned i = 0; i < ns; i++)
+    f += xlg_of(w, (uint32_t)(hi[sym[i]] - lo[sym[i]]));
+  return (int64_t)xlg_of(w, (b - a) * m) - (int64_t)f;
+}
+
 /* [split w end m pre gain kinds] is the span, from 1 to [end - 1], at
    which a cut of spans [0, end) saves the most, by the counts' entropy,
    with [*gain] what it saves in 1/256 bits; 0 if no cut saves anything.
-   [m] is the counts a span holds, [pre c] the cost of spans [0, c),
-   [*kinds] the byte values present. */
+   [pre c] is the [cost] of spans [0, c), and [*kinds] is set to the number
+   of byte values present. */
 static unsigned split(const struct ze_work *w, unsigned end, uint32_t m,
                       const int64_t *pre, int64_t *gain, unsigned *kinds) {
-  const uint16_t *tot = w->cum[end];
   uint8_t sym[256];
-  unsigned ns = 0;
-  for (unsigned v = 0; v < 256; v++)
-    if (tot[v]) sym[ns++] = (uint8_t)v;
-  *kinds = ns;
+  unsigned ns = *kinds = present(w, end, sym);
 
   int64_t best = 0;
   unsigned at = 0;
   for (unsigned c = 1; c < end; c++) {
-    const uint16_t *p = w->cum[c];
-    uint64_t f = 0;
-    for (unsigned i = 0; i < ns; i++)
-      f += xlg_of(w, (uint32_t)(tot[sym[i]] - p[sym[i]]));
-    int64_t rest = (int64_t)xlg_of(w, (end - c) * m) - (int64_t)f;
-    int64_t g = pre[end] - pre[c] - rest;
+    int64_t g = pre[end] - pre[c] - cost(w, c, end, m, sym, ns);
     if (g > best) {
       best = g;
       at = c;
@@ -348,9 +363,7 @@ static size_t cut(struct ze_work *w, const uint8_t *src, size_t left) {
     w->xlg_ready = true;
   }
 
-  int s = w->p.strat;
-  const struct cut_rule *r =
-      &cut_rules[s <= ZE_FAST ? 0 : s <= ZE_DFAST ? 1 : s <= ZE_LAZY ? 2 : 3];
+  const struct cut_rule *r = &cut_rules[w->p.strat];
   size_t span = (size_t)CUT_SPAN << r->shift;
   unsigned spans = CUT_SPANS >> r->shift;
   memset(w->cum[0], 0, sizeof w->cum[0]);
@@ -364,22 +377,11 @@ static size_t cut(struct ze_work *w, const uint8_t *src, size_t left) {
     }
   }
 
-  /* The cost of each prefix of n counts: 256 n log2 n less each value's
-     [xlg]. */
   uint32_t m = (uint32_t)(span / r->step);
-  const uint16_t *tot = w->cum[spans];
   uint8_t sym[256];
-  unsigned ns = 0;
-  for (unsigned v = 0; v < 256; v++)
-    if (tot[v]) sym[ns++] = (uint8_t)v;
+  unsigned ns = present(w, spans, sym);
   int64_t pre[CUT_SPANS + 1];
-  pre[0] = 0;
-  for (unsigned c = 1; c <= spans; c++) {
-    const uint16_t *p = w->cum[c];
-    uint64_t f = 0;
-    for (unsigned i = 0; i < ns; i++) f += xlg_of(w, p[sym[i]]);
-    pre[c] = (int64_t)xlg_of(w, c * m) - (int64_t)f;
-  }
+  for (unsigned c = 1; c <= spans; c++) pre[c] = cost(w, 0, c, m, sym, ns);
 
   /* The block ends at the first change: the best cut of the window, then
      the best of what precedes it, while a cut pays. What follows is
@@ -396,7 +398,6 @@ static size_t cut(struct ze_work *w, const uint8_t *src, size_t left) {
   }
   return end * span;
 }
-
 
 /* Blocks */
 
@@ -422,19 +423,15 @@ static void block(struct ze_work *w, const uint8_t *src, size_t n, bool last,
     size_t c = ze_body(body, n, ss, prev, next, w->dflt, w->p.strat);
     if (c && c < n - ((n >> 6) + 2)) {
       if (c < RLE_MAX && ze_all_equal(src, n)) {
-        uint8_t h[4];
-        ze_wr24(h, (uint32_t)last | (BLOCK_RLE << 1) | ((uint32_t)n << 3));
-        h[3] = src[0];
-        put(o, h, 4);
+        put_block_header(o, last, BLOCK_RLE, n);
+        put(o, src, 1);
         written = 4;
       } else {
-        uint8_t *h = body - 3;
-        ze_wr24(h, (uint32_t)last | (BLOCK_COMPRESSED << 1) |
-                       ((uint32_t)c << 3));
+        ze_wr24(body - 3, block_header(last, BLOCK_COMPRESSED, c));
         if (direct)
           o->p += c + 3;
         else
-          put(o, h, c + 3);
+          put(o, body - 3, c + 3);
         written = c + 3;
         w->cur ^= 1;
         w->rep[0] = rep[0];
@@ -464,9 +461,8 @@ static struct ze_work *work(struct lz_zstd_enc *st) {
 }
 
 static void begin(struct ze_work *w) {
+  w->open = true;
   w->fixed = false;
-  w->done = false;
-  w->taken = 0;
   w->next = w->hi = 0;
   lz_xxh64_init(&w->xxh, 0);
 }
@@ -543,14 +539,13 @@ static bool hold(struct ze_work *w, const uint8_t *s, size_t n,
    [last] the rest and the frame's end. */
 static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
                            struct lz_io *io, bool last, struct lz_error *err) {
-  if (w->done) begin(w);
+  if (!w->open) begin(w);
   size_t n = io->src_len < LZ_ZSTD_ENC_QUOTA ? io->src_len : LZ_ZSTD_ENC_QUOTA;
   bool fin = last && n == io->src_len;
   struct sink o = {io->dst, io->dst + io->dst_cap, false};
 
   if (!hold(w, io->src, n, io->work)) return nomem(err);
   lz_xxh64_update(&w->xxh, io->src, n);
-  w->taken += n;
   io->consumed = n;
 
   /* The input in no block, reported before the blocks this step writes
@@ -562,7 +557,9 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
     left = w->hi - w->next;
     if (!fin && left <= LZ_ZSTD_BLOCK_MAX) break;
     if (!w->fixed) {
-      if (!fix(w, st->level, fin && w->taken <= LZ_ZSTD_BLOCK_MAX, w->taken))
+      /* All the input so far is in no block; it is the frame's when it is
+         at most a block, which only [fin] cuts. */
+      if (!fix(w, st->level, left <= LZ_ZSTD_BLOCK_MAX, left))
         return nomem(err);
       if (!hold(w, io->src, 0, io->work)) return nomem(err);
       ze_match_start(&w->ms, w->buf);
@@ -580,7 +577,7 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
   }
   if (fin) {
     put_checksum(&o, w);
-    w->done = true;
+    w->open = false;
   }
   io->produced = (size_t)(o.p - io->dst);
   return fin ? LZ_DONE : LZ_NEED_INPUT;
@@ -606,12 +603,9 @@ void lz_zstd_enc_free(struct lz_zstd_enc *st) {
 
 enum lz_status lz_zstd_encode(struct lz_zstd_enc *st, struct lz_io *io,
                               bool last, struct lz_error *err) {
-  bool fresh = st->w == NULL;
   struct ze_work *w = work(st);
   if (!w) return nomem(err);
-  if (fresh) begin(w);
-  if (!st->stream) return whole(st, w, io, err);
-  return step(st, w, io, last, err);
+  return st->stream ? step(st, w, io, last, err) : whole(st, w, io, err);
 }
 
 /* Each block costs at most 3 bytes over its input, and blocks are cut at
