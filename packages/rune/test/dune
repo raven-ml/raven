@@ -112,7 +112,10 @@
  (deps support/agent.exe)
  (libraries nx nx_array rig rig_remote_job rune rune_support tolk windtrap))
 
-; Opens this machine's first GPU, so it holds the lock GPU tests share.
+; Opens this machine's first GPU, so it holds the lock GPU tests share. A test
+; spends its time tracing, scheduling and checking on one core and compiling
+; kernels on the others: three run at once, in processes that together held at
+; most 2.4 GiB of an NVIDIA GPU. The lock holds back no other checkout's tests.
 
 (test
  (package rune)
@@ -132,7 +135,12 @@
   rune_support
   tolk
   tolk.engine
-  windtrap))
+  windtrap)
+ (action
+  (setenv
+   WINDTRAP_JOBS
+   3
+   (run %{test}))))
 
 ; Settings are read when the program starts, so CACHEDB is set here, to a
 ; directory of the sandbox. The tests tagged no-clang run in a second process,
