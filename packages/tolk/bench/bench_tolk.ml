@@ -399,7 +399,7 @@ let gpu_group device name rows =
     ~metrics:[ Thumper.Metric.wall_time ]
     (match device with None -> [] | Some open_device -> rows open_device)
 
-let gpt_oss open_device =
+let gpu_kernels all open_device =
   let case (kernel, text) =
     Thumper.bench_with_setup
       ~setup:(fun () ->
@@ -408,7 +408,16 @@ let gpt_oss open_device =
       kernel
       (fun run -> run ())
   in
-  List.map case Gpt_oss_kernels.all
+  List.map case all
+
+let gpt_oss = gpu_kernels Gpt_oss_kernels.all
+
+(* Kernels of the host whose loops and selections every target folds. *)
+let folded =
+  gpu_kernels
+    (List.map
+       (fun kernel -> (kernel, List.assoc kernel Host_kernels.all))
+       [ "identity_16"; "first_of_2000" ])
 
 (* Streamed contractions *)
 
@@ -957,6 +966,8 @@ let kernel_groups () =
     gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);
     gpu_group cuda "contract" (gpu_rows Contract_kernels.all);
     gpu_group cuda "gated" gated;
+    gpu_group cuda "folded" folded;
+    gpu_group (gpu "METAL") "folded-metal" folded;
     launch cuda;
     lanes;
   ]
