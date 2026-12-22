@@ -73,6 +73,23 @@ let tensor_products =
 (* A value is in scalars where a group has one thread, and mostly in vectors
    where it has 8: other instructions compute it. *)
 let card = Vendor.machine "AMD" ~widths:[ 1; 2; 4; 8; 16 ] ~threads:[ 1; 8 ]
+let opposite c = Ops.ne c (Ops.const (`Bool true))
+
+(* The lines on masks of a kernel that chooses by [joined a b], where [a]
+   compares float32s and [b] float64s. *)
+let mask_lines joined =
+  let i = range 1024 in
+  let x slot dt = at (buffer slot 1024 dt) i in
+  let below slot dt = Ops.lt (x slot dt) (x (slot + 1) dt) in
+  let c = joined (below 1 Float32) (below 3 Float64) in
+  let v = Ops.where c (x 1 Float32) (x 2 Float32) in
+  let store = Ops.store (at (buffer 0 1024 Float32) i) v in
+  let is_of_masks line =
+    let has prefix = String.starts_with ~prefix (String.trim line) in
+    List.exists has [ "v_cmp"; "s_and"; "s_or"; "s_xor" ]
+  in
+  listing (compile (sink "masks" [ Ops.end_ store [ i ] ]))
+  |> String.split_on_char '\n' |> List.filter is_of_masks |> String.concat "\n"
 
 let () =
   exit
@@ -123,6 +140,24 @@ let () =
                s_wait_kmcnt 0
                global_store_b128 v0, v[16:19], s[2:3], offset:0
                s_endpgm
+               |});
+         test "a mask and the opposite of another's are joined in one line"
+           (fun () ->
+             expect (mask_lines (fun a b -> Ops.alu a And [ opposite b ]))
+             @@ __POS_OF__
+                  {|
+               v_cmp_lt_f32_e64 s5, s6, s4
+               v_cmp_lt_f64_e64 s3, s[10:11], s[8:9]
+               s_and_not1_b32 s3, s5, s3
+               |});
+         test "the opposite of a mask and another are joined in one line"
+           (fun () ->
+             expect (mask_lines (fun a b -> Ops.alu (opposite b) And [ a ]))
+             @@ __POS_OF__
+                  {|
+               v_cmp_lt_f32_e64 s5, s6, s4
+               v_cmp_lt_f64_e64 s3, s[10:11], s[8:9]
+               s_and_not1_b32 s3, s5, s3
                |});
          (* [-a * b + c], then [a * b - c]. *)
          test "a multiply-add negates its product, or what it adds" (fun () ->

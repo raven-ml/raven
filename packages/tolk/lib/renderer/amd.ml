@@ -1489,9 +1489,19 @@ module Make () : S = struct
         Ops.after (mask (nth x 0)) (List.tl (Ops.src x))
     | None -> x
 
+  (* The threads of both masks. The opposite of a mask is taken in the same
+     line. *)
+  let both in_scalar a b =
+    let two row a b = on in_scalar Dtype.Bool row [ mask a; mask b ] in
+    match (Selection.inverted a, Selection.inverted b) with
+    | _, Some b -> two s_and_not1_b32 a b
+    | Some a, None -> two s_and_not1_b32 b a
+    | None, None -> two s_and_b32 a b
+
   let on_booleans in_scalar u =
     let two row a b = Some (on in_scalar Dtype.Bool row [ mask a; mask b ]) in
     match (Ops.op u, Ops.src u, mask_row u) with
+    | (Op.And | Op.Mul), [ a; b ], _ -> Some (both in_scalar a b)
     | _, [ a; b ], Some row -> two row a b
     | Op.Cmpeq, [ a; b ], None when literal b <> None ->
         two s_xor_b32 a (Ops.cconst Dtype.Bool (`Bool (literal b = Some 0L)))
@@ -1556,7 +1566,7 @@ module Make () : S = struct
   let by_thread in_scalar dt c a b =
     let choose dt a b = on in_scalar dt v_cndmask_b32 [ b; a; mask c ] in
     if Dtype.is_bool dt then
-      let and_ = on in_scalar dt s_and_b32 [ mask c; mask a ] in
+      let and_ = both in_scalar c a in
       let and_not = on in_scalar dt s_and_not1_b32 [ mask b; mask c ] in
       on in_scalar dt s_or_b32 [ and_; and_not ]
     else if bits dt = 64 then
