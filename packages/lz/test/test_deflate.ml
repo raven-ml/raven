@@ -329,6 +329,64 @@ let window_stream =
        ^ pack (fixed (List.concat_map match_syms m @ [ L 256 ])),
        Buffer.contents out ))
 
+(* The code lengths, over the 286 literal/length and the 30 distance symbols a
+   block may give one, that need the most entries in the decoder's tables, whose
+   roots are 11 and 8 bits: 2340 and 400. No complete code of lengths up to 15
+   over as many symbols needs more. *)
+let widest_lit, widest_dist =
+  let lengths runs =
+    Array.concat (List.map (fun (n, l) -> Array.make n l) runs)
+  in
+  ( lengths
+      [
+        (1, 1);
+        (1, 2);
+        (1, 3);
+        (1, 4);
+        (1, 5);
+        (1, 12);
+        (229, 13);
+        (49, 14);
+        (2, 15);
+      ],
+    lengths
+      [
+        (1, 1);
+        (1, 2);
+        (1, 3);
+        (1, 4);
+        (1, 5);
+        (1, 6);
+        (1, 9);
+        (9, 10);
+        (9, 11);
+        (1, 12);
+        (1, 13);
+        (1, 14);
+        (2, 15);
+      ] )
+
+(* Every symbol of those codes: 100 times the 256 literals, for the farthest
+   distance to reach back to, then a match for each distance symbol and the
+   length symbols in turn. *)
+let widest_stream =
+  lazy
+    (let out = Buffer.create 30_000 in
+     for i = 0 to 25_599 do
+       Buffer.add_char out (Char.chr (i land 255))
+     done;
+     let literals = literals (Buffer.contents out) in
+     let match_ i =
+       let len = length_base.(i mod 29) and dist = dist_base.(i) in
+       for _ = 1 to len do
+         Buffer.add_char out (Buffer.nth out (Buffer.length out - dist))
+       done;
+       match_syms (len, dist)
+     in
+     let matches = List.concat (List.init 30 match_) in
+     ( pack (dynamic widest_lit widest_dist (literals @ matches @ [ L 256 ])),
+       Buffer.contents out ))
+
 (* Errors *)
 
 let pp_error =
@@ -490,6 +548,9 @@ let accepted =
         decodes deflate
           (pack (dynamic lit dist [ L 97; L 285; D 0; L 256 ]))
           (String.make 259 'a'));
+    test "the codes with the largest tables decode" (fun () ->
+        let data, raw = Lazy.force widest_stream in
+        decodes ~cap:(String.length raw) deflate data raw);
     test "a distance into a stored block's output decodes" (fun () ->
         decodes deflate
           (stored ~final:false "xy" ^ pack (fixed [ L 257; D 1; L 256 ]))

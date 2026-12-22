@@ -12,7 +12,9 @@ enum lz_wrap { LZ_RAW, LZ_ZLIB, LZ_GZIP };
 /* The decoder's tables: a root indexed by the next 11 (literal/length) or
    8 (distance) bits, followed by its subtables for longer codes. The sizes
    are the most entries any valid code needs, as zlib's examples/enough.c
-   counts them for 288 and 32 symbols of at most 15 bits. */
+   counts them for the whole alphabets, 288 and 32 symbols of at most 15
+   bits. A block may give a length to 286 and 30 of them, and no code of
+   those needs more than 2340 and 400. */
 #define LZ_INFLATE_LITLEN_ENOUGH 2342
 #define LZ_INFLATE_DIST_ENOUGH 402
 
