@@ -869,6 +869,24 @@ let same_but_for_time () =
     (all_stored ~isa:(Toy.with_others o few)
        [ x; p0; g0; p1; g1; store_of g0; store_of g1 ])
 
+(* An instruction of constants that also writes a register of another file stays
+   on its line, which the reader of that register needs. *)
+let made_in_two_files () =
+  let o = { Toy.predicates = 2; scalars = 0; tokens = 0 } in
+  let isa = with_predicates o in
+  let p = vreg ~choices:(Toy.predicates o) (-2) in
+  let both = Ops.ins ~regs:[ vreg (-1); p ] (i32 5) "imm" [] in
+  let lines =
+    [ output; both; store_of both; store_of (Ops.after p [ both ]) ]
+  in
+  let after = Regalloc.allocate isa (Isa.linear_ctx lines) lines in
+  equal (list int) [ 2 ]
+    (List.filter_map
+       (fun u ->
+         if Isa.code u = Some "imm" then Some (List.length (Isa.regs u))
+         else None)
+       after)
+
 (* Branches
 
    [branch jump body] is the lines of a branch that [jump place] skips. *)
@@ -955,6 +973,8 @@ let units_of_runs =
       test "lines that read one register at two times are two values"
         same_but_for_time;
       test "a register its file holds in part alone is refused" no_whole_choice;
+      test "an instruction of constants that writes two files is written once"
+        made_in_two_files;
       test "a run that moves for one unit takes the others along" run_moves;
       test "a value a loop reads is filled before it" filled_before_loop;
       test "a predicate kept in an integer's register is a copy of the list's"

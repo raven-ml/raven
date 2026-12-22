@@ -88,7 +88,7 @@ type line = {
   node : t;
   operands : register list list;
       (* the units of each operand it reads, none for another file's *)
-  defs : register list list; (* those of each register it writes *)
+  results : register list list; (* those of each register it writes *)
   reads_others : bool; (* whether it reads what another file's lines write *)
   loop : loop option;
       (* the innermost around it, a range being outside its own *)
@@ -96,12 +96,10 @@ type line = {
   is_gone : bool; (* a copy whose registers became one *)
 }
 
+(* The units that a line reads, and those that it writes. *)
+let uses l = List.concat l.operands
+let defs l = List.concat l.results
 let rec root r = match r.merged with Some r -> root r | None -> r
-
-let rec roots = function
-  | [] -> []
-  | [] :: rest -> roots rest
-  | (r :: units) :: rest -> root r :: roots (units :: rest)
 
 (* The lines that run: instructions, where a register is stated, and where a
    loop starts and ends. The others state orders and constants. *)
@@ -114,23 +112,22 @@ let opens_loop u = is Op.Range u || is Op.If u
 
 (* A copy between two units that became one. *)
 let is_merged l =
-  match (l.operands, l.defs) with
-  | [ [ s ] ], [ [ d ] ] -> Isa.is_copy l.node && root s == root d
+  match (uses l, defs l) with
+  | [ s ], [ d ] -> Isa.is_copy l.node && root s == root d
   | _ -> false
 
-let uses l = roots l.operands
-let defs l = roots l.defs
+(* Whether [r] is one of [units], or became one with it. *)
+let is_among r units = List.exists (fun r' -> root r' == root r) units
 
 (* The units of the operand that an instruction writes its first result over, if
    it does, and those whose registers the result may not take. The first may be
    one of them. *)
 let written_over (isa : Isa.t) l =
   match (isa.writes l.node, l.operands) with
-  | Over_first, first :: others ->
-      let first = List.map root first in
-      (first, List.filter (fun r -> not (List.memq r first)) (roots others))
-  | Over_first_alone, first :: others -> (List.map root first, roots others)
-  | Apart, operands -> ([], roots operands)
+  | Over_first, first :: _ ->
+      (first, List.filter (fun r -> not (is_among r first)) (uses l))
+  | Over_first_alone, first :: others -> (first, List.concat others)
+  | Apart, _ -> ([], uses l)
   | _ -> ([], [])
 
 (* The operands of the lines up to the last jump out of the loop that [l]
@@ -274,19 +271,18 @@ let read_lines (isa : Isa.t) ~size has nodes =
     in
     let operands = List.map (Option.value ~default:[]) read in
     let write (d : Isa.defined) = Option.get (units i d.name) in
-    let defs = List.map write defined.(i) in
-    let reads_others = List.mem (Some []) read in
+    let results = List.map write defined.(i) in
+    let is_others = function Some [] -> true | _ -> false in
+    let reads_others = List.exists is_others read and is_gone = false in
     let loop, opens = loops.(i) in
-    let l =
-      { node; operands; defs; reads_others; loop; opens; is_gone = false }
-    in
+    let l = { node; operands; results; reads_others; loop; opens; is_gone } in
     let rec is_ahead = function
       | Some l -> i <= l.exit || is_ahead l.outer
       | None -> false
     in
-    if ends_loop i l && uses l @ roots defs <> [] then
+    if ends_loop i l && (uses l <> [] || defs l <> []) then
       refuse i "ends a loop and has registers";
-    if is_ahead loop && roots defs <> [] then
+    if is_ahead loop && defs l <> [] then
       refuse i "writes a register before a jump out of a loop around it";
     l
   in
@@ -452,7 +448,7 @@ let web_of lives id =
    wide as the widest at most, and keeps the places that its block meets. *)
 let most_taken lines =
   let registers l =
-    List.filter (( <> ) []) (ahead lines l @ l.operands @ l.defs)
+    List.filter (( <> ) []) (ahead lines l @ l.operands @ l.results)
   in
   (* The units of a physical register are each a run. *)
   let block units =
@@ -483,10 +479,8 @@ let merge_copies (isa : Isa.t) lines lives =
   (* An instruction that writes over its first operand may have it copied there
      before it reads the others. *)
   let is_before_others a b l =
-    match l.defs with
-    | d :: _ ->
-        List.exists (fun r -> root r == a) d
-        && List.memq b (snd (written_over isa l))
+    match l.results with
+    | d :: _ -> is_among a d && is_among b (snd (written_over isa l))
     | [] -> false
   in
   (* Whether a line writes [a] while [b] holds a value still to be read. It goes
@@ -495,9 +489,9 @@ let merge_copies (isa : Isa.t) lines lives =
     let wa = web a and wb = web b in
     let at i =
       let l = lines.(i) in
-      (not (Isa.is_copy l.node && List.memq b (uses l)))
+      (not (Isa.is_copy l.node && is_among b (uses l)))
       && (is_in (i + 1) wb.spans
-         || List.memq b (defs l)
+         || is_among b (defs l)
          || is_before_others a b l)
     in
     let in_span first last =
@@ -581,7 +575,7 @@ let merge_copies (isa : Isa.t) lines lives =
     end
   in
   let merge is_joined l =
-    match (l.operands, l.defs) with
+    match (l.operands, l.results) with
     | (s :: _ as operand) :: _, (d :: _ as result) :: _ ->
         let s = root s and d = root d in
         if
@@ -603,11 +597,18 @@ let merge_copies (isa : Isa.t) lines lives =
   in
   Array.iter (merge (fun l _ _ -> Isa.is_copy l.node)) lines;
   Array.iter (merge is_step) lines;
-  let without_merged l =
-    if is_merged l then { l with is_gone = true; operands = []; defs = [] }
-    else l
+  let is_renamed r = Option.is_some r.merged in
+  let merged l =
+    if is_merged l then { l with is_gone = true; operands = []; results = [] }
+    else if
+      not (List.exists is_renamed (uses l) || List.exists is_renamed (defs l))
+    then l
+    else
+      let operands = List.map (List.map root) l.operands in
+      let results = List.map (List.map root) l.results in
+      { l with operands; results }
   in
-  (Array.map without_merged lines, !is_any)
+  if !is_any then (Array.map merged lines, true) else (lines, false)
 
 (* The scan *)
 
@@ -621,16 +622,16 @@ let find_made lines lives =
     is_literal s || is Op.Binary s || is Op.Buffer s
   in
   let find l =
-    match l.defs with
+    match l.results with
     | [ [ r ] ]
       when is Op.Call l.node
-           && Array.length (root r).run.units = 1
-           && List.compare_length_with lives.writes.((root r).id) 1 = 0
+           && uses l = []
+           && Array.length r.run.units = 1
+           && List.compare_length_with lives.writes.(r.id) 1 = 0
            && (not (Isa.is_copy l.node))
-           && List.for_all (( = ) []) l.operands
            && (not l.reads_others)
            && List.for_all is_constant (src_without_body l.node) ->
-        homes.((root r).id) <- Some (Made l.node)
+        homes.(r.id) <- Some (Made l.node)
     | _ -> ()
   in
   Array.iter find lines;
@@ -674,7 +675,7 @@ let rec by_run = function
 
 (* What each line was given, and each unit's home, of a file of [size] units.
    [new_home ~restoring i p] is a home for what the physical unit [p] holds at
-   the line [i], where the end of a loop puts it back if [restoring]. *)
+   the line [i], which ends a loop and puts registers back if [restoring]. *)
 let scan (isa : Isa.t) ~size ~new_home lines lives =
   let n = Array.length lines and count = Array.length lives.live in
   let result =
@@ -702,7 +703,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
         pass r
     | _ -> ()
   in
-  let rec from i = function
+  let rec from (i : int) = function
     | i' :: rest -> if i' >= i then i' else from i rest
     | [] -> n
   in
@@ -710,7 +711,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     pass r;
     from i mentions.(r.id)
   in
-  let rec within i = function
+  let rec within (i : int) = function
     | (first, last) :: rest -> first <= i && (i <= last || within i rest)
     | [] -> false
   in
@@ -744,8 +745,9 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     real.(r.id) <- p;
     if p >= 0 then held.(p) <- Some r
   in
-  let give_home ?(restoring = false) r p =
+  let give_home r p =
     if Option.is_none homes.(r.id) then begin
+      let restoring = ends_loop !now lines.(!now) in
       homes.(r.id) <- Some (new_home ~restoring !now p);
       housed := r :: !housed
     end
@@ -760,9 +762,9 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
   (* What [r] held is evicted. If it is live and has no home it is stored
      wherever it is written, as what is read next may have been written before
      the eviction, or after it in a loop that runs no trip. *)
-  let evict ?restoring i r =
+  let evict i r =
     if is_live i r then begin
-      give_home ?restoring r real.(r.id);
+      give_home r real.(r.id);
       if next r !now > !now then leave_unneeded r lines.(!now).loop
     end;
     hold r (-1)
@@ -852,11 +854,11 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     if Array.length all > 1 then
       Array.iter (fun r -> if is_kept r then enter r) all
   in
-  let fill_at ?restoring i p units =
+  let fill_at i p units =
     let absent = List.filter (fun r -> real.(r.id) <> p + r.at) units in
     put i p units;
     let fill r =
-      give_home ?restoring r (p + r.at);
+      give_home r (p + r.at);
       result.(i).filled <- result.(i).filled @ [ (r, p + r.at) ]
     in
     List.iter fill absent
@@ -879,7 +881,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
        the instruction can, where each register it could take holds one wanted
        before it is again. *)
     let from_memory r ~taken =
-      let is_it s = List.exists (fun r' -> root r' == r) s in
+      let is_it s = List.memq r s in
       let is_sooner again p = List.mem p taken || until i p <= again in
       let places = Array.map (fun p -> p + r.at) r.run.choices.firsts in
       match (homes.(r.id), List.find_index is_it l.operands) with
@@ -894,7 +896,6 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
           Some (r, k)
       | _ -> None
     in
-    let reads = roots (ahead lines l) @ uses l in
     let operand units =
       let taken = List.map snd now.read in
       let from =
@@ -909,6 +910,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
         now.read <- List.map (fun r -> (r, real.(r.id))) units @ now.read
       end
     in
+    let reads = List.concat (ahead lines l) @ uses l in
     List.iter operand (by_run (List.sort_uniq in_order reads))
   in
 
@@ -924,7 +926,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     let now = result.(i) in
     let first, others =
       match l.operands with
-      | [ s ] when Isa.is_copy l.node -> (List.map root s, [])
+      | [ s ] when Isa.is_copy l.node -> (s, [])
       | _ -> written_over isa l
     in
     let others = places others in
@@ -936,7 +938,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     in
     let order (units, k, own) = (room (List.hd units).run, own < 0, k) in
     let in_order d0 d1 = Stdlib.compare (order d0) (order d1) in
-    let result = match l.defs with d :: _ -> List.map root d | [] -> [] in
+    let result = match l.results with d :: _ -> d | [] -> [] in
     let define (units, _, own) =
       let is_result = List.exists (fun r -> List.memq r result) units in
       let over =
@@ -947,11 +949,11 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
       put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken units) units;
       now.written <- List.map (fun r -> (r, real.(r.id))) units @ now.written
     in
-    match l.defs with
-    | [ [ r ] ] when is_made homes.((root r).id) -> housed := root r :: !housed
+    match defs l with
+    | [ r ] when is_made homes.(r.id) -> housed := r :: !housed
     | defs ->
-        by_run (roots defs)
-        |> List.mapi release |> List.sort in_order |> List.iter define
+        by_run defs |> List.mapi release |> List.sort in_order
+        |> List.iter define
   in
 
   (* Before a loop, what it mentions is given a register where one is left by
@@ -997,12 +999,12 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
         && is_live i r
         && real.(r.id) <> p
         && not (is_unneeded r)
-      then fill_at ~restoring:true i (p - r.at) [ r ]
+      then fill_at i (p - r.at) [ r ]
     in
     if not loop.is_branch then List.iter restore entered;
     let leave p r =
       if not (List.exists (fun (r', p') -> r' == r && p' = p) entered) then
-        evict ~restoring:true i r
+        evict i r
       else if is_unneeded r then need r loop.outer
     in
     if may_skip loop then Array.iteri (fun p r -> Option.iter (leave p) r) held
@@ -1056,7 +1058,7 @@ let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
   in
   (* The physical register of [units], a run that starts with their first. *)
   let real held units =
-    let p = List.assq (root (List.hd units)) held in
+    let p = List.assq (List.hd units) held in
     reg ~units:(List.length units) p
   in
   (* The instruction [l] on the registers it was given. *)
@@ -1064,8 +1066,7 @@ let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
     let u = l.node in
     let operand units s =
       match units with
-      | r :: _ when List.mem_assq (root r) read ->
-          cast (real read units) (dtype s)
+      | r :: _ when List.mem_assq r read -> cast (real read units) (dtype s)
       | _ -> operand_of s
     in
     let srcs = List.map2 operand l.operands (src_without_body u) in
@@ -1082,12 +1083,12 @@ let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
       | units -> real written units
     in
     let u =
-      match (l.defs, srcs) with
+      match (l.results, srcs) with
       | _ :: _, first :: rest ->
           let regs =
             match Isa.regs u with
-            | [] -> List.map own l.defs
-            | stated -> List.map2 define stated l.defs
+            | [] -> List.map own l.results
+            | stated -> List.map2 define stated l.results
           in
           ins ~dtype:(dtype u) ~regs first (Option.get (Isa.code u)) rest
       | _ -> replace u ~src:(body u :: srcs)
