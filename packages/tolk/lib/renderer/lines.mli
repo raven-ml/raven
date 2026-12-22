@@ -182,8 +182,8 @@ val listing :
 (** [listing ~row_of ~arguments lines] is the listing of the allocated [lines],
     with their tables after them. [arguments ~label operands nodes] is the
     arguments of a row, given the nodes that stand for its operands and what it
-    waits for, the one it returns first. [label] numbers what a label or a table
-    marks. *)
+    waits for, first its {!Listing.row.results}. [label] numbers what a label or
+    a table marks. *)
 
 (** {1:sets Instruction sets} *)
 

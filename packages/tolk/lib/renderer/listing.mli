@@ -24,19 +24,24 @@ type ('operand, 'code) row = {
   operands : 'operand list;  (** In the order of the text. *)
   tied : bool;
       (** Whether the instruction reads its first operand, which it writes. *)
+  results : int;
+      (** How many of its first operands are registers it writes, if it writes
+          any. *)
   code : 'code;  (** What of its encoding its operands do not say. *)
 }
 (** The type for rows. *)
 
 val row :
   ?tied:bool ->
+  ?results:int ->
   kind:('operand -> string) ->
   string ->
   'operand list ->
   'code ->
   ('operand, 'code) row
 (** [row ~kind mnemonic operands code] is the row of these fields, with [kind o]
-    the name of the operand [o]'s kind. [tied] defaults to [false]. *)
+    the name of the operand [o]'s kind. [tied] defaults to [false], and
+    [results] to [1]. *)
 
 val family : 'key list -> ('key -> 'row) -> ('key * 'row) list
 (** [family keys row] is the rows of one instruction, [row k] under each [k] of

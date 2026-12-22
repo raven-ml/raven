@@ -235,8 +235,9 @@ let listing ~row_of ~arguments lines =
         let srcs = src_without_body u in
         let nodes =
           if Isa.regs u = [] then srcs
-          else if row.tied then u :: List.tl srcs
-          else u :: srcs
+          else
+            List.init row.results (Isa.result u)
+            @ if row.tied then List.tl srcs else srcs
         in
         Some (Listing.Ins (row, arguments ~label row.operands nodes))
   in
