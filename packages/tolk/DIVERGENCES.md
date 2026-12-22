@@ -11751,15 +11751,15 @@ follows it, a shrink of several axes included, which neither proves per axis.
   number, of 10`; the X86 selection suite, `a kernel leaves the machine's state
   as it found it`.
 
-## D547. Accesses of every type merge for an instruction set
+## D547. Where tolk fills vector registers, accesses of every type merge
 
 - **tinygrad:** `codegen/late/coalesce.py`, which merges for an instruction set
   what it does for C; `renderer/x86.py` `isel_matcher`, which reads a lane that a
   vector repeats from the loaded vector.
 - **tolk:** `Coalesce.memory_coalescing`.
-- **Differs:** where the renderer writes instructions:
-  - consecutive loads and stores of any type merge up to a vector register, and
-    not at all for a processor that has none;
+- **Differs:** where tolk fills the target's vector registers
+  (`Renderer.fills_vectors`):
+  - consecutive loads and stores of any type merge up to a vector register;
   - they merge from any element, whatever the index they start at is a multiple
     of;
   - loads that scalar operations alone read stay apart;
@@ -11840,7 +11840,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Postrange suite, `cut keeps the kernel's writes`; the X86,
   Arm64 and Riscv64 selection suites, `a kernel of any length computes vectors`.
 
-## D552. Where instructions are selected, places and booleans are vectors
+## D552. Where tolk fills vector registers, places and booleans are vectors
 
 - **tinygrad:** `codegen/__init__.py` `do_devectorize`, which computes each lane
   apart.
@@ -11980,7 +11980,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Linearizer suite, `what only a branch reads is in it`; the Selection
   suite, the kernels named `rows of … gated`.
 
-## D564. Where instructions are selected, integers are reduced by halves
+## D564. Where tolk fills vector registers, integers are reduced by halves
 
 - **tinygrad:** `codegen/__init__.py` `reduce_to_acc`, which adds the lanes to
   the accumulator one by one.
@@ -12148,7 +12148,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   X86, Arm64 and Riscv64 selection suites, `a reduction of any length combines
   vectors`.
 
-## D573. Where instructions are selected, a vector holds lanes stored together
+## D573. Where tolk fills vector registers, a vector holds lanes stored together
 
 - **tinygrad:** `codegen/__init__.py` `build_range_map`, which orders the vector
   axes as the kernel's ranges first stand in it.
@@ -12196,7 +12196,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a copy takes four
   registers a trip`.
 
-## D576. Where instructions are selected, loops inside a kernel that only store take vectors
+## D576. Where tolk fills vector registers, loops inside a kernel that only store take vectors
 
 - **tinygrad:** no counterpart: a range that is none of a kernel's axes stays a
   serial loop, which the compiler makes vectors of.
@@ -12446,7 +12446,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Shape suite, `a bitcast between integers that keeps the value
   is a cast`.
 
-## D648. Where instructions are selected, every reduction runs along its lanes
+## D648. Where tolk fills vector registers, every reduction runs along its lanes
 
 - **tinygrad:** `codegen/__init__.py` `reduce_to_acc`, which combines the lanes of
   each element of the output apart.
@@ -12557,7 +12557,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `x86/identity_16` in `bench/bench_tolk.ml` measures it: 3 times as long.
 - **Pinned by:** the Shape suite, the group `pm_multiples`.
 
-## D652. Where instructions are selected, places are compared as vectors
+## D652. Where tolk fills vector registers, places are compared as vectors
 
 - **tinygrad:** `codegen/late/devectorizer.py`, which computes places lane by
   lane, and their comparisons with them.

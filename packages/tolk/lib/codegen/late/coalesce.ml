@@ -341,12 +341,6 @@ let survey (r : Renderer.t) sink =
 
 (* Lengths *)
 
-(* Whether instructions compute [r]'s vectors, in registers that load from any
-   element and hold every type. Another set's registers hold one lane each,
-   which an access of several, aligned as a compiler's, fills. *)
-let fills_vectors (r : Renderer.t) =
-  Renderer.selects r && Option.is_some r.registers
-
 let all_accesses p g = List.for_all (fun (_, us) -> List.for_all p us) g.offsets
 
 (* Whether [g] stores values no computation behind them would be packed for:
@@ -382,7 +376,7 @@ let copies s u =
    it stores whole registers of every type. *)
 let register_bytes (r : Renderer.t) g =
   let stored_apart () =
-    (not (Renderer.selects r))
+    (not (Renderer.fills_vectors r))
     && g.key.op = Op.Store
     && Dtype.mem (dtype g.key.buf) Dtype.[ Float64; Int8; Uint8 ]
     && not (held g || all_accesses (fun u -> op (nth u 1) = Op.Load) g)
@@ -406,11 +400,11 @@ let lengths (r : Renderer.t) s g register =
   in
   let longs_held () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && held g in
   let is_lone u = op u = Op.Load && not (Tbl.mem s.packed u) in
-  let selects = fills_vectors r in
+  let fills = Renderer.fills_vectors r in
   match register with
-  | _ when selects && all_accesses is_lone g -> [ 1 ]
+  | _ when fills && all_accesses is_lone g -> [ 1 ]
   | Some bytes
-    when selects
+    when fills
          || Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
             && not (read_alone ())
          || longs_held () ->
@@ -451,7 +445,7 @@ let register_length (r : Renderer.t) s g run =
     let bytes = match r.registers with Some r -> r.bytes | None -> 16 in
     let from o =
       let is_at (o', _) = Bigint.equal o o' in
-      if not (Renderer.selects r) then None
+      if not (Renderer.fills_vectors r) then None
       else Option.map snd (List.find_opt is_at (Tbl.listed s.summed buf))
     in
     let first = from (List.hd run) in
@@ -516,9 +510,9 @@ let merge g now =
 
 (* The replacements merging [g]'s accesses: each run of consecutive offsets is
    taken from its start in the longest length that fits, or in register memory
-   by [register_length]. But for an instruction set, the length also divides the
-   start's count from its aligned boundary. An access of one is left as it
-   is. *)
+   by [register_length]. But where tolk fills vector registers, the length also
+   divides the start's count from its aligned boundary. An access of one is left
+   as it is. *)
 let merge_group r s g =
   let size = Dtype.itemsize (dtype g.key.buf) in
   let register = register_bytes r g in
@@ -540,7 +534,7 @@ let merge_group r s g =
   in
   (* An instruction's access starts at any element. *)
   let starts first l =
-    fills_vectors r
+    Renderer.fills_vectors r
     || Option.is_some (divides (at (Bigint.add first lead)) (Bigint.of_int l))
   in
   let fits run l = l <= List.length run && starts (List.hd run) l in

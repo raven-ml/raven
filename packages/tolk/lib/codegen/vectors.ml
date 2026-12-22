@@ -16,9 +16,9 @@ let rec all f = function
       Option.bind (f x) (fun y -> Option.map (List.cons y) (all f rest))
 
 (* The types whose elementwise operations are computed on vectors, the most
-   lanes of one, and whether the renderer selects instructions: no compiler then
-   makes vectors of what is computed lane by lane. *)
-type t = { dtypes : Dtype.t list; lanes : int; selects : bool }
+   lanes of one, and whether tolk fills vector registers itself: no compiler
+   then makes vectors of what is computed lane by lane. *)
+type t = { dtypes : Dtype.t list; lanes : int; fills : bool }
 
 (* Weak types are those of addresses, which are computed lane by lane. *)
 let v (ren : Renderer.t) =
@@ -28,7 +28,7 @@ let v (ren : Renderer.t) =
       let emulated = Decomp_dtype.emulates ren in
       List.filter (fun dt -> not (emulated dt)) (Renderer.supported_dtypes ren)
   in
-  { dtypes; lanes = ren.vector_lanes; selects = Renderer.selects ren }
+  { dtypes; lanes = ren.vector_lanes; fills = Renderer.fills_vectors ren }
 
 (* Operands *)
 
@@ -119,7 +119,7 @@ let rec in_order vs n x =
   if is Op.Reshape x then in_order vs n (nth x 0)
   else if is_elementwise x && equal_shape (shape x) [ Int n ] then Some x
   else
-    let any x = vs.selects && compares_places x in
+    let any x = vs.fills && compares_places x in
     match lanes_of ~any x with
     | Some l when List.compare_length_with l n = 0 ->
         if is Op.Stack x && List.equal ( == ) l (src x) then Some x
@@ -200,8 +200,7 @@ let counted vs b =
     else if within (vmin places) && within (vmax places) then Int32
     else Int64
   in
-  if vs.selects && is Op.Cast b && is_place places && Dtype.mem dt vs.dtypes
-  then
+  if vs.fills && is Op.Cast b && is_place places && Dtype.mem dt vs.dtypes then
     Option.bind (lanes_of ~any:is_place places) (sum_in_lanes sums)
     |> Option.map (fun sum -> reshape (cast sum dt) (shape b))
   else None

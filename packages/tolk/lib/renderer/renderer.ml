@@ -426,6 +426,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
 let with_compiler compiler r = { r with compiler }
 let with_isa isa r = { r with isa = Some isa }
 let selects r = Option.is_some r.isa
+let fills_vectors r = selects r && Option.is_some r.registers
 let with_seeds ~name s r = { r with name = r.name ^ " " ^ name; seeds = Some s }
 
 let emulated () =

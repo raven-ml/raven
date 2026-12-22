@@ -20,12 +20,12 @@ val reduce : ?into:Ops.t -> Renderer.t -> Ops.t -> Ops.t
 
     - A sum of cores' values is the last core's, each core's accumulator the sum
       up to it, where every lane is a core's, its accumulator zero.
-    - A scalar of integers or booleans, where [ren] writes instructions on
-      vectors, combines its lanes by halves.
+    - A scalar of integers or booleans, where tolk fills [ren]'s vector
+      registers ({!Renderer.fills_vectors}), combines its lanes by halves.
     - A sum that fuses ({!Mulacc.fuses}) on a renderer that computes on vectors
       adds each run of its output's last wide axis as one vector, which the
       running value holds so too. So does any reduce of at least 4 such lanes
-      where [ren] selects instructions, unless its lanes leave out different
+      where tolk fills vector registers, unless its lanes leave out different
       elements, as a running sum's do. *)
 
 val widest : Renderer.t -> Ops.t -> Ops.t option
@@ -37,12 +37,12 @@ val widest : Renderer.t -> Ops.t -> Ops.t option
 
 val halves : Renderer.t -> Ops.t -> bool
 (** [halves ren r] is whether {!reduce} combines the lanes of the reduce [r] by
-    halves on [ren]: [ren] writes instructions, and [r] combines integers or
-    booleans to a scalar by an operation that vectors have. The order of its
+    halves on [ren]: tolk fills its vector registers, and [r] combines integers
+    or booleans to a scalar by an operation that vectors have. The order of its
     lanes then changes no bit. *)
 
 val by_lanes : Renderer.t -> Ops.t -> Ops.t option
-(** [by_lanes ren r] is [Some r'] where [ren] writes instructions on vectors and
+(** [by_lanes ren r] is [Some r'] where tolk fills [ren]'s vector registers and
     [r] combines integers or booleans, over ranges and lanes, to a scalar: [r']
     combines over its lanes alone what each has over the ranges, so that the
     loop's running value is a vector, and {!reduce} then combines its lanes by

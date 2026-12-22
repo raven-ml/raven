@@ -4954,9 +4954,43 @@ let alike loops =
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"alike" ~opts_to_apply:[] ()) effects
 
+(* 32 rows of 8 products, 4 rows a trip, stored at an index that adds the column
+   to the variable's term before the row. *)
+let rows_by_fours =
+  let i = Ops.range ~axis_type:Weak (Int 32) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 8) [ 1 ]
+  and n = Ops.variable "n" (Dtype.Value.of_int 0) (Dtype.Value.of_int 1) in
+  let buffer slot = Shape.param ~shape:[ Ops.Int 520 ] slot Float32 in
+  let open Ops.O in
+  let read slot = Ops.index (buffer slot) [ (i * int 16) + j ] in
+  let out = Ops.index (buffer 0) [ (n * int 8) + j + (i * int 16) ] in
+  let upcast axis amount =
+    Opt.Split { axis; amount; target = Upcast; top = false }
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[ upcast 1 0; upcast 0 4 ] ())
+    [ Ops.end_ (Ops.store out (read 1 * read 2)) [ i; j ] ]
+
+let orders_axes (arch, lanes) =
+  let ren = Riscv64.renderer (target "CPU" "RISCV64" arch) in
+  let products =
+    Ops.toposort ~calls:Skip (Codegen.blocked_sums rows_by_fours ren)
+    |> List.filter (fun u ->
+        Ops.op u = Op.Mul && Dtype.equal (Ops.dtype u) Float32)
+  in
+  equal (list string) ~msg:"lanes"
+    [ Ops.repr_shape (List.map (fun n -> Ops.Int n) lanes) ]
+    (List.map (fun u -> Ops.repr_shape (Shape.shape u)) products)
+
 let lowering =
   group "full_rewrite_to_sink"
     [
+      cases
+        "stored lanes come last in a vector register, and stay in their order \
+         without one"
+        ~id:fst
+        [ ("riscv64,rv64gc,v", [ 4; 8 ]); ("riscv64,rv64gc", [ 8; 4 ]) ]
+        orders_axes;
       test
         "a kernel that lists no optimisation and asks for no beam takes the \
          heuristic's, or none under NOOPT"

@@ -61,11 +61,12 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
       ({!Renderer.t.half8}), and bytes into [16] where it writes them as words
       ({!Renderer.t.byte_words}).
 
-    Where [r] selects instructions ({!Renderer.t.isa}), accesses of every type
-    merge up to a register. A load of a float alone fills every lane of a
-    register, so an ungated one that is only read so, by an operation on vectors
-    or in a stack that repeats it, merges with nothing, unless such an operation
-    can read one lane of a register for all of its own ({!Isa.t.reads_lanes}).
+    Where tolk fills [r]'s vector registers ({!Renderer.fills_vectors}),
+    accesses of every type merge up to a register. A load of a float alone fills
+    every lane of a register, so an ungated one that is only read so, by an
+    operation on vectors or in a stack that repeats it, merges with nothing,
+    unless such an operation can read one lane of a register for all of its own
+    ({!Isa.t.reads_lanes}).
 
     An index ordered after effects ({!Op.After}), as a staged tile's read is
     ordered after the next trip's copies, merges as its value would, with the
@@ -80,17 +81,16 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
     register memory of which an elementwise operation reads a lane alone, do
     not merge.
 
-    In any other memory the longest length that fits is taken first. Where [r]
-    selects instructions and states its vector registers, an access starts at
-    any element: the rows of a matrix merge though their length be odd, and a
-    run merges alike wherever it starts. An instruction set whose vector
-    accesses have to be aligned states none. Elsewhere a group starts at an
-    element whose count from the boundary behind the buffer's first element, a
-    multiple of its alignment (its phase and alignment, {!Ops.type-param_arg}),
-    the group's length divides, so that every vector access is aligned to its
-    width. On the ["CPU"] device, whose vectors are aligned to their element,
-    every buffer is taken to start on a boundary of one vector register, or of
-    16 bytes where [r] does not know its registers. No group is wider than that
+    In any other memory the longest length that fits is taken first. Where tolk
+    fills [r]'s vector registers ({!Renderer.fills_vectors}), an access starts
+    at any element: the rows of a matrix merge though their length be odd, and a
+    run merges alike wherever it starts. Elsewhere a group starts at an element
+    whose count from the boundary behind the buffer's first element, a multiple
+    of its alignment (its phase and alignment, {!Ops.type-param_arg}), the
+    group's length divides, so that every vector access is aligned to its width.
+    On the ["CPU"] device, whose vectors are aligned to their element, every
+    buffer is taken to start on a boundary of one vector register, or of 16
+    bytes where [r] does not know its registers. No group is wider than that
     alignment. A merged load is a {!Op.Shrink} of the buffer from its first
     access's index, gate included, whose elements each former load reads by
     index; a merged store stores the stack of the former values. An access

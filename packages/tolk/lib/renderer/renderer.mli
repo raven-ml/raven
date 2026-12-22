@@ -255,9 +255,11 @@ type t = private {
           [false] for a target that may flush subnormals or multiplies them
           slower. *)
   registers : registers option;
-      (** The target's vector register file, if its target names one. It sets
-          the widest merged access ({!Coalesce.memory_coalescing}) and, on the
-          [CPU] device, how many lanes a kernel's accumulators hold
+      (** The target's vector register file, if its target names one. Its
+          registers load from any element and hold every type: a target whose
+          vector accesses have to be aligned to their width states none. The
+          file sets the widest merged access ({!Coalesce.memory_coalescing})
+          and, on the [CPU] device, how many lanes a kernel's accumulators hold
           ({!Heuristic}), which moves the order of a sum: the target fixes it,
           as every such count, never a compiler or a processor. *)
   thread_registers : int option;
@@ -529,9 +531,14 @@ val supported_dtypes : t -> Dtype.t list
 val selects : t -> bool
 (** [selects r] is whether tolk selects the instructions of [r]'s kernels itself
     ([r.isa]). No compiler follows, so that code generation does first what one
-    does to the C of other renderers: it folds what cancels, moves work out of
-    loops and branches, makes vectors of lanes computed apart, and orders what
-    needs registers. *)
+    does to the C of other renderers: it folds what cancels, unrolls loops,
+    moves work out of loops and branches, and orders what needs registers. *)
+
+val fills_vectors : t -> bool
+(** [fills_vectors r] is whether tolk itself puts the values of [r]'s kernels in
+    vector registers: it {!selects} their instructions, and they have such
+    registers ([r.registers]). Code generation then gives lanes to what a
+    compiler would, and moves whole registers. *)
 
 (**/**)
 

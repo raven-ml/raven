@@ -103,7 +103,7 @@ let take (ren : Renderer.t) sink =
       (toposort ~calls:Skip sink)
   in
   match ren.registers with
-  | Some { bytes; _ } when Renderer.selects ren && not emulates ->
+  | Some { bytes; _ } when Renderer.fills_vectors ren && not emulates ->
       let loop u = Option.map (fun l -> (u, in_vectors l)) (lanes_of bytes u) in
       substitute ~calls:Skip ~pass:Fixed_point sink
         (List.filter_map loop (toposort ~calls:Skip sink))

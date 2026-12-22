@@ -53,8 +53,8 @@ let pm_clean_up_sink =
 
 (* Expanding vector axes *)
 
-(* The position of each vector axis in the shapes the expander gives. Where
-   instructions are selected, an axis whose lanes a store writes at consecutive
+(* The position of each vector axis in the shapes the expander gives. Where tolk
+   fills vector registers, an axis whose lanes a store writes at consecutive
    addresses comes last in a kernel without a reduce: a vector then holds the
    lanes of one access, which a C compiler finds in any order. A reduce may read
    its operands along another axis. *)
@@ -71,7 +71,7 @@ let build_range_map (ren : Renderer.t) sink =
          (List.tl (src (nth u 0)))
   in
   let consecutive r =
-    Renderer.selects ren
+    Renderer.fills_vectors ren
     && (not (List.exists (is Op.Reduce) nodes))
     && List.exists (writes_by r) nodes
   in
@@ -947,7 +947,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   in
   (* a compiler makes these vectors itself, and a renderer's own rewrites cut
      them to its registers *)
-  let sink = if Renderer.selects ren then Vectors.masks sink else sink in
+  let sink = if Renderer.fills_vectors ren then Vectors.masks sink else sink in
   let sink = decomposed ren sink in
   let sink = if ren.vector_lanes > 1 then Vectors.transposes sink else sink in
   (* commit every const still bare so no renderer reads one *)

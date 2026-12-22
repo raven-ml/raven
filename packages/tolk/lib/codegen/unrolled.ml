@@ -327,9 +327,9 @@ let gates inp =
 
 (* Whether the reduce [r] combines runs along its widest output axis, a vector a
    run, on [ren], or its lanes one by one. On a renderer that computes on
-   vectors a sum of products does, and so does any reduce where instructions are
-   selected, since no compiler makes vectors of its lanes. The lanes of a
-   running sum leave out of the elements they read those past their own:
+   vectors a sum of products does, and so does any reduce where tolk fills
+   vector registers, since no compiler makes vectors of its lanes. The lanes of
+   a running sum leave out of the elements they read those past their own:
    combined one by one, each goes on from the one before. *)
 let in_vectors (ren : Renderer.t) r =
   let _, num_axes = reduce_arg r and inp = nth r 0 in
@@ -343,7 +343,7 @@ let in_vectors (ren : Renderer.t) r =
   in
   ren.vector_lanes > 1
   && (Mulacc.fuses ren r
-     || (Renderer.selects ren && width >= least_run && alike ()))
+     || (Renderer.fills_vectors ren && width >= least_run && alike ()))
 
 (* A reduce in runs has them along its widest lane axis, the last of them on a
    tie, whose lanes a conversion that differs along it computes at once
@@ -364,10 +364,12 @@ let widest (ren : Renderer.t) r =
 (* Reducing *)
 
 (* Whether the lanes of the reduce [r] are combined by halves: on vectors, where
-   no compiler does it, to a scalar, and in any order with the same result. *)
+   no compiler does it, to a scalar, and in any order with the same result. A
+   vector register holds more than one lane, so [ren] computes on vectors where
+   tolk fills them. *)
 let halves (ren : Renderer.t) r =
   let op, _ = reduce_arg r and dt = dtype r in
-  Renderer.selects ren && ren.vector_lanes > 1
+  Renderer.fills_vectors ren
   && shape r = []
   && (not (Dtype.is_float dt))
   && Op.Set.mem op (ops Op.[ Add; Mul; Max; And; Or; Xor ])
