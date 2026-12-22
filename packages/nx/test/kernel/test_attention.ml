@@ -3061,6 +3061,39 @@ let law_amd_bands (amd : Support.backend) c =
         (in_bands amd n (fun () -> run_call amd c)))
     [ 0; 4 * c.tq * c.ck ]
 
+(* Key heads read by 1, 4, 16 and 17 rows, the rows either side of what one wave
+   holds, over three blocks of keys and past a tile's columns: with scores as
+   they are and finite values, then with scores rewritten and values that are
+   not all finite, some of them at pairs that are not kept. *)
+let unit_rows =
+  List.concat_map
+    (fun (tq, g) ->
+      List.concat_map
+        (fun cd ->
+          List.map
+            (fun finite ->
+              let c =
+                {
+                  (whole_call cd Own) with
+                  g;
+                  tq;
+                  ck = 130;
+                  cdk = 40;
+                  cdv = 140;
+                  mask = Causal;
+                  keep = Keep_load;
+                  rescore = (if finite then No_score else Bias);
+                  finite;
+                }
+              in
+              ( Format.asprintf "%d rows of %d heads, %a, %s" tq g pp_dtypes cd
+                  (if finite then "scores as they are"
+                   else "scores rewritten, values not all finite"),
+                c ))
+            [ true; false ])
+        [ F32; F16; F64 ])
+    [ (1, 1); (1, 4); (4, 1); (16, 1); (17, 1) ]
+
 let amd_laws (d : Support.declared) =
   let on f = on_opened d f in
   group (d.label ^ " against cpu")
@@ -3081,6 +3114,8 @@ let amd_laws (d : Support.declared) =
         "a value not finite among a block's keys keeps nx.cpu's bits" odd_spans
         (on exact_block);
       prop "a mask through more values held keeps the bits" helds (on law_held);
+      cases ~id:fst "few rows a key head keep nx.cpu's bits" unit_rows
+        (on amd_case);
       cases ~id:fst "programs past a launch compute" past_cases (on amd_case);
       cases ~id:fst "blocks the diagonal cuts" cut_cases (on amd_case);
       cases ~id:fst "blocks a mask hides whole" hidden_cases (on amd_case);

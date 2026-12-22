@@ -26,7 +26,14 @@
    A wave holds 16 rows. Lane 8 i + c holds rows i, i + 4, i + 8 and i + 12
    of them, at keys c, c + 8, ... c + 56: lane j mod 8 of nx.cpu's sum, which
    the 8 lanes of a row then add by nx.cpu's tree. It holds four consecutive
-   columns of a in 32, from 4 c. */
+   columns of a in 32, from 4 c.
+
+   The rows of a unit of 16 or fewer fill one wave, so in float32 every wave
+   holds them and takes a share of the rest: of the keys in q k^T, of a span's
+   columns in weights v. A score's sum runs over dimensions and a column's over
+   keys, each whole in one wave, so the shares change no bit. The weights' sum
+   runs over the keys: the waves exchange their scores in LDS, and each computes
+   the softmax. */
 
 #include "device.h"
 #include "dtypes.h"
@@ -99,6 +106,9 @@ template <class A> struct Tile {
     STAGED = sizeof(A) == 4 ? 16 : 4,
     DIMS = 128 / sizeof(A),
     SPAN = COLS / 2,
+    /* The most rows of a unit whose work its waves share: in float64 none, as
+       the shares would leave attention_f64 no register. */
+    FEW = sizeof(A) == 4 ? 16 : 0,
   };
   union alignas(16) {
     struct {
@@ -335,35 +345,87 @@ template <class A> DEVICE void put(const gbyte *x, int64_t p, int dt, A v) {
 
 /* The kernel */
 
-/* The rows' weights times the span's columns of v, from +0 in increasing key:
-   with [APART], over the keys each row sees and keeps alone. The rows are the
-   lane's, [first] its wave's first and [i] its own among 4. */
-template <bool APART, class A, int M>
-DEVICE void values(A (&y)[M][4], const Tile<A> &S, int first, int i, int n) {
-  const int c = lane() % 8;
-#pragma unroll
-  for (int e = 0; e < M; e++)
-#pragma unroll
-    for (int x = 0; x < 4; x++) y[e][x] = 0;
+/* Adds to [s] the products of the first [nd] staged dimensions of the lane's
+   rows of q, from the wave's [first] on, and of N of its keys, from its
+   [key]-th on. */
+template <int N, class A>
+DEVICE void scores(A (&s)[8][4], const Tile<A> &S, int first, int key, int nd) {
+  constexpr int PIECE = Tile<A>::PIECE;
+  const int c = lane() % 8, i = lane() / 8;
 #pragma unroll 1
-  for (int j = 0; j < KEYS; j++) {
-    A p[4];
-    bool on[4];
+  for (int e = 0; e < nd; e += PIECE) {
+    /* The piece is read whole before the sums, zeros past nd: a load behind
+       their test of nd would wait alone. */
+    A y[4][PIECE], z[N][PIECE];
 #pragma unroll
-    for (int x = 0; x < 4; x++) {
-      const int r = first + i + 4 * x;
-      p[x] = S.weights[j][first + 4 * i + x];
-      on[x] = !APART || (S.seen[r][j / 32] & S.kept[r][j / 32]) >> j % 32 & 1;
+    for (int x = 0; x < 4; x++)
+#pragma unroll
+      for (int h = 0; h < PIECE; h++) y[x][h] = S.q[first + i + 4 * x][e + h];
+#pragma unroll
+    for (int n = 0; n < N; n++)
+#pragma unroll
+      for (int h = 0; h < PIECE; h++) z[n][h] = S.k[8 * (key + n) + c][e + h];
+#pragma unroll
+    for (int n = 0; n < N; n++)
+#pragma unroll
+      for (int h = 0; h < PIECE; h++) {
+        if (e + h >= nd) break;
+#pragma unroll
+        for (int x = 0; x < 4; x++) s[n][x] = fma_(y[x][h], z[n][h], s[n][x]);
+      }
+  }
+}
+
+/* The column of a span that the lane's element [e] of it is. */
+DEVICE int column(int e) { return e / 4 * 32 + lane() % 8 * 4 + e % 4; }
+
+/* Makes [a] alpha a + y at N of the lane's elements of a span of [n] columns,
+   from its [col]-th on, in the rows that see a key ([any]): y the rows' weights
+   times v, from +0 in increasing key, with [APART] over the keys each row sees
+   and keeps alone. The answer is whether a y is a NaN, which without [APART]
+   leaves [a] as it was. The weights and values of AT keys are read before their
+   sums: 1 in float64, whose kernel has no register left for more. */
+template <bool APART, int N, class A>
+DEVICE bool values(A (*a)[4], const Tile<A> &S, const A (&alpha)[4], const bool (&any)[4],
+                   int first, int col, int n) {
+  constexpr int AT = sizeof(A) == 4 && !APART ? 4 : 1;
+  const int i = lane() / 8, from = column(col);
+  A y[N][4] = {};
+#pragma unroll 1
+  for (int j0 = 0; j0 < KEYS; j0 += AT) {
+    A p[AT][4], z[AT][N];
+#pragma unroll
+    for (int t = 0; t < AT; t++) {
+#pragma unroll
+      for (int x = 0; x < 4; x++) p[t][x] = S.weights[j0 + t][first + 4 * i + x];
+#pragma unroll
+      for (int e = 0; e < N; e++) z[t][e] = S.v[j0 + t][from + e / 4 * 32 + e % 4];
     }
 #pragma unroll
-    for (int e = 0; e < M; e++) {
-      if (e / 4 * 32 >= n) break;
-      const A z = S.v[j][e / 4 * 32 + 4 * c + e % 4];
+    for (int e = 0; e < N; e++) {
+      if ((col + e) / 4 * 32 >= n) break;
 #pragma unroll
-      for (int x = 0; x < 4; x++)
-        if (on[x]) y[e][x] = fma_(p[x], z, y[e][x]);
+      for (int t = 0; t < AT; t++)
+#pragma unroll
+        for (int x = 0; x < 4; x++) {
+          const int j = j0 + t, r = first + i + 4 * x;
+          if (!APART || (S.seen[r][j / 32] & S.kept[r][j / 32]) >> j % 32 & 1)
+            y[e][x] = fma_(p[t][x], z[t][e], y[e][x]);
+        }
     }
   }
+  bool bad = false;
+#pragma unroll
+  for (int e = 0; e < N; e++)
+#pragma unroll
+    for (int x = 0; x < 4; x++) bad |= y[e][x] != y[e][x];
+  if (bad && !APART) return true;
+#pragma unroll
+  for (int e = 0; e < N; e++)
+#pragma unroll
+    for (int x = 0; x < 4; x++)
+      if (any[x]) a[e][x] = fma_(alpha[x], a[e][x], y[e][x]);
+  return bad;
 }
 
 /* Unit [u]: with [SCORES], its pairs' scores into X, else its rows' o and
@@ -371,7 +433,14 @@ DEVICE void values(A (&y)[M][4], const Tile<A> &S, int first, int i, int n) {
 template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
   typedef Tile<A> T;
   const Unit un = unit_of(u, T::COLS);
-  const int c = lane() % 8, first = wave() * 16, i = lane() / 8;
+  /* The wave's rows, and its share of their work: the lane's keys from [key]
+     on, and a span's columns from [col] on, KEYED and WIDE of them where the
+     unit has few rows, else all. */
+  constexpr int M = T::SPAN / 8, KEYED = 8 / T::WAVES, WIDE = M / T::WAVES;
+  const bool few = T::FEW > 0 && un.rows <= T::FEW;
+  const int w = wave(), first = few ? 0 : 16 * w;
+  const int key = few ? KEYED * w : 0, col = few ? WIDE * w : 0;
+  const int c = lane() % 8, i = lane() / 8;
   const int64_t dk = word(NX_ATT_DK), dv = word(NX_ATT_DV);
   const int cols = (int)imin(dv - un.col, T::COLS);
   const A scale = (A)__builtin_bit_cast(double, word(NX_ATT_SCALE));
@@ -382,7 +451,7 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
   for (int x = 0; x < 4; x++) xs[x] = SCORES || given ? un.row(NX_ATT_X, first + i + 4 * x) + c : 0;
   GLOBAL A *const X = (GLOBAL A *)array(NX_ATT_X);
 
-  A m[4], l[4], a[T::COLS / 8][4] = {};
+  A m[4], l[4], a[2][M][4] = {};
 #pragma unroll
   for (int x = 0; x < 4; x++) m[x] = -INF, l[x] = 0;
 
@@ -433,34 +502,26 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
         stage<A, KEYS, T::DIMS>(S.k, array(NX_ATT_K), step, dk - d, keys(NX_ATT_K, d * step));
         barrier();
         const int nd = (int)imin(dk - d, T::DIMS);
-#pragma unroll 1
-        for (int e = 0; live && e < nd; e += T::PIECE) {
-          /* The piece is read whole before the sums, zeros past nd: a load
-             behind their test of nd would wait alone. */
-          A y[4][T::PIECE], z[8][T::PIECE];
-#pragma unroll
-          for (int x = 0; x < 4; x++)
-#pragma unroll
-            for (int h = 0; h < T::PIECE; h++) y[x][h] = S.q[first + i + 4 * x][e + h];
-#pragma unroll
-          for (int n = 0; n < 8; n++)
-#pragma unroll
-            for (int h = 0; h < T::PIECE; h++) z[n][h] = S.k[8 * n + c][e + h];
-#pragma unroll
-          for (int n = 0; n < 8; n++)
-#pragma unroll
-            for (int h = 0; h < T::PIECE; h++) {
-              if (e + h >= nd) break;
-#pragma unroll
-              for (int x = 0; x < 4; x++) s[n][x] = fma_(y[x][h], z[n][h], s[n][x]);
-            }
-        }
+        if (few) scores<KEYED>(s, S, first, key, nd);
+        else if (live) scores<8>(s, S, first, 0, nd);
         barrier(); /* the chunk is read */
       }
 #pragma unroll
       for (int n = 0; n < 8; n++)
 #pragma unroll
         for (int x = 0; x < 4; x++) s[n][x] = s[n][x] * scale;
+      if (few) {
+        /* The waves' scores, past the 16 rows the weights take. */
+#pragma unroll
+        for (int n = 0; n < KEYED; n++)
+#pragma unroll
+          for (int x = 0; x < 4; x++) S.weights[8 * (key + n) + c][16 + 4 * i + x] = s[n][x];
+        barrier();
+#pragma unroll
+        for (int n = 0; n < 8; n++)
+#pragma unroll
+          for (int x = 0; x < 4; x++) s[n][x] = S.weights[8 * n + c][16 + 4 * i + x];
+      }
     }
 
     /* The rows' words from the lane's first key on: key 8 n + c is bit 8 (n mod
@@ -480,7 +541,7 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
       for (int n = 0; n < 8; n++)
 #pragma unroll
         for (int x = 0; x < 4; x++)
-          if (sees[x][n / 4] >> n % 4 * 8 & 1) X[xs[x] + j0 + 8 * n] = s[n][x];
+          if (key == 0 && sees[x][n / 4] >> n % 4 * 8 & 1) X[xs[x] + j0 + 8 * n] = s[n][x];
       continue;
     }
 
@@ -514,7 +575,8 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
 #pragma unroll
     for (int n = 0; n < 8; n++)
 #pragma unroll
-      for (int x = 0; x < 4; x++) S.weights[8 * n + c][first + 4 * i + x] = s[n][x];
+      for (int x = 0; x < 4; x++)
+        if (key == 0) S.weights[8 * n + c][first + 4 * i + x] = s[n][x];
 
 #pragma unroll
     for (int b = 0; b < 2; b++) {
@@ -524,25 +586,14 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
       stage<A, KEYS, T::SPAN>(S.v, array(NX_ATT_V), step, n,
                               keys(NX_ATT_V, (un.col + b * T::SPAN) * step));
       barrier();
-      if (live) {
-        constexpr int M = T::SPAN / 8;
-        A y[M][4];
-        values<false>(y, S, first, i, n);
-        /* A weight of 0 makes a NaN of an infinity or a NaN: where one came, the
-           sum runs again over the row's kept pairs alone, so that a value hidden
-           from it never reaches its o. */
-        bool bad = false;
-#pragma unroll
-        for (int e = 0; e < M; e++)
-#pragma unroll
-          for (int x = 0; x < 4; x++) bad |= y[e][x] != y[e][x];
-        if (bad) values<true>(y, S, first, i, n);
-#pragma unroll
-        for (int e = 0; e < M; e++)
-#pragma unroll
-          for (int x = 0; x < 4; x++)
-            if (any[x]) a[b * M + e][x] = fma_(alpha[x], a[b * M + e][x], y[e][x]);
-      }
+      /* A weight of 0 makes a NaN of an infinity or a NaN: where one came, the
+         sum runs again over the row's kept pairs alone, so that a value hidden
+         from it never reaches its o. */
+      if (few) {
+        if (values<false, WIDE>(a[b], S, alpha, any, first, col, n))
+          values<true, WIDE>(a[b], S, alpha, any, first, col, n);
+      } else if (live && values<false, M>(a[b], S, alpha, any, first, 0, n))
+        values<true, M>(a[b], S, alpha, any, first, 0, n);
       barrier(); /* the span is read */
     }
   }
@@ -555,8 +606,9 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
   for (int x = 0; x < 4; x++) {
     A(&o)[T::COLS + T::PIECE] = S.o[first + i + 4 * x];
 #pragma unroll
-    for (int e = 0; e < T::COLS / 8; e++) o[e / 4 * 32 + 4 * c + e % 4] = a[e][x];
-    if (c == 0) o[T::COLS] = l[x], o[T::COLS + 1] = m[x];
+    for (int e = 0; e < 2 * M; e++)
+      if (!few || e % M < WIDE) o[e / M * T::SPAN + column(col + e % M)] = a[e / M][e % M][x];
+    if (c == 0 && key == 0) o[T::COLS] = l[x], o[T::COLS + 1] = m[x];
   }
   barrier();
   const int dt = (int)word(NX_ATT_OUT);
