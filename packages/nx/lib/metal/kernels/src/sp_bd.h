@@ -10,14 +10,21 @@
 
    K <= NX_SP_JACOBI: R's svd is sp_jacobi.h's. Past it, the K x K matrix
    g is reduced to g = Q B Pᴴ, B real upper bidiagonal, by Householder
-   reflectors from both sides (xGEBD2), each a few launches over every
-   matrix: the reflector (one group a matrix), its product with the
-   trailing matrix (a group a column, or a thread a row), the rank-one
-   update (a thread an element). B's singular values come by bisection on
-   the Golub-Kahan matrix (sp_stedc.h's tri_bisect), the symmetric
-   tridiagonal of zero diagonal whose eigenvalues are ±σ.
+   reflectors from both sides, as LAPACK's blocked xGEBRD: panels of NB
+   columns and rows (xLABRD), two launches a column c over every matrix,
+   then the trailing update g −= V Yᴴ + X U as two products, U the
+   panel's rows of g. bd_col, a group a block of BW rows, finishes X's
+   column of row c − 1's reflector, brings column c up to date and sums
+   its parts, and its last group to finish makes c's left reflector;
+   bd_row, a SIMD-group a column, makes Y's column, brings row c up to
+   date, and its last group makes the right reflector. Each reads the
+   trailing matrix once, as a product with a reflector.
 
-   g is column-major, element (i, j) at g[i + j M]. A matrix's workspace
+   B's singular values come by bisection on the Golub-Kahan matrix
+   (sp_stedc.h's tri_bisect), the symmetric tridiagonal of zero diagonal
+   whose eigenvalues are ±σ.
+
+   g is column-major, element (i, j) at g[i + j K]. A matrix's workspace
    lies at the byte offsets its layout gives (bd_layout), which the host
    lays out for the call's format. A launch splits by its units, from
    [first] to [count] − 1, the bits not.
@@ -32,13 +39,21 @@
 /* A large svd's workspace layout: the bytes of a matrix's workspace and
    the byte offsets of its arrays in them. */
 struct bd_layout {
-  long per, g, wv, tauq, taup, d, e;
+  long per, g, x, y, u, tauq, taup, d, e, tt, parts;
 };
 
 namespace sp {
 
+#define NB NX_SP_TNB
+#define BW NX_SP_BD_ROWS
+#define TP (2 * NB + 1)
+
+/* The reduction's arrays: g; X and Y, K x NB, column-major; the last right
+   reflector u; the reflectors' τ; d and e; the last reflector's products
+   with the panel's columns, t1 and t2 or s1 and s2, NB each, then the
+   next one's α; TP sums a block of BW rows or columns. */
 template <class T> struct bd_ws {
-  device T *g, *wv, *tauq, *taup;
+  device T *g, *x, *y, *u, *tauq, *taup, *tt, *parts;
   device float *d, *e;
 };
 
@@ -49,15 +64,18 @@ static inline bd_ws<T> bd_of(device uchar *base, long b,
   bd_ws<T> ws;
   device uchar *p = base + ulong(b) * ulong(l.per);
   ws.g = (device T *)(p + l.g);
-  ws.wv = (device T *)(p + l.wv);
+  ws.x = (device T *)(p + l.x);
+  ws.y = (device T *)(p + l.y);
+  ws.u = (device T *)(p + l.u);
   ws.tauq = (device T *)(p + l.tauq);
   ws.taup = (device T *)(p + l.taup);
   ws.d = (device float *)(p + l.d);
   ws.e = (device float *)(p + l.e);
+  ws.tt = (device T *)(p + l.tt);
+  ws.parts = (device T *)(p + l.parts);
   return ws;
 }
 
-#define G(i, j) ws.g[(ulong)(i) + (ulong)(j) * M]
 
 /* A thread an element: [q] over the launch's elements. */
 #define ELEMENTS(q)                                                           \
@@ -68,7 +86,7 @@ static inline bd_ws<T> bd_of(device uchar *base, long b,
    column overflows; 0 and flagged where a is not finite. Element (i, j)
    of matrix b lands at x[b sb + i rs + j cs]. [st] holds NX_SP_ST_WORDS a
    matrix. Three phases over the units from [first] to [count] − 1: 0
-   clears a matrix's scan words, a thread a matrix; 1 scans a run of
+   clears a matrix's scan words and its ticket, a thread a matrix; 1 scans a run of
    NX_SP_SCAN_RUN of a's floats for one that is not finite and for the
    largest magnitude, a thread a run (matrix, run); 2 stages an element, a
    thread an element (matrix, element), element 0 writing the flag and the
@@ -96,6 +114,7 @@ static inline void bd_stage(grp g, long gx, long ngx, device const float *a,
     if (phase == 0) {
       metal::atomic_store_explicit(&scan[0], 0u, relaxed);
       metal::atomic_store_explicit(&scan[1], 0u, relaxed);
+      st[NX_SP_ST_TICKET] = 0;
       continue;
     }
     if (phase == 1) {
@@ -166,116 +185,249 @@ static inline void bd_lift(grp g, long gx, long ngx, device const float *z,
   }
 }
 
-/* The left reflector of column c, H = I − τ v vᴴ, v = g(c:M, c) with
-   its unit stored; d[c] = β. One group a matrix. */
+/* A reflector H = I − τ v vᴴ with Hᴴ [α; x] = [β; 0], β real (xLARFG):
+   v = [1; s x]. */
+template <class T> struct bd_refl {
+  T tau, s;
+  float beta;
+};
+
+/* The reflector of α and [q] = ‖x‖². The stage leaves ‖g‖ at least 1, so an
+   ‖x‖ below 2^-48, under u² ‖g‖, counts as 0, and s x is then 0; past it a
+   square that flushes is below 2^-30 of the sum, and nothing overflows. */
+template <class T> static inline bd_refl<T> bd_reflector(T alpha, float q) {
+  const float ar = re(alpha), ai = im(alpha);
+  bd_refl<T> h;
+  h.tau = h.s = elt<T>(0);
+  h.beta = ar;
+  const bool none = q < 0x1p-96f;
+  if (none && ai == 0) return h;
+  const float x = none ? hypot_(ar, ai) : sqrt_(ar * ar + ai * ai + q);
+  h.beta = ar >= 0 ? -x : x;
+  h.tau = elt<T>((h.beta - ar) / h.beta, -(ai / h.beta));
+  if (!none) h.s = cdiv(elt<T>(1), elt<T>(ar - h.beta, ai));
+  return h;
+}
+
+/* bd_col's and bd_row's threadgroup memory: a SIMD-group's products a row, a
+   block's x, the sums over the blocks, the reflector, the ticket's word. */
+template <class T> struct bd_lds {
+  T rows[NX_SP_THREADS / 32 * BW], xs[BW], sums[TP];
+  bd_refl<T> h;
+  uint flag;
+};
+static_assert(sizeof(bd_lds<cf>) <= NX_SP_BD_LDS, "bd_col's memory");
+
+/* What the groups of a launch write and its last group reads, through
+   coherent pointers, so that the fence before the ticket makes each part
+   visible to it. */
+template <class T> static inline coherent(device) device T *shared(device T *p) {
+  return (coherent(device) device T *)p;
+}
+
+/* The [n] sums of the [per] blocks at [p0], sum v at slot(v), into
+   lds.sums: a thread a sum, its blocks in order. Then sum 0's reflector
+   into lds.h. */
+template <class T, class S>
+static inline bd_refl<T> bd_combine(grp g, threadgroup bd_lds<T> &lds,
+                                    coherent(device) device const T *p0,
+                                    int per, int n, S slot, T alpha) {
+  if (g.tid < n) {
+    const int at = slot(g.tid);
+    T z = elt<T>(0);
+    for (int k = 0; k < per; k++) z += T(p0[ulong(k) * TP + at]);
+    lds.sums[g.tid] = z;
+  }
+  barrier();
+  if (g.tid == 0) lds.h = bd_reflector<T>(alpha, re(T(lds.sums[0])));
+  barrier();
+  return lds.h;
+}
+
+/* For panel [j0] of [nbk] columns, i <= nbk: X's column p = i − 1, then
+   column c = j0 + i brought up to date and its left reflector H = I −
+   τ v vᴴ, v = g(c:K, c) with its unit stored, d[c] = β. A group a block of
+   BW rows, a lane a row; the rows' products with row c − 1's reflector a
+   SIMD-group a slice of the columns. A launch takes the units (matrix,
+   block) from [first] to [count] − 1; the ticket in [stp] counts a
+   matrix's blocks over the launches that split them. */
 template <class T>
-static inline void bd_left(grp g, long gx, long ngx, threadgroup float *sh,
-                           device uchar *wsp, long M, int c,
-                           constant bd_layout &l, long first, long count) {
-  for (long b = first + gx; b < count; b += ngx) {
+static inline void bd_col(grp g, long gx, long ngx, threadgroup uchar *ldsp,
+                          device uchar *wsp, device int *stp, int n, int j0,
+                          int nbk, int i, constant bd_layout &l, long first,
+                          long count) {
+  threadgroup bd_lds<T> &lds = *(threadgroup bd_lds<T> *)ldsp;
+  const int t = g.tid, lane = t % 32, warp = t / 32, nw = g.nthr / 32;
+  const int c = j0 + i, k0 = c / BW, per = (n + BW - 1) / BW - k0;
+  const bool small = is_small(count);
+  for (long u = first + gx; u < count; u += ngx) {
+    long b = u;
+    const int k = k0 + int(split(b, per, small)), r = k * BW + lane;
     const bd_ws<T> ws = bd_of<T>(wsp, b, l);
-    device T *alpha = &G(c, c);
-    const T tau = reflector<T>(g, alpha, alpha + 1, M - c - 1, 1, sh);
-    if (g.tid == 0) {
-      ws.d[c] = re(T(*alpha));
-      ws.tauq[c] = tau;
-      *alpha = elt<T>(1);
+    coherent(device) device T *xp = shared(ws.x), *vc = shared(&M(ws.g, 0, c));
+    coherent(device) device T *parts = shared(ws.parts),
+                              *alpha = shared(ws.tt + 2 * NB);
+    const bool in = warp == 0 && r >= c && r < n;
+    if (i > 0) {
+      /* X(r, p) = τ (g(r, c:K) u − V(r, 0:i) s1 − X(r, 0:p) s2), row
+         c − 1's u, s1 and s2 bd_row's. */
+      const int p = i - 1;
+      T y = elt<T>(0);
+      if (r < n)
+        for (int j = c + warp; j < n; j += nw)
+          y += T(M(ws.g, r, j)) * T(ws.u[j]);
+      lds.rows[t] = y;
+      barrier();
+      if (in) {
+        y = lds.rows[lane];
+        for (int w = 1; w < nw; w++) y += T(lds.rows[w * 32 + lane]);
+        for (int q = 0; q < i; q++) y -= T(M(ws.g, r, j0 + q)) * T(ws.tt[q]);
+        for (int q = 0; q < p; q++) y -= T(M(xp, r, q)) * T(ws.tt[NB + q]);
+        M(xp, r, p) = T(ws.taup[c - 1]) * y;
+      }
+      barrier();
+    }
+    if (i == nbk) continue;
+    /* g(c:K, c) −= V(c:K, 0:i) conj(Y(c, 0:i))ᵀ + X(c:K, 0:i) U(0:i, c) */
+    T x = elt<T>(0);
+    if (in) {
+      T y = vc[r];
+      for (int q = 0; q < i; q++)
+        y -= T(M(ws.g, r, j0 + q)) * conj(T(M(ws.y, c, q))) +
+             T(M(xp, r, q)) * T(M(ws.g, j0 + q, c));
+      if (r == c) *alpha = y, y = elt<T>(1);
+      else x = y;
+      vc[r] = y;
+    }
+    if (warp == 0) lds.xs[lane] = x;
+    barrier();
+    /* The block's sums: ‖x‖², and x's products with V's and X's columns. */
+    x = lds.xs[lane];
+    coherent(device) device T *pk = parts + ulong(k) * TP;
+    for (int v = warp; v <= 2 * i; v += nw) {
+      T a = elt<T>(0);
+      if (r > c && r < n)
+        a = v == 0 ? elt<T>(abs2(x))
+                   : conj(v <= i ? T(M(ws.g, r, j0 + v - 1))
+                                 : T(M(xp, r, v - 1 - i))) *
+                         x;
+      a = warp_sum(a);
+      if (lane == 0) pk[v <= i ? v : NB + v - i] = a;
+    }
+    if (per > 1 &&
+        !nx_last((device metal::atomic_uint *)(stp + ulong(b) * NX_SP_ST_WORDS +
+                                               NX_SP_ST_TICKET),
+                 uint(per), uint(t), &lds.flag))
+      continue;
+    barrier();
+    /* The last block makes the reflector, v, and t1 = V(c:K, 0:i)ᴴ v, t2 =
+       X(c:K, 0:i)ᴴ v, v's first element 1. */
+    const bd_refl<T> h = bd_combine<T>(
+        g, lds, parts + ulong(k0) * TP, per, 2 * i + 1,
+        [&](int v) { return v <= i ? v : NB + v - i; }, T(*alpha));
+    if (t == 0) ws.d[c] = h.beta, ws.tauq[c] = h.tau;
+    if (t < 2 * i) {
+      const T top = t < i ? T(M(ws.g, c, j0 + t)) : T(M(xp, c, t - i));
+      ws.tt[t < i ? t : NB + t - i] = conj(top) + h.s * T(lds.sums[t + 1]);
+    }
+    for (int q = c + 1 + t; q < n; q += g.nthr) vc[q] = T(vc[q]) * h.s;
+    barrier();
+  }
+}
+
+/* For row c = j0 + i: Y(c+1:K, i) = τ (g(c:K, c+1:K)ᴴ v − Y(c+1:K, 0:i)
+   t1 − U(0:i, c+1:K)ᴴ t2), U(q, j) = g(j0 + q, j); then the row brought up
+   to date and its right reflector G = I − τ u uᴴ, u over its conjugate,
+   conj(u) stored in the row and u apart, each with its unit, e[c] = β. A
+   group a block of BW columns, a SIMD-group a column; units and ticket as
+   bd_col's. */
+template <class T>
+static inline void bd_row(grp g, long gx, long ngx, threadgroup uchar *ldsp,
+                          device uchar *wsp, device int *stp, int n, int j0,
+                          int i, constant bd_layout &l, long first,
+                          long count) {
+  threadgroup bd_lds<T> &lds = *(threadgroup bd_lds<T> *)ldsp;
+  const int t = g.tid, lane = t % 32, warp = t / 32, nw = g.nthr / 32;
+  const int c = j0 + i, k0 = (c + 1) / BW, per = (n + BW - 1) / BW - k0;
+  const bool small = is_small(count);
+  for (long a0 = first + gx; a0 < count; a0 += ngx) {
+    long b = a0;
+    const int k = k0 + int(split(b, per, small));
+    const bd_ws<T> ws = bd_of<T>(wsp, b, l);
+    coherent(device) device T *yi = shared(&M(ws.y, 0, i)), *up = shared(ws.u);
+    coherent(device) device T *parts = shared(ws.parts),
+                              *alpha = shared(ws.tt + 2 * NB);
+    for (int jj = warp; jj < BW; jj += nw) {
+      const int j = k * BW + jj;
+      if (j <= c || j >= n) {
+        if (lane == 0) lds.xs[jj] = elt<T>(0);
+        continue;
+      }
+      const T gcj = M(ws.g, c, j);
+      T y = elt<T>(0);
+      for (int r = c + lane; r < n; r += 32)
+        y += conj(T(M(ws.g, r, j))) * T(M(ws.g, r, c));
+      if (lane < i)
+        y -= T(M(ws.y, j, lane)) * T(ws.tt[lane]) +
+             conj(T(M(ws.g, j0 + lane, j))) * T(ws.tt[NB + lane]);
+      y = T(ws.tauq[c]) * warp_sum(y);
+      /* g(c, j) −= V(c, 0:i+1) conj(Y(j, 0:i+1)) + X(c, 0:i) U(0:i, j),
+         V(c, i) = 1. */
+      T z = elt<T>(0);
+      if (lane < i)
+        z = T(M(ws.g, c, j0 + lane)) * conj(T(M(ws.y, j, lane))) +
+            T(M(ws.x, c, lane)) * T(M(ws.g, j0 + lane, j));
+      z = conj(gcj - (warp_sum(z) + conj(y)));
+      if (lane == 0) {
+        yi[j] = y;
+        if (j == c + 1) *alpha = z;
+        else up[j] = z;
+        lds.xs[jj] = j > c + 1 ? z : elt<T>(0);
+      }
     }
     barrier();
-  }
-}
-
-/* w_j = vᴴ g(c:M, j), j in (c, K): a group a column, its sum by the
-   group's fixed tree. */
-template <class T>
-static inline void bd_wh(grp g, long gx, long ngx, threadgroup float *sh,
-                         device uchar *wsp, long M, int K, int c,
-                         constant bd_layout &l, long first, long count) {
-  const int cols = K - c - 1;
-  const bool small = is_small(count);
-  for (long q = first + gx; q < count; q += ngx) {
-    long b = q;
-    const int j = c + 1 + int(split(b, cols, small));
-    const bd_ws<T> ws = bd_of<T>(wsp, b, l);
-    T s = elt<T>(0);
-    for (long r = c + g.tid; r < M; r += g.nthr)
-      s += conj(T(G(r, c))) * T(G(r, j));
-    const float sr = bsum(g, re(s), sh),
-                si = real_of<T>::cplx() ? bsum(g, im(s), sh) : 0.0f;
-    if (g.tid == 0) ws.wv[j] = elt<T>(sr, si);
-  }
-}
-
-/* g(c:M, c+1:K) −= conj(τ) v wᵀ: Hᴴ from the left. */
-template <class T>
-static inline void bd_updl(grp g, long gx, long ngx, device uchar *wsp, long M,
-                           int K, int c, constant bd_layout &l, long first,
-                           long count) {
-  const long rows = M - c, els = rows * (K - c - 1);
-  const bool small = is_small(count);
-  ELEMENTS(q) {
-    long b = q;
-    long k = split(b, els, small);
-    const long r = c + split(k, rows, small);
-    const int j = c + 1 + int(k);
-    const bd_ws<T> ws = bd_of<T>(wsp, b, l);
-    G(r, j) = T(G(r, j)) - conj(T(ws.tauq[c])) * T(G(r, c)) * T(ws.wv[j]);
-  }
-}
-
-/* The right reflector of row c, G = I − τ u uᴴ, u the conjugated row
-   g(c, c+1:K) with its unit, stored as u; e[c] = β. One group a
-   matrix. */
-template <class T>
-static inline void bd_right(grp g, long gx, long ngx, threadgroup float *sh,
-                            device uchar *wsp, long M, int K, int c,
-                            constant bd_layout &l, long first, long count) {
-  for (long b = first + gx; b < count; b += ngx) {
-    const bd_ws<T> ws = bd_of<T>(wsp, b, l);
-    for (int j = c + 1 + g.tid; j < K; j += g.nthr) G(c, j) = conj(T(G(c, j)));
+    /* The block's sums: ‖x‖², x = conj(g(c, c+2:K)), and x's products with
+       Y's columns and U's rows. */
+    const int j = k * BW + lane;
+    const T x = lds.xs[lane];
+    coherent(device) device T *pk = parts + ulong(k) * TP;
+    for (int v = warp; v <= 2 * i + 1; v += nw) {
+      T a = elt<T>(0);
+      if (j > c + 1 && j < n)
+        a = v == 0       ? elt<T>(abs2(x))
+            : v <= i     ? conj(T(M(ws.y, j, v - 1))) * x
+            : v == i + 1 ? conj(T(yi[j])) * x
+                         : T(M(ws.g, j0 + v - i - 2, j)) * x;
+      a = warp_sum(a);
+      if (lane == 0) pk[v <= i + 1 ? v : NB + v - i - 1] = a;
+    }
+    if (per > 1 &&
+        !nx_last((device metal::atomic_uint *)(stp + ulong(b) * NX_SP_ST_WORDS +
+                                               NX_SP_ST_TICKET),
+                 uint(per), uint(t), &lds.flag))
+      continue;
     barrier();
-    device T *alpha = &G(c, c + 1);
-    const T tau = reflector<T>(g, alpha, alpha + M, K - c - 2, ulong(M), sh);
-    if (g.tid == 0) {
-      ws.e[c] = re(T(*alpha));
-      ws.taup[c] = tau;
-      *alpha = elt<T>(1);
+    /* The last block makes the reflector, u, and s1 = Y(c+1:K, 0:i+1)ᴴ u,
+       s2 = U(0:i, c+1:K) u, u's first element 1. */
+    const bd_refl<T> h = bd_combine<T>(
+        g, lds, parts + ulong(k0) * TP, per, 2 * i + 2,
+        [&](int v) { return v <= i + 1 ? v : NB + v - i - 1; }, T(*alpha));
+    if (t == 0) {
+      ws.e[c] = h.beta, ws.taup[c] = h.tau;
+      M(ws.g, c, c + 1) = up[c + 1] = elt<T>(1);
+    }
+    if (t <= 2 * i) {
+      const T top = t < i    ? conj(T(M(ws.y, c + 1, t)))
+                    : t == i ? conj(T(yi[c + 1]))
+                             : T(M(ws.g, j0 + t - i - 1, c + 1));
+      ws.tt[t <= i ? t : NB + t - i - 1] = top + h.s * T(lds.sums[t + 1]);
+    }
+    for (int q = c + 2 + t; q < n; q += g.nthr) {
+      const T v = T(up[q]) * h.s;
+      up[q] = v;
+      M(ws.g, c, q) = conj(v);
     }
     barrier();
-  }
-}
-
-/* y_r = g(r, c+1:K) u, r in (c, M): a thread a row. */
-template <class T>
-static inline void bd_wn(grp g, long gx, long ngx, device uchar *wsp, long M,
-                         int K, int c, constant bd_layout &l, long first,
-                         long count) {
-  const long rows = M - c - 1;
-  const bool small = is_small(count);
-  ELEMENTS(q) {
-    long b = q;
-    const long r = c + 1 + split(b, rows, small);
-    const bd_ws<T> ws = bd_of<T>(wsp, b, l);
-    T s = elt<T>(0);
-    for (int j = c + 1; j < K; j++) s += T(G(r, j)) * T(G(c, j));
-    ws.wv[r] = s;
-  }
-}
-
-/* g(c+1:M, c+1:K) −= τ y uᴴ: G from the right. */
-template <class T>
-static inline void bd_updr(grp g, long gx, long ngx, device uchar *wsp, long M,
-                           int K, int c, constant bd_layout &l, long first,
-                           long count) {
-  const long rows = M - c - 1, els = rows * (K - c - 1);
-  const bool small = is_small(count);
-  ELEMENTS(q) {
-    long b = q;
-    long k = split(b, els, small);
-    const long r = c + 1 + split(k, rows, small);
-    const int j = c + 1 + int(k);
-    const bd_ws<T> ws = bd_of<T>(wsp, b, l);
-    G(r, j) = T(G(r, j)) - T(ws.taup[c]) * T(ws.wv[r]) * conj(T(G(c, j)));
   }
 }
 
@@ -311,7 +463,9 @@ static inline void bd_values(grp g, long gx, long ngx, device const float *lam,
   }
 }
 
-#undef G
+#undef NB
+#undef BW
+#undef TP
 #undef ELEMENTS
 
 } // namespace sp

@@ -504,8 +504,10 @@ let matrix x dt l =
 (* [y <- op(a) op(m)], or [y <- y − op(a) op(m)] where [init], over the [nb]
    matrices: rows x cols outputs of [k] terms, each operand row-major of its
    leading dimension where its op is 0, transposed where 1, and conjugated too
-   where 2. *)
-let gemm c ~nb ~y ~a ~m ~rows ~cols ~k ~lda ~ldb ~ldc ~opa ~opb ~init =
+   where 2. Under [init_first] a product of one range of terms sums into [y]
+   from its elements on, in no plane of its own. *)
+let gemm ?(init_first = false) c ~nb ~y ~a ~m ~rows ~cols ~k ~lda ~ldb ~ldc ~opa
+    ~opb ~init =
   if rows > 0 && cols > 0 && k > 0 then begin
     let dt = dtype c.f in
     let view x ~rs ~cs ~r ~cl =
@@ -523,6 +525,7 @@ let gemm c ~nb ~y ~a ~m ~rows ~cols ~k ~lda ~ldb ~ldc ~opa ~opb ~init =
     let o =
       {
         Contract.plain with
+        init_first;
         neg = init;
         conj_a = opa = 2;
         conj_b = opb = 2;
@@ -971,15 +974,21 @@ let eigh_large c ~a ~w ~v ~nb ~n =
 (* svd *)
 
 (* The bidiagonal reduction's workspace a matrix, as byte offsets: its arrays of
-   elements (g, K x K, wv, tauq, taup) and of floats (d, e). *)
+   elements, g (k x k), the panel's X and Y (k x NB), the last right reflector,
+   tauq and taup; of floats, d and e; and the panel's last products and α, and
+   its blocks' sums (sp_bd.h). *)
 type bd = {
+  per : int;
   g : int;
-  wv : int;
+  x : int;
+  y : int;
+  u : int;
   tauq : int;
   taup : int;
   d : int;
   e : int;
-  per : int;
+  tt : int;
+  parts : int;
 }
 
 let bd_layout ~k ~t =
@@ -989,24 +998,33 @@ let bd_layout ~k ~t =
     o := !o + (n * w);
     at
   in
+  let nb = K.sp_tnb in
   let g = field (k * k) t in
-  let wv = field k t in
+  let x = field (k * nb) t in
+  let y = field (k * nb) t in
+  let u = field k t in
   let tauq = field k t in
   let taup = field k t in
+  let tt = field ((2 * nb) + 1) t in
+  let parts = field (cdiv k K.sp_bd_rows * ((2 * nb) + 1)) t in
   let d = field k 4 in
   let e = field k 4 in
-  { g; wv; tauq; taup; d; e; per = r256 !o }
+  { per = r256 !o; g; x; y; u; tauq; taup; d; e; tt; parts }
 
 (* [l]'s words from word [at] on, as kernels.h's NX_SP_BDL orders them, each set
-   in place: a list of the pairs would allocate 42 words a step. *)
+   in place: a list of the pairs would allocate 66 words a step. *)
 let bd_words w ~at l =
   set w (at + K.sp_bdl_per) l.per;
   set w (at + K.sp_bdl_g) l.g;
-  set w (at + K.sp_bdl_wv) l.wv;
+  set w (at + K.sp_bdl_x) l.x;
+  set w (at + K.sp_bdl_y) l.y;
+  set w (at + K.sp_bdl_u) l.u;
   set w (at + K.sp_bdl_tauq) l.tauq;
   set w (at + K.sp_bdl_taup) l.taup;
   set w (at + K.sp_bdl_d) l.d;
-  set w (at + K.sp_bdl_e) l.e
+  set w (at + K.sp_bdl_e) l.e;
+  set w (at + K.sp_bdl_tt) l.tt;
+  set w (at + K.sp_bdl_parts) l.parts
 
 (* Where a step stores its matrices: element (i, j) of matrix b at [b sb + i rs
    + j cs] elements from [at]. *)
@@ -1110,74 +1128,88 @@ let bd_values c ~lam ~st ~s ~nb ~k:kk ~at ~step =
   elementwise c k w ~first:K.sp_bd_values_first ~last:K.sp_bd_values_count
     ~count:(nb * kk) ~bytes:16 ~links:8
 
-(* A bidiagonal step's words: the workspace, g's extents, the column [col], the
-   format's parts, and the layout. *)
-let bd_col c k ~wsp ~l ~kk ~col =
-  let w = words k in
-  address w K.sp_bd_col_ws wsp ~write:true;
-  set w K.sp_bd_col_m kk;
-  set w K.sp_bd_col_k kk;
-  set w K.sp_bd_col_c col;
-  set w K.sp_bd_col_parts c.f.parts;
-  bd_words w ~at:K.sp_bd_col_layout l;
-  w
-
-(* Bidiagonalisation (xGEBD2) of the [nb] k x k matrices g of the workspace at
-   [wsp]: g reduced to Q B Pᴴ, B's diagonal and superdiagonal into d and e. *)
-let bidiagonal c ~wsp ~l ~nb ~k:kk =
+(* Bidiagonalisation (blocked xGEBRD) of the [nb] k x k matrices g of the
+   workspace at [wsp]: g reduced to Q B Pᴴ, B's diagonal and superdiagonal into
+   d and e, the reflectors in g. [st] holds the stage's words, whose tickets are
+   zero. *)
+let bidiagonal c ~wsp ~st ~l ~nb ~k:kk =
   let f = c.f and t = c.f.t in
+  let tnb = K.sp_tnb and block = K.sp_bd_rows in
   let threads = K.sp_threads in
-  let shared = K.sp_shared in
-  let first = K.sp_bd_col_first and last = K.sp_bd_col_count in
-  let group_step k w ~links ~bytes =
-    steps c k w ~first ~last ~count:nb ~per:1 ~shared
-      (busy ~threads ~bytes ~chain:links)
-  in
-  for col = 0 to kk - 1 do
-    let rows = kk - col and cols = kk - col - 1 in
-    (* A reflector over [len] elements: its norm's two reductions, a division
-       and square roots, its scaling. *)
-    let reflector len =
-      (cdiv len threads * 3 * mac f)
-      + (2 * tree_links) + (3 * div_links) + (2 * barrier_links)
+  let waves = threads / 32 in
+  let step = (2 * mac f) + overlapped_links in
+  (* A step at [i] of the panel from [j0], a group a block of the rows, or
+     columns, from [from] on: [product] links of its product with the trailing
+     matrix's [len] rows by [across]; its rows brought up to date by the panel's
+     reflectors, and its block's 2 i + 2 sums; then, one group a matrix, the
+     sums over the blocks, the reflector and its vector's scaling. *)
+  let launch k ~j0 ~nbk ~i ~from ~product ~across =
+    let w = words k in
+    address w K.sp_bd_col_ws wsp ~write:true;
+    address w K.sp_bd_col_st st ~write:true;
+    set w K.sp_bd_col_k kk;
+    set w K.sp_bd_col_j0 j0;
+    set w K.sp_bd_col_nbk nbk;
+    set w K.sp_bd_col_i i;
+    bd_words w ~at:K.sp_bd_col_layout l;
+    let blocks = cdiv kk block - (from / block) in
+    let sums = (2 * i) + 2 in
+    let body =
+      product
+      + (3 * i * step)
+      + (cdiv sums waves * ((2 * mac f) + overlapped_links + 5))
+      + (6 * barrier_links) + (4 * Plan.read_links)
     in
-    (let k = pick f K.(Sp_bd_left_f32, Sp_bd_left_c64) in
-     group_step k
-       (bd_col c k ~wsp ~l ~kk ~col)
-       ~links:(reflector rows)
-       ~bytes:(2 * rows * t));
-    if cols > 0 then begin
-      steps c K.Sp_bd_wh
-        (bd_col c K.Sp_bd_wh ~wsp ~l ~kk ~col)
-        ~first ~last ~count:(nb * cols) ~per:1 ~shared
-        (busy ~threads
-           ~bytes:(2 * rows * t)
-           ~chain:((cdiv rows threads * mac f) + (2 * tree_links)));
-      elementwise c K.Sp_bd_updl
-        (bd_col c K.Sp_bd_updl ~wsp ~l ~kk ~col)
-        ~first ~last
-        ~count:(nb * rows * cols)
-        ~bytes:(4 * t)
-        ~links:(2 * mac f);
-      let k = pick f K.(Sp_bd_right_f32, Sp_bd_right_c64) in
-      group_step k
-        (bd_col c k ~wsp ~l ~kk ~col)
-        ~links:(reflector cols + cdiv cols threads + barrier_links)
-        ~bytes:(4 * cols * Int.max t (Plan.line / 4));
-      (* A thread's row: its sum over the row's [cols] elements, each of its own
-         line, which the group's neighbouring rows share. *)
-      elementwise c K.Sp_bd_wn
-        (bd_col c K.Sp_bd_wn ~wsp ~l ~kk ~col)
-        ~first ~last ~count:(nb * cols)
-        ~bytes:((cols * t) + t)
-        ~links:(cols * mac f);
-      elementwise c K.Sp_bd_updr
-        (bd_col c K.Sp_bd_updr ~wsp ~l ~kk ~col)
-        ~first ~last
-        ~count:(nb * cols * cols)
-        ~bytes:(4 * t)
-        ~links:(2 * mac f)
-    end
+    let finish =
+      (blocks * step)
+      + (cdiv (kk - from) threads * step)
+      + (4 * div_links) + (6 * barrier_links) + (4 * Plan.read_links)
+    in
+    let bytes =
+      (((block * across) + (4 * i * block) + (4 * block) + (2 * sums)) * t)
+      + (2 * Plan.line)
+    in
+    steps c k w ~first:K.sp_bd_col_first ~last:K.sp_bd_col_count
+      ~count:(nb * blocks) ~per:1 ~shared:K.sp_bd_lds (fun g ->
+        cost ~bytes:(g * bytes)
+          ~ops:(threads * ((g * body) + (cdiv g blocks * finish)))
+          ~chain:(body + finish))
+  in
+  let j0 = ref 0 in
+  while !j0 < kk do
+    let j = !j0 in
+    let nbk = Int.min tnb (kk - j) in
+    for i = 0 to nbk do
+      let col = j + i in
+      let len = kk - col in
+      if len > 0 then
+        launch
+          (pick f K.(Sp_bd_col_f32, Sp_bd_col_c64))
+          ~j0:j ~nbk ~i ~from:col
+          ~product:(if i = 0 then 0 else cdiv len waves * step)
+          ~across:(if i = 0 then 1 else len);
+      if i < nbk && len > 1 then
+        launch
+          (pick f K.(Sp_bd_row_f32, Sp_bd_row_c64))
+          ~j0:j ~nbk ~i ~from:(col + 1)
+          ~product:(cdiv block waves * cdiv len 32 * step)
+          ~across:len
+    done;
+    (* g(r0:, r0:) −= V Yᴴ + X U, each through row-major views of the
+       column-major matrices: gᵀ −= conj(Y) Vᵀ + Uᵀ Xᵀ. *)
+    let r0 = j + nbk in
+    let rest = kk - r0 in
+    let at field off =
+      { on = Work (snd wsp); off = (field / t) + off; s = l.per / t }
+    in
+    let trail = at l.g (r0 + (r0 * kk)) in
+    let update a m ~opa =
+      gemm ~init_first:true c ~nb ~y:trail ~a ~m ~rows:rest ~cols:rest ~k:nbk
+        ~lda:kk ~ldb:kk ~ldc:kk ~opa ~opb:0 ~init:true
+    in
+    update (at l.y r0) (at l.g (r0 + (j * kk))) ~opa:2;
+    update (at l.g (j + (r0 * kk))) (at l.x r0) ~opa:0;
+    j0 := r0
   done
 
 (* s of the bidiagonals of the workspace at [wsp], by bisection on their
@@ -1218,7 +1250,7 @@ let svd_large c ~a ~s ~vectors ~nb ~m ~n =
   let bidiagonal_values fill =
     let wsp = ws c (nb * l.per) in
     fill { at = plus wsp l.g; sb = l.per / t; rs = 1; cs = kk };
-    bidiagonal c ~wsp ~l ~nb ~k:kk;
+    bidiagonal c ~wsp ~st ~l ~nb ~k:kk;
     bd_bisect c ~wsp ~l ~st ~s ~nb ~k:kk
   in
   if mm = kk then bidiagonal_values (fun x -> bd_stage c ~a ~x ~st ~nb ~m ~n)

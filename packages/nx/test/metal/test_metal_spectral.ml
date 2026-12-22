@@ -247,6 +247,28 @@ let law_svd_short b c =
   cover "Q R first of a wide matrix" (n > 32 && m > 0);
   law_svd bounds b c
 
+(* svd's values of order 40 and 70 whose reduction meets columns and rows of
+   zeros, or of parts whose squares are below the least normal number: the zero
+   matrix, one of rank 8, and values graded from 1 to 1e-30. *)
+let test_svd_deficient_values dt =
+  let b = metal () in
+  let r = Random.State.make [| 26 |] in
+  b.around (fun () ->
+      List.iter
+        (fun n ->
+          List.iter
+            (fun value ->
+              let sigma = Array.init n value in
+              check_singular b ~vectors:Unchecked dt ~m:n ~n
+                (singular dt ~m:n ~n r sigma)
+                sigma)
+            [
+              Fun.const 0.;
+              (fun i -> if i < 8 then 1. /. float_of_int (i + 1) else 0.);
+              (fun i -> 10. ** (-30. *. float_of_int i /. float_of_int (n - 1)));
+            ])
+        [ 40; 70 ])
+
 let bounds_laws () =
   group "each result meets its relation within its bound"
     [
@@ -256,6 +278,8 @@ let bounds_laws () =
         (on svd_short law_svd_short);
       prop "svd's values past 32 find a known spectrum" case
         (on everything law_svd_values);
+      cases "svd's values of deficient and graded matrices" ~id:pp_dt floats
+        test_svd_deficient_values;
       prop "eig within γ(16n)" case (on everything (law_eig bounds));
       prop "eig finds a known spectrum" case (on everything law_eig_spectrum);
     ]
@@ -479,6 +503,49 @@ let test_eigh_splits dt =
             int ~than:first most)
         [ (Eigh true, "eigh"); (Eigh false, "eigh's values") ])
 
+(* svd's bidiagonal reduction gives the bits of the default budget at budgets
+   that split its steps into more launches, among them some that start inside a
+   matrix, whose ticket then counts its blocks over two launches: 300 matrices
+   of order 70, two full panels and part of a third, of up to 3 blocks a
+   step. *)
+let test_bidiagonal_splits dt =
+  let b = metal () in
+  let r = Random.State.make [| 25 |] in
+  let n = 70 and count = 300 in
+  let x =
+    of_values dt [| count; n; n |]
+      (Array.init (count * n * n) (fun _ -> draw r dt))
+  in
+  let col, row =
+    if is_complex dt then K.(Sp_bd_col_c64, Sp_bd_row_c64)
+    else K.(Sp_bd_col_f32, Sp_bd_row_f32)
+  in
+  (* Whether a launch's first unit is a block past its matrix's first. *)
+  let inside (t : Plan.traced) =
+    let word i = Int64.to_int (Bytes.get_int64_le t.words (8 * i)) in
+    let from =
+      word K.sp_bd_col_j0 + word K.sp_bd_col_i + Bool.to_int (t.kernel = row)
+    in
+    let blocks = ((n + 31) / 32) - (from / 32) in
+    word K.sp_bd_col_first mod blocks <> 0
+  in
+  b.around (fun () ->
+      let _, first, most = check_splits ~msg:"svd's values" b (Svd None) x in
+      greater ~msg:"launches at the least budget" int ~than:first most;
+      Fun.protect
+        ~finally:(fun () -> Plan.bound_budget Plan.budget)
+        (fun () ->
+          Plan.bound_budget (Plan.budget /. 81.);
+          let _, traced = Plan.traced (fun () -> results b (Svd None) x) in
+          List.iter
+            (fun (k, name) ->
+              let starts (t : Plan.traced) = t.kernel = k && inside t in
+              greater
+                ~msg:(name ^ " launches that start inside a matrix")
+                int ~than:0
+                (List.length (List.filter starts traced)))
+            [ (col, "column"); (row, "row") ]))
+
 (* Bisection, each launch at most 7, 50 and 300 of its steps, gives the bits of
    a launch of all of them, in as many launches as a value's 128 halvings of a
    test and a Sturm count each, and its last test, need: svd's values of two 40
@@ -608,6 +675,7 @@ let splitting () =
       cases "bisection's steps" ~id:pp_dt floats test_bisect_splits;
       cases "balancing's steps" ~id:pp_dt floats test_balance_splits;
       cases "Jacobi's groups" ~id:pp_dt floats test_jacobi_splits;
+      cases "svd's bidiagonal steps" ~id:pp_dt floats test_bidiagonal_splits;
       cases "eig's QR slices" ~id:pp_dt floats test_eig_slices;
     ]
 
@@ -2082,11 +2150,11 @@ let eig_workspace ~t ~vectors n =
 (* The workspace bytes nx_metal.mli states for svd of one m x n matrix of more
    than 32 rows or columns at [t] bytes an element, with the vectors [f] asks
    for or without: with [M = max(m, n)], [k = min(m, n)] and [b = min(k, 128)],
-   for [s] alone [k² + 3 k] elements, [7 k] floats, [6 k] ints and 32 bytes, and
-   where [M > k] [M k + 2 M + k + b (2 M + 4 k)] elements more; with the vectors
-   [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 32 bytes, [c] the
-   columns of the factor of [M] rows; for its products' sums at most 1,171,456
-   elements where [M > k]; alignment is left to the caller. *)
+   for [s] alone [k² + 102 k + 128] elements, [7 k] floats, [6 k] ints and 36
+   bytes, and where [M > k] [M k + 2 M + k + b (2 M + 4 k)] elements more; with
+   the vectors [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 36
+   bytes, [c] the columns of the factor of [M] rows; for its products' sums at
+   most 1,171,456 elements where [M > k]; alignment is left to the caller. *)
 let svd_workspace ~t ?f m n =
   let mm = Int.max m n and k = Int.min m n in
   let b = Int.min k 128 and sums = if mm > k then 1_171_456 else 0 in
@@ -2096,11 +2164,11 @@ let svd_workspace ~t ?f m n =
         if mm > k then (mm * k) + (2 * mm) + k + (b * ((2 * mm) + (4 * k)))
         else 0
       in
-      (t * ((k * k) + (3 * k) + first + sums)) + (4 * 13 * k) + 32
+      (t * ((k * k) + (102 * k) + 128 + first + sums)) + (4 * 13 * k) + 36
   | Some f ->
       let c = match f with Nx_kernel.Reduced -> k | Complete -> mm in
       (t * ((k * ((3 * mm) + (2 * c) + (4 * k) + 2)) + (2 * mm) + sums))
-      + (4 * k) + 32
+      + (4 * k) + 36
 
 (* svd's plans take at most the workspace the interface states, at every path:
    without a QR and with one, of one block and of many, up to 2^30 rows but for
@@ -2126,6 +2194,9 @@ let test_svd_planned_workspace () =
       (8, 40);
       (3000, 32);
       (33, 33);
+      (129, 129);
+      (300, 300);
+      (1000, 1000);
       (40, 70);
       (1000, 200);
       (65536, 64);

@@ -2966,14 +2966,10 @@ enum {
   X(sp_bd_stage, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_STAGE_WORDS)          \
   X(sp_bd_triu, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_TRIU_WORDS)            \
   X(sp_bd_lift, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_LIFT_WORDS)            \
-  X(sp_bd_left_f32, NX_FAMILY_SVD_F32, NX_SP_THREADS, NX_SP_BD_COL_WORDS)     \
-  X(sp_bd_left_c64, NX_FAMILY_SVD_C64, NX_SP_THREADS, NX_SP_BD_COL_WORDS)     \
-  X(sp_bd_wh, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_COL_WORDS)               \
-  X(sp_bd_updl, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_COL_WORDS)             \
-  X(sp_bd_right_f32, NX_FAMILY_SVD_F32, NX_SP_THREADS, NX_SP_BD_COL_WORDS)    \
-  X(sp_bd_right_c64, NX_FAMILY_SVD_C64, NX_SP_THREADS, NX_SP_BD_COL_WORDS)    \
-  X(sp_bd_wn, NX_FAMILY_SVD, NX_SP_HALF, NX_SP_BD_COL_WORDS)                  \
-  X(sp_bd_updr, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_COL_WORDS)             \
+  X(sp_bd_col_f32, NX_FAMILY_SVD_F32, NX_SP_THREADS, NX_SP_BD_COL_WORDS)      \
+  X(sp_bd_col_c64, NX_FAMILY_SVD_C64, NX_SP_THREADS, NX_SP_BD_COL_WORDS)      \
+  X(sp_bd_row_f32, NX_FAMILY_SVD_F32, NX_SP_THREADS, NX_SP_BD_COL_WORDS)      \
+  X(sp_bd_row_c64, NX_FAMILY_SVD_C64, NX_SP_THREADS, NX_SP_BD_COL_WORDS)      \
   X(sp_bd_tgk, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_TGK_WORDS)              \
   X(sp_bd_values, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_VALUES_WORDS)        \
   X(sp_eig_in_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
@@ -3039,6 +3035,8 @@ enum {
   NX_SP_TD_T1 = 1024,
   NX_SP_TD_T2 = 1280,
   NX_SP_TD_LDS = 1536,
+  NX_SP_BD_ROWS = 32,
+  NX_SP_BD_LDS = 2880,
   NX_SP_HD_FLAG = 1536,
   NX_SP_HD_LDS = 1552,
   NX_SP_DC_PRODUCT_LDS = 8320,
@@ -3368,22 +3366,27 @@ enum {
 enum {
   NX_SP_BDL_PER,
   NX_SP_BDL_G,
-  NX_SP_BDL_WV,
+  NX_SP_BDL_X,
+  NX_SP_BDL_Y,
+  NX_SP_BDL_U,
   NX_SP_BDL_TAUQ,
   NX_SP_BDL_TAUP,
   NX_SP_BDL_D,
   NX_SP_BDL_E,
+  NX_SP_BDL_TT,
+  NX_SP_BDL_PARTS,
   NX_SP_BDL_WORDS,
 };
 
 /* An svd's stage's words a matrix past the small path: whether it is
-   finite, the exponent its elements were scaled by, and the stage's
-   scan. */
+   finite, the exponent its elements were scaled by, the stage's scan, and
+   the reduction's ticket. */
 enum {
   NX_SP_ST_OK,
   NX_SP_ST_EX,
   NX_SP_ST_BAD,
   NX_SP_ST_BIG,
+  NX_SP_ST_TICKET,
   NX_SP_ST_WORDS,
 };
 
@@ -3454,16 +3457,18 @@ enum {
   NX_SP_BD_LIFT_WORDS,
 };
 
-/* sp_bd_left, sp_bd_wh, sp_bd_updl, sp_bd_right, sp_bd_wn, sp_bd_updr:
-   the reduction's steps at column or row [c]; a step of parts alone
-   reads [parts]. left, right and wh take a group a matrix and
-   NX_SP_SHARED bytes of threadgroup memory; wh a group a column. */
+/* sp_bd_col, sp_bd_row: the reduction's steps at column or row [j0] + [i]
+   of the panel of [nbk] columns from [j0], K x K matrices, a unit a block of
+   NX_SP_BD_ROWS rows or columns from the step's own on, NX_SP_BD_LDS bytes of
+   threadgroup memory; [st] the stage's words, whose ticket counts a matrix's
+   blocks. */
 enum {
   NX_SP_BD_COL_WS,
-  NX_SP_BD_COL_M,
+  NX_SP_BD_COL_ST,
   NX_SP_BD_COL_K,
-  NX_SP_BD_COL_C,
-  NX_SP_BD_COL_PARTS,
+  NX_SP_BD_COL_J0,
+  NX_SP_BD_COL_NBK,
+  NX_SP_BD_COL_I,
   NX_SP_BD_COL_LAYOUT,
   NX_SP_BD_COL_FIRST = NX_SP_BD_COL_LAYOUT + NX_SP_BDL_WORDS,
   NX_SP_BD_COL_COUNT,

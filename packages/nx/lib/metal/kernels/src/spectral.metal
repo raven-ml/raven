@@ -320,11 +320,15 @@ NX_SIZE(sp_eye_words, NX_SP_EYE_WORDS);
 
 NX_FIELD(bd_layout, per, NX_SP_BDL_PER);
 NX_FIELD(bd_layout, g, NX_SP_BDL_G);
-NX_FIELD(bd_layout, wv, NX_SP_BDL_WV);
+NX_FIELD(bd_layout, x, NX_SP_BDL_X);
+NX_FIELD(bd_layout, y, NX_SP_BDL_Y);
+NX_FIELD(bd_layout, u, NX_SP_BDL_U);
 NX_FIELD(bd_layout, tauq, NX_SP_BDL_TAUQ);
 NX_FIELD(bd_layout, taup, NX_SP_BDL_TAUP);
 NX_FIELD(bd_layout, d, NX_SP_BDL_D);
 NX_FIELD(bd_layout, e, NX_SP_BDL_E);
+NX_FIELD(bd_layout, tt, NX_SP_BDL_TT);
+NX_FIELD(bd_layout, parts, NX_SP_BDL_PARTS);
 NX_SIZE(bd_layout, NX_SP_BDL_WORDS);
 
 struct sp_bd_stage_words {
@@ -391,15 +395,17 @@ NX_SIZE(sp_bd_lift_words, NX_SP_BD_LIFT_WORDS);
 
 struct sp_bd_col_words {
   device uchar *ws;
-  long M, K, c, parts;
+  device int *st;
+  long K, j0, nbk, i;
   bd_layout l;
   long first, count;
 };
 NX_FIELD(sp_bd_col_words, ws, NX_SP_BD_COL_WS);
-NX_FIELD(sp_bd_col_words, M, NX_SP_BD_COL_M);
+NX_FIELD(sp_bd_col_words, st, NX_SP_BD_COL_ST);
 NX_FIELD(sp_bd_col_words, K, NX_SP_BD_COL_K);
-NX_FIELD(sp_bd_col_words, c, NX_SP_BD_COL_C);
-NX_FIELD(sp_bd_col_words, parts, NX_SP_BD_COL_PARTS);
+NX_FIELD(sp_bd_col_words, j0, NX_SP_BD_COL_J0);
+NX_FIELD(sp_bd_col_words, nbk, NX_SP_BD_COL_NBK);
+NX_FIELD(sp_bd_col_words, i, NX_SP_BD_COL_I);
 NX_FIELD(sp_bd_col_words, l, NX_SP_BD_COL_LAYOUT);
 NX_FIELD(sp_bd_col_words, first, NX_SP_BD_COL_FIRST);
 NX_FIELD(sp_bd_col_words, count, NX_SP_BD_COL_COUNT);
@@ -683,55 +689,20 @@ NX_KERNEL(NX_SP_THREADS) void sp_bd_lift(SP_ARGS(sp_bd_lift_words)) {
               w.cs, int(w.parts), ulong(w.du), ulong(w.dc), w.first, w.count);
 }
 
-#define SP_COL w.ws, w.M, int(w.K), int(w.c), w.l, w.first, w.count
+#define SP_BD_COL(sfx, T)                                                    \
+  NX_KERNEL(NX_SP_THREADS) void sp_bd_col_##sfx(SP_ARGS(sp_bd_col_words)) {  \
+    sp::bd_col<T>(SP_GRP, SP_UNITS, lds, w.ws, w.st, int(w.K), int(w.j0),    \
+                  int(w.nbk), int(w.i), w.l, w.first, w.count);              \
+  }                                                                          \
+  NX_KERNEL(NX_SP_THREADS) void sp_bd_row_##sfx(SP_ARGS(sp_bd_col_words)) {  \
+    sp::bd_row<T>(SP_GRP, SP_UNITS, lds, w.ws, w.st, int(w.K), int(w.j0),    \
+                  int(w.i), w.l, w.first, w.count);                          \
+  }
 
-NX_KERNEL(NX_SP_THREADS) void sp_bd_left_f32(SP_ARGS(sp_bd_col_words)) {
-  sp::bd_left<float>(SP_GRP, SP_UNITS, (threadgroup float *)lds, w.ws, w.M,
-                     int(w.c), w.l, w.first, w.count);
-}
+SP_BD_COL(f32, float)
+SP_BD_COL(c64, sp::cf)
 
-NX_KERNEL(NX_SP_THREADS) void sp_bd_left_c64(SP_ARGS(sp_bd_col_words)) {
-  sp::bd_left<sp::cf>(SP_GRP, SP_UNITS, (threadgroup float *)lds, w.ws, w.M,
-                      int(w.c), w.l, w.first, w.count);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_wh(SP_ARGS(sp_bd_col_words)) {
-  if (w.parts == 1)
-    sp::bd_wh<float>(SP_GRP, SP_UNITS, (threadgroup float *)lds, SP_COL);
-  else
-    sp::bd_wh<sp::cf>(SP_GRP, SP_UNITS, (threadgroup float *)lds, SP_COL);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_updl(SP_ARGS(sp_bd_col_words)) {
-  if (w.parts == 1)
-    sp::bd_updl<float>(SP_GRP, SP_UNITS, SP_COL);
-  else
-    sp::bd_updl<sp::cf>(SP_GRP, SP_UNITS, SP_COL);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_right_f32(SP_ARGS(sp_bd_col_words)) {
-  sp::bd_right<float>(SP_GRP, SP_UNITS, (threadgroup float *)lds, SP_COL);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_right_c64(SP_ARGS(sp_bd_col_words)) {
-  sp::bd_right<sp::cf>(SP_GRP, SP_UNITS, (threadgroup float *)lds, SP_COL);
-}
-
-NX_KERNEL(NX_SP_HALF) void sp_bd_wn(SP_ARGS(sp_bd_col_words)) {
-  if (w.parts == 1)
-    sp::bd_wn<float>(SP_GRP, SP_UNITS, SP_COL);
-  else
-    sp::bd_wn<sp::cf>(SP_GRP, SP_UNITS, SP_COL);
-}
-
-NX_KERNEL(NX_SP_THREADS) void sp_bd_updr(SP_ARGS(sp_bd_col_words)) {
-  if (w.parts == 1)
-    sp::bd_updr<float>(SP_GRP, SP_UNITS, SP_COL);
-  else
-    sp::bd_updr<sp::cf>(SP_GRP, SP_UNITS, SP_COL);
-}
-
-#undef SP_COL
+#undef SP_BD_COL
 
 NX_KERNEL(NX_SP_THREADS) void sp_bd_tgk(SP_ARGS(sp_bd_tgk_words)) {
   sp::bd_tgk(SP_GRP, SP_UNITS, w.ws, int(w.K), w.dt, w.et, w.l, w.first,

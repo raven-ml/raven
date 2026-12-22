@@ -1135,8 +1135,8 @@
       brings its largest part to at least 1 and below 2, and, where it is not
       square, factored as [q r], as [qr] factors it. Then [r]'s svd is by Jacobi
       where [k <= 32], [q] applied to its left vectors; and past it [s] is by
-      reduction of [r], or of the square [a′], to a bidiagonal matrix and
-      bisection on its Golub-Kahan matrix;
+      reduction of [r], or of the square [a′], to a bidiagonal matrix in panels
+      of 32 columns and bisection on its Golub-Kahan matrix;
     - [eig], with [v] or without: each matrix balanced, reduced to Hessenberg
       form [H = Qᴴ b Q] in panels of 32 columns and to Schur form [H = Z S Zᴴ]
       by shifted QR, then for [v] the eigenvectors of [S] by back substitution
@@ -1205,10 +1205,10 @@
     [a]'s dtype, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w] alone,
     and [5 n² + 129 n + 2048] elements, [3 n² + 82 n] floats, [8 n] ints and 24
     bytes with [v], its products' copies included; [svd] past [M = max(m, n)] of
-    32, for [s] alone, at most [k² + 3 k] elements of [a]'s dtype, [7 k] floats,
-    [6 k] ints and 32 bytes a matrix, and where [M > k]
+    32, for [s] alone, at most [k² + 102 k + 128] elements of [a]'s dtype, [7 k]
+    floats, [6 k] ints and 36 bytes a matrix, and where [M > k]
     [M k + 2 M + k + b (2 M + 4 k)] elements more, [b = min(k, 128)]; with the
-    vectors, at most [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 32
+    vectors, at most [k (3 M + 2 c + 4 k + 2) + 2 M] elements, [k] floats and 36
     bytes a matrix, [c] the columns of the factor of [M] rows, [k] or, complete,
     [M];
     and where [M > k], for its products' sums at most [1,171,456] elements a

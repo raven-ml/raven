@@ -107,12 +107,12 @@ module hash is not its function's in the committed metallib is stale. A
 change re-times the builds it makes stale, `gen.py --sizes --stale`, by
 families and `--count N` so that each run fits the time given to it.
 
-The library's metallib is 7,927,549 bytes (copy 4,736, copy_8 to copy_64
+The library's metallib is 7,915,659 bytes (copy 4,736, copy_8 to copy_64
 4,448 to 4,464 each, copy_run 4,544, copy_rows 8,320, copy_rows_wide
 8,192, copy_step_8 to copy_step_64 7,136 to 7,200 each, zero 3,552,
 widen 9,728; the casts' 50 kernels 7,536 to 18,480 each, a byte source
 class's with its tables; the contraction's 354 kernels 4.0 MB, the
-spectral routines' 79 0.67 MB, attention's 27 0.65 MB, the transforms'
+spectral routines' 75 0.65 MB, attention's 27 0.65 MB, the transforms'
 35 0.26 MB, the sorts' 40 0.49 MB, the matrix routines' 15 0.22 MB, the
 gathers, assemblies and folds' 11 (fold 6, runs 3, move 2) 0.1 MB, the
 loops the rest, of which the flat direct maps of 32 bits take 12,784 and
