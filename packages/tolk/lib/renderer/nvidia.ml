@@ -1569,14 +1569,6 @@ module Make () : S = struct
         ins Dtype.Bool (form (false, Imm) isetp) [ byte; none; imm 5 ]
       else x
 
-  type memory_of = Global | Group | Thread
-
-  let memory_of at =
-    match Ops.addrspace at with
-    | Some Dtype.Local -> Group
-    | Some Dtype.Private -> Thread
-    | _ -> Global
-
   (* What selection reads of the kernel: where its parameters and its shared
      buffers are, and what its barriers wait for. *)
   type places = {
@@ -1591,32 +1583,6 @@ module Make () : S = struct
     if is Op.Param base then of_constants Dtype.Uint64 (places.param base)
     else base
 
-  (* [base + scale * index]: in a pair for global memory, with [index] of 32
-     bits or 64, and in a register for the others. *)
-  let scaled places memory base scale index =
-    let wide_row s index = form (signed (dtype index), s) imad_wide in
-    if memory <> Global then
-      let i = if bits (dtype index) = 64 then low index else extended index in
-      ins Dtype.Uint32 (form (Second Imm) imad) [ i; imm scale; base ]
-    else if bits (dtype index) = 64 && Gpu.narrower index = None then
-      let scale = `Int (Bigint.of_int scale) in
-      let offset = Ops.O.(index * Ops.cconst (dtype index) scale) in
-      sum64 Dtype.Uint64 ~negated:false offset (paired places base)
-    else
-      let index = Option.value (Gpu.narrower index) ~default:index in
-      let i = extended index in
-      if is Op.Param base then
-        let scale = constant (Int64.of_int scale) in
-        ins Dtype.Uint64
-          (wide_row (Third Const) index)
-          [ i; scale; imm (places.param base) ]
-      else ins Dtype.Uint64 (wide_row (Second Imm) index) [ i; imm scale; base ]
-
-  (* Whether a displacement of [bits] holds [n]. *)
-  let displaces ~bits n =
-    let past = 64 - bits in
-    Int64.(equal n (shift_right (shift_left n past) past))
-
   (* [u] and all that it is known after. *)
   let rec with_deps u =
     if is Op.After u then
@@ -1624,13 +1590,70 @@ module Make () : S = struct
       (u', deps @ List.tl (Ops.src u))
     else (u, [])
 
+  (* A memory: the rows of its loads and stores, by width and whether they have
+     a guard, and its addresses, [scaled base scale index] and [moved base n],
+     [n] bytes past [base]. *)
+  type memory = {
+    loads : ((width * bool) * row) list;
+    stores : ((width * bool) * row) list;
+    scaled : Ops.t -> int -> Ops.t -> Ops.t;
+    moved : Ops.t -> int64 -> Ops.t;
+  }
+
+  (* An address in a pair, and an index of 32 bits or 64. *)
+  let global places =
+    let sum = sum64 Dtype.Uint64 ~negated:false in
+    let scaled base scale index =
+      if bits (dtype index) = 64 && Gpu.narrower index = None then
+        let scale = `Int (Bigint.of_int scale) in
+        sum Ops.O.(index * Ops.cconst (dtype index) scale) (paired places base)
+      else
+        let index = Option.value (Gpu.narrower index) ~default:index in
+        let i = extended index in
+        let wide s = form (signed (dtype index), s) imad_wide in
+        if is Op.Param base then
+          let scale = constant (Int64.of_int scale) in
+          ins Dtype.Uint64 (wide (Third Const))
+            [ i; scale; imm (places.param base) ]
+        else ins Dtype.Uint64 (wide (Second Imm)) [ i; imm scale; base ]
+    in
+    let moved base n =
+      let base, deps = with_deps base in
+      let n = Ops.cconst Dtype.Uint64 (`Int (Bigint.of_int64 n)) in
+      ordered (sum (paired places base) n) deps
+    in
+    { loads = ldg; stores = stg; scaled; moved }
+
+  (* An address in a register, which takes the low half of an index of 64
+     bits. *)
+  let near loads stores =
+    let scaled base scale index =
+      let i = if bits (dtype index) = 64 then low index else extended index in
+      ins Dtype.Uint32 (form (Second Imm) imad) [ i; imm scale; base ]
+    in
+    let moved base n =
+      ins Dtype.Uint32 (form Imm iadd3) [ base; imm64 n; rz; as_is ]
+    in
+    { loads; stores; scaled; moved }
+
+  let memory_of places at =
+    match Ops.addrspace at with
+    | Some Dtype.Local -> near lds sts
+    | Some Dtype.Private -> near ldl stl
+    | _ -> global places
+
+  (* Whether a displacement of [bits] holds [n]. *)
+  let displaces ~bits n =
+    let past = 64 - bits in
+    Int64.(equal n (shift_right (shift_left n past) past))
+
   (* The address [at], a base in registers and a displacement of [bits] at most,
      which an access has 24 of. A parameter stays itself: it is read from the
      constants where its index is added to it. A shared buffer is a
      displacement, and stays a source of what reads it, by which the list knows
      of it. *)
   let rec reached ?(bits = 24) places at =
-    let memory = memory_of at in
+    let memory = memory_of places at in
     let m = Selection.address ~pointer:(pointer places) at in
     let base, deps = with_deps m.base in
     let base, disp =
@@ -1640,27 +1663,15 @@ module Make () : S = struct
       else (base, m.disp)
     in
     let base =
-      match m.index with
-      | Some i -> scaled places memory base m.scale i
-      | None -> base
+      match m.index with Some i -> memory.scaled base m.scale i | None -> base
     in
     let base = ordered base deps in
-    if displaces ~bits disp then (base, disp)
-    else (moved places memory base disp, 0L)
-
-  (* The address [disp] bytes past [base]. *)
-  and moved places memory base disp =
-    if memory = Global then
-      let base, deps = with_deps base in
-      let by = Ops.cconst Dtype.Uint64 (`Int (Bigint.of_int64 disp)) in
-      let base = paired places base in
-      ordered (sum64 Dtype.Uint64 ~negated:false base by) deps
-    else ins Dtype.Uint32 (form Imm iadd3) [ base; imm64 disp; rz; as_is ]
+    if displaces ~bits disp then (base, disp) else (memory.moved base disp, 0L)
 
   and pointer places at =
     match reached places at with
     | base, 0L -> base
-    | base, disp -> moved places (memory_of at) base disp
+    | base, disp -> (memory_of places at).moved base disp
 
   let access ~is_signed b =
     match b with
@@ -1720,9 +1731,7 @@ module Make () : S = struct
            alone, and still never runs again past a store:
            [Linearizer.linearize] gives each source a line, [rz] too, and the
            allocator takes a register that has one for one that changes. *)
-        let family =
-          match memory_of at with Global -> ldg | Group -> lds | Thread -> ldl
-        in
+        let { loads; _ } = memory_of places at in
         let w = access ~is_signed:(signed dt) (lanes u * bits dt) in
         let dt' = if Dtype.is_bool dt then Dtype.Uint8 else dt in
         let from = [ base; imm64 disp ] in
@@ -1730,9 +1739,9 @@ module Make () : S = struct
           match Ops.src u with
           | [ _; alt; gate ] ->
               ins dt'
-                (form (w, true) family)
+                (form (w, true) loads)
                 ((alternative u alt :: from) @ [ none; general gate ])
-          | _ -> ins dt' (form (w, false) family) from
+          | _ -> ins dt' (form (w, false) loads) from
         in
         if Dtype.is_bool dt then not_zero x else x
 
@@ -1756,16 +1765,14 @@ module Make () : S = struct
         Ops.group [ Isa.copy ~reg (Ops.after (general x) [ buf ]) ]
     | None ->
         let base, disp = reached places at in
-        let family =
-          match memory_of at with Global -> stg | Group -> sts | Thread -> stl
-        in
+        let { stores; _ } = memory_of places at in
         let x = if Dtype.is_bool dt then of_bool (general x) else general x in
         let w = access ~is_signed:false (n * bits dt) in
         let into = [ base; imm64 disp; x ] in
         let guard =
           match gates with [] -> [] | gate :: _ -> [ none; general gate ]
         in
-        ins Dtype.Void (form (w, guard <> []) family) (into @ guard)
+        ins Dtype.Void (form (w, guard <> []) stores) (into @ guard)
 
   let stored places u =
     let at = nth u 0 and x = nth u 1 in
