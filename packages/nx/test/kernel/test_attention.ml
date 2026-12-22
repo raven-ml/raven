@@ -2927,10 +2927,10 @@ let metal_case (metal : Support.backend) (_, c) =
   same_floats (one_span c) (run_call metal c);
   unread metal c
 
-(* nx_metal.mli's time budget: a call past 10 s runs as several submissions in
-   order. With parts bounded to one launch, a call of several launches, its
-   temporaries and stored scores read by later launches, takes several parts and
-   keeps one part's bits. *)
+(* nx_metal.mli's Time: a call past 10 s runs as several submissions in order.
+   With parts bounded to one launch, a call of several launches, its temporaries
+   and stored scores read by later launches, takes several parts and keeps one
+   part's bits. *)
 let metal_parted (metal : Support.backend) (_, c) =
   let module Plan = Nx_metal.Plan in
   Plan.bound_parts ~launches:1 ~seconds:Plan.part_budget;

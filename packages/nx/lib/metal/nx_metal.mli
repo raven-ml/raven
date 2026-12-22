@@ -870,52 +870,53 @@
 (** {1:metal_attention Attention}
 
     [attention] computes every case {!Nx_kernel.S} offers at a [float32]
-    accumulator, of [float16], [bfloat16] or [float32] queries, keys and values,
-    over dense or paged keys, with any lengths, starts or page table rows, and
-    any pair program. It declines a call of [float64] queries or accumulator
-    ({b Float64 and complex128}).
+    accumulator. It declines a [float64] one, and a call of so many keys that 32
+    query rows over all of them are estimated past the 50 ms of a launch. *)
 
-    A group runs up to 32 query rows of one key head: of [c] of its [g] query
-    heads, [c = min g (max 1 (32 / min tq 32))], [min tq (32 / c)] rows each.
-    Each row reads its keys in blocks of 64 counted from key 0, from the block
-    holding its start up to its length. It keeps [m], [l] and [a] of [dv]
-    elements from [-∞], [+0] and [+0], as nx.cpu's: [q·k] fused in increasing
-    dimension from [+0] times the scale; [m'] the greatest of [m] and the
-    block's scores, a NaN where one is; where [m'] is [-∞] the weights are [0],
-    [α = 1], and [m] and [l] stay as they were, else [α = exp (m - m')], the
-    weights [exp (x - m')] and [l = α l + s] in one fused multiply-add, with [s]
-    the weights' sum through nx.cpu's eight lanes; then the weight of each
-    visible pair that output 2 drops is [0]. Then, whatever [m'], the block's
-    part [p] sums the weights times the values from [+0], fused in increasing
-    key, over the kept pairs alone where a value is a NaN or an infinity, and
-    [a = α a + p] in one fused multiply-add. A block in which the row has no
-    visible pair leaves its state as it was. Then [o = a / l + 0] rounded once,
-    and [lse = m + log l]; a row of no weight takes [o = +0] and [lse = -∞].
-    [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and {!Nx_kernel.Prog.Log}'s.
-    That is nx.cpu's arithmetic over one span of keys, so [o] and [lse] are
-    within nx.cpu's bounds, but where a value is subnormal
-    ({b Subnormal numbers}). A value at a pair hidden from a row or dropped
-    never reaches its [o]. A key outside \[start, length) or of a table entry
-    outside \[[0], [pages]) is never read. A table row outside the table sees no
-    key.
+(** {2:attention_order Order}
 
-    {b The pair program.} A launch computes outputs 0 and 2 where each is the
-    constant [true] or a [bool] load, and output 1 where it is the score, or the
-    score added to, subtracted from, subtracted from by or multiplied by a
-    [float32] load or a node that does not read the score. Other nodes of an
-    output that do not read the score are {!map}'s launches into temporaries
-    before it, at [lead… × hq × tq × tk] elements each. An output 1 of any other
-    form takes a launch that stores each score, [4] bytes a pair, then {!map}'s
-    launch of output 1 over them, before the launch that reads it. Each
-    temporary holds its node's values, so the bits are the program's.
+    A pair's [x] is its output 1 ({!Nx_kernel.section-attention}), whose [q·k]
+    adds its products in increasing dimension from [+0], each fused into its
+    sum. A row reads its keys in {e blocks} of 64 counted from key 0, from the
+    block holding its start up to its length. It keeps a maximum [m], a sum [l]
+    and [dv] elements [a], from [-∞], [+0] and [+0]. A block in which the row
+    has no visible pair leaves them as they were. Any other block takes these
+    steps:
+    + [m'] is the greatest of [m] and the visible pairs' [x], a NaN where one
+      is.
+    + Where [m'] is [-∞], the weights are [0], [α] is [1], and [m] and [l] stay.
+      Otherwise a visible pair's weight is [exp (x - m')] and a hidden one's
+      [0], [α] is [exp (m - m')], [l] becomes [α l + s] in one fused
+      multiply-add, and [m] becomes [m']. [s] sums the weights, the [j]th into
+      lane [j mod 8], each lane in order; then lane [i] takes lane [i + h] for
+      [i] below [h], for [h] = 4, 2 and 1.
+    + The weight of each visible pair that output 2 drops becomes [0].
+    + [a] becomes [α a + p] in one fused multiply-add an element. [p] adds the
+      weights times the values in increasing key from [+0], each product fused
+      into its sum, over the kept pairs alone where a value is a NaN or an
+      infinity.
 
-    {b Time.} A launch takes the most groups whose estimate fits a launch's time
-    ({b Time budget}); a call whose group alone passes a launch's is declined.
+    Then [o] is [a / l + 0], rounded once, and [lse] is [m + log l]. [exp] and
+    [log] are {!Nx_kernel.Prog.Exp}'s and {!Nx_kernel.Prog.Log}'s.
 
-    {b Memory.} A group takes threadgroup memory by its dtype and its [dk]: at
-    [float16] and [bfloat16], 11376 bytes where [dk] is 64 or less and 20592
-    where it passes 64; at [float32], 15472 and 28784; and 256 more where output
-    2 is not the constant [true]. *)
+    nx.cpu computes so over one span of keys, so [o] and [lse] are within the
+    bounds its interface states, but where a value is subnormal
+    ({b Subnormal numbers}). A value at a pair that is hidden from a row or
+    dropped, a NaN or an infinity included, never reaches the row's [o]. A key
+    below its lead index's start is never read. *)
+
+(** {2:attention_memory Memory}
+
+    A call of [n] lead axes takes a constant of [112 n] bytes. It takes no
+    workspace where outputs 0 and 2 are each the constant [true] or a load, and
+    output 1 is the score, or the score and a load added, subtracted or
+    multiplied. Otherwise it takes:
+    - for output 0 or 2, or for a node that does not read the score and that
+      output 1 adds to it, subtracts or multiplies, a temporary of the node's
+      dtype, over the loop's axes along which the node varies, and what {!map}
+      takes to compute it;
+    - for an output 1 of any other form, 8 bytes a pair, for its scores and its
+      results, and what {!map} takes. *)
 
 include Nx_kernel.S
 
