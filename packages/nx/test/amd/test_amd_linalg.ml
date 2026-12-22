@@ -360,6 +360,8 @@ let laws () =
         [
           test "whatever a small svd's group holds beside it"
             (on test_svd_neighbours);
+          test "whatever a small eig's group holds beside it"
+            (on test_eig_neighbours);
         ];
     ]
 

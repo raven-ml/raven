@@ -291,6 +291,16 @@ D void meet(int G, unsigned) {
 }
 #define warp_meet(m) wave_sync()
 
+/* eig's groups of lanes: [x] of lane l + o within the aligned group of
+   [w] lanes (else its own), the group's first lane's [x], and a barrier
+   over the group, w a power of two at most 32. That a group whose
+   neighbours took another branch needs no more than wave_sync rests on a
+   wave running its active lanes in step, which no run on RDNA4 has
+   checked for eig, so nx.amd's eig takes a block a matrix. */
+#define lanes_down(x, o, w) shfl(x, down(o, w))
+#define lanes_lead(x, w) shfl(x, (int)lane() & -(w))
+#define lanes_sync(w) wave_sync()
+
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __builtin_bit_cast(uint32_t, (float)(x))
 #define f64_bits(x) __builtin_bit_cast(uint64_t, (double)(x))

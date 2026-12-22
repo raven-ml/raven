@@ -726,10 +726,12 @@ let eig_schur f =
     K.Sp_eig_schur_c128
 
 (* The LDS bytes eig's Schur step adds for a matrix it holds: H, the
-   reflectors' column and, for the vectors, Z, at leading dimension n | 1;
-   single precision only, at most sp_eig_held_bytes (eig_held_bytes). *)
+   reflectors' column and, for the vectors, Z, at leading dimension n | 1,
+   in 16; single precision only, at most sp_eig_held_bytes
+   (eig_held_bytes). *)
 let eig_held f n ~vec =
-  let bytes = (((if vec then 2 else 1) * (n lor 1) * n) + n) * f.t in
+  let e = ((if vec then 2 else 1) * (n lor 1) * n) + n in
+  let bytes = ((e * f.t) + 15) land -16 in
   if f.r <> 4 || bytes > K.sp_eig_held_bytes then 0 else bytes
 
 let eig_dev b f ~a ~w ~v ~nb ~n =

@@ -69,12 +69,11 @@ template <class T> struct eig_ws {
    of 2 until each row's and column's norms are within 5% of balanced.
    scale takes, outside [lo, hi], the index each was swapped with, inside,
    its scale. */
-template <class T>
-NOINLINE void gebal(T *a, int n, int ld, int *plo, int *phi,
-                    typename real_of<T>::R *scale, typename real_of<T>::R *sh,
-                    int *si) {
+template <class G, class T>
+NOINLINE void gebal(G gp, T *a, int n, int ld,
+                    int *plo, int *phi, typename real_of<T>::R *scale) {
   typedef typename real_of<T>::R R;
-  const int t = tid(), nt = nthr();
+  const int t = glane(gp), nt = gsize(gp);
   int k = 0, l = n - 1;
   auto swap_cols = [&](int i, int j, int rows) {
     #pragma unroll 1
@@ -106,16 +105,16 @@ NOINLINE void gebal(T *a, int n, int ld, int *plo, int *phi,
         alone = i == j || M(a, i, j) == elt<T>((R)0);
       if (alone) found = max(found, i);
     }
-    found = (int)bmax((R)found, sh);
+    found = (int)bmax(gp, (R)found);
     if (found < 0) break;
     if (t == 0) scale[l] = (R)found;
     if (found != l) {
-      barrier();
+      gsync(gp);
       swap_cols(found, l, l + 1);
-      barrier();
+      gsync(gp);
       swap_rows(found, l, k);
     }
-    barrier();
+    gsync(gp);
     if (l == 0) {
       *plo = 0;
       *phi = 0;
@@ -137,16 +136,16 @@ NOINLINE void gebal(T *a, int n, int ld, int *plo, int *phi,
         alone = i == j || M(a, i, j) == elt<T>((R)0);
       if (alone) found = min(found, j);
     }
-    found = -(int)bmax((R)-found, sh);
+    found = -(int)bmax(gp, (R)-found);
     if (found > l) break;
     if (t == 0) scale[k] = (R)found;
     if (found != k) {
-      barrier();
+      gsync(gp);
       swap_cols(found, k, l + 1);
-      barrier();
+      gsync(gp);
       swap_rows(found, k, k);
     }
-    barrier();
+    gsync(gp);
     k++;
     again = true;
   }
@@ -154,7 +153,7 @@ NOINLINE void gebal(T *a, int n, int ld, int *plo, int *phi,
   *phi = l;
   #pragma unroll 1
   for (int i = k + t; i <= l; i += nt) scale[i] = 1;
-  barrier();
+  gsync(gp);
   const R ulp = 2 * lim<R>::eps();
   const R sfmin1 = lim<R>::tiny() / ulp, sfmax1 = 1 / sfmin1,
           sfmin2 = sfmin1 * 2, sfmax2 = 1 / sfmin2;
@@ -163,21 +162,21 @@ NOINLINE void gebal(T *a, int n, int ld, int *plo, int *phi,
     noconv = false;
     #pragma unroll 1
     for (int i = k; i <= l; i++) {
-      R c = bnorm(&M(a, k, i), l - k + 1, 1, sh);
-      R r = bnorm(&M(a, i, k), l - k + 1, ld, sh);
+      R c = bnorm(gp, &M(a, k, i), l - k + 1, 1);
+      R r = bnorm(gp, &M(a, i, k), l - k + 1, ld);
       R best = -1;
       int bi = 0;
       #pragma unroll 1
       for (int p = t; p <= l; p += nt)
         if (mag1(M(a, p, i)) > best) best = mag1(M(a, p, i)), bi = p;
-      bi = bargmax(best, bi, sh, si);
+      bi = bargmax(gp, best, bi);
       T x = M(a, bi, i);
       best = -1;
       bi = 0;
       #pragma unroll 1
       for (int p = k + t; p < n; p += nt)
         if (mag1(M(a, i, p)) > best) best = mag1(M(a, i, p)), bi = p;
-      bi = bargmax(best, bi, sh, si);
+      bi = bargmax(gp, best, bi);
       T y = M(a, i, bi);
       R ca = lapy3(re(x), im(x), (R)0), ra = lapy3(re(y), im(y), (R)0);
       if (c == 0 || r == 0) continue;
@@ -194,14 +193,14 @@ NOINLINE void gebal(T *a, int n, int ld, int *plo, int *phi,
       if (f < 1 && si_ < 1 && f * si_ <= sfmin1) continue;
       if (f > 1 && si_ > 1 && si_ >= sfmax1 / f) continue;
       noconv = true;
-      barrier();
+      gsync(gp);
       if (t == 0) scale[i] = si_ * f;
       #pragma unroll 1
       for (int j = k + t; j < n; j += nt) M(a, i, j) = M(a, i, j) * elt<T>(1 / f);
-      barrier();
+      gsync(gp);
       #pragma unroll 1
       for (int j = t; j <= l; j += nt) M(a, j, i) = M(a, j, i) * elt<T>(f);
-      barrier();
+      gsync(gp);
     }
   }
 }
@@ -237,14 +236,14 @@ NOINLINE bool negligible(const T *h, int ld, int k, int lo, int hi,
    a rotation's block, whose diagonals are rounding errors, coupled by an
    element of order u² that each sweep keeps at that order, it compares
    the coupling with the diagonals alone. */
-template <class T>
-NOINLINE int split_block(const T *h, int ld, int l, int i,
-                  typename real_of<T>::R *sh) {
+template <class G, class T>
+NOINLINE int split_block(G gp, const T *h, int ld,
+                         int l, int i) {
   typedef typename real_of<T>::R R;
   R norm = 0;
   #pragma unroll 1
   for (int j = l; j <= i; j++)
-    norm = lapy3(norm, bnorm(&M(h, l, j), min(j + 1, i) - l + 1, 1, sh),
+    norm = lapy3(norm, bnorm(gp, &M(h, l, j), min(j + 1, i) - l + 1, 1),
                  (R)0);
   #pragma unroll 1
   for (int k = i; k > l; k--)
@@ -267,11 +266,11 @@ template <class R> D cx<R> csqrt(cx<R> a) {
    in tests (NX_SP_QR), is split where split_block finds; returns false
    where it finds nowhere. The limit is xLAHQR's, without its last step,
    whose result xLAHQR does not test. */
-template <class R>
-NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
-                    R *wr, R *wi, cx<R> *z, R *sh, int q) {
+template <class G, class R>
+NOINLINE bool lahqr(G gp, bool wantt, int n, int ld, int lo, int hi,
+                    cx<R> *h, R *wr, R *wi, cx<R> *z, int q) {
   typedef cx<R> T;
-  const int t = tid(), nt = nthr();
+  const int t = glane(gp), nt = gsize(gp);
   const R ulp = 2 * lim<R>::eps();
   if (lo == hi) {
     wr[lo] = re(M(h, lo, lo));
@@ -287,25 +286,25 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
   /* The subdiagonal made real by a diagonal similarity. */
   #pragma unroll 1
   for (int i = lo + 1; i <= hi; i++) {
-    barrier();
+    gsync(gp);
     T x = M(h, i, i - 1);
     if (x.im == 0) continue;
     T sc = x / mag1(x);
     sc = conj(sc) / lapy3(sc.re, sc.im, (R)0);
     R ax = lapy3(x.re, x.im, (R)0);
-    barrier();
+    gsync(gp);
     #pragma unroll 1
     for (int j = i + t; j <= jhi; j += nt) M(h, i, j) = M(h, i, j) * sc;
-    barrier();
+    gsync(gp);
     #pragma unroll 1
     for (int j = jlo + t; j <= min(jhi, i + 1); j += nt)
       M(h, j, i) = M(h, j, i) * conj(sc);
     #pragma unroll 1
     for (int j = t; z && j < n; j += nt) M(z, j, i) = M(z, j, i) * conj(sc);
-    barrier();
+    gsync(gp);
     if (t == 0) M(h, i, i - 1) = T{ax, 0};
   }
-  barrier();
+  gsync(gp);
   const R smlnum = lim<R>::tiny() * ((R)(hi - lo + 1) / ulp);
   const int itmax = sp_qr(q) * max(10, hi - lo + 1);
   int i1 = 0, i2 = n - 1, kdefl = 0;
@@ -314,11 +313,11 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
     int l = lo, its = 0;
     #pragma unroll 1
     for (;; its++) {
-      barrier();
+      gsync(gp);
       int k = i;
       while (k > l && !negligible(h, ld, k, lo, hi, smlnum)) k--;
       l = k;
-      barrier();
+      gsync(gp);
       if (l > lo && t == 0) M(h, l, l - 1) = T{0, 0};
       if (l >= i) break;
       if (its == itmax) break;
@@ -362,7 +361,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
       }
       #pragma unroll 1
       for (int k2 = m; k2 < i; k2++) {
-        barrier();
+        gsync(gp);
         if (k2 > m) v0 = M(h, k2, k2 - 1), v1 = M(h, k2 + 1, k2 - 1);
         /* The 2-vector's reflector, every thread alike. */
         T t1;
@@ -391,7 +390,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
             v0 = T{beta, 0};
           }
         }
-        barrier();
+        gsync(gp);
         if (k2 > m && t == 0)
           M(h, k2, k2 - 1) = v0, M(h, k2 + 1, k2 - 1) = T{0, 0};
         T v2 = v1;
@@ -402,7 +401,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
           M(h, k2, j) -= sum;
           M(h, k2 + 1, j) -= sum * v2;
         }
-        barrier();
+        gsync(gp);
         #pragma unroll 1
         for (int j = i1 + t; j <= min(k2 + 2, i); j += nt) {
           T sum = t1 * M(h, j, k2) + t2 * M(h, j, k2 + 1);
@@ -419,7 +418,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
           /* H(m + 1, m) made real again, as the sweep started below l. */
           T x = T{1, 0} - t1;
           x = x / lapy3(x.re, x.im, (R)0);
-          barrier();
+          gsync(gp);
           if (t == 0) {
             M(h, m + 1, m) = M(h, m + 1, m) * conj(x);
             if (m + 2 <= i) M(h, m + 2, m + 1) = M(h, m + 2, m + 1) * x;
@@ -427,10 +426,10 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
           #pragma unroll 1
           for (int j = m; j <= i; j++) {
             if (j == m + 1) continue;
-            barrier();
+            gsync(gp);
             #pragma unroll 1
             for (int p = j + 1 + t; p <= i2; p += nt) M(h, j, p) = M(h, j, p) * x;
-            barrier();
+            gsync(gp);
             #pragma unroll 1
             for (int p = i1 + t; p < j; p += nt) M(h, p, j) = M(h, p, j) * conj(x);
             #pragma unroll 1
@@ -438,16 +437,16 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
           }
         }
       }
-      barrier();
+      gsync(gp);
       T x = M(h, i, i - 1);
       if (x.im != 0) {
         R r = lapy3(x.re, x.im, (R)0);
         x = x / r;
-        barrier();
+        gsync(gp);
         if (t == 0) M(h, i, i - 1) = T{r, 0};
         #pragma unroll 1
         for (int p = i + 1 + t; p <= i2; p += nt) M(h, i, p) = M(h, i, p) * conj(x);
-        barrier();
+        gsync(gp);
         #pragma unroll 1
         for (int p = i1 + t; p < i; p += nt) M(h, p, i) = M(h, p, i) * x;
         #pragma unroll 1
@@ -456,14 +455,14 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
     }
     if (l < i) {
       /* Split by the normwise test, then iterate again on what remains. */
-      int k = split_block(h, ld, l, i, sh);
+      int k = split_block(gp, h, ld, l, i);
       if (k == l) return false;
-      barrier();
+      gsync(gp);
       if (t == 0) M(h, k, k - 1) = T{0, 0};
       kdefl = 0;
       continue;
     }
-    barrier();
+    gsync(gp);
     if (t == 0) {
       wr[i] = M(h, i, i).re;
       wi[i] = M(h, i, i).im;
@@ -471,7 +470,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, cx<R> *h,
     kdefl = 0;
     i = l - 1;
   }
-  barrier();
+  gsync(gp);
   return true;
 }
 
@@ -570,14 +569,14 @@ NOINLINE void lanv2(R *a, R *b, R *c, R *d, R *rt1r, R *rt1i, R *rt2r, R *rt2i,
 /* Real: Francis double-shift QR sweeps (xLAHQR), each complex pair a 2 ×
    2 block in xLANV2's form under [wantt]. Splits a block and returns
    false as the complex one does. */
-template <class R>
-NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
-                    R *wi, R *z, R *sh, int q) {
-  const int t = tid(), nt = nthr();
+template <class G, class R>
+NOINLINE bool lahqr(G gp, bool wantt, int n, int ld, int lo, int hi,
+                    R *h, R *wr, R *wi, R *z, int q) {
+  const int t = glane(gp), nt = gsize(gp);
   const R ulp = 2 * lim<R>::eps();
   if (lo == hi) {
     if (t == 0) wr[lo] = M(h, lo, lo), wi[lo] = 0;
-    barrier();
+    gsync(gp);
     return true;
   }
   if (t == 0) {
@@ -593,11 +592,11 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
     int l = lo, its = 0;
     #pragma unroll 1
     for (;; its++) {
-      barrier();
+      gsync(gp);
       int k = i;
       while (k > l && !negligible(h, ld, k, lo, hi, smlnum)) k--;
       l = k;
-      barrier();
+      gsync(gp);
       if (l > lo && t == 0) M(h, l, l - 1) = 0;
       if (l >= i - 1) break;
       if (its == itmax) break;
@@ -657,7 +656,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
       }
       #pragma unroll 1
       for (int k2 = m; k2 < i; k2++) {
-        barrier();
+        gsync(gp);
         int nr = min(3, i - k2 + 1);
         if (k2 > m)
           #pragma unroll 1
@@ -688,7 +687,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
             v[0] = beta;
           }
         }
-        barrier();
+        gsync(gp);
         if (t == 0) {
           if (k2 > m) {
             M(h, k2, k2 - 1) = v[0];
@@ -706,7 +705,7 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
           M(h, k2 + 1, j) -= sum * t2;
           if (nr == 3) M(h, k2 + 2, j) -= sum * t3;
         }
-        barrier();
+        gsync(gp);
         int e = nr == 3 ? min(k2 + 3, i) : i;
         #pragma unroll 1
         for (int j = i1 + t; j <= e; j += nt) {
@@ -728,21 +727,21 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
     }
     if (l < i - 1) {
       /* Split by the normwise test, then iterate again on what remains. */
-      int k = split_block(h, ld, l, i, sh);
+      int k = split_block(gp, h, ld, l, i);
       if (k == l) return false;
-      barrier();
+      gsync(gp);
       if (t == 0) M(h, k, k - 1) = 0;
       kdefl = 0;
       continue;
     }
-    barrier();
+    gsync(gp);
     if (l == i) {
       if (t == 0) wr[i] = M(h, i, i), wi[i] = 0;
     } else {
       R a = M(h, i - 1, i - 1), b = M(h, i - 1, i), c = M(h, i, i - 1),
         d = M(h, i, i), r1r, r1i, r2r, r2i, cs, sn;
       lanv2(&a, &b, &c, &d, &r1r, &r1i, &r2r, &r2i, &cs, &sn);
-      barrier();
+      gsync(gp);
       if (t == 0) {
         M(h, i - 1, i - 1) = a, M(h, i - 1, i) = b, M(h, i, i - 1) = c,
                      M(h, i, i) = d;
@@ -772,14 +771,15 @@ NOINLINE bool lahqr(bool wantt, int n, int ld, int lo, int hi, R *h, R *wr,
     kdefl = 0;
     i = l - 1;
   }
-  barrier();
+  gsync(gp);
   return true;
 }
 
-/* The shared bytes of a held matrix of order [n]: H and, for the
-   vectors, Z at leading dimension n | 1, and the reflectors' column. */
+/* The shared bytes of a held matrix of order [n], H, the reflectors'
+   column and, for the vectors, Z, at leading dimension n | 1, in 16. */
 template <class T> D size_t eig_held_bytes(int n, int vectors) {
-  return ((size_t)(vectors ? 2 : 1) * (n | 1) * n + n) * sizeof(T);
+  const size_t e = (size_t)(vectors ? 2 : 1) * (n | 1) * n + n;
+  return (e * sizeof(T) + 15) & ~(size_t)15;
 }
 
 /* Schur: w, and S and Z for the vectors, of matrix b, QR to sp_qr(q)
@@ -787,26 +787,34 @@ template <class T> D size_t eig_held_bytes(int n, int vectors) {
    eig_held_bytes are at most NX_SP_EIG_HELD_BYTES is held in shared
    memory through every step, and S and Z are stored once at the end, so
    that its steps wait on no cache.
-   Launch a power of two threads, one block per matrix (looping), shared
-   memory 2 × nthr() words of R and int, and after them a held matrix's
-   eig_held_bytes. */
-template <class T>
-D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
-                 int64_t nb, int n, int q) {
+   Launch a power of two threads, a group of them a matrix (looping),
+   of [gp]'s type. The block takes 2 × nthr() words of R and int of
+   shared memory and its held matrix after them; a group of lanes, its
+   held matrix alone, eig_held_bytes(n, vectors) apart. */
+template <class T, class G>
+D void eig_schur(G gp, const T *a, typename real_of<T>::R *w, void *wsp,
+                 int vectors, int64_t nb, int n, int q) {
   typedef typename real_of<T>::R R;
   extern SHARED __attribute__((aligned(16))) unsigned char smem[];
-  R *sh = (R *)smem;
-  int *si = (int *)(sh + nthr());
-  const int t = tid(), nt = nthr();
+  /* A block's matrix index is the block's, the same at every thread, and
+     what derives from it is computed in the loop: both keep the block's
+     registers at the ones it took before groups. */
+  const int t = glane(gp), nt = gsize(gp);
+  const int per = G::whole ? 1 : (int)nthr() / nt;
+  const int gi = G::whole ? 0 : (int)tid() / nt;
   const size_t nn = (size_t)n * n;
   const R ulp = 2 * lim<R>::eps();
   #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
+  for (int64_t b = (int64_t)bid_x() * per + gi; b < nb;
+       b += (int64_t)ngx() * per) {
     eig_ws<T> ws(wsp, b, n);
     const bool held =
         sizeof(R) == 4 && eig_held_bytes<T>(n, vectors) <= NX_SP_EIG_HELD_BYTES;
     const int ld = held ? n | 1 : n;
-    T *h = held ? (T *)(si + nt) : ws.h;
+    unsigned char *own =
+        G::whole ? smem + nthr() * (sizeof(R) + sizeof(int))
+                 : smem + (size_t)gi * eig_held_bytes<T>(n, vectors);
+    T *h = held ? (T *)own : ws.h;
     T *vcol = held ? h + (size_t)ld * n : ws.x;
     T *z = held ? vcol + n : ws.z;
     /* a, row-major, into H, column-major; its scan. */
@@ -818,19 +826,19 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
       big = fmax(big, fmax(fabs(re(x)), fabs(im(x))));
       M(h, k / n, k % n) = x;
     }
-    bool ok = bsum(nan, sh) == 0;
+    bool ok = bsum(gp, nan) == 0;
     int lo = 0, hi = n - 1, e = 0;
     if (ok) {
       /* Balanced first, then scaled: xGEEV scales first, which flushes
          entries balancing would bring near the others. */
-      gebal(h, n, ld, &lo, &hi, ws.scale, sh, si);
+      gebal(gp, h, n, ld, &lo, &hi, ws.scale);
       big = 0;
       #pragma unroll 1
       for (size_t k = t; k < nn; k += nt) {
         const T x = M(h, k % n, k / n);
         big = fmax(big, fmax(fabs(re(x)), fabs(im(x))));
       }
-      big = bmax(big, sh);
+      big = bmax(gp, big);
       const R small = sqrt(lim<R>::tiny()) / ulp;
       e = scale_exp(big, small, 1 / small);
       if (e != 0)
@@ -841,48 +849,48 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
          subdiagonal. */
       #pragma unroll 1
       for (int i = t; i < n; i += nt) ws.tau[i] = elt<T>((R)0);
-      barrier();
+      gsync(gp);
       #pragma unroll 1
       for (int i = lo; i < hi; i++) {
         T *alpha = &M(h, i + 1, i);
-        T tau = reflector(alpha, alpha + 1, hi - i - 1, 1, sh);
+        T tau = reflector(gp, alpha, alpha + 1, hi - i - 1, 1);
         if (t == 0) ws.tau[i] = tau;
         /* v = [1; column i below], staged so the updates read it. */
         T al = *alpha;
-        barrier();
+        gsync(gp);
         #pragma unroll 1
         for (int p = t; p < hi - i; p += nt)
           vcol[p] = p == 0 ? elt<T>((R)1) : M(h, i + 1 + p, i);
-        barrier();
-        larf_right(vcol, tau, hi + 1, hi - i, &M(h, 0, i + 1), ld);
-        larf_left(vcol, conj(tau), hi - i, n - i - 1, &M(h, i + 1, i + 1), ld);
+        gsync(gp);
+        larf_right(gp, vcol, tau, hi + 1, hi - i, &M(h, 0, i + 1), ld);
+        larf_left(gp, vcol, conj(tau), hi - i, n - i - 1, &M(h, i + 1, i + 1), ld);
         (void)al;
       }
-      barrier();
+      gsync(gp);
       /* Z = Q (xORGHR): the reflectors applied to I, last first, before
          H's subdiagonal is cleared. */
       if (vectors) {
         #pragma unroll 1
         for (size_t k = t; k < nn; k += nt)
           M(z, k % n, k / n) = elt<T>((R)(k % n == k / n));
-        barrier();
+        gsync(gp);
         #pragma unroll 1
         for (int i = hi - 1; i >= lo; i--) {
           #pragma unroll 1
           for (int p = t; p < hi - i; p += nt)
             vcol[p] = p == 0 ? elt<T>((R)1) : M(h, i + 1 + p, i);
-          barrier();
-          larf_left(vcol, ws.tau[i], hi - i, hi - i, &M(z, i + 1, i + 1), ld);
+          gsync(gp);
+          larf_left(gp, vcol, ws.tau[i], hi - i, hi - i, &M(z, i + 1, i + 1), ld);
         }
       }
       #pragma unroll 1
       for (size_t k = t; k < nn; k += nt)
         if ((int)(k % n) > (int)(k / n) + 1) M(h, k % n, k / n) = elt<T>((R)0);
-      barrier();
-      ok = lahqr(vectors != 0, n, ld, lo, hi, h, ws.wr, ws.wi,
-                 vectors ? z : NULL, sh, q);
+      gsync(gp);
+      ok = lahqr(gp, vectors != 0, n, ld, lo, hi, h, ws.wr, ws.wi,
+                 vectors ? z : NULL, q);
     }
-    barrier();
+    gsync(gp);
     /* S and Z for the vectors' steps, which read the workspace. */
     if (held && vectors)
       #pragma unroll 1
@@ -901,7 +909,7 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
     #pragma unroll 1
     for (int j = t; ok && j < n; j += nt)
       if (j < lo || j > hi) ws.wr[j] = re(M(h, j, j)), ws.wi[j] = im(M(h, j, j));
-    barrier();
+    gsync(gp);
     #pragma unroll 1
     for (int j = t; j < n; j += nt) {
       R x = ok ? scaled(ws.wr[j], -e) + (R)0 : (R)NAN;
@@ -913,7 +921,7 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
       w[2 * (b * n + j)] = x;
       w[2 * (b * n + j) + 1] = y;
     }
-    barrier();
+    gsync(gp);
   }
 }
 

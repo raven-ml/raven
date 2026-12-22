@@ -220,7 +220,14 @@ template <class T> D void sp_bd_out(const sp_args &p) {
 }
 
 template <class T> D void sp_eig_schur(const sp_args &p) {
-  eig_schur<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(NX_SP_QR));
+  eig_schur<T>(grp_block{}, W(0), W(1), W(2), W(3), W(4), W(5), W(NX_SP_QR));
+}
+
+/* A matrix a group of W(6) lanes: a kernel apart from the block's, whose
+   registers it would raise. */
+template <class T> D void sp_eig_lanes(const sp_args &p) {
+  eig_schur<T>(grp_lanes{W(6)}, W(0), W(1), W(2), W(3), W(4), W(5),
+               W(NX_SP_QR));
 }
 
 template <class T> D void sp_eig_norms(const sp_args &p) {

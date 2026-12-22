@@ -11,7 +11,8 @@
            conquer (or bisection for values alone), back-transformation
        --> svd: Jacobi (both extents <= 32), else bidiagonalisation, QR
            sweeps (or bisection), back-transformation
-       --> eig: one block a matrix, then Z X by a product
+       --> eig: a group of lanes a matrix of order <= 16, else a block;
+           then Z X by a product
 
    The steps keep each matrix's workspace as kernels.h lays it out, in the
    call's workspace, which its products share. A product's ranges of k follow
@@ -617,20 +618,42 @@ let eig_threads f n =
   if n <= 32 then 32 else if f.r = 8 then 64 else if n <= 128 then 128 else 256
 
 (* The shared bytes eig's Schur step adds for a matrix it holds: H, the
-   reflectors' column and, for the vectors, Z, at leading dimension n | 1;
-   single precision only, at most sp_eig_held_bytes (eig_held_bytes). *)
+   reflectors' column and, for the vectors, Z, at leading dimension n | 1,
+   in 16; single precision only, at most sp_eig_held_bytes
+   (eig_held_bytes). *)
 let eig_held f n ~vec =
-  let bytes = (((if vec then 2 else 1) * (n lor 1) * n) + n) * f.t in
+  let e = ((if vec then 2 else 1) * (n lor 1) * n) + n in
+  let bytes = ((e * f.t) + 15) land -16 in
   if f.r <> 4 || bytes > K.sp_eig_held_bytes then 0 else bytes
+
+(* eig's Schur step: a matrix a group of the fewest lanes, a power of
+   two, that cover a column, a warp a block. 32 lanes are a block's
+   warp, which the block's kernel runs. *)
+let eig_lanes n =
+  let rec up w = if w >= n then w else up (2 * w) in
+  up 1
+
+let eig_schur b f ~a ~w ~wsp ~vec ~nb ~n =
+  let words = [ a; w; wsp; N (Bool.to_int vec); N nb; N n ] in
+  let gw = eig_lanes n in
+  if gw < 32 then begin
+    let per = 32 / gw in
+    launch b f "eig_lanes" ~gx:(grid_of (cdiv nb per)) ~threads:32
+      ~shared:(per * eig_held f n ~vec)
+      (words @ [ N gw ])
+  end
+  else
+    let th = eig_threads f n in
+    launch b f "eig_schur" ~gx:(grid_of nb) ~threads:th
+      ~shared:((th * (f.r + 4)) + eig_held f n ~vec)
+      words
 
 let eig_dev b f ~a ~w ~v ~nb ~n =
   if nb > 0 && n > 0 then begin
     let per = sp_eig_per n ~t:f.t ~r:f.r and th = eig_threads f n in
     let wsp = take b (nb * per) in
     let vec = v <> Null in
-    launch b f "eig_schur" ~gx:(grid_of nb) ~threads:th
-      ~shared:((th * (f.r + 4)) + eig_held f n ~vec)
-      [ a; w; wsp; N (Bool.to_int vec); N nb; N n ];
+    eig_schur b f ~a ~w ~wsp ~vec ~nb ~n;
     if vec then begin
       let g = grid_of (cdiv (nb * n) 128) in
       launch b f "eig_norms" ~gx:g ~threads:128 [ wsp; N nb; N n ];

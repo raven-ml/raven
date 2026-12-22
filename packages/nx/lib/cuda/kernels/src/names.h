@@ -118,6 +118,15 @@ template <class T> using four = T[4];
 #define lane_first(x) __shfl_sync(0xffffffffu, x, 0)
 #define lane_lead(x, w) __shfl_sync(0xffffffffu, x, 0, w)
 
+/* The same within the thread's aligned group of [w] lanes, w a power of
+   two at most 32, and a barrier over the group: only the group's lanes
+   take part, so the groups of a warp may diverge. */
+#define lanes_mask(w)                                                         \
+  ((w) == 32 ? 0xffffffffu : ((1u << (w)) - 1) << (threadIdx.x & 31 & -(w)))
+#define lanes_down(x, o, w) __shfl_down_sync(lanes_mask(w), x, o, w)
+#define lanes_lead(x, w) __shfl_sync(lanes_mask(w), x, 0, w)
+#define lanes_sync(w) __syncwarp(lanes_mask(w))
+
 /* svd's Jacobi at four blocks of 256 threads an SM, 64 registers a thread
    of an SM's 64K: its rounds are chains of barriers that more blocks hide. */
 #define NX_JACOBI_BOUNDS __launch_bounds__(256, 4)

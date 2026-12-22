@@ -189,6 +189,10 @@ let kernels =
     ("sp_eig_schur_f64", Spectral ("eig_schur", "f64"));
     ("sp_eig_schur_c64", Spectral ("eig_schur", "c64"));
     ("sp_eig_schur_c128", Spectral ("eig_schur", "c128"));
+    ("sp_eig_lanes_f32", Spectral ("eig_lanes", "f32"));
+    ("sp_eig_lanes_f64", Spectral ("eig_lanes", "f64"));
+    ("sp_eig_lanes_c64", Spectral ("eig_lanes", "c64"));
+    ("sp_eig_lanes_c128", Spectral ("eig_lanes", "c128"));
     ("sp_eig_norms", Spectral_any "eig_norms");
     ("sp_eig_vectors_f32", Spectral ("eig_vectors", "f32"));
     ("sp_eig_vectors_f64", Spectral ("eig_vectors", "f64"));

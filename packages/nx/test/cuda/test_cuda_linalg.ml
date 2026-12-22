@@ -423,6 +423,8 @@ let laws ~name b =
           prop ~count:25 "whatever the batch" case (on law_batch);
           test "whatever a small svd's group holds beside it"
             (on test_svd_neighbours);
+          test "whatever a small eig's group holds beside it"
+            (on test_eig_neighbours);
         ];
       group "calls in a loop hold one call's workspace"
         [

@@ -218,8 +218,9 @@ template <class T> D void sp_bd_out(const int64_t *p) {
                 W(10), W(11), NPARTS);
 }
 
+/* A matrix a block. */
 template <class T> D void sp_eig_schur(const int64_t *p) {
-  eig_schur<T>(W(0), W(1), W(2), W(3), W(4), W(5), 0);
+  eig_schur<T>(grp_block{}, W(0), W(1), W(2), W(3), W(4), W(5), 0);
 }
 
 template <class T> D void sp_eig_norms(const int64_t *p) {

@@ -1144,10 +1144,10 @@ let vgprs = function
   | Sp_bd_vcopy -> 35
   | Sp_bd_rank -> 30
   | Sp_bd_out -> 56
-  | Sp_eig_schur_f32 -> 103
-  | Sp_eig_schur_f64 -> 137
-  | Sp_eig_schur_c64 -> 114
-  | Sp_eig_schur_c128 -> 146
+  | Sp_eig_schur_f32 -> 101
+  | Sp_eig_schur_f64 -> 136
+  | Sp_eig_schur_c64 -> 113
+  | Sp_eig_schur_c128 -> 142
   | Sp_eig_norms -> 26
   | Sp_eig_vectors_f32 -> 79
   | Sp_eig_vectors_f64 -> 112

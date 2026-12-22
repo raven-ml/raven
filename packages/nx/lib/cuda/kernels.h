@@ -205,6 +205,10 @@
   X(sp_eig_schur_f64, SPECTRAL, eig_schur, f64)                            \
   X(sp_eig_schur_c64, SPECTRAL, eig_schur, c64)                            \
   X(sp_eig_schur_c128, SPECTRAL, eig_schur, c128)                          \
+  X(sp_eig_lanes_f32, SPECTRAL, eig_lanes, f32)                            \
+  X(sp_eig_lanes_f64, SPECTRAL, eig_lanes, f64)                            \
+  X(sp_eig_lanes_c64, SPECTRAL, eig_lanes, c64)                            \
+  X(sp_eig_lanes_c128, SPECTRAL, eig_lanes, c128)                          \
   X(sp_eig_norms, SPECTRAL_ANY, eig_norms)                                 \
   X(sp_eig_vectors_f32, SPECTRAL, eig_vectors, f32)                        \
   X(sp_eig_vectors_f64, SPECTRAL, eig_vectors, f64)                        \

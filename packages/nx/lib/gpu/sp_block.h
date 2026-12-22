@@ -68,6 +68,61 @@ template <class R> D int bargmax(R x, int i, R *sh, int *si) {
   return si[0];
 }
 
+/* The threads that work on one matrix, a value of one of two types:
+   grp_block, the block, whose reductions take the start of dynamic
+   shared memory, nthr() words of R and then of int; grp_lanes, an
+   aligned group of [w] lanes of a warp, w a power of two, which waits and
+   reduces alone, so that the groups of a warp may diverge. glane and
+   gsize give a thread's index in its group and the group's threads,
+   unsigned as tid() and nthr() are; the reductions take the block's
+   trees, every member getting the result. */
+struct grp_block {
+  static constexpr bool whole = true;
+};
+struct grp_lanes {
+  static constexpr bool whole = false;
+  int w;
+};
+D unsigned glane(grp_block) { return tid(); }
+D unsigned glane(grp_lanes g) { return tid() & (g.w - 1); }
+D unsigned gsize(grp_block) { return nthr(); }
+D unsigned gsize(grp_lanes g) { return g.w; }
+D void gsync(grp_block) { barrier(); }
+D void gsync(grp_lanes g) { lanes_sync(g.w); }
+
+template <class R> D R *grp_sh() {
+  extern SHARED __attribute__((aligned(16))) unsigned char smem[];
+  return (R *)smem;
+}
+template <class R> D R bsum(grp_block, R x) { return bsum(x, grp_sh<R>()); }
+template <class R> D R bmax(grp_block, R x) { return bmax(x, grp_sh<R>()); }
+template <class R> D int bargmax(grp_block, R x, int i) {
+  R *sh = grp_sh<R>();
+  return bargmax(x, i, sh, (int *)(sh + nthr()));
+}
+
+/* Lanes' trees: lane l takes lane l + o's, o from w / 2 down to 1, and
+   every lane takes the first's. */
+template <class R> D R bsum(grp_lanes g, R x) {
+  #pragma unroll 1
+  for (int o = g.w / 2; o > 0; o >>= 1) x += lanes_down(x, o, g.w);
+  return lanes_lead(x, g.w);
+}
+template <class R> D R bmax(grp_lanes g, R x) {
+  #pragma unroll 1
+  for (int o = g.w / 2; o > 0; o >>= 1) x = fmax(x, lanes_down(x, o, g.w));
+  return lanes_lead(x, g.w);
+}
+template <class R> D int bargmax(grp_lanes g, R x, int i) {
+  #pragma unroll 1
+  for (int o = g.w / 2; o > 0; o >>= 1) {
+    const R y = lanes_down(x, o, g.w);
+    const int j = lanes_down(i, o, g.w);
+    if (y > x || (y == x && j < i)) x = y, i = j;
+  }
+  return lanes_lead(i, g.w);
+}
+
 template <class R> D R safmin() { return lim<R>::tiny() / lim<R>::eps(); }
 
 /* sqrt(a² + b² + c²), scaled (xLAPY3). */
@@ -82,37 +137,38 @@ template <class R> D R lapy3(R a, R b, R c) {
 /* The 2-norm of the [len] elements at [x], [s] apart: the sum of
    squares, or scaled by the largest part where that sum leaves the safe
    range. */
-template <class T>
-NOINLINE typename real_of<T>::R bnorm(const T *x, int64_t len, size_t s,
-                               typename real_of<T>::R *sh) {
+template <class G, class T>
+NOINLINE typename real_of<T>::R bnorm(G gp,
+                                      const T *x, int64_t len, size_t s) {
   typedef typename real_of<T>::R R;
   R q = 0;
   #pragma unroll 1
-  for (int64_t i = tid(); i < len; i += nthr()) q += abs2(x[i * s]);
-  q = bsum(q, sh);
+  for (int64_t i = glane(gp); i < len; i += gsize(gp)) q += abs2(x[i * s]);
+  q = bsum(gp, q);
   const R sm = safmin<R>();
   if ((q >= sm && q <= 1 / sm) || q != q) return sqrt(q);
   R big = 0;
   #pragma unroll 1
-  for (int64_t i = tid(); i < len; i += nthr())
+  for (int64_t i = glane(gp); i < len; i += gsize(gp))
     big = fmax(big, fmax(fabs(re(x[i * s])), fabs(im(x[i * s]))));
-  big = bmax(big, sh);
+  big = bmax(gp, big);
   if (big == 0) return sqrt(q);
   R t = 0;
   #pragma unroll 1
-  for (int64_t i = tid(); i < len; i += nthr())
+  for (int64_t i = glane(gp); i < len; i += gsize(gp))
     t += abs2(x[i * s] / elt<T>(big));
-  return big * sqrt(bsum(t, sh));
+  return big * sqrt(bsum(gp, t));
 }
 
 /* The reflector H = I − τ v vᴴ with Hᴴ [α; x] = [β; 0], β real (xLARFG):
    v = [1; x'], x' over the [len] elements at [x], [s] apart, β over
    [*alpha] (written by thread 0, after a barrier). Returns τ. */
-template <class T>
-NOINLINE T reflector(T *alpha, T *x, int64_t len, size_t s, typename real_of<T>::R *sh) {
+template <class G, class T>
+NOINLINE T reflector(G gp, T *alpha, T *x,
+                     int64_t len, size_t s) {
   typedef typename real_of<T>::R R;
   const R sm = safmin<R>();
-  R xnorm = bnorm(x, len, s, sh);
+  R xnorm = bnorm(gp, x, len, s);
   T a0 = *alpha;
   R ar = re(a0), ai = im(a0);
   if (xnorm == 0 && ai == 0) return elt<T>((R)0);
@@ -121,29 +177,29 @@ NOINLINE T reflector(T *alpha, T *x, int64_t len, size_t s, typename real_of<T>:
   if (fabs(beta) < sm) {
     do {
       knt++;
-      barrier();
+      gsync(gp);
       #pragma unroll 1
-      for (int64_t i = tid(); i < len; i += nthr())
+      for (int64_t i = glane(gp); i < len; i += gsize(gp))
         x[i * s] = x[i * s] * elt<T>(1 / sm);
       beta *= 1 / sm;
       ar *= 1 / sm;
       ai *= 1 / sm;
     } while (fabs(beta) < sm && knt < 20);
-    xnorm = bnorm(x, len, s, sh);
+    xnorm = bnorm(gp, x, len, s);
     R an = lapy3(ar, ai, xnorm);
     beta = ar >= 0 ? -an : an;
   }
   T tau = elt<T>((beta - ar) / beta, -(ai / beta));
   T sc = elt<T>(ar - beta, ai);
-  barrier();
+  gsync(gp);
   #pragma unroll 1
-  for (int64_t i = tid(); i < len; i += nthr())
+  for (int64_t i = glane(gp); i < len; i += gsize(gp))
     x[i * s] = cdiv(x[i * s], sc);
   #pragma unroll 1
   for (int j = 0; j < knt; j++) beta *= sm;
-  barrier();
-  if (tid() == 0) *alpha = elt<T>(beta);
-  barrier();
+  gsync(gp);
+  if (glane(gp) == 0) *alpha = elt<T>(beta);
+  gsync(gp);
   return tau;
 }
 
@@ -244,13 +300,14 @@ D sp_refl<T> sp_reflector(T alpha, const T *pk, int nk, int tp) {
 
 /* c ← (I − τ v vᴴ) c, c the [m] × [k] block at [c], columns [n] apart:
    each thread a column (xLARF from the left). */
-template <class T>
-NOINLINE void larf_left(const T *v, T tau, int m, int k, T *c, int n) {
+template <class G, class T>
+NOINLINE void larf_left(G gp, const T *v, T tau,
+                        int m, int k, T *c, int n) {
   typedef typename real_of<T>::R R;
   if (tau == elt<T>((R)0)) return;
-  barrier();
+  gsync(gp);
   #pragma unroll 1
-  for (int j = tid(); j < k; j += nthr()) {
+  for (int j = glane(gp); j < k; j += gsize(gp)) {
     T s = elt<T>((R)0);
     #pragma unroll 1
     for (int i = 0; i < m; i++) s += conj(v[i]) * M(c, i, j);
@@ -258,24 +315,25 @@ NOINLINE void larf_left(const T *v, T tau, int m, int k, T *c, int n) {
     #pragma unroll 1
     for (int i = 0; i < m; i++) M(c, i, j) -= v[i] * s;
   }
-  barrier();
+  gsync(gp);
 }
 
 /* c ← c (I − τ v vᴴ), each thread a row (xLARF from the right). */
-template <class T>
-NOINLINE void larf_right(const T *v, T tau, int m, int k, T *c, int n) {
+template <class G, class T>
+NOINLINE void larf_right(G gp, const T *v, T tau,
+                         int m, int k, T *c, int n) {
   typedef typename real_of<T>::R R;
   if (tau == elt<T>((R)0)) return;
-  barrier();
+  gsync(gp);
   #pragma unroll 1
-  for (int i = tid(); i < m; i += nthr()) {
+  for (int i = glane(gp); i < m; i += gsize(gp)) {
     T s = elt<T>((R)0);
     #pragma unroll 1
     for (int j = 0; j < k; j++) s += M(c, i, j) * v[j];
     #pragma unroll 1
     for (int j = 0; j < k; j++) M(c, i, j) -= s * (tau * conj(v[j]));
   }
-  barrier();
+  gsync(gp);
 }
 
 /* T of the block reflector I − V T Vᴴ = H(0) ⋯ H(nbk − 1) (xLARFT,

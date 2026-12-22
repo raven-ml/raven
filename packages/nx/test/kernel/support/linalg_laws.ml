@@ -3182,6 +3182,58 @@ let law_batch (b : Support.backend) c =
       check "eig's values" (Eig false) [| eig_operand c |];
     ]
 
+(* A small eig's matrix has the bits it has alone beside matrices that
+   iterate longer or not at all: a batch of 8 of order [n], drawn ones
+   beside diagonal and upper triangular ones, which need no QR sweep, and
+   one with a NaN, which skips every step. The orders reach both sides of
+   each width a GPU library may give a group of threads that shares a warp
+   with other matrices' groups. *)
+let eig_neighbour_orders = [ 1; 2; 3; 4; 5; 7; 8; 9; 16; 17 ]
+
+let test_eig_neighbours (b : Support.backend) () =
+  let count = 8 in
+  let matrix st dt n kind =
+    Array.init (n * n) (fun e ->
+        let i = e / n and j = e mod n in
+        match kind with
+        | 0 when i <> j -> Complex.zero
+        | 1 when i > j -> Complex.zero
+        | 2 when e = n * n / 2 -> { Complex.re = Float.nan; im = 0. }
+        | _ -> draw st dt)
+  in
+  let check dt n seed r =
+    let st = Random.State.make [| n; seed |] in
+    let ms = List.init count (fun k -> matrix st dt n ((k + seed) mod 4)) in
+    match run b r [| of_values dt [| count; n; n |] (Array.concat ms) |] with
+    | None -> ()
+    | Some all ->
+        List.iteri
+          (fun k m ->
+            match run b r [| of_values dt [| n; n |] m |] with
+            | None -> ()
+            | Some one ->
+                Array.iteri
+                  (fun i z ->
+                    equal
+                      ~msg:
+                        (Format.asprintf "%a %d x %d, seed %d, matrix %d, result %d"
+                           pp_dtype dt n n seed k i)
+                      same_bits (bits z)
+                      (bits (alone k all.(i))))
+                  one)
+          ms
+  in
+  List.iter
+    (fun dt ->
+      List.iter
+        (fun n ->
+          for seed = 0 to 3 do
+            check dt n seed (Eig true);
+            check dt n seed (Eig false)
+          done)
+        eig_neighbour_orders)
+    dtypes
+
 (* Iteration limits
 
    [bound] is a GPU library's bound_iterations (nx_cuda.mli, nx_amd.mli): a

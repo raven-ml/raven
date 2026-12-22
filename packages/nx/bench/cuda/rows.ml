@@ -1690,6 +1690,7 @@ let all =
         matrix Eigh 64 256;
         matrix Svd 16384 8;
         matrix ~dt:(Any Complex64) Svd 1024 32;
+        matrix Eig 16384 8;
         matrix Eig 1024 32;
       ]
 
