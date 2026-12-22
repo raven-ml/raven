@@ -28,16 +28,17 @@ NaN's bits. A NaN's bits are a reason for an entry only where a move or a
 negation fixes them.
 
 Each entry gives the tinygrad file and symbol at the pinned commit, the tolk
-module and symbol (`Fusion.stays_stored`), what differs, its reason, and
-the test that pins it. tolk, and any other raven code, is cited by module and
+module and symbol (`Fusion.stays_stored`), what differs, its reason, and the
+test that pins it. tolk, and any other raven code, is cited by module and
 symbol, tinygrad by file and symbol, never by line, since lines move with every
-change. An entry whose test does not exist yet names the layer that brings it;
-the entry is rejected at that layer's review if the test is still missing. An
-entry goes when its reason goes. Entries are in the order of their numbers, and
-a number is never reused, since commits cite them: that of an entry that goes
-joins the list below. In an entry that others were merged into, each part keeps
-its own reason and pins. Keeping only part of a file is scope, recorded under
-Exclusions in `README.md`, not a divergence.
+change; `test/gen/record.py entries` checks that they exist. An entry whose test
+does not exist yet names the layer that brings it; the entry is rejected at that
+layer's review if the test is still missing. An entry goes when its reason goes.
+Entries are in the order of their numbers, and a number is never reused, since
+commits cite them: that of an entry that goes joins the list below. In an entry
+that others were merged into, each part keeps its own reason and pins. Keeping
+only part of a file is scope, recorded under Exclusions in `README.md`, not a
+divergence.
 
 The numbers that no entry has any more: 1, 2, 7, 10, 14, 15, 16, 18, 19, 20, 21,
 22, 23, 30, 34, 35, 36, 37, 38, 39, 40, 42, 43, 45, 46, 48, 51, 52, 58, 61, 62,

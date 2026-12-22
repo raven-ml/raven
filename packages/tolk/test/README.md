@@ -372,6 +372,11 @@ of some modules records the new commit for them alone, so the goldens can move
 module by module, each checkable with `--check MODULE`; a run of all of them
 leaves one commit on the manifest's first line.
 
+`uv run packages/tolk/test/gen/record.py entries` fails if an entry of
+`DIVERGENCES.md` cites a file or a name that tinygrad or tolk has not. With the
+commit the pin moves from as its argument, it lists the entries whose
+definitions in tinygrad changed, each to read again.
+
 ### Instruction encodings
 
 `renderer/x86/encodings.txt`, `renderer/arm64/encodings.txt`,
