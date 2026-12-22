@@ -15,8 +15,12 @@ let play = function
   | [ "runs"; dir ] ->
       Sys.chdir dir;
       let kernel () = On_card.run ~listing (fun () -> print_endline "sent") in
-      exit
-        (run ~argv:[| "on_card"; "-v" |] "On_card" [ test "a kernel" kernel ])
+      let property = prop "a property" Gen.int (fun _ -> kernel ()) in
+      let code =
+        run ~argv:[| "on_card"; "-v" |] "On_card"
+          [ property; test "a kernel" kernel ]
+      in
+      Printf.printf "exit code %d\n" code
   | _ -> failwith "unknown part"
 
 let () =
@@ -24,8 +28,9 @@ let () =
   exit
     (run "Tolk.On_card"
        [
-         test "no kernel follows one that stopped the GPU, until its file goes"
-           (fun () ->
+         test
+           "after a kernel that stopped the GPU, one test fails and no kernel \
+            runs, until its file goes" (fun () ->
              let cache = temp_dir () in
              let file =
                List.fold_left Filename.concat cache [ "tolk"; "on_card.txt" ]
@@ -33,14 +38,19 @@ let () =
              let env = [ ("XDG_CACHE_HOME", Some cache) ] in
              let child part = Child.output ~env [ part; temp_dir () ] in
              let passes () =
-               contains ~msg:"the test" ~sub:"1 passed" (child "runs")
+               contains ~msg:"the test" ~sub:"2 passed" (child "runs")
              in
              passes ();
              passes ();
              ignore (child "is stopped" : string);
              equal string listing
                (In_channel.with_open_bin file In_channel.input_all);
-             contains ~msg:"the reason" ~sub:file (child "runs");
+             let shown = child "runs" in
+             contains ~msg:"the reason" ~sub:file shown;
+             contains ~msg:"the first test" ~sub:"1 failed" shown;
+             contains ~msg:"the run" ~sub:"exit code 1" shown;
+             contains ~msg:"the next" ~sub:"1 skipped" shown;
+             not_contains ~msg:"the kernel" ~sub:"sent" shown;
              Sys.remove file;
              passes ());
        ])

@@ -21,6 +21,20 @@ let rec make_dir dir =
     try Sys.mkdir dir 0o755 with Sys_error _ when Sys.file_exists dir -> ()
   end
 
+(* Whether a test of this process has failed for a listing left behind. *)
+let is_told = ref false
+
+let refuse () =
+  let why =
+    Printf.sprintf
+      "the kernel in %s never ended: its run was killed, or it stopped the \
+       GPU. Delete the file once the GPU works"
+      file
+  in
+  if !is_told then Windtrap.skip ~reason:why ();
+  is_told := true;
+  Windtrap.fail why
+
 let run ~listing f =
   make_dir (Filename.dirname file);
   let fd = Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600 in
@@ -28,14 +42,7 @@ let run ~listing f =
   (* Another process's kernel may be running. The lock ends with its process, so
      what the file still holds then is a kernel that did not end. *)
   Unix.lockf fd F_LOCK 0;
-  if (Unix.fstat fd).st_size > 0 then
-    Windtrap.skip
-      ~reason:
-        (Printf.sprintf
-           "the kernel in %s stopped the GPU; delete the file once the GPU \
-            works again"
-           file)
-      ();
+  if (Unix.fstat fd).st_size > 0 then refuse ();
   ignore (Unix.write_substring fd listing 0 (String.length listing) : int);
   let forget () = Unix.ftruncate fd 0 in
   match f () with

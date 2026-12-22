@@ -15,9 +15,11 @@ val run : listing:string -> (unit -> 'a) -> 'a
 (** [run ~listing f] is [f ()], a run of the kernel [listing] on a GPU, once no
     other process has one.
 
-    Skips the running test ({!Windtrap.skip}), naming {!file}, if an earlier run
-    left its listing there: that kernel stopped the GPU, and no other is sent to
-    it until someone has seen to it and deleted the file.
+    If an earlier run left its listing in {!file}, that kernel never ended, and
+    no other is sent to the GPU until someone has seen to it and deleted the
+    file. The first test of a process to find one fails, naming the file, and
+    those after it skip ({!Windtrap.skip}). The kernel of a run still alive is
+    waited for.
 
     If [f] raises {!Rig.Lost}, it ends the process, and windtrap fails the test
     by its name and runs the next in a new process, which opens the GPU anew.
