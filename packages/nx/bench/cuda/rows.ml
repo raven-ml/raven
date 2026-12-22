@@ -1662,13 +1662,13 @@ let probe_contracts =
 
 (* The bench's suite: contractions, reductions, scans and loops, an attention on
    the matrix units under a mask, one of a row a head, and one on fused
-   multiply-adds, and a large matrix and a batch of each factorization, solve
-   and eigendecomposition. *)
+   multiply-adds, a large matrix and a batch of each factorization, solve
+   and eigendecomposition, and batches of small svds. *)
 let all =
-  let matrix r b n =
+  let matrix ?(dt = D.Any D.Float32) r b n =
     let matches (x : Spec.matrix) =
-      x.routine = r && x.vectors = Vectors && x.dtype = D.Any D.Float32
-      && x.b = b && x.m = n && x.n = n
+      x.routine = r && x.vectors = Vectors && x.dtype = dt && x.b = b
+      && x.m = n && x.n = n
     in
     matrix_row (List.find matches Spec.matrices)
   in
@@ -1688,6 +1688,8 @@ let all =
         matrix Solve 64 256;
         matrix Eigh 1 2048;
         matrix Eigh 64 256;
+        matrix Svd 16384 8;
+        matrix ~dt:(Any Complex64) Svd 1024 32;
       ]
 
 (* What compare and gate also time: the floors, and every family against

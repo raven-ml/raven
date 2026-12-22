@@ -194,6 +194,7 @@ let matrices =
       matrix ~vectors:Values Eigh f32 single;
       matrix Svd f32 [| 16384; 8; 8 |];
       matrix Svd f64 [| 16384; 8; 8 |];
+      matrix Svd c64 [| 16384; 8; 8 |];
       matrix ~vectors:Values Svd f32 [| 16384; 8; 8 |];
       matrix Svd f32 [| 1024; 32; 32 |];
       matrix Svd c64 [| 1024; 32; 32 |];

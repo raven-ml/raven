@@ -20,15 +20,17 @@
    problem being their Gram matrix (Hestenes's one-sided Jacobi); at the
    end g's columns are the singular values times u's columns.
 
-   A block holds [per] matrices, NT / (their elements), at least one; the
-   block's threads split into one group per matrix. Every group runs the
-   block's rounds, its barriers among them, until no matrix of the block
+   A block holds [per] matrices, NT / (their elements), at least one;
+   the block's threads split into one group per matrix, and svd's group
+   into an aligned group of lanes a pair. Every group runs the block's
+   rounds, its barriers among them, until no matrix of the block
    rotates, but a matrix rotates only until its own sweeps stop: eigh's
    at the first sweep that rotates nothing, which changes nothing; svd's
    at the first whose rotations are all within rounding's reach, after
    which it is left as it is. So a matrix's bits are those it has alone,
-   whatever [per] and its neighbours. Shared reductions combine in a
-   fixed order or by integer maxima and ands, which no order changes. */
+   whatever its neighbours: [per] and a pair's lanes follow from its
+   shape. Shared reductions combine in a fixed order or by integer
+   maxima and ands, which no order changes. */
 
 #include "sp_common.h"
 
@@ -278,9 +280,28 @@ D void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
 
 /* Svd */
 
-/* Shared memory per matrix: g (M × K), v (K × K), u (M × M), α and β per
-   column, a projection per row (T); rank and its inverse per column
-   (int); norms per column and weights per row (R). */
+/* At every lane of an aligned group of [w] lanes, w a power of two at
+   most a warp, the group's maximum or sum of [x] by one tree: lane l
+   takes lane l + o's, o from w / 2 down to 1, and every lane the
+   group's first lane's. */
+template <class R> D R group_max(R x, int w) {
+  #pragma unroll 1
+  for (int o = w / 2; o > 0; o >>= 1) x = fmax(x, lane_down(x, o));
+  return lane_lead(x, w);
+}
+template <class R> D R group_sum(R x, int w) {
+  #pragma unroll 1
+  for (int o = w / 2; o > 0; o >>= 1) x += lane_down(x, o);
+  return lane_lead(x, w);
+}
+template <class R> D cx<R> group_sum(cx<R> x, int w) {
+  return {group_sum(x.re, w), group_sum(x.im, w)};
+}
+
+/* Shared memory per matrix: g (M × K) and v (K × K), column-major, so
+   that a pair's lanes read a column's consecutive words; u (M × M), α
+   and β per column, a projection per row (T); rank and its inverse per
+   column (int); norms per column and weights per row (R). */
 
 /* s and, where [u] is not NULL, u and vh of the [nb] m × n matrices at
    [a], 1 ≤ m, n ≤ 32, [uc] the columns of u and [vr] the rows of vh
@@ -300,6 +321,13 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
   const int per = sp_svd_per(m, n, sizeof(T), sizeof(R)), g = NT / per;
   const int slot = tid() / g, lt = tid() % g;
   const int np = K + (K & 1);
+  /* A pair's lanes: an aligned group of [w], a power of two that divides
+     g, at most a warp and M's power of two, np / 2 of them within g;
+     [pi] the group's pair. */
+  int w = 1;
+  while (2 * w * (np / 2) <= g && g % (2 * w) == 0 && w < 32 && w < M)
+    w <<= 1;
+  const int pi = lt / w, l = lt % w;
   const size_t span = sp_svd_span(M, K);
   T *G = (T *)smem + slot * span, *V = G + mk, *U = V + K * K,
     *al = U + M * M, *be = al + K, *pr = be + K;
@@ -319,6 +347,11 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
      that, else a 2 × 2 pair can trade such rotations until the limit. */
   const R tol = sqrt((R)M) * eps, near = fmax(sqrt((R)K) * tol, 4 * eps);
   const R slight = 1 / (K * sqrt((R)K));
+  /* A thread's elements of g and v in the rounds, from lt by g: the
+     first's row and column and the step between them, so that the
+     rounds divide nothing. */
+  const int gi0 = lt % M, gj0 = lt / M, gdi = g % M, gdj = g / M;
+  const int vi0 = lt % K, vj0 = lt / K, vdi = g % K, vdj = g / K;
   for (int64_t base = (int64_t)bid_x() * per; base < nb;
        base += (int64_t)ngx() * per) {
     const int64_t b = base + slot;
@@ -339,9 +372,9 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
         T x = a[(size_t)b * mk + k];
         scan_one(&sl, slot, x);
         if (wide)
-          G[j * K + i] = conj(x);
+          G[k] = conj(x);
         else
-          G[k] = x;
+          G[j * M + i] = x;
       }
       #pragma unroll 1
       for (int k = lt; vec && k < K * K; k += g)
@@ -371,59 +404,76 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
       #pragma unroll 1
       for (int r = 0; r < np - 1; r++) {
         barrier();
-        if (act && lt < np / 2) {
-          int p, q;
-          pair_of(r, lt, np, &p, &q);
-          if (q < K) {
-            /* The pair's cosine from the columns each scaled by its
-               largest part, so that no square under- or overflows; the
-               rotation from it and the norms' ratio (xGESVJ). */
-            R sp = 0, sq = 0, x = 0, z = 0;
-            T y = elt<T>((R)0);
-            for (int i = 0; i < M; i++) {
-              sp = fmax(sp, part(G[i * K + p]));
-              sq = fmax(sq, part(G[i * K + q]));
-            }
-            pa[p] = pa[q] = -1;
-            if (sp > 0 && sq > 0) {
-              for (int i = 0; i < M; i++) {
-                T gp = G[i * K + p] / sp, gq = G[i * K + q] / sq;
-                x += abs2(gp);
-                z += abs2(gq);
-                y += conj(gp) * gq;
+        /* The pair's cosine from the columns each scaled by the power
+           of 2 of its largest part, so that no square under- or
+           overflows; the rotation from it and the norms' ratio
+           (xGESVJ). Every lane of a warp reaches the shuffles; a group's
+           lanes find the same values and its first lane writes. */
+        int p = 0, q = 0;
+        const bool on = act && pi < np / 2;
+        if (on) pair_of(r, pi, np, &p, &q);
+        const bool two = on && q < K;
+        R sp = 0, sq = 0, x = 0, z = 0;
+        T y = elt<T>((R)0);
+        #pragma unroll 1
+        for (int i = two ? l : M; i < M; i += w) {
+          sp = fmax(sp, part(G[p * M + i]));
+          sq = fmax(sq, part(G[q * M + i]));
+        }
+        sp = group_max(sp, w);
+        sq = group_max(sq, w);
+        const bool both = two && sp > 0 && sq > 0;
+        const int ep = both ? ilogb(sp) : 0, eq = both ? ilogb(sq) : 0;
+        #pragma unroll 1
+        for (int i = both ? l : M; i < M; i += w) {
+          T gp = scaled(G[p * M + i], -ep), gq = scaled(G[q * M + i], -eq);
+          x += abs2(gp);
+          z += abs2(gq);
+          y += conj(gp) * gq;
+        }
+        x = group_sum(x, w);
+        z = group_sum(z, w);
+        y = group_sum(y, w);
+        if (on && l == 0) {
+          if (p < K) pa[p] = -1;
+          if (two) pa[q] = -1;
+          if (both) {
+            const R vp = scaled(sqrt(x), ep), vq = scaled(sqrt(z), eq);
+            const R cs = mag(y) / (sqrt(x) * sqrt(z));
+            /* A column at most [keep] is completed, not rotated: its
+               singular value is its norm. */
+            if (cs > tol && fmin(vp, vq) > keep) {
+              R tau = (vq / vp - vp / vq) / (2 * cs);
+              R t = (tau >= 0 ? (R)1 : (R)-1) /
+                    (fabs(tau) + hypot((R)1, tau));
+              if (t != 0) {
+                R c = 1 / hypot((R)1, t), s = t * c;
+                T e = cdiv(y, elt<T>(mag(y)));
+                be[p] = elt<T>(-s) * conj(e);
+                be[q] = elt<T>(s) * e;
+                al[p] = al[q] = elt<T>(c);
+                pa[p] = q;
+                pa[q] = p;
+                if (cs > near || fabs(t) > slight) sl.rotated[slot] = 1;
               }
-              R np = sp * sqrt(x), nq = sq * sqrt(z);
-              R cs = mag(y) / (sqrt(x) * sqrt(z));
-              /* A column at most [keep] is completed, not rotated: its
-                 singular value is its norm. */
-              if (cs > tol && fmin(np, nq) > keep) {
-                R tau = (nq / np - np / nq) / (2 * cs);
-                R t = (tau >= 0 ? (R)1 : (R)-1) /
-                      (fabs(tau) + hypot((R)1, tau));
-                if (t != 0) {
-                  R c = 1 / hypot((R)1, t), s = t * c;
-                  T e = cdiv(y, elt<T>(mag(y)));
-                  be[p] = elt<T>(-s) * conj(e);
-                  be[q] = elt<T>(s) * e;
-                  al[p] = al[q] = elt<T>(c);
-                  pa[p] = q;
-                  pa[q] = p;
-                  if (cs > near || fabs(t) > slight) sl.rotated[slot] = 1;
-                }
-              }
             }
-          } else if (p < K)
-            pa[p] = -1;
+          }
         }
         barrier();
         /* g ← g J and v ← v J. */
         T ng[ROW], nv[ROW];
         if (act) {
+          int i = gi0, j = gj0, vi = vi0, vj = vj0;
           SP_ROWS(k, c, lt, mk, g) {
-            int i = k / K, j = k % K, pj = pa[j];
-            ng[c] = pj >= 0 ? al[j] * G[k] + be[j] * G[i * K + pj] : G[k];
-            if (vec && k < K * K)
-              nv[c] = pj >= 0 ? al[j] * V[k] + be[j] * V[k - j + pj] : V[k];
+            const int pj = pa[j];
+            ng[c] = pj >= 0 ? al[j] * G[k] + be[j] * G[pj * M + i] : G[k];
+            if (vec && k < K * K) {
+              const int pv = pa[vj];
+              nv[c] = pv >= 0 ? al[vj] * V[k] + be[vj] * V[pv * K + vi] : V[k];
+            }
+            i += gdi, j += gdj, vi += vdi, vj += vdj;
+            if (i >= M) i -= M, j++;
+            if (vi >= K) vi -= K, vj++;
           }
         }
         barrier();
@@ -454,17 +504,17 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
         R sj = 0;
         sumsq<R> x;
         #pragma unroll 1
-        for (int i = 0; i < M; i++) sj = fmax(sj, part(G[i * K + j]));
+        for (int i = 0; i < M; i++) sj = fmax(sj, part(G[j * M + i]));
         #pragma unroll 1
-        for (int i = 0; i < M && sj > 0; i++) x.sq(G[i * K + j] / sj);
+        for (int i = 0; i < M && sj > 0; i++) x.sq(G[j * M + i] / sj);
         sg[j] = sj * sqrt(x.get());
         if (!vec) continue;
         sumsq<R> y;
         #pragma unroll 1
-        for (int i = 0; i < K; i++) y.sq(V[i * K + j]);
+        for (int i = 0; i < K; i++) y.sq(V[j * K + i]);
         R norm = sqrt(y.get());
         #pragma unroll 1
-        for (int i = 0; i < K; i++) V[i * K + j] = V[i * K + j] / norm;
+        for (int i = 0; i < K; i++) V[j * K + i] = V[j * K + i] / norm;
       }
     barrier();
     /* Descending, ties in index order. */
@@ -486,7 +536,7 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
     if (ok && vec)
       #pragma unroll 1
       for (int k = lt; k < mk; k += g) {
-        int i = k / K, j = k % K;
+        int i = k % M, j = k / M;
         if (sg[j] > keep) U[i * M + pa[j]] = G[k] / sg[j];
       }
     /* Columns [kept, gc) of g's left factor: e_i less its projection on
@@ -559,13 +609,13 @@ D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
     #pragma unroll 1
     for (int k = lt; k < m * uc; k += g) {
       int i = k / uc, j = k % uc;
-      u[(size_t)b * m * uc + k] = wide ? V[i * K + iv[j]] : U[i * M + j];
+      u[(size_t)b * m * uc + k] = wide ? V[iv[j] * K + i] : U[i * M + j];
     }
     #pragma unroll 1
     for (int k = lt; k < vr * n; k += g) {
       int i = k / n, j = k % n;
       vh[(size_t)b * vr * n + k] =
-          wide ? conj(U[j * M + i]) : conj(V[j * K + iv[i]]);
+          wide ? conj(U[j * M + i]) : conj(V[iv[i] * K + j]);
     }
   }
 }

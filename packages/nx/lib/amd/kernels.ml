@@ -1090,10 +1090,10 @@ let vgprs = function
   | Sp_eigh_jacobi_f64 -> 135
   | Sp_eigh_jacobi_c64 -> 130
   | Sp_eigh_jacobi_c128 -> 163
-  | Sp_svd_jacobi_f32 -> 112
-  | Sp_svd_jacobi_f64 -> 140
-  | Sp_svd_jacobi_c64 -> 116
-  | Sp_svd_jacobi_c128 -> 152
+  | Sp_svd_jacobi_f32 -> 103
+  | Sp_svd_jacobi_f64 -> 118
+  | Sp_svd_jacobi_c64 -> 119
+  | Sp_svd_jacobi_c128 -> 148
   | Sp_td_stage -> 21
   | Sp_td_col_f32 -> 53
   | Sp_td_col_f64 -> 67
