@@ -48,9 +48,10 @@ type row = {
           transform, of the leading part of a C-ordered array of [HELD] where
           given, or [sort DTYPE SHAPE AXIS KEEP], a stable ascending sort's
           values and int64 positions, the first [KEEP] of each slice, or
-          [move OP DTYPE], the gather, range gather or assembly nx.cuda's moves
-          rows name [OP], or [ranges_elem], a range gather of cells of one
-          element, or [attention DTYPE B HQ HK TQ TK D MASK], a query
+          [move OP DTYPE], the gather, range gather, scatter or assembly
+          nx.cuda's moves rows name [OP], or [ranges_elem], a range gather of
+          cells of one element, or [scatter_add_bins], a count of 2^22 draws of
+          1024 bins, or [attention DTYPE B HQ HK TQ TK D MASK], a query
           [[B; HQ; TQ; D]] over dense keys and values [[B; HK; TK; D]], [MASK]
           [full], [causal] (Nx.causal), [window128] (Nx.causal and the 128 keys
           up to the query's position), [lengths] (batch element i's keys cut at
@@ -2461,8 +2462,8 @@ let sorts =
 (* Moves *)
 
 (* Gathers, range gathers and assemblies, at nx.cuda's moves rows' shapes, seeds
-   and bytes, and a range gather of cells of one element, where a position's
-   search costs most. *)
+   and bytes, scatters, and a range gather of cells of one element, where a
+   position's search costs most. *)
 
 let ints_on g shape values =
   A.to_device g
@@ -2580,6 +2581,81 @@ let gather_ranges (starts, ends, size) xs ~check g =
     (fun (module Kn : K.S) (dst, starts, ends, x) ->
       Kn.gather_ranges ~dst ~starts ~ends x)
 
+(* Scatters. A float Add's bits depend on its association, nx.metal's own, so
+   the Adds' elements are whole numbers, whose sums are exact in any order:
+   nx.cpu's bits then show each update added once. *)
+
+(* A float32 array of [shape] on [g] of whole numbers in [-128, 128). *)
+let whole_numbers g ~seed shape =
+  let xs = random ~seed (numel shape) 256 in
+  A.to_device g
+    (A.of_array D.Float32 (Iarray.of_array shape)
+       (Array.map (fun i -> float (i - 128)) xs))
+
+(* The scatter by [c] of [u] at [idx] along axis 0 of [into] into a fresh
+   array. *)
+let scatter_run c ?(unique = false) (into, idx, u) ~check g =
+  let dst = A.create g (A.dtype into) (A.Layout.shape (A.layout into)) in
+  move_run ~check "scatter"
+    ~dst:(fun (d, _, _, _) -> A.Any d)
+    ~host:(fun (d, x, i, u) -> (fresh_like d, on_host x, on_host i, on_host u))
+    (dst, into, idx, u)
+    (fun (module Kn : K.S) (dst, into, idx, u) ->
+      Kn.scatter c ~unique ~axis:0 ~dst ~into idx u)
+
+(* The gradient of a take of 2^24 random elements of 2^20: each update added at
+   its element, about 16 an element. *)
+let scatter_add_rand1m ~check g =
+  let n = 1 lsl 24 and d = 1 lsl 20 in
+  let into = whole_numbers g ~seed:1 [| d |] in
+  let u = whole_numbers g ~seed:2 [| n |] in
+  scatter_run Add (into, ints_on g [| n |] (random ~seed:7 n d), u) ~check g
+
+(* The gradient of an embedding: u [16384; 1024] added into [32768; 1024] at
+   16384 random rows, ids [16384] broadcast along the rows. *)
+let scatter_add_emb ~check g =
+  let into = whole_numbers g ~seed:1 [| 32768; 1024 |] in
+  let u = whole_numbers g ~seed:2 [| 16384; 1024 |] in
+  let ids = ints_on g [| 16384; 1 |] (random ~seed:2 16384 32768) in
+  let idx =
+    A.v D.Int64
+      (A.Layout.v
+         ~strides:(Iarray.of_list [ 1; 0 ])
+         (Iarray.of_list [ 16384; 1024 ]))
+      (A.buffer ids)
+  in
+  scatter_run Add (into, idx, u) ~check g
+
+(* 2^24 elements stored at a permutation of their places, promised unique. *)
+let scatter_set_perm ~check g =
+  let n = 1 lsl 24 in
+  let into = typed D.Float32 g ~seed:1 [| n |]
+  and u = typed D.Float32 g ~seed:2 [| n |] in
+  let perm = Array.init n Fun.id in
+  let st = Random.State.make [| 5 |] in
+  for i = n - 1 downto 1 do
+    let j = Random.State.int st (i + 1) in
+    let e = perm.(i) in
+    perm.(i) <- perm.(j);
+    perm.(j) <- e
+  done;
+  scatter_run Set ~unique:true (into, ints_on g [| n |] perm, u) ~check g
+
+(* A bincount: 2^22 int64 ones added into 1024 bins at random, about 4096 a
+   bin. *)
+let scatter_add_bins ~check g =
+  let n = 1 lsl 22 and bins = 1024 in
+  let into = ints_on g [| bins |] (Array.make bins 0) in
+  let u = ints_on g [| n |] (Array.make n 1) in
+  scatter_run Add (into, ints_on g [| n |] (random ~seed:8 n bins), u) ~check g
+
+(* The greatest of 2^24 updates at 2^20 random elements. *)
+let scatter_max_rand1m ~check g =
+  let n = 1 lsl 24 and d = 1 lsl 20 in
+  let into = typed D.Float32 g ~seed:1 [| d |] in
+  let u = typed D.Float32 g ~seed:2 [| n |] in
+  scatter_run Max (into, ints_on g [| n |] (random ~seed:7 n d), u) ~check g
+
 let whole n = { A.Move.start = 0; count = n; step = 1 }
 
 (* [pieces], each with its region, into a fresh float32 [shape] *)
@@ -2677,6 +2753,9 @@ let moves =
   let f32 = D.Any D.Float32 and bf16 = D.Any D.Bfloat16 in
   let m = 1 lsl 24 and emb = 16384 * 1024 in
   let _, _, size = row_ranges and elements = ranges_size ~k:element_runs in
+  (* A float32 scatter's bytes: its updates, their positions, and its targets
+     read and written. *)
+  let scattered ~n ~targets = (12 * n) + (8 * targets) in
   [
     move_row ~slow:1 "gather_emb_f32" "gather_emb" f32 ~bytes:(8 * emb)
       (gather_emb D.Float32);
@@ -2694,6 +2773,21 @@ let moves =
       ~bytes:(2 * 4 * elements)
       (fun ~check g ->
         gather_ranges (element_ranges ()) [| 1 lsl 24 |] ~check g);
+    move_row ~slow:107 "scatter_add_rand1m_f32" "scatter_add_rand1m" f32
+      ~bytes:(scattered ~n:m ~targets:(1 lsl 20))
+      scatter_add_rand1m;
+    move_row ~slow:7 "scatter_add_emb_f32" "scatter_add_emb" f32
+      ~bytes:((4 * emb) + (8 * 16384) + (8 * 32768 * 1024))
+      scatter_add_emb;
+    move_row ~slow:14 "scatter_set_perm_unique_f32" "scatter_set_perm" f32
+      ~bytes:(scattered ~n:m ~targets:m)
+      scatter_set_perm;
+    move_row ~slow:138 "scatter_add_bins_i64" "scatter_add_bins" (D.Any D.Int64)
+      ~bytes:((16 * (1 lsl 22)) + (16 * 1024))
+      scatter_add_bins;
+    move_row ~slow:109 "scatter_max_rand1m_f32" "scatter_max_rand1m" f32
+      ~bytes:(scattered ~n:m ~targets:(1 lsl 20))
+      scatter_max_rand1m;
     move_row ~slow:1 "assemble_cat_f32" "assemble_cat" f32
       ~bytes:(8 * 16384 * 4096)
       (assemble_run ~fill:0. [| 16384; 4096 |]

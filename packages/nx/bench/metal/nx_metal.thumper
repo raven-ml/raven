@@ -307,6 +307,16 @@ move/ranges_elem_f32/x6	alloc_words	exact	10842
 move/ranges_elem_f32/x6	wall_time	batch=1	n=20	2.482e-02	2.427e-02 2.434e-02 2.442e-02 2.443e-02 2.444e-02 2.448e-02 2.455e-02 2.458e-02 2.460e-02 2.482e-02 2.483e-02 2.531e-02 2.549e-02 2.583e-02 2.595e-02 2.606e-02 2.620e-02 2.677e-02 2.686e-02 2.707e-02
 move/ranges_f32/x1	alloc_words	exact	1468
 move/ranges_f32/x1	wall_time	batch=1	n=20	9.789e-04	9.565e-04 9.585e-04 9.612e-04 9.648e-04 9.655e-04 9.691e-04 9.699e-04 9.703e-04 9.723e-04 9.780e-04 9.799e-04 9.805e-04 9.833e-04 9.858e-04 9.904e-04 9.980e-04 1.005e-03 1.010e-03 1.036e-03 1.817e-03
+move/scatter_add_bins_i64/x1	alloc_words	exact	11255
+move/scatter_add_bins_i64/x1	wall_time	batch=1	n=20	2.001e-02	1.987e-02 1.988e-02 1.995e-02 1.995e-02 1.996e-02 1.997e-02 1.999e-02 1.999e-02 2.000e-02 2.001e-02 2.001e-02 2.003e-02 2.004e-02 2.005e-02 2.006e-02 2.007e-02 2.009e-02 2.009e-02 2.010e-02 2.072e-02
+move/scatter_add_emb_f32/x1	alloc_words	exact	23328
+move/scatter_add_emb_f32/x1	wall_time	batch=1	n=20	7.533e-03	7.456e-03 7.467e-03 7.481e-03 7.485e-03 7.490e-03 7.494e-03 7.509e-03 7.513e-03 7.517e-03 7.526e-03 7.540e-03 7.547e-03 7.557e-03 7.567e-03 7.572e-03 7.577e-03 7.585e-03 7.592e-03 7.625e-03 7.660e-03
+move/scatter_add_rand1m_f32/x1	alloc_words	exact	36369
+move/scatter_add_rand1m_f32/x1	wall_time	batch=1	n=20	6.876e-02	6.781e-02 6.785e-02 6.819e-02 6.820e-02 6.836e-02 6.857e-02 6.861e-02 6.873e-02 6.873e-02 6.876e-02 6.876e-02 6.881e-02 6.898e-02 6.905e-02 6.909e-02 6.937e-02 6.963e-02 7.215e-02 7.287e-02 7.348e-02
+move/scatter_max_rand1m_f32/x1	alloc_words	exact	36369
+move/scatter_max_rand1m_f32/x1	wall_time	batch=1	n=20	6.798e-02	6.776e-02 6.782e-02 6.789e-02 6.791e-02 6.791e-02 6.792e-02 6.795e-02 6.796e-02 6.796e-02 6.797e-02 6.798e-02 6.799e-02 6.799e-02 6.801e-02 6.803e-02 6.806e-02 6.807e-02 6.807e-02 6.831e-02 7.691e-02
+move/scatter_set_perm_unique_f32/x1	alloc_words	exact	1291
+move/scatter_set_perm_unique_f32/x1	wall_time	batch=1	n=20	1.415e-02	1.412e-02 1.413e-02 1.414e-02 1.414e-02 1.414e-02 1.414e-02 1.414e-02 1.415e-02 1.415e-02 1.415e-02 1.415e-02 1.416e-02 1.416e-02 1.417e-02 1.418e-02 1.418e-02 1.419e-02 1.423e-02 1.425e-02 1.517e-02
 move/take_along_f32/x63	alloc_words	exact	40761
 move/take_along_f32/x63	wall_time	batch=4	n=20	2.173e-03	2.102e-03 2.114e-03 2.118e-03 2.120e-03 2.152e-03 2.153e-03 2.153e-03 2.166e-03 2.167e-03 2.172e-03 2.174e-03 2.175e-03 2.178e-03 2.187e-03 2.195e-03 2.201e-03 2.207e-03 2.210e-03 2.221e-03 2.255e-03
 quant/q6_k-float16-1x4096x4096/x1	alloc_words	exact	39380
