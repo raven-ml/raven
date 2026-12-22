@@ -84,8 +84,8 @@ let some_circle () =
    rounding of [w' s] and [w t]. As [n ∧ s] is [w (s ∧ t)] and [n ∧ t] is [w' (s
    ∧ t)], [n] cuts both spheres in the circle. It cuts the one whose center is
    nearer to the origin, which has smaller numbers and is no plane. It misses
-   where its distance to that center, a multiple of their inner product, is
-   greater than the radius. *)
+   where its distance to that center is greater than the radius. Both are
+   compared times the weight of that sphere. *)
 let meet s t =
   let s, t = Kind.(two "Sphere.meet" sphere s sphere t) in
   let s = read s and t = read t in
@@ -98,11 +98,8 @@ let meet s t =
   let rounding = Nx.mul_s (Nx.add s2 t2) (Numbers.least_sine n2 ** 2.) in
   let concentric = Nx.less_equal n2 rounding in
   let nearer = Algebra.where (Nx.less_equal s2 t2) s t in
-  let apart =
-    Nx.greater
-      (Nx.square (Algebra.inner n nearer))
-      (Nx.mul n2 (Algebra.norm2 nearer))
-  in
+  let distance = Nx.div (Algebra.inner n nearer) (Nx.sqrt n2) in
+  let apart = Nx.greater (Nx.square distance) (Algebra.norm2 nearer) in
   let hit = Nx.logical_not (Nx.logical_or concentric apart) in
   let c = Algebra.(where hit (wedge n nearer) (some_circle ())) in
   (~circle:(Conversions.to_circle c), ~hit)
