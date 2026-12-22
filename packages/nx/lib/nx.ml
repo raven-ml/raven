@@ -1516,10 +1516,11 @@ let opposed (type v s d) ~by (x : (v, s, d) t) (v : (v, s, d) t) : (v, s, d) t =
         (twice_less (pairs x) (pairs v))
   | _ -> twice_less x v
 
-(* [x] with [lo] samples before it along [a] and [hi] after it, each within
-   one fold of [x]: views of [x] and, for [`Antisymmetric_whole], one fma
-   a side, assembled into one copy. *)
+(* [x] with [lo] samples before it along [a] and [hi] after it, each within one
+   fold of [x]: views of [x] and, for [`Antisymmetric_whole], one fma a side,
+   assembled into one copy. The fmas read [x] before the copy does. *)
 let fold ~by (e : extension) a (lo, hi) x =
+  let x = if e = `Antisymmetric_whole then Donate.read ~by x else x in
   let s = shape x in
   let n = s.(a) in
   let part start count = Eval.move ~by (Slice (region s a start count)) x in
@@ -1576,6 +1577,7 @@ let rec extended ~by (e : extension) a (lo, hi) x =
   let reach = fold_length e n in
   if lo <= reach && hi <= reach then fold ~by e a (lo, hi) x
   else if lo > reach && hi > reach then (
+    let x = Donate.read ~by x in
     let before = extended ~by e a (lo, 0) x in
     let after = extended ~by e a (0, hi) x in
     let part y start count =
@@ -1632,6 +1634,7 @@ let extend ?axis:(a = -1) (e : extension) (lo, hi) x =
 
 let extension_index e n p =
   let by = "Nx.extension_index" in
+  let p = Donate.read ~by p in
   let e = (e : [< copying ] :> copying) in
   if n < 0 then invalid_argf "%s: a negative length %d" by n;
   if n = 0 && e <> `Zero then
@@ -3701,6 +3704,7 @@ let spread_band (type w) (w : (float, w) D.t) =
    nothing to scale, and [Max] refuses one. *)
 let spread (type s d) ~by ~root ?axes ?(keepdims = false) ?(ddof = 0)
     (x : (float, s, d) t) : (float, s, d) t =
+  let x = Donate.read ~by x in
   let s = shape x and dt = dtype x in
   let axes = reduced_axes ~by x axes in
   let n = reduced_count s axes in
@@ -8114,7 +8118,9 @@ let attention (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
       in
       Eval.composite ~by args @@ fun () ->
       let table =
-        match rows with None -> table | Some rows -> by_rows ~by table rows
+        match rows with
+        | None -> Donate.read ~by table
+        | Some rows -> by_rows ~by table (Donate.read ~by rows)
       in
       let lead = Array.sub (shape table) 0 (ndim table - 1) in
       let l = Array.length lead in
@@ -8876,10 +8882,12 @@ module Ptree = struct
           | [] :: _ | [] -> []
           | rows -> List.map List.hd rows :: columns (List.map List.tl rows)
         in
+        (* A value may stand at several paths, so each stack reads it lent. *)
         let column = function
           | [] -> assert false (* every value has an array at each path *)
           | P a0 :: rest ->
-              P (stack_arrays (a0 :: List.map (unpack (dtype a0)) rest))
+              let arrays = a0 :: List.map (unpack (dtype a0)) rest in
+              P (stack_arrays (List.map (Donate.read ~by) arrays))
         in
         let rows = List.map (fun x -> fst (flatten_by ~by s x)) xs in
         rebuild s ~like:x0 (List.map column (columns rows))
@@ -9117,6 +9125,7 @@ let inverse_cdf w u =
   let n = dim 0 w in
   if n = 0 then invalid_argf "%s: w is empty" by;
   Eval.composite ~by [ Arg ("w", w); Arg ("u", u) ] @@ fun () ->
+  let w = Donate.read ~by w and u = Donate.read ~by u in
   check Ptree.tensor (greater_equal_s w 0.) w (fun i x ->
       Invalid_argument
         (Format.asprintf "%s: weight %a is %a, not a non-negative number" by

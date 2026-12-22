@@ -2189,13 +2189,14 @@ let test_beside_elsewhere () =
     (Invalid_argument (donated_in "Nx.causal" p))
     (fun () -> Nx.causal pair)
 
-(* Every public function that takes a value, called by one table of cases. A
-   case makes fresh operands, passes its operand [i] as [d i x], and prints the
-   results. Two promises run over the table: on a dead operand the function
-   raises naming itself, the one the user called, whatever it computes through;
-   a donated operand gives the undonated result, its donor is dead whatever the
-   call does with the handle, and the handle reads its elements as they were or
-   raises naming the call. Received by an interpretation, the same. *)
+(* Every public function that reads a value, called by one table of cases, but
+   for [print], which writes [pp]'s text. A case makes fresh operands, passes
+   its operand [i] as [d i x], and prints the results. Two promises run over the
+   table: on a dead operand the function raises naming itself, the one the user
+   called, whatever it computes through; a donated operand gives the undonated
+   result, its donor is dead whatever the call does with the handle, and the
+   handle reads its elements as they were or raises naming the call. Received by
+   an interpretation, the same. *)
 
 (* What a function does with a dead operand: raise naming itself, or print
    [death]. *)
@@ -2310,6 +2311,8 @@ let any_dtype (type v s) (dt : (v, s) Nx.dtype) =
       c "roll" 1 (fun d -> show (Nx.roll ~axis:1 2 (d 0 (x [| 2; 3 |]))));
       c "fftshift" 1 (fun d ->
           show (Nx.fftshift ~axes:[ 0; 1 ] (d 0 (x [| 2; 3 |]))));
+      c "ifftshift" 1 (fun d ->
+          show (Nx.ifftshift ~axes:[ 0; 1 ] (d 0 (x [| 2; 3 |]))));
       c "tile" 1 (fun d -> show (Nx.tile [| 2; 1 |] (d 0 (x [| 2; 3 |]))));
       c "tile" 1 (fun d -> show (Nx.tile [| 1; 1 |] (d 0 (x [| 2; 3 |]))));
       c "repeat" 1 (fun d -> show (Nx.repeat ~axis:0 2 (d 0 (x [| 2; 3 |]))));
@@ -2510,6 +2513,7 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
   let positive s = Nx.add_s (Nx.abs (x s)) 0.5 in
   (* In (0, 1). *)
   let unit s = Nx.div_s (positive s) 4. in
+  let huge s = Nx.mul_s (x s) 1e200 in
   let ids () = ints [| 0; 1; 0; 1 |] in
   table (D.name dt)
     [
@@ -2536,6 +2540,9 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
           show (Nx.pow (d 0 (positive [| 4 |])) (d 1 (x [| 4 |]))));
       c "fma" 3 (fun d ->
           show (Nx.fma (d 0 (x [| 4 |])) (d 1 (x [| 4 |])) (d 2 (x [| 4 |]))));
+      c "lerp" 3 (fun d ->
+          show
+            (Nx.lerp (d 0 (x [| 4 |])) (d 1 (x [| 4 |])) (d 2 (unit [| 4 |]))));
       c "maximum" 2 (fun d ->
           show (Nx.maximum (d 0 (x [| 4 |])) (d 1 (Nx.flip (x [| 4 |])))));
       c "minimum" 2 (fun d ->
@@ -2570,8 +2577,10 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
       c "expm1" 1 (fun d -> show (Nx.expm1 (d 0 (x [| 4 |]))));
       c "log" 1 (fun d -> show (Nx.log (d 0 (positive [| 4 |]))));
       c "log2" 1 (fun d -> show (Nx.log2 (d 0 (positive [| 4 |]))));
+      c "log10" 1 (fun d -> show (Nx.log10 (d 0 (positive [| 4 |]))));
       c "log1p" 1 (fun d -> show (Nx.log1p (d 0 (positive [| 4 |]))));
       c "sin" 1 (fun d -> show (Nx.sin (d 0 (x [| 4 |]))));
+      c "sinc" 1 (fun d -> show (Nx.sinc (d 0 (x [| 4 |]))));
       c "cos" 1 (fun d -> show (Nx.cos (d 0 (x [| 4 |]))));
       c "tan" 1 (fun d -> show (Nx.tan (d 0 (x [| 4 |]))));
       c "asin" 1 (fun d -> show (Nx.asin (d 0 (unit [| 4 |]))));
@@ -2634,11 +2643,24 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
                (d 0 (positive [| 4 |]))
                (d 1 (positive [| 4 |]))
                (d 2 (unit [| 4 |]))));
+      c "betaincinv" 3 (fun d ->
+          show
+            (Nx.betaincinv
+               (d 0 (positive [| 4 |]))
+               (d 1 (positive [| 4 |]))
+               (d 2 (unit [| 4 |]))));
+      c "betainccinv" 3 (fun d ->
+          show
+            (Nx.betainccinv
+               (d 0 (positive [| 4 |]))
+               (d 1 (positive [| 4 |]))
+               (d 2 (unit [| 4 |]))));
       c "i0e" 1 (fun d -> show (Nx.i0e (d 0 (x [| 4 |]))));
       c "i1e" 1 (fun d -> show (Nx.i1e (d 0 (x [| 4 |]))));
       c "floor" 1 (fun d -> show (Nx.floor (d 0 (x [| 4 |]))));
       c "ceil" 1 (fun d -> show (Nx.ceil (d 0 (x [| 4 |]))));
       c "round" 1 (fun d -> show (Nx.round (d 0 (x [| 4 |]))));
+      c "roundeven" 1 (fun d -> show (Nx.roundeven (d 0 (x [| 4 |]))));
       c "trunc" 1 (fun d -> show (Nx.trunc (d 0 (x [| 4 |]))));
       c "logical_and" 2 (fun d ->
           show (Nx.logical_and (d 0 (x [| 4 |])) (d 1 (Nx.flip (x [| 4 |])))));
@@ -2650,6 +2672,8 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
       c "isnan" 1 (fun d -> show (Nx.isnan (d 0 (Nx.log (x [| 4 |])))));
       c "isinf" 1 (fun d -> show (Nx.isinf (d 0 (Nx.log (x [| 4 |])))));
       c "isfinite" 1 (fun d -> show (Nx.isfinite (d 0 (Nx.log (x [| 4 |])))));
+      c "nan_to_num" 1 (fun d ->
+          show (Nx.nan_to_num (d 0 (Nx.log (x [| 4 |])))));
       c "clamp" 1 (fun d -> show (Nx.clamp (d 0 (x [| 4 |]))));
       c "clamp" 1 (fun d -> show (Nx.clamp ~min:0. (d 0 (x [| 4 |]))));
       c "clamp" 1 (fun d ->
@@ -2669,6 +2693,12 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
           show (Nx.argmin ~keepdims:true (d 0 (x [| 2; 3 |]))));
       c "var" 1 (fun d -> show (Nx.var (d 0 (x [| 2; 3 |]))));
       c "std" 1 (fun d -> show (Nx.std ~ddof:1 (d 0 (x [| 5 |]))));
+      (* Lanes that a second pass scales: of huge elements, and of equal
+         ones. *)
+      c "var" 1 (fun d -> show (Nx.var (d 0 (huge [| 5 |]))));
+      c "std" 1 (fun d -> show (Nx.std (d 0 (huge [| 5 |]))));
+      c "std" 1 (fun d ->
+          show (Nx.std (d 0 (Nx.add_s (Nx.zeros dt [| 4 |]) 1.5))));
       c "logsumexp" 1 (fun d -> show (Nx.logsumexp (d 0 (x [| 2; 3 |]))));
       c "logsumexp" 1 (fun d ->
           show (Nx.logsumexp ~axes:[ 1 ] ~keepdims:true (d 0 (x [| 2; 3 |]))));
@@ -2678,6 +2708,8 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
           show (Nx.logmeanexp ~keepdims:true (d 0 (x [| 2; 3 |]))));
       c "cummax" 1 (fun d -> show (Nx.cummax ~axis:0 (d 0 (x [| 2; 3 |]))));
       c "cummin" 1 (fun d -> show (Nx.cummin (d 0 (x [| 2; 3 |]))));
+      c "logcumsumexp" 1 (fun d ->
+          show (Nx.logcumsumexp ~axis:1 (d 0 (x [| 2; 3 |]))));
       c "ewma" 1 (fun d -> show (Nx.ewma ~alpha:0.5 (d 0 (x [| 2; 3 |]))));
       c "ewma" 1 (fun d ->
           show (Nx.ewma ~axis:0 ~alpha:0.5 (d 0 (x [| 2; 3 |]))));
@@ -2707,6 +2739,22 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
                (d 0 (x [| 1; 3; 2 |]))
                (d 1 (x [| 2; 2; 2 |]))));
       c "rms_norm" 1 (fun d -> show (Nx.rms_norm (d 0 (x [| 2; 3 |]))));
+      c "standardize" 3 (fun d ->
+          show
+            (Nx.standardize
+               ~scale:(d 1 (x [| 3 |]))
+               ~shift:(d 2 (x [| 3 |]))
+               (d 0 (x [| 2; 3 |]))));
+      c "extend" 1 (fun d ->
+          show (Nx.extend `Replicate (1, 2) (d 0 (x [| 2; 3 |]))));
+      c "extend" 1 (fun d ->
+          show (Nx.extend `Symmetric_whole (4, 5) (d 0 (x [| 2; 3 |]))));
+      c "extend" 1 (fun d ->
+          show (Nx.extend `Periodic (4, 0) (d 0 (x [| 2; 3 |]))));
+      c "extend" 1 (fun d ->
+          show (Nx.extend `Antisymmetric_whole (1, 2) (d 0 (x [| 2; 3 |]))));
+      c "inverse_cdf" 2 (fun d ->
+          show (Nx.inverse_cdf (d 0 (positive [| 4 |])) (d 1 (unit [| 3 |]))));
       c "correlate" 2 (fun d ->
           show (Nx.correlate ~padding:`Full (d 0 (x [| 4 |])) (d 1 (x [| 2 |]))));
       c "extract_patches" 1 (fun d ->
@@ -2803,6 +2851,13 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
                (d 0 (ids ()))
                (fun _ r -> Nx.mul_s r 2.)
                (d 1 (x [| 4; 2 |]))));
+      c "matmul_segments" 4 (fun d ->
+          show
+            (Nx.matmul_segments
+               ~init:(d 3 (x [| 4; 3 |]))
+               (d 0 (ids ()))
+               (d 1 (x [| 4; 2 |]))
+               (d 2 (x [| 2; 2; 3 |]))));
     ]
 
 (* The routines' functions, of [dt], their real results in [r] and eig's in
@@ -2885,6 +2940,8 @@ let complexes =
       c "fft" 1 (fun d -> show (Nx.fft (d 0 (z [| 2; 4 |]))));
       c "fft" 1 (fun d -> show (Nx.fft ~norm:Ortho (d 0 (z [| 4 |]))));
       c "ifft" 1 (fun d -> show (Nx.ifft ~norm:Ortho (d 0 (z [| 4 |]))));
+      c "zoom_fft" 1 (fun d ->
+          show (Nx.zoom_fft ~start:0.1 ~step:0.05 5 (d 0 (z [| 4 |]))));
       c "irfft" 1 (fun d -> show (Nx.irfft f32 (d 0 (z [| 3 |]))));
       c "hfft" 1 (fun d -> show (Nx.hfft f32 (d 0 (z [| 3 |]))));
       c "istft" 1 (fun d ->
@@ -2953,6 +3010,10 @@ let integers =
              [ v ]));
       c "unravel_index" 1 (fun d ->
           showl (Nx.unravel_index (d 0 (ints [| 0; 4; 7 |])) [| 2; 3 |]));
+      c "extension_index" 1 (fun d ->
+          show (Nx.extension_index `Zero 3 (d 0 (ints [| -1; 1; 4 |]))));
+      c "extension_index" 1 (fun d ->
+          show (Nx.extension_index `Periodic 3 (d 0 (ints [| -1; 1; 4 |]))));
       c "Infix.( land )" ~by:"bitwise_and" 2 (fun d ->
           show Nx.Infix.(d 0 (x [| 4 |]) land d 1 (Nx.flip (x [| 4 |]))));
       c "Infix.( lor )" ~by:"bitwise_or" 2 (fun d ->
@@ -3039,10 +3100,25 @@ let rng =
           show (Nx.Rng.normal ~key:(key d 0) f32 [| 3 |]));
       c "Rng.exponential" 1 (fun d ->
           show (Nx.Rng.exponential ~key:(key d 0) f32 [| 3 |]));
+      c "Rng.gumbel" 1 (fun d ->
+          show (Nx.Rng.gumbel ~key:(key d 0) f32 [| 3 |]));
       c "Rng.randint" 1 (fun d ->
           show (Nx.Rng.randint ~key:(key d 0) (Nx.full Nx.int32 [| 3 |] 5l)));
       c "Rng.permutation" 1 (fun d ->
           show (Nx.Rng.permutation ~key:(key d 0) 4));
+      c "Rng.reshape" 1 (fun d -> shown_key (Nx.Rng.reshape [| 1 |] (key d 0)));
+      c "Rng.bits_at" 1 (fun d ->
+          show (Nx.Rng.bits_at Nx.Host.on ~key:(key d 0) [| 3 |]));
+      c "Rng.uniform_at" 1 (fun d ->
+          show (Nx.Rng.uniform_at Nx.Host.on ~key:(key d 0) f32 [| 3 |]));
+      c "Rng.normal_at" 1 (fun d ->
+          show (Nx.Rng.normal_at Nx.Host.on ~key:(key d 0) f32 [| 3 |]));
+      c "Rng.exponential_at" 1 (fun d ->
+          show (Nx.Rng.exponential_at Nx.Host.on ~key:(key d 0) f32 [| 3 |]));
+      c "Rng.gumbel_at" 1 (fun d ->
+          show (Nx.Rng.gumbel_at Nx.Host.on ~key:(key d 0) f32 [| 3 |]));
+      c "Rng.permutation_at" 1 (fun d ->
+          show (Nx.Rng.permutation_at Nx.Host.on ~key:(key d 0) 4));
       c "Rng.bernoulli" 2 (fun d ->
           show (Nx.Rng.bernoulli ~key:(key d 1) (d 0 (unit [| 4 |]))));
       c "Rng.gamma" 2 (fun d ->
@@ -3070,6 +3146,8 @@ let rng =
           show (Nx.Rng.dirichlet ~key:(key d 1) (d 0 (positive [| 2; 3 |]))));
       c "Rng.categorical" 2 (fun d ->
           show (Nx.Rng.categorical ~key:(key d 1) (d 0 (x [| 2; 3 |]))));
+      c "Rng.permute" 2 (fun d ->
+          show (Nx.Rng.permute ~key:(key d 1) ~n:5 (d 0 (ints [| 3; 0; 4 |]))));
     ]
 
 (* Attention, at one dtype: the query is operand 1, then the keys, the values
@@ -3197,6 +3275,17 @@ let structures =
                (d 0 (x [||]))
                (d 1 (x [| 3 |]), d 2 (complex_data [| 2 |]))
                (d 3 (x [| 3 |]), d 4 (complex_data [| 2 |]))));
+      c "Ptree.stack" 4 (fun d ->
+          shown2
+            (P.stack (two ())
+               [
+                 (d 0 (x [| 3 |]), d 1 (complex_data [| 2 |]));
+                 (d 2 (x [| 3 |]), d 3 (complex_data [| 2 |]));
+               ]));
+      (* One value at two paths, which a donation gives one handle. *)
+      c "Ptree.stack" 1 (fun d ->
+          let tied = d 0 (x [| 3 |]) in
+          shown2 (P.stack (two ()) [ (tied, tied) ]));
       c "Ptree.place" 2 (fun d ->
           let key = Nx.Rng.of_tensor (d 1 (int32s [| 7; 11 |])) in
           let y =
@@ -3220,6 +3309,15 @@ let host =
             (Nx.of_bigarray
                (Nx.to_bigarray Bigarray.float64
                   (d 0 (data Nx.float64 [| 2; 3 |])))));
+      c "Host.read" 1 (fun d ->
+          Nx.Host.read
+            (d 0 (data Nx.float64 [| 3 |]))
+            (fun b -> shows (List.init 3 (fun i -> string_of_float b.{i}))));
+      c "Repr.read" 1 (fun d ->
+          Nx.Repr.read ~by:"Nx.Repr.read"
+            (d 0 (data Nx.float64 [| 3 |]))
+            (fun a ->
+              shows (List.map string_of_float (Array.to_list (A.to_array a)))));
     ]
 
 let all_cases =

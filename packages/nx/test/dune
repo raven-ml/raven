@@ -18,6 +18,7 @@
   test_padded
   test_interp
   test_donate
+  test_lent
   test_shapes
   test_patterns
   test_contract
