@@ -161,7 +161,7 @@ let put_axes s ~at ~wide axes =
 (* Time *)
 
 (* A move's thread's work in float32 operations: a copy thread's 128 before its
-   axes (Moves); for each axis but the outermost, a division by the host's
+   axes (moves.ml); for each axis but the outermost, a division by the host's
    divisor ({!Plan.divide_ops}, 64-bit past 2^32 units) and its three ends'
    products and sums, 48, an estimate until measured; and for an element of 1 or
    4 bits, two atomics on its word. *)

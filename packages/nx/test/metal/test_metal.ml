@@ -422,8 +422,8 @@ let tight_copies =
      and+ u = float_range (-1.) 1. in
      { tdt; layout; rows; cols; u })
 
-(* nx_metal.mli: a copy takes launches within the time each allows, and runs as
-   a loop where one group of it would take longer; a loop declines where its
+(* moves.mli: a copy takes launches within the time each allows, and runs as a
+   loop where one group of it would take longer; a loop declines where its
    group's least work would. So under any budget a copy either gives its
    source's elements or declines with its destination as it found it, and never
    raises. *)
@@ -605,28 +605,28 @@ let drawn_at st dt ~base n =
   let view = Rig.Buffer.view whole ~first:base ~length:bytes in
   A.v dt (L.contiguous [| n |]) view
 
-(* nx_metal.mli: whether a copy of [l], of [width]-byte elements, copies rows:
-   its innermost axis, once adjacent axes that step alike are merged, a row of
+(* moves.ml: whether a copy of [l], of [width]-byte elements, copies rows: its
+   innermost axis, once adjacent axes that step alike are merged, a row of
    consecutive elements of 16 bytes or more beside another axis. *)
 let by_rows ~width l =
   let m = (L.coalesce [| L.contiguous (L.shape l); l |]).(1) in
   let r = L.rank m in
   r >= 2 && L.stride m (r - 1) = 1 && L.dim m (r - 1) * width >= 16
 
-(* nx_metal.mli: the fewest bytes of a row of every other element of [width]
-   bytes copy_step takes where a block of the destination crosses a row's end,
-   if any. *)
+(* moves.ml: the fewest bytes of a row of every other element of [width] bytes
+   copy_step takes where a block of the destination crosses a row's end, if
+   any. *)
 let step_row_bytes = function 1 | 2 -> Some 96 | 4 -> Some 192 | _ -> None
 
 (* Whether [row] bytes lie under {!step_row_bytes} of [width]. *)
 let under_least ~width row =
   match step_row_bytes width with Some least -> row < least | None -> true
 
-(* nx_metal.mli: whether a copy of [l], of [width]-byte elements stored on
-   [align] bytes, into a destination whose first byte lies [head] bytes past 16,
-   copies rows of every other element: its innermost axis, once adjacent axes
-   that step alike are merged, steps two elements of 8 bytes or fewer stored on
-   their width, in a copy whose byte indices take 32 bits, to [narrow], over
+(* moves.ml: whether a copy of [l], of [width]-byte elements stored on [align]
+   bytes, into a destination whose first byte lies [head] bytes past 16, copies
+   rows of every other element: its innermost axis, once adjacent axes that step
+   alike are merged, steps two elements of 8 bytes or fewer stored on their
+   width, in a copy whose byte indices take 32 bits, to [narrow], over
    {!step_row_bytes} or more of them where it has a bound, or 16 or more where
    no block of the destination crosses a row's end: one row, or rows of a
    multiple of 16 bytes from [head] 0. *)
@@ -1029,8 +1029,8 @@ let rows_several =
     rbudget = Some (Least 1.);
   }
 
-(* nx_metal.mli: a copy of rows of 16 bytes or more runs copy_rows, or copy_step
-   for rows of every other element ([rstep] 2), and gives the destination the
+(* moves.ml: a copy of rows of 16 bytes or more runs copy_rows, or copy_step for
+   rows of every other element ([rstep] 2), and gives the destination the
    source's elements in C order, keeping the bits around it: rows at every shift
    from 16 bytes, blocks of the destination across two rows, rows of rows, rows
    in reverse, and sources whose span starts or ends off 16 bytes, at its
@@ -3871,11 +3871,11 @@ let test_split_moves () =
        ])
 
 (* nx_kernel.mli: a map's destination may be strided, with negative strides;
-   nx_metal.mli: moves copy into C-contiguous ones, and a loop computes the
-   others. Each move, alone and beside a sum of 11 loads past a launch's
-   buffers, into every other element from [n] of a buffer of [4 n], and into
-   elements [n] to [2 n - 1] reversed, stores its operand's bits there and
-   changes no other element of the buffer. *)
+   moves.mli: moves copy into C-contiguous ones, and a loop computes the others.
+   Each move, alone and beside a sum of 11 loads past a launch's buffers, into
+   every other element from [n] of a buffer of [4 n], and into elements [n] to
+   [2 n - 1] reversed, stores its operand's bits there and changes no other
+   element of the buffer. *)
 let test_moves_into_views () =
   let st = Random.State.make [| 7 |] in
   let n = 1024 in
@@ -6117,8 +6117,8 @@ let law_huge c =
     (float_rel ~rel:1e-9 ~abs:0.)
     t (call_seconds p)
 
-(* nx_metal.mli: a copy an element a thread reads a line of 128 bytes for each
-   load of its unit of copy where its source's innermost axis steps 128 bytes or
+(* moves.ml: a copy an element a thread reads a line of 128 bytes for each load
+   of its unit of copy where its source's innermost axis steps 128 bytes or
    more: one load an element of an integer or a float, two of a complex number,
    stored on half its width. A transpose of 64 rows of 128 elements steps 128
    elements, and its launches may count at most two lines more a run of 64
@@ -6160,15 +6160,15 @@ let test_strided_reads () =
       (D.Any D.Complex128, 2);
     ]
 
-(* nx_metal.mli: copy_step weighs each element it copies one at a time, in a
-   block a row's end crosses or a partial block of the destination, 512
-   operations more, and a block's elements more for as many groups of 32 blocks
-   as the fewer of such blocks and groups, at least as many as the groups that
-   hold one; its blocks share the weight, rounded up, beside its threads' 128
-   operations and 64 for the axis before its row, each launch's last group of
-   blocks counted as a full one. The blocks are counted here one by one: rows of
-   97 and 104 bytes of uint8 (104 into a destination one byte past 16, where
-   every row's end crosses), and of 49 uint16 and float32 elements. *)
+(* moves.ml: copy_step weighs each element it copies one at a time, in a block a
+   row's end crosses or a partial block of the destination, 512 operations more,
+   and a block's elements more for as many groups of 32 blocks as the fewer of
+   such blocks and groups, at least as many as the groups that hold one; its
+   blocks share the weight, rounded up, beside its threads' 128 operations and
+   64 for the axis before its row, each launch's last group of blocks counted as
+   a full one. The blocks are counted here one by one: rows of 97 and 104 bytes
+   of uint8 (104 into a destination one byte past 16, where every row's end
+   crosses), and of 49 uint16 and float32 elements. *)
 let test_step_serial () =
   let run = Nx_metal.Kernels.copy_run_bytes in
   List.iter
