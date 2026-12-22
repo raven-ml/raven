@@ -303,11 +303,6 @@ let writes_a_run_over_itself m dt =
   equal_stored (Array.sub cells 4 3)
     (List.assoc 0 (m.run (compile m (run_over_itself dt)) [ (1, x) ]))
 
-let reads_its_table m () =
-  let bytes = "\x03\x09\x01\xff" in
-  let want = Array.init 4 (fun i -> of_int Uint8 (Char.code bytes.[i])) in
-  equal_stored want (List.assoc 0 (m.run (compile m (table bytes)) []))
-
 (* Loops *)
 
 let counts_while m ((_, dt, _, runs) as c) =
@@ -500,7 +495,6 @@ let tests m =
     test "a kernel reads the far end of its frame" (reads_back_its_frame m);
     cases "a kernel writes 3 lanes over some it read" ~id:Dtype.name overlaps
       (writes_a_run_over_itself m);
-    test "a kernel reads its table" (reads_its_table m);
     cases "a loop runs again while"
       ~id:(fun (name, _, _, _) -> name)
       countings (counts_while m);

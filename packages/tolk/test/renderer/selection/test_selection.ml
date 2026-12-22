@@ -47,6 +47,13 @@ let runs_its_blocks (groups, threads) =
   let want = ints (fun i -> if i < groups * threads then 100 + i else -1) in
   equal (array Dtypes.value) want (Run.values Int32 out)
 
+(* A host's instructions keep constants beside their code. *)
+let reads_its_table () =
+  let bytes = "\x03\x09\x01\xff" in
+  let want = Array.init 4 (fun i -> of_int Uint8 (Char.code bytes.[i])) in
+  let prg = compile (Run.instructions ()) (table bytes) in
+  equal (array Dtypes.value) want (List.assoc 0 (Run.on_host prg []))
+
 let () =
   let blocks =
     cases "a launch runs the iterations its blocks number, of 10"
@@ -54,4 +61,8 @@ let () =
       [ (1, 10); (3, 4); (10, 1); (4, 4); (7, 2); (2, 3) ]
       runs_its_blocks
   in
-  exit (run "Selection" (blocks :: Selection_suite.tests host))
+  exit
+    (run "Selection"
+       (blocks
+       :: test "a kernel reads its table" reads_its_table
+       :: Selection_suite.tests host))
