@@ -104,3 +104,33 @@ val factors : Ops.t -> Ops.t -> (bool * Ops.t * Ops.t) option
     most, have the values of [a] and [b], read with a sign iff [is_signed]. The
     product of [a] and [b] is then that of [a'] and [b'], extended to 32 bits
     each by its own type. *)
+
+(** {1:comparisons Comparisons}
+
+    A comparison is the set of the outcomes it holds for, a sum of {!less},
+    {!equal}, {!greater} and {!unordered}. Both machines number theirs so. *)
+
+val less : int
+(** [less] is the outcome where the first number is less than the second. *)
+
+val equal : int
+(** [equal] is the outcome where they are equal, as [-0.] and [0.] are. *)
+
+val greater : int
+(** [greater] is the outcome where the first number is greater. *)
+
+val unordered : int
+(** [unordered] is the outcome where either float is a NaN. *)
+
+type comparison = {
+  dt : Dtype.t;  (** The type of the numbers it compares. *)
+  a : Ops.t;
+  b : Ops.t;
+  holds : int;  (** The outcomes, of [a] beside [b], for which it holds. *)
+}
+(** The type for comparisons of two numbers. *)
+
+val comparison : Ops.t -> comparison option
+(** [comparison u] is the one comparison that [u], one boolean, is, if it is
+    one: a node that compares numbers, {!Selection.at_most}, or the opposite
+    ({!Selection.inverted}) of a boolean that is one. *)

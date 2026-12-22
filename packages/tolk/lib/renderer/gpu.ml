@@ -132,3 +132,35 @@ let factors a b =
     | _ -> None
   in
   match of_sign true with Some _ as f -> f | None -> of_sign false
+
+(* Comparisons *)
+
+let less = 1
+let equal = 2
+let greater = 4
+let unordered = 8
+
+type comparison = { dt : Dtype.t; a : Ops.t; b : Ops.t; holds : int }
+
+let rec comparison u =
+  let any dt =
+    less + equal + greater + if Dtype.is_float dt then unordered else 0
+  in
+  match (Selection.at_most u, Selection.inverted u) with
+  | Some (a, b), _ ->
+      let dt = Selection.compared (Ops.nth u 0) in
+      Some { dt; a; b; holds = less + equal }
+  | None, Some x ->
+      let opposite c = { c with holds = any c.dt - c.holds } in
+      Option.map opposite (comparison x)
+  | None, None when Selection.compares u ->
+      let dt = Selection.compared u in
+      let holds =
+        match Ops.op u with
+        | Op.Cmplt -> less
+        | Op.Cmpeq -> equal
+        | _ -> any dt - equal
+      in
+      if Dtype.is_bool dt then None
+      else Some { dt; a = Ops.nth u 0; b = Ops.nth u 1; holds }
+  | None, None -> None
