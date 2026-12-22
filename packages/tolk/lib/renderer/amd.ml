@@ -1768,7 +1768,7 @@ module Make () : S = struct
      where its values are. *)
   type kernel = {
     place : Ops.t -> int;
-    shared : Ops.t -> int; (* The places of its shared buffers. *)
+    shared : Gpu.shared;
     varying : Ops.t -> bool; (* Whether a value may be one thread's. *)
     in_scalar : Ops.t -> bool; (* Whether it is in scalars. *)
   }
@@ -1866,7 +1866,7 @@ module Make () : S = struct
     let m = Selection.address ~pointer:(near_pointer k) at in
     let buffer = Ops.without_after m.base in
     let is_shared = Gpu.is_shared buffer in
-    let place = if is_shared then k.shared buffer else 0 in
+    let place = if is_shared then k.shared.place buffer else 0 in
     let disp = Int64.to_int m.disp + place in
     let shifted i = Ops.shl (Ops.cast i Dtype.Uint32) (word (log2 m.scale)) in
     let index = Option.to_list (Option.map shifted m.index) in
@@ -2133,7 +2133,7 @@ module Make () : S = struct
         (* A store or a jump last among a line's sources is a compare it
            reads. *)
         Some (ins Dtype.Void s_barrier_signal [ Ops.after nowhere (Ops.src u) ])
-    | Op.Buffer -> Some u
+    | Op.Buffer -> Some k.shared.segment
     | _ -> None
 
   (* Threads that part
@@ -2196,7 +2196,7 @@ module Make () : S = struct
     let k =
       {
         place = Gpu.places sink;
-        shared = Gpu.shared_places sink;
+        shared = Gpu.shared sink;
         varying;
         in_scalar = in_scalar ~varying sink;
       }

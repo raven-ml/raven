@@ -1581,7 +1581,7 @@ module Make () : S = struct
      buffers are, and what its barriers wait for. *)
   type places = {
     param : Ops.t -> int;
-    shared : Ops.t -> int;
+    shared : Gpu.shared;
     copies : bool; (* whether a store copies while its thread goes on *)
   }
 
@@ -1635,7 +1635,8 @@ module Make () : S = struct
     let base, deps = with_deps m.base in
     let base, disp =
       if Gpu.is_shared base then
-        (ordered rz [ base ], Int64.(add m.disp (of_int (places.shared base))))
+        ( ordered rz [ base ],
+          Int64.(add m.disp (of_int (places.shared.place base))) )
       else (base, m.disp)
     in
     let base =
@@ -2227,7 +2228,7 @@ module Make () : S = struct
     | Op.Call -> Option.map seeded (Gpu.seed u)
     | Op.Wmma -> product u
     (* An address reads its place. *)
-    | Op.Buffer -> Some u
+    | Op.Buffer -> Some places.shared.segment
     | _ -> None
 
   (* An access here has a guard, so none is of one of two addresses. *)
@@ -2239,7 +2240,7 @@ module Make () : S = struct
     let places =
       {
         param = places sink;
-        shared = Gpu.shared_places sink;
+        shared = Gpu.shared sink;
         copies = List.exists is_copy (Ops.toposort ~calls:Skip sink);
       }
     in

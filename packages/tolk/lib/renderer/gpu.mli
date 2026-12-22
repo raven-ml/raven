@@ -60,10 +60,19 @@ val is_shared : Ops.t -> bool
 (** [is_shared u] is [true] iff [u] is a buffer in the shared memory of a
     workgroup. *)
 
-val shared_places : Ops.t -> Ops.t -> int
-(** [shared_places sink] is [place], such that the shared buffer [b] of the
-    kernel [sink] starts at the byte [place b] of its workgroup's memory, a
-    multiple of 16. *)
+type shared = {
+  place : Ops.t -> int;
+      (** [place b] is the byte that the shared buffer [b] starts at, a multiple
+          of 16. *)
+  segment : Ops.t;
+      (** All of the memory, one buffer. Selection puts it in the place of each
+          that [place] is of, so that a list which reads any takes the bytes of
+          all. *)
+}
+(** The type for the shared memory of a kernel. *)
+
+val shared : Ops.t -> shared
+(** [shared sink] is the shared memory of the kernel [sink]. *)
 
 val frame : Isa.linear_ctx -> Ops.t list
 (** [frame ctx] is the line that says how many bytes the frame of [ctx] has, a

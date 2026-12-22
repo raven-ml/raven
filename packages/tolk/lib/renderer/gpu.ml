@@ -71,12 +71,17 @@ let bytes space lines =
   List.filter (is_in space) lines
   |> List.fold_left (fun bytes u -> bytes + bytes_of u) 0
 
-let shared_places sink =
+type shared = { place : Ops.t -> int; segment : Ops.t }
+
+let shared sink =
   let slot u = (Ops.param_arg_of u).slot in
   let place at u = (at + bytes_of u, (slot u, at)) in
   let buffers = List.filter is_shared (Ops.toposort ~calls:Skip sink) in
-  let placed = snd (List.fold_left_map place 0 buffers) in
-  fun u -> List.assoc (slot u) placed
+  let bytes, placed = List.fold_left_map place 0 buffers in
+  {
+    place = (fun u -> List.assoc (slot u) placed);
+    segment = Shape.placeholder ~slot:0 ~addrspace:Local [ bytes ] Dtype.Uint8;
+  }
 
 let frame (ctx : Isa.linear_ctx) =
   if ctx.stack_size = 0 then []
