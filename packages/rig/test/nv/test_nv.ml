@@ -2585,24 +2585,42 @@ let stop_grids ~blocks ~grids () =
 let kernel_child = "--kernel-beside-stop"
 let queued_child = "--kernel-queued-behind-stop"
 
-(* In the child: a kernel of a device of its own spins over one block until the
-   parent writes a line, then the kernel's point is reached and the device
-   computes. The child writes "running" once the kernel runs. *)
+(* How long the kernel of {!kernel_beside} runs at most. The RM ends the channel
+   of a kernel that holds the engine for some 4.3 s after the RM asks for a
+   switch to other work, with channel error 109. So the kernel ends itself well
+   before, however late the parent is. *)
+let beside_ns = 2 * second
+
+(* In the child: once the parent writes a line, a kernel of a device of its own
+   spins over one block, and the child writes "running" once the GPU has written
+   the word released just before the kernel and the kernel's point is not
+   reached. The kernel ends when the parent writes another line, or after
+   {!beside_ns}, which the child then reports. Its point is then reached and the
+   device computes. *)
 let kernel_beside () =
   let t = S.open_ () in
   let k = S.kernels t in
   let l = S.launches t.g in
   let flag = alloc t.g Pinned 8 in
+  let started = alloc t.g Pinned 8 in
   H.set64 (host flag) 0;
-  let spin = S.launch l k "spin" ~blocks:1 [ address flag; 10 * second ] in
-  let p = S.submit t [| S.words spin |] in
+  H.set64 (host started) 0;
+  let spin = S.launch l k "spin" ~blocks:1 [ address flag; beside_ns ] in
+  let ws = Array.append (release l (address started) 1) spin in
+  ignore (In_channel.input_line stdin : string option);
+  let p = S.submit t [| S.words ws |] in
+  while H.get64 (host started) = 0 do
+    Domain.cpu_relax ()
+  done;
   held_at t.g (Rig.Point.value p - 1) ~ms:20;
   print_endline "running";
   ignore (In_channel.input_line stdin : string option);
+  if S.signaled t.g >= Rig.Point.value p then
+    print_endline "the kernel ended before the parent was done";
   H.set64 (host flag) 1;
   Rig.Point.wait p;
   S.free_launches l;
-  N.free t.g flag;
+  List.iter (N.free t.g) [ flag; started ];
   doubles t;
   S.close t
 
@@ -2630,9 +2648,10 @@ let kernel_queued () =
 
 (* Runs [f ~hear ~say] beside a child of the test's program given the flag
    [flag], then writes the child a last line and checks that it exits with 0.
-   [hear line] fails unless the child's next line is [line]; [say line] writes
-   the child [line]. A GPU has one device a process, so another process's work
-   runs in a child. *)
+   What the child writes after that line is why the run shows nothing: the test
+   then skips with it. [hear line] fails unless the child's next line is [line];
+   [say line] writes the child [line]. A GPU has one device a process, so
+   another process's work runs in a child. *)
 let beside flag f =
   if S.path () <> Some S.Kernel then
     skip ~reason:"processes share a GPU through NVIDIA's kernel driver alone" ();
@@ -2667,17 +2686,20 @@ let beside flag f =
   close_out oc;
   let said = In_channel.input_all ic in
   match snd (Unix.waitpid [] pid) with
-  | Unix.WEXITED 0 -> ()
+  | Unix.WEXITED 0 -> if said <> "" then skip ~reason:(String.trim said) ()
   | WEXITED c -> failf "the child exited with %d:\n%s" c said
   | WSIGNALED _ | WSTOPPED _ -> failf "a signal ended the child:\n%s" said
 
-(* Runs [f] while another process's kernel holds the compute engine, then checks
-   that [f] ended none of that kernel's work: the kernel's point is reached once
-   it ends, and its device computes after. *)
+(* Runs [f start], then checks that [f] ended none of the work of another
+   process's kernel: the kernel's point is reached once it ends, and its device
+   computes after. [start ()] returns once the GPU has reached that kernel. [f]
+   calls it when all else is ready, since the kernel runs for {!beside_ns} at
+   most: the test skips if the kernel ended before [f] did. *)
 let beside_kernel f =
-  beside kernel_child @@ fun ~hear ~say:_ ->
-  hear "running";
-  f ()
+  beside kernel_child @@ fun ~hear ~say ->
+  f (fun () ->
+      say "run";
+      hear "running")
 
 (* Submits to [t] work that waits on a word nobody writes, a release of 7 to
    [marked] queued behind the wait, and returns once the wait holds the word one
@@ -2696,13 +2718,19 @@ let waiting t l ~w ~marked =
    waiting on a word that never moves leaves its word at the last value, and
    ends none of that kernel's work. *)
 let stop_beside_running () =
-  beside_kernel @@ fun () ->
+  beside_kernel @@ fun start ->
   let t = handed () in
   let l = S.launches t.g in
   let w = alloc t.g Pinned 8 in
   let marked = alloc t.g Pinned 8 in
-  let v = waiting t l ~w ~marked in
-  S.stop_driver t.g;
+  let v =
+    Fun.protect
+      ~finally:(fun () -> S.stop_driver t.g)
+      (fun () ->
+        let v = waiting t l ~w ~marked in
+        start ();
+        v)
+  in
   equal int ~msg:"the word" v (S.signaled t.g);
   S.free_launches l;
   List.iter (N.free t.g) [ w; marked ]
@@ -2732,8 +2760,8 @@ let with_resets f =
 
 (* A reset of the compute channel of a device waiting on a word ends that
    channel's work: the wait met after the reset, the release queued behind it
-   never runs. *)
-let reset_waiting () =
+   never runs. [before ()] runs between the wait and the reset. *)
+let reset_waiting before =
   with_resets @@ fun t reset ->
   let l = S.launches t.g in
   let w = alloc t.g Pinned 8 in
@@ -2742,6 +2770,7 @@ let reset_waiting () =
     ~finally:(fun () -> S.stop_driver t.g)
     (fun () ->
       ignore (waiting t l ~w ~marked : int);
+      before ();
       reset ();
       H.set64 (host w) 1;
       still ~msg:"the reset channel's work" int 0
@@ -2887,7 +2916,7 @@ let timeline =
         (stop_grids ~blocks:short_grid ~grids:short_grids);
       test
         "a reset of a waiting device's compute channel ends its work (sampled)"
-        reset_waiting;
+        (fun () -> reset_waiting ignore);
       test
         "a reset of a running device's compute channel ends its kernel, and \
          the GPU computes after (sampled)"

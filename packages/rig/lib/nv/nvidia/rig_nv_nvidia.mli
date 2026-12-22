@@ -9,11 +9,18 @@
     driver holds. It reaches the GPU's resource manager through the driver's
     control file [/dev/nvidiactl] and the GPU's file [/dev/nvidiaN], and maps
     memory into the GPU's address space through the driver's unified memory
-    module, [/dev/nvidia-uvm]. The kernel driver owns the GPU and shares it
-    with other programs. The RM reports the faults of the GPU's work
-    ({!Rig_nv.section-faults}). The device's [hang_ms] is [None]. The RM's
-    watchdog runs only on a GPU with a display, where it ends work that
-    holds the GPU too long; elsewhere nothing bounds the work in time.
+    module, [/dev/nvidia-uvm]. The kernel driver owns the GPU and shares it with
+    other programs. The RM reports the faults of the GPU's work
+    ({!Rig_nv.section-faults}). The device's [hang_ms] is [None]: rig bounds no
+    work in time.
+
+    {b Warning.} Keep each kernel well below 4 s on a GPU that other processes
+    use, and split longer work into several launches. A kernel leaves the
+    compute engine only once it ends. When the RM switches the engine to other
+    work, it gives the running context a bounded time to leave, by default some
+    4.3 s with driver 620.70.10, and ends its channel past that: the device's
+    loss names ["channel error 109"]. On a GPU with a display, the RM's watchdog
+    also ends work that holds the GPU too long.
 
     A program opens GPU [i] ({!Rig_nv.is_gpu}) with its opener:
     {[
