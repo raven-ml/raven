@@ -1778,6 +1778,45 @@ let release_commands =
 let release_law =
   "releases and finishes from two domains give a function back once"
 
+(* Once a release has returned, whichever domain's release began first, the
+   function is released and no use of it starts (function.mli, [released] and
+   [use]). A use runs on each function until the program ends, so that a release
+   gives nothing back and is as short as can be: two domains that release the
+   same functions in turn then meet inside a release at many of them. *)
+let used_t = abstract "fs" ~release:(Array.iter Function.unuse)
+
+let released_after release fs =
+  Array.for_all
+    (fun f ->
+      release f;
+      let started = Function.use f in
+      if started then Function.unuse f;
+      Function.released f && not started)
+    fs
+
+let begun_commands =
+  let releases name release =
+    Windtrap.command name
+      (used_t ^-> returns bool)
+      (fun () -> true)
+      (released_after release)
+  in
+  [
+    Windtrap.command "use"
+      (Gen.unit @-> makes used_t)
+      (fun () -> ())
+      (fun () ->
+        let _, m, buses = Lazy.force release_tree in
+        Array.init 128 (fun _ ->
+            let f = Function.vacant m (List.hd buses) in
+            equal ~msg:"a use before any release" bool true (Function.use f);
+            f));
+    releases "release each" Function.release;
+    releases "release each, keeping DMA memory" Function.release_keeping_dma;
+  ]
+
+let begun_law = "a release that returned leaves the function released"
+
 let dma_domains =
   group "two domains"
     [
@@ -1792,6 +1831,7 @@ let dma_domains =
        else
          test release_law (fun () ->
              skip ~reason:"finding a descriptor needs Linux" ()));
+      stateful begun_law ~domains:2 ~count:25 ~steps:2 begun_commands;
     ]
 
 (* A release that finds a descriptor of its take closed behind its back, as

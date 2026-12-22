@@ -10,14 +10,13 @@ let ( let* ) = Result.bind
 (* What the process holds of a function, so that misuse is refused before its
    machine is asked: its BAR windows, DMA memory and pins. Windows are values,
    so each table binds a window or a pinned range once for each time it is live.
-   The tables are used from any domain under [lock]. [state] is one word:
-   twice the uses that run, plus 1 once a release has begun. *)
+   The tables are used from any domain under [lock]. [state] is one word: the
+   uses that run, plus [one_release] for each release that began. *)
 type t = {
   machine : Machine.t;
   bus : string;
   mutable fn : Machine.fn; (* [vacant] until its take returns *)
   inherited : bool Atomic.t; (* until [forget] *)
-  releasing : bool Atomic.t; (* once a release was called *)
   dma_end : int Atomic.t;
       (* the end of the addresses it reaches, [2^n] of [set_dma_bits], read
          from any domain *)
@@ -58,6 +57,13 @@ and writers = No_writer | Writer of { w : t; mutable rest : writers }
    [Settled] once no more of it goes back before the exit: the machine gave
    it back, or could not turn the bus mastering off. It never moves back. *)
 and memory = Held | Kept | Settled
+
+(* What a release adds to [state]: more than the uses that can run at once. The
+   word has room for 2^21 releases, and only those that find none begun, at most
+   one a thread, add to it ([elect]). *)
+let one_release = 1 lsl 40
+
+let released f = Atomic.get f.state >= one_release
 
 (* A function reaches 64 bits of address until its driver says otherwise. *)
 let full_bits = 64
@@ -105,7 +111,6 @@ let vacant machine bus =
       bus;
       fn = vacant_fn;
       inherited = Atomic.make false;
-      releasing = Atomic.make false;
       dma_end = Atomic.make max_int;
       state = Atomic.make 0;
       kept = Atomic.make false;
@@ -158,7 +163,7 @@ let drop_lender f =
 let rec writing = function
   | No_writer -> false
   | Writer { w; rest } ->
-      Atomic.get w.state land 1 = 0
+      (not (released w))
       || (not (Atomic.get w.quiet))
       || writing rest
 
@@ -304,7 +309,7 @@ let fill f ok = function
   | Error why -> Error why
 
 let vacant_only fn f =
-  if f.fn != vacant_fn || Atomic.get f.releasing then
+  if f.fn != vacant_fn || released f then
     invalid_argf "Function.%s: %s is taken or released" fn f.bus
 
 let take_into f =
@@ -333,7 +338,6 @@ let machine f = f.machine
 let bus f = f.bus
 let holder f = f.space
 let addressing f = f.fn.addressing
-let released f = Atomic.get f.state land 1 = 1
 let live f fn = if released f then Fail.err_released fn f.bus
 
 external reraise : exn -> 'a = "%reraise"
@@ -383,39 +387,39 @@ let give_locked f =
 let give f = if Lock.try_take f.giving then give_locked f
 
 (* A use, which any domain may make while the owner releases the function,
-   counts itself in [state] from [start] to [leave], and the release sets
-   [state]'s bit. Each is one atomic operation on the one word, which allocates
-   nothing, so no asynchronous exception splits it ([Atomic.incr] and
+   counts itself in [state] from [start] to [leave], and a release adds
+   [one_release] to it. Each is one atomic operation on the one word, which
+   allocates nothing, so no asynchronous exception splits it ([Atomic.incr] and
    [Atomic.decr] allocate the location they add to first), and a use's handler
    starts as [start] returns and calls [leave] first. The word orders them: a
-   use that finds the bit set as it starts does nothing, and every other use is
-   counted when the bit is set. The word goes to "released, no use" as the
-   release finds no use or as the last use that ran leaves, and that call gives
-   [f] back. A use refused after the bit sees the same value as it leaves, and
-   so may a finish: [giving] keeps two of them from giving back at once, and
+   use that finds a release begun as it starts does nothing, and every other use
+   is counted when the first release begins. The word goes to "released, no use"
+   as the release finds no use or as the last use that ran leaves, and that call
+   gives [f] back. A use refused after the release sees the same as it leaves,
+   and so may a finish: [giving] keeps two of them from giving back at once, and
    [given] keeps anything from being given back twice. No release waits for a
    use. A use also counts among the locks its thread holds ([rig_hold] in
    [rig_edge.h]), so that a call of rig's or a driver's from a callback inside
    it is refused, and no finish waits for a use of its own thread. *)
 
-(* Counts a use, and is whether it started: [false] once the release's bit
-   is set, the use then to be left at once. *)
+(* Counts a use, and is whether it started: [false] once a release began, the
+   use then to be left at once. *)
 let start f =
   Rig_edge_primitive.hold ();
-  Atomic.fetch_and_add f.state 2 land 1 = 0
+  Atomic.fetch_and_add f.state 1 < one_release
 
 (* The use that leaves the word at "released, no use" gives [f] back. A use
-   that found the bit set leaves so too, after the last use that ran or
+   that found a release begun leaves so too, after the last use that ran or
    after the give-back; [giving] then keeps it from a second, and [given]
    from giving anything back twice. The compiler polls at the entry of a
    function whose tail call may reach a function defined after it; [give]
    is defined before, so nothing polls before the count. *)
 let leave f =
-  let s = Atomic.fetch_and_add f.state (-2) in
+  let s = Atomic.fetch_and_add f.state (-1) in
   Rig_edge_primitive.unhold ();
-  if s = 3 then give f
+  if s > one_release && s land (one_release - 1) = 1 then give f
 
-(* [k ()] as a use, or [otherwise ()] once the release's bit is set. Both
+(* [k ()] as a use, or [otherwise ()] once a release began. Both
    closures are made before the count, the handler is installed as [start]
    returns, and it leaves first on both exits. [used] allocates nothing of its
    own after the count, so an exception lands before the count or inside [k] or
@@ -438,7 +442,7 @@ let used f ~otherwise k =
 let enter f fn k = used f ~otherwise:(fun () -> Fail.err_released fn f.bus) k
 
 (* A count alone, for a caller whose next step installs its handler: [false],
-   counting nothing, once the release's bit is set. *)
+   counting nothing, once a release began. *)
 let use f =
   if start f then true
   else begin
@@ -448,19 +452,22 @@ let use f =
 
 let unuse = leave
 
-(* [releasing] elects the one release that sets the bit, by one exchange,
-   so that the bit is added once. A loop of compare-and-set would poll at
-   its back edge, where a signal could land before the bit is set and leave
-   [f] unreleased and held. The release that finds no use gives [f] back
-   before it returns, waiting for a finish that took [giving] first, since
-   that finish gives it back. Nothing allocates or polls before the bit is
-   set: the compiler polls at the entry of a function whose tail call may
-   reach a function defined after it, and [give_locked] is defined before. *)
+(* One addition both begins a release and elects it: the one that finds no
+   other begun. So [f] is released as any call here returns, whichever began
+   first. The release that finds no use either gives [f] back before it returns,
+   waiting for a finish that took [giving] first, since that finish gives it
+   back. Nothing allocates or polls before the addition, as a loop of
+   compare-and-set would at its back edge, where a signal could land and leave
+   [f] unreleased and held: the compiler polls at the entry of a function whose
+   tail call may reach a function defined after it, and [give_locked] is defined
+   before. *)
 let elect f ~keeps_dma =
-  if not (Atomic.exchange f.releasing true) then begin
-    (* Before the bit, which every give-back follows. *)
+  if not (released f) then begin
+    (* Before the addition, which every give-back follows. A plain release that
+       overlaps this one and begins first may then keep the memory, as if this
+       one had begun first. *)
     if keeps_dma then Atomic.set f.keeps_dma true;
-    if Atomic.fetch_and_add f.state 1 = 0 then begin
+    if Atomic.fetch_and_add f.state one_release = 0 then begin
       Lock.take f.giving;
       give_locked f
     end
@@ -469,8 +476,8 @@ let elect f ~keeps_dma =
 let release f = elect f ~keeps_dma:false
 let release_keeping_dma f = elect f ~keeps_dma:true
 
-(* A keeping release sets [keeps_dma] before its bit, so a caller that found [f]
-   released reads it set. *)
+(* A keeping release sets [keeps_dma] before it begins, so a caller that found
+   [f] released by it reads it set. *)
 let keeps_dma f = Atomic.get f.keeps_dma && Atomic.get f.memory <> Settled
 
 (* A take that fails leaves its function vacant, given back by its
@@ -495,8 +502,7 @@ let take machine bus =
    (Machine's transports), so the naps are few; a wake-up from [leave] would
    take a lock or a call that an asynchronous exception can end before it
    wakes the finish. A give-back takes only locks below [giving], none of
-   which a finish holds, since its caller holds none but its driver's. A
-   release elected and not yet counted in the word is waited for too. The
+   which a finish holds, since its caller holds none but its driver's. The
    wait for uses naps with the thread's signals unblocked ({!Machine.nap}),
    so that a signal's handler runs there: an exception it raises ends the
    finish before it takes [giving], and leaves [f] listed for the next. The
@@ -505,8 +511,8 @@ let take machine bus =
 let nap_s = 0.0001
 
 let finish f =
-  if Atomic.get f.releasing then begin
-    while Atomic.get f.state <> 1 do
+  if released f then begin
+    while Atomic.get f.state land (one_release - 1) > 0 do
       Machine.nap nap_s
     done;
     Lock.take f.giving;
@@ -537,10 +543,10 @@ let finish_releases () =
 
 let reaching f = released f && not (Atomic.get f.quiet)
 
-(* A lend counts before it checks the release's bit, and the give-back reads
-   the count after the bit is set: either the lend sees the bit and takes its
-   count back, or the give-back sees the count and parks. [f] is listed at
-   its first lend, before the count, so that a parked [f] is always listed. *)
+(* A lend counts before it checks whether a release began, and the give-back
+   reads the count after one began: either the lend sees it and takes its count
+   back, or the give-back sees the count and parks. [f] is listed at its first
+   lend, before the count, so that a parked [f] is always listed. *)
 let lend f =
   let mine = Per_process.get lenders in
   if not (List.memq f (Atomic.get mine)) then update mine (List.cons f);
