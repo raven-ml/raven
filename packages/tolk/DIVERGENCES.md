@@ -12529,7 +12529,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `X86` and `Arm64`.
 - **Differs:** a scalar chosen by several comparisons joined by `and` or `or` is
   chosen by one, one of whose sides is chosen by the next, where nothing else
-  reads the condition and no loop holds it.
+  reads the condition, no loop holds it, and the selection made still reads
+  flags: on x86-64, one of constants chosen by floats is in a vector register.
 - **Reason:** (d): a selection reads the flags that a comparison sets.
   `x86/wrapped_axpy` and `x86/grid_cells` in `bench/bench_tolk.ml` measure it:
   1.3 and 1.2 times as long.

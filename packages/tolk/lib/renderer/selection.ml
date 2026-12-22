@@ -152,24 +152,31 @@ let in_turn ~by_flags sink =
        readers)
   in
   let is_read_once c = Tbl.find_opt (Lazy.force readers) c = Some 1 in
+  let rec are_by_flags u c =
+    by_flags u c
+    ||
+    match op c with
+    | Op.And | Op.Or -> is_bool c && List.for_all (are_by_flags u) (src c)
+    | _ -> false
+  in
   let in_turn u c a b =
-    let rec are_by_flags c =
-      by_flags u c
-      ||
-      match op c with
-      | Op.And | Op.Or -> is_bool c && List.for_all are_by_flags (src c)
-      | _ -> false
-    in
     let is_held =
       let runs_inside r = not (Nodes.mem r (ranges c)) in
       List.exists runs_inside (Nodes.to_list (ranges u))
     in
-    if by_flags u c || (not (are_by_flags c)) || is_held || not (is_read_once c)
+    (* What [u]'s sides are made of can decide the file it is computed in, and
+       its readers have taken it from the one it had. *)
+    let by_first p u' = if are_by_flags u' p then Some u' else None in
+    if
+      by_flags u c
+      || (not (are_by_flags u c))
+      || is_held
+      || not (is_read_once c)
     then None
     else
       match (op c, src c) with
-      | Op.And, [ p; q ] -> Some (where p (where q a b) b)
-      | Op.Or, [ p; q ] -> Some (where p a (where q a b))
+      | Op.And, [ p; q ] -> by_first p (where p (where q a b) b)
+      | Op.Or, [ p; q ] -> by_first p (where p a (where q a b))
       | _ -> None
   in
   fun u ->

@@ -1597,6 +1597,25 @@ let from_the_second dt =
     sizes = [ (1, dt, n + 1) ];
   }
 
+(* Each integer, its bits changed by one of two constants, chosen by whether it
+   and a float are both below 3. *)
+let changed_by_two_files n =
+  let i = range n in
+  let x = at (buffer 1 n Int32) i and y = at (buffer 2 n Float32) i in
+  let both = Ops.alu (Ops.lt x (like x 3)) And [ Ops.lt y (like y 3) ] in
+  let chosen = Ops.where both (i32 (-1)) (i32 (-3)) in
+  {
+    name = Printf.sprintf "%d changed by an integer and a float below 3" n;
+    sink =
+      sink "changed_by_two_files"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 n Int32) i) (Ops.alu chosen Xor [ x ]))
+            [ i ];
+        ];
+    sizes = [ (1, Int32, n); (2, Float32, n) ];
+  }
+
 let kernels =
   List.concat
     [
@@ -1702,6 +1721,7 @@ let kernels =
           [ First 0; Second 1; Second 2; Second 3 ];
         by_comparisons ~of_:(Fun.const 2) Int64 Int16 [ First 1; Second 1 ];
       ];
+      [ changed_by_two_files 9 ];
     ]
 
 (* Kernels whose lanes {!Heuristic} chooses. *)

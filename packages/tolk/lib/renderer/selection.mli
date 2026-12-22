@@ -121,9 +121,11 @@ val in_turn :
     register. [by_flags u c] is whether [u] reads the flags of one comparison
     for [c], and is [false] of a [u] that is lanes or in a vector register.
 
-    It is [None] elsewhere, where another node reads the condition too, which
-    they share better joined than each compares again, and where a loop holds
-    the condition, which is better computed whole before it. *)
+    It is [None] elsewhere, where the selection made would read no flags itself,
+    as one that its new sides put in a vector register, where another node reads
+    the condition too, which they share better joined than each compares again,
+    and where a loop holds the condition, which is better computed whole before
+    it. *)
 
 (** {1:lanes Lanes} *)
 

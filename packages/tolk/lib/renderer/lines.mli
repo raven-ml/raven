@@ -76,8 +76,9 @@ type ('operand, 'code) selection = {
 }
 (** The type for what selection asks of an instruction set. Each function is
     given a node whose sources are not selected, and gives instructions or nodes
-    to select in turn. An operation among these reads no instruction: to select
-    it is to count its lanes, and registers have no shape to count them by. *)
+    to select in turn, which are in the register file of the node they replace.
+    An operation among these reads no instruction: to select it is to count its
+    lanes, and registers have no shape to count them by. *)
 
 val isel_matcher :
   ('operand, 'code) selection -> Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t
