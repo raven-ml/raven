@@ -53,13 +53,6 @@
    bounds on the update after a long match. */
 #define TAG_BITS 8
 #define TAG_MASK ((1u << TAG_BITS) - 1)
-
-/* [tag h] is the hash's tag, never 0: a slot whose tag is 0 has held no
-   position, so a row's positions need no clearing, only its tags. */
-LZ_INLINE uint8_t tag_of(uint32_t h) {
-  uint8_t t = (uint8_t)(h & TAG_MASK);
-  return (uint8_t)(t + (t == 0));
-}
 #define CACHE 8
 #define SKIP_THRESHOLD 384
 #define SKIP_START 96
@@ -68,6 +61,13 @@ LZ_INLINE uint8_t tag_of(uint32_t h) {
 /* The most positions a block's first search inserts before the block,
    once the gap passes SKIP_THRESHOLD. */
 #define CLAMP_KEEP 192
+
+/* [tag_of h] is the hash's tag, never 0: a slot whose tag is 0 has held no
+   position, so a row's positions need no clearing, only its tags. */
+LZ_INLINE uint8_t tag_of(uint32_t h) {
+  uint8_t t = (uint8_t)(h & TAG_MASK);
+  return (uint8_t)(t + (t == 0));
+}
 
 /* The reference's multiplicative hash primes for 4 to 8 bytes. */
 static const uint32_t prime4 = 2654435761U;
@@ -843,9 +843,6 @@ void ze_match_reset(struct ze_match *ms) {
   else
     memset(ms->t1, 0, (size_t)4 << p->hlog);
   if (p->strat == ZE_DFAST) memset(ms->t2, 0, (size_t)4 << p->clog);
-  ms->skipping = false;
-  ms->cached = false;
-  memset(ms->cache, 0, sizeof ms->cache);
 }
 
 /* [clamp_next ms cur] bounds the positions the rows insert before the
@@ -856,7 +853,6 @@ LZ_INLINE void clamp_next(struct ze_match *ms, uint32_t cur) {
     uint32_t over = cur - ms->next - SKIP_THRESHOLD;
     ms->next = cur - (over < CLAMP_KEEP ? over : CLAMP_KEEP);
   }
-  ms->cached = false;
 }
 
 size_t ze_match_block(struct ze_match *ms, struct ze_seqs *ss,
