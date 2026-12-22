@@ -44,8 +44,8 @@ runs that data on rig.
 - Where tolk differs from tinygrad on purpose, `x.tolk` beside `x.golden` holds
   tolk's output and names its `DIVERGENCES.md` entries. `test/README.md` has
   its rules, `test/support/golden.mli` its format.
-- `test/REGRESSIONS.md` maps each tinygrad test to the test that keeps its
-  behaviour, or to why it is dropped.
+- `test/REGRESSIONS.md` lists the tests of tinygrad that have no counterpart in
+  tolk, each with why. A test added to tinygrad is kept or gets a row there.
 - A suite run by hand needs `CACHEDB=cache`. Without it, a suite walks the
   whole default disk cache and looks hung.
 - A change to scheduling or the storage phase also runs the rune and jera

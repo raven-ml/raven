@@ -209,8 +209,8 @@ is scope, not a divergence: the part left out is listed here, and
 
 `test/README.md` describes the suites, how they run and the goldens
 recorded from tinygrad. `DIVERGENCES.md` lists every place where tolk
-differs from tinygrad and why, and `test/REGRESSIONS.md` maps each test of
-tinygrad to the test that keeps its behaviour, or to why it is dropped.
+differs from tinygrad and why, and `test/REGRESSIONS.md` the tests of tinygrad
+that have no counterpart in tolk.
 
 ## Benchmarks
 

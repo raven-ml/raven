@@ -21,8 +21,8 @@
   the host's programs cannot compile, so that a job with a Clang fails
   instead of skipping the compiling tests.
 - `gen/` generates the goldens from tinygrad.
-- `REGRESSIONS.md` maps each tinygrad test to the test that keeps its
-  behaviour, or to why it is dropped. `../DIVERGENCES.md` lists where tolk differs from tinygrad.
+- `REGRESSIONS.md` lists the tests of tinygrad that have no counterpart here,
+  each with why. `../DIVERGENCES.md` lists where tolk differs from tinygrad.
 
 A suite's stanza:
 
@@ -151,7 +151,7 @@ never by its reference: `create_schedule › orders each recorded kernel graph
 as its golden states`, under which the rows keep the names `Golden` gives
 them. A test's name carries no label of its source, such as `X › recorded`,
 and never "as tinygrad does": a row with a `.tolk` beside its golden is not
-tinygrad's output, and a test names tinygrad only through `REGRESSIONS.md`.
+tinygrad's output.
 
 A golden is tinygrad's output, with each kernel body's parameters written
 without a device (`gen/graph.py`, D170), and is never edited by hand. When a divergence
@@ -375,7 +375,9 @@ leaves one commit on the manifest's first line.
 `uv run packages/tolk/test/gen/record.py entries` fails if an entry of
 `DIVERGENCES.md` cites a file or a name that tinygrad or tolk has not. With the
 commit the pin moves from as its argument, it lists the entries whose
-definitions in tinygrad changed, each to read again.
+definitions in tinygrad changed, each to read again. `record.py tests` does the
+same for `REGRESSIONS.md`: with that commit, it lists the tests of tinygrad that
+changed, less those that have no counterpart in tolk.
 
 ### Instruction encodings
 

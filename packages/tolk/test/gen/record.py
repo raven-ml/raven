@@ -1,6 +1,7 @@
-"""Check the record of where tolk differs from tinygrad, `DIVERGENCES.md`.
+"""Check the record of tinygrad: `DIVERGENCES.md` and `test/REGRESSIONS.md`.
 
     uv run packages/tolk/test/gen/record.py entries [OLD]
+    uv run packages/tolk/test/gen/record.py tests [OLD]
 
 OLD is the commit that a pin moves from; the one it moves to is TINYGRAD, which
 `generate.py` pins. Both are read from the tinygrad checkout, which stays as it
@@ -12,11 +13,16 @@ one is wrong:
   that is in none of the files its field cites;
 - in a `tolk:` field, a `Module.value` that raven's libraries have not, or a
   `snake_case` name that no module its field cites defines;
-- anywhere, and in the first line of a `.tolk`, an entry that isn't there.
+- anywhere, in the first line of a `.tolk` and in REGRESSIONS.md, an entry that
+  isn't there.
 A name counts wherever a file's code holds it, so the check finds a name that
 went, and not one that means something else now. A name in no backquotes is
 prose. With OLD, it also lists the entries to read again after the pin moves
 from OLD: those that cite a definition whose source changed, moved or went.
+
+`tests` reads the tests that REGRESSIONS.md names, and fails if tinygrad has not
+one of them. With OLD, it also lists the tests added, changed and removed since,
+less those it says have no counterpart in tolk.
 """
 
 import argparse
@@ -177,6 +183,9 @@ def wrong_numbers(head, found):
     for number, entry in found.items():
         for other in sorted(set(re.findall(r"\bD\d+\b", entry)) - found.keys()):
             yield f"{number}: {other} is no entry"
+    listed = (TEST / "REGRESSIONS.md").read_text(encoding="utf-8")
+    for number in sorted(set(re.findall(r"\bD\d+\b", listed)) - found.keys()):
+        yield f"test/REGRESSIONS.md: {number} is no entry"
     for path in sorted(TEST.rglob("*.tolk")):
         if path.parent == TEST / "support":
             continue
@@ -220,13 +229,69 @@ def check_entries(checkout, old):
         sys.exit("\n".join(wrong))
 
 
+# REGRESSIONS.md
+
+def named_tests(text):
+    """The files, classes and tests that a text names, each as (file, class or
+    None, test or None)."""
+    file = group = None
+    for code in quoted(text):
+        match = re.fullmatch(r"(?:([\w/]+\.py)(?:::|$))?(?:(\w+)(?:::|$))??(test_\w+)?", code)
+        if not match or not (match[1] or match[3] or (match[2] or "").startswith("Test")):
+            continue
+        if match[1]:
+            file, group = match[1], None
+        group = match[2] or group
+        yield file, group, match[3]
+
+
+def tests(tree):
+    """The source of each test of a tree, by (file, class or None, test)."""
+    found = {}
+    for path in tree.files:
+        if path.startswith("test/") and Path(path).name.startswith(("test_", "external_")):
+            for name, source in tree.definitions(path).items():
+                group, _, test = name.rpartition(".")
+                if test.startswith("test_") and "." not in group:
+                    found[path.removeprefix("test/"), group or None, test] = source
+    return found
+
+
+def names(named, key):
+    """Whether what a row names, a file, a class or a test, holds the test `key`."""
+    return all(part is None or part == other for part, other in zip(named, key))
+
+
+def check_tests(checkout, old):
+    text = (TEST / "REGRESSIONS.md").read_text(encoding="utf-8")
+    left_out, in_part = text.split("\n## In part\n")
+    after = tests(tree := Tree(checkout, TINYGRAD))
+    # A file may hold no `test_` function, as a fuzzer does.
+    wrong = ["::".join(filter(None, named)) for named in [*named_tests(left_out), *named_tests(in_part)]
+             if not (any(names(named, key) for key in after)
+                     or named[1:] == (None, None) and f"test/{named[0]}" in tree.files)]
+    if old:
+        before = tests(Tree(checkout, old))
+        rows = set(named_tests(left_out))
+        for key in sorted(before.keys() | after.keys(), key=lambda key: [part or "" for part in key]):
+            if before.get(key) == after.get(key) or any(names(named, key) for named in rows):
+                continue
+            change = "added" if key not in before else "removed" if key not in after else "changed"
+            print(f"{change} {'::'.join(filter(None, key))}")
+    if wrong:
+        sys.exit("\n".join(f"tinygrad has no {name}" for name in wrong))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tinygrad", type=Path, default=None, help="the tinygrad checkout")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("entries").add_argument("old", nargs="?", metavar="OLD")
+    for name, check in ("entries", check_entries), ("tests", check_tests):
+        command = commands.add_parser(name)
+        command.add_argument("old", nargs="?", metavar="OLD")
+        command.set_defaults(check=check)
     args = parser.parse_args()
-    check_entries(args.tinygrad or default_tinygrad(), args.old)
+    args.check(args.tinygrad or default_tinygrad(), args.old)
 
 
 if __name__ == "__main__":
