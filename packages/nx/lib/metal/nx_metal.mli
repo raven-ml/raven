@@ -1208,7 +1208,7 @@
     [2{^-126}] in magnitude [±2{^-126}], its sign kept; a real value has a [+0]
     imaginary part and its column of [v] [+0] imaginary parts.
 
-    [eigh] past 32 takes workspace of at most [n² + 161 n + 2048] elements of
+    [eigh] past 32 takes workspace of at most [n² + 62 n] elements of
     [a]'s dtype, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w] alone,
     and with [v] [2 n² + 795 n] elements up to order 255 and
     [2 n² + 675 n + 1,171,456] past it, its products' copies and sums included,

@@ -2274,6 +2274,54 @@ let eig_workspace ~t ~vectors n =
   in
   (t * (elements + products)) + (4 * 5 * n) + 148 + scratch + 512
 
+(* eigh's plans take at most the workspace nx_metal.mli states past order 32:
+   [n² + 62 n] elements, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w]
+   alone; with [v], [2 n² + 795 n] elements up to order 255 and [2 n² + 675 n +
+   1,171,456] past it, [3 n² + 82 n] floats, [8 n] ints and 24 bytes; and for
+   alignment 512 bytes a matrix and 2 KiB a call. *)
+let test_eigh_planned_workspace () =
+  let check (D.Any d as dt) ~vectors ~nb n =
+    let host d s = A.Any (A.create Rig.host d (Iarray.of_array s)) in
+    let x = A.create Rig.host d (Iarray.of_array [| nb; n; n |]) in
+    let w = host D.Float32 [| nb; n |] in
+    let dsts = if vectors then [| w; host d [| nb; n; n |] |] else [| w |] in
+    let facts =
+      Nx_metal.Operands.v ~dsts:(Iarray.of_array dsts)
+        (Iarray.of_array [| Nx_kernel.Plain x |])
+    in
+    let elements, words, bytes =
+      if vectors then
+        let more = if n <= 255 then 795 * n else (675 * n) + 1_171_456 in
+        ((2 * n * n) + more, (3 * n * n) + (90 * n), 24)
+      else ((n * n) + (62 * n), 9 * n, 32)
+    in
+    let per = (D.bytes d 1 * elements) + (4 * words) + bytes + 512 in
+    let msg =
+      Printf.sprintf "%d of %s, order %d%s" nb (pp_dt dt) n
+        (if vectors then ", with v" else "")
+    in
+    match Nx_metal.Spectral.eigh ~gpu:declared facts with
+    | Ok (Some p) ->
+        let fresh =
+          Array.fold_left
+            (fun m s -> match s with Plan.Fresh k -> m + k | _ -> m)
+            0 p.slots
+        in
+        at_most ~msg int ~than:((nb * per) + 2048) (p.workspace + fresh)
+    | Ok None | Error _ -> failf "%s: no plan" msg
+  in
+  List.iter
+    (fun dt ->
+      List.iter
+        (fun n ->
+          List.iter
+            (fun vectors ->
+              check dt ~vectors ~nb:1 n;
+              check dt ~vectors ~nb:3 n)
+            [ false; true ])
+        [ 33; 64; 130; 255; 256; 512; 1282; 2048; 2914 ])
+    floats
+
 (* The workspace bytes nx_metal.mli states for svd of one m x n matrix of more
    than 32 rows or columns at [t] bytes an element, with the vectors [f] asks
    for or without: with [M = max(m, n)], [k = min(m, n)] and [b = min(k, 128)],
@@ -2353,9 +2401,9 @@ let test_svd_planned_workspace () =
         shapes)
     floats
 
-(* eigh past 32 takes [n² + 161 n + 2048] elements, [3 n] floats, [6 n] ints and
-   32 bytes a matrix for [w] alone, and up to order 255 [2 n² + 795 n] elements,
-   [3 n² + 82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512
+(* eigh past 32 takes [n² + 62 n] elements, [3 n] floats, [6 n] ints and 32
+   bytes a matrix for [w] alone, and up to order 255 [2 n² + 795 n] elements, [3
+   n² + 82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512
    bytes a matrix and 2 KiB a call; an [a] that is not C-contiguous [m n]
    elements more a matrix, for its copy; svd past 32 and eig as [svd_workspace]
    and [eig_workspace], and alignment at most 512 bytes a matrix and 2 KiB a
@@ -2390,7 +2438,7 @@ let test_memory () =
       let a = make D.Float32 [| nb; n; n |]
       and w = make D.Float32 [| nb; n |]
       and v = make D.Float32 [| nb; n; n |] in
-      let per = (4 * ((n * n) + (170 * n) + 2048)) + 32 + 512 in
+      let per = (4 * ((n * n) + (71 * n))) + 32 + 512 in
       Kernels_cases.loop_held b
         ~bound:((nb * per) + 2048)
         (fun () ->
@@ -3003,6 +3051,8 @@ let rest () =
   group "memory and plans"
     [
       test "calls in a loop hold one call's workspace" test_memory;
+      test "eigh's plans take the workspace the interface states"
+        test_eigh_planned_workspace;
       test "svd's plans take the workspace the interface states"
         test_svd_planned_workspace;
       prop ~count:30 "eig's values plan below the stated orders" eig_orders

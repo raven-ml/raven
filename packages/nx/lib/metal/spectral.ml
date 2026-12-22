@@ -619,10 +619,12 @@ let tridiagonal c ~a ~tw ~tp ~nb ~n =
     let at off = { on = work; off; s = st } in
     let a22 = at (r0 + (r0 * n)) and wv = at (nn + r0) in
     let vv = at (r0 + (!j0 * n)) in
-    gemm c ~nb ~y:a22 ~a:wv ~m:vv ~rows:mt ~cols:mt ~k:nbk ~lda:n ~ldb:n ~ldc:n
-      ~opa:2 ~opb:0 ~init:true;
-    gemm c ~nb ~y:a22 ~a:vv ~m:wv ~rows:mt ~cols:mt ~k:nbk ~lda:n ~ldb:n ~ldc:n
-      ~opa:2 ~opb:0 ~init:true;
+    let update a m =
+      gemm ~init_first:true c ~nb ~y:a22 ~a ~m ~rows:mt ~cols:mt ~k:nbk ~lda:n
+        ~ldb:n ~ldc:n ~opa:2 ~opb:0 ~init:true
+    in
+    update wv vv;
+    update vv wv;
     j0 := !j0 + tnb
   done;
   let k = K.Sp_td_diag in
