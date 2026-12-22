@@ -734,7 +734,8 @@ let moved_in_loop () =
     (Exn.invalid_arg
        ~sub:"line 5 of a list ends a loop whose ways out leave a register")
     (fun () ->
-      Regalloc.allocate (Toy.with_others o few) (Isa.linear_ctx lines) lines)
+      Regalloc.allocate ~threads:1 (Toy.with_others o few)
+        (Isa.linear_ctx lines) lines)
 
 (* The machine whose predicates overflow into integers. *)
 let with_predicates o =
@@ -819,7 +820,7 @@ let written_every_trip () =
     @ [ i; late; Ops.end_ (Ops.v Op.Noop) [ i ]; store_of late; store_of kept ]
   in
   let isa = Toy.isa { few with general = 4 } in
-  let after = Regalloc.allocate isa (Isa.linear_ctx lines) lines in
+  let after = Regalloc.allocate ~threads:1 isa (Isa.linear_ctx lines) lines in
   equal int 0 (count "spill" after + count "fill" after)
 
 (* A register of which a file holds some choices in part and none whole. *)
@@ -834,7 +835,7 @@ let no_whole_choice () =
        ~sub:
          "line 1 of a list writes a register that its file holds no choice of \
           whole") (fun () ->
-      Regalloc.allocate
+      Regalloc.allocate ~threads:1
         (Toy.isa { few with general = 3 })
         (Isa.linear_ctx lines) lines)
 
@@ -879,7 +880,7 @@ let made_in_two_files () =
   let lines =
     [ output; both; store_of both; store_of (Ops.after p [ both ]) ]
   in
-  let after = Regalloc.allocate isa (Isa.linear_ctx lines) lines in
+  let after = Regalloc.allocate ~threads:1 isa (Isa.linear_ctx lines) lines in
   equal (list int) [ 2 ]
     (List.filter_map
        (fun u ->
@@ -946,7 +947,7 @@ let filled_for_loop () =
     @ [ Ops.end_ (Ops.v Op.Noop) [ range ]; store_of first ]
   in
   let isa = Toy.isa few in
-  let after = Regalloc.allocate isa (Isa.linear_ctx lines) lines in
+  let after = Regalloc.allocate ~threads:1 isa (Isa.linear_ctx lines) lines in
   let rec past = function
     | u :: rest when u == range -> List.filteri (fun i _ -> i < 3) rest
     | _ :: rest -> past rest
@@ -1435,7 +1436,8 @@ let runs_law =
 let refused name ~sub lines =
   test name (fun () ->
       raises_match (Exn.invalid_arg ~sub) (fun () ->
-          Regalloc.allocate (Toy.isa few) (Isa.linear_ctx lines) lines))
+          Regalloc.allocate ~threads:1 (Toy.isa few) (Isa.linear_ctx lines)
+            lines))
 
 let refusals =
   group "refuses"

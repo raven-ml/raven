@@ -1168,12 +1168,12 @@ let is_left u =
   | [] -> Isa.code u <> None && dtype u <> Dtype.Void
   | regs -> not (List.for_all is_physical regs)
 
-let allocate (isa : Isa.t) ctx nodes =
+let allocate ~threads (isa : Isa.t) ctx nodes =
   let origins = Array.init (List.length nodes) Fun.id in
   try
     let nodes, origins =
       List.fold_left (allocate_file isa ctx) (nodes, origins)
-        (isa.files ctx.threads)
+        (isa.files threads)
     in
     List.iteri
       (fun i u ->

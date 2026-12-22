@@ -447,10 +447,10 @@ val blocked_sums :
     more than 256 terms a thread nested into blocks of at most 256 terms, whose
     sums an outer reduce adds in order. *)
 
-val allocate_registers : ?threads:int -> Isa.t -> Ops.t list -> Ops.t list
+val allocate_registers : threads:int -> Isa.t -> Ops.t list -> Ops.t list
 (** [allocate_registers ~threads isa lines] is the machine's list {!to_program}
     makes of [lines], the selected instructions in order of a kernel whose
-    workgroups have [threads] (default [1]). *)
+    workgroups have [threads]. *)
 
 val programs : unit -> int
 (** [programs ()] is the number of programs {!to_program} and {!read} have made

@@ -39,7 +39,7 @@ let allocated general =
   let isa = Toy.isa machine and lines = lines machine in
   let ctx = Isa.linear_ctx lines in
   let before = Codegen.line_rewrite lines isa.pre_regalloc_matcher ctx in
-  (before, Regalloc.allocate isa ctx before)
+  (before, Regalloc.allocate ~threads:1 isa ctx before)
 
 let is_named name u = Isa.code u = Some name
 
@@ -133,7 +133,8 @@ let () =
              let sum = Ops.ins ~regs:[ reg (-2) ] argument "ADD" [ x ] in
              let allocate lines =
                let isa = Toy.isa (machine 4) in
-               (lines, Regalloc.allocate isa (Isa.linear_ctx lines) lines)
+               let ctx = Isa.linear_ctx lines in
+               (lines, Regalloc.allocate ~threads:1 isa ctx lines)
              in
              let before, after = allocate [ first; argument; x; sum ] in
              check before after;

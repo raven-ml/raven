@@ -1207,10 +1207,10 @@ let select_instructions (isa : Isa.t) sink =
   let sink = Isa.ready isa slots sink in
   rewrite_down () (isa.isel_matcher sink) sink
 
-let allocate_registers ?threads (isa : Isa.t) lines =
-  let ctx = Isa.linear_ctx ?threads lines in
+let allocate_registers ~threads (isa : Isa.t) lines =
+  let ctx = Isa.linear_ctx lines in
   let lines = line_rewrite lines isa.pre_regalloc_matcher ctx in
-  let lines = Regalloc.allocate isa ctx lines in
+  let lines = Regalloc.allocate ~threads isa ctx lines in
   let lines = isa.insert_linearized ctx lines in
   line_rewrite lines isa.post_regalloc_matcher ctx
 

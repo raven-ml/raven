@@ -55,10 +55,12 @@
     So a register may be written before a loop or a branch, written again in it
     and read after, in every file that overflows. *)
 
-val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
-(** [allocate isa ctx lines] is the {{!Isa.lists}ready list} [lines], each
-    register an instruction writes or reads replaced by a physical one of its
-    {{!Isa.defined}choices}, with the instructions that store units in the frame
+val allocate :
+  threads:int -> Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
+(** [allocate ~threads isa ctx lines] is the {{!Isa.lists}ready list} [lines],
+    each register an instruction writes or reads replaced by a physical one of
+    its {{!Isa.defined}choices} that a thread has in a workgroup of [threads]
+    ({!Isa.t.files}), with the instructions that store units in the frame
     ({!Isa.t.spill}, {!Isa.t.fill}) or in a later file ({!Isa.copy}) among them.
     An instruction may read one operand from memory in place of a register,
     where the machine has a form for it ({!Isa.t.from_memory}). A {!Op.Noop}

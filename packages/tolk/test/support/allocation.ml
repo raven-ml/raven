@@ -928,5 +928,5 @@ let checked (isa : Isa.t) =
   }
 
 let allocate isa lines =
-  let finished = Codegen.allocate_registers (checked isa) lines in
+  let finished = Codegen.allocate_registers ~threads:1 (checked isa) lines in
   (List.rev (Domain.DLS.get current).ready, finished)

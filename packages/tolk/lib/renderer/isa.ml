@@ -152,11 +152,7 @@ let is_label u = code u = Some label_code
 
 (* Lists *)
 
-type linear_ctx = {
-  vregs : unit -> int;
-  threads : int;
-  mutable stack_size : int;
-}
+type linear_ctx = { vregs : unit -> int; mutable stack_size : int }
 
 let below us =
   let lowest = ref (List.fold_left (fun lo u -> Int.min lo (slot u)) 0 us) in
@@ -167,13 +163,13 @@ let below us =
 (* The register that the name [r] is a part of, or [r]. *)
 let whole r = match part_of r with Some (r, _, _) -> r | None -> r
 
-let linear_ctx ?(threads = 1) lines : linear_ctx =
+let linear_ctx lines =
   let names u =
     List.filter_map vdef (u :: regs u)
     |> List.map whole
     |> List.filter (fun r -> not (is Op.Call r))
   in
-  { vregs = below (List.concat_map names lines); threads; stack_size = 0 }
+  { vregs = below (List.concat_map names lines); stack_size = 0 }
 
 (* The compare whose flags the instruction with these operands reads. *)
 let compare_of operands =

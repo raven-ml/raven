@@ -191,7 +191,6 @@ type linear_ctx = {
   vregs : unit -> int;
       (** The slot of a new virtual register, below every slot the list names.
       *)
-  threads : int;  (** The threads of a workgroup. *)
   mutable stack_size : int;
       (** The bytes of the frame: stack buffers, spilled registers and the
           caller's registers. *)
@@ -199,9 +198,8 @@ type linear_ctx = {
 (** The type for what the steps from a list of selected instructions to an
     allocated one share. *)
 
-val linear_ctx : ?threads:int -> Ops.t list -> linear_ctx
-(** [linear_ctx ~threads lines] is the context of the list [lines], its frame
-    empty, for workgroups of [threads] (default [1]). *)
+val linear_ctx : Ops.t list -> linear_ctx
+(** [linear_ctx lines] is the context of the list [lines], its frame empty. *)
 
 val listed :
   choices:(Ops.t -> Ops.t list) -> linear_ctx -> Ops.t -> Ops.t * Ops.t list
