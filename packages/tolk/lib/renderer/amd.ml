@@ -662,33 +662,40 @@ module Make () : S = struct
   let fused_f64 = List.assoc (false, false) v_fma_f64
 
   (* [m, a, b]: [m] is the mask of the threads where it holds, with zeros for
-     those that do not run. [Ne] holds for a NaN, and the others do not. *)
-  type relation = Lt | Eq | Ne
-
-  let relations = [ Lt; Eq; Ne ]
-
-  let compares ?(is_float = false) name opcode row =
-    family relations (fun relation ->
-        let relation, n =
-          match relation with
-          | Lt -> ("lt", 1)
-          | Eq -> ("eq", 2)
-          | Ne -> if is_float then ("neq", 13) else ("ne", 5)
-        in
-        let mnemonic = strf "v_cmp_%s_%s_e64" relation name in
-        row (compute vop3 mnemonic (opcode + n) [ mask ]))
+     those that do not run, by the outcomes it holds for ({!Gpu.comparison}): a
+     comparison that a kernel writes, or its opposite. *)
+  let compares name opcode comparisons row =
+    family (List.map fst comparisons) (fun holds ->
+        let how = List.assoc holds comparisons in
+        let mnemonic = strf "v_cmp_%s_%s_e64" how name in
+        row (compute vop3 mnemonic (opcode + holds) [ mask ]))
 
   let float_compares ~literal count name opcode =
-    compares ~is_float:true name opcode
+    compares name opcode
+      Gpu.
+        [
+          (less, "lt");
+          (equal, "eq");
+          (less + equal, "le");
+          (greater + unordered, "nle");
+          (less + greater + unordered, "neq");
+          (equal + greater + unordered, "nlt");
+        ]
       (or_literal ~literal [ 1 ] [ Src count; Src count ])
+
+  let int_compares name opcode row =
+    let differ = Gpu.(less + greater) and at_least = Gpu.(equal + greater) in
+    compares name opcode
+      [ (Gpu.less, "lt"); (Gpu.equal, "eq"); (differ, "ne"); (at_least, "ge") ]
+      row
 
   let v_cmp_f16 = float_compares ~literal:(Literal 16) 1 "f16" 0x00
   let v_cmp_f32 = float_compares ~literal:(Literal 32) 1 "f32" 0x10
   let v_cmp_f64 = float_compares ~literal:High_half 2 "f64" 0x20
-  let v_cmp_i32 = compares "i32" 0x40 (or_literal [ 1 ] [ Src 1; Src 1 ])
-  let v_cmp_u32 = compares "u32" 0x48 (or_literal [ 1 ] [ Src 1; Src 1 ])
-  let v_cmp_i64 = compares "i64" 0x50 (or_literal [] [ Src 2; Src 2 ])
-  let v_cmp_u64 = compares "u64" 0x58 (or_literal [] [ Src 2; Src 2 ])
+  let v_cmp_i32 = int_compares "i32" 0x40 (or_literal [ 1 ] [ Src 1; Src 1 ])
+  let v_cmp_u32 = int_compares "u32" 0x48 (or_literal [ 1 ] [ Src 1; Src 1 ])
+  let v_cmp_i64 = int_compares "i64" 0x50 (or_literal [] [ Src 2; Src 2 ])
+  let v_cmp_u64 = int_compares "u64" 0x58 (or_literal [] [ Src 2; Src 2 ])
 
   (* The bits of the factors of 8 bits say which are signed. *)
   let signed_factors =
@@ -1520,8 +1527,7 @@ module Make () : S = struct
 
   (* Comparisons *)
 
-  let relation u =
-    match Ops.op u with Op.Cmplt -> Lt | Op.Cmpeq -> Eq | _ -> Ne
+  let compares_numbers u = compares u && Selection.compared u <> Dtype.Bool
 
   (* The line that sets [scc] where the comparison [u] of integers in scalars
      holds, and whether it sets it where [u] fails instead. *)
@@ -1529,19 +1535,18 @@ module Make () : S = struct
     let a = nth u 0 and b = nth u 1 and dt = Selection.compared u in
     let test row a b = on in_scalar Dtype.Void row [ a; b ] in
     let whole = extended in_scalar in
-    match relation u with
-    | Eq when bits dt = 64 -> test [ (None, s_cmp_eq_u64) ] a b
-    | Ne when bits dt = 64 -> test [ (None, s_cmp_lg_u64) ] a b
-    | Eq -> test s_cmp_eq_u32 (whole a) (whole b)
-    | Ne -> test s_cmp_lg_u32 (whole a) (whole b)
-    | Lt ->
+    match Ops.op u with
+    | Op.Cmpeq when bits dt = 64 -> test [ (None, s_cmp_eq_u64) ] a b
+    | Op.Cmpne when bits dt = 64 -> test [ (None, s_cmp_lg_u64) ] a b
+    | Op.Cmpeq -> test s_cmp_eq_u32 (whole a) (whole b)
+    | Op.Cmpne -> test s_cmp_lg_u32 (whole a) (whole b)
+    | _ ->
         let row = if signed dt then s_cmp_lt_i32 else s_cmp_lt_u32 in
         test row (whole a) (whole b)
 
   (* The line that sets [scc] where the boolean [c], in scalars, holds. *)
   let test in_scalar c =
-    if compares c && Selection.compared c <> Dtype.Bool then
-      scalar_test in_scalar c
+    if compares_numbers c then scalar_test in_scalar c
     else on in_scalar Dtype.Void s_cmp_lg_u32 [ mask c; word 0L ]
 
   let chosen_by in_scalar test =
@@ -1551,23 +1556,31 @@ module Make () : S = struct
   let not_zero in_scalar ~scalar x =
     if scalar then
       chosen_by in_scalar (on in_scalar Dtype.Void s_cmp_lg_u32 [ x; word 0L ])
-    else on in_scalar Dtype.Bool (List.assoc Ne v_cmp_u32) [ word 0L; x ]
+    else
+      let differ = List.assoc Gpu.(less + greater) v_cmp_u32 in
+      on in_scalar Dtype.Bool differ [ word 0L; x ]
 
-  let compared in_scalar u =
-    let a = nth u 0 and b = nth u 1 and dt = Selection.compared u in
+  (* The mask of a comparison of which one side is in vectors, or whose type
+     scalars do not compare. *)
+  let compared in_scalar { Gpu.dt; a; b; holds } =
     let by rows a b =
-      Some (on in_scalar Dtype.Bool (List.assoc (relation u) rows) [ a; b ])
+      Some (on in_scalar Dtype.Bool (List.assoc holds rows) [ a; b ])
     in
     let whole = extended in_scalar in
     match dt with
-    | Dtype.Bool -> on_booleans in_scalar u
-    | _ when in_scalar u -> Some (chosen_by in_scalar (scalar_test in_scalar u))
-    | Float32 -> by v_cmp_f32 a b
+    | Dtype.Float32 -> by v_cmp_f32 a b
     | Float64 -> by v_cmp_f64 a b
     | Float16 -> by v_cmp_f16 a b
     | _ when Dtype.is_float dt -> None
     | _ when bits dt = 64 -> by (if signed dt then v_cmp_i64 else v_cmp_u64) a b
     | _ -> by (if signed dt then v_cmp_i32 else v_cmp_u32) (whole a) (whole b)
+
+  let boolean in_scalar u =
+    match Gpu.comparison u with
+    | Some c when not (in_scalar u) -> compared in_scalar c
+    | Some _ when compares_numbers u ->
+        Some (chosen_by in_scalar (scalar_test in_scalar u))
+    | _ -> on_booleans in_scalar u
 
   (* [a] in the threads where [c] holds, and [b] in the others. *)
   let by_thread in_scalar dt c a b =
@@ -2148,12 +2161,11 @@ module Make () : S = struct
       | Op.Stack -> Some (packed in_scalar dt (Ops.src u))
       | _ when lanes u > 1 -> None
       | Op.Cast -> Some (converted in_scalar u)
-      | Op.Cmplt | Op.Cmpeq | Op.Cmpne -> compared in_scalar u
       | Op.Where -> Some (selected in_scalar u)
       | Op.Mulacc when Dtype.is_int dt && (in_scalar u || not (is_mad u)) ->
           let a = nth u 0 and b = nth u 1 and c = nth u 2 in
           Some Ops.O.((a * b) + c)
-      | _ when Dtype.is_bool dt -> on_booleans in_scalar u
+      | _ when Dtype.is_bool dt -> boolean in_scalar u
       | _ when in_scalar u -> on_scalars in_scalar u
       | _ when Dtype.is_float dt -> on_float in_scalar u
       | _ when bits dt = 64 -> on_integers64 in_scalar u

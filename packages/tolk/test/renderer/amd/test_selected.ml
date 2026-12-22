@@ -93,24 +93,50 @@ let mask_lines joined =
 
 let by_8 x = Ops.alu x Shl [ i32 3 ]
 
-(* The instructions that add and move left in what [build] makes of three int32s
-   of a thread, past the one that makes the index bytes. *)
-let sum_lines build =
+(* The instructions whose names start with one of [prefixes] in what [build]
+   makes of [n] elements of a thread, of type [dt]. *)
+let instructions prefixes dt n build =
   let index = Ops.special (Ops.Int 8) "lidx0" in
-  let x slot = Ops.load (at (buffer slot 8 Int32) index) [] in
-  let store =
-    Ops.store (at (buffer 0 8 Int32) index) (build (x 1) (x 2) (x 3))
+  let element slot dt = at (buffer slot 8 dt) index in
+  let x = build (List.init n (fun k -> Ops.load (element (k + 1) dt) [])) in
+  let name line = List.hd (String.split_on_char ' ' (String.trim line)) in
+  let is_one name =
+    List.exists (fun prefix -> String.starts_with ~prefix name) prefixes
   in
-  let instruction line =
-    List.hd (String.split_on_char ' ' (String.trim line))
+  listing (compile (sink "one" [ Ops.store (element 0 (Ops.dtype x)) x ]))
+  |> String.split_on_char '\n' |> List.map name |> List.filter is_one
+
+(* Those that add and move left, past the one that makes the index bytes. *)
+let sum_lines build =
+  let build = function [ a; b; c ] -> build a b c | _ -> assert false in
+  List.tl (instructions [ "v_add"; "v_sub"; "v_lshl" ] Dtype.Int32 3 build)
+
+(* A test of two numbers, and the comparison that makes it, by whether they are
+   floats. *)
+let tests =
+  let at_most a b = Ops.bitwise_or (Ops.lt a b) (Ops.eq a b) in
+  let less = ("less", Ops.lt) and equal_to = ("equal", Ops.eq) in
+  let not_ (name, test) = ("not " ^ name, fun a b -> opposite (test a b)) in
+  let of_ints =
+    [ (less, "lt"); (equal_to, "eq"); (not_ less, "ge"); (not_ equal_to, "ne") ]
+  and of_floats =
+    let at_most = ("at most", at_most) in
+    [
+      (less, "lt");
+      (equal_to, "eq");
+      (at_most, "le");
+      (not_ less, "nlt");
+      (not_ equal_to, "neq");
+      (not_ at_most, "nle");
+    ]
   in
-  let is_sum name =
-    let has prefix = String.starts_with ~prefix name in
-    List.exists has [ "v_add"; "v_sub"; "v_lshl" ]
+  let on tests dts =
+    List.concat_map
+      (fun dt -> List.map (fun (t, how) -> (dt, t, how)) tests)
+      dts
   in
-  listing (compile (sink "sums" [ store ]))
-  |> String.split_on_char '\n' |> List.map instruction |> List.filter is_sum
-  |> List.tl
+  on of_ints Dtype.[ Int8; Int32; Uint32; Int64; Uint64 ]
+  @ on of_floats Dtype.[ Float16; Float32; Float64 ]
 
 let () =
   exit
@@ -202,6 +228,24 @@ let () =
            ]
            (fun (_, build, expected) ->
              equal (list string) expected (sum_lines build));
+         cases "a comparison takes one line, as its opposite does"
+           ~id:(fun (dt, (name, _), _) ->
+             Format.asprintf "%s, of %a" name Dtype.pp dt)
+           tests
+           (fun (dt, (_, test), how) ->
+             let build = function [ a; b ] -> test a b | _ -> assert false in
+             let made = instructions [ "v_cmp"; "s_and"; "s_or"; "s_xor" ] in
+             let kind =
+               if Dtype.is_float dt then "f"
+               else if Dtype.is_unsigned dt then "u"
+               else "i"
+             in
+             let width =
+               max (Dtype.bitsize dt) (if kind = "f" then 16 else 32)
+             in
+             equal (list string)
+               [ Printf.sprintf "v_cmp_%s_%s%d_e64" how kind width ]
+               (made dt 2 build));
          (* [-a * b + c], then [a * b - c]. *)
          test "a multiply-add negates its product, or what it adds" (fun () ->
              let i = range 1024 in
