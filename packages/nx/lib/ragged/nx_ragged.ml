@@ -10,7 +10,11 @@ let pp_shape = Format.asprintf "%a" Nx.pp_shape
 
 (* [offsets] is 1-D with at least one entry, never decreases, and lies in [0,
    dim 0 values]; row [r] is [values] from [offsets.{r}] to [offsets.{r + 1}]
-   along axis 0. *)
+   along axis 0. Neither is a donated value: functions read each of them several
+   times, and a program calls several, so a function that makes a ragged array
+   lends it its values ({!Nx.Prim.lent}). A walk of this type would have to keep
+   the donated values it is given until an operation reads them, as [Nx_wide]'s
+   does: a compiled call finds what it may write in place by them. *)
 type ('v, 's, 'd) t = { offsets : 'd Nx.int64_t; values : ('v, 's, 'd) Nx.t }
 
 (* Reads *)
@@ -47,6 +51,8 @@ let v ~offsets values =
   if Nx.ndim offsets <> 1 || Nx.dim 0 offsets = 0 then
     err "v" "offsets of shape %s, not 1-D with an entry"
       (pp_shape (Nx.shape offsets));
+  let by = "Nx_ragged.v" in
+  let offsets = Nx.Prim.lent ~by offsets and values = Nx.Prim.lent ~by values in
   let rows = Nx.dim 0 values in
   let before = Nx.pad [| (1, 0) |] 0L (starts offsets) in
   let ok =
@@ -73,6 +79,8 @@ let of_lengths lengths values =
   if Nx.ndim lengths <> 1 then
     err "of_lengths" "lengths of shape %s, not 1-D"
       (pp_shape (Nx.shape lengths));
+  let by = "Nx_ragged.of_lengths" in
+  let lengths = Nx.Prim.lent ~by lengths and values = Nx.Prim.lent ~by values in
   let rows = Nx.dim 0 values in
   let sums = Nx.cumsum lengths in
   let ok =
@@ -105,6 +113,8 @@ let of_ids ~segments ids x =
     err "of_ids" "ids of shape %s for values of shape %s"
       (pp_shape (Nx.shape ids))
       (pp_shape (Nx.shape x));
+  (* One operation reads [x], so a donated one is not lent. *)
+  let ids = Nx.Prim.lent ~by:"Nx_ragged.of_ids" ids in
   let s = Int64.of_int segments in
   let inside = Nx.logical_and (Nx.greater_equal_s ids 0L) (Nx.less_s ids s) in
   let ids = Nx.where inside ids (Nx.scalar_like ids s) in
@@ -257,7 +267,7 @@ let concat = function
       }
 
 let map f r =
-  let values = f r.values in
+  let values = Nx.Prim.lent ~by:"Nx_ragged.map" (f r.values) in
   if Nx.ndim values = 0 || Nx.dim 0 values <> Nx.dim 0 r.values then
     err "map" "f maps values of shape %s to shape %s"
       (pp_shape (Nx.shape r.values))

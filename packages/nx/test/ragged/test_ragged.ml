@@ -1605,6 +1605,104 @@ let rank_group =
           invalid ~by:"Nx_ragged.rank" (fun () -> Nx_ragged.rank (complex ())));
     ]
 
+(* Donated arguments *)
+
+type out = Out : ('v, 's, Nx.host) Nx.t -> out
+
+(* An argument as a function takes it, live or donated. *)
+type given = { a : 'v 's. ('v, 's, Nx.host) Nx.t -> ('v, 's, Nx.host) Nx.t }
+
+let live = { a = Fun.id }
+
+(* A copy, whose memory no live value reads and so keeps from being freed. *)
+let donated = { a = (fun x -> Nx.donate (Nx.copy x)) }
+
+type make = {
+  make : 'v 's. given -> ('v, 's, Nx.host) Nx.t -> ('v, 's, Nx.host) Nx_ragged.t;
+}
+
+(* The ragged arrays each function makes of five values. *)
+let makes =
+  let offsets = int64s [| 0L; 2L; 2L; 5L |] in
+  [
+    ("v", { make = (fun { a } x -> Nx_ragged.v ~offsets:(a offsets) (a x)) });
+    ( "of_lengths",
+      {
+        make =
+          (fun { a } x ->
+            Nx_ragged.of_lengths (a (int64s [| 2L; 0L; 3L |])) (a x));
+      } );
+    ( "of_ids",
+      {
+        make =
+          (fun { a } x ->
+            let ids = int64s [| 2L; 0L; 2L; -1L; 0L |] in
+            Nx_ragged.of_ids ~segments:3 (a ids) (a x));
+      } );
+    ("map", { make = (fun { a } x -> Nx_ragged.map a (Nx_ragged.v ~offsets x)) });
+  ]
+
+let donation_group =
+  let floats = Nx.create Nx.float32 [| 5 |] [| 3.; -1.; 2.; nan; 0.5 |] in
+  let bytes = Nx.create Nx.uint8 [| 5 |] [| 104; 105; 0; 255; 104 |] in
+  let both r = [ Out (Nx_ragged.offsets r); Out (Nx_ragged.values r) ] in
+  (* A function that comes to read a ragged array takes a row here. *)
+  let reads { a } =
+    [
+      ("offsets", fun r -> [ Out (Nx_ragged.offsets r) ]);
+      ("values", fun r -> [ Out (Nx_ragged.values r) ]);
+      ("lengths", fun r -> [ Out (Nx_ragged.lengths r) ]);
+      ("sub", fun r -> both (Nx_ragged.sub r ~offset:1 ~length:2));
+      ( "take",
+        fun r -> both (Nx_ragged.take ~indices:(a (int64s [| 2L; 7L; 0L |])) r)
+      );
+      ("concat", fun r -> both (Nx_ragged.concat [ r; r ]));
+      ("map", fun r -> both (Nx_ragged.map Nx.neg r));
+      ("quantile", fun r -> [ Out (Nx_ragged.quantile [| 0.; 0.3 |] r) ]);
+      ( "unique",
+        fun r ->
+          let g = Nx_ragged.unique r in
+          [ Out g.ids; Out g.first; Out g.counts; Out g.count ] );
+      ("rank", fun r -> [ Out (Nx_ragged.rank r) ]);
+    ]
+  in
+  let bits (Out x) =
+    Nx_support.bytes (Option.get (Nx.Repr.array ~by:"test" x))
+  in
+  group "donated arguments"
+    [
+      test "v refuses a value donated before" (fun () ->
+          let given x =
+            ignore (Nx.donate x);
+            x
+          in
+          let offsets () = int64s [| 0L; 5L |] in
+          invalid ~by:"Nx_ragged.v" (fun () ->
+              Nx_ragged.v ~offsets:(offsets ()) (given (Nx.copy floats)));
+          invalid ~by:"Nx_ragged.v" (fun () ->
+              Nx_ragged.v ~offsets:(given (offsets ())) floats));
+      cases ~id:fst
+        "a ragged array of donated arguments gives every read the bits of live \
+         ones"
+        makes (fun (_, { make }) ->
+          (* The array holds no handle, so a second read gives the same bits. *)
+          let twice ~msg testable f g r =
+            equal ~msg testable (f ()) (g r);
+            equal ~msg:(msg ^ ", again") testable (f ()) (g r)
+          in
+          List.iter2
+            (fun (msg, f) (_, g) ->
+              twice ~msg
+                (list (array int))
+                (fun () -> List.map bits (f (make live floats)))
+                (fun r -> List.map bits (g r))
+                (make donated floats))
+            (reads live) (reads donated);
+          twice ~msg:"to_strings" (array string)
+            (fun () -> Nx_ragged.to_strings (make live bytes))
+            Nx_ragged.to_strings (make donated bytes));
+    ]
+
 let () =
   exit
     (run "nx ragged"
@@ -1622,4 +1720,5 @@ let () =
          quantile_group;
          unique_group;
          rank_group;
+         donation_group;
        ])
