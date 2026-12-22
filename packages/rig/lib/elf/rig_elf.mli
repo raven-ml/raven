@@ -209,23 +209,26 @@ type t = private {
 
     {!of_string} returns [Error msg] if [obj] is not a 32- or 64-bit
     little-endian ELF object, or if:
-    {ul
-    {- a part of it lies past its end, or it refers to a section, symbol or
-       name it does not have;}
-    {- a 64-bit field holds a value an [int] cannot;}
-    {- a section's alignment is not a power of two;}
-    {- its names together are longer than it, which only names that share
-       bytes of their string table can be;}
-    {- its image would be longer than [max_int] bytes;}
-    {- a relocation's offset lies outside the section it patches, or the
-       image does not hold that section although it is allocated;}
-    {- a relocation that names no section it patches ([sh_info = 0])
-       patches an address outside the image;}
-    {- a relocation without an addend in its entry ([SHT_REL]) patches bytes
-       the object does not have, those of a section without bytes or between
-       sections.}}
-    [msg] names the condition. Nothing else is checked: an object whose
-    sections share bytes, for instance, reads. *)
+    - a part of it lies past its end, or it refers to a section, symbol or name
+      it does not have;
+    - its section headers are shorter than the format's, so that they overlap;
+    - a 64-bit field holds a value an [int] cannot;
+    - a section's alignment is not a power of two;
+    - its names together are longer than it, which only names that share bytes
+      of their string table can be;
+    - its sections together hold more bytes than it, which only sections that
+      share bytes can;
+    - its image would be longer than [max_int] bytes;
+    - a relocation's offset lies outside the section it patches, or the image
+      does not hold that section although it is allocated;
+    - a relocation that names no section it patches ([sh_info = 0]) patches an
+      address outside the image;
+    - a relocation without an addend in its entry ([SHT_REL]) patches bytes the
+      object does not have, those of a section without bytes or between
+      sections.
+
+    [msg] names the condition. Nothing else is checked: sections that share
+    fewer bytes, for instance, read. *)
 
 val allocated : machine:int -> section -> bool
 (** [allocated ~machine s] is [true] iff [s], a section of an object for

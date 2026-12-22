@@ -1063,9 +1063,11 @@ let test_many_symbols () =
   linear_time (many_symbols (count / 16)) large
 
 (* [count] dynamic relocation sections without addends, each with its own symbol
-   table, among [count] allocated sections the image lacks. *)
+   table and that table's extended indexes, among [count] allocated sections the
+   image lacks. *)
 let many_relocation_sections count =
-  let entries, names = symbols [ defined "f" 1 0x100 ] in
+  let entries, names = symbols [ defined "f" shn_xindex 0x100 ] in
+  let indexes = "\000\000\000\000\001\000\000\000" in
   let symtab_at = count + 2 and strtab_at = (3 * count) + 2 in
   write
     (section ~addr:0x100 ".text" "ABCD"
@@ -1074,7 +1076,10 @@ let many_relocation_sections count =
     @ List.init count (fun _ -> symtab ~link:strtab_at entries)
     @ List.init count (fun i ->
         rel_section ~link:(symtab_at + i) ~info:0 [ (0x102, 1, 1) ])
-    @ [ strtab names ])
+    @ [ strtab names ]
+    @ List.init count (fun i ->
+        section ~kind:sht_symtab_shndx ~flags:0 ~link:(symtab_at + i) ~align:4
+          ~entsize:4 ".symtab_shndx" indexes))
 
 (* Reading takes time linear in the relocation sections. *)
 let test_many_relocation_sections () =
@@ -1171,6 +1176,51 @@ let shared_names =
       strtab ("\000" ^ String.make 256 'n' ^ "\000");
     ]
 
+(* [obj] with the bytes of section [of_] in the [count] sections from [first]
+   on, each of which had none. *)
+let share obj ~of_ ~first count =
+  let field f =
+    Int64.to_int (String.get_int64_le obj (shoff obj + (of_ * shdr_size) + f))
+  in
+  let at = field sh_offset and size = field sh_size in
+  List.fold_left
+    (fun obj i ->
+      let obj = patch_section obj i sh_offset 8 at in
+      patch_section obj i sh_size 8 size)
+    obj
+    (List.init count (fun i -> first + i))
+
+(* [count] relocation sections that share the bytes of one of [n] entries. *)
+let shared_relocations n count =
+  let one = List.init n (fun _ -> (0, 0, 1, 0)) in
+  let obj =
+    write
+      (section ".text" "ABCD"
+      :: rela_section ~link:0 ~info:1 one
+      :: List.init (count - 1) (fun _ -> rela_section ~link:0 ~info:1 []))
+  in
+  share obj ~of_:2 ~first:3 (count - 1)
+
+(* 65 symbol tables that share the bytes of one of 100 nameless symbols, and a
+   relocation section that reads each. *)
+let shared_tables =
+  let entries, names = symbols (List.init 99 (fun _ -> undefined "")) in
+  let obj =
+    write
+      ([ section ".text" "ABCD"; strtab names; symtab ~link:2 entries ]
+      @ List.init 64 (fun _ -> symtab ~link:2 "")
+      @ List.init 65 (fun i ->
+          rela_section ~link:(3 + i) ~info:1 [ (0, 1, 1, 0) ]))
+  in
+  share obj ~of_:3 ~first:4 64
+
+(* 32 null section headers, each a byte short of the format's 64. *)
+let overlapping_headers =
+  let obj = String.sub (write []) 0 ehdr_size ^ String.make 2048 '\000' in
+  let obj = patch obj 40 8 ehdr_size in
+  let obj = patch obj 58 2 (shdr_size - 1) in
+  patch (patch obj 60 2 32) 62 2 shn_undef
+
 let refusals =
   let len = String.length well_formed in
   let rela_entry = entry well_formed 6 0 24 in
@@ -1182,6 +1232,7 @@ let refusals =
     ("a big-endian object", patch well_formed 5 1 2);
     ("a truncated header", String.sub well_formed 0 (ehdr_size - 1));
     ("section headers past the end", patch well_formed 40 8 (len - shdr_size));
+    ("section headers that overlap", overlapping_headers);
     ("truncated section headers", String.sub well_formed 0 (len - 1));
     ( "section contents past the end",
       patch_section well_formed 2 sh_offset 8 (len - 4) );
@@ -1209,6 +1260,8 @@ let refusals =
     ( "an alignment of 12 outside the image",
       patch_section well_formed 4 sh_addralign 8 12 );
     ("names longer than the object", shared_names);
+    ("relocation sections longer than the object", shared_relocations 100 65);
+    ("symbol tables longer than the object", shared_tables);
     ( "an image longer than max_int",
       write [ section ~addr:0 ".a" "A"; section ~addr:(max_int - 1) ".b" "AB" ]
     );
@@ -1250,6 +1303,8 @@ let test_near_refusals () =
             { (tbss ~addr:0x103 ".tbss" 8) with align = 8 };
           ]));
   ignore (read (patch well_formed (symbol_entry + 15) 1 0xff));
+  equal ~msg:"relocations of two sections that share an entry" int 2
+    (List.length (read (shared_relocations 1 2)).relocations);
   ignore
     (read
        (write
@@ -1263,6 +1318,7 @@ let test_messages () =
       ("past the end", String.sub well_formed 0 (String.length well_formed - 1));
       ("alignment", patch_section well_formed 2 sh_addralign 8 3);
       ("names", shared_names);
+      ("sections", shared_relocations 100 65);
       ( "too long",
         write
           [ section ~addr:0 ".a" "A"; section ~addr:(max_int - 1) ".b" "AB" ] );
@@ -1473,6 +1529,9 @@ let relocs32 entries =
   Buffer.contents b
 
 let test_elf32 () =
+  (* e_shentsize, a byte short of the format's 40. *)
+  contains ~msg:"overlapping headers" ~sub:"section headers of 39 bytes"
+    (refused (patch (write32 []) 46 2 (shdr32_size - 1)));
   let entries, names =
     symbols32 [ defined "f" 1 0; defined "d" 2 4; undefined "ext" ]
   in

@@ -213,7 +213,10 @@ let headers f obj =
     let first = header f obj shoff in
     let count = if shnum = 0 then first.sh_size else shnum in
     let names = if shstrndx = shn_xindex then first.sh_link else shstrndx in
-    if entsize = 0 || count > (String.length obj - shoff) / entsize then
+    let least = 16 + (6 * f.word) in
+    if entsize < least then
+      fail "section headers of %d bytes, expected at least %d" entsize least;
+    if count > (String.length obj - shoff) / entsize then
       fail "the object is truncated: %d section headers lie past its end" count;
     (Array.init count (fun i -> header f obj (shoff + (i * entsize))), names)
   end
@@ -344,15 +347,25 @@ let read ~align ?held obj =
   let hs, names_index = headers f obj in
   let count = Array.length hs in
   let symtab = ref (-1) and dynsym = ref (-1) in
+  (* The first [SHT_SYMTAB_SHNDX] section linked to each section, or [-1]. *)
+  let extended = Array.make count (-1) and total = ref 0 in
   for i = count - 1 downto 0 do
     let h = hs.(i) in
     if h.sh_addralign <> 0 && not (is_pow2 h.sh_addralign) then
       fail "a section's alignment of %d is not a power of two" h.sh_addralign;
     if has_bytes h && h.sh_offset > String.length obj - h.sh_size then
       fail "the object is truncated: section %d lies past its end" i;
+    total := !total + length_of h;
     if h.sh_type = sht_symtab then symtab := i
     else if h.sh_type = sht_dynsym then dynsym := i
+    else if h.sh_type = sht_symtab_shndx && h.sh_link < count then
+      extended.(h.sh_link) <- i
   done;
+  (* Sections may share bytes, and a reader takes memory for each section's:
+     bounded by the object's length, their total keeps every reader linear. *)
+  if !total > String.length obj then
+    fail "the sections hold %d bytes in all, more than the object's %d" !total
+      (String.length obj);
   let named = ref 0 in
   let names = if names_index = shn_undef then None else Some hs.(names_index) in
   let section h offset =
@@ -398,16 +411,11 @@ let read ~align ?held obj =
     let h = hs.(i) in
     let names = hs.(h.sh_link) in
     let entsize = Int.max f.sym h.sh_entsize in
-    let shndx =
-      lazy
-        (Array.find_opt
-           (fun x -> x.sh_type = sht_symtab_shndx && x.sh_link = i)
-           hs)
-    in
     let extended k =
-      match Lazy.force shndx with
-      | Some x when 4 * (k + 1) <= length_of x -> u32 obj (at_of x + (4 * k))
-      | _ -> fail "symbol %d has an extended section index the object lacks" k
+      let x = extended.(i) in
+      if x < 0 || 4 * (k + 1) > length_of hs.(x) then
+        fail "symbol %d has an extended section index the object lacks" k;
+      u32 obj (at_of hs.(x) + (4 * k))
     in
     let first = at_of h in
     Iarray.init
