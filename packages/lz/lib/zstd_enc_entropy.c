@@ -100,14 +100,20 @@ LZ_INLINE void bw_flush(struct bw *b, bool check) {
   }
 }
 
-/* [bw_close b] ends the stream with its marker bit: its length, or 0 if
-   it did not fit. */
-LZ_INLINE size_t bw_close(struct bw *b) {
-  bw_add(b, 1, 1);
+/* [bw_end b] stores the last bits: the stream's length, or 0 if it did not
+   fit. */
+LZ_INLINE size_t bw_end(struct bw *b) {
   size_t len = (size_t)(b->p - b->dst) + ((b->n + 7) >> 3);
   if (b->over || len > (size_t)(b->lim - b->dst)) return 0;
   lz_store_le64(b->p, b->acc);
   return len;
+}
+
+/* [bw_close b] is [bw_end b] after the marker bit that a stream read
+   backward ends with. */
+LZ_INLINE size_t bw_close(struct bw *b) {
+  bw_add(b, 1, 1);
+  return bw_end(b);
 }
 
 /* Histograms */
@@ -143,17 +149,18 @@ static unsigned hist(unsigned count[256], const uint8_t *s, size_t n,
 /* FSE tables (section 4.1) */
 
 /* [fse_log max_log n max_sym minus] is the accuracy log for [n] symbols
-   up to [max_sym]: no more than the data's size supports, with [minus]
-   bits taken off, nor less than the alphabet needs, within [5, 12]. */
+   up to [max_sym], two kinds at least: no more than the data's size
+   supports, with [minus] bits taken off, nor than [max_log]; nor less
+   than the alphabet needs, and 5, the format's least. */
 static unsigned fse_log(unsigned max_log, size_t n, unsigned max_sym,
                         unsigned minus) {
-  int fill = n > 1 ? (int)lz_high_bit((uint32_t)(n - 1)) - (int)minus : 0;
+  int fill = (int)lz_high_bit((uint32_t)(n - 1)) - (int)minus;
   if (fill > (int)max_log) fill = (int)max_log;
-  int need = (n ? (int)lz_high_bit((uint32_t)n) : 0) + 1;
-  int alpha = (max_sym ? (int)lz_high_bit(max_sym) : 0) + 2;
+  int need = (int)lz_high_bit((uint32_t)n) + 1;
+  int alpha = (int)lz_high_bit(max_sym) + 2;
   if (need > alpha) need = alpha;
   int a = fill > need ? fill : need;
-  return a < 5 ? 5 : a > 12 ? 12 : (unsigned)a;
+  return a < 5 ? 5 : (unsigned)a;
 }
 
 /* [lg16 x] is log2 x in 16.16 fixed point, for x >= 1, computed in
@@ -313,114 +320,76 @@ static void fse_build_rle(struct ze_fse *ct, unsigned s) {
 }
 
 /* [fse_describe dst cap norm max_sym log] writes the FSE_Table_Description
-   (section 4.1.1): its length, or 0 if it passes [cap]. A value v + 1 is
-   written in the fewest bits that hold every value up to [left], the
-   points left plus one: below [low] in one bit fewer, from [low] on in
-   full width, those past the half-width moved up by [low] so that the
-   short and long forms never share their low bits. */
+   (section 4.1.1): its length, or 0 if it passes [cap]; it stores up to 8
+   bytes past [cap]. A value v + 1 is written in the fewest bits that hold
+   every value up to [left], the points left plus one: below [low] in one
+   bit fewer, from [low] on in full width, those past the half-width moved
+   up by [low] so that the short and long forms never share their low bits.
+   After a count of 0 come the zeros that follow it, two bits for each
+   three and two more: 36 at most for the 53 symbols of a match length, so
+   one flush a symbol is enough. */
 static size_t fse_describe(uint8_t *dst, size_t cap, const int16_t *norm,
                            unsigned max_sym, unsigned log) {
-  uint32_t L = 1u << log;
-  uint32_t sum = 0;
-  for (unsigned s = 0; s <= max_sym; s++) sum += fse_cells(norm[s]);
-  if (sum != L) return 0;
-
-  uint64_t acc = log - 5;
-  unsigned n = 4;
-  size_t o = 0;
-  int left = (int)L + 1, half = (int)L;
+  struct bw b;
+  bw_init(&b, dst, cap);
+  bw_add(&b, log - 5, 4);
+  int left = (1 << log) + 1, half = 1 << log;
   unsigned bits = log + 1;
   for (unsigned s = 0; s <= max_sym && left > 1; s++) {
     int v = norm[s] + 1;
     int low = 2 * half - 1 - left;
-    if (v < low) {
-      acc |= (uint64_t)v << n;
-      n += bits - 1;
-    } else {
-      acc |= (uint64_t)(v >= half ? v + low : v) << n;
-      n += bits;
-    }
+    if (v < low)
+      bw_add(&b, (uint64_t)v, bits - 1);
+    else
+      bw_add(&b, (uint64_t)(v >= half ? v + low : v), bits);
     left -= (int)fse_cells(norm[s]);
     if (norm[s] == 0) {
       unsigned zeros = 0;
       while (s + 1 + zeros <= max_sym && norm[s + 1 + zeros] == 0) zeros++;
       s += zeros;
-      for (; zeros >= 3; zeros -= 3) {
-        acc |= (uint64_t)3 << n;
-        n += 2;
-        for (; n >= 8; n -= 8, acc >>= 8) {
-          if (o >= cap) return 0;
-          dst[o++] = (uint8_t)acc;
-        }
-      }
-      acc |= (uint64_t)zeros << n;
-      n += 2;
+      for (; zeros >= 3; zeros -= 3) bw_add(&b, 3, 2);
+      bw_add(&b, zeros, 2);
     }
     while (left < half) {
       half >>= 1;
       bits--;
     }
-    for (; n >= 8; n -= 8, acc >>= 8) {
-      if (o >= cap) return 0;
-      dst[o++] = (uint8_t)acc;
-    }
+    bw_flush(&b, true);
   }
-  if (n > 0) {
-    if (o >= cap) return 0;
-    dst[o++] = (uint8_t)acc;
-  }
-  return o;
+  return bw_end(&b);
 }
 
-/* FSE encoding: a state is a value in [2^log, 2^(log+1)). */
-struct fse_state {
-  uint32_t v;
-  const struct ze_fse *ct;
-};
+/* FSE encoding: a state is a value in [2^log, 2^(log+1)).
 
-/* [fse_start st ct s] puts the state on the lowest cell of [s], so that
+   [fse_start ct s] is the state of the lowest cell of [s], so that
    encoding [s] first emits no bits. The lowest cell is the first of the
    symbol's run, at [find + c]; [c] and [M] come back from [nbits], since
    [c << M] lies in (0, 2^16). An RLE table gives state 0. */
-LZ_INLINE void fse_start(struct fse_state *st, const struct ze_fse *ct,
-                         unsigned s) {
+LZ_INLINE uint32_t fse_start(const struct ze_fse *ct, unsigned s) {
   uint32_t nbits = ct->sym[s].nbits;
   unsigned m = (nbits + 0xFFFF) >> 16;
   int32_t c = (int32_t)(((m << 16) - nbits) >> m);
-  st->v = ct->state[c + ct->sym[s].find];
-  st->ct = ct;
+  return ct->state[c + ct->sym[s].find];
 }
 
-/* [fse_step st s out] encodes [s]: the bits the state emits, [*out] of
-   them, and the state moves on. */
-LZ_INLINE uint32_t fse_step(struct fse_state *st, unsigned s, unsigned *out) {
-  const struct ze_fse_sym *y = &st->ct->sym[s];
-  uint32_t v = st->v;
-  unsigned k = (v + y->nbits) >> 16;
-  *out = k;
-  st->v = st->ct->state[(int32_t)(v >> k) + y->find];
-  return v & ((1u << k) - 1);
-}
-
-LZ_INLINE void fse_put(struct bw *b, struct fse_state *st, unsigned s) {
-  unsigned k;
-  uint32_t bits = fse_step(st, s, &k);
-  bw_add(b, bits, k);
-}
-
-LZ_INLINE void fse_end(struct bw *b, struct fse_state *st) {
-  bw_addm(b, st->v, st->ct->log);
+/* [fse_put b ct st s] encodes [s]: the state emits its bits and moves on. */
+LZ_INLINE void fse_put(struct bw *b, const struct ze_fse *ct, uint32_t *st,
+                       unsigned s) {
+  const struct ze_fse_sym *y = &ct->sym[s];
+  unsigned k = (*st + y->nbits) >> 16;
+  bw_addm(b, *st, k);
+  *st = ct->state[(int32_t)(*st >> k) + y->find];
 }
 
 /* Huffman tables (section 4.2) */
 
-/* [huf_lengths bits count max_sym limit] gives each present symbol a code
+/* [huf_lengths bits count max_sym] gives each present symbol a code
    length: Huffman's, built by two queues over the symbols sorted by
-   count, then, if a length passes [limit], the lengths clamped and the
+   count, then, if a length passes HUF_LOG, the lengths clamped and the
    code made complete again. It returns the longest length. Two symbols at
    least are present. */
 static unsigned huf_lengths(uint8_t bits[256], const unsigned count[256],
-                            unsigned max_sym, unsigned limit) {
+                            unsigned max_sym) {
   uint32_t key[256];
   unsigned m = 0;
   for (unsigned s = 0; s <= max_sym; s++)
@@ -466,23 +435,24 @@ static unsigned huf_lengths(uint8_t bits[256], const unsigned count[256],
   }
 
   /* Depths, from the root down, and the number of leaves per length,
-     those past [limit] clamped to it. */
+     those past HUF_LOG clamped to it. */
   uint8_t depth[512];
-  unsigned per_len[32] = {0};
+  unsigned per_len[HUF_LOG + 1] = {0};
   depth[made - 1] = 0;
   for (int i = (int)made - 2; i >= 0; i--)
     depth[i] = (uint8_t)(depth[parent[i]] + 1);
   for (unsigned i = 0; i < m; i++)
-    per_len[depth[i] > limit ? limit : depth[i]]++;
+    per_len[depth[i] > HUF_LOG ? HUF_LOG : depth[i]]++;
 
   /* Clamping overfills the code: while it does, a leaf at the limit
      leaves, and the deepest leaf above it splits into two, one level
-     down, each step taking one unit of 2^-limit. */
+     down, each step taking one unit of 2^-HUF_LOG. */
   uint32_t total = 0;
-  for (unsigned d = 1; d <= limit; d++) total += per_len[d] << (limit - d);
-  while (total > (1u << limit)) {
-    per_len[limit]--;
-    for (unsigned d = limit - 1; d > 0; d--)
+  for (unsigned d = 1; d <= HUF_LOG; d++)
+    total += per_len[d] << (HUF_LOG - d);
+  while (total > (1u << HUF_LOG)) {
+    per_len[HUF_LOG]--;
+    for (unsigned d = HUF_LOG - 1; d > 0; d--)
       if (per_len[d]) {
         per_len[d]--;
         per_len[d + 1] += 2;
@@ -495,7 +465,7 @@ static unsigned huf_lengths(uint8_t bits[256], const unsigned count[256],
   memset(bits, 0, 256);
   unsigned longest = 0;
   int i = (int)m - 1;
-  for (unsigned d = 1; d <= limit; d++)
+  for (unsigned d = 1; d <= HUF_LOG; d++)
     for (unsigned k = 0; k < per_len[d]; k++) {
       bits[key[i--] & 0xff] = (uint8_t)d;
       longest = d;
@@ -506,8 +476,8 @@ static unsigned huf_lengths(uint8_t bits[256], const unsigned count[256],
 /* [huf_codes h] assigns the codes: by length, longest first, then by
    symbol, in ascending order (section 4.2.1.3). */
 static void huf_codes(struct ze_huf *h) {
-  unsigned per_len[13] = {0};
-  uint16_t next[13];
+  unsigned per_len[HUF_LOG + 1] = {0};
+  uint16_t next[HUF_LOG + 1];
   for (int s = 0; s <= h->max_sym; s++) per_len[h->bits[s]]++;
   unsigned v = 0;
   for (int d = h->log; d > 0; d--) {
@@ -554,15 +524,15 @@ static size_t huf_weights(uint8_t *dst, size_t cap, const uint8_t *w,
   fse_build(&ct, norm, top, log);
   struct bw b;
   bw_init(&b, dst + d, cap - d);
-  struct fse_state st[2];
-  fse_start(&st[(m - 1) & 1], &ct, w[m - 1]);
-  fse_start(&st[(m - 2) & 1], &ct, w[m - 2]);
+  uint32_t st[2];
+  st[(m - 1) & 1] = fse_start(&ct, w[m - 1]);
+  st[(m - 2) & 1] = fse_start(&ct, w[m - 2]);
   for (unsigned i = m - 2; i-- > 0;) {
-    fse_put(&b, &st[i & 1], w[i]);
+    fse_put(&b, &ct, &st[i & 1], w[i]);
     bw_flush(&b, true);
   }
-  fse_end(&b, &st[1]);
-  fse_end(&b, &st[0]);
+  bw_addm(&b, st[1], log);
+  bw_addm(&b, st[0], log);
   size_t s = bw_close(&b);
   return s ? d + s : 0;
 }
@@ -796,7 +766,7 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
 
   struct ze_huf *h = &next->huf;
   h->max_sym = (int)max;
-  h->log = (int)huf_lengths(h->bits, count, max, HUF_LOG);
+  h->log = (int)huf_lengths(h->bits, count, max);
   size_t d = huf_describe(dst + hs, cap - hs, h);
   size_t fresh = d ? d + huf_cost(h, count, max) + extra : INF;
 
@@ -911,7 +881,7 @@ static int field_table(uint8_t *dst, size_t cap, unsigned max_log, size_t n,
      at the lazy2 strategy at one bit more as well, which a few fields
      code smaller. */
   int16_t norm[64];
-  uint8_t desc[DESC_MAX];
+  uint8_t desc[DESC_MAX + 8];
   size_t d = 0;
   unsigned log = 0;
   unsigned lo = strat >= ZE_LAZY2 ? 1 : 2, hi = 2;
@@ -919,10 +889,9 @@ static int field_table(uint8_t *dst, size_t cap, unsigned max_log, size_t n,
     unsigned l = fse_log(max_log, n, max, minus);
     if (minus > lo && l == fse_log(max_log, n, max, minus - 1)) continue;
     int16_t t[64];
-    uint8_t b[DESC_MAX];
+    uint8_t b[DESC_MAX + 8];
     if (!fse_normalize(t, l, count, n, max, -1)) continue;
-    size_t k = fse_describe(b, sizeof b, t, max, l);
-    if (!k) continue;
+    size_t k = fse_describe(b, DESC_MAX, t, max, l);
     c = 2048 * k + fse_bits(t, l, max, count, max);
     if (c >= best) continue;
     mode = SEQ_FSE;
@@ -985,7 +954,7 @@ LZ_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
                         const struct ze_entropy *e, uint32_t st[3],
                         bool check) {
   struct bw w = *b;
-  uint32_t vll = st[0], vml = st[1], vof = st[2];
+  uint32_t vll = st[LL], vml = st[ML], vof = st[OF];
   for (; n > 1; n--, q--) {
     uint32_t c = q->code;
     unsigned llc = c & 0xff, mlc = (c >> 8) & 0xff, ofc = c >> 16;
@@ -1014,9 +983,9 @@ LZ_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
            mb + ofc);
     bw_flush(&w, check);
   }
-  st[0] = vll;
-  st[1] = vml;
-  st[2] = vof;
+  st[LL] = vll;
+  st[ML] = vml;
+  st[OF] = vof;
   *b = w;
 }
 
@@ -1030,32 +999,28 @@ LZ_INLINE size_t seq_stream(uint8_t *dst, size_t cap,
                             const struct ze_entropy *e, size_t bits) {
   struct bw b;
   bw_init(&b, dst, cap);
-  struct fse_state sll, sof, sml;
   size_t n = ss->n;
   const struct ze_seq *q = &ss->seq[n - 1];
   unsigned llc = q->code & 0xff, mlc = (q->code >> 8) & 0xff,
            ofc = q->code >> 16;
 
-  fse_start(&sml, &e->fse[ML], mlc);
-  fse_start(&sof, &e->fse[OF], ofc);
-  fse_start(&sll, &e->fse[LL], llc);
+  uint32_t st[3];
+  st[LL] = fse_start(&e->fse[LL], llc);
+  st[OF] = fse_start(&e->fse[OF], ofc);
+  st[ML] = fse_start(&e->fse[ML], mlc);
   bw_addm(&b, q->ll, ll_extra[llc]);
   bw_addm(&b, q->ml - 3, ml_extra[mlc]);
   bw_flush(&b, true);
   bw_addm(&b, q->off, ofc);
   bw_flush(&b, true);
 
-  uint32_t st[3] = {sll.v, sml.v, sof.v};
   if (cap >= bits / 8 + 32)
     seq_loop(&b, q - 1, n, e, st, false);
   else
     seq_loop(&b, q - 1, n, e, st, true);
-  sll.v = st[0];
-  sml.v = st[1];
-  sof.v = st[2];
-  fse_end(&b, &sml);
-  fse_end(&b, &sof);
-  fse_end(&b, &sll);
+  bw_addm(&b, st[ML], e->fse[ML].log);
+  bw_addm(&b, st[OF], e->fse[OF].log);
+  bw_addm(&b, st[LL], e->fse[LL].log);
   return bw_close(&b);
 }
 
