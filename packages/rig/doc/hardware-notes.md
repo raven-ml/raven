@@ -734,7 +734,7 @@ validation. A
 runtime that sets the pipelines ran, without that step, 988 indirect command
 buffers whose pipelines were made apart from those of its direct dispatches;
 each matched the direct dispatches' result. Neither the Metal driver nor the
-fills of its tests set an indirect command buffer's pipelines.
+C calls of its tests set an indirect command buffer's pipelines.
 
 ### Memory is wired again after 1 to 3 seconds idle
 
@@ -814,7 +814,7 @@ a context synchronization, such as `isb` (Arm Architecture Reference Manual,
 instruction cache coherency). A pool worker running job after job takes none.
 The host loader counts installs with a release increment after the
 maintenance, and a thread executes `isb` before entering linked code, from a
-host launch or a driver's call of a fill (`rig_code_sync`), when the count
+host launch or a driver's C call (`rig_code_sync`), when the count
 moved since its last one, a single load when nothing changed. x86_64
 keeps instruction fetch coherent with stores.
 

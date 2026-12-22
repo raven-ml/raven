@@ -16,7 +16,7 @@
 #include "rig_metal_ring.h"
 
 /* The command buffers a device's queue holds, and its ring's slots. A
-   queue holds 64 by default; a fill that splits once per kernel, as one
+   queue holds 64 by default; a C call that splits once per kernel, as one
    profiling its kernels does, would then wait after 64 kernels. 1,024 lets
    such work run ahead of the host, at 32 bytes of ring per command buffer;
    past it, a submission waits for the oldest to complete. */
@@ -24,8 +24,9 @@ enum { ring_slots = 1024 };
 
 struct rig_metal_run;
 
-/* What a fill's [queue] points to: the open encoder first, as fills read
-   it, then the command buffer that holds it and its slot (-1 for none). */
+/* What a C call's [queue] points to: the open encoder first, as its function
+   reads it, then the command buffer that holds it and its slot (-1 for
+   none). */
 struct rig_metal_queue {
   id<MTLComputeCommandEncoder> encoder;
   id<MTLCommandBuffer> buffer;
@@ -119,8 +120,8 @@ void rig_metal_release(struct rig_metal_run *r);
 /* The [split] of the device's capability record. */
 int rig_metal_split(void *queue, uint64_t *start, uint64_t *end);
 
-/* The fill Rig_metal.hold, for rig's tests (rig_metal_queue.c). */
-int rig_metal_hold_fill(void *queue, void *arg, uint64_t v);
+/* The C call's function Rig_metal.hold, for rig's tests (rig_metal_queue.c). */
+int rig_metal_hold_c_call(void *queue, void *arg, uint64_t v);
 
 /* Drops the open command buffer uncommitted, for a stop. */
 void rig_metal_drop(struct rig_metal_run *r);

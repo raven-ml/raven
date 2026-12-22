@@ -245,8 +245,8 @@ let stepping host =
   incr opened;
   let d = Result.get_ok (Rig.software (strf "bench-step:%d" !opened)) in
   let buffers = [| B.create d 8 |] in
-  let fill =
-    Sub.fill ~refs:[| Sub.write 0 ~at:0 |] Rig_support.bump ~params:8
+  let c_call =
+    Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] Rig_support.bump ~params:8
   in
   let none =
     Sub.
@@ -257,7 +257,7 @@ let stepping host =
         params = Bytes.make 8 '\000';
       }
   in
-  let sub () = (Sub.make d [| fill |], buffers, [| none |]) in
+  let sub () = (Sub.make d [| c_call |], buffers, [| none |]) in
   {
     share;
     frame = { G.inputs = [||]; ints = Array.make ints 1 };

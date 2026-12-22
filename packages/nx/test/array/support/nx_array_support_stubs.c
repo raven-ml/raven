@@ -194,19 +194,19 @@ value nx_array_support_blit_out(value ba, value at, value dst, value len) {
 
 /* Late: a device over host memory whose work runs only when a wait sleeps
    on it. Its word is the one rig gives its opener, and its values continue
-   from the value that word holds. A submit queues its fills and records its
-   value; the next sleep, or the stop, runs the queued fills in order and
-   makes the last value the word's. Sleeps on two domains run the queue one at a time. A submit of no
-   fill, and a sleep with none queued, take no lock: a submit raises
-   [queued] before [last], so a sleep that reads a value then finds its
-   fills queued. */
+   from the value that word holds. A submit queues its C calls and records its
+   value; the next sleep, or the stop, runs the queued C calls in order and
+   makes the last value the word's. Sleeps on two domains run the queue one
+   at a time. A submit of no C call, and a sleep with none queued, take no
+   lock: a submit raises [queued] before [last], so a sleep that reads a
+   value then finds its C calls queued. */
 
 #define LATE_QUEUE 256
 
-/* A queued fill, with its argument placed in a copy of its own: the
+/* A queued C call, with its argument placed in a copy of its own: the
    submission's are the caller's, valid only during the submit. */
-struct late_fill {
-  int (*fill)(void *queue, void *arg, uint64_t v);
+struct late_c_call {
+  int (*c_call)(void *queue, void *arg, uint64_t v);
   uint64_t v;
   uint8_t *arg;
 };
@@ -217,10 +217,10 @@ struct late {
   _Atomic uint64_t last;
   _Atomic int queued;
   atomic_flag busy;
-  struct late_fill queue[LATE_QUEUE];
+  struct late_c_call queue[LATE_QUEUE];
 };
 
-/* A fill's argument copy, on 16 bytes as rig places arguments: cut from
+/* A C call's argument copy, on 16 bytes as rig places arguments: cut from
    malloc's block, 16 bytes and a pointer longer, with malloc's address in
    the pointer below it, which arg_free gives back. */
 #define ARG_ALIGN 16
@@ -295,7 +295,7 @@ value nx_array_support_late_publish(value self) {
   late_lock(l);
   int n = atomic_load_explicit(&l->queued, memory_order_relaxed);
   for (int i = 0; i < n; i++) {
-    l->queue[i].fill(NULL, l->queue[i].arg, l->queue[i].v);
+    l->queue[i].c_call(NULL, l->queue[i].arg, l->queue[i].v);
     arg_free(l->queue[i].arg);
   }
   atomic_store_explicit(&l->queued, 0, memory_order_relaxed);
@@ -304,7 +304,7 @@ value nx_array_support_late_publish(value self) {
   return Val_unit;
 }
 
-/* Late runs fills only, as many as its queue holds. */
+/* Late runs C calls only, as many as its queue holds. */
 static int late_room(void *self, int nwaits, const struct rig_part *parts,
                      int n, void *scratch, const uint8_t *args) {
   (void)nwaits;
@@ -312,7 +312,7 @@ static int late_room(void *self, int nwaits, const struct rig_part *parts,
   (void)args;
   struct late *l = self;
   for (int i = 0; i < n; i++)
-    if (parts[i].kind != RIG_FILL)
+    if (parts[i].kind != RIG_C_CALL)
       return RIG_NEVER;
   if (n > LATE_QUEUE) return RIG_NEVER;
   int q = atomic_load_explicit(&l->queued, memory_order_acquire);
@@ -337,19 +337,19 @@ static int late_submit(void *self, uint64_t v, const struct rig_wait *waits,
   }
   uint8_t *arg[LATE_QUEUE];
   for (int i = 0; i < nparts; i++) {
-    size_t n = rig_round16(parts[i].fill.args.params);
+    size_t n = rig_round16(parts[i].c_call.args.params);
     arg[i] = arg_alloc(n > 0 ? n : 16);
     if (arg[i] == NULL) {
       for (int j = 0; j < i; j++) arg_free(arg[j]);
-      *failure = "late: no memory for a fill's argument";
+      *failure = "late: no memory for a C call's argument";
       return RIG_FAILED;
     }
-    rig_params(arg[i], &parts[i].fill.args, args, slots);
+    rig_params(arg[i], &parts[i].c_call.args, args, slots);
   }
   late_lock(l);
   int q = atomic_load_explicit(&l->queued, memory_order_relaxed);
   for (int i = 0; i < nparts; i++)
-    l->queue[q++] = (struct late_fill){parts[i].fill.fn, v, arg[i]};
+    l->queue[q++] = (struct late_c_call){parts[i].c_call.fn, v, arg[i]};
   atomic_store_explicit(&l->queued, q, memory_order_release);
   atomic_store_explicit(&l->last, v, memory_order_release);
   late_unlock(l);
@@ -377,7 +377,7 @@ value nx_array_support_free(value v_p) {
   return Val_unit;
 }
 
-/* A fill storing bytes: its argument is the destination's host address and
+/* A C call storing bytes: its argument is the destination's host address and
    the number of bytes, two 64-bit words, then the bytes. */
 static int store(void *queue, void *arg, uint64_t v) {
   (void)queue;

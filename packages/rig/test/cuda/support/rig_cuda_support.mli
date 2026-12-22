@@ -74,43 +74,43 @@ val stall : int -> flag:int -> ns:int -> unit
     and [ns] on CUDA's default stream, which rig's streams do not wait for,
     after a {!with_}. *)
 
-(** {1:fills Fills} *)
+(** {1:c_calls C calls} *)
 
-type fill
-(** The type for fills and their arguments. *)
+type c_call
+(** The type for C calls and their arguments. *)
 
-val fn : fill -> nativeint
+val fn : c_call -> nativeint
 (** [fn f] is the address of [f]'s C function. *)
 
-val parameters : fill -> string
+val parameters : c_call -> string
 (** [parameters f] is the argument block of [f], while [f] is reachable. *)
 
-val part : Rig.t -> fill -> Rig_gpu_support.work
+val part : Rig.t -> c_call -> Rig_gpu_support.work
 (** [part d f] is [f] as work on [d], with its parameters, the values its
     submits pass, and private state. *)
 
-val failing : ?bytes:int -> int -> fill
+val failing : ?bytes:int -> int -> c_call
 (** [failing ~bytes code] returns [code] and enqueues nothing. Its argument
     holds [code] in its first 4 bytes, then zeros up to [bytes] (defaults to
     4). *)
 
-val context : unit -> fill
+val context : unit -> c_call
 (** [context ()] records the context current while it runs ({!seen}). *)
 
-val seen : fill -> nativeint
-(** [seen f] is the context current while the {!context} fill [f] last ran. *)
+val seen : c_call -> nativeint
+(** [seen f] is the context current while the {!context} C call [f] last ran. *)
 
-val spinning : int -> flag:int -> ns:int -> fill
+val spinning : int -> flag:int -> ns:int -> c_call
 (** [spinning spin ~flag ~ns] runs the kernel [spin] as {!stall} does, on the
     stream of its part's queue. *)
 
 (** {1:entry The C entry} *)
 
-val submit_edge : Rig_cuda.t -> v:int -> (int * fill) list -> string option
-(** [submit_edge g ~v parts] is what [g]'s C submit answers for [parts], each
-    a fill on the queue at its index, as the value [v] with no waits: [None],
-    or [Some why] for a failure. [g] is a device opened outside rig, so that
-    no other call runs meanwhile. *)
+val submit_edge : Rig_cuda.t -> v:int -> (int * c_call) list -> string option
+(** [submit_edge g ~v parts] is what [g]'s C submit answers for [parts], each a
+    C call on the queue at its index, as the value [v] with no waits: [None], or
+    [Some why] for a failure. [g] is a device opened outside rig, so that no
+    other call runs meanwhile. *)
 
 (** {1:kernels Kernels} *)
 

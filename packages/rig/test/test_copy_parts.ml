@@ -355,9 +355,9 @@ let test_far_refusals () =
       submit
         (Sub.make d Sub.[| copy ~src:(Buffer host) ~dst:(Slot 0) |])
         ~buffers:[| other |]);
-  let fill = Sub.make d [| Support.touching [| Sub.read |] |] in
+  let c_call = Sub.make d [| Support.touching [| Sub.read |] |] in
   raises_match ~msg:"a ref's local buffer" Exn.invalid_arg (fun () ->
-      Rig.submit fill ~buffers:[| host |] ~args:(Support.zeros 1));
+      Rig.submit c_call ~buffers:[| host |] ~args:(Support.zeros 1));
   Rig.close d
 
 let () =

@@ -19,8 +19,8 @@ let memory name = Result.get_ok (Rig.software name)
 (* [b] borrowed on [d], as a submit on [d] takes it. *)
 let on d b = require_some (B.borrow d b)
 
-(* A submission of no part, or of one fill that does nothing and uses a slot per
-   element of [uses] ({!Support.touching}). *)
+(* A submission of no part, or of one C call that does nothing and uses a slot
+   per element of [uses] ({!Support.touching}). *)
 let empty ?(uses = [||]) d =
   if uses = [||] then Sub.make d [||]
   else Sub.make d [| Support.touching uses |]
@@ -35,15 +35,15 @@ let brake producer d =
   ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
   on d m
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 let page_bytes = B.paged_from
 
 (* A part that adds 1 to the 64-bit word in a submit's slot 0. *)
-let bump = Sub.fill ~refs:[| Sub.write 0 ~at:0 |] Support.bump ~params:8
+let bump = Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] Support.bump ~params:8
 
 (* A part that holds one unit of a Polled queue. *)
-let idle = Sub.fill Support.noop ~params:0
+let idle = Sub.c_call Support.noop ~params:0
 let word b = Support.load (Support.Reader.host b)
 let lost = function Rig.Lost _ -> true | _ -> false
 let lost_on d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false
@@ -290,8 +290,8 @@ let test_values () =
   equal int (base + 5) (Rig.signaled d);
   equal (option device) (Some d) (Rig.Point.device (submit s))
 
-let test_fill () =
-  let d = memory "submit:fill" in
+let test_c_call () =
+  let d = memory "submit:c_call" in
   let arg = B.create Rig.host 8 in
   Support.store (Support.Reader.host arg) 0;
   let s = Sub.make d [| bump; bump |] in
@@ -512,7 +512,7 @@ let freeing_commands =
   ]
 
 (* Two domains submitting one submission: the submits take turns, each takes the
-   device's next value, and every fill runs. A program counts values from
+   device's next value, and every C call runs. A program counts values from
    [base], its device's value when it began. *)
 type shared = {
   dev : Rig.t;
@@ -555,9 +555,9 @@ let make_shared () =
     sub = Sub.make d [| bump; bump |];
   }
 
-(* Every submit ran both its fills. *)
+(* Every submit ran both its C calls. *)
 let release_shared t =
-  equal ~msg:"fills" int (2 * (Rig.submitted t.dev - t.base)) (word t.arg);
+  equal ~msg:"C calls" int (2 * (Rig.submitted t.dev - t.base)) (word t.arg);
   Mutex.protect shared_pool (fun () -> shared_free := t.dev :: !shared_free)
 
 let shared =
@@ -729,7 +729,7 @@ let test_rewritten_values () =
 
 (* A linked program's run [n] uses copy [n mod 2]: it writes run [n]'s arguments
    into the copy's values, which run [n - 2] passed, and submits the copy's
-   prepared submission. Its fill stores [n] where the arguments say, into run
+   prepared submission. Its C call stores [n] where the arguments say, into run
    [n]'s output. The host goes on to the next run without waiting for the
    output. *)
 type replay = {
@@ -742,7 +742,7 @@ type replay = {
   mutable runs : int;
 }
 
-let poke = Sub.fill ~refs:[| Sub.write 0 ~at:0 |] Support.poke ~params:16
+let poke = Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] Support.poke ~params:16
 let replays = Atomic.make 0
 
 let open_replay () =
@@ -1142,12 +1142,12 @@ let test_allocation () =
     (fun (msg, s, buffers, args) ->
       equal ~msg int 0 (bytes_of_submits s buffers args))
     [
-      ( "a fill's slot",
+      ( "a C call's slot",
         empty ~uses:[| Sub.read |] d,
         [| on d (B.create Rig.host 8) |],
         one );
-      ( "a fill's values",
-        Sub.make d [| Sub.fill Support.noop ~params:16 |],
+      ( "a C call's values",
+        Sub.make d [| Sub.c_call Support.noop ~params:16 |],
         [||],
         values );
       ( "a copy's slots",
@@ -1246,7 +1246,7 @@ let tests =
     group "submit"
       [
         test "each submit's value is one more than the last" test_values;
-        test "each submit runs every fill of its submission" test_fill;
+        test "each submit runs every C call of its submission" test_c_call;
         stateful ~domains:2
           "two domains' submits of one submission each read their own values"
           own_commands;

@@ -34,8 +34,8 @@ module D = struct
       budget = max_int;
       queues =
         [
-          { name = "COMPUTE:0"; runs = [ Launch; Fill; Copy ] };
-          { name = "COPY:0"; runs = [ Fill; Copy ] };
+          { name = "COMPUTE:0"; runs = [ Launch; C_call; Copy ] };
+          { name = "COPY:0"; runs = [ C_call; Copy ] };
         ];
       copy_engine = Some 1;
       completion = Host;

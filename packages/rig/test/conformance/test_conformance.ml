@@ -119,7 +119,7 @@ let await what f =
 
 let kind_name : Rig_edge.kind -> string = function
   | Words -> "Words"
-  | Fill -> "Fill"
+  | C_call -> "C_call"
   | Copy -> "Copy"
   | Launch -> "Launch"
 
@@ -139,16 +139,16 @@ let beside (f : _ Rig_edge.facts) q =
   | Some i -> (List.nth f.queues i).name <> q
   | None -> false
 
-(* A fill that fails: rig_support's countdown over a word holding 1. *)
-let failing_fill d =
+(* A C call that fails: rig_support's countdown over a word holding 1. *)
+let failing_c_call d =
   let arg = B.create Rig.host B.paged_from in
   B.blit_from_string ("\001" ^ String.make 7 '\000') 0 arg 0 8;
   let fixed = [ (Option.get (B.borrow d arg), Rig.Read_write) ] in
-  let part = Sub.fill Rig_support.countdown ~params:8 in
+  let part = Sub.c_call Rig_support.countdown ~params:8 in
   let init _ =
     let p = Bytes.create 8 in
     Bytes.set_int64_le p 0 (Int64.of_int (Rig_support.Reader.host arg));
-    Some (Rig_gpu_support.filling (Bytes.to_string p))
+    Some (Rig_gpu_support.c_call_args (Bytes.to_string p))
   in
   { part = (fun _ -> part); buffers = [||]; fixed; keep = Kept (); init }
 
@@ -311,7 +311,7 @@ let refusals (module G : Gpu) () =
   let before = Rig.submitted t.d in
   let part : Rig_edge.kind -> Sub.part = function
     | Words -> Sub.words (B.create Rig.host 8)
-    | Fill -> (failing_fill t.d).part 0
+    | C_call -> (failing_c_call t.d).part 0
     | Copy ->
         Sub.(copy ~src:(Buffer (B.create t.d 8)) ~dst:(Buffer (B.create t.d 8)))
     | Launch ->
@@ -325,7 +325,7 @@ let refusals (module G : Gpu) () =
       if running k qs = [] then
         raises_match ~msg:(kind_name k) Exn.invalid_arg (fun () ->
             Sub.make t.d [| part k |]))
-    [ Rig_edge.Words; Fill; Copy; Launch ];
+    [ Rig_edge.Words; C_call; Copy; Launch ];
   equal int ~msg:"values assigned" before (Rig.submitted t.d)
 
 (* Copies *)
@@ -1985,20 +1985,21 @@ let own_commits (module G : Gpu) () =
 
 (* Loss *)
 
-(* A fill that fails, behind work still running, loses the device with a reason
-   every later use raises, and the word still reaches the failed value. *)
+(* A C call that fails, behind work still running, loses the device with a
+   reason every later use raises, and the word still reaches the failed
+   value. *)
 let loss (module G : Gpu) () =
   let t = G.open_ () in
-  match running Rig_edge.Fill (G.D.facts t.g).queues with
+  match running Rig_edge.C_call (G.D.facts t.g).queues with
   | [] ->
       G.close t;
-      skip ~reason:"the device's queues run no fill" ()
+      skip ~reason:"the device's queues run no C call" ()
   | _ :: _ ->
       let p = G.spin t ~ns:100_000_000 in
       let v = Rig.Point.value (submit t.d [ p ] ~uses:[]) in
       let why =
-        match G.submit_work t [ failing_fill t.d ] with
-        | _ -> fail "a failed fill lost nothing"
+        match G.submit_work t [ failing_c_call t.d ] with
+        | _ -> fail "a failed C call lost nothing"
         | exception Rig.Lost (_, why) -> why
       in
       not_equal string ~msg:"the reason" "" why;
@@ -2546,7 +2547,7 @@ let laws (module G : Gpu) =
       test "the driver commits on its own while work is submitted"
         (own_commits g);
       test
-        "a failed fill loses the device with a reason, and the word reaches \
+        "a failed C call loses the device with a reason, and the word reaches \
          its value"
         (loss g);
       test "work past the hang bound loses the device, which opens again"

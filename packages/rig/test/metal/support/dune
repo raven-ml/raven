@@ -1,5 +1,5 @@
-; What the Metal suite and bench share: the GPU through rig, and fills over
-; Metal with probes of its objects. The fills are Objective-C on macOS.
+; What the Metal suite and bench share: the GPU through rig, and C calls over
+; Metal with probes of its objects. The C calls are Objective-C on macOS.
 
 (library
  (name rig_metal_support)

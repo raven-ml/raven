@@ -381,12 +381,12 @@ let never () =
          | _ -> false)
        (events m.ag))
 
-(* A proxy's queues run no fill: the submission is refused when it is made. The
-   fill is the support's bump, harmless if a hand-over called it. *)
-let fill_refused () =
+(* A proxy's queues run no C call: the submission is refused when it is made.
+   The C call is the support's bump, harmless if a hand-over called it. *)
+let c_call_refused () =
   with_machine @@ fun m ->
   raises_match Exn.invalid_arg @@ fun () ->
-  Sub.make m.host [| Sub.fill Rig_support.bump ~params:8 |]
+  Sub.make m.host [| Sub.c_call Rig_support.bump ~params:8 |]
 
 (* Two domains submit on two proxies of one link, in turns: one fills a buffer
    of the first with byte [k], for [k] from 1 to [rounds], once the other's copy
@@ -489,7 +489,7 @@ let work =
   group "work"
     [
       test "parts a proxy does not run are refused; words run on the host" never;
-      test "a fill is refused" fill_refused;
+      test "a C call is refused" c_call_refused;
       test "a copy on a proxy follows another domain's fill on another proxy"
         two_domains;
       test "a submission waits while more than 64 MiB are in flight (sampled)"

@@ -5,7 +5,7 @@
 
 /* Polled: a test driver over host memory whose queue runs only when its
    sleep, or the test, runs it. A submission is queued with its waits, its
-   copies and its fills; running the queue runs each committed submission
+   copies and its C calls; running the queue runs each committed submission
    whose waits hold, in order, and stores its value in the word. The driver
    commits on its own once [lag] values are uncommitted, and before a
    submit waits for room. A sleep first runs the Polled devices its first
@@ -185,7 +185,7 @@ static void move_part(const struct rig_part *p) {
                width);
 }
 
-/* A queued submission. Its launches' and fills' blocks are its own
+/* A queued submission. Its launches' and C calls' blocks are its own
    copies, made at the hand-over with the refs' addresses added: each such
    part's block is an offset into [blocks]. */
 /* A function the compiler keeps out of its callers. */
@@ -811,7 +811,7 @@ static void keep_launch(struct polled_run *r, const void *b, uint32_t n) {
 }
 
 /* Runs the launch [part] of [s]: its function once per group, x fastest.
-   Kept out of [run_one], whose fills and copies the floors time. */
+   Kept out of [run_one], whose C calls and copies the floors time. */
 NOINLINE static void launch(struct polled_run *r, struct queued *s,
                    const struct rig_part *part) {
   const struct rig_block *b =
@@ -867,7 +867,7 @@ static void write_counted(struct polled_run *r) {
 }
 
 #if defined(__clang__)
-/* Queued fills can be loaded code without Clang's function-type metadata. */
+/* Queued C calls can be loaded code without Clang's function-type metadata. */
 __attribute__((no_sanitize("function")))
 #endif
 static void run_one(struct polled *p, struct queued *s) {
@@ -877,11 +877,11 @@ static void run_one(struct polled *p, struct queued *s) {
   uint64_t *row = k != NULL ? k->words : NULL;
   for (int i = 0; i < s->nparts; i++) {
     struct rig_part *part = &s->parts[i];
-    if (part->kind == RIG_FILL) {
+    if (part->kind == RIG_C_CALL) {
       rig_code_sync();
-      part->fill.fn(NULL,
-                    s->blocks + part->fill.args.block + sizeof(struct rig_block),
-                    s->v);
+      part->c_call.fn(
+          NULL, s->blocks + part->c_call.args.block + sizeof(struct rig_block),
+          s->v);
     } else if (part->kind == RIG_LAUNCH && row != NULL) {
       measure(r, s, part, row);
       row += 3 + r->values;
@@ -1066,7 +1066,7 @@ static int polled_room(void *self, int nwaits, const struct rig_part *parts,
   for (int i = 0; i < n; i++) {
     int kind = parts[i].kind;
     if (kind == RIG_LAUNCH ? !launches(&parts[i], args)
-                           : kind != RIG_FILL && kind != RIG_COPY &&
+                           : kind != RIG_C_CALL && kind != RIG_COPY &&
                                  kind != RIG_WORDS)
       return RIG_NEVER;
   }
@@ -1106,14 +1106,14 @@ static void polled_trim(void *self) {
   unlock(&p->mu);
 }
 
-/* The parameters of a launch or a fill, if [p] is either. */
+/* The parameters of a launch or a C call, if [p] is either. */
 static const struct rig_args *args_of(const struct rig_part *p) {
   if (p->kind == RIG_LAUNCH) return &p->launch.args;
-  if (p->kind == RIG_FILL) return &p->fill.args;
+  if (p->kind == RIG_C_CALL) return &p->c_call.args;
   return NULL;
 }
 
-/* Sets [*copy] to the blocks of [parts]' launches and fills up to the end
+/* Sets [*copy] to the blocks of [parts]' launches and C calls up to the end
    of the last one, copied from [args] with each ref's address added, or
    NULL for parts without blocks: the caller may store into [args] once
    the hand-over returns. Each block's place in [args] (rig_place) is
@@ -1459,7 +1459,7 @@ value rig_test_free(value v_a, value v_n) {
   return Val_unit;
 }
 
-/* A fill whose queue occupancy alone matters. */
+/* A C call whose queue occupancy alone matters. */
 static int noop(void *queue, void *arg, uint64_t v) {
   (void)queue;
   (void)arg;
@@ -1472,7 +1472,7 @@ value rig_test_noop(value unit) {
   return caml_copy_nativeint((intnat)&noop);
 }
 
-/* A fill that adds 1 to the 64-bit word whose address its argument holds. */
+/* A C call that adds 1 to the 64-bit word whose address its argument holds. */
 static int bump(void *queue, void *arg, uint64_t v) {
   (void)queue;
   (void)v;
@@ -1507,7 +1507,7 @@ static uint64_t half_limit_ns(void) {
   return ns;
 }
 
-/* A fill that sets the second of the two 64-bit words at the address its
+/* A C call that sets the second of the two 64-bit words at the address its
    argument holds, then returns once the first is not zero, or after
    [half_limit_ns ()]. */
 static int waiting(void *queue, void *arg, uint64_t v) {
@@ -1527,7 +1527,7 @@ value rig_test_waiting(value unit) {
   return caml_copy_nativeint((intnat)&waiting);
 }
 
-/* A fill that stores the second 64-bit word of its argument at the address
+/* A C call that stores the second 64-bit word of its argument at the address
    the first holds. */
 static int poke(void *queue, void *arg, uint64_t v) {
   (void)queue;
@@ -1543,10 +1543,10 @@ value rig_test_poke(value unit) {
   return caml_copy_nativeint((intnat)&poke);
 }
 
-/* A fill of 8,192 bytes of argument that stores the 64-bit word at byte
+/* A C call of 8,192 bytes of argument that stores the 64-bit word at byte
    4,096 at the address the last 8 bytes hold. Windows' headers define
    [far] as a macro. */
-static int far_fill(void *queue, void *arg, uint64_t v) {
+static int far_c_call(void *queue, void *arg, uint64_t v) {
   (void)queue;
   (void)v;
   uint64_t x, at;
@@ -1558,7 +1558,7 @@ static int far_fill(void *queue, void *arg, uint64_t v) {
 
 value rig_test_far(value unit) {
   (void)unit;
-  return caml_copy_nativeint((intnat)&far_fill);
+  return caml_copy_nativeint((intnat)&far_c_call);
 }
 
 /* The parked thread: one that blocks outside OCaml, holding no runtime lock,
@@ -1820,7 +1820,7 @@ value rig_test_set_address_space(value v_n) {
 #endif
 }
 
-/* A fill that takes one from the 64-bit word whose address its argument
+/* A C call that takes one from the 64-bit word whose address its argument
    holds, and fails if that makes it zero. */
 static int countdown(void *queue, void *arg, uint64_t v) {
   (void)queue;
@@ -1845,7 +1845,7 @@ value rig_test_ready(value unit) {
   return caml_copy_nativeint((intnat)&ready);
 }
 
-/* A fill that copies bytes: its argument's three 64-bit words are the
+/* A C call that copies bytes: its argument's three 64-bit words are the
    destination's address, the source's and the number of bytes. */
 static int carry(void *queue, void *arg, uint64_t v) {
   (void)queue;

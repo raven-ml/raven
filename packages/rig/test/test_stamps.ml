@@ -14,7 +14,7 @@ module Support = Rig_support
 
 let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 let names = Atomic.make 0
 
@@ -26,8 +26,8 @@ let software name = Result.get_ok (Rig.software (fresh name))
 (* [b] borrowed on [d], as a submit on [d] takes it. *)
 let on d b = require_some (B.borrow d b)
 
-(* Submits on [d] over [buffers] one fill that does nothing and uses a slot per
-   element of [uses] ({!Support.touching}). *)
+(* Submits on [d] over [buffers] one C call that does nothing and uses a slot
+   per element of [uses] ({!Support.touching}). *)
 let touch uses d buffers =
   submit (Sub.make d [| Support.touching uses |]) ~buffers ~args:one
 
@@ -55,9 +55,9 @@ let runs = list (pair char int)
 (* Device order *)
 
 (* A value's work starts once the previous value's completed, on every queue: a
-   copy on COPY:0, then a fill on COMPUTE:0 that reads what the copy wrote with
-   unordered slots, sees the copy, and the other way round. Only the device's
-   order orders them. *)
+   copy on COPY:0, then a C call on COMPUTE:0 that reads what the copy wrote
+   with unordered slots, sees the copy, and the other way round. Only the
+   device's order orders them. *)
 let test_device_order () =
   let d, p = P.open_ (fresh "device-order") in
   let n = page_bytes in
@@ -68,9 +68,9 @@ let test_device_order () =
   in
   let a = filled 'a' and b = B.create d n in
   let c = filled '-' and out = filled '-' and z = filled 'z' in
-  let fill dst src =
+  let c_call dst src =
     let part =
-      Sub.fill
+      Sub.c_call
         ~refs:[| Sub.unordered 0 ~at:0; Sub.unordered 1 ~at:8 |]
         Support.carry ~params:24
     in
@@ -83,18 +83,18 @@ let test_device_order () =
   let copy src dst = Sub.(copy ~src:(Buffer src) ~dst:(Buffer dst)) in
   let run parts = ignore (submit (Sub.make d parts)) in
   run [| copy (on d a) b |];
-  fill out b;
+  c_call out b;
   ignore (P.run p);
-  equal ~msg:"a fill after a copy" runs [ ('a', n) ] (runs_of out);
-  fill b z;
+  equal ~msg:"a C call after a copy" runs [ ('a', n) ] (runs_of out);
+  c_call b z;
   run [| copy b (on d c) |];
   ignore (P.run p);
-  equal ~msg:"a copy after a fill" runs [ ('z', n) ] (runs_of c)
+  equal ~msg:"a copy after a C call" runs [ ('z', n) ] (runs_of c)
 
 (* Parts *)
 
 (* A case of the order law: parts on a Polled device, copies whose ends are
-   views of three allocations or slots, fills and launches whose refs name
+   views of three allocations or slots, C calls and launches whose refs name
    slots, words, and fixed memory. The allocations are two of the device's,
    which the host addresses only with [host_visible], and one of the host's,
    borrowed. A slot's refs are all of its kind, and a copy names only slots of
@@ -106,7 +106,7 @@ type side = View of view | Slot of int
 
 type order_part =
   | Copy of side * side
-  | Fill of int list
+  | C_call of int list
   | Launch of int list * bool  (** Its slots, and whether an entry ref. *)
   | Words
 
@@ -133,7 +133,7 @@ let pp_order_case ppf c =
   let part ppf = function
     | Copy (s, d) -> Format.fprintf ppf "copy %a->%a" side s side d
     | Words -> Format.fprintf ppf "words"
-    | Fill ks -> Format.fprintf ppf "fill [%a]" slots ks
+    | C_call ks -> Format.fprintf ppf "C call [%a]" slots ks
     | Launch (ks, entry) ->
         Format.fprintf ppf "launch [%a]%s" slots ks
           (if entry then " entry" else "")
@@ -177,8 +177,8 @@ let gen_order_case =
     { alloc; first; length }
   in
   let length = map (( * ) step) (int_range 0 (alloc_bytes / step)) in
-  (* Fills of unordered slots and read-only fixed memory leave copies free of
-     them, so that a copy on the copy engine can follow one on a fill's
+  (* C calls of unordered slots and read-only fixed memory leave copies free of
+     them, so that a copy on the copy engine can follow one on a C call's
      queue. *)
   let* kinds =
     array ~size:(constant 3)
@@ -225,7 +225,7 @@ let gen_order_case =
                else dst
              in
              Copy (View src, View dst));
-        map (fun ks -> Fill ks) slots;
+        map (fun ks -> C_call ks) slots;
         (let+ ks = slots and+ entry = bool in
          Launch (ks, entry));
         constant Words;
@@ -255,7 +255,7 @@ let slot_order c =
   let side acc = function Slot k -> add acc k | View _ -> acc in
   List.fold_left
     (fun acc -> function
-      | Fill slots | Launch (slots, _) -> List.fold_left add acc slots
+      | C_call slots | Launch (slots, _) -> List.fold_left add acc slots
       | Copy (src, dst) -> side (side acc src) dst
       | Words -> acc)
     [] c.parts
@@ -269,7 +269,7 @@ let uses c p =
   match p with
   | Copy (src, dst) -> side false src :: side true dst :: fixed
   | Words -> (`Words, false) :: fixed
-  | Fill slots | Launch (slots, _) ->
+  | C_call slots | Launch (slots, _) ->
       List.filter_map
         (fun k ->
           match c.kinds.(k) with
@@ -293,7 +293,7 @@ let conflict c p p' =
         (uses c p'))
     (uses c p)
 
-(* The layout the order law states: a fill or a launch on queue 0, the first
+(* The layout the order law states: a C call or a launch on queue 0, the first
    that runs it; words on queue 0, the first that runs launches and words; a
    copy on the queue of the last earlier part it follows, else on the copy
    engine, queue 1; and per other queue, the last earlier part it follows. A
@@ -308,7 +308,7 @@ let expected_layout c =
       let earlier = List.init j Fun.id in
       let q =
         match p with
-        | Fill _ | Launch _ | Words -> 0
+        | C_call _ | Launch _ | Words -> 0
         | Copy _ -> (
             match List.filter follows (List.rev earlier) with
             | i :: _ -> queues.(i)
@@ -362,8 +362,8 @@ let order_law c =
   let main = require_some (Rig.Image.resolve image "main") in
   let part = function
     | Copy (src, dst) -> Sub.copy ~src:(side src) ~dst:(side dst)
-    | Fill ks ->
-        Sub.fill
+    | C_call ks ->
+        Sub.c_call
           ~refs:(Array.of_list (List.mapi ref_of ks))
           Support.noop
           ~params:(8 * List.length ks)
@@ -380,7 +380,7 @@ let order_law c =
   let s = Sub.make ~fixed d (Array.of_list (List.map part c.parts)) in
   let buffers = Array.of_list (List.map (fun _ -> B.create d 8) slots) in
   (* Each launch runs one group of one thread, which Polled's [main] spends
-     doing nothing, and a fill reads no value. *)
+     doing nothing, and a C call reads no value. *)
   let one_thread =
     { Support.zero with groups = (1, 1, 1); threads = (1, 1, 1) }
   in
@@ -388,20 +388,20 @@ let order_law c =
     List.filter_map
       (function
         | Launch _ -> Some one_thread
-        | Fill _ -> Some Support.zero
+        | C_call _ -> Some Support.zero
         | Copy _ | Words -> None)
       c.parts
   in
   Rig.Point.wait (submit s ~buffers ~args:(Array.of_list args));
   let expected = expected_layout c in
-  let copy_after_fill =
+  let copy_after_c_call =
     List.exists (fun (q, after) -> q = 1 && after <> []) expected
   in
-  cover "a copy on the copy engine after a fill" copy_after_fill;
-  cover "a copy on a fill's queue"
+  cover "a copy on the copy engine after a C call" copy_after_c_call;
+  cover "a copy on a C call's queue"
     (List.exists2
        (fun p (q, _) ->
-         match p with Copy _ -> q = 0 | Fill _ | Launch _ | Words -> false)
+         match p with Copy _ -> q = 0 | C_call _ | Launch _ | Words -> false)
        c.parts expected);
   let parts = Array.of_list c.parts in
   cover "words after a part of another queue"
@@ -419,7 +419,7 @@ let order_law c =
   cover "an unordered slot"
     (List.exists
        (function
-         | Fill ks | Launch (ks, _) ->
+         | C_call ks | Launch (ks, _) ->
              List.exists (fun k -> c.kinds.(k) = Unordered) ks
          | Copy _ | Words -> false)
        c.parts);
@@ -427,18 +427,18 @@ let order_law c =
     (List.exists
        (function
          | Copy (Slot _, _) | Copy (_, Slot _) -> true
-         | Copy _ | Fill _ | Launch _ | Words -> false)
+         | Copy _ | C_call _ | Launch _ | Words -> false)
        c.parts);
   cover "a launch with an entry ref"
     (List.exists
        (function
-         | Launch (_, entry) -> entry | Copy _ | Fill _ | Words -> false)
+         | Launch (_, entry) -> entry | Copy _ | C_call _ | Words -> false)
        c.parts);
   let views =
     let side = function View v -> [ v ] | Slot _ -> [] in
     List.concat_map
       (function
-        | Copy (s, d) -> side s @ side d | Fill _ | Launch _ | Words -> [])
+        | Copy (s, d) -> side s @ side d | C_call _ | Launch _ | Words -> [])
       c.parts
     @ List.map fst c.fixed
   in
@@ -478,10 +478,10 @@ let order_law c =
     ~msg:"each part's queue and after" expected (P.layout p);
   ignore (Sys.opaque_identity allocs)
 
-(* A copy on the copy engine after a fill, which drawn cases give in about one
-   in 40: a fill of no slot, then a copy that shares no memory with it, so on
-   the copy engine, then a copy after both, which writes the fixed memory the
-   fill reads. *)
+(* A copy on the copy engine after a C call, which drawn cases give in about one
+   in 40: a C call of no slot, then a copy that shares no memory with it, so on
+   the copy engine, then a copy after both, which writes the fixed memory the C
+   call reads. *)
 let order_examples =
   let v alloc : view = { alloc; first = 0; length = 8 } in
   [
@@ -490,7 +490,9 @@ let order_examples =
        kinds = [| Unordered; Unordered; Unordered |];
        parts =
          [
-           Fill []; Copy (View (v 0), View (v 1)); Copy (View (v 1), View (v 2));
+           C_call [];
+           Copy (View (v 0), View (v 1));
+           Copy (View (v 1), View (v 2));
          ];
        fixed = [ (v 2, Rig.Read) ];
      }
@@ -499,13 +501,13 @@ let order_examples =
 
 (* Words, whose effect rig cannot see, follow every earlier part; a later part
    follows them by running on their queue or by sharing memory with them.
-   Polled's COMPUTE:0 (queue 0) runs launches, fills and words, COPY:0 (queue 1)
-   is its copy engine: - 0, a copy a -> b: on the copy engine; - 1, words
+   Polled's COMPUTE:0 (queue 0) runs launches, C calls and words, COPY:0 (queue
+   1) is its copy engine: - 0, a copy a -> b: on the copy engine; - 1, words
    reading ws: on COMPUTE:0, the queue of launches, after 0, though they share
-   no memory; - 2, a fill: on COMPUTE:0, after the words by that queue's order;
-   - 3, a copy c -> e: on the copy engine, concurrent with the words; - 4, a
-   copy e -> ws: it follows 3 by e, and the words by ws, so it runs on 3's queue
-   after the words. *)
+   no memory; - 2, a C call: on COMPUTE:0, after the words by that queue's
+   order; - 3, a copy c -> e: on the copy engine, concurrent with the words; -
+   4, a copy e -> ws: it follows 3 by e, and the words by ws, so it runs on 3's
+   queue after the words. *)
 let test_words_order () =
   let d, p = P.open_ (fresh "words-order") in
   let ws = B.create Rig.host page_bytes in
@@ -516,7 +518,7 @@ let test_words_order () =
     [|
       copy a b;
       Sub.words ws;
-      Sub.fill Support.noop ~params:0;
+      Sub.c_call Support.noop ~params:0;
       copy c e;
       copy e (on d ws);
     |]
@@ -882,7 +884,7 @@ let test_unordered_keeps () =
 let[@inline never] [@local never] dropped_bump d use =
   let b = B.create d page_bytes in
   Support.store (Support.Reader.host b) 0;
-  let bump = Sub.fill ~refs:[| use 0 ~at:0 |] Support.bump ~params:8 in
+  let bump = Sub.c_call ~refs:[| use 0 ~at:0 |] Support.bump ~params:8 in
   submit (Sub.make d [| bump |]) ~buffers:[| b |] ~args:one
 
 let test_cached_unordered_host () =
@@ -906,7 +908,7 @@ let test_cached_unordered_foreign (name, access) =
   equal ~msg:"the earlier work is pending" int 1 (P.queued pa);
   let b = B.create a page_bytes in
   let poke =
-    Sub.fill ~refs:[| Sub.unordered 0 ~at:0 |] Support.poke ~params:16
+    Sub.c_call ~refs:[| Sub.unordered 0 ~at:0 |] Support.poke ~params:16
   in
   let s = Sub.make d [| poke |] in
   let params = Bytes.make 16 '\000' in

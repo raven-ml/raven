@@ -103,14 +103,14 @@ module Edge : sig
 
   val raw :
     queue:int ->
-    ?work:[ `None | `Words of int | `Fill | `Copy of int ] ->
+    ?work:[ `None | `Words of int | `C_call | `Copy of int ] ->
     ?after:int array ->
     unit ->
     part
   (** [raw ~queue ~work ~after ()] is a part on the queue of index [queue] whose
       work is [work] (defaults to [`None], a part of no kind): [n] zero words, a
-      fill with a null function, or a copy of [n] bytes between address [0] and
-      itself. It is a part a device may refuse. *)
+      C call with a null function, or a copy of [n] bytes between address [0]
+      and itself. It is a part a device may refuse. *)
 
   val room : Rig_amd.t -> part array -> [ `Fits | `Later | `Never | `Grow ]
   (** [room g ps] is what [g]'s room entry answers for [ps]. A [`Grow]

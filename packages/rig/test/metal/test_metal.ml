@@ -192,9 +192,9 @@ let second () =
 
 let pipeline t f = (found (S.entry t.fill f)).code
 
-let submit t fills =
+let submit t c_calls =
   let s, buffers, args =
-    Rig_gpu_support.prepare t.d (Array.to_list (Array.map S.part fills))
+    Rig_gpu_support.prepare t.d (Array.to_list (Array.map S.part c_calls))
   in
   Rig.submit s ~buffers ~args
 
@@ -240,11 +240,12 @@ let prefix_completion parts =
   and args = alloc t (n * 4 * args_bytes) in
   let first = Rig.submitted t.d + 1 in
   cover "an empty submission" (List.mem [] parts);
-  cover "a submission of several fills"
+  cover "a submission of several C calls"
     (List.exists (fun p -> List.length p > 1) parts);
-  cover "a fill that splits" (List.exists (List.exists (fun k -> k > 0)) parts);
+  cover "a C call that splits"
+    (List.exists (List.exists (fun k -> k > 0)) parts);
   let c s p = (16 * s) + p + 1 in
-  let fills s ps =
+  let c_calls s ps =
     List.mapi
       (fun p k ->
         let at = ((4 * s) + p) * args_bytes in
@@ -255,7 +256,7 @@ let prefix_completion parts =
       ps
     |> Array.of_list
   in
-  List.iteri (fun s ps -> ignore (submit t (fills s ps))) parts;
+  List.iteri (fun s ps -> ignore (submit t (c_calls s ps))) parts;
   let complete w =
     List.iteri
       (fun s ps ->
@@ -326,7 +327,7 @@ let fresh_allocation () =
   equal bool true (filled out ~c:9 256);
   List.iter (Rig_metal.free t.g) [ out; args ]
 
-let several_fills () =
+let several_c_calls () =
   let t = dev () in
   let out = alloc t 1024 and args = alloc t (2 * args_bytes) in
   let first = fill_dispatch t ~args ~at:0 ~out:(gpu out) ~c:1 1 in
@@ -337,11 +338,11 @@ let several_fills () =
   equal int 4 (H.get32 (host out));
   List.iter (Rig_metal.free t.g) [ out; args ]
 
-(* A submission's fills, after one that writes [3i + c] at each word of a
+(* A submission's C calls, after one that writes [3i + c] at each word of a
    region: [`Direct k] bumps every byte of the region and splits [k] times,
    bumping again after each split; [`Icb n] runs an indirect command buffer of
    [n] bumps. Each bump of the region dispatches 1,024 threadgroups. *)
-let gen_fills =
+let gen_c_calls =
   Gen.list ~size:(Gen.int_range 1 6)
     (Gen.one_of
        [
@@ -349,7 +350,7 @@ let gen_fills =
          Gen.map (fun n -> `Icb n) (Gen.int_range 1 3);
        ])
 
-let bumps_counted fills =
+let bumps_counted c_calls =
   let t = dev () in
   let words = 65536 and c = 7 in
   let bytes = 4 * words in
@@ -367,7 +368,7 @@ let bumps_counted fills =
          ~groups:(bytes / 256, 1, 1)
          ~threads:(256, 1, 1) bump)
   in
-  let fill = function
+  let c_call = function
     | `Direct k ->
         let f =
           S.dispatch ~pipeline:bump ~offset:args_bytes args
@@ -383,18 +384,18 @@ let bumps_counted fills =
     | a :: (b :: _ as rest) -> (a, b) :: pairs rest
     | _ -> []
   in
-  let follows p q = List.exists (fun (a, b) -> p a && q b) (pairs fills) in
+  let follows p q = List.exists (fun (a, b) -> p a && q b) (pairs c_calls) in
   let direct = function `Direct _ -> true | `Icb _ -> false in
-  let icb_fill f = not (direct f) in
+  let icb_c_call f = not (direct f) in
   let splits = function `Direct k -> k > 0 | `Icb _ -> false in
-  cover "an icb fill after a direct fill" (follows direct icb_fill);
-  cover "a direct fill after an icb fill" (follows icb_fill direct);
-  cover "a fill after one that splits" (follows splits (fun _ -> true));
-  wait t (submit t (Array.of_list (seed :: List.map fill fills)));
+  cover "an icb C call after a direct C call" (follows direct icb_c_call);
+  cover "a direct C call after an icb C call" (follows icb_c_call direct);
+  cover "a C call after one that splits" (follows splits (fun _ -> true));
+  wait t (submit t (Array.of_list (seed :: List.map c_call c_calls)));
   let k =
     List.fold_left
       (fun k -> function `Direct s -> k + s + 1 | `Icb n -> k + n)
-      0 fills
+      0 c_calls
   in
   let byte w i = (((w lsr (8 * i)) + k) land 255) lsl (8 * i) in
   for i = 0 to words - 1 do
@@ -446,13 +447,13 @@ let released_buffer () =
 
 (* rig stops a lost device only at its close: until then the driver's sleep
    raises the failure it kept, and from then on it refuses. *)
-let failing_fill () =
+let failing_c_call () =
   S.with_ @@ fun s ->
   let t = dev_of s in
   let out = alloc t 256 and args = alloc t args_bytes in
   let ok = fill_dispatch t ~args ~at:0 ~out:(gpu out) ~c:2 64 in
   let reached = Rig.Point.value (submit t [| ok |]) in
-  let why = "running a fill: it returned 7" in
+  let why = "running a C call: it returned 7" in
   raises_match
     (function Rig.Lost (_, w) -> String.equal w why | _ -> false)
     (fun () -> submit t [| ok; S.failing 7 |]);
@@ -469,9 +470,9 @@ let await_runs n =
     (fun () -> strf "%d run states live, not %d" (Rig_metal.runs ()) n)
     (fun () -> Rig_metal.runs () = n)
 
-(* A failed fill drops its command buffer uncommitted, which Metal frees:
-   the device's run state lives until its close stops it. [S.with_] closed
-   the other devices. *)
+(* A failed C call drops its command buffer uncommitted, which Metal frees: the
+   device's run state lives until its close stops it. [S.with_] closed the other
+   devices. *)
 let dropped_buffer () =
   S.with_ @@ fun s ->
   let t = dev_of s in
@@ -479,7 +480,7 @@ let dropped_buffer () =
   raises_match
     (function Rig.Lost _ -> true | _ -> false)
     (fun () -> submit t [| S.failing 7 |]);
-  equal int ~msg:"run states after the failed fill" 1 (Rig_metal.runs ());
+  equal int ~msg:"run states after the failed C call" 1 (Rig_metal.runs ());
   S.close s;
   equal int ~msg:"run states after the close" 0 (Rig_metal.runs ())
 
@@ -523,27 +524,27 @@ let work =
         "a signaled value's submissions and every earlier one are written"
         (Gen.list ~size:(Gen.int_range 1 50) gen_submission)
         prefix_completion;
-      test "fills of a submission run in order" several_fills;
+      test "C calls of a submission run in order" several_c_calls;
       prop ~count:50
-        "every bump of every fill is counted, across indirect command buffers \
-         and splits"
-        gen_fills bumps_counted;
+        "every bump of every C call is counted, across indirect command \
+         buffers and splits"
+        gen_c_calls bumps_counted;
       test "a kernel writes an allocation in the submission after it"
         fresh_allocation;
       cases "times"
         ~id:(strf "a split's times lie in the work's span (%d splits)")
         [ 1; 5; 64 ] times_between;
-      test "a fill splitting more often than the queue holds completes"
+      test "a C call splitting more often than the queue holds completes"
         many_splits;
       test "a submission's command buffer is released once it completed"
         released_buffer;
       test
-        "a failed fill loses the device with its reason, and stop brings the \
+        "a failed C call loses the device with its reason, and stop brings the \
          word to its value"
-        failing_fill;
+        failing_c_call;
       test
-        "a failed fill's dropped command buffer leaves the device's run state \
-         to its stop"
+        "a failed C call's dropped command buffer leaves the device's run \
+         state to its stop"
         dropped_buffer;
     ]
 
@@ -652,8 +653,9 @@ let gated t f =
 (* A command buffer in flight when a loss stops the device completes and writes
    its memory, and the word reaches the last value: the buffer keeps the
    device's run state, with the command queue the stop releases, until it ends.
-   The buffer holds its fill behind a gate, which opens once the close returned,
-   so it is in flight at the stop. [S.with_] closed the other devices. *)
+   The buffer holds its C call behind a gate, which opens once the close
+   returned, so it is in flight at the stop. [S.with_] closed the other
+   devices. *)
 let stop_in_flight () =
   S.with_ @@ fun s ->
   let t = dev_of s in
@@ -673,7 +675,7 @@ let stop_in_flight () =
   Rig_metal.open_gate g;
   await_word t.d (Rig.submitted t.d);
   await_runs 0;
-  equal ~msg:"the held fill's write" int 7 (H.get32 page);
+  equal ~msg:"the held C call's write" int 7 (H.get32 page);
   List.iter (Rig_metal.free t.g) [ out; args ]
 
 (* A loss that finds work waiting in the open command buffer drops it, and the
@@ -740,11 +742,11 @@ let spinning t rounds =
   let f = S.dispatch ~pipeline:(pipeline t "spin") args ~groups:1 ~threads:1 in
   (f, [ out; args ])
 
-(* The GPU time of [fills] submitted as one timed value on [t]: its command
+(* The GPU time of [c_calls] submitted as one timed value on [t]: its command
    buffer's [GPUEndTime] less its [GPUStartTime]. *)
-let timed t fills =
+let timed t c_calls =
   let s, buffers, args =
-    Rig_gpu_support.prepare t.d (Array.to_list (Array.map S.part fills))
+    Rig_gpu_support.prepare t.d (Array.to_list (Array.map S.part c_calls))
   in
   let timer = Rig.Timer.make 1 in
   ignore (Rig.Timer.submit timer 0 s ~buffers ~args : Rig.Point.t);
@@ -1173,7 +1175,7 @@ let icbs =
       test "refuses a pipeline no loaded image gave" foreign_pipelines;
       test "refuses a buffer that is no live region of the device"
         foreign_buffers;
-      test "a prepared fill keeps its indirect command buffer" prepared_icb;
+      test "a prepared C call keeps its indirect command buffer" prepared_icb;
       test "an icb's buffer and commands live until it is unreachable"
         released_objects;
       test "a stopped device's icb releases its buffer, commands and pipelines"
@@ -1224,7 +1226,7 @@ let contents b =
 (* Launches
 
    What Metal adds to the launch laws of the conformance suite: threadgroup
-   memory, launches beside fills in one encoder, the most parameter bytes, and
+   memory, launches beside C calls in one encoder, the most parameter bytes, and
    the limits the room refuses. Kernels of the fixture [launch] run as parts
    through rig, and each case compares what they wrote with the host's own
    computation of the kernel (launch.metal). *)
@@ -1321,10 +1323,10 @@ let shared_law grid =
     (Array.init n (fun i -> 7 + (((i mod per) + 1) mod per)))
     (words out)
 
-(* A chain of parts that each add 1 to one word: launches of [step], fills that
-   dispatch the fixture [fill]'s [step] directly, and fills that run it from an
-   indirect command buffer. The count holds only if each part runs after the one
-   before, whatever state the part before left in the encoder. *)
+(* A chain of parts that each add 1 to one word: launches of [step], C calls
+   that dispatch the fixture [fill]'s [step] directly, and C calls that run it
+   from an indirect command buffer. The count holds only if each part runs after
+   the one before, whatever state the part before left in the encoder. *)
 let gen_chain =
   Gen.list ~size:(Gen.int_range 1 12) (Gen.of_list [ `Launch; `Direct; `Icb ])
 
@@ -1350,9 +1352,9 @@ let chained parts =
   let pairs =
     List.combine (List.rev (List.tl (List.rev parts))) (List.tl parts)
   in
-  cover "a launch after a fill"
+  cover "a launch after a C call"
     (List.exists (fun (p, q) -> p <> `Launch && q = `Launch) pairs);
-  cover "a fill after a launch"
+  cover "a C call after a launch"
     (List.exists (fun (p, q) -> p = `Launch && q <> `Launch) pairs);
   let part = function
     | `Launch -> launch_part
@@ -1831,7 +1833,7 @@ let launches =
       prop ~count:50 "a launch's threadgroup memory holds a word per thread"
         gen_grid shared_law;
       prop ~count:50
-        "launches and fills of one submission each run after the part before"
+        "launches and C calls of one submission each run after the part before"
         gen_chain chained;
       test "a launch of no parameters runs" no_params;
       test "a launch reads 4,096 bytes of parameters, a ref in the last 8"
@@ -2329,7 +2331,7 @@ let unloaded_releases () =
   List.iteri
     (fun k w -> equal bool ~msg:(strf "image %d" k) false (S.alive w))
     weaks;
-  several_fills ()
+  several_c_calls ()
 
 (* An entry's parameters are the bytes of the struct its function reads as
    buffer 0, trailing padding included; [Some 0] with no buffer 0, and [None]

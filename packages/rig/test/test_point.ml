@@ -168,7 +168,7 @@ let test_reached_commits () =
    submit is still blocked, and nothing ran the queue. *)
 let test_reached_beside_blocked () =
   let d, p = P.open_ ~lag ~capacity:1 ~may_block:true (fresh "blocked") in
-  let one = Sub.make d [| Sub.fill Support.noop ~params:0 |] in
+  let one = Sub.make d [| Sub.c_call Support.noop ~params:0 |] in
   let submit_one () = Rig.submit one ~buffers:[||] ~args:(Support.zeros 1) in
   let first = submit_one () in
   let t = Thread.create (fun () -> ignore (submit_one ())) () in

@@ -56,8 +56,8 @@ let stages () =
 let functions d =
   require_ok ~pp:Format.pp_print_string (Rig.Image.load d "functions")
 
-(* The values a submit here passes each launch and fill: one group of one
-   thread, and parameters that read 0. A fill reads only the parameters. *)
+(* The values a submit here passes each launch and C call: one group of one
+   thread, and parameters that read 0. A C call reads only the parameters. *)
 let one =
   {
     Sub.groups = (1, 1, 1);
@@ -66,13 +66,13 @@ let one =
     params = Bytes.empty;
   }
 
-(* Parts, each with its values, for a launch or a fill. *)
+(* Parts, each with its values, for a launch or a C call. *)
 let launch ?refs ?(params = 0) image kernel =
   ( Sub.launch ?refs (require_some (Rig.Image.resolve image kernel)) ~params,
     Some one )
 
 let bump =
-  (Sub.fill ~refs:[| Sub.write 0 ~at:0 |] Support.bump ~params:8, Some one)
+  (Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] Support.bump ~params:8, Some one)
 
 (* Submits [parts] on [d] with their values. *)
 let submit_parts ?(buffers = [||]) d parts =
@@ -81,8 +81,8 @@ let submit_parts ?(buffers = [||]) d parts =
   let args = Array.of_list (List.filter_map snd (Array.to_list parts)) in
   Rig.submit s ~buffers ~args
 
-(* A timed fill of a host buffer on [d], waited for. *)
-let fill d =
+(* A timed C call of a host buffer on [d], waited for. *)
+let c_call d =
   Rig.Point.wait
     (submit_parts ~buffers:[| B.create Rig.host B.paged_from |] d [| bump |])
 
@@ -188,10 +188,10 @@ let test_submit_profiles () =
   let d, _ = P.open_ "profile:device-profiles" in
   let (), outer =
     Prof.take (fun () ->
-        let (), inner = Prof.take (fun () -> fill d) in
-        equal ~msg:"inner" (list string) [ "fills" ] (work_names d inner))
+        let (), inner = Prof.take (fun () -> c_call d) in
+        equal ~msg:"inner" (list string) [ "c_calls" ] (work_names d inner))
   in
-  equal ~msg:"outer" (list string) [ "fills" ] (work_names d outer)
+  equal ~msg:"outer" (list string) [ "c_calls" ] (work_names d outer)
 
 (* A host copy that waits for a device's write while another domain starts a
    profile is in the profile around the copy, and not in the later one. *)
@@ -226,7 +226,7 @@ let borrowed d n =
 let copy_parts =
   Sub.[| copy ~src:(Slot 0) ~dst:(Slot 1); copy ~src:(Slot 2) ~dst:(Slot 3) |]
 
-(* A timed fill and a submission of copy parts, both asked before the profile
+(* A timed C call and a submission of copy parts, both asked before the profile
    and waited for inside it. *)
 let test_asked_before () =
   let d, _ = P.open_ "profile:asked-before" in
@@ -290,17 +290,17 @@ let test_work () =
       at_most ~msg:"the stop" int ~than:after stop
   | spans -> failf "%d spans of the device" (List.length spans)
 
-(* Parts of no launch: a fill, a copy between slots 1 and 2, and words. *)
+(* Parts of no launch: a C call, a copy between slots 1 and 2, and words. *)
 let kinds =
   [
-    ("fills", [ `Fill; `Copy ]);
-    ("copies", [ `Copy; `Fill ]);
-    ("words", [ `Words; `Fill; `Copy ]);
+    ("c_calls", [ `C_call; `Copy ]);
+    ("copies", [ `Copy; `C_call ]);
+    ("words", [ `Words; `C_call; `Copy ]);
   ]
 
 let test_kind (kind, parts) =
   let part = function
-    | `Fill -> bump
+    | `C_call -> bump
     | `Copy -> (Sub.copy ~src:(Slot 1) ~dst:(Slot 2), None)
     | `Words -> (Sub.words (B.create Rig.host 8), None)
   in
@@ -357,7 +357,7 @@ let unrecorded =
     ( "of a driver that cannot time its work",
       fun () ->
         let d, _ = P.open_ ~timed:false "profile:none-untimed" in
-        (d, fun () -> fill d) );
+        (d, fun () -> c_call d) );
   ]
 
 let test_unrecorded (_, make) =
@@ -391,10 +391,10 @@ let test_far () =
 
 let test_software_work () =
   let d = software "profile:software" in
-  let (), events = Prof.take (fun () -> fill d) in
+  let (), events = Prof.take (fun () -> c_call d) in
   equal
     (list (pair string string))
-    [ ("COMPUTE:0", "fills") ]
+    [ ("COMPUTE:0", "c_calls") ]
     (List.map (fun (lane, name, _, _) -> (lane, name)) (device_spans d events))
 
 (* Span *)
@@ -732,11 +732,11 @@ let test_failed_recipient () =
                 ignore (submit_parts ~buffers:[| arg |] d [| bump |]);
                 raise Exit)))
   in
-  equal (list string) [ "fills" ] (named events);
+  equal (list string) [ "c_calls" ] (named events);
   let (), events =
     Prof.take (fun () -> ignore (submit_parts ~buffers:[| arg |] d [| bump |]))
   in
-  equal ~msg:"a later profile" (list string) [ "fills" ] (named events)
+  equal ~msg:"a later profile" (list string) [ "c_calls" ] (named events)
 
 (* The device's settles wait at a gate, which opens once [take] returned, or
    once the wait returned and a settle waits: a wait that read the work's times
@@ -769,7 +769,7 @@ let test_reached_elsewhere () =
   P.open_settle p;
   let waiter, events = Domain.join taker in
   Domain.join waiter;
-  equal (list string) [ "fills" ] (named events)
+  equal (list string) [ "c_calls" ] (named events)
 
 (* A submit that another domain makes while [take] waits for its own work adds
    nothing to the profile, and [take] does not wait for it. *)
@@ -787,9 +787,9 @@ let test_reads_its_own () =
   let _, events = Domain.join taker in
   ignore (P.run p);
   Rig.Point.wait later;
-  equal (list string) [ "fills" ] (named events)
+  equal (list string) [ "c_calls" ] (named events)
 
-(* The device is lost by a failed submit, after a timed fill whose events the
+(* The device is lost by a failed submit, after a timed C call whose events the
    take has yet to read, on the domain [on] runs the two on. *)
 let asking =
   [
@@ -831,7 +831,7 @@ let test_closed () =
         ignore (submit_parts ~buffers:[| arg |] d [| bump |]);
         Rig.close d)
   in
-  equal ~msg:"the closed device's work" (list string) [ "fills"; "fills" ]
+  equal ~msg:"the closed device's work" (list string) [ "c_calls"; "c_calls" ]
     (work_names d events);
   equal ~msg:"its loss" (option string) (Some "closed") (Rig.lost d)
 
@@ -852,7 +852,7 @@ let test_close_interrupted () =
             equal ~msg:"the close" string "Sys.Break"
               (broke (fun () -> Rig.close d))))
   in
-  equal ~msg:"the device's work" (list string) [ "fills"; "fills" ]
+  equal ~msg:"the device's work" (list string) [ "c_calls"; "c_calls" ]
     (work_names d events);
   equal ~msg:"its loss" (option string) None (Rig.lost d)
 
@@ -894,7 +894,7 @@ let test_close_reads (_, fails) =
       Atomic.get taken || Rig.profile_waits () > 0);
   P.open_settle p;
   Domain.join closer;
-  equal string (if fails then "Lost" else "fills") (Domain.join taker)
+  equal string (if fails then "Lost" else "c_calls") (Domain.join taker)
 
 (* The device's next timed submit, once the device ran the dropped work, takes
    no time record before rig settled the value it timed last. *)
@@ -918,7 +918,7 @@ let test_break_in_take () =
         pt)
   in
   equal ~msg:"breaches" (list string) [] (List.drop seen (P.violations ()));
-  equal (list string) [ "fills" ] (named events)
+  equal (list string) [ "c_calls" ] (named events)
 
 (* The device may still write the dropped work's time record: a later timed
    submit's times land elsewhere, and its work lies within its profile. *)
@@ -961,7 +961,7 @@ let test_settled_before_reuse () =
           raise Exit));
   ignore (P.run p);
   let (), events = Prof.take (fun () -> Rig.Point.wait (timed ())) in
-  equal (list string) [ "fills" ] (named events);
+  equal (list string) [ "c_calls" ] (named events);
   equal ~msg:"breaches" (list string) [] (List.drop seen (P.violations ()))
 
 (* Counters *)

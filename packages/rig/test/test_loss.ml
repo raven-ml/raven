@@ -16,10 +16,10 @@ let empty d = Sub.make d [||]
 
 let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 
-(* A submission of one fill that uses a slot per element of [uses]. *)
+(* A submission of one C call that uses a slot per element of [uses]. *)
 let touching uses d = Sub.make d [| Support.touching uses |]
 let borrow d b = require_some ~msg:"a borrow" (B.borrow d b)
 let lost d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false
@@ -231,7 +231,7 @@ let used_by_lost name uses =
   lose d p;
   (d, e, h, on_e)
 
-(* A submit on [e] of one fill that uses [on_e] as [use] says, waited for. *)
+(* A submit on [e] of one C call that uses [on_e] as [use] says, waited for. *)
 let run_on e use on_e =
   Rig.Point.wait (submit ~args:one (touching [| use |] e) ~buffers:[| on_e |])
 

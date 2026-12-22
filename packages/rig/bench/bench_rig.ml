@@ -39,13 +39,13 @@ let drained t =
 
 let words d n = Array.init n (fun _ -> B.create d 8)
 
-(* One queue part, with no work beyond the fill call: with [uses], a ref to each
-   slot by that kind, which the fill does not read; with [fixed], that memory
+(* One queue part, with no work beyond the C call: with [uses], a ref to each
+   slot by that kind, which the C call does not read; with [fixed], that memory
    used. *)
 let costing_sub ?(uses = [||]) ?fixed d =
   Sub.make ?fixed d [| Support.touching uses |]
 
-(* A fill's values: no parameter bytes, which read 0. *)
+(* A C call's values: no parameter bytes, which read 0. *)
 let none =
   Sub.
     {
@@ -242,7 +242,7 @@ let pool_contended () =
   (t, s, values (), [| B.create t.d 8 |], stop, rival)
 
 (* A submission of 4096 parts on two queues: copies between views of 16
-   allocations and fills that read one slot and write another, every part
+   allocations and C calls that read one slot and write another, every part
    reading 4 fixed buffers. Making it places and orders each part. *)
 let many = 4096
 
@@ -256,7 +256,7 @@ let making () =
     if k mod 2 = 0 then
       Sub.(copy ~src:(Buffer (view k)) ~dst:(Buffer (view (k + 1))))
     else
-      Sub.fill
+      Sub.c_call
         ~refs:[| Sub.read (k mod 8) ~at:0; Sub.write ((k + 3) mod 8) ~at:8 |]
         Support.noop ~params:16
   in
@@ -340,7 +340,7 @@ let replaying () =
         (Array.init slots (fun k -> Sub.read k ~at:(16 + (8 * k))))
     in
     let bytes = 16 + (8 * slots) in
-    let part = Sub.fill ~refs Support.poke ~params:bytes in
+    let part = Sub.c_call ~refs Support.poke ~params:bytes in
     let s = Sub.make t.d [| part |] in
     let args = [| { none with Sub.params = Bytes.make bytes '\000' } |] in
     let buffers = Array.append params [| B.create t.d 8 |] in

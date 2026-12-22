@@ -10,43 +10,40 @@
     [cuLaunchKernel] and a copy with [cuMemcpyAsync]. It takes a timestamp
     with [cuLaunchHostFunc].
 
-    Compiled code reaches the device's driver in two ways. The record {!t}
-    finds the CUDA library's functions. A {e fill} is a C function of the
-    compiled code that the driver's [submit] calls to enqueue the code's
-    work.
+    Compiled code reaches the device's driver in two ways. The record {!t} finds
+    the CUDA library's functions. A {e C call} is a part of a submission whose C
+    function, the compiled code's, the driver's [submit] calls to enqueue the
+    code's work.
 
     This library holds only that agreement. The driver makes the record when
     it opens the device and declares it ({!declare}), compiled code finds it
     under {!key}, and neither links the other. *)
 
-(** {1:fills Fills}
+(** {1:c_calls C calls}
 
-    A fill is work for one of the device's queues given as a C function,
-    [int fill(void *queue, void *arg, uint64_t v)]. The driver calls it with:
+    A C call is work for one of the device's queues given as a C function,
+    [int f(void *queue, void *arg, uint64_t v)]. The driver calls [f] with:
     - [queue], the queue's stream ([CUstream]), with the device's context
       current on the calling thread;
     - [arg], the argument the work was given;
     - [v], the value the work completes on the device's timeline.
 
-    A fill must enqueue on [queue] only. It may call [cuLaunchKernel],
-    [cuMemcpyAsync] and [cuLaunchHostFunc] on [queue], any number of times.
-    Each call may block until the device's earlier work frees room in the
-    stream. A fill must not wait for work ([cuStreamSynchronize],
-    [cuEventSynchronize], [cuCtxSynchronize]) or change the current
-    context. The driver orders the fill's work after
-    earlier work and signals [v], so a fill does neither.
+    [f] must enqueue on [queue] only. It may call [cuLaunchKernel],
+    [cuMemcpyAsync] and [cuLaunchHostFunc] on [queue], any number of times. Each
+    call may block until the device's earlier work frees room in the stream. [f]
+    must not wait for work ([cuStreamSynchronize], [cuEventSynchronize],
+    [cuCtxSynchronize]) or change the current context. The driver orders [f]'s
+    work after earlier work and signals [v], so [f] does neither.
 
-    A host function that a fill enqueues runs on a thread of the CUDA
-    library. It must call no CUDA function, and must take no lock that a
-    fill, or the code that calls the device's driver, may hold while a CUDA
-    call blocks.
+    A host function that [f] enqueues runs on a thread of the CUDA library. It
+    must call no CUDA function, and must take no lock that [f], or the code that
+    calls the device's driver, may hold while a CUDA call blocks.
 
-    A fill must stop at the first call that fails and return that call's
-    [CUresult], and return [0] ([CUDA_SUCCESS]) once every call has
-    succeeded. A call can fail because of earlier work on the device, which
-    CUDA reports at a later call. The driver loses the device on any failure,
-    whether the fill returned it or its work failed after the fill
-    returned. *)
+    [f] must stop at the first call that fails and return that call's
+    [CUresult], and return [0] ([CUDA_SUCCESS]) once every call has succeeded. A
+    call can fail because of earlier work on the device, which CUDA reports at a
+    later call. The driver loses the device on any failure, whether [f] returned
+    it or its work failed after [f] returned. *)
 
 (** {1:record The record} *)
 

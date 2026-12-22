@@ -3,9 +3,9 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Fills, as compiled code would write them, CUDA's own view of host
+/* C calls, as compiled code would write them, CUDA's own view of host
    memory, and the device's C submit. CUDA's functions are those the
-   device's capability finds, bound once. A fill's argument is a bigarray's
+   device's capability finds, bound once. A C call's argument is a bigarray's
    C memory. Every stub holds the runtime: none blocks. */
 
 #define _POSIX_C_SOURCE 200809L
@@ -266,11 +266,11 @@ value rig_cuda_test_set_context_flags(value v_flags) {
   return Val_unit;
 }
 
-/* Fills */
+/* C calls */
 
 #define Arg_val(v) Caml_ba_data_val(v)
 
-/* [n] zeroed bytes of C memory as a bigarray, the argument of a fill: the
+/* [n] zeroed bytes of C memory as a bigarray, the argument of a C call: the
    suite hands it to rig as a host buffer. */
 static value arg(size_t n) {
   value v = caml_ba_alloc_dims(CAML_BA_UINT8 | CAML_BA_C_LAYOUT, 1, NULL,
@@ -303,7 +303,7 @@ value rig_cuda_test_data(value array) {
   return Val_long((intnat)Caml_ba_data_val(array));
 }
 
-/* A fill that returns [code]. */
+/* A C call that returns [code]. */
 struct failing {
   int code;
 };
@@ -319,12 +319,13 @@ value rig_cuda_test_failing(value v_code) {
   return v;
 }
 
-value rig_cuda_test_failing_fill(value unit) {
+value rig_cuda_test_failing_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)failing);
 }
 
-/* A fill that records the current context at the address its argument holds. */
+/* A C call that records the current context at the address its argument
+   holds. */
 struct context {
   CUcontext seen;
 };
@@ -343,7 +344,7 @@ value rig_cuda_test_context(value unit) {
   CAMLreturn(state(sizeof(struct context)));
 }
 
-value rig_cuda_test_context_fill(value unit) {
+value rig_cuda_test_context_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)context);
 }
@@ -352,7 +353,7 @@ value rig_cuda_test_seen(value v_arg) {
   return caml_copy_nativeint((intnat)((struct context *)Arg_val(v_arg))->seen);
 }
 
-/* A fill that runs a kernel, as rig_cuda_test_stall does, on its queue. */
+/* A C call that runs a kernel, as rig_cuda_test_stall does, on its queue. */
 struct spinning {
   uint64_t spin, flag, ns;
 };
@@ -374,14 +375,14 @@ value rig_cuda_test_spinning(value v_spin, value v_flag, value v_ns) {
   return v;
 }
 
-value rig_cuda_test_spinning_fill(value unit) {
+value rig_cuda_test_spinning_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)spinning);
 }
 
 /* The C entry */
 
-/* What the C submit of the device [v_self] answers for the fills [v_parts],
+/* What the C submit of the device [v_self] answers for the C calls [v_parts],
    each [(queue, fn, params)], as the value [v_v] with no waits: [None], or
    [Some why] for RIG_FAILED. */
 value rig_cuda_test_submit(value v_self, value v_v, value v_parts) {
@@ -405,10 +406,11 @@ value rig_cuda_test_submit(value v_self, value v_v, value v_parts) {
     value k = Field(v_parts, i), v_params = Field(k, 2);
     size_t params = caml_string_length(v_params);
     p[i].queue = Int_val(Field(k, 0));
-    p[i].kind = RIG_FILL;
-    p[i].fill.fn = (int (*)(void *, void *, uint64_t))Nativeint_val(Field(k, 1));
-    p[i].fill.args.block = (uint32_t)at;
-    p[i].fill.args.params = (uint32_t)params;
+    p[i].kind = RIG_C_CALL;
+    p[i].c_call.fn =
+        (int (*)(void *, void *, uint64_t))Nativeint_val(Field(k, 1));
+    p[i].c_call.args.block = (uint32_t)at;
+    p[i].c_call.args.params = (uint32_t)params;
     memcpy(args + at + sizeof(struct rig_block), String_val(v_params), params);
     at += rig_block_bytes(params);
   }

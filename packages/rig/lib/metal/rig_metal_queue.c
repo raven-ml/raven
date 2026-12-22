@@ -6,7 +6,7 @@
 /* Submitting to a device: everything that runs without the OCaml runtime,
    on macOS only.
 
-   A submission runs its parts, fills and launches, in order in one serial
+   A submission runs its parts, C calls and launches, in order in one serial
    compute encoder per command buffer, which waits for the device's fence
    and updates it, so each command buffer runs after the ones before. The
    parts of a command buffer share its encoder: on the M1 Max a fence
@@ -231,7 +231,7 @@ static void unlock_open(struct rig_metal_run *r) {
   }
 }
 
-/* Commits the open command buffer and starts another, in which the fill
+/* Commits the open command buffer and starts another, in which the C call
    that split goes on as one part. */
 int rig_metal_split(void *queue, uint64_t *start, uint64_t *end) {
   struct rig_metal_queue *q = queue;
@@ -241,13 +241,13 @@ int rig_metal_split(void *queue, uint64_t *start, uint64_t *end) {
   return begin(q) || open_encoder(q) ? 1 : 0;
 }
 
-/* For rig's tests: the fill Rig_metal.hold, whose argument holds a shared
-   event of the device's GPU. The command buffer waits between two of its
-   encoders until the event's value reaches 1. The next encoder waits for
-   the device's fence, as every encoder does. The completion handler's
+/* For rig's tests: the C call's function Rig_metal.hold, whose argument
+   holds a shared event of the device's GPU. The command buffer waits between
+   two of its encoders until the event's value reaches 1. The next encoder
+   waits for the device's fence, as every encoder does. The completion handler's
    block names the event, so Metal's copy of the block keeps it until Metal
    releases the handler, as begin's hold is kept. */
-int rig_metal_hold_fill(void *queue, void *arg, uint64_t v) {
+int rig_metal_hold_c_call(void *queue, void *arg, uint64_t v) {
   (void)v;
   struct rig_metal_queue *q = queue;
   id<MTLSharedEvent> e;
@@ -285,7 +285,7 @@ static int launch_fits(const struct rig_part *p, const uint8_t *args) {
 static int fits(const struct rig_part *p, const uint8_t *args) {
   if (p->queue != 0) return 0;
   if (p->kind == RIG_LAUNCH) return launch_fits(p, args);
-  return p->kind == RIG_FILL;
+  return p->kind == RIG_C_CALL;
 }
 
 /* The parameter arena
@@ -410,9 +410,9 @@ static void commit_residency(struct rig_metal_run *r) {
 /* Encodes the launch [p], its block in [args], into [q]'s encoder: its
    pipeline, its parameters as buffer 0, each ref's word plus its slot's
    address, its threadgroup memory, and its grid. The parameters lie in the
-   arena, which room made hold them, bound at each launch: a fill may have
-   bound another buffer at index 0. Every state the dispatch reads is set
-   here, as a fill sets its own. */
+   arena, which room made hold them, bound at each launch: a C call may
+   have bound another buffer at index 0. Every state the dispatch reads is
+   set here, as a C call sets its own. */
 static void launch(struct rig_metal_queue *q, const struct rig_part *p,
                    uint8_t *args, const uint64_t *slots) {
   struct rig_metal_run *r = q->r;
@@ -448,7 +448,7 @@ static int worked(const struct rig_metal_run *r) {
 
 /* Runs the parts of [v] in the open command buffer's encoder, opening
    either if none is, and commits the buffer if its work would otherwise wait:
-   whether it did. A fill that returns 0 without an open command buffer broke
+   whether it did. A C call that returns 0 without an open command buffer broke
    its contract after a failed split. With [times], [v]'s work gets command
    buffers of its own, committed at once, so the GPU times of the first's
    start and the last's end are [v]'s. The open mutex is held. */
@@ -471,10 +471,10 @@ static const char *run(struct rig_metal_run *r, uint64_t v,
         launch(q, &parts[i], args, slots);
         continue;
       }
-      int rc = rig_fill(q, &parts[i], args, slots, v);
+      int rc = rig_c_call(q, &parts[i], args, slots, v);
       if (rc == 0 && q->slot >= 0) continue;
       char text[64];
-      snprintf(text, sizeof text, "running a fill: it returned %d", rc);
+      snprintf(text, sizeof text, "running a C call: it returned %d", rc);
       why = fail(q, text);
     }
     if (why == NULL && times != NULL) {

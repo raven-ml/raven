@@ -388,9 +388,9 @@ let enable_peers (g : gpus) i c =
       Array.iteri enable g.first;
       g.first.(i) <- Some c
 
-(* Each stream runs fills and copies, and COMPUTE:0 launches. *)
-let compute = { Rig_edge.name = "COMPUTE:0"; runs = [ Fill; Copy; Launch ] }
-let copy = { Rig_edge.name = "COPY:0"; runs = [ Fill; Copy ] }
+(* Each stream runs C calls and copies, and COMPUTE:0 launches. *)
+let compute = { Rig_edge.name = "COMPUTE:0"; runs = [ C_call; Copy; Launch ] }
+let copy = { Rig_edge.name = "COPY:0"; runs = [ C_call; Copy ] }
 
 let open_ ~word i =
   guarded "Rig_cuda.gpu" @@ fun () ->

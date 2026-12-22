@@ -235,7 +235,7 @@ module Edge = struct
     | q -> invalid_arg ("Rig_amd_support.Edge: queue " ^ q)
 
   let rig_words = 1
-  let rig_fill = 2
+  let rig_c_call = 2
   let rig_copy = 3
   let rig_launch = 4
 
@@ -314,7 +314,7 @@ module Edge = struct
     match work with
     | `None -> make ~queue ~kind:0 ~after [||]
     | `Words n -> make ~queue ~kind:rig_words ~after (Array.make n 0)
-    | `Fill -> make ~queue ~kind:rig_fill ~after [||]
+    | `C_call -> make ~queue ~kind:rig_c_call ~after [||]
     | `Copy n -> make ~queue ~kind:rig_copy ~after ~copy:n [||]
 
   external room_c : nativeint -> int array array -> string -> int

@@ -280,12 +280,12 @@ module Driver = struct
   let capability_key : unit Type.Id.t = Type.Id.make ()
   let entry_scratch = 1 lsl 16
 
-  (* Its queues run fills and, with copies, copies; its compute queue also runs
-     launches and words. The facts are one call, which goes on whether or not
-     it refuses. *)
+  (* Its queues run C calls and, with copies, copies; its compute queue also
+     runs launches and words. The facts are one call, which goes on whether or
+     not it refuses. *)
   let facts d =
     ignore (step d : bool);
-    let runs = Rig_edge.(if d.copies then [ Fill; Copy ] else [ Fill ]) in
+    let runs = Rig_edge.(if d.copies then [ C_call; Copy ] else [ C_call ]) in
     let compute =
       { Rig_edge.name = "COMPUTE:0"; runs = Launch :: Words :: runs }
     in
@@ -1395,4 +1395,4 @@ let fixing d uses =
 
 let touching uses =
   let refs = Array.mapi (fun i r -> r i ~at:(8 * i)) uses in
-  Rig.Submission.fill ~refs noop ~params:(8 * Array.length uses)
+  Rig.Submission.c_call ~refs noop ~params:(8 * Array.length uses)

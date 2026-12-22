@@ -5,10 +5,10 @@
 
 (** The Mac's GPU, driven through Apple's Metal framework.
 
-    Each device of this library owns a Metal command queue on the Mac's GPU.
-    A device has one rig queue, ["COMPUTE:0"], which runs launches and fills.
-    Its memory is shared memory that the GPU and the host address alike, so
-    the host copies it and the device has no copy engine.
+    Each device of this library owns a Metal command queue on the Mac's GPU. A
+    device has one rig queue, ["COMPUTE:0"], which runs launches and C calls.
+    Its memory is shared memory that the GPU and the host address alike, so the
+    host copies it and the device has no copy engine.
 
     A kernel reaches the GPU in a metallib, the binary Apple's Metal compiler
     makes. {!Rig.Image.load} loads the metallib as a Metal library. The first
@@ -83,11 +83,11 @@
     [Invalid_argument], having changed nothing, where it would take a lock
     that the interrupted call holds.
 
-    Compiled code can encode Metal commands of its own, such as indirect
-    command buffers, in a fill: a C function that the driver's [submit] calls
-    with the open command buffer's encoder ({!Rig_metal_abi}).
-    {!Rig_edge} states how rig drives a device through its driver, and
-    {!Rig_edge.section-calls} how it hands the driver work. *)
+    Compiled code can encode Metal commands of its own, such as indirect command
+    buffers, in a C call: a C function that the driver's [submit] calls with the
+    open command buffer's encoder ({!Rig_metal_abi}). {!Rig_edge} states how rig
+    drives a device through its driver, and {!Rig_edge.section-calls} how it
+    hands the driver work. *)
 
 (** {1:opening Opening}
 
@@ -148,7 +148,7 @@ include Rig_edge.Driver with type t := t
       |------------------|------------------------------------------------|
       | [arch]           | ["AppleN"] or ["Mac2"]                         |
       | [budget]         | [recommendedMaxWorkingSetSize]                 |
-      | [queues]         | ["COMPUTE:0"], which runs [Fill], [Launch]     |
+      | [queues]         | ["COMPUTE:0"], which runs [C_call], [Launch]   |
       | [copy_engine]    | [None]                                         |
       | [completion]     | [Host]                                         |
       | [waits]          | [false]                                        |
@@ -216,13 +216,13 @@ include Rig_edge.Driver with type t := t
     - a [rig_metal_submit] after which the open command buffer's estimated GPU
       work reaches 2 ms, or which leaves 256 values in it, so the device commits
       each value at most 256 values late. The estimate is the buffer's parts,
-      its launches and fills, times the GPU time per part, in whole nanoseconds,
-      of the last command buffer with parts to complete: its [GPUEndTime] less
-      its [GPUStartTime] over its parts. Before one completes, only the 256
-      applies. A fill that splits is a part of each command buffer it encodes
-      into. The commit lets the GPU run the buffer while the host fills the
-      next. The estimate decides only where a command buffer ends, between
-      values: it never splits a value's work.
+      its launches and C calls, times the GPU time per part, in whole
+      nanoseconds, of the last command buffer with parts to complete: its
+      [GPUEndTime] less its [GPUStartTime] over its parts. Before one completes,
+      only the 256 applies. A C call that splits is a part of each command
+      buffer it encodes into. The commit lets the GPU run the buffer while the
+      host fills the next. The estimate decides only where a command buffer
+      ends, between values: it never splits a value's work.
 
     A [rig_metal_submit] that commits returns [RIG_COMMITTED].
 
@@ -239,8 +239,8 @@ include Rig_edge.Driver with type t := t
     has completed, so a wait for it also waits for the values after it in its
     command buffer.
 
-    A fill receives the open compute encoder, encodes into it, and may start
-    new command buffers ({!Rig_metal_abi}).
+    A C call's function receives the open compute encoder, encodes into it, and
+    may start new command buffers ({!Rig_metal_abi}).
 
     [rig_metal_room] returns [RIG_LATER] and [RIG_GROW] for launches'
     parameters alone ({!section-launches}). For command buffers,
@@ -451,7 +451,7 @@ include Rig_edge.Driver with type t := t
 
 (** {1:failure Failure and stopping}
 
-    A submission fails immediately if a fill returns a failure, if Metal
+    A submission fails immediately if a C call returns a failure, if Metal
     cannot make a command buffer or an encoder, or if Metal raises an
     exception. [rig_metal_submit] then drops the open command buffer
     uncommitted, with the work of every value it held, and returns
@@ -606,16 +606,16 @@ type gate
    event. *)
 val gate : t -> gate
 
-(* [hold] is the address of a fill ({!Rig_metal_abi}) whose argument is the 8
-   bytes of [gate_handle g], for a gate [g] of the fill's device. It ends the
-   open encoder, makes the command buffer wait there until [open_gate g], and
-   opens a new encoder for the work after it. That command buffer does not
-   complete before [open_gate g], so a wait for its work, such as a close's,
-   lasts until then. Committed before its device stopped, it still completes
-   after [open_gate g] and holds the device's run state ({!runs}) until it does,
-   for as long as the process runs if [g] never opens; a stop or a failure that
-   drops it uncommitted runs none of it. The command buffer keeps the gate's
-   event. *)
+(* [hold] is the address of a C call's function ({!Rig_metal_abi}) whose
+   argument is the 8 bytes of [gate_handle g], for a gate [g] of the call's
+   device. It ends the open encoder, makes the command buffer wait there until
+   [open_gate g], and opens a new encoder for the work after it. That command
+   buffer does not complete before [open_gate g], so a wait for its work, such
+   as a close's, lasts until then. Committed before its device stopped, it still
+   completes after [open_gate g] and holds the device's run state ({!runs})
+   until it does, for as long as the process runs if [g] never opens; a stop or
+   a failure that drops it uncommitted runs none of it. The command buffer keeps
+   the gate's event. *)
 val hold : nativeint
 
 (* [gate_handle g] is the address of [g]'s event, while [g] is reachable. *)
@@ -632,8 +632,8 @@ val open_gate : gate -> unit
 val holds : t -> int
 
 (* [command_buffer] is the address of a C function [void *(void *queue)] that a
-   fill may call with its [queue] ({!Rig_metal_abi}): it answers the command
-   buffer that holds the open encoder, unretained. *)
+   C call's function may call with its [queue] ({!Rig_metal_abi}): it answers
+   the command buffer that holds the open encoder, unretained. *)
 val command_buffer : nativeint
 
 (* [shader_cache ()] is the directory in which Metal keeps the code it compiles

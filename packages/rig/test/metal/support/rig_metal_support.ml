@@ -42,13 +42,13 @@ let entry i f =
   answered i f;
   Rig_metal.entry i f
 
-(* Fills *)
+(* C calls *)
 
 type arg =
   (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
 
 external failing_arg : int -> arg = "rig_metal_test_failing"
-external failing_fill : unit -> nativeint = "rig_metal_test_failing_fill"
+external failing_c_call : unit -> nativeint = "rig_metal_test_failing_c_call"
 
 external dispatch_arg : nativeint -> nativeint -> int -> int -> int -> arg
   = "rig_metal_test_dispatch"
@@ -56,16 +56,16 @@ external dispatch_arg : nativeint -> nativeint -> int -> int -> int -> arg
 external split_arg : arg -> nativeint -> int -> int -> unit
   = "rig_metal_test_split"
 
-external dispatch_fill : unit -> nativeint = "rig_metal_test_dispatch_fill"
+external dispatch_c_call : unit -> nativeint = "rig_metal_test_dispatch_c_call"
 external execute_arg : nativeint -> int -> arg = "rig_metal_test_execute"
-external execute_fill : unit -> nativeint = "rig_metal_test_execute_fill"
+external execute_c_call : unit -> nativeint = "rig_metal_test_execute_c_call"
 
-type fill = { fn : nativeint; arg : arg; keep : Rig_gpu_support.kept }
+type c_call = { fn : nativeint; arg : arg; keep : Rig_gpu_support.kept }
 
 let part f =
   let bytes = String.init (Bigarray.Array1.dim f.arg) (fun i -> f.arg.{i}) in
-  let part = Rig.Submission.fill f.fn ~params:(String.length bytes) in
-  let init _ = Some (Rig_gpu_support.filling bytes) in
+  let part = Rig.Submission.c_call f.fn ~params:(String.length bytes) in
+  let init _ = Some (Rig_gpu_support.c_call_args bytes) in
   {
     Rig_gpu_support.part = (fun _ -> part);
     buffers = [||];
@@ -74,7 +74,8 @@ let part f =
     init;
   }
 
-let failing code = { fn = failing_fill (); arg = failing_arg code; keep = Kept () }
+let failing code =
+  { fn = failing_c_call (); arg = failing_arg code; keep = Kept () }
 
 let dispatch ~pipeline ?(offset = 0) args ~groups ~threads =
   let arg =
@@ -82,13 +83,13 @@ let dispatch ~pipeline ?(offset = 0) args ~groups ~threads =
       (Nativeint.of_int pipeline)
       (Rig_metal.locate args).handle offset groups threads
   in
-  { fn = dispatch_fill (); arg; keep = Kept () }
+  { fn = dispatch_c_call (); arg; keep = Kept () }
 
 let split f d k ~times = split_arg f.arg (Rig_metal.capability d).split k times
 
 let execute (b : Rig_metal_abi.icb) =
   {
-    fn = execute_fill ();
+    fn = execute_c_call ();
     arg = execute_arg b.handle (Array.length b.commands);
     keep = Kept b;
   }
@@ -101,20 +102,20 @@ let hold g =
   { fn = Rig_metal.hold; arg; keep = Kept g }
 
 external watching_arg : nativeint -> arg * nativeint = "rig_metal_test_watching"
-external watching_fill : unit -> nativeint = "rig_metal_test_watching_fill"
+external watching_c_call : unit -> nativeint = "rig_metal_test_watching_c_call"
 
 let watching () =
   let arg, slot = watching_arg Rig_metal.command_buffer in
-  ({ fn = watching_fill (); arg; keep = Kept () }, slot)
+  ({ fn = watching_c_call (); arg; keep = Kept () }, slot)
 
 external marking_arg : unit -> arg * nativeint = "rig_metal_test_marking"
-external marking_fill : unit -> nativeint = "rig_metal_test_marking_fill"
+external marking_c_call : unit -> nativeint = "rig_metal_test_marking_c_call"
 external marked : nativeint -> nativeint = "rig_metal_test_marked"
 external unmark : nativeint -> unit = "rig_metal_test_unmark"
 
 let marking () =
   let arg, slot = marking_arg () in
-  ({ fn = marking_fill (); arg; keep = Kept () }, slot)
+  ({ fn = marking_c_call (); arg; keep = Kept () }, slot)
 
 external resize : nativeint -> groups:int -> threads:int -> unit
   = "rig_metal_test_resize"

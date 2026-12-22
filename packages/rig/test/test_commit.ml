@@ -108,7 +108,7 @@ let scratch_system w i =
   use x ~scratch:[ B.create x.d scratch_bytes ]
 
 (* A program's devices stay open, as every drain walks the closed ones, and
-   finish their work, which holds the host memory of their fills. *)
+   finish their work, which holds the host memory of their C calls. *)
 let finish w =
   Array.iter (fun x -> Option.iter Rig.Point.wait (Atomic.get x.last)) w
 
@@ -269,7 +269,7 @@ let test_signaled_writes () =
   let d, p = P.open_ (fresh "writes") in
   let b = B.create d 8 in
   B.write b Bigarray.char (fun a -> Bigarray.Array1.fill a '\000');
-  let bump = Sub.fill ~refs:[| Sub.write 0 ~at:0 |] Support.bump ~params:8 in
+  let bump = Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] Support.bump ~params:8 in
   let pt =
     submit (Sub.make d [| bump |]) ~buffers:[| b |] ~args:(Support.zeros 1)
   in

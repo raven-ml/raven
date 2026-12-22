@@ -3,9 +3,9 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* rig.exe's Metal fill: it runs the dispatches an indirect command buffer
+/* rig.exe's Metal C call: it runs the dispatches an indirect command buffer
    recorded, in the compute encoder the device hands it. Objective-C on macOS;
-   elsewhere no Metal device opens, and the fill answers a failure. */
+   elsewhere no Metal device opens, and the C call answers a failure. */
 
 #define _GNU_SOURCE
 
@@ -14,7 +14,7 @@
 #include <caml/alloc.h>
 #include <caml/mlvalues.h>
 
-/* The fill's argument: the indirect command buffer and its dispatches. */
+/* The C call's argument: the indirect command buffer and its dispatches. */
 struct run {
   uint64_t icb, n;
 };
@@ -44,7 +44,7 @@ static int run(void *queue, void *arg, uint64_t v) {
 #endif
 
 /* Does not release the runtime: it returns an address. */
-value rig_compare_metal_fill(value unit) {
+value rig_compare_metal_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)&run);
 }

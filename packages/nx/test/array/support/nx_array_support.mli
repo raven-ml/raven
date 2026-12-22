@@ -115,9 +115,9 @@ val off_host_allocations : unit -> int
 
 (** A device over host memory whose work runs only when a wait sleeps on it, as
     a device still running work does until the host waits for it. A submit
-    queues its fills; its driver's sleep, or its stop, runs every queued fill in
-    order and then shows the last value in its word. The host addresses its
-    memory, and it maps host memory that starts on a page
+    queues its C calls; its driver's sleep, or its stop, runs every queued C
+    call in order and then shows the last value in its word. The host addresses
+    its memory, and it maps host memory that starts on a page
     ({!Rig.Buffer.borrow}). *)
 module Late : sig
   type t
@@ -137,8 +137,8 @@ end
 
 val write : Rig.Buffer.t -> string -> unit
 (** [write b s] submits, on [b]'s device, work that writes [b] and stores the
-    bytes of [s] at [b]'s first byte, a Late device's fill. On a Late device the
-    bytes are there once a wait for [b] slept. *)
+    bytes of [s] at [b]'s first byte, a Late device's C call. On a Late device
+    the bytes are there once a wait for [b] slept. *)
 
 (** {1:distances Distances}
 

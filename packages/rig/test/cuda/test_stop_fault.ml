@@ -23,13 +23,13 @@ let rec reopen () =
       reopen ()
   | r -> r
 
-(* Work a stop leaves running that faults afterwards ends there: CUDA runs
-   none of the context's work after a fault, the write of the last value
-   included. The GPU is then open to a new device, whose open raises the old
-   device's word to its last value and answers the fault's error, as every
-   CUDA call does after it. Value 1 runs a kernel until
-   [flag] is set, then a store to address 0; a fill that fails in its submit
-   loses the device, whose stop, at its close, finds the kernel running. *)
+(* Work a stop leaves running that faults afterwards ends there: CUDA runs none
+   of the context's work after a fault, the write of the last value included.
+   The GPU is then open to a new device, whose open raises the old device's word
+   to its last value and answers the fault's error, as every CUDA call does
+   after it. Value 1 runs a kernel until [flag] is set, then a store to address
+   0; a C call that fails in its submit loses the device, whose stop, at its
+   close, finds the kernel running. *)
 let fault_after_stop () =
   let t = S.open_ () in
   if S.attribute watchdog <> 0 then begin
@@ -43,7 +43,7 @@ let fault_after_stop () =
   let fault = S.launch t "fault" 0 0 in
   let fails = S.part t.d (S.failing 1) in
   (match S.submit_work t [ spin; fault; fails ] with
-  | _ -> fail "the failed fill lost no device"
+  | _ -> fail "the failed C call lost no device"
   | exception Rig.Lost _ -> ());
   Rig.close t.d;
   equal ~msg:"the word at the stop" int base (S.signaled t.g);

@@ -20,7 +20,7 @@ let half = 32 lsl 20
 let three_pieces = (2 * half) + 4096
 let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 let lost = function Rig.Lost _ -> true | _ -> false
 let count call p = List.length (List.filter (( = ) call) (P.log p))
@@ -173,13 +173,13 @@ module Copyless = struct
 
   let facts d =
     let f = P.facts d in
-    let fills name = { Rig_edge.name; runs = [ Fill ] } in
-    let queues = [ fills "COMPUTE:0"; fills "COPY:0" ] in
+    let c_calls name = { Rig_edge.name; runs = [ C_call ] } in
+    let queues = [ c_calls "COMPUTE:0"; c_calls "COPY:0" ] in
     { f with queues; copy_engine = None }
 end
 
-(* Polled with its first queue alone, which runs fills, copies and launches, and
-   is its copy engine. *)
+(* Polled with its first queue alone, which runs C calls, copies and launches,
+   and is its copy engine. *)
 module One_queue = struct
   include P
 

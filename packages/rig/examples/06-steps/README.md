@@ -10,7 +10,7 @@ no longer keeps its value.
 dune exec packages/rig/examples/06-steps/main.exe
 ```
 
-A software device calls the fill on the submitting thread. A GPU's driver
+A software device calls the C function on the submitting thread. A GPU's driver
 calls it from its `submit` with the queue's context, and the argument and
 the submit's buffers work the same way. Fixed memory has an address known when
 the step is made, so compiled code writes it once into parameters or
@@ -18,7 +18,7 @@ recorded commands, which every run replays as they are.
 
 ## What You'll Learn
 
-- Fills, C work with per-run parameters and refs to the submit's buffers,
+- C calls: C functions with per-run parameters and refs to the submit's buffers,
   each stating how the work uses its buffer: `Submission.read`,
   `Submission.write`
 - Fixed memory, which every run uses, named once when the step is made
@@ -31,7 +31,7 @@ recorded commands, which every run replays as they are.
 
 | Function                               | Purpose                                                |
 | -------------------------------------- | ------------------------------------------------------ |
-| `Submission.fill ~refs f ~params`      | Work that is a C function                              |
+| `Submission.c_call ~refs f ~params`    | Work that is a C function                              |
 | `Submission.make ~keep ~fixed d parts` | A step's submission, its fixed memory and a kept value |
 | `Submission.address s b`               | The address of fixed memory `b`                        |
 | `submit s ~buffers ~args`              | Run it once with these buffers and values              |

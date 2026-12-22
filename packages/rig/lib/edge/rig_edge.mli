@@ -100,7 +100,7 @@ type 'region mapping =
 (** The type for the work of a part, as [rig_edge.h] tags it. *)
 type kind =
   | Words  (** 32-bit words placed on the queue. *)
-  | Fill  (** A C function called with the queue's context. *)
+  | C_call  (** A C function called with the queue's context. *)
   | Copy
       (** A copy of rows of bytes between memory of the device, or a fill of
           its memory with a byte. *)
@@ -114,15 +114,14 @@ type queue = {
 (** The type for a device's queues. rig places each part of a submission on
     one of them, and orders it after the parts of other queues it follows
     ({!section-calls}):
-    {ul
-    {- A copy goes on the queue of the last earlier part of its submission
-       that it follows, where that queue runs [Copy], and otherwise on the
-       device's {e copy engine}, the queue its facts name in [copy_engine]
-       ({!type-facts}), where rig's own copies go.}
-    {- Words go on the first queue whose [runs] lists both [Launch] and
-       [Words], and otherwise on the first that lists [Words].}
-    {- A launch or a fill goes on the first queue whose [runs] lists its
-       kind.}} *)
+    - A copy goes on the queue of the last earlier part of its submission that
+      it follows, where that queue runs [Copy], and otherwise on the device's
+      {e copy engine}, the queue its facts name in [copy_engine]
+      ({!type-facts}), where rig's own copies go.
+    - Words go on the first queue whose [runs] lists both [Launch] and [Words],
+      and otherwise on the first that lists [Words].
+    - A launch or a C call goes on the first queue whose [runs] lists its kind.
+*)
 
 (** The type for how a device's word advances. Other devices' work may wait for
     it, as for that of any {e producer}: a device whose value another device's

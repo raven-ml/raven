@@ -57,11 +57,11 @@ struct rig_wait {
 };
 
 /* A part's kinds. 0 is no part: a room check answers RIG_NEVER for it. */
-enum { RIG_WORDS = 1, RIG_FILL, RIG_COPY, RIG_LAUNCH };
+enum { RIG_WORDS = 1, RIG_C_CALL, RIG_COPY, RIG_LAUNCH };
 
-/* A launch's or a fill's block in a submit's [args]: the groups of its grid
+/* A launch's or a C call's block in a submit's [args]: the groups of its grid
    along x, y and z, the threads of a group, a group's dynamic shared memory
-   in bytes, then its parameters. A fill uses only the parameters. A block
+   in bytes, then its parameters. A C call uses only the parameters. A block
    starts on 16 bytes. Its parameters, rounded up to 16 bytes, are followed
    by its place (rig_place), as rig_block_bytes lays them out. */
 struct rig_block {
@@ -82,14 +82,14 @@ static inline uint64_t rig_block_bytes(uint64_t params) {
   return sizeof(struct rig_block) + 2 * rig_round16(params);
 }
 
-/* A launch's or a fill's reference to a submit's buffer: the 8 parameter
+/* A launch's or a C call's reference to a submit's buffer: the 8 parameter
    bytes at [at] hold an offset into the submit's buffer [slot], to which the
    driver adds the buffer's address. */
 struct rig_ref {
   uint32_t at, slot;
 };
 
-/* A launch's or a fill's parameters: the [params] bytes after the struct
+/* A launch's or a C call's parameters: the [params] bytes after the struct
    rig_block at byte [block] of the submission's [args], in which the 8
    bytes at each of the [nrefs] refs' [at] are read as a 64-bit offset plus
    [slots[slot]]. */
@@ -102,9 +102,9 @@ struct rig_args {
 /* One part of a submission, on the queue at index [queue] of the driver's
    queue list, whose work [kind] names:
    - RIG_WORDS: the [words.n] words at [words.at], placed on the queue;
-   - RIG_FILL: [fill.fn] called with the queue's context, the host address
-     of its argument, [fill.args] placed (rig_fill), and [v], which returns
-     0 or a failure;
+   - RIG_C_CALL: [c_call.fn] called with the queue's context, the host
+     address of its argument, [c_call.args] placed (rig_c_call), and [v],
+     which returns 0 or a failure;
    - RIG_COPY: [copy.rows] rows of [copy.width] bytes. Row i goes from
      [copy.src_offset + i * copy.src_pitch] bytes into the memory whose
      handle is [copy.src] to [copy.dst_offset + i * copy.dst_pitch] bytes
@@ -158,7 +158,7 @@ struct rig_part {
     struct {
       int (*fn)(void *queue, void *arg, uint64_t v);
       struct rig_args args;
-    } fill;
+    } c_call;
     struct {
       uint64_t dst, dst_offset, src, src_offset, width, rows, src_pitch,
           dst_pitch;
@@ -179,14 +179,14 @@ struct rig_part {
    how the two may use them. */
 #define RIG_SCRATCH 8
 
-/* The room check of the [n] parts at [parts], whose launches' and fills'
+/* The room check of the [n] parts at [parts], whose launches' and C calls'
    blocks lie in [args], after [nwaits] waits (rig_edge.mli, The C
    functions: [room]). */
 typedef int rig_room_fn(void *self, int nwaits, const struct rig_part *parts,
                         int n, void *scratch, const uint8_t *args);
 
 /* Encodes [parts] as the work of [v] after [waits] (rig_edge.mli, The C
-   functions: [submit]). [args] holds the launches' and fills' blocks, of
+   functions: [submit]). [args] holds the launches' and C calls' blocks, of
    which the driver writes only their places (rig_place), and [slots] the
    address of each of the submit's [nslots] buffers, as the device's work
    addresses it, for their refs. [times] is NULL unless rig times [v]'s
@@ -242,7 +242,7 @@ static inline void rig_raise(_Atomic uint64_t *word, uint64_t last) {
   }
 }
 
-/* Writes into [dst] the parameters [a] of a launch or a fill: the
+/* Writes into [dst] the parameters [a] of a launch or a C call: the
    [a->params] bytes of its block in [args], each ref's 8 bytes, a 64-bit
    integer in the host's byte order, plus [slots[slot]]. [dst] holds as many
    bytes and shares none with the block's parameters. */
@@ -374,27 +374,28 @@ RIG_EDGE_EXTERN void rig_block(void);
    the host before the call ([Rig.Image.load] on [Rig.host]): on arm64 it
    synchronizes the thread's instruction stream with that code, once per
    link, and on Windows it commits the thread's stack for code that probes
-   none. A driver calls it before it calls a fill's function by its own
+   none. A driver calls it before it calls a C call's function by its own
    means: the function may be such code. rig calls rig_code_installed ()
    after it writes code and maintains the caches over it, so that each
    thread's next rig_code_sync () synchronizes. */
 RIG_EDGE_EXTERN void rig_code_sync(void);
 RIG_EDGE_EXTERN void rig_code_installed(void);
 
-/* Calls the fill [p] with the queue's context [queue] and the value [v], on
+/* Makes the C call [p] with the queue's context [queue] and the value [v], on
    its argument placed into its block's place (rig_place), after
-   rig_code_sync (). A driver that calls the fill after its submit returns
+   rig_code_sync (). A driver that makes the call after its submit returns
    keeps its own copy: [args] and [slots] are the caller's. */
 #if defined(__clang__)
-/* A loaded fill need not have function-type metadata before its entry. */
+/* A loaded function need not have function-type metadata before its entry. */
 __attribute__((no_sanitize("function")))
 #endif
-static inline int rig_fill(void *queue, const struct rig_part *p,
-                           uint8_t *args, const uint64_t *slots, uint64_t v) {
-  uint8_t *arg = rig_place(&p->fill.args, args);
-  rig_params(arg, &p->fill.args, args, slots);
+static inline int rig_c_call(void *queue, const struct rig_part *p,
+                             uint8_t *args, const uint64_t *slots,
+                             uint64_t v) {
+  uint8_t *arg = rig_place(&p->c_call.args, args);
+  rig_params(arg, &p->c_call.args, args, slots);
   rig_code_sync();
-  return p->fill.fn(queue, arg, v);
+  return p->c_call.fn(queue, arg, v);
 }
 
 #endif

@@ -91,7 +91,7 @@ let configs =
         visible = false;
         capacity = 2;
       } );
-    (* A copy's submission is two parts: the copy and the fill that names the
+    (* A copy's submission is two parts: the copy and the C call that names the
        submit's slots ({!named}). *)
     (1, { polled with label = "polled-tight"; capacity = 2 });
     (1, { polled with label = "polled-transport"; transport = true });
@@ -813,7 +813,7 @@ type scall = {
 }
 
 (* Each submit passes its own values, a fill's arguments included. *)
-type work = Copy | Fill | Launch | Words
+type work = Copy | C_call | Launch | Words
 
 type sworld = {
   mutable sdevs : (Rig.t * int) list;
@@ -1320,7 +1320,7 @@ let demands =
     "a copy whose source is unreachable during it";
     "a submit whose slots are unreachable during it";
     "a submission's copy whose buffers overlap";
-    "a fill copies its read slot into its write slot";
+    "a C call copies its read slot into its write slot";
     "two memories taken";
     "a memory taken";
   ]
@@ -1944,7 +1944,7 @@ let unhold_sub sc =
         [ a.mem; b.mem ]
   | Some { copy = None; _ } | None -> ()
 
-(* A copy part, or a fill that copies its read slot into its write slot where
+(* A copy part, or a C call that copies its read slot into its write slot where
    both are memory the host runs work on. *)
 let make_ref ?keep (v : rdevv) pair sc outcome =
   let d = v.r and w = sc.subw in
@@ -1981,14 +1981,14 @@ let make_ref ?keep (v : rdevv) pair sc outcome =
         sc.sub <- Some { dev = d; copy = pair; held; words = false })
 
 (* The parts of a submission whose submits pass a read slot and a write slot: a
-   copy names neither, so a fill that does nothing names them. A GPU of the
-   model runs no fill: its copy has no slots ({!slotted}). *)
+   copy names neither, so a C call that does nothing names them. A GPU of the
+   model runs no C call: its copy has no slots ({!slotted}). *)
 let named (s : sdev) part = function
   | Copy -> (
       match s.skind with
       | Gpu _ -> [| part |]
       | _ -> [| part; S.touching [| Sub.read; Sub.write |] |])
-  | Fill | Launch | Words -> [| part |]
+  | C_call | Launch | Words -> [| part |]
 
 let make_sys ?keep ?at ((s : sdev), w) pair sc =
   on_device (s, w);
@@ -2010,10 +2010,10 @@ let make_sys ?keep ?at ((s : sdev), w) pair sc =
         (Sub.(copy ~src:(Buffer a) ~dst:(Buffer b)), Copy, [ src.m; dst.m ])
     | None ->
         (match s.skind with Gpu _ -> raise Skipped | _ -> ());
-        ( Sub.fill
+        ( Sub.c_call
             ~refs:[| Sub.write 1 ~at:0; Sub.read 0 ~at:8 |]
             S.carry ~params:24,
-          Fill,
+          C_call,
           [] )
   in
   let sub = Sub.make ?keep s.d (named s part work) in
@@ -2067,10 +2067,10 @@ let make_own_sys ((s : sdev), w) n sc =
   Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Copy; slotted; mems = [] })
 
 (* A launch of Polled's "copy" over its read slot and its write slot, which runs
-   as a fill that copies them (rig_support.mli), or words that use the read slot
-   and write the write slot ([Rig.Submission.words]'s [uses]), which Polled's
-   queue passes over. Only a Polled device launches, and only Polled loads the
-   host functions: the model makes neither elsewhere. *)
+   as a C call that copies them (rig_support.mli), or words that use the read
+   slot and write the write slot ([Rig.Submission.words]'s [uses]), which
+   Polled's queue passes over. Only a Polled device launches, and only Polled
+   loads the host functions: the model makes neither elsewhere. *)
 let make_launch_ref ?(words = false) (v : rdevv) sc outcome =
   let d = v.r and w = sc.subw in
   if not (is_polled d) then
@@ -2192,7 +2192,7 @@ let submit_ref last rc wc sc outcome =
               | None when sub.words ->
                   seen w "words that use their slots are submitted" true
               | None ->
-                  seen w "a fill copies its read slot into its write slot"
+                  seen w "a C call copies its read slot into its write slot"
                     (runs_on_host r.on && runs_on_host wb.on && r.length > 0
                    && wb.length > 0);
                   if runs_on_host r.on && runs_on_host wb.on then
@@ -2217,14 +2217,14 @@ let submit_sys last rc wc sc =
     if Rig.equal (B.device b) sub.sd then b
     else Option.value (B.borrow sub.sd b) ~default:b
   in
-  (* A copy's values are those of the fill that names its slots, if it has one
-     ({!named}). A fill or a launch, of one thread, takes the count of bytes it
-     copies; its entry refs write the two addresses. *)
+  (* A copy's values are those of the C call that names its slots, if it has one
+     ({!named}). A C call or a launch, of one thread, takes the count of bytes
+     it copies; its entry refs write the two addresses. *)
   let args =
     match sub.work with
     | Copy -> if sub.slotted then S.zeros 1 else [||]
     | Words -> [||]
-    | Fill | Launch ->
+    | C_call | Launch ->
         let params = Bytes.make 24 '\000' in
         let n = min (B.length r.b) (B.length wb.b) in
         Bytes.set_int64_le params 16 (Int64.of_int n);
@@ -2754,11 +2754,11 @@ let exercise ~fork =
       List.iteri (fun j v' -> step (fun () -> transfer v v' j)) devs;
       step (fun () -> ignore (borrow_sys v (c (i + 1)) (c (i + 2))));
       step (fun () -> copy_prefix_sys false (c i) (c (i + 1)));
-      let own = new_sub_sys w and fill = new_sub_sys w in
+      let own = new_sub_sys w and c_call = new_sub_sys w in
       step (fun () -> make_own_sys v 4096 own);
       step (fun () -> ignore (submit_sys false (c i) (c (i + 1)) own));
-      step (fun () -> make_sys v None fill);
-      step (fun () -> ignore (submit_sys false (c i) (c (i + 1)) fill));
+      step (fun () -> make_sys v None c_call);
+      step (fun () -> ignore (submit_sys false (c i) (c (i + 1)) c_call));
       step (fun () -> claim_sys (c i));
       step (fun () -> release_sys (c i));
       step (fun () -> ignore (take_two_sys (c i) (c (i + 1))));
@@ -3052,8 +3052,8 @@ let commands ~two ~fork =
           ~changes:[ sc.scl ] [ sc.scl ]
           (fun () -> make_own_sys v n sc))
   in
-  let make_fill =
-    command "make fill"
+  let make_c_call =
+    command "make C call"
       (device ^-> subs ^-> judges unit)
       (fun v sc o ->
         one_world [ dw v; sc.subw ] o (fun () -> make_ref v None sc o))
@@ -3319,7 +3319,7 @@ let commands ~two ~fork =
       times 2 transfer;
       times 5 make_copy;
       times 4 make_own;
-      times 3 make_fill;
+      times 3 make_c_call;
       times 3 make_launch;
       times 2 make_words;
       (* A held copy takes six values, more than two domains' prefix makes. *)

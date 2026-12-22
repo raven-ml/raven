@@ -421,7 +421,7 @@ let test_entry_faults () =
     (Sub.make d
        [|
          Sub.launch main ~params:8;
-         Sub.fill ~refs:[| Sub.entry main ~at:0 |] Rig_support.noop ~params:8;
+         Sub.c_call ~refs:[| Sub.entry main ~at:0 |] Rig_support.noop ~params:8;
        |]);
   raises_match
     (function

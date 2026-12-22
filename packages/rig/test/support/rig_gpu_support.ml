@@ -261,7 +261,7 @@ let launching image kernel ~params ?(groups = 1) ?(threads = 1) uses store =
 (* Parameters from a C fixture. *)
 let params b bytes = Bytes.blit_string bytes 0 b 0 (String.length bytes)
 
-let filling bytes =
+let c_call_args bytes =
   Rig.Submission.
     {
       groups = (0, 0, 0);

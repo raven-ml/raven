@@ -362,7 +362,7 @@ let device ~word self =
     {
       Rig_edge.arch;
       budget;
-      queues = [ { name = "COMPUTE:0"; runs = [ Fill; Launch ] } ];
+      queues = [ { name = "COMPUTE:0"; runs = [ C_call; Launch ] } ];
       copy_engine = None;
       completion = Host;
       waits = false;
@@ -778,10 +778,10 @@ type gate
 external gate_of : int -> gate = "caml_rig_metal_gate"
 external gate_handle : gate -> nativeint = "caml_rig_metal_gate_handle"
 external open_gate : gate -> unit = "caml_rig_metal_open_gate"
-external hold_fill : unit -> nativeint = "caml_rig_metal_hold_fill"
+external hold_c_call : unit -> nativeint = "caml_rig_metal_hold_c_call"
 
 let gate d = gate_of d.self
-let hold = hold_fill ()
+let hold = hold_c_call ()
 
 external holds_of : int -> int = "caml_rig_metal_holds"
 

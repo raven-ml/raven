@@ -4,7 +4,7 @@
 
 open Rig
 
-external metal_fill : unit -> nativeint = "rig_compare_metal_fill"
+external metal_c_call : unit -> nativeint = "rig_compare_metal_c_call"
 
 let get = function Ok value -> value | Error why -> failwith why
 
@@ -53,7 +53,7 @@ let adder device driver image a b out =
                         groups = (1, 1, 1); threads = (count, 1, 1) }
       in
       let icb = get (cap.icb (Buffer.handle args) [| dispatch |]) in
-      let part = Submission.(fill (metal_fill ()) ~params:16) in
+      let part = Submission.(c_call (metal_c_call ()) ~params:16) in
       let submission =
         Submission.make ~keep:(icb, add)
           ~fixed:[ (args, Read); (a, Read); (b, Read); (out, Read_write) ]

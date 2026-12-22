@@ -241,7 +241,7 @@ let facts () =
            List.map
              (function
                | Rig_edge.Words -> "Words"
-               | Fill -> "Fill"
+               | C_call -> "C_call"
                | Copy -> "Copy"
                | Launch -> "Launch")
              q.runs ))

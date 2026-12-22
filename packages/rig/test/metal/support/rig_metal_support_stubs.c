@@ -3,8 +3,8 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Fills, as compiled code would write them, and probes of Metal objects.
-   A fill's argument is a bigarray's C memory. Objective-C on macOS;
+/* C calls, as compiled code would write them, and probes of Metal objects.
+   A C call's argument is a bigarray's C memory. Objective-C on macOS;
    elsewhere no device opens and nothing here is called. Every stub holds
    the runtime: none blocks. */
 
@@ -56,11 +56,11 @@ value rig_metal_test_room(value v_edge, value v_launch, value v_params) {
   return Val_int(r);
 }
 
-/* Fills */
+/* C calls */
 
 #define Arg_val(v) Caml_ba_data_val(v)
 
-/* [n] zeroed bytes of C memory as a bigarray, the argument of a fill: the
+/* [n] zeroed bytes of C memory as a bigarray, the argument of a C call: the
    suite hands it to rig as a host buffer. */
 static value arg(size_t n) {
   value v = caml_ba_alloc_dims(CAML_BA_UINT8 | CAML_BA_C_LAYOUT, 1, NULL,
@@ -69,7 +69,7 @@ static value arg(size_t n) {
   return v;
 }
 
-/* A fill that returns [code]. */
+/* A C call that returns [code]. */
 struct failing {
   int code;
 };
@@ -87,7 +87,7 @@ value rig_metal_test_failing(value v_code) {
   CAMLreturn(v);
 }
 
-value rig_metal_test_failing_fill(value unit) {
+value rig_metal_test_failing_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)failing);
 }
@@ -156,7 +156,7 @@ value rig_metal_test_split(value v_arg, value v_split, value v_k,
   return Val_unit;
 }
 
-value rig_metal_test_dispatch_fill(value unit) {
+value rig_metal_test_dispatch_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)dispatch);
 }
@@ -184,12 +184,12 @@ value rig_metal_test_execute(value v_icb, value v_n) {
   CAMLreturn(v);
 }
 
-value rig_metal_test_execute_fill(value unit) {
+value rig_metal_test_execute_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)execute);
 }
 
-/* [(arg, slot)]: a fill's argument of [n] bytes whose first field is the
+/* [(arg, slot)]: a C call's argument of [n] bytes whose first field is the
    address of [slot], a zeroed [id] in C memory. */
 static value slotted(size_t n) {
   CAMLparam0();
@@ -205,7 +205,7 @@ static value slotted(size_t n) {
   CAMLreturn(r);
 }
 
-/* A fill that encodes nothing and stores, at [*slot], a weak reference to
+/* A C call that encodes nothing and stores, at [*slot], a weak reference to
    its command buffer, which [buffer] (Rig_metal.command_buffer) answers.
    The slot is C memory never freed, since the runtime clears it when the
    command buffer goes. */
@@ -229,14 +229,14 @@ value rig_metal_test_watching(value v_buffer) {
   return r;
 }
 
-value rig_metal_test_watching_fill(value unit) {
+value rig_metal_test_watching_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)watching);
 }
 
-/* A fill that encodes nothing and keeps its encoder at [*slot], retained,
+/* A C call that encodes nothing and keeps its encoder at [*slot], retained,
    so that no later object takes its address until the test gives it back.
-   Two such fills keep one encoder iff they ran in one command buffer. */
+   Two such C calls keep one encoder iff they ran in one command buffer. */
 struct marking {
   id *slot;
 };
@@ -255,12 +255,12 @@ value rig_metal_test_marking(value unit) {
   return slotted(sizeof(struct marking));
 }
 
-value rig_metal_test_marking_fill(value unit) {
+value rig_metal_test_marking_c_call(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)marking);
 }
 
-/* The address of the encoder [v_slot] keeps, 0 before its fill ran. */
+/* The address of the encoder [v_slot] keeps, 0 before its C call ran. */
 value rig_metal_test_marked(value v_slot) {
   return caml_copy_nativeint((intnat) * (id *)Ptr_val(v_slot));
 }
@@ -318,20 +318,20 @@ value rig_metal_test_dispatch(value a, value b, value c, value d, value e) {
 value rig_metal_test_split(value a, value b, value c, value d) {
   (void)a, (void)b, (void)c, (void)d, no_metal();
 }
-value rig_metal_test_dispatch_fill(value a) { (void)a, no_metal(); }
+value rig_metal_test_dispatch_c_call(value a) { (void)a, no_metal(); }
 value rig_metal_test_execute(value a, value b) {
   (void)a, (void)b, no_metal();
 }
-value rig_metal_test_execute_fill(value a) { (void)a, no_metal(); }
+value rig_metal_test_execute_c_call(value a) { (void)a, no_metal(); }
 value rig_metal_test_watching(value a) { (void)a, no_metal(); }
-value rig_metal_test_watching_fill(value a) { (void)a, no_metal(); }
+value rig_metal_test_watching_c_call(value a) { (void)a, no_metal(); }
 value rig_metal_test_resize(value a, value b, value c) {
   (void)a, (void)b, (void)c, no_metal();
 }
 value rig_metal_test_weak(value a) { (void)a, no_metal(); }
 value rig_metal_test_alive(value a) { (void)a, no_metal(); }
 value rig_metal_test_marking(value a) { (void)a, no_metal(); }
-value rig_metal_test_marking_fill(value a) { (void)a, no_metal(); }
+value rig_metal_test_marking_c_call(value a) { (void)a, no_metal(); }
 value rig_metal_test_marked(value a) { (void)a, no_metal(); }
 value rig_metal_test_unmark(value a) { (void)a, no_metal(); }
 value rig_metal_test_uptime(value a) { (void)a, no_metal(); }

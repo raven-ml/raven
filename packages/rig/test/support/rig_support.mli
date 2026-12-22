@@ -357,11 +357,11 @@ module Polled : sig
         from the address the first holds to the one the second holds.
 
       Each allows 1024 threads per group and 48 KiB of shared memory, and grids
-      of at most [2{^31} - 1] groups along x and 65535 along y and z. The
-      driver states the threads, and the bytes of parameters of ["fill"], 16,
-      and of ["copy"], 24. Its submit writes each launch's and fill's
-      parameters, the refs' addresses added, into the block's place, as a
-      driver does that places them for a call that copies them. *)
+      of at most [2{^31} - 1] groups along x and 65535 along y and z. The driver
+      states the threads, and the bytes of parameters of ["fill"], 16, and of
+      ["copy"], 24. Its submit writes each launch's and C call's parameters, the
+      refs' addresses added, into the block's place, as a driver does that
+      places them for a call that copies them. *)
 
   type launch = {
     groups : int * int * int;
@@ -455,21 +455,21 @@ module Polled : sig
 end
 
 val noop : nativeint
-(** [noop] is a fill that returns without reading its argument. *)
+(** [noop] is a C call that returns without reading its argument. *)
 
 val zero : Rig.Submission.args
-(** [zero] is the values of a launch that runs no group, or of a fill, whose
+(** [zero] is the values of a launch that runs no group, or of a C call, whose
     parameters all read [0]. *)
 
 val zeros : int -> Rig.Submission.args array
-(** [zeros n] is [n] times {!zero}: the values of a submit of [n] launches
-    or fills that reads none. *)
+(** [zeros n] is [n] times {!zero}: the values of a submit of [n] launches or C
+    calls that reads none. *)
 
 val touching :
   (int -> at:int -> Rig.Submission.ref) array -> Rig.Submission.part
-(** [touching uses] is a fill of {!noop} whose ref [i] is [uses.(i) i ~at:(8 *
-    i)], such as [Rig.Submission.read]: work that uses each slot and does
-    nothing. *)
+(** [touching uses] is a C call of {!noop} whose ref [i] is
+    [uses.(i) i ~at:(8 * i)], such as [Rig.Submission.read]: work that uses each
+    slot and does nothing. *)
 
 val shared : unit -> Rig.Buffer.t
 (** [shared ()] is a new host buffer of [Rig.Buffer.paged_from] bytes, which
@@ -487,33 +487,33 @@ val fixing : Rig.t -> (Rig.Buffer.t * Rig.access) list -> Rig.Submission.t
     Raises [Failure] if [d] cannot borrow a buffer of [uses]. *)
 
 val bump : nativeint
-(** [bump] is a fill adding 1 to the 64-bit word at the address in its argument.
-*)
+(** [bump] is a C call adding 1 to the 64-bit word at the address in its
+    argument. *)
 
 val waiting : nativeint
-(** [waiting] is a fill that sets the second of the two 64-bit words at the
+(** [waiting] is a C call that sets the second of the two 64-bit words at the
     address in its argument, then returns once the first is not zero, or after
     half the test's limit, as {!park} does: work held running until the test
     releases it. *)
 
 val poke : nativeint
-(** [poke] is a fill storing the second 64-bit word of its argument at the
+(** [poke] is a C call storing the second 64-bit word of its argument at the
     address its first holds. *)
 
 val far : nativeint
-(** [far] is a fill of 8,192 bytes of argument storing the 64-bit word at its
+(** [far] is a C call of 8,192 bytes of argument storing the 64-bit word at its
     byte 4,096 at the address its last 8 bytes hold. *)
 
 val countdown : nativeint
-(** [countdown] is a fill taking one from the 64-bit word at the address in its
-    argument, which fails if that makes the word zero. *)
+(** [countdown] is a C call taking one from the 64-bit word at the address in
+    its argument, which fails if that makes the word zero. *)
 
 val ready : nativeint
 (** [ready] is the address of [void ready(void *word, uint64_t c)], which stores
     [c] at [word] with release order, as a rail's ready function does. *)
 
 val carry : nativeint
-(** [carry] is a fill copying bytes: its argument's three 64-bit words are the
+(** [carry] is a C call copying bytes: its argument's three 64-bit words are the
     destination's address, the source's and the number of bytes. *)
 
 val load : int -> int

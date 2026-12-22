@@ -318,10 +318,10 @@ struct rig_code {
   uint64_t code;
 };
 
-/* A launch or a fill of a submission, whose values each submit copies into
+/* A launch or a C call of a submission, whose values each submit copies into
    its block: its part, where its entry refs' last 8 bytes end in its
    parameters, 0 for none, and the most threads a group of its function
-   runs, 0 for a fill or where its driver states none. */
+   runs, 0 for a C call or where its driver states none. */
 struct rig_sub_block {
   int part;
   uint32_t coded;
@@ -391,13 +391,14 @@ struct rig_sub {
   int nslots;      /* a submit's buffers */
   uint8_t *uses; /* per slot: how its work uses the buffer, an rig_use */
   int nrefs;
-  struct rig_ref *refs; /* every launch's and fill's buffer refs, in part order */
+  struct rig_ref *refs; /* every launch's and C call's buffer refs, in part
+                           order */
   int ncodes;
   struct rig_code *codes; /* every entry ref, in part order */
   int ncopies, nslotted; /* its copies, and those with a slot end */
   struct rig_copy *copies; /* every copy part, in part order */
   int nblocks;
-  struct rig_sub_block *blocks; /* every launch and fill, in part order */
+  struct rig_sub_block *blocks; /* every launch and C call, in part order */
   size_t args; /* where its last block ends: the bytes of a call's blocks */
 };
 
@@ -448,7 +449,8 @@ struct rig_call {
   uint64_t no_room_at, v;
   const char *why;
   uint64_t producer;
-  uint64_t *addresses; /* each slot's address, for launches' and fills' refs */
+  uint64_t *addresses; /* each slot's address, for launches' and C calls'
+                          refs */
   struct rig_side *sides; /* each slot's side, for copies */
   /* The parts a submission with copies of slots hands its driver: its own,
      with each such copy's fields set from the submit's buffers. */

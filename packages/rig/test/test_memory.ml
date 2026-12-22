@@ -15,7 +15,7 @@ module Support = Rig_support
 
 let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 let kib = 1024
 let mib = kib * kib

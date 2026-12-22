@@ -197,28 +197,28 @@ let test_open () =
         (List.init reps (fun _ -> open_attempt failure)))
     (Raise :: List.init k (fun i -> Fault (i + 1)))
 
-(* A software device runs a submission's fills in its hand-over: the [n]-th of
+(* A software device runs a submission's C calls in its hand-over: the [n]-th of
    three failing loses it, leaves the C heap as it was, and its name opens
    again. *)
-let fills = 3
+let c_calls = 3
 
 let memory_attempt n =
   let name = fresh "memory" in
   let d = Result.get_ok (Rig.software name) in
   let counter = B.create d 8 in
   S.store (S.Reader.host counter) 0;
-  let fill = Sub.fill ~refs:[| Sub.write 0 ~at:0 |] S.countdown ~params:8 in
-  let part = fill in
-  let s = ref (Some (Sub.make d (Array.make fills part))) in
-  let args = S.zeros fills and buffers = [| counter |] in
+  let c_call = Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] S.countdown ~params:8 in
+  let part = c_call in
+  let s = ref (Some (Sub.make d (Array.make c_calls part))) in
+  let args = S.zeros c_calls and buffers = [| counter |] in
   Rig.Point.wait (once ~buffers ~args (Option.get !s));
   let heap, fds, signals = census () in
   S.store (S.Reader.host counter) n;
   let got =
     outcome d (fun () -> Rig.Point.wait (once ~buffers ~args (Option.get !s)))
   in
-  let at = Printf.sprintf ", fill %d" n in
-  equal ~msg:("outcome" ^ at) string "lost: a fill failed" got;
+  let at = Printf.sprintf ", C call %d" n in
+  equal ~msg:("outcome" ^ at) string "lost: a C call failed" got;
   settle d;
   let heap', fds', signals' = census () in
   equal ~msg:("descriptors" ^ at) (option int) fds fds';
@@ -228,11 +228,11 @@ let memory_attempt n =
   equal ~msg:("open again" ^ at) (option string) None (Rig.lost d);
   match (heap, heap') with Some h, Some h' -> h' - h | _ -> 0
 
-let test_memory_fill () =
+let test_memory_c_call () =
   ignore (memory_attempt 1);
-  for n = 1 to fills do
+  for n = 1 to c_calls do
     grew
-      (Printf.sprintf "fill %d" n)
+      (Printf.sprintf "C call %d" n)
       (List.init reps (fun _ -> memory_attempt n))
   done
 
@@ -281,8 +281,8 @@ let () =
            ];
          group "software"
            [
-             test "every failing fill loses the device, which opens again"
-               test_memory_fill;
+             test "every failing C call loses the device, which opens again"
+               test_memory_c_call;
              test "an allocation the host refuses raises Out_of_memory"
                test_memory_refused;
            ];

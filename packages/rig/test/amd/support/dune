@@ -1,5 +1,5 @@
 ; What the AMD suites share: the GPU opened through the amdgpu path or with
-; no kernel driver, and rig, fills and the C entries.
+; no kernel driver, and rig, C calls and the C entries.
 
 (library
  (name rig_amd_support)

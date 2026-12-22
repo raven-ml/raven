@@ -57,16 +57,16 @@ let engine (module B : Rig_edge.Driver with type t = P.t) engine =
   end in
   (module D : Rig_edge.Driver with type t = P.t)
 
-(* Polled whose queue named "COPY:0" runs fills alone. *)
+(* Polled whose queue named "COPY:0" runs C calls alone. *)
 module Copyless = struct
   include P
 
   let facts d =
     let f = P.facts d in
-    let fills name = { Rig_edge.name; runs = [ Fill ] } in
+    let c_calls name = { Rig_edge.name; runs = [ C_call ] } in
     {
       f with
-      queues = [ fills "COMPUTE:0"; fills "COPY:0" ];
+      queues = [ c_calls "COMPUTE:0"; c_calls "COPY:0" ];
       copy_engine = None;
     }
 end
@@ -140,7 +140,7 @@ let copy_engine_refused =
     [
       ("past the queues", engine (module P) (Some 2));
       ("negative", engine (module P) (Some (-1)));
-      ("a queue of fills", engine (module Copyless) (Some 1));
+      ("a queue of C calls", engine (module Copyless) (Some 1));
     ]
   @@ fun (what, driver) ->
   refuses ~driver ~sub:"copy engine" (P.make ()) ("open:engine " ^ what)

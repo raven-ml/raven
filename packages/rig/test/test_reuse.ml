@@ -46,7 +46,7 @@ let device = Testable.make ~pp:Rig.pp ~equal:Rig.equal
 let lost d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false
 let count call p = List.length (List.filter (String.equal call) (P.log p))
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 
 let no_violations () =

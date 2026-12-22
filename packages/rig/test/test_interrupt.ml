@@ -568,13 +568,13 @@ let waiting =
       let reads = linked producer d in
       Rig.Point.wait (once reads))
 
-(* Each device's submission that [kept_run] submits: of a copy, and of a fill
+(* Each device's submission that [kept_run] submits: of a copy, and of a C call
    whose values each submit copies into a block it takes. *)
 let kept =
   Rig.Local.new_key (fun d ->
-      let fill = Sub.fill Rig_support.noop ~params:0 in
+      let c_call = Sub.c_call Rig_support.noop ~params:0 in
       let copy = Sub.copy ~src:(Slot 0) ~dst:(Slot 1) in
-      Sub.make d [| copy; fill |])
+      Sub.make d [| copy; c_call |])
 
 (* Submits a copy under a profile with its device's [kept] submission, which
    serves each call in turn: an exception in one submit leaves it whole for the

@@ -11,7 +11,7 @@
    values, and other devices go on. Opening its name again makes a new
    device.
 
-   Here a fill that returns a failure ([fail.c]) loses a software device, as a
+   Here a C call that returns a failure ([fail.c]) loses a software device, as a
    GPU is lost when its driver reports a fault. *)
 
 open Rig
@@ -32,9 +32,9 @@ let () =
   let s = Submission.(make a [| copy ~src:(Buffer src) ~dst:(Buffer x) |]) in
   ignore (submit s ~buffers:[||] ~args:[||]);
 
-  (* A's next work fails, and A is lost. A fill reads only the parameters of
+  (* A's next work fails, and A is lost. A C call reads only the parameters of
      its values, none here. *)
-  let s = Submission.make a [| Submission.fill (fail ()) ~params:0 |] in
+  let s = Submission.make a [| Submission.c_call (fail ()) ~params:0 |] in
   let none =
     Submission.
       { groups = (0, 0, 0); threads = (0, 0, 0); shared = 0;
@@ -43,7 +43,7 @@ let () =
   lost (fun () -> ignore (submit s ~buffers:[||] ~args:[| none |]));
 
   (* Its properties and timeline still answer, and [lost] gives the reason.
-     Value 2, the failed fill's, is never reached. *)
+     Value 2, the failed C call's, is never reached. *)
   Printf.printf "lost: %s\n" (Option.value (Rig.lost a) ~default:"no");
   Printf.printf "%s submitted %d, signaled %d\n" (name a) (submitted a)
     (signaled a);

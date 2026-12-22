@@ -5,21 +5,21 @@
 
 (** What compiled code needs from a Metal device.
 
-    Compiled code drives a Metal device through two things its driver
-    provides. The record {!t} makes indirect command buffers, gives the
-    address of {!field-split} and states the device's argument alignment. A
-    {e fill} is a C function of the compiled code that the driver's [submit]
-    calls to encode the code's work. Making an indirect command buffer calls
-    Metal on the device's objects, which only the driver holds.
+    Compiled code drives a Metal device through two things its driver provides.
+    The record {!t} makes indirect command buffers, gives the address of
+    {!field-split} and states the device's argument alignment. A {e C call} is a
+    part of a submission whose C function, the compiled code's, the driver's
+    [submit] calls to encode the code's work. Making an indirect command buffer
+    calls Metal on the device's objects, which only the driver holds.
 
     This library holds only that agreement. The driver makes the record when
     it opens the device and declares it ({!declare}), compiled code finds it
     under {!key}, and neither links the other. *)
 
-(** {1:fills Fills}
+(** {1:c_calls C calls}
 
-    A fill is work for the device's queue given as a C function,
-    [int fill(void *queue, void *arg, uint64_t v)]. The driver calls it with:
+    A C call is work for the device's queue given as a C function,
+    [int f(void *queue, void *arg, uint64_t v)]. The driver calls [f] with:
     - [queue], a pointer to a word that holds the open compute command
       encoder, an [id<MTLComputeCommandEncoder>] the driver made before the
       call. [queue] is valid only during the call;
@@ -29,25 +29,24 @@
     The encoder runs its commands in order, each after the one before has
     completed ([MTLDispatchTypeSerial]), and after the device's earlier work.
     Every allocation of the device is resident while they run. The encoder and
-    its command buffer may already hold commands of earlier work, and later
-    work may add to them, so a fill must set every state its commands read,
-    such as a dispatch's pipeline, buffers and threadgroup memory lengths.
+    its command buffer may already hold commands of earlier work, and later work
+    may add to them, so [f] must set every state its commands read, such as a
+    dispatch's pipeline, buffers and threadgroup memory lengths.
 
-    A fill must encode into that encoder only, for instance with
+    [f] must encode into that encoder only, for instance with
     [executeCommandsInBuffer:withRange:]. It must not end the encoder or make
-    another encoder or command buffer. The driver orders the fill's work after
-    earlier work and signals [v], so a fill does neither. To start a new
-    command buffer, a fill calls {!field-split}, as often as it needs. It must
-    stop at the first [split] that fails and return that failure, and return
-    [0] otherwise.
+    another encoder or command buffer. The driver orders [f]'s work after
+    earlier work and signals [v], so [f] does neither. To start a new command
+    buffer, [f] calls {!field-split}, as often as it needs. It must stop at the
+    first [split] that fails and return that failure, and return [0] otherwise.
 
-    The driver ends encoders and commits command buffers when it chooses, and
-    a [split] is the only boundary a fill sets. The driver commits a fill's
-    commands no later than when the command buffers committed before them
-    have completed. [v] is therefore reached once every command buffer
-    holding the fill's commands has completed, without a later submission.
-    The driver loses the device if a fill returns a failure, or, with Metal's
-    reason, if a command buffer holding the fill's commands fails. *)
+    The driver ends encoders and commits command buffers when it chooses, and a
+    [split] is the only boundary [f] sets. The driver commits [f]'s commands no
+    later than when the command buffers committed before them have completed.
+    [v] is therefore reached once every command buffer holding [f]'s commands
+    has completed, without a later submission. The driver loses the device if
+    [f] returns a failure, or, with Metal's reason, if a command buffer holding
+    [f]'s commands fails. *)
 
 (** {1:icbs Indirect command buffers}
 
@@ -79,8 +78,8 @@ type dispatch = {
 type icb = private {
   handle : nativeint;  (** The [MTLIndirectCommandBuffer]. *)
   commands : nativeint array;
-      (** The [MTLIndirectComputeCommand] of each dispatch, in order. A fill
-          may change a command, such as its threadgroups per grid with
+      (** The [MTLIndirectComputeCommand] of each dispatch, in order. A C call's
+          function may change a command, such as its threadgroups per grid with
           [concurrentDispatchThreadgroups:threadsPerThreadgroup:], before its
           first run of [handle], and only while no earlier work that runs
           [handle] is in flight. *)
@@ -88,9 +87,9 @@ type icb = private {
 (** The type for indirect command buffers.
 
     {b Warning.} A submission whose work runs [handle] must keep the value
-    ([Rig.Submission.make ~keep:icb]), or the buffer may be released while
-    its work runs. A buffer collected between two of the submission's submits
-    is released with its pipelines, and the next submit's fill encodes the
+    ([Rig.Submission.make ~keep:icb]), or the buffer may be released while its
+    work runs. A buffer collected between two of the submission's submits is
+    released with its pipelines, and the next submit's C call encodes the
     released buffer. *)
 
 val icb :
@@ -145,17 +144,18 @@ type t = {
       (** [split] is the address of
           [int split(void *queue, uint64_t *start, uint64_t *end)], which ends
           the open command buffer and starts a new one. It ends the open
-          encoder, commits its command buffer, and stores at [queue] the
-          encoder of a new command buffer, which runs as the first did. While
-          the device's queue holds as many command buffers as it can, [split]
-          waits until one of them completes, so a fill may make more command
-          buffers than the queue holds. Only a fill, during its call, may call
-          [split], and the address is valid while the device is open.
+          encoder, commits its command buffer, and stores at [queue] the encoder
+          of a new command buffer, which runs as the first did. While the
+          device's queue holds as many command buffers as it can, [split] waits
+          until one of them completes, so a C call's function may make more
+          command buffers than the queue holds. Only such a function, during its
+          call, may call [split], and the address is valid while the device is
+          open.
 
           Unless [start] is [NULL], [split] writes at [start] the time the
           committed command buffer started on the GPU, and unless [end] is
           [NULL], the time it ended at [end]. The command buffer may hold
-          commands of earlier work before the fill's, and its times cover them
+          commands of earlier work before the C call's, and its times cover them
           too. Both are written before [v] is reached. Times are nanoseconds
           of the host's clock ([Rig_clock]), as unsigned 64-bit integers in the
           host's byte order.

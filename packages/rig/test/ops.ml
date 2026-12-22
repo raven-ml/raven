@@ -135,7 +135,7 @@ let borrow_peer =
   in
   borrow_of ~opener "borrow peer" (fun () -> B.create (peer ()) 64)
 
-let bump = Sub.fill ~refs:[| Sub.write 0 ~at:0 |] S.bump ~params:8
+let bump = Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] S.bump ~params:8
 let once ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 (* The values of [bump]: none, as its entry ref writes the counter's address. *)

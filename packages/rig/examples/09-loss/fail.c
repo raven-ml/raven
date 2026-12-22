@@ -3,7 +3,7 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* A fill that fails. It returns 1, and any value other than 0 is a
+/* A C call that fails. It returns 1, and any value other than 0 is a
    failure, which loses the device. */
 
 #define _GNU_SOURCE

@@ -31,21 +31,21 @@ let contents b =
 
 let buffer_copy src dst = Sub.(copy ~src:(Buffer src) ~dst:(Buffer dst))
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 
-(* The values of a submission's one fill, with [params]. *)
+(* The values of a submission's one C call, with [params]. *)
 let values params = [| { Support.zero with params } |]
 
-(* The values of a [Support.poke] fill whose ref is at byte 0: it stores [value]
-   at [offset] bytes into its ref's buffer. *)
+(* The values of a [Support.poke] C call whose ref is at byte 0: it stores
+   [value] at [offset] bytes into its ref's buffer. *)
 let poke_params ?(params = Bytes.create 16) ~offset value =
   Bytes.set_int64_le params 0 (Int64.of_int offset);
   Bytes.set_int64_le params 8 (Int64.of_int value);
   params
 
-let fill ?(params = 16) ?(refs = [| Sub.write 0 ~at:0 |]) fn =
-  Sub.fill ~refs fn ~params
+let c_call ?(params = 16) ?(refs = [| Sub.write 0 ~at:0 |]) fn =
+  Sub.c_call ~refs fn ~params
 
 (* Parts at once *)
 
@@ -53,7 +53,7 @@ let at_once_refused =
   let buffer () = B.create Rig.host 8 in
   [
     ("a copy", fun () -> buffer_copy (buffer ()) (buffer ()));
-    ("a fill", fun () -> fill Support.poke);
+    ("a C call", fun () -> c_call Support.poke);
     ("words", fun () -> Sub.words (buffer ()));
     ("launches at once", fun () -> Sub.at_once ~workers:2 [||]);
   ]
@@ -63,7 +63,7 @@ let test_at_once_empty () =
   let d = memory "submission:at-once-empty" in
   Rig.Point.wait
     (submit
-       (Sub.make d [| Sub.at_once ~workers:1 [||]; fill Support.poke |])
+       (Sub.make d [| Sub.at_once ~workers:1 [||]; c_call Support.poke |])
        ~buffers:[| B.create d 8 |]
        ~args:(values (poke_params ~offset:0 7)))
 
@@ -387,7 +387,7 @@ let test_overlapping_copy () =
           Sub.make d [| copy src dst |]))
     [ ("into itself", 0, 0); ("forwards", 0, 4); ("backwards", 4, 0) ]
 
-(* Fill *)
+(* C call *)
 
 (* A submission serves successive submits while the first still waits in
    Polled's queue: each call holds the parameter bytes and the addresses of its
@@ -396,7 +396,7 @@ let test_overlapping_copy () =
    the offset the values give, once per submit. *)
 let test_reuse () =
   let d, p = P.open_ "submission:reuse" in
-  let s = Sub.make d [| fill Support.poke |] in
+  let s = Sub.make d [| c_call Support.poke |] in
   let params = Bytes.create 16 in
   let args = values params in
   let a = B.create d 24 and b = B.create d 24 in
@@ -419,7 +419,7 @@ let test_reuse () =
   equal ~msg:"a repeated submit's words" (pair int int) (73, 73)
     (word ~at:8 a, word ~at:8 b);
   let m = memory "submission:reuse-software" in
-  let s = Sub.make m [| fill Support.poke |] in
+  let s = Sub.make m [| c_call Support.poke |] in
   let out = B.create m 16 in
   let args = values (poke_params ~offset:8 41) in
   ignore (submit s ~buffers:[| out |] ~args);
@@ -431,9 +431,9 @@ let test_reuse () =
   equal ~msg:"a submit of other values" (pair int int) (42, 41)
     (word out, word ~at:8 out)
 
-(* Blocks of a submission's launches and fills lie end to end: each part reads
-   its own values, also where the fill before has the largest parameters and the
-   one after none. *)
+(* Blocks of a submission's launches and C calls lie end to end: each part reads
+   its own values, also where the C call before has the largest parameters and
+   the one after none. *)
 let test_mixed () =
   let d, p = P.open_ "submission:mixed" in
   let image =
@@ -446,10 +446,10 @@ let test_mixed () =
   let s =
     Sub.make d
       [|
-        fill ~params:4096 Support.poke;
+        c_call ~params:4096 Support.poke;
         launch;
-        fill ~params:0 ~refs:[||] Support.noop;
-        fill Support.poke;
+        c_call ~params:0 ~refs:[||] Support.noop;
+        c_call Support.poke;
       |]
   in
   let wide = Bytes.make 4096 '\000' in
@@ -474,12 +474,13 @@ let test_mixed () =
   equal int 1 (P.run p);
   equal (list int) [ 17; 29; 43 ] (List.init 3 (fun i -> word ~at:(i * 8) out))
 
-(* [Sub.fill] reads its refs when it is made: the array changed after holds none
-   of them. [carry] copies the word at byte 8 of slot 1 to byte 16 of slot 0. *)
+(* [Sub.c_call] reads its refs when it is made: the array changed after holds
+   none of them. [carry] copies the word at byte 8 of slot 1 to byte 16 of slot
+   0. *)
 let test_refs () =
   let d, p = P.open_ "submission:refs" in
   let refs = [| Sub.write 0 ~at:0; Sub.read 1 ~at:8 |] in
-  let s = Sub.make d [| fill ~params:24 ~refs Support.carry |] in
+  let s = Sub.make d [| c_call ~params:24 ~refs Support.carry |] in
   refs.(0) <- Sub.read 1 ~at:16;
   let src = B.create d 24 and dst = B.create d 24 in
   Support.store (Support.Reader.host src + 8) 101;
@@ -493,9 +494,9 @@ let test_refs () =
 
 (* [far] stores the word at its byte 4,096 at the address its last 8 bytes hold,
    past the 4,096 bytes another part could have. *)
-let far_fill d =
+let far_c_call d =
   Sub.make d
-    [| fill ~params:8192 ~refs:[| Sub.write 0 ~at:8184 |] Support.far |]
+    [| c_call ~params:8192 ~refs:[| Sub.write 0 ~at:8184 |] Support.far |]
 
 let far_params () =
   let params = Bytes.make 8192 '\000' in
@@ -503,13 +504,13 @@ let far_params () =
   Bytes.set_int64_le params 8184 8L;
   params
 
-(* A fill's argument holds its 8,192 bytes of parameters, on a device that runs
-   it at its submit and on one that runs it later. *)
-let test_wide_fill () =
+(* A C call's argument holds its 8,192 bytes of parameters, on a device that
+   runs it at its submit and on one that runs it later. *)
+let test_wide_c_call () =
   let wide d run =
     let out = B.create d 16 in
     ignore
-      (submit (far_fill d) ~buffers:[| out |] ~args:(values (far_params ())));
+      (submit (far_c_call d) ~buffers:[| out |] ~args:(values (far_params ())));
     run ();
     word ~at:8 out
   in
@@ -525,7 +526,7 @@ let test_wide_fill () =
    and on one that runs it later. *)
 let test_short_values () =
   let short d run =
-    let s = far_fill d in
+    let s = far_c_call d in
     let out = B.create d 16 in
     B.blit_from_string (String.make 16 '\xff') 0 out 0 16;
     ignore (submit s ~buffers:[| out |] ~args:(values (far_params ())));
@@ -587,13 +588,15 @@ let test_words_slots () =
 
 (* Make *)
 
-(* Two [poke] fills name slots 0 and 1, and a submit passes one buffer as both:
-   each stores its word. *)
+(* Two [poke] C calls name slots 0 and 1, and a submit passes one buffer as
+   both: each stores its word. *)
 let test_slots_one_buffer () =
   let d = memory "submission:slots-one-buffer" in
   let s =
     Sub.make d
-      [| fill Support.poke; fill ~refs:[| Sub.write 1 ~at:0 |] Support.poke |]
+      [|
+        c_call Support.poke; c_call ~refs:[| Sub.write 1 ~at:0 |] Support.poke;
+      |]
   in
   let b = B.create d 16 in
   let args =
@@ -605,11 +608,11 @@ let test_slots_one_buffer () =
   ignore (submit s ~buffers:[| b; b |] ~args);
   equal (pair int int) (5, 6) (word b, word ~at:8 b)
 
-(* [make]'s stack does not grow with its parts: 2^20 fills make within a stack
+(* [make]'s stack does not grow with its parts: 2^20 C calls make within a stack
    of 2^16 words. *)
 let test_parts_stack () =
   let d, _ = P.open_ "submission:parts-stack" in
-  let parts = Array.make (1 lsl 20) (Sub.fill Support.noop ~params:0) in
+  let parts = Array.make (1 lsl 20) (Sub.c_call Support.noop ~params:0) in
   let gc = Gc.get () in
   Gc.set { gc with stack_limit = 1 lsl 16 };
   let s =
@@ -683,7 +686,9 @@ let test_handle_only () =
   let d, _ = P.open_ ~addresses:false "submission:handle-only" in
   let base = Rig.submitted d in
   let out = B.create d 8 in
-  let s = Sub.make ~fixed:[ (out, Rig.Read_write) ] d [| fill Support.poke |] in
+  let s =
+    Sub.make ~fixed:[ (out, Rig.Read_write) ] d [| c_call Support.poke |]
+  in
   raises_match ~msg:"address" Exn.invalid_arg (fun () -> Sub.address s out);
   raises_match ~msg:"a submit" Exn.invalid_arg (fun () ->
       submit s ~buffers:[| out |] ~args:(values (poke_params ~offset:0 1)));
@@ -725,7 +730,7 @@ let misuses =
         slot_copy = Sub.make d Sub.[| copy ~src:(Slot 0) ~dst:(Slot 1) |];
         into_unseen =
           Sub.make d Sub.[| copy ~src:(Slot 0) ~dst:(Buffer unseen) |];
-        poking = Sub.make d [| fill Support.poke |];
+        poking = Sub.make d [| c_call Support.poke |];
         using =
           Sub.make d
             [| Sub.words ~uses:[| (0, Rig.Read) |] (B.create Rig.host 4) |];
@@ -736,7 +741,7 @@ let misuses =
 let make_misuses =
   let make e parts = ignore (Sub.make e.d parts) in
   let at at slot = Sub.write slot ~at in
-  let refs16 e refs = make e [| fill ~params:16 ~refs Support.noop |] in
+  let refs16 e refs = make e [| c_call ~params:16 ~refs Support.noop |] in
   [
     ( "a device that runs no work",
       "runs no submitted work",
@@ -800,7 +805,7 @@ let submit_misuses =
     ( "fewer buffers than slots",
       "1 buffer for a submission",
       fun e -> touch e [| e.unseen |] );
-    ( "no buffer for a fill's one slot",
+    ( "no buffer for a C call's one slot",
       "0 buffers for a submission",
       fun e -> poke e [||] one );
     ( "a dead buffer",
@@ -820,30 +825,30 @@ let test_submit_misuse (_, sub, f) =
   raises_match named (fun () -> f e);
   equal ~msg:"no value assigned" int before (Rig.submitted e.d)
 
-(* A fill's submit of values it does not take names them and the part, and
+(* A C call's submit of values it does not take names them and the part, and
    assigns no value. *)
-let test_fill_values_named () =
+let test_c_call_values_named () =
   let e = misuses () in
   let before = Rig.submitted e.d in
-  raises ~msg:"values longer than the fill's parameters"
+  raises ~msg:"values longer than the C call's parameters"
     (Invalid_argument
-       "Rig.submit: args.(0) has 17 bytes of params, past the 16 of the fill \
+       "Rig.submit: args.(0) has 17 bytes of params, past the 16 of the C call \
         of part 0") (fun () ->
       submit e.poking ~buffers:[| e.unseen |] ~args:(values (Bytes.create 17)));
   raises ~msg:"no values"
     (Invalid_argument
-       "Rig.submit: args has 0 elements, not 1, one per launch or fill")
+       "Rig.submit: args has 0 elements, not 1, one per launch or C call")
     (fun () -> submit e.poking ~buffers:[| e.unseen |]);
   equal ~msg:"no value assigned" int before (Rig.submitted e.d)
 
 (* A callback at each allocation of a submit replaces its refused values with
-   values the fill takes: the submit refuses the values it was given, naming
+   values the C call takes: the submit refuses the values it was given, naming
    them, or runs with the new ones. *)
 let test_refused_values_replaced () =
   let d, _ = P.open_ "submission:refused-replaced" in
-  let s = Sub.make d [| fill Support.poke |] and b = B.create d 8 in
+  let s = Sub.make d [| c_call Support.poke |] and b = B.create d 8 in
   let refusal =
-    "Rig.submit: args.(0) has 17 bytes of params, past the 16 of the fill of \
+    "Rig.submit: args.(0) has 17 bytes of params, past the 16 of the C call of \
      part 0"
   in
   let rec walk n =
@@ -879,15 +884,15 @@ let test_dead_slot () =
 
 (* Refs at the first and last words of 4,096 bytes of parameters, and at the
    only word of 16, are valid, and so is a submit of each with one buffer per
-   slot and one value per fill: each takes the next value. *)
+   slot and one value per C call: each takes the next value. *)
 let test_valid_bounds () =
   let d, _ = P.open_ "submission:valid-bounds" in
   let base = Rig.submitted d in
   let at at = Sub.write 0 ~at in
   let wide =
-    Sub.make d [| fill ~params:4096 ~refs:[| at 0; at 4088 |] Support.noop |]
+    Sub.make d [| c_call ~params:4096 ~refs:[| at 0; at 4088 |] Support.noop |]
   in
-  let s = Sub.make d [| fill ~refs:[| at 0 |] Support.noop |] in
+  let s = Sub.make d [| c_call ~refs:[| at 0 |] Support.noop |] in
   let run s =
     Rig.Point.value (submit s ~buffers:[| B.create d 8 |] ~args:one)
   in
@@ -901,7 +906,7 @@ let test_valid_bounds () =
 let test_runs () =
   raises_match ~msg:"words where no queue takes them" Exn.invalid_arg (fun () ->
       Sub.make Rig.host [| Sub.words (B.create Rig.host 8) |]);
-  let e, _ = P.open_ ~copies:false "submission:runs-fills" in
+  let e, _ = P.open_ ~copies:false "submission:runs-c-calls" in
   let src = B.create e 8 and dst = B.create e 8 in
   raises_match ~msg:"a copy where no queue copies" Exn.invalid_arg (fun () ->
       Sub.make e [| buffer_copy src dst |]);
@@ -909,18 +914,18 @@ let test_runs () =
   let main = require_some (Rig.Image.resolve image "main") in
   ignore (Sub.make e [| Sub.launch main ~params:0 |])
 
-(* "the blocks of its launches and fills ... take at most 2^32 - 1 bytes, each
+(* "the blocks of its launches and C calls ... take at most 2^32 - 1 bytes, each
    block 32 bytes and twice its parameters rounded up to a multiple of 16": as
-   many fills of 4,096 bytes of parameters as that holds are made, and one more
-   is refused. *)
+   many C calls of 4,096 bytes of parameters as that holds are made, and one
+   more is refused. *)
 let test_blocks_bound () =
   let d, _ = P.open_ "submission:blocks-bound" in
   let params = 4096 in
   let most = ((1 lsl 32) - 1) / (32 + (2 * params)) in
-  let fills n = Array.make n (Sub.fill Support.noop ~params) in
-  ignore (Sub.make d (fills most));
+  let c_calls n = Array.make n (Sub.c_call Support.noop ~params) in
+  ignore (Sub.make d (c_calls most));
   raises_match (Exn.invalid_arg ~sub:"take more than 2^32 - 1 bytes") (fun () ->
-      Sub.make d (fills (most + 1)))
+      Sub.make d (c_calls (most + 1)))
 
 let tests =
   [
@@ -947,17 +952,17 @@ let tests =
         test "a copy between views that share a byte is refused"
           test_overlapping_copy;
       ];
-    group "fill"
+    group "C call"
       [
         test
-          "a fill reads each submit's own values, whenever its device runs it"
+          "a C call reads each submit's own values, whenever its device runs it"
           test_reuse;
-        test "each launch and fill of a submission reads its own values"
+        test "each launch and C call of a submission reads its own values"
           test_mixed;
-        test "a fill's refs are those given when it was made" test_refs;
-        test "a fill's argument holds all its parameters, past 4,096 bytes"
-          test_wide_fill;
-        test "a fill's parameters past its values read 0" test_short_values;
+        test "a C call's refs are those given when it was made" test_refs;
+        test "a C call's argument holds all its parameters, past 4,096 bytes"
+          test_wide_c_call;
+        test "a C call's parameters past its values read 0" test_short_values;
       ];
     group "words"
       [
@@ -1005,14 +1010,14 @@ let tests =
           ~id:(fun (n, _, _) -> n)
           "submit refuses each clause a submit breaks" submit_misuses
           test_submit_misuse;
-        test "a fill's submit of values it does not take names them"
-          test_fill_values_named;
+        test "a C call's submit of values it does not take names them"
+          test_c_call_values_named;
         test "a refusal names the values refused, whatever replaces them"
           test_refused_values_replaced;
         test "a submit of a buffer taken through another refuses it"
           test_dead_slot;
         test
-          "fills with refs at their first and last words run, one buffer per \
+          "C calls with refs at their first and last words run, one buffer per \
            slot"
           test_valid_bounds;
         test "a part of a kind no queue of its device runs is refused at make"

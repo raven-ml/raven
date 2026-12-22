@@ -3,7 +3,7 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Fills and the C entries, for the AMD suite. */
+/* C calls and the C entries, for the AMD suite. */
 
 #define _POSIX_C_SOURCE 200809L
 

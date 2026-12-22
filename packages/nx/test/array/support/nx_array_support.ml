@@ -143,7 +143,7 @@ external late_publish : nativeint -> unit = "nx_array_support_late_publish"
 external late_word : nativeint -> int = "nx_array_support_late_word"
 external malloc : int -> int = "nx_array_support_malloc"
 external free : int -> unit = "nx_array_support_free"
-external store_fill : unit -> nativeint = "nx_array_support_store"
+external store_c_call : unit -> nativeint = "nx_array_support_store"
 
 module Driver = struct
   type t = {
@@ -166,7 +166,7 @@ module Driver = struct
     {
       Rig_edge.arch = "late";
       budget = max_int;
-      queues = [ { name = "COMPUTE:0"; runs = [ Fill ] } ];
+      queues = [ { name = "COMPUTE:0"; runs = [ C_call ] } ];
       copy_engine = None;
       completion = Host;
       waits = false;
@@ -257,7 +257,7 @@ module Late = struct
     (~count:n, ~last:m)
 end
 
-let store = store_fill ()
+let store = store_c_call ()
 
 let write b s =
   let n = String.length s in
@@ -266,7 +266,7 @@ let write b s =
   Bytes.set_int64_le params 8 (Int64.of_int n);
   Bytes.blit_string s 0 params 16 n;
   let work =
-    Rig.Submission.fill
+    Rig.Submission.c_call
       ~refs:[| Rig.Submission.write 0 ~at:0 |]
       store
       ~params:(4 * ((16 + n + 3) / 4))

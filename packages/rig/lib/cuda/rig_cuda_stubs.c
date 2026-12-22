@@ -1373,7 +1373,7 @@ struct submission {
 };
 
 /* The steps a failure names, beside ordering the streams. */
-static const char filling[] = "running a fill", copying[] = "copying",
+static const char calling[] = "running a C call", copying[] = "copying",
                   launching[] = "launching a kernel",
                   waiting[] = "waiting on a word",
                   writing[] = "writing the word", timing[] = "timing the work";
@@ -1543,8 +1543,8 @@ static CUresult work(struct submission *s, CUstream stream,
                      const struct rig_part *p, uint64_t v) {
   s->bytes = p->kind == RIG_COPY ? p->copy.width * p->copy.rows : 0;
   switch (p->kind) {
-  case RIG_FILL:
-    return in_step(s, filling, rig_fill(stream, p, s->args, s->slots, v));
+  case RIG_C_CALL:
+    return in_step(s, calling, rig_c_call(stream, p, s->args, s->slots, v));
   case RIG_LAUNCH:
     return in_step(s, launching, launch(s, stream, p));
   default:
@@ -2068,7 +2068,7 @@ int rig_cuda_room(void *self, int nwaits, const struct rig_part *p, int n,
   for (int i = 0; i < n; i++) {
     if (p[i].queue < 0 || p[i].queue > 1) return RIG_NEVER;
     switch (p[i].kind) {
-    case RIG_FILL:
+    case RIG_C_CALL:
     case RIG_COPY:
       break;
     case RIG_LAUNCH:

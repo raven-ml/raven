@@ -57,7 +57,7 @@ let broke f =
 (* A submission of one part that holds one unit of a Polled queue. *)
 let one_part d =
   Rig.submit
-    (Sub.make d [| Sub.fill Support.noop ~params:0 |])
+    (Sub.make d [| Sub.c_call Support.noop ~params:0 |])
     ~buffers:[||] ~args:(Support.zeros 1)
 
 (* After [Sys.Break] the device is used as before, and once lost its stop runs

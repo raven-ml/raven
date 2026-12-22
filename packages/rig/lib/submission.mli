@@ -15,16 +15,16 @@
     ({!Rig_edge.type-entry}), without a reference, so the record beside it keeps
     their owners reachable: the buffers of its words and copy parts and its
     fixed memory, the images of its launches and entry refs, and the token of
-    its keep. It also holds where each launch's and fill's block lies, the most
-    threads of each launch's function, and each entry ref's function value and
-    place in the blocks. A copy between two buffers is set once, at make.
+    its keep. It also holds where each launch's and C call's block lies, the
+    most threads of each launch's function, and each entry ref's function value
+    and place in the blocks. A copy between two buffers is set once, at make.
 
     A submit's state, what it collects and answers, is a {e call}
     ([struct rig_call] in [rig_stubs.h]): C memory that one submit at a time
     takes from every call made, and that is never freed. A submit makes a call
     only when every call it tried was taken, and a warm submit allocates no
-    call. A call holds the blocks of the launches and fills of the submission it
-    served last, which grow to the largest any submission needed, until a
+    call. A call holds the blocks of the launches and C calls of the submission
+    it served last, which grow to the largest any submission needed, until a
     {!Rig.free_cache} of the host frees the arrays of the calls no submit holds
     ([caml_rig_calls_trim]). A submit goes like this:
     + In one C call, it takes a free call, fitted to the submission unless it
@@ -124,8 +124,8 @@ val at_once : workers:int -> part array -> part
 (** [at_once ~workers launches] is
     {!Rig.Submission.at_once}[ ~workers launches]. *)
 
-val fill : ?refs:ref array -> nativeint -> params:int -> part
-(** [fill ~refs f ~params] is {!Rig.Submission.fill}[ ~refs f ~params]. *)
+val c_call : ?refs:ref array -> nativeint -> params:int -> part
+(** [c_call ~refs f ~params] is {!Rig.Submission.c_call}[ ~refs f ~params]. *)
 
 val words : ?uses:(int * access) array -> buffer -> part
 (** [words ~uses b] is {!Rig.Submission.words}[ ~uses b]. *)

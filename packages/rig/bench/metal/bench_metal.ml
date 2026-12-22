@@ -65,7 +65,7 @@ let dev () =
   H.set64 (host args) (address (alloc t 16));
   t
 
-let prepare_fill t f = Rig_gpu_support.prepare t.d [ S.part f ]
+let prepare_c_call t f = Rig_gpu_support.prepare t.d [ S.part f ]
 
 let submit t (s, buffers, args) =
   let p = Rig.submit s ~buffers ~args in
@@ -122,12 +122,12 @@ let indirect t n =
   let b =
     get ((M.capability t.g).icb (handle t.args) (Array.make n dispatch))
   in
-  prepare_fill t (S.execute b)
+  prepare_c_call t (S.execute b)
 
 (* A part dispatching [step] once, directly. *)
 let step t =
   let f = S.dispatch ~pipeline:t.step t.args ~groups:1 ~threads:1 in
-  prepare_fill t f
+  prepare_c_call t f
 
 let stepping () =
   let t = dev () in

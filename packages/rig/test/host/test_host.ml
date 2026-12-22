@@ -241,12 +241,12 @@ let test_host_parts () =
       raises_match ~msg Exn.invalid_arg (fun () -> Sub.make Rig.host [| part |]))
     [
       ("a copy", Sub.(copy ~src:(Buffer b) ~dst:(Buffer b')));
-      ("a fill", Sub.fill 0n ~params:0);
+      ("a C call", Sub.c_call 0n ~params:0);
       ("words", Sub.words b);
     ]
 
-(* A submission's fill, copy and launch run in order: the copy reads what the
-   fill wrote, and the launch what the copy wrote. *)
+(* A submission's C call, copy and launch run in order: the copy reads what the
+   C call wrote, and the launch what the copy wrote. *)
 let test_software_parts () =
   let d = Lazy.force software in
   let affine =
@@ -256,7 +256,7 @@ let test_software_parts () =
     Sub.make d
       Sub.
         [|
-          fill ~refs:[| write 0 ~at:0 |] Rig_support.bump ~params:8;
+          c_call ~refs:[| write 0 ~at:0 |] Rig_support.bump ~params:8;
           copy ~src:(Slot 0) ~dst:(Slot 1);
           launch ~refs:[| write 2 ~at:0; read 1 ~at:8 |] affine ~params:40;
         |]
@@ -422,7 +422,7 @@ let host_code_tests =
       test "a load that loses its exchange takes the winner's link"
         test_lost_exchange;
       test "the host's queue runs only launches" test_host_parts;
-      test "a software device runs a fill, a copy and a launch in order"
+      test "a software device runs a C call, a copy and a launch in order"
         test_software_parts;
       test "a software device refuses words and the launches the host refuses"
         test_software_refused;
@@ -1020,7 +1020,7 @@ let device_writing d m x =
   Bytes.set_int64_le params 8 (Int64.of_int x);
   let refs = Sub.[| write 0 ~at:0 |] in
   Rig.submit
-    (Sub.make d [| Sub.fill ~refs Rig_support.poke ~params:16 |])
+    (Sub.make d [| Sub.c_call ~refs Rig_support.poke ~params:16 |])
     ~buffers:[| require_some (B.borrow d m) |]
     ~args:[| { (values 0) with params } |]
 

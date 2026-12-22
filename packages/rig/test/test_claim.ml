@@ -1042,7 +1042,7 @@ let test_taker_submits () =
     Sub.make
       ~fixed:[ (b', Rig.Read_write) ]
       d
-      [| Sub.fill Rig_support.poke ~params:16 |]
+      [| Sub.c_call Rig_support.poke ~params:16 |]
   in
   let params = Bytes.create 16 in
   Bytes.set_int64_le params 0 (Int64.of_int (Sub.address s b'));
@@ -1393,7 +1393,7 @@ let test_submit_take (name, kind) =
           Sub.make
             ~fixed:[ (src, Rig.Read); (dst, Rig.Read_write); braked ]
             d
-            [| Sub.fill Rig_support.carry ~params:24 |]
+            [| Sub.c_call Rig_support.carry ~params:24 |]
         in
         let params = Bytes.create 24 in
         Bytes.set_int64_le params 0 (Int64.of_int (Sub.address s dst));

@@ -12,7 +12,7 @@ devices, and host code. `14-machines` uses another machine's devices.
 | [`03-files`](./03-files/) | Files as the disk's memory, copied or borrowed | `Rig_disk.create_file`, `of_file`, `barrier`, `Buffer.borrow` |
 | [`04-timelines`](./04-timelines/) | Submissions, values and points | `software`, `Submission.make`, `submit` |
 | [`05-stamps`](./05-stamps/) | Work across devices, ordered by the memory it touches | `reaches`, `Buffer.borrow`, `Buffer.read`, `Buffer.write` |
-| [`06-steps`](./06-steps/) | A step made once and run many times | `Submission.fill`, `Submission.make ~keep ~fixed`, `Submission.address` |
+| [`06-steps`](./06-steps/) | A step made once and run many times | `Submission.c_call`, `Submission.make ~keep ~fixed`, `Submission.address` |
 | [`07-reclamation`](./07-reclamation/) | Memory that returns without a free | `budget`, `set_budget`, `allocated`, `Out_of_memory` |
 | [`08-claims`](./08-claims/) | Writing a donated input in place | `Buffer.take`, `keep`, `release`, `export` |
 | [`09-loss`](./09-loss/) | A device that fails, and what goes on | `Lost`, `lost`, `signaled` |

@@ -2158,7 +2158,7 @@ let kernels set n rows =
     List.concat_map
       (function
         | Rig.Profile.Work { device; name; _ }
-          when not (List.mem name [ "copies"; "fills"; "words" ]) ->
+          when not (List.mem name [ "copies"; "c_calls"; "words" ]) ->
             List.map (fun _ -> Rig.name device) (String.split_on_char ',' name)
         | _ -> [])
       events

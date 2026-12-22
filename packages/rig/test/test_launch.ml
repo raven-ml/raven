@@ -207,7 +207,7 @@ let patch_law c =
         launch image "main" ~params:(String.length l.params) ~refs)
       c.launches
   in
-  (* Every slot is a ref's: a fill after the launches names each. *)
+  (* Every slot is a ref's: a C call after the launches names each. *)
   let named =
     Rig_support.touching (Array.of_list (List.mapi (fun i _ -> use i) c.slots))
   in
@@ -617,14 +617,14 @@ let test_constructor_refusals () =
       Sub.launch ~refs:[| w (max_int - 7) |] main ~params:16);
   ignore (Sub.launch ~refs:[| w 0; r 4088 |] main ~params:4096);
   let noop = Rig_support.noop in
-  refused "fill" (fun () -> Sub.fill noop ~params:(-1));
-  refused "fill" (fun () -> Sub.fill noop ~params:max_int);
-  refused "fill" (fun () -> Sub.fill ~refs:[| w 0; r 0 |] noop ~params:8);
-  refused "fill" (fun () -> Sub.fill ~refs:[| w 8 |] noop ~params:8);
-  refused "fill" (fun () -> Sub.fill ~refs:[| w 0; w 0 |] noop ~params:16);
-  refused "fill" (fun () -> Sub.fill ~refs:[| w 0 |] noop ~params:0);
-  refused "fill" (fun () ->
-      Sub.fill ~refs:[| w (max_int - 7) |] noop ~params:16);
+  refused "c_call" (fun () -> Sub.c_call noop ~params:(-1));
+  refused "c_call" (fun () -> Sub.c_call noop ~params:max_int);
+  refused "c_call" (fun () -> Sub.c_call ~refs:[| w 0; r 0 |] noop ~params:8);
+  refused "c_call" (fun () -> Sub.c_call ~refs:[| w 8 |] noop ~params:8);
+  refused "c_call" (fun () -> Sub.c_call ~refs:[| w 0; w 0 |] noop ~params:16);
+  refused "c_call" (fun () -> Sub.c_call ~refs:[| w 0 |] noop ~params:0);
+  refused "c_call" (fun () ->
+      Sub.c_call ~refs:[| w (max_int - 7) |] noop ~params:16);
   let b = B.create d 16 in
   let view first length = Sub.Buffer (B.view b ~first ~length) in
   let dead = B.create d 8 in
@@ -699,10 +699,10 @@ let value_refusals =
       threads_refusal "4294967295x4294967295x2" );
     ( "no values",
       [||],
-      "Rig.submit: args has 0 elements, not 1, one per launch or fill" );
+      "Rig.submit: args has 0 elements, not 1, one per launch or C call" );
     ( "two values",
       [| v; v |],
-      "Rig.submit: args has 2 elements, not 1, one per launch or fill" );
+      "Rig.submit: args has 2 elements, not 1, one per launch or C call" );
   ]
 
 let value_device = fixture (fun () -> polled "values")
@@ -764,7 +764,7 @@ let test_entry_elsewhere () =
     (fun () ->
       Sub.make d
         [|
-          Sub.fill ~refs:[| Sub.entry main ~at:0 |] Rig_support.noop ~params:8;
+          Sub.c_call ~refs:[| Sub.entry main ~at:0 |] Rig_support.noop ~params:8;
         |])
 
 let tests =

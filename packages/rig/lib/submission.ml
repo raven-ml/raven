@@ -53,7 +53,7 @@ type copy = { src : side; dst : side; box : box option }
    threads. Both are [0] on any other launch. *)
 type piece =
   | Words of { words : buffer; uses : (int * Def.access) array }
-  | Fill of { fill : nativeint; params : int; refs : ref array }
+  | C_call of { call : nativeint; params : int; refs : ref array }
   | Copy of copy
   | Set of { dst : side; byte : char }
   | Launch of {
@@ -69,7 +69,7 @@ type piece =
    end to end. *)
 type part = piece array
 
-(* The most parameter bytes of a launch or a fill: a block of 32 bytes and
+(* The most parameter bytes of a launch or a C call: a block of 32 bytes and
    twice its parameters rounded up to 16 ([rig_block_bytes]) within the
    [2^32 - 1] bytes a submit's blocks hold. *)
 let most_params = (1 lsl 31) - 32
@@ -105,10 +105,10 @@ let check_args fn params refs =
   done
 
 (* The caller's array is copied: a part is fixed once made. *)
-let fill ?(refs = [||]) fill ~params =
+let c_call ?(refs = [||]) call ~params =
   let refs = Array.copy refs in
-  check_args "fill" params refs;
-  [| Fill { fill; params; refs } |]
+  check_args "c_call" params refs;
+  [| C_call { call; params; refs } |]
 
 (* Refuses fewer parameters than [f] reads, or a ref past them, where the
    driver states them, naming the launch by its [label]. *)
@@ -183,7 +183,7 @@ let copy ~src ~dst =
 let box ~src ~dst x = [| Copy { src; dst; box = Some x } |]
 let set ~dst byte = [| Set { dst; byte } |]
 
-(* The caller's [uses] is copied, as a fill's refs are. *)
+(* The caller's [uses] is copied, as a C call's refs are. *)
 let words ?(uses = [||]) b =
   let fn = "Submission.words" in
   Buffer.check_live fn b;
@@ -228,9 +228,9 @@ external sub_part : c -> int -> int -> int array -> int -> unit
 
 external sub_words : c -> int -> int -> int -> unit = "caml_rig_sub_words"
 
-external sub_fill :
+external sub_c_call :
   c -> int -> nativeint -> int -> slot_ref array -> int -> unit
-  = "caml_rig_sub_fill_byte" "caml_rig_sub_fill"
+  = "caml_rig_sub_c_call_byte" "caml_rig_sub_c_call"
 
 external sub_block : c -> int -> int -> int -> unit = "caml_rig_sub_block"
 
@@ -288,13 +288,13 @@ external times_due : Def.c -> int = "caml_rig_times_due" [@@noalloc]
 external times_give : Def.c -> int -> unit = "caml_rig_times_give" [@@noalloc]
 external times_taken : Def.c -> int = "caml_rig_times_taken" [@@noalloc]
 
-(* What a submit's refusals of a launch's or a fill's values read of it: its
+(* What a submit's refusals of a launch's or a C call's values read of it: its
    parameter bytes, and a launch's label and the most threads a group of its
-   function runs, [0] where the driver states none, or a fill's part, which
-   names the fill only once a refusal is raised. *)
+   function runs, [0] where the driver states none, or a C call's part, which
+   names the call only once a refusal is raised. *)
 type takes =
   | Launch_block of { label : string; bytes : int; most : int }
-  | Fill_block of { part : int; bytes : int }
+  | C_call_block of { part : int; bytes : int }
 
 (* What names a submit's slot: refs, copies or both, or only words' uses. A slot
    only copies name may be this process's memory on a device of another machine,
@@ -323,7 +323,7 @@ type t = {
       (** The keep of [fixed] ({!Claim.kept}), which every submit reads,
           released once the submission is collected. *)
   takes : takes array;
-      (** Its launches and fills, in the order of its parts. *)
+      (** Its launches and C calls, in the order of its parts. *)
   span : (string * string) option;
       (** The first part's queue and the launches' labels, or the first
           part's kind. [None] for no parts. *)
@@ -335,13 +335,13 @@ type t = {
 
 let kind_of = function
   | Words _ -> Rig_edge.Words
-  | Fill _ -> Fill
+  | C_call _ -> C_call
   | Copy _ | Set _ -> Copy
   | Launch _ -> Launch
 
 let kind_name = function
   | Rig_edge.Words -> "words"
-  | Fill -> "fills"
+  | C_call -> "c_calls"
   | Copy -> "copies"
   | Launch -> "launches"
 
@@ -464,7 +464,7 @@ let iter_slots f = function
         let k, a = uses.(i) in
         f k (use_of a) Uses
       done
-  | Fill { refs; _ } | Launch { refs; _ } ->
+  | C_call { refs; _ } | Launch { refs; _ } ->
       for i = 0 to Array.length refs - 1 do
         match refs.(i) with Slot_ref r -> f r.slot r.use Refs | Entry _ -> ()
       done
@@ -535,7 +535,7 @@ let iter_reaches slot bytes p =
       side slot bytes false src;
       side slot bytes true dst
   | Set { dst; _ } -> side slot bytes true dst
-  | Fill { refs; _ } | Launch { refs; _ } ->
+  | C_call { refs; _ } | Launch { refs; _ } ->
       for i = 0 to Array.length refs - 1 do
         match refs.(i) with
         | Entry _ | Slot_ref { use = Use_unordered; _ } -> ()
@@ -885,7 +885,7 @@ let order fn d rs parts =
     done;
     (match parts.(j) with
     | Words _ -> Array.blit latest 0 last 0 nq
-    | Fill _ | Copy _ | Set _ | Launch _ -> ());
+    | C_call _ | Copy _ | Set _ | Launch _ -> ());
     let q = place fn d last parts.(j) in
     queues.(j) <- q;
     afters.(j) <- after q last;
@@ -946,7 +946,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
   let check_buffer = Buffer.check_live fn in
   let nrefs = ref 0 and ncodes = ref 0 and nblocks = ref 0 in
   let ncopies = ref 0 and nmoves = ref 0 in
-  (* Counts a launch or a fill, part [i], and its refs. *)
+  (* Counts a launch or a C call, part [i], and its refs. *)
   let count_block i refs =
     incr nblocks;
     for k = 0 to Array.length refs - 1 do
@@ -961,7 +961,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
     (fun i p ->
       match p with
       | Words w -> check_buffer w.words
-      | Fill f -> count_block i f.refs
+      | C_call f -> count_block i f.refs
       | Copy { src; dst; _ } ->
           check_ends fn d i src dst;
           incr ncopies;
@@ -987,7 +987,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
       !nblocks !nrefs !ncodes !ncopies
   in
   Array.iteri (fun k b -> fix c k b named_uses.(k)) named;
-  let takes = Array.make !nblocks (Fill_block { part = 0; bytes = 0 }) in
+  let takes = Array.make !nblocks (C_call_block { part = 0; bytes = 0 }) in
   let copies = Array.make !nmoves { src = Slot 0; dst = Slot 0; box = None } in
   let at = ref 0 and r = ref 0 and j = ref 0 and m = ref 0 in
   let n = ref 0 and next = ref 0 in
@@ -997,7 +997,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
     | Slot _ -> ()
     | Buffer b -> sub_side c !m dst b (carried d b) (owns_device_memory d b)
   in
-  (* Part [i], the next launch or fill, which [t] describes, with its entry
+  (* Part [i], the next launch or C call, which [t] describes, with its entry
      refs among [refs]. *)
   let block i t most refs =
     sub_block c !next i most;
@@ -1019,10 +1019,10 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
       match p with
       | Words { words = w; _ } ->
           sub_words c i (host_address fn w) (Buffer.length w / 4)
-      | Fill f ->
+      | C_call f ->
           let slots = slot_refs f.refs in
-          sub_fill c i f.fill f.params slots !r;
-          block i (Fill_block { part = i; bytes = f.params }) 0 f.refs;
+          sub_c_call c i f.call f.params slots !r;
+          block i (C_call_block { part = i; bytes = f.params }) 0 f.refs;
           r := !r + Array.length slots
       | Copy cp ->
           sub_copy c !m i (slot_of cp.src) (slot_of cp.dst);
@@ -1051,7 +1051,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
       (fun p ks ->
         match p with
         | Launch l -> l.label :: ks
-        | Words _ | Fill _ | Copy _ | Set _ -> ks)
+        | Words _ | C_call _ | Copy _ | Set _ -> ks)
       parts []
   in
   let span =
@@ -1579,12 +1579,14 @@ external call_args : c -> call -> args array -> int = "caml_rig_call_args"
 let refuse_args s args r =
   let j = r lsr 2 in
   if r land 3 = 0 then
-    invalid_argf "Rig.%s: args has %d elements, not %d, one per launch or fill"
-      fn j (Array.length s.takes);
+    invalid_argf
+      "Rig.%s: args has %d elements, not %d, one per launch or C call" fn j
+      (Array.length s.takes);
   let name, bytes, most =
     match s.takes.(j) with
     | Launch_block l -> (l.label, l.bytes, l.most)
-    | Fill_block f -> (Printf.sprintf "the fill of part %d" f.part, f.bytes, 0)
+    | C_call_block f ->
+        (Printf.sprintf "the C call of part %d" f.part, f.bytes, 0)
   in
   match r land 3 with
   | 1 ->

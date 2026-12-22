@@ -83,21 +83,21 @@ external stall_c : int -> int -> int -> unit = "rig_cuda_test_stall"
 
 let stall spin ~flag ~ns = stall_c spin flag ns
 
-(* Fills *)
+(* C calls *)
 
 type arg =
   (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
 
 external failing_arg : int -> arg = "rig_cuda_test_failing"
-external failing_fill : unit -> nativeint = "rig_cuda_test_failing_fill"
+external failing_c_call : unit -> nativeint = "rig_cuda_test_failing_c_call"
 external context_arg : unit -> arg = "rig_cuda_test_context"
-external context_fill : unit -> nativeint = "rig_cuda_test_context_fill"
+external context_c_call : unit -> nativeint = "rig_cuda_test_context_c_call"
 external seen_arg : arg -> nativeint = "rig_cuda_test_seen"
 external spinning_arg : int -> int -> int -> arg = "rig_cuda_test_spinning"
-external spinning_fill : unit -> nativeint = "rig_cuda_test_spinning_fill"
+external spinning_c_call : unit -> nativeint = "rig_cuda_test_spinning_c_call"
 external data : arg -> int = "rig_cuda_test_data" [@@noalloc]
 
-type fill = {
+type c_call = {
   fn : nativeint;
   arg : arg;
   state : Rig.access option;
@@ -123,8 +123,8 @@ let part d f =
         [ (Option.get (Rig.Buffer.borrow d arg), access) ]
   in
   let bytes = parameters f in
-  let part = Rig.Submission.fill f.fn ~params:(String.length bytes) in
-  let init _ = Some (Rig_gpu_support.filling bytes) in
+  let part = Rig.Submission.c_call f.fn ~params:(String.length bytes) in
+  let init _ = Some (Rig_gpu_support.c_call_args bytes) in
   {
     Rig_gpu_support.part = (fun _ -> part);
     buffers = [||];
@@ -140,11 +140,11 @@ let failing ?(bytes = 4) code =
       (Int.max bytes (Bigarray.Array1.dim short))
       (fun i -> if i < Bigarray.Array1.dim short then short.{i} else '\000')
   in
-  { fn = failing_fill (); arg; state = None; keep = Kept () }
+  { fn = failing_c_call (); arg; state = None; keep = Kept () }
 
 let context () =
   {
-    fn = context_fill ();
+    fn = context_c_call ();
     arg = context_arg ();
     state = Some Read_write;
     keep = Kept ();
@@ -154,7 +154,7 @@ let seen f = seen_arg f.arg
 
 let spinning spin ~flag ~ns =
   {
-    fn = spinning_fill ();
+    fn = spinning_c_call ();
     arg = spinning_arg spin flag ns;
     state = None;
     keep = Kept ();

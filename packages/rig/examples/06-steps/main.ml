@@ -5,7 +5,7 @@
 
 (* A compiled step, made once and run many times.
 
-   Here the step's work is a fill, a C function the device calls with the
+   Here the step's work is a C call, a C function the device calls with the
    parameters of each run ([scale.c]). A step names its fixed memory, here
    constants, when it is made, and passes the buffers that change from run
    to run to each submit. Every submit orders both. Fixed memory has an
@@ -38,17 +38,16 @@ let show name b =
   Buffer.read b Bigarray.int32 (fun a ->
       Printf.printf "%-4s [%s]\n" name (ints a))
 
-(* The step: its constants [k] as fixed memory, a value it keeps that says
-   when it is collected, one fill that reads one buffer and writes another,
-   and the values each submit passes. The constants' address goes into the
-   values once. The function it returns submits the step with the call's
-   buffers. *)
+(* The step: its constants [k] as fixed memory, a value it keeps that says when
+   it is collected, one C call that reads one buffer and writes another, and the
+   values each submit passes. The constants' address goes into the values once.
+   The function it returns submits the step with the call's buffers. *)
 let step d =
   let k = holding d [ 1l; 10l; 100l; 1000l ] in
   let held = ref () in
   Gc.finalise (fun _ -> print_endline "step released") held;
   let refs = Submission.[| write 1 ~at:0; read 0 ~at:8 |] in
-  let part = Submission.fill (scale ()) ~params:32 ~refs in
+  let part = Submission.c_call (scale ()) ~params:32 ~refs in
   let s = Submission.make ~keep:held ~fixed:[ (k, Read) ] d [| part |] in
   let params = Bytes.make 32 '\000' in
   Bytes.set_int64_le params 16 (Int64.of_int (Submission.address s k));

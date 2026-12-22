@@ -5,10 +5,10 @@
 
 (** NVIDIA GPUs, driven through the CUDA library.
 
-    A device of this library is one GPU, opened on its primary context with
-    two CUDA streams of its own, its queues ["COMPUTE:0"] and ["COPY:0"].
-    ["COMPUTE:0"] runs launches, copies and fills, and ["COPY:0"] runs copies
-    and fills. The device's timeline word is the word its opener's [make] is
+    A device of this library is one GPU, opened on its primary context with two
+    CUDA streams of its own, its queues ["COMPUTE:0"] and ["COPY:0"].
+    ["COMPUTE:0"] runs launches, copies and C calls, and ["COPY:0"] runs copies
+    and C calls. The device's timeline word is the word its opener's [make] is
     given, in rig's array of words, and the streams write it themselves. The
     first device that opens registers that array for every context
     ([cuMemHostRegister], portable and mapped) in its GPU's primary context,
@@ -192,8 +192,8 @@ include Rig_edge.Driver with type t := t
     ({!Rig.granules}) state an allocation's bytes in multiples of 512, the least
     it takes of a block it shares.
 
-    [arch] is ["sm_89"] for compute capability 8.9. ["COMPUTE:0"] runs [Fill],
-    [Copy] and [Launch], and ["COPY:0"] runs [Fill] and [Copy]. The streams
+    [arch] is ["sm_89"] for compute capability 8.9. ["COMPUTE:0"] runs [C_call],
+    [Copy] and [Launch], and ["COPY:0"] runs [C_call] and [Copy]. The streams
     write the word, and the host does not address [Device] memory. The word
     holds an unsigned 64-bit integer in the host's byte order, and the device's
     values start after the value it holds when [make] returns. [alignment] is
@@ -244,15 +244,15 @@ include Rig_edge.Driver with type t := t
     32 KiB on the compute engine, so such a copy waits for those kernels, as may
     a fill.
 
-    A fill [f] is called as [f stream arg v], with the device's context
-    current on the calling thread ({!Rig_cuda_abi}). A copy part moves its
-    rows between the handles of two regions of the device, at their
-    offsets, in one 2D copy, or a copy per row where a pitch exceeds the
-    GPU's [CU_DEVICE_ATTRIBUTE_MAX_PITCH] or CUDA refuses the pitches, and
-    a copy part that fills sets its bytes with one memset. A part must not
-    write a timeline word, the device's or another's. Only the devices'
-    streams write their words, and a word that work wrote could move
-    backwards or show work that has not completed.
+    The function [f] of a C call is called as [f stream arg v], with the
+    device's context current on the calling thread ({!Rig_cuda_abi}). A copy
+    part moves its rows between the handles of two regions of the device, at
+    their offsets, in one 2D copy, or a copy per row where a pitch exceeds the
+    GPU's [CU_DEVICE_ATTRIBUTE_MAX_PITCH] or CUDA refuses the pitches, and a
+    copy part that fills sets its bytes with one memset. A part must not write a
+    timeline word, the device's or another's. Only the devices' streams write
+    their words, and a word that work wrote could move backwards or show work
+    that has not completed.
 
     A wait holds the work back until the aligned 64-bit word at [at] holds
     at least [value], compared circularly, in the sense that [x] is at least
@@ -546,9 +546,9 @@ include Rig_edge.Driver with type t := t
     errors and raise nothing.
 
     A [rig_cuda_submit] that fails returns [RIG_FAILED] with what it was doing
-    and the error of the first CUDA call that failed, including one a fill made,
-    as in
-    ["running a fill: CUDA_ERROR_ILLEGAL_ADDRESS: an illegal memory access was
+    and the error of the first CUDA call that failed, including one a C call's
+    function made, as in
+    ["running a C call: CUDA_ERROR_ILLEGAL_ADDRESS: an illegal memory access was
      encountered"]. The parts enqueued before the failure may run, and the
     others never do.
 

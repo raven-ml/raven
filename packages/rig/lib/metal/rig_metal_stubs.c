@@ -1036,9 +1036,10 @@ value caml_rig_metal_stop(value v_d) {
 }
 
 static int (*const split)(void *, uint64_t *, uint64_t *) = rig_metal_split;
-static int (*const hold_fill)(void *, void *, uint64_t) = rig_metal_hold_fill;
+static int (*const hold_c_call)(void *, void *, uint64_t) =
+    rig_metal_hold_c_call;
 
-/* The command buffer that holds a fill's [queue]'s encoder, for rig's
+/* The command buffer that holds a C call's [queue]'s encoder, for rig's
    tests. */
 static void *queue_buffer(void *queue) {
   return (void *)((struct rig_metal_queue *)queue)->buffer;
@@ -1072,7 +1073,7 @@ value caml_rig_metal_arena(value v_d) {
 
 /* A gate, for rig's tests: a shared event of a device's GPU, nil until
    made, which the custom block holds and its finalizer releases. Work held
-   at the gate keeps the event too (rig_metal_hold_fill). */
+   at the gate keeps the event too (rig_metal_hold_c_call). */
 #define Gate_val(v) (*(id<MTLSharedEvent> *)Data_custom_val(v))
 
 static void gate_finalize(value v) { [Gate_val(v) release]; }
@@ -1167,7 +1168,7 @@ value caml_rig_metal_icb(value a, value b, value c, value d) {
 }
 
 static int (*const split)(void *, uint64_t *, uint64_t *) = NULL;
-static int (*const hold_fill)(void *, void *, uint64_t) = NULL;
+static int (*const hold_c_call)(void *, void *, uint64_t) = NULL;
 static void *(*const command_buffer)(void *) = NULL;
 
 /* No device opens, so none holds a pipeline, a buffer or a run state. */
@@ -1194,13 +1195,13 @@ value caml_rig_metal_split(value unit) {
   return caml_copy_nativeint((intnat)split);
 }
 
-/* The C entry rig_metal_hold_fill, for rig's tests. */
-value caml_rig_metal_hold_fill(value unit) {
+/* The C entry rig_metal_hold_c_call, for rig's tests. */
+value caml_rig_metal_hold_c_call(value unit) {
   (void)unit;
-  return caml_copy_nativeint((intnat)hold_fill);
+  return caml_copy_nativeint((intnat)hold_c_call);
 }
 
-/* The C entry that answers a fill's command buffer, for rig's tests. */
+/* The C entry that answers a C call's command buffer, for rig's tests. */
 value caml_rig_metal_command_buffer(value unit) {
   (void)unit;
   return caml_copy_nativeint((intnat)command_buffer);

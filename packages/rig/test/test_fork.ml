@@ -293,8 +293,7 @@ let test_own_device () =
 
 (* A part that holds one unit of a Polled queue. *)
 let one_part d =
-  let fill = Support.noop in
-  let s = Sub.make d [| Sub.fill fill ~params:0 |] in
+  let s = Sub.make d [| Sub.c_call Support.noop ~params:0 |] in
   s
 
 let submit_part s = Rig.submit s ~buffers:[||] ~args:(Support.zeros 1)

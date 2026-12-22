@@ -166,14 +166,14 @@ val open_io : ?machine:t -> string -> (t, string) result
     inside that open ({!section-domains}). *)
 
 val software : string -> (t, string) result
-(** [software name] is {!open_} of the {e software device} named [name] on
-    this machine. A software device's memory is its own, in host memory that
-    this process addresses. Its work is this process's code, and it has a
-    timeline of its own. It runs fills, copies, and launches of the code it
-    links as {!host} does ({!section-host_code}), each before {!submit}
-    returns, and states their times to a profile ({!Profile}). It serves a
-    program that places work on several devices of a machine without a GPU.
-    It is [Error why] where {!open_} is.
+(** [software name] is {!open_} of the {e software device} named [name] on this
+    machine. A software device's memory is its own, in host memory that this
+    process addresses. Its work is this process's code, and it has a timeline of
+    its own. It runs C calls, copies, and launches of the code it links as
+    {!host} does ({!section-host_code}), each before {!submit} returns, and
+    states their times to a profile ({!Profile}). It serves a program that
+    places work on several devices of a machine without a GPU. It is [Error why]
+    where {!open_} is.
 
     Raises as {!open_} does. *)
 
@@ -2232,15 +2232,14 @@ end
 (** {2:host_code Host code}
 
     {!host} and a {!software} device run code that the process links from
-    relocatable ELF objects, on the host's cores. {!Image.load} on either
-    links an object into executable memory ({!section-host_linking}), and
-    the image's functions are the named symbols of its executable sections.
-    Linked code holds no variables, so the images of one object, on the host
-    and on every software device, share one link of it while any of them is
-    reachable: a load finds the link, their functions have the same
-    {!Image.entry}, and the memory is unmapped once none of them is
-    reachable. The host's queue runs only launches; a software device's
-    queues also run fills and copies. *)
+    relocatable ELF objects, on the host's cores. {!Image.load} on either links
+    an object into executable memory ({!section-host_linking}), and the image's
+    functions are the named symbols of its executable sections. Linked code
+    holds no variables, so the images of one object, on the host and on every
+    software device, share one link of it while any of them is reachable: a load
+    finds the link, their functions have the same {!Image.entry}, and the memory
+    is unmapped once none of them is reachable. The host's queue runs only
+    launches; a software device's queues also run C calls and copies. *)
 
 (** {3:host_launches Launches}
 
@@ -2475,11 +2474,10 @@ module Submission : sig
   (** {1:refs Refs} *)
 
   type ref
-  (** The type for a launch's or a fill's references to a submit's buffers
-      and to functions. A ref places a value in the 8 parameter bytes at
-      [at] when the work runs. [at] must be a multiple of 8 and its 8 bytes
-      must lie among the part's parameters, and two refs of a part must not
-      share an [at].
+  (** The type for a launch's or a C call's references to a submit's buffers and
+      to functions. A ref places a value in the 8 parameter bytes at [at] when
+      the work runs. [at] must be a multiple of 8 and its 8 bytes must lie among
+      the part's parameters, and two refs of a part must not share an [at].
 
       A {e buffer ref} names a {e slot}, an index of {!submit}'s [buffers].
       Its 8 bytes hold a byte offset into the slot's buffer, and when the
@@ -2583,16 +2581,21 @@ module Submission : sig
       Raises [Invalid_argument] if an element is no {!launch}, or if [workers]
       is below [1]. *)
 
-  val fill : ?refs:ref array -> nativeint -> params:int -> part
-  (** [fill ~refs f ~params] calls the C function at [f] from the driver's
-      [submit] ({!Rig_edge.section-calls}) with the queue's context, the host
-      address of its argument and the work's value. The argument is the
-      [params] bytes of parameters that a submit's values for the fill give
-      ({!type-args}), with each of [refs] (defaults to [[||]]) placed
-      ({!type-ref}), and is valid only during the call. The function must
-      call no function of the OCaml runtime, since the driver's [submit] may
-      call it with the runtime released. It returns [0], or another value for
-      a failure, which loses the device.
+  val c_call : ?refs:ref array -> nativeint -> params:int -> part
+  (** [c_call ~refs f ~params] calls the C function at [f], an
+      [int f(void *queue, void *arg, uint64_t v)], once at each submit. [v] is
+      the work's value. On a device whose driver queues work through its
+      vendor's library, [f] adds commands to [queue], which run in the part's
+      place among the device's work, and must not wait for them: the driver's
+      ABI library says what [queue] is and what [f] may call. On a {!software}
+      device, [queue] is [NULL] and [f] does the work itself.
+
+      [arg] is the host address of the argument, the [params] bytes of
+      parameters that a submit's values for the C call give ({!type-args}), with
+      each of [refs] (defaults to [[||]]) placed ({!type-ref}), and is valid
+      only during the call. [f] must call no function of the OCaml runtime,
+      since the driver may call it with the runtime released. [f] returns [0],
+      or another value for a failure, which loses the device.
 
       Raises [Invalid_argument] if [params] is negative or above
       [2{^31} - 32], or if two refs share an [at] or a ref's 8 bytes lie past
@@ -2663,8 +2666,8 @@ module Submission : sig
     shared : int;  (** The dynamic shared memory of each group, in bytes. *)
     params : Bytes.t;  (** The first bytes of the parameters. *)
   }
-  (** The type for the values that one launch or fill reads at a {!submit}.
-      A fill reads only [params].
+  (** The type for the values that one launch or C call reads at a {!submit}. A
+      C call reads only [params].
 
       [params] are the first bytes of the part's parameters as its function
       reads them, little-endian, as [Bytes.set_int64_le] writes them. The
@@ -2685,12 +2688,12 @@ end
     device, but as {!Submission.copy} and {!Submission.words} admit; no fixed
     buffer it writes admits only [Read]; every slot below the highest is named,
     and none by both an {!Submission.unordered} ref and an ordered use; and the
-    blocks of its launches and fills, which hold a submit's values, take at most
-    [2{^32} - 1] bytes, each block 32 bytes and twice its parameters rounded up
-    to a multiple of 16. {!Submission.make} raises for each.
+    blocks of its launches and C calls, which hold a submit's values, take at
+    most [2{^32} - 1] bytes, each block 32 bytes and twice its parameters
+    rounded up to a multiple of 16. {!Submission.make} raises for each.
 
     A submit is valid when it passes one buffer per slot and one value per
-    launch or fill; no value's [params] is longer than its part's parameters;
+    launch or C call; no value's [params] is longer than its part's parameters;
     each size of a launch's grid, threads and shared memory lies in [0] to
     [2{^32} - 1], and its threads per group are at most what its function runs,
     where its driver knows it ({!Image.threads}); no buffer its work uses is
@@ -2731,8 +2734,8 @@ val submit :
 (** [submit s ~buffers ~args] runs the work of [s] once and returns its point
     [(d, v)], where [d] is [s]'s device and [v] is one more than
     {!submitted}[ d]. The work uses [buffers.(i)] as its slot [i]
-    ({!Submission.make}), and its [j]th launch or fill, in the order of [s]'s
-    parts, reads [args.(j)]. A submission with no launch or fill takes [[||]].
+    ({!Submission.make}), and its [j]th launch or C call, in the order of [s]'s
+    parts, reads [args.(j)]. A submission with no launch or C call takes [[||]].
 
     [submit] reads each element of [buffers] once, and uses the elements of
     [args] that it checked, so a store into either array from another domain or
@@ -2831,19 +2834,18 @@ module Profile : sig
         start : int;
         stop : int;
       }
-        (** A submission's work on a lane of its device, from when the
-            device started it to when the device ended all its parts' work,
-            on the lane of the queue its first part ran on, such as
-            ["COMPUTE:0"] ({!Rig_edge.type-queue}). Each submission with
-            parts records it. It is named after its launches, each by its
-            label ({!Submission.launch}), in the order of its parts, joined
-            by [", "], or, with no
-            launch, after its first part's kind, ["copies"], ["fills"] or
-            ["words"]. A device whose driver cannot time a submission's work
-            records none of it, nor does one whose driver finds the work's
-            converted times outside the host's window around it, from the
-            submit to their conversion, by more than the driver states. A
-            device of another machine ({!host_of}) records none.
+        (** A submission's work on a lane of its device, from when the device
+            started it to when the device ended all its parts' work, on the lane
+            of the queue its first part ran on, such as ["COMPUTE:0"]
+            ({!Rig_edge.type-queue}). Each submission with parts records it. It
+            is named after its launches, each by its label
+            ({!Submission.launch}), in the order of its parts, joined by [", "],
+            or, with no launch, after its first part's kind, ["copies"],
+            ["c_calls"] or ["words"]. A device whose driver cannot time a
+            submission's work records none of it, nor does one whose driver
+            finds the work's converted times outside the host's window around
+            it, from the submit to their conversion, by more than the driver
+            states. A device of another machine ({!host_of}) records none.
 
             The driver's interface states how exact the times are
             ({!Rig_clock}). *)

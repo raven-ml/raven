@@ -15,7 +15,7 @@ module Support = Rig_support
 
 let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
-(* The values of a submission's one fill, which reads none. *)
+(* The values of a submission's one C call, which reads none. *)
 let one = Support.zeros 1
 let lost d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false
 let count call p = List.length (List.filter (( = ) call) (P.log p))
@@ -27,7 +27,7 @@ let fresh what =
 
 (* Submissions of one part that holds one unit of a Polled queue, and of none,
    each with its values. *)
-let one_part d = (Sub.make d [| Sub.fill Support.noop ~params:0 |], one)
+let one_part d = (Sub.make d [| Sub.c_call Support.noop ~params:0 |], one)
 let no_part d = (empty d, [||])
 let point (s, args) = Rig.submit s ~buffers:[||] ~args
 let value x = Rig.Point.value (point x)
@@ -130,9 +130,9 @@ let two_words m =
   Support.store (a + 8) 0;
   (b, a)
 
-(* Work on [m] that runs the fill [f] over the buffer of slot 0. *)
-let fill m f =
-  Sub.make m [| Sub.fill ~refs:[| Sub.write 0 ~at:0 |] f ~params:8 |]
+(* Work on [m] that runs the C call [f] over the buffer of slot 0. *)
+let c_call m f =
+  Sub.make m [| Sub.c_call ~refs:[| Sub.write 0 ~at:0 |] f ~params:8 |]
 
 (* [f ()] while [Support.waiting] runs on [m] on a domain of its own: [f]'s
    result and the held work's point. *)
@@ -140,7 +140,7 @@ let while_held m f =
   let hold, h = two_words m in
   let holder =
     Domain.spawn (fun () ->
-        submit ~args:one (fill m Support.waiting) ~buffers:[| hold |])
+        submit ~args:one (c_call m Support.waiting) ~buffers:[| hold |])
   in
   let release () =
     Support.store h 1;
@@ -179,7 +179,7 @@ let test_memory_run_holds_submits () =
     while_held m (fun () ->
         let other, t =
           submitter (fun () ->
-              submit ~args:one (fill m Support.bump) ~buffers:[| count |])
+              submit ~args:one (c_call m Support.bump) ~buffers:[| count |])
         in
         Support.await "the other submit waiting" (fun () ->
             Support.waits_in_condition t);
@@ -201,7 +201,7 @@ let test_memory_waits_beside_run () =
   let count = Support.shared () in
   Support.store (Support.Reader.host count) 0;
   let on_m = require_some (B.borrow m count) in
-  let first = submit ~args:one (fill m Support.bump) ~buffers:[| on_m |] in
+  let first = submit ~args:one (c_call m Support.bump) ~buffers:[| on_m |] in
   let e, _ = P.open_ (fresh "memory-waits-other") in
   let reads = Support.fixing e [ (count, Read) ] in
   let during, held =
@@ -299,7 +299,7 @@ let test_break_waiting_for_run () =
   let m = software "break-run" in
   let base = Rig.submitted m in
   let count, c = two_words m in
-  let bump () = submit ~args:one (fill m Support.bump) ~buffers:[| count |] in
+  let bump () = submit ~args:one (c_call m Support.bump) ~buffers:[| count |] in
   let (broke, signalled), held =
     while_held m (fun () ->
         Support.interrupt_in_wait (fun () -> breaks (fun () -> bump ())))

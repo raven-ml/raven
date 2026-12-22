@@ -3,8 +3,8 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* A fill is the C function a device calls to run a part of a submission.
-   This one's argument holds the addresses of the step's buffers and their
+/* The C function that a device calls to run a C call, a part of a submission.
+   Its argument holds the addresses of the step's buffers and their
    length. It computes out[i] = k[i] * in[i] and returns 0 for success. */
 
 #define _GNU_SOURCE

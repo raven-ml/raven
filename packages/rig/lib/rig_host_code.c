@@ -190,7 +190,7 @@ void *rig_host_state(void) {
 /* The software device
 
    A software device's memory is host memory from the C library's aligned
-   allocator, and the submitting thread runs its work: its fills, its
+   allocator, and the submitting thread runs its work: its C calls, its
    copies over host addresses and its launches, as the host runs them. Its
    state is its driver and the address of its word, the word rig gave its
    open. */
@@ -212,7 +212,7 @@ value caml_rig_software_free(value v_p) {
   return Val_unit;
 }
 
-/* A software device runs fills, copies, and the launches the host runs. */
+/* A software device runs C calls, copies, and the launches the host runs. */
 static int software_room(void *self, int nwaits, const struct rig_part *parts,
                          int n, void *scratch, const uint8_t *args) {
   (void)self;
@@ -221,7 +221,7 @@ static int software_room(void *self, int nwaits, const struct rig_part *parts,
   for (int i = 0; i < n; i++) {
     const struct rig_part *p = &parts[i];
     if (p->kind == RIG_LAUNCH ? !runs(p, args, &groups[i])
-                              : p->kind != RIG_FILL && p->kind != RIG_COPY)
+                              : p->kind != RIG_C_CALL && p->kind != RIG_COPY)
       return RIG_NEVER;
   }
   return RIG_FITS;
@@ -246,8 +246,8 @@ static void copy(const struct rig_part *p) {
     memmove(dst + i * p->copy.dst_pitch, src + i * p->copy.src_pitch, width);
 }
 
-/* Runs the parts in order, the fills with no queue context, then makes [v]
-   observable. Its handles are host addresses. A failed fill fails [v]. */
+/* Runs the parts in order, the C calls with no queue context, then makes [v]
+   observable. Its handles are host addresses. A failed C call fails [v]. */
 static int software_submit(void *self, uint64_t v,
                            const struct rig_wait *waits, int nwaits,
                            const struct rig_part *parts, int nparts,
@@ -265,13 +265,14 @@ static int software_submit(void *self, uint64_t v,
       i = launch(parts, i, scratch, args, slots);
       continue;
     }
-    if (p->kind == RIG_FILL) failed = rig_fill(NULL, p, args, slots, v) != 0;
+    if (p->kind == RIG_C_CALL)
+      failed = rig_c_call(NULL, p, args, slots, v) != 0;
     else copy(p);
     i++;
   }
   if (times != NULL) times[1] = rig_now_ns();
   if (failed) {
-    *failure = "a fill failed";
+    *failure = "a C call failed";
     return RIG_FAILED;
   }
   atomic_store_explicit(s->word, v, memory_order_release);

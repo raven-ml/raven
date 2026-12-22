@@ -208,7 +208,7 @@ let facts () =
   let runs (q : Rig_edge.queue) =
     let kind : Rig_edge.kind -> string = function
       | Words -> "Words"
-      | Fill -> "Fill"
+      | C_call -> "C_call"
       | Copy -> "Copy"
       | Launch -> "Launch"
     in
@@ -218,7 +218,8 @@ let facts () =
     (list (pair string (list string)))
     ~msg:"queues"
     [
-      ("COMPUTE:0", [ "Fill"; "Copy"; "Launch" ]); ("COPY:0", [ "Fill"; "Copy" ]);
+      ("COMPUTE:0", [ "C_call"; "Copy"; "Launch" ]);
+      ("COPY:0", [ "C_call"; "Copy" ]);
     ]
     (List.map runs f.queues);
   equal (option int) ~msg:"the copy engine" (Some 1) f.copy_engine;
@@ -317,7 +318,7 @@ let facts =
   group "facts"
     [
       test "states a GPU's facts" facts;
-      test "finds the functions a fill calls" symbols;
+      test "finds the functions a C call uses" symbols;
       test "rig finds its record" declared;
       test "reports cuMemGetInfo's capacity" capacity;
       test "counts an allocation in multiples of 512 of the pool's blocks"
@@ -522,7 +523,7 @@ let host_memory =
 
 (* Work *)
 
-let fills_in_a_fresh_domain () =
+let c_calls_in_a_fresh_domain () =
   S.with_ @@ fun t ->
   let f = S.context () in
   let before = Rig.submitted t.d in
@@ -535,7 +536,7 @@ let fills_in_a_fresh_domain () =
   equal int ~msg:"the value" (before + 1) (Rig.Point.value r);
   equal nativeint ~msg:"the domain's thread has no context after" 0n current;
   Rig.Point.wait r;
-  not_equal nativeint ~msg:"the fill saw a context" 0n (S.seen f)
+  not_equal nativeint ~msg:"the C call saw a context" 0n (S.seen f)
 
 (* Returns once [t]'s word reached [v], which a lost device's stop brings it
    to. *)
@@ -544,9 +545,9 @@ let drained (t : S.t) v =
     Domain.cpu_relax ()
   done
 
-(* A copy on COPY:0, then a fill on COMPUTE:0 that fails: the failed value is
+(* A copy on COPY:0, then a C call on COMPUTE:0 that fails: the failed value is
    still reached after the copy. *)
-let failed_fill () =
+let failed_c_call () =
   S.with_ @@ fun ({ d; _ } as t) ->
   let src = B.create d 64 and dst = B.create ~memory:Pinned d 64 in
   let data = pattern 64 3 in
@@ -560,7 +561,7 @@ let failed_fill () =
     |]
   in
   let why = lost (fun () -> S.submit_work t (Array.to_list parts)) in
-  starts_with ~prefix:"running a fill: CUDA_ERROR_INVALID_VALUE: " why;
+  starts_with ~prefix:"running a C call: CUDA_ERROR_INVALID_VALUE: " why;
   S.close t;
   drained t 1;
   equal string ~msg:"copied before the word" data
@@ -569,10 +570,10 @@ let failed_fill () =
 let work =
   group "work"
     [
-      test "a fill runs with the context current from a fresh domain"
-        fills_in_a_fresh_domain;
-      test "a failed fill loses the device, and its value still drains"
-        failed_fill;
+      test "a C call runs with the context current from a fresh domain"
+        c_calls_in_a_fresh_domain;
+      test "a failed C call loses the device, and its value still drains"
+        failed_c_call;
     ]
 
 (* Images *)
@@ -938,7 +939,7 @@ let free_beside_running_work () =
   is_true ~msg:"the memory left the device's"
     (Rig.allocated t.d <= held - (64 * 1024 * 1024))
 
-(* [lose t flag] submits {!spinning}, then a fill that fails, and closes the
+(* [lose t flag] submits {!spinning}, then a C call that fails, and closes the
    lost [t]: its stop runs while the kernel runs. *)
 let lose (t : S.t) flag =
   let fails = S.part t.d (S.failing 1) in
@@ -1185,17 +1186,17 @@ let empty_before_copy_spin () =
     (Rig_clock.now () - start);
   equal int ~msg:"the word while value 3 runs" 2 (S.signaled g)
 
-(* Two fills on one queue in one C submission, the first with 64 bytes of
+(* Two C calls on one queue in one C submission, the first with 64 bytes of
    argument: each runs on its own argument, wherever the first placed its
    own, and the second's failure answers the submit. Its value still drains,
    on the GPU: the stop waits for it, or a GPU that another process shares
    may not have run the write yet, and the next open finds work running. *)
-let fills_own_arguments () =
+let c_calls_own_arguments () =
   if not (S.present ()) then skip ~reason:"the machine has no CUDA GPU" ();
   S.release ();
   let g = require_ok (Rig_gpu_support.opened (C.gpu 0)) in
   Fun.protect ~finally:(fun () -> C.stop g ~fault:None) @@ fun () ->
-  is_some ~msg:"the second fill's failure"
+  is_some ~msg:"the second C call's failure"
     (S.submit_edge g ~v:1 [ (1, S.failing ~bytes:64 0); (1, S.failing 3) ]);
   while S.signaled g < 1 do
     Domain.cpu_relax ()
@@ -1340,8 +1341,8 @@ let timeline =
         write_after_failure;
       test "a value of no work is reached while a spin on COPY:0 runs after it"
         empty_before_copy_spin;
-      test "each fill of a submission runs on its own argument"
-        fills_own_arguments;
+      test "each C call of a submission runs on its own argument"
+        c_calls_own_arguments;
       test "page-locking is the process's" registry_is_the_process;
       test "an image a close left loaded is unloaded after it" unload_after_stop;
       test "an unload after the GPU opened again leaves the new device working"

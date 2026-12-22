@@ -281,7 +281,7 @@ static _Atomic uint64_t next_id = 1;
 /* A prepared submission on the device [v_d] of [v_nparts] parts whose
    [after] lists hold [v_nafter] indices in all, naming [v_nfixed] buffers,
    whose submits use one buffer per access of [v_access] (an rig_use),
-   whose [v_nblocks] launches and fills hold [v_nrefs] buffer refs and
+   whose [v_nblocks] launches and C calls hold [v_nrefs] buffer refs and
    [v_ncodes] entry refs in all, and [v_ncopies] of whose parts are
    copies. */
 value caml_rig_sub_new(value v_d, value v_nparts, value v_nafter,
@@ -467,7 +467,7 @@ value caml_rig_sub_seal(value v_s) {
   return Val_unit;
 }
 
-/* Places the parameters [a] of a launch or a fill, of [v_params] bytes
+/* Places the parameters [a] of a launch or a C call, of [v_params] bytes
    with the refs [v_refs], stored from [v_at] on in [s]'s refs, in a block
    after the last one's. [v_params] is below 2^62, so [rig_block_bytes] does
    not wrap. */
@@ -477,8 +477,8 @@ static void sub_args(struct rig_sub *s, struct rig_args *a, value v_params,
   uint64_t bytes = rig_block_bytes(params);
   if (start > UINT32_MAX || bytes > UINT32_MAX - start)
     caml_invalid_argument(
-        "Rig.Submission.make: the blocks of the launches and fills take more "
-        "than 2^32 - 1 bytes");
+        "Rig.Submission.make: the blocks of the launches and C calls take "
+        "more than 2^32 - 1 bytes");
   int at = Int_val(v_at), n = (int)Wosize_val(v_refs);
   for (int j = 0; j < n; j++) {
     value r = Field(v_refs, j);
@@ -516,32 +516,32 @@ value caml_rig_sub_launch_byte(value *argv, int argn) {
                              argv[5], argv[6], argv[7], argv[8]);
 }
 
-/* Part [v_i] calls the fill [v_fill] on [v_params] parameter bytes and the
+/* Part [v_i] calls the C function [v_f] on [v_params] parameter bytes and the
    refs [v_refs], stored from [v_at] on. */
-value caml_rig_sub_fill(value v_s, value v_i, value v_fill, value v_params,
-                        value v_refs, value v_at) {
+value caml_rig_sub_c_call(value v_s, value v_i, value v_f, value v_params,
+                          value v_refs, value v_at) {
   struct rig_sub *s = Sub_val(v_s);
   struct rig_part *p = &s->parts[Int_val(v_i)];
-  p->kind = RIG_FILL;
-  p->fill.fn = (int (*)(void *, void *, uint64_t))Nativeint_val(v_fill);
-  sub_args(s, &p->fill.args, v_params, v_refs, v_at);
+  p->kind = RIG_C_CALL;
+  p->c_call.fn = (int (*)(void *, void *, uint64_t))Nativeint_val(v_f);
+  sub_args(s, &p->c_call.args, v_params, v_refs, v_at);
   return Val_unit;
 }
 
-value caml_rig_sub_fill_byte(value *argv, int argn) {
+value caml_rig_sub_c_call_byte(value *argv, int argn) {
   (void)argn;
-  return caml_rig_sub_fill(argv[0], argv[1], argv[2], argv[3], argv[4],
-                           argv[5]);
+  return caml_rig_sub_c_call(argv[0], argv[1], argv[2], argv[3], argv[4],
+                             argv[5]);
 }
 
-/* The parameters of [s]'s launch or fill [j]. */
+/* The parameters of [s]'s launch or C call [j]. */
 static const struct rig_args *block_args(const struct rig_sub *s, int j) {
   const struct rig_part *p = &s->parts[s->blocks[j].part];
-  return p->kind == RIG_LAUNCH ? &p->launch.args : &p->fill.args;
+  return p->kind == RIG_LAUNCH ? &p->launch.args : &p->c_call.args;
 }
 
-/* The submission's launch or fill [v_j] is its part [v_i], which
-   [caml_rig_sub_launch] or [caml_rig_sub_fill] set, whose function runs at
+/* The submission's launch or C call [v_j] is its part [v_i], which
+   [caml_rig_sub_launch] or [caml_rig_sub_c_call] set, whose function runs at
    most [v_most] threads a group, 0 for none. */
 value caml_rig_sub_block(value v_s, value v_j, value v_i, value v_most) {
   struct rig_sub *s = Sub_val(v_s);
@@ -551,7 +551,7 @@ value caml_rig_sub_block(value v_s, value v_j, value v_i, value v_most) {
 }
 
 /* The submission's [v_k]th entry ref writes [v_code] at byte [v_at] of the
-   parameters of its launch or fill [v_j], which [caml_rig_sub_block] set. */
+   parameters of its launch or C call [v_j], which [caml_rig_sub_block] set. */
 value caml_rig_sub_code(value v_s, value v_k, value v_j, value v_at,
                         value v_code) {
   struct rig_sub *s = Sub_val(v_s);
@@ -838,8 +838,8 @@ static uint64_t left(const struct rig_call *c, const struct rig_args *ra) {
   return reach(c->marks, c->nmarks, start, end) - start;
 }
 
-/* Checks [a], the values of [s]'s launch or fill [j], and copies them into
-   the call [c]'s block [j]: a launch's grid, threads and shared bytes into
+/* Checks [a], the values of [s]'s launch or C call [j], and copies them
+   into the call [c]'s block [j]: a launch's grid, threads and shared bytes into
    its header, then the bytes of its [params], whose length it sets in
    [*len]. Answers -1, or the ARGS_ refusal, before it writes anything.
 
@@ -916,7 +916,7 @@ static __attribute__((noinline)) value switched(const struct rig_sub *s,
   return Val_long(-1);
 }
 
-/* Copies [v_args], the values of [v_s]'s launches and fills in part order,
+/* Copies [v_args], the values of [v_s]'s launches and C calls in part order,
    into the blocks of the call [v_c], fitted to [v_s], as [take] does, its
    parameters past each [params] 0. It clears only up to the block's mark,
    the most an earlier submit may have written there, and moves the mark to

@@ -308,8 +308,8 @@ let c_room () =
     (E.room g [| E.raw ~queue:0 ~work:(`Copy 64) () |]);
   List.iter
     (fun queue ->
-      equal never ~msg:"a ring fill" `Never
-        (E.room g [| E.raw ~queue ~work:`Fill () |]))
+      equal never ~msg:"a ring C call" `Never
+        (E.room g [| E.raw ~queue ~work:`C_call () |]))
     [ 0; 1 ];
   equal never ~msg:"a part of no kind" `Never (E.room g [| E.raw ~queue:0 () |]);
   equal never ~msg:"after its own index" `Never
@@ -1772,7 +1772,7 @@ let work =
           let runs =
             List.map (function
               | Rig_edge.Words -> "words"
-              | Fill -> "fill"
+              | C_call -> "C call"
               | Copy -> "copy"
               | Launch -> "launch")
           in
