@@ -20,15 +20,20 @@
    problem being their Gram matrix (Hestenes's one-sided Jacobi); at the
    end g's columns are the singular values times u's columns.
 
-   A group holds [per] matrices, NT / (their elements), at least one; the
-   group's threads split into a set a matrix. Every set runs the group's
-   rounds, its barriers among them, until no matrix of the group rotates,
-   but a matrix rotates only until its own sweeps stop: eigh's at the
-   first sweep that rotates nothing, which changes nothing; svd's at the
-   first whose rotations are all within rounding's reach, after which it
-   is left as it is. So a matrix's bits are those it has alone, whatever
-   [per] and its neighbours. Shared reductions combine in a fixed order
-   or by integer maxima and ands, which no order changes.
+   In svd's rounds a SIMD-group holds a pair, a row of its columns a lane:
+   it sums their products over its lanes, and each lane rotates its own
+   row, so that a round meets once. eigh's round computes a pair's rotation
+   in a thread, from three elements, then updates every element.
+
+   A group holds [per] matrices, NT / (their elements), at least one, and
+   for svd at most one a SIMD-group; the group's threads split into a set a
+   matrix. Every set runs the group's rounds, its barriers among them, until
+   no matrix of the group rotates, but a matrix rotates only until its own
+   sweeps stop: eigh's at the first sweep that rotates nothing, which changes
+   nothing; svd's at the first whose rotations are all within rounding's
+   reach, after which it is left as it is. So a matrix's bits are those it
+   has alone, whatever [per] and its neighbours. Shared reductions combine in
+   a fixed order or by integer maxima and ands, which no order changes.
 
    A launch takes the groups' units, [per] matrices each, from [first] to
    [count] − 1. A group's threadgroup memory holds the slots (jacobi_head
@@ -44,6 +49,7 @@
 namespace sp {
 
 #define NT NX_SP_THREADS
+#define WAVE NX_SP_WAVE
 /* The elements of a round a thread holds: NT / per threads cover a
    matrix's at most 1024 elements, or per's at most NT. */
 #define ROW 4
@@ -57,8 +63,9 @@ static inline void pair_of(int r, int i, int np, thread int &p,
     a = np - 1;
     b = r;
   } else {
-    a = (r + i) % (np - 1);
-    b = (r - i + np - 1) % (np - 1);
+    /* Modulo np − 1: r + i and r − i pass it by less than once. */
+    a = r + i < np - 1 ? r + i : r + i - (np - 1);
+    b = r < i ? r - i + np - 1 : r - i;
   }
   p = a < b ? a : b;
   q = a < b ? b : a;
@@ -312,14 +319,83 @@ static inline void eigh_jacobi(grp g, long gx, long ngx,
 /* Svd */
 
 /* Threadgroup memory per matrix, after the head, [span] elements apart:
-   g (M x K), v (K x K), u (M x M), α and β per column, a projection per
-   row (T); then for every matrix rank and its inverse per column (int),
-   and norms per column and weights per row (float). */
+   g (M x K) and v (K x K), each column after column, u (M x M), a
+   projection per row (T); then for every matrix rank and its inverse per
+   column (int), and norms per column and weights per row (float). */
+
+/* The sum of the SIMD-group's 32 [x], which every lane receives: a tree of
+   five levels down to lane 0, so that the sum's order is fixed. Every lane
+   calls it. */
+static inline float4 lanes_sum(float4 x) {
+  #pragma unroll
+  for (ushort h = 1; h < WAVE; h *= 2) x += metal::simd_shuffle_down(x, h);
+  return metal::simd_broadcast_first(x);
+}
+
+/* Columns p and q of g, of [m] rows, and of v, of [k], 0 without the
+   vectors. */
+template <class T> struct pair_rows {
+  threadgroup T *gp, *gq, *vp, *vq;
+  int m, k;
+};
+
+/* The sums of |gp|², |gq|² and conj(gp) gq over the SIMD-group's lanes. */
+template <class T> static inline float4 gram(T gp, T gq) {
+  const T h = conj(gp) * gq;
+  return lanes_sum(float4(abs2(gp), abs2(gq), re(h), im(h)));
+}
+
+/* Rotates the pair [x] where its cosine passes [tol] and both its norms
+   [keep]. A SIMD-group holds the pair, a row of g and of v a lane, and
+   every lane computes the same rotation from the lanes' sums. Whether the
+   rotation is past [near] or [slight]. Every lane calls it. */
+template <class T>
+static inline bool rotate_pair(pair_rows<T> x, int lane, float tol, float keep,
+                               float near, float slight) {
+  const bool in_g = lane < x.m, in_v = lane < x.k;
+  const T gp = in_g ? T(x.gp[lane]) : elt<T>(0);
+  const T gq = in_g ? T(x.gq[lane]) : elt<T>(0);
+  float4 sum = gram(gp, gq);
+  /* Where a square may have under- or overflowed, the sums of the columns
+     each over its largest part, [by] (xGESVJ). */
+  float2 by = 1;
+  const float lo = fmin_(sum.x, sum.y), hi = fmax_(sum.x, sum.y);
+  if (!(lo >= 0x1p-60f && hi <= 0x1p60f)) {
+    by = metal::simd_max(float2(part(gp), part(gq)));
+    if (by.x == 0 || by.y == 0) return false;
+    sum = gram(gp / by.x, gq / by.y);
+  }
+  const T y = elt<T>(sum.z, sum.w);
+  const float gy = mag(y), both = sqrt_(sum.x * sum.y);
+  /* A column at most [keep] is completed, not rotated: its singular value is
+     its norm. */
+  const float2 norms = by * float2(sqrt_(sum.x), sqrt_(sum.y));
+  if (!(gy > tol * both && fmin_(norms.x, norms.y) > keep)) return false;
+  const float r = by.y / by.x;
+  const float tau = (sum.y * r - sum.x / r) / (2 * gy), w = fabs_(tau);
+  /* 1 + w² is w² to rounding from 2^12 on, and w² overflows past 2^63. */
+  const float t = (tau >= 0 ? 1.0f : -1.0f) /
+                  (w + (w < 0x1p30f ? sqrt_(1 + w * w) : w));
+  if (t == 0) return false;
+  const float c = 1 / sqrt_(1 + t * t);
+  const T sn = (t * c / gy) * y;
+  if (in_g) {
+    x.gp[lane] = c * gp - conj(sn) * gq;
+    x.gq[lane] = c * gq + sn * gp;
+  }
+  if (in_v) {
+    const T vp = x.vp[lane], vq = x.vq[lane];
+    x.vp[lane] = c * vp - conj(sn) * vq;
+    x.vq[lane] = c * vq + sn * vp;
+  }
+  return gy > near * both || fabs_(t) > slight;
+}
 
 /* s and, where [u] is not null, u and vh of the [nb] m x n matrices at
    [a], 1 <= m, n <= 32, [uc] the columns of u and [vr] the rows of vh
    (reduced or complete). g is a, or aᴴ where a is wide, M x K. NT
-   threads a group. */
+   threads a group, whole SIMD-groups a matrix; those past [per]'s take
+   no part. */
 template <class T>
 static inline void svd_jacobi(grp g, long gx, long ngx,
                               threadgroup uchar *lds, device const T *a,
@@ -333,11 +409,11 @@ static inline void svd_jacobi(grp g, long gx, long ngx,
   const int M = wide ? n : m, K = wide ? m : n, mk = M * K;
   /* The columns of g's left factor the call stores: u's, or vh's rows. */
   const int gc = wide ? vr : uc;
-  const int gs = NT / per;
+  const int gs = NT / WAVE / per * WAVE;
   const int slot = g.tid / gs, lt = g.tid % gs;
   const int np = K + (K & 1);
   threadgroup T *G = (threadgroup T *)smem + slot * span, *V = G + mk,
-                *U = V + K * K, *al = U + M * M, *be = al + K, *pr = be + K;
+                *U = V + K * K, *pr = U + M * M;
   threadgroup int *ints =
       (threadgroup int *)((threadgroup T *)smem + per * span);
   threadgroup int *pa = ints + slot * 2 * K, *iv = pa + K;
@@ -362,13 +438,13 @@ static inline void svd_jacobi(grp g, long gx, long ngx,
     barrier();
     if (live) {
       for (int k = lt; k < mk; k += gs) {
-        const int i = k / n, j = k % n;
         const T x = flush(T(a[ulong(b) * mk + k]));
         scan_one(sl, slot, x);
+        /* A wide a's rows are g's columns. */
         if (wide)
-          G[j * K + i] = conj(x);
+          G[k] = conj(x);
         else
-          G[k] = x;
+          G[k % n * M + k / n] = x;
       }
       for (int k = lt; vec && k < K * K; k += gs)
         V[k] = elt<T>(float(k / K == k % K));
@@ -395,75 +471,16 @@ static inline void svd_jacobi(grp g, long gx, long ngx,
       const bool act = run && !sl.done[slot];
       for (int r = 0; r < np - 1; r++) {
         barrier();
-        if (act && lt < np / 2) {
+        for (int k = lt / WAVE; act && k < np / 2; k += gs / WAVE) {
           int p, q;
-          pair_of(r, lt, np, p, q);
-          if (q < K) {
-            /* The pair's cosine from the columns each scaled by its
-               largest part, so that no square under- or overflows; the
-               rotation from it and the norms' ratio (xGESVJ). */
-            float sp = 0, sq = 0, x = 0, z = 0;
-            T y = elt<T>(0);
-            for (int i = 0; i < M; i++) {
-              sp = fmax_(sp, part(T(G[i * K + p])));
-              sq = fmax_(sq, part(T(G[i * K + q])));
-            }
-            pa[p] = pa[q] = -1;
-            if (sp > 0 && sq > 0) {
-              for (int i = 0; i < M; i++) {
-                const T gp = T(G[i * K + p]) / sp, gq = T(G[i * K + q]) / sq;
-                x += abs2(gp);
-                z += abs2(gq);
-                y += conj(gp) * gq;
-              }
-              const float nrp = sp * sqrt_(x), nrq = sq * sqrt_(z);
-              const float cs = mag(y) / (sqrt_(x) * sqrt_(z));
-              /* A column at most [keep] is completed, not rotated: its
-                 singular value is its norm. */
-              if (cs > tol && fmin_(nrp, nrq) > keep) {
-                const float tau = (nrq / nrp - nrp / nrq) / (2 * cs);
-                const float t = (tau >= 0 ? 1.0f : -1.0f) /
-                                (fabs_(tau) + hypot_(1.0f, tau));
-                if (t != 0) {
-                  const float c = 1 / hypot_(1.0f, t), sn = t * c;
-                  const T ph = cdiv(y, elt<T>(mag(y)));
-                  be[p] = elt<T>(-sn) * conj(ph);
-                  be[q] = elt<T>(sn) * ph;
-                  al[p] = al[q] = elt<T>(c);
-                  pa[p] = q;
-                  pa[q] = p;
-                  if (cs > near || fabs_(t) > slight) sl.rotated[slot] = 1;
-                }
-              }
-            }
-          } else if (p < K)
-            pa[p] = -1;
+          pair_of(r, k, np, p, q);
+          if (q >= K) continue;
+          const pair_rows<T> x = {G + p * M, G + q * M, V + p * K, V + q * K,
+                                  M, vec ? K : 0};
+          if (rotate_pair(x, lt % WAVE, tol, keep, near, slight) &&
+              lt % WAVE == 0)
+            sl.rotated[slot] = 1;
         }
-        barrier();
-        /* g ← g J and v ← v J. */
-        T ng[ROW], nv[ROW];
-        if (act)
-          #pragma unroll
-          for (int c = 0; c < ROW; c++) {
-            const int k = lt + c * gs;
-            if (k >= mk) break;
-            const int i = k / K, j = k % K, pj = pa[j];
-            ng[c] = pj >= 0 ? T(al[j]) * T(G[k]) + T(be[j]) * T(G[i * K + pj])
-                            : T(G[k]);
-            if (vec && k < K * K)
-              nv[c] = pj >= 0
-                          ? T(al[j]) * T(V[k]) + T(be[j]) * T(V[k - j + pj])
-                          : T(V[k]);
-          }
-        barrier();
-        if (act)
-          #pragma unroll
-          for (int c = 0; c < ROW; c++) {
-            const int k = lt + c * gs;
-            if (k >= mk) break;
-            G[k] = ng[c];
-            if (vec && k < K * K) V[k] = nv[c];
-          }
       }
       barrier();
       const bool mine = act && sl.rotated[slot];
@@ -483,14 +500,14 @@ static inline void svd_jacobi(grp g, long gx, long ngx,
       for (int j = lt; j < K; j += gs) {
         float sj = 0;
         sumsq x;
-        for (int i = 0; i < M; i++) sj = fmax_(sj, part(T(G[i * K + j])));
-        for (int i = 0; i < M && sj > 0; i++) x.sq(T(G[i * K + j]) / sj);
+        for (int i = 0; i < M; i++) sj = fmax_(sj, part(T(G[j * M + i])));
+        for (int i = 0; i < M && sj > 0; i++) x.sq(T(G[j * M + i]) / sj);
         sg[j] = sj * sqrt_(x.get());
         if (!vec) continue;
         sumsq y;
-        for (int i = 0; i < K; i++) y.sq(T(V[i * K + j]));
+        for (int i = 0; i < K; i++) y.sq(T(V[j * K + i]));
         const float norm = sqrt_(y.get());
-        for (int i = 0; i < K; i++) V[i * K + j] = T(V[i * K + j]) / norm;
+        for (int i = 0; i < K; i++) V[j * K + i] = T(V[j * K + i]) / norm;
       }
     barrier();
     /* Descending, ties in index order. */
@@ -508,14 +525,16 @@ static inline void svd_jacobi(grp g, long gx, long ngx,
     for (int j = 0; ok && j < K; j++) kept += sg[j] > keep;
     if (ok && vec)
       for (int k = lt; k < mk; k += gs) {
-        const int i = k / K, j = k % K;
+        const int i = k % M, j = k / M;
         if (sg[j] > keep) U[i * M + pa[j]] = T(G[k]) / sg[j];
       }
     /* Columns [kept, gc) of g's left factor: e_i less its projection on
        the columns before, twice, normalised, i the row those columns
-       weigh least, the first of equals (Gram-Schmidt completion). Every
-       set runs gc steps, so that the group's barriers match. */
-    for (int c = 0; vec && c < gc; c++) {
+       weigh least, the first of equals (Gram-Schmidt completion). Where a
+       matrix of the group lacks one, every set runs gc steps, so that the
+       group's barriers match. */
+    const bool lacks = vec && barrier_or(g, ok && kept < gc);
+    for (int c = 0; lacks && c < gc; c++) {
       const bool mine = ok && c >= kept && lt < M;
       barrier();
       if (mine) {
@@ -571,17 +590,18 @@ static inline void svd_jacobi(grp g, long gx, long ngx,
     /* Tall: u = U and vh = Vᴴ. Wide: u = V and vh = Uᴴ. */
     for (int k = lt; k < m * uc; k += gs) {
       const int i = k / uc, j = k % uc;
-      u[ulong(b) * m * uc + k] = wide ? T(V[i * K + iv[j]]) : T(U[i * M + j]);
+      u[ulong(b) * m * uc + k] = wide ? T(V[iv[j] * K + i]) : T(U[i * M + j]);
     }
     for (int k = lt; k < vr * n; k += gs) {
       const int i = k / n, j = k % n;
       vh[ulong(b) * vr * n + k] =
-          wide ? conj(T(U[j * M + i])) : conj(T(V[j * K + iv[i]]));
+          wide ? conj(T(U[j * M + i])) : conj(T(V[iv[i] * K + j]));
     }
   }
 }
 
 #undef NT
+#undef WAVE
 #undef ROW
 
 } // namespace sp

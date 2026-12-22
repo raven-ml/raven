@@ -3365,9 +3365,9 @@ enum {
    both extents at most NX_SP_JACOBI, [per] matrices a group, [sweeps]
    the limit (60 but in tests). A unit is a group's per matrices. With M
    and K the larger and smaller extents, [span] is a matrix's elements of
-   threadgroup memory, M K + K² + M² + 2 K + M. Threadgroup memory: 16 +
-   20 per bytes rounded up to 16, then per spans, then 2 per K words,
-   then per (K + M) floats. */
+   threadgroup memory, M K + K² + M² + M. Threadgroup memory: 16 + 20 per
+   bytes rounded up to 16, then per spans, then 2 per K words, then per
+   (K + M) floats. */
 enum {
   NX_SP_SVD_JACOBI_A,
   NX_SP_SVD_JACOBI_S,

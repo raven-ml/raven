@@ -330,6 +330,48 @@ let test_svd_shapes dt =
   in
   b.around (fun () -> List.iter (fun m -> List.iter (check m) sizes) sizes)
 
+(* svd by Jacobi at every order from 1 to 32, square, tall and wide, reduced and
+   complete: a batch of four matrices, one of a third of the full rank, one
+   graded from 1 to 2^-60, one of two clusters and one drawn, which converge in
+   different sweeps in one group or several. *)
+let test_svd_orders dt =
+  let b = metal () in
+  let check m n =
+    let r = Random.State.make [| m; n; 1 |] in
+    let k = Int.min m n in
+    let known sigma = values (singular dt ~m ~n r (Array.init k sigma)) in
+    let v =
+      Array.concat
+        [
+          known (fun i -> if 3 * i < k then 1. +. float_of_int i else 0.);
+          known (graded r);
+          known (clustered r);
+          Array.init (m * n) (fun _ -> draw r dt);
+        ]
+    in
+    let x = of_values dt [| 4; m; n |] v in
+    List.iter
+      (fun f ->
+        match run b (Svd (Some f)) [| x |] with
+        | None -> failf "svd of %d x %d declined" m n
+        | Some y ->
+            let uc, vr = svd_columns f ~m ~n in
+            check_svd ~underflow:b.underflow dt ~e:0 ~count:4 ~m ~n ~uc ~vr
+              (values x)
+              (values y.(0))
+              (values y.(1))
+              (values y.(2)))
+      [ Nx_kernel.Reduced; Complete ]
+  in
+  b.around (fun () ->
+      for k = 1 to 32 do
+        check k k;
+        if k < 32 then begin
+          check 32 k;
+          check k 32
+        end
+      done)
+
 let bounds_laws () =
   group "each result meets its relation within its bound"
     [
@@ -351,6 +393,8 @@ let bounds_laws () =
         test_svd_small;
       cases "svd at every small shape that shares a group" ~id:pp_dt floats
         test_svd_shapes;
+      cases "svd at every order Jacobi takes, deficient and graded" ~id:pp_dt
+        floats test_svd_orders;
       cases
         "svd of matrices of rank 10 at 2^50 over rows of the least subnormal"
         ~id:pp_dt floats

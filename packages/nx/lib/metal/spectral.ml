@@ -289,7 +289,7 @@ let eigh_shared f n =
   + (per * ((2 * n * n) + (2 * n)) * f.t)
   + (((2 * per * n) + (per * n land 1)) * 4)
 
-let svd_span ~mm ~k = (mm * k) + (k * k) + (mm * mm) + (2 * k) + mm
+let svd_span ~mm ~k = (mm * k) + (k * k) + (mm * mm) + mm
 
 let svd_shared f ~per ~mm ~k =
   jacobi_head per
@@ -297,11 +297,12 @@ let svd_shared f ~per ~mm ~k =
   + (per * 2 * k * 4)
   + (per * (k + mm) * 4)
 
-(* svd's matrices a group: as many as its threads take that a group's memory
-   holds. *)
+(* svd's matrices a group: as many as its threads take, a SIMD-group a matrix at
+   least, that a group's memory holds. *)
 let svd_per f m n =
   let mm = Int.max m n and k = Int.min m n in
-  let per = ref (Int.max 1 (K.sp_threads / (m * n))) in
+  let waves = K.sp_threads / K.sp_wave in
+  let per = ref (Int.max 1 (Int.min waves (K.sp_threads / (m * n)))) in
   while !per > 1 && svd_shared f ~per:!per ~mm ~k > Plan.group_memory do
     decr per
   done;
@@ -344,6 +345,29 @@ let eigh_jacobi c ~a ~w ~v ~nb ~n =
     ~count:(cdiv nb per) ~per:1 ~shared
     (busy ~threads:K.sp_threads ~bytes ~chain)
 
+(* The links of a pair's rotation in svd's rounds: a round of 32 columns, a
+   meeting and two pairs, is estimated at 2.6 µs at float32 and 2.7 at
+   complex64. On the M1 Max, over 1024 groups of 32 x 32 matrices that run every
+   sweep, each pair's sums taken twice, as on columns whose squares overflow, it
+   took a core 2.3 µs a group at float32 and 2.7 at complex64. A lone group's
+   took up to 4 µs: 7.4 ms at the limit of sweeps, far within the budget. *)
+let pair_links f = if f.cx then 32 else 30
+
+(* The links of a group's one-sided Jacobi on its [per] matrices at the limit of
+   sweeps: [np - 1] rounds a sweep, each a meeting and the pairs a SIMD-group
+   rotates one after another; then the columns' norms, a thread a column; u's
+   columns completed, seven meetings and four passes a column; and the factors
+   stored. *)
+let svd_jacobi_chain c ~per ~mm ~kk ~span =
+  let waves = K.sp_threads / K.sp_wave / per in
+  let np = kk + (kk land 1) in
+  let round = barrier_links + (cdiv (np / 2) waves * pair_links c.f) in
+  (c.lim.sweeps * (np - 1) * round)
+  + (2 * mm * 16 * mac c.f)
+  + (mm * ((7 * barrier_links) + (4 * mm * mac c.f)))
+  + (cdiv (3 * span) (waves * K.sp_wave) * 2 * mac c.f)
+  + (2 * Plan.read_links)
+
 let svd_jacobi c ~a ~s ~vectors ~nb ~m ~n ~uc ~vr =
   let k = pick c.f K.(Sp_svd_jacobi_f32, Sp_svd_jacobi_c64) in
   let l = words k in
@@ -365,17 +389,7 @@ let svd_jacobi c ~a ~s ~vectors ~nb ~m ~n ~uc ~vr =
   set l K.sp_svd_jacobi_per per;
   set l K.sp_svd_jacobi_span span;
   set l K.sp_svd_jacobi_sweeps c.lim.sweeps;
-  (* A round: each pair's three sums over M rows, its rotation of g's and v's
-     columns; u formed and the factors stored, M² and K² more. *)
-  let gs = K.sp_threads / per in
-  let chain =
-    jacobi_chain c ~per
-      ~np:(kk + (kk land 1))
-      ~elements:(kk * ((5 * mm) + (2 * kk)) / 2)
-      ~extra:
-        ((cdiv ((mm * mm * kk) + (3 * span)) gs * 2 * mac c.f)
-        + (2 * Plan.read_links))
-  in
+  let chain = svd_jacobi_chain c ~per ~mm ~kk ~span in
   let bytes = per * ((m * n) + (m * uc) + (vr * n) + kk) * c.f.t in
   let shared = svd_shared c.f ~per ~mm ~k:kk in
   steps c k l ~first:K.sp_svd_jacobi_first ~last:K.sp_svd_jacobi_count

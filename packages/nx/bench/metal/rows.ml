@@ -3191,10 +3191,10 @@ let spectrals =
     svdvals_row ~slow:1400 20_000 64;
     svdvals_row ~slow:13000 384 384;
     svdvals_row ~slow:190 (1 lsl 20) 8;
-    svd_row ~slow:380 (D.Any D.Float32) [| 16384; 8; 8 |];
-    svd_row ~slow:2600 (D.Any D.Float32) [| 1024; 32; 32 |];
-    svd_row ~slow:2700 (D.Any D.Complex64) [| 1024; 32; 32 |];
-    svd_row ~factors:Nx.Complete ~slow:2600 (D.Any D.Float32) [| 1024; 32; 32 |];
+    svd_row ~slow:260 (D.Any D.Float32) [| 16384; 8; 8 |];
+    svd_row ~slow:430 (D.Any D.Float32) [| 1024; 32; 32 |];
+    svd_row ~slow:290 (D.Any D.Complex64) [| 1024; 32; 32 |];
+    svd_row ~factors:Nx.Complete ~slow:430 (D.Any D.Float32) [| 1024; 32; 32 |];
     svd_row ~slow:1500 (D.Any D.Float32) [| 64; 256; 256 |];
     svd_row ~slow:510 (D.Any D.Float32) [| 1; 65536; 64 |];
     svd_row ~slow:13000 (D.Any D.Float32) [| 1; 256; 256 |];

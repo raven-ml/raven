@@ -497,17 +497,27 @@ NX_SIZE(sp_eig_words, NX_SP_EIG_WORDS);
 
 /* A kernel's arguments: its words, its threadgroup memory, and its
    group's place in a one-dimensional grid. */
-#define SP_ARGS(words)                                                        \
+#define SP_GROUP_ARGS(words)                                                  \
   constant words &w [[buffer(0)]], threadgroup uchar *lds [[threadgroup(0)]], \
       uint gx [[threadgroup_position_in_grid]],                               \
       uint ngx [[threadgroups_per_grid]],                                     \
-      uint item [[thread_index_in_threadgroup]],                              \
       uint nthr [[threads_per_threadgroup]]
+
+#define SP_ARGS(words) \
+  SP_GROUP_ARGS(words), uint item [[thread_index_in_threadgroup]]
 
 /* The group's place: its meeting's word is the first of its memory. */
 #define SP_GRP sp::grp{int(item), int(nthr), (threadgroup int *)lds}
 
 #define SP_UNITS long(gx), long(ngx)
+
+/* The same where a step's threads act by SIMD-groups: they are numbered lane
+   by lane, a SIMD-group after another. */
+#define SP_WAVE_ARGS(words)                                                   \
+  SP_GROUP_ARGS(words), uint sg [[simdgroup_index_in_threadgroup]],           \
+      uint lane [[thread_index_in_simdgroup]]
+#define SP_WAVE_GRP                                                           \
+  sp::grp{int(sg * NX_SP_WAVE + lane), int(nthr), (threadgroup int *)lds}
 
 NX_KERNEL(NX_SP_THREADS)
 void sp_eigh_jacobi_f32(SP_ARGS(sp_eigh_jacobi_words)) {
@@ -524,16 +534,16 @@ void sp_eigh_jacobi_c64(SP_ARGS(sp_eigh_jacobi_words)) {
 }
 
 NX_KERNEL(NX_SP_THREADS)
-void sp_svd_jacobi_f32(SP_ARGS(sp_svd_jacobi_words)) {
-  sp::svd_jacobi<float>(SP_GRP, SP_UNITS, lds, (device const float *)w.a, w.s,
-                        (device float *)w.u, (device float *)w.vh, w.nb,
+void sp_svd_jacobi_f32(SP_WAVE_ARGS(sp_svd_jacobi_words)) {
+  sp::svd_jacobi<float>(SP_WAVE_GRP, SP_UNITS, lds, (device const float *)w.a,
+                        w.s, (device float *)w.u, (device float *)w.vh, w.nb,
                         int(w.m), int(w.n), int(w.uc), int(w.vr), int(w.per),
                         ulong(w.span), int(w.sweeps), w.first, w.count);
 }
 
 NX_KERNEL(NX_SP_THREADS)
-void sp_svd_jacobi_c64(SP_ARGS(sp_svd_jacobi_words)) {
-  sp::svd_jacobi<sp::cf>(SP_GRP, SP_UNITS, lds, (device const sp::cf *)w.a,
+void sp_svd_jacobi_c64(SP_WAVE_ARGS(sp_svd_jacobi_words)) {
+  sp::svd_jacobi<sp::cf>(SP_WAVE_GRP, SP_UNITS, lds, (device const sp::cf *)w.a,
                          w.s, (device sp::cf *)w.u, (device sp::cf *)w.vh,
                          w.nb, int(w.m), int(w.n), int(w.uc), int(w.vr),
                          int(w.per), ulong(w.span), int(w.sweeps), w.first,
