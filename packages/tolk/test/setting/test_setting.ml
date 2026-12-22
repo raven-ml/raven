@@ -747,6 +747,7 @@ let outputs =
       B (emulated_dtypes, [ "half" ]);
       B (expand_ssa, true);
       B (jitbeam, Some 0);
+      B (machine_code, true);
       B (max_kernel_buffers, 8);
       B (mv, false);
       B (noopt, true);

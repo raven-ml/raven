@@ -3076,6 +3076,26 @@ let test_fresh () =
   equal bits_t (bits (Nx.add_s x 1.)) (bits r);
   equal bits_t (bits r) (bits (Nx.reshape [| 2 |] w))
 
+(* The host's kernels in tolk's own instructions and through Clang are variants
+   of one program: a call under the other setting runs neither the first's nor
+   compiles it again. *)
+let test_renderers () =
+  let under on f = Tolk.Setting.(context [ B (machine_code, on) ] f) in
+  List.iter (fun on -> under on Compiled.here) [ false; true ];
+  let g = Rune.jit' (fun x -> Nx.add x x) in
+  let x = Nx.create Nx.float32 [| 3 |] [| 1.; 2.; 3. |] in
+  let call on =
+    let before = Rune.variants () in
+    let y, ks = Tolk.Compile.kernels (fun () -> under on (fun () -> g x)) in
+    equal (array float_exact) [| 2.; 4.; 6. |] (Nx.to_array y);
+    let written (k : Tolk.Compile.kernel) = Option.is_some k.renderer.isa in
+    (Rune.variants () - before, List.map written ks)
+  in
+  equal
+    (list (pair int (list bool)))
+    [ (1, [ false ]); (1, [ true ]); (0, []); (0, []) ]
+    (List.map call [ false; true; false; true ])
+
 (* An argument whose memory starts off 16 bytes binds where it lies, through a
    program compiled for that phase. *)
 let test_phase () =
@@ -9794,6 +9814,8 @@ let () =
              test "a constant result on a sibling device is fresh memory there"
                test_sibling_constant;
              test "results are fresh" test_fresh;
+             test "a call under MACHINE_CODE compiles a variant of its own"
+               test_renderers;
              test "an argument off 16 bytes binds where it lies" test_phase;
              test "a view off 16 bytes is read in place" test_views_in_place;
              prop "a first call lowers once at phase 0 on one device"

@@ -50,6 +50,10 @@
     check, keep, look up or work in parallel otherwise, or raise where it
     returned.
 
+    A setting that chooses a device's renderer reaches {!Output}: a caller that
+    keeps what it compiles for a device, as [Rune.jit] does, names the device
+    alone.
+
     A compiler names the tools it runs and their options in its cache key
     ({!Renderer.Compiler.v}), which the caches take with what it makes, so a
     setting read when a compiler is made, such as where its tools are, reaches
@@ -375,9 +379,8 @@ val machine_code : bool t
 (** [machine_code] makes tolk write the instructions of host kernels itself
     where it has a renderer for the host's processor, {!X86} on x86-64, {!Arm64}
     on arm64 and {!Riscv64} on riscv64, rather than compile them with Clang,
-    from [MACHINE_CODE]. Defaults to [false]. Reaches {!Process}: it chooses the
-    renderer of a host's kernels ({!Device.val-renderer}), whose name keys them.
-*)
+    from [MACHINE_CODE]. Defaults to [false]. Reaches {!Output}: it chooses the
+    renderer of a host's kernels ({!Device.val-renderer}). *)
 
 val cc : string t
 (** [cc] is the program {!Compiler_cpu.clang} runs, from [CC], read when the

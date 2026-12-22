@@ -3170,6 +3170,8 @@ encodes its barriers (D146).
     for `BEAM`'s current value. A function compiled with an explicit width
     keys on that width in `BEAM`'s entry, without `JITBEAM`'s, since the
     width overrides both.
+  - `MACHINE_CODE` reaches output: it chooses the host's renderer, and
+    rune's jit keeps what it compiles by device alone.
   - `CC`, `CUDA_PATH` and `ROCM_PATH` reach the process: they are read when
     a compiler is made, and its table names the tools and options they pick
     (D113).
