@@ -5101,6 +5101,48 @@ let test_windows_kept () =
   call many ~k:16;
   equal ~msg:"calls past 8 launches" int 1 (Nx_amd.kept_calls d)
 
+(* nx_amd.mli: a segmented call of 2^31 - 1 groups or more is declined, and one
+   of fewer planned. Planned on the host: arrays of one element broadcast to
+   their shapes, which planning alone reads. *)
+let test_groups_declined kind () =
+  let broadcast (type a b) (dt : (a, b) D.t) shape =
+    let x = A.create Rig.host dt [| 1 |] in
+    let strides = Iarray.map (fun _ -> 0) shape in
+    A.v dt (A.Layout.v ~strides shape) (A.buffer x)
+  in
+  let operand shape : Nx_kernel.operand =
+    { array = A.Any (broadcast D.Int8 shape); scale = None }
+  in
+  let ids = broadcast D.Int64 [| 2 |] in
+  let answered groups =
+    let segments, (dst : int iarray), (a : int iarray), (b : int iarray) =
+      match kind with
+      | `Rows ->
+          ( Nx_kernel.Rows { ids; a_axis = 0; b_axis = 2 },
+            [| 2; 1 |],
+            [| 2; 2 |],
+            [| 2; 1; groups |] )
+      | `Contracting ->
+          ( Nx_kernel.Contracting { ids; groups; pair = 0 },
+            [| groups; 1; 1 |],
+            [| 1; 2 |],
+            [| 2; 1 |] )
+    in
+    match
+      Nx_amd.contract_plan ~batch:[||]
+        ~contracting:[| (1, 0) |]
+        ~segments:(Some segments) ~acc:(D.Any D.Int32)
+        ~dst:(broadcast D.Int32 dst) ~init:None (operand a) (operand b)
+    with
+    | Ok _ -> A.Done
+    | Error e -> e
+  in
+  let most = (1 lsl 31) - 2 in
+  List.iter
+    (fun (groups, want) ->
+      equal ~msg:(strf "%d groups" groups) answer want (answered groups))
+    [ (3, A.Done); (most, Done); (most + 1, Declined); (most + 2, Declined) ]
+
 let () =
   exit
     (run "nx_amd"
@@ -5188,6 +5230,13 @@ let () =
                ~examples:product_examples product law_product;
              prop ~examples:[ skipped_tiles ]
                "a product has the bits of its stated association" bits law_bits;
+           ];
+         group "segments"
+           [
+             test "Rows of 2^31 - 1 groups are declined"
+               (test_groups_declined `Rows);
+             test "Contracting of 2^31 - 1 groups is declined"
+               (test_groups_declined `Contracting);
            ];
          group "matrix units"
            [
