@@ -398,23 +398,11 @@ let lower ?(given = fun _ -> None) ?(most = max_int) t (p : P.t) ~roots ~load
 (* Walks *)
 
 (* An operand as the walk reads it, over the loop's axes in the caller's
-   order: a plain one by its strides; a padded one by, per axis of its
-   array, the loop axes that give its padded coordinate and their
-   coefficients. *)
-type axis_read = {
-  lo : int;
-  interior : int;
-  extent : int;
-  stride : int;
-  a1 : int;
-  c1 : int;
-  a2 : int; (* -1 for none *)
-  c2 : int;
-}
-
+   order: a plain one by its strides; a padded one by the reads of its
+   array's axes. *)
 type access =
   | Strided of int array
-  | Pad of { fill : string; reads : axis_read array }
+  | Pad of { fill : string; reads : Nx_gpu.Pad.read array }
 
 type operand = {
   buffer : Rig.Buffer.t;
@@ -444,41 +432,16 @@ let plain (type v s) (x : (v, s) A.t) =
   }
 
 let padded (type v s) (x : (v, s) A.t) (fill : v) (pad : Nx_kernel.pad) =
-  let l = A.layout x and dt = A.dtype x in
-  let r = L.rank l in
-  let windows = Iarray.to_array pad.windows in
-  let window a =
-    let rec find k =
-      if k = Array.length windows then None
-      else if windows.(k).Nx_array.Move.axis = a then Some (k, windows.(k))
-      else find (k + 1)
-    in
-    find 0
-  in
-  let reads =
-    Array.init r (fun a ->
-        let lo = Iarray.get pad.lo a and interior = Iarray.get pad.interior a in
-        let extent = L.dim l a and stride = L.stride l a in
-        match window a with
-        | None ->
-            { lo; interior; extent; stride; a1 = a; c1 = 1; a2 = -1; c2 = 0 }
-        | Some (k, w) ->
-            {
-              lo;
-              interior;
-              extent;
-              stride;
-              a1 = a;
-              c1 = w.step;
-              a2 = r + k;
-              c2 = w.dilation;
-            })
-  in
   {
     buffer = A.buffer x;
-    dtype = D.Any dt;
-    offset = L.offset l;
-    access = Pad { fill = P.bits dt fill; reads };
+    dtype = D.Any (A.dtype x);
+    offset = L.offset (A.layout x);
+    access =
+      Pad
+        {
+          fill = P.bits (A.dtype x) fill;
+          reads = Nx_gpu.Pad.reads (A.layout x) pad;
+        };
   }
 
 let of_load l : operand =
@@ -659,64 +622,8 @@ let push_strides ws w s =
     done
   end
 
-(* Below it in magnitude, a padded coordinate is exact in 32 bits, and a
-   negative one, read unsigned, lies past every span of at most it. *)
-let exact32 = 1 lsl 31
-
 (* A loop of fewer indices places them in 32 bits (kernels.h's divisors). *)
 let small_loop = 1 lsl 32
-
-(* The farthest a padded read's terms reach along loop axes of extents
-   [ext]. *)
-let reaches ext (r : axis_read) =
-  let reach a c = if a < 0 then 0 else (ext a - 1) * c in
-  (reach r.a1 r.c1, reach r.a2 r.c2)
-
-(* The padded coordinates a read's elements take, 0 for none. *)
-let span (r : axis_read) =
-  if r.extent = 0 then 0 else ((r.extent - 1) * (r.interior + 1)) + 1
-
-(* Whether a read is an edge: of an interior, or of a coordinate whose range,
-   from -lo by each term's least and greatest, leaves [0, span). *)
-let is_edge ext (r : axis_read) =
-  let t1, t2 = reaches ext r in
-  r.interior > 0
-  || min 0 t1 + min 0 t2 < r.lo
-  || max 0 t1 + max 0 t2 >= r.lo + span r
-
-(* Whether an edge computes in 32 bits in a loop of [numel] indices: a span
-   at most [exact32], and |lo| and its terms' reaches summing below it. *)
-let narrow ext ~numel (r : axis_read) =
-  let t1, t2 = reaches ext r in
-  numel < small_loop
-  && span r <= exact32
-  && abs r.lo + abs t1 + abs t2 < exact32
-
-(* The padded operand of [reads] over [w]'s walk as kernels.h places it: the
-   plain operand of its reads of no interior, its first element [offset] less
-   each one's lo times its stride, its stride along each kernel axis the sum of
-   their coefficients there times their strides; and its edges. [w] merges no
-   axis where a load is padded, so its axes are the loop's. *)
-let padded_walk w ~offset (reads : axis_read array) =
-  let strides = Array.make (Array.length w.ext) 0 in
-  let step a c s =
-    if a >= 0 then
-      let k = kernel_axis w a in
-      strides.(k) <- strides.(k) + (c * s)
-  in
-  let offset =
-    Array.fold_left
-      (fun o (r : axis_read) ->
-        if r.interior > 0 then o
-        else begin
-          step r.a1 r.c1 r.stride;
-          step r.a2 r.c2 r.stride;
-          o - (r.lo * r.stride)
-        end)
-      offset reads
-  in
-  let ext a = w.ext.(kernel_axis w a) in
-  (offset, strides, List.filter (is_edge ext) (Array.to_list reads))
 
 (* The words of a launch: [header], set by the caller, then the slots, the
    extents, the descriptors and [t]'s tape. *)
@@ -731,12 +638,12 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
   set K.loop_rank (Array.length w.ext);
   set K.loop_shape ws.n;
   let numel = Array.fold_left ( * ) 1 w.ext in
+  let small = numel < small_loop in
   let inner = ref numel in
   Array.iter
     (fun e ->
       push_int ws e;
-      push_int ws
-        (if numel < small_loop then Nx_gpu.Divide.word !inner else !inner);
+      push_int ws (if small then Nx_gpu.Divide.word !inner else !inner);
       inner := !inner / e)
     w.ext;
   set K.loop_numel numel;
@@ -754,32 +661,15 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
         in
         match o.access with
         | Strided s -> plain 0 o.offset s
-        | Pad { fill; reads } -> (
-            match padded_walk w ~offset:o.offset reads with
-            | offset, s, [] -> plain 0 offset s
-            | offset, s, edges ->
-                let ext a = w.ext.(kernel_axis w a) in
-                let wide = not (List.for_all (narrow ext ~numel) edges) in
-                plain (1 lor (Bool.to_int wide lsl 1)) offset s;
-                let b = Bytes.make 16 '\000' in
-                Bytes.blit_string fill 0 b 0 (String.length fill);
-                push ws (Bytes.get_int64_le b 0);
-                push ws (Bytes.get_int64_le b 8);
-                push_int ws (List.length edges);
-                let ax a = if a < 0 then 0xffff else kernel_axis w a in
-                List.iter
-                  (fun (r : axis_read) ->
-                    List.iter (push_int ws)
-                      [
-                        r.lo;
-                        r.interior;
-                        span r;
-                        r.stride;
-                        ax r.a1 lor (ax r.a2 lsl 16);
-                        r.c1;
-                        r.c2;
-                      ])
-                  edges))
+        | Pad { fill; reads } ->
+            (* The walk merges no axis where a load is padded, so its axes
+               are the loop's. *)
+            let d =
+              Nx_gpu.Pad.descriptor ~ext:w.ext ~axis:(kernel_axis w) ~small
+                ~offset:o.offset ~fill reads
+            in
+            plain d.head d.offset d.strides;
+            List.iter (push ws) d.tail)
       os
   in
   table K.loop_loads ops slots;
@@ -1247,19 +1137,17 @@ let part s (p : P.t) ~shape ops =
     Some (map_launch p1 ~shape ops ts, live_only p2, Array.append ops ts)
   end
   else
-    (* The widest padded operand, by its descriptor's words (params): one of
-       no edge is placed as a plain one, and a plain one copied reads as
-       many. *)
+    (* The widest padded operand, by its descriptor's words (params): one
+       without edges is placed as a plain one, and a plain one copied reads
+       as many. *)
     let size (o : operand) =
       match o.access with
       | Strided s -> 2 + Array.length s
       | Pad { reads; _ } -> (
           let rank = Array.length shape in
-          match
-            List.filter (is_edge (Array.get shape)) (Array.to_list reads)
-          with
-          | [] -> 2 + rank
-          | edges -> 5 + rank + (K.loop_pad * List.length edges))
+          match Nx_gpu.Pad.edges (Array.get shape) reads with
+          | 0 -> 2 + rank
+          | n -> 5 + rank + (K.loop_pad * n))
     in
     let widest = ref (-1) in
     Array.iteri

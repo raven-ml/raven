@@ -1,6 +1,7 @@
 ; nx_gpu: what nx.cuda and nx.amd share, and nx.metal's host the divisor
 ; words. The headers are device code that each one's kernels/gen.py
-; compiles into its own code object.
+; compiles into its own code object; Pad gives padded loads' descriptors
+; as both kernels read them.
 ; nx_gpu_fft_stubs.c makes the Fourier transforms' tables on the host in
 ; double-double arithmetic, without contraction, so that they have the same
 ; bits on every host.
@@ -8,6 +9,7 @@
 (library
  (name nx_gpu)
  (package nx)
+ (libraries nx_array nx_kernel)
  (foreign_stubs
   (language c)
   (flags :standard -ffp-contract=off)

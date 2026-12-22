@@ -2,7 +2,7 @@
 ; gfx12-generic code object (kernels/) and embedded, planned in OCaml and
 ; launched as rig's Launch parts, one submission a call. kernels/gen.py
 ; writes kernels.ml from kernels/src/kernels.h, which the device code reads.
-; The transforms' tables come from nx_gpu.
+; The transforms' tables and padded loads' descriptors come from nx_gpu.
 
 (library
  (name nx_amd)
