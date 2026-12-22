@@ -1017,6 +1017,212 @@ let conversions =
       (fun (_, sub, f) -> raises_match (Exn.invalid_arg ~sub) f);
   ]
 
+(* The products and maps that a program writes for itself. The parameters are
+   small and the points near the origin, where these formulas keep their
+   digits. *)
+
+let i () = A.(blade [ E 1; E 2; E 3; Infinity; Origin ])
+let inner a b = A.to_number (A.grade 0 A.(a * b))
+
+let scaling s =
+  let s = A.of_number s in
+  A.(s + of_float 1. - ((s - of_float 1.) * blade [ Infinity; Origin ]))
+
+let transversion a = A.(of_float 1. - (read axes a * blade [ Origin ]))
+
+(* The points of a pair, in the order it was made. *)
+let pair_points a =
+  let e = A.grade 1 A.(blade [ Infinity ] * a) in
+  let h = A.of_number (Nx.sqrt (A.to_number (A.grade 0 A.(a * a)))) in
+  A.(to_point (grade 1 ((a - h) * e)), to_point (grade 1 ((a + h) * e)))
+
+(* [x / |x|²], [a] added, and inverted again. *)
+let transverted a x =
+  let open Space in
+  let invert x = 1. /. dot x x *: x in
+  invert (invert x +: a)
+
+let x_axis = (1., 0., 0.)
+let y_axis = (0., 1., 0.)
+
+let recipes =
+  let open Hvel in
+  let near_origin =
+    let x = Gen.float_range (-1.5) 1.5 in
+    Gen.triple x x x
+  in
+  [
+    prop "the dual of a dual's opposite is the element" any (fun a ->
+        let a = of_drawn a in
+        equal element a A.(a * -i () * i ());
+        equal element A.(of_float (-1.) * a) A.(a * i () * i ()));
+    test "the dual of three points is their circle" (fun () ->
+        (* Counterclockwise on the circle of radius 2 around (0, 0, 1). *)
+        let p = vec [ 2.; 0.; 1. ] and q = vec [ 0.; 2.; 1. ] in
+        let r = vec [ -2.; 0.; 1. ] in
+        let outer = A.(wedge (of_point p) (wedge (of_point q) (of_point r))) in
+        Space.same 1e-14
+          (Space.circle (0., 0., 1.) (0., 0., 1.) 2.)
+          (A.to_circle A.(outer * -i ())));
+    prop "the dual of three points is Circle.through"
+      (Gen.triple Space.place Space.place Space.place) (fun (p, q, r) ->
+        assume Space.(length (cross (q -: p) (r -: p)) > 0.5);
+        let p = Space.of_v p and q = Space.of_v q and r = Space.of_v r in
+        let outer = A.(wedge (of_point p) (wedge (of_point q) (of_point r))) in
+        Space.same 1e-9 (Circle.through p q r) (A.to_circle A.(outer * -i ())));
+    test "the inner product of a point and an object" (fun () ->
+        let ring = A.of_circle (Space.circle (0., 0., 1.) (0., 0., 1.) 2.) in
+        let sphere_of x = A.(to_sphere (grade 1 (of_point x * ring))) in
+        Space.check 1e-15 (Array.make 5 0.) (sphere_of (vec [ 0.; 2.; 1. ]));
+        (* At (0, 0, 2), the ball less 3/2 of the plane, since the point is 1
+           over the plane and has (4 - 1) / 2 with the ball. *)
+        Space.check 1e-15
+          [| 0.; 0.; -0.5; -3.; 1. |]
+          (sphere_of (vec [ 0.; 0.; 2. ])));
+    prop "it is a sphere through the point and the circle"
+      (Gen.quad Space.place Space.direction Space.size Space.place)
+      (fun (c, n, r, x) ->
+        let x', _, _ = Space.unit n in
+        let ball =
+          A.(grade 1 (of_point (Space.of_v x) * of_circle (Space.circle c n r)))
+        in
+        let on, on' =
+          let open Space in
+          let across =
+            cross n (if Float.abs x' < 0.8 then x_axis else y_axis)
+          in
+          let side = unit across in
+          (c +: (r *: side), c +: (r *: unit (cross n side)))
+        in
+        List.iter
+          (fun p ->
+            Space.check 1e-10 [| 0. |] (inner (A.of_point (Space.of_v p)) ball))
+          [ x; on; on' ]);
+    test "the rate of a point, a plane and a line" (fun () ->
+        (* A turn about the z axis by 1 radian per second, rising by 3. *)
+        let v = A.of_line (vec [ 0.; 0.; 1.; 0.; 0.; 3. ]) in
+        let rate k x = A.(grade k (x * v)) in
+        let x = A.of_point (vec [ 1.; 0.; 0. ]) in
+        (* (0, 1, 3), and its product with the point, which is 0. *)
+        Space.check 0. [| 0.; 1.; 3.; 0.; 0. |] (A.write sphere (rate 1 x));
+        (* The plane x = 2, whose normal turns to y. *)
+        let p = A.of_plane (vec [ 1.; 0.; 0.; 2. ]) in
+        Space.check 0. [| 0.; 1.; 0.; 0. |] (A.write plane (rate 1 p));
+        (* The x axis turns to y. Its moment (0, 0, 3) × (1, 0, 0) grows. *)
+        let l = A.of_line (vec [ 1.; 0.; 0.; 0.; 0.; 0. ]) in
+        Space.check 0. [| 0.; 1.; 0.; 0.; 3.; 0. |] (A.write line (rate 2 l)));
+    prop "the rate is the derivative of the moved object"
+      Gen.(
+        triple velocities
+          (triple Space.place Space.direction Space.size)
+          (int_range 0 2))
+      (fun (((x, y, z), (u, v, w)), (p, n, r), which) ->
+        let v = vec [ x; y; z; u; v; w ] in
+        let k, basis, x =
+          match which with
+          | 0 -> (1, sphere, A.of_sphere (Space.sphere p r))
+          | 1 -> (2, line, A.of_line (Space.line p n))
+          | _ ->
+              ( 2,
+                List.filter (fun b -> List.length b = 2) all,
+                A.of_circle (Space.circle p n r) )
+        in
+        cover "a sphere" (which = 0);
+        cover "a line" (which = 1);
+        cover "a circle" (which = 2);
+        let moved t =
+          let m = Motion.exp (Nx.mul v (Nx.unsqueeze ~axes:[ 0 ] t)) in
+          A.write basis (A.sandwich (A.of_motion m) x)
+        in
+        let _, rate = Rune.jvp' moved (Space.scalar 0.) (Space.scalar 1.) in
+        Space.same 1e-11 rate (A.write basis A.(grade k (x * of_line v))));
+    test "a scaling" (fun () ->
+        let double = scaling (Space.scalar 2.) in
+        let scaled x = A.sandwich double x in
+        Space.check 1e-15 [| 2.; -4.; 6. |]
+          (A.to_point (scaled (A.of_point (vec [ 1.; -2.; 3. ]))));
+        let ball =
+          A.to_sphere (scaled (A.of_sphere (Space.sphere (1., 0., 0.) 3.)))
+        in
+        Space.check 1e-15 [| 2.; 0.; 0. |] (Sphere.center ball);
+        Space.check 1e-14 [| 6. |] (Sphere.radius ball);
+        Space.check 1e-15 [| 0.; 0.; 1.; 10. |]
+          (A.to_plane (scaled (A.of_plane (vec [ 0.; 0.; 1.; 5. ]))));
+        (* From (1, 1, 1), which stays. *)
+        let m = A.of_motion (Motion.of_translation (vec [ 1.; 1.; 1. ])) in
+        let about = A.(m * double * reverse m) in
+        let at x = A.to_point (A.sandwich about (A.of_point (vec x))) in
+        Space.check 1e-15 [| 1.; 1.; 1. |] (at [ 1.; 1.; 1. ]);
+        Space.check 1e-15 [| 3.; 1.; -1. |] (at [ 2.; 1.; 0. ]));
+    prop "a scaling multiplies positions, moments and radii"
+      Gen.(quad (float_range 0.2 5.) near_origin Space.direction Space.size)
+      (fun (s, p, n, r) ->
+        let d = scaling (Space.scalar s) in
+        let q = Space.(s *: p) in
+        Space.same 1e-11 (Space.of_v q)
+          (A.to_point (A.sandwich d (A.of_point (Space.of_v p))));
+        Space.same 1e-11 (Space.line q n)
+          (A.to_line (A.sandwich d (A.of_line (Space.line p n))));
+        Space.same 1e-10
+          (Space.circle q n (s *. r))
+          (A.to_circle (A.sandwich d (A.of_circle (Space.circle p n r)))));
+    test "a transversion" (fun () ->
+        let along = transversion (vec [ 1.; 0.; 0. ]) in
+        let at x = A.to_point (A.sandwich along (A.of_point (vec x))) in
+        (* 1 inverts to 1, moves to 2 and inverts to 1/2. *)
+        Space.check 1e-15 [| 0.5; 0.; 0. |] (at [ 1.; 0.; 0. ]);
+        (* (0, 1/2, 0) inverts to (0, 2, 0), moves to (1, 2, 0). *)
+        Space.check 1e-15 [| 0.2; 0.4; 0. |] (at [ 0.; 0.5; 0. ]);
+        Space.check 1e-15 [| 0.; 0.; 0. |] (at [ 0.; 0.; 0. ]);
+        (* The y axis goes to the circle through 0, (1/5, 2/5) and (1/2, 1/2)
+           around (1/2, 0). *)
+        let axis = A.of_line (vec [ 0.; 1.; 0.; 0.; 0.; 0. ]) in
+        let c = A.to_circle (A.sandwich along axis) in
+        Space.check 1e-14 [| 0.5; 0.; 0. |] (Circle.center c);
+        Space.check 1e-14 [| 0.5 |] (Circle.radius c);
+        (* The unit sphere goes through (-1, 0, 0), which goes to infinity. *)
+        let unit_sphere = A.of_sphere (Space.sphere (0., 0., 0.) 1.) in
+        let image = A.to_sphere (A.sandwich along unit_sphere) in
+        Space.check 1e-15 [| 0. |] (Nx.slice [ Nx.I 4 ] image));
+    prop "a transversion inverts, adds and inverts"
+      (Gen.quad near_origin near_origin Space.direction Space.size)
+      (fun (a, x, n, r) ->
+        assume (Space.length x > 0.1);
+        assume Space.(length (x +: (dot x x *: a)) > 0.1);
+        let along = transversion (Space.of_v a) in
+        Space.same 1e-9
+          (Space.of_v (transverted a x))
+          (A.to_point (A.sandwich along (A.of_point (Space.of_v x))));
+        (* A point stays on what holds it. *)
+        let ball = A.of_sphere (Space.sphere Space.(x -: (r *: unit n)) r) in
+        Space.check 1e-9 [| 0. |]
+          (inner
+             (A.sandwich along (A.of_point (Space.of_v x)))
+             (A.sandwich along ball)));
+    test "a point pair" (fun () ->
+        let p = vec [ 1.; 0.; 0. ] and q = vec [ 0.; 2.; -1. ] in
+        let pair = A.(wedge (of_point p) (of_point q)) in
+        let first, second = pair_points pair in
+        Space.same 1e-14 p first;
+        Space.same 1e-14 q second;
+        let outer x =
+          A.write (A.blades conformal) (A.wedge (A.of_point x) pair)
+        in
+        Space.check 0. (Array.make 32 0.) (outer p);
+        Space.check 0. (Array.make 32 0.) (outer q);
+        greater float_exact ~than:0.1
+          (Nx.item [] (Nx.max (Nx.abs (outer (vec [ 0.; 0.; 0. ]))))));
+    prop "a point pair holds its points in order"
+      (Gen.pair near_origin near_origin) (fun (p, q) ->
+        assume Space.(length (p -: q) > 0.2);
+        let first, second =
+          pair_points
+            A.(wedge (of_point (Space.of_v p)) (of_point (Space.of_v q)))
+        in
+        Space.same 1e-10 (Space.of_v p) first;
+        Space.same 1e-10 (Space.of_v q) second);
+  ]
+
 let () =
   exit
     (run "hvel algebra"
@@ -1034,4 +1240,5 @@ let () =
          group "devices" devices;
          group "printing" printing;
          group "conversions" conversions;
+         group "recipes" recipes;
        ])

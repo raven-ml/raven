@@ -132,7 +132,8 @@ module Motion : sig
   (** {1:building Building} *)
 
   val of_translation : ('b, 'd) vector -> ('b, 'd) motion
-  (** [of_translation v] shifts by [v]. *)
+  (** [of_translation v] shifts by [v]. That of zeros is the motion that moves
+      nothing. *)
 
   val of_axis_angle :
     axis:('b, 'd) vector -> angle:('b, 'd) number -> ('b, 'd) motion
@@ -162,8 +163,8 @@ module Motion : sig
       chain of [world_of_base] and [base_of_tool] is [world_of_tool].
 
       A step in the tool's own frame is therefore added at the end, and a step
-      in the world's at the start. The motion that moves nothing, to start a
-      fold with, is {!exp} of the zero twist.
+      in the world's at the start. A fold over motions starts with
+      {!of_translation} of zeros.
 
       Raises [Invalid_argument] on the empty list. *)
 
@@ -783,4 +784,35 @@ module Algebra : sig
       [to_circle (wedge (of_sphere s) (of_sphere t))]. This formula multiplies
       two positions before it subtracts them, so away from the origin it loses
       digits that {!Sphere.meet} keeps. *)
+
+  (** {1:recipes Other products and maps}
+
+      A program writes these from the operations above. [i] is
+      [blade [E 1; E 2; E 3; Infinity; Origin]], whose square is -1. All but the
+      rate of change multiply positions, so they lose digits away from the
+      origin.
+
+      - The {e dual} of [a] is [a * -i], and [a * i] undoes it. The circle
+        through three points is the dual of their outer product.
+      - The {e inner product} of an [a] of grade [r] and a [b] of grade [s],
+        with [r <= s], is [grade (s - r) (a * b)]. That of a point and an object
+        of space is zero where the point is on the object.
+      - The rate of change of an [x] of grade [k] that moves with the twist [v]
+        is [grade k (x * of_line v)].
+      - A {e scaling} by [s > 0] from the origin is the {!sandwich} by
+        [s + of_float 1. - (s - of_float 1.) * blade [Infinity; Origin]], where
+        [s] is the {!of_number} of the factor. A scaling [d] from another point
+        is [m * d * reverse m], where the motion [m] shifts the origin there.
+      - The {e transversion} by the vector [a] inverts a point [x] to
+        [x / |x|²], adds [a] and inverts the sum. It is the {!sandwich} by
+        [of_float 1. - read [ [E 1]; [E 2]; [E 3] ] a * blade [Origin]]. It
+        takes spheres and planes to spheres, and circles and lines to circles.
+        The point [-a / |a|²] goes to infinity. What goes through it has a plane
+        or a line for image, and {!to_circle} is not finite on a line.
+      - The {e point pair} of two points [p] and [q] is their outer product [a].
+        The outer product of [a] and a point is zero where the point is [p] or
+        [q]. With [e] the vector [grade 1 (blade [Infinity] * a)] and [h] the
+        {!of_number} of the root of [to_number (grade 0 (a * a))], [p] is
+        [to_point (grade 1 ((a - h) * e))] and [q] is
+        [to_point (grade 1 ((a + h) * e))]. *)
 end
