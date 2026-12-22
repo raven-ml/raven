@@ -139,7 +139,7 @@ FAST(const struct lz_deflate_dec *st, struct cursor *c, uint8_t *out0,
       FILL();
       size_t back = dist - have;
       if (back < len)
-        out = far(out, out0, hist, dist, len);
+        out = copy(out, out0, hist, dist, len);
       else
         out = wide(out, hist - back, len, 0);
       continue;

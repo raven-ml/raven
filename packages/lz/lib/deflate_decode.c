@@ -274,34 +274,27 @@ static inline unsigned peek(const uint32_t *t, unsigned root, uint64_t bits,
 #define NOVECTOR
 #endif
 
-/* [far out out0 hist dist n] copies a match of [n] bytes at distance
-   [dist] that starts before [out0], where the member's output in this
-   segment begins, in the window's earlier segment, which ends at [hist].
-   The match goes on from [out0] where it passes the segment's end. */
-static uint8_t *far(uint8_t *out, const uint8_t *out0, const uint8_t *hist,
-                    size_t dist, size_t n) {
-  size_t back = dist - (size_t)(out - out0);
-  size_t k = back < n ? back : n;
-  memcpy(out, hist - back, k);
-  out += k;
-  const uint8_t *s = out0;
-  NOVECTOR
-  for (n -= k; n > 0; n--) *out++ = *s++;
-  return out;
-}
-
-/* [copy out out0 hist dist n] copies a match exactly, byte by byte where
-   it overlaps itself. */
-static uint8_t *copy(uint8_t *out, const uint8_t *out0, const uint8_t *hist,
-                     size_t dist, size_t n) {
-  if (dist > (size_t)(out - out0)) return far(out, out0, hist, dist, n);
+/* [copy out out0 hist dist n] copies a match of [n] bytes at distance
+   [dist] exactly, byte by byte where it overlaps itself. One that starts
+   before [out0], where the member's output in this segment begins, starts
+   in the window's earlier segment, which ends at [hist], and goes on from
+   [out0] where it passes that end. Out of line: inlined, this rare case
+   takes registers from the fast loop. */
+LZ_NOINLINE uint8_t *copy(uint8_t *out, const uint8_t *out0,
+                          const uint8_t *hist, size_t dist, size_t n) {
+  size_t have = (size_t)(out - out0);
+  if (dist > have) {
+    size_t back = dist - have, k = back < n ? back : n;
+    memcpy(out, hist - back, k);
+    out += k;
+    n -= k;
+    if (n == 0) return out;
+  }
   const uint8_t *s = out - dist;
   NOVECTOR
   for (; n > 0; n--) *out++ = *s++;
   return out;
 }
-
-static inline void store8(uint8_t *d, uint64_t v) { memcpy(d, &v, 8); }
 
 /* [wide d s n dist] copies a match of [n] bytes from [s] to [d] in
    stores of 8 bytes that may write up to 47 bytes past [d + n]. [s] is
@@ -330,8 +323,8 @@ static inline uint8_t *wide(uint8_t *d, const uint8_t *s, size_t n,
     uint64_t p = UINT64_C(0x0101010101010101) * *s;
     NOVECTOR
     do {
-      store8(d, p);
-      store8(d + 8, p);
+      lz_store_le64(d, p);
+      lz_store_le64(d + 8, p);
       d += 16;
     } while (d < end);
     return end;
@@ -524,7 +517,7 @@ static const char *set_len(struct lz_deflate_dec *st, uint32_t i, uint32_t v) {
    CRC. */
 static void hcrc(struct lz_deflate_dec *st, uint64_t bits, unsigned n) {
   uint8_t b[8];
-  for (unsigned i = 0; i < n; i++) b[i] = (uint8_t)(bits >> (8 * i));
+  lz_store_le64(b, bits);
   st->hcrc = lz_crc32(st->hcrc, b, n);
 }
 
@@ -535,10 +528,6 @@ static void account(struct lz_deflate_dec *st, const uint8_t *from,
   st->total += n;
   if (st->wrap == LZ_GZIP) st->check = lz_crc32(st->check, from, n);
   if (st->wrap == LZ_ZLIB) st->check = lz_adler32(st->check, from, n);
-}
-
-static inline uint32_t bswap32(uint32_t x) {
-  return x >> 24 | (x >> 8 & 0xff00) | (x << 8 & 0xff0000) | x << 24;
 }
 
 enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
@@ -565,8 +554,6 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
   uint32_t bitsleft = st->bitsleft;
   enum mode mode = (enum mode)st->mode;
   enum lz_status status;
-  const char *msg;
-  int64_t at;
 
   /* The input taken and the output written when work was last reported
      (lz.h). */
@@ -593,11 +580,7 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
 #define BITPOS() ((int64_t)(in - src) * 8 - (int64_t)bitsleft)
 #define HERE() byte_of(BITPOS())
 #define FAIL(where, text)                                                    \
-  do {                                                                       \
-    at = (where);                                                            \
-    msg = (text);                                                            \
-    goto malformed;                                                          \
-  } while (0)
+  return lz_fail(err, LZ_MALFORMED, (where), (text))
 /* Reports the input taken and output written since the last report. */
 #define TELL()                                                               \
   do {                                                                       \
@@ -610,8 +593,7 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
 #define FULL(where)                                                          \
   do {                                                                       \
     if (st->stream) goto full;                                               \
-    at = (where);                                                            \
-    goto too_long;                                                           \
+    return lz_fail(err, LZ_TOO_LONG, (where), NULL);                         \
   } while (0)
 
   for (;;) {
@@ -633,7 +615,7 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
     case M_ZLIB: {
       NEED(16);
       uint32_t cmf = BITS(8), flg = BITS(16) >> 8;
-      at = HERE();
+      int64_t at = HERE();
       if ((cmf << 8 | flg) % 31) FAIL(at, "incorrect header check");
       if ((cmf & 15) != 8) FAIL(at, "unknown compression method");
       if ((cmf >> 4) > 7) FAIL(at, "invalid window size");
@@ -845,7 +827,7 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
           PULL();
           continue;
         }
-        at = HERE();
+        int64_t at = HERE();
         uint32_t x = (uint32_t)(low(bitbuf, n) >> CODE_LEN(e));
         uint32_t val = sym < 16 ? sym : 0;
         uint32_t count = sym < 16 ? 1 : (sym == 18 ? 11 : 3) + x;
@@ -872,9 +854,7 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
          too little room left. */
       enum fast_exit why = FAST_SLOW;
       while (in_end - in >= FAST_IN && out_end - out >= FAST_OUT) {
-        uint8_t *span = (size_t)(out_end - out) > LZ_WORK_SPAN + FAST_OUT
-                            ? out + LZ_WORK_SPAN + FAST_OUT
-                            : out_end;
+        uint8_t *span = lz_span(out, out_end, FAST_OUT);
         struct cursor c = {in, out, bitbuf, bitsleft};
         why = fast(st, &c, out0, hist, in_end, span);
         in = c.in;
@@ -954,11 +934,9 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
     case M_CHECK:
       DROP(bitsleft & 7);
       if (st->wrap == LZ_RAW) goto done;
-      account(st, checked, out);
-      checked = out;
       NEED(32);
       if (st->wrap == LZ_ZLIB) {
-        if (bswap32(BITS(32)) != st->check)
+        if (__builtin_bswap32(BITS(32)) != st->check)
           FAIL(HERE(), "incorrect data check");
         DROP(32);
         goto done;
@@ -977,14 +955,8 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
     }
   }
 
-malformed:
-  return lz_fail(err, LZ_MALFORMED, at, msg);
-
-too_long:
-  return lz_fail(err, LZ_TOO_LONG, at, NULL);
-
 starved:
-  if (final) return lz_fail(err, LZ_TRUNCATED, (int64_t)(in_end - src), NULL);
+  if (final) return lz_truncated(err, io);
   status = LZ_NEED_INPUT;
   goto leave;
 
