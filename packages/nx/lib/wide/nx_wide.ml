@@ -15,7 +15,8 @@
    A value is normalised words, or words a walk rebuilt, whose normalisation
    waits for the first operation that reads them: a rebuild may hold values an
    interpretation traces outside its extent, on which nothing can be computed
-   yet. *)
+   yet. Words a walk rebuilt may be donated values; normalised words never
+   are. *)
 
 type ('s, 'd) words = { hi : (float, 's, 'd) Nx.t; lo : (float, 's, 'd) Nx.t }
 type ('s, 'd) t = Normal of ('s, 'd) words | Pending of ('s, 'd) words
@@ -78,12 +79,17 @@ let normalise hi lo =
   let s = Nx.sub a (Nx.sub (Nx.zeros_like b) b) in
   settle s (s, Nx.sub b (Nx.sub s a))
 
-let words = function Normal w -> w | Pending w -> normalise w.hi w.lo
+(* [words by w] is [w]'s normalised words, for the function [by], which may read
+   them several times. *)
+let words by = function
+  | Normal w -> w
+  | Pending w -> normalise (Nx.Prim.lent ~by w.hi) (Nx.Prim.lent ~by w.lo)
 
 let v ?lo hi =
+  let lent x = Nx.Prim.lent ~by:"Nx_wide.v" x in
   check_dtype "v" (Nx.dtype hi);
   match lo with
-  | None -> Normal { hi; lo = Nx.zeros_like hi }
+  | None -> Normal { hi = lent hi; lo = Nx.zeros_like hi }
   | Some lo ->
       let shape =
         try Nx.broadcast_shapes [ Nx.shape hi; Nx.shape lo ]
@@ -93,10 +99,11 @@ let v ?lo hi =
             (pp (Nx.shape hi))
             (pp (Nx.shape lo))
       in
-      Normal (normalise (Nx.broadcast_to shape hi) (Nx.broadcast_to shape lo))
+      let word x = Nx.broadcast_to shape (lent x) in
+      Normal (normalise (word hi) (word lo))
 
-let hi w = (words w).hi
-let lo w = (words w).lo
+let hi w = (words "Nx_wide.hi" w).hi
+let lo w = (words "Nx_wide.lo" w).lo
 
 (* AccurateDWPlusDW (their Algorithm 6): within [3u² / (1 - 4u)], a bound Muller
    and Rideau show is reached asymptotically. A sum of a number and its negation
@@ -111,11 +118,14 @@ let sum_words x y =
   let sh, z = accurate x y in
   settle sh z
 
-let add x y = Normal (sum_words (words x) (words y))
+let add x y =
+  let by = "Nx_wide.add" in
+  Normal (sum_words (words by x) (words by y))
 
 let sub x y =
-  let y = words y in
-  Normal (sum_words (words x) { hi = Nx.neg y.hi; lo = Nx.neg y.lo })
+  let by = "Nx_wide.sub" in
+  let y = words by y in
+  Normal (sum_words (words by x) { hi = Nx.neg y.hi; lo = Nx.neg y.lo })
 
 (* DWTimesDW3 (their Algorithm 12), every partial product formed: within [(4u² +
    u³/2) / (1 + u)² < 4u²] for a precision of at least 5 bits, Muller and
@@ -128,7 +138,8 @@ let product x y =
   fast_two_sum ch (Nx.add cl1 cl2)
 
 let mul x y =
-  let x = words x and y = words y in
+  let by = "Nx_wide.mul" in
+  let x = words by x and y = words by y in
   Normal (settle (Nx.mul x.hi y.hi) (product x y))
 
 (* DWDivDW3 (their Algorithm 18): one Newton step refines [th = 1 / yh] to the
@@ -137,7 +148,8 @@ let mul x y =
    = 1 - y th] by [th] (their Algorithm 9) and DWPlusFP of that and [th] (their
    Algorithm 4); the product is Algorithm 12, the one their proof bounds. *)
 let div x y =
-  let x = words x and y = words y in
+  let by = "Nx_wide.div" in
+  let x = words by x and y = words by y in
   let th = Nx.recip y.hi in
   let rh = Nx.fma (Nx.neg y.hi) th (Nx.ones_like th) in
   let eh, el = fast_two_sum rh (Nx.neg (Nx.mul y.lo th)) in
@@ -151,7 +163,7 @@ let div x y =
    reach and [floor w] is [floor hi]. Where it is, [floor w] is [hi + floor lo],
    which [normalise] holds exactly. A NaN [hi] differs from its floor. *)
 let floor w =
-  let w = words w in
+  let w = words "Nx_wide.floor" w in
   let fh = Nx.floor w.hi in
   let integral = Nx.equal fh w.hi in
   Normal (normalise fh (Nx.where integral (Nx.floor w.lo) (Nx.zeros_like w.lo)))
@@ -159,12 +171,14 @@ let floor w =
 (* A number's normalised pair is unique and rounding is monotone, so the pairs
    order as the numbers do, high words first. *)
 let less a b =
-  let a = words a and b = words b in
+  let by = "Nx_wide.less" in
+  let a = words by a and b = words by b in
   Nx.logical_or (Nx.less a.hi b.hi)
     (Nx.logical_and (Nx.equal a.hi b.hi) (Nx.less a.lo b.lo))
 
 let equal a b =
-  let a = words a and b = words b in
+  let by = "Nx_wide.equal" in
+  let a = words by a and b = words by b in
   Nx.logical_and (Nx.equal a.hi b.hi) (Nx.equal a.lo b.lo)
 
 (* Sums *)
@@ -219,7 +233,7 @@ let rec halve plain w levels =
     halve (store plain) { hi = store s.hi; lo = store s.lo } (levels - c)
 
 let sum ?axes w =
-  let w = words w in
+  let w = words "Nx_wide.sum" w in
   let shape = Nx.shape w.hi in
   let r = Array.length shape in
   let axes =

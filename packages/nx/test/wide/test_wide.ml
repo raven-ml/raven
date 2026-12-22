@@ -805,6 +805,86 @@ let walk_group =
           equal same (4., Float.ldexp 1. (-58)) (scalar s));
     ]
 
+(* Donated arguments *)
+
+type out = Out : ('v, 's, Nx.host) Nx.t -> out
+
+(* Arguments as a row takes them, live or donated. *)
+type given = {
+  value : 's. (float, 's, Nx.host) Nx.t -> (float, 's, Nx.host) Nx.t;
+  number : 's. ('s, Nx.host) Nx_wide.t -> ('s, Nx.host) Nx_wide.t;
+}
+
+let live = { value = Fun.id; number = Fun.id }
+
+(* Copies, whose memory no live value reads and so keeps from being freed. *)
+let donated =
+  let copied w = Nx.Ptree.map (alone ()) (fun _ t -> Nx.copy t) w in
+  {
+    value = (fun x -> Nx.donate (Nx.copy x));
+    number = (fun w -> Nx.Ptree.donate (alone ()) (copied w));
+  }
+
+let donation_group =
+  let hi = Nx.create Nx.float64 [| 5 |] [| 1.5; -2.; 0.; 1e300; infinity |] in
+  let lo = Nx.create Nx.float64 [| 5 |] [| 1e-20; 3.; -0.; 1e290; 1. |] in
+  let a = Nx_wide.v ~lo hi and b = Nx_wide.v ~lo:hi (Nx.flip lo) in
+  let words w = [ Out (Nx_wide.hi w); Out (Nx_wide.lo w) ] in
+  let one f { number; _ } = words (f (number a)) in
+  let two f { number; _ } = words (f (number a) (number b)) in
+  let bits (Out x) =
+    Nx_support.bytes (Option.get (Nx.Repr.array ~by:"test" x))
+  in
+  group "donated arguments"
+    [
+      (* A compiled call finds what it may write in place by its handles. *)
+      test "a donated number walks as donated words" (fun () ->
+          let handles =
+            Nx.Ptree.fold (alone ())
+              (fun p x l -> (Nx.Ptree.Path.to_string p, Nx.Prim.donated x) :: l)
+              (donated.number a) []
+          in
+          equal
+            (list (pair string bool))
+            [ ("hi", true); ("lo", true) ]
+            (List.rev handles));
+      test "v refuses a value donated before" (fun () ->
+          let x = Nx.copy hi in
+          ignore (Nx.donate x);
+          invalid ~by:"Nx_wide.v" (fun () -> Nx_wide.v x);
+          invalid ~by:"Nx_wide.v" (fun () -> Nx_wide.v ~lo:x hi));
+      (* A function that comes to read an argument takes a row here. *)
+      cases "a donated argument gives the bits of a live one" ~id:fst
+        [
+          (* Its words are no handles: two operations read them. *)
+          ( "v",
+            fun { value; _ } ->
+              let w = Nx_wide.v (value hi) in
+              words (Nx_wide.floor w) @ words (Nx_wide.floor w) );
+          ( "v ~lo",
+            fun { value; _ } -> words (Nx_wide.v ~lo:(value lo) (value hi)) );
+          ("hi", fun { number; _ } -> [ Out (Nx_wide.hi (number a)) ]);
+          ("lo", fun { number; _ } -> [ Out (Nx_wide.lo (number a)) ]);
+          ("add", two Nx_wide.add);
+          ("sub", two Nx_wide.sub);
+          ("mul", two Nx_wide.mul);
+          ("div", two Nx_wide.div);
+          ("floor", one Nx_wide.floor);
+          ( "less",
+            fun { number; _ } -> [ Out (Nx_wide.less (number a) (number b)) ] );
+          ( "equal",
+            fun { number; _ } -> [ Out (Nx_wide.equal (number a) (number b)) ]
+          );
+          ("sum", one Nx_wide.sum);
+          ("walk", one (Nx.Ptree.map (alone ()) (fun _ t -> Nx.neg t)));
+        ]
+        (fun (_, f) ->
+          equal
+            (list (array int))
+            (List.map bits (f live))
+            (List.map bits (f donated)));
+    ]
+
 let () =
   exit
     (run "nx wide"
@@ -819,4 +899,5 @@ let () =
          comparisons;
          sum_group;
          walk_group;
+         donation_group;
        ])
