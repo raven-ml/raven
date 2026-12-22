@@ -498,7 +498,7 @@ end
       the window size and 128 KiB;
     - a literals or sequences section, Huffman tree or FSE table description
       that runs past its block;
-    - a Regenerated_Size of 1, 2 or 5 literals in four streams, a
+    - a Regenerated_Size of fewer than 6 literals in four streams, a
       Compressed_Size too small for its streams, or a Jump_Table past
       Total_Streams_Size;
     - a Treeless_Literals_Block or Repeat_Mode with no earlier table;

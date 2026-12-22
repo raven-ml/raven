@@ -480,31 +480,29 @@ let literals =
           let rle n = frame (le 2 (1 lor 4 lor (n lsl 4)) ^ "x") in
           decodes (rle 1024) (String.make 1024 'x');
           malformed ~field:"Regenerated_Size" ~at:9 (rle 1025));
-      (* Each of the first three streams decodes (n + 3) / 4 literals (RFC 8878,
-         3.1.1.3.1.6), and the fourth the rest: 1, 2 and 5 literals leave it
-         fewer than none. *)
+      (* Four streams hold 6 literals or more (RFC 8878's erratum 7297). *)
       cases
-        "four streams of 1, 2 or 5 literals are Malformed at Regenerated_Size"
-        ~id:string_of_int [ 1; 2; 5 ] (fun n ->
+        "four streams of fewer than 6 literals are Malformed at \
+         Regenerated_Size"
+        ~id:string_of_int [ 0; 1; 2; 3; 4; 5 ] (fun n ->
           malformed ~field:"Regenerated_Size" ~at:9
             (frame
                (huffman ~four:true n (direct [ 1; 1 ]) (String.make 10 '\x01'))));
       (* Weights 1 and 1 complete with a 2: codes 00, 01 and 1 for 0, 1 and 2.
          Section 3.1.1.3.1.6: each stream regenerates (n + 3) / 4 literals, the
-         last up to 3 fewer, none when n is 3. A stream holds its codes, then
-         its end mark. *)
-      cases "four streams regenerate as few as 3 literals" ~id:string_of_int
-        [ 3; 4 ] (fun n ->
-          let streams =
-            [ "\x03"; "\x04"; "\x05"; (if n = 4 then "\x03" else "\x01") ]
-          in
+         last up to 3 fewer, none when n is 6. A stream holds its codes, then
+         its end mark: 2 0, 1 2, 0 1, then nothing, 2 or 2 1. *)
+      cases "four streams regenerate as few as 6 literals" ~id:string_of_int
+        [ 6; 7; 8 ] (fun n ->
+          let fourth = [| "\x01"; "\x03"; "\x0D" |] in
+          let streams = [ "\x0C"; "\x0B"; "\x11"; fourth.(n - 6) ] in
           let jump = le 2 1 ^ le 2 1 ^ le 2 1 in
           decodes
             (frame
                (huffman ~four:true n
                   (direct [ 1; 1 ])
                   (jump ^ String.concat "" streams)))
-            (String.sub "\x02\x00\x01\x02" 0 n));
+            (String.sub "\x02\x00\x01\x02\x00\x01\x02\x01" 0 n));
       (* Compressed_Size, from bit 14 of the header, in byte 10. *)
       test "a Compressed_Size past the block is Malformed at it" (fun () ->
           let lits = huffman 4 (direct [ 1; 1; 1 ]) "\x1B\x01" in
@@ -516,7 +514,7 @@ let literals =
       test "a Compressed_Size too small for four streams is Malformed at it"
         (fun () ->
           malformed ~field:"Compressed_Size" ~at:10
-            (frame (huffman ~four:true 4 (direct [ 1; 1 ]) "\x01\x01")));
+            (frame (huffman ~four:true 6 (direct [ 1; 1 ]) "\x01\x01")));
       test "treeless literals with no earlier tree are Malformed" (fun () ->
           malformed ~field:"Treeless_Literals_Block" ~at:9
             (frame (huffman ~typ:3 4 "" "\x01")));

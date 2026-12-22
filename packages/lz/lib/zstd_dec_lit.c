@@ -20,6 +20,9 @@
 #define HUF_LOG 11
 #define HUF_CELLS (1 << HUF_LOG)
 
+/* The fewest literals coded as four streams (RFC 8878's erratum 7297). */
+#define FOUR_MIN 6
+
 enum { HUF_NONE, HUF_X1, HUF_X2 };
 
 static const char header_past[] = "Literals_Section_Header past the block";
@@ -503,7 +506,7 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   size_t min = four ? 10 : 1;
   if (size > st->block_max)
     return lz_zstd_fail(f, LZ_MALFORMED, 0, regen_big);
-  if (four && 3 * ((size + 3) / 4) > size)
+  if (four && size < FOUR_MIN)
     return lz_zstd_fail(f, LZ_MALFORMED, 0, regen_four);
   if (csize > n - head)
     return lz_zstd_fail(f, LZ_MALFORMED, csize_at, csize_past);
