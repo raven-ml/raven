@@ -15307,7 +15307,7 @@ let rlong_examples =
     { rc = rbits_of ~rinit:true 1 4000 3 40 8; rallowed = 1. };
     { rc = rbits_of ~rids:Outside 4 1000 3 40 8; rallowed = 2. };
     { rc = rbits_of ~rstage:3 ~rinit:true 2 1500 3 40 8; rallowed = 1. };
-    { rc = rbits_of ~rint:true ~rids:Outside 1 4000 3 40 8; rallowed = 1. };
+    { rc = rbits_of ~rint:true ~rids:Outside 1 40_000 3 40 8; rallowed = 1. };
     { rc = rbits_of ~rview:Split_ids ~rsplit:true 4 300 3 40 8; rallowed = 1. };
     { rc = rbits_of 1 2000 2 512 3000; rallowed = 1. };
   ]
@@ -20712,7 +20712,7 @@ let pp_kwindowed ppf w =
 let kwindowed_case =
   Gen.(
     with_pp pp_kwindowed
-      (let+ kc = kbits_case and+ kallowed = of_list [ 3e-5; 1e-4 ] in
+      (let+ kc = kbits_case and+ kallowed = of_list [ 1.2e-4; 3e-4 ] in
        let kc =
          {
            kc with
@@ -20745,8 +20745,8 @@ let kwindowed_long = 1.25e-3
 let kwindowed_examples =
   let long = kwindowed_long in
   [
-    { kc = kbits_of K_f32 2 64 64 64 3; kallowed = 3e-5 };
-    { kc = kbits_of K_int 2 64 64 64 3; kallowed = 3e-5 };
+    { kc = kbits_of K_f32 2 64 64 64 3; kallowed = 1.2e-4 };
+    { kc = kbits_of K_int 2 64 64 64 3; kallowed = 1.2e-4 };
     { kc = kbits_of ~kids:One K_f32 1 2 2 (1 lsl 20) 1; kallowed = long };
     { kc = kbits_of ~kids:One K_complex 1 1 2 (1 lsl 19) 1; kallowed = long };
     { kc = kbits_of ~kids:One K_int 1 2 2 (1 lsl 20) 1; kallowed = long };

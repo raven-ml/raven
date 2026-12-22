@@ -742,8 +742,9 @@
     increasing k, resuming the sums before it, the largest unit whose 32 terms
     fit; else smaller windows. A scaled operand's products take a thread an
     element, in launches of the most elements within a launch's time. An integer
-    call off the matrix units takes its outputs in windows of the most groups of
-    256 within a launch's time, or one group a launch over chunks of k. A [Rows]
+    call off the matrix units takes its outputs in one launch where that fits a
+    launch's time, else in windows of 1, 1/2, 1/4 … of them, each over the
+    longest chunks of k that fit, the ones of the fewest launches. A [Rows]
     call's prepass is one launch of one group, which reads the ids and then,
     where it sorts the rows, the buckets twice for each chunk of 2048 buckets: a
     call whose prepass takes longer than a launch's time computes in pieces of

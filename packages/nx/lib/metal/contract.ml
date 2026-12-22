@@ -3065,11 +3065,28 @@ let vector_call ~gpu ~ops ?segments ?whole ~batch ~contracting ~dst ~init
 
 let simt_threads = K.threads K.Contract_simt
 
-(* A SIMT thread's work in float32 operations, an estimate: its index, two
-   32-bit divisions and its range's bounds; and a term's, two reads by dtype,
-   each a switch and a cast or a sign extension, and a 64-bit multiply-add. *)
+(* A SIMT thread's work in float32 operations: its index, two 32-bit divisions
+   and its range's bounds. *)
 let simt_index_ops = 256
-let simt_ops = 64
+
+(* A term's: its operations, two reads by dtype, each a switch and a cast or a
+   sign extension, and a 64-bit multiply-add; and its links, the wait for its
+   two reads, issued together, before the thread's next term. A read that casts
+   a float to another dtype takes more of both.
+
+   Upper bounds on the M1 Max. Where groups fill the cores, a term took 223 to
+   303 operations, up to 669 where b is 32 MB, and with two casts into integers
+   565 to 1088, all but about 100 of them this charge's. Where a core runs one
+   group, a thread took 1.4 us a term, 2 us with two casts and 3 us with two
+   into integers. The bench's int32 row holds the GPU time to the estimate. *)
+type term = { ops : int; links : int }
+
+let simt_term ~casts ~whole =
+  {
+    ops = (512 + if whole then 384 * casts else 0);
+    links = Plan.read_links + 2 + (8 * casts);
+  }
+
 let simt_resident = Plan.holds ~threads:simt_threads 0
 
 (* [G] of the SIMT kernel: the groups the GPU's waves hold. *)
@@ -3080,11 +3097,11 @@ let simt_spread = wave_cores * simt_resident
 type sweep = { from : int; count : int; chunk : int; length : int }
 
 (* The cost of [count] outputs, each a thread for each of [ranges] ranges over
-   [terms] terms, of [n] columns and elements of [wa] and [wb] bytes: each
-   group's reads a term, a row of b's elements and an element of each of its
-   rows of a, and where [listed] its entry of a list, and its sums, read first
-   where it resumes a chunk. *)
-let simt_cost ?(listed = false) ~n ~wa ~wb ~ranges ~terms ~chunk count =
+   [terms] terms of the work [term], of [n] columns and elements of [wa] and
+   [wb] bytes: each group's reads a term, a row of b's elements and an element
+   of each of its rows of a, and where [listed] its entry of a list, and its
+   sums, read first where it resumes a chunk. *)
+let simt_cost ?(listed = false) ~term ~n ~wa ~wb ~ranges ~terms ~chunk count =
   let groups = ceil_div count simt_threads * ranges in
   let rows = Int.min simt_threads (ceil_div simt_threads n + 1) in
   let sums = if chunk > 0 then 16 else 8 in
@@ -3095,8 +3112,8 @@ let simt_cost ?(listed = false) ~n ~wa ~wb ~ranges ~terms ~chunk count =
       + (groups * simt_threads * sums);
     lone = 0;
     lones = 0;
-    ops = groups * simt_threads * (simt_index_ops + (terms * simt_ops));
-    chain = (2 * terms) + Plan.read_links;
+    ops = groups * simt_threads * (simt_index_ops + (terms * term.ops));
+    chain = (terms * term.links) + Plan.read_links;
   }
 
 (* The ranges of a sum of [spans] spans, of a call of [outputs] outputs, as the
@@ -3120,12 +3137,16 @@ let longest ~cap spans =
     (Int.min spans ((2 * range_spans) - 1))
 
 (* The ranges, as the tiles', of a call of [total] outputs and [k] terms, spans
-   of [span] terms, and the launches of [outputs] of them: whole ranges in
-   windows of the most groups that fit [allowed]; else windows of one group,
-   each over chunks of the most spans that fit; else [None]. A Contracting
-   call's ([listed]) groups take ranges of their own, at most those of [k]
-   terms, each of up to {!longest} spans. *)
-let simt_plan ~gpu ?(listed = false) ~total ~outputs ~n ~k ~span ~wa ~wb
+   of [span] terms, and the launches of [outputs] of them: one of whole ranges
+   where it fits [allowed]; else windows of the outputs over chunks of the
+   ranges; else [None]. A Contracting call's ([listed]) groups take ranges of
+   their own, at most those of [k] terms, each of up to {!longest} spans.
+
+   Of the windows of 1, 1/2, 1/4 … of the outputs, each over the longest chunks
+   that fit, it takes those of the fewest launches, and the widest of them: one
+   planned for {!Plan.fewest_cores} cores then still has groups for many
+   more. *)
+let simt_plan ~gpu ?(listed = false) ~term ~total ~outputs ~n ~k ~span ~wa ~wb
     ~allowed () =
   let spans = ceil_div k span in
   let ranges = simt_ranges ~outputs:total ~spans in
@@ -3138,30 +3159,42 @@ let simt_plan ~gpu ?(listed = false) ~total ~outputs ~n ~k ~span ~wa ~wb
     Plan.seconds ~gpu ~threads:simt_threads
       ~groups:(ceil_div count simt_threads, 1, ranges)
       ~resident:simt_resident
-      (simt_cost ~listed ~n ~wa ~wb ~ranges ~terms ~chunk count)
+      (simt_cost ~listed ~term ~n ~wa ~wb ~ranges ~terms ~chunk count)
     <= allowed
   in
-  let sweeps size ~chunks ~length =
+  let sweeps ~length ~chunks size =
     List.concat
       (List.init (ceil_div outputs size) (fun i ->
            let from = i * size in
-           List.init chunks (fun chunk ->
-               { from; count = Int.min size (outputs - from); chunk; length })))
+           let count = Int.min size (outputs - from) in
+           List.init chunks (fun chunk -> { from; count; chunk; length })))
   in
-  let cap j = Int.min outputs (j * simt_threads) in
-  let groups = ceil_div outputs simt_threads in
-  match largest (fun j -> fits ~length:0 ~chunk:0 (cap j)) groups with
-  | j when j > 0 ->
-      Some (ranges, spans, whole, sweeps (cap j) ~chunks:1 ~length:0)
-  | _ -> (
-      let size = cap 1 in
-      let deep q = fits ~length:(q * span) ~chunk:1 size in
-      match largest deep (ceil_div whole span) with
-      | 0 -> None
-      | q ->
-          let length = q * span in
-          let chunks = ceil_div whole length in
-          Some (ranges, spans, whole, sweeps size ~chunks ~length))
+  let fewest = ref max_int and best = ref None in
+  let rec windows groups =
+    let size = Int.min outputs (groups * simt_threads) in
+    let q =
+      largest
+        (fun q -> fits ~length:(q * span) ~chunk:1 size)
+        (ceil_div whole span)
+    in
+    if q > 0 then begin
+      let length = q * span in
+      let chunks = ceil_div whole length in
+      let launches = ceil_div outputs size * chunks in
+      if launches < !fewest then begin
+        fewest := launches;
+        best := Some (fun () -> sweeps ~length ~chunks size)
+      end
+    end;
+    if groups > 1 then windows (ceil_div groups 2)
+  in
+  let planned launches = Some (ranges, spans, whole, launches) in
+  if fits ~length:0 ~chunk:0 outputs then
+    planned (sweeps ~length:0 ~chunks:1 outputs)
+  else begin
+    windows (ceil_div outputs simt_threads);
+    Option.bind !best (fun sweeps -> planned (sweeps ()))
+  end
 
 (* [x]'s axes [groups] as the SIMT kernel reads them: placed where they merge,
    else a copy in C order, or of a dtype narrower than a byte, its widening, or
@@ -3403,6 +3436,15 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
       if Option.is_some o then 4 else Int.max 1 (dtype_bits x / 8)
     in
     let wa = width sa oa and wb = width sb ob in
+    let term =
+      let cast (o : Nx_kernel.scale option) (A.Any x) =
+        let d = A.dtype x in
+        let real = D.is D.Float d || D.is D.Complex d in
+        let kept = D.Any d = acc in
+        if Option.is_some o || (real && not kept) then 1 else 0
+      in
+      simt_term ~casts:(cast sa oa + cast sb ob) ~whole
+    in
     let span = if complex then span / 2 else span in
     let listed = Option.is_some kseg in
     let cap = simt_cap ~outputs in
@@ -3426,7 +3468,7 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
       if not products then (0, None)
       else
         match
-          simt_plan ~gpu ~listed ~total ~outputs ~n:cols ~k ~span ~wa ~wb
+          simt_plan ~gpu ~listed ~term ~total ~outputs ~n:cols ~k ~span ~wa ~wb
             ~allowed ()
         with
         | None -> decline ()
@@ -3518,7 +3560,7 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
                   ~groups:(ceil_div sw.count simt_threads, 1, ranges)
                   ~resident:simt_resident
                   ~cost:
-                    (simt_cost ~listed ~n:cols ~wa ~wb ~ranges ~terms
+                    (simt_cost ~listed ~term ~n:cols ~wa ~wb ~ranges ~terms
                        ~chunk:sw.chunk sw.count)
                   w (Array.of_list refs))
               sweeps;

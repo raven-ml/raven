@@ -102,11 +102,11 @@ let plain (A.Any a) = K.Plain a
 
 (* Operands *)
 
-(* A fresh C-ordered [dt] array of [shape] on [g], its elements, if [seed], sin
-   (0.7548776662 i + seed) at index [i] in C order, computed by nx.metal and
-   cast: a [complex64]'s at its parts' indices, as the float32 pairs it
-   holds. *)
-let fresh g ?seed (D.Any d as dt) shape =
+(* A fresh C-ordered [dt] array of [shape] on [g], its elements, if [seed],
+   [peak] sin (0.7548776662 i + seed) at index [i] in C order, [peak] 1 by
+   default, computed by nx.metal and cast: a [complex64]'s at its parts'
+   indices, as the float32 pairs it holds. *)
+let fresh g ?seed ?(peak = 1.) (D.Any d as dt) shape =
   let a = A.create g d (Iarray.of_array shape) in
   Option.iter
     (fun seed ->
@@ -129,9 +129,11 @@ let fresh g ?seed (D.Any d as dt) shape =
                f32_const (float seed);
                Op2 (Binary Add, 3, 4);
                Op1 (Unary Sin, f32, 5);
-               Op1 (Cast, dt, 6);
+               f32_const peak;
+               Op2 (Binary Mul, 6, 7);
+               Op1 (Cast, dt, 8);
              ])
-          ~outs:(Iarray.of_list [ 7 ])
+          ~outs:(Iarray.of_list [ 9 ])
       in
       done_ "fresh"
         (Nx_metal.map p
@@ -703,7 +705,14 @@ type contraction = {
 (* Whether [c]'s operands are of two dtypes, a call of their casts into its
    stage's; its [dst] is then float32. *)
 let mixed c = c.dt <> c.db
-let dst_dtype c = if mixed c then D.Any D.Float32 else c.dt
+
+(* Whether [c] is of integers, summed and stored as int32. *)
+let integer c =
+  let (D.Any d) = c.dt in
+  (not (mixed c)) && D.is D.Signed d
+
+let dst_dtype c =
+  if mixed c then D.Any D.Float32 else if integer c then D.Any D.Int32 else c.dt
 
 let shapes c =
   let lead = if c.batch > 1 then [| c.batch |] else [||] in
@@ -718,8 +727,12 @@ let pairs c =
 let operand x = { K.array = x; scale = None }
 let complex c = dname c.dt = "complex64"
 
-(* A row's accumulator: complex64 for complex operands, else float32. *)
-let acc c = if complex c then D.Any D.Complex64 else D.Any D.Float32
+(* A row's accumulator: complex64 for complex operands, int32 for integers, else
+   float32. *)
+let acc c =
+  if complex c then D.Any D.Complex64
+  else if integer c then D.Any D.Int32
+  else D.Any D.Float32
 
 let contract_on (module Kn : K.S) c (A.Any dst) a b =
   let batch, contracting = pairs c in
@@ -860,8 +873,20 @@ let check_real name c ~dst a b =
        (A.Any (host_f32 ~abs:true b)));
   within name ~k:c.k ~dst want mag
 
+(* Fails unless nx.metal's int32 [dst] is nx.cpu's: both sums are exact modulo
+   2^32. *)
+let check_integer name c ~dst a b =
+  let host (A.Any x) = A.Any (A.to_device Rig.host x) in
+  let _, _, ys = shapes c in
+  let want = A.create Rig.host D.Int32 (Iarray.of_array ys) in
+  done_ (name ^ " on nx.cpu")
+    (contract_on (module Nx_cpu) c (A.Any want) (host a) (host b));
+  if bytes_of dst <> bytes_of (A.Any want) then
+    failwith (name ^ ": not nx.cpu's sums")
+
 let check_contraction name c ~dst a b =
   if complex c then check_complex name c ~dst a b
+  else if integer c then check_integer name c ~dst a b
   else check_real name c ~dst a b
 
 (* The GPU time of one submission of [run]'s call, in nanoseconds. *)
@@ -967,9 +992,10 @@ let own_estimate g (plan : Nx_metal.Plan.t) =
   (work +. fixed, fixed)
 
 (* The estimate of [c]'s launches at the M1 Max's rates, each with a launch's
-   fixed cost, and those fixed costs: a vector call's by {!own_estimate}, a
-   tiled one's tiles as their plan states them, a mixed one's as its casts' and
-   the call of the casts'. *)
+   fixed cost, and those fixed costs: a vector call's and an integer one's,
+   whose launches state their plan's costs, by {!own_estimate}, a tiled one's
+   tiles as their plan states them, a mixed one's as its casts' and the call of
+   the casts'. *)
 let rec contraction_estimate name g c ~dst a b =
   let batch, contracting = pairs c in
   let (A.Any d) = dst in
@@ -979,7 +1005,7 @@ let rec contraction_estimate name g c ~dst a b =
       (operand a) (operand b)
   with
   | Ok (Planned (Some plan))
-    when Array.exists is_vector (Nx_metal.Plan.unroll plan.runs) ->
+    when integer c || Array.exists is_vector (Nx_metal.Plan.unroll plan.runs) ->
       own_estimate g plan
   | Ok (Recast { a = ca; b = cb; temp = _; most_rows = _ }) ->
       mixed_estimate name g c ~dst (a, ca) (b, cb)
@@ -1201,6 +1227,10 @@ let low_clock g =
   in
   cold (strf "floor/copy-%d" bytes) run (wait_all [ y ]) estimate
 
+(* An integer operand's greatest magnitude: int8's, or for a wider dtype one
+   whose products wrap in int32. *)
+let integer_peak dt = if dt = D.Any D.Int8 then 127. else 0x1p30
+
 let contract_row ?(batch = 1) ?(nk = false) ?db ~slow dt m n k =
   let db = Option.value db ~default:dt in
   let c = { batch; m; n; k; dt; db; nk } in
@@ -1213,7 +1243,8 @@ let contract_row ?(batch = 1) ?(nk = false) ?db ~slow dt m n k =
   in
   let sa, sb, sy = shapes c in
   let make ~check g =
-    let a = fresh g ~seed:1 dt sa and b = fresh g ~seed:2 db sb in
+    let peak = if integer c then Some (integer_peak dt) else None in
+    let a = fresh g ~seed:1 ?peak dt sa and b = fresh g ~seed:2 ?peak db sb in
     let dst = fresh g (dst_dtype c) sy in
     let run () = done_ name (contract_on (module Nx_metal) c dst a b) in
     let wait = wait_all [ dst ] in
@@ -1244,13 +1275,15 @@ let contract_row ?(batch = 1) ?(nk = false) ?db ~slow dt m n k =
    both sides of the 64 x 64 tiles' threshold; small cubes, whose time is the
    host's; batches; 16, 8 and 1 rows by a 4096² weight, as a decode step reads
    it; 1000³, whose tiles take the edge function; and 64 ranges of k at 64 x 64
-   x 65536; complex64 at 1024³ and 16 rows by a 4096² weight stored n x k. Each
-   [slow] is as [loop_row]'s. *)
+   x 65536; complex64 at 1024³ and 16 rows by a 4096² weight stored n x k; int8
+   on the integer tiles, 32 x 32 ones, and int32 on the SIMT kernel, both into
+   int32. Each [slow] is as [loop_row]'s. *)
 let contractions =
   let open D in
   let f32 = Any Float32 and f16 = Any Float16 and bf16 = Any Bfloat16 in
   let c64 = Any Complex64 in
   let e4m3 = Any Float8_e4m3fn and i8 = Any Int8 and i64 = Any Int64 in
+  let i32 = Any Int32 in
   let cube ?nk ~slow dt n = contract_row ?nk ~slow dt n n n in
   [
     cube ~slow:27 f32 4096;
@@ -1285,6 +1318,8 @@ let contractions =
     contract_row ~db:bf16 ~slow:20 i8 1024 1024 1024;
     contract_row ~db:f32 ~slow:20 i64 1024 1024 1024;
     contract_row ~nk:true ~db:e4m3 ~slow:4 f16 16 4096 4096;
+    contract_row ~slow:47 i8 512 512 32768;
+    contract_row ~slow:700 i32 256 256 4096;
   ]
 
 (* The estimate of [plan]'s launches at the M1 Max's rates, each with a launch's
