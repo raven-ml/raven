@@ -943,10 +943,14 @@ let compiled_with ?(settings = []) ast ren opts =
         (with_info (fun i -> { i with opts_to_apply = Some opts }) ast)
         ren)
 
-(* Whether [prg]'s kernel copies a tensor core's operands into workgroup
-   memory. *)
-let staged prg =
-  let nodes = Ops.toposort ~calls:Skip (Ops.nth prg 0) in
+(* Whether [prg], which [ast] compiles to on [ren], copies a tensor core's
+   operands into workgroup memory. The lowered kernel says so: a program in
+   machine code holds selected instructions. *)
+let staged ast ren prg =
+  let opts = Some (applied prg) in
+  let ast = with_info (fun i -> { i with opts_to_apply = opts }) ast in
+  let sink = quietly (fun () -> Codegen.full_rewrite_to_sink ast ren) in
+  let nodes = Ops.toposort ~calls:Skip sink in
   List.exists (fun u -> Ops.op u = Op.Wmma) nodes
   && List.exists (fun u -> Ops.addrspace u = Some Dtype.Local) nodes
 
@@ -967,18 +971,9 @@ let paths =
              (compiled_with
                 ~settings:[ B (Setting.stage, false) ]
                 ast ren (applied p)) );
-    ( "a staged tensor core",
-      "matmul_small",
-      renderer "metal",
-      fun _ _ p -> staged p );
-    ( "a staged tensor core",
-      "matmul_half",
-      renderer "cuda",
-      fun _ _ p -> staged p );
-    ( "a staged tensor core",
-      "matmul_half",
-      renderer "hip",
-      fun _ _ p -> staged p );
+    ("a staged tensor core", "matmul_small", renderer "metal", staged);
+    ("a staged tensor core", "matmul_half", renderer "cuda", staged);
+    ("a staged tensor core", "matmul_half", renderer "hip", staged);
     ( "a variable in a launch",
       "variable_rows",
       renderer "metal",
