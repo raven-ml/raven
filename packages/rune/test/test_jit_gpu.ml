@@ -33,10 +33,11 @@
    alone, and exp holds its bound in ulps of the correctly rounded result on one
    that flushes subnormals, a range gather and its gradient compile to eager's
    bits, and an argmax or argmin over a length 16 does not divide gives nx's
-   position, a sum and a product their exact values, and a first k of a sort
-   gives eager's values and positions bit for bit. A call in float64 on a GPU
-   whose kernels lack it, of a set without kernels, raises at the call. It skips
-   without a GPU, or without the compiler the GPU's kernels need. *)
+   position, a sum and a product their exact values, a reduction that reads the
+   element it replaces eager's value, and a first k of a sort gives eager's
+   values and positions bit for bit. A call in float64 on a GPU whose kernels
+   lack it, of a set without kernels, raises at the call. It skips without a
+   GPU, or without the compiler the GPU's kernels need. *)
 
 open Windtrap
 open Rune_support
@@ -463,6 +464,41 @@ let returned { operands; reduce } () =
   in
   at_most ~msg:"the reduction" error ~than:1e-5 (off (host y) alone);
   at_most ~msg:"its sum" error ~than:1e-5 (off (host total) (host (summed ())))
+
+(* Each element of [c] plus a reduction of its row of [a] that reads it. Five
+   rows of 40 whole numbers: threads share a row's sum, and three steps stay
+   whole, under 2{^24}. *)
+let add_reduced a c =
+  let own = Nx.unsqueeze ~axes:[ 1 ] c in
+  Nx.add c (Nx.sum ~axes:[ 1 ] (Nx.maximum a own))
+
+(* An element computed in its own storage from a reduction that reads it, as a
+   loop's carry and a donated argument are, is eager's. *)
+let reduced_in_place run =
+  let _, (module S : Nx.Devices) = on_gpu () in
+  let a =
+    Nx.create Nx.float32 [| 5; 40 |]
+      (Array.init 200 (fun i -> Float.of_int (i * 7 mod 11)))
+  in
+  let c = Nx.create Nx.float32 [| 5 |] [| 1.; 2.; 3.; 4.; 5. |] in
+  let thrice step c = step (step (step c)) in
+  let gpu_a = Nx.place S.on a and gpu_c = Nx.place S.on c in
+  let compiled =
+    match run with
+    | `Loop ->
+        let rows = Nx.broadcast_to [| 3; 5; 40 |] gpu_a in
+        let step c a = (add_reduced a c, ()) in
+        let loop init =
+          fst Nx.Ptree.(Rune.scan tensor tensor unit step ~init rows)
+        in
+        Rune.jit' loop gpu_c
+    | `Donated ->
+        let step = Rune.jit' (add_reduced gpu_a) in
+        thrice (fun c -> step (Nx.donate c)) gpu_c
+  in
+  equal bits_t
+    (bits (thrice (add_reduced a) c))
+    (bits (Nx.place Nx.Host.on compiled))
 
 (* Whether a case computes in float64, which Metal's kernels lack. *)
 let of_float64 (c : Attentions.t) = c.dtype = Nx.Dtype.Any Nx.float64
@@ -4196,6 +4232,10 @@ let () =
            blocked_sums;
          test "a loop's carry takes a donated argument's memory" (fun () ->
              Donations.carry (snd (on_gpu ())));
+         Windtrap.cases
+           "a reduction that reads the element it replaces gives eager's value"
+           ~id:(function `Loop -> "a loop's carry" | `Donated -> "donated")
+           [ `Loop; `Donated ] reduced_in_place;
          Windtrap.cases
            "a scan searched with beam 2 draws as it does unsearched"
            ~id:(function `Forward -> "forward" | `Reverse -> "reverse")
