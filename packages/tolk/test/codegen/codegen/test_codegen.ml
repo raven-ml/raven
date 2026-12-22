@@ -3333,13 +3333,17 @@ let divisions =
 
 (* Range shrinking *)
 
-(* The ranges left after lowering [uops] without optimising, and the constant a
-   range of [n] iterations ends at once lowered. *)
+(* The ranges left after lowering [uops], each range they leave open ended,
+   without optimising, and the constant a range of [n] iterations ends at once
+   lowered. *)
 let ranges_left uops =
+  let sink = Ops.sink uops in
+  let ended = Ops.end_ sink (Ops.Nodes.to_list (Ops.ranges sink)) in
   Setting.context
     [ B (Setting.noopt, true) ]
     (fun () ->
-      List.filter (is Range) (Ops.toposort ~calls:Enter (full_rewrite uops)))
+      List.filter (is Range)
+        (Ops.toposort ~calls:Enter (full_rewrite [ ended ])))
 
 let lowered_end n =
   Setting.context
@@ -3351,7 +3355,8 @@ let ends_at n uops =
   | [ r ] -> equal Uops.uop (lowered_end n) (Ops.nth r 0)
   | rs -> failf "one range, not %d" (List.length rs)
 
-let r = Ops.range ~axis_type:Weak (Int 204) [ 0 ]
+(* Its trips run in turn, so it stays a loop once ended. *)
+let r = Ops.range ~axis_type:Loop (Int 204) [ 0 ]
 let param ?(size = 1024) slot = Shape.param ~shape:[ Int size ] slot Float32
 let one = Ops.float ~dtype:Float32 1.
 
@@ -4930,7 +4935,8 @@ let prints_at_debug_5 () =
 (* Two loops of one identity: over [i < 5] and [j < 7] within it, of [out[8 i +
    j] = 1]; so over [j < 5], the two of two axis types; over [i < 5], around one
    repeated until [out[i]] is 1, or beside one repeated until [out[0]] is; or
-   two repeated so, one after the other. *)
+   two repeated so, one after the other. Or a loop over [j < 4] that two stages
+   in registers close, or none. *)
 let alike loops =
   let out = Shape.placeholder ~slot:0 [ 64 ] Float32 in
   let set out at = Ops.store (Ops.index out [ at ]) (Ops.float 1.) in
@@ -4957,6 +4963,18 @@ let alike loops =
         let before = repeated (Ops.loop 3) in
         let start = Ops.after (Ops.v Op.Noop) [ before ] in
         [ repeated (Ops.range ~dtype:Void (Sym start) [ 3 ]) ]
+    | `Staged_twice ->
+        let j = loop 4 in
+        let opts : Ops.stage_opts =
+          { device = None; addrspace = Reg; keep = Removable }
+        in
+        let staged x =
+          let stage = Ops.stage ~opts (Ops.cast x Float32) [ j ] in
+          Ops.index stage [ Ops.int 2 ]
+        in
+        let both = Ops.add (staged j) (staged Ops.O.(j + int 1)) in
+        [ Ops.store (Ops.index out [ Ops.int 9 ]) both ]
+    | `Open -> [ set out (loop 4) ]
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"alike" ~opts_to_apply:[] ()) effects
 
@@ -5093,6 +5111,15 @@ let lowering =
           in
           raises_match (Exn.invalid_arg ~sub) (fun () ->
               Codegen.full_rewrite_to_sink (alike loops) sm_89));
+      test "a kernel that closes a loop twice is refused" (fun () ->
+          raises_match
+            (Exn.invalid_arg ~sub:"kernel alike: the loop 3 has 2 ends")
+            (fun () -> Codegen.full_rewrite_to_sink (alike `Staged_twice) sm_89));
+      test "a kernel that leaves a loop open is refused" (fun () ->
+          raises_match
+            (Exn.invalid_arg
+               ~sub:"kernel alike: nothing closes the loop 3: end it")
+            (fun () -> Codegen.full_rewrite_to_sink (alike `Open) sm_89));
     ]
 
 (* Reduces under a uniform gate

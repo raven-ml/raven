@@ -379,6 +379,20 @@ let counts_while m ((_, dt, _, runs) as c) =
       equal_stored [| of_int dt until |] (List.assoc 0 out))
     runs
 
+let counts_each_step m (times, n) =
+  let prg = compile m (counted_each_step ~times n) in
+  let counts from =
+    let count x k = Int.max (x + 1) (5 * (k + 1)) in
+    let until = List.fold_left count from (List.init times Fun.id) in
+    let given =
+      [ (0, Array.make n (of_int Int32 9)); (1, [| of_int Int32 from |]) ]
+    in
+    equal_stored
+      (Array.make n (of_int Int32 until))
+      (List.assoc 0 (m.run prg given))
+  in
+  List.iter counts [ 1; 7; 20 ]
+
 let sums_in_lanes m (_, k, left) =
   let ints l = Array.of_list (List.map (of_int Int32) l) in
   let prg = compile m k in
@@ -677,6 +691,10 @@ let tests m =
     cases "a loop runs again while"
       ~id:(fun (name, _, _, _) -> name)
       countings (counts_while m);
+    cases "a loop repeats at each step"
+      ~id:(fun (times, n) -> Printf.sprintf "%d times at each of %d" times n)
+      [ (1, 3); (1, 7); (1, 8); (1, 21); (1, 70); (3, 3); (3, 7) ]
+      (counts_each_step m);
     cases "lanes sum"
       ~id:(fun (name, _, _) -> name)
       summed_in_lanes (sums_in_lanes m);

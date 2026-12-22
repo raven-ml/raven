@@ -226,6 +226,12 @@ val countings : (string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list) list
 val counting : string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list -> Ops.t
 (** [counting c] is the kernel of the loop [c]. *)
 
+val counted_each_step : times:int -> int -> Ops.t
+(** [counted_each_step ~times n] starts a register at the element of the buffer
+    1, again at each of [n] steps, counts it up until it is 5, then until 10,
+    and so [times] times, by 1 at least each time, and stores it in the element
+    of the buffer 0 of the step. The heuristic optimises it. *)
+
 val summed_in_lanes : (string * Ops.t * (int list -> int list)) list
 (** [summed_in_lanes] are kernels that reduce in lanes, each named for what it
     reduces or for what reads the result. The buffer 1 holds 8 values, of which

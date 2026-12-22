@@ -5879,7 +5879,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   it reads runs once. Ends that do not reach each other merge as before,
   beside those that do. A range is known by its argument, which it keeps when
   one that its bound reads is cloned. tinygrad refuses these kernels over loop
-  ranges; tolk computes the right values.
+  ranges; tolk computes the right values. A back edge merges with none, and its
+  loop is cloned as an end's is: a loop that tolk cuts into vectors and a rest
+  (`Postrange.Scheduler.cut`) holds a copy of its body's loops in each.
 - **Reason:** (e).
 - **Pinned by:** `Tolk.Codegen › effects run as often as written › a copy
   reads the copy ended before it`, over upcast and loop ranges, apart and
@@ -5889,7 +5891,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `full_rewrite_to_sink › each loop has an identity where a range bounds
   another`; rune's Jit suite, `reductions of one axis give eager's values where a
   sum's last block is short`; over threads, `lanes and threads › an end reading
-  the stores of an end of its threads runs after it on CUDA`.
+  the stores of an end of its threads runs after it on CUDA`; the shared
+  instruction suite's `a loop repeats at each step`.
 
 ## D238. A tensor core says whether its accumulator chains
 
@@ -12041,20 +12044,25 @@ folded to another value.
   ranges of one argument as they are. It numbers each range of a body that it
   makes a function (`uop/ops.py` `pm_renumber_slots`). Where their bounds fold
   to the same trips they are one node, and an assertion refuses the kernel
-  (`codegen/late/linearizer.py` `add_control_flow`).
-- **tolk:** `same_identity`, at the start and the end of
-  `Codegen.full_rewrite_to_sink`.
+  (`codegen/late/linearizer.py` `add_control_flow`). It lowers a range that
+  nothing ends too, and renders C without the loop's closing brace.
+- **tolk:** `same_identity`, at the start of `Codegen.full_rewrite_to_sink` and,
+  with `check_ends`, before `Linearizer.add_control_flow`.
 - **Differs:** a kernel two of whose ranges have one identity is refused,
   whatever their axis types, naming the kernel, the identity and the bounds. So
-  is one that lowering leaves with two, under `SPEC=0` as well.
+  is one that leaves a range other than of lanes open, and one that lowering
+  leaves with two of one identity or with a range that has not exactly one end,
+  under `SPEC=0` as well.
 - **Reason:** (e): a range's index is named by its identity, so where one such
   loop is inside the other, the source reads the inner's index for both, and in
   instructions the two loops' branches take one label. Where the bounds fold to
   the same trips, the two are one loop, which stores part of what it should. An
   axis type doesn't tell two apart, as
-  `Postrange.Scheduler.convert_weak_to_global` changes it.
+  `Postrange.Scheduler.convert_weak_to_global` changes it. A range of two ends
+  would start after the first of them.
 - **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a kernel two of
-  whose loops have one identity is refused`.
+  whose loops have one identity is refused`, `› a kernel that closes a loop
+  twice is refused` and `› a kernel that leaves a loop open is refused`.
 
 ## D726. A rewrite is bounded by the graph it is given
 

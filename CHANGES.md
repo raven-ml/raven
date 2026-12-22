@@ -251,6 +251,9 @@ covers files.
 - A kernel's store or call runs once per trip of its loop where the value or
   place it takes turns out the same on every trip. It could run once, even in a
   loop of no trip, and leave a wrong value.
+- With `MACHINE_CODE=1`, a kernel compiles on x86-64 where a loop with a condition
+  runs at each of as many steps as lanes don't divide, such as 3 or 7. It was
+  refused.
 - A kernel's sum in lanes counts every lane of a value that is the same in each,
   as a register that each step starts again. It counted one, or was refused.
 - A kernel compiles where the count or the condition of a loop is a sum taken in

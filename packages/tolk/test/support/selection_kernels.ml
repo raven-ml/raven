@@ -2685,6 +2685,24 @@ let countings =
     ("3 is less than an unsigned one", Uint32, above, [ (max_u32 - 2, 0) ]);
   ]
 
+let counted_each_step ~times steps =
+  let r = range steps and j = Ops.range (Int times) [ 2 ] in
+  let zero = Ops.int 0 in
+  let place = Shape.placeholder ~slot:2 ~addrspace:Reg [ 1 ] Int32 in
+  let first = Ops.load (at (buffer 1 1 Int32) zero) [] in
+  let started = Ops.store (at (Ops.after place [ r ]) zero) first in
+  let cell = Ops.after place [ started ] and loop = Ops.loop 1 in
+  let before = at (Ops.after cell [ j; loop ]) zero in
+  let next = Ops.add before (i32 1) in
+  let until = Ops.cast Ops.O.(int 5 * (j + int 1)) Int32 in
+  let cond = Ops.lt next until in
+  let repeated = Ops.backedge (Ops.store before next) ~loop ~cond in
+  let counted = Ops.end_ repeated [ j ] in
+  let x = at (Ops.after cell [ counted ]) zero in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"counted_each_step" ())
+    [ Ops.end_ (Ops.store (at (buffer 0 steps Int32) r) x) [ r ] ]
+
 let summed_in_lanes =
   let zero = Ops.int 0 and steps = 8 in
   let range id = Ops.range ~axis_type:Weak (Int steps) [ id ] in

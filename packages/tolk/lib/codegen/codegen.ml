@@ -439,9 +439,12 @@ let rename_loop r tr ~others e =
    maps to one end: a range whose bound reads a renamed one is another node, of
    the argument it had. Reductions that share a loop can stop closing the same
    ranges: a sum over [i] and [k] of a source that does not read [i] closes [k]
-   alone, where a maximum beside it closes [k] within [i]'s loop. *)
+   alone, where a maximum beside it closes [k] within [i]'s loop. A back edge
+   merges with none, and gets a range of its own too: a loop that is cut into
+   two holds a copy of it in each. *)
 let merge_reduce_ends sink =
   let slice = Nodes.to_list (backward_slice ~calls:Skip sink) in
+  let backedges = List.filter (is Op.Backedge) slice in
   let ends = List.filter (is Op.End) slice in
   let last_axis =
     List.fold_left
@@ -465,7 +468,9 @@ let merge_reduce_ends sink =
       else
         let closes x = List.exists (fun rr -> List.memq rr (srcs x)) r in
         let other x = closes x && not (List.memq x merging) in
-        List.map (rename_loop r tr ~others:(List.filter other ends)) merging
+        List.map
+          (rename_loop r tr ~others:(List.filter other (backedges @ ends)))
+          merging
     in
     match (merging, renamed) with
     | [ e ], [ e' ] -> if e' == e then [] else [ (e, e') ]
@@ -482,9 +487,9 @@ let merge_reduce_ends sink =
     |> List.concat_map (fun (_, ends) -> layers ends)
     |> List.concat_map (merge r)
   in
-  match
-    List.concat_map merge_all (Helpers.group_by srcs (List.equal ( == )) ends)
-  with
+  let repeated = List.concat_map (fun e -> merge [ nth e 1 ] [ e ]) backedges in
+  let ended = Helpers.group_by srcs (List.equal ( == )) ends in
+  match repeated @ List.concat_map merge_all ended with
   | [] -> None
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
@@ -961,14 +966,39 @@ let same_identity sink =
   in
   List.find_map clash (List.filter (is Op.Range) (toposort ~calls:Skip sink))
 
+(* Each range of the lowered kernel [sink] has one end. One of two would start
+   before the first and after it, and one of none would never repeat. *)
+let check_ends sink =
+  let nodes = toposort ~calls:Skip sink in
+  let ends = Tbl.create 16 in
+  let count r = Option.value ~default:0 (Tbl.find_opt ends r) in
+  let close r = Tbl.replace ends r (count r + 1) in
+  let is_end u = is Op.End u || is Op.Backedge u in
+  List.iter (fun u -> if is_end u then List.iter close (ended_ranges u)) nodes;
+  let check r =
+    if count r <> 1 then
+      refuse sink "the loop %s has %d ends" (range_str r) (count r)
+  in
+  List.iter check (List.filter (is Op.Range) nodes)
+
+(* The kernel [ast] as its builder gave it: each loop has an identity of its own
+   and something closes it. An axis of lanes is no loop: a tensor core folds one
+   that it names in its argument alone. *)
+let check_loops ast =
+  Option.iter
+    (reject ast "%s: give each loop a number of its own")
+    (same_identity ast);
+  let is_loop r = axis_type r <> Axis_type.Upcast in
+  match List.find_opt is_loop (Nodes.to_list (ranges ast)) with
+  | None -> ()
+  | Some r -> reject ast "nothing closes the loop %s: end it" (range_str r)
+
 let lowerings_made = Atomic.make 0
 let lowerings () = Atomic.get lowerings_made
 
 let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   Atomic.incr lowerings_made;
-  Option.iter
-    (reject ast "%s: give each loop a number of its own")
-    (same_identity ast);
+  check_loops ast;
   let sink = blocked_sums ~optimize ?beam ?samples ast ren in
   let next = ref (free_slot Op.[ Buffer; Alloc ] (toposort ~calls:Skip sink)) in
   let slots () =
@@ -1010,6 +1040,8 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   (* from here on only dependences order the accesses, and the loops are not yet
      chained: a chain would hide a load that lost its write *)
   if setting Setting.spec <> 0 then Order.check sink;
+  Option.iter (refuse sink "%s") (same_identity sink);
+  check_ends sink;
   let sink =
     Order.loads_first sink
     (* this was the linearizer *)
@@ -1021,7 +1053,6 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   let sink =
     rewrite_once (num_params, Hashtbl.create 8) pm_number_params sink
   in
-  Option.iter (refuse sink "%s") (same_identity sink);
   check_program sink;
   sink
 
