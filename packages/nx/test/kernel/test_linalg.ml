@@ -7,10 +7,11 @@
    nx_kernel.mli states them, routine by routine: a failing matrix NaN alone in
    its batch; only the triangle a routine names read; lu's pivots and its zero
    pivot; a finite matrix NaN in no result, though an element's modulus
-   overflows; a destination over its operand's bytes refused; the dtypes
-   routines take; operands whose batch axes have no one stride. The defining
-   relations within each library's bounds are linalg_laws.ml's, run by each
-   library's own suite. *)
+   overflows; eigh's and svd's relations on a matrix with a subnormal block and
+   on one of few distinct rows; a destination over its operand's bytes refused;
+   the dtypes routines take; operands whose batch axes have no one stride. The
+   defining relations within each library's bounds are linalg_laws.ml's, run by
+   each library's own suite. *)
 
 open Windtrap
 open Nx_array_gen
@@ -60,6 +61,206 @@ let test_overflowing_modulus (b : Support.backend) () =
     [
       ("svd", Svd (Some Reduced)); ("eig", Eig true); ("svd's values", Svd None);
     ]
+
+(* The Hermitian matrix of order [n] of two uncoupled blocks, the first [n / 3]
+   rows' parts drawn in [-1, 1], the others' times 2^-(tiny ~bits dt): once the
+   first block is reduced, a reduction meets columns whose norms, unless they
+   are scaled first, hold a few bits. *)
+let subnormal_block dt ~n ~bits =
+  let r = Random.State.make [| n; bits |] in
+  let x = Array.init (n * n) (fun _ -> draw r dt) in
+  let element p =
+    let i = p / n and j = p mod n in
+    let z = x.((Int.max i j * n) + Int.min i j) in
+    let e = if i < n / 3 then 0 else -tiny ~bits dt in
+    if i < n / 3 <> (j < n / 3) then Complex.zero
+    else if i = j then { Complex.re = Float.ldexp z.re e; im = 0. }
+    else ldexp e (if i > j then z else Complex.conj z)
+  in
+  of_values dt [| n; n |] (Array.init (n * n) element)
+
+type block_case = {
+  routine : [ `Eigh | `Svd ];
+  bdt : D.any;
+  bits : int;
+      (** The block's parts are at most 2^[bits] times the least subnormal. *)
+}
+
+let pp_block_case ppf c =
+  Format.fprintf ppf "%s %a, %d bits"
+    (match c.routine with `Eigh -> "eigh" | `Svd -> "svd")
+    pp_dtype c.bdt c.bits
+
+let block_cases =
+  List.concat_map
+    (fun routine ->
+      List.concat_map
+        (fun bdt ->
+          List.map (fun bits -> { routine; bdt; bits }) [ 2; 5; 12; 30 ])
+        dtypes)
+    [ `Eigh; `Svd ]
+
+(* Past the order 32 the GPU libraries' Jacobi takes and every library's first
+   panel, eigh with v and svd with its vectors keep their relations. *)
+let test_subnormal_block (b : Support.backend) { routine; bdt = dt; bits } =
+  let n = 100 and underflow = b.underflow in
+  let x = subnormal_block dt ~n ~bits in
+  match routine with
+  | `Eigh ->
+      Option.iter
+        (fun y ->
+          Linalg_laws.check_eigh ~underflow dt ~e:0 ~count:1 ~n (values x)
+            (values y.(0))
+            (values y.(1)))
+        (run b (Eigh true) [| x |])
+  | `Svd ->
+      Option.iter
+        (fun y ->
+          Linalg_laws.check_svd ~underflow dt ~e:0 ~count:1 ~m:n ~n ~uc:n ~vr:n
+            (values x)
+            (values y.(0))
+            (values y.(1))
+            (values y.(2)))
+        (run b (Svd (Some Reduced)) [| x |])
+
+let subnormal_block_of ?(held = block_cases) run =
+  cases
+    ~id:(Format.asprintf "%a" pp_block_case)
+    "eigh and svd keep their relations where a block is subnormal" held
+    (run test_subnormal_block)
+
+(* Symmetric matrices of few distinct rows, element (i, j) of order [n]: groups
+   of neighbouring rows, alike but in their own group ([Clusters]) or by the
+   distance of their groups ([Distances]); four constant blocks; rank 1, its
+   rows repeating by threes. What rounding leaves of one after a reduction's
+   step has as few distinct rows, so that it shrinks by the unit roundoff a step
+   until it is subnormal. *)
+type few = Clusters | Distances | Quarters | Repeats
+
+let few_element few n i j =
+  let group k i = i * k / n in
+  match few with
+  | Clusters -> if group 3 i = group 3 j then 1. else 0.3
+  | Distances -> 0.3 +. (0.1 *. float_of_int (abs (group 10 i - group 10 j)))
+  | Quarters -> (
+      match (group 2 i, group 2 j) with 0, 0 -> 0.7 | 1, 1 -> 0.9 | _ -> 0.2)
+  | Repeats -> float_of_int (((i mod 3) + 1) * ((j mod 3) + 1)) /. 3.
+
+type few_case = { fr : [ `Eigh | `Svd ]; fdt : D.any; few : few; order : int }
+
+let pp_few_case ppf c =
+  Format.fprintf ppf "%s %a, %s of order %d"
+    (match c.fr with `Eigh -> "eigh" | `Svd -> "svd")
+    pp_dtype c.fdt
+    (match c.few with
+    | Clusters -> "clusters"
+    | Distances -> "distances"
+    | Quarters -> "quarters"
+    | Repeats -> "repeats")
+    c.order
+
+(* The least orders found where a reduction that rounds a subnormal norm loses
+   its vectors' orthogonality. *)
+let few_cases =
+  let at dts rows =
+    List.concat_map
+      (fun fdt ->
+        List.map (fun (fr, few, order) -> { fr; fdt; few; order }) rows)
+      dts
+  in
+  at
+    D.[ Any Float32; Any Complex64 ]
+    [
+      (`Eigh, Clusters, 258);
+      (`Eigh, Quarters, 266);
+      (`Eigh, Distances, 306);
+      (`Svd, Distances, 146);
+      (`Svd, Clusters, 178);
+      (`Svd, Repeats, 178);
+      (`Svd, Quarters, 186);
+    ]
+
+(* ‖x y − t‖_F, x y contracted over axis [over] of each matrix by nx.cpu at
+   complex128, which rounds an element of it fewer than 100 times: far below the
+   bounds, γ(16n), at these orders. *)
+let product_error ~over x y t =
+  let module K = (val Support.cpu.kernels) in
+  let op x : Nx_kernel.operand = { array = A.Any x; scale = None } in
+  let free x axis = L.dim (A.layout x) (1 - axis) in
+  let i, j = over in
+  let dst =
+    A.create Rig.host D.Complex128 (Iarray.of_array [| free x i; free y j |])
+  in
+  match
+    K.contract ~batch:[||] ~contracting:[| over |] ~segments:None
+      ~acc:(D.Any D.Complex128) ~dst ~init:None (op x) (op y)
+  with
+  | A.Done ->
+      let cols = free y j and sum = ref 0. in
+      Array.iteri
+        (fun p z ->
+          sum :=
+            !sum +. Complex.norm2 (Complex.sub z (t (p / cols) (p mod cols))))
+        (A.to_array dst);
+      sqrt !sum
+  | r -> failf "a contraction answered %a" pp_answer r
+
+(* eigh with v and svd with its vectors: the vectors orthonormal within [g], and
+   their product with the values the matrix within [g ‖a‖_F]. *)
+let test_few (b : Support.backend) { fr; fdt = dt; few; order = n } =
+  let square v = A.of_array D.Complex128 (Iarray.of_array [| n; n |]) v in
+  let real re = { Complex.re; im = 0. } in
+  let x =
+    of_values dt [| n; n |]
+      (Array.init (n * n) (fun p -> real (few_element few n (p / n) (p mod n))))
+  in
+  let a = values x in
+  let norm = sqrt (Array.fold_left (fun s z -> s +. Complex.norm2 z) 0. a) in
+  let identity i j = if i = j then Complex.one else Complex.zero in
+  (* The columns of [u] and [v], a = u diag s vᴴ. *)
+  let check g u s v =
+    let within msg bound error =
+      at_most ~msg float_exact ~than:1. (error /. bound)
+    in
+    let conj = Array.map Complex.conj in
+    let orthonormal msg x =
+      within msg g
+        (product_error ~over:(0, 0) (square (conj x)) (square x) identity)
+    in
+    let us = Array.mapi (fun p z -> Complex.mul z s.(p mod n)) u in
+    orthonormal "left vectors orthonormal" u;
+    orthonormal "right vectors orthonormal" v;
+    within "the matrix" (g *. norm)
+      (product_error ~over:(1, 1) (square us)
+         (square (conj v))
+         (fun i j -> a.((i * n) + j)))
+  in
+  match fr with
+  | `Eigh ->
+      Option.iter
+        (fun y ->
+          let v = values y.(1) in
+          check (Linalg_laws.gamma dt (16 * n)) v (values y.(0)) v)
+        (run b (Eigh true) [| x |])
+  | `Svd ->
+      Option.iter
+        (fun y ->
+          let vh = values y.(2) in
+          let v =
+            Array.init (n * n) (fun p ->
+                Complex.conj vh.((p mod n * n) + (p / n)))
+          in
+          check
+            (Linalg_laws.svd_bound dt ~m:n ~n)
+            (values y.(1))
+            (values y.(0))
+            v)
+        (run b (Svd (Some Reduced)) [| x |])
+
+let few_of ?(held = few_cases) run =
+  cases
+    ~id:(Format.asprintf "%a" pp_few_case)
+    "eigh and svd keep their relations on few distinct rows" held (run test_few)
 
 (* lu's pivot (nx_kernel.mli): a scan of the column from the diagonal down that
    moves to each later row of greater magnitude, |re| + |im| on complex numbers,
@@ -642,6 +843,8 @@ let laws (d : Support.declared) =
         "svd and eig of a matrix of finite elements whose modulus overflows \
          give numbers"
         (run (fun b () -> test_overflowing_modulus b ()));
+      subnormal_block_of run;
+      few_of run;
       group "solve_triangular"
         [
           prop ~examples "a zero on a read diagonal is NaN alone" small
@@ -797,6 +1000,10 @@ let metal (d : Support.declared) =
     [
       test "every routine declines at float64 and complex128"
         (run (fun b () -> test_metal_declines b ()));
+      (* svd past 32 rows and columns declines with the vectors. *)
+      subnormal_block_of run
+        ~held:(List.filter (fun c -> c.routine = `Eigh) block_cases);
+      few_of run ~held:(List.filter (fun c -> c.fr = `Eigh) few_cases);
       prop "a matrix eigh fails on is NaN alone" case (any law_eigh_fails);
       prop "a matrix svd fails on is NaN alone" case
         (svd_jacobi (law_svd_fails ~past_block:false));

@@ -210,7 +210,9 @@ D void sp_sums(const T *pk, int nk, int tp, int n, S slot, F f) {
 /* The reflector H = I − τ v vᴴ with Hᴴ [α; x] = [β; 0] (xLARFG), v =
    [1; (x p) s], from the blocks' sums: ‖x‖ = 2^e √(Σ_k 2^2(e_k − e) q_k).
    β below safmin takes one scaling of x and α by p = 1 / safmin, which
-   leaves it normal: β is at least the least subnormal number. */
+   leaves it normal: β is at least the least subnormal number. ‖x p‖ is
+   then taken at the scaled exponent: ‖x‖ may be subnormal and have lost
+   the bits H's unitarity rests on. */
 template <class T> struct sp_refl {
   typedef typename real_of<T>::R R;
   T tau, s;
@@ -226,12 +228,14 @@ D sp_refl<T> sp_reflector(T alpha, const T *pk, int nk, int tp) {
   typedef typename real_of<T>::R R;
   const R sm = safmin<R>();
   sp_refl<T> h = {elt<T>((R)0), elt<T>((R)1), (R)1, re(alpha), 0};
-  R xnorm = ldexp(sqrt(re(sp_sum(pk, nk, tp, 0, 2, h.e))), h.e);
+  const R root = sqrt(re(sp_sum(pk, nk, tp, 0, 2, h.e)));
+  R xnorm = ldexp(root, h.e);
   R ar = re(alpha), ai = im(alpha);
   if (xnorm == 0 && ai == 0) return h;
   R beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
   if (fabs(beta) < sm) {
-    h.p = 1 / sm, h.e += ilogb(h.p), ar *= h.p, ai *= h.p, xnorm *= h.p;
+    h.p = 1 / sm, h.e += ilogb(h.p), ar *= h.p, ai *= h.p;
+    xnorm = ldexp(root, h.e);
     beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
   }
   h.tau = elt<T>((beta - ar) / beta, -(ai / beta));
