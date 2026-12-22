@@ -100,7 +100,8 @@ val householder :
     τ of matrix [z] lie from byte [tau + z stride] of the workspace; under
     [conj] they are read conjugated. The reflectors hold [w (m + w ⌈k / 128⌉)]
     elements a matrix of [b]'s workspace, [w = min(k, 128)], and read [a] when
-    applied; the steps take [2 w w] more and give them back.
+    applied; the steps take [2 w w] more, and their products' sums at most
+    [196,608], up to 64 ranges of [96 x 32] outputs, and give them back.
 
     Raises [Invalid_argument] if [dt] is neither [float32] nor [complex64], and
     {!Decline}. *)

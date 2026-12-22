@@ -1138,6 +1138,21 @@ let apply_block c v t ~conj_t x ~h ~kb ~cols =
     Plan.release c.b mark
   end
 
+(* The ranges of the [k] terms of a product Vᴴ V, from which a block's T is
+   built: chains of at most [gram_chain] fused multiply-adds up to [gram_most]
+   ranges, and past them chains that grow with [k], as the bounds do. Where V's
+   elements are equal, as those of a matrix of equal elements are, a chain's
+   roundings all go one way: its error grows as its length, T then fits V less
+   well, and I - V T Vᴴ loses orthogonality. On such matrices eigh and svd lose
+   up to 1.84 of their bound with chains of up to 511, 0.69 with 128, 0.54 with
+   64 and 0.35 with 32. *)
+let gram_chain = 32
+let gram_most = 64
+
+let gram_ranges c ~k =
+  let terms = if c.f.cx then 2 * k else k in
+  Int.min gram_most (cdiv terms gram_chain)
+
 (* A block's T, [w] x [w], from its dense [v], [h] x [w], and the T of each of
    its panels on [t]'s diagonal: T12 = -T1 (V1ᴴ V2) T2. *)
 let join_t c ~v ~t ~h ~w =
@@ -1147,9 +1162,8 @@ let join_t c ~v ~t ~h ~w =
     let mark = Plan.mark c.b in
     let g = work c ~rows:!jo ~cols:jb in
     let x = work c ~rows:!jo ~cols:jb in
-    product c ~init:false ~neg:false ~conj_a:true
-      ~ranges:(Contract.ranges ~rows:!jo ~cols:jb ~k:h)
-      g (tr v) (at v 0 !jo) ~rows:!jo ~cols:jb ~k:h;
+    product c ~init:false ~neg:false ~conj_a:true ~ranges:(gram_ranges c ~k:h) g
+      (tr v) (at v 0 !jo) ~rows:!jo ~cols:jb ~k:h;
     product c ~init:false ~neg:false x t g ~rows:!jo ~cols:jb ~k:!jo;
     product c (at t 0 !jo) x (at t !jo !jo) ~rows:!jo ~cols:jb ~k:jb;
     Plan.release c.b mark;
@@ -1225,7 +1239,7 @@ let reflectors_of c a ~tau:(slot, tau) ~stride ~m ~k ~conj =
       let g = work c ~rows:jb ~cols:jb in
       let vj = at v !jo !jo in
       product c ~init:false ~neg:false ~conj_a:true
-        ~ranges:(Contract.ranges ~rows:jb ~cols:jb ~k:(h - !jo))
+        ~ranges:(gram_ranges c ~k:(h - !jo))
         g (tr vj) vj ~rows:jb ~cols:jb ~k:(h - !jo);
       let l = words K.Sp_larft in
       address l K.sp_larft_tm (place_of c (at t !jo !jo)) ~write:true;
