@@ -1402,18 +1402,18 @@ end
     dataset is contiguous, or chunked, each chunk passed through shuffle, for
     elements of more than a byte, and deflate, and stored as it is, its filter
     mask skipping them, where they do not shrink it, so that a stored chunk
-    never outgrows the 2{^32} - 1 bytes its key counts. It writes the integer
-    dtypes, float16, float32, float64 and bool as h5py writes them, bool as
-    h5py's enumeration of [FALSE] and [TRUE]; bfloat16 as the floating point of
-    its layout, which h5py reads as float32; and complex as HDF5's complex
-    class, which libhdf5 reads from version 2.0 and an earlier libhdf5 refuses,
-    where h5py writes a compound of two floats. An attribute is an array, or
-    strings of UTF-8 written as variable-length strings, as h5py writes a
-    [str] and reads one back, each string an object of its own in a global
-    heap collection.
-    The file holds no time, so a tree's file is the same bytes each time. Not
-    written are compound, string and other datatypes as datasets, links other
-    than one hard link to each object, and the dimension scales of netCDF-4. *)
+    never outgrows the 2{^ 32} - 1 bytes its key counts. It writes the integers
+    of 8 to 64 bits, float16, float32, float64 and bool as h5py writes them,
+    bool as h5py's enumeration of [FALSE] and [TRUE]; bfloat16 as the floating
+    point of its layout, which h5py reads as float32; and complex as HDF5's
+    complex class, which libhdf5 reads from version 2.0 and an earlier libhdf5
+    refuses, where h5py writes a compound of two floats. An attribute is an
+    array, or strings of UTF-8 written as variable-length strings, as h5py
+    writes a [str] and reads one back, each string an object of its own in a
+    global heap collection. The file holds no time, so a tree's file is the same
+    bytes each time. Not written are compound, string and other datatypes as
+    datasets, links other than one hard link to each object, and the dimension
+    scales of netCDF-4. *)
 
 (** HDF5 datasets. *)
 module Hdf5 : sig
