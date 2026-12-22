@@ -71,9 +71,8 @@
 #define SPEED32 13.0
 #define SPEED64 (SPEED32 / 4)
 
-/* What a thread adds to a job's start on the unit (cpu.h), past a core
-   job's NX_CPU_THREAD_BYTES: on the M1 Max a product's job gains from a
-   second thread once it is priced at about 1.45 MB.
+/* The price from which a product's job on the unit gains from a second
+   thread: on the M1 Max about 1.45 MB.
 
      product       priced at   two threads against one
      float32 160³    0.84 MB   1.09
@@ -82,7 +81,13 @@
      float64 96³     0.69 MB   1.11
      float64 128³    1.55 MB   0.97
      float64 160³    2.93 MB   0.85 */
-#define START ((704 - 8) * 1024)
+#define TWO_THREADS 1450000
+
+/* What a thread adds to a job's start on the unit (cpu.h), past a core
+   job's NX_CPU_THREAD_BYTES: such that two threads pay from TWO_THREADS,
+   the cost c where c / 2 + NX_CPU_START_BYTES + NX_CPU_THREAD_BYTES +
+   START = c. */
+#define START (TWO_THREADS / 2 - NX_CPU_START_BYTES - NX_CPU_THREAD_BYTES)
 
 /* What a product on the unit adds to its flops' time on one thread
    (cpu.h): its state made and drained, a packed, its edges, set between

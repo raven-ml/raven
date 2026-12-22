@@ -472,9 +472,9 @@ static inline double nx_cpu_bytes(const nx_array *a) {
    NX_CPU_HOLD_BYTES is 1 MiB: one core copies it in 12 to 16 us (M1 Max,
    mochi), and a release and reacquisition cost 9 to 150 ns, at most 1%
    of that, with or without systhreads and another domain collecting.
-   NX_CPU_RELEASE_BYTES, a tenth of it, is the least cost at which a job's
-   threads take less time than one, so a call whose jobs could use the pool
-   releases first. That tenth is the one margin: a held call's work stays
+   NX_CPU_RELEASE_BYTES, about a tenth of it, is the least cost at which a
+   job's threads take less time than one, so a call whose jobs could use the
+   pool releases first. That tenth is the one margin: a held call's work stays
    within NX_CPU_HOLD_BYTES while its cost underestimates it by at most ten
    times, and the plans a transform makes on a cache's miss, which fft.c
    holds within NX_CPU_HOLD_BYTES, while their cost does not
@@ -528,10 +528,19 @@ static inline double nx_cpu_bytes(const nx_array *a) {
    sweeps a b of several rows (gemm.c). */
 #define NX_CPU_CACHE_BYTES (32 * 1024 * 1024)
 
-/* The least price at which a call releases the domain lock: about the
-   least cost at which a job on the threads it takes (nx_cpu_threads), 3
-   or 4, saves more than its start adds (NX_CPU_START_BYTES). */
-#define NX_CPU_RELEASE_BYTES (96 * 1024)
+/* The least price at which a call releases the domain lock: the cost past
+   which nx_cpu_threads gives a job more than one thread, on three cores or
+   more. Below 6 NX_CPU_THREAD_BYTES it gives at most two, which pay only
+   past 2 (NX_CPU_START_BYTES + NX_CPU_THREAD_BYTES); from there to 12 it
+   gives three, which pay past the cost c where c / 3 + NX_CPU_START_BYTES +
+   2 NX_CPU_THREAD_BYTES = c. */
+#define NX_CPU_RELEASE_BYTES \
+  (3 * (NX_CPU_START_BYTES + 2 * NX_CPU_THREAD_BYTES) / 2)
+_Static_assert(2 * (NX_CPU_START_BYTES + NX_CPU_THREAD_BYTES) >=
+                       6 * NX_CPU_THREAD_BYTES &&
+                   6 * NX_CPU_THREAD_BYTES <= NX_CPU_RELEASE_BYTES &&
+                   NX_CPU_RELEASE_BYTES < 12 * NX_CPU_THREAD_BYTES,
+               "NX_CPU_RELEASE_BYTES is where three threads begin to pay");
 
 /* An item of a call's own reading and analysis, before its work: a
    program's node or a reduction, each copied, checked and priced. A node
