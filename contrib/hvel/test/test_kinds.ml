@@ -686,6 +686,30 @@ let exact =
           (moved motions Point (Nx.eye f64 3)));
   ]
 
+(* The gradient of each distance by the point *)
+
+let gradients =
+  [
+    prop "a distance's gradient by the point has length 1"
+      (Gen.quad place direction size place) (fun (c, n, r, x) ->
+        let gap = x -: c in
+        assume (length gap > 0.1);
+        assume (length (cross (unit n) gap) > 0.1);
+        let has_length_1 name distance =
+          let gradient = Rune.grad' distance (of_v x) in
+          check ~msg:name 1e-6 [| 1. |] (Vector.length gradient)
+        in
+        has_length_1 "a point" (Point.distance (of_v c));
+        has_length_1 "a line" (Line.distance (line c n));
+        has_length_1 "a plane" (Plane.signed_distance (plane c n));
+        has_length_1 "a sphere" (Sphere.signed_distance (sphere c r));
+        has_length_1 "a circle" (Circle.distance (circle c n r)));
+    test "it is zero at the center of a sphere" (fun () ->
+        let c = (1., 2., 3.) in
+        let distance = Sphere.signed_distance (sphere c 2.) in
+        check 0. [| 0.; 0.; 0. |] (Rune.grad' distance (of_v c)));
+  ]
+
 let () =
   exit
     (run "hvel kinds"
@@ -696,4 +720,5 @@ let () =
          group "devices" devices;
          group "laws" laws;
          group "move" exact;
+         group "gradients" gradients;
        ])

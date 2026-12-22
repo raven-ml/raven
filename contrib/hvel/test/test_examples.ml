@@ -153,8 +153,12 @@ let turned a b =
   Vector.length
     (Twist.angular (Motion.log (Motion.chain [ Motion.inverse a; b ])))
 
-let landing line floor start =
-  let ~point, ~hit = Line.meet_plane line floor in
+(* Where a ray meets the floor, and its start where it doesn't. *)
+let landing ~start ~direction floor =
+  let ray = Line.make ~point:start ~direction in
+  let ~point, ~hit = Line.meet_plane ray floor in
+  let ahead = Nx.greater_s (Nx.vecdot (Nx.sub point start) direction) 0. in
+  let hit = Nx.logical_and hit ahead in
   Nx.where (Nx.unsqueeze ~axes:[ -1 ] hit) point start
 
 open Space
@@ -385,13 +389,17 @@ let programs =
         check 1e-6 [| 0. |] (turned b b);
         check 0. (Array.make 8 0.) (Rune.grad' (fun b -> turned a b) a));
     test "a landing, and the start where there is none" (fun () ->
-        let start = t [ 7.; 7.; 7. ] in
-        let landing l = landing l ground start in
-        check 1e-6 [| 1.; 2.; 0. |] (landing (along_z 1. 2.));
-        let flat = Line.through (t [ 0.; 0.; 1. ]) (t [ 1.; 0.; 1. ]) in
-        check 0. [| 7.; 7.; 7. |] (landing flat);
-        check 0. (Array.make 6 0.)
-          (Rune.grad' (fun l -> Nx.sum (landing l)) flat));
+        let start = t [ 0.; 0.; 2. ] in
+        (* Down, up and level. The line of the second meets the floor behind the
+           start. *)
+        let directions =
+          rows [ [ 1.; 0.; -1. ]; [ 1.; 0.; 1. ]; [ 1.; 0.; 0. ] ]
+        in
+        let landing direction = landing ~start ~direction ground in
+        check 1e-6 [| 2.; 0.; 0.; 0.; 0.; 2.; 0.; 0.; 2. |] (landing directions);
+        let gradient = Rune.grad' (fun d -> Nx.sum (landing d)) directions in
+        finite "gradient" gradient;
+        check 0. (Array.make 6 0.) (Nx.slice [ Nx.R (1, 3) ] gradient));
   ]
 
 let () = exit (run "hvel examples" [ group "programs" programs ])

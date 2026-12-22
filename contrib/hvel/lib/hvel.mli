@@ -18,10 +18,11 @@
     and the second turns them.
 
     A {e motion} turns and shifts space. The function [move] of a kind applies
-    one. The motion [world_of_tool] takes an object given in the tool's
-    coordinates to the same object in the world's, as [string_of_int] takes an
-    int to a string. {!Motion.chain} composes motions. Where two names meet in a
-    chain, the frame that ends the first begins the second:
+    one. Coordinates are given in a {e frame}, an origin and three axes. The
+    motion [world_of_tool] takes an object given in the tool's frame to the same
+    object in the world's, as [string_of_int] takes an int to a string.
+    {!Motion.chain} composes motions. In a chain, the frame that ends one name
+    begins the next:
 
     {[
       let world_of_tool = Motion.chain [ world_of_base; base_of_tool ] in
@@ -34,9 +35,10 @@
 
     Unless a function's doc says otherwise:
 
-    - Batches broadcast by {!Nx}'s rule, which aligns them on their last axis.
-      One motion moves any batch of points. To move 100 points by each of 32
-      motions, the motions must have shape [[32; 1; 8]].
+    - Batches broadcast by {!Nx}'s rule. The last axis of one batch, the one
+      before the numbers, meets the last axis of the other. One motion moves any
+      batch of points. To move 100 points by each of 32 motions, the motions
+      must have shape [[32; 1; 8]].
     - A vector labelled [~axis], [~normal] or [~direction] is used for its
       direction alone. It may have any length but zero, which gives NaN. A
       normal or a direction that a function returns has length 1.
@@ -46,8 +48,8 @@
       must go through the kind's [normalize] first. No function checks that they
       did. Free numbers used as a motion move a point off a line that goes
       through it, so a loss can be small at a wrong pose. Any six numbers are a
-      twist. Five numbers whose last is positive are a sphere, which may have no
-      points ({!Sphere}).
+      twist, the velocity of a body ({!type-twist}). Five numbers whose last is
+      positive are a sphere, which may have no points ({!Sphere}).
     - In float32 a length must be between 1e-6 and 1e6. So must the factor on
       numbers that allow one, such as a sphere's. Beyond, a function may return
       0, an infinity, NaN or a miss.
@@ -55,7 +57,9 @@
       axis. Frames are right-handed.
     - Every function can be differentiated, mapped and compiled, and reads no
       number on the host. {!Vector.length}, each [distance] and each [radius]
-      have a zero gradient where they are zero.
+      have a zero gradient where they are zero. Elsewhere the gradient of a
+      distance by the point has length 1 and points where the distance grows,
+      but for the center of a sphere and the axis of a circle.
     - A result has its arguments' dtype and placement.
     - A function raises [Invalid_argument] if a last axis has the wrong size or
       if batches do not broadcast. The message names the function, the kind it
@@ -71,16 +75,15 @@
 *)
 
 type ('b, 'd) number = (float, 'b, 'd) Nx.t
-(** One number per object. Its shape is the batch, [[32]] for 32 objects. No
-    function can tell a tensor of shape [[32; 1]] from a batch of two axes, and
-    it then broadcasts against the 32 objects. *)
+(** One number per object. No function can tell a shape [[32; 1]] from a batch
+    of two axes, which broadcasts against 32 objects. *)
 
 type ('b, 'd) point = (float, 'b, 'd) Nx.t
 (** 3 numbers, the coordinates. *)
 
 type ('b, 'd) vector = (float, 'b, 'd) Nx.t
 (** 3 numbers, the components of a displacement, a velocity, a force or a
-    normal. A motion turns a vector and does not shift it. *)
+    normal. *)
 
 type ('b, 'd) line = (float, 'b, 'd) Nx.t
 (** 6 numbers, a direction [d] of length 1, then the moment [p × d] of any point
@@ -109,8 +112,7 @@ type ('b, 'd) circle = (float, 'b, 'd) Nx.t
     the plane that holds the circle, and [v] any sphere [(c, h, 1)] that cuts
     the plane in it. The pairs [(i, j)] are [(1, 2)], [(1, 3)], [(1, 4)],
     [(1, 5)], [(2, 3)], [(2, 4)], [(2, 5)], [(3, 4)], [(3, 5)] and [(4, 5)]. The
-    numbers depend on the origin as a line's do. They are read with
-    {!Circle.center}, {!Circle.normal} and {!Circle.radius}. *)
+    numbers depend on the origin as a line's do. *)
 
 type ('b, 'd) motion = (float, 'b, 'd) Nx.t
 (** 8 numbers, two quaternions. The first is the rotation's quaternion [q], as
@@ -122,8 +124,9 @@ type ('b, 'd) motion = (float, 'b, 'd) Nx.t
 type ('b, 'd) twist = (float, 'b, 'd) Nx.t
 (** 6 numbers, an angular velocity, then the linear velocity of the body's point
     at the origin. The six numbers of a line are the twist that turns around it
-    by one radian per unit of time. Twists given in one frame add. That of an
-    arm's tool is the sum of its joints' lines, each times its rate. *)
+    by one radian per unit of time. Twists given in one frame add. The twist of
+    an arm's tool is the sum of its joints' lines, where the arm holds them now,
+    each times its rate. *)
 
 (** {1:motions Motions} *)
 
@@ -132,8 +135,8 @@ module Motion : sig
   (** {1:building Building} *)
 
   val of_translation : ('b, 'd) vector -> ('b, 'd) motion
-  (** [of_translation v] shifts by [v]. That of zeros is the motion that moves
-      nothing. *)
+  (** [of_translation v] shifts by [v]. Where [v] is zero it is the
+      {e identity}, the motion that moves nothing. *)
 
   val of_axis_angle :
     axis:('b, 'd) vector -> angle:('b, 'd) number -> ('b, 'd) motion
@@ -159,12 +162,11 @@ module Motion : sig
 
   val chain : ('b, 'd) motion list -> ('b, 'd) motion
   (** [chain [ a; b ]] moves an object by [b], then by [a]:
-      [Point.move (chain [ a; b ]) p] is [Point.move a (Point.move b p)]. The
-      chain of [world_of_base] and [base_of_tool] is [world_of_tool].
+      [Point.move (chain [ a; b ]) p] is [Point.move a (Point.move b p)].
 
       A step in the tool's own frame is therefore added at the end, and a step
-      in the world's at the start. A fold over motions starts with
-      {!of_translation} of zeros.
+      in the world's at the start. A fold over motions starts with the identity
+      ({!of_translation}).
 
       Raises [Invalid_argument] on the empty list. *)
 
@@ -181,8 +183,8 @@ module Motion : sig
 
   val exp : ('b, 'd) twist -> ('b, 'd) motion
   (** [exp v] is the motion after following [v] for one unit of time. The zero
-      twist gives the motion that moves nothing. The six numbers of a twist are
-      free, so an optimiser over poses can work on them. *)
+      twist gives the identity. The six numbers of a twist are free, so an
+      optimiser over poses can work on them. *)
 
   val log : ('b, 'd) motion -> ('b, 'd) twist
   (** [log m] is the twist that [exp] takes to [m], turning by at most π. At
@@ -192,8 +194,13 @@ module Motion : sig
   (** [normalize m] is the motion that the eight numbers [m] stand for, such as
       a network's output or a long chain that rounding has moved away from a
       motion. It is [m] where [m] is a motion, and any multiple of [m] but zero
-      gives the same motion. It commutes with {!chain}, and so does not depend
-      on the frame. It is NaN where the first four numbers are zero. *)
+      gives the same motion. [normalize (chain [ a; m ])] is
+      [chain [ a; normalize m ]] for a motion [a], so the result does not depend
+      on the frame.
+
+      It is NaN where the first four numbers are zero, as they are for a network
+      whose last layer starts at zero. With 1 added to the first number, that
+      network starts at the identity. *)
 
   (** {1:reading Reading} *)
 
@@ -228,10 +235,43 @@ module Twist : sig
       body that moves with [v]. *)
 
   val move : ('b, 'd) motion -> ('b, 'd) twist -> ('b, 'd) twist
-  (** [move world_of_tool v] is [v] in the world's coordinates, where [v] is
-      given in the tool's. A force and its torque about the origin, as six
-      numbers [(force, torque)], move alike. *)
+  (** [move world_of_tool v] is [v] in the world's frame, where [v] is given in
+      the tool's.
+
+      A force and its torque move as [make ~angular:force ~linear:torque]. The
+      force must come first, in the place of the angular velocity. The torque is
+      about the origin of the frame, the tool's in [v] and the world's in the
+      result. *)
 end
+
+(** {1:meetings Meetings}
+
+    A function that meets two objects, such as {!Line.meet_plane}, returns
+    [~hit], which is [false] where they miss each other. What it returns beside
+    [~hit] is then a finite placeholder of its kind, with a finite gradient, so
+    a program must select with [~hit].
+
+    A line extends both ways, and [~hit] is [true] for what is behind the start
+    of a ray too. A ray from [start] along [direction] meets a plane where
+    [~hit] holds and the dot product of [direction] and [point - start] is
+    positive:
+
+    {[
+      let ray = Line.make ~point:start ~direction in
+      let ~point, ~hit = Line.meet_plane ray floor in
+      let ahead = Nx.greater_s (Nx.vecdot (Nx.sub point start) direction) 0. in
+      let hit = Nx.logical_and hit ahead in
+      let point = Nx.where (Nx.unsqueeze ~axes:[ -1 ] hit) point start
+    ]}
+
+    The [unsqueeze] gives [hit] the axis of the object's numbers. What a program
+    computes from the result of a meeting must be selected with the same [hit].
+
+    Two directions are parallel where the sine of their angle is at most 8 times
+    the epsilon of the dtype. Rounding adds up over many moves, and can turn
+    parallel objects further than that. Where two objects touch, [~hit] depends
+    on rounding. A NaN in the numbers that decide counts as a hit, so that the
+    NaN of the result is kept. *)
 
 (** {1:objects Objects}
 
@@ -242,28 +282,7 @@ end
     A function that measures to a point is in the module of the other object,
     and takes the point last. A meeting is in the module of the object whose
     section comes first below. It is named [meet] between two objects of one
-    kind, and for the second kind otherwise, as {!Line.meet_plane}.
-
-    {2:meetings Meetings}
-
-    Two objects may miss each other. A meeting returns [~hit], which is [false]
-    where they do. Two directions are parallel where the sine of their angle is
-    at most 8 times the epsilon of the dtype. Rounding adds up over many moves,
-    and can turn parallel objects further than that. Where two objects touch,
-    [~hit] depends on rounding. A NaN in the numbers that decide counts as a
-    hit, so that the NaN of the result is kept.
-
-    On a miss, what a meeting returns beside [~hit] is a finite placeholder of
-    its kind, and its gradient is finite. A program must select with [~hit],
-    which has no axis for the object's numbers:
-
-    {[
-      let ~point, ~hit = Line.meet_plane line floor in
-      let point = Nx.where (Nx.unsqueeze ~axes:[ -1 ] hit) point start
-    ]}
-
-    where [start] is the point to keep on a miss. A program that computes with
-    the result of a meeting must select with its [~hit] there too. *)
+    kind, and for the second kind otherwise. *)
 
 (** Points. *)
 module Point : sig
@@ -315,7 +334,8 @@ module Line : sig
 
   val meet_plane :
     ('b, 'd) line -> ('b, 'd) plane -> (point:('b, 'd) point * hit:'d Nx.bool_t)
-  (** [meet_plane l p] is the point where [l] crosses [p]. It misses where they
+  (** [meet_plane l p] is the point where [l] crosses [p], which may be behind
+      the start of a ray along [l] ({!section-meetings}). It misses where they
       are parallel, and so where [l] lies in [p]. *)
 
   val meet_sphere :
@@ -327,10 +347,9 @@ module Line : sig
       center. Their gradient grows without bound as [l] nears a tangent. It
       misses where [s] is a plane, which {!meet_plane} takes.
 
-      A line extends both ways. A ray from [a] towards [b] meets [s] where [hit]
-      holds and [leave] is ahead of [a], in the sense that the dot product of
-      [leave - a] and [b - a] is positive. If [enter] is not ahead of [a] too,
-      the ray starts inside [s]. *)
+      A ray along [l] meets [s] where [hit] holds and [leave] is ahead of its
+      start ({!section-meetings}). If [enter] is not ahead too, the ray starts
+      inside [s]. *)
 
   val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) line
   (** [normalize l] is the line that the six numbers [l] stand for, such as a
@@ -341,7 +360,8 @@ end
 (** Planes. *)
 module Plane : sig
   val make : point:('b, 'd) point -> normal:('b, 'd) vector -> ('b, 'd) plane
-  (** [make ~point ~normal] is the plane through [point] across [normal]. *)
+  (** [make ~point ~normal] is the plane through [point] at a right angle to
+      [normal]. *)
 
   val through :
     ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) plane
@@ -354,7 +374,7 @@ module Plane : sig
 
   val signed_distance : ('b, 'd) plane -> ('b, 'd) point -> ('b, 'd) number
   (** [signed_distance p x] is the distance from [x] to [p], positive on the
-      side [p]'s normal points to and negative on the other. *)
+      side [p]'s normal points to. *)
 
   val normal : ('b, 'd) plane -> ('b, 'd) vector
   (** [normal p] is the normal of [p]. *)
@@ -369,8 +389,9 @@ module Plane : sig
     ('b, 'd) plane ->
     ('b, 'd) sphere ->
     (circle:('b, 'd) circle * hit:'d Nx.bool_t)
-  (** [meet_sphere p s] is the circle that [p] cuts in [s], with [p]'s normal.
-      It misses where [s] is a plane, which {!meet} takes. *)
+  (** [meet_sphere p s] is the circle that [p] cuts in [s]. Its normal is [p]'s,
+      turned around for a negative multiple of a sphere. It misses where [s] is
+      a plane, which {!meet} takes. *)
 
   val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) plane
   (** [normalize p] is the plane of the four numbers [p], such as a mean of
@@ -383,9 +404,9 @@ end
     Spheres may be added and averaged, and {!Sphere.inner_product} is linear in
     each argument. A mean has the mean of the centers, and its squared radius is
     the mean of the squared radii less the centers' mean squared distance to
-    their mean. That can be negative, as for the mean of two points, and no
-    point satisfies the five numbers then. {!Sphere.signed_distance} is then the
-    distance to the center.
+    their mean. Where that is negative, as for the mean of two points, no point
+    satisfies the five numbers, and {!Sphere.signed_distance} is the distance to
+    the center.
 
     The five numbers hold a squared distance to the origin. With [d] the
     greatest distance of the centers to the origin and [ε] the dtype's epsilon,
@@ -470,7 +491,8 @@ module Circle : sig
     radius:('b, 'd) number ->
     ('b, 'd) circle
   (** [make ~center ~normal ~radius] is the circle of center [center] and radius
-      [radius], whose sign is dropped, in the plane across [normal]. *)
+      [radius], whose sign is dropped, in the plane at a right angle to
+      [normal]. *)
 
   val through :
     ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) circle
@@ -496,11 +518,11 @@ module Circle : sig
 
   val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) circle
   (** [normalize c] is the circle with the center and the normal of the ten
-      numbers [c], such as a mean of circles or a filter's estimate. Its radius
-      is that of [c] scaled to a normal of length 1, and 0 where no point
-      satisfies [c], as {!Sphere.radius}. It is [c] where [c] is a circle, and
-      commutes with {!move}. It is NaN where the normal is zero, as for the mean
-      of a circle and its opposite. *)
+      numbers [c], such as a mean of circles. Its radius is that of [c] scaled
+      to a normal of length 1, and 0 where no point satisfies [c], as
+      {!Sphere.radius}. It is [c] where [c] is a circle, and commutes with
+      {!move}. It is NaN where the normal is zero, as for the mean of a circle
+      and its opposite. *)
 end
 
 (** {1:formulas Formulas} *)
@@ -512,38 +534,39 @@ end
     {e geometric product} [u * v], which is associative and distributes over
     sums. The square [u * u] is the number [|u|²]. Two vectors at a right angle
     anticommute, [u * v = -(v * u)], because the square of [u + v] is then
-    [|u|² + |v|²]. If both have length 1, [u * (u * v)] is [v], so [u * v]
-    stands for a quarter turn from [u] to [v]. The {e inner product} of any two
-    vectors is the number [(u * v + v * u) / 2], and their {e outer product} is
-    the rest of [u * v].
+    [|u|² + |v|²]. The {e inner product} of two vectors is the number
+    [(u * v + v * u) / 2], and their {e outer product} is the rest of [u * v].
 
     Every vector is a sum of {e basis vectors}, each times a number. [E 1],
     [E 2] and [E 3] have length 1 and lie along the x, y and z axes. Two more,
-    [Infinity] and [Origin], give objects a place. The algebra sets their
-    squares to 0. The kinds use [E 1] to [E 3]. Other indices serve formulas of
-    other spaces, and [E i] has square -1 for a negative [i]. A {e blade} is a
-    product of different basis vectors, with a correction where it holds both
-    [Infinity] and [Origin] ({!Algebra.blade}). The number of its vectors is its
-    {e grade}. An {e element} is a sum of {e parts}, each a blade times its
-    {e coefficient}, which is a float or one {!number} per object.
+    [Infinity] and [Origin], of square 0 and inner product -1, give objects a
+    place. A {e blade} is a product of different basis vectors, with a
+    correction where it holds both [Infinity] and [Origin] ({!Algebra.blade}).
+    The number of its vectors is its {e grade}. An {e element} is a sum of
+    {e parts}, each a blade times its {e coefficient}, which is a float or one
+    {!number} per object.
 
-    An object of space is an element. The plane of the points [x] with
-    [n · x = k] is [n + k Infinity], and a point [x] is
-    [x + |x|² / 2 Infinity + Origin], both of grade 1. A line has grade 2.
-    {!Algebra.of_plane}, {!Algebra.of_line} and their like take the tensor of a
-    kind to its element, and {!Algebra.to_plane} and {!Algebra.to_line} take it
-    back. For numbers of another meaning, a {!Algebra.type-basis} lists the
-    blades that they belong to, for {!Algebra.read} and {!Algebra.write}.
+    The element of the plane of the points [x] with [n · x = k] is
+    [n + k Infinity], and that of a point [x] is
+    [x + |x|² / 2 Infinity + Origin], both of grade 1. The inner product of two
+    points is minus half the square of their distance. A line has grade 2.
+    {!Algebra.of_line} and its like take the tensor of a kind to its element,
+    and {!Algebra.to_line} and its like take it back. {!Algebra.read} and
+    {!Algebra.write} do so for any numbers, on the blades that a
+    {!Algebra.type-basis} lists.
 
     A product from both sides by a vector [n] of length 1 mirrors. For a vector
-    [v] along [n], [n * v * n] is [v]. For a [v] across [n] it is [-v], since
-    the two anticommute. The image of [v] in the mirror through the origin
-    across [n] is the opposite, [-(n * v * n)]. The plane [p = n + k Infinity]
-    puts the mirror where the plane is. The image of [Origin] in it,
-    [-(p * Origin * p)], is the point [2 k n], as far behind the plane as the
-    origin is before it. In the image of a product [u * v] the two signs cancel,
-    so an element [l] of grade 2 has the image [p * l * p], which
-    {!Algebra.sandwich} computes. This mirrors lines in planes:
+    [v] along [n], [n * v * n] is [v]. For a [v] at a right angle to [n] it is
+    [-v], since the two anticommute. The image of [v] in a mirror through the
+    origin whose normal is [n] is the opposite, [-(n * v * n)]. The plane
+    [p = n + k Infinity] puts the mirror where the plane is.
+
+    In the image of a product of two vectors the two signs cancel, so the image
+    of an element [l] of grade 2 is [p * l * p]. The element of a line is the
+    {!type-twist} that turns around it. A mirror reverses turns, so the image of
+    that twist turns around the mirrored line the other way. It is the element
+    of the mirrored line with its direction reversed, and a minus sign restores
+    the direction:
 
     {[
     let mirror p l = Algebra.(to_line (-sandwich (of_plane p) (of_line l)))
@@ -560,11 +583,8 @@ end
     - Floats are computed at float64. The terms of a part are added in an
       unspecified order. A result is exact where the dtype holds each product
       and sum exactly.
-    - A result has the dtype, the devices and the broadcast batch of the
-      formula's tensors. An operation on batches that do not broadcast raises
-      [Invalid_argument].
-    - An operation reads no number on the host, so a formula can be
-      differentiated, mapped and compiled. *)
+    - A result has the broadcast batch of the formula's tensors, those of parts
+      that vanish included. *)
 module Algebra : sig
   (** {1:bases Basis vectors and bases} *)
 
@@ -574,9 +594,9 @@ module Algebra : sig
   type basis_vector =
     | E of int
         (** [E i] has square 1 for [i > 0] and square -1 for [i < 0]. [i] must
-            not be 0. *)
-    | Infinity  (** The point at infinity, a vector of square 0. *)
-    | Origin  (** The point at the origin, a vector of square 0. *)
+            not be 0. The kinds use [E 1], [E 2] and [E 3]. *)
+    | Infinity  (** The point at infinity, of square 0. *)
+    | Origin  (** The point at the origin, of square 0. *)
 
   type basis = basis_vector list list
   (** The type for lists of blades, each given as the list of its vectors that
@@ -591,7 +611,7 @@ module Algebra : sig
   val blades : basis_vector list -> basis
   (** [blades vs] is every blade of the basis vectors [vs], by grade and then in
       the order of [vs]. [blades [E 1; E 2]] is
-      [[[]; [E 1]; [E 2]; [E 1; E 2]]], and [n] vectors have [2ⁿ] blades.
+      [[[]; [E 1]; [E 2]; [E 1; E 2]]].
 
       Raises [Invalid_argument] if [vs] holds a vector twice or holds [E 0]. *)
 
@@ -608,17 +628,15 @@ module Algebra : sig
 
   val read : basis -> (float, 'b, 'd) Nx.t -> ('b, 'd) t
   (** [read basis x] is the sum of the blades of [basis], each times the number
-      at its place in [x]'s last axis.
-
-      Raises [Invalid_argument] if [x]'s last axis is not as long as [basis]. *)
+      at its place in [x]'s last axis. *)
 
   val write : basis -> ('b, 'd) t -> (float, 'b, 'd) Nx.t
-  (** [write basis a] is the tensor that [read basis] takes to [a]. Its last
-      axis is as long as [basis], and holds zero for a blade that [a] lacks.
+  (** [write basis a] is the tensor that [read basis] takes to [a]. It holds
+      zero for a blade that [a] lacks.
 
       Raises [Invalid_argument] if [a] has a part on a blade that is not in
-      [basis], and names the blade. Raises [Invalid_argument] if [a] is made of
-      floats alone, which give the result no dtype. *)
+      [basis], and names the blade, or if [a] is made of floats alone, which
+      give the result no dtype. *)
 
   val of_number : ('b, 'd) number -> ('b, 'd) t
   (** [of_number x] is [x] on the blade [[]]. *)
@@ -626,9 +644,10 @@ module Algebra : sig
   val to_number : ('b, 'd) t -> ('b, 'd) number
   (** [to_number a] is the number that {!of_number} takes to [a]. The inner
       product of two elements [u] and [v] of grade 1 is
-      [to_number (grade 0 (u * v))]. For a point and a plane whose normal has
-      length 1, it is the distance from the plane, positive on the side that the
-      normal points to.
+      [to_number (grade 0 (u * v))]. For a point and a plane [p] whose normal
+      has length 1, it is their {!Plane.signed_distance}.
+      {!Sphere.inner_product} gives the opposite, since the element of
+      [Sphere.of_plane p] is [-of_plane p].
 
       Raises [Invalid_argument] if [a] has a part of another grade than 0, or if
       it is made of floats alone. *)
@@ -654,7 +673,10 @@ module Algebra : sig
       tensor that holds one number prints as the number, which is read from its
       device, and any other, a traced one included, as its shape. *)
 
-  (** {1:operations Operations} *)
+  (** {1:operations Operations}
+
+      Inside [Algebra.( … )] these operators hide those on integers, and [read],
+      [write], [grade] and [exp] a program's own. *)
 
   val ( + ) : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
   (** [a + b] is the sum of [a] and [b]. *)
@@ -675,8 +697,8 @@ module Algebra : sig
 
       For two planes whose normals have length 1, the numbers of [wedge p q] are
       those of the line in which they meet, times the sine of their angle. Where
-      the normals are equal, the numbers of the direction are zero, and the
-      other three are the normal times the distance from [p] to [q]. *)
+      the normals are equal, the direction is zero, and the moment is the normal
+      times the distance from [p] to [q]. *)
 
   val reverse : ('b, 'd) t -> ('b, 'd) t
   (** [reverse a] is [a] with the vectors of each blade in the opposite order.
@@ -688,14 +710,15 @@ module Algebra : sig
 
   val sandwich : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
   (** [sandwich m x] is the parts of [m * x * reverse m] of the grades that [x]
-      has.
+      has. For a motion or a plane [m] the others are zero up to rounding, and
+      {!to_line} and its like refuse them.
 
       Where [m] is a motion with [m * reverse m] equal to 1, it is [x] moved.
       Where [m] is a plane whose normal has length 1, its opposite
       [-sandwich m x] is the mirror image of a point, a plane, a line or a
-      sphere [x]. The image of a line runs along the image of its direction. The
-      minus sign keeps that direction, and the inside of a sphere. In both cases
-      the parts of other grades, which are dropped, are zero up to rounding.
+      sphere [x]. Without the minus sign, which {!Algebra} explains, a line and
+      a plane's normal are reversed, and a sphere's inside is its outside. A
+      circle with the image of its normal is [sandwich m x].
 
       Twice an [m] gives four times the result. *)
 
@@ -703,26 +726,20 @@ module Algebra : sig
   (** [exp a] is the exponential [1 + a + a * a / 2 + …] of an [a] whose parts
       are on blades [[E i; E j]] and [[E i; Infinity]].
 
-      For a {e twist} [v], [exp (of_float (-0.5) * v)] is the motion after
-      following [v] for one unit of time. A part of [v] on [[E i; E j]] is an
-      angular velocity, in radians, that turns [E i] towards [E j]. A part on
-      [[E i; Infinity]] is the velocity along [E i] of the point at the origin.
-      The element of a line is the twist that turns about it by one radian. The
-      half is there since {!sandwich} multiplies by the motion twice, and
-      without the minus sign the motion is the inverse.
-
-      The derivatives of [exp] are finite at zero too.
+      The element of [Motion.exp v] is [exp (of_float (-0.5) * of_line v)].
+      {!sandwich} multiplies by it twice, hence the half. Without the minus sign
+      it is the inverse. A part of a twist on [[E i; E j]] turns [E i] towards
+      [E j], and one on [[E i; Infinity]] is a velocity along [E i]. The
+      derivatives of [exp] are finite at zero too.
 
       Raises [Invalid_argument] if [a] has a part on any other blade or on one
-      that holds an [E i] of square -1. Raises [Invalid_argument] if [a] turns
-      in two planes that share no vector, as [[E 1; E 2]] and [[E 3; E 4]] do,
-      which takes four dimensions. Raises [Invalid_argument] if [a] is made of
-      floats alone. {!of_number} takes a constant angle at a dtype. *)
+      that holds an [E i] of square -1, if [a] turns in two planes that share no
+      vector, as [[E 1; E 2]] and [[E 3; E 4]] do, or if [a] is made of floats
+      alone. {!of_number} takes a constant angle at a dtype. *)
 
   (** {1:conversions Conversions}
 
-      [of_k x] is the element of a tensor [x] of kind [k]. It raises
-      [Invalid_argument] if [x]'s last axis has the wrong size.
+      [of_k x] is the element of a tensor [x] of kind [k].
 
       [to_k a] is the tensor of kind [k] whose element is a multiple of [a].
       Where the type fixes a length, as a line's direction, or a point's weight,
@@ -730,15 +747,11 @@ module Algebra : sig
       is zero. It does nothing else for free numbers, so a sum of two lines must
       still go through {!Line.normalize}. It raises [Invalid_argument] if [a]
       has a part on a blade that the kind lacks, or if [a] is made of floats
-      alone.
-
-      For any of these kinds, [sandwich (of_motion m) (of_k x)] is [x] moved by
-      [m]. *)
+      alone. *)
 
   val of_motion : ('b, 'd) motion -> ('b, 'd) t
-  (** [of_motion m] is [m] as a product of planes. That of
-      [Motion.chain [ a; b ]] is [of_motion a * of_motion b], and that of
-      [Motion.exp v] is [exp (of_float (-0.5) * of_line v)]. *)
+  (** [of_motion m] is [m] as a product of planes. The element of
+      [Motion.chain [ a; b ]] is [of_motion a * of_motion b]. *)
 
   val to_motion : ('b, 'd) t -> ('b, 'd) motion
   (** [to_motion a] is [a] over the root of its [a * reverse a]. *)
@@ -758,8 +771,7 @@ module Algebra : sig
       alike. *)
 
   val to_line : ('b, 'd) t -> ('b, 'd) line
-  (** [to_line a] is [a] with a direction of length 1. The line of {!Plane.meet}
-      is [to_line (wedge (of_plane p) (of_plane q))]. *)
+  (** [to_line a] is [a] with a direction of length 1. *)
 
   val of_plane : ('b, 'd) plane -> ('b, 'd) t
   (** [of_plane p] is [n + k Infinity]. *)
@@ -768,53 +780,51 @@ module Algebra : sig
   (** [to_plane a] is [a] with a normal of length 1. *)
 
   val of_sphere : ('b, 'd) sphere -> ('b, 'd) t
-  (** [of_sphere s] is [v + k Infinity + w Origin]. For the sphere
-      [Sphere.of_plane p] it is therefore the opposite of [of_plane p]. *)
+  (** [of_sphere s] is [v + k Infinity + w Origin]. *)
 
   val to_sphere : ('b, 'd) t -> ('b, 'd) sphere
-  (** [to_sphere a] is the numbers of [a], undivided, with their sign. *)
+  (** [to_sphere a] is the numbers of [a], undivided, with their sign. The
+      element of a plane must be negated first, [to_sphere (-of_plane p)].
+      Without the minus sign its outside is the side opposite its normal. *)
 
   val of_circle : ('b, 'd) circle -> ('b, 'd) t
   (** [of_circle c] is the outer product of the plane that holds [c] and a
       sphere that cuts the plane in [c]. *)
 
   val to_circle : ('b, 'd) t -> ('b, 'd) circle
-  (** [to_circle a] is [a] with a plane whose normal has length 1. Near the
-      origin the circle of {!Sphere.meet} is
-      [to_circle (wedge (of_sphere s) (of_sphere t))]. This formula multiplies
-      two positions before it subtracts them, so away from the origin it loses
-      digits that {!Sphere.meet} keeps. *)
+  (** [to_circle a] is [a] with a plane whose normal has length 1. The circle of
+      {!Sphere.meet} is [to_circle (wedge (of_sphere s) (of_sphere t))], a
+      formula that loses digits away from the origin. *)
 
   (** {1:recipes Other products and maps}
 
-      A program writes these from the operations above. [i] is
-      [blade [E 1; E 2; E 3; Infinity; Origin]], whose square is -1. All but the
-      rate of change multiply positions, so they lose digits away from the
-      origin.
+      Below, [i] is [blade [E 1; E 2; E 3; Infinity; Origin]], whose square is
+      -1. All but the rate of change lose digits away from the origin.
 
       - The {e dual} of [a] is [a * -i], and [a * i] undoes it. The circle
         through three points is the dual of their outer product.
       - The {e inner product} of an [a] of grade [r] and a [b] of grade [s],
-        with [r <= s], is [grade (s - r) (a * b)]. That of a point and an object
-        is zero where the point is on the object. That of a plane or a sphere
-        and an object is zero where the two are at a right angle, as a plane and
-        a line along its normal are. Their outer product is zero where a line or
-        a circle lies on the plane or the sphere.
+        with [r <= s], is [grade (s - r) (a * b)]. It is zero where a point [a]
+        is on [b], and where a plane or a sphere [a] is at a right angle to [b],
+        as a plane is to a line along its normal. The outer product is zero
+        where a line or a circle [b] lies on the plane or the sphere.
       - The rate of change of an [x] of grade [k] that moves with the twist [v]
-        is [grade k (x * of_line v)].
+        is [grade k (x * of_line v)]. It must be read with {!write}, since
+        {!to_line} and its like would scale it.
       - A {e scaling} by [s > 0] from the origin is the {!sandwich} by
-        [s + of_float 1. - (s - of_float 1.) * blade [Infinity; Origin]], where
-        [s] is the {!of_number} of the factor. A scaling [d] from another point
-        is [m * d * reverse m], where the motion [m] shifts the origin there.
+        [d = s + of_float 1. - (s - of_float 1.) * blade [Infinity; Origin]],
+        where [s] is the {!of_number} of the factor. From the point to which a
+        motion [m] shifts the origin, it is
+        [sandwich m (sandwich d (sandwich (reverse m) x))].
       - The {e transversion} by the vector [a] inverts a point [x] to
         [x / |x|²], adds [a] and inverts the sum. It is the {!sandwich} by
         [of_float 1. - read [ [E 1]; [E 2]; [E 3] ] a * blade [Origin]]. It
         takes spheres and planes to spheres, and circles and lines to circles.
-        The point [-a / |a|²] goes to infinity. What goes through it has a plane
-        or a line for image, and {!to_circle} is not finite on a line.
+        What goes through [-a / |a|²] has a plane or a line for image, where
+        {!to_circle} is not finite or, by rounding, any large circle.
       - The {e point pair} of two points [p] and [q] is their outer product [a].
-        The outer product of [a] and a point is zero where the point is [p] or
-        [q]. With [e] the vector [grade 1 (blade [Infinity] * a)] and [h] the
+        Its outer product with a point is zero where the point is [p] or [q].
+        With [e] the vector [grade 1 (blade [Infinity] * a)] and [h] the
         {!of_number} of the root of [to_number (grade 0 (a * a))], [p] is
         [to_point (grade 1 ((a - h) * e))] and [q] is
         [to_point (grade 1 ((a + h) * e))]. *)

@@ -7,6 +7,8 @@ open Windtrap
 open Hvel
 open Space
 
+let o = (0., 0., 0.)
+
 let suite =
   [
     test "make holds the angular velocity first" (fun () ->
@@ -52,6 +54,16 @@ let suite =
         same 1e-11
           (Motion.chain [ m; Motion.exp v; Motion.inverse m ])
           (Motion.exp (Twist.move m v)));
+    test "a weight in a tool, and its torque at the base" (fun () ->
+        (* The tool is level, 0.8 ahead of the base and 0.3 over it, so that its
+           x axis points down. *)
+        let down = { axis = (0., 1., 0.); angle = Float.pi /. 2.; shift = o } in
+        let m = motion { down with shift = (0.8, 0., 0.3) } in
+        let force = tensor [ 10.; 0.; 0. ] and torque = of_v o in
+        let moved = Twist.move m (Twist.make ~angular:force ~linear:torque) in
+        check 1e-14 [| 0.; 0.; -10. |] (Twist.angular moved);
+        (* (0.8, 0, 0.3) × (0, 0, -10). *)
+        check 1e-14 [| 0.; 8.; 0. |] (Twist.linear moved));
     prop "a force and its torque move as a twist"
       (Gen.quad rigid (Gen.pair place place) place place)
       (fun (m, (p, q), f, g) ->

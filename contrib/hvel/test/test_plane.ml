@@ -141,6 +141,17 @@ let plane_and_sphere =
         let under = plane (0., 0., 3.) (0., 0., -1.) in
         let ~circle:c, ~hit:_ = Plane.meet_sphere under ball in
         check 1e-14 [| 0.; 0.; -1. |] (Circle.normal c));
+    test "a negative multiple of the sphere turns the normal around" (fun () ->
+        let ball = sphere (1., 2., 0.) 5. in
+        let normal factor =
+          let p = plane (0., 0., 3.) z in
+          let ~circle, ~hit = Plane.meet_sphere p (Nx.mul_s ball factor) in
+          is_hit true hit;
+          check 1e-14 [| 4. |] (Circle.radius circle);
+          Circle.normal circle
+        in
+        check 1e-14 [| 0.; 0.; 1. |] (normal 3.);
+        check 1e-14 [| 0.; 0.; -1. |] (normal (-1.)));
     prop "it is the circle under the center"
       (Gen.quad place direction place size) (fun (p, n, c, r) ->
         let n = unit n in

@@ -383,6 +383,25 @@ let normalizing =
         at_most float_exact ~than:1e-14 (gap (Motion.normalize raw)));
     test "it is NaN where the first four numbers are zero" (fun () ->
         nan_all (Motion.normalize (tensor [ 0.; 0.; 0.; 0.; 1.; 2.; 3.; 4. ])));
+    test "a last layer of zeros, with 1 added, starts at the identity"
+      (fun () ->
+        let input = tensor [ 0.3; -1.2; 0.8 ] in
+        let one = tensor [ 1.; 0.; 0.; 0.; 0.; 0.; 0.; 0. ] in
+        let pose weights =
+          Motion.normalize (Nx.add (Nx.matmul weights input) one)
+        in
+        let zeros = Nx.zeros f64 [| 8; 3 |] in
+        check 0. [| 1.; 0.; 0.; 0.; 0.; 0.; 0.; 0. |] (pose zeros);
+        (* It learns to shift and turn the point (1, 0, 0) to (0, 2, 0). *)
+        let loss weights =
+          let p = Point.move (pose weights) (tensor [ 1.; 0.; 0. ]) in
+          Nx.square (Point.distance p (tensor [ 0.; 2.; 0. ]))
+        in
+        let gradient = Rune.grad' loss zeros in
+        finite "gradient" gradient;
+        less float_exact
+          ~than:(Nx.item [] (loss zeros))
+          (Nx.item [] (loss (Nx.mul_s gradient (-0.01)))));
   ]
 
 (* Reading *)

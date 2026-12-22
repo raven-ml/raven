@@ -631,6 +631,32 @@ let mirrors =
         equal ~msg:"a plane" (near 1e-12)
           (floats (through (reflect (n, 0.) m) a'))
           (floats (image plane (A.read plane (through m a)))));
+    test "without the minus sign" (fun () ->
+        let open Hvel in
+        (* In the floor, the point (1, 0, 2) goes to (1, 0, -2). *)
+        let floor = A.of_plane (vec [ 0.; 0.; 1.; 0. ]) in
+        let p = (1., 0., 2.) and p' = (1., 0., -2.) in
+        let up = (0., 0., 1.) and down = (0., 0., -1.) in
+        let slanted = (1., 0., 1.) and slanted' = (1., 0., -1.) in
+        let bare x = A.sandwich floor x in
+        let opposite n = Space.(-1. *: n) in
+        Space.same ~msg:"a line is reversed" 1e-15
+          (Space.line p' (opposite slanted'))
+          (A.to_line (bare (A.of_line (Space.line p slanted))));
+        Space.same ~msg:"a plane's normal is" 1e-15
+          (Space.plane p' (opposite slanted'))
+          (A.to_plane (bare (A.of_plane (Space.plane p slanted))));
+        let ball = A.to_sphere (bare (A.of_sphere (Space.sphere p 1.))) in
+        Space.check ~msg:"a sphere's inside is its outside" 1e-15 [| 1. |]
+          (Sphere.signed_distance ball (Space.of_v p'));
+        Space.same ~msg:"a circle has the image of its normal" 1e-15
+          (Space.circle p' down 1.)
+          (A.to_circle (bare (A.of_circle (Space.circle p up 1.)))));
+    test "to_line refuses the whole product" (fun () ->
+        let p = A.of_plane (vec [ 0.; 0.; 1.; 2. ]) in
+        let l = A.of_line (vec [ 1.; 0.; 0.; 0.; 0.; 0. ]) in
+        raises_match (Exn.invalid_arg ~sub:"the basis lacks") (fun () ->
+            ignore A.(to_line (-(p * l * p)))));
     cases "a mirrored line runs along the image of its direction"
       ~id:(fun (name, _, _, _) -> name)
       [
@@ -938,6 +964,17 @@ let conversions =
         element ~msg:"a plane among the spheres" 0.
           A.(-of_plane (Space.plane p n))
           (A.of_sphere (Sphere.of_plane (Space.plane p n))));
+    test "a plane as a sphere, by to_sphere and by to_number" (fun () ->
+        let p = Space.plane (0., 0., 1.) (0., 0., 1.) in
+        let x = vec [ 5.; 6.; 3. ] in
+        let distance a = Sphere.signed_distance (A.to_sphere a) x in
+        Space.same 0. (Sphere.of_plane p) (A.to_sphere A.(-of_plane p));
+        Space.check 0. [| 2. |] (distance A.(-of_plane p));
+        Space.check 0. [| -2. |] (distance (A.of_plane p));
+        Space.check 0. [| 2. |]
+          A.(to_number (grade 0 (of_point x * of_plane p)));
+        Space.check 0. [| -2. |]
+          (Sphere.inner_product (Sphere.of_point x) (Sphere.of_plane p)));
     test "a line and a circle are products of two" (fun () ->
         element 0.
           (one line (Space.line_numbers p n))
@@ -1027,6 +1064,11 @@ let inner a b = A.to_number (A.grade 0 A.(a * b))
 let scaling s =
   let s = A.of_number s in
   A.(s + of_float 1. - ((s - of_float 1.) * blade [ Infinity; Origin ]))
+
+(* Scaled by [d] from the point [o]. *)
+let scaled_from o d x =
+  let m = A.of_motion (Hvel.Motion.of_translation o) in
+  A.(sandwich m (sandwich d (sandwich (reverse m) x)))
 
 let transversion a = A.(of_float 1. - (read axes a * blade [ Origin ]))
 
@@ -1180,23 +1222,34 @@ let recipes =
         Space.check 1e-15 [| 0.; 0.; 1.; 10. |]
           (A.to_plane (scaled (A.of_plane (vec [ 0.; 0.; 1.; 5. ]))));
         (* From (1, 1, 1), which stays. *)
-        let m = A.of_motion (Motion.of_translation (vec [ 1.; 1.; 1. ])) in
-        let about = A.(m * double * reverse m) in
-        let at x = A.to_point (A.sandwich about (A.of_point (vec x))) in
+        let from = scaled_from (vec [ 1.; 1.; 1. ]) double in
+        let at x = A.to_point (from (A.of_point (vec x))) in
         Space.check 1e-15 [| 1.; 1.; 1. |] (at [ 1.; 1.; 1. ]);
         Space.check 1e-15 [| 3.; 1.; -1. |] (at [ 2.; 1.; 0. ]));
-    prop "a scaling multiplies positions, moments and radii"
-      Gen.(quad (float_range 0.2 5.) near_origin Space.direction Space.size)
-      (fun (s, p, n, r) ->
+    prop "a scaling from any point, of each kind"
+      Gen.(
+        quad (float_range 0.2 5.)
+          (pair near_origin near_origin)
+          Space.direction Space.size)
+      (fun (s, (o, p), n, r) ->
         let d = scaling (Space.scalar s) in
-        let q = Space.(s *: p) in
-        Space.same 1e-11 (Space.of_v q)
-          (A.to_point (A.sandwich d (A.of_point (Space.of_v p))));
-        Space.same 1e-11 (Space.line q n)
-          (A.to_line (A.sandwich d (A.of_line (Space.line p n))));
-        Space.same 1e-10
+        let scaled x = scaled_from (Space.of_v o) d x in
+        let q = Space.(o +: (s *: (p -: o))) in
+        Space.same ~msg:"a line" 1e-10 (Space.line q n)
+          (A.to_line (scaled (A.of_line (Space.line p n))));
+        Space.same ~msg:"a point" 1e-10 (Space.of_v q)
+          (A.to_point (scaled (A.of_point (Space.of_v p))));
+        Space.same ~msg:"a plane" 1e-10 (Space.plane q n)
+          (A.to_plane (scaled (A.of_plane (Space.plane p n))));
+        Space.same ~msg:"a circle" 1e-9
           (Space.circle q n (s *. r))
-          (A.to_circle (A.sandwich d (A.of_circle (Space.circle p n r)))));
+          (A.to_circle (scaled (A.of_circle (Space.circle p n r))));
+        let ball = A.to_sphere (scaled (A.of_sphere (Space.sphere p r))) in
+        Space.same ~msg:"a sphere's center" 1e-10 (Space.of_v q)
+          (Sphere.center ball);
+        Space.check ~msg:"a sphere's radius and inside" 1e-9
+          [| -.(s *. r) |]
+          (Sphere.signed_distance ball (Space.of_v q)));
     test "a transversion" (fun () ->
         let along = transversion (vec [ 1.; 0.; 0. ]) in
         let at x = A.to_point (A.sandwich along (A.of_point (vec x))) in
@@ -1215,6 +1268,17 @@ let recipes =
         let unit_sphere = A.of_sphere (Space.sphere (0., 0., 0.) 1.) in
         let image = A.to_sphere (A.sandwich along unit_sphere) in
         Space.check 1e-15 [| 0. |] (Nx.slice [ Nx.I 4 ] image));
+    test "a transversion of circles through its pole" (fun () ->
+        (* Both go through (-1, 0, 0), and their images are lines. *)
+        let along = transversion (vec [ 1.; 0.; 0. ]) in
+        let radius center r =
+          let c = Space.circle center (0., 0., 1.) r in
+          let image = A.to_circle (A.sandwich along (A.of_circle c)) in
+          Float.abs (Nx.item [] (Circle.radius image))
+        in
+        let large r = Float.is_nan r || r > 1e6 in
+        equal bool true (large (radius (0., 0., 0.) 1.));
+        equal bool true (large (radius (0.3, 0.1, 0.) (Float.sqrt 1.7))));
     prop "a transversion inverts, adds and inverts"
       (Gen.quad near_origin near_origin Space.direction Space.size)
       (fun (a, x, n, r) ->
