@@ -48,16 +48,16 @@
      member is complete and every byte of it written (only with [last]),
      LZ_NEED_INPUT when it has consumed all of [src] and holds nothing it
      can write yet, LZ_NEED_OUTPUT when [dst] is full.
-   - A kernel reports its work through [lz_did] (below), and the stubs may
-     release the runtime lock inside any report, taking it back once the
-     kernel returns. So a kernel touches nothing on the OCaml heap and
-     never calls into the runtime: it reads and writes [src] and [dst],
-     whose bytes the collector never moves, its state, which lives
-     outside the heap, and its own stack. It allocates only through
-     [lz_alloc], which is safe without the lock, and reports a refused
-     allocation as LZ_ERROR with LZ_NOMEM, which the stub raises as
-     Out_of_memory. The whole-buffer decode path allocates nothing: its
-     state lives on the stub's C stack.
+   - A kernel reports its work through [lz_did], [lz_report] or [lz_ahead]
+     (below), and the stubs may release the runtime lock inside any
+     report, taking it back once the kernel returns. So a kernel touches
+     nothing on the OCaml heap and never calls into the runtime: it reads
+     and writes [src] and [dst], whose bytes the collector never moves,
+     its state, which lives outside the heap, and its own stack. It
+     allocates only through [lz_alloc], which is safe without the lock,
+     and reports a refused allocation as LZ_ERROR with LZ_NOMEM, which the
+     stub raises as Out_of_memory. The whole-buffer decode path allocates
+     nothing: its state lives on the stub's C stack.
 
    Work
 
@@ -72,10 +72,10 @@
      report each), before each LZ4 frame after its call's first, and each
      time its fast loop has written LZ_WORK_SPAN bytes since (LZW and
      LZF: taken and written, since a run of LZW's ClearCodes writes
-     nothing). Before it
-     copies a literal run, a match or a stored block of LZ_WORK_SPAN
-     bytes or more, an LZ4 or Snappy decoder also reports them and calls
-     [lz_ahead] with the copy's work, so that it releases before a copy
+     nothing). Snappy reports through [lz_report], by where the decoder
+     stands. Before it copies a literal run, a match or a stored block of
+     LZ_WORK_SPAN bytes or more, an LZ4 or Snappy decoder reports with the
+     copy's work, as [lz_ahead] does, so that it releases before a copy
      that brings its work to the threshold; the copy counts at its next
      report;
    - an encoder counts the input it compresses, and reports it before it
@@ -156,12 +156,6 @@ static inline void lz_did(struct lz_work *w, size_t n) {
   if (w->done >= w->limit) w->reach(w);
 }
 
-/* [lz_ahead w n], before [n] bytes of work that a later report counts,
-   reaches the limit now if they would. */
-static inline void lz_ahead(struct lz_work *w, size_t n) {
-  if (w->done + n >= w->limit) w->reach(w);
-}
-
 /* [work] is never NULL. */
 struct lz_io {
   const uint8_t *src;
@@ -174,6 +168,33 @@ struct lz_io {
   size_t need;
   struct lz_work *work;
 };
+
+/* [lz_report io in out] reports the work of a decoder without a state:
+   [io]'s input before [in] taken, its output before [out] written. */
+static inline void lz_report(const struct lz_io *io, const uint8_t *in,
+                             const uint8_t *out) {
+  struct lz_work *w = io->work;
+  w->done = (size_t)(in - io->src) + (size_t)(out - io->dst);
+  if (w->done >= w->limit) w->reach(w);
+}
+
+/* [lz_ahead io in out n] is [lz_report io in out] before [n] bytes of
+   work that the next report counts: it reaches the limit now if they
+   would. */
+static inline void lz_ahead(const struct lz_io *io, const uint8_t *in,
+                            const uint8_t *out, size_t n) {
+  lz_report(io, in, out);
+  struct lz_work *w = io->work;
+  if (w->done + n >= w->limit) w->reach(w);
+}
+
+/* [lz_span out end slack] is where the output of a fast loop that begins
+   at [out] ends, [end] at the furthest, for the loop to have written
+   LZ_WORK_SPAN bytes once it stops [slack] bytes before it. */
+static inline uint8_t *lz_span(uint8_t *out, uint8_t *end, size_t slack) {
+  size_t n = LZ_WORK_SPAN + slack;
+  return (size_t)(end - out) > n ? out + n : end;
+}
 
 enum lz_status {
   LZ_DONE,

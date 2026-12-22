@@ -99,7 +99,8 @@ struct block {
 };
 
 /* The call's work (lz.h), and the input taken and output written when it
-   was last reported. */
+   was last reported. LZ4 keeps them, where [lz_report] needs neither:
+   with it, clang's build of the fast loop takes 6 % more time on text. */
 struct told {
   struct lz_work *work;
   const uint8_t *in;
@@ -119,7 +120,7 @@ static void tell(struct told *t, const uint8_t *ip, uint8_t *op) {
 static void tell_ahead(struct told *t, const uint8_t *ip, uint8_t *op,
                        size_t n) {
   tell(t, ip, op);
-  lz_ahead(t->work, n);
+  if (t->work->done + n >= t->work->limit) t->work->reach(t->work);
 }
 
 /* Copies the match of [len] bytes at [off] back, writing up to 31 bytes
@@ -299,9 +300,7 @@ static enum outcome block_decode(struct block *b) {
      span it leaves short has a sequence for the exact loop. */
   struct cursor c = {b->src, b->op, 0};
   for (;;) {
-    uint8_t *span = (size_t)(b->oend - c.op) > LZ_WORK_SPAN + OUT_SLACK
-                        ? c.op + LZ_WORK_SPAN + OUT_SLACK
-                        : b->oend;
+    uint8_t *span = lz_span(c.op, b->oend, OUT_SLACK);
     if (fast_sequences(b, &c, span) == MALFORMED) return MALFORMED;
     if (span == b->oend || span - c.op >= OUT_SLACK) break;
     tell(b->told, c.ip, c.op);

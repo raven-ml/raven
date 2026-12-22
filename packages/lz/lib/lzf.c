@@ -39,7 +39,10 @@ enum lz_status lz_lzf_decode(struct lz_io *io, struct lz_error *err) {
 
   size_t ip = 0, op = 0;
 
-  /* The input and output when work was last reported (lz.h). */
+  /* The input and output when work was last reported (lz.h). This loop
+     keeps them, and copies a near match byte by byte (below), because it
+     is faster so on short elements: with [lz_report] text took 7 % more
+     time, and with copy.h's [lz_repeat] near matches took 24 % more. */
   size_t in_told = 0, out_told = 0;
 
   while (ip < len) {

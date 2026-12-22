@@ -131,31 +131,15 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
 
   uint8_t *dst = io->dst, *op = dst, *op_end = dst + n;
 
-  /* The input and output when work was last reported (lz.h). The fast
-     loop stops LZ_WORK_SPAN of output past it, before [span], to report
-     again. It runs while [ip] is before [ip_fast] and [op] before
-     [op_fast], which leave it IN_SLACK bytes of input and OUT_SLACK of
-     output. */
-  const uint8_t *in_told = src;
+  /* The fast loop runs in spans, each reported (lz.h): while [ip] is
+     before [ip_fast] and [op] before [op_fast], which leave it IN_SLACK
+     bytes of input and OUT_SLACK of its span's output. */
   const uint8_t *ip_fast =
       io->src_len >= IN_SLACK ? ip_end - IN_SLACK + 1 : src;
-  uint8_t *out_told = dst, *span, *op_fast;
-#define SPAN()                                                               \
-  (span = (size_t)(op_end - out_told) > LZ_WORK_SPAN + OUT_SLACK             \
-              ? out_told + LZ_WORK_SPAN + OUT_SLACK                          \
-              : op_end,                                                      \
-   op_fast = span - dst >= OUT_SLACK ? span - OUT_SLACK + 1 : dst)
-#define TELL(ip_, op_)                                                       \
-  do {                                                                       \
-    lz_did(io->work, (size_t)((ip_) - in_told) + (size_t)((op_) - out_told)); \
-    in_told = (ip_);                                                         \
-    out_told = (op_);                                                        \
-    SPAN();                                                                  \
-  } while (0)
-
-  SPAN();
+  uint8_t *span = lz_span(op, op_end, OUT_SLACK);
   for (;;) {
     /* Elements with the slack around them, bounds unchecked. */
+    uint8_t *op_fast = span - dst >= OUT_SLACK ? span - OUT_SLACK + 1 : dst;
     while (ip < ip_fast && op < op_fast) {
       /* [ip] advances by the tag's bits, not through [tags]: the chain from
          one tag to the next, its load then the advance, sets the loop's
@@ -182,7 +166,8 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
       op += len;
     }
     if (span - op < OUT_SLACK && span != op_end) {
-      TELL(ip, op);
+      lz_report(io, ip, op);
+      span = lz_span(op, op_end, OUT_SLACK);
       continue;
     }
     if (ip == ip_end) break;
@@ -218,10 +203,7 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
       if (len == 0) len = (size_t)trailer + 1;
       if (len > (size_t)(ip_end - ip))
         return lz_truncated(err, io);
-      if (len >= LZ_WORK_SPAN) {
-        TELL(ip, op);
-        lz_ahead(io->work, 2 * len);
-      }
+      if (len >= LZ_WORK_SPAN) lz_ahead(io, ip, op, 2 * len);
       memcpy(op, ip, len);
       ip += len;
       op += len;
@@ -239,8 +221,6 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
   io->consumed = io->src_len;
   io->produced = n;
   return LZ_DONE;
-#undef TELL
-#undef SPAN
 }
 
 /* Encoding */
