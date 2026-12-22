@@ -639,21 +639,24 @@ let tensor_core_lanes =
 (* Generated kernels: global and local loops, each a size from [sizes] and an
    identity of its own, around one to three stores, each into a buffer of its
    own, at an index of the loops it uses, in mixed radix, of the value the index
-   plus one. A store that uses not every loop is masked. *)
+   plus one. A store that uses not every loop is masked. In place, the first
+   store writes what its cell holds, and each other that uses its loops adds it:
+   they read that cell where the first is masked. *)
 type store = bool list
 
 type launch_kernel = {
   loops : (Ops.Axis_type.t * int) list;
   stores : store list;
+  in_place : bool;
 }
 
-let pp_launch_kernel ppf { loops; stores } =
+let pp_launch_kernel ppf { loops; stores; in_place } =
   let pp_list pp =
     Format.pp_print_list
       ~pp_sep:(fun ppf () -> Format.pp_print_string ppf " ")
       pp
   in
-  Format.fprintf ppf "loops [%a], stores using [%a]"
+  Format.fprintf ppf "loops [%a], stores using [%a]%s"
     (pp_list (fun ppf (t, n) ->
          Format.fprintf ppf "%s%d" (Ops.Axis_type.letter t) n))
     loops
@@ -661,6 +664,7 @@ let pp_launch_kernel ppf { loops; stores } =
          Format.pp_print_string ppf
            (String.concat "" (List.map (fun b -> if b then "1" else "0") used))))
     stores
+    (if in_place then ", in place" else "")
 
 let launch_kernels =
   let open Gen in
@@ -684,8 +688,8 @@ let launch_kernels =
     list ~size:(int_range 1 3)
       (list ~size:(constant k)
          (frequency [ (3, constant true); (1, constant false) ]))
-  in
-  { loops; stores }
+  and+ in_place = bool in
+  { loops; stores; in_place }
 
 let bounds =
   Gen.with_pp
@@ -694,11 +698,11 @@ let bounds =
        Format.pp_print_int)
     Gen.(list ~size:(constant 3) (of_list [ 2; 4; 8; 16; 32 ]))
 
-let kernel_of { loops; stores } =
+let kernel_of { loops; stores; in_place } =
   let ranges =
     List.mapi (fun axis (t, n) -> range ~axis_type:t (Int n) axis) loops
   in
-  let store slot used =
+  let cell slot used =
     let picked =
       List.filter_map
         (fun (r, u) -> if u then Some r else None)
@@ -715,10 +719,27 @@ let kernel_of { loops; stores } =
         1 picked
     in
     let out = Shape.param ~shape:[ Int size ] slot Int32 in
-    Ops.store (Ops.index out [ index ]) (Ops.cast Ops.O.(index + int 1) Int32)
+    (Ops.index out [ index ], Ops.cast Ops.O.(index + int 1) Int32)
+  in
+  let cells = List.mapi cell stores in
+  let held = Ops.load (fst (List.hd cells)) [] in
+  let uses_first used =
+    List.for_all2 (fun first own -> own || not first) (List.hd stores) used
+  in
+  let store slot (at, value) =
+    let value =
+      if not in_place then value
+      else if slot = 0 then held
+      else if uses_first (List.nth stores slot) then Ops.add value held
+      else value
+    in
+    Ops.store at value
   in
   Ops.sink ~kernel:(Ops.kernel_info ())
-    [ Ops.end_ (Ops.group (List.mapi store stores)) ranges ]
+    [ Ops.end_ (Ops.group (List.mapi store cells)) ranges ]
+
+(* What the first store's buffer holds. *)
+let held_before = [ (0, Array.init 512 (fun k -> i (3 * k))) ]
 
 let compare_write (s0, i0, v0) (s1, i1, v1) =
   match Int.compare s0 s1 with
@@ -734,7 +755,7 @@ let launched_writes grouped =
   let launched = List.hd (to_special [ grouped ]) in
   let indices = specials [ launched ] in
   let rec each vars = function
-    | [] -> Interpreter.writes ~vars launched
+    | [] -> Interpreter.writes ~vars ~buffers:held_before launched
     | (name, size) :: rest ->
         List.concat_map
           (fun v -> each ((name, i v) :: vars) rest)
@@ -757,19 +778,31 @@ let keeps_writes (k, global_max, local_max) =
       grouped
   in
   cover "refuses" (grouped = None);
-  cover "a store is masked" (List.exists (List.mem false) k.stores);
+  let masked = List.exists (List.mem false) k.stores in
+  cover "a store is masked" masked;
+  cover "a masked store in place"
+    (List.mem false (List.hd k.stores) && k.in_place);
   cover "merges" (Option.fold ~none:false ~some:(fun n -> n < loops) axes);
   cover "splits" (Option.fold ~none:false ~some:(fun n -> n > loops) axes);
   Option.iter
-    (fun g -> equal (list write) (Interpreter.writes sink) (launched_writes g))
+    (fun g ->
+      equal (list write)
+        (Interpreter.writes ~buffers:held_before sink)
+        (launched_writes g))
     grouped
+
+(* The threads of each workgroup read the cell that its first one writes. *)
+let shared_cell =
+  let loops = [ (Ops.Axis_type.Global, 2); (Local, 2) ] in
+  let stores = [ [ true; false ]; [ true; true ] ] in
+  ({ loops; stores; in_place = true }, [ 2; 2; 2 ], [ 2; 2; 2 ])
 
 let group_gpudims =
   group "group_gpudims"
     [
       group "groups each kernel's loops as its golden states"
         group_gpudims_graphs;
-      prop ~count:200
+      prop ~count:200 ~examples:[ shared_cell ]
         "writes what the kernel writes, each element once for each point of \
          the indices its store uses"
         Gen.(triple (with_pp pp_launch_kernel launch_kernels) bounds bounds)

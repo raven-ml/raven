@@ -207,11 +207,12 @@ let global_bounds (r : Renderer.t) threads =
       let global_max = if r.global_max = [] then prod_max else r.global_max in
       mins global_max prod_max (threads @ [ 1; 1; 1 ])
 
-(* The index of [store] and that index masked to the points where each of [axes]
+(* [store] and the same with its index masked to the points where each of [axes]
    it does not read, validity included, is 0, if [store] writes global memory
-   and misses one. A store that no range holds then runs once, and one that a
-   range holds writes one cell from each of its points: a repeat would read
-   another's write, as [n[0] = n[0] + 1] beside a store over workgroups does. *)
+   and misses one. A load through that index stays whole: every point reads it.
+   A store that no range holds then runs once, and one that a range holds writes
+   one cell from each of its points: a repeat would read another's write, as
+   [n[0] = n[0] + 1] beside a store over workgroups does. *)
 let mask_store axes store =
   let idx = nth store 0 in
   match src idx with
@@ -221,7 +222,8 @@ let mask_store axes store =
       | [], _ -> None
       | m :: ms, [ i ] ->
           let mask = uprod (is_zero m) (List.map is_zero ms) in
-          Some (idx, replace idx ~src:[ buf; valid i mask ])
+          let masked = replace idx ~src:[ buf; valid i mask ] in
+          Some (store, with_first store masked)
       | _ :: _, _ ->
           invalid_arg
             "a global store that misses a launch index must have exactly one \

@@ -7487,8 +7487,10 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
 - **Differs:** a store to global memory whose index, its validity included,
   does not use a workgroup index is masked to the workgroups whose unused
   indices are 0, as it is to such threads. tinygrad runs it in every
-  workgroup.
-- **Reason:** (e): `n[0] = n[0] + 1`, which no range holds, beside `out[i] =
+  workgroup. The store alone is masked: a load through the same index, which
+  tinygrad masks with it, reads its element in every thread.
+- **Reason:** (e): where threads share a reduction that reads the element its
+  store writes, all but the first read 0 for it. And `n[0] = n[0] + 1`, which no range holds, beside `out[i] =
   a[i] + 1` over 2^20 `i` on CUDA, runs in each of the 8192 workgroups the
   heuristic makes, and a workgroup that starts after another's write reads
   it: `n` counts 10 to 13 for 1. A store to global memory whose index does
@@ -7500,7 +7502,9 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   whose folded index is bound to a loop runs once a step`, its storage read
   through an `After` of the loop (D280), `› a store valid at one point
   runs there` (they skip without a GPU). The Gpudims suite:
-  `group_gpudims_masks_a_store_by_its_missing_global.tolk`.
+  `group_gpudims_masks_a_store_by_its_missing_global.tolk`, and for loads
+  `writes what the kernel writes, each element once for each point of the
+  indices its store uses`.
 
 ## D325. Withdrawn
 

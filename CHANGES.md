@@ -236,6 +236,9 @@ covers files.
 
 ### Tolk (new)
 
+- On a GPU, a kernel whose threads share a reduction that also reads the element
+  it writes gives the reduction's value: all but one thread of a workgroup read
+  0 for that element.
 - On CUDA, the first call of a compiled `Nx.Rng.dirichlet` over rows of up to 16
   elements takes about 3 s where it took 24 to 51, and a later one 42 µs over
   `[| 4096; 16 |]` against 138: its draws are stored before their rows are
