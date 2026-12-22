@@ -10365,6 +10365,29 @@ let splits_rows_of_lines () =
   equal int 56 (split_of_transpose 56);
   equal int 64 (split_of_transpose 8)
 
+(* [out[r, c] = a[r] * b[c]] as bytes, over 56 rows of 2048: both loops fill a
+   host, and the 64 trips along a row store vectors of 32 bytes each, which give
+   16 blocks of whole lines where the rows give 56. *)
+let splits_rows_of_vectors () =
+  let r = Ops.range ~axis_type:Weak (Int 56) [ 0 ]
+  and c = Ops.range ~axis_type:Weak (Int 2048) [ 1 ] in
+  let value =
+    Ops.mul
+      (Ops.index (float_param 56 1) [ r ])
+      (Ops.index (float_param 2048 2) [ c ])
+  in
+  let out = Shape.param ~shape:[ Int (56 * 2048) ] 0 Uint8 in
+  let at = Ops.O.((r * Ops.int 2048) + c) in
+  let prg =
+    in_blocks
+      [
+        Ops.end_
+          (Ops.store (Ops.index out [ at ]) (Ops.cast value Uint8))
+          [ r; c ];
+      ]
+  in
+  equal (option sint) (Some (Int 56)) (split_of prg)
+
 (* A kernel whose buffers take the slots 0 and 2, and which reads a variable:
    the block's bounds take the first two slots past the buffers', and the
    variable the first past theirs, so that a launch finds each by its slot. *)
@@ -10562,6 +10585,8 @@ let blocks =
       test "of loops each store's address reads that fill a host, the one of \
             most blocks of whole lines splits"
         splits_rows_of_lines;
+      test "a loop of vector stores counts the bytes they move at a trip"
+        splits_rows_of_vectors;
       test "stores of separate loops split none" leaves_separate_loops;
       test "a store of no loop splits none" leaves_a_store_of_no_loop;
       test "a reduction's loop is never split" leaves_a_reduction;

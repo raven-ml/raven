@@ -37,8 +37,9 @@ let pm_keep_loads =
 
 (* The bytes by which the address of the store [st] moves at a trip of [r], the
    ranges [rs] other than [r] at 0: its offset at [r] = 1 less its offset at [r]
-   = 0, simplified. [None] for a store through a shrink, or where the difference
-   is no constant, as an offset read from memory makes it.
+   = 0, simplified. A store of a vector writes through a shrink of the buffer
+   from that offset. [None] where the difference is no constant, as an offset
+   read from memory makes it.
 
    Loads stay whole. One may be ordered after a loop that runs no trip at [r] =
    1, as the whole vectors do where only a rest is left, and whose accesses at
@@ -48,7 +49,7 @@ let step rs r st =
   let at = nth st 0 in
   let at = if is Op.Cast at then nth at 0 else at in
   match (op at, src at) with
-  | Op.Index, buf :: offset :: _ -> (
+  | (Op.Index | Op.Shrink), buf :: offset :: _ -> (
       let offset_at v =
         let value x = int ~dtype:(dtype x) (if x == r then v else 0) in
         substitute ~extra_pm:pm_keep_loads ~calls:Skip ~pass:Fixed_point offset
@@ -58,7 +59,7 @@ let step rs r st =
       if Nodes.mem r (ranges next) then None
       else
         match ssimplify (alu next Op.Sub [ offset_at 0 ]) with
-        | Int d -> Some (abs d * Dtype.itemsize (dtype (buf_uop buf)))
+        | Int d -> Some (abs d * Dtype.itemsize (dtype buf))
         | Sym _ -> None)
   | _ -> None
 

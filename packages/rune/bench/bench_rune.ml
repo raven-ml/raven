@@ -864,6 +864,9 @@ let jit_rows () =
   let long_rows = between f64 53 (-1.) 1. [| 100; 50500 |] in
   let short_rows = between f32 57 (-1.) 1. [| 4096; 32 |] in
   let tailed_rows = between f32 57 (-1.) 1. [| 4096; 31 |] in
+  let wide_rows = between f32 65 (-1.) 1. [| 128; 4096 |]
+  and row_offsets = between f32 66 (-1.) 1. [| 128; 1 |]
+  and row_scales = between f32 67 0.5 2. [| 128; 1 |] in
   let wide = between f64 50 0. 1. [| 1_000_000 |] in
   let kv_cache = between f32 58 (-1.) 1. [| 4096; 128 |]
   and kv_row = between f32 59 (-1.) 1. [| 1; 128 |] in
@@ -1380,6 +1383,16 @@ let jit_rows () =
     warm "cumsum-float32-4096x31"
       (fun () -> Rune.jit' (fun x -> Nx.cumsum ~axis:1 x))
       (fun f -> synced (f tailed_rows));
+    (* 128 rows of 4096 numbers, each row with its own offset and scale,
+       squashed to bytes. A vector of bytes is a part of a cache line: cores
+       that shared a row out would share its lines, where cores that each take
+       rows share none. *)
+    warm "squashed-rows-uint8-128x4096"
+      (fun () ->
+        Rune.jit' (fun x ->
+            let y = Nx.tanh (Nx.mul (Nx.sub x row_offsets) row_scales) in
+            Nx.cast Nx.uint8 (Nx.mul_s (Nx.add_s y 1.) 127.)))
+      (fun f -> synced (f wide_rows));
     (* Powers of bases in [[0.01, 30)] to exponents in [[-3, 3)]. *)
     warm "pow-float32-64K"
       (fun () -> Rune.jit (pair_fn ()) Nx.pow)

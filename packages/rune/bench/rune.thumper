@@ -34,6 +34,7 @@
 # pending: wall_time of Jit/cat-unequal-64-sines, to record on a quiet machine
 # pending: wall_time of Jit/concatenate-16-column-slices-64x64, to record on a quiet machine
 # pending: alloc_words and wall_time of Jit/cumsum-float32-4096x31, to record on a quiet machine
+# pending: alloc_words and wall_time of Jit/squashed-rows-uint8-128x4096, to record on a quiet machine
 # pending: wall_time of Cuda/cumsum-float32-4096x31, to record on a quiet machine
 # pending: wall_time of Jit/cumsum-float32-4096x32, to record on a quiet machine
 # pending: wall_time of Jit/cumsum-float64-100x50500, to record on a quiet machine
