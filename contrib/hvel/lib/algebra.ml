@@ -5,12 +5,12 @@
 
 let invalid_argf fmt = Format.kasprintf invalid_arg fmt
 
-(* Generators *)
+(* Basis vectors *)
 
-type generator = E of int | Infinity | Origin
-type basis = generator list list
+type basis_vector = E of int | Infinity | Origin
+type basis = basis_vector list list
 
-(* The inner product of two generators, the one statement of the metric. *)
+(* The inner product of two basis vectors, the one statement of the metric. *)
 let dot u v =
   match (u, v) with
   | E i, E j when i = j -> if i > 0 then 1. else -1.
@@ -18,14 +18,14 @@ let dot u v =
   | _ -> 0.
 
 (* The [e]s by index, then infinity, then the origin. *)
-let compare_generators u v =
+let compare_vectors u v =
   match (u, v) with
   | E i, E j -> Int.compare i j
   | E _, _ -> -1
   | _, E _ -> 1
   | _ -> Stdlib.compare u v
 
-let pp_generator ppf = function
+let pp_vector ppf = function
   | E i when i < 0 -> Format.fprintf ppf "e(%d)" i
   | E i -> Format.fprintf ppf "e%d" i
   | Infinity -> Format.pp_print_string ppf "infinity"
@@ -33,15 +33,15 @@ let pp_generator ppf = function
 
 (* Blades *)
 
-(* A blade is the outer product of the generators of a list. The keys of
-   [Blades] are increasing, so each blade has one key, up to its sign. Fewer
-   generators come first. *)
+(* A blade is the outer product of the basis vectors of a list. The keys of
+   [Blades] are increasing, so each blade has one key, up to its sign. Shorter
+   blades come first. *)
 module Blades = Map.Make (struct
-  type t = generator list
+  type t = basis_vector list
 
   let compare a b =
     match List.compare_lengths a b with
-    | 0 -> List.compare compare_generators a b
+    | 0 -> List.compare compare_vectors a b
     | c -> c
 end)
 
@@ -49,20 +49,20 @@ let pp_blade ppf = function
   | [] -> Format.pp_print_string ppf "1"
   | b ->
       let pp_sep ppf () = Format.pp_print_char ppf '^' in
-      Format.pp_print_list ~pp_sep pp_generator ppf b
+      Format.pp_print_list ~pp_sep pp_vector ppf b
 
 (* [prepend s u b] is [s (u ∧ b)] as a sign and a key, [None] if [b] holds [u].
-   Each generator that [u] passes changes the sign. *)
+   Each vector that [u] passes changes the sign. *)
 let rec prepend s u = function
   | [] -> Some (s, [ u ])
   | v :: rest as b ->
-      let c = compare_generators u v in
+      let c = compare_vectors u v in
       if c = 0 then None
       else if c < 0 then Some (s, u :: b)
       else Option.map (fun (s, rest) -> (s, v :: rest)) (prepend (-.s) u rest)
 
 (* [contract s u b] is the terms of [s (u ⌋ b)], the inner product of [u] with
-   each generator of [b] in turn, times what [b] is without it. *)
+   each vector of [b] in turn, times what [b] is without it. *)
 let rec contract s u = function
   | [] -> []
   | v :: rest ->
@@ -72,8 +72,8 @@ let rec contract s u = function
       if dot u v = 0. then after else (s *. dot u v, rest) :: after
 
 (* [times a b] is the geometric product of two blades. A vector [u] times a
-   blade is [u ∧ b + u ⌋ b], so the first generator of [u ∧ a] comes off by [(u
-   ∧ a) b = u (a b) - (u ⌋ a) b]. *)
+   blade is [u ∧ b + u ⌋ b], so the first vector of [u ∧ a] comes off by [(u ∧
+   a) b = u (a b) - (u ⌋ a) b]. *)
 let times a b =
   let rec terms s a b =
     match a with
@@ -98,22 +98,24 @@ let times a b =
 (* [key ~by b] is the sign and the key of the blade [b] of a caller. *)
 let key ~by b =
   let prepend u (s, k) =
-    if u = E 0 then invalid_argf "%s: E 0 is no generator" by;
+    if u = E 0 then
+      invalid_argf "%s: %a holds E 0, which is no basis vector" by pp_blade b;
     match prepend s u k with
     | Some b -> b
-    | None -> invalid_argf "%s: a blade holds %a twice" by pp_generator u
+    | None -> invalid_argf "%s: %a holds %a twice" by pp_blade b pp_vector u
   in
   List.fold_right prepend b (1., [])
 
-let blades generators =
+let blades vectors =
+  ignore (key ~by:"Hvel.Algebra.blades" vectors);
   let rec choose k = function
     | _ when k = 0 -> [ [] ]
     | [] -> []
     | u :: rest -> List.map (List.cons u) (choose (k - 1) rest) @ choose k rest
   in
   List.concat_map
-    (fun k -> choose k generators)
-    (List.init (List.length generators + 1) Fun.id)
+    (fun k -> choose k vectors)
+    (List.init (List.length vectors + 1) Fun.id)
 
 (* Coefficients *)
 
@@ -252,14 +254,16 @@ let pp_blades ppf parts =
 (* [keys ~by basis] is the sign and the key of each blade of [basis]. *)
 let keys ~by basis =
   if basis = [] then invalid_argf "%s: the basis is empty" by;
-  let keys = List.map (key ~by) basis in
-  let add seen (_, k) =
-    if Blades.mem k seen then
-      invalid_argf "%s: the basis holds %a twice" by pp_blade k;
-    Blades.add k () seen
+  let add seen b =
+    let _, k = key ~by b in
+    match Blades.find_opt k seen with
+    | None -> Blades.add k b seen
+    | Some b' ->
+        invalid_argf "%s: the basis holds one blade twice, as %a and %a" by
+          pp_blade b' pp_blade b
   in
-  ignore (List.fold_left add Blades.empty keys);
-  keys
+  ignore (List.fold_left add Blades.empty basis);
+  List.map (key ~by) basis
 
 let read basis x =
   let by = "Hvel.Algebra.read" in

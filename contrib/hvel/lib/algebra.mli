@@ -5,17 +5,17 @@
 
 (** Formulas of geometric algebra: the implementation of {!Hvel.Algebra}. *)
 
-type generator = E of int | Infinity | Origin
-type basis = generator list list
+type basis_vector = E of int | Infinity | Origin
+type basis = basis_vector list list
 type ('b, +'d) t
 
-val blades : generator list -> basis
+val blades : basis_vector list -> basis
 val read : basis -> (float, 'b, 'd) Nx.t -> ('b, 'd) t
 val write : basis -> ('b, 'd) t -> (float, 'b, 'd) Nx.t
 val of_number : (float, 'b, 'd) Nx.t -> ('b, 'd) t
 val to_number : ('b, 'd) t -> (float, 'b, 'd) Nx.t
 val of_float : float -> ('b, 'd) t
-val blade : generator list -> ('b, 'd) t
+val blade : basis_vector list -> ('b, 'd) t
 val ( + ) : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
 val ( - ) : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
 val ( ~- ) : ('b, 'd) t -> ('b, 'd) t

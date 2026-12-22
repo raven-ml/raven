@@ -24,10 +24,10 @@ guarantee.
 - `lib/algebra.ml` names only `Nx.t`. `lib/hvel.mli` holds the documentation
   and the names of the tensors' kinds, which are abbreviations.
 - The metric is `dot`, and every product follows from it. A blade is a list
-  of generators, so an index `E i` has no bound.
+  of basis vectors, so an index `E i` has no bound.
 - The null pair has inner product -1. In an orthonormal pair a position far
   from the origin is lost to rounding.
-- A basis is data, lists of generators whose order gives the sign, so one
+- A basis is data, lists of basis vectors whose order gives the sign, so one
   basis serves every dtype and device. As a list of elements it would be
   weakly typed.
 - A coefficient is a float times a tensor, and the tensor is computed where

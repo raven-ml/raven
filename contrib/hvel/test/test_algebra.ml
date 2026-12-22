@@ -29,7 +29,7 @@ let line =
       [ E 3; Infinity ];
     ]
 
-(* The algebras the products are checked in, by their generators. *)
+(* The algebras the products are checked in, by their basis vectors. *)
 let conformal = A.[ E 1; E 2; E 3; Infinity; Origin ]
 let spacetime = A.[ E (-1); E 1; E 2; E 3 ]
 let mixed = A.[ E 7; Infinity; E (-3); Origin ]
@@ -39,7 +39,7 @@ let algebras =
 
 (* A dense reference *)
 
-(* Another model of the algebra. A generator is a matrix of [2ⁿ] by [2ⁿ]
+(* Another model of the algebra. A basis vector is a matrix of [2ⁿ] by [2ⁿ]
    integers or halves, the geometric product is the product of matrices, and the
    blades' matrices are linearly independent. *)
 module Dense = struct
@@ -57,7 +57,7 @@ module Dense = struct
 
   (* The matrix of each of [gs]. With [p² = 1] and [q² = -1], [p + q] and [(q -
      p) / 2] have square 0 and inner product -1. *)
-  let generators gs =
+  let vector gs =
     let n = List.length gs in
     let index g = Option.get (List.find_index (( = ) g) gs) in
     let null c d =
@@ -74,7 +74,7 @@ module Dense = struct
      [k]: [u ∧ b = (u b + (-1)ᵏ b u) / 2]. *)
   let outer gs us (k, b) =
     let wedge u (k, b) =
-      let u = generators gs u in
+      let u = vector gs u in
       let bu = Nx.matmul b u in
       let sum = (if k mod 2 = 0 then Nx.add else Nx.sub) (Nx.matmul u b) bu in
       (k + 1, Nx.mul_s sum 0.5)
@@ -152,7 +152,7 @@ let products =
 
 (* A blade as a list whose order gives its sign, some blades of an algebra so
    written, and an integer for each. *)
-let pp_generator ppf = function
+let pp_vector ppf = function
   | A.E i -> Format.fprintf ppf "E (%d)" i
   | A.Infinity -> Format.pp_print_string ppf "Infinity"
   | A.Origin -> Format.pp_print_string ppf "Origin"
@@ -161,7 +161,7 @@ let pp_list pp ppf l =
   let pp_sep ppf () = Format.pp_print_string ppf "; " in
   Format.fprintf ppf "[%a]" (Format.pp_print_list ~pp_sep pp) l
 
-let pp_basis = pp_list (pp_list pp_generator)
+let pp_basis = pp_list (pp_list pp_vector)
 
 let basis_of blades =
   let open Gen in
@@ -267,18 +267,32 @@ let tensors =
           (List.exists (fun b -> not (List.mem b all)) basis);
         equal (array float_exact) xs
           (floats (A.write basis (of_drawn (basis, xs)))));
-    test "exchanging two generators changes the sign" (fun () ->
+    test "exchanging two vectors changes the sign" (fun () ->
         let a = row [ [ A.E 1; A.E 2; A.Infinity ] ] [ 3. ] in
         equal exactly [| -3. |]
           (floats (A.write [ [ A.E 2; A.E 1; A.Infinity ] ] a));
         equal exactly [| 3. |]
           (floats (A.write [ [ A.E 2; A.Infinity; A.E 1 ] ] a)));
+    test "a blade is an outer product" (fun () ->
+        let one = A.of_number (Nx.scalar f64 1.) in
+        let same msg a b = equal ~msg element A.(one * a) A.(one * b) in
+        let null = A.(blade [ Infinity ] * blade [ Origin ]) in
+        same "no vector" (A.of_float 1.) (A.blade []);
+        same "both null vectors"
+          A.(null + of_float 1.)
+          (A.blade A.[ Infinity; Origin ]);
+        same "and another"
+          A.(blade [ E 1 ] * (null + of_float 1.))
+          (A.blade A.[ E 1; Infinity; Origin ]);
+        same "at right angles"
+          A.(blade [ E 2 ] * blade [ E 1 ])
+          (A.blade A.[ E 2; E 1 ]));
     test "write gives zero to a blade the element lacks" (fun () ->
         let a = row axes [ 1.; 2.; 3. ] in
         equal exactly [| 0.; 1.; 2.; 3.; 0. |]
           (floats (A.write ([ [] ] @ axes @ [ [ A.Origin ] ]) a)));
     test "blades lists by grade, then in the order given" (fun () ->
-        let blade = Testable.structural ~pp:(pp_list pp_generator) in
+        let blade = Testable.structural ~pp:(pp_list pp_vector) in
         equal (list blade)
           A.
             [
@@ -430,12 +444,21 @@ let refusals =
           (fun () -> A.read [] (Nx.ones f64 [| 0 |]));
         refuse "write, an empty basis" "Algebra.write: the basis is empty"
           (fun () -> A.write [] v);
-        refuse "a blade twice" "Algebra.read: the basis holds e1^e2 twice"
+        refuse "a blade twice"
+          "Algebra.read: the basis holds one blade twice, as e1^e2 and e2^e1"
           (fun () ->
             A.read A.[ [ E 1; E 2 ]; [ E 2; E 1 ] ] (Nx.ones f64 [| 2 |]));
-        refuse "a generator twice" "Algebra.blade: a blade holds e(-1) twice"
-          (fun () -> A.blade A.[ E (-1); E 1; E (-1) ]);
-        refuse "E 0" "Algebra.write: E 0" (fun () -> A.write [ [ A.E 0 ] ] v);
+        refuse "blade, a vector twice"
+          "Algebra.blade: e(-1)^e1^e(-1) holds e(-1) twice" (fun () ->
+            A.blade A.[ E (-1); E 1; E (-1) ]);
+        refuse "blades, a vector twice" "Algebra.blades: e1^e2^e1 holds e1"
+          (fun () -> A.blades A.[ E 1; E 2; E 1 ]);
+        refuse "read, a zero blade" "Algebra.read: e2^e2 holds e2 twice"
+          (fun () -> A.read A.[ [ E 1 ]; [ E 2; E 2 ]; [ E 3 ] ] x3);
+        refuse "blade, E 0" "Algebra.blade: e1^e0 holds E 0" (fun () ->
+            A.blade A.[ E 1; E 0 ]);
+        refuse "write, E 0" "Algebra.write: e0 holds E 0" (fun () ->
+            A.write [ [ A.E 0 ] ] v);
         refuse "write, parts outside the basis"
           "Algebra.write: the basis lacks e2, e3" (fun () ->
             A.write [ [ A.E 1 ] ] v);
@@ -525,7 +548,7 @@ let exponential =
         cover ~share:0.3 "in the series' range" (angle < 0.4);
         let a = row line (twist_of angle v) in
         equal (near 1e-10) (floats_at (series a)) (floats_at (A.exp a)));
-    test "exp in the plane, and of turns that share a generator" (fun () ->
+    test "exp in the plane, and of turns that share a vector" (fun () ->
         let one = A.of_number (Nx.scalar f64 1.) in
         let four = A.blades A.[ E 1; E 2; E 3; E 4; Infinity ] in
         List.iter

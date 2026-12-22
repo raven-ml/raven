@@ -27,13 +27,13 @@ type ('b, 'd) number = (float, 'b, 'd) Nx.t
     of [u + v] is then [|u|² + |v|²]. Their product stands for the plane of the
     two, with a sense of turn from [u] to [v].
 
-    Every vector is a sum of {e generators}, each times a number. [E 1], [E 2]
-    and [E 3] are the vectors of length 1 along the x, y and z axes. Two more,
-    [Infinity] and [Origin], give objects a place. A product of different
-    generators is a {e blade}, and the number of its generators is its
-    {e grade}. An {e element} is a sum of {e parts}, each a blade times its
-    {e coefficient}, which is a float or one {!number} per object. The product
-    of two elements is an element.
+    Every vector is a sum of {e basis vectors}, each times a number. [E 1],
+    [E 2] and [E 3] are the vectors of length 1 along the x, y and z axes. Two
+    more, [Infinity] and [Origin], give objects a place. Except for [Infinity]
+    with [Origin], a product of different basis vectors is a {e blade}. The
+    number of its vectors is its {e grade}. An {e element} is a sum of
+    {e parts}, each a blade times its {e coefficient}, which is a float or one
+    {!number} per object. The product of two elements is an element.
 
     A plane, the points [x] with [n · x = k], is the element [n + k Infinity] of
     grade 1. A point [x] is [x + |x|² / 2 Infinity + Origin], of grade 1 too.
@@ -101,41 +101,45 @@ type ('b, 'd) number = (float, 'b, 'd) Nx.t
     [Algebra.( … )] opens the module for one formula. Inside it [+], [-], [*],
     [read], [write] and [exp] are this module's. *)
 module Algebra : sig
-  (** {1:bases Generators and bases} *)
+  (** {1:bases Basis vectors and bases} *)
 
-  (** The type for generators. The inner product of [Infinity] with [Origin] is
-      -1, so [Origin * Infinity + Infinity * Origin] is -2. Any two other
-      generators that differ anticommute. *)
-  type generator =
+  (** The type for basis vectors. The inner product of [Infinity] with [Origin]
+      is -1, so [Origin * Infinity + Infinity * Origin] is -2. Any two others
+      that differ anticommute. *)
+  type basis_vector =
     | E of int
         (** [E i] has square 1 for [i > 0] and square -1 for [i < 0]. There is
             no [E 0]. *)
     | Infinity  (** The point at infinity, a vector of square 0. *)
     | Origin  (** The point at the origin, a vector of square 0. *)
 
-  type basis = generator list list
+  type basis = basis_vector list list
   (** The type for bases. A basis is a list of blades, and gives the coefficient
       of its [i]th blade the [i]th place of a tensor's last axis. A blade is the
-      list of its generators, and the empty list is the number 1. Exchanging two
-      generators changes a blade's sign, so [[E 2; E 1]] is the opposite of
-      [[E 1; E 2]]. The blade [[Infinity; Origin]] is the outer product of the
-      two ({!wedge}), which is [Infinity * Origin + 1]. Any other blade is the
-      geometric product of its generators.
+      list of its vectors, and stands for what {!blade} makes of the list.
 
-      A function that takes a basis raises [Invalid_argument] if it is empty or
-      holds a blade twice, in any order of its generators. One that takes a
-      blade raises if it holds a generator twice or holds [E 0]. *)
+      {!read} and {!write} raise [Invalid_argument] if a basis is empty, if
+      {!blade} raises on one of its blades, or if two of its blades are equal up
+      to sign, as [[E 1; E 2]] and [[E 2; E 1]] are. The message names the
+      blades. *)
 
-  val blades : generator list -> basis
-  (** [blades gs] is every blade of the generators [gs], by grade and then in
-      the order of [gs]. [blades [E 1; E 2]] is
-      [[[]; [E 1]; [E 2]; [E 1; E 2]]], and [n] generators have [2ⁿ] blades. *)
+  val blades : basis_vector list -> basis
+  (** [blades vs] is every blade of the basis vectors [vs], by grade and then in
+      the order of [vs]. [blades [E 1; E 2]] is
+      [[[]; [E 1]; [E 2]; [E 1; E 2]]], and [n] vectors have [2ⁿ] blades.
+
+      Raises [Invalid_argument] if [vs] holds a vector twice or holds [E 0]. *)
 
   (** {1:elements Elements} *)
 
   type ('b, +'d) t
   (** The type for elements whose tensors have the element format ['b] and lie
-      on the devices ['d]. *)
+      on the devices ['d].
+
+      Make a constant element, such as [blade [E 1; E 2]], inside the function
+      that uses it. Bound at the top level of a module it has one element
+      format, that of its first use. A {!type-basis} bound there serves every
+      format. *)
 
   val read : basis -> (float, 'b, 'd) Nx.t -> ('b, 'd) t
   (** [read basis x] is the sum of the blades of [basis], each times the number
@@ -168,8 +172,17 @@ module Algebra : sig
   (** [of_float c] is [c] on the blade [[]]. A constant that rounding keeps from
       zero, as [cos (Float.pi /. 2.)], keeps its part. *)
 
-  val blade : generator list -> ('b, 'd) t
-  (** [blade gs] is the blade [gs] with coefficient 1, as [blade [Infinity]]. *)
+  val blade : basis_vector list -> ('b, 'd) t
+  (** [blade vs] is the outer product ({!wedge}) of the basis vectors [vs], in
+      order, with coefficient 1. [blade []] is the number 1. Exchanging two
+      vectors changes the sign, so [blade [E 2; E 1]] is [-blade [E 1; E 2]].
+
+      It is also the geometric product of [vs], unless [vs] holds both
+      [Infinity] and [Origin]. [blade [Infinity; Origin]] is
+      [blade [Infinity] * blade [Origin] + of_float 1.].
+
+      Raises [Invalid_argument] if [vs] holds a vector twice, since the outer
+      product is then zero, or if it holds [E 0]. *)
 
   val pp : Format.formatter -> ('b, 'd) t -> unit
   (** [pp ppf a] prints [a] as a sum, such as [1 + 2 e1^e2 - e3^infinity]. A
@@ -192,16 +205,16 @@ module Algebra : sig
 
   val wedge : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
   (** [wedge a b] is the outer product of [a] and [b]. The outer product of two
-      blades is the blade of the generators of both, in order, and zero where
-      they share one. The outer product of two planes is the line in which they
-      meet, times the sine of their angle. *)
+      blades is the blade of the vectors of both, in order, and zero where they
+      share one. The outer product of two planes is the line in which they meet,
+      times the sine of their angle. *)
 
   val reverse : ('b, 'd) t -> ('b, 'd) t
-  (** [reverse a] is [a] with the generators of each blade in the opposite
-      order. [reverse (a * b)] is [reverse b * reverse a]. *)
+  (** [reverse a] is [a] with the vectors of each blade in the opposite order.
+      [reverse (a * b)] is [reverse b * reverse a]. *)
 
   val grade : int -> ('b, 'd) t -> ('b, 'd) t
-  (** [grade k a] is the parts of [a] on the blades of [k] generators. *)
+  (** [grade k a] is the parts of [a] on the blades of [k] vectors. *)
 
   val sandwich : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
   (** [sandwich m x] is the parts of [m * x * reverse m] of the grades that [x]
@@ -222,6 +235,6 @@ module Algebra : sig
 
       Raises [Invalid_argument] if [a] has a part on any other blade or on one
       that holds an [E i] of square -1. Raises [Invalid_argument] if [a] turns
-      in two planes that share no generator, as [[E 1; E 2]] and [[E 3; E 4]]
-      do, which takes four dimensions. *)
+      in two planes that share no vector, as [[E 1; E 2]] and [[E 3; E 4]] do,
+      which takes four dimensions. *)
 end
