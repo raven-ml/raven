@@ -140,43 +140,18 @@ let get s (off, n) =
 
 external reraise : exn -> 'a = "%reraise"
 
-(* [take m] takes [m], counted from before the take, so that a signal handler
-   that runs inside a contended take sees it held. An exception that ends the
-   take gives the count back first, having taken nothing: one a handler
-   raised, or the error-checking [Mutex]'s [Sys_error] for a take by the
-   thread that holds [m], which only a call that skipped its check makes and
-   which raises [Invalid_argument]. *)
-let take m =
-  Rig_edge_primitive.hold ();
-  match Mutex.lock m with
-  | () -> ()
-  | exception e -> (
-      Rig_edge_primitive.unhold ();
-      match e with
-      | Sys_error why when String.starts_with ~prefix:"Mutex.lock:" why ->
-          invalid_arg
-            "Rig_bnxt: a lock taken again by the thread that holds it, from a \
-             signal handler, finaliser or Gc.Memprof callback"
-      | e -> reraise e)
-
-(* Gives [m] back, then its count, with nothing between that allocates or
-   polls. *)
-let give m =
-  Mutex.unlock m;
-  Rig_edge_primitive.unhold ()
-
-(* [protect m f] is [f ()] holding [m], taken as the last step before the
-   handler and given back as the first step of both exits, where nothing
-   allocates or polls, so an exception anywhere in [f], an asynchronous one
-   too, leaves [m] free and the count right. *)
+(* [protect m f] is [f ()] holding [m], counted from before the take, so that a
+   signal handler that runs inside a contended take sees it held, to after the
+   give. An exception anywhere, an asynchronous one too, leaves [m] and the
+   count as they were before the call. *)
 let protect m f =
-  take m;
-  match f () with
+  Rig_edge_primitive.hold ();
+  match Mutex.protect m f with
   | x ->
-      give m;
+      Rig_edge_primitive.unhold ();
       x
   | exception e ->
-      give m;
+      Rig_edge_primitive.unhold ();
       reraise e
 
 (* A function a caller outside rig makes, and that may take a lock, runs as
@@ -874,22 +849,34 @@ let restore_order fn at =
 (* The NIC's stop: a NIC registered with its firmware, whose machine still
    answers, unregisters. The NIC then masters the bus no more, and gets back the
    relaxed ordering open found. A NIC stopped otherwise is reset at its next
-   open, as every open does. *)
-let stop hw () =
-  protect hw.lock @@ fun () ->
-  hw.stopped <- true;
-  let clean =
-    hw.registered
-    && Function.failed hw.fn = None
-    &&
-    match hwrm hw "func_drv_unrgtr" ~req_type:D.hwrm_func_drv_unrgtr ignore with
-    | _ -> true
-    | exception Refused _ -> false
+   open, as every open does. An exit from a callback inside the NIC's lock stops
+   it on the thread that holds that lock, which [guarded] cannot refuse: the
+   take does, before [stopped] is set. *)
+let stop (hw : hw) () =
+  let halt () =
+    hw.stopped <- true;
+    let clean =
+      hw.registered
+      && Function.failed hw.fn = None
+      &&
+      match
+        hwrm hw "func_drv_unrgtr" ~req_type:D.hwrm_func_drv_unrgtr ignore
+      with
+      | _ -> true
+      | exception Refused _ -> false
+    in
+    Function.set_bus_master hw.fn false;
+    Option.iter (restore_order hw.fn) hw.relaxed_at;
+    hw.relaxed_at <- None;
+    if clean then `Clean else `Lost
   in
-  Function.set_bus_master hw.fn false;
-  Option.iter (restore_order hw.fn) hw.relaxed_at;
-  hw.relaxed_at <- None;
-  if clean then `Clean else `Lost
+  match protect hw.lock halt with
+  | ended -> ended
+  | exception Sys_error why
+    when (not hw.stopped) && String.starts_with ~prefix:"Mutex.lock:" why ->
+      invalid_arg
+        "Rig_bnxt: a NIC stopped from a signal handler, finaliser or \
+         Gc.Memprof callback inside its lock on the same thread"
 
 (* Resets the NIC, turns its relaxed ordering off, registers with its
    firmware, gives the RoCE engine its context memory and command queue, opens
