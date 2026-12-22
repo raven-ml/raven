@@ -1,0 +1,5 @@
+tool                         0.657   0.278   0.537
+greatest difference with rune's Jacobian under 1e-6: true
+velocity at (1, 0, 0)       -0.278   0.657   0.000
+rates for 0.1 along x       -0.055   0.357  -0.637
+tool 0.1 s later             0.667   0.278   0.537
