@@ -148,7 +148,7 @@ type machine = {
   start : int;
   mutable pos : int;
   stack : value Dynarray.t;
-  mutable marks : int list;  (** The stack's lengths at each [MARK]. *)
+  mutable marks : int list; (* The stack's lengths at each [MARK]. *)
   memo : (int, value) Hashtbl.t;
   mutable proto : int;
   mutable nodes : int;

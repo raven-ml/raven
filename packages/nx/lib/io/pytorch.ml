@@ -152,12 +152,12 @@ type id = Storage of sref | Class of P.value
 
 type loader = {
   ctx : string;
-  swap : bool;  (** Whether the storages are of the other byte order. *)
+  swap : bool; (* Whether the storages are of the other byte order. *)
   ids : id array;
-  nodes : progress array;  (** By their numbers. *)
-  mutable size : int;  (** The values read, one read twice counted twice. *)
+  nodes : progress array; (* By their numbers. *)
+  mutable size : int; (* The values read, one read twice counted twice. *)
   max_size : int;
-  mutable deepest : int;  (** The depth reached in the value being read. *)
+  mutable deepest : int; (* The depth reached in the value being read. *)
 }
 
 (* A value read has [size] values in it and nests [height] deep. *)

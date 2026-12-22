@@ -891,13 +891,13 @@ type field = { target : target; at : int; write : bool }
 type launch = {
   kernel : K.t;
   constants : int array option;
-      (** Its key's, as {!Plan.launch} takes them: none for the library's. *)
+      (* Its key's, as [Plan.launch] takes them: none for the library's. *)
   groups : int;
   shared : int;
   resident : int;
   cost : Plan.cost;
-  header : Bytes.t;  (** The launch's words, its fields but the buffers. *)
-  table : string option;  (** The table, where the tail holds it. *)
+  header : Bytes.t; (* The launch's words, its fields but the buffers. *)
+  table : string option; (* The table, where the tail holds it. *)
   fields : field array;
   tickets : int;
 }
