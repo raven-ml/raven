@@ -60,7 +60,11 @@ template <class A> DEVICE A greatest(A a, A b) {
 }
 
 /* The [x] of the lane whose index differs from the calling one's by [H], 1, 2
-   or 4. */
+   or 4. The compiler may move this read into a branch that alone uses its
+   result, and there a lane that is off does not give its [x]. So each condition
+   on a result, or on what is computed from it, must hold in all 8 lanes of a
+   row or in none: that a row sees a key, or that its maximum, the same in its 8
+   lanes, is not -inf ([on] in [unit]). */
 template <int H> DEVICE uint32_t across(uint32_t x) {
   constexpr unsigned lanes = (0 ^ H) | (1 ^ H) << 3 | (2 ^ H) << 6 |
                              (3 ^ H) << 9 | (4 ^ H) << 12 | (5 ^ H) << 15 |
@@ -89,7 +93,10 @@ template <class A> struct Tile {
     COLS = sizeof(A) == 4 ? NX_ATT_COLS_F32 : NX_ATT_COLS_F64,
     ITEMS = 2 * ROWS,
     WAVES = ITEMS / 32,
-    PIECE = 16 / sizeof(A), /* the elements a work-item stages at once */
+    PIECE = 16 / sizeof(A), /* the elements a load from LDS takes */
+    /* The elements of a row a work-item stages at once: 8 doubles would leave
+       attention_f64 no register. */
+    STAGED = sizeof(A) == 4 ? 16 : 4,
     DIMS = 128 / sizeof(A),
     SPAN = COLS / 2,
   };
@@ -215,56 +222,77 @@ DEVICE Unit unit_of(int64_t u, int cols) {
 
 /* Staging */
 
-/* The [N] elements of dtype [dt] from position [p] of [x], [step] apart,
-   widened to A, those from the [n]th on zeros. Consecutive ones, whole words,
-   are read at once. */
-template <class A, int N>
-DEVICE void fetch(A (&y)[N], const gbyte *x, int64_t p, int64_t step, int64_t n, int dt) {
-  const bool run = step == 1 && n >= N;
-  const GLOBAL uint32_t *half = (const GLOBAL uint32_t *)((const GLOBAL uint16_t *)x + p);
-  if (dt == NX_FLOAT64) {
-    const GLOBAL double *e = (const GLOBAL double *)x + p;
-#pragma unroll
-    for (int i = 0; i < N; i++) y[i] = i < n ? (A)e[i * step] : (A)0;
-  } else if (dt == NX_FLOAT32) {
-    const GLOBAL float *e = (const GLOBAL float *)x + p;
-#pragma unroll
-    for (int i = 0; i < N; i++) y[i] = run ? (A)e[i] : i < n ? (A)e[i * step] : (A)0;
-  } else {
-    uint32_t h[N];
-    if (run && (uintptr_t)half % 4 == 0) {
-#pragma unroll
-      for (int i = 0; i < N; i++) h[i] = half[i / 2] >> (i % 2 * 16) & 0xffff;
-    } else {
-#pragma unroll
-      for (int i = 0; i < N; i++)
-        h[i] = i < n ? ((const GLOBAL uint16_t *)half)[i * step] : 0;
-    }
-#pragma unroll
-    for (int i = 0; i < N; i++)
-      y[i] = dt == NX_BFLOAT16 ? nx_bf16_to_float((uint16_t)h[i])
-                               : (float)__builtin_bit_cast(_Float16, (uint16_t)h[i]);
-  }
-}
-
 /* No position: an array laid last first has negative ones. */
 constexpr int64_t NONE = INT64_MIN;
 
+/* The bits of an element as an accumulator's lanes load it. */
+template <class A> struct Bits { typedef uint32_t T; };
+template <> struct Bits<double> { typedef u64 T; };
+
+/* What a work-item stages of a row at once, as its loads leave it: the bits of
+   its elements, two 16-bit ones a word where it is [packed]. Loading and
+   widening are apart, so that every load is issued before one is waited for. */
+template <class A> struct Staged {
+  enum { N = Tile<A>::STAGED };
+  typename Bits<A>::T b[N];
+  bool packed;
+
+  /* Loads the elements of dtype [dt] from position [p] of [x], [step] apart;
+     those from the [n]th on, and all where [p] is NONE, are zeros. */
+  DEVICE_MEMBER void load(const gbyte *x, int64_t p, int64_t step, int64_t n, int dt) {
+    packed = false;
+#pragma unroll
+    for (int i = 0; i < N; i++) b[i] = 0;
+    if (p == NONE) return;
+    const bool run = step == 1 && n >= N;
+    auto elements = [&](auto *e) __attribute__((always_inline)) {
+      if (run) {
+#pragma unroll
+        for (int i = 0; i < N; i++) b[i] = e[i];
+        return;
+      }
+#pragma unroll
+      for (int i = 0; i < N; i++)
+        if (i < n) b[i] = e[i * step];
+    };
+    if (dt == NX_FLOAT64) {
+      if constexpr (sizeof(A) == 8) elements((const GLOBAL u64 *)x + p);
+      return;
+    }
+    if (dt == NX_FLOAT32) return elements((const GLOBAL uint32_t *)x + p);
+    const GLOBAL uint16_t *e = (const GLOBAL uint16_t *)x + p;
+    packed = run && (uintptr_t)e % 4 == 0;
+    if (!packed) return elements(e);
+#pragma unroll
+    for (int i = 0; i < N / 2; i++) b[i] = ((const GLOBAL uint32_t *)e)[i];
+  }
+
+  /* Element [i], of dtype [dt], widened. */
+  DEVICE_MEMBER A at(int i, int dt) const {
+    if (dt == NX_FLOAT64)
+      return sizeof(A) == 8 ? (A)__builtin_bit_cast(double, (u64)b[i]) : (A)0;
+    if (dt == NX_FLOAT32) return (A)__builtin_bit_cast(float, (uint32_t)b[i]);
+    const uint32_t h = packed ? (uint32_t)b[i / 2] >> (i % 2 * 16) & 0xffff : (uint32_t)b[i];
+    return dt == NX_BFLOAT16 ? (A)nx_bf16_to_float((uint16_t)h)
+                             : (A)(float)__builtin_bit_cast(_Float16, (uint16_t)h);
+  }
+};
+
 /* Stages elements [0, n) of [R] rows of [LEN] into [to], then zeros: row r's
    from position at (r) of [x], [step] apart, or zeros where that is NONE. Each
-   work-item takes a PIECE of a row at a time. */
+   work-item takes STAGED elements of a row at a time. */
 template <class A, int R, int LEN, int ROW, class At>
 DEVICE void stage(A (&to)[R][ROW], const gbyte *x, int64_t step, int64_t n, const At &at) {
-  constexpr int N = Tile<A>::PIECE, PER = LEN / N;
+  constexpr int N = Tile<A>::STAGED, PER = LEN / N;
   const int dt = (int)word(NX_ATT_IN);
 #pragma unroll 1
   for (int j = item(); j < R * PER; j += Tile<A>::ITEMS) {
     const int r = j / PER, e = j % PER * N;
     const int64_t p = e < n ? at(r) : NONE;
-    A y[N] = {};
-    if (p != NONE) fetch(y, x, p + e * step, step, n - e, dt);
+    Staged<A> got;
+    got.load(x, p == NONE ? NONE : p + e * step, step, n - e, dt);
 #pragma unroll
-    for (int i = 0; i < N; i++) to[r][e + i] = y[i];
+    for (int i = 0; i < N; i++) to[r][e + i] = got.at(i, dt);
   }
 }
 
