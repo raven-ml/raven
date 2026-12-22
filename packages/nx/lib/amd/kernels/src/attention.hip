@@ -66,17 +66,12 @@ template <class A> DEVICE A greatest(A a, A b) {
   return __builtin_elementwise_maximum(a, b);
 }
 
-/* The [x] of the lane whose index differs from the calling one's by [H], 1, 2
-   or 4. The compiler may move this read into a branch that alone uses its
-   result, and there a lane that is off does not give its [x]. So each condition
-   on a result, or on what is computed from it, must hold in all 8 lanes of a
-   row or in none: that a row sees a key, or that its maximum, the same in its 8
-   lanes, is not -inf ([on] in [unit]). */
+/* The [x] of the lane whose index is the calling one's xor H: 1, 2 or 4. It is
+   an update_dpp, which the compiler leaves where it is written: it may move a
+   mov_dpp8 into a branch, where the lane it reads can be off. */
+constexpr int ROW_XMASK = 0x160; /* the DPP control whose low 4 bits are H */
 template <int H> DEVICE uint32_t across(uint32_t x) {
-  constexpr unsigned lanes = (0 ^ H) | (1 ^ H) << 3 | (2 ^ H) << 6 |
-                             (3 ^ H) << 9 | (4 ^ H) << 12 | (5 ^ H) << 15 |
-                             (6 ^ H) << 18 | (unsigned)(7 ^ H) << 21;
-  return __builtin_amdgcn_mov_dpp8(x, lanes);
+  return __builtin_amdgcn_update_dpp(x, x, ROW_XMASK | H, 0xf, 0xf, false);
 }
 template <int H> DEVICE float across(float x) {
   return __builtin_bit_cast(float, across<H>(__builtin_bit_cast(uint32_t, x)));
