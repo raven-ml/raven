@@ -78,7 +78,7 @@ static void build_defaults(struct lz_zstd_dec *st) {
 /* [table st mode s n max log_max own deflt dlog base extra tp lp f] sets
    [*tp] and [*lp] to the table of [mode] (Table 15), reading its
    description from [s]; [own] is where a table of this block goes. It is
-   the description's size, or -1 with [f] set at an offset from [s].
+   the description's size, or -1 with [f] set.
    Repeat_Mode keeps the table in place. */
 static long table(struct lz_zstd_dec *st, unsigned mode, const uint8_t *s,
                   size_t n, unsigned max, unsigned log_max,
@@ -93,8 +93,8 @@ static long table(struct lz_zstd_dec *st, unsigned mode, const uint8_t *s,
     *lp = (uint8_t)dlog;
     return 0;
   case SEQ_RLE:
-    if (n == 0) return lz_zstd_fail(f, LZ_MALFORMED, 0, rle_past);
-    if (s[0] > max) return lz_zstd_fail(f, LZ_MALFORMED, 0, rle_big);
+    if (n == 0) return lz_zstd_malformed(f, s, rle_past);
+    if (s[0] > max) return lz_zstd_malformed(f, s, rle_big);
     own[0].next = 0;
     own[0].bits = 0;
     own[0].extra = extra[s[0]];
@@ -105,12 +105,12 @@ static long table(struct lz_zstd_dec *st, unsigned mode, const uint8_t *s,
   case SEQ_FSE: {
     int16_t norm[256];
     unsigned log;
-    size_t used = lz_fse_ncount(norm, &max, &log, log_max, s, n, f);
-    if (used == 0) return -1;
+    long k = lz_fse_ncount(norm, &max, &log, log_max, s, n, f);
+    if (k < 0) return -1;
     lz_fse_build(own, norm, max, log, base, extra);
     *tp = own;
     *lp = (uint8_t)log;
-    return (long)used;
+    return k;
   }
   default:
     return 0;
@@ -166,14 +166,16 @@ LZ_INLINE void match(uint8_t *op, size_t off, size_t n) {
 
 /* The block being executed: its start, the hard end of its output (the
    buffer's or the block limit's, whichever is first), the end of the
-   output wide copies may reach, the literals' end, the bytes a wide
-   literal copy needs after the literals it copies, and whether the
-   literals lie within the wide copies' reach. */
+   output wide copies may reach, the literals' end, the byte an excess of
+   them is reported at, the bytes a wide literal copy needs after the
+   literals it copies, and whether the literals lie within the wide
+   copies' reach. */
 struct run {
   uint8_t *ostart;
   uint8_t *hard;
   uint8_t *fast;
   const uint8_t *lit_end;
+  const uint8_t *lit_at;
   size_t lit_slack;
   bool near;
   const struct lz_zstd_out *o;
@@ -189,22 +191,22 @@ LZ_INLINE bool wide(const struct run *r, const uint8_t *op, const uint8_t *lit,
 }
 
 /* [overflow r op k f] reports [k] bytes at [op] that pass the hard end:
-   past the block limit the block is malformed, else the destination is
-   too short. */
+   past the block limit the block is malformed, at the literals' size, else
+   the destination is too short. */
 static long overflow(const struct run *r, uint8_t *op, size_t k,
                      struct lz_zstd_fail *f) {
   size_t total = (size_t)(op - r->ostart) + k;
-  int kind = total > r->o->block_max ? LZ_MALFORMED : LZ_TOO_LONG;
-  return lz_zstd_fail(f, kind, 0, too_large);
+  return total > r->o->block_max ? lz_zstd_malformed(f, r->lit_at, too_large)
+                                 : lz_zstd_too_long(f);
 }
 
 static uint8_t *refuse(struct lz_zstd_fail *f, const char *msg) {
-  lz_zstd_fail(f, LZ_MALFORMED, 0, msg);
+  lz_zstd_malformed(f, NULL, msg);
   return NULL;
 }
 
 /* The exact path of one sequence. It is the new output position, or NULL
-   with [f]'s kind and message set. */
+   with [f] set but for its byte. */
 LZ_NOINLINE uint8_t *slow(const struct run *r, uint8_t *op,
                           const uint8_t **lit, size_t ll, size_t ml,
                           size_t off, struct lz_zstd_fail *f) {
@@ -250,15 +252,15 @@ LZ_NOINLINE uint8_t *slow(const struct run *r, uint8_t *op,
   return op + ml;
 }
 
-/* [seq_byte st s len i] is the offset in the bitstream [s] of the byte
-   holding sequence [i]'s first bit: the bitstream is read again as
+/* [seq_byte st s len i] is the byte of the bitstream [s] that holds
+   sequence [i]'s first bit: the bitstream is read again as
    run_body reads it, up to the states that select the sequence's codes:
    for the first sequence, the bits after the end mark. */
-LZ_NOINLINE size_t seq_byte(const struct lz_zstd_dec *st,
-                            const uint8_t *s, size_t len, size_t i) {
+LZ_NOINLINE const uint8_t *seq_byte(const struct lz_zstd_dec *st,
+                                    const uint8_t *s, size_t len, size_t i) {
   struct lz_bits b;
-  if (!lz_bits_init(&b, s, len)) return len - 1;
-  if (i == 0) return lz_bits_byte(&b);
+  if (!lz_bits_init(&b, s, len)) return s + len - 1;
+  if (i == 0) return s + lz_bits_byte(&b);
   size_t ls = lz_bits_read(&b, st->ll_log);
   size_t os = lz_bits_read(&b, st->of_log);
   size_t ms = lz_bits_read(&b, st->ml_log);
@@ -271,7 +273,7 @@ LZ_NOINLINE size_t seq_byte(const struct lz_zstd_dec *st,
     lz_bits_read(&b, M->extra);
     lz_bits_read(&b, L->extra);
     lz_bits_reload(&b);
-    if (k == i) return lz_bits_byte(&b);
+    if (k == i) return s + lz_bits_byte(&b);
     ls = L->next + lz_bits_read(&b, L->bits);
     ms = M->next + lz_bits_read(&b, M->bits);
     os = O->next + lz_bits_read(&b, O->bits);
@@ -279,17 +281,15 @@ LZ_NOINLINE size_t seq_byte(const struct lz_zstd_dec *st,
 }
 
 /* Section 3.1.1.3.2.1.2 and 3.1.1.5: [count] sequences from the bitstream
-   [s] of [len] bytes, which starts [at] bytes into the block. Without
-   [guard] the literals are out of the wide copies' way, with slack after
-   them, and the loop skips those checks. */
+   [s] of [len] bytes. Without [guard] the literals are out of the wide
+   copies' way, with slack after them, and the loop skips those checks. */
 LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
                         size_t count, const uint8_t *s, size_t len,
-                        size_t at, const uint8_t *lit,
+                        const uint8_t *lit,
                         struct lz_zstd_fail *f, const bool guard) {
   struct lz_bits b;
   if (!lz_bits_init(&b, s, len))
-    return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)(at + len) - (len > 0),
-                        stream_zero);
+    return lz_zstd_malformed(f, len > 0 ? s + len - 1 : s, stream_zero);
 
   const struct lz_zstd_cell *llt = st->ll, *oft = st->of, *mlt = st->ml;
   size_t lls = lz_bits_read(&b, st->ll_log);
@@ -348,8 +348,7 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
                     (near && (ptrdiff_t)(ml + LZ_ZSTD_SLACK) > lit - op))) {
       op = slow(r, op, &lit, ll, ml, (size_t)off, f);
       if (op != NULL) continue;
-      if (f->kind == LZ_MALFORMED)
-        f->at = (int64_t)(at + seq_byte(st, s, len, count - n));
+      if (f->kind == LZ_MALFORMED) f->at = seq_byte(st, s, len, count - n);
       return -1;
     }
     wild(op, lit, ll);
@@ -358,8 +357,7 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
     op = olit + ml;
   }
 
-  if (!lz_bits_done(&b))
-    return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)at, stream_inexact);
+  if (!lz_bits_done(&b)) return lz_zstd_malformed(f, s, stream_inexact);
   st->rep[0] = rep0;
   st->rep[1] = rep1;
   st->rep[2] = rep2;
@@ -371,37 +369,37 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
 }
 
 static long run_base(struct lz_zstd_dec *st, const struct run *r, size_t n,
-                     const uint8_t *s, size_t len, size_t at,
-                     const uint8_t *lit, struct lz_zstd_fail *f) {
+                     const uint8_t *s, size_t len, const uint8_t *lit,
+                     struct lz_zstd_fail *f) {
   if (r->near || r->lit_slack > 0)
-    return run_body(st, r, n, s, len, at, lit, f, true);
-  return run_body(st, r, n, s, len, at, lit, f, false);
+    return run_body(st, r, n, s, len, lit, f, true);
+  return run_body(st, r, n, s, len, lit, f, false);
 }
 
 #if LZ_BMI2
 LZ_TARGET_BMI2 static long run_bmi2(struct lz_zstd_dec *st, const struct run *r,
                                     size_t n, const uint8_t *s, size_t len,
-                                    size_t at, const uint8_t *lit,
+                                    const uint8_t *lit,
                                     struct lz_zstd_fail *f) {
   if (r->near || r->lit_slack > 0)
-    return run_body(st, r, n, s, len, at, lit, f, true);
-  return run_body(st, r, n, s, len, at, lit, f, false);
+    return run_body(st, r, n, s, len, lit, f, true);
+  return run_body(st, r, n, s, len, lit, f, false);
 }
 #endif
 
 static long run_seqs(struct lz_zstd_dec *st, const struct run *r, size_t n,
-                     const uint8_t *s, size_t len, size_t at,
-                     const uint8_t *lit, struct lz_zstd_fail *f) {
+                     const uint8_t *s, size_t len, const uint8_t *lit,
+                     struct lz_zstd_fail *f) {
 #if LZ_BMI2
-  if (lz_cpu_has(LZ_CPU_BMI2)) return run_bmi2(st, r, n, s, len, at, lit, f);
+  if (lz_cpu_has(LZ_CPU_BMI2)) return run_bmi2(st, r, n, s, len, lit, f);
 #endif
-  return run_base(st, r, n, s, len, at, lit, f);
+  return run_base(st, r, n, s, len, lit, f);
 }
 
 /* Section 3.1.1.3.2.1: the header, the three tables, the bitstream. A
    header cut by the block's end is at the section's first byte. */
 long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
-                       size_t at, const struct lz_zstd_lits *l,
+                       const struct lz_zstd_lits *l,
                        const struct lz_zstd_out *o, struct lz_zstd_fail *f) {
   struct run r;
   size_t room = (size_t)(o->end - o->op);
@@ -411,34 +409,33 @@ long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   r.hard = o->op + hard;
   r.fast = o->op + fast;
   r.lit_end = l->p + l->len;
+  r.lit_at = l->at;
   r.o = o;
   /* The wide copies end LZ_ZSTD_SLACK past [fast] at most: literals in
      the destination before there are in their way. */
   r.lit_slack = l->tight ? LZ_ZSTD_SLACK : 0;
   r.near = l->dest && (size_t)(l->p - o->op) < fast + LZ_ZSTD_SLACK;
 
-  if (n == 0) return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)at, header_past);
+  if (n == 0) return lz_zstd_malformed(f, s, header_past);
   size_t count = s[0], h = 1;
   if (count >= 128) {
     h = count == 255 ? 3 : 2;
-    if (n < h) return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)at, header_past);
+    if (n < h) return lz_zstd_malformed(f, s, header_past);
     count = count == 255 ? lz_load_le16(s + 1) + LONG_NBSEQ
                          : ((count - 128) << 8) + s[1];
   }
 
   if (count == 0) {
-    if (h != n)
-      return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)(at + h), after_none);
-    if (l->len > hard) return overflow(&r, o->op, l->len, f);
+    if (h != n) return lz_zstd_malformed(f, s + h, after_none);
+    if (l->len > hard) return lz_zstd_too_long(f);
     memmove(o->op, l->p, l->len);
     return (long)l->len;
   }
 
-  if (h >= n) return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)at, header_past);
-  if ((s[h] & 3) != 0)
-    return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)(at + h), reserved);
-  size_t modes_at = h;
+  if (h >= n) return lz_zstd_malformed(f, s, header_past);
+  const uint8_t *modes_at = s + h;
   unsigned modes = s[h++];
+  if ((modes & 3) != 0) return lz_zstd_malformed(f, modes_at, reserved);
   struct {
     unsigned mode, max, log_max, dlog;
     struct lz_zstd_cell *own;
@@ -457,17 +454,14 @@ long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   };
   for (int i = 0; i < 3; i++) {
     if (t[i].mode == SEQ_REPEAT && !st->seq_tables)
-      return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)(at + modes_at), no_table);
+      return lz_zstd_malformed(f, modes_at, no_table);
     long k = table(st, t[i].mode, s + h, n - h, t[i].max, t[i].log_max,
                    t[i].own, t[i].deflt, t[i].dlog, t[i].base, t[i].extra,
                    t[i].tp, t[i].lp, f);
-    if (k < 0) {
-      f->at += (int64_t)(at + h);
-      return -1;
-    }
+    if (k < 0) return -1;
     h += (size_t)k;
   }
   st->seq_tables = true;
 
-  return run_seqs(st, &r, count, s + h, n - h, at + h, l->p, f);
+  return run_seqs(st, &r, count, s + h, n - h, l->p, f);
 }

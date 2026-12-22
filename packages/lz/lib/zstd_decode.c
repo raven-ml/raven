@@ -290,13 +290,14 @@ static enum lz_status block(struct lz_zstd_dec *st, struct lz_io *io,
   struct lz_zstd_lits l;
   long k = lz_zstd_literals(st, p, size, out, &l, &f);
   if (k >= 0)
-    k = lz_zstd_sequences(st, p + k, size - (size_t)k, (size_t)k, &l, out, &f);
+    k = lz_zstd_sequences(st, p + k, size - (size_t)k, &l, out, &f);
   if (k < 0) {
     if (f.kind == LZ_TOO_LONG)
       return fail(st, err, LZ_TOO_LONG, st->block_at, NULL);
     /* An element with no byte in the block is at the block's last. */
-    int64_t at = f.at < (int64_t)size ? f.at : (int64_t)size - 1;
-    return fail(st, err, f.kind, content + (uint64_t)at, f.msg);
+    ptrdiff_t at = f.at - p;
+    if (at == (ptrdiff_t)size) at--;
+    return fail(st, err, LZ_MALFORMED, content + (uint64_t)at, f.msg);
   }
   *n = (size_t)k;
   return LZ_DONE;

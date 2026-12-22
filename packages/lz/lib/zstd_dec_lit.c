@@ -40,38 +40,31 @@ static const char jump_past[] = "Jump_Table past Total_Streams_Size";
 static const char stream_zero[] = "Huffman-coded stream ends in a 0 byte";
 static const char stream_inexact[] = "Huffman-coded stream not read exactly";
 
-/* [refused f at msg] sets [f] to a malformed input at [at] and is 0, the
-   size or count of nothing read. */
-static size_t refused(struct lz_zstd_fail *f, int64_t at, const char *msg) {
-  lz_zstd_fail(f, LZ_MALFORMED, at, msg);
-  return 0;
-}
-
 /* Weights */
 
 /* Section 4.2.1.2: the weights of up to 255 symbols, FSE-coded in the [n]
    bytes at [s] by two states that take turns over one table of accuracy
    log at most 6. The stream ends when a state's update reads past its
    start: the other state's symbol is the last weight. It is the number
-   of weights, or -1 with [f] set at an offset from [s]. */
+   of weights, or -1 with [f] set. */
 static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
                        struct lz_zstd_fail *f) {
   int16_t norm[256];
   unsigned max = 11, log;
-  size_t used = lz_fse_ncount(norm, &max, &log, WEIGHT_LOG, s, n, f);
-  if (used == 0) return -1;
+  long k = lz_fse_ncount(norm, &max, &log, WEIGHT_LOG, s, n, f);
+  if (k < 0) return -1;
+  const uint8_t *codes = s + k;
   struct lz_zstd_cell t[1 << WEIGHT_LOG];
   lz_fse_build(t, norm, max, log, NULL, NULL);
 
   struct lz_bits b;
-  if (!lz_bits_init(&b, s + used, n - used))
-    return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)n - 1, weights_zero);
+  if (!lz_bits_init(&b, codes, n - (size_t)k))
+    return lz_zstd_malformed(f, s + n - 1, weights_zero);
   size_t st[2];
   st[0] = lz_bits_read(&b, log);
   st[1] = lz_bits_read(&b, log);
   lz_bits_reload(&b);
-  if (b.used > 64)
-    return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)used, weights_inexact);
+  if (b.used > 64) return lz_zstd_malformed(f, codes, weights_inexact);
 
   int count = 0;
   for (int k = 0;; k ^= 1) {
@@ -86,7 +79,7 @@ static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
       return count;
     }
   }
-  return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)used, weights_inexact);
+  return lz_zstd_malformed(f, codes, weights_inexact);
 }
 
 /* Section 4.2.1: the tree description at [s], FSE-coded or as 4-bit
@@ -94,30 +87,28 @@ static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
    completes the weights to a power of two, which gives the longest code.
    A symbol of that length has weight 1, and weights without one are
    refused as the reference's zstd_compression_format.md asks.
-   It is the description's size, or 0 with [f] set at an offset from
-   [s]: a weight above 11 at its byte, a description that builds no
-   prefix code at its first. */
-static size_t huf_table(uint16_t *t, const uint8_t *s, size_t n,
-                        struct lz_zstd_fail *f) {
+   It is the description's size, or -1 with [f] set: at the byte of a
+   weight above 11, at [s] for a description that builds no prefix
+   code. */
+static long huf_table(uint16_t *t, const uint8_t *s, size_t n,
+                      struct lz_zstd_fail *f) {
   uint8_t w[256];
   int count;
   size_t size;
   unsigned head = s[0];
   if (head < 128) {
     size = 1 + head;
-    if (size > n) return refused(f, 0, tree_past);
+    if (size > n) return lz_zstd_malformed(f, s, tree_past);
     count = fse_weights(w, s + 1, head, f);
-    if (count < 0) {
-      f->at += 1;
-      return 0;
-    }
+    if (count < 0) return -1;
   } else {
     count = (int)head - 127;
     size = 1 + ((size_t)count + 1) / 2;
-    if (size > n) return refused(f, 0, tree_past);
+    if (size > n) return lz_zstd_malformed(f, s, tree_past);
     for (int i = 0; i < count; i++) {
       w[i] = (uint8_t)(i & 1 ? s[1 + i / 2] & 15 : s[1 + i / 2] >> 4);
-      if (w[i] > HUF_LOG) return refused(f, 1 + i / 2, big_weight);
+      if (w[i] > HUF_LOG)
+        return lz_zstd_malformed(f, s + 1 + i / 2, big_weight);
     }
   }
 
@@ -127,14 +118,15 @@ static size_t huf_table(uint16_t *t, const uint8_t *s, size_t n,
     rank[w[i]]++;
     total += (1u << w[i]) >> 1;
   }
-  if (total == 0) return refused(f, 0, no_code);
+  if (total == 0) return lz_zstd_malformed(f, s, no_code);
   unsigned bits = lz_high_bit(total) + 1;
   uint32_t rest = (1u << bits) - total;
-  if (bits > HUF_LOG || (rest & (rest - 1))) return refused(f, 0, no_code);
+  if (bits > HUF_LOG || (rest & (rest - 1)))
+    return lz_zstd_malformed(f, s, no_code);
   w[count] = (uint8_t)(lz_high_bit(rest) + 1);
   rank[w[count]]++;
   count++;
-  if (rank[1] == 0) return refused(f, 0, no_least);
+  if (rank[1] == 0) return lz_zstd_malformed(f, s, no_least);
 
   /* Codes are given in increasing weight, then symbol, from the all-zero
      code: the cells of weight w start after those of every lower weight. */
@@ -159,7 +151,7 @@ static size_t huf_table(uint16_t *t, const uint8_t *s, size_t n,
       for (uint32_t i = 0; i < len; i++) p[i] = cell;
     }
   }
-  return size;
+  return (long)size;
 }
 
 /* The double-symbol table. After a code of n1 bits at cell i, the cell's
@@ -326,16 +318,16 @@ LZ_INLINE size_t bursts(const struct lane l[4], uint8_t *const o[4],
 /* Section 3.1.1.3.1.6: four streams, of sizes from the jump table at [s],
    each regenerating a quarter of the [n] literals, rounded up, but the
    last. [x2] selects the double-symbol table. Every stream must end where
-   its bits do. It is false with [f] set at an offset from [s]. */
-LZ_INLINE bool four_body(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
-                         size_t n, const uint8_t *s, size_t len,
-                         struct lz_zstd_fail *f) {
+   its bits do. It is 0, or -1 with [f] set. */
+LZ_INLINE int four_body(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
+                        size_t n, const uint8_t *s, size_t len,
+                        struct lz_zstd_fail *f) {
   size_t size[4];
   size[0] = lz_load_le16(s);
   size[1] = lz_load_le16(s + 2);
   size[2] = lz_load_le16(s + 4);
   size_t three = size[0] + size[1] + size[2];
-  if (three + 6 >= len) return refused(f, 0, jump_past);
+  if (three + 6 >= len) return lz_zstd_malformed(f, s, jump_past);
   size[3] = len - 6 - three;
 
   const uint8_t *first[4];
@@ -350,7 +342,7 @@ LZ_INLINE bool four_body(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
   struct lz_bits b[4];
   for (int k = 0; k < 4; k++)
     if (!lz_bits_init(&b[k], first[k], size[k]))
-      return refused(f, first[k] + size[k] - 1 - s, stream_zero);
+      return lz_zstd_malformed(f, first[k] + size[k] - 1, stream_zero);
 
   if (size[0] >= 8 && size[1] >= 8 && size[2] >= 8 && size[3] >= 8) {
     struct lane l[4];
@@ -376,28 +368,29 @@ LZ_INLINE bool four_body(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
       one_x2(st->huf2, st->huf1, &b[k], o[k], left);
     else
       one_x1(st->huf1, &b[k], o[k], left);
-    if (!lz_bits_done(&b[k])) return refused(f, first[k] - s, stream_inexact);
+    if (!lz_bits_done(&b[k]))
+      return lz_zstd_malformed(f, first[k], stream_inexact);
   }
-  return true;
+  return 0;
 }
 
-static bool four_base(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
-                      size_t n, const uint8_t *s, size_t len,
-                      struct lz_zstd_fail *f) {
+static int four_base(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
+                     size_t n, const uint8_t *s, size_t len,
+                     struct lz_zstd_fail *f) {
   return four_body(st, x2, out, n, s, len, f);
 }
 
 #if LZ_BMI2
-LZ_TARGET_BMI2 static bool four_bmi2(const struct lz_zstd_dec *st, bool x2,
-                                     uint8_t *out, size_t n, const uint8_t *s,
-                                     size_t len, struct lz_zstd_fail *f) {
+LZ_TARGET_BMI2 static int four_bmi2(const struct lz_zstd_dec *st, bool x2,
+                                    uint8_t *out, size_t n, const uint8_t *s,
+                                    size_t len, struct lz_zstd_fail *f) {
   return four_body(st, x2, out, n, s, len, f);
 }
 #endif
 
-static bool four_streams(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
-                         size_t n, const uint8_t *s, size_t len,
-                         struct lz_zstd_fail *f) {
+static int four_streams(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
+                        size_t n, const uint8_t *s, size_t len,
+                        struct lz_zstd_fail *f) {
 #if LZ_BMI2
   if (lz_cpu_has(LZ_CPU_BMI2)) return four_bmi2(st, x2, out, n, s, len, f);
 #endif
@@ -405,14 +398,14 @@ static bool four_streams(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
 }
 
 /* Section 3.1.1.3.1.6: one stream; as four_streams. */
-static bool one_stream(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
-                       const uint8_t *s, size_t len, struct lz_zstd_fail *f) {
+static int one_stream(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
+                      const uint8_t *s, size_t len, struct lz_zstd_fail *f) {
   struct lz_bits b;
   if (!lz_bits_init(&b, s, len))
-    return refused(f, (int64_t)len - 1, stream_zero);
+    return lz_zstd_malformed(f, s + len - 1, stream_zero);
   one_x1(st->huf1, &b, out, n);
-  if (!lz_bits_done(&b)) return refused(f, 0, stream_inexact);
-  return true;
+  if (!lz_bits_done(&b)) return lz_zstd_malformed(f, s, stream_inexact);
+  return 0;
 }
 
 /* Double symbols pay for their table on sections of a few KiB that code
@@ -452,22 +445,21 @@ static bool place(const struct lz_zstd_dec *st, const struct lz_zstd_out *o,
 long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
                       const struct lz_zstd_out *o, struct lz_zstd_lits *l,
                       struct lz_zstd_fail *f) {
-  if (n == 0) return lz_zstd_fail(f, LZ_MALFORMED, 0, header_past);
+  if (n == 0) return lz_zstd_malformed(f, s, header_past);
+  l->at = s;
   unsigned type = s[0] & 3;
   unsigned format = (s[0] >> 2) & 3;
 
   if (type == LIT_RAW || type == LIT_RLE) {
     size_t head = format == 1 ? 2 : format == 3 ? 3 : 1;
-    if (n < head) return lz_zstd_fail(f, LZ_MALFORMED, 0, header_past);
+    if (n < head) return lz_zstd_malformed(f, s, header_past);
     size_t size = format == 1   ? lz_load_le16(s) >> 4
                   : format == 3 ? lz_le24(s) >> 4
                                 : (size_t)s[0] >> 3;
-    if (size > st->block_max)
-      return lz_zstd_fail(f, LZ_MALFORMED, 0, regen_big);
-    if (type == LIT_RLE && n == head)
-      return lz_zstd_fail(f, LZ_MALFORMED, 0, rle_past);
+    if (size > st->block_max) return lz_zstd_malformed(f, s, regen_big);
+    if (type == LIT_RLE && n == head) return lz_zstd_malformed(f, s, rle_past);
     if (type == LIT_RAW && n - head < size)
-      return lz_zstd_fail(f, LZ_MALFORMED, 0, raw_past);
+      return lz_zstd_malformed(f, s, raw_past);
     /* Raw literals are read in place when the block holds the wide
        copies' slack after them. */
     if (type == LIT_RAW && n - head - size >= LZ_ZSTD_SLACK) {
@@ -477,7 +469,7 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
       l->tight = false;
       return (long)(head + size);
     }
-    if (!place(st, o, size, l)) return lz_zstd_fail(f, LZ_TOO_LONG, 0, NULL);
+    if (!place(st, o, size, l)) return lz_zstd_too_long(f);
     uint8_t *buf = (uint8_t *)l->p;
     if (type == LIT_RLE) {
       memset(buf, s[head], size);
@@ -491,51 +483,40 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   static const uint8_t heads[4] = {3, 3, 4, 5};
   static const uint8_t bits[4] = {10, 10, 14, 18};
   size_t head = heads[format];
-  if (n < head) return lz_zstd_fail(f, LZ_MALFORMED, 0, header_past);
+  if (n < head) return lz_zstd_malformed(f, s, header_past);
   uint64_t h = format < 2 ? lz_le24(s) : lz_load_le32(s);
   if (format == 3) h |= (uint64_t)s[4] << 32;
   size_t mask = ((size_t)1 << bits[format]) - 1;
   size_t size = (size_t)(h >> 4) & mask;
   size_t csize = (size_t)(h >> (4 + bits[format])) & mask;
-  int64_t csize_at = format < 2 ? 1 : 2;
+  const uint8_t *csize_at = s + (format < 2 ? 1 : 2);
   bool four = format != 0;
   size_t min = four ? 10 : 1;
-  if (size > st->block_max)
-    return lz_zstd_fail(f, LZ_MALFORMED, 0, regen_big);
-  if (four && size < FOUR_MIN)
-    return lz_zstd_fail(f, LZ_MALFORMED, 0, regen_four);
-  if (csize > n - head)
-    return lz_zstd_fail(f, LZ_MALFORMED, csize_at, csize_past);
-  if (csize < min)
-    return lz_zstd_fail(f, LZ_MALFORMED, csize_at, csize_small);
+  if (size > st->block_max) return lz_zstd_malformed(f, s, regen_big);
+  if (four && size < FOUR_MIN) return lz_zstd_malformed(f, s, regen_four);
+  if (csize > n - head) return lz_zstd_malformed(f, csize_at, csize_past);
+  if (csize < min) return lz_zstd_malformed(f, csize_at, csize_small);
 
   const uint8_t *c = s + head;
   bool x2;
   if (type == 2) {
-    size_t tree = huf_table(st->huf1, c, csize, f);
-    if (tree == 0) {
-      f->at += (int64_t)head;
-      return -1;
-    }
+    long tree = huf_table(st->huf1, c, csize, f);
+    if (tree < 0) return -1;
     c += tree;
-    csize -= tree;
-    if (csize < min)
-      return lz_zstd_fail(f, LZ_MALFORMED, csize_at, csize_small);
+    csize -= (size_t)tree;
+    if (csize < min) return lz_zstd_malformed(f, csize_at, csize_small);
     x2 = four && want_x2(size, csize);
     if (x2) huf_double(st->huf2, st->huf1);
     st->huf = x2 ? HUF_X2 : HUF_X1;
   } else {
-    if (st->huf == HUF_NONE) return lz_zstd_fail(f, LZ_MALFORMED, 0, no_tree);
+    if (st->huf == HUF_NONE) return lz_zstd_malformed(f, s, no_tree);
     x2 = st->huf == HUF_X2;
   }
 
-  if (!place(st, o, size, l)) return lz_zstd_fail(f, LZ_TOO_LONG, 0, NULL);
+  if (!place(st, o, size, l)) return lz_zstd_too_long(f);
   uint8_t *buf = (uint8_t *)l->p;
-  bool fine = four ? four_streams(st, x2, buf, size, c, csize, f)
-                   : one_stream(st, buf, size, c, csize, f);
-  if (!fine) {
-    f->at += c - s;
-    return -1;
-  }
+  int k = four ? four_streams(st, x2, buf, size, c, csize, f)
+               : one_stream(st, buf, size, c, csize, f);
+  if (k < 0) return -1;
   return (long)(c - s + csize);
 }

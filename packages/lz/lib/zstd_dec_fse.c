@@ -15,9 +15,9 @@ static uint32_t peek(const uint8_t *s, size_t n, size_t bit) {
   return (uint32_t)(v >> (bit & 7));
 }
 
-static const char past_msg[] = "FSE table description past the block";
+static const char past[] = "FSE table description past the block";
 static const char big_log[] = "Accuracy_Log above the maximum";
-static const char too_many_msg[] = "FSE table description past the alphabet";
+static const char too_many[] = "FSE table description past the alphabet";
 
 /* Section 4.1.1. Each probability is read in the fewest bits that can hold
    any value up to the points left plus one, the low values one bit
@@ -27,18 +27,12 @@ static const char too_many_msg[] = "FSE table description past the alphabet";
    description ends when the points reach 1 << log, never more, since no
    value exceeds the points left. A field that ends past the [n] bytes
    makes the description run past them, whatever its value. */
-size_t lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
-                     unsigned log_max, const uint8_t *s, size_t n,
-                     struct lz_zstd_fail *f) {
-  if (n == 0) {
-    lz_zstd_fail(f, LZ_MALFORMED, 0, past_msg);
-    return 0;
-  }
+long lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
+                   unsigned log_max, const uint8_t *s, size_t n,
+                   struct lz_zstd_fail *f) {
+  if (n == 0) return lz_zstd_malformed(f, s, past);
   unsigned l = (s[0] & 15) + 5;
-  if (l > log_max) {
-    lz_zstd_fail(f, LZ_MALFORMED, 0, big_log);
-    return 0;
-  }
+  if (l > log_max) return lz_zstd_malformed(f, s, big_log);
 
   /* [left] is the points left plus one; values of [bits] bits hold it,
      [threshold] being 1 << (bits - 1). */
@@ -49,8 +43,8 @@ size_t lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
   size_t bit = 4;
   unsigned sym = 0;
   while (left > 1) {
-    if (bit >= limit) goto past;
-    if (sym > *max) goto too_many;
+    if (bit >= limit) return lz_zstd_malformed(f, s, past);
+    if (sym > *max) return lz_zstd_malformed(f, s + (bit >> 3), too_many);
     uint32_t v = peek(s, n, bit);
     int low = 2 * threshold - 1 - left;
     int value = (int)(v & (uint32_t)(threshold - 1));
@@ -61,14 +55,15 @@ size_t lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
       if (value >= threshold) value -= low;
       bit += bits;
     }
-    if (bit > limit) goto past;
+    if (bit > limit) return lz_zstd_malformed(f, s, past);
     int p = value - 1;
     left -= p < 0 ? 1 : p;
     norm[sym++] = (int16_t)p;
     while (p == 0) {
-      if (bit + 2 > limit) goto past;
+      if (bit + 2 > limit) return lz_zstd_malformed(f, s, past);
       unsigned zeros = peek(s, n, bit) & 3;
-      if (sym + zeros > *max + 1) goto too_many;
+      if (sym + zeros > *max + 1)
+        return lz_zstd_malformed(f, s + (bit >> 3), too_many);
       bit += 2;
       for (unsigned k = 0; k < zeros; k++) norm[sym++] = 0;
       if (zeros != 3) break;
@@ -80,14 +75,7 @@ size_t lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
   }
   *max = sym - 1;
   *log = l;
-  return (bit + 7) >> 3;
-
-past:
-  lz_zstd_fail(f, LZ_MALFORMED, 0, past_msg);
-  return 0;
-too_many:
-  lz_zstd_fail(f, LZ_MALFORMED, (int64_t)(bit >> 3), too_many_msg);
-  return 0;
+  return (long)((bit + 7) >> 3);
 }
 
 /* Section 4.1.1. Symbols of probability "less than 1" take one cell each

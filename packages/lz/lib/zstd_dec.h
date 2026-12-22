@@ -7,14 +7,12 @@
      zstd_dec_fse.c   FSE table descriptions and decoding tables
      zstd_dec_seq.c   the sequences section: decoding and execution
 
-   Every offset an entry reports in an error is relative to the start of
-   the block content it was given, and is the first byte of what is
-   wrong: a field's first byte, a section's or a table description's
-   first byte when it runs past the block, a bitstream's first byte when
-   it is not read exactly to its start, the byte holding a sequence's
-   first bit when the sequence breaks a rule. An element that has no byte
-   in the block is reported at the block's end, which zstd_decode.c moves
-   to the block's last byte. */
+   An entry reports an error at the first byte of what is wrong: a field's
+   first byte, a section's or a table description's first byte when it runs
+   past the block, a bitstream's first byte when it is not read exactly to
+   its start, the byte holding a sequence's first bit when the sequence
+   breaks a rule. An element that has no byte in the block is reported at
+   the block's end, which zstd_decode.c moves to the block's last byte. */
 
 #ifndef LZ_ZSTD_DEC_H
 #define LZ_ZSTD_DEC_H
@@ -119,19 +117,28 @@ struct lz_zstd_out {
 
 /* Errors */
 
-/* A block's verdict: an error kind of lz.h with its offset from the
-   block's content, negative in its header, and its message. */
+/* Why a block fails, an error kind of lz.h: malformed, with the byte of the
+   block it is reported at and its message, or too long for the
+   destination. */
 struct lz_zstd_fail {
   int kind;
-  int64_t at;
+  const uint8_t *at;
   const char *msg;
 };
 
-static inline int lz_zstd_fail(struct lz_zstd_fail *f, int kind, int64_t at,
-                               const char *msg) {
-  f->kind = kind;
+/* Both set [f] and are -1, what every unit returns for an error. */
+static inline int lz_zstd_malformed(struct lz_zstd_fail *f, const uint8_t *at,
+                                    const char *msg) {
+  f->kind = LZ_MALFORMED;
   f->at = at;
   f->msg = msg;
+  return -1;
+}
+
+static inline int lz_zstd_too_long(struct lz_zstd_fail *f) {
+  f->kind = LZ_TOO_LONG;
+  f->at = NULL;
+  f->msg = NULL;
   return -1;
 }
 
@@ -141,12 +148,11 @@ static inline int lz_zstd_fail(struct lz_zstd_fail *f, int kind, int64_t at,
    at [s], of at most [n] bytes, into [norm]: the normalised count of each
    symbol up to [*max], which it lowers to the last present symbol, and
    its accuracy log, at most [log_max]. It is the description's size, or
-   0 if the description is malformed, with [f] set at an offset from
-   [s]: the field that breaks a rule, or 0 when the description runs past
-   the [n] bytes. */
-size_t lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
-                     unsigned log_max, const uint8_t *s, size_t n,
-                     struct lz_zstd_fail *f);
+   -1 with [f] set: at the field that breaks a rule, or at [s] when the
+   description runs past the [n] bytes. */
+long lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
+                   unsigned log_max, const uint8_t *s, size_t n,
+                   struct lz_zstd_fail *f);
 
 /* [lz_fse_build t norm max log base extra] fills the [1 << log] cells of
    [t] from a valid description. Symbol [s] decodes as [base[s]] and
@@ -159,8 +165,10 @@ void lz_fse_build(struct lz_zstd_cell *t, const int16_t *norm, unsigned max,
 
 /* A block's literals: [len] bytes at [p], in the destination past the
    block's output with [dest], else in the block or a stream's buffer.
-   LZ_ZSTD_SLACK readable bytes follow them unless [tight]. */
+   LZ_ZSTD_SLACK readable bytes follow them unless [tight]. [at] is the
+   byte of the block that holds their Regenerated_Size. */
 struct lz_zstd_lits {
+  const uint8_t *at;
   const uint8_t *p;
   size_t len;
   bool dest;
@@ -186,12 +194,11 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
 
 /* Sequences (zstd_dec_seq.c) */
 
-/* [lz_zstd_sequences st s n at l o f] decodes the sequences section [s],
-   of [n] bytes, which starts [at] bytes into the block, and executes it
-   with the literals [l] into [o]. It is the block's output size, or -1
-   with [f] set. */
+/* [lz_zstd_sequences st s n l o f] decodes the sequences section [s], the
+   last [n] bytes of the block, and executes it with the literals [l] into
+   [o]. It is the block's output size, or -1 with [f] set. */
 long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
-                       size_t at, const struct lz_zstd_lits *l,
+                       const struct lz_zstd_lits *l,
                        const struct lz_zstd_out *o, struct lz_zstd_fail *f);
 
 #endif
