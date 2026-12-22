@@ -69,6 +69,10 @@
    with every block on: a block flagged off skips its loop. Without a CUDA GPU
    the group is empty.
 
+   [divided] runs, on the first CUDA GPU, a kernel in tolk's own instructions of
+   8 divisions of each of 4 million elements, whose operands are all ordinary or
+   all rare, of float32 and of float64. Without a CUDA GPU the group is empty.
+
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
    error.
@@ -568,6 +572,43 @@ let gated open_device =
   in
   List.map case [ ("bf16-2048-5-of-16-blocks-off", 5); ("bf16-2048-all-on", 0) ]
 
+(* [times] divisions of each element of a buffer, each by the quotient before
+   it, in NVIDIA's instructions, of ordinary operands and of rare ones, which
+   each division takes a branch for. *)
+let divided open_device =
+  let n = 1 lsl 22 and times = 8 in
+  let sink dt =
+    let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+    let at slot = Ops.index (Shape.param ~shape:[ Int n ] slot dt) [ i ] in
+    let a = Ops.load (at 1) [] and b = Ops.load (at 2) [] in
+    let divide x _ = Ops.alu b Op.Fdiv [ x ] in
+    let x = List.fold_left divide a (List.init times Fun.id) in
+    Ops.sink ~kernel:(Ops.kernel_info ())
+      [ Ops.end_ (Ops.store (at 0) x) [ i ] ]
+  in
+  let case (row, dt, byte) =
+    Thumper.bench_with_setup
+      ~setup:(fun () ->
+        let d = open_device () in
+        let target = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
+        let scratch d dt n =
+          let b = Rig.Buffer.create d (n * Dtype.itemsize dt) in
+          Rig.Buffer.fill b byte;
+          b
+        in
+        compiled ~renderer:(Device.renderer target) ~scratch d (sink dt))
+      row
+      (fun run -> run ())
+  in
+  (* Of a value and itself, the quotients are 1 and that value in turn. Bytes of
+     0x3e are 0.186, and bytes of 0x01 are 2.4e-38, or 7.7e-304 in float64. *)
+  List.map case
+    [
+      ("ordinary-8", Dtype.Float32, '\x3e');
+      ("rare-8", Dtype.Float32, '\x01');
+      ("rare-f64-8", Dtype.Float64, '\x01');
+    ]
+
 (* Searches *)
 
 (* A search's candidates of a lorenz kernel, lowered for a CUDA renderer that
@@ -1011,6 +1052,7 @@ let kernel_groups () =
     gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);
     gpu_group cuda "contract" (gpu_rows Contract_kernels.all);
     gpu_group cuda "gated" gated;
+    gpu_group cuda "divided" divided;
     gpu_group cuda "folded" folded;
     gpu_group (gpu "METAL") "folded-metal" folded;
     launch cuda;
