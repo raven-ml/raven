@@ -72,8 +72,9 @@
 ; loop_of_rows 3 rows of 1027 float32 values plus one, by a loop of the
 ; kernel's own, median_5 the median of 5 int32 values, 1536 times, by the least
 ; and the greatest of two, eighths 4096 float64 values divided by 8, sin_wide
-; 1024 float32 sines computed in float64, in two halves and past 640 lines,
-; invert_permutation the inverse of 64 int32 positions, each found among all,
+; 1024 float32 sines computed in float64, in two halves and past 512
+; instructions, invert_permutation the inverse of 64 int32 positions, each found
+; among all,
 ; first_row 4 int64 values in the first of rows of zeros, squared_norms the
 ; squared norms of 10000 pairs of float64 values, scaled_norms the greatest of
 ; each of 3 errors by a tolerance, 10000 times, first_places the first place of

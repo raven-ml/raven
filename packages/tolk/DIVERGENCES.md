@@ -12055,14 +12055,23 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tolk:** `Linearizer.by_need`.
 - **Differs:** between two ends of loops or branches, the lines are put in the
   order of Sethi and Ullman: each line after what computes it, of its sources the
-  one that holds the most values first. More than 640 lines that hold at most 8
-  values for each register of the target keep tinygrad's order.
+  one that holds the most values first. More than 512 instructions that hold at
+  most 8 values for each register of the target keep tinygrad's order.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
-  loads at once. `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it. A
-  processor runs the halves of wide lanes together where it holds both at once,
-  some 600 lines; past it only their order does. `x86/sin_wide` measures it: 1.15
-  times as long listed half after half.
+  loads at once. `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it.
+  A long block is faster in tinygrad's order, which lists the halves of wide
+  lanes together, likely as a processor runs together only what it holds at
+  once. `x86/sin_wide` measures it: 1.2 times as long listed half after half,
+  though tinygrad's order holds 101 values of lanes for 16 registers.
+
+  Both numbers are measured on x86-64, a Core Ultra 5 235, and untimed on arm64.
+  Over 139 kernels with inputs of floats and one long block that spills,
+  tinygrad's order pays from 300 to 400 instructions. 512 is above that: it
+  leaves those kernels 1.8% behind the better order of each, where a bound of
+  300 to 400 leaves 1.4 to 1.6%. The 8 values are fitted to one kernel,
+  `x86/decode_2_bits`, which takes 1.3 times as long in tinygrad's order. Of 13
+  others past that limit, ten would gain without it.
 - **Pinned by:** the Linearizer suite, `by_need`.
 
 ## D569. Where instructions are selected, a division by a power of two is a product

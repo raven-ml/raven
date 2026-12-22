@@ -60,10 +60,10 @@ val by_need : registers:int -> Ops.t list -> Ops.t list
     1970). A buffer comes before the other lines: a register may hold its value
     when the list starts.
 
-    Between two of them, more than 640 lines that hold at most 8 values at once
-    for each of the target's [registers] for lanes, of which it may have none,
-    keep their order: they are more than a processor has in flight, so chains of
-    lines that could run together do only where [lines] lists them together. *)
+    Between two of them, more than 512 instructions whose lines hold at most 8
+    values at once for each of the target's [registers] for lanes, of which it
+    may have none, keep their order: so long a block runs faster where [lines]
+    lists together the chains of lines that do not wait for each other. *)
 
 (** {1:alone Work of one reader} *)
 

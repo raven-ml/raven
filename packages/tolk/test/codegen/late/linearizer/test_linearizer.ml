@@ -644,14 +644,18 @@ let by_need =
     [
       cases "chains run one after another where they are short or many"
         ~id:(fun (count, length) -> Format.asprintf "%d of %d" count length)
-        [ (2, 300); (200, 5) ]
+        [ (2, 250); (200, 5) ]
         (fun (count, length) ->
           let after = Linearizer.by_need ~registers:16 (chains count length) in
           equal int 1 (held after));
-      cases "chains longer than what is in flight stay together"
+      test "lines that are no instruction do not make a block long" (fun () ->
+          let constants = List.init 100 (fun k -> Ops.int (1000 + k)) in
+          let before = constants @ chains 2 250 in
+          equal int 1 (held (Linearizer.by_need ~registers:16 before)));
+      cases "chains of a long block stay together"
         ~id:(fun (count, _, registers) ->
           Format.asprintf "%d with %d registers" count registers)
-        [ (2, 400, 16); (200, 5, 32) ]
+        [ (2, 260, 16); (200, 5, 32) ]
         (fun (count, length, registers) ->
           let before = chains count length in
           equal lines before (Linearizer.by_need ~registers before));

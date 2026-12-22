@@ -208,15 +208,17 @@ let is_bound u =
   | Op.Range | Op.End | Op.Backedge | Op.If | Op.Endif | Op.Sink -> true
   | _ -> false
 
-(* A processor starts each line as soon as what it reads is ready, among the
-   [window] lines it holds at once: 512 to 640 on recent cores. Chains of lines
-   that do not wait for each other, as the two halves of wide lanes, so run
-   together however a block within it lists them. A longer block has to list
-   them together, which is the order [linearize] gives by structure. That order
-   holds the values of every chain at once: past [files] times what the
-   registers hold, moving them to and from the stack takes longer than the
-   chains save. *)
-let window = 640
+(* The order [linearize] gives by structure lists together the chains that do
+   not wait for each other, as the two halves of wide lanes. A longer block runs
+   faster so, though it holds the values of every chain at once and moves some
+   to the stack. The likely cause is that a processor runs together only chains
+   that it holds at once.
+
+   Both bounds are measured, on x86-64 alone (a Core Ultra 5 235), and untimed
+   on arm64. That order pays from 300 to 400 instructions; [window] is above
+   that. A block that holds more than [files] values for each register is listed
+   by need, for one kernel that is slower otherwise. *)
+let window = 512
 let files = 8
 
 let by_need ~registers lines =
@@ -230,7 +232,8 @@ let by_need ~registers lines =
   List.iter number lines;
   let with_ u s = Tbl.find_opt block s = Tbl.find_opt block u in
   let is_held u = dtype u <> Dtype.Void && not (is_literal u) in
-  (* The lines of each block, and the most values it holds in their order. *)
+  (* The instructions of each block, and the most values it holds in the order
+     of its lines. *)
   let sizes = Array.make (!blocks + 1) 0 in
   let most_held = Array.make (!blocks + 1) 0 in
   let live = Tbl.create 256 in
@@ -239,7 +242,7 @@ let by_need ~registers lines =
     let hold s = if is_held s && with_ u s then Tbl.replace live s () in
     Tbl.remove live u;
     List.iter hold (src_without_body u);
-    sizes.(b) <- sizes.(b) + 1;
+    if is Op.Call u then sizes.(b) <- sizes.(b) + 1;
     most_held.(b) <- Int.max most_held.(b) (Tbl.length live)
   in
   List.iter measure (List.rev lines);
