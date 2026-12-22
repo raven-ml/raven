@@ -48,6 +48,7 @@ type instance =
   | Linalg of string * string * string
   | Linalg_any of string * string
   | Spectral of string * string
+  | Spectral_jacobi of string * string
   | Spectral_any of string
   | Spectral_real of string
   | Move
@@ -130,10 +131,10 @@ let kernels =
     ("sp_eigh_jacobi_f64", Spectral ("eigh_jacobi", "f64"));
     ("sp_eigh_jacobi_c64", Spectral ("eigh_jacobi", "c64"));
     ("sp_eigh_jacobi_c128", Spectral ("eigh_jacobi", "c128"));
-    ("sp_svd_jacobi_f32", Spectral ("svd_jacobi", "f32"));
-    ("sp_svd_jacobi_f64", Spectral ("svd_jacobi", "f64"));
-    ("sp_svd_jacobi_c64", Spectral ("svd_jacobi", "c64"));
-    ("sp_svd_jacobi_c128", Spectral ("svd_jacobi", "c128"));
+    ("sp_svd_jacobi_f32", Spectral_jacobi ("svd_jacobi", "f32"));
+    ("sp_svd_jacobi_f64", Spectral_jacobi ("svd_jacobi", "f64"));
+    ("sp_svd_jacobi_c64", Spectral_jacobi ("svd_jacobi", "c64"));
+    ("sp_svd_jacobi_c128", Spectral_jacobi ("svd_jacobi", "c128"));
     ("sp_td_stage", Spectral_any "td_stage");
     ("sp_td_col_f32", Spectral ("td_col", "f32"));
     ("sp_td_col_f64", Spectral ("td_col", "f64"));

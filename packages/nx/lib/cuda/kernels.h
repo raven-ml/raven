@@ -147,10 +147,10 @@
   X(sp_eigh_jacobi_f64, SPECTRAL, eigh_jacobi, f64)                        \
   X(sp_eigh_jacobi_c64, SPECTRAL, eigh_jacobi, c64)                        \
   X(sp_eigh_jacobi_c128, SPECTRAL, eigh_jacobi, c128)                      \
-  X(sp_svd_jacobi_f32, SPECTRAL, svd_jacobi, f32)                          \
-  X(sp_svd_jacobi_f64, SPECTRAL, svd_jacobi, f64)                          \
-  X(sp_svd_jacobi_c64, SPECTRAL, svd_jacobi, c64)                          \
-  X(sp_svd_jacobi_c128, SPECTRAL, svd_jacobi, c128)                        \
+  X(sp_svd_jacobi_f32, SPECTRAL_JACOBI, svd_jacobi, f32)                   \
+  X(sp_svd_jacobi_f64, SPECTRAL_JACOBI, svd_jacobi, f64)                   \
+  X(sp_svd_jacobi_c64, SPECTRAL_JACOBI, svd_jacobi, c64)                   \
+  X(sp_svd_jacobi_c128, SPECTRAL_JACOBI, svd_jacobi, c128)                 \
   X(sp_td_stage, SPECTRAL_ANY, td_stage)                                   \
   X(sp_td_col_f32, SPECTRAL, td_col, f32)                                  \
   X(sp_td_col_f64, SPECTRAL, td_col, f64)                                  \

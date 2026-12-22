@@ -260,6 +260,13 @@ template <class T> D void sp_eye(const sp_args &p) {
     nx_spectral::sp_##entry<SP_T_##fmt>(p);                                   \
   }
 
+/* svd's Jacobi, under NX_JACOBI_BOUNDS. */
+#define SPECTRAL_JACOBI(name, entry, fmt)                                     \
+  extern "C" __global__ void NX_JACOBI_BOUNDS                                 \
+      name(const __grid_constant__ sp_args p) {                               \
+    nx_spectral::sp_##entry<SP_T_##fmt>(p);                                   \
+  }
+
 /* One entry for every format, or every real one, by the word NX_SP_FMT. */
 #define SPECTRAL_ANY(name, entry)                                             \
   extern "C" __global__ void __launch_bounds__(256)                           \

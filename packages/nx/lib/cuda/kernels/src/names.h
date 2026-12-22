@@ -118,6 +118,10 @@ template <class T> using four = T[4];
 #define lane_first(x) __shfl_sync(0xffffffffu, x, 0)
 #define lane_lead(x, w) __shfl_sync(0xffffffffu, x, 0, w)
 
+/* svd's Jacobi at four blocks of 256 threads an SM, 64 registers a thread
+   of an SM's 64K: its rounds are chains of barriers that more blocks hide. */
+#define NX_JACOBI_BOUNDS __launch_bounds__(256, 4)
+
 /* The maximum of the nthr() / 32 values of [sh], at every thread. */
 template <class R> D R warps_max(const R *sh) {
   R x = sh[0];

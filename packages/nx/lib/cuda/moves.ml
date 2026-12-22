@@ -103,7 +103,8 @@ let layout = function
           [| (S.dst, 0); (S.idx, 1); (S.upd, 2) |]
           (Array.of_list (List.map (fun at -> (at, 3)) ws)) )
   | Pack | Rows | Ks | Gemm _ | Gemv _ | Mma _ | Loop | Linalg _ | Linalg_any _
-  | Spectral _ | Spectral_any _ | Spectral_real _ | Clear | Sort | Unique
+  | Spectral _ | Spectral_jacobi _ | Spectral_any _ | Spectral_real _ | Clear
+  | Sort | Unique
   | Fft _ | Fft_real _ | Attention _ | Attention_bits
   | Attention_merge _ ->
       invalid_arg "Moves: not a move's kernel"
