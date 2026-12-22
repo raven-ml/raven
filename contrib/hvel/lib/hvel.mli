@@ -3,19 +3,220 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Geometry on tensors.
+(** Geometry of space on tensors.
 
-    An object such as a point, a plane or a line is held in an {!Nx} tensor
-    whose last axis holds its numbers. A point is the three numbers [x], [y] and
-    [z]. The axes before the last are the {e batch}. A tensor of shape [[32; 3]]
-    is 32 points, and one of shape [[3]] is one point. A quantity such as a
-    distance is one {!number} per object, and its shape is the batch alone.
-    Batches broadcast by {!Nx}'s rule, which aligns them on their last axis.
+    A point, a line or a rigid motion is an {!Nx} tensor whose last axis holds
+    its numbers. What an object is, a point or a line, is its {e kind}, and the
+    type of each kind says what its numbers are ({!section-kinds}). The axes
+    before the last are the {e batch}. A tensor of shape [[32; 6]] is 32 lines,
+    and [[3]] is one point. A distance, an angle or a truth value is one element
+    per object, and its shape is the batch alone, [[32]] for 32 lines.
 
-    {!Algebra} computes with such objects by formulas. *)
+    Each kind has a module, which names the kind at every call. {!Point.move}
+    and {!Vector.move} both take three numbers. The first turns and shifts them,
+    and the second turns them.
+
+    A {e motion} turns and shifts space. The function [move] of a kind applies
+    one. The motion [world_of_tool] takes an object given in the tool's
+    coordinates to the same object in the world's, as [string_of_int] takes an
+    int to a string. {!Motion.chain} composes motions. Where two names meet in a
+    chain, the frame that ends the first begins the second:
+
+    {[
+      let world_of_tool = Motion.chain [ world_of_base; base_of_tool ] in
+      let tip = Point.move world_of_tool tip_in_tool in
+      let mark_in_tool = Point.move (Motion.inverse world_of_tool) mark
+    ]}
+
+    No function checks frames, so a program must name its motions this way to
+    show a wrong order.
+
+    Unless a function's doc says otherwise:
+
+    - Batches broadcast by {!Nx}'s rule, which aligns them on their last axis.
+      One motion moves any batch of points. To move 100 points by each of 32
+      motions, the motions must have shape [[32; 1; 8]].
+    - A vector labelled [~axis], [~normal] or [~direction] is used for its
+      direction alone. It may have any length whose square the dtype holds. A
+      zero vector gives NaN. A normal or a direction that a function returns has
+      length 1.
+    - The numbers of a motion, a line, a plane or a circle must satisfy what its
+      type states. Every function here returns such numbers, up to rounding.
+      Free numbers, such as a network's output, a mean or an optimiser's step,
+      must go through the kind's [normalize] first. No function checks that they
+      did. Eight free numbers move a point and a line through it to a point and
+      a line that miss each other, and a loss can then be small at a wrong pose.
+    - Angles are in radians and turn counterclockwise seen from the tip of the
+      axis. Frames are right-handed.
+    - Every function can be differentiated, mapped and compiled, and reads no
+      number on the host. {!Vector.length}, each [distance] and each [radius]
+      have a zero gradient where they are zero.
+    - A result has its arguments' dtype and placement.
+    - A function raises [Invalid_argument] if a last axis has the wrong size or
+      if batches do not broadcast. The message names the function, the kind it
+      expects and the shape it got. The caller tells apart two kinds of the same
+      size, such as a point and a vector.
+
+    {!Algebra} is for the formulas this library lacks. A program that writes
+    none can ignore it. *)
+
+(** {1:kinds Kinds}
+
+    Each type below is a plain tensor. Its name says what the last axis holds.
+*)
 
 type ('b, 'd) number = (float, 'b, 'd) Nx.t
-(** The type for one number per object. Its shape is the batch. *)
+(** One number per object. Its shape is the batch. *)
+
+type ('b, 'd) point = (float, 'b, 'd) Nx.t
+(** 3 numbers, the coordinates. *)
+
+type ('b, 'd) vector = (float, 'b, 'd) Nx.t
+(** 3 numbers, the components of a displacement, a velocity, a force or a
+    normal. A motion turns a vector and does not shift it. *)
+
+type ('b, 'd) line = (float, 'b, 'd) Nx.t
+(** 6 numbers, a direction [d] of length 1, then the moment [p × d] of any point
+    [p] of the line. A line is infinite and oriented by [d]. *)
+
+type ('b, 'd) motion = (float, 'b, 'd) Nx.t
+(** 8 numbers, two quaternions. The first is the rotation's quaternion [q], as
+    [(w, x, y, z)] of length 1. The second is the product [(0, t) q / 2], with
+    [t] the translation, and is orthogonal to [q]. [m] and [-m] are the same
+    motion, and a function may return either. A mean of motions must first give
+    them signs that agree, since [m] and [-m] cancel. *)
+
+type ('b, 'd) twist = (float, 'b, 'd) Nx.t
+(** 6 numbers, an angular velocity, then the linear velocity of the body's point
+    at the origin. The six numbers of a line are the twist that turns around it
+    by one radian per unit of time. *)
+
+(** {1:motions Motions} *)
+
+(** Rigid motions. *)
+module Motion : sig
+  (** {1:building Building} *)
+
+  val of_translation : ('b, 'd) vector -> ('b, 'd) motion
+  (** [of_translation v] shifts by [v]. *)
+
+  val of_axis_angle :
+    axis:('b, 'd) vector -> angle:('b, 'd) number -> ('b, 'd) motion
+  (** [of_axis_angle ~axis ~angle] turns around the line through the origin
+      along [axis]. *)
+
+  val around : ('b, 'd) line -> angle:('b, 'd) number -> ('b, 'd) motion
+  (** [around line ~angle] turns around [line], which stays in place. It is the
+      motion of a revolute joint. *)
+
+  val of_quaternion_wxyz : (float, 'b, 'd) Nx.t -> ('b, 'd) motion
+  (** [of_quaternion_wxyz q] is the rotation of [q], whose last axis holds
+      [(w, x, y, z)]. [q] has any length but zero. The pose at the position [p]
+      turned by [q] is [chain [ of_translation p; of_quaternion_wxyz q ]]. *)
+
+  val of_matrix : (float, 'b, 'd) Nx.t -> ('b, 'd) motion
+  (** [of_matrix a] is the motion of the matrices [a], whose last two axes are 4
+      by 4. [a] multiplies columns [(x, y, z, 1)], so its last column holds the
+      translation. Its upper left 3 by 3 block must be a rotation, which is not
+      checked. Its last row is not read. *)
+
+  (** {1:composing Composing} *)
+
+  val chain : ('b, 'd) motion list -> ('b, 'd) motion
+  (** [chain [ a; b ]] moves an object by [b], then by [a]:
+      [Point.move (chain [ a; b ]) p] is [Point.move a (Point.move b p)]. The
+      chain of [world_of_base] and [base_of_tool] is [world_of_tool].
+
+      A step in the tool's own frame is therefore added at the end, and a step
+      in the world's at the start.
+
+      Raises [Invalid_argument] on the empty list. *)
+
+  val inverse : ('b, 'd) motion -> ('b, 'd) motion
+  (** [inverse m] undoes [m]. The inverse of [world_of_tool] is [tool_of_world].
+  *)
+
+  val interpolate :
+    ('b, 'd) motion -> ('b, 'd) motion -> ('b, 'd) number -> ('b, 'd) motion
+  (** [interpolate a b t] is [a] at [t = 0] and [b] at [t = 1]. Between them it
+      turns around and slides along one line at a constant rate, the short way
+      around. Where [a] and [b] are half a turn apart, it takes one of the two
+      ways. *)
+
+  val exp : ('b, 'd) twist -> ('b, 'd) motion
+  (** [exp v] is the motion after following [v] for one unit of time. The zero
+      twist gives the motion that moves nothing. The six numbers of a twist are
+      free, so an optimiser over poses can work on them. *)
+
+  val log : ('b, 'd) motion -> ('b, 'd) twist
+  (** [log m] is the twist that [exp] takes to [m], turning by at most π. At
+      half a turn there are two, and it is one of them. *)
+
+  val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) motion
+  (** [normalize m] is the motion that the eight numbers [m] stand for, such as
+      a network's output or a long chain that rounding has moved away from a
+      motion. It is [m] where [m] is a motion, and any multiple of [m] but zero
+      gives the same motion. It commutes with {!chain}, and so does not depend
+      on the frame. It is NaN where the first four numbers are zero. *)
+
+  (** {1:reading Reading} *)
+
+  val translation : ('b, 'd) motion -> ('b, 'd) point
+  (** [translation m] is where [m] takes the origin. For [world_of_tool], it is
+      the tool's position in the world. *)
+
+  val to_quaternion_wxyz : ('b, 'd) motion -> (float, 'b, 'd) Nx.t
+  (** [to_quaternion_wxyz m] is the rotation of [m], as {!of_quaternion_wxyz}
+      takes it. *)
+
+  val to_matrix : ('b, 'd) motion -> (float, 'b, 'd) Nx.t
+  (** [to_matrix m] is [m] as {!of_matrix} takes it. *)
+end
+
+(** Velocities of rigid motions. *)
+module Twist : sig
+  val make : angular:('b, 'd) vector -> linear:('b, 'd) vector -> ('b, 'd) twist
+  (** [make ~angular ~linear] is the twist of angular velocity [angular] whose
+      velocity at the origin is [linear]. For a body whose point [c] has the
+      velocity [u], [linear] is [u + c × angular]. *)
+
+  val angular : ('b, 'd) twist -> ('b, 'd) vector
+  (** [angular v] is the angular velocity. *)
+
+  val linear : ('b, 'd) twist -> ('b, 'd) vector
+  (** [linear v] is the velocity at the origin. *)
+
+  val velocity : ('b, 'd) twist -> ('b, 'd) point -> ('b, 'd) vector
+  (** [velocity v p] is the velocity at [p] of a body that moves with [v]. *)
+
+  val move : ('b, 'd) motion -> ('b, 'd) twist -> ('b, 'd) twist
+  (** [move world_of_tool v] is [v] in the world's coordinates, where [v] is
+      given in the tool's. *)
+end
+
+(** {1:objects Objects}
+
+    In every module, [move m x] is [x] moved by [m]. *)
+
+(** Points. *)
+module Point : sig
+  val move : ('b, 'd) motion -> ('b, 'd) point -> ('b, 'd) point
+  (** [move m p] is [p] turned and shifted. *)
+
+  val distance : ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) number
+  (** [distance p q] is the distance between [p] and [q]. *)
+end
+
+(** Vectors, such as normals and forces. *)
+module Vector : sig
+  val move : ('b, 'd) motion -> ('b, 'd) vector -> ('b, 'd) vector
+  (** [move m v] is [v] turned. The shift of [m] has no effect. *)
+
+  val length : ('b, 'd) vector -> ('b, 'd) number
+  (** [length v] is the length of [v]. *)
+end
+
+(** {1:formulas Formulas} *)
 
 (** Formulas of geometric algebra.
 

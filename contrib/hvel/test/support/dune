@@ -1,7 +1,8 @@
-; Compiled.here skips a test where the host's programs cannot compile.
+; What the suites share. Compiled.here skips a test where the host's programs
+; cannot compile, Space is the geometry that the library's is compared to, and
+; Dense another model of its algebra.
 
 (library
- (name hvel_compiled)
+ (name hvel_support)
  (wrapped false)
- (modules compiled)
- (libraries rig tolk.engine windtrap))
+ (libraries hvel nx rig rune tolk.engine windtrap))

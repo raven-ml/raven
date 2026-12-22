@@ -37,62 +37,6 @@ let mixed = A.[ E 7; Infinity; E (-3); Origin ]
 let algebras =
   [ ("conformal", conformal); ("spacetime", spacetime); ("mixed", mixed) ]
 
-(* A dense reference *)
-
-(* Another model of the algebra. A basis vector is a matrix of [2ⁿ] by [2ⁿ]
-   integers or halves, the geometric product is the product of matrices, and the
-   blades' matrices are linearly independent. *)
-module Dense = struct
-  let mat rows = Nx.create f64 [| 2; 2 |] (Array.of_list rows)
-  let one = mat [ 1.; 0.; 0.; 1. ]
-  let flip = mat [ 1.; 0.; 0.; -1. ]
-  let plus = mat [ 0.; 1.; 1.; 0. ]
-  let minus = mat [ 0.; 1.; -1.; 0. ]
-
-  (* [m] at site [i] of [n], after a [flip] at each site before it. Two of these
-     at different sites anticommute, and each has the square of its [m]. *)
-  let site n i m =
-    let factor j = if j < i then flip else if j = i then m else one in
-    List.fold_left Nx.kron (Nx.ones f64 [| 1; 1 |]) (List.init n factor)
-
-  (* The matrix of each of [gs]. With [p² = 1] and [q² = -1], [p + q] and [(q -
-     p) / 2] have square 0 and inner product -1. *)
-  let vector gs =
-    let n = List.length gs in
-    let index g = Option.get (List.find_index (( = ) g) gs) in
-    let null c d =
-      let p = site n (index A.Infinity) plus in
-      let q = site n (index A.Origin) minus in
-      Nx.add (Nx.mul_s p c) (Nx.mul_s q d)
-    in
-    function
-    | A.E i as g -> site n (index g) (if i > 0 then plus else minus)
-    | A.Infinity -> null 1. 1.
-    | A.Origin -> null (-0.5) 0.5
-
-  (* [outer gs us b] is the outer product of the vectors [us] and [b], of grade
-     [k]: [u ∧ b = (u b + (-1)ᵏ b u) / 2]. *)
-  let outer gs us (k, b) =
-    let wedge u (k, b) =
-      let u = vector gs u in
-      let bu = Nx.matmul b u in
-      let sum = (if k mod 2 = 0 then Nx.add else Nx.sub) (Nx.matmul u b) bu in
-      (k + 1, Nx.mul_s sum 0.5)
-    in
-    snd (List.fold_right wedge us (k, b))
-
-  let blade gs b = outer gs b (0, Nx.eye f64 (1 lsl List.length gs))
-
-  (* The matrix of the element whose coefficients on [basis] are [x]'s last
-     axis. *)
-  let of_numbers gs basis x =
-    let n = 1 lsl List.length gs in
-    let blades = Nx.stack (List.map (blade gs) basis) in
-    let flat = Nx.reshape [| List.length basis; n * n |] blades in
-    let batch = Array.sub (Nx.shape x) 0 (Nx.ndim x - 1) in
-    Nx.reshape (Array.append batch [| n; n |]) (Nx.matmul x flat)
-end
-
 let same_matrix a b = equal exactly (floats a) (floats b)
 
 (* [table gs f] is [f a b] over every pair of blades of [gs], as coefficients on
@@ -627,7 +571,7 @@ let exponential =
           (floats (moved (motion A.(of_float Float.pi * axis)) point)));
   ]
 
-(* The mirror of the module's preamble *)
+(* The mirror of the module's preamble, on lists of blades *)
 
 let mirror p l =
   let p = A.read plane p and l = A.read line l in

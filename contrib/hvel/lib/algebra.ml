@@ -289,8 +289,7 @@ let numbers ~by a =
   let batch, like = source_of ~by a in
   fun c -> Nx.broadcast_to batch (tensor ~like c)
 
-let write basis a =
-  let by = "Hvel.Algebra.write" in
+let write_by ~by basis a =
   let keys = keys ~by basis in
   let inside k = List.exists (fun (_, k') -> k = k') keys in
   let outside = select (fun k -> not (inside k)) a in
@@ -304,14 +303,41 @@ let write basis a =
   in
   Nx.stack ~axis:(-1) (List.map coefficient keys)
 
-let to_number a =
-  let by = "Hvel.Algebra.to_number" in
+let write basis a = write_by ~by:"Hvel.Algebra.write" basis a
+
+let number_by ~by a =
   let others = select (fun k -> k <> []) a in
   if not (Blades.is_empty others.parts) then
     invalid_argf "%s: the element is no number, it has parts on %a" by pp_blades
       others.parts;
   let scalar = Blades.find_opt [] a.parts in
   numbers ~by a (Option.value scalar ~default:(0., None))
+
+let to_number a = number_by ~by:"Hvel.Algebra.to_number" a
+
+(* For the kinds *)
+
+let inner ~by a b = number_by ~by (multiply ~by ~keep:(fun _ _ k -> k = []) a b)
+let norm2 ~by a = inner ~by a (reverse a)
+
+let coefficient ~by b a =
+  let s, k = key ~by b in
+  let c, x = Option.value (Blades.find_opt k a.parts) ~default:(0., None) in
+  numbers ~by a (s *. c, x)
+
+let without basis a =
+  let keys = keys ~by:"Hvel.Algebra.without" basis in
+  select (fun k -> not (List.exists (fun (_, k') -> k = k') keys)) a
+
+let where c a b =
+  let by = "Hvel.Algebra.where" in
+  let source = join ~by a b in
+  let _, like = source_of ~by { a with source } in
+  let choose _ x y =
+    let tensor x = tensor ~like (Option.value x ~default:(0., None)) in
+    Some (1., Some (Nx.where c (tensor x) (tensor y)))
+  in
+  { parts = Blades.merge choose a.parts b.parts; source }
 
 (* Functions with a series at zero *)
 

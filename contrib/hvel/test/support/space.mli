@@ -1,0 +1,120 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** Geometry on OCaml floats, written from the definitions of vectors, for the
+    suites to compare the library with. *)
+
+(** {1:tensors Tensors} *)
+
+val f64 : (float, Nx.float64_elt) Nx.dtype
+val tensor : float list -> (float, Nx.float64_elt, Nx.host) Nx.t
+val scalar : float -> (float, Nx.float64_elt, Nx.host) Nx.t
+val floats : ('v, 's, 'd) Nx.t -> float array
+
+val check : ?msg:string -> float -> float array -> ('v, 's, 'd) Nx.t -> unit
+(** [check eps xs x] asserts that [x]'s elements are [xs], each within [eps]. An
+    [eps] of [0.] asks for equal numbers, where [0.] is [-0.]. *)
+
+val same :
+  ?msg:string -> float -> ('w, 'r, 'e) Nx.t -> ('v, 's, 'd) Nx.t -> unit
+(** [same eps y x] is [check eps (floats y) x]. *)
+
+val finite : string -> ('v, 's, 'd) Nx.t -> unit
+(** [finite msg x] asserts that [x] holds no NaN and no infinity. *)
+
+val nan_all : ('v, 's, 'd) Nx.t -> unit
+(** [nan_all x] asserts that every element of [x] is NaN. *)
+
+val finite_derivatives :
+  string ->
+  (('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t) ->
+  ('v, 's, 'd) Nx.t ->
+  ('v, 's, 'd) Nx.t ->
+  unit
+(** [finite_derivatives msg f x y] asserts that the Jacobians of [f x y] by [x]
+    and by [y] are {!finite}. *)
+
+val is_hit : ?msg:string -> bool -> 'd Nx.bool_t -> unit
+(** [is_hit expected hit] asserts the one truth value of a meeting. *)
+
+(** {1:vectors Vectors} *)
+
+type v = float * float * float
+
+val list : v -> float list
+val of_v : v -> (float, Nx.float64_elt, Nx.host) Nx.t
+val ( +: ) : v -> v -> v
+val ( -: ) : v -> v -> v
+val ( *: ) : float -> v -> v
+val dot : v -> v -> float
+val cross : v -> v -> v
+val length : v -> float
+val unit : v -> v
+
+(** {1:motions Rigid motions} *)
+
+type rigid = { axis : v; angle : float; shift : v }
+(** A turn by [angle] around [axis] through the origin, then a shift. *)
+
+val turn : rigid -> v -> v
+(** [turn m x] is [x] turned, by Rodrigues' formula. *)
+
+val apply : rigid -> v -> v
+
+(** {1:numbers The numbers of each kind}
+
+    As the types of [Hvel] state them. *)
+
+val line_numbers : v -> v -> float list
+(** [line_numbers p d] is through [p] along [d]. *)
+
+val plane_numbers : v -> v -> float list
+(** [plane_numbers p n] is through [p] across [n]. *)
+
+val sphere_numbers : v -> float -> float list
+(** [sphere_numbers c r] is of center [c] and radius [r]. *)
+
+val circle_numbers : v -> v -> float -> float list
+(** [circle_numbers c n r] is of center [c], normal [n] and radius [r]. *)
+
+val motion_numbers : rigid -> float list
+(** [motion_numbers m] is the rotation's quaternion, then [(0, t) q / 2] for the
+    shift [t]. *)
+
+(** The same numbers as tensors. *)
+
+val line : v -> v -> (float, Nx.float64_elt, Nx.host) Nx.t
+val plane : v -> v -> (float, Nx.float64_elt, Nx.host) Nx.t
+val sphere : v -> float -> (float, Nx.float64_elt, Nx.host) Nx.t
+val circle : v -> v -> float -> (float, Nx.float64_elt, Nx.host) Nx.t
+val motion : rigid -> (float, Nx.float64_elt, Nx.host) Nx.t
+
+(** {1:drawn Drawn values} *)
+
+val place : v Windtrap.Gen.t
+val direction : v Windtrap.Gen.t
+val size : float Windtrap.Gen.t
+val rigid : rigid Windtrap.Gen.t
+
+(** {1:rounding Rounding far from the origin} *)
+
+val far_scene :
+  int ->
+  float ->
+  (uniform:(float -> float -> float) ->
+  direction:(unit -> v) ->
+  v ->
+  float list list) ->
+  (float, Nx.float64_elt, Nx.host) Nx.t
+(** [far_scene n distance row] is [n] rows of numbers that float32 holds. [row]
+    makes one from a place at [distance] from the origin, uniform numbers and
+    directions, the same on every run. *)
+
+val columns : int list -> ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t list
+(** [columns widths x] is [x]'s last axis cut into parts of [widths]. *)
+
+val median_error : ('v, 's, 'd) Nx.t -> ('w, 'r, 'd) Nx.t -> float
+(** [median_error x y] is the median over the first axis of the distances
+    between the rows of [x] and [y]. *)

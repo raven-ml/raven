@@ -4,5 +4,14 @@
   ---------------------------------------------------------------------------*)
 
 type ('b, 'd) number = (float, 'b, 'd) Nx.t
+type ('b, 'd) point = (float, 'b, 'd) Nx.t
+type ('b, 'd) vector = (float, 'b, 'd) Nx.t
+type ('b, 'd) line = (float, 'b, 'd) Nx.t
+type ('b, 'd) motion = (float, 'b, 'd) Nx.t
+type ('b, 'd) twist = (float, 'b, 'd) Nx.t
 
+module Motion = Motion
+module Twist = Twist
+module Point = Point
+module Vector = Vector
 module Algebra = Algebra
