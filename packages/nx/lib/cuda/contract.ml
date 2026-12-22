@@ -1590,15 +1590,16 @@ let rec fma ?(o = plain) b c =
           { p with tiles_m; tiles; main = tiles; s2 = 1 }
       | K_seg _ -> { p with main = p.tiles; s2 = 1 }
     in
-    (* A window fits a launch where its coordinates fit an int32, and a
-     segmented one's tables hold at most [seg_window] rows (Rows) or
-     contracted indices (Contracting), but one batch element's. *)
+    (* A window fits a launch where its coordinates fit an int32, a Rows one's
+       groups and the one of no group too, and a segmented one's tables hold at
+       most [seg_window] rows (Rows) or contracted indices (Contracting), but
+       one batch element's. *)
     let fits ~batch ~m ~n =
       m <= max_extent
       && (if cx then 2 * n else n) <= max_extent
       && (match c.seg with
         | No_segments -> true
-        | Rows_seg _ -> batch * m <= seg_window
+        | Rows_seg r -> r.groups < max_int32 && batch * m <= seg_window
         | K_seg _ -> batch = 1 || batch * c.k <= seg_window)
       && blocks (plan_of ~batch ~m ~n) <= max_int32
     in

@@ -153,8 +153,9 @@
 (** {1:contractions Contraction}
 
     [contract] computes every contraction {!Nx_kernel.S} offers, but declines a
-    [Contracting] call of [2{^31}] groups or more. A scale multiplies each
-    element, rounded once into the accumulator. *)
+    [Rows] call of [2{^31} - 1] groups or more and a [Contracting] one of
+    [2{^31}] or more. A scale multiplies each element, rounded once into the
+    accumulator. *)
 
 (** {2:contraction_order Association}
 
