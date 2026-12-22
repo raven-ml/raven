@@ -3400,6 +3400,22 @@ let range_shrinking =
             ]);
     ]
 
+(* A C compiler takes a float's maximum as a selection, whose bounds fold the
+   gate after lanes have merged: 2 are stored at once, and 17 in a loop. *)
+let stored_nowhere =
+  let of_a_store = Op.Set.of_list [ Op.Store; Op.Load; Op.Range; Op.End ] in
+  let left u = Op.Set.mem (Ops.op u) of_a_store in
+  cases "nothing is left of a store that no trip reaches"
+    [ (2, false); (2, true); (17, false); (17, true) ]
+    ~id:(fun (n, summed) ->
+      Printf.sprintf "%d %s" n (if summed then "sums" else "constants"))
+    (fun (n, summed) ->
+      let k = Selection_kernels.stored_nowhere ~summed Uint8 n in
+      let r = Cstyle.clang (target "CPU" "CLANG" "x86_64,x86-64-v3") in
+      let lowered = Codegen.full_rewrite_to_sink k.sink r in
+      equal (list Uops.uop) []
+        (List.filter left (Ops.toposort ~calls:Skip lowered)))
+
 (* The specification of the lowered graph *)
 
 (* A renderer whose last rewrite makes a node no program holds. *)
@@ -14564,6 +14580,7 @@ let () =
            counted_beside_host_blocks;
            divisions;
            range_shrinking;
+           stored_nowhere;
            specification;
            multiply_adds;
            narrow_multiply_adds;

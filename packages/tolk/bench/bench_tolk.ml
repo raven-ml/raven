@@ -329,8 +329,8 @@ let host =
    whether any integer is -1, whose lanes are combined last, values gathered or
    NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
    a constant, the greatest of values no vector divides, lanes in an order of
-   their own, the least of integers, divisions by a power of two, and a block
-   longer than a processor holds at once. *)
+   their own, the least of integers, divisions by a power of two, a block longer
+   than a processor holds at once, and a greatest that is stored and compared. *)
 let instruction_kernels =
   [
     "matmul";
@@ -376,6 +376,7 @@ let instruction_kernels =
     "tanh_4096";
     "wrapped_axpy";
     "grid_cells";
+    "first_not_positive";
   ]
 
 let x86 =

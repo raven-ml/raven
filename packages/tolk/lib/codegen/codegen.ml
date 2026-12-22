@@ -799,6 +799,7 @@ let unblocked = Chains.unblocked
 (* [sink]'s operations and types decomposed into those [ren] has, its last
    rewrites the renderer's own. *)
 let decomposed (ren : Renderer.t) sink =
+  let selects = Renderer.selects ren in
   let supported_ops = ops (List.map fst ren.code_for_op) in
   (* A target with seeds has these two from [Exact], and its integer quotients,
      which no decomposition asks for. *)
@@ -813,9 +814,7 @@ let decomposed (ren : Renderer.t) sink =
   (* late decomps + move gates from unrenderable INVALID where. A compiler
      divides by a constant its own way, and a renderer without one would issue a
      division. *)
-  let disable_fast_idiv =
-    setting Setting.disable_fast_idiv && not (Renderer.selects ren)
-  in
+  let disable_fast_idiv = setting Setting.disable_fast_idiv && not selects in
   let force = setting Setting.transcendental >= 2 in
   let late =
     concat
@@ -825,9 +824,7 @@ let decomposed (ren : Renderer.t) sink =
         lift (Transcendental.patterns ~force supported_ops);
       ]
   in
-  let folds =
-    if Renderer.selects ren then [ lift Decomp_op.uncompiled_patterns ] else []
-  in
+  let folds = if selects then [ lift Decomp_op.uncompiled_patterns ] else [] in
   sink |> rewrite () early |> rewrite ren late
   (* the transcendental decompositions can make types the target lacks, as the
      uint64 of Payne-Hanek's reduction *)
@@ -843,9 +840,10 @@ let decomposed (ren : Renderer.t) sink =
               lift ren.extra_matcher;
               lift Vectors.pm_constants;
               lift Linearizer.pm_split_ends;
-              (* a store's gate may fold here *)
+              (* a store's gate may have folded since the lanes merged *)
               lift pm_clean_up_sink;
             ]))
+  |> if selects then rewrite_down () Decomp_op.pm_select_max else Fun.id
 
 let check_program sink =
   if setting Setting.spec <> 0 then (

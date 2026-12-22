@@ -265,9 +265,9 @@ let answers (memo : memo) dt =
       t
 
 (* Whether every value of the float node [u] is a value of the float type [dt]:
-   a value of a type [dt] holds, a constant [dt] holds, a selection of such
-   values, or such a value converted without change. Each node's answer is kept,
-   so a graph costs its size however its nodes are shared. *)
+   a value of a type [dt] holds, a constant [dt] holds, a selection or a maximum
+   of such values, or such a value converted without change. Each node's answer
+   is kept, so a graph costs its size however its nodes are shared. *)
 let rec holds memo dt u =
   let t = answers memo dt in
   match Ops.Tbl.find_opt t u with
@@ -284,6 +284,7 @@ let rec holds memo dt u =
             | `Float _ as v -> Dtype.equal_const (Dtype.truncate dt v) v
             | _ -> false)
         | Where -> holds memo dt (nth u 1) && holds memo dt (nth u 2)
+        | Max -> List.for_all (holds memo dt) (src u)
         | Cast -> keeps memo u && holds memo dt (nth u 0)
         | _ -> false
       in
@@ -372,6 +373,12 @@ let nested_extreme o =
         (src cond)
   | _ -> None
 
+(* The greatest or the least of two values as a selection, the form that
+   instructions are selected from: [a] unless [b] is greater, or less. A
+   constant is second, and a conditional move then leaves its register. *)
+let greatest a b = where O.(a < b) b a
+let least a b = where O.(b < a) b a
+
 (* Late patterns *)
 
 let late_made = Helpers.Memo.create ()
@@ -406,8 +413,7 @@ let late_patterns ~disable_fast_idiv ops =
             (has Cmplt && not (has Max))
             [
               rule (Upat.op Max ~name:"m") (fun m ->
-                  let a = nth (m "m") 0 and b = nth (m "m") 1 in
-                  Some (where O.(a < b) b a));
+                  Some (greatest (nth (m "m") 0) (nth (m "m") 1)));
             ];
           only (has Or)
             [
@@ -534,8 +540,8 @@ let constant u =
 let is_int u = Dtype.mem (dtype u) Dtype.ints
 
 (* The bitwise complement of the integer [u] where no instruction computes it:
-   of a constant, of a complement, and of a selection or a conversion of them,
-   [left] deep at most. *)
+   of a constant, of a complement, and of a selection, a conversion or the
+   greatest of them, [left] deep at most. *)
 let rec complement ?(left = 3) u =
   let complement x = if left = 0 then None else complement ~left:(left - 1) x in
   let dt = dtype u in
@@ -553,6 +559,10 @@ let rec complement ?(left = 3) u =
       match (complement a, complement b) with
       | Some a, Some b -> Some (where c a b)
       | _ -> None)
+  | _, Op.Max, [ a; b ] -> (
+      match (complement a, complement b) with
+      | Some a, Some b -> Some (least a b)
+      | _ -> None)
   | _, Op.Cast, [ x ]
     when Dtype.is_int (dtype x)
          && ((not (Dtype.is_unsigned (dtype x)))
@@ -560,24 +570,16 @@ let rec complement ?(left = 3) u =
       Option.map (fun x -> cast x dt) (complement x)
   | _ -> None
 
-(* The complement [x] as what it complements twice, where that is a selection or
-   a conversion. *)
-let of_complements x =
-  let a = nth x 0 in
-  let folds = is_int x && (is Op.Where a || is Op.Cast a) in
-  match complement x with
-  | Some y when y == a && folds -> complement a
-  | _ -> None
-
-(* The least of two integers is the complement of the greatest of their
-   complements. Where one is a constant, the other can be compared as it is. *)
-let compare_complements x =
-  let a = nth x 0 and b = nth x 1 in
-  if not (is_int a && (is Op.Xor a || is Op.Xor b)) then None
-  else
-    match (complement a, complement b) with
-    | Some a, Some b -> Some (lt b a)
-    | _ -> None
+(* The complement of one of [ops] as what it complements twice. *)
+let of_complements ops =
+  let x = Upat.op Op.Xor ~name:"x" ~src:[ Upat.v ~op:ops (); Upat.var "y" ] in
+  Pattern_matcher.rule x (fun m ->
+      let x = m "x" in
+      let a = nth x 0 in
+      match complement x with
+      | Some y when y == a && is_int x ->
+          Option.map (in_shape_of x) (complement a)
+      | _ -> None)
 
 (* A division by a power of two is the product by its reciprocal, where that is
    a float of the type: both round one number. *)
@@ -692,6 +694,37 @@ let on_choice x =
       | _ -> None)
   | _ -> None
 
+let pm_select_max =
+  Pattern_matcher.v (fun () ->
+      [
+        of_complements (Op.Set.of_list [ Op.Max ]);
+        rule
+          (Upat.op Op.Max ~src:[ Upat.var "a"; Upat.var "b" ])
+          (fun m -> Some (greatest (m "a") (m "b")));
+      ])
+
+(* The maximum of [c] and a maximum [m] of [c] and another, up to casts that
+   keep values. A maximum gives its first operand unless the second is greater,
+   so [max m c] is [m], zeros and NaN included, and so is [max c m] where [m]
+   has [c] first. Where [m] has it second, a float's is [max c] of the other. A
+   bfloat16 that a target narrows by its bits is not seen through. *)
+let repeated_max x =
+  let within m c =
+    match src (unwrapped m) with
+    | [ a; b ] when is Op.Max (unwrapped m) ->
+        if same a c then Some (`First, b)
+        else if same b c then Some (`Second, a)
+        else None
+    | _ -> None
+  in
+  let a = nth x 0 and b = nth x 1 in
+  match (within a b, within b a) with
+  | Some _, _ -> Some a
+  | None, Some (`First, _) -> Some b
+  | None, Some (`Second, _) when is_int x -> Some b
+  | None, Some (`Second, other) -> Some (alu a Op.Max [ cast other (dtype x) ])
+  | None, None -> None
+
 let uncompiled_patterns =
   let shift = Upat.v ~op:(Op.Set.of_list [ Op.Shl; Op.Shr ]) ~name:"x" () in
   let var = Upat.var in
@@ -701,8 +734,8 @@ let uncompiled_patterns =
   let rule p f = rule p (fun m -> Option.map (in_shape_of (m "u")) (f m)) in
   Pattern_matcher.v (fun () ->
       [
-        rule (Upat.op Op.Cmplt ~name:"u") (fun m -> compare_complements (m "u"));
-        rule (Upat.op Op.Xor ~name:"u") (fun m -> of_complements (m "u"));
+        of_complements (Op.Set.of_list [ Op.Where; Op.Cast ]);
+        rule (Upat.op Op.Max ~name:"u") (fun m -> repeated_max (m "u"));
         rule
           (Upat.op Op.Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
           (fun m -> exact_reciprocal (m "a") (m "b"));

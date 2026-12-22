@@ -104,11 +104,11 @@ val late_patterns :
 val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [uncompiled_patterns] is what a C compiler folds and nothing does after tolk
     selects a kernel's instructions ({!Renderer.selects}). It rewrites:
-    - the comparison of two complements of integers to that of what they
-      complement, swapped, and the complement of a selection or a conversion of
-      complements to the selection or the conversion of what they complement. A
-      constant is the complement of its complement: the least of two integers is
-      computed as the complement of the greatest of their complements;
+    - the complement of a selection or a conversion of complements to the
+      selection or the conversion of what they complement. A constant is the
+      complement of its complement;
+    - the maximum of a value and a maximum that has it as an operand to one
+      maximum, of the same value;
     - the comparison of a constant with a selection of constants, or with the
       integer of a boolean, to the selection of the comparisons, which fold. An
       equality of integers needs one selected constant;
@@ -125,3 +125,13 @@ val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
     Each result has the shape of the node it rewrites ({!Shape.in_shape_of}): a
     rule that reads a constant of lanes builds on the other operand, which may
     be a scalar. *)
+
+val pm_select_max : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_select_max] rewrites [max a b] to [where (a < b) b a], and the
+    complement of the greatest of two integers' complements to the least of
+    them, [where (b < a) b a]: the forms instructions for a maximum and a
+    minimum are selected from ({!Selection.val-extremum}). Run it top down: a
+    complement must be met before the maximum under it.
+
+    A rewrite of comparisons takes such a selection apart, and computes twice
+    one whose value something else reads. So it runs after them. *)

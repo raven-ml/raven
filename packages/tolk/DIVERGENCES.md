@@ -12005,20 +12005,25 @@ follows it, a shrink of several axes included, which neither proves per axis.
 ## D566. Where instructions are selected, comparisons lose what cancels in them
 
 - **tinygrad:** nothing. Its compilers fold them.
-- **tolk:** `Decomp_op.uncompiled_patterns`.
-- **Differs:** the comparison of two complements is that of what they complement,
-  swapped, and the complement of a selection or a conversion of complements is
+- **tolk:** `Decomp_op.uncompiled_patterns`, `Decomp_op.pm_select_max`.
+- **Differs:** the complement of a selection or a conversion of complements is
   the selection of what they complement. The comparison of a constant with a
   selection of constants is the selection of the comparisons, which fold. Of an
-  equality of integers one selected constant is enough.
-- **Reason:** (d): the least of two integers is the complement of the greatest of
-  their complements, and a sort key or a three-way comparison selects constants
-  to compare them again. `x86/median_5` in `bench/bench_tolk.ml` measures it: 1.08
-  times as long without.
+  equality of integers one selected constant is enough. A maximum stays one
+  operation until they have, and is then a selection, as is the least of two
+  integers, which is the complement of the greatest of their complements. The
+  greatest of a maximum and one of its operands is one maximum of the same
+  value. An order of two complements that is no maximum keeps its complements.
+- **Reason:** (d): a sort key or a three-way comparison selects constants to
+  compare them again. A maximum that was a selection by then was taken apart by
+  what compared it, and computed twice where its value was read too:
+  `x86/first_not_positive` in `bench/bench_tolk.ml` took 1.12 times as long.
+  `x86/median_5` times the least of two integers.
 - **Pinned by:** the Selection suite, the kernels named `64 of … of
   complements` and `… statuses of …`, and the operations named `… is less than
-  …`; the X86 selection suite, `an equality with a choice of constants is not
-  chosen`.
+  …` and `MAX …`; the X86 selection suite, `an equality with a choice of
+  constants is not chosen`, `an extreme that is stored and compared is not chosen
+  twice` and `a maximum of a maximum and its operand is chosen once`.
 
 ## D567. A constant is read from the code, and made again rather than kept
 
@@ -12188,7 +12193,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   over the sources; `pm_clean_up_group_sink` in `codegen/__init__.py`'s passes.
 - **tolk:** `Symbolic.pm_idle_stores`, with each `Symbolic.sym` of `Codegen`
   and `Simplify.optimized`, with `Symbolic.pm_clean_up_group_sink`, and in the
-  last rewrite of a kernel, where the gate of a store can still fold.
+  last rewrite of a kernel, as the gate of a store can fold once a target's
+  decompositions are made: a C compiler's maximum is a selection by then.
 - **Differs:** a sink, an end or an `AFTER` that follows such a store follows the
   effects before it alone, and its loads, its address and its loops go. In a
   schedule, where such a store has read a state, what follows waits on it as in
@@ -12196,8 +12202,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (e): a sink that took over a load or an address of a loop's trip
   left the loop open, and the kernel was refused.
 - **Pinned by:** the Symbolic suite, `pm_idle_stores`; the Selection suite,
-  the kernels named `… stored nowhere`, `… stored outside` and `… kept`; the
-  Codegen suite's `conv_clang` and `conv_big_clang`, whose padding's loads go.
+  the kernels named `… stored outside` and `… kept`; the Codegen suite, `nothing
+  is left of a store that no trip reaches`, and its `conv_clang` and
+  `conv_big_clang`, whose padding's loads go.
 
 ## D578. An access at no place is dropped through a shrink too
 
@@ -12209,8 +12216,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (e): memory coalescing addresses several lanes by a `SHRINK`. Where
   its gate folded to false after that, the place was rendered, and the kernel
   refused.
-- **Pinned by:** the Selection suite, the kernels named `… constants of …
-  stored nowhere`.
+- **Pinned by:** the Codegen suite, `nothing is left of a store that no trip
+  reaches`, its 2 constants.
 
 ## D579. A bound in a loop of no trips is within any axis
 

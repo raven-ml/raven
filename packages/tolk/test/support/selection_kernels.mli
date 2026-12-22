@@ -120,6 +120,11 @@ val counts_a_long_length : kernel
     of [2{^26} min(x, 0) + 3] trips, a length of 64 bits, or of none where that
     is negative. Each trip stores its count in the int32 buffer 0. *)
 
+val stored_nowhere : summed:bool -> Dtype.t -> int -> kernel
+(** [stored_nowhere ~summed dt n] stores [n] constants of [dt], or sums if
+    [summed], where the maximum of a count and a float is negative, which is
+    nowhere. *)
+
 val product : height:int -> width:int -> kernel
 (** [product ~height ~width] is the product of two matrices of floats, [height]
     rows and [width] columns at a time. *)
@@ -169,6 +174,10 @@ val greatest_of_rows : int -> kernel
 val statuses : Dtype.t -> int -> kernel
 (** [statuses dt n] is which of [n] statuses are still [-1] once one is [0]
     where a first flag is set and [4] where a second is. *)
+
+val extreme_and_test : least:bool -> int -> kernel
+(** [extreme_and_test ~least n] is the greatest of whether each of two columns
+    of [n] is set, or the least if [least], and whether that is 0. *)
 
 val selected_by_two : readers:int -> Dtype.t -> kernel
 (** [selected_by_two ~readers dt] is the sum of [readers] selections by one

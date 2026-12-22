@@ -273,6 +273,7 @@ let operations =
       Cmplt;
       Cmpeq;
       Cmpne;
+      Max;
       Where;
       Mulacc;
     ]

@@ -213,6 +213,36 @@ let least_or_most ~least dt =
     ~named:(if least then " least of" else " most of")
     Where [ dt; dt ] build
 
+(* The minimum of two values, or of one and [n]. *)
+let minimum dt =
+  computation ~named:" minimum" Max [ dt; dt ] (function
+    | [ x; y ] -> Ops.minimum x y
+    | _ -> assert false)
+
+let minimum_by n dt =
+  computation ~named:(Printf.sprintf " minimum by %d" n) Max [ dt ] (fun xs ->
+      Ops.minimum (List.hd xs) (like (List.hd xs) n))
+
+(* The maximum of [y] and the maximum of [x] and [y], which is second where
+   [swapped], and has [y] first where [first]. *)
+let repeated_max (first, swapped) dt =
+  let named = if first then "(y, x)" else "(x, y)" in
+  let named = if swapped then " y, " ^ named else " " ^ named ^ ", y" in
+  computation ~named Max [ dt; dt ] (function
+    | [ x; y ] ->
+        let m = if first then Ops.alu y Max [ x ] else Ops.alu x Max [ y ] in
+        if swapped then Ops.alu y Max [ m ] else Ops.alu m Max [ y ]
+    | _ -> assert false)
+
+(* [c] of no signalling NaN, which a maximum may quiet or keep. *)
+let of_quiet (c : computation) =
+  let of_ (s : source) =
+    let bits = Dtype.to_bits s.dt in
+    let is_quiet v = not (Bigint.equal (bits v) (bits (signalling s.dt))) in
+    { s with values = List.filter is_quiet s.values; any = false }
+  in
+  { c with sources = List.map of_ c.sources }
+
 (* [x], and zero where it is at most [y], or where it is not if [denied]. *)
 let zero_at_most ~denied dt =
   let build = function
@@ -345,6 +375,18 @@ let computations =
       List.concat_map (fun op -> binary op ints) [ Truncdiv; Truncmod ];
       List.concat_map (fun op -> binary op whole) [ And; Or; Xor ];
       List.concat_map (fun op -> binary op every) [ Cmplt; Cmpeq; Cmpne ];
+      binary Max every;
+      on every (by_constant Max 3);
+      on floats (by_constant Max 0);
+      on every minimum;
+      on every (minimum_by 3);
+      on floats (minimum_by 0);
+      List.concat_map
+        (fun orders ->
+          on every (repeated_max orders)
+          @ on fast (fun dt ->
+              of_quiet (moved_bits (repeated_max orders dt) dt)))
+        [ (false, false); (false, true); (true, false); (true, true) ];
       List.concat_map (fun op -> on ints (shift op)) [ Shl; Shr ];
       List.concat_map
         (fun op -> on ints (by_constant op 3))
@@ -1739,6 +1781,28 @@ let statuses dt n =
     sizes = [ (1, Uint8, n); (2, Uint8, n); (3, dt, n) ];
   }
 
+(* The greatest, or the least, of whether each of two columns is set, stored
+   beside whether it is 0. *)
+let extreme_and_test ~least n =
+  let i = range n in
+  let complement x = if least then Ops.O.(x lxor like x (-1)) else x in
+  let is_set slot =
+    let flag = at (buffer slot n Uint8) i in
+    complement (Ops.cast (Ops.alu flag Cmpne [ like flag 0 ]) Uint8)
+  in
+  let extreme = complement (Ops.alu (is_set 2) Max [ is_set 3 ]) in
+  let is_zero = Ops.cast (Ops.alu extreme Cmpeq [ like extreme 0 ]) Uint8 in
+  let store slot x = Ops.store (at (buffer slot n Uint8) i) x in
+  {
+    name =
+      Printf.sprintf "%d %s of two flags and whether it is 0" n
+        (if least then "least" else "greatest");
+    sink =
+      unoptimized "extreme_and_test"
+        [ Ops.end_ (Ops.group [ store 0 extreme; store 1 is_zero ]) [ i ] ];
+    sizes = List.init 4 (fun slot -> (slot, Dtype.Uint8, n));
+  }
+
 (* Each element's code is stored, and gives the place of an element of a table
    that a row reads where its flag is set. *)
 let coded_where_flagged rows =
@@ -2139,9 +2203,12 @@ let chosen =
   coded_where_flagged 5 :: searched Int64 32 :: searched Float64 35
   :: selected_by_two ~readers:1 Int64
   :: selected_by_two ~readers:4 Float64
-  :: statuses Int32 33 :: statuses Int64 33 :: total ~n:300 Add Float32
-  :: total ~n:1300 Add Float64 :: spaced_rows Float32 32 :: spaced_rows Int32 6
-  :: loops_of_rows Float32 64 :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
+  :: statuses Int32 33 :: statuses Int64 33
+  :: extreme_and_test ~least:false 33
+  :: extreme_and_test ~least:true 33
+  :: total ~n:300 Add Float32 :: total ~n:1300 Add Float64
+  :: spaced_rows Float32 32 :: spaced_rows Int32 6 :: loops_of_rows Float32 64
+  :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
   :: List.concat_map
        (fun n ->
          [

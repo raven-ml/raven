@@ -34,6 +34,28 @@ let selects_nothing k =
     (fun s -> not (contains "blend" s))
     (listing (compile k.sink))
 
+let chooses_once k =
+  selects_nothing k;
+  let count sub =
+    List.length (List.filter (contains sub) (lines (listing (compile k.sink))))
+  in
+  equal ~msg:"extremes chosen" int 2 (count "vpmaxub" + count "vpminub")
+
+(* The maxima that the operation named [name] on two of [dt] takes, 8 at a
+   time. *)
+let maxima name dt =
+  let name = Format.asprintf "%s %a %a" name Dtype.pp dt Dtype.pp dt in
+  let c = List.find (fun (c : computation) -> c.name = name) computations in
+  let s = listing (compile (one c 8)) in
+  List.length (List.filter (contains "vmaxp") (lines s))
+
+let repeated = [ "(x, y), y"; "y, (x, y)"; "(y, x), y"; "y, (y, x)" ]
+
+let is_chosen_once (order, dt) =
+  let once = maxima "MAX" dt in
+  at_least int ~than:1 once;
+  equal int once (maxima ("MAX " ^ order) dt)
+
 let keeps_masks_in_vectors k =
   satisfies ~claim:"moves no mask through a general register" string
     (fun s -> not (contains "neg " s || contains "vpextrd" s))
@@ -151,6 +173,16 @@ let () =
            ~id:(fun k -> k.name)
            [ statuses Int32 32; statuses Int64 32 ]
            selects_nothing;
+         cases "an extreme that is stored and compared is not chosen twice"
+           ~id:(fun k -> k.name)
+           [ extreme_and_test ~least:false 64; extreme_and_test ~least:true 64 ]
+           chooses_once;
+         cases "a maximum of a maximum and its operand is chosen once"
+           ~id:(fun (order, dt) -> Format.asprintf "%s %a" order Dtype.pp dt)
+           (List.concat_map
+              (fun dt -> List.map (fun order -> (order, dt)) repeated)
+              Dtype.[ Float16; Float32; Float64 ])
+           is_chosen_once;
          cases "a scalar's comparisons choose where they are computed"
            ~id:(fun k -> k.name)
            [ greatest_of_rows 3; greatest_of_rows 4 ]
