@@ -230,7 +230,7 @@ NX_SIZE(sp_dc_deflate_words, NX_SP_DC_DEFLATE_WORDS);
 
 struct sp_dc_secular_words {
   device uchar *ws;
-  long n, lev, phase, steps, per, q, start, first, count;
+  long n, lev, phase, steps, per, first, count;
 };
 NX_FIELD(sp_dc_secular_words, ws, NX_SP_DC_SECULAR_WS);
 NX_FIELD(sp_dc_secular_words, n, NX_SP_DC_SECULAR_N);
@@ -238,8 +238,6 @@ NX_FIELD(sp_dc_secular_words, lev, NX_SP_DC_SECULAR_LEV);
 NX_FIELD(sp_dc_secular_words, phase, NX_SP_DC_SECULAR_PHASE);
 NX_FIELD(sp_dc_secular_words, steps, NX_SP_DC_SECULAR_STEPS);
 NX_FIELD(sp_dc_secular_words, per, NX_SP_DC_SECULAR_PER);
-NX_FIELD(sp_dc_secular_words, q, NX_SP_DC_SECULAR_Q);
-NX_FIELD(sp_dc_secular_words, start, NX_SP_DC_SECULAR_START);
 NX_FIELD(sp_dc_secular_words, first, NX_SP_DC_SECULAR_FIRST);
 NX_FIELD(sp_dc_secular_words, count, NX_SP_DC_SECULAR_COUNT);
 NX_SIZE(sp_dc_secular_words, NX_SP_DC_SECULAR_WORDS);
@@ -626,10 +624,10 @@ NX_KERNEL(NX_SP_THREADS) void sp_dc_gather(SP_ARGS(sp_merge_words)) {
                 ulong(w.du), ulong(w.dr), w.first, w.count);
 }
 
-NX_KERNEL(NX_SP_HALF) void sp_dc_secular(SP_ARGS(sp_dc_secular_words)) {
-  sp::dc_secular(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.lev), int(w.phase),
-                 int(w.steps), ulong(w.per), int(w.q), w.start != 0, w.first,
-                 w.count);
+NX_KERNEL(NX_SP_HALF) void sp_dc_secular(
+    SP_WAVE_ARGS(sp_dc_secular_words)) {
+  sp::dc_secular(SP_WAVE_GRP, SP_UNITS, w.ws, int(w.n), int(w.lev),
+                 int(w.phase), int(w.steps), ulong(w.per), w.first, w.count);
 }
 
 NX_KERNEL(NX_SP_THREADS)

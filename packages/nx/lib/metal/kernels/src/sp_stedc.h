@@ -22,26 +22,26 @@
      rotate    one thread a row: the rotations applied to Q's columns
      rank      one thread a set-aside value: its rank among them
      gather    one thread an element: the set-aside columns into Qt
-     roots     one thread a root of 1 + ρ Σ z_j² / (d_j − λ) = 0
-               (xLAED4), its d_j − λ into S's column, in steps that
-               resume across launches
-     weights   one thread a root: z recomputed from the roots (Gu and
-               Eisenstat), so that the vectors are orthogonal
-     vectors   one thread a root: S's column, normalised
+     roots     one SIMD-group a root of 1 + ρ Σ z_j² / (d_j − λ) = 0
+               (xLAED4), its d_j − λ into S's column
+     weights   one SIMD-group a root: z recomputed from the roots (Gu
+               and Eisenstat), so that the vectors are orthogonal
+     vectors   one SIMD-group a root: S's column, normalised
      product   Q' = Q[:, kept] S over the merge's rows (the O(n³))
      sort      one thread a merge: roots and set-aside values merged
                ascending
      place     one thread an element: Q's columns in that order
 
-   Every value is computed in a fixed order by one thread, so the bits do
-   not depend on scheduling. Matrices are column-major here, element
+   Every value is computed in a fixed order, by one thread or by a
+   SIMD-group's lanes and one tree over them, so the bits do not depend on
+   scheduling. Matrices are column-major here, element
    (i, j) of an n x n Q at q[i + j n]. A launch splits by its units, from
    [first] to [count] − 1, the bits not.
 
    Workspace a matrix (dc_ws), [per] bytes apart: Q, Qt (the product's
    output), S, n² each; for each index d, e, z, λ, w, set-aside values;
-   cols, k and rotation lists; the failure flag and exponent; each root's
-   secular state.
+   cols, k and rotation lists; the failure flag and exponent; deflation's
+   state, a word an index.
 
    This follows nx.amd's sp_stedc.h. */
 
@@ -57,7 +57,7 @@ namespace sp {
 struct dc_ws {
   device float *d, *e, *q, *qt, *s, *z, *dl, *w, *lam, *dd, *rc, *rs;
   device int *cols, *kq, *rp, *rn, *nr, *fail;
-  device int *ex, *sec;
+  device int *ex, *df;
 };
 
 static inline dc_ws dc_of(device uchar *base, long b, int n, ulong per) {
@@ -83,7 +83,7 @@ static inline dc_ws dc_of(device uchar *base, long b, int n, ulong per) {
   ws.nr = ws.rn + n;
   ws.fail = ws.nr + n;
   ws.ex = ws.fail + 1;
-  ws.sec = ws.ex + 1;
+  ws.df = ws.ex + 1;
   return ws;
 }
 
@@ -194,13 +194,13 @@ static inline void dc_scatter(grp g, long gx, long ngx, device uchar *wsp,
 }
 
 /* Deflation's state of a merge between dc_prepare and the end of
-   dc_deflate, in the secular state words of the merge's first index,
-   which dc_secular's first launch writes before it reads them: the
-   decisions' mode, the next value's place j in the merged order, the
-   kept value pj that waits on the next, the counts k (kept), nd (set
-   aside) and nrot (rotations), tol and ρ. */
+   dc_deflate, in the words of the merge's first indices: the decisions'
+   mode, the next value's place j in the merged order, the kept value pj
+   that waits on the next, the counts k (kept), nd (set aside) and nrot
+   (rotations), tol and ρ. */
 enum { DF_MODE, DF_J, DF_PJ, DF_K, DF_ND, DF_NROT, DF_TOL, DF_RHO, DF_WORDS };
-static_assert(DF_WORDS <= NX_SP_SECULAR, "deflation's state");
+static_assert(DF_WORDS == NX_SP_DEFLATE && DF_WORDS <= LEAF,
+              "deflation's state");
 
 /* The modes: no value kept yet; pj kept, pending; every value set aside,
    as z is negligible; done. */
@@ -244,7 +244,7 @@ static inline void dc_prepare(grp g, long gx, long ngx, device uchar *wsp,
       dmax = fmax_(dmax, fabs_(d[i]));
     }
     const float tol = 8 * eps * fmax_(dmax, zmax);
-    device int *st = ws.sec + ulong(a) * NX_SP_SECULAR;
+    device int *st = ws.df + a;
     st[DF_MODE] = rho * zmax <= tol ? DF_ALL : DF_FIND;
     st[DF_J] = st[DF_PJ] = st[DF_K] = st[DF_ND] = st[DF_NROT] = 0;
     st[DF_TOL] = as_type<int>(tol);
@@ -269,7 +269,7 @@ static inline void dc_deflate(grp g, long gx, long ngx, device uchar *wsp,
     int a, m, e;
     if (!merge_of(at, lev, n, a, m, e)) continue;
     const dc_ws ws = dc_of(wsp, b, n, per);
-    device int *st = ws.sec + ulong(a) * NX_SP_SECULAR;
+    device int *st = ws.df + a;
     int mode = st[DF_MODE];
     if (mode == DF_DONE) continue;
     const int N = e - a;
@@ -435,7 +435,7 @@ static inline void dc_gather(grp g, long gx, long ngx, device uchar *wsp,
 /* The root [i] of the secular equation of two values, d[0] < d[1]
    (xLAED5): λ into [dlam], the normalised d_j − λ into delta. */
 static inline void laed5(int i, device const float *d, device const float *z,
-                         device float *delta, ulong ds, float rho,
+                         device float *delta, float rho,
                          device float *dlam) {
   const float del = d[1] - d[0];
   float tau, d0, d1;
@@ -461,7 +461,7 @@ static inline void laed5(int i, device const float *d, device const float *z,
   }
   const float t = sqrt_(d0 * d0 + d1 * d1);
   delta[0] = d0 / t;
-  delta[ds] = d1 / t;
+  delta[1] = d1 / t;
 }
 
 /* Three values in registers, read by index. */
@@ -589,11 +589,16 @@ static inline bool laed6(int kniter, bool orgati, float rho, three d, three z,
 }
 
 /* Root [i] of 1 + ρ Σ z_j² / (d_j − λ) = 0, d ascending, z without
-   zeros, ρ > 0 (xLAED4): λ into [dlam], d_j − λ into delta[j ds], each
-   from the pole nearer the root, as a start and then steps, each step
-   one of xLAED4's iterations, that resume from a state saved between
-   launches. A root that none of [steps] steps, 30 but in tests,
+   zeros, ρ > 0 (xLAED4), as a start and then steps, each step one of
+   xLAED4's iterations. A root that none of [steps] steps, 30 but in tests,
    converges fails.
+
+   A SIMD-group holds the root: a sum over the poles takes each lane's, one
+   in 32, and one tree, and every lane computes the same step from it.
+   xLAED4 stores each d_j − λ and subtracts every step's correction from it;
+   here a lane computes it where it needs it, d_j − [org] − τ, from the pole
+   nearer the root and the root's distance to it, so that only a finished
+   root stores its own.
 
    The state: τ, the bounds on it, the pole it is measured from and the
    last step's w; the step; the pole's side (orgati) and the switches
@@ -612,59 +617,30 @@ struct secular {
   int step, flags;
 };
 
-static inline secular secular_of(device const int *v) {
-  secular st;
-  st.tau = as_type<float>(v[0]);
-  st.lb = as_type<float>(v[1]);
-  st.ub = as_type<float>(v[2]);
-  st.org = as_type<float>(v[3]);
-  st.prew = as_type<float>(v[4]);
-  st.step = v[5];
-  st.flags = v[6];
-  return st;
+/* d_j − λ, λ = [org] + [tau]. */
+static inline float gap(device const float *d, int j, float org, float tau) {
+  return (d[j] - org) - tau;
 }
 
-static inline void secular_to(device int *v, thread const secular &st) {
-  v[0] = as_type<int>(st.tau);
-  v[1] = as_type<int>(st.lb);
-  v[2] = as_type<int>(st.ub);
-  v[3] = as_type<int>(st.org);
-  v[4] = as_type<int>(st.prew);
-  v[5] = st.step;
-  v[6] = st.flags;
-}
-
-#define DL(j) delta[(ulong)(j) * ds]
-
-static inline void laed4_start(int n, int i, device const float *d,
-                               device const float *z, device float *delta,
-                               ulong ds, float rho, device float *dlam,
+/* The start, where n > 2. */
+static inline void laed4_start(int lane, int n, int i, device const float *d,
+                               device const float *z, float rho,
                                thread secular &st) {
   st.prew = 0;
   st.step = 0;
-  if (n == 1) {
-    *dlam = d[0] + rho * z[0] * z[0];
-    delta[0] = 1;
-    st.flags = SEC_DONE;
-    return;
-  }
-  if (n == 2) {
-    laed5(i, d, z, delta, ds, rho, dlam);
-    st.flags = SEC_DONE;
-    return;
-  }
   const float rhoinv = 1 / rho;
   const bool last = i == n - 1;
   bool orgati = true;
   float tau, lb, ub, org;
   if (last) {
     const float midpt = rho / 2, del = d[n - 1] - d[n - 2];
+    org = d[n - 1];
     float psi = 0;
-    for (int j = 0; j < n; j++) DL(j) = (d[j] - d[n - 1]) - midpt;
-    for (int j = 0; j < n - 2; j++) psi += z[j] * z[j] / DL(j);
-    const float c = rhoinv + psi;
-    const float w =
-        c + z[n - 2] * z[n - 2] / DL(n - 2) + z[n - 1] * z[n - 1] / DL(n - 1);
+    for (int j = lane; j < n - 2; j += NX_SP_WAVE)
+      psi += z[j] * z[j] / gap(d, j, org, midpt);
+    const float c = rhoinv + warp_sum(psi);
+    const float w = c + z[n - 2] * z[n - 2] / gap(d, n - 2, org, midpt) +
+                    z[n - 1] * z[n - 1] / gap(d, n - 1, org, midpt);
     const float a = -c * del + z[n - 2] * z[n - 2] + z[n - 1] * z[n - 1];
     const float b = z[n - 1] * z[n - 1] * del;
     tau = a < 0 ? 2 * b / (sqrt_(a * a + 4 * b * c) - a)
@@ -677,16 +653,18 @@ static inline void laed4_start(int n, int i, device const float *d,
       if (c <= z[n - 2] * z[n - 2] / (del + rho) + z[n - 1] * z[n - 1] / rho)
         tau = rho;
     }
-    org = d[n - 1];
   } else {
     const float del = d[i + 1] - d[i], midpt = del / 2;
-    float psi = 0, phi = 0;
-    for (int j = 0; j < n; j++) DL(j) = (d[j] - d[i]) - midpt;
-    for (int j = 0; j < i; j++) psi += z[j] * z[j] / DL(j);
-    for (int j = n - 1; j > i + 1; j--) phi += z[j] * z[j] / DL(j);
-    const float c = rhoinv + psi + phi, zi = z[i] * z[i],
+    /* The poles below the root and those above it. */
+    float2 sum = 0;
+    for (int j = lane; j < n; j += NX_SP_WAVE)
+      if (j != i && j != i + 1)
+        sum[j > i] += z[j] * z[j] / gap(d, j, d[i], midpt);
+    sum = warp_sum(sum);
+    const float c = rhoinv + sum.x + sum.y, zi = z[i] * z[i],
                 zj = z[i + 1] * z[i + 1];
-    const float w = c + zi / DL(i) + zj / DL(i + 1);
+    const float w =
+        c + zi / gap(d, i, d[i], midpt) + zj / gap(d, i + 1, d[i], midpt);
     orgati = w > 0;
     if (orgati) {
       const float a = c * del + zi + zj, b = zi * del;
@@ -703,7 +681,6 @@ static inline void laed4_start(int n, int i, device const float *d,
     }
     org = orgati ? d[i] : d[i + 1];
   }
-  for (int j = 0; j < n; j++) DL(j) = (d[j] - org) - tau;
   st.tau = tau;
   st.lb = lb;
   st.ub = ub;
@@ -711,10 +688,9 @@ static inline void laed4_start(int n, int i, device const float *d,
   st.flags = orgati ? SEC_ORGATI : 0;
 }
 
-static inline void laed4_step(int n, int i, device const float *d,
-                              device const float *z, device float *delta,
-                              ulong ds, float rho, device float *dlam,
-                              int steps, thread secular &st) {
+static inline void laed4_step(int lane, int n, int i, device const float *d,
+                              device const float *z, float rho, int steps,
+                              thread secular &st) {
   const float eps = lim::eps(), rhoinv = 1 / rho;
   const bool last = i == n - 1, orgati = st.flags & SEC_ORGATI;
   bool swtch3 = st.flags & SEC_SWTCH3, swtch = st.flags & SEC_SWTCH;
@@ -722,21 +698,24 @@ static inline void laed4_step(int n, int i, device const float *d,
   const int step = st.step;
   float tau = st.tau, lb = st.lb, ub = st.ub;
   const float org = st.org, prew = st.prew;
-  float w, dw, psi = 0, dpsi = 0, phi = 0, dphi = 0, err = 0;
-  for (int j = 0; j < ii; j++) {
-    const float t = z[j] / DL(j);
-    psi += z[j] * t;
-    dpsi += t * t;
-    err += psi;
+  /* ψ and ψ' over the poles below ii, φ and φ' over those above, and
+     xLAED4's bound on their rounding, the sum of the partial sums it forms
+     from the ends to ii: pole j is in |j − ii| of them. */
+  float4 sums = 0;
+  float err = 0;
+  for (int j = lane; j < n; j += NX_SP_WAVE) {
+    if (j == ii) continue;
+    const float q = z[j] / gap(d, j, org, tau), f = z[j] * q;
+    if (j < ii)
+      sums.xy += float2(f, q * q);
+    else
+      sums.zw += float2(f, q * q);
+    err += metal::abs(j - ii) * fabs_(f);
   }
-  err = fabs_(err);
-  for (int j = n - 1; j > ii; j--) {
-    const float t = z[j] / DL(j);
-    phi += z[j] * t;
-    dphi += t * t;
-    err += phi;
-  }
-  float t = z[ii] / DL(ii);
+  sums = warp_sum(sums);
+  err = warp_sum(err);
+  float w, dw, psi = sums.x, dpsi = sums.y, phi = sums.z, dphi = sums.w;
+  float t = z[ii] / gap(d, ii, org, tau);
   if (last) {
     phi = z[ii] * t;
     dphi = t * t;
@@ -757,12 +736,10 @@ static inline void laed4_step(int n, int i, device const float *d,
       swtch = !swtch;
   }
   if (fabs_(w) <= eps * err) {
-    *dlam = org + tau;
     st.flags |= SEC_DONE;
     return;
   }
   if (step + 1 >= steps) {
-    *dlam = org + tau;
     st.flags |= SEC_DONE | SEC_FAIL;
     return;
   }
@@ -771,7 +748,7 @@ static inline void laed4_step(int n, int i, device const float *d,
   else
     ub = fmin_(ub, tau);
   float eta, a, b, c;
-  const float di = DL(ip), dj = DL(ip + 1);
+  const float di = gap(d, ip, org, tau), dj = gap(d, ip + 1, org, tau);
   if (last) {
     c = w - di * dpsi - dj * dphi;
     a = (di + dj) * w - di * dj * dw;
@@ -786,7 +763,7 @@ static inline void laed4_step(int n, int i, device const float *d,
     if (w * eta > 0) eta = -w / dw;
   } else if (!swtch3) {
     if (swtch) {
-      const float q = z[ii] / DL(ii);
+      const float q = z[ii] / gap(d, ii, org, tau);
       if (orgati)
         dpsi += q * q;
       else
@@ -812,7 +789,8 @@ static inline void laed4_step(int n, int i, device const float *d,
     if (w * eta >= 0) eta = -w / dw;
   } else {
     three zz, dv;
-    const float s = rhoinv + psi + phi, dm = DL(ii - 1), dp = DL(ii + 1);
+    const float s = rhoinv + psi + phi, dm = gap(d, ii - 1, org, tau),
+                dp = gap(d, ii + 1, org, tau);
     if (swtch) {
       c = s - dm * dpsi - dp * dphi;
       zz.v0 = dm * dm * dpsi;
@@ -832,7 +810,7 @@ static inline void laed4_step(int n, int i, device const float *d,
     }
     zz.v1 = z[ii] * z[ii];
     dv.v0 = dm;
-    dv.v1 = DL(ii);
+    dv.v1 = gap(d, ii, org, tau);
     dv.v2 = dp;
     if (!laed6(step + 2, orgati, c, dv, zz, w, eta)) {
       st.flags |= SEC_DONE | SEC_FAIL;
@@ -849,7 +827,6 @@ static inline void laed4_step(int n, int i, device const float *d,
                      sqrt_(fabs_(mid))
                : mid;
   }
-  for (int j = 0; j < n; j++) DL(j) -= eta;
   st.tau = tau + eta;
   st.lb = lb;
   st.ub = ub;
@@ -859,18 +836,17 @@ static inline void laed4_step(int n, int i, device const float *d,
              (swtch3 ? SEC_SWTCH3 : 0);
 }
 
-#undef DL
-
-/* Roots, weights and vectors: one thread an index x of a matrix, root
+/* Roots, weights and vectors: one SIMD-group an index x of a matrix, root
    x − a of its merge where it is below k, the matrices' indices from
-   [first] to [count] − 1. [phase] 0 roots, 1 weights, 2 vectors. A
-   launch of the roots runs at most [q] steps of each, the start where
-   [start], and saves its state. */
+   [first] to [count] − 1. [phase] 0 roots, at most [steps] steps of
+   each, 1 weights, 2 vectors. */
 static inline void dc_secular(grp g, long gx, long ngx, device uchar *wsp,
                               int n, int lev, int phase, int steps, ulong per,
-                              int q, bool start, long first, long count) {
+                              long first, long count) {
   const bool small = is_small(count);
-  for (long y = first + gx * g.nthr + g.tid; y < count; y += ngx * g.nthr) {
+  const int lane = g.tid % NX_SP_WAVE, nw = g.nthr / NX_SP_WAVE;
+  for (long y = first + gx * nw + g.tid / NX_SP_WAVE; y < count;
+       y += ngx * nw) {
     long b = y;
     const int x = int(split(b, n, small));
     int a, m, e;
@@ -879,45 +855,55 @@ static inline void dc_secular(grp g, long gx, long ngx, device uchar *wsp,
     const int k = ws.kq[a], i = x - a;
     if (i >= k) continue;
     device float *s = &Q(ws.s, a, a), *dl = ws.dl + a, *w = ws.w + a;
+    device float *col = s + ulong(i) * n;
     if (phase == 0) {
-      device int *sv = ws.sec + ulong(x) * NX_SP_SECULAR;
-      device float *col = s + ulong(i) * n, *lam = &ws.lam[a + i];
       const float rho = ws.e[m - 1];
+      if (k <= 2) {
+        if (lane != 0) continue;
+        if (k == 1)
+          ws.lam[a] = dl[0] + rho * w[0] * w[0], col[0] = 1;
+        else
+          laed5(i, dl, w, col, rho, &ws.lam[a + i]);
+        continue;
+      }
       secular st;
-      int t = 0;
-      if (start) {
-        laed4_start(k, i, dl, w, col, 1, rho, lam, st);
-        t = 1;
-      } else
-        st = secular_of(sv);
-      for (; t < q && !(st.flags & SEC_DONE); t++)
-        laed4_step(k, i, dl, w, col, 1, rho, lam, steps, st);
-      secular_to(sv, st);
+      laed4_start(lane, k, i, dl, w, rho, st);
+      for (int t = 0; t < steps && !(st.flags & SEC_DONE); t++)
+        laed4_step(lane, k, i, dl, w, rho, steps, st);
+      for (int j = lane; j < k; j += NX_SP_WAVE)
+        col[j] = gap(dl, j, st.org, st.tau);
+      if (lane != 0) continue;
+      ws.lam[a + i] = st.org + st.tau;
       if (st.flags & SEC_FAIL) ws.fail[0] = 1;
       continue;
     }
     if (k <= 2) continue;
     if (phase == 1) {
-      /* Gu and Eisenstat: |z_i| from the roots, z's sign kept. */
-      float p = s[i + ulong(i) * n];
-      for (int c = 0; c < k; c++)
+      /* Gu and Eisenstat: |z_i| from the roots, z's sign kept. Every
+         factor past i is at least 1 and every one before it at most 1, so
+         a lane's product lies between those of the two sides. */
+      float p = lane == 0 ? s[i + ulong(i) * n] : 1.0f;
+      for (int c = lane; c < k; c += NX_SP_WAVE)
         if (c != i) p *= s[i + ulong(c) * n] / (dl[i] - dl[c]);
-      ws.z[a + i] = copysign_(sqrt_(-p), w[i]);
+      #pragma unroll
+      for (ushort o = 16; o > 0; o >>= 1)
+        p *= metal::simd_shuffle_down(p, o);
+      if (lane == 0) ws.z[a + i] = copysign_(sqrt_(-p), w[i]);
       continue;
     }
-    device float *col = s + ulong(i) * n;
     float big = 0;
     device const float *zn = ws.z + a;
-    for (int r = 0; r < k; r++) {
+    for (int r = lane; r < k; r += NX_SP_WAVE) {
       col[r] = zn[r] / col[r];
       big = fmax_(big, fabs_(col[r]));
     }
+    big = metal::simd_max(big);
     /* A column has a few large elements near its pole and many below the
-       last bit of their running sum: a compensated sum. */
+       last bit of their running sum: a compensated sum in each lane. */
     sumsq sum;
-    for (int r = 0; r < k; r++) sum.sq(col[r] / big);
-    const float norm = big * sqrt_(sum.get());
-    for (int r = 0; r < k; r++) col[r] /= norm;
+    for (int r = lane; r < k; r += NX_SP_WAVE) sum.sq(col[r] / big);
+    const float norm = big * sqrt_(warp_sum(sum.get()));
+    for (int r = lane; r < k; r += NX_SP_WAVE) col[r] /= norm;
   }
 }
 

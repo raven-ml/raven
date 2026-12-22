@@ -633,13 +633,13 @@
     [max(m, n)], [b] is [min(k, 128)], and [c] is the columns of the factor of
     [M] rows, [k] or, complete, [M].
     - [eigh] past order 32: for [w] alone [n² + 62 n] elements, [9 n] words and
-      32 bytes. With [v], [2 n² + 1,840 n] elements, [3 n² + 90 n] words and 24
+      32 bytes. With [v], [2 n² + 1,840 n] elements, [3 n² + 83 n] words and 24
       bytes.
     - [svd] past 32 rows or columns, for [s] alone: [k² + 102 k + 128] elements,
       [13 k] words and 36 bytes. Where [M > k],
       [M k + 2 M + k + b (2 M + 4 k) + 64 b min(k, 1,024)] elements more.
     - [svd] with the vectors, past [k] of 32: [k² + 102 k + 128] elements,
-      [14 k² + 190 k + 8,192] words and 36 bytes. Where [M > k],
+      [14 k² + 176 k + 8,192] words and 36 bytes. Where [M > k],
       [M k + 2 M + k + b (2 M + 4 k + 2 c) + 64 b min(c, 1,024)] elements more.
     - [svd] with the vectors, of [k <= 32] and [M] past 32:
       [k (3 M + 2 c + 4 k + 2) + 2 M + 64 b min(c, 1,024)] elements, [k] words

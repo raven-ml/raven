@@ -3076,8 +3076,8 @@ enum {
   NX_SP_DC_LDS = 16,
 };
 
-/* A secular root's state, in words. */
-enum { NX_SP_SECULAR = 8 };
+/* Deflation's state of a merge, in words. */
+enum { NX_SP_DEFLATE = 8 };
 
 /* Bisection's: its most halvings; a matrix's bounds, in floats; a
    value's state, in words. */
@@ -3275,10 +3275,8 @@ enum {
 };
 
 /* sp_dc_secular: phase [phase] (0 roots, 1 weights, 2 vectors) of the
-   merges of level [lev], a thread an index of a matrix; [steps] the
-   roots' limit (30 but in tests). A launch of the roots runs at most [q]
-   steps of each, its start the first where [start] is 1, and saves its
-   state, NX_SP_SECULAR words a root. */
+   merges of level [lev], a SIMD-group an index of a matrix; [steps] the
+   roots' limit (30 but in tests). */
 enum {
   NX_SP_DC_SECULAR_WS,
   NX_SP_DC_SECULAR_N,
@@ -3286,8 +3284,6 @@ enum {
   NX_SP_DC_SECULAR_PHASE,
   NX_SP_DC_SECULAR_STEPS,
   NX_SP_DC_SECULAR_PER,
-  NX_SP_DC_SECULAR_Q,
-  NX_SP_DC_SECULAR_START,
   NX_SP_DC_SECULAR_FIRST,
   NX_SP_DC_SECULAR_COUNT,
   NX_SP_DC_SECULAR_WORDS,

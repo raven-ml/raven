@@ -473,13 +473,8 @@ let tri_bisect c ~d ~e ~stride ~w ~nb ~n ~i0 ~cnt =
 let td_per f n = r256 ((((n * n) + (n * K.sp_tnb) + n) * f.t) + (2 * n * 4) + 16)
 
 (* Divide and conquer's workspace a matrix (sp_stedc.h): Q, Qt and S, n² floats
-   each, ten arrays of n floats, five of n ints, two words and each root's
-   secular state. *)
-let dc_per n =
-  r256
-    ((((3 * n * n) + (10 * n)) * 4)
-    + (((5 * n) + 2) * 4)
-    + (n * K.sp_secular * 4))
+   each, ten arrays of n floats, six of n ints and two words. *)
+let dc_per n = r256 (((3 * n * n) + (16 * n) + 2) * 4)
 
 (* What divide and conquer leaves in the workspace of matrix 0 at [dw]
    (sp_stedc.h's dc_of): the eigenvectors, a column each, their values, and its
@@ -761,7 +756,7 @@ let divide c ~dw ~dp ~dsrc ~esrc ~dstride ~nb ~n =
      set l K.sp_dc_deflate_lev !lev;
      set l K.sp_dc_deflate_per dp;
      set l K.sp_dc_deflate_du (Plan.divisor per_matrix);
-     let per = K.threads k and state = K.sp_secular * 4 in
+     let per = K.threads k and state = K.sp_deflate * 4 in
      resumed c k l ~first:K.sp_dc_deflate_first ~last:K.sp_dc_deflate_count
        ~count:merges ~per ~shared:0 ~q:K.sp_dc_deflate_q ~step:60
        ~total:(big + 1) (fun g chain ->
@@ -790,24 +785,30 @@ let divide c ~dw ~dp ~dsrc ~esrc ~dstride ~nb ~n =
       set l K.sp_dc_secular_steps c.lim.secular;
       set l K.sp_dc_secular_per dp;
       let first = K.sp_dc_secular_first and last = K.sp_dc_secular_count in
-      if phase = 0 then begin
-        (* A root's start and each of its secular steps: a sum or two over the
-           merge's values, and its state read and saved. *)
-        let per = K.threads k and state = K.sp_secular * 4 in
-        resumed c k l ~first ~last ~count:(nb * n) ~per ~shared:0
-          ~q:K.sp_dc_secular_q ~start:K.sp_dc_secular_start ~step:(big * 20)
-          ~total:(c.lim.secular + 1) (fun g chain ->
-            cost
-              ~bytes:
-                ((g * per * ((chain / 20 * 8) + (2 * state))) + (2 * Plan.line))
-              ~ops:(g * per * chain)
-              ~chain:(chain + (2 * Plan.read_links)))
-      end
-      else
-        (* A root's weight and vector, a pass or two over the values. *)
-        elementwise c k l ~first ~last ~count:(nb * n)
-          ~bytes:(2 * big * 4)
-          ~links:(big * (div_links + 4))
+      (* A SIMD-group a root, a lane one pole in 32; a group's roots share their
+         merge's values. *)
+      let threads = K.threads k in
+      let per = threads / K.sp_wave and poles = cdiv big K.sp_wave in
+      (* A root's start and each of its secular steps: its share of the poles,
+         their sums' trees and the step's own arithmetic. A group's step is
+         estimated at 1.5 µs over 64 values, 3.2 over 512 and 8.8 over 2048. On
+         the M1 Max, loaded, it took a core at most 0.9, 1.6 and 3.5. All of a
+         root's steps fit a launch at any order memory holds.
+
+         A root's weight and its vector: a pass or two over the values,
+         estimated at 1.9 µs a group over 64 values and 21 over 2048. Loaded,
+         they took a core at most 0.9 and 11. *)
+      let links, bytes =
+        if phase = 0 then
+          let steps = c.lim.secular + 1 in
+          (steps * (32 + (2 * poles)), steps * big * 8)
+        else (16 + (4 * poles), per * 2 * big * 4)
+      in
+      steps c k l ~first ~last ~count:(nb * n) ~per (fun g ->
+          cost
+            ~bytes:((g * bytes) + (2 * Plan.line))
+            ~ops:(g * threads * links)
+            ~chain:(links + (2 * Plan.read_links)))
     done;
     (* Tiles of 64 x 64 of Q's rows by the roots, along the grid's x and y, a
        merge along z: a tile's 16 x 16 threads each 16 products a term. A launch

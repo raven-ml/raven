@@ -4714,7 +4714,7 @@ let words = function
   | Sp_dc_rotate -> 10
   | Sp_dc_rank -> 10
   | Sp_dc_gather -> 10
-  | Sp_dc_secular -> 10
+  | Sp_dc_secular -> 8
   | Sp_dc_product -> 10
   | Sp_dc_sort -> 10
   | Sp_dc_place -> 10
@@ -6036,7 +6036,7 @@ let sp_hd_flag = 1536
 let sp_hd_lds = 1552
 let sp_dc_product_lds = 8320
 let sp_dc_lds = 16
-let sp_secular = 8
+let sp_deflate = 8
 let sp_halvings = 128
 let sp_bounds = 4
 let sp_bisect = 6
@@ -6155,11 +6155,9 @@ let sp_dc_secular_lev = 2
 let sp_dc_secular_phase = 3
 let sp_dc_secular_steps = 4
 let sp_dc_secular_per = 5
-let sp_dc_secular_q = 6
-let sp_dc_secular_start = 7
-let sp_dc_secular_first = 8
-let sp_dc_secular_count = 9
-let sp_dc_secular_words = 10
+let sp_dc_secular_first = 6
+let sp_dc_secular_count = 7
+let sp_dc_secular_words = 8
 let sp_larft_tm = 0
 let sp_larft_g = 1
 let sp_larft_tau = 2

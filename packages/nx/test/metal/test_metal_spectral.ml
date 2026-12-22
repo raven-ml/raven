@@ -709,32 +709,6 @@ let test_bisect_splits dt =
           same_results ~msg:(msg "bits") want got)
         [ 7; 50; 300 ])
 
-(* Divide and conquer's roots, each launch at most 1, 2 and 3 of a root's steps,
-   give the bits of one launch of them all, in as many launches as a root's
-   start and 30 secular steps need, at each of order 70's two merge levels,
-   beside the weights' and the vectors' launch. *)
-let test_secular_splits dt =
-  let b = metal () in
-  let r = Random.State.make [| 15 |] in
-  let n = 70 and count = 2 in
-  let x =
-    of_values dt [| count; n; n |]
-      (Array.concat (List.init count (fun _ -> hermitian r dt n)))
-  in
-  b.around (fun () ->
-      let want = results b (Eigh true) x in
-      List.iter
-        (fun steps ->
-          let got, launched =
-            limited ~steps (fun () ->
-                launches K.Sp_dc_secular (fun () -> results b (Eigh true) x))
-          in
-          let msg = Printf.sprintf "%d steps a launch: %s" steps in
-          let roots = (31 + steps - 1) / steps in
-          equal ~msg:(msg "launches") int (2 * (roots + 2)) launched;
-          same_results ~msg:(msg "bits") want got)
-        [ 1; 2; 3 ])
-
 (* Deflation's decisions, each launch at most 1, 2 and 3 of a merge's steps,
    give the bits of one launch of them all, in as many launches as a merge's
    values and its end need: 64 and 70 at order 70's two merge levels. *)
@@ -807,7 +781,6 @@ let splitting () =
   group "no bit follows how a step splits into launches"
     [
       cases "eigh's steps" ~id:pp_dt floats test_eigh_splits;
-      cases "divide and conquer's roots" ~id:pp_dt floats test_secular_splits;
       cases "deflation's decisions" ~id:pp_dt floats test_deflate_splits;
       cases "a merge's product" ~id:pp_dt floats test_product_shapes;
       cases "bisection's steps" ~id:pp_dt floats test_bisect_splits;
@@ -1007,36 +980,11 @@ let test_past_bisection dt =
         (singular dt ~m ~n r sigma)
         sigma)
 
-(* eigh of order 129 with its vectors, at a budget of a 27th of a launch's,
-   where a root's 30 secular steps in one launch pass it from order 78, meets
-   its relations. Jacobi, which runs its leaves of 32 in one launch, is held to
-   12 sweeps, in which they converge, to fit that budget. *)
-let test_past_secular dt =
-  let b = metal () in
-  let c =
-    {
-      dt;
-      batch = [||];
-      n = 129;
-      r = 0;
-      triangle = Lower;
-      adjoint = false;
-      unit_diagonal = false;
-      seed = 16;
-      how = Contiguous;
-      scale = Plain;
-    }
-  in
-  Fun.protect
-    ~finally:(fun () -> Plan.bound_budget Plan.budget)
-    (fun () ->
-      Plan.bound_budget (Plan.budget /. 27.);
-      limited ~sweeps:12 (fun () -> b.around (fun () -> law_eigh bounds b c)))
-
 (* eigh of order 512 finds a known spectrum, its vectors' relations on sampled
    elements, at a budget of a 27th of a launch's, where a group's deflation of a
    merge passes it from order 433 and one launch of a merge's product tiles from
-   order 321. Jacobi is held to 12 sweeps, as above. *)
+   order 321. Jacobi, which runs its leaves of 32 in one launch, is held to 12
+   sweeps, in which they converge, to fit that budget. *)
 let test_past_deflation dt =
   let b = metal () in
   let r = Random.State.make [| 17 |] in
@@ -1207,8 +1155,6 @@ let limits_and_reads () =
         test_past_balancing;
       cases "eigh's and svd's values compute past bisection's old limit"
         ~id:pp_dt floats test_past_bisection;
-      cases "eigh's vectors compute past the secular roots' old limit" ~id:pp_dt
-        floats test_past_secular;
       cases
         "eigh's vectors compute past deflation's and the product's old limits"
         ~id:pp_dt floats test_past_deflation;
@@ -2334,7 +2280,7 @@ let test_eigh_planned_workspace () =
         (Iarray.of_array [| Nx_kernel.Plain x |])
     in
     let elements, words, bytes =
-      if vectors then ((2 * n * n) + (1_840 * n), (3 * n * n) + (90 * n), 24)
+      if vectors then ((2 * n * n) + (1_840 * n), (3 * n * n) + (83 * n), 24)
       else ((n * n) + (62 * n), 9 * n, 32)
     in
     let per = (D.bytes d 1 * elements) + (4 * words) + bytes + 512 in
@@ -2371,7 +2317,7 @@ let test_eigh_planned_workspace () =
    bytes, and where [M > k] [M k + 2 M + k + b (2 M + 4 k)] elements more; with
    the vectors, [c] the columns of the factor of [M] rows, [k (3 M + 2 c + 4 k +
    2) + 2 M] elements, [k] floats and 36 bytes where [k <= 32], and past it [14
-   k² + 190 k + 8,192] floats beside [s]'s elements, and where [M > k] [M k + 2
+   k² + 176 k + 8,192] floats beside [s]'s elements, and where [M > k] [M k + 2
    M + k + b (2 M + 4 k + 2 c)] elements more; for its products' sums at most
    [64 b min(c, 1,024)] elements where [M > k], [c = k] for [s] alone; alignment
    is left to the caller. *)
@@ -2390,7 +2336,7 @@ let svd_workspace ~t ?f m n =
   in
   match f with
   | None -> past ~c:0 ~floats:(13 * k)
-  | Some _ when k > 32 -> past ~c ~floats:((14 * k * k) + (190 * k) + 8_192)
+  | Some _ when k > 32 -> past ~c ~floats:((14 * k * k) + (176 * k) + 8_192)
   | Some _ ->
       (t * ((k * ((3 * mm) + (2 * c) + (4 * k) + 2)) + (2 * mm) + sums))
       + (4 * k) + 36

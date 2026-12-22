@@ -220,6 +220,19 @@ struct sumsq {
   float get() const thread { return s + c; }
 };
 
+/* A SIMD-group's sum of [x], by one tree: lane l adds lane l + o's, o
+   from 16 down to 1, a lane past the group taking its own, and every
+   lane takes lane 0's. Every lane of the SIMD-group calls it. */
+template <class T> static inline T warp_sum(T x) {
+  #pragma unroll
+  for (ushort o = 16; o > 0; o >>= 1) x += metal::simd_shuffle_down(x, o);
+  return metal::simd_broadcast_first(x);
+}
+template <> inline cf warp_sum(cf x) {
+  const float2 s = warp_sum(float2(x.re, x.im));
+  return C(s.x, s.y);
+}
+
 /* The exponent e whose 2^e brings [big], a matrix's largest magnitude,
    into [1, 2) where it lies outside [lo, hi], 0 where it lies inside or
    is 0. Scaling by nx_ldexp_f32 is exact both ways for every element that

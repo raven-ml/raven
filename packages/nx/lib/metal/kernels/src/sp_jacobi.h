@@ -323,15 +323,6 @@ static inline void eigh_jacobi(grp g, long gx, long ngx,
    projection per row (T); then for every matrix rank and its inverse per
    column (int), and norms per column and weights per row (float). */
 
-/* The sum of the SIMD-group's 32 [x], which every lane receives: a tree of
-   five levels down to lane 0, so that the sum's order is fixed. Every lane
-   calls it. */
-static inline float4 lanes_sum(float4 x) {
-  #pragma unroll
-  for (ushort h = 1; h < WAVE; h *= 2) x += metal::simd_shuffle_down(x, h);
-  return metal::simd_broadcast_first(x);
-}
-
 /* Columns p and q of g, of [m] rows, and of v, of [k], 0 without the
    vectors. */
 template <class T> struct pair_rows {
@@ -342,7 +333,7 @@ template <class T> struct pair_rows {
 /* The sums of |gp|², |gq|² and conj(gp) gq over the SIMD-group's lanes. */
 template <class T> static inline float4 gram(T gp, T gq) {
   const T h = conj(gp) * gq;
-  return lanes_sum(float4(abs2(gp), abs2(gq), re(h), im(h)));
+  return warp_sum(float4(abs2(gp), abs2(gq), re(h), im(h)));
 }
 
 /* Rotates the pair [x] where its cosine passes [tol] and both its norms
