@@ -76,6 +76,10 @@ let hop_limit = 64
    of 14 and their check of 4. *)
 let mru = 9000 + 14 + 4
 
+(* The bytes of a buffer of the Ethernet receive ring, which gets none: the size
+   tinygrad gives. *)
+let rx_buffer = 640
+
 (* A page of the NIC's page lists and rings. *)
 let page = 0x1000
 
@@ -718,7 +722,7 @@ let open_l2 hw ~nq_id ~mac =
         set b R.ring_type D.hwrm_ring_alloc_input_ring_type_rx;
         ring_fields b rx;
         set b R.length 16;
-        set b R.rx_buf_size 640;
+        set b R.rx_buf_size rx_buffer;
         set b R.nq_ring_id nq_id)
   in
   let vnic =
