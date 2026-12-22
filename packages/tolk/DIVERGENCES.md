@@ -12466,6 +12466,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Arm64 selection suites, `selections share a condition, and one alone selects
   in turn`.
 
+## D656. A quotient by a power of two adds nothing to a number that is not negative
+
+- **tinygrad:** `codegen/decomp/op.py` `get_late_rewrite_patterns`, which shifts
+  `x + (c-1 if x < 0 else 0)`, with the condition a constant where the bounds of
+  `x` decide it.
+- **tolk:** `Decomp_op.late_patterns`.
+- **Differs:** where `x` is never negative, `x` itself is shifted.
+- **Reason:** (d): the zero is committed to the type of `x` before it folds, and
+  the sum stays. C compilers drop it, and nothing does where tolk selects
+  instructions. `x86/binary_search` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Decomp_op suite, `late_cdiv_shr.golden`,
+  `late_cdiv_shr_fast_idiv.golden` and `late_cdiv_shr_fast_idiv_narrow.golden`.
+
 ## D651. A test that a constant divides an index compares two parts of it
 
 - **tinygrad:** `uop/divandmod.py` and `uop/symbolic.py`, which compute the

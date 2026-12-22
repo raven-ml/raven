@@ -404,13 +404,14 @@ let late_patterns ~disable_fast_idiv ops =
                        Option.map
                          (fun v ->
                            let x = m "x" in
-                           let l = O.(x < int 0) in
-                           let l =
-                             if Dtype.Value.(vmin l = vmax l) then
-                               const_like l (vmin l :> Dtype.const)
-                             else l
+                           let below =
+                             where O.(x < int 0) O.(m "c" - int 1) (int 0)
                            in
-                           O.((x + where l (m "c" - int 1) (int 0)) lsr int v))
+                           let x =
+                             if Dtype.Value.(vmin x >= of_int 0) then x
+                             else O.(x + below)
+                           in
+                           O.(x lsr int v))
                          (shift_of `Quotient (m "x") (m "c")));
                  ];
                  only (not disable_fast_idiv)
