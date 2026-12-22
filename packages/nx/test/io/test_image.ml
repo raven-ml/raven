@@ -74,6 +74,12 @@ let signature = "\137PNG\r\n\026\n"
 let chunk ty data =
   be32 (String.length data) ^ ty ^ data ^ be32 (Lz.Crc32.string (ty ^ data))
 
+let after n s = String.sub s n (String.length s - n)
+
+(* [with_chunk c png] is [png] with the chunk [c] after its IHDR chunk, which
+   ends at byte 33. *)
+let with_chunk c png = String.sub png 0 33 ^ c ^ after 33 png
+
 let ihdr ~width ~height =
   chunk "IHDR" (be32 width ^ be32 height ^ "\008\000\000\000\000")
 
@@ -687,6 +693,42 @@ let decoding =
             }
           in
           refuses (png_file p));
+      cases "a palette index past the palette's end is opaque black" ~id:fst
+        [
+          ("no tRNS chunk", (None, [| 1; 2; 3; 0; 0; 0 |]));
+          ("a tRNS chunk", (Some [| 7 |], [| 1; 2; 3; 7; 0; 0; 0; 255 |]));
+        ]
+        (fun (_, (trns, expected)) ->
+          (* PNG-3 13.1: "Displaying the pixel as opaque black is one common
+             error recovery tactic, and is now required by this
+             specification". *)
+          let p =
+            {
+              color = 3;
+              depth = 8;
+              interlaced = false;
+              h = 1;
+              w = 2;
+              samples = [| 0; 255 |];
+              palette = [| 1; 2; 3 |];
+              trns;
+              filters = [| 0 |];
+            }
+          in
+          equal (array int) expected (Nx.to_array (decode (png_file p))));
+      cases "a PNG's unknown chunk is ignored where its type is ancillary"
+        ~id:Fun.id [ "abCd"; "abcd"; "aBcd" ] (fun ty ->
+          (* The first letter's case says whether the chunk is critical, and the
+             third's is reserved: PNG-3 13.5, "Decoders should not flag an error
+             if the reserved bit is set to 1". *)
+          let png = read (fixture "png_filters.png") in
+          equal packed
+            (Nx.P (decode png))
+            (Nx.P (decode (with_chunk (chunk ty "nx") png))));
+      cases "a PNG's unknown critical chunk fails" ~id:Fun.id [ "ABCD"; "ABcD" ]
+        (fun ty ->
+          refuses
+            (with_chunk (chunk ty "nx") (read (fixture "png_filters.png"))));
       cases
         "files other encoders wrote load with the file's channels, as Pillow \
          decodes them"

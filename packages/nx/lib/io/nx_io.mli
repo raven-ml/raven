@@ -1027,16 +1027,17 @@ module Image : sig
     name:string -> Rig.Buffer.t -> (Nx.host Nx.uint8_t, string) result
   (** [decode ~name b] is the image of the PNG or JPEG file of bytes [b],
       recognised by its contents, with the channels the file holds. A palette
-      decodes as its colours. A 16-bit sample keeps its high byte, and a sample
-      of 1, 2 or 4 bits is scaled to 8 bits, rounded to nearest. A transparency
-      ([tRNS]) chunk adds an alpha channel (PNG-3, 11.3.1.1). In a palette
-      image, a pixel's alpha is its entry's alpha in the chunk, or 255 for an
-      entry past the chunk's end. In any other image, it is 0 where the pixel's
-      samples equal the chunk's at the file's bit depth, and 255 elsewhere. A
-      grey JPEG file decodes with one channel, and any other with three, CMYK
-      and YCCK converted. Bytes after the image's end, a PNG file's [IEND] chunk
-      or a JPEG file's EOI marker, are ignored, as are bytes after the zlib
-      stream of a PNG file's image data, which PNG-3 tells decoders to ignore.
+      decodes as its colours, and an index past its end as opaque black (PNG-3,
+      13.1). A 16-bit sample keeps its high byte, and a sample of 1, 2 or 4 bits
+      is scaled to 8 bits, rounded to nearest. A transparency ([tRNS]) chunk
+      adds an alpha channel (PNG-3, 11.3.1.1). In a palette image, a pixel's
+      alpha is its entry's alpha in the chunk, or 255 for an entry past the
+      chunk's end. In any other image, it is 0 where the pixel's samples equal
+      the chunk's at the file's bit depth, and 255 elsewhere. A grey JPEG file
+      decodes with one channel, and any other with three, CMYK and YCCK
+      converted. Bytes after the image's end, a PNG file's [IEND] chunk or a
+      JPEG file's EOI marker, are ignored, as are bytes after the zlib stream of
+      a PNG file's image data, which PNG-3 tells decoders to ignore.
 
       It is [Error] as {!section-errors} states, and if the file is neither a
       PNG nor a JPEG stream, or if a checksum does not match. *)

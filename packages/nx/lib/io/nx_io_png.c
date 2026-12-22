@@ -157,8 +157,6 @@ static png_status parse_png(const uint8_t *src, size_t len, png_info *info) {
       return PNG_TRUNCATED;
     const uint8_t *type = src + off + 4;
     const uint8_t *data = type + 4;
-    if ((type[2] & 0x20u) != 0)
-      return PNG_ORDER;
 
     if (!seen_header && !type_is(type, "IHDR"))
       return PNG_ORDER;
@@ -388,10 +386,10 @@ static unsigned output_channels(const png_info *info) {
 
 /* Writes the pixels of the unfiltered scanline [line], row [row] of pass
    [pass], into [dst], [output_channels (info)] samples a pixel. A sample is
-   compared with a tRNS value before it is scaled to 8 bits. */
-static png_status write_row(const png_info *info, unsigned pass, size_t row,
-                            size_t pass_width, const uint8_t *line,
-                            uint8_t *dst) {
+   compared with a tRNS value before it is scaled to 8 bits. An index past the
+   palette is opaque black (PNG-3, 13.1), as [parse_png] leaves its entry. */
+static void write_row(const png_info *info, unsigned pass, size_t row,
+                      size_t pass_width, const uint8_t *line, uint8_t *dst) {
   const png_pass *p = pass_of(info, pass);
   unsigned out = output_channels(info);
   size_t y = p->y + row * p->dy;
@@ -400,8 +398,6 @@ static png_status write_row(const png_info *info, unsigned pass, size_t row,
     uint8_t *pixel = dst + (y * info->width + x) * out;
     if (info->color == 3) {
       unsigned index = sample(line, x_pass, info->depth);
-      if (index >= info->palette_size)
-        return PNG_PALETTE;
       memcpy(pixel, info->palette + index * 3, 3);
       if (info->has_transparency)
         pixel[3] = info->palette_alpha[index];
@@ -417,7 +413,6 @@ static png_status write_row(const png_info *info, unsigned pass, size_t row,
     if (info->has_transparency)
       pixel[info->channels] = transparent ? 0 : 255;
   }
-  return PNG_OK;
 }
 
 /* Unfilters the scanlines of [filtered] in place, pass by pass, and writes
@@ -450,10 +445,9 @@ static png_status decode_png(const png_info *info, uint8_t *filtered,
     for (size_t row = 0; row < height; row++) {
       uint8_t *line = scanline + 1;
       status = unfilter(line, previous, row_size, bpp, scanline[0]);
-      if (status == PNG_OK)
-        status = write_row(info, pass, row, width, line, dst);
       if (status != PNG_OK)
         return status;
+      write_row(info, pass, row, width, line, dst);
       previous = line;
       scanline += row_size + 1;
     }
