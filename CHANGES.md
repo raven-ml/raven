@@ -236,6 +236,11 @@ covers files.
 
 ### Tolk (new)
 
+- A compiled `Nx.cumsum`, `cumprod`, `cummax` or `cummin` along more than 16
+  elements computes those past the last multiple of 16 once, where it reduced
+  them again at each result: 100 rows of 3103 float64 sums take 0.36 ms on one
+  core against 0.85. So does any reduction read through padding to at least
+  twice its elements.
 - A program whose kernel computes an `int32` trip count or offset that wraps,
   as `v + 2^31 - 3` does at `v = 3`, runs: a launch computes the kernel's
   values in their types, as the kernel does, where it raised that a value was

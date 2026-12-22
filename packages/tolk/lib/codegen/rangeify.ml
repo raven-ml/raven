@@ -270,18 +270,22 @@ let stored_arguments c =
 (* Stages
 
    A value that several uses index, each its own way, or that a broadcast reads
-   again, takes a stage. {!Fusion} then stores it, or computes it where it is
-   read where that costs little. *)
+   again, takes a stage, as does a reduction read through padding. {!Fusion}
+   then stores it, or computes it where it is read where that costs little. *)
 
 (* What indexes a node. *)
 type use =
   | One of t (* One node, whose index the reads of its consumers share. *)
+  | Padded of t
+      (* As [One], under a padding to at least twice the elements. Computed
+         there, a reduction runs at every output of the padding: 15 sums joined
+         to 3088 elements by padding would run at each of the 3103. *)
   | Repeated of float (* A broadcast, which reads each element this often. *)
   | Several
 
 let join u u' =
   match (u, u') with
-  | One x, One x' when x == x' -> u
+  | (One x, One x' | Padded x, Padded x') when x == x' -> u
   | Repeated n, Repeated n' -> Repeated (Float.max n n')
   | (Repeated _ as u), _ | _, (Repeated _ as u) -> u
   | _ -> Several
@@ -297,6 +301,7 @@ let kept x use ~gathered =
   | _, Some n when n > float_of_int (max_numel x) -> Some Broadcast
   | _, Some _ -> Some Removable
   | Several, None when computes x -> Some Removable
+  | Padded _, None when op x = Op.Reduce && computes x -> Some Removable
   | Repeated _, None when computes x -> Some Broadcast
   | _ -> None
 
@@ -323,17 +328,29 @@ let count_uses tsink =
       || is_gather x
       ||
       match use with
-      | One _ -> is_movement x || op x = Op.Reduce
+      | One _ | Padded _ -> is_movement x || op x = Op.Reduce
       | Several | Repeated _ -> false
     in
-    let repeated = match use with Repeated n -> n | One _ | Several -> 1. in
-    let use = if distinct then One x else use in
+    let repeated =
+      match use with Repeated n -> n | One _ | Padded _ | Several -> 1.
+    in
+    let use =
+      match use with
+      | Padded _ when is_movement x -> Padded x
+      | _ when distinct -> One x
+      | _ -> use
+    in
     let broadcasts =
       Op.Set.mem (op x) Op.Set.broadcastable || op x = Op.Expand
     in
     let add_source s =
       let n = if broadcasts then max_numel x / max_numel s else 1 in
-      add s (if n >= 2 then Repeated (repeated *. float_of_int n) else use)
+      let doubled = op x = Op.Pad && max_numel x >= 2 * max_numel s in
+      add s
+        (match use with
+        | _ when n >= 2 -> Repeated (repeated *. float_of_int n)
+        | One _ when doubled -> Padded x
+        | _ -> use)
     in
     List.iter add_source (src x);
     (* A gather reads its source at positions it loads, so a source other than

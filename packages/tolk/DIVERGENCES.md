@@ -5976,7 +5976,8 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   first stage, a chunk's loads would be gated each by its own element, which
   the host kernel loads one at a time. Each element reduces a window of at
   most 16 elements and combines once per stage, a tail's elements once more
-  in the first, so the work is linear in the axis: estimated
+  in the first and stored for that (D722), so the work is linear in the axis:
+  estimated
   (`Hcq2.estimate_uop`) at 6 operations an element over 65536 float32
   elements against tinygrad's 285, whose window is 256 elements, or the whole
   axis below 513. An axis of `n` elements takes about `log₁₆ n` stages.
@@ -12450,3 +12451,31 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the suite of AMD's waits: a checker that follows every path and
   shares no code with the pass, held to LLVM's own kernels, whose waits are
   dropped and settled again, and drawn listings. No test runs them on a GPU.
+
+## D722. A reduction read through padding is stored
+
+- **tinygrad:** `codegen/rangeify.py` `count_uses`, where a padding is one use
+  of its source, as a reshape is.
+- **tolk:** `Rangeify.count_uses` (`Padded`).
+- **Differs:** a reduction that one value reads, through elementwise operations
+  and movements, under a padding to at least twice the padding's source takes a
+  removable stage. `Fusion.stays_stored` then decides it as any other: it is
+  stored where it reduces storage, and computed where it is read if its index
+  reads each element at most once, as where the padding is cropped again.
+  tinygrad computes it at every output of the padding, its loads gated. The
+  bound of twice is the one `count_uses` has for a broadcast. A padding to
+  fewer, and an elementwise value under any padding, are as in tinygrad:
+  weighed as a broadcast's, a sum's cheap padded operand and an exponential
+  that padding only strides would each be stored.
+- **Reason:** (d): the tail of a running operation (D194), up to 15 elements,
+  was reduced again at each output. On one P core of mochi, under load 78,
+  float64 sums of 100 rows of 3103 terms, as norn's nested sampling takes, run
+  in 0.61 ms against 2.78 in machine code and 0.36 against 0.85 by Clang;
+  float32 sums of 4096 rows of 31 in 0.24 ms against 0.41 and 0.21 against
+  0.29. At 17 terms, whose tail is one, the times are within 6%.
+- **Pinned by:** the Rangeify suite's `get_kernel_graph › reductions read
+  through padding` and `normed_vecmats` kernel golden (the second product,
+  padded to 3 times its columns, stored); rune's `Lower_reduce › work › a
+  running sum loads at most twice what one of the next multiple of 16 terms
+  does`; rune's bench rows `Jit/cumsum-float32-4096x31` and
+  `Cuda/cumsum-float32-4096x31`.

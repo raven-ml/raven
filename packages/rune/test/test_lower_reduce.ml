@@ -2768,13 +2768,14 @@ let work ?(scaled = false) form ~n ~k ~j g =
       run (ramp [| n; j |]) [ (0, 0) ] None
         (Some (K.Contracting { ids; groups = g; pair = 0 }))
 
-(* The estimated work of a float32 running sum of [n] terms, which grows
-   linearly: its work per term at 65536 terms is at most twice a 32-term
-   one's, where a sum of windows growing with the axis would be many times
-   it. *)
-let scan_work n =
+(* The estimated work of a float32 running sum of [n] terms, and the bytes it
+   loads and stores. Both grow linearly: its work per term at 65536 terms is at
+   most twice a 32-term one's, where a sum of windows growing with the axis
+   would be many times it, and the terms past the last 16 are summed once, where
+   summing them again at each result would load up to 16 terms more a result. *)
+let scan_work ?target n =
   let x = f32 [| n |] (Array.init n (fun i -> Float.of_int (i mod 7))) in
-  fst (Lowered.work (fun () -> P.eval ~by:"t" (scan_op Sum 0 x None)))
+  Lowered.work ?target (fun () -> P.eval ~by:"t" (scan_op Sum 0 x None))
 
 (* With fewer rows than groups, each row of [Rows] loads its own group's
    slice, so tolk cannot share a slice's loads, or [x]'s, between rows and
@@ -2844,13 +2845,14 @@ let work_bounds =
          product's columns reads them again; 257 pass it and take the running
          count's stages and the search. 300 rows over 256 groups sum the groups'
          first blocks in one reduce of [g² = 2^16] terms; over 257 they take
-         a scan's stages. *)
+         a scan's stages. A scan sums the terms past its last 16, of rows or of
+         groups, in a kernel more. *)
       test "routed rows compare within the budget, past it they search"
         (fun () ->
           let kernels n g =
             Lowered.kernels (fun () -> rows_op ~n ~k:16 ~j:17 g)
           in
-          equal (list int) [ 6; 8; 9; 11 ]
+          equal (list int) [ 6; 9; 10; 13 ]
             [ kernels 256 1; kernels 257 1; kernels 300 256; kernels 300 257 ]);
       (* The routing does not depend on [k]: the work added by a deeper
          contraction is the products', which pad blocks of 8 rows at 8 rows
@@ -2874,7 +2876,17 @@ let work_bounds =
       test
         "a running sum's work per term at most doubles from 32 to 65536 terms"
         (fun () ->
-          at_most int ~than:(2 * 2048 * scan_work 32) (scan_work 65536));
+          at_most int
+            ~than:(2 * 2048 * fst (scan_work 32))
+            (fst (scan_work 65536)));
+      cases
+        "a running sum loads at most twice what one of the next multiple of 16 \
+         terms does"
+        ~id:string_of_int
+        [ 17; 30; 31; 47; 127; 255; 511; 3103 ]
+        (fun n ->
+          let bytes n = snd (scan_work ~target:(Lazy.force avx2) n) in
+          at_most int ~than:(2 * bytes ((n + 15) / 16 * 16)) (bytes n));
     ]
 
 let cases =

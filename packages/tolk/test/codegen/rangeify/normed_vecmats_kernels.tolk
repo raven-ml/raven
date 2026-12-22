@@ -1,4 +1,4 @@
-# tolk D24 D77 golden=05cb83a329532026eb385b3473422115
+# tolk D24 D77 D722 golden=05cb83a329532026eb385b3473422115
 0 Ops.CONST dtypes.weakint [] 48
 1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
@@ -21,47 +21,58 @@
 19 Ops.REDUCE dtypes.f32 [18, 9] (Ops.ADD, 0)
 20 Ops.CONST dtypes.weakfloat [] 0.0
 21 Ops.WHERE dtypes.f32 [6, 19, 20]
-22 Ops.CONST dtypes.weakint [] 1024
+22 Ops.CONST dtypes.weakint [] 16
 23 Ops.PARAM dtypes.f32 [22] ParamArg(slot=3, dtype=dtypes.f32)
 24 Ops.CONST dtypes.bool [] False
 25 Ops.CMPEQ dtypes.bool [6, 24]
-26 Ops.CONST dtypes.weakint [] 16
-27 Ops.MUL dtypes.weakint [9, 26]
-28 Ops.ADD dtypes.weakint [27, 3]
-29 Ops.CONST dtypes.weakint [] -32
-30 Ops.ADD dtypes.weakint [28, 29]
-31 Ops.WHERE dtypes.weakint [25, 30, 15]
-32 Ops.INDEX dtypes.f32 [23, 31]
-33 Ops.MUL dtypes.f32 [10, 32]
-34 Ops.REDUCE dtypes.f32 [33, 9] (Ops.ADD, 0)
-35 Ops.WHERE dtypes.f32 [6, 20, 34]
-36 Ops.ADD dtypes.f32 [21, 35]
-37 Ops.STORE dtypes.void [4, 36]
-38 Ops.END dtypes.void [37, 3]
-39 Ops.SINK dtypes.void [38] KernelInfo()
-40 Ops.ALLOC dtypes.f32 [7] ParamArg(slot=66, dtype=dtypes.f32, device="CPU")
-41 Ops.PARAM dtypes.f32 [7] ParamArg(slot=0, dtype=dtypes.f32)
-42 Ops.INDEX dtypes.f32 [41, 9]
-43 Ops.CONST dtypes.weakint [] 1
-44 Ops.PARAM dtypes.f32 [43] ParamArg(slot=2, dtype=dtypes.f32)
-45 Ops.CONST dtypes.weakint [] 0
-46 Ops.INDEX dtypes.f32 [44, 45]
-47 Ops.RECIP dtypes.f32 [46]
-48 Ops.MUL dtypes.f32 [10, 47]
-49 Ops.PARAM dtypes.f32 [7] ParamArg(slot=3, dtype=dtypes.f32)
-50 Ops.INDEX dtypes.f32 [49, 9]
-51 Ops.MUL dtypes.f32 [48, 50]
-52 Ops.STORE dtypes.void [42, 51]
-53 Ops.END dtypes.void [52, 9]
-54 Ops.SINK dtypes.void [53] KernelInfo()
-55 Ops.EXTERN dtypes.f32 [7] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-56 Ops.EXTERN dtypes.f32 [43] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
-57 Ops.EXTERN dtypes.f32 [7] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
-58 Ops.CALL dtypes.void [54, 40, 55, 56, 57] CallInfo()
-59 Ops.AFTER dtypes.f32 [40, 58]
-60 Ops.EXTERN dtypes.f32 [11] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
-61 Ops.EXTERN dtypes.f32 [22] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
-62 Ops.CALL dtypes.void [39, 1, 59, 60, 61] CallInfo()
-63 Ops.AFTER dtypes.f32 [1, 62]
-64 Ops.SINK dtypes.void [63]
+26 Ops.CONST dtypes.weakint [] -32
+27 Ops.ADD dtypes.weakint [3, 26]
+28 Ops.WHERE dtypes.weakint [25, 27, 15]
+29 Ops.INDEX dtypes.f32 [23, 28]
+30 Ops.WHERE dtypes.f32 [6, 20, 29]
+31 Ops.ADD dtypes.f32 [21, 30]
+32 Ops.STORE dtypes.void [4, 31]
+33 Ops.END dtypes.void [32, 3]
+34 Ops.SINK dtypes.void [33] KernelInfo()
+35 Ops.ALLOC dtypes.f32 [7] ParamArg(slot=33, dtype=dtypes.f32, device="CPU")
+36 Ops.PARAM dtypes.f32 [7] ParamArg(slot=0, dtype=dtypes.f32)
+37 Ops.INDEX dtypes.f32 [36, 9]
+38 Ops.CONST dtypes.weakint [] 1
+39 Ops.PARAM dtypes.f32 [38] ParamArg(slot=2, dtype=dtypes.f32)
+40 Ops.CONST dtypes.weakint [] 0
+41 Ops.INDEX dtypes.f32 [39, 40]
+42 Ops.RECIP dtypes.f32 [41]
+43 Ops.MUL dtypes.f32 [10, 42]
+44 Ops.PARAM dtypes.f32 [7] ParamArg(slot=3, dtype=dtypes.f32)
+45 Ops.INDEX dtypes.f32 [44, 9]
+46 Ops.MUL dtypes.f32 [43, 45]
+47 Ops.STORE dtypes.void [37, 46]
+48 Ops.END dtypes.void [47, 9]
+49 Ops.SINK dtypes.void [48] KernelInfo()
+50 Ops.EXTERN dtypes.f32 [7] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+51 Ops.EXTERN dtypes.f32 [38] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+52 Ops.EXTERN dtypes.f32 [7] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+53 Ops.CALL dtypes.void [49, 35, 50, 51, 52] CallInfo()
+54 Ops.AFTER dtypes.f32 [35, 53]
+55 Ops.EXTERN dtypes.f32 [11] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
+56 Ops.ALLOC dtypes.f32 [22] ParamArg(slot=34, dtype=dtypes.f32, device="CPU")
+57 Ops.PARAM dtypes.f32 [22] ParamArg(slot=0, dtype=dtypes.f32)
+58 Ops.RANGE dtypes.weakint [22] (AxisType.WEAK, 1)
+59 Ops.INDEX dtypes.f32 [57, 58]
+60 Ops.CONST dtypes.weakint [] 1024
+61 Ops.PARAM dtypes.f32 [60] ParamArg(slot=2, dtype=dtypes.f32)
+62 Ops.MUL dtypes.weakint [9, 22]
+63 Ops.ADD dtypes.weakint [62, 58]
+64 Ops.INDEX dtypes.f32 [61, 63]
+65 Ops.MUL dtypes.f32 [10, 64]
+66 Ops.REDUCE dtypes.f32 [65, 9] (Ops.ADD, 0)
+67 Ops.STORE dtypes.void [59, 66]
+68 Ops.END dtypes.void [67, 58]
+69 Ops.SINK dtypes.void [68] KernelInfo()
+70 Ops.EXTERN dtypes.f32 [60] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
+71 Ops.CALL dtypes.void [69, 56, 54, 70] CallInfo()
+72 Ops.AFTER dtypes.f32 [56, 71]
+73 Ops.CALL dtypes.void [34, 1, 54, 55, 72] CallInfo()
+74 Ops.AFTER dtypes.f32 [1, 73]
+75 Ops.SINK dtypes.void [74]
 

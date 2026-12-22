@@ -863,6 +863,7 @@ let jit_rows () =
   let scaled = between f32 49 (-1.) 1. [| 100; 400 |] in
   let long_rows = between f64 53 (-1.) 1. [| 100; 50500 |] in
   let short_rows = between f32 57 (-1.) 1. [| 4096; 32 |] in
+  let tailed_rows = between f32 57 (-1.) 1. [| 4096; 31 |] in
   let wide = between f64 50 0. 1. [| 1_000_000 |] in
   let kv_cache = between f32 58 (-1.) 1. [| 4096; 128 |]
   and kv_row = between f32 59 (-1.) 1. [| 1; 128 |] in
@@ -1367,6 +1368,11 @@ let jit_rows () =
     warm "cumsum-float32-4096x32"
       (fun () -> Rune.jit' (fun x -> Nx.cumsum ~axis:1 x))
       (fun f -> synced (f short_rows));
+    (* Running sums along rows of 31 terms: a chunk of 16 and the 15 terms past
+       it, summed once, where each result summed them again. *)
+    warm "cumsum-float32-4096x31"
+      (fun () -> Rune.jit' (fun x -> Nx.cumsum ~axis:1 x))
+      (fun f -> synced (f tailed_rows));
     (* Powers of bases in [[0.01, 30)] to exponents in [[-3, 3)]. *)
     warm "pow-float32-64K"
       (fun () -> Rune.jit (pair_fn ()) Nx.pow)
@@ -3398,6 +3404,7 @@ let gpu_groups g =
          launch per stage, and long rows of 50500. *)
       on_gpu g "cumsum-float32-100x400" (cumsum_at f32 [| 100; 400 |]);
       on_gpu g "cumsum-float32-8x1024" (cumsum_at f32 [| 8; 1024 |]);
+      on_gpu g "cumsum-float32-4096x31" (cumsum_at f32 [| 4096; 31 |]);
       on_gpu g "cumsum-float32-100x50500" (cumsum_at f32 [| 100; 50500 |]);
       (* Whether 148 float16 gradients are all finite, as a loss scale's step
          asks of a model's: one kernel of 148 reductions joined by a

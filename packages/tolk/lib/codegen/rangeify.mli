@@ -21,12 +21,13 @@
       applied.
     + {b Stages.} Each value that may be stored before the kernels that read it
       takes a stage ({!Op.Stage}). Such a value is a computed value that several
-      values read or a broadcast repeats, the computed source of a gather
-      ({!Indexing.is_gather}), or an argument of a call that the call cannot
-      take as it is. The stages of arguments, and those the graph came with, are
-      kept, and the others removable. A value on no device takes a stage on each
-      device that reads it, and a value of a weak type only where it is such an
-      argument. A store's destination is read through no stage.
+      values read or a broadcast repeats, a reduction that one value reads
+      through padding to at least twice its elements, the computed source of a
+      gather ({!Indexing.is_gather}), or an argument of a call that the call
+      cannot take as it is. The stages of arguments, and those the graph came
+      with, are kept, and the others removable. A value on no device takes a
+      stage on each device that reads it, and a value of a weak type only where
+      it is such an argument. A store's destination is read through no stage.
     + {b Ranges.} Each store, reduction and stage loops over ranges of its own,
       and each read of a value becomes reads of its sources at the elements it
       needs. A padded element is a [0] the value selects.

@@ -4153,6 +4153,46 @@ let row_stages =
           equal (list int) [ 16 ] (made ~cores:at_once (stores Ops.O.(w * sum))));
     ]
 
+(* Reductions read through padding
+
+   Computed where it is read, a reduction under a padding runs at each of the
+   padding's outputs, though they read it at its own elements alone. *)
+
+(* [after n v] is the vector [v] and [n] zeros. *)
+let after n v = Shape.pad v [ Some (Ops.Int 0, Ops.Int n) ]
+
+(* The 4 sums of rows of 8. *)
+let row_sums () = Shape.rop (input ~shape:[ 4; 8 ] 1) Add [ 1 ]
+
+let padded_reductions =
+  let stored expected v =
+    let sink = store_reads ~reads:(Shape.max_numel v) v in
+    equal (list int) expected (made sink);
+    writes sink
+  in
+  group "get_kernel_graph › reductions read through padding"
+    [
+      test "sums padded to twice their elements are stored" (fun () ->
+          stored [ 4 ] (after 4 (row_sums ())));
+      test "sums a padded value reads are stored" (fun () ->
+          let v = Ops.O.(row_sums () + input ~shape:[ 4 ] 2) in
+          stored [ 4 ] (after 4 v));
+      test "sums padded in another order of their elements are stored"
+        (fun () ->
+          let v = Shape.reshape (row_sums ()) (ints [ 2; 2 ]) in
+          let v = Shape.permute v [ 1; 0 ] in
+          stored [ 4 ] (after 12 (Shape.reshape v (ints [ 4 ]))));
+      test "sums padded to fewer are computed there" (fun () ->
+          stored [] (after 3 (row_sums ())));
+      test "sums whose padding is cropped are computed there" (fun () ->
+          let v =
+            Shape.shrink (after 4 (row_sums ())) [ Some (Int 0, Int 4) ]
+          in
+          stored [] Ops.O.(v + v));
+      test "an exponential padded to twice its elements is computed there"
+        (fun () -> stored [] (after 4 (exp_of 4)));
+    ]
+
 let () =
   exit
     (run "Tolk.Rangeify"
@@ -4171,6 +4211,7 @@ let () =
          gathered_broadcast;
          gathered_again;
          reread;
+         padded_reductions;
          copies;
          recomputation;
          expansions;
