@@ -77,7 +77,8 @@
      block of LZ_WORK_SPAN bytes or more, an LZ4 or Snappy decoder reports
      with the copy's work, as [lz_ahead] does, so that it releases before
      a copy that brings its work to the threshold; the copy counts at its
-     next report;
+     next report. LZ4 states a long length in as many bytes as a 255th of
+     it, and reports those once it has read LZ_WORK_SPAN of them;
    - an encoder counts the input it compresses, and reports it before it
      compresses it: a whole-buffer encode all of its input at its start,
      a step the input each parse or each run of blocks covers, and

@@ -494,6 +494,24 @@ let lz4_length =
         r;
       equal int ~msg:"releases" 0 k)
 
+(* The bytes of a length are input the decode has read: 64 KiB of them, for a
+   length the destination has room for, release before they end. The input is
+   cut there, so the decode never writes to its destination. *)
+let lz4_long_length =
+  cases "an LZ4 length of 64 KiB releases as it is read" ~id:fst
+    [ ("literals", "\xf0"); ("a match", "\x1fa" ^ le 2 1) ]
+    (fun (_, before) ->
+      let n = 64 * kib in
+      let src = Lz_support.of_string (before ^ String.make n '\xff') in
+      let dst = Bigarray.(Array1.create int8_unsigned c_layout (256 * n)) in
+      let r, k, at = released (fun () -> Lz.Lz4.Block.decode src dst) in
+      equal
+        (result Lz_support.progress Lz_support.error)
+        (Error { Lz.at = String.length before + n; why = Truncated })
+        r;
+      equal int ~msg:"releases" 1 k;
+      less int ~msg:"work at the release" ~than:(lz4_decode + span + 258) at)
+
 let short_and_long =
   [
     test
@@ -542,6 +560,7 @@ let short_and_long =
         equal int ~msg:"releases" 1
           (count (fun () -> ok_produced mib (Lz.Snappy.decode src dst))));
     lz4_length;
+    lz4_long_length;
     test "a gzip decoder in 100-byte steps holds the lock" (fun () ->
         let s = text mib in
         let z = Lz_support.of_string (Lz.Gzip.encode_string s) in

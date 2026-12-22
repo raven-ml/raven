@@ -323,6 +323,21 @@ let block_sequences =
           equal outcome
             (Ok ("a" ^ String.make (4 * mib) 'a' ^ "bcdef"))
             (decode block ~cap:((4 * mib) + 6) (run_block (4 * mib))));
+      (* The fast loop leaves a sequence of 8 MiB to the exact loop, and goes on
+         after it. *)
+      cases "sequences decode after a literal run or a match of 9 MiB"
+        ~id:string_of_int [ 0; 100 ] (fun room ->
+          let n = 9 * mib in
+          let long = String.make n 'l' and text = Lz_support.corpus Text mib in
+          let s =
+            sequence long ~offset:1 ~length:8
+            ^ sequence "abc" ~offset:3 ~length:n
+            ^ Lz.Lz4.Block.encode_string text
+          in
+          let abc = String.init (n + 3) (fun i -> "abc".[i mod 3]) in
+          let out = long ^ String.make 8 'l' ^ abc ^ text in
+          equal outcome (Ok out)
+            (decode block ~cap:(String.length out + room) s));
       (* 1 literal, a match of 7, 5 literals: the match starts 12 bytes before
          the end. *)
       test "a last match 12 bytes before the end decodes" (fun () ->

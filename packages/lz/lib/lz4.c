@@ -123,6 +123,9 @@ static void tell_ahead(struct told *t, const uint8_t *ip, uint8_t *op,
   if (t->work->done + n >= t->work->limit) t->work->reach(t->work);
 }
 
+/* A length that LZ_WORK_SPAN bytes of 255 make. */
+#define LONG_LENGTH (255 * LZ_WORK_SPAN)
+
 /* Copies the match of [len] bytes at [off] back, writing up to 31 bytes
    past its end. Each store's bytes are read only once written: a load
    that overlaps a store still in flight stalls. */
@@ -188,14 +191,18 @@ struct cursor {
    before the first sequence that may not fit: the exact loop decodes it.
    It also stops once the output reaches [span], before [oend], so that
    its work is reported (lz.h); a sequence may run past [span], and
-   reports before a copy of LZ_WORK_SPAN or more. Kept out of line, so
-   that the exact loop's calls do not take its registers. */
+   reports before a copy of LZ_WORK_SPAN or more. A sequence that goes
+   LONG_LENGTH past the loop's start is left to the exact loop too, which
+   reports the bytes of its length: this loop has no register to spare
+   for it. Kept out of line, so that the exact loop's calls do not take
+   its registers. */
 LZ_NOINLINE enum outcome fast_sequences(struct block *b, struct cursor *c,
                                         uint8_t *span) {
   const uint8_t *ip = c->ip;
   const uint8_t *const iend = b->src + b->len;
   uint8_t *op = c->op;
-  uint8_t *const oend = b->oend;
+  uint8_t *const oend =
+      b->oend - op > LONG_LENGTH ? op + LONG_LENGTH : b->oend;
   uint8_t *const lo = b->lo;
   uint64_t last_match = c->last_match;
   unsigned s;
@@ -277,14 +284,18 @@ static inline bool breaks_end(uint64_t lit, uint64_t last_match) {
 /* Adds to the length [*n] the bytes from [*ip] that continue it: 255s,
    then one below. A length only grows with its bytes, so one that passes
    [most], the most the format allows, is left there, which bounds the
-   scan of a hostile one. False when the input ends first. */
-static bool read_length(const uint8_t **ip, const uint8_t *iend, uint64_t *n,
+   scan of a hostile one. The bytes of a long one are work themselves,
+   reported to [t] as the length passes LONG_LENGTH, with the output at
+   [op]. False when the input ends first. */
+static bool read_length(struct told *t, const uint8_t **ip,
+                        const uint8_t *iend, uint8_t *op, uint64_t *n,
                         uint64_t most) {
   unsigned s;
   do {
     if (*ip == iend) return false;
     s = *(*ip)++;
     *n += s;
+    if (*n - LONG_LENGTH < 255) tell(t, *ip, op);
   } while (s == 255 && *n <= most);
   return true;
 }
@@ -296,36 +307,36 @@ static enum outcome too_much(struct block *b, const uint8_t *at, uint64_t n,
 }
 
 static enum outcome block_decode(struct block *b) {
-  /* The fast loop in spans of LZ_WORK_SPAN of output, each reported. A
-     span it leaves short has a sequence for the exact loop. */
+  const uint8_t *const iend = b->src + b->len;
+  uint8_t *const oend = b->oend;
   struct cursor c = {b->src, b->op, 0};
   for (;;) {
-    uint8_t *span = lz_span(c.op, b->oend, OUT_SLACK);
-    if (fast_sequences(b, &c, span) == MALFORMED) return MALFORMED;
-    if (span == b->oend || span - c.op >= OUT_SLACK) break;
-    tell(b->told, c.ip, c.op);
-  }
+    /* The fast loop in spans of LZ_WORK_SPAN of output, each reported. A
+       span it leaves short has a sequence for the exact loop. */
+    while (iend - c.ip >= IN_SLACK && oend - c.op >= OUT_SLACK) {
+      uint8_t *span = lz_span(c.op, oend, OUT_SLACK);
+      if (fast_sequences(b, &c, span) == MALFORMED) return MALFORMED;
+      if (span == oend || span - c.op >= OUT_SLACK) break;
+      tell(b->told, c.ip, c.op);
+    }
 
-  /* The exact loop: one sequence, every bound checked. A length that
-     passes the room does so however many of its bytes, or of its
-     literals, follow, so the room is checked before the input. Only what
-     the block's end breaks comes first, where the block is known to end
-     there: it breaks the format whatever the room. */
-  const uint8_t *ip = c.ip;
-  const uint8_t *const iend = b->src + b->len;
-  uint8_t *op = c.op;
-  uint8_t *const oend = b->oend;
-  uint64_t last_match = c.last_match;
-  for (;;) {
+    /* The exact loop: one sequence, every bound checked. A length that
+       passes the room does so however many of its bytes, or of its
+       literals, follow, so the room is checked before the input. Only
+       what the block's end breaks comes first, where the block is known
+       to end there: it breaks the format whatever the room. */
+    const uint8_t *ip = c.ip;
     const uint8_t *const seq = ip;
+    uint8_t *op = c.op;
     if (ip == iend) return fail(b, ENDS_EARLY, seq, bad_end);
     unsigned token = *ip++;
     uint64_t room = (uint64_t)(oend - op);
     uint64_t lit = token >> 4;
-    bool whole = lit < 15 || read_length(&ip, iend, &lit, room + b->past);
+    bool whole = lit < 15 || read_length(b->told, &ip, iend, op, &lit,
+                                         room + b->past);
     uint64_t left = (uint64_t)(iend - ip);
     const char *broken = !whole || lit > left ? cut_sequence
-                         : lit == left && breaks_end(lit, last_match)
+                         : lit == left && breaks_end(lit, c.last_match)
                              ? bad_end
                              : NULL;
     if (lit > room && !(b->ends && broken)) return too_much(b, seq, lit, room);
@@ -351,14 +362,14 @@ static enum outcome block_decode(struct block *b) {
       return fail(b, MALFORMED, at_offset, "invalid offset too far back");
     room = (uint64_t)(oend - op);
     uint64_t len = (token & 15) + MIN_MATCH;
-    whole = (token & 15) < 15 || read_length(&ip, iend, &len, room + b->past);
+    whole = (token & 15) < 15 || read_length(b->told, &ip, iend, op, &len,
+                                             room + b->past);
     if (len > room && !(b->ends && !whole))
       return too_much(b, at_offset, len, room);
     if (!whole) return fail(b, ENDS_EARLY, at_offset, cut_sequence);
     if (len >= LZ_WORK_SPAN) tell_ahead(b->told, ip, op, len);
     lz_repeat(op, op - off, len);
-    op += len;
-    last_match = len;
+    c = (struct cursor){ip, op + len, len};
   }
 }
 
