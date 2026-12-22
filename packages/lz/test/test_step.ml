@@ -1198,6 +1198,38 @@ let encoder_reentry =
       raises_match ~msg:"a step after" invalid (fun () ->
           Lz.Encoder.step e ~last:true src ignore))
 
+(* [empty_map ()] maps an empty file: a bigarray whose data pointer is NULL. *)
+let empty_map () =
+  if Sys.win32 then skip ~reason:"Windows maps no empty file" ();
+  let file = Filename.temp_file "lz" "" in
+  let fd = Unix.openfile file [ Unix.O_RDWR ] 0 in
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.close fd;
+      Sys.remove file)
+    (fun () ->
+      Bigarray.array1_of_genarray
+        (Unix.map_file fd Int8_unsigned C_layout false [| -1 |]))
+
+(* The empty steps come before any input, after some, and last. *)
+let encoder_empty_map =
+  cases "an empty mapped file is an empty input"
+    ~id:(fun enc -> enc.name)
+    encodings
+    (fun enc ->
+      let stream nothing =
+        let e = enc.encoder () and out = Buffer.create 64 in
+        let step last src =
+          Lz.Encoder.step e ~last src (fun run ->
+              Buffer.add_string out (Lz_support.to_string run))
+        in
+        List.iter (step false)
+          [ nothing; Lz_support.of_string "hello"; nothing ];
+        step true nothing;
+        Buffer.contents out
+      in
+      equal string (stream empty) (stream (empty_map ())))
+
 (* The run of a first stream is kept, and the steps on it refused inside a
    second stream of the same input, which is then the same. *)
 let encoder_lent =
@@ -1364,7 +1396,11 @@ let () =
                formats);
          group "Encoder.step"
            ([
-              encoder_reentry; encoder_lent; encoder_refused; encoder_other_step;
+              encoder_reentry;
+              encoder_empty_map;
+              encoder_lent;
+              encoder_refused;
+              encoder_other_step;
             ]
            @ List.map
                (fun (enc : encoding) ->

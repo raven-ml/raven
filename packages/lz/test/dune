@@ -25,14 +25,14 @@
   (env_var WINDTRAP_EXCLUDE_TAG)
   (env_var WINDTRAP_PROP_COUNT)))
 
-; test_step alone links threads.posix: it holds a step from another thread of
-; the domain.
+; test_step alone links threads.posix and unix: it holds a step from another
+; thread of the domain, and maps an empty file.
 
 (test
  (name test_step)
  (package lz)
  (modules test_step)
- (libraries lz lz_support windtrap threads.posix)
+ (libraries lz lz_support windtrap threads.posix unix)
  ; windtrap selects tests and raises counts by the environment, so a run
  ; under other settings, as CI's sanitizer step makes, runs the suite again.
  (deps
