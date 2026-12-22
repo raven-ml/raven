@@ -1510,7 +1510,7 @@ let balance c ~a ~v ~wsp ~nb ~n ~per =
    each step a reflector of three and its application to H's rows and columns
    and, for the vectors, Z's rows; then the next deflation's scan. At the
    budget's 1.25·10⁶ links of a lane, the values' sweep passes near order 3,400
-   at float32 and 1,700 at complex64, the frontier nx_metal.mli states. *)
+   at float32 and 1,700 at complex64. *)
 let sweep_links c ~n ~vectors =
   let rows = if vectors then 3 else 2 in
   let step =

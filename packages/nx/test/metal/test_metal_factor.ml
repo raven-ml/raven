@@ -31,7 +31,7 @@ let bounds =
 
 (* The leaf, a Cholesky block's and an LU panel's order: 64, 32 at complex64. A
    qr is one launch where it has at most 32 columns and that launch's memory
-   fits 32 KiB (nx_metal.mli). *)
+   fits 32 KiB (factor.ml). *)
 
 let leaf c = if is_complex c.dt then 32 else 64
 let lu_cols c = fst (lu_operand c)

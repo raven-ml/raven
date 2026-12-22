@@ -13,8 +13,8 @@
     end. A call of no matrix, or for [eigh] and [eig] of order [0], plans
     [None]. A call is declined at a dtype other than [float32] and [complex64],
     where a single unit of a step passes the budget or Metal grants a kernel
-    fewer threads than its group, and past the paths nx_metal.mli's Matrices
-    states.
+    fewer threads than its group, and past the orders nx_metal.mli's Spectral
+    routines states.
 
     Each plan takes [gpu], the GPU it is for ({!Loop.map}), and the call's facts
     ({!Operands}): its destinations, then its operand. *)
