@@ -1693,6 +1693,14 @@ let alloc_commands =
       (fun (t, _) a -> free_held t a);
   ]
 
+(* Memory under a bound is the pool's largest blocks too: a main pool of 3 MiB
+   from 2 MiB on holds one 2 MiB block that ends at 4 MiB. *)
+let test_large_below () =
+  let t, _ = tables ~boot:(2 * mib) ~memory:(5 * mib) () in
+  let below = 4 * mib in
+  let _, m = require_some (Page_table.alloc ~below t holder (2 * mib)) in
+  equal ~msg:"blocks" (list (pair hex int)) [ (2 * mib, 2 * mib) ] m.pages
+
 let () =
   exit
   @@ run "rig_pci.page_table"
@@ -1756,6 +1764,8 @@ let () =
            ];
          group "alloc"
            [
+             test "memory under a bound comes in the largest blocks"
+               test_large_below;
              test_contiguous;
              test "large blocks map as large pages" test_blocks;
              test "free gives back memory and addresses" test_free;

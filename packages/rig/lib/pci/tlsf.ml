@@ -219,12 +219,16 @@ let create ~base length =
 
 let base t = t.base
 let length t = t.length
-let round_up n a = (n + a - 1) / a * a
+
+(* The bytes from the start of [b] to its first address aligned to [align]. *)
+let gap_of t b align =
+  let past = (t.base + b.start) mod align in
+  if past = 0 then 0 else align - past
 
 (* Takes [req] bytes at the aligned start of the free block [b]: the gap below
    and the tail above stay free. *)
 let take_from t ~align b req =
-  let gap = round_up (t.base + b.start) align - t.base - b.start in
+  let gap = gap_of t b align in
   let at = b.start + gap in
   let tail = b.size > gap + req in
   let got = Some (t.base + at) in
@@ -252,12 +256,9 @@ let first_below t ~align ~below req =
   let rec walk b =
     if b == nil || t.base + b.start >= below then None
     else
-      let at = round_up (t.base + b.start) align - t.base in
-      if
-        b.state = Free
-        && at + req <= b.start + b.size
-        && t.base + at + req <= below
-      then take_from t ~align b req
+      let room = Int.min b.size (below - t.base - b.start) in
+      if b.state = Free && req <= room - gap_of t b align then
+        take_from t ~align b req
       else walk b.next
   in
   walk t.bottom
@@ -265,23 +266,22 @@ let first_below t ~align ~below req =
 let alloc ?(align = 1) ?below t n =
   if n <= 0 then invalid_argf "Tlsf.alloc: %d bytes, expected more than 0" n;
   if align <= 0 then invalid_argf "Tlsf.alloc: align %d" align;
+  match below with
+  | Some below when below < t.base + t.length -> first_below t ~align ~below n
   (* A block of [n + align - 1] bytes holds the request wherever it starts. None
      is larger than the range, and the sum could wrap past [max_int]. *)
-  if n > t.length - align + 1 then None
-  else
-    match below with
-    | Some below when below < t.base + t.length -> first_below t ~align ~below n
-    | _ ->
-        (* The fit bound, with [m = n + align]: a size under 32 is a class of
-           its own, so [need] is [m - 1], and above, rounding adds less than
-           [m / 16]. *)
-        let need = round_class (n + align - 1) in
-        (* Rounding wraps below 0 only for a range within 2^57 of [max_int]. *)
-        if need < 0 then None
-        else
-          let f = first need in
-          let b = suitable t f (second f need) in
-          if b == nil then None else take_from t ~align b n
+  | _ when n > t.length - align + 1 -> None
+  | _ ->
+      (* The fit bound, with [m = n + align]: a size under 32 is a class of its
+         own, so [need] is [m - 1], and rounding a larger one adds less than
+         [m / 16]. *)
+      let need = round_class (n + align - 1) in
+      (* Rounding wraps below 0 only for a range within 2^57 of [max_int]. *)
+      if need < 0 then None
+      else
+        let f = first need in
+        let b = suitable t f (second f need) in
+        if b == nil then None else take_from t ~align b n
 
 (* A free allocates nothing, so that a caller frees inside a section that
    must not allocate. *)
