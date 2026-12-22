@@ -15342,31 +15342,34 @@ let test_unsorted_groups () =
     in
     Some (Nx_kernel.Rows { ids = Support.on bk x; a_axis = 0; b_axis = 0 })
   in
-  let run () =
+  (* -0 under the rows of no group, which are init alone. *)
+  let initial o = if ids.(o / n) < 0 || o mod 2 = 0 then -0. else small o in
+  let init = Array.init (m * n) initial in
+  let run init =
     let dst = on [ m; n ] (Array.make (m * n) nan) in
     let got =
       Nx_metal.contract ~batch:[||]
         ~contracting:[| (1, 1) |]
-        ~segments ~acc:(D.Any f32) ~dst ~init:None
+        ~segments ~acc:(D.Any f32) ~dst
+        ~init:(Option.map (on [ m; n ]) init)
         { Nx_kernel.array = A.Any a; scale = None }
         { Nx_kernel.array = A.Any b; scale = None }
     in
     equal answer A.Done got;
     A.to_array (Support.host dst)
   in
-  let want =
+  let want init =
     Array.init (m * n) (fun o ->
         let e = ids.(o / n) in
-        if e < 0 || e >= g then 0.
-        else
-          associated_at ~ranges:2 ~k ~init:None av
-            (o / n * k)
-            1 base
-            (e + (o mod n))
-            1)
+        let k = if e < 0 || e >= g then 0 else k in
+        let init = Option.map (fun v -> v.(o)) init in
+        associated_at ~ranges:2 ~k ~init av (o / n * k) 1 base (e + (o mod n)) 1)
   in
-  equal (array float_exact) want (run ());
-  equal ~msg:"in pieces" (array float_exact) want (capped 7 run)
+  equal (array float_exact) (want None) (run None);
+  equal ~msg:"in pieces" (array float_exact) (want None)
+    (capped 7 (fun () -> run None));
+  equal ~msg:"with an init" (array float_exact) (want (Some init))
+    (run (Some init))
 
 (* Scaled operands *)
 

@@ -3551,6 +3551,16 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
           })
         compacted
     in
+    let marks =
+      match rows with
+      | Some r when products ->
+          let at =
+            call_buckets b ops ~allowed r x oa ~groups ~bm:1 ~bound:0
+              ~sort:false ~dst
+          in
+          Some at.of_rows
+      | Some _ | None -> None
+    in
     let ranges, planes =
       if not products then (0, None)
       else
@@ -3566,14 +3576,6 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
             let group = Option.map (fun r -> (r.b_axis, groups)) rows in
             let (sb', b_at, b_pos, b_phase), (bz, bk', bc), b_code, b_g =
               simt_operand ?group ?scale:sb b ops ob [| bb; bk; bf |]
-            in
-            let marks =
-              Option.map
-                (fun r ->
-                  (call_buckets b ops ~allowed r x oa ~groups ~bm:1 ~bound:0
-                     ~sort:false ~dst)
-                    .of_rows)
-                rows
             in
             let sums = if whole then 8 else 4 in
             let y = Plan.take b (sums * ranges * outputs) in
@@ -3664,9 +3666,18 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
     let dst =
       if positioned then placed_site b ops dst s else site_of b ops dst s
     in
+    (* Rows of no group have no products: init alone, which a float sum's +0
+       would change where it is -0. *)
+    let buckets =
+      match marks with
+      | Some at when Option.is_some init && not whole ->
+          Some (Plan.workspace b, at, bt * groups)
+      | Some _ | None -> None
+    in
     if
       not
-        (finish b ~allowed ~acc ?listing ~planes ~ranges ~plane:outputs ~rows:m
+        (finish b ~allowed ~acc ?buckets ?listing ~planes ~ranges ~plane:outputs
+           ~rows:m
            ~total:(kcount * bt * m)
            ~cols ~init ~dst ())
     then decline ();
