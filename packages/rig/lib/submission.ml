@@ -306,31 +306,30 @@ type t = {
   dev : device;
   c : c;
   fixed : buffer array;
-      (** The buffers [c] names, in its order, held ([held]) and kept
-          reachable: [c] holds their stamps without a reference. *)
+      (* The buffers [c] names, in its order, held ([held]) and kept reachable:
+         [c] holds their stamps without a reference. *)
   addressable : int;
-      (** The last [addressable] buffers of [fixed] are the caller's fixed
-          memory; the others belong to parts. *)
+      (* The last [addressable] buffers of [fixed] are the caller's fixed
+         memory; the others belong to parts. *)
   images : image list;
-      (** The images of [c]'s launches, kept loaded: [c] names their templates,
-          which live while the image is loaded. *)
-  uses : use array;  (** Each slot's use. *)
-  naming : naming array;  (** What names each slot. *)
+      (* The images of [c]'s launches, kept loaded: [c] names their templates,
+         which live while the image is loaded. *)
+  uses : use array; (* Each slot's use. *)
+  naming : naming array; (* What names each slot. *)
   kept : token option;
-      (** The token of the value the submission keeps, kept reachable: its
-          collection lets the value go once the work is done. *)
+      (* The token of the value the submission keeps, kept reachable: its
+         collection lets the value go once the work is done. *)
   held : Claim.keep;
-      (** The keep of [fixed] ({!Claim.kept}), which every submit reads,
-          released once the submission is collected. *)
+      (* The keep of [fixed] ([Claim.kept]), which every submit reads, released
+         once the submission is collected. *)
   takes : takes array;
-      (** Its launches and C calls, in the order of its parts. *)
+      (* Its launches and C calls, in the order of its parts. *)
   span : (string * string) option;
-      (** The first part's queue and the launches' labels, or the first
-          part's kind. [None] for no parts. *)
+      (* The first part's queue and the launches' labels, or the first part's
+         kind. [None] for no parts. *)
   launches : string array;
-      (** The labels of its launches, in the order of its parts. *)
-  copies : copy array;
-      (** The copy parts that read memory, in order. *)
+      (* The labels of its launches, in the order of its parts. *)
+  copies : copy array; (* The copy parts that read memory, in order. *)
 }
 
 let kind_of = function

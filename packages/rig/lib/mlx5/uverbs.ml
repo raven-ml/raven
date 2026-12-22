@@ -198,10 +198,10 @@ and pending = { taken : Bytes.t; mutable filled : int; mutable counted : int }
    refuses the call. *)
 
 type attr =
-  | In of int * string  (** Bytes the kernel reads. *)
-  | Out of int * int  (** Room for bytes the kernel writes. *)
-  | Handle of int * int  (** An object's handle. *)
-  | Made of int  (** A new object's handle, which the kernel writes. *)
+  | In of int * string (* Bytes the kernel reads. *)
+  | Out of int * int (* Room for bytes the kernel writes. *)
+  | Handle of int * int (* An object's handle. *)
+  | Made of int (* A new object's handle, which the kernel writes. *)
 
 let put (b : buffer) at n v =
   for i = 0 to n - 1 do

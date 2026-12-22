@@ -98,9 +98,9 @@ let report_var = "RIG_REMOTE_REPORT"
 
 type report = {
   fd : Unix.file_descr;
-  pid : int;  (** The process that reports. *)
-  lock : Mutex.t;  (** Held across a line's write. *)
-  holder : int Atomic.t;  (** The thread that holds [lock], or [nobody]. *)
+  pid : int; (* The process that reports. *)
+  lock : Mutex.t; (* Held across a line's write. *)
+  holder : int Atomic.t; (* The thread that holds [lock], or [nobody]. *)
   mutable started : bool;
   mutable ended : bool;
 }
@@ -275,13 +275,14 @@ type obj =
   | Program of Rig_program.loaded
 
 (* Where an agent is in its life once a serve claimed it: each change is one
-   step under its lock, so two controllers find each other. *)
+   step under its lock, so two controllers find each other. [Claimed]: a serve
+   waits for a controller. [Admitting job]: a controller of [job] was admitted,
+   its handshake not yet done. [Serving]: a job, this agent's process in it and
+   the controller's link. *)
 type phase =
-  | Claimed  (** A serve waits for a controller. *)
+  | Claimed
   | Admitting of Link.job
-      (** A controller was admitted, its handshake not yet done: the job. *)
   | Serving of { job : Link.job; self : int; controller : Link.t }
-      (** A job, this agent's process in it and the controller's link. *)
 
 module Ids = Map.Make (Int)
 
@@ -290,22 +291,22 @@ type t = {
   socket : Unix.file_descr;
   port : int;
   claimed : bool Atomic.t;
-      (** Once a serve claimed it. The claim takes no lock, and the sections
-          under [lock] run only once the agent is claimed, so a callback inside
-          one that calls [serve] raises [Invalid_argument]. Only
-          [Probe.waiting]'s runs before. *)
+      (* Once a serve claimed it. The claim takes no lock, and the sections
+         under [lock] run only once the agent is claimed, so a callback inside
+         one that calls [serve] raises [Invalid_argument]. Only
+         [Probe.waiting]'s runs before. *)
   lock : Mutex.t;
   changes : changes;
-      (** Counts each change of [phase], [accepted]'s additions and [broken]. *)
-  mutable phase : phase;  (** Read once [claimed]. *)
+      (* Counts each change of [phase], [accepted]'s additions and [broken]. *)
+  mutable phase : phase; (* Read once [claimed]. *)
   mutable accepted : Unix.file_descr Ids.t;
-      (** Connections of the job's agents before this one, admitted, waiting for
-          the join that names their machines. Each change is one store, so an
-          exception, an asynchronous one too, keeps or drops it whole. *)
-  mutable peers : Link.t Ids.t;  (** The job's other agents' links, as above. *)
-  mutable stopped : bool;  (** Once it listens no more. *)
+      (* Connections of the job's agents before this one, admitted, waiting for
+         the join that names their machines. Each change is one store, so an
+         exception, an asynchronous one too, keeps or drops it whole. *)
+  mutable peers : Link.t Ids.t; (* The job's other agents' links, as above. *)
+  mutable stopped : bool; (* Once it listens no more. *)
   mutable broken : string option;
-      (** Once its socket failed for good, so that it accepts no more: why. *)
+      (* Once its socket failed for good, so that it accepts no more: why. *)
 }
 
 let close_quietly fd = try Unix.close fd with Unix.Unix_error _ -> ()
@@ -678,9 +679,9 @@ type held = {
   mutable report : report option;
   mutable wake : Unix.file_descr;
   mutable waker : Unix.file_descr;
-  mutable paired : bool;  (** Once [wake] and [waker] are the pair's. *)
+  mutable paired : bool; (* Once [wake] and [waker] are the pair's. *)
   mutable acceptor : Thread.t;
-  mutable accepting : bool;  (** Once [acceptor] is the acceptor's. *)
+  mutable accepting : bool; (* Once [acceptor] is the acceptor's. *)
   mutable released : bool;
 }
 
@@ -748,11 +749,11 @@ let release a h =
 
 type state = {
   agent : t;
-  self : int;  (** This agent's process in the job. *)
+  self : int; (* This agent's process in the job. *)
   job : Link.job;
-  link : Link.t;  (** The controller's. *)
+  link : Link.t; (* The controller's. *)
   kinds : (string * (unit -> (Rig.t list, string) result)) list;
-  devices : (int, Rig.t) Hashtbl.t;  (** By id, the host [0]. *)
+  devices : (int, Rig.t) Hashtbl.t; (* By id, the host [0]. *)
   opened : (string, Wire.account list) Hashtbl.t;
   objects : (int, obj) Hashtbl.t;
 }
@@ -806,7 +807,7 @@ let account s id d : Wire.account =
    connection. *)
 type dialing = {
   mutable dialled : (int * string * Unix.file_descr, string) result;
-  mutable raised : exn;  (** [Not_raised] unless the dial raised. *)
+  mutable raised : exn; (* [Not_raised] unless the dial raised. *)
   state : [ `Running | `Ended | `Abandoned ] Atomic.t;
 }
 

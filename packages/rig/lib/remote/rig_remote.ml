@@ -21,17 +21,17 @@ module Ids = Map.Make (Int)
 (* A machine of a job: its agent's link and the devices opened there. *)
 type machine = {
   name : string;
-  agent : int;  (** Its agent's process. *)
+  agent : int; (* Its agent's process. *)
   link : Link.t;
   mutable host : Rig.t option;
-  kinds : Rig.t list Names.t Atomic.t;  (** The devices of each kind opened. *)
-  proxies : Rig.t Ids.t Atomic.t;  (** The proxy of each account opened. *)
+  kinds : Rig.t list Names.t Atomic.t; (* The devices of each kind opened. *)
+  proxies : Rig.t Ids.t Atomic.t; (* The proxy of each account opened. *)
 }
 
 type t = {
   job : Link.job;
   machines : machine list;
-  report : Agent.report option;  (** Its launcher's, if {!launched} made it. *)
+  report : Agent.report option; (* Its launcher's, if [launched] made it. *)
 }
 
 (* Each machine's name names it for the life of the process: the [n]th
