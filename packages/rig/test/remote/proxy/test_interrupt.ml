@@ -313,17 +313,6 @@ let next_of_request_raise () =
 
 (* Answers out of memory *)
 
-(* The bytes the process maps. *)
-let mapped () =
-  let field l = Scanf.sscanf_opt l "VmSize: %d kB" (fun k -> k * 1024) in
-  let ic = open_in "/proc/self/status" in
-  let rec find () =
-    match In_channel.input_line ic with
-    | Some l -> ( match field l with Some n -> n | None -> find ())
-    | None -> failwith "no VmSize in /proc/self/status"
-  in
-  Fun.protect ~finally:(fun () -> close_in ic) find
-
 (* The bytes of the answer: its frame needs a mapping of its own. *)
 let big = 8 lsl 20
 

@@ -115,8 +115,12 @@ let bytes r n =
   String.init n (fun i -> r.a.{at + i})
 
 let string r = bytes r (u32 r)
+
+(* The count is the frame's word. A list takes memory as its elements decode, so
+   a count past the payload's end is malformed before it takes more than the
+   payload's elements do; an array made first would take the count's. *)
 let list r f = List.init (u32 r) (fun _ -> f r)
-let array r f = Array.init (u32 r) (fun _ -> f r)
+let array r f = Array.of_list (list r f)
 let process r = match u32 r with 0 -> Wire.Controller | i -> Wire.Agent i
 
 let finished r v =

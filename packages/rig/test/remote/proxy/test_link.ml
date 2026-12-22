@@ -371,6 +371,37 @@ let no_object (_, f) =
   | Link.Failed _ -> ()
   | s -> failf "the job is %a" (Testable.pp state) s
 
+(* Frames whose list states 2^32 - 1 elements and holds one: an array of the
+   count alone would take 32 GB. *)
+let overstated =
+  let many = u32 0xffff_ffff and transfer = u64 0 ^ u64 0 ^ u64 1 in
+  let rail = "\007" ^ u64 1 ^ u32 0 in
+  [
+    ( "a hand-over's parts",
+      frame k_handover (u64 0 ^ u64 1 ^ many ^ "\000" ^ u32 0) );
+    ("a rail's sends", frame k_request (rail ^ many ^ transfer));
+    ("a rail's receives", frame k_request (rail ^ u32 0 ^ many ^ transfer));
+    ( "a join's agents",
+      frame k_request ("\001" ^ many ^ str "a" ^ str "h" ^ u32 1) );
+  ]
+
+(* What [next] answers to the frame, in a child with 256 MB of address space
+   past what it maps. *)
+let overstated_at_agent (_, f) =
+  if not (Sys.file_exists "/proc/self/status") then
+    skip ~reason:"the limit bounds no allocation off Linux" ();
+  equal string "peer: a malformed frame"
+  @@ Rig_support.fork_result
+  @@ fun () ->
+  with_raw ~peer:Wire.Controller @@ fun _ l p ->
+  write p f;
+  let limit = mapped () + (256 lsl 20) in
+  equal ~msg:"setrlimit" int 0 (Rig_support.set_address_space limit);
+  match Link.next l with
+  | Ok _ -> "a command"
+  | Error why -> why
+  | exception Out_of_memory -> "Out_of_memory"
+
 (* A root cause crosses to the peer's process unchanged, cut to 4096 bytes, and
    fails its job there, marked as its peer's: after the name of its link to
    this process and " aborted: ", the whole cut to 4096 bytes. *)
@@ -429,6 +460,10 @@ let causes =
         ~id:(fun (n, _) ->
           n ^ " from the controller fails the job as malformed")
         malformed_from_controller malformed_at_agent;
+      cases "overstated"
+        ~id:(fun (n, _) ->
+          n ^ " counted past the frame's end are malformed, and take no memory")
+        overstated overstated_at_agent;
       cases "too long"
         ~id:(fun n -> Printf.sprintf "a frame of %Lu bytes fails the job" n)
         [ -1L; Int64.min_int; Int64.max_int; 0x10000000000L ]
