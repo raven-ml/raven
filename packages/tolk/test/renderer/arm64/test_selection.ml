@@ -161,6 +161,19 @@ let takes_its_extremum ((c : computation), mnemonic) =
   equal (list string) [ mnemonic ]
     (named [ "smin"; "umin"; "smax"; "umax" ] (listing (compile (one c 16))))
 
+(* The greatest of three int32 as an int64. A register holds two int64, and the
+   element left over is compared as it is read: the one conversion of a scalar
+   is the result's. *)
+let compares_narrow () =
+  let i = range 3 in
+  let x = Ops.cast (at (buffer 1 3 Int32) i) Int64 in
+  let greatest = Ops.reduce x Op.Max [ i ] in
+  let out = at (buffer 0 1 Int64) (Ops.int 0) in
+  let kernel = Ops.kernel_info ~name:"greatest" () in
+  let s = listing (compile (Ops.sink ~kernel [ Ops.store out greatest ])) in
+  equal ~msg:"conversions" int 1
+    (List.length (List.filter (contains "sxtw") (lines s)))
+
 (* The condition of the first jump of [k], the branch that a row's gate makes
    before the loop over the row: it jumps past the row where the gate fails. *)
 let branches_unless (k, condition) =
@@ -233,6 +246,8 @@ let () =
          cases "the least or the greatest of integers takes its sign's"
            ~id:(fun ((c : computation), _) -> c.name)
            extrema takes_its_extremum;
+         test "an element that a vector leaves over is converted once"
+           compares_narrow;
          (* Where [x < 3] or [3 < x] fails: of signed integers, greater or
             equal; of unsigned ones, higher or same; of floats, not less, a NaN
             included. Where a float is not at most 3: higher, a NaN included. *)

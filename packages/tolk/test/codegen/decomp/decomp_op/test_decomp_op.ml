@@ -1574,6 +1574,14 @@ let uncompiled =
     [
       cases "a result keeps the lanes of what it rewrites" ~id:fst beside_lanes
         keeps_its_lanes;
+      test "the lane of a vector of one is the operation of the scalars"
+        (fun () ->
+          let x = v "x" (-50) 50 and y = v "y" (-50) 50 in
+          let sum = Ops.alu (Shape.stack [ x ]) Add [ Shape.stack [ y ] ] in
+          let lane = Ops.index sum [ Ops.int 0 ] in
+          equal (option Uops.uop)
+            (Some (Ops.alu x Add [ y ]))
+            (Ops.Pattern_matcher.rewrite Decomp_op.uncompiled_patterns () lane));
     ]
 
 let () =

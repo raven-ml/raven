@@ -696,7 +696,10 @@ let on_lanes x =
   else None
 
 (* The lane [k] of the operation [x] on vectors of one lane, as that of its
-   operands' lanes: no instruction of scalars reads a vector. *)
+   operands' lanes: no instruction of scalars reads a vector, and what cancels
+   in scalars folds. On arm64 and riscv64 a register holds two int64, so of
+   three one is left over, a vector of one lane; the kernels tested on x86-64
+   leave none. *)
 let lone_lane x k =
   let lane s =
     if shape s = [] then s else if is Op.Stack s then nth s 0 else index s [ k ]
