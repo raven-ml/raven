@@ -15,7 +15,7 @@ let compile arch =
     Option.fold r.registers ~none:0 ~some:(fun (f : Renderer.registers) ->
         8 * f.bytes)
   in
-  let r = Renderer.with_isa (Allocation.checked (Option.get r.isa)) r in
+  let r = Checked.renderer r in
   fun k ->
     let prg = Selection_kernels.compile r k in
     Lane_state.check ~vector_bits prg;

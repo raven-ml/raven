@@ -1,0 +1,39 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Tolk
+
+(* Whether an instruction has one of these mnemonics. *)
+let is_one_of mnemonics u =
+  let is_one code =
+    List.mem (List.hd (String.split_on_char ' ' code)) mnemonics
+  in
+  Option.fold (Isa.code u) ~none:false ~some:is_one
+
+(* A shift by a register with an [x], a move and a conditional one set none.
+   What a call leaves in them is the function's to say. *)
+let x86_flags =
+  let sums = [ "add"; "sub"; "neg"; "imul"; "div"; "idiv" ] in
+  let bits = [ "and"; "or"; "xor"; "shl"; "shr"; "sar" ] in
+  let compares = [ "cmp"; "test"; "vucomiss"; "vucomisd" ] in
+  is_one_of (("call" :: sums) @ bits @ compares)
+
+let arm64_flags = is_one_of [ "cmp"; "fcmp" ]
+let none = Fun.const false
+
+(* The instructions that set flags, and those that all threads run together. *)
+let renderer (r : Renderer.t) =
+  let sets_flags, together =
+    match r.name with
+    | "X86" -> (x86_flags, none)
+    | "ARM64" -> (arm64_flags, none)
+    (* It has no flags. *)
+    | "RISCV64" -> (none, none)
+    | name -> invalid_arg ("what sets the flags of " ^ name ^ " is not stated")
+  in
+  match r.isa with
+  | Some isa ->
+      Renderer.with_isa (Allocation.checked ~together ~sets_flags isa) r
+  | None -> invalid_arg (r.name ^ " has no instruction set")

@@ -9,9 +9,7 @@ let target arch =
   { Helpers.Target.empty with device = "CPU"; renderer = "ARM64"; arch }
 
 let compile arch =
-  let r = Arm64.renderer (target arch) in
-  let r = Renderer.with_isa (Allocation.checked (Option.get r.isa)) r in
-  Selection_kernels.compile r
+  Selection_kernels.compile (Checked.renderer (Arm64.renderer (target arch)))
 
 (* A processor with instructions for halves has rows the others lack. *)
 let halves = "arm64,generic,fp16"

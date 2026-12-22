@@ -156,7 +156,9 @@ let with_parts lines =
 let kernel ~params general lines =
   let frame, isa = isa general in
   let lines = with_parts (lines (isa.choices rz)) in
-  let _, lines = Allocation.allocate isa lines in
+  (* Its comparisons write predicates, and no line sets a flag. *)
+  let sets_flags = Fun.const false in
+  let _, lines = Allocation.allocate ~sets_flags isa lines in
   let lines = listing lines in
   { params; stack = !frame; shared = 0; lines }
 

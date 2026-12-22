@@ -386,7 +386,9 @@ let placed =
 (* What they write *)
 
 let machine = { Toy.general = 18; vector = 4 }
-let toy = Toy.renderer ~wrap:Allocation.checked machine
+
+let toy =
+  Toy.renderer ~wrap:(Allocation.checked ~sets_flags:Toy.sets_flags) machine
 
 let writes (name, k, define) =
   let lines = lazy (Ops.src (Ops.nth (Codegen.linearize k toy) 1)) in

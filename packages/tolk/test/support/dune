@@ -17,6 +17,7 @@
   units
   toy
   allocation
+  checked
   encodings
   lane_state
   selection_kernels

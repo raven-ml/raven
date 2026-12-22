@@ -53,7 +53,8 @@ let move u =
   | Some "spill", [ r; s ] -> [ Spill (slot s, Isa.rdef r) ]
   | _ -> []
 
-let check = Allocation.check (Toy.isa (machine 4)) ~move
+let check =
+  Allocation.check ~sets_flags:Toy.sets_flags (Toy.isa (machine 4)) ~move
 
 let broken ~sub before after =
   raises_match
@@ -113,7 +114,7 @@ let branch ~meets before after =
   in
   (lines, x, x')
 
-let on_eight = Allocation.check (Toy.isa eight) ~move
+let on_eight = Allocation.check ~sets_flags:Toy.sets_flags (Toy.isa eight) ~move
 let fill k r = (Toy.isa eight).fill k (Isa.reg r)
 let spill k r = (Toy.isa eight).spill k (Isa.reg r)
 
@@ -184,11 +185,13 @@ let () =
              let move u =
                if u == sum then [ form b filled 1; form filled b 0 ] else move u
              in
-             Allocation.check isa ~move before after;
+             Allocation.check ~sets_flags:Toy.sets_flags isa ~move before after;
              let wrong u = if u == sum then [ form a filled 1 ] else move u in
              raises_match
                (function Allocation.Broken _ -> true | _ -> false)
-               (fun () -> Allocation.check isa ~move:wrong before after));
+               (fun () ->
+                 Allocation.check ~sets_flags:Toy.sets_flags isa ~move:wrong
+                   before after));
          test "a run over its first operand is found over another" (fun () ->
              let lines ~a ~b ~r =
                let a = set a 3 and b = set b 4 in
@@ -254,7 +257,8 @@ let () =
                let before, x, x' = branch ~meets (name 0) (name 0) in
                let after, _, _ = branch ~meets (Isa.reg 1) (Isa.reg 1) in
                let together = ( == ) (line x x') in
-               Allocation.check ~together (Toy.isa eight) ~move before after
+               Allocation.check ~together ~sets_flags:Toy.sets_flags
+                 (Toy.isa eight) ~move before after
              in
              check ~meets:true (fun x _ -> x);
              check ~meets:false (fun _ x' -> x');
@@ -274,4 +278,49 @@ let () =
              let other = Ops.ins ~dtype:Void (i32 0) "nop" [] in
              let insert = insert other (is_named "sel") in
              broken ~sub:"flags" (insert before) (insert after));
+         test "a store listed in its place and as a compare is found" (fun () ->
+             let lines x ~times =
+               let stored = store x in
+               let last = Ops.ins ~dtype:Void x "use" [ stored ] in
+               (x :: List.init times (Fun.const stored)) @ [ last ]
+             in
+             let check times =
+               on_eight
+                 (lines (set (name 0) 3) ~times)
+                 (lines (set (Isa.reg 0) 3) ~times)
+             in
+             check 1;
+             raises_match
+               (function
+                 | Allocation.Broken s ->
+                     contains ~sub:"in its place and as a compare" s;
+                     true
+                 | _ -> false)
+               (fun () -> check 2));
+         test "a constant that sets flags before their reader is found"
+           (fun () ->
+             let k = set (name 0) 3 and x = set (name 1) 4 in
+             let lines ~filled r x =
+               let flags = Ops.ins ~dtype:Void x "cmp" [ x ] in
+               let k = if filled then set (Isa.reg 0) 3 else k in
+               let read = Ops.ins ~regs:[ r ] x "sel" [ k; flags ] in
+               [ x; flags ]
+               @ (if filled then [ k ] else [])
+               @ [ read; store read ]
+             in
+             let before = k :: lines ~filled:false (name 2) x in
+             let after =
+               Ops.v Op.Noop
+               :: lines ~filled:true (Isa.reg 2) (set (Isa.reg 1) 4)
+             in
+             on_eight before after;
+             raises_match
+               (function
+                 | Allocation.Broken s ->
+                     contains ~sub:"sets flags" s;
+                     true
+                 | _ -> false)
+               (fun () ->
+                 Allocation.check ~sets_flags:(is_named "imm") (Toy.isa eight)
+                   ~move before after));
        ])

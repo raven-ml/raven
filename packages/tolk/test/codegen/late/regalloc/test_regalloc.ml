@@ -373,7 +373,9 @@ let reads_slot u =
 
 (* Allocates the list, checked, and runs it before and after. *)
 let allocated machine lines =
-  let before, after = Allocation.allocate (Toy.isa machine) lines in
+  let before, after =
+    Allocation.allocate ~sets_flags:Toy.sets_flags (Toy.isa machine) lines
+  in
   equal (list store) (Toy.run before) (Toy.run after);
   after
 
@@ -477,7 +479,10 @@ let pressure isa lines =
 let fits =
   prop "a list whose registers fit the files spills none" ~count:400 free_nests
     (fun nest ->
-      let before, _ = Allocation.allocate (Toy.isa many) (list_of many nest) in
+      let before, _ =
+        Allocation.allocate ~sets_flags:Toy.sets_flags (Toy.isa many)
+          (list_of many nest)
+      in
       let machine = pressure (Toy.isa many) before in
       assume (machine.general <= 30 && machine.vector <= 32);
       cover ~share:0.1 "more values than a file of 4" (machine.general > 4);
@@ -670,7 +675,9 @@ let store_of x = Ops.ins ~dtype:Void output "st" [ x ]
 
 (* Every value that [lines], after the output, stores, allocated by [isa]. *)
 let all_stored ?(isa = Toy.isa few) lines =
-  let before, after = Allocation.allocate isa (output :: lines) in
+  let before, after =
+    Allocation.allocate ~sets_flags:Toy.sets_flags isa (output :: lines)
+  in
   equal (list store) (Toy.run before) (Toy.run after);
   last_stored (List.length (Toy.run after)) after
 
@@ -693,7 +700,7 @@ let two_of_a_run () =
   let both = [ Isa.part run 3; Isa.part run 1 ] in
   let sum = Ops.ins ~regs:both x "ADD" [ i32 2 ] in
   let _, after =
-    Allocation.allocate
+    Allocation.allocate ~sets_flags:Toy.sets_flags
       (Toy.isa { few with general = 12 })
       [ kept; output; x; sum; store_of sum; store_of kept ]
   in
@@ -703,7 +710,7 @@ let two_of_a_run () =
 let own_run () =
   let r = Isa.reg ~units:2 2 in
   let before, after =
-    Allocation.allocate (Toy.isa few)
+    Allocation.allocate ~sets_flags:Toy.sets_flags (Toy.isa few)
       [
         r; output; store_of (Isa.part r 1); store_of (Isa.part r 0); store_of r;
       ]
@@ -832,7 +839,9 @@ let filled_before_loop () =
     @ List.map store_of others
     @ Toy.counted machine ~id:(-8) 2 trip
   in
-  let _, after = Allocation.allocate (Toy.isa machine) lines in
+  let _, after =
+    Allocation.allocate ~sets_flags:Toy.sets_flags (Toy.isa machine) lines
+  in
   let index p = Option.get (List.find_index p after) in
   let start = index Isa.is_label
   and last = index (fun u -> Isa.code u = Some "jne") in
@@ -922,6 +931,17 @@ let made_in_two_files () =
          else None)
        after)
 
+(* A line that reads a register of no file alone, which another line writes
+   before the value is read, beside more values than registers. *)
+let reads_what_changes () =
+  let changes = Isa.reg 63 in
+  let set n = Ops.ins ~regs:[ changes ] (i32 n) "imm" [] in
+  let first = set 3 and second = set 9 in
+  let x = Ops.ins ~regs:[ vreg (-1) ] changes "ADD" [ i32 0 ] in
+  let others = List.init 4 (fun k -> made (-2 - k) (20 + k)) in
+  equal (list int) [ 3; 20; 21; 22; 23 ]
+    (stored ([ first; x; second ] @ others) (x :: others))
+
 (* A register that holds [5], and [7] once a branch taken where [x] is not zero
    has written it, beside another result that takes its register. *)
 let written_in_branch x =
@@ -997,6 +1017,8 @@ let units_of_runs =
       test "a register its file holds in part alone is refused" no_whole_choice;
       test "an instruction of constants that writes two files is written once"
         made_in_two_files;
+      test "a line that reads a register that changes is run once"
+        reads_what_changes;
       test "a run that moves for one unit takes the others along" run_moves;
       test "a value a loop reads is filled before it" filled_before_loop;
       test "a predicate kept in an integer's register is a copy of the list's"
@@ -1399,9 +1421,11 @@ let runs_compute_the_same name machine ?(isa = Toy.isa machine) files =
       if is_late then
         raises_match
           (Exn.invalid_arg ~sub:"writes a register before a jump out of a loop")
-          (fun () -> Allocation.allocate isa lines)
+          (fun () -> Allocation.allocate ~sets_flags:Toy.sets_flags isa lines)
       else
-        let before, after = Allocation.allocate isa lines in
+        let before, after =
+          Allocation.allocate ~sets_flags:Toy.sets_flags isa lines
+        in
         equal (list store) (Toy.run before) (Toy.run after);
         cover "a run of three or four"
           (has (function Join is -> List.length is >= 3 | _ -> false));

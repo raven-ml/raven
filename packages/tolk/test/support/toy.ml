@@ -474,12 +474,22 @@ let rec compute st u name srcs =
       | Ok op -> each (alu op dtype)
       | Error _ -> wrong "no instruction is named %s" name)
 
-let keeps_flags u =
-  Isa.is_copy u || Isa.is_label u
-  || List.mem (name u)
-       [
-         "imm"; "arg"; "lea"; "mov"; "fill"; "spill"; "jge"; "jne"; "jz"; "jmp";
-       ]
+let sets_flags u =
+  not
+    (Isa.is_copy u || Isa.is_label u
+    || List.mem (name u)
+         [
+           "imm";
+           "arg";
+           "lea";
+           "mov";
+           "fill";
+           "spill";
+           "jge";
+           "jne";
+           "jz";
+           "jmp";
+         ])
 
 (* Runs the instruction [u], and is the label it jumps to, if it does. *)
 let step st ~allocated u =
@@ -489,7 +499,7 @@ let step st ~allocated u =
     | Some c when c == flags_of u -> ()
     | _ -> wrong "%s reads the flags of another instruction" (name u)
     end;
-  if not (keeps_flags u) then st.flags <- None;
+  if sets_flags u then st.flags <- None;
   let value s = if Ops.dtype s = Void then [||] else read st s in
   let values u = List.map value (Ops.src_without_body u) in
   match name u with

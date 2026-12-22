@@ -165,6 +165,10 @@ val is_label : Ops.t -> bool
     - an instruction that returns one value and reads constants alone, or
       registers that no line writes, sets no flag and returns the same value
       wherever in the list it runs;
+    - a physical register that a line reads is a result of each line that writes
+      it, one of no {{!type-file}file} too, such as the mask of the threads that
+      run. A value read from one that changes is then computed on its line
+      alone;
     - a physical register on a line of its own, such as an argument's, holds its
       value from the start, so no line before may write it. One that no line
       writes, such as a stack pointer, is no virtual register's choice. One of

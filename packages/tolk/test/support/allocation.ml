@@ -263,6 +263,28 @@ let compare_of u =
       Some c
   | _ -> None
 
+(* A last operand of no type is a compare, listed before each of its readers and
+   nowhere else. A store there that is also listed where it stands runs
+   twice. *)
+let check_compares lines =
+  let compares = Tbl.create 16 in
+  let rec check i = function
+    | u :: rest ->
+        let is_read =
+          match rest with
+          | next :: _ -> Option.equal ( == ) (compare_of next) (Some u)
+          | [] -> false
+        in
+        if is_call u then begin
+          if Tbl.find_opt compares u = Some (not is_read) then
+            broken "line %d is listed in its place and as a compare" i;
+          Tbl.replace compares u is_read
+        end;
+        check (i + 1) rest
+    | [] -> ()
+  in
+  check 0 lines
+
 (* A register's number in messages. *)
 let name r =
   if Ops.is Op.Param r || Ops.is Op.Buffer r then slot r else Ops.hash r
@@ -362,7 +384,9 @@ let computed ~constants written units lines =
   settle ();
   held
 
-let check ?(together = Fun.const false) (isa : Isa.t) ~move before after =
+let check ?(together = Fun.const false) ~sets_flags (isa : Isa.t) ~move before
+    after =
+  check_compares before;
   let units = Units.of_list isa before in
   let written = once (written_units isa units) in
   let given = Tbl.create 32 in
@@ -866,9 +890,12 @@ let check ?(together = Fun.const false) (isa : Isa.t) ~move before after =
   in
   ignore (trip ~judge:true Places.empty blocks);
 
-  (* Only fills and copies stand between a compare and its reader. *)
+  (* Only fills and copies that set no flag stand between a compare and its
+     reader. *)
   let rec check_flags ~of_ = function
     | u :: _ when u == of_ -> ()
+    | u :: _ when sets_flags u ->
+        broken "a line sets flags between a compare and its reader"
     | u :: above when Isa.is_copy u || Ops.is Op.Noop u || move u <> [] ->
         check_flags ~of_ above
     | _ -> broken "a line reads the flags of a compare that is not before it"
@@ -895,7 +922,7 @@ let current =
 
 let any = Ops.Upat.v ~op:Op.Set.all ~name:"u" ()
 
-let checked ?together (isa : Isa.t) =
+let checked ?together ~sets_flags (isa : Isa.t) =
   let ready ctx m =
     let l = Domain.DLS.get current and u = m "u" in
     if not (Option.fold l.ctx ~none:false ~some:(( == ) ctx)) then begin
@@ -916,7 +943,8 @@ let checked ?together (isa : Isa.t) =
   in
   let check_then_insert ctx lines =
     let l = Domain.DLS.get current in
-    check ?together isa ~move:(Tbl.listed l.moves) (List.rev l.ready) lines;
+    check ?together ~sets_flags isa ~move:(Tbl.listed l.moves)
+      (List.rev l.ready) lines;
     isa.insert_linearized ctx lines
   in
   {
@@ -941,6 +969,7 @@ let checked ?together (isa : Isa.t) =
     insert_linearized = check_then_insert;
   }
 
-let allocate isa lines =
-  let finished = Codegen.allocate_registers ~threads:1 (checked isa) lines in
+let allocate ~sets_flags isa lines =
+  let isa = checked ~sets_flags isa in
+  let finished = Codegen.allocate_registers ~threads:1 isa lines in
   (List.rev (Domain.DLS.get current).ready, finished)

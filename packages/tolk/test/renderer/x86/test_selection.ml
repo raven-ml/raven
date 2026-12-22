@@ -8,10 +8,7 @@ open Selection_kernels
 let target arch =
   { Helpers.Target.empty with device = "CPU"; renderer = "X86"; arch }
 
-let renderer =
-  let r = X86.renderer (target "x86_64,x86-64-v3") in
-  Renderer.with_isa (Allocation.checked (Option.get r.isa)) r
-
+let renderer = Checked.renderer (X86.renderer (target "x86_64,x86-64-v3"))
 let compile = Selection_kernels.compile renderer
 
 (* An element alone, and the lanes of each length of vector by each type, select

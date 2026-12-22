@@ -1,0 +1,18 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** Renderers whose kernels are checked.
+
+    {!Allocation} knows no instruction set. What it asks of each is here, for
+    every suite that compiles with it. *)
+
+open Tolk
+
+val renderer : Renderer.t -> Renderer.t
+(** [renderer r] is [r], each of whose kernels is checked once its registers are
+    allocated ({!Allocation.checked}).
+
+    Raises [Invalid_argument] if [r] has no instruction set, or one that this
+    module says nothing of. *)

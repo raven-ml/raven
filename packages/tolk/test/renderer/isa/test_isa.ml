@@ -273,7 +273,9 @@ let ready =
    Each runs in the toy instruction set and writes what it computes. *)
 
 let machine = { Toy.general = 18; vector = 4 }
-let toy = Toy.renderer ~wrap:Allocation.checked machine
+
+let toy =
+  Toy.renderer ~wrap:(Allocation.checked ~sets_flags:Toy.sets_flags) machine
 
 (* The last value stored at each element. *)
 let left (trace : Toy.store list) =

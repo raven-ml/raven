@@ -197,7 +197,7 @@ let instructions () =
   let on = [ Setting.B (Setting.machine_code, true) ] in
   match Setting.context on (fun () -> Tolk_engine.renderer Rig.host) with
   | exception Renderer.Uncomputable reason -> Windtrap.skip ~reason ()
-  | r -> Renderer.with_isa (Allocation.checked (Option.get r.isa)) r
+  | r -> Checked.renderer r
 
 let on ?vars d prg buffers =
   let info =

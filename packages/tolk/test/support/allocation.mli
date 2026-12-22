@@ -10,8 +10,9 @@
       register whose own line comes later.
     - {b Threads.} No line that all threads run together is in a loop that some
       may leave while others run it, nor in a branch that some may skip.
-    - {b Flags.} Only copies and fills stand between a compare and the line that
-      reads its flags.
+    - {b Flags.} Only copies and fills that set no flag stand between a compare
+      and the line that reads its flags. A compare is listed before its readers
+      alone, and no other line is listed as one.
     - {b Evictions.} A value still to be read leaves its register, for a
       definition or a fill, only where each register that could be taken holds
       one too, in one of its units if it has several. Fills that end a loop put
@@ -23,17 +24,20 @@ exception Broken of string
 (** Raised on a list that breaks one of these, naming the line, counted from [0]
     in the list before allocation. *)
 
-val checked : ?together:(Ops.t -> bool) -> Isa.t -> Isa.t
-(** [checked ~together isa] is [isa], whose lists are each checked once
-    allocated. Give it to a renderer to check each kernel a suite compiles. A
-    kernel's list is checked on the domain that compiles it, which raises
+val checked :
+  ?together:(Ops.t -> bool) -> sets_flags:(Ops.t -> bool) -> Isa.t -> Isa.t
+(** [checked ~together ~sets_flags isa] is [isa], whose lists are each checked
+    once allocated. Give it to a renderer to check each kernel a suite compiles.
+    A kernel's list is checked on the domain that compiles it, which raises
     {!Broken}. [together] holds for the instructions that all threads run
-    together, and defaults to none. *)
+    together, and defaults to none. [sets_flags] holds for those that change the
+    flags a compare sets. *)
 
-val allocate : Isa.t -> Ops.t list -> Ops.t list * Ops.t list
-(** [allocate isa lines] takes [lines], selected instructions, through the steps
-    of {!Tolk.Codegen.linearize}, checked. It is the list ready for allocation,
-    and the finished one. *)
+val allocate :
+  sets_flags:(Ops.t -> bool) -> Isa.t -> Ops.t list -> Ops.t list * Ops.t list
+(** [allocate ~sets_flags isa lines] takes [lines], selected instructions,
+    through the steps of {!Tolk.Codegen.linearize}, checked. It is the list
+    ready for allocation, and the finished one. *)
 
 (** {1:check Checking a list} *)
 
@@ -53,16 +57,17 @@ type move =
 
 val check :
   ?together:(Ops.t -> bool) ->
+  sets_flags:(Ops.t -> bool) ->
   Isa.t ->
   move:(Ops.t -> move list) ->
   Ops.t list ->
   Ops.t list ->
   unit
-(** [check ~together isa ~move before after] checks the allocated list [after]
-    of [before], whose spills, fills from slots and operands read from memory
-    [move] names. Of the instructions that one reading memory may be, it is the
-    one whose registers hold what is read. An instruction of constants that
-    alone writes its register runs where its value is read instead of on its
-    line. [together] is as for {!checked}.
+(** [check ~together ~sets_flags isa ~move before after] checks the allocated
+    list [after] of [before], whose spills, fills from slots and operands read
+    from memory [move] names. Of the instructions that one reading memory may
+    be, it is the one whose registers hold what is read. An instruction of
+    constants that alone writes its register runs where its value is read
+    instead of on its line. [together] and [sets_flags] are as for {!checked}.
 
     Raises {!Broken} if a check fails. *)

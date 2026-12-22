@@ -33,6 +33,10 @@ val isa : machine -> Isa.t
 (** [isa m] is the instruction set on the machine [m]. It selects the integer
     and float arithmetic of kernels, and encodes nothing. *)
 
+val sets_flags : Ops.t -> bool
+(** [sets_flags u] is [true] iff the instruction [u] sets or clears the flags.
+*)
+
 val aligned : int -> Ops.t list -> Ops.t list
 (** [aligned n units] is the runs of [n] of [units], in order. *)
 
