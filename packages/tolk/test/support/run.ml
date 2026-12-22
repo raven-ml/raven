@@ -63,78 +63,52 @@ let stored = function
 
 (* Elements as their bytes, little-endian *)
 
-let unsigned dt =
-  match Dtype.itemsize dt with
-  | 1 -> Dtype.Uint8
-  | 2 -> Dtype.Uint16
-  | 4 -> Dtype.Uint32
-  | 8 -> Dtype.Uint64
-  | n -> invalid_arg (Printf.sprintf "no host element of %d bytes" n)
-
 let bits dt (v : Dtype.value) =
   match (dt, v) with
   | Dtype.Bool, `Bool b -> Bigint.of_int (Bool.to_int b)
-  | _ -> (
-      match Dtype.bitcast dt (unsigned dt) v with
-      | `Int z -> z
-      | _ -> invalid_arg "an element's bits are no integer")
-
-let of_bits dt z : Dtype.value =
-  match dt with
-  | Dtype.Bool -> `Bool (not (Bigint.equal z Bigint.zero))
-  | _ -> Dtype.bitcast (unsigned dt) dt (`Int z)
+  | _ -> Dtype.to_bits dt v
 
 let encode dt values =
   let size = Dtype.itemsize dt in
-  let bytes =
-    Bigarray.Array1.create Bigarray.char Bigarray.c_layout
-      (max 1 (Array.length values * size))
+  let bytes = Bytes.make (max 1 (Array.length values * size)) '\000' in
+  let set at z =
+    match size with
+    | 1 -> Bytes.set_uint8 bytes at (Bigint.to_int z)
+    | 2 -> Bytes.set_uint16_le bytes at (Bigint.to_int z)
+    | 4 -> Bytes.set_int32_le bytes at (Int32.of_int (Bigint.to_int z))
+    | _ ->
+        Bytes.set_int64_le bytes at
+          (Bigint.to_int64 (Bigint.signed_extract z 0 64))
   in
-  Array.iteri
-    (fun i v ->
-      let z = bits dt v in
-      for k = 0 to size - 1 do
-        let byte =
-          Bigint.to_int
-            (Bigint.logand (Bigint.shift_right z (8 * k)) (Bigint.of_int 0xff))
-        in
-        bytes.{(i * size) + k} <- Char.chr byte
-      done)
-    values;
-  bytes
+  Array.iteri (fun i v -> set (i * size) (bits dt v)) values;
+  Bytes.unsafe_to_string bytes
 
 let decode dt n bytes =
   let size = Dtype.itemsize dt in
-  Array.init n (fun i ->
-      let z = ref Bigint.zero in
-      for k = size - 1 downto 0 do
-        z :=
-          Bigint.logor (Bigint.shift_left !z 8)
-            (Bigint.of_int (Char.code bytes.{(i * size) + k}))
-      done;
-      of_bits dt !z)
+  let get at =
+    match size with
+    | 1 -> Bigint.of_int (Bytes.get_uint8 bytes at)
+    | 2 -> Bigint.of_int (Bytes.get_uint16_le bytes at)
+    | 4 -> Bigint.of_int (Int32.to_int (Bytes.get_int32_le bytes at))
+    | _ -> Bigint.of_int64 (Bytes.get_int64_le bytes at)
+  in
+  Array.init n (fun i -> Dtype.of_bits dt (get (i * size)))
 
 (* Buffers of values *)
 
 let filled b bytes =
-  let n = Bigarray.Array1.dim bytes in
-  Rig.Buffer.blit_from_string
-    (String.init n (Bigarray.Array1.get bytes))
-    0 b 0 n;
+  Rig.Buffer.blit_from_string bytes 0 b 0 (String.length bytes);
   b
 
 let buffer d dt values =
   let bytes = encode dt values in
-  filled (Rig.Buffer.create d (Bigarray.Array1.dim bytes)) bytes
+  filled (Rig.Buffer.create d (String.length bytes)) bytes
 
 let values dt b =
   let n = Rig.Buffer.length b in
   let bytes = Bytes.create n in
   Rig.Buffer.blit_to_bytes b 0 bytes 0 n;
-  let a =
-    Bigarray.Array1.init Bigarray.char Bigarray.c_layout n (Bytes.get bytes)
-  in
-  decode dt (n / Dtype.itemsize dt) a
+  decode dt (n / Dtype.itemsize dt) bytes
 
 (* A buffer of [n] bytes of [d] that starts [phase] bytes past 64. The kernels
    these tests run, recorded from tinygrad, access vectors up to that width,
@@ -153,7 +127,7 @@ let storage d (p : Ops.param_arg) ~size:n values =
       (Printf.sprintf "slot %d holds %d elements, not %d" p.slot n
          (Array.length values));
   let bytes = encode p.dtype values in
-  filled (aligned ~phase:p.phase d (Bigarray.Array1.dim bytes)) bytes
+  filled (aligned ~phase:p.phase d (String.length bytes)) bytes
 
 let contents (p : Ops.param_arg) ~size b = Array.sub (values p.dtype b) 0 size
 
