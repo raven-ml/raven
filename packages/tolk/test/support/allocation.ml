@@ -523,7 +523,9 @@ let check (isa : Isa.t) ~move before after =
   (* Placing [placed], registers of one run and the units they are given, evicts
      a value only where each place that the run could take holds one too. Where
      it was in registers and stays there it could take no other, nor one that
-     has a unit in [shut]. *)
+     has a unit in [shut]. It stays too where a unit of another run as long is
+     there: an instruction written over its first operand can make the two
+     one. *)
   let judge_eviction i what (choices, run) placed ~live ~held ~shut =
     let first (n, p) = slot p - List.assoc n run in
     let holds_value p =
@@ -544,17 +546,24 @@ let check (isa : Isa.t) ~move before after =
       | None -> false
     in
     let is_held p = holds_value p || holds_made p || holds_stored p in
-    let stays =
-      let is_there (n, _) =
+    let stays () =
+      let start = first (List.hd placed) in
+      let length (choices, _) = List.length (List.hd choices) in
+      let is_there n =
         match Hashtbl.find_opt homes n with
-        | Some p -> Ints.mem n live && first (n, p) = first (List.hd placed)
         | None -> false
+        | Some p when List.mem_assoc n run -> first (n, p) = start
+        | Some p ->
+            let choices', run' = Hashtbl.find runs n in
+            length (choices', run') = length (choices, run)
+            && slot p - List.assoc n run' = start
+            && not (List.exists (fun (_, p') -> p' == p) placed)
       in
-      List.exists is_there run
+      Ints.exists is_there live
     in
     let is_free = List.for_all (fun p -> not (is_held p || List.memq p shut)) in
     match List.find_opt (fun (_, p) -> holds_value p) placed with
-    | Some (_, p) when not stays -> (
+    | Some (_, p) when not (stays ()) -> (
         match List.find_opt is_free choices with
         | Some c ->
             broken "line %d: a %s evicts what register %d holds, and %d is free"

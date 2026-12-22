@@ -1352,9 +1352,20 @@ let filled_between_jumps =
   let loop = Run_loop (0, first @ [ Sub_runs (0, 0) ]) in
   (0, [ Run_loop (0, [ Store_own 0; Single (7, true); loop ]) ])
 
+(* A run is written in part where one that was computed over it still has a unit
+   beside, so that it stays there though another place is free. *)
+let written_beside =
+  let sum =
+    [ Sub_runs (0, 0); Single (2, true); Into (0, 1, 0); Unit (0, 4) ]
+  in
+  let body =
+    [ Join [ 0; 0; 0 ]; Branch (0, false, sum @ [ Single (1, false) ]) ]
+  in
+  (0, [ Join [ 0 ]; Run_loop (0, body) ])
+
 let runs_compute_the_same name machine ?(isa = Toy.isa machine) files =
-  prop name ~count:300 ~examples:[ filled_between_jumps ] run_nests
-    (fun (own, nest) ->
+  prop name ~count:300 ~examples:[ filled_between_jumps; written_beside ]
+    run_nests (fun (own, nest) ->
       let lines = runs_list machine files (own, nest) in
       let left = left isa lines in
       let is_late = List.exists snd left in
