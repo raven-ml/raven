@@ -26,7 +26,12 @@ let finite msg x =
 
 let finite_derivatives msg f x y =
   finite (msg ^ ", by the first") (Rune.jacrev' (fun x -> f x y) x);
-  finite (msg ^ ", by the second") (Rune.jacrev' (fun y -> f x y) y)
+  finite (msg ^ ", by the second") (Rune.jacrev' (fun y -> f x y) y);
+  let gradient f = Rune.grad' (fun x -> Nx.sum (f x)) in
+  finite
+    (msg ^ ", twice by the first")
+    (Rune.jacfwd' (gradient (fun x -> f x y)) x);
+  finite (msg ^ ", twice by the second") (Rune.jacfwd' (gradient (f x)) y)
 
 let nan_all x =
   let xs = floats x in

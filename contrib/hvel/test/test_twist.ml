@@ -52,6 +52,16 @@ let suite =
         same 1e-11
           (Motion.chain [ m; Motion.exp v; Motion.inverse m ])
           (Motion.exp (Twist.move m v)));
+    prop "a force and its torque move as a twist"
+      (Gen.quad rigid (Gen.pair place place) place place)
+      (fun (m, (p, q), f, g) ->
+        (* The force [f] at [p] and [g] at [q]. *)
+        let sum p f q g =
+          tensor (list (f +: g) @ list (cross p f +: cross q g))
+        in
+        same 1e-12
+          (sum (apply m p) (turn m f) (apply m q) (turn m g))
+          (Twist.move (motion m) (sum p f q g)));
   ]
 
 let () = exit (run "hvel twist" [ group "twists" suite ])

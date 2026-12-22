@@ -111,6 +111,15 @@ let distances =
         check 1e-15
           [| 0.; 0.; 1.; 0.; 0.; -1.; 0.; 0.; 1. |]
           (Rune.jacrev' (Sphere.signed_distance scene) x));
+    test "a negative multiple exchanges inside and outside" (fun () ->
+        let s = sphere (1., 0., 0.) 2. in
+        let x = tensor [ 6.; 0.; 0. ] and t = sphere (0., 1., 0.) 1. in
+        let opposite = Nx.mul_s s (-3.) in
+        check 1e-15 [| -3. |] (Sphere.signed_distance opposite x);
+        same 1e-14
+          (Nx.mul_s (Sphere.inner_product s t) (-3.))
+          (Sphere.inner_product opposite t);
+        same 0. (Sphere.radius s) (Sphere.radius opposite));
     test "a point measured from itself" (fun () ->
         let p = tensor [ 0.1; 0.2; 0.3 ] in
         let s = Sphere.of_point p in

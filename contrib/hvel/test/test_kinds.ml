@@ -471,6 +471,16 @@ let transformations =
         check 1e-11
           [| forward /. scale |]
           (Nx.div_s (Nx.sum (Nx.mul g v)) scale));
+    each "the second derivative is the limit of differences" (fun op ->
+        let x = some op in
+        let v = Nx.sin (Nx.mul_s (Nx.add_s x 1.) 7.) in
+        let first x = snd (Rune.jvp' (flat op) x v) in
+        let at h = first (Nx.add x (Nx.mul_s v h)) in
+        let h = 1e-5 in
+        let d = Nx.div_s (Nx.sub (at h) (at (-.h))) (2. *. h) in
+        let scale = Nx.item [] (Nx.max (Nx.abs d)) +. 1. in
+        same 1e-6 (Nx.div_s d scale)
+          (Nx.div_s (snd (Rune.jvp' first x v)) scale));
     each "vmap is the batch" (fun op ->
         let x = some op in
         same 1e-13 (flat op x) (Rune.vmap' (flat op) x));
@@ -496,6 +506,28 @@ let transformations =
         let y = pack op.results (apply op args) in
         let args = List.map (fun x -> Nx.donate (Nx.copy x)) args in
         same 0. y (pack op.results (apply op args)));
+  ]
+
+(* Meetings *)
+
+let meetings =
+  let meetings = List.filter (fun op -> List.mem Hit op.results) ops in
+  [
+    cases "a NaN counts as a hit and stays in the result"
+      ~id:(fun op -> op.name)
+      meetings
+      (fun op ->
+        let args = arguments op [||] in
+        List.iteri
+          (fun i _ ->
+            let nan x = Nx.full_like x Float.nan in
+            let args = List.mapi (fun j x -> if i = j then nan x else x) args in
+            match List.rev (apply op args) with
+            | hit :: results ->
+                check ~msg:"hit" 0. [| 1. |] hit;
+                List.iter nan_all results
+            | [] -> fail "no result")
+          args);
   ]
 
 (* Devices *)
@@ -660,6 +692,7 @@ let () =
        [
          group "shapes" shapes;
          group "transformations" transformations;
+         group "meetings" meetings;
          group "devices" devices;
          group "laws" laws;
          group "move" exact;

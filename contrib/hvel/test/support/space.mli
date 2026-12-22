@@ -34,7 +34,7 @@ val finite_derivatives :
   ('v, 's, 'd) Nx.t ->
   unit
 (** [finite_derivatives msg f x y] asserts that the Jacobians of [f x y] by [x]
-    and by [y] are {!finite}. *)
+    and by [y] are {!finite}, and so are the second derivatives of its sum. *)
 
 val is_hit : ?msg:string -> bool -> 'd Nx.bool_t -> unit
 (** [is_hit expected hit] asserts the one truth value of a meeting. *)

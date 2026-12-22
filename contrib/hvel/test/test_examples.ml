@@ -20,14 +20,22 @@ let tool_pose world_of_base base_of_arm arm_of_tool step =
   let stepped_in_world = Motion.chain [ step; world_of_tool ] in
   (stepped_in_tool, stepped_in_world)
 
+(* The first point of a ball that a ray from [start] meets. From inside the ball
+   it is the point where the ray leaves. *)
+let ray_meets ~start ~direction ball =
+  let ray = Line.make ~point:start ~direction in
+  let ~enter, ~leave, ~hit = Line.meet_sphere ray ball in
+  let ahead p = Nx.greater_s (Nx.vecdot (Nx.sub p start) direction) 0. in
+  let outside = Nx.unsqueeze ~axes:[ -1 ] (ahead enter) in
+  ( ~point:(Nx.where outside enter leave),
+    ~hit:(Nx.logical_and hit (ahead leave)) )
+
 let mean_height a b ~center ~radius =
   let ball = Sphere.make ~center ~radius in
-  let ~enter, ~hit, .. = Line.meet_sphere (Line.through a b) ball in
-  let ahead = Nx.greater_s (Nx.vecdot (Nx.sub enter a) (Nx.sub b a)) 0. in
-  let enters = Nx.logical_and hit ahead in
-  let z = Nx.slice [ Nx.A; Nx.I 2 ] enter in
-  let count = Nx.sum (Nx.cast Nx.float32 enters) in
-  Nx.div (Nx.sum (Nx.where enters z (Nx.zeros_like z))) (Nx.maximum_s count 1.)
+  let ~point, ~hit = ray_meets ~start:a ~direction:(Nx.sub b a) ball in
+  let z = Nx.slice [ Nx.A; Nx.I 2 ] point in
+  let count = Nx.sum (Nx.cast Nx.float32 hit) in
+  Nx.div (Nx.sum (Nx.where hit z (Nx.zeros_like z))) (Nx.maximum_s count 1.)
 
 let tool ~axes ~home angles =
   let joint i =
@@ -109,18 +117,15 @@ let triangulate a b =
 
 (* The first ball each ray meets, how far along the ray, and its normal. *)
 let first_hit ~eye ~pixels ~balls =
-  let rays = Line.through eye pixels in
-  let along = Nx.unsqueeze ~axes:[ 1 ] (Line.direction rays) in
-  let ~enter, ~hit, .. =
-    Line.meet_sphere (Nx.unsqueeze ~axes:[ 1 ] rays) balls
-  in
-  let t = Nx.vecdot (Nx.sub enter eye) along in
-  let hit = Nx.logical_and hit (Nx.greater_s t 0.) in
+  let along = Line.direction (Line.through eye pixels) in
+  let along = Nx.unsqueeze ~axes:[ 1 ] along in
+  let ~point, ~hit = ray_meets ~start:eye ~direction:along balls in
+  let t = Nx.vecdot (Nx.sub point eye) along in
   let t = Nx.where hit t (Nx.full_like t Float.infinity) in
   let ball = Nx.argmin ~axis:1 t in
   let center = Nx.take ~axis:0 ball (Sphere.center balls) in
   let point =
-    Nx.take_along_axis ~axis:1 (Nx.unsqueeze ~axes:[ 1; 2 ] ball) enter
+    Nx.take_along_axis ~axis:1 (Nx.unsqueeze ~axes:[ 1; 2 ] ball) point
   in
   let point = Nx.squeeze ~axes:[ 1 ] point in
   (Nx.any ~axes:[ 1 ] hit, point, Line.direction (Line.through center point))
@@ -185,22 +190,35 @@ let programs =
         in
         check 1e-6 [| 1.; 3.; 0. |] (Motion.translation in_tool);
         check 1e-6 [| 2.; 2.; 0. |] (Motion.translation in_world));
-    test "the mean height where rays enter a ball" (fun () ->
-        (* Down on its top, along x through its middle, past it, and away. *)
+    test "the mean height where rays meet a ball" (fun () ->
+        (* Down on its top at 3, along x through its middle at 1, past it, away,
+           and down from inside it to its bottom at -1. *)
         let a =
           rows
-            [ [ 0.; 0.; 9. ]; [ -9.; 0.; 1. ]; [ 5.; 0.; 9. ]; [ 0.; 0.; 9. ] ]
+            [
+              [ 0.; 0.; 9. ];
+              [ -9.; 0.; 1. ];
+              [ 5.; 0.; 9. ];
+              [ 0.; 0.; 9. ];
+              [ 0.; 0.; 2. ];
+            ]
         in
         let b =
           rows
-            [ [ 0.; 0.; 8. ]; [ -8.; 0.; 1. ]; [ 5.; 0.; 8. ]; [ 0.; 0.; 10. ] ]
+            [
+              [ 0.; 0.; 8. ];
+              [ -8.; 0.; 1. ];
+              [ 5.; 0.; 8. ];
+              [ 0.; 0.; 10. ];
+              [ 0.; 0.; 1.5 ];
+            ]
         in
         let height a b =
           mean_height a b
             ~center:(t [ 0.; 0.; 1. ])
             ~radius:(single (scalar 2.))
         in
-        check 1e-6 [| 2. |] (height a b);
+        check 1e-6 [| 1. |] (height a b);
         finite "gradient" (Rune.grad' (fun a -> height a b) a));
     test "an arm's tool" (fun () ->
         let tip angles = Motion.translation (tool ~axes ~home angles) in
@@ -332,7 +350,17 @@ let programs =
         equal (array bool) [| true; true; false |] (Nx.to_array hit);
         let met x = Nx.slice [ Nx.R (0, 2) ] x in
         check 1e-6 [| 3.; 0.; 0.; -2.; 0.; 0. |] (met point);
-        check 1e-6 [| -1.; 0.; 0.; 1.; 0.; 0. |] (met normal));
+        check 1e-6 [| -1.; 0.; 0.; 1.; 0.; 0. |] (met normal);
+        (* From inside the second ball, which hides the others. *)
+        let hit, point, normal =
+          first_hit
+            ~eye:(t [ 5.; 0.; 0. ])
+            ~pixels:(rows [ [ 6.; 0.; 0. ]; [ 4.; 0.; 0. ] ])
+            ~balls
+        in
+        equal (array bool) [| true; true |] (Nx.to_array hit);
+        check 1e-6 [| 7.; 0.; 0.; 3.; 0.; 0. |] point;
+        check 1e-6 [| 1.; 0.; 0.; -1.; 0.; 0. |] normal);
     test "a wheel on the ground" (fun () ->
         (* Its axle is along y. It rolls along x at 2 without slipping, on a
            radius of 1. *)

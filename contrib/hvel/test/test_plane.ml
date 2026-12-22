@@ -98,6 +98,12 @@ let two_planes =
         is_hit false hit;
         same 1e-14 l (Line.normalize l);
         finite_derivatives "line" line_of p q);
+    cases "the greatest sine of parallel planes is 8 epsilons, in float32"
+      ~id:string_of_float [ 7.; 8.; 9. ] (fun n ->
+        let { Nx.Dtype.epsilon; _ } = Nx.Dtype.float_format Nx.float32 in
+        let plane x = Nx.cast Nx.float32 (tensor [ x; 0.; 1.; 2. ]) in
+        let ~hit, .. = Plane.meet (plane 0.) (plane (n *. epsilon)) in
+        is_hit (n > 8.) hit);
     prop "planes of one normal miss in float32, moved or not"
       (Gen.quad rigid place direction size) (fun (m, p, n, scale) ->
         let single x = Nx.cast Nx.float32 x in

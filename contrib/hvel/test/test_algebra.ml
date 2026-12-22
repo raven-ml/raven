@@ -605,7 +605,7 @@ let line_from a b =
 
 let mirrors =
   [
-    prop "the opposite of sandwich is the image of a point, a plane and a line"
+    prop "the opposite of sandwich is the image of each kind"
       Gen.(quad directions directions places places)
       (fun (n, m, a, b) ->
         let n = vec n and m = vec m and a = vec a and b = vec b in
@@ -615,6 +615,11 @@ let mirrors =
         equal ~msg:"a point" (near 1e-12)
           (floats (A.write sphere (of_point a')))
           (floats (image sphere (of_point a)));
+        (* A minus sign less, and its inside would be out. *)
+        let ball c = Hvel.Sphere.make ~center:c ~radius:(Nx.scalar f64 2.) in
+        equal ~msg:"a sphere" (near 1e-12)
+          (floats (ball a'))
+          (floats (image sphere (A.of_sphere (ball a))));
         equal ~msg:"a line" (near 1e-12)
           (floats (line_from a' b'))
           (floats (image line (A.read line (line_from a b))));

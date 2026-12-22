@@ -183,13 +183,19 @@ let planes =
         let g = Rune.grad' (fun l -> Nx.sum (height l)) lines in
         finite "gradient" g;
         check 0. (Array.make 6 0.) (Nx.get [ 1 ] g));
-    test "a NaN counts as a hit" (fun () ->
-        let l = Nx.full_like along_z Float.nan in
-        let ~point, ~hit =
-          Line.meet_plane l (plane (0., 0., 5.) (0., 0., 1.))
+    cases "the greatest sine of a parallel line is 8 epsilons, in float32"
+      ~id:string_of_float [ 7.; 8.; 9.; -8.; -9. ] (fun n ->
+        let { Nx.Dtype.epsilon; _ } = Nx.Dtype.float_format Nx.float32 in
+        let p = tensor [ n *. epsilon; 0.; 1.; 2. ] in
+        let l = line (0., 0., 0.) (1., 0., 0.) in
+        let ~hit, .. =
+          Line.meet_plane (Nx.cast Nx.float32 l) (Nx.cast Nx.float32 p)
         in
-        is_hit true hit;
-        nan_all point);
+        is_hit (Float.abs n > 8.) hit);
+    test "a NaN that decides nothing leaves a miss" (fun () ->
+        let l = tensor [ 1.; 0.; 0.; Float.nan; 0.; 0. ] in
+        let ~hit, .. = Line.meet_plane l (plane (0., 0., 5.) (0., 0., 1.)) in
+        is_hit false hit);
   ]
 
 (* Spheres *)
