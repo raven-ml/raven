@@ -32,6 +32,7 @@ val read : 'e Partial.source -> ('e t list, 'e) result
 *)
 
 val tags : _ t -> (int * value) list
+val nbytes : _ t -> (int, string) result
 
 val window :
   'e t ->

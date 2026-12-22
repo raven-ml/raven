@@ -1058,6 +1058,11 @@ let chunk (t : header) =
   | Chunked (_, dims) -> Some dims
   | Compact _ | Contiguous _ -> None
 
+let nbytes (t : header) =
+  Fail.file (Partial.name t.file) @@ fun () ->
+  let p = Fail.file (path_to t) (fun () -> plan t) in
+  Array.fold_left ( * ) p.e.bytes p.shape
+
 (* Filters, backwards *)
 
 (* libhdf5's H5_checksum_fletcher32 (H5checksum.c): sums of the data's
@@ -1877,6 +1882,7 @@ let attribute { header = t; source } name =
 
 let shape t = Fail.result (fun () -> shape t.header)
 let chunk t = Fail.result (fun () -> chunk t.header)
+let nbytes t = Fail.result (fun () -> nbytes t.header)
 let attributes t = Fail.result (fun () -> attributes t.header)
 
 module Group = struct

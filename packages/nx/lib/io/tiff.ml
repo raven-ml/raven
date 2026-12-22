@@ -471,6 +471,11 @@ let plan t =
     offsets; counts; tiled;
   }
 
+let raster_bytes p = p.h * p.w * p.spp * p.bytes
+
+let nbytes t =
+  Fail.decode (Partial.name t.source.file) (fun () -> raster_bytes (plan t))
+
 let unit p = if p.tiled then "tile" else "strip"
 let counts_tag p = if p.tiled then tile_byte_counts else strip_byte_counts
 (* The bytes of a chunk's row: its samples' bits, padded to a byte, "Each
@@ -704,10 +709,9 @@ let samples (t : _ t) =
   if not (contiguous p) then read_window t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w
   else begin
     check_chunks p (Partial.length t.source.file);
-    let total = p.h * p.w * p.spp * p.bytes in
     let layout = L.contiguous (Iarray.of_array [| p.h; p.w; p.spp |]) in
     Storage.value ~big:t.big
-      (Partial.view t.source.file ~pos:p.offsets.(0) total)
+      (Partial.view t.source.file ~pos:p.offsets.(0) (raster_bytes p))
       p.dt layout
   end
 

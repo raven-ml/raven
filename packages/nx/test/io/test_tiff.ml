@@ -638,6 +638,35 @@ let read_values =
           (load_one (edited (fun fs -> short f 274 [ 3 ] :: fs))));
   ]
 
+(* Tiff.nbytes *)
+
+let ifd_of path =
+  match Nx_io_unix.load path Nx_io.Tiff.decode with
+  | Ok [ d ] -> d
+  | Ok ds -> failf "%d IFDs" (List.length ds)
+  | Error m -> fail m
+
+let sizes =
+  [
+    prop "nbytes is the bytes of the samples"
+      (Gen.with_pp
+         (fun ppf (r, l) ->
+           Format.fprintf ppf "%d by %d by %d of %d bits, %a" r.h r.w r.c r.bits
+             pp_layout l)
+         Gen.(one_of [ map (fun (x, l) -> (raster x, l)) built; packed_files ]))
+      (fun (r, l) ->
+        cover "samples of whole bytes" (r.bits mod 8 = 0);
+        cover "packed samples" (r.bits mod 8 <> 0);
+        let d = ifd_of (file (tiff l r)) in
+        let (Nx.P x) = T.samples d |> Result.error_to_failure in
+        equal int (Nx.nbytes x) (T.nbytes d |> Result.error_to_failure));
+    test "nbytes fails as the samples do for a tag" (fun () ->
+        let d = ifd_of (edited (replace (short f 259 [ 7 ]))) in
+        match (T.samples d, T.nbytes d) with
+        | Error samples, Error nbytes -> equal string samples nbytes
+        | Ok _, _ | _, Ok _ -> fail "decoded");
+  ]
+
 (* Refusals *)
 
 let refused ?l ~naming edit =
@@ -1942,6 +1971,7 @@ let () =
        [
          group "TIFF" [ reading; packs; gdal; sentinel ];
          group "Tiff.tags" tag_values;
+         group "Tiff.nbytes" sizes;
          group "Tiff.samples"
            (read_values @ refusals
            @ [ mapped; samples_lacking; samples_shared ]

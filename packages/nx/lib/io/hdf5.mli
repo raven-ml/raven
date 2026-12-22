@@ -30,6 +30,7 @@ val read : 'e Partial.source -> ('e Group.t list * 'e t list, 'e) result
 val path : _ t -> string
 val shape : _ t -> (int array, string) result
 val chunk : _ t -> (int array option, string) result
+val nbytes : _ t -> (int, string) result
 val attributes : _ t -> (string list, string) result
 val attribute : 'e t -> string -> (Nx.host attribute, 'e) result
 val values : 'e t -> (Nx.host Nx.packed, 'e) result

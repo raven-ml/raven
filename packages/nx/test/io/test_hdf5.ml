@@ -973,7 +973,7 @@ let little_heap f =
   x
 
 let shape_chunk =
-  group "Hdf5.shape and chunk"
+  group "Hdf5.shape, chunk and nbytes"
     [
       cases "shape is the dataspace's, [||] for a scalar"
         ~id:(fun (p, _) -> p)
@@ -1000,7 +1000,21 @@ let shape_chunk =
             (option (array int))
             c
             (H.chunk (dataset "hdf5_layouts.h5" path) |> Result.error_to_failure));
-      cases "shape and chunk raise for a dataspace they do not read" ~id:fst
+      cases "nbytes is the bytes of the values" ~id:Fun.id readable (fun file ->
+          List.iter
+            (fun d ->
+              let (Nx.P x) = H.values d |> Result.error_to_failure in
+              equal int ~msg:(H.path d) (Nx.nbytes x)
+                (H.nbytes d |> Result.error_to_failure))
+            (load (file ^ ".h5")));
+      test "nbytes counts the bytes of an element, and takes no memory for them"
+        (fun () ->
+          let d = never_written opaque ~fill:"" 3 in
+          equal (array int) ~msg:"shape" [| 3 |]
+            (H.shape d |> Result.error_to_failure);
+          equal int (3 * largest) (little_heap (fun () -> H.nbytes d)));
+      cases "shape, chunk and nbytes fail for a dataspace they do not read"
+        ~id:fst
         [
           ( "shape of a null dataspace",
             fun () ->
@@ -1008,6 +1022,10 @@ let shape_chunk =
           ( "chunk of a null dataspace",
             fun () ->
               Result.map ignore (H.chunk (dataset "hdf5_refused.h5" "/null")) );
+          ( "nbytes of a null dataspace",
+            fun () ->
+              Result.map ignore (H.nbytes (dataset "hdf5_refused.h5" "/null"))
+          );
         ]
         (fun (_, f) -> fails ~path:(fixture "hdf5_refused.h5") f);
       cases "a dataset of more axes than a value has fails, naming its path"

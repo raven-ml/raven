@@ -1178,6 +1178,11 @@ module Tiff : sig
   val tags : 'e t -> (int * value) list
   (** [tags d] is [d]'s tags, each by its number, in file order. *)
 
+  val nbytes : 'e t -> (int, string) result
+  (** [nbytes d] is {!Nx.nbytes} of [d]'s {!samples}, from [d]'s tags alone.
+
+      It is [Error] as {!samples} is for the tags. *)
+
   val samples : 'e t -> (Nx.host Nx.packed, 'e) result
   (** [samples d] is [d]'s raster, of shape [[|h; w; c|]] for [h] its
       ImageLength (257), [w] its ImageWidth (256) and [c] its SamplesPerPixel
@@ -1379,9 +1384,9 @@ module Hdf5 : sig
   (** The type for one dataset of an HDF5 file, whose reads of bytes past its
       header have errors ['e]: a message for one {!decode} returned, a
       {!Partial.error} for one {!decode_partial} returned; the reads of its
-      header alone, {!shape}, {!chunk} and {!attributes}, have messages. It
-      keeps the bytes it was read from: the
-      buffer {!decode} read, as a mapped value does, and
+      header alone, {!shape}, {!chunk}, {!nbytes} and {!attributes}, have
+      messages. It keeps the bytes it was read from: the buffer {!decode} read,
+      as a mapped value does, and
       {b its bytes must not change while the dataset is reachable}; or a partial
       file ({!section-partial}), which never changes. *)
 
@@ -1402,6 +1407,12 @@ module Hdf5 : sig
 
       It is [Error] as {!values} does for a dataspace, datatype or layout it
       does not read. *)
+
+  val nbytes : 'e t -> (int, string) result
+  (** [nbytes d] is {!Nx.nbytes} of [d]'s {!values}, from its header alone,
+      whether or not the file stores its elements.
+
+      It is [Error] as {!values} is for the header. *)
 
   type 'd attribute =
     | Array : ('v, 's, 'd) Nx.t -> 'd attribute
@@ -1452,7 +1463,7 @@ module Hdf5 : sig
 
       It allocates the whole array, also where the file stores none of its
       chunks, so a small file may name an array of any size up to 2{^ 53}
-      elements. Read {!shape} first, or use {!window}.
+      elements. Read {!nbytes} first, or use {!window}.
 
       It is [Error] as {!section-errors} states, naming [d]'s path, for a
       datatype, layout or filter {!section-hdf5} does not read, for a chunk or
