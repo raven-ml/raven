@@ -243,13 +243,13 @@ let test_refused (sweeps, steps, qr, rotations) =
 (* Memory *)
 
 (* The factorisations of a float32 matrix of order [order], each with
-   nx_cuda.mli's bytes: its workspace's and those its alignment adds, and QR's
-   copies'. The order is odd, so that every product copies its operands. *)
+   nx_cuda.mli's bytes: its workspace's, QR's copies included, and those its
+   alignment adds. The order is odd, so that every product copies its
+   operands. *)
 let order = 4501
 
 let factorisations =
   let n = order and b = 64 in
-  let square = 4 * n * n in
   let aligned elements = (4 * elements) + 4096 in
   [
     ("cholesky", Cholesky Lower, 1, aligned (128 * n) + 4);
@@ -265,9 +265,11 @@ let factorisations =
         (n
         + ((n + 3) * (b + n))
         + (128 * (n + 127))
-        + Int.min (n * (n + 127) / 4) (1 lsl 22))
-      + square
-      + aligned ((n * b) + (2 * b * n) + (b * b * ((n + b - 1) / b))) );
+        + Int.min (n * (n + 127) / 4) (1 lsl 22)
+        + (n * n)
+        + (n * b)
+        + (2 * b * n)
+        + (b * b * ((n + b - 1) / b))) );
   ]
 
 (* Routine [r] on [ops] operands of [n] x [n], of no value a test reads, in a

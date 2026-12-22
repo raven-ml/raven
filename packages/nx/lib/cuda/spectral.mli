@@ -9,8 +9,8 @@
     A plan takes a call that fits, of a dtype {!Nx_kernel.full_precision} takes,
     and lowers it to one {!Contract.call}: a copy of an operand that is not
     C-contiguous, then the steps and products over each matrix's workspace, laid
-    out as kernels.h states, in a buffer of the call's own. No result's bits
-    depend on the batch. *)
+    out as kernels.h states, in the call's workspace. No result's bits depend on
+    the batch. *)
 
 val eigh :
   w:Nx_array.any -> ?v:Nx_array.any -> Nx_array.any -> Launch.plan

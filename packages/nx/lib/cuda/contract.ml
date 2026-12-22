@@ -134,45 +134,61 @@ let kept keep a =
    workspace. *)
 type where = Own of { slot : int; buf : Rig.Buffer.t } | Work
 
-(* An array as a kernel reads it: where, its first element's byte, its
-   strides along its three groups in elements, its dtype, and, for a Rows
-   call's b packed into the workspace, the stride of its slices. *)
-type view = { where : where; at : int; s : int array; dt : D.any; sg : int }
+(* An array as a kernel reads it: where, its first element's byte, its strides
+   along its three groups in elements, its dtype, for a Rows call's b packed
+   into the workspace the stride of its slices, and whether this plan packed it,
+   laid out for every kernel. A caller's matrix in the workspace is not
+   packed. *)
+type view = {
+  where : where;
+  at : int;
+  s : int array;
+  dt : D.any;
+  sg : int;
+  packed : bool;
+}
 
-(* The plan's call: the extents, and for each array its layout's runs, or
-   [None] where a group does not merge. *)
+(* A matrix a product reads or writes: its own buffer, or the workspace where
+   [own] is [None]; the byte its layout's offset counts from, its dtype and its
+   layout. *)
+type matrix = { own : Rig.Buffer.t option; base : int; dt : D.any; l : L.t }
+
+let array (A.Any x) =
+  { own = Some (A.buffer x); base = 0; dt = D.Any (A.dtype x); l = A.layout x }
+
+let work ~at dt l = { own = None; base = at; dt; l }
+
+(* The plan's call: the extents, and for each matrix where it lies and its
+   layout's runs, or [None] where a group does not merge. *)
 type side = {
-  arr : A.any;
-  slot : int;
+  mat : matrix;
+  place : where;
   groups : int array array; (* batch, free, contracted (y: batch, rows, cols) *)
   runs : (int * int) option array;
 }
 
-let side_of (A.Any x as arr) slot groups =
-  let l = A.layout x in
-  { arr; slot; groups; runs = Array.map (run l) groups }
+let side_of mat place groups =
+  { mat; place; groups; runs = Array.map (run mat.l) groups }
 
 let layout (A.Any x) = A.layout x
-let dtype_of (A.Any x) = D.Any (A.dtype x)
 let buffer (A.Any x) = A.buffer x
 let grouped s = Array.for_all Option.is_some s.runs
 let stride_of s g = match s.runs.(g) with Some (_, st) -> st | None -> 0
 
 let view_of s =
-  let l = layout s.arr in
+  let l = s.mat.l in
   {
-    where = Own { slot = s.slot; buf = buffer s.arr };
-    at = L.offset l * width (dtype_of s.arr);
+    where = s.place;
+    at = s.mat.base + (L.offset l * width s.mat.dt);
     s = Array.init 3 (stride_of s);
-    dt = dtype_of s.arr;
+    dt = s.mat.dt;
     sg = 0;
+    packed = false;
   }
 
-(* The builder of a call: its slots, launches and workspace, and the
-   buffers it made. *)
+(* The builder of a call: its slots, launches and workspace. *)
 type builder = {
   mutable slots : Rig.Buffer.t list;
-  mutable frees : Rig.Buffer.t list;
   mutable nslots : int;
   mutable launches : Launch.t list;
   ws : Arena.t;
@@ -183,7 +199,6 @@ type builder = {
 let builder () =
   {
     slots = [];
-    frees = [];
     nslots = 0;
     launches = [];
     ws = Arena.make ();
@@ -204,11 +219,6 @@ let slot b buf =
       b.slots <- buf :: b.slots;
       b.nslots <- b.nslots + 1;
       b.nslots - 1
-
-let fresh b d n =
-  let buf = Rig.Buffer.create d n in
-  b.frees <- buf :: b.frees;
-  buf
 
 (* The workspace and the tickets: slots [-1] and [-2] until the call is
    finished, which knows their bytes. *)
@@ -231,13 +241,13 @@ type scale = {
   exponent : bool;
 }
 
-let scale_of sslot (A.Any x) (s : Nx_kernel.scale) =
+let scale_of sslot lx (s : Nx_kernel.scale) =
   let arr, sdt, exponent =
     match s with
     | Exponent e -> (A.Any e, D.Any D.Uint8, true)
     | Value v -> (A.Any v, D.Any (A.dtype v), false)
   in
-  let l = layout arr and lx = A.layout x in
+  let l = layout arr in
   {
     sslot;
     sfirst = L.offset l;
@@ -266,6 +276,10 @@ let address refs w at slot off ~write =
 
 let slot_of = function Own o -> o.slot | Work -> ws_slot
 
+(* Where [m] lies, its buffer's slot added to [b] at its first use. *)
+let where_of b m =
+  match m.own with Some buf -> Own { slot = slot b buf; buf } | None -> Work
+
 let launch b ~kernel ?(gy = 1) ?(gz = 1) ~gx ~threads ~shared params refs =
   b.launches <-
     {
@@ -290,17 +304,17 @@ let ks_kernel = Launch.kernel "contract_ks"
 
 (* Packs *)
 
-(* A pack of the axes [ax] of [src_slot], of [src_dt] from its element
-   [src_first], into [dst_where] from its byte [dst_at] and its element
-   [dst_first], of [dst_dt], [dst_str] the strides of each axis there.
+(* A pack of the axes [ax] of [src_slot] from its byte [src_at], of [src_dt]
+   from its element [src_first], into [dst_where] from its byte [dst_at] and its
+   element [dst_first], of [dst_dt], [dst_str] the strides of each axis there.
    [scale] is a scale, with its strides and ratios along [ax]. *)
-let pack b ~mode ~src_slot ~src_dt ~src_first ~dst_where ~dst_at ~dst_dt
-    ~dst_first ~acc (ax : axes) dst_str ?scale ?(block = 0) () =
+let pack b ~mode ~src_slot ?(src_at = 0) ~src_dt ~src_first ~dst_where ~dst_at
+    ~dst_dt ~dst_first ~acc (ax : axes) dst_str ?scale ?(block = 0) () =
   let numel = Array.fold_left ( * ) 1 ax.ext in
   if numel > 0 then begin
     let module P = K.Pack_params in
     let w = params_of P.size and refs = ref [] in
-    address refs w P.src src_slot 0 ~write:false;
+    address refs w P.src src_slot src_at ~write:false;
     address refs w P.dst (slot_of dst_where) dst_at ~write:true;
     set64 w P.src_first src_first;
     set64 w P.dst_first dst_first;
@@ -369,7 +383,7 @@ let repeats s ?scale g =
       match scale with
       | None -> true
       | Some sc ->
-          let l = layout s.arr in
+          let l = s.mat.l in
           Array.for_all
             (fun ax -> L.dim l ax <= 1 || sc.ratio.(ax) = L.dim l ax)
             s.groups.(g))
@@ -391,7 +405,7 @@ let pack_operand b s ~into ~batch ~rows ~k ~acc ~value ?scale ?(neg = false) ()
   and rk = one 2 && k > k_copies && not (is_complex into) in
   let lead = if rk then k_copies else ceil_div k (16 / w) * (16 / w) in
   let batch' = if rb then 1 else batch and rows' = if rr then 1 else rows in
-  let ax = axes_of (layout s.arr) s.groups in
+  let ax = axes_of s.mat.l s.groups in
   let slices = ref 1 in
   Array.iteri (fun i g -> if g = 3 then slices := !slices * ax.ext.(i)) ax.grp;
   let sg = batch' * rows' * lead in
@@ -421,7 +435,7 @@ let pack_operand b s ~into ~batch ~rows ~k ~acc ~value ?scale ?(neg = false) ()
           copies (pick (Array.map (fun i -> sc.ratio.(i)) all)) 1 ))
       scale
   in
-  let src_dt = dtype_of s.arr in
+  let src_dt = s.mat.dt in
   let mode =
     (if value then K.pack_value else 0)
     lor (if neg then K.pack_neg else 0)
@@ -430,16 +444,16 @@ let pack_operand b s ~into ~batch ~rows ~k ~acc ~value ?scale ?(neg = false) ()
   let gs =
     [| (if rb then 0 else rows' * lead); (if rr then 0 else lead); 1; sg |]
   in
-  pack b ~mode ~src_slot:s.slot ~src_dt
-    ~src_first:(L.offset (layout s.arr))
-    ~dst_where:Work ~dst_at:at ~dst_dt:into ~dst_first:0 ~acc walked
-    (packed_strides walked gs) ?scale ();
+  pack b ~mode ~src_slot:(slot_of s.place) ~src_at:s.mat.base ~src_dt
+    ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at ~dst_dt:into
+    ~dst_first:0 ~acc walked (packed_strides walked gs) ?scale ();
   {
     where = Work;
     at;
     s = [| gs.(0); gs.(1); (if rk then 0 else 1) |];
     dt = into;
     sg;
+    packed = true;
   }
 
 (* A complex call as the real contraction of its parts: a's (re, im) at
@@ -457,19 +471,26 @@ let real (v : view) rdt =
 let pack_block ?(mode = 0) b s ~rdt ~batch ~rows ~k ~acc =
   let per = 16 / width rdt in
   let lead = ceil_div (2 * k) per * per in
-  let ax = axes_of (layout s.arr) s.groups in
+  let ax = axes_of s.mat.l s.groups in
   let slices = ref 1 in
   Array.iteri (fun i g -> if g = 3 then slices := !slices * ax.ext.(i)) ax.grp;
   let sg = batch * 2 * rows * lead in
   let at = take b (!slices * sg * width rdt) in
   pack b
     ~mode:(K.pack_value lor K.pack_block lor mode)
-    ~src_slot:s.slot ~src_dt:(dtype_of s.arr)
-    ~src_first:(L.offset (layout s.arr))
-    ~dst_where:Work ~dst_at:at ~dst_dt:rdt ~dst_first:0 ~acc ax
+    ~src_slot:(slot_of s.place) ~src_at:s.mat.base ~src_dt:s.mat.dt
+    ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at ~dst_dt:rdt
+    ~dst_first:0 ~acc ax
     (packed_strides ax [| 2 * rows * lead; 2 * lead; 2; sg |])
     ~block:lead ();
-  { where = Work; at; s = [| 2 * rows * lead; lead; 1 |]; dt = rdt; sg }
+  {
+    where = Work;
+    at;
+    s = [| 2 * rows * lead; lead; 1 |];
+    dt = rdt;
+    sg;
+    packed = true;
+  }
 
 (* An init or y as a contiguous [groups; batch; rows; cols] in the
    workspace, its dtype's elements of a byte or more, a sub-byte one's one
@@ -1013,10 +1034,8 @@ let init_view b c st =
   match c.init with
   | None -> None
   | Some s ->
-      let dt = dtype_of s.arr in
-      let own =
-        match c.seg with K_seg _ -> L.stride (layout s.arr) 0 | _ -> 0
-      in
+      let dt = s.mat.dt in
+      let own = match c.seg with K_seg _ -> L.stride s.mat.l 0 | _ -> 0 in
       (* A complex call reads its columns' parts as neighbours. *)
       let cx = snd (ct_of c.acc) in
       let cols = (not cx) || c.n <= 1 || stride_of s 2 = 1 in
@@ -1038,18 +1057,25 @@ let init_view b c st =
           |]
         in
         let at = take b (kgroups c * gs.(3) * width st.wdt) in
-        let ax = axes_of (layout s.arr) s.groups in
+        let ax = axes_of s.mat.l s.groups in
         let keep = Array.map (fun g -> g = 3 || not (one g)) ax.grp in
         let pick = kept keep in
         let walked =
           { ext = pick ax.ext; str = pick ax.str; grp = pick ax.grp }
         in
-        pack b ~mode:K.pack_value ~src_slot:s.slot ~src_dt:dt
-          ~src_first:(L.offset (layout s.arr))
-          ~dst_where:Work ~dst_at:at ~dst_dt:st.wdt ~dst_first:0 ~acc:c.acc
-          walked (packed_strides walked gs) ();
+        pack b ~mode:K.pack_value ~src_slot:(slot_of s.place) ~src_at:s.mat.base
+          ~src_dt:dt ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at
+          ~dst_dt:st.wdt ~dst_first:0 ~acc:c.acc walked
+          (packed_strides walked gs) ();
         Some
-          ( { where = Work; at; s = Array.sub gs 0 3; dt = st.wdt; sg = 0 },
+          ( {
+              where = Work;
+              at;
+              s = Array.sub gs 0 3;
+              dt = st.wdt;
+              sg = 0;
+              packed = true;
+            },
             gs.(3) )
       end
 
@@ -1058,27 +1084,32 @@ let init_view b c st =
    kernel's own, else in [st.wdt] in the workspace. *)
 let y_view b c st =
   let s = c.y in
-  let dt = dtype_of s.arr in
-  let own = match c.seg with K_seg _ -> L.stride (layout s.arr) 0 | _ -> 0 in
+  let dt = s.mat.dt in
+  let own = match c.seg with K_seg _ -> L.stride s.mat.l 0 | _ -> 0 in
   let cols = (not (snd (ct_of c.acc))) || c.n <= 1 || stride_of s 2 = 1 in
   if grouped s && st.own_y dt && cols then (view_of s, own, false)
   else
     let at = take b (kgroups c * c.batch * c.m * c.n * width st.wdt) in
-    ( { where = Work; at; s = [| c.m * c.n; c.n; 1 |]; dt = st.wdt; sg = 0 },
+    ( {
+        where = Work;
+        at;
+        s = [| c.m * c.n; c.n; 1 |];
+        dt = st.wdt;
+        sg = 0;
+        packed = true;
+      },
       c.batch * c.m * c.n,
       true )
 
 (* y cast out of the workspace, where [y_view] put it. *)
 let unpack b c (v : view) =
   let s = c.y in
-  let ax = axes_of (layout s.arr) s.groups in
+  let ax = axes_of s.mat.l s.groups in
   let src = packed_strides ax (out_strides ~batch:c.batch ~m:c.m ~n:c.n) in
   pack b ~mode:K.pack_cast ~src_slot:ws_slot ~src_dt:v.dt
     ~src_first:(v.at / width v.dt)
-    ~dst_where:(Own { slot = s.slot; buf = buffer s.arr })
-    ~dst_at:0 ~dst_dt:(dtype_of s.arr)
-    ~dst_first:(L.offset (layout s.arr))
-    ~acc:c.acc { ax with str = src } ax.str ()
+    ~dst_where:s.place ~dst_at:s.mat.base ~dst_dt:s.mat.dt
+    ~dst_first:(L.offset s.mat.l) ~acc:c.acc { ax with str = src } ax.str ()
 
 (* Contraction parameters *)
 
@@ -1090,7 +1121,7 @@ let params c ~a ~b:bv ~fa ~fb ~init ~(y : view) ~flags ~ct_k ~n refs =
   write_operand w P.a a ~rows:c.m ~flags:fa refs;
   write_operand w P.b bv ~rows:n ~flags:fb refs;
   (match init with
-  | None -> set32 w P.init_dtype (code (dtype_of c.y.arr))
+  | None -> set32 w P.init_dtype (code c.y.mat.dt)
   | Some ((v : view), _) ->
       address refs w P.init (slot_of v.where) v.at ~write:false;
       set64 w P.si v.s.(0);
@@ -1127,18 +1158,15 @@ let shift (v : view) ~z ~i ~j =
 let ids_view b c (s : side) ~extent =
   match s.runs.(0) with
   | Some (_, sz) ->
-      let l = layout s.arr in
-      ( Own { slot = s.slot; buf = buffer s.arr },
-        8 * L.offset l,
-        sz,
-        L.stride l (L.rank l - 1) )
+      let l = s.mat.l in
+      (s.place, s.mat.base + (8 * L.offset l), sz, L.stride l (L.rank l - 1))
   | None ->
       let dt = D.Any D.Int64 in
       let at = take b (8 * c.batch * extent) in
-      let ax = axes_of (layout s.arr) s.groups in
-      pack b ~mode:0 ~src_slot:s.slot ~src_dt:dt
-        ~src_first:(L.offset (layout s.arr))
-        ~dst_where:Work ~dst_at:at ~dst_dt:dt ~dst_first:0 ~acc:dt ax
+      let ax = axes_of s.mat.l s.groups in
+      pack b ~mode:0 ~src_slot:(slot_of s.place) ~src_at:s.mat.base ~src_dt:dt
+        ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at ~dst_dt:dt
+        ~dst_first:0 ~acc:dt ax
         (packed_strides ax [| extent; 1; 0; 0 |])
         ();
       (Work, at, extent, 1)
@@ -1241,7 +1269,7 @@ let operand_flags (v : view) = if free_contiguous v then K.op_free else 0
    accumulator's dtype; of a sub-byte dtype or axes that do not merge,
    packed as it is. *)
 let fma_operand b c s scale ~rows ~ct =
-  let dt = dtype_of s.arr in
+  let dt = s.mat.dt in
   match scale with
   | Some sc ->
       pack_operand b s ~into:(ct_dtype ct) ~batch:c.batch ~rows ~k:c.k
@@ -1255,17 +1283,15 @@ let fma_operand b c s scale ~rows ~ct =
    rows that are not 16-byte vectors, or, for a Rows call's a, rows that
    are not along k. A packed view is laid out for every kernel. *)
 let native_operand b c s (v : view) ~rows ~tile ~bytes ~k_rows ~shift =
-  match v.where with
-  | Work -> v
-  | Own _ ->
-      if
-        vectors v ~bytes ~rows:tile
-        && ((not k_rows) || v.s.(2) = 1)
-        && shift mod (16 / bytes) = 0
-      then v
-      else
-        pack_operand b s ~into:v.dt ~batch:c.batch ~rows ~k:c.k ~acc:c.acc
-          ~value:false ()
+  if
+    v.packed
+    || vectors v ~bytes ~rows:tile
+       && ((not k_rows) || v.s.(2) = 1)
+       && shift mod (16 / bytes) = 0
+  then v
+  else
+    pack_operand b s ~into:v.dt ~batch:c.batch ~rows ~k:c.k ~acc:c.acc
+      ~value:false ()
 
 (* The launches of [plans], each window's plan: for a segmented call its
    prepass, then the contraction. The windows run one after another in the
@@ -1310,7 +1336,7 @@ let fma_launches b c ~o ~ct ~cx ~k' ~a ~bv ~init ~y ~ystep plans =
           address refs w P.perm ws_slot perm ~write:false;
           address refs w P.desc ws_slot desc ~write:false;
           address refs w P.ntiles ws_slot ntiles ~write:false;
-          set64 w P.sbg (match bv.where with Work -> bv.sg | Own _ -> r.sbg);
+          set64 w P.sbg (if bv.packed then bv.sg else r.sbg);
           set32 w P.groups r.groups
     | K_seg g ->
         let gg = g.groups + 1 in
@@ -1437,7 +1463,7 @@ let transposed c =
    an a that gemv reads as its b. *)
 let few_columns ~o c =
   let unseg = match c.seg with No_segments -> true | _ -> false in
-  let at = dtype_of c.a.arr in
+  let at = c.a.mat.dt in
   o == plain && unseg && c.n <= K.gemv_rows && c.m > K.gemv_rows
   && (not (snd (ct_of c.acc)))
   && (not (is_complex at))
@@ -1474,8 +1500,7 @@ let rec fma ?(o = plain) b c =
         let a =
           if o.neg then real (negated c.acc) rdt
           else if
-            dtype_of c.a.arr = c.acc
-            && grouped c.a
+            c.a.mat.dt = c.acc && grouped c.a
             && (c.k <= 1 || stride_of c.a 2 = 1)
           then real (view_of c.a) rdt
           else
@@ -1527,9 +1552,9 @@ let rec fma ?(o = plain) b c =
         n = (if cx then 2 * n else n);
         k = k';
         cx;
-        wa = Float.of_int (bits (dtype_of c.a.arr)) /. 8.;
-        wb = Float.of_int (bits (dtype_of c.b.arr)) /. 8.;
-        wy = Float.of_int (bits (dtype_of c.y.arr)) /. 8.;
+        wa = Float.of_int (bits c.a.mat.dt) /. 8.;
+        wb = Float.of_int (bits c.b.mat.dt) /. 8.;
+        wy = Float.of_int (bits c.y.mat.dt) /. 8.;
       }
     in
     (* A routine's ranges, whatever the instance: its bits follow them. *)
@@ -1551,10 +1576,10 @@ let rec fma ?(o = plain) b c =
     let a, bv =
       if whole.i.ld <> 0 then (a, bv)
       else if cx then
-        (* a in place, else cast into the accumulator; b's blocks are, and
-         a packed a. *)
-        let packed = match a.where with Work -> true | Own _ -> false in
-        if packed || vectors a ~bytes:(ct_bytes ct) ~rows:whole.i.bm then (a, bv)
+        (* a in place, else cast into the accumulator; b's blocks are, and a
+           packed a. *)
+        if a.packed || vectors a ~bytes:(ct_bytes ct) ~rows:whole.i.bm then
+          (a, bv)
         else
           ( real
               (pack_operand b c.a ~into:c.acc ~batch:c.batch ~rows:c.m ~k:c.k
@@ -1568,7 +1593,7 @@ let rec fma ?(o = plain) b c =
          b_axis from one group to the next, so that stride too must be
          whole vectors; a packed b steps by its pack's. *)
         let shift =
-          match (c.seg, bv.where) with Rows_seg r, Own _ -> r.sbg | _ -> 0
+          match c.seg with Rows_seg r when not bv.packed -> r.sbg | _ -> 0
         in
         ( native_operand b c c.a a ~rows:c.m ~tile:whole.i.bm ~bytes
             ~k_rows:rows_seg ~shift:0,
@@ -1667,7 +1692,7 @@ let mma b c (kind : K.kind) =
      16-byte copy of a row's last part reads its whole 16 bytes, past the
      array's last element where the extent is not whole vectors. *)
   let operand s ~rows ~tile_rows ~other =
-    let dt = dtype_of s.arr in
+    let dt = s.mat.dt in
     let packed () =
       ( pack_operand b s ~into ~batch:c.batch ~rows ~k:c.k ~acc:c.acc
           ~value:(is_f8 dt) (),
@@ -1756,9 +1781,9 @@ let product l axes = Array.fold_left (fun n ax -> n * L.dim l ax) 1 axes
 
 (* The call [c] read from the arrays, its slots added to [b]: a, b and y,
    then init, the ids, and a's and b's scales where given. *)
-let read_call b ~batch ~contracting ~segments ~acc ~(dst : A.any) ~init
-    (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
-  let la = layout oa.array and lb = layout ob.array in
+let read_call b ~batch ~contracting ~segments ~acc ~(dst : matrix) ~init
+    ((ma : matrix), sca) ((mb : matrix), scb) =
+  let la = ma.l and lb = mb.l in
   let bp = Iarray.to_array batch and cp = Iarray.to_array contracting in
   let nb = Array.length bp in
   let ab = Array.map fst bp and bb = Array.map snd bp in
@@ -1779,20 +1804,19 @@ let read_call b ~batch ~contracting ~segments ~acc ~(dst : A.any) ~init
   let ygroups =
     if lead = 1 then [| yb; yr; yc; [| 0 |] |] else [| yb; yr; yc |]
   in
-  let slot (x : A.any) = slot b (buffer x) in
-  let a = side_of oa.array (slot oa.array) [| ab; afree; ac |] in
+  let side m groups = side_of m (where_of b m) groups in
+  let a = side ma [| ab; afree; ac |] in
   (* Rows' b_axis is a fourth group, which a pack keeps. *)
   let bgroups =
     match segments with
     | Some (Rows r) -> [| bb; bcols; bc; [| r.b_axis |] |]
     | _ -> [| bb; bcols; bc |]
   in
-  let bs = side_of ob.array (slot ob.array) bgroups in
-  let y = side_of dst (slot dst) ygroups in
-  let init = Option.map (fun i -> side_of i (slot i) ygroups) init in
+  let bs = side mb bgroups in
+  let y = side dst ygroups in
+  let init = Option.map (fun i -> side i ygroups) init in
   let ids_side ids =
-    let x = A.Any ids in
-    side_of x (slot x) [| Array.init nb Fun.id; [| nb |] |]
+    side (array (A.Any ids)) [| Array.init nb Fun.id; [| nb |] |]
   in
   let seg =
     match segments with
@@ -1820,14 +1844,14 @@ let read_call b ~batch ~contracting ~segments ~acc ~(dst : A.any) ~init
             extent = L.dim la ac.(g.pair);
           }
   in
-  let scale (o : Nx_kernel.operand) =
-    match o.scale with
+  let scale l (sc : Nx_kernel.scale option) =
+    match sc with
     | None -> None
     | Some s ->
         let arr = match s with Exponent e -> A.Any e | Value v -> A.Any v in
-        Some (scale_of (slot arr) o.array s)
+        Some (scale_of (slot b (buffer arr)) l s)
   in
-  let sa = scale oa and sb = scale ob in
+  let sa = scale la sca and sb = scale lb scb in
   {
     a;
     b = bs;
@@ -1896,25 +1920,30 @@ let finish ?(most = max_int) b =
     workspace = Int.max 1 (Arena.peak b.ws);
     tickets = b.ticket_bytes;
     kept = not (b.windowed || Array.length launches > most);
-    frees = b.frees;
+    frees = [];
   }
 
 let plan ~batch ~contracting ~segments ~acc ~dst ~init oa ob =
   let b = builder () in
-  let c = read_call b ~batch ~contracting ~segments ~acc ~dst ~init oa ob in
+  let c =
+    read_call b ~batch ~contracting ~segments ~acc ~dst:(array dst)
+      ~init:(Option.map array init)
+      (array oa.Nx_kernel.array, oa.scale)
+      (array ob.Nx_kernel.array, ob.scale)
+  in
   let scaled = Option.is_some c.sa || Option.is_some c.sb in
   if L.numel (layout dst) = 0 then Ok []
   else
     (* float8 operands of 8 rows or columns or fewer sum on gemv, which
        decodes them as it loads: the matrix units would take them through
        a pack into bfloat16 that costs more than their sums. *)
-    let f8 = is_f8 (dtype_of c.a.arr) || is_f8 (dtype_of c.b.arr) in
+    let f8 = is_f8 c.a.mat.dt || is_f8 c.b.mat.dt in
     let kind =
       match c.seg with
       | No_segments
         when (not scaled) && c.k <= max_extent
              && not (f8 && Int.min c.m c.n <= K.gemv_rows) ->
-          mma_kind (dtype_of c.a.arr) (dtype_of c.b.arr) acc
+          mma_kind c.a.mat.dt c.b.mat.dt acc
       | _ -> None
     in
     let result =
@@ -1928,23 +1957,22 @@ let plan ~batch ~contracting ~segments ~acc ~dst ~init oa ob =
 
 (* The matrix routines' launches *)
 
-let operand x = { Nx_kernel.array = x; scale = None }
 let one_batch = Iarray.of_array [| (0, 0) |]
 let one_k = Iarray.of_array [| (2, 1) |]
 
 let product b o ~acc ~init ~y a bm =
-  if L.numel (layout y) > 0 then
+  if L.numel y.l > 0 then
     let c =
       read_call b ~batch:one_batch ~contracting:one_k ~segments:None ~acc ~dst:y
         ~init:(if init then Some y else None)
-        (operand a) (operand bm)
+        (a, None) (bm, None)
     in
     match fma ~o b c with
     | Ok () -> ()
     | Error _ -> invalid_arg "Contract.product: an output past a launch"
 
-let copy b ~src:(A.Any x) ~dst:(A.Any y) =
-  let l = A.layout x and ly = A.layout y in
+let copy b ~src ~dst =
+  let l = src.l and ly = dst.l in
   let r = L.rank l in
   let ax =
     {
@@ -1953,11 +1981,11 @@ let copy b ~src:(A.Any x) ~dst:(A.Any y) =
       grp = Array.make r 0;
     }
   in
-  let dt = D.Any (A.dtype x) in
-  let dst_where = Own { slot = slot b (A.buffer y); buf = A.buffer y } in
+  let dt = src.dt in
+  let dst_where = where_of b dst in
   pack b ~mode:0
-    ~src_slot:(slot b (A.buffer x))
-    ~src_dt:dt ~src_first:(L.offset l) ~dst_where ~dst_at:0 ~dst_dt:dt
-    ~dst_first:(L.offset ly) ~acc:dt ax
+    ~src_slot:(slot_of (where_of b src))
+    ~src_at:src.base ~src_dt:dt ~src_first:(L.offset l) ~dst_where
+    ~dst_at:dst.base ~dst_dt:dt ~dst_first:(L.offset ly) ~acc:dt ax
     (Array.init r (L.stride ly))
     ()

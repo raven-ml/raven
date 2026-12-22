@@ -338,13 +338,14 @@
       [128 (e + 127) + min(m (e + 127) / 4, 2{^22})] for its sums.
 
     A [solve_triangular] also copies an [a] whose batch axes do not merge into
-    one strided axis, into [n²] elements a matrix.
+    one strided axis, into [n²] elements a matrix more of its workspace.
 
-    A [qr] also copies [a], unless [a] is C-contiguous and the call takes one
-    launch. It takes one for at most 16 columns, 1024 rows, and 48 KiB of
-    [64 + n + n² + n (n - 1) / 2 + n c] elements. Any other takes
-    [m b + 2 b max(n, c) + b² ⌈k / b⌉] elements a matrix more. Its products may
-    take tickets, as {{!section-contraction_memory}contractions} do.
+    A [qr] also copies [a] into its workspace, unless [a] is C-contiguous and
+    the call takes one launch. It takes one for at most 16 columns, 1024 rows,
+    and 48 KiB of [64 + n + n² + n (n - 1) / 2 + n c] elements. Any other takes
+    [m b + 2 b max(n, c) + b² ⌈k / b⌉] elements a matrix more of its workspace.
+    Its products may take tickets, as
+    {{!section-contraction_memory}contractions} do.
 
     Alignment adds at most 4 KiB a call.
 

@@ -6,7 +6,7 @@
 (* The factorisations' launches: factor.cu's steps and the contraction's
    products, one submission a call.
 
-     operand --(copy, unless read in place)--> destination or scratch
+     operand --(copy, unless read in place)--> destination or workspace
        --> panels, leaves and blocks (factor.cu) --> products (contract.cu,
        one range of k from the output) --> finishing steps
 
@@ -17,15 +17,14 @@
    and splits a long product's k by each matrix's extents alone. A
    result's bits never depend on the batch.
 
-   A call reads its operand in place where it can, and copies it
-   otherwise: LU's and Cholesky's a that is not C-contiguous into their
-   destination, as every a of more than 64 columns (32 at complex128 for
-   LU); a solve's b likewise, past 64 rows (32 at complex128), and its a
-   whose batch axes do not form one run of strides into memory of its
-   own; QR's a into memory of its own unless it is C-contiguous and
-   factored in one launch. A panel's or a block's tile lies in the
-   workspace where shared memory does not hold it or the panel's rows
-   span several groups. *)
+   A call reads its operand in place where it can, and copies it otherwise: LU's
+   and Cholesky's a that is not C-contiguous into their destination, as every a
+   of more than 64 columns (32 at complex128 for LU); a solve's b likewise, past
+   64 rows (32 at complex128), and its a whose batch axes do not form one run of
+   strides into the workspace; QR's a into the workspace unless it is
+   C-contiguous and factored in one launch. A panel's or a block's tile lies in
+   the workspace where shared memory does not hold it or the panel's rows span
+   several groups. *)
 
 module A = Nx_array
 module D = Nx_array.Dtype
@@ -84,9 +83,13 @@ let split n q =
 
 (* Views *)
 
-(* Matrices of a buffer: element (z, i, j) at [off + z sb + i rs + j cs],
-   in elements of the format. *)
-type view = { buf : Rig.Buffer.t; off : int; sb : int; rs : int; cs : int }
+(* Where a routine's matrices lie: an array's buffer, or the call's
+   workspace. *)
+type mem = Buf of Rig.Buffer.t | Work
+
+(* Matrices of [mem]: element (z, i, j) at [off + z sb + i rs + j cs], in
+   elements of the format from the buffer's or the workspace's first byte. *)
+type view = { mem : mem; off : int; sb : int; rs : int; cs : int }
 
 let at v i j = { v with off = v.off + (i * v.rs) + (j * v.cs) }
 let tr v = { v with rs = v.cs; cs = v.rs }
@@ -96,31 +99,28 @@ let tr v = { v with rs = v.cs; cs = v.rs }
 let reversed v ~n =
   { v with off = v.off + ((n - 1) * (v.rs + v.cs)); rs = -v.rs; cs = -v.cs }
 
-let contiguous_view buf ~off ~rows ~cols =
-  { buf; off; sb = rows * cols; rs = cols; cs = 1 }
+let contiguous_view mem ~off ~rows ~cols =
+  { mem; off; sb = rows * cols; rs = cols; cs = 1 }
 
-(* [v]'s [batch] matrices of [rows] x [cols] as an array, for a product. *)
-let arr f v ~batch ~rows ~cols =
-  let (D.Any dt) = f.dt in
-  let l =
-    L.v ~offset:v.off
-      ~strides:(Iarray.of_array [| v.sb; v.rs; v.cs |])
-      (Iarray.of_array [| batch; rows; cols |])
-  in
-  A.Any (A.v dt l v.buf)
+(* [l] over [mem], for the contraction. *)
+let on f mem l =
+  match mem with
+  | Work -> C.work ~at:0 f.dt l
+  | Buf x ->
+      let (D.Any dt) = f.dt in
+      C.array (A.Any (A.v dt l x))
 
-(* A C-contiguous array of [x]'s shape from [v]'s first element. *)
-let like (A.Any x) v =
-  let shape = L.shape (A.layout x) in
-  let r = Iarray.length shape in
-  let strides = Array.make r 1 in
-  for i = r - 2 downto 0 do
-    strides.(i) <- strides.(i + 1) * Iarray.get shape (i + 1)
-  done;
-  A.Any
-    (A.v (A.dtype x)
-       (L.v ~offset:v.off ~strides:(Iarray.of_array strides) shape)
-       v.buf)
+(* [v]'s [batch] matrices of [rows] x [cols], for a product. *)
+let matrix f v ~batch ~rows ~cols =
+  on f v.mem
+    (L.v ~offset:v.off
+       ~strides:(Iarray.of_array [| v.sb; v.rs; v.cs |])
+       (Iarray.of_array [| batch; rows; cols |]))
+
+(* A C-contiguous matrix of [x]'s shape from [v]'s first element. *)
+let like f (A.Any x) v =
+  let l = L.contiguous (L.shape (A.layout x)) in
+  on f v.mem (L.v ~offset:v.off ~strides:(L.strides l) (L.shape l))
 
 (* [x], square, transposed: its last two axes' strides swapped. *)
 let transposed (A.Any x) =
@@ -152,7 +152,7 @@ let view_of (A.Any x) =
     end
   done;
   if !runs > 1 then None
-  else Some { buf = A.buffer x; off = L.offset l; sb = !stride; rs; cs }
+  else Some { mem = Buf (A.buffer x); off = L.offset l; sb = !stride; rs; cs }
 
 let batch_of (A.Any x) =
   let l = A.layout x in
@@ -176,8 +176,6 @@ let offset (A.Any x) = L.offset (A.layout x)
 (* A call under construction: its builder, format and batch. *)
 type call = { b : C.builder; f : fmt; batch : int }
 
-(* A buffer of [n] bytes on [x]'s device, of the call's own. *)
-let fresh c (A.Any x) n = C.fresh c.b (A.device x) n
 let call f ~batch = { b = C.builder (); f; batch }
 
 (* A pointer field: the byte [at] of [slot], or NULL where [slot] is
@@ -188,8 +186,13 @@ let set w at v = Bytes.set_int64_le w at (Int64.of_int v)
 let ptr refs w field (slot, at) ~write =
   if slot <> null then C.address refs w field slot at ~write
 
-let of_view c v = (C.slot c.b v.buf, v.off * c.f.bytes)
+let of_view c v =
+  let slot = match v.mem with Buf x -> C.slot c.b x | Work -> C.ws_slot in
+  (slot, v.off * c.f.bytes)
 let ws bytes c = (C.ws_slot, C.take c.b bytes)
+
+(* The [off] of a [Work] view of a piece of the workspace of [bytes]. *)
+let piece c bytes = C.take c.b bytes / c.f.bytes
 
 let of_array (A.Any x as a) =
   (buffer a, L.offset (A.layout x) * D.bytes (A.dtype x) 1)
@@ -235,9 +238,9 @@ let product c ?(neg = true) ?(conj_a = false) ?(tri = 0) ?(ranges = 1)
     let f = c.f and batch = c.batch in
     let mark = C.mark c.b in
     C.product c.b o ~acc:f.dt ~init
-      ~y:(arr f y ~batch ~rows ~cols)
-      (arr f a ~batch ~rows ~cols:k)
-      (arr f m ~batch ~rows:k ~cols);
+      ~y:(matrix f y ~batch ~rows ~cols)
+      (matrix f a ~batch ~rows ~cols:k)
+      (matrix f m ~batch ~rows:k ~cols);
     C.release c.b mark
   end
 
@@ -449,21 +452,23 @@ let lu ~lu:dst ~pivots ~perm x =
       (C.slot c.b buf, at)
     in
     let piv = slot_of pivots and pm = slot_of perm in
-    let a = contiguous_view (buffer dst) ~off:(offset dst) ~rows:m ~cols:n in
+    let a =
+      contiguous_view (Buf (buffer dst)) ~off:(offset dst) ~rows:m ~cols:n
+    in
     if k > 0 && n <= one_launch f then begin
       (* One launch: the operand read in place where it is C-contiguous,
          LU, pivots and perm stored. *)
       let src =
         if is_contiguous x then slot_of x
         else begin
-          C.copy c.b ~src:x ~dst;
+          C.copy c.b ~src:(C.array x) ~dst:(C.array dst);
           of_view c a
         end
       in
       lu_panel c ~a ~m ~n ~c0:0 ~w:n ~piv ~k ~perm:pm ~src ()
     end
     else begin
-      C.copy c.b ~src:x ~dst;
+      C.copy c.b ~src:(C.array x) ~dst:(C.array dst);
       iota c pm ~m;
       if k > 0 then begin
         lu_rec c ~a ~m ~n ~c0:0 ~w:k ~piv ~k ~perm:pm;
@@ -513,7 +518,9 @@ let cholesky (t : Nx_kernel.triangle) ~dst x =
   else begin
     let c = call f ~batch in
     let upper = t = Upper in
-    let a = contiguous_view (buffer dst) ~off:(offset dst) ~rows:n ~cols:n in
+    let a =
+      contiguous_view (Buf (buffer dst)) ~off:(offset dst) ~rows:n ~cols:n
+    in
     if n <= chol_nb then begin
       (* One launch: the operand read, the whole result stored. *)
       let src =
@@ -521,7 +528,7 @@ let cholesky (t : Nx_kernel.triangle) ~dst x =
           let buf, at = of_array x in
           (C.slot c.b buf, at)
         else begin
-          C.copy c.b ~src:x ~dst;
+          C.copy c.b ~src:(C.array x) ~dst:(C.array dst);
           of_view c a
         end
       in
@@ -534,7 +541,9 @@ let cholesky (t : Nx_kernel.triangle) ~dst x =
          the whole of it otherwise. *)
       let flip = f.code = K.fmt_c64 || f.code = K.fmt_c128 in
       let a = if flip then tr a else a in
-      C.copy c.b ~src:(if flip then transposed x else x) ~dst;
+      C.copy c.b
+        ~src:(C.array (if flip then transposed x else x))
+        ~dst:(C.array dst);
       let fail = ws (8 * cdiv batch 2) c in
       fill c (snd fail) ~count:(cdiv batch 2) ~value:0;
       let k = ref 0 in
@@ -715,19 +724,6 @@ let dense_v c ~f:fv ~v ~m ~n ~c0 ~w:wd =
     ~gx:(cdiv ((m - c0) * wd * c.batch) 256)
     ~threads:256 w refs
 
-(* Byte pieces of one buffer, each on 256 bytes. *)
-let pieces sizes =
-  let at = ref 0 in
-  let offs =
-    List.map
-      (fun s ->
-        let o = !at in
-        at := (o + s + 255) land lnot 255;
-        o)
-      sizes
-  in
-  (offs, Int.max 1 !at)
-
 let qr ~q ~r x =
   let f =
     fmt_of
@@ -758,11 +754,11 @@ let qr ~q ~r x =
         (* One launch: a read, Q and R stored; the factored panel is not. *)
         let fv =
           if is_contiguous x then
-            contiguous_view (buffer x) ~off:(offset x) ~rows:m ~cols:n
+            contiguous_view (Buf (buffer x)) ~off:(offset x) ~rows:m ~cols:n
           else begin
-            let buf = fresh c x (batch * m * n * f.bytes) in
-            let fv = contiguous_view buf ~off:0 ~rows:m ~cols:n in
-            C.copy c.b ~src:x ~dst:(like x fv);
+            let off = piece c (batch * m * n * f.bytes) in
+            let fv = contiguous_view Work ~off ~rows:m ~cols:n in
+            C.copy c.b ~src:(C.array x) ~dst:(like f x fv);
             fv
           end
         in
@@ -778,24 +774,19 @@ let qr ~q ~r x =
         let nblk = cdiv k qb and big = Int.max n qc in
         let tb = Int.min qb k in
         let e = f.bytes in
-        let offs, total =
-          pieces
-            [
-              batch * m * n * e;
-              batch * m * tb * e;
-              batch * nblk * tb * tb * e;
-              batch * tb * big * e;
-              batch * tb * big * e;
-            ]
+        let fv =
+          contiguous_view Work
+            ~off:(piece c (batch * m * n * e))
+            ~rows:m ~cols:n
         in
-        let buf = fresh c x total in
-        let el i = List.nth offs i / e in
-        let fv = contiguous_view buf ~off:(el 0) ~rows:m ~cols:n in
-        let vbuf = el 1 and tbig = el 2 and w1 = el 3 and w2 = el 4 in
-        C.copy c.b ~src:x ~dst:(like x fv);
+        let vbuf = piece c (batch * m * tb * e) in
+        let tbig = piece c (batch * nblk * tb * tb * e) in
+        let w1 = piece c (batch * tb * big * e) in
+        let w2 = piece c (batch * tb * big * e) in
+        C.copy c.b ~src:(C.array x) ~dst:(like f x fv);
         (* T's blocks below their diagonal stay zero. *)
         let words = cdiv (batch * nblk * tb * tb * e) 8 in
-        let tz = C.slot c.b buf in
+        let tz = C.ws_slot in
         let module Fl = K.La_fill_params in
         let wf = Bytes.make Fl.size '\000' and refs = ref [] in
         C.address refs wf Fl.x tz (tbig * e) ~write:true;
@@ -805,7 +796,9 @@ let qr ~q ~r x =
         (* c <- (I - V op(T) V^H) c, V h x kb, c h x cols: three products. *)
         let apply v tv ~conj_t cv ~h ~kb ~cols =
           if cols > 0 then begin
-            let wv1 = { buf; off = w1; sb = kb * cols; rs = cols; cs = 1 } in
+            let wv1 =
+              { mem = Work; off = w1; sb = kb * cols; rs = cols; cs = 1 }
+            in
             let wv2 = { wv1 with off = w2 } in
             product c ~init:false ~neg:false ~conj_a:true
               ~ranges:(C.ranges ~rows:kb ~cols ~k:h)
@@ -824,13 +817,13 @@ let qr ~q ~r x =
         while !b0 < k do
           let bb = Int.min qb (k - !b0) and hb = m - !b0 in
           let tbo = tbig + (!b0 / qb * batch * tb * tb) in
-          let tbv = { buf; off = tbo; sb = tb * tb; rs = tb; cs = 1 } in
+          let tbv = { mem = Work; off = tbo; sb = tb * tb; rs = tb; cs = 1 } in
           let j0 = ref !b0 in
           while !j0 < !b0 + bb do
             let jb = Int.min wq (!b0 + bb - !j0)
             and h = m - !j0
             and jo = !j0 - !b0 in
-            let vv = { buf; off = vbuf; sb = h * jb; rs = jb; cs = 1 } in
+            let vv = { mem = Work; off = vbuf; sb = h * jb; rs = jb; cs = 1 } in
             qr_panel c ~f:fv ~m ~n ~c0:!j0 ~w:jb ~tau ~k ~v:vv ~t:(at tbv jo jo)
               ~qc ~ldto:tb ~st:(tb * tb) ();
             apply vv (at tbv jo jo) ~conj_t:true
@@ -841,12 +834,12 @@ let qr ~q ~r x =
           done;
           (* The block's dense V, then T's blocks above its panels'
              diagonals. *)
-          let vv = { buf; off = vbuf; sb = hb * bb; rs = bb; cs = 1 } in
+          let vv = { mem = Work; off = vbuf; sb = hb * bb; rs = bb; cs = 1 } in
           dense_v c ~f:fv ~v:vv ~m ~n ~c0:!b0 ~w:bb;
           let jo = ref wq in
           while !jo < bb do
             let jb = Int.min wq (bb - !jo) in
-            let g = { buf; off = w1; sb = !jo * jb; rs = jb; cs = 1 } in
+            let g = { mem = Work; off = w1; sb = !jo * jb; rs = jb; cs = 1 } in
             let xv = { g with off = w2 } in
             product c ~init:false ~neg:false ~conj_a:true
               ~ranges:(C.ranges ~rows:!jo ~cols:jb ~k:hb)
@@ -863,15 +856,17 @@ let qr ~q ~r x =
           b0 := !b0 + qb
         done;
         qr_out c ~f:(Some fv) ~q:qp ~r:rp ~m ~n ~qc;
-        let qv = contiguous_view (buffer q) ~off:(offset q) ~rows:m ~cols:qc in
+        let qv =
+          contiguous_view (Buf (buffer q)) ~off:(offset q) ~rows:m ~cols:qc
+        in
         let b0 = ref ((k - 1) / qb * qb) in
         while !b0 >= 0 do
           let bb = Int.min qb (k - !b0) and hb = m - !b0 in
-          let vv = { buf; off = vbuf; sb = hb * bb; rs = bb; cs = 1 } in
+          let vv = { mem = Work; off = vbuf; sb = hb * bb; rs = bb; cs = 1 } in
           dense_v c ~f:fv ~v:vv ~m ~n ~c0:!b0 ~w:bb;
           let tbv =
             {
-              buf;
+              mem = Work;
               off = tbig + (!b0 / qb * batch * tb * tb);
               sb = tb * tb;
               rs = tb;
@@ -905,14 +900,16 @@ let solve_triangular (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal ~dst a bm
       match view_of a with
       | Some v -> v
       | None ->
-          let buf = fresh c a (batch * n * n * f.bytes) in
-          let v = contiguous_view buf ~off:0 ~rows:n ~cols:n in
-          C.copy c.b ~src:a ~dst:(like a v);
+          let off = piece c (batch * n * n * f.bytes) in
+          let v = contiguous_view Work ~off ~rows:n ~cols:n in
+          C.copy c.b ~src:(C.array a) ~dst:(like f a v);
           v
     in
     let op_upper = t = Upper <> adjoint in
     let l = if adjoint then tr av else av in
-    let x = contiguous_view (buffer dst) ~off:(offset dst) ~rows:n ~cols:r in
+    let x =
+      contiguous_view (Buf (buffer dst)) ~off:(offset dst) ~rows:n ~cols:r
+    in
     (* An upper op(a) is a lower one on reversed indices: it substitutes
        from its last row. *)
     let l, xv =
@@ -928,7 +925,7 @@ let solve_triangular (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal ~dst a bm
           let buf, at = of_array bm in
           (C.slot c.b buf, at + ((xv.off - x.off) * f.bytes))
         else begin
-          C.copy c.b ~src:bm ~dst;
+          C.copy c.b ~src:(C.array bm) ~dst:(C.array dst);
           (null, 0)
         end
       in
@@ -936,7 +933,7 @@ let solve_triangular (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal ~dst a bm
         ~whole:true
     end
     else begin
-      C.copy c.b ~src:bm ~dst;
+      C.copy c.b ~src:(C.array bm) ~dst:(C.array dst);
       let flag = ws (8 * cdiv batch 2) c in
       if not unit_diagonal then begin
         fill c (snd flag) ~count:(cdiv batch 2) ~value:0;

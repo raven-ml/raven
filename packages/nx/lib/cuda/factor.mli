@@ -8,11 +8,11 @@
 
     A plan takes a call that fits, of a dtype {!Nx_kernel.full_precision} takes,
     and lowers it to one {!Contract.call}: a copy of an operand its steps do not
-    read in place, then the steps and products, the routine's own matrices in
-    buffers of the call's own, its steps' scratch in the workspace. Each element
-    of [cholesky], [lu] and [solve_triangular] takes the operations of the
-    unblocked right-looking algorithm, so their bits do not depend on the
-    blocking; no result's bits depend on the batch. *)
+    read in place, then the steps and products, the routine's own matrices and
+    its steps' scratch in the call's workspace. Each element of [cholesky], [lu]
+    and [solve_triangular] takes the operations of the unblocked right-looking
+    algorithm, so their bits do not depend on the blocking; no result's bits
+    depend on the batch. *)
 
 val cholesky :
   Nx_kernel.triangle -> dst:Nx_array.any -> Nx_array.any -> Launch.plan

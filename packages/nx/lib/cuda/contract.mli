@@ -51,10 +51,6 @@ val builder : unit -> builder
 val slot : builder -> Rig.Buffer.t -> int
 (** [slot b buf] is [buf]'s slot in [b], added at its first use. *)
 
-val fresh : builder -> Rig.t -> int -> Rig.Buffer.t
-(** [fresh b d n] is a buffer of [n] bytes on [d] of [b]'s own, which the
-    call frees once its plan is submitted. *)
-
 val ws_slot : int
 (** [ws_slot] is the workspace's slot until {!finish}. *)
 
@@ -92,6 +88,18 @@ val launch :
     [kernel] over [gx] x [gy] x [gz] groups with parameters [w] and the
     refs {!address} added. *)
 
+type matrix
+(** The type for a product's matrices: an array's, or one in the call's
+    workspace. *)
+
+val array : Nx_array.any -> matrix
+(** [array x] is [x]'s elements through its layout. *)
+
+val work : at:int -> Nx_array.Dtype.any -> Nx_array.Layout.t -> matrix
+(** [work ~at dt l] is the matrix of [dt] elements through [l] in the workspace
+    of the builder it is planned into, [l]'s offset counted in elements from
+    byte [at], a piece {!take} gave. *)
+
 type options = {
   init_first : bool;
   neg : bool;
@@ -123,9 +131,9 @@ val product :
   options ->
   acc:Nx_array.Dtype.any ->
   init:bool ->
-  y:Nx_array.any ->
-  Nx_array.any ->
-  Nx_array.any ->
+  y:matrix ->
+  matrix ->
+  matrix ->
   unit
 (** [product b o ~acc ~init ~y a m] adds the launches of
     [y <- y + op(a) op(m)] with [init], [y <- op(a) op(m)] without, for
@@ -133,7 +141,7 @@ val product :
     [[batch; k; cols]], of [acc]'s dtype, any layout, [y] sharing no byte
     with [a] or [m]. *)
 
-val copy : builder -> src:Nx_array.any -> dst:Nx_array.any -> unit
+val copy : builder -> src:matrix -> dst:matrix -> unit
 (** [copy b ~src ~dst] adds a launch copying [src]'s elements into [dst]'s,
     of one dtype and shape, any layouts. *)
 
