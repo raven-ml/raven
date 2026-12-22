@@ -376,22 +376,31 @@ let shape_gen =
 
 let monoids = [ Sum; Prod; Max; Min ]
 
-(* A case of a dtype of [dts]: a reduction over any subset of the axes, or a
-   scan along one, of [values d n ~specials seed], [n] elements of [d], by
-   default as {!elements} draws them. A scan of rank 0 takes a shape of one
-   axis; a maximum or minimum takes an element along each empty reduced axis,
-   since one of no term is refused. One case in four, its last two made axes
-   are the windows and taps of one axis, of step and dilation 1 or 2. *)
-let case_of ?(scan = Gen.bool) ?(monoids = monoids) ?(shapes = shape_gen)
-    ?(values =
-      fun (D.Any dt) n ~specials seed -> A.Any (elements dt n ~specials seed))
-    dts =
+(* Rows of 2 to 64 terms, mostly 3 to 7, one apart along the last of three
+   axes, under two that do not merge into one: windows of step 1, or two axes
+   swapped. The last kept extent is often a multiple of the outputs that
+   nx.cuda's and nx.amd's threads fold at once. A shape, its reduced axis, its
+   view and its windows. *)
+let short_rows =
   let open Gen in
-  let* scan = scan in
-  let* d = of_list ~pp:pp_dtype dts in
-  let* monoid =
-    of_list (List.filter (fun m -> accepts m d) monoids)
+  let* outer = int_range 2 5 in
+  let* kept = of_list ~pp:Format.pp_print_int [ 2; 3; 4; 6; 8 ] in
+  let* terms = frequency [ (2, int_range 3 7); (1, int_range 2 64) ] in
+  let+ windows = bool in
+  let v = plain_view 3 in
+  let v, windowed =
+    if windows then (v, Some (1, 1))
+    else ({ v with perm = [| 1; 0; 2 |] }, None)
   in
+  ([| outer; kept; terms |], [| 2 |], v, windowed)
+
+(* A shape of [shapes], the axes of a reduction by [monoid] over any subset of
+   its axes or of a scan along one, a view and, one case in four, windows of
+   step and dilation 1 or 2 for its last two made axes. A scan of rank 0 takes a
+   shape of one axis; a maximum or minimum takes an element along each empty
+   reduced axis, since one of no term is refused. *)
+let any_layout ~scan ~monoid shapes =
+  let open Gen in
   let* s = shapes in
   let s = if scan && Array.length s = 0 then [| 3 |] else s in
   let r = Array.length s in
@@ -406,12 +415,32 @@ let case_of ?(scan = Gen.bool) ?(monoids = monoids) ?(shapes = shape_gen)
     else Array.mapi (fun i e -> if Array.mem i axes then max 1 e else e) s
   in
   let* v = view_of r in
-  let* windowed =
+  let+ windowed =
     frequency
       [
         (3, constant None);
         (1, map Option.some (pair (int_range 1 2) (int_range 1 2)));
       ]
+  in
+  (s, axes, v, windowed)
+
+(* A case of a dtype of [dts], a reduction or a scan of {!any_layout}, of
+   [values d n ~specials seed], [n] elements of [d], by default as {!elements}
+   draws them. Without [shapes], one reduction in three is of {!short_rows}. *)
+let case_of ?(scan = Gen.bool) ?(monoids = monoids) ?shapes
+    ?(values =
+      fun (D.Any dt) n ~specials seed -> A.Any (elements dt n ~specials seed))
+    dts =
+  let open Gen in
+  let* scan = scan in
+  let* d = of_list ~pp:pp_dtype dts in
+  let* monoid =
+    of_list (List.filter (fun m -> accepts m d) monoids)
+  in
+  let any = any_layout ~scan ~monoid (Option.value shapes ~default:shape_gen) in
+  let* s, axes, v, windowed =
+    if scan || Option.is_some shapes then any
+    else frequency [ (2, any); (1, short_rows) ]
   in
   let* specials =
     frequency
@@ -419,9 +448,28 @@ let case_of ?(scan = Gen.bool) ?(monoids = monoids) ?(shapes = shape_gen)
   in
   let+ seed = int in
   let x = operand_with ?windowed (fun n -> values d n ~specials seed) s v in
-  let windows = windowed <> None && r >= 2 && Array.for_all (( < ) 0) s in
+  let windows =
+    windowed <> None && Array.length s >= 2 && Array.for_all (( < ) 0) s
+  in
   let views = view_names v @ if windows then [ "windowed" ] else [] in
   { scan; monoid; axes; x; views }
+
+(* Covers a reduction of rows as {!short_rows} draws them, of an extent that is
+   no power of two. *)
+let covers_short_rows cover c =
+  let (A.Any x) = c.x in
+  let l = A.layout x in
+  let kept = L.rank l - 1 in
+  let apart i = L.stride l i <> L.stride l (i + 1) * L.dim l (i + 1) in
+  cover "short rows of no power of two, under kept axes that do not merge"
+    ((not c.scan) && kept >= 2
+    && c.axes = [| kept |]
+    && L.stride l kept = 1
+    && List.for_all (fun i -> L.dim l i > 1) (List.init kept Fun.id)
+    && List.exists apart (List.init (kept - 1) Fun.id)
+    &&
+    let n = L.dim l kept in
+    n <= 64 && n land (n - 1) <> 0)
 
 let base =
   D.

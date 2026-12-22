@@ -175,6 +175,7 @@ let law_extreme (b : Support.backend) (c : case) =
   let want =
     results c ts ~fill:"" ~reduce:(fun o -> last (running o)) ~scan:running
   in
+  covers_short_rows cover c;
   cover "a scan" c.scan;
   cover "a zero extreme of zeros of both signs" !zeros;
   cover "a NaN term" (Array.exists (Elements.nan_of d) ts);
@@ -689,6 +690,7 @@ let law_bound (b : Support.backend) (c : case) =
   List.iter
     (fun k -> cover (k ^ " within its bound") (k = kind && has Bounded))
     kinds;
+  covers_short_rows cover c;
   cover "a scan within its bound" (c.scan && has Bounded);
   cover "a NaN or an infinity the terms make" (has Special);
   cover "a product barred by overflow or underflow"
@@ -729,6 +731,7 @@ let law_wrap (b : Support.backend) (c : case) =
       ~reduce:(fun o -> want_of (Array.fold_left f id o))
       ~scan
   in
+  covers_short_rows cover c;
   cover "a scan" c.scan;
   cover "a product" (c.monoid = Prod);
   cover "a windowed operand" (List.mem "windowed" c.views);
@@ -743,8 +746,6 @@ let wrap_examples =
     example ~windowed:(2, 1) Sum i32 [| 6; 3; 3 |] [| 1; 2 |];
     example ~windowed:(2, 1) Sum i32 [| 8; 2; 4 |] [| 1; 2 |];
     example ~windowed:(1, 1) Sum i32 [| 3; 8; 2 |] [| 2 |];
-    example ~windowed:(1, 1) Sum i32 [| 3; 8; 3 |] [| 2 |];
-    example ~windowed:(2, 1) Sum i32 [| 3; 4; 5 |] [| 2 |];
   ]
 
 (* The first [m] elements along axis [a] of [x]. *)
@@ -2716,6 +2717,7 @@ let law_cpu_bits ~scans (b : Support.backend) (c : case) =
       (c.axes.(0) < Array.length s - 1)
   end
   else begin
+    covers_short_rows cover c;
     cover "a row of 2 to 16 terms, a thread's" (terms >= 2 && terms <= 16);
     cover "a thread's row past 16 terms" (terms > 16 && terms <= 64);
     cover "past one block of terms" (terms > 1024);
