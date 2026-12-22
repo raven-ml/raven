@@ -59,12 +59,16 @@ val varying : Ops.t -> Ops.t -> bool
     Register buffers are marked varying until none is left to mark, from none
     marked: a buffer whose stores carry only uniform values stays uniform. *)
 
+val is_collective : Ops.t -> bool
+(** [is_collective u] is whether every thread of a workgroup must run [u] with
+    the others: a barrier, a matrix multiply-accumulate, whose threads each read
+    the operands of all, or a call whose body holds one. *)
+
 val check : Ops.t -> unit
 (** [check sink] raises [Invalid_argument], naming the kernel (or a called body,
-    which has no name), the operation and the loop, if a barrier, a matrix
-    multiply-accumulate, or a call whose body holds one, runs in a serial loop
-    whose trips may differ between the threads of a workgroup: a loop whose
-    index {!varying} calls varying. *)
+    which has no name), the operation and the loop, if a node that
+    {!is_collective} runs in a serial loop whose trips may differ between the
+    threads of a workgroup: a loop whose index {!varying} calls varying. *)
 
 (** {1:writers Writers} *)
 

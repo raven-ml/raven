@@ -32,7 +32,9 @@ val split : Ops.t -> Ops.t
 
     What may trap keeps the guard that its own operands state, unless a branch
     that is made holds it: no side is chosen in the place or the gate of a load,
-    nor in the operands of an integer quotient or remainder.
+    nor in the operands of an integer quotient or remainder. Nor is one chosen
+    in the operands of what a workgroup's threads run together
+    ({!Uniform.is_collective}), as each thread reads those of the others.
 
     Each store then has its branch as any gated store does, taken once for all
     of the loop's trips. Of several such selections the one that leaves out most
@@ -52,7 +54,8 @@ val split : Ops.t -> Ops.t
     {b What runs in a branch.} What computes for its stores alone, other loops
     included. What leaves something behind does not: a store of memory, a store
     of a register that a later trip or a node outside reads, and a loop that
-    runs such a store. Each runs on every trip, with what it reads.
+    runs such a store. Nor does what a workgroup's threads run together: they
+    may part at the branch. Each runs on every trip, with what it reads.
 
     {b When a branch pays.} A branch that the processor predicts costs what
     selecting the store's address does, and leaves its work out. One it predicts

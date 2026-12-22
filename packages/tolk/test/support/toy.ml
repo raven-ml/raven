@@ -110,6 +110,7 @@ let isel m u =
   match (Ops.op u, Ops.src u) with
   | Op.Param, _ when is_storage u ->
       Some (Ops.ins ~dtype:Uint64 (i32 (Ops.param_arg_of u).slot) "arg" [])
+  | Op.Special, [ bound ] -> Some (same bound "SPECIAL" [])
   | Op.Load, [ at ] when in_registers at ->
       Option.map Isa.copy (Isa.register_of at)
   | Op.Load, [ at ] -> Some (same (address at) "ld" [])
@@ -129,6 +130,7 @@ let isel m u =
   | Op.Where, [ c; a; b ] when is Op.Cmplt c && lanes u = 1 ->
       Some (select a b (cmp (Ops.nth c 0) (Ops.nth c 1)))
   | Op.Mulacc, [ a; b; acc ] -> Some (same acc "fma" [ a; b ])
+  | Op.Wmma, [ a; b; acc ] -> Some (same acc "WMMA" [ a; b ])
   | ((Op.Shl | Op.Shr) as o), [ a; b ] when lanes u = 1 -> Some (shift m o a b)
   | Op.Truncdiv, [ a; b ] when lanes u = 1 -> Some (Isa.copy (div m a b))
   | Op.Cast, [ x ] when not (Ops.is_literal u) -> Some (same x "CAST" [])

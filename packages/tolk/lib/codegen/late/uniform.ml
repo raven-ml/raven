@@ -174,6 +174,7 @@ let what u =
       Some "a call holding a barrier or a matrix multiply-accumulate"
   | _ -> None
 
+let is_collective u = Option.is_some (what u)
 let constant_bound r = (not (unbounded r)) && is Op.Const (nth r 0)
 
 let check sink =

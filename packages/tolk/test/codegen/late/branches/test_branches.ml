@@ -551,6 +551,120 @@ let around =
       ~branches:0 ~gates:0 any;
   ]
 
+(* What the threads of a group run together *)
+
+let products nodes = List.filter (Ops.is Op.Wmma) nodes
+
+(* The finished list of the kernel [k] for [ren], and how many of its products
+   stand between a jump ahead and its label, where the threads that jump do not
+   run them. *)
+let products_skipped k ren =
+  let lines = Ops.src (Ops.nth (Codegen.linearize k ren) 1) in
+  let target u = List.nth_opt (Ops.src_without_body u) 0 in
+  let is_product u = Isa.code u = Some "WMMA.4" || Isa.code u = Some "WMMA.8" in
+  let visit (ahead, skipped) u =
+    let is_here place = Isa.is_label u && target u = Some place in
+    let ahead = List.filter (fun place -> not (is_here place)) ahead in
+    if Isa.code u = Some "jge" then (Option.get (target u) :: ahead, skipped)
+    else if is_product u && ahead <> [] then (ahead, skipped + 1)
+    else (ahead, skipped)
+  in
+  (lines, snd (List.fold_left visit ([], 0) lines))
+
+(* Stores what an element of a product gives, of factors that each thread
+   computes. A gate is on the store where the kernel is [lowered], and on its
+   place before. *)
+let product_kernel ~lowered (gate, (factor, value)) =
+  let gate_of = function
+    | `None -> None
+    | `Of_row -> Some in_row
+    | `Of_cell -> Some in_cell
+  in
+  let either gate x y =
+    Option.fold (gate_of gate) ~none:x ~some:(fun g -> Ops.where g x y)
+  in
+  let load k = read (buffer (5 + k) cells) cell in
+  let elements = List.init 4 (fun k -> either factor (busy (load k) j) zero) in
+  let factors = Shape.stack elements in
+  let acc = Shape.stack (List.init 4 i32) in
+  let product = Ops.wmma factors factors ~acc ~dims:(4, 4, 4) ~threads:4 in
+  let stored = either value (busy (Ops.index product [ zero ]) j) zero in
+  let store =
+    match gate_of gate with
+    | Some gate when not lowered -> write out (if_ gate cell) stored
+    | gate -> Ops.store ?gate (at out cell) stored
+  in
+  rowwise [ store ]
+
+let gate_name = function
+  | `None -> "none"
+  | `Of_row -> "of the row"
+  | `Of_cell -> "of the cell"
+
+let gate =
+  Gen.of_list
+    ~pp:(fun ppf g -> Format.pp_print_string ppf (gate_name g))
+    [ `None; `Of_row; `Of_cell ]
+
+let products_stay =
+  prop "each product stays as it was, for every thread"
+    (Gen.pair gate (Gen.pair gate gate))
+    (fun ((gate, (factor, value)) as drawn) ->
+      let k = product_kernel ~lowered:true drawn in
+      let nodes = Ops.toposort ~calls:Skip in
+      let after = nodes (Branches.split k) in
+      cover "a branch" (branches after <> []);
+      cover "a factor selected" (factor <> `None);
+      cover "a value selected" (value <> `None);
+      cover "a gated store" (gate <> `None);
+      equal int ~msg:"products" 1 (List.length (products after));
+      equal bool ~msg:"on the same factors" true
+        (List.equal ( == ) (products (nodes k)) (products after));
+      let _, skipped =
+        products_skipped (product_kernel ~lowered:false drawn) toy
+      in
+      equal int ~msg:"products that a jump skips" 0 skipped)
+
+(* Its 14 columns are padded to the core's 16, so that some threads of a group
+   store fewer than others. *)
+let padded_product =
+  test "no thread skips a product padded to its core" (fun () ->
+      let rows = 32 and columns = 14 and depth = 16 in
+      let range n axis = Ops.range ~axis_type:Weak (Int n) [ axis ] in
+      let r = range rows 0 and c = range columns 1 and k = range depth 2 in
+      let factor slot n place =
+        at (Shape.param ~shape:[ Int n ] slot Dtype.Float16) place
+      in
+      let term =
+        Ops.mul
+          (factor 1 (rows * depth) O.((r * Ops.int depth) + k))
+          (factor 2 (depth * columns) O.((k * Ops.int columns) + c))
+      in
+      let sum = Ops.reduce (Ops.cast term Float32) Op.Add [ k ] in
+      let place = O.((r * Ops.int columns) + c) in
+      let out = Shape.param ~shape:[ Int (rows * columns) ] 0 Dtype.Float32 in
+      let core = Opt.Tc { axis = 0; tc_select = 0; tc_opt = 2; use_tc = 1 } in
+      let sink =
+        Ops.sink
+          ~kernel:(Ops.kernel_info ~name:"product" ~opts_to_apply:[ core ] ())
+          [ Ops.end_ (Ops.store (at out place) sum) [ r; c ] ]
+      in
+      let target =
+        {
+          Helpers.Target.empty with
+          device = "AMD";
+          renderer = "HIP";
+          arch = "gfx1201";
+        }
+      in
+      let isa = Toy.isa { general = 24; vector = 32 } in
+      let ren = Renderer.with_isa isa (Cstyle.without_compiler target) in
+      let lines, skipped = products_skipped sink ren in
+      let jumps u = Isa.code u = Some "jge" in
+      greater int ~msg:"branches" ~than:0
+        (List.length (List.filter jumps lines));
+      equal int ~msg:"products that a jump skips" 0 skipped)
+
 let () =
   let table name kernels = group name (List.map writes kernels) in
   exit
@@ -562,4 +676,5 @@ let () =
          table "other gates and bounds" placed;
          table "a store of" selections;
          group "a branch" around;
+         group "a group's threads" [ products_stay; padded_product ];
        ]

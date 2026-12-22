@@ -94,8 +94,9 @@ let is_private nodes within buf =
 
 (* The branch of [members] where [clauses] hold, or none if a loop among them
    runs for others too. What outlives its trip stays outside: a store of memory,
-   or of a register that another trip or another node reads, and a loop that a
-   node outside runs in. What such an effect reads then stays with it. *)
+   or of a register that another trip or another node reads, a loop that a node
+   outside runs in, and what the threads that skip the branch must run with
+   those that take it. What such a node reads then stays with it. *)
 let branch nodes readers members clauses =
   let within = ranges (List.hd members) in
   let run = Tbl.create 16 in
@@ -105,6 +106,8 @@ let branch nodes readers members clauses =
   in
   List.iter add members;
   let outlives owned u =
+    Uniform.is_collective u
+    ||
     match op u with
     | Op.Store when Tbl.mem run u -> false
     | Op.Store -> (
@@ -217,11 +220,12 @@ let rec pin_address r at =
   | Op.Index | Op.Shrink -> with_first at (after (nth at 0) [ r ])
   | _ -> with_first at (pin_address r (nth at 0))
 
-(* The range that runs once where [clauses] hold, in the loops [within]. *)
-let once axis clauses within =
+(* The range that runs once where [clauses] hold, in the loops [within], after
+   the nodes [before]. *)
+let once axis clauses within ~before =
   let i32 n = cconst Dtype.Int32 (`Int (Bigint.of_int n)) in
   let trips = where (conj clauses) (i32 1) (i32 0) in
-  let trips = after trips (Nodes.to_list within) in
+  let trips = after trips (Nodes.to_list within @ before) in
   range ~dtype:Dtype.Int32 (Sym trips) [ axis ]
 
 (* What the selection [w] selects by, one value for all of its lanes if they
@@ -257,9 +261,23 @@ let given ~left u srcs =
   | _ -> replace u ~src:srcs
 
 (* [sink] with the branch made: its loops and its accesses outside them start
-   after it does. *)
+   after it does. It starts after what the threads run together for it, which
+   would be listed in the branch if that alone read it
+   ({!Linearizer.linearize}). *)
 let apply sink nodes axis { members; clauses; owned; skipped } =
-  let once = once axis clauses (ranges (List.hd members)) in
+  let member = List.hd members in
+  (* Few kernels have any, and a slice is a walk of the kernel. *)
+  let before =
+    match List.filter Uniform.is_collective nodes with
+    | [] -> []
+    | collectives ->
+        let slices = List.map (backward_slice ~calls:Skip) members in
+        let is_before u =
+          runs_in_all (ranges u) member && List.exists (Nodes.mem u) slices
+        in
+        List.filter is_before collectives
+  in
+  let once = once axis clauses (ranges member) ~before in
   let loops =
     List.filter (fun u -> ends_loop u && skipped u) nodes
     |> List.concat_map ended_ranges
@@ -298,12 +316,13 @@ let may_trap u =
    [u] only runs after is not, and the trips of a loop are its own, which every
    store in it shares. What may trap keeps its operands whole, for the
    selections in them guard it: if it is the same on every trip of the loop, it
-   runs outside the store's branch. *)
+   runs outside the store's branch. So does what other threads read the operands
+   of. *)
 let operands u =
   match op u with
   | Op.After -> [ nth u 0 ]
   | Op.Range -> []
-  | _ when may_trap u || dtype u = Dtype.Void -> []
+  | _ when may_trap u || Uniform.is_collective u || dtype u = Dtype.Void -> []
   | _ -> src u
 
 (* The clauses of what the selection [w] selects by. *)
