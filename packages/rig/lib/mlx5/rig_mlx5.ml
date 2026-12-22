@@ -234,16 +234,26 @@ let entries ~least n most =
 let ring_of nic bytes =
   let page = nic.path.page in
   let size = round_up bytes page + page in
+  let listed = ref false in
   let mem = pages size in
   if mem < 0 then
     Error (strf "allocating %d bytes of rings: errno %d" size (-mem))
-  else begin
-    let ring =
-      { mem; size; buf = view mem bytes; record = mem + round_up bytes page }
-    in
-    with_lock nic (fun () -> nic.rings <- ring :: nic.rings);
-    Ok ring
-  end
+  else
+    match
+      let ring =
+        { mem; size; buf = view mem bytes; record = mem + round_up bytes page }
+      in
+      with_lock nic (fun () ->
+          nic.rings <- ring :: nic.rings;
+          listed := true);
+      ring
+    with
+    | ring -> Ok ring
+    | exception e ->
+        (* A listed ring is the close's to unmap: bytecode may raise after the
+           store. Nothing here allocates, so nothing raises again first. *)
+        if not !listed then free mem size;
+        reraise e
 
 let unmap r = free r.mem r.size
 
