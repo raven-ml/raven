@@ -222,7 +222,6 @@ let reduction_name : reduction -> string = function
   | Arg Max -> "Arg Max"
   | Arg Min -> "Arg Min"
 
-(* The destinations reduction [r] stores. *)
 let width : reduction -> int = function
   | Arg _ | Moments -> 2
   | Monoid _ | Logsumexp -> 1

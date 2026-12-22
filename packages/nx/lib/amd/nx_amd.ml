@@ -284,7 +284,7 @@ let identities (p : Nx_kernel.Prog.t) rs (dsts : A.any iarray) =
       let const =
         push (Nx_kernel.Prog.Const (D.Any c, Nx_kernel.Prog.bits c value))
       in
-      for _ = 1 to Loop.destinations r do
+      for _ = 1 to Nx_kernel.width r do
         let (A.Any y) = Iarray.get dsts !at in
         let n = push (Nx_kernel.Prog.Op1 (Cast, D.Any (A.dtype y), const)) in
         outs := n :: !outs;

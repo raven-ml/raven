@@ -47,10 +47,6 @@ val scan :
 (** [scan ?carry p ~axis r ~dsts loads] plans {!Nx_kernel.S.scan}, and is
     [Error Declined] as {!map} is. *)
 
-val destinations : Nx_kernel.reduction -> int
-(** [destinations r] is the destinations a reduction [r] stores: two for
-    [Arg] and [Moments], one for the others. *)
-
 (** {1:pieces Maps within a call}
 
     Another family's call maps its programs into pieces of its workspace. *)

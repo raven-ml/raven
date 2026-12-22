@@ -47,8 +47,8 @@ val reduce :
   (Plan.t option, Nx_array.answer) result
 (** [reduce ~gpu p ~shape ~axes rs xs] plans the reductions [rs] of [p]'s
     outputs over [axes] of a loop of [shape], of at least one term, into [xs]'
-    destinations, {!destinations} each in order. It is [Ok None] where [shape]
-    has no element and declines as {!map} does. *)
+    destinations, {!Nx_kernel.width} each in order. It is [Ok None] where
+    [shape] has no element and declines as {!map} does. *)
 
 val scan :
   gpu:Plan.gpu ->
@@ -71,11 +71,6 @@ val bound_direct : bool -> unit
 
 val bound_columns : bool -> unit
 (** [bound_columns b] is nx_metal.mli's [bound_columns]. *)
-
-val destinations : Nx_kernel.reduction -> int
-(** [destinations r] is the destinations a reduction by [r] writes: two for an
-    [Arg] (the extreme and its position) and for [Moments] (the mean and the
-    variance), one otherwise. *)
 
 (** {1:temps Temporaries of nodes}
 

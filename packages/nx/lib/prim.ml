@@ -1209,9 +1209,7 @@ let result_dtype : type d a. (d, a) reduction -> int -> D.any =
   | Moments (_, dt) -> D.Any dt
   | Arg (_, _, dt) -> if i = 0 then D.Any dt else D.Any D.Int64
 
-let width : type d a. (d, a) reduction -> int = function
-  | Monoid _ | Logsumexp _ -> 1
-  | Moments _ | Arg _ -> 2
+let width r = Nx_kernel.width (reduction_kind r)
 
 let reduction_view = { Nx_kernel.arrays = width; dtype = result_dtype }
 

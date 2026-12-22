@@ -5422,7 +5422,7 @@ let law_row_rule c =
          (fun a _ -> not (Array.mem a c.raxes))
          (Array.to_list c.rshape))
   in
-  let per = Nx_metal.Loop.destinations c.red in
+  let per = Nx_kernel.width c.red in
   let ran ~n loads =
     let p =
       P.v
@@ -6696,7 +6696,7 @@ let test_order (_, Ordered (dt, vs)) =
     let id = P.v ~ins:[| D.Any dt |] [| P.In 0 |] ~outs:[| 0 |] in
     List.iter
       (fun (r : Nx_kernel.reduction) ->
-        let k = Nx_metal.Loop.destinations r in
+        let k = Nx_kernel.width r in
         let dts =
           if k = 2 then [| D.Any dt; D.Any D.Int64 |] else [| D.Any dt |]
         in
@@ -6928,7 +6928,7 @@ let test_no_term () =
     let y _ = A.Any (A.create b.device dt (Iarray.of_list [ 3 ])) in
     Nx_metal.reduce id ~shape:[| 3; 0 |] ~axes:[| 1 |]
       [| (r, 0) |]
-      ~dsts:(Iarray.init (Nx_metal.Loop.destinations r) y)
+      ~dsts:(Iarray.init (Nx_kernel.width r) y)
       [| Nx_kernel.Plain x |]
   in
   List.iter
@@ -11195,7 +11195,7 @@ let law_pieces s =
   in
   let plan () =
     let dsts =
-      Iarray.init (Nx_metal.Loop.destinations c.r) (fun i ->
+      Iarray.init (Nx_kernel.width c.r) (fun i ->
           let (D.Any e) =
             if i = 1 && c.r <> Moments then D.Any D.Int64 else c.into
           in
@@ -11551,7 +11551,7 @@ let loop_plan c =
     | 1 ->
         let want = Iarray.of_array (Array.sub c.lshape 0 (r - 1)) in
         let dsts =
-          Array.init (Nx_metal.Loop.destinations reduction) (fun i ->
+          Array.init (Nx_kernel.width reduction) (fun i ->
               if i = 0 then A.Any (arr dt want) else A.Any (arr D.Int64 want))
         in
         let dsts =
@@ -11565,7 +11565,7 @@ let loop_plan c =
           ~dsts:(Iarray.of_array dsts) (Iarray.of_array loads)
     | _ ->
         let dsts =
-          Array.init (Nx_metal.Loop.destinations reduction) (fun i ->
+          Array.init (Nx_kernel.width reduction) (fun i ->
               if i = 0 then scan_dst (D.Any dt) shape
               else scan_dst (D.Any D.Int64) shape)
         in
@@ -22772,7 +22772,7 @@ let test_direct_keys () =
     let p = P.v ~ins [| P.In 0 |] ~outs:[| 0 |] in
     let x = A.create Rig.host dt (Iarray.of_array shape) in
     let dsts =
-      Array.init (Nx_metal.Loop.destinations r) (fun _ ->
+      Array.init (Nx_kernel.width r) (fun _ ->
           A.Any (A.create Rig.host into [| 4 |]))
     in
     let plan =

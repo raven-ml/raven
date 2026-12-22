@@ -46,10 +46,6 @@ val scan :
 (** [scan ?carry p ~axis r ~dsts loads] plans {!Nx_kernel.S.scan}, and
     is [Error Declined] as {!map} is. *)
 
-val destinations : Nx_kernel.reduction -> int
-(** [destinations r] is the destinations a reduction by [r] stores: two for
-    [Arg] and [Moments], one for the others. *)
-
 (** {1:tapes Tapes of other kernels}
 
     A program lowered to loop.cu's tape for a kernel that runs it on

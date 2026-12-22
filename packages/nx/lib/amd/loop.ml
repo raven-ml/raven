@@ -1612,13 +1612,9 @@ let order_of rank ~reduced =
   in
   (Array.of_list (kept @ reduced), List.length kept)
 
-let destinations : Nx_kernel.reduction -> int = function
-  | Arg _ | Moments -> 2
-  | Monoid _ | Logsumexp -> 1
-
-(* One pass of the reductions [rs] of [p] over [ops] into [outs], in its
-   turn each. Its workspace holds each output's center, [carrier]'s value
-   in 8 bytes, where a reduction takes one, then the partial states. *)
+(* One pass of the reductions [rs] of [p] over [ops] into [outs], in its turn
+   each. Its workspace holds each output's center, [carrier]'s value in 8 bytes,
+   where a reduction takes one, then the partial states. *)
 let reduce_pass (p : P.t) ~shape ~axes rs ops outs =
   let rank = Array.length shape in
   let p, ops = compact p ~roots:(List.map snd (Array.to_list rs)) ops in
@@ -1654,7 +1650,7 @@ let reduce_pass (p : P.t) ~shape ~axes rs ops outs =
         List.concat_map
           (fun (r, k) ->
             let carrier = Nx_kernel.carrier (P.dtype p (Iarray.get p.outs k)) in
-            let d0 = !first and n = destinations r in
+            let d0 = !first and n = Nx_kernel.width r in
             first := d0 + n;
             let center =
               Some (center_load w ~buffer:outs.(0).buffer ~carrier ~byte:0)
@@ -1682,7 +1678,7 @@ let rec reduce_passes p ~shape ~axes rs ops outs =
       let h = Array.length rs / 2 in
       let first = Array.sub rs 0 h
       and rest = Array.sub rs h (Array.length rs - h) in
-      let d = Array.fold_left (fun n (r, _) -> n + destinations r) 0 first in
+      let d = Array.fold_left (fun n (r, _) -> n + Nx_kernel.width r) 0 first in
       reduce_passes p ~shape ~axes first ops (Array.sub outs 0 d)
       @ reduce_passes p ~shape ~axes rest ops
           (Array.sub outs d (Array.length outs - d))

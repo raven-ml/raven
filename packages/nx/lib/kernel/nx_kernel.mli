@@ -231,6 +231,10 @@ val accepts : reduction -> ('v, 's) Nx_array.Dtype.t -> bool
     every dtype but booleans, [Max], [Min] and [Arg] every dtype, [Logsumexp]
     and [Moments] floats. *)
 
+val width : reduction -> int
+(** [width r] is the number of destinations [r] stores: two for [Arg] and
+    [Moments], one for the others. *)
+
 (** The type for reading a collection ['c] of reductions in place, as
     {!type-dtypes} reads arrays: [reductions c] reductions, the [i]th
     [kind c i] of the program's output [output c i]. *)

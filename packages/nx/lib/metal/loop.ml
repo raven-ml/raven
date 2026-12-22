@@ -3963,10 +3963,6 @@ let order_of rank ~reduced =
   in
   (Array.of_list (kept @ reduced), List.length kept)
 
-let destinations : Nx_kernel.reduction -> int = function
-  | Arg _ | Moments -> 2
-  | Monoid _ | Logsumexp -> 1
-
 (* A Logsumexp's or Moments' second pass with its first in its launch
    (reduce_launches' [once]). *)
 let once_fold : Nx_kernel.reduction -> fold option = function
@@ -3999,7 +3995,7 @@ let rec reduce_pass ~decided ~gpu (p : P.t) ~shape ~axes rs ops outs =
   let terms = product w.ext w.kept (Array.length w.ext) in
   let firsts = Array.make (Array.length rs) 0 in
   for i = 1 to Array.length rs - 1 do
-    firsts.(i) <- firsts.(i - 1) + destinations (fst rs.(i - 1))
+    firsts.(i) <- firsts.(i - 1) + Nx_kernel.width (fst rs.(i - 1))
   done;
   (* An output of at most a group's 16 slots of blocks (NX_LOOP_LANES counts
      both a slot's lanes and a group's slots). *)
@@ -4013,7 +4009,7 @@ let rec reduce_pass ~decided ~gpu (p : P.t) ~shape ~axes rs ops outs =
     let r, k = rs.(i) in
     match once_fold r with
     | Some fold when few -> (
-        let dsts = Array.sub outs firsts.(i) (destinations r) in
+        let dsts = Array.sub outs firsts.(i) (Nx_kernel.width r) in
         match
           reduce_launches ~once:true ~gpu p w wops dsts ~k
             ~carrier:(carrier_of p k r) ~fold ~rows ~terms ~seg:terms
@@ -4038,7 +4034,7 @@ let rec reduce_pass ~decided ~gpu (p : P.t) ~shape ~axes rs ops outs =
     | Some ls -> rev := List.rev_append ls !rev
     | None ->
         let r, k = rs.(i) in
-        let dsts = Array.sub outs firsts.(i) (destinations r) in
+        let dsts = Array.sub outs firsts.(i) (Nx_kernel.width r) in
         let carrier = carrier_of p k r in
         let folds = ref (folds r) in
         while not (List.is_empty !folds) do
@@ -4061,7 +4057,7 @@ let rec halves_fitting ~gpu p ~shape ~axes rs ops outs =
   let h = Array.length rs / 2 in
   let first = Array.sub rs 0 h
   and rest = Array.sub rs h (Array.length rs - h) in
-  let d = Array.fold_left (fun n (r, _) -> n + destinations r) 0 first in
+  let d = Array.fold_left (fun n (r, _) -> n + Nx_kernel.width r) 0 first in
   let fitting rs outs =
     match reduce_pass ~decided:true ~gpu p ~shape ~axes rs ops outs with
     | _ -> [ (rs, outs) ]
