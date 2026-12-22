@@ -154,5 +154,36 @@ let () =
                    ]
                    (listed ~aside
                       (branch ~gives:false 0 body @ [ line "end" [] ])));
+             test "one that gives a value in another jumps back into it"
+               (fun () ->
+                 let inner = branch ~gives:true 1 [ line "two" [] ] in
+                 let body = (line "one" [] :: inner) @ [ line "three" [] ] in
+                 equal (list string)
+                   [
+                     "when .L0";
+                     ".L1:";
+                     "end";
+                     ".L2:";
+                     "two";
+                     "jump .L3";
+                     ".L0:";
+                     "one";
+                     "when .L2";
+                     ".L3:";
+                     "three";
+                     "jump .L1";
+                   ]
+                   (listed ~aside
+                      (branch ~gives:true 0 body @ [ line "end" [] ])));
+             cases "a branch that lacks a bound is refused" ~id:fst
+               [
+                 ("its end", fun u -> not (Ops.is Op.Endif u));
+                 ("its start", fun u -> not (Ops.is Op.If u));
+                 ("the jump past it", fun u -> Isa.code u <> Some "unless l");
+               ]
+               (fun (_, kept) ->
+                 let lines = branch ~gives:true 0 [ line "one" [] ] in
+                 raises_match (Exn.invalid_arg ~sub:"a branch") (fun () ->
+                     listed ~aside (List.filter kept lines)));
            ];
        ])

@@ -71,8 +71,9 @@
    the group is empty.
 
    [divided] runs, on the first CUDA GPU, a kernel in tolk's own instructions of
-   8 divisions of each of 4 million elements, whose operands are all ordinary or
-   all rare, of float32 and of float64. Without a CUDA GPU the group is empty.
+   32 divisions of each of 4 million float32 elements, whose operands are
+   ordinary, rare in 1 element of 100, or all rare, and one of 8 divisions of
+   rare float64 elements. Without a CUDA GPU the group is empty.
 
    [gated-nv] runs, on the first GPU NVIDIA's kernel driver holds and in tolk's
    own instructions, the sums of 8 buffers of 2M float32 values, stored only
@@ -582,10 +583,11 @@ let gated open_device =
 
 (* [times] divisions of each element of a buffer, each by the quotient before
    it, in NVIDIA's instructions, of ordinary operands and of rare ones, which
-   each division takes a branch for. *)
+   each division takes a branch for. 32 divisions are past the 128 KiB of
+   instructions that threads run without waiting for more. *)
 let divided open_device =
-  let n = 1 lsl 22 and times = 8 in
-  let sink dt =
+  let n = 1 lsl 22 in
+  let sink dt times =
     let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
     let at slot = Ops.index (Shape.param ~shape:[ Int n ] slot dt) [ i ] in
     let a = Ops.load (at 1) [] and b = Ops.load (at 2) [] in
@@ -594,27 +596,36 @@ let divided open_device =
     Ops.sink ~kernel:(Ops.kernel_info ())
       [ Ops.end_ (Ops.store (at 0) x) [ i ] ]
   in
-  let case (row, dt, byte) =
+  (* Of a value and itself, the quotients are 1 and that value in turn. Bytes of
+     0x3e are 0.186, and bytes of 0x01 are 2.4e-38, or 7.7e-304 in float64. *)
+  let operands dt percent =
+    let size = Dtype.itemsize dt and st = Random.State.make [| 7 |] in
+    let is_rare = Array.init n (fun _ -> Random.State.int st 100 < percent) in
+    let byte k = if is_rare.(k / size) then '\x01' else '\x3e' in
+    Rig.Buffer.of_string (String.init (n * size) byte)
+  in
+  let case (row, dt, times, percent) =
     Thumper.bench_with_setup
       ~setup:(fun () ->
         let d = open_device () in
         let target = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
-        let scratch d dt n =
-          let b = Rig.Buffer.create d (n * Dtype.itemsize dt) in
-          Rig.Buffer.fill b byte;
+        let src = operands dt percent in
+        let scratch d _ _ =
+          let b = Rig.Buffer.create d (Rig.Buffer.length src) in
+          Rig.Buffer.copy ~src ~dst:b;
           b
         in
-        compiled ~renderer:(Device.renderer target) ~scratch d (sink dt))
+        let renderer = Device.renderer target in
+        compiled ~renderer ~scratch d (sink dt times))
       row
       (fun run -> run ())
   in
-  (* Of a value and itself, the quotients are 1 and that value in turn. Bytes of
-     0x3e are 0.186, and bytes of 0x01 are 2.4e-38, or 7.7e-304 in float64. *)
   List.map case
     [
-      ("ordinary-8", Dtype.Float32, '\x3e');
-      ("rare-8", Dtype.Float32, '\x01');
-      ("rare-f64-8", Dtype.Float64, '\x01');
+      ("ordinary-32", Dtype.Float32, 32, 0);
+      ("rare-1-in-100-32", Dtype.Float32, 32, 1);
+      ("rare-32", Dtype.Float32, 32, 100);
+      ("rare-f64-8", Dtype.Float64, 8, 100);
     ]
 
 (* [out[i]] is the sum of 8 buffers at [i], stored only where [i]'s block of

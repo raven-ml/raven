@@ -81,6 +81,21 @@ let comparisons =
       equal int (if is_long then 2 else 1) (count is_compare);
       equal int 0 (count (contains "plop3")))
 
+(* A thread that divides ordinary operands reads the lines up to [exit] without
+   a jump taken. *)
+let rare_after_exit =
+  test "the work of a division's rare operands stands after the exit" (fun () ->
+      let load slot = Ops.load (at (buffer slot 1 Float32) (Ops.int 0)) [] in
+      let quotient = Ops.alu (load 1) Op.Fdiv [ load 2 ] in
+      let out = at (buffer 0 1 Float32) (Ops.int 0) in
+      let k = sink "divided" [ Ops.store out quotient ] in
+      let listed = lines (listing (compile (Lazy.force renderer) k)) in
+      let is_exit = contains "exit" and is_jump = contains "bra " in
+      let before = List.take_while (Fun.negate is_exit) listed in
+      let after = List.drop_while (Fun.negate is_exit) listed in
+      equal int 1 (List.length (List.filter is_jump before));
+      equal int 1 (List.length (List.filter is_jump after)))
+
 let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
 
 (* The element at [from] of a buffer of [values], copied to one place of another
@@ -288,6 +303,7 @@ let () =
        [
          lists;
          comparisons;
+         rare_after_exit;
          on "CUDA";
          on "NV";
          group "in NVIDIA's instructions" suite;

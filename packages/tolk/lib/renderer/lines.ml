@@ -243,6 +243,8 @@ let set_aside jumps lines =
         let aside = inner @ aside in
         match (left, kept) with
         | [], _ -> invalid_arg "a branch has no end"
+        | e :: _, [] when List.length (src e) = 2 ->
+            invalid_arg "a branch has no jump past it"
         | e :: rest, jump :: before when List.length (src e) = 2 ->
             let place = nth e 1 in
             let back = jumps.always (nth branch 0) in
@@ -252,8 +254,9 @@ let set_aside jumps lines =
     | u :: rest when not (is Op.Endif u) -> go (u :: kept) aside rest
     | rest -> (kept, aside, rest)
   in
-  let kept, aside, _ = go [] [] lines in
-  List.rev (aside @ kept)
+  match go [] [] lines with
+  | kept, aside, [] -> List.rev (aside @ kept)
+  | _ -> invalid_arg "a branch ends that has not begun"
 
 let listing ?aside ~row_of ~arguments lines =
   let lines =

@@ -2445,12 +2445,13 @@ module Make () : S = struct
   (* Past 128 KiB of lines threads wait for their instructions, those that they
      skip among them. *)
   let aside =
+    let guarded = of_width true bra in
     let turned jump place =
-      match Ops.src_without_body jump with
-      | _ :: unless :: test ->
+      match (row_of jump, Ops.src_without_body jump) with
+      | Some row, _ :: unless :: test when row == guarded ->
           let unless = imm (1 - Int64.to_int (integer unless)) in
           Ops.replace jump ~src:(Ops.body jump :: place :: unless :: test)
-      | _ -> invalid_arg "a jump past a branch has a test"
+      | _ -> invalid_arg "a branch has no jump past it"
     in
     let always place = ins Dtype.Void (of_width false bra) [ place ] in
     { Lines.turned; always }
