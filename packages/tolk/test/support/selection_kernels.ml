@@ -2153,6 +2153,21 @@ let gated_by_its_choice ?(terms = 0) dt n =
     (Ops.where is_small (Ops.add first x) other)
     (i, j, Shape.valid place is_small)
 
+(* A row of [n] elements, loaded whole. An integer of 64 bits says which, up to
+   the row 5. *)
+let row_by_a_wide_index dt n =
+  let j = range n in
+  let k = at (buffer 2 1 Uint64) (Ops.int 0) in
+  let k = Ops.where (Ops.lt k (like k 5)) k (like k 5) in
+  let place = Ops.O.((Ops.cast k Dtype.Weak_int * Ops.int n) + j) in
+  let x = at (buffer 1 (6 * n) dt) place in
+  let copied = Ops.end_ (Ops.store (at (buffer 0 n dt) j) x) [ j ] in
+  {
+    name = Format.asprintf "a row of %d %a by a wide index" n Dtype.pp dt;
+    sink = sink ~opts:[ upcast 0 n ] "row_by_a_wide_index" [ copied ];
+    sizes = [ (1, dt, 6 * n); (2, Uint64, 1) ];
+  }
+
 (* The sum of the doubles of a loop's counts, in each of 2 elements. *)
 let counts_summed dt n =
   let rows = grid 2 and k = range ~axis:2 n in
@@ -2330,6 +2345,7 @@ let folded =
   @ [ outside Float16 1 63; outside Float16 3 70 ]
   @ [ seldom_chosen Int64 37; gated_by_a_load 65; counts_summed Float32 40 ]
   @ [ below_one_constant Int32 35 ]
+  @ [ row_by_a_wide_index Float32 4; row_by_a_wide_index Int16 2 ]
   @ List.concat_map
       (fun dt -> of_one_constant dt 9)
       Dtype.[ Float16; Float32; Float64 ]

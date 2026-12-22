@@ -1202,11 +1202,11 @@ module Make () : S = struct
       | _ when Ops.is_literal u -> true
       | _ when Option.is_some (Gpu.seed u) -> false
       | _ when Option.is_some (Isa.code u) -> is_written_so u
-      | (Op.After | Op.Bitcast | Op.Shrink), x :: _ -> in_scalar x
+      | (Op.After | Op.Bitcast), x :: _ -> in_scalar x
       | Op.Buffer, _ when Ops.addrspace u = Some Dtype.Reg ->
           if (Ops.param_arg_of u).slot >= 0 then is_scalar u else not (own u)
       | (Op.Param | Op.Special), _ -> not (varying u)
-      | Op.Index, _ -> is_computed_so ()
+      | (Op.Index | Op.Shrink), _ -> is_computed_so ()
       (* A gated load is of the threads whose gate holds. *)
       | Op.Load, _ :: _ :: _ -> false
       (* Scalars are loaded from global memory alone. *)
