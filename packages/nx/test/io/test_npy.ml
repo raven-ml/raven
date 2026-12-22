@@ -1014,6 +1014,57 @@ let load_npz =
             (flip_byte s (data + (k mod size))));
     ]
 
+(* The bytes of the entries that hold [a], each an npy file. *)
+let entries_bytes a =
+  List.fold_left
+    (fun n (_, Nx.P x) ->
+      n + String.length (Nx_io.to_string (Nx_io.Npy.encode x)))
+    0 (Archive.to_list a)
+
+let npz_nbytes =
+  group "Npz.nbytes"
+    [
+      cases "nbytes is the bytes of the npy entries, and no other's" ~id:Fun.id
+        [ "archive.npz"; "savez.npz"; "other_names.npz"; "skipped_entries.npz" ]
+        (fun name ->
+          let load f =
+            Nx_io_unix.load (fixture name) f |> Result.error_to_failure
+          in
+          equal int
+            (entries_bytes (load Nx_io.Npz.decode))
+            (load Nx_io.Npz.nbytes));
+      prop "nbytes is the bytes of the entries an archive is saved as"
+        ~examples:[ [] ]
+        (Gen.with_pp pp_entries (archives npy_dtypes))
+        (fun entries ->
+          cover "several entries" (List.length entries >= 2);
+          let a = archive_of entries in
+          let b = Rig.Buffer.of_string (Nx_io.to_string (Nx_io.Npz.encode a)) in
+          equal int (entries_bytes a)
+            (Nx_io.Npz.nbytes ~name:"npz" b |> Result.error_to_failure));
+      test "an entry that states more than deflate can give is refused"
+        (fun () ->
+          let a = Archive.of_list [ ("w", Nx.P (zeros ())) ] in
+          let s = Nx_io.to_string (Nx_io.Npz.encode a) in
+          let b = Bytes.of_string s in
+          (* The entry's uncompressed size, of 8 bytes, lies 12 bytes after the
+             checksum in the descriptor (APPNOTE 4.3.9), and first in the ZIP64
+             field that follows the name in the central record (4.3.12 and
+             4.5.3), 30 bytes and the name past the checksum. *)
+          let crc, central_crc = crc_offsets s in
+          let central = central_crc + 30 + String.length "w.npy" + 4 in
+          List.iter
+            (fun at ->
+              equal ~msg:"the size there" int64 (String.get_int64_le s at)
+                (Int64.of_int (entries_bytes a));
+              Bytes.set_int64_le b at 0x7fff_ffffL)
+            [ crc + 12; central ];
+          let s = Bytes.to_string b in
+          let naming = "more data than its DEFLATE data holds" in
+          rejects ~naming Nx_io.Npz.nbytes ~name:"npz" s;
+          rejects ~naming Nx_io.Npz.decode ~name:"npz" s);
+    ]
+
 let save_npz =
   group "Npz.encode"
     [
@@ -1103,4 +1154,5 @@ let save_npz =
           equal memory lies (memory_of loaded));
     ]
 
-let () = exit (run "nx.io NumPy" [ npy; rows; concat; load_npz; save_npz ])
+let () =
+  exit (run "nx.io NumPy" [ npy; rows; concat; load_npz; npz_nbytes; save_npz ])

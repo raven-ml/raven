@@ -380,12 +380,12 @@ let open_in file =
 let entries archive = archive.entries
 let find archive name = Hashtbl.find_opt archive.names name
 let name e = e.record.name
-let size e = e.record.uncompressed_size
 
 type data = Stored of Rig.Buffer.t | Inflated of Rig.Buffer.t
 
 (* [check r] fails unless the entry [r] is stored or deflated, with no flag but
-   a data descriptor, UTF-8 and DEFLATE's options. *)
+   a data descriptor, UTF-8 and DEFLATE's options, and of a size its bytes can
+   hold. *)
 let check r =
   if r.flags land encrypted_flag <> 0 then
     Fail.malformedf "ZIP entry %S is encrypted" r.name;
@@ -395,7 +395,16 @@ let check r =
   if r.flags land lnot allowed_flags <> 0 then
     Fail.malformedf "ZIP entry %S: flags 0x%04x" r.name r.flags;
   if r.method_ = stored && r.compressed_size <> r.uncompressed_size then
-    Fail.malformedf "stored ZIP entry %S has inconsistent sizes" r.name
+    Fail.malformedf "stored ZIP entry %S has inconsistent sizes" r.name;
+  (* Deflate expands at most 1032 times: 258 bytes from two bits. The product
+     cannot wrap: the compressed bytes lie in the file. *)
+  if r.uncompressed_size > 1032 * r.compressed_size then
+    Fail.malformedf
+      "ZIP entry %S declares more data than its DEFLATE data holds" r.name
+
+let size { record = r; _ } =
+  check r;
+  r.uncompressed_size
 
 (* A writer that computes no CRC-32 states 0, as PyTorch's does when told to
    compute none: such an entry is read unchecked. *)
@@ -405,10 +414,6 @@ let check_crc r (bytes : bytes) =
 
 let inflate r (src : bytes) =
   let len = r.compressed_size in
-  (* Deflate expands at most 1032 times: 258 bytes from two bits. *)
-  if r.uncompressed_size / 1032 > len then
-    Fail.malformedf
-      "ZIP entry %S declares more data than its DEFLATE data holds" r.name;
   let size = r.uncompressed_size in
   let inflated = Array1.create int8_unsigned c_layout size in
   (* The DEFLATE data decodes into the declared size and ends at the declared

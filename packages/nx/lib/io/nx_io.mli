@@ -63,6 +63,17 @@
     entry once. An entry whose stated CRC-32 is 0 is read unchecked, since
     PyTorch states 0 when told to compute none.
 
+    {b Large files.} A small file may hold large arrays, compressed or, in HDF5,
+    never written. {!Npz.nbytes}, {!Image.nbytes}, {!Tiff.nbytes} and
+    {!Hdf5.nbytes} give their bytes without decoding them, so that a program can
+    refuse a file first. An audio file holds {!Audio.length} times
+    {!Audio.channels} samples, of at most 8 bytes each. The arrays of an npy,
+    SafeTensors or GGUF file take no more bytes than the file.
+
+    A read of a TIFF or HDF5 file decompresses each chunk whole, so it also
+    holds a chunk and up to a second copy of it. A chunk may be larger than the
+    read's result, but takes at most 2560 times the file's bytes.
+
     A mapped value keeps the host's borrow of its bytes while it is reachable.
     {b The bytes must not change while a mapped value over them is reachable.} A
     change may show in the value's elements. [Nx_io_unix] states what this asks
@@ -467,6 +478,15 @@ module Npz : sig
       name ends in [.npy] holds no npy stream, as the [__MACOSX/._w.npy] that
       macOS's Finder writes beside [w.npy] does. *)
 
+  val nbytes : name:string -> Rig.Buffer.t -> (int, string) result
+  (** [nbytes ~name b] is the bytes of the entries {!decode} reads, as the zip
+      archive states them: the bytes of its arrays and of their npy headers, so
+      at least {!Nx.nbytes} of the arrays together. It inflates nothing, and
+      {!decode} is [Error] for an entry of another size.
+
+      It is [Error] as {!decode} is for the zip archive's records and the
+      entries' names. *)
+
   val encode : 'd Archive.t -> sink -> unit
   (** [encode a s] writes [a]'s entries to [s] as an npz file. Each entry is
       compressed with DEFLATE if that shrinks its first 64 KiB, and stored
@@ -748,7 +768,8 @@ end
     load recognises either by its contents, and refuses a TorchScript archive,
     which [torch.jit.load] reads, and the tar archive of PyTorch before 0.1.10.
     PyTorch compresses no entry. An archive that was compressed later loads if
-    its [data.pkl] has at most 2{^ 22} bytes, or the file's length if greater.
+    its [data.pkl] has at most 2{^ 22} bytes, or the file's length if greater,
+    and its storages may then take 1032 times the file's bytes.
 
     A pickle may use pickletools' opcodes of protocols 1 to 5. It may not use
     [EXT1], [EXT2] and [EXT4], which index the writer's registry, [NEXT_BUFFER],
@@ -1041,6 +1062,17 @@ module Image : sig
 
       It is [Error] as {!section-errors} states, and if the file is neither a
       PNG nor a JPEG stream, or if a checksum does not match. *)
+
+  val nbytes : name:string -> Rig.Buffer.t -> (int, string) result
+  (** [nbytes ~name b] is {!Nx.nbytes} of the image {!decode} returns, from a
+      PNG file's chunks or a JPEG file's frame header. While it runs, {!decode}
+      also holds a PNG file's inflated scanlines, or a JPEG file's coefficients
+      and the samples they give.
+
+      It is [Error] as {!decode} is for a file that is neither a PNG nor a JPEG
+      stream, for a PNG file's chunks and their checksums, for a JPEG file's
+      frame header, and for a file too short for the image it states. {!decode}
+      may still be [Error] for a JPEG file's other headers. *)
 
   val encode_png : ?dpi:float -> ?srgb:bool -> 'd Nx.uint8_t -> sink -> unit
   (** [encode_png x s] writes the image [x] to [s] as a PNG file of 8 bits per

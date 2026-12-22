@@ -1213,7 +1213,31 @@ let png_chunks =
               Nx_io.Image.encode_png ~dpi tiny ignore));
     ]
 
+let nbytes_of s =
+  Nx_io.Image.nbytes ~name:"image" (Rig.Buffer.of_string s)
+  |> Result.error_to_failure
+
+let nbytes =
+  group "Image.nbytes"
+    [
+      prop "nbytes is the bytes of a PNG's image" built_pngs (fun p ->
+          cover "a palette" (p.color = 3);
+          cover "a sample of less than a byte" (p.depth < 8);
+          cover "a sample of 16 bits" (p.depth = 16);
+          cover "a tRNS chunk" (Option.is_some p.trns);
+          let s = png_file p in
+          equal int (Nx.nbytes (decode s)) (nbytes_of s));
+      cases "nbytes is the bytes of a JPEG's image" ~id:Fun.id
+        [ "jpeg_gray.jpg"; "jpeg_422.jpg"; "jpeg_cmyk.jpg" ] (fun name ->
+          let s = read (fixture name) in
+          equal int (Nx.nbytes (decode s)) (nbytes_of s));
+      cases "a file that is no image, or ends in its header, is refused"
+        ~id:String.escaped
+        [ ""; "GIF89a"; String.sub (read (fixture "png_rgba.png")) 0 20 ]
+        (fun s -> rejects Nx_io.Image.nbytes ~name:"image" s);
+    ]
+
 let () =
   exit
     (run "nx.io images"
-       [ images; decoding; png_encoding; jpeg_encoding; png_chunks ])
+       [ images; decoding; nbytes; png_encoding; jpeg_encoding; png_chunks ])

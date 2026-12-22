@@ -734,6 +734,13 @@ let refusals : (string * string * string) list =
 let doubled d =
   ")q\x00" ^ String.concat "" (List.init d (fun _ -> "h\x00\x86q\x00"))
 
+(* A bytes object of 5000 random bytes, which deflate does not shrink: they
+   could inflate to 5 MB. *)
+let noise =
+  let random = Random.State.make [| 0x7074 |] in
+  "B" ^ le 4 5000
+  ^ String.init 5000 (fun _ -> Char.chr (Random.State.int random 256))
+
 let opcode_cases =
   group "opcodes"
     [
@@ -769,16 +776,19 @@ let opcode_cases =
       cases "a compressed entry's declared size is held to" ~id:fst
         [
           ( "a pickle past its bound, its bytes unread",
-            ("data.pkl", (1 lsl 22) + 1, "4194305 bytes, compressed") );
+            (noise, "data.pkl", (1 lsl 22) + 1, "4194305 bytes, compressed") );
+          ( "a pickle of more bytes than deflate can give",
+            ("N", "data.pkl", (1 lsl 22) + 1, "more data than its DEFLATE") );
           ( "a byte order past its bound, its bytes unread",
-            ("byteorder", 7, "a byteorder of 7 bytes") );
-          ("a pickle of more bytes", ("data.pkl", 3, "invalid DEFLATE data"));
+            ("N", "byteorder", 7, "a byteorder of 7 bytes") );
+          ( "a pickle of more bytes",
+            ("N", "data.pkl", 3, "invalid DEFLATE data") );
         ]
-        (fun (_, (entry, size, naming)) ->
+        (fun (_, (body, entry, size, naming)) ->
           let declared name n = if name = "archive/" ^ entry then size else n in
           refused ~naming
             (checkpoint ~declared ~deflated:true ~byteorder:"little"
-               (pickle "N") []));
+               (pickle body) []));
       test "a LONG4 of 10^6 bytes loads as its bytes" (fun () ->
           let b = String.make 999_999 '\x01' ^ "\x02" in
           equal value (Long b)

@@ -101,9 +101,8 @@ module Npy = struct
 end
 
 module Npz = struct
-  let decode ~name file =
-    Fail.decode name @@ fun () ->
-    let zip = Zip.open_in file in
+  (* The entries of [zip] that hold an array, each with the array's name. *)
+  let arrays zip =
     let suffix = ".npy" in
     let array e =
       let entry = Zip.name e in
@@ -113,9 +112,24 @@ module Npz = struct
         let name = String.sub entry 0 n in
         if name = "" then
           Fail.malformed {|the entry ".npy" has no name before .npy|};
-        Some (name, npy_entry (Zip.read zip e))
+        Some (name, e)
     in
-    Archive.of_list (List.filter_map array (Zip.entries zip))
+    List.filter_map array (Zip.entries zip)
+
+  let decode ~name file =
+    Fail.decode name @@ fun () ->
+    let zip = Zip.open_in file in
+    let read (name, e) = (name, npy_entry (Zip.read zip e)) in
+    Archive.of_list (List.map read (arrays zip))
+
+  (* The sum cannot wrap: a size is at most 1032 times its entry's bytes, and no
+     two entries share a byte. *)
+  let nbytes ~name file =
+    Fail.decode name @@ fun () ->
+    List.fold_left
+      (fun n (_, e) -> n + Zip.size e)
+      0
+      (arrays (Zip.open_in file))
 
   let encode archive sink =
     let by = "Nx_io.Npz.encode" in
@@ -249,6 +263,11 @@ let pixels_per_metre ~by dpi =
 
 module Image = struct
   let decode ~name file = Fail.decode name @@ fun () -> decode_image file
+
+  let nbytes ~name file =
+    Fail.decode name @@ fun () ->
+    let h, w, c = Storage.read file Image.probe in
+    h * w * c
 
   let encode_png ?dpi ?(srgb = false) x sink =
     let by = "Nx_io.Image.encode_png" in

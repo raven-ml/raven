@@ -35,7 +35,11 @@ val name : entry -> string
 
 val size : entry -> int
 (** [size e] is the byte count the archive declares for [e]'s bytes, before any
-    is read. {!read} returns that many, or raises. *)
+    is read. {!read} returns that many, or raises. It is at most 1032 times the
+    bytes that hold [e] in the archive.
+
+    Raises {!Fail.Malformed} as {!read} does for what the archive declares of
+    [e]. *)
 
 (** The type for an entry's bytes: a view of the archive's bytes for a stored
     entry, and new host memory nothing else reads for a compressed one. *)
@@ -46,8 +50,8 @@ val read : in_file -> entry -> data
 
     Raises {!Fail.Malformed} naming [e] if it is encrypted, compressed by a
     method other than DEFLATE, or has a flag other than a data descriptor's,
-    UTF-8's and DEFLATE's options, or if its checksum does not match or its
-    DEFLATE data is malformed. *)
+    UTF-8's and DEFLATE's options, or if it declares more bytes than its own can
+    hold, its checksum does not match or its DEFLATE data is malformed. *)
 
 (** {1:writing Writing} *)
 
