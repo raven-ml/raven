@@ -5,12 +5,12 @@
 
 (** Moves and their adjoints: a call's launches of moves.cu.
 
-    A plan takes a call nx.cuda found nothing to refuse in, its buffers
-    live, and writes its launches' parameters as kernels.h lays them out,
-    as calls each submitted as one submission: every call's launches that
-    share the workspace are one. A submission's refs follow its kernels
-    alone, and the sequences of kernels the plans make are fewer than 120.
-    A launch's grid follows its work alone and changes no bit. *)
+    A plan takes a call that fits, its buffers live, and writes its launches'
+    parameters as kernels.h lays them out, as calls each submitted as one
+    submission: every call's launches that share the workspace are one. A
+    submission's refs follow its kernels alone, and the sequences of kernels the
+    plans make are fewer than 120. A launch's grid follows its work alone and
+    changes no bit. *)
 
 type index := (int64, Nx_array.Dtype.int64_elt) Nx_array.t
 

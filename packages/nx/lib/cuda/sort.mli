@@ -5,9 +5,9 @@
 
 (** Sorts and numberings: their launches of sort.cu.
 
-    A plan takes a call nx.cuda found nothing to refuse in and chooses its
-    path by the slice's length and the elements it keeps (sort.cu states
-    the paths), then writes each launch's parameters. *)
+    A plan takes a call that fits and chooses its path by the slice's length and
+    the elements it keeps (sort.cu states the paths), then writes each launch's
+    parameters. *)
 
 val sort :
   axis:int ->

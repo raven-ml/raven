@@ -1900,10 +1900,8 @@ let finish ?(most = max_int) b =
 let plan ~batch ~contracting ~segments ~acc ~dst ~init oa ob =
   let b = builder () in
   let c = read_call b ~batch ~contracting ~segments ~acc ~dst ~init oa ob in
-  let _, cx = ct_of acc in
   let scaled = Option.is_some c.sa || Option.is_some c.sb in
-  if scaled && (cx || not (ct_float (fst (ct_of acc)))) then Error A.Declined
-  else if L.numel (layout dst) = 0 then Ok []
+  if L.numel (layout dst) = 0 then Ok []
   else
     (* float8 operands of 8 rows or columns or fewer sum on gemv, which
        decodes them as it loads: the matrix units would take them through

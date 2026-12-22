@@ -5,14 +5,13 @@
 
 (** Launches of the cubin's kernels and the calls that submit them.
 
-    A plan lowers a call nx.cuda found nothing to refuse in to calls, each
-    one submission of its launches in order: launches that share the
-    device's workspace or tickets are one call's, so that no other call's
-    work comes between them. A launch names its kernel, its geometry, its
-    parameters and its refs, the parameter bytes that hold a byte offset
-    into a slot's buffer. A call names the buffer of each slot, the
-    stand-ins {!workspace} and {!tickets} where it uses the device's, and
-    the bytes it needs of them.
+    A plan lowers a call that fits to calls, each one submission of its launches
+    in order: launches that share the device's workspace or tickets are one
+    call's, so that no other call's work comes between them. A launch names its
+    kernel, its geometry, its parameters and its refs, the parameter bytes that
+    hold a byte offset into a slot's buffer. A call names the buffer of each
+    slot, the stand-ins {!workspace} and {!tickets} where it uses the device's,
+    and the bytes it needs of them.
 
     Calls whose launches have the same kernels, parameter sizes and refs
     take parts of one submission ({!key}), so a device keeps one submission

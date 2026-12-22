@@ -798,13 +798,9 @@ let scatter (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
     zero pl ws ~byte:0 ~words;
     ws
   in
-  let computed =
-    nu = 0 || nd = 0
-    ||
-    match c with
-    | Set when unique ->
-        pass K.scatter_set;
-        true
+  if nu > 0 && nd > 0 then
+    begin match c with
+    | Set when unique -> pass K.scatter_set
     | Set ->
         (* An owner is a position plus one, 0 for none: 32 bits hold it
            up to 2^32 - 1 positions. *)
@@ -815,24 +811,17 @@ let scatter (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
           i32 p S.wide (if wide then 1 else 0)
         in
         pass ~f:own K.scatter_own;
-        pass ~f:own K.scatter_owned;
-        true
+        pass ~f:own K.scatter_owned
     | Max | Min ->
         let op = if c = Max then K.scatter_max else K.scatter_min in
         if g.count = 2 then begin
           let ws = zeros nd in
           pass ~f:(fun p -> ptr p S.locks ws) op
         end
-        else pass op;
-        true
-    | Add when not float ->
-        pass K.scatter_add_int;
-        true
-    | Add when unique ->
-        pass K.scatter_add_unique;
-        true
+        else pass op
+    | Add when not float -> pass K.scatter_add_int
+    | Add when unique -> pass K.scatter_add_unique
     | Add ->
-        tree_add pl ~axis ~dst idx u (if g.count = 2 then as_parts g else g);
-        true
-  in
-  if computed then finish pl else Error A.Declined
+        tree_add pl ~axis ~dst idx u (if g.count = 2 then as_parts g else g)
+    end;
+  finish pl

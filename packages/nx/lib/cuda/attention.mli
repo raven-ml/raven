@@ -5,15 +5,14 @@
 
 (** Attention's launches of attention.cu.
 
-    A plan takes a call nx.cuda found nothing to refuse in, chooses its
-    path by the dtypes and [dk] (attention.cu's header), cuts its keys into
-    parts where its units are few, and lowers each output of its pair program
-    to a tape that a launch runs on planes it fills: outputs 0 and 2 into words
-    of bits that the attention kernel reads, output 1 in that kernel. Where the
-    words pass a constant, it cuts the call into bands of rows, or of key heads,
-    whose words take the same place in turn. An output whose tape does not fit a
-    launch computes in part through {!Loop.map} first, into temporaries the
-    launch reads as loads. *)
+    A plan takes a call that fits, chooses its path by the dtypes and [dk]
+    (attention.cu's header), cuts its keys into parts where its units are few,
+    and lowers each output of its pair program to a tape that a launch runs on
+    planes it fills: outputs 0 and 2 into words of bits that the attention
+    kernel reads, output 1 in that kernel. Where the words pass a constant, it
+    cuts the call into bands of rows, or of key heads, whose words take the same
+    place in turn. An output whose tape does not fit a launch computes in part
+    through {!Loop.map} first, into temporaries the launch reads as loads. *)
 
 val attention :
   Nx_kernel.Prog.t ->

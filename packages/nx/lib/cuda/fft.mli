@@ -5,11 +5,10 @@
 
 (** A transform's launches of fft.cu.
 
-    A plan takes a transform nx.cuda found nothing to refuse in and lowers it
-    to launches of fft and fft_real, their parameters' bytes and the
-    workspace they share. A line's arithmetic depends on its points and its
-    precision alone, so a result's bits do not depend on its layout, its
-    batch or the launches it runs as. *)
+    A plan takes a transform that fits and lowers it to launches of fft and
+    fft_real, their parameters' bytes and the workspace they share. A line's
+    arithmetic depends on its points and its precision alone, so a result's bits
+    do not depend on its layout, its batch or the launches it runs as. *)
 
 type cache
 (** The type for a device's plans of lines, kept from call to call. *)
@@ -24,9 +23,8 @@ val c2c :
   dst:(Complex.t, 's) Nx_array.t ->
   (Complex.t, 's) Nx_array.t ->
   Launch.plan
-(** [c2c c d ~axes ~dst x] plans {!Nx_kernel.S.c2c} of operands it refuses
-    nothing in, as one call. Raises [Out_of_memory] where the host has no
-    memory for a plan. *)
+(** [c2c c d ~axes ~dst x] plans {!Nx_kernel.S.c2c} of a call that fits, as one
+    call. Raises [Out_of_memory] where the host has no memory for a plan. *)
 
 val r2c :
   cache ->

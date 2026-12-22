@@ -5,14 +5,13 @@
 
 (** A loop's launches of loop.cu.
 
-    A plan takes a call nx.cuda found nothing to refuse in, and lowers
-    it to the parameter words of its launches (kernels.h, Loops): its walk
-    over the loop's axes, its operands' descriptors and its program's tape.
-    A call too wide for one launch runs in parts, each a submission of its
-    own: its outputs or its reductions split, its program cut at nodes
-    mapped into temporaries. A launch's association follows the call's
-    extents and dtypes alone, so a result's bits depend on its terms'
-    values alone, whatever the parts. *)
+    A plan takes a call that fits, and lowers it to the parameter words of its
+    launches (kernels.h, Loops): its walk over the loop's axes, its operands'
+    descriptors and its program's tape. A call too wide for one launch runs in
+    parts, each a submission of its own: its outputs or its reductions split,
+    its program cut at nodes mapped into temporaries. A launch's association
+    follows the call's extents and dtypes alone, so a result's bits depend on
+    its terms' values alone, whatever the parts. *)
 
 val map :
   Nx_kernel.Prog.t ->

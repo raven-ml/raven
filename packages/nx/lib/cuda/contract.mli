@@ -5,13 +5,12 @@
 
 (** A contraction's launches of contract.cu.
 
-    A plan takes a call nx.cuda found nothing to refuse in and lowers it
-    to one submission: packs of the operands a kernel does not read where
-    they lie; per window of one launch's bounds, a segmented call's
-    prepass and a launch of the contraction; and a pack of y out of the
-    workspace.
-    Its association follows the dtypes, the scales and segments given and
-    the extents alone, never a layout or an alignment. *)
+    A plan takes a call that fits and lowers it to one submission: packs of the
+    operands a kernel does not read where they lie; per window of one launch's
+    bounds, a segmented call's prepass and a launch of the contraction; and a
+    pack of y out of the workspace. Its association follows the dtypes, the
+    scales and segments given and the extents alone, never a layout or an
+    alignment. *)
 
 type call = Launch.call
 (** The type for calls, one submission each. A call past one launch's
@@ -30,9 +29,7 @@ val plan :
   Nx_kernel.operand ->
   Launch.plan
 (** [plan ~batch ~contracting ~segments ~acc ~dst ~init a b] plans
-    {!Nx_kernel.S.contract} of a call whose shapes fit, [init] of [dst]'s
-    dtype, as at most one call. It is [Error Declined] for a scale with an
-    integer or complex [acc]. *)
+    {!Nx_kernel.S.contract} of a call that fits, as at most one call. *)
 
 val set_wide_k : int -> unit
 (** [set_wide_k n] makes a Contracting call's tables hold int64 indices

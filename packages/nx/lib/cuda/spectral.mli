@@ -6,11 +6,10 @@
 (** The spectral routines' launches of spectral.cu and of the
     contraction's products, one submission a call.
 
-    A plan takes a call nx.cuda found nothing to refuse in, of a dtype
-    {!Nx_kernel.full_precision} takes, and lowers it to one
-    {!Contract.call}: a copy of an operand that is not C-contiguous, then
-    the steps and products over each matrix's workspace, laid out as
-    kernels.h states, in a buffer of the call's own. No result's bits
+    A plan takes a call that fits, of a dtype {!Nx_kernel.full_precision} takes,
+    and lowers it to one {!Contract.call}: a copy of an operand that is not
+    C-contiguous, then the steps and products over each matrix's workspace, laid
+    out as kernels.h states, in a buffer of the call's own. No result's bits
     depend on the batch. *)
 
 val eigh :
