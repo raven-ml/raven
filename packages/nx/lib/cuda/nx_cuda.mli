@@ -113,44 +113,42 @@
 
 (** {1:moves Gathers, scatters, assemblies and folds}
 
-    [gather], [gather_ranges], [scatter], [assemble] and [fold] compute
-    every case {!Nx_kernel.S} offers.
+    [gather], [gather_ranges], [scatter], [assemble] and [fold] compute every
+    case {!Nx_kernel.S} offers. *)
 
-    A fold adds an index's elements from left to right, in C order of
-    their taps, with no [+0] before the first, and stores [+0] at an index
-    no tap reads. A narrow float's or a sub-byte dtype's fold rounds each
-    addition to its dtype, as {!Nx_kernel.Prog.Add} does. *)
+(** {2:scatter_order Scatters}
 
-(** {2:move_sums Scatter sums}
+    A float [Add] gives [x + S] at a target [x] of [n >= 1] updates. [S] is
+    their sum by the complete binary tree over the positions along the axis, of
+    extent [m]. A node is the sum of its lower half's updates plus the upper
+    half's, or the one half that has updates. The result has the same bits
+    whatever [~unique] and the layouts. A narrow float is summed in [float32]
+    and rounded once, and each part of a complex number is summed apart.
 
-    A scatter's float [Add] at a target [x] whose updates lie at positions
-    [j1 < … < jn] along the axis is [x + S], rounded once to the dtype, a
-    narrow float's from [float32] and a complex number's real and imaginary
-    parts apart. [S] sums the updates by the complete binary tree over the
-    axis's positions. Each subtree, an aligned power of two of positions,
-    adds its two halves, the left first, and a half without an update is
-    left out, so no [+0] enters. Each term passes through at most
-    [h = min n (⌈log₂ m⌉ + 1)] additions, [m] the updates' extent along the
-    axis, so the sum is within [γ(h) (|x| + Σ|ui|)] of the exact one, [γ]
-    as {!Nx_kernel.section-bounds} defines it.
+    A value passes through at most [h = min n (⌈log₂ m⌉ + 1)] additions, so the
+    result, before that rounding, is within [γ(h) (|x| + Σ|uᵢ|)] of the exact
+    sum ({!Nx_kernel.section-bounds}). *)
 
-    Without [~unique], each update, or each row of the last axis where
-    [idx] steps 0 along it, is sorted by target, then a launch for each 8
-    bits of position folds each target's run by the tree. But where the
-    updates have one column and each target takes 64 of them or more on
-    average, tiles of 1024 positions first sum each target's updates in
-    shared memory, and only those sums are sorted. *)
+(** {2:fold_order Folds}
+
+    An element of [dst] adds its taps from left to right in C order of their
+    numbers. Each addition is {!Nx_kernel.Prog.Add}'s in [dst]'s dtype, so a
+    narrow float rounds and a 4-bit integer wraps at each one. nx.cpu adds in
+    the same order, so the results are its bits. *)
 
 (** {2:moves_memory Memory}
 
-    While it runs, a range gather takes 24 bytes on [d] a run and 8 for
-    each 4096 runs of a row; a [Set] without [~unique] 4 bytes a
-    target, 8 where the axis has [2{^32}] updates or more; a [Max] or [Min]
-    of complex numbers 4 bytes a target; and a float [Add] without
-    [~unique] of fewer than [2{^32}] updates at most [75 + 2 w] bytes an
-    update, [w] the bytes of an element, 4 for a narrow float, and 21 KiB.
+    A call takes workspace:
+    - a [gather_ranges], 24 bytes a run and 8 for each 4096 runs of a lead
+      index;
+    - a [Set] without [~unique], 4 bytes an element of [dst], or 8 where the
+      updates have [2{^32}] or more along the axis;
+    - a [Max] or [Min] of complex numbers, 4 bytes an element of [dst];
+    - a float or complex [Add] without [~unique], 21 KiB and at most [75 + 2 w]
+      bytes an update below [2{^32}] updates, more from there on, [w] being the
+      bytes of an element, 4 for a narrow float.
 
-    A range gather allocates more words past 4096 runs a row. *)
+    Any other takes none. *)
 
 (** {1:contractions Contraction}
 
