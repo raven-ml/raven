@@ -1234,22 +1234,108 @@ let copy ~src ~origin ~dims ~e ~lo ~hi dst ~start ~shape =
         Array1.blit (src !at span) (Array1.sub dst !out span))
   end
 
+(* A box of the dataset, [shape] elements from [start], and the byte [out] of
+   the result from which its elements lie, in C order. A window is one box; rows
+   are a box for each window, one after the other, which differ along axis 0
+   alone. *)
+type box = { start : int array; shape : int array; out : int }
+
+let box_bytes e b = Array.fold_left ( * ) e b.shape
+let box_end b = Array.map2 ( + ) b.start b.shape
+
+(* Grids of chunks
+
+   The chunks that boxes cover, by offset: a grid is those between two of its
+   corners. Grids are disjoint and in C order, so that a B-tree's walk asks for
+   the next chunk past a key, and never lists them: a small file may name far
+   more chunks than it holds. *)
+
+type grid = { first : int array; last : int array }
+
+(* The grids of the chunks of [dims] elements the boxes cover, each box of some
+   element. *)
+let grids dims boxes =
+  let origin i = Array.map2 (fun v d -> v / d * d) i dims in
+  let grid b =
+    let last = Array.map (fun h -> h - 1) (box_end b) in
+    { first = origin b.start; last = origin last }
+  in
+  let join joined g =
+    match joined with
+    | p :: rest when g.first.(0) <= p.last.(0) + dims.(0) ->
+        { p with last = Array.map2 Int.max p.last g.last } :: rest
+    | _ -> g :: joined
+  in
+  List.map grid boxes |> List.sort compare |> List.fold_left join [] |> List.rev
+  |> Array.of_list
+
+(* The number of chunks of the grids. *)
+let count ~dims grids =
+  let along g a d = ((g.last.(a) - g.first.(a)) / d) + 1 in
+  Array.fold_left
+    (fun n g -> n + Array.fold_left ( * ) 1 (Array.mapi (along g) dims))
+    0 grids
+
+(* The first chunk of the grid [g] at or past the offset [at], if any. *)
+let next_in ~dims g at =
+  let r = Array.length dims in
+  (* [at] up to axis [a], then [v], then the grid's first. *)
+  let from a v =
+    Array.init r (fun k ->
+        if k < a then at.(k) else if k = a then v else g.first.(k))
+  in
+  let rec go a =
+    if a = r then Some at
+    else if at.(a) < g.first.(a) then Some (from a g.first.(a))
+    else if at.(a) > g.last.(a) then None
+    else
+      let v = at.(a) / dims.(a) * dims.(a) in
+      match if v = at.(a) then go (a + 1) else None with
+      | Some _ as o -> o
+      | None when v = g.last.(a) -> None
+      | None -> Some (from a (v + dims.(a)))
+  in
+  go 0
+
+(* The first chunk of the grids at or past the offset [at], if any. *)
+let next_chunk ~dims grids at =
+  let n = Array.length grids in
+  let lo = ref 0 and hi = ref (n - 1) in
+  while !lo < !hi do
+    let mid = (!lo + !hi) / 2 in
+    if grids.(mid).last.(0) < at.(0) then lo := mid + 1 else hi := mid
+  done;
+  if n = 0 then None
+  else
+    match next_in ~dims grids.(!lo) at with
+    | Some _ as o -> o
+    | None when !lo + 1 < n -> Some grids.(!lo + 1).first
+    | None -> None
+
 (* Chunk B-trees (FMT3, III.A.1, node type 1) *)
 
 (* A chunk's record: its offset in elements, its address, its stored bytes
    and its filter mask. *)
 type record = { at : int; stored : int; mask : int }
 
-(* The records of the chunks at [targets], offsets sorted in C order, in
-   the B-tree at [root], by offset; a target the tree lacks is a chunk
-   never written. *)
-let chunks r lacks ~rank root targets =
+module Offsets = Map.Make (struct
+  type t = int array
+
+  let compare = compare
+end)
+
+(* The records of the chunks the B-tree at [root] lists among those of [grids],
+   by offset: a chunk it lacks was never written. *)
+let chunks r lacks ~dims root grids =
+  let rank = Array.length dims in
   let key = 8 + (8 * (rank + 1)) in
   let offset k =
     Array.init rank (fun a -> uint "a chunk offset" k (8 + (8 * a)) 8)
   in
-  let found = Hashtbl.create 64 in
-  let rec visit at ~level targets =
+  let found = ref Offsets.empty in
+  (* [visit at ~level ~past] reads the node at [at], whose chunks lie before the
+     offset [past], if any. *)
+  let rec visit at ~level ~past =
     let l, keys, children = node r ~kind:1 ~key at in
     (match level with
     | Some v when v <> l ->
@@ -1258,35 +1344,27 @@ let chunks r lacks ~rank root targets =
     | _ -> ());
     let lows = Array.map offset keys in
     let n = Array.length children in
-    (* Child [i] holds the chunks from key [i], up to key [i + 1]. *)
-    let rec split i targets =
-      if i < n then begin
-        let mine, rest =
-          if i = n - 1 then (targets, [])
-          else List.partition (fun t -> compare t lows.(i + 1) < 0) targets
-        in
-        let mine = List.filter (fun t -> compare t lows.(i) >= 0) mine in
-        if l = 0 then
-          List.iter
-            (fun t ->
-              if t = lows.(i) then
-                let k = keys.(i) in
-                Hashtbl.replace found t
-                  { at = children.(i); stored = u32 k 0; mask = u32 k 4 })
-            mine
-        else below children.(i) ~level:(Some (l - 1)) mine;
-        split (i + 1) rest
-      end
-    in
-    split 0 targets
-  and below at ~level targets =
-    if targets <> [] then
-      ignore
-        (Partial.attempt lacks (fun () -> visit at ~level targets)
-          : unit option)
+    for i = 0 to n - 1 do
+      (* Child [i] holds the chunks from key [i], up to key [i + 1]. *)
+      let past = if i = n - 1 then past else Some lows.(i + 1) in
+      let before o =
+        match past with None -> true | Some p -> compare o p < 0
+      in
+      match next_chunk ~dims grids lows.(i) with
+      | Some o when before o ->
+          if l > 0 then below children.(i) ~level:(Some (l - 1)) ~past
+          else if o = lows.(i) then
+            let k = keys.(i) in
+            let c = { at = children.(i); stored = u32 k 0; mask = u32 k 4 } in
+            found := Offsets.add o c !found
+      | _ -> ()
+    done
+  and below at ~level ~past =
+    ignore
+      (Partial.attempt lacks (fun () -> visit at ~level ~past) : unit option)
   in
-  below root ~level:None targets;
-  found
+  if grids <> [||] then below root ~level:None ~past:None;
+  !found
 
 (* Windows *)
 
@@ -1320,14 +1398,6 @@ let box_error (t : header) ~start ~shape dims =
         shape.(a) start.(a) a (path_to t) dims.(a)
   done
 
-(* A box of the dataset, [shape] elements from [start], and the byte [out]
-   of the result from which its elements lie, in C order. A window is one
-   box; rows are a box for each window, one after the other. *)
-type box = { start : int array; shape : int array; out : int }
-
-let box_bytes e b = Array.fold_left ( * ) e b.shape
-let box_end b = Array.map2 ( + ) b.start b.shape
-
 (* The bytes of a contiguous dataset at byte [at], of shape [dims] and elements
    of [e] bytes, from the first element of box [b] to its last: the offset of
    the first and their number. *)
@@ -1358,60 +1428,35 @@ let runs file ~dims e at b =
     List.rev !rows
   end
 
-(* The offsets of the chunks of [dims] a box covers, in C order. *)
-let covered dims b =
-  let r = Array.length dims in
-  if Array.exists (( = ) 0) b.shape then []
-  else begin
-    let lo = Array.init r (fun a -> b.start.(a) / dims.(a)) in
-    let hi =
-      Array.init r (fun a -> ((b.start.(a) + b.shape.(a) - 1) / dims.(a)) + 1)
-    in
-    let acc = ref [] in
-    let i = Array.copy lo in
-    let rec go a =
-      if a = r then acc := Array.mapi (fun k v -> v * dims.(k)) i :: !acc
-      else
-        for v = lo.(a) to hi.(a) - 1 do
-          i.(a) <- v;
-          go (a + 1)
-        done
-    in
-    go 0;
-    List.rev !acc
-  end
-
 (* The chunks the boxes cover of a dataset of plan [p], whose chunks of [dims]
-   elements the B-tree at [root] lists: each once, in C order, with its record,
-   whose stored bytes the file holds, or [None] for a chunk never written. *)
+   elements the B-tree at [root] lists: those written, in C order, each with its
+   record, whose stored bytes the file holds; and whether they are all. *)
 let stored_chunks (t : header) p ~root ~dims boxes =
   Partial.gather @@ fun lacks ->
-  let targets = List.sort_uniq compare (List.concat_map (covered dims) boxes) in
+  let grids = grids dims boxes in
   let r = { file = t.file; form = t.form; taken = ref 0 } in
   let found =
     match root with
-    | None -> Hashtbl.create 0
-    | Some root -> chunks r lacks ~rank:(Array.length dims) root targets
+    | None -> Offsets.empty
+    | Some root -> chunks r lacks ~dims root grids
   in
   let bytes = Array.fold_left ( * ) p.e.bytes dims in
-  let chunk origin =
-    match Hashtbl.find_opt found origin with
-    | None -> (origin, None)
-    | Some c ->
-        Storage.within ~length:(Partial.length t.file) ~pos:c.at c.stored;
-        let bound =
-          List.fold_left
-            (fun n f -> if n > max_int / ratio f then max_int else n * ratio f)
-            c.stored p.filters
-        in
-        if bound < bytes then
-          Fail.malformedf "the chunk at %s holds %d bytes, too few for its %d"
-            (Fail.pp_shape origin) c.stored bytes;
-        let need () = Partial.need t.file ~pos:c.at c.stored in
-        ignore (Partial.attempt lacks need : unit option);
-        (origin, Some c)
+  let check (origin, c) =
+    Storage.within ~length:(Partial.length t.file) ~pos:c.at c.stored;
+    let bound =
+      List.fold_left
+        (fun n f -> if n > max_int / ratio f then max_int else n * ratio f)
+        c.stored p.filters
+    in
+    if bound < bytes then
+      Fail.malformedf "the chunk at %s holds %d bytes, too few for its %d"
+        (Fail.pp_shape origin) c.stored bytes;
+    let need () = Partial.need t.file ~pos:c.at c.stored in
+    ignore (Partial.attempt lacks need : unit option)
   in
-  List.map chunk targets
+  let stored = Offsets.bindings found in
+  List.iter check stored;
+  (stored, Offsets.cardinal found = count ~dims grids)
 
 (* The elements of the boxes, [dims] in all. What they take from the file is
    read before the result is allocated, so that a partial file names all it
@@ -1423,20 +1468,19 @@ let read_boxes (t : header) p ~dims boxes =
   let boxes = List.filter (fun b -> box_bytes e b > 0) boxes in
   let span b = if r = 0 then e else b.shape.(r - 1) * e in
   let row = List.fold_left (fun n b -> Int.max n (span b)) 0 boxes in
-  let filled = lazy (fill_row p.fill row) in
   (* [into dst b ~src ~origin ~dims ~lo ~hi] copies the elements [lo] to [hi] of
      [b], from [src] of [dims] elements from [origin]. *)
   let into dst b ~src ~origin ~dims ~lo ~hi =
     let dst = Array1.sub dst b.out (box_bytes e b) in
     copy ~src ~origin ~dims ~e ~lo ~hi dst ~start:b.start ~shape:b.shape
   in
-  let fill dst b ~origin ~dims ~lo ~hi =
-    let f = Lazy.force filled in
-    into dst b ~src:(fun _ n -> Array1.sub f 0 n) ~origin ~dims ~lo ~hi
-  in
   let zero = Array.make r 0 in
   let whole dst b ~src =
     into dst b ~src ~origin:zero ~dims:p.shape ~lo:b.start ~hi:(box_end b)
+  in
+  let fill_boxes dst =
+    let f = fill_row p.fill row in
+    List.iter (whole dst ~src:(fun _ n -> Array1.sub f 0 n)) boxes
   in
   (* [write dst] writes the boxes' elements. *)
   let write =
@@ -1446,12 +1490,7 @@ let read_boxes (t : header) p ~dims boxes =
           let src = create (String.length s) in
           String.iteri (fun i c -> Array1.unsafe_set src i (Char.code c)) s;
           List.iter (whole dst ~src:(Array1.sub src)) boxes
-    | Contiguous None ->
-        fun dst ->
-          let fill b =
-            fill dst b ~origin:zero ~dims:p.shape ~lo:b.start ~hi:(box_end b)
-          in
-          List.iter fill boxes
+    | Contiguous None -> fill_boxes
     | Contiguous (Some at) ->
         let all = Array.fold_left ( * ) e p.shape in
         Storage.within ~length:(Partial.length t.file) ~pos:at all;
@@ -1470,15 +1509,13 @@ let read_boxes (t : header) p ~dims boxes =
           in
           Array.iteri copy runs
     | Chunked (root, dims) ->
-        let chunks = stored_chunks t p ~root ~dims boxes in
+        let chunks, all = stored_chunks t p ~root ~dims boxes in
         let most =
-          List.fold_left
-            (fun n (_, c) ->
-              match c with Some c -> Int.max n c.stored | None -> n)
-            0 chunks
+          List.fold_left (fun n (_, c) -> Int.max n c.stored) 0 chunks
         in
         let read = Partial.reader t.file ~most in
         fun dst ->
+          if not all then fill_boxes dst;
           let bytes_of = Array.fold_left ( * ) e dims in
           (* The chunks come in C order, so their first rows never
              decrease. A box opens once a chunk reaches its first row and
@@ -1493,7 +1530,7 @@ let read_boxes (t : header) p ~dims boxes =
           let sorted = Array.of_list (List.stable_sort by_row boxes) in
           let next = ref 0 and opened = ref [] in
           List.iter
-            (fun (origin, record) ->
+            (fun (origin, c) ->
               let top = Array.map2 ( + ) origin dims in
               while
                 !next < Array.length sorted
@@ -1514,25 +1551,19 @@ let read_boxes (t : header) p ~dims boxes =
                     else None)
                   !opened
               in
-              match record with
-              | None ->
-                  List.iter
-                    (fun (b, lo, hi) -> fill dst b ~origin ~dims ~lo ~hi)
-                    parts
-              | Some c ->
-                  read ~pos:c.at c.stored @@ fun stored ->
-                  let chunk =
-                    try
-                      unfilter ~filters:p.filters ~mask:c.mask ~bytes:bytes_of
-                        stored c.stored
-                    with Fail.Malformed m ->
-                      Fail.malformedf "chunk at %s, byte %d: %s"
-                        (Fail.pp_shape origin) c.at m
-                  in
-                  List.iter
-                    (fun (b, lo, hi) ->
-                      into dst b ~src:(Array1.sub chunk) ~origin ~dims ~lo ~hi)
-                    parts)
+              read ~pos:c.at c.stored @@ fun stored ->
+              let chunk =
+                try
+                  unfilter ~filters:p.filters ~mask:c.mask ~bytes:bytes_of
+                    stored c.stored
+                with Fail.Malformed m ->
+                  Fail.malformedf "chunk at %s, byte %d: %s"
+                    (Fail.pp_shape origin) c.at m
+              in
+              List.iter
+                (fun (b, lo, hi) ->
+                  into dst b ~src:(Array1.sub chunk) ~origin ~dims ~lo ~hi)
+                parts)
             chunks
   in
   let buf = B.create Rig.host total in

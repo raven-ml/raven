@@ -88,6 +88,37 @@ let symbols heap entries =
   let table, tail = hdf5_symbols ~at:hdf5_tail heap entries in
   file (hdf5_file ~tail [ table ])
 
+(* A file whose dataset /d has [rank] axes, of 1 element but the last, of [n],
+   in chunks of one int8. One B-tree leaf (FMT3, III.A.1) lists the chunks, all
+   stored in the file's first byte, 0x89. *)
+let line ~rank n =
+  let each w l = String.concat "" (List.map (le_bytes w) l) in
+  let along last = List.init rank (fun a -> if a = rank - 1 then last else 0) in
+  let ones = List.init (rank + 1) (fun _ -> 1) in
+  let dataset leaf =
+    hdf5_header
+      [
+        ( 0x01,
+          "\001" ^ le_bytes 1 rank ^ String.make 6 '\000'
+          ^ each 8 (List.map (Int.max 1) (along n)) );
+        (0x03, "\016\008\000\000" ^ le_bytes 4 1 ^ le_bytes 2 0 ^ le_bytes 2 8);
+        (0x05, "\002\002\002\000");
+        ( 0x08,
+          "\003\002" ^ le_bytes 1 (rank + 1) ^ le_bytes 8 leaf ^ each 4 ones );
+      ]
+  in
+  let table at = hdf5_symbols ~at:hdf5_tail "d\000" [| (0, `Hard at) |] in
+  let at = hdf5_tail + String.length (snd (table 0)) in
+  let table, tail = table at in
+  let key i = le_bytes 4 1 ^ le_bytes 4 0 ^ each 8 (along i) ^ le_bytes 8 0 in
+  let leaf =
+    "TREE\001\000" ^ le_bytes 2 n ^ hdf5_undefined ^ hdf5_undefined
+    ^ String.concat "" (List.init n (fun i -> key i ^ le_bytes 8 0))
+    ^ key n
+  in
+  let dataset = dataset (at + String.length (dataset 0)) in
+  file (hdf5_file ~tail:(tail ^ dataset ^ leaf) [ table ])
+
 let hdf5 =
   group "Hdf5"
     [
@@ -167,6 +198,18 @@ let hdf5 =
              equal ~msg:"groups" int (count + 2) (List.length gs);
              equal ~msg:"the last one's path" int (length + 9)
                (String.length (H.Group.path (List.nth gs (count + 1))))));
+      test "chunks along the last of many axes are read"
+        (limited (fun () ->
+             let n = 65_535 in
+             let _, ds =
+               Nx_io_unix.load (line ~rank:12 n) Nx_io.Hdf5.decode
+               |> Result.error_to_failure
+             in
+             let x =
+               H.values (List.hd ds)
+               |> Result.error_to_failure |> Nx.unpack Nx.int8
+             in
+             equal (array int) (Array.make n (-0x77)) (Nx.to_array x)));
       test "values and chunk of chunks whose bytes pass any integer raise"
         (limited (fun () ->
              let d = dataset "hdf5_damaged.h5" "/h" in
@@ -174,6 +217,12 @@ let hdf5 =
                  H.values d);
              fails ~path:(fixture "hdf5_damaged.h5") ~naming:"/h: " (fun () ->
                  H.chunk d)));
+      test "values of 2^33 chunks never written find no room for the result"
+        (limited (fun () ->
+             let d = dataset "hdf5_huge.h5" "/huge" in
+             raises_match
+               (function Rig.Out_of_memory _ -> true | _ -> false)
+               (fun () -> H.values d)));
       test "rows of windows of more than 2^53 elements are refused"
         (limited (fun () ->
              let d = dataset "hdf5_huge.h5" "/huge" in

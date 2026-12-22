@@ -1283,9 +1283,9 @@ interp/traced-add-1-100	alloc_words	exact	6959
 interp/traced-add-1-100	wall_time	batch=512	n=20	1.748e-05	1.743e-05 1.745e-05 1.745e-05 1.745e-05 1.745e-05 1.746e-05 1.746e-05 1.746e-05 1.747e-05 1.748e-05 1.749e-05 1.753e-05 1.753e-05 1.753e-05 1.759e-05 1.760e-05 1.778e-05 1.781e-05 1.802e-05 1.844e-05
 interp/traced-add-1-100-under-inner-extent	alloc_words	exact	8511
 interp/traced-add-1-100-under-inner-extent	wall_time	batch=512	n=20	1.738e-05	1.727e-05 1.727e-05 1.728e-05 1.729e-05 1.730e-05 1.731e-05 1.732e-05 1.732e-05 1.734e-05 1.737e-05 1.738e-05 1.738e-05 1.745e-05 1.745e-05 1.748e-05 1.749e-05 1.750e-05 1.761e-05 1.774e-05 1.778e-05
-io/hdf5-rows-2048-of-8192-chunked	alloc_words	exact	505300
+io/hdf5-rows-2048-of-8192-chunked	alloc_words	exact	483801
 io/hdf5-rows-2048-of-8192-chunked	wall_time	batch=4	n=20	1.128e-03	1.081e-03 1.082e-03 1.082e-03 1.086e-03 1.086e-03 1.087e-03 1.088e-03 1.089e-03 1.096e-03 1.122e-03 1.134e-03 1.135e-03 1.138e-03 1.149e-03 1.155e-03 1.155e-03 1.156e-03 1.158e-03 1.165e-03 1.191e-03
-io/hdf5-window-a-row-2048-of-8192-chunked	alloc_words	exact	9290564
+io/hdf5-window-a-row-2048-of-8192-chunked	alloc_words	exact	8513892
 io/hdf5-window-a-row-2048-of-8192-chunked	wall_time	batch=1	n=20	2.031e-02	2.020e-02 2.022e-02 2.023e-02 2.024e-02 2.025e-02 2.026e-02 2.027e-02 2.028e-02 2.029e-02 2.030e-02 2.031e-02 2.031e-02 2.032e-02 2.032e-02 2.032e-02 2.035e-02 2.036e-02 2.040e-02 2.041e-02 2.044e-02
 io/load-tiff-1024x1024-u16-deflate-tiles	alloc_words	exact	2850
 io/load-tiff-1024x1024-u16-deflate-tiles	wall_time	batch=4	n=20	1.554e-03	1.528e-03 1.529e-03 1.535e-03 1.536e-03 1.537e-03 1.545e-03 1.548e-03 1.550e-03 1.551e-03 1.553e-03 1.556e-03 1.558e-03 1.559e-03 1.565e-03 1.570e-03 1.573e-03 1.575e-03 1.576e-03 1.704e-03 1.843e-03
