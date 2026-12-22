@@ -1041,6 +1041,155 @@ let load_collapsing_value =
           equal (list Dtypes.const) (selected_values n) (at_labels u));
     ]
 
+(* A value that reads its range's count, cast or not, by comparisons with
+   constants alone, or [Trip], which is the count. *)
+type compared =
+  | Free of int
+  | Trip
+  | Where of (Op.t * bool * bool * int) * compared * compared
+  | Plus of compared * compared
+
+let rec reads_trip = function
+  | Free _ -> false
+  | Trip -> true
+  | Where (_, a, b) | Plus (a, b) -> reads_trip a || reads_trip b
+
+(* The value at the trip [r], [free k] being its free value [k]. *)
+let compared_at r free =
+  let rec at = function
+    | Free k -> free k
+    | Trip -> Ops.cast r (Ops.dtype (free 0))
+    | Plus (a, b) -> Ops.O.(at a + at b)
+    | Where ((o, committed, flipped, c), a, b) ->
+        let trip = if committed then Ops.cast r Int32 else r in
+        let c = Ops.const ~dtype:(Ops.dtype trip) (i c) in
+        let x, y = if flipped then (c, trip) else (trip, c) in
+        Ops.where (Ops.alu x o [ y ]) (at a) (at b)
+  in
+  at
+
+let compared_with r =
+  compared_at r (fun k -> var ~dtype:Int32 (Printf.sprintf "x%d" k) (-9) 9)
+
+let pp_compared ppf (o, n, v) =
+  Format.fprintf ppf "%a over %d of %a" Op.pp o n Ops.pp
+    (compared_with (range n 0) v)
+
+let compared_reductions sizes =
+  let open Gen in
+  let comparison n =
+    let+ o = of_list Op.[ Cmplt; Cmpeq; Cmpne ]
+    and+ committed = bool
+    and+ flipped = bool
+    and+ c = int_range (-1) (n + 1) in
+    (o, committed, flipped, c)
+  in
+  let leaf =
+    frequency [ (9, map (fun k -> Free k) (int_range 0 2)); (1, constant Trip) ]
+  in
+  let rec value n depth =
+    if depth = 0 then leaf
+    else
+      let sub = value n (depth - 1) in
+      frequency
+        [
+          (1, leaf);
+          ( 4,
+            let+ c = comparison n and+ a = sub and+ b = sub in
+            Where (c, a, b) );
+          ( 1,
+            let+ a = sub and+ b = sub in
+            Plus (a, b) );
+        ]
+  in
+  with_pp pp_compared
+    (let* n = sizes in
+     let+ o = of_list Op.[ Add; Mul; Max ] and+ v = value n 2 in
+     (o, n, v))
+
+let keeps_a_compared_reduction (o, n, v) =
+  let u = Ops.reduce (compared_with (range n 0) v) o [ range n 0 ] in
+  let u' = load_collapse u in
+  let is_cut = sizes u <> [] && sizes u' = [] in
+  cover ~share:0.1 "no range is left" is_cut;
+  cover "a trip is read" (reads_trip v);
+  let vars = [ ("x0", i 2); ("x1", i (-3)); ("x2", i 7) ] in
+  equal Dtypes.const (Interpreter.eval ~vars u) (Interpreter.eval ~vars u')
+
+let greatest = function
+  | Dtype.Float32 -> Int32.float_of_bits 0x7f7fffffl
+  | _ -> Float.max_float
+
+(* Float reductions of comparisons and their three free values, over up to 300
+   trips: a product of twos overflows float32 in 128. *)
+let float_reductions =
+  let open Gen in
+  let pp ppf (dt, reduction, values) =
+    Format.fprintf ppf "%a, %a, of x%a" Dtype.pp dt pp_compared reduction
+      (Format.pp_print_list (fun ppf x -> Format.fprintf ppf " %h" x))
+      values
+  in
+  with_pp pp
+  @@
+  let* dt = of_list Dtype.[ Float32; Float64 ] in
+  let most = greatest dt in
+  let free =
+    frequency
+      [
+        (4, of_list [ 2.; -3.; 0.5; 1. ]);
+        (3, of_list Float.[ -0.; 0.; infinity; neg_infinity; nan ]);
+        (2, of_list [ most; -.most; most /. 4.; -.most /. 512. ]);
+      ]
+  in
+  let+ reduction =
+    compared_reductions
+      (frequency [ (1, int_range 1 9); (1, int_range 129 300) ])
+  and+ a = free
+  and+ b = free
+  and+ c = free in
+  (dt, reduction, [ a; b; c ])
+
+(* A product is within [2 n u] of itself: its [n] factors may multiply in
+   another order. So is a sum of the magnitudes it adds, and it has no bound
+   where their sum overflows. A maximum is the loop's, but with a NaN term it
+   may be either operand. Zeros compare by value. *)
+let keeps_a_float_reduction (dt, (o, n, v), values) =
+  let value r = compared_at r (fun k -> Shape.param k dt) v in
+  let eval values u =
+    let params = List.mapi (fun k x -> (k, `Float x)) values in
+    match Interpreter.eval ~params u with
+    | `Float x -> if Float.is_nan x then Float.nan else x +. 0.
+    | _ -> fail "a float reduction gave no float"
+  in
+  let each_trip values =
+    List.init n (fun t -> eval values (value (Ops.int t)))
+  in
+  let r = range n 0 in
+  let u = Ops.reduce (value r) o [ r ] in
+  let u' = unparent (load_collapse u) in
+  let looped = eval values u and got = eval values u' in
+  let has_nan = List.exists Float.is_nan (each_trip values) in
+  let is_cut = sizes u <> [] && sizes u' = [] in
+  cover "a sum is cut" (Op.equal o Add && is_cut);
+  cover "a maximum is cut" (Op.equal o Max && is_cut);
+  cover "a product turns" (Op.equal o Mul && sizes u <> []);
+  cover "a term is a NaN" has_nan;
+  let u = if Dtype.equal dt Float32 then 0x1p-24 else 0x1p-53 in
+  let keeps magnitude =
+    let within = 4. *. Float.of_int n *. u *. magnitude in
+    let is_exact = within = 0. || not (Float.is_finite looped) in
+    equal (if is_exact then float_exact else float within) looped got
+  in
+  match o with
+  | Add ->
+      let size x = if Float.is_finite x then Float.abs x else 0. in
+      let total = List.fold_left ( +. ) 0. (each_trip (List.map size values)) in
+      let is_bounded = total <= greatest dt in
+      cover "a sum's magnitudes overflow" (not is_bounded);
+      if is_bounded then keeps total
+  | Mul -> keeps (Float.abs looped)
+  | _ -> if not has_nan then equal float_exact looped got
+
 let load_collapsing =
   let r = range table_size 0 in
   group "pm_load_collapse"
@@ -1065,6 +1214,25 @@ let load_collapsing =
           let ids = Array.map i [| 0; 5; 2; 1; 4; 0; 9; 3; 3; 8 |] in
           equal Dtypes.const (`Float 23.)
             (Interpreter.eval ~buffers:((1, ids) :: elements) (load_collapse u)));
+      prop ~count:300 "keeps a reduction of comparisons and leaves no range"
+        (compared_reductions (Gen.int_range 1 9))
+        keeps_a_compared_reduction;
+      test "a float product with a factor 0 is 0 where its others overflow"
+        (fun () ->
+          let x = Shape.param 0 Float32 and r = range 300 0 in
+          let factor = Ops.where Ops.O.(r < Ops.int 100) (f32 0.) x in
+          let u = unparent (load_collapse (Ops.reduce factor Op.Mul [ r ])) in
+          equal Dtypes.const (`Float 0.)
+            (Interpreter.eval ~params:[ (0, `Float 2.) ] u));
+      prop ~count:400 "keeps a float reduction of comparisons" float_reductions
+        keeps_a_float_reduction;
+      (* The reduction skips the trips, where a maximum of the pieces would be
+         invalid. *)
+      test "a reduction invalid in some trips keeps its range" (fun () ->
+          let x = var ~dtype:Int32 "x" (-9) 9 in
+          let value = Ops.where Ops.O.(r < int 2) x Ops.invalid in
+          let u = Ops.reduce value Op.Max [ r ] in
+          equal uop u (load_collapse u));
       test "a comparison of a shifted index read from memory is solved for it"
         (fun () ->
           let loaded =

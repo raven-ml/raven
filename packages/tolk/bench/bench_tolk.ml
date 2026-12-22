@@ -351,6 +351,7 @@ let instruction_kernels =
     "scaled_norms";
     "first_places";
     "identity_16";
+    "first_of_2000";
     "take_or_own";
     "row_sums";
     "sum_of_matmuls";

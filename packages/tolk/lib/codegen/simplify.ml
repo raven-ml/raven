@@ -683,10 +683,86 @@ let load_collapse red =
       reduce_collapse load_collapse_rewrite red u
   | _ -> None
 
+(* The trips of the range [r] from which a comparison in [u] gives another
+   value, if [u] reads [r] by comparisons of its count with constants alone. *)
+let turns r u =
+  let rec counts x =
+    x == r
+    || op x = Op.Cast
+       && Dtype.is_int (dtype x)
+       && (not (overflows (nth x 0) (dtype x)))
+       && counts (nth x 0)
+  in
+  let turn x =
+    match (op x, src x) with
+    | Op.Cmplt, [ a; c ] when counts a && is_literal c -> Some [ vmin c ]
+    | Op.Cmplt, [ c; a ] when counts a && is_literal c ->
+        Some V.[ vmin c + of_int 1 ]
+    | (Op.Cmpeq | Op.Cmpne), [ a; c ] when counts a && is_literal c ->
+        Some V.[ vmin c; vmin c + of_int 1 ]
+    | _ -> None
+  in
+  let gate x = Nodes.mem r (ranges x) && turn x = None in
+  let between = toposort ~calls:Skip ~gate u in
+  let is_elementwise x = Op.Set.mem (op x) Op.Set.elementwise in
+  if List.exists (fun x -> counts x || not (is_elementwise x)) between then None
+  else
+    Some (List.concat (List.filter_map turn (u :: List.concat_map src between)))
+
+(* Whether [u] is invalid somewhere, past what gates its indices. A reduction
+   skips its invalid trips, where an operation on two values is invalid if one
+   of them is. *)
+let holds_invalid u =
+  let gate x = op x <> Op.Index in
+  List.exists is_invalid (toposort ~calls:Skip ~gate u)
+
+(* The most pieces a range is cut in. Pieces never outnumber trips, so more
+   would run no slower: it bounds the code, as each piece computes the value
+   again. *)
+let most_pieces = 4
+
+(* The reduction [red] with a range cut where the value turns, if the value only
+   compares it with constants: in a piece every trip gives the value of the
+   first. A float product keeps its loop: a piece raised to its size overflows
+   at ordinary values, 2 in 128 trips of float32, and times another piece's 0 is
+   NaN where the loop gives 0. A float sum's piece overflows only next to the
+   type's greatest value, as the sum of a block of its terms does. *)
+let cut_at_turns red =
+  let cut o u r turns =
+    let n = vmin (nth r 0) in
+    let inside t = V.(of_int 0 < t && t < n) in
+    let turns = List.sort_uniq V.compare (List.filter inside turns) in
+    let piece (first, next) =
+      let at i = const_like r (i : V.t :> Dtype.const) in
+      let value = substitute ~calls:Skip ~pass:Once u [ (r, at first) ] in
+      reduce value o [ replace r ~src:[ at V.(next - first) ] ]
+    in
+    match List.map piece (pairwise ((V.of_int 0 :: turns) @ [ n ])) with
+    | first :: rest when List.length rest < most_pieces ->
+        Some (List.fold_left (fun v v' -> alu v o [ v' ]) first rest)
+    | _ -> None
+  in
+  let overflows_early o = Op.equal o Op.Mul && Dtype.is_float (dtype red) in
+  match (arg red, src red) with
+  | Reduce { op = o; num_axes = 0 }, u :: rs
+    when not (overflows_early o || holds_invalid u) ->
+      let without r =
+        let others = List.filter (( != ) r) rs in
+        let whole v =
+          if others = [] then v else replace red ~src:(v :: others)
+        in
+        if op r = Op.Range && is_literal (nth r 0) && Nodes.mem r (ranges u)
+        then Option.map whole (Option.bind (turns r u) (cut o u r))
+        else None
+      in
+      List.find_map without rs
+  | _ -> None
+
 let pm_load_collapse =
   Pattern_matcher.v (fun () ->
       [
         rule (Upat.op Op.Reduce ~name:"red") (fun m -> load_collapse (m "red"));
+        rule (Upat.op Op.Reduce ~name:"red") (fun m -> cut_at_turns (m "red"));
         (* No arithmetic on a loaded index, since it can overflow: this undoes
            the lifting of pm_reduce_load_collapse. *)
         rule

@@ -1,40 +1,16 @@
-# tolk D89 golden=ee2b1dee4c1df5e588353be198aa3f05
+# tolk D89 D653 golden=ee2b1dee4c1df5e588353be198aa3f05
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 0
 3 Ops.CAST dtypes.i32 [2] dtypes.i32
 4 Ops.INDEX dtypes.f32 [1, 3]
-5 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-6 Ops.INDEX dtypes.f32 [5, 3]
-7 Ops.CONST dtypes.weakfloat [] 0.0
-8 Ops.CAST dtypes.f32 [7] dtypes.f32
-9 Ops.STORE dtypes.void [6, 8]
-10 Ops.CONST dtypes.weakint [] 2
-11 Ops.CAST dtypes.i32 [10] dtypes.i32
-12 Ops.RANGE dtypes.i32 [11] (AxisType.WEAK, 0)
-13 Ops.AFTER dtypes.f32 [5, 9, 12]
-14 Ops.INDEX dtypes.f32 [13, 3]
-15 Ops.LOAD dtypes.f32 [14]
-16 Ops.CAST dtypes.i32 [0] dtypes.i32
-17 Ops.CMPLT dtypes.bool [12, 16]
-18 Ops.WHERE dtypes.f32 [17, 8, 8]
-19 Ops.CONST dtypes.weakfloat [] 2.0
-20 Ops.CAST dtypes.f32 [19] dtypes.f32
-21 Ops.MUL dtypes.f32 [18, 20]
-22 Ops.ADD dtypes.f32 [21, 18]
-23 Ops.ADD dtypes.f32 [22, 18]
-24 Ops.ADD dtypes.f32 [15, 23]
-25 Ops.STORE dtypes.void [14, 24]
-26 Ops.END dtypes.void [25, 12]
-27 Ops.AFTER dtypes.f32 [5, 26]
-28 Ops.INDEX dtypes.f32 [27, 3]
-29 Ops.LOAD dtypes.f32 [28]
-30 Ops.ADD dtypes.f32 [29, 8]
-31 Ops.STORE dtypes.void [4, 30]
-32 Ops.SINK dtypes.void [31] KernelInfo(name="r_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)),), optimized=True)
-33 Ops.SINK dtypes.void [31] KernelInfo(name="r_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)),), estimates=Estimates(ops=13, lds=4, mem=4), optimized=True)
-34 Ops.LINEAR dtypes.void [0, 1, 5, 2, 3, 6, 7, 8, 10, 11, 16, 19, 20, 9, 12, 13, 14, 15, 17, 18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 4, 30, 31, 33]
-35 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(1) r_2_4(float* data0_1) {\n  float buf0[1];\n  *(buf0+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 2; Lidx0++) {\n    float alu1 = ((Lidx0<1)?0.0f:0.0f);\n    *(buf0+0) = ((*(buf0+0))+((alu1*2.0f)+alu1+alu1));\n  }\n  *(data0_1+0) = ((*(buf0+0))+0.0f);\n}"
-36 Ops.PROGRAM dtypes.void [33, 34, 35] ProgramInfo(params=(%1,), globals=(0,), outs=(0,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-37 Ops.SINK dtypes.void [32, 36]
+5 Ops.CONST dtypes.weakfloat [] 0.0
+6 Ops.CAST dtypes.f32 [5] dtypes.f32
+7 Ops.STORE dtypes.void [4, 6]
+8 Ops.SINK dtypes.void [7] KernelInfo(name="r_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),), optimized=True)
+9 Ops.SINK dtypes.void [7] KernelInfo(name="r_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),), estimates=Estimates(lds=4, mem=4), optimized=True)
+10 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 9]
+11 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(1) r_4(float* data0_1) {\n  *(data0_1+0) = 0.0f;\n}"
+12 Ops.PROGRAM dtypes.void [9, 10, 11] ProgramInfo(params=(%1,), globals=(0,), outs=(0,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+13 Ops.SINK dtypes.void [8, 12]
 

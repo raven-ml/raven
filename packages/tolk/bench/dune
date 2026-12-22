@@ -74,8 +74,9 @@
 ; squared norms of 10000 pairs of float64 values, scaled_norms the greatest of
 ; each of 3 errors by a tolerance, 10000 times, first_places the first place of
 ; each of 160 int64 numbers among 64 stored, identity_16 the identity matrix of
-; 16 rows, take_or_own 1000 int32 values, each its own or, by a flag, the one
-; at a stored position, row_sums the sums of rows of 32 float32 values,
+; 16 rows, first_of_2000 the greatest of a stored value and 1999 of -inf, 4
+; times, take_or_own 1000 int32 values, each its own or, by a flag, the one at
+; a stored position, row_sums the sums of rows of 32 float32 values,
 ; sum_of_matmuls the sum of two products of float32 matrices, choose_by_flag
 ; one of two float64 matrices by one stored flag, log_prob_or_inf the log
 ; densities of 32 rows of 8 float64 values, or -inf where a value of the row or
@@ -130,6 +131,7 @@
    scaled_norms.graph
    first_places.graph
    identity_16.graph
+   first_of_2000.graph
    take_or_own.graph
    row_sums.graph
    sum_of_matmuls.graph

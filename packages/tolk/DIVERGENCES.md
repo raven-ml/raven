@@ -12486,6 +12486,28 @@ follows it, a shrink of several axes included, which neither proves per axis.
   1.6 times as long.
 - **Pinned by:** the Selection suite, the kernels named `where i`.
 
+## D653. A reduction is cut where its value's comparisons turn
+
+- **tinygrad:** `codegen/simplify.py` `pm_reduce_collapse`, whose rules take a sum
+  of a value selected where the range is below a bound, at or above one, or
+  between two. The bounds may be symbolic.
+- **tolk:** `Simplify.cut_at_turns`, in `Simplify.pm_load_collapse`.
+- **Differs:** a reduction whose value only compares the range's count with
+  constants, by any comparisons, equalities among them, becomes the reductions
+  of at most 4 pieces, in each of which the value is constant, so that no loop
+  is left. It may be a maximum or an integer product as well as a sum. A float
+  product keeps its loop, as a piece raised to its size overflows at ordinary
+  values, and so does a value invalid in some trips. The sums of
+  `pm_reduce_collapse` stay, for their symbolic bounds, which no constant
+  orders.
+- **Reason:** (d): the greatest of a step's error and of -inf at every other step
+  ran the whole loop. `x86/first_of_2000` in `bench/bench_tolk.ml` measures it:
+  470 times as long. Clang folds such a loop itself.
+- **Pinned by:** the Simplify suite, the group `pm_load_collapse`, `keeps a
+  reduction of comparisons and leaves no range`, `keeps a float reduction of
+  comparisons` and `a float product with a factor 0 is 0 where its others
+  overflow`; the kernels `invalid_lanes` that `test_codegen.ml` records.
+
 ## D680. NVIDIA's instructions are tolk's own
 
 - **tinygrad:** none of its own: `renderer/cstyle.py` `CUDARenderer` writes C for

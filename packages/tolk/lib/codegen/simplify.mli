@@ -139,8 +139,13 @@ val load_collapse : Ops.t -> Ops.t option
 
 val pm_load_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_load_collapse] replaces a sum by {!load_collapse}'s, where it is one;
-    and solves [x + y < c] for [x] when [x] is a {!Dtype.Weak_int} that reads
-    memory and [y] and [c] do not. *)
+    cuts a range of a reduction whose value does no more with its count than
+    compare it with constants, into at most 4 ranges in each of which those
+    comparisons are constant, where the value no longer reads the range, unless
+    the reduction is a float product, whose cut would overflow where its factors
+    in turn do not, or the value is {!Ops.invalid} in some trips; and solves
+    [x + y < c] for [x] when [x] is a {!Dtype.Weak_int} that reads memory and
+    [y] and [c] do not. *)
 
 (** {1:optimised Optimised kernels} *)
 
