@@ -193,6 +193,17 @@ val negate_bits : Ops.t -> Ops.t
 (** [negate_bits u] is the negation [u] of a float as the change of its sign bit
     alone, so that a NaN keeps the others. *)
 
+val negation_of_bits : Ops.t -> Ops.t option
+(** [negation_of_bits u] is the negation that the bitcast [u] writes as
+    {!negate_bits} does, if it does. A renderer that negates the floats of [u]'s
+    type rewrites it so: its instructions read an operand's opposite. *)
+
+val multiply_add : Ops.t -> (bool * bool) * (Ops.t * Ops.t * Ops.t)
+(** [multiply_add u] is [((p, s), (a, b, c))] where the multiply-add [u] is
+    [a * b + c], with the opposite of the product if [p] and of [c] if [s]. No
+    operand of floats is then a negation: an instruction negates as it
+    multiplies. *)
+
 val in_registers :
   in_vector:(Ops.t -> bool) -> joins_masks:bool -> int -> Ops.t -> Ops.t option
 (** [in_registers ~in_vector ~joins_masks register u] is the operation [u] in as

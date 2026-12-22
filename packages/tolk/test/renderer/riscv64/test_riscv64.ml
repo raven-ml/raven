@@ -131,7 +131,15 @@ let refusals =
 let reads_destination (row : Riscv64.row) =
   List.exists
     (fun prefix -> String.starts_with ~prefix row.mnemonic)
-    [ "jalr"; "vmacc."; "vfmacc."; "vslideup." ]
+    [
+      "jalr";
+      "vmacc.";
+      "vfmacc.";
+      "vfmsac.";
+      "vfnmsac.";
+      "vfnmacc.";
+      "vslideup.";
+    ]
 
 (* By the manual, what widens, slides up or gathers: its result is in no
    register it reads. *)

@@ -145,8 +145,9 @@ let reads_destination (row : X86.row) =
   | ("neg" | "call"), 1 -> true
   | ("shl" | "shr" | "sar" | "div" | "idiv"), 2 -> true
   | mnemonic, 2 when String.starts_with ~prefix:"cmov" mnemonic -> true
-  | ("vfmadd213ss" | "vfmadd213sd" | "vfmadd213ps" | "vfmadd213pd"), 3 -> true
-  | ("vfmadd231ss" | "vfmadd231sd" | "vfmadd231ps" | "vfmadd231pd"), 3 -> true
+  | mnemonic, 3 ->
+      let starts prefix = String.starts_with ~prefix mnemonic in
+      List.exists starts [ "vfmadd"; "vfmsub"; "vfnmadd"; "vfnmsub" ]
   | _ -> false
 
 let row = Encodings.row x86

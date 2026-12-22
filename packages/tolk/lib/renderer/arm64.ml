@@ -341,8 +341,17 @@ module Make () : S = struct
   (* Rounds toward zero. *)
   let frintz = unary "frintz" 0x1e25c000 0x4ea19800
 
-  (* [d, a, b, c]: [d = c + a * b], rounded once. *)
-  let fmadd = scalar "fmadd" 0x1f000000 [ rd; rn; rm; ra ]
+  (* [d, a, b, c]: [d = a * b + c], rounded once, with the opposite of the
+     product and of [c] as [(product, c)] says. *)
+  let fused =
+    let form mnemonic word = scalar mnemonic word [ rd; rn; rm; ra ] in
+    [
+      ((false, false), form "fmadd" 0x1f000000);
+      ((false, true), form "fnmsub" 0x1f208000);
+      ((true, false), form "fmsub" 0x1f008000);
+      ((true, true), form "fnmadd" 0x1f200000);
+    ]
+
   let fcmp = scalar "fcmp" 0x1e202000 [ rn; rm ]
 
   let fcsel =
@@ -352,8 +361,9 @@ module Make () : S = struct
     family floats (fun elt ->
         row ?tied mnemonic (of_two elt word) (vectors (full elt) [ rd; rn; rm ]))
 
-  (* [d, a, b]: [d = d + a * b], rounded once. *)
+  (* [d, a, b]: [d = d + a * b] and [d = d - a * b], rounded once. *)
   let fmla = on_vectors ~tied:true "fmla" 0x4e20cc00
+  let fmls = on_vectors ~tied:true "fmls" 0x4ea0cc00
 
   (* With every [b] one element of its register, of v0 to v15 for halves. *)
   let by_element ?tied mnemonic word =
@@ -363,6 +373,7 @@ module Make () : S = struct
           (vectors (full elt) [ rd; rn ] @ [ Lane (elt, rm, Hlm) ]))
 
   let fmla_lane = by_element ~tied:true "fmla" 0x4f001000
+  let fmls_lane = by_element ~tied:true "fmls" 0x4f005000
   let fmul_lane = by_element "fmul" 0x4f009000
 
   (* Masks, as wide as the elements compared. *)
@@ -554,8 +565,9 @@ module Make () : S = struct
         all [ ldr; str; vldr; vstr ];
         all [ vmov_of_gpr; gpr_of_vmov ];
         all [ fadd; fsub; fmul; fdiv; fneg; fsqrt; frintz ];
-        all [ fmadd; fcmp; fcsel ];
-        all [ fmla; fmla_lane; fmul_lane; fcmeq; fcmgt ];
+        all [ fcmp; fcsel ];
+        all (List.map snd fused);
+        all [ fmla; fmls; fmla_lane; fmls_lane; fmul_lane; fcmeq; fcmgt ];
         all [ fcvt; scvtf; ucvtf; fcvtzs; fcvtzu ];
         all [ fcvtl; fcvtl2; fcvtn; vscvtf; vucvtf; vfcvtzs; vfcvtzu ];
         all [ vadd; vsub; vneg; vmul; mla; smin; umin; smax; umax ];
@@ -888,8 +900,10 @@ module Make () : S = struct
     | _ -> None
 
   let extra_matcher ~fp16 =
-    let emulated =
-      Dtype.(if fp16 then [ Bfloat16 ] else [ Float16; Bfloat16 ])
+    let emulated = Dtype.(if fp16 then [ Bfloat16 ] else [ Float16; Bfloat16 ])
+    and native =
+      Dtype.(
+        if fp16 then [ Float16; Float32; Float64 ] else [ Float32; Float64 ])
     in
     let on ?dtype op f =
       rule (Ops.Upat.v ?dtype ~op ~name:"u" ()) (fun m -> f (m "u"))
@@ -900,6 +914,7 @@ module Make () : S = struct
             [
               on ~dtype:emulated (Op.Set.of_list [ Op.Neg ]) (fun u ->
                   Some (negate_bits u));
+              on ~dtype:native (Op.Set.of_list [ Op.Bitcast ]) negation_of_bits;
               on ~dtype:Dtype.ints Op.Set.alu composed;
               on (Op.Set.of_list [ Op.Cast ]) (fun u -> steps u (nth u 0));
             ]);
@@ -1438,21 +1453,22 @@ module Make () : S = struct
           let count = Ops.cast (nth u 1) (uint_of w) in
           Option.bind (by (vector n count)) (fun k -> on family [ value 0; k ])
     in
-    (* The product of the first two, after [srcs], by a lane where one repeats
+    (* The product of [a] and [b], after [srcs], by a lane where one repeats
        it. *)
-    let product whole lane srcs =
-      let by k (v, i) = on lane (srcs @ [ value k; v; imm i ]) in
-      match (repeated_lane (nth u 0), repeated_lane (nth u 1)) with
-      | Some l, _ -> by 1 l
-      | None, Some l -> by 0 l
-      | None, None -> whole (srcs @ [ value 0; value 1 ])
+    let product whole lane srcs a b =
+      let by x (v, i) = on lane (srcs @ [ vector n x; v; imm i ]) in
+      match (repeated_lane a, repeated_lane b) with
+      | Some l, _ -> by b l
+      | None, Some l -> by a l
+      | None, None -> whole (srcs @ [ vector n a; vector n b ])
     in
     match Ops.op u with
     | Op.Add -> binary fadd vadd
     | Op.Sub -> binary fsub vsub
     | Op.Mul when w = 64 && not is_float ->
         Some (products dt (nth u 0) (nth u 1))
-    | Op.Mul when is_float && n > 1 -> product (floats fmul) fmul_lane []
+    | Op.Mul when is_float && n > 1 ->
+        product (floats fmul) fmul_lane [] (nth u 0) (nth u 1)
     | Op.Mul -> binary fmul vmul
     | Op.Fdiv -> floats fdiv [ value 0; value 1 ]
     | Op.And -> Some (ins dt vand [ value 0; value 1 ])
@@ -1466,9 +1482,16 @@ module Make () : S = struct
     | Op.Shr ->
         let by count = on vneg [ count ] in
         if signed dt then shift sshr sshl ~by else shift ushr ushl ~by
-    | Op.Mulacc when n = 1 -> on fmadd [ value 0; value 1; value 2 ]
+    | Op.Mulacc when n = 1 ->
+        let signs, (a, b, c) = multiply_add u in
+        on (List.assoc signs fused) (List.map (vector n) [ a; b; c ])
     | Op.Mulacc when not is_float -> on mla [ value 2; value 0; value 1 ]
-    | Op.Mulacc -> product (on fmla) fmla_lane [ value 2 ]
+    | Op.Mulacc ->
+        let (subtracted, _), (a, b, _) = multiply_add u in
+        let whole, lane =
+          if subtracted then (fmls, fmls_lane) else (fmla, fmla_lane)
+        in
+        product (on whole) lane [ value 2 ] a b
     | Op.Where when n = 1 ->
         let compare, condition = flags (nth u 0) in
         let row = of_width (word dt) fcsel in

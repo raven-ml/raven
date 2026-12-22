@@ -12415,6 +12415,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Selection suite, the kernels named `columns of`, `columns
   apart of`, `running rows of` and `windows of`.
 
+## D649. Where instructions are selected, a multiply-add takes opposites
+
+- **tinygrad:** `renderer/x86.py`, whose multiply-add is `vfmadd` alone.
+- **tolk:** `Selection.negation_of_bits` and `Selection.multiply_add`; the
+  multiply-adds of `X86`, `Arm64` and `Riscv64`.
+- **Differs:** a multiply-add whose factor or term is an opposite is the
+  instruction that negates the product or the term. NaNs may differ in their
+  sign.
+- **Reason:** (d): the opposite was an instruction and a register for its
+  constant. `x86/tanh_4096` in `bench/bench_tolk.ml` measures it: 1.07 times as
+  long.
+- **Pinned by:** the Selection suite, the operations named `MULACC … of`; the
+  X86, Arm64 and Riscv64 suites, the encodings.
+
 ## D650. A gated load takes a selection's other value only where it is one to read
 
 - **tinygrad:** `codegen/late/gater.py` `pm_move_gates_from_index`, where a

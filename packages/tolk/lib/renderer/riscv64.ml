@@ -261,8 +261,18 @@ module Make () : S = struct
   let fdiv = on_floats "fdiv" (0x18000053 lor rounds) [ rd; rs1; rs2 ]
   let fsqrt = on_floats "fsqrt" (0x58000053 lor rounds) [ rd; rs1 ]
 
-  (* [d, a, b, c]: [d = a * b + c], rounded once. *)
-  let fmadd = on_floats "fmadd" (0x00000043 lor rounds) [ rd; rs1; rs2; rs3 ]
+  (* [d, a, b, c]: [d = a * b + c], rounded once, with the opposite of the
+     product and of [c] as [(product, c)] says. *)
+  let fused =
+    let form mnemonic word =
+      on_floats mnemonic (word lor rounds) [ rd; rs1; rs2; rs3 ]
+    in
+    [
+      ((false, false), form "fmadd" 0x00000043);
+      ((false, true), form "fmsub" 0x00000047);
+      ((true, false), form "fnmsub" 0x0000004b);
+      ((true, true), form "fnmadd" 0x0000004f);
+    ]
 
   (* [a] with the sign of [b], or the opposite one. Of one register twice, the
      first copies it whole and the second changes the sign's bit alone, a NaN's
@@ -446,7 +456,17 @@ module Make () : S = struct
           [ V rd; source s; V rs2 ])
 
   let vmacc = multiply_add [ mvv; mvx ] "vmacc" 0x2d
-  let vfmacc = multiply_add [ fvv; fvf ] "vfmacc" 0x2c
+
+  (* With the opposite of the product and of [d] as [(product, d)] says. *)
+  let vfused =
+    let form = multiply_add [ fvv; fvf ] in
+    [
+      ((false, false), form "vfmacc" 0x2c);
+      ((false, true), form "vfmsac" 0x2e);
+      ((true, false), form "vfnmsac" 0x2f);
+      ((true, true), form "vfnmacc" 0x2d);
+    ]
+
   let vfadd = lanes [ fvv; fvf ] "vfadd" 0x00
   let vfsub = lanes [ fvv; fvf ] "vfsub" 0x02
   let vfrsub = lanes [ fvf ] "vfrsub" 0x27
@@ -593,7 +613,8 @@ module Make () : S = struct
         all [ shadd; sext ];
         [ add_uw; zext_h; min_; minu; max_; maxu ];
         all [ load; loadu; store; fload; fstore ];
-        all [ fadd; fsub; fmul; fdiv; fsqrt; fmadd; fsgnjn; feq; flt ];
+        all [ fadd; fsub; fmul; fdiv; fsqrt; fsgnjn; feq; flt ];
+        all (List.map snd fused);
         [ fsgnj ];
         all [ fmv_of_x; x_of_fmv ];
         all [ fcvt; to_sint; to_uint; of_sint; of_uint ];
@@ -602,7 +623,8 @@ module Make () : S = struct
         all [ vle; vse ];
         all [ vadd; vsub; vrsub; vminu; vmin; vmaxu; vmax; vand; vor; vxor ];
         all [ vsll; vsrl; vsra; vmul; vdivu; vdiv; vremu; vrem; vmacc ];
-        all [ vfadd; vfsub; vfrsub; vfmul; vfdiv; vfrdiv; vfsgnjn; vfmacc ];
+        all [ vfadd; vfsub; vfrsub; vfmul; vfdiv; vfrdiv; vfsgnjn ];
+        all (List.map snd vfused);
         [ vfsqrt ];
         all [ vmseq; vmsne; vmsltu; vmslt; vmsgtu; vmsgt ];
         all [ vmfeq; vmfne; vmflt; vmfgt ];
@@ -1000,7 +1022,10 @@ module Make () : S = struct
       Some (Ops.bitcast (Ops.where (nth u 0) (as_bits a) (as_bits b)) dt)
 
   let extra_matcher cpu =
-    let emulated = List.filter (is_emulated cpu) Dtype.[ Float16; Bfloat16 ] in
+    let emulated, native =
+      List.partition (is_emulated cpu)
+        Dtype.[ Float16; Bfloat16; Float32; Float64 ]
+    in
     let on ?dtype ops f =
       rule
         (Ops.Upat.v ?dtype ~op:(Op.Set.of_list ops) ~name:"u" ())
@@ -1021,6 +1046,7 @@ module Make () : S = struct
         Ops.Pattern_matcher.v (fun () ->
             [
               on ~dtype:emulated [ Op.Neg ] (fun u -> Some (negate_bits u));
+              on ~dtype:native [ Op.Bitcast ] negation_of_bits;
               on ~dtype:Dtype.ints [ Op.Mulacc ] added;
               on [ Op.Trunc ] truncated;
               on [ Op.Where ] (selected_bits cpu);
@@ -1595,7 +1621,9 @@ module Make () : S = struct
     | Op.Fdiv -> binary fdiv
     | Op.Neg -> on fsgnjn [ value 0; value 0 ]
     | Op.Sqrt -> on fsqrt [ value 0 ]
-    | Op.Mulacc -> on fmadd [ value 0; value 1; value 2 ]
+    | Op.Mulacc ->
+        let signs, (a, b, c) = Selection.multiply_add u in
+        on (List.assoc signs fused) (List.map floating [ a; b; c ])
     | Op.Where -> selected_bits cpu u
     | _ -> None
 
@@ -1636,14 +1664,15 @@ module Make () : S = struct
     | Op.Neg -> Some (on_lanes dt n w (of_width Vi vrsub) [ value 0; imm 0 ])
     | Op.Sqrt -> alone vfsqrt
     | Op.Mulacc ->
-        let family = if is_float then vfmacc else vmacc in
+        let signs, (a, b, c) = Selection.multiply_add u in
+        let family = if is_float then List.assoc signs vfused else vmacc in
         let row, a, b =
-          match (beside cpu family (nth u 0), beside cpu family (nth u 1)) with
-          | Some (row, s), _ -> (row, s, value 1)
-          | None, Some (row, s) -> (row, s, value 0)
-          | None, None -> (of_width Vv family, value 0, value 1)
+          match (beside cpu family a, beside cpu family b) with
+          | Some (row, s), _ -> (row, s, vector cpu n b)
+          | None, Some (row, s) -> (row, s, vector cpu n a)
+          | None, None -> (of_width Vv family, vector cpu n a, vector cpu n b)
         in
-        Some (on_lanes dt n w row [ value 2; a; b ])
+        Some (on_lanes dt n w row [ vector cpu n c; a; b ])
     | Op.Where -> (
         match extremum u (vmin, vminu, vmax, vmaxu) with
         | Some family ->

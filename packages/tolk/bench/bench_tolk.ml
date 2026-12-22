@@ -352,6 +352,7 @@ let instruction_kernels =
     "sum_of_matmuls";
     "choose_by_flag";
     "log_prob_or_inf";
+    "tanh_4096";
   ]
 
 let x86 =

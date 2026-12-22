@@ -168,7 +168,7 @@ let refusals =
    address is in. *)
 let reads_destination (row : Arm64.row) =
   row.mnemonic = "blr"
-  || List.mem row.mnemonic [ "movk"; "ins"; "mla"; "fmla"; "bsl" ]
+  || List.mem row.mnemonic [ "movk"; "ins"; "mla"; "fmla"; "fmls"; "bsl" ]
 
 (* Words *)
 

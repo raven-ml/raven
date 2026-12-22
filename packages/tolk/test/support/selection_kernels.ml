@@ -246,10 +246,16 @@ let rotation op n dt =
       let right = Dtype.bitsize dt - n in
       Ops.alu (Ops.alu x Shl [ like x n ]) op [ Ops.alu x Shr [ like x right ] ])
 
-(* A product plus a constant, of two values or of one and a constant. *)
+(* A product plus a constant, of two values or of one and a constant, and a
+   constant less a product. *)
 let plus_constant dt =
   computation ~named:" plus 3" Mulacc [ dt; dt ] (fun xs ->
       Ops.alu (List.hd xs) Mulacc (List.tl xs @ [ like (List.hd xs) 3 ]))
+
+let from_constant dt =
+  computation ~named:" from 3" Mulacc [ dt; dt ] (fun xs ->
+      let x = List.hd xs in
+      Ops.alu (Ops.alu x Neg []) Mulacc (List.tl xs @ [ like x 3 ]))
 
 let line dt =
   computation ~named:" by 5 plus 3" Mulacc [ dt ] (fun xs ->
@@ -272,6 +278,19 @@ let product_of_low ~both dt =
   computation ~named Mul [ dt; dt ] (function
     | [ x; y ] -> Ops.mul (low 32 x) (if both then low 32 y else y)
     | _ -> assert false)
+
+(* [a * b + c] with the opposite of each operand in [signs]. *)
+let negated_operands signs dt =
+  let opposite negated x = if negated then Ops.alu x Neg [] else x in
+  let sign negated = if negated then '-' else '+' in
+  let named = String.of_seq (Seq.map sign (List.to_seq signs)) in
+  computation
+    ~named:(" " ^ named ^ " of")
+    Mulacc [ dt; dt; dt ]
+    (fun xs ->
+      match List.map2 opposite signs xs with
+      | [ a; b; c ] -> Ops.alu a Mulacc [ b; c ]
+      | _ -> assert false)
 
 let computations =
   let on dts f = List.map f dts in
@@ -330,6 +349,14 @@ let computations =
       on floats (fun dt -> alu Trunc [ dt ]);
       on floats (fun dt -> alu Sqrt [ dt ]);
       on numbers (fun dt -> alu Mulacc [ dt; dt; dt ]);
+      List.concat_map
+        (fun signs -> on floats (negated_operands signs))
+        [
+          [ true; false; false ];
+          [ false; true; true ];
+          [ true; true; false ];
+          [ false; false; true ];
+        ];
       on every select;
       on floats (fun dt -> moved_bits (select dt) dt);
       on floats (fun dt -> moved_bits (alu Neg [ dt ]) dt);
@@ -365,6 +392,7 @@ let computations =
             Op.[ Add; Or ])
         [ 1; 7 ];
       on fast plus_constant;
+      on fast from_constant;
       on fast line;
       List.concat_map
         (fun n ->
@@ -762,6 +790,29 @@ let columns_reduced op terms dt =
         "columns_reduced"
         [ Ops.end_ (Ops.store (at (buffer 0 columns dt) j) value) [ j ] ];
     sizes = [ (1, dt, size) ];
+  }
+
+(* Elements by one factor, the product or what is added to it, or both, as
+   opposites. *)
+let scaled signs dt =
+  let n = 16 in
+  let i = range n in
+  let opposite negated x = if negated then Ops.alu x Neg [] else x in
+  let x = at (buffer 1 n dt) i and c = at (buffer 3 n dt) i in
+  let by = at (buffer 2 1 dt) (Ops.int 0) in
+  let product, term = signs in
+  let value = Ops.alu (opposite product x) Mulacc [ by; opposite term c ] in
+  {
+    name =
+      Format.asprintf "%a by one factor%s%s" Dtype.pp dt
+        (if product then ", taken" else "")
+        (if term then " from an opposite" else "");
+    sink =
+      sink
+        ~opts:[ upcast 0 n ]
+        "scaled"
+        [ Ops.end_ (Ops.store (at (buffer 0 n dt) i) value) [ i ] ];
+    sizes = [ (1, dt, n); (2, dt, 1); (3, dt, n) ];
   }
 
 (* The product of two matrices of 8 rows, both stored along the sum, whose terms
@@ -1178,6 +1229,9 @@ let kernels =
                 Dtype.[ Float32; Float64; Int32; Uint8; Int64 ])
             Op.[ Add; Mul; Max ])
         [ Next; Apart; Before; From ];
+      List.concat_map
+        (fun signs -> List.map (scaled signs) floats)
+        [ (true, false); (false, true); (true, true) ];
       List.concat_map
         (fun dt ->
           [

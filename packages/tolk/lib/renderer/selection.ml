@@ -229,6 +229,37 @@ let negate_bits u =
   let sign = cconst (uint_of w) (`Int (Bigint.shift_left Bigint.one (w - 1))) in
   bitcast O.(bitcast (nth u 0) (uint_of w) lxor sign) dt
 
+let negation_of_bits u =
+  let w = bits (dtype u) in
+  let is_sign x =
+    let x = uniform x in
+    is_literal x
+    &&
+    match value x with
+    | `Int z ->
+        Bigint.equal (Bigint.extract z 0 w)
+          (Bigint.shift_left Bigint.one (w - 1))
+    | _ -> false
+  in
+  match src (nth u 0) with
+  | [ y; sign ]
+    when is Op.Xor (nth u 0)
+         && is Op.Bitcast y
+         && Dtype.equal (dtype (nth y 0)) (dtype u)
+         && lanes (nth y 0) = lanes u
+         && is_sign sign ->
+      Some (alu (nth y 0) Op.Neg [])
+  | _ -> None
+
+let multiply_add u =
+  let operand x =
+    if is Op.Neg x && Dtype.is_float (dtype x) then (true, nth x 0)
+    else (false, x)
+  in
+  match List.map operand (src u) with
+  | [ (na, a); (nb, b); (nc, c) ] -> ((na <> nb, nc), (a, b, c))
+  | _ -> invalid_arg "a multiply-add of other than three operands"
+
 let in_registers ~in_vector ~joins_masks register u =
   let width x =
     if Shape.weak x || (joins_masks && is Op.Cast u && is_bool x) then 0

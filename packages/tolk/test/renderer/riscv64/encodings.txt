@@ -252,25 +252,6 @@ d3ff055c	fsqrt.h ft11, fa1
 53f50f5c	fsqrt.h fa0, ft11
 53f50558	fsqrt.s fa0, fa1
 53f5055a	fsqrt.d fa0, fa1
-43f5c56c	fmadd.h fa0, fa1, fa2, fa3
-43f0c56c	fmadd.h ft0, fa1, fa2, fa3
-c3f7c56c	fmadd.h fa5, fa1, fa2, fa3
-43f8c56c	fmadd.h fa6, fa1, fa2, fa3
-c3ffc56c	fmadd.h ft11, fa1, fa2, fa3
-4375c06c	fmadd.h fa0, ft0, fa2, fa3
-43f5c76c	fmadd.h fa0, fa5, fa2, fa3
-4375c86c	fmadd.h fa0, fa6, fa2, fa3
-43f5cf6c	fmadd.h fa0, ft11, fa2, fa3
-43f5056c	fmadd.h fa0, fa1, ft0, fa3
-43f5f56c	fmadd.h fa0, fa1, fa5, fa3
-43f5056d	fmadd.h fa0, fa1, fa6, fa3
-43f5f56d	fmadd.h fa0, fa1, ft11, fa3
-43f5c504	fmadd.h fa0, fa1, fa2, ft0
-43f5c57c	fmadd.h fa0, fa1, fa2, fa5
-43f5c584	fmadd.h fa0, fa1, fa2, fa6
-43f5c5fc	fmadd.h fa0, fa1, fa2, ft11
-43f5c568	fmadd.s fa0, fa1, fa2, fa3
-43f5c56a	fmadd.d fa0, fa1, fa2, fa3
 5395c524	fsgnjn.h fa0, fa1, fa2
 5395c520	fsgnjn.s fa0, fa1, fa2
 5395c522	fsgnjn.d fa0, fa1, fa2
@@ -294,6 +275,34 @@ d3afc5a4	feq.h   t6, fa1, fa2
 5395c5a4	flt.h   a0, fa1, fa2
 5395c5a0	flt.s   a0, fa1, fa2
 5395c5a2	flt.d   a0, fa1, fa2
+43f5c56c	fmadd.h fa0, fa1, fa2, fa3
+43f0c56c	fmadd.h ft0, fa1, fa2, fa3
+c3f7c56c	fmadd.h fa5, fa1, fa2, fa3
+43f8c56c	fmadd.h fa6, fa1, fa2, fa3
+c3ffc56c	fmadd.h ft11, fa1, fa2, fa3
+4375c06c	fmadd.h fa0, ft0, fa2, fa3
+43f5c76c	fmadd.h fa0, fa5, fa2, fa3
+4375c86c	fmadd.h fa0, fa6, fa2, fa3
+43f5cf6c	fmadd.h fa0, ft11, fa2, fa3
+43f5056c	fmadd.h fa0, fa1, ft0, fa3
+43f5f56c	fmadd.h fa0, fa1, fa5, fa3
+43f5056d	fmadd.h fa0, fa1, fa6, fa3
+43f5f56d	fmadd.h fa0, fa1, ft11, fa3
+43f5c504	fmadd.h fa0, fa1, fa2, ft0
+43f5c57c	fmadd.h fa0, fa1, fa2, fa5
+43f5c584	fmadd.h fa0, fa1, fa2, fa6
+43f5c5fc	fmadd.h fa0, fa1, fa2, ft11
+43f5c568	fmadd.s fa0, fa1, fa2, fa3
+43f5c56a	fmadd.d fa0, fa1, fa2, fa3
+47f5c56c	fmsub.h fa0, fa1, fa2, fa3
+47f5c568	fmsub.s fa0, fa1, fa2, fa3
+47f5c56a	fmsub.d fa0, fa1, fa2, fa3
+4bf5c56c	fnmsub.h fa0, fa1, fa2, fa3
+4bf5c568	fnmsub.s fa0, fa1, fa2, fa3
+4bf5c56a	fnmsub.d fa0, fa1, fa2, fa3
+4ff5c56c	fnmadd.h fa0, fa1, fa2, fa3
+4ff5c568	fnmadd.s fa0, fa1, fa2, fa3
+4ff5c56a	fnmadd.d fa0, fa1, fa2, fa3
 5385c522	fsgnj.d fa0, fa1, fa2
 538505f4	fmv.h.x fa0, a1
 538005f4	fmv.h.x ft0, a1
@@ -361,25 +370,25 @@ d39f05c4	fcvt.w.h t6, fa1, rtz
 53f535d0	fcvt.s.lu fa0, a1
 538515d2	fcvt.d.wu fa0, a1
 53f535d2	fcvt.d.lu fa0, a1
-e30ab5a4	beq     a0, a1, .L0
-e308b0a4	beq     zero, a1, .L0
-e386b0a4	beq     ra, a1, .L0
-e304b1a4	beq     sp, a1, .L0
-e382b7a4	beq     a5, a1, .L0
-e300b8a4	beq     a6, a1, .L0
-e38ebfa2	beq     t6, a1, .L0
-e30c05a2	beq     a0, zero, .L0
-e30a15a2	beq     a0, ra, .L0
-e30825a2	beq     a0, sp, .L0
-e306f5a2	beq     a0, a5, .L0
-e30405a3	beq     a0, a6, .L0
-e302f5a3	beq     a0, t6, .L0
-6300b570	beq     a0, a1, .L1
-e31eb5a0	bne     a0, a1, .L0
-e34cb5a0	blt     a0, a1, .L0
-e35ab5a0	bge     a0, a1, .L0
-e368b5a0	bltu    a0, a1, .L0
-e376b5a0	bgeu    a0, a1, .L0
+e308b5a2	beq     a0, a1, .L0
+e306b0a2	beq     zero, a1, .L0
+e384b0a2	beq     ra, a1, .L0
+e302b1a2	beq     sp, a1, .L0
+e380b7a2	beq     a5, a1, .L0
+e30eb8a0	beq     a6, a1, .L0
+e38cbfa0	beq     t6, a1, .L0
+e30a05a0	beq     a0, zero, .L0
+e30815a0	beq     a0, ra, .L0
+e30625a0	beq     a0, sp, .L0
+e304f5a0	beq     a0, a5, .L0
+e30205a1	beq     a0, a6, .L0
+e300f5a1	beq     a0, t6, .L0
+630cb570	beq     a0, a1, .L1
+e31cb59e	bne     a0, a1, .L0
+e34ab59e	blt     a0, a1, .L0
+e358b59e	bge     a0, a1, .L0
+e366b59e	bltu    a0, a1, .L0
+e374b59e	bgeu    a0, a1, .L0
 67000500	jr      a0
 67000000	jr      zero
 67800000	jr      ra
@@ -389,14 +398,14 @@ e376b5a0	bgeu    a0, a1, .L0
 67800f00	jr      t6
 e7000500	jalr    a0
 67800000	ret
-170500001305459e	lla     a0, .L0
-170000001300c09d	lla     zero, .L0
-970000009380409d	lla     ra, .L0
-170100001301c19c	lla     sp, .L0
-970700009387479c	lla     a5, .L0
-170800001308c89b	lla     a6, .L0
-970f0000938f4f9b	lla     t6, .L0
-170500001305c568	lla     a0, .L1
+170500001305059c	lla     a0, .L0
+170000001300809b	lla     zero, .L0
+970000009380009b	lla     ra, .L0
+170100001301819a	lla     sp, .L0
+970700009387079a	lla     a5, .L0
+1708000013088899	lla     a6, .L0
+970f0000938f0f99	lla     t6, .L0
+170500001305456a	lla     a0, .L1
 57f5050d	vsetvli a0, a1, e32, m1, ta, ma
 57f0050d	vsetvli zero, a1, e32, m1, ta, ma
 d7f0050d	vsetvli ra, a1, e32, m1, ta, ma
@@ -609,6 +618,12 @@ d7dfc5b2	vfmacc.vf v31, fa1, v12
 57d5f5b2	vfmacc.vf v10, fa1, v15
 57d505b3	vfmacc.vf v10, fa1, v16
 57d5f5b3	vfmacc.vf v10, fa1, v31
+5795c5ba	vfmsac.vv v10, v11, v12
+57d5c5ba	vfmsac.vf v10, fa1, v12
+5795c5be	vfnmsac.vv v10, v11, v12
+57d5c5be	vfnmsac.vf v10, fa1, v12
+5795c5b6	vfnmacc.vv v10, v11, v12
+57d5c5b6	vfnmacc.vf v10, fa1, v12
 5715b04e	vfsqrt.v v10, v11
 5710b04e	vfsqrt.v v0, v11
 d717b04e	vfsqrt.v v15, v11

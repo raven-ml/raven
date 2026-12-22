@@ -379,9 +379,22 @@ module Make () : S = struct
           (rvm (width t))
         |> reading ?commutes (snd t))
 
-  (* [d, a, b]: [d = a * b + d], and [d = a * d + b]. *)
-  let vfmadd231 = fused ~commutes:true "vfmadd231" 0xb8
-  let vfmadd213 = fused "vfmadd213" 0xa8
+  (* [d, a, b]: [d = a * b + d], and [d = a * d + b], with the opposite of the
+     product in [vfnm] and of what is added in [sub]. The second form is for a
+     constant [b], whose opposite is a constant too. *)
+  let fused231 =
+    [
+      ((false, false), fused ~commutes:true "vfmadd231" 0xb8);
+      ((false, true), fused ~commutes:true "vfmsub231" 0xba);
+      ((true, false), fused ~commutes:true "vfnmadd231" 0xbc);
+      ((true, true), fused ~commutes:true "vfnmsub231" 0xbe);
+    ]
+
+  let fused213 =
+    [
+      ((false, false), fused "vfmadd213" 0xa8);
+      ((true, false), fused "vfnmadd213" 0xac);
+    ]
 
   (* Conversions. Those between a general register and a float take the float's
      width, then the register's. *)
@@ -632,7 +645,8 @@ module Make () : S = struct
         all [ vload; vstore; vmov_of_gpr; gpr_of_vmov ];
         [ vmov ];
         all [ vadd; vsub; vmul; vdiv; vmin; vmax ];
-        all [ vsqrt; vround; vcmp; vfmadd231; vfmadd213 ];
+        all [ vsqrt; vround; vcmp ];
+        all (List.map snd (fused231 @ fused213));
         all [ vcvtsi2 ];
         all [ vcvtt2si ];
         [ vcvtss2sd; vcvtsd2ss ];
@@ -1124,6 +1138,10 @@ module Make () : S = struct
         Ops.Pattern_matcher.v (fun () ->
             on ~dtype:narrow_floats (Op.Set.of_list [ Op.Neg ]) (fun u ->
                 Some (negate_bits u))
+            :: on
+                 ~dtype:Dtype.[ Float32; Float64 ]
+                 (Op.Set.of_list [ Op.Bitcast ])
+                 negation_of_bits
             :: on ~dtype:Dtype.ints Op.Set.alu composed
             :: on ~dtype:Dtype.ints Op.Set.alu widened
             :: steps);
@@ -1918,10 +1936,15 @@ module Make () : S = struct
     | Op.Sqrt -> unary vsqrt []
     | Op.Trunc -> unary vround [ imm truncate ]
     (* A constant is read by others, and is not written over. *)
-    | Op.Mulacc when Ops.is_literal (uniform (nth u 2)) ->
-        let first = if Ops.is_literal (uniform (nth u 0)) then 1 else 0 in
-        row key vfmadd213 [ value first; value (1 - first); value 2 ]
-    | Op.Mulacc -> row key vfmadd231 [ value 2; value 0; value 1 ]
+    | Op.Mulacc ->
+        let signs, (a, b, c) = multiply_add u in
+        let is_constant x = Ops.is_literal (uniform x) in
+        let by forms srcs =
+          row key (List.assoc signs forms) (List.map (vector n) srcs)
+        in
+        if snd signs || not (is_constant c) then by fused231 [ c; a; b ]
+        else if is_constant a then by fused213 [ b; a; c ]
+        else by fused213 [ a; b; c ]
     | Op.Where ->
         let w = if n = 1 then max 32 w else w in
         Some (choice dt w n u)
