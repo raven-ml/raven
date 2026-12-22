@@ -2431,16 +2431,18 @@ let as_number dt ((lo, hi) : Dtype.value * Dtype.value) =
   in
   (read lo, read hi)
 
-(* A committed integer wraps at its width: bounds that leave its type are one
-   value wrapped, or the type's. *)
+(* A committed integer wraps at its width: each value moves by the multiple of
+   2^width that takes it into the type. Where both ends of bounds move by the
+   same one, so that their distance stays, every value between them does, and
+   the bounds move whole. Else the type's greatest value and its least are both
+   taken. *)
 let at_width dt ((lo, hi) as b : Dtype.value * Dtype.value) =
   match (lo, hi) with
   | `Int _, `Int _
     when Dtype.mem dt Dtype.ints
          && Value.(lo < Dtype.min dt || Dtype.max dt < hi) ->
-      if Value.(lo = hi) then
-        let v = Dtype.truncate dt lo in
-        (v, v)
+      let lo' = Dtype.truncate dt lo and hi' = Dtype.truncate dt hi in
+      if Value.(hi' - lo' = hi - lo) then (lo', hi')
       else (Dtype.min dt, Dtype.max dt)
   | _ -> b
 

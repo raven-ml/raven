@@ -1,4 +1,4 @@
-# tolk D562 golden=60647ed6865cb340902dd60bd4d68fd7
+# tolk D24 D562 golden=60647ed6865cb340902dd60bd4d68fd7
 case	unchecked	checked
 a load at the first element	True	True
 a load at the last element	True	True
@@ -23,7 +23,7 @@ a load over a range shifted into the buffer	True	True
 a load over a range shifted past the buffer	True	False
 a load over a clamped variable	True	True
 a load over a variable clamped too little	True	False
-a load at a cast that wraps into the buffer	True	False
+a load at a cast that wraps into the buffer	True	True
 a load at a cast that wraps before the first element	True	False
 a load past the last element where an unsigned sum wraps	True	False
 a load at the invalid index	True	True

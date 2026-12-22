@@ -626,13 +626,16 @@ multi-device is out of scope, see README.
     `UOp._min_max` (a cast, a constant table). tolk: `Ops.at_width`,
     `Ops.min_max`, `Ops.cast_bounds`, and the constant table's case of
     `Ops.compute_min_max`. The bounds of a committed integer that leave its type
-    are one value wrapped, or the type's, signed or not, whatever the operation,
-    where tinygrad wraps those of the unsigned operations alone, and to the
-    type's, one value included; an integer cast to an integer keeps its
-    interval, which then wraps, where tinygrad gives a cast that leaves its type
-    the type's bounds, one value included; a constant table holding a NaN has
-    its type's bounds, as a NaN constant has. tinygrad folds int8 `(y + 100) <
-    0` for `y` in `[0, 50]` to `false`, which is `true` at 40.
+    move into it whole where both ends wrap by the same multiple of `2^width`,
+    and are the type's elsewhere, signed or not, whatever the operation, where
+    tinygrad wraps those of the unsigned operations alone, and to the type's,
+    one value included; an integer cast to an integer keeps its interval, which
+    then wraps, where tinygrad gives a cast that leaves its type the type's
+    bounds, one value included; a constant table holding a NaN has its type's
+    bounds, as a NaN constant has. tinygrad folds int8 `(y + 100) < 0` for `y`
+    in `[0, 50]` to `false`, which is `true` at 40. A signed `p - k` is computed
+    as `p + (2^width - k)`, whose ends both wrap once where `p >= k`: it keeps
+    its bounds, so a gather at it is neither clamped nor tested.
   - **Wrapping rules.** tinygrad: `uop/symbolic.py` `symbolic` (`(x // c1) //
     c2`, `c0 + x < c1`, `-x < -y`, `-x < c`, the maximum from a selection),
     `reduce_mul_chain` (a factor out of a maximum), `fits`, `uop_given_valid`
@@ -733,8 +736,10 @@ multi-device is out of scope, see README.
   - integer bounds: `Tolk.Ops › vmin and vmax › of a committed integer
     that may leave its type are its type's`, `› of an integer cast to a
     signed type it leaves wrap`, `› of a constant table holding a NaN are
-    its type's` and the laws `› hold the value a committed integer wraps
-    to` and `› hold every value a cast takes`;
+    its type's` and the laws `› are those of the values an interval wraps
+    to`, `› hold the value a committed integer wraps to` and `› hold every
+    value a cast takes`; the Spec suite's `bounds.golden` row `a load at a cast
+    that wraps into the buffer`, which check_oob proves;
   - wrapping rules: `Tolk.Symbolic › sym › values › keeps an integer
     graph's value at its width, wrapping included` (every row);
     `Tolk.Symbolic › uop_given_valid › has u's values wherever valid holds`

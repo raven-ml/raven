@@ -139,6 +139,7 @@ let accesses = recorded "bounds.golden"
    DIVERGENCES.md that says why. *)
 let accesses_differ =
   [
+    ("D24", [ "case=a load at a cast that wraps into the buffer" ]);
     ( "D562",
       [
         "case=a load over a guarded range";

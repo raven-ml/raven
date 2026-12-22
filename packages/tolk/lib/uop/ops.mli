@@ -743,8 +743,9 @@ val vmax : t -> Dtype.value
     boolean as [0] or [1], so a numeric stack or selection with an [`Invalid]
     element, a boolean, spans [0] and [1] too. A committed integer wraps at its
     width, and so does a weak integer operand of an operation on one
-    ({!operand_bounds}): an interval that leaves its type is one value wrapped,
-    or the type's bounds. A table holding a NaN has its type's bounds. A
+    ({!operand_bounds}): an interval that leaves its type moves into it whole
+    where its two ends wrap by the same multiple of 2{^ width}, and is the
+    type's bounds elsewhere. A table holding a NaN has its type's bounds. A
     selection by an integer comparison [a < b] bounds a branch that is [a]'s
     value plus a constant, neither sum wrapping, on that branch's side of [b]:
     [where (x < 3) x (x - 3)] over [x] in [[0, 5]] is in [[0, 2]]. A comparison
@@ -763,10 +764,10 @@ val vmax : t -> Dtype.value
 val operand_bounds : t -> t -> Dtype.value * Dtype.value
 (** [operand_bounds u s] is the bounds of [u]'s source [s] as [u] reads it: an
     operation on a committed integer commits a weak integer operand to its type,
-    which wraps it, so bounds that leave the type are one value wrapped, or the
-    type's; an operation on a committed float commits a weak float operand to
-    its type, which rounds it, and its bounds round with it. A shift's count is
-    a number of bits and keeps its own bounds. *)
+    which wraps it, and its bounds with it, as {!vmin} states; an operation on a
+    committed float commits a weak float operand to its type, which rounds it,
+    and its bounds round with it. A shift's count is a number of bits and keeps
+    its own bounds. *)
 
 val overflows : t -> Dtype.t -> bool
 (** [overflows u dt] is [true] iff [u]'s bounds reach outside [dt]'s. *)

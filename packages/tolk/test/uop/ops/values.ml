@@ -411,6 +411,25 @@ let bounds_group =
         (Gen.pair Nodes.gen_recipe gen_point) (fun (r, (x0, x1)) ->
           let u = Nodes.build (Nodes.leaves ()) r in
           held u (eval [ ("v0", i x0); ("v1", i x1) ] u));
+      prop "are those of the values an interval wraps to"
+        (Gen.triple
+           (Gen.of_list ~pp:(Testable.pp dtype) Dtype.[ Int8; Uint8 ])
+           (Gen.int_range (-600) 600)
+           (Gen.frequency
+              [ (1, Gen.constant 0); (4, Gen.int_range 1 300) ]))
+        (fun (dt, lo, n) ->
+          let least = Bigint.to_int (Dtype.Value.to_z (Dtype.min dt)) in
+          let wrapped k = least + ((((lo + k - least) mod 256) + 256) mod 256) in
+          let vs = List.init (n + 1) wrapped in
+          let v0 = List.fold_left min (List.hd vs) vs
+          and v1 = List.fold_left max (List.hd vs) vs in
+          cover "one value past the type" (n = 0 && wrapped 0 <> lo);
+          cover "values that wrap by one multiple"
+            (n > 0 && wrapped 0 <> lo && v1 - v0 = n);
+          cover "values that wrap by two" (List.hd vs <> v0);
+          check_bounds
+            (Ops.cast (weak_var "w" lo (lo + n)) dt)
+            (int_bounds v0 v1));
       prop "hold the value a committed integer wraps to" gen_wrapping
         (fun case ->
           let u, vars = wrapping_case case in
@@ -850,14 +869,19 @@ let operand_bounds_group =
     [
       cases
         "commits a weak integer operand of a committed integer operation, \
-         wrapping one value, or the type's bounds"
+         wrapping its bounds"
         ~id:(fun (what, _, _) -> what)
         [
           ( "an operand within the type",
             Ops.O.(x8 + weak_var "w" 1 5),
             int_bounds 1 5 );
           ("one value past the type", Ops.O.(x8 + int 300), int_bounds 44 44);
-          ("values past the type", Ops.O.(x8 + weak_var "w" 200 210), full Int8);
+          ( "values past the type",
+            Ops.O.(x8 + weak_var "w" 200 210),
+            int_bounds (-56) (-46) );
+          ( "values on both sides of the type's end",
+            Ops.O.(x8 + weak_var "w" 120 130),
+            full Int8 );
           ( "the operand of a comparison, at its operands' type",
             Ops.O.(x8 < int 300),
             int_bounds 44 44 );
