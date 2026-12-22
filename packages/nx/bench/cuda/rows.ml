@@ -675,6 +675,52 @@ let loop_op op (D.Any d as dt) shape g =
       in
       let run = loop_run g op p Map ~shape ~dsts:[ z ] loads in
       (run, 2 * n * esize, copy_floor [ x ] z)
+  | "pad1" | "padi" | "padw" ->
+      (* One padded load, zero past its edges: pad9's first tap; x of half
+         the extent along the last two axes with one zero between its
+         elements; the last of 2^31 + 1 copies of x along the first axis,
+         then the fill: cropped by 2^31 and padded by one, a span past 2^31
+         that takes a 64-bit edge. *)
+      let rank = Array.length shape in
+      let along f = Iarray.of_list (List.init rank f) in
+      let last2 v j = if j >= rank - 2 then v else 0 in
+      let pad ~lo ~hi ~interior =
+        {
+          K.lo = along lo;
+          hi = along hi;
+          interior = along interior;
+          windows = Iarray.of_list [];
+        }
+      in
+      let x, pad =
+        match op with
+        | "pad1" ->
+            ( fresh g ~seed:1 dt shape,
+              pad ~lo:(last2 1) ~hi:(last2 (-1)) ~interior:(last2 0) )
+        | "padi" ->
+            let half j n = if j >= rank - 2 then (n + 1) / 2 else n in
+            ( fresh g ~seed:1 dt (Array.mapi half shape),
+              pad ~lo:(last2 0) ~hi:(last2 0) ~interior:(last2 1) )
+        | _ ->
+            let far = 1 lsl 31 and inner = Array.sub shape 1 (rank - 1) in
+            let x = fresh g ~seed:1 dt inner in
+            (* x's C-order strides, 0 along the copies. *)
+            let strides = Array.make rank 1 in
+            for j = rank - 2 downto 1 do
+              strides.(j) <- strides.(j + 1) * shape.(j + 1)
+            done;
+            strides.(0) <- 0;
+            let first v j = if j = 0 then v else 0 in
+            ( view x ~strides (Array.append [| far + 1 |] inner),
+              pad ~lo:(first (-far)) ~hi:(first 1) ~interior:(first 0) )
+      in
+      let z = fresh g dt shape in
+      let (A.Any xa) = x in
+      let load = K.Padded { x = xa; fill = D.of_float (A.dtype xa) 0.; pad } in
+      let run =
+        loop_run g op (prog [ x ] [ P.In 0 ] 0) Map ~shape ~dsts:[ z ] [ load ]
+      in
+      (run, 2 * n * esize, None)
   | "argmax" | "logsumexp" | "moments" ->
       let x = fresh g ~seed:1 dt shape in
       let ys = rows_of () in
@@ -782,6 +828,9 @@ let loops =
       sized "map" "fused4" f32 vec;
       sized "map" "slice" f32 ([| 64; 128; 128 |], [| 256; 512; 512 |]);
       sized "map" "pad9" f32 ([| 1; 64; 64; 64 |], [| 1; 64; 512; 512 |]);
+      sized "map" "pad1" f32 ([| 1; 64; 64; 64 |], [| 1; 64; 512; 512 |]);
+      sized "map" "padi" f32 ([| 1; 64; 63; 63 |], [| 1; 64; 511; 511 |]);
+      sized "map" "padw" f32 ([| 2; 32; 64; 64 |], [| 2; 8; 512; 512 |]);
       sized "map" "where_lt" f32 vec;
       sized "reduce" "argmax" f32 square;
       sized "reduce" "logsumexp" f32 square;

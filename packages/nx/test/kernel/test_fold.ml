@@ -498,6 +498,19 @@ let law_load (b : Support.backend) = function
       in
       let some = total xs > 0 in
       cover "padding read" (some && total c.shape < total xs);
+      (* A load of no interior reads as a plain one within its edges, the axes
+         it can read past. *)
+      let edged = some && Iarray.for_all (( = ) 0) c.pad.interior in
+      let lo a = Iarray.get c.pad.lo a and hi a = Iarray.get c.pad.hi a in
+      let axes = List.init (Array.length c.shape) Fun.id in
+      cover "no interior, an axis padded on both sides"
+        (edged && List.exists (fun a -> lo a > 0 && hi a > 0) axes);
+      cover "no interior, an axis of one element padded"
+        (edged
+        && List.exists (fun a -> c.shape.(a) = 1 && (lo a > 0 || hi a > 0)) axes
+        );
+      cover "no interior, padding read, a loaded axis of one element"
+        (edged && total c.shape < total xs && Array.exists (( = ) 1) xs);
       cover "a windowed load" (some && Iarray.length c.pad.windows > 0);
       cover "sub-byte" (some && D.bits dt < 8);
       cover "a stepped operand"
@@ -519,6 +532,34 @@ let law_load (b : Support.backend) = function
           | A.Done -> equal (array string) want (elements (A.Any dst))
           | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r)
         [ p; long ])
+
+(* The case of a float32 operand of [shape] padded by [lo] and [hi]. *)
+let edge_case shape ~lo ~hi =
+  let pad =
+    {
+      Nx_kernel.lo;
+      hi;
+      interior = Iarray.map (fun _ -> 0) lo;
+      windows = Iarray.of_list [];
+    }
+  in
+  let d = D.Any D.Float32 and rs = Random.State.make [| 19 |] in
+  let xs = Option.get (loaded pad shape) in
+  let x = operand d xs (plain (Array.length xs)) (fun _ -> element d rs) in
+  Some { shape; pad; x; views = []; load = plain (Array.length shape) }
+
+(* Loads whose reads leave the operand, each an edge a library checks beside
+   reads it places as a plain operand's: past both edges of an axis of one
+   element and of another, an edge on each axis; past the far edge of a
+   cropped axis and past an axis of one element; past both edges of an axis
+   of two elements, beside an axis of one element read as a plain operand's,
+   whose coordinate is 0 at every index. *)
+let edge_loads =
+  [
+    edge_case [| 1; 3 |] ~lo:[| 1; 2 |] ~hi:[| 1; 1 |];
+    edge_case [| 4; 1 |] ~lo:[| -1; 0 |] ~hi:[| 2; 1 |];
+    edge_case [| 2; 1 |] ~lo:[| 1; 0 |] ~hi:[| 1; 0 |];
+  ]
 
 (* Folds a library may take past a few windows in registers: four windows
    over four axes, and a window whose step and padding reach 2^30. *)
@@ -868,7 +909,7 @@ let suite (d : Support.declared) =
             "each part of a float fold is within γ(n - 1) Σ|x| of the exact \
              sum, and the flushes' losses where it flushes"
             ~examples:[ Some subnormal_sum ] float_cases (computed law_bound);
-          prop
+          prop ~examples:edge_loads
             "a Padded load reads at each index the element the fold adds it \
              into, or the fill"
             all_cases (around law_load);

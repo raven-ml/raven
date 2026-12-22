@@ -567,15 +567,17 @@ DEVICE int64_t coordinate(const u64 *w, int64_t L, int a) {
   return q - passes(w, L, a) * n;
 }
 
-/* Index [l]'s coordinate along axis [a] of a loop of fewer than 2^32
-   indices, in 32 bits. */
-DEVICE uint32_t coordinate32(const u64 *w, uint32_t l, int a) {
+/* Index [L]'s coordinate along axis [a] of the loop as the unsigned [I],
+   of 32 bits only in a loop of fewer than 2^32 indices. */
+template <typename I> DEVICE I coordinate_as(const u64 *w, int64_t L, int a) {
+  if (sizeof(I) == 8) return (I)coordinate(w, L, a);
   const u64 s = wd(w, NX_LOOP_SHAPE) + 2 * a;
+  const uint32_t l = (uint32_t)L;
   const uint32_t q = a + 1 < (int)wd(w, NX_LOOP_RANK)
                          ? (uint32_t)NX_DIVIDE(l, wd(w, s + 2 + NX_AXIS_DIV))
                          : l;
   const uint32_t n = (uint32_t)wd(w, s + NX_AXIS_N);
-  return q - (uint32_t)NX_DIVIDE(l, wd(w, s + NX_AXIS_DIV)) * n;
+  return (I)(q - (uint32_t)NX_DIVIDE(l, wd(w, s + NX_AXIS_DIV)) * n);
 }
 
 /* The bytes [at] of a plain operand's elements of [bytes] at the first [V]
@@ -613,38 +615,52 @@ DEVICE void row_strides(const u64 *w, const u64 *d, int64_t &so, int64_t &st) {
            : 0;
 }
 
+/* A padded operand's words past its plain ones (kernels.h): its fill's
+   two, its edges' count, then its edges. */
+DEVICE const u64 *pad_words(const u64 *w, const u64 *d) {
+  return d + 2 + (int)wd(w, NX_LOOP_RANK);
+}
+
+/* A padded operand's fill, held as its dtype [dt]. */
+DEVICE held fill_of(const u64 *w, const u64 *d, int dt) {
+  const u64 *f = pad_words(w, d);
+  held h = {of_raw(dt, wd(f, 0)), wd(f, 1)};
+  return h;
+}
+
 /* The position a padded operand reads at loop index [L], or -1 where it
-   reads its fill: per axis of the operand, the padded coordinate from the
-   loop axes it reads less lo, where it lands on an element. */
-DEVICE int64_t padded_place(const u64 *w, const u64 *d, int64_t L) {
-  const int r = (int)wd(d, 4);
-  int64_t at = (int64_t)wd(d, 1);
-  for (int j = 0; j < r; j++) {
-    const int64_t *a = (const int64_t *)d + 5 + NX_LOOP_PAD * j;
-    int a1 = (int)(a[4] & 0xffff), a2 = (int)((a[4] >> 16) & 0xffff);
-    int64_t q = -a[0];
-    /* A read the host marks narrow has its coordinate and each term of it
-       in 32 bits, and no interior. */
-    if (a[4] >> 32 & 1) {
-      int q32 = -(int)a[0];
-      const uint32_t l = (uint32_t)L;
-      if (a1 != 0xffff) q32 += (int)coordinate32(w, l, a1) * (int)a[5];
-      if (a2 != 0xffff) q32 += (int)coordinate32(w, l, a2) * (int)a[6];
-      q = q32;
-    } else {
-      if (a1 != 0xffff) q += coordinate(w, L, a1) * a[5];
-      if (a2 != 0xffff) q += coordinate(w, L, a2) * a[6];
-    }
+   reads its fill: a plain operand's (place) where, at each edge, the
+   padded coordinate q = c1 i1 + c2 i2 - lo, exact as the unsigned [I],
+   lands on an element: below the span, which a negative q is not, and,
+   with an interior, a multiple of interior + 1, whose quotient steps the
+   edge's stride. */
+template <typename I>
+DEVICE int64_t padded_as(const u64 *w, const u64 *d, int64_t L) {
+  const u64 *e = pad_words(w, d);
+  const int n = (int)wd(e, 2);
+  int64_t at = 0;
+  for (int j = 0; j < n; j++) {
+    const u64 *a = e + 3 + NX_LOOP_PAD * j;
+    const int k1 = (int)(wd(a, 4) & 0xffff);
+    const int k2 = (int)((wd(a, 4) >> 16) & 0xffff);
+    const I s = (I)wd(a, 1) + 1;
+    I q = -(I)wd(a, 0);
+    if (k1 != 0xffff) q += coordinate_as<I>(w, L, k1) * (I)wd(a, 5);
+    if (k2 != 0xffff) q += coordinate_as<I>(w, L, k2) * (I)wd(a, 6);
+    if (q >= (I)wd(a, 2)) return -1;
     /* An axis without an interior takes no division. */
-    int64_t s = a[1] + 1;
     if (s > 1) {
-      if (q < 0 || q % s != 0) return -1;
-      q /= s;
+      if (q % s != 0) return -1;
+      at += (int64_t)(q / s) * (int64_t)wd(a, 3);
     }
-    if (q < 0 || q >= a[2]) return -1;
-    at += q * a[3];
   }
-  return at;
+  return place(w, d, L) + at;
+}
+
+/* padded_as in 64 bits where the descriptor says (kernels.h), else 32. */
+DEVICE int64_t padded_place(const u64 *w, const u64 *d, int64_t L) {
+  return (wd(d, 0) >> 9) & 1 ? padded_as<uint64_t>(w, d, L)
+                             : padded_as<uint32_t>(w, d, L);
 }
 
 DEVICE const u64 *operand(const u64 *w, int table, int k) {
@@ -661,12 +677,8 @@ DEVICE held load_at(const u64 *w, int k, int64_t L) {
   const u64 *d = operand(w, NX_LOOP_LOADS, k);
   int dt = (int)(wd(d, 0) & 0xff);
   if ((wd(d, 0) >> 8) & 1) {
-    int64_t p = padded_place(w, d, L);
-    if (p < 0) {
-      held f = {of_raw(dt, wd(d, 2)), wd(d, 3)};
-      return f;
-    }
-    return read(buffer(w, d), p, dt);
+    const int64_t p = padded_place(w, d, L);
+    return p < 0 ? fill_of(w, d, dt) : read(buffer(w, d), p, dt);
   }
   return read(buffer(w, d), place(w, d, L), dt);
 }

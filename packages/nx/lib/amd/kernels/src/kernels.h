@@ -153,15 +153,22 @@ enum {
   NX_LOOP_HEADER
 };
 
-/* A descriptor's words: its dtype, then whether it is padded << 8 and its
-   address word << 16; its first element's position; then a plain
-   operand's stride along the loop's last axis and its wrap along each axis
-   from the second, or a padded one's fill (two words), its rank r and, per
-   axis of the operand, NX_LOOP_PAD words: its lo, its interior, its
-   extent, its stride, the loop axes it reads (the second << 16, 0xffff for
-   none or one of one element) and, << 32, whether its padded coordinate and
-   each of its terms take 32 bits in a loop of fewer than 2^32 indices, and
-   their coefficients.
+/* A descriptor's words: its dtype, then whether it is padded << 8, whether
+   its edges compute in 64 bits << 9 and its address word << 16; its first
+   element's position; its stride along the loop's last axis and its wrap
+   along each axis from the second: a padded operand's along its axes of no
+   interior, its first element's position less their lo times their
+   stride. A padded one's fill (two words) and its count of edges follow,
+   then per edge, an axis with an interior or whose padded coordinate can
+   leave its elements, NX_LOOP_PAD words: its lo, its interior, its span
+   (extent - 1)(interior + 1) + 1 or 0 for none, its stride, the loop axes
+   it reads (the second << 16, 0xffff for none) and their coefficients.
+   Index L reads the fill where an edge's q = c1 i1 + c2 i2 - lo, read
+   unsigned, is not below the span or, with an interior, not a multiple of
+   interior + 1; else q / (interior + 1) steps the edge's stride. Edges
+   compute in 32 bits where that is exact: every span at most 2^31 and |lo|
+   and the terms' reaches summing below 2^31, in a loop of fewer than 2^32
+   indices.
 
    Index L has passed over the axes before axis a Q_a times, L by the
    product of the extents from a on. An operand of strides s_a along axes

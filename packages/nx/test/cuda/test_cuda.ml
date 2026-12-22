@@ -2497,8 +2497,9 @@ let loop_divisions () =
 
 (* A loop of 2^32 indices and more divides in 64 bits: a sum over 70,000
    repeats of 3 rows of 20,700, three axes of which none merges with the
-   next. *)
-let loop_past_bound () =
+   next. [padded] reads the rows shifted by one through a padded load, 0
+   first, whose edge lies within 32 bits but for the loop's indices. *)
+let loop_past_bound ~padded () =
   let g = S.gpu () in
   let repeats = 70_000 and rows = 3 and n = 20_700 in
   let x =
@@ -2512,6 +2513,19 @@ let loop_past_bound () =
          (Nx_array.Move.Broadcast [| repeats; rows; n |])
          (on_gpu g x))
   in
+  let load =
+    if not padded then Nx_kernel.Plain wide
+    else
+      let pad =
+        {
+          Nx_kernel.lo = [| 0; 0; 1 |];
+          hi = [| 0; 0; -1 |];
+          interior = [| 0; 0; 0 |];
+          windows = [||];
+        }
+      in
+      Padded { x = wide; fill = 0l; pad }
+  in
   let y = Nx_array.create (S.device g) D.Int64 [| n |] in
   let p =
     Nx_kernel.Prog.v ~ins:[| D.Any D.Int32 |]
@@ -2522,25 +2536,96 @@ let loop_past_bound () =
      Nx_cuda.reduce p ~shape:[| repeats; rows; n |] ~axes:[| 0; 1 |]
        [| (Monoid Sum, 0) |]
        ~dsts:[| Nx_array.Any y |]
-       [| Plain wide |]
+       [| load |]
    with
   | Nx_array.Done -> ()
   | _ -> fail "nx.cuda declined the reduction");
   let want =
     Array.init n (fun j ->
-        Int64.mul (Int64.of_int repeats)
-          (Int64.add (term 0 j) (Int64.add (term 1 j) (term 2 j))))
+        let j = if padded then j - 1 else j in
+        if j < 0 then 0L
+        else
+          Int64.mul (Int64.of_int repeats)
+            (Int64.add (term 0 j) (Int64.add (term 1 j) (term 2 j))))
   in
   equal string
     (S.read (Nx_array.buffer (Nx_array.of_array D.Int64 [| n |] want)))
     (S.read (Nx_array.buffer y))
+
+(* A padded load of [dt] whose coordinates pass 32 bits reads its elements
+   and its fill, each through a window of size 1 that keeps its result short.
+   Elements a and b are 1 and 2, the fill 0. Over y, a repeated along an axis
+   by a stride of 0, so that no position a tap reads lies outside it: of two
+   elements, lo 2^32 - 1 and step 2^32 - 1, the taps at -(2^32 - 1), the
+   fill, and 0; of two, hi 2^32 and step 2^32 + 1, the taps at 0 and
+   2^32 + 1, the fill; of 2^32 + 1, hi 2^31 and step 2^31, the taps at 0,
+   2^31, 2^32, all within, and 3 2^31, the fill. Over x = [| a; b |], of
+   interior 2^32 - 1 and step 2^32, the taps at 0 and 2^32, x's two elements.
+   In 32 bits each reads a wrong one: -(2^32 - 1) is 1, 2^32 + 1 is 1, 2^31
+   lies past a span of 1, and 2^32 is 0. *)
+let padded_past_bound (D.Any dt) =
+  let g = S.gpu () in
+  let a = D.of_float dt 1. and b = D.of_float dt 2. and fill = D.zero dt in
+  (* By bytes, which the host addresses at every dtype. *)
+  let on_gpu xs =
+    let n = Array.length xs in
+    let x = Nx_array.create (S.device g) dt [| n |] in
+    S.write (Nx_array.buffer x)
+      (S.read (Nx_array.buffer (Nx_array.of_array dt [| n |] xs)));
+    x
+  in
+  let x = on_gpu [| a; b |] in
+  let y n =
+    let one = on_gpu [| a |] in
+    Option.get (Nx_array.move (Nx_array.Move.Broadcast [| n |]) one)
+  in
+  let load x ?(lo = 0) ?(hi = 0) ?(interior = 0) step =
+    let window = { Nx_array.Move.axis = 0; size = 1; step; dilation = 1 } in
+    let pad =
+      {
+        Nx_kernel.lo = [| lo |];
+        hi = [| hi |];
+        interior = [| interior |];
+        windows = [| window |];
+      }
+    in
+    let xs = Iarray.to_array (Nx_array.Layout.shape (Nx_array.layout x)) in
+    let shape = Result.get_ok (Nx_kernel.Shape.padded pad xs) in
+    let z = Nx_array.create (S.device g) dt (Iarray.of_array shape) in
+    match
+      Nx_cuda.map (identity (D.Any dt)) ~dsts:[| Nx_array.Any z |]
+        [| Padded { x; fill; pad } |]
+    with
+    | Nx_array.Done -> S.read (Nx_array.buffer z)
+    | _ -> fail "nx.cuda declined the padded load"
+  in
+  let bytes xs =
+    S.read (Nx_array.buffer (Nx_array.of_array dt [| Array.length xs |] xs))
+  in
+  let e32 = 1 lsl 32 and e31 = 1 lsl 31 in
+  equal (list string)
+    (List.map bytes
+       [ [| fill; a |]; [| a; fill |]; [| a; a; a; fill |]; [| a; b |] ])
+    [
+      load (y 2) ~lo:(e32 - 1) (e32 - 1);
+      load (y 2) ~hi:e32 (e32 + 1);
+      load (y (e32 + 1)) ~hi:e31 e31;
+      load x ~interior:(e32 - 1) e32;
+    ]
 
 let loops =
   group "loops"
     [
       test "an index over a divisor is exact at and below its multiples"
         loop_divisions;
-      test "a loop past 2^32 indices places its elements" loop_past_bound;
+      test "a loop past 2^32 indices places its elements"
+        (loop_past_bound ~padded:false);
+      test "a padded load in a loop past 2^32 indices places its elements"
+        (loop_past_bound ~padded:true);
+      cases
+        ~id:(fun (D.Any d) -> D.name d)
+        "a padded load past 32 bits reads its elements and its fill" D.all
+        padded_past_bound;
     ]
 
 let codecs =
