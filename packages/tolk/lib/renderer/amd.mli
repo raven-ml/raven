@@ -155,6 +155,9 @@ val settle : line list -> settled
     shared memory. Scalar loads keep none: nothing waits for a store to memory
     that one reads.
 
+    A jump reaches 2{^ 15} words either way. One to a label farther goes to a
+    jump that [settle] adds on its way, which no other line runs into.
+
     Raises [Invalid_argument] if a line waits already. *)
 
 (** {1:words Words} *)

@@ -835,6 +835,7 @@ module Make () : S = struct
   let jump mnemonic opcode =
     row mnemonic Jump 4 (sopp opcode) [ operand Target (0, 16) ]
 
+  let s_branch = jump "s_branch" 0x20
   let s_cbranch_scc0 = jump "s_cbranch_scc0" 0x21
   let s_cbranch_scc1 = jump "s_cbranch_scc1" 0x22
   let s_cbranch_execz = jump "s_cbranch_execz" 0x25
@@ -897,11 +898,67 @@ module Make () : S = struct
         all [ s_load ];
         all [ global_load; global_store; scratch_load; scratch_store ];
         all [ ds_load; ds_store ];
-        [ s_cbranch_scc0; s_cbranch_scc1; s_cbranch_execz ];
+        [ s_branch; s_cbranch_scc0; s_cbranch_scc1; s_cbranch_execz ];
         [ s_cbranch_execnz; s_barrier_signal; s_barrier_wait; s_endpgm ];
         [ wait_loads; wait_stores; wait_shared ];
         [ wait_scalar_loads; wait_computed ];
       ]
+
+  (* Far labels *)
+
+  (* The bytes that a jump reaches either way, and those to its relay, which
+     leave room for the relays that others put between. *)
+  let reach = 4 * 0x7fff
+  let to_relay = reach / 4 * 3
+
+  (* A jump whose label [.L0] is out of reach goes to a relay on its way, [.L7:
+     s_branch .L0], that the lines around it jump over. *)
+  let rec reach_labels lines =
+    let bytes = function
+      | Mark _ -> 0
+      | Align n -> n - 1
+      | Data bytes -> String.length bytes
+      | Ins ((row : row), _) -> row.code.bytes
+    in
+    let places = Hashtbl.create 16 in
+    let place at line =
+      (match line with Mark l -> Hashtbl.replace places l at | _ -> ());
+      (at + bytes line, (at, line))
+    in
+    let placed = snd (List.fold_left_map place 0 lines) in
+    let far (at, line) =
+      match line with
+      | Ins ((row : row), [ Label l ]) when row.code.time = Jump ->
+          let distance =
+            Option.fold (Hashtbl.find_opt places l) ~none:0 ~some:(fun place ->
+                place - at)
+          in
+          if abs distance <= reach then None
+          else
+            Some
+              (line, row, l, at + if distance > 0 then to_relay else -to_relay)
+      | _ -> None
+    in
+    match List.find_map far placed with
+    | None -> lines
+    | Some (jump, row, l, on_way) ->
+        let last n = function
+          | Mark l | Ins (_, [ Label l ]) -> max n l
+          | _ -> n
+        in
+        let relay = List.fold_left last 0 lines + 1 in
+        let past = relay + 1 in
+        let is_before (at, line) =
+          at < on_way || match line with Ins _ -> false | _ -> true
+        in
+        let line (_, line) =
+          if line == jump then Ins (row, [ Label relay ]) else line
+        in
+        List.map line (List.take_while is_before placed)
+        @ [ Ins (s_branch, [ Label past ]); Mark relay ]
+        @ [ Ins (s_branch, [ Label l ]); Mark past ]
+        @ List.map line (List.drop_while is_before placed)
+        |> reach_labels
 
   (* Settling *)
 
@@ -1028,7 +1085,8 @@ module Make () : S = struct
     in
     let queues = queues ~is_read:(read_by_vectors lines) in
     let empty = List.map (fun queue -> (queue, [])) queues in
-    Settled (List.concat (snd (List.fold_left_map settle_line empty lines)))
+    let _, settled = List.fold_left_map settle_line empty lines in
+    Settled (reach_labels (List.concat settled))
 
   (* Registers
 

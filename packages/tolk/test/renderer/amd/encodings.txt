@@ -3715,11 +3715,12 @@ ffff34d910200000	ds_store_b64 v16, v[32:33], offset:65535
 ff007cdb10200000	ds_store_b128 v16, v[32:35], offset:255
 00017cdb10200000	ds_store_b128 v16, v[32:35], offset:256
 ffff7cdb10200000	ds_store_b128 v16, v[32:35], offset:65535
-21dfa1bf	s_cbranch_scc0 .L0
-1200a1bf	s_cbranch_scc0 .L1
-1fdfa2bf	s_cbranch_scc1 .L0
-1edfa5bf	s_cbranch_execz .L0
-1ddfa6bf	s_cbranch_execnz .L0
+21dfa0bf	s_branch .L0
+1300a0bf	s_branch .L1
+1fdfa1bf	s_cbranch_scc0 .L0
+1edfa2bf	s_cbranch_scc1 .L0
+1ddfa5bf	s_cbranch_execz .L0
+1cdfa6bf	s_cbranch_execnz .L0
 c14e80be	s_barrier_signal -1
 ffff94bf	s_barrier_wait -1
 0000b0bf	s_endpgm

@@ -478,7 +478,80 @@ let rules =
             settle settled));
   ]
 
+(* Far labels *)
+
+(* The words of [n] moves with the conditional [jumps] over them all, forward or
+   [back], before the end of the kernel. Each jumps to a label of its own, a
+   move after that of the one before. *)
+let around n ~back jumps =
+  let label l _ =
+    if l = 0 then [ Listing.Mark l ] else [ move (v 0) (v 1); Mark l ]
+  in
+  let labels = List.concat (List.mapi label jumps) in
+  let jumps = List.mapi (fun l jump -> ins jump [ Label l ]) jumps in
+  let moves = List.init n (fun _ -> move (v 0) (v 1)) in
+  let lines =
+    if back then labels @ moves @ jumps @ [ ends ]
+    else jumps @ moves @ labels @ [ ends ]
+  in
+  let code = assemble (Settled (settle lines)) in
+  Array.init
+    (String.length code / 4)
+    (fun i -> Int32.to_int (String.get_int32_le code (4 * i)) land 0xffff_ffff)
+
+let is_jump opcode word = word lsr 16 = 0xbf80 lor opcode
+let goes_on = is_jump 0x20
+let target at word = at + 1 + ((word land 0xffff lxor 0x8000) - 0x8000)
+
+(* Where the kernel goes from [at], by the jumps that always do. *)
+let rec led words at =
+  if goes_on words.(at) then led words (target at words.(at)) else at
+
+let conditional =
+  [ ("s_cbranch_scc1 label", 0x22); ("s_cbranch_execz label", 0x25) ]
+
+(* A run that takes no conditional jump makes every move, and each jump leads to
+   the instruction after its label. *)
+let reaches n ~back jumps () =
+  let words = around n ~back (List.map fst jumps) in
+  let last = Array.length words - 1 and between = List.length jumps - 1 in
+  let is_move w = w lsr 25 = 0x3f in
+  let rec run moves at =
+    let at = led words at in
+    if at = last then moves
+    else run (if is_move words.(at) then moves + 1 else moves) (at + 1)
+  in
+  equal ~msg:"moves" int (n + between) (run 0 0);
+  let leads l (name, opcode) =
+    let at = Option.get (Array.find_index (is_jump opcode) words) in
+    let label = if back then l else last - between + l in
+    equal ~msg:name int label (led words (target at words.(at)))
+  in
+  List.iteri leads jumps;
+  let least = n + between + List.length jumps in
+  if least <= 0x7fff then
+    equal ~msg:"words" int (least + 1) (Array.length words)
+
+let far =
+  let sizes = [ 1; 0x7ffc; 0x7ffd; 0x7ffe; 0x7fff; 0x8000; 0x8001; 100_000 ] in
+  let case (back, jumps) n =
+    let way = if back then "back" else "forward" in
+    let name =
+      Printf.sprintf "%d jumps %s over %d words" (List.length jumps) way n
+    in
+    test name (reaches n ~back jumps)
+  in
+  let one = [ List.hd conditional ] in
+  List.concat_map
+    (fun jumped -> List.map (case jumped) sizes)
+    [ (false, one); (true, one); (false, conditional); (true, conditional) ]
+
 let () =
   exit
   @@ run "Amd's waits"
-       [ group "LLVM" llvm; group "drawn" drawn; group "rules" rules ]
+       [
+         group "LLVM" llvm;
+         group "drawn" drawn;
+         group "rules" rules;
+         group "far labels" far;
+       ]
