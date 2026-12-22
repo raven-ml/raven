@@ -37,6 +37,12 @@ struct ze_params {
   uint8_t wlog, clog, hlog, slog, mls, tlen, strat;
 };
 
+/* [ze_row_log p] is the log2 of a row's slots, 16 to 64: one per search,
+   within those bounds. */
+LZ_INLINE unsigned ze_row_log(const struct ze_params *p) {
+  return p->slog < 4 ? 4 : p->slog > 6 ? 6 : p->slog;
+}
+
 /* A sequence as the format codes it: literals length, match length, and
    Offset_Value (1 to 3 a repeat offset, otherwise the offset plus 3); and
    the three fields' codes, literals length, match length and offset, one

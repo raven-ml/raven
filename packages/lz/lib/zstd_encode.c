@@ -161,7 +161,8 @@ struct ze_work {
    least the row's window keeps the row's logs, so its frame finds the
    matches of a frame of unknown size. Above a block only the whole-buffer
    encode knows [n], and there 1 MiB at level 12 takes 10 MiB of tables
-   where a stream takes 40. A row needs two at least. */
+   where a stream takes 40. The hash log is then 7 at least, two rows of
+   the most slots. */
 static void params_of(struct ze_params *p, int level, bool sized, uint64_t n) {
   int row = !sized || n > LZ_ZSTD_BLOCK_MAX ? 0 : n <= 16 * 1024 ? 2 : 1;
   *p = levels[row][level - 1];
@@ -173,11 +174,6 @@ static void params_of(struct ze_params *p, int level, bool sized, uint64_t n) {
     if (p->hlog > p->wlog + 1) p->hlog = (uint8_t)(p->wlog + 1);
     if (p->clog > p->wlog) p->clog = p->wlog;
     if (p->wlog < MIN_WLOG) p->wlog = MIN_WLOG;
-  }
-  if (p->strat >= ZE_GREEDY) {
-    unsigned rlog = p->slog < 4 ? 4 : p->slog > 6 ? 6 : p->slog;
-    if (p->hlog > 24 + rlog) p->hlog = (uint8_t)(24 + rlog);
-    if (p->hlog < rlog + 1) p->hlog = (uint8_t)(rlog + 1);
   }
 }
 
@@ -456,8 +452,7 @@ static void correct(struct ze_work *w, uint32_t block_idx) {
   uint32_t c = block_idx - (1u << w->p.wlog) - 1;
   size_t n1 = (size_t)1 << w->p.hlog;
   /* A row's slot 0 holds no position, and an untagged slot none yet. */
-  unsigned slog = w->p.slog < 4 ? 4 : w->p.slog > 6 ? 6 : w->p.slog;
-  size_t row_mask = ((size_t)1 << slog) - 1;
+  size_t row_mask = ((size_t)1 << ze_row_log(&w->p)) - 1;
   for (size_t i = 0; i < n1; i++) {
     if (ms->tags && (!ms->tags[i] || !(i & row_mask))) continue;
     ms->t1[i] = ms->t1[i] > c ? ms->t1[i] - c : 0;

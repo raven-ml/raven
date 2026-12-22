@@ -338,13 +338,11 @@ done:
 }
 
 #define FAST(m, c)                                                             \
-  static size_t fast_##m##_##c(struct ze_match *ms, struct ze_seqs *ss,        \
-                               uint32_t rep[2], const uint8_t *src,      \
-                               size_t n) {                                     \
+  LZ_NOINLINE size_t fast_##m##_##c(                                           \
+      struct ze_match *ms, struct ze_seqs *ss, uint32_t rep[2],                \
+      const uint8_t *src, size_t n) {                                          \
     return fast(ms, ss, rep, src, n, m, c);                                    \
   }
-FAST(4, 0)
-FAST(5, 0)
 FAST(6, 0)
 FAST(7, 0)
 FAST(4, 1)
@@ -469,15 +467,13 @@ done:
 }
 
 #define DFAST(m)                                                               \
-  static size_t dfast_##m(struct ze_match *ms, struct ze_seqs *ss,             \
-                          uint32_t rep[2], const uint8_t *src,           \
-                          size_t n) {                                          \
+  LZ_NOINLINE size_t dfast_##m(struct ze_match *ms, struct ze_seqs *ss,        \
+                               uint32_t rep[2], const uint8_t *src,            \
+                               size_t n) {                                     \
     return dfast(ms, ss, rep, src, n, m);                                      \
   }
 DFAST(4)
 DFAST(5)
-DFAST(6)
-DFAST(7)
 
 /* Rows */
 
@@ -692,22 +688,14 @@ ROW(4, 6)
 ROW(5, 4)
 ROW(5, 5)
 ROW(5, 6)
-ROW(6, 4)
-ROW(6, 5)
-ROW(6, 6)
 
 typedef size_t (*row_fn)(struct ze_match *, const uint8_t *, const uint8_t *,
                          uint32_t *, size_t);
 
-static row_fn row_select(unsigned mls, unsigned rlog) {
-  static const row_fn fns[3][3] = {{row_4_4, row_4_5, row_4_6},
-                                   {row_5_4, row_5_5, row_5_6},
-                                   {row_6_4, row_6_5, row_6_6}};
-  return fns[mls - 4][rlog - 4];
-}
-
-LZ_INLINE unsigned bounded(unsigned lo, unsigned v, unsigned hi) {
-  return v < lo ? lo : v > hi ? hi : v;
+static row_fn row_select(const struct ze_params *p) {
+  static const row_fn fns[2][3] = {{row_4_4, row_4_5, row_4_6},
+                                   {row_5_4, row_5_5, row_5_6}};
+  return fns[p->mls > 4][ze_row_log(p) - 4];
 }
 
 /* The lazy parser: at each position the repeat offset, then the row's
@@ -722,8 +710,7 @@ LZ_INLINE size_t lazy(struct ze_match *ms, struct ze_seqs *ss,
   /* Searches hash CACHE positions ahead of themselves. */
   const uint8_t *const lim = end - 2 * CACHE;
   const uint8_t *const floor_p = base + lowest(ms, IDX(src));
-  const row_fn search = row_select(bounded(4, ms->p.mls, 6),
-                                   bounded(4, ms->p.slog, 6));
+  const row_fn search = row_select(&ms->p);
 
   const uint8_t *anchor = src;
   const uint8_t *ip = first(ms, src);
@@ -880,22 +867,23 @@ size_t ze_match_block(struct ze_match *ms, struct ze_seqs *ss,
   clamp_next(ms, (uint32_t)(src - ms->base));
 
   const struct ze_params *p = &ms->p;
-  unsigned mls = p->mls < 4 ? 4 : p->mls > 7 ? 7 : p->mls;
   switch (p->strat) {
-  case ZE_FAST: {
-    static size_t (*const fns[2][4])(struct ze_match *, struct ze_seqs *,
-                                           uint32_t *, const uint8_t *,
-                                           size_t) = {
-        {fast_4_0, fast_5_0, fast_6_0, fast_7_0},
-        {fast_4_1, fast_5_1, fast_6_1, fast_7_1}};
-    return fns[p->wlog < 19][mls - 4](ms, ss, rep, src, n);
-  }
-  case ZE_DFAST: {
-    static size_t (*const fns[4])(struct ze_match *, struct ze_seqs *,
-                                  uint32_t *, const uint8_t *, size_t) = {
-        dfast_4, dfast_5, dfast_6, dfast_7};
-    return fns[mls - 4](ms, ss, rep, src, n);
-  }
+  case ZE_FAST:
+    /* Only 6 and 7 bytes are hashed for windows of 512 KiB and more. */
+    if (p->wlog >= 19)
+      return (p->mls > 6 ? fast_7_0 : fast_6_0)(ms, ss, rep, src, n);
+    switch (p->mls) {
+    case 4:
+      return fast_4_1(ms, ss, rep, src, n);
+    case 5:
+      return fast_5_1(ms, ss, rep, src, n);
+    case 6:
+      return fast_6_1(ms, ss, rep, src, n);
+    default:
+      return fast_7_1(ms, ss, rep, src, n);
+    }
+  case ZE_DFAST:
+    return (p->mls > 4 ? dfast_5 : dfast_4)(ms, ss, rep, src, n);
   case ZE_GREEDY:
     return greedy_b(ms, ss, rep, src, n);
   case ZE_LAZY:
