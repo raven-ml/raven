@@ -1468,10 +1468,9 @@ let few_updates ranks =
   { name = "few updates"; ts; axis; ms = int_range 0 24; broadcast }
 
 (* The shapes of nx.cpu's threaded Adds, at the least counts past 2^16 updates,
-   which nx.cpu's split takes (nx_cpu.mli): one slice, whose parts fall below
-   2^16, and in an example parts of 2^16 each; slices of positions of their own;
-   more targets than updates; an embedding gradient's rows; and rows cut into
-   pieces. *)
+   which nx.cpu splits (index.c): one slice, whose parts fall below 2^16, and in
+   an example parts of 2^16 each; slices of positions of their own; more targets
+   than updates; an embedding gradient's rows; and rows cut into pieces. *)
 let one_slice =
   {
     name = "one slice";

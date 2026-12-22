@@ -210,9 +210,9 @@ let follows f c words =
 let repeats = follows ( = )
 let leads = follows (fun a b -> Array.length a > 1 && a.(0) = b.(0) && a <> b)
 
-(* Whether nx.cpu numbers [words] by a direct table, as nx_cpu.mli states: keys
-   of at most 4 words whose columns' spans multiply to at most twice [rows] and
-   1024 more, and 2^20, [rows] the rows of a block, all of them on one
+(* Whether nx.cpu numbers [words] by a direct table (unique.c, DIRECT_WORDS):
+   keys of at most 4 words whose columns' spans multiply to at most twice [rows]
+   and 1024 more, and 2^20, [rows] the rows of a block, all of them on one
    thread. *)
 let direct ?rows c words =
   let n = c.shape.(0) and w = c.shape.(1) in
@@ -260,7 +260,7 @@ let examples =
     example Narrow [| 30; 2 |] ~view:{ (plain 2) with reversed = Some 0 };
   ]
 
-(* The direct and the hash table are nx_cpu.mli's paths, drawn for every
+(* The direct and the hash table are nx.cpu's paths (unique.c), drawn for every
    library. *)
 let law_order (b : Support.backend) c =
   let s = c.shape in

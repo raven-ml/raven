@@ -34,7 +34,8 @@
     {b Results.} No layout and no number of threads changes a bit of a result,
     but for a NaN's sign and payload, which are unspecified. An element's bits
     do not depend on the extents of the axes its kernel maps over, but for a
-    contraction's rows and columns ({!section-contraction_order}).
+    contraction's rows and columns ({!section-contraction_order}) and an
+    attention's query rows and heads ({!section-cpu_attention}).
 
     A kernel computes a kind of {!Nx_kernel.Prog} with the bits of the function
     of its name in [nx_kinds.h], NaNs aside, on every architecture. So [Exp2] is
@@ -42,10 +43,11 @@
     Subnormal operands and results are kept.
 
     {b Memory.} Beside its arrays, a call takes host memory of the sizes its
-    section states, tables that grow with the number of its nodes, operands or
-    pieces, and small buffers for each thread. For later calls, each thread that
-    computes keeps at most about 32 MiB until it ends, and the process at most
-    128 MiB of the transforms' plans ({!section-transforms}). *)
+    section states, tables that grow with the number of its nodes, operands,
+    pieces or taps, and small buffers for each thread. For later calls, each
+    thread that computes keeps at most about 32 MiB until it ends, and the
+    process at most 128 MiB of the transforms' plans
+    ({!section-transforms_memory}). *)
 
 (** {1:lane_order Lane order}
 
@@ -209,105 +211,70 @@
 
 (** {1:scatters Gathers and scatters}
 
-    [gather], [gather_ranges] and [scatter] compute every case that fits, at
-    every dtype. [gather_ranges] walks each lead index's ends once in
-    order, and copies each run's rows inside the source's axis as one
-    [memcpy] where the source's rows lie one after the other, else as a
-    copy of strided elements; it splits the destination among threads at
-    whole cache lines, so that no two write one byte. A
-    scatter's [Add] adds a target's updates left to right,
-    [(… ((x + u1) + u2) + …) + un]. A {e slice} is the updates at one index
-    off the scattered axis, with their positions and targets; a {e row of
-    slices} is the slices at successive indices of the last axis off it,
-    joined with the axes before it where every operand steps through them
-    as one. Over [m] updates and [t] targets along the scattered axis, a
-    scatter of fewer slices than its threads, [m ≥ 2{^16}] but for a narrow
-    float's [Add], sorts its updates by target on every thread, unless its
-    targets are few. It holds the sorted updates in host memory until it
-    returns: at a dtype of [w] bytes at most 8 MiB, or [(8 + w) m] bytes
-    where a slice's targets take over four times the host's largest cache,
-    [w] taken as 0 where the updates step 0 along the axis, and counts of
-    them, at most 8 KiB for each 12000 and for each thread.
+    A [scatter]'s [Add] adds a target's updates left to right,
+    [(… ((x + u1) + u2) + …) + un]. It holds, until it returns, at most the sum
+    of these, [w] being the bytes of an element:
+    - 8 bytes an update, where they are [2{^16}] or more and the axis is not the
+      last;
+    - to sort the updates by target, 8 MiB, or [4 + max w 8] bytes an update
+      where the targets take more than the host's largest cache, and 8 KiB for
+      each 12000 updates and for each thread;
+    - for copies of the targets, [w] bytes an update;
+    - for a narrow float's [Add], 4 bytes a target, 40 bytes an update and 12
+      KiB for each thread. *)
 
-    A narrow float's [Add] also keeps its float32 sums and the positions it
-    sorts in host memory the call holds until it returns: 12 KiB and [32 m]
-    bytes on each of its threads; in place of the [32 m], [40 m + 8] bytes
-    once where its positions step 0 along each of fewer rows of slices than
-    threads, and otherwise, where its slices are fewer than its threads and
-    its dtype is [float4_e2m1fn] or [t > 8 m], 32 bytes for each update in
-    all. Where it sorts its updates on every thread, it takes [4 t] bytes in
-    all instead, and where its targets are few, none. *)
+(** {1:folds Folds}
 
-(** {1:sorts_folds Sorts, assemblies and folds}
+    An element of [dst] adds its taps from left to right in C order of their
+    numbers. Each addition is {!Nx_kernel.Prog.Add}'s in [dst]'s dtype, so a
+    narrow float rounds and a 4-bit integer wraps at each one. *)
 
-    [sort] and [assemble] compute every dtype, and [fold] every dtype
-    {!Nx_kernel.Prog.Add} takes. A fold adds an
-    index's elements from left to right, in C order of their taps, with no
-    [+0] before the first; it stores [+0] at an index no tap reads. A
-    narrow float's or a sub-byte dtype's fold rounds each addition to its
-    dtype, as {!Nx_kernel.Prog.Add} does. *)
+(** {1:cpu_numbering Sorts and numbering}
 
-(** {1:cpu_numbering Numbering}
+    [unique] declines keys of [2{^40} - 1] rows or more. Its hash is keyed by a
+    seed drawn from the system's random source when the library initialises, so
+    that keys chosen in advance cannot slow a call.
 
-    [unique] declines keys of [2{^40} - 1] rows or more. Its
-    [k] keys of [w] words each find their number in a hash table of linear
-    probing, by a hash that folds each word in by the high and low halves of
-    a 128-bit product xored, wyhash's, keyed by secrets. A row of the
-    previous row's key takes that key's number without a probe. Keys of at
-    most 4 words whose columns' spans, from each column's least word to its
-    greatest, multiply to at most [2{^20}] values, and to at most twice a
-    thread's rows and 1024 more, find it at their place among those values
-    in a direct table, from one more read of the keys that finds the spans.
-    A thread takes up to [2 (w + 3) k] words for its keys, their words,
-    hashes, first rows and counts, and a table of 1024 slots or 2 to 4
-    times its keys, a word each, or a direct table of 4 bytes a value.
-
-    Each thread numbers the keys of a block of consecutive rows as their
-    first rows are met, up to a key in 16 of its rows and 256 more. Where
-    no block holds more, the first block's table takes the others' keys on
-    one thread, and a last pass maps each row's number in its block to its
-    key's, a read and write of 8 bytes a row. Where one holds more, the
-    rows move by their hashes to partitions of about 4096 rows, which
-    takes [8 (w + 1)] bytes a row and 2 more for its partition; a thread
-    numbers a partition's rows in row order, in a table with room for them,
-    each key by its first row's rank among the keys' first rows, from a bit
-    a row, and a last pass moves each row's number back to its row and
-    writes each key's first row and count in order.
-
-    The hash is keyed by a seed drawn from the system's random source when
-    the library initialises, so that keys chosen in advance cannot share
-    their hashes and lengthen the probes. The results follow first
-    appearance alone: the same bits under any seed, on every run. *)
+    A [sort] holds about 32 bytes for each element of the slices it sorts at
+    once, at most one a thread. A [unique] holds at most about [16 w + 43] bytes
+    a row of [w] words, and a table of some of the keys for each thread. *)
 
 (** {1:transforms Fourier transforms}
 
-    [c2c], [r2c] and [c2r] compute every case that fits. A transform's
-    result is a function of its operand's values alone, whatever its
-    layout, its batch or the threads, and the same on every host
-    architecture, but for a NaN result's sign and payload, which are
-    unspecified. A transform works in host memory the call
-    holds until it returns. On Linux, a line by Bailey's four steps of at least
-    32 MiB and past the largest cache, from an operand apart from its result and
-    into points that lie side by side there, keeps its points between the steps
-    in its result in place of that memory. Barring
-    underflow and overflow, a transform [ŷ] of [N] points, the product of the
-    points along each of [axes], is within [‖ŷ - y‖₂ <= ε u √N ‖x‖₂] of the
-    exact [y], [u] the unit roundoff of [x]'s parts and [‖x‖₂] its norm, a
-    [c2r]'s [√2] times its operand's, the parts that never contribute
-    included.
-    [ε] is the sum over [axes] of [e(n)], [n] the points along the axis:
-    - [e(n) = 8 Σ p{^3/2} + 8] over [n]'s prime factors [p], with
-      multiplicity: a line computes by passes of radix 2, 3, 4, 5 and
-      [n]'s other primes, or by Bailey's four steps.
-    - Where a prime factor of [n] exceeds 250, [e(n) = 6 e(m) + 26], [m]
-      the least power of two at least [2n - 2]: the line computes by
-      Bluestein's convolution of [m] points, unless the transform of the
-      conjugate chirp [e{^πi j²/n}], wrapped at [m], exceeds
-      [2 √(2n - 1)] in magnitude, when it computes by passes within the
-      first [e(n)].
-    - The last axis of a real transform of even [n >= 512] counts
-      [e(n/2) + 8] in place of [e(n)]: its lines compute through complex
-      ones of [n/2] points. *)
+    A {e line} is the points along the transformed axis at one index of the
+    others. Its bits depend on its points and its precision alone, whatever its
+    array's layout or batch, and are the same on every architecture, NaNs aside.
+*)
+
+(** {2:transforms_bounds Bounds}
+
+    Barring underflow and overflow, a transform [ŷ] of [N] points, the product
+    of the points along [axes], is within [‖ŷ - y‖₂ <= ε u √N ‖x‖₂] of the exact
+    [y]. [u] is the unit roundoff of [x]'s parts, and [‖x‖₂] the norm of [x],
+    for a [c2r] √2 times its operand's, the parts that never contribute
+    included. [ε] sums [e(n)] over [axes], for the [n] points along each:
+    - [e(n) = 8 Σ p{^3/2} + 8] over [n]'s prime factors [p], with multiplicity;
+    - where a prime factor of [n] exceeds 250, [e(n) = 6 e(m) + 26] instead, [m]
+      being the least power of two at least [2n - 2]. The first [e(n)] still
+      holds where the transform of the conjugate chirp [e{^πi j²/n}], wrapped at
+      [m], exceeds [2 √(2n - 1)] in magnitude;
+    - along the last axis of a real transform of even [n >= 512], [e(n/2) + 8]
+      in place of [e(n)]. *)
+
+(** {2:transforms_memory Memory}
+
+    A transform needs a {e plan}, its tables, for each length it transforms, and
+    a first call at a length waits for it. The process keeps at most 16 plans of
+    at most 128 MiB together, and replaces the least recently used first. A plan
+    that does not fit is made again at each call.
+
+    A call holds, until it returns:
+    - for each thread, at most [24 m] complex points, [m] being a line's points,
+      or below 4 times as many where they have a prime factor above 250;
+    - for an [r2c], a complex copy of its lines, but none for an even
+      [n >= 512];
+    - for a [c2r], a complex copy of its lines, of [n / 2] points each for an
+      even [n >= 512], and, along several axes, a copy of its operand. *)
 
 (** {1:cpu_attention Attention}
 
