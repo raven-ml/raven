@@ -78,3 +78,12 @@ val transposes : Ops.t -> Ops.t
     stacks of lanes of two vectors at a time, where [c] and [u] are powers of
     two, [c] above 2, and [c] is at least [p], which is at least two: the lanes
     of a row that 16 bytes hold, or all [u] of a shorter row. *)
+
+val masks : Ops.t -> Ops.t
+(** [masks sink] is the kernel [sink] with the comparisons of integers that only
+    vectors of booleans read computed as vectors. The lanes of a stack that make
+    one comparison, whose sides are each a scalar that every lane reads or the
+    same terms plus a constant a lane, are the comparison of the scalar, or of
+    the terms in every lane plus a vector of the constants. Where the whole
+    stack is not one, its halves are looked at in turn, down to 4 lanes. A stack
+    holding a comparison that a gate reads too is left as it is. *)

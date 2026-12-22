@@ -12474,6 +12474,18 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `x86/identity_16` in `bench/bench_tolk.ml` measures it: 3 times as long.
 - **Pinned by:** the Shape suite, the group `pm_multiples`.
 
+## D652. Where instructions are selected, places are compared as vectors
+
+- **tinygrad:** `codegen/late/devectorizer.py`, which computes places lane by
+  lane, and their comparisons with them.
+- **tolk:** `Vectors.masks`, once types are settled.
+- **Differs:** the lanes of a vector of booleans that compare a counter and a
+  constant each are one comparison of vectors, unless a gate reads one too.
+- **Reason:** (d): each lane was moved to a vector register, compared there and
+  joined to the others. `x86/identity_16` in `bench/bench_tolk.ml` measures it:
+  1.6 times as long.
+- **Pinned by:** the Selection suite, the kernels named `where i`.
+
 ## D680. NVIDIA's instructions are tolk's own
 
 - **tinygrad:** none of its own: `renderer/cstyle.py` `CUDARenderer` writes C for

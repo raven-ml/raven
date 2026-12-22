@@ -38,6 +38,28 @@ let v (ren : Renderer.t) =
 let splat x =
   if is Op.Expand x && shape (nth x 0) = [] then Some (nth x 0) else None
 
+let is_scalar x = shape x = []
+
+(* Sums of one place *)
+
+(* The integers [xs], each the same terms and a constant, as one vector of [dt]:
+   the terms in every lane plus the constants. *)
+let sum_in_lanes dt xs =
+  let parts x = List.partition is_literal (split_uop x Op.Add) in
+  let constants, terms = List.split (List.map parts xs) in
+  let constant cs =
+    let plus sum c = Dtype.Value.(sum + vmin c) in
+    let sum = List.fold_left plus (`Int Bigint.zero) cs in
+    cast (const ~dtype:Weak_int (sum :> Dtype.const)) dt
+  in
+  let first = List.hd terms in
+  if not (List.for_all (List.equal ( == ) first) terms) then None
+  else
+    let constants = stack (List.map constant constants) in
+    match first with
+    | [] -> Some constants
+    | t :: ts -> Some O.(constants + cast (List.fold_left O.( + ) t ts) dt)
+
 (* The lanes [x] holds in the flat order of its shape, if it is a view of values
    that move into a vector as a literal, memory or registers do: constants,
    loads, an accumulator's in register memory among them, lanes of vectors and
@@ -97,8 +119,6 @@ let operand vs n x =
     | Some c -> Some c
     | None when Dtype.mem (dtype x) vs.dtypes -> in_order vs n x
     | None -> None
-
-let is_scalar x = shape x = []
 
 (* Whether an operation of [n] lanes on [operands] computes each lane once. A
    lane of a vector operation is its own, and a lane of a stack is its element:
@@ -163,23 +183,9 @@ let counted vs b =
     else if within (vmin places) && within (vmax places) then Int32
     else Int64
   in
-  let plus sum c = Dtype.Value.(sum + vmin c) in
-  let constant constants =
-    let sum = List.fold_left plus (`Int Bigint.zero) constants in
-    cast (const ~dtype:Weak_int (sum :> Dtype.const)) sums
-  in
-  let sum lanes =
-    let parts place = List.partition is_literal (split_uop place Op.Add) in
-    let constants, terms = List.split (List.map parts lanes) in
-    match List.hd terms with
-    | x :: xs as first when List.for_all (List.equal ( == ) first) terms ->
-        let term = cast (List.fold_left O.( + ) x xs) sums in
-        let sum = O.(stack (List.map constant constants) + term) in
-        Some (reshape (cast sum dt) (shape b))
-    | _ -> None
-  in
   if vs.selects && is Op.Cast b && weak places && Dtype.mem dt vs.dtypes then
-    Option.bind (lanes_of ~any:weak places) sum
+    Option.bind (lanes_of ~any:weak places) (sum_in_lanes sums)
+    |> Option.map (fun sum -> reshape (cast sum dt) (shape b))
   else None
 
 (* A source of lanes computed apart would be put together lane by lane, and
@@ -473,5 +479,68 @@ let transposes sink =
   match
     List.concat_map together (Helpers.group_by rows (List.equal ( == )) stacks)
   with
+  | [] -> sink
+  | subs -> substitute ~calls:Skip ~pass:Fixed_point sink subs
+
+(* Masks *)
+
+let compares x = Op.Set.mem (op x) (Op.Set.of_list Op.[ Cmplt; Cmpeq; Cmpne ])
+
+(* The comparison of vectors that the scalars [xs] are the lanes of. *)
+let compared xs =
+  let first = List.hd xs in
+  let alike x =
+    op x = op first && Dtype.equal (dtype (nth x 0)) (dtype (nth first 0))
+  in
+  let side k =
+    let ys = List.map (fun x -> nth x k) xs in
+    let y = List.hd ys in
+    if List.for_all (( == ) y) ys then Some y else sum_in_lanes (dtype y) ys
+  in
+  if
+    not
+      (List.for_all compares xs && List.for_all alike xs
+      && Dtype.is_int (dtype (nth first 0)))
+  then None
+  else
+    match (side 0, side 1) with
+    | Some x, Some y when not (is_scalar x && is_scalar y) ->
+        Some (replace first ~src:[ x; y ])
+    | _ -> None
+
+(* The booleans [xs] as a vector, those of a half that are not one comparison
+   apart, if 4 of them are one. *)
+let rec mask xs =
+  let n = List.length xs in
+  match compared xs with
+  | Some _ as m when n >= 4 -> m
+  | _ when n < 8 -> None
+  | _ -> (
+      let lanes xs = function
+        | Some m -> List.init (List.length xs) (fun k -> Lanes.at m [ k ])
+        | None -> xs
+      in
+      let low, high = (List.take (n / 2) xs, List.drop (n / 2) xs) in
+      match (mask low, mask high) with
+      | None, None -> None
+      | l, h -> Some (stack (lanes low l @ lanes high h)))
+
+let masks sink =
+  let nodes = toposort ~calls:Skip sink in
+  let apart = Tbl.create 64 in
+  let note u =
+    if not (is Op.Stack u) then
+      List.iter (fun x -> if compares x then Tbl.replace apart x ()) (src u)
+  in
+  List.iter note nodes;
+  let whole s =
+    let is_apart x = Tbl.mem apart x in
+    if
+      (not (is Op.Stack s && Dtype.is_bool (dtype s)))
+      || List.exists is_apart (src s)
+    then None
+    else Option.map (fun m -> (s, m)) (mask (src s))
+  in
+  match List.filter_map whole nodes with
   | [] -> sink
   | subs -> substitute ~calls:Skip ~pass:Fixed_point sink subs

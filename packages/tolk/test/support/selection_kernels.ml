@@ -894,6 +894,29 @@ let runs_summed terms dt =
     sizes = [ (1, dt, n * terms) ];
   }
 
+(* The elements of [dt] at the columns that compare as [op] with their row,
+   whose lanes compare a counter's places. *)
+let where_places op dt =
+  let n = 32 in
+  let i = range 5 and j = range ~axis:1 n in
+  let at_place slot = at (buffer slot (5 * n) dt) Ops.O.((i * int n) + j) in
+  let row = Ops.O.((i * int 7) + int 1) in
+  {
+    name = Format.asprintf "%a where i %a j" Dtype.pp dt Op.pp op;
+    sink =
+      sink
+        ~opts:[ upcast 1 16 ]
+        "where_places"
+        [
+          Ops.end_
+            (Ops.store (at_place 0)
+               (Ops.where (Ops.alu row op [ j ]) (at_place 1)
+                  (like (at_place 1) 7)))
+            [ i; j ];
+        ];
+    sizes = [ (1, dt, 5 * n) ];
+  }
+
 (* Integers of 64 bits as [into], chosen by comparisons of them. *)
 let chosen_as into =
   let n = 16 in
@@ -1314,6 +1337,10 @@ let kernels =
           List.map (runs_summed terms)
             Dtype.[ Float32; Float64; Int32; Int64; Uint8 ])
         [ 2; 4 ];
+      List.concat_map
+        (fun op ->
+          List.map (where_places op) Dtype.[ Float32; Float64; Int32; Uint8 ])
+        Op.[ Cmplt; Cmpeq; Cmpne ];
       List.map chosen_as Dtype.[ Int32; Uint16; Int8; Float32; Float64 ];
       (let compared = Dtype.[ Float64; Int64; Float32; Int32; Int16; Uint8 ] in
        let pairs = List.concat_map (fun a -> List.map (by_halves a) compared) in

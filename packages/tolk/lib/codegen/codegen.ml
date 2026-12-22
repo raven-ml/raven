@@ -922,8 +922,11 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     |> rewrite_once () pm_prepare_alu
     |> rewrite () Mulacc.pm_fuse
     |> rewrite ren Mulacc.pm_round_once
-    |> decomposed ren
   in
+  (* a compiler makes these vectors itself, and a renderer's own rewrites cut
+     them to its registers *)
+  let sink = if Renderer.selects ren then Vectors.masks sink else sink in
+  let sink = decomposed ren sink in
   let sink = if ren.vector_lanes > 1 then Vectors.transposes sink else sink in
   (* commit every const still bare so no renderer reads one *)
   let sink = rewrite_once () Uop_weak.pm_cast_const sink in
