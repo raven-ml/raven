@@ -53,6 +53,7 @@
 
 #include "byteorder.h"
 #include "checksum.h"
+#include "copy.h"
 #include "cpu.h"
 #include "deflate_format.h"
 
@@ -315,13 +316,6 @@ static uint8_t *copy(uint8_t *out, const uint8_t *out0, const uint8_t *hist,
 
 static inline void store8(uint8_t *d, uint64_t v) { memcpy(d, &v, 8); }
 
-/* Through a value, so that the source is read whole before the store. */
-static inline void copy8(uint8_t *d, const uint8_t *s) {
-  uint64_t v;
-  memcpy(&v, s, 8);
-  memcpy(d, &v, 8);
-}
-
 /* [wide d s n dist] copies a match of [n] bytes from [s] to [d] in
    stores of 8 bytes that may write up to 47 bytes past [d + n]. [s] is
    [dist] bytes before [d], or in another buffer when [dist] is 0. From a
@@ -332,16 +326,16 @@ static inline uint8_t *wide(uint8_t *d, const uint8_t *s, size_t n,
                             size_t dist) {
   uint8_t *end = d + n;
   if (LZ_LIKELY(dist == 0 || dist >= 8)) {
-    copy8(d, s);
-    copy8(d + 8, s + 8);
-    copy8(d + 16, s + 16);
-    copy8(d + 24, s + 24);
-    copy8(d + 32, s + 32);
-    copy8(d + 40, s + 40);
+    lz_copy8(d, s);
+    lz_copy8(d + 8, s + 8);
+    lz_copy8(d + 16, s + 16);
+    lz_copy8(d + 24, s + 24);
+    lz_copy8(d + 32, s + 32);
+    lz_copy8(d + 40, s + 40);
     NOVECTOR
     for (d += 48, s += 48; d < end; d += 16, s += 16) {
-      copy8(d, s);
-      copy8(d + 8, s + 8);
+      lz_copy8(d, s);
+      lz_copy8(d + 8, s + 8);
     }
     return end;
   }
@@ -357,7 +351,7 @@ static inline uint8_t *wide(uint8_t *d, const uint8_t *s, size_t n,
   }
   NOVECTOR
   do {
-    copy8(d, d - dist);
+    lz_copy8(d, d - dist);
     d += dist;
   } while (d < end);
   return end;

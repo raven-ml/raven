@@ -17,6 +17,8 @@
 
 #include "zstd_dec.h"
 
+#include "copy.h"
+
 static const char header_past[] = "Sequences_Section_Header past the block";
 static const char after_none[] = "bytes after Number_of_Sequences 0";
 static const char reserved[] = "reserved Symbol_Compression_Modes bits";
@@ -116,20 +118,16 @@ static long table(struct lz_zstd_dec *st, unsigned mode, const uint8_t *s,
 
 /* Copies */
 
-static inline void copy8(uint8_t *d, const uint8_t *s) { memcpy(d, s, 8); }
-
-static inline void copy16(uint8_t *d, const uint8_t *s) { memcpy(d, s, 16); }
-
 /* [wild d s n] copies [n] bytes in 16-byte steps, [s] at least 16 bytes
    from [d], writing up to 32 bytes past [d + n]: one step up to 16 bytes,
    two up to 32, then two a round. */
 LZ_INLINE void wild(uint8_t *d, const uint8_t *s, size_t n) {
-  copy16(d, s);
+  lz_copy16(d, s);
   if (LZ_LIKELY(n <= 16)) return;
-  copy16(d + 16, s + 16);
+  lz_copy16(d + 16, s + 16);
   for (size_t i = 32; i < n; i += 32) {
-    copy16(d + i, s + i);
-    copy16(d + i + 16, s + i + 16);
+    lz_copy16(d + i, s + i);
+    lz_copy16(d + i + 16, s + i + 16);
   }
 }
 
@@ -140,7 +138,6 @@ LZ_INLINE void wild(uint8_t *d, const uint8_t *s, size_t n) {
    smallest multiple of [off] of at least 4 back. */
 LZ_INLINE void match(uint8_t *op, size_t off, size_t n) {
   static const uint8_t back4[8] = {0, 4, 4, 6, 4, 5, 6, 7};
-  static const uint8_t back8[8] = {0, 8, 8, 9, 8, 10, 12, 14};
   const uint8_t *m = op - off;
   if (LZ_LIKELY(off >= 16)) {
     wild(op, m, n);
@@ -153,27 +150,15 @@ LZ_INLINE void match(uint8_t *op, size_t off, size_t n) {
     op[2] = m[2];
     op[3] = m[3];
     memcpy(op + 4, op + 4 - back4[off], 4);
-    m = op + 8 - back8[off];
+    m = op + 8 - lz_period8[off];
     op += 8;
     if (op >= e) return;
   }
   do {
-    copy8(op, m);
+    lz_copy8(op, m);
     op += 8;
     m += 8;
   } while (op < e);
-}
-
-/* [exact op m n] copies [n] bytes from [m] before [op], byte for byte
-   where they overlap, without writing past [op + n]. */
-static void exact(uint8_t *op, const uint8_t *m, size_t n) {
-  while (n > 0) {
-    size_t k = (size_t)(op - m);
-    if (k > n) k = n;
-    memcpy(op, m, k);
-    op += k;
-    n -= k;
-  }
 }
 
 /* Execution */
@@ -260,7 +245,7 @@ LZ_NOINLINE uint8_t *slow(const struct run *r, uint8_t *op,
   if (room)
     match(op, off, ml);
   else
-    exact(op, op - off, ml);
+    lz_repeat(op, op - off, ml);
   return op + ml;
 }
 

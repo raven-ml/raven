@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "byteorder.h"
+#include "copy.h"
 #include "snappy.h"
 
 /* Format constants (format_description.txt) */
@@ -38,18 +39,6 @@ enum { LITERAL = 0, COPY_1 = 1, COPY_2 = 2, COPY_4 = 3 };
 /* A literal up to this length keeps its length minus one in the tag; a
    longer one keeps it in the 1 to 4 bytes after the tag. */
 #define SHORT_LITERAL 60
-
-/* Copies */
-
-static inline void copy8(uint8_t *dst, const uint8_t *src) {
-  memcpy(dst, src, 8);
-}
-
-static inline void copy16(uint8_t *dst, const uint8_t *src) {
-  uint8_t t[16];
-  memcpy(t, src, 16);
-  memcpy(dst, t, 16);
-}
 
 /* Decoding */
 
@@ -86,59 +75,42 @@ static const uint32_t trailer_mask[3] = {0, 0xff, 0xffff};
    write up to 64 bytes. The source is at least 16 bytes before [dst] or
    apart from it. */
 static inline void copy64(uint8_t *dst, const uint8_t *src, size_t len) {
-  copy16(dst, src);
+  lz_copy16(dst, src);
   if (len <= 16) return;
-  copy16(dst + 16, src + 16);
+  lz_copy16(dst + 16, src + 16);
   if (len <= 32) return;
-  copy16(dst + 32, src + 32);
-  copy16(dst + 48, src + 48);
+  lz_copy16(dst + 32, src + 32);
+  lz_copy16(dst + 48, src + 48);
 }
 
-/* [period[d]] is the smallest multiple of [d] that is at least 16, and
-   [period8[d]], for [d] under 8, the smallest that is at least 8. */
-static const uint8_t period[16] = {0,  16, 16, 18, 16, 20, 18, 21,
-                                   16, 18, 20, 22, 24, 26, 28, 30};
-static const uint8_t period8[8] = {0, 8, 8, 9, 8, 10, 12, 14};
-
-/* For an offset [d] under 8, a 1 in every byte whose index is a multiple
-   of [d]. */
-static const uint64_t spread[8] = {
-    0,
-    UINT64_C(0x0101010101010101),
-    UINT64_C(0x0001000100010001),
-    UINT64_C(0x0001000001000001),
-    UINT64_C(0x0000000100000001),
-    UINT64_C(0x0000010000000001),
-    UINT64_C(0x0001000000000001),
-    UINT64_C(0x0100000000000001),
-};
+/* [period16[off]] is the smallest multiple of [off] that is at least 16. */
+static const uint8_t period16[16] = {0,  16, 16, 18, 16, 20, 18, 21,
+                                     16, 18, 20, 22, 24, 26, 28, 30};
 
 /* Writes the [len] (1 to 64) bytes of a copy from [off] (1 to 15) back,
    where the copy overlaps its own output: the first 16 bytes repeat the
    [off]-byte pattern, and each further 16 bytes copy from a whole number
    of patterns back, at least 16, so that each load reads finished
    output. Writes up to 64 bytes. The first 16 bytes are two 8-byte
-   copies from [off] back or, under 8, the pattern repeated by a
-   multiplication whose factor has a 1 every [off] bytes, then 8 bytes
+   copies from [off] back or, under 8, 8 bytes of the pattern, then 8
    from a whole number of patterns back. Columns of 8-byte values make
    such copies common: copied byte by byte, they took a fifth of the
    decode of Parquet's integer and float pages. */
 static inline void expand(uint8_t *op, size_t off, size_t len) {
   const uint8_t *from = op - off;
   if (off >= 8) {
-    copy8(op, from);
-    copy8(op + 8, from + 8);
+    lz_copy8(op, from);
+    lz_copy8(op + 8, from + 8);
   } else {
-    uint64_t pattern = lz_load_le64(from) & ((UINT64_C(1) << (8 * off)) - 1);
-    lz_store_le64(op, pattern * spread[off]);
-    copy8(op + 8, op + 8 - period8[off]);
+    lz_repeat8(op, off);
+    lz_copy8(op + 8, op + 8 - lz_period8[off]);
   }
   if (len <= 16) return;
-  size_t p = period[off];
-  copy16(op + 16, op + 16 - p);
+  size_t p = period16[off];
+  lz_copy16(op + 16, op + 16 - p);
   if (len <= 32) return;
-  copy16(op + 32, op + 32 - p);
-  copy16(op + 48, op + 48 - p);
+  lz_copy16(op + 32, op + 32 - p);
+  lz_copy16(op + 48, op + 48 - p);
 }
 
 enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
@@ -366,7 +338,7 @@ static inline uint8_t *literal(uint8_t *op, const uint8_t *lit, size_t len,
     memcpy(op, lit, len);
     return op + len;
   }
-  for (size_t i = 0; i < len; i += 16) copy16(op + i, lit + i);
+  for (size_t i = 0; i < len; i += 16) lz_copy16(op + i, lit + i);
   return op + len;
 }
 

@@ -39,6 +39,7 @@
 
 #include "byteorder.h"
 #include "checksum.h"
+#include "copy.h"
 
 /* The block format's constants. */
 #define MIN_MATCH 4      /* a match token's length 0 means 4 bytes */
@@ -59,9 +60,6 @@
 #define FLG_DICT_ID 0x01u
 #define BD_RESERVED 0x8Fu
 #define STORED 0x80000000u /* a block size's flag for a stored block */
-
-static inline void copy8(uint8_t *d, const uint8_t *s) { memcpy(d, s, 8); }
-static inline void copy16(uint8_t *d, const uint8_t *s) { memcpy(d, s, 16); }
 
 /* Block decoding */
 
@@ -124,58 +122,24 @@ static void tell_ahead(struct told *t, const uint8_t *ip, uint8_t *op,
   lz_ahead(t->work, n);
 }
 
-/* For an offset under 8, the smallest multiple of it that is 8 or more:
-   once 8 bytes of the match are written, copying 8 bytes from that far
-   back continues the pattern. */
-static const uint8_t period8[8] = {0, 8, 8, 9, 8, 10, 12, 14};
-
-/* For an offset under 8, a 1 in every byte whose index is a multiple of
-   it. */
-static const uint64_t spread[8] = {
-    0,
-    0x0101010101010101ull,
-    0x0001000100010001ull,
-    0x0001000001000001ull,
-    0x0000000100000001ull,
-    0x0000010000000001ull,
-    0x0001000000000001ull,
-    0x0100000000000001ull,
-};
-
 /* Copies the match of [len] bytes at [off] back, writing up to 31 bytes
    past its end. Each store's bytes are read only once written: a load
    that overlaps a store still in flight stalls. */
 static inline void wide_match(uint8_t *op, size_t off, size_t len) {
   const uint8_t *m = op - off;
   if (off >= 16) {
-    copy16(op, m);
-    for (size_t i = 16; i < len; i += 16) copy16(op + i, m + i);
+    lz_copy16(op, m);
+    for (size_t i = 16; i < len; i += 16) lz_copy16(op + i, m + i);
   } else if (off >= 8) {
-    for (size_t i = 0; i < len; i += 8) copy8(op + i, m + i);
+    for (size_t i = 0; i < len; i += 8) lz_copy8(op + i, m + i);
   } else {
-    /* The first 8 bytes: the pattern's [off] bytes, repeated by a
-       multiplication whose factor has a 1 every [off] bytes. */
-    uint64_t pattern = lz_load_le64(m) & (((uint64_t)1 << (8 * off)) - 1);
-    lz_store_le64(op, pattern * spread[off]);
-    size_t step = period8[off];
-    for (size_t i = 8; i < len; i += 8) copy8(op + i, op + i - step);
+    lz_repeat8(op, off);
+    size_t step = lz_period8[off];
+    for (size_t i = 8; i < len; i += 8) lz_copy8(op + i, op + i - step);
   }
 }
 
-/* Writes [d, end) by copying from [m] on, where [m, d) holds whole
-   periods of the match. Each copy is of the bytes from [m] to [d], which
-   end where it begins, so copies never overlap, read only bytes written
-   before them, and each doubles the bytes written. */
-static inline void repeat(const uint8_t *m, uint8_t *d, uint8_t *const end) {
-  while (d < end) {
-    size_t n = (size_t)(d - m) < (size_t)(end - d) ? (size_t)(d - m)
-                                                   : (size_t)(end - d);
-    memcpy(d, m, n);
-    d += n;
-  }
-}
-
-/* A match of LONG_MATCH or more is copied by doubling ([repeat]) once its
+/* A match of LONG_MATCH or more is copied by doubling ([lz_repeat]) once its
    first SEED bytes are written. In an overlapping match, [wide_match]
    reads each load from the store just before it, or across two of them
    when [off] is neither 8 nor a multiple of 16, which stalls every load:
@@ -201,7 +165,7 @@ LZ_NOINLINE void long_match(uint8_t *op, size_t off, size_t len) {
     wide_match(op, off, SEED);
     d += SEED / off * off;
   }
-  repeat(op - off, d, op + len);
+  lz_repeat(d, op - off, (size_t)(op + len - d));
 }
 
 static enum outcome fail(struct block *b, enum outcome o, const uint8_t *at,
@@ -252,9 +216,9 @@ LZ_NOINLINE enum outcome fast_sequences(struct block *b, struct cursor *c,
           (uint64_t)(oend - op) < lit + OUT_SLACK)
         goto exact;
       if (lit >= LZ_WORK_SPAN) tell_ahead(b->told, ip, op, 2 * lit);
-      for (uint64_t i = 0; i < lit; i += 16) copy16(op + i, ip + i);
+      for (uint64_t i = 0; i < lit; i += 16) lz_copy16(op + i, ip + i);
     } else {
-      copy16(op, ip);
+      lz_copy16(op, ip);
     }
     op += lit;
     ip += lit;
@@ -393,8 +357,7 @@ static enum outcome block_decode(struct block *b) {
       return too_much(b, at_offset, len, room);
     if (!whole) return fail(b, ENDS_EARLY, at_offset, cut_sequence);
     if (len >= LZ_WORK_SPAN) tell_ahead(b->told, ip, op, len);
-    /* A match longer than its offset repeats its first [off] bytes. */
-    repeat(op - off, op, op + len);
+    lz_repeat(op, op - off, len);
     op += len;
     last_match = len;
   }
@@ -512,9 +475,9 @@ size_t lz_lz4_block_bound(size_t n) { return n + n / 255 + 16; }
 static inline uint8_t *put_literals(uint8_t *op, const uint8_t *p, size_t n,
                                     bool room) {
   if (room && n <= 8)
-    copy8(op, p);
+    lz_copy8(op, p);
   else if (room && n <= 16)
-    copy16(op, p);
+    lz_copy16(op, p);
   else
     memcpy(op, p, n);
   return op + n;
