@@ -336,8 +336,9 @@ let block_sequences =
    lz.mli's Lz4 states it: the output, or the rule [b] breaks first and its
    error. A length only grows with its bytes, so it asks for output past the
    destination once its bytes so far do, whatever follows. Last literals that
-   break the end-of-block rules are Malformed whatever the room: a decode is
-   Too_long only when a larger destination would let it go on. *)
+   break the end-of-block rules are Truncated whatever the room, since only more
+   input completes the block: a decode is Too_long only when a larger
+   destination would let it go on. *)
 let reference ~cap b =
   let input = String.length b in
   let out = Buffer.create 256 in
@@ -370,7 +371,7 @@ let reference ~cap b =
            "last literals past the destination that break the end-of-block \
             rules"
          else "last literals that break the end-of-block rules")
-        i (Malformed "");
+        input Truncated;
     if lits > room then stop past i Too_long;
     if j + lits > input then truncated ();
     Buffer.add_substring out b j lits;
@@ -564,23 +565,27 @@ let block_refusals =
           equal outcome (malformed 2) (decode block "\x1fa\x05\x00\xff\xff"));
       bad_offsets;
       (* 1 literal, a match of 6, 5 literals: the match starts 11 bytes before
-         the end, and the last sequence, at 4, breaks the rule. The output
-         passes 8 bytes in the last literals. *)
-      cases
-        "a last match 11 bytes before the end is Malformed at the last token"
+         the end. The output passes 8 bytes in the last literals. *)
+      cases "a block cut 11 bytes after its last match's start is Truncated"
         ~id:fst
         [ ("given room", 64); ("past the destination", 8) ]
         (fun (_, cap) ->
-          equal outcome (malformed 4)
+          equal outcome (truncated 10)
             (decode block ~cap
                (sequence "a" ~offset:1 ~length:6 ^ last "bcdef")));
       (* The output passes 20 bytes in the last literals. *)
-      cases "last literals fewer than 5 are Malformed at their token" ~id:fst
+      cases "a block cut after fewer than 5 last literals is Truncated" ~id:fst
         [ ("given room", 64); ("past the destination", 20) ]
         (fun (_, cap) ->
-          equal outcome (malformed 4)
+          equal outcome (truncated 9)
             (decode block ~cap
                (sequence "a" ~offset:1 ~length:18 ^ last "bcde")));
+      test "more bytes complete a block cut where none may end" (fun () ->
+          (* After "bcde", a match of 4 from 1 back, then 8 literals. *)
+          let cut = sequence "a" ~offset:1 ~length:4 ^ last "bcde" in
+          equal outcome (truncated 9) (decode block cut);
+          equal outcome (Ok "aaaaabcdeeeeefghijklm")
+            (decode block (cut ^ "\x01\x00" ^ last "fghijklm")));
       test "literals past the destination are Too_long at their token"
         (fun () ->
           equal outcome (too_long 0) (decode block ~cap:3 (last "abcdefg"));
@@ -629,7 +634,7 @@ let block_messages =
             empty: truncated at byte 0
             a zero offset: malformed at byte 2: invalid zero offset
             an offset before the start: malformed at byte 2: invalid offset too far back
-            a last match 11 bytes before the end: malformed at byte 4: invalid end of block
+            a last match 11 bytes before the end: truncated at byte 10
             literals past the destination: output too long at byte 0
             a match past the destination: output too long at byte 2
           |});

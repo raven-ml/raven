@@ -559,17 +559,14 @@ module Lz4 : sig
       one-byte {e token}, literals and a match, and its last sequence holds
       literals only.
 
-      A decode refuses:
-      {ul
-      {- a match offset of 0 or before the block's start, at the offset
-         field;}
-      {- last literals that break the format's end-of-block rules (fewer
-         than 5, or under 12 bytes from the last match's start to the
-         block's end), at their token.}}
-      A block whose input ends inside a sequence, or after a match, is
-      [Truncated]. Output past [dst] is [Too_long] at the token of the
-      sequence whose literals ask for it, or at the offset field of the
-      match that does. *)
+      A decode refuses a match offset of 0 or before the block's start, at the
+      offset field. A block has no end mark, so [src]'s end is the block's.
+      Where no block may end, a decode is [Truncated]: inside a sequence, after
+      a match, or after last literals that break the format's end-of-block rules
+      (fewer than 5, or under 12 bytes from the last match's start to the
+      block's end). Output past [dst] is [Too_long] at the token of the sequence
+      whose literals ask for it, or at the offset field of the match that does.
+  *)
   module Block : sig
     val decode : bigbytes -> bigbytes -> (progress, error) result
     (** [decode src dst] decodes the block at [src]'s start

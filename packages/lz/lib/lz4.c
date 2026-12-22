@@ -27,7 +27,9 @@
    begins at the offset field. A bad offset, and a match passing the
    output's limit, are at the offset field; literals passing it, a
    sequence the input or the block cuts, and a last sequence breaking the
-   end-of-block rules, at the token. A frame's field is at its first byte:
+   end-of-block rules, at the token. A block outside a frame has no size to
+   end it: both are then Truncated, at the input's end. A frame's field is
+   at its first byte:
    the block size, a checksum, the content size, the dictionary ID; a
    byte that begins no frame is at that byte. */
 
@@ -98,8 +100,9 @@ static inline void copy16(uint8_t *d, const uint8_t *s) { memcpy(d, s, 16); }
 #define OUT_SLACK 32
 
 /* How a block's decoding ended: every sequence decoded; the input ended
-   before the block did; a code asked for output past [oend] and not past
-   the format's end, or past it too; or a code is not the format. */
+   inside the block, or where the end-of-block rules let none end; a code
+   asked for output past [oend] and not past the format's end, or past it
+   too; or a code is not the format. */
 enum outcome { DECODED, ENDS_EARLY, OVERFLOWS, PASSES_LIMIT, MALFORMED };
 
 /* A block to decode: [src, src + len) into [op, oend), matches reaching
@@ -417,11 +420,11 @@ static enum outcome block_decode(struct block *b) {
     }
     if (lit > (uint64_t)(oend - op)) {
       /* Last literals that break the end-of-block rules, or literals past
-         the format's limit, are malformed whatever the room: a larger
-         destination would refuse them too. */
+         the format's limit, are refused as such whatever the room: a
+         larger destination would refuse them too. */
       if (!b->cut && lit == (uint64_t)(iend - ip) &&
           breaks_end(lit, last_match))
-        return fail(b, MALFORMED, seq, "invalid end of block");
+        return fail(b, ENDS_EARLY, seq, "invalid end of block");
       if (token >> 4 == 15 && ip[-1] == 255)
         lit = length_on(ip, iend, lit, (uint64_t)(oend - op) + past);
       return fail(b, lit > (uint64_t)(oend - op) + past ? PASSES_LIMIT
@@ -438,7 +441,7 @@ static enum outcome block_decode(struct block *b) {
       if (b->cut) return fail(b, ENDS_EARLY, seq, NULL);
       /* The last sequence, which keeps the end-of-block rules. */
       if (breaks_end(lit, last_match))
-        return fail(b, MALFORMED, seq, "invalid end of block");
+        return fail(b, ENDS_EARLY, seq, "invalid end of block");
       b->op = op;
       return DECODED;
     }
@@ -492,7 +495,7 @@ enum lz_status lz_lz4_block_decode(struct lz_io *io, struct lz_error *err) {
     io->produced = (size_t)(b.op - io->dst);
     return LZ_DONE;
   case ENDS_EARLY:
-    /* The input is the block: it ends inside it. */
+    /* The input is the block, and more of it may follow. */
     return lz_fail(err, LZ_TRUNCATED, (int64_t)io->src_len, NULL);
   case OVERFLOWS:
   case PASSES_LIMIT:

@@ -16,22 +16,30 @@ let decode g s =
 
 (* Cut goldens *)
 
-(* An LZ4 block has no end mark, so a prefix of one may be a whole block. *)
+(* An LZ4 block has no end mark, so a prefix of one may be a whole block, which
+   decodes to a prefix of the output. *)
 let truncations =
-  cases "every proper prefix of a one-member golden is Truncated at its length"
+  cases
+    "every proper prefix of a one-member golden is Truncated at its length, or \
+     a whole LZ4 block"
     ~id:file
     (List.filter
-       (fun g ->
-         g.Lz_support.members = 1 && g.size <= 1024 && g.codec <> "lz4b")
+       (fun g -> g.Lz_support.members = 1 && g.size <= 1024)
        (Lz_support.goldens ()))
     (fun g ->
       let data = Lazy.force g.data in
       for cut = 0 to String.length data - 1 do
-        equal
-          (result Lz_support.progress Lz_support.error)
-          ~msg:(Printf.sprintf "cut at %d" cut)
-          (Error { Lz.at = cut; why = Truncated })
-          (decode g (String.sub data 0 cut))
+        match decode g (String.sub data 0 cut) with
+        | Ok p when g.codec = "lz4b" ->
+            equal int
+              ~msg:(Printf.sprintf "cut at %d, consumed" cut)
+              cut p.consumed
+        | r ->
+            equal
+              (result Lz_support.progress Lz_support.error)
+              ~msg:(Printf.sprintf "cut at %d" cut)
+              (Error { Lz.at = cut; why = Truncated })
+              r
       done)
 
 (* Mutated goldens *)
