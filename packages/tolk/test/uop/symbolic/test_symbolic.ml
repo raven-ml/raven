@@ -578,6 +578,10 @@ let idle_stores =
             (rewrite (raw Sink [ idle [ read ]; last ]));
           equal uop f (rewrite (Ops.after f [ idle [ read; i ] ]));
           equal uop (Ops.v Op.Noop) (rewrite (Ops.end_ (idle [ read ]) [ i ])));
+      test "nothing ends where a loop's counter is cast" (fun () ->
+          let j = Ops.cast (Ops.range ~dtype:Int32 (Int 4) [ 1 ]) Weak_int in
+          let ends = raw End [ idle [ read ]; j; i ] in
+          equal uop (Ops.v Op.Noop) (rewrite ends));
       test "the effects before one are followed" (fun () ->
           equal uop
             (raw Sink [ store; last ])

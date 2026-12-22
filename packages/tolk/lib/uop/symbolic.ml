@@ -334,17 +334,20 @@ let pm_idle_stores =
       [
         rule (x ()) (fun m ->
             let x = m "x" in
-            let first, rest =
-              if op x = Op.After then ([ nth x 0 ], List.tl (src x))
-              else ([], src x)
+            let following srcs =
+              if List.equal ( == ) srcs (src x) then None
+              else Some (replace x ~src:srcs)
             in
-            let srcs = first @ List.concat_map before_idle rest in
-            if List.equal ( == ) srcs (src x) then None
-            else
-              match (op x, srcs) with
-              | Op.After, [ y ] -> Some y
-              | Op.End, e :: _ when op e = Op.Range -> Some (v Op.Noop)
-              | _ -> Some (replace x ~src:srcs));
+            match (op x, src x) with
+            | Op.After, y :: deps -> (
+                match List.concat_map before_idle deps with
+                | [] -> Some y
+                | deps -> following (y :: deps))
+            | Op.End, e :: counters -> (
+                match before_idle e with
+                | [] -> Some (v Op.Noop)
+                | es -> following (es @ counters))
+            | _, srcs -> following (List.concat_map before_idle srcs));
       ])
 
 (* A sink takes the sources of these sources in their place. *)
