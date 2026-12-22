@@ -20856,14 +20856,13 @@ let fresh dt s = drawn (Random.State.make [| 5 |]) dt s
 let f32 s = operand (fresh D.Float32 s)
 
 (* nx_metal.mli: the calls a contraction declines, each before it writes dst: a
-   float64 or complex128 value anywhere, a scale's among them, an accumulator or
-   operands it does not compute in, and a scale with an integer or complex
-   accumulator. Each row makes its arrays as it runs: the suite's declaration
-   opens no device, so that it declares its tests on a machine without Metal and
-   the process that runs no test holds none. *)
+   float64 or complex128 value anywhere, a scale's among them, and an
+   accumulator or operands it does not compute in. Each row makes its arrays as
+   it runs: the suite's declaration opens no device, so that it declares its
+   tests on a machine without Metal and the process that runs no test holds
+   none. *)
 let decline_cases =
   let f64 s = operand (fresh D.Float64 s) in
-  let exponent () = Nx_kernel.Exponent (fresh D.Uint8 [| 1; 1 |]) in
   let wide () = Nx_kernel.Value (fresh D.Float64 [| 1; 1 |]) in
   [
     ( "float64 operands",
@@ -20896,24 +20895,12 @@ let decline_cases =
           ~dst:(A.Any (fresh D.Complex128 [| 4; 4 |]))
           (operand (fresh D.Complex128 [| 4; 8 |]))
           (operand (fresh D.Complex128 [| 8; 4 |])) );
-    ( "a complex64 accumulator with a scale",
-      fun () ->
-        declined_call ~acc:(D.Any D.Complex64)
-          ~dst:(A.Any (fresh D.Complex64 [| 4; 4 |]))
-          (operand ~scale:(exponent ()) (fresh D.Complex64 [| 4; 8 |]))
-          (operand (fresh D.Complex64 [| 8; 4 |])) );
     ( "a float64 operand into complex64",
       fun () ->
         declined_call ~acc:(D.Any D.Complex64)
           ~dst:(A.Any (fresh D.Complex64 [| 4; 4 |]))
           (operand (fresh D.Complex64 [| 4; 8 |]))
           (f64 [| 8; 4 |]) );
-    ( "an int32 accumulator with a scale",
-      fun () ->
-        declined_call ~acc:(D.Any D.Int32)
-          ~dst:(A.Any (fresh D.Int32 [| 4; 4 |]))
-          (operand ~scale:(exponent ()) (fresh D.Int8 [| 4; 8 |]))
-          (operand (fresh D.Int8 [| 8; 4 |])) );
     ( "a float64 operand into int32",
       fun () ->
         declined_call ~acc:(D.Any D.Int32)

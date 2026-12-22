@@ -6,17 +6,17 @@
 (** Calls of the metallib's kernels: one submission, or several in order, its
     parts.
 
-    A family plans a kernel call that nx.metal found nothing to refuse in as one
-    {e call}: launches of the metallib's kernels, run in order, and the
-    {e slots} they address, the buffers a submit passes. A call's launches are
-    cut into {e parts}, each one submission ({!field-parts}): one part, unless
-    the call passes what one submission holds ({!part_budget},
-    {!part_launches}). A plan makes no buffer, touches no device and holds no
-    array: a slot names a call's operand ({!Operands}), the device's workspace
-    or tickets, a buffer of a size the door makes once it accepts the call and
-    frees once the call's last part is submitted, or a constant the door finds
-    or makes once it accepts the call, so a plan the door abandons leaves
-    nothing behind, and calls of equal facts may share one.
+    A family plans a kernel call that fits as one {e call}: launches of the
+    metallib's kernels, run in order, and the {e slots} they address, the
+    buffers a submit passes. A call's launches are cut into {e parts}, each one
+    submission ({!field-parts}): one part, unless the call passes what one
+    submission holds ({!part_budget}, {!part_launches}). A plan makes no buffer,
+    touches no device and holds no array: a slot names a call's operand
+    ({!Operands}), the device's workspace or tickets, a buffer of a size the
+    door makes once it accepts the call and frees once the call's last part is
+    submitted, or a constant the door finds or makes once it accepts the call,
+    so a plan the door abandons leaves nothing behind, and calls of equal facts
+    may share one.
 
     A launch's parameters are 64-bit words, which its kernel reads at the
     indices {!Kernels} names, as the fields of a struct at buffer 0. A {e ref}

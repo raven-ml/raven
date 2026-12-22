@@ -25,5 +25,4 @@ val plan :
     row and [Error Declined] where a unit's estimate exceeds {!Plan.allowed} or
     Loop declines a temporary of [p]'s.
 
-    nx.metal has checked the call: its dtypes, [p] and its shapes fit, and its
-    accumulator is [float32]. *)
+    The call fits, and its accumulator is [float32]. *)

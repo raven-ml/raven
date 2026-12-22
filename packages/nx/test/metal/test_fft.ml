@@ -2810,41 +2810,14 @@ let test_order (n, q) =
 
 let c2c_refused =
   let shape = [| 4; 4 |] in
-  let call axes x () =
-    ignore (F.c2c ~gpu:declared ~bases:(0, 0) ~axes x ~dst:(packed shape))
-  in
-  [
-    ("no axis", call [||] (packed shape));
-    ("axes out of order", call [| 1; 0 |] (packed shape));
-    ("an axis past the rank", call [| 2 |] (packed shape));
-    ("shapes differ", call [| 0 |] (packed [| 4; 5 |]));
-  ]
-  @ List.map
-      (fun bases ->
-        ( Printf.sprintf "bases (%d, %d)" (fst bases) (snd bases),
-          fun () ->
-            ignore
-              (F.c2c ~gpu:declared ~bases ~axes:[| 0 |] (packed shape)
-                 ~dst:(packed shape)) ))
-      [ (128, 0); (-8, 0); (0, 128) ]
-
-let real_refused =
-  let call f x dst () =
-    ignore
-      (f ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] (packed x) ~dst:(packed dst))
-  in
-  [
-    ("an r2c into n bins", call F.r2c [| 8 |] [| 8 |]);
-    ("an r2c into n / 2 bins", call F.r2c [| 8 |] [| 4 |]);
-    ("an r2c with batches that differ", call F.r2c [| 8; 2 |] [| 5; 3 |]);
-    ("a c2r from n bins", call F.c2r [| 8 |] [| 8 |]);
-    ("a c2r from n / 2 + 2 bins", call F.c2r [| 6 |] [| 8 |]);
-    ( "a c2r with no axis",
-      fun () ->
-        ignore
-          (F.c2r ~gpu:declared ~bases:(0, 0) ~axes:[||] (packed [| 5 |])
-             ~dst:(packed [| 8 |])) );
-  ]
+  List.map
+    (fun bases ->
+      ( Printf.sprintf "bases (%d, %d)" (fst bases) (snd bases),
+        fun () ->
+          ignore
+            (F.c2c ~gpu:declared ~bases ~axes:[| 0 |] (packed shape)
+               ~dst:(packed shape)) ))
+    [ (128, 0); (-8, 0); (0, 128) ]
 
 (* A real line of 8192 points is a halved one of 4096, in one group: its plane
    fills 32 KiB, bin 4096 kept outside it. *)
@@ -3680,7 +3653,6 @@ let () =
              cases "a real line of 8192 points is halved in one group"
                ~id:kind_name [ R2c; C2r ] test_halved;
              test "an r2c of no point stores a bin a line" test_no_point;
-             cases "real refusals" ~id:fst real_refused test_refused;
              test "a call past a part's seconds plans" test_long_call;
            ];
          group "limits"

@@ -29,7 +29,7 @@ val sort :
     {!Plan.allowed}[ ()]. Where the values or positions share a byte with [x], a
     block, one run or radix sort reads a copy of [x] in workspace.
 
-    nx.metal has checked the call: its shapes fit. *)
+    The call fits. *)
 
 val unique :
   gpu:Plan.gpu ->
@@ -43,7 +43,7 @@ val unique :
     rows, [gpu] as {!Loop.map} takes it. It is [Error Declined] where one unit
     of its work passes {!Plan.allowed}[ ()].
 
-    nx.metal has checked the call: its shapes fit. *)
+    The call fits. *)
 
 type region = { slot : int; at : int }
 (** The type for bytes of a builder's slot from byte [at]. *)

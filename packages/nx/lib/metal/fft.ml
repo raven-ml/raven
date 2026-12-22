@@ -1218,14 +1218,6 @@ let along acc line ~x:(x, xb, xw) ~dst:(dst, db, dw) axis =
   | Smooth -> run Direct
   | Bluestein _ -> run Chirped
 
-let check_axes name axes r =
-  if Array.length axes = 0 then invalid_arg (name ^ ": no axis");
-  Array.iteri
-    (fun i a ->
-      if a < 0 || a >= r || (i > 0 && a <= axes.(i - 1)) then
-        invalid_arg (name ^ ": axes"))
-    axes
-
 let finish acc =
   let launches = Array.of_list (List.rev acc.launches) in
   let seconds =
@@ -1265,8 +1257,6 @@ let line_offset b = Rig.Buffer.phase b Plan.line
 
 let plan_c2c ~columns ~gpu ~bases ~axes x ~dst =
   let name = "Fft.c2c" in
-  if L.shape x <> L.shape dst then invalid_arg (name ^ ": shapes differ");
-  check_axes name axes (L.rank x);
   let acc = start_call ~gpu ~columns name ~bases in
   let last = Array.length axes - 1 in
   let on_dst = (dst, Dst, width) in
@@ -1284,13 +1274,6 @@ let plan_c2c ~columns ~gpu ~bases ~axes x ~dst =
 let c2c = plan_c2c ~columns:true
 let c2c_moved = plan_c2c ~columns:false
 
-(* A real shape's bins' shape along [axis]. *)
-let bins shape axis =
-  Iarray.of_array
-    (Array.mapi
-       (fun i d -> if i = axis then (d / 2) + 1 else d)
-       (Iarray.to_array shape))
-
 (* The line of a real line of [n] points: the halved line of [n / 2] complex
    ones where [n] is even. *)
 let real_line n =
@@ -1298,11 +1281,8 @@ let real_line n =
 
 let r2c ~gpu ~bases ~axes x ~dst =
   let name = "Fft.r2c" in
-  check_axes name axes (L.rank x);
   let last = Array.length axes - 1 in
   let a = axes.(last) in
-  if L.shape dst <> bins (L.shape x) a then
-    invalid_arg (name ^ ": shapes differ");
   let acc = start_call ~gpu name ~bases in
   let n = L.dim x a in
   let reals = (x, Operand, real_width) and on_dst = (dst, Dst, width) in
@@ -1328,11 +1308,8 @@ let r2c ~gpu ~bases ~axes x ~dst =
 
 let c2r ~gpu ~bases ~axes x ~dst =
   let name = "Fft.c2r" in
-  check_axes name axes (L.rank dst);
   let last = Array.length axes - 1 in
   let a = axes.(last) in
-  if L.shape x <> bins (L.shape dst) a then
-    invalid_arg (name ^ ": shapes differ");
   let acc = start_call ~gpu name ~bases in
   let operand = (x, Operand, width) in
   (* The other axes into a C-contiguous copy at the workspace's first byte, the

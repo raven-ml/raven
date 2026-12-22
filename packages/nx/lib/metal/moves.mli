@@ -27,8 +27,7 @@ val map :
     destination that is not C-contiguous, for every other program, and where a
     launch of one group of a copy would take longer than {!Plan.allowed}[ ()].
 
-    nx.metal has checked the call: [p] and [xs] fit. Its launches are planned
-    for [gpu]. *)
+    The call fits. Its launches are planned for [gpu]. *)
 
 (** {1:loops Copies in a loop}
 

@@ -5,11 +5,11 @@
 
 (** Gathers, assemblies, scatters and folds: plans of index.metal's launches.
 
-    Each plans for [gpu] a call that nx.metal found nothing to refuse in, as
-    {!Loop.map} takes it. [ops] is the call's operands as the door numbers them,
-    its destination first, by which a plan names their buffers ({!Plan.slot}). A
-    call of no element is [Ok None]; one where a unit's launch passes
-    {!Plan.allowed}[ ()] is [Error Declined]. *)
+    Each plans for [gpu] a call that fits, as {!Loop.map} takes it. [ops] is the
+    call's operands as the door numbers them, its destination first, by which a
+    plan names their buffers ({!Plan.slot}). A call of no element is [Ok None];
+    one where a unit's launch passes {!Plan.allowed}[ ()] is [Error Declined].
+*)
 
 val gather :
   gpu:Plan.gpu ->

@@ -3,9 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* A call refuses what nx.kernel's rules refuse, then its family plans it as one
-   call ({!Plan}), one submission of its launches or several in order, its
-   parts, which the door submits:
+(* A call's family plans it as one call ({!Plan}), one submission of its
+   launches or several in order, its parts, which the door submits. The caller
+   passes a call that fits (nx_kernel.mli), which nothing here checks:
 
    map, reduce, scan --> device (Rig.Local) --> Operands.v --> a map's plan of
    its program and facts, kept, else Moves.map where a map moves bits, else Loop
@@ -688,9 +688,9 @@ let refused ~written ~read = any_dead written 0 || any_dead read 0
 let live ~written ~read f =
   if refused ~written ~read then A.door ~written ~read nothing () else f ()
 
-(* A call that refuses nothing: on [d], [plan] of its device through the door,
-   claiming [written] and [read], its operands in that order. A plan of no
-   launch, a call of no element, has no work. *)
+(* A call on [d]: [plan] of its device through the door, claiming [written] and
+   [read], its operands in that order. A plan of no launch, a call of no
+   element, has no work. *)
 let issued dv ~written ~read = function
   | Error answer -> answer
   | Ok None -> A.door ~written ~read nothing ()
@@ -773,45 +773,6 @@ let load_arrays ?carry (loads : Nx_kernel.load iarray) =
   | None -> xs
   | Some c -> Iarray.append xs (Iarray.of_list [ c ])
 
-(* Refusals: Nx_kernel's rules, which read dtypes and counts, then the shapes
-   they leave to a library: each load's once loaded and the destinations', as
-   {!Nx_kernel.Shape} gives them. *)
-
-let any_dtype (A.Any a) = D.Any (A.dtype a)
-
-let arrays =
-  {
-    Nx_kernel.arrays = Iarray.length;
-    dtype = (fun a i -> any_dtype (Iarray.get a i));
-  }
-
-let loads_of =
-  {
-    Nx_kernel.arrays = Iarray.length;
-    dtype =
-      (fun (a : Nx_kernel.load iarray) i ->
-        match Iarray.get a i with
-        | Plain x -> D.Any (A.dtype x)
-        | Padded { x; _ } -> D.Any (A.dtype x));
-  }
-
-(* The rank of a loop over the shape of [dsts]' first, [0] for none. *)
-let rank_of dsts =
-  if Iarray.length dsts = 0 then 0
-  else
-    let (A.Any d) = Iarray.get dsts 0 in
-    A.Layout.rank (A.layout d)
-
-(* Whether each load has the loop's [shape] once loaded and each of [dsts] the
-   shape [want]. *)
-let fits ~shape loads ~want dsts =
-  let loaded : Nx_kernel.load -> bool = function
-    | Plain x -> shape_of x = shape
-    | Padded { x; pad; _ } -> Nx_kernel.Shape.padded pad (shape_of x) = Ok shape
-  in
-  Iarray.for_all loaded loads
-  && Iarray.for_all (fun (A.Any y) -> shape_of y = want) dsts
-
 (* A map that moves bits takes the copy kernels, which move a run of consecutive
    elements whose ends lie on 16 bytes 16 bytes a thread, and other operands an
    element a thread; every other, the loop interpreter. *)
@@ -893,30 +854,12 @@ let map_plan dv p (xs : Operands.t) =
       let e = { answer; bytes = entry_bytes q answer } in
       (Cache.keep ~bytes:(most, entry_size) cell q e).answer
 
-let map (p : Nx_kernel.Prog.t) ~dsts loads =
-  match
-    Nx_kernel.map_refusal p ~rank:(rank_of dsts) ~dsts:arrays dsts
-      ~loads:loads_of loads
-  with
-  | Some (refused, _) -> refused
-  | None when Iarray.length dsts = 0 ->
-      A.door ~written:dsts ~read:(load_arrays loads) nothing ()
-  | None ->
-      let (A.Any y) = Iarray.get dsts 0 in
-      let shape = shape_of y in
-      if not (fits ~shape loads ~want:shape dsts) then A.Shape_mismatch
-      else
-        run (A.device y) ~written:dsts ~read:(load_arrays loads) (fun dv ->
-            map_plan dv p (Operands.v ~dsts loads))
+let map p ~dsts loads =
+  let (A.Any y) = Iarray.get dsts 0 in
+  run (A.device y) ~written:dsts ~read:(load_arrays loads) (fun dv ->
+      map_plan dv p (Operands.v ~dsts loads))
 
 (* Reductions *)
-
-let reductions =
-  {
-    Nx_kernel.reductions = Iarray.length;
-    kind = (fun rs i -> fst (Iarray.get rs i));
-    output = (fun rs i -> snd (Iarray.get rs i));
-  }
 
 (* The program of a reduction's value of no term into [dsts], [rs]'s
    destinations in order: [+0] for a sum, [1] for a product, [-∞] for a
@@ -954,57 +897,31 @@ let identities (p : Nx_kernel.Prog.t) rs (dsts : A.any iarray) =
     ~outs:(Iarray.of_list (List.rev !outs))
 
 let reduce p ~shape ~axes rs ~dsts loads =
-  match
-    Nx_kernel.reduce_refusal p ~rank:(Iarray.length shape) ~reductions rs
-      ~dsts:arrays dsts ~loads:loads_of loads
-  with
-  | Some (refused, _) -> refused
-  | None -> (
-      let s = Iarray.to_array shape in
-      match Nx_kernel.Shape.reduce ~axes ~reductions rs s with
-      | Ok want when fits ~shape:s loads ~want dsts ->
-          (* No term: each destination element takes the identity, where the
-             call of one term computes. *)
-          let (A.Any y) = Iarray.get dsts 0 in
-          let read = load_arrays loads in
-          if Array.mem 0 s && not (Array.mem 0 want) then
-            match device (A.device y) with
-            | None -> A.Declined
-            | Some dv -> (
-                live ~written:dsts ~read @@ fun () ->
-                let xs = Operands.v ~dsts loads in
-                let plan gpu = Loop.reduce ~gpu p ~shape ~axes rs xs in
-                match keyed_plan dv plan with
-                | Error answer -> answer
-                | Ok _ -> map (identities p rs dsts) ~dsts [||])
-          else
-            run_keyed (A.device y) ~written:dsts ~read (fun gpu ->
-                Loop.reduce ~gpu p ~shape ~axes rs (Operands.v ~dsts loads))
-      | Ok _ | Error _ -> A.Shape_mismatch)
+  let (A.Any y) = Iarray.get dsts 0 in
+  let empty = Iarray.exists (fun d -> d = 0) in
+  let read = load_arrays loads in
+  (* No term: each destination element takes the identity, where the call of one
+     term computes. *)
+  if empty shape && not (empty (A.Layout.shape (A.layout y))) then
+    match device (A.device y) with
+    | None -> A.Declined
+    | Some dv -> (
+        live ~written:dsts ~read @@ fun () ->
+        let xs = Operands.v ~dsts loads in
+        let plan gpu = Loop.reduce ~gpu p ~shape ~axes rs xs in
+        match keyed_plan dv plan with
+        | Error answer -> answer
+        | Ok _ -> map (identities p rs dsts) ~dsts [||])
+  else
+    run_keyed (A.device y) ~written:dsts ~read (fun gpu ->
+        Loop.reduce ~gpu p ~shape ~axes rs (Operands.v ~dsts loads))
 
 (* Scans *)
 
-let scan ?carry p ~axis ((r, k) as rk) ~dsts loads =
-  match
-    Nx_kernel.scan_refusal p ~rank:(rank_of dsts) r ~output:k ~dsts:arrays dsts
-      ?carry:(Option.map any_dtype carry)
-      ~loads:loads_of loads
-  with
-  | Some (refused, _) -> refused
-  | None -> (
-      let (A.Any y) = Iarray.get dsts 0 in
-      let shape = shape_of y in
-      let carried =
-        match carry with
-        | None -> true
-        | Some (A.Any c) -> Nx_kernel.Shape.carry ~axis shape = Ok (shape_of c)
-      in
-      match Nx_kernel.Shape.scan ~axis shape with
-      | Ok want when carried && fits ~shape loads ~want dsts ->
-          run_keyed (A.device y) ~written:dsts ~read:(load_arrays ?carry loads)
-            (fun gpu ->
-              Loop.scan ~gpu p ~axis rk (Operands.v ?carry ~dsts loads))
-      | Ok _ | Error _ -> A.Shape_mismatch)
+let scan ?carry p ~axis rk ~dsts loads =
+  let (A.Any y) = Iarray.get dsts 0 in
+  run_keyed (A.device y) ~written:dsts ~read:(load_arrays ?carry loads)
+    (fun gpu -> Loop.scan ~gpu p ~axis rk (Operands.v ?carry ~dsts loads))
 
 (* Contractions *)
 
@@ -1026,36 +943,6 @@ let contract_reads ~(init : A.any option) ~segments (oa : Nx_kernel.operand)
   in
   Iarray.of_list
     ((oa.array :: ob.array :: Option.to_list init) @ ids @ scale oa @ scale ob)
-
-(* [o]'s shape and its scale's, as {!Nx_kernel.Shape.contract} takes them. *)
-let operand_shapes (o : Nx_kernel.operand) =
-  let (A.Any x) = o.array in
-  let scale =
-    match o.scale with
-    | None -> None
-    | Some (Exponent e) -> Some (shape_of e)
-    | Some (Value v) -> Some (shape_of v)
-  in
-  (shape_of x, scale)
-
-(* Whether the call's shapes fit: {!Nx_kernel.Shape.contract}'s, [dst]'s and
-   [init]'s. *)
-let contract_fits ~batch ~contracting ~segments ~dst ~init a b =
-  let segments =
-    match (segments : _ Nx_kernel.segments option) with
-    | None -> None
-    | Some (Rows r) -> Some (Nx_kernel.Rows { r with ids = shape_of r.ids })
-    | Some (Contracting c) ->
-        Some (Nx_kernel.Contracting { c with ids = shape_of c.ids })
-  in
-  match
-    Nx_kernel.Shape.contract ~batch ~contracting ~segments (operand_shapes a)
-      (operand_shapes b)
-  with
-  | Ok y -> (
-      y = shape_of dst
-      && match init with None -> true | Some i -> y = shape_of i)
-  | Error _ -> false
 
 (* A mixed call's casts take one buffer of at most [pieces_bound] bytes, the
    call cut into pieces past it ({!Pieces}). *)
@@ -1656,37 +1543,32 @@ let contract_call ~gpu ?whole ?band ~batch ~contracting ~acc ~written ~read ~dst
 
 let contract ~batch ~contracting ~segments ~acc ~dst ~init
     (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
-  let (D.Any acc_dt) = acc in
-  if not (Nx_kernel.accumulates acc_dt) then A.Wrong_dtype
-  else if not (contract_fits ~batch ~contracting ~segments ~dst ~init oa ob)
-  then A.Shape_mismatch
-  else
-    match device (A.device dst) with
-    | None -> A.Declined
-    | Some dv -> (
-        let written = Iarray.of_list [ A.Any dst ] in
-        let any_init = Option.map (fun i -> A.Any i) init in
-        let read = contract_reads ~init:any_init ~segments oa ob in
-        live ~written ~read @@ fun () ->
-        match
-          contract_call ~gpu:dv.gpu ~batch ~contracting ~acc ~written ~read
-            ~dst:(A.Any dst) ~init:any_init ~segments oa ob
-        with
-        | Error answer -> answer
-        | Ok (Contract.Planned None) -> A.door ~written ~read nothing ()
-        | Ok (Contract.Planned (Some c)) ->
-            A.door ~written ~read issue (dv, written, read, c)
-        | Ok (Contract.Recast r) ->
-            let plan ?whole ?band ~dst ~init ~segments oa ob =
-              let written = Iarray.of_list [ dst ] in
-              let read = contract_reads ~init ~segments oa ob in
-              ( written,
-                read,
-                contract_call ~gpu:dv.gpu ?whole ?band ~batch ~contracting ~acc
-                  ~written ~read ~dst ~init ~segments oa ob )
-            in
-            recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init
-              ~plan r oa ob)
+  match device (A.device dst) with
+  | None -> A.Declined
+  | Some dv -> (
+      let written = Iarray.of_list [ A.Any dst ] in
+      let any_init = Option.map (fun i -> A.Any i) init in
+      let read = contract_reads ~init:any_init ~segments oa ob in
+      live ~written ~read @@ fun () ->
+      match
+        contract_call ~gpu:dv.gpu ~batch ~contracting ~acc ~written ~read
+          ~dst:(A.Any dst) ~init:any_init ~segments oa ob
+      with
+      | Error answer -> answer
+      | Ok (Contract.Planned None) -> A.door ~written ~read nothing ()
+      | Ok (Contract.Planned (Some c)) ->
+          A.door ~written ~read issue (dv, written, read, c)
+      | Ok (Contract.Recast r) ->
+          let plan ?whole ?band ~dst ~init ~segments oa ob =
+            let written = Iarray.of_list [ dst ] in
+            let read = contract_reads ~init ~segments oa ob in
+            ( written,
+              read,
+              contract_call ~gpu:dv.gpu ?whole ?band ~batch ~contracting ~acc
+                ~written ~read ~dst ~init ~segments oa ob )
+          in
+          recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init
+            ~plan r oa ob)
 
 (* Fourier transforms *)
 
@@ -1718,307 +1600,149 @@ let fft_plan ~gpu plan ~inverse ~axes ~dst x =
 
 let c2c (type s) direction ~axes ~(dst : (Complex.t, s) A.t)
     (x : (Complex.t, s) A.t) =
-  Nx_kernel.check_dst "nx.metal c2c" "dst" dst;
-  match Nx_kernel.Shape.c2c ~axes (shape_of x) with
-  | Error _ -> A.Shape_mismatch
-  | Ok want when want <> shape_of dst -> A.Shape_mismatch
-  | Ok _ -> (
-      match A.dtype x with
-      | D.Complex128 -> A.Declined
-      | D.Complex64 ->
-          run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
-            ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
-              let inverse = direction = Nx_kernel.Inverse in
-              fft_plan ~gpu:dv.gpu Fft.c2c ~inverse ~axes ~dst x))
+  match A.dtype x with
+  | D.Complex128 -> A.Declined
+  | D.Complex64 ->
+      run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
+        ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
+          let inverse = direction = Nx_kernel.Inverse in
+          fft_plan ~gpu:dv.gpu Fft.c2c ~inverse ~axes ~dst x)
 
 (* An r2c runs its plan's launches forward; a c2r, the inverse transform's real
    parts, runs them as an inverse. *)
 let r2c (type c r) ~axes ~(dst : (Complex.t, c) A.t) (x : (float, r) A.t) =
-  Nx_kernel.check_dst "nx.metal r2c" "dst" dst;
-  match Nx_kernel.Shape.r2c ~axes (shape_of x) with
-  | Error _ -> A.Shape_mismatch
-  | Ok want when want <> shape_of dst -> A.Shape_mismatch
-  | Ok _ -> (
-      match (A.dtype x, A.dtype dst) with
-      | D.Float32, D.Complex64 ->
-          run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
-            ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
-              fft_plan ~gpu:dv.gpu Fft.r2c ~inverse:false ~axes ~dst x)
-      | _ -> A.Declined)
+  match (A.dtype x, A.dtype dst) with
+  | D.Float32, D.Complex64 ->
+      run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
+        ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
+          fft_plan ~gpu:dv.gpu Fft.r2c ~inverse:false ~axes ~dst x)
+  | _ -> A.Declined
 
 let c2r (type c r) ~axes ~(dst : (float, r) A.t) (x : (Complex.t, c) A.t) =
-  Nx_kernel.check_dst "nx.metal c2r" "dst" dst;
-  let s = shape_of dst and k = Iarray.length axes - 1 in
-  let a = if k >= 0 then Iarray.get axes k else -1 in
-  if a < 0 || a >= Array.length s then A.Shape_mismatch
-  else
-    match Nx_kernel.Shape.c2r ~axes ~n:s.(a) (shape_of x) with
-    | Error _ -> A.Shape_mismatch
-    | Ok want when want <> s -> A.Shape_mismatch
-    | Ok _ -> (
-        match (A.dtype x, A.dtype dst) with
-        | D.Complex64, D.Float32 ->
-            run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
-              ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
-                fft_plan ~gpu:dv.gpu Fft.c2r ~inverse:true ~axes ~dst x)
-        | _ -> A.Declined)
+  match (A.dtype x, A.dtype dst) with
+  | D.Complex64, D.Float32 ->
+      run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
+        ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
+          fft_plan ~gpu:dv.gpu Fft.c2r ~inverse:true ~axes ~dst x)
+  | _ -> A.Declined
 
 (* Sorts and numberings *)
 
 let sort ~axis ~descending ~values ~positions x =
-  Nx_kernel.check_dst "nx.metal sort" "values" values;
-  Nx_kernel.check_dst "nx.metal sort" "positions" positions;
-  let vs = shape_of values in
-  let k =
-    if axis >= 0 && axis < Array.length vs then Some vs.(axis) else None
-  in
-  if shape_of positions <> vs then A.Shape_mismatch
-  else
-    match Nx_kernel.Shape.sort ~axis ~k (shape_of x) with
-    | Ok s when s = vs ->
-        run (A.device values)
-          ~written:(Iarray.of_array [| A.Any values; A.Any positions |])
-          ~read:(Iarray.of_array [| A.Any x |])
-          (fun dv ->
-            Sort.sort ~gpu:dv.gpu ~axis ~descending ~values ~positions x)
-    | Ok _ | Error _ -> A.Shape_mismatch
+  run (A.device values)
+    ~written:(Iarray.of_array [| A.Any values; A.Any positions |])
+    ~read:(Iarray.of_array [| A.Any x |])
+    (fun dv -> Sort.sort ~gpu:dv.gpu ~axis ~descending ~values ~positions x)
 
-(* A numbering's [size] is [first]'s length, and [counts] has [first]'s
-   shape. *)
 let unique ~ids ~first ~counts ~count keys =
-  Nx_kernel.check_dst "nx.metal unique" "ids" ids;
-  Nx_kernel.check_dst "nx.metal unique" "first" first;
-  Nx_kernel.check_dst "nx.metal unique" "counts" counts;
-  Nx_kernel.check_dst "nx.metal unique" "count" count;
-  let want =
-    match shape_of first with
-    | [| size |] -> Nx_kernel.Shape.unique ~size (shape_of keys)
-    | _ -> Error "first is not a vector"
-  in
-  match want with
-  | Ok got
-    when shape_of counts = shape_of first
-         && got = (shape_of ids, shape_of first, shape_of count) ->
-      run (A.device ids)
-        ~written:
-          (Iarray.of_array
-             [| A.Any ids; A.Any first; A.Any counts; A.Any count |])
-        ~read:(Iarray.of_array [| A.Any keys |])
-        (fun dv -> Sort.unique ~gpu:dv.gpu ~ids ~first ~counts ~count keys)
-  | Ok _ | Error _ -> A.Shape_mismatch
+  run (A.device ids)
+    ~written:
+      (Iarray.of_array [| A.Any ids; A.Any first; A.Any counts; A.Any count |])
+    ~read:(Iarray.of_array [| A.Any keys |])
+    (fun dv -> Sort.unique ~gpu:dv.gpu ~ids ~first ~counts ~count keys)
 
-(* Gathers and assemblies
-
-   Each refuses what {!Nx_kernel.S} states it refuses, by {!Nx_kernel.Shape}'s
-   rules, then plans one call of {!Index}. *)
-
-(* Whether [want], the shapes {!Nx_kernel.Shape} gives, are [got]. *)
-let fit want got = match want with Ok s -> s = got | Error _ -> false
+(* Gathers, scatters, assemblies and folds, each one call of {!Index}. *)
 
 let gather ~axis ~dst idx x =
-  Nx_kernel.check_dst "nx.metal gather" "dst" dst;
-  let want = Nx_kernel.Shape.gather ~axis (shape_of idx) (shape_of x) in
-  if not (fit want (shape_of dst)) then A.Shape_mismatch
-  else
-    let written = [| A.Any dst |] and read = [| A.Any idx; A.Any x |] in
-    run (A.device dst) ~written:(Iarray.of_array written)
-      ~read:(Iarray.of_array read) (fun dv ->
-        Index.gather ~gpu:dv.gpu
-          ~ops:(Array.append written read)
-          ~axis ~dst idx x)
+  let written = [| A.Any dst |] and read = [| A.Any idx; A.Any x |] in
+  run (A.device dst) ~written:(Iarray.of_array written)
+    ~read:(Iarray.of_array read) (fun dv ->
+      Index.gather ~gpu:dv.gpu ~ops:(Array.append written read) ~axis ~dst idx x)
 
 let bound_index = Index.bound
 
-(* A range gather's [size] is [dst]'s extent along the runs' axis. *)
 let gather_ranges ~dst ~starts ~ends x =
-  Nx_kernel.check_dst "nx.metal gather_ranges" "dst" dst;
-  let ys = shape_of dst and a = A.Layout.rank (A.layout starts) - 1 in
-  let want =
-    if a < 0 || a >= Array.length ys then Error "no runs' axis"
-    else
-      Nx_kernel.Shape.gather_ranges ~size:ys.(a) (shape_of starts)
-        (shape_of ends) (shape_of x)
-  in
-  if not (fit want ys) then A.Shape_mismatch
-  else
-    let written = [| A.Any dst |] in
-    let read = [| A.Any starts; A.Any ends; A.Any x |] in
-    run (A.device dst) ~written:(Iarray.of_array written)
-      ~read:(Iarray.of_array read) (fun dv ->
-        Index.gather_ranges ~gpu:dv.gpu
-          ~ops:(Array.append written read)
-          ~dst ~starts ~ends x)
+  let written = [| A.Any dst |] in
+  let read = [| A.Any starts; A.Any ends; A.Any x |] in
+  run (A.device dst) ~written:(Iarray.of_array written)
+    ~read:(Iarray.of_array read) (fun dv ->
+      Index.gather_ranges ~gpu:dv.gpu
+        ~ops:(Array.append written read)
+        ~dst ~starts ~ends x)
 
 let assemble ~fill ~dst pieces =
-  Nx_kernel.check_dst "nx.metal assemble" "dst" dst;
-  let n = Iarray.length pieces in
-  let regions = Array.init n (fun i -> fst (Iarray.get pieces i)) in
-  let want = Nx_kernel.Shape.assemble (shape_of dst) regions in
-  let got = Array.init n (fun i -> shape_of (snd (Iarray.get pieces i))) in
-  if not (fit want got) then A.Shape_mismatch
-  else
-    let read = Iarray.map (fun (_, x) -> A.Any x) pieces in
-    run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ]) ~read (fun dv ->
-        let ops = Array.append [| A.Any dst |] (Iarray.to_array read) in
-        Index.assemble ~gpu:dv.gpu ~ops ~fill ~dst pieces)
+  let read = Iarray.map (fun (_, x) -> A.Any x) pieces in
+  run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ]) ~read (fun dv ->
+      let ops = Array.append [| A.Any dst |] (Iarray.to_array read) in
+      Index.assemble ~gpu:dv.gpu ~ops ~fill ~dst pieces)
 
-(* A fold adds: its dtype is one Prog.Add takes, and Metal computes on no
-   float64 or complex128 value. *)
+(* Metal computes on no float64 or complex128 value. *)
 let fold p ~dst x =
-  Nx_kernel.check_dst "nx.metal fold" "dst" dst;
-  if not (Nx_kernel.Prog.accepts2 (Binary Add) (A.dtype x)) then A.Wrong_dtype
-  else if not (fit (Nx_kernel.Shape.padded p (shape_of dst)) (shape_of x)) then
-    A.Shape_mismatch
-  else
-    match D.Any (A.dtype x) with
-    | D.Any (D.Float64 | D.Complex128) -> A.Declined
-    | _ ->
-        let written = [| A.Any dst |] and read = [| A.Any x |] in
-        run (A.device dst) ~written:(Iarray.of_array written)
-          ~read:(Iarray.of_array read) (fun dv ->
-            Index.fold ~gpu:dv.gpu ~ops:(Array.append written read) p ~dst x)
+  match D.Any (A.dtype x) with
+  | D.Any (D.Float64 | D.Complex128) -> A.Declined
+  | _ ->
+      let written = [| A.Any dst |] and read = [| A.Any x |] in
+      run (A.device dst) ~written:(Iarray.of_array written)
+        ~read:(Iarray.of_array read) (fun dv ->
+          Index.fold ~gpu:dv.gpu ~ops:(Array.append written read) p ~dst x)
 
 (* A Set moves its updates, whatever their dtype; Metal combines no float64 or
    complex128 value. nx asks what a scatter answers by one of no element, so the
    dtype alone decides. *)
 let scatter (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
-  Nx_kernel.check_dst "nx.metal scatter" "dst" dst;
-  let want =
-    Nx_kernel.Shape.scatter ~axis (shape_of into) (shape_of idx) (shape_of u)
-  in
-  if c = Add && not (Nx_kernel.Prog.accepts2 (Binary Add) (A.dtype u)) then
-    A.Wrong_dtype
-  else if not (fit want (shape_of dst)) then A.Shape_mismatch
-  else
-    match (c, D.Any (A.dtype dst)) with
-    | (Add | Max | Min), D.Any (D.Float64 | D.Complex128) -> A.Declined
-    | (Set | Add | Max | Min), _ ->
-        let written = [| A.Any dst |] in
-        let read = [| A.Any into; A.Any idx; A.Any u |] in
-        run (A.device dst) ~written:(Iarray.of_array written)
-          ~read:(Iarray.of_array read) (fun dv ->
-            Index.scatter ~gpu:dv.gpu
-              ~ops:(Array.append written read)
-              c ~unique ~axis ~dst ~into idx u)
+  match (c, D.Any (A.dtype dst)) with
+  | (Add | Max | Min), D.Any (D.Float64 | D.Complex128) -> A.Declined
+  | (Set | Add | Max | Min), _ ->
+      let written = [| A.Any dst |] in
+      let read = [| A.Any into; A.Any idx; A.Any u |] in
+      run (A.device dst) ~written:(Iarray.of_array written)
+        ~read:(Iarray.of_array read) (fun dv ->
+          Index.scatter ~gpu:dv.gpu
+            ~ops:(Array.append written read)
+            c ~unique ~axis ~dst ~into idx u)
 
 (* Matrix routines *)
 
-(* [plan] of the GPU of [written]'s first device, where the dtypes are taken and
-   [want], the shapes {!Nx_kernel.Shape} gives, are [got]: on [written]'s first
-   device through the door. *)
-let routine ~takes want got ~(written : A.any iarray) ~(read : A.any iarray)
-    plan =
-  if not takes then A.Wrong_dtype
-  else
-    match want with
-    | Ok s when s = got ->
-        let (A.Any y) = Iarray.get written 0 in
-        run (A.device y) ~written ~read (fun dv -> plan dv.gpu)
-    | Ok _ | Error _ -> A.Shape_mismatch
-
-let full a = Nx_kernel.full_precision (A.dtype a)
+(* [plan] of the GPU of [written]'s first device, through the door. *)
+let routine ~(written : A.any iarray) ~(read : A.any iarray) plan =
+  let (A.Any y) = Iarray.get written 0 in
+  run (A.device y) ~written ~read (fun dv -> plan dv.gpu)
 
 let cholesky t ~dst a =
-  Nx_kernel.check_dst "nx.metal cholesky" "dst" dst;
-  routine ~takes:(full a)
-    (Nx_kernel.Shape.cholesky (shape_of a))
-    (shape_of dst) ~written:[| A.Any dst |] ~read:[| A.Any a |]
-    (fun gpu ->
+  routine ~written:[| A.Any dst |] ~read:[| A.Any a |] (fun gpu ->
       Factor.cholesky ~gpu t (Operands.v ~dsts:[| A.Any dst |] [| Plain a |]))
 
 let lu ~lu ~pivots ~perm a =
-  Nx_kernel.check_dst "nx.metal lu" "lu" lu;
-  Nx_kernel.check_dst "nx.metal lu" "pivots" pivots;
-  Nx_kernel.check_dst "nx.metal lu" "perm" perm;
-  routine ~takes:(full a)
-    (Nx_kernel.Shape.lu (shape_of a))
-    (shape_of lu, shape_of pivots, shape_of perm)
-    ~written:[| A.Any lu; A.Any pivots; A.Any perm |]
-    ~read:[| A.Any a |]
+  routine ~written:[| A.Any lu; A.Any pivots; A.Any perm |] ~read:[| A.Any a |]
     (fun gpu ->
       Factor.lu ~gpu
         (Operands.v
            ~dsts:[| A.Any lu; A.Any pivots; A.Any perm |]
            [| Plain a |]))
 
-(* [q] and [r] state the factors: reduced or complete, whichever fits. *)
 let qr ~q ~r a =
-  Nx_kernel.check_dst "nx.metal qr" "q" q;
-  Nx_kernel.check_dst "nx.metal qr" "r" r;
-  let got = (shape_of q, shape_of r) in
-  let fits f = Nx_kernel.Shape.qr f (shape_of a) = Ok got in
-  routine ~takes:(full a)
-    (if fits Reduced then Ok got else Nx_kernel.Shape.qr Complete (shape_of a))
-    got ~written:[| A.Any q; A.Any r |] ~read:[| A.Any a |]
-    (fun gpu ->
+  routine ~written:[| A.Any q; A.Any r |] ~read:[| A.Any a |] (fun gpu ->
       Factor.qr ~gpu (Operands.v ~dsts:[| A.Any q; A.Any r |] [| Plain a |]))
 
-(* Whether [r], a result of floats or complex numbers, is of [a]'s precision. *)
-let paired a r = Nx_kernel.same_precision (A.dtype a) (A.dtype r)
-
 let svd ~s ?vectors a =
-  Nx_kernel.check_dst "nx.metal svd" "s" s;
-  Option.iter
-    (fun (~u, ~vh) ->
-      Nx_kernel.check_dst "nx.metal svd" "u" u;
-      Nx_kernel.check_dst "nx.metal svd" "vh" vh)
-    vectors;
-  let shape f = Nx_kernel.Shape.svd f (shape_of a) in
-  let takes = full a && paired a s in
   let plan dsts gpu = Spectral.svd ~gpu (Operands.v ~dsts [| Plain a |]) in
   match vectors with
   | None ->
-      routine ~takes
-        (Result.map (fun (s, _, _) -> s) (shape Reduced))
-        (shape_of s) ~written:[| A.Any s |] ~read:[| A.Any a |]
-        (plan [| A.Any s |])
+      routine ~written:[| A.Any s |] ~read:[| A.Any a |] (plan [| A.Any s |])
   | Some (~u, ~vh) ->
-      let got = (shape_of s, shape_of u, shape_of vh) in
       let dsts : A.any iarray = [| A.Any s; A.Any u; A.Any vh |] in
-      routine ~takes
-        (if shape Reduced = Ok got then Ok got else shape Complete)
-        got ~written:dsts ~read:[| A.Any a |] (plan dsts)
+      routine ~written:dsts ~read:[| A.Any a |] (plan dsts)
 
 let eigh ~w ?v a =
-  Nx_kernel.check_dst "nx.metal eigh" "w" w;
-  Option.iter (Nx_kernel.check_dst "nx.metal eigh" "v") v;
-  let want = Nx_kernel.Shape.eigh (shape_of a) in
-  let takes = full a && paired a w in
   let plan dsts gpu = Spectral.eigh ~gpu (Operands.v ~dsts [| Plain a |]) in
   match v with
   | None ->
-      routine ~takes (Result.map fst want) (shape_of w) ~written:[| A.Any w |]
-        ~read:[| A.Any a |] (plan [| A.Any w |])
+      routine ~written:[| A.Any w |] ~read:[| A.Any a |] (plan [| A.Any w |])
   | Some v ->
       let dsts : A.any iarray = [| A.Any w; A.Any v |] in
-      routine ~takes want
-        (shape_of w, shape_of v)
-        ~written:dsts ~read:[| A.Any a |] (plan dsts)
+      routine ~written:dsts ~read:[| A.Any a |] (plan dsts)
 
 let eig ~w ?v a =
-  Nx_kernel.check_dst "nx.metal eig" "w" w;
-  Option.iter (Nx_kernel.check_dst "nx.metal eig" "v") v;
-  let want = Nx_kernel.Shape.eigh (shape_of a) in
-  let takes =
-    full a && paired a w && Option.fold ~none:true ~some:(paired a) v
-  in
   let plan dsts gpu = Spectral.eig ~gpu (Operands.v ~dsts [| Plain a |]) in
   match v with
   | None ->
-      routine ~takes (Result.map fst want) (shape_of w) ~written:[| A.Any w |]
-        ~read:[| A.Any a |] (plan [| A.Any w |])
+      routine ~written:[| A.Any w |] ~read:[| A.Any a |] (plan [| A.Any w |])
   | Some v ->
       let dsts : A.any iarray = [| A.Any w; A.Any v |] in
-      routine ~takes want
-        (shape_of w, shape_of v)
-        ~written:dsts ~read:[| A.Any a |] (plan dsts)
+      routine ~written:dsts ~read:[| A.Any a |] (plan dsts)
 
 let solve_triangular t ~adjoint ~unit_diagonal ~dst a b =
-  Nx_kernel.check_dst "nx.metal solve_triangular" "dst" dst;
-  routine ~takes:(full a)
-    (Nx_kernel.Shape.solve_triangular (shape_of a) (shape_of b))
-    (shape_of dst) ~written:[| A.Any dst |] ~read:[| A.Any a; A.Any b |]
-    (fun gpu ->
+  routine ~written:[| A.Any dst |] ~read:[| A.Any a; A.Any b |] (fun gpu ->
       Factor.solve_triangular ~gpu t ~adjoint ~unit_diagonal
         (Operands.v ~dsts:[| A.Any dst |] [| Plain a; Plain b |]))
 
@@ -2031,66 +1755,34 @@ let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
     ~(lse : (float, c) A.t) ?lengths ?starts (q : (v, s) A.t)
     (kv : ((v, s) A.t, (int64, D.int64_elt) A.t) Nx_kernel.kv)
     (loads : A.any iarray) =
-  Nx_kernel.check_dst "nx.metal attention" "o" o;
-  Nx_kernel.check_dst "nx.metal attention" "lse" lse;
-  let rank = A.Layout.rank (A.layout q) in
-  match
-    Nx_kernel.attention_refusal p ~q:(A.dtype q) ~rank ~o:(A.dtype o)
-      ~acc:(A.dtype lse) ~loads:arrays loads
-  with
-  | Some (answer, _) -> answer
-  | None -> (
-      let k, v, table, rows =
-        match kv with
-        | Nx_kernel.Dense { k; v } -> (k, v, None, None)
-        | Paged { k; v; table; rows } -> (k, v, Some table, rows)
-      in
-      let shapes =
-        match kv with
-        | Nx_kernel.Dense _ ->
-            Nx_kernel.Dense { k = shape_of k; v = shape_of v }
-        | Paged { table; rows; _ } ->
-            Paged
-              {
-                k = shape_of k;
-                v = shape_of v;
-                table = shape_of table;
-                rows = Option.map shape_of rows;
-              }
-      in
-      match
-        Nx_kernel.Shape.attention (shape_of q) shapes
-          ~lengths:(Option.map shape_of lengths)
-          ~starts:(Option.map shape_of starts)
-          (Iarray.to_array (Iarray.map (fun (A.Any x) -> shape_of x) loads))
-      with
-      | Error _ -> A.Shape_mismatch
-      | Ok (os, ls) when os <> shape_of o || ls <> shape_of lse ->
-          A.Shape_mismatch
-      | Ok _ ->
-          if float64 (A.dtype lse) || float64 (A.dtype q) then A.Declined
-          else
-            let written = Iarray.of_list [ A.Any o; A.Any lse ] in
-            (* Number each optional operand as it joins the reads, so the plan
-               has its slot even where two have the same shape. *)
-            let rev = ref [ A.Any v; A.Any k; A.Any q ] in
-            let add =
-              Option.map (fun x ->
-                  let i = List.length !rev in
-                  rev := A.Any x :: !rev;
-                  i)
-            in
-            let table = add table in
-            let rows = add rows in
-            let lengths = add lengths in
-            let starts = add starts in
-            let read = Iarray.append (Iarray.of_list (List.rev !rev)) loads in
-            run_keyed (A.device o) ~written ~read (fun gpu ->
-                let xs =
-                  Operands.v ~dsts:written
-                    (Iarray.map (fun (A.Any x) -> Nx_kernel.Plain x) read)
-                in
-                Attention.plan ~gpu p ~scale ~table ~rows ~lengths ~starts xs))
+  let k, v, table, rows =
+    match kv with
+    | Nx_kernel.Dense { k; v } -> (k, v, None, None)
+    | Paged { k; v; table; rows } -> (k, v, Some table, rows)
+  in
+  if float64 (A.dtype lse) || float64 (A.dtype q) then A.Declined
+  else
+    let written = Iarray.of_list [ A.Any o; A.Any lse ] in
+    (* Number each optional operand as it joins the reads, so the plan has its
+       slot even where two have the same shape. *)
+    let rev = ref [ A.Any v; A.Any k; A.Any q ] in
+    let add =
+      Option.map (fun x ->
+          let i = List.length !rev in
+          rev := A.Any x :: !rev;
+          i)
+    in
+    let table = add table in
+    let rows = add rows in
+    let lengths = add lengths in
+    let starts = add starts in
+    let read = Iarray.append (Iarray.of_list (List.rev !rev)) loads in
+    run_keyed (A.device o) ~written ~read (fun gpu ->
+        let xs =
+          Operands.v ~dsts:written
+            (Iarray.map (fun (A.Any x) -> Nx_kernel.Plain x) read)
+        in
+        Attention.plan ~gpu p ~scale ~table ~rows ~lengths ~starts xs)
 
 module Kernels = Kernels
 module Plan = Plan

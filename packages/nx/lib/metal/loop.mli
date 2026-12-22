@@ -35,7 +35,7 @@ val map :
     {!Plan.allowed}, and for a call of no element where the call of one element
     is; it is [Ok None] for any other call of no element.
 
-    nx.metal has checked the call: [p] and [xs] fit. *)
+    The call fits. *)
 
 val reduce :
   gpu:Plan.gpu ->

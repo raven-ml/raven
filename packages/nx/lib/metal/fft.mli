@@ -468,10 +468,8 @@ val c2c :
     [Plan.allowed () - s], [s] the seconds of the work's heaviest group, since
     the group that did not fit adds at most [s].
 
-    Raises [Invalid_argument] if [bases] are not bytes of a {!Plan.line}, if
-    [axes] is not strictly increasing axes of [x], if [x] and [dst] are not of
-    one shape, or if a single group of a launch takes past {!Plan.allowed}[ ()].
-*)
+    Raises [Invalid_argument] if [bases] are not bytes of a {!Plan.line}, or if
+    a single group of a launch takes past {!Plan.allowed}[ ()]. *)
 
 val line_offset : Rig.Buffer.t -> int
 (** [line_offset b] is {!Rig.Buffer.phase}[ b Plan.line], the byte of a
@@ -506,8 +504,7 @@ val r2c :
     no other axis runs. Each earlier axis then runs as {!c2c}'s, in place on
     [dst].
 
-    Raises as {!c2c} does, and if [dst]'s shape is not [x]'s with [n / 2 + 1]
-    along the last of [axes]. *)
+    Raises as {!c2c} does. *)
 
 val c2r :
   gpu:Plan.gpu ->
@@ -533,8 +530,7 @@ val c2r :
     halved one, pairs as {!r2c}'s; an odd line's first reads [Bins]. The
     workspace takes the copy and, past it, what {!c2c} states.
 
-    Raises as {!c2c} does, and if [x]'s shape is not [dst]'s with [n / 2 + 1]
-    along the last of [axes]. *)
+    Raises as {!c2c} does. *)
 
 (**/**)
 

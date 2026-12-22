@@ -173,8 +173,8 @@
     product gives the infinity.
 
     Each section below states, for a family of kernels, what it computes, how
-    its float results associate and what bounds them, and the memory it takes. A
-    kernel of no section declines every call. *)
+    its float results associate and what bounds them, and the memory it takes.
+*)
 
 (** {1:moves Moves}
 
@@ -482,10 +482,10 @@
     axes, its row axes and its column axes each into one axis. Its [dst] may be
     of any layout, strided, offset, with negative strides or its axes stored
     apart, where every other kernel but the loops' takes only C-contiguous
-    destinations ({!Nx_kernel.check_dst}). A [float16] or [bfloat16] product is
-    exact in [float32]. A sum reads a subnormal element of [a], [b] or [init] of
-    [float32] or [complex64] as a zero of its sign; an output of no terms is
-    [init]'s cast, unread by a sum.
+    destinations. A [float16] or [bfloat16] product is exact in [float32]. A sum
+    reads a subnormal element of [a], [b] or [init] of [float32] or [complex64]
+    as a zero of its sign; an output of no terms is [init]'s cast, unread by a
+    sum.
 
     The tiles of a [float32] call hold its operands' elements as [float16] where
     both operands are of [float16], [float8_e4m3fn], [float8_e5m2],
@@ -897,9 +897,9 @@
 
     [sort] and [unique] compute every dtype, every layout of their operand,
     direction and number of kept elements, and keys of any number of columns,
-    into C-contiguous destinations ({!Nx_kernel.check_dst}). They use only
-    integer arithmetic on the elements' bits, so their results are the
-    contract's exact ones, subnormal numbers included.
+    into C-contiguous destinations. They use only integer arithmetic on the
+    elements' bits, so their results are the contract's exact ones, subnormal
+    numbers included.
 
     An element's key has [k] bytes: the element's, or one where it has fewer
     than 8 bits. A sort's launches depend on its slices' length [n]:

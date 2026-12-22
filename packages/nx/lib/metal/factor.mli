@@ -5,9 +5,9 @@
 
 (** The factorisations' launches of factor.metal, one call a routine.
 
-    A plan takes a call nx.metal found nothing to refuse in and lowers it to one
-    {!Plan.t} of factor.metal's steps, each step's units split into launches
-    that each keep within {!Plan.allowed}. Each element of [cholesky], [lu] and
+    A plan takes a call that fits and lowers it to one {!Plan.t} of
+    factor.metal's steps, each step's units split into launches that each keep
+    within {!Plan.allowed}. Each element of [cholesky], [lu] and
     [solve_triangular] takes the operations of the unblocked right-looking
     algorithm; no result's bits depend on the batch. A call of no element plans
     [None]. A call is declined at a dtype other than [float32] and [complex64]

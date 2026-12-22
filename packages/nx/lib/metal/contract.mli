@@ -476,7 +476,7 @@ val call :
     only lines {!bandable} allows: it raises [Invalid_argument] for a banded
     line whose terms make several runs of strides.
 
-    nx.metal has checked the call: its shapes fit and [acc] accumulates. *)
+    The call fits. *)
 
 (** {1:routines The matrix routines' products}
 
