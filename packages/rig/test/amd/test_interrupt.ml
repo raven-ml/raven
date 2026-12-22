@@ -395,6 +395,84 @@ let test_queue_raised () =
   in
   at_least ~msg:"the landings" int ~than:1 (walk 1)
 
+(* GPU 0 opened to measure a counter. *)
+let measuring () =
+  let measure = { A.counters = [ "SQ_WAVES" ] } in
+  Rig_gpu_support.opened (Rig_amd_amdgpu.gpu ~measure 0)
+
+let stop g = A.stop g ~fault:None
+
+(* Skips but on a GPU amdgpu holds and lets the process measure. *)
+let needs_measuring () =
+  needs_amdgpu ();
+  match measuring () with Ok g -> stop g | Error why -> skip ~reason:why ()
+
+(* A later open, with one exception at each allocation the path makes after it
+   took the GPU for the process, but for the device's own ([Rig_amd.make]): the
+   process then counts no device of the GPU, so one that measures, which must be
+   the GPU's only device, opens. *)
+let test_open_uncounted () =
+  needs_measuring ();
+  let others =
+    inside
+      [
+        "Rig_amd.make";
+        "Rig_amd_amdgpu.acquire";
+        "Rig_amd_amdgpu.the_kfd";
+        "Rig_amd_amdgpu__Topology";
+      ]
+  in
+  let from a = amdgpu [ "open_" ] a && not (others a) in
+  let rec walk n =
+    let opened = ref (Error "not reached") in
+    let reached =
+      Rig_support.interrupted ~from ~landing:raise_once n (fun () ->
+          opened := open_gpu ())
+    in
+    Result.iter stop !opened;
+    (match measuring () with
+    | Ok g -> stop g
+    | Error why -> failf "from allocation %d, no device that measures: %s" n why);
+    if reached then walk (n + 1) else n - 1
+  in
+  at_least ~msg:"the landings" int ~than:1 (walk 1)
+
+(* An open that measures, with one exception at each allocation the path makes
+   as it takes the GPU's stable power state, then the stop of one, with an
+   exception at each it makes as it lets the state go: another that measures
+   opens after each, so no context the path lost holds the state. *)
+let test_power_state () =
+  needs_measuring ();
+  let holds what n =
+    match measuring () with
+    | Ok g -> stop g
+    | Error why ->
+        failf "%s, from allocation %d, no device that measures: %s" what n why
+  in
+  let rec opens n =
+    let opened = ref (Error "not reached") in
+    let reached =
+      Rig_support.interrupted ~from:(amdgpu [ "stable_power" ])
+        ~landing:raise_once n (fun () -> opened := measuring ())
+    in
+    Result.iter stop !opened;
+    holds "an open" n;
+    if reached then opens (n + 1) else n - 1
+  in
+  let rec stops n =
+    match measuring () with
+    | Error why -> fail why
+    | Ok g ->
+        let reached =
+          Rig_support.interrupted ~from:(amdgpu [ "let_go" ])
+            ~landing:raise_once n (fun () -> stop g)
+        in
+        holds "a stop" n;
+        if reached then stops (n + 1)
+  in
+  at_least ~msg:"the landings" int ~than:1 (opens 1);
+  stops 1
+
 (* Borrows *)
 
 (* [rig_open ()] is GPU 0 opened in rig through the path the suites select. *)
@@ -682,6 +760,12 @@ let () =
              test
                "of the path's making of a queue leaves the process no queue"
                test_queue_raised;
+             test "of a later open leaves no device of the GPU counted"
+               test_open_uncounted;
+             test
+               "of an open that measures, or of its stop, leaves the GPU's \
+                power state to the next"
+               test_power_state;
              test
                "of an open over PCI around its boot leaves the next open to \
                 boot the GPU"

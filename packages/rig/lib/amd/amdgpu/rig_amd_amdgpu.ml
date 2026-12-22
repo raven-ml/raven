@@ -240,9 +240,11 @@ let quietly f = try f () with Unix.Unix_error _ -> ()
 let page = 4096
 let round_up n a = (n + a - 1) / a * a
 
-let opened path what =
+(* [opened path what f] is [f] of a descriptor of [path], [what] of the GPU's.
+   [f] closes it if it fails: nothing allocates before [f] has it. *)
+let opened path what f =
   match open_file path with
-  | fd -> Ok fd
+  | fd -> f fd
   | exception Unix.Unix_error (EACCES, _, _) ->
       Error
         (strf
@@ -328,9 +330,10 @@ and gpu = {
   cache_bytes : int option;
   mutable doorbells : (int64 * int) option; (* the page: offset, address *)
   mutable events_mapped : bool;
-  mutable stable : int option;
+  mutable stable : int;
       (* the context of [drm] that holds the stable power state for the device
-         that measures counters, under [opening] *)
+         that measures counters, or 0: the kernel driver numbers contexts from 1
+         (amdgpu_ctx.c, amdgpu_ctx_alloc). Under [opening] *)
   mutable devices : int;
       (* its devices open or opening in the process, under [opening] *)
   mutable measuring : bool; (* one of them measures counters *)
@@ -357,30 +360,37 @@ let the_kfd ~dev =
   | Some k -> Ok k
   | None -> (
       let path = Filename.concat dev "kfd" in
-      let* fd = opened path "the compute interface" in
+      opened path "the compute interface" @@ fun fd ->
       match
         let memory = kfd_event fd Memory 0 in
         let hardware = kfd_event fd Hardware 0 in
-        {
-          pid = Unix.getpid ();
-          fd;
-          memory;
-          hardware;
-          acquired = Ids.empty;
-          vms = Ids.empty;
-          event_page = None;
-          page_held = false;
-          page_taken = false;
-          views = Pairs.empty;
-          registry = [];
-        }
+        let k =
+          {
+            pid = Unix.getpid ();
+            fd;
+            memory;
+            hardware;
+            acquired = Ids.empty;
+            vms = Ids.empty;
+            event_page = None;
+            page_held = false;
+            page_taken = false;
+            views = Pairs.empty;
+            registry = [];
+          }
+        in
+        (* The answer is made first: nothing raises once the state is stored. *)
+        let ok = Ok k in
+        kfd := Some k;
+        ok
       with
-      | k ->
-          kfd := Some k;
-          Ok k
+      | ok -> ok
       | exception Unix.Unix_error (e, _, _) ->
           close_file fd;
-          Error (strf "making KFD's exception events: %s" (message e)))
+          Error (strf "making KFD's exception events: %s" (message e))
+      | exception e ->
+          close_file fd;
+          reraise e)
 
 (* Memory *)
 
@@ -817,17 +827,22 @@ let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
             let path =
               Filename.concat root (strf "dev/dri/renderD%d" node.render)
             in
-            let* drm = opened path "the GPU's render node" in
-            (* Made before the request, so that nothing allocates between
-               KFD's answer and its record. *)
-            let table = Ids.add node.gpu_id drm kfd.vms in
-            match kfd_acquire_vm fd drm node.gpu_id with
-            | () ->
-                kfd.vms <- table;
-                Ok drm
+            opened path "the GPU's render node" @@ fun drm ->
+            match
+              (* Made before the request, so that nothing allocates between
+                 KFD's answer and its record. *)
+              let table = Ids.add node.gpu_id drm kfd.vms and ok = Ok drm in
+              kfd_acquire_vm fd drm node.gpu_id;
+              kfd.vms <- table;
+              ok
+            with
+            | ok -> ok
             | exception Unix.Unix_error (e, _, _) ->
                 close_file drm;
-                failed acquiring e)
+                failed acquiring e
+            | exception e ->
+                close_file drm;
+                reraise e)
       in
       let ok step f =
         match f () with
@@ -869,7 +884,7 @@ let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
           cache_bytes = cache_bytes ~l2_kib ~mall;
           doorbells = None;
           events_mapped = false;
-          stable = None;
+          stable = 0;
           devices = 0;
           measuring = false;
           faulted = Atomic.make None;
@@ -942,14 +957,6 @@ let page_for fd g =
         map_gpu fd handle g.node.gpu_id true);
   g.events_mapped <- true
 
-let make_event fd g =
-  page_for fd g;
-  match kfd_event fd Signal 0 with
-  | id ->
-      arm g.kfd id;
-      id
-  | exception Unix.Unix_error (e, _, _) -> fault "making a KFD event" e
-
 (* A device *)
 
 (* A queue KFD made: its id, and its doorbell's host address once mapped, [0]
@@ -965,10 +972,13 @@ type made = {
 type device = {
   fd : int;
   gpu : gpu;
-  event : int; (* its signal event, which its releases' interrupts fire *)
+  mutable event : int;
+      (* its signal event, which its releases' interrupts fire, or 0 before it
+         is made *)
   age : int Atomic.t;
       (* the newest age of the event a wait gave back: [interrupts] *)
-  mutable event_held : bool; (* until destroyed, once *)
+  mutable counted : bool;
+      (* [admit] counted it, and [leave] has not uncounted it *)
   mutable queues : made list;
   measures : bool; (* it measures counters, holding the stable power state *)
 }
@@ -982,27 +992,55 @@ type device = {
    refuses leaves the state held until then. *)
 let let_go d =
   let g = d.gpu in
-  match g.stable with
-  | Some ctx when d.measures ->
-      g.stable <- None;
-      quietly (fun () -> free_ctx g.drm ctx)
-  | Some _ | None -> ()
-
-(* Uncounts a device of [g] that [admit] counted. Under [opening]. *)
-let leave g ~measures =
-  g.devices <- g.devices - 1;
-  if measures then g.measuring <- false
-
-(* Event ids are the process's: one destroyed twice may already name another
-   device's event, which the second destroy would take from it. *)
-let drop_event d =
-  if d.event_held then begin
-    d.event_held <- false;
-    Amd.Lock.protect opening (fun () ->
-        leave d.gpu ~measures:d.measures;
-        let_go d);
-    quietly (fun () -> kfd_destroy_event d.fd d.event)
+  let ctx = g.stable in
+  if d.measures && ctx <> 0 then begin
+    g.stable <- 0;
+    try free_ctx g.drm ctx with Unix.Unix_error _ -> ()
   end
+
+(* Counts [d], or is why its GPU may not open it: no other device of a GPU is
+   open while one that measures is. Under [opening]. *)
+let admit d =
+  let g = d.gpu in
+  if g.measuring then
+    Error "a device of the GPU that measures counters is open in the process"
+  else if d.measures && g.devices > 0 then
+    Error "measuring: another device of the GPU is open in the process"
+  else begin
+    g.devices <- g.devices + 1;
+    g.measuring <- d.measures;
+    d.counted <- true;
+    Ok ()
+  end
+
+(* Makes [d]'s event, recorded by a plain store as KFD answers. *)
+let make_event d =
+  page_for d.fd d.gpu;
+  match kfd_event d.fd Signal 0 with
+  | id ->
+      d.event <- id;
+      arm d.gpu.kfd id
+  | exception Unix.Unix_error (e, _, _) -> fault "making a KFD event" e
+
+(* [leave d ()] uncounts [d], if [admit] counted it, and destroys its event,
+   once: event ids are the process's, so one destroyed twice may already name
+   another device's event, which the second destroy would take from it. Made
+   before what may fail, [leave d] then uncounts with nothing that allocates, so
+   no exception of its own keeps the count. *)
+let leave d =
+  let uncount () =
+    d.counted
+    && begin
+      d.counted <- false;
+      d.gpu.devices <- d.gpu.devices - 1;
+      if d.measures then d.gpu.measuring <- false;
+      let_go d;
+      true
+    end
+  in
+  fun () ->
+    if Amd.Lock.protect opening uncount && d.event <> 0 then
+      quietly (fun () -> kfd_destroy_event d.fd d.event)
 
 let eop_bytes = 0x1000
 
@@ -1264,29 +1302,23 @@ let take drm ctx =
       let* () = asked (fun () -> set_pstate drm ctx p) in
       Error (unheld p)
 
-(* [stable_power g ()] holds the state for the device of [g] that measures.
-   Only its open calls it, while no other device of the GPU is open in the
-   process ([admit]), so no context of the process holds the state yet. *)
+(* [stable_power g ()] holds the state for the device of [g] that measures. Only
+   its open calls it, while no other device of the GPU is open in the process
+   ([admit]), so no context of the process holds the state yet. The context is
+   freed as the device leaves ([let_go]), after a refusal too. A level the ask
+   set, as the level changed between the read and the ask, is then undone as far
+   as the context recorded the level it found. *)
 let stable_power g () =
   Amd.Lock.protect opening @@ fun () ->
-  match new_ctx g.drm with
+  match g.stable <- new_ctx g.drm with
   | exception Unix.Unix_error (e, _, _) -> Error (refused e)
-  | ctx -> (
-      match take g.drm ctx with
-      | Ok () ->
-          g.stable <- Some ctx;
-          Ok ()
-      | Error _ as e ->
-          (* A level the ask set, as the level changed between the read and
-             the ask, is undone as the context is freed, as far as the
-             context recorded the level it found. *)
-          quietly (fun () -> free_ctx g.drm ctx);
-          e)
+  | () -> take g.drm g.stable
 
 (* Each queue destroyed, and the memory of those destroyed given back. A queue
    the kernel driver kept may still run and raise the device's interrupt, so its
-   memory and the event stay. The kernel driver keeps nothing of a fault for
-   later opens. *)
+   memory and the event stay. An exception that ends the stop leaves the device
+   counted, as a queue may then still run. The kernel driver keeps nothing of a
+   fault for later opens. *)
 let stop d ~fault:_ =
   let gone, kept =
     List.partition
@@ -1301,7 +1333,7 @@ let stop d ~fault:_ =
   d.queues <- kept;
   if kept <> [] then `Unknown
   else begin
-    drop_event d;
+    leave d ();
     `Stopped
   end
 
@@ -1409,20 +1441,6 @@ let device_name i =
   if i < 0 then invalid_argf "Rig_amd_amdgpu.gpu: GPU %d is negative" i;
   if i = 0 then "AMD" else strf "AMD:%d" i
 
-(* Counts the device [g] opens, which [measures] or not, or is why it may
-   not: no other device of a GPU is open while one that measures is. Under
-   [opening]. *)
-let admit g ~measures =
-  if g.measuring then
-    Error "a device of the GPU that measures counters is open in the process"
-  else if measures && g.devices > 0 then
-    Error "measuring: another device of the GPU is open in the process"
-  else begin
-    g.devices <- g.devices + 1;
-    g.measuring <- measures;
-    Ok ()
-  end
-
 let open_ ?measure ~root ~word i =
   Amd.Lock.guarded "Rig_amd_amdgpu.gpu" @@ fun () ->
   let* gpus =
@@ -1434,49 +1452,48 @@ let open_ ?measure ~root ~word i =
     Error (strf "no GPU %d; the machine has %d AMD GPUs" i (Array.length gpus))
   else
     let* node = snd gpus.(i) in
-    let* fd, g, event =
-      Amd.Lock.protect opening (fun () ->
-          let* kfd = the_kfd ~dev:(Filename.concat root "dev") in
-          let fd = kfd.fd in
-          let* g = acquire kfd ~root ~gpus ~bus:(fst gpus.(i)) node in
-          match
-            check "reading KFD's exception events" (fun () -> read_fault g);
-            Atomic.get g.faulted
-          with
-          | exception Amd.Fault why -> Error why
-          | Some why ->
-              Error
-                (strf
-                   "GPU %d faulted in this process (%s); a new process opens it"
-                   i why)
-          | None -> (
-              let* () = admit g ~measures:(Option.is_some measure) in
-              match make_event fd g with
-              | event -> Ok (fd, g, event)
-              | exception Amd.Fault why ->
-                  leave g ~measures:(Option.is_some measure);
-                  Error why))
+    let* g =
+      Amd.Lock.protect opening @@ fun () ->
+      let* kfd = the_kfd ~dev:(Filename.concat root "dev") in
+      acquire kfd ~root ~gpus ~bus:(fst gpus.(i)) node
     in
     let d =
       {
-        fd;
+        fd = g.kfd.fd;
         gpu = g;
-        event;
+        event = 0;
         age = Atomic.make first_age;
-        event_held = true;
+        counted = false;
         queues = [];
         measures = Option.is_some measure;
       }
     in
+    let enter () =
+      Amd.Lock.protect opening @@ fun () ->
+      check "reading KFD's exception events" (fun () -> read_fault g);
+      match Atomic.get g.faulted with
+      | Some why ->
+          Error
+            (strf "GPU %d faulted in this process (%s); a new process opens it"
+               i why)
+      | None ->
+          let* () = admit d in
+          make_event d;
+          Ok ()
+    in
+    let leave = leave d in
     (* The event stays while a queue the path could not stop may still raise the
        interrupt. *)
-    let give_back () = if d.queues = [] then drop_event d in
+    let give_back () = if d.queues = [] then leave () in
     (* No [~trace] (the .mli's Tracing): after a fault KFD runs none of the
        process's queues again (kfd_int_process_v11.c, kfd_dqm_evict_pasid),
        the kernel never turns a thread trace off, and an eviction may move the
        trace's buffers and page directory while it writes (kfd_process.c,
        signal_eviction_fence; amdgpu_amdkfd_gpuvm.c). *)
-    match Amd.make ?measure ~word (path d ~gpus ~index:i) with
+    match
+      let* () = enter () in
+      Amd.make ?measure ~word (path d ~gpus ~index:i)
+    with
     | Ok _ as r -> r
     | Error _ as e ->
         give_back ();
@@ -1485,9 +1502,8 @@ let open_ ?measure ~root ~word i =
         give_back ();
         Error why
     | exception e ->
-        let bt = Printexc.get_raw_backtrace () in
         give_back ();
-        Printexc.raise_with_backtrace e bt
+        reraise e
 
 (* Packed once: Rig_amd has items the signature lacks, so each pack copies
    it. *)
