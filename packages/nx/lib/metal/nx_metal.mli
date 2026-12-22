@@ -840,9 +840,9 @@
 
     A Bluestein line's tables are its kernel, [8 m] bytes, its chirp, [8 n], and
     past 4096 points its FFT's roots, [m / 128] bytes and 8 KiB. The host makes
-    the kernel by an FFT of [m] points on one thread, in [40 m] bytes of its own
-    memory and in time that grows as [m log m]: on an M1 Max, about 1 s at [m]
-    of [2{^20}], 4.5 s at [2{^22}] and 20 s at [2{^24}]. A first call at a new
+    the kernel by an FFT of [m] points on one thread, in [32 m] bytes of its own
+    memory and in time that grows as [m log m]: on an M1 Max, about 0.2 s at [m]
+    of [2{^20}], 0.9 s at [2{^22}] and 3.8 s at [2{^24}]. A first call at a new
     [n] waits for it. Later ones do too where the tables together pass the 64
     MiB of constants a device keeps, as they do past [n] of about 2.7 million,
     or where other calls' constants have replaced them.

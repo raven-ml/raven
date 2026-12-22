@@ -11,32 +11,27 @@
     transform's root of order [l]. Every table is the forward transform's: an
     inverse transform conjugates its points around the forward one's arithmetic.
 
-    Each number is computed in double-double arithmetic, a value [hi + lo] of
-    two [float]s, from IEEE additions, fused multiply-adds and divisions alone,
-    so its bits are the same on every host: no libm function enters a table. A
-    root is the sine and cosine of its angle by their series, the angle taken
-    within an eighth of a turn by exact integer steps; the chirp's numbers are
-    products of two roots, and a kernel is an FFT of such numbers. A root is
-    within [2{^-98}] of its exact value, a chirp's number within [2{^-96}], and
-    a kernel's [m] numbers within [(1 + log₂ m) 2{^-95} ‖B‖₂] of theirs in norm,
-    [‖B‖₂] the norm of the exact ones, at most [2{^-89} ‖B‖₂] for every [m]
-    admitted. Each part is then rounded once to [float32]: the nearest [float32]
-    to [hi], or where [hi] lies halfway between two, the one on [lo]'s side, the
-    even one where [lo] is zero. A part that rounds below [2{^-126}], the least
-    normal [float32], rounds to zero, as the GPU reads it, and every zero is
-    stored as [+0]. So a root's or a chirp's stored part is the nearest
+    A root is the sine and cosine of its angle by their series in double-double
+    arithmetic, a value [hi + lo] of two [float]s, the angle taken within an
+    eighth of a turn by exact integer steps, and is within [2{^-98}] of its
+    exact value; the chirp's numbers are products of two roots, each within
+    [2{^-96}]. Each part is then rounded once to [float32]: the nearest
+    [float32] to [hi], or where [hi] lies halfway between two, the one on [lo]'s
+    side, the even one where [lo] is zero. So a stored part is the nearest
     [float32] to its exact value, unless that value lies within its bound of a
-    halfway point. A kernel's bound is on its error's norm, so each entry errs
-    by at most it: a part [x] of an entry, its real or its imaginary one, with
-    [|x| >= 2{^-64} ‖B‖₂] is the nearest [float32] to its exact value unless
-    that value lies within [2{^-89} ‖B‖₂] of a halfway point; a smaller part
-    lies within [2{^-89} ‖B‖₂ + 2{^-24} |x|] of its exact value, and may be ulps
-    from its nearest.
+    halfway point.
 
-    A table's bytes lie outside the OCaml heap. The chirp takes [32 n] bytes of
-    the heap while it is made, and a kernel [32 m] and a bit a number for the
-    FFT of [m] points that makes it, in place, in time that grows as [m log m].
-*)
+    A kernel is an FFT of such numbers in [float]: its [m] numbers are within
+    [(1 + log₂ m) 2{^-49} ‖B‖₂] of theirs in norm, [‖B‖₂] the norm of the exact
+    ones, at most [2{^-43} ‖B‖₂] for every [m] admitted, before each part is
+    rounded to its nearest [float32].
+
+    A part that rounds below [2{^-126}], the least normal [float32], rounds to
+    zero, as the GPU reads it, and every zero is stored as [+0].
+
+    A table's bytes lie outside the OCaml heap. A kernel takes [32 m] bytes of
+    the heap for the FFT of [m] points that makes it, in time that grows as
+    [m log m]. *)
 
 type bigbytes = Plan.bigbytes
 (** The type for a table's bytes. *)
@@ -97,11 +92,13 @@ type cdd = { re : dd; im : dd }
 val root : int -> int -> cdd
 (** [root l k] is [w_l{^k}] before rounding. *)
 
-val bluestein_dd : n:int -> m:int -> cdd array
-(** [bluestein_dd ~n ~m] is {!bluestein}'s forward kernel before rounding. *)
+val bluestein_floats : n:int -> m:int -> Float.Array.t
+(** [bluestein_floats ~n ~m] is {!bluestein}'s kernel before rounding, number
+    [k]'s parts at [2 k] and [2 k + 1]. *)
 
-val rader_dd : int -> cdd array
-(** [rader_dd n] is {!rader}'s forward kernel before rounding. *)
+val rader_floats : int -> Float.Array.t
+(** [rader_floats n] is {!rader}'s kernel before rounding, as
+    {!bluestein_floats}. *)
 
 val round : dd -> float
 (** [round x] is [x.hi +. x.lo] rounded once to [float32], as the tables round

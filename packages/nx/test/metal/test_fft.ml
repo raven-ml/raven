@@ -442,8 +442,8 @@ let direct m (js : (int * T.cdd) array) bins =
       (k, scale (pairwise terms 0 (Array.length terms)) (Float.of_int m)))
     bins
 
-(* The .mli's claim: a kernel within (1 + log₂ m) 2^-95 ‖B‖₂ in norm. *)
-let kernel_err m = (1. +. Float.log2 (Float.of_int m)) *. Float.ldexp 1. (-95)
+(* The .mli's claim: a kernel within (1 + log₂ m) 2^-49 ‖B‖₂ in norm. *)
+let kernel_err m = (1. +. Float.log2 (Float.of_int m)) *. Float.ldexp 1. (-49)
 
 (* The direct sum's error in a part of a bin: [terms] terms of modulus one, each
    the product of two roots within 2^-98 and the test's [cmul], so within 2^-96;
@@ -459,8 +459,8 @@ let ref_err ~terms m =
    each part of each bin within the claim and the sum's error, each rounded part
    the float32 that every value within that bound rounds to, and where [refs]
    holds every bin, the whole within the claim in norm. *)
-let check_kernel ~name ~terms ~m (got : T.cdd array) (bytes : T.bigbytes) refs =
-  equal ~msg:"numbers" int m (Array.length got);
+let check_kernel ~name ~terms ~m got (bytes : T.bigbytes) refs =
+  equal ~msg:"floats" int (2 * m) (Float.Array.length got);
   equal ~msg:"bytes" int m (entries bytes);
   let claim = kernel_err m *. sqrt (Float.of_int terms /. Float.of_int m) in
   let r = ref_err ~terms m in
@@ -468,7 +468,8 @@ let check_kernel ~name ~terms ~m (got : T.cdd array) (bytes : T.bigbytes) refs =
   let err = ref 0. in
   List.iter
     (fun (k, (w : T.cdd)) ->
-      let dr = dd_diff got.(k).re w.re and di = dd_diff got.(k).im w.im in
+      let part i = { T.hi = Float.Array.get got ((2 * k) + i); lo = 0. } in
+      let dr = dd_diff (part 0) w.re and di = dd_diff (part 1) w.im in
       err := !err +. (dr *. dr) +. (di *. di);
       let msg part = Printf.sprintf "%s: %s %d" name part k in
       at_most ~msg:(msg "re") float_exact ~than:bound (Float.abs dr);
@@ -526,7 +527,7 @@ let bcase =
 let check_bluestein bins c =
   let js = bluestein_terms ~n:c.n ~m:c.m in
   check_kernel ~name:"bluestein" ~terms:(Array.length js) ~m:c.m
-    (T.bluestein_dd ~n:c.n ~m:c.m)
+    (T.bluestein_floats ~n:c.n ~m:c.m)
     (T.bluestein ~n:c.n ~m:c.m)
     (direct c.m js (bins c.m))
 
@@ -591,7 +592,7 @@ let check_rader bins n =
   done;
   let gi = powmod g (m - 1) n in
   let js = Array.init m (fun s -> (s, T.root n (powmod gi s n))) in
-  check_kernel ~name:"rader" ~terms:m ~m (T.rader_dd n) kernel
+  check_kernel ~name:"rader" ~terms:m ~m (T.rader_floats n) kernel
     (direct m js (bins m))
 
 (* Refusals *)

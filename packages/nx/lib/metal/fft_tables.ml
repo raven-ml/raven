@@ -7,12 +7,7 @@ type bigbytes = Plan.bigbytes
 type dd = { hi : float; lo : float }
 type cdd = { re : dd; im : dd }
 
-(* Double-double arithmetic: a value hi + lo, |lo| <= ulp(hi) / 2.
-
-   Every product is an exact fma or a product bound once and used twice, never
-   one an addition could absorb: ocamlopt fuses [a +. b *. c] into one rounding
-   on arm64 and not on x86_64, and a table's bits must be the same on every
-   host. *)
+(* Double-double arithmetic: a value hi + lo, |lo| <= ulp(hi) / 2. *)
 
 (* Error. Take each double-double addition and division to err by at most 2^-104
    relative to its result, and each product by 2^-103.
@@ -25,17 +20,19 @@ type cdd = { re : dd; im : dd }
    2^-103 = 2^-101.2; the series stops below 2^-118. Each part errs by at most
    2^-99.3, a root by √2 2^-99.3 <= 2^-98.
 
-   A product of two roots (the chirp, the FFT's twiddles) errs by at most 2
-   2^-98 and its own arithmetic, about 2^-101: 2^-96.
+   A product of two roots (the chirp) errs by at most 2 2^-98 and its own
+   arithmetic, about 2^-101: 2^-96.
 
-   The FFT of m points, a level of radix p at a time: its twiddles, each within
-   2^-96 of a number of modulus 1, err by 2^-96 relative; its p-point DFT, of
-   entries from the same table, by √p 2^-96 in norm against the DFT's √p (radix
-   2 adds and subtracts alone), and its additions and products by about p
-   2^-102. A level of radix p thus errs by (1 + √p) 2^-96 + p 2^-102, and each
-   level is a scaled unitary map, so the levels' relative errors add: per bit of
-   m, at most 2^-95.2 (radix 3). With the operand's 2^-96 and the division by m,
-   a kernel errs by at most (1 + log₂ m) 2^-95 relative in norm. *)
+   A kernel's FFT computes in float64, u = 2^-53, from numbers and roots rounded
+   once to it, each within u / √2. A complex product errs by at most √5 u,
+   whether or not the compiler fuses it, so a twiddle, a product of two roots,
+   by (√2 + √5) u = 3.7 u, a point's product by one by 6 u, and by a root by 3
+   u. A pass of radix p is √p times a unitary map: relative to its result's
+   norm, the twiddles' products err by 6 u, its DFT's products by 3 √p u and its
+   p - 1 additions by (p - 1) √p u: 21.6 u at 5 and 29.9 u at 7, at most 10.7 u
+   a bit of m, and at 2, whose DFT multiplies by 1 and -1 alone, 7.5 u. With the
+   numbers' rounding and the division by m, a kernel errs by at most 16 (1 +
+   log₂ m) u = (1 + log₂ m) 2^-49 relative in norm. *)
 
 let dd x = { hi = x; lo = 0. }
 
@@ -165,108 +162,39 @@ let set32 (b : bigbytes) at v =
 
 let set_float32 b at f = set32 b at (Int32.to_int (Int32.bits_of_float f))
 
-(* [count] numbers [number i], rounded. A part that rounds to zero, exactly or
+(* Number [i] of [b] gets [w], rounded. A part that rounds to zero, exactly or
    below the least normal float32, is stored [+0]: its sign is the arithmetic's,
    no number's, and a kernel's zero signs follow its tables'. *)
-let table count number =
-  let b = bigbytes (8 * count) in
+let store b i w =
   let part x =
     let f = round x in
     if f = 0. then 0. else f
   in
+  set_float32 b (8 * i) (part w.re);
+  set_float32 b ((8 * i) + 4) (part w.im)
+
+let table count number =
+  let b = bigbytes (8 * count) in
   for i = 0 to count - 1 do
-    let w = number i in
-    set_float32 b (8 * i) (part w.re);
-    set_float32 b ((8 * i) + 4) (part w.im)
+    store b i (number i)
   done;
   b
 
-(* Vectors of complex double-doubles, four floats a number. *)
+(* The forward DFT of a 7-smooth length
 
-let vec n = Float.Array.make (4 * n) 0.
-
-let get v i =
-  let a = 4 * i in
-  {
-    re = { hi = Float.Array.get v a; lo = Float.Array.get v (a + 1) };
-    im = { hi = Float.Array.get v (a + 2); lo = Float.Array.get v (a + 3) };
-  }
-
-let set v i w =
-  let a = 4 * i in
-  Float.Array.set v a w.re.hi;
-  Float.Array.set v (a + 1) w.re.lo;
-  Float.Array.set v (a + 2) w.im.hi;
-  Float.Array.set v (a + 3) w.im.lo
-
-(* The forward DFT of a 7-smooth length, in place
-
-   On vectors, four floats a number from [4 i]. Each operation below reads its
-   operands and writes its result by index, so that no float is boxed whatever
-   the compiler inlines, and computes as the operations above do, in the same
-   order: the same bits. *)
+   On vectors of complex floats, the parts of number [i] at [2 i] and [2 i + 1].
+   The loops call no function on floats, which would box them. *)
 
 module V = Float.Array
 
-(* [d.(i)] gets [a.(j) + b.(k)], or [a.(j) - b.(k)] where [sub], as [add]. *)
-let dd_add d i a j b k ~sub =
-  let ah = V.unsafe_get a j and al = V.unsafe_get a (j + 1) in
-  let bh = V.unsafe_get b k and bl = V.unsafe_get b (k + 1) in
-  let bh = if sub then -.bh else bh and bl = if sub then -.bl else bl in
-  let s = ah +. bh in
-  let sb = s -. ah in
-  let sl = ah -. (s -. sb) +. (bh -. sb) in
-  let t = al +. bl in
-  let tb = t -. al in
-  let tl = al -. (t -. tb) +. (bl -. tb) in
-  let u = sl +. t in
-  let s2 = s +. u in
-  let l2 = u -. (s2 -. s) in
-  let u = l2 +. tl in
-  let h = s2 +. u in
-  V.unsafe_set d i h;
-  V.unsafe_set d (i + 1) (u -. (h -. s2))
+let set v i w =
+  V.set v (2 * i) w.re.hi;
+  V.set v ((2 * i) + 1) w.im.hi
 
-(* [d.(i)] gets [a.(j) b.(k)], as [mul]. *)
-let dd_mul d i a j b k =
-  let ah = V.unsafe_get a j and al = V.unsafe_get a (j + 1) in
-  let bh = V.unsafe_get b k and bl = V.unsafe_get b (k + 1) in
-  let p = ah *. bh in
-  let e = Float.fma ah bh (-.p) in
-  let u = Float.fma ah bl (Float.fma al bh e) in
-  let h = p +. u in
-  V.unsafe_set d i h;
-  V.unsafe_set d (i + 1) (u -. (h -. p))
-
-(* [d.(i)] gets [d.(i) / x], as [div]. *)
-let dd_div d i x =
-  let hi = V.unsafe_get d i and lo = V.unsafe_get d (i + 1) in
-  let q = hi /. x in
-  let r = Float.fma (-.q) x hi in
-  let u = (r +. lo) /. x in
-  let h = q +. u in
-  V.unsafe_set d i h;
-  V.unsafe_set d (i + 1) (u -. (h -. q))
-
-(* [d.(i)] gets the complex [a.(j) b.(k)], as [cmul], through the products'
-   eight floats [p], so [d] may be [a] or [b]. *)
-let vmul p d i a j b k =
-  dd_mul p 0 a j b k;
-  dd_mul p 2 a (j + 2) b (k + 2);
-  dd_mul p 4 a j b (k + 2);
-  dd_mul p 6 a (j + 2) b k;
-  dd_add d i p 0 p 2 ~sub:true;
-  dd_add d (i + 2) p 4 p 6 ~sub:false
-
-(* [d.(i)] gets the complex [a.(j) + b.(k)], or [-] where [sub]. *)
-let vadd d i a j b k ~sub =
-  dd_add d i a j b k ~sub;
-  dd_add d (i + 2) a (j + 2) b (k + 2) ~sub
-
-let vcopy d i a j =
-  for c = 0 to 3 do
-    V.unsafe_set d (i + c) (V.unsafe_get a (j + c))
-  done
+let vec_of numbers =
+  let v = V.create (2 * Array.length numbers) in
+  Array.iteri (set v) numbers;
+  v
 
 let least_factor n =
   if n mod 2 = 0 then 2
@@ -274,130 +202,65 @@ let least_factor n =
   else if n mod 5 = 0 then 5
   else 7
 
-(* [n]'s primes, least first, as [dft] takes them: [n = p_0 p_1 ⋯]. *)
-let primes n =
-  let rec go n acc =
-    if n = 1 then Array.of_list (List.rev acc)
-    else
-      let p = least_factor n in
-      go (n / p) (p :: acc)
-  in
-  go n []
-
-(* [roots2 l]'s tables as vectors, and the scratch of their products. *)
-type twiddles = { shift : int; lows : V.t; highs : V.t; prod : V.t }
-
-let twiddles l =
-  let t = roots2 l in
-  let of_array a =
-    let v = vec (Array.length a) in
-    Array.iteri (fun i w -> set v i w) a;
-    v
-  in
-  {
-    shift = t.bits;
-    lows = of_array t.low;
-    highs = of_array t.high;
-    prod = V.make 8 0.;
-  }
-
-(* [d.(i)] gets [w^k], as [at]. *)
-let twiddle t d i k =
-  vmul t.prod d i t.lows
-    (4 * (k land ((1 lsl t.shift) - 1)))
-    t.highs
-    (4 * (k lsr t.shift))
-
-(* Decimation in time by the least prime, as a recursion that takes the input [i
-   + j is] for its outputs from [o]: its leaves put input [j = s_0 + s_1 p_0 +
-   ⋯] at position [s_0 m_0 + s_1 m_1 + ⋯], [m_d = n / (p_0 ⋯ p_d)], each level
-   then combines in place. [order] makes that order by following each cycle of
-   it, a bit a number for those it has placed. *)
-let order x n ps =
-  let target j =
-    let j = ref j and at = ref 0 and m = ref n in
-    Array.iter
-      (fun p ->
-        m := !m / p;
-        at := !at + (!j mod p * !m);
-        j := !j / p)
-      ps;
-    !at
-  in
-  let placed = Bytes.make ((n + 7) / 8) '\000' in
-  let mark j =
-    let b = Char.code (Bytes.unsafe_get placed (j lsr 3)) in
-    Bytes.unsafe_set placed (j lsr 3)
-      (Char.unsafe_chr (b lor (1 lsl (j land 7))))
-  in
-  let is_placed j =
-    Char.code (Bytes.unsafe_get placed (j lsr 3)) land (1 lsl (j land 7)) <> 0
-  in
-  let carry = V.make 8 0. in
-  for j = 0 to n - 1 do
-    if not (is_placed j) then begin
-      mark j;
-      vcopy carry 0 x (4 * j);
-      let next = ref (target j) in
-      while !next <> j do
-        let k = !next in
-        vcopy carry 4 x (4 * k);
-        vcopy x (4 * k) carry 0;
-        vcopy carry 0 carry 4;
-        mark k;
-        next := target k
+(* A pass of Stockham's FFT of [x]'s [n] points into [y]. [x] holds the DFTs of
+   the [n / l] runs of [l] points of the operand [n / l] apart, the run from
+   point [j] at [j l]; [y] gets those of [p l] points, each the [p]-point DFTs
+   of [p] runs' bins times [w_n^(s k r)], [r = n / (p l)]. [low], [high] and
+   [shift] are {!roots2}'s of [n], and [roots] the [p] roots of [p]. *)
+let pass x y ~n ~l ~p ~low ~high ~shift ~roots =
+  let r = n / (p * l) and mask = (1 lsl shift) - 1 in
+  let terms = V.create (2 * p) in
+  for j = 0 to r - 1 do
+    for k = 0 to l - 1 do
+      for s = 0 to p - 1 do
+        let e = s * k * r in
+        let a = 2 * (e land mask) and b = 2 * (e lsr shift) in
+        let ar = V.unsafe_get low a and ai = V.unsafe_get low (a + 1) in
+        let br = V.unsafe_get high b and bi = V.unsafe_get high (b + 1) in
+        let wr = (ar *. br) -. (ai *. bi) and wi = (ar *. bi) +. (ai *. br) in
+        let i = 2 * (((j + (s * r)) * l) + k) in
+        let xr = V.unsafe_get x i and xi = V.unsafe_get x (i + 1) in
+        V.unsafe_set terms (2 * s) ((xr *. wr) -. (xi *. wi));
+        V.unsafe_set terms ((2 * s) + 1) ((xr *. wi) +. (xi *. wr))
       done;
-      vcopy x (4 * j) carry 0
-    end
-  done
-
-(* Level [d] of [dft] on the run of [n] from position [o]: its [p] parts, each
-   transformed, combined by [p]-point DFTs whose twiddles are [w^(s k stride)]
-   and whose entries are [w^(s q m stride)], [w] the root of order [nw]. *)
-let rec combine x o n ps d t nw stride sc =
-  if n > 1 then begin
-    let p = ps.(d) in
-    let m = n / p in
-    for s = 0 to p - 1 do
-      combine x (o + (s * m)) m ps (d + 1) t nw (stride * p) sc
-    done;
-    (* sc: the p terms from 0, a twiddle at 28, the sum at 32, an entry at
-       36. *)
-    let w = 28 and acc = 32 and e = 36 in
-    for k = 0 to m - 1 do
-      vcopy sc 0 x (4 * (o + k));
-      for s = 1 to p - 1 do
-        twiddle t sc w (s * k * stride mod nw);
-        vmul t.prod sc (4 * s) x (4 * (o + (s * m) + k)) sc w
-      done;
-      if p = 2 then begin
-        vadd x (4 * (o + k)) sc 0 sc 4 ~sub:false;
-        vadd x (4 * (o + k + m)) sc 0 sc 4 ~sub:true
-      end
-      else
-        for q = 0 to p - 1 do
-          vcopy sc acc sc 0;
-          for s = 1 to p - 1 do
-            twiddle t sc e (s * q * m * stride mod nw);
-            vmul t.prod sc e sc (4 * s) sc e;
-            vadd sc acc sc acc sc e ~sub:false
-          done;
-          vcopy x (4 * (o + k + (m * q))) sc acc
-        done
+      for q = 0 to p - 1 do
+        let re = ref 0. and im = ref 0. in
+        for s = 0 to p - 1 do
+          let e = 2 * (s * q mod p) in
+          let wr = V.unsafe_get roots e and wi = V.unsafe_get roots (e + 1) in
+          let tr = V.unsafe_get terms (2 * s) in
+          let ti = V.unsafe_get terms ((2 * s) + 1) in
+          re := !re +. ((tr *. wr) -. (ti *. wi));
+          im := !im +. ((tr *. wi) +. (ti *. wr))
+        done;
+        let i = 2 * ((((j * p) + q) * l) + k) in
+        V.unsafe_set y i !re;
+        V.unsafe_set y (i + 1) !im
+      done
     done
-  end
-
-(* [a]'s [n] points in place by their forward DFT divided by [n]. *)
-let fft_scaled a n =
-  let ps = primes n in
-  order a n ps;
-  combine a 0 n ps 0 (twiddles n) n 1 (V.make 40 0.);
-  let d = Float.of_int n in
-  for i = 0 to (2 * n) - 1 do
-    dd_div a (2 * i) d
   done
 
-let to_array v n = Array.init n (get v)
+(* The forward DFT of [a]'s [n] points divided by [n], a pass a prime of [n]
+   between [a] and a vector of its length. *)
+let fft_scaled a n =
+  let t = roots2 n in
+  let low = vec_of t.low and high = vec_of t.high in
+  let rec go x y l =
+    if l = n then x
+    else begin
+      let p = least_factor (n / l) in
+      let roots = vec_of (Array.init p (root p)) in
+      pass x y ~n ~l ~p ~low ~high ~shift:t.bits ~roots;
+      go y x (l * p)
+    end
+  in
+  let x = go a (V.create (2 * n)) 1 in
+  let d = Float.of_int n in
+  V.map_inplace (fun v -> v /. d) x;
+  x
+
+(* [v]'s number [i]. *)
+let get v i = { re = dd (V.get v (2 * i)); im = dd (V.get v ((2 * i) + 1)) }
 
 (* Checks *)
 
@@ -436,40 +299,34 @@ let global l =
   ( roots l ~start:0 ~step:1 ~count:nl,
     roots l ~start:0 ~step:nl ~count:((l + nl - 1) / nl) )
 
-(* c_j = w_2n^(j² mod 2n), j < n, into [v]: j² mod 2n grows by 2j + 1 a step, so
-   no product passes 64 bits. *)
-let chirp_into v n =
+(* [f j c_j] for each j < n in order, c_j = w_2n^(j² mod 2n): j² mod 2n grows by
+   2j + 1 a step, so no product passes 64 bits. *)
+let iter_chirp n f =
   let t = roots2 (2 * n) in
   let q = ref 0 in
   for j = 0 to n - 1 do
-    set v j (at t !q);
+    f j (at t !q);
     q := (!q + (2 * j) + 1) mod (2 * n)
   done
 
 let chirp n =
   if n < 1 || n > most / 8 then
     invalid_arg (Printf.sprintf "Fft_tables.chirp: %d points" n);
-  let v = vec n in
-  chirp_into v n;
-  table n (get v)
+  let b = bigbytes (8 * n) in
+  iter_chirp n (store b);
+  b
 
-let bluestein_vec ~n ~m =
+let bluestein_floats ~n ~m =
   if n < 1 || m < (2 * n) - 1 || m > most / 4 || not (smooth m) then
     invalid_arg (Printf.sprintf "Fft_tables.bluestein: %d points at %d" n m);
-  let t = roots2 (2 * n) in
-  let a = vec m in
-  let q = ref 0 in
-  for j = 0 to n - 1 do
-    let b = conj (at t !q) in
-    set a j b;
-    if j > 0 then set a (m - j) b;
-    q := (!q + (2 * j) + 1) mod (2 * n)
-  done;
-  fft_scaled a m;
-  a
+  let a = V.make (2 * m) 0. in
+  iter_chirp n (fun j c ->
+      let b = conj c in
+      set a j b;
+      if j > 0 then set a (m - j) b);
+  fft_scaled a m
 
-let bluestein ~n ~m = table m (get (bluestein_vec ~n ~m))
-let bluestein_dd ~n ~m = to_array (bluestein_vec ~n ~m) m
+let bluestein ~n ~m = table m (get (bluestein_floats ~n ~m))
 
 let rec powmod b e n =
   if e = 0 then 1 mod n
@@ -497,17 +354,16 @@ let check_rader n =
     invalid_arg (Printf.sprintf "Fft_tables.rader: %d" n)
 
 (* b_s = w_n^(g^-s mod n), s < m, and its transform divided by m. *)
-let rader_vec n g =
+let rader_from n g =
   let m = n - 1 in
   let gi = powmod g (m - 1) n in
-  let a = vec m in
+  let a = V.create (2 * m) in
   let p = ref 1 in
   for s = 0 to m - 1 do
     set a s (root n !p);
     p := !p * gi mod n
   done;
-  fft_scaled a m;
-  a
+  fft_scaled a m
 
 let rader n =
   check_rader n;
@@ -519,8 +375,8 @@ let rader n =
     set32 logs (4 * !p) s;
     p := !p * g mod n
   done;
-  (table m (get (rader_vec n g)), logs)
+  (table m (get (rader_from n g)), logs)
 
-let rader_dd n =
+let rader_floats n =
   check_rader n;
-  to_array (rader_vec n (primitive_root n)) (n - 1)
+  rader_from n (primitive_root n)

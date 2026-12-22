@@ -20,7 +20,13 @@
    (1, 4.17, 2.13, 5.63, 7.40, 3.97, 7.63 for 2, 3, 4, 5, 7, 8, 16): a pass
    costs at most 4.52 u per bit of n for every radix, a twiddle from one table
    rounded once 3 u, from two tables 6 u, and [factors] takes q <= ⌈log₂ n / 8⌉
-   steps, so e(n) <= 5.35 log₂ n for a 7-smooth n. *)
+   steps, so e(n) <= 5.35 log₂ n for a 7-smooth n.
+
+   That derivation charges a product by the kernel B 3 u of B's bound, K √n / m
+   for Bluestein's with K <= 8.5, and the product takes 2.95 u. The 0.4 u √n / m
+   left hold B's own error, (1 + log₂ m) 2^-49 ‖B‖₂ ({!Fft_tables}): at most 0.2
+   u √n / m for every m < 2^34, those of the lines admitted. Rader's, of m <=
+   4096, takes 10^-4 of its 0.05 u √n / m. *)
 
 (* Steps *)
 
