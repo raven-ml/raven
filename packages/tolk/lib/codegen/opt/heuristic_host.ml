@@ -261,12 +261,12 @@ let conversion_lanes ?upcast ?unroll k =
   in
   (* A float sum of products on a renderer that computes on vectors computes its
      product one run of its widest output axis at a time, for each unrolled lane
-     (D141's sums by runs), through elementwise operations and views of them
-     that read distinct lanes in a run: a conversion that differs along that
-     axis with all its lanes computes a run's lanes, and one that a broadcast
-     repeats along it computes its own lanes whole. Of widest axes of one width
-     the run takes one, so a conversion is counted by runs only where it differs
-     along each. *)
+     ([Unrolled.reduce]), through elementwise operations and views of them that
+     read distinct lanes in a run: a conversion that differs along that axis
+     with all its lanes computes a run's lanes, and one that a broadcast repeats
+     along it computes its own lanes whole. Of widest axes of one width the run
+     takes one, so a conversion is counted by runs only where it differs along
+     each. *)
   let reduced r =
     List.exists (fun red -> List.memq r (List.tl (src red))) (K.reduceops k)
   in
@@ -362,7 +362,8 @@ let within_file ?upcast ?unroll k =
    count is no register count: it overstates where the compiler shortens what is
    live, as a map of 3905 operations counts 258 where ptxas allocates 28, and
    understates a transcendental, one operation before it is decomposed. The
-   bound is a threshold measured against ptxas's spills (D503).
+   bound is a threshold measured against ptxas's spills to local memory, which
+   make a kernel run many times slower.
 
    Counted serially ([Serial]), a value no reduce reads takes its registers in
    one lane: the compiler runs what a contraction stores through, a map of each
@@ -867,10 +868,10 @@ let upcast_contiguous ~packed k =
                  alone: on fudge a bfloat16 product of 5, 7, 17 and 57 rows by
                  [5120; 2880] ran 2.5, 3.5, 2.9 and 1.45 times as fast, of 12
                  rows, which 4 divides, 1.19 times, and AION's CPU embed and
-                 generate 1.24 and 1.20 times (D188). Rows half a tile or fewer
-                 take one pass already, which a pad would only add work to: 3
-                 rows padded to 8 ran 1.1 times slower (untimed). The padded
-                 rows are computed and never stored. *)
+                 generate 1.24 and 1.20 times. Rows half a tile or fewer take
+                 one pass already, which a pad would only add work to: 3 rows
+                 padded to 8 ran 1.1 times slower (untimed). The padded rows are
+                 computed and never stored. *)
               (if runs = [] then
                  match
                    List.find_opt

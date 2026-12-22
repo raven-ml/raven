@@ -1453,7 +1453,7 @@ let apply_opts ?beam ~hand_coded ast ren =
              yet *)
           (* A kernel staging to shared memory keeps its layout; a stage
              in registers is each thread's own at any split, its ranges kept
-             serial (D340). *)
+             serial, as threads run in no order with the code around them. *)
           let workgroup_stage u =
             match (op u, arg u) with
             | Op.Stage, Stage o -> o.addrspace = Dtype.Local

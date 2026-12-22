@@ -28,7 +28,7 @@ let sm89_l2 = 64 * 1024 * 1024
    on every compute capability ("Maximum number of 32-bit registers per thread",
    the CUDA guide's technical specifications), and past it ptxas spills.
    Measured on sm_89, every kernel ptxas compiled without spilling counted at
-   most 261, every spilling one 416 or more (D503). *)
+   most 261, every spilling one 416 or more. *)
 let thread_registers = 255
 
 let capability (target : Helpers.Target.t) =

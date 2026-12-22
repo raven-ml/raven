@@ -2772,7 +2772,9 @@ and node_bounds u =
    least. Where an integer one is [holds], [a] lies on that side of [b], and so
    does a [t] that is [a] plus a constant, each the same value plus its own
    constant without wrapping: a remainder that takes two quotients, selected by
-   one comparison, keeps the remainder's bounds (D562). *)
+   one comparison, keeps the remainder's bounds. An index known not to fall
+   below 0 stays in signed arithmetic, where another costs a cast at each
+   use. *)
 and selected c holds (lo, hi) t =
   match (c.op, c.src) with
   | Op.Cmplt, [ a; b ] when Dtype.is_float a.dtype ->

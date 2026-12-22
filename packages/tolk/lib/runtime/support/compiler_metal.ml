@@ -28,6 +28,11 @@ let metal_version () =
   | m when m >= 13 -> "metal3.0"
   | _ -> "macos-metal2.0"
 
+(* No option rounds toward zero. A cast of an integer to a float then rounds to
+   nearest, as the source needs: the Metal Shading Language Specification 4.1
+   lets a conversion truncate (8.6), but a cast is a [static_cast], which rounds
+   to nearest (2.23), and truncating is opt-in, between floats alone, by
+   [-fmetal-rtz-fp-conversion] (1.6.3). *)
 let options () =
   Printf.sprintf "-fno-fast-math -std=%s --driver-mode=metal -x metal"
     (metal_version ())

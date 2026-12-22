@@ -290,7 +290,7 @@ a source (`uop/upat.py` `_get_clause`).
   `:`); `helpers.py` `canonicalize_device_name` and `canonicalize_device`
   (the kind upper-cased and a `:0` dropped, read by `uop/ops.py`
   `empty_like` and `clone`) and `is_disk_device` (`DISK` or `NVME`).
-- **tolk:** `Device.renderers`, `Device.renderer`; `Helpers.is_disk_device`.
+- **tolk:** `Device.renderers_of`, `Device.renderer`; `Helpers.is_disk_device`.
 - **Differs:** the caller gives a target, whose device is a kind and whose
   `arch` is the device's; tolk picks the renderer and compiler from the
   target and never parses or rewrites the name, but for one exception: a
@@ -477,14 +477,14 @@ now follows.
 
 ## D13. Folding reads and writes committed constants at their width
 
-- **tinygrad:** `uop/symbolic.py` (`fold_const_alu`), which writes a
-  folded integer result at its type's width; `symbolic_simple` (the collapse
-  of committed const conversions); `uop/ops.py` (`_min_max`), which bounds an
-  operand by its written value; `uop/weak.py` (`uncast_const`), which leaves
-  the literal bare. tinygrad's own `TestModularWraparound` expects the
-  wrapped results and is marked `xfail_broken_const_wraparound`: its cases
-  fold to them at this commit, but for the signed one of `test_div`, whose
-  `//` floors where the test truncates.
+- **tinygrad:** `uop/symbolic.py` (`fold_const_alu`), which writes a folded
+  integer result at its type's width; `symbolic_simple` (the collapse of
+  committed const conversions); `uop/ops.py` (`_min_max`), which bounds an
+  operand by its written value; `uop/weak.py` (`uncast_const`), which leaves the
+  literal bare. `TestModularWraparound` of `test/null/test_uop_graph.py` expects
+  the wrapped results and is marked `xfail_broken_const_wraparound`: its cases
+  fold to them at this commit, but for the signed one of `test_div`, whose `//`
+  floors where the test truncates.
 - **tolk:** `Shape.fold_const_alu`; `Ops.at_width` and `Ops.operand_bounds`;
   `Shape.uncast_const`.
 - **Differs:** a fold reads a cast of a literal to a type of known width wrapped
@@ -901,7 +901,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 
 - **tinygrad:** `dtype.py` (`DType.const` makes every NaN `math.nan`),
   `dtype.py` (`ConstFloat` compares every NaN equal to every other),
-  `dtype.py` (`float_to_fp8` stores every E5M2 NaN as `S.11111.11`, and
+  `dtype.py` (`float_to_fp8` stores every E5M2 NaN as S.11111.11, and
   `fp8_to_float` reads every 8-bit NaN code as a NaN of no payload, positive
   but in E5M2), and `uop/symbolic.py` (`fold_bitcast` converts the constant
   with `truncate` before reading its bits).
@@ -1533,7 +1533,7 @@ renderer.
   `Indexing.moves_with_loop`, `Rangeify.is_kernel` and `Rangeify.pm_split_kernels`
   (which keeps a loop of a call, and a view that moves with its range, or a run
   of storage, D350); `Schedule.scheduled` (`argument` and the kept end);
-  `Spec.loop`, `Spec.loop_bound` and `Spec.kernel_graph`.
+  `Ops.is_loop_range`, `Spec.loop_bound` and `Spec.kernel_graph`.
 - **Differs:** an end of a precompiled call over loop ranges
   (`Axis_type.Loop`), `AFTER(buf, END(CALL(fn, args), r))`, is an effect of
   the kernel graph and no kernel.
@@ -3971,7 +3971,7 @@ values.
   `runtime/ops_cuda.py` `CUDADevice.function`.
 - **tolk:** `Compile.compile_linear`; `Tolk_engine.link`, `Tolk_engine.run`
   and `Tolk_engine.time`; `test/gen/engine/jit.py`, which stops tinygrad's
-  `compile_linear` before `hcq_compile`.
+  `compile_linear` before it builds queues.
 - **Differs:** `compile_linear` ends once the kernels are compiled: it batches
   no call, encodes no queue, makes no host program, splits no call into lanes
   and stages no copy. `Tolk_engine.link` turns the compiled calls into a
@@ -5190,10 +5190,10 @@ its rule, its reason and its pins.
 - **tolk:** `Tolk_engine.target`, whose host arch on this machine under Windows
   names the system after its machine (`x86_64-windows,x86-64-v3,tune=native`,
   `arm64-windows,generic,tune=native`); `Compiler_cpu.clang` and
-  `Cpu_arch.win64`; `Cstyle.clang`, whose language under `x86_64-windows`
-  names a 64-bit integer `long long`, writes its literals with `ll`, and
-  declares the kernel `sysv_abi`; `Compiled_text.with_entry`, which declares the
-  entry `sysv_abi` there.
+  `Cpu_arch.win64`; `Cstyle.clang`, whose language under `x86_64-windows` names
+  a 64-bit integer `long long`, writes its literals with `ll`, and declares the
+  kernel System V's; `Compiled_text.with_entry`, which declares the entry so
+  there.
 - **Differs:** a host target names Windows after its machine. Under
   `x86_64-windows` the object is compiled for `x86_64-w64-windows-gnu-elf`
   with `-mno-stack-arg-probe` and `-mno-red-zone`, so that it calls every
@@ -6488,16 +6488,16 @@ union, as fast on CUDA, on the host and in compile time.
 
 ## D250. Two stores of one value into one storage are two states
 
-- **tinygrad:** `codegen/prepare.py` `earliest_rewrites` (removes two
-  STOREs that store the same thing to the same place, for
+- **tinygrad:** `codegen/prepare.py` `earliest_rewrites` (removes two STOREs
+  that store the same thing to the same place, for `test/null/test_schedule.py`
   `TestSchedule.test_dedup_assign`), which rewrites `a1.after(a1.store(v))`,
   where `a1` is `buf.after(buf.store(v))`, to `a1`: the program's second state
-  becomes its first. A loop of a call that writes the second state and reads
-  the first then takes one state at both arguments, and its schedule passes
-  the call the storage at both, so the loop would read what each trip left
-  (tinygrad renders no loop of a call, and runs none). Without the rule, the loop runs after the second
-  store and before the overwrite of the first, a cycle, which tinygrad
-  refuses (`codegen/__init__.py` `create_schedule`).
+  becomes its first. A loop of a call that writes the second state and reads the
+  first then takes one state at both arguments, and its schedule passes the call
+  the storage at both, so the loop would read what each trip left (tinygrad
+  renders no loop of a call, and runs none). Without the rule, the loop runs
+  after the second store and before the overwrite of the first, a cycle, which
+  tinygrad refuses (`codegen/__init__.py` `create_schedule`).
 - **tolk:** `Prepare.earliest_rewrites`, which has no such rule.
 - **Differs:** a store of the value the store before it stored into its
   storage runs, and the state it makes is a state of its own, after the one
@@ -6543,11 +6543,11 @@ union, as fast on CUDA, on the host and in compile time.
 ## D210. A GPU merges bfloat16 accesses as float16's
 
 - **tinygrad:** `codegen/late/coalesce.py` `memory_coalescing` (a GPU merges
-  adjacent accesses of `float`, `half`, `int`, `uint` and the 8-bit floats
-  into vectors of 4 and 2, and leaves `bfloat16` scalar); `renderer/cstyle.py`
+  adjacent accesses of `float`, `half`, `int`, `uint` and the 8-bit floats into
+  vectors of 4 and 2, and leaves `bfloat16` scalar); `renderer/cstyle.py`
   `CUDARenderer.render_kernel` (its 2-lane `bfloat16` vector, never merged
-  there, has no constructor: it renders `make_nv_bfloat162`, which
-  `cuda_bf16.h` names `make_bfloat162`).
+  there, has no constructor: it renders `make_nv_bfloat162(…)`, which
+  `cuda_bf16.h` names `make_bfloat162(…)`).
 - **tolk:** `Coalesce.memory_coalescing`; `Cstyle.cuda_kernel`.
 - **Differs:** on a renderer other than the CPU device's, adjacent `bfloat16`
   accesses merge into vectors of 4 and 2 as `float16`'s do, and the CUDA
@@ -6915,10 +6915,10 @@ against 2.77).
 
 ## D262. A tensor core's operands are staged through shared memory
 
-- **tinygrad:** none: no pass stages an operand. Its `OptOps.LDS`, one opt a
-  buffer, was reverted (#9669, #9691), and its hand-written kernels stage by a
-  scheduler `STAGE`, which skips the heuristic. `uop/spec.py`
-  (`spec_shared`: an AFTER of a scalar or a computed value only).
+- **tinygrad:** none: no pass stages an operand. Its opt LDS, one a buffer, was
+  reverted (#9669, #9691), and its hand-written kernels stage by a scheduler
+  `STAGE`, which skips the heuristic. `uop/spec.py` (`spec_shared`: an AFTER of
+  a scalar or a computed value only).
 - **tolk:** `Stage.operands`, which `Codegen.full_rewrite_to_sink` runs after
   the opts, a search's candidates' included (D489); `Stage.depth`,
   `Stage.layout`, `Stage.tile` and `Stage.steps`;
@@ -7115,8 +7115,8 @@ against 2.77).
 
 - **tinygrad:** `renderer/cstyle.py` (`CUDARenderer.barrier`,
   `__syncthreads()`), `base_rewrite` (a store is an assignment).
-- **tolk:** `Cstyle.cuda` (`async_bytes`, `async_rewrite`, `cuda_async_lang`,
-  `cp_async`); `Renderer.t.async_copy`, from sm_80.
+- **tolk:** `Cuda_plan.async_bytes`; `Cstyle.cuda` (`async_rewrite`,
+  `cuda_async_lang`, `cp_async`); `Renderer.t.async_copy`, from sm_80.
 - **Differs:** a store into shared memory of a 16-byte load from global
   memory prints as `cp.async.cg.shared.global`, a gated load with
   `ignore-src` where its gate fails, which copies zeros, and every barrier
@@ -7142,7 +7142,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
 
 - **tinygrad:** `codegen/opt/postrange.py` `upcastable_dims` and
   `apply_opt`, which upcast an axis that a call's argument reads, of a body
-  or of code in the target's language (a `NATIVE` with `fmt`);
+  or of code in the target's language (an `Ops.NATIVE` that is a format);
   `codegen/opt/heuristic.py` `hand_coded_optimizations`, whose
   matrix-vector layout upcasts output axes; `test/runtime/test_call.py`
   (`test_call_loop_mini_opts`, `test_call_loop_split`, expected failures).
@@ -7225,7 +7225,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
 - **tinygrad:** `codegen/opt/postrange.py` `convert_weak_to_global`, which
   makes global every output range that each `STAGE` reads, and
   `Scheduler.apply_opt`, which splits any axis into threads and takes a
-  tensor core in a kernel with a `CALL`; `codegen/opt/heuristic.py`
+  tensor core in a kernel with an `Ops.CALL`; `codegen/opt/heuristic.py`
   `hand_coded_optimizations`, which ranks such axes for threads;
   `codegen/gpudims.py` `group_gpudims`, which masks only a global store, to
   the threads whose local indices it misses are 0.
@@ -8258,7 +8258,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   local threads from the top, `(16, AxisType.LOCAL, True)`);
   `codegen/opt/postrange.py` (`shift_to`, whose split from the top makes the
   new range the axis's outer part); `codegen/gpudims.py` `group_gpudims` (the
-  workgroup's thread ranges in the order they were made, the first `lidx0`).
+  workgroup's thread ranges in the order they were made, the first index 0).
 - **tolk:** `Heuristic.group` and `Heuristic.group_threads`.
 - **Differs:** the group's 16 threads take consecutive indices of the axis
   they split, its inner end, and of the first three reduce axes, one that a
@@ -8492,7 +8492,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   of the kernel graph); `sched_batches` (`codegen/hcq2.py`) only batches
   consecutive calls of a device into a queue program, D146's form.
 - **tolk:** `Launches.group`, after the schedule cache and
-  `pm_copy_from_store`, over the finished schedule; `Shape.launch`,
+  `Schedule.pm_copy_from_store`, over the finished schedule; `Shape.launch`,
   `Shape.launch_members` and `Shape.is_launch`; `Codegen.launch_kernel`,
   `Launcher.member`, `Launcher.program`; `Cstyle.outlined`,
   `Cstyle.program`'s qualifiers and the CUDA renderer's choices read from a
@@ -8826,7 +8826,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
 ## D419. Metal hides a bfloat16 product's operands from its compiler
 
 - **tinygrad:** `renderer/cstyle.py` `MetalRenderer.render_kernel`: each
-  product's matrices are of its own input type, `simdgroup_bfloat8x8` for a
+  product's matrices are of its own input type, simdgroup_bfloat8x8 for a
   bfloat16 product, in a helper the compiler may inline.
 - **tolk:** `Cstyle.metal_wmma`.
 - **Differs:** a product of bfloat16 matrices into float32 converts each
@@ -9016,21 +9016,10 @@ read or run after; D473 keeps this entry's reason and pins.
   gfx1201, gfx942 and gfx950; the `.tolk` files
   that name D430.
 
-## D431. Note: a cast of an integer to a float on Metal rounds to nearest
+## D431. Withdrawn
 
-- **tinygrad:** `renderer/cstyle.py` `MetalRenderer` writes a cast of an
-  integer to a float as `(float)(x)`, `(half)(x)` or `(bfloat)(x)`.
-- **tolk:** `Cstyle.metal` writes it the same way, and
-  `Compiler_metal.compiler` passes no rounding option.
-- **Differs:** nothing. This entry records why tolk needs no rounding of its
-  own there.
-- **Reason:** none needed. The Metal Shading Language Specification 4.1
-  allows a conversion to a float to round toward zero (Section 8.6), but a
-  cast in the source is a `static_cast`, which Section 2.23 rounds to nearest;
-  Section 1.6.3 makes rounding toward zero opt-in, by
-  `-fmetal-rtz-fp-conversion`, for float-to-float conversions only.
-- **Pinned by:** `Rune.jit on a GPU › integers › an integer cast to a float
-  gives eager's bits`, run on Metal, which holds the ties of every exponent.
+It recorded no difference: a cast of an integer to a float on Metal rounds to
+nearest, as `Compiler_metal.options` says.
 
 ## D432. Withdrawn
 
@@ -9559,10 +9548,9 @@ D466.
   and its kernels, a kernel already on an earlier state of the storage being
   no write of a later one.
 - **tolk:** `Prepare.sequence`, run in `Prepare.prepare_rangeify` after the
-  calls are inlined and in `Schedule.create_linear` before the views of
-  storage become parameters; `Prepare.pm_inline_calls`, which has no
-  `resolve_returned_after` rule; `Schedule.view_of`; `Schedule.relation`;
-  `Ops.after` and `Ops.sink`.
+  calls are inlined and in `Schedule.create_linear` before the views of storage
+  become parameters; `Prepare.pm_inline_calls`, which leaves that rule out;
+  `Schedule.view_of`; `Schedule.relation`; `Ops.after` and `Ops.sink`.
 - **Differs:** a graph's stores, calls and loops of calls are its effects,
   each run once, ordered by the states they name alone: an effect runs after
   the state of each `After` listing it whose storage it writes, and after the
@@ -9774,8 +9762,8 @@ D466.
   storage of its own (`UOp.alloc`); `codegen/prepare.py`
   (`forward_call_outputs`, which makes an output the storage of a `STAGE` stored
   into it, and of no other value). tinygrad's own outputs never meet this, since
-  `Tensor.export` makes every reader of a realized tensor read its
-  storage; an assign of a value another reader stores apart copies it:
+  `Tensor.export` of `tensor.py` makes every reader of a realized tensor read
+  its storage; an assign of a value another reader stores apart copies it:
   `out.assign(c)` of a contraction `c` realized with `c.sum()` is 4 kernels, `c`
   realized with its sum 3.
 - **tolk:** `Rangeify.store_copied`, through `Rangeify.copied_stage` and
@@ -10093,12 +10081,13 @@ D466.
 
 ## D485. Kernels whose sources differ in their names and comments alone take one binary
 
-- **tinygrad:** `renderer/cstyle.py` (`CStyleLanguage._render`, which names
-  the kernel's function after the sink's `function_name` and each parameter
-  after its shape, `data0_4096`, and `base_rewrite`'s `SPECIAL` rule, which
-  writes a hardware index's size in a comment, `/* 64 */`); `renderer/__init__.py` (`Compiler.compile_cached`, a binary kept
-  under its source); `runtime/ops_cuda.py` and `engine/realize.py`
-  (`get_runtime`), which find the kernel in its binary by `function_name`.
+- **tinygrad:** `renderer/cstyle.py` (`CStyleLanguage._render`, which names the
+  kernel's function after the sink's `function_name` and each parameter after
+  its slot and shape, `data<slot>_<shape>`, and `base_rewrite`'s `SPECIAL` rule,
+  which writes a hardware index's size in a comment, `/* 64 */`);
+  `renderer/__init__.py` (`Compiler.compile_cached`, a binary kept under its
+  source); `runtime/ops_cuda.py` and `engine/realize.py` (`get_runtime`), which
+  find the kernel in its binary by `function_name`.
 - **tolk:** `Compiled_text.v`, `Compiled_text.trades` and
   `Compiled_text.without_display`, `Codegen.symbol`,
   `Cstyle.param_name`; `Tolk_engine.launch`, which runs
@@ -10139,7 +10128,7 @@ D466.
   k.rngs.index(x[0]))`); `codegen/opt/postrange.py`
   (`shift_to`, a new range numbered after every existing one);
   `codegen/gpudims.py` `group_gpudims` (local ranges sorted by number, the
-  first `lidx0`).
+  first index 0).
 - **tolk:** `Heuristic.locals`.
 - **Differs:** the splits that `locals`
   ranks are applied from the innermost axis out, so the split of the latest
@@ -10232,9 +10221,10 @@ D466.
 
 - **tinygrad:** `codegen/opt/search.py` `_try_compile` (compiles
   `get_optimized_ast`'s kernel through `to_program`, whose
-  `full_rewrite_to_sink` runs with `optimize=False`, which skips only the
-  passes before `apply_opts` and `apply_opts` itself) and `_time_program`
-  (`get_test_global_size` on every program's global size).
+  `full_rewrite_to_sink`, of `codegen/__init__.py`, runs with `optimize=False`,
+  which skips only `codegen/opt/postrange.py`'s `apply_opts` and the passes
+  before it) and `_time_program` (`get_test_global_size` on every program's
+  global size).
 - **tolk:** `Search.try_compile` (`Codegen.linearize ~optimize:true`);
   `Codegen.blocked_sums`, where a kernel that is `optimized` skips the
   simplification before the opts and `Postrange.apply_opts`; `Search.test_size`.
@@ -10416,7 +10406,8 @@ D466.
   core only for one reduce axis at `TC_OPT` 0; on the path without a core,
   a last reduce of at most 32 values unrolled whole and the loop around it
   kept).
-- **tolk:** `Heuristic.tensor_cores` (`partial_trip`, `unroll_whole`).
+- **tolk:** `Heuristic.tensor_cores` (`partial_trip`),
+  `Heuristic_host.unroll_whole`.
 - **Differs:** an unstaged core whose operand is decoded and whose sum runs
   another reduce axis beside its `K`, as a Q8_0 matrix's blocks, unrolls
   `K` whole where it holds at most 32 values, as a last unrollable axis.
@@ -10525,10 +10516,10 @@ D466.
 ## D497. A product in registers whose operands lie along its sum is staged through shared memory
 
 - **tinygrad:** none: no pass stages an operand (D262), and
-  `codegen/opt/heuristic.py` `hand_coded_optimizations` upcasts a
-  contraction's output axes by 3 or 4 and unrolls its reduce, each thread
-  reading its operands from global memory. Its hand-written kernels stage
-  through local memory by a scheduler `STAGE` (`extra/gemm/amd_uop_matmul.py`
+  `codegen/opt/heuristic.py` `hand_coded_optimizations` upcasts a contraction's
+  output axes by 3 or 4 and unrolls its reduce, each thread reading its operands
+  from global memory. Its hand-written kernels stage through local memory by an
+  `Ops.STAGE` of the scheduler (`extra/gemm/amd_uop_matmul.py`
   `hand_spec_kernel3`: 128 by 128 by 8, 4 by 4 outputs twice a thread, `A`
   transposed on its store into local memory).
 - **tolk:** `Heuristic.staged_product`, `Heuristic.general`;
@@ -10537,7 +10528,7 @@ D466.
   `Stage.before`, `Stage.deepen`, `Stage.nest` and `Stage.trip_steps`,
   beside D262's `Stage.operands`;
   `Coalesce.memory_coalescing` (an index ordered after effects);
-  `Cstyle.async_bytes` and `Cstyle.cp_async`.
+  `Cuda_plan.async_bytes` and `Cstyle.cp_async`.
 - **Differs:**
   - **The tile.** On a renderer that copies asynchronously, two stages
     fitting, a contraction that D212 blocks, blocked or short of the units,
@@ -10877,8 +10868,8 @@ D466.
 ## D504. A kernel in a data type its target lacks is refused before compiling
 
 - **tinygrad:** `codegen/compile.py` `_get_call_to_compile` (a kernel compiles
-  for its device's renderer whatever its data types; `METAL` writes a float64
-  as `double`, which Metal's compiler rejects).
+  for its device's renderer whatever its data types; Metal's writes a float64 as
+  double, which Metal's compiler rejects).
 - **tolk:** `Compile.get_call_to_compile`'s `computable`.
 - **Differs:** a kernel with a node of a data type outside its renderer's
   `Decomp_dtype.computes`, in a launch's members too, raises
@@ -11182,7 +11173,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `codegen/rangeify.py` `count_uses`, which drops the removable
   stage of a value of no axes, so each kernel that reads it computes it.
-- **tolk:** `Fusion.store_shared`, through `Fusion.computed_again`, of the
+- **tolk:** `Fusion.store_shared`, through `Fusion.stored_once`, of the
   stages `Rangeify.insert_stages` places on each device.
 - **Differs:** a value of no range that holds a reduction, of any type and
   size, is staged in one element on each device where two kernels or more
@@ -11383,12 +11374,11 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D517. A fold of a value ordered after effects keeps them
 
-- **tinygrad:** `uop/symbolic.py` `symbolic_simple`, which has no rule
-  lifting an `AFTER` out of an operation's sources;
-  `test/runtime/test_effect.py::TestEffectRetention`
-  `test_fold_keeps_each_operand_effect_once` and
-  `test_fold_keeps_effect_on_unloaded_value`, both marked `expectedFailure`
-  ("a fold of a value drops the effects it reached").
+- **tinygrad:** `uop/symbolic.py` `symbolic_simple`, which has no rule lifting
+  an `AFTER` out of an operation's sources; `test/runtime/test_effect.py`
+  `TestEffectRetention`, `test_fold_keeps_each_operand_effect_once` and
+  `test_fold_keeps_effect_on_unloaded_value`, both marked `expectedFailure` ("a
+  fold of a value drops the effects it reached").
 - **tolk:** `Shape.lift_value_after`, the first rule of
   `Shape.symbolic_simple`.
 - **Differs:** a scalar computed from values ordered after effects is
@@ -11508,7 +11498,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 ## D524. A table of constants stays in the kernel that reads it
 
 - **tinygrad:** `codegen/rangeify.py` `add_arg`, which passes a kernel each
-  `BINARY` it reads as an argument, as it passes storage.
+  `Ops.BINARY` it reads as an argument, as it passes storage.
 - **tolk:** `Rangeify.add_argument`.
 - **Differs:** an `Op.Binary` stays in the kernel's body, and its renderer
   writes the bytes into the source.
@@ -11825,8 +11815,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D548. A loop that tests as it ends keeps its `Backedge` until it is a list
 
-- **tinygrad:** `renderer/x86.py` `isel_matcher`, whose rule of a `BACKEDGE`
-  replaces it by its jump.
+- **tinygrad:** `codegen/late/linearizer.py` `linearize` and
+  `add_control_flow`, which place a loop's body by the `Ops.BACKEDGE` that ends
+  it. `renderer/x86.py` has no rule for one.
 - **tolk:** `X86.renderer`, `Arm64.renderer` and `Riscv64.renderer`;
   `Lines.before_allocation`.
 - **Differs:** selection replaces the condition of a `Backedge` by the jump, and
@@ -11838,7 +11829,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D549. A table of constants follows a kernel's code
 
-- **tinygrad:** `renderer/x86.py`, which has no rule for a `BINARY`.
+- **tinygrad:** `renderer/x86.py`, which has no rule for an `Ops.BINARY`.
 - **tolk:** `Lines.listing`.
 - **Differs:** the bytes of a table stand after the function's return, under a
   label of their own, and the kernel takes their address from its own.
@@ -11953,19 +11944,18 @@ follows it, a shrink of several axes included, which neither proves per axis.
   its nodes computes something else where one is wrong, with no error.
 - **Pinned by:** the X86 suite, every test.
 
-## D561. A kernel calls a function at an address
+## D561. Instructions call a function at an address
 
-- **tinygrad:** `uop/ops.py` `NativeInfo`, whose code is a symbol or a format
-  string.
-- **tolk:** `Ops.Address`; `Cstyle.base_rewrite`,
-  `Lines.isel_matcher`.
-- **Differs:** the function's address is the call's first argument, so that it
-  may be a variable of the run. C writes the call through a pointer, and x86-64,
-  arm64 and riscv64 an instruction that writes every register a function may, on
+- **tinygrad:** `renderer/cstyle.py` `base_rewrite`, whose call of a
+  `NativeInfo` of no code writes C's call through a pointer, the function's
+  address the first argument. `renderer/x86.py` has no rule for one.
+- **tolk:** `Ops.Address`, that `NativeInfo`; `Lines.isel_matcher`, `Host.own`.
+- **Differs:** the IR and the C are tinygrad's. x86-64, arm64 and riscv64 write
+  the call too, as an instruction that writes every register a function may, on
   x86-64 by System V on every system, as rig calls a kernel. The frame's stack
   pointer is where a call needs it.
 - **Reason:** (b): rune's `Lower_linalg.hosted` calls nx.cpu's matrix routines,
-  which no object links by a symbol, from kernels in C and in instructions.
+  which no object links by a symbol, from kernels in instructions.
 - **Pinned by:** the Codegen suite, `a call of a function at an address keeps
   what the kernel holds`, `what is loaded before a call of an address that
   writes it is kept` and `a call of an address writes the registers it is
@@ -11999,7 +11989,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 ## D563. Where instructions are selected, a gated store is in a branch that pays
 
 - **tinygrad:** `renderer/x86.py` `gated_store`, which stores at an address that
-  `cmovne` selects, the buffer's or scratch storage's, with no jump.
+  `X86Ops.CMOVNE` selects, the buffer's or scratch storage's, with no jump.
 - **tolk:** `Branches.split`; `Isa.select`; `Linearizer.linearize`.
 - **Differs:** a gated store of memory runs in a loop of one trip where its gate
   holds and none elsewhere, with what computes for it alone, if that is a loop
@@ -12021,8 +12011,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D564. Where tolk fills vector registers, integers are reduced by halves
 
-- **tinygrad:** `codegen/__init__.py` `reduce_to_acc`, which adds the lanes to
-  the accumulator one by one.
+- **tinygrad:** `codegen/__init__.py` `lower_reduce`, which combines the lanes
+  one by one, then adds what they give to one accumulator.
 - **tolk:** `Unrolled.by_lanes`, `Unrolled.reduce`.
 - **Differs:** the accumulator of a reduction of integers or booleans to a scalar
   has the lanes the reduction is unrolled by, and they are combined once the loop
@@ -12315,8 +12305,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D580. An x86-64 boolean is 0 or 1 in its whole register
 
-- **tinygrad:** `renderer/x86.py` `isel_matcher`, whose `SETcc` writes the low
-  byte of a register, and whose readers compare that byte or extend it.
+- **tinygrad:** `renderer/x86.py` `isel_matcher`, whose `X86Ops.SETL` and its
+  like write the low byte of a register, and whose readers compare that byte or
+  extend it.
 - **tolk:** `X86.renderer`.
 - **Differs:** the register is cleared before `setcc`. A boolean is then an
   integer and a mask without `movzx`, its negation is `xor` by 1, and the
@@ -12503,8 +12494,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D648. Where tolk fills vector registers, every reduction runs along its lanes
 
-- **tinygrad:** `codegen/__init__.py` `reduce_to_acc`, which combines the lanes of
-  each element of the output apart.
+- **tinygrad:** `codegen/__init__.py` `lower_reduce`, which combines the lanes
+  of each element of the output apart.
 - **tolk:** `Unrolled.reduce`, `Unrolled.widest` (`Unrolled.in_vectors`).
 - **Differs:** what D188 has a sum of products do on vectors, any reduction to at
   least 4 lanes does: each step combines a vector of them, along their widest
@@ -12525,7 +12516,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D649. Where instructions are selected, a multiply-add takes opposites
 
-- **tinygrad:** `renderer/x86.py`, whose multiply-add is `vfmadd` alone.
+- **tinygrad:** `codegen/decomp/op.py` `get_late_rewrite_patterns`, which makes
+  an `Ops.MULACC` of a product and a sum where a renderer has one.
+  `renderer/x86.py` has none.
 - **tolk:** `Selection.negation_of_bits` and `Selection.multiply_add`; the
   multiply-adds of `X86`, `Arm64`, `Riscv64`, `Nvidia` and `Amd`.
 - **Differs:** a multiply-add whose factor or term is an opposite is the
@@ -12615,8 +12608,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D652. Where tolk fills vector registers, places are compared as vectors
 
-- **tinygrad:** `codegen/late/devectorizer.py`, which computes places lane by
-  lane, and their comparisons with them.
+- **tinygrad:** `codegen/__init__.py` `do_devectorize`, which makes an operation
+  on a vector one operation a lane, of places and their comparisons too.
 - **tolk:** `Vectors.masks`, once types are settled.
 - **Differs:** the lanes of a vector of booleans that compare a counter and a
   constant each are one comparison of vectors, unless a gate reads one too.

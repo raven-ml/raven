@@ -1144,16 +1144,15 @@ let stored x =
    weights, whose tile decodes them, the copy pays: Q8_0's decode step took
    2% less.
 
-   tolk's schedule states the general rule (its D106): a value a reduction
-   reads again at outputs its index does not count stays stored, where it
-   reads more than one buffer, does work and holds no more bytes than it
-   reads. A conversion of one buffer it inlines, and a widening it would
-   store at its narrow type, which brings the conversion back into each
-   tile. The schedule is the same for every target, and the cost of entering
-   a computed value again lies in the host's tile alone, a lane broadcast
-   across its run: a GPU's product stages its operands at their input type
-   or reads them per thread. So the host's lowering, which knows its target,
-   stores the operand before the schedule. *)
+   tolk's schedule states the general rule: a value a reduction reads again at
+   outputs its index does not count stays stored, where it reads more than one
+   buffer, does work and holds no more bytes than it reads. A conversion of one
+   buffer it inlines, and a widening it would store at its narrow type, which
+   brings the conversion back into each tile. The schedule is the same for every
+   target, and the cost of entering a computed value again lies in the host's
+   tile alone, a lane broadcast across its run: a GPU's product stages its
+   operands at their input type or reads them per thread. So the host's
+   lowering, which knows its target, stores the operand before the schedule. *)
 
 (* [entered_once ~renderer ~acc ~batch ~contracting ~gathered a b] is the
    operand of a product, if either, that the host stores entered at [acc]

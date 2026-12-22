@@ -1478,18 +1478,18 @@ let split_reduce k r =
    heads of 110 took 331 us so and 2549 at 4 by 4. So does an upcast that leaves
    an odd part of its axis: TESSERA's second embedding, its 440 columns split by
    its day encoding into 220 pairs, leaves 55 runs of 4 pairs and doubles the
-   pairs, 2.9 ms staged (D497) against 17.1 at 4 by 4 on an RTX 5000 Ada. An odd
-   part with no other part that doubles pads to even and doubles itself:
-   whisper's 1500 frames leave 375 runs of 4, padded to 376. Where no layout
-   blocks without pads, {!general} asks again with each axis padded within
-   [core_waste] ([waste]), its threads counted padded: AION-1's projections into
-   12 heads of 64, a batch of 16 objects of 858 tokens, which 4 does not divide,
-   or of 580, whose 145 runs of 4 the batch doubles, leaving them one thread,
-   ran at 4 by 3 or 4 by 4 outputs a thread, 2.5-3.0 TFLOP/s, and blocked,
-   staged, at 27. Attention's scores, whose queries the operands that read the
-   heads do not all read, keep 4 by 4, and so does a kernel upcast past its two
-   axes by 4 ({!upcast_by_loop}). Unbiased scores, 8 products of 2048 by 64 by
-   2048, took 970 us blocked in workgroups of 32 threads and 654 in 128.
+   pairs, 2.9 ms staged against 17.1 at 4 by 4 on an RTX 5000 Ada. An odd part
+   with no other part that doubles pads to even and doubles itself: whisper's
+   1500 frames leave 375 runs of 4, padded to 376. Where no layout blocks
+   without pads, {!general} asks again with each axis padded within [core_waste]
+   ([waste]), its threads counted padded: AION-1's projections into 12 heads of
+   64, a batch of 16 objects of 858 tokens, which 4 does not divide, or of 580,
+   whose 145 runs of 4 the batch doubles, leaving them one thread, ran at 4 by 3
+   or 4 by 4 outputs a thread, 2.5-3.0 TFLOP/s, and blocked, staged, at 27.
+   Attention's scores, whose queries the operands that read the heads do not all
+   read, keep 4 by 4, and so does a kernel upcast past its two axes by 4
+   ({!upcast_by_loop}). Unbiased scores, 8 products of 2048 by 64 by 2048, took
+   970 us blocked in workgroups of 32 threads and 654 in 128.
 
    It blocks only where its threads give each of the target's units
    ({!Renderer.t.units}) [unit_workgroups] workgroups; a count not known blocks.
