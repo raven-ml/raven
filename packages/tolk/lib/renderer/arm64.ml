@@ -1663,14 +1663,6 @@ module Make () : S = struct
   let jump_if condition place flags =
     ins Dtype.Void (of_width condition jump) [ place; flags ]
 
-  (* The bound of a loop, which its compare takes as a constant or in a
-     register. *)
-  let bound n =
-    let n = wide n in
-    match literal (Ops.without_after n) with
-    | Some v when holds Arith v -> n
-    | _ -> general n
-
   let address = 16 (* of a function called *)
 
   let calls =
@@ -1698,7 +1690,6 @@ module Make () : S = struct
       computed;
       by_flags;
       select_pointer = select_general Dtype.Uint64 64;
-      bound;
       jump =
         (fun ~holds c place ->
           let compare, condition = flags c in
@@ -1750,12 +1741,6 @@ module Make () : S = struct
         | Some _ -> [ from stack_pointer at ]
         | None -> moved_by add_imm at stack_pointer (Isa.rdef u))
 
-  let below count n =
-    let w = word (dtype count) in
-    match literal (Ops.without_after n) with
-    | Some n -> ins Dtype.Void (of_width w cmp_imm) [ count; imm64 n ]
-    | None -> ins Dtype.Void (of_width w cmp) [ count; n ]
-
   let move x r =
     let row, srcs =
       if is_vector r then (vorr, [ x; x ]) else (of_width 64 mov, [ x ])
@@ -1780,14 +1765,6 @@ module Make () : S = struct
       reserve = Lines.reserve;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
-      zero = (fun ~regs dt -> ins ~regs dt (of_width 32 movz) [ imm 0; imm 0 ]);
-      next =
-        (fun ~regs count ->
-          let dt = dtype count in
-          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
-      below;
-      unless = jump_if ge;
-      back = jump_if lt;
       move;
     }
 

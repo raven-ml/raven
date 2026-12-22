@@ -66,8 +66,6 @@ type ('operand, 'code) selection = {
   select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
       (** [select_pointer c a b] is the pointer [a] where [c] holds, and [b]
           elsewhere. *)
-  bound : Ops.t -> Ops.t;
-      (** The bound of a counted loop, as {!field-below} takes it. *)
   jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
       (** [jump ~holds c place] is the jump to the label of [place] where the
           boolean [c] holds, or where it fails if not [holds]: a loop's jump
@@ -98,7 +96,7 @@ val isel_matcher :
 
 type ('operand, 'code) set = {
   row_of : Ops.t -> ('operand, 'code) Listing.row option;
-  general : Ops.t list;  (** The registers a count or an address may take. *)
+  general : Ops.t list;  (** The registers an address may take. *)
   choices : 'operand -> Ops.t list;
       (** The registers a value may take that an operand of this kind reads or
           writes. *)
@@ -114,16 +112,6 @@ type ('operand, 'code) set = {
   reserve : Isa.linear_ctx -> int -> int;
       (** Makes room for that many bytes in the frame, at the place it gives. *)
   frame_address : int -> Ops.t;  (** The address of a place in the frame. *)
-  zero : regs:Ops.t list -> Dtype.t -> Ops.t;  (** The start of a count. *)
-  next : regs:Ops.t list -> Ops.t -> Ops.t;  (** A count plus one. *)
-  below : Ops.t -> Ops.t -> Ops.t;
-      (** The compare of a count with a bound, both signed. *)
-  unless : Ops.t -> Ops.t -> Ops.t;
-      (** [unless place flags] is the jump to the label of [place] where the
-          count that [flags] compares is not below its bound. *)
-  back : Ops.t -> Ops.t -> Ops.t;
-      (** [back place flags] is the jump to the label of [place] where the count
-          that [flags] compares is below its bound. *)
   move : Ops.t -> Ops.t -> Ops.t;
       (** [move x r] is the instruction that moves the unit [x] whole into the
           unit [r]. *)
@@ -136,17 +124,13 @@ val before_allocation :
   Ops.t ->
   (Ops.t * Ops.t list) option
 (** [before_allocation set] is the rule of {!Isa.t.pre_regalloc_matcher}. A
-    buffer in {!Dtype.Private} memory is a place in the frame.
-
-    A loop counts from zero, which is set before its label, and is tested at its
-    end: it jumps back while its count is below its bound. Where it may run no
-    trip it is tested before its label too. A kernel's part with no trip to run
-    counts to zero or below. *)
+    buffer in {!Dtype.Private} memory is a place in the frame, and a loop starts
+    at its label. *)
 
 val after_allocation :
   ('operand, 'code) set -> Ops.t -> (Ops.t * Ops.t list) option
 (** [after_allocation set] is the rule of {!Isa.t.post_regalloc_matcher} for a
-    loop's end, a copy, and an instruction that writes over an operand. *)
+    copy, and an instruction that writes over an operand. *)
 
 val file_of : ('operand, 'code) set -> Ops.t -> Ops.t list
 (** [file_of set] is {!Isa.t.choices}: the registers of the operand that the

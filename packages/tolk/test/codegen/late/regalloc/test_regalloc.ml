@@ -138,6 +138,52 @@ let divisor b x = ins b (ins b x "AND" [ imm b 7 ]) "ADD" [ imm b 1 ]
 (* Where [list_of] writes: the first argument. *)
 let output = Ops.ins ~dtype:Uint64 (i32 0) "arg" []
 
+(* Branches
+
+   [branch jump body] is the lines of a branch that [jump place] skips. *)
+let branch ~id jump body =
+  let r = Ops.range ~dtype:Int32 (Int 1) [ id ] in
+  let r = Ops.replace r ~src:[ jump (Ops.v Op.Noop ~arg:(Ops.arg r)) ] in
+  (r :: body) @ [ Ops.end_ (Ops.v Op.Noop) [ r ] ]
+
+let unless_zero x place = Ops.ins ~dtype:Void place "jz" [ x ]
+let below a b place = Ops.ins ~dtype:Void place "jge" [ Toy.cmp a (i32 b) ]
+
+(* The lines that [body] adds, in a branch that [jump place] skips. *)
+let in_branch b jump body =
+  match branch ~id:(next b) jump [] with
+  | [ start; stop ] ->
+      ignore (line b start);
+      let made = body () in
+      ignore (line b stop);
+      made
+  | _ -> assert false
+
+(* A loop of [bound] trips, or one, as selection makes it
+   ({!Isa.counted_loops}): each runs the lines that [trip loop count] adds, with
+   [count] the register buffer of the trips before it. *)
+let repeated b bound trip =
+  let count = start b 1 (imm b 0) in
+  let loop = line b (Ops.loop (next b)) in
+  let made = trip loop count in
+  let counted = ins b (get b count) "ADD" [ imm b 1 ] in
+  set b count counted;
+  let again = line b (Toy.cmp (anew b counted) bound) in
+  ignore (line b (Ops.ins ~dtype:Void loop "jne" [ again ]));
+  ignore (line b (Isa.label (Toy.exit_of loop)));
+  made
+
+(* The same, of no trip where [bound] is zero. *)
+let counted b bound trip =
+  match Selection.literal bound with
+  | Some n when Int64.compare n 0L > 0 -> repeated b bound trip
+  | _ ->
+      let none place =
+        let some = line b (Toy.cmp (imm b 0) bound) in
+        line b (Ops.ins ~dtype:Void place "jge" [ some ])
+      in
+      in_branch b none (fun () -> repeated b bound trip)
+
 let rec instr b s = function
   | Imm n -> { s with ints = imm b n :: s.ints }
   | Alu (o, i, j) ->
@@ -203,20 +249,12 @@ let rec instr b s = function
         | Constant n -> i32 n
         | Value i -> ins b (nth s.ints i) "AND" [ imm b 3 ]
       in
-      let r = Ops.range ~dtype:Int32 (Sym bound) [ next b ] in
-      ignore (line b r);
-      ignore (nest b { s with ints = r :: s.ints } body);
-      ignore (line b (Ops.end_ (Ops.v Op.Noop) [ r ]));
+      let trip _ count = nest b { s with ints = get b count :: s.ints } body in
+      ignore (counted b bound trip);
       s
   | Repeat (trips, body) ->
-      let count = start b 1 (imm b 0) in
-      let r = line b (Ops.loop (next b)) in
-      let last = start b 1 (List.hd (nest b s body).ints) in
-      let counted = ins b (get b count) "ADD" [ imm b 1 ] in
-      set b count counted;
-      let again = line b (Toy.cmp (anew b counted) (i32 trips)) in
-      ignore (line b (Ops.ins ~dtype:Void r "jne" [ again ]));
-      { s with sums = last :: s.sums }
+      let trip _ _ = start b 1 (List.hd (nest b s body).ints) in
+      { s with sums = repeated b (i32 trips) trip :: s.sums }
 
 and write b name x =
   ignore (line b (Ops.ins ~dtype:Void (anew b b.output) name [ x ]))
@@ -407,7 +445,6 @@ let pressure isa lines =
     (fun i u ->
       match Ops.op u with
       | Op.Range -> Ops.Tbl.replace opens u i
-      | Op.End -> close i (Ops.nth u 1)
       | Op.Call ->
           if not (Isa.is_label u) then List.iter (close i) (Ops.src u);
           List.iter (mention i)
@@ -457,21 +494,19 @@ let tile machine ~step sums =
   ignore (line b output);
   let zero = ins b ~lanes (imm b 0) "STACK" (List.init 3 (fun _ -> imm b 0)) in
   let bufs = List.init sums (fun _ -> start b lanes zero) in
-  let r = line b (Ops.range ~dtype:Int32 (Int 3) [ next b ]) in
-  let vectors =
-    List.init 2 (fun _ -> ins b ~lanes r "STACK" (List.init 3 (fun _ -> r)))
-  in
-  let rows = List.init (sums / 2) Fun.id in
-  List.iter
-    (fun row ->
-      let x = ins b ~lanes r "STACK" (List.init 3 (fun _ -> r)) in
-      List.iteri
-        (fun i v ->
-          let buf = List.nth bufs ((2 * row) + i) in
-          set b buf (step b (get b buf) v x))
-        vectors)
-    rows;
-  ignore (line b (Ops.end_ (Ops.v Op.Noop) [ r ]));
+  counted b (i32 3) (fun _ count ->
+      let i = get b count in
+      let broadcast () = ins b ~lanes i "STACK" (List.init 3 (fun _ -> i)) in
+      let vectors = List.init 2 (fun _ -> broadcast ()) in
+      let row k =
+        let x = broadcast () in
+        List.iteri
+          (fun i v ->
+            let buf = List.nth bufs ((2 * k) + i) in
+            set b buf (step b (get b buf) v x))
+          vectors
+      in
+      List.iter row (List.init (sums / 2) Fun.id));
   List.iter (fun buf -> write b "st.4" (get b buf)) bufs;
   b.buffers @ List.rev b.lines
 
@@ -488,7 +523,7 @@ let in_loop lines =
   let rec go found within = function
     | [] -> List.rev found
     | u :: rest when Ops.is Op.Range u -> go [] true rest
-    | u :: rest when Ops.is Op.End u -> go found false rest
+    | u :: rest when Isa.code u = Some "jne" -> go found false rest
     | u :: rest -> go (if within then u :: found else found) within rest
   in
   go [] false lines
@@ -519,10 +554,7 @@ let filled_once () =
   let sums = [ Imm 1; Start_lanes 0; Start_lanes 0 ] in
   let read = [ Get_lanes 0; Write_lanes 0; Get_lanes 1; Write_lanes 0 ] in
   let nest = sums @ [ Loop (Constant 3, trip) ] @ read in
-  let is_in_trip u = Isa.code u <> Some "jne" in
-  let loop =
-    List.take_while is_in_trip (in_loop (allocated few (list_of few nest)))
-  in
+  let loop = in_loop (allocated few (list_of few nest)) in
   let from_slot = List.length (List.filter reads_slot loop) in
   equal int ~msg:"reads of a slot in the loop" 2 (count "fill" loop + from_slot)
 
@@ -755,11 +787,10 @@ let predicate_in_buffer () =
   let ps = List.init 3 make in
   let kept = Isa.vreg (-9) Int32 (general 4) in
   let keep p = Isa.copy ~reg:kept p in
-  let i = Ops.range ~dtype:Int32 (Int 2) [ 0 ] in
+  let trip _ = [ store_of kept; keep (List.nth ps 2) ] in
   let lines =
-    (x :: ps)
-    @ [ keep (List.hd ps); i; store_of kept; keep (List.nth ps 2) ]
-    @ [ Ops.end_ (Ops.v Op.Noop) [ i ] ]
+    ((x :: ps) @ [ keep (List.hd ps) ])
+    @ Toy.counted few ~id:(-10) 2 trip
     @ List.map store_of (kept :: ps)
   in
   equal (list int) [ 1; 3; 3; 1; 2; 3 ]
@@ -791,14 +822,17 @@ let filled_before_loop () =
   let x = Ops.ins ~regs:[ at (-2) ] one "ADD" [ i32 1 ] in
   let other k = Ops.ins ~regs:[ at (-3 - k) ] one "ADD" [ i32 (k + 3) ] in
   let others = List.init 4 other in
-  let i = Ops.range ~dtype:Int32 (Int 2) [ 0 ] in
-  let z = Ops.ins ~regs:[ at (-7) ] x "ADD" [ i ] in
+  let machine = { few with general = 4 } in
+  let trip i =
+    let z = Ops.ins ~regs:[ at (-7) ] x "ADD" [ i ] in
+    [ z; store_of z ]
+  in
   let lines =
     (output :: one :: x :: others)
     @ List.map store_of others
-    @ [ i; z; store_of z; Ops.end_ (Ops.v Op.Noop) [ i ] ]
+    @ Toy.counted machine ~id:(-8) 2 trip
   in
-  let _, after = Allocation.allocate (Toy.isa { few with general = 4 }) lines in
+  let _, after = Allocation.allocate (Toy.isa machine) lines in
   let index p = Option.get (List.find_index p after) in
   let start = index Isa.is_label
   and last = index (fun u -> Isa.code u = Some "jne") in
@@ -888,17 +922,6 @@ let made_in_two_files () =
          else None)
        after)
 
-(* Branches
-
-   [branch jump body] is the lines of a branch that [jump place] skips. *)
-let branch ~id jump body =
-  let r = Ops.range ~dtype:Int32 (Int 1) [ id ] in
-  let r = Ops.replace r ~src:[ jump (Ops.v Op.Noop ~arg:(Ops.arg r)) ] in
-  (r :: body) @ [ Ops.end_ (Ops.v Op.Noop) [ r ] ]
-
-let unless_zero x place = Ops.ins ~dtype:Void place "jz" [ x ]
-let below a b place = Ops.ins ~dtype:Void place "jge" [ Toy.cmp a (i32 b) ]
-
 (* A register that holds [5], and [7] once a branch taken where [x] is not zero
    has written it, beside another result that takes its register. *)
 let written_in_branch x =
@@ -925,12 +948,10 @@ let filled_for_jump () =
   let x = made (-1) 1 in
   let a = Ops.ins ~regs:[ p (-2) ] x "ADD" [ i32 0 ] in
   let b = Ops.ins ~regs:[ p (-3) ] a "ADD" [ i32 0 ] in
-  let i = Ops.range ~dtype:Int32 (Int 3) [ 0 ] in
-  let lines =
-    [ x; a; b; i; store_of b ]
-    @ branch ~id:1 (unless_zero a) [ store_of b ]
-    @ [ store_of a; Ops.end_ (Ops.v Op.Noop) [ i ] ]
+  let trip _ =
+    (store_of b :: branch ~id:1 (unless_zero a) [ store_of b ]) @ [ store_of a ]
   in
+  let lines = [ x; a; b ] @ Toy.counted few ~id:(-4) 3 trip in
   equal (list int) (List.init 9 (fun _ -> 1)) (all_stored ~isa lines)
 
 (* What the lines up to a loop's jump out read is filled before the range, even
@@ -1192,19 +1213,14 @@ let rec run_instr b files ~own s = function
   | Branch (i, on_flags, body) ->
       let x = nth s.singles i in
       let jump = if on_flags then below x 3 else unless_zero x in
-      let start, stop =
-        match branch ~id:(next b) jump [] with
-        | [ start; stop ] -> (start, stop)
-        | _ -> assert false
-      in
-      ignore (line b start);
-      ignore (List.fold_left (run_instr b files ~own) s body);
-      ignore (line b stop);
+      ignore
+        (in_branch b jump (fun () ->
+             List.fold_left (run_instr b files ~own) s body));
       s
   | Leave (_, _, _) when s.loops = [] -> s
   | Leave (i, k, late) ->
       if late then ignore (imm b 1);
-      ignore (line b (unless_zero (nth s.singles i) (nth s.loops k)));
+      ignore (line b (Toy.leave (nth s.loops k) (nth s.singles i)));
       s
 
 and joined b files xs =
@@ -1214,13 +1230,13 @@ and joined b files xs =
   { value; register; width; fixed = None }
 
 and looped b files ~own s bound body =
-  let r = Ops.range ~dtype:Int32 (Sym bound) [ next b ] in
-  ignore (line b r);
-  (* The lines up to a jump out find registers as one line does. *)
-  let singles = readable s s.singles in
-  let inside = { s with singles; loops = r :: s.loops } in
-  ignore (List.fold_left (run_instr b files ~own) inside body);
-  ignore (line b (Ops.end_ (Ops.v Op.Noop) [ r ]));
+  let trip loop _ =
+    (* The lines up to a jump out find registers as one line does. *)
+    let singles = readable s s.singles in
+    let inside = { s with singles; loops = loop :: s.loops } in
+    ignore (List.fold_left (run_instr b files ~own) inside body)
+  in
+  counted b bound trip;
   s
 
 (* The list of [instrs], after a physical run of [own] units on its own line,
@@ -1325,13 +1341,7 @@ let moves ~from ~into lines =
 (* The loops that each jump out of [lines] leaves, with whether a line of the
    loop before the jump writes a register. *)
 let left isa lines =
-  (* A loop's range writes its count, and a branch's is a jump. *)
-  let writes u =
-    match Ops.op u with
-    | Op.Range -> Ops.dtype (Ops.nth u 0) <> Void
-    | Op.Call -> Isa.defined isa u <> []
-    | _ -> false
-  in
+  let writes u = Ops.is Op.Call u && Isa.defined isa u <> [] in
   let rec into range written = function
     | u :: _ when u == range -> written
     | u :: above -> into range (written || writes u) above
@@ -1340,7 +1350,7 @@ let left isa lines =
   let rec go above = function
     | [] -> []
     | u :: rest when Isa.code u = Some "jz" ->
-        let range = List.hd (Ops.src_without_body u) in
+        let range = List.nth (Ops.src_without_body u) 2 in
         (range, into range false above) :: go (u :: above) rest
     | u :: rest -> go (u :: above) rest
   in

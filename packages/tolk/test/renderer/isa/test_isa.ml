@@ -414,6 +414,26 @@ let placed isa k =
 let addrspace = Testable.make ~equal:( = ) ~pp:Dtype.pp_addr_space
 let lowered k = Codegen.full_rewrite_to_sink k toy
 
+(* The type of the count of a loop that writes [n] bytes, and the bound that the
+   count is below while the loop runs again. *)
+let counted_to n =
+  let bytes = storage 0 n Dtype.Uint8 and i = loop n 0 in
+  let one = Ops.int ~dtype:Uint8 1 in
+  let sink = lowered (kernel [ Ops.end_ (Ops.store (at bytes i) one) [ i ] ]) in
+  let slot = ref (-1) in
+  let slots () =
+    decr slot;
+    !slot
+  in
+  let rules = Ops.Before_sources (Isa.counted_loops slots sink) in
+  let nodes =
+    Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink rules
+    |> Ops.toposort ~calls:Skip
+  in
+  let count = List.find (Ops.is Op.Buffer) nodes in
+  let again = Ops.nth (List.find (Ops.is Op.Backedge) nodes) 2 in
+  (Ops.dtype count, Selection.literal (Ops.nth again 1))
+
 let buffers ?(isa = isa) msg expected k =
   equal (list (pair addrspace int)) ~msg expected (placed isa k)
 
@@ -421,6 +441,18 @@ let readied =
   group "readies a kernel"
     (sums
     @ [
+        cases "a loop counts in a type that holds its trips"
+          ~id:(fun (n, _) -> string_of_int n)
+          [
+            ((1 lsl 31) - 1, Dtype.Int32);
+            (1 lsl 31, Int64);
+            ((1 lsl 31) + 1, Int64);
+          ]
+          (fun (n, dt) ->
+            equal
+              (pair Dtypes.dtype (option int64))
+              (dt, Some (Int64.of_int n))
+              (counted_to n));
         test "a gated load reads nothing where its gate fails" (fun () ->
             values "values" [ 0; 1; 0; 0 ] gated_load;
             buffers "a slot for the alternative"

@@ -1904,6 +1904,7 @@ let stores_only see =
     pre_regalloc_matcher = nothing;
     files = Fun.const [];
     guards = false;
+    parts = (fun _ _ -> false);
     choices = (fun _ -> []);
     writes = (fun _ -> Over_any);
     assign_spill_slot = (fun _ _ -> 0);
@@ -6140,9 +6141,10 @@ let blocked_on_gpus { dt; tile = tm, tn; _ } =
 
 (* Each output has the bits it has in a kernel that takes its outputs one by
    one, whose launch hands them to the host's cores in other blocks. *)
-let same_in_any_tile compiled run t =
-  let prg = compiled (tiled_product t) in
-  let blocks = blocks_of (Ops.nth prg 0) in
+let same_in_any_tile ren compiled run t =
+  let k = tiled_product t in
+  let prg = compiled k in
+  let blocks = blocks_of (Codegen.full_rewrite_to_sink k ren) in
   let m, n = t.shape and tm, tn = t.tile in
   cover "a short last block"
     (List.exists (fun (o, b) -> extent o * extent b > t.trips) blocks);
@@ -6269,15 +6271,15 @@ let multiply_adds =
         padded_appended;
       prop ~count:24 ~examples:tiled_examples
         "an output of a product has the same bits in any tile of outputs"
-        tiled_gen
-        (same_in_any_tile
-           (fun k -> Codegen.to_program k (Lazy.force host))
-           (fun prg -> Run.on_host prg));
+        tiled_gen (fun t ->
+          let r = Lazy.force host in
+          let compiled k = Codegen.to_program k r in
+          same_in_any_tile r compiled (fun prg -> Run.on_host prg) t);
       prop ~count:24 ~examples:tiled_examples
         "an output of a product has the same bits in any tile of outputs, on \
          CUDA" (Gen.such_that blocked_on_gpus tiled_gen) (fun t ->
           let d, r = on_cuda () in
-          same_in_any_tile (compiled_for r) (fun prg -> Run.on d prg) t);
+          same_in_any_tile r (compiled_for r) (fun prg -> Run.on d prg) t);
       test "a product and a sum outside a reduction are not fused" (fun () ->
           not_contains ~sub:"fma" (source (in_c (muladd 4))));
     ]

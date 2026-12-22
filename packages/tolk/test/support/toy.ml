@@ -55,8 +55,7 @@ let reads_flags u = List.mem (name u) [ "sel"; "jge"; "jne" ]
 
 let writes u : Isa.writes =
   match name u with
-  | "SUB" | "XOR" | "AND" | "SHL" | "SHR" | "fma" | "sel" | "div" | "inc" ->
-      Over_first
+  | "SUB" | "XOR" | "AND" | "SHL" | "SHR" | "fma" | "sel" | "div" -> Over_first
   (* As an instruction that writes its result before it has read all. *)
   | "away" -> Apart
   | "onto" -> Over_first_alone
@@ -150,36 +149,18 @@ let choices m u =
   in
   file m ~lanes (Ops.dtype u)
 
-(* The node that the label of each trip's start is of, as the range's own is
-   that of the exit. *)
-let trips range = Ops.v Op.Noop ~src:[ range ]
+(* Loops *)
 
-(* A loop that counts starts from zero before its label, and is left there if
-   its end may not be above. It runs again while its count is below its end. *)
-let start_loop m (ctx : Isa.linear_ctx) u =
-  let dtype = Ops.dtype u in
-  if dtype = Void then (u, [ u; Isa.label u ])
-  else
-    let reg = Isa.vreg (ctx.vregs ()) dtype (general m) in
-    let count = Ops.ins ~regs:[ reg ] (Ops.int ~dtype 0) "imm" [] in
-    let bound = Ops.nth u 0 in
-    let test =
-      match Selection.literal (Ops.without_after bound) with
-      | Some n when Int64.compare n 0L > 0 -> []
-      | _ ->
-          let flags = cmp count bound in
-          [ flags; Ops.ins ~dtype:Void u "jge" [ flags ] ]
-    in
-    let trips = trips u in
-    (Ops.after count [ u ], (count :: u :: test) @ [ trips; Isa.label trips ])
+let exit_of loop = Ops.v Op.Noop ~src:[ loop ]
+let leave loop x = Ops.ins ~dtype:Void (exit_of loop) "jz" [ x; loop ]
 
-let end_loop u =
-  let count = Ops.nth u 1 in
-  let next = Ops.ins ~regs:(Isa.regs (Ops.nth count 0)) count "inc" [] in
-  let range = Ops.nth count 1 in
-  let flags = cmp next (Ops.nth range 0) in
-  let u = Ops.replace u ~src:[ Ops.nth u 0; range; trips range; flags ] in
-  (u, [ next; flags; u ])
+let counted m ~id trips body =
+  let reg = Isa.vreg id Int32 (general m) in
+  let zero = Ops.ins ~regs:[ reg ] (i32 0) "imm" [] in
+  let loop = Ops.loop id in
+  let next = Ops.ins ~regs:[ reg ] reg "ADD" [ i32 1 ] in
+  let back = Ops.ins ~dtype:Void loop "jne" [ cmp next (i32 trips) ] in
+  (zero :: loop :: body (Ops.after reg [ loop ])) @ [ next; back ]
 
 let stack_buffer m (ctx : Isa.linear_ctx) u =
   let reg = Isa.vreg (ctx.vregs ()) Uint64 (general m) in
@@ -199,28 +180,19 @@ let before_allocation m ctx u =
   match Ops.op u with
   | Op.Buffer when not (in_registers u) -> Some (stack_buffer m ctx u)
   | Op.Call when is_compare u -> Some (u, [])
-  | Op.Call when List.mem (name u) [ "jge"; "jz" ] -> (
-      let place = first u in
-      match Ops.src place with
-      (* A jump out of a loop is to its range, below the count. *)
-      | [ _; range ] when is Op.After place && is Op.Range range ->
-          let u = Ops.replace u ~src:(Ops.body u :: range :: operands u) in
-          Some (u, [ u ])
-      (* A branch puts its jump in the list. *)
-      | _ -> Some (u, []))
+  | Op.Call when List.mem (name u) [ "jge"; "jz" ] ->
+      (* A branch puts its jump in the list. One out of a loop reads its
+         range. *)
+      let leaves = List.exists (is Op.Range) (operands u) in
+      Some (u, if leaves then [ u ] else [])
   | Op.Call -> Some (Isa.listed ~choices:(choices m) ctx u)
-  | Op.Range -> Some (start_loop m ctx u)
-  | Op.End when is Op.After (Ops.nth u 1) -> Some (end_loop u)
+  | Op.Range -> Some (u, [ u; Isa.label u ])
   | _ -> None
 
 let move u r = Ops.ins ~regs:[ r ] u "mov" []
 
 let after_allocation _ u =
   match Ops.op u with
-  | Op.End ->
-      let range = Ops.nth u 1 in
-      let back = Ops.ins ~dtype:Void (Ops.nth u 2) "jne" [ Ops.nth u 3 ] in
-      Some (u, [ back; Isa.label range ])
   | Op.Call when Isa.is_copy u ->
       let r = Isa.rdef u in
       let moved = move (first u) r in
@@ -284,6 +256,7 @@ let isa m : Isa.t =
       files =
         Fun.const [ { Isa.registers = general m @ vector m; overflow = Frame } ];
       guards = false;
+      parts = (fun _ _ -> false);
       choices = choices m;
       writes;
       assign_spill_slot;
@@ -484,7 +457,6 @@ let rec compute st u name srcs =
       compute st u name [ x; filled st slot ]
   | "lane", [ x; i ] -> [ [| x.(int_of i) |] ]
   | "STACK", xs -> [ Array.concat xs ]
-  | "inc", [ x ] -> [ [| alu Op.Add dtype [ x.(0); number 1 ] |] ]
   | "sel", [ b; a; _ ] -> [ (if st.holds then a else b) ]
   | ("away" | "onto"), [ _; _ ] -> each (alu Op.Sub dtype)
   | "fma", [ _; _; _ ] ->
@@ -597,13 +569,12 @@ let run ?(inputs = []) lines =
       trace = [];
     }
   in
-  (* Where each label is, by what it marks. A loop not yet lowered ends with its
-     jump back, and its exit after that, as a branch's is after its end. *)
+  (* Where each label is, by what it marks. A branch's is after its end before
+     allocation. *)
   let places = Tbl.create 16 in
   Array.iteri
     (fun i u ->
       if Isa.is_label u then Tbl.replace places (first u) i
-      else if is Op.End u then Tbl.replace places (Ops.nth u 1) (i + 1)
       else if is Op.Endif u then
         Tbl.replace places (Ops.nth (Ops.nth u 0) 0) (i + 1))
     lines;
@@ -618,7 +589,6 @@ let run ?(inputs = []) lines =
       let jump =
         match Ops.op u with
         | Op.Call -> step st ~allocated u
-        | Op.End -> if st.holds then Some (Ops.nth u 2) else None
         | Op.Buffer when Isa.regs u <> [] ->
             from_start st u;
             None

@@ -53,7 +53,6 @@ type ('operand, 'code) selection = {
   computed : Ops.t -> Ops.t option;
   by_flags : Ops.t -> Ops.t -> bool;
   select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
-  bound : Ops.t -> Ops.t;
   jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
   own : Ops.t -> Ops.t option;
 }
@@ -99,9 +98,6 @@ let select s ~in_turn u =
   | Op.Backedge, [ body; loop; again ] when Selection.is_bool again ->
       (* The node stays, by which a list keeps its loops apart. *)
       Some (replace u ~src:[ body; loop; s.jump ~holds:true again loop ])
-  | Op.Range, n :: marks when dtype u <> Dtype.Void && not (Isa.is_branch u) ->
-      let bound = s.bound n in
-      if bound == n then None else Some (replace u ~src:(bound :: marks))
   | (Op.If | Op.Endif), _ -> refuse s u
   | Op.Call, _ when is_instruction s.rows u -> None
   | (Op.Param | Op.Binary | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ ->
@@ -132,11 +128,6 @@ type ('operand, 'code) set = {
   is_read_in_place : Ops.t -> bool;
   reserve : Isa.linear_ctx -> int -> int;
   frame_address : int -> Ops.t;
-  zero : regs:Ops.t list -> Dtype.t -> Ops.t;
-  next : regs:Ops.t list -> Ops.t -> Ops.t;
-  below : Ops.t -> Ops.t -> Ops.t;
-  unless : Ops.t -> Ops.t -> Ops.t;
-  back : Ops.t -> Ops.t -> Ops.t;
   move : Ops.t -> Ops.t -> Ops.t;
 }
 
@@ -148,34 +139,6 @@ let rec file_of set u =
   | Op.Buffer, None -> set.buffer_choices u
   | Op.Call, None -> file_of set (List.hd (src_without_body u))
   | _ -> set.general
-
-(* The node that the label of a loop's start is of, as the range's own is that
-   of the exit. *)
-let trips range = v Op.Noop ~src:[ range ]
-
-let start_loop set (ctx : Isa.linear_ctx) u =
-  let dt = dtype u in
-  if dt = Dtype.Void then (u, [ u; Isa.label u ])
-  else
-    let count = set.zero ~regs:[ Isa.vreg (ctx.vregs ()) dt set.general ] dt in
-    let bound = nth u 0 in
-    let test =
-      match Selection.literal (without_after bound) with
-      | Some n when Int64.compare n 0L > 0 -> []
-      | _ ->
-          let flags = set.below count bound in
-          [ flags; set.unless u flags ]
-    in
-    let trips = trips u in
-    (after count [ u ], (count :: u :: test) @ [ trips; Isa.label trips ])
-
-let end_loop set u =
-  let count = nth u 1 in
-  let range = nth count 1 in
-  let next = set.next ~regs:(Isa.regs (nth count 0)) count in
-  let flags = set.below next (nth range 0) in
-  let u = replace u ~src:[ nth u 0; range; trips range; flags ] in
-  (u, [ next; flags; u ])
 
 let before_allocation set ctx u =
   let alone u = Some (u, [ u ]) in
@@ -189,8 +152,7 @@ let before_allocation set ctx u =
       | Op.Buffer when addrspace u = Some Dtype.Private ->
           let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
           alone (set.frame_address (set.reserve ctx bytes))
-      | Op.Range -> Some (start_loop set ctx u)
-      | Op.End when is Op.After (nth u 1) -> Some (end_loop set u)
+      | Op.Range -> Some (u, [ u; Isa.label u ])
       | Op.Backedge -> Some (listed (nth u 2))
       | _ -> None)
 
@@ -211,7 +173,6 @@ let moves set x r =
 
 let after_allocation set u =
   match (op u, src_without_body u) with
-  | Op.End, _ -> Some (u, [ set.back (nth u 2) (nth u 3); Isa.label (nth u 1) ])
   | Op.Call, x :: _ when Isa.is_copy u ->
       let r = Isa.rdef u in
       let moved = set.move x r in
@@ -338,6 +299,7 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
       pre_regalloc_matcher = each (before_allocation set);
       files;
       guards;
+      parts = (fun _ _ -> false);
       choices = file_of set;
       writes = writes set;
       assign_spill_slot;

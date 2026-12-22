@@ -101,6 +101,7 @@ let isa general =
       files =
         Fun.const [ { Isa.registers = predicates; overflow = Into file }; file ];
       guards = true;
+      parts = (fun _ _ -> false);
       choices;
       writes = (fun u -> if is_tied u then Over_first else Over_any);
       assign_spill_slot;

@@ -221,22 +221,23 @@ let () =
                            cmp     rdx, r8
                            cmovl   r8, rdx
                            sub     r8d, esi
+                           cmp     r8d, 0
+                           jle     .L0
                            mov     r9, qword ptr [rdi]
                            mov     r10, qword ptr [rdi + 16]
                            mov     r11, qword ptr [rdi + 8]
                            mov     edi, 0
+                           mov     rcx, rdi
                            vpxor   xmm0, xmm0, xmm0
-                           cmp     edi, r8d
-                           jge     .L0
                    .L1:
-                           mov     rcx, rsi
-                           add     ecx, edi
-                           imul    ebx, ecx, 192
-                           imul    ecx, ecx, 54
-                           mov     ebp, 0
+                           mov     rbx, rsi
+                           add     ebx, ecx
+                           imul    ebp, ebx, 192
+                           imul    ebx, ebx, 54
+                           mov     r12, rdi
                    .L2:
-                           mov     r12, rbp
-                           shl     r12d, 4
+                           mov     r13, r12
+                           shl     r13d, 4
                            vmovups ymm1, ymm0
                            vmovups ymm2, ymm0
                            vmovups ymm3, ymm0
@@ -249,58 +250,56 @@ let () =
                            vmovups ymm10, ymm0
                            vmovups ymm11, ymm0
                            vmovups ymm12, ymm0
-                           mov     r13d, 0
+                           mov     r14, rdi
                    .L3:
-                           mov     r14, rcx
-                           add     r14d, r13d
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r14]
-                           mov     r15, r13
-                           shl     r15d, 5
-                           mov     rdx, r12
-                           add     edx, r15d
-                           vmovups ymm14, ymmword ptr [r10 + 4*rdx]
+                           mov     r15, rbx
+                           add     r15d, r14d
+                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15]
+                           mov     rdx, r14
+                           shl     edx, 5
+                           mov     rax, r13
+                           add     eax, edx
+                           vmovups ymm14, ymmword ptr [r10 + 4*rax]
                            vfmadd231ps ymm1, ymm13, ymm14
-                           vmovups ymm15, ymmword ptr [r10 + 4*rdx + 32]
+                           vmovups ymm15, ymmword ptr [r10 + 4*rax + 32]
                            vfmadd231ps ymm5, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r14 + 36]
+                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 36]
                            vfmadd231ps ymm6, ymm13, ymm14
                            vfmadd231ps ymm7, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r14 + 72]
+                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 72]
                            vfmadd231ps ymm8, ymm13, ymm14
                            vfmadd231ps ymm9, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r14 + 108]
+                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 108]
                            vfmadd231ps ymm10, ymm13, ymm14
                            vfmadd231ps ymm11, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r14 + 144]
+                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 144]
                            vfmadd231ps ymm12, ymm13, ymm14
                            vfmadd231ps ymm2, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r14 + 180]
+                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 180]
                            vfmadd231ps ymm3, ymm13, ymm14
                            vfmadd231ps ymm4, ymm13, ymm15
-                           add     r13d, 1
-                           cmp     r13d, 9
+                           add     r14d, 1
+                           cmp     r14d, 9
                            jl      .L3
-                   .L4:
-                           mov     r13, rbx
-                           add     r13d, r12d
-                           vmovups ymmword ptr [r9 + 4*r13], ymm1
-                           vmovups ymmword ptr [r9 + 4*r13 + 32], ymm5
-                           vmovups ymmword ptr [r9 + 4*r13 + 128], ymm6
-                           vmovups ymmword ptr [r9 + 4*r13 + 160], ymm7
-                           vmovups ymmword ptr [r9 + 4*r13 + 256], ymm8
-                           vmovups ymmword ptr [r9 + 4*r13 + 288], ymm9
-                           vmovups ymmword ptr [r9 + 4*r13 + 384], ymm10
-                           vmovups ymmword ptr [r9 + 4*r13 + 416], ymm11
-                           vmovups ymmword ptr [r9 + 4*r13 + 512], ymm12
-                           vmovups ymmword ptr [r9 + 4*r13 + 544], ymm2
-                           vmovups ymmword ptr [r9 + 4*r13 + 640], ymm3
-                           vmovups ymmword ptr [r9 + 4*r13 + 672], ymm4
-                           add     ebp, 1
-                           cmp     ebp, 2
+                           mov     r14, rbp
+                           add     r14d, r13d
+                           vmovups ymmword ptr [r9 + 4*r14], ymm1
+                           vmovups ymmword ptr [r9 + 4*r14 + 32], ymm5
+                           vmovups ymmword ptr [r9 + 4*r14 + 128], ymm6
+                           vmovups ymmword ptr [r9 + 4*r14 + 160], ymm7
+                           vmovups ymmword ptr [r9 + 4*r14 + 256], ymm8
+                           vmovups ymmword ptr [r9 + 4*r14 + 288], ymm9
+                           vmovups ymmword ptr [r9 + 4*r14 + 384], ymm10
+                           vmovups ymmword ptr [r9 + 4*r14 + 416], ymm11
+                           vmovups ymmword ptr [r9 + 4*r14 + 512], ymm12
+                           vmovups ymmword ptr [r9 + 4*r14 + 544], ymm2
+                           vmovups ymmword ptr [r9 + 4*r14 + 640], ymm3
+                           vmovups ymmword ptr [r9 + 4*r14 + 672], ymm4
+                           add     r12d, 1
+                           cmp     r12d, 2
                            jl      .L2
-                   .L5:
-                           add     edi, 1
-                           cmp     edi, r8d
+                           add     ecx, 1
+                           cmp     ecx, r8d
                            jl      .L1
                    .L0:
                            mov     rbx, qword ptr [rsp]
@@ -329,13 +328,13 @@ let () =
                            cmp     rdx, r8
                            cmovl   r8, rdx
                            sub     r8d, esi
+                           cmp     r8d, 0
+                           jle     .L0
                            mov     r9, qword ptr [rdi]
                            mov     r10, qword ptr [rdi + 16]
                            mov     r11, qword ptr [rdi + 8]
                            mov     edi, 0
                            mov     ecx, 2863311531
-                           cmp     edi, r8d
-                           jge     .L0
                    .L1:
                            mov     rbx, rsi
                            add     ebx, edi
@@ -371,19 +370,16 @@ let () =
                       {|
                            mov     r8, qword ptr [rdi]
                            mov     r9d, 0
-                           movabs  r10, 4294967296
-                           mov     r11d, 2147483648
-                           cmp     r9, r10
-                           jge     .L0
-                   .L1:
+                           mov     r10d, 2147483648
+                           movabs  r11, 4294967296
+                   .L0:
                            mov     rsi, r9
                            shl     rsi, 1
-                           add     rsi, r11
+                           add     rsi, r10
                            mov     byte ptr [r8 + rsi], 1
                            add     r9, 1
-                           cmp     r9, r10
-                           jl      .L1
-                   .L0:
+                           cmp     r9, r11
+                           jl      .L0
                            ret
                    |});
            ];

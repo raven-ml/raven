@@ -184,13 +184,14 @@ let rec lane known memo k u =
 (* A graph is evaluated as a program: its nodes numbered once, each with the
    numbers of its sources and what its evaluation needs beyond its node, so that
    evaluating reads arrays, not tables. Named leaves read an environment of
-   slots, one per name. A clock counts the changes of the environment, each slot
-   keeps the time it was last bound, and a node's value is kept with the time it
-   was computed: it is reused while none of the slots it reads ([deps]) has been
-   bound since, and while the evaluation that computed it lasts, which began at
-   its epoch. A value inside a loop that reads only the ranges outside it is
-   thus computed once for each binding of those, as compiled code hoists it. A
-   lane of stacks adds the nodes it makes when it is first read. *)
+   slots, one per name or range. A clock counts the changes of the environment,
+   each slot keeps the time it was last bound, and a node's value is kept with
+   the time it was computed: it is reused while none of the slots it reads
+   ([deps]) has been bound since, and while the evaluation that computed it
+   lasts, which began at its epoch. A value inside a loop that reads only the
+   ranges outside it is thus computed once for each binding of those, as
+   compiled code hoists it. A lane of stacks adds the nodes it makes when it is
+   first read. *)
 type program = {
   ids : int Ops.Tbl.t;
   slots : (string, int) Hashtbl.t;
@@ -244,16 +245,20 @@ let grow p =
   p.values <- grown p.values n `Invalid;
   p.stamps <- grown p.stamps n (-1)
 
-(* [leaf_slot p u] is the slot of [u]'s name, bound as [vars] binds it. *)
+(* [leaf_slot p u] is the slot of [u]'s name, bound as [vars] binds it. Each
+   range has one of its own, as loops may share a name. *)
 let leaf_slot p u =
   match name u with
   | None -> -1
   | Some n -> (
-      match Hashtbl.find_opt p.slots n with
+      let known =
+        if Ops.op u = Op.Range then None else Hashtbl.find_opt p.slots n
+      in
+      match known with
       | Some slot -> slot
       | None ->
           let slot = Hashtbl.length p.slots in
-          Hashtbl.replace p.slots n slot;
+          Hashtbl.add p.slots n slot;
           if slot = Array.length p.env then (
             p.env <- grown p.env (2 * slot) None;
             p.bound_at <- grown p.bound_at (2 * slot) 0);

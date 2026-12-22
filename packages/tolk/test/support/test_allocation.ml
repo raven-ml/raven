@@ -19,8 +19,6 @@ let lines machine =
   let constants = List.init 5 (fun i -> Toy.imm (i32 (i + 1))) in
   let values = List.map (fun c -> Toy.ins argument "MAX" [ c ]) constants in
   let start = Toy.set machine buf (List.hd values) in
-  let range = Ops.range ~dtype:Int32 (Int 2) [ 0 ] in
-  let set = Toy.set machine buf range in
   let add (last, sums) x =
     let sum = Toy.ins last "MAX" [ x ] in
     (sum, sum :: sums)
@@ -29,7 +27,8 @@ let lines machine =
   let flags = Toy.cmp total (List.hd values) in
   argument
   :: List.concat_map (fun (c, x) -> [ c; x ]) (List.combine constants values)
-  @ [ buf; start; range; set; Ops.end_ (Ops.v Op.Noop) [ range ] ]
+  @ [ buf; start ]
+  @ Toy.counted machine ~id:(-2) 2 (fun i -> [ Toy.set machine buf i ])
   @ List.rev sums
   @ [ flags; Toy.select total (List.hd values) flags ]
 

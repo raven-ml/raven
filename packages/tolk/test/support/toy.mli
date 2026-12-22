@@ -99,6 +99,19 @@ val div : machine -> Ops.t -> Ops.t -> Ops.t
 val set : machine -> Ops.t -> Ops.t -> Ops.t
 (** [set m buf x] stores [x] in the register buffer [buf]. *)
 
+val exit_of : Ops.t -> Ops.t
+(** [exit_of loop] is the place whose {!Tolk.Isa.label} stands after the loop of
+    the range [loop], for {!leave}. *)
+
+val leave : Ops.t -> Ops.t -> Ops.t
+(** [leave loop x] is the jump out of [loop] where [x] is zero, to the label of
+    [exit_of loop]. *)
+
+val counted : machine -> id:int -> int -> (Ops.t -> Ops.t list) -> Ops.t list
+(** [counted m ~id trips body] is the lines of a loop that runs [trips] trips,
+    and one at least, each those of [body i], with [i] the trips before it. [id]
+    names the loop, and is the slot of its count's virtual register. *)
+
 (** {1:running Running} *)
 
 exception Wrong of string

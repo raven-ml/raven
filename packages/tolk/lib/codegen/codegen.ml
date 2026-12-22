@@ -1208,7 +1208,8 @@ let select_instructions (isa : Isa.t) sink =
     !slot
   in
   let sink = Isa.ready isa slots sink in
-  rewrite_down () (isa.isel_matcher sink) sink
+  let loops = Isa.counted_loops slots sink in
+  rewrite_down () Pattern_matcher.(append loops (isa.isel_matcher sink)) sink
 
 let allocate_registers ~threads (isa : Isa.t) lines =
   let ctx = Isa.linear_ctx lines in

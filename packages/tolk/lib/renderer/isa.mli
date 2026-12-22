@@ -275,8 +275,7 @@ type t = {
   pre_regalloc_matcher : lines;
       (** The rewrites that make the list of selected instructions
           {{!lists}ready}: each compare is put before its readers ({!listed}),
-          each loop is given its counter and jumps, and each stack buffer its
-          place in the frame. *)
+          each loop its label, and each stack buffer its place in the frame. *)
   files : int -> file list;
       (** [files n] is the register files that a thread has in a workgroup of
           [n], each before any it overflows into, in the order they are
@@ -285,6 +284,11 @@ type t = {
   guards : bool;
       (** Whether an access of memory takes its gate as an operand. Where none
           does, {!ready} gives a gated access a slot of its own. *)
+  parts : Ops.t -> Ops.t -> bool;
+      (** [parts sink r] is whether the threads that run in step may leave the
+          loop or the branch of the range [r] of the kernel [sink] apart.
+          {!ready} then gives [r] a source more, the place where they meet, for
+          {!with_meetings}. *)
   choices : Ops.t -> Ops.t list;
       (** The physical registers that may hold the value of an instruction that
           states none. *)
@@ -356,6 +360,26 @@ val is_branch : Ops.t -> bool
 (** [is_branch u] is [true] iff [u] is the range of a branch, in a kernel of
     selected instructions. *)
 
+(** {1:loops Counted loops} *)
+
+val counted_loops :
+  (unit -> int) -> Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t
+(** [counted_loops slots sink] is the rewrites by which no loop of the kernel
+    [sink], as {!ready} leaves it, counts by itself. They come before
+    {!t.isel_matcher}'s, whose set selects a count as any other value. In a loop
+    of [n] trips:
+    - the count is a register buffer of the range's type, zero before the loop
+      and one more after each trip's body. That type is [n]'s, so the last
+      count, [n], fits;
+    - the loop is one of no type, whose {!Op.Backedge} runs it again while the
+      count is below [n];
+    - unless [n] is a constant above zero, both are in the {{!branches}branch}
+      of [0 < n].
+
+    The body, selected in turn, still reads the range, whose bounds are those of
+    [sink]. Each call of [slots] is the slot of a new register buffer, as for
+    {!ready}. *)
+
 (** {1:meetings Meetings}
 
     The threads of a GPU that run in step part at a loop that some leave before
@@ -372,7 +396,9 @@ val with_meetings :
     each loop and branch of the kernel [sink] whose range [parts sink] holds of.
     The line [enter place] stands before the loop, and defines a register that
     keeps which threads entered. The line [leave entry], of that line [entry],
-    stands after the loop's exit, before the label of [place]. *)
+    stands after the loop's exit, before the label of [place]. Those of a
+    counted loop meet once, after its branch where it has one
+    ({!counted_loops}). *)
 
 (** {1:readying Readying a kernel} *)
 
@@ -407,4 +433,7 @@ val ready : t -> (unit -> int) -> Ops.t -> Ops.t
       alternative share theirs, and so do the stores of one type and length;
     - of a register, a load is the selection of its value or the alternative,
       and a store stores the selection of the value or what the register holds
-      on that trip of the loops around the store. *)
+      on that trip of the loops around the store.
+
+    Each range that [isa.parts] holds of reads a place of its own, numbered by
+    [slots], where its threads meet ({!with_meetings}). *)

@@ -2200,16 +2200,6 @@ module Make () : S = struct
   let jump_if condition place flags =
     ins Dtype.Void (of_width condition jump) [ place; flags ]
 
-  (* The bound of a loop, which its compare takes as a constant or in a
-     register. *)
-  let bound n =
-    let is_moved =
-      match literal n with
-      | Some v -> not (fits_int32 v)
-      | None -> from_floats n
-    in
-    if is_moved then general n else n
-
   let calls =
     {
       (* By System V. A function may write each register that a kernel may. *)
@@ -2246,7 +2236,6 @@ module Make () : S = struct
       computed = computed ~is_settled;
       by_flags;
       select_pointer = select_general Dtype.Uint64 64;
-      bound;
       jump =
         (fun ~holds c place ->
           let compare, condition = flags c in
@@ -2274,12 +2263,6 @@ module Make () : S = struct
     operands
       { base = stack_pointer; index = None; scale = 1; disp = Int64.of_int at }
 
-  let below count n =
-    let w = bits (dtype count) in
-    match literal (Ops.without_after n) with
-    | Some n -> ins Dtype.Void (of_width w cmp_imm) [ count; imm64 n ]
-    | None -> ins Dtype.Void (of_width w cmp) [ count; n ]
-
   let move x r =
     let row = if is_vector r then vmov else of_width 64 mov in
     ins ~regs:[ r ] (dtype x) row [ x ]
@@ -2302,14 +2285,6 @@ module Make () : S = struct
           | None -> false);
       reserve;
       frame_address = (fun at -> ins Dtype.Uint64 lea (in_frame at));
-      zero = (fun ~regs dt -> ins ~regs dt mov_imm32 [ zero ]);
-      next =
-        (fun ~regs count ->
-          let dt = dtype count in
-          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
-      below;
-      unless = jump_if Ge;
-      back = jump_if L;
       move;
     }
 

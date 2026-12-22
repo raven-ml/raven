@@ -230,12 +230,13 @@ let written_units isa units u =
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 let is_gone l = is_call l.before && Ops.is Op.Noop l.after
 
-(* The loop a line leaves: a jump's first operand is the loop, the label of its
-   start, or the place of a branch, which the branch's If reads. *)
+(* The loop a line leaves: a jump out of a loop reads its range, and one past a
+   branch is to the place that the branch's If reads. *)
 let left_by ~branch_of u =
   match operands u with
-  | l :: _ when not (Isa.is_label u) ->
-      if opens_loop l then Some l
+  | l :: rest when not (Isa.is_label u) ->
+      let loop = List.find_opt opens_loop (l :: rest) in
+      if Option.is_some loop then loop
       else if Isa.is_label l then Some (List.hd (operands l))
       else branch_of l
   | _ -> None

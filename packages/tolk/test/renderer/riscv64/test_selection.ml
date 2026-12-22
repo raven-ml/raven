@@ -247,6 +247,7 @@ let () =
                            addiw   t0, t0, 0
                            addiw   t1, a1, 0
                            subw    t0, t0, t1
+                           bge     zero, t0, .L0
                            addi    t2, zero, 2
                            addi    t3, zero, 72
                            addi    t4, zero, 9
@@ -256,14 +257,12 @@ let () =
                            addi    a6, zero, 0
                            vsetivli zero, 8, e32, m1, ta, ma
                            vmv.v.i v1, 0
-                           bge     a6, t0, .L0
                    .L1:
                            addw    a7, t1, a6
                            mulw    a0, a7, t3
                            slliw   a7, a7, 7
                            addi    a1, zero, 0
-                           bge     a1, t2, .L2
-                   .L3:
+                   .L2:
                            slliw   a2, a1, 3
                            vmv1r.v v2, v1
                            vmv1r.v v3, v1
@@ -274,8 +273,7 @@ let () =
                            vmv1r.v v8, v1
                            vmv1r.v v9, v1
                            addi    s0, zero, 0
-                           bge     s0, t4, .L4
-                   .L5:
+                   .L3:
                            addw    s1, a0, s0
                            sh2add  s1, s1, a5
                            flw     ft0, 0(s1)
@@ -298,9 +296,8 @@ let () =
                            vfmacc.vf v8, ft0, v10
                            flw     ft0, 252(s1)
                            vfmacc.vf v9, ft0, v10
-                           addi    s0, s0, 1
-                           blt     s0, t4, .L5
-                   .L4:
+                           addiw   s0, s0, 1
+                           blt     s0, t4, .L3
                            addw    a2, a7, a2
                            sh2add  a2, a2, a3
                            vse32.v v2, 0(a2)
@@ -318,9 +315,8 @@ let () =
                            vse32.v v8, 0(s0)
                            addi    a2, a2, 448
                            vse32.v v9, 0(a2)
-                           addi    a1, a1, 1
-                           blt     a1, t2, .L3
-                   .L2:
+                           addiw   a1, a1, 1
+                           blt     a1, t2, .L2
                            addiw   a6, a6, 1
                            blt     a6, t0, .L1
                    .L0:
@@ -339,6 +335,7 @@ let () =
                            addiw   t0, t0, 0
                            addiw   t1, a1, 0
                            subw    t0, t0, t1
+                           bge     zero, t0, .L0
                            lui     t2, 171
                            addiw   t2, t2, -1365
                            slli    t2, t2, 12
@@ -347,7 +344,6 @@ let () =
                            ld      t4, 16(a0)
                            ld      a3, 8(a0)
                            addi    a4, zero, 0
-                           bge     a4, t0, .L0
                    .L1:
                            addw    a5, t1, a4
                            sh2add  a6, a5, a3
@@ -381,15 +377,13 @@ let () =
                            slli    t2, t0, 32
                            ld      t3, 0(a0)
                            addi    t4, zero, 0
-                           bge     t4, t2, .L0
-                   .L1:
+                   .L0:
                            slli    a3, t4, 1
                            add     a3, t3, a3
                            add     a3, a3, t1
                            sb      t0, 0(a3)
                            addi    t4, t4, 1
-                           blt     t4, t2, .L1
-                   .L0:
+                           blt     t4, t2, .L0
                            ret
                    |});
            ];

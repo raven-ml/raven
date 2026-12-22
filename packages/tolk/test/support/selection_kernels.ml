@@ -1277,6 +1277,30 @@ let around_a_loop =
         ];
   }
 
+(* Two loops of one range argument, each of as many trips as an element says, up
+   to 7: one after the other, or [nested]. *)
+let loops_alike ~nested =
+  let loop k =
+    let n = Ops.load (at (buffer 1 2 Int32) (Ops.int k)) [] in
+    let trips = Ops.alu n And [ i32 7 ] in
+    Ops.range ~axis_type:Loop ~dtype:Int32 (Sym trips) [ 0 ]
+  in
+  let i = loop 0 and j = loop 1 in
+  let store slot n place x = Ops.store (at (buffer slot n Int32) place) x in
+  let effects =
+    if nested then
+      let place = Ops.add (Ops.mul i (i32 8)) j in
+      [ Ops.end_ (Ops.end_ (store 0 64 place (Ops.add i j)) [ j ]) [ i ] ]
+    else [ Ops.end_ (store 0 8 i i) [ i ]; Ops.end_ (store 2 8 j j) [ j ] ]
+  in
+  {
+    name =
+      (if nested then "a loop in another of its range's argument"
+       else "a loop after another of its range's argument");
+    sink = sink "loops_alike" effects;
+    sizes = [ (1, Int32, 2) ];
+  }
+
 (* The sum over [j] of [x] at [3 - i], which no lane of [j] changes, where a
    load whose gate never holds is not 1, and elsewhere of other elements, or if
    [same] of that one again, once what selects it has folded. *)
@@ -1455,7 +1479,12 @@ let kernels =
       List.concat_map
         (fun dt -> [ repeated dt ~stored:false; repeated dt ~stored:true ])
         Dtype.[ Float32; Float64; Float16; Int32 ];
-      [ trips_by_a_float; around_a_loop ];
+      [
+        trips_by_a_float;
+        around_a_loop;
+        loops_alike ~nested:false;
+        loops_alike ~nested:true;
+      ];
       List.map greatest_of_rows [ 2; 3; 4 ];
       List.concat_map
         (fun same ->

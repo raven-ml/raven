@@ -1482,8 +1482,9 @@ module Make () : S = struct
 
   (* The comparison [c] of numbers alone: an instruction, whether it gives 0 or
      1 or any number but 0 for 1, and whether [c] holds where it does not give
-     0. *)
-  let comparison c =
+     0. A constant that fits is in the instruction where [in_place] holds of
+     it. *)
+  let comparison ?(in_place = Fun.const true) c =
     let dt = compared c in
     let a = wide (nth c 0) and b = wide (nth c 1) in
     let is_equality = Ops.op c <> Op.Cmplt in
@@ -1499,7 +1500,7 @@ module Make () : S = struct
       in
       let row, b =
         match literal b with
-        | Some v when is_near v -> (row_imm, imm64 v)
+        | Some v when is_near v && in_place v -> (row_imm, imm64 v)
         | _ -> (row, general b)
       in
       (row, [ general a; b ], (not is_equality) || Dtype.is_bool dt, holds)
@@ -1520,11 +1521,12 @@ module Make () : S = struct
     | false, false -> on sltu_imm [ x; imm 1 ]
 
   (* The comparison that a jump follows for the boolean [c], and the jump's
-     condition. *)
+     condition. A jump compares two registers, or one with zero, by itself
+     ([fused]). *)
   let flags c =
     let row, srcs, holds =
       if compares c then
-        let row, srcs, _, holds = comparison c in
+        let row, srcs, _, holds = comparison ~in_place:(Int64.equal 0L) c in
         (row, srcs, holds)
       else (xor_imm, [ general c; imm 0 ], true)
     in
@@ -1919,7 +1921,6 @@ module Make () : S = struct
       by_flags = (fun _ _ -> false);
       select_pointer = select_general Dtype.Uint64;
       (* A jump compares registers alone. *)
-      bound = (fun n -> general (wide n));
       jump =
         (fun ~holds c place ->
           let compare, condition = flags c in
@@ -2122,15 +2123,6 @@ module Make () : S = struct
       reserve = Lines.reserve;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
-      zero =
-        (fun ~regs dt -> ins ~regs dt (of_width 64 add_imm) [ zero; imm 0 ]);
-      next =
-        (fun ~regs count ->
-          let dt = dtype count in
-          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
-      below = (fun count n -> ins Dtype.Void slt [ condition; count; n ]);
-      unless = jump_if eq;
-      back = jump_if ne;
       move;
     }
 
