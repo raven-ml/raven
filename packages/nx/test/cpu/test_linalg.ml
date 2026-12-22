@@ -3,15 +3,14 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* nx.cpu's factorisations and triangular solves, as nx_cpu.mli states
-   them, by the promise each group holds: each result against its defining
-   relation within its bound, by residuals computed in double-double, on
-   operands well and badly conditioned, below the least normal number and
-   near the largest, at orders past its reductions' crossovers and on
-   matrices its algorithms find hard; the Upper factor's bits; the same bits
-   under every layout of the same values, in a batch and on one thread as on
-   the job's; a solve into its operand; its refusals; and no byte read or
-   written past an operand or a result. *)
+(* nx.cpu's factorisations and triangular solves, as nx_cpu.mli states them, by
+   the promise each group holds: each result against its defining relation
+   within its bound, by residuals computed in double-double, on operands well
+   and badly conditioned, below the least normal number and near the largest, at
+   orders past its reductions' crossovers and on matrices its algorithms find
+   hard; the Upper factor's bits; the same bits under every layout of the same
+   values, in a batch and on one thread as on the job's; a solve into its
+   operand; and no byte read or written past an operand or a result. *)
 
 open Windtrap
 open Nx_array_gen
@@ -171,15 +170,6 @@ let test_cpu_units b dt =
   if Nx_cpu.most_threads () = 1 then skip ~reason:"one thread" ();
   one_thread_agrees b with_units (fixed dt 256 160)
 
-(* A routine's operand [a], right-hand sides [b] for a solve, and
-   destinations [dsts], each near a fit. *)
-type misfit = {
-  routine : routine;
-  a : int array;
-  b : int array;
-  dsts : int array array;
-}
-
 let routine_name = function
   | Cholesky _ -> "cholesky"
   | Lu -> "lu"
@@ -193,178 +183,6 @@ let routine_name = function
   | Eig true -> "eig"
   | Eig false -> "eig's values"
   | Solve _ -> "solve_triangular"
-
-let pp_misfit ppf c =
-  Format.fprintf ppf "%s of %a%s into %s" (routine_name c.routine) pp_ints c.a
-    (if c.b <> [||] then Format.asprintf " and %a" pp_ints c.b else "")
-    (String.concat ", "
-       (Array.to_list (Array.map (Format.asprintf "%a" pp_ints) c.dsts)))
-
-(* The destinations' shapes Nx_kernel.Shape gives. *)
-let shapes c =
-  let module S = Nx_kernel.Shape in
-  match c.routine with
-  | Cholesky _ -> Result.map (fun y -> [| y |]) (S.cholesky c.a)
-  | Lu -> Result.map (fun (l, p, q) -> [| l; p; q |]) (S.lu c.a)
-  | Qr f -> Result.map (fun (q, r) -> [| q; r |]) (S.qr f c.a)
-  | Eigh true | Eig true -> Result.map (fun (w, x) -> [| w; x |]) (S.eigh c.a)
-  | Eigh false | Eig false -> Result.map (fun (w, _) -> [| w |]) (S.eigh c.a)
-  | Svd None ->
-      Result.map (fun (s, _, _) -> [| s |]) (S.svd Reduced c.a)
-  | Svd (Some f) -> Result.map (fun (s, u, vh) -> [| s; u; vh |]) (S.svd f c.a)
-  | Solve _ -> Result.map (fun y -> [| y |]) (S.solve_triangular c.a c.b)
-
-let arity = function
-  | Cholesky _ | Solve _ | Eigh false | Svd None | Eig false -> 1
-  | Lu | Svd (Some _) -> 3
-  | Qr _ | Eigh true | Eig true -> 2
-
-(* Square matrices half the time, and a vector now and then. *)
-let misfits =
-  Gen.with_pp pp_misfit
-    (let open Gen in
-     let solve =
-       Solve { triangle = Lower; adjoint = false; unit_diagonal = false }
-     in
-     let* routine =
-       of_list
-         [
-           Cholesky Lower;
-           Lu;
-           Qr Reduced;
-           Qr Complete;
-           Eigh true;
-           Eigh false;
-           Svd None;
-           Svd (Some Reduced);
-           Svd (Some Complete);
-           Eig true;
-           Eig false;
-           solve;
-         ]
-     in
-     let* batch = array ~size:(int_range 0 2) (int_range 0 3) in
-     let* m = int_range 0 4 in
-     let* n = int_range 0 4 in
-     let* square = bool in
-     let n = if square then m else n in
-     let* vector = int_range 0 9 in
-     let a = if vector = 0 then [| m |] else Array.append batch [| m; n |] in
-     let* cols = int_range 0 3 in
-     let* b = Elements.near (Array.append batch [| n; cols |]) in
-     let b = if routine = solve then b else [||] in
-     let c = { routine; a; b; dsts = [||] } in
-     let+ dsts =
-       match shapes c with
-       | Ok ys ->
-           let rec go i acc =
-             if i < 0 then constant (Array.of_list acc)
-             else
-               let* y = Elements.near ys.(i) in
-               go (i - 1) (y :: acc)
-           in
-           go (Array.length ys - 1) []
-       | Error _ -> constant (Array.make (arity routine) a)
-     in
-     { c with dsts })
-
-let law_cpu_refuses (b : Support.backend) c =
-  let module K = (val b.kernels) in
-  let zeros s =
-    A.of_array D.Float32 (Iarray.of_array s)
-      (Array.make (Elements.total s) 0.)
-  in
-  let a = zeros c.a in
-  let dtype i =
-    match c.routine with
-    | Lu when i > 0 -> D.Any D.Int64
-    | Eig _ -> D.Any D.Complex64
-    | _ -> D.Any D.Float32
-  in
-  let dsts = Array.mapi (fun i s -> (dtype i, s)) c.dsts in
-  let call (g : Misfit.guard) ds =
-    let a = g.g a in
-    let dst i = A.expect D.Float32 ds.(i) in
-    let ints i = A.expect D.Int64 ds.(i) in
-    let cdst i = A.expect D.Complex64 ds.(i) in
-    match c.routine with
-    | Cholesky t -> K.cholesky t ~dst:(dst 0) a
-    | Lu -> K.lu ~lu:(dst 0) ~pivots:(ints 1) ~perm:(ints 2) a
-    | Qr _ -> K.qr ~q:(dst 0) ~r:(dst 1) a
-    | Eigh true -> K.eigh ~w:(dst 0) ~v:(dst 1) a
-    | Eigh false -> K.eigh ~w:(dst 0) a
-    | Svd None -> K.svd ~s:(dst 0) a
-    | Svd (Some _) -> K.svd ~s:(dst 0) ~vectors:(~u:(dst 1), ~vh:(dst 2)) a
-    | Eig true -> K.eig ~w:(cdst 0) ~v:(cdst 1) a
-    | Eig false -> K.eig ~w:(cdst 0) a
-    | Solve { triangle; adjoint; unit_diagonal } ->
-        K.solve_triangular triangle ~adjoint ~unit_diagonal ~dst:(dst 0) a
-          (g.g (zeros c.b))
-  in
-  (* A QR's or an SVD's destinations fit as either factors' shapes. *)
-  let either r =
-    List.exists
-      (fun f -> shapes { c with routine = r f } = Ok c.dsts)
-      [ Nx_kernel.Reduced; Complete ]
-  in
-  let fit =
-    match c.routine with
-    | Qr _ -> either (fun f -> Qr f)
-    | Svd (Some _) -> either (fun f -> Svd (Some f))
-    | _ -> shapes c = Ok c.dsts
-  in
-  cover "fits" fit;
-  cover "misfits" (not fit);
-  Misfit.law ~msg:"a routine" ~what:"a shape" b ~fit dsts call;
-  (* nx_cpu.mli: every case that fits is computed. *)
-  if fit then
-    let fresh (D.Any d, s) = A.Any (A.create Rig.host d (Iarray.of_array s)) in
-    equal ~msg:"a call that fits" answer A.Done
-      (call { Misfit.g = Fun.id } (Array.map fresh dsts))
-
-(* Routines that do not fit, by a shape, or values of another precision than
-   [a]'s: not Done, and nothing written outside their destinations. *)
-let test_cpu_refusals (b : Support.backend) () =
-  let module K = (val b.kernels) in
-  let f32 = A.of_array D.Float32 [| 2; 2 |] [| 4.; 1.; 1.; 3. |] in
-  let wide = A.of_array D.Float32 [| 2; 3 |] [| 1.; 2.; 3.; 4.; 5.; 6. |] in
-  let tall = A.of_array D.Float32 [| 3; 2 |] [| 1.; 2.; 3.; 4.; 5.; 6. |] in
-  let c128 = A.of_array D.Complex128 [| 2; 2 |] (Array.make 4 Complex.one) in
-  let f = D.Float32 and c = D.Complex128 in
-  let misfit ~msg ~what dsts call = Misfit.check ~msg ~what b dsts call in
-  misfit ~msg:"not square" ~what:"a shape" [| (D.Any f, [| 2; 3 |]) |]
-    (fun g ds -> K.cholesky Lower ~dst:(A.expect f ds.(0)) (g.Misfit.g wide));
-  misfit ~msg:"a result of another shape" ~what:"a shape"
-    [| (D.Any f, [| 3; 3 |]) |]
-    (fun g ds -> K.cholesky Lower ~dst:(A.expect f ds.(0)) (g.Misfit.g f32));
-  misfit ~msg:"right-hand sides of other rows" ~what:"a shape"
-    [| (D.Any f, [| 3; 2 |]) |]
-    (fun g ds ->
-      K.solve_triangular Lower ~adjoint:false ~unit_diagonal:false
-        ~dst:(A.expect f ds.(0)) (g.Misfit.g f32)
-        (g.Misfit.g (A.create Rig.host f [| 3; 2 |])));
-  misfit ~msg:"a reduced q with a complete r" ~what:"a shape"
-    [| (D.Any f, [| 3; 2 |]); (D.Any f, [| 3; 2 |]) |]
-    (fun g ds ->
-      K.qr ~q:(A.expect f ds.(0)) ~r:(A.expect f ds.(1)) (g.Misfit.g tall));
-  (* Values of another precision than [a]'s, and of [a]'s own complex
-     dtype's. *)
-  misfit ~msg:"float64 singular values of float32" ~what:"a dtype"
-    [| (D.Any D.Float64, [| 2 |]) |]
-    (fun g ds -> K.svd ~s:(A.expect D.Float64 ds.(0)) (g.Misfit.g f32));
-  misfit ~msg:"float32 singular values of complex128" ~what:"a dtype"
-    [| (D.Any f, [| 2 |]); (D.Any c, [| 2; 2 |]); (D.Any c, [| 2; 2 |]) |]
-    (fun g ds ->
-      K.svd ~s:(A.expect f ds.(0))
-        ~vectors:(~u:(A.expect c ds.(1)), ~vh:(A.expect c ds.(2)))
-        (g.Misfit.g c128));
-  misfit ~msg:"float16 eigenvalues of float32" ~what:"a dtype"
-    [| (D.Any D.Float16, [| 2 |]) |]
-    (fun g ds -> K.eigh ~w:(A.expect D.Float16 ds.(0)) (g.Misfit.g f32));
-  misfit ~msg:"float32 eigenvalues of complex128" ~what:"a dtype"
-    [| (D.Any f, [| 2 |]); (D.Any c, [| 2; 2 |]) |]
-    (fun g ds ->
-      K.eigh ~w:(A.expect f ds.(0)) ~v:(A.expect c ds.(1)) (g.Misfit.g c128))
 
 (* Guard pages *)
 
@@ -486,13 +304,6 @@ let cpu (b : Support.backend) =
     [
       group "matrices"
         [
-          prop
-            "computes every case that fits; others are not Done and write \
-             nothing outside their results"
-            misfits
-            (run (law_cpu_refuses b));
-          test "routines of other dtypes and shapes are not Done"
-            test_cpu_refusals;
           prop ~count:100 ~examples:guard_examples
             "reads and writes no byte past its operands and results, whatever \
              pages lie beside them"

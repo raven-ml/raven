@@ -7,9 +7,9 @@
    states them: within the largest bound it allows a library of the exact sum,
    outputs without products and the signed zeros of a sum, integers wrapped in
    the accumulator, scaled and segmented contractions, the same bits through a
-   destination's view and into a destination identical to init, nothing written
-   where declined, and misfits refused. Each library computes every case the
-   laws draw: nx_cpu.mli, nx_cuda.mli and nx_amd.mli state it. *)
+   destination's view and into a destination identical to init, and nothing
+   written where declined. Each library computes every case the laws draw:
+   nx_cpu.mli, nx_cuda.mli and nx_amd.mli state it. *)
 
 open Windtrap
 open Contract_cases
@@ -1394,13 +1394,8 @@ let in_place_examples =
 
 (* Declines *)
 
-(* A kernel that declines writes nothing: [dst] keeps its values. Every kernel
-   library declines a scale with an integer or complex accumulator. *)
-let law_declined (b : Support.backend) (c, sa, sb) =
-  let scaled = Option.is_some sa || Option.is_some sb in
-  let declines = scaled && (is_integer c.acc || is_complex c.acc) in
-  cover "a scale with an integer acc" (declines && is_integer c.acc);
-  cover "a scale with a complex acc" (declines && is_complex c.acc);
+(* A kernel that declines writes nothing: [dst] keeps its values. *)
+let law_declined (b : Support.backend) c =
   let y, _, _ = sizes c in
   let threes =
     A.Any (A.of_array D.Float64 (Iarray.of_array y) (Array.make (total y) 3.))
@@ -1408,82 +1403,11 @@ let law_declined (b : Support.backend) (c, sa, sb) =
   let dst = on b (cast_to c.out threes) in
   let before = planes c.out (host dst) in
   let init = Option.map (on b) c.init in
-  let scale s = scale_on b (scale_of s) in
-  let sa = Option.map scale sa and sb = Option.map scale sb in
-  match contract ?sa ?sb b.kernels c ~dst (on b c.a) (on b c.b) init with
+  match contract b.kernels c ~dst (on b c.a) (on b c.b) init with
   | A.Declined ->
       equal (array (array float_exact)) before (planes c.out (host dst))
-  | A.Done when declines ->
-      fail "computed a scale with an integer or complex acc"
   | A.Done -> ()
   | r -> failf "contract answered %a" Nx_array_support.pp_answer r
-
-(* Misfits *)
-
-(* A contraction whose operands Shape.contract answers Error for, or whose dst's
-   shape is not the result's, does not fit: not Done, and nothing written
-   outside dst. Misfits in the pairs' extents, the operands' ranks and dst, a
-   result past max_numel, and one behind a group that does not merge. *)
-let test_misfits (b : Support.backend) () =
-  let module K = (val b.kernels) in
-  let arr s =
-    let ones = Array.make (total s) 1. in
-    let x = A.of_array D.Float32 (Iarray.of_array s) ones in
-    A.expect D.Float32 (on b (A.Any x))
-  in
-  let refused ~msg ?(batch : _ iarray = [||]) contracting dst a b' =
-    Misfit.check ~msg ~what:"a shape" b
-      [| (f32, dst) |]
-      (fun g ds ->
-        K.contract ~batch ~contracting ~segments:None ~acc:f32
-          ~dst:(A.expect D.Float32 ds.(0))
-          ~init:None
-          (plain (g.g a))
-          (plain (g.g b')))
-  in
-  let mm : _ iarray = [| (1, 0) |] in
-  refused ~msg:"contracted extents" mm [| 2; 3 |]
-    (arr [| 2; 4 |])
-    (arr [| 5; 3 |]);
-  refused ~msg:"dst's shape" mm [| 3; 2 |] (arr [| 2; 4 |]) (arr [| 4; 3 |]);
-  refused ~msg:"dst's rank" mm [| 6 |] (arr [| 2; 4 |]) (arr [| 4; 3 |]);
-  refused ~msg:"a's rank" mm [| 2; 3 |] (arr [| 4 |]) (arr [| 4; 3 |]);
-  let k = 1 lsl 27 in
-  refused ~msg:"a result past max_numel" mm [| 1; 1 |]
-    (arr [| k; 0 |])
-    (arr [| 0; k |]);
-  (* [a]'s batch axes transposed, its contracted extent 4 against [b]'s 5. *)
-  let a =
-    let x = arr [| 3; 2; 2; 4 |] in
-    Option.get (A.move (Nx_array.Move.Permute [| 1; 0; 2; 3 |]) x)
-  in
-  refused ~msg:"behind an unmerged group"
-    ~batch:[| (0, 0); (1, 1) |]
-    [| (3, 2) |]
-    [| 2; 3; 2; 2 |] a
-    (arr [| 2; 3; 5; 2 |])
-
-(* An [acc] Nx_kernel.accumulates refuses, a narrow float's or a boolean's, does
-   not fit: not Done, and nothing written outside dst. *)
-let test_acc_refused (b : Support.backend) () =
-  let module K = (val b.kernels) in
-  let a = A.create b.device D.Float32 [| 2; 3 |] in
-  let x = A.create b.device D.Float32 [| 3; 2 |] in
-  List.iter
-    (fun acc ->
-      Misfit.check
-        ~msg:(Format.asprintf "an accumulator of %a" pp_dtype acc)
-        ~what:"a dtype" b
-        [| (f32, [| 2; 2 |]) |]
-        (fun g ds ->
-          K.contract ~batch:[||]
-            ~contracting:[| (1, 0) |]
-            ~segments:None ~acc
-            ~dst:(A.expect D.Float32 ds.(0))
-            ~init:None
-            (plain (g.g a))
-            (plain (g.g x))))
-    D.[ Any Float16; Any Bfloat16; Any Bool ]
 
 (* Rows whose result has as many axes as a layout, 32: a's row [i], [2 i + 1]
    and [2 i + 2], times b's group [ids.(i)], the identity then the columns
@@ -1582,13 +1506,6 @@ let laws ?paths ~examples (d : Support.declared) =
         "a destination identical to init gives a fresh one's bits"
         (deferred in_place_case)
         (forced (fun b c -> law_in_place b c));
-      prop "a declined contraction writes nothing" unscalable (run law_declined);
-      test
-        "a call of shapes that do not fit is not Done and writes nothing \
-         outside dst"
-        (check (fun b () -> test_misfits b ()));
-      test "an acc a contraction does not compute in is not Done"
-        (check (fun b () -> test_acc_refused b ()));
     ]
 
 (* nx_cuda.mli and nx_amd.mli: an operand whose contracted axes do not form one
@@ -2011,13 +1928,6 @@ let test_many_rows (b : Support.backend) () =
     got;
   equal ~msg:"rows whose product differs" int 0 (List.length !bad)
 
-(* Unscaled cases, of which nx.metal declines those of the dtypes it does not
-   compute, and scaled ones of an integer or complex accumulator, which it
-   declines. A scale with a complex acc is one case in six. *)
-let metal_decline_cases =
-  Gen.with_pp pp_scaled
-    (Gen.one_of [ Gen.map (fun c -> (c, None, None)) any_case; unscalable ])
-
 (* nx.metal's laws: those of the calls it computes, its bound that of its flush
    (nx_metal.mli), a dst through any view. Its examples are nx.cpu's regimes of
    the dtypes it computes and, for its bound, complex64 outputs with a part not
@@ -2062,8 +1972,8 @@ let metal_laws (d : Support.declared) =
       prop "a destination through a view gets a fresh one's bits"
         (view_case_of staged_case)
         (run (law_dst_view ~covers:apart_covers));
-      prop ~count:150 "a declined contraction writes nothing"
-        metal_decline_cases (run law_declined);
+      prop ~count:150 "a declined contraction writes nothing" any_case
+        (run law_declined);
       prop ~examples:staged_examples
         "a destination identical to init gives a fresh one's bits" staged_case
         (run (fun b c -> law_in_place b c));
@@ -2072,12 +1982,6 @@ let metal_laws (d : Support.declared) =
          bits"
         (view_case_of staged_case)
         (run (fun b (c, v) -> law_in_place ~covers:any_apart ~view:v b c));
-      test
-        "a call of shapes that do not fit is not Done and writes nothing \
-         outside dst"
-        (run (fun b () -> test_misfits b ()));
-      test "an acc a contraction does not compute in is not Done"
-        (run (fun b () -> test_acc_refused b ()));
     ]
 
 (* nx.cpu under each target table, then nx.cuda, then nx.amd, whose bound law

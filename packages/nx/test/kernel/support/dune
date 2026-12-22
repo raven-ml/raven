@@ -65,7 +65,7 @@
 ; Annex F's special values of the float kinds, and the cases, references
 ; and laws of copies, casts and maps, of reductions and scans, of
 ; contractions, of gathers and scatters, of factorisations, and of calls
-; that do not fit.
+; between fences.
 
 (library
  (name nx_kernel_cases)
@@ -82,7 +82,7 @@
   linalg_cases
   linalg_laws
   exact
-  misfit)
+  fenced)
  (libraries
   nx_array
   nx_array_gen

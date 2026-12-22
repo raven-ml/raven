@@ -330,50 +330,24 @@ let law_many (b : Support.backend) c =
   cover "about a key a row" (2 * k > c.shape.(0));
   agrees b c keys words
 
-(* Misfits *)
+(* Fences *)
 
-let pp_misfit ppf (k, i, f, c, n) =
-  Format.fprintf ppf "keys %a ids %a first %a counts %a count %a" pp_ints k
-    pp_ints i pp_ints f pp_ints c pp_ints n
+(* A numbering's [n] keys of [w] words, its first and counts of [m] rows. *)
+let extents =
+  let pp ppf (n, w, m) = Format.fprintf ppf "%d keys of %d, first %d" n w m in
+  Gen.with_pp pp Gen.(triple (int_range 0 4) (int_range 0 2) (int_range 0 3))
 
-(* Shapes of keys, ids, first, counts and count, each near a fit. *)
-let misfits =
-  let open Gen in
-  let near d =
-    frequency [ (3, constant d); (1, int_range (max 0 (d - 1)) (d + 1)) ]
-  in
-  with_pp pp_misfit
-    (let* n = int_range 0 4 in
-     let* w = int_range 0 2 in
-     let* m = int_range 0 3 in
-     let* rank =
-       frequency [ (5, constant 2); (1, constant 1); (1, constant 3) ]
-     in
-     let keys = Array.sub [| n; w; 1 |] 0 rank in
-     let* i = near n in
-     let* c = near m in
-     let+ count = frequency [ (5, constant [||]); (1, constant [| 1 |]) ] in
-     (keys, [| i |], [| m |], [| c |], count))
-
-let law_misfit (b : Support.backend) (keys, ids, first, counts, count) =
+let law_fenced (b : Support.backend) (n, w, m) =
   let module K = (val b.kernels) in
-  let make s = A.create b.device D.Int64 (Iarray.of_array s) in
-  let fits =
-    match Nx_kernel.Shape.unique ~size:first.(0) keys with
-    | Ok (i, f, c) -> i = ids && f = first && f = counts && c = count
-    | Error _ -> false
-  in
-  cover "fits" fits;
-  cover "misfits" (not fits);
-  let call (g : Misfit.guard) ds =
-    let at k = A.expect D.Int64 ds.(k) in
-    K.unique ~ids:(at 0) ~first:(at 1) ~counts:(at 2) ~count:(at 3)
-      (g.g (make keys))
-  in
-  let dsts =
-    Array.map (fun s -> (D.Any D.Int64, s)) [| ids; first; counts; count |]
-  in
-  Misfit.law ~msg:"a numbering" ~what:"a shape" b ~fit:fits dsts call
+  let keys = A.create b.device D.Int64 [| n; w |] in
+  Fenced.check ~msg:"a numbering" b
+    (Array.map
+       (fun s -> (D.Any D.Int64, s))
+       [| [| n |]; [| m |]; [| m |]; [||] |])
+    (fun g ds ->
+      let at k = A.expect D.Int64 ds.(k) in
+      K.unique ~ids:(at 0) ~first:(at 1) ~counts:(at 2) ~count:(at 3)
+        (g.Fenced.g keys))
 
 (* nx.cpu *)
 
@@ -527,9 +501,9 @@ let laws (d : Support.declared) =
       prop ~count:4 ~examples:(many @ large)
         "numbers many rows in order of first appearance" threaded (run law_many);
       prop
-        "a call of shapes Nx_kernel.Shape.unique refuses is not Done and \
-         writes nothing outside its destinations"
-        misfits (run law_misfit);
+        "reads and writes nothing outside its arrays, and nothing where it \
+         declines"
+        extents (run law_fenced);
     ]
 
 let cpu (b : Support.backend) =

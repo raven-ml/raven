@@ -5,8 +5,7 @@
 
 (* Elements as their bits, for the suites whose references move elements:
    gathers, scatters and sorts. Arrays are drawn through views, and their
-   elements read back in C order of indices as strings of their bytes.
-   Shapes near a fit draw the refusals of nx.cpu's suites. *)
+   elements read back in C order of indices as strings of their bytes. *)
 
 open Windtrap
 module A = Nx_array
@@ -506,31 +505,6 @@ let agree ?msg (first : Nx_kernels_support.backend) second call =
 let agree_bits (first : Nx_kernels_support.backend) second call =
   let want = call first in
   matching (fun _ -> String.equal) want (call second)
-
-(* Shapes near a fit *)
-
-(* [s] mostly, else [s] missed by one change: an extent one larger, the last
-   axis dropped, or an axis of 1 appended. *)
-let near s =
-  let r = Array.length s in
-  let grow i = Array.mapi (fun j d -> if j = i then d + 1 else d) s in
-  let misses =
-    (1, Gen.constant (Array.append s [| 1 |]))
-    ::
-    (if r = 0 then []
-     else
-       [
-         (1, Gen.map grow (Gen.int_range 0 (r - 1)));
-         (1, Gen.constant (Array.sub s 0 (r - 1)));
-       ])
-  in
-  Gen.frequency ((6, Gen.constant s) :: misses)
-
-(* An axis of [s] mostly, else -1 or its rank. *)
-let axis_near s =
-  let r = Array.length s in
-  let inside = if r = 0 then Gen.constant 0 else Gen.int_range 0 (r - 1) in
-  Gen.frequency [ (8, inside); (1, Gen.constant (-1)); (1, Gen.constant r) ]
 
 (* [s] with [n] along [axis], where it has that axis. *)
 let along s axis n = Array.mapi (fun i d -> if i = axis then n else d) s

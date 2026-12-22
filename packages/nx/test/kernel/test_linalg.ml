@@ -584,21 +584,20 @@ let test_overlapping (b : Support.backend) () =
 
 (* Dtypes *)
 
-(* A row's call into destinations of the dtypes and shapes [dsts]: a call that
-   does not [fit] is not Done and writes nothing outside them; one that fits
-   answers no Wrong_dtype. *)
-let dtype_case (b : Support.backend) ~fit dsts call =
-  if not fit then Misfit.check ~msg:"" ~what:"a dtype" b dsts call
-  else
-    let fresh (D.Any d, s) = A.Any (A.create b.device d (Iarray.of_array s)) in
-    let got = call { Misfit.g = Fun.id } (Array.map fresh dsts) in
-    if got = A.Wrong_dtype then fail "answered Wrong_dtype"
+(* A row's call into fresh destinations of the dtypes and shapes [dsts] answers
+   no Wrong_dtype. *)
+let dtype_case (b : Support.backend) dsts call =
+  let fresh (D.Any d, s) = A.Any (A.create b.device d (Iarray.of_array s)) in
+  if call (Array.map fresh dsts) = A.Wrong_dtype then
+    fail "answered Wrong_dtype"
 
 (* Each routine at each dtype of [a]: cholesky, lu, qr and solve_triangular take
    float32, float64, complex64 and complex128; eig's results are complex, svd's
    and eigh's values floats, each of [a]'s precision. Each row is its routine,
-   [a]'s dtype, the results' and whether it fits. *)
+   [a]'s dtype, the results' and whether the routine takes them. *)
 let dtype_rows =
+  List.filter (fun (_, fit, _) -> fit)
+  @@
   let takes (D.Any dt) =
     match dt with
     | D.Float32 | D.Float64 | D.Complex64 | D.Complex128 -> true
@@ -625,14 +624,14 @@ let dtype_rows =
         [
           row "eig" ~into:(D.Any c) fit (fun b ->
               let (module K : Nx_kernel.S) = b.Support.kernels in
-              dtype_case b ~fit
+              dtype_case b
                 [| (D.Any c, n); (D.Any c, sq) |]
-                (fun g ds -> K.eig ~w:(z ds 0) ~v:(z ds 1) (g.Misfit.g (a b))));
+                (fun ds -> K.eig ~w:(z ds 0) ~v:(z ds 1) (a b)));
           row "eig's values" ~into:(D.Any c) fit (fun b ->
               let (module K : Nx_kernel.S) = b.Support.kernels in
-              dtype_case b ~fit
+              dtype_case b
                 [| (D.Any c, n) |]
-                (fun g ds -> K.eig ~w:(z ds 0) (g.Misfit.g (a b))));
+                (fun ds -> K.eig ~w:(z ds 0) (a b)));
         ]
       in
       let real (type r) (f : (float, r) D.t) =
@@ -645,27 +644,21 @@ let dtype_rows =
         [
           row "svd" ~into fit (fun b ->
               let (module K : Nx_kernel.S) = kernels b in
-              dtype_case b ~fit
+              dtype_case b
                 [| (into, n); m; m |]
-                (fun g ds ->
-                  K.svd ~s:(y ds)
-                    ~vectors:(~u:(x ds 1), ~vh:(x ds 2))
-                    (g.Misfit.g (a b))));
+                (fun ds ->
+                  K.svd ~s:(y ds) ~vectors:(~u:(x ds 1), ~vh:(x ds 2)) (a b)));
           row "svd's values" ~into fit (fun b ->
               let (module K : Nx_kernel.S) = kernels b in
-              dtype_case b ~fit
-                [| (into, n) |]
-                (fun g ds -> K.svd ~s:(y ds) (g.Misfit.g (a b))));
+              dtype_case b [| (into, n) |] (fun ds -> K.svd ~s:(y ds) (a b)));
           row "eigh" ~into fit (fun b ->
               let (module K : Nx_kernel.S) = kernels b in
-              dtype_case b ~fit
+              dtype_case b
                 [| (into, n); m |]
-                (fun g ds -> K.eigh ~w:(y ds) ~v:(x ds 1) (g.Misfit.g (a b))));
+                (fun ds -> K.eigh ~w:(y ds) ~v:(x ds 1) (a b)));
           row "eigh's values" ~into fit (fun b ->
               let (module K : Nx_kernel.S) = kernels b in
-              dtype_case b ~fit
-                [| (into, n) |]
-                (fun g ds -> K.eigh ~w:(y ds) (g.Misfit.g (a b))));
+              dtype_case b [| (into, n) |] (fun ds -> K.eigh ~w:(y ds) (a b)));
         ]
       in
       let i64 = D.Any D.Int64 in
@@ -673,28 +666,25 @@ let dtype_rows =
       let routine name dsts call =
         row name fit (fun b ->
             let (module K : Nx_kernel.S) = b.Support.kernels in
-            dtype_case b ~fit dsts (fun g ds ->
-                call (module K : Nx_kernel.S) b g ds))
+            dtype_case b dsts (fun ds -> call (module K : Nx_kernel.S) b ds))
       in
       eig D.Complex64 @ eig D.Complex128 @ real D.Float16 @ real D.Float32
       @ real D.Float64
       @ [
-          routine "cholesky" [| m |] (fun (module K) b g ds ->
-              K.cholesky Lower ~dst:(x ds 0) (g.Misfit.g (a b)));
+          routine "cholesky" [| m |] (fun (module K) b ds ->
+              K.cholesky Lower ~dst:(x ds 0) (a b));
           routine "lu"
             [| m; (i64, n); (i64, n) |]
-            (fun (module K) b g ds ->
+            (fun (module K) b ds ->
               K.lu ~lu:(x ds 0)
                 ~pivots:(A.expect D.Int64 ds.(1))
                 ~perm:(A.expect D.Int64 ds.(2))
-                (g.Misfit.g (a b)));
-          routine "qr" [| m; m |] (fun (module K) b g ds ->
-              K.qr ~q:(x ds 0) ~r:(x ds 1) (g.Misfit.g (a b)));
-          routine "solve_triangular" [| m |] (fun (module K) b g ds ->
+                (a b));
+          routine "qr" [| m; m |] (fun (module K) b ds ->
+              K.qr ~q:(x ds 0) ~r:(x ds 1) (a b));
+          routine "solve_triangular" [| m |] (fun (module K) b ds ->
               K.solve_triangular Lower ~adjoint:false ~unit_diagonal:false
-                ~dst:(x ds 0)
-                (g.Misfit.g (a b))
-                (g.Misfit.g (a b)));
+                ~dst:(x ds 0) (a b) (a b));
         ])
     D.all
 
@@ -1023,9 +1013,7 @@ let metal (d : Support.declared) =
       cases ~id:pivot_id "LU's pivot is the scan's" pivot_rules (run test_pivot);
       cases
         ~id:(fun (id, _, _) -> id)
-        "routines take floats and complex numbers alone; a call at another \
-         dtype is not Done and writes nothing outside its destinations"
-        dtype_rows
+        "routines take float32, float64, complex64 and complex128" dtype_rows
         (run (fun b (_, _, call) -> call b));
       batches_of run;
     ]

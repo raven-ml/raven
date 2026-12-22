@@ -32,44 +32,6 @@ let refuses r dst call =
 
 let f32s xs = A.of_array D.Float32 [| Array.length xs |] xs
 
-(* A program's copy of a float32, over a load or into a destination of another
-   dtype. *)
-let copy_f32 ~dst x =
-  let f = D.Any D.Float32 in
-  Nx_cpu.map
-    (Nx_kernel.Prog.of_node ~ins:[| f |] (Op1 (Copy, f, 0)))
-    ~dsts:[| A.Any dst |] [| Nx_kernel.Plain x |]
-
-let test_misfits () =
-  let f32 = D.Float32 in
-  let x = A.of_array f32 [| 2; 3 |] [| 1.; 2.; 3.; 4.; 5.; 6. |] in
-  let i32 = A.of_array D.Int32 [| 2; 3 |] (Array.make 6 7l) in
-  let t = Option.get (A.move (M.Permute [| 1; 0 |]) x) in
-  let misfit ~msg ~what dt call =
-    Misfit.check ~msg ~what cpu
-      [| (D.Any dt, [| 2; 3 |]) |]
-      (fun g ds -> call g (A.expect dt ds.(0)))
-  in
-  misfit ~msg:"a copy of int32 as float32" ~what:"a dtype" f32 (fun g dst ->
-      copy_f32 ~dst (g.Misfit.g i32));
-  misfit ~msg:"a copy of another shape" ~what:"a shape" f32 (fun g dst ->
-      copy ~dst (g.Misfit.g t));
-  misfit ~msg:"a cast of another shape" ~what:"a shape" f32 (fun g dst ->
-      cast ~dst (g.Misfit.g t));
-  misfit ~msg:"a copy of float32 into int32" ~what:"a dtype" D.Int32
-    (fun g dst -> copy_f32 ~dst (g.Misfit.g x));
-  let f32' = D.Any f32 in
-  Misfit.check ~msg:"a destination of another dtype" ~what:"a dtype" cpu
-    [| (D.Any D.Float64, [| 1 |]) |]
-    (fun g ds ->
-      Nx_cpu.map
-        (P.of_node ~ins:[| f32' |] (Op1 (Unary Neg, f32', 0)))
-        ~dsts:(Iarray.of_array ds)
-        [| Plain (g.Misfit.g (f32s [| 1. |])) |]);
-  Misfit.check ~msg:"an iota into int32" ~what:"a dtype" cpu
-    [| (D.Any D.Int32, [| 2 |]) |]
-    (fun _ ds -> Support.map0 kernels (Iota 0) ~dst:(A.expect D.Int32 ds.(0)))
-
 (* Into bytes the source reads, and into a broadcast. *)
 let test_door_refusals () =
   let flat = f32s [| 1.; 2.; 3.; 4.; 5.; 6. |] in
@@ -373,52 +335,10 @@ let law_bool_byte b =
     (Array.make 2 (if b <> 0 then 1l else 0l))
     (A.to_array int)
 
-(* A map whose coordinate names an axis past its rank does not fit: not
-   Done, and nothing written outside its destination. *)
-let test_coord_past_rank () =
-  let p =
-    P.v ~ins:[||] [| P.Coord 1; Op1 (Cast, D.Any D.Float32, 0) |] ~outs:[| 1 |]
-  in
-  Misfit.check ~msg:"a coordinate past the rank" ~what:"an attribute"
-    Support.cpu
-    [| (D.Any D.Float32, [| 3 |]) |]
-    (fun _ ds -> Nx_cpu.map p ~dsts:(Iarray.of_array ds) [||])
-
-(* A map whose padded load has more elements than a layout admits, or
-   another shape than its destinations, is refused before it copies the
-   load, padded to 2^50 elements, more than any host's memory: not Done,
-   and nothing written outside its destination. *)
-let test_padded_misfits () =
-  let x = A.of_array D.Float32 [| 2 |] [| 1.; 2. |] in
-  let padded lo : Nx_kernel.load =
-    Padded
-      {
-        x;
-        fill = 0.;
-        pad = { lo = [| lo |]; hi = [| 0 |]; interior = [| 0 |]; windows = [||] };
-      }
-  in
-  let f32 = D.Any D.Float32 in
-  List.iter
-    (fun (name, p) ->
-      List.iter
-        (fun (what, lo) ->
-          Misfit.check ~msg:(name ^ ", " ^ what) ~what:"a shape" Support.cpu
-            [| (f32, [| 3 |]) |]
-            (fun g ds ->
-              Nx_cpu.map p ~dsts:(Iarray.of_array ds)
-                [| Misfit.load g (padded lo) |]))
-        [ ("past max_numel", L.max_numel - 1); ("another shape", 1 lsl 50) ])
-    [
-      ("identity", P.v ~ins:[| f32 |] [| P.In 0 |] ~outs:[| 0 |]);
-      ( "a program",
-        P.v ~ins:[| f32 |] [| P.In 0; Op2 (Binary Add, 0, 0) |] ~outs:[| 1 |] );
-    ]
-
-(* A padded load of a dead operand answers [Dead_buffer] and writes
-   nothing, also where none of the operand's elements lands in the loop
-   and every element read is the fill: float32 [2] cropped by 2 and padded
-   by 3, read by a map, a reduction and a scan. *)
+(* A padded load of a dead operand answers [Dead_buffer] and writes nothing,
+   also where none of the operand's elements lands in the loop and every element
+   read is the fill: float32 [2] cropped by 2 and padded by 3, read by a map, a
+   reduction and a scan. *)
 let test_padded_dead () =
   let x = A.of_array D.Float32 [| 2 |] [| 1.; 2. |] in
   equal ~msg:"freed" bool true (B.free (A.buffer x));
@@ -1717,18 +1637,11 @@ let maps =
 
 let refusals =
   group "refusals"
-    [
-      test "a misfit is not Done and writes nothing outside its destination"
-        test_misfits;
-      test "the door's refusals come before any write" test_door_refusals;
-      test "a coordinate past the rank is not Done" test_coord_past_rank;
-    ]
+    [ test "the door's refusals come before any write" test_door_refusals ]
 
 let padded =
   group "padded loads"
     [
-      test "a pad that does not fit is refused before its copy"
-        test_padded_misfits;
       test "a padded load of a dead operand is refused, fill alone or not"
         test_padded_dead;
     ]

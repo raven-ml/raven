@@ -654,50 +654,6 @@ let test_long_rows (b : Support.backend) () =
       | Some y -> agrees b c y)
     D.[ Any Bfloat16; Any Int4 ]
 
-(* Folds and a map's padded load that do not fit, by a shape, a pad of another
-   rank or booleans, which Prog.Add does not take: each with its misfit's class,
-   its destination's dtype and shape, and its call by a library, the operand,
-   made on the host, on the library's device. *)
-let misfits =
-  let p =
-    { Nx_kernel.lo = [| 1 |]; hi = [| 1 |]; interior = [| 0 |]; windows = [||] }
-  in
-  let f32 = D.Any D.Float32 in
-  let floats n =
-    A.Any (A.of_array D.Float32 [| n |] (Array.init n Float.of_int))
-  in
-  let fold (A.Any x) (b : Support.backend) (g : Misfit.guard) ds =
-    let module K = (val b.kernels) in
-    let x = g.g (Support.on b x) in
-    K.fold p ~dst:(A.expect (A.dtype x) ds.(0)) x
-  in
-  let map (b : Support.backend) (g : Misfit.guard) ds =
-    let module K = (val b.kernels) in
-    let id = Nx_kernel.Prog.v ~ins:[| f32 |] [| In 0 |] ~outs:[| 0 |] in
-    let x = g.g (Support.on b (A.expect D.Float32 (floats 5))) in
-    let pad = { p with lo = [| 1; 0 |] } in
-    K.map id ~dsts:(Iarray.of_array ds) [| Padded { x; fill = 0.; pad } |]
-  in
-  let bools =
-    A.Any (A.of_array D.Bool [| 5 |] [| true; false; true; false; true |])
-  in
-  [
-    ( "an operand of another shape",
-      "a shape",
-      [| (f32, [| 3 |]) |],
-      fold (floats 4) );
-    ( "a destination of another shape",
-      "a shape",
-      [| (f32, [| 4 |]) |],
-      fold (floats 5) );
-    ("a map's pad of another rank", "an attribute", [| (f32, [| 7 |]) |], map);
-    ("booleans", "a dtype", [| (D.Any D.Bool, [| 3 |]) |], fold bools);
-  ]
-
-(* Not Done, and nothing written outside the destination. *)
-let check_misfit (b : Support.backend) (msg, what, dsts, call) =
-  Misfit.check ~msg ~what b dsts (call b)
-
 (* A destination over its operand's bytes, one element on: the door refuses the
    fold as Overlapping. *)
 let test_overlapping (b : Support.backend) () =
@@ -921,11 +877,6 @@ let suite (d : Support.declared) =
             "declines exactly the dtypes it computes nothing on, before any \
              write"
             folded (around test_declines);
-          Windtrap.cases
-            ~id:(fun (msg, _, _, _) -> msg)
-            "a call of shapes, pads or dtypes that do not fit is not Done and \
-             writes nothing outside its destination"
-            misfits (around check_misfit);
           test
             "a destination over its operand's bytes is refused as Overlapping"
             (fun () -> around test_overlapping ());

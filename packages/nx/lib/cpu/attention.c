@@ -875,8 +875,8 @@ static int operand(void *ctx, int k, nx_operand *in) {
     *in = (nx_operand){Field(*o->vstarts, 0), NX_INT64, 0};
   else {
     /* With a program, each load is claimed at its operand's dtype, which
-       sizes its slot (map.c), so the door refuses another dtype.
-       Nx_kernel.attention_refusal refuses it first, in nx_cpu.ml. */
+       sizes its slot (map.c), so the door refuses another dtype, which
+       the caller does not pass (cpu.h, Checks). */
     int i = k - at - o->lengths - o->starts;
     int dt = o->g ? nx_cpu_prog_in(o->g, 1 + i)
                   : nx_array_dtype(Field(*o->vloads, i));
@@ -1000,11 +1000,11 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   CAMLparam5(vp, vranges, vscale, vo, vlse);
   CAMLxparam5(vlengths, vstarts, vq, vkv, vloads);
   CAMLlocal2(owner, vr);
-  /* The dtypes and the program are ones Nx_kernel.attention_refusal lets
-     through (nx_cpu.ml): q float16 to float64, the accumulator, lse's
-     dtype, float32 or float64 and not narrower, o of either, and the
-     program over the score and the loads, its outputs 0 and 2 bools
-     reading no score and its output 1 in the accumulator. */
+  /* The caller passes dtypes and a program that Nx_kernel.attention_refusal
+     lets through, which nothing here checks: q float16 to float64, the
+     accumulator, lse's dtype, float32 or float64 and not narrower, o of
+     either, and the program over the score and the loads, its outputs 0
+     and 2 bools reading no score and its output 1 in the accumulator. */
   int dt = nx_array_dtype(vq), acc = nx_array_dtype(vlse);
   int nl = (int)Wosize_val(vloads);
   int paged = Tag_val(vkv) == 1, lengths = Is_block(vlengths);

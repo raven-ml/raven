@@ -4,11 +4,10 @@
   ---------------------------------------------------------------------------*)
 
 (* Nx_kernel.S's calls and maps, run through every kernel library the host runs,
-   in nx_kernel.mli's order: what a call that does not fit, a refusal, a
-   destination, a shared buffer, a box and a NaN result give; check_dst, padded
-   loads, computes_on and map; then each kind of Nx_kernel.Prog a map computes,
-   against a reference built element by element, the exact ones exactly and the
-   others within Prog's bounds. *)
+   in nx_kernel.mli's order: what a refusal, a destination, a shared buffer, a
+   box and a NaN result give; padded loads, computes_on and map; then each kind
+   of Nx_kernel.Prog a map computes, against a reference built element by
+   element, the exact ones exactly and the others within Prog's bounds. *)
 
 open Windtrap
 open Nx_array_gen
@@ -696,16 +695,14 @@ let mid_insides =
       { op = const_of dt 3; dt; shape = [| 2; 5 |]; lead; trail })
     D.[ (Any Int4, (3, 2)); (Any Bit, (5, 1)) ]
 
-(* Calls that do not fit and refusals *)
+(* Refusals *)
 
 (* A map that does not fit: by a destination's or a load's dtype, a coordinate
-   past the loop's rank, an empty loop's included, a count of destinations or
-   loads, or their shapes. [refusal] is the refusal map_refusal names it by,
-   where it reads the misfit: it reads no shape but the rank. *)
+   past the loop's rank, an empty loop's included, or a count of destinations or
+   loads; and the refusal map_refusal names it by. *)
 type misfit = {
   name : string;
-  what : string;
-  refusal : A.answer option;
+  refusal : A.answer;
   program : P.t;
   dsts : (D.any * int array) array;
   loads : (D.any * int array) array;
@@ -716,62 +713,39 @@ let map_misfits =
   let double =
     P.v ~ins:[| f32 |] [| P.In 0; Op2 (Binary Add, 0, 0) |] ~outs:[| 1 |]
   in
-  let two =
-    P.v ~ins:[| f32 |] [| P.In 0; Op2 (Binary Add, 0, 0) |] ~outs:[| 0; 1 |]
-  in
   let coord axis = P.v ~ins:[||] [| P.Coord axis |] ~outs:[| 0 |] in
   let cast = P.v ~ins:[||] [| P.Coord 1; Op1 (Cast, f32, 0) |] ~outs:[| 1 |] in
-  let row name what refusal program dsts loads =
-    { name; what; refusal; program; dsts; loads }
+  let row name refusal program dsts loads =
+    { name; refusal; program; dsts; loads }
   in
-  let wrong = Some A.Wrong_dtype and shape = Some A.Shape_mismatch in
+  let wrong = A.Wrong_dtype and shape = A.Shape_mismatch in
   let v3 = [| (f32, [| 3 |]) |] in
   [
-    row "a destination of another dtype" "a dtype" wrong double
+    row "a destination of another dtype" wrong double
       [| (D.Any D.Float64, [| 3 |]) |]
       v3;
-    row "a load of another dtype" "a dtype" wrong double v3
+    row "a load of another dtype" wrong double v3
       [| (D.Any D.Float64, [| 3 |]) |];
-    row "a coordinate into a destination of another dtype" "a dtype" wrong
-      (coord 0) v3 [||];
-    row "a coordinate past the loop's rank" "an attribute" shape (coord 1)
+    row "a coordinate into a destination of another dtype" wrong (coord 0) v3
+      [||];
+    row "a coordinate past the loop's rank" shape (coord 1)
       [| (i64, [| 3 |]) |]
       [||];
-    row "a coordinate past the rank of a loop of no element" "an attribute"
-      shape (coord 1)
+    row "a coordinate past the rank of a loop of no element" shape (coord 1)
       [| (i64, [| 0 |]) |]
       [||];
-    row "a cast coordinate past the rank of a loop of no element" "an attribute"
-      shape cast
+    row "a cast coordinate past the rank of a loop of no element" shape cast
       [| (f32, [| 0 |]) |]
       [||];
-    row "no destination" "a count" shape double [||] v3;
-    row "two destinations" "a count" shape double (Array.append v3 v3) v3;
-    row "no load" "a count" shape double v3 [||];
-    row "two loads" "a count" shape double v3 (Array.append v3 v3);
-    row "a load of another shape" "a shape" None double v3 [| (f32, [| 4 |]) |];
-    row "a load of another rank" "a shape" None double v3
-      [| (f32, [| 3; 1 |]) |];
-    row "destinations of two shapes" "a shape" None two
-      [| (f32, [| 3 |]); (f32, [| 4 |]) |]
-      v3;
+    row "no destination" shape double [||] v3;
+    row "two destinations" shape double (Array.append v3 v3) v3;
+    row "no load" shape double v3 [||];
+    row "two loads" shape double v3 (Array.append v3 v3);
   ]
 
 (* The dtypes of destinations and loads as their dtypes and shapes give them, as
    Nx_kernel's rules read them. *)
 let specs = { Nx_kernel.arrays = Array.length; dtype = (fun a i -> fst a.(i)) }
-
-let check_map_misfit (b : Support.backend) r =
-  let module K = (val b.kernels) in
-  let loads =
-    Array.map
-      (fun (D.Any d, s) ->
-        Nx_kernel.Plain (A.create b.device d (Iarray.of_array s)))
-      r.loads
-  in
-  Misfit.check ~msg:r.name ~what:r.what b r.dsts (fun g ds ->
-      K.map r.program ~dsts:(Iarray.of_array ds)
-        (Iarray.map (Misfit.load g) (Iarray.of_array loads)))
 
 let check_misfit_named r =
   let rank = if r.dsts = [||] then 0 else Array.length (snd r.dsts.(0)) in
@@ -779,7 +753,7 @@ let check_misfit_named r =
     Nx_kernel.map_refusal r.program ~rank ~dsts:specs r.dsts ~loads:specs
       r.loads
   with
-  | Some (got, _) -> equal (option answer) r.refusal (Some got)
+  | Some (got, _) -> equal answer r.refusal got
   | None -> failf "the rule finds it fits"
 
 (* A program the draws make, of one or two loads of [dt] on a loop of rank
@@ -821,11 +795,9 @@ let refusals =
    pages holding a copy of its bytes. *)
 let read_only (b : Support.backend) x =
   let y = Nx_array_support.mapped_read_only (Support.host x) in
-  if Rig.equal b.device Rig.host then y
-  else
-    match B.borrow b.device (A.buffer y) with
-    | Some buf -> A.v (A.dtype y) (A.layout y) buf
-    | None -> skip ~reason:"the device maps no host pages" ()
+  match B.borrow b.device (A.buffer y) with
+  | Some buf -> A.v (A.dtype y) (A.layout y) buf
+  | None -> skip ~reason:"the device maps no host pages" ()
 
 let check_refusal (b : Support.backend) (name, want) =
   let module K = (val b.kernels) in
@@ -947,146 +919,6 @@ let test_scattered_loop (b : Support.backend) (call, what) =
       (A.to_array (Support.host base))
   in
   equal ~msg:"the other elements of its buffer" (array float_exact) guard kept
-
-(* A polymorphic maker of destinations. *)
-type maker = { mk : 'v 's. ('v, 's) D.t -> ('v, 's) A.t }
-
-(* Each kernel whose destinations must be C-contiguous, the destination [what],
-   and its call with [what] by [s] and its operands and every other destination
-   by [fresh]. A contraction's, which nx.cpu's, nx.cuda's and nx.amd's docs let
-   be strided, is not among them. *)
-let contiguous_calls :
-    (string
-    * string
-    * ((module Nx_kernel.S) -> fresh:maker -> maker -> A.answer))
-    list =
-  let pick what name s fresh = if what = name then s else fresh in
-  let ops fresh =
-    (fresh.mk D.Int64, fresh.mk D.Float32, fresh.mk D.Complex64)
-  in
-  let pad =
-    { Nx_kernel.lo = [| 0 |]; hi = [| 0 |]; interior = [| 0 |]; windows = [||] }
-  in
-  let one kernel f = [ (kernel, "dst", f) ] in
-  let each kernel whats f =
-    List.map (fun what -> (kernel, what, f what)) whats
-  in
-  List.concat
-    [
-      one "gather" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let i64, f32, _ = ops fresh in
-          K.gather ~axis:0 ~dst:(s.mk D.Float32) i64 f32);
-      one "gather_ranges" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let i64, f32, _ = ops fresh in
-          K.gather_ranges ~dst:(s.mk D.Float32) ~starts:i64 ~ends:i64 f32);
-      one "scatter" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let i64, f32, _ = ops fresh in
-          K.scatter Set ~unique:false ~axis:0 ~dst:(s.mk D.Float32) ~into:f32
-            i64 f32);
-      each "sort" [ "values"; "positions" ]
-        (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          let a name = pick what name s fresh in
-          K.sort ~axis:0 ~descending:false
-            ~values:((a "values").mk D.Float32)
-            ~positions:((a "positions").mk D.Int64)
-            f32);
-      each "unique" [ "ids"; "first"; "counts"; "count" ]
-        (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let i64, _, _ = ops fresh in
-          let a name = (pick what name s fresh).mk D.Int64 in
-          K.unique ~ids:(a "ids") ~first:(a "first") ~counts:(a "counts")
-            ~count:(a "count") i64);
-      one "assemble" (fun (module K : Nx_kernel.S) ~fresh:_ s ->
-          K.assemble ~fill:0. ~dst:(s.mk D.Float32) [||]);
-      one "fold" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          K.fold pad ~dst:(s.mk D.Float32) f32);
-      one "c2c" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let _, _, c64 = ops fresh in
-          K.c2c Forward ~axes:[| 0 |] ~dst:(s.mk D.Complex64) c64);
-      one "r2c" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          K.r2c ~axes:[| 0 |] ~dst:(s.mk D.Complex64) f32);
-      one "c2r" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let _, _, c64 = ops fresh in
-          K.c2r ~axes:[| 0 |] ~dst:(s.mk D.Float32) c64);
-      one "cholesky" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          K.cholesky Lower ~dst:(s.mk D.Float32) f32);
-      each "lu" [ "lu"; "pivots"; "perm" ]
-        (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          let a name = pick what name s fresh in
-          K.lu ~lu:((a "lu").mk D.Float32) ~pivots:((a "pivots").mk D.Int64)
-            ~perm:((a "perm").mk D.Int64) f32);
-      each "qr" [ "q"; "r" ] (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          let a name = (pick what name s fresh).mk D.Float32 in
-          K.qr ~q:(a "q") ~r:(a "r") f32);
-      each "svd" [ "s"; "u"; "vh" ]
-        (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          let a name = (pick what name s fresh).mk D.Float32 in
-          K.svd ~s:(a "s") ~vectors:(~u:(a "u"), ~vh:(a "vh")) f32);
-      each "eigh" [ "w"; "v" ] (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          let a name = (pick what name s fresh).mk D.Float32 in
-          K.eigh ~w:(a "w") ~v:(a "v") f32);
-      each "eig" [ "w"; "v" ] (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          let a name = (pick what name s fresh).mk D.Complex64 in
-          K.eig ~w:(a "w") ~v:(a "v") f32);
-      one "solve_triangular" (fun (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          K.solve_triangular Lower ~adjoint:false ~unit_diagonal:false
-            ~dst:(s.mk D.Float32) f32 f32);
-      each "attention" [ "o"; "lse" ]
-        (fun what (module K : Nx_kernel.S) ~fresh s ->
-          let _, f32, _ = ops fresh in
-          let a name = (pick what name s fresh).mk D.Float32 in
-          K.attention
-            (P.v ~ins:[| D.Any D.Float32 |] [| P.In 0 |] ~outs:[| 0; 0 |])
-            ~scale:1. ~o:(a "o") ~lse:(a "lse") f32
-            (Nx_kernel.Dense { k = f32; v = f32 })
-            [||]);
-    ]
-
-(* nx_kernel.mli: every kernel's destination but a loop's must be C-contiguous,
-   and a library raises for one that is not, before any write, as
-   Nx_kernel.check_dst does. The destination [what], stepped or reversed, the
-   others fresh, raises Invalid_argument naming the kernel, the argument and its
-   layout, and its buffer keeps its bytes. *)
-let test_contiguous_dst (b : Support.backend) (kernel, what, call) =
-  let n = 4 in
-  let fresh = { mk = (fun dt -> A.create b.device dt [| n |]) } in
-  List.iter
-    (fun (layout, l) ->
-      let msg = layout in
-      let bytes = ref [] in
-      let s =
-        {
-          mk =
-            (fun dt ->
-              let size = 4 * n * D.bits dt / 8 in
-              let codes = Array.init size (fun i -> i land 0xff) in
-              let base = Support.on b (A.of_array D.Uint8 [| size |] codes) in
-              bytes := (base, codes) :: !bytes;
-              A.v dt l (A.buffer base));
-        }
-      in
-      let module K = (val b.kernels) in
-      let want =
-        Format.asprintf "%s %s: %s's layout %a is not C-contiguous" K.name
-          kernel what L.pp l
-      in
-      raises ~msg (Invalid_argument want) (fun () -> call b.kernels ~fresh s);
-      List.iter
-        (fun (base, codes) ->
-          equal ~msg:(msg ^ ": its buffer") (array int) codes
-            (A.to_array (Support.host base)))
-        !bytes)
-    (scattered n)
 
 (* Offsets *)
 
@@ -1932,42 +1764,6 @@ let check_quiet (b : Support.backend) (D.Any dt, x) =
         check (name2 k) (Support.map2 (module K) k ~dst x' r') dst [ xs; rs ])
     binaries
 
-(* check_dst *)
-
-(* Destinations the door refuses that are not C-contiguous either: one element
-   repeated, a stepped view of a freed buffer and of memory admitting only
-   Read. *)
-let door_rows =
-  [
-    ("repeated", A.Repeated_elements);
-    ("dead", A.Dead_buffer);
-    ("read-only", A.Read_only);
-  ]
-
-let check_door_first (b : Support.backend) (_, want) =
-  let module K = (val b.kernels) in
-  let n = 4 in
-  let stepped = L.v ~strides:[| 2 |] [| n |] in
-  let dst =
-    match want with
-    | A.Repeated_elements ->
-        Option.get
-          (A.move (M.Broadcast [| n |]) (A.create b.device D.Float32 [| 1 |]))
-    | A.Dead_buffer ->
-        let base = A.create b.device D.Float32 [| 2 * n |] in
-        let dst = A.v D.Float32 stepped (A.buffer base) in
-        ignore (B.free (A.buffer base));
-        dst
-    | _ ->
-        let base =
-          read_only b (A.of_array D.Float32 [| 2 * n |] (Array.make (2 * n) 0.))
-        in
-        A.v D.Float32 stepped (A.buffer base)
-  in
-  let idx = Support.on b (A.of_array D.Int64 [| n |] (Array.make n 0L)) in
-  let x = Support.on b (A.of_array D.Float32 [| n |] (Array.make n 1.)) in
-  equal answer want (K.gather ~axis:0 ~dst idx x)
-
 (* Loads *)
 
 type padding = { x : case; fill : string; pad : Nx_kernel.pad }
@@ -2702,57 +2498,6 @@ let law_complex_nans b seed =
       if nan && not (Float.is_nan g.re && Float.is_nan g.im) then
         failf "%s, both parts not NaN" (pp_arith name x y g))
 
-(* Real transforms *)
-
-type real = Real : (float, 'r) D.t -> real
-type complex = Complex : (Complex.t, 'c) D.t -> complex
-
-(* A real transform takes a real and a complex dtype of one precision, float32
-   with complex64 and float64 with complex128, and computes or declines those
-   two. Every other pair does not fit: not Done, and nothing written outside its
-   destination. *)
-let test_real_transforms (b : Support.backend) () =
-  let module K = (val b.kernels) in
-  let reals =
-    D.
-      [
-        Real Float64;
-        Real Float32;
-        Real Float16;
-        Real Bfloat16;
-        Real Float8_e4m3fn;
-        Real Float8_e5m2;
-        Real Float4_e2m1fn;
-      ]
-  in
-  let pairs = [ ("float32", "complex64"); ("float64", "complex128") ] in
-  List.iter
-    (fun (Real r) ->
-      List.iter
-        (fun (Complex c) ->
-          let takes = List.mem (D.name r, D.name c) pairs in
-          let real s = A.create b.device r s in
-          let complex s = A.create b.device c s in
-          let check (type v s) name (d : (v, s) D.t) sh call =
-            let msg =
-              Printf.sprintf "%s of %s and %s" name (D.name r) (D.name c)
-            in
-            if not takes then
-              Misfit.check ~msg ~what:"a dtype" b
-                [| (D.Any d, sh) |]
-                (fun g ds -> call g (A.expect d ds.(0)))
-            else
-              let dst = A.create b.device d (Iarray.of_array sh) in
-              if call { Misfit.g = Fun.id } dst = A.Wrong_dtype then
-                failf "%s answered Wrong_dtype" msg
-          in
-          check "r2c" c [| 3 |] (fun g dst ->
-              K.r2c ~axes:[| 0 |] ~dst (g.g (real [| 4 |])));
-          check "c2r" r [| 4 |] (fun g dst ->
-              K.c2r ~axes:[| 0 |] ~dst (g.g (complex [| 3 |]))))
-        D.[ Complex Complex64; Complex Complex128 ])
-    reals
-
 (* The suite *)
 
 let laws (d : Support.declared) =
@@ -2769,11 +2514,6 @@ let laws (d : Support.declared) =
     [
       group "calls"
         [
-          cases
-            ~id:(fun r -> r.name)
-            "a map that does not fit answers no Done and writes nothing \
-             outside its arrays"
-            map_misfits (run check_map_misfit);
           cases ~id:fst "a refusal of a map that fits comes before any write"
             refusals (run check_refusal);
           test "a call keeps its operands alive while another domain collects"
@@ -2787,11 +2527,6 @@ let laws (d : Support.declared) =
             "a map, a reduction and a scan into a stepped or reversed \
              destination give the bits of a C-contiguous one"
             scattered_rows (run test_scattered_loop);
-          cases
-            ~id:(fun (kernel, what, _) -> kernel ^ "'s " ^ what)
-            "a kernel but a loop raises Invalid_argument for a destination \
-             that is not C-contiguous, before any write"
-            contiguous_calls (run test_contiguous_dst);
           prop ~count:200 ~examples:offset_examples
             "kernels at any offset their dtypes admit give the bits they give \
              at a buffer's start"
@@ -2850,12 +2585,6 @@ let laws (d : Support.declared) =
             ~id:(fun (D.Any dt, _) -> D.name dt)
             "a computed NaN is signalling only where an operand is" quiet_bits
             (run check_quiet);
-        ];
-      group "check_dst"
-        [
-          cases ~id:fst
-            "the door's refusal of a destination comes before check_dst's raise"
-            door_rows (run check_door_first);
         ];
       group "loads"
         [
@@ -3007,13 +2736,6 @@ let laws (d : Support.declared) =
           prop ~count:4 "a NaN part makes both parts of Mul, Fdiv and Recip NaN"
             Gen.int (run law_complex_nans);
         ];
-      group "r2c and c2r"
-        [
-          test
-            "real transforms take one precision, and another pair is not Done \
-             and writes nothing outside its destination"
-            (unit test_real_transforms);
-        ];
     ]
 
 (* map_refusal reads no device: its laws run once. *)
@@ -3023,8 +2745,7 @@ let map_refusal =
       cases
         ~id:(fun r -> r.name)
         "names a misfit of dtype, count or coordinate by its refusal"
-        (List.filter (fun r -> r.refusal <> None) map_misfits)
-        check_misfit_named;
+        map_misfits check_misfit_named;
       prop "is None for every map a loop computes" fitting_programs law_map_fits;
     ]
 

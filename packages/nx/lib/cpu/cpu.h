@@ -40,6 +40,17 @@
 #include "nx_kernel.h"
 #include "rig_pool.h"
 
+/* Checks
+
+   A kernel's caller passes a call that fits it (nx_kernel.mli), and nx does.
+   A kernel still checks the shapes, axes and counts it reads its operands or
+   sizes its tables by, and answers NX_SHAPE or NX_DTYPE before any write: a
+   few compares a call, and a mistake of nx's is then an exception where the
+   kernel would otherwise read or write outside an array. From nx, either
+   code is so a bug in nx, never a user's error. A call no kernel refuses may
+   still not fit: the transforms (fft.c) check no shape or axis, attention no
+   dtype or program, and a contraction not its accumulator. */
+
 /* An element of 8 bytes as one word, for code that moves elements by their
    width. A complex64 element lies on a multiple of 4 bytes alone
    (nx_array.mli), so the word has that alignment: through a uint64_t, its

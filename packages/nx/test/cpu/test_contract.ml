@@ -561,50 +561,6 @@ let law_computes (b : Support.backend) c =
   equal answer A.Done
     (contract b.kernels c ~dst (on b c.a) (on b c.b) (Option.map (on b) c.init))
 
-(* Scaled operands in an accumulator other than float32 and float64 are
-   declined, before any write: [2 × 4] by [4 × 3] of acc's dtype, a scaled by
-   codes or by values, into a dst of sevens. *)
-let test_scaled_declines (b : Support.backend) ((D.Any dt as acc), scale) =
-  let module K = (val b.kernels) in
-  let of_floats d s xs =
-    on b (cast_to d (A.Any (A.of_array D.Float64 (Iarray.of_array s) xs)))
-  in
-  let a = of_floats acc [| 2; 4 |] (Array.init 8 Float.of_int) in
-  let b' = of_floats acc [| 4; 3 |] (Array.init 12 Float.of_int) in
-  let sevens () = of_floats acc [| 2; 3 |] (Array.make 6 7.) in
-  let scale : Nx_kernel.scale =
-    match scale with
-    | `Codes ->
-        Exponent
-          (A.expect D.Uint8
-             (on b (A.Any (A.of_array D.Uint8 [| 2; 1 |] [| 127; 128 |]))))
-    | `Values ->
-        let (A.Any v) =
-          on b (A.Any (A.of_array D.Float32 [| 2; 1 |] [| 0.5; 2. |]))
-        in
-        Value v
-  in
-  let dst = A.expect dt (sevens ()) in
-  equal answer A.Declined
-    (K.contract ~batch:[||]
-       ~contracting:[| (1, 0) |]
-       ~segments:None ~acc ~dst ~init:None
-       { array = a; scale = Some scale }
-       { array = b'; scale = None });
-  equal ~msg:"dst untouched"
-    (array (array float_exact))
-    (planes acc (host (sevens ())))
-    (planes acc (host (A.Any dst)))
-
-let scaled_declines =
-  List.concat_map
-    (fun acc -> [ (acc, `Codes); (acc, `Values) ])
-    D.[ Any Complex64; Any Complex128; Any Int32; Any Int8; Any Uint4 ]
-
-let pp_declined (D.Any dt, scale) =
-  Printf.sprintf "%s, %s" (D.name dt)
-    (match scale with `Codes -> "codes" | `Values -> "values")
-
 (* An element acc does not hold enters it as Cast rounds it: a [1 × 1] by [1 ×
    1] product of the element by 1, in acc, whose sum is that element
    (nx_cpu.mli's Contractions, IEEE 754's roundTiesToEven): above a tie, at a
@@ -1153,53 +1109,6 @@ let mx_layouts =
                codes extents )))
         D.[ Any Float32; Any Float64 ])
     layouts
-
-(* A scale that does not fit its operand, a [2 × 4] by [4 × 3] product's, makes
-   a call that is not Done and writes nothing outside dst: of another rank, with
-   an extent that does not divide the operand's, or of 0 along an axis with
-   elements. *)
-let test_scale_misfits (b : Support.backend) () =
-  let module K = (val b.kernels) in
-  let arr s =
-    let ones = Array.make (total s) 1. in
-    let x = A.of_array D.Float32 (Iarray.of_array s) ones in
-    A.expect D.Float32 (on b (A.Any x))
-  in
-  let codes s =
-    let x = A.of_array D.Uint8 (Iarray.of_array s) (Array.make (total s) 127) in
-    Nx_kernel.Exponent (A.expect D.Uint8 (on b (A.Any x)))
-  in
-  let refused ~msg ?sa ?sb () =
-    let op x scale : Nx_kernel.operand = { array = A.Any x; scale } in
-    List.iter
-      (fun acc ->
-        Misfit.check ~msg ~what:"a shape" b
-          [| (D.Any D.Float32, [| 2; 3 |]) |]
-          (fun g ds ->
-            let scale =
-              Option.map (function
-                | Nx_kernel.Exponent x -> Nx_kernel.Exponent (g.Misfit.g x)
-                | Value x -> Value (g.Misfit.g x))
-            in
-            K.contract ~batch:[||]
-              ~contracting:[| (1, 0) |]
-              ~segments:None ~acc
-              ~dst:(A.expect D.Float32 ds.(0))
-              ~init:None
-              (op (g.Misfit.g (arr [| 2; 4 |])) (scale sa))
-              (op (g.Misfit.g (arr [| 4; 3 |])) (scale sb))))
-      D.[ Any Float32; Any Float64 ]
-  in
-  refused ~msg:"a's scale of rank 1" ~sa:(codes [| 2 |]) ();
-  refused ~msg:"b's scale of rank 3" ~sb:(codes [| 1; 1; 1 |]) ();
-  refused ~msg:"a's 3 blocks along 4" ~sa:(codes [| 2; 3 |]) ();
-  refused ~msg:"b's 2 blocks along 3" ~sb:(codes [| 4; 2 |]) ();
-  refused ~msg:"a's 4 blocks along 2" ~sa:(codes [| 4; 4 |]) ();
-  refused ~msg:"b's 0 blocks along 4" ~sb:(codes [| 0; 3 |]) ();
-  refused ~msg:"a fitting scale beside a misfit"
-    ~sa:(codes [| 2; 1 |])
-    ~sb:(codes [| 3; 3 |])
-    ()
 
 (* Segments
 
@@ -1988,101 +1897,6 @@ let law_segments (b : Support.backend) s =
     (differ_bits s.sg.acc ~other:"expected" (seg_run b s sa sb)
        (seg_reference b s sa sb))
 
-(* Segments that do not fit make a call that is not Done and writes nothing
-   outside dst: ids of another shape than the batch extents then the cut axis's,
-   a cut axis in a pair or past its operand's rank, a pair past the pairs,
-   groups below 0, a result of another shape than the segmented one. No ids'
-   values are refused: any values name their groups. *)
-let test_segment_misfits (b : Support.backend) () =
-  let module K = (val b.kernels) in
-  let arr s =
-    let ones = Array.make (total s) 1. in
-    let x = A.of_array D.Float32 (Iarray.of_array s) ones in
-    A.expect D.Float32 (on b (A.Any x))
-  in
-  let ids s =
-    A.expect D.Int64
-      (on b
-         (A.Any
-            (A.of_array D.Int64 (Iarray.of_array s)
-               (Array.init (total s) Int64.of_int))))
-  in
-  let refused ~msg ?(batch : _ iarray = [||])
-      ?(contracting : _ iarray = [| (1, 0) |]) segments dst a b' =
-    let s = Iarray.to_array (Nx_array.Layout.shape (A.layout dst)) in
-    Misfit.check ~msg ~what:"a shape" b
-      [| (D.Any D.Float32, s) |]
-      (fun g ds ->
-        let segments =
-          match (segments : _ Nx_kernel.segments) with
-          | Rows r -> Nx_kernel.Rows { r with ids = g.Misfit.g r.ids }
-          | Contracting r ->
-              Nx_kernel.Contracting { r with ids = g.Misfit.g r.ids }
-        in
-        K.contract ~batch ~contracting ~segments:(Some segments)
-          ~acc:(D.Any D.Float32)
-          ~dst:(A.expect D.Float32 ds.(0))
-          ~init:None
-          (plain (g.Misfit.g a))
-          (plain (g.Misfit.g b')))
-  in
-  let rows ?(a_axis = 0) ?(b_axis = 1) ids =
-    Nx_kernel.Rows { ids; a_axis; b_axis }
-  in
-  let pair ?(pair = 0) ?(groups = 2) ids =
-    Nx_kernel.Contracting { ids; groups; pair }
-  in
-  (* [2; 4] by [4; 3; 3] cut along b's axis 1 into 3 groups: [2; 3]. *)
-  let a = arr [| 2; 4 |] and b3 = arr [| 4; 3; 3 |] and y = arr [| 2; 3 |] in
-  refused ~msg:"ids of rank 2" (rows (ids [| 1; 2 |])) y a b3;
-  refused ~msg:"3 ids for 2 rows" (rows (ids [| 3 |])) y a b3;
-  refused ~msg:"a's axis in a pair" (rows ~a_axis:1 (ids [| 4 |])) y a b3;
-  refused ~msg:"a's axis past its rank" (rows ~a_axis:2 (ids [| 2 |])) y a b3;
-  refused ~msg:"a's axis -1" (rows ~a_axis:(-1) (ids [| 2 |])) y a b3;
-  refused ~msg:"b's axis in a pair" (rows ~b_axis:0 (ids [| 2 |])) y a b3;
-  refused ~msg:"b's axis past its rank" (rows ~b_axis:3 (ids [| 2 |])) y a b3;
-  refused ~msg:"a result keeping b's cut axis"
-    (rows (ids [| 2 |]))
-    (arr [| 2; 3; 3 |])
-    a b3;
-  (* [2; 4] by [4; 3] cut along the pair into 2 groups: [2; 2; 3]. *)
-  let b2 = arr [| 4; 3 |] in
-  refused ~msg:"ids of the rows' extent"
-    (pair (ids [| 2 |]))
-    (arr [| 2; 2; 3 |])
-    a b2;
-  refused ~msg:"no ids" (pair (ids [||])) (arr [| 2; 2; 3 |]) a b2;
-  refused ~msg:"a pair past the pairs"
-    (pair ~pair:1 (ids [| 4 |]))
-    (arr [| 2; 2; 3 |])
-    a b2;
-  refused ~msg:"pair -1"
-    (pair ~pair:(-1) (ids [| 4 |]))
-    (arr [| 2; 2; 3 |])
-    a b2;
-  refused ~msg:"-1 groups"
-    (pair ~groups:(-1) (ids [| 4 |]))
-    (arr [| 0; 2; 3 |])
-    a b2;
-  refused ~msg:"a result without the groups' axis" (pair (ids [| 4 |])) y a b2;
-  refused ~msg:"a groups' axis of 3 for 2 groups"
-    (pair (ids [| 4 |]))
-    (arr [| 3; 2; 3 |])
-    a b2;
-  (* [2; 2; 4] by [2; 4; 3] over a batch of 2: [2; 2; 2; 3]. *)
-  let batch : _ iarray = [| (0, 0) |]
-  and contracting : _ iarray = [| (2, 1) |] in
-  refused ~msg:"ids without the batch's extents" ~batch ~contracting
-    (pair (ids [| 4 |]))
-    (arr [| 2; 2; 2; 3 |])
-    (arr [| 2; 2; 4 |])
-    (arr [| 2; 4; 3 |]);
-  refused ~msg:"ids of another batch extent" ~batch ~contracting
-    (pair (ids [| 3; 4 |]))
-    (arr [| 2; 2; 2; 3 |])
-    (arr [| 2; 2; 4 |])
-    (arr [| 2; 4; 3 |])
-
 (* A row of [Rows] in no group has no products: [init] as [acc] holds it,
    rounded into [dst], or [+0]. A [4; 2] by [1; 2] of zeros, cut by the ids [-1;
    0; 0; 1]: rows 0 and 3 in no group, rows 1 and 2 adding zeros to init. *)
@@ -2860,11 +2674,6 @@ let cpu (b : Support.backend) =
         [
           prop "computes every accumulator nx_cpu.mli lists" any_case
             (run (law_computes b));
-          cases
-            "declines a scaled operand in an accumulator other than float32 \
-             and float64, before any write"
-            ~id:pp_declined scaled_declines
-            (run (test_scaled_declines b));
           cases "an element acc does not hold enters it as Cast rounds it"
             ~id:(fun (name, _, _, _) -> name)
             cast_rows
@@ -2889,10 +2698,6 @@ let cpu (b : Support.backend) =
             "a block-scaled float4 operand enters acc as its elements scaled"
             mx_draws
             (run (law_mx b));
-          test "a scale that does not fit its operand is not Done" (fun () ->
-              b.around (test_scale_misfits b));
-          test "segments that do not fit are not Done" (fun () ->
-              b.around (test_segment_misfits b));
           test "a row in no group is init as acc holds it, or +0" (fun () ->
               b.around (test_rows_in_none b));
         ];

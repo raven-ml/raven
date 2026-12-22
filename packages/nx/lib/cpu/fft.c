@@ -754,10 +754,11 @@ static int run(int t, int inverse, const nx_array *a, const int *axes,
 }
 
 /* Runs the transform [t], [inverse] for c2c's Inverse, of x into dst
-   along the OCaml int array [vaxes], whose shapes nx_cpu.ml checked. The
-   real side of a real transform is read or written at the complex side's
-   precision, which the door refuses other dtypes than. The caller roots
-   its values. */
+   along the OCaml int array [vaxes]. The axes and the shapes are ones
+   Nx_kernel.Shape accepts, as the caller of Nx_cpu passes them: nothing
+   here checks either. The real side of a real transform is read or written
+   at the complex side's precision, which the door refuses other dtypes
+   than. The caller roots its values. */
 static value transform(int t, int inverse, value vaxes, value dst, value x) {
   int axes[NX_MAX_RANK], na = (int)Wosize_val(vaxes);
   for (int i = 0; i < na; i++) axes[i] = Int_val(Field(vaxes, i));

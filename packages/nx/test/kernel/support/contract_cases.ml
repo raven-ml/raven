@@ -800,19 +800,6 @@ let with_scales c =
   | `B -> (c, None, Some sb)
   | `Both -> (c, Some sa, Some sb)
 
-(* Integer and complex cases with scales, which every kernel library
-   declines. *)
-let unscalable =
-  let open Gen in
-  with_pp pp_scaled
-    (let* acc =
-       of_list ~pp:pp_dtype
-         D.[ Any Int4; Any Int8; Any Int32; Any Int64; Any Complex64; Any Complex128 ]
-     in
-     let dts = if is_integer acc then integers else held acc in
-     let* c = case_of ~acc ~out:acc ~dts () in
-     with_scales c)
-
 (* The reference *)
 
 (* An output's init and the factors of its products, in increasing order of

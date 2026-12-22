@@ -68,46 +68,13 @@ external assemble_c :
   Nx_array.answer = "nx_cpu_assemble"
 
 let assemble ~fill ~dst pieces =
-  Nx_kernel.check_dst "nx.cpu assemble" "dst" dst;
   assemble_c (Nx_kernel.Prog.bits (Nx_array.dtype dst) fill) dst pieces
 
-external fold_c :
+external fold :
   Nx_kernel.pad ->
   dst:('v, 's) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_fold_pad"
-
-let fold pad ~dst x =
-  Nx_kernel.check_dst "nx.cpu fold" "dst" dst;
-  fold_c pad ~dst x
-
-(* Padded loads' shapes. C checks that each load has the loop's shape,
-   but sees a padded load only once realised: these checks, by
-   Nx_kernel.Shape's rule, refuse a misfit before its copy is allocated. *)
-
-(* Whether the shape [s] is [t] from axis [i] on: a loop of its own, as a
-   local one's closure would allocate. *)
-let rec same_from (s : int array) (t : int iarray) i =
-  i = Array.length s || (s.(i) = Iarray.get t i && same_from s t (i + 1))
-
-let same_shape s t = Array.length s = Iarray.length t && same_from s t 0
-
-(* Whether each padded load of [loads] from [i] on has the loop's [shape]
-   once loaded, {!Nx_kernel.Shape.padded}'s. *)
-let rec padded_fit shape (loads : Nx_kernel.load iarray) i =
-  i = Iarray.length loads
-  || (match Iarray.get loads i with
-     | Plain _ -> true
-     | Padded { x; pad; _ } -> (
-         let s = Iarray.to_array (Nx_array.Layout.shape (Nx_array.layout x)) in
-         match Nx_kernel.Shape.padded pad s with
-         | Ok s -> same_shape s shape
-         | Error _ -> false))
-     && padded_fit shape loads (i + 1)
-
-(* The shape of the destination [d], whose shape a map's or a scan's loop
-   has. *)
-let loop_of (Nx_array.Any d) = Nx_array.Layout.shape (Nx_array.layout d)
 
 (* Padded loads
 
@@ -246,51 +213,9 @@ let map_plain p ~dsts loads =
     single p (Iarray.get p.nodes (Iarray.length p.nodes - 1)) dsts loads
   else map_c p dsts loads
 
-(* A loop's destinations and loads as Nx_kernel's rules read them, which
-   refuse first, so that map.c and reduce.c meet only calls that fit. *)
-let any_dtype (Nx_array.Any a) = D.Any (Nx_array.dtype a)
-
-let arrays =
-  {
-    Nx_kernel.arrays = Iarray.length;
-    dtype = (fun a i -> any_dtype (Iarray.get a i));
-  }
-
-let reductions =
-  {
-    Nx_kernel.reductions = Iarray.length;
-    kind = (fun rs i -> fst (Iarray.get rs i));
-    output = (fun rs i -> snd (Iarray.get rs i));
-  }
-
-let loads_of =
-  {
-    Nx_kernel.arrays = Iarray.length;
-    dtype =
-      (fun (a : Nx_kernel.load iarray) i ->
-        match Iarray.get a i with
-        | Plain x -> D.Any (Nx_array.dtype x)
-        | Padded { x; _ } -> D.Any (Nx_array.dtype x));
-  }
-
-(* The rank of a loop over the shape of [dsts]' first, [0] for none. *)
-let rank_of dsts =
-  if Iarray.length dsts = 0 then 0
-  else
-    let (Nx_array.Any d) = Iarray.get dsts 0 in
-    Nx_array.Layout.rank (Nx_array.layout d)
-
 let map p ~dsts loads =
-  match
-    Nx_kernel.map_refusal p ~rank:(rank_of dsts) ~dsts:arrays dsts
-      ~loads:loads_of loads
-  with
-  | Some (r, _) -> r
-  | None ->
-      if not (any_padded loads 0) then map_plain p ~dsts loads
-      else if not (padded_fit (loop_of (Iarray.get dsts 0)) loads 0) then
-        Nx_array.Shape_mismatch
-      else realised loads (map_plain p ~dsts)
+  if any_padded loads 0 then realised loads (map_plain p ~dsts)
+  else map_plain p ~dsts loads
 
 (* Reductions and scans (reduce.c), of a program's outputs through it, over
    plain loads: an external each, which reads the terms of a program that
@@ -317,78 +242,30 @@ external scan_c :
   Nx_array.any option ->
   Nx_array.answer = "nx_cpu_scan_byte" "nx_cpu_scan"
 
-(* Whether the layout [l] from its axis [k] on is the loop's [shape] from
-   axis [i] on without [axes] from [j] on. *)
-let rec kept_from l (shape : int iarray) (axes : int iarray) i j k =
-  if i = Iarray.length shape then k = Nx_array.Layout.rank l
-  else if j < Iarray.length axes && Iarray.get axes j = i then
-    kept_from l shape axes (i + 1) (j + 1) k
-  else
-    k < Nx_array.Layout.rank l
-    && Nx_array.Layout.dim l k = Iarray.get shape i
-    && kept_from l shape axes (i + 1) j (k + 1)
-
-(* Whether each destination of [dsts] from [i] on has the loop's [shape]
-   without [axes], the shape {!Nx_kernel.Shape.reduce} gives where it
-   gives one, compared in place. A reduction's loop is given as a shape
-   alone, which bounds no padded copy: C checks its destinations, their
-   number and the rest of Shape.reduce's rule after the copy, so a padded
-   reduction checks their shapes first. *)
-let rec reduces_into ~shape ~axes (dsts : Nx_array.any iarray) i =
-  i = Iarray.length dsts
-  ||
-  let (Nx_array.Any d) = Iarray.get dsts i in
-  kept_from (Nx_array.layout d) shape axes 0 0 0
-  && reduces_into ~shape ~axes dsts (i + 1)
-
 let reduce p ~shape ~axes rs ~dsts loads =
-  match
-    Nx_kernel.reduce_refusal p ~rank:(Iarray.length shape) ~reductions rs
-      ~dsts:arrays dsts ~loads:loads_of loads
-  with
-  | Some (r, _) -> r
-  | None ->
-      if not (any_padded loads 0) then reduce_c p rs shape axes dsts loads
-      else if
-        not (padded_fit shape loads 0 && reduces_into ~shape ~axes dsts 0)
-      then Nx_array.Shape_mismatch
-      else realised loads (reduce_c p rs shape axes dsts)
+  if any_padded loads 0 then realised loads (reduce_c p rs shape axes dsts)
+  else reduce_c p rs shape axes dsts loads
 
-let scan ?carry p ~axis ((r, k) as rk) ~dsts loads =
-  match
-    Nx_kernel.scan_refusal p ~rank:(rank_of dsts) r ~output:k ~dsts:arrays
-      dsts ?carry:(Option.map any_dtype carry) ~loads:loads_of loads
-  with
-  | Some (r, _) -> r
-  | None ->
-      if not (any_padded loads 0) then scan_c p rk axis dsts loads carry
-      else if not (padded_fit (loop_of (Iarray.get dsts 0)) loads 0) then
-        Nx_array.Shape_mismatch
-      else realised loads (fun loads -> scan_c p rk axis dsts loads carry)
+let scan ?carry p ~axis rk ~dsts loads =
+  if any_padded loads 0 then
+    realised loads (fun loads -> scan_c p rk axis dsts loads carry)
+  else scan_c p rk axis dsts loads carry
 
 (* Gathers and scatters (index.c) *)
 
-external gather_c :
+external gather :
   axis:int ->
   dst:('v, 's) Nx_array.t ->
   (int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_gather"
 
-let gather ~axis ~dst idx x =
-  Nx_kernel.check_dst "nx.cpu gather" "dst" dst;
-  gather_c ~axis ~dst idx x
-
-external gather_ranges_c :
+external gather_ranges :
   dst:('v, 's) Nx_array.t ->
   starts:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   ends:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_gather_ranges"
-
-let gather_ranges ~dst ~starts ~ends x =
-  Nx_kernel.check_dst "nx.cpu gather_ranges" "dst" dst;
-  gather_ranges_c ~dst ~starts ~ends x
 
 external scatter_c :
   Nx_kernel.combine ->
@@ -402,15 +279,11 @@ external scatter_c :
 (* [unique] promises what the kernel does not need: it combines a target's
    updates in order either way. *)
 let scatter c ~unique:_ ~axis ~dst ~into idx updates =
-  Nx_kernel.check_dst "nx.cpu scatter" "dst" dst;
-  let adds = c = Nx_kernel.Add in
-  if adds && not (Nx_kernel.Prog.accepts2 (Binary Add) (Nx_array.dtype into))
-  then Nx_array.Wrong_dtype
-  else scatter_c c axis dst into idx updates
+  scatter_c c axis dst into idx updates
 
 (* Sorts (sort.c) *)
 
-external sort_c :
+external sort :
   axis:int ->
   descending:bool ->
   values:('v, 's) Nx_array.t ->
@@ -418,27 +291,15 @@ external sort_c :
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_sort"
 
-let sort ~axis ~descending ~values ~positions x =
-  Nx_kernel.check_dst "nx.cpu sort" "values" values;
-  Nx_kernel.check_dst "nx.cpu sort" "positions" positions;
-  sort_c ~axis ~descending ~values ~positions x
-
 (* Numbering (unique.c) *)
 
-external unique_c :
+external unique :
   ids:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   first:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   counts:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   count:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   (int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   Nx_array.answer = "nx_cpu_unique"
-
-let unique ~ids ~first ~counts ~count x =
-  Nx_kernel.check_dst "nx.cpu unique" "ids" ids;
-  Nx_kernel.check_dst "nx.cpu unique" "first" first;
-  Nx_kernel.check_dst "nx.cpu unique" "counts" counts;
-  Nx_kernel.check_dst "nx.cpu unique" "count" count;
-  unique_c ~ids ~first ~counts ~count x
 
 external unique_seed : int64 -> unit = "nx_cpu_unique_seed" [@@noalloc]
 external unique_state : int64 array -> int64 = "nx_cpu_unique_state"
@@ -466,103 +327,59 @@ external contract_c :
   (int64, Nx_array.Dtype.int64_elt) Nx_array.t Nx_kernel.segments option ->
   Nx_array.answer = "nx_cpu_contract_byte" "nx_cpu_contract"
 
-(* An [acc] {!Nx_kernel.accumulates} refuses is the caller's error, refused
-   before the kernel is asked. *)
 let contract ~batch ~contracting ~segments ~acc ~dst ~init
     (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
   let (Nx_array.Dtype.Any dt) = acc in
   let (Nx_array.Any a) = oa.array in
   let (Nx_array.Any b) = ob.array in
-  let scaled = Option.is_some oa.scale || Option.is_some ob.scale in
-  let float = match acc with Any (Float32 | Float64) -> true | _ -> false in
-  if not (Nx_kernel.accumulates dt) then Nx_array.Wrong_dtype
-  else if scaled && not float then Nx_array.Declined
-  else
-    contract_c ~batch ~contracting (Nx_array.Dtype.code dt) ~dst ~init
-      a b oa.scale ob.scale segments
+  contract_c ~batch ~contracting (Nx_array.Dtype.code dt) ~dst ~init a b
+    oa.scale ob.scale segments
 
-(* Fourier transforms (fft.c). fft.c trusts its operands' shapes: they are
-   checked here, by Nx_kernel.Shape's rule, which states each transform's
-   shapes once. fft.c passes the door the dtypes it reads and writes. The
-   externals take the direction as its int. *)
+(* Fourier transforms (fft.c), which passes the door the dtypes it reads and
+   writes. The externals take the direction as its int. *)
 
-external c2c_c :
+external c2c :
   Nx_kernel.direction ->
-  int iarray ->
-  (Complex.t, 's) Nx_array.t ->
+  axes:int iarray ->
+  dst:(Complex.t, 's) Nx_array.t ->
   (Complex.t, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_c2c"
 
-external r2c_c :
-  int iarray ->
-  (Complex.t, 'c) Nx_array.t ->
+external r2c :
+  axes:int iarray ->
+  dst:(Complex.t, 'c) Nx_array.t ->
   (float, 'r) Nx_array.t ->
   Nx_array.answer = "nx_cpu_r2c"
 
-external c2r_c :
-  int iarray ->
-  (float, 'r) Nx_array.t ->
+external c2r :
+  axes:int iarray ->
+  dst:(float, 'r) Nx_array.t ->
   (Complex.t, 'c) Nx_array.t ->
   Nx_array.answer = "nx_cpu_c2r"
 
-let shape a = Iarray.to_array (Nx_array.Layout.shape (Nx_array.layout a))
+(* Matrices (linalg.c), which checks its operands' dtypes and shapes and passes
+   the door the dtypes it reads and writes. *)
 
-(* Whether [dst] has the shape [Nx_kernel.Shape] gives, if it gives one. *)
-let has_shape want dst =
-  match want with
-  | Error _ -> false
-  | Ok s ->
-      let l = Nx_array.layout dst in
-      let dim = Nx_array.Layout.dim l in
-      let rec same i = i = Array.length s || (s.(i) = dim i && same (i + 1)) in
-      Array.length s = Nx_array.Layout.rank l && same 0
-
-let c2c d ~axes ~dst x =
-  Nx_kernel.check_dst "nx.cpu c2c" "dst" dst;
-  if not (has_shape (Nx_kernel.Shape.c2c ~axes (shape x)) dst) then
-    Nx_array.Shape_mismatch
-  else c2c_c d axes dst x
-
-let r2c ~axes ~dst x =
-  Nx_kernel.check_dst "nx.cpu r2c" "dst" dst;
-  if not (has_shape (Nx_kernel.Shape.r2c ~axes (shape x)) dst) then
-    Nx_array.Shape_mismatch
-  else r2c_c axes dst x
-
-let c2r ~axes ~dst x =
-  Nx_kernel.check_dst "nx.cpu c2r" "dst" dst;
-  let s = shape dst and k = Iarray.length axes - 1 in
-  let n =
-    let a = if k >= 0 then Iarray.get axes k else -1 in
-    if a >= 0 && a < Array.length s then s.(a) else -1
-  in
-  if n < 0 || not (has_shape (Nx_kernel.Shape.c2r ~axes ~n (shape x)) dst)
-  then Nx_array.Shape_mismatch
-  else c2r_c axes dst x
-
-(* Matrices (linalg.c), which checks its operands' dtypes and shapes and
-   passes the door the dtypes it reads and writes. *)
-
-external cholesky_c :
+external cholesky :
   Nx_kernel.triangle ->
   dst:('v, 's) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_cholesky"
 
-external lu_c :
+external lu :
   lu:('v, 's) Nx_array.t ->
   pivots:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   perm:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_lu"
 
-external qr_c :
+external qr :
   q:('v, 's) Nx_array.t ->
   r:('v, 's) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_qr"
 
-external solve_triangular_c :
+external solve_triangular :
   Nx_kernel.triangle ->
   adjoint:bool ->
   unit_diagonal:bool ->
@@ -572,61 +389,23 @@ external solve_triangular_c :
   Nx_array.answer
   = "nx_cpu_solve_triangular_byte" "nx_cpu_solve_triangular"
 
-external eigh_c :
+external eigh :
   w:(float, 'r) Nx_array.t ->
   ?v:('v, 's) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_eigh"
 
-external svd_c :
+external svd :
   s:(float, 'r) Nx_array.t ->
   ?vectors:(u:('v, 's) Nx_array.t * vh:('v, 's) Nx_array.t) ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_svd"
 
-external eig_c :
+external eig :
   w:(Complex.t, 'c) Nx_array.t ->
   ?v:(Complex.t, 'c) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   Nx_array.answer = "nx_cpu_eig"
-
-let cholesky t ~dst a =
-  Nx_kernel.check_dst "nx.cpu cholesky" "dst" dst;
-  cholesky_c t ~dst a
-
-let lu ~lu ~pivots ~perm a =
-  Nx_kernel.check_dst "nx.cpu lu" "lu" lu;
-  Nx_kernel.check_dst "nx.cpu lu" "pivots" pivots;
-  Nx_kernel.check_dst "nx.cpu lu" "perm" perm;
-  lu_c ~lu ~pivots ~perm a
-
-let qr ~q ~r a =
-  Nx_kernel.check_dst "nx.cpu qr" "q" q;
-  Nx_kernel.check_dst "nx.cpu qr" "r" r;
-  qr_c ~q ~r a
-
-let solve_triangular t ~adjoint ~unit_diagonal ~dst a b =
-  Nx_kernel.check_dst "nx.cpu solve_triangular" "dst" dst;
-  solve_triangular_c t ~adjoint ~unit_diagonal ~dst a b
-
-let eigh ~w ?v a =
-  Nx_kernel.check_dst "nx.cpu eigh" "w" w;
-  Option.iter (Nx_kernel.check_dst "nx.cpu eigh" "v") v;
-  eigh_c ~w ?v a
-
-let svd ~s ?vectors a =
-  Nx_kernel.check_dst "nx.cpu svd" "s" s;
-  Option.iter
-    (fun (~u, ~vh) ->
-      Nx_kernel.check_dst "nx.cpu svd" "u" u;
-      Nx_kernel.check_dst "nx.cpu svd" "vh" vh)
-    vectors;
-  svd_c ~s ?vectors a
-
-let eig ~w ?v a =
-  Nx_kernel.check_dst "nx.cpu eig" "w" w;
-  Option.iter (Nx_kernel.check_dst "nx.cpu eig" "v") v;
-  eig_c ~w ?v a
 
 external linalg_address : unit -> nativeint = "nx_cpu_linalg_address"
 
@@ -711,15 +490,6 @@ let mask_ranges (p : Nx_kernel.Prog.t) ~rank =
   | Const _ -> None
   | _ -> Some (Nx_kernel.Prog.ranges ~axes:rank ~out:0 p)
 
-(* attention.c computes what Nx_kernel.attention_refusal lets through. *)
 let attention p ~scale ~o ~lse ?lengths ?starts q kv loads =
-  Nx_kernel.check_dst "nx.cpu attention" "o" o;
-  Nx_kernel.check_dst "nx.cpu attention" "lse" lse;
   let rank = Nx_array.Layout.rank (Nx_array.layout q) in
-  match
-    Nx_kernel.attention_refusal p ~q:(Nx_array.dtype q) ~rank
-      ~o:(Nx_array.dtype o) ~acc:(Nx_array.dtype lse) ~loads:arrays loads
-  with
-  | Some (r, _) -> r
-  | None ->
-      attention_c p (mask_ranges p ~rank) scale o lse lengths starts q kv loads
+  attention_c p (mask_ranges p ~rank) scale o lse lengths starts q kv loads

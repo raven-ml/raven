@@ -1515,52 +1515,6 @@ let check_empty b c =
     (Array.make (total s) (Elements.zero d))
     (elements (run b c (operand c)))
 
-(* Transforms that do not fit: [kind] of an operand of [x] along [axes] into a
-   destination of [dst], a misfit of the class [what]. *)
-type misfit = {
-  msg : string;
-  what : string;
-  of_kind : kind;
-  x : D.any * int array;
-  along : int array;
-  dst : D.any * int array;
-}
-
-let misfits =
-  let row msg what of_kind x along dst =
-    { msg; what; of_kind; x; along; dst }
-  in
-  let c64 = D.Any D.Complex64 and c128 = D.Any D.Complex128 in
-  let f32 = D.Any D.Float32 and f64 = D.Any D.Float64 in
-  [
-    row "r2c of float32 into complex128" "a dtype" R2c (f32, [| 4 |]) [| 0 |]
-      (c128, [| 3 |]);
-    row "c2r of complex64 into float64" "a dtype" (C2r 4) (c64, [| 3 |]) [| 0 |]
-      (f64, [| 4 |]);
-    row "c2c along no axis" "an attribute" (C2c Forward) (c64, [| 4 |]) [||]
-      (c64, [| 4 |]);
-    row "c2c along decreasing axes" "an attribute" (C2c Forward)
-      (c64, [| 2; 2 |])
-      [| 1; 0 |]
-      (c64, [| 2; 2 |]);
-    row "c2c along an axis past the rank" "an attribute" (C2c Forward)
-      (c64, [| 4 |]) [| 1 |] (c64, [| 4 |]);
-    row "c2c into another shape" "a shape" (C2c Inverse) (c128, [| 4 |]) [| 0 |]
-      (c128, [| 5 |]);
-    row "r2c into all the bins" "a shape" R2c (f32, [| 4 |]) [| 0 |]
-      (c64, [| 4 |]);
-    row "c2r of other bins than its points'" "a shape" (C2r 4) (c128, [| 4 |])
-      [| 0 |] (f64, [| 4 |]);
-    row "c2r along an axis past the rank" "an attribute" (C2r 4) (c128, [| 3 |])
-      [| 2 |] (f64, [| 4 |]);
-  ]
-
-let check_misfit (b : Support.backend) m =
-  let D.Any dt, s = m.x in
-  let x = A.create b.device dt (Iarray.of_array s) in
-  Misfit.check ~msg:m.msg ~what:m.what b [| m.dst |] (fun g ds ->
-      transform b m.of_kind ~axes:m.along ds.(0) (A.Any (g.Misfit.g x)))
-
 (* A c2c into the bytes of its operand shifted by one point: the door refuses
    such sharing as Overlapping. *)
 let test_overlapping (b : Support.backend) () =
@@ -1780,11 +1734,6 @@ let laws (d : Support.declared) =
             test "whatever the home of a long line's grid" test_grid_homes;
           ]
          @ targets);
-       cases
-         ~id:(fun m -> m.msg)
-         "a transform of dtypes, axes or shapes that do not fit is not Done \
-          and writes nothing outside dst"
-         misfits (around check_misfit);
        test "a destination over its operand's bytes is refused as Overlapping"
          test_overlapping;
      ]

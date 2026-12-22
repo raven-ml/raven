@@ -4,12 +4,11 @@
   ---------------------------------------------------------------------------*)
 
 (* nx.cpu's reductions and scans, as nx_cpu.mli states them, in its sections'
-   order: results that no thread count or layout changes; padded loads'
-   refusals; reductions and scans of narrow terms, bools and programs' outputs;
-   sums and products in lane order, bit for bit, against a reference built here,
-   and chunks' carries; Logsumexp and Moments, their two passes' bits and their
-   bounds; and their scans, within their bounds and with their network's
-   bits. *)
+   order: results that no thread count or layout changes; reductions and scans
+   of narrow terms, bools and programs' outputs; sums and products in lane
+   order, bit for bit, against a reference built here, and chunks' carries;
+   Logsumexp and Moments, their two passes' bits and their bounds; and their
+   scans, within their bounds and with their network's bits. *)
 
 open Windtrap
 open Nx_array_gen
@@ -841,28 +840,6 @@ let pad_of s =
   let interior = Iarray.of_array interior in
   { Nx_kernel.lo; hi; interior; windows = Iarray.of_array windows }
 
-(* A padding [Nx_kernel.Shape.padded] refuses for an operand of shape [s]: one
-   of a rank above [s]'s, or [pad_of s] with one axis cropped one below zero at
-   either end, or with a negative interior padding. *)
-let misfit_pad_of s =
-  let open Gen in
-  let r = Array.length s in
-  let ranked = pad_of (Array.append s [| 1 |]) in
-  if r = 0 then ranked
-  else
-    let changed =
-      let* (p : Nx_kernel.pad) = pad_of s in
-      let+ i = int_range 0 (r - 1) and+ kind = int_range 0 2 in
-      let set a v = Iarray.mapi (fun j x -> if j = i then v else x) a in
-      let d = s.(i) and interior = Iarray.get p.interior i in
-      let gaps = if d <= 1 then 0 else interior * (d - 1) in
-      match kind with
-      | 0 -> { p with lo = set p.lo (-(d + gaps + Iarray.get p.hi i) - 1) }
-      | 1 -> { p with hi = set p.hi (-(d + gaps + Iarray.get p.lo i) - 1) }
-      | _ -> { p with interior = set p.interior (-1) }
-    in
-    frequency [ (1, ranked); (3, changed) ]
-
 (* [x] loaded padded with the element of bits [fill] as [pad] says. *)
 let padded_load (A.Any x) fill pad =
   let dt = A.dtype x in
@@ -870,29 +847,6 @@ let padded_load (A.Any x) fill pad =
     A.get (A.v dt (L.contiguous [||]) (Rig.Buffer.of_string fill)) [||]
   in
   Nx_kernel.Padded { x; fill; pad }
-
-(* Refusals *)
-
-(* A reduction or scan by [rs] along [axes] of a float32 loop over [x], padded
-   by [pad] where given, into destinations of shapes [dsts]: near a fit, missed
-   by one change at a time. *)
-type misfit = {
-  scan : bool;
-  x : int array;
-  pad : Nx_kernel.pad option;
-  axes : int array;
-  rs : Nx_kernel.reduction array;
-  dsts : int array array;
-}
-
-let pp_misfit ppf m =
-  Format.fprintf ppf "%s %s along %a of %a%s into %a"
-    (if m.scan then "scan" else "reduce")
-    (String.concat ", " (Array.to_list (Array.map reduction_name m.rs)))
-    pp_ints m.axes pp_ints m.x
-    (if m.pad <> None then ", padded" else "")
-    (Format.pp_print_list ~pp_sep:Format.pp_print_space pp_ints)
-    (Array.to_list m.dsts)
 
 (* The destinations [r] takes. *)
 let width : Nx_kernel.reduction -> int = function
@@ -906,215 +860,6 @@ let kinds_view =
     kind = Array.get;
     output = (fun _ _ -> 0);
   }
-
-(* The shape the destinations of [m] fit, if its loop and axes do. *)
-let fit_of m =
-  let module Shape = Nx_kernel.Shape in
-  let loop = match m.pad with None -> Ok m.x | Some p -> Shape.padded p m.x in
-  Result.bind loop (fun y ->
-      if m.scan then Shape.scan ~axis:m.axes.(0) y
-      else
-        Shape.reduce ~axes:(Iarray.of_array m.axes) ~reductions:kinds_view m.rs
-          y)
-
-let misfits =
-  Gen.with_pp pp_misfit
-    (let open Gen in
-     let* x = Nx_array_gen.shape in
-     (* A refused padding in at least a quarter of the cases, so that every run
-        of 100 reaches one. *)
-     let* pad =
-       frequency
-         [
-           (2, constant None);
-           (1, map Option.some (pad_of x));
-           (1, map Option.some (misfit_pad_of x));
-         ]
-     in
-     let loop =
-       match pad with
-       | None -> x
-       | Some p -> Result.value (Nx_kernel.Shape.padded p x) ~default:x
-     in
-     let r = Array.length loop in
-     let* scan = bool in
-     let* axes =
-       if scan then map (fun a -> [| a |]) (Elements.axis_near loop)
-       else
-         let* keep = array ~size:(constant r) bool in
-         let axes = List.filter (fun i -> keep.(i)) (List.init r Fun.id) in
-         frequency
-           [
-             (8, constant (Array.of_list axes));
-             (1, constant (Array.of_list (List.rev axes)));
-             (1, constant (Array.of_list (axes @ [ r ])));
-           ]
-     in
-     let* rs =
-       array
-         ~size:(int_range 1 (if scan then 1 else 2))
-         (of_list
-            Nx_kernel.[ Monoid Sum; Monoid Max; Arg Max; Logsumexp; Moments ])
-     in
-     let m = { scan; x; pad; axes; rs; dsts = [||] } in
-     let y = Result.value (fit_of m) ~default:loop in
-     let n = Array.fold_left (fun n r -> n + width r) 0 rs in
-     let* count =
-       frequency
-         [ (8, constant n); (1, constant (n - 1)); (1, constant (n + 1)) ]
-     in
-     let+ dsts = array ~size:(constant (max 0 count)) (Elements.near y) in
-     { m with dsts })
-
-(* nx.cpu computes what Nx_kernel.Shape fits; the rest does not fit, and is not
-   Done and writes nothing outside its destinations: a padding Shape refuses, an
-   axis past the rank or out of order, an extreme of no term, a destination of
-   another shape, one too few or one too many. *)
-let law_refusals m =
-  let module K = (val cpu.kernels) in
-  let fit =
-    match fit_of m with
-    | Ok z ->
-        Array.length m.dsts = Array.fold_left (fun n r -> n + width r) 0 m.rs
-        && Array.for_all (( = ) z) m.dsts
-    | Error _ -> false
-  in
-  cover "fits" fit;
-  cover "misfits" (not fit);
-  cover "a padding that misfits"
-    (match m.pad with
-    | Some p -> Result.is_error (Nx_kernel.Shape.padded p m.x)
-    | None -> false);
-  cover "a scan" m.scan;
-  cover "two reductions" (Array.length m.rs = 2);
-  let x =
-    A.of_array D.Float32 (Iarray.of_array m.x) (Array.make (total m.x) 1.)
-  in
-  let load : Nx_kernel.load =
-    match m.pad with
-    | None -> Plain x
-    | Some pad -> Padded { x; fill = 0.; pad }
-  in
-  (* Destination [i]'s dtype: an Arg's second its positions'. *)
-  let kinds =
-    Array.concat
-      (Array.to_list
-         (Array.map
-            (function
-              | Nx_kernel.Arg _ -> [| f32; D.Any D.Int64 |]
-              | Moments -> [| f32; f32 |]
-              | Monoid _ | Logsumexp -> [| f32 |])
-            m.rs))
-  in
-  let dsts =
-    Array.mapi
-      (fun i s -> ((if i < Array.length kinds then kinds.(i) else f32), s))
-      m.dsts
-  in
-  let p = identity f32 in
-  Misfit.law ~msg:"a loop" ~what:"a shape" cpu ~fit dsts (fun g dsts ->
-      let dsts = Iarray.of_array dsts and load = Misfit.load g load in
-      if m.scan then K.scan p ~axis:m.axes.(0) (m.rs.(0), 0) ~dsts [| load |]
-      else
-        K.reduce p
-          ~shape:(Iarray.of_array (loop_shape [| load |]))
-          ~axes:(Iarray.of_array m.axes)
-          (Iarray.map (fun r -> (r, 0)) (Iarray.of_array m.rs))
-          ~dsts [| load |])
-
-(* Calls that do not fit, by a dtype a reduction does not take or a load of
-   another shape than the loop's: each with its misfit's class, its
-   destinations' dtypes and shapes, and the call into them. *)
-let answered =
-  let module K = (val cpu.kernels) in
-  let x dt = Nx_kernel.Plain (A.create Rig.host dt [| 2; 3 |]) in
-  let reduce (D.Any dt) r dsts =
-    ( dsts,
-      fun g ds ->
-        K.reduce (identity (D.Any dt)) ~shape:[| 2; 3 |] ~axes:[| 1 |]
-          [| (r, 0) |]
-          ~dsts:(Iarray.of_array ds)
-          [| Misfit.load g (x dt) |] )
-  in
-  let scan (D.Any dt) r dsts =
-    ( dsts,
-      fun g ds ->
-        K.scan (identity (D.Any dt)) ~axis:1 (r, 0) ~dsts:(Iarray.of_array ds)
-          [| Misfit.load g (x dt) |] )
-  in
-  let i32 = D.Any D.Int32 and c64 = D.Any D.Complex64 in
-  let bool = D.Any D.Bool and bit = D.Any D.Bit in
-  [
-    ("a Sum of bool", "a dtype", reduce bool (Monoid Sum) [| (bool, [| 2 |]) |]);
-    ("a Prod of bit", "a dtype", reduce bit (Monoid Prod) [| (bit, [| 2 |]) |]);
-    ( "a Moments scan of int32",
-      "a dtype",
-      scan i32 Moments [| (i32, [| 2; 3 |]); (i32, [| 2; 3 |]) |] );
-    ( "a Logsumexp of complex64",
-      "a dtype",
-      reduce c64 Logsumexp [| (c64, [| 2 |]) |] );
-    ( "a load of another shape than the loop's",
-      "a shape",
-      ( [| (f32, [| 2 |]) |],
-        fun g ds ->
-          K.reduce (identity f32) ~shape:[| 2; 4 |] ~axes:[| 1 |]
-            [| (Monoid Sum, 0) |]
-            ~dsts:(Iarray.of_array ds)
-            [| Misfit.load g (x D.Float32) |] ) );
-  ]
-
-(* A padded load of 2^50 elements, more than any host's memory, or past
-   max_numel, whose loop does not fit its destinations, is refused before the
-   kernel copies it: not Done, and nothing written outside the destinations. *)
-let test_huge_padding () =
-  let module K = (val cpu.kernels) in
-  let x = A.of_array D.Float32 [| 2 |] [| 1.; 2. |] in
-  let padded lo : Nx_kernel.load =
-    Padded
-      {
-        x;
-        fill = 0.;
-        pad =
-          { lo = [| lo |]; hi = [| 0 |]; interior = [| 0 |]; windows = [||] };
-      }
-  in
-  let big = 1 lsl 50 in
-  let huge = padded big and past = padded (L.max_numel - 1) in
-  let twice =
-    P.v ~ins:[| f32 |] [| P.In 0; Op2 (Binary Add, 0, 0) |] ~outs:[| 1 |]
-  in
-  let refused msg call dsts =
-    Misfit.check ~msg ~what:"a shape" cpu
-      (Array.map (fun s -> (f32, s)) dsts)
-      (fun g ds -> call g (Iarray.of_array ds))
-  in
-  let sum : _ iarray = [| (Nx_kernel.Monoid Sum, 0) |] in
-  List.iter
-    (fun (name, p) ->
-      refused
-        (name ^ ": a reduction into another shape")
-        (fun g dsts ->
-          K.reduce p
-            ~shape:[| big + 2 |]
-            ~axes:[| 0 |] sum ~dsts
-            [| Misfit.load g huge |])
-        [| [| 2 |] |];
-      refused
-        (name ^ ": a scan into another shape")
-        (fun g dsts ->
-          K.scan p ~axis:0 (Monoid Sum, 0) ~dsts [| Misfit.load g huge |])
-        [| [| 3 |] |];
-      refused
-        (name ^ ": a scan past max_numel")
-        (fun g dsts ->
-          K.scan p ~axis:0 (Monoid Sum, 0) ~dsts [| Misfit.load g past |])
-        [| [| 3 |] |];
-      refused
-        (name ^ ": a Moments scan into another shape")
-        (fun g dsts ->
-          K.scan p ~axis:0 (Moments, 0) ~dsts [| Misfit.load g huge |])
-        [| [| 3 |]; [| 3 |] |])
-    [ ("identity", identity f32); ("a program", twice) ]
 
 (* Carries *)
 
@@ -3816,12 +3561,10 @@ let law_fused c =
   | r -> failf "the map answered %a" Nx_array_support.pp_answer r);
   let (A.Any y) = outs.(c.k) in
   let want = fused_dsts c in
-  (* An extreme of no term refuses alike. *)
-  let expected =
-    fused_compute cpu.kernels
-      { c with prog = identity (D.Any (A.dtype y)); k = 0 }
-      ~dsts:want [| Nx_kernel.Plain y |]
-  in
+  equal ~msg:"answer over the output" Elements.answer A.Done
+    (fused_compute cpu.kernels
+       { c with prog = identity (D.Any (A.dtype y)); k = 0 }
+       ~dsts:want [| Nx_kernel.Plain y |]);
   let guarded =
     Array.map
       (fun (A.Any x as a) ->
@@ -3855,20 +3598,17 @@ let law_fused c =
   Fun.protect
     ~finally:(fun () -> Array.iter (fun (_, free) -> free ()) guarded)
     (fun () ->
-      let answer =
-        fused_compute cpu.kernels c ~dsts:got
-          (loads_with c.pads (Array.map fst guarded))
-      in
-      equal ~msg:"answer" Elements.answer expected answer;
-      if answer = A.Done then
-        Array.iteri
-          (fun i w ->
-            equal
-              ~msg:(Printf.sprintf "destination %d" i)
-              (array (Elements.same (dtype_of w)))
-              (Elements.elements (host w))
-              (Elements.elements (host got.(i))))
-          want)
+      equal ~msg:"answer" Elements.answer A.Done
+        (fused_compute cpu.kernels c ~dsts:got
+           (loads_with c.pads (Array.map fst guarded)));
+      Array.iteri
+        (fun i w ->
+          equal
+            ~msg:(Printf.sprintf "destination %d" i)
+            (array (Elements.same (dtype_of w)))
+            (Elements.elements (host w))
+            (Elements.elements (host got.(i))))
+        want)
 
 (* A program computed into its own load gives the bits of one computed into
    fresh destinations, as nx_cpu.mli states, a NaN as any NaN: a float16
@@ -4608,25 +4348,6 @@ let results =
         lanes_case law_lanes;
     ]
 
-let padded =
-  group "padded loads"
-    [
-      prop
-        "a call Nx_kernel.Shape does not fit, a padding among them, is refused \
-         before any write"
-        misfits law_refusals;
-      cases
-        "a call of dtypes or shapes that do not fit is not Done and writes \
-         nothing outside its destinations"
-        ~id:(fun (n, _, _) -> n)
-        answered
-        (fun (msg, what, (dsts, call)) -> Misfit.check ~msg ~what cpu dsts call);
-      test
-        "a padded load past max_numel or its destinations is refused before \
-         its copy"
-        test_huge_padding;
-    ]
-
 let reductions =
   group "reductions and scans"
     [
@@ -4648,7 +4369,8 @@ let reductions =
           (fused_examples @ product_examples @ padded_examples @ row_examples)
         "a reduction or a scan of a program's output has the bits of the \
          output mapped, then reduced, over plain and padded loads"
-        fused_case law_fused;
+        (Gen.such_that fused_fits fused_case)
+        law_fused;
       test
         "a program Prog.of_node makes of In 0 reduces and scans as the identity"
         test_of_node;
@@ -4721,4 +4443,4 @@ let state_scans =
 let () =
   exit
     (Windtrap.run "nx_cpu.reduce"
-       [ results; padded; reductions; sums; states; state_scans ])
+       [ results; reductions; sums; states; state_scans ])

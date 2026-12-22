@@ -1186,9 +1186,7 @@ let reductions_view =
    included, a load of another dtype than its operand, a reduction of a dtype it
    does not take, an Arg's position other than int64, or a carry of a reduction
    that takes none, of another shape or of another dtype than the carrier. Each
-   with its misfit's class, the refusal nx's rules name it by, the destinations'
-   dtypes and shapes, and the call into them by a library, its operands, made on
-   the host, on the library's device. *)
+   with the refusal it is named by, and the one the rules give. *)
 let loop_misfits =
   let f32 = D.Any D.Float32 and i64 = D.Any D.Int64 in
   let id = identity f32 in
@@ -1197,103 +1195,94 @@ let loop_misfits =
     let (D.Any dt) = dt in
     Nx_kernel.Plain (A.create Rig.host dt s)
   in
-  let placed (b : Support.backend) g : Nx_kernel.load -> Nx_kernel.load =
-    function
-    | Plain x -> Misfit.load g (Plain (Support.on b x))
-    | Padded _ as l -> Misfit.load g l
-  in
   let wrong = A.Wrong_dtype and shape = A.Shape_mismatch in
   (* A reduction along axis 1 of a loop of [shape], or a scan along it of
      its destinations' shape, from [carry]. *)
   let reduce ?(shape = [| 2; 3 |]) p rs loads dsts =
-    let named =
-      Nx_kernel.reduce_refusal p ~rank:(Array.length shape)
-        ~reductions:reductions_view rs ~dsts:specs dsts ~loads:loads_view
-        loads
-    in
-    let call (b : Support.backend) g ds =
-      let (module K : Nx_kernel.S) = b.kernels in
-      K.reduce p ~shape:(Iarray.of_array shape) ~axes:[| 1 |]
-        (Iarray.of_array rs) ~dsts:(Iarray.of_array ds)
-        (Iarray.map (placed b g) (Iarray.of_array loads))
-    in
-    (Option.map fst named, dsts, call)
+    Option.map fst
+      (Nx_kernel.reduce_refusal p ~rank:(Array.length shape)
+         ~reductions:reductions_view rs ~dsts:specs dsts ~loads:loads_view loads)
   in
   let scan ?carry p (r, k) loads dsts =
-    let y = if dsts = [||] then [| 2; 3 |] else snd dsts.(0) in
-    let named =
-      match
-        Nx_kernel.scan_refusal p ~rank:(Array.length y) r ~output:k
-          ~dsts:specs dsts ?carry:(Option.map fst carry) ~loads:loads_view
-          loads
-      with
-      | Some (e, _) -> Some e
-      | None -> (
-          match carry with
-          | Some (_, s) when Nx_kernel.Shape.carry ~axis:1 y <> Ok s ->
-              Some A.Shape_mismatch
-          | _ -> None)
-    in
-    let call (b : Support.backend) (g : Misfit.guard) ds =
-      let (module K : Nx_kernel.S) = b.kernels in
-      let carry =
-        Option.map
-          (fun (D.Any d, s) ->
-            A.Any (g.g (A.create b.device d (Iarray.of_array s))))
-          carry
-      in
-      K.scan ?carry p ~axis:1 (r, k) ~dsts:(Iarray.of_array ds)
-        (Iarray.map (placed b g) (Iarray.of_array loads))
-    in
-    (named, dsts, call)
+    let y = snd dsts.(0) in
+    match
+      Nx_kernel.scan_refusal p ~rank:(Array.length y) r ~output:k ~dsts:specs
+        dsts ?carry:(Option.map fst carry) ~loads:loads_view loads
+    with
+    | Some (e, _) -> Some e
+    | None -> (
+        match carry with
+        | Some (_, s) when Nx_kernel.Shape.carry ~axis:1 y <> Ok s ->
+            Some A.Shape_mismatch
+        | _ -> None)
   in
   let row = (f32, [| 2 |]) and whole = (f32, [| 2; 3 |]) in
   let one = [| x [| 2; 3 |] |] and carry = (f32, [| 2; 1 |]) in
   [
-    ( "a reduction of an output past the program's", "a count", shape,
-      reduce id [| (Monoid Sum, 1) |] one [| row |] );
-    ("no reduction", "a count", shape, reduce id [||] one [||]);
-    ( "one destination for an Arg", "a count", shape,
-      reduce id [| (Arg Max, 0) |] one [| row |] );
-    ( "a load past the program's operands", "a count", shape,
-      reduce id [| (Monoid Sum, 0) |] [| x [| 2; 3 |]; x [| 2; 3 |] |]
-        [| row |] );
-    ( "a coordinate past the loop's rank", "an attribute", shape,
-      reduce coord [| (Monoid Sum, 0) |] [||] [| (i64, [| 2 |]) |] );
-    ( "a coordinate past the rank of a loop of no element", "an attribute",
+    ( "a reduction of an output past the program's",
       shape,
-      reduce ~shape:[| 2; 0 |] coord [| (Monoid Sum, 0) |] [||]
+      reduce id [| (Monoid Sum, 1) |] one [| row |] );
+    ("no reduction", shape, reduce id [||] one [||]);
+    ( "one destination for an Arg",
+      shape,
+      reduce id [| (Arg Max, 0) |] one [| row |] );
+    ( "a load past the program's operands",
+      shape,
+      reduce id [| (Monoid Sum, 0) |] [| x [| 2; 3 |]; x [| 2; 3 |] |] [| row |]
+    );
+    ( "a coordinate past the loop's rank",
+      shape,
+      reduce coord [| (Monoid Sum, 0) |] [||] [| (i64, [| 2 |]) |] );
+    ( "a coordinate past the rank of a loop of no element",
+      shape,
+      reduce ~shape:[| 2; 0 |] coord
+        [| (Monoid Sum, 0) |]
+        [||]
         [| (i64, [| 2 |]) |] );
-    ( "a load of another dtype than its operand", "a dtype", wrong,
-      reduce id [| (Monoid Sum, 0) |] [| x ~dt:(D.Any D.Float64) [| 2; 3 |] |]
+    ( "a load of another dtype than its operand",
+      wrong,
+      reduce id
+        [| (Monoid Sum, 0) |]
+        [| x ~dt:(D.Any D.Float64) [| 2; 3 |] |]
         [| row |] );
-    ( "a Logsumexp of int32", "a dtype", wrong,
-      reduce (identity (D.Any D.Int32)) [| (Logsumexp, 0) |]
+    ( "a Logsumexp of int32",
+      wrong,
+      reduce (identity (D.Any D.Int32))
+        [| (Logsumexp, 0) |]
         [| x ~dt:(D.Any D.Int32) [| 2; 3 |] |]
         [| (D.Any D.Int32, [| 2 |]) |] );
-    ( "an Arg's position of int32", "a dtype", wrong,
+    ( "an Arg's position of int32",
+      wrong,
       reduce id [| (Arg Max, 0) |] one [| row; (D.Any D.Int32, [| 2 |]) |] );
-    ( "a scan of an output past the program's", "a count", shape,
+    ( "a scan of an output past the program's",
+      shape,
       scan id (Monoid Sum, 1) one [| whole |] );
-    ( "two destinations for a scan's Sum", "a count", shape,
+    ( "two destinations for a scan's Sum",
+      shape,
       scan id (Monoid Sum, 0) one [| whole; whole |] );
     ( "a scan's coordinate past the rank of a loop of no element",
-      "an attribute", shape,
+      shape,
       scan coord (Monoid Sum, 0) [||] [| (i64, [| 2; 0 |]) |] );
-    ( "a Logsumexp's carry", "an attribute", shape,
-      scan ~carry id (Logsumexp, 0) one [| whole |] );
-    ( "a Moments' carry", "an attribute", shape,
+    ("a Logsumexp's carry", shape, scan ~carry id (Logsumexp, 0) one [| whole |]);
+    ( "a Moments' carry",
+      shape,
       scan ~carry id (Moments, 0) one [| whole; whole |] );
-    ( "an Arg's carry", "an attribute", shape,
+    ( "an Arg's carry",
+      shape,
       scan ~carry id (Arg Max, 0) one [| whole; (i64, [| 2; 3 |]) |] );
-    ( "a carry of the destination's shape", "a shape", shape,
+    ( "a carry of the destination's shape",
+      shape,
       scan ~carry:(f32, [| 2; 3 |]) id (Monoid Sum, 0) one [| whole |] );
-    ( "a carry of one element", "a shape", shape,
+    ( "a carry of one element",
+      shape,
       scan ~carry:(f32, [| 1; 1 |]) id (Monoid Sum, 0) one [| whole |] );
-    ( "a carry of another dtype", "a dtype", wrong,
-      scan ~carry:(D.Any D.Float64, [| 2; 1 |]) id (Monoid Max, 0) one
-        [| whole |] );
-    ( "a float16 carry of float16 terms", "a dtype", wrong,
+    ( "a carry of another dtype",
+      wrong,
+      scan
+        ~carry:(D.Any D.Float64, [| 2; 1 |])
+        id (Monoid Max, 0) one [| whole |] );
+    ( "a float16 carry of float16 terms",
+      wrong,
       scan
         ~carry:(D.Any D.Float16, [| 2; 1 |])
         (identity (D.Any D.Float16)) (Monoid Sum, 0)
@@ -1301,14 +1290,8 @@ let loop_misfits =
         [| (D.Any D.Float16, [| 2; 3 |]) |] );
   ]
 
-(* nx's rules name the misfit [want], and the call is not Done and writes
-   nothing outside its destinations. *)
-let check_misfit (b : Support.backend) (msg, what, want, (named, dsts, call))
-    =
-  (match named with
-  | Some got -> equal ~msg Elements.answer want got
-  | None -> failf "%s: the rules find it fits" msg);
-  Misfit.check ~msg ~what b dsts (call b)
+let check_misfit (msg, want, named) =
+  equal ~msg (option Elements.answer) (Some want) named
 
 (* A destination over its load's bytes, one element on: the door refuses a
    reduction or a scan into it as Overlapping. *)
@@ -3001,11 +2984,6 @@ let laws (d : Support.declared) =
              "a NaN carry that is the scan's destination makes its result a NaN"
              (fun () -> around test_aliased_carry ());
          ];
-       cases
-         ~id:(fun (msg, _, _, _) -> msg)
-         "a call that does not fit is named by reduce_refusal, scan_refusal or \
-          Shape, is not Done, and writes nothing outside its destinations"
-         loop_misfits (around check_misfit);
        test "a destination over its load's bytes is refused as Overlapping"
          (fun () -> around test_overlapping ());
        prop ~count:200 ~examples:programmed_examples
@@ -3163,8 +3141,12 @@ let () =
   let amd = Option.to_list Support.declared_amd in
   exit
     (Windtrap.run "nx_kernel.reduce"
-       (List.map laws
-          (Support.declare Support.cpu
-          :: List.filter_map Fun.id
-               [ Support.declared_cuda; Support.declared_metal ])
+       (cases
+          ~id:(fun (msg, _, _) -> msg)
+          "reduce_refusal, scan_refusal and Shape name a call that does not fit"
+          loop_misfits check_misfit
+        :: List.map laws
+             (Support.declare Support.cpu
+             :: List.filter_map Fun.id
+                  [ Support.declared_cuda; Support.declared_metal ])
        @ nv @ List.map laws amd @ List.map amd_laws amd))

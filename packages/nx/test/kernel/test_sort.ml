@@ -428,61 +428,37 @@ let test_aligned (b : Support.backend) c =
   | A.Done -> check c x (A.Any values, A.Any positions)
   | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r
 
-(* Misfits *)
+(* Fences *)
 
-(* A sort's shapes, [x], [values] and [positions], along [along], each near
-   a fit: [values] keeps up to one past [x]'s extent. *)
-type misfit = { along : int; shapes : int array array }
+(* A sort of the shape [of_] along [along], keeping [k] elements. *)
+type extents = { of_ : int array; along : int; k : int }
 
-let pp_misfit ppf c =
-  Format.fprintf ppf "sort along %d of %a into %a and %a" c.along pp_ints
-    c.shapes.(0) pp_ints c.shapes.(1) pp_ints c.shapes.(2)
-
-let misfits =
-  Gen.with_pp pp_misfit
+let extents =
+  Gen.with_pp
+    (fun ppf c ->
+      Format.fprintf ppf "sort along %d of %a keeping %d" c.along pp_ints c.of_
+        c.k)
     (let open Gen in
-     let* x = Nx_array_gen.shape in
-     let* axis = axis_near x in
-     let d = if axis >= 0 && axis < Array.length x then x.(axis) else 0 in
-     let* k = int_range 0 (d + 1) in
-     let* values = near (along x axis k) in
-     let+ positions = near values in
-     { along = axis; shapes = [| x; values; positions |] })
+     let* x = map (Array.append [| 3 |]) Nx_array_gen.shape in
+     let* axis = int_range 0 (Array.length x - 1) in
+     let+ k = int_range 0 x.(axis) in
+     { of_ = x; along = axis; k })
 
-(* A call that fits, keeping 2 of 4, and one whose destinations keep one past
-   the axis's extent. *)
-let misfit_examples =
-  [
-    { along = 1; shapes = [| [| 3; 4 |]; [| 3; 2 |]; [| 3; 2 |] |] };
-    { along = 1; shapes = [| [| 3; 4 |]; [| 3; 5 |]; [| 3; 5 |] |] };
-  ]
-
-(* The kernel keeps [values]' extent along the axis: Nx_kernel.Shape.sort's
-   [k]. *)
-let law_misfit (b : Support.backend) c =
+let law_fenced (b : Support.backend) c =
   let module K = (val b.kernels) in
-  let x = c.shapes.(0) and values = c.shapes.(1) and positions = c.shapes.(2) in
-  let k =
-    if c.along >= 0 && c.along < Array.length values then
-      Some values.(c.along)
-    else None
-  in
-  let fit =
-    Nx_kernel.Shape.sort ~axis:c.along ~k x = Ok values && positions = values
-  in
-  cover "fits" fit;
-  cover "misfits" (not fit);
+  let y = along c.of_ c.along c.k in
   let x =
     Support.on b
-      (A.of_array D.Float32 (Iarray.of_array x) (Array.make (total x) 0.))
+      (A.of_array D.Float32 (Iarray.of_array c.of_)
+         (Array.make (total c.of_) 0.))
   in
-  Misfit.law ~msg:"a sort" ~what:"a shape" b ~fit
-    [| (D.Any D.Float32, values); (D.Any D.Int64, positions) |]
+  Fenced.check ~msg:"a sort" b
+    [| (D.Any D.Float32, y); (D.Any D.Int64, y) |]
     (fun g ds ->
       K.sort ~axis:c.along ~descending:false
         ~values:(A.expect D.Float32 ds.(0))
         ~positions:(A.expect D.Int64 ds.(1))
-        (g.Misfit.g x))
+        (g.Fenced.g x))
 
 (* nx.cpu *)
 
@@ -609,10 +585,10 @@ let laws (d : Support.declared) =
       cases "orders complex numbers at a component's alignment"
         ~id:(Format.asprintf "%a" pp_case)
         aligned_cases (run test_aligned);
-      prop ~examples:misfit_examples
-        "a call of shapes Nx_kernel.Shape.sort refuses is not Done and writes \
-         nothing outside its destinations"
-        misfits (run law_misfit);
+      prop
+        "reads and writes nothing outside its arrays, and nothing where it \
+         declines"
+        extents (run law_fenced);
     ]
 
 let cpu (b : Support.backend) =

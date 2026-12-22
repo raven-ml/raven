@@ -5,8 +5,8 @@
 
 (* Nx_kernel.S's gather_ranges on every kernel library the host runs: each is
    the library's gather at the positions its sentence gives, bit for bit, over
-   every dtype and view; each library refuses what does not fit and a
-   destination over its source; nx.cpu gives one thread's bits on many. *)
+   every dtype and view; each library refuses a destination over its source;
+   nx.cpu gives one thread's bits on many. *)
 
 open Windtrap
 module A = Nx_array
@@ -491,35 +491,10 @@ let test_threads (_, c) =
   let run () = b.around (fun () -> ranges_on b c) in
   equal (array string) (elements (Nx_cpu.one_thread run)) (elements (run ()))
 
-(* Misfits *)
-
-(* Range gathers that do not fit, as the shapes of dst, starts, ends and x. *)
-let misfits =
-  [
-    ("starts and ends of other shapes", ([| 4 |], [| 2 |], [| 3 |], [| 5 |]));
-    ("0-d starts", ([| 4 |], [||], [||], [| 5 |]));
-    ("another lead extent", ([| 3; 4 |], [| 2; 2 |], [| 2; 2 |], [| 3; 5 |]));
-    ("a destination of other cells", ([| 4; 2 |], [| 2 |], [| 2 |], [| 5; 3 |]));
-    ("a destination of another rank", ([| 4 |], [| 2 |], [| 2 |], [| 5; 3 |]));
-    ( "a source without the ranged axis",
-      ([| 2 |], [| 2; 2 |], [| 2; 2 |], [| 2 |]) );
-  ]
+(* Sharing *)
 
 let zeros d zero s =
   A.of_array d (Iarray.of_array s) (Array.make (total s) zero)
-
-let test_misfit (b : Support.backend) (name, (dst, s, e, x)) =
-  let module K = (val b.kernels) in
-  let ints s = Support.on b (zeros D.Int64 0L s) in
-  let x = Support.on b (zeros D.Float32 0. x) in
-  Misfit.check ~msg:name ~what:"a shape" b
-    [| (D.Any D.Float32, dst) |]
-    (fun g ds ->
-      K.gather_ranges
-        ~dst:(A.expect D.Float32 ds.(0))
-        ~starts:(g.Misfit.g (ints s))
-        ~ends:(g.Misfit.g (ints e))
-        (g.Misfit.g x))
 
 (* A destination of four elements of an eight-element source from its second,
    which fits as a call. *)
@@ -546,10 +521,6 @@ let laws (d : Support.declared) =
           prop ~count:300 ~examples:[ mid_byte_runs ]
             "is the gather at the positions its runs give, bit for bit" drawn
             (run law_gather);
-          cases
-            "a call Shape.gather_ranges does not fit is not Done and writes \
-             nothing outside dst"
-            ~id:fst misfits (run test_misfit);
           test "a destination over its source is refused as Overlapping"
             (fun () ->
               let b = backend () in

@@ -4,13 +4,13 @@
   ---------------------------------------------------------------------------*)
 
 (* Attention through every kernel library the host runs, as nx_kernel.mli states
-   it: a program that fits is computed; the refusals Nx_kernel.S.attention
-   states for the dtypes of its arrays and of its program, for its program's
+   it: a program that fits is computed; the refusals Nx_kernel.attention_refusal
+   names for the dtypes of its arrays and of its program, for its program's
    number of operands and outputs, for a coordinate past the query's rank and
-   for a visibility that reads the score, each before any write, and the door's
-   for an o over q's bytes; the bounds of q·k, of o's weighted sum and of lse;
-   and a kept value at a score of -∞, a hidden one never. Then each GPU library
-   against nx.cpu's bits. *)
+   for a visibility that reads the score, and the door's for an o over q's
+   bytes; the bounds of q·k, of o's weighted sum and of lse; and a kept value at
+   a score of -∞, a hidden one never. Then each GPU library against nx.cpu's
+   bits. *)
 
 open Windtrap
 module A = Nx_array
@@ -43,7 +43,7 @@ let attention (type v s c r) (b : Support.backend) ?(tq = 1) ?(lds = [])
       lds
   in
   let dsts = [| (D.Any out, [| 1; tq; 1 |]); (D.Any acc, [| 1; tq |]) |] in
-  let call (g : Misfit.guard) ds =
+  let call (g : Fenced.guard) ds =
     let kv =
       match kv with
       | Nx_kernel.Dense { k; v } -> Nx_kernel.Dense { k = g.g k; v = g.g v }
@@ -204,23 +204,17 @@ let fits (_, want, _) = match want with Refused _ -> false | Fits -> true
    arrays. *)
 let check_fits (b : Support.backend) (msg, _, case) =
   let _, dsts, call = case b in
-  Misfit.law ~msg ~what:"none" b ~fit:true dsts (fun g ds ->
+  Fenced.check ~msg b dsts (fun g ds ->
       let got = call g ds in
       equal ~msg Elements.answer A.Done got;
       got)
 
-(* A call that does not fit is named by {!Nx_kernel.attention_refusal}, is not
-   Done, and reads and writes nothing outside its arrays. *)
-let check_refused (b : Support.backend) (msg, want, case) =
-  let named, dsts, call = case b in
+(* The rule names a call that does not fit. *)
+let check_refused (msg, want, case) =
+  let named, _, _ = case Support.cpu in
   match want with
   | Fits -> invalid_arg "check_refused: a call that fits"
-  | Refused r ->
-      (match named with
-      | Some got -> equal ~msg Elements.answer r got
-      | None -> failf "%s: the rule finds it fits" msg);
-      let what = if r = A.Wrong_dtype then "a dtype" else "a program" in
-      Misfit.check ~msg ~what b dsts call
+  | Refused r -> equal ~msg (option Elements.answer) (Some r) named
 
 (* An o over q's bytes, one element on: the door refuses the call as Overlapping
    (nx_kernel.mli), before any write. *)
@@ -684,11 +678,6 @@ let suite (d : Support.declared) =
     [
       cases ~id:name "programs that fit are computed" (List.filter fits table)
         (run check_fits);
-      cases ~id:name
-        "calls that do not fit are named by attention_refusal, not Done, and \
-         write nothing outside o and lse"
-        (List.filter (fun r -> not (fits r)) table)
-        (run check_refused);
       test "an o over q's bytes is refused as Overlapping"
         (run (fun b () -> test_overlapping b ()));
       prop "q·k is within its bound of the exact sum" (dots dtypes)
@@ -3119,14 +3108,19 @@ let () =
   let declared = List.filter_map Fun.id in
   exit
     (Windtrap.run "nx_kernel.attention"
-       (List.map suite
-          (Support.declare Support.cpu
-          :: declared
-               [
-                 Support.declared_cuda;
-                 Support.declared_amd;
-                 Support.declared_metal;
-               ])
+       (cases
+          ~id:(fun (name, _, _) -> name)
+          "attention_refusal names a call that does not fit"
+          (List.filter (fun r -> not (fits r)) table)
+          check_refused
+        :: List.map suite
+             (Support.declare Support.cpu
+             :: declared
+                  [
+                    Support.declared_cuda;
+                    Support.declared_amd;
+                    Support.declared_metal;
+                  ])
        @ List.map range_laws
            (Support.declare Support.cpu
            :: declared

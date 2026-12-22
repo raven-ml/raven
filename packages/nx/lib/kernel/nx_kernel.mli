@@ -34,29 +34,32 @@
     and rules, then {!Shape}, the shapes of every kernel's destinations,
     then {!S}.
 
-    A call {e fits} its kernel when its operands and destinations are as
-    many as the kernel's doc states, of the dtypes it takes and of the
-    shapes it and {!Shape} state, and its attributes are ones {!Shape}
-    answers no [Error] for. nx checks that a call fits before it calls a
-    kernel, so that an error names the arrays, then allocates the
-    destinations. The kernel claims its destinations and operands for the
-    call through the {e door}, the claim of arrays {!Nx_array} defines, and
-    answers as {!Nx_array.type-answer} states: [Done], [Declined] for a
-    case it does not compute, or a {e refusal}, which names what is wrong
-    with an operand. Any case may be [Declined], within the bounds
-    {!S.section-loops} states for loops. nx raises a refusal as
-    {!Nx_array.refused} does, and after a decline raises
+    A call {e fits} its kernel when its operands and destinations are as many as
+    the kernel's doc states, of the dtypes it takes and of the shapes it and
+    {!Shape} state, all on one device {!S.computes_on} accepts, each destination
+    of a kernel other than a loop's C-contiguous unless its library's doc says
+    otherwise, and its attributes are ones {!Shape} answers no [Error] for. A
+    value it fills with, a [Padded] load's or an assembly's, is one its dtype
+    holds ({!Nx_array.Dtype.holds}). The caller decides that a call fits, before
+    it calls: nx does, so that an error names the arrays, then allocates the
+    destinations. The kernel claims its destinations and operands for the call
+    through the {e door}, the claim of arrays {!Nx_array} defines, and answers
+    as {!Nx_array.type-answer} states: [Done], [Declined] for a case it does not
+    compute, or a {e refusal}, which names what is wrong with an operand. Any
+    case may be [Declined], within the bounds {!S.section-loops} states for
+    loops. nx raises a refusal as {!Nx_array.refused} does, a [Wrong_dtype] or a
+    [Shape_mismatch] as an error of its own, and after a decline raises
     [Invalid_argument] and computes nothing in the library's place.
 
-    The caller must pass a call that fits. Where a kernel answers
-    [Declined] or a refusal for a call that fits, it does so before any
-    write or queued work. For one that does not, it answers a refusal or
-    [Declined], never [Done], and reads and writes nothing outside its
-    arrays; the library chooses which refusal, and the destinations'
-    contents are unspecified. nx names a misfit with the refusal
-    {!map_refusal}, {!reduce_refusal}, {!scan_refusal} or
-    {!attention_refusal} gives, or [Shape_mismatch] where {!Shape} answers
-    [Error].
+    The caller must pass a call that fits. A kernel need not check that it does,
+    and what it does with one that does not is unspecified: it may answer
+    [Done], [Declined] or a refusal, or raise, and it may read and write outside
+    its arrays, on a GPU after the call has returned. {!Shape}, {!map_refusal},
+    {!reduce_refusal}, {!scan_refusal}, {!attention_refusal}, {!accumulates} and
+    {!scales} decide the shapes, a program's dtypes and a contraction's for a
+    caller; each kernel's doc states the other dtypes it takes. Where a kernel
+    answers [Declined] or a refusal for a call that fits, it does so before any
+    write or queued work.
 
     A failure that depends on a float's or a complex number's value is a
     NaN result. A kernel raises
@@ -65,23 +68,18 @@
     destinations' contents are unspecified.
 
     Unless a function's doc says otherwise:
-    - The caller must pass destinations that reach no element twice and
-      are on the operands' device. A destination of {!S.map}, {!S.reduce}
-      or {!S.scan} may be strided, at any offset and with negative
-      strides. Every other kernel's must be C-contiguous, unless its
-      library's doc says otherwise; a library raises for one that is not,
-      before any write, as {!check_dst} does. Operands may be strided,
-      broadcast or offset.
-    - A destination shares no byte with an operand, except one it is
-      identical to that the kernel reads only at the result's own index: a
-      [Plain] load of [map], [contract]'s [init], [scatter]'s [into], or
-      [assemble]'s first piece where its region is the whole result. A
-      kernel reads such an operand at an index before writing there, so the
-      result equals what a fresh destination would receive. The door
-      refuses other sharing as [Overlapping]. It accepts a destination
-      identical to an operand read at other indices, and the caller must
-      not pass one; the result is then unspecified unless the library's
-      doc states it.
+    - The caller must pass destinations that reach no element twice. One of
+      {!S.map}, {!S.reduce} or {!S.scan} may be strided, at any offset and with
+      negative strides. Operands may be strided, broadcast or offset.
+    - A destination shares no byte with an operand, except one it is identical
+      to that the kernel reads only at the result's own index: a [Plain] load of
+      [map], [contract]'s [init], [scatter]'s [into], or [assemble]'s first
+      piece where its region is the whole result. A kernel reads such an operand
+      at an index before writing there, so the result equals what a fresh
+      destination would receive. The door refuses other sharing as
+      [Overlapping]. It accepts a destination identical to an operand read at
+      other indices, and the caller must not pass one; the result is then
+      unspecified unless the library's doc states it.
     - A kernel is {e deterministic}. For the same operand values, shapes,
       layouts and dtypes and the same attributes, it gives the same bits on
       every run, on any number of threads, on devices of one model, for a
@@ -127,9 +125,9 @@ val check_dst : string -> string -> ('v, 's) Nx_array.t -> unit
 (** [check_dst kernel what d] checks that [d], the destination [what] of
     [kernel], is C-contiguous ({!Nx_array.Layout.is_contiguous}), as the
     destination of a kernel other than a loop must be. [kernel] names the
-    library and the kernel, as ["nx.cpu gather"], and [what] the argument,
-    as ["dst"]. A library calls it on each such destination before it
-    claims any array.
+    library and the kernel, as ["nx.cpu gather"], and [what] the argument, as
+    ["dst"]. A library that checks its destinations calls it on each such one
+    before it claims any array.
 
     Raises [Invalid_argument] with the message [<kernel>: <what>'s layout
     <l> is not C-contiguous], [l] as {!Nx_array.Layout.pp} formats it, for
@@ -750,9 +748,9 @@ end
     sort's or a transform's axes, a numbering's keys, the contracted extent, a
     routine's matrices, a gather's or a scatter's axis, a range gather's runs,
     attention's keys and their two dimensions, and the axes a padded load or a
-    fold pads or windows. Whether lengths, starts or rows are given never
-    decides a decline. Each library states whether several domains may call its
-    kernels concurrently. *)
+    fold pads or windows. Whether attention's lengths, starts or rows are given
+    never decides a decline. Each library states whether several domains may
+    call its kernels concurrently. *)
 module type S = sig
   type answer := Nx_array.answer
   type any := Nx_array.any

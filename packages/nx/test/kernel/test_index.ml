@@ -5,8 +5,8 @@
 
 (* Nx_kernel.S's gathers and scatters on every kernel library the host runs, in
    nx_kernel.mli's order: a gather reads at each position, a scatter combines
-   each target's updates in C order by Set, Add, Max or Min, both refuse what
-   does not fit, and a box of the result has the whole's bits. *)
+   each target's updates in C order by Set, Add, Max or Min, both keep to their
+   arrays, and a box of the result has the whole's bits. *)
 
 open Windtrap
 module A = Nx_array
@@ -60,33 +60,33 @@ let cut box (A.Any x) =
 let cuts box s = Array.exists2 (fun (r : M.range) e -> r.count < e) box s
 let inside box = Array.exists (fun (r : M.range) -> r.start > 0) box
 
-(* Misfits *)
+(* Fences *)
 
-(* A gather's shapes, [x], [idx] and [dst], or a scatter's, [into], [idx],
-   [updates] and [dst], along [along], each near a fit. *)
-type misfit = { along : int; shapes : int array array }
+(* A shape, one of its axes, and the shape of positions along it. *)
+type extents = { of_ : int array; along : int; at : int array }
 
-let pp_misfit what ppf c =
-  Format.fprintf ppf "%s along %d of %a" what c.along
-    (Format.pp_print_list
-       ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
-       pp_ints)
-    (Array.to_list c.shapes)
+let pp_extents ppf c =
+  Format.fprintf ppf "%a at positions %a along %d" pp_ints c.of_ pp_ints c.at
+    c.along
+
+(* Positions of one axis, and of up to two [more], in the place of the shape's
+   own. *)
+let extents ~more =
+  Gen.with_pp pp_extents
+    (let open Gen in
+     let* s = map (Array.append [| 3 |]) Nx_array_gen.shape in
+     let r = Array.length s in
+     let* axis = int_range 0 (r - 1) in
+     let* n = int_range 0 4 in
+     let+ more = array ~size:(int_range 0 more) (int_range 0 3) in
+     let past = Array.sub s (axis + 1) (r - axis - 1) in
+     let at = Array.concat [ Array.sub s 0 axis; [| n |]; more; past ] in
+     { of_ = s; along = axis; at })
 
 let zeros32 s =
   A.of_array D.Float32 (Iarray.of_array s) (Array.make (total s) 0.)
 
 let zeros64 s = A.of_array D.Int64 (Iarray.of_array s) (Array.make (total s) 0L)
-
-(* [call] into a float32 [dst] computes where [want] is [dst]'s shape; otherwise
-   it does not fit, and is not Done and writes nothing outside [dst]. *)
-let check_fit ~msg (b : Support.backend) want dst call =
-  let fit = want = Ok dst in
-  cover "fits" fit;
-  cover "misfits" (not fit);
-  Misfit.law ~msg ~what:"a shape" b ~fit
-    [| (D.Any D.Float32, dst) |]
-    (fun g ds -> call g (A.expect D.Float32 ds.(0)))
 
 (* The view of the rank-1 [x] of its [n] elements from [start]. *)
 let run_of x ~start ~n =
@@ -260,39 +260,14 @@ let int_gathers =
     (Gen.with_pp pp_gather (gather_gen ~dtypes:[ D.Any D.Int64 ] ()))
     Gen.int
 
-let gather_misfits =
-  Gen.with_pp (pp_misfit "gather")
-    (let open Gen in
-     let* x = Nx_array_gen.shape in
-     let* axis = axis_near x in
-     let* n = int_range 0 4 in
-     let* more = array ~size:(int_range 0 2) (int_range 0 3) in
-     let r = Array.length x in
-     (* One axis of positions or more in the place of [x]'s, where [x] has the
-        axis. *)
-     let wide =
-       if axis < 0 || axis >= r then along x axis n
-       else
-         Array.concat
-           [
-             Array.sub x 0 axis;
-             [| n |];
-             more;
-             Array.sub x (axis + 1) (r - axis - 1);
-           ]
-     in
-     let* idx = near wide in
-     let+ dst = near idx in
-     { along = axis; shapes = [| x; idx; dst |] })
-
-let law_gather_refuses (b : Support.backend) c =
+let law_gather_fenced (b : Support.backend) c =
   let module K = (val b.kernels) in
-  let x = c.shapes.(0) and idx = c.shapes.(1) and dst = c.shapes.(2) in
-  check_fit ~msg:"a gather" b (Nx_kernel.Shape.gather ~axis:c.along idx x) dst
-    (fun g dst ->
-      K.gather ~axis:c.along ~dst
-        (g.Misfit.g (Support.on b (zeros64 idx)))
-        (g.Misfit.g (Support.on b (zeros32 x))))
+  let idx = Support.on b (zeros64 c.at) and x = Support.on b (zeros32 c.of_) in
+  Fenced.check ~msg:"a gather" b
+    [| (D.Any D.Float32, c.at) |]
+    (fun g ds ->
+      let dst = A.expect D.Float32 ds.(0) in
+      K.gather ~axis:c.along ~dst (g.Fenced.g idx) (g.Fenced.g x))
 
 (* A destination over four elements of [x] from its second. *)
 let test_gather_overlap (b : Support.backend) =
@@ -698,18 +673,6 @@ let law_add_again (b : Support.backend) c =
     (elements (scattered b c))
     (elements (scattered b c))
 
-let test_bool_add (b : Support.backend) =
-  let module K = (val b.kernels) in
-  let on x = Support.on b x in
-  let bools = on (A.of_array D.Bool [| 2 |] [| true; false |]) in
-  let idx = on (A.of_array D.Int64 [| 1 |] [| 0L |]) in
-  let u = on (A.of_array D.Bool [| 1 |] [| true |]) in
-  Misfit.check ~msg:"an Add of booleans" ~what:"a dtype" b
-    [| (D.Any D.Bool, [| 2 |]) |]
-    (fun g ds ->
-      K.scatter Add ~unique:false ~axis:0 ~dst:(A.expect D.Bool ds.(0))
-        ~into:(g.Misfit.g bools) (g.Misfit.g idx) (g.Misfit.g u))
-
 (* Max and Min *)
 
 (* The least and greatest values of an integer dtype of [w] bytes. *)
@@ -981,28 +944,16 @@ let law_declines (b : Support.backend) (combine, d) =
         equal ~msg:"dst's elements" (array string) before (elements (A.Any dst)))
     [ 0; 3 ]
 
-let scatter_misfits =
-  Gen.with_pp (pp_misfit "scatter")
-    (let open Gen in
-     let* into = Nx_array_gen.shape in
-     let* axis = axis_near into in
-     let* n = int_range 0 4 in
-     let u = along into axis n in
-     let* idx = near u in
-     let* updates = near u in
-     let+ dst = near into in
-     { along = axis; shapes = [| into; idx; updates; dst |] })
-
-let law_scatter_refuses (b : Support.backend) c =
+let law_scatter_fenced (b : Support.backend) c =
   let module K = (val b.kernels) in
-  let into = c.shapes.(0) and idx = c.shapes.(1) in
-  let u = c.shapes.(2) and dst = c.shapes.(3) in
-  check_fit ~msg:"a scatter" b
-    (Nx_kernel.Shape.scatter ~axis:c.along into idx u) dst (fun g dst ->
-      K.scatter Set ~unique:false ~axis:c.along ~dst
-        ~into:(g.Misfit.g (Support.on b (zeros32 into)))
-        (g.Misfit.g (Support.on b (zeros64 idx)))
-        (g.Misfit.g (Support.on b (zeros32 u))))
+  let into = Support.on b (zeros32 c.of_) in
+  let idx = Support.on b (zeros64 c.at) and u = Support.on b (zeros32 c.at) in
+  Fenced.check ~msg:"a scatter" b
+    [| (D.Any D.Float32, c.of_) |]
+    (fun g ds ->
+      let dst = A.expect D.Float32 ds.(0) in
+      K.scatter Set ~unique:false ~axis:c.along ~dst ~into:(g.Fenced.g into)
+        (g.Fenced.g idx) (g.Fenced.g u))
 
 (* A destination over four of eight updates, from the second, and one over into,
    one element on. *)
@@ -1104,9 +1055,9 @@ let laws (d : Support.declared) =
             wide_gathers (run law_gather_wide);
           prop "and a scatter by Add are adjoint" int_gathers (run law_adjoint);
           prop
-            "a call Shape.gather does not fit is not Done and writes nothing \
-             outside dst"
-            gather_misfits (run law_gather_refuses);
+            "reads and writes nothing outside its arrays, and nothing where it \
+             declines"
+            (extents ~more:2) (run law_gather_fenced);
           test "into a destination over x is refused as Overlapping"
             (once test_gather_overlap);
           prop
@@ -1167,10 +1118,6 @@ let laws (d : Support.declared) =
                  equal (array float_exact) [| 2. |]
                    (scatter1 b Add D.Bfloat16 [| 1. |] (Array.make 256 0L)
                       (Array.make 256 0x1p-8))));
-          test
-            "Add of booleans, which Prog.Add does not take, is not Done and \
-             writes nothing outside dst"
-            (once test_bool_add);
           prop ~examples:extreme_examples
             "Max and Min are Prog.Maximum and Minimum of x, u1, …, un, a NaN \
              where one is"
@@ -1186,9 +1133,9 @@ let laws (d : Support.declared) =
              of no element too, before any write"
             combines (run law_declines);
           prop
-            "a call Shape.scatter does not fit is not Done and writes nothing \
-             outside dst"
-            scatter_misfits (run law_scatter_refuses);
+            "reads and writes nothing outside its arrays, and nothing where it \
+             declines"
+            (extents ~more:0) (run law_scatter_fenced);
           cases
             "into a destination sharing bytes with an operand it is not is \
              refused as Overlapping"

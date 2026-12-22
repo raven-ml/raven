@@ -6,12 +6,12 @@
 (** Kernels for host memory.
 
     [computes_on d] is {!Rig.reaches}[ Rig.host d], true where the host
-    addresses [d]'s memory, which the kernels compute on. Each kernel
-    computes from operands of any layouts, on memory the host addresses. It
-    claims every operand through the door of [nx_array.h] for the extent of
-    its call. It answers [Done] once its work is done, or a refusal before
-    any write. It answers [Declined] only where its doc says, and computes
-    every other case its contract offers.
+    addresses [d]'s memory, which the kernels compute on. Each kernel computes
+    from operands of any layouts, on memory the host addresses. It claims every
+    operand through the door of [nx_array.h] for the extent of its call. For a
+    call that fits, it answers [Done] once its work is done, or a refusal before
+    any write. It answers [Declined] only where its doc says, and computes every
+    other case its contract offers.
 
     On x86-64 nx.cpu requires AVX2, FMA, F16C, BMI2, SSE4.2 and POPCNT, with
     the system saving the AVX registers: on a host without them, initialising
@@ -89,12 +89,10 @@
 
 (** {1:padded Padded loads}
 
-    A padded load of [map], [reduce] or [scan] is read from one copy in
-    host memory that the call holds until it returns: its operand padded
-    before the windows, which are a view of the copy, an axis the operand
-    broadcasts and the pad leaves alone held at one element. A pad that
-    fits no operand of its load's shape, or a padded shape other than the
-    loop's, is refused before the copy is made. *)
+    A padded load of [map], [reduce] or [scan] is read from one copy in host
+    memory that the call holds until it returns: its operand padded before the
+    windows, which are a view of the copy, an axis the operand broadcasts and
+    the pad leaves alone held at one element. *)
 
 (** {1:contractions Contractions}
 

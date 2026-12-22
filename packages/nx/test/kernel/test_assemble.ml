@@ -7,8 +7,7 @@
    the element of the last piece whose region holds it, or the fill, bit for
    bit, at every dtype, through views, over regions that tile, overlap, step or
    leave gaps; a first piece that is the destination over the whole result; the
-   calls that do not fit and the sharing the door refuses; and nx.cpu's threads
-   and guard pages. *)
+   sharing the door refuses; and nx.cpu's threads and guard pages. *)
 
 open Windtrap
 open Elements
@@ -367,87 +366,46 @@ let law_in_place (b : Support.backend) c =
     (K.assemble ~fill:(value dt c.fill) ~dst (Iarray.of_array pieces));
   equal (array string) want (elements (A.Any dst))
 
-(* Refusals *)
+(* Fences *)
 
-(* An assembly's destination shape [into] and its pieces, each a region and
-   a shape near a fit. *)
-type misfit = { into : int array; parts : (M.range array * int array) array }
+(* An assembly's destination shape [into] and its pieces' regions. *)
+type regions = { into : int array; parts : M.range array array }
 
-let pp_misfit ppf c =
+let pp_regions ppf c =
   Format.fprintf ppf "assembly into %a of %s" pp_ints c.into
-    (String.concat ", "
-       (Array.to_list
-          (Array.map
-             (fun (r, s) -> Format.asprintf "%s %a" (region_string r) pp_ints s)
-             c.parts)))
+    (String.concat ", " (Array.to_list (Array.map region_string c.parts)))
 
-(* A range of an axis of extent [d] mostly, else one Move.Slice refuses:
-   past the axis, before it, longer, of step 0, backwards out of it, or
-   reaching past every int. *)
-let range_near d =
-  let r start count step = Gen.constant (range start count step) in
-  Gen.frequency
-    [
-      (12, Nx_array_gen.range d);
-      (1, r d 1 1);
-      (1, r (-1) 1 1);
-      (1, r 0 (d + 1) 1);
-      (1, r 0 1 0);
-      (1, r 0 2 (-1));
-      (1, r 0 max_int max_int);
-    ]
-
-let misfits =
-  Gen.with_pp pp_misfit
+let regions =
+  Gen.with_pp pp_regions
     (let open Gen in
      let* into = Nx_array_gen.shape in
-     let part =
-       let rec go i acc =
-         if i < 0 then constant (Array.of_list acc)
-         else
-           let* x = range_near into.(i) in
-           go (i - 1) (x :: acc)
-       in
-       let* region = go (Array.length into - 1) [] in
-       let r = Array.length region in
-       let* region =
-         frequency
-           [
-             (8, constant region);
-             (1, constant (Array.append region [| whole 1 |]));
-             (1, constant (Array.sub region 0 (max 0 (r - 1))));
-           ]
-       in
-       (* A count past any array's is that of a region refused anyway. *)
-       let counts = Array.map (fun (x : M.range) -> min 5 x.count) region in
-       let+ s = near counts in
-       (region, s)
+     let rec part i acc =
+       if i < 0 then constant (Array.of_list acc)
+       else
+         let* x = Nx_array_gen.range into.(i) in
+         part (i - 1) (x :: acc)
      in
-     let+ parts = array ~size:(int_range 0 3) part in
+     let+ parts =
+       array ~size:(int_range 0 3) (part (Array.length into - 1) [])
+     in
      { into; parts })
 
-let law_misfit (b : Support.backend) c =
+let law_fenced (b : Support.backend) c =
   let module K = (val b.kernels) in
-  let zeros s =
-    Support.on b
-      (A.of_array D.Float32 (Iarray.of_array s) (Array.make (total s) 0.))
+  let piece region =
+    let s = Array.map (fun (x : M.range) -> x.count) region in
+    let zeros = Array.make (total s) 0. in
+    ( Iarray.of_array region,
+      Support.on b (A.of_array D.Float32 (Iarray.of_array s) zeros) )
   in
-  let want =
-    Nx_kernel.Shape.assemble c.into
-      (Array.map (fun (r, _) -> Iarray.of_array r) c.parts)
-  in
-  let fit = want = Ok (Array.map snd c.parts) in
-  cover "fits" fit;
-  cover "misfits" (not fit);
-  let pieces =
-    Iarray.of_array
-      (Array.map (fun (r, s) -> (Iarray.of_array r, zeros s)) c.parts)
-  in
-  Misfit.law ~msg:"an assembly" ~what:"a shape" b ~fit
+  let pieces = Iarray.of_array (Array.map piece c.parts) in
+  Fenced.check ~msg:"an assembly" b
     [| (D.Any D.Float32, c.into) |]
     (fun g ds ->
       K.assemble ~fill:0. ~dst:(A.expect D.Float32 ds.(0))
-        (Iarray.map (fun (r, x) -> (r, g.Misfit.g x)) pieces))
+        (Iarray.map (fun (r, x) -> (r, g.Fenced.g x)) pieces))
+
+(* Refusals *)
 
 (* Sharing the door refuses, into a dst of four elements: dst reversed as a
    first piece over the whole result, and a piece of dst's second element over
@@ -474,32 +432,23 @@ let test_overlap (b : Support.backend) (_, piece) =
   equal answer A.Overlapping (K.assemble ~fill:0. ~dst pieces);
   equal (array string) before (elements (A.Any dst))
 
-(* Calls whose last piece, read in a later run of claims than dst, is refused: a
-   piece off its region, which does not fit, and one over dst's bytes. *)
-let late_refusals =
-  [
-    ("a last piece off its region", `Long);
-    ("a last piece over dst's bytes", `Dst);
-  ]
-
-let test_late_refusal (b : Support.backend) (_, last) =
+(* A call whose last piece, read in a later run of claims than dst, lies over
+   dst's bytes. *)
+let test_late_refusal (b : Support.backend) () =
   let module K = (val b.kernels) in
   let n = 3 * A.max_operands in
   let one i : _ iarray = [| range i 1 1 |] in
   let dst = A.create b.device D.Float32 [| n |] in
   let xs = Array.init (n - 1) (fun _ -> A.create b.device D.Float32 [| 1 |]) in
   let last =
-    match last with
-    | `Long -> A.create b.device D.Float32 [| 2 |]
-    | `Dst ->
-        A.v D.Float32 (L.v ~offset:1 ~strides:[| 1 |] [| 1 |]) (A.buffer dst)
+    A.v D.Float32 (L.v ~offset:1 ~strides:[| 1 |] [| 1 |]) (A.buffer dst)
   in
   let pieces =
     Array.append
       (Array.mapi (fun i x -> (one i, x)) xs)
       [| (one (n - 1), last) |]
   in
-  not_equal answer A.Done (K.assemble ~fill:0. ~dst (Iarray.of_array pieces));
+  equal answer A.Overlapping (K.assemble ~fill:0. ~dst (Iarray.of_array pieces));
   Array.iteri
     (fun i x ->
       Nx_array_gen.released
@@ -575,17 +524,17 @@ let laws (d : Support.declared) =
              fresh dst receives"
             drawn (run law_in_place);
           prop
-            "a call of shapes Shape.assemble does not give is not Done and \
-             reads and writes nothing outside its arrays"
-            misfits (run law_misfit);
+            "reads and writes nothing outside its arrays, and nothing where it \
+             declines"
+            regions (run law_fenced);
           cases
             "a piece that shares dst's bytes and is not identical to dst is \
              refused as Overlapping before any write"
             ~id:fst overlaps (run test_overlap);
-          cases
+          test
             "a refusal after the door's first run of claims leaves every array \
              unclaimed"
-            ~id:fst late_refusals (run test_late_refusal);
+            (run test_late_refusal);
         ];
     ]
 
