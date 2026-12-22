@@ -209,6 +209,35 @@ let exponential =
         check 0.
           [| 1.; 0.; 0.; 0.; 0.; 0.; 0.; 0. |]
           (Motion.exp (Nx.zeros f64 [| 6 |])));
+    cases "a turn is exp of the angle times the line, with its derivatives"
+      ~id:string_of_float
+      [ 0.; 1e-9; -1e-3; 0.1; 1.; pi; -4.; 2. *. pi; 7.; 40. ]
+      (fun angle ->
+        (* By the angle, a point of the line and its direction. *)
+        let x = tensor [ angle; 1.; -2.; 0.5; 0.3; 2.; -1. ] in
+        let part i j = Nx.slice [ Nx.R (i, j) ] in
+        let angle x = Nx.slice [ Nx.I 0 ] x and direction = part 4 7 in
+        let line x = Line.make ~point:(part 1 4 x) ~direction:(direction x) in
+        let centered x =
+          Line.make
+            ~point:(Nx.zeros_like (direction x))
+            ~direction:(direction x)
+        in
+        let exp line x = Motion.exp (Nx.mul (line x) (angle x)) in
+        let agree msg f g =
+          let first f = Rune.jacfwd' f in
+          same ~msg 1e-13 (g x) (f x);
+          same ~msg:(msg ^ ", first") 1e-12 (first g x) (first f x);
+          same ~msg:(msg ^ ", second") 1e-11
+            (first (first g) x)
+            (first (first f) x)
+        in
+        agree "around"
+          (fun x -> Motion.around (line x) ~angle:(angle x))
+          (exp line);
+        agree "of_axis_angle"
+          (fun x -> Motion.of_axis_angle ~axis:(direction x) ~angle:(angle x))
+          (exp centered));
     test "a line's numbers turn around it" (fun () ->
         let angle = scalar 0.7 in
         same 1e-15

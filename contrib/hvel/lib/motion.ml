@@ -15,16 +15,21 @@ let of_translation v =
   let v = Kind.(one "Motion.of_translation" vector v) in
   write (follow (Kind.read Kind.shift v))
 
+(* The formula of [Kind.quaternions]. It is [follow (angle l)], since the
+   element [l] of a line has square -1. *)
+let turn_about l angle =
+  let half = Nx.mul_s angle 0.5 in
+  Algebra.(of_number (Nx.cos half) - (of_number (Nx.sin half) * l))
+
 let around l ~angle =
   let l, angle = Kind.(two "Motion.around" line l number angle) in
-  write (follow Algebra.(of_number angle * Kind.read Kind.line l))
+  write (turn_about (Kind.read Kind.line l) angle)
 
 let of_axis_angle ~axis ~angle =
   let axis, angle =
     Kind.(two "Motion.of_axis_angle" vector axis number angle)
   in
-  let line = Kind.read Kind.turn (Numbers.unit axis) in
-  write (follow Algebra.(of_number angle * line))
+  write (turn_about (Kind.read Kind.turn (Numbers.unit axis)) angle)
 
 let of_quaternion_wxyz q =
   let q = Kind.(one "Motion.of_quaternion_wxyz" quaternion q) in
