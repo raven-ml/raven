@@ -130,9 +130,10 @@ let kept keep a =
 
 (* Views *)
 
-(* Where a kernel reads an array: its own slot and buffer, or the
-   workspace. *)
-type where = Own of { slot : int; buf : Rig.Buffer.t } | Work
+(* Where a kernel reads an array: its own buffer, or the workspace. A buffer
+   takes its slot when a launch first names it: a call takes no slot no launch
+   names, as an operand's of no element. *)
+type where = Own of Rig.Buffer.t | Work
 
 (* An array as a kernel reads it: where, its first element's byte, its strides
    along its three groups in elements, its dtype, for a Rows call's b packed
@@ -148,28 +149,24 @@ type view = {
   packed : bool;
 }
 
-(* A matrix a product reads or writes: its own buffer, or the workspace where
-   [own] is [None]; the byte its layout's offset counts from, its dtype and its
-   layout. *)
-type matrix = { own : Rig.Buffer.t option; base : int; dt : D.any; l : L.t }
+(* A matrix a product reads or writes: where, the byte its layout's offset
+   counts from, its dtype and its layout. *)
+type matrix = { where : where; base : int; dt : D.any; l : L.t }
 
 let array (A.Any x) =
-  { own = Some (A.buffer x); base = 0; dt = D.Any (A.dtype x); l = A.layout x }
+  { where = Own (A.buffer x); base = 0; dt = D.Any (A.dtype x); l = A.layout x }
 
-let work ~at dt l = { own = None; base = at; dt; l }
+let work ~at dt l = { where = Work; base = at; dt; l }
 
-(* The plan's call: the extents, and for each matrix where it lies and its
-   layout's runs, or [None] where a group does not merge. *)
+(* The call's matrices: each one's layout's runs, or [None] where a group does
+   not merge. *)
 type side = {
   mat : matrix;
-  place : where;
   groups : int array array; (* batch, free, contracted (y: batch, rows, cols) *)
   runs : (int * int) option array;
 }
 
-let side_of mat place groups =
-  { mat; place; groups; runs = Array.map (run mat.l) groups }
-
+let side_of mat groups = { mat; groups; runs = Array.map (run mat.l) groups }
 let layout (A.Any x) = A.layout x
 let buffer (A.Any x) = A.buffer x
 let grouped s = Array.for_all Option.is_some s.runs
@@ -178,7 +175,7 @@ let stride_of s g = match s.runs.(g) with Some (_, st) -> st | None -> 0
 let view_of s =
   let l = s.mat.l in
   {
-    where = s.place;
+    where = s.mat.where;
     at = s.mat.base + (L.offset l * width s.mat.dt);
     s = Array.init 3 (stride_of s);
     dt = s.mat.dt;
@@ -229,11 +226,11 @@ let mark b = Arena.mark b.ws
 let release b m = Arena.release b.ws m
 let ceil_div a b = (a + b - 1) / b
 
-(* A scale as a pack reads it: its slot, first element, strides and the
-   ratios of its operand's extents to its own along each of the operand's
-   axes, its dtype, and whether it is an Exponent. *)
+(* A scale as a pack reads it: its buffer, first element, strides and the ratios
+   of its operand's extents to its own along each of the operand's axes, its
+   dtype, and whether it is an Exponent. *)
 type scale = {
-  sslot : int;
+  sbuf : Rig.Buffer.t;
   sfirst : int;
   cs : int array;
   ratio : int array;
@@ -241,7 +238,7 @@ type scale = {
   exponent : bool;
 }
 
-let scale_of sslot lx (s : Nx_kernel.scale) =
+let scale_of lx (s : Nx_kernel.scale) =
   let arr, sdt, exponent =
     match s with
     | Exponent e -> (A.Any e, D.Any D.Uint8, true)
@@ -249,7 +246,7 @@ let scale_of sslot lx (s : Nx_kernel.scale) =
   in
   let l = layout arr in
   {
-    sslot;
+    sbuf = buffer arr;
     sfirst = L.offset l;
     cs = Array.init (L.rank l) (L.stride l);
     ratio =
@@ -274,11 +271,7 @@ let address refs w at slot off ~write =
   (* Reversed: [launch] reverses the list into (at, slot, write) triples. *)
   refs := (if write then 1 else 0) :: slot :: at :: !refs
 
-let slot_of = function Own o -> o.slot | Work -> ws_slot
-
-(* Where [m] lies, its buffer's slot added to [b] at its first use. *)
-let where_of b m =
-  match m.own with Some buf -> Own { slot = slot b buf; buf } | None -> Work
+let slot_of b = function Own x -> slot b x | Work -> ws_slot
 
 let launch b ~kernel ?(gy = 1) ?(gz = 1) ~gx ~threads ~shared params refs =
   b.launches <-
@@ -304,18 +297,18 @@ let ks_kernel = Launch.kernel "contract_ks"
 
 (* Packs *)
 
-(* A pack of the axes [ax] of [src_slot] from its byte [src_at], of [src_dt]
-   from its element [src_first], into [dst_where] from its byte [dst_at] and its
-   element [dst_first], of [dst_dt], [dst_str] the strides of each axis there.
-   [scale] is a scale, with its strides and ratios along [ax]. *)
-let pack b ~mode ~src_slot ?(src_at = 0) ~src_dt ~src_first ~dst_where ~dst_at
+(* A pack of the axes [ax] of [src] from its byte [src_at], of [src_dt] from its
+   element [src_first], into [dst_where] from its byte [dst_at] and its element
+   [dst_first], of [dst_dt], [dst_str] the strides of each axis there. [scale]
+   is a scale, with its strides and ratios along [ax]. *)
+let pack b ~mode ~src ?(src_at = 0) ~src_dt ~src_first ~dst_where ~dst_at
     ~dst_dt ~dst_first ~acc (ax : axes) dst_str ?scale ?(block = 0) () =
   let numel = Array.fold_left ( * ) 1 ax.ext in
   if numel > 0 then begin
     let module P = K.Pack_params in
     let w = params_of P.size and refs = ref [] in
-    address refs w P.src src_slot src_at ~write:false;
-    address refs w P.dst (slot_of dst_where) dst_at ~write:true;
+    address refs w P.src (slot_of b src) src_at ~write:false;
+    address refs w P.dst (slot_of b dst_where) dst_at ~write:true;
     set64 w P.src_first src_first;
     set64 w P.dst_first dst_first;
     set64 w P.numel numel;
@@ -345,7 +338,7 @@ let pack b ~mode ~src_slot ?(src_at = 0) ~src_dt ~src_first ~dst_where ~dst_at
       match scale with
       | None -> mode
       | Some (sc, _, _) ->
-          address refs w P.scale sc.sslot 0 ~write:false;
+          address refs w P.scale (slot b sc.sbuf) 0 ~write:false;
           set64 w P.scale_first sc.sfirst;
           set32 w P.scale_dtype (code sc.sdt);
           if sc.exponent then mode lor K.pack_exponent else mode
@@ -444,7 +437,7 @@ let pack_operand b s ~into ~batch ~rows ~k ~acc ~value ?scale ?(neg = false) ()
   let gs =
     [| (if rb then 0 else rows' * lead); (if rr then 0 else lead); 1; sg |]
   in
-  pack b ~mode ~src_slot:(slot_of s.place) ~src_at:s.mat.base ~src_dt
+  pack b ~mode ~src:s.mat.where ~src_at:s.mat.base ~src_dt
     ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at ~dst_dt:into
     ~dst_first:0 ~acc walked (packed_strides walked gs) ?scale ();
   {
@@ -478,7 +471,7 @@ let pack_block ?(mode = 0) b s ~rdt ~batch ~rows ~k ~acc =
   let at = take b (!slices * sg * width rdt) in
   pack b
     ~mode:(K.pack_value lor K.pack_block lor mode)
-    ~src_slot:(slot_of s.place) ~src_at:s.mat.base ~src_dt:s.mat.dt
+    ~src:s.mat.where ~src_at:s.mat.base ~src_dt:s.mat.dt
     ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at ~dst_dt:rdt
     ~dst_first:0 ~acc ax
     (packed_strides ax [| 2 * rows * lead; 2 * lead; 2; sg |])
@@ -890,9 +883,9 @@ let max_batch = 65535
 
 (* Contraction parameters *)
 
-let write_operand w at v ~rows ~flags refs =
+let write_operand b w at (v : view) ~rows ~flags refs =
   let module O = K.Contract_operand in
-  address refs w (at + O.p) (slot_of v.where) v.at ~write:false;
+  address refs w (at + O.p) (slot_of b v.where) v.at ~write:false;
   set64 w (at + O.s) v.s.(0);
   set64 w (at + O.s + 8) v.s.(1);
   set64 w (at + O.s + 16) v.s.(2);
@@ -905,7 +898,7 @@ let write_operand w at v ~rows ~flags refs =
 let aligned16 (v : view) =
   match v.where with
   | Work -> v.at mod 16 = 0
-  | Own o -> (Rig.Buffer.phase o.buf 16 + v.at) mod 16 = 0
+  | Own x -> (Rig.Buffer.phase x 16 + v.at) mod 16 = 0
 
 (* Whether rows along [v]'s contiguous axis load as 16-byte vectors into a
    tile of [rows]: k contiguous, or the free axis and the tile whole
@@ -1063,8 +1056,8 @@ let init_view b c st =
         let walked =
           { ext = pick ax.ext; str = pick ax.str; grp = pick ax.grp }
         in
-        pack b ~mode:K.pack_value ~src_slot:(slot_of s.place) ~src_at:s.mat.base
-          ~src_dt:dt ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at
+        pack b ~mode:K.pack_value ~src:s.mat.where ~src_at:s.mat.base ~src_dt:dt
+          ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at
           ~dst_dt:st.wdt ~dst_first:0 ~acc:c.acc walked
           (packed_strides walked gs) ();
         Some
@@ -1106,29 +1099,29 @@ let unpack b c (v : view) =
   let s = c.y in
   let ax = axes_of s.mat.l s.groups in
   let src = packed_strides ax (out_strides ~batch:c.batch ~m:c.m ~n:c.n) in
-  pack b ~mode:K.pack_cast ~src_slot:ws_slot ~src_dt:v.dt
+  pack b ~mode:K.pack_cast ~src:Work ~src_dt:v.dt
     ~src_first:(v.at / width v.dt)
-    ~dst_where:s.place ~dst_at:s.mat.base ~dst_dt:s.mat.dt
+    ~dst_where:s.mat.where ~dst_at:s.mat.base ~dst_dt:s.mat.dt
     ~dst_first:(L.offset s.mat.l) ~acc:c.acc { ax with str = src } ax.str ()
 
 (* Contraction parameters *)
 
 (* The parameters of a contraction kernel common to the FMA and the mma
    kernels. *)
-let params c ~a ~b:bv ~fa ~fb ~init ~(y : view) ~flags ~ct_k ~n refs =
+let params b c ~a ~b:bv ~fa ~fb ~init ~(y : view) ~flags ~ct_k ~n refs =
   let module P = K.Contract_params in
   let w = params_of P.size in
-  write_operand w P.a a ~rows:c.m ~flags:fa refs;
-  write_operand w P.b bv ~rows:n ~flags:fb refs;
+  write_operand b w P.a a ~rows:c.m ~flags:fa refs;
+  write_operand b w P.b bv ~rows:n ~flags:fb refs;
   (match init with
   | None -> set32 w P.init_dtype (code c.y.mat.dt)
   | Some ((v : view), _) ->
-      address refs w P.init (slot_of v.where) v.at ~write:false;
+      address refs w P.init (slot_of b v.where) v.at ~write:false;
       set64 w P.si v.s.(0);
       set64 w (P.si + 8) v.s.(1);
       set64 w (P.si + 16) v.s.(2);
       set32 w P.init_dtype (code v.dt));
-  address refs w P.y (slot_of y.where) y.at ~write:true;
+  address refs w P.y (slot_of b y.where) y.at ~write:true;
   set64 w P.sy y.s.(0);
   set64 w (P.sy + 8) y.s.(1);
   set64 w (P.sy + 16) y.s.(2);
@@ -1159,12 +1152,12 @@ let ids_view b c (s : side) ~extent =
   match s.runs.(0) with
   | Some (_, sz) ->
       let l = s.mat.l in
-      (s.place, s.mat.base + (8 * L.offset l), sz, L.stride l (L.rank l - 1))
+      (s.mat.where, s.mat.base + (8 * L.offset l), sz, L.stride l (L.rank l - 1))
   | None ->
       let dt = D.Any D.Int64 in
       let at = take b (8 * c.batch * extent) in
       let ax = axes_of s.mat.l s.groups in
-      pack b ~mode:0 ~src_slot:(slot_of s.place) ~src_at:s.mat.base ~src_dt:dt
+      pack b ~mode:0 ~src:s.mat.where ~src_at:s.mat.base ~src_dt:dt
         ~src_first:(L.offset s.mat.l) ~dst_where:Work ~dst_at:at ~dst_dt:dt
         ~dst_first:0 ~acc:dt ax
         (packed_strides ax [| extent; 1; 0; 0 |])
@@ -1182,7 +1175,7 @@ let segment_launches ?(wide = false) b ~kernel ~phases ~ids:(where, at, sz, sx)
   List.iteri
     (fun phase (threads, gx) ->
       let w = params_of P.size and refs = ref [] in
-      address refs w P.ids (slot_of where) at ~write:false;
+      address refs w P.ids (slot_of b where) at ~write:false;
       List.iter
         (fun (f, at) -> if at >= 0 then address refs w f ws_slot at ~write:true)
         [
@@ -1416,7 +1409,7 @@ let fma_launches b c ~o ~ct ~cx ~k' ~a ~bv ~init ~y ~ystep plans =
       let initw = Option.map (fun (v, st) -> (shift v ~z ~i ~j, st)) init in
       let cw = { c with batch = nb; m = nm; n = nn } in
       let w =
-        params cw ~a:(shift a ~z ~i ~j:0) ~b:(shift bv ~z ~i:j ~j:0) ~fa ~fb
+        params b cw ~a:(shift a ~z ~i ~j:0) ~b:(shift bv ~z ~i:j ~j:0) ~fa ~fb
           ~init:initw ~y:yw
           ~flags:(fma_flags ct ~y:yw ~ystep lor kflags lor extra)
           ~ct_k:k' ~n:(jm * nn) refs
@@ -1749,8 +1742,8 @@ let mma b c (kind : K.kind) =
       let initw = Option.map (fun (v, st) -> (shift v ~z ~i ~j, st)) init in
       let cw = { c with batch = nb; m = nm; n = nn } in
       let w =
-        params cw ~a:(shift a ~z ~i ~j:0) ~b:(shift bv ~z ~i:j ~j:0) ~fa:0 ~fb:0
-          ~init:initw ~y:yw
+        params b cw ~a:(shift a ~z ~i ~j:0) ~b:(shift bv ~z ~i:j ~j:0) ~fa:0
+          ~fb:0 ~init:initw ~y:yw
           ~flags:(mma_flags kind ~k:c.k ~y:yw)
           ~ct_k:c.k ~n:nn refs
       in
@@ -1779,9 +1772,8 @@ let free rank (used : int array) =
 
 let product l axes = Array.fold_left (fun n ax -> n * L.dim l ax) 1 axes
 
-(* The call [c] read from the arrays, its slots added to [b]: a, b and y,
-   then init, the ids, and a's and b's scales where given. *)
-let read_call b ~batch ~contracting ~segments ~acc ~(dst : matrix) ~init
+(* The call [c] read from its matrices. *)
+let read_call ~batch ~contracting ~segments ~acc ~(dst : matrix) ~init
     ((ma : matrix), sca) ((mb : matrix), scb) =
   let la = ma.l and lb = mb.l in
   let bp = Iarray.to_array batch and cp = Iarray.to_array contracting in
@@ -1804,19 +1796,18 @@ let read_call b ~batch ~contracting ~segments ~acc ~(dst : matrix) ~init
   let ygroups =
     if lead = 1 then [| yb; yr; yc; [| 0 |] |] else [| yb; yr; yc |]
   in
-  let side m groups = side_of m (where_of b m) groups in
-  let a = side ma [| ab; afree; ac |] in
+  let a = side_of ma [| ab; afree; ac |] in
   (* Rows' b_axis is a fourth group, which a pack keeps. *)
   let bgroups =
     match segments with
     | Some (Rows r) -> [| bb; bcols; bc; [| r.b_axis |] |]
     | _ -> [| bb; bcols; bc |]
   in
-  let bs = side mb bgroups in
-  let y = side dst ygroups in
-  let init = Option.map (fun i -> side i ygroups) init in
+  let bs = side_of mb bgroups in
+  let y = side_of dst ygroups in
+  let init = Option.map (fun i -> side_of i ygroups) init in
   let ids_side ids =
-    side (array (A.Any ids)) [| Array.init nb Fun.id; [| nb |] |]
+    side_of (array (A.Any ids)) [| Array.init nb Fun.id; [| nb |] |]
   in
   let seg =
     match segments with
@@ -1844,14 +1835,7 @@ let read_call b ~batch ~contracting ~segments ~acc ~(dst : matrix) ~init
             extent = L.dim la ac.(g.pair);
           }
   in
-  let scale l (sc : Nx_kernel.scale option) =
-    match sc with
-    | None -> None
-    | Some s ->
-        let arr = match s with Exponent e -> A.Any e | Value v -> A.Any v in
-        Some (scale_of (slot b (buffer arr)) l s)
-  in
-  let sa = scale la sca and sb = scale lb scb in
+  let sa = Option.map (scale_of la) sca and sb = Option.map (scale_of lb) scb in
   {
     a;
     b = bs;
@@ -1926,7 +1910,7 @@ let finish ?(most = max_int) b =
 let plan ~batch ~contracting ~segments ~acc ~dst ~init oa ob =
   let b = builder () in
   let c =
-    read_call b ~batch ~contracting ~segments ~acc ~dst:(array dst)
+    read_call ~batch ~contracting ~segments ~acc ~dst:(array dst)
       ~init:(Option.map array init)
       (array oa.Nx_kernel.array, oa.scale)
       (array ob.Nx_kernel.array, ob.scale)
@@ -1963,7 +1947,7 @@ let one_k = Iarray.of_array [| (2, 1) |]
 let product b o ~acc ~init ~y a bm =
   if L.numel y.l > 0 then
     let c =
-      read_call b ~batch:one_batch ~contracting:one_k ~segments:None ~acc ~dst:y
+      read_call ~batch:one_batch ~contracting:one_k ~segments:None ~acc ~dst:y
         ~init:(if init then Some y else None)
         (a, None) (bm, None)
     in
@@ -1982,10 +1966,8 @@ let copy b ~src ~dst =
     }
   in
   let dt = src.dt in
-  let dst_where = where_of b dst in
-  pack b ~mode:0
-    ~src_slot:(slot_of (where_of b src))
-    ~src_at:src.base ~src_dt:dt ~src_first:(L.offset l) ~dst_where
-    ~dst_at:dst.base ~dst_dt:dt ~dst_first:(L.offset ly) ~acc:dt ax
+  pack b ~mode:0 ~src:src.where ~src_at:src.base ~src_dt:dt
+    ~src_first:(L.offset l) ~dst_where:dst.where ~dst_at:dst.base ~dst_dt:dt
+    ~dst_first:(L.offset ly) ~acc:dt ax
     (Array.init r (L.stride ly))
     ()
