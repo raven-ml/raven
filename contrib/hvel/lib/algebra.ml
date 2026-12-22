@@ -315,22 +315,23 @@ let number_by ~by a =
 
 let to_number a = number_by ~by:"Hvel.Algebra.to_number" a
 
-(* For the kinds *)
+(* For the kinds, whose elements hold tensors on batches that broadcast. None of
+   these raises then. *)
 
-let inner ~by a b = number_by ~by (multiply ~by ~keep:(fun _ _ k -> k = []) a b)
-let norm2 ~by a = inner ~by a (reverse a)
+let by = "Hvel.Algebra"
+let inner a b = number_by ~by (multiply ~by ~keep:(fun _ _ k -> k = []) a b)
+let norm2 a = inner a (reverse a)
 
-let coefficient ~by b a =
+let coefficient b a =
   let s, k = key ~by b in
   let c, x = Option.value (Blades.find_opt k a.parts) ~default:(0., None) in
   numbers ~by a (s *. c, x)
 
 let without basis a =
-  let keys = keys ~by:"Hvel.Algebra.without" basis in
+  let keys = keys ~by basis in
   select (fun k -> not (List.exists (fun (_, k') -> k = k') keys)) a
 
 let where c a b =
-  let by = "Hvel.Algebra.where" in
   let source = join ~by a b in
   let _, like = source_of ~by { a with source } in
   let choose _ x y =
@@ -338,20 +339,6 @@ let where c a b =
     Some (1., Some (Nx.where c (tensor x) (tensor y)))
   in
   { parts = Blades.merge choose a.parts b.parts; source }
-
-(* Functions with a series at zero *)
-
-let series_below = 0.05
-
-(* Each branch reads an argument it is finite at, since the derivative of a
-   choice is NaN where that of the branch not taken is infinite. *)
-let with_series x terms closed =
-  let below = Nx.less_s x series_below in
-  let small = Nx.where below x (Nx.zeros_like x) in
-  let large = Nx.where below (Nx.full_like x series_below) x in
-  let add term sum = Nx.add_s (Nx.mul small sum) term in
-  let series = List.fold_right add terms (Nx.zeros_like x) in
-  Nx.where below series (closed large)
 
 (* The exponential *)
 
@@ -372,19 +359,19 @@ let turning x =
     List.init turning_terms term
   in
   let cos_h =
-    with_series x
+    Numbers.with_series x
       (alternating (fun k -> 1. /. factorial (2 * k)))
       (fun x -> Nx.cos (Nx.sqrt x))
   in
   let sinc_h =
-    with_series x
+    Numbers.with_series x
       (alternating (fun k -> 1. /. factorial ((2 * k) + 1)))
       (fun x ->
         let h = Nx.sqrt x in
         Nx.div (Nx.sin h) h)
   in
   let third =
-    with_series x
+    Numbers.with_series x
       (alternating (fun k -> Float.of_int (k + 1) /. factorial ((2 * k) + 3)))
       (fun x -> Nx.div (Nx.sub sinc_h cos_h) (Nx.mul_s x 2.))
   in

@@ -977,6 +977,18 @@ let conversions =
         let ~circle, .. = Sphere.meet s t in
         Space.same 1e-14 circle
           A.(to_circle (wedge (of_sphere s) (of_sphere t))));
+    cases "a conversion that divides by zero has no finite number" ~id:fst
+      [
+        ("to_line", fun zero -> A.(to_line (zero * blade [ E 1; E 2 ])));
+        ("to_plane", fun zero -> A.(to_plane (zero * blade [ E 1 ])));
+        ("to_motion", fun zero -> A.(to_motion (zero * of_float 1.)));
+        ("to_point", fun zero -> A.(to_point (zero * blade [ Origin ])));
+        ("to_circle", fun zero -> A.(to_circle (zero * blade [ E 1; Origin ])));
+      ]
+      (fun (_, f) ->
+        let zero = A.of_number (Nx.scalar f64 0.) in
+        let finite = Array.exists Float.is_finite (floats (f zero)) in
+        equal bool false finite);
     cases "a conversion raises in its own name"
       ~id:(fun (name, _, _) -> name)
       [

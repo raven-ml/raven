@@ -24,8 +24,10 @@ guarantee.
 
 - `lib/algebra.ml` names only `Nx.t`. `lib/hvel.mli` holds the documentation
   and the names of the tensors' kinds, which are abbreviations.
-- `lib/kind.ml` holds the blades of each kind, the check of arguments, and
-  what kinds share: `move`, `normalize` and the conversions of `Algebra`.
+- `lib/numbers.ml` holds the arithmetic on tensors that the other modules
+  share. `lib/kind.ml` holds the blades of each kind, the check of arguments,
+  `move` and `normalize`. `lib/conversions.ml` holds the conversions of
+  `Algebra`, which need both the algebra and the kinds.
 - `move` divides by nothing, so it is a polynomial, which the tests check
   coefficient by coefficient. Only `normalize` restores a motion.
 - A formula is written in elements or on vectors, whichever is plainer and
@@ -55,7 +57,7 @@ guarantee.
   result's shape follows from shapes alone.
 - `Algebra.exp` is the exponential of the textbooks. The factor -1/2 between
   a twist and its motion is written where a twist is meant.
-- `Algebra.with_series` computes a function whose closed form is 0 / 0 at
+- `Numbers.with_series` computes a function whose closed form is 0 / 0 at
   zero. Below 0.05 it is the function's power series. A comment beside each
   count of terms states the error it leaves.
 

@@ -3,8 +3,6 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-let motion m = (Kind.motion, m)
-let vector v = (Kind.vector, v)
 let read m = Kind.read Kind.motion m
 let write a = Kind.write Kind.motion a
 
@@ -14,25 +12,23 @@ let write a = Kind.write Kind.motion a
 let follow v = Algebra.(exp (of_float (-0.5) * v))
 
 let of_translation v =
-  let v = Kind.one "Motion.of_translation" (vector v) in
+  let v = Kind.(one "Motion.of_translation" vector v) in
   write (follow (Kind.read Kind.shift v))
 
-let around line ~angle =
-  let line, angle =
-    Kind.two "Motion.around" (Kind.line, line) (Kind.number, angle)
-  in
-  write (follow Algebra.(of_number angle * Kind.read Kind.line line))
+let around l ~angle =
+  let l, angle = Kind.(two "Motion.around" line l number angle) in
+  write (follow Algebra.(of_number angle * Kind.read Kind.line l))
 
 let of_axis_angle ~axis ~angle =
   let axis, angle =
-    Kind.two "Motion.of_axis_angle" (vector axis) (Kind.number, angle)
+    Kind.(two "Motion.of_axis_angle" vector axis number angle)
   in
-  let line = Kind.read Kind.turn (Vector.unit axis) in
+  let line = Kind.read Kind.turn (Numbers.unit axis) in
   write (follow Algebra.(of_number angle * line))
 
 let of_quaternion_wxyz q =
-  let q = Kind.one "Motion.of_quaternion_wxyz" (Kind.quaternion, q) in
-  write (Kind.read Kind.quaternion (Vector.unit q))
+  let q = Kind.(one "Motion.of_quaternion_wxyz" quaternion q) in
+  write (Kind.read Kind.quaternion (Numbers.unit q))
 
 (* A quaternion [q] of the rotations of [a]. Each row of the matrix [4 q qᵀ] is
    a multiple of [q], and its entries are sums of those of the rotation. The row
@@ -60,18 +56,20 @@ let quaternion_of_matrix a =
   let rows = Nx.stack ~axis:(-2) (List.map stack rows) in
   let greatest = Nx.argmax ~axis:(-1) (stack [ ww; xx; yy; zz ]) in
   let row = Nx.unsqueeze ~axes:[ -2; -1 ] greatest in
-  Vector.unit (Nx.squeeze ~axes:[ -2 ] (Nx.take_along_axis ~axis:(-2) row rows))
+  Numbers.unit
+    (Nx.squeeze ~axes:[ -2 ] (Nx.take_along_axis ~axis:(-2) row rows))
 
 let of_matrix a =
   let by = "Hvel.Motion.of_matrix" in
   let shape = Nx.shape a in
   let n = Array.length shape in
   if n < 2 || shape.(n - 2) <> 4 || shape.(n - 1) <> 4 then
-    Kind.invalid_argf "%s: a matrix has 4 by 4 numbers on its last axes, got %a"
-      by Nx.pp_shape shape;
+    Algebra.invalid_argf
+      "%s: a matrix has 4 by 4 numbers on its last axes, got %a" by Nx.pp_shape
+      shape;
   let a = Nx.Prim.lent ~by a in
-  let last = Kind.item 3 a in
-  let shift = follow (Kind.read Kind.shift (Kind.part 0 3 last)) in
+  let last = Numbers.item 3 a in
+  let shift = follow (Kind.read Kind.shift (Numbers.part 0 3 last)) in
   let turn = Kind.read Kind.quaternion (quaternion_of_matrix a) in
   write Algebra.(shift * turn)
 
@@ -79,15 +77,15 @@ let of_matrix a =
 
 let chain ms =
   let by = "Motion.chain" in
-  match List.map read (Kind.several by (List.map motion ms)) with
+  match List.map read (Kind.several by Kind.motion ms) with
   | [] -> invalid_arg "Hvel.Motion.chain: the chain is empty"
   | m :: ms -> write (List.fold_left Algebra.( * ) m ms)
 
 let inverse m =
-  write (Algebra.reverse (read (Kind.one "Motion.inverse" (motion m))))
+  write (Algebra.reverse (read Kind.(one "Motion.inverse" motion m)))
 
 let exp v =
-  let v = Kind.one "Motion.exp" (Kind.twist, v) in
+  let v = Kind.(one "Motion.exp" twist v) in
   write (follow (Kind.read Kind.twist v))
 
 (* The terms of each series of [log]. The largest error is that of a second
@@ -110,13 +108,13 @@ let terms first ratio =
 let unturning ~sin2 ~cos =
   let ratio =
     let next k = (((2. *. k) -. 1.) ** 2.) /. (2. *. k *. ((2. *. k) +. 1.)) in
-    Algebra.with_series sin2 (terms 1. next) (fun sin2 ->
+    Numbers.with_series sin2 (terms 1. next) (fun sin2 ->
         let sin = Nx.sqrt sin2 in
         Nx.div (Nx.atan2 sin cos) sin)
   in
   let rest =
     let next k = 2. *. k /. ((2. *. k) +. 3.) in
-    Algebra.with_series sin2
+    Numbers.with_series sin2
       (terms (1. /. 3.) next)
       (fun sin2 -> Nx.div (Nx.rsub_s 1. (Nx.mul ratio cos)) sin2)
   in
@@ -138,19 +136,17 @@ let twist_of m =
     Algebra.(of_number sign * m)
   in
   let b = Algebra.grade 2 m and p = Algebra.grade 4 m in
-  let sin2 = Algebra.norm2 ~by:"Hvel.Motion.log" b in
+  let sin2 = Algebra.norm2 b in
   let ratio, rest = unturning ~sin2 ~cos:(cos m) in
   Algebra.(
     of_float (-2.) * ((of_number ratio * b) - (of_number rest * grade 2 (p * b))))
 
 let log m =
-  let m = Kind.one "Motion.log" (motion m) in
+  let m = Kind.(one "Motion.log" motion m) in
   Kind.write Kind.twist (twist_of (read m))
 
 let interpolate a b t =
-  let a, b, t =
-    Kind.three "Motion.interpolate" (motion a) (motion b) (Kind.number, t)
-  in
+  let a, b, t = Kind.(three "Motion.interpolate" motion a motion b number t) in
   let a = read a and b = read b in
   let v = twist_of Algebra.(reverse a * b) in
   write Algebra.(a * follow (of_number t * v))
@@ -159,21 +155,21 @@ let normalize m = Kind.normalize "Motion.normalize" Kind.motion m
 
 (* Reading *)
 
-let translation m =
-  let m = Kind.one "Motion.translation" (motion m) in
-  Kind.carried (read m) (Algebra.of_float 0.)
+(* The image of the origin. *)
+let position m = Point.moved m (Algebra.of_float 0.)
+let translation m = position (read Kind.(one "Motion.translation" motion m))
 
 let to_quaternion_wxyz m =
-  Kind.part 0 4 (Kind.one "Motion.to_quaternion_wxyz" (motion m))
+  Numbers.part 0 4 Kind.(one "Motion.to_quaternion_wxyz" motion m)
 
 (* The columns are the images of the axes and of the origin, on the blades of
    the coordinates [(x, y, z, 1)]. *)
 let to_matrix m =
-  let m = Kind.one "Motion.to_matrix" (motion m) in
-  let turn = Kind.read Kind.quaternion (Kind.part 0 4 m) in
-  let position = Kind.carried (read m) (Algebra.of_float 0.) in
+  let m = Kind.(one "Motion.to_matrix" motion m) in
+  let turn = Kind.read Kind.quaternion (Numbers.part 0 4 m) in
+  let position = Kind.read Kind.point (position (read m)) in
   let axis v = Algebra.(sandwich turn (blade v)) in
-  let origin = Algebra.(Kind.read Kind.point position + blade [ Origin ]) in
+  let origin = Algebra.(position + blade [ Origin ]) in
   let columns = List.map axis Kind.axes @ [ origin ] in
   let column = Algebra.write (Kind.axes @ [ [ Algebra.Origin ] ]) in
   Nx.stack ~axis:(-1) (List.map column columns)

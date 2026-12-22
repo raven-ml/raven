@@ -24,5 +24,5 @@ module Circle = Circle
 
 module Algebra = struct
   include Algebra
-  include Kind.Conversions
+  include Conversions
 end

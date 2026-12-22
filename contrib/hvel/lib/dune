@@ -4,8 +4,10 @@
  (name hvel)
  (public_name hvel)
  (private_modules
+  numbers
   algebra
   kind
+  conversions
   vector
   point
   twist

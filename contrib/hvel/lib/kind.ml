@@ -3,8 +3,6 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-let invalid_argf fmt = Format.kasprintf invalid_arg fmt
-
 type t = { name : string; blades : Algebra.basis }
 
 (* The kinds *)
@@ -52,8 +50,8 @@ let batch ~by (kind, x) =
   let n = List.length kind.blades and last = Array.length shape - 1 in
   if n = 0 then shape
   else if last < 0 || shape.(last) <> n then
-    invalid_argf "%s: %s has %d numbers on its last axis, got %a" by kind.name n
-      Nx.pp_shape shape
+    Algebra.invalid_argf "%s: %s has %d numbers on its last axis, got %a" by
+      kind.name n Nx.pp_shape shape
   else Array.sub shape 0 last
 
 let check_two ~by a b =
@@ -63,7 +61,7 @@ let check_two ~by a b =
       let pp ppf (kind, x) =
         Format.fprintf ppf "%s of shape %a" kind.name Nx.pp_shape (Nx.shape x)
       in
-      invalid_argf "%s: %a and %a do not broadcast" by pp a pp b
+      Algebra.invalid_argf "%s: %a and %a do not broadcast" by pp a pp b
 
 (* Shapes broadcast together where each two of them do. *)
 let rec check_batches ~by = function
@@ -79,94 +77,45 @@ let check f args =
 
 (* A function reads an argument in several operations, and the first would end a
    donated one. *)
-let lent f (_, x) = Nx.Prim.lent ~by:("Hvel." ^ f) x
+let lent f x = Nx.Prim.lent ~by:("Hvel." ^ f) x
 
-let one f a =
-  check f [ a ];
-  lent f a
+let one f k x =
+  check f [ (k, x) ];
+  lent f x
 
-let two f a b =
-  check f [ a; b ];
-  (lent f a, lent f b)
+let two f k x l y =
+  check f [ (k, x); (l, y) ];
+  (lent f x, lent f y)
 
-let three f a b c =
-  check f [ a; b; c ];
-  (lent f a, lent f b, lent f c)
+let three f k x l y m z =
+  check f [ (k, x); (l, y); (m, z) ];
+  (lent f x, lent f y, lent f z)
 
-let four f a b c d =
-  check f [ a; b; c; d ];
-  (lent f a, lent f b, lent f c, lent f d)
+let four f k x l y m z n w =
+  check f [ (k, x); (l, y); (m, z); (n, w) ];
+  (lent f x, lent f y, lent f z, lent f w)
 
-let several f args =
-  check f args;
-  List.map (lent f) args
-
-(* Numbers *)
-
-let batch_axes x = List.init (Nx.ndim x - 1) (fun _ -> Nx.A)
-let part i j x = Nx.slice (batch_axes x @ [ Nx.R (i, j) ]) x
-let item i x = Nx.slice (batch_axes x @ [ Nx.I i ]) x
+let several f k xs =
+  check f (List.map (fun x -> (k, x)) xs);
+  List.map (lent f) xs
 
 (* Elements *)
 
 let read kind x = Algebra.read kind.blades x
+let write_by f kind a = Algebra.write_by ~by:("Hvel." ^ f) kind.blades a
 let write kind a = Algebra.write kind.blades a
-let over a x = Algebra.(of_number (Nx.recip x) * a)
-
-(* [infinity ⌋ (u ∧ v)] is [(infinity · u) v - (infinity · v) u], which is [u]
-   for a plane [u] and a sphere [v] of weight 1. *)
-let carrier c = Algebra.(grade 1 (blade [ Infinity ] * c))
-
-module Conversions = struct
-  let read_checked f kind x = read kind (one f (kind, x))
-  let of_motion m = read_checked "Algebra.of_motion" motion m
-  let of_line l = read_checked "Algebra.of_line" line l
-  let of_plane p = read_checked "Algebra.of_plane" plane p
-  let of_sphere s = read_checked "Algebra.of_sphere" sphere s
-  let of_circle c = read_checked "Algebra.of_circle" circle c
-
-  let of_point p =
-    let p = one "Algebra.of_point" (point, p) in
-    let half_square = Nx.mul_s (Nx.vecdot p p) 0.5 in
-    let open Algebra in
-    read axes p
-    + (of_number half_square * blade [ Infinity ])
-    + blade [ Origin ]
-
-  (* [a], whose part [b] has the scale, on the blades of a kind at scale 1. *)
-  let scaled ~by kind b a =
-    Algebra.write_by ~by kind.blades (over a (Nx.sqrt (Algebra.norm2 ~by b)))
-
-  let to_motion a = scaled ~by:"Hvel.Algebra.to_motion" motion a a
-  let to_line a = scaled ~by:"Hvel.Algebra.to_line" line a a
-  let to_plane a = scaled ~by:"Hvel.Algebra.to_plane" plane a a
-  let to_circle a = scaled ~by:"Hvel.Algebra.to_circle" circle (carrier a) a
-
-  let to_sphere a =
-    Algebra.write_by ~by:"Hvel.Algebra.to_sphere" sphere.blades a
-
-  let to_point a =
-    let by = "Hvel.Algebra.to_point" in
-    let weight = Algebra.coefficient ~by [ Origin ] a in
-    let position = Algebra.without [ [ Infinity ]; [ Origin ] ] a in
-    Algebra.write_by ~by axes (over position weight)
-end
-
-(* Motions of objects *)
 
 let move f kind m x =
-  let m, x = two f (motion, m) (kind, x) in
+  let m, x = two f motion m kind x in
   write kind (Algebra.sandwich (read motion m) (read kind x))
 
+(* The square [a (reverse a)] is [s + p], where [s] is a number and [p] has
+   grade 4 and square 0. The inverse of its root is [(1 - p / 2s) / √s], and [p]
+   commutes with [a]. *)
 let normalize f kind x =
-  let a = read kind (one f (kind, x)) in
+  let a = read kind (one f kind x) in
   let square = Algebra.(a * reverse a) in
   let s = Algebra.(to_number (grade 0 square)) in
-  let half = over Algebra.(of_float 0.5 * grade 4 square) s in
-  write kind (over Algebra.(a - (a * half)) (Nx.sqrt s))
-
-(* The point at the end of [x] from the origin. *)
-let carried m x =
-  let open Algebra in
-  let ends = [ [ Infinity ]; [ Origin ] ] in
-  write axes (without ends (sandwich m (x + blade [ Origin ])))
+  let over x a = Algebra.(of_number (Nx.recip x) * a) in
+  let half = over s Algebra.(of_float 0.5 * grade 4 square) in
+  write kind (over (Nx.sqrt s) Algebra.(a - (a * half)))

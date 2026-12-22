@@ -6,14 +6,11 @@
 (** The kinds of objects: the blades their numbers belong to, the arguments that
     functions take, and what the kinds share.
 
-    Below, [by] and [f] name the public function on whose behalf a value here
-    runs. [f] is its path in {!Hvel}, as ["Line.move"], and its messages start
-    with ["Hvel.Line.move: "]. *)
+    Below, [f] names the public function on whose behalf a value here runs. It
+    is its path in {!Hvel}, as ["Line.move"], and its messages start with
+    ["Hvel.Line.move: "]. *)
 
 type ('b, 'd) x := (float, 'b, 'd) Nx.t
-
-val invalid_argf : ('a, Format.formatter, unit, 'b) format4 -> 'a
-(** [invalid_argf fmt …] raises [Invalid_argument] with the message. *)
 
 (** {1:kinds Kinds} *)
 
@@ -51,33 +48,34 @@ val axes : Algebra.basis
     [f] otherwise. The results are the arguments, which may then be read any
     number of times: a donated argument is lent until the call ends. *)
 
-val one : string -> t * ('b, 'd) x -> ('b, 'd) x
-val two : string -> t * ('b, 'd) x -> t * ('b, 'd) x -> ('b, 'd) x * ('b, 'd) x
+val one : string -> t -> ('b, 'd) x -> ('b, 'd) x
+
+val two :
+  string -> t -> ('b, 'd) x -> t -> ('b, 'd) x -> ('b, 'd) x * ('b, 'd) x
 
 val three :
   string ->
-  t * ('b, 'd) x ->
-  t * ('b, 'd) x ->
-  t * ('b, 'd) x ->
+  t ->
+  ('b, 'd) x ->
+  t ->
+  ('b, 'd) x ->
+  t ->
+  ('b, 'd) x ->
   ('b, 'd) x * ('b, 'd) x * ('b, 'd) x
 
 val four :
   string ->
-  t * ('b, 'd) x ->
-  t * ('b, 'd) x ->
-  t * ('b, 'd) x ->
-  t * ('b, 'd) x ->
+  t ->
+  ('b, 'd) x ->
+  t ->
+  ('b, 'd) x ->
+  t ->
+  ('b, 'd) x ->
+  t ->
+  ('b, 'd) x ->
   ('b, 'd) x * ('b, 'd) x * ('b, 'd) x * ('b, 'd) x
 
-val several : string -> (t * ('b, 'd) x) list -> ('b, 'd) x list
-
-(** {1:numbers Numbers} *)
-
-val part : int -> int -> ('b, 'd) x -> ('b, 'd) x
-(** [part i j x] is the places from [i] to [j - 1] of [x]'s last axis. *)
-
-val item : int -> ('b, 'd) x -> ('b, 'd) x
-(** [item i x] is the place [i] of [x]'s last axis, without the axis. *)
+val several : string -> t -> ('b, 'd) x list -> ('b, 'd) x list
 
 (** {1:elements Elements} *)
 
@@ -87,29 +85,8 @@ val read : t -> ('b, 'd) x -> ('b, 'd) Algebra.t
 val write : t -> ('b, 'd) Algebra.t -> ('b, 'd) x
 (** [write kind a] is {!Algebra.write} on the blades of [kind]. *)
 
-val carrier : ('b, 'd) Algebra.t -> ('b, 'd) Algebra.t
-(** [carrier c] is the plane that holds the circle [c]. Its normal has length 1
-    where [c] has the scale its type states. *)
-
-val carried : ('b, 'd) Algebra.t -> ('b, 'd) Algebra.t -> ('b, 'd) x
-(** [carried m x] is the point to which the motion [m] takes the end of the
-    vector [x] from the origin. *)
-
-(** The conversions of {!Hvel.Algebra}. *)
-module Conversions : sig
-  val of_motion : ('b, 'd) x -> ('b, 'd) Algebra.t
-  val to_motion : ('b, 'd) Algebra.t -> ('b, 'd) x
-  val of_point : ('b, 'd) x -> ('b, 'd) Algebra.t
-  val to_point : ('b, 'd) Algebra.t -> ('b, 'd) x
-  val of_line : ('b, 'd) x -> ('b, 'd) Algebra.t
-  val to_line : ('b, 'd) Algebra.t -> ('b, 'd) x
-  val of_plane : ('b, 'd) x -> ('b, 'd) Algebra.t
-  val to_plane : ('b, 'd) Algebra.t -> ('b, 'd) x
-  val of_sphere : ('b, 'd) x -> ('b, 'd) Algebra.t
-  val to_sphere : ('b, 'd) Algebra.t -> ('b, 'd) x
-  val of_circle : ('b, 'd) x -> ('b, 'd) Algebra.t
-  val to_circle : ('b, 'd) Algebra.t -> ('b, 'd) x
-end
+val write_by : string -> t -> ('b, 'd) Algebra.t -> ('b, 'd) x
+(** [write_by f kind a] is [write kind a], and raises in the name of [f]. *)
 
 (** {1:shared What kinds share} *)
 
