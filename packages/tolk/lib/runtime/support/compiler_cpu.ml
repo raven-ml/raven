@@ -240,8 +240,8 @@ let hint cc release =
 
 (* LLVM's loop vectorizer weighs each width it could pack a loop's iterations
    into against the whole body, and its time grows faster than the body: the
-   scalar loop of float64 [betainccinv]'s gradient, 1.3 MB of C, took Clang 19.7
-   s with it and 5.7 s without, loaded. A source of more than [long_source]
+   scalar loop of a float64 beta quantile's gradient, 1.3 MB of C, took Clang
+   19.7 s with it and 5.7 s without, loaded. A source of more than [long_source]
    bytes compiles without it. Of the kernels of tolk's bench and rune's compile
    bench and test suites, those past it are rune's gradients of special
    functions, of 432 KB to 1.3 MB, and a chain of incomplete betas without a

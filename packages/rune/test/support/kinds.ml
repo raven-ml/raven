@@ -1981,8 +1981,6 @@ let incomplete name f =
 
 let gammainc = incomplete "gammainc" { f2 = Nx.gammainc }
 let gammaincc = incomplete "gammaincc" { f2 = Nx.gammaincc }
-let log_gammainc = incomplete "log_gammainc" { f2 = Nx.log_gammainc }
-let log_gammaincc = incomplete "log_gammaincc" { f2 = Nx.log_gammaincc }
 
 let tails =
   [
@@ -1998,7 +1996,6 @@ let gamma_inverse name f =
     tails
 
 let gammaincinv = gamma_inverse "gammaincinv" { f2 = Nx.gammaincinv }
-let gammainccinv = gamma_inverse "gammainccinv" { f2 = Nx.gammainccinv }
 let logit_gammainc = incomplete "logit_gammainc" { f2 = Nx.logit_gammainc }
 
 let logit_gammaincinv =
@@ -2027,10 +2024,7 @@ let incomplete_beta name f =
 
 let betainc = incomplete_beta "betainc" { f3 = Nx.betainc }
 let betaincc = incomplete_beta "betaincc" { f3 = Nx.betaincc }
-let log_betainc = incomplete_beta "log_betainc" { f3 = Nx.log_betainc }
-let log_betaincc = incomplete_beta "log_betaincc" { f3 = Nx.log_betaincc }
 let betaincinv = incomplete_beta "betaincinv" { f3 = Nx.betaincinv }
-let betainccinv = incomplete_beta "betainccinv" { f3 = Nx.betainccinv }
 
 let beta_odds name f =
   composed 3 name

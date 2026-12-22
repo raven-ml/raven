@@ -413,21 +413,21 @@ val jvp :
 
     rune differentiates {!Nx.erfinv}, {!Nx.erfc}, {!Nx.ndtr}, {!Nx.log_ndtr},
     {!Nx.ndtri}, {!Nx.lgamma}, {!Nx.digamma}, {!Nx.lbeta}, {!Nx.i0e}, {!Nx.i1e},
-    the incomplete gamma family ({!Nx.gammainc}, {!Nx.gammaincc}, their
-    logarithms and their inverses), the incomplete beta family ({!Nx.betainc},
-    {!Nx.betaincc}, their logarithms and their inverses) and the log odds
-    {!Nx.logit_ndtr}, {!Nx.logit_gammainc} and {!Nx.logit_betainc} with their
-    inverses through the operations nx computes them with, in every argument and
-    at every order, but the inverses' past the second (see below). Each
-    derivative's error, measured from the exact derivative rounded to the dtype
-    ({!section-numerics}), is within the budget below, at [float32] and
-    [float64], eagerly and compiled, where the function and its derivative are
-    finite, which leaves out such points as {!Nx.erfinv} at [±1] and {!Nx.ndtri}
-    at [0] and [1]. At [±0], {!Nx.i0e}'s derivative is its right-hand one, [-1];
-    {!Nx.i1e}'s is [1/2]. An absolute budget bounds the magnitude of the
-    difference from that rounded derivative, and a relative one that magnitude
-    over the rounded derivative's. [ε] is the distance from 1 to the next float
-    of the dtype. The budgets of the first derivatives are:
+    the incomplete gamma family ({!Nx.gammainc}, {!Nx.gammaincc} and
+    {!Nx.gammaincinv}), the incomplete beta family ({!Nx.betainc},
+    {!Nx.betaincc} and {!Nx.betaincinv}) and the log odds {!Nx.logit_ndtr},
+    {!Nx.logit_gammainc} and {!Nx.logit_betainc} with their inverses through the
+    operations nx computes them with, in every argument and at every order, but
+    the inverses' past the second (see below). Each derivative's error, measured
+    from the exact derivative rounded to the dtype ({!section-numerics}), is
+    within the budget below, at [float32] and [float64], eagerly and compiled,
+    where the function and its derivative are finite, which leaves out such
+    points as {!Nx.erfinv} at [±1] and {!Nx.ndtri} at [0] and [1]. At [±0],
+    {!Nx.i0e}'s derivative is its right-hand one, [-1]; {!Nx.i1e}'s is [1/2]. An
+    absolute budget bounds the magnitude of the difference from that rounded
+    derivative, and a relative one that magnitude over the rounded derivative's.
+    [ε] is the distance from 1 to the next float of the dtype. The budgets of
+    the first derivatives are:
 
     - {!Nx.erfinv}: 64 ulps.
     - {!Nx.erfc}: 128 ulps.
@@ -446,25 +446,19 @@ val jvp :
     - {!Nx.i1e}: 128 ulps, or [128ε] absolutely for [1 ≤ |x| ≤ 2], about its
       zero at [±1.545].
     - {!Nx.gammainc}, {!Nx.gammaincc}, in [x]: [512 (1 + |log f|) + 64] ulps.
-    - {!Nx.log_gammainc}, {!Nx.log_gammaincc}, in [x]: 256 ulps, or [256ε]
-      absolutely where it rounds below 1 in magnitude.
-    - The four, in [a]: [2^-40 (1 + |log f|)] relative at [float64],
+    - The two, in [a]: [2^-40 (1 + |log f|)] relative at [float64],
       [2^-16 (1 + |log f|)] at [float32].
-    - {!Nx.gammaincinv}, {!Nx.gammainccinv}, in [p] or [q]:
-      [64 + 16κ (32 (1 + |log m|) + 4)] ulps, [m] the smaller tail
-      [min (p, 1 - p)], or [min (q, 1 - q)] for {!Nx.gammainccinv}.
-    - The two, in [a]: [2^-40] relative at [float64], [2^-16] at [float32].
+    - {!Nx.gammaincinv}, in [p]: [64 + 16κ (32 (1 + |log m|) + 4)] ulps, [m] the
+      smaller tail [min (p, 1 - p)]; in [a]: [2^-40] relative at [float64],
+      [2^-16] at [float32].
     - {!Nx.betainc}, {!Nx.betaincc}, in [x]: [1024 (1 + |log f|) + 64] ulps.
-    - {!Nx.log_betainc}, {!Nx.log_betaincc}, in [x]: 512 ulps, or [512ε]
-      absolutely where it rounds below 1 in magnitude.
-    - The four, in [a] or [b]: [2^-40 (1 + |log f|)] relative at [float64],
+    - The two, in [a] or [b]: [2^-40 (1 + |log f|)] relative at [float64],
       [2^-16 (1 + |log f|)] at [float32].
-    - {!Nx.betaincinv}, {!Nx.betainccinv}, in [p] or [q]:
+    - {!Nx.betaincinv}, in [p]:
       [64 (1 + |log (x ∂ₓI)|) + 16κ (64 (1 + |log m|) + 4)] ulps, [m] the
-      smaller tail: the derivative is [1 / ∂ₓI], the exponential of a
-      logarithm, and [x ∂ₓI = m / κ] at the quantile.
-    - The two, in [a] or [b]: [2^-40 (1 + |log m|)] relative at [float64],
-      [2^-16 (1 + |log m|)] at [float32].
+      smaller tail: the derivative is [1 / ∂ₓI], the exponential of a logarithm,
+      and [x ∂ₓI = m / κ] at the quantile; in [a] or [b]: [2^-40 (1 + |log m|)]
+      relative at [float64], [2^-16 (1 + |log m|)] at [float32].
     - {!Nx.logit_gammainc} in [x]: 64 ulps. {!Nx.logit_betainc} in [z]: 256
       ulps. Both in a shape: as {!Nx.gammainc} and {!Nx.betainc} in theirs.
     - {!Nx.logit_gammaincinv}, {!Nx.logit_betaincinv}, in [h]: [64 (1 + |h|)]
@@ -475,17 +469,17 @@ val jvp :
     below 1, its result and so its derivatives may lie anywhere between them,
     and no budget holds there.
 
-    The gamma's and the beta's inverses differentiate their last step alone,
-    a step of fifth order from an iterate held constant, and those
-    derivatives past the second are not the quantile's. Their second
-    derivatives in [p] or [q] are within about [√ε] of their terms, [(|a -
-    1| / x + 1 + 1 / x) / f(x)^2] for the gamma's and [(|a - 1| / x + |b - 1|
-    / (1 - x) + 1 / x + 1 / (1 - x)) / f(x)^2] for the beta's, [f] the
-    density. [p] enters through the logarithm of the smaller tail [m], and
-    the derivative through [log m] cancels terms of size [1 / x], or [1 / (1
-    - x)] where [m] is the upper tail: where [a] is near 1, or [b] for the
-    upper tail, and [m] is small, the second derivative holds to that scale
-    and is not relatively precise.
+    The gamma's and the beta's inverses differentiate their last step alone, a
+    step of fifth order from an iterate held constant, and those derivatives
+    past the second are not the quantile's. Their second derivatives in [p] are
+    within about [√ε] of their terms, [(|a - 1| / x + 1 + 1 / x) / f(x)^2] for
+    the gamma's and
+    [(|a - 1| / x + |b - 1| / (1 - x) + 1 / x + 1 / (1 - x)) / f(x)^2] for the
+    beta's, [f] the density. [p] enters through the logarithm of the smaller
+    tail [m], and the derivative through [log m] cancels terms of size [1 / x],
+    or [1 / (1 - x)] where [m] is the upper tail: where [a] is near 1, or [b]
+    for the upper tail, and [m] is small, the second derivative holds to that
+    scale and is not relatively precise.
 
     [f] is the smaller of [P] and [Q], or of [I_x(a, b)] and its complement: a
     tail and its complement share one derivative up to sign, computed from the
@@ -494,23 +488,21 @@ val jvp :
     where [f] is a normal number, below which the derivative underflows, and an
     inverse's where its quantile is normal. The incomplete beta's hold for
     [0 < a, b ≤ 2^20] where the function is a normal number, and an inverse's
-    where its quantile and one minus it are. At [x = 0],
-    [∂P/∂a = 0] and [∂P/∂x] is its one-sided limit [x^{a-1} e^{-x} / Γ(a)]: [1]
-    at [a = 1], [0] above and infinite below. At [a = 0], where
-    [P = 1 - a E₁(x) + O(a²)] for [x > 0], [∂P/∂a] is its one-sided limit
-    [-E₁(x)], [E₁(x) = ∫ₓ^∞ e^{-t}/t dt], and [∂P/∂x = 0]; there [log Q] is
-    [-inf]. At an end of [x] the incomplete beta's derivatives in [a] and [b]
-    are [0], and in [x] its one-sided limit [x^{a-1} (1 - x)^{b-1} / B(a, b)]:
-    [b] at [x = 0] for [a = 1], [0] above and infinite below; at [x = 1]
-    likewise with [a] and [b] exchanged. At [a = 0] its upper tail vanishes as
-    [a g], [g = ∫ₓ¹ (1 - t)^{b-1} / t dt], and at [b = 0] its lower tail as
-    [b h], [h = ∫₀ˣ t^{a-1} / (1 - t) dt]: for [x] inside (0, 1) its derivatives
-    there are those of these forms, within [2^-40] relative at [float64] and
-    [2^-16] at [float32], except the vanishing tail's logarithm in [a] or [b],
-    which is infinite. An inverse's derivative in [a] is the implicit one,
-    [-(∂P/∂a) / (∂P/∂x)] at the quantile, for either tail, as is a beta
-    inverse's in [a] or [b]; at [a = 0], where the gamma's quantile is [0]
-    away from its upper end, both its derivatives are [0].
+    where its quantile and one minus it are. At [x = 0], [∂P/∂a = 0] and [∂P/∂x]
+    is its one-sided limit [x^{a-1} e^{-x} / Γ(a)]: [1] at [a = 1], [0] above
+    and infinite below. At [a = 0], where [P = 1 - a E₁(x) + O(a²)] for [x > 0],
+    [∂P/∂a] is its one-sided limit [-E₁(x)], [E₁(x) = ∫ₓ^∞ e^{-t}/t dt], and
+    [∂P/∂x = 0]. At an end of [x] the incomplete beta's derivatives in [a] and
+    [b] are [0], and in [x] its one-sided limit
+    [x^{a-1} (1 - x)^{b-1} / B(a, b)]: [b] at [x = 0] for [a = 1], [0] above and
+    infinite below; at [x = 1] likewise with [a] and [b] exchanged. At [a = 0]
+    its upper tail vanishes as [a g], [g = ∫ₓ¹ (1 - t)^{b-1} / t dt], and at
+    [b = 0] its lower tail as [b h], [h = ∫₀ˣ t^{a-1} / (1 - t) dt]: for [x]
+    inside (0, 1) its derivatives there are those of these forms, within [2^-40]
+    relative at [float64] and [2^-16] at [float32]. An inverse's derivative in
+    [a] is the implicit one, [-(∂P/∂a) / (∂P/∂x)] at the quantile, as is a beta
+    inverse's in [a] or [b]; at [a = 0], where the gamma's quantile is [0] away
+    from its upper end, both its derivatives are [0].
 
     Second derivatives of {!Nx.lgamma} and {!Nx.lbeta} are within [2^-40]
     relative at [float64] and [2^-16] at [float32]. Those of {!Nx.lbeta} hold

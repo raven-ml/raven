@@ -275,9 +275,9 @@ let partial name ~bound ~eager compiled =
              compiled ~f32 rows));
     ]
 
-(* [partials3 partials c] holds [c]'s partials in its three arguments, each
-   named and bounded by [partials], compiled as one program per dtype. *)
-let partials3 partials { c } =
+(* The partials of [c] in its three arguments, named by [names], compiled as one
+   program per dtype. *)
+let grads3 ?edge names { c } =
   let g v =
     let s = Nx.Ptree.(pair (pair tensor tensor) tensor) in
     let (ga, gb), gx =
@@ -288,7 +288,12 @@ let partials3 partials { c } =
     in
     [| ga; gb; gx |]
   in
-  let compiled = joint (List.map fst partials) { g } in
+  joint ?edge names { g }
+
+(* [partials3 partials c compiled] holds [c]'s partials in its three arguments,
+   each named and bounded by [partials], eagerly and as [compiled] reads
+   them. *)
+let partials3 partials { c } compiled =
   let eager i =
     let d a b x =
       match i with

@@ -2068,21 +2068,6 @@ val gammaincc : (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
     most [k] with probability [gammaincc (k + 1) λ], and at least [k] with
     probability [gammainc k λ]. *)
 
-val log_gammainc :
-  (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
-(** [log_gammainc a x] is [log P(a, x)] ({!gammainc}), finite for [a, x > 0]
-    where [P] underflows: [log_gammainc 1000. 1.] is [-5913.13]. It is [-inf]
-    at [x = 0.] and where [a] is [inf], [0.] at [x = inf], and [-0.] at
-    [a = 0.] for [x > 0], where [P] reaches [1.] from below. For
-    [0 < a ≤ 2{^20}] within 16 ulps, absolute near zeros. *)
-
-val log_gammaincc :
-  (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
-(** [log_gammaincc a x] is [log Q(a, x)] ({!gammaincc}), finite for [a > 0]
-    wherever [x] is. It is [0.] at [x = 0.], [-0.] where [a] is [inf] for
-    [x > 0], where [Q] reaches [1.] from below, and [-inf] at [x = inf] and
-    at [a = 0.]. Within the bound of {!log_gammainc}. *)
-
 val logit_gammainc : (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
 (** [logit_gammainc a x] is the log odds [log (P(a, x) / Q(a, x))]
     ({!gammainc}), finite for finite [a, x > 0]. It is [-inf] where [P] is [0.],
@@ -2102,20 +2087,13 @@ val logit_gammaincinv :
 val gammaincinv :
   (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
 (** [gammaincinv a p] is the [x] with [gammainc a x = p], the gamma
-    distribution's quantile, for [a ≥ 0] and [p] in \[[0.], [1.]\]. A [p]
-    above [1/2] is read as one minus the upper tail, so the result keeps its
-    precision near either end. It is [0.] at [p = 0.], [inf] at [p = 1.] and
-    where [a] is [inf] for [p > 0], and at [a = 0.], where the mass is at
-    [0.], [0.] for [p < 1]. For [0 < a ≤ 2{^20}] within
-    [4 + κ (32 (1 + |log m|) + 4)] ulps, where [m = min (p, 1 - p)] is the
-    smaller tail and [κ = |m / (x ∂ₓP(a, x))|]. *)
-
-val gammainccinv :
-  (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t
-(** [gammainccinv a q] is the [x] with [gammaincc a x = q], as
-    {!gammaincinv} from the upper tail: [inf] at [q = 0.], [0.] at [q = 1.],
-    and [0.] at [a = 0.] for [q > 0]. Within the bound of {!gammaincinv},
-    with [m = min (q, 1 - q)]. *)
+    distribution's quantile, for [a ≥ 0] and [p] in \[[0.], [1.]\]. A [p] above
+    [1/2] is read as one minus the upper tail, so the result keeps its precision
+    near either end. It is [0.] at [p = 0.], [inf] at [p = 1.] and where [a] is
+    [inf] for [p > 0], and at [a = 0.], where the mass is at [0.], [0.] for
+    [p < 1]. For [0 < a ≤ 2{^20}] within [4 + κ (32 (1 + |log m|) + 4)] ulps,
+    where [m = min (p, 1 - p)] is the smaller tail and
+    [κ = |m / (x ∂ₓP(a, x))|]. *)
 
 val betainc :
   (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t ->
@@ -2185,36 +2163,9 @@ val betaincinv :
     [4 + κ (64 (1 + |log m|) + 4)] ulps, where [m = min (p, 1 - p)] is the
     smaller tail and [κ = |m / (x ∂ₓI_x(a, b))|] at the exact quantile [x].
     Where that bound at [x = 1/2] reaches 1, [κ (64 (1 + |log m|) + 4) ε ≥ 1]
-    with [κ] there, as at shapes far below 1, the tail is flat between
-    masses near [0.] and [1.], and where [p] is within
-    [64 (1 + |log m|) + 4] ulps of [m] of [I_{1/2}(a, b)] the result may be
-    any [x] between them. *)
-
-val betainccinv :
-  (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t ->
-  (float, 's, 'd) t
-(** [betainccinv a b q] is the [x] with [betaincc a b x = q], as
-    {!betaincinv} from the upper tail: [1.] at [q = 0.] and [0.] at [q = 1.].
-    Within the bound of {!betaincinv}, with [m = min (q, 1 - q)], and its
-    flat tail's carve-out with [1 - I_{1/2}(a, b)]. *)
-
-val log_betainc :
-  (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t ->
-  (float, 's, 'd) t
-(** [log_betainc a b x] is [log I_x(a, b)] ({!betainc}), finite for finite
-    [a, b > 0] and [x] in (0, 1\], where {!betainc} underflows included. It
-    is [-inf] where {!betainc} is [0.], [0.] at [x = 1.], and [-0.] at
-    [a = 0.] and where [b] is [inf] for [x] in (0, 1), where the limit is
-    reached from below. For [0 < a, b ≤ 2{^20}] within 32 ulps, absolute
-    near zeros. *)
-
-val log_betaincc :
-  (float, 's, 'd) t -> (float, 's, 'd) t -> (float, 's, 'd) t ->
-  (float, 's, 'd) t
-(** [log_betaincc a b x] is [log (1 - I_x(a, b))] ({!betaincc}), finite for
-    finite [a, b > 0] and [x] in \[0, 1). It is [-inf] where {!betaincc} is
-    [0.], [0.] at [x = 0.], and [-0.] at [b = 0.] and where [a] is [inf] for
-    [x] in (0, 1). Within the bound of {!log_betainc}. *)
+    with [κ] there, as at shapes far below 1, the tail is flat between masses
+    near [0.] and [1.], and where [p] is within [64 (1 + |log m|) + 4] ulps of
+    [m] of [I_{1/2}(a, b)] the result may be any [x] between them. *)
 
 val i0e : (float, 's, 'd) t -> (float, 's, 'd) t
 (** [i0e x] is [e{^-|x|} I₀(x)], [I₀] the modified Bessel function of the

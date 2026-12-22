@@ -58,26 +58,13 @@ let binary =
       lbeta;
       gammainc;
       gammaincc;
-      log_gammainc;
-      log_gammaincc;
       gammaincinv;
-      gammainccinv;
       logit_gammainc;
       logit_gammaincinv;
     ]
 
 let ternary =
-  Kinds.
-    [
-      betainc;
-      betaincc;
-      log_betainc;
-      log_betaincc;
-      betaincinv;
-      betainccinv;
-      logit_betainc;
-      logit_betaincinv;
-    ]
+  Kinds.[ betainc; betaincc; betaincinv; logit_betainc; logit_betaincinv ]
 
 let () =
   exit

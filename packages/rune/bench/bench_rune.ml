@@ -1319,11 +1319,11 @@ let jit_rows () =
             (fun key -> Nx.Rng.normal ~key f32 [| 1 lsl 20 |]),
           Nx.Rng.key 53 ))
       (fun (f, key) -> synced (f key));
-    (* 2^16 float16 upper-tail gamma quantiles, shapes in [0.5, 10): the guess
-       and the Halley steps, each an incomplete gamma whose regions every
-       element computes. *)
-    warm "gammainccinv-float16-64K"
-      (fun () -> Rune.jit (pair_fn ()) Nx.gammainccinv)
+    (* 2^16 float16 gamma quantiles, shapes in [0.5, 10): the guess and the
+       Halley steps, each an incomplete gamma whose regions every element
+       computes. *)
+    warm "gammaincinv-float16-64K"
+      (fun () -> Rune.jit (pair_fn ()) Nx.gammaincinv)
       (fun f -> synced (f shapes16 tails16));
     (* 2^16 binomial counts of 100 trials from a key argument, probabilities in
        [0, 1): a fifth by inversion, the rest by transformed rejection. *)

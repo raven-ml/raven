@@ -557,22 +557,12 @@ def igamma_edge(a, x):
     return None
 
 
-def igamma_reference(tail, log):
-    """The reference of P (tail 0) or Q (tail 1), or of its logarithm."""
+def igamma_reference(tail):
+    """The reference of P (tail 0) or Q (tail 1)."""
     def f(fmt, a, x):
         edge = igamma_edge(a, x)
         if edge is not None:
-            v = edge[tail]
-            if not log or math.isnan(v):
-                return v
-            if v == 0:
-                return -math.inf
-            # A tail that tends to 1 from below has a logarithm of -0: P as a
-            # goes to 0, Q as a goes to +inf, each for finite x > 0.
-            towards_one = (a == 0 and tail == 0) or (a == math.inf and tail == 1 and x > 0)
-            return -0.0 if towards_one and x < math.inf else math.log(v)
-        if log:
-            return correctly_rounded(fmt, lambda a, x: oracle.igamma(a, x)[tail], a, x)
+            return edge[tail]
         return correctly_rounded(fmt, lambda a, x: mpmath.exp(oracle.igamma(a, x)[tail]), a, x)
     return f
 
@@ -631,48 +621,41 @@ def igamma_points(fmt):
     return points
 
 
-# gammaincinv and gammainccinv: the gamma's quantiles from either tail, at
-# a grid of a against probabilities from the least subnormal to 1, the ends,
-# the edges and seeded random points.
+# gammaincinv: the gamma's quantile, at a grid of a against probabilities from
+# the least subnormal to 1, the ends, the edges and seeded random points.
 
-def igamma_quantile_edge(a, p, upper):
+def igamma_quantile_edge(a, p):
     """The quantile at an edge, None inside the domain. At a = 0, the
     limit: 0 but at the probability that P = 1 gives, where it is inf."""
     if math.isnan(a) or math.isnan(p) or a < 0 or p < 0 or p > 1:
         return math.nan
-    low, high = (1.0, 0.0) if upper else (0.0, 1.0)
-    if p == low:
+    if p == 0:
         return 0.0
-    if p == high or a == math.inf:
+    if p == 1 or a == math.inf:
         return math.inf
     if a == 0:
         return 0.0
     return None
 
 
-def igamma_quantile_reference(upper):
-    def f(fmt, a, p):
-        edge = igamma_quantile_edge(a, p, upper)
-        if edge is not None:
-            return edge
-        return correctly_rounded(fmt, lambda a, p: oracle.igamma_quantile(a, p, upper), a, p)
-    return f
+def igamma_quantile_reference(fmt, a, p):
+    edge = igamma_quantile_edge(a, p)
+    if edge is not None:
+        return edge
+    return correctly_rounded(fmt, lambda a, p: oracle.igamma_quantile(a, p, False), a, p)
 
 
-def igamma_kappa(upper):
-    """|m / (x F'(x))| at the exact quantile x, F the tail and m the smaller
-    tail, min(p, 1 - p)."""
-    def extra(fmt, value, a, p):
-        if math.isnan(value) or math.isinf(value):
-            return "1"
-        if igamma_quantile_edge(a, p, upper) is not None:
-            return "0"
-        with mp.workprec(fmt.p + 40):
-            x = oracle.igamma_quantile(a, p, upper)
-            m = min(mpf(p), 1 - mpf(p))
-            return scale(mpmath.exp(mpmath.log(m) - (mpf(a) * mpmath.log(x) - x - mpmath.loggamma(mpf(a)))))
-    extra.__name__ = "kappa"
-    return extra
+def igamma_kappa(fmt, value, a, p):
+    """|m / (x P'(x))| at the exact quantile x, m the smaller tail,
+    min(p, 1 - p)."""
+    if math.isnan(value) or math.isinf(value):
+        return "1"
+    if igamma_quantile_edge(a, p) is not None:
+        return "0"
+    with mp.workprec(fmt.p + 40):
+        x = oracle.igamma_quantile(a, p, False)
+        m = min(mpf(p), 1 - mpf(p))
+        return scale(mpmath.exp(mpmath.log(m) - (mpf(a) * mpmath.log(x) - x - mpmath.loggamma(mpf(a)))))
 
 
 def igamma_quantile_points(fmt):
@@ -747,19 +730,14 @@ def logit_igamma_quantile_points(fmt):
             + [(r(a), h) for a in (2.5, 300.0) for h in far] + edges)
 
 
-# The incomplete beta function: I_x(a, b), its complement and their
-# logarithms, each from oracle.betainc, which keeps the digits of the
-# smaller tail that 1 - I would round away.
+# The incomplete beta function: I_x(a, b) and its complement, each from
+# oracle.betainc, which keeps the digits of the smaller tail that 1 - I would
+# round away.
 
 
 def betainc_exact(a, b, x, upper):
     """I_x(a, b), or 1 - I_x(a, b)."""
     return mpmath.exp(oracle.betainc(a, b, x)[1 if upper else 0])
-
-
-def log_betainc_exact(a, b, x, upper):
-    """log I_x(a, b), or log (1 - I_x(a, b))."""
-    return oracle.betainc(a, b, x)[1 if upper else 0]
 
 
 def beta_edge(a, b, x, upper):
@@ -780,16 +758,12 @@ def beta_edge(a, b, x, upper):
     return 1.0 - lower if upper else lower
 
 
-def betainc_reference(upper, log):
+def betainc_reference(upper):
     def f(fmt, a, b, x):
         edge = beta_edge(a, b, x, upper)
         if edge is not None:
-            if not log or math.isnan(edge):
-                return edge
-            # A tail of 1 for x inside is a limit, reached from below.
-            return -math.inf if edge == 0 else -0.0 if 0 < x < 1 else 0.0
-        exact = log_betainc_exact if log else betainc_exact
-        return correctly_rounded(fmt, lambda a, b, x: exact(a, b, x, upper), a, b, x)
+            return edge
+        return correctly_rounded(fmt, lambda a, b, x: betainc_exact(a, b, x, upper), a, b, x)
     return f
 
 
@@ -899,12 +873,11 @@ def betainc_points(fmt):
             + beta_boundary_points(fmt))
 
 
-# betaincinv and betainccinv: the beta's quantiles from either tail, at a
-# grid of a and b against probabilities from the least subnormal to 1, the
-# ends, the edges and seeded random points.
+# betaincinv: the beta's quantile, at a grid of a and b against probabilities
+# from the least subnormal to 1, the ends, the edges and seeded random points.
 
 
-def beta_quantile_edge(a, b, p, upper):
+def beta_quantile_edge(a, b, p):
     """The quantile at an edge, None inside the domain. Where the lower tail
     is 1 on (0, 1), at a = 0 or b = inf, the mass is at 0; where it is 0, at
     b = 0 or a = inf, at 1; both at once is NaN, as the tail is."""
@@ -914,11 +887,8 @@ def beta_quantile_edge(a, b, p, upper):
     zero = b == 0 or math.isinf(a)
     if one and zero:
         return math.nan
-    low, high = (1.0, 0.0) if upper else (0.0, 1.0)
-    if p == low:
-        return 0.0
-    if p == high:
-        return 1.0
+    if p in (0.0, 1.0):
+        return p
     if one:
         return 0.0
     if zero:
@@ -926,32 +896,27 @@ def beta_quantile_edge(a, b, p, upper):
     return None
 
 
-def beta_quantile_reference(upper):
-    def f(fmt, a, b, p):
-        edge = beta_quantile_edge(a, b, p, upper)
-        if edge is not None:
-            return edge
-        return correctly_rounded(fmt, lambda a, b, p: oracle.beta_quantile(a, b, p, upper), a, b, p)
-    return f
+def beta_quantile_reference(fmt, a, b, p):
+    edge = beta_quantile_edge(a, b, p)
+    if edge is not None:
+        return edge
+    return correctly_rounded(fmt, lambda a, b, p: oracle.beta_quantile(a, b, p, False), a, b, p)
 
 
-def beta_kappa(upper):
+def beta_kappa(fmt, value, a, b, p):
     """|m / (x I'(x))| at the exact quantile x, m the smaller tail,
     min(p, 1 - p), and I'(x) = x^(a-1) (1 - x)^(b-1) / B(a, b)."""
-    def extra(fmt, value, a, b, p):
-        if math.isnan(value) or math.isinf(value):
-            return "1"
-        if beta_quantile_edge(a, b, p, upper) is not None:
-            return "0"
-        with mp.workprec(fmt.p + 40):
-            a, b = mpf(a), mpf(b)
-            z = oracle.beta_quantile_logit(a, b, p, upper)
-            lx, ly = -mpmath.log1p(mpmath.exp(-z)), -mpmath.log1p(mpmath.exp(z))
-            lB = mpmath.loggamma(a) + mpmath.loggamma(b) - mpmath.loggamma(a + b)
-            m = min(mpf(p), 1 - mpf(p))
-            return scale(mpmath.exp(mpmath.log(m) - (a * lx + (b - 1) * ly - lB)))
-    extra.__name__ = "kappa"
-    return extra
+    if math.isnan(value) or math.isinf(value):
+        return "1"
+    if beta_quantile_edge(a, b, p) is not None:
+        return "0"
+    with mp.workprec(fmt.p + 40):
+        a, b = mpf(a), mpf(b)
+        z = oracle.beta_quantile_logit(a, b, p, False)
+        lx, ly = -mpmath.log1p(mpmath.exp(-z)), -mpmath.log1p(mpmath.exp(z))
+        lB = mpmath.loggamma(a) + mpmath.loggamma(b) - mpmath.loggamma(a + b)
+        m = min(mpf(p), 1 - mpf(p))
+        return scale(mpmath.exp(mpmath.log(m) - (a * lx + (b - 1) * ly - lB)))
 
 
 BETA_QUANTILE_AXIS = [1e-3, 0.05, 0.5, 1.0, 2.5, 10.0, 60.0, 1e3, 1e5]
@@ -1050,7 +1015,7 @@ def logit_beta_quantile_reference(fmt, a, b, h):
     if math.isnan(h):
         return math.nan
     p = 0.0 if h == -math.inf else 1.0 if h == math.inf else 0.5
-    edge = beta_quantile_edge(a, b, p, False)
+    edge = beta_quantile_edge(a, b, p)
     if edge is not None:
         return edge if math.isnan(edge) else math.inf if edge == 1 else -math.inf
     if a == b and h == 0:
@@ -1332,29 +1297,19 @@ FUNCTIONS = [
     Function("i0e", ["x"], bessel_reference(oracle.i0e, False), bessel_points),
     Function("i1e", ["x"], bessel_reference(oracle.i1e, True), bessel_points),
     Function("log10", ["x"], log10_reference, log10_points),
-    Function("gammainc", ["a", "x"], igamma_reference(0, False), igamma_points),
-    Function("gammaincc", ["a", "x"], igamma_reference(1, False), igamma_points),
-    Function("log_gammainc", ["a", "x"], igamma_reference(0, True), igamma_points),
-    Function("log_gammaincc", ["a", "x"], igamma_reference(1, True), igamma_points),
-    Function("gammaincinv", ["a", "p"], igamma_quantile_reference(False), igamma_quantile_points,
-             extra=igamma_kappa(False)),
-    Function("gammainccinv", ["a", "q"], igamma_quantile_reference(True), igamma_quantile_points,
-             extra=igamma_kappa(True)),
+    Function("gammainc", ["a", "x"], igamma_reference(0), igamma_points),
+    Function("gammaincc", ["a", "x"], igamma_reference(1), igamma_points),
+    Function("gammaincinv", ["a", "p"], igamma_quantile_reference, igamma_quantile_points, extra=igamma_kappa),
     Function("logit_gammainc", ["a", "x"], logit_igamma_reference, igamma_points),
     Function("logit_gammaincinv", ["a", "h"], logit_igamma_quantile_reference, logit_igamma_quantile_points,
              extra=logit_igamma_scale),
-    Function("betaincinv", ["a", "b", "p"], beta_quantile_reference(False), beta_quantile_points,
-             extra=beta_kappa(False)),
-    Function("betainccinv", ["a", "b", "q"], beta_quantile_reference(True), beta_quantile_points,
-             extra=beta_kappa(True)),
+    Function("betaincinv", ["a", "b", "p"], beta_quantile_reference, beta_quantile_points, extra=beta_kappa),
     Function("logit_betainc", ["a", "b", "z"], logit_betainc_reference, logit_betainc_points,
              extra=logit_betainc_scale),
     Function("logit_betaincinv", ["a", "b", "h"], logit_beta_quantile_reference, logit_beta_quantile_points,
              extra=logit_beta_scale),
-    Function("betainc", ["a", "b", "x"], betainc_reference(False, False), betainc_points),
-    Function("betaincc", ["a", "b", "x"], betainc_reference(True, False), betainc_points),
-    Function("log_betainc", ["a", "b", "x"], betainc_reference(False, True), betainc_points),
-    Function("log_betaincc", ["a", "b", "x"], betainc_reference(True, True), betainc_points),
+    Function("betainc", ["a", "b", "x"], betainc_reference(False), betainc_points),
+    Function("betaincc", ["a", "b", "x"], betainc_reference(True), betainc_points),
 ]
 
 
@@ -1379,9 +1334,9 @@ def scipy_datapoint():
         sys.exit(f"scipy {scipy.__version__}, not {SCIPY}")
     functions = {
         "gammainc": sc.gammainc, "gammaincc": sc.gammaincc,
-        "gammaincinv": sc.gammaincinv, "gammainccinv": sc.gammainccinv,
+        "gammaincinv": sc.gammaincinv,
         "betainc": sc.betainc, "betaincc": sc.betaincc,
-        "betaincinv": sc.betaincinv, "betainccinv": sc.betainccinv,
+        "betaincinv": sc.betaincinv,
     }
     for name, f in functions.items():
         header, *lines = (GOLDEN / f"{name}.golden").read_text().splitlines()[1:]

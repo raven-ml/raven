@@ -70,8 +70,10 @@ The [examples](examples/) cover each part on small problems.
   (normal to Student's t, gamma, beta, von Mises, Dirichlet, multivariate
   normal, LKJ Cholesky factors, Poisson, negative binomial, categorical),
   with `iid`, `sorted`, `transform`, `truncated`, `mixture` and `hmm`, whose
-  states are summed out. Parameters are tensors and broadcast; a
-  parameter outside its domain raises naming its index and value.
+  states are summed out. `log_mass` gives the CDF, the survival function and
+  p-values of scalar families, and `quantile` inverts it. Parameters are
+  tensors and broadcast; a parameter outside its domain raises naming its
+  index and value.
 - **Supports and bijectors**: `Support` names each family's set of values,
   and `Bij` maps unconstrained coordinates onto it with its log-determinant:
   `exp`, `greater`, `less`, `interval`, `simplex`, `ordered`,

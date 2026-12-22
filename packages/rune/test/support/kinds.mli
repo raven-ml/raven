@@ -70,16 +70,10 @@ val digamma : kind
 val lbeta : kind
 val gammainc : kind
 val gammaincc : kind
-val log_gammainc : kind
-val log_gammaincc : kind
 val gammaincinv : kind
-val gammainccinv : kind
 val betainc : kind
 val betaincc : kind
-val log_betainc : kind
-val log_betaincc : kind
 val betaincinv : kind
-val betainccinv : kind
 val logit_ndtr : kind
 val logit_ndtri : kind
 val logit_gammainc : kind

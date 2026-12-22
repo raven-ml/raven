@@ -941,10 +941,10 @@ let igamma_core a x log_x =
    in [a] is [E1(x)]. *)
 let limit_a = 0x1p-61
 
-(* A tail on the whole domain, [P(a, x)] or, where [upper], [Q(a, x)], as its
-   logarithm and its value. [P] is 0 at [x = 0] and where [a = inf], 1 at [x =
-   inf] and, as its limit, at [a = 0]; NaN outside [a >= 0, x >= 0], at a NaN,
-   at [a = x = 0] and at [a = x = inf]. *)
+(* A tail on the whole domain, [P(a, x)] or, where [upper], [Q(a, x)]. [P] is 0
+   at [x = 0] and where [a = inf], 1 at [x = inf] and, as its limit, at [a = 0];
+   NaN outside [a >= 0, x >= 0], at a NaN, at [a = x = 0] and at [a = x =
+   inf]. *)
 let gamma_tail upper a x =
   let lit = lit x in
   let a_inf = a = lit Float.infinity and x_inf = x = lit Float.infinity in
@@ -960,31 +960,19 @@ let gamma_tail upper a x =
   let a_c = where limit (lit limit_a) (clamp regular a 1.) in
   let x_c = clamp (regular || limit) x 1. in
   let lp, lq, _ = igamma_core a_c x_c (log x_c) in
-  let r = where (upper || limit) lq lp in
   (* [a + 0] is [+0] at [-0], with [a]'s slope. *)
   let q =
-    (clamp limit a 0. + lit 0.) * exp (where limit (r - log a_c) (lit 0.))
+    (clamp limit a 0. + lit 0.) * exp (where limit (lq - log a_c) (lit 0.))
   in
-  let p_zero = a_inf || zero in
-  (* Where [a = inf], [Q] tends to 1 from below for [x > 0]: its logarithm is
-     [-0]. *)
-  let edge =
-    where (p_zero lxor upper) (lit Float.neg_infinity)
-      (where (a_inf && not zero) (lit (-0.)) (lit 0.))
-  in
-  (* [log Q] is [-inf] there, selected: a logarithm of [0] would make every
-     slope through it NaN. *)
-  let at_limit = where upper (lit Float.neg_infinity) (log1p (-q)) in
-  let l =
-    where regular r (where limit at_limit (where nan (lit Float.nan) edge))
-  in
-  let v = where limit (where upper q (lit 1. - q)) (exp l) in
   (* At [x = 0], where [P(a, x) = x^a / Γ(a + 1) + O(x^(a + 1))], the value is
      written so that its slope in [x] is that limit's: 1 at [a = 1] and 0 above.
      [x + 0] is [+0] at [x = -0], with [x]'s slope. *)
   let at_zero = zero && a > lit 0. && isfinite a in
   let p = where (a = lit 1.) (x + lit 0.) (lit 0.) in
-  (l, where at_zero (where upper (lit 1. - p) p) v)
+  let edge = where ((a_inf || zero) lxor upper) (lit 0.) (lit 1.) in
+  let edge = where at_zero (where upper (lit 1. - p) p) edge in
+  let edge = where limit (where upper q (lit 1. - q)) edge in
+  where regular (exp (where upper lq lp)) (where nan (lit Float.nan) edge)
 
 (* [log Γ(1 + a)] for [a >= 1], as precise as a guess needs. *)
 let lgamma_a1 (t : T.t) a =
@@ -1257,21 +1245,18 @@ let igamma_inverse a (l, lc, q_tail) =
   let x, f, slope = residual_of a y in
   (y, fifth_order f slope (a - x) (-x) (-x))
 
-(* The quantile with the domain's edges: 0 at the probability that is 0 at [x =
-   0], [inf] at the other end and where [a = inf]; at [a = 0], where all the
-   mass is at 0, the limit: 0 but at that other end. NaN outside [a >= 0] and
-   [p] in [0, 1]. *)
-let gammaincinv_at a p upper =
+(* The quantile with the domain's edges: 0 at [p = 0], [inf] at [p = 1] and
+   where [a = inf]; at [a = 0], where all the mass is at 0, the limit: 0 below
+   [p = 1]. NaN outside [a >= 0] and [p] in [0, 1]. *)
+let gammaincinv a p =
   let lit = lit a in
   let nan = isnan a || isnan p || a < lit 0. || p < lit 0. || p > lit 1. in
-  let low = where upper (p = lit 1.) (p = lit 0.) in
-  let high = where upper (p = lit 0.) (p = lit 1.) in
+  let low = p = lit 0. and high = p = lit 1. in
   let inf = high || (a = lit Float.infinity && not low) in
   let zero = low || (a = lit 0. && not high) in
   let regular = not (nan || zero || inf) in
-  let a = clamp regular a 1. and p = clamp regular p 0.5 in
-  let l, lc, q_tail = halves_of_p p in
-  let y, h = igamma_inverse a (l, lc, upper lxor q_tail) in
+  let halves = halves_of_p (clamp regular p 0.5) in
+  let y, h = igamma_inverse (clamp regular a 1.) halves in
   (* [e^h] by its series through [h^4]. *)
   let h = taylor_step h in
   let r = exp y * horner [| 1. /. 24.; 1. /. 6.; 0.5; 1.; 1. |] h in
@@ -1586,9 +1571,9 @@ let bgrat a0 b x y lx m =
    whose logarithm is [log_0_9]. *)
 let log_beta_power_bx = -0x1.6d3c324e13f50p-2
 
-(* The variables of [log_betainc_point]: [x], [y = 1 - x], their logarithms [lx]
-   and [ly], [s] the smaller of [x] and [y], whether [x >= 1/2], and whether [x
-   = 1/2]. *)
+(* The variables of [ibeta_core]: [x], [y = 1 - x], their logarithms [lx] and
+   [ly], [s] the smaller of [x] and [y], whether [x >= 1/2], and whether [x =
+   1/2]. *)
 type 'b beta_point = {
   x : (float, 'b) E.t;
   y : (float, 'b) E.t;
@@ -1783,12 +1768,11 @@ let log_betainc_point upper a b pt =
 let beta_vanishing = 0x1p-61
 let log_beta_vanishing = -61. *. ln2
 
-(* A tail on the whole domain: [a, b >= 0], [x] in [0, 1], as its logarithm and
-   its value. The lower tail is 1 at [x = 1], at [a = 0] and at [b = +inf], 0 at
-   [x = 0], at [b = 0] and at [a = +inf], and NaN where a 1 meets a 0. At [a =
-   0], with [b] finite and [x] inside, the upper tail is [a C] for [C] its ratio
-   to [a] at [beta_vanishing], so that its slope in [a] is [C]; at [b = 0] the
-   lower tail likewise. *)
+(* A tail on the whole domain: [a, b >= 0], [x] in [0, 1]. The lower tail is 1
+   at [x = 1], at [a = 0] and at [b = +inf], 0 at [x = 0], at [b = 0] and at [a
+   = +inf], and NaN where a 1 meets a 0. At [a = 0], with [b] finite and [x]
+   inside, the upper tail is [a C] for [C] its ratio to [a] at [beta_vanishing],
+   so that its slope in [a] is [C]; at [b = 0] the lower tail likewise. *)
 let beta_tail upper a b x =
   let lit = lit x in
   let positive v = v > lit 0. in
@@ -1813,13 +1797,8 @@ let beta_tail upper a b x =
   let log_c = clamp slope (r - lit log_beta_vanishing) 0. in
   (* [+ 0] writes the tail at [n = -0] as [+0]. *)
   let vanishing = (n * exp log_c) + lit 0. in
-  let wants = where at_a0 upper (not upper) in
-  (* The vanishing tail's logarithm takes [n] only where it is wanted, so that
-     no [1 / n] at [n = 0] meets a zero cotangent. *)
-  let l_slope =
-    where wants (log (clamp wants n 0.5) + log_c) (log1p (-vanishing))
-  in
-  let v_slope = where wants vanishing (lit 1. - vanishing) in
+  let wanted = where at_a0 upper (not upper) in
+  let at_slope = where wanted vanishing (lit 1. - vanishing) in
   (* At an end of [x] the tail that vanishes there is written so that its slope
      in [x] is its one-sided limit, [x^(a-1) (1-x)^(b-1) / B(a, b)]: at [x = 0]
      the lower tail is [b x] where [a = 1] and [0] elsewhere, its slope [b] or
@@ -1837,16 +1816,10 @@ let beta_tail upper a b x =
   in
   let e = e + lit 0. in
   let gone = where at_x0 (not upper) upper in
-  let l_end = where gone (lit Float.neg_infinity) (log1p (-e) + lit 0.) in
-  let v_end = where gone e (lit 1. - e) in
+  let at_end = where gone e (lit 1. - e) in
   let one = x = lit 1. || zero a || inf b in
   let nil = zero x || zero b || inf a in
-  let is_one = one lxor upper in
-  (* A tail of 1 for [x] inside is a limit, reached from below: its logarithm is
-     [-0]. *)
-  let log_one = where inside (lit (-0.)) (lit 0.) in
-  let l_edge = where is_one log_one (lit Float.neg_infinity) in
-  let v_edge = where is_one (lit 1.) (lit 0.) in
+  let edge = where (one lxor upper) (lit 1.) (lit 0.) in
   let invalid =
     isnan a || isnan b || isnan x
     || a < lit 0.
@@ -1855,12 +1828,8 @@ let beta_tail upper a b x =
     || x > lit 1.
     || (one && nil)
   in
-  let nan = lit Float.nan in
-  let l = where interior r (where slope l_slope (where ends l_end l_edge)) in
-  let v =
-    where interior (exp r) (where slope v_slope (where ends v_end v_edge))
-  in
-  (where invalid nan l, where invalid nan v)
+  let edge = where slope at_slope (where ends at_end edge) in
+  where invalid (lit Float.nan) (where interior (exp r) edge)
 
 (* Incomplete beta inverse
 
@@ -2142,11 +2111,11 @@ let logistic_step z h =
   let x = where (x < lit 0.5) x (lit 1. - y) in
   x + (x * y * h * taylor)
 
-(* The quantile with the domain's edges: [0] at the probability that is [0]
-   at [x = 0], [1] at the other end; inside, [0] where the lower tail is 1,
-   at [a = 0] or [b = inf], and [1] where it is 0, at [b = 0] or [a = inf].
-   NaN outside [a, b >= 0] and [p] in [0, 1], and where both hold. *)
-let betaincinv_at a b p upper =
+(* The quantile with the domain's edges: [0] at [p = 0], [1] at [p = 1]; inside,
+   [0] where the lower tail is 1, at [a = 0] or [b = inf], and [1] where it is
+   0, at [b = 0] or [a = inf]. NaN outside [a, b >= 0] and [p] in [0, 1], and
+   where both hold. *)
+let betaincinv a b p =
   let lit = lit a in
   let one = a = lit 0. || b = lit Float.infinity in
   let nil = b = lit 0. || a = lit Float.infinity in
@@ -2158,14 +2127,12 @@ let betaincinv_at a b p upper =
     || p > lit 1.
     || (one && nil)
   in
-  let low = where upper (p = lit 1.) (p = lit 0.) in
-  let high = where upper (p = lit 0.) (p = lit 1.) in
+  let low = p = lit 0. and high = p = lit 1. in
   let zero = low || (one && not high) in
   let unit = high || nil in
   let regular = not (nan || zero || unit) in
   let a = clamp regular a 2. and b = clamp regular b 2. in
-  let l, lc, q_tail = halves_of_p (clamp regular p 0.5) in
-  let z, h = ibeta_inverse a b (l, lc, upper lxor q_tail) in
+  let z, h = ibeta_inverse a b (halves_of_p (clamp regular p 0.5)) in
   where regular (logistic_step z h)
     (where nan (lit Float.nan) (where zero (lit 0.) (lit 1.)))
 
@@ -2252,15 +2219,7 @@ let lbeta a b = lbeta_at a b
 (* Which tail a family computes, the same at every element. *)
 let lower = const D.Bool false
 let upper = yes
-let log_gammainc a x = fst (gamma_tail lower a x)
-let log_gammaincc a x = fst (gamma_tail upper a x)
-let gammainc a x = snd (gamma_tail lower a x)
-let gammaincc a x = snd (gamma_tail upper a x)
-let gammaincinv a p = gammaincinv_at a p lower
-let gammainccinv a q = gammaincinv_at a q upper
-let log_betainc a b x = fst (beta_tail lower a b x)
-let log_betaincc a b x = fst (beta_tail upper a b x)
-let betainc a b x = snd (beta_tail lower a b x)
-let betaincc a b x = snd (beta_tail upper a b x)
-let betaincinv a b p = betaincinv_at a b p lower
-let betainccinv a b q = betaincinv_at a b q upper
+let gammainc a x = gamma_tail lower a x
+let gammaincc a x = gamma_tail upper a x
+let betainc a b x = beta_tail lower a b x
+let betaincc a b x = beta_tail upper a b x

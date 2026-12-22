@@ -11,10 +11,10 @@
   solve).
 - tolk: stop the register budget overcharging contractions 2.5-4x.
 - tolk: decide which kernels get lanes: LLVM's vectorizer, not tolk, gives
-  gammainccinv f16 its 2-4x today, and upcasting every such kernel makes
+  gammaincinv f16 its 2-4x today, and upcasting every such kernel makes
   binomial's first call 33 s.
 - nx: give Prog a bounded loop, so fixed-round kernels (samplers,
-  gammainccinv's Halley steps) shrink by their round count. After the lanes
+  gammaincinv's Halley steps) shrink by their round count. After the lanes
   decision, if the big kernels are still the slowest.
 - tolk: replace our C renderer in Tolk with LLVM IR, which can be compiled both by
   loading `libLLVM`, or with `clang -x ir`.

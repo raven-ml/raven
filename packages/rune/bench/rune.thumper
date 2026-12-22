@@ -222,8 +222,6 @@ Jit/experts-mxfp4-512x4of32-256	alloc_words	exact	753
 Jit/experts-swiglu-mxfp4-16x4of32-256	alloc_words	exact	753
 Jit/fft-4096	alloc_words	exact	645
 Jit/fft-4096	wall_time	batch=64	n=20	9.532e-05	8.130e-05 8.142e-05 8.190e-05 8.211e-05 8.223e-05 8.229e-05 8.262e-05 8.301e-05 8.828e-05 8.855e-05 1.021e-04 1.022e-04 1.025e-04 1.036e-04 1.037e-04 1.037e-04 1.039e-04 1.039e-04 1.062e-04 1.101e-04
-Jit/gammainccinv-float16-64K	alloc_words	exact	750
-Jit/gammainccinv-float16-64K	wall_time	batch=8	n=20	1.115e-03	1.063e-03 1.084e-03 1.089e-03 1.089e-03 1.091e-03 1.097e-03 1.104e-03 1.109e-03 1.112e-03 1.115e-03 1.115e-03 1.126e-03 1.141e-03 1.141e-03 1.164e-03 1.191e-03 1.218e-03 1.239e-03 1.325e-03 2.036e-03
 Jit/gather-4096	alloc_words	exact	750
 Jit/gather-4096	wall_time	batch=2048	n=20	3.232e-06	3.219e-06 3.220e-06 3.220e-06 3.223e-06 3.223e-06 3.224e-06 3.226e-06 3.228e-06 3.230e-06 3.232e-06 3.233e-06 3.233e-06 3.238e-06 3.240e-06 3.241e-06 3.241e-06 3.243e-06 3.244e-06 3.252e-06 3.266e-06
 Jit/gaussian-process-grad-float64-8x11	alloc_words	exact	1064
@@ -628,8 +626,6 @@ Jit/experts-swiglu-mxfp4-16x4of32-256	alloc_words	exact	701
 Jit/experts-swiglu-mxfp4-16x4of32-256	wall_time	batch=32	n=20	2.449e-04	2.445e-04 2.445e-04 2.445e-04 2.445e-04 2.445e-04 2.445e-04 2.445e-04 2.446e-04 2.446e-04 2.448e-04 2.450e-04 2.454e-04 2.490e-04 2.494e-04 2.498e-04 2.538e-04 2.566e-04 2.668e-04 2.776e-04 2.933e-04
 Jit/fft-4096	alloc_words	exact	600
 Jit/fft-4096	wall_time	batch=128	n=20	3.586e-05	3.460e-05 3.463e-05 3.480e-05 3.485e-05 3.486e-05 3.491e-05 3.494e-05 3.495e-05 3.496e-05 3.568e-05 3.603e-05 3.610e-05 3.634e-05 3.745e-05 4.217e-05 4.255e-05 4.327e-05 4.361e-05 4.482e-05 4.493e-05
-Jit/gammainccinv-float16-64K	alloc_words	exact	698
-Jit/gammainccinv-float16-64K	wall_time	batch=8	n=20	9.796e-04	9.766e-04 9.767e-04 9.769e-04 9.778e-04 9.781e-04 9.782e-04 9.785e-04 9.785e-04 9.787e-04 9.794e-04 9.797e-04 9.798e-04 9.808e-04 9.814e-04 9.819e-04 9.982e-04 1.002e-03 1.056e-03 1.113e-03 1.159e-03
 Jit/gather-4096	alloc_words	exact	698
 Jit/gather-4096	wall_time	batch=2048	n=20	1.957e-06	1.943e-06 1.945e-06 1.946e-06 1.947e-06 1.948e-06 1.948e-06 1.952e-06 1.953e-06 1.955e-06 1.956e-06 1.959e-06 1.961e-06 1.961e-06 1.964e-06 1.965e-06 1.971e-06 1.971e-06 1.978e-06 1.984e-06 2.045e-06
 Jit/gaussian-process-grad-float64-8x11	alloc_words	exact	1320

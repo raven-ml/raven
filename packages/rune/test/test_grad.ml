@@ -199,8 +199,6 @@ let composed =
     Three { fname = "lerp"; f3 = Nx.lerp };
     Three { fname = "betainc"; f3 = Nx.betainc };
     Three { fname = "betaincc"; f3 = Nx.betaincc };
-    Three { fname = "log_betainc"; f3 = Nx.log_betainc };
-    Three { fname = "log_betaincc"; f3 = Nx.log_betaincc };
     Three { fname = "logit_betainc"; f3 = Nx.logit_betainc };
   ]
 

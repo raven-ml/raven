@@ -3904,8 +3904,7 @@ let complex_ported k =
    they and their like compile at float32 alone here: test_draws and
    test_composed hold their float64 programs compiled against eager on the host,
    and the kinds above the GPU's float64 arithmetic. *)
-let float32_only =
-  [ "binomial"; "betaincinv"; "betainccinv"; "logit_betaincinv" ]
+let float32_only = [ "binomial"; "betaincinv"; "logit_betaincinv" ]
 
 (* Functions nx composes from kinds and exact operations give eager's bits on
    an NVIDIA GPU, as the kinds above, each float type a test of its own. *)
@@ -3950,16 +3949,10 @@ let composed =
       lbeta;
       gammainc;
       gammaincc;
-      log_gammainc;
-      log_gammaincc;
       gammaincinv;
-      gammainccinv;
       betainc;
       betaincc;
-      log_betainc;
-      log_betaincc;
       betaincinv;
-      betainccinv;
       logit_ndtr;
       logit_ndtri;
       logit_gammainc;

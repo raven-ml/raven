@@ -799,8 +799,8 @@ let gamma_narrow ~bound ?kappa ?(firsts = parameters) ?(seconds = variables) f =
        ~keep:(fun args -> args.(0) <= 0x1p20)
        ~bound ?kappa ~firsts ~seconds f)
 
-(* The incomplete gamma functions at [(a, x)]: [P], with [Q = 1 - P], [log P]
-   and [log Q] from it. *)
+(* The incomplete gamma functions at [(a, x)]: [P], with [Q = 1 - P] and the log
+   odds from it. *)
 let gamma_table =
   let row a x p = ([| a; x |], p) in
   [
@@ -832,9 +832,8 @@ let at_a_zero v =
     (fun x -> [ ([| 0.; x |], v); ([| -0.; x |], v) ])
     [ 0x1p-149; 1e-30; 0.5; 1.1; 3.; 30.; 1e30 ]
 
-(* An inverse's condition number [|m / (x ∂ₓF)|] at its result [x], [F] the
-   tail, [m = min (p, 1 - p)] the smaller tail and [∂ₓP = x^(a - 1) e^-x /
-   Γ(a)]. *)
+(* The quantile's condition number [|m / (x ∂ₓP)|] at its result [x], [m = min
+   (p, 1 - p)] the smaller tail and [∂ₓP = x^(a - 1) e^-x / Γ(a)]. *)
 let quantile_kappa =
   {
     k =
@@ -855,18 +854,18 @@ let inverse_bound args =
   let p = args.(1) in
   Inverse (4, forward (Float.min p (1. -. p)))
 
-(* [upper_tail ~tail ~inverse a x] holds [inverse]'s bound above [1/2], where it
-   inverts the other tail. [t = tail a x], within [B(t)] ulps, is read as [p = 1
-   - t] rounded, whose smaller tail [m = 1 - p] is exact by Sterbenz's lemma and
+(* [above_half (a, x)] holds [gammaincinv]'s bound above [1/2], where it inverts
+   the upper tail. [t = gammaincc a x], within [B(t)] ulps, is read as [p = 1 -
+   t] rounded, whose smaller tail [m = 1 - p] is exact by Sterbenz's lemma and
    differs from [t] by [m - t], also exact. The quantile at [p] is [x] moved by
    [κ (B(t) + |log (m / t)| / ε)] ulps, for [κ] the slope of [log x] in [log m],
-   and [|log (m / t)|] is at most [|m - t| / min (m, t)]. [inverse a p] is
+   and [|log (m / t)|] is at most [|m - t| / min (m, t)]. [gammaincinv a p] is
    within [4 + κ B(m)] ulps of it. *)
-let upper_tail ~tail ~(inverse : b) a x =
+let above_half (a, x) =
   let open Nx in
-  let t = tail a x in
+  let t = gammaincc a x in
   let p = rsub_s 1. t in
-  let back = inverse.b a p in
+  let back = gammaincinv a p in
   let kappa = values (quantile_kappa.k [| a; p |] back) in
   let t = values t and p = values p and back = values back in
   Array.iteri
@@ -883,9 +882,9 @@ let upper_tail ~tail ~(inverse : b) a x =
 
 (* [p] within [B(p)] ulps moves the quantile by [κ_p B(p)], for [κ_p = κ p / m];
    the inverse adds [4 + κ B(m)]. *)
-let inverted ~forward ~(inverse : b) (a, x) =
-  let p = forward a x in
-  let back = inverse.b a p in
+let inverted (a, x) =
+  let p = Nx.gammainc a x in
+  let back = Nx.gammaincinv a p in
   let kappa = values (quantile_kappa.k [| a; p |] back) in
   elementwise
     (fun i x p back ->
@@ -1106,73 +1105,8 @@ let logit_gammaincinv =
         ];
     ]
 
-let log_gammainc =
-  let f = two { b = Nx.log_gammainc } in
-  let bound = everywhere (Near_zeros (16, 16)) in
-  group "log_gammainc"
-    [
-      golden_cases ~keep:in_domain ~bound "log_gammainc" f;
-      gamma_narrow ~bound f;
-      edge_cases f (gamma_tail Stdlib.log @ at_a_inf (-.inf) @ at_a_zero (-0.));
-      prop "is log1p (-gammaincc) where gammaincc < 1/2" pairs (fun (a, x) ->
-          elementwise
-            (fun i lp q _ ->
-              if q < 0.5 then
-                close i
-                  ~than:
-                    (finite
-                       ((16. *. eps *. Float.max 1. (Float.abs lp))
-                       +. (2. *. linear q)))
-                  lp (Stdlib.log1p (-.q)))
-            (Nx.log_gammainc a x) (Nx.gammaincc a x) x);
-      prop "gammainc is exp log_gammainc" pairs (fun (a, x) ->
-          (* [log P] within 16 ulps, or 16 eps where below 1, moves [exp] by
-             that much relatively; [exp] rounds once. *)
-          let lp = Nx.log_gammainc a x in
-          elementwise
-            (fun i p lp e ->
-              let moved =
-                ((16. *. Float.max 1. (Float.abs lp)) +. 1.) *. 1.01
-              in
-              close i
-                ~than:(finite (in_ulps (log_ulps 16 p) p +. in_ulps moved e))
-                p e)
-            (Nx.gammainc a x) lp (Nx.exp lp));
-      prop "tends to a log x - lgamma (a + 1) as x goes to 0"
-        (Gen.pair (log_batch 1e-3 1e3) (log_batch 1e-300 1e-200))
-        (fun (a, x) ->
-          let r = Nx.sub (Nx.mul a (Nx.log x)) (Nx.lgamma (Nx.add_s a 1.)) in
-          elementwise
-            (fun i l r _ -> close i ~than:(32. *. eps *. Float.abs r) l r)
-            (Nx.log_gammainc a x) r x);
-    ]
-
-let log_gammaincc =
-  let f = two { b = Nx.log_gammaincc } in
-  let bound = everywhere (Near_zeros (16, 16)) in
-  group "log_gammaincc"
-    [
-      golden_cases ~keep:in_domain ~bound "log_gammaincc" f;
-      gamma_narrow ~bound f;
-      edge_cases f
-        (gamma_tail (fun p -> Stdlib.log (1. -. p))
-        @ at_a_inf (-0.) @ at_a_zero (-.inf));
-      prop "is log1p (-gammainc) where gammainc < 1/2" pairs (fun (a, x) ->
-          elementwise
-            (fun i lq p _ ->
-              if p < 0.5 then
-                close i
-                  ~than:
-                    (finite
-                       ((16. *. eps *. Float.max 1. (Float.abs lq))
-                       +. (2. *. linear p)))
-                  lq (Stdlib.log1p (-.p)))
-            (Nx.log_gammaincc a x) (Nx.gammainc a x) x);
-    ]
-
 let gammaincinv =
-  let inverse = { b = Nx.gammaincinv } in
-  let f = two inverse in
+  let f = two { b = Nx.gammaincinv } in
   group "gammaincinv"
     [
       golden_cases ~keep:in_domain ~bound:inverse_bound "gammaincinv" f;
@@ -1194,37 +1128,8 @@ let gammaincinv =
           ([| nan; 0.5 |], nan);
           ([| 1.; nan |], nan);
         ];
-      prop "inverts gammainc" pairs (inverted ~forward:Nx.gammainc ~inverse);
-      prop "holds its bound above p = 1/2" pairs (fun (a, x) ->
-          upper_tail ~tail:Nx.gammaincc ~inverse a x);
-    ]
-
-let gammainccinv =
-  let inverse = { b = Nx.gammainccinv } in
-  let f = two inverse in
-  group "gammainccinv"
-    [
-      golden_cases ~keep:in_domain ~bound:inverse_bound "gammainccinv" f;
-      gamma_narrow ~bound:inverse_bound ~kappa:quantile_kappa ~firsts:[ 2.5 ]
-        ~seconds:[ 0.1; 0.9 ] f;
-      edge_cases f
-        [
-          ([| 1.; 1. |], 0.);
-          ([| 1.; 0. |], inf);
-          ([| inf; 0.5 |], inf);
-          ([| inf; 1. |], 0.);
-          ([| 0.; 0.5 |], 0.);
-          ([| 0.; 1. |], 0.);
-          ([| 0.; 0. |], inf);
-          ([| -1.; 0.5 |], nan);
-          ([| 1.; 1.5 |], nan);
-          ([| 1.; -0.5 |], nan);
-          ([| nan; 0.5 |], nan);
-          ([| 1.; nan |], nan);
-        ];
-      prop "inverts gammaincc" pairs (inverted ~forward:Nx.gammaincc ~inverse);
-      prop "holds its bound above q = 1/2" pairs (fun (a, x) ->
-          upper_tail ~tail:Nx.gammainc ~inverse a x);
+      prop "inverts gammainc" pairs inverted;
+      prop "holds its bound above p = 1/2" pairs above_half;
     ]
 
 (* The incomplete beta family *)
@@ -1276,22 +1181,21 @@ let beta_flat ~f32 ~half ~log_f p =
 
 (* The tail and [log f] at [1/2], as float arrays, for the shapes [a] and
    [b]. *)
-let beta_at_half ~upper a b =
+let beta_at_half a b =
   let open Nx in
-  let tail = if upper then betaincc else betainc in
-  let half = tail a b (full_like a 0.5) in
+  let half = betainc a b (full_like a 0.5) in
   let log_f = sub (mul_s (sub_s (add a b) 2.) (-.Stdlib.log 2.)) (lbeta a b) in
   (values half, values log_f)
 
-let beta_plateau ~f32 ~upper a b p =
+let beta_plateau a b p =
   let s v = Nx.scalar Nx.float64 v in
-  let half, log_f = beta_at_half ~upper (s a) (s b) in
-  beta_flat ~f32 ~half:half.(0) ~log_f:log_f.(0) p
+  let half, log_f = beta_at_half (s a) (s b) in
+  beta_flat ~f32:false ~half:half.(0) ~log_f:log_f.(0) p
 
 (* The rows whose parameters are at most [2^20], where the bound holds, and that
    are not on the plateau. An incomplete beta costs milliseconds a call and
    microseconds an element: the rows share one call. *)
-let beta_off_plateau ~upper (Dtype dt) rows =
+let beta_off_plateau (Dtype dt) rows =
   let rows =
     List.filter
       (fun (r : Nx_support.row) ->
@@ -1307,24 +1211,24 @@ let beta_off_plateau ~upper (Dtype dt) rows =
     in
     Nx.create Nx.float64 [| Array.length values |] values
   in
-  let half, log_f = beta_at_half ~upper (column 0) (column 1) in
+  let half, log_f = beta_at_half (column 0) (column 1) in
   let f32 = D.bits dt = 32 in
   List.filteri
     (fun i (row : Nx_support.row) ->
       not (beta_flat ~f32 ~half:half.(i) ~log_f:log_f.(i) row.args.(2)))
     rows
 
-(* [beta_inverted ~upper a b x p back] holds [back], drawn from [p] at the
-   normal [x], to the equation that defines it, read at the smaller tail [m =
-   min (p, 1 - p)], exact by Sterbenz's lemma where it is [1 - p]. Within [4 + κ
-   B(m)] ulps of the quantile, the tail of [m] at the four floats on each side
-   of [back] brackets [m], the ends within their own [B(t)] ulps and [κ B(m)]
-   ulps moving that tail by [B(m) m ε], since [κ x ∂ₓI = m]. [x] only draws [p]:
-   [|back - x|] has no such bound, since [p] holds [x] only to its own rounding,
-   and where an ulp of [p] is most of [m], a tail going as [x^a] carries [x] to
-   [(1 + δ)^(1/a) x], which a slope at [x] understates by any factor. On the
-   plateau [back] may be anywhere in [[0, 1]]. *)
-let beta_inverted ~upper a b x p back =
+(* [beta_inverted a b x p back] holds [back], drawn from [p] at the normal [x],
+   to the equation that defines it, read at the smaller tail [m = min (p, 1 -
+   p)], exact by Sterbenz's lemma where it is [1 - p]. Within [4 + κ B(m)] ulps
+   of the quantile, the tail of [m] at the four floats on each side of [back]
+   brackets [m], the ends within their own [B(t)] ulps and [κ B(m)] ulps moving
+   that tail by [B(m) m ε], since [κ x ∂ₓI = m]. [x] only draws [p]: [|back -
+   x|] has no such bound, since [p] holds [x] only to its own rounding, and
+   where an ulp of [p] is most of [m], a tail going as [x^a] carries [x] to [(1
+   + δ)^(1/a) x], which a slope at [x] understates by any factor. On the plateau
+   [back] may be anywhere in [[0, 1]]. *)
+let beta_inverted a b x p back =
   let open Nx in
   let n = numel back in
   let doubled v = Array.append (values v) (values v) in
@@ -1346,17 +1250,14 @@ let beta_inverted ~upper a b x p back =
       let p = p.(i) in
       if p >= 0x1p-1022 && p < 1. && x >= 0x1p-1022 then begin
         let m = Float.min p (1. -. p) in
-        let tail = if upper = (p <= 0.5) then hi else lo in
+        let tail = if p <= 0.5 then lo else hi in
         let t1 = tail.(i) and t2 = tail.(n + i) in
         let t_lo = Float.min t1 t2 and t_hi = Float.max t1 t2 in
         let own = log_ulps 32 m *. m in
         let slack t = if t = 0. then own else (log_ulps 32 t *. t) +. own in
         let floor = t_lo -. (slack t_lo *. eps) in
         let ceiling = t_hi +. (slack t_hi *. eps) in
-        if
-          (m < floor || m > ceiling)
-          && beta_plateau ~f32:false ~upper av.(i) bv.(i) p
-        then
+        if (m < floor || m > ceiling) && beta_plateau av.(i) bv.(i) p then
           at_most
             ~msg:(Printf.sprintf "element %d, on the plateau, from 1/2" i)
             float_exact ~than:0.5
@@ -1369,19 +1270,17 @@ let beta_inverted ~upper a b x p back =
       end)
     (values x)
 
-(* The incomplete beta functions at [(a, b, x)]: [I], [1 - I], [log I] and [log
-   (1 - I)]. A tail of 1 at [x] inside (0, 1) is a limit reached from below, and
-   its logarithm is [-0.]. *)
+(* The incomplete beta functions at [(a, b, x)]: [I] and [1 - I]. *)
 let beta_table =
-  let row a b x i ic l lc = ([| a; b; x |], (i, ic, l, lc)) in
-  let invalid a b x = row a b x nan nan nan nan in
+  let row a b x i ic = ([| a; b; x |], (i, ic)) in
+  let invalid a b x = row a b x nan nan in
   [
-    row 2. 3. 0. 0. 1. (-.inf) 0.;
-    row 2. 3. 1. 1. 0. 0. (-.inf);
-    row 0. 3. 0.5 1. 0. (-0.) (-.inf);
-    row 2. 0. 0.5 0. 1. (-.inf) (-0.);
-    row inf 3. 0.5 0. 1. (-.inf) (-0.);
-    row 2. inf 0.5 1. 0. (-0.) (-.inf);
+    row 2. 3. 0. 0. 1.;
+    row 2. 3. 1. 1. 0.;
+    row 0. 3. 0.5 1. 0.;
+    row 2. 0. 0.5 0. 1.;
+    row inf 3. 0.5 0. 1.;
+    row 2. inf 0.5 1. 0.;
     invalid 0. 0. 0.5;
     invalid inf inf 0.5;
     invalid 0. 3. 0.;
@@ -1415,7 +1314,7 @@ let betainc =
     [
       golden_cases ~bound "betainc" f;
       beta_narrow ~bound f;
-      edge_cases f (beta_tail (fun (i, _, _, _) -> i));
+      edge_cases f (beta_tail fst);
       prop "betainc and betaincc sum to 1"
         (Gen.triple shapes shapes (batch 0. 1.))
         (fun (a, b, x) ->
@@ -1453,7 +1352,7 @@ let betaincc =
     [
       golden_cases ~bound "betaincc" f;
       beta_narrow ~bound f;
-      edge_cases f (beta_tail (fun (_, ic, _, _) -> ic));
+      edge_cases f (beta_tail snd);
       prop "betaincc a b x is betainc b a (1 - x) bit for bit where x >= 1/2"
         (Gen.triple shapes shapes (batch 0.5 1.))
         (fun (a, b, x) ->
@@ -1466,13 +1365,11 @@ let betaincc =
     ]
 
 let betaincinv =
-  let inverse = { c = Nx.betaincinv } in
-  let f = three inverse in
+  let f = three { c = Nx.betaincinv } in
   group "betaincinv"
     [
-      golden_cases
-        ~keep:(beta_off_plateau ~upper:false)
-        ~bound:beta_inverse_bound "betaincinv" f;
+      golden_cases ~keep:beta_off_plateau ~bound:beta_inverse_bound "betaincinv"
+        f;
       cases "within one ulp at every narrow float" ~id:dtype_id narrows
         (narrow3 ~bound:beta_inverse_bound ~kappa:beta_kappa
            ~settings:beta_inverse_settings f);
@@ -1502,7 +1399,7 @@ let betaincinv =
         (Gen.triple inverse_shapes inverse_shapes (batch 0. 1.))
         (fun (a, b, x) ->
           let p = Nx.betainc a b x in
-          beta_inverted ~upper:false a b x p (Nx.betaincinv a b p));
+          beta_inverted a b x p (Nx.betaincinv a b p));
       prop "float32 keeps its bound at large shapes near p = 1/2"
         (Gen.triple large_shapes large_shapes (batch 0.4 0.6))
         (fun (a, b, p) ->
@@ -1556,85 +1453,33 @@ let betaincinv =
           let m = Float.min p (1. -. p) in
           let bound = 6. +. (kappa *. log_ulps 32 m) in
           close 0 ~than:(bound *. eps *. x) (Nx.item [] got) x);
-    ]
-
-let betainccinv =
-  let inverse = { c = Nx.betainccinv } in
-  let f = three inverse in
-  group "betainccinv"
-    [
-      golden_cases
-        ~keep:(beta_off_plateau ~upper:true)
-        ~bound:beta_inverse_bound "betainccinv" f;
-      cases "within one ulp at every narrow float" ~id:dtype_id narrows
-        (narrow3 ~bound:beta_inverse_bound ~kappa:beta_kappa
-           ~settings:beta_inverse_settings f);
-      edge_cases f
-        [
-          ([| 2.; 3.; 1. |], 0.);
-          ([| 2.; 3.; 0. |], 1.);
-          ([| 0.; 3.; 0.5 |], 0.);
-          ([| 2.; inf; 0.5 |], 0.);
-          ([| 2.; 0.; 0.5 |], 1.);
-          ([| inf; 3.; 0.5 |], 1.);
-          ([| 0.; 3.; 0. |], 1.);
-          ([| 2.; 0.; 1. |], 0.);
-          ([| 0.; 0.; 0.5 |], nan);
-          ([| inf; inf; 0.5 |], nan);
-          ([| -1.; 3.; 0.5 |], nan);
-          ([| 2.; 3.; 1.5 |], nan);
-          ([| 2.; 3.; nan |], nan);
-        ];
-      prop "inverts betaincc"
-        (Gen.triple inverse_shapes inverse_shapes (batch 0. 1.))
-        (fun (a, b, x) ->
-          let q = Nx.betaincc a b x in
-          beta_inverted ~upper:true a b x q (Nx.betainccinv a b q));
-      prop "betainccinv a b q is 1 - betaincinv b a q"
-        (Gen.triple inverse_shapes inverse_shapes (batch 0. 1.))
-        (fun (a, b, q) ->
-          (* [1 - x] at [x = betaincinv b a q] has [x]'s error: within its bound
-             in [x]'s ulps, and the subtraction rounds once. *)
-          let x = Nx.betaincinv b a q in
-          let kappa = values (beta_kappa.k [| b; a; q |] x) in
-          elementwise
-            (fun i x q c ->
-              if q >= 0x1p-1022 && q < 1. && x >= 0x1p-1022 && x < 1. then
-                let m = Float.min q (1. -. q) in
-                let l = log_ulps 32 m in
-                let own = 4. +. (kappa.(i) *. l) in
-                let mirror = 4. +. (kappa.(i) *. x /. (1. -. x) *. l) in
-                close i
-                  ~than:(((own *. x) +. (mirror *. c) +. c) *. eps)
-                  c (1. -. x))
-            x q (Nx.betainccinv a b q));
-      test "where one ulp of q is most of its tail" (fun () ->
-          (* [q = 1 - 3 2^-53], whose tail [m] is [3 2^-53], and the exact
-             quantile at it, from mpmath; a [q] one float away moves the
+      test "where one ulp of p is most of its tail" (fun () ->
+          (* [p = 1 - 3 2^-53], whose tail [m] is [3 2^-53], and the exact
+             quantile at it, from mpmath; a [p] one float away moves the
              quantile across the unit interval. *)
           let args =
             Array.map (Nx.scalar Nx.float64)
               [|
-                0.017384192644148398;
                 5.842454388186878e-18;
+                0.017384192644148398;
                 1. -. (3. *. 0x1p-53);
               |]
           in
-          let x = 0x1.807d2f4ecc787p-2 in
-          let got = Nx.betainccinv args.(0) args.(1) args.(2) in
+          let x = 0x1.3fc1685899c3cp-1 in
+          let got = Nx.betaincinv args.(0) args.(1) args.(2) in
           let kappa = Nx.item [] (beta_kappa.k args (Nx.scalar Nx.float64 x)) in
           let bound = 5. +. (kappa *. log_ulps 32 (3. *. 0x1p-53)) in
           close 0 ~than:(bound *. eps *. x) (Nx.item [] got) x);
       test "stays in [0, 1] on a plateau" (fun () ->
-          (* Shapes far below 1, at a [q] of the flat tail, where the last
+          (* Shapes far below 1, at a [p] of the flat tail, where the last
              step's series is read far outside its convergence. *)
           let args =
             Array.map (Nx.scalar Nx.float64)
               [|
-                2.320895026900713e-17; 1.5764313287958e-17; 0x1.30e6a0610437ap-1;
+                1.5764313287958e-17; 2.320895026900713e-17; 0x1.30e6a0610437ap-1;
               |]
           in
-          let got = Nx.item [] (Nx.betainccinv args.(0) args.(1) args.(2)) in
+          let got = Nx.item [] (Nx.betaincinv args.(0) args.(1) args.(2)) in
           at_least float_exact ~than:0. got;
           at_most float_exact ~than:1. got);
     ]
@@ -1730,40 +1575,6 @@ let logit_betaincinv =
           ([| 2.; nan; 0. |], nan);
           ([| 2.; 3.; nan |], nan);
         ];
-    ]
-
-let log_betainc =
-  let f = three { c = Nx.log_betainc } in
-  let bound = everywhere (Near_zeros (32, 32)) in
-  group "log_betainc"
-    [
-      golden_cases ~bound "log_betainc" f;
-      beta_narrow ~bound f;
-      edge_cases f (beta_tail (fun (_, _, l, _) -> l));
-      prop "exp log_betainc is betainc"
-        (Gen.triple shapes shapes (batch 0. 1.))
-        (fun (a, b, x) ->
-          (* [log I] within 32 ulps, or 32 eps where below 1, moves [exp] by
-             that much relatively; [exp] rounds once. *)
-          let l = Nx.log_betainc a b x in
-          let i = values (Nx.betainc a b x) and e = values (Nx.exp l) in
-          Array.iteri
-            (fun k l ->
-              let moved = ((32. *. Float.max 1. (Float.abs l)) +. 1.) *. 1.01 in
-              close k
-                ~than:(in_ulps (log_ulps 32 i.(k)) i.(k) +. in_ulps moved e.(k))
-                i.(k) e.(k))
-            (values l));
-    ]
-
-let log_betaincc =
-  let f = three { c = Nx.log_betaincc } in
-  let bound = everywhere (Near_zeros (32, 32)) in
-  group "log_betaincc"
-    [
-      golden_cases ~bound "log_betaincc" f;
-      beta_narrow ~bound f;
-      edge_cases f (beta_tail (fun (_, _, _, lc) -> lc));
     ]
 
 (* Modified Bessel *)
@@ -1911,18 +1722,12 @@ let () =
          lbeta;
          gammainc;
          gammaincc;
-         log_gammainc;
-         log_gammaincc;
          logit_gammainc;
          logit_gammaincinv;
          gammaincinv;
-         gammainccinv;
          betainc;
          betaincc;
          betaincinv;
-         betainccinv;
-         log_betainc;
-         log_betaincc;
          logit_betainc;
          logit_betaincinv;
          i0e;

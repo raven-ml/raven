@@ -3384,24 +3384,6 @@ let gammaincc_fn =
 
 let gammaincc a x = float_map gammaincc_fn [ a; x ]
 
-let log_gammainc_fn =
-  {
-    by = "Nx.log_gammainc";
-    f = (fun _ i -> Special.log_gammainc i.(0) i.(1));
-    programs = slots ();
-  }
-
-let log_gammainc a x = float_map log_gammainc_fn [ a; x ]
-
-let log_gammaincc_fn =
-  {
-    by = "Nx.log_gammaincc";
-    f = (fun _ i -> Special.log_gammaincc i.(0) i.(1));
-    programs = slots ();
-  }
-
-let log_gammaincc a x = float_map log_gammaincc_fn [ a; x ]
-
 let logit_gammainc_fn =
   {
     by = "Nx.logit_gammainc";
@@ -3428,15 +3410,6 @@ let gammaincinv_fn =
   }
 
 let gammaincinv a p = float_map gammaincinv_fn [ a; p ]
-
-let gammainccinv_fn =
-  {
-    by = "Nx.gammainccinv";
-    f = (fun _ i -> Special.gammainccinv i.(0) i.(1));
-    programs = slots ();
-  }
-
-let gammainccinv a q = float_map gammainccinv_fn [ a; q ]
 
 let betainc_fn =
   {
@@ -3482,33 +3455,6 @@ let betaincinv_fn =
   }
 
 let betaincinv a b p = float_map betaincinv_fn [ a; b; p ]
-
-let betainccinv_fn =
-  {
-    by = "Nx.betainccinv";
-    f = (fun _ i -> Special.betainccinv i.(0) i.(1) i.(2));
-    programs = slots ();
-  }
-
-let betainccinv a b q = float_map betainccinv_fn [ a; b; q ]
-
-let log_betainc_fn =
-  {
-    by = "Nx.log_betainc";
-    f = (fun _ i -> Special.log_betainc i.(0) i.(1) i.(2));
-    programs = slots ();
-  }
-
-let log_betainc a b x = float_map log_betainc_fn [ a; b; x ]
-
-let log_betaincc_fn =
-  {
-    by = "Nx.log_betaincc";
-    f = (fun _ i -> Special.log_betaincc i.(0) i.(1) i.(2));
-    programs = slots ();
-  }
-
-let log_betaincc a b x = float_map log_betaincc_fn [ a; b; x ]
 
 let i0e_fn =
   { by = "Nx.i0e"; f = (fun _ i -> Special.i0e i.(0)); programs = slots () }

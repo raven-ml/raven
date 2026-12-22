@@ -9,17 +9,19 @@
 open Windtrap
 open Special
 
+let held partials c = partials3 partials c (grads3 (List.map fst partials) c)
+
 (* The log odds' partials: in [z], 256 ulps; in [a] and [b], as [I]'s own. *)
 let beta_odds_derivatives =
   group "beta log odds derivatives"
-    (partials3
+    (held
        [
          ("logit_betainc_a", in_a);
          ("logit_betainc_b", in_a);
          ("logit_betainc_z", everywhere (Ulps 256));
        ]
        { c = Nx.logit_betainc }
-    @ partials3
+    @ held
         [
           ("logit_betaincinv_a", in_shape);
           ("logit_betaincinv_b", in_shape);
@@ -27,7 +29,7 @@ let beta_odds_derivatives =
         ]
         { c = Nx.logit_betaincinv })
 
-(* The beta's quantiles' partials: in [p], [64 (1 + |log (x ∂ₓI)|) + 16κ (64 (1
+(* The beta's quantile's partials: in [p], [64 (1 + |log (x ∂ₓI)|) + 16κ (64 (1
    + |log m|) + 4)] ulps, [m] the smaller tail and [x ∂ₓI = m / κ] at the
    quantile, whose logarithm the derivative exponentiates; in [a] and [b],
    [2^-40 (1 + |log m|)] relative at float64 and [2^-16 (1 + |log m|)] at
@@ -40,21 +42,21 @@ let beta_inverse_derivatives =
       { k = 64; m; forward = 16 * int_of_float (log_ulps 32 m) }
   in
   let in_shape = everywhere (Relative_scaled (0x1p-40, 0x1p-16)) in
-  let inverse name =
-    partials3
-      [ (name ^ "_a", in_shape); (name ^ "_b", in_shape); (name ^ "_p", in_p) ]
-  in
   group "incomplete beta inverse derivatives"
-    (inverse "betaincinv" { c = Nx.betaincinv }
-    @ inverse "betainccinv" { c = Nx.betainccinv })
+    (held
+       [
+         ("betaincinv_a", in_shape);
+         ("betaincinv_b", in_shape);
+         ("betaincinv_p", in_p);
+       ]
+       { c = Nx.betaincinv })
 
-(* The beta's quantile's second derivative in [p] is [-I''(x) / I'(x)^3 =
-   -((a - 1) / x - (b - 1) / (1 - x)) / f(x)^2], [f] the density, and in [q]
-   the same. rune.mli holds it to within about [√ε] of its terms'
-   magnitudes, [|a - 1| / x] and [|b - 1| / (1 - x)] over [f(x)^2] and the
-   loss it states, [1 / x] and [1 / (1 - x)] over [f(x)^2], which [p]
-   entering through [log m] cancels: here within [√ε] of them at float64,
-   eagerly. *)
+(* The beta's quantile's second derivative in [p] is [-I''(x) / I'(x)^3 = -((a -
+   1) / x - (b - 1) / (1 - x)) / f(x)^2], [f] the density. rune.mli holds it to
+   within about [√ε] of its terms' magnitudes, [|a - 1| / x] and [|b - 1| / (1 -
+   x)] over [f(x)^2] and the loss it states, [1 / x] and [1 / (1 - x)] over
+   [f(x)^2], which [p] entering through [log m] cancels: here within [√ε] of
+   them at float64, eagerly. *)
 let beta_inverse_second =
   Windtrap.cases "the beta's quantile's second derivative is -I''/I'^3"
     ~id:(fun (a, b, p) -> Printf.sprintf "(%g, %g, %g)" a b p)
@@ -63,34 +65,25 @@ let beta_inverse_second =
       (30., 10., 0.7); (2.5, 4., 0.01); (0.3, 20., 0.9);
     ]
     (fun (a, b, p) ->
-      List.iter
-        (fun inverse ->
-          let s v = Nx.scalar Nx.float64 v in
-          let d2 =
-            Rune.grad'
-              (fun p -> Rune.grad' (fun p -> inverse (s a) (s b) p) p)
-              (s p)
-          in
-          let x = Nx.item [] (inverse (s a) (s b) (s p)) in
-          let lf =
-            ((a -. 1.) *. Stdlib.log x)
-            +. ((b -. 1.) *. Stdlib.log1p (-.x))
-            -. Nx.item [] (Nx.lbeta (s a) (s b))
-          in
-          let f2 = Float.exp (2. *. lf) in
-          let t1 = (a -. 1.) /. x and t2 = (b -. 1.) /. (1. -. x) in
-          let exact = -.(t1 -. t2) /. f2 in
-          let scale =
-            (Float.abs t1 +. Float.abs t2 +. (1. /. x) +. (1. /. (1. -. x))) /. f2
-          in
-          let tolerance = Float.sqrt epsilon_float in
-          at_most float_exact
-            ~than:(tolerance *. Float.max scale (Float.abs exact))
-            (Float.abs (Nx.item [] d2 -. exact)))
-        [
-          Nx.betaincinv;
-          (fun a b p -> Nx.betainccinv a b (Nx.rsub_s 1. p));
-        ])
+      let s v = Nx.scalar Nx.float64 v in
+      let quantile p = Nx.betaincinv (s a) (s b) p in
+      let d2 = Rune.grad' (Rune.grad' quantile) (s p) in
+      let x = Nx.item [] (quantile (s p)) in
+      let lf =
+        ((a -. 1.) *. Stdlib.log x)
+        +. ((b -. 1.) *. Stdlib.log1p (-.x))
+        -. Nx.item [] (Nx.lbeta (s a) (s b))
+      in
+      let f2 = Float.exp (2. *. lf) in
+      let t1 = (a -. 1.) /. x and t2 = (b -. 1.) /. (1. -. x) in
+      let exact = -.(t1 -. t2) /. f2 in
+      let scale =
+        (Float.abs t1 +. Float.abs t2 +. (1. /. x) +. (1. /. (1. -. x))) /. f2
+      in
+      let tolerance = Float.sqrt epsilon_float in
+      at_most float_exact
+        ~than:(tolerance *. Float.max scale (Float.abs exact))
+        (Float.abs (Nx.item [] d2 -. exact)))
 
 (* The compiled quantile runs the eager one's expression, and keeps nx.mli's
    bound at float32 at large shapes next to [p = 1/2], where rounding in the

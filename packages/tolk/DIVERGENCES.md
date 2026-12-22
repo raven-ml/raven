@@ -3584,7 +3584,7 @@ driver signals its own (D146).
   gradients of several arguments share one chain, and the real and imaginary
   parts of each step of `Nx.fft`, stages of their own, one product: kept apart
   they took rune's `Jit/fft-4096` 131 us against 76 us on mochi. Without the
-  grouping, rune's `compile/special/betainccinv-grad-f32` row ran 593 kernels in
+  grouping, rune's `compile/special/betaincinv-grad-f32` row ran 593 kernels in
   place of one, with a first call of 29.7 s against 6.1 s on fudge. Through
   views, (b): rune's fully sharded training (RFC 0005's memory bound), where
   grouped slices were all live at once. The check costs kernel graphs up to 2%
@@ -3611,7 +3611,7 @@ driver signals its own (D146).
   kernel` among them); its recorded `read_around_assign_kernels` and
   `crossed_pairs_kernels`, and the Postrange suite's `where_max_multioutput`,
   `padto_where_multioutput` and `axes` cases. On rune: the
-  `compile/special/betainccinv-grad-f32` bench row, and `rune jit › fully
+  `compile/special/betaincinv-grad-f32` bench row, and `rune jit › fully
   sharded` for the views . For reductions, the Rangeify suite:
   `get_kernel_graph › reductions that share a domain` (every test), and its law
   over generated programs, whose `sum k + max k` and `x - sum k` steps cover
@@ -4841,7 +4841,7 @@ its float bound`, hold.
   meets the defect, and fudge has no Clang 20). The loop vectorizer:
   `Tolk.Compiler_cpu › the loop vectorizer › packs a loop over a count it takes
   iff its source is at most 400000 bytes long:` (rows 400000 and 400001 among
-  them); rune's compile bench `special/betainccinv-grad-f32` (914 KB), whose
+  them); rune's compile bench `special/betaincinv-grad-f32` (914 KB), whose
   first call takes 3.88 s on fudge against 6.57 s with the loop vectorizer. The interleaved load combine:
   `Tolk.Compiler_cpu › arm64 › the compiler proper receives -mllvm
   -disable-interleaved-load-combine iff the machine is arm64:`, which reads the

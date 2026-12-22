@@ -46,49 +46,6 @@ let derivative2 name ~bound (d : b) =
     ]
 
 let d { u } = { u = (fun x -> Rune.grad' (fun x -> Nx.sum (u x)) x) }
-
-(* The gradients of the incomplete beta [value] and of its logarithm [log],
-   compiled as one program and read by name as [joint] reads them: nx computes
-   both from one tail, which the two share. The partials are [value]'s, named
-   [value_name ^ "_a"], [value_name ^ "_b"] and [value_name ^ "_x"], then
-   [log]'s, named likewise. *)
-let tail_grads ?edge (value_name, { c = value }) (log_name, { c = log }) =
-  let g v =
-    let s = Nx.Ptree.(pair (pair tensor tensor) tensor) in
-    let grad c = Rune.grad s (fun ((a, b), x) -> Nx.sum (c a b x)) in
-    let ((ga, gb), gx), ((la, lb), lx) =
-      Rune.jit
-        Nx.Ptree.(s @-> returns (pair s s))
-        (fun p -> (grad value p, grad log p))
-        ((v.(0), v.(1)), v.(2))
-    in
-    [| ga; gb; gx; la; lb; lx |]
-  in
-  let names name = [ name ^ "_a"; name ^ "_b"; name ^ "_x" ] in
-  joint ?edge (names value_name @ names log_name) { g }
-
-(* [c]'s partials, as [compiled] reads them: in [x] within [in_x], in [a] and
-   [b] within [in_ab]. *)
-let partials3 name ~in_x ~in_ab { c } compiled =
-  let eager i =
-    let d a b x =
-      match i with
-      | 0 -> Rune.grad' (fun a -> Nx.sum (c a b x)) a
-      | 1 -> Rune.grad' (fun b -> Nx.sum (c a b x)) b
-      | _ -> Rune.grad' (fun x -> Nx.sum (c a b x)) x
-    in
-    { f = (fun v -> d v.(0) v.(1) v.(2)) }
-  in
-  let one suffix ~bound i =
-    let name = name ^ suffix in
-    partial name ~bound ~eager:(eager i) (compiled.golden name)
-  in
-  [
-    one "_x" ~bound:(everywhere in_x) 2;
-    one "_a" ~bound:in_ab 0;
-    one "_b" ~bound:in_ab 1;
-  ]
-
 let second = Relative (0x1p-40, 0x1p-16)
 
 (* [digamma]'s derivative, [1/x^2] to leading order, overflows to [+inf] as [x]
@@ -170,14 +127,14 @@ let edge_xs = [| 0.1; 0.5; 0.9 |]
 let on_edge a b = Array.map (fun x -> [| a; b; x |]) edge_xs
 
 let lower_grads =
-  tail_grads ~edge:(on_edge 1. 0.)
-    ("betainc", { c = Nx.betainc })
-    ("log_betainc", { c = Nx.log_betainc })
+  grads3 ~edge:(on_edge 1. 0.)
+    [ "betainc_a"; "betainc_b"; "betainc_x" ]
+    { c = Nx.betainc }
 
 let upper_grads =
-  tail_grads ~edge:(on_edge 0. 1.)
-    ("betaincc", { c = Nx.betaincc })
-    ("log_betaincc", { c = Nx.log_betaincc })
+  grads3 ~edge:(on_edge 0. 1.)
+    [ "betaincc_a"; "betaincc_b"; "betaincc_x" ]
+    { c = Nx.betaincc }
 
 let beta_at_zero =
   let xs = edge_xs in
@@ -212,14 +169,6 @@ let beta_at_zero =
       (fun x -> -.g x)
       (grad (fun a -> Nx.betainc a (c 1.) x))
       (c 0.);
-    check "log_betainc in a"
-      (fun x -> -.g x)
-      (grad (fun a -> Nx.log_betainc a (c 1.) x))
-      (c 0.);
-    check "log_betaincc in x"
-      (fun x -> -1. /. (x *. g x))
-      (grad (fun x -> Nx.log_betaincc (c 0.) (c 1.) x))
-      x;
     check
       ?compiled:(at_edge lower_grads "betainc_b")
       "betainc in b" h
@@ -228,15 +177,7 @@ let beta_at_zero =
     check "betaincc in b"
       (fun x -> -.h x)
       (grad (fun b -> Nx.betaincc (c 1.) b x))
-      (c 0.);
-    check "log_betaincc in b"
-      (fun x -> -.h x)
-      (grad (fun b -> Nx.log_betaincc (c 1.) b x))
-      (c 0.);
-    check "log_betainc in x"
-      (fun x -> 1. /. ((1. -. x) *. h x))
-      (grad (fun x -> Nx.log_betainc (c 1.) (c 0.) x))
-      x
+      (c 0.)
   in
   test "the incomplete beta's derivatives at a = 0 and b = 0 are its slopes"
     (fun () ->
@@ -253,21 +194,16 @@ let derivatives =
       beta_at_zero;
       derivative "i0e" ~bound:(everywhere (Ulps 128)) (d { u = Nx.i0e });
       group "incomplete beta"
-        (List.concat_map
-           (fun (name, in_x, c, compiled) ->
-             partials3 name ~in_x ~in_ab:in_a c compiled)
-           [
-             ("betainc", Inverse (64, 1024), { c = Nx.betainc }, lower_grads);
-             ("betaincc", Inverse (64, 1024), { c = Nx.betaincc }, upper_grads);
-             ( "log_betainc",
-               Near_zeros (512, 512),
-               { c = Nx.log_betainc },
-               lower_grads );
-             ( "log_betaincc",
-               Near_zeros (512, 512),
-               { c = Nx.log_betaincc },
-               upper_grads );
-           ]);
+        (let partials name =
+           partials3
+             [
+               (name ^ "_a", in_a);
+               (name ^ "_b", in_a);
+               (name ^ "_x", everywhere (Inverse (64, 1024)));
+             ]
+         in
+         partials "betainc" { c = Nx.betainc } lower_grads
+         @ partials "betaincc" { c = Nx.betaincc } upper_grads);
       derivative "i1e"
         ~bound:(fun args ->
           let x = Float.abs args.(0) in

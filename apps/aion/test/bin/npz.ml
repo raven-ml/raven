@@ -72,7 +72,7 @@ let close got want =
    that of the gamma distribution of shape [df / 2]. *)
 let chi2_upper alpha df =
   let shape = Nx.scalar Nx.float64 (Float.of_int df /. 2.) in
-  2. *. Nx.item [] (Nx.gammainccinv shape (Nx.scalar Nx.float64 alpha))
+  2. *. Nx.item [] (Nx.gammaincinv shape (Nx.scalar Nx.float64 (1. -. alpha)))
 
 (* Pearson's statistic of [draws] against the probabilities [p] and its degrees
    of freedom, the classes pooled in order into bins of expected count at least

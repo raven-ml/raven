@@ -317,11 +317,11 @@ let betainc_chain () =
   in
   compile chain (f32 4 0. 1.)
 
-(* The gradient of a sum of 1021 float32 complemented beta quantiles in their
-   shapes and probabilities, as rune's special-function suite compiles it: one
-   scalar loop kernel of 0.9 MB of C, past the length from which Clang compiles
-   without its loop vectorizer, whose time grows faster than the loop. *)
-let betainccinv_grad () =
+(* The gradient of a sum of 1021 float32 beta quantiles in their shapes and
+   probabilities, as rune's special-function suite compiles it: one scalar loop
+   kernel of 0.9 MB of C, past the length from which Clang compiles without its
+   loop vectorizer, whose time grows faster than the loop. *)
+let betaincinv_grad_f32 () =
   let f32 n lo hi =
     Nx.place Nx.Host.on
       (Nx.add_s (Nx.mul_s (Nx.Rng.uniform Nx.float32 [| n |]) (hi -. lo)) lo)
@@ -333,7 +333,7 @@ let betainccinv_grad () =
     (Sys.opaque_identity
        (Rune.jit
           Nx.Ptree.(s @-> returns s)
-          (Rune.grad s (fun ((a, b), p) -> Nx.sum (Nx.betainccinv a b p)))
+          (Rune.grad s (fun ((a, b), p) -> Nx.sum (Nx.betaincinv a b p)))
           ((a, b), p)))
 
 (* The gradient of the float64 beta quantile of 4 values in its shapes and
@@ -690,7 +690,7 @@ let cases =
     ("shaped-4k-3-lanes", `Cold, shaped_padded);
     ("lanes/held-fp8-36", `Cold, held_lanes_fp8);
     ("special/betainc-chain-f32", `Cold, betainc_chain);
-    ("special/betainccinv-grad-f32", `Cold, betainccinv_grad);
+    ("special/betaincinv-grad-f32", `Cold, betaincinv_grad_f32);
     ("special/betaincinv-grad-f64", `Cold, betaincinv_grad);
     ("special/betaincinv-constant", `Cold, betaincinv_constant);
     ("wide/sum-1e6", `Cold, wide_sum);

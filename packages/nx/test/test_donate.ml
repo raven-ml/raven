@@ -2611,12 +2611,6 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
           show (Nx.gammainc (d 0 (positive [| 4 |])) (d 1 (positive [| 4 |]))));
       c "gammaincc" 2 (fun d ->
           show (Nx.gammaincc (d 0 (positive [| 4 |])) (d 1 (positive [| 4 |]))));
-      c "log_gammainc" 2 (fun d ->
-          show
-            (Nx.log_gammainc (d 0 (positive [| 4 |])) (d 1 (positive [| 4 |]))));
-      c "log_gammaincc" 2 (fun d ->
-          show
-            (Nx.log_gammaincc (d 0 (positive [| 4 |])) (d 1 (positive [| 4 |]))));
       c "gammaincinv" 2 (fun d ->
           show (Nx.gammaincinv (d 0 (positive [| 4 |])) (d 1 (unit [| 4 |]))));
       c "logit_gammainc" 2 (fun d ->
@@ -2626,8 +2620,6 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
                (d 1 (positive [| 4 |]))));
       c "logit_gammaincinv" 2 (fun d ->
           show (Nx.logit_gammaincinv (d 0 (positive [| 4 |])) (d 1 (x [| 4 |]))));
-      c "gammainccinv" 2 (fun d ->
-          show (Nx.gammainccinv (d 0 (positive [| 4 |])) (d 1 (unit [| 4 |]))));
       c "betainc" 3 (fun d ->
           show
             (Nx.betainc
@@ -2637,18 +2629,6 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
       c "betaincc" 3 (fun d ->
           show
             (Nx.betaincc
-               (d 0 (positive [| 4 |]))
-               (d 1 (positive [| 4 |]))
-               (d 2 (unit [| 4 |]))));
-      c "log_betainc" 3 (fun d ->
-          show
-            (Nx.log_betainc
-               (d 0 (positive [| 4 |]))
-               (d 1 (positive [| 4 |]))
-               (d 2 (unit [| 4 |]))));
-      c "log_betaincc" 3 (fun d ->
-          show
-            (Nx.log_betaincc
                (d 0 (positive [| 4 |]))
                (d 1 (positive [| 4 |]))
                (d 2 (unit [| 4 |]))));
@@ -2670,12 +2650,6 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
                (d 0 (positive [| 4 |]))
                (d 1 (positive [| 4 |]))
                (d 2 (x [| 4 |]))));
-      c "betainccinv" 3 (fun d ->
-          show
-            (Nx.betainccinv
-               (d 0 (positive [| 4 |]))
-               (d 1 (positive [| 4 |]))
-               (d 2 (unit [| 4 |]))));
       c "i0e" 1 (fun d -> show (Nx.i0e (d 0 (x [| 4 |]))));
       c "i1e" 1 (fun d -> show (Nx.i1e (d 0 (x [| 4 |]))));
       c "floor" 1 (fun d -> show (Nx.floor (d 0 (x [| 4 |]))));

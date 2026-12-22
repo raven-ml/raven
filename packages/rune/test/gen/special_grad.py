@@ -10,13 +10,11 @@ Writes `packages/rune/test/golden/special_grad/<fn>.golden`: at the points of
 nx's goldens (packages/nx/test/gen/special.py) where the function and its
 derivative are finite, the derivative in each argument, correctly rounded at
 float32 and float64, in nx's golden format. `lgamma_2`, `lbeta_aa`,
-`lbeta_bb`, `lbeta_ab`, `gammaincinv_pp` and `gammainccinv_qq` hold second
-derivatives; an incomplete gamma's or
-beta's `<fn>_a`, `<fn>_b`, `<fn>_x` and `<fn>_p` its derivative in each
-argument. A row whose
-bound is scaled holds the scale: a reflection's terms, 1 + |log f| or an
-inverse's condition number. With --check nothing is
-written, and the run fails if a golden would change.
+`lbeta_bb`, `lbeta_ab` and `gammaincinv_pp` hold second derivatives; a
+function's of several arguments, `<fn>_<arg>` its derivative in each. A row
+whose bound is scaled holds the scale: a reflection's terms, 1 + |log f| or an
+inverse's condition number. With --check nothing is written, and the run fails
+if a golden would change.
 
 The goldens and `special_grad.skip`, the points computed and left out, are
 the cache: a run reuses what they hold for each derivative, dtype and
@@ -221,31 +219,28 @@ def igamma_log_density(a, x):
     return a * mpmath.log(x) - x - mpmath.loggamma(a) - mpmath.log(x)
 
 
-def igamma_d(tail, log, wrt):
+def igamma_d(tail, wrt):
     def d(a, x):
         if a == 0:
-            # P = 1 - a E1(x) + O(a^2) for x > 0: in a, -E1(x) for P and its
-            # logarithm, E1(x) for Q; in x, 0.
+            # P = 1 - a E1(x) + O(a^2) for x > 0: in a, -E1(x) for P and E1(x)
+            # for Q; in x, 0.
             if wrt == 1:
                 return mpf(0)
             return mpmath.e1(x) if tail == 1 else -mpmath.e1(x)
         if x == 0:
-            if log or wrt == 0:
+            if wrt == 0:
                 return mpf(0)
             slope = mpf(0) if a > 1 else mpf(1) if a == 1 else mpmath.inf
             return slope if tail == 0 else -slope
         sign = 1 if tail == 0 else -1
         if wrt == 1:
-            # The density's and the tail's logarithms cancel where x is large:
-            # guard bits for their size.
+            # The density's logarithm cancels where x is large: guard bits for
+            # its terms' size.
             size = abs(a * mpmath.log(x)) + x + abs(mpmath.loggamma(a)) + 1
             with mp.workprec(mp.prec + int(mpmath.log(size, 2)) + 20):
-                lt = oracle.igamma(a, x)[tail]
-                ld = igamma_log_density(a, x)
-                return sign * mpmath.exp(ld - lt) if log else sign * mpmath.exp(ld)
+                return sign * mpmath.exp(igamma_log_density(a, x))
         lt = oracle.igamma(a, x)[tail]
-        dl = in_a(lambda s: oracle.igamma(s, x)[tail], a, abs(lt))
-        return dl if log else dl * mpmath.exp(lt)
+        return in_a(lambda s: oracle.igamma(s, x)[tail], a, abs(lt)) * mpmath.exp(lt)
     return d
 
 
@@ -258,43 +253,38 @@ def igamma_log_scale(fmt, value, a, x):
         return oracle.scale(1 + max(abs(t) for t in oracle.igamma(a, x)))
 
 
-def igamma_quantile_d(upper, wrt):
+def igamma_quantile_d(wrt):
     def d(a, p):
         if a == 0:
             # x = 0 for p < 1 at a = 0, and near it x is about (p Gamma(a +
             # 1))^(1/a), flat to every order in both arguments.
             return mpf(0)
-        x = oracle.igamma_quantile(a, p, upper)
+        x = oracle.igamma_quantile(a, p, False)
         ld = igamma_log_density(a, x)
         if wrt == 1:
-            return (-1 if upper else 1) * mpmath.exp(-ld)
+            return mpmath.exp(-ld)
         dlp = in_a(lambda s: oracle.igamma(s, x)[0], a)
         lp = oracle.igamma(a, x)[0]
         return -dlp * mpmath.exp(lp - ld)
     return d
 
 
-def igamma_quantile_d2(upper):
-    """The second derivative of the gamma's quantile x in p, or in q for the
-    upper tail: -f'(x) / f(x)^3 = -((a - 1) / x - 1) / f(x)^2, f the
-    density."""
-    def d(a, p):
-        x = oracle.igamma_quantile(a, p, upper)
-        return -((a - 1) / x - 1) * mpmath.exp(-2 * igamma_log_density(a, x))
-    return d
+def igamma_quantile_d2(a, p):
+    """The second derivative of the gamma's quantile x in p: -f'(x) / f(x)^3 =
+    -((a - 1) / x - 1) / f(x)^2, f the density."""
+    x = oracle.igamma_quantile(a, p, False)
+    return -((a - 1) / x - 1) * mpmath.exp(-2 * igamma_log_density(a, x))
 
 
-def igamma_quantile_d2_scale(upper):
+def igamma_quantile_d2_scale(fmt, value, a, p):
     """The second derivative's terms over its magnitude, (|a - 1| / x + 1 +
     1 / x) / |(a - 1) / x - 1|, which a relative bound on the terms reads:
     1 / x is the term the derivative in the tail's logarithm cancels, as at
     a = 1, where the value is 1 / f(x)^2 and x the size of the tail."""
-    def extra(fmt, value, a, p):
-        with mp.workprec(fmt.p + 40):
-            x = oracle.igamma_quantile(mpf(a), mpf(p), upper)
-            t = (mpf(a) - 1) / x
-            return oracle.scale((abs(t) + 1 + 1 / x) / abs(t - 1))
-    return extra
+    with mp.workprec(fmt.p + 40):
+        x = oracle.igamma_quantile(mpf(a), mpf(p), False)
+        t = (mpf(a) - 1) / x
+        return oracle.scale((abs(t) + 1 + 1 / x) / abs(t - 1))
 
 
 def quantile_points_2(fmt):
@@ -310,18 +300,18 @@ def quantile_points_2(fmt):
 # smaller tail: the linear functions' derivatives are held where it is
 # normal, and at the domain's end x = 0, an inverse's where its result is.
 
-def beta_quantile_d(upper, wrt):
+def beta_quantile_d(wrt):
     """The derivative of the beta's quantile x in a (wrt 0), b (1) or p (2):
-    1 / I'(x) in p, negated for the upper tail, and -dI/da / I'(x) at fixed x
-    in a shape, the smaller tail's logarithm differentiated."""
+    1 / I'(x) in p, and -dI/da / I'(x) at fixed x in a shape, the smaller tail's
+    logarithm differentiated."""
     def d(a, b, p):
         a, b = mpf(a), mpf(b)
-        z = oracle.beta_quantile_logit(a, b, p, upper)
+        z = oracle.beta_quantile_logit(a, b, p, False)
         lx, ly = -mpmath.log1p(mpmath.exp(-z)), -mpmath.log1p(mpmath.exp(z))
         lB = mpmath.loggamma(a) + mpmath.loggamma(b) - mpmath.loggamma(a + b)
         ld = (a - 1) * lx + (b - 1) * ly - lB
         if wrt == 2:
-            return (-1 if upper else 1) * mpmath.exp(-ld)
+            return mpmath.exp(-ld)
         lp, lq = oracle.beta_logit(a, b, z)
         k = 0 if lp <= lq else 1
         tail = lambda s: (oracle.beta_logit(s, b, z) if wrt == 0 else oracle.beta_logit(a, s, z))[k]
@@ -338,29 +328,27 @@ def beta_quantile_scale(fmt, value, a, b, p):
     return oracle.scale(1 + abs(mpmath.log(min(mpf(p), 1 - mpf(p)))))
 
 
-def beta_on_plateau(fmt, a, b, p, upper):
+def beta_on_plateau(fmt, a, b, p):
     """nx.mli's carve-out: where the bound at x = 1/2, kappa_h (64 (1 + |log
     m|) + 4) eps with kappa_h = m / (f(1/2) / 2), reaches 1 and p is within
     64 (1 + |log m|) + 4 ulps of m of the tail at 1/2, where nx's quantile
     may be anywhere between the tail's masses near 0 and 1."""
     a, b, p = mpf(a), mpf(b), mpf(p)
     m = min(p, 1 - p)
-    half = nx.betainc_exact(a, b, mpf(1) / 2, upper)
+    half = nx.betainc_exact(a, b, mpf(1) / 2, False)
     lB = mpmath.loggamma(a) + mpmath.loggamma(b) - mpmath.loggamma(a + b)
     kappa = m / (mpmath.exp(-(a + b - 2) * mpmath.log(2) - lB) / 2)
     bound = (64 * (1 + abs(mpmath.log(m))) + 4) * fmt.eps
     return kappa * bound >= 1 and abs(p - half) <= bound * m
 
 
-def beta_quantile_points(f, upper):
+def beta_quantile_points(fmt):
     """Every third of nx's quantile points inside the domain of the bound,
     with p inside (0, 1), off the plateau."""
-    def points(fmt):
-        pts = [p for p in f.points(fmt)
-               if all(math.isfinite(v) for v in p) and 0 < p[0] <= 2.0 ** 20 and 0 < p[1] <= 2.0 ** 20
-               and 0 < p[2] < 1 and not beta_on_plateau(fmt, *p, upper)]
-        return pts[::3]
-    return points
+    pts = [p for p in nx.beta_quantile_points(fmt)
+           if all(math.isfinite(v) for v in p) and 0 < p[0] <= 2.0 ** 20 and 0 < p[1] <= 2.0 ** 20
+           and 0 < p[2] < 1 and not beta_on_plateau(fmt, *p)]
+    return pts[::3]
 
 
 def beta_result_normal(f):
@@ -417,52 +405,25 @@ def beta_end_slope(a, b, x):
     return mpf(0) if p > 1 else mpf(q) if p == 1 else mpmath.inf
 
 
-def beta_d(upper, log, wrt):
-    """The derivative of I_x(a, b), or of its complement, or of either's
-    logarithm, in a (wrt 0), b (1) or x (2). At an end of x it is 0 in a and b,
-    and in x the one-sided limit."""
+def beta_d(upper, wrt):
+    """The derivative of I_x(a, b), or of its complement, in a (wrt 0), b (1)
+    or x (2). At an end of x it is 0 in a and b, and in x the one-sided limit."""
     def d(a, b, x):
         if x in (0.0, 1.0):
             if wrt != 2:
                 return mpf(0)
             slope = beta_end_slope(a, b, x)
-            slope = -slope if upper else slope
-            tail = (x == 1) != upper
-            if not log:
-                return slope
-            return slope if tail else mpmath.inf
+            return -slope if upper else slope
         if wrt == 2:
-            dl = log_betainc_slope_x(upper)(a, b, x)
-        else:
-            dl = log_betainc_slope(upper, wrt)(a, b, x)
-        return dl if log else dl * nx.betainc_exact(a, b, x, upper)
+            density = mpmath.exp((a - 1) * mpmath.log(x) + (b - 1) * mpmath.log1p(-x)
+                                 - (mpmath.loggamma(a) + mpmath.loggamma(b) - mpmath.loggamma(a + b)))
+            return -density if upper else density
+        # The tail's logarithm differentiated, its value exact to the working
+        # precision.
+        tail = lambda a, b: oracle.betainc(a, b, x)[1 if upper else 0]
+        dl = mpmath.diff(lambda t: tail(t, b) if wrt == 0 else tail(a, t), a if wrt == 0 else b)
+        return dl * nx.betainc_exact(a, b, x, upper)
     return d
-
-
-def log_betainc_slope_x(upper):
-    """d/dx log I_x(a, b) = x^(a-1) (1-x)^(b-1) / (B(a, b) I), or its negative
-    over the complement."""
-    def d(a, b, x):
-        density = mpmath.exp((a - 1) * mpmath.log(x) + (b - 1) * mpmath.log1p(-x)
-                             - (mpmath.loggamma(a) + mpmath.loggamma(b) - mpmath.loggamma(a + b)))
-        tail = nx.betainc_exact(a, b, x, upper)
-        return -density / tail if upper else density / tail
-    return d
-
-
-def log_betainc_slope(upper, arg):
-    """d/da or d/db log I_x(a, b), or of its complement, numerically at the
-    working precision, its value exact to it."""
-    def d(a, b, x):
-        f = lambda t: nx.log_betainc_exact(t, b, x, upper) if arg == 0 else nx.log_betainc_exact(a, t, x, upper)
-        return mpmath.diff(f, a if arg == 0 else b)
-    return d
-
-
-def value_normal(f):
-    """Whether f's value at the point is a normal number, or the point an end
-    of x."""
-    return lambda fmt, a, b, x: x in (0.0, 1.0) or abs(f.reference(fmt, a, b, x)) >= fmt.min_normal
 
 
 def tails_normal_beta(fmt, a, b, x):
@@ -602,16 +563,14 @@ DERIVATIVES = [
     Derivative("i0e", F["i0e"], i0e_slope),
     Derivative("i1e", F["i1e"], i1e_slope, points=i1e_points),
 ] + [
-    Derivative(f"{name}_{arg}", F[name], igamma_d(tail, log, wrt), extra=igamma_log_scale,
-               points=thinned(F[name]), normal=None if log else tails_normal)
-    for name, tail, log in [("gammainc", 0, False), ("gammaincc", 1, False),
-                            ("log_gammainc", 0, True), ("log_gammaincc", 1, True)]
+    Derivative(f"{name}_{arg}", F[name], igamma_d(tail, wrt), extra=igamma_log_scale,
+               points=thinned(F[name]), normal=tails_normal)
+    for name, tail in [("gammainc", 0), ("gammaincc", 1)]
     for arg, wrt in [("a", 0), ("x", 1)]
 ] + [
-    Derivative(f"{name}_{arg}", F[name], igamma_quantile_d(upper, wrt),
-               extra=nx.igamma_kappa(upper) if wrt == 1 else None, points=quantile_points(F[name]),
-               normal=result_normal(F[name]))
-    for name, upper in [("gammaincinv", False), ("gammainccinv", True)]
+    Derivative(f"gammaincinv_{arg}", F["gammaincinv"], igamma_quantile_d(wrt),
+               extra=nx.igamma_kappa if wrt == 1 else None, points=quantile_points(F["gammaincinv"]),
+               normal=result_normal(F["gammaincinv"]))
     for arg, wrt in [("a", 0), ("p", 1)]
 ] + [
     Derivative(f"{name}_{arg}", F[name], d(wrt), points=odds_points(F[name], every),
@@ -622,21 +581,18 @@ DERIVATIVES = [
                                   ("logit_betaincinv", logit_beta_quantile_d, 2, None)]
     for wrt, arg in enumerate(F[name].args)
 ] + [
-    Derivative(f"{name}_{arg}{arg}", F[name], igamma_quantile_d2(upper),
-               extra=igamma_quantile_d2_scale(upper), points=quantile_points_2,
-               normal=result_normal(F[name]))
-    for name, upper, arg in [("gammaincinv", False, "p"), ("gammainccinv", True, "q")]
+    Derivative("gammaincinv_pp", F["gammaincinv"], igamma_quantile_d2,
+               extra=igamma_quantile_d2_scale, points=quantile_points_2,
+               normal=result_normal(F["gammaincinv"]))
 ] + [
-    Derivative(f"{name}_{arg}", F[name], beta_quantile_d(upper, wrt),
-               extra=nx.beta_kappa(upper) if wrt == 2 else beta_quantile_scale,
-               points=beta_quantile_points(F[name], upper), normal=beta_result_normal(F[name]))
-    for name, upper in [("betaincinv", False), ("betainccinv", True)]
+    Derivative(f"betaincinv_{arg}", F["betaincinv"], beta_quantile_d(wrt),
+               extra=nx.beta_kappa if wrt == 2 else beta_quantile_scale,
+               points=beta_quantile_points, normal=beta_result_normal(F["betaincinv"]))
     for arg, wrt in [("a", 0), ("b", 1), ("p", 2)]
 ] + [
-    Derivative(f"{name}_{arg}", F[name], beta_d(upper, log, wrt), extra=log_scale,
-               points=beta_points, normal=value_normal(F[name]) if log else tails_normal_beta)
-    for name, upper, log in [("betainc", False, False), ("betaincc", True, False),
-                             ("log_betainc", False, True), ("log_betaincc", True, True)]
+    Derivative(f"{name}_{arg}", F[name], beta_d(upper, wrt), extra=log_scale,
+               points=beta_points, normal=tails_normal_beta)
+    for name, upper in [("betainc", False), ("betaincc", True)]
     for arg, wrt in [("a", 0), ("b", 1), ("x", 2)]
 ]
 
