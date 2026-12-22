@@ -124,10 +124,8 @@ struct ze_work {
   struct ze_match ms;
 
   /* The tables, the sequence buffers and a block's scratch output. */
-  uint8_t *tables;
-  size_t tables_cap;
-  uint8_t *arrays;
-  size_t arrays_cap;
+  uint8_t *mem;
+  size_t mem_cap;
   struct ze_seqs ss;
   uint8_t *out;
 
@@ -178,59 +176,41 @@ static void params_of(struct ze_params *p, int level, bool sized, uint64_t n) {
 
 static size_t align64(size_t n) { return (n + 63) & ~(size_t)63; }
 
-/* The sequence buffers for blocks of up to [bmax] bytes: sequences,
-   literals and a block's scratch output. A sequence covers 3 bytes at
-   least. */
-static size_t seqs_max(size_t bmax) { return bmax / 3 + 1; }
-
-static size_t arrays_bytes(size_t bmax) {
-  size_t ns = seqs_max(bmax);
-  return align64(ns * sizeof(struct ze_seq)) + align64(bmax + ZE_SLACK) +
-         align64(bmax + 3 + 2 * ZE_SLACK);
-}
-
-static bool grow(uint8_t **p, size_t *cap, size_t need) {
-  if (*cap >= need) return true;
-  lz_free(*p);
-  *p = lz_alloc(need + 64);
-  *cap = *p ? need : 0;
-  return *p != NULL;
-}
-
 size_t lz_zstd_enc_held(const struct lz_zstd_enc *st) {
   const struct ze_work *w = st->w;
   if (!w) return 0;
-  size_t n = sizeof *w + w->cap;
-  if (w->tables_cap) n += w->tables_cap + 64;
-  if (w->arrays_cap) n += w->arrays_cap + 64;
-  return n;
+  return sizeof *w + w->cap + w->mem_cap;
 }
 
-/* [prepare w bmax] allocates the tables of [w->p] and the buffers for
-   blocks of up to [bmax] bytes, and starts the entropy and repeat state.
-   The tables are not emptied. */
-static bool prepare(struct ze_work *w, size_t bmax) {
-  size_t tb = ze_match_bytes(&w->p);
-  size_t ns = seqs_max(bmax);
-  if (!grow(&w->tables, &w->tables_cap, tb)) return false;
-  if (!grow(&w->arrays, &w->arrays_cap, arrays_bytes(bmax))) return false;
+/* [fix w level sized n] sets the parameters of a frame, of [n] bytes when
+   [sized], and starts its entropy and repeat state. One allocation holds
+   its tables, not emptied, then the sequences, the literals and the
+   scratch output of a block, each at a multiple of 64 bytes. A sequence
+   covers 3 bytes at least. */
+static bool fix(struct ze_work *w, int level, bool sized, uint64_t n) {
+  params_of(&w->p, level, sized, n);
+  size_t bmax = sized && n < LZ_ZSTD_BLOCK_MAX ? (size_t)n : LZ_ZSTD_BLOCK_MAX;
+  size_t tables = align64(ze_match_bytes(&w->p));
+  size_t seqs = align64((bmax / 3 + 1) * sizeof(struct ze_seq));
+  size_t lits = align64(bmax + ZE_SLACK);
+  size_t need = 63 + tables + seqs + lits + bmax + 3 + ZE_SLACK;
+  if (w->mem_cap < need) {
+    lz_free(w->mem);
+    w->mem = lz_alloc(need);
+    w->mem_cap = w->mem ? need : 0;
+    if (!w->mem) return false;
+  }
 
-  uint8_t *t = (uint8_t *)align64((size_t)w->tables);
+  uint8_t *t = (uint8_t *)align64((size_t)w->mem);
+  size_t h = (size_t)4 << w->p.hlog;
   struct ze_match *ms = &w->ms;
   ms->p = w->p;
   ms->t1 = (uint32_t *)(void *)t;
-  ms->t2 = NULL;
-  ms->tags = NULL;
-  size_t h = (size_t)4 << w->p.hlog;
-  if (w->p.strat == ZE_DFAST) ms->t2 = (uint32_t *)(void *)(t + h);
-  if (w->p.strat >= ZE_GREEDY) ms->tags = t + h;
-
-  uint8_t *a = (uint8_t *)align64((size_t)w->arrays);
-  w->ss.seq = (struct ze_seq *)(void *)a;
-  a += align64(ns * sizeof(struct ze_seq));
-  w->ss.lit = a;
-  a += align64(bmax + ZE_SLACK);
-  w->out = a;
+  ms->t2 = w->p.strat == ZE_DFAST ? (uint32_t *)(void *)(t + h) : NULL;
+  ms->tags = w->p.strat >= ZE_GREEDY ? t + h : NULL;
+  w->ss.seq = (struct ze_seq *)(void *)(t + tables);
+  w->ss.lit = t + tables + seqs;
+  w->out = t + tables + seqs + lits;
 
   /* Section 3.1.1.5: a frame starts with repeat offsets 1, 4 and 8, of
      which the finders read the first two, and no table to repeat. */
@@ -240,6 +220,7 @@ static bool prepare(struct ze_work *w, size_t bmax) {
   w->ent[0].huf.repeat = false;
   for (int k = 0; k < 3; k++) w->ent[0].fse[k].repeat = false;
   w->saved = 0;
+  w->fixed = true;
   return true;
 }
 
@@ -490,17 +471,6 @@ static void begin(struct ze_work *w) {
   lz_xxh64_init(&w->xxh, 0);
 }
 
-/* [fix w level sized n] sets the frame's parameters and readies its
-   tables. */
-static bool fix(struct ze_work *w, int level, bool sized, uint64_t n) {
-  params_of(&w->p, level, sized, n);
-  if (!prepare(w, sized && n <= LZ_ZSTD_BLOCK_MAX ? (size_t)n + 1
-                                                  : LZ_ZSTD_BLOCK_MAX))
-    return false;
-  w->fixed = true;
-  return true;
-}
-
 static void put_checksum(struct sink *o, struct ze_work *w) {
   uint8_t c[4];
   lz_store_le32(c, (uint32_t)lz_xxh64_digest(&w->xxh));
@@ -628,8 +598,7 @@ void lz_zstd_enc_init(struct lz_zstd_enc *st, int level, bool stream) {
 void lz_zstd_enc_free(struct lz_zstd_enc *st) {
   struct ze_work *w = st->w;
   if (!w) return;
-  lz_free(w->tables);
-  lz_free(w->arrays);
+  lz_free(w->mem);
   lz_free(w->buf);
   lz_free(w);
   st->w = NULL;
