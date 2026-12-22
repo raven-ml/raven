@@ -1,7 +1,6 @@
-/* Snappy blocks, whole-buffer only, with lz4.h's conventions. The encoder
-   takes at most 2^32 - 1 bytes, the largest length a preamble states (the
-   caller checks it), allocates its tables with [lz_alloc], and returns
-   LZ_ERROR when that refuses. */
+/* Snappy blocks, which end with their input: [consumed] is [src_len]. The
+   encoder takes at most 2^32 - 1 bytes, the largest length a preamble
+   states: the caller checks it. */
 
 #ifndef LZ_SNAPPY_H
 #define LZ_SNAPPY_H

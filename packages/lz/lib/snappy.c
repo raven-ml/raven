@@ -141,26 +141,21 @@ static inline void expand(uint8_t *op, size_t off, size_t len) {
   copy16(op + 48, op + 48 - p);
 }
 
-static enum lz_status malformed(struct lz_error *err, const uint8_t *src,
-                                const uint8_t *at, const char *msg) {
-  return lz_fail(err, LZ_MALFORMED, at - src, msg);
-}
-
 enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
   const uint8_t *src = io->src, *ip = src, *ip_end = src + io->src_len;
 
   /* The preamble. */
   uint64_t n = 0;
   for (int k = 0;; k++) {
-    if (ip == ip_end) return lz_fail(err, LZ_TRUNCATED, io->src_len, NULL);
+    if (ip == ip_end) return lz_truncated(err, io);
     uint8_t b = *ip;
     if (k == PREAMBLE_MAX - 1 && b > PREAMBLE_LAST_MAX)
-      return malformed(err, src, src, "invalid preamble");
+      return lz_malformed(err, 0, "invalid preamble");
     n |= (uint64_t)(b & 0x7f) << (7 * k);
     ip++;
     if (b < 0x80) break;
   }
-  if (n > io->dst_cap) return lz_fail(err, LZ_TOO_LONG, 0, NULL);
+  if (n > io->dst_cap) return lz_too_long(err, 0);
 
   uint8_t *dst = io->dst, *op = dst, *op_end = dst + n;
 
@@ -226,7 +221,7 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
     uint32_t tag = *ip++, e = tags[tag];
     size_t len = e & 0xff, extra = e >> 11, room = op_end - op;
     if (room == 0 || len > room)
-      return malformed(err, src, at, "output longer than the preamble");
+      return lz_malformed(err, at - src, "output longer than the preamble");
     /* The bytes after the tag, low byte first: a long literal's length
        minus one, or a copy's offset, which starts from the tag's bits.
        Each byte only adds to the value the earlier ones give, so once a
@@ -236,21 +231,21 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
     bool is_copy = tag % 4 != LITERAL;
     size_t produced = op - dst;
     if (is_copy && (produced == 0 || (e & 0x700) > produced))
-      return malformed(err, src, at, "copy offset too far back");
+      return lz_malformed(err, at - src, "copy offset too far back");
     uint32_t trailer = 0;
     for (size_t k = 0; k < extra; k++, ip++) {
-      if (ip == ip_end) return lz_fail(err, LZ_TRUNCATED, io->src_len, NULL);
+      if (ip == ip_end) return lz_truncated(err, io);
       trailer |= (uint32_t)*ip << (8 * k);
       if (len == 0 && (size_t)trailer + 1 > room)
-        return malformed(err, src, at, "output longer than the preamble");
+        return lz_malformed(err, at - src, "output longer than the preamble");
       if (is_copy && (e & 0x700) + (size_t)trailer > produced)
-        return malformed(err, src, at, "copy offset too far back");
+        return lz_malformed(err, at - src, "copy offset too far back");
     }
 
     if (tag % 4 == LITERAL) {
       if (len == 0) len = (size_t)trailer + 1;
       if (len > (size_t)(ip_end - ip))
-        return lz_fail(err, LZ_TRUNCATED, io->src_len, NULL);
+        return lz_truncated(err, io);
       if (len >= LZ_WORK_SPAN) {
         TELL(ip, op);
         lz_ahead(io->work, 2 * len);
@@ -262,13 +257,13 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
     }
 
     size_t off = (e & 0x700) + trailer;
-    if (off == 0) return malformed(err, src, at, "invalid copy offset");
+    if (off == 0) return lz_malformed(err, at - src, "invalid copy offset");
     const uint8_t *from = op - off;
     for (size_t k = 0; k < len; k++) op[k] = from[k];
     op += len;
   }
 
-  if (op != op_end) return lz_fail(err, LZ_TRUNCATED, io->src_len, NULL);
+  if (op != op_end) return lz_truncated(err, io);
   io->consumed = io->src_len;
   io->produced = n;
   return LZ_DONE;

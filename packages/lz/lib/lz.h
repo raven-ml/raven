@@ -211,9 +211,23 @@ static inline enum lz_status lz_fail(struct lz_error *err, int kind,
   return LZ_ERROR;
 }
 
-/* Each format's state and entries are declared in its header
-   (deflate.h, zstd.h, lz4.h, snappy.h). Every streaming decoder state F
-   has:
+static inline enum lz_status lz_malformed(struct lz_error *err, size_t at,
+                                          const char *msg) {
+  return lz_fail(err, LZ_MALFORMED, (int64_t)at, msg);
+}
+
+static inline enum lz_status lz_too_long(struct lz_error *err, size_t at) {
+  return lz_fail(err, LZ_TOO_LONG, (int64_t)at, NULL);
+}
+
+static inline enum lz_status lz_truncated(struct lz_error *err,
+                                          const struct lz_io *io) {
+  return lz_fail(err, LZ_TRUNCATED, (int64_t)io->src_len, NULL);
+}
+
+/* Each format's entries are declared in its header, with its state if it
+   has one (deflate.h, deflate_enc.h, zstd.h, zstd_enc.h). Every streaming
+   decoder state F has:
 
      void lz_F_dec_init(struct lz_F_dec *st, ..., bool stream);
      void lz_F_dec_reset(struct lz_F_dec *st);  a fresh stream after
@@ -234,6 +248,19 @@ static inline enum lz_status lz_fail(struct lz_error *err, int kind,
 
    An encoder begins a new stream at the call after LZ_DONE. It fails only
    with LZ_NOMEM. [lz_F_enc_init] allocates nothing: tables are allocated
-   at the first [lz_F_encode], so that the stubs can report a refusal. */
+   at the first [lz_F_encode], so that the stubs can report a refusal.
+
+   LZ4, Snappy, LZW and LZF take whole buffers only, and have no state. A
+   format F has some of:
+
+     enum lz_status lz_F_decode(struct lz_io *io, struct lz_error *err);
+     enum lz_status lz_F_encode(struct lz_io *io);
+     size_t lz_F_bound(size_t n);
+
+   A decoder returns LZ_DONE, or LZ_ERROR with LZ_TOO_LONG among its
+   reasons, and keeps its tables on its own stack. An encoder allocates
+   its tables with [lz_alloc] and frees them before it returns: LZ_DONE,
+   LZ_NEED_OUTPUT when its output does not fit [dst_cap], or LZ_ERROR when
+   an allocation is refused, its one failure. */
 
 #endif
