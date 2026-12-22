@@ -634,7 +634,9 @@ val line :
       outlined only if [stroke] is given.
 
     A series takes its colours, width, dash pattern and opacity from its first
-    row that is not dropped, with a warning if one of them varies along it. With
+    row that is not dropped, with a warning if one of them varies along it. A
+    line whose colour or width follows its rows is a {!rule} of segments:
+    [rule ~x ~y ~x2 ~y2 ~stroke ()], [x2] and [y2] being the next row's. With
     [let run = Scale.band ~name:"run" ()],
     [line ~y ~stroke:(dim ~scale:run 0) ~dash:(dim ~scale:run 0) ()] tells the
     series of axis [0] apart by colour and pattern in one legend.

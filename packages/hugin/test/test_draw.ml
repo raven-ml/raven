@@ -1439,11 +1439,16 @@ let lines =
           equal (list color)
             [ Scheme.color (Theme.scheme Theme.default) 0. ]
             (stroke_colors mark_id d));
-      test "a series whose stroke varies along it warns" (fun () ->
+      test "a series whose stroke varies along it warns, naming rule" (fun () ->
           let d =
             drawn (layer [ line ~y ~stroke:(num (f64 [| 1.; 2.; 3. |])) () ])
           in
-          equal (list id) [ mark_id ] (warned d));
+          match Drawing.warnings d with
+          | [ (at, msg) ] ->
+              equal id mark_id at;
+              contains ~sub:"the stroke varies" msg;
+              contains ~sub:"rule" msg
+          | ws -> failf "%d warnings" (List.length ws));
       test "each series is broken by the pattern of its category" (fun () ->
           let y =
             num (Nx.create Nx.float64 [| 2; 3 |] [| 1.; 2.; 3.; 3.; 2.; 1. |])

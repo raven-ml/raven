@@ -375,17 +375,19 @@ let dot ?fill ?stroke ?opacity ?size ?symbol ?angle ?fx ?fy ~x ~y () =
 
 (* Lines *)
 
-(* [style runs (name, role) ~default equal] is the value of [role] of the first
-   row of the series of runs [runs], with a warning naming [name] if it varies
-   along the series. *)
-let style runs (name, role) ~default equal =
+(* [style ~instead runs (name, role) ~default equal] is the value of [role] of
+   the first row of the series of runs [runs], with a warning naming [name], and
+   the mark to use [instead], if it varies along the series. *)
+let style ?(instead = "") runs (name, role) ~default equal =
   match List.filter_map (fun run -> Mark.get run role) runs with
   | [] -> default
   | vs :: _ as all ->
       let first = vs.(0) in
       if List.exists (Array.exists (fun v -> not (equal v first))) all then
         Mark.warn (List.hd runs)
-          (Printf.sprintf "the %s varies along a series" name);
+          (Printf.sprintf
+             "the %s varies along a series, which takes that of its first row%s"
+             name instead);
       first
 
 (* [broken vs] is the arrays [vs] end to end, one of each run of a series, with
@@ -414,6 +416,12 @@ let closed path =
 let draw_series runs path =
   let rows = List.hd runs in
   let th = Mark.theme rows in
+  let instead =
+    match Mark.get rows Role.fill with
+    | Some _ -> ""
+    | None -> ": rule ~x ~y ~x2 ~y2 draws a segment a row, each in its own"
+  in
+  let style runs = style ~instead runs in
   let o = style runs ("opacity", Role.opacity) ~default:1. Float.equal in
   let width =
     style runs ("width", Role.width) ~default:(em rows line_em) Float.equal
