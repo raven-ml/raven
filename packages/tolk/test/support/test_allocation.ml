@@ -94,6 +94,25 @@ let ins ?lanes ?dtype reg name u srcs =
 
 let set reg k = Ops.ins ~regs:[ reg ] (i32 k) "imm" []
 let store u = Ops.ins ~dtype:Void u "use" []
+
+(* [x] is written before a branch and in it, by the second and third results.
+   Threads that part there also name where they meet. *)
+let branch ~meets before after =
+  let c = set (Isa.reg 7) 1 and x = set before 3 in
+  let place = Ops.v Op.Noop in
+  let jump = Ops.ins ~dtype:Void place "jz" [ c ] in
+  let meeting = Ops.v Op.Noop ~src:[ place ] in
+  let entry = Ops.ins ~dtype:Void meeting "enter" [] in
+  let entered = if meets then [ entry ] else [] in
+  let named = if meets then [ entry; meeting ] else [] in
+  let branch = Ops.v Op.If ~src:(place :: named) in
+  let x' = set after 4 in
+  let lines =
+    [ c; x; jump ] @ entered @ [ branch; x' ]
+    @ [ Ops.v Op.Endif ~src:[ branch ]; store after ]
+  in
+  (lines, x, x')
+
 let on_eight = Allocation.check (Toy.isa eight) ~move
 let fill k r = (Toy.isa eight).fill k (Isa.reg r)
 let spill k r = (Toy.isa eight).spill k (Isa.reg r)
@@ -219,20 +238,9 @@ let () =
              broken_on_eight ~sub:"is free" before (after 0));
          test "a register that a skipped branch leaves elsewhere is found"
            (fun () ->
-             (* [x] is written before the branch and in it. Threads that part
-                there also name where they meet. *)
              let lines ~meets before after =
-               let c = set (Isa.reg 7) 1 and x = set before 3 in
-               let place = Ops.v Op.Noop in
-               let jump = Ops.ins ~dtype:Void place "jz" [ c ] in
-               let meeting = Ops.v Op.Noop ~src:[ place ] in
-               let entry = Ops.ins ~dtype:Void meeting "enter" [] in
-               let entered = if meets then [ entry ] else [] in
-               let named = if meets then [ entry; meeting ] else [] in
-               let branch = Ops.v Op.If ~src:(place :: named) in
-               let x' = set after 4 in
-               [ c; x; jump ] @ entered @ [ branch; x' ]
-               @ [ Ops.v Op.Endif ~src:[ branch ]; store after ]
+               let lines, _, _ = branch ~meets before after in
+               lines
              in
              let check meets =
                let before = lines ~meets (name 0) (name 0) in
@@ -241,6 +249,22 @@ let () =
                  (lines ~meets (Isa.reg 1) (Isa.reg 2))
              in
              List.iter check [ false; true ]);
+         test "a line for all threads is found where threads part" (fun () ->
+             let check ~meets line =
+               let before, x, x' = branch ~meets (name 0) (name 0) in
+               let after, _, _ = branch ~meets (Isa.reg 1) (Isa.reg 1) in
+               let together = ( == ) (line x x') in
+               Allocation.check ~together (Toy.isa eight) ~move before after
+             in
+             check ~meets:true (fun x _ -> x);
+             check ~meets:false (fun _ x' -> x');
+             raises_match
+               (function
+                 | Allocation.Broken s ->
+                     contains ~sub:"is for all threads" s;
+                     true
+                 | _ -> false)
+               (fun () -> check ~meets:true (fun _ x' -> x')));
          test "a register that is none of the choices is found" (fun () ->
              let before, _ = allocated 4 and _, after = allocated 12 in
              broken ~sub:"not of its choices" before after);

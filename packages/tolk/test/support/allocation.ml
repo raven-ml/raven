@@ -194,6 +194,18 @@ let blocks lines =
   in
   upto 0 (Array.length lines - 1)
 
+(* Threads part at a loop or branch that names the place where they meet. *)
+let check_threads ~together lines blocks =
+  let rec check ~parted = function
+    | Line i ->
+        if parted && together lines.(i).before then
+          broken "line %d is for all threads, and some may not run it" i
+    | Loop (u, body) ->
+        let parted = parted || List.compare_length_with (Ops.src u) 3 = 0 in
+        List.iter (check ~parted) body
+  in
+  List.iter (check ~parted:false) blocks
+
 (* The registers a line writes, each with its choices. *)
 let stated (isa : Isa.t) u =
   let named (d : Isa.defined) = (d.name, d.choices) in
@@ -350,7 +362,7 @@ let computed ~constants written units lines =
   settle ();
   held
 
-let check (isa : Isa.t) ~move before after =
+let check ?(together = Fun.const false) (isa : Isa.t) ~move before after =
   let units = Units.of_list isa before in
   let written = once (written_units isa units) in
   let given = Tbl.create 32 in
@@ -383,6 +395,7 @@ let check (isa : Isa.t) ~move before after =
   let unit r = Tbl.find_opt first_choice (List.hd (units r)) in
   let lines = lines_of isa ~constants ~unit move before after in
   let blocks = blocks lines in
+  check_threads ~together lines blocks;
   let left_by =
     let branches = Tbl.create 8 in
     let place l =
@@ -882,7 +895,7 @@ let current =
 
 let any = Ops.Upat.v ~op:Op.Set.all ~name:"u" ()
 
-let checked (isa : Isa.t) =
+let checked ?together (isa : Isa.t) =
   let ready ctx m =
     let l = Domain.DLS.get current and u = m "u" in
     if not (Option.fold l.ctx ~none:false ~some:(( == ) ctx)) then begin
@@ -903,7 +916,7 @@ let checked (isa : Isa.t) =
   in
   let check_then_insert ctx lines =
     let l = Domain.DLS.get current in
-    check isa ~move:(Tbl.listed l.moves) (List.rev l.ready) lines;
+    check ?together isa ~move:(Tbl.listed l.moves) (List.rev l.ready) lines;
     isa.insert_linearized ctx lines
   in
   {

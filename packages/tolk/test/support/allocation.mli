@@ -8,6 +8,8 @@
     - {b Registers.} A register is one of its choices. What an instruction
       writes is apart, over no operand it has yet to read, and in no physical
       register whose own line comes later.
+    - {b Threads.} No line that all threads run together is in a loop that some
+      may leave while others run it, nor in a branch that some may skip.
     - {b Flags.} Only copies and fills stand between a compare and the line that
       reads its flags.
     - {b Evictions.} A value still to be read leaves its register, for a
@@ -21,10 +23,12 @@ exception Broken of string
 (** Raised on a list that breaks one of these, naming the line, counted from [0]
     in the list before allocation. *)
 
-val checked : Isa.t -> Isa.t
-(** [checked isa] is [isa], whose lists are each checked once allocated. Give it
-    to a renderer to check each kernel a suite compiles. A kernel's list is
-    checked on the domain that compiles it, which raises {!Broken}. *)
+val checked : ?together:(Ops.t -> bool) -> Isa.t -> Isa.t
+(** [checked ~together isa] is [isa], whose lists are each checked once
+    allocated. Give it to a renderer to check each kernel a suite compiles. A
+    kernel's list is checked on the domain that compiles it, which raises
+    {!Broken}. [together] holds for the instructions that all threads run
+    together, and defaults to none. *)
 
 val allocate : Isa.t -> Ops.t list -> Ops.t list * Ops.t list
 (** [allocate isa lines] takes [lines], selected instructions, through the steps
@@ -48,12 +52,17 @@ type move =
           differ on registers: [a + b] and [b + a], with [a] in memory. *)
 
 val check :
-  Isa.t -> move:(Ops.t -> move list) -> Ops.t list -> Ops.t list -> unit
-(** [check isa ~move before after] checks the allocated list [after] of
-    [before], whose spills, fills from slots and operands read from memory
+  ?together:(Ops.t -> bool) ->
+  Isa.t ->
+  move:(Ops.t -> move list) ->
+  Ops.t list ->
+  Ops.t list ->
+  unit
+(** [check ~together isa ~move before after] checks the allocated list [after]
+    of [before], whose spills, fills from slots and operands read from memory
     [move] names. Of the instructions that one reading memory may be, it is the
     one whose registers hold what is read. An instruction of constants that
     alone writes its register runs where its value is read instead of on its
-    line.
+    line. [together] is as for {!checked}.
 
     Raises {!Broken} if a check fails. *)
