@@ -1525,6 +1525,9 @@ let op_in_backward_slice_with_self ~calls u ops =
       let reached = ops_reached u in
       List.exists (fun o -> Op.Set.mem o reached) ops
 
+let reaches_access u =
+  op_in_backward_slice_with_self ~calls:Skip u [ Op.Index; Op.Load ]
+
 (* A node is built after its sources, so ids grow along every edge: the search
    for [x] never enters a node built before it, and stops once it meets [x]. *)
 let reaches ?(gate = fun _ -> true) ~calls u x =

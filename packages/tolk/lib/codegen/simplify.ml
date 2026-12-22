@@ -676,8 +676,6 @@ let pm_reduce_simplify =
           ]);
     ]
 
-let no_load u = not (op_in_backward_slice_with_self ~calls:Skip u [ Op.Index ])
-
 (* Remove a reduction on a load, from indexing a tensor with another. *)
 let load_collapse red =
   match (arg red, src red) with
@@ -696,7 +694,8 @@ let pm_load_collapse =
             Upat.var ~dtype:[ Dtype.Weak_int ] "x" + Upat.var "y" < Upat.var "c")
           (fun m ->
             let x = m "x" and y = m "y" and c = m "c" in
-            if no_load y && no_load c && not (no_load x) then Some O.(x < c - y)
+            if reaches_access x && not (reaches_access y || reaches_access c)
+            then Some O.(x < c - y)
             else None);
       ])
 

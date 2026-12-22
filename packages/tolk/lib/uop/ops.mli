@@ -614,6 +614,14 @@ val op_in_backward_slice_with_self : calls:calls -> t -> Op.t list -> bool
 (** [op_in_backward_slice_with_self ~calls u ops] is [true] iff [u] or a node of
     [backward_slice ~calls u] has an operation in [ops]. *)
 
+val reaches_access : t -> bool
+(** [reaches_access u] is [true] iff [u] is or reaches, calls aside, an
+    {!Op.Index} or an {!Op.Load}: whenever it computes from memory, and also
+    where its only index selects a lane of a computed vector. Memory needs both
+    nodes: until loads are explicit an element is read by its index alone, and a
+    load of several elements is addressed by an {!Op.Shrink} of its storage, or
+    a register's by the register, with no index. *)
+
 val reaches : ?gate:(t -> bool) -> calls:calls -> t -> t -> bool
 (** [reaches ~gate ~calls u x] is [true] iff [x] is [u] or a node [u] reaches,
     treating calls as [calls] says, through nodes other than [x] that [gate]

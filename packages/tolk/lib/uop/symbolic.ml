@@ -157,15 +157,10 @@ let by_priority valids =
   List.map snd (List.stable_sort order keyed)
 
 (* A load runs where the gates around it fail too, so its own gate must survive
-   what they assume: only index arithmetic that reads no memory takes an
-   assumption. One element's load is addressed by an index, and a load of
-   several, which memory coalescing makes, by a shrink of its buffer, with no
-   index. *)
-let reads_memory u =
-  op_in_backward_slice_with_self ~calls:Skip u [ Op.Index; Op.Load ]
-
+   what they assume: only index arithmetic that accesses no memory takes an
+   assumption. *)
 let simplify_valid valid =
-  if reads_memory valid then None
+  if reaches_access valid then None
   else
     let valids = by_priority (split_uop valid Op.And) in
     let given ret clause =
@@ -293,7 +288,7 @@ let pm_move_where_on_load =
       ])
 
 let gated_given_valid cond x i =
-  if (not (Dtype.equal (dtype x) Dtype.Weak_int)) || reads_memory x then None
+  if (not (Dtype.equal (dtype x) Dtype.Weak_int)) || reaches_access x then None
   else Some (where cond (uop_given_valid ~try_simplex:false cond x) i)
 
 let pm_simplify_valid =
