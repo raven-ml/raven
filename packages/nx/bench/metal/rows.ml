@@ -1460,7 +1460,12 @@ let grouped_row ~slow c =
         String.starts_with ~prefix:"contract_rows_"
           (Nx_metal.Kernels.name l.kernel)
       in
-      guarded name (tiled_estimate name g e ~groups:c.g ~tile plan) run wait
+      let estimate =
+        if Array.exists tile (Nx_metal.Plan.unroll plan.runs) then
+          tiled_estimate name g e ~groups:c.g ~tile plan
+        else own_estimate g plan
+      in
+      guarded name estimate run wait
     end;
     { run; wait }
   in
@@ -1480,7 +1485,10 @@ let grouped_row ~slow c =
   { name; bytes; slow; make; spec }
 
 (* A decode step over a mixture of 384 experts of 256 x 256: 128 rows, each its
-   own expert drawn at random, both weight layouts. *)
+   own expert drawn at random, both weight layouts. And 65536 rows of small
+   products, each by a matrix of as many, drawn among the first 32768: a thread
+   an output, where sorting the rows by group for the tiles would take most of
+   the time. *)
 let groupeds =
   let f32 = D.Any D.Float32 in
   List.map
@@ -1488,6 +1496,10 @@ let groupeds =
       grouped_row ~slow:1
         { gdt = f32; t = 128; g = 384; gn = 256; gk = 256; gnk })
     [ false; true ]
+  @ [
+      grouped_row ~slow:14
+        { gdt = f32; t = 65536; g = 65536; gn = 4; gk = 16; gnk = false };
+    ]
 
 (* Weights as a model stores them *)
 

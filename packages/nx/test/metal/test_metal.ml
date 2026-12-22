@@ -15312,6 +15312,77 @@ let rlong_examples =
     { rc = rbits_of 1 2000 2 512 3000; rallowed = 1. };
   ]
 
+(* Float calls of 17 rows or more, past the vector kernels', whose groups, all
+   batch elements' together, number 256 for each term of a row's outputs, or one
+   batch element's group fewer. *)
+let rthreads_case =
+  let open Gen in
+  with_pp pp_rbits
+    (let+ rstage = int_range 0 3
+     and+ rnk = bool
+     and+ rbatch = int_range 1 2
+     and+ rm = int_range 17 60
+     and+ rsplit = bool
+     and+ rk = int_range 1 24
+     and+ rn = int_range 1 3
+     and+ fewer = int_range 0 1
+     and+ rids = of_list [ Each; Sorted; One; Two; Outside ]
+     and+ rinit = bool
+     and+ rseed = nat in
+     let rg = cdiv (256 * rk * rn) rbatch - fewer in
+     {
+       rstage;
+       rnk;
+       rbatch;
+       rm;
+       rsplit;
+       rn;
+       rk;
+       rg;
+       rids;
+       rview = Fresh_ids;
+       rinit;
+       rint = false;
+       rseed;
+     })
+
+(* The bound's edge at each stage, and 128 and 129 terms at the groups each
+   needs. *)
+let rthreads_examples =
+  List.concat_map
+    (fun rstage ->
+      [
+        rbits_of ~rstage ~rids:Outside ~rinit:true 1 40 4 4 4096;
+        rbits_of ~rstage ~rids:Outside ~rinit:true 1 40 4 4 4095;
+      ])
+    [ 0; 1; 2; 3 ]
+  @ [ rbits_of 1 20 1 128 32768; rbits_of 1 20 1 129 33024 ]
+
+let rthreads_examples =
+  List.concat_map (fun c -> [ (c, false); (c, true) ]) rthreads_examples
+
+(* nx_metal.mli: a float Rows call of k at most 128 and k n at most a 256th of
+   its groups, all batch elements' together, takes a thread an output, any other
+   of these the grouped tiles, and both give the bits of the one association; a
+   call cut into pieces takes the whole call's. *)
+let law_rows_threads (c, pieces) =
+  let threads = c.rk <= 128 && c.rk * c.rn <= c.rbatch * c.rg / 256 in
+  cover "a thread an output" threads;
+  cover "the tiles" (not threads);
+  cover "a batch on threads" (threads && c.rbatch > 1);
+  cover "complex64 on threads" (threads && rows_complex c);
+  cover "float16 on threads" (threads && c.rstage = 1);
+  cover "bfloat16 on threads" (threads && c.rstage = 2);
+  cover "rows of no group on threads" (threads && c.rids = Outside);
+  cover "pieces on threads" (threads && pieces);
+  let launches =
+    if pieces then capped 40 (fun () -> rows_bits c) else rows_bits c
+  in
+  let ran on = List.exists (fun (t : Plan.traced) -> on t.kernel) launches in
+  equal ~msg:"a thread an output" bool threads
+    (ran (fun k -> k = Nx_metal.Kernels.Contract_simt));
+  equal ~msg:"the tiles" bool (not threads) (ran grouped_tile)
+
 (* nx_metal.mli: a float Rows call of more than 2^22 groups takes a thread an
    output, with [T] the groups of 256 outputs and [G] 384, whole or in pieces:
    at [k] of 600 two ranges, where the grouped tiles' rule gives one. Group
@@ -19950,6 +20021,10 @@ let rconverted_examples =
       rconverted_of ~rbview:Stepped_groups (Any Float32) (Any Int32) 1 40 30 50
         4;
       rconverted_of (Any Float4_e2m1fn) (Any Float8_e5m2) 1 40 70 64 4;
+      (* A thread an output, which casts each element it reads. *)
+      rconverted_of ~rids:Outside ~rinit:true (Any Float16) (Any Int4) 1 40 4 4
+        4096;
+      rconverted_of ~rnk:true (Any Float32) (Any Int8) 2 40 3 5 2048;
     ]
 
 (* nx_metal.mli: a Rows call whose casts pass the buffer is cut into pieces of
@@ -23964,6 +24039,11 @@ let () =
                "a Rows contraction whose prepass passes a launch is cut into \
                 pieces of its bits"
                rlong_case law_rows_long;
+             prop ~count:40 ~examples:rthreads_examples
+               "a Rows contraction of many groups for its terms takes a thread \
+                an output"
+               (Gen.pair rthreads_case Gen.bool)
+               law_rows_threads;
              test
                "a Rows contraction of more than 2^22 groups takes a thread an \
                 output"

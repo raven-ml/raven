@@ -1581,13 +1581,30 @@ let buckets_seconds ~gpu ~rows ~ids_r ~buckets ~bound ~sort =
 
 (* The most groups of a Rows call whose rows the prepass sorts for the tiles: it
    reads the buckets of every row twice for each chunk of them, which at so many
-   takes 22 ms for one row by the estimate. A float call of more takes the SIMT
-   kernel, which needs each row's bucket alone. *)
+   takes 22 ms for one row by the estimate. *)
 let sorted_groups = 1 lsl 22
 
-(* A Rows call of more than {!sorted_groups} groups that the tiles would
-   take. *)
-exception Unsorted
+(* The most terms of a Rows call that takes the SIMT kernel for its many groups.
+   On the M1 Max, calls of one column and 256 terms or more took up to 3 times
+   the tiles' time there: each output's thread waits for its own reads of b. *)
+let threaded_terms = 128
+
+(* The groups whose sort takes a row at least the time of a term of an output,
+   measured on the M1 Max. *)
+let groups_a_term = 256
+
+(* Whether a float Rows call of axes [x] and [groups] groups a batch element
+   takes the SIMT kernel, which needs each row's bucket alone, rather than the
+   tiles, for which one group of threads sorts the rows: a row's share of the
+   sort grows with the groups, and its products with [k n]. A piece of a call
+   ([whole]) takes the call's kernel. *)
+let threaded ?whole (x : axes) ~groups =
+  let bt, n =
+    match whole with Some (b, _, n) -> (b, n) | None -> (x.bt, x.n)
+  in
+  x.k > 0
+  && (groups > sorted_groups
+     || (x.k <= threaded_terms && n <= bt * groups / (groups_a_term * x.k)))
 
 (* Where the prepass put each row's bucket, its list and its table, in the
    workspace. *)
@@ -2203,8 +2220,6 @@ let lower ~gpu ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole
       if (not is_banded) || Option.is_some ca || Option.is_some cb then
         raise (Recast_call { (pieces ~apart dst) with a = ca; b = cb })
     end;
-    if products && segmented && groups > sorted_groups then
-      raise_notrace Unsorted;
     if apart then raise (Recast_call (pieces ~apart:true dst));
     if large (bt * m * n) then raise (Recast_call (pieces ~apart:false dst));
     let e, planned, nk, cols_groups =
@@ -3790,6 +3805,20 @@ let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
       (simt ~gpu ~ops ~acc ~kseg ?sa:oa.scale ?sb:ob.scale ~batch ~contracting
          ~dst ~init oa.array ob.array)
   in
+  (* An unsegmented or Rows call on the SIMT kernel. *)
+  let by_threads () =
+    simt ~gpu ~ops ~acc ?rows:segments ?sa:oa.scale ?sb:ob.scale ?whole ~batch
+      ~contracting ~dst ~init oa.array ob.array
+  in
+  let threads =
+    match segments with
+    | Some r when not (integer acc) ->
+        let drop = r.b_axis in
+        let groups = L.dim (layout ob.array) drop in
+        threaded ?whole ~groups
+          (axes_of ~drop ~batch ~contracting ~dst oa.array ob.array)
+    | Some _ | None -> false
+  in
   try
     match (kseg, oa.scale, ob.scale, acc) with
     | Some ks, _, _, D.Any D.Float32 when hosted_scaled -> simt_k ks
@@ -3818,6 +3847,8 @@ let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
             match
               (oa.scale, ob.scale, acc, staged oa.array, staged ob.array)
             with
+            | _, _, D.Any D.Float32, _, _ when threads && hosted_scaled ->
+                Ok (by_threads ())
             | Some _, _, D.Any D.Float32, _, _
             | _, Some _, D.Any D.Float32, _, _
               when hosted_scaled ->
@@ -3850,26 +3881,18 @@ let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
                 let apart = Option.is_none (strides_of dst dgroups) in
                 in_complex64 ~apart oa.array ob.array dst;
                 Ok
-                  (lower ~gpu ~ops ~stage:F32 ~complex:true ?segments ?whole
-                     ~batch ~contracting ~dst ~init oa.array ob.array)
+                  (if threads then by_threads ()
+                   else
+                     lower ~gpu ~ops ~stage:F32 ~complex:true ?segments ?whole
+                       ~batch ~contracting ~dst ~init oa.array ob.array)
             | None, None, acc, _, _ when integer acc && hosted_all ->
                 if unsegmented && bytewise oa.array && bytewise ob.array then
                   Ok
                     (lower ~gpu ~ops ~stage:I8 ~complex:false ~acc ?whole ~batch
                        ~contracting ~dst ~init oa.array ob.array)
-                else
-                  Ok
-                    (simt ~gpu ~ops ~acc ?rows:segments ?whole ~batch
-                       ~contracting ~dst ~init oa.array ob.array)
+                else Ok (by_threads ())
             | _ -> Error A.Declined))
-  with
-  | Decline | Moves.Over_budget -> Error A.Declined
-  | Unsorted -> (
-      try
-        Ok
-          (simt ~gpu ~ops ~acc ?rows:segments ?sa:oa.scale ?sb:ob.scale ?whole
-             ~batch ~contracting ~dst ~init oa.array ob.array)
-      with Decline | Moves.Over_budget -> Error A.Declined)
+  with Decline | Moves.Over_budget -> Error A.Declined
 
 let call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa
     ob =
@@ -3892,7 +3915,7 @@ let call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa
           in
           let prepass =
             if vector || x.k = 0 || groups = 0 then None
-            else Some ((not (integer acc)) && groups <= sorted_groups)
+            else Some (not (integer acc || threaded ?whole x ~groups))
           in
           Ok (Recast { c with most_rows = most_rows ~gpu ~prepass r x ~groups })
       )

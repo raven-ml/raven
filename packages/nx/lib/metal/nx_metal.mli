@@ -568,11 +568,13 @@
     at [float32] and [float16] and 544 at [bfloat16], and as 16 x 64's
     otherwise. A row's sum is the association above whichever tile holds it, so
     no bit depends on the ids or on the other rows' groups. An integer [Rows]
-    call takes the thread an output, which reads its row's group's [b]; and so
-    does a float one of more than [2{^22}] groups that the vector kernels do not
-    take, whose rows no prepass sorts, by the association below with [T] the
-    groups of 256 outputs of the call, a [complex64] one's those of its real
-    form, and [G] 384.
+    call takes the thread an output, which reads its row's group's [b], and so
+    does a float one of many groups for its products, whose rows no prepass
+    sorts. That is one that the vector kernels do not take, of [k <= 128] and
+    [256 k n <= batch g], or of more than [2{^22}] groups a batch element, [n]
+    and [k] the call's own at [complex64]. Its association is the one below with
+    [T] the groups of 256 outputs of the call, a [complex64] one's those of its
+    real form, and [G] 384: up to 128 terms, one range, as the tiles'.
 
     A [Contracting] call takes a thread an output, as the other integer calls,
     at every accumulator. A prepass lists each batch element's contracted
@@ -758,25 +760,27 @@
     launch of one group, which reads the ids and then, where it sorts the rows,
     the buckets twice for each chunk of 2048 buckets: a call whose prepass takes
     longer than a launch's time computes in pieces of fewer rows ({b Memory}); a
-    tile of its weighs its own reads of [b]. A [Contracting] call's prepass
-    counts and lists its indices a part a group, and scans each batch element's
-    counts in one group, 2048 counts at a time, in launches of the most groups
-    within a launch's time. Where one group would take longer, it lists the
-    call's groups in windows of the most that fit, one after another, each
-    reading every id twice: past about 5.5 million groups, or 14 million indices
-    in 100,000 groups. The lists, and so the bits, are those of one window. A
-    vector call's threadgroups of 128 threads each take a column group,
-    [4 (32 / S) c] columns of [c] a lane, 1 for [float32], 4 for [float4_e2m1fn]
-    and 2 for the other keys, and a pass of rows: 2 for [float16] and [bfloat16]
-    past one row outside [Rows] calls, else 1. Over a weight of columns
-    contiguous, its threadgroups are of 256 threads and 4 bytes of threadgroup
-    memory a sum of each, at most 8, a lane holding 16 bytes of an unscaled
-    weight's adjacent columns and a pass one row, or 8 adjacent columns of a
-    scaled one and a pass 4 rows but for [Rows] calls and one row. A column
-    group's passes run together, and its launches take the most column groups
-    within a launch's time, each pass weighing a read of its columns' weight. No
-    bit depends on the launches. A [float32] call of 4096 rows, columns and
-    terms takes 6 launches. *)
+    tile of its weighs its own reads of [b]. The sort takes 0.5 to 1 ns a row
+    for each 2048 groups on the M1 Max, which the thread an output spares: 1
+    million rows of 16 terms and one column in 1 million groups take about 18
+    ms. A [Contracting] call's prepass counts and lists its indices a part a
+    group, and scans each batch element's counts in one group, 2048 counts at a
+    time, in launches of the most groups within a launch's time. Where one group
+    would take longer, it lists the call's groups in windows of the most that
+    fit, one after another, each reading every id twice: past about 5.5 million
+    groups, or 14 million indices in 100,000 groups. The lists, and so the bits,
+    are those of one window. A vector call's threadgroups of 128 threads each
+    take a column group, [4 (32 / S) c] columns of [c] a lane, 1 for [float32],
+    4 for [float4_e2m1fn] and 2 for the other keys, and a pass of rows: 2 for
+    [float16] and [bfloat16] past one row outside [Rows] calls, else 1. Over a
+    weight of columns contiguous, its threadgroups are of 256 threads and 4
+    bytes of threadgroup memory a sum of each, at most 8, a lane holding 16
+    bytes of an unscaled weight's adjacent columns and a pass one row, or 8
+    adjacent columns of a scaled one and a pass 4 rows but for [Rows] calls and
+    one row. A column group's passes run together, and its launches take the
+    most column groups within a launch's time, each pass weighing a read of its
+    columns' weight. No bit depends on the launches. A [float32] call of 4096
+    rows, columns and terms takes 6 launches. *)
 
 (** {1:metal_fft Fourier transforms}
 

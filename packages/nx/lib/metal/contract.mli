@@ -439,9 +439,11 @@ val call :
 
     A [Rows] call first launches contract_buckets, which gives each row its
     bucket and, for the tiles of {!grouped}, lists the rows by bucket and each
-    tile row's bucket and rows; an integer one, and one of more than
-    {!sorted_groups} groups that the vector kernels do not take, takes the SIMT
-    kernel, each row reading its bucket. A row of no group has no products.
+    tile row's bucket and rows. An integer one takes the SIMT kernel, each row
+    reading its bucket, and so does a float one that the vector kernels do not
+    take, of [k <= 128] terms and [256 k n] groups or more, its batch elements'
+    together, or of more than {!sorted_groups} a batch element. A row of no
+    group has no products.
 
     A [Contracting] call first launches contract_compact, which lists each batch
     element's contracted indices by group, in increasing order within a group,
