@@ -70,6 +70,9 @@ val strings :
 val floats :
   ?scale:float Scale.t -> ?title:string -> float array -> (float, 'r) channel
 
+val instants :
+  ?scale:Time.t Scale.t -> ?title:string -> Time.t array -> (Time.t, 'r) channel
+
 val dim :
   ?scale:string Scale.t ->
   ?valid:Nx.host Nx.bool_t ->

@@ -117,7 +117,7 @@ let quantities ?valid role s v =
 let categories lift codes rows counts =
   Categories { lift; codes; miss = { rows; counts } }
 
-let eval : type d. int array -> role:string -> d lift -> d Scale.t -> d t =
+let rec eval : type d. int array -> role:string -> d lift -> d Scale.t -> d t =
  fun shape ~role lift s ->
   let axis k = Option.get (axis_of shape k) in
   let arange n = Nx.arange Nx.int64 0 n 1 in
@@ -144,6 +144,9 @@ let eval : type d. int array -> role:string -> d lift -> d Scale.t -> d t =
       in
       let miss = { rows = beyond ||| invalid valid; counts } in
       Instants { counts = c; resolution; miss }
+  | Counts (resolution, a) ->
+      let counts = Nx.create Nx.int64 [| Array.length a |] a in
+      eval shape ~role (Time { counts; resolution; valid = None }) s
   | Cat { codes; valid; labels = Some labels } ->
       let c = Nx.cast Nx.int64 codes in
       let n = Array.length labels in

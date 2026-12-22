@@ -447,6 +447,8 @@ let builtins =
     ("a batch of RGB images", fun () -> image batch);
     ("contour", fun () -> contour ~fill:(num m) ());
     ("a histogram", fun () -> rect ~x:(edges (num e4)) ~y:(num m) ());
+    ( "rule at an instant",
+      fun () -> rule ~x:(instants [| Time.v Time.Ms 1L |]) () );
     ( "cells of time and of floats",
       fun () ->
         rect
@@ -552,6 +554,32 @@ let strings_ =
     [
       test "copies its array" (fun () ->
           copied (fun a -> fill (strings a)) labels);
+    ]
+
+let instants_ =
+  let nano = Time.v Time.Ns 1L in
+  let year y = Time.of_date (y, 1, 1) in
+  group "instants"
+    [
+      test "copies its array" (fun () ->
+          copied
+            (fun a -> rule ~x:(instants a) ())
+            (fun () -> [| Time.epoch; nano |]));
+      checks "raises iff no resolution's int64 counts hold every instant"
+        [
+          ( "a nanosecond and the year 1",
+            refused ~sub:"nanoseconds" (fun () -> instants [| nano; year 1 |])
+          );
+          ( "a nanosecond and the year 2262",
+            made (fun () -> instants [| nano; year 2262 |]) );
+          ( "a millisecond and the year 1",
+            made (fun () -> instants [| Time.v Time.Ms 1L; year 1 |]) );
+          ( "the first and last seconds",
+            made (fun () ->
+                instants [| Time.v S Int64.min_int; Time.v S Int64.max_int |])
+          );
+          ("no instant", made (fun () -> instants [||]));
+        ];
     ]
 
 let floats_ =
@@ -1818,6 +1846,7 @@ let () =
          cat_;
          strings_;
          floats_;
+         instants_;
          dim_;
          index_;
          edges_;

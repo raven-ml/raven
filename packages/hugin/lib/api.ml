@@ -39,6 +39,7 @@ let time = Channel.time
 let cat = Channel.cat
 let strings = Channel.strings
 let floats = Channel.floats
+let instants = Channel.instants
 let dim = Channel.dim
 let index = Channel.index
 let const = Channel.const

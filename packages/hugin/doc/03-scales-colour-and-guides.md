@@ -125,7 +125,9 @@ are percentages. A tick label names a value; a label that is not the value,
 such as the name of a category, belongs to a band scale.
 
 Instants come from `time`, which reads integer counts of a resolution since
-the Unix epoch, as a datetime column stores them. Their scale is temporal:
+the Unix epoch, as a datetime column stores them, or from `instants`, which
+reads an array of `Time.t`: `rule ~x:(instants [| release |]) ()` marks one
+moment on a time axis. Their scale is temporal:
 its ticks fall on calendar boundaries, from nanoseconds to centuries, and
 each label names its tick in the calendar, with a second line where the
 coarser part changes, such as the month under the first day of each month.

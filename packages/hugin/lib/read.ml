@@ -510,7 +510,7 @@ let scaled ?(stack : (float array * float array) option)
 let decimals : type d. d lift -> float -> int = function
   | Num { x; _ } -> Number.decimals (Nx.dtype x)
   | Floats _ -> Number.decimals Nx.float64
-  | Index _ | Time _ | Cat _ | Strings _ | Dim _ -> fun _ -> 0
+  | Index _ | Time _ | Counts _ | Cat _ | Strings _ | Dim _ -> fun _ -> 0
 
 (* [label l] is the text that shows the category of a code of [l]. *)
 let label : type d. d lift -> int -> string =

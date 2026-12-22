@@ -47,6 +47,7 @@ type _ lift =
       valid : Nx.host Nx.bool_t option;
     }
       -> Time.t lift
+  | Counts : Time.resolution * int64 array -> Time.t lift
   | Cat : {
       codes : ('a, 'b, Nx.host) Nx.t;
       valid : Nx.host Nx.bool_t option;
@@ -81,6 +82,7 @@ let kind : type d. d lift -> d kind = function
   | Index _ -> Quantities
   | Floats _ -> Quantities
   | Time _ -> Instants
+  | Counts _ -> Instants
   | Cat _ -> Categories
   | Strings _ -> Categories
   | Dim _ -> Categories
@@ -98,6 +100,7 @@ let equal_lift : type d e. d lift -> e lift -> (d, e) Type.eq option =
         (equal_tensor a.counts b.counts
         && a.resolution = b.resolution
         && Option.equal ( == ) a.valid b.valid)
+  | Counts (r, a), Counts (r', b) -> ok (r = r' && Array.equal Int64.equal a b)
   | Cat a, Cat b ->
       ok
         (equal_tensor a.codes b.codes
@@ -233,6 +236,23 @@ let time ?scale ?valid ?title resolution counts =
   check_valid "time" (Nx.shape counts) valid;
   Data { lift = Time { counts; resolution; valid }; spec = scale; title }
 
+(* The counts are of the coarsest resolution that holds every instant. *)
+let instants ?scale ?title a =
+  let exact r t =
+    match Time.to_int64 r t with
+    | Some n -> Time.equal (Time.v r n) t
+    | None -> false
+  in
+  let holds r = Array.for_all (exact r) a in
+  match List.find_opt holds Time.[ S; Ms; Us; Ns ] with
+  | Some r ->
+      let count t = Option.get (Time.to_int64 r t) in
+      Data { lift = Counts (r, Array.map count a); spec = scale; title }
+  | None ->
+      err "instants"
+        "int64 counts of no one resolution hold every instant: those of \
+         nanoseconds go from 1677 to 2262"
+
 let cat ?scale ?valid ?title ?labels codes =
   if not (is_integer (Nx.dtype codes)) then
     err "cat" "the dtype %s is not an integer dtype"
@@ -272,6 +292,7 @@ let lift_shape : type d. d lift -> int array option = function
   | Cat { codes; _ } -> Some (Nx.shape codes)
   | Strings a -> Some [| Array.length a |]
   | Floats a -> Some [| Array.length a |]
+  | Counts (_, a) -> Some [| Array.length a |]
   | Dim { valid = Some v; _ } -> Some (Nx.shape v)
   | Dim { valid = None; _ } | Index _ -> None
 
@@ -329,5 +350,6 @@ let rec varies : type d r. int array -> (d, r) t -> int -> bool =
       | Cat { codes; _ } -> along (Nx.shape codes)
       | Strings s -> along [| Array.length s |]
       | Floats s -> along [| Array.length s |]
+      | Counts (_, s) -> along [| Array.length s |]
       | Index k | Dim { axis = k; _ } ->
           axis_of shape k = Some a && shape.(a) > 1)

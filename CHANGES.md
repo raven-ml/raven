@@ -703,6 +703,8 @@ New:
 - `within c outer` is a position of bands within bands, for grouped bars:
   `rect ~x:(within (dim 0) (dim 1)) ~y:(num scores) ~fill:(dim 0) ()`, their
   error bars and labels alike.
+- `time` reads integer counts since the Unix epoch, and `instants` an array of
+  `Time.t`: `rule ~x:(instants [| release |]) ()` marks one on a time axis.
 - `rect ~x:(centers (num xs)) ~y:(centers (num ys)) ~fill:(num z) ()` is a
   heatmap whose cells are centred on the points a field is sampled at, evenly
   spaced or not. `edges` takes the bounds of the cells instead.

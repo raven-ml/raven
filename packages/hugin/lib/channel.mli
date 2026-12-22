@@ -39,6 +39,7 @@ type _ lift =
       valid : Nx.host Nx.bool_t option;
     }
       -> Time.t lift
+  | Counts : Time.resolution * int64 array -> Time.t lift
   | Cat : {
       codes : ('a, 'b, Nx.host) Nx.t;
       valid : Nx.host Nx.bool_t option;
@@ -155,6 +156,9 @@ val strings :
 
 val floats :
   ?scale:float Scale.t -> ?title:string -> float array -> (float, 'r) t
+
+val instants :
+  ?scale:Time.t Scale.t -> ?title:string -> Time.t array -> (Time.t, 'r) t
 
 val dim :
   ?scale:string Scale.t ->

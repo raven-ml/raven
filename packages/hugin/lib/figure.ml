@@ -299,7 +299,7 @@ let check_binding fn shape (B b as bd) =
               err fn "the role %s has %d labels for an axis of length %d"
                 b.role.name (Array.length l) shape.(a)
           | _ -> ())
-      | Num _ | Floats _ | Time _ | Cat _ | Strings _ -> ())
+      | Num _ | Floats _ | Time _ | Counts _ | Cat _ | Strings _ -> ())
 
 let mark_shape fn ?(shape = [||]) bindings =
   if Array.exists (fun d -> d < 0) shape then
@@ -422,6 +422,11 @@ let edged (type d) (d : d data) ~cells : d data =
     edges Nx.float64 (Array.length cs) ~none:0. (fun (i, halves) ->
         Scale.along spec cs.(i) cs.(i + 1) (Float.of_int halves /. 2.))
   in
+  let instants resolution cs valid =
+    let resolution, at = halfway resolution cs in
+    let counts = edges Nx.int64 (Array.length cs) ~none:0L at in
+    Time { counts; resolution; valid }
+  in
   let mask shape valid =
     Option.map
       (fun v ->
@@ -442,10 +447,9 @@ let edged (type d) (d : d data) ~cells : d data =
       { d with lift = Floats (Array.init (cells () + 1) edge) }
   | Time { counts; resolution; valid } ->
       let cs = Nx.to_array (Nx.cast Nx.int64 counts) in
-      let resolution, at = halfway resolution cs in
       let valid = mask (Nx.shape counts) valid in
-      let counts = edges Nx.int64 (Array.length cs) ~none:0L at in
-      { d with lift = Time { counts; resolution; valid } }
+      { d with lift = instants resolution cs valid }
+  | Counts (resolution, cs) -> { d with lift = instants resolution cs None }
   | Dim _ | Cat _ | Strings _ -> d
 
 (* [ends fn name e valid ~rank ~at] is the first and the last [n] of the [n + 1]
@@ -475,7 +479,9 @@ let ends fn name (type a b) (e : (a, b, Nx.host) Nx.t) valid ~rank ~at =
 (* [cut fn name d ~rank ~at] is the data of the near and far ends of the cells
    whose edges [d] holds, and their number. The far ends have no title, so the
    scale takes the title once. *)
-let cut (type d) fn name (d : d data) ~rank ~at : d data * d data * int =
+let rec cut : type d.
+    string -> string -> d data -> rank:int -> at:int -> d data * d data * int =
+ fun fn name d ~rank ~at ->
   match d.lift with
   | Num { x; valid } ->
       let lo, hi, valid, n = ends fn name x valid ~rank ~at in
@@ -493,6 +499,10 @@ let cut (type d) fn name (d : d data) ~rank ~at : d data * d data * int =
       ( { d with lift = Time { counts = lo; resolution; valid } },
         { d with lift = Time { counts = hi; resolution; valid }; title = None },
         n )
+  | Counts (resolution, a) ->
+      let counts = Nx.create Nx.int64 [| Array.length a |] a in
+      let lift = Time { counts; resolution; valid = None } in
+      cut fn name { d with lift } ~rank ~at
   | Index _ -> err fn "the edges of %s are an index" name
   | Dim _ -> err fn "the edges of %s are a dim" name
   | Cat _ | Strings _ -> err fn "the edges of %s are categories" name

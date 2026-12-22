@@ -675,7 +675,8 @@ let inputs_of scales reads occ =
            legend keys a category by the marks that have a row of it. *)
         let indexed : type d. d Channel.lift -> bool = function
           | Cat { labels = None; _ } -> true
-          | Cat _ | Dim _ | Strings _ | Num _ | Index _ | Floats _ | Time _ ->
+          | Cat _ | Dim _ | Strings _ | Num _ | Index _ | Floats _ | Time _
+          | Counts _ ->
               false
         in
         let counted =

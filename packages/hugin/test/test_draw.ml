@@ -615,9 +615,43 @@ let gen_time_rows =
     (array ~size:(constant n)
        (frequency [ (4, constant true); (1, constant false) ]))
 
+(* Law: [instants] gives its rows the extents, and the texts, that [time] gives
+   the same instants counted in nanoseconds. *)
+let instants_law a =
+  let counted = i64 (Array.map (fun t -> Option.get (Time.to_int64 Ns t)) a) in
+  let whole r = Array.for_all (fun t -> Time.(equal (v S t.sec) t)) r in
+  cover "whole seconds" (whole a);
+  cover "parts of a second" (not (whole a));
+  let texts c =
+    rows_of
+      [ Mark.bind Role.text c ]
+      (fun r -> Option.get (Mark.get r Role.text))
+  in
+  equal (array text_t) (texts (time Ns counted)) (texts (instants a));
+  List.iter
+    (fun cells ->
+      let extents c =
+        rows_of [ Mark.bind Role.x (cells c) ] (fun r -> Mark.extent r `X)
+      in
+      equal (pair floats floats)
+        (extents (time Ns counted))
+        (extents (instants a)))
+    [ Fun.id; edges ~axis:(-1); centers ]
+
+let gen_instants =
+  let open Gen in
+  let count = map Int64.of_int (int_range (-1_000_000) 1_000_000) in
+  let* resolutions = of_list Time.[ [ S ]; [ S; Ms ]; [ S; Ms; Us; Ns ] ] in
+  with_pp
+    Format.(pp_print_array ~pp_sep:pp_print_space Time.pp)
+    (array ~size:(int_range 2 6)
+       (map (fun (r, n) -> Time.v r n) (pair (of_list resolutions) count)))
+
 let times =
   group "time"
     [
+      prop "instants are read as the counts of time are" gen_instants
+        instants_law;
       prop "instants are at their normalised values" gen_time_rows
         time_positions;
       cases "instants at the ends of int64 keep apart"
@@ -799,6 +833,7 @@ type spec =
   | Codes of int array
   | Strings_of of int
   | Floats_of of int
+  | Instants_of of int
   | Index_of of int
   | Dim_of of int
   | Constant
@@ -812,6 +847,7 @@ let pp_spec ppf = function
   | Codes s -> Format.fprintf ppf "cat %a" pp_shape s
   | Strings_of n -> Format.fprintf ppf "strings %d" n
   | Floats_of n -> Format.fprintf ppf "floats %d" n
+  | Instants_of n -> Format.fprintf ppf "instants %d" n
   | Index_of k -> Format.fprintf ppf "index %d" k
   | Dim_of k -> Format.fprintf ppf "dim %d" k
   | Constant -> Format.fprintf ppf "const"
@@ -822,6 +858,7 @@ let distinct s =
 let codes s = Nx.reshape s (Nx.arange Nx.int32 0 (numel s) 1)
 let labels n = Array.init n (Printf.sprintf "s%d")
 let values n = Array.init n Float.of_int
+let seconds n = Array.init n (fun i -> Time.v S (Int64.of_int i))
 
 (* [bound spec] binds the channel [spec] describes to the text role, whose
    values tell distinct data apart. *)
@@ -830,6 +867,7 @@ let bound = function
   | Codes s -> Mark.bind Role.text (cat (codes s))
   | Strings_of n -> Mark.bind Role.text (strings (labels n))
   | Floats_of n -> Mark.bind Role.text (Hugin.floats (values n))
+  | Instants_of n -> Mark.bind Role.text (instants (seconds n))
   | Index_of k -> Mark.bind Role.text (index k)
   | Dim_of k -> Mark.bind Role.text (dim k)
   | Constant -> Mark.bind Role.text (const (Text.v "c"))
@@ -841,6 +879,7 @@ let varies_of shape spec a =
   | Codes s -> varies shape (cat (codes s)) a
   | Strings_of n -> varies shape (strings (labels n)) a
   | Floats_of n -> varies shape (Hugin.floats (values n)) a
+  | Instants_of n -> varies shape (instants (seconds n)) a
   | Index_of k -> varies shape (index k) a
   | Dim_of k -> varies shape (dim k) a
   | Constant -> varies shape (const (Text.v "c")) a
@@ -870,6 +909,9 @@ let gen_channel =
              (of_list ~pp:Format.pp_print_int [ 1; last ]);
            map
              (fun n -> Floats_of n)
+             (of_list ~pp:Format.pp_print_int [ 1; last ]);
+           map
+             (fun n -> Instants_of n)
              (of_list ~pp:Format.pp_print_int [ 1; last ]);
            map (fun k -> Index_of k) (int_range (-rank) (rank - 1));
            map (fun k -> Dim_of k) (int_range (-rank) (rank - 1));

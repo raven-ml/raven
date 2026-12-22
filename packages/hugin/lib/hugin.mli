@@ -396,6 +396,18 @@ val floats :
     [rule ~y:(floats [| 0. |]) ()] is a reference line equal to itself rebuilt.
 *)
 
+val instants :
+  ?scale:Time.t Scale.t -> ?title:string -> Time.t array -> (Time.t, 'r) channel
+(** [instants ~scale ~title a] is the instants of the elements of [a], one datum
+    per element, read as {!time} reads its own, with [scale] and [title] as for
+    {!num}: its shape is [[|Array.length a|]], and two channels of equal arrays
+    are equal. [rule ~x:(instants [| release |]) ()] marks an instant on a time
+    axis.
+
+    Raises [Invalid_argument] if int64 counts of no {!Time.type-resolution} hold
+    every element, as when one is to the nanosecond and another before 1677 or
+    after 2262. *)
+
 val dim :
   ?scale:string Scale.t ->
   ?valid:Nx.host Nx.bool_t ->
