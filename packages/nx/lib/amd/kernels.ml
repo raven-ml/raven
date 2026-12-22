@@ -1148,10 +1148,10 @@ let vgprs = function
   | Sp_eig_vectors_c128 -> 68
   | Sp_eig_finish -> 72
   | Sp_eye -> 25
-  | Attention_f32 -> 203
-  | Attention_f64 -> 246
-  | Attention_scores_f32 -> 105
-  | Attention_scores_f64 -> 134
+  | Attention_f32 -> 213
+  | Attention_f64 -> 252
+  | Attention_scores_f32 -> 118
+  | Attention_scores_f64 -> 149
 
 (* SIMT contraction tiles *)
 

@@ -407,7 +407,9 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
         const int nd = (int)imin(dk - d, T::DIMS);
 #pragma unroll 1
         for (int e = 0; live && e < nd; e += T::PIECE) {
-          A y[4][T::PIECE];
+          /* The piece is read whole before the sums, zeros past nd: a load
+             behind their test of nd would wait alone. */
+          A y[4][T::PIECE], z[8][T::PIECE];
 #pragma unroll
           for (int x = 0; x < 4; x++)
 #pragma unroll
@@ -415,11 +417,14 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
 #pragma unroll
           for (int n = 0; n < 8; n++)
 #pragma unroll
+            for (int h = 0; h < T::PIECE; h++) z[n][h] = S.k[8 * n + c][e + h];
+#pragma unroll
+          for (int n = 0; n < 8; n++)
+#pragma unroll
             for (int h = 0; h < T::PIECE; h++) {
               if (e + h >= nd) break;
-              const A z = S.k[8 * n + c][e + h];
 #pragma unroll
-              for (int x = 0; x < 4; x++) s[n][x] = fma_(y[x][h], z, s[n][x]);
+              for (int x = 0; x < 4; x++) s[n][x] = fma_(y[x][h], z[n][h], s[n][x]);
             }
         }
         barrier(); /* the chunk is read */
