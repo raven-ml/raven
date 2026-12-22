@@ -1,6 +1,6 @@
 /* TIFF's LZW. The decoder reads [src] up to the byte that holds
    EndOfInformation's last bit, and sets [consumed] past it. Its table
-   takes 40 KiB of stack. */
+   takes 32 KiB of stack. */
 
 #ifndef LZ_LZW_H
 #define LZ_LZW_H

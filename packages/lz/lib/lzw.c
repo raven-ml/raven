@@ -5,19 +5,24 @@
    the table, numbered from 258: the string of the code before it and the
    first byte of its own.
 
-   That string is a run of the output: the code before wrote its string,
-   and this code's string begins right after it. So entry [e] is [len[e]]
-   bytes of [dst] at [off[e]], and a code above 257 is a copy from earlier
-   output, as a match is in deflate. A code equal to the entry about to be
-   added (the section's "else" branch: the string before it and that
-   string's first byte) is the copy of the string before it, one byte
-   longer, whose last byte is its first.
+   Those bytes follow each other in the output: the code before wrote its
+   string, and this code's string begins right after it. So the table is
+   the place in the output where each code since the ClearCode began to
+   write, [at[FIRST]] for the first:
 
-   The decoder widens its codes one entry before the encoder, which
-   switches "after adding table entry 511": the decoder's table lags the
-   encoder's by one code, so it switches "as soon as string #510 is
-   stored", that is, a code read when the next entry is [next] has the
-   width of [next + 1], at most 12 bits.
+     output    | string of a code | string of the next | ...
+               at[e]              at[e + 1]            at[e + 2]
+
+   Entry [e] is the bytes from [at[e]] to [at[e + 1]], that one included,
+   and a code above 257 is a copy from earlier output, as a match is in
+   deflate. The entry that the code being read completes is one of them
+   (the section's "else" branch): its last byte is the first that the code
+   writes.
+
+   A code is as wide as the number of the place it writes at: 9 bits up to
+   511, 10 from 512. The section states it by entries, one behind the
+   places: the decoder switches to 10 bits "as soon as string #510 is
+   stored", that is, once place 511 completes it.
 
    An error is at the byte that holds the first bit of the code at
    fault, or at the input's end when it ends inside a code. */
@@ -25,6 +30,7 @@
 #include <string.h>
 
 #include "byteorder.h"
+#include "copy.h"
 #include "lzw.h"
 
 /* Codes (section 13) */
@@ -36,12 +42,10 @@
 /* "our table can have at most 4096 entries" */
 #define ENTRIES 4096
 
-/* "we will arbitrarily limit ourselves to 12-bit codes" */
-#define WIDEST 12
-
-/* The width of the code read when the next entry is [next]. */
-static inline unsigned width(unsigned next) {
-  return next < 511 ? 9 : next < 1023 ? 10 : next < 2047 ? 11 : WIDEST;
+/* The width of the code that writes at place [e], "arbitrarily" at most
+   12 bits. */
+static inline unsigned width(unsigned e) {
+  return e < 512 ? 9 : e < 1024 ? 10 : e < 2048 ? 11 : 12;
 }
 
 /* [peek src len bit w code] sets [code] to the [w] bits of [src] from bit
@@ -62,28 +66,6 @@ static inline bool peek(const uint8_t *src, size_t len, size_t bit,
   return true;
 }
 
-static inline void copy16(uint8_t *dst, const uint8_t *src) {
-  uint8_t t[16];
-  memcpy(t, src, 16);
-  memcpy(dst, t, 16);
-}
-
-static enum lz_status malformed(struct lz_error *err, size_t at,
-                                const char *msg) {
-  return lz_fail(err, LZ_MALFORMED, (int64_t)at, msg);
-}
-
-/* A code whose string would pass [dst]'s end is Too_long, unless it would
-   also add an entry past the table's last, which no larger [dst] lets the
-   decode go on past. Checked only once the output does not fit, off the
-   loop's path. */
-static enum lz_status too_long(struct lz_error *err, size_t at, size_t prev,
-                               unsigned next) {
-  if (prev > 0 && next == ENTRIES)
-    return malformed(err, at, "the table is full");
-  return lz_fail(err, LZ_TOO_LONG, (int64_t)at, NULL);
-}
-
 enum lz_status lz_lzw_decode(struct lz_io *io, struct lz_error *err) {
   const uint8_t *src = io->src;
   size_t len = io->src_len, cap = io->dst_cap;
@@ -96,75 +78,55 @@ enum lz_status lz_lzw_decode(struct lz_io *io, struct lz_error *err) {
     return lz_fail(err, LZ_UNSUPPORTED, 0,
                    "codes least significant bit first");
 
-  size_t off[ENTRIES];
-  uint16_t lens[ENTRIES];
+  uint32_t code;
+  if (!peek(src, len, 0, 9, &code))
+    return lz_truncated(err, io);
+  if (code != CLEAR)
+    return lz_malformed(err, 0, "the first code is not ClearCode");
 
-  /* [next] is the entry the next code adds, if a string precedes it:
-     [prev] bytes at [prev_off], none right after a ClearCode. */
-  unsigned next = FIRST;
-  size_t prev = 0, prev_off = 0;
-  size_t bit = 0, op = 0;
+  /* The table, and the place [e] the next code writes at. */
+  size_t at[ENTRIES + 1];
+  unsigned e = FIRST;
+  size_t bit = 9, op = 0;
 
-  /* The input and output when work was last reported (lz.h). */
-  size_t in_told = 0, out_told = 0;
-
-  bool started = false;
   for (;;) {
-    size_t at = bit >> 3;
+    size_t ip = bit >> 3;
     /* Work is input taken and output written, so that a run of ClearCodes,
        which write nothing, reports too. */
-    if (at - in_told + (op - out_told) >= LZ_WORK_SPAN) {
-      lz_did(io->work, at - in_told + (op - out_told));
-      in_told = at;
-      out_told = op;
-    }
-    uint32_t code;
-    if (!peek(src, len, bit, width(next), &code))
-      return lz_fail(err, LZ_TRUNCATED, (int64_t)len, NULL);
-    bit += width(next);
+    if (ip + op - io->work->done >= LZ_WORK_SPAN)
+      lz_report(io, src + ip, dst + op);
+    if (!peek(src, len, bit, width(e), &code)) return lz_truncated(err, io);
+    bit += width(e);
 
-    if (!started) {
-      if (code != CLEAR)
-        return malformed(err, at, "the first code is not ClearCode");
-      started = true;
-    }
     if (code == CLEAR) {
-      next = FIRST;
-      prev = 0;
+      e = FIRST;
       continue;
     }
     if (code == EOI) break;
+    if (code >= e) return lz_malformed(err, ip, "invalid code");
+    /* Before the room: no larger [dst] lets the decode go on. */
+    if (e > ENTRIES) return lz_malformed(err, ip, "the table is full");
 
-    /* The string, written at [op]: [n] bytes. */
-    size_t n;
+    at[e++] = op;
     if (code < CLEAR) {
-      n = 1;
-      if (op == cap) return too_long(err, at, prev, next);
-      dst[op] = (uint8_t)code;
-    } else if (code < next) {
-      /* The entry ends before [op], so source and destination share no
-         byte; a 16-byte copy reads and writes inside [dst]. */
-      n = lens[code];
-      if (n > cap - op) return too_long(err, at, prev, next);
-      if (n <= 16 && cap - op >= 16) copy16(dst + op, dst + off[code]);
-      else memcpy(dst + op, dst + off[code], n);
-    } else if (code == next && prev > 0) {
-      n = prev + 1;
-      if (n > cap - op) return too_long(err, at, prev, next);
-      memcpy(dst + op, dst + prev_off, prev);
-      dst[op + prev] = dst[prev_off];
-    } else
-      return malformed(err, at, "invalid code");
-
-    if (prev > 0) {
-      if (next == ENTRIES) return malformed(err, at, "the table is full");
-      off[next] = prev_off;
-      lens[next] = (uint16_t)(prev + 1);
-      next++;
+      if (op == cap) return lz_too_long(err, ip);
+      dst[op++] = (uint8_t)code;
+      continue;
     }
-    prev_off = op;
-    prev = n;
-    op += n;
+    /* The entry's first [n] bytes end at or before [op], where the copy
+       writes. The last may be the first byte it writes. The copy of 16
+       bytes stays inside [dst]. */
+    const uint8_t *from = dst + at[code];
+    size_t n = at[code + 1] - at[code];
+    if (n >= cap - op) return lz_too_long(err, ip);
+    if (n <= 16 && cap - op >= 16) {
+      lz_copy8(dst + op, from);
+      lz_copy8(dst + op + 8, from + 8);
+    } else {
+      memcpy(dst + op, from, n);
+    }
+    dst[op + n] = from[n];
+    op += n + 1;
   }
   io->consumed = (bit + 7) >> 3;
   io->produced = op;

@@ -72,12 +72,12 @@
      report each), before each LZ4 frame after its call's first, and each
      time its fast loop has written LZ_WORK_SPAN bytes since (LZW and
      LZF: taken and written, since a run of LZW's ClearCodes writes
-     nothing). Snappy reports through [lz_report], by where the decoder
-     stands. Before it copies a literal run, a match or a stored block of
-     LZ_WORK_SPAN bytes or more, an LZ4 or Snappy decoder reports with the
-     copy's work, as [lz_ahead] does, so that it releases before a copy
-     that brings its work to the threshold; the copy counts at its next
-     report;
+     nothing). Snappy and LZW report through [lz_report], by where the
+     decoder stands. Before it copies a literal run, a match or a stored
+     block of LZ_WORK_SPAN bytes or more, an LZ4 or Snappy decoder reports
+     with the copy's work, as [lz_ahead] does, so that it releases before
+     a copy that brings its work to the threshold; the copy counts at its
+     next report;
    - an encoder counts the input it compresses, and reports it before it
      compresses it: a whole-buffer encode all of its input at its start,
      a step the input each parse or each run of blocks covers. A
