@@ -12397,6 +12397,23 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Shape suite, `a bitcast between integers that keeps the value
   is a cast`.
 
+## D648. Where instructions are selected, every reduction runs along its lanes
+
+- **tinygrad:** `codegen/__init__.py` `reduce_to_acc`, which combines the lanes of
+  each element of the output apart.
+- **tolk:** `Unrolled.reduce`, `Unrolled.widest` (`Unrolled.in_vectors`).
+- **Differs:** what D188 has a sum of products do on vectors, any reduction to at
+  least 4 lanes does: each step combines a vector of them, along their widest
+  axis. Lanes narrower than a register that would gather what they read are
+  computed whole, and each step takes its own from them. The lanes of a running
+  sum, which leave out different elements, are combined one by one, as each goes
+  on from the one before.
+- **Reason:** (d): nothing makes vectors after selection, so each lane was a chain
+  of scalars. `x86/invert_permutation` in `bench/bench_tolk.ml` measures it: 5
+  times as long lane by lane.
+- **Pinned by:** the Selection suite, the kernels named `columns of`, `columns
+  apart of`, `running rows of` and `windows of`.
+
 ## D650. A gated load takes a selection's other value only where it is one to read
 
 - **tinygrad:** `codegen/late/gater.py` `pm_move_gates_from_index`, where a

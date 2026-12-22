@@ -69,6 +69,7 @@
 ; kernel's own, median_5 the median of 5 int32 values, 1536 times, by the least
 ; and the greatest of two, eighths 4096 float64 values divided by 8, sin_wide
 ; 1024 float32 sines computed in float64, in two halves and past 640 lines,
+; invert_permutation the inverse of 64 int32 positions, each found among all,
 ; first_row 4 int64 values in the first of rows of zeros, take_or_own 1000
 ; int32 values, each its own or, by a flag, the one at a stored position,
 ; row_sums the sums of rows of 32 float32 values, sum_of_matmuls the sum of two
@@ -115,6 +116,7 @@
    median_5.graph
    eighths.graph
    sin_wide.graph
+   invert_permutation.graph
    first_row.graph
    take_or_own.graph
    row_sums.graph

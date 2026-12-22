@@ -729,6 +729,41 @@ let column_sums dt ~rows ~columns ~terms =
     sizes = [ (1, dt, rows * columns) ];
   }
 
+(* The elements of a matrix that a reduction reads, by the place of a column in
+   a row: one after another, apart, all the row before the column and it, or a
+   run of the row from the column. *)
+type terms = Next | Apart | Before | From
+
+(* Each column's reduction over 8 terms, all at once. *)
+let columns_reduced op terms dt =
+  let n = 8 and columns = 16 in
+  let i = range n and j = range ~axis:1 columns in
+  let row = Ops.O.((i * int columns) + j) in
+  let size, place =
+    match terms with
+    | Next -> (n * columns, row)
+    | Apart -> (n * columns * 3, Ops.O.((row * int 3) + int 1))
+    | Before -> (n, Shape.valid i (Ops.lt i j))
+    | From -> (n + columns, Ops.add i j)
+  in
+  let value = Ops.reduce (at (buffer 1 size dt) place) op [ i ] in
+  let named =
+    match terms with
+    | Next -> "columns"
+    | Apart -> "columns apart"
+    | Before -> "running rows"
+    | From -> "windows"
+  in
+  {
+    name = Format.asprintf "%s of %a by %a" named Dtype.pp dt Op.pp op;
+    sink =
+      sink
+        ~opts:[ upcast 0 columns; upcast 1 0 ]
+        "columns_reduced"
+        [ Ops.end_ (Ops.store (at (buffer 0 columns dt) j) value) [ j ] ];
+    sizes = [ (1, dt, size) ];
+  }
+
 (* The product of two matrices of 8 rows, both stored along the sum, whose terms
    are added at once. Each vector of outputs reads columns of the rows, loaded
    at constants. *)
@@ -1135,6 +1170,14 @@ let kernels =
         column_sums Float32 ~rows:8 ~columns:6 ~terms:4;
         product_of_rows;
       ];
+      List.concat_map
+        (fun terms ->
+          List.concat_map
+            (fun op ->
+              List.map (columns_reduced op terms)
+                Dtype.[ Float32; Float64; Int32; Uint8; Int64 ])
+            Op.[ Add; Mul; Max ])
+        [ Next; Apart; Before; From ];
       List.concat_map
         (fun dt ->
           [

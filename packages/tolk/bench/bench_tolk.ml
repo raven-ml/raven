@@ -345,6 +345,7 @@ let instruction_kernels =
     "median_5";
     "eighths";
     "sin_wide";
+    "invert_permutation";
     "first_row";
     "take_or_own";
     "row_sums";

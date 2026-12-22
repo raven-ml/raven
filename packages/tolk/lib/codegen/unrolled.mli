@@ -24,13 +24,15 @@ val reduce : ?into:Ops.t -> Renderer.t -> Ops.t -> Ops.t
       vectors, combines its lanes by halves.
     - A sum that fuses ({!Mulacc.fuses}) on a renderer that computes on vectors
       adds each run of its output's last wide axis as one vector, which the
-      running value holds so too. *)
+      running value holds so too. So does any reduce of at least 4 such lanes
+      where [ren] selects instructions, unless its lanes leave out different
+      elements, as a running sum's do. *)
 
 val widest : Renderer.t -> Ops.t -> Ops.t option
-(** [widest ren r] is [Some r'] where {!reduce} sums [r] in runs and the widest
-    axis of its output, the last of them on a tie, is followed by another of
-    several lanes: [r'] sums with that axis last and permutes the result back,
-    so that a conversion that differs along it is computed on whole vectors
+(** [widest ren r] is [Some r'] where {!reduce} combines [r] in runs and the
+    widest axis of its output, the last of them on a tie, is followed by another
+    of several lanes: [r'] has that axis last and permutes the result back, so
+    that a conversion that differs along it is computed on whole vectors
     ({!Heuristic_host.conversion_lanes}). It is [None] elsewhere. *)
 
 val halves : Renderer.t -> Ops.t -> bool
