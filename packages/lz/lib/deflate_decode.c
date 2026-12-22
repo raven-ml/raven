@@ -124,7 +124,7 @@ static uint32_t entry(enum code kind, unsigned sym, unsigned len) {
   case DIST:
     return dist_entry(sym, len);
   default:
-    return sym_entry(0, sym, len, 0);
+    return sym_entry(0, sym, len, pre_extra[sym]);
   }
 }
 
@@ -134,47 +134,21 @@ static unsigned reverse(unsigned code, unsigned len) {
   return r;
 }
 
-/* [build t enough root lens n kind] fills [t] with the decode table of
-   the canonical code (RFC 1951, 3.2.2) whose lengths are lens[0..n), and
-   is false when zlib refuses the code. [*root] is the root's bits; for
-   the literal/length code it shrinks to the longest code's, so that a
-   block of short codes fills a smaller root. A code is accepted when it is
-   complete; or when it has no symbol at all; or, for the literal/length
-   and distance codes, when it has a single symbol of length 1, which is
-   then code 0 while code 1 is an error. An empty code decodes every
-   symbol as an error, except the code length code, whose empty code zlib
-   reads as 1-bit codes for length 0. */
-static bool build(uint32_t *t, unsigned enough, unsigned *root_bits,
-                  const uint8_t *lens, unsigned n, enum code kind) {
-  unsigned root = *root_bits;
+/* [build t root lens n kind] fills [t] with the decode table of the
+   canonical code (RFC 1951, 3.2.2) whose lengths are lens[0..n), and is
+   the bits of its root: [root], or for the literal/length code the longest
+   code's if fewer, so that a block of short codes fills a smaller root.
+
+   The caller has refused every set that zlib does ([set_len], M_PRECODE),
+   so the code is complete, which bounds its table (deflate.h), or has at
+   most one symbol. A single symbol has length 1: it is code 0, and code 1
+   is an error. An empty code decodes every symbol as an error, except the
+   code length code, which zlib reads as 1-bit codes for length 0. */
+static unsigned build(uint32_t *t, unsigned root, const uint8_t *lens,
+                      unsigned n, enum code kind) {
+  /* The symbols in canonical order: by length, then by value. */
   unsigned count[MAX_CODE + 1] = {0};
   for (unsigned s = 0; s < n; s++) count[lens[s]]++;
-
-  int left = 1;
-  unsigned max = 0;
-  for (unsigned len = 1; len <= MAX_CODE; len++) {
-    left = 2 * left - (int)count[len];
-    if (left < 0) return false;
-    if (count[len]) max = len;
-  }
-  if (kind == LITLEN && max > 0 && max < root) root = max;
-  *root_bits = root;
-
-  if (max == 0 || left > 0) {
-    uint32_t bad = x_entry(K_BAD, 0, 1, 0);
-    uint32_t zero = bad, one = bad;
-    if (max == 0 && kind == PRECODE) zero = one = entry(PRECODE, 0, 1);
-    if (max > 0) {
-      if (kind == PRECODE || max != 1) return false;
-      unsigned s = 0;
-      while (lens[s] != 1) s++;
-      zero = entry(kind, s, 1);
-    }
-    for (unsigned i = 0; i < 1u << root; i++) t[i] = (i & 1) ? one : zero;
-    return true;
-  }
-
-  /* The symbols in canonical order: by length, then by value. */
   uint16_t sorted[NLITLEN];
   unsigned start[MAX_CODE + 2];
   start[1] = 0;
@@ -183,6 +157,17 @@ static bool build(uint32_t *t, unsigned enough, unsigned *root_bits,
   for (unsigned s = 0; s < n; s++)
     if (lens[s]) sorted[start[lens[s]]++] = (uint16_t)s;
   unsigned m = start[MAX_CODE + 1];
+
+  if (kind == LITLEN && m > 0 && lens[sorted[m - 1]] < root)
+    root = lens[sorted[m - 1]];
+
+  if (m < 2) {
+    uint32_t one = x_entry(K_BAD, 0, 1, 0), zero = one;
+    if (m == 1) zero = entry(kind, sorted[0], 1);
+    if (m == 0 && kind == PRECODE) zero = one = entry(PRECODE, 0, 1);
+    for (unsigned i = 0; i < 1u << root; i++) t[i] = (i & 1) ? one : zero;
+    return root;
+  }
 
   /* Codes no longer than the root take one entry each in a table of
      2^len entries, which doubles, by copying its first half, as the
@@ -214,22 +199,28 @@ static bool build(uint32_t *t, unsigned enough, unsigned *root_bits,
       prefix = rev & ((1u << root) - 1);
       unsigned space = 1u << (MAX_CODE - root), longest = len;
       for (unsigned j = k; j < m && space > 0; j++) {
-        unsigned l = lens[sorted[j]];
-        if (space < 1u << (MAX_CODE - l)) return false;
-        space -= 1u << (MAX_CODE - l);
-        longest = l;
+        longest = lens[sorted[j]];
+        space -= 1u << (MAX_CODE - longest);
       }
       sub_bits = longest - root;
       sub = next;
       next += 1u << sub_bits;
-      if (next > enough) return false;
       t[prefix] = x_entry(K_SUB, sub, root, sub_bits);
     }
     uint32_t e = entry(kind, s, len);
     for (unsigned i = rev >> root; i < 1u << sub_bits; i += 1u << (len - root))
       t[sub + i] = e;
   }
-  return true;
+  return root;
+}
+
+/* [build_codes st nlit ndist] builds the tables of a block's two codes from
+   [st->lens]. */
+static void build_codes(struct lz_deflate_dec *st, unsigned nlit,
+                        unsigned ndist) {
+  st->litlen_bits =
+      (uint8_t)build(st->litlen, LITLEN_BITS, st->lens, nlit, LITLEN);
+  build(st->dist, DIST_BITS, st->lens + nlit, ndist, DIST);
 }
 
 /* RFC 1951, 3.2.6: the fixed codes' lengths. */
@@ -240,11 +231,7 @@ static void load_fixed(struct lz_deflate_dec *st) {
   memset(lens + 256, 7, 24);
   memset(lens + 280, 8, 8);
   memset(lens + NLITLEN, 5, NDIST);
-  unsigned bits = LITLEN_BITS, dist_bits = DIST_BITS;
-  build(st->litlen, LZ_INFLATE_LITLEN_ENOUGH, &bits, lens, NLITLEN, LITLEN);
-  build(st->dist, LZ_INFLATE_DIST_ENOUGH, &dist_bits, lens + NLITLEN, NDIST,
-        DIST);
-  st->litlen_bits = (uint8_t)bits;
+  build_codes(st, NLITLEN, NDIST);
   st->fixed = true;
 }
 
@@ -837,10 +824,9 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
         DROP(3);
       }
       for (unsigned i = st->ncode; i < NPRE; i++) st->lens[pre_order[i]] = 0;
-      unsigned pre_bits = PRECODE_BITS;
-      if (!build(st->precode, 1u << PRECODE_BITS, &pre_bits, st->lens, NPRE,
-                 PRECODE))
+      if (st->space[0] > 0 && st->space[0] < 1 << PRECODE_BITS)
         FAIL(byte_of(BITPOS() - 3), "invalid code lengths set");
+      build(st->precode, PRECODE_BITS, st->lens, NPRE, PRECODE);
       st->index = 0;
       st->space[0] = st->space[1] = 1 << MAX_CODE;
       st->used[0] = st->used[1] = 0;
@@ -854,14 +840,13 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
       uint32_t total = st->nlen + st->ndist;
       while (st->index < total) {
         uint32_t e = st->precode[low(bitbuf, PRECODE_BITS)];
-        uint32_t sym = VALUE(e), n = TAKES(e);
-        uint32_t extra = sym < 16 ? 0 : sym == 16 ? 2 : sym == 17 ? 3 : 7;
-        if (n + extra > bitsleft) {
+        uint32_t n = TAKES(e), sym = VALUE(e);
+        if (n > bitsleft) {
           PULL();
           continue;
         }
         at = HERE();
-        uint32_t x = (uint32_t)low(bitbuf >> n, extra);
+        uint32_t x = (uint32_t)(low(bitbuf, n) >> CODE_LEN(e));
         uint32_t val = sym < 16 ? sym : 0;
         uint32_t count = sym < 16 ? 1 : (sym == 18 ? 11 : 3) + x;
         if (sym == 16) {
@@ -869,22 +854,14 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
           val = st->lens[st->index - 1];
         }
         if (count > total - st->index) FAIL(at, "invalid bit length repeat");
-        DROP(n + extra);
+        DROP(n);
         for (uint32_t j = 0; j < count; j++) {
           const char *why = set_len(st, st->index++, val);
           if (why) FAIL(at, why);
         }
       }
-      /* set_len has refused every set that build refuses. */
       st->fixed = false;
-      unsigned bits = LITLEN_BITS, dist_bits = DIST_BITS;
-      if (!build(st->litlen, LZ_INFLATE_LITLEN_ENOUGH, &bits, st->lens,
-                 st->nlen, LITLEN))
-        FAIL(HERE(), "invalid literal/lengths set");
-      st->litlen_bits = (uint8_t)bits;
-      if (!build(st->dist, LZ_INFLATE_DIST_ENOUGH, &dist_bits,
-                 st->lens + st->nlen, st->ndist, DIST))
-        FAIL(HERE(), "invalid distances set");
+      build_codes(st, st->nlen, st->ndist);
       mode = M_HUFF;
       break;
     }
