@@ -466,10 +466,10 @@ let () = watch_forks ()
 
 (* Locks
 
-   A link's two locks are never nested ([next] and [answer]). Each counts
-   among the locks its thread holds ([take]), so a call of rig's, or a [next]
-   or an [answer], from a signal handler, finaliser or Gc.Memprof callback
-   inside one raises [Invalid_argument] as it starts ([guarded]).
+   A link's two locks are never nested ([next] and [answer]). Each counts among
+   the locks its thread holds ([protect]), so a call of rig's, or a [next] or an
+   [answer], from a signal handler, finaliser or Gc.Memprof callback inside one
+   raises [Invalid_argument] as it starts ([guarded]).
 
    [answer_lock] is held across an answer's send, which may wait for the
    socket, so that answers leave in the order of their requests. [next] waits
@@ -498,43 +498,18 @@ let guarded fn f =
       Rig_edge_primitive.unmask ();
       reraise e
 
-(* [take m] takes [m], counted from before the take, so that a signal handler
-   that runs inside a contended take sees it held. An exception that ends the
-   take gives the count back first, having taken nothing: one a handler
-   raised, or the error-checking [Mutex]'s [Sys_error] for a take by the
-   thread that holds [m], which only a call that skipped its check makes and
-   which raises [Invalid_argument]. *)
-let take m =
-  Rig_edge_primitive.hold ();
-  match Mutex.lock m with
-  | () -> ()
-  | exception e -> (
-      Rig_edge_primitive.unhold ();
-      match e with
-      | Sys_error why when String.starts_with ~prefix:"Mutex.lock:" why ->
-          invalid_arg
-            "Rig_remote_proxy: a lock taken again by the thread that holds \
-             it, from a signal handler, finaliser or Gc.Memprof callback"
-      | e -> reraise e)
-
-(* Gives [m] back, then its count, with nothing between that allocates or
-   polls. *)
-let give m =
-  Mutex.unlock m;
-  Rig_edge_primitive.unhold ()
-
-(* [protect m f] is [f ()] holding [m], taken as the last step before the
-   handler and given back as the first step of both exits, where nothing
-   allocates or polls, so an exception anywhere in [f], an asynchronous one
-   too, leaves it free. *)
+(* [protect m f] is [f ()] holding [m], counted from before the take, so that a
+   signal handler that runs inside a contended take sees it held, to after the
+   give. An exception anywhere, an asynchronous one too, leaves [m] and the
+   count as they were before the call. *)
 let protect m f =
-  take m;
-  match f () with
+  Rig_edge_primitive.hold ();
+  match Mutex.protect m f with
   | x ->
-      give m;
+      Rig_edge_primitive.unhold ();
       x
   | exception e ->
-      give m;
+      Rig_edge_primitive.unhold ();
       reraise e
 
 (* The C state's address comes first: the proxies' C reads it there. *)
