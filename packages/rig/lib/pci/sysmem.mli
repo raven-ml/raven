@@ -39,11 +39,14 @@ val unmap : int -> int -> unit
     {{!Function.dma}system memory} states. It lies in huge pages of a file of
     the process under the machine's root, in [dev/hugepages], laid out as
     [sysmem.ml] comments. The process holds a read lock of an open file
-    description on its file while it lives (fcntl(2)), so a file whose lock
-    is free is a dead process's. {!collect_dead}, {!left} and {!forget} tell
-    a dead process's file by testing for that lock, and place none. A system
-    without such locks, Windows, tells no file dead: they delete nothing and
-    {!left} is [false]. Only Linux takes a function physically. *)
+    description on its file while it lives (fcntl(2)), so a file whose lock is
+    free is a dead process's. {!collect_dead}, {!left} and {!forget} tell a dead
+    process's file by testing for that lock, and place none. A system without
+    such locks, Windows, tells no file dead: they delete nothing and {!left} is
+    [false]. Only Linux takes a function physically.
+
+    A child of [fork] keeps the addresses its parent reserved ({!reserve}) and
+    none of its files. A store stays its maker's. *)
 
 type store
 (** The type for the memory of one take of a function taken physically. A

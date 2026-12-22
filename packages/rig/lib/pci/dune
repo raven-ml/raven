@@ -3,7 +3,17 @@
 (library
  (name rig_pci)
  (public_name rig.pci)
- (private_modules tlsf sysmem bus_address ops sysfs vfio local fail lock)
+ (private_modules
+  tlsf
+  sysmem
+  bus_address
+  ops
+  sysfs
+  vfio
+  local
+  fail
+  lock
+  per_process)
  (modules_without_implementation ops)
  (libraries rig_clock rig_edge rig_edge_primitive unix)
  (install_c_headers rig_pci)

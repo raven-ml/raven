@@ -329,7 +329,9 @@ val reset : t -> (unit, string) result
     maps one huge page of the file, which the memory of every function of the
     machine in that block shares. Each run lies in one block, and the runs of
     neighbouring blocks merge where their pages follow each other. The system
-    needs a free huge page ([vm.nr_hugepages]) for each new block.
+    needs a free huge page ([vm.nr_hugepages]) for each new block. A child of
+    [fork] has a file of its own: memory it places at an address of its parent's
+    leaves the parent's as it is.
 
     Such a file goes once no function can write it any more:
     - The process's own file goes once it holds no memory and each function

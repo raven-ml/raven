@@ -8,16 +8,24 @@
   test_page_table
   test_firmware
   test_tables)
- (modules :standard \ test_function test_driver test_function_here)
+ (modules
+  :standard
+  \
+  test_function
+  test_driver
+  test_fork
+  test_function_here)
  (libraries rig_edge_primitive rig_pci rig_pci_support rig_support unix
   windtrap))
 
-; test_function and test_driver take GPUs of machines they make of files.
+; test_function, test_driver and test_fork take GPUs of machines they make of
+; files. test_fork runs no second domain, since a program that ran one cannot
+; fork.
 
 (tests
  (package rig)
- (names test_function test_driver)
- (modules test_function test_driver)
+ (names test_function test_driver test_fork)
+ (modules test_function test_driver test_fork)
  (libraries
   rig_clock
   rig_edge_primitive

@@ -4,6 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 let strf = Printf.sprintf
+
 external reraise : exn -> 'a = "%reraise"
 
 external reserve_at : int -> int -> unit = "caml_rig_pci_reserve"
@@ -38,42 +39,109 @@ let round_page n = (n + page - 1) / page * page
    a mount's pagesize=2M option changes. *)
 let huge = 2 lsl 20
 
-(* The ranges [reserve] reserved, which [lock] guards. *)
-let lock = Lock.create ()
-let reserved : unit Tables.Range.t = Tables.Range.create 4
+(* A file of huge pages under a machine's root ("Memory that outlives the
+   process", below). *)
+type file = {
+  root : string;
+  fd : Unix.file_descr;
+  path : string;
+  mutable size : int;
+  mutable spare : int list; (* offsets of pages given back *)
+  mutable reachers : string list;
+}
+
+type block = {
+  at : int;
+  file : file;
+  off : int;
+  mutable frame : int; (* the physical address of its first byte *)
+  mutable users : int; (* bytes allocations and peers hold in it *)
+}
+
+(* A take's count of the [n] bytes at [a]: [whole] takes of them, and [part]
+   bytes from [a] of one more under way, counted block by block. *)
+type count = { mutable whole : int; mutable part : int }
+
+(* The system memory of a process. [state] guards the files, the blocks, the
+   [own] addresses and every store, and [reserving] the ranges reserved.
+
+   Of a parent's, a child of fork keeps the ranges alone: its address space
+   holds a copy of each. It leaves its parent's files, blocks and [own]
+   addresses, whose pages the parent's GPUs write and its later allocations
+   take. *)
+type process = {
+  state : Lock.t;
+  mutable files : file list; (* the live file of each root *)
+  blocks : block Tables.Address.t;
+  mutable own : Tlsf.t list;
+      (* the ranges memory without an address takes its addresses from, each
+         reserved without memory *)
+  reserving : Lock.t;
+  mutable reserved : (int * int) list; (* each its base and length *)
+}
+
+let processes =
+  Per_process.make (fun parent ->
+      {
+        state = Lock.create ();
+        files = [];
+        blocks = Tables.Address.create 16;
+        own = [];
+        reserving = Lock.create ();
+        reserved = Option.fold ~none:[] ~some:(fun p -> p.reserved) parent;
+      })
+
+let here () = Per_process.get processes
+
+(* The memory of one take, with its counts of the blocks it holds: by [alloc],
+   and by [reach], keyed by (address, bytes). *)
+type store = {
+  process : process; (* that took it *)
+  root : string;
+  bus : string;
+  allocs : count Tables.Range.t;
+  reaches : count Tables.Range.t;
+}
+
+(* A request that no range of [own] has room for reserves another, of this many
+   bytes or of twice the request and its alignment, more than [Tlsf]'s fit bound
+   asks, so the addresses run out only with the process's. *)
+let own_length = Atomic.make (1 lsl 30)
+let set_own_length n = Atomic.exchange own_length n
+
+(* Reservations *)
+
 let range a n = strf "[0x%x, 0x%x)" a (a + n)
 
-(* A range is recorded before it is reserved, and dropped if the reservation
-   raises, so that an exception after the reservation leaves it recorded: a
-   later reservation of it returns, and [unmap_range] releases memory there
-   to it. The stub raises only once the system refused, [Unix_error] or the
-   [Out_of_memory] of making it, so every exception drops the range. *)
+(* The list that records a range is made before the range is reserved, and
+   stored with nothing between that allocates or polls, so that no exception
+   leaves a range reserved and unrecorded, and no fork one recorded and not
+   reserved. A later reservation of a recorded range returns, and [unmap_range]
+   releases memory there to it. *)
 let reserve ~base n =
-  Lock.protect lock @@ fun () ->
+  let p = here () in
+  Lock.protect p.reserving @@ fun () ->
   let r = (base, n) in
-  if not (Tables.Range.mem reserved r) then begin
-    Tables.Range.add reserved r ();
-    match reserve_at base n with
+  if not (List.mem r p.reserved) then
+    let reserved = r :: p.reserved in
+    match
+      reserve_at base n;
+      p.reserved <- reserved
+    with
     | () -> ()
-    | exception e -> (
-        Tables.Range.remove reserved r;
-        match e with
-        | Unix.Unix_error (EEXIST, _, _) ->
-            Fail.fail "addresses %s are in use" (range base n)
-        | Unix.Unix_error (ENOSYS, _, _) ->
-            Fail.fail "reserving addresses %s needs Linux" (range base n)
-        | Unix.Unix_error (e, _, _) ->
-            Fail.fail "reserving addresses %s: %s" (range base n)
-              (Unix.error_message e)
-        | e -> reraise e)
-  end
+    | exception Unix.Unix_error (EEXIST, _, _) ->
+        Fail.fail "addresses %s are in use" (range base n)
+    | exception Unix.Unix_error (ENOSYS, _, _) ->
+        Fail.fail "reserving addresses %s needs Linux" (range base n)
+    | exception Unix.Unix_error (e, _, _) ->
+        Fail.fail "reserving addresses %s: %s" (range base n)
+          (Unix.error_message e)
 
-(* Whether the [n] bytes at [a] lie in a range [reserve] reserved. [lock] is
-   held. *)
-let reserved_at a n =
-  Tables.Range.fold
-    (fun (base, len) () r -> r || (a >= base && a + n <= base + len))
-    reserved false
+(* Whether the [n] bytes at [a] lie in a range the process reserved. *)
+let is_reserved a n =
+  let p = here () in
+  Lock.protect p.reserving @@ fun () ->
+  List.exists (fun (base, len) -> a >= base && a + n <= base + len) p.reserved
 
 (* Physical addresses *)
 
@@ -132,8 +200,7 @@ let map_bytes ?va n =
 (* Returns [n] bytes at [a] to their reservation, or to the system. *)
 let unmap_range a n =
   Fail.bug "freeing system memory" (fun () ->
-      if Lock.protect lock (fun () -> reserved_at a n) then release_at a n
-      else unmap_at a n)
+      if is_reserved a n then release_at a n else unmap_at a n)
 
 let map ?va n = map_bytes ?va n
 let unmap a n = unmap_range a n
@@ -176,56 +243,9 @@ let unmap a n = unmap_range a n
    function's marker first, then lists the markers and deletes the file if
    none is left: whichever of two sweeps lists last sees both removals. *)
 
-type file = {
-  pid : int; (* the process that made it *)
-  root : string;
-  fd : Unix.file_descr;
-  path : string;
-  mutable size : int;
-  mutable spare : int list; (* offsets of pages given back *)
-  mutable reachers : string list;
-}
-
-type block = {
-  at : int;
-  file : file;
-  off : int;
-  mutable frame : int; (* the physical address of its first byte *)
-  mutable users : int; (* bytes allocations and peers hold in it *)
-}
-
-(* A take's count of the [n] bytes at [a]: [whole] takes of them, and
-   [part] bytes from [a] of one more under way, counted block by block. *)
-type count = { mutable whole : int; mutable part : int }
-
-(* The memory of one take, with its counts of the blocks it holds: by
-   [alloc], and by [reach], keyed by (address, bytes). *)
-type store = {
-  root : string;
-  bus : string;
-  allocs : count Tables.Range.t;
-  reaches : count Tables.Range.t;
-}
-
-(* [state] guards every value below and every store, file and block. *)
-let state = Lock.create ()
-let files : file list ref = ref [] (* the process's live file of each root *)
-let blocks : block Tables.Address.t = Tables.Address.create 16
-
-(* The ranges memory without an address takes its addresses from, each reserved
-   without memory. A request that no range has room for reserves another, of
-   [own_length] bytes or of twice the request and its alignment, more than
-   [Tlsf]'s fit bound asks, so the addresses run out only with the process's. *)
-let own_length = ref (1 lsl 30)
-let own : Tlsf.t list ref = ref []
-
-let set_own_length n =
-  Lock.protect state @@ fun () ->
-  let was = !own_length in
-  own_length := n;
-  was
 let store ~root ~bus =
   {
+    process = here ();
     root;
     bus;
     allocs = Tables.Range.create 16;
@@ -297,16 +317,14 @@ let markers path =
              | _ -> buses)
            [] names)
 
-let has_blocks f =
-  Tables.Address.fold (fun _ b r -> r || b.file == f) blocks false
+let has_blocks p f =
+  Tables.Address.fold (fun _ b r -> r || b.file == f) p.blocks false
 
-(* A child of [fork] leaves its parent's files, and takes no lock a thread of
-   its parent may have held. *)
 let exit () =
-  let pid = Unix.getpid () in
-  if List.exists (fun f -> f.pid = pid) !files then
-    Lock.protect state @@ fun () ->
-    List.iter (fun f -> if f.reachers = [] then unlink f.path) !files
+  let p = here () in
+  if p.files <> [] then
+    Lock.protect p.state @@ fun () ->
+    List.iter (fun f -> if f.reachers = [] then unlink f.path) p.files
 
 (* A file that lists no function and holds no block goes. It leaves [files]
    as its descriptor's close returns, with nothing between that allocates or
@@ -314,16 +332,16 @@ let exit () =
    the descriptor once. Linux frees a descriptor whatever its close answers,
    but for EBADF, which a descriptor that was not open gives (close(2),
    NOTES), and only a bug of this library's closes such a one. *)
-let collect f =
-  if f.reachers = [] && not (has_blocks f) then begin
-    let rest = List.filter (( != ) f) !files in
+let collect p f =
+  if f.reachers = [] && not (has_blocks p f) then begin
+    let rest = List.filter (( != ) f) p.files in
     unlink f.path;
     match Unix.close f.fd with
-    | () -> files := rest
+    | () -> p.files <- rest
     | exception (Unix.Unix_error (EBADF, _, _) as e) ->
-        files := rest;
+        p.files <- rest;
         Fail.bug ("closing " ^ f.path) (fun () -> raise e)
-    | exception Unix.Unix_error _ -> files := rest
+    | exception Unix.Unix_error _ -> p.files <- rest
   end
 
 (* A hugetlbfs lists its page size among its mount options. *)
@@ -368,8 +386,8 @@ let on_hugetlbfs root =
    holds a page. It has a name only once locked, and its markers only once
    named: a process that meets a file unlocked with no marker takes it for one
    that died being made. *)
-let file_of ~root bus =
-  match List.find_opt (fun (f : file) -> f.root = root) !files with
+let file_of p ~root bus =
+  match List.find_opt (fun (f : file) -> f.root = root) p.files with
   | Some f -> f
   | None ->
       on_hugetlbfs root;
@@ -394,18 +412,8 @@ let file_of ~root bus =
          unlink path;
          Unix.close fd;
          raise e);
-      let f =
-        {
-          pid = Unix.getpid ();
-          root;
-          fd;
-          path;
-          size = 0;
-          spare = [];
-          reachers = [ bus ];
-        }
-      in
-      files := f :: !files;
+      let f = { root; fd; path; size = 0; spare = []; reachers = [ bus ] } in
+      p.files <- f :: p.files;
       f
 
 (* [bus] joins [f]'s list, on disk first. *)
@@ -424,14 +432,14 @@ let release_range fd off n =
    between that allocates or polls. An exception before leaves [b] listed with
    no user, for [ready] or [free_unheld] to finish, and never lists its offset
    twice. *)
-let free_block b =
+let free_block p b =
   unmap_range b.at huge;
   let f = b.file in
   release_range f.fd b.off huge;
   let spare = b.off :: f.spare in
-  Tables.Address.remove blocks b.at;
+  Tables.Address.remove p.blocks b.at;
   f.spare <- spare;
-  collect f
+  collect p f
 
 (* A new block at [at] of [root]'s file, its huge page mapped there. The block
    is listed before its page is taken, its offset made its own in the same step,
@@ -439,23 +447,23 @@ let free_block b =
    exception, an asynchronous one too, leaves it listed with no user, for
    [ready] or [free_unheld] to free. Its frame is known once the page is
    mapped. *)
-let new_block ~root ~bus at =
-  let f = file_of ~root bus in
+let new_block p ~root ~bus at =
+  let f = file_of p ~root bus in
   join f bus;
   let off, spare =
     match f.spare with o :: rest -> (o, rest) | [] -> (f.size, [])
   in
   let b = { at; file = f; off; frame = -1; users = 0 } in
-  Tables.Address.replace blocks at b;
+  Tables.Address.replace p.blocks at b;
   f.spare <- spare;
   f.size <- Int.max f.size (off + huge);
   (match allocate f.fd off huge with
   | () -> ()
   | exception Unix.Unix_error (ENOSPC, _, _) ->
-      free_block b;
+      free_block p b;
       raise Exhausted
   | exception Unix.Unix_error (e, _, _) ->
-      free_block b;
+      free_block p b;
       Fail.fail "%s"
         (with_remedy
            (strf "giving %s a huge page: %s" f.path (Unix.error_message e))
@@ -463,10 +471,10 @@ let new_block ~root ~bus at =
   (match map_file f.fd off at huge with
   | _ -> ()
   | exception Unix.Unix_error (ENOMEM, _, _) ->
-      free_block b;
+      free_block p b;
       raise Exhausted
   | exception Unix.Unix_error (e, _, _) ->
-      free_block b;
+      free_block p b;
       Fail.fail "%s"
         (with_remedy
            (strf "mapping a huge page of %s: %s" f.path (Unix.error_message e))
@@ -476,7 +484,7 @@ let new_block ~root ~bus at =
   (match physical root at with
   | frame -> b.frame <- frame
   | exception e ->
-      free_block b;
+      free_block p b;
       reraise e);
   b
 
@@ -493,15 +501,19 @@ let parts a n =
 
 (* A block counted by no take: one whose count an exception kept from following
    its making, or whose free an exception ended. *)
-let free_unheld () =
-  Tables.Address.fold (fun _ b l -> if b.users = 0 then b :: l else l) blocks []
-  |> List.iter free_block
+let free_unheld p =
+  Tables.Address.fold
+    (fun _ b l -> if b.users = 0 then b :: l else l)
+    p.blocks []
+  |> List.iter (free_block p)
 
 (* A new range of the process's own addresses that holds [n] bytes aligned
    to [align]. A process out of addresses has no room. *)
-let own_range ~align n =
+let own_range p ~align n =
   let fits = 2 * (n + align) in
-  let length = (Int.max !own_length fits + huge - 1) / huge * huge in
+  let length =
+    (Int.max (Atomic.get own_length) fits + huge - 1) / huge * huge
+  in
   let base =
     match region length with
     | base -> base
@@ -510,23 +522,24 @@ let own_range ~align n =
         Fail.fail "reserving addresses for system memory: %s"
           (Unix.error_message e)
   in
-  Lock.protect lock (fun () -> Tables.Range.add reserved (base, length) ());
+  Lock.protect p.reserving (fun () ->
+      p.reserved <- (base, length) :: p.reserved);
   let t = Tlsf.create ~base length in
-  own := t :: !own;
+  p.own <- t :: p.own;
   t
 
 (* The addresses for [n] bytes without an address asked. *)
-let own_addresses ~align n =
-  match List.find_map (fun t -> Tlsf.alloc ~align t n) !own with
+let own_addresses p ~align n =
+  match List.find_map (fun t -> Tlsf.alloc ~align t n) p.own with
   | Some a -> a
   | None -> (
-      match Tlsf.alloc ~align (own_range ~align n) n with
+      match Tlsf.alloc ~align (own_range p ~align n) n with
       | Some a -> a
       | None -> raise Exhausted)
 
-let own_free a =
+let own_free p a =
   let holds t = a >= Tlsf.base t && a < Tlsf.base t + Tlsf.length t in
-  match List.find_opt holds !own with
+  match List.find_opt holds p.own with
   | Some t ->
       (* Function frees only the live windows [alloc] gave. *)
       if not (Tlsf.free t a) then
@@ -535,10 +548,10 @@ let own_free a =
 
 (* The physical runs of the [n] bytes at [a], whose blocks exist: one a block,
    merged where frames follow. *)
-let runs a n =
+let runs p a n =
   List.fold_left
     (fun acc (at, x, len) ->
-      let pa = (Tables.Address.find blocks at).frame + (x - at) in
+      let pa = (Tables.Address.find p.blocks at).frame + (x - at) in
       match acc with
       | (p, k) :: rest when p + k = pa -> (p, k + len) :: rest
       | _ -> (pa, len) :: acc)
@@ -566,23 +579,23 @@ let count_of table a n =
 
 (* Gives back [c.part], the bytes of a take under way, last block first. A
    block left with no user goes. *)
-let unwind c a n =
+let unwind p c a n =
   if c.part > 0 then
     List.iter
       (fun (at, x, len) ->
         if x - a < c.part then
-          match Tables.Address.find blocks at with
+          match Tables.Address.find p.blocks at with
           | b ->
               b.users <- b.users - len;
               c.part <- x - a;
-              if b.users = 0 then free_block b
+              if b.users = 0 then free_block p b
           | exception Not_found -> c.part <- x - a)
       (List.rev (parts a n))
 
 (* Counts one take of the blocks of the [n] bytes at [a] in [c], each block
    first readied by [ready]. A take an exception cut is given back first. *)
-let count c a n ready =
-  unwind c a n;
+let count p c a n ready =
+  unwind p c a n;
   List.iter
     (fun ((_, x, len) as p) ->
       let b = ready p in
@@ -594,12 +607,12 @@ let count c a n ready =
 
 (* Gives back one take of [c], and drops [c] from [table] once it counts
    none: [true] then. *)
-let uncount table c a n =
-  unwind c a n;
+let uncount p table c a n =
+  unwind p c a n;
   if c.whole > 0 then begin
     c.whole <- c.whole - 1;
     c.part <- n;
-    unwind c a n
+    unwind p c a n
   end;
   c.whole = 0
   && begin
@@ -612,11 +625,11 @@ let uncount table c a n =
    take counts may be one whose making or free an exception ended, its page
    taken or given back part-way: its free is finished first, and the block made
    anew. *)
-let ready s (at, x, len) =
-  (match Tables.Address.find_opt blocks at with
-  | Some b when b.users = 0 -> free_block b
+let ready p s (at, x, len) =
+  (match Tables.Address.find_opt p.blocks at with
+  | Some b when b.users = 0 -> free_block p b
   | Some _ | None -> ());
-  match Tables.Address.find blocks at with
+  match Tables.Address.find p.blocks at with
   | b when b.file.root <> s.root ->
       Fail.fail "the 2 MiB of addresses at 0x%x hold another machine's memory"
         at
@@ -624,29 +637,30 @@ let ready s (at, x, len) =
       join b.file s.bus;
       zero x len;
       b
-  | exception Not_found -> new_block ~root:s.root ~bus:s.bus at
+  | exception Not_found -> new_block p ~root:s.root ~bus:s.bus at
 
 (* A refusal gives back what the take counted, and the take's own
    addresses. *)
 let alloc ?(contiguous = false) ?va s n =
   let n = round_page n in
-  Lock.protect state @@ fun () ->
+  let p = s.process in
+  Lock.protect p.state @@ fun () ->
   match
     match va with
     | Some a -> a
     | None ->
-        own_addresses ~align:(if contiguous && n > page then huge else page) n
+        own_addresses p ~align:(if contiguous && n > page then huge else page) n
   with
   | exception Exhausted -> None
   | a -> (
       let c = count_of s.allocs a n in
-      match count c a n (ready s) with
-      | () -> Some (Window.v a n, runs a n)
+      match count p c a n (ready p s) with
+      | () -> Some (Window.v a n, runs p a n)
       | exception ((Exhausted | Fail.Failed _) as e) ->
-          unwind c a n;
+          unwind p c a n;
           if c.whole = 0 then begin
             Tables.Range.remove s.allocs (a, n);
-            if Option.is_none va then own_free a
+            if Option.is_none va then own_free p a
           end;
           if e == Exhausted then None else raise e)
 
@@ -654,16 +668,17 @@ let alloc ?(contiguous = false) ?va s n =
    leaks the addresses and frees nobody else's. *)
 let free s w =
   let a = Window.address w and n = Window.length w in
-  Lock.protect state @@ fun () ->
+  let p = s.process in
+  Lock.protect p.state @@ fun () ->
   match Tables.Range.find s.allocs (a, n) with
   | exception Not_found -> ()
-  | c -> if uncount s.allocs c a n then own_free a
+  | c -> if uncount p s.allocs c a n then own_free p a
 
 (* The function at [bus] under [root] leaves the lists of the process's
    files, each as its marker goes, and each file of [root] that then lists no
    function and holds no block goes: a leave an exception ended is made again
    whole. *)
-let leave ~root bus =
+let leave p ~root bus =
   List.iter
     (fun (f : file) ->
       if f.root = root then begin
@@ -671,45 +686,48 @@ let leave ~root bus =
           unmark f.path bus;
           f.reachers <- List.filter (( <> ) bus) f.reachers
         end;
-        collect f
+        collect p f
       end)
-    !files
+    p.files
 
 (* Gives back every take [table] counts, one at a time. *)
-let uncount_all table ~own =
+let uncount_all p table ~own =
   Tables.Range.fold (fun k c l -> (k, c) :: l) table []
   |> List.iter (fun ((a, n), c) ->
-         unwind c a n;
-         while c.whole > 0 do
-           c.whole <- c.whole - 1;
-           c.part <- n;
-           unwind c a n
-         done;
-         Tables.Range.remove table (a, n);
-         if own then own_free a)
+      unwind p c a n;
+      while c.whole > 0 do
+        c.whole <- c.whole - 1;
+        c.part <- n;
+        unwind p c a n
+      done;
+      Tables.Range.remove table (a, n);
+      if own then own_free p a)
 
 let close s =
-  Lock.protect state @@ fun () ->
-  uncount_all s.reaches ~own:false;
-  leave ~root:s.root s.bus
+  let p = s.process in
+  Lock.protect p.state @@ fun () ->
+  uncount_all p s.reaches ~own:false;
+  leave p ~root:s.root s.bus
 
 (* No function leaves a list here: a later take of [s]'s function may have
    joined one, and its marker must stay while the process may die with that
    take's GPU writing the file. *)
 let free_all s =
-  Lock.protect state @@ fun () ->
-  uncount_all s.allocs ~own:true;
-  free_unheld ();
-  List.iter (fun (f : file) -> if f.root = s.root then collect f) !files
+  let p = s.process in
+  Lock.protect p.state @@ fun () ->
+  uncount_all p s.allocs ~own:true;
+  free_unheld p;
+  List.iter (fun (f : file) -> if f.root = s.root then collect p f) p.files
 
 (* Every block of the [n] bytes at [a] must be [s]'s root's: memory of the
    process's own, or of another machine, would not outlive the process. A
    block no store counts holds nothing [alloc] gave: an exception that cut
    its free may have punched its page out already. *)
 let reach s a n =
-  Lock.protect state @@ fun () ->
+  let p = s.process in
+  Lock.protect p.state @@ fun () ->
   let held (at, _, _) =
-    match Tables.Address.find blocks at with
+    match Tables.Address.find p.blocks at with
     | b -> b.file.root = s.root && b.users > 0
     | exception Not_found -> false
   in
@@ -719,18 +737,19 @@ let reach s a n =
     (* Each file lists the bus before a block counts it: a failed marker
        counts nothing, and a list longer than needed only leaks. *)
     List.iter
-      (fun (at, _, _) -> join (Tables.Address.find blocks at).file s.bus)
+      (fun (at, _, _) -> join (Tables.Address.find p.blocks at).file s.bus)
       ps;
-    count (count_of s.reaches a n) a n (fun (at, _, _) ->
-        Tables.Address.find blocks at);
-    Some (runs a n)
+    count p (count_of s.reaches a n) a n (fun (at, _, _) ->
+        Tables.Address.find p.blocks at);
+    Some (runs p a n)
   end
 
 let unreach s a n =
-  Lock.protect state @@ fun () ->
+  let p = s.process in
+  Lock.protect p.state @@ fun () ->
   match Tables.Range.find s.reaches (a, n) with
   | exception Not_found -> ()
-  | c -> ignore (uncount s.reaches c a n : bool)
+  | c -> ignore (uncount p s.reaches c a n : bool)
 
 (* Whether the process that made the file at [path] died: the lock it held
    while it lived is free. A lock that cannot be tested reads as held. Raises
@@ -750,9 +769,9 @@ let if_dead path f =
 
 (* The memory files under [root] other processes made, and the markers whose
    file is gone: a file is named before its markers and deleted before them, so
-   a marker is an orphan only once its file was deleted. [state] is held. *)
-let others ~root =
-  let mine = List.map (fun (f : file) -> f.path) !files in
+   a marker is an orphan only once its file was deleted. [p.state] is held. *)
+let others p ~root =
+  let mine = List.map (fun (f : file) -> f.path) p.files in
   let dir = Filename.concat root hugepages in
   match Sys.readdir dir with
   | exception Sys_error _ -> ([], [])
@@ -777,8 +796,8 @@ let others ~root =
    [root] that processes that died left, and the files no function reaches go.
    A file whose markers cannot be listed stays, which only leaks it. [state] is
    held. *)
-let sweep ~root ~reset =
-  let files, orphans = others ~root in
+let sweep p ~root ~reset =
+  let files, orphans = others p ~root in
   List.iter unlink orphans;
   List.iter
     (fun path ->
@@ -788,15 +807,18 @@ let sweep ~root ~reset =
     files
 
 let collect_dead ~root =
-  Lock.protect state @@ fun () -> sweep ~root ~reset:None
+  let p = here () in
+  Lock.protect p.state @@ fun () -> sweep p ~root ~reset:None
 
 let forget ~root ~bus =
-  Lock.protect state @@ fun () -> sweep ~root ~reset:(Some bus)
+  let p = here () in
+  Lock.protect p.state @@ fun () -> sweep p ~root ~reset:(Some bus)
 
 (* A file that cannot be opened for another reason than its end might hold the
    GPU's memory: it is no answer. *)
 let left ~root ~bus =
-  Lock.protect state @@ fun () ->
+  let p = here () in
+  Lock.protect p.state @@ fun () ->
   List.exists
     (fun path ->
       match dead path with
@@ -804,4 +826,4 @@ let left ~root ~bus =
       | exception Unix.Unix_error (ENOENT, _, _) -> false
       | exception Unix.Unix_error (e, _, _) ->
           Fail.fail "reading %s: %s" path (Unix.error_message e))
-    (fst (others ~root))
+    (fst (others p ~root))
