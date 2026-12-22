@@ -3110,12 +3110,6 @@ let fp8_index = function
 (* The name of an 8-bit float's format in AMD's builtins. *)
 let fp8_kind dt = if fp8_index dt = 0 then "fp8" else "bf8"
 
-(* The 8-bit floats the GPU [arch] has. *)
-let amd_fp8s = function
-  | "gfx942" -> Dtype.fp8_fnuz
-  | "gfx950" | "gfx1200" | "gfx1201" -> Dtype.fp8_ocp
-  | _ -> []
-
 (* The device library's [op] of a float's width. *)
 let ocml op =
   unary (fun x dt ->
@@ -3208,7 +3202,7 @@ let hip_lang arch =
   let string_rewrite =
     Pattern_matcher.concat
       ([ zeros; nontemporal_rewrite ]
-      @ (if amd_fp8s arch = [] then [] else [ fp8_rewrite ])
+      @ (if Amd_plan.fp8s arch = [] then [] else [ fp8_rewrite ])
       @ (if is_cdna arch then [ cdna_rewrite ] else [])
       @ [ base_rewrite ])
   in
@@ -3358,7 +3352,7 @@ let hip_extra_matcher arch =
     @ (if String.starts_with ~prefix:"gfx12" arch then [ pm_select_gated_loads ]
        else [])
     @
-    if amd_fp8s arch = [] then []
+    if Amd_plan.fp8s arch = [] then []
     else
       [ Tc.pm_wmma_fp8 (if is_cdna arch then Dtype.Uint64 else Dtype.Uint32) ])
 
@@ -3457,12 +3451,12 @@ let hip_wmma arch ~rdna4 (name, (n, m, k), dtype_in, dtype_out, _) =
    tie to even past its greatest finite value, 57344. *)
 let f32_to_fp8 arch =
   let fp8_max =
-    match amd_fp8s arch with
+    match Amd_plan.fp8s arch with
     | dt :: _ -> Format.asprintf "%a" Dtype.pp_const (Dtype.max dt)
     | [] -> invalid_arg (strf "%S has no 8-bit float" arch)
   in
   let clamp =
-    if amd_fp8s arch = Dtype.fp8_fnuz then
+    if Amd_plan.fp8s arch = Dtype.fp8_fnuz then
       strf
         "  v = \
          (((*(unsigned*)&v)&0x7F800000)!=0x7F800000)?__builtin_amdgcn_fmed3f(v,is_bf8?57344.0f:%sf,is_bf8?-57344.0f:-%sf) \
@@ -3561,30 +3555,11 @@ let hip_kernel arch ~rdna4 ?(prefix = []) l ~name kernel bufs uops =
 
 let hip_with compiler (target : Helpers.Target.t) =
   let arch = target.arch in
-  let tensor_cores = Tc.amd arch and lang = hip_lang arch in
-  let rdna4 = List.equal Tc.equal tensor_cores Tc.amd_rdna4 in
-  let native dt =
-    (not (Dtype.mem dt Dtype.fp8s)) || Dtype.mem dt (amd_fp8s arch)
-  in
-  (* __builtin_fmaf16 is LLVM's fma of halves, V_FMA_F16 on every GPU here: "D =
-     S0 * S1 + S2", fused (RDNA4 ISA). *)
-  let fma dt = Dtype.mem dt Dtype.[ Float16; Float32; Float64 ] in
-  (* A wave holds 64 threads on gfx9 and 32 from gfx10, which HIP compiles for
-     by default ("AMD devices return 64 for gfx9 and 32 for gfx10 and above",
-     HIP's [warpSize]). *)
-  let simd_threads =
-    if String.starts_with ~prefix:"gfx9" arch then 64 else 32
-  in
-  (* A workgroup holds at most 1024 threads ("Maximum number of threads per
-     block", HIP's hardware features). *)
-  let local_threads_max = 1024 in
-  (* Only gfx12 needs the launch's limit, though gfx11 reports the same. *)
-  let global_max = [ 2147483647; 65535; 65535 ] in
-  Renderer.v ~name:"HIPRenderer" ~half8:true ~shared_max:65536
-    ~local_threads_max ~simd_threads ~global_max
-    ~global_prod_max:[ 0xFFFFFFFF; 0xFFFFFFFF; 0xFFFFFFFF ]
-    ~tensor_cores ~extra_matcher:(hip_extra_matcher arch)
-    ~code_for_op:lang.code_for_op ~native ~fma
+  let lang = hip_lang arch in
+  let rdna4 = List.equal Tc.equal (Tc.amd arch) Tc.amd_rdna4 in
+  (* __builtin_fmaf16 is LLVM's fma of halves, V_FMA_F16. *)
+  Amd_plan.renderer ~name:"HIPRenderer" ~extra_matcher:(hip_extra_matcher arch)
+    ~code_for_op:lang.code_for_op
     ~render:(render (hip_kernel arch ~rdna4) lang)
     ~compiler:(compiler arch) target
 
