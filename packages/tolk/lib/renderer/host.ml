@@ -39,6 +39,8 @@ let own c ~general ~pointer u =
   | Op.Param ->
       let n = List.nth c.arguments (param_arg_of u).slot in
       Some (Isa.copy (Isa.reg n))
+  (* An address reads it by its label. *)
+  | Op.Binary -> Some u
   (* A workgroup of the host is one thread, which waits for no other. *)
   | Op.Barrier -> Some (group (src u))
   | Op.Call -> called c ~general ~pointer u

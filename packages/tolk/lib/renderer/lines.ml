@@ -96,8 +96,11 @@ let select s u =
       if bound == n then None else Some (replace u ~src:(bound :: marks))
   | (Op.If | Op.Endif), _ -> refuse s u
   | Op.Call, _ when is_instruction s.rows u -> None
-  | (Op.Param | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ -> (
-      match s.own u with None -> refuse s u | selected -> selected)
+  | (Op.Param | Op.Binary | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ -> (
+      match s.own u with
+      | None -> refuse s u
+      | Some x when x == u -> None
+      | selected -> selected)
   | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
       Some (computed s u)
   | _ -> None

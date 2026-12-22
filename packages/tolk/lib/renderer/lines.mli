@@ -70,9 +70,10 @@ type ('operand, 'code) selection = {
           boolean [c] holds, or where it fails if not [holds]: a loop's jump
           back, and a branch's past what it runs ({!Isa.with_branches}). *)
   own : Ops.t -> Ops.t option;
-      (** What the machine does its own way: an {!Op.Param}, an {!Op.Special},
-          an {!Op.Barrier}, an {!Op.Wmma} or an {!Op.Call} that is no
-          instruction. It is [None] for one that the set has not. *)
+      (** What the machine does its own way: an {!Op.Param}, a table of bytes
+          ({!Op.Binary}), an {!Op.Special}, an {!Op.Barrier}, an {!Op.Wmma} or
+          an {!Op.Call} that is no instruction. It is [None] for one that the
+          set has not, and the node itself where it stays as it is. *)
 }
 (** The type for what selection asks of an instruction set. Each function is
     given a node whose sources are not selected, and gives instructions or nodes
