@@ -917,6 +917,44 @@ let where_places op dt =
     sizes = [ (1, dt, 5 * n) ];
   }
 
+(* The greatest integer of each of [n] rows, as the float64 of its bits, or 2
+   where that is below 2 or a NaN: each row has a loop of its own, so that its
+   comparisons are of a scalar. *)
+let greatest_of_rows n =
+  let width = 8 in
+  let i = range n in
+  let greatest row =
+    let j = range ~axis:(row + 1) width in
+    let x =
+      at (buffer 1 (n * width) Int64) (Ops.add j (Ops.int (row * width)))
+    in
+    Ops.bitcast (Ops.reduce x Op.Max [ j ]) Float64
+  in
+  let of_row =
+    List.fold_left
+      (fun rest row ->
+        Ops.where (Ops.lt i (Ops.int (row + 1))) (greatest row) rest)
+      (greatest (n - 1))
+      (List.rev (List.init (n - 1) Fun.id))
+  in
+  let least = like of_row 2 in
+  let replaced = Ops.alu (Ops.lt of_row least) Or [ Ops.ne of_row of_row ] in
+  {
+    name = Printf.sprintf "the greatest of %d rows, as floats" n;
+    sink =
+      sink
+        ~opts:[ upcast 0 n ]
+        "greatest_of_rows"
+        [
+          Ops.end_
+            (Ops.store
+               (at (buffer 0 n Float64) i)
+               (Ops.where replaced least of_row))
+            [ i ];
+        ];
+    sizes = [ (1, Int64, n * width) ];
+  }
+
 (* Integers of 64 bits as [into], chosen by comparisons of them. *)
 let chosen_as into =
   let n = 16 in
@@ -1351,6 +1389,7 @@ let kernels =
         (fun dt -> [ repeated dt ~stored:false; repeated dt ~stored:true ])
         Dtype.[ Float32; Float64; Float16; Int32 ];
       [ trips_by_a_float; around_a_loop ];
+      List.map greatest_of_rows [ 2; 3; 4 ];
       List.concat_map
         (fun same ->
           List.map (selects_by_no_load ~same)

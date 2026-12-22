@@ -147,6 +147,11 @@ val loops_of_rows : Dtype.t -> int -> kernel
 (** [loops_of_rows dt n] copies each of 3 rows of [n] elements, plus one, by a
     loop of the kernel's own. *)
 
+val greatest_of_rows : int -> kernel
+(** [greatest_of_rows n] is the greatest integer of each of [n] rows, which a
+    loop of its own computes, as the float of its bits, and 2 where that is
+    below 2 or a NaN. *)
+
 val statuses : Dtype.t -> int -> kernel
 (** [statuses dt n] is which of [n] statuses are still [-1] once one is [0]
     where a first flag is set and [4] where a second is. *)

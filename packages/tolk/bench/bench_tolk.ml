@@ -348,6 +348,7 @@ let instruction_kernels =
     "invert_permutation";
     "first_row";
     "squared_norms";
+    "scaled_norms";
     "first_places";
     "identity_16";
     "take_or_own";

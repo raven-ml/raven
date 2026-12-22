@@ -91,6 +91,19 @@ let rec lanes_of ~any x =
       Some (List.init n (fun k -> Lanes.at x [ k ]))
   | _ -> None
 
+(* Whether [x] is a boolean computed from places alone. Its lane is cheap to
+   compute apart, so what reads a stack of such lanes is a vector whether or not
+   they are one comparison ([mask]): the gates of a padding by rows are not. A
+   comparison of values computed apart would be moved into the vector and
+   out. *)
+let compares_places x =
+  let is_place s = Dtype.equal (dtype s) Weak_int || is_literal s in
+  let gate u = is_elementwise u && not (is_place u) in
+  let reads_places u = List.for_all (fun s -> gate s || is_place s) (src u) in
+  Dtype.is_bool (dtype x)
+  && gate x
+  && List.for_all reads_places (toposort ~calls:Skip ~gate x)
+
 (* The vector [x] is of [n] lanes in the flat order of its shape, if it holds
    them in order, through reshapes: an elementwise operation of [n] lanes, or a
    stack of [n] lanes of values that move into a vector ([lanes_of]). A load
@@ -102,7 +115,7 @@ let rec in_order vs n x =
   if is Op.Reshape x then in_order vs n (nth x 0)
   else if is_elementwise x && equal_shape (shape x) [ Int n ] then Some x
   else
-    let any x = vs.selects && Dtype.is_bool (dtype x) in
+    let any x = vs.selects && compares_places x in
     match lanes_of ~any x with
     | Some l when List.compare_length_with l n = 0 ->
         if is Op.Stack x && List.equal ( == ) l (src x) then Some x

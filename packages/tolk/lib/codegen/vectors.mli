@@ -38,10 +38,10 @@ val operation : t -> Ops.t -> Ops.t option
     constants, loads, lanes of vectors and operations on vectors. An operation
     of more lanes than a vector's is computed in several vectors.
 
-    Where instructions are selected, a vector of booleans computed apart holds
-    its lanes in order too, and a conversion of places that a constant each is
-    added to one term, as random bits are of a counter, is computed as the term
-    in every lane plus a vector of the constants. *)
+    Where instructions are selected, a vector of booleans computed apart from
+    places alone holds its lanes in order too, and a conversion of places that a
+    constant each is added to one term, as random bits are of a counter, is
+    computed as the term in every lane plus a vector of the constants. *)
 
 val split_lanes : int -> Ops.t -> Ops.t list -> int -> Ops.t
 (** [split_lanes lanes b operands n] is the operation [b], of [n] lanes, on

@@ -37,6 +37,11 @@ let selects_nothing k =
     (fun s -> not (contains "blend" s))
     (listing (compile k.sink))
 
+let keeps_masks_in_vectors k =
+  satisfies ~claim:"moves no mask through a general register" string
+    (fun s -> not (contains "neg " s || contains "vpextrd" s))
+    (listing (compile k.sink))
+
 let keeps_rows k =
   satisfies ~claim:"multiplies whole rows, their lanes in order" string
     (fun s ->
@@ -144,6 +149,10 @@ let () =
            ~id:(fun k -> k.name)
            [ statuses Int32 32; statuses Int64 32 ]
            selects_nothing;
+         cases "a scalar's comparisons choose where they are computed"
+           ~id:(fun k -> k.name)
+           [ greatest_of_rows 3; greatest_of_rows 4 ]
+           keeps_masks_in_vectors;
          cases "a loop that only stores takes vectors"
            ~id:(fun k -> k.name)
            [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
