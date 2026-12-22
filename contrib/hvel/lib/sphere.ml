@@ -82,10 +82,11 @@ let some_circle () =
 
    Two planes have [n = 0], and so do spheres around one center, up to the
    rounding of [w' s] and [w t]. As [n ∧ s] is [w (s ∧ t)] and [n ∧ t] is [w' (s
-   ∧ t)], [n] cuts both spheres in the circle. It cuts the one whose center is
-   nearer to the origin, which has smaller numbers and is no plane. It misses
-   where its distance to that center is greater than the radius. Both are
-   compared times the weight of that sphere. *)
+   ∧ t)], [n] cuts either sphere in the circle, turned around where the weight
+   of that sphere is negative. Times the weight it is never turned. [n] cuts the
+   sphere whose center is nearer to the origin, which has smaller numbers and is
+   no plane. It misses where its distance to that center is greater than the
+   radius. Both are compared times the weight. *)
 let meet s t =
   let s, t = Kind.(two "Sphere.meet" sphere s sphere t) in
   let s = read s and t = read t in
@@ -97,9 +98,12 @@ let meet s t =
   let s2 = Algebra.norm2 ws and t2 = Algebra.norm2 wt in
   let rounding = Nx.mul_s (Nx.add s2 t2) (Numbers.least_sine n2 ** 2.) in
   let concentric = Nx.less_equal n2 rounding in
+  let length = Nx.sqrt (Nx.where concentric (Nx.ones_like n2) n2) in
+  let n = Algebra.(of_number (Nx.recip length) * n) in
   let nearer = Algebra.where (Nx.less_equal s2 t2) s t in
-  let distance = Nx.div (Algebra.inner n nearer) (Nx.sqrt n2) in
+  let distance = Algebra.inner n nearer in
   let apart = Nx.greater (Nx.square distance) (Algebra.norm2 nearer) in
   let hit = Nx.logical_not (Nx.logical_or concentric apart) in
-  let c = Algebra.(where hit (wedge n nearer) (some_circle ())) in
+  let cut = Algebra.(wedge n (of_number (weight nearer) * nearer)) in
+  let c = Algebra.where hit cut (some_circle ()) in
   (~circle:(Conversions.to_circle c), ~hit)

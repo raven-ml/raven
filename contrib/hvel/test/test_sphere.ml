@@ -190,6 +190,28 @@ let circle_of s t =
 
 let meetings =
   [
+    prop "a negative multiple of one sphere turns the normal, moved or not"
+      (Gen.quad rigid (Gen.pair place place)
+         (Gen.pair (Gen.float_range 0.5 1.) (Gen.float_range 0.5 1.))
+         (Gen.pair Gen.bool Gen.bool))
+      (fun (m, (c, d), (a, b), (s_negative, t_negative)) ->
+        assume (length (c -: d) > 0.5);
+        cover "one is negative" (s_negative <> t_negative);
+        cover "both are" (s_negative && t_negative);
+        (* Each holds the point halfway between the centers. *)
+        let r = length (c -: d) in
+        let signed x negative = if negative then -.x else x in
+        let a = signed a s_negative and b = signed b t_negative in
+        let normal f =
+          let s = Nx.mul_s (sphere (f c) r) a in
+          let t = Nx.mul_s (sphere (f d) r) b in
+          let ~circle, ~hit = Sphere.meet s t in
+          is_hit true hit;
+          Circle.normal circle
+        in
+        let n = Float.copy_sign 1. (a *. b) *: unit (c -: d) in
+        same ~msg:"in place" 1e-10 (of_v n) (normal Fun.id);
+        same ~msg:"moved" 1e-10 (of_v (turn m n)) (normal (apply m)));
     test "the normal points from the second center to the first" (fun () ->
         let s = sphere o 5. and t = sphere (6., 0., 0.) 5. in
         let ~hit, .. = Sphere.meet s t in

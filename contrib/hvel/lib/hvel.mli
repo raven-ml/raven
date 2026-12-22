@@ -38,9 +38,8 @@
       One motion moves any batch of points. To move 100 points by each of 32
       motions, the motions must have shape [[32; 1; 8]].
     - A vector labelled [~axis], [~normal] or [~direction] is used for its
-      direction alone. It may have any length whose square the dtype holds. A
-      zero vector gives NaN. A normal or a direction that a function returns has
-      length 1.
+      direction alone. It may have any length but zero, which gives NaN. A
+      normal or a direction that a function returns has length 1.
     - The numbers of a motion, a line, a plane or a circle must satisfy what its
       type states. Every function here returns such numbers, up to rounding.
       Free numbers, such as a network's output, a mean or an optimiser's step,
@@ -49,9 +48,9 @@
       through it, so a loss can be small at a wrong pose. Any six numbers are a
       twist. Five numbers whose last is positive are a sphere, which may have no
       points ({!Sphere}).
-    - A length, and the scale of numbers that may have any, must have a sixth
-      power that the dtype holds. In float32 it is then between 1e-6 and 1e6.
-      Beyond, a function may return 0, an infinity, NaN or a miss.
+    - In float32 a length must be between 1e-6 and 1e6. So must the factor on
+      numbers that allow one, such as a sphere's. Beyond, a function may return
+      0, an infinity, NaN or a miss.
     - Angles are in radians and turn counterclockwise seen from the tip of the
       axis. Frames are right-handed.
     - Every function can be differentiated, mapped and compiled, and reads no
@@ -408,7 +407,8 @@ module Sphere : sig
     ('b, 'd) point ->
     ('b, 'd) sphere
   (** [through p q r s] is the sphere of four points. They must not be on one
-      plane, where it is not finite or, by rounding, any large sphere. *)
+      plane, where it is not finite or, by rounding, any large sphere. In
+      float32 its gradient may not be finite for points closer than 1e-5. *)
 
   val of_point : ('b, 'd) point -> ('b, 'd) sphere
   (** [of_point p] is [p] as a sphere of radius 0. *)
@@ -456,8 +456,9 @@ module Sphere : sig
     ('b, 'd) sphere ->
     (circle:('b, 'd) circle * hit:'d Nx.bool_t)
   (** [meet s t] is the circle where [s] and [t] cross. Its normal points from
-      [t]'s center to [s]'s. It misses where the centers are equal up to
-      rounding, and where both are planes, which {!Plane.meet} takes. *)
+      [t]'s center to [s]'s, and a negative multiple of one of the two turns it
+      around. It misses where the centers are equal up to rounding, and where
+      both are planes, which {!Plane.meet} takes. *)
 end
 
 (** Circles. *)
@@ -474,7 +475,8 @@ module Circle : sig
     ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) point -> ('b, 'd) circle
   (** [through p q r] is the circle of three points. They turn counterclockwise
       seen from the tip of its normal. They must not be on one line, where it is
-      not finite or, by rounding, any large circle. *)
+      not finite or, by rounding, any large circle. In float32 its gradient may
+      not be finite for points closer than 1e-4. *)
 
   val move : ('b, 'd) motion -> ('b, 'd) circle -> ('b, 'd) circle
   (** [move m c] is [c] moved by [m]. *)
