@@ -15,6 +15,7 @@ open Windtrap
 open Contract_cases
 module A = Nx_array
 module D = Nx_array.Dtype
+module L = Nx_array.Layout
 module Support = Nx_kernels_support
 
 (* Cases made when a law first runs them: windtrap declares the suite in its
@@ -526,8 +527,26 @@ let integer_want c =
   cast_to c.out
     (cast_to c.acc (A.Any (A.of_array D.Int64 (Iarray.of_array y) sums)))
 
-(* Integer accumulators, operands of [dts], and a result of the accumulator's
-   dtype or of one of them. *)
+let narrow_floats =
+  D.[ Any Float16; Any Bfloat16; Any Float8_e4m3fn; Any Float8_e5m2 ]
+
+(* At most 8 rows of a narrow float by a complex of [dts], in [acc] into [out].
+   The rows are C-contiguous, of a multiple of 16 terms, so that a kernel that
+   loads 16 bytes at once does. *)
+let float_rows_case ~acc ~out dts =
+  let open Gen in
+  let* nb = int_range 0 1 and+ m = int_range 1 8 and+ n = int_range 1 24 in
+  let* k = int_range 1 3 and+ with_init = bool and+ seed = int in
+  let* da = of_list ~pp:pp_dtype narrow_floats
+  and+ db = of_list ~pp:pp_dtype (List.filter is_complex dts)
+  and+ vb = view (2 + nb) nb in
+  let e = (Array.make nb 2, [| m |], [| n |], [| 16 * k |]) in
+  let init = if with_init then Some (E.plain (2 + nb)) else None in
+  constant (make ~acc ~out e (da, E.plain (2 + nb)) (db, vb) init seed)
+
+(* Integer accumulators, operands of [dts], one case in four of
+   {!float_rows_case}, and a result of the accumulator's dtype or of one of
+   [dts]. *)
 let integer_case dts =
   Gen.with_pp pp_case
     (Gen.bind
@@ -539,7 +558,12 @@ let integer_case dts =
                 (2, Gen.constant ~pp:pp_dtype acc);
                 (1, Gen.of_list ~pp:pp_dtype dts);
               ])
-           (fun out -> case_of ~acc ~out ~dts ())))
+           (fun out ->
+             Gen.frequency
+               [
+                 (3, case_of ~acc ~out ~dts ());
+                 (1, float_rows_case ~acc ~out dts);
+               ])))
 
 let dtype_of (A.Any x) = D.Any (A.dtype x)
 
@@ -552,7 +576,102 @@ let law_integer (b : Support.backend) c =
   cover "other operands" (not (narrow c.a && narrow c.b));
   cover "init" (c.init <> None);
   cover "a result of another dtype" (c.out <> c.acc);
+  let rows, _ = rows_cols c in
+  let contiguous (A.Any x) =
+    Array.for_all (fun (i, _) -> L.stride (A.layout x) i = 1) c.contracting
+  in
+  cover "few contiguous rows of a narrow float by a complex"
+    (rows <= 8 && contiguous c.a
+    && List.mem (dtype_of c.a) narrow_floats
+    && is_complex (dtype_of c.b));
   match run b c with
+  | None -> fail "declined"
+  | Some y ->
+      equal (array string)
+        (Support.elements (integer_want c))
+        (Support.elements y)
+
+(* A float16 a whose rows are stored apart, by a complex128 b, in int64. *)
+let float_by_complex =
+  let apart = { (E.plain 6) with stored = [| 0; 1; 3; 2; 4; 5 |] } in
+  let int64 = D.Any D.Int64 in
+  let e = ([| 2 |], [| 2; 2; 2 |], [| 2; 2; 2 |], [| 2; 2 |]) in
+  make ~draw:finite_value ~acc:int64 ~out:int64 e (D.Any D.Float16, apart)
+    (c128, E.plain 6)
+    None 1
+
+(* How a float a meets an integer accumulator: by a real b, by a complex one, or
+   in a call of one group. *)
+type float_call = By_real | By_complex | By_rows | By_contracting
+
+let float_calls =
+  [
+    (By_real, "by int32");
+    (By_complex, "by complex64");
+    (By_rows, "Rows by int32");
+    (By_contracting, "Contracting by int32");
+  ]
+
+let float_rows =
+  List.concat_map
+    (fun dt ->
+      List.concat_map
+        (fun acc -> List.map (fun (call, _) -> (dt, acc, call)) float_calls)
+        D.[ Any Int64; Any Int8; Any Uint8 ])
+    narrow_floats
+
+let float_id (dt, acc, call) =
+  Format.asprintf "%a into %a, %s" pp_dtype dt pp_dtype acc
+    (List.assoc call float_calls)
+
+(* nx_kernel.mli: an element enters acc as Prog.Cast stores it, a float toward
+   zero and saturated. a, of negatives, fractions and values past an int8 and a
+   uint8, is contiguous along its terms, or along its rows where the terms are
+   segmented. By a real b it has 9 rows, so that a GPU transposes the call,
+   whose b has few columns, and loads a as the b of a product by a vector. *)
+let test_float (b : Support.backend) (dt, acc, call) =
+  let xs = [| -3.; 2.; 320.; -1.5; 0.5; -320.; 1.; -1. |] in
+  let filled dt s f =
+    cast_to dt
+      (A.Any (A.of_array D.Float64 (Iarray.of_array s) (Array.init (total s) f)))
+  in
+  let factor i = float_of_int ((i mod 5) - 1) in
+  let by = if call = By_complex then c64 else D.Any D.Int32 in
+  let sa, contracting =
+    match call with
+    | By_contracting -> ([| 16; 16 |], [| (0, 0) |])
+    | By_real -> ([| 9; 16 |], [| (1, 0) |])
+    | By_complex | By_rows -> ([| 2; 16 |], [| (1, 0) |])
+  in
+  let c =
+    {
+      batch = [||];
+      contracting;
+      acc;
+      a = filled dt sa (fun i -> xs.(((i * 3) + (i / 16)) mod 8));
+      b = filled by [| 16; 3 |] factor;
+      init = None;
+      out = acc;
+      views = [];
+    }
+  in
+  let zeros n = int64s [| n |] (Array.make n 0L) in
+  let got =
+    match call with
+    | By_real | By_complex -> run b c
+    | By_rows ->
+        let segments =
+          Nx_kernel.Rows { ids = zeros 2; a_axis = 0; b_axis = 2 }
+        in
+        let c = { c with b = filled by [| 16; 3; 1 |] factor } in
+        contract_on b ~segments c [| 2; 3 |]
+    | By_contracting ->
+        let segments =
+          Nx_kernel.Contracting { ids = zeros 16; groups = 1; pair = 0 }
+        in
+        contract_on b ~segments c [| 1; 16; 3 |]
+  in
+  match got with
   | None -> fail "declined"
   | Some y ->
       equal (array string)
@@ -1433,10 +1552,13 @@ let laws ?paths ~examples (d : Support.declared) =
           Format.asprintf "%a, %s" pp_dtype acc what)
         "an output's products sum from +0, then its init adds" signed_zeros
         (run test_signed_zeros);
-      prop
+      prop ~examples:[ float_by_complex ]
         "an integer contraction is its products' sum modulo the accumulator, \
          cast once into dst"
         (integer_case D.all) (run law_integer);
+      cases ~id:float_id
+        "a float enters an integer accumulator as a cast stores it" float_rows
+        (run test_float);
       prop "a destination through a view gets a fresh one's bits"
         (view_case_of finite_computed)
         (run (law_dst_view ~covers:shows_order));

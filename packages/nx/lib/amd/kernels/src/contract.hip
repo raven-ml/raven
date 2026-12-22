@@ -714,7 +714,8 @@ template <class C, int R, bool A> struct Convert {
   }
 
   /* A chunk's elements decoded: the common dtypes inline (fast() names
-     them). */
+     them). A float enters an integer accumulator through decode_any, which
+     saturates it. */
   template <int W> DEVICE_MEMBER void decode(const uint4 &raw, T *val) const {
     constexpr int CE = 16 / W;
     auto bits = [&](int u) -> u64 {
@@ -730,17 +731,19 @@ template <class C, int R, bool A> struct Convert {
     }                                                                          \
     return;                                                                    \
   }
-    if constexpr (W == 1) {
+    if constexpr (W == 1 && is_float<T>) {
       FAST(NX_FLOAT8_E4M3FN, (T)e4m3_float((uint32_t)x))
       FAST(NX_FLOAT8_E5M2, (T)f16_float((uint32_t)x << 8))
+    }
+    if constexpr (W == 1) {
       FAST(NX_INT8, (T)(int8_t)x)
       FAST(NX_UINT8, (T)(uint8_t)x)
     }
-    if constexpr (W == 2) {
+    if constexpr (W == 2 && is_float<T>) {
       FAST(NX_FLOAT16, (T)f16_float((uint32_t)x))
       FAST(NX_BFLOAT16, (T)as_float((uint32_t)x << 16))
-      FAST(NX_INT16, (T)(int16_t)x)
     }
+    if constexpr (W == 2) FAST(NX_INT16, (T)(int16_t)x)
     if constexpr (W == 4 && is_float<T>) FAST(NX_FLOAT32, (T)as_float((uint32_t)x))
     if constexpr (W == 4) FAST(NX_INT32, (T)(int32_t)x)
 #undef FAST
@@ -782,9 +785,11 @@ template <class C, int R, bool A> struct Convert {
 
   /* The dtypes chunked() decodes inline. */
   static DEVICE_MEMBER bool fast(int fmt) {
+    if constexpr (!is_float<T>)
+      return fmt == NX_INT8 || fmt == NX_UINT8 || fmt == NX_INT16 || fmt == NX_INT32;
     return fmt == NX_FLOAT8_E4M3FN || fmt == NX_FLOAT8_E5M2 || fmt == NX_INT8 ||
            fmt == NX_UINT8 || fmt == NX_FLOAT16 || fmt == NX_BFLOAT16 ||
-           fmt == NX_INT16 || (is_float<T> && fmt == NX_FLOAT32) || fmt == NX_INT32;
+           fmt == NX_INT16 || fmt == NX_FLOAT32 || fmt == NX_INT32;
   }
 
   /* An element at a time: any layout. */
