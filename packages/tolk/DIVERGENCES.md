@@ -6398,15 +6398,19 @@ union, as fast on CUDA, on the host and in compile time.
   context does, and every other end that closes one of those ranges, along
   other ranges too, stands aside while its ranges are renamed, so the loop
   it reads runs once. Ends that do not reach each other merge as before,
-  beside those that do. tinygrad refuses these kernels over loop ranges;
-  tolk computes the right values.
+  beside those that do. A range is known by its argument, which it keeps when
+  one that its bound reads is cloned. tinygrad refuses these kernels over loop
+  ranges; tolk computes the right values.
 - **Reason:** (e).
 - **Pinned by:** `Tolk.Codegen › effects run as often as written › a copy
   reads the copy ended before it`, over upcast and loop ranges, apart and
   shared, and `› a copy that reads an end of its range along another range
   runs that end once`, whose second end takes cloned ranges as D137 gives
-  them, which tinygrad does not (its linearizer then refuses the kernel); over threads, `lanes and threads › an end reading the stores of an
-  end of its threads runs after it on CUDA`.
+  them, which tinygrad does not (its linearizer then refuses the kernel);
+  `full_rewrite_to_sink › each loop has an identity where a range bounds
+  another`; rune's Jit suite, `reductions of one axis give eager's values where a
+  sum's last block is short`; over threads, `lanes and threads › an end reading
+  the stores of an end of its threads runs after it on CUDA`.
 
 ## D238. A tensor core says whether its accumulator chains
 

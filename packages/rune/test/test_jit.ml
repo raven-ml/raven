@@ -3096,6 +3096,44 @@ let test_renderers () =
     [ (1, [ false ]); (1, [ true ]); (0, []); (0, []) ]
     (List.map call [ false; true; false; true ])
 
+(* One kernel reduces an axis by a sum, a maximum and a minimum, in each order.
+   The sum adds in blocks of at most 256 terms. The last is short where no
+   divisor of the length is from 128 to 256, and its loop's trips are read from
+   the loop over the blocks. The elements are integers, whose sums are exact in
+   any order. *)
+let short_blocks = [ 257; 2049; 8191 ]
+
+let orders =
+  let sum = ("sum", fun x -> Nx.sum x) in
+  let max = ("max", fun x -> Nx.max x) and min = ("min", fun x -> Nx.min x) in
+  [
+    [ sum; max ];
+    [ max; sum ];
+    [ sum; max; min ];
+    [ sum; min; max ];
+    [ max; sum; min ];
+    [ min; sum; max ];
+    [ max; min; sum ];
+    [ min; max; sum ];
+  ]
+
+let law_short_blocks reductions =
+  Compiled.here ();
+  let weigh k y = Nx.mul_s y (Float.of_int (k + 1)) in
+  let f x =
+    List.mapi (fun k (_, reduce) -> weigh k (reduce x)) reductions
+    |> List.fold_left Nx.add (Nx.zeros Nx.float32 [||])
+  in
+  let holds on n =
+    let x = Nx.init Nx.float32 [| n |] (fun i -> Float.of_int (i.(0) mod 7)) in
+    let y =
+      Tolk.Setting.(context [ B (machine_code, on) ]) (fun () -> Rune.jit' f x)
+    in
+    let msg = Printf.sprintf "%d elements, MACHINE_CODE=%b" n on in
+    equal ~msg float_exact (Nx.item [] (f x)) (Nx.item [] y)
+  in
+  List.iter (fun on -> List.iter (holds on) short_blocks) [ false; true ]
+
 (* An argument whose memory starts off 16 bytes binds where it lies, through a
    program compiled for that phase. *)
 let test_phase () =
@@ -9816,6 +9854,11 @@ let () =
              test "results are fresh" test_fresh;
              test "a call under MACHINE_CODE compiles a variant of its own"
                test_renderers;
+             Windtrap.cases
+               "reductions of one axis give eager's values where a sum's last \
+                block is short"
+               ~id:(fun rs -> String.concat ", " (List.map fst rs))
+               orders law_short_blocks;
              test "an argument off 16 bytes binds where it lies" test_phase;
              test "a view off 16 bytes is read in place" test_views_in_place;
              prop "a first call lowers once at phase 0 on one device"

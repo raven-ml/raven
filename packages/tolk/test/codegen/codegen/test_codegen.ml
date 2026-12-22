@@ -4928,6 +4928,34 @@ let lowering =
             (Codegen.full_rewrite_to_sink
                (Fixed.neighbours ~guarded:true)
                sm_89));
+      cases "each loop has an identity where a range bounds another" ~id:fst
+        [
+          ("a sum of sums reads another", `Nested);
+          ("a sum and a maximum read another", `Beside);
+        ]
+        (fun (_, reductions) ->
+          let i = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+          let j = Ops.range ~axis_type:Loop (Sym Ops.O.(i + int 1)) [ 1 ] in
+          let x = Shape.placeholder ~slot:1 [ 16 ] Float32 in
+          let term = Ops.load (Ops.index x [ Ops.O.((i * int 4) + j) ]) [] in
+          let nested x = Ops.reduce (Ops.reduce x Add [ j ]) Add [ i ] in
+          let over op x = Ops.reduce x op [ i; j ] in
+          let value =
+            match reductions with
+            | `Nested -> nested (Ops.mul term (nested term))
+            | `Beside ->
+                let scaled = Ops.mul term (over Add term) in
+                Ops.add (over Add scaled) (over Max scaled)
+          in
+          let y = Shape.placeholder ~slot:0 [ 1 ] Float32 in
+          let stored = Ops.store (Ops.index y [ Ops.O.int 0 ]) value in
+          let kernel = Ops.kernel_info ~name:"scaled" ~opts_to_apply:[] () in
+          let sink = Ops.sink ~kernel [ stored ] in
+          let sink = Codegen.full_rewrite_to_sink sink sm_89 in
+          let loops = List.filter (is Range) (Ops.toposort ~calls:Skip sink) in
+          let ids = List.sort_uniq compare (List.map Ops.axis_id loops) in
+          equal ~msg:"loops" int 4 (List.length loops);
+          equal ~msg:"identities" int 4 (List.length ids));
     ]
 
 (* Reduces under a uniform gate
@@ -11976,6 +12004,17 @@ let crossed_ends () =
   let pair k = Ops.load (element r ((l * int 2) + int k)) [] in
   effect_kernel [ Ops.end_ (Ops.store (element d l) (pair 0 + pair 1)) [ l ] ]
 
+(* [D[2l + m] = A[2l + m] - s] for [l < 4] and [m < 2], where [s] sums [A] along
+   one of them within the other's loop: the store closes the range that the sum
+   does, and the other, which the sum reads. *)
+let less_sum along () =
+  let d = int_param ~name:"D" 0 8 and a = int_param ~name:"A" 1 8 in
+  let l = effect_loop 4 0 and m = effect_loop 2 1 in
+  let at = Ops.O.((l * int 2) + m) in
+  let x = Ops.load (element a at) [] in
+  let sum = Ops.reduce x Add [ (match along with `L -> l | `M -> m) ] in
+  effect_kernel [ Ops.end_ (Ops.store (element d at) Ops.O.(x - sum)) [ l; m ] ]
+
 (* Effects whose index is one constant at every step: the effect still runs once
    per step of the loops its index reads. *)
 
@@ -12302,6 +12341,16 @@ let effects =
         (writes crossed_ends
            [ (1, int_values [ 1; 2; 3; 4; 5; 6; 7; 8 ]) ]
            [ [ 3; 7; 11; 15 ]; [ 1; 2; 3; 4; 5; 6; 7; 8 ]; [ 8 ] ]);
+      cases "a store less a sum along one of its ranges reads the other's own"
+        ~id:(function `L, _ -> "along the outer" | `M, _ -> "along the inner")
+        [
+          (`L, [ -15; -18; -13; -16; -11; -14; -9; -12 ]);
+          (`M, [ -2; -1; -4; -3; -6; -5; -8; -7 ]);
+        ]
+        (fun (along, expected) ->
+          writes (less_sum along)
+            [ (1, int_values [ 1; 2; 3; 4; 5; 6; 7; 8 ]) ]
+            [ expected ] ());
       cases "a store whose value waits on a store is not merged with it"
         ~id:(fun (name, _, _) -> name)
         coalesced_stores

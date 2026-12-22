@@ -421,10 +421,11 @@ let rename_loop r tr ~others e =
 
 (* Ends that share their ranges and nesting context merge, unless one reaches
    another. An end that closes a range an earlier end closes, at another nesting
-   depth or along other ranges, gets ranges of its own, so that each range maps
-   to one end. Reductions that share a loop can stop closing the same ranges: a
-   sum over [i] and [k] of a source that does not read [i] closes [k] alone,
-   where a maximum beside it closes [k] within [i]'s loop. *)
+   depth or along other ranges, gets ranges of its own, so that each argument
+   maps to one end: a range whose bound reads a renamed one is another node, of
+   the argument it had. Reductions that share a loop can stop closing the same
+   ranges: a sum over [i] and [k] of a source that does not read [i] closes [k]
+   alone, where a maximum beside it closes [k] within [i]'s loop. *)
 let merge_reduce_ends sink =
   let slice = Nodes.to_list (backward_slice ~calls:Skip sink) in
   let ends = List.filter (is Op.End) slice in
@@ -433,9 +434,9 @@ let merge_reduce_ends sink =
       (fun m u -> if is Op.Range u then max m (List.hd (axis_id u)) else m)
       (-1) slice
   in
-  let next_axis = ref (last_axis + 1) and claimed = Tbl.create 16 in
+  let next_axis = ref (last_axis + 1) and claimed = Hashtbl.create 16 in
   let clone rr =
-    if not (Tbl.mem claimed rr) then rr
+    if not (Hashtbl.mem claimed (arg rr)) then rr
     else
       let axis_id = !next_axis :: List.tl (axis_id rr) in
       incr next_axis;
@@ -444,7 +445,7 @@ let merge_reduce_ends sink =
   (* what replaces each of [merging], ends of the ranges [r] *)
   let merge r merging =
     let tr = List.map clone r in
-    List.iter (fun rr -> Tbl.replace claimed rr ()) tr;
+    List.iter (fun rr -> Hashtbl.replace claimed (arg rr) ()) tr;
     let renamed =
       if List.equal ( == ) r tr then merging
       else
@@ -455,7 +456,11 @@ let merge_reduce_ends sink =
     match (merging, renamed) with
     | [ e ], [ e' ] -> if e' == e then [] else [ (e, e') ]
     | _ ->
-        let merged = end_ (group (List.map (fun e -> nth e 0) renamed)) tr in
+        (* Of [tr], a range whose bound reads another of them still reads the
+           one renamed. *)
+        let closed = srcs (List.hd renamed) in
+        let bodies = List.map (fun e -> nth e 0) renamed in
+        let merged = end_ (group bodies) closed in
         List.map (fun e -> (e, merged)) merging
   in
   let merge_all (r, ends) =

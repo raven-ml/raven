@@ -236,6 +236,9 @@ covers files.
 
 ### Tolk (new)
 
+- On the CPU, `Rune.jit` of a float sum with a maximum and a minimum of one axis
+  no longer raises where the axis has 257 to 32767 elements and no divisor from
+  128 to 256, as 257 and 2049 do.
 - On a GPU, a compiled `Rune.scan` or `Rune.iterate`, or a call with a donated
   argument, no longer gives wrong values where an element's next value is a
   reduction that reads that element, as in a descent or a chain of its own over
