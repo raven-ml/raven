@@ -67,3 +67,10 @@ val dynamic_shared : t -> int
 val max_threads : t -> int
 (** [max_threads l] is the most threads a block of [l] may have: [1024], or
     fewer for the registers its threads use. *)
+
+val max_registers : threads:int -> int
+(** [max_registers ~threads] is the most registers, up to [255], that each
+    thread of a kernel may use ({!Cubin.type-kernel}) for its blocks to have
+    [threads] ({!max_threads}).
+
+    Raises [Invalid_argument] if [threads] is not from [1] to [1024]. *)

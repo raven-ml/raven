@@ -122,3 +122,10 @@ let register_file = 65536
 let max_threads l =
   let per_warp = round_up (Int.max 1 l.kernel.registers * 32) 256 in
   Int.min max_block (register_file / per_warp / 4 * 4 * 32)
+
+let max_registers ~threads =
+  if threads < 1 || threads > max_block then
+    invalid_argf "Launch.max_registers: %d threads, expected 1 to %d" threads
+      max_block;
+  let warps = round_up threads 128 / 32 in
+  Int.min 255 (register_file / warps / 256 * 256 / 32)

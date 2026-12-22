@@ -386,6 +386,22 @@ let threads =
           in
           assume (a <> b);
           Law.monotone int int threads (a, b));
+      prop "max_registers is the most a block of that many threads takes"
+        (Gen.int_range 1 1024) (fun threads ->
+          let fits registers =
+            Launch.max_threads (S.launch (S.gpu ()) (S.kernel ~registers ()))
+            >= threads
+          in
+          let most = Launch.max_registers ~threads in
+          cover "every register" (most = 255);
+          cover "fewer" (most < 255);
+          equal (list int)
+            (List.filter fits (List.init 256 Fun.id))
+            (List.init (most + 1) Fun.id));
+      cases "max_registers takes 1 to 1024 threads" ~id:string_of_int
+        [ -1; 0; 1025 ] (fun threads ->
+          raises_match (Exn.invalid_arg ~sub:"expected 1 to 1024") (fun () ->
+              Launch.max_registers ~threads));
     ]
 
 (* Dynamic shared memory: what the block's own leaves of 100 KiB, its own the
