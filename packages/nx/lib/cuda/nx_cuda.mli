@@ -409,126 +409,75 @@
 
 (** {1:attention_cuda Attention}
 
-    [attention] computes every case {!Nx_kernel.S} offers. A {e lead index} is
-    an index of [q]'s [lead…] axes. A query head holds [tq] rows, and
-    [G = hq / hk] query heads read each key head. Each query row reads its keys
-    in {e blocks} of 64 counted from key 0, from the block holding its lead
-    index's start up to its length, and keeps a maximum [m], a sum [l] and an
-    accumulator [a] of [dv] elements, from [-∞], [+0] and [+0]. A key below the
-    start is hidden and never read, nor is its table entry; nor is any key of a
-    lead index whose row lies outside a table read by rows, which sees no key.
-    In a block's sums such a key's value counts as [+0].
+    [attention] computes every case {!Nx_kernel.S} offers. It sums on the
+    {{!section-matrix_units}matrix units} for [float16] or [bfloat16] queries
+    into [float32], and by fused multiply-adds for any other call. *)
 
-    A call takes one of two {e paths}, by its dtypes. The matrix units take
-    [float16] or [bfloat16] queries into [float32]. Fused multiply-adds take
-    every other call. *)
+(** {2:attention_order Order}
 
-(** {2:attention_blocks A block}
+    A pair's [x] is its output 1 ({!Nx_kernel.section-attention}), whose [q·k]
+    adds its products in increasing dimension from [+0]. A row reads its keys in
+    {e blocks} of 64 counted from key 0, from the block holding its start up to
+    its length. It keeps a maximum [m], a sum [l] and [dv] elements [a], from
+    [-∞], [+0] and [+0]. A block in which the row has no visible pair leaves
+    them as they were. Any other block takes these steps:
+    + [m'] is the greatest of [m] and the visible pairs' [x], a NaN where one
+      is.
+    + Where [m'] is [-∞], the weights are [0], [α] is [1], and [m] and [l] stay.
+      Otherwise a visible pair's weight is [exp (x - m')] and a hidden one's
+      [0], [α] is [exp (m - m')], [l] becomes [α l + s] in one fused
+      multiply-add, and [m] becomes [m']. [s] sums the weights, the [j]th into
+      lane [j mod 8], each lane in order; then lane [i] takes lane [i + h] for
+      [i] below [h], for [h] = 4, 2 and 1.
+    + The weight of each visible pair that output 2 drops becomes [0].
+    + [a] becomes [α a + y] in one fused multiply-add an element. [y] adds the
+      weights times the values in increasing key from [+0], over the kept pairs
+      alone where a value is a NaN or an infinity.
 
-    A pair's [x] is its output 1 on its score ({!Nx_kernel.section-attention}).
-    Let [m'] be the greatest of [m] and the [x] of a row's visible pairs in a
-    block, a NaN where one is. A block leaves the row's [m], [l] and [a] as they
-    were where the row has no visible pair in it. Where [m'] is [-∞], each
-    weight is [0], [m] and [l] are left as they were and [α] is [1]. Otherwise
-    each weight is [exp (x - m')], [0] at a hidden pair, [α = exp (m - m')],
-    and [l] becomes [α l + s], one fused multiply-add, [s] the block's weights
-    summed term [j] into lane [j mod 8], then lane [i] taking lane [i + h] for
-    [i] below [h], for [h] = 4, 2 and 1; then each weight of a visible pair
-    output 2 drops is [0]. In either case [a] becomes [α a + y], one fused
-    multiply-add for each element, [y] the sum from [+0] of each weight times
-    its key's value ({!section-attention_sums}) over the block's keys, a hidden
-    or dropped pair's weight [0] included, or over the kept pairs alone where a
-    hidden or dropped value of the block is a NaN or an infinity. So a value at
-    a kept pair counts wherever its block lies, its [x] [-∞] included: a NaN
-    there, or an infinity of weight [0], makes [a] a NaN. *)
+    Then [o] is [a / l + 0], rounded once, and [lse] is [m + log l], or [+∞]
+    where [m] is. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
+    {!Nx_kernel.Prog.Log}'s, and the pair program's outputs have the bits {!map}
+    gives them.
 
-(** {2:attention_results Results}
+    On fused multiply-adds, [q·k] and [y] fuse each product into their sum. The
+    matrix units add 8 products at a time, and [y] takes each weight rounded
+    once to the values' dtype ([c = 1], {!Nx_kernel.section-attention}). But [y]
+    fuses the products of the unrounded weights in each run of 128 columns of
+    [o], from column 0, where the block's values hold a NaN or an infinity.
 
-    Once the row's parts merge ({!section-attention_merges}), [o = a / l + 0] in
-    the accumulator, rounded once to [o]'s dtype, the [+0] turning into [+0] a
-    [-0] that [α a + y] leaves. [lse = m + log l], [+∞] where [m] is; a row of
-    [l = 0] has [o = +0] and [lse = -∞]. [exp] and [log] are
-    {!Nx_kernel.Prog.Exp}'s and {!Nx_kernel.Prog.Log}'s. So a value at a pair
-    hidden from a row or dropped, finite or not, never reaches its [o]. *)
-
-(** {2:attention_sums Sums of each path}
-
-    On fused multiply-adds, [q·k] adds the [dk] products of the row's and
-    the key's elements, each widened to the accumulator, in increasing
-    dimension from [+0], and [y] adds the weights times the values in
-    increasing key. Each product fuses into its sum.
-
-    On the matrix units, [q·k] adds its products from [+0] in increasing
-    dimension, 8 at a time, as a matrix unit sums them
-    ({!section-matrix_units}). Each weight rounds once to nearest into the
-    values' dtype ([c = 1], {!Nx_kernel.section-attention}), and [y] adds the
-    value products in increasing key on the matrix units as [q·k] does, but a
-    block whose values hold a NaN or an infinity adds them as fused
-    multiply-adds of the unrounded weights, over each row's kept pairs alone. *)
+    A value at a pair that is hidden from a row or dropped, a NaN or an infinity
+    included, never reaches the row's [o]. A key below its lead index's start is
+    never read. *)
 
 (** {2:attention_parts Parts}
 
-    Let [R] be 128, or 64 with a [float64] accumulator. A {e query tile} holds,
-    at one lead index, [c = min G (max 1 ⌊R / min tq R⌋)] of the query heads
-    that read one key head and [min tq ⌊R / c⌋] rows of each. Let [g] be the
-    query tiles times the pieces of [R] columns of [o], [b] the blocks of [tk]
-    keys, and [P' = min (min ⌈256 / g⌉ ⌊b / 4⌋) 65535]. Where [g < 256], [b ≥ 8]
-    and [P' ≥ 2], a call's keys go in [P = ⌈b / ⌈b / P'⌉⌉] {e parts} of
-    [⌈b / P'⌉] blocks, and otherwise in one, whatever the starts and lengths.
-    Each part keeps its own [m], [l] and [a]; a part below a row's start leaves
-    them as they began. So starts all at most [0] give the bits of the call
-    without them. *)
+    A call of few rows cuts its keys into {e parts}, by its dtypes and extents
+    alone. Let [R] be 128, or 64 with a [float64] accumulator, and [G = hq / hk]
+    the query heads that read a key head. A {e query tile} holds, at one lead
+    index, [c = min G (max 1 ⌊R / min tq R⌋)] of those heads and
+    [min tq ⌊R / c⌋] rows of each. Let [g] be the query tiles times the pieces
+    of [R] columns of [o], and [b] the blocks of [tk] keys. A part is [⌈b / P'⌉]
+    blocks, [P' = max 1 (min ⌈256 / g⌉ ⌊b / 4⌋)], and a call has
+    [P = ⌈b / ⌈b / P'⌉⌉] of them.
 
-(** {3:attention_merges Merges}
+    Each part keeps an [m], [l] and [a] of its own, and a row's parts merge in
+    order. With [m'] the greater of [m] and the part's [mₚ], [α = exp (m - m')]
+    and [β = exp (mₚ - m')], [l] becomes [α l + β lₚ], each product rounded, and
+    [a] becomes [β aₚ + α a], [β aₚ] fused into the rounded [α a]. Where [m'] is
+    [-∞], [l] stays and [a] becomes [a + aₚ].
 
-    A row's parts merge in order. With [m'] the greater of [m] and the
-    part's [mₚ], [α = exp (m - m')] and [β = exp (mₚ - m')], [l] becomes
-    [α l + β lₚ] and [a] becomes [β aₚ + α a], one fused multiply-add,
-    [α a] unchanged where [α] is [1]; where [m'] is [-∞], [a] becomes
-    [a + aₚ]. *)
-
-(** {2:attention_program The pair program}
-
-    The pair program's outputs have the bits [map] gives them. Outputs 0 and
-    2, which read no score, are computed before the call's other launches, as a
-    bit a pair ({!section-attention_memory}). A query tile reads no key or value
-    of a block whose pairs output 0 hides from each of its rows. *)
-
-(** {3:attention_nodes Nodes}
-
-    The kernel computes a program's nodes of these kinds: in [float32] and
-    [float64], [Neg], [Add], [Sub], [Mul], [Fdiv], [Maximum], [Minimum],
-    [Exp], [Log], [Tanh] and comparisons; in [int64], [Neg], [Abs],
-    [Sign], [Add], [Sub], [Mul], [Idiv], [Mod], [Maximum], [Minimum],
-    [And], [Or], [Xor] and comparisons; in [uint32], [bool] and [bit],
-    [And], [Or], [Xor], [Maximum], [Minimum] and comparisons; comparisons
-    of [uint16], [uint8] and [uint4]; [Where] of a dtype of 64 bits or
-    fewer; casts among [float32], [float64], [int64] and [bool]; and the
-    nodes that compute nothing, as [Copy]. It holds the program's values,
-    beside the path's tiles, in at most 99 KiB of [sm_89]'s shared memory,
-    and its instructions and the call's arrays in a launch's 4 KiB of
-    parameters. *)
-
-(** {3:attention_maps Split programs}
-
-    An output with a node of another kind, or too large for that memory, is
-    split: [map] first computes some of its nodes into temporaries on [d],
-    which the call then reads as loads. Outputs 0 and 2 are each a temporary.
-    For output 1 they are its nodes that do not read the score but feed one that
-    does, or, where that still leaves too much, output 1 itself, from the scores
-    that a first launch of the call's path stores. A temporary holds its node's
-    values exactly, so the results are those of the whole program. *)
+    On fused multiply-adds, a call of one part computes as nx.cpu does over one
+    span of keys, with its bits. *)
 
 (** {2:attention_bounds Bounds}
 
-    Let [p(k) = ⌈k / 256⌉ - 1], which bounds the merges of a call's parts over
-    [k] keys, as each but the last holds at least 256, and [u] the accumulator's
-    unit roundoff. The error factor ({!Nx_kernel.section-bounds}) of [q·k] and
-    of [o]'s sum is [γ(k + 1 + p(k))] for [float32] and [float64] queries and
+    Let [p(k) = ⌈k / 256⌉ - 1] and [u] be the accumulator's unit roundoff. The
+    error factor ({!Nx_kernel.section-bounds}) of [q·k] and of [o]'s sum is
+    [γ(k + 1 + p(k))] for [float32] and [float64] queries and
     [γ(k + 2⌈k / 8⌉ + p(k))] for [float16] and [bfloat16] ones.
 
     For a row that reads [t] keys, from its start up to its length, let [n] be
-    the blocks and [r + 1] the parts that hold one of them: from key 0,
+    the blocks and [r + 1] the parts that hold one of them. From key 0,
     [n = ⌈t / 64⌉] and [r ≤ p(t)], and a start within a block or a part can add
     one to each. The [ε] of {!Nx_kernel.section-attention} is
     [e{^λu} (11 (n + 2r) + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|],
@@ -536,34 +485,51 @@
 
 (** {2:attention_memory Memory}
 
-    A node of the pair program {e varies} along the loop's axes of its leaves:
-    a load's of more than one element and a stride, and a coordinate's. A call
-    whose keys go in [P > 1] parts takes [P r (dv + 2)] accumulator elements on
-    [d], [r] the rows of [q]. Outputs 0 and 2 each take 8 bytes a block of keys,
-    at each index of the lead axes, heads and rows the output varies along, and
-    nothing where they are constantly true. Where the two take more than 64 MiB,
-    the call goes in {e bands}: some rows of every head each, or some key heads
-    where 128 rows of every head take more. It then takes one band's bytes, at
-    most 64 MiB, or those of 128 rows of one key head's heads where they are
-    more. Bands change no bit. A split program
-    ({!section-attention_maps}) takes a temporary for each node [map] computes,
-    an element of the node's dtype at each index of the axes it varies along,
-    and what [map] takes to compute them; and output 1 from the scores takes an
-    accumulator element for each pair, [r tk]. *)
+    A node of the pair program {e varies} along the loop's axes that its
+    coordinates read, and those of more than one element that its loads stride.
+    With [r] the rows of [q], a call takes:
+    - [P r (dv + 2)] accumulator elements, where it has [P > 1]
+      {{!section-attention_parts}parts};
+    - for each of outputs 0 and 2, unless it is the constant [true], 8 bytes a
+      block of keys at each index of the lead axes, heads and rows along which
+      it varies. The two take at most 64 MiB, or the bytes of a query tile's
+      rows of every query head that reads one key head where those are more. A
+      call that would take more goes in {e bands} of rows or heads, which change
+      no bit, and its words grow with its bands.
+
+    A pair program takes no more where a launch holds its values, and each node
+    is a [Copy] or one of these:
+    - in [float32] and [float64], [Neg], [Add], [Sub], [Mul], [Fdiv], [Maximum],
+      [Minimum], [Exp], [Log], [Tanh] or a comparison;
+    - in [int64], [Neg], [Abs], [Sign], [Add], [Sub], [Mul], [Idiv], [Mod],
+      [Maximum], [Minimum], [And], [Or], [Xor] or a comparison;
+    - in [uint32], [bool] and [bit], [And], [Or], [Xor], [Maximum], [Minimum] or
+      a comparison;
+    - a comparison of [uint16], [uint8] or [uint4];
+    - a [Where] of a dtype of at most 64 bits;
+    - a cast among [float32], [float64], [int64] and [bool].
+
+    For any other, {!map} first computes nodes into temporaries, of the node's
+    dtype at each index of the axes along which it varies, and takes what it
+    needs to compute them:
+    - output 0 or 2, itself;
+    - of output 1, the nodes that read no score and that a node reading it
+      reads, or output 1 itself where it reads none; or, where a launch still
+      does not hold the rest, an accumulator element a pair in their place. *)
 
 include Nx_kernel.S
 
 (**/**)
 
 val contract_wide_k : int -> unit
-(** [contract_wide_k n] makes a Contracting call hold its contracted
-    indices in 8 bytes past a contracted extent of [n], at least 0 and at
-    most [2{^31} - 1], so that a test reaches them with few indices. *)
+(** [contract_wide_k n] makes a Contracting call hold its contracted indices in
+    8 bytes past a contracted extent of [n], at least 0 and at most
+    [2{^31} - 1], so that a test reaches them with few indices. *)
 
 val numbering_words : int -> unit
-(** [numbering_words n] makes a numbering's submission sort at most [n]
-    columns of its keys, at least one and at most 8, so that a test
-    reaches several submissions with few columns. *)
+(** [numbering_words n] makes a numbering's submission sort at most [n] columns
+    of its keys, at least one and at most 8, so that a test reaches several
+    submissions with few columns. *)
 
 val numbering_direct : int option -> unit
 (** [numbering_direct n] makes a numbering of at most [m] rows, [Some m], store
@@ -574,9 +540,9 @@ val numbering_direct : int option -> unit
 
 val attention_bits : int -> unit
 (** [attention_bits n] makes an attention go in bands where its bits take more
-    than [n] bytes ({!section-attention_memory}), at least 0 and at most
-    64 MiB, the initial limit, so that a test reaches several bands with few
-    rows. It applies to calls planned after it returns. *)
+    than [n] bytes ({!section-attention_memory}), at least 0 and at most 64 MiB,
+    the initial limit, so that a test reaches several bands with few rows. It
+    applies to calls planned after it returns. *)
 
 val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> rotations:int -> unit

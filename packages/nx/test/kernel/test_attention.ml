@@ -1877,14 +1877,14 @@ let past_case (cuda : Support.backend) (_, c) =
   if c.cd = F16 || c.ck >= 512 then near_cpu cuda c
   else same_floats (run_call Support.cpu c) (run_call cuda c)
 
-(* nx_cuda.mli: a block whose ranges neither hide nor show every pair runs
-   output 0 at every pair, beside skipped and shown blocks of the same tile.
-   Causal calls whose diagonal ends 20 to 24 keys into a block of 64, so that
-   its pairs are partly shown and partly hidden, of one head's rows or of
-   several heads' (a tile of 40 rows a head), over dense or paged keys, masks by
-   coordinates or by loads, lengths, and starts within a block, paged keys read
-   through rows among them. Fused ones give nx.cpu's bits; on the matrix units,
-   its classes and values near its own. *)
+(* In nx.cuda, a block whose ranges neither hide nor show every pair runs output
+   0 at every pair, beside skipped and shown blocks of the same tile. Causal
+   calls whose diagonal ends 20 to 24 keys into a block of 64, so that its pairs
+   are partly shown and partly hidden, of one head's rows or of several heads'
+   (a tile of 40 rows a head), over dense or paged keys, masks by coordinates or
+   by loads, lengths, and starts within a block, paged keys read through rows
+   among them. Fused ones give nx.cpu's bits; on the matrix units, its classes
+   and values near its own. *)
 let cut_cases =
   let c =
     {
