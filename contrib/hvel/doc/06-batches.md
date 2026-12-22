@@ -70,8 +70,8 @@ let () = shape (Point.move (Nx.get [ 0 ] room_of_chair) chair)
 
 ## Many motions, many points
 
-Batches align on their last axis. The 3 motions meet the 4 points, and the call
-raises:
+The last axis of one batch, the one before the numbers, meets the last axis of the
+other. Here 3 motions meet 4 points, and the call raises:
 
 ```ocaml {.run}
 let () =

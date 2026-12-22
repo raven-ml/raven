@@ -35,6 +35,12 @@ A robot's hand holds a probe. The hand is 40 cm ahead of the robot and 50 cm
 above its base, tilted forward by 30 degrees, and the probe's tip is 20 cm from
 the hand. A table is 30 cm above the base. How far is the tip from the table?
 
+The pages of this guide are
+[notebooks](../../../packages/quill/doc/index.md), which load their libraries
+with `#require`. Leave these lines out of `main.ml`. The block under a listing
+holds what a toplevel answers, and an executable prints only what the program
+shows, here the last two lines.
+
 ```ocaml {.run}
 #require "hvel"
 #require "nx"
@@ -90,7 +96,8 @@ z up. Lengths are in metres. The tip is 50 cm ahead and 67.3 cm up, so it is
 - `Motion.of_translation v` shifts by `v`. `Motion.of_axis_angle ~axis ~angle`
   turns about the line through the origin along `axis`. The angle is in radians
   and counterclockwise seen from the tip of the axis, so a positive turn about y
-  takes z towards x. It is a tensor of no axis, one number for one motion.
+  takes z towards x. `~angle` is a tensor without axes, since one motion has one
+  angle.
 - `Motion.chain [ a; b ]` moves by `b` first and then by `a`. Here the hand turns
   where it is and is then put in its place. In the other order it would swing
   around the robot's base.
@@ -98,8 +105,8 @@ z up. Lengths are in metres. The tip is 50 cm ahead and 67.3 cm up, so it is
   frame to the same point in the world's, as `string_of_int` takes an int to a
   string.
 - `Point.move world_of_hand tip_in_hand` is that point, the tip in the world.
-- `Plane.make ~point ~normal` is the plane through `point` across `normal`, whose
-  length has no effect.
+- `Plane.make ~point ~normal` is the plane through `point` at a right angle to
+  `normal`, whose length has no effect.
 - `Plane.signed_distance table tip` is positive on the side that the normal
   points to. A tip under the table would give a negative number.
 
@@ -108,8 +115,7 @@ z up. Lengths are in metres. The tip is 50 cm ahead and 67.3 cm up, so it is
 The type of a value names its kind, such as `point` or `motion`, and the Kinds
 section of [`hvel.mli`](../lib/hvel.mli) says what its numbers are. A type is a
 name for a plain tensor. OCaml therefore accepts a point where a vector is meant,
-or a line where a twist is, and the module at the call says what the program
-means:
+and the module at the call says what the program means:
 
 ```ocaml {.run}
 let () =
@@ -128,8 +134,8 @@ shifts them to a place 1 m from the hand.
 
 ## Compile what runs often
 
-Called alone, a function of hvel runs one operation of nx for each term of
-its formula, and a chain of motions has many. `Rune.jit'` compiles them together at
+Called alone, a function of hvel runs one operation of nx for each term of its
+formula, and a chain of motions has many. `Rune.jit'` compiles them together at
 the first call, and the calls after it run what it compiled:
 
 ```ocaml {.run}
@@ -157,9 +163,10 @@ whole step of a loop. Rune's guide says when a call
    the tool's frame.
 2. [What it is near](02-distances.md): distances to points, lines, planes and
    spheres, and the nearest point.
-3. [What a ray hits](03-rays.md): meetings, and the objects that miss.
-4. [An arm of hinges](04-arms.md): joints as lines, the tool's velocity, and any
-   object as a target.
+3. [What a ray hits](03-rays.md): meetings, the objects that miss, and what is
+   behind the ray.
+4. [An arm of hinges](04-arms.md): joints as lines, the tool's velocity, a force
+   and its torque, and any object as a target.
 5. [Fitting a pose](05-fitting.md): eight free numbers, six free numbers, and
    gradients.
 6. [An object of many points](06-batches.md): how batches of motions and points

@@ -113,8 +113,8 @@ The two pass 80 cm from one another, 3 m along the first.
 
 ## Away from it
 
-A distance differentiates, and its gradient by the point has length 1 and points
-away from the object:
+A distance differentiates. Its gradient by the point has length 1 and points
+where the distance grows, which for a point outside the object is away from it:
 
 ```ocaml {.run}
 let () =
@@ -160,12 +160,8 @@ int64 [] 2
 `Sphere.of_plane` keeps the plane's outside on the side of its normal. The nearest
 is the lamp, at index 2.
 
-The five numbers hold the square of the distance to the origin, so they lose
-digits far from it, as the preamble of `Sphere` in
-[`hvel.mli`](../lib/hvel.mli) states. In float32 a
-point 3 m from the origin measures as a sphere with a radius of about a
-millimetre, and one 3 km away as a sphere with a radius of about a metre. On a
-large map, move the scene to a frame near the drone, or measure with
-`Point.distance`.
+The five numbers lose digits far from the origin (the preamble of `Sphere` in
+[`hvel.mli`](../lib/hvel.mli)). On a large map, move the scene to a frame near
+the drone, or measure with `Point.distance`.
 
 <!-- quill efdcc6ac4feafed9c262d833d36520ca -->

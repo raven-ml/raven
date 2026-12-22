@@ -132,9 +132,9 @@ float32 [3] [1.05, 0, 0.5]
 
 The first moves the hand along the room's y axis, where its own x axis points.
 
-A program that adds steps in a loop starts from the motion that moves nothing,
-`Motion.of_translation` of zeros. Rounding moves a long chain away from a motion
-little by little, and `Motion.normalize` brings it back.
+A program that adds steps in a loop starts from the identity, the motion that
+moves nothing, which is `Motion.of_translation` of zeros. Rounding moves a long
+chain away from a motion little by little, and `Motion.normalize` brings it back.
 
 ## Quaternions and matrices
 

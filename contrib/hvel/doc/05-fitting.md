@@ -68,8 +68,8 @@ free numbers stand for, so the loss begins with it:
 ```ocaml {.run}
 let loss numbers =
   let hall_of_machine = Motion.normalize numbers in
-  let gaps = Point.distance measured (Point.move hall_of_machine marks) in
-  Nx.mean (Nx.square gaps)
+  let distances = Point.distance measured (Point.move hall_of_machine marks) in
+  Nx.mean (Nx.square distances)
 
 let descend =
   Rune.jit' (fun numbers ->
@@ -95,14 +95,19 @@ float32 [] 0
 float32 [3] [2, 1, 0.5]
 ```
 
-The descent starts from the motion that moves nothing and finds the machine at
-(2, 1, 0.5). A network that predicts a pose is trained in the same way. Its last
-layer gives eight numbers, and the loss normalizes them.
+The descent starts from the identity, the motion that moves nothing, and finds the
+machine at (2, 1, 0.5).
+
+A network that predicts a pose is trained in the same way. Its last layer gives
+eight numbers, and the loss normalizes them. Where the weights of that layer start
+at zero, so do the eight numbers, and `Motion.normalize` of zeros is NaN. Add 1 to
+the first number in the network, so that it starts from the identity
+(`Motion.normalize` in [`hvel.mli`](../lib/hvel.mli)).
 
 ## Without `normalize`
 
-No function checks that its eight numbers are a motion. Here a motion that stands
-still is multiplied by 1.1:
+No function checks that its eight numbers are a motion. Here the identity is
+multiplied by 1.1:
 
 ```ocaml {.run}
 let () =
@@ -128,9 +133,10 @@ normalize it.
 
 ## Six free numbers
 
-A twist has six numbers and all are free. `Motion.exp` makes a motion of it, and
-the zero twist stands still. A solver that already has a pose can look for the
-small step that improves it:
+A twist, the [velocity of a body](04-arms.md#how-fast-the-tool-moves), has six
+numbers and all are free. `Motion.exp` is the motion after following it for one
+unit of time, and the zero twist gives the identity. A solver that already has a
+pose can look for the small step that improves it:
 
 ```ocaml {.run}
 let gaps hall_of_machine =
@@ -140,10 +146,10 @@ let step =
   Rune.jit' (fun hall_of_machine ->
       let after twist = Motion.(chain [ hall_of_machine; exp twist ]) in
       let still = Nx.zeros Nx.float32 [| 6 |] in
-      let jacobian = Rune.jacfwd' (fun twist -> gaps (after twist)) still in
-      let transposed = Nx.matmul (Nx.matrix_transpose jacobian) in
+      let j = Rune.jacfwd' (fun twist -> gaps (after twist)) still in
+      let jt = Nx.matrix_transpose j in
       let twist =
-        Nx.solve (transposed jacobian) (transposed (gaps hall_of_machine))
+        Nx.solve (Nx.matmul jt j) (Nx.matmul jt (gaps hall_of_machine))
       in
       Motion.normalize (after (Nx.neg twist)))
 
@@ -169,11 +175,11 @@ float32 [] 0
 float32 [] 0
 ```
 
-This is the method of Gauss and Newton. It treats the gaps as linear in the twist
-and solves for the twist that closes them, which takes a few steps where the
-descent takes hundreds. The step stands at the end of the chain, so it is in the
-machine's own frame. The new pose becomes the start of the next step, and each
-twist stays small.
+This is the method of Gauss and Newton, with `j` the Jacobian of the gaps by the
+twist. It treats the gaps as linear in the twist and solves for the twist that
+closes them, which takes a few steps where the descent takes hundreds. The step
+stands at the end of the chain, so it is in the machine's own frame. The new pose
+becomes the start of the next step, and each twist stays small.
 
 `gaps` keeps the three differences of each mark. The solver needs to know which
 way each mark is off, and a distance says only how far.
@@ -181,4 +187,4 @@ way each mark is off, and a distance says only how far.
 [`04-camera-pose`](../examples/04-camera-pose/README.md) finds a camera from one
 picture with the same step.
 
-<!-- quill 0529551ba09bd91fd8c0da2b06f89b50 -->
+<!-- quill 04a24f38d29235d0a62db95d77782f4f -->
