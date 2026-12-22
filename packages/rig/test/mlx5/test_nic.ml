@@ -610,6 +610,52 @@ let lifetime =
       equal bool ~msg:"once deregistered" true (Atomic.get freed);
       M.close nic)
 
+let ended =
+  test "a close that an exception ended is finished by the next" (fun () ->
+      let p = require_ok (Rig_mlx5.path (Rig_mlx5_support.nic_name ())) in
+      let first = ref true in
+      let destroy kind h =
+        if !first then begin
+          first := false;
+          raise Exit
+        end;
+        p.destroy kind h
+      in
+      let nic = require_ok (M.make { p with destroy }) in
+      let freed = Atomic.make false in
+      let[@inline never] hold () =
+        let b = memory 64 in
+        Gc.finalise (fun _ -> Atomic.set freed true) b;
+        ignore (register nic Remote In_order b : M.Region.t)
+      in
+      hold ();
+      ignore (pair nic : M.Cq.t * M.Qp.t);
+      raises Exit (fun () -> M.close nic);
+      Gc.full_major ();
+      equal bool ~msg:"memory freed once ended" false (Atomic.get freed);
+      M.close nic;
+      Gc.full_major ();
+      equal bool ~msg:"memory freed once closed" true (Atomic.get freed))
+
+let nested =
+  test "a close made inside another does nothing" (fun () ->
+      let p = require_ok (Rig_mlx5.path (Rig_mlx5_support.nic_name ())) in
+      let nic = ref None and destroys = ref 0 and closes = ref 0 in
+      let destroy kind h =
+        incr destroys;
+        if !destroys = 1 then Option.iter M.close !nic;
+        p.destroy kind h
+      and close () =
+        incr closes;
+        p.close ()
+      in
+      let n = require_ok (M.make { p with destroy; close }) in
+      nic := Some n;
+      ignore (pair n : M.Cq.t * M.Qp.t);
+      M.close n;
+      equal int ~msg:"destroys of the pair" 1 !destroys;
+      equal int ~msg:"closes of the path" 1 !closes)
+
 (* The NIC's file stays open when the program drops the NIC without closing it,
    so peers may still write its regions. The test keeps the path, to close the
    file once done. *)
@@ -802,6 +848,8 @@ let () =
          refusals;
          bounds;
          lifetime;
+         ended;
+         nested;
          dropped;
          forked;
          kept;

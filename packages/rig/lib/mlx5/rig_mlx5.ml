@@ -53,6 +53,9 @@ type endpoint = Path.endpoint = {
    pages, then a page whose first 8 bytes are the record. *)
 type ring = { mem : int; size : int; buf : A.buffer; record : int }
 
+(* [Closed] from the start of a close, [Ended] once an exception ended it. *)
+type state = Open | Closed | Ended
+
 type t = {
   path : Path.t;
   facts : Path.context; (* the port and limits *)
@@ -65,7 +68,7 @@ type t = {
   address : address; (* the port's, as peers name it *)
   random : Random.State.t;
   lock : Mutex.t; (* guards [rings], [cqs], [qps], [tags], [random], [held] *)
-  closed : bool Atomic.t;
+  state : state Atomic.t;
   mutable tags : int;
   mutable rings : ring list; (* mapped *)
   mutable cqs : (int * cq) list; (* by tag *)
@@ -196,7 +199,7 @@ let guarded fn f =
       reraise e
 
 let alive fn nic =
-  if Atomic.get nic.closed then
+  if Atomic.get nic.state <> Open then
     invalid_arg (strf "Rig_mlx5.%s: %s is closed" fn nic.path.name)
 
 (* The memory of the host regions of every open NIC, reached from here so that a
@@ -255,17 +258,23 @@ let ring_of nic bytes =
         if not !listed then free mem size;
         reraise e
 
-let unmap r = free r.mem r.size
+(* A ring is unmapped once: it leaves the list, to [rest], and is unmapped with
+   nothing between that allocates. *)
+let unmap nic r rest =
+  nic.rings <- rest;
+  free r.mem r.size
 
-(* Unmaps [r], once: it leaves the list and is unmapped with nothing between
-   that allocates. *)
 let free_ring nic r =
   with_lock nic (fun () ->
-      if List.memq r nic.rings then begin
-        let rest = List.filter (fun r' -> r' != r) nic.rings in
-        nic.rings <- rest;
-        unmap r
-      end)
+      if List.memq r nic.rings then
+        unmap nic r (List.filter (fun r' -> r' != r) nic.rings))
+
+let rec free_rings nic =
+  match nic.rings with
+  | [] -> ()
+  | r :: rest ->
+      unmap nic r rest;
+      free_rings nic
 
 (* [made nic ring answer] is [answer], the kernel's to a request for an object
    over [ring], which is freed if the kernel refused. *)
@@ -360,7 +369,7 @@ let make (p : Path.t) =
           address;
           random = Random.State.make_self_init ();
           lock = Mutex.create ();
-          closed = Atomic.make false;
+          state = Atomic.make Open;
           tags = 0;
           rings = [];
           cqs = [];
@@ -376,18 +385,32 @@ let make (p : Path.t) =
       p.close ();
       raise e
 
+(* Each step leaves nothing for a later close to do again, so that one an
+   exception ended is finished by the next. *)
+let close_steps nic =
+  (* A child of [fork] holds the NIC's file open, and the kernel keeps its
+     objects as long. The NIC moves bytes only through queue pairs, so these go
+     whether or not the file's close destroys the rest. *)
+  let qps = with_lock nic (fun () -> nic.qps) in
+  List.iter (fun (_, q) -> ignore (nic.path.destroy `Qp q.q_handle)) qps;
+  with_lock nic (fun () -> nic.qps <- []);
+  nic.path.close ();
+  with_lock nic (fun () -> free_rings nic);
+  keep (List.filter (fun (r, _) -> r.nic != nic))
+
+(* One close runs at a time: another made meanwhile, such as a finaliser's
+   inside it, does nothing. *)
 let close nic =
   guarded "close" @@ fun () ->
-  if not (Atomic.exchange nic.closed true) then begin
-    let rings, qps = with_lock nic (fun () -> (nic.rings, nic.qps)) in
-    (* A child of [fork] holds the NIC's file open, and the kernel keeps its
-       objects as long. The NIC moves bytes only through queue pairs, so these
-       go whether or not the file's close destroys the rest. *)
-    Fun.protect ~finally:nic.path.close (fun () ->
-        List.iter (fun (_, q) -> ignore (nic.path.destroy `Qp q.q_handle)) qps);
-    List.iter unmap rings;
-    keep (List.filter (fun (r, _) -> r.nic != nic))
-  end
+  if
+    Atomic.compare_and_set nic.state Open Closed
+    || Atomic.compare_and_set nic.state Ended Closed
+  then
+    match close_steps nic with
+    | () -> ()
+    | exception e ->
+        Atomic.set nic.state Ended;
+        reraise e
 
 (* Opening, through Linux's RDMA subsystem *)
 

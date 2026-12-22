@@ -100,8 +100,8 @@
     A second [destroy] or [deregister] on an open NIC calls nothing and returns
     what the first returned, or [Error msg] if an exception ended the first,
     whose object then counts as destroyed or deregistered and keeps what the
-    kernel might still hold, as after a refusal. A second {!val-close} does
-    nothing.
+    kernel might still hold, as after a refusal. A {!val-close} that an
+    exception ended is finished by the next one.
 
     A child of [fork] must not use its parent's NICs or their objects. Their
     rings are not mapped in the child.
@@ -182,7 +182,8 @@ val close : t -> unit
     writes no memory of this process once [close] returns, even while a child of
     [fork] still holds [nic]'s file open. Later calls on [nic] and its objects
     raise [Invalid_argument], except {!val-name}, {!val-bus} and {!link}, which
-    still return, and [close], which does nothing. *)
+    still return, and [close], which finishes a [close] that an exception ended
+    and else does nothing. *)
 
 (** {1:regions Regions} *)
 

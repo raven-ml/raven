@@ -147,7 +147,8 @@ type t = {
           exception before it leaves them to the next [wait]. *)
   close : unit -> unit;
       (** [close ()] unmaps what [map] mapped and closes the NIC's file, and the
-          kernel then destroys every object. *)
+          kernel then destroys every object. Called again, it does what an
+          exception kept the last call from, and nothing twice. *)
 }
 (** The type for what a path gives a NIC. Each function but [wait], [reported]
     and [close] returns the kernel's refusal as [Error msg], naming the call and

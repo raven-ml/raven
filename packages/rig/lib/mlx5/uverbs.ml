@@ -177,6 +177,7 @@ type file = {
   mutable pd : int;
   mutable async : int; (* the descriptor of asynchronous events, or -1 *)
   mutable channel : int; (* the descriptor of completion events, or -1 *)
+  mutable closed : bool; (* once [close] closed [fd] *)
   maps : (int * int) list Atomic.t; (* pushed with no lock *)
   counts : (int * (int * int Atomic.t)) list Atomic.t;
       (* each queue's handle and count of completion events, by tag *)
@@ -716,12 +717,27 @@ let wait f ms =
   let gone = if ready land 4 = 0 then [] else [ Path.Nic_failed ] in
   async @ completions @ gone
 
-let close f () =
-  List.iter (fun (at, n) -> unmap at n) (Atomic.get f.maps);
-  List.iter
-    (fun fd -> if fd >= 0 then Unix.close (descr fd))
-    [ f.channel; f.async ];
-  Unix.close f.fd
+let shut fd = if fd >= 0 then Unix.close (descr fd)
+
+(* What each step gives back leaves the record first, with nothing between that
+   allocates, so that a second close gives back the rest, and nothing twice. *)
+let rec close f () =
+  match Atomic.get f.maps with
+  | (at, n) :: rest ->
+      Atomic.set f.maps rest;
+      unmap at n;
+      close f ()
+  | [] ->
+      let channel = f.channel in
+      f.channel <- -1;
+      shut channel;
+      let async = f.async in
+      f.async <- -1;
+      shut async;
+      if not f.closed then begin
+        f.closed <- true;
+        Unix.close f.fd
+      end
 
 let open_ ~root name =
   let bus = Option.value ~default:"" (uevent root name "PCI_SLOT_NAME") in
@@ -749,6 +765,7 @@ let open_ ~root name =
       pd = 0;
       async = -1;
       channel = -1;
+      closed = false;
       maps = Atomic.make [];
       counts = Atomic.make [];
       completions = pending comp_size;
