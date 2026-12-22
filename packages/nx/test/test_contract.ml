@@ -2707,6 +2707,12 @@ module Scaled = struct
       ]
     in
     let b_groups = split_by [ B; B_scale ] (S2.split ~axis:0) S2.on in
+    let scaled_a sv c =
+      {
+        c with
+        a = { c.a with scale = Some (sv, Values (F32, some (numel sv))) };
+      }
+    in
     group "placements"
       [
         cases
@@ -2717,6 +2723,21 @@ module Scaled = struct
           (fun (_, roles, axis, c) ->
             let y = placed (split_by roles (S2.split ~axis:0) S2.on) c in
             equal (placement ()) (S2.split ~axis) y);
+        (* A scale's extent divides an empty axis's whatever it is
+           (Nx_kernel.type-scale): its blocks there hold no element. *)
+        cases "a scale of two blocks along an empty axis scales nothing"
+          ~id:(fun (name, _, _, _) -> name)
+          [
+            ( "a's rows",
+              false,
+              split_by [ A ] (S2.split ~axis:0) S2.on,
+              scaled_a [| 2; 1 |] (mx ~m:0 ~k:32 ~n:2 ~per:1 ()) );
+            ( "the contracted axis, asked for its sum",
+              true,
+              split_by [ A; B ] (S2.split ~axis:1) S2.on,
+              scaled_a [| 2; 2 |] (mx ~m:2 ~k:0 ~n:2 ~per:1 ()) );
+          ]
+          (fun (_, sum, p, c) -> ignore (placed ~sum p c));
         (* Two columns per device cut b's scale, one value per four columns,
            inside its blocks: b's columns are read whole. *)
         test "a cut of b's columns inside its scale's blocks raises" (fun () ->

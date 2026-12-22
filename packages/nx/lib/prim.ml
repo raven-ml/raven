@@ -1461,19 +1461,19 @@ let contract_rule ~batch ~contracting ~segments sa sb init sca scb =
   let ra = Array.length sa in
   let a = operand fst ra (lead + nb) free_a in
   let b = operand snd (Array.length sb) (lead + ra - nc) free_b in
-  (* A scale's axis reads as the operand's where its extent is the
-     operand's. Where a block holds more elements, one that becomes the
-     result's regroups into it, and one of a factor, a contracting pair's or
-     [b]'s groups', holds blocks of it, so that a cut that keeps whole blocks
-     is read where it lies and partials take the blocks each part of a tile
-     spans ({!Partial}). One of one block, and every other, is read
-     whole. *)
+  (* A scale's axis reads as the operand's where its extent is the operand's.
+     Where a block holds more elements, one that becomes the result's regroups
+     into it, and one of a factor, a contracting pair's or [b]'s groups', holds
+     blocks of it, so that a cut that keeps whole blocks is read where it lies
+     and partials take the blocks each part of a tile spans ({!Partial}). One of
+     one block, one along an empty axis, whose blocks hold no element, and every
+     other, is read whole. *)
   let scaled row s ss =
     Array.mapi
       (fun d e ->
         match (row.(d) : Route.axis) with
         | (Becomes _ | Reduced _) when e = s.(d) -> row.(d)
-        | (Becomes _ | Reduced _) when e <= 1 -> Whole
+        | (Becomes _ | Reduced _) when e <= 1 || s.(d) = 0 -> Whole
         | Becomes j -> Regroups { axis = j; extent = s.(d) }
         | Reduced p -> Blocks { factor = p; extent = s.(d) }
         | Whole | Blocks _ | Scanned _ | Indexed _ | Regroups _ -> Whole)
