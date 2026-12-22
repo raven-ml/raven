@@ -229,32 +229,41 @@ let empty =
 
 (* Every kernel's record, by name, in one pass over the sections in order: each
    section updates the kernels it is about, so a later section or attribute
-   overrides an earlier one. *)
+   overrides an earlier one. A kernel's name is cut from a section's once, not
+   for each attribute: many attributes may name one kernel, whose name may be
+   most of the object. *)
 let read_kernels (o : Rig_elf.t) names =
   let ks = Hashtbl.create 16 in
-  List.iter (fun name -> Hashtbl.replace ks name empty) names;
-  (* Updates with [f] the kernel [name] names from [off], if there is one. *)
-  let at name off f =
-    let k = String.sub name off (String.length name - off) in
-    match Hashtbl.find_opt ks k with
-    | Some r -> Hashtbl.replace ks k (f r)
-    | None -> ()
+  List.iter (fun name -> Hashtbl.replace ks name (ref empty)) names;
+  let update f r = r := f !r in
+  (* The kernel [name] names from [off], if there is one. *)
+  let kernel name off =
+    Hashtbl.find_opt ks (String.sub name off (String.length name - off))
   in
-  let named name off =
-    Hashtbl.mem ks (String.sub name off (String.length name - off))
+  let at name off f = Option.iter (update f) (kernel name off) in
+  (* The kernel of each code section, by the section's index. *)
+  let of_section =
+    Iarray.map
+      (fun (s : Rig_elf.section) ->
+        let off = after ~prefix:text s.name in
+        if off < 0 then None else kernel s.name off)
+      o.sections
   in
   (* The kernel the symbol [i] is: the kernel of the code section it is in, else
      the kernel of its name. *)
   let function_of i f =
     if i >= 0 && i < Iarray.length o.symbols then
       let (s : Rig_elf.symbol) = Iarray.get o.symbols i in
-      let section =
+      let code =
         match s.place with
-        | Image { section; _ } -> (Iarray.get o.sections section).name
-        | Undefined | Absolute _ | Outside _ -> ""
+        | Image { section; _ } -> Iarray.get of_section section
+        | Undefined | Absolute _ | Outside _ -> None
       in
-      let off = after ~prefix:text section in
-      if off >= 0 then at section off f else if s.name <> "" then at s.name 0 f
+      let named =
+        if Option.is_some code || s.name = "" then code
+        else Hashtbl.find_opt ks s.name
+      in
+      Option.iter (update f) named
   in
   (* An attribute's data is the index of the symbol it is about, then its value.
      In .nv.info, a function's registers and stack; in .nv.info.k, k's
@@ -267,14 +276,14 @@ let read_kernels (o : Rig_elf.t) names =
       let v = u32 o.file (data + 4) in
       function_of (u32 o.file data) (fun r -> { r with stack_bytes = v })
   in
-  let own_attribute name k param data =
+  let own_attribute k param data =
     if param = eiattr_param_cbank then
-      at name k (fun r ->
-          {
-            r with
-            params_offset = String.get_uint16_le o.file (data + 4);
-            params_bytes = String.get_uint16_le o.file (data + 6);
-          })
+      k :=
+        {
+          !k with
+          params_offset = String.get_uint16_le o.file (data + 4);
+          params_bytes = String.get_uint16_le o.file (data + 6);
+        }
   in
   let section (s : Rig_elf.section) =
     let name = s.name in
@@ -293,14 +302,15 @@ let read_kernels (o : Rig_elf.t) names =
     | Some offset, Some (index, owner) ->
         let b = { index; offset; bytes = s.size } in
         let add r = { r with banks = set_bank r.banks b } in
-        if owner < 0 then
-          Hashtbl.filter_map_inplace (fun _ r -> Some (add r)) ks
+        if owner < 0 then Hashtbl.iter (fun _ r -> update add r) ks
         else at name owner add
     | _ when name = info -> iter_attributes o s global
     | _ ->
-        let k = after ~prefix:own_info name in
-        if k >= 0 && named name k then
-          iter_attributes o s (own_attribute name k)
+        let off = after ~prefix:own_info name in
+        if off >= 0 then
+          Option.iter
+            (fun k -> iter_attributes o s (own_attribute k))
+            (kernel name off)
   in
   Iarray.iter section o.sections;
   ks
@@ -310,7 +320,7 @@ type t = {
   size : int;
   relocations : relocation list;
   kernels : string list;
-  records : (string, kernel) Hashtbl.t; (* read only once made *)
+  records : (string, kernel ref) Hashtbl.t; (* read only once made *)
 }
 
 (* The sections the GPU's memory holds: ELF's, but a kernel's shared memory,
@@ -366,7 +376,7 @@ let image c ~base =
   Bytes.unsafe_to_string b
 
 let kernels c = c.kernels
-let kernel c name = Hashtbl.find_opt c.records name
+let kernel c name = Option.map ( ! ) (Hashtbl.find_opt c.records name)
 
 (* Writing *)
 

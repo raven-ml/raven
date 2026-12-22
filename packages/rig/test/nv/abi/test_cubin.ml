@@ -642,6 +642,38 @@ let kernels =
             (Cubin.kernel c "k10");
           equal ~msg:"a code section outside the image" (option kernel) None
             (Cubin.kernel c "dead"));
+      cases "attributes of a kernel of a long name take memory by their bytes"
+        ~id:fst
+        [
+          ("registers", (".nv.info", of_symbol eiattr_regcount 1 7));
+          ("parameters", (".nv.info.", param_cbank 1 0x160 8));
+        ]
+        (fun (_, (info, attribute)) ->
+          (* 2,000 attributes of a kernel whose name has 50,000 bytes: 100 MB if
+             each copies it. *)
+          let name = String.make 50_000 'k' in
+          let own = String.ends_with ~suffix:"." info in
+          let attributes =
+            String.concat "" (List.init 2_000 (fun _ -> attribute))
+          in
+          let obj =
+            write
+              ([
+                 code name 16;
+                 nv_info ~name:(if own then info ^ name else info) attributes;
+               ]
+              @ symbols ~index:3 [ ("", 1, 0) ])
+          in
+          let before = Gc.allocated_bytes () in
+          let c = read obj in
+          let bytes = Gc.allocated_bytes () -. before in
+          let k = require_some (Cubin.kernel c name) in
+          equal (pair int int)
+            (if own then (0, 8) else (7, 0))
+            (k.registers, k.params_bytes);
+          less ~msg:"bytes allocated" float_exact
+            ~than:(32. *. Float.of_int (String.length obj))
+            bytes);
       cases "a constant bank past the 32 an instruction names is refused"
         ~id:(fun (n, _) -> n)
         [
