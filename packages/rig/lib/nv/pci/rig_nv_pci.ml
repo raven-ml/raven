@@ -167,9 +167,10 @@ type known = {
 (* By machine, through ephemerons, so that the table keeps no machine the
    process dropped: the GC frees an entry once its machine goes, and the table
    drops the entry's cell as it grows. Machines that no transport names hash
-   alike. A new machine joins a copy, which replaces the table by one store:
-   an exception in the copy's growth, which moves its entries, leaves the
-   table whole. *)
+   alike. A table is changed only as a copy, published with one store: an
+   exception in the copy's growth, which moves its entries, leaves the table
+   whole, and a child of fork meets no held lock. Two first opens at once may
+   each make a machine's entry, and one is dropped unseen. *)
 module Machines = Ephemeron.K1.Make (struct
   type t = Machine.t
 
@@ -177,20 +178,18 @@ module Machines = Ephemeron.K1.Make (struct
   let hash m = Hashtbl.hash (Machine.name m)
 end)
 
-let machines = ref (Machines.create 1)
-let machines_lock = Rig_nv.Lock.create ()
+let machines = Atomic.make (Machines.create 1)
 
-let known m =
-  Rig_nv.Lock.protect machines_lock @@ fun () ->
-  match Machines.find_opt !machines m with
+let rec known m =
+  let all = Atomic.get machines in
+  match Machines.find_opt all m with
   | Some on -> on
   | None ->
       let on = { key = Type.Id.make (); reached = Atomic.make [] } in
-      let t = Machines.copy !machines in
+      let t = Machines.copy all in
       Machines.clean t;
       Machines.add t m on;
-      machines := t;
-      on
+      if Atomic.compare_and_set machines all t then on else known m
 
 let rec learn on index reach =
   let l = Atomic.get on.reached in

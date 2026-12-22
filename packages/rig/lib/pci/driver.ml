@@ -25,13 +25,6 @@ module Spent = Ephemeron.K1.Make (struct
   let hash m = Hashtbl.hash (Machine.name m)
 end)
 
-(* A driver's functions. [mutex] serializes opens, resets and changes, the
-   driver's own work included, and guards [exits], whether the exit hook is
-   registered. Only opens add holds and only renewals clear lost functions, so
-   what they check stays true while they run. [holds] guards the functions held,
-   from the start of their open, and those lost, which their next open renews;
-   it is held briefly, so that stopping a function waits for no open. A function
-   is named by its machine and bus address. *)
 type t = {
   name : string;
   memory_bar : int option;
@@ -42,6 +35,20 @@ type t = {
   reset : Function.t -> (unit, string) result;
   ready : Function.t -> (unit, string) result;
   matches : Machine.id -> bool;
+  processes : process Per_process.t;
+}
+
+(* A driver's functions in a process. [mutex] serializes opens, resets and
+   changes, the driver's own work included, and guards [exits], whether the exit
+   hook is registered. Only opens add holds and only renewals clear lost
+   functions, so what they check stays true while they run. [holds] guards the
+   functions held, from the start of their open, and those lost, which their
+   next open renews; it is held briefly, so that stopping a function waits for
+   no open. A function is named by its machine and bus address.
+
+   A child of fork inherits its parent's exit hook and the functions lost, which
+   stay as the parent left them. The functions held stay the parent's. *)
+and process = {
   mutex : Lock.t;
   mutable exits : bool;
   holds : Lock.t;
@@ -49,19 +56,18 @@ type t = {
   mutable spent : string list Spent.t; (* under [holds] *)
 }
 
-(* [pid] is the process that opened it: a child of fork inherits the hold, and
-   it stays the parent's. [lock] makes the first [stop] the only one to call
-   the driver's: [stopped] is its answer, and [lost] whether it loses the
-   function. The hold is listed in [held] until a stop's release of its
-   function and the driver's release after it return, so that an exception
+(* [process] is the process that opened it. [lock] makes the first [stop] the
+   only one to call the driver's: [stopped] is its answer, and [lost] whether it
+   loses the function. The hold is listed in [held] until a stop's release of
+   its function and the driver's release after it return, so that an exception
    that ended the first stop before leaves them to the next. A renewal that
    failed leaves the function lost whatever stops it. *)
 and hold = {
   driver : t;
+  process : process;
   machine : Machine.t;
   bus : string;
   fn : Function.t;
-  pid : int;
   lock : Lock.t;
   mutable vendor_stop : (unit -> [ `Clean | `Lost | `Unknown ]) option;
   mutable vendor_release : (unit -> unit) option;
@@ -78,6 +84,16 @@ and hold = {
          open, reset or change ends it *)
 }
 
+let process parent =
+  let exits, spent =
+    match parent with
+    | None -> (false, Spent.create 1)
+    | Some p -> (p.exits, p.spent)
+  in
+  { mutex = Lock.create (); exits; holds = Lock.create (); held = []; spent }
+
+let here g = Per_process.get g.processes
+
 let make ~name ~memory_bar ~siblings ~nodes ~unreleased ~teardown_ms ~reset
     ~ready matches =
   {
@@ -90,11 +106,7 @@ let make ~name ~memory_bar ~siblings ~nodes ~unreleased ~teardown_ms ~reset
     reset;
     ready;
     matches;
-    mutex = Lock.create ();
-    exits = false;
-    holds = Lock.create ();
-    held = [];
-    spent = Spent.create 1;
+    processes = Per_process.make process;
   }
 
 (* Work no kernel driver bounds is hung once it has not advanced for 30 s. *)
@@ -124,9 +136,10 @@ let buses g m =
 (* The bus of function [i] of [m], which the process does not hold. *)
 let nth g m i =
   let* all = buses g m in
+  let p = here g in
   let held bus =
-    Lock.protect g.holds (fun () ->
-        List.exists (fun h -> h.machine == m && h.bus = bus) g.held)
+    Lock.protect p.holds (fun () ->
+        List.exists (fun h -> h.machine == m && h.bus = bus) p.held)
   in
   match List.nth_opt all i with
   | None when all = [] ->
@@ -139,20 +152,20 @@ let nth g m i =
 
 (* Renewals *)
 
-let spent g m = Option.value (Spent.find_opt g.spent m) ~default:[]
-let lost g m bus = Lock.protect g.holds (fun () -> List.mem bus (spent g m))
+let spent p m = Option.value (Spent.find_opt p.spent m) ~default:[]
+let lost p m bus = Lock.protect p.holds (fun () -> List.mem bus (spent p m))
 
 (* Records whether the function at [bus] of [m] is lost, under [holds]. An
    exception before the store leaves the mark as it was. *)
-let mark g m bus ~lost =
-  let others = List.filter (( <> ) bus) (spent g m) in
+let mark p m bus ~lost =
+  let others = List.filter (( <> ) bus) (spent p m) in
   let buses = if lost then bus :: others else others in
   (* The copy shares the table's bindings: [m]'s is removed from the copy and
      a new one added, so that the table published stays as it was. *)
-  let t = Spent.copy g.spent in
+  let t = Spent.copy p.spent in
   Spent.remove t m;
   if buses <> [] then Spent.add t m buses;
-  g.spent <- t
+  p.spent <- t
 
 (* Resets the taken function [fn] as its vendor does: it reaches none of the
    memory processes that died left then, which goes before the driver asks
@@ -162,7 +175,8 @@ let mark g m bus ~lost =
    anywhere, or that is not ready, stays lost, and its next open renews
    it. *)
 let renew_taken g m bus fn =
-  Lock.protect g.holds (fun () -> mark g m bus ~lost:true);
+  let p = here g in
+  Lock.protect p.holds (fun () -> mark p m bus ~lost:true);
   let r =
     Function.set_bus_master fn false;
     let* () = g.reset fn in
@@ -170,7 +184,7 @@ let renew_taken g m bus fn =
     g.ready fn
   in
   if Result.is_ok r then
-    Lock.protect g.holds (fun () -> mark g m bus ~lost:false);
+    Lock.protect p.holds (fun () -> mark p m bus ~lost:false);
   r
 
 let renew h =
@@ -199,21 +213,21 @@ let halted h = Function.released h.fn && not (Function.reaching h.fn)
    the next open, reset or change, which ends the stop; each may run
    again. *)
 let give_once h =
-  let g = h.driver in
+  let p = h.process in
   let listed =
-    Lock.protect g.holds @@ fun () ->
-    List.memq h g.held
+    Lock.protect p.holds @@ fun () ->
+    List.memq h p.held
     && begin
-         if h.lost then mark g h.machine h.bus ~lost:true;
-         if h.opened then Function.release_keeping_dma h.fn
-         else Function.release h.fn;
-         true
-       end
+      if h.lost then mark p h.machine h.bus ~lost:true;
+      if h.opened then Function.release_keeping_dma h.fn
+      else Function.release h.fn;
+      true
+    end
   in
   if listed then begin
     Option.iter (fun release -> release ()) h.vendor_release;
-    Lock.protect g.holds (fun () ->
-        g.held <- List.filter (fun h' -> h' != h) g.held)
+    Lock.protect p.holds (fun () ->
+        p.held <- List.filter (fun h' -> h' != h) p.held)
   end
 
 (* The first call stops the function. A failed open's bracket releases a
@@ -268,7 +282,7 @@ let finish h ~failed =
 (* A child of fork inherits its parent's hold, whose function its parent still
    runs. *)
 let stop h =
-  if h.pid <> Unix.getpid () then
+  if h.process != here h.driver then
     invalid_argf "Driver.stop: %s was opened by another process" h.bus;
   finish h ~failed:false
 
@@ -290,28 +304,26 @@ let set_release h release =
 
 (* At exit the process stops the functions it holds. The hook is registered at
    the first open, after the one that turns physical takes' bus mastering off,
-   which registers when the library loads: hooks run newest first, so a
-   function stops while it still reaches memory. The holds are read without
-   their lock, which a child of fork may find held by a thread it does not
-   have; a stop that gives its function back takes it. An exit from a callback
+   which registers when the library loads: hooks run newest first, so a function
+   stops while it still reaches memory. The holds are read without their lock,
+   which a stop that gives its function back takes. An exit from a callback
    inside a lock may hold a lock a stop takes: that take raises, and is printed
    as any stop's exception, and the other functions stop. *)
 let stop_held g =
-  let pid = Unix.getpid () in
   let stop h =
-    if h.pid = pid then
-      try ignore (stop h)
-      with e ->
-        prerr_endline
-          (strf "stopping %s at exit: %s" h.bus (Printexc.to_string e))
+    try ignore (stop h)
+    with e ->
+      prerr_endline
+        (strf "stopping %s at exit: %s" h.bus (Printexc.to_string e))
   in
-  List.iter stop g.held
+  List.iter stop (here g).held
 
 (* The thread's signals blocked, its waits included ([rig_shield] and
    [rig_unshield] in [rig_edge.h]): the stops at exit take no signal, whose
    exception would skip the exit handlers after this one. *)
 let register_exit g =
-  if not g.exits then begin
+  let p = here g in
+  if not p.exits then begin
     Stdlib.at_exit (fun () ->
         Rig_edge_primitive.shield ();
         match stop_held g with
@@ -319,7 +331,7 @@ let register_exit g =
         | exception e ->
             Rig_edge_primitive.unshield ();
             reraise e);
-    g.exits <- true
+    p.exits <- true
   end
 
 (* Opening *)
@@ -352,29 +364,25 @@ let take_into g m fn =
           let* () = released g l in
           Function.take_locked_into fn l)
 
-(* Ends what exceptions cut in this process before an open, a reset or a
-   change, which all pass here, as a detach passes no take. First the holds of
-   its opens of [g] that are no longer live, as their bracket would have: a
-   hold listed but never returned, which under [g.mutex], where no open runs,
-   is one an exception ended before its bracket ran, and one found under its
-   lock leaving, whose stop an exception cut. The function is renewed where
-   no stop recorded an answer, since the open may have written to it before
-   it recorded its stop. A hold whose lock another thread holds is live, a
-   stop or a [set_stop] or [set_release] running: it is left, never waited
-   for, so that an open never waits for a stop, which may itself wait for
-   that open. Then every function of any driver released and not given back,
-   which waits for its uses and give-back on other threads: none of them
-   takes a lock an open holds, and the entries' check refuses a call from
-   inside one on this thread. An exception here passes to the caller. One a
-   driver's stop raised leaves its hold stopped and released, unlisted once
-   the driver's release returns, as at any stop (finish_locked), so that no
-   later open calls that stop again; one that cut a release, the function's
-   or the driver's, leaves it to the next. *)
+(* Ends what exceptions cut in this process before an open, a reset or a change,
+   which all pass here, as a detach passes no take. First the holds of its opens
+   of [g] that are no longer live, as their bracket would have: a hold listed
+   but never returned, which under [mutex], where no open runs, is one an
+   exception ended before its bracket ran, and one found under its lock leaving,
+   whose stop an exception cut. The function is renewed where no stop recorded
+   an answer, since the open may have written to it before it recorded its stop.
+   A hold whose lock another thread holds is live, a stop or a [set_stop] or
+   [set_release] running: it is left, never waited for, so that an open never
+   waits for a stop, which may itself wait for that open. Then every function of
+   any driver released and not given back, which waits for its uses and
+   give-back on other threads: none of them takes a lock an open holds, and the
+   entries' check refuses a call from inside one on this thread. An exception
+   here passes to the caller. One a driver's stop raised leaves its hold stopped
+   and released, unlisted once the driver's release returns, as at any stop
+   (finish_locked), so that no later open calls that stop again; one that cut a
+   release, the function's or the driver's, leaves it to the next. *)
 let ended g =
-  let me = Unix.getpid () in
-  let listed =
-    Lock.protect g.holds (fun () -> List.filter (fun h -> h.pid = me) g.held)
-  in
+  let p = here g in
   List.iter
     (fun h ->
       if Lock.try_take h.lock then begin
@@ -386,7 +394,7 @@ let ended g =
             Lock.give h.lock;
             reraise e
       end)
-    listed;
+    (Lock.protect p.holds (fun () -> p.held));
   Function.finish_held ()
 
 (* A function this process lost, or one a process that died left reaching
@@ -397,19 +405,21 @@ let ended g =
 let open_ g m i f =
   Lock.check "Driver.open_";
   index "open_" i;
-  named g i @@ Lock.protect g.mutex
+  named g i
+  @@ Lock.protect (here g).mutex
   @@ fun () ->
   register_exit g;
   ended g;
   let* bus = nth g m i in
   let fn = Function.vacant m bus in
+  let p = here g in
   let h =
     {
       driver = g;
+      process = p;
       machine = m;
       bus;
       fn;
-      pid = Unix.getpid ();
       lock = Lock.create ();
       vendor_stop = None;
       vendor_release = None;
@@ -420,14 +430,14 @@ let open_ g m i f =
       leaving = false;
     }
   in
-  Lock.protect g.holds (fun () -> g.held <- h :: g.held);
+  Lock.protect p.holds (fun () -> p.held <- h :: p.held);
   (* A driver's stop that raises here replaces [f]'s answer: the function is
      lost either way. *)
   let failed () = ignore (finish h ~failed:true) in
   match
     let* _ = take_into g m fn in
     let* () =
-      if lost g m bus || Function.inherited fn then renew h else Ok ()
+      if lost p m bus || Function.inherited fn then renew h else Ok ()
     in
     f h fn
   with
@@ -454,7 +464,8 @@ let open_ g m i f =
 let change g fn m i (f : 's. 's Sysfs.lock -> 'a) =
   Lock.check ("Driver." ^ fn);
   index fn i;
-  named g i @@ Lock.protect g.mutex
+  named g i
+  @@ Lock.protect (here g).mutex
   @@ fun () ->
   ended g;
   match Machine.files m with
@@ -599,7 +610,8 @@ let renew_once g m bus take =
 let reset g m i =
   Lock.check "Driver.reset";
   index "reset" i;
-  named g i @@ Lock.protect g.mutex
+  named g i
+  @@ Lock.protect (here g).mutex
   @@ fun () ->
   ended g;
   let* bus = nth g m i in

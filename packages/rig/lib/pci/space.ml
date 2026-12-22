@@ -5,15 +5,16 @@
 
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
-(* The allocator is made by the first allocation: a vendor's space, which its
-   library makes when it is linked, puts nothing in the heap of a program that
-   drives none of its GPUs. *)
-type t = { base : int; length : int; mutable tlsf : Tlsf.t option }
+(* A process's part of a space, made by its first allocation: a vendor's space,
+   which its library makes when it is linked, puts little in the heap of a
+   program that drives none of its GPUs. No range the process handed out ends
+   above [top]. *)
+type part = { tlsf : Tlsf.t; mutable top : int }
+type t = { base : int; length : int; part : part Per_process.t }
 
-(* A range and the holds on it. A hold is one holder's count of the range,
-   on its holder's list. The range goes back to its space with its last
-   hold. *)
-type range = { space : t; mutable start : int; mutable users : int }
+(* A range of [tlsf] and the holds on it. A hold is one holder's count of the
+   range, on its holder's list. The range goes back with its last hold. *)
+type range = { tlsf : Tlsf.t option; mutable start : int; mutable users : int }
 
 type hold = {
   range : range;
@@ -25,8 +26,8 @@ type hold = {
 
 and holder = { mutable first : hold }
 
-(* One lock for the ranges of every space and their holders, since a holder
-   may hold ranges of several spaces. A hold's count and its link on its
+(* One lock for the process's ranges of every space and their holders, since a
+   holder may hold ranges of several spaces. A hold's count and its link on its
    holder's list change together, with nothing between that allocates or
    polls: the hold is made first, and [Tlsf.alloc] allocates before it
    changes its blocks. So an exception, an asynchronous one too, leaves each
@@ -34,7 +35,8 @@ and holder = { mutable first : hold }
    goes is freed after: [Tlsf.free] allocates nothing, but its search for
    the block polls, so an exception there leaks the range's addresses, and
    no hold counts them. *)
-let lock = Lock.create ()
+let lock = Per_process.make (fun _ -> Lock.create ())
+let locked f = Lock.protect (Per_process.get lock) f
 
 let rec nil =
   {
@@ -46,8 +48,20 @@ let rec nil =
   }
 
 and nil_holder = { first = nil }
-and nil_range = { space = nil_space; start = -1; users = 0 }
-and nil_space = { base = 0; length = 0; tlsf = None }
+and nil_range = { tlsf = None; start = -1; users = 0 }
+
+(* Of a parent's part, [top] alone crosses a fork. The child's memory still
+   holds a copy of the system memory its parent mapped at the addresses below,
+   so its own ranges begin above them, on the next huge page, which system
+   memory maps whole. *)
+let part ~base n parent =
+  let past = base + n in
+  let first (p : part) =
+    if past - p.top < Sysmem.huge then past
+    else (p.top + Sysmem.huge - 1) / Sysmem.huge * Sysmem.huge
+  in
+  let base = Option.fold ~none:base ~some:first parent in
+  { tlsf = Tlsf.create ~base (past - base); top = base }
 
 let create ~base n =
   if base < 0 || n < 0 || n > max_int - base then
@@ -55,22 +69,12 @@ let create ~base n =
       "Space.create: %d addresses at 0x%x, expected both 0 or more and an end \
        at most max_int"
       n base;
-  { base; length = n; tlsf = None }
+  { base; length = n; part = Per_process.make (part ~base n) }
 
 let base s = s.base
 let length s = s.length
 let holder () = { first = nil }
 let address h = h.range.start
-
-(* [s]'s allocator. [lock] is held. *)
-let tlsf s =
-  match s.tlsf with
-  | Some t -> t
-  | None ->
-      let t = Tlsf.create ~base:s.base s.length in
-      s.tlsf <- Some t;
-      t
-
 let is_pow2 n = n > 0 && n land (n - 1) = 0
 
 (* The largest power of two not above [n > 0]. *)
@@ -90,10 +94,9 @@ let unlink x =
   if x.prev != nil then x.prev.next <- x.next else x.holder.first <- x.next;
   if x.next != nil then x.next.prev <- x.prev
 
-(* Ends the live hold [x], and gives its range back with the last hold.
-   [lock] is held. A range a hold counts was taken, so its space has an
-   allocator, and [Tlsf.free] finds its block, or an exception in its search
-   leaks the range. *)
+(* Ends the live hold [x], and gives its range back with the last hold. [lock]
+   is held. [Tlsf.free] finds the block of a range a hold counts, or an
+   exception in its search leaks the range. *)
 let give_back x =
   if x.live then begin
     let r = x.range in
@@ -101,7 +104,7 @@ let give_back x =
     unlink x;
     r.users <- r.users - 1;
     if r.users = 0 then
-      match r.space.tlsf with
+      match r.tlsf with
       | Some t -> ignore (Tlsf.free t r.start : bool)
       | None -> ()
   end
@@ -114,14 +117,15 @@ let alloc ?(align = 0x1000) s h n =
   if not (is_pow2 align) then
     invalid_argf "Space.alloc: align %d is not a positive power of two" align;
   let align = Int.max (top_bit n) align in
-  let range = { space = s; start = -1; users = 0 } in
+  let part = Per_process.get s.part in
+  let range = { tlsf = Some part.tlsf; start = -1; users = 0 } in
   let x = { range; holder = h; live = false; prev = nil; next = nil } in
   let got = Some x in
-  Lock.protect lock @@ fun () ->
-  let t = tlsf s in
-  match Tlsf.alloc ~align t n with
+  locked @@ fun () ->
+  match Tlsf.alloc ~align part.tlsf n with
   | None -> None
   | Some a ->
+      if a + n > part.top then part.top <- a + n;
       range.start <- a;
       range.users <- 1;
       x.live <- true;
@@ -138,7 +142,7 @@ let share h x =
     { range = x.range; holder = h; live = false; prev = nil; next = nil }
   in
   let got = Some y in
-  Lock.protect lock (fun () ->
+  locked (fun () ->
       if not x.live then begin
         ignore (Atomic.fetch_and_add refused 1 : int);
         None
@@ -150,16 +154,16 @@ let share h x =
         got
       end)
 
-let free x = Lock.protect lock (fun () -> give_back x)
+let free x = locked (fun () -> give_back x)
 
 (* Each hold goes as one step, so an exception between two leaves the rest
    to the next call. *)
 let release h =
-  Lock.protect lock (fun () ->
+  locked (fun () ->
       while h.first != nil do
         give_back h.first
       done)
 
 let taken s =
-  Lock.protect lock (fun () ->
-      match s.tlsf with None -> 0 | Some t -> Tlsf.taken t)
+  let part = Per_process.get s.part in
+  locked (fun () -> Tlsf.taken part.tlsf)

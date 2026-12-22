@@ -298,8 +298,8 @@ type container = {
   iova : Tlsf.t; (* under [mutex] *)
   maps : mapping Tables.Range.t;
   mutex : Lock.t;
-  pid : int; (* the process that opened it *)
-  mutable users : int; (* the functions it holds, under [containers_lock] *)
+  mutable users : int;
+      (* the functions it holds, under the containers' [lock] *)
   mutable closed : bool; (* once its last function is released *)
 }
 
@@ -313,13 +313,15 @@ type t = {
   mutable left : bool; (* once [close] left the container *)
 }
 
-(* The containers, with the root of their machine's files. A child of fork
-   inherits the list and the parent's descriptors, which share their IOMMU
-   address space with the parent's: it joins only containers it opened. *)
-let containers : (string * container) list ref = ref []
-let containers_lock = Lock.create ()
+(* The containers the process opened, with the root of their machine's files.
+   None crosses a fork: the descriptors a child inherits share their IOMMU
+   address space with its parent's. *)
+type containers = { lock : Lock.t; mutable opened : (string * container) list }
 
-let container files bus fd =
+let containers =
+  Per_process.make (fun _ -> { lock = Lock.create (); opened = [] })
+
+let container cs files bus fd =
   match iova bus fd with
   | (base, n) as window ->
       let c =
@@ -329,12 +331,11 @@ let container files bus fd =
           iova = Tlsf.create ~base n;
           maps = Tables.Range.create 64;
           mutex = Lock.create ();
-          pid = Unix.getpid ();
           users = 0;
           closed = false;
         }
       in
-      containers := (Sysfs.root files, c) :: !containers;
+      cs.opened <- (Sysfs.root files, c) :: cs.opened;
       c
   | exception e ->
       Unix.close fd;
@@ -352,17 +353,18 @@ let keeps bus c =
   | exception (Unix.Unix_error _ | Fail.Failed _) -> false
 
 (* The container of [bus]'s group, open at [file], with a count for the
-   function: the first of the machine's that this process opened, takes the
-   group and keeps its window, or a new one. The group's descriptor is the
-   last of [fds]: a group taken out again by closing its file opens anew. *)
-let join files fds bus file =
-  let root = Sysfs.root files and pid = Unix.getpid () in
+   function: the first of the machine's in [cs] that takes the group and keeps
+   its window, or a new one. The group's descriptor is the last of [fds]: a
+   group taken out again by closing its file opens anew. *)
+let join cs files fds bus file =
+  let root = Sysfs.root files in
   let reopen () =
     close_last fds;
     opened fds (open_file bus file)
   in
   let rec next = function
-    | [] -> container files bus (new_container files bus file (last fds) Type1v2)
+    | [] ->
+        container cs files bus (new_container files bus file (last fds) Type1v2)
     | c :: rest -> (
         match set_container (last fds) c.fd with
         | exception Unix.Unix_error _ -> next rest
@@ -371,8 +373,8 @@ let join files fds bus file =
             reopen ();
             next rest)
   in
-  let mine (r, c) = if r = root && c.pid = pid then Some c else None in
-  let c = next (List.filter_map mine !containers) in
+  let here (r, c) = if r = root then Some c else None in
+  let c = next (List.filter_map here cs.opened) in
   c.users <- c.users + 1;
   c
 
@@ -386,9 +388,10 @@ let join files fds bus file =
    open gives (close(2), NOTES): [leave] is [false] then, which only a bug of
    this library's makes. *)
 let leave c =
-  Lock.protect containers_lock @@ fun () ->
+  let cs = Per_process.get containers in
+  Lock.protect cs.lock @@ fun () ->
   if c.users = 1 then begin
-    containers := List.filter (fun (_, c') -> c' != c) !containers;
+    cs.opened <- List.filter (fun (_, c') -> c' != c) cs.opened;
     Lock.protect c.mutex (fun () -> c.closed <- true);
     let open_ =
       match Unix.close c.fd with
@@ -413,7 +416,8 @@ let bad_close () =
    signal. *)
 let open_ files fds bus =
   let file = open_group files fds bus Type1v2 in
-  let c = Lock.protect containers_lock (fun () -> join files fds bus file) in
+  let cs = Per_process.get containers in
+  let c = Lock.protect cs.lock (fun () -> join cs files fds bus file) in
   match
     let device, efd = open_device fds bus (last fds) in
     ( {

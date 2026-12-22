@@ -164,10 +164,9 @@ let memory r = { Amd.address = Memory.address r; host = host r; data = r }
 
 (* What the path's memory functions use: a GPU's memory and the lock its calls
    take. Memory the path gave holds them until its free, also after stop, so
-   they hold nothing else of the GPU, and the hold's release releases the
-   memory ([release]). The lock nests inside the driver's lock and a hold's
-   ([Driver]), and outside rig.pci's memory locks; [machines_lock] holds no
-   other. *)
+   they hold nothing else of the GPU, and the hold's release releases the memory
+   ([release]). The lock nests inside the driver's lock and a hold's ([Driver]),
+   and outside rig.pci's memory locks. *)
 type gpu = { memory : Memory.t; lock : Amd.Lock.t }
 
 let protect g f = Amd.Lock.protect g.lock f
@@ -184,15 +183,16 @@ let protect g f = Amd.Lock.protect g.lock f
 type known = {
   key : Memory.region Type.Id.t;
   reached : (int * Memory.reach) list Atomic.t;
-  mutable kept : (string * Boot.kept) list;
+  kept : (string * Boot.kept) list Atomic.t;
 }
 
 (* By machine, through ephemerons, so that the table keeps no machine the
    process dropped: the GC frees an entry once its machine goes, and the table
    drops the entry's cell as it grows. Machines that no transport names hash
-   alike. A new machine joins a copy, which replaces the table by one store:
-   an exception in the copy's growth, which moves its entries, leaves the
-   table whole. *)
+   alike. A table is changed only as a copy, published with one store: an
+   exception in the copy's growth, which moves its entries, leaves the table
+   whole, and a child of fork meets no held lock. Two first opens at once may
+   each make a machine's entry, and one is dropped unseen. *)
 module Machines = Ephemeron.K1.Make (struct
   type t = Machine.t
 
@@ -200,22 +200,24 @@ module Machines = Ephemeron.K1.Make (struct
   let hash m = Hashtbl.hash (Machine.name m)
 end)
 
-let machines = ref (Machines.create 1)
-let machines_lock = Amd.Lock.create ()
+let machines = Atomic.make (Machines.create 1)
 
-let known m =
-  Amd.Lock.protect machines_lock @@ fun () ->
-  match Machines.find_opt !machines m with
+let rec known m =
+  let all = Atomic.get machines in
+  match Machines.find_opt all m with
   | Some on -> on
   | None ->
       let on =
-        { key = Type.Id.make (); reached = Atomic.make []; kept = [] }
+        {
+          key = Type.Id.make ();
+          reached = Atomic.make [];
+          kept = Atomic.make [];
+        }
       in
-      let t = Machines.copy !machines in
+      let t = Machines.copy all in
       Machines.clean t;
       Machines.add t m on;
-      machines := t;
-      on
+      if Atomic.compare_and_set machines all t then on else known m
 
 let rec learn on index reach =
   let l = Atomic.get on.reached in
@@ -224,14 +226,14 @@ let rec learn on index reach =
 
 (* What the boots of the GPU at [bus] keep. Its opens run one at a time, under
    the driver's lock. *)
-let kept on bus =
-  Amd.Lock.protect machines_lock @@ fun () ->
-  match List.assoc_opt bus on.kept with
+let rec kept on bus =
+  let l = Atomic.get on.kept in
+  match List.assoc_opt bus l with
   | Some k -> k
   | None ->
       let k = Boot.kept () in
-      on.kept <- (bus, k) :: on.kept;
-      k
+      if Atomic.compare_and_set on.kept l ((bus, k) :: l) then k
+      else kept on bus
 
 let reaches on ~index j =
   let l = Atomic.get on.reached in

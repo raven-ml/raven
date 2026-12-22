@@ -61,6 +61,78 @@ let test_memory () =
   equal ~msg:"the child's file gone with its release" (list string) files
     (memory_files root)
 
+(* Opens *)
+
+let kept stop h =
+  Driver.set_stop h (fun () -> stop);
+  Ok h
+
+let stop h = ignore (Driver.stop h : [ `Stopped | `Unknown ])
+
+(* A thread of the parent is inside its open of GPU 0, which holds the driver's
+   lock, from before the fork until the child has ended. *)
+let test_open () =
+  let m = Machine.at (two ()) and g = fixture_gpus () in
+  let started, start = Unix.pipe ~cloexec:true () in
+  let finished, finish = Unix.pipe ~cloexec:true () in
+  let wait fd = ignore (Unix.read fd (Bytes.create 1) 0 1 : int) in
+  let refused = ref None in
+  let opening () =
+    let hold h _ =
+      Unix.close start;
+      wait finished;
+      kept `Clean h
+    in
+    match Driver.open_ g m 0 hold with
+    | Ok h -> stop h
+    | Error why ->
+        refused := Some why;
+        Unix.close start
+  in
+  let thread = Thread.create opening () in
+  Fun.protect ~finally:(fun () ->
+      Unix.close finish;
+      Thread.join thread;
+      Unix.close started;
+      Unix.close finished)
+  @@ fun () ->
+  wait started;
+  equal ~msg:"the parent's open refused" (option string) None !refused;
+  equal ~msg:"the child" (list string) [ "opened GPU 1" ]
+    (Rig_support.in_child (fun () ->
+         stop (ok (Driver.open_ g m 1 (fun h _ -> kept `Clean h)));
+         [ "opened GPU 1" ]))
+
+(* The GPU a parent lost, and gave back, is as lost to its child. *)
+let test_lost () =
+  let m = Machine.at (two ()) and resets = Atomic.make 0 in
+  let reset _ =
+    Atomic.incr resets;
+    Ok ()
+  in
+  let g = fixture_gpus ~reset () in
+  stop (ok (Driver.open_ g m 0 (fun h _ -> kept `Lost h)));
+  equal ~msg:"resets before the fork" int 0 (Atomic.get resets);
+  equal ~msg:"resets in the child" (list string) [ "1" ]
+    (Rig_support.in_child (fun () ->
+         stop (ok (Driver.open_ g m 0 (fun h _ -> kept `Clean h)));
+         [ string_of_int (Atomic.get resets) ]))
+
+(* Address spaces *)
+
+let test_space () =
+  Rig_support.needs_fork ();
+  let n = 3 * mib in
+  let s = Space.create ~base:(1 lsl 40) (1 lsl 30) in
+  let alloc () = require_some (Space.alloc s (Space.holder ()) n) in
+  let x = alloc () in
+  let child () =
+    let y = Space.address (alloc ()) in
+    [ (if y >= Space.address x + n then "above" else Printf.sprintf "0x%x" y) ]
+  in
+  equal ~msg:"the child's range, to its parent's" (list string) [ "above" ]
+    (Rig_support.in_child child)
+
 let () =
   exit
   @@ run "rig_pci.fork"
@@ -70,5 +142,9 @@ let () =
              test
                "has memory of its own at an address its parent's memory lies at"
                test_memory;
+             test "opens a GPU while a thread of its parent opens another"
+               test_open;
+             test "renews a GPU its parent lost before it opens it" test_lost;
+             test "is given addresses above its parent's" test_space;
            ];
        ]

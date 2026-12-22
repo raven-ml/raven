@@ -9,7 +9,10 @@
     An address in it means the same memory on each GPU that maps it and, for
     system memory a GPU allocates, in the process. A space hands out parts of
     the range to holders ({!holders}); {!Page_table} maps them. Any domain may
-    use a space. *)
+    use a space.
+
+    A child of [fork] hands out addresses above those its parent had handed out
+    when it forked. The holds it inherits are its parent's. *)
 
 type t
 (** The type for virtual address spaces. *)

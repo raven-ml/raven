@@ -17,11 +17,23 @@ let same a b =
   a.dev = b.dev && a.ino = b.ino && a.size = b.size
   && Float.equal a.mtime b.mtime
 
-(* The images found, by file and pinned digest, with the identity their file had
-   when it was read: while the file keeps it, a find gives the image again
-   unread. *)
-let found : (string * string, identity * string) Hashtbl.t = Hashtbl.create 16
-let found_lock = Lock.create ()
+(* By file and pinned digest. *)
+module Images = Map.Make (struct
+  type t = string * string
+
+  let compare (f, d) (f', d') =
+    match String.compare f f' with 0 -> String.compare d d' | c -> c
+end)
+
+(* The images found, with the identity their file had when it was read: while
+   the file keeps it, a find gives the image again unread. Two finds at once may
+   each read a file, for the same bytes. *)
+let found : (identity * string) Images.t Atomic.t = Atomic.make Images.empty
+
+let rec remember key image =
+  let l = Atomic.get found in
+  if not (Atomic.compare_and_set found l (Images.add key image l)) then
+    remember key image
 
 (* What [file] holds for the image of digest [pinned]: [`Absent] if it does not
    exist, [`Unreadable why] if it cannot be read, [why] the system's "FILE:
@@ -33,18 +45,13 @@ let look file ~pinned =
       `Unreadable (strf "%s: %s" file (Unix.error_message e))
   | st -> (
       let id = identity st in
-      let known =
-        Lock.protect found_lock (fun () ->
-            Hashtbl.find_opt found (file, pinned))
-      in
-      match known with
+      match Images.find_opt (file, pinned) (Atomic.get found) with
       | Some (id', s) when same id' id -> `Image s
       | _ -> (
           match In_channel.with_open_bin file In_channel.input_all with
           | exception Sys_error why -> `Unreadable why
           | s when digest s = pinned ->
-              Lock.protect found_lock (fun () ->
-                  Hashtbl.replace found (file, pinned) (id, s));
+              remember (file, pinned) (id, s);
               `Image s
           | _ -> `Other))
 
