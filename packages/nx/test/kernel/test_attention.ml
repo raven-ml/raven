@@ -18,13 +18,13 @@ module D = Nx_array.Dtype
 module P = Nx_kernel.Prog
 module Support = Nx_kernels_support
 
-(* What a call answers: a refusal, or [Done]. *)
-type want = Refused of A.answer | Fits
+(* Whether a call fits, or what the reason it does not names. *)
+type want = Misfit of string | Fits
 
 (* [b]'s attention by [p] of a query [[1; tq; 1]] of [dt] against two keys and
-   values, over [loads] [[1; tq; 2]] of [lds]: the refusal
-   {!Nx_kernel.attention_refusal} names it by, the dtypes and shapes of [o] [[1;
-   tq; 1]] of [out] and [lse] [[1; tq]] of [acc], and the call into them. *)
+   values, over [loads] [[1; tq; 2]] of [lds]: why it does not fit by
+   {!Nx_kernel.attention_refusal}, the dtypes and shapes of [o] [[1; tq; 1]] of
+   [out] and [lse] [[1; tq]] of [acc], and the call into them. *)
 let attention (type v s c r) (b : Support.backend) ?(tq = 1) ?(lds = [])
     (dt : (v, s) D.t) ~(acc : (float, c) D.t) ~(out : (float, r) D.t) p =
   let (module K : Nx_kernel.S) = b.kernels in
@@ -37,7 +37,7 @@ let attention (type v s c r) (b : Support.backend) ?(tq = 1) ?(lds = [])
     Iarray.of_list
       (List.map (fun (D.Any l) -> A.Any (make l [| 1; tq; 2 |])) lds)
   in
-  let named =
+  let why =
     Nx_kernel.attention_refusal p ~q:dt ~rank:3 ~o:out ~acc
       ~loads:{ Nx_kernel.arrays = List.length; dtype = List.nth }
       lds
@@ -62,7 +62,7 @@ let attention (type v s c r) (b : Support.backend) ?(tq = 1) ?(lds = [])
       (g.g q) kv
       (Iarray.map (fun (A.Any x) -> A.Any (g.g x)) loads)
   in
-  (Option.map fst named, dsts, call)
+  (why, dsts, call)
 
 let f32 = D.Any D.Float32
 let f64 = D.Any D.Float64
@@ -91,7 +91,7 @@ let prog ?(lds = []) ?o2 nodes o0 o1 =
   in
   P.v ~ins:(Iarray.of_list (f32 :: lds)) nodes ~outs:[| o0; o1; o2 |]
 
-(* Calls, each with what it answers, and the call on a backend. *)
+(* Calls, each with whether it fits, and the call on a backend. *)
 let table =
   let call b ?tq ?lds p =
     attention b ?tq ?lds D.Float32 ~acc:D.Float32 ~out:D.Float32 p
@@ -119,78 +119,78 @@ let table =
              |]
              4 1) );
     ( "a query of int32",
-      Refused A.Wrong_dtype,
+      Misfit "int32",
       fun b -> attention b D.Int32 ~acc:D.Float32 ~out:D.Float32 (plain f32 [])
     );
     ( "an accumulator of float16",
-      Refused A.Wrong_dtype,
+      Misfit "accumulator",
       fun b ->
         attention b D.Float16 ~acc:D.Float16 ~out:D.Float16
           (plain (D.Any D.Float16) []) );
     ( "a float64 query into a float32 accumulator",
-      Refused A.Wrong_dtype,
+      Misfit "float64",
       fun b ->
         attention b D.Float64 ~acc:D.Float32 ~out:D.Float32 (plain f32 []) );
     ( "o of neither the query's dtype nor the accumulator",
-      Refused A.Wrong_dtype,
+      Misfit "float64",
       fun b ->
         attention b D.Float16 ~acc:D.Float32 ~out:D.Float64 (plain f32 []) );
     ( "the plain program over a score of float16",
-      Refused A.Wrong_dtype,
+      Misfit "score as float16",
       fun b ->
         attention b D.Float16 ~acc:D.Float32 ~out:D.Float32
           (plain (D.Any D.Float16) []) );
     ( "the plain program over a load of another dtype",
-      Refused A.Wrong_dtype,
+      Misfit "float64",
       fun b -> call b ~lds:[ f64 ] (plain f32 [ f32 ]) );
     ( "a mask over a load of another dtype",
-      Refused A.Wrong_dtype,
+      Misfit "float64",
       fun b ->
         call b ~lds:[ f64 ]
           (prog ~lds:[ f32 ]
              [| In 0; In 1; zero; Op2 (Compare Less, 2, 1) |]
              3 0) );
     ( "an output 1 of another dtype",
-      Refused A.Wrong_dtype,
+      Misfit "float64",
       fun b -> call b (prog [| In 0; truth; Op1 (Cast, f64, 0) |] 1 2) );
     ( "an output 0 of float32",
-      Refused A.Wrong_dtype,
+      Misfit "float32, float32 and bool",
       fun b -> call b (prog [| In 0; zero |] 1 0) );
     ( "an operand past the loads",
-      Refused A.Shape_mismatch,
+      Misfit "0 loads",
       fun b -> call b (plain f32 [ f32 ]) );
     ( "a load past the operands",
-      Refused A.Shape_mismatch,
+      Misfit "1 loads",
       fun b -> call b ~lds:[ f32 ] (plain f32 []) );
     ( "two outputs",
-      Refused A.Shape_mismatch,
+      Misfit "2 outputs",
       fun b -> call b (P.v ~ins:[| f32 |] [| In 0; truth |] ~outs:[| 1; 0 |]) );
     ( "four outputs",
-      Refused A.Shape_mismatch,
+      Misfit "4 outputs",
       fun b ->
         call b (P.v ~ins:[| f32 |] [| In 0; truth |] ~outs:[| 1; 0; 1; 1 |]) );
     ( "a causal keep",
       Fits,
       fun b -> call b (prog ~o2:3 (Iarray.append causal [| truth |]) 4 0) );
     ( "an output 2 of float32",
-      Refused A.Wrong_dtype,
+      Misfit "bool, float32 and float32",
       fun b -> call b (prog ~o2:1 [| In 0; zero; truth |] 2 0) );
     ( "a keep that reads the score",
-      Refused A.Shape_mismatch,
+      Misfit "keep",
       fun b ->
         call b
           (prog ~o2:2 [| In 0; zero; Op2 (Compare Less, 1, 0); truth |] 3 0) );
     ( "a coordinate past the query's rank",
-      Refused A.Shape_mismatch,
+      Misfit "axis 3",
       fun b -> call b (prog past 3 0) );
     ( "a coordinate past the query's rank, of no rows",
-      Refused A.Shape_mismatch,
+      Misfit "axis 3",
       fun b -> call b ~tq:0 (prog past 3 0) );
     ( "a visibility that reads the score",
-      Refused A.Shape_mismatch,
+      Misfit "visibility",
       fun b -> call b (prog [| In 0; zero; Op2 (Compare Less, 1, 0) |] 2 0) );
     ( "a visibility that reads the score through another node",
-      Refused A.Shape_mismatch,
+      Misfit "visibility",
       fun b ->
         call b
           (prog
@@ -198,7 +198,7 @@ let table =
              3 0) );
   ]
 
-let fits (_, want, _) = match want with Refused _ -> false | Fits -> true
+let fits (_, want, _) = match want with Misfit _ -> false | Fits -> true
 
 (* A program that fits is computed, and reads and writes nothing outside its
    arrays. *)
@@ -210,11 +210,11 @@ let check_fits (b : Support.backend) (msg, _, case) =
       got)
 
 (* The rule names a call that does not fit. *)
-let check_refused (msg, want, case) =
-  let named, _, _ = case Support.cpu in
+let check_misfit (msg, want, case) =
+  let why, _, _ = case Support.cpu in
   match want with
-  | Fits -> invalid_arg "check_refused: a call that fits"
-  | Refused r -> equal ~msg (option Elements.answer) (Some r) named
+  | Fits -> invalid_arg "check_misfit: a call that fits"
+  | Misfit sub -> contains ~msg ~sub (require_some why)
 
 (* An o over q's bytes, one element on: the door refuses the call as Overlapping
    (nx_kernel.mli), before any write. *)
@@ -3112,7 +3112,7 @@ let () =
           ~id:(fun (name, _, _) -> name)
           "attention_refusal names a call that does not fit"
           (List.filter (fun r -> not (fits r)) table)
-          check_refused
+          check_misfit
         :: List.map suite
              (Support.declare Support.cpu
              :: declared

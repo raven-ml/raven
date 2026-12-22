@@ -699,10 +699,10 @@ let mid_insides =
 
 (* A map that does not fit: by a destination's or a load's dtype, a coordinate
    past the loop's rank, an empty loop's included, or a count of destinations or
-   loads; and the refusal map_refusal names it by. *)
+   loads; and what map_refusal's reason names. *)
 type misfit = {
   name : string;
-  refusal : A.answer;
+  says : string;
   program : P.t;
   dsts : (D.any * int array) array;
   loads : (D.any * int array) array;
@@ -715,32 +715,29 @@ let map_misfits =
   in
   let coord axis = P.v ~ins:[||] [| P.Coord axis |] ~outs:[| 0 |] in
   let cast = P.v ~ins:[||] [| P.Coord 1; Op1 (Cast, f32, 0) |] ~outs:[| 1 |] in
-  let row name refusal program dsts loads =
-    { name; refusal; program; dsts; loads }
-  in
-  let wrong = A.Wrong_dtype and shape = A.Shape_mismatch in
+  let row name says program dsts loads = { name; says; program; dsts; loads } in
   let v3 = [| (f32, [| 3 |]) |] in
   [
-    row "a destination of another dtype" wrong double
+    row "a destination of another dtype" "float64" double
       [| (D.Any D.Float64, [| 3 |]) |]
       v3;
-    row "a load of another dtype" wrong double v3
+    row "a load of another dtype" "float64" double v3
       [| (D.Any D.Float64, [| 3 |]) |];
-    row "a coordinate into a destination of another dtype" wrong (coord 0) v3
+    row "a coordinate into a destination of another dtype" "int64" (coord 0) v3
       [||];
-    row "a coordinate past the loop's rank" shape (coord 1)
+    row "a coordinate past the loop's rank" "axis 1" (coord 1)
       [| (i64, [| 3 |]) |]
       [||];
-    row "a coordinate past the rank of a loop of no element" shape (coord 1)
+    row "a coordinate past the rank of a loop of no element" "axis 1" (coord 1)
       [| (i64, [| 0 |]) |]
       [||];
-    row "a cast coordinate past the rank of a loop of no element" shape cast
+    row "a cast coordinate past the rank of a loop of no element" "axis 1" cast
       [| (f32, [| 0 |]) |]
       [||];
-    row "no destination" shape double [||] v3;
-    row "two destinations" shape double (Array.append v3 v3) v3;
-    row "no load" shape double v3 [||];
-    row "two loads" shape double v3 (Array.append v3 v3);
+    row "no destination" "0 destinations" double [||] v3;
+    row "two destinations" "2 destinations" double (Array.append v3 v3) v3;
+    row "no load" "0 loads" double v3 [||];
+    row "two loads" "2 loads" double v3 (Array.append v3 v3);
   ]
 
 (* The dtypes of destinations and loads as their dtypes and shapes give them, as
@@ -749,12 +746,10 @@ let specs = { Nx_kernel.arrays = Array.length; dtype = (fun a i -> fst a.(i)) }
 
 let check_misfit_named r =
   let rank = if r.dsts = [||] then 0 else Array.length (snd r.dsts.(0)) in
-  match
-    Nx_kernel.map_refusal r.program ~rank ~dsts:specs r.dsts ~loads:specs
-      r.loads
-  with
-  | Some (got, _) -> equal answer r.refusal got
-  | None -> failf "the rule finds it fits"
+  contains ~sub:r.says
+    (require_some
+       (Nx_kernel.map_refusal r.program ~rank ~dsts:specs r.dsts ~loads:specs
+          r.loads))
 
 (* A program the draws make, of one or two loads of [dt] on a loop of rank
    [rank], from [seed], up to 400 nodes past its loads where [long]. *)
@@ -767,9 +762,7 @@ let law_map_fits (D.Any dt, rank, seed, long) =
   let p, types = program ?length st ins ~room:16 ~rank in
   let dsts = Array.map (fun o -> (types.(o), [||])) (Iarray.to_array p.outs) in
   let loads = Array.map (fun d -> (d, [||])) ins in
-  equal ~msg:(describe p)
-    (option (pair answer string))
-    None
+  equal ~msg:(describe p) (option string) None
     (Nx_kernel.map_refusal p ~rank ~dsts:specs dsts ~loads:specs loads)
 
 let fitting_programs =
@@ -2744,8 +2737,8 @@ let map_refusal =
     [
       cases
         ~id:(fun r -> r.name)
-        "names a misfit of dtype, count or coordinate by its refusal"
-        map_misfits check_misfit_named;
+        "names a misfit of dtype, count or coordinate" map_misfits
+        check_misfit_named;
       prop "is None for every map a loop computes" fitting_programs law_map_fits;
     ]
 

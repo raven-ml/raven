@@ -114,25 +114,9 @@ let is_bool : D.any -> bool = function Any Bool -> true | Any _ -> false
 let is_of dt (D.Any x) = D.equal x dt
 let output (p : Prog.t) k = Prog.dtype p (Iarray.get p.outs k)
 let name (D.Any dt) = D.name dt
-let refuse r fmt = Format.kasprintf (fun why -> Some (r, why)) fmt
-let wrong fmt = refuse Nx_array.Wrong_dtype fmt
-let misfits fmt = refuse Nx_array.Shape_mismatch fmt
+let misfit fmt = Format.kasprintf Option.some fmt
 
 type 'c dtypes = { arrays : 'c -> int; dtype : 'c -> int -> D.any }
-
-(* The door answers for a destination that reaches an element twice or
-   whose buffer is dead or read-only, so those pass to it. *)
-let check_dst kernel what (d : _ Nx_array.t) =
-  let l = Nx_array.layout d and b = Nx_array.buffer d in
-  if
-    (not (L.is_contiguous l))
-    && L.is_distinct l
-    && Option.is_none (Rig.Buffer.dead b)
-    && Rig.Buffer.access b = Rig.Read_write
-  then
-    invalid_arg
-      (Format.asprintf "%s: %s's layout %a is not C-contiguous" kernel what
-         L.pp l)
 
 type 'c reductions = {
   reductions : 'c -> int;
@@ -142,11 +126,11 @@ type 'c reductions = {
 
 (* The first load of [loads] from [i] on, read by [v], whose dtype is not
    that of [p]'s operand [first] places after it, or [-1]. *)
-let rec misfit (p : Prog.t) ~first v loads i =
+let rec mistyped (p : Prog.t) ~first v loads i =
   if i = v.arrays loads then -1
   else
     let (D.Any want) = Iarray.get p.ins (first + i) in
-    if is_of want (v.dtype loads i) then misfit p ~first v loads (i + 1)
+    if is_of want (v.dtype loads i) then mistyped p ~first v loads (i + 1)
     else i
 
 (* The first axis at or past [rank] that a [Coord] node of [p] from [i] on
@@ -182,28 +166,28 @@ let reads_score (p : Prog.t) o =
 (* The program's refusals once its numbers of operands and outputs fit. *)
 let program_refusal (type c) (p : Prog.t) ~rank ~(acc : (float, c) D.t) v
     loads =
-  let bad = misfit p ~first:1 v loads 0 and axis = past p rank 0 in
+  let bad = mistyped p ~first:1 v loads 0 and axis = past p rank 0 in
   if not (is_of acc (Iarray.get p.ins 0)) then
-    wrong "a pair's program reads its score as %s, not %s"
+    misfit "a pair's program reads its score as %s, not %s"
       (name (Iarray.get p.ins 0)) (D.name acc)
   else if bad >= 0 then
-    wrong "load %d is %s where the program reads %s" bad
+    misfit "load %d is %s where the program reads %s" bad
       (name (v.dtype loads bad))
       (name (Iarray.get p.ins (bad + 1)))
   else if
     not (is_bool (output p 0) && is_of acc (output p 1) && is_bool (output p 2))
   then
-    wrong "a pair's program gives %s, %s and %s, not bool, %s and bool"
+    misfit "a pair's program gives %s, %s and %s, not bool, %s and bool"
       (name (output p 0))
       (name (output p 1))
       (name (output p 2))
       (D.name acc)
   else if axis >= 0 then
-    misfits "a coordinate along axis %d of pairs of rank %d" axis rank
+    misfit "a coordinate along axis %d of pairs of rank %d" axis rank
   else if reads_score p (Iarray.get p.outs 0) then
-    misfits "a pair's visibility reads its score"
+    misfit "a pair's visibility reads its score"
   else if reads_score p (Iarray.get p.outs 2) then
-    misfits "a pair's keep reads its score"
+    misfit "a pair's keep reads its score"
   else None
 
 let attention_refusal (type v s w r c) (p : Prog.t) ~(q : (v, s) D.t) ~rank
@@ -211,19 +195,19 @@ let attention_refusal (type v s w r c) (p : Prog.t) ~(q : (v, s) D.t) ~rank
   let ins = Iarray.length p.ins and outs = Iarray.length p.outs in
   let n = v.arrays loads in
   if not (attended (Any q)) then
-    wrong "attention of %s, not float16, bfloat16, float32 or float64"
+    misfit "attention of %s, not float16, bfloat16, float32 or float64"
       (D.name q)
   else if not (accumulator (Any acc)) || D.bits q > D.bits acc then
-    wrong
+    misfit
       "attention's accumulator is float32 or float64, no narrower than the \
        query: %s for a query of %s"
       (D.name acc) (D.name q)
   else if not (D.equal o acc || D.equal o q) then
-    wrong "attention's o of %s, not %s or %s" (D.name o)
-      (D.name acc) (D.name q)
+    misfit "attention's o of %s, not %s or %s" (D.name o) (D.name acc)
+      (D.name q)
   else if ins <> n + 1 then
-    misfits "a pair's program of %d operands over a score and %d loads" ins n
-  else if outs <> 3 then misfits "a pair's program of %d outputs, not 3" outs
+    misfit "a pair's program of %d operands over a score and %d loads" ins n
+  else if outs <> 3 then misfit "a pair's program of %d outputs, not 3" outs
   else program_refusal p ~rank ~acc v loads
 
 (* Loops *)
@@ -248,19 +232,19 @@ let is_int64 : D.any -> bool = function Any Int64 -> true | Any _ -> false
 
 let operands_refusal (p : Prog.t) v loads =
   let ins = Iarray.length p.ins and n = v.arrays loads in
-  if n <> ins then misfits "a program of %d operands over %d loads" ins n
+  if n <> ins then misfit "a program of %d operands over %d loads" ins n
   else None
 
 (* Why a loop of [p] of rank [rank] refuses its loads' dtypes, read by
    [v], or its coordinates, once their numbers fit. *)
 let loop_refusal (p : Prog.t) ~rank v loads =
-  let bad = misfit p ~first:0 v loads 0 and axis = past p rank 0 in
+  let bad = mistyped p ~first:0 v loads 0 and axis = past p rank 0 in
   if bad >= 0 then
-    wrong "load %d is %s where the program reads %s" bad
+    misfit "load %d is %s where the program reads %s" bad
       (name (v.dtype loads bad))
       (name (Iarray.get p.ins bad))
   else if axis >= 0 then
-    misfits "a coordinate along axis %d of a loop of rank %d" axis rank
+    misfit "a coordinate along axis %d of a loop of rank %d" axis rank
   else None
 
 (* The first destination of [dsts] from [i] on, read by [v], whose dtype is
@@ -277,11 +261,11 @@ let map_refusal (p : Prog.t) ~rank ~dsts:dv dsts ~loads:lv loads =
   | Some _ as e -> e
   | None ->
       if nd <> outs then
-        misfits "%d destinations for a program of %d outputs" nd outs
+        misfit "%d destinations for a program of %d outputs" nd outs
       else
         let bad = misgiven p dv dsts 0 in
         if bad >= 0 then
-          wrong "destination %d is %s where the program gives %s" bad
+          misfit "destination %d is %s where the program gives %s" bad
             (name (dv.dtype dsts bad))
             (name (output p bad))
         else loop_refusal p ~rank lv loads
@@ -291,11 +275,11 @@ let map_refusal (p : Prog.t) ~rank ~dsts:dv dsts ~loads:lv loads =
 let reduction_refusal (p : Prog.t) r k v dsts at =
   let out = output p k in
   if not (takes r out) then
-    wrong "%s does not take %s" (reduction_name r) (name out)
+    misfit "%s does not take %s" (reduction_name r) (name out)
   else
     match r with
     | Arg _ when not (is_int64 (v.dtype dsts (at + 1))) ->
-        wrong "an Arg's position of %s, not int64"
+        misfit "an Arg's position of %s, not int64"
           (name (v.dtype dsts (at + 1)))
     | Arg _ | Monoid _ | Logsumexp | Moments -> None
 
@@ -328,12 +312,12 @@ let reduce_refusal (p : Prog.t) ~rank ~reductions:rv rs ~dsts:dv dsts
   match operands_refusal p lv loads with
   | Some _ as e -> e
   | None -> (
-      if rv.reductions rs = 0 then misfits "a reduction of no output"
+      if rv.reductions rs = 0 then misfit "a reduction of no output"
       else if bad >= 0 then
-        misfits "a reduction of output %d of a program of %d"
-          (rv.output rs bad) (Iarray.length p.outs)
+        misfit "a reduction of output %d of a program of %d" (rv.output rs bad)
+          (Iarray.length p.outs)
       else if nd <> widths rv rs 0 0 then
-        misfits "%d destinations for reductions that store %d" nd
+        misfit "%d destinations for reductions that store %d" nd
           (widths rv rs 0 0)
       else
         match reductions_refusal p rv rs dv dsts 0 0 with
@@ -347,14 +331,13 @@ let scan_refusal (p : Prog.t) ~rank r ~output:k ~dsts:dv dsts ?carry
   | Some _ as e -> e
   | None -> (
       if k < 0 || k >= Iarray.length p.outs then
-        misfits "a scan of output %d of a program of %d" k
-          (Iarray.length p.outs)
+        misfit "a scan of output %d of a program of %d" k (Iarray.length p.outs)
       else if nd <> width r then
-        misfits "%d destinations for a scan that stores %d" nd (width r)
+        misfit "%d destinations for a scan that stores %d" nd (width r)
       else
         match (carry, r) with
         | Some _, (Logsumexp | Moments | Arg _) ->
-            misfits "a carry for %s" (reduction_name r)
+            misfit "a carry for %s" (reduction_name r)
         | _ -> (
             match reduction_refusal p r k dv dsts 0 with
             | Some _ as e -> e
@@ -362,7 +345,7 @@ let scan_refusal (p : Prog.t) ~rank r ~output:k ~dsts:dv dsts ?carry
                 let (D.Any want) = carrier (output p k) in
                 match carry with
                 | Some c when not (is_of want c) ->
-                    wrong "a carry of %s where the terms carry in %s" (name c)
+                    misfit "a carry of %s where the terms carry in %s" (name c)
                       (D.name want)
                 | Some _ | None -> loop_refusal p ~rank lv loads)))
 

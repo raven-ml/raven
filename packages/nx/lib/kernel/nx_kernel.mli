@@ -111,29 +111,12 @@ module Prog = Prog
 type ('v, 's) a := ('v, 's) Nx_array.t
 type index := (int64, Nx_array.Dtype.int64_elt) Nx_array.t
 
-(** The type for reading the dtypes of a collection of arrays of type ['c]
-    in place: [arrays c] arrays, [dtype c i] the dtype of the [i]th. A
-    rule that decides a kernel's refusals, as {!attention_refusal}, reads
-    its caller's arrays through one, which the caller defines once per
-    collection type, so that checking a call copies nothing. *)
-type 'c dtypes = {
-  arrays : 'c -> int;
-  dtype : 'c -> int -> Nx_array.Dtype.any;
-}
-
-val check_dst : string -> string -> ('v, 's) Nx_array.t -> unit
-(** [check_dst kernel what d] checks that [d], the destination [what] of
-    [kernel], is C-contiguous ({!Nx_array.Layout.is_contiguous}), as the
-    destination of a kernel other than a loop must be. [kernel] names the
-    library and the kernel, as ["nx.cpu gather"], and [what] the argument, as
-    ["dst"]. A library that checks its destinations calls it on each such one
-    before it claims any array.
-
-    Raises [Invalid_argument] with the message [<kernel>: <what>'s layout
-    <l> is not C-contiguous], [l] as {!Nx_array.Layout.pp} formats it, for
-    a [d] that is not, unless the door answers for [d] first: where it
-    reaches an element twice ([Repeated_elements]) or its buffer is dead
-    ([Dead_buffer]) or admits only [Read] ([Read_only]). *)
+type 'c dtypes = { arrays : 'c -> int; dtype : 'c -> int -> Nx_array.Dtype.any }
+(** The type for reading the dtypes of a collection of arrays of type ['c] in
+    place: [arrays c] arrays, [dtype c i] the dtype of the [i]th. A rule that
+    decides whether a call fits, as {!attention_refusal}, reads its caller's
+    arrays through one, which the caller defines once per collection type, so
+    that checking a call copies nothing. *)
 
 (** {1:loops Loops} *)
 
@@ -174,13 +157,12 @@ val map_refusal :
   'd ->
   loads:'l dtypes ->
   'l ->
-  (Nx_array.answer * string) option
-(** [map_refusal p ~rank ~dsts:dv dsts ~loads:lv loads] is
-    [Some (r, why)] where {!S.map}'s program [p] over [loads] into [dsts],
-    read by [lv] and [dv], on a loop of rank [rank], does not fit: [r] the
-    refusal that names the misfit and [why] what does not fit, in words;
-    [None] where all fit. It reads no shape but the rank: {!Shape.padded}
-    gives a padded load's. *)
+  string option
+(** [map_refusal p ~rank ~dsts:dv dsts ~loads:lv loads] is [Some why] where
+    {!S.map}'s program [p] over [loads] into [dsts], read by [lv] and [dv], on a
+    loop of rank [rank], does not fit, [why] what does not, in words; [None]
+    where all fit. It reads no shape but the rank: {!Shape.padded} gives a
+    padded load's. *)
 
 (** {1:reductions Reductions and scans}
 
@@ -267,7 +249,7 @@ val reduce_refusal :
   'd ->
   loads:'l dtypes ->
   'l ->
-  (Nx_array.answer * string) option
+  string option
 (** [reduce_refusal p ~rank ~reductions:rv rs ~dsts:dv dsts ~loads:lv loads]
     is as {!map_refusal} for {!S.reduce}'s reductions [rs] of [p], read by
     [rv]. It reads no shape but the rank: {!Shape.reduce} gives the
@@ -283,7 +265,7 @@ val scan_refusal :
   ?carry:Nx_array.Dtype.any ->
   loads:'l dtypes ->
   'l ->
-  (Nx_array.answer * string) option
+  string option
 (** [scan_refusal p ~rank r ~output:k ~dsts:dv dsts ?carry ~loads:lv loads]
     is as {!map_refusal} for {!S.scan}'s scan [r] of output [k] of [p]
     from a carry of dtype [carry]. It reads no shape but the rank:
@@ -562,7 +544,7 @@ val attention_refusal :
   acc:(float, 'c) Nx_array.Dtype.t ->
   loads:'l dtypes ->
   'l ->
-  (Nx_array.answer * string) option
+  string option
 (** [attention_refusal p ~q ~rank ~o ~acc ~loads:v loads] is as
     {!map_refusal} for {!S.val-attention}'s program [p] over [loads], read by
     [v], a query of dtype [q] and rank [rank], [o] of dtype [o] and [lse]

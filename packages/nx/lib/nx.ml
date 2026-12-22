@@ -8015,7 +8015,7 @@ let attention_op (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
      Nx_kernel.attention_refusal prog ~q:(dtype q) ~rank:r ~o:(dtype q) ~acc
        ~loads:dtype_array (Array.of_list loads)
    with
-   | Some (_, why) -> invalid_argf "%s: %s" by why
+   | Some why -> invalid_argf "%s: %s" by why
    | None -> ());
   (* Operands in the call's order: the query, the keys, the values, the page
      table and its rows, the lengths, the starts, then the arrays [mask],

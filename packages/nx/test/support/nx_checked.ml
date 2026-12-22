@@ -101,9 +101,7 @@ module Make (K : N.S) : N.S = struct
       output = (fun rs i -> snd (Iarray.get rs i));
     }
 
-  let refused what = function
-    | Some (_, why) -> unfit "%s: %s" what why
-    | None -> ()
+  let refused what = function Some why -> unfit "%s: %s" what why | None -> ()
 
   (* Each load has the loop's shape [y] once loaded, and each destination
      [want]. *)

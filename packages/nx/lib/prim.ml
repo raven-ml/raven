@@ -1231,7 +1231,7 @@ let results_view = { Nx_kernel.arrays = results_count; dtype = result_at }
 
 (* Raises naming [by] for a refusal of a rule of Nx_kernel. *)
 let refused_by ~by = function
-  | Some (_, why) -> invalid_argf "%s: %s" by why
+  | Some why -> invalid_argf "%s: %s" by why
   | None -> ()
 
 (* A loop's rule on its layout and its loads' shapes: [layout] is
@@ -2384,7 +2384,7 @@ let attention_shapes (type v s w r a d) ~by (prog : P.t) (acc : (float, a) D.t)
      Nx_kernel.attention_refusal prog ~q:(dtype q) ~rank:(rank q) ~o:out ~acc
        ~loads:values loads
    with
-  | Some (_, why) -> invalid_argf "%s: %s" by why
+  | Some why -> invalid_argf "%s: %s" by why
   | None -> ());
   let kv : (Shape.t, Shape.t) Nx_kernel.kv =
     match kv with
