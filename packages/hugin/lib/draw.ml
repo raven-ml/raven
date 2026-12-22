@@ -738,12 +738,12 @@ let stepped box ~vertical colour levels =
     ~alone:(fun k -> steps k 1)
     ~over:(fun k -> steps k 2)
 
-(* [keyers cx s entry] is each mark that draws the key of [entry] in the legend
-   of the scale [s], with the indices of its bindings that read [s], in the
-   order of the figure: of the marks with a keyed channel, or of all if none has
-   one, those with a row the entry stands for, one of its category or any on a
-   continuous scale, or every one if none has such a row. *)
-let keyers cx s entry =
+(* [keyers cx s u] is each mark that draws the key of the normalised value [u]
+   in the legend of the scale [s], with the indices of its bindings that read
+   [s], in the order of the figure: of the marks with a keyed channel, or of all
+   if none has one, those with a row the key stands for, one of its category or
+   any on a continuous scale, or every one if none has such a row. *)
+let keyers cx s u =
   let (F f) = cx.ctx.scales.(s) in
   let readers =
     List.filter
@@ -752,7 +752,10 @@ let keyers cx s entry =
   in
   let holds m =
     match f.kind with
-    | Channel.Categories -> List.mem entry m.m_entries
+    | Channel.Categories ->
+        Option.fold ~none:false
+          ~some:(fun k -> List.mem k m.m_entries)
+          (Scale.invert_index f.scale u)
     | Channel.Quantities | Channel.Instants -> Option.is_some m.m_hull
   in
   let prefer test l = match List.filter test l with [] -> l | l -> l in
@@ -808,7 +811,7 @@ let paint cx notes (g : Guide.t) =
         in
         Picture.tag
           { Picture.id; rows = Picture.Rows [| entry |] }
-          (Picture.group (List.filter_map swatch (keyers cx scale entry)))
+          (Picture.group (List.filter_map swatch (keyers cx scale u)))
   in
   let p = Picture.group (List.map element g.elements) in
   match g.spec.kind with

@@ -4584,6 +4584,27 @@ let legends_figures =
           in
           ignore (drawn (layer (List.mapi mark sizes)));
           equal (list int) expected (List.sort_uniq Int.compare !keys));
+      test "a legend of some categories keys each by its own marks" (fun () ->
+          let keys = ref [] in
+          let mark name cats =
+            let scale =
+              Scale.band ~domain:(Scale.Labels held_labels)
+                ~ticks:[| "c"; "d" |] ()
+            in
+            Mark.v ~name
+              ~swatch:(fun r ->
+                keys := ((Mark.index r).(0), name) :: !keys;
+                Picture.empty)
+              [ Mark.bind Role.fill (strings ~scale cats) ]
+              (fun _ -> Picture.empty)
+          in
+          ignore
+            (drawn
+               (layer [ mark "abc" [| "a"; "b"; "c" |]; mark "d" [| "d" |] ]));
+          equal
+            (list (pair int string))
+            [ (0, "abc"); (1, "d") ]
+            (List.rev !keys));
       test "an inside legend lies midway between the edges' places" (fun () ->
           equal (list near)
             [
