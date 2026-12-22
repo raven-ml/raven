@@ -3,8 +3,8 @@
    continues a running value: [lz_crc32(lz_crc32(0, a), b)] is the CRC of
    a followed by b, and likewise for Adler-32 from 1. The xxHash states
    are incremental, for the decoders and encoders that hash as they go.
-   Every function takes the fastest path the host has, chosen once; each
-   path returns the same value. */
+   Every function takes the fastest build the host has; each build returns
+   the same value. */
 
 #ifndef LZ_CHECKSUM_H
 #define LZ_CHECKSUM_H

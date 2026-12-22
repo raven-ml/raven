@@ -21,7 +21,6 @@
    part gets its own entropy tables (cut). */
 
 #include "checksum.h"
-#include "cpu.h"
 #include "zstd_enc_int.h"
 
 /* The smallest window (RFC 8878 section 3.1.1.1.2). */
@@ -117,7 +116,6 @@ struct ze_work {
   struct ze_params p;
   bool fixed;
   bool done;
-  bool bmi2;
   uint64_t taken;
   int64_t saved;
   uint32_t rep[2];
@@ -490,8 +488,7 @@ static void block(struct ze_work *w, const uint8_t *src, size_t n, bool last,
     bool direct = (size_t)(o->end - o->p) >= n + 3 + ZE_SLACK && !o->full;
     uint8_t *body = direct ? o->p + 3 : w->out + 3;
     struct ze_entropy *prev = &w->ent[w->cur], *next = &w->ent[w->cur ^ 1];
-    size_t c =
-        ze_body(body, n, ss, prev, next, &w->dflt, w->p.strat, w->bmi2);
+    size_t c = ze_body(body, n, ss, prev, next, &w->dflt, w->p.strat);
     if (c && c < n - ((n >> 6) + 2)) {
       if (c < RLE_MAX && ze_all_equal(src, n)) {
         uint8_t h[4];
@@ -529,7 +526,6 @@ static struct ze_work *work(struct lz_zstd_enc *st) {
   struct ze_work *w = lz_alloc(sizeof *w);
   if (!w) return NULL;
   memset(w, 0, sizeof *w);
-  w->bmi2 = st->bmi2;
   w->first = st->first;
   w->limit = st->limit;
   ze_defaults_build(&w->dflt);
@@ -685,7 +681,6 @@ void lz_zstd_enc_init(struct lz_zstd_enc *st, int level, bool stream) {
   st->w = NULL;
   st->first = 1;
   st->limit = INDEX_LIMIT;
-  st->bmi2 = lz_cpu_bmi2();
 }
 
 void lz_zstd_enc_free(struct lz_zstd_enc *st) {

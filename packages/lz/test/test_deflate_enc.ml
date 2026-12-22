@@ -395,12 +395,12 @@ let gzip_trailer =
       equal int ~msg:"CRC32" (Lz.Crc32.string s) (le32 z t);
       equal int ~msg:"ISIZE" (String.length s land 0xffffffff) (le32 z (t + 4)))
 
-(* Paths *)
+(* CPUs *)
 
 (* The match finders' positions rebase every 32 KiB of input, so an input past
    64 KiB rebases with a full window behind it. *)
-let paths =
-  prop "every path writes the bytes of Lz.Deflate.encode"
+let cpus =
+  prop "a CPU without SSE2 writes the same bytes"
     ~examples:
       (List.map (fun (r, _, l) -> (r, l)) kinds
       @ [ (Lz_support.Corpus (Columns, (128 * kib) + 1), 6) ])
@@ -410,16 +410,8 @@ let paths =
       let past = String.length s > 2 * 32 * kib in
       cover "a rebase at level 1, the hash table" (past && level = 1);
       cover "a rebase at levels 2 to 9, hash chains" (past && level >= 2);
-      let expected = encode (module Lz.Deflate) ~level s in
-      List.iter
-        (fun (label, encode) ->
-          let dst = Lz_support.create (Lz.Deflate.bound (String.length s)) in
-          match encode ~level (Lz_support.of_string s) dst with
-          | Some k ->
-              equal stream ~msg:label expected
-                (Lz_support.to_string ~length:k dst)
-          | None -> failf "%s: the stream exceeds its bound" label)
-        Lz.Paths.deflate_encode)
+      let encode () = encode (module Lz.Deflate) ~level s in
+      equal stream (encode ()) (Lz_support.on_lesser Sse2 encode))
 
 let () =
   exit
@@ -433,5 +425,5 @@ let () =
          group "Deflate" [ levels_outside; default_level ];
          group "Zlib" [ zlib_adler ];
          group "Gzip" [ gzip_header; gzip_trailer ];
-         group "Paths" [ paths ];
+         group "CPUs" [ cpus ];
        ])

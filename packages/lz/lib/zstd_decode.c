@@ -23,7 +23,6 @@
    output: at least a window of history stays readable while the new
    output and its slack overwrite the segment's start. */
 
-#include "cpu.h"
 #include "zstd_dec.h"
 
 enum stage { MAGIC, DESCRIPTOR, HEADER, BLOCK_HEADER, BLOCK, CHECKSUM, END,
@@ -57,7 +56,6 @@ void lz_zstd_dec_init(struct lz_zstd_dec *st, uint64_t window_max,
                       bool stream) {
   st->window_max = window_max;
   st->stream = stream;
-  st->path = lz_cpu_bmi2() ? LZ_ZSTD_WITH_BMI2 : LZ_ZSTD_GENERIC;
   st->defaults = false;
   st->in = NULL;
   st->lits = NULL;

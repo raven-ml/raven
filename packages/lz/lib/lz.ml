@@ -2,7 +2,7 @@ open Bigarray
 
 type bigbytes = (int, int8_unsigned_elt, c_layout) Array1.t
 
-(* The C reads the CPU and chooses its paths here, before any function of this
+(* The C reads the CPU and builds its tables here, before any function of this
    module can run. *)
 external init : unit -> unit = "lz_init" [@@noalloc]
 
@@ -388,53 +388,31 @@ external adler32 : int32 -> bigbytes -> int32 = "lz_adler32_ba"
 external xxh32 : int32 -> bigbytes -> int32 = "lz_xxh32_ba"
 external xxh64 : int64 -> bigbytes -> int64 = "lz_xxh64_ba"
 
-(* Paths *)
+module Cpu = struct
+  (* In the order of cpu.h's bits, so that a constructor is its bit's index. *)
+  type extension =
+    | Sse2
+    | Bmi2
+    | Pclmul
+    | Avx2
+    | Vpclmul
+    | Vnni
+    | Crc32
+    | Pmull
 
-external checksum_path_names : int -> string array = "lz_checksum_path_names"
+  external index : extension -> int = "%identity"
+  external word : unit -> int = "lz_cpu_word" [@@noalloc]
+  external set : int -> unit = "lz_cpu_set" [@@noalloc]
 
-external checksum_path : int -> int -> int32 -> bigbytes -> int32
-  = "lz_checksum_path"
+  let has x = word () land (1 lsl index x) <> 0
 
-external zstd_path_names : unit -> string array = "lz_zstd_path_names"
-
-external zstd_decode_path :
-  int -> bigbytes -> bigbytes -> (progress, error) result
-  = "lz_zstd_decode_path"
-
-external zstd_encode_path : int -> int -> bigbytes -> bigbytes -> int option
-  = "lz_zstd_encode_path"
-
-external deflate_dec_path_names : unit -> string array
-  = "lz_deflate_dec_path_names"
-
-external deflate_decode_path :
-  int -> bigbytes -> bigbytes -> (progress, error) result
-  = "lz_deflate_decode_path"
-
-external deflate_enc_path_names : unit -> string array
-  = "lz_deflate_enc_path_names"
-
-external deflate_encode_path : int -> int -> bigbytes -> bigbytes -> int option
-  = "lz_deflate_encode_path"
-
-module Paths = struct
-  (* [named names f] pairs path [i]'s name with [f i]. *)
-  let named names f = Array.to_list (Array.mapi (fun i n -> (n, f i)) names)
-
-  (* The kind of checksum, as stubs.c numbers it. *)
-  let crc32 = named (checksum_path_names 0) (checksum_path 0)
-  let adler32 = named (checksum_path_names 1) (checksum_path 1)
-  let zstd_decode = named (zstd_path_names ()) zstd_decode_path
-
-  let zstd_encode =
-    named (zstd_path_names ()) (fun i ~level ->
-        zstd_encode_path i (Zstd.level_of ~level ()))
-
-  let deflate_decode = named (deflate_dec_path_names ()) deflate_decode_path
-
-  let deflate_encode =
-    named (deflate_enc_path_names ()) (fun i ~level ->
-        deflate_encode_path i (Deflate.level_of ~level ()))
+  let without xs f =
+    let w = word () in
+    Fun.protect
+      ~finally:(fun () -> set w)
+      (fun () ->
+        set (List.fold_left (fun w x -> w land lnot (1 lsl index x)) w xs);
+        f ())
 end
 
 external zstd_encode_limit :

@@ -32,21 +32,16 @@ struct lz_zstd_cell {
   uint32_t base;
 };
 
-/* A decoder's [path]. */
-enum { LZ_ZSTD_GENERIC, LZ_ZSTD_WITH_BMI2 };
-
 /* The decoder of one stream of frames. The whole-buffer decode keeps it on
    the stub's stack, which bounds its size (about 24 KiB), and allocates
    nothing: the destination is the window and holds each block's literals
    at its end. A streaming decoder writes into the buffer the stubs lend
    it (lz.h), asking for a larger one when a frame header fixes a larger
    window, and allocates [in], where a block that arrives in pieces is
-   gathered, and [lits], a block's literals; reset keeps both. [path]
-   selects the hot loops' build (compiler.h). */
+   gathered, and [lits], a block's literals; reset keeps both. */
 struct lz_zstd_dec {
   uint64_t window_max;
   bool stream;
-  uint8_t path;
 
   /* Where the decoder is in the stream, in input bytes since the last
      reset, and the bytes of the current header gathered in [unit]. */

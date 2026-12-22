@@ -122,9 +122,8 @@ type checksum = {
   reference : int64 -> string -> int64;
   value : int64 -> int64;
       (* A running value or seed of the checksum drawn from any int64. *)
-  paths : (string * (int32 -> Lz.bigbytes -> int32)) list;
-      (* The checksum's paths this host can run, from Lz.Paths, which the module
-         alone cannot reach: it takes only the fastest. *)
+  builds : (string * Lz.Cpu.extension) list;
+      (* Its builds for a CPU extension, the fastest first. *)
 }
 
 let u32 x = Int64.logand (Int64.of_int32 x) 0xFFFFFFFFL
@@ -145,7 +144,13 @@ let crc32 =
       (fun c b -> Int64.of_int (Lz.Crc32.bigbytes ~crc:(Int64.to_int c) b));
     reference = (fun c s -> u32 (ref_crc32 (i32 c) s));
     value = width32;
-    paths = Lz.Paths.crc32;
+    builds =
+      [
+        ("VPCLMULQDQ", Vpclmul);
+        ("PCLMULQDQ", Pclmul);
+        ("PMULL", Pmull);
+        ("CRC32", Crc32);
+      ];
   }
 
 let adler32 =
@@ -154,7 +159,7 @@ let adler32 =
     bigbytes = (fun c b -> u32 (Lz.adler32 (i32 c) b));
     reference = (fun c s -> u32 (ref_adler32 (i32 c) s));
     value = adler_valid;
-    paths = Lz.Paths.adler32;
+    builds = [ ("AVX-VNNI", Vnni); ("AVX2", Avx2) ];
   }
 
 let xxh32 =
@@ -163,7 +168,7 @@ let xxh32 =
     bigbytes = (fun c b -> u32 (Lz.xxh32 (i32 c) b));
     reference = (fun c s -> u32 (ref_xxh32 (i32 c) s));
     value = width32;
-    paths = [];
+    builds = [];
   }
 
 let xxh64 =
@@ -172,18 +177,23 @@ let xxh64 =
     bigbytes = Lz.xxh64;
     reference = ref_xxh64;
     value = Fun.id;
-    paths = [];
+    builds = [];
   }
 
 let checksums = [ crc32; adler32; xxh32; xxh64 ]
 
-(* Every way to sum a buffer with [c]: its module, then each of its paths. *)
+(* Every way to sum a buffer with [c]: each build this CPU runs, on a CPU that
+   lacks the faster ones, then the generic build. *)
 let ways c =
-  (c.name, c.bigbytes)
-  :: List.map
-       (fun (path, run) ->
-         (c.name ^ " " ^ path, fun v b -> u32 (run (i32 v) b)))
-       c.paths
+  let way name lacks =
+    ( Printf.sprintf "%s, %s" c.name name,
+      fun v b -> Lz.Cpu.without lacks (fun () -> c.bigbytes v b) )
+  in
+  let rec go lacks = function
+    | [] -> [ way "generic" lacks ]
+    | (name, x) :: slower -> way name lacks :: go (x :: lacks) slower
+  in
+  go [] (List.filter (fun (_, x) -> Lz.Cpu.has x) c.builds)
 
 let hex =
   Testable.make
@@ -378,6 +388,26 @@ let name (first, length) =
   Printf.sprintf "first %d, length %s" first
     (match length with Some l -> string_of_int l | None -> "none")
 
+(* The masked CPU *)
+
+let held () = List.map Lz.Cpu.has Lz_support.extensions
+
+let lacks_all () =
+  equal (list bool) (List.map (fun _ -> false) Lz_support.extensions) (held ())
+
+let masked =
+  test "Lz.Cpu.without masks its extensions until f returns or raises"
+    (fun () ->
+      let before = held () in
+      Lz.Cpu.without Lz_support.extensions (fun () ->
+          lacks_all ();
+          Lz.Cpu.without [ Sse2 ] lacks_all;
+          lacks_all ());
+      equal (list bool) before (held ());
+      raises Exit (fun () ->
+          Lz.Cpu.without Lz_support.extensions (fun () -> raise Exit));
+      equal (list bool) before (held ()))
+
 let () =
   exit
     (run "Checksum"
@@ -434,10 +464,5 @@ let () =
              prop "CRC-32 and Adler-32 continue a running value" continued
                continues;
            ];
-         group "Paths"
-           [
-             test "the generic paths come first" (fun () ->
-                 equal string "generic" (fst (List.hd Lz.Paths.crc32));
-                 equal string "generic" (fst (List.hd Lz.Paths.adler32)));
-           ];
+         group "Cpu" [ masked ];
        ])

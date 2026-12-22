@@ -177,13 +177,13 @@ size_t ze_match_block(struct ze_match *ms, struct ze_seqs *ss,
 
 void ze_defaults_build(struct ze_defaults *d);
 
-/* [ze_body dst cap ss prev next d strat bmi2] writes the literals and
+/* [ze_body dst cap ss prev next d strat] writes the literals and
    sequences sections of a block whose sequences are [ss], at most [cap]
    bytes plus ZE_SLACK of scratch, and fills [next] with the tables the
-   next block inherits, with the BMI2 bit writers if [bmi2]. It returns the
-   length, or 0 if the body does not fit [cap]. */
+   next block inherits. It returns the length, or 0 if the body does not
+   fit [cap]. */
 size_t ze_body(uint8_t *dst, size_t cap, struct ze_seqs *ss,
                const struct ze_entropy *prev, struct ze_entropy *next,
-               const struct ze_defaults *d, int strat, bool bmi2);
+               const struct ze_defaults *d, int strat);
 
 #endif

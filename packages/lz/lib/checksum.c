@@ -1,5 +1,5 @@
-/* Checksums: the generic paths, written for any C11 host, and the choice
-   of path, made once by lz_init from the CPU's word (cpu.h).
+/* Checksums: the generic builds, written for any C11 host, and the choice
+   of build at each call, from the CPU's word (cpu.h).
 
    CRC-32 is RFC 1952 section 8's: the reflected polynomial 0xEDB88320,
    the register preset to all ones and inverted at the end. The generic
@@ -70,10 +70,6 @@ uint32_t lz_crc32_slice8(uint32_t r, const uint8_t *p, size_t n) {
         t[1][(b >> 16) & 0xff] ^ t[0][b >> 24];
   }
   return lz_crc32_bytes(r, p, n);
-}
-
-static uint32_t crc32_generic(uint32_t crc, const uint8_t *p, size_t n) {
-  return ~lz_crc32_slice8(~crc, p, n);
 }
 
 /* Adler-32 */
@@ -310,7 +306,7 @@ uint64_t lz_xxh64_digest(const struct lz_xxh64 *h) {
   return xxh64_finish(h->acc, h->seed, h->total, h->buf, h->buffered);
 }
 
-/* The paths, chosen once */
+/* The paths */
 
 struct lz_crc32_folds lz_crc32_folds;
 
@@ -328,71 +324,26 @@ static struct lz_crc32_fold crc32_fold(unsigned d) {
                                 .lo = crc32_xpow(d - 33)};
 }
 
-/* The paths this host can run, in the order they were added: each
-   faster than the one before. The last is the one taken. */
-#define MAX_PATHS 4
-
-static struct lz_checksum_path crc32_list[MAX_PATHS] = {
-    {"generic", crc32_generic}};
-static struct lz_checksum_path adler32_list[MAX_PATHS] = {
-    {"generic", lz_adler32_generic}};
-static size_t crc32_count = 1, adler32_count = 1;
-static lz_crc32_fn *crc32_path = crc32_generic;
-static lz_adler32_fn *adler32_path = lz_adler32_generic;
+/* The builds, the fastest first. */
 
 uint32_t lz_crc32(uint32_t crc, const uint8_t *p, size_t n) {
-  return crc32_path(crc, p, n);
+#if defined(__x86_64__)
+  if (lz_cpu_has(LZ_CPU_VPCLMUL)) return lz_crc32_vpclmul(crc, p, n);
+  if (lz_cpu_has(LZ_CPU_PCLMUL)) return lz_crc32_pclmul(crc, p, n);
+#elif defined(__aarch64__)
+  if (lz_cpu_has(LZ_CPU_PMULL)) return lz_crc32_pmull(crc, p, n);
+  if (lz_cpu_has(LZ_CPU_CRC32)) return lz_crc32_arm(crc, p, n);
+#endif
+  return ~lz_crc32_slice8(~crc, p, n);
 }
 
 uint32_t lz_adler32(uint32_t adler, const uint8_t *p, size_t n) {
-  return adler32_path(adler, p, n);
-}
-
-size_t lz_crc32_paths(const struct lz_checksum_path **paths) {
-  *paths = crc32_list;
-  return crc32_count;
-}
-
-size_t lz_adler32_paths(const struct lz_checksum_path **paths) {
-  *paths = adler32_list;
-  return adler32_count;
-}
-
-#if defined(__x86_64__) || defined(__aarch64__)
-/* Adds a path, if its unit was compiled, and takes it. */
-static void add_crc32(const char *name, lz_crc32_fn *fn) {
-  if (fn == NULL || crc32_count == MAX_PATHS) return;
-  crc32_list[crc32_count++] = (struct lz_checksum_path){name, fn};
-  crc32_path = fn;
-}
-#endif
-
 #if defined(__x86_64__)
-static void add_adler32(const char *name, lz_adler32_fn *fn) {
-  if (fn == NULL || adler32_count == MAX_PATHS) return;
-  adler32_list[adler32_count++] = (struct lz_checksum_path){name, fn};
-  adler32_path = fn;
-}
-
-static void choose(void) {
-  uint32_t has = lz_cpu;
-  if ((has & LZ_CPU_SSE41) && (has & LZ_CPU_PCLMUL))
-    add_crc32("pclmul", lz_crc32_pclmul);
-  if (!(has & LZ_CPU_AVX2)) return;
-  add_adler32("avx2", lz_adler32_avx2);
-  if ((has & LZ_CPU_VPCLMUL) && (has & LZ_CPU_PCLMUL))
-    add_crc32("vpclmul", lz_crc32_vpclmul);
-  if (has & LZ_CPU_AVX_VNNI) add_adler32("vnni", lz_adler32_vnni);
-}
+  if (lz_cpu_has(LZ_CPU_VNNI)) return lz_adler32_vnni(adler, p, n);
+  if (lz_cpu_has(LZ_CPU_AVX2)) return lz_adler32_avx2(adler, p, n);
 #endif
-
-#if defined(__aarch64__)
-static void choose(void) {
-  if (!(lz_cpu & LZ_CPU_CRC32)) return;
-  add_crc32("crc", lz_crc32_arm);
-  if (lz_cpu & LZ_CPU_PMULL) add_crc32("pmull", lz_crc32_pmull);
+  return lz_adler32_generic(adler, p, n);
 }
-#endif
 
 void lz_checksum_init(void) {
   crc32_tables();
@@ -406,7 +357,4 @@ void lz_checksum_init(void) {
       .d1536 = crc32_fold(1536),
       .d2048 = crc32_fold(2048),
   };
-#if defined(__x86_64__) || defined(__aarch64__)
-  choose();
-#endif
 }

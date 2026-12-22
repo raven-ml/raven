@@ -3,8 +3,9 @@
    paths. */
 
 #include "cpu.h"
+#include "checksum_paths.h"
 
-uint32_t lz_cpu;
+_Atomic uint32_t lz_cpu;
 
 #if defined(__x86_64__)
 #include <cpuid.h>
@@ -17,28 +18,27 @@ uint32_t lz_cpu;
    vol. 1, section 14.3. */
 static uint32_t read_cpu(void) {
   unsigned a, b, c, d;
-  uint32_t w = 0;
-  if (!__get_cpuid(1, &a, &b, &c, &d)) return 0;
-  if ((c >> 1) & 1) w |= LZ_CPU_PCLMUL;
-  if ((c >> 19) & 1) w |= LZ_CPU_SSE41;
+  uint32_t w = LZ_CPU_SSE2;
+  if (!__get_cpuid(1, &a, &b, &c, &d)) return w;
+  bool pclmul = ((c >> 1) & 1) && ((c >> 19) & 1);
+  if (pclmul) w |= LZ_CPU_PCLMUL;
 
-  int ymm = 0;
+  bool ymm = false;
   if (((c >> 27) & 1) && ((c >> 28) & 1)) {
     unsigned lo, hi;
     __asm__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
     ymm = (lo & 6) == 6;
   }
 
-  if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) {
-    if ((b >> 3) & 1) w |= LZ_CPU_BMI1;
-    if ((b >> 8) & 1) w |= LZ_CPU_BMI2;
-    if (ymm && ((b >> 5) & 1)) w |= LZ_CPU_AVX2;
-    if (ymm && ((c >> 10) & 1)) w |= LZ_CPU_VPCLMUL;
-  }
-  if (ymm && __get_cpuid_count(7, 1, &a, &b, &c, &d) && ((a >> 4) & 1))
-    w |= LZ_CPU_AVX_VNNI;
-  if (__get_cpuid(0x80000001, &a, &b, &c, &d) && ((c >> 5) & 1))
-    w |= LZ_CPU_LZCNT;
+  if (!__get_cpuid_count(7, 0, &a, &b, &c, &d)) return w;
+  bool bmi = ((b >> 3) & 1) && ((b >> 8) & 1);
+  bool avx2 = ymm && ((b >> 5) & 1);
+  if (avx2) w |= LZ_CPU_AVX2;
+  if (avx2 && pclmul && ((c >> 10) & 1)) w |= LZ_CPU_VPCLMUL;
+  if (avx2 && __get_cpuid_count(7, 1, &a, &b, &c, &d) && ((a >> 4) & 1))
+    w |= LZ_CPU_VNNI;
+  if (bmi && __get_cpuid(0x80000001, &a, &b, &c, &d) && ((c >> 5) & 1))
+    w |= LZ_CPU_BMI2;
   return w;
 }
 
@@ -49,28 +49,34 @@ static uint32_t read_cpu(void) {
    (Linux, arch/arm64/include/uapi/asm/hwcap.h). */
 static uint32_t read_cpu(void) {
   unsigned long h = getauxval(AT_HWCAP);
-  uint32_t w = 0;
-  if ((h >> 4) & 1) w |= LZ_CPU_PMULL;
-  if ((h >> 7) & 1) w |= LZ_CPU_CRC32;
-  return w;
+  if (!((h >> 7) & 1)) return 0;
+  return LZ_CPU_CRC32 | ((h >> 4) & 1 ? LZ_CPU_PMULL : 0);
 }
 
 #elif defined(__aarch64__)
 /* Elsewhere, as on macOS, what the compiler's target promises: Apple's
    arm64 target has both, so every host that runs the program has them. */
 static uint32_t read_cpu(void) {
-  uint32_t w = 0;
-#if defined(__ARM_FEATURE_AES)
-  w |= LZ_CPU_PMULL;
+#if defined(__ARM_FEATURE_CRC32) && defined(__ARM_FEATURE_AES)
+  return LZ_CPU_CRC32 | LZ_CPU_PMULL;
+#elif defined(__ARM_FEATURE_CRC32)
+  return LZ_CPU_CRC32;
+#else
+  return 0;
 #endif
-#if defined(__ARM_FEATURE_CRC32)
-  w |= LZ_CPU_CRC32;
-#endif
-  return w;
 }
 
 #else
 static uint32_t read_cpu(void) { return 0; }
 #endif
 
-void lz_cpu_init(void) { lz_cpu = read_cpu(); }
+uint32_t lz_cpu_read(void) {
+  uint32_t w = read_cpu();
+  if (!lz_crc32_pclmul) w &= ~LZ_CPU_PCLMUL;
+  if (!lz_adler32_avx2) w &= ~LZ_CPU_AVX2;
+  if (!lz_crc32_vpclmul) w &= ~LZ_CPU_VPCLMUL;
+  if (!lz_adler32_vnni) w &= ~LZ_CPU_VNNI;
+  if (!lz_crc32_arm) w &= ~LZ_CPU_CRC32;
+  if (!lz_crc32_pmull) w &= ~LZ_CPU_PMULL;
+  return w;
+}

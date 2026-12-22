@@ -1024,7 +1024,7 @@ let gzip =
             { Lz.at = 10 + after abc; why = Too_long });
     ]
 
-(* Paths *)
+(* CPUs *)
 
 (* A raw deflate golden, unchanged, with a byte replaced, or cut. *)
 type change = Same | Replace of int * char | Cut_at of int
@@ -1032,7 +1032,7 @@ type change = Same | Replace of int * char | Cut_at of int
 (* The raw goldens the fast loop decodes most of: at least 1 KiB, coded smaller
    than their input, so in blocks of Huffman codes. The loop runs only with 32
    bytes of input and 309 of output room left, so empty, tiny and stored streams
-   would leave both paths unrun. *)
+   would leave both builds unrun. *)
 let raw_goldens =
   lazy
     (Lz_support.goldens_of "deflate"
@@ -1071,12 +1071,12 @@ let changed k change =
   | Cut_at i -> String.sub data 0 (Lz_support.position i n)
   | Same -> data
 
-(* Every build of the fast loop gives Lz.Deflate.decode's result and output,
-   into a destination of the decoded size or with room past it. *)
-let paths =
-  let run decode data room =
+(* The fast loop's two builds give the same result and output, into a
+   destination of the decoded size or with room past it. *)
+let cpus =
+  let run data room =
     let dst = Lz_support.create room in
-    match decode (Lz_support.of_string data) dst with
+    match Lz.Deflate.decode (Lz_support.of_string data) dst with
     | Ok { Lz.produced; _ } as r ->
         (r, Lz_support.to_string ~length:produced dst)
     | Error _ as r -> (r, "")
@@ -1092,14 +1092,9 @@ let paths =
   (* A first byte of 0x07 is a final block of the reserved type 3; a stream
      without its last byte ends inside its end-of-block code. *)
   let edges () = [ (0, Replace (0, '\x07'), true); (0, Cut_at (-1), true) ] in
-  group "paths"
+  group "CPUs"
     [
-      test "the generic path is first" (fun () ->
-          equal (option string) (Some "generic")
-            (match Lz.Paths.deflate_decode with
-            | (label, _) :: _ -> Some label
-            | [] -> None));
-      prop "every path decodes as Lz.Deflate.decode" ~examples:(edges ())
+      prop "a CPU without BMI2 decodes the same" ~examples:(edges ())
         Gen.(with_pp pp (triple golden_index change bool))
         (fun (k, change, exact) ->
           let data = changed k change in
@@ -1107,7 +1102,7 @@ let paths =
             String.length (Lazy.force (Lazy.force raw_goldens).(k).raw)
           in
           let room = if exact then size else size + (256 * kib) in
-          let expected = run Lz.Deflate.decode data room in
+          let expected = run data room in
           cover "at least 1 KiB of coded input" (String.length data >= kib);
           cover "streams that decode" (Result.is_ok (fst expected));
           cover "a malformed input"
@@ -1118,10 +1113,8 @@ let paths =
             (match fst expected with
             | Error { Lz.why = Truncated; _ } -> true
             | _ -> false);
-          List.iter
-            (fun (label, decode) ->
-              equal ~msg:label outcome expected (run decode data room))
-            Lz.Paths.deflate_decode);
+          equal outcome expected
+            (Lz_support.on_lesser Bmi2 (fun () -> run data room)));
     ]
 
 let () =
@@ -1130,7 +1123,7 @@ let () =
        [
          pp_error;
          group "decode" [ goldens; allocation ];
-         paths;
+         cpus;
          group "Decoder" [ exact_end; window ];
          group "Deflate"
            (accepted

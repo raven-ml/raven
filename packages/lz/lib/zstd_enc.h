@@ -28,7 +28,6 @@ struct ze_work;
 struct lz_zstd_enc {
   int level;
   bool stream;
-  bool bmi2;
   uint32_t first, limit;
   struct ze_work *w;
 };

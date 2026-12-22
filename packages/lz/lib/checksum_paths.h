@@ -1,5 +1,5 @@
 /* The paths behind checksum.h, for the units that hold a host's fast paths
-   and for checksum.c, which chooses among them once. Each fast path
+   and for checksum.c, which chooses among them. Each fast path
    returns what the generic path returns, for every length and every
    alignment. */
 
@@ -36,8 +36,7 @@ extern struct lz_crc32_folds lz_crc32_folds;
 
 /* The paths for an instruction set extension. Each is NULL where its unit
    compiled empty: off its architecture, or where the C compiler lacks the
-   extension (lib/probe/isa.ml asks it). checksum.c chooses one only on a
-   host whose CPU has its instructions.
+   extension (lib/probe/isa.ml asks it): lz_cpu then lacks its bit (cpu.h).
 
    x86-64: PCLMULQDQ and SSE4.1; VPCLMULQDQ and AVX2; AVX2; AVX-VNNI and
    AVX2. arm64: the CRC32 instructions; those and PMULL. */
@@ -48,22 +47,8 @@ extern lz_adler32_fn *const lz_adler32_vnni;
 extern lz_crc32_fn *const lz_crc32_arm;
 extern lz_crc32_fn *const lz_crc32_pmull;
 
-/* A path of CRC-32 or Adler-32, named for its instructions. */
-struct lz_checksum_path {
-  const char *name;
-  uint32_t (*fn)(uint32_t, const uint8_t *, size_t);
-};
-
-/* [lz_crc32_paths(&paths)] points [paths] at the CRC-32 paths this host
-   can run, the generic path first and the one lz_crc32 takes last, and
-   returns their number; [lz_adler32_paths] likewise. For the tests, which
-   hold every path to the same references. */
-size_t lz_crc32_paths(const struct lz_checksum_path **paths);
-size_t lz_adler32_paths(const struct lz_checksum_path **paths);
-
-/* [lz_checksum_init ()] builds the tables and folds and chooses the paths
-   from [lz_cpu]. lz_init calls it once, after lz_cpu_init and before any
-   checksum is computed. */
+/* [lz_checksum_init ()] builds the tables and folds. lz_init calls it
+   before any checksum is computed. */
 void lz_checksum_init(void);
 
 #endif

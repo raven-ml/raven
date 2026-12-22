@@ -16,7 +16,7 @@
 /* The target of a hot loop's second build on x86-64: BMI1, BMI2 and LZCNT,
    whose shifts and bit counts set no flags and take any register. Both
    builds give the same bytes and errors. The second runs where
-   [lz_cpu_bmi2] (cpu.h) holds. */
+   [lz_cpu_has(LZ_CPU_BMI2)] (cpu.h). */
 #if defined(__x86_64__)
 #define LZ_BMI2 1
 #define LZ_TARGET_BMI2 __attribute__((target("bmi,bmi2,lzcnt")))

@@ -15,6 +15,7 @@
    block's output; near its end the output may run into them, and
    zstd_dec_seq.c then keeps its wide copies off those still unread. */
 
+#include "cpu.h"
 #include "zstd_dec.h"
 
 #define HUF_CELLS (1 << HUF_LOG)
@@ -398,8 +399,7 @@ static bool four_streams(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
                          size_t n, const uint8_t *s, size_t len,
                          struct lz_zstd_fail *f) {
 #if LZ_BMI2
-  if (st->path == LZ_ZSTD_WITH_BMI2)
-    return four_bmi2(st, x2, out, n, s, len, f);
+  if (lz_cpu_has(LZ_CPU_BMI2)) return four_bmi2(st, x2, out, n, s, len, f);
 #endif
   return four_base(st, x2, out, n, s, len, f);
 }

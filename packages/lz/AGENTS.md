@@ -18,8 +18,8 @@ measured without linking them.
   code. Never read GPL sources. A loop that follows a vendor's statement
   by statement is rewritten.
 - Every path for an extension a CPU may lack has the generic path beside
-  it, chosen from `lz_cpu` (lib/cpu.h), and both are listed in
-  `Lz.Paths`, whose tests hold them to the same bits. lib/cpu.c alone
+  it, chosen from `lz_cpu` (lib/cpu.h), which `Lz.Cpu.without` masks for
+  the tests that hold both to the same bits. lib/cpu.c alone
   reads the CPU, once, from `lz_init`, which `Lz`'s initialiser calls: no
   C constructors and no `__builtin_cpu_*`, which need the compiler's
   support library and a start-up that runs `.init_array`.

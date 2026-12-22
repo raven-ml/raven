@@ -650,3 +650,13 @@ let decoder = function
   | "lz4f" -> Lz.Lz4.Frame.decode
   | "snappy" -> Lz.Snappy.decode
   | c -> invalid_arg ("Lz_support.decoder: " ^ c)
+
+(* CPUs *)
+
+let extensions =
+  Lz.Cpu.[ Sse2; Bmi2; Pclmul; Avx2; Vpclmul; Vnni; Crc32; Pmull ]
+
+let on_lesser x f =
+  if not (Lz.Cpu.has x) then
+    Windtrap.skip ~reason:"this CPU lacks the extension" ();
+  Lz.Cpu.without [ x ] f

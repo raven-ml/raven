@@ -26,7 +26,6 @@ struct lz_deflate_enc {
   enum lz_wrap wrap;
   int level;
   bool stream;
-  bool generic;
   struct lz_deflate_tables *t;
 };
 
@@ -39,14 +38,5 @@ void lz_deflate_enc_free(struct lz_deflate_enc *st);
 enum lz_status lz_deflate_encode(struct lz_deflate_enc *st, struct lz_io *io,
                                  bool last, struct lz_error *err);
 size_t lz_deflate_bound(enum lz_wrap wrap, size_t n);
-
-/* The builds of the matchfinders' rebase this host can run, for the tests
-   that hold them equal: the generic loop first, then SSE2 where the
-   compiler targets it. An encoder takes the last at its init; both write
-   the same bytes. [lz_deflate_enc_paths names] sets [*names] to their
-   names and is their number; [lz_deflate_enc_path st i] makes [st]
-   rebase with path [i], before its first encode. */
-size_t lz_deflate_enc_paths(const char *const **names);
-void lz_deflate_enc_path(struct lz_deflate_enc *st, size_t i);
 
 #endif

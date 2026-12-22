@@ -42,6 +42,7 @@
 
 #include "byteorder.h"
 #include "checksum.h"
+#include "cpu.h"
 #include "deflate_format.h"
 
 #if defined(__SSE2__)
@@ -218,8 +219,7 @@ LZ_INLINE uint32_t hash(uint32_t seq, unsigned bits) {
   return (uint32_t)(seq * 0x1E35A7BDu) >> (32 - bits);
 }
 
-/* Each matchfinder's positions are one array of [*_ENTRIES], followed by
-   the rebase it takes. */
+/* Each matchfinder is one array of [*_ENTRIES] positions. */
 #define HC_HEADS (((size_t)1 << H3_BITS) + ((size_t)1 << H4_BITS))
 #define HC_ENTRIES (HC_HEADS + 2 * (size_t)WSIZE)
 #define HT_ENTRIES ((size_t)2 << HT_BITS)
@@ -233,16 +233,14 @@ struct hc {
   mpos h3[1 << H3_BITS]; /* the last position of each 3-byte hash */
   mpos h4[1 << H4_BITS]; /* the head of each 4-byte hash's chain */
   mpos next[2 * WSIZE];  /* the chain, by offset */
-  bool generic;          /* rebase with the generic loop */
 };
 
 struct ht {
   mpos tab[1 << HT_BITS][2]; /* the last two positions of each hash */
-  bool generic;
 };
 
-_Static_assert(offsetof(struct hc, generic) == HC_ENTRIES * sizeof(mpos) &&
-                   offsetof(struct ht, generic) == HT_ENTRIES * sizeof(mpos),
+_Static_assert(sizeof(struct hc) == HC_ENTRIES * sizeof(mpos) &&
+                   sizeof(struct ht) == HT_ENTRIES * sizeof(mpos),
                "the positions are one array");
 _Static_assert(HC_HEADS % 32 == 0 && WSIZE % 32 == 0 && HT_ENTRIES % 32 == 0,
                "rebase's SSE2 loop takes 32 entries at a time");
@@ -273,17 +271,17 @@ static void ht_clear(struct ht *mf, const uint8_t *buf, size_t from,
   }
 }
 
-/* [rebase t s n generic] writes to [t] the [n] entries at [s] moved down
+/* [rebase t s n] writes to [t] the [n] entries at [s] moved down
    by WSIZE. SSE2, the x86-64 baseline, subtracts with saturation 8
-   entries an instruction; with [generic], the scalar loop gives the same
-   values, which the tests hold. One loop in place over 16-bit values, which
+   entries an instruction; the scalar loop gives the same values, which
+   the tests hold. One loop in place over 16-bit values, which
    compilers vectorize, could replace both, but with clang on x86-64 it
    slows level 1 by 5.4 % on columns. */
-static void rebase(mpos *t, const mpos *s, size_t n, bool generic) {
+static void rebase(mpos *t, const mpos *s, size_t n) {
 #if defined(__SSE2__)
   /* Adding -32768 with signed saturation in 16-bit lanes is the scalar
      map: v - WSIZE for v >= 0, and NIL for v < 0, where it saturates. */
-  if (!generic) {
+  if (lz_cpu_has(LZ_CPU_SSE2)) {
     const __m128i down = _mm_set1_epi16((short)NIL);
     for (size_t i = 0; i < n; i += 32) {
       const __m128i *u = (const __m128i *)(s + i);
@@ -297,8 +295,6 @@ static void rebase(mpos *t, const mpos *s, size_t n, bool generic) {
     }
     return;
   }
-#else
-  (void)generic;
 #endif
   /* v + (-WSIZE) saturated: v - WSIZE for v >= 0, NIL for v < 0. */
   for (size_t i = 0; i < n; i++) {
@@ -311,8 +307,8 @@ static void rebase(mpos *t, const mpos *s, size_t n, bool generic) {
    lower half. The upper half's entries are then stale: each is written
    when its position is inserted, before any walk reads it. */
 static void hc_rebase(struct hc *mf) {
-  rebase((mpos *)mf, (mpos *)mf, HC_HEADS, mf->generic);
-  rebase(mf->next, mf->next + WSIZE, WSIZE, mf->generic);
+  rebase((mpos *)mf, (mpos *)mf, HC_HEADS);
+  rebase(mf->next, mf->next + WSIZE, WSIZE);
 }
 
 /* [hc_walk_on mf base in c floor best max nice left qp] goes on with a
@@ -498,7 +494,7 @@ LZ_INLINE uint32_t ht_find(struct ht *mf, const uint8_t **basep,
     base += WSIZE;
     *basep = base;
     cur -= WSIZE;
-    rebase((mpos *)mf, (mpos *)mf, HT_ENTRIES, mf->generic);
+    rebase((mpos *)mf, (mpos *)mf, HT_ENTRIES);
   }
   const ptrdiff_t floor = cur - WSIZE;
 
@@ -544,7 +540,7 @@ LZ_INLINE void ht_skip(struct ht *mf, const uint8_t **basep, const uint8_t *in,
     base += WSIZE;
     *basep = base;
     cur -= WSIZE;
-    rebase((mpos *)mf, (mpos *)mf, HT_ENTRIES, mf->generic);
+    rebase((mpos *)mf, (mpos *)mf, HT_ENTRIES);
   }
 
   /* After a match, at least MIN_MATCH positions: those go in without the
@@ -1047,7 +1043,6 @@ struct lz_deflate_tables {
   uint8_t parser;
   uint32_t depth, nice;
   size_t soft, seqmax;
-  bool generic; /* the matchfinder rebases with the generic loop */
 
   /* The stream: its phase, checksum and length. */
   bool begun; /* the header is written */
@@ -1144,7 +1139,6 @@ static struct lz_deflate_tables *create(const struct lz_deflate_enc *st,
   e->nice = levels[level].nice;
   e->soft = soft;
   e->seqmax = seqmax;
-  e->generic = st->generic;
   e->mf = m + at_mf;
   e->seqs = (struct seq *)(m + at_seq);
   e->win = stream ? m + at_win : NULL;
@@ -1292,7 +1286,6 @@ static void prime(struct lz_deflate_tables *e, const uint8_t *buf,
       ht_clear(mf, buf, e->pos, end);
     else
       mf_fill((mpos *)mf, HT_ENTRIES);
-    mf->generic = e->generic;
   } else {
     /* A walk reads only the links of inserted positions, and a parse of
        an input under WSIZE bytes inserts none from [end] on: those links
@@ -1304,7 +1297,6 @@ static void prime(struct lz_deflate_tables *e, const uint8_t *buf,
     else
       mf_fill((mpos *)mf, HC_HEADS);
     mf_fill(mf->next + WSIZE, links);
-    mf->generic = e->generic;
   }
   e->h[0] = e->h[1] = 0;
   if (end - e->pos < 4) return;
@@ -1870,30 +1862,12 @@ static enum lz_status step(struct lz_deflate_enc *st, struct lz_io *io,
 
 /* Entries */
 
-static const char *const path_names[] = {"generic", "sse2"};
-
-#if defined(__SSE2__)
-#define PATHS 2
-#else
-#define PATHS 1
-#endif
-
-size_t lz_deflate_enc_paths(const char *const **names) {
-  *names = path_names;
-  return PATHS;
-}
-
-void lz_deflate_enc_path(struct lz_deflate_enc *st, size_t i) {
-  st->generic = i == 0;
-}
-
 void lz_deflate_enc_init(struct lz_deflate_enc *st, enum lz_wrap wrap,
                          int level, bool stream) {
   st->wrap = wrap;
   st->level = level;
   st->stream = stream;
   st->t = NULL;
-  lz_deflate_enc_path(st, PATHS - 1);
 }
 
 void lz_deflate_enc_free(struct lz_deflate_enc *st) {

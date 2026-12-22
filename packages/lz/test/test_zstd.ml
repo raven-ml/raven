@@ -925,7 +925,7 @@ let window =
           decodes (magic ^ "\x00\xF8" ^ raw "") "");
     ]
 
-(* Paths *)
+(* CPUs *)
 
 (* A golden, unchanged, with a byte replaced, or cut. *)
 type change = Same | Replace of int * char | Cut_at of int
@@ -965,13 +965,13 @@ let changed k change =
 let golden_index =
   Gen.int_range 0 (List.length (Lz_support.goldens_of "zstd") - 1)
 
-(* Every build of the hot loops gives Lz.Zstd.decode's result and output, into a
-   destination of the decoded size, where the literals share the output's last
-   bytes, or with room past it. *)
-let paths =
-  let run decode data room =
+(* The hot loops' two builds give the same result and output, into a destination
+   of the decoded size, where the literals share the output's last bytes, or
+   with room past it. *)
+let cpus =
+  let run data room =
     let dst = Lz_support.create room in
-    match decode (Lz_support.of_string data) dst with
+    match Lz.Zstd.decode (Lz_support.of_string data) dst with
     | Ok { Lz.produced; _ } as r ->
         (r, Lz_support.to_string ~length:produced dst)
     | Error _ as r -> (r, "")
@@ -990,20 +990,15 @@ let paths =
       gs;
     [ (!k, Replace (0, '\x07'), true); (!k, Replace (-1, '\x07'), true) ]
   in
-  group "paths"
+  group "CPUs"
     [
-      test "the generic path is first" (fun () ->
-          equal (option string) (Some "generic")
-            (match Lz.Paths.zstd_decode with
-            | (label, _) :: _ -> Some label
-            | [] -> None));
-      prop "every path decodes as Lz.Zstd.decode" ~examples:(edges ())
+      prop "a CPU without BMI2 decodes the same" ~examples:(edges ())
         Gen.(with_pp pp (triple golden_index change bool))
         (fun (k, change, exact) ->
           let data = changed k change in
           let size = String.length (Lazy.force (Lazy.force goldens).(k).raw) in
           let room = if exact then size else size + (256 * kib) in
-          let expected = run Lz.Zstd.decode data room in
+          let expected = run data room in
           cover "frames that decode" (Result.is_ok (fst expected));
           cover "a malformed input"
             (match fst expected with
@@ -1013,25 +1008,17 @@ let paths =
             (match fst expected with
             | Error { Lz.why = Truncated; _ } -> true
             | _ -> false);
-          List.iter
-            (fun (label, decode) ->
-              equal ~msg:label outcome expected (run decode data room))
-            Lz.Paths.zstd_decode);
-      test "every path decodes matches across the window" (fun () ->
+          equal outcome expected
+            (Lz_support.on_lesser Bmi2 (fun () -> run data room)));
+      test "matches across the window decode with and without BMI2" (fun () ->
           let frame, expected = Lazy.force far_matches in
-          List.iter
-            (fun (label, decode) ->
-              let dst = Lz_support.create (String.length expected) in
-              equal decode_result ~msg:label
-                (Ok
-                   {
-                     Lz.consumed = String.length frame;
-                     produced = String.length expected;
-                   })
-                (decode (Lz_support.of_string frame) dst);
-              equal Lz_support.decoded ~msg:label (Ok expected)
-                (Ok (Lz_support.to_string dst)))
-            Lz.Paths.zstd_decode);
+          let n = String.length expected in
+          let whole =
+            (Ok { Lz.consumed = String.length frame; produced = n }, expected)
+          in
+          equal outcome whole (run frame n);
+          equal outcome whole
+            (Lz_support.on_lesser Bmi2 (fun () -> run frame n)));
     ]
 
 let () =
@@ -1048,5 +1035,5 @@ let () =
          content;
          destinations;
          window;
-         paths;
+         cpus;
        ])

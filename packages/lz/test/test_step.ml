@@ -200,8 +200,9 @@ let out_cap = 64 * 1024 * kib
 (* [walk fmt d data ~sizes ~ends] steps [d] over [data], step [k] given at most
    [sizes.(k mod n)] bytes from the first byte not yet taken, and checks each
    step against Decoder.step's doc as it goes. [lend k run] is applied to each
-   run inside [f]. *)
-let walk ?(lend = fun _ _ -> ()) fmt d data ~sizes ~ends =
+   run inside [f], and step [k] runs on a CPU that lacks [lacks k]. *)
+let walk ?(lend = fun _ _ -> ()) ?(lacks = fun _ -> []) fmt d data ~sizes ~ends
+    =
   let src = Lz_support.of_string data and n = String.length data in
   let sizes = Array.of_list sizes in
   let out = Buffer.create n in
@@ -229,7 +230,10 @@ let walk ?(lend = fun _ _ -> ()) fmt d data ~sizes ~ends =
         trace = List.rev !trace;
       }
     in
-    match Lz.Decoder.step d ~last (Bigarray.Array1.sub src pos len) f with
+    match
+      Lz.Cpu.without (lacks k) (fun () ->
+          Lz.Decoder.step d ~last (Bigarray.Array1.sub src pos len) f)
+    with
     | Error e ->
         if !runs <> [] then broke "f applied on Error";
         if e.why = Too_long then broke "Too_long from a step";
@@ -1124,6 +1128,44 @@ let across_buffer fmt =
       if fmt.name = "zstd" then
         cover "a buffer grown while a run is pending" (grown_pending t.trace))
 
+(* CPUs that change between steps *)
+
+(* Up to four sets of extensions, for the steps' CPUs to lack in turn. *)
+let cpus =
+  let extensions = Lz_support.extensions in
+  let set bits =
+    List.filteri (fun i _ -> bits land (1 lsl i) <> 0) extensions
+  in
+  Gen.(
+    list ~size:(int_range 1 4)
+      (map set (int_range 0 ((1 lsl List.length extensions) - 1))))
+
+let turns = [ Lz_support.extensions; [] ]
+
+let lacks_of sets =
+  let sets = Array.of_list sets in
+  fun k -> sets.(k mod Array.length sets)
+
+(* Whether the first two steps run on CPUs that lack different sets. *)
+let two_cpus sets = lacks_of sets 0 <> lacks_of sets 1
+
+let changing_cpu fmt =
+  prop "a CPU that changes between steps changes no step"
+    ~examples:(List.map (fun c -> (c, turns)) (examples fmt))
+    (Gen.pair (case fmt) cpus)
+    (fun (c, sets) ->
+      let input = apply c in
+      let steps lacks =
+        walk ~lacks fmt (fmt.make ()) input ~sizes:c.sizes ~ends:c.ends
+      in
+      let fixed = steps (fun _ -> []) and changed = steps (lacks_of sets) in
+      cover "two steps on two CPUs"
+        (List.length fixed.trace > 1 && two_cpus sets);
+      equal run_w fixed.out changed.out;
+      equal (list (triple int int int)) fixed.trace changed.trace;
+      let ended w = Result.map_error (fun f -> f.error) w.ended in
+      equal (result int Lz_support.error) (ended fixed) (ended changed))
+
 (* Encoders *)
 
 type encoding = {
@@ -1158,9 +1200,10 @@ let encodings =
 
 (* [encode_walk ~lend e input ~piece] steps [e] over [input], at most [piece]
    bytes a step, with ~last:true on the one that reaches its end. [lend k run]
-   is applied to the [k]th run, counted from 0, once it is copied. It is the
-   stream written and the number of runs. *)
-let encode_walk ?(lend = fun _ _ -> ()) e input ~piece =
+   is applied to the [k]th run, counted from 0, once it is copied, and the [k]th
+   step runs on a CPU that lacks [lacks k]. It is the stream written and the
+   number of runs. *)
+let encode_walk ?(lend = fun _ _ -> ()) ?(lacks = fun _ -> []) e input ~piece =
   let src = Lz_support.of_string input and n = String.length input in
   let out = Buffer.create n in
   let runs = ref 0 in
@@ -1170,13 +1213,14 @@ let encode_walk ?(lend = fun _ _ -> ()) e input ~piece =
     Buffer.add_string out (Lz_support.to_string run);
     lend k run
   in
-  let rec go pos =
+  let rec go pos k =
     let len = min piece (n - pos) in
     let last = pos + len = n in
-    Lz.Encoder.step e ~last (Bigarray.Array1.sub src pos len) f;
-    if not last then go (pos + len)
+    Lz.Cpu.without (lacks k) (fun () ->
+        Lz.Encoder.step e ~last (Bigarray.Array1.sub src pos len) f);
+    if not last then go (pos + len) (k + 1)
   in
-  go 0;
+  go 0 0;
   (Buffer.contents out, !runs)
 
 (* An input in at most about 64 steps of at least [piece] bytes. *)
@@ -1325,6 +1369,21 @@ let encoder_other_step =
       let again, _ = encode_walk e input ~piece:max_int in
       equal run_w ~msg:"a step after the refused one" stream again)
 
+let encoder_changing_cpu enc =
+  prop "a CPU that changes between steps changes no byte"
+    ~examples:[ ((Lz_support.Corpus (Columns, 300 * kib), 20 * kib), turns) ]
+    Gen.(pair (pair Lz_support.recipe piece) cpus)
+    (fun ((r, piece), sets) ->
+      let input = Lz_support.build r in
+      let piece = pieces_of input piece in
+      cover "two steps on two CPUs"
+        (String.length input > piece && two_cpus sets);
+      let stream, _ = encode_walk (enc.encoder ()) input ~piece in
+      let changed, _ =
+        encode_walk ~lacks:(lacks_of sets) (enc.encoder ()) input ~piece
+      in
+      equal run_w stream changed)
+
 let encoder_raising enc =
   let gen = Gen.triple Lz_support.recipe piece Gen.nat in
   prop "an exception from f propagates and kills the encoder"
@@ -1392,6 +1451,7 @@ let () =
                      no_input fmt;
                      whole_equals_steps fmt;
                      across_buffer fmt;
+                     changing_cpu fmt;
                    ])
                formats);
          group "Encoder.step"
@@ -1406,6 +1466,10 @@ let () =
                (fun (enc : encoding) ->
                  group
                    (String.capitalize_ascii enc.name)
-                   [ encoder_raising enc; encoder_overwrite enc ])
+                   [
+                     encoder_raising enc;
+                     encoder_overwrite enc;
+                     encoder_changing_cpu enc;
+                   ])
                encodings);
        ])

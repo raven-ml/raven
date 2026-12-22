@@ -515,24 +515,16 @@ let cut_free =
         (steps (Lz.Zstd.encoder ~level ()) ~cuts:a s)
         (steps (Lz.Zstd.encoder ~level ()) ~cuts:b s))
 
-(* Paths *)
+(* CPUs and indices *)
 
 (* The bytes do not depend on the instruction set. *)
-let paths =
-  prop "every path writes the bytes of Lz.Zstd.encode" ~examples:kinds
+let cpus =
+  prop "a CPU without BMI2 writes the same bytes" ~examples:kinds
     (Gen.pair Lz_support.recipe level) (fun (r, level) ->
       let s = Lz_support.build r in
       cover_input r s level;
-      let expected = encode ~level s in
-      List.iter
-        (fun (label, encode) ->
-          let dst = Lz_support.create (Lz.Zstd.bound (String.length s)) in
-          match encode ~level (Lz_support.of_string s) dst with
-          | Some k ->
-              equal string ~msg:label expected
-                (Lz_support.to_string ~length:k dst)
-          | None -> failf "%s: the frame exceeds its bound" label)
-        Lz.Paths.zstd_encode)
+      let encode () = encode ~level s in
+      equal string (encode ()) (Lz_support.on_lesser Bmi2 encode))
 
 (* The bytes do not depend on where the match finders rebase their 32-bit
    indices, which a frame of 3 GiB is the first to need and one of 6 GiB needs
@@ -593,14 +585,5 @@ let () =
          group "encode" [ round_trip; large_round_trip ];
          group "encode_string" [ encode_string ];
          group "encoder" [ stepped_round_trip; after_last; cut_free ];
-         group "paths"
-           [
-             test "the generic path is first" (fun () ->
-                 equal (option string) (Some "generic")
-                   (match Lz.Paths.zstd_encode with
-                   | (label, _) :: _ -> Some label
-                   | [] -> None));
-             paths;
-             rebased;
-           ];
+         group "the machine" [ cpus; rebased ];
        ])

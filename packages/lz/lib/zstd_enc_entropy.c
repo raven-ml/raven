@@ -16,6 +16,7 @@
    Which mode each section takes is set by the rules of lits and
    field_table. */
 
+#include "cpu.h"
 #include "zstd_enc_int.h"
 
 #define INF ((size_t)-1)
@@ -680,14 +681,13 @@ LZ_TARGET_BMI2 static size_t huf_bmi2(uint8_t *dst, size_t cap,
 #endif
 
 static size_t huf_code(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
-                       const struct ze_huf *h, bool four, bool bmi2) {
+                       const struct ze_huf *h, bool four) {
   uint32_t tab[256];
   for (int v = 0; v <= h->max_sym; v++)
     tab[v] = ((uint32_t)h->code[v] << 8) | h->bits[v];
 #if LZ_BMI2
-  if (bmi2) return huf_bmi2(dst, cap, s, n, tab, four);
+  if (lz_cpu_has(LZ_CPU_BMI2)) return huf_bmi2(dst, cap, s, n, tab, four);
 #endif
-  (void)bmi2;
   return huf_generic(dst, cap, s, n, tab, four);
 }
 
@@ -785,14 +785,13 @@ static void huf_header(uint8_t *dst, unsigned type, size_t n, size_t c) {
   dst[4] = (uint8_t)(v >> 32);
 }
 
-/* [lits_huf dst cap s n count max prev next bmi2] writes the literals
+/* [lits_huf dst cap s n count max prev next] writes the literals
    Huffman-coded, with a new table in [next->huf] or [prev]'s, whichever
    the estimate prices lower, if that saves [lit_gain] over raw: its
    length, or 0 if neither does, or fits. */
 static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
                        const unsigned *count, unsigned max,
-                       const struct ze_entropy *prev, struct ze_entropy *next,
-                       bool bmi2) {
+                       const struct ze_entropy *prev, struct ze_entropy *next) {
   size_t raw = n + (n < 32 ? 1 : n < 4096 ? 2 : 3);
   size_t room = raw - lit_gain(n);
   size_t hs = huf_hsize(n);
@@ -816,14 +815,14 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
 
   if (fresh < reuse && fresh <= room) {
     huf_codes(h);
-    size_t c = huf_code(dst + hs + d, cap - hs - d, s, n, h, four, bmi2);
+    size_t c = huf_code(dst + hs + d, cap - hs - d, s, n, h, four);
     if (!c || hs + d + c > room) return 0;
     huf_header(dst, LIT_HUF, n, d + c);
     next->huf_mode = ZE_CHECK;
     return hs + d + c;
   }
   if (reuse > room) return 0;
-  size_t c = huf_code(dst + hs, cap - hs, s, n, &prev->huf, four, bmi2);
+  size_t c = huf_code(dst + hs, cap - hs, s, n, &prev->huf, four);
   if (!c || hs + c > room) return 0;
   huf_header(dst, LIT_REPEAT, n, c);
   next->huf = prev->huf;
@@ -831,7 +830,7 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
   return hs + c;
 }
 
-/* [lits dst cap s n prev next strat suspect bmi2] writes the literals
+/* [lits dst cap s n prev next strat suspect] writes the literals
    section of the [n] literals at [s] (RFC 8878, 3.1.1.3.1) into [dst] of
    [cap] bytes and is its length, or 0 when it does not fit. Literals of
    one value are RLE. Others are Huffman-coded, with a new table built in
@@ -842,7 +841,7 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
    table is written, [next] takes [prev]'s. */
 static size_t lits(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
                    const struct ze_entropy *prev, struct ze_entropy *next,
-                   int strat, bool suspect, bool bmi2) {
+                   int strat, bool suspect) {
   bool same;
   if (n < LIT_MIN || (suspect && n >= FLAT_MIN && flat(s, n, strat))) {
     same = n > 0 && ze_all_equal(s, n);
@@ -850,7 +849,7 @@ static size_t lits(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
     unsigned count[256], max;
     same = hist(count, s, n, &max) == n;
     if (!same) {
-      size_t c = lits_huf(dst, cap, s, n, count, max, prev, next, bmi2);
+      size_t c = lits_huf(dst, cap, s, n, count, max, prev, next);
       if (c) return c;
     }
   }
@@ -1103,9 +1102,17 @@ LZ_TARGET_BMI2 static size_t seq_bmi2(uint8_t *dst, size_t cap,
 }
 #endif
 
+static size_t seq_code(uint8_t *dst, size_t cap, const struct ze_seqs *ss,
+                       const struct ze_entropy *e, size_t bits) {
+#if LZ_BMI2
+  if (lz_cpu_has(LZ_CPU_BMI2)) return seq_bmi2(dst, cap, ss, e, bits);
+#endif
+  return seq_generic(dst, cap, ss, e, bits);
+}
+
 static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
                         const struct ze_entropy *prev, struct ze_entropy *next,
-                        const struct ze_defaults *d, int strat, bool bmi2) {
+                        const struct ze_defaults *d, int strat) {
   uint8_t *p = dst, *end = dst + cap;
   size_t n = ss->n;
   if (end - p < 4) return 0;
@@ -1150,13 +1157,7 @@ static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
   }
   *modes = (uint8_t)((mode[0] << 6) | (mode[1] << 4) | (mode[2] << 2));
 
-#if LZ_BMI2
-  size_t s = (bmi2 ? seq_bmi2 : seq_generic)(p, (size_t)(end - p), ss, next,
-                                             bits);
-#else
-  (void)bmi2;
-  size_t s = seq_generic(p, (size_t)(end - p), ss, next, bits);
-#endif
+  size_t s = seq_code(p, (size_t)(end - p), ss, next, bits);
   if (!s) return 0;
   return (size_t)(p - dst) + s;
 }
@@ -1171,12 +1172,11 @@ void ze_defaults_build(struct ze_defaults *d) {
 
 size_t ze_body(uint8_t *dst, size_t cap, struct ze_seqs *ss,
                const struct ze_entropy *prev, struct ze_entropy *next,
-               const struct ze_defaults *d, int strat, bool bmi2) {
+               const struct ze_defaults *d, int strat) {
   bool suspect = ss->n == 0 || ss->nlit / ss->n >= SUSPECT_RATIO;
-  size_t l =
-      lits(dst, cap, ss->lit, ss->nlit, prev, next, strat, suspect, bmi2);
+  size_t l = lits(dst, cap, ss->lit, ss->nlit, prev, next, strat, suspect);
   if (!l) return 0;
-  size_t s = sequences(dst + l, cap - l, ss, prev, next, d, strat, bmi2);
+  size_t s = sequences(dst + l, cap - l, ss, prev, next, d, strat);
   if (!s) return 0;
   return l + s;
 }

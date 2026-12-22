@@ -46,14 +46,24 @@
 #include "zstd.h"
 #include "zstd_enc.h"
 
-/* [lz_init ()] reads the CPU and chooses the paths. Lz's initialiser calls
-   it once, before any of Lz's functions can run, so before any domain or
-   blocking section can call a path: the word, the tables and the paths
-   are written once, by one thread, then only read. */
+/* [lz_init ()] reads the CPU and builds the checksums' tables. Lz's
+   initialiser calls it before any of Lz's functions can run, so before
+   any domain or blocking section can. */
 CAMLprim value lz_init(value unit) {
   (void)unit;
-  lz_cpu_init();
   lz_checksum_init();
+  atomic_store_explicit(&lz_cpu, lz_cpu_read(), memory_order_relaxed);
+  return Val_unit;
+}
+
+/* The CPU's word, and its setting for the tests (lz.mli). */
+CAMLprim value lz_cpu_word(value unit) {
+  (void)unit;
+  return Val_long(atomic_load_explicit(&lz_cpu, memory_order_relaxed));
+}
+
+CAMLprim value lz_cpu_set(value w) {
+  atomic_store_explicit(&lz_cpu, (uint32_t)Long_val(w), memory_order_relaxed);
   return Val_unit;
 }
 
@@ -936,113 +946,6 @@ CAMLprim value lz_xxh32_ba(value seed, value b) {
 CAMLprim value lz_xxh64_ba(value seed, value b) {
   uint64_t s = (uint64_t)Int64_val(seed);
   return caml_copy_int64((int64_t)lz_xxh64(s, ba_data(b), ba_len(b)));
-}
-
-/* Paths, for the tests that hold every path of a kernel to the same bits.
-   Each entry runs path [i] of a kernel through the same driver as the
-   modules' own entries, which take the last path. */
-
-static void check_path(value i, size_t n) {
-  if (Long_val(i) < 0 || (size_t)Long_val(i) >= n)
-    caml_invalid_argument("Lz: no such path");
-}
-
-static value names_of(const char *const *names, size_t n) {
-  CAMLparam0();
-  CAMLlocal2(a, s);
-  a = caml_alloc(n, 0);
-  for (size_t i = 0; i < n; i++) {
-    s = caml_copy_string(names[i]);
-    Store_field(a, i, s);
-  }
-  CAMLreturn(a);
-}
-
-/* [kind] is 0 for CRC-32, 1 for Adler-32. */
-static size_t checksum_paths(value kind, const struct lz_checksum_path **p) {
-  return Int_val(kind) == 0 ? lz_crc32_paths(p) : lz_adler32_paths(p);
-}
-
-CAMLprim value lz_checksum_path_names(value kind) {
-  CAMLparam1(kind);
-  CAMLlocal2(a, s);
-  const struct lz_checksum_path *p;
-  size_t n = checksum_paths(kind, &p);
-  a = caml_alloc(n, 0);
-  for (size_t i = 0; i < n; i++) {
-    s = caml_copy_string(p[i].name);
-    Store_field(a, i, s);
-  }
-  CAMLreturn(a);
-}
-
-/* Path [i] of [kind] over all of [b], from the running value [c]. */
-CAMLprim value lz_checksum_path(value kind, value i, value c, value b) {
-  const struct lz_checksum_path *p;
-  check_path(i, checksum_paths(kind, &p));
-  uint32_t r = p[Long_val(i)].fn((uint32_t)Int32_val(c), ba_data(b),
-                                 ba_len(b));
-  return caml_copy_int32((int32_t)r);
-}
-
-/* The builds of Zstandard's hot loops this host can run (compiler.h). */
-static const char *const both[] = {"generic", "bmi2"};
-
-static size_t zstd_paths(void) { return lz_cpu_bmi2() ? 2 : 1; }
-
-CAMLprim value lz_zstd_path_names(value unit) {
-  (void)unit;
-  return names_of(both, zstd_paths());
-}
-
-CAMLprim value lz_zstd_decode_path(value i, value src, value dst) {
-  check_path(i, zstd_paths());
-  struct lz_zstd_dec st;
-  lz_zstd_dec_init(&st, UINT64_MAX, false);
-  st.path = (uint8_t)Long_val(i);
-  return decode_whole(&zstd_dec, &st, src, dst);
-}
-
-CAMLprim value lz_zstd_encode_path(value i, value level, value src,
-                                   value dst) {
-  check_path(i, zstd_paths());
-  struct lz_zstd_enc st;
-  lz_zstd_enc_init(&st, Int_val(level), false);
-  st.bmi2 = Long_val(i) == 1;
-  return encode_whole(&zstd_enc, &st, src, dst);
-}
-
-CAMLprim value lz_deflate_dec_path_names(value unit) {
-  (void)unit;
-  const char *const *names;
-  size_t n = lz_deflate_dec_paths(&names);
-  return names_of(names, n);
-}
-
-CAMLprim value lz_deflate_decode_path(value i, value src, value dst) {
-  const char *const *names;
-  check_path(i, lz_deflate_dec_paths(&names));
-  struct lz_deflate_dec st;
-  lz_deflate_dec_init(&st, LZ_RAW, false);
-  lz_deflate_dec_path(&st, (size_t)Long_val(i));
-  return decode_whole(&deflate_dec, &st, src, dst);
-}
-
-CAMLprim value lz_deflate_enc_path_names(value unit) {
-  (void)unit;
-  const char *const *names;
-  size_t n = lz_deflate_enc_paths(&names);
-  return names_of(names, n);
-}
-
-CAMLprim value lz_deflate_encode_path(value i, value level, value src,
-                                      value dst) {
-  const char *const *names;
-  check_path(i, lz_deflate_enc_paths(&names));
-  struct lz_deflate_enc st;
-  lz_deflate_enc_init(&st, LZ_RAW, Int_val(level), false);
-  lz_deflate_enc_path(&st, (size_t)Long_val(i));
-  return encode_whole(&deflate_enc, &st, src, dst);
 }
 
 /* Zstandard's encoders with match finders whose indices start at [first]

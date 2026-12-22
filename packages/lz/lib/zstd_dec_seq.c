@@ -18,6 +18,7 @@
 #include "zstd_dec.h"
 
 #include "copy.h"
+#include "cpu.h"
 
 static const char header_past[] = "Sequences_Section_Header past the block";
 static const char after_none[] = "bytes after Number_of_Sequences 0";
@@ -392,8 +393,7 @@ static long run_seqs(struct lz_zstd_dec *st, const struct run *r, size_t n,
                      const uint8_t *s, size_t len, size_t at,
                      const uint8_t *lit, struct lz_zstd_fail *f) {
 #if LZ_BMI2
-  if (st->path == LZ_ZSTD_WITH_BMI2)
-    return run_bmi2(st, r, n, s, len, at, lit, f);
+  if (lz_cpu_has(LZ_CPU_BMI2)) return run_bmi2(st, r, n, s, len, at, lit, f);
 #endif
   return run_base(st, r, n, s, len, at, lit, f);
 }

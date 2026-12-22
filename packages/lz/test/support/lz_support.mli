@@ -240,3 +240,13 @@ val raw_of_spec : string -> string
 
 val decoder : string -> Lz.bigbytes -> Lz.bigbytes -> (Lz.progress, Lz.error) result
 (** [decoder codec] is the whole-buffer decode of the codec a golden names. *)
+
+(** {1 CPUs} *)
+
+val extensions : Lz.Cpu.extension list
+(** [extensions] is every extension lz has a second build for. *)
+
+val on_lesser : Lz.Cpu.extension -> (unit -> 'a) -> 'a
+(** [on_lesser x f] is [f ()] with lz taking every build but [x]'s
+    ([Lz.Cpu.without]). It skips the test on a CPU that lacks [x], where [f]
+    would run the same build either way. *)

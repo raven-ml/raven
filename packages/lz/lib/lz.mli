@@ -742,28 +742,31 @@ val adler32 : int32 -> bigbytes -> int32
 val xxh32 : int32 -> bigbytes -> int32
 val xxh64 : int64 -> bigbytes -> int64
 
-(* For the tests, which hold every path of a kernel to the same bits: the
-   paths this host can run, each by its name and run through the same
-   driver as the modules above, the generic path first and the one the
-   modules above take last. A checksum path takes the running value and
-   checksums all of its buffer; a Zstandard path is [Zstd.decode] or
-   [Zstd.encode], a deflate path [Deflate.decode] or [Deflate.encode]. *)
+(* For the tests, which hold lz to the same results on every CPU. An [extension]
+   names the builds lz has for it: [Sse2]'s is deflate's rebase. [has x] is
+   whether lz takes those of [x] now, and [without xs f] is [f ()] with lz
+   taking none of [xs]'s, until [f] returns or raises. It takes away those
+   alone: without [Avx2], lz still takes [Vnni]'s, though a CPU that lacks the
+   first has neither. The builds are the whole program's: a call that runs in
+   another domain or thread meanwhile changes build too, and its results stay
+   the same. Two [without] may nest and not otherwise overlap.
 
-module Paths : sig
-  val crc32 : (string * (int32 -> bigbytes -> int32)) list
-  val adler32 : (string * (int32 -> bigbytes -> int32)) list
+   A checksum takes the last build the CPU has, CRC-32 of [Pclmul], [Vpclmul],
+   [Crc32] and [Pmull], and Adler-32 of [Avx2] and [Vnni]. *)
 
-  val zstd_decode :
-    (string * (bigbytes -> bigbytes -> (progress, error) result)) list
+module Cpu : sig
+  type extension =
+    | Sse2
+    | Bmi2
+    | Pclmul
+    | Avx2
+    | Vpclmul
+    | Vnni
+    | Crc32
+    | Pmull
 
-  val zstd_encode :
-    (string * (level:int -> bigbytes -> bigbytes -> int option)) list
-
-  val deflate_decode :
-    (string * (bigbytes -> bigbytes -> (progress, error) result)) list
-
-  val deflate_encode :
-    (string * (level:int -> bigbytes -> bigbytes -> int option)) list
+  val has : extension -> bool
+  val without : extension list -> (unit -> 'a) -> 'a
 end
 
 (* For the tests, which hold Zstandard's bytes equal wherever its match finders
