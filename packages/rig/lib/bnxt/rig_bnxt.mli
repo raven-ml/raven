@@ -214,6 +214,10 @@ module Region : sig
       reaches the pages that held the bytes when [pages] ran, whatever the
       process maps there later.
 
+      {b Warning.} The region pins the memory at [a] but does not own it. The
+      caller keeps it allocated until the region is deregistered or [nic]
+      closes: the NIC would write into whatever reuses memory freed sooner.
+
       [Error msg] if the machine has no room to pin them for [nic], the
       system refuses to pin them, or the firmware refuses the region. A NIC
       that is not behind an IOMMU takes only memory
