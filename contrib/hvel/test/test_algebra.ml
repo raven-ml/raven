@@ -1079,6 +1079,37 @@ let recipes =
         Space.check 1e-15
           [| 0.; 0.; -0.5; -3.; 1. |]
           (sphere_of (vec [ 0.; 0.; 2. ])));
+    test "the inner product of a plane and an object" (fun () ->
+        (* The planes [z = 1] and [x = 0]. *)
+        let level = A.of_plane (vec [ 0.; 0.; 1.; 1. ]) in
+        let upright = A.of_plane (vec [ 1.; 0.; 0.; 0. ]) in
+        let with_ p a = A.(write sphere (grade 1 (p * a))) in
+        let zero = Array.make 5 0. in
+        (* The line through (2, 0, 0) along z, which is x = 2 and y = 0. *)
+        let line = A.of_line (Space.line (2., 0., 0.) (0., 0., 1.)) in
+        Space.check 0. zero (with_ level line);
+        (* It is parallel to [x = 0], with whose normal [x = 2] has 1. *)
+        Space.check 0. [| 0.; 1.; 0.; 0.; 0. |] (with_ upright line);
+        (* A circle whose axis lies in [x = 0], and one whose axis does not. *)
+        let ring x = A.of_circle (Space.circle (x, 0., 1.) (0., 0., 1.) 2.) in
+        Space.check 0. zero (with_ upright (ring 0.));
+        (* -(x of the center) times the circle's plane. *)
+        Space.check 0. [| 0.; 0.; -3.; -3.; 0. |] (with_ upright (ring 3.)));
+    test "the outer product of a plane and what lies on it" (fun () ->
+        let vectors = A.[ E 1; E 2; E 3; Infinity; Origin ] in
+        let of_three =
+          List.filter (fun b -> List.length b = 3) (A.blades vectors)
+        in
+        let level = A.of_plane (vec [ 0.; 0.; 1.; 1. ]) in
+        let with_ a = A.(write of_three (wedge level a)) in
+        let zero = Array.make 10 0. in
+        let line z = A.of_line (Space.line (2., 0., z) (1., 0., 0.)) in
+        let ring z = A.of_circle (Space.circle (3., 0., z) (0., 0., 1.) 2.) in
+        Space.check 0. zero (with_ (line 1.));
+        Space.check 0. zero (with_ (ring 1.));
+        let most a = Nx.item [] (Nx.max (Nx.abs (with_ a))) in
+        greater float_exact ~than:0.5 (most (line 2.));
+        greater float_exact ~than:0.5 (most (ring 2.)));
     prop "it is a sphere through the point and the circle"
       (Gen.quad Space.place Space.direction Space.size Space.place)
       (fun (c, n, r, x) ->

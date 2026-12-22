@@ -796,7 +796,10 @@ module Algebra : sig
         through three points is the dual of their outer product.
       - The {e inner product} of an [a] of grade [r] and a [b] of grade [s],
         with [r <= s], is [grade (s - r) (a * b)]. That of a point and an object
-        of space is zero where the point is on the object.
+        is zero where the point is on the object. That of a plane or a sphere
+        and an object is zero where the two are at a right angle, as a plane and
+        a line along its normal are. Their outer product is zero where a line or
+        a circle lies on the plane or the sphere.
       - The rate of change of an [x] of grade [k] that moves with the twist [v]
         is [grade k (x * of_line v)].
       - A {e scaling} by [s > 0] from the origin is the {!sandwich} by
