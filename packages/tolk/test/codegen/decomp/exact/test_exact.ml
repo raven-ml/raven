@@ -459,8 +459,22 @@ let integers target dt =
     let near = Bigint.(a - rem a b + of_int d) in
     ((if holds near then near else a), b)
   in
-  let law name operands pairs =
-    prop name ~count:20 (batch pairs) (divides_integers target dt operands)
+  (* Most batches hold hundreds of pairs, so few are drawn. *)
+  let law name ?(covers = fun _ -> ()) operands pairs =
+    let divides = divides_integers target dt operands in
+    prop name ~count:8 (batch pairs) (fun pairs ->
+        divides pairs;
+        covers pairs)
+  in
+  let around_a_multiple pairs =
+    let leaves r (a, b) =
+      let a = Bigint.abs a and b = Bigint.abs b in
+      Bigint.(gt b (of_int 2) && geq a b && equal (rem a b) (r b))
+    in
+    cover "a multiple" (Array.exists (leaves (fun _ -> Bigint.zero)) pairs);
+    cover "one past a multiple"
+      (Array.exists (leaves (fun _ -> Bigint.one)) pairs);
+    cover "one before a multiple" (Array.exists (leaves Bigint.pred) pairs)
   in
   let both load = (load 1, load 2) in
   let constants =
@@ -496,7 +510,7 @@ let integers target dt =
     in
     let operands load = (within dividend (load 1), within divisor (load 2)) in
     let below limit = map (fun x -> Bigint.rem x limit) spread in
-    law "operands of known bounds" operands
+    law "operands of known bounds" ~covers:around_a_multiple operands
       (one_of
          [
            near_multiple (below dividend) (not_0 (below divisor));
@@ -510,7 +524,8 @@ let integers target dt =
        [
          [
            law "any operands" both (pair any divisor);
-           law "near a multiple" both (near_multiple spread divisor);
+           law "near a multiple" ~covers:around_a_multiple both
+             (near_multiple spread divisor);
          ];
          (if wide then [ bounded ] else []);
          (if signed then [ least_by_minus_one ] else []);
