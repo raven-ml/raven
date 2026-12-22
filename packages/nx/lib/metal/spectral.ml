@@ -6,11 +6,11 @@
 (* The spectral routines' launches: spectral.metal's steps, one call a routine.
 
    operand (read in place where C-contiguous, else copied) --> eigh: Jacobi (n
-   <= 32), else the tridiagonal reduction in panels, then bisection for w alone,
+   <= 32), else the tridiagonal reduction in panels, then sections for w alone,
    or divide and conquer and the panels' reflectors applied for v --> svd:
    Jacobi (both extents <= 32), the identity's columns where k = 0, else a QR
    where not square (factor.ml), then Jacobi (k <= 32) or bidiagonalisation and,
-   on the Golub-Kahan matrix, bisection for s alone, or eigh's divide and
+   on the Golub-Kahan matrix, sections for s alone, or eigh's divide and
    conquer, its vectors' halves made orthonormal and the reflectors applied for
    u and vh --> eig, values: load, Hessenberg in ranges of columns, QR in slices
    of sweeps, w
@@ -415,55 +415,49 @@ let eye c x ~nb ~r ~cols =
     ~bytes:c.f.t
     ~links:(divided ~count ~divides:2 8)
 
-(* Bisection *)
+(* Eigenvalues alone *)
 
-(* The links of a step of a Sturm count: a division and the pivot's tests, each
-   on the last. *)
-let sturm_links = div_links + 4
+(* The links of a row of a Sturm count, a division and the pivot's tests, each
+   on the last: 0.12 µs. On the M1 Max a row took a group about 0.1 µs where a
+   launch had 4 of them, and a loaded core 0.03 µs a group. *)
+let sturm_links = 3
 
 (* Eigenvalues [i0, i0 + cnt) of each of [nb] tridiagonals of order [n],
    diagonal [d] and subdiagonal [e] [stride] floats a matrix, into [w], [cnt] a
-   matrix: Gershgorin's bounds, a thread a matrix, then the bisection, a thread
-   an eigenvalue, whose steps are each halving's test and Sturm rows,
-   resumed. *)
-let tri_bisect c ~d ~e ~stride ~w ~nb ~n ~i0 ~cnt =
-  let bd = ws c (nb * K.sp_bounds * 4) in
-  let st = ws c (nb * cnt * K.sp_bisect * 4) in
-  (let k = K.Sp_tri_bounds in
-   let l = words k in
-   address l K.sp_tri_bounds_d d ~write:false;
-   address l K.sp_tri_bounds_e e ~write:false;
-   address l K.sp_tri_bounds_bd bd ~write:true;
-   set l K.sp_tri_bounds_stride stride;
-   set l K.sp_tri_bounds_n n;
-   elementwise c k l ~first:K.sp_tri_bounds_first ~last:K.sp_tri_bounds_count
-     ~count:nb
-     ~bytes:((2 * n * 4) + (K.sp_bounds * 4))
-     ~links:(n * 8));
-  let k = K.Sp_tri_bisect in
-  let l = words k in
-  address l K.sp_tri_bisect_d d ~write:false;
-  address l K.sp_tri_bisect_e e ~write:false;
-  address l K.sp_tri_bisect_bd bd ~write:false;
-  address l K.sp_tri_bisect_st st ~write:true;
-  address l K.sp_tri_bisect_w w ~write:true;
-  set l K.sp_tri_bisect_stride stride;
-  set l K.sp_tri_bisect_n n;
-  set l K.sp_tri_bisect_i0 i0;
-  set l K.sp_tri_bisect_cnt cnt;
+   matrix, by sections: a SIMD-group a value, whose steps cross the rows once
+   each, resumed. *)
+let tri_values c ~d ~e ~stride ~w ~nb ~n ~i0 ~cnt =
+  let st = ws c (nb * cnt * K.sp_section * 4) in
+  let k = K.Sp_tri_values in
   let threads = K.threads k in
-  (* A launch reads a value's bounds and state, and its threads share their
-     matrix's rows. *)
-  let state = K.sp_bisect * 4 in
-  resumed c k l ~first:K.sp_tri_bisect_first ~last:K.sp_tri_bisect_count
-    ~count:(nb * cnt) ~per:threads ~shared:0 ~q:K.sp_tri_bisect_q
-    ~start:K.sp_tri_bisect_start ~step:sturm_links
-    ~total:((K.sp_halvings * (n + 1)) + 1)
-    (fun g chain ->
+  let groups = cdiv cnt (threads / K.sp_wave) in
+  let l = words k in
+  address l K.sp_tri_values_d d ~write:false;
+  address l K.sp_tri_values_e e ~write:false;
+  address l K.sp_tri_values_st st ~write:true;
+  address l K.sp_tri_values_w w ~write:true;
+  set l K.sp_tri_values_stride stride;
+  set l K.sp_tri_values_n n;
+  set l K.sp_tri_values_i0 i0;
+  set l K.sp_tri_values_cnt cnt;
+  set l K.sp_tri_values_dg (Plan.divisor groups);
+  let step =
+    (n * sturm_links)
+    + (cdiv n K.sp_rows * ((2 * barrier_links) + (4 * overlapped_links)))
+    + (4 * barrier_links)
+  in
+  (* A launch reads T for its bounds, then once a step, and each value's
+     state. *)
+  let bounds = (cdiv n threads * 8) + (2 * Plan.read_links) in
+  resumed c k l ~first:K.sp_tri_values_first ~last:K.sp_tri_values_count
+    ~count:(nb * groups) ~per:1 ~shared:K.sp_values_lds ~q:K.sp_tri_values_q
+    ~start:K.sp_tri_values_start ~step ~total:K.sp_sections (fun g chain ->
       cost
-        ~bytes:((g * threads * 2 * state) + (g * 2 * 2 * n * 4))
-        ~ops:(g * threads * chain)
-        ~chain:(chain + (2 * Plan.read_links)))
+        ~bytes:
+          ((g * (((chain / step) + 1) * 2 * n * 4))
+          + (g * threads * 2 * K.sp_section * 4))
+        ~ops:(g * threads * (chain + bounds))
+        ~chain:(chain + bounds))
 
 (* eigh past Jacobi *)
 
@@ -880,7 +874,7 @@ let divide c ~dw ~dp ~dsrc ~esrc ~dstride ~nb ~n =
   done
 
 (* w and, where given, v of the [nb] n x n Hermitian matrices at [a], past
-   Jacobi's order: the tridiagonal reduction, then for w alone bisection on T,
+   Jacobi's order: the tridiagonal reduction, then for w alone sections on T,
    else divide and conquer and the back-transformation. *)
 let eigh_large c ~a ~w ~v ~nb ~n =
   let tp = td_per c.f n in
@@ -894,7 +888,7 @@ let eigh_large c ~a ~w ~v ~nb ~n =
   match v with
   | None ->
       let wt = ws c (nb * n * 4) in
-      tri_bisect c ~d:dsrc ~e:esrc ~stride:dstride ~w:wt ~nb ~n ~i0:0 ~cnt:n;
+      tri_values c ~d:dsrc ~e:esrc ~stride:dstride ~w:wt ~nb ~n ~i0:0 ~cnt:n;
       td_out c ~tw ~tp ~d:wt ~ds:n ~dcx:None ~z:None ~w ~v:None ~nb ~n
   | Some v ->
       let dp = dc_per n in
@@ -1136,8 +1130,10 @@ let bidiagonal c ~wsp ~st ~l ~nb ~k:kk =
     in
     steps c k w ~first:K.sp_bd_col_first ~last:K.sp_bd_col_count
       ~count:(nb * blocks) ~per:1 ~shared:K.sp_bd_lds (fun g ->
+        (* A matrix's last block runs the end: every group is charged it, so
+           that no launch of fewer groups costs a core more. *)
         cost ~bytes:(g * bytes)
-          ~ops:(threads * ((g * body) + (cdiv g blocks * finish)))
+          ~ops:(g * threads * (body + finish))
           ~chain:(body + finish))
   in
   let j0 = ref 0 in
@@ -1195,11 +1191,11 @@ let bd_tgk c ~wsp ~l ~nb ~k:kk =
     ~bytes:12 ~links:4;
   (dt, et)
 
-(* s of the bidiagonals, by bisection. *)
-let bd_bisect c ~wsp ~l ~st ~s ~nb ~k:kk =
+(* s of the bidiagonals, by sections. *)
+let bd_alone c ~wsp ~l ~st ~s ~nb ~k:kk =
   let dt, et = bd_tgk c ~wsp ~l ~nb ~k:kk in
   let lam = ws c (nb * kk * 4) in
-  tri_bisect c ~d:dt ~e:et ~stride:(2 * kk) ~w:lam ~nb ~n:(2 * kk) ~i0:kk
+  tri_values c ~d:dt ~e:et ~stride:(2 * kk) ~w:lam ~nb ~n:(2 * kk) ~i0:kk
     ~cnt:kk;
   bd_values c ~lam ~stride:kk ~st ~s ~nb ~k:kk ~at:(kk - 1) ~step:(-1)
 
@@ -1291,7 +1287,7 @@ let svd_large c ~a ~s ~vectors ~nb ~m ~n =
     fill { at = plus wsp l.g; sb = l.per / t; rs = 1; cs = kk };
     bidiagonal c ~wsp ~st ~l ~nb ~k:kk;
     match factors with
-    | None -> bd_bisect c ~wsp ~l ~st ~s ~nb ~k:kk
+    | None -> bd_alone c ~wsp ~l ~st ~s ~nb ~k:kk
     | Some ((u, uv), (vh, vhv), cols) ->
         (* S = (Qb U) Σ (Pb V)ᴴ: V real, Vᴴ's transpose is conj(Pb) V, whose
            reflectors g's rows hold as they are, right of its diagonal. *)

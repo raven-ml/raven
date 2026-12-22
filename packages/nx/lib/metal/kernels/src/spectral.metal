@@ -11,9 +11,9 @@
      two-sided cyclic Jacobi (eigh), one-sided (svd).
    sp_tridiag.h, sp_stedc.h: eigh past it, xHETRD's blocked
      tridiagonalisation, then divide and conquer (xSTEDC, leaves of 32 by
-     the Jacobi kernel) or, for values alone, bisection.
+     the Jacobi kernel) or, for values alone, sections.
    sp_bd.h: svd past it, bidiagonalisation (xGEBRD), then on the
-     Golub-Kahan tridiagonal sp_stedc.h's bisection or, with vectors, its
+     Golub-Kahan tridiagonal sp_stedc.h's sections or, with vectors, its
      divide and conquer.
    sp_eig.h: eig, balancing, Hessenberg, Schur by QR (xLAHQR) and back
      substitution (xTREVC3).
@@ -261,40 +261,25 @@ NX_FIELD(sp_larft_words, first, NX_SP_LARFT_FIRST);
 NX_FIELD(sp_larft_words, count, NX_SP_LARFT_COUNT);
 NX_SIZE(sp_larft_words, NX_SP_LARFT_WORDS);
 
-struct sp_tri_bounds_words {
+struct sp_tri_values_words {
   device const float *d, *e;
-  device float *bd;
-  long stride, n, first, count;
+  device float *st, *w;
+  long stride, n, i0, cnt, q, start, dg, first, count;
 };
-NX_FIELD(sp_tri_bounds_words, d, NX_SP_TRI_BOUNDS_D);
-NX_FIELD(sp_tri_bounds_words, e, NX_SP_TRI_BOUNDS_E);
-NX_FIELD(sp_tri_bounds_words, bd, NX_SP_TRI_BOUNDS_BD);
-NX_FIELD(sp_tri_bounds_words, stride, NX_SP_TRI_BOUNDS_STRIDE);
-NX_FIELD(sp_tri_bounds_words, n, NX_SP_TRI_BOUNDS_N);
-NX_FIELD(sp_tri_bounds_words, first, NX_SP_TRI_BOUNDS_FIRST);
-NX_FIELD(sp_tri_bounds_words, count, NX_SP_TRI_BOUNDS_COUNT);
-NX_SIZE(sp_tri_bounds_words, NX_SP_TRI_BOUNDS_WORDS);
-
-struct sp_tri_bisect_words {
-  device const float *d, *e, *bd;
-  device int *st;
-  device float *w;
-  long stride, n, i0, cnt, q, start, first, count;
-};
-NX_FIELD(sp_tri_bisect_words, d, NX_SP_TRI_BISECT_D);
-NX_FIELD(sp_tri_bisect_words, e, NX_SP_TRI_BISECT_E);
-NX_FIELD(sp_tri_bisect_words, bd, NX_SP_TRI_BISECT_BD);
-NX_FIELD(sp_tri_bisect_words, st, NX_SP_TRI_BISECT_ST);
-NX_FIELD(sp_tri_bisect_words, w, NX_SP_TRI_BISECT_W);
-NX_FIELD(sp_tri_bisect_words, stride, NX_SP_TRI_BISECT_STRIDE);
-NX_FIELD(sp_tri_bisect_words, n, NX_SP_TRI_BISECT_N);
-NX_FIELD(sp_tri_bisect_words, i0, NX_SP_TRI_BISECT_I0);
-NX_FIELD(sp_tri_bisect_words, cnt, NX_SP_TRI_BISECT_CNT);
-NX_FIELD(sp_tri_bisect_words, q, NX_SP_TRI_BISECT_Q);
-NX_FIELD(sp_tri_bisect_words, start, NX_SP_TRI_BISECT_START);
-NX_FIELD(sp_tri_bisect_words, first, NX_SP_TRI_BISECT_FIRST);
-NX_FIELD(sp_tri_bisect_words, count, NX_SP_TRI_BISECT_COUNT);
-NX_SIZE(sp_tri_bisect_words, NX_SP_TRI_BISECT_WORDS);
+NX_FIELD(sp_tri_values_words, d, NX_SP_TRI_VALUES_D);
+NX_FIELD(sp_tri_values_words, e, NX_SP_TRI_VALUES_E);
+NX_FIELD(sp_tri_values_words, st, NX_SP_TRI_VALUES_ST);
+NX_FIELD(sp_tri_values_words, w, NX_SP_TRI_VALUES_W);
+NX_FIELD(sp_tri_values_words, stride, NX_SP_TRI_VALUES_STRIDE);
+NX_FIELD(sp_tri_values_words, n, NX_SP_TRI_VALUES_N);
+NX_FIELD(sp_tri_values_words, i0, NX_SP_TRI_VALUES_I0);
+NX_FIELD(sp_tri_values_words, cnt, NX_SP_TRI_VALUES_CNT);
+NX_FIELD(sp_tri_values_words, q, NX_SP_TRI_VALUES_Q);
+NX_FIELD(sp_tri_values_words, start, NX_SP_TRI_VALUES_START);
+NX_FIELD(sp_tri_values_words, dg, NX_SP_TRI_VALUES_DG);
+NX_FIELD(sp_tri_values_words, first, NX_SP_TRI_VALUES_FIRST);
+NX_FIELD(sp_tri_values_words, count, NX_SP_TRI_VALUES_COUNT);
+NX_SIZE(sp_tri_values_words, NX_SP_TRI_VALUES_WORDS);
 
 struct sp_eye_words {
   device float *x;
@@ -664,15 +649,11 @@ NX_KERNEL(NX_SP_WAVE) void sp_larft(SP_ARGS(sp_larft_words)) {
                       ulong(w.gper), ulong(w.tauper));
 }
 
-NX_KERNEL(NX_SP_HALF) void sp_tri_bounds(SP_ARGS(sp_tri_bounds_words)) {
-  sp::tri_bounds(SP_GRP, SP_UNITS, w.d, w.e, ulong(w.stride), w.bd, int(w.n),
-                 w.first, w.count);
-}
-
-NX_KERNEL(NX_SP_HALF) void sp_tri_bisect(SP_ARGS(sp_tri_bisect_words)) {
-  sp::tri_bisect(SP_GRP, SP_UNITS, w.d, w.e, ulong(w.stride), w.bd, w.st, w.w,
-                 int(w.n), int(w.i0), int(w.cnt), int(w.q), w.start != 0,
-                 w.first, w.count);
+NX_KERNEL(NX_SP_HALF) void sp_tri_values(SP_WAVE_ARGS(sp_tri_values_words)) {
+  sp::tri_values(SP_WAVE_GRP, SP_UNITS, (threadgroup float *)lds + 1,
+                 (threadgroup float *)(lds + 64), w.d, w.e, ulong(w.stride),
+                 w.st, w.w, int(w.n), int(w.i0), int(w.cnt), int(w.q),
+                 w.start != 0, ulong(w.dg), w.first, w.count);
 }
 
 /* svd's bidiagonal steps */

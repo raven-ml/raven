@@ -581,7 +581,7 @@
     [eigh], [svd] and [eig] decline a matrix so large that one step on it is
     estimated past the 50 ms of a launch:
     - [eigh] with [v], past order about 28,900;
-    - [svd], past [k = min(m, n)] of about 14,400 with the vectors and 52,900
+    - [svd], past [k = min(m, n)] of about 14,400 with the vectors and 192,000
       without;
     - [eig], past order about 35,900, or 25,200 at [complex64] with [v].
 
@@ -632,11 +632,11 @@
     elements of [a]'s dtype, 32-bit words and bytes. [k] is [min(m, n)], [M] is
     [max(m, n)], [b] is [min(k, 128)], and [c] is the columns of the factor of
     [M] rows, [k] or, complete, [M].
-    - [eigh] past order 32: for [w] alone [n² + 62 n] elements, [9 n] words and
-      32 bytes. With [v], [2 n² + 1,840 n] elements, [3 n² + 83 n] words and 24
+    - [eigh] past order 32: for [w] alone [n² + 65 n] elements, [2 n] words and
+      16 bytes. With [v], [2 n² + 1,840 n] elements, [3 n² + 83 n] words and 24
       bytes.
     - [svd] past 32 rows or columns, for [s] alone: [k² + 102 k + 128] elements,
-      [13 k] words and 36 bytes. Where [M > k],
+      [9 k] words and 20 bytes. Where [M > k],
       [M k + 2 M + k + b (2 M + 4 k) + 64 b min(k, 1,024)] elements more.
     - [svd] with the vectors, past [k] of 32: [k² + 102 k + 128] elements,
       [14 k² + 176 k + 8,192] words and 36 bytes. Where [M > k],

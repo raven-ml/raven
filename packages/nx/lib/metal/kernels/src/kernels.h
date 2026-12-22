@@ -2992,8 +2992,7 @@ enum {
   X(sp_dc_sort, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_MERGE_WORDS)             \
   X(sp_dc_place, NX_FAMILY_EIGH, NX_SP_THREADS, NX_SP_MERGE_WORDS)            \
   X(sp_larft, NX_FAMILY_SPECTRAL, NX_SP_WAVE, NX_SP_LARFT_WORDS)              \
-  X(sp_tri_bounds, NX_FAMILY_SPECTRAL, NX_SP_HALF, NX_SP_TRI_BOUNDS_WORDS)    \
-  X(sp_tri_bisect, NX_FAMILY_SPECTRAL, NX_SP_HALF, NX_SP_TRI_BISECT_WORDS)    \
+  X(sp_tri_values, NX_FAMILY_SPECTRAL, NX_SP_HALF, NX_SP_TRI_VALUES_WORDS)    \
   X(sp_eye, NX_FAMILY_SPECTRAL, NX_SP_THREADS, NX_SP_EYE_WORDS)               \
   X(sp_bd_stage, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_STAGE_WORDS)          \
   X(sp_bd_triu, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_TRIU_WORDS)            \
@@ -3079,12 +3078,15 @@ enum {
 /* Deflation's state of a merge, in words. */
 enum { NX_SP_DEFLATE = 8 };
 
-/* Bisection's: its most halvings; a matrix's bounds, in floats; a
-   value's state, in words. */
+/* Eigenvalues by sections: a value's most steps; its state, in floats;
+   the rows of T a group holds; its threadgroup memory: a word and a float
+   a SIMD-group of three reductions, rounded up to 64 bytes, then the
+   rows' two floats each. */
 enum {
-  NX_SP_HALVINGS = 128,
-  NX_SP_BOUNDS = 4,
-  NX_SP_BISECT = 6,
+  NX_SP_SECTIONS = 8,
+  NX_SP_SECTION = 2,
+  NX_SP_ROWS = 512,
+  NX_SP_VALUES_LDS = 64 + 2 * 4 * NX_SP_ROWS,
 };
 
 /* sp_eigh_jacobi: w and, where v is not 0, v of the [nb] Hermitian n x n
@@ -3308,39 +3310,28 @@ enum {
   NX_SP_LARFT_WORDS,
 };
 
-/* sp_tri_bounds: the bounds bisection starts from of each tridiagonal of
-   order [n], diagonal [d] and subdiagonal [e], [stride] floats a matrix,
-   into [bd], NX_SP_BOUNDS floats a matrix; a thread a matrix. */
+/* sp_tri_values: eigenvalues [i0, i0 + cnt) of each tridiagonal of order
+   [n], diagonal [d] and subdiagonal [e], [stride] floats a matrix, into
+   [w], cnt a matrix. A unit is a group's NX_SP_HALF / NX_SP_WAVE values of
+   a matrix, [dg] the divisor word of a matrix's groups: at most [q] steps
+   of each, its state at [st], NX_SP_SECTION floats a value, which it
+   starts from T's bounds where [start] is 1. NX_SP_VALUES_LDS bytes of
+   threadgroup memory. */
 enum {
-  NX_SP_TRI_BOUNDS_D,
-  NX_SP_TRI_BOUNDS_E,
-  NX_SP_TRI_BOUNDS_BD,
-  NX_SP_TRI_BOUNDS_STRIDE,
-  NX_SP_TRI_BOUNDS_N,
-  NX_SP_TRI_BOUNDS_FIRST,
-  NX_SP_TRI_BOUNDS_COUNT,
-  NX_SP_TRI_BOUNDS_WORDS,
-};
-
-/* sp_tri_bisect: eigenvalues [i0, i0 + cnt) of the tridiagonals of
-   sp_tri_bounds from its bounds [bd] into [w], cnt a matrix, a thread
-   each: at most [q] steps of each, its state at [st], NX_SP_BISECT words
-   a value, which it starts from the bounds where [start] is 1. */
-enum {
-  NX_SP_TRI_BISECT_D,
-  NX_SP_TRI_BISECT_E,
-  NX_SP_TRI_BISECT_BD,
-  NX_SP_TRI_BISECT_ST,
-  NX_SP_TRI_BISECT_W,
-  NX_SP_TRI_BISECT_STRIDE,
-  NX_SP_TRI_BISECT_N,
-  NX_SP_TRI_BISECT_I0,
-  NX_SP_TRI_BISECT_CNT,
-  NX_SP_TRI_BISECT_Q,
-  NX_SP_TRI_BISECT_START,
-  NX_SP_TRI_BISECT_FIRST,
-  NX_SP_TRI_BISECT_COUNT,
-  NX_SP_TRI_BISECT_WORDS,
+  NX_SP_TRI_VALUES_D,
+  NX_SP_TRI_VALUES_E,
+  NX_SP_TRI_VALUES_ST,
+  NX_SP_TRI_VALUES_W,
+  NX_SP_TRI_VALUES_STRIDE,
+  NX_SP_TRI_VALUES_N,
+  NX_SP_TRI_VALUES_I0,
+  NX_SP_TRI_VALUES_CNT,
+  NX_SP_TRI_VALUES_Q,
+  NX_SP_TRI_VALUES_START,
+  NX_SP_TRI_VALUES_DG,
+  NX_SP_TRI_VALUES_FIRST,
+  NX_SP_TRI_VALUES_COUNT,
+  NX_SP_TRI_VALUES_WORDS,
 };
 
 /* sp_eye: matrices at [x], each the identity's first [r] rows and [c]

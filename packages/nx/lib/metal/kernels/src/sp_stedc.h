@@ -6,7 +6,7 @@
 /* The eigenvalues of real symmetric tridiagonal matrices T, ascending,
    and with them Q, T = Q diag λ Qᵀ, by divide and conquer as LAPACK's
    xSTEDC computes them (Cuppen 1981; Gu and Eisenstat 1995); or by
-   bisection on Sturm counts where only the values are asked.
+   sections on Sturm counts where only the values are asked.
 
    Divide and conquer: T is torn at every multiple of L = 32 into leaves,
    T = diag(T1, …) + Σ ρ u uᵀ, each leaf solved by Jacobi (sp_jacobi.h),
@@ -1002,102 +1002,112 @@ static inline void dc_place(grp g, long gx, long ngx, device uchar *wsp,
   }
 }
 
-/* The bounds bisection starts from, as xSTEBZ: each matrix's
-   Gershgorin interval, widened by 2u n of its magnitude and 2 pivmin,
-   then pivmin, into [bd], NX_SP_BOUNDS floats a matrix. A thread a
-   matrix, the matrices from [first] to [count] − 1. */
-static inline void tri_bounds(grp g, long gx, long ngx,
-                              device const float *dsrc,
+/* The point [l] of 1 to 32 that cuts [lo, hi] into 33 parts. */
+static inline float cut(float lo, float hi, int l) {
+  return lo + (hi - lo) * (float(l) / (NX_SP_WAVE + 1));
+}
+
+/* Eigenvalues [i0, i0 + cnt) of each matrix's T into w, [cnt] a matrix,
+   as xSTEBZ finds them by bisection, here by sections: a SIMD-group a
+   value, whose lanes count at 32 points at once the eigenvalues below
+   each, so that a step keeps a 33rd of the interval. A count is Sturm's,
+   in xLAEBZ's order, monotone in the point: the negative pivots of
+   T − x I, a pivot below pivmin in magnitude taken as −pivmin. The values
+   of a matrix take the same points from the same bounds, so they ascend.
+
+   The bounds are Gershgorin's, widened by 2u n of their magnitude and
+   2 pivmin. A value stops at an interval within 2u of that magnitude,
+   which is an ulp of it or more, or pivmin: five steps, or six where the
+   points' rounding leaves it wider. NX_SP_SECTIONS bounds them.
+
+   A group holds NX_SP_HALF / NX_SP_WAVE values of one matrix, the units
+   (matrix, group) from [first] to [count] − 1, [dg] the divisor word of a
+   matrix's groups. Its values cross T together, NX_SP_ROWS rows at a time
+   in threadgroup memory: the group's word, a float a SIMD-group of the
+   three reductions, then the rows' d and e². A launch runs at most [q]
+   steps and saves each value's interval, NX_SP_SECTION floats, at [st];
+   where [start], a value starts from its bounds. */
+static inline void tri_values(grp g, long gx, long ngx, threadgroup float *red,
+                              threadgroup float *rows, device const float *dsrc,
                               device const float *esrc, ulong stride,
-                              device float *bd, int n, long first,
+                              device float *st, device float *w, int n, int i0,
+                              int cnt, int q, bool start, ulong dg, long first,
                               long count) {
   const float eps = lim::eps(), tiny = lim::tiny();
-  for (long b = first + gx * g.nthr + g.tid; b < count; b += ngx * g.nthr) {
+  const bool small = is_small(count);
+  const int lane = g.tid % NX_SP_WAVE, wave = g.tid / NX_SP_WAVE,
+            nw = g.nthr / NX_SP_WAVE;
+  threadgroup float *dw = rows, *ew = rows + NX_SP_ROWS;
+  for (long u = first + gx; u < count; u += ngx) {
+    long b = u;
+    const int i = int(split(b, (cnt + nw - 1) / nw, dg, small)) * nw + wave;
     device const float *d = dsrc + ulong(b) * stride,
                        *e = esrc + ulong(b) * stride;
     float lo = d[0], hi = d[0], emax = 0;
-    for (int j = 0; j < n; j++) {
+    for (int j = g.tid; j < n; j += g.nthr) {
       const float r =
           (j > 0 ? fabs_(e[j - 1]) : 0.0f) + (j < n - 1 ? fabs_(e[j]) : 0.0f);
       lo = fmin_(lo, d[j] - r);
       hi = fmax_(hi, d[j] + r);
       if (j < n - 1) emax = fmax_(emax, e[j] * e[j]);
     }
-    const float pivmin = tiny * fmax_(1.0f, emax);
-    const float span = fmax_(fabs_(lo), fabs_(hi));
-    device float *o = bd + ulong(b) * NX_SP_BOUNDS;
-    o[0] = lo - (2 * eps * span * n + 2 * pivmin);
-    o[1] = hi + (2 * eps * span * n + 2 * pivmin);
-    o[2] = pivmin;
-  }
-}
-
-/* Bisection: eigenvalues [i0, i0 + cnt) of each matrix's T into w,
-   [cnt] a matrix, one thread each, the matrices' values from [first] to
-   [count] − 1, by Sturm counts (the negative pivots of T − mid I, a
-   pivot below pivmin in magnitude taken as −pivmin), from [bd]'s bounds,
-   for at most NX_SP_HALVINGS halvings or until the interval is within
-   2u of its magnitude or pivmin.
-
-   A step is a halving's test or one row of its count, and a launch runs
-   at most [q] steps of each value, then saves its state, NX_SP_BISECT
-   words a value at [st]: lo, hi, the halving (−1 once w is written),
-   the row (−1 before the test), the pivot and the count. Where [start],
-   a value starts from its bounds. */
-static inline void tri_bisect(grp g, long gx, long ngx,
-                              device const float *dsrc,
-                              device const float *esrc, ulong stride,
-                              device const float *bd, device int *st,
-                              device float *w, int n, int i0, int cnt, int q,
-                              bool start, long first, long count) {
-  const float eps = lim::eps();
-  const bool small = is_small(count);
-  for (long x = first + gx * g.nthr + g.tid; x < count; x += ngx * g.nthr) {
-    long b = x;
-    const int i = i0 + int(split(b, cnt, small));
-    device const float *d = dsrc + ulong(b) * stride,
-                       *e = esrc + ulong(b) * stride,
-                       *o = bd + ulong(b) * NX_SP_BOUNDS;
-    device int *s = st + ulong(x) * NX_SP_BISECT;
-    const float pivmin = o[2];
-    float lo = start ? o[0] : as_type<float>(s[0]);
-    float hi = start ? o[1] : as_type<float>(s[1]);
-    int it = start ? 0 : s[2], j = start ? -1 : s[3];
-    float p = start ? 0.0f : as_type<float>(s[4]);
-    int c = start ? 0 : s[5];
-    if (it < 0) continue;
-    for (int k = 0; k < q && it >= 0; k++) {
-      const float mid = lo + (hi - lo) / 2;
-      if (j < 0) {
-        if (it == NX_SP_HALVINGS ||
-            hi - lo <= 2 * eps * fmax_(fabs_(lo), fabs_(hi)) + pivmin ||
-            mid == lo || mid == hi) {
-          w[ulong(b) * cnt + i - i0] = mid;
-          it = -1;
-        } else {
-          j = 0;
-          c = 0;
-        }
-        continue;
-      }
-      p = j == 0 ? d[0] - mid : d[j] - mid - e[j - 1] * e[j - 1] / p;
-      if (fabs_(p) < pivmin) p = -pivmin;
-      c += p < 0;
-      if (++j == n) {
-        if (c > i)
-          hi = mid;
-        else
-          lo = mid;
-        it++;
-        j = -1;
-      }
+    lo = metal::simd_min(lo);
+    hi = metal::simd_max(hi);
+    emax = metal::simd_max(emax);
+    if (lane == 0) {
+      red[3 * wave] = lo;
+      red[3 * wave + 1] = hi;
+      red[3 * wave + 2] = emax;
     }
-    s[0] = as_type<int>(lo);
-    s[1] = as_type<int>(hi);
-    s[2] = it;
-    s[3] = j;
-    s[4] = as_type<int>(p);
-    s[5] = c;
+    barrier();
+    for (int v = 0; v < nw; v++) {
+      lo = fmin_(lo, red[3 * v]);
+      hi = fmax_(hi, red[3 * v + 1]);
+      emax = fmax_(emax, red[3 * v + 2]);
+    }
+    const float pivmin = tiny * fmax_(1.0f, emax);
+    const float span = fmax_(fabs_(lo), fabs_(hi)),
+                wide = 2 * eps * span * n + 2 * pivmin;
+    lo -= wide;
+    hi += wide;
+    const float width = 2 * eps * span + pivmin;
+    const bool mine = i < cnt;
+    device float *s = st + (ulong(b) * cnt + i) * NX_SP_SECTION;
+    if (mine && !start) lo = s[0], hi = s[1];
+    for (int t = 0; t < q; t++) {
+      const bool open = mine && hi - lo > width;
+      if (!barrier_or(g, open)) break;
+      const float x = cut(lo, hi, lane + 1);
+      float p = 1;
+      int c = 0;
+      for (int at = 0; at < n; at += NX_SP_ROWS) {
+        const int m = metal::min(n - at, int(NX_SP_ROWS));
+        barrier();
+        for (int j = g.tid; j < m; j += g.nthr) {
+          const float ej = at + j > 0 ? e[at + j - 1] : 0.0f;
+          dw[j] = d[at + j];
+          ew[j] = ej * ej;
+        }
+        barrier();
+        for (int j = 0; open && j < m; j++) {
+          p = (dw[j] - ew[j] / p) - x;
+          if (fabs_(p) < pivmin) p = -pivmin;
+          c += p < 0;
+        }
+      }
+      if (!open) continue;
+      /* The points with at most i values below them are the first ones. */
+      const int below = metal::simd_sum(int(c <= i0 + i));
+      const float l = cut(lo, hi, below), h = cut(lo, hi, below + 1);
+      if (below > 0) lo = l;
+      if (below < NX_SP_WAVE) hi = h;
+    }
+    barrier();
+    /* Every lane has read the state before lane 0 writes it. */
+    if (!mine || lane != 0) continue;
+    s[0] = lo;
+    s[1] = hi;
+    w[ulong(b) * cnt + i] = lo + (hi - lo) / 2;
   }
 }
 

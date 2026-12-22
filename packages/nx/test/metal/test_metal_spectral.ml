@@ -684,11 +684,10 @@ let test_vector_splits dt =
       in
       greater ~msg:"launches at the least budget" int ~than:first most)
 
-(* Bisection, each launch at most 7, 50 and 300 of its steps, gives the bits of
-   a launch of all of them, in as many launches as a value's 128 halvings of a
-   test and a Sturm count each, and its last test, need: svd's values of two 40
-   x 33 matrices, a Golub-Kahan matrix of order 66 each. *)
-let test_bisect_splits dt =
+(* The values' sections, each launch at most 1, 3 and 5 of their 8 steps, give
+   the bits of one launch of them all, in as many launches as the 8 need: svd's
+   values of two 40 x 33 matrices, a Golub-Kahan matrix of order 66 each. *)
+let test_section_splits dt =
   let b = metal () in
   let r = Random.State.make [| 10 |] in
   let m = 40 and n = 33 in
@@ -701,13 +700,12 @@ let test_bisect_splits dt =
         (fun steps ->
           let got, count =
             limited ~steps (fun () ->
-                launches K.Sp_tri_bisect (fun () -> results b (Svd None) x))
+                launches K.Sp_tri_values (fun () -> results b (Svd None) x))
           in
           let msg = Printf.sprintf "%d steps a launch: %s" steps in
-          let total = (128 * ((2 * n) + 1)) + 1 in
-          equal ~msg:(msg "launches") int ((total + steps - 1) / steps) count;
+          equal ~msg:(msg "launches") int ((8 + steps - 1) / steps) count;
           same_results ~msg:(msg "bits") want got)
-        [ 7; 50; 300 ])
+        [ 1; 3; 5 ])
 
 (* Deflation's decisions, each launch at most 1, 2 and 3 of a merge's steps,
    give the bits of one launch of them all, in as many launches as a merge's
@@ -783,7 +781,7 @@ let splitting () =
       cases "eigh's steps" ~id:pp_dt floats test_eigh_splits;
       cases "deflation's decisions" ~id:pp_dt floats test_deflate_splits;
       cases "a merge's product" ~id:pp_dt floats test_product_shapes;
-      cases "bisection's steps" ~id:pp_dt floats test_bisect_splits;
+      cases "the values' sections" ~id:pp_dt floats test_section_splits;
       cases "balancing's steps" ~id:pp_dt floats test_balance_splits;
       cases "Jacobi's groups" ~id:pp_dt floats test_jacobi_splits;
       cases "svd's bidiagonal steps" ~id:pp_dt floats test_bidiagonal_splits;
@@ -965,17 +963,18 @@ let test_past_balancing dt =
   b.around (fun () ->
       limited ~qr:4 ~passes:16 (fun () -> law_eig_spectrum ~vectors:false b c))
 
-(* eigh's values of order 512 and svd's of a 256 x 256 matrix, past where a
-   bisection ran as one launch, find a known spectrum. *)
-let test_past_bisection dt =
+(* eigh's values of order 513 and svd's of a 257 x 257 matrix, whose
+   tridiagonals pass the 512 rows a group holds at once by one and two, find a
+   known spectrum. *)
+let test_past_rows dt =
   let b = metal () in
   let r = Random.State.make [| 12 |] in
-  let m = 256 and n = 256 in
+  let m = 257 and n = 257 in
   let sigma = Array.init n (graded r) in
-  let l = Array.init 512 (graded r) in
+  let l = Array.init 513 (graded r) in
   b.around (fun () ->
       check_spectrum b ~vectors:Unchecked dt ~k:200
-        ~u:(reflector_draws r dt 512) l;
+        ~u:(reflector_draws r dt 513) l;
       check_singular b ~vectors:Unchecked dt ~m ~n
         (singular dt ~m ~n r sigma)
         sigma)
@@ -1153,8 +1152,8 @@ let limits_and_reads () =
       cases "balancing stops at its pass limit" ~id:pp_dt floats test_passes;
       cases "eig computes past balancing's old limit" ~id:pp_dt floats
         test_past_balancing;
-      cases "eigh's and svd's values compute past bisection's old limit"
-        ~id:pp_dt floats test_past_bisection;
+      cases "eigh's and svd's values compute past the rows a group holds"
+        ~id:pp_dt floats test_past_rows;
       cases
         "eigh's vectors compute past deflation's and the product's old limits"
         ~id:pp_dt floats test_past_deflation;
@@ -2210,19 +2209,26 @@ let test_tall_plans () =
        floats)
 
 (* svd plans up to the orders nx_metal.mli states and declines past them, each
-   launch of its plans within the budget. *)
+   launch of its plans within the budget. The values' order, 192,000, is that of
+   a step whose estimate is proportional to it, and planning it is long: it is
+   held to a ninth, under a ninth of the budget. *)
 let test_svd_orders () =
-  List.iter
-    (fun dt ->
-      List.iter
-        (fun (f, below, past) ->
-          within_budget (svd_plan ?f dt below below);
-          match svd_planned ?f dt past past with
-          | Error A.Declined -> ()
-          | Error a -> failf "order %d: %a" past pp_answer a
-          | Ok _ -> failf "order %d: a plan" past)
-        [ (Some Nx_kernel.Reduced, 14_400, 14_600); (None, 52_900, 53_500) ])
-    floats
+  let check ~budget f below past =
+    Fun.protect
+      ~finally:(fun () -> Plan.bound_budget Plan.budget)
+      (fun () ->
+        Plan.bound_budget budget;
+        List.iter
+          (fun dt ->
+            within_budget (svd_plan ?f dt below below);
+            match svd_planned ?f dt past past with
+            | Error A.Declined -> ()
+            | Error a -> failf "order %d: %a" past pp_answer a
+            | Ok _ -> failf "order %d: a plan" past)
+          floats)
+  in
+  check ~budget:Plan.budget (Some Nx_kernel.Reduced) 14_400 14_600;
+  check ~budget:(Plan.budget /. 9.) None 21_300 21_600
 
 let tall () =
   group "tall columns"
@@ -2266,9 +2272,9 @@ let eig_workspace ~t ~vectors n =
   (t * (elements + products)) + (4 * 5 * n) + 148 + scratch + 512
 
 (* eigh's plans take at most the workspace nx_metal.mli states past order 32:
-   [n² + 62 n] elements, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w]
-   alone; with [v], [2 n² + 1,840 n] elements, [3 n² + 82 n] floats, [8 n] ints
-   and 24 bytes; and for alignment 512 bytes a matrix and 2 KiB a call. *)
+   [n² + 65 n] elements, [2 n] words and 16 bytes a matrix for [w] alone; with
+   [v], [2 n² + 1,840 n] elements, [3 n² + 83 n] words and 24 bytes; and for
+   alignment 512 bytes a matrix and 2 KiB a call. *)
 let test_eigh_planned_workspace () =
   let check (D.Any d as dt) ~vectors ~nb n =
     let host d s = A.Any (A.create Rig.host d (Iarray.of_array s)) in
@@ -2281,7 +2287,7 @@ let test_eigh_planned_workspace () =
     in
     let elements, words, bytes =
       if vectors then ((2 * n * n) + (1_840 * n), (3 * n * n) + (83 * n), 24)
-      else ((n * n) + (62 * n), 9 * n, 32)
+      else ((n * n) + (65 * n), 2 * n, 16)
     in
     let per = (D.bytes d 1 * elements) + (4 * words) + bytes + 512 in
     let msg =
@@ -2313,30 +2319,31 @@ let test_eigh_planned_workspace () =
 (* The workspace bytes nx_metal.mli states for svd of one m x n matrix of more
    than 32 rows or columns at [t] bytes an element, with the vectors [f] asks
    for or without: with [M = max(m, n)], [k = min(m, n)] and [b = min(k, 128)],
-   for [s] alone [k² + 102 k + 128] elements, [7 k] floats, [6 k] ints and 36
-   bytes, and where [M > k] [M k + 2 M + k + b (2 M + 4 k)] elements more; with
-   the vectors, [c] the columns of the factor of [M] rows, [k (3 M + 2 c + 4 k +
-   2) + 2 M] elements, [k] floats and 36 bytes where [k <= 32], and past it [14
-   k² + 176 k + 8,192] floats beside [s]'s elements, and where [M > k] [M k + 2
-   M + k + b (2 M + 4 k + 2 c)] elements more; for its products' sums at most
-   [64 b min(c, 1,024)] elements where [M > k], [c = k] for [s] alone; alignment
-   is left to the caller. *)
+   for [s] alone [k² + 102 k + 128] elements, [9 k] words and 20 bytes, and
+   where [M > k] [M k + 2 M + k + b (2 M + 4 k)] elements more; with the
+   vectors, [c] the columns of the factor of [M] rows, [k (3 M + 2 c + 4 k + 2)
+   + 2 M] elements, [k] words and 36 bytes where [k <= 32], and past it [14 k² +
+   176 k + 8,192] words and 36 bytes beside [s]'s elements, and where [M > k] [M
+   k + 2 M + k + b (2 M + 4 k + 2 c)] elements more; for its products' sums at
+   most [64 b min(c, 1,024)] elements where [M > k], [c = k] for [s] alone;
+   alignment is left to the caller. *)
 let svd_workspace ~t ?f m n =
   let mm = Int.max m n and k = Int.min m n in
   let b = Int.min k 128 in
   let c = match f with Some Nx_kernel.Complete -> mm | _ -> k in
   let sums = if mm > k then 64 * b * Int.min c 1_024 else 0 in
-  let past ~c ~floats =
+  let past ~c ~words ~bytes =
     let first =
       if mm > k then
         (mm * k) + (2 * mm) + k + (b * ((2 * mm) + (4 * k) + (2 * c)))
       else 0
     in
-    (t * ((k * k) + (102 * k) + 128 + first + sums)) + (4 * floats) + 36
+    (t * ((k * k) + (102 * k) + 128 + first + sums)) + (4 * words) + bytes
   in
   match f with
-  | None -> past ~c:0 ~floats:(13 * k)
-  | Some _ when k > 32 -> past ~c ~floats:((14 * k * k) + (176 * k) + 8_192)
+  | None -> past ~c:0 ~words:(9 * k) ~bytes:20
+  | Some _ when k > 32 ->
+      past ~c ~words:((14 * k * k) + (176 * k) + 8_192) ~bytes:36
   | Some _ ->
       (t * ((k * ((3 * mm) + (2 * c) + (4 * k) + 2)) + (2 * mm) + sums))
       + (4 * k) + 36

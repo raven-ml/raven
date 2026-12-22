@@ -3171,21 +3171,20 @@ let eig_row ~values ~slow dt n =
 
 (* Each routine's rows run its paths at the smallest orders that reach them and,
    past those, where the work that grows with the order is most of a launch's
-   time. eigh by Jacobi, a batch at order 32; past it (panels, then bisection or
+   time. eigh by Jacobi, a batch at order 32; past it (panels, then sections or
    divide and conquer) at 256 and 1024: a launch takes about 17 + 0.018 n µs at
-   order n, and its launches grow with the order alone (eigvalsh's 568, 2277 and
-   4558 at 256, 1024 and 2048), so 2048 reaches nothing 1024 does not. svdvals'
-   bidiagonal reduction, 2 launches a column, square at 384², and after a QR,
-   over its rows in groups, tall at 20,000 x 64, and at 2^20 x 8, where a step's
-   sums take a launch of their own. svd with vectors takes nx.cuda's rows'
-   shapes: batches by Jacobi at orders 8 and 32, by divide and conquer at 256,
-   and a tall matrix by a QR first; and one matrix past Jacobi, at 256 and 1024.
-   eig, about 0.12 n µs a launch, past order 75, by the multishift QR, and with
-   vectors past 127, in two blocks of rows of back substitution, at 128.
-   svdvals' words at 2^20 x 8 vary by up to about 90 a call: rig's cache takes
-   back a call's result buffer only once the collector has collected it, which
-   so few words a call do not bring about between every two calls, and a call
-   that comes first allocates from the driver. *)
+   order n, and its launches grow with the order alone, so 2048 reaches nothing
+   1024 does not. svdvals' bidiagonal reduction, 2 launches a column, square at
+   384², and after a QR, over its rows in groups, tall at 20,000 x 64, and at
+   2^20 x 8, where a step's sums take a launch of their own. svd with vectors
+   takes nx.cuda's rows' shapes: batches by Jacobi at orders 8 and 32, by divide
+   and conquer at 256, and a tall matrix by a QR first; and one matrix past
+   Jacobi, at 256 and 1024. eig, about 0.12 n µs a launch, past order 75, by the
+   multishift QR, and with vectors past 127, in two blocks of rows of back
+   substitution, at 128. svdvals' words at 2^20 x 8 vary by up to about 90 a
+   call: rig's cache takes back a call's result buffer only once the collector
+   has collected it, which so few words a call do not bring about between every
+   two calls, and a call that comes first allocates from the driver. *)
 let spectrals =
   [
     eigh_row ~batch:1024 ~values:false ~slow:800 32;

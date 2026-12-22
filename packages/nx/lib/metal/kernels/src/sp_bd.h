@@ -20,7 +20,7 @@
    date, and its last group makes the right reflector. Each reads the
    trailing matrix once, as a product with a reflector.
 
-   B's singular values alone come by bisection (sp_stedc.h's tri_bisect) on
+   B's singular values alone come by sections (sp_stedc.h's tri_values) on
    the Golub-Kahan matrix T, the symmetric tridiagonal of order 2K and zero
    diagonal whose eigenvalues are ±σ. With vectors, eigh's divide and
    conquer takes T: the vector of +σ_j holds y_j, B's right vector over √2,
