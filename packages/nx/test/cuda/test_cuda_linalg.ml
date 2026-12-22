@@ -4,17 +4,16 @@
   ---------------------------------------------------------------------------*)
 
 (* nx.cuda's matrix routines, as nx_cuda.mli states them, on the machine's
-   NVIDIA GPU 0 through CUDA: each result
-   against its defining relation within nx.cuda's bound, on the suite's
-   cases, at orders past every blocking, a panel's meeting and a split
-   product, on spread and scaled magnitudes and at every small shape whose
-   matrices share a group; the spectra against known ones; the Upper
-   factor's bits; LU, Cholesky and the solves bit for bit the unblocked
-   algorithm's; the same bits under every layout, in every batch, beside
-   whatever a small svd's group holds and over memory that admits only
-   reads; past a lowered limit of iteration, NaN in every result of a
-   matrix and its bits alone for a neighbour that converges. Through
-   rig.nv, CUDA's bits. *)
+   NVIDIA GPU 0 through CUDA: each result against its defining relation within
+   nx.cuda's bound, on the suite's cases, at orders past every blocking, a
+   panel's meeting and a split product, on spread and scaled magnitudes and at
+   every small shape whose matrices share a group; the spectra against known
+   ones; the Upper factor's bits; LU, Cholesky and the solves bit for bit the
+   unblocked algorithm's; the same bits under every layout, in every batch,
+   beside whatever a small svd's group holds and over memory that admits only
+   reads; past a lowered limit of iteration, NaN in every result of a matrix and
+   its bits alone for a neighbour that converges; and the workspace that calls
+   in a loop hold, within nx_cuda.mli's bounds. Through rig.nv, CUDA's bits. *)
 
 open Windtrap
 module A = Nx_array
@@ -241,6 +240,57 @@ let test_refused (sweeps, steps, qr, rotations) =
         (function Invalid_argument _ -> true | _ -> false)
         (fun () -> Nx_cuda.bound_iterations ~sweeps ~steps ~qr ~rotations))
 
+(* Memory *)
+
+(* The factorisations of a float32 matrix of order [order], each with
+   nx_cuda.mli's bytes: its workspace's and those its alignment adds, and QR's
+   copies'. The order is odd, so that every product copies its operands. *)
+let order = 4501
+
+let factorisations =
+  let n = order and b = 64 in
+  let square = 4 * n * n in
+  let aligned elements = (4 * elements) + 4096 in
+  [
+    ("cholesky", Cholesky Lower, 1, aligned (128 * n) + 4);
+    ("lu", Lu, 1, aligned (n * n / 2) + (18 * n));
+    ( "solve",
+      Solve { triangle = Lower; adjoint = false; unit_diagonal = false },
+      2,
+      aligned ((n * n / 4) + (n * n / 2)) + 4 );
+    ( "qr",
+      Qr Reduced,
+      1,
+      aligned
+        (n
+        + ((n + 3) * (b + n))
+        + (128 * (n + 127))
+        + Int.min (n * (n + 127) / 4) (1 lsl 22))
+      + square
+      + aligned ((n * b) + (2 * b * n) + (b * b * ((n + b - 1) / b))) );
+  ]
+
+(* Routine [r] on [ops] operands of [n] x [n], of no value a test reads, in a
+   loop into the same results: each call holds at most [bytes], in two buffers
+   of its own at most, counted in the driver's units ({!Rig.allocation}). The 64
+   MiB of workspace the device keeps hold none of a call that needs more. *)
+let test_held (b : Support.backend) ~n (_, r, ops, bytes) =
+  let d = b.device in
+  let ops = Array.init ops (fun _ -> A.Any (A.create d D.Float32 [| n; n |])) in
+  let ys = Option.get (run b r ops) in
+  let into () =
+    let i = ref (-1) in
+    fun _ _ ->
+      incr i;
+      ys.(!i)
+  in
+  Kernels_cases.loop_held b
+    ~bound:(Rig.allocation d bytes + Rig.allocation d 1)
+    (fun () ->
+      ignore (run ~alloc:(into ()) b r ops);
+      Array.iter (fun (A.Any y) -> Rig.Buffer.wait (A.buffer y) Read_write) ys)
+
+let held_name (name, _, _, _) = name
 let cuda_name = "cuda"
 let nv_name = "cuda/nv"
 
@@ -353,6 +403,11 @@ let laws ~name b =
           prop ~count:25 "whatever the batch" case (on law_batch);
           test "whatever a small svd's group holds beside it"
             (on test_svd_neighbours);
+        ];
+      group "calls in a loop hold one call's workspace"
+        [
+          Windtrap.cases "a factorisation's" ~id:held_name factorisations
+            (fun c -> test_held (b ()) ~n:order c);
         ];
     ]
 

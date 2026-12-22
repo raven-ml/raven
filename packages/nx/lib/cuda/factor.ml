@@ -216,8 +216,9 @@ let fill c at ~count ~value =
       refs
   end
 
-(* [y <- y - op(a) op(m)] (or [+] without [neg]) from [y]'s own value,
-   one range of k unless [ranges]: the unblocked algorithm's chain. *)
+(* [y <- y - op(a) op(m)] (or [+] without [neg]) from [y]'s own value, one range
+   of k unless [ranges]: the unblocked algorithm's chain. The workspace it takes
+   returns once it is planned. *)
 let product c ?(neg = true) ?(conj_a = false) ?(tri = 0) ?(ranges = 1)
     ?(init = true) y a m ~rows ~cols ~k =
   if rows > 0 && cols > 0 && c.batch > 0 && (k > 0 || not init) then begin
@@ -232,10 +233,12 @@ let product c ?(neg = true) ?(conj_a = false) ?(tri = 0) ?(ranges = 1)
       }
     in
     let f = c.f and batch = c.batch in
+    let mark = C.mark c.b in
     C.product c.b o ~acc:f.dt ~init
       ~y:(arr f y ~batch ~rows ~cols)
       (arr f a ~batch ~rows ~cols:k)
-      (arr f m ~batch ~rows:k ~cols)
+      (arr f m ~batch ~rows:k ~cols);
+    C.release c.b mark
   end
 
 (* Triangular solves *)

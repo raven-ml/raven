@@ -323,17 +323,30 @@
 
 (** {2:matrices_memory Memory}
 
-    [cholesky], [lu], [solve_triangular] and [qr] take workspace for their
-    panels and for the copies and sums of their products, which are
-    {{!section-contraction_memory}contractions}, all of them held until the
-    call's work is done. [solve_triangular] also copies an [a] whose batch axes
-    do not merge into one strided axis.
+    [cholesky], [lu], [solve_triangular] and [qr] take at most this workspace
+    for each matrix, in elements of its dtype and bytes, [c] being [q]'s columns
+    and [b = min k 64]:
+    - [cholesky]: none up to order 64, and [128 n] elements, or [192 n] complex
+      ones, and 4 bytes past it.
+    - [lu]: [max(m, n) max(k / 2, 68)] elements, or [max(m, n) max(k, 68)]
+      complex ones, and [18 m] bytes.
+    - [solve_triangular], of [r] columns of [b]: none up to order 64, or 32 at
+      [complex128], and [n² / 4 + n r / 2] elements, or [n² / 4 + max(n, 64) r]
+      complex ones, and 4 bytes past it.
+    - [qr], with [e = max(n - b, c)]: [k + (m + 3) (b + e)] elements, or
+      [k + (m + 3) (b + 2 e)] complex ones, for its copies, and
+      [128 (e + 127) + min(m (e + 127) / 4, 2{^22})] for its sums.
+
+    A [solve_triangular] also copies an [a] whose batch axes do not merge into
+    one strided axis, into [n²] elements a matrix.
 
     A [qr] also copies [a], unless [a] is C-contiguous and the call takes one
     launch. It takes one for at most 16 columns, 1024 rows, and 48 KiB of
-    [64 + n + n² + n (n - 1) / 2 + n c] elements, [c] being [q]'s columns. Any
-    other takes [m b + 2 b max(n, c) + b² ⌈k / b⌉] elements a matrix more,
-    [b = min k 64].
+    [64 + n + n² + n (n - 1) / 2 + n c] elements. Any other takes
+    [m b + 2 b max(n, c) + b² ⌈k / b⌉] elements a matrix more. Its products may
+    take tickets, as {{!section-contraction_memory}contractions} do.
+
+    Alignment adds at most 4 KiB a call.
 
     The words of a call on large matrices grow with their extents, the spectral
     routines' included. *)
