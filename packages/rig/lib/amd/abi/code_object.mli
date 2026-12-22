@@ -185,6 +185,13 @@ val of_code : processor:string -> name:string -> entry -> string -> string
     not of whole 32-bit words, or if a number of [e] is out of range: [vectors],
     an argument's size, or a segment's, which {!of_string} bounds. *)
 
+val max_vectors : threads:int -> int
+(** [max_vectors ~threads] is the most vector registers, up to [256], that an
+    entry may use ({!type-entry}) for its workgroups to have [threads]
+    work-items ({!field-max_threads}).
+
+    Raises [Invalid_argument] if [threads] is not from [1] to [1024]. *)
+
 (**/**)
 
 (* What lays out the image, which tests check against the object. *)

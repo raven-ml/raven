@@ -766,6 +766,16 @@ let threads_for vectors =
   let waves = vectors_held / (units vectors vectors_unit * vectors_unit) in
   simds * lanes * Int.min most_waves waves
 
+let max_vectors ~threads =
+  let most_threads = simds * lanes * most_waves in
+  if threads < 1 || threads > most_threads then
+    invalid_arg
+      (Printf.sprintf
+         "Code_object.max_vectors: %d work-items, expected 1 to %d" threads
+         most_threads);
+  let waves = units threads (simds * lanes) in
+  Int.min 256 (vectors_held / waves / vectors_unit * vectors_unit)
+
 (* The scalar registers a wave addresses, all of which every wave holds (LLVM's
    AMDGPUBaseInfo.cpp, getAddressableNumSGPRs). *)
 let most_scalars = 106

@@ -871,6 +871,25 @@ let writing =
           in
           let k = require_some (Code_object.kernel (read obj) "k") in
           equal int threads k.max_threads);
+      prop "max_vectors is the most a workgroup of that many threads takes"
+        (Gen.int_range 1 1024) (fun threads ->
+          let fits vectors =
+            let obj =
+              Code_object.of_code ~processor:"gfx1201" ~name:"k"
+                { entry with vectors } code
+            in
+            (require_some (Code_object.kernel (read obj) "k")).max_threads
+            >= threads
+          in
+          let most = Code_object.max_vectors ~threads in
+          cover "every register" (most = 256);
+          cover "fewer" (most < 256);
+          let around = List.filter (( >= ) 256) [ most; most + 1 ] in
+          equal (list int) [ most ] (List.filter fits around));
+      cases "max_vectors takes 1 to 1024 threads" ~id:string_of_int
+        [ -1; 0; 1025 ] (fun threads ->
+          raises_match (Exn.invalid_arg ~sub:"expected 1 to 1024") (fun () ->
+              Code_object.max_vectors ~threads));
       cases "what no code object holds is refused"
         ~id:(fun (sub, _, _, _, _) -> sub)
         [
