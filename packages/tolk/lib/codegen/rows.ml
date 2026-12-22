@@ -74,16 +74,35 @@ let in_place ?gate taken v =
       else x)
     v
 
+(* The most nodes a thread's copies of a row's value past the first may hold. A
+   thread that holds several of the row's elements computes the value at each in
+   code of its own ({!Heuristic.row}), and a compiler's time grows with that
+   code: a Dirichlet draw's rows of 8, 16,834 nodes an element, made a source of
+   758 KB that NVRTC compiled in 5.6 s of processor time, for 0.5 s with the
+   draws stored first.
+
+   The bound lies below the break-even, measured on an RTX 5000 Ada over 4096
+   rows. A softmax over Gumbel noise in rows of 8, 7,805 copied nodes, takes 10
+   us so and 23 stored; a softmax plus three noises in rows of 16, 13,275, takes
+   16 either way; plus five, 20,415, it takes 29 so and 18 stored. NVRTC takes
+   up to 1 s of processor time for a kernel at the bound, and as much for the
+   three kernels that store its value. The softmaxes and norms of the suites and
+   benches hold 2,865 at most, and the least of the Dirichlet draws 31,773. *)
+let copies_max = 8192
+
 (* Whether [kernel], a stage or a store, is a row kernel whose layout fits with
-   the stages [taken] computed in it. *)
+   the stages [taken] computed in it, within {!copies_max}. *)
 let is_row cores taken kernel =
   let over, value =
     if op kernel = Op.Stage then (List.tl (src kernel), nth kernel 0)
     else (List.tl (src (nth kernel 0)), nth kernel 1)
   in
-  Option.is_some
-    (Heuristic.row cores over
-       (simplified (in_place ~gate:(inside value) taken value)))
+  let value = simplified (in_place ~gate:(inside value) taken value) in
+  match Heuristic.row cores over value with
+  | None -> false
+  | Some { n; threads; _ } ->
+      let nodes = toposort ~calls:Skip ~gate:(inside value) value in
+      ((n / threads) - 1) * Fusion.weight nodes <= copies_max
 
 (* The stages one round inlines. *)
 let round ~cores tsink =

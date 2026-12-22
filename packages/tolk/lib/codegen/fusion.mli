@@ -59,6 +59,10 @@ val fuse :
     would read [n] storages or more stores its computed sources first, over
     ranges taken from [fresh]. *)
 
+val weight : Ops.t list -> int
+(** [weight nodes] is the work of [nodes], each counted as above, positions
+    included. *)
+
 val is_free : Ops.t -> bool
 (** [is_free x] is whether the value [x] costs nothing to compute where it is
     read: arithmetic on constants and positions, on no device, that runs no

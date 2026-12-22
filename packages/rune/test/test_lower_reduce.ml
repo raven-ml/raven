@@ -3261,6 +3261,17 @@ let rows_on_sm_89 =
         (fun c ->
           Rune_support.Compiled.here ();
           equal int ~msg:"kernels" 1 (row_kernels c));
+      (* A relaxed draw of categories: its reductions and its output each
+         compute the noise, about as long as a value a row's thread may copy. *)
+      test "a softmax over Gumbel noise in rows of 8 is one kernel" (fun () ->
+          Rune_support.Compiled.here ();
+          let x = Nx.zeros Nx.float32 [| 4; 8 |] and key = Nx.Rng.key 1 in
+          let relaxed () =
+            let g = Nx.Rng.gumbel ~key Nx.float32 [| 4; 8 |] in
+            Nx.softmax ~axes:[ 1 ] (Nx.add x g)
+          in
+          equal int ~msg:"kernels" 1
+            (List.length (Lowered.sources ~target:sm_89 relaxed)));
       Windtrap.cases ~id
         "a row that does not fit or does not run along memory keeps its kernels"
         refused (fun c ->

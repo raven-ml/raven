@@ -548,6 +548,23 @@ let cuda_binomial () =
               Nx.Ptree.(pair tensor tensor @-> returns tensor)
               draw (k, p)))
 
+(* Dirichlet draws of 4096 rows of 8 float32 concentrations on CUDA's first
+   GPU: a gamma sampler of some 90 KB of source, which a kernel that reduces
+   its rows would hold 8 times over. *)
+let cuda_dirichlet () =
+  match Rig_gpus.open_ "CUDA" with
+  | Error e -> failwith e
+  | Ok gpu ->
+      let module D = (val Nx.devices [ gpu ] : Nx.Devices) in
+      let a = Nx.place D.on (Nx.full Nx.float32 [| 4096; 8 |] 2.) in
+      ignore
+        (Sys.opaque_identity
+           (Rune.jit
+              Nx.Ptree.(Nx.Rng.ptree @-> tensor @-> returns tensor)
+              (fun key a -> Nx.Rng.dirichlet ~key a)
+              (Nx.Rng.place D.on (Nx.Rng.key 3))
+              a))
+
 (* A gradient step of a two-layer perceptron of 64 rows of 256 float32
    values, normalized between its layers, under a softmax cross-entropy, on
    AMD's first GPU: its forward and backward passes are some 15 kernels, each
@@ -688,6 +705,7 @@ let cases =
     ("devices/dirichlet-f16-2", `Cold, dirichlet_cut);
     ("cuda/sin-nested-8", `Both, cuda_sines);
     ("cuda/binomial-f32", `Cold, cuda_binomial);
+    ("cuda/dirichlet-f32-4Kx8", `Cold, cuda_dirichlet);
     ("amd/mlp-step", `Cold, amd_step);
     (* The same kernels in every process, whose pipelines Metal's cache holds
        after the first: timed warm only. *)

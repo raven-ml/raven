@@ -4052,6 +4052,27 @@ let row_stages =
           equal (list int) [] (made ~cores:at_once (normed Ops.exp2)));
       test "writes what its tensor graph writes" (fun () ->
           writes ~cores:at_once (normed decode));
+      (* As a Dirichlet draw: [v] of [n] nodes reads its row's least, and the
+         output reads [v] and [v]'s row's sum. A row of 4 runs on one thread,
+         which computes a value it inlines at each of the 4 elements in code of
+         its own, twice an element where the sum and the output share a
+         kernel. Past the bound there, [v] is stored; past it in [v]'s own
+         kernel, so is the least. *)
+      Windtrap.cases
+        "a long value that reads a row's reduction is stored, and a shorter \
+         one computed in the row's kernel"
+        ~id:(fun (n, _) -> Printf.sprintf "%d nodes" n)
+        [ (1356, []); (1358, [ 64 ]); (4000, [ 16; 64 ]) ]
+        (fun (n, stored) ->
+          let x = input ~shape:[ 16; 4 ] 1 in
+          let along op v =
+            Shape.expand
+              (Shape.reshape (Shape.rop v op [ 1 ]) (ints [ 16; 1 ]))
+              (ints [ 16; 4 ])
+          in
+          let v = chain_of n Ops.O.(x + along Op.Max x) in
+          equal (list int) stored
+            (made ~cores:at_once (stores Ops.O.(v * along Op.Add v))));
       (* An output of 16 rows of 16 whose first 4 rows are [normed decode]'s and
          whose next 4 are exponentials of another input, two kernels storing
          disjoint pieces of one storage: the row's kernel alone is marked. *)

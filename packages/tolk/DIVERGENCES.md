@@ -11061,7 +11061,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Differs:** a stage on a device whose kernels run their points at once,
   that holds a reduction and is used only by reads, is computed where it
   is read when each kernel reading it, with it computed in place, is a row
-  kernel whose layout fits (`Heuristic.row`): its reductions each close
+  kernel whose layout fits (`Heuristic.row`) and whose threads' copies of
+  its value past the first, one for each element of the row a thread
+  takes, hold at most 8192 nodes (`Rows.copies_max`, weighed as D163
+  weighs them): its reductions each close
   one range of one extent `n`, at most one other range of the kernel of
   extent `n` (or a flat range of rows and their elements, read by the
   reductions as `r / n`) is its output along the row, no reduction is
@@ -11107,7 +11110,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   of 512 and gpt-oss-20b's decode and prefill at 512 are within their
   noise. The fused kernels do the unfused kernels' work twice at most
   besides the combine of `t` partials, where tinygrad's target is
-  quadratic in the row.
+  quadratic in the row. The copies are bounded since a thread computes
+  each element it takes in code of its own: `Nx.Rng.dirichlet` over rows
+  of 8, whose draw reads its row's least concentration, made one kernel of
+  8 copies of 16,834 nodes, 758 KB of source that NVRTC compiled in 5.6 s
+  of processor time, and stores its draws from one of 93 KB, 0.5 s. The
+  bound lies below the break-even, measured on that GPU over 4096 rows: a
+  softmax over Gumbel noise in rows of 8, 7,805 copied nodes, takes 10 us so
+  and 23 stored; a softmax plus three noises in rows of 16, 13,275, takes 16
+  either way; plus five, 20,415, it takes 29 so and 18 stored. NVRTC takes up
+  to 1 s of processor time for a kernel at the bound, and as much for the
+  three kernels that store its value. The copies of the softmaxes and norms
+  of the suites and benches hold 2,865 nodes at most, and those of the least
+  Dirichlet draw 31,773.
 - **Pinned by:** rune's `Lower_reduce › rows › *` (fused programs one
   kernel, refusals the kernels of `ROWS=0`, and the cost law) and
   `Rune.jit on a GPU › rows › *`; `Tolk.Simplify › pm_split_ranges ›
@@ -11115,8 +11130,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   as its quotient by 8 *`; `Tolk.Heuristic › rows › *` (the layout's
   threads and lanes, its refusals, a marked kernel laid out and one that
   does not fit raising); `Tolk.Rangeify › get_kernel_graph › rows › *`
-  (where a decoded expansion meets a row, and a row's sum read across the
-  rows); the Postrange case
+  (where a decoded expansion meets a row, a row's sum read across the
+  rows, and a long value that reads a row's reduction); the Postrange case
   `single_kernel_softmax_group` and the Codegen `two_grouped_stores_local`
   goldens; rune's bench rows `Cuda/jit-rms-norm-*`, `Cuda/jit-softmax-*`
   and `Cuda/jit-layer-norm-4x2880` time it.

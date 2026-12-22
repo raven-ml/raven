@@ -19,6 +19,8 @@ val inline :
     whose value runs a reduction and which only kernels read, each as its value,
     is computed in each kernel that reads it where each such kernel, with the
     stage's value in place, is a row kernel whose layout fits
-    ({!Heuristic.row}). One of no range is computed in one kernel at most. The
-    step repeats while a stage is inlined, a stage reading one inlined in the
-    same round waiting for the next. *)
+    ({!Heuristic.row}) and holds at most 8192 nodes in the copies of its value
+    past the first, one for each element of the row a thread takes, each node
+    weighed as {!Fusion.weight} does. One of no range is computed in one kernel
+    at most. The step repeats while a stage is inlined, a stage reading one
+    inlined in the same round waiting for the next. *)

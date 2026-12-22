@@ -236,6 +236,10 @@ covers files.
 
 ### Tolk (new)
 
+- On CUDA, the first call of a compiled `Nx.Rng.dirichlet` over rows of up to 16
+  elements takes about 3 s where it took 24 to 51, and a later one 42 µs over
+  `[| 4096; 16 |]` against 138: its draws are stored before their rows are
+  reduced, where one kernel held a copy of the draw for each element.
 - A compiled `Nx.cumsum`, `cumprod`, `cummax` or `cummin` along more than 16
   elements computes those past the last multiple of 16 once, where it reduced
   them again at each result: 100 rows of 3103 float64 sums take 0.36 ms on one
