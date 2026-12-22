@@ -396,7 +396,14 @@ let flags ~version arch =
    22's and 23's CRC recogniser walks every path through the operands of the
    loop's running selection: the 32 maxima of rune's 32 x 32 eigh, each reading
    the last twice, are 2^31 paths, which LLVM 23 did not walk in 300 s; without
-   the pass the kernel compiles in 0.01 s. Every Clang compiles without it. *)
+   the pass the kernel compiles in 0.01 s. Every Clang compiles without it.
+
+   On x86_64, LLVM's cmov conversion makes branches of the selections its model
+   finds profitable, taking at most a quarter to be mispredicted. A search among
+   random keys mispredicts half: 65 536 float64 keys sought among 100 take 1574
+   us with the pass and 224 without, on one core of a Core Ultra 5 235. A
+   running maximum, which a branch predicts, takes up to 2.26 times as long
+   without it. Every Clang compiles x86_64 without it. *)
 let compile_args selected ~release =
   let slp =
     match (release, fst selected) with
@@ -407,6 +414,11 @@ let compile_args selected ~release =
   let ldn =
     match selected with
     | "arm64", _ -> [ "-mllvm"; "-disable-interleaved-load-combine" ]
+    | _ -> []
+  in
+  let branches =
+    match selected with
+    | "x86_64", _ -> [ "-mllvm"; "-x86-cmov-converter=false" ]
     | _ -> []
   in
   let idioms = [ "-mllvm"; "-disable-loop-idiom-all" ] in
@@ -423,7 +435,7 @@ let compile_args selected ~release =
     "-fno-ident";
     "-ffile-compilation-dir=.";
   ]
-  @ fixed ~release selected @ slp @ ldn @ idioms @ [ "-"; "-o"; "-" ]
+  @ fixed ~release selected @ slp @ ldn @ branches @ idioms @ [ "-"; "-o"; "-" ]
 
 (* What Clang's preprocessor gives under [flags]: the version its driver states
    ([-v]), which names its release as its statement does, Apple's among them,

@@ -1295,6 +1295,13 @@ let jit_rows () =
     warm "tanh-float32-64K"
       (fun () -> Rune.jit' Nx.tanh)
       (fun f -> synced (f angles));
+    (* The counts of 1024 keys below each angle, in no order: the data decides
+       each round of a search, so a branch there is mispredicted. *)
+    warm "searchsorted-float32-64K-in-1K"
+      (fun () ->
+        let keys = host (Nx.linspace f32 (-30.) 30. 1024) in
+        Rune.jit' (Nx.searchsorted ~side:`Left keys))
+      (fun f -> synced (f angles));
     (* 2^20 int64s below 2^62 cast to float32: the host converts each through
        a double rounded to odd, so that it rounds once. *)
     warm "cast-int64-float32-1M"

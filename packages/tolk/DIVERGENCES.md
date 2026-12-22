@@ -4690,7 +4690,7 @@ its float bound`, hold.
   rounds; rune's `rune jit › Numerics › a selection of a minimum against its
   constant is exact`, at `float16` and `bfloat16` too.
 
-## D167. Clang's arguments: LLVM 18, 19 or 20 and Apple's Clang 17 for x86_64 without its straight-line vectorizer, a long source without its loop vectorizer, arm64 without the interleaved load combine, every kernel without loop idiom recognition
+## D167. Clang's arguments: LLVM 18, 19 or 20 and Apple's Clang 17 for x86_64 without its straight-line vectorizer, a long source without its loop vectorizer, arm64 without the interleaved load combine, x86_64 without cmov conversion, every kernel without loop idiom recognition
 
 - **tinygrad:** `runtime/support/compiler_cpu.py` `ClangCompiler.compile`
   (Clang's arguments at `-O2`, which runs LLVM's SLP and loop vectorizers).
@@ -4698,7 +4698,8 @@ its float bound`, hold.
   statement names, LLVM's or Apple's), `Compiler_cpu.long_source`,
   `Compiler_cpu.compile_args`, which adds `-fno-slp-vectorize` when it is LLVM
   18, 19 or 20, or Apple's 17 for x86_64, `-mllvm
-  -disable-interleaved-load-combine` for arm64 and `-mllvm
+  -disable-interleaved-load-combine` for arm64, `-mllvm
+  -x86-cmov-converter=false` for x86_64 and `-mllvm
   -disable-loop-idiom-all` for every Clang,
   `Compiler_cpu.without_loop_vectorizer`, and `Compiler_cpu.clang` (its `table`,
   which names both commands and the length); `Compiler_amd.hip`, whose
@@ -4709,10 +4710,11 @@ its float bound`, hold.
   and so does Apple's Clang 17 for x86_64. Every Clang compiles a source of more
   than 400 000 bytes without the loop vectorizer: its compiler proper runs
   without `-vectorize-loops`, as the driver runs it under `-fno-vectorize`.
-  Every Clang compiles for arm64 without LLVM's interleaved load combine. Every
-  Clang compiles without LLVM's loop idiom recognition (`-mllvm
-  -disable-loop-idiom-all`, which every LLVM release from 12 defines), and so
-  does comgr's compile for AMD GPUs. Otherwise every Clang, Apple's
+  Every Clang compiles for arm64 without LLVM's interleaved load combine, and
+  for x86_64 without its cmov conversion (`-mllvm -x86-cmov-converter=false`,
+  which every LLVM release from 5 defines). Every Clang compiles without
+  LLVM's loop idiom recognition (`-mllvm -disable-loop-idiom-all`, which every
+  LLVM release from 12 defines), and so does comgr's compile for AMD GPUs. Otherwise every Clang, Apple's
   included, compiles with the arguments tinygrad passes. The table of objects
   names the command for either length, and the length (D113).
 - **Reason:**
@@ -4772,6 +4774,19 @@ its float bound`, hold.
     AArch64 `InterleavedLoadCombinePass`, and 8 s without it. Of the 1241
     distinct kernels the rest of that suite compiles for `apple-m1`, the objects
     are the same byte for byte without the pass.
+  - (d), cmov conversion: the pass makes branches of the selections of a loop
+    where its model finds that they pay, taking at most a quarter of them to be
+    mispredicted. The data decides each round of a compiled `Nx.searchsorted`,
+    and random keys mispredict half. On mochi, under Clang 19.1.7 on one core,
+    65 536 float64 keys sought among 100 take 1574 us with the pass and 224
+    without; other searches gain 3 to 7 times. The option changes 181 of 6113
+    kernels of raven's benches. Over them, on random floats, the time without
+    the pass is 1.06 of the time with it in the mean, above 1.05 for 76, and at
+    worst 2.26 (0.61 to 1.38 us); on sorted floats 1.09, at worst 1.73. The
+    kernels that lose are running maxima, which a branch predicts. In all they
+    lose 129 us and the others gain 1317, nearly all of it in three kernels.
+    `__builtin_unpredictable` on a search's selections, which would keep the
+    pass elsewhere, leaves 52 of its 84 jumps.
   - (b), loop idiom recognition: rune's `Nx.eigh` under `Rune.jit` of a float64
     matrix of 24 rows took 8.5 s to compile under Clang 23, and of 32 rows
     (SOFO's subspace solve) did not finish in minutes, against 0.3 s under Clang
@@ -4825,7 +4840,10 @@ its float bound`, hold.
   arguments a stand-in Clang's compiler proper receives: the objects are the
   same without the pass, so only its time shows it, and Clang 19 for apple-m1
   took 293 s on the contraction's kernel of 1024 lanes with the pass and 8 s
-  without it; rune's `Lower_reduce` test above, on macOS CI. Loop idiom
+  without it; rune's `Lower_reduce` test above, on macOS CI. Cmov
+  conversion: `Tolk.Compiler_cpu › cmov conversion › a search's selections by
+  loaded keys stay selections`; rune's bench row
+  `Jit/searchsorted-float32-64K-in-1K` (to record on fudge). Loop idiom
   recognition: `Tolk.Compiler_cpu › loop idiom recognition › the compiler
   proper receives -mllvm -disable-loop-idiom-all for` (`x86_64`, `arm64` and
   `riscv64` rows); `› a loop that exits on its data stays a loop for` (the

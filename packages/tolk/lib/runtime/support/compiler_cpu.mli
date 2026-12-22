@@ -64,22 +64,26 @@ val clang : string -> Renderer.Compiler.t
     a loop by the library call or table it computes, is off, since the source
     makes no such call and under LLVM 22 and 23 its time grows exponentially
     with a chain of selections that each read the last twice; the compiler
-    proper receives [-mllvm -disable-loop-idiom-all]. Under a Clang of LLVM 18,
-    19 or 20, and under Apple's Clang 17 for [x86_64], the straight-line
-    vectorizer, which packs independent scalar operations into vectors, is off,
-    since it writes invalid code or wrong values for some packed integer lanes.
-    Under a Clang before LLVM 23, under Apple's and under one of unknown
-    release, AVX-512 is off for [x86_64] ({!flags}). Where Clang keeps it on all
-    the same for [native], as LLVM 21 does on a processor that states AVX10.1,
-    [native] is the processor Clang resolves it to, by name, without AVX-512 and
-    without the features the host has beyond that processor's; where it keeps it
-    on for an AVX10.1 that [arch] names, a compile raises
-    {!Renderer.Compiler.Compile_error} saying so. On x86_64 Windows the stack is
-    not probed, since rig commits a thread's stack before it runs linked code,
-    and nothing is kept below the stack pointer, which Windows may write. A
-    source of more than 400 000 bytes compiles without the loop vectorizer,
-    which packs a loop's iterations into vectors, so that a long source compiles
-    in a fraction of the time.
+    proper receives [-mllvm -disable-loop-idiom-all]. On [x86_64] LLVM's cmov
+    conversion, which makes branches of the selections its model finds
+    profitable, taking at most a quarter of them to be mispredicted, is off,
+    since a search among random keys mispredicts half; the compiler proper
+    receives [-mllvm -x86-cmov-converter=false], an option of every LLVM release
+    from 5. Under a Clang of LLVM 18, 19 or 20, and under Apple's Clang 17 for
+    [x86_64], the straight-line vectorizer, which packs independent scalar
+    operations into vectors, is off, since it writes invalid code or wrong
+    values for some packed integer lanes. Under a Clang before LLVM 23, under
+    Apple's and under one of unknown release, AVX-512 is off for [x86_64]
+    ({!flags}). Where Clang keeps it on all the same for [native], as LLVM 21
+    does on a processor that states AVX10.1, [native] is the processor Clang
+    resolves it to, by name, without AVX-512 and without the features the host
+    has beyond that processor's; where it keeps it on for an AVX10.1 that [arch]
+    names, a compile raises {!Renderer.Compiler.Compile_error} saying so. On
+    x86_64 Windows the stack is not probed, since rig commits a thread's stack
+    before it runs linked code, and nothing is kept below the stack pointer,
+    which Windows may write. A source of more than 400 000 bytes compiles
+    without the loop vectorizer, which packs a loop's iterations into vectors,
+    so that a long source compiles in a fraction of the time.
 
     Clang's compiler proper runs as Clang states it runs for these options
     ([clang -###]), its [-cc1] command, with LLVM's IR verifier on, which a

@@ -45,6 +45,21 @@ let bit_count =
 }
 |}
 
+(* A binary search down a tree of keys: each step's comparison waits for the key
+   that the step before chose. *)
+let search =
+  {|void search(unsigned char* restrict args) {
+  unsigned long keys = *((unsigned long*)args + 1);
+  double x = *((double*)args + 2);
+  long p = 0;
+  for (int i = 0; i < 64; i++) {
+    double k = *((double*)keys + p);
+    p = (k < x) ? p * 2 + 2 : p * 2 + 1;
+  }
+  *((long*)args) = p;
+}
+|}
+
 (* A function that needs more registers than a processor has, so that the
    register allocator reaches for every register it may use. *)
 let pressure =
@@ -1120,6 +1135,18 @@ let loop_idioms =
           is_relocatable_elf64 ~machine:(elf_machine machine) lib);
     ]
 
+(* Cmov conversion *)
+
+let cmov_conversion =
+  group "cmov conversion"
+    [
+      (* With the pass, Clang jumps by the comparison. *)
+      test "a search's selections by loaded keys stay selections" (fun () ->
+          let text = disassembly "x86_64,x86-64-v3" search in
+          equal ~msg:text (list string) []
+            (named [ "ja"; "jae"; "jb"; "jbe" ] text));
+    ]
+
 (* The straight-line vectorizer *)
 
 let straight_line =
@@ -1861,6 +1888,7 @@ let () =
          half_muladds;
          half_bits_agree;
          loop_idioms;
+         cmov_conversion;
          straight_line;
          avx512;
          native_avx10;
