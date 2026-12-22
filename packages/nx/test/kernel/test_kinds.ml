@@ -2061,4 +2061,4 @@ let () =
        @ List.map narrow
            (Support.declare Support.cpu
            :: List.filter_map Fun.id
-                [ Support.declared_cuda; Support.declared_amd ]))
+                [ Cuda_kernels.declared; Amd_kernels.declared ]))

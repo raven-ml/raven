@@ -12,10 +12,7 @@ let strf = Printf.sprintf
 
 (* The GPU *)
 
-let device () =
-  match Nx_kernels_support.amd () with
-  | Some b -> b.device
-  | None -> Windtrap.skip ~reason:"no AMD GPU nx.amd computes on" ()
+let device () = (Amd_kernels.gpu ()).device
 
 let harness =
   lazy

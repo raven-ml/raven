@@ -20,11 +20,6 @@ open Elements
 module Support = Nx_kernels_support
 module Plan = Nx_amd.Plan
 
-let amd () =
-  match Support.amd () with
-  | Some b -> b
-  | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-
 (* The longest slice sorted in LDS: 4096 elements, 2048 of complex128. *)
 let cap (D.Any dt) = if D.bits dt = 128 then 2048 else 4096
 
@@ -307,7 +302,7 @@ let sort_on (b : Support.backend) c =
   | r -> failf "%s answered %a" b.name Nx_array_support.pp_answer r
 
 let law_sort c =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let d = dtype_of c.x and s = shape_of c.x in
   let n = s.(c.axis) in
   let keep = Option.value c.k ~default:n in
@@ -409,7 +404,7 @@ let unique_on (b : Support.backend) c =
   | r -> failf "%s answered %a" b.name Nx_array_support.pp_answer r
 
 let law_unique c =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let s = shape_of c.keys in
   cover "no row" (s.(0) = 0);
   cover "no column" (s.(1) = 0 && s.(0) > 0);
@@ -436,7 +431,7 @@ let law_unique c =
    bound counts in the driver's units ({!Rig.allocation}); its tickets, a
    ticket a slice and one, the device keeps. *)
 let test_sort_workspace (type v s) (dt : (v, s) D.t) n () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let module K = (val b.kernels) in
   let x = A.create b.device dt [| n |] in
   let values = A.create b.device dt [| n |] in
@@ -448,7 +443,7 @@ let test_sort_workspace (type v s) (dt : (v, s) D.t) n () =
       Rig.Buffer.wait (A.buffer values) Read_write)
 
 let test_unique_workspace () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let module K = (val b.kernels) in
   let n = 1 lsl 20 and w = 3 and d = b.device in
   let index s = A.create d D.Int64 s in

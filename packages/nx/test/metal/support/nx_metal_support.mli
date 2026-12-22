@@ -9,9 +9,8 @@
 (** {1:gpu The GPU} *)
 
 val backend : unit -> Nx_kernels_support.backend
-(** [backend ()] is {!Nx_kernels_support.metal}[ ()]: nx.metal on the machine's
-    Metal GPU 0, opened at the first call. It skips the test where there is
-    none. *)
+(** [backend ()] is {!Metal_kernels.gpu}[ ()]: nx.metal on the machine's Metal
+    GPU 0, opened at the first call. It skips the test where there is none. *)
 
 val device : unit -> Rig.t
 (** [device ()] is the device of {!backend}[ ()]. *)

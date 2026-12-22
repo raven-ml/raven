@@ -18,11 +18,6 @@ module D = Nx_array.Dtype
 module L = Nx_array.Layout
 module Support = Nx_kernels_support
 
-let cuda () =
-  match Support.gpus () with
-  | b :: _ -> b
-  | [] -> skip ~reason:"CUDA opens no GPU" ()
-
 let terms = 4096
 
 (* A part's specials as bits: zeros, a half, ones, two, infinities and
@@ -133,7 +128,7 @@ let law row =
   let zs = complex_parts x and ws = complex_parts y in
   cover "a complex pow whose w log z is -inf + i (inf - inf)"
     (Array.exists2 vanishing zs ws);
-  let b = cuda () in
+  let b = Cuda_kernels.gpu () in
   Kernels_cases.law_map1 b (Kernels_cases.Case x);
   Kernels_cases.law_map2 b p
 

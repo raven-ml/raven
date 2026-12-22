@@ -2027,7 +2027,7 @@ let metal_laws (d : Support.declared) =
 let () =
   let declared = List.filter_map Fun.id in
   let nv =
-    match (Support.declared_cuda, Support.declared_nv) with
+    match (Cuda_kernels.declared, Cuda_kernels.declared_nv) with
     | Some first, Some nv -> [ nv_laws first nv ]
     | _ -> []
   in
@@ -2038,11 +2038,11 @@ let () =
           Support.cpus
        @ List.map
            (laws ~examples:gpu_examples)
-           (declared [ Support.declared_cuda ])
+           (declared [ Cuda_kernels.declared ])
        @ List.map
            (laws ~paths:amd_paths ~examples:(gpu_examples @ amd_examples))
-           (declared [ Support.declared_amd ])
-       @ List.map cuda (declared [ Support.declared_cuda ])
-       @ List.map amd (declared [ Support.declared_amd ])
+           (declared [ Amd_kernels.declared ])
+       @ List.map cuda (declared [ Cuda_kernels.declared ])
+       @ List.map amd (declared [ Amd_kernels.declared ])
        @ nv
-       @ List.map metal_laws (declared [ Support.declared_metal ])))
+       @ List.map metal_laws (declared [ Metal_kernels.declared ])))

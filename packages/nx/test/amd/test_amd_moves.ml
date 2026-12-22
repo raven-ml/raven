@@ -17,11 +17,6 @@ open Elements
 open Move_cases
 module Support = Nx_kernels_support
 
-let amd () =
-  match Support.amd () with
-  | Some b -> b
-  | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-
 (* Cases *)
 
 (* How idx draws a slice's positions along the axis: uniformly, int64's
@@ -424,7 +419,7 @@ let draw_positions c rs ~slices =
 (* The law *)
 
 let law c =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let module K = (val b.kernels) in
   cover "an axis of one tile" (c.m > 0 && c.m <= 256);
   cover "row tiles" c.rows;
@@ -785,7 +780,7 @@ let row_move (b : Support.backend) c =
   (es, zeros, runs)
 
 let row_law c =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let es = el_bytes c.rdt in
   let alike =
     (c.src_at + (c.col * es) - c.dst_at) mod 16 = 0
@@ -873,7 +868,7 @@ let set_scatter (b : Support.backend) c =
 (* nx_amd.mli: a Set keeps each target's last update in C order, its bits as
    nx.cpu's, an element of 1, 2 or 4 bytes packed with its position. *)
 let set_law c =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   cover "an element of 1, 2 or 4 bytes" (packed c.sdt);
   cover "an element of 8 bytes or more, or complex"
     ((not (packed c.sdt)) && el_bytes c.sdt >= 4);
@@ -891,7 +886,7 @@ let set_law c =
    driver's units ({!Rig.allocation}). [setup b] makes the call's arrays once,
    outside the count, and gives the call. *)
 let held ~workspace ?(tickets = 0) setup =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let call = setup b in
   let bound =
     Rig.allocation b.device workspace + Rig.allocation b.device tickets
@@ -994,7 +989,7 @@ let test_ranges_held () =
    2^32 elements among them, past the divisors of 32 bits: int4 ones from a
    broadcast one, 2 GiB, read back at both ends. *)
 let test_fold_long () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let module K = (val b.kernels) in
   let n = 1 lsl 32 in
   let dst = A.create b.device D.Int4 [| n |] in
@@ -1023,7 +1018,7 @@ let test_fold_long () =
    assembles [n] one-element pieces covering a rank-1 dst, a copy launch each
    16, so that assemblies of more pieces take more bytes. *)
 let test_assemble_kept () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let module K = (val b.kernels) in
   let pieces n =
     let dst = A.create b.device D.Int32 [| n |] in
@@ -1080,7 +1075,7 @@ let () =
              prop ~examples
                "a float Add is x + S, S the position tree's sum of the updates"
                cases law;
-             misaligned amd;
+             misaligned Amd_kernels.gpu;
              test "assemblies are kept, the least recently used dropped"
                test_assemble_kept;
              test "a fold over an axis of 2^32 elements computes"

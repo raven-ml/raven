@@ -83,9 +83,9 @@ let on_gpu () =
 
 (* A GPU that compiles a program may have no eager kernels. *)
 let with_kernels d =
-  Option.map
-    (fun kernels -> Nx.devices ~kernels [ d ])
-    (Nx_kernels_support.for_gpu d)
+  [ (module Nx_cuda : Nx_kernel.S); (module Nx_amd); (module Nx_metal) ]
+  |> List.find_opt (fun (module K : Nx_kernel.S) -> K.computes_on d)
+  |> Option.map (fun kernels -> Nx.devices ~kernels [ d ])
 
 (* Whether the kernels of [d] have float64, which Metal's lack. *)
 let has_float64 d =

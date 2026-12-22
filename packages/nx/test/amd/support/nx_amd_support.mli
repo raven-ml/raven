@@ -10,9 +10,8 @@
 (** {1:gpu The GPU} *)
 
 val device : unit -> Rig.t
-(** [device ()] is the device of {!Nx_kernels_support.amd}[ ()]: the machine's
-    AMD GPU 0, on which nx.amd computes. It skips the test where there is none.
-*)
+(** [device ()] is the device of {!Amd_kernels.gpu}[ ()]: the machine's AMD GPU
+    0, on which nx.amd computes. It skips the test where there is none. *)
 
 type gpu
 (** The type for {!device}[ ()] with the host memory it maps for holds and

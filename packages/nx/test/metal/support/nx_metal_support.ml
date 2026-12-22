@@ -5,10 +5,7 @@
 
 module Sub = Rig.Submission
 
-let backend () =
-  match Nx_kernels_support.metal () with
-  | Some b -> b
-  | None -> Windtrap.skip ~reason:"no Metal GPU nx.metal computes on" ()
+let backend = Metal_kernels.gpu
 
 let device () = (backend ()).device
 

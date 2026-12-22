@@ -262,11 +262,7 @@ let test_fresh () =
    and leaves the kept ones as they were; the same call, kept, finds the
    submission its first call kept, whatever the device kept before. *)
 let test_unkept () =
-  let b =
-    match Support.amd () with
-    | Some b -> b
-    | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-  in
+  let b = Amd_kernels.gpu () in
   let st = Random.State.make [| 7 |] in
   let x = drawn st D.Int64 [| 1000 |] in
   let call () = check_sums st ~sums:7 ~at:0 64 x (expected 64 x) in
@@ -931,11 +927,7 @@ let test_constant_length () =
    its own, then raises on its constant's length, so calls in a loop hold
    at most one workspace, into which the copy would have written. *)
 let test_raise_frees () =
-  let b =
-    match Support.amd () with
-    | Some b -> b
-    | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-  in
+  let b = Amd_kernels.gpu () in
   let table, _ = constant_table 5 in
   let fresh = 1024 * 1024 and n = 2 in
   let call () =
@@ -977,11 +969,7 @@ let test_constant_count () =
    loop hold one call's: its constant, a buffer of [4 constant_n] bytes,
    counted in the driver's units ({!Rig.allocation}). *)
 let test_constant_own () =
-  let b =
-    match Support.amd () with
-    | Some b -> b
-    | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-  in
+  let b = Amd_kernels.gpu () in
   let table, want = constant_table 2 in
   let made = ref 0 in
   let key = "test own" in
@@ -1827,11 +1815,6 @@ let law_around c =
 
 (* Loops against nx.cpu *)
 
-let amd_backend () =
-  match Support.amd () with
-  | Some b -> b
-  | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-
 (* A reduction or a scan [r] of [x] along [axis], [label] naming the path
    of nx.amd's it reaches. *)
 (* A case of [r] along [axis], and the kernel it takes, with tickets
@@ -2060,7 +2043,7 @@ let check_path c (launches : Plan.traced list) =
     c.parts
 
 let law_looped c =
-  let b = amd_backend () in
+  let b = Amd_kernels.gpu () in
   cover c.label true;
   let want = Support.cpu.around (fun () -> run_looped Support.cpu c) in
   let got, launches = Plan.traced (fun () -> run_looped b c) in
@@ -2077,7 +2060,7 @@ let law_looped c =
 let bounded_grids = [ 1; 7 ]
 
 let law_grid_free c =
-  let b = amd_backend () in
+  let b = Amd_kernels.gpu () in
   cover c.label true;
   let want = run_looped b c in
   List.iter
@@ -2134,7 +2117,7 @@ let reversed n (b : Support.backend) =
   Kernels_cases.bits_of (Support.host dst)
 
 let law_grids ((op, n) as c) =
-  let b = amd_backend () in
+  let b = Amd_kernels.gpu () in
   let kernel, a_group = striding_kernel op in
   let needed = (n + a_group - 1) / a_group in
   cover (Format.asprintf "%a" pp_grid c) true;
@@ -2312,7 +2295,7 @@ let plain_scan_examples =
   ]
 
 let law_plain_scan c =
-  let b = amd_backend () in
+  let b = Amd_kernels.gpu () in
   let chunks = (c.terms + chunk - 1) / chunk in
   let units = c.slices * chunks in
   let (D.Any dt) = c.dt in
@@ -2366,7 +2349,7 @@ let law_plain_scan c =
    each counted in the driver's units ({!Rig.allocation}). *)
 let held label c ~workspace ~tickets =
   test label (fun () ->
-      let b = amd_backend () in
+      let b = Amd_kernels.gpu () in
       let call, dsts = prepared b c in
       let bound =
         Rig.allocation b.device workspace + Rig.allocation b.device tickets
@@ -2439,11 +2422,7 @@ let pp_kind_case ppf (Kernels_cases.Pair (x, _)) =
   Format.pp_print_string ppf (D.name (A.dtype x))
 
 let law_kinds (Kernels_cases.Pair (x, _) as p) =
-  let b =
-    match Support.amd () with
-    | Some b -> b
-    | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-  in
+  let b = Amd_kernels.gpu () in
   Kernels_cases.law_map1 b (Kernels_cases.Case x);
   Kernels_cases.law_map2 b p
 
@@ -2991,11 +2970,6 @@ let test_call_time () =
 
 (* Transforms *)
 
-let amd () =
-  match Support.amd () with
-  | Some b -> b
-  | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-
 (* The bytes of device memory nx_amd.mli states a device keeps for later
    transforms: 64 MiB of constants, beside 64 MiB of workspace and 4 MiB
    of tickets. *)
@@ -3013,7 +2987,7 @@ let[@inline never] transform_line (b : Support.backend) n =
   Rig.Buffer.wait (A.buffer y) Read_write
 
 let test_kept_tables () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   (* The first call loads the library's code on the device. *)
   transform_line b 64;
   let before = Support.settled b.device in
@@ -3025,7 +2999,7 @@ let test_kept_tables () =
    within 64 MiB. A transform runs along one axis at a time, so one along
    10 axes takes more than 8. *)
 let test_transform_kept () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let shape = Iarray.init 10 (fun _ -> 2) in
   let x = A.create b.device D.Complex64 shape in
   let y = A.create b.device D.Complex64 shape in
@@ -3047,7 +3021,7 @@ let test_transform_kept () =
    constant, another of at most [9n] points and 3 KiB, which a device keeps
    only within 64 MiB, each in the driver's units ({!Rig.allocation}). *)
 let test_transform_workspace () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let lines = 4 and n = 1048583 in
   let x = A.create b.device D.Complex64 [| lines; n |] in
   let y = A.create b.device D.Complex64 [| lines; n |] in
@@ -3068,7 +3042,7 @@ let test_transform_workspace () =
    in the driver's units ({!Rig.allocation}); calls after the first hold
    no more, and the device keeps none of the constants. *)
 let test_own_table () =
-  let b = amd () in
+  let b = Amd_kernels.gpu () in
   let n = 1013 in
   let m = 4 * n in
   let x = A.create b.device D.Complex128 [| n |] in

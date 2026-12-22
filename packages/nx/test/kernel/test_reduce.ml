@@ -3136,11 +3136,11 @@ let amd_laws (amd : Support.declared) =
 
 let () =
   let nv =
-    match (Support.declared_cuda, Support.declared_nv) with
+    match (Cuda_kernels.declared, Cuda_kernels.declared_nv) with
     | Some first, Some nv -> [ nv_laws first nv ]
     | _ -> []
   in
-  let amd = Option.to_list Support.declared_amd in
+  let amd = Option.to_list Amd_kernels.declared in
   exit
     (Windtrap.run "nx_kernel.reduce"
        (cases
@@ -3150,5 +3150,5 @@ let () =
         :: List.map laws
              (Support.declare Support.cpu
              :: List.filter_map Fun.id
-                  [ Support.declared_cuda; Support.declared_metal ])
+                  [ Cuda_kernels.declared; Metal_kernels.declared ])
        @ nv @ List.map laws amd @ List.map amd_laws amd))

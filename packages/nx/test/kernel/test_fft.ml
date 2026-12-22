@@ -2109,7 +2109,7 @@ let metal_suite (d : Support.declared) =
 
 let () =
   let nv =
-    match (Support.declared_cuda, Support.declared_nv) with
+    match (Cuda_kernels.declared, Cuda_kernels.declared_nv) with
     | Some first, Some nv -> [ nv_laws first nv ]
     | _ -> []
   in
@@ -2118,6 +2118,6 @@ let () =
        (List.map laws
           (Support.declare Support.cpu
           :: List.filter_map Fun.id
-               [ Support.declared_cuda; Support.declared_amd ])
+               [ Cuda_kernels.declared; Amd_kernels.declared ])
        @ nv
-       @ Option.to_list (Option.map metal_suite Support.declared_metal)))
+       @ Option.to_list (Option.map metal_suite Metal_kernels.declared)))

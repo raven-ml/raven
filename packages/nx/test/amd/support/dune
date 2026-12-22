@@ -10,7 +10,7 @@
   nx_array
   nx_kernel
   nx_amd
-  nx_kernels_support
+  nx_gpu_kernels_support
   rig
   rig.amd.abi
   windtrap)

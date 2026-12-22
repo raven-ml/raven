@@ -918,7 +918,7 @@ let nv_laws (first : Support.declared) (nv : Support.declared) =
 
 let () =
   let nv =
-    match (Support.declared_cuda, Support.declared_nv) with
+    match (Cuda_kernels.declared, Cuda_kernels.declared_nv) with
     | Some first, Some nv -> [ nv_laws first nv ]
     | _ -> []
   in
@@ -928,9 +928,9 @@ let () =
           (Support.declare Support.cpu
           :: List.filter_map Fun.id
                [
-                 Support.declared_cuda;
-                 Support.declared_amd;
-                 Support.declared_metal;
+                 Cuda_kernels.declared;
+                 Amd_kernels.declared;
+                 Metal_kernels.declared;
                ])
        @ [ cpu Support.cpu ]
        @ nv))

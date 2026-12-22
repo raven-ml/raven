@@ -35,6 +35,7 @@
   nx_cuda
   nx_kernel
   nx_kernel_cases
+  nx_gpu_kernels_support
   nx_kernels_support
   nx_kinds_support
   nx_metal

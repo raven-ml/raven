@@ -3101,7 +3101,7 @@ let nv_laws (first : Support.declared) (nv : Support.declared) =
 
 let () =
   let nv =
-    match (Support.declared_cuda, Support.declared_nv) with
+    match (Cuda_kernels.declared, Cuda_kernels.declared_nv) with
     | Some first, Some nv -> [ nv_laws first nv ]
     | _ -> []
   in
@@ -3117,19 +3117,19 @@ let () =
              (Support.declare Support.cpu
              :: declared
                   [
-                    Support.declared_cuda;
-                    Support.declared_amd;
-                    Support.declared_metal;
+                    Cuda_kernels.declared;
+                    Amd_kernels.declared;
+                    Metal_kernels.declared;
                   ])
        @ List.map range_laws
            (Support.declare Support.cpu
            :: declared
                 [
-                  Support.declared_cuda;
-                  Support.declared_amd;
-                  Support.declared_metal;
+                  Cuda_kernels.declared;
+                  Amd_kernels.declared;
+                  Metal_kernels.declared;
                 ])
-       @ List.map gpu_laws (declared [ Support.declared_cuda ])
+       @ List.map gpu_laws (declared [ Cuda_kernels.declared ])
        @ nv
-       @ List.map amd_laws (declared [ Support.declared_amd ])
-       @ List.map metal_laws (declared [ Support.declared_metal ])))
+       @ List.map amd_laws (declared [ Amd_kernels.declared ])
+       @ List.map metal_laws (declared [ Metal_kernels.declared ])))

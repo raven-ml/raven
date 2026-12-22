@@ -3,7 +3,10 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Kernel libraries as nx.kernel's suite runs them. *)
+(** Kernel libraries as nx.kernel's suite runs them: nx.cpu, and what its GPU
+    backends share. Each of those is a module of its own ([Cuda_kernels],
+    [Amd_kernels], [Metal_kernels]), so that a suite embeds the kernels of the
+    GPUs it names alone. *)
 
 (** The type for kinds of no operand. *)
 type op0 =
@@ -123,33 +126,11 @@ val cpu : backend
 (** [cpu] is nx.cpu under the table it runs from the start: the best the
     host runs. *)
 
-val gpus : unit -> backend list
-(** [gpus ()] is nx.cuda on the machine's NVIDIA GPU 0 through CUDA, as
-    ["cuda"], where CUDA opens one and the environment variable
-    [NX_KERNELS] is not ["cpu"], opened at the first call. *)
-
-val nv : unit -> backend option
-(** [nv ()] is nx.cuda on GPU 0 through NVIDIA's kernel driver and rig.nv,
-    as ["cuda/nv"], where {!gpus}[ ()] has GPU 0 and rig.nv opens it too,
-    opened at the first call. Its kernels are the cubin CUDA loads, so its
-    suites check that its results are CUDA's bits. *)
-
-val amd : unit -> backend option
-(** [amd ()] is nx.amd on the machine's AMD GPU 0 through Linux's amdgpu driver,
-    as ["amd"], where rig opens one, nx.amd computes on it and the environment
-    variable [NX_KERNELS] is not ["cpu"], opened at the first call. Each suite
-    runs its laws on it. Its reductions, scans and attention associate as
-    nx.cpu's. *)
-
-val metal : unit -> backend option
-(** [metal ()] is nx.metal on the machine's Metal GPU 0, as ["metal"],
-    where rig sees one, nx.metal computes on it and the environment
-    variable [NX_KERNELS] is not ["cpu"], opened at the first call. A
-    suite runs its laws on it for the families nx.metal computes. *)
-
-val for_gpu : Rig.t -> (module Nx_kernel.S) option
-(** [for_gpu d] is the GPU kernel library that computes on [d], if any. It opens
-    no device. *)
+val gpu_transform : axis -> int -> float
+(** [gpu_transform a n] is the [e(n)] that nx_cuda.mli, nx_amd.mli and
+    nx_metal.mli each state for an axis [a] of [n] points: [5.35 log₂ n] for a
+    7-smooth [n] and [91 log₂ n + 236] for another; along a real last axis of
+    even [n], [e(n/2) + 11] ([r2c]) or [e(n/2) + 20] ([c2r]). *)
 
 val elements : Nx_array.any -> string array
 (** [elements x] is [x]'s elements in C order of indices, each as its
@@ -168,34 +149,30 @@ val same_bytes : Nx_array.any -> Nx_array.any -> bool
     suite, and a worker that runs no GPU test, opens no GPU; windtrap runs
     module initialisation in each. *)
 
-type declared = { label : string; opened : backend option Lazy.t }
+type declared = { label : string; opened : backend Lazy.t }
 (** The type for a backend a suite declares: [label], its {!backend}'s [name],
-    and the backend, opened in each worker at the first {!opened} of it there,
-    [None] where its device does not open. *)
+    and the backend, opened in each worker at the first {!opened} of it there.
+*)
 
 val declare : backend -> declared
 (** [declare b] is [b], already open, as declared: nx.cpu's backends. *)
 
-val declared_cuda : declared option
-(** [declared_cuda] is {!gpus}' backend, ["cuda"], where [NX_KERNELS] is not
-    ["cpu"] and the host is no Apple one. *)
+val gpu_kernels : bool
+(** [gpu_kernels] is [true] iff a suite may run on a GPU: the environment
+    variable [NX_KERNELS] is not ["cpu"]. *)
 
-val declared_nv : declared option
-(** [declared_nv] is {!nv}'s backend, ["cuda/nv"], where [NX_KERNELS] is not
-    ["cpu"] and the host is a Unix but no Apple one. *)
+val apple : bool
+(** [apple] is [true] iff the host is an Apple one. *)
 
-val declared_amd : declared option
-(** [declared_amd] is {!amd}'s backend, ["amd"], under the conditions of
-    {!declared_nv}. *)
-
-val declared_metal : declared option
-(** [declared_metal] is {!metal}'s backend, ["metal"], where [NX_KERNELS] is not
-    ["cpu"] and the host is an Apple one. *)
+val open_gpu : (module Nx_kernel.S) -> 'a Rig_edge.opener -> Rig.t
+(** [open_gpu (module K) o] is the device [o] opens. It skips the running test
+    ({!Windtrap.skip}) where not {!gpu_kernels}, where [o] opens none, with
+    rig's reason, and where [K] does not compute on the device. *)
 
 val opened : declared -> backend
-(** [opened d] is [d]'s backend, opened in this worker at the first call. Where
-    its device does not open it skips the running test ({!Windtrap.skip}).
-    Called only inside a test. *)
+(** [opened d] is [d]'s backend, opened in this worker at the first call. It
+    skips the running test where the backend's device does not open. Called only
+    inside a test. *)
 
 (** {1:devices Devices} *)
 

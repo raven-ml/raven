@@ -14,20 +14,15 @@ open Windtrap
 
 let set =
   lazy
-    (Option.map
-       (fun (b : Nx_kernels_support.backend) ->
-         Nx_support.devices ~kernels:b.kernels [ b.device ])
-       (Nx_kernels_support.amd ()))
-
-let set () =
-  match Lazy.force set with
-  | Some set -> set
-  | None -> skip ~reason:"no AMD GPU that nx.amd computes on" ()
+    (let b = Amd_kernels.gpu () in
+     Nx_support.devices ~kernels:b.kernels [ b.device ])
 
 let () =
   exit
     (run "nx on nx.amd"
        [
-         group "a set of nx.amd's kernels" (Nx_gather_support.tests set);
-         group "attention under causal" (Nx_causal_support.tests set);
+         group "a set of nx.amd's kernels"
+           (Nx_gather_support.tests (fun () -> Lazy.force set));
+         group "attention under causal"
+           (Nx_causal_support.tests (fun () -> Lazy.force set));
        ])

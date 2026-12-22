@@ -241,20 +241,8 @@ let test_refused (sweeps, steps, qr, rotations) =
         (function Invalid_argument _ -> true | _ -> false)
         (fun () -> Nx_cuda.bound_iterations ~sweeps ~steps ~qr ~rotations))
 
-(* GPU 0 through CUDA and through rig.nv, opened at a test's first call;
-   a test skips without its GPU. *)
 let cuda_name = "cuda"
 let nv_name = "cuda/nv"
-
-let cuda () =
-  match Support.gpus () with
-  | b :: _ -> b
-  | [] -> skip ~reason:"CUDA opens no GPU" ()
-
-let nv () =
-  match Support.nv () with
-  | Some b -> b
-  | None -> skip ~reason:"rig.nv opens no GPU" ()
 
 let laws ~name b =
   let on f x = f (b ()) x in
@@ -504,8 +492,8 @@ let () =
   exit
     (Windtrap.run "nx.cuda linalg"
        [
-         laws ~name:cuda_name cuda;
-         agreement ~first:cuda nv;
+         laws ~name:cuda_name Cuda_kernels.gpu;
+         agreement ~first:Cuda_kernels.gpu Cuda_kernels.nv;
          group "bound_iterations"
            [
              cases ~id:range_name "refuses limits below their range"

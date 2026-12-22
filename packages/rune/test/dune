@@ -124,8 +124,11 @@
  (locks %{workspace_root}/gpu)
  (libraries
   nx
+  nx.amd
+  nx.cuda
+  nx.metal
+  nx_kernel
   nx_kernel_cases
-  nx_kernels_support
   nx_quant
   nx_rng_support
   nx_rows_support

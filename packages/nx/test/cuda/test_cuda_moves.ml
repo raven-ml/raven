@@ -145,18 +145,6 @@ let test_loop_ranges (b : Support.backend) () =
       done_ (K.gather_ranges ~dst ~starts ~ends x);
       Rig.Buffer.wait (A.buffer dst) Read_write)
 
-(* GPU 0 through CUDA and through rig.nv, opened at a test's first call;
-   a test skips without its GPU. *)
-let cuda () =
-  match Support.gpus () with
-  | b :: _ -> b
-  | [] -> skip ~reason:"CUDA opens no GPU" ()
-
-let nv () =
-  match Support.nv () with
-  | Some b -> b
-  | None -> skip ~reason:"rig.nv opens no GPU" ()
-
 let () =
   exit
     (Windtrap.run "nx.cuda moves"
@@ -184,4 +172,4 @@ let () =
                 test "float adds in a loop hold 83 bytes an update and 21 KiB"
                   (on test_loop_add);
               ])
-          [ ("cuda", cuda); ("cuda/nv", nv) ]))
+          [ ("cuda", Cuda_kernels.gpu); ("cuda/nv", Cuda_kernels.nv) ]))

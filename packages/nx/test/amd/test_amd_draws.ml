@@ -13,22 +13,19 @@ open Windtrap
 
 let set =
   lazy
-    (match Nx_kernels_support.amd () with
-    | None -> None
-    | Some b -> Some (Nx_support.devices ~kernels:b.kernels [ b.device ]))
+    (let b = Amd_kernels.gpu () in
+     Nx_support.devices ~kernels:b.kernels [ b.device ])
 
 let draws s =
   prop ~count:10
     (Nx_rng_support.name s ^ " has the host's bits")
     (Nx_rng_support.gen s)
     (fun c ->
-      match Lazy.force set with
-      | None -> skip ~reason:"no AMD GPU that nx.amd computes on" ()
-      | Some set ->
-          Nx_rng_support.(
-            law (placed set)
-              ~dtypes:[ Float16; Bfloat16; Float32; Float64 ]
-              ~shapes:[ Zero; One; Block; Row ] s c))
+      Nx_rng_support.(
+        law
+          (placed (Lazy.force set))
+          ~dtypes:[ Float16; Bfloat16; Float32; Float64 ]
+          ~shapes:[ Zero; One; Block; Row ] s c))
 
 let () =
   exit

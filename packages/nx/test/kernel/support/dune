@@ -27,9 +27,8 @@
    (:include %{lib:nx.cpu:avx2_flags.sexp}))
   (names nx_kinds_support_loops)))
 
-; The kernel libraries the suite runs its laws through, nx.cuda's on the
-; machine's NVIDIA GPU, nx.amd's on its AMD GPU and nx.metal's on its Metal
-; GPU among them, and nx.cpu's target tables.
+; nx.cpu's target tables as the suite runs its laws through them, and what the
+; GPU backends share.
 
 (library
  (name nx_kernels_support)
@@ -38,15 +37,9 @@
   nx_array
   nx_kernel
   nx_cpu
-  nx_cuda
-  nx_amd
-  nx_metal
   rig
+  rig.edge
   rig.pool
-  rig.cuda
-  rig.nv.nvidia
-  rig.amd.amdgpu
-  rig.metal
   windtrap)
  (foreign_stubs
   (language c)
@@ -60,6 +53,26 @@
    -ffp-contract=off
    (:include %{lib:nx.cpu:avx2_flags.sexp}))
   (names nx_kernels_support_order)))
+
+; nx.cuda on the machine's NVIDIA GPU, nx.amd on its AMD GPU and nx.metal on
+; its Metal GPU, a module each: a program embeds the kernels of those it names.
+
+(library
+ (name nx_gpu_kernels_support)
+ (wrapped false)
+ (modules cuda_kernels amd_kernels metal_kernels)
+ (libraries
+  nx_array
+  nx_kernel
+  nx_kernels_support
+  nx_cuda
+  nx_amd
+  nx_metal
+  rig
+  rig.cuda
+  rig.nv.nvidia
+  rig.amd.amdgpu
+  rig.metal))
 
 ; What nx.kernel's suites and nx.cpu's share: elements as their bits, C99
 ; Annex F's special values of the float kinds, and the cases, references

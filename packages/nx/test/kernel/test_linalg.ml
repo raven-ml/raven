@@ -1034,7 +1034,7 @@ let () =
     (Windtrap.run "nx_kernel.linalg"
        (List.map laws
           (List.map Support.declare Support.cpus
-          @ declared [ Support.declared_cuda; Support.declared_amd ])
-       @ List.map cuda (declared [ Support.declared_cuda ])
-       @ List.map amd (declared [ Support.declared_amd ])
-       @ List.map metal (declared [ Support.declared_metal ])))
+          @ declared [ Cuda_kernels.declared; Amd_kernels.declared ])
+       @ List.map cuda (declared [ Cuda_kernels.declared ])
+       @ List.map amd (declared [ Amd_kernels.declared ])
+       @ List.map metal (declared [ Metal_kernels.declared ])))

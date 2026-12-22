@@ -358,18 +358,11 @@ let test_kept b () =
   ignore (run b Lu ops);
   equal int 1 (Nx_amd.kept_calls b.device)
 
-(* The machine's AMD GPU 0, opened at a test's first call; a test skips
-   without it. *)
-let amd () =
-  match Support.amd () with
-  | Some b -> b
-  | None -> skip ~reason:"no AMD GPU nx.amd computes on" ()
-
 let laws () =
-  let on f x = f (amd ()) x in
+  let on f x = f (Amd_kernels.gpu ()) x in
   let cases name f =
     cases name ~id:(Format.asprintf "%a" pp_dtype) dtypes (fun dt ->
-        f (amd ()) dt)
+        f (Amd_kernels.gpu ()) dt)
   in
   group "amd"
     [

@@ -2945,14 +2945,14 @@ let () =
   let declared =
     Support.declare Support.cpu
     :: List.filter_map Fun.id
-         [ Support.declared_cuda; Support.declared_metal; Support.declared_amd ]
+         [ Cuda_kernels.declared; Metal_kernels.declared; Amd_kernels.declared ]
   in
   let memory =
     List.filter_map Fun.id
-      [ Support.declared_cuda; Support.declared_nv; Support.declared_amd ]
+      [ Cuda_kernels.declared; Cuda_kernels.declared_nv; Amd_kernels.declared ]
   in
   let nv =
-    match (Support.declared_cuda, Support.declared_nv) with
+    match (Cuda_kernels.declared, Cuda_kernels.declared_nv) with
     | Some first, Some nv -> [ nv_laws first nv ]
     | _ -> []
   in

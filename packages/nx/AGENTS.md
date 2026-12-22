@@ -115,6 +115,7 @@ raven exchanges `Nx.t` values and `Nx.Ptree` structures.
 
 - `test/test_*.ml` for `nx`, `test/<library>/` for each sub-library.
   Generators under `gen/` run through `uv run` and make the goldens.
-- `test/kernel/` runs its laws on the backends of `Nx_kernels_support`.
+- `test/kernel/` runs its laws on nx.cpu (`Nx_kernels_support`) and on the
+  GPUs of `Cuda_kernels`, `Amd_kernels` and `Metal_kernels`.
   Contraction and linear algebra, which differ by target table, run on
   every table the host runs (`cpus`), base first.

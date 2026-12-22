@@ -4,7 +4,12 @@
 
 (library
  (name nx_metal_support)
- (libraries nx_kernels_support nx_metal rig windtrap))
+ (libraries
+  nx_gpu_kernels_support
+  nx_kernels_support
+  nx_metal
+  rig
+  windtrap))
 
 (rule
  (target harness.ml)
