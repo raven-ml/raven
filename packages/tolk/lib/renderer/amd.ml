@@ -1480,6 +1480,8 @@ module Make () : S = struct
     let two row a b = Some (on in_scalar Dtype.Bool row [ mask a; mask b ]) in
     match (Ops.op u, Ops.src u, mask_row u) with
     | _, [ a; b ], Some row -> two row a b
+    | Op.Cmpeq, [ a; b ], None when literal b <> None ->
+        two s_xor_b32 a (Ops.cconst Dtype.Bool (`Bool (literal b = Some 0L)))
     | Op.Cmpeq, [ a; b ], None ->
         let other = on in_scalar Dtype.Bool s_xor_b32 [ mask a; mask b ] in
         two s_xor_b32 other (Ops.cconst Dtype.Bool (`Bool true))
