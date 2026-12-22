@@ -804,6 +804,24 @@ let filled_before_loop () =
   let in_loop k u = k > start && k < last && Isa.code u = Some "fill" in
   equal int 0 (List.length (List.filteri in_loop after))
 
+(* A loop left at its end alone runs once at least: a register that it writes
+   before it reads is free on the lines before it. *)
+let written_every_trip () =
+  let sum k x y =
+    Ops.ins ~regs:[ vreg ~choices:(general 4) k ] x "ADD" [ i32 y ]
+  in
+  let one = made (-1) 1 in
+  let early = sum (-2) one 1 and kept = sum (-3) one 2 in
+  let passing = sum (-4) one 3 and late = sum (-2) kept 4 in
+  let i = Ops.range (Int 2) [ 0 ] in
+  let lines =
+    [ output; one; early; kept; passing; store_of passing; store_of one ]
+    @ [ i; late; Ops.end_ (Ops.v Op.Noop) [ i ]; store_of late; store_of kept ]
+  in
+  let isa = Toy.isa { few with general = 4 } in
+  let after = Regalloc.allocate isa (Isa.linear_ctx lines) lines in
+  equal int 0 (count "spill" after + count "fill" after)
+
 (* A register of which a file holds some choices in part and none whole. *)
 let no_whole_choice () =
   let quads = [ Isa.reg ~units:4 0; Isa.reg ~units:4 4 ] in
@@ -1280,10 +1298,12 @@ let refusals =
       refused "a virtual register no line writes" ~sub:"line 0"
         [ Ops.ins ~regs:[ vreg (-2) ] (made (-1) 1) "NEG" [] ];
       (let i = Ops.range (Int 2) [ 0 ] and x = made (-1) 1 in
+       let count = made (-3) 1 in
+       let leave = Ops.ins ~dtype:Void i "jz" [ count ] in
        let read = Ops.ins ~regs:[ vreg (-2) ] x "NEG" [] in
-       refused "a register written in a loop alone and read after it"
-         ~sub:"line 1"
-         [ i; x; Ops.end_ (Ops.v Op.Noop) [ i ]; read ]);
+       refused "a register written in a loop alone that may run no trip"
+         ~sub:"line 3"
+         [ count; i; leave; x; Ops.end_ (Ops.v Op.Noop) [ i ]; read ]);
       (let x n = made ~choices:[ Isa.reg 1 ] n n in
        refused "two operands that take one register alone" ~sub:"line 2"
          [
@@ -1341,6 +1361,8 @@ let registers =
           stays_in_place ~steps:36 fma_add_fma vector);
       in_place "a sum whose step writes any register stays in its own" add 16;
       test "a loop fills nothing that its trips evict unread" filled_once;
+      test "a register that every trip writes first is free before the loop"
+        written_every_trip;
     ]
 
 let () =

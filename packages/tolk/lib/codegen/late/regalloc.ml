@@ -48,22 +48,17 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
    [rewrite] writes the lines anew. The units of a register are read, written,
    live and stored apart. Only where each goes is one choice. *)
 
-(* How often a loop runs: a branch, a range that an End closes, and one that a
-   jump back does. *)
-type trips = At_most_once | Any | At_least_once
-
 (* [exit] is the line that leaves the loop from its first lines, or [first]
-   where none does. *)
+   where none does: that loop runs once at least. *)
 type loop = {
   first : int;
   exit : int;
   last : int;
   outer : loop option;
-  trips : trips;
+  is_branch : bool;
 }
 
-let may_skip loop = loop.trips <> At_least_once
-let repeats loop = loop.trips <> At_most_once
+let may_skip loop = loop.is_branch || loop.exit > loop.first
 
 (* Where the value of a unit is found once another takes its place: in a slot,
    in what the instruction that made it makes again, or in a register of a file
@@ -164,7 +159,7 @@ let loops nodes =
   Array.iteri
     (fun i u ->
       if opens_loop u then Tbl.replace opened u i
-      else if runs u then List.iter (read i) (src u))
+      else if runs u && not (Isa.is_label u) then List.iter (read i) (src u))
     nodes;
   let current = ref None in
   Array.mapi
@@ -178,13 +173,7 @@ let loops nodes =
         let last = last.(first) in
         if last < first then refuse first "opens no loop";
         let exit = if exit.(first) = last then first else exit.(first) in
-        let trips =
-          match op nodes.(last) with
-          | Op.Endif -> At_most_once
-          | Op.End -> Any
-          | _ -> At_least_once
-        in
-        current := Some { first; exit; last; outer; trips };
+        current := Some { first; exit; last; outer; is_branch = is Op.If u };
         (outer, !current)
       end)
     nodes
@@ -302,8 +291,8 @@ let read_lines (isa : Isa.t) ~size has nodes =
 (* Lives
 
    A unit is live at a line if a path from it reads the unit before it writes
-   it. A path may run no trip of a loop that an End closes, and from the end of
-   any loop it runs the loop again or leaves it. *)
+   it. A path may skip a branch, and a loop that a line leaves from its first
+   lines. From the end of any loop it runs the loop again or leaves it. *)
 
 (* What is found of the units, in order: by unit, the lines that read it and
    that write it and the spans it is live in, and by the last line of each loop,
@@ -347,7 +336,7 @@ let read_first lines =
         (may_skip, Registers.add r.id r live) :: around
   in
   let leave loop live around =
-    if repeats loop then
+    if not loop.is_branch then
       found.(loop.last) <- List.map snd (Registers.bindings live);
     match around with
     | [] -> []
@@ -977,7 +966,9 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
       end;
       places units @ others
     in
-    let is_wanted r = repeats loop && next r i < loop.last && is_live i r in
+    let is_wanted r =
+      (not loop.is_branch) && next r i < loop.last && is_live i r
+    in
     let held_now () = List.filter_map Fun.id (Array.to_list held) in
     held_now () @ !housed
     |> List.filter is_wanted |> List.sort_uniq in_order |> by_run
@@ -1004,7 +995,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
         && not (is_unneeded r)
       then fill_at ~restoring:true i (p - r.at) [ r ]
     in
-    if repeats loop then List.iter restore entered;
+    if not loop.is_branch then List.iter restore entered;
     let leave p r =
       if not (List.exists (fun (r', p') -> r' == r && p' = p) entered) then
         evict ~restoring:true i r

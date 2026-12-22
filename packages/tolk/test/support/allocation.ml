@@ -817,17 +817,15 @@ let check (isa : Isa.t) ~move before after =
         in
         let homes_before = Hashtbl.copy homes in
         let left = settle ~judge held in
-        (* a loop's last line leaves it too, unless it is a jump *)
-        let held =
-          match Tbl.listed exits range with
-          | [] -> left
-          | out :: outs ->
-              let outs = if ends_in_a_jump body then outs else left :: outs in
-              List.fold_left meet out outs
-        in
+        (* A loop's last line leaves it too, and is among its jumps out if it is
+           one. *)
+        let outs = Tbl.listed exits range in
+        let ways = if ends_in_a_jump body then outs else left :: outs in
+        let held = List.fold_left meet (List.hd ways) (List.tl ways) in
         Tbl.remove exits range;
         let there n p =
-          ends_in_a_jump body || Hashtbl.find_opt homes_before n = Some p
+          List.is_empty (List.tl ways)
+          || Hashtbl.find_opt homes_before n = Some p
         in
         if judge then leave_loop ~there held;
         trip ~in_loop ~judge held rest
