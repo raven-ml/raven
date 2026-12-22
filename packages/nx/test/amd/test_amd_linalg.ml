@@ -161,24 +161,31 @@ let product ~rows ~cols ~k ~init =
 (* The bytes [d] counts of a call's workspace, one buffer of its own: [own]
    float32 elements and bytes, alignment and the largest of [products] as
    {!product} bounds it, in the driver's units ({!Rig.allocation}). The
-   products' sums of fewer than 2048 terms take one range, so no ticket, but
-   for [gram]'s, V^H V of a block of 32 reflectors of [gram] rows: a tile of
-   32 x 32 sums for each 32 terms, at most 8, and a ticket, in a buffer of
-   its own. *)
-let held d ~own ?gram products =
-  let sums k =
-    product ~rows:32 ~cols:32 ~k ~init:false
-    + piece (32 * 32 * Int.min 8 ((k + 31) / 32))
+   products' sums of fewer than 2048 terms take one range, so no ticket, but for
+   the two of a [block], 32 reflectors V of [r] rows that reflect [q] columns:
+   tiles of 32 x 32 sums, for each 32 terms of V^H V, at most 8, and for each
+   256 of V^H times the columns, and a ticket a tile, in a buffer of its own. *)
+let held d ~own ?block products =
+  let cut ~r ~cols ranges =
+    product ~rows:32 ~cols ~k:r ~init:false
+    + piece (32 * 32 * ((cols + 31) / 32) * ranges)
+  in
+  let cuts, tickets =
+    match block with
+    | None -> (0, 0)
+    | Some (r, q) ->
+        ( Int.max
+            (cut ~r ~cols:32 (Int.min 8 ((r + 31) / 32)))
+            (cut ~r ~cols:q ((r + 255) / 256)),
+          Rig.allocation d (4 * ((q + 31) / 32)) )
   in
   let largest =
     List.fold_left
       (fun most (rows, cols, k, init) ->
         Int.max most (product ~rows ~cols ~k ~init))
-      (Option.fold ~none:0 ~some:sums gram)
-      products
+      cuts products
   in
-  Rig.allocation d (own + 512 + 2048 + largest)
-  + if gram = None then 0 else Rig.allocation d 4
+  Rig.allocation d (own + 512 + 2048 + largest) + tickets
 
 (* [x], a float32 matrix of [m] x [n] in [b]'s buffer, read through its
    transpose where [transposed]. *)
@@ -203,9 +210,7 @@ let test_loop_eigh ~n ~transposed (b : Support.backend) () =
   let elements = (2 * n * n) + (97 * n) + 2048 + copy in
   let reals = (3 * n * n) + (78 * n) - (2 * l * (32 - l)) in
   let own = (4 * (elements + reals)) + (24 * n) + 32 in
-  let bound =
-    held b.device ~own ~gram:n [ (n, n, 32, true); (32, n, n, false) ]
-  in
+  let bound = held b.device ~own ~block:(n, n) [ (n, n, 32, true) ] in
   Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
           equal answer A.Done (K.eigh ~w ~v a);
@@ -226,9 +231,7 @@ let test_loop_svd ~m ~n ~transposed (b : Support.backend) () =
   let elements = (mm * ((2 * k) + 33)) + (k * k) + (66 * k) + 2048 + copy in
   let reals = (2 * k * k) + (263 * k) + 260 in
   let own = (4 * (elements + reals)) + (4 * ((192 * k) + 203)) in
-  let bound =
-    held b.device ~own ~gram:mm [ (k, mm, 32, true); (32, k, mm, false) ]
-  in
+  let bound = held b.device ~own ~block:(mm, k) [ (k, mm, 32, true) ] in
   Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
           equal answer A.Done (K.svd ~s ~vectors:(~u, ~vh) a);
@@ -338,10 +341,14 @@ let laws () =
             (on (test_loop_eigh ~n:64 ~transposed:false));
           test "eighs of a copied operand in a loop hold one eigh's workspace"
             (on (test_loop_eigh ~n:80 ~transposed:true));
+          test "eighs past 256 rows in a loop hold one eigh's workspace"
+            (on (test_loop_eigh ~n:300 ~transposed:false));
           test "svds in a loop hold one svd's workspace"
             (on (test_loop_svd ~m:72 ~n:40 ~transposed:false));
           test "svds of a copied operand in a loop hold one svd's workspace"
             (on (test_loop_svd ~m:36 ~n:65 ~transposed:true));
+          test "svds past 256 rows in a loop hold one svd's workspace"
+            (on (test_loop_svd ~m:1000 ~n:40 ~transposed:false));
           test "eigs in a loop hold one eig's workspace"
             (on (test_loop_eig ~n:40 ~transposed:false));
           test "eigs of a copied operand in a loop hold one eig's workspace"

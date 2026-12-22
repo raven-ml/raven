@@ -613,25 +613,29 @@
 
 (** {2:spectral_memory Memory}
 
-    [eigh], [svd] and [eig] copy an [a] that is not C-contiguous into
-    workspace, its elements in C order. [eigh] past order 32, [svd] past
-    32 rows or columns, and [eig] take workspace of elements of [a]'s
-    dtype, reals of its precision and bytes, for a matrix of order [n], or
-    of [m] x [n] with [M = max(m, n)] and [c] [u]'s columns ([vh]'s rows
-    where [m < n], [0] without [vectors]):
-    {ul
-    {- [eigh]: [n² + 65 n + 2048] elements, [3 n] reals and 16 bytes, and
-       with [v] [n² + 32 n] elements, [3 n² + 75 n - 2 l (32 - l)] reals
-       and [24 n + 16] bytes more, [l = n - 32 (⌈n / 32⌉ - 1)];}
-    {- [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k +
-       2048] elements, [2 k² + 263 k + 260] reals and [4 (192 k + 223)]
-       bytes, and as many again with [M = k] where it factors [a] as Q R
-       first;}
-    {- [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.}}
-    Alignment adds at most 512 bytes a matrix and 2 KiB a call. Each
-    product takes, while it runs, the workspace and tickets
-    {!section-contraction_memory} states for a contraction of its
-    matrices; no other step takes a ticket.
+    [eigh], [svd] and [eig] copy an [a] that is not C-contiguous into workspace,
+    its elements in C order. [eigh] past order 32, [svd] past 32 rows or
+    columns, and [eig] take workspace of elements of [a]'s dtype, reals of its
+    precision and bytes, for a matrix of order [n], or of [m] x [n] with
+    [M = max(m, n)] and [c] [u]'s columns ([vh]'s rows where [m < n], [0]
+    without [vectors]):
+    - [eigh]: [n² + 65 n + 2048] elements, [3 n] reals and 16 bytes, and with
+      [v] [n² + 32 n] elements, [3 n² + 75 n - 2 l (32 - l)] reals and
+      [24 n + 16] bytes more, [l = n - 32 (⌈n / 32⌉ - 1)];
+    - [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k + 2048]
+      elements, [2 k² + 263 k + 260] reals and [4 (192 k + 223)] bytes, and as
+      many again with [M = k] where it factors [a] as Q R first;
+    - [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.
+
+    Alignment adds at most 512 bytes a matrix and 2 KiB a call. Each product
+    takes, while it runs, the workspace and tickets
+    {!section-contraction_memory} states for a contraction of its matrices; no
+    other step takes a ticket. [eigh] and [svd] reflect [q] columns by a block
+    of at most 32 reflectors [V] of [r] rows, [r] at most [n] or [M], through
+    two products cut into ranges: [Vᴴ V], into the larger of [min (8, ⌈r / 32⌉)]
+    and [min (128, ⌈r / 512⌉)], and [Vᴴ] times the columns, into [⌈r / 256⌉]. A
+    range's sums are at most [1024 (⌈q / 32⌉ + 1)] elements, [q = 32] for
+    [Vᴴ V].
 
     Past order 32, [eigh]'s launches, and so its words, grow with [n], and
     past 32 rows or columns [svd]'s with [k].

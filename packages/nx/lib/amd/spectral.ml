@@ -330,6 +330,12 @@ let gemm ?(least = 1) b f ~cb ~ab ~bb ~m ~n ~k ~lda ~ldb ~ldc ~opa ~opb ~sa ~sb
    and the roundings of one long chain all go one way. *)
 let gram_ranges k = Int.min 8 (cdiv k 32)
 
+(* The ranges of VᴴC's [k] terms, 256 terms each. On such a matrix C's rows are
+   equal too, so in one long chain the roundings again go one way, and C − V T
+   (VᴴC) is not the unitary product it stands for. A range holds 32 sums a
+   column of C, so ranges of 32 terms would take as much workspace as C. *)
+let apply_ranges k = cdiv k 256
+
 (* eigh *)
 
 let rec eigh_dev b f ~a ~w ~v ~nb ~n =
@@ -478,8 +484,9 @@ and eigh_large b f ~a ~w ~v ~nb ~n =
               plus ws ((go + (tnb * tnb) + !j0) * t); N nb; N nbk;
             ];
           let wv = wsb + (nn * t) and zs = zb + ((!j0 + 1) * t) in
-          gemm b f ~cb:wv ~ab:vc ~bb:zs ~m:nbk ~n ~k:m ~lda:nbk ~ldb:n ~ldc:n
-            ~opa:2 ~opb:1 ~sa:st ~sb:nn ~sc:st ~acc:false ~neg:false ~nz:nb;
+          gemm b f ~least:(apply_ranges m) ~cb:wv ~ab:vc ~bb:zs ~m:nbk ~n ~k:m
+            ~lda:nbk ~ldb:n ~ldc:n ~opa:2 ~opb:1 ~sa:st ~sb:nn ~sc:st ~acc:false
+            ~neg:false ~nz:nb;
           gemm b f ~cb:w2b ~ab:tm ~bb:wv ~m:nbk ~n ~k:nbk ~lda:tnb ~ldb:n ~ldc:n
             ~opa:0 ~opb:0 ~sa:st ~sb:st ~sc:(tnb * n) ~acc:false ~neg:false
             ~nz:nb;
@@ -561,9 +568,9 @@ and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
       launch b f K.Sp_larft ~groups:(Over (nb, 1)) ~per:l.per
         [ plus ws l.tm; plus ws l.gg; plus ws (tau + (j0 * t)); N nb; N nbk ];
       let xs = xm + (r0 * t) in
-      gemm b f ~cb:w1 ~ab:vc ~bb:xs ~m:nbk ~n:cols ~k:mr ~lda:nbk ~ldb:ld
-        ~ldc:wc ~opa:2 ~opb:1 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-        ~nz:nb;
+      gemm b f ~least:(apply_ranges mr) ~cb:w1 ~ab:vc ~bb:xs ~m:nbk ~n:cols
+        ~k:mr ~lda:nbk ~ldb:ld ~ldc:wc ~opa:2 ~opb:1 ~sa:st ~sb:st ~sc:st
+        ~acc:false ~neg:false ~nz:nb;
       gemm b f ~cb:w2 ~ab:tm ~bb:w1 ~m:nbk ~n:cols ~k:nbk ~lda:bdnb ~ldb:wc
         ~ldc:wc
         ~opa:(if adj then 2 else 0)

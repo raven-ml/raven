@@ -940,6 +940,18 @@ let cuda (d : Support.declared) =
         (test_loop_eigh ~n:80 ~transposed:true);
     ]
 
+(* nx.amd sums a range of a product as one chain, whose roundings add up on
+   equal rows: where a range grows with the order, svd's vectors leave their
+   bound, near order 2048 first. *)
+let amd (d : Support.declared) =
+  let large = { fr = `Svd; fdt = Any Float64; few = Quarters; order = 2048 } in
+  group ("nx.amd " ^ d.label)
+    [
+      test "svd's vectors at order 2048 are orthonormal" (fun () ->
+          let b = Support.opened d in
+          b.around (fun () -> test_few b large));
+    ]
+
 (* nx.metal declines every routine at float64 and complex128 (nx_metal.mli). *)
 let test_metal_declines (b : Support.backend) () =
   let module K = (val b.kernels) in
@@ -1026,4 +1038,5 @@ let () =
           (List.map Support.declare Support.cpus
           @ declared [ Support.declared_cuda; Support.declared_amd ])
        @ List.map cuda (declared [ Support.declared_cuda ])
+       @ List.map amd (declared [ Support.declared_amd ])
        @ List.map metal (declared [ Support.declared_metal ])))
