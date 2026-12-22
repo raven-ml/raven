@@ -104,6 +104,27 @@ let compared u =
   let x = nth u 0 in
   dtype (if is_literal x then nth u 1 else x)
 
+let in_turn ~in_vector u =
+  (* A comparison of integers, or several joined. *)
+  let rec is_compared c =
+    match op c with
+    | Op.And | Op.Or -> is_bool c && List.for_all is_compared (src c)
+    | _ -> compares c && Dtype.is_int (compared c)
+  in
+  let is_held c =
+    let runs_inside r = not (Nodes.mem r (ranges c)) in
+    List.exists runs_inside (Nodes.to_list (ranges u))
+  in
+  match src u with
+  | [ c; a; b ]
+    when lanes u = 1 && (not (in_vector u)) && is_compared c && not (is_held c)
+    -> (
+      match (op c, src c) with
+      | Op.And, [ p; q ] -> Some (where p (where q a b) b)
+      | Op.Or, [ p; q ] -> Some (where p a (where q a b))
+      | _ -> None)
+  | _ -> None
+
 (* Lanes *)
 
 let below n =

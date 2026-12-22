@@ -96,6 +96,15 @@ val compares : Ops.t -> bool
 val compared : Ops.t -> Dtype.t
 (** [compared u] is the type the comparison [u] reads its operands at. *)
 
+val in_turn : in_vector:(Ops.t -> bool) -> Ops.t -> Ops.t option
+(** [in_turn ~in_vector u] is the selection [u] by several comparisons of
+    integers, joined by [and] or [or], as one by the first of them, one of whose
+    sides selects by the others in its turn. Each then reads the flags that its
+    comparison sets, where joined each would be put in a register. It is [None]
+    elsewhere, where [u] is lanes or computed in a vector register, as
+    [in_vector] tells, and where a loop holds the condition, which is better
+    computed whole before it. *)
+
 (** {1:lanes Lanes} *)
 
 val below : int -> int

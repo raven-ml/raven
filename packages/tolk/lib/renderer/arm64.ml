@@ -916,6 +916,7 @@ module Make () : S = struct
                   Some (negate_bits u));
               on ~dtype:native (Op.Set.of_list [ Op.Bitcast ]) negation_of_bits;
               on ~dtype:Dtype.ints Op.Set.alu composed;
+              on (Op.Set.of_list [ Op.Where ]) (in_turn ~in_vector);
               on (Op.Set.of_list [ Op.Cast ]) (fun u -> steps u (nth u 0));
             ]);
         Cstyle.pm_defined_shift;

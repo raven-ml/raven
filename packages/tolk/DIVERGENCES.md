@@ -12449,6 +12449,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   another value` and `moves.golden`; the Codegen suite, `an element at a place
   read under the element's gate is`.
 
+## D655. Where instructions are selected, comparisons joined select in turn
+
+- **tinygrad:** `renderer/x86.py`, which puts each comparison in a register,
+  joins them there and tests the result.
+- **tolk:** `Selection.in_turn`; the last rewrites of `X86` and `Arm64`.
+- **Differs:** a scalar chosen by several comparisons of integers, joined by
+  `and` or `or`, is chosen by one, one of whose sides is chosen by the next,
+  unless a loop holds the condition.
+- **Reason:** (d): a selection reads the flags that a comparison sets.
+  `x86/wrapped_axpy` in `bench/bench_tolk.ml` measures it: 1.3 times as long.
+- **Pinned by:** the Selection suite, the kernel `24 elements at places chosen
+  by comparisons`.
+
 ## D680. NVIDIA's instructions are tolk's own
 
 - **tinygrad:** none of its own: `renderer/cstyle.py` `CUDARenderer` writes C for

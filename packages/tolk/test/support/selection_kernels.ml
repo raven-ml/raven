@@ -1375,6 +1375,31 @@ let by_joined_conditions rows =
     sizes = [ (1, Dtype.Int32, size); (2, Bool, size); (3, Int16, size) ];
   }
 
+(* The elements at each place where comparisons of integers of several widths
+   hold together, and at the opposite place elsewhere: an address is a scalar,
+   chosen by the flags of each comparison in its turn. *)
+let placed_by_comparisons n =
+  let i = range n in
+  let below slot dt =
+    Ops.lt (at (buffer slot n dt) i) (like (at (buffer slot n dt) i) 3)
+  in
+  let c =
+    Ops.alu (Ops.alu (below 2 Int32) And [ below 3 Int64 ]) Or [ below 4 Uint8 ]
+  in
+  let last = Ops.int (n - 1) in
+  let place = Ops.where c i Ops.O.(last - i) in
+  {
+    name = Printf.sprintf "%d elements at places chosen by comparisons" n;
+    sink =
+      unoptimized "placed_by_comparisons"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 n Int32) i) (at (buffer 1 n Int32) place))
+            [ i ];
+        ];
+    sizes = [ (1, Dtype.Int32, n); (2, Int32, n); (3, Int64, n); (4, Uint8, n) ];
+  }
+
 (* [rows] rows of 8 products, the rows of a factor and of the result apart. *)
 let spaced_rows dt rows =
   let i = range rows and j = range ~axis:1 8 in
@@ -1729,6 +1754,7 @@ let chosen =
       rows_plus_column Float32 5 67;
       rows_plus_column Uint8 3 137;
       by_joined_conditions 3;
+      placed_by_comparisons 24;
     ]
 
 (* Loops *)

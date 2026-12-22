@@ -353,6 +353,7 @@ let instruction_kernels =
     "choose_by_flag";
     "log_prob_or_inf";
     "tanh_4096";
+    "wrapped_axpy";
   ]
 
 let x86 =

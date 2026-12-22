@@ -1144,6 +1144,7 @@ module Make () : S = struct
                  negation_of_bits
             :: on ~dtype:Dtype.ints Op.Set.alu composed
             :: on ~dtype:Dtype.ints Op.Set.alu widened
+            :: on (Op.Set.of_list [ Op.Where ]) (in_turn ~in_vector)
             :: steps);
         Cstyle.pm_defined_div_shift;
         Cstyle.create_non_native_float_pats narrow_floats;
