@@ -333,6 +333,21 @@ let leaves_after_its_own_trips m (threads, held) =
     (ints (Array.init 8 of_step))
     (List.assoc 0 (out [ (1, ints from); (2, ints own) ]))
 
+let counts_its_own_trips m (threads, held) =
+  let trips = [| 3; 0; 5; 1; 0; 8; 2; 4 |] in
+  let own = Array.init (8 * held) (fun k -> (k * 7 mod 23) - 11) in
+  let sum n f = List.fold_left ( + ) 0 (List.init n f) in
+  let of_step i =
+    let own k = own.((i * held) + k) in
+    let trip r j = j + sum held (fun k -> (own k lxor j) + r) in
+    sum 3 (fun r -> r + sum trips.(i) (trip r)) + sum held own
+  in
+  let ints = Array.map (of_int Dtype.Int32) in
+  let out = m.run (compile m (counting_apart ~threads ~held)) in
+  equal_stored
+    (ints (Array.init 8 of_step))
+    (List.assoc 0 (out [ (1, ints trips); (2, ints own) ]))
+
 (* A loop of 2^26 (x - 100) + 3 trips, or of none where that is negative: its
    length fits in 32 bits at most, and at least does not. *)
 let counts_a_long_length m x =
@@ -543,6 +558,11 @@ let tests m =
         Printf.sprintf "%d threads, %d values held" threads held)
       (List.concat_map (fun n -> [ (n, 1); (n, 300) ]) m.threads)
       (leaves_after_its_own_trips m);
+    cases "threads count trips of their own"
+      ~id:(fun (threads, held) ->
+        Printf.sprintf "%d threads, %d values held" threads held)
+      (List.concat_map (fun n -> [ (n, 1); (n, 300) ]) m.threads)
+      (counts_its_own_trips m);
     cases "a loop of a length of 64 bits" ~id:string_of_int [ 100; 99; 36; -28 ]
       (counts_a_long_length m);
     test "a loop counts in a register" (counts_in_a_register m);

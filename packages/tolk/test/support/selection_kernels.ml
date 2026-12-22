@@ -2218,6 +2218,34 @@ let leaving ~threads ~held =
         [ i ];
     ]
 
+(* Each of 8 steps of [i] runs 3 times a loop of as many trips as its element
+   says, and sums on each trip what the counts of both loops make of each of
+   [held] elements of its own, which are read before the loops and after. *)
+let counting_apart ~threads ~held =
+  let steps = 8 in
+  let i = range steps in
+  let own k =
+    at (buffer 2 (steps * held) Int32) Ops.O.((i * int held) + int k)
+  in
+  let own = List.init held (fun k -> Ops.load (own k) []) in
+  let trips = Ops.load (at (buffer 1 steps Int32) i) [] in
+  let count bound axis =
+    Ops.range ~axis_type:Loop ~dtype:Int32 bound [ axis ]
+  in
+  let r = count (Int 3) 1 and j = count (Sym trips) 2 in
+  let term x = Ops.O.((x lxor j) + r) in
+  let sum = List.fold_left (fun sum x -> Ops.add sum (term x)) j own in
+  let inner = Ops.add (Ops.reduce sum Op.Add [ j ]) r in
+  let total = Ops.reduce inner Op.Add [ r ] in
+  let opts =
+    if threads = 1 then []
+    else
+      [ Opt.Split { axis = 0; amount = threads; target = Local; top = false } ]
+  in
+  let out = at (buffer 0 steps Int32) i in
+  let stored = List.fold_left Ops.add total own in
+  sink ~opts "counting_apart" [ Ops.end_ (Ops.store out stored) [ i ] ]
+
 (* A selection by a compare, a division and a conversion of scalars. *)
 let scalars =
   let i = range 10 in

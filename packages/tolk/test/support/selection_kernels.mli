@@ -206,6 +206,14 @@ val leaving : threads:int -> held:int -> Ops.t
     [i * held] on, and stores in the buffer 0 that sum, its elements and its
     last count, added. *)
 
+val counting_apart : threads:int -> held:int -> Ops.t
+(** [counting_apart ~threads ~held] is a kernel of 8 steps, shared by [threads]
+    threads of a group. The step [i] runs 3 times, counted by [r], a loop of as
+    many trips as the element [i] of the buffer 1, counted by [j]. A trip adds
+    [j] and, for each [x] of the step's [held] elements of the buffer 2, from
+    [i * held] on, [(x lxor j) + r]; each run of the loop adds [r]. The buffer 0
+    gets this sum and the step's elements, added. *)
+
 val scalars : Ops.t
 (** [scalars] selects, divides and converts scalars. *)
 
