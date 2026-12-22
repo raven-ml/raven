@@ -54,19 +54,7 @@ let distance c p =
 
 (* Free numbers *)
 
-(* Of [B² = S + Q], where [S] is a number and [Q] has grade 4, [Q²] is a number.
-   [B] is the sum of two blades that commute, and for [D = √(S² - Q²)] the one
-   of the most negative square, a circle, is [(Q B - (S - D) B) / 2D].
-
-   Far from the origin the terms of the squares cancel, and their rounding hides
-   what [B] lacks of a circle. They are therefore computed with the center of
-   [B] moved to the origin. The center is finite wherever the result is. *)
 let normalize c =
   let c = Kind.(one "Circle.normalize" circle c) in
-  let center = center_part c in
-  let b = read (move (Motion.of_translation (Nx.neg center)) c) in
-  let square a = Algebra.(to_number (grade 0 (a * a))) in
-  let s = square b and q = Algebra.(grade 4 (b * b)) in
-  let d = Nx.sqrt (Nx.sub (Nx.square s) (square q)) in
-  let b = Algebra.(grade 2 (q * b) + (of_number (Nx.sub d s) * b)) in
-  move (Motion.of_translation center) (Conversions.to_circle b)
+  let c = Conversions.to_circle (read c) in
+  make ~center:(center_part c) ~normal:(normal_part c) ~radius:(radius_part c)

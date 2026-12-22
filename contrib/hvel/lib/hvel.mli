@@ -492,12 +492,12 @@ module Circle : sig
   (** [distance c p] is the distance from [p] to the curve [c]. *)
 
   val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) circle
-  (** [normalize c] is the circle that the ten numbers [c] stand for, such as a
-      mean of circles or a filter's estimate. It is [c] where [c] is a circle,
-      and commutes with {!move}. [c] must be close to a circle whose radius is
-      not zero. Elsewhere it is NaN or any circle. With the [d] and [ε] of
-      {!Sphere}, rounding turns the normal of a circle of radius [r] by up to
-      about [d² ε / r²]. *)
+  (** [normalize c] is the circle with the center and the normal of the ten
+      numbers [c], such as a mean of circles or a filter's estimate. Its radius
+      is that of [c] scaled to a normal of length 1, and 0 where no point
+      satisfies [c], as {!Sphere.radius}. It is [c] where [c] is a circle, and
+      commutes with {!move}. It is NaN where the normal is zero, as for the mean
+      of a circle and its opposite. *)
 end
 
 (** {1:formulas Formulas} *)

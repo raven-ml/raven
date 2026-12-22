@@ -35,7 +35,7 @@ guarantee.
   before it multiplies either.
 - The numbers of a sphere and a circle hold squared positions, so a product of
   two of them holds cubes and more. `Sphere.meet` takes a difference first, and
-  `Circle.normalize` computes around the circle's center.
+  `Circle.normalize` builds a circle from what it reads.
 - A meeting computes the miss first and `hit` is its negation, so a NaN counts
   as a hit. On a miss it returns a constant object, and `Line.meet_sphere` the
   point nearest to the center.

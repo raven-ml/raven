@@ -104,7 +104,9 @@ let normalizing =
       (fun (p, n, r) ->
         let c = circle p n r in
         same 1e-10 c (Circle.normalize c);
-        same 1e-10 c (Circle.normalize (Nx.mul_s c 3.)));
+        let tripled = Circle.normalize (Nx.mul_s c 3.) in
+        same 1e-10 c tripled;
+        check 1e-10 [| r |] (Circle.radius tripled));
     prop "it makes a circle of numbers close to one"
       (Gen.quad place direction size noise) (fun (p, n, r, xs) ->
         assume (r > 0.5);
@@ -113,7 +115,20 @@ let normalizing =
         let d = Circle.normalize raw in
         is_circle 1e-9 d;
         same 1e-9 d (Circle.normalize d);
-        same 0.5 c d);
+        same 0.5 c d;
+        let n = Circle.normal raw in
+        let length = Vector.length n in
+        same ~msg:"center" 1e-11 (Circle.center raw) (Circle.center d);
+        same ~msg:"normal" 1e-11 (Nx.div n length) (Circle.normal d);
+        same ~msg:"radius" 1e-9
+          (Nx.div (Circle.radius raw) length)
+          (Circle.radius d));
+    test "numbers that no point satisfies give radius 0" (fun () ->
+        (* The plane z = 0 and the sphere [(0, 0, 0, 2, 1)], of square -4. *)
+        let raw = tensor [ 0.; 0.; 0.; 0.; 0.; 0.; 0.; 2.; 1.; 0. ] in
+        same 0. (circle (0., 0., 0.) z 0.) (Circle.normalize raw);
+        finite "gradient"
+          (Rune.grad' (fun c -> Nx.sum (Circle.normalize c)) raw));
     prop "it commutes with move"
       (Gen.quad rigid (Gen.pair place direction) size noise)
       (fun (m, (p, n), r, xs) ->
@@ -173,10 +188,7 @@ let rounding =
   let turned = { axis = (1., -2., 3.); angle = 2.; shift = (0., 0., 0.) } in
   [
     circle_far "make" ring_of Fun.id;
-    circle_far "normalize"
-      ~normal:(fun d -> d *. d /. 2.)
-      (fun s -> Circle.normalize (ring_of s))
-      Fun.id;
+    circle_far "normalize" (fun s -> Circle.normalize (ring_of s)) Fun.id;
     circle_far "through"
       ~normal:(fun d -> d /. 2.)
       (fun s ->
