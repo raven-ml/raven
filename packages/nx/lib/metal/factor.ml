@@ -797,8 +797,16 @@ let qr_blocks_most = 16
 
 (* A QR panel's threadgroup memory a matrix from byte 0: its sums' [most]
    values, a step's w_c, T, the Gram pairs and, where Q is stored, M ([qm]
-   elements); each region's byte and the header's bytes. *)
-type header = { tc : int; ts : int; gram : int; mx : int; size : int }
+   elements), then the two words of a step's maxima; each region's byte and the
+   header's bytes. *)
+type header = {
+  tc : int;
+  ts : int;
+  gram : int;
+  mx : int;
+  top : int;
+  size : int;
+}
 
 let qr_most w = Int.max (w + 2) 64
 
@@ -807,13 +815,15 @@ let qr_head ~bytes ~w ~qm =
   let ts = tc + (w * bytes) in
   let gram = ts + (w * w * bytes) in
   let mx = gram + (w * (w - 1) / 2 * bytes) in
-  { tc; ts; gram; mx; size = r16 (mx + (qm * bytes)) }
+  let top = mx + (qm * bytes) in
+  { tc; ts; gram; mx; top; size = r16 (top + 8) }
 
 (* The links of one step of a QR panel whose G threads hold [rows] rows of [w]
-   columns: the column's sums and the reflector's application to the others, its
-   blocks' tree, xLARFG's divisions and square root, and the meetings. *)
+   columns: its maxima, the column's sums and the reflector's application to the
+   others, its blocks' tree, xLARFG's divisions and square root, and the
+   meetings. *)
 let qr_step_links c ~rows ~g ~w ~nblocks =
-  (2 * cdiv rows g * (w + 1) * mac_ops c.f)
+  (3 * cdiv rows g * (w + 1) * mac_ops c.f)
   + (cdiv nblocks g * 8)
   + 16 + (3 * div_links) + (6 * barrier_links)
 
@@ -905,6 +915,7 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
   set w K.la_qr_ts h.ts;
   set w K.la_qr_gram h.gram;
   set w K.la_qr_mx h.mx;
+  set w K.la_qr_top h.top;
   set w K.la_qr_store store;
   set w K.la_qr_drow drow;
   set w K.la_qr_gstore gstore;

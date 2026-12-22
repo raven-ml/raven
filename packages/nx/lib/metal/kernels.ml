@@ -4632,8 +4632,8 @@ let words = function
   | La_lu_panel_c64 -> 41
   | La_chol_f32 -> 16
   | La_chol_c64 -> 16
-  | La_qr_panel_f32 -> 48
-  | La_qr_panel_c64 -> 48
+  | La_qr_panel_f32 -> 49
+  | La_qr_panel_c64 -> 49
   | La_gather -> 19
   | La_chol_finish -> 8
   | La_diag_zero -> 11
@@ -5753,20 +5753,21 @@ let la_qr_tc = 31
 let la_qr_ts = 32
 let la_qr_gram = 33
 let la_qr_mx = 34
-let la_qr_parts_at = 35
-let la_qr_tile_at = 36
-let la_qr_store = 37
-let la_qr_drow = 38
-let la_qr_gstore = 39
-let la_qr_tot = 40
-let la_qr_summed = 41
-let la_qr_from = 42
-let la_qr_to = 43
-let la_qr_stage = 44
-let la_qr_k = 45
-let la_qr_first = 46
-let la_qr_count = 47
-let la_qr_words = 48
+let la_qr_top = 35
+let la_qr_parts_at = 36
+let la_qr_tile_at = 37
+let la_qr_store = 38
+let la_qr_drow = 39
+let la_qr_gstore = 40
+let la_qr_tot = 41
+let la_qr_summed = 42
+let la_qr_from = 43
+let la_qr_to = 44
+let la_qr_stage = 45
+let la_qr_k = 46
+let la_qr_first = 47
+let la_qr_count = 48
+let la_qr_words = 49
 let la_gather_a = 0
 let la_gather_piv = 1
 let la_gather_src_of = 2

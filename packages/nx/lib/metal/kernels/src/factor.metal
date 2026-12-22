@@ -944,8 +944,8 @@ struct qr_words {
   device uchar *parts;
   long sbat, lda, stau, sv, st, ldto, qc, n, m, c0, w, matrices, per, P, G,
       mats, ld, in_lds, parts_in_lds, most, spill_bytes, parts_stride,
-      stride, tc, ts, gram, mx, parts_at, tile_at, store, drow, gstore, tot,
-      summed, from, to, stage, k, first, count;
+      stride, tc, ts, gram, mx, top, parts_at, tile_at, store, drow, gstore,
+      tot, summed, from, to, stage, k, first, count;
 };
 
 NX_FIELD(qr_words, a, NX_LA_QR_A);
@@ -974,8 +974,9 @@ NX_SIZE(qr_words, NX_LA_QR_WORDS);
 
    Threadgroup memory, a matrix, at the offsets the words give: vals
    [most], tc [w], T [w²], the pairs [w (w − 1) / 2], M [w qc] where Q is
-   stored; then, where they fit, the reductions' store and the tile.
-   [PDEV] and [TDEV] place the partials and the tile in device memory. */
+   stored and maxima's two words; then, where they fit, the reductions'
+   store and the tile. [PDEV] and [TDEV] place the partials and the tile
+   in device memory. */
 template <typename T, bool PDEV, bool TDEV> struct Qr {
   typedef typename space<T, PDEV>::ptr PP;
   typedef typename space<T, TDEV>::ptr TP;
@@ -986,6 +987,7 @@ template <typename T, bool PDEV, bool TDEV> struct Qr {
   threadgroup T *vals;
   threadgroup T *tc;
   threadgroup T *ts;
+  threadgroup metal::atomic_uint *top; /* maxima's two, 0 between calls */
   PP parts;
   PP drow;
   PP tot;
@@ -1002,25 +1004,24 @@ template <typename T, bool PDEV, bool TDEV> struct Qr {
     return rr > c ? row[c] : rr == c ? one<T>() : zero<T>();
   }
 
-  T term(int mode, int v, T acc, TP row, long i, long j, int big, long v0) {
-    if (mode == GRAM) {
-      const long x = v0 + v;
-      long pa = 0;
-      while ((pa + 1) * (2 * w - pa - 2) / 2 <= x) pa++;
-      const long pb = x - pa * (2 * w - pa - 1) / 2 + pa + 1;
-      return mac(acc, conj_(vd(row, i, pa)), vd(row, i, pb));
+  /* GRAM's pair [x], row-major over pa < pb. Its search takes up to w
+     turns, so a caller makes it once for all its rows. */
+  void pair(int x, thread int &pa, thread int &pb) {
+    int from = 0;
+    pa = 0;
+    for (int len = int(w) - 1; x >= from + len; len--) {
+      from += len;
+      pa++;
     }
+    pb = x - from + pa + 1;
+  }
+
+  /* MAIN's sum [v] of step [j] over [row], added to [acc]. */
+  T term(int v, T acc, TP row, long j, int big) {
     T x = row[j];
     if (big != 0) /* big: the exponent of the scale s = 2^big, exact */
       x = mk<T>(ldexp_(re(x), big), ldexp_(im(x), big));
     if (v == 0) return mk<T>(fma_(re(x), re(x), fma_(im(x), im(x), re(acc))), 0.0f);
-    if (v == 1) return mk<T>(max_(re(acc), max_(abs_(re(x)), abs_(im(x)))), 0.0f);
-    if (v == 2) {
-      float most_ = re(acc);
-      for (long c = j + 1; c < w; c++)
-        most_ = max_(most_, max_(abs_(re(row[c])), abs_(im(row[c]))));
-      return mk<T>(most_, 0.0f);
-    }
     return mac(acc, conj_(x), row[j + v - 2]);
   }
 
@@ -1029,9 +1030,40 @@ template <typename T, bool PDEV, bool TDEV> struct Qr {
     return sel == ALL || (sel == MAXIMA) == maximum(mode, v);
   }
 
+  /* MAIN's values 1 and 2, the largest parts of x and of the columns past
+     [j], over this group's rows from [from], a thread a row in turn: a
+     maximum is the same in any order. Each is its first block's partial,
+     the others' 0. */
+  void maxima(long from, long j) {
+    float x = 0.0f, rest = 0.0f;
+    for (long i = imax(from, lo) + lane; i < hi; i += G) {
+      TP row = tile + (i - lo) * ldt;
+      x = max_(x, max_(abs_(re(row[j])), abs_(im(row[j]))));
+      for (long c = j + 1; c < w; c++)
+        rest = max_(rest, max_(abs_(re(row[c])), abs_(im(row[c]))));
+    }
+    /* Floats from +0 up are ordered as their bits are. */
+    metal::atomic_fetch_max_explicit(top, as_type<uint>(x),
+                                     metal::memory_order_relaxed);
+    metal::atomic_fetch_max_explicit(top + 1, as_type<uint>(rest),
+                                     metal::memory_order_relaxed);
+    sync();
+    if (lane > 1 || rows == 0) return;
+    x = as_type<float>(
+        metal::atomic_load_explicit(top + lane, metal::memory_order_relaxed));
+    metal::atomic_store_explicit(top + lane, 0u, metal::memory_order_relaxed);
+    PP pp = parts + parity * p.store;
+    for (long b = lo / NX_LA_QBLK; b <= (hi - 1) / NX_LA_QBLK; b++) {
+      pp[(b - b_first) * most + 1 + lane] = mk<T>(x, 0.0f);
+      x = 0.0f;
+    }
+  }
+
   /* This group's partials of [nv] values over the rows from [from], one
      per NX_LA_QBLK block of rows, into the store of [parity]. */
   void partials(int mode, int nv, int sel, long from, long j, int big, long v0) {
+    if (mode == MAIN && sel != SUMS) maxima(from, j);
+    if (sel == MAXIMA) return;
     PP pp = parts + parity * p.store;
     const int H = G / 16, h = lane / 16, hl = lane % 16;
     const long my_b0 = lo / NX_LA_QBLK,
@@ -1039,15 +1071,19 @@ template <typename T, bool PDEV, bool TDEV> struct Qr {
     for (long t = h; t < my_nb * nv; t += H) {
       const long b = my_b0 + t / nv;
       const int v = int(t % nv);
-      if (!chosen(mode, v, sel)) continue;
-      const bool mx = maximum(mode, v);
+      if (maximum(mode, v)) continue;
       T acc = zero<T>();
-      for (long i = b * NX_LA_QBLK + hl; i < (b + 1) * NX_LA_QBLK; i += 16)
-        if (i >= from && i >= lo && i < hi)
-          acc = term(mode, v, acc, tile + (i - lo) * ldt, i, j, big, v0);
+      int pa = 0, pb = 0;
+      if (mode == GRAM) pair(int(v0) + v, pa, pb);
+      for (long i = b * NX_LA_QBLK + hl; i < (b + 1) * NX_LA_QBLK; i += 16) {
+        if (i < from || i < lo || i >= hi) continue;
+        TP row = tile + (i - lo) * ldt;
+        acc = mode == GRAM ? mac(acc, conj_(vd(row, i, pa)), vd(row, i, pb))
+                           : term(v, acc, row, j, big);
+      }
       for (int o = 8; o >= 1; o /= 2) {
         const T y = shfl_t(acc, down(ln, o, 16));
-        acc = mx ? combine<T, true>(acc, y) : combine<T, false>(acc, y);
+        acc = combine<T, false>(acc, y);
       }
       if (hl == 0) pp[(b - b_first) * most + v] = acc;
     }
@@ -1279,6 +1315,10 @@ static inline void qr_unit(constant qr_words &p, long unit,
   s.vals = vals;
   s.tc = (threadgroup T *)(mine + p.tc);
   s.ts = ts;
+  s.top = (threadgroup metal::atomic_uint *)(mine + p.top);
+  /* A sync precedes every launch's first maxima. */
+  if (lane < 2)
+    metal::atomic_store_explicit(s.top + lane, 0u, metal::memory_order_relaxed);
   s.parts = space<T, PDEV>::at(
       (device uchar *)((device T *)p.parts + z * p.parts_stride),
       mine + p.parts_at);
