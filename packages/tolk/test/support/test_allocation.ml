@@ -56,7 +56,7 @@ let move u =
 let check =
   Allocation.check ~sets_flags:Toy.sets_flags (Toy.isa (machine 4)) ~move
 
-let broken ~sub before after =
+let broken_by check ~sub before after =
   raises_match
     (function
       | Allocation.Broken s ->
@@ -64,6 +64,8 @@ let broken ~sub before after =
           true
       | _ -> false)
     (fun () -> check before after)
+
+let broken = broken_by check
 
 (* [lines] without each one, in turn, that [is_one]. *)
 let without_each is_one lines =
@@ -117,15 +119,7 @@ let branch ~meets before after =
 let on_eight = Allocation.check ~sets_flags:Toy.sets_flags (Toy.isa eight) ~move
 let fill k r = (Toy.isa eight).fill k (Isa.reg r)
 let spill k r = (Toy.isa eight).spill k (Isa.reg r)
-
-let broken_on_eight ~sub before after =
-  raises_match
-    (function
-      | Allocation.Broken s ->
-          contains ~sub s;
-          true
-      | _ -> false)
-    (fun () -> on_eight before after)
+let broken_on_eight = broken_by on_eight
 
 let () =
   exit
@@ -144,6 +138,25 @@ let () =
          test "an eviction where a register is free is found" (fun () ->
              let before, _ = allocated 12 and _, after = allocated 4 in
              broken ~sub:"is free" before after);
+         test "a group's threads have the registers it leaves them" (fun () ->
+             let files general = (Toy.isa (machine general)).files 1 in
+             let isa = Toy.isa (machine 12) in
+             let isa =
+               { isa with files = (fun n -> files (if n = 1 then 12 else 4)) }
+             in
+             let check =
+               Allocation.check ~threads:2 ~sets_flags:Toy.sets_flags isa ~move
+             in
+             let before, whole = allocated 12 and _, after = allocated 4 in
+             check before after;
+             broken_by check ~sub:"not of its choices" before whole;
+             let fill_twice u =
+               match move u with
+               | [ Fill (Slot s, _) ] -> [ u; isa.fill s (Isa.reg 11) ]
+               | _ -> [ u ]
+             in
+             broken_by check ~sub:"leaves no thread" before
+               (List.concat_map fill_twice after));
          test "an argument's register written before its line is found"
            (fun () ->
              let reg slot = Isa.vreg slot Int32 (Toy.general (machine 4)) in

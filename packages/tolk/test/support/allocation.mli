@@ -5,9 +5,9 @@
     - {b Values.} Each read finds the value its register held, by every path
       through the loops, each run any number of times, and the branches. A
       register of several units is held to this unit by unit.
-    - {b Registers.} A register is one of its choices. What an instruction
-      writes is apart, over no operand it has yet to read, and in no physical
-      register whose own line comes later.
+    - {b Registers.} A register is one of its choices that the workgroup leaves
+      a thread. What an instruction writes is apart, over no operand it has yet
+      to read, and in no physical register whose own line comes later.
     - {b Threads.} No line that all threads run together is in a loop that some
       may leave while others run it, nor in a branch that some may skip.
     - {b Flags.} Only copies and fills that set no flag stand between a compare
@@ -56,6 +56,7 @@ type move =
           differ on registers: [a + b] and [b + a], with [a] in memory. *)
 
 val check :
+  ?threads:int ->
   ?together:(Ops.t -> bool) ->
   sets_flags:(Ops.t -> bool) ->
   Isa.t ->
@@ -63,11 +64,12 @@ val check :
   Ops.t list ->
   Ops.t list ->
   unit
-(** [check ~together ~sets_flags isa ~move before after] checks the allocated
-    list [after] of [before], whose spills, fills from slots and operands read
-    from memory [move] names. Of the instructions that one reading memory may
-    be, it is the one whose registers hold what is read. An instruction of
-    constants that alone writes its register runs where its value is read
-    instead of on its line. [together] and [sets_flags] are as for {!checked}.
+(** [check ~threads ~together ~sets_flags isa ~move before after] checks the
+    allocated list [after] of [before], for workgroups of [threads] (default
+    [1]), whose spills, fills from slots and operands read from memory [move]
+    names. Of the instructions that one reading memory may be, it is the one
+    whose registers hold what is read. An instruction of constants that alone
+    writes its register runs where its value is read instead of on its line.
+    [together] and [sets_flags] are as for {!checked}.
 
     Raises {!Broken} if a check fails. *)

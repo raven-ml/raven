@@ -227,7 +227,7 @@ let once f =
         Tbl.replace found u x;
         x
 
-let written_units isa units u =
+let written_units stated units u =
   let of_register k (r, choices) =
     let first = Units.offset r and units = units r in
     let alone = match choices with c :: _ -> Isa.units c = 1 | [] -> true in
@@ -237,7 +237,7 @@ let written_units isa units u =
     in
     List.mapi unit units
   in
-  List.concat (List.mapi of_register (stated isa u))
+  List.concat (List.mapi of_register (stated u))
 
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 let is_gone l = is_call l.before && Ops.is Op.Noop l.after
@@ -384,18 +384,28 @@ let computed ~constants written units lines =
   settle ();
   held
 
-let check ?(together = Fun.const false) ~sets_flags (isa : Isa.t) ~move before
-    after =
+let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
+    ~move before after =
   check_compares before;
-  let units = Units.of_list isa before in
-  let written = once (written_units isa units) in
-  let given = Tbl.create 32 in
   let of_physical = once (fun r -> List.init (Isa.units r) (Isa.part r)) in
+  (* A choice past the registers that the group leaves a thread is none. *)
+  let registers n =
+    List.concat_map (fun (f : Isa.file) -> f.registers) (isa.files n)
+  in
+  let held = registers threads in
+  let past = List.filter (fun r -> not (List.memq r held)) (registers 1) in
+  let is_left c = not (List.exists (Fun.flip List.memq past) (of_physical c)) in
+  let is_left = once is_left in
+  let left (r, choices) = (r, List.filter is_left choices) in
+  let stated = once (fun u -> List.map left (stated isa u)) in
+  let units = Units.of_list isa before in
+  let written = once (written_units stated units) in
+  let given = Tbl.create 32 in
   let give r = List.iter (fun p -> Tbl.replace given p ()) (of_physical r) in
   let give_line u =
     if Ops.is Op.Buffer u then
       if slot u >= 0 then give u else Tbl.replace given u ();
-    List.iter (fun (_, choices) -> List.iter give choices) (stated isa u)
+    List.iter (fun (_, choices) -> List.iter give choices) (stated u)
   in
   List.iter give_line before;
   let is_fixed r =
@@ -477,7 +487,7 @@ let check ?(together = Fun.const false) ~sets_flags (isa : Isa.t) ~move before
       List.iter (fun p -> state_run (p, [ p ])) (of_physical r)
     else state_run (r, choices)
   in
-  List.iter (fun u -> List.iter state_runs (stated isa u)) before;
+  List.iter (fun u -> List.iter state_runs (stated u)) before;
   (* A physical register that no line writes is outside the allocation. *)
   let is_allocated r = Tbl.mem choices r || not (Ops.is Op.Buffer r) in
   let held_in s = Option.fold (Isa.vdef s) ~none:[] ~some:units in
@@ -890,6 +900,14 @@ let check ?(together = Fun.const false) ~sets_flags (isa : Isa.t) ~move before
   in
   ignore (trip ~judge:true Places.empty blocks);
 
+  (* Definitions are judged above, and fills and copies here. *)
+  let judge_left u =
+    let is_past r = List.exists (Fun.flip List.memq past) (of_physical r) in
+    if List.exists is_past (Isa.regs u) then
+      broken "a line writes a register that its group leaves no thread"
+  in
+  List.iter judge_left after;
+
   (* Only fills and copies that set no flag stand between a compare and its
      reader. *)
   let rec check_flags ~of_ = function
@@ -908,17 +926,18 @@ let check ?(together = Fun.const false) ~sets_flags (isa : Isa.t) ~move before
 
 (* Checked instruction sets *)
 
-(* The list a domain is allocating, as it was ready for it, reversed, and the
-   fills and spills written since. *)
+(* The list a domain is allocating, as it was ready for it, reversed, the
+   threads of its workgroup, and the fills and spills written since. *)
 type current = {
   mutable ctx : Isa.linear_ctx option;
   mutable ready : Ops.t list;
+  mutable threads : int;
   moves : move list Tbl.t;
 }
 
 let current =
   Domain.DLS.new_key (fun () ->
-      { ctx = None; ready = []; moves = Tbl.create 16 })
+      { ctx = None; ready = []; threads = 1; moves = Tbl.create 16 })
 
 let any = Ops.Upat.v ~op:Op.Set.all ~name:"u" ()
 
@@ -943,12 +962,17 @@ let checked ?together ~sets_flags (isa : Isa.t) =
   in
   let check_then_insert ctx lines =
     let l = Domain.DLS.get current in
-    check ?together ~sets_flags isa ~move:(Tbl.listed l.moves)
-      (List.rev l.ready) lines;
+    check ~threads:l.threads ?together ~sets_flags isa
+      ~move:(Tbl.listed l.moves) (List.rev l.ready) lines;
     isa.insert_linearized ctx lines
+  in
+  let files threads =
+    (Domain.DLS.get current).threads <- threads;
+    isa.files threads
   in
   {
     isa with
+    files;
     pre_regalloc_matcher =
       Ops.Pattern_matcher.(fold (fun () -> [ rule_ctx any ready ]));
     spill = (fun s r -> note (Spill (s, r)) (isa.spill s r));
