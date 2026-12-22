@@ -139,242 +139,82 @@
 
 (** {1:metal_loops Loops}
 
-    [map], [reduce] and [scan] run a program's kinds through the functions of
-    nx_kinds.h that nx.cpu's kinds call, so each gives nx.cpu's bits at every
-    dtype, but where an operand or a result is subnormal
-    ({b Subnormal numbers}). Every kind computes in its own dtype's precision or
-    in [float32] for a float narrower than it, rounding once into the narrow
-    float.
+    [map], [reduce] and [scan] compute each kind of a program through the
+    function of its name in [nx_kinds.h], at its own dtype, or at [float32] for
+    a narrower float, rounding once into that float. A result has that
+    function's bits, but for a NaN's sign and payload and where a value is
+    subnormal ({b Subnormal numbers}).
 
-    {b Association.} A reduction folds its terms in nx.cpu's lane order: each
-    output's terms in blocks of 1024, term [16 j + l] of a block folded in order
-    into lane [l] of its 16, then the lanes and then the blocks combined by the
-    pairwise tree. A scan chains each slice's terms in order, in chunks of 4096,
-    each chunk from its slice's carry and the totals of the chunks before it,
-    folded in order, a chunk's total its terms reduced as a reduction's, in that
-    lane order and tree. [Logsumexp] and [Moments] reduce as nx.cpu's: the
-    maximum or the mean first, then the terms' exponentials or squared
-    deviations from it; and they scan by {!Nx_kernel}'s odd/even network, each
-    result the joins of the same states nx.cpu's are. So reductions and scans
-    have nx.cpu's bits, but where a combine underflows.
+    Beside programs that compute on [float64] or [complex128], a loop declines
+    one whose work on a single element is estimated past the 50 ms of a launch,
+    as past about 2,300 [Exp]s or 1,800 [complex64] ones, and one whose GPU
+    functions Metal lets run on too few threads.
 
-    {b Memory.} A reduction whose output has more than 16 blocks takes 32 bytes
-    of workspace for every 16 blocks of each output, and a ticket for each
-    output; a [Logsumexp] or [Moments] that takes its passes in launches of
-    their own takes 4 bytes for each output more. A reduction whose group's
-    terms run past a launch takes 32 bytes for each thread of a launch's groups
-    more. A scan of more than one chunk a slice takes 32 bytes of workspace for
-    each chunk and 32 for each slice, and one of a chunk a slice whose chunk
-    runs past a launch 32 bytes for each slice. A [Logsumexp] or [Moments] scan
-    of more than one block a slice takes 12 bytes for each block and 24 for each
-    level of its blocks' network, one more than the bits of a slice's blocks,
-    for each slice; a [Moments] scan takes 4 bytes for each slice more. A tiled
-    map's group takes 4,224 bytes of threadgroup memory a staged load past the
-    values it holds at once; a direct map's, which holds none, takes 16 bytes
-    where it stages none. A loop's launch holds its parameters, the walk of its
-    axes, its operands' strides and the program's tape, in 672 bytes; past them,
-    it takes a constant of their bytes. Those bytes hold the operands' offsets
-    and extents, so a call over other views of the same arrays takes a constant
-    of its own, which the host writes and uploads before the call runs, and
-    which replaces one a device keeps.
+    A program that one launch cannot hold runs as several, with the bits of one.
+    It is one of many operands, outputs or values held at once, or one that
+    mixes kinds of [complex64], of 64-bit integers and costly ones of [float32].
 
-    A program too wide for a launch, past 12 operands and destinations, 10 for a
-    reduction or a scan, whose workspace and tickets take two, or a group's 32
-    KiB of threadgroup memory for the values it holds at once, runs in parts:
-    each maps the values that later nodes read into temporaries in workspace,
-    each of its node's dtype over the axes along which the node varies, and the
-    parts give the bits one launch would. A map past a launch's buffers runs its
-    outputs in passes, halved until each fits; a pass each of whose outputs
-    moves an operand's bits, as {!moves} states, copies them as moves do.
+    A map of the same program value ({!Nx_kernel.Prog.t}) as an earlier one,
+    over operands of the same dtypes, layouts, paddings, fills and placement in
+    memory, can take that map's plan. A program that is called again is
+    therefore best built once. *)
 
-    {b Time.} A loop's launch weighs each kind by its work on an element at its
-    slowest, estimates all: 8 operations for a kind of a few, 512 for one of a
-    polynomial, 4096 for a [complex64] transcendental and 1024 for a 64-bit
-    integer division, each with 16 more for the tape's dispatch but in a direct
-    map or reduction or a cast, and as many links of its chain, at most 512; and
-    its chain by its loads' dependent reads. A map's padded load is charged the
-    bytes its steps along the loop's axes move, as though each element were
-    read, and its decode an element: 493 operations and 243 an axis of the loop
-    where each element finds its coordinates, 257 an axis where it does at 4
-    elements a thread, 81 an axis under quads, and, over 2{^ 32} indices or more
-    or where a padded coordinate reaches 2{^ 31} or more, 2,179 and 677 for each
-    64-bit division its coordinates take. A reduction's or a scan's padded load
-    is charged a line an element. A reduction's group is charged the lines its
-    outputs' terms touch together, so that outputs side by side share theirs as
-    a row's terms do. A map whose loads, read first, take too much threadgroup
-    memory for 4 elements a thread is also estimated with each load read at its
-    first reader, and takes the plan of the lower estimate. A map is {e direct}
-    where its program, as the tape runs it, reads at most three operands of 8,
-    16 or 32 bits, not padded, each as it is, as a truth or decoded from
-    [bfloat16] or [float16]; computes one kind, a [Where] or neither; and stores
-    the result, as it is, wrapped to a narrow integer or encoded into [bfloat16]
-    or [float16], into one destination of 8, 16 or 32 bits, over fewer than
-    2{^ 32} indices of a loop of at most 8 axes, axes of one element dropped and
-    two axes merged into one where every operand steps through them as one. It
-    runs the tape's steps in registers, 4 elements a thread, and has the tape's
-    bits. A direct map whose operands and destination are each of 32 bits, each
-    taken and its result given as it is, whose threads take 4 consecutive
-    indices, runs in a kernel of its own, which holds no path of the other
-    widths and conversions: one for its long kinds, at [float32] [Recip],
-    [Sqrt], [Exp], [Exp2], [Log], [Log2], [Log1p], [Expm1], [Sin], [Cos], [Tan],
-    [Asin], [Acos], [Atan], [Sinh], [Cosh], [Tanh], [Erf], [Fdiv], [Mod], [Pow]
-    and [Atan2], at [int32] and [uint32] [Recip], [Idiv], [Mod] and [Pow]; one
-    for every other kind, a [Where] or neither, so that neither holds the
-    other's code. Such a map whose destination's elements, in the order of their
-    indices, lie one after another from its first, and each of whose loads'
-    elements lie so or all at its first, runs, for each of the two, a kernel of
-    its own that reads no axis, stride or position of its operands and holds no
-    path that does; it reads or writes four consecutive elements at once where
-    they lie on their size. A direct map whose operands and destination are each
-    a [bfloat16], or each a [float16], each decoded and its result encoded,
-    whose threads take 4 consecutive indices, runs likewise in kernels of its
-    float's codec, one for its long kinds and one for the others. One whose
-    operands and destination are each of 8 bits ([int8], [uint8] or [bool]),
-    each element taken as it is or as a truth and its result as it is or
-    wrapped, whose threads take 4 consecutive indices, runs likewise in a kernel
-    of bytes but for its long kinds, which keep the general direct kernel. A map
-    is a {e cast} where its program loads one operand, not padded, casts it into
-    a dtype of 8, 16, 32 or 64 bits but [complex64], other than a cast that
-    moves bits ({!moves}), and stores it into one destination over fewer than
-    2{^ 32} indices. It runs in a kernel of the source's class and the target's
-    width, 4 elements a thread, each operand's 4 as one vector where they lie on
-    its size, takes no tiles, and has the tape's bits. Where its load is one a
-    map would stage, as a transposed one, and the tape's tiles have the lower
-    estimate, it runs as a map on them instead. A source of 8 or 4 bits, but
-    [bit], takes its results from a table of its codes, the sources of one width
-    sharing a kernel; any other source is a class of its own. A cast is never
-    run as a direct map, though a lone decode from or encode into [bfloat16] or
-    [float16] is one too. A map of 4 elements a thread over fewer than 2{^ 32}
-    indices takes {e tiles} where a load would otherwise read a line for each
-    element. Let [a] and [b] be the last two axes of extent past 1 of its loop,
-    two axes merged into one where every operand steps through them as one. A
-    load is {e staged} where it is plain, of 8, 16 or 32 bits, of stride 1 along
-    [b] and of at least 32 elements along [a], either way, and [a] and [b] have
-    32 indices or more. A group then takes 32 indices along [b] by 32
-    consecutive along [a], and reads each staged load into threadgroup memory
-    along [b] before the program runs; the estimate charges a tile's operands
-    their lines along [a], and a staged load's along [b], and the staging 2
-    operations an element. A map takes tiles where it reads no padded load, its
-    group's values and stages fit in 32 KiB and its estimate with them is below
-    its estimate without. No bit depends on the tiles. Loads of 64 bits, of
-    [complex64] or of dtypes narrower than a byte, padded loads and the operands
-    of reductions and scans are never staged. A reduction by monoids alone whose
-    reduced axes are each of extent 1 runs as a map of its outputs' terms: each
-    term at its carrier, a float or complex [Sum]'s added to [+0], which comes
-    first, read from a constant at stride 0, then cast into its destination. So
-    it has the reduction's bits, and it is a direct map where its term is its
-    load and its dtypes are a direct map's. A [Monoid Sum], [Monoid Max],
-    [Monoid Min] or [Arg] reduction, and each pass of a [Logsumexp] or
-    [Moments], is {e direct} where its program reads one such operand and takes
-    its element as the term, as it is, as a truth or decoded from [bfloat16] or
-    [float16]; its value goes into a destination of 8, 16 or 32 bits of its
-    carrier, or of [bfloat16] or [float16] from [float32], and an [Arg]'s
-    position into its [int64] destination; and its loop has fewer than 2{^ 32}
-    indices. Each lane reads 8 or 16 of its terms at once and folds them in
-    registers in the tape's order, so it has the tape's bits. A direct reduction
-    runs {e along a row}, in a kernel of its reduction and its element's dtype,
-    where its carrier is [float32], its term a [float32] element as it is or,
-    but for a [Logsumexp]'s or [Moments]' second pass, a [bfloat16] or [float16]
-    one decoded, and its pass's reduced axes of extent past 1, at least one,
-    step through every operand of the pass as one axis: in the order of [axes],
-    each one's stride is the next one's times the next one's extent, no operand
-    is padded and no node is a [Coord]. A pass holds a call's reductions, in
-    halves while they need more planes or buffers than a launch holds, and the
-    operands they read: the call's, or, in a program that runs in parts, the
-    temporaries its parts wrote. Its lanes fold by plain additions and
-    comparisons, and again by the tape's where a NaN or a zero could make them
-    differ, so it too has the tape's bits. Its launch is weighed by its kernel's
-    work on a term, not the tape's: a read every 8 terms, a decode and a plain
-    fold, then the term read again and folded by the tape's, so its operand's
-    bytes count twice; a [float16] term's count once, folded by the tape's
-    alone. A direct [Monoid Sum], [Monoid Max] or [Monoid Min] runs
-    {e down columns} where its reduced axes step through its operand as one axis
-    of a stride other than 0 and 1, after a kept axis of stride 1, and each
-    output has 2 to 16 terms over at least 1024 outputs, or 17 to 1024 over at
-    least 8192: a thread folds one output's terms in 16 lanes of registers, lane
-    [l] its terms [l], [l + 16], ... in order, and merges its lanes as a row's
-    lanes merge, so it has their bits, while consecutive threads read
-    consecutive elements. Each count of 2 to 16 terms takes a pipeline of its
-    own, compiled for that count. A float sum's lanes fold by plain additions,
-    and again by the tape's where it ends a NaN, so its launch is weighed with
-    both passes, its operand's bytes counted twice. A direct [Logsumexp] or
-    [Moments] whose outputs have at most 16 blocks runs in one launch: each
-    output's group folds its maximum or its mean, then reads its terms again and
-    folds their exponentials or squared deviations from it; else its second pass
-    runs in launches after its first's, reading the centers from workspace. The
-    second pass's lanes fold by plain additions, and again by the tape's where a
-    sum ends a NaN, so it has the tape's bits; its launch is weighed as a row's,
-    an exponential at 32 operations, the refold a term at a time as a chain of
-    dependent steps, after its first pass's where they share it. A thread of any
-    loop that would take 4 elements a run takes 1 where a run of 4, with the
-    most work any loop's mode adds to a run, would take a launch past 50 ms. A
-    reduction's output whose groups take longer than a launch allows leaves its
-    groups' states in workspace, and launches of a group each output merge them.
-    A group whose terms take longer than a launch allows runs in launches that
-    each take a run of each thread's terms, leaving its threads' states in
-    workspace for the next. A [Logsumexp] of [float32] terms plans to at least
-    2{^ 30.5} elements down 8192 columns, its outputs side by side and its terms
-    a row apart, along rows of 4 terms and along rows of 8192.
+(** {2:loops_order Association}
 
-    A scan by a monoid along an axis of extent 1 runs as a map too: each result
-    is its term at its carrier, folded into the carry, which comes first, where
-    the scan has one, else as a reduction's output of one term; a boolean term
-    or carry is read as true or false. A scan cuts each slice into chunks of up
-    to 4096 terms. [S] threads compute a chunk's terms, each every [S]th, and
-    its first thread folds them in order, 16 links a term; a reduction gives
-    each chunk's total first, and one thread then folds a slice's chunk totals
-    in order from its carry. [S] is the least power of two, from 16 where the
-    scan's results step by one along the slice and a slice has 16 terms or more,
-    else from 1, at which a thread's share of the chain of a term's program, its
-    store aside, is at most the fold's 16 links; it stops at 256, and at the
-    least power of two at or past the chunk's terms. Where either fold would
-    take a launch past 50 ms by the estimate, it runs in launches that each take
-    a run of its terms, 4 or 1 a thread, [S] halved down to its least where one
-    run would take longer, leaving its state in workspace for the next. No bit
-    depends on [S] or the launches. The chunk totals' fold is a chain: a 1-D
-    scan of 2{^ 28} terms folds 65,536 totals one after another.
+    A reduction's terms fall in {e blocks} of 1024 consecutive numbers
+    ({!Nx_kernel.section-reductions}), and a block's in 16 lanes by number
+    modulo 16. Each lane combines its terms in increasing number, a float or
+    complex [Sum]'s from [+0] and any other's from its first. Then, for [h] = 8,
+    4, 2 and 1, lane [i] takes lane [i + h] for [i] below [h]. A lane that holds
+    no term is left out. The blocks combine by a binary tree whose left part
+    holds the largest power of two of blocks below their count, each part
+    combined the same way.
 
-    A [Monoid] or [Arg] scan whose scanned value is one kind, a [Where] or a
-    cast of at most three plain loads of 8, 16 or 32 bits, computed in
-    [float32], [int32] or [uint32] into results of that dtype, with 32-bit
-    indices, takes its terms in registers instead, through the same functions,
-    in a GPU function specialised to its {e key}: its kind, its operands' loads
-    and dtypes, its reduction and whether its results step by one. Where they
-    step by one along slices of 32 terms or more, a SIMD-group takes 8 chunks,
-    32 terms of each a step, 4 neighbouring threads 16 neighbouring terms, and
-    each thread reads its next step's terms before it folds a step; else a group
-    of 256 threads takes the chunks of 32 neighbouring slices, 64 terms of each
-    a step, 8 threads a slice's. A [float32] [Sum] or [Prod] and an [Arg] fold a
-    chunk's terms in order; a [Max], a [Min] and an integer [Sum] or [Prod],
-    whose combines give the same bits in any grouping, scan 4 threads' terms by
-    SIMD shuffles. No bit depends on the path.
+    A scan cuts each slice into {e chunks} of 4096 terms from its start. A
+    chunk's total is its terms reduced as above. The carry into chunk 0 is the
+    slice's element of a given carry, else [+0] for a [Sum]; any other scan's
+    chunk 0 has none. The carry into chunk [c + 1] is the carry into chunk [c]
+    combined with chunk [c]'s total. Each result is its chunk's carry combined
+    with the chunk's terms up to it, left to right.
 
-    A program makes a key for each such scan it calls that differs in them,
-    whatever its shape or strides. A call starts the pipelines of its new keys
-    together with its interpreters' and waits for each. [d] keeps the functions
-    of the 256 keys made last, of every specialised function together, whatever
-    their use since; one that drops out is made again at its next use. A key
-    granted fewer threads than its groups take is refused as an interpreter's
-    is, and the scan runs on the tape.
+    A [Logsumexp] or a [Moments] reduction finds its terms' maximum or mean,
+    then sums their exponentials or squared deviations from it, each pass in the
+    order above. Their scans combine by {!Nx_kernel}'s odd/even network
+    ({!Nx_kernel.section-scans}).
 
-    A [Logsumexp] or [Moments] scan cuts each slice into blocks of [G] tiles of
-    [256 v / W] terms, [v] the elements a thread takes, 4 or 1. Its group takes
-    a block of each of [W] slices side by side, a power of two: as many as its
-    tiles hold a slice's terms in, at least 32 where the results do not step by
-    one along the slice, at most the slices. [G] is the most tiles, a power of
-    two, that keep a block within 4096 terms and its group within a launch, down
-    to one tile. A group scans its block's tiles in order in threadgroup memory,
-    each tile's end carried by the network of the block's tiles before. A slice
-    of more than one block takes three passes: every block's total, in parallel;
-    the network over each slice's block totals, a thread a slice, about two
-    joins a block, across launches where they take longer than one; then every
-    block's results, in parallel, each from the network's result at the end of
-    the block before. A [Moments] scan first maps each slice's first term, as a
-    [float32], to the center its states deviate from. Where Metal lets a group
-    have 256 threads, the fewest, a 1-D slice of 2{^ 24} terms takes at most
-    0.44 s by the estimate. A scan declines where one element's program takes a
-    launch past 50 ms by these weights: past about 2,300 nodes of a polynomial
-    kind, or 1,800 of a [complex64] transcendental. *)
+    nx.cpu combines terms in the same order, so reductions and scans have its
+    bits, but where a combine underflows and for a scan's NaN results, which may
+    be any NaN. They keep the bounds that its interface states. No bit depends
+    on how a call is cut into launches. *)
+
+(** {2:loops_memory Memory}
+
+    A map takes no workspace, a reduction or a scan at most the sum of these,
+    each rounded up to 16 bytes:
+    - for a reduction whose outputs have more than 16 blocks, 32 bytes for every
+      16 blocks of each output. It takes a ticket for each output too;
+    - for a [Logsumexp] or a [Moments] reduction, 4 bytes for each output;
+    - for a reduction or a scan so costly that a launch cannot hold one output's
+      terms, 32 bytes for each thread of a launch;
+    - for a reduction into an array that is not C-contiguous, a copy of it;
+    - for a scan of more than one chunk a slice, 32 bytes for each chunk and 32
+      for each slice, and for one of a chunk a slice whose chunk a launch cannot
+      hold, 32 bytes for each slice;
+    - for a [Logsumexp] or a [Moments] scan of more than one block of 4096 terms
+      a slice, 12 bytes for each block and, for each slice, 24 for each level of
+      its network, one more than the bits of its blocks' count. A costly
+      program's blocks are smaller;
+    - for a [Moments] scan, 4 bytes for each slice.
+
+    A program that runs as several launches also takes temporaries. Each is of a
+    node's dtype, over the loop's axes along which the node varies, or of the
+    loop's shape, for a padded load it copies or a destination identical to a
+    load.
+
+    A loop of many operands, axes or nodes, whose parameters pass 672 bytes,
+    takes them in a constant, which the host uploads before the call runs. They
+    hold the operands' offsets and extents, so a call over other views of the
+    same arrays takes another. *)
 
 (** {1:contractions Contraction}
 
@@ -1155,7 +995,7 @@ val bound_schur :
     positive, or [allowance] is not in (0, 1\]. *)
 
 val bound_direct : bool -> unit
-(** [bound_direct b] makes a direct map or reduction, or a cast ({b Time}), run
+(** [bound_direct b] makes a direct map or reduction, or a cast (loop.ml), run
     its tape where [b] is [false], so that tests check the two against each
     other; [true], the initial value, restores the library's rule. It applies to
     calls planned after it returns. *)

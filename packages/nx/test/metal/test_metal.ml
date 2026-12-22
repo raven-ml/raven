@@ -2037,19 +2037,19 @@ let directs traced =
 let mode_of (t : Plan.traced) =
   Int64.to_int (Bytes.get_int64_le t.words (8 * Nx_metal.Kernels.loop_mode))
 
-(* nx_metal.mli: a direct map runs a 32-bit kernel exactly where its form takes
-   each element as it is and gives its result as it is, every load and its
-   destination 32 bits wide, and its threads take quads: of tiles where it takes
-   tiles, of its long kinds where [long], flat where [flat] (by default, where
-   it ran flat). [words32] says whether the map's form is as is at 32 bits,
-   which its widths decide: the tape takes a truth only of a bool, decodes only
-   a bfloat16 or a float16, and wraps or encodes only into a narrower dtype, so
-   a form whose loads and destination are each of 32 bits converts none.
-   Likewise it runs a narrow float's kernel exactly where every load and its
-   destination are that float's, [words16], which the tape decodes and encodes,
-   and its threads take quads; and the kernel of bytes exactly where every load
-   and its destination are 8 bits wide, [words8], its threads take quads and its
-   kind is not long. *)
+(* loop.ml, Direct maps: a direct map runs a 32-bit kernel exactly where its
+   form takes each element as it is and gives its result as it is, every load
+   and its destination 32 bits wide, and its threads take quads: of tiles where
+   it takes tiles, of its long kinds where [long], flat where [flat] (by
+   default, where it ran flat). [words32] says whether the map's form is as is
+   at 32 bits, which its widths decide: the tape takes a truth only of a bool,
+   decodes only a bfloat16 or a float16, and wraps or encodes only into a
+   narrower dtype, so a form whose loads and destination are each of 32 bits
+   converts none. Likewise it runs a narrow float's kernel exactly where every
+   load and its destination are that float's, [words16], which the tape decodes
+   and encodes, and its threads take quads; and the kernel of bytes exactly
+   where every load and its destination are 8 bits wide, [words8], its threads
+   take quads and its kind is not long. *)
 let check_direct32 ?flat ?words16 ?(words8 = false) ~words32 ~long traced =
   List.iter
     (fun (t : Plan.traced) ->
@@ -2084,8 +2084,8 @@ let check_direct32 ?flat ?words16 ?(words8 = false) ~words32 ~long traced =
         (Nx_metal.Kernels.name t.kernel))
     (directs traced)
 
-(* nx_metal.mli: whether [node], computing at [dt], is a long kind of a 32-bit
-   direct map. *)
+(* loop.ml: whether [node], computing at [dt], is a long kind of a 32-bit direct
+   map. *)
 let long_kind (D.Any dt) (node : P.node) =
   let real = D.Any dt = D.Any D.Float32 in
   match node with
@@ -2554,7 +2554,7 @@ let direct_run c ~direct =
 
 let numel s = Array.fold_left ( * ) 1 s
 
-(* nx_metal.mli: whether a map of [shape] over operands of [strides], the
+(* loop.ml: whether a map of [shape] over operands of [strides], the
    destination's first, is flat: element [i] of the destination, in the order of
    its indices, lies [i] elements past its first, and element [i] of each load
    [i] past its first or at it. *)
@@ -2687,10 +2687,10 @@ let direct_rare =
     c ~views:[| Rows 1; Whole |] (add f16) [| 3; 8 |];
   ]
 
-(* nx_metal.mli: a narrow float's direct map of quads runs its codec's kernel.
-   Its operands and destination start 2 or 6 bytes into their buffers, off a
-   quad's 8, over a length off a multiple of 4, so its quads are read and
-   written element by element: each has the tape's bits. *)
+(* loop.ml: a narrow float's direct map of quads runs its codec's kernel. Its
+   operands and destination start 2 or 6 bytes into their buffers, off a quad's
+   8, over a length off a multiple of 4, so its quads are read and written
+   element by element: each has the tape's bits. *)
 let test_direct16_shifted () =
   let _ = backend () in
   List.iter
@@ -2730,8 +2730,8 @@ let test_direct16_shifted () =
       (D.Any D.Float16, "loop_map_direct16_f16");
     ]
 
-(* nx_metal.mli: a direct map of bytes in quads runs the kernel of bytes but for
-   its long kinds, which run the direct kernel. Its forms take int8s whose sign
+(* loop.ml: a direct map of bytes in quads runs the kernel of bytes but for its
+   long kinds, which run the direct kernel. Its forms take int8s whose sign
    decides the result (Maximum, Less), products past 8 bits at int8 and uint8,
    booleans (And, Where's condition), an int8 Idiv, a long kind, over 4099
    elements of drawn bytes, the operands and destination 0 to 3 bytes into their
@@ -2924,7 +2924,7 @@ let law_direct c =
                c.form.ins)));
   cover "no element" (numel c.shape = 0)
 
-(* nx_metal.mli: a direct map's loop has at most 8 axes. An add of [r] axes of 2
+(* loop.ml: a direct map's loop has at most 8 axes. An add of [r] axes of 2
    elements, its first load reversed along every other axis from the first,
    whose axes so no two merge: of 8 axes it runs the direct kernel, of 9 the
    tape; both give nx.cpu's bits. *)
@@ -2969,7 +2969,7 @@ let test_direct_rank () =
   equal ~msg:"8 axes" (list string) [ direct_kernel ] (add 8);
   equal ~msg:"9 axes" (list string) [] (add 9)
 
-(* nx_metal.mli: a map whose program leaves a load unread, of a form the direct
+(* loop.ml: a map whose program leaves a load unread, of a form the direct
    kernel takes, runs the direct kernel with nx.cpu's bits: at 1024 elements,
    where it is flat, and at 1024 x 1024 with a load transposed, where it takes
    tiles. *)
@@ -3014,10 +3014,10 @@ let test_unread_load () =
     [ "loop_map_direct32_tiled" ]
     (add [| 1024; 1024 |])
 
-(* nx_metal.mli: a cast whose load a map would stage takes the tape's tiles
-   where their estimate is the lower. A float32 square of 1024 x 1024 cast
-   transposed into float16 runs the tape's tiled map, and as it lies its cast's
-   kernel, each with nx.cpu's bits. *)
+(* loop.ml: a cast whose load a map would stage takes the tape's tiles where
+   their estimate is the lower. A float32 square of 1024 x 1024 cast transposed
+   into float16 runs the tape's tiled map, and as it lies its cast's kernel,
+   each with nx.cpu's bits. *)
 let test_cast_transposed () =
   let b = backend () in
   let n = 1024 in
@@ -3047,7 +3047,7 @@ let test_cast_transposed () =
   equal ~msg:"transposed" (list string) [ "loop_map_tiled" ] (cast true);
   equal ~msg:"as it lies" (list string) [ "loop_cast_f32_16" ] (cast false)
 
-(* nx_metal.mli: every float16 code cast to float32 runs its cast's kernel, with
+(* loop.ml: every float16 code cast to float32 runs its cast's kernel, with
    nx.cpu's bits: signs, zeros, subnormals, infinities and NaNs with their
    payloads. *)
 let test_f16_codes () =
@@ -3206,10 +3206,10 @@ let cast_targets =
 
 let integer (D.Any d) = D.is D.Signed d || D.is D.Unsigned d
 
-(* How nx_metal.mli runs a cast of [s] into [t]: as copies between integers of
-   one width of a byte or more, whose bits it keeps; by its kernel, of [s]'s
-   class and [t]'s width, into a target of [cast_targets]; else by the tape. The
-   byte sources (uint8, int8, bool and the float8s) are one class and the nibble
+(* How loop.ml runs a cast of [s] into [t]: as copies between integers of one
+   width of a byte or more, whose bits it keeps; by its kernel, of [s]'s class
+   and [t]'s width, into a target of [cast_targets]; else by the tape. The byte
+   sources (uint8, int8, bool and the float8s) are one class and the nibble
    sources (uint4, int4, float4_e2m1fn) another; any other source is a class of
    its own. *)
 type cast_route = Copies | Kernel of string | Tape
@@ -3649,7 +3649,7 @@ let is_copy n =
       "copy_step_64";
     ]
 
-(* nx_metal.mli: a map of one plain load cast into a dtype of a byte or more but
+(* loop.ml: a map of one plain load cast into a dtype of a byte or more but
    complex64 runs its kernel of the source's class and the target's width, a
    cast between integers of one width the copies, and every cast gives nx.cpu's
    bits but a NaN's sign and payload, quiet where nx.cpu's is. *)
@@ -3668,8 +3668,8 @@ let law_cast c =
   in
   (match cast_route c.src c.dst with
   | Kernel k when c.cview = Transposed ->
-      (* nx_metal.mli: its kernel, or the tape's tiles where their estimate is
-         the lower. *)
+      (* loop.ml: its kernel, or the tape's tiles where their estimate is the
+         lower. *)
       let ran = List.sort_uniq compare names in
       if ran <> [ "loop_map_tiled" ] then
         equal ~msg:"its cast's kernel or the tape's tiles" (list string) [ k ]
@@ -3746,13 +3746,13 @@ let test_cast_bound () =
            (Any Int64, Any Int32);
          ])
 
-(* nx_metal.mli: a cast of uint4 into uint8 runs its kernel over flat quads and
-   keeps each value, also past 2^30 elements, where a nibble's bit place passes
-   2^32. Element [i] of the source is bits 28 to 31 of [i * 2654435761], which
-   differs from element [i - 2^30]'s at bit 30. Every element past 2^30 is
-   checked, the 4096 before it, the first 4096 and one every 2^20 + 1. It holds
-   about 2 GiB, the source's 0.5 GiB on the host and the GPU and the
-   destination's 1 GiB, and takes 2.2 s on an M1 Max. *)
+(* loop.ml: a cast of uint4 into uint8 runs its kernel over flat quads and keeps
+   each value, also past 2^30 elements, where a nibble's bit place passes 2^32.
+   Element [i] of the source is bits 28 to 31 of [i * 2654435761], which differs
+   from element [i - 2^30]'s at bit 30. Every element past 2^30 is checked, the
+   4096 before it, the first 4096 and one every 2^20 + 1. It holds about 2 GiB,
+   the source's 0.5 GiB on the host and the GPU and the destination's 1 GiB, and
+   takes 2.2 s on an M1 Max. *)
 let test_nibble_cast_far () =
   let b = backend () in
   let n = (1 lsl 30) + (1 lsl 16) in
@@ -3797,13 +3797,13 @@ let test_nibble_cast_far () =
     check (k * step) 1
   done
 
-(* nx_metal.mli: a map past a launch's buffers runs its outputs in passes, and a
-   pass whose outputs each move an operand's bits copies them, as
-   {!Nx_metal.moves} do. A sum of 11 int32 loads beside a move of a 12th load is
-   14 operands and destinations: the sum takes a loop of its 12, the move the
-   copies, with the operand's bits: 1024 contiguous elements on 16 bytes in one
-   launch of copy_run, every other element from the second in one of copy_step
-   of its width. *)
+(* loop.ml: a map past a launch's buffers runs its outputs in passes, and a pass
+   whose outputs each move an operand's bits copies them, as {!Nx_metal.moves}
+   do. A sum of 11 int32 loads beside a move of a 12th load is 14 operands and
+   destinations: the sum takes a loop of its 12, the move the copies, with the
+   operand's bits: 1024 contiguous elements on 16 bytes in one launch of
+   copy_run, every other element from the second in one of copy_step of its
+   width. *)
 let test_split_moves () =
   let st = Random.State.make [| 5 |] in
   let n = 1024 in
@@ -4129,7 +4129,7 @@ let test_kept_bases () =
 (* Direct reductions *)
 
 (* The direct reductions' kernels: the generic one, and those of a row's
-   reduction and dtype (nx_metal.mli, Time). *)
+   reduction and dtype (loop.ml). *)
 let is_reduce_direct name =
   name = "loop_reduce_direct"
   || name = "loop_reduce_centered"
@@ -4816,7 +4816,7 @@ let law_one_term c =
   let want = run (module Nx_cpu) Rig.host read in
   let got = run (module Nx_metal) b.device (A.to_device b.device h) in
   equal (array (Elements.same c.odt)) want got;
-  (* nx_metal.mli: such a reduction runs as a map of its terms. *)
+  (* loop.ml: such a reduction runs as a map of its terms. *)
   let kernels =
     let x = A.v d (L.contiguous (Iarray.of_array c.oshape)) (A.buffer h) in
     let z = A.v d (L.contiguous (Iarray.of_array out)) (A.buffer h) in
@@ -5022,7 +5022,7 @@ let law_one_term_scan c =
     else es
   in
   equal (array (Elements.same c.cdt)) (truths want) (truths (elements got));
-  (* nx_metal.mli: such a scan runs as a map of its terms. *)
+  (* loop.ml: such a scan runs as a map of its terms. *)
   let map (t : Plan.traced) =
     let n = Nx_metal.Kernels.name t.kernel in
     String.starts_with ~prefix:"loop_map" n
@@ -5067,8 +5067,8 @@ let row_suffix (D.Any d) =
   else if D.Any d = D.Any D.Float16 then "f16"
   else invalid_arg "row_suffix"
 
-(* The kernel nx_metal.mli names for a direct reduction [red] of a [dt] load
-   along a row, a Logsumexp's or Moments' first pass among them. *)
+(* The kernel loop.ml names for a direct reduction [red] of a [dt] load along a
+   row, a Logsumexp's or Moments' first pass among them. *)
 let row_kernel dt (red : Nx_kernel.reduction) =
   let r =
     match red with
@@ -5092,7 +5092,7 @@ let row_kernels =
 
 (* Whether [c]'s reduced axes of extent past 1, at least one, step through its
    operand [x] as one axis: each one's stride is the next one's times that one's
-   extent (nx_metal.mli, Time). *)
+   extent (loop.ml). *)
 let one_axis c (A.Any x) =
   let st = Iarray.to_array (L.strides (A.layout x)) in
   let rs = List.filter (fun a -> c.rshape.(a) > 1) (Array.to_list c.raxes) in
@@ -5102,11 +5102,11 @@ let one_axis c (A.Any x) =
   in
   rs <> [] && steps rs
 
-(* nx_metal.mli, Time: whether [c]'s reduction of [x] runs down columns: a Sum,
-   Max or Min whose reduced axes of extent past 1 step through [x] as one axis
-   of a stride other than 0 and 1, the last kept axis of extent past 1 of stride
-   1, of 2 to 16 terms an output over at least 1024 outputs, or 17 to 1024 over
-   at least 8192. *)
+(* loop.ml: whether [c]'s reduction of [x] runs down columns: a Sum, Max or Min
+   whose reduced axes of extent past 1 step through [x] as one axis of a stride
+   other than 0 and 1, the last kept axis of extent past 1 of stride 1, of 2 to
+   16 terms an output over at least 1024 outputs, or 17 to 1024 over at least
+   8192. *)
 let down_columns c (A.Any x) =
   let st = Iarray.to_array (L.strides (A.layout x)) in
   let big a = c.rshape.(a) > 1 in
@@ -5395,12 +5395,11 @@ let reduced_examples =
         c (D.Any D.Bool) (Monoid Max) [| 9; 64 |];
       ]
 
-(* nx_metal.mli, Time: a direct reduction of a float32, bfloat16 or float16
-   load, its pass's reduced axes one axis of every operand of the pass, runs the
-   kernel of its reduction and dtype but where it runs down columns
-   ({!down_columns}), and any other direct reduction the generic one: alone, and
-   in a pass with a reduction of a load of another view, drawn from [c]'s
-   seed. *)
+(* loop.ml: a direct reduction of a float32, bfloat16 or float16 load, its
+   pass's reduced axes one axis of every operand of the pass, runs the kernel of
+   its reduction and dtype but where it runs down columns ({!down_columns}), and
+   any other direct reduction the generic one: alone, and in a pass with a
+   reduction of a load of another view, drawn from [c]'s seed. *)
 let law_row_rule c =
   let st = Random.State.make [| c.rseed |] in
   let draw view =
@@ -7036,8 +7035,8 @@ let test_reduce_wide () =
 
 (* Scans by their length *)
 
-(* nx_metal.mli's [n] for a scan of [p]'s output 0: the nodes past its loads
-   that the scanned value depends on, and one for a carry where [carried]. *)
+(* The count [n] of a scan of [p]'s output 0: the nodes past its loads that the
+   scanned value depends on, and one for a carry where [carried]. *)
 let depends ?(carried = false) (p : P.t) =
   let seen = Array.make (Iarray.length p.nodes) false in
   let rec mark i =
@@ -7336,12 +7335,11 @@ let test_sum_lengths () =
     | Error a -> failf "%a: %a" pp_shape shape Nx_array_support.pp_answer a
   done
 
-(* nx_metal.mli's figure, from the estimate: a 1-D Logsumexp or Moments slice of
-   2^24 terms takes at most 0.44 s where Metal lets a group have 256 threads,
-   the fewest a loop's kernel runs with. Baselines of the estimate, of the
-   networks also at 576 threads, the network's on an M1 Max; of the sums at one
-   slice, and at slices of one chunk and a term, the costliest shape of those
-   tried. *)
+(* By loop.ml's estimate, a 1-D Logsumexp or Moments slice of 2^24 terms takes
+   at most 0.44 s where Metal lets a group have 256 threads, the fewest a loop's
+   kernel runs with. Baselines of the estimate, of the networks also at 576
+   threads, the network's on an M1 Max; of the sums at one slice, and at slices
+   of one chunk and a term, the costliest shape of those tried. *)
 let test_estimates () =
   let buffer = Lazy.force long_buffer in
   let f32 = D.Any D.Float32 in
@@ -7401,14 +7399,14 @@ let test_estimates () =
     a sum of 2300 float32 Exps, 29165: 4.73 s
     |}
 
-(* nx_metal.mli: a reduction's group is charged the lines its outputs' terms
-   touch together. A float32 sum of [4; 2^24] along axis 0 takes groups of 64
-   outputs side by side, whose 256 bytes a term lie in at most 3 lines; one of
-   [2^24; 4] along axis 1 groups of 64 rows of 4 terms, whose 1 KiB lies in at
-   most 9. Each of its row kernel's two passes is charged the operand's bytes
-   times at most 3/2 and 9/8; past them the outputs' bytes, a quarter of the
-   operand's, and less than a tenth more for its launches' states. A call is
-   only planned. *)
+(* loop.ml: a reduction's group is charged the lines its outputs' terms touch
+   together. A float32 sum of [4; 2^24] along axis 0 takes groups of 64 outputs
+   side by side, whose 256 bytes a term lie in at most 3 lines; one of [2^24; 4]
+   along axis 1 groups of 64 rows of 4 terms, whose 1 KiB lies in at most 9.
+   Each of its row kernel's two passes is charged the operand's bytes times at
+   most 3/2 and 9/8; past them the outputs' bytes, a quarter of the operand's,
+   and less than a tenth more for its launches' states. A call is only
+   planned. *)
 let test_box_estimates () =
   let buffer = Lazy.force long_buffer in
   let outputs = Rig.Buffer.create Rig.host (4 * (1 lsl 24)) in
@@ -7439,13 +7437,13 @@ let test_box_estimates () =
     ~than:((2. *. 1.125) +. 0.25 +. 0.1)
     (charged [| 1 lsl 24; 4 |] 1)
 
-(* nx_metal.mli, Time: a float sum down columns is weighed with both its passes,
-   its operand's bytes counted twice; an integer sum and a Max once. Each sum or
-   Max along axis 0 of 9 x 2^20 runs the column form of 9 rows. A float sum's
-   work is twice an integer sum's of its width, and its bytes past that sum's
-   are its operand's once more, and at most half again for the lines its runs of
-   512 or 1024 bytes could touch; a float32 Max is charged as an int32 sum. A
-   call is only planned. *)
+(* loop.ml: a float sum down columns is weighed with both its passes, its
+   operand's bytes counted twice; an integer sum and a Max once. Each sum or Max
+   along axis 0 of 9 x 2^20 runs the column form of 9 rows. A float sum's work
+   is twice an integer sum's of its width, and its bytes past that sum's are its
+   operand's once more, and at most half again for the lines its runs of 512 or
+   1024 bytes could touch; a float32 Max is charged as an int32 sum. A call is
+   only planned. *)
 let test_column_estimates () =
   let buffer = Lazy.force long_buffer in
   let n = 1 lsl 20 in
@@ -7501,11 +7499,11 @@ let test_column_estimates () =
   equal int (ops i32) (ops max)
 
 (* loop.mli, tape_key: no key a plan gives the GPU is written after; and
-   nx_metal.mli: a refused key takes the path ranked next. An int32 sum along
-   axis 0 of 9 x 4096 asks the column form's key of 9 rows first and runs it.
-   Where the GPU refuses that key, the sum asks the direct kernel's key, its
-   tape's, and runs it. Each key the plan asked holds the values it had when
-   asked. A call is only planned. *)
+   loop.mli: a refused key takes the path ranked next. An int32 sum along axis 0
+   of 9 x 4096 asks the column form's key of 9 rows first and runs it. Where the
+   GPU refuses that key, the sum asks the direct kernel's key, its tape's, and
+   runs it. Each key the plan asked holds the values it had when asked. A call
+   is only planned. *)
 let test_column_key_apart () =
   let module Kn = Nx_metal.Kernels in
   let n = 4096 in
@@ -7566,12 +7564,12 @@ let test_column_key_apart () =
   check ~refused:false ~launch:(key ~rows:9 ()) ~asks:[ key ~rows:9 () ];
   check ~refused:true ~launch:(key ()) ~asks:[ key (); key ~rows:9 () ]
 
-(* nx_metal.mli, Time: a direct reduction along a row is weighed by its kernel's
-   work on a term, its operand's bytes counted twice, a [float16] operand's
-   once, a Logsumexp's or Moments' in one launch with its first pass four times,
-   an exp at 32 operations. The bench's rows of these shapes take the kernel of
-   their reduction and dtype, a Sum, Max or Arg in one launch where a core holds
-   1024 threads, a Logsumexp or Moments in 2 by their estimates. The estimates'
+(* loop.ml: a direct reduction along a row is weighed by its kernel's work on a
+   term, its operand's bytes counted twice, a [float16] operand's once, a
+   Logsumexp's or Moments' in one launch with its first pass four times, an exp
+   at 32 operations. The bench's rows of these shapes take the kernel of their
+   reduction and dtype, a Sum, Max or Arg in one launch where a core holds 1024
+   threads, a Logsumexp or Moments in 2 by their estimates. The estimates'
    milliseconds are baselines. *)
 let test_row_estimates () =
   let buffer = Lazy.force long_buffer in
@@ -7790,8 +7788,8 @@ let test_far_transpose () =
     ~than:(31 * rows * Plan.line)
     (far_map buffer ~xs:[| 1; 32 |] ~shape:[| 31; rows |] ~offset:n)
 
-(* nx_metal.mli: a tile's staged load is charged its lines along b. All 32 of
-   x's columns read transposed, staged: each of x's lines is read whole by one
+(* loop.ml: a tile's staged load is charged its lines along b. All 32 of x's
+   columns read transposed, staged: each of x's lines is read whole by one
    group, and x and the destination are each charged at most twice their bytes,
    a run's lines and the next. *)
 let test_staged_transpose () =
@@ -7815,8 +7813,8 @@ let test_far_broadcast () =
 
 (* Staged operands
 
-   nx_metal.mli: a map stages a plain load of 8, 16 or 32 bits whose stride is 1
-   on the walk's axis before the last of extent past 1 and at least 32 elements
+   loop.ml: a map stages a plain load of 8, 16 or 32 bits whose stride is 1 on
+   the walk's axis before the last of extent past 1 and at least 32 elements
    along the last, both extents at least 32, through threadgroup memory, a
    group's 32 x 32 tile at a time; its bits are the unstaged map's. The cases
    map x + y, or x mod y where asked, y cast to x's dtype where they differ,
@@ -8034,15 +8032,15 @@ let case_shared c =
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
 
-(* nx_metal.mli's Memory: a staged load's stage, past the group's planes. *)
+(* loop.ml, Tiled maps: a staged load's stage, past the group's planes. *)
 let stage = 4 * Nx_metal.Kernels.loop_stage_words
 
 (* The planes of a map's group whose plan with no stage takes [plain] bytes: a
    direct map's group holds none, and 16 bytes where it stages nothing. *)
 let planes_of plain = if plain = 16 then 0 else plain
 
-(* The loads [c]'s host plan stages, as nx_metal.mli's Memory counts them: a
-   stage each past the planes of the same map of contiguous operands. *)
+(* The loads [c]'s host plan stages, as loop.ml counts them: a stage each past
+   the planes of the same map of contiguous operands. *)
 let staged_loads c =
   let plain =
     { c with st_tx = false; st_ty = false; st_neg = false; st_skip = 0 }
@@ -8261,10 +8259,10 @@ let staged_shared ?(pad = false) (D.Any d as dt) shape ~strides ~offset =
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
 
-(* nx_metal.mli: a staged load takes a stage of threadgroup memory past the
-   planes of the same map of contiguous operands; a map whose loads the rule
-   does not stage takes what that map takes. On host plans of x + y at [rows;
-   cols], y's stride 1 along the rows. *)
+(* loop.ml: a staged load takes a stage of threadgroup memory past the planes of
+   the same map of contiguous operands; a map whose loads the rule does not
+   stage takes what that map takes. On host plans of x + y at [rows; cols], y's
+   stride 1 along the rows. *)
 let test_staged_plans () =
   let f32 = D.Any D.Float32 in
   let check ?(dt = f32) ?pad what ~staged rows cols strides offset =
@@ -8344,9 +8342,9 @@ let sum_launches ?exps ~t n rows cols =
 let most_shared ls =
   Array.fold_left (fun m (l : Plan.launch) -> Int.max m l.shared) 0 ls
 
-(* nx_metal.mli: a map of 4 elements a thread takes tiles where its group's
-   values and stages fit in 32 KiB and its estimate with them is below its
-   estimate without. On sums of loads of 256 x 256. *)
+(* loop.ml: a map of 4 elements a thread takes tiles where its group's values
+   and stages fit in 32 KiB and its estimate with them is below its estimate
+   without. On sums of loads of 256 x 256. *)
 let test_tile_choice () =
   let none _ = false and all _ = true and second k = k = 1 in
   let launches ?exps t n = sum_launches ?exps ~t n 256 256 in
@@ -9257,7 +9255,7 @@ let test_staged_launches () =
         (staged_run (module Nx_cpu) Rig.host c)
         (staged_run (module Nx_metal) b.device c))
 
-(* nx_metal.mli, Time: a tiled map charges its operands their lines along a and
+(* loop.ml, Tiled maps: a tiled map charges its operands their lines along a and
    its staged loads' along b. The host plans of the bench's t_add rows, z = x +
    t(y) into a contiguous z, with the times their charges count past the bytes
    they move. The estimates' milliseconds are baselines. *)
@@ -10002,7 +10000,7 @@ let law_split_scan s =
     (List.exists (fun t -> direct_later t && not (cols t)) direct);
   cover "a direct chunk's tiles by columns in several launches"
     (List.exists (fun t -> direct_later t && cols t) direct);
-  (* nx_metal.mli: every key's bits, by path, carrier and reduction. *)
+  (* loop.ml: every key's bits, by path, carrier and reduction. *)
   let paths = List.map (fun t -> direct_path t c.r carrier) direct in
   List.iter
     (fun path ->
@@ -10495,10 +10493,10 @@ let net_cases =
       case "a Logsumexp of a float32 Exp" (exps f32 1) Logsumexp f32;
     ]
 
-(* nx_metal.mli: a group takes [W] slices side by side, a power of two: as many
-   as its tiles hold a slice's terms in, at least 32 where the results do not
-   step by one along the slice, at most the slices; a tile is [256 v / W] terms
-   of each. *)
+(* loop.ml: a group takes [W] slices side by side, a power of two: as many as
+   its tiles hold a slice's terms in, at least 32 where the results do not step
+   by one along the slice, at most the slices; a tile is [256 v / W] terms of
+   each. *)
 let net_side shape =
   let slices = shape.(0) * shape.(2) and terms = shape.(1) in
   let rec up w = if w >= Int.min terms 256 then w else up (2 * w) in
@@ -11177,7 +11175,7 @@ let least_ok plan ok =
   in
   go 1e-8 Plan.budget
 
-(* nx_metal.mli: a group whose terms take longer than a launch allows runs in
+(* loop.ml: a group whose terms take longer than a launch allows runs in
    launches of a run of each thread's terms, its threads' states in workspace
    between them, with nx.cpu's bits but where a combine underflows. *)
 let law_pieces s =
@@ -22323,9 +22321,9 @@ let law_keys case =
   cover "a map's key of quads" (List.mem 1 !quads);
   cover "a map's key of interleaved elements" (List.mem 0 !quads)
 
-(* nx_metal.mli: a direct scan's term is one op of at most three loads, so that
-   its key's class is listed; a term of one more op or a fourth load runs on the
-   tape. *)
+(* loop.ml, Direct scans: a direct scan's term is one op of at most three loads,
+   so that its key's class is listed; a term of one more op or a fourth load
+   runs on the tape. *)
 let cap_cases =
   let f32 = D.Any D.Float32 and b = D.Any D.Bool and bf = D.Any D.Bfloat16 in
   let ins l = Iarray.of_list l and nodes l = Iarray.of_list l in
@@ -22396,9 +22394,9 @@ let test_scan_cap (_, direct, p) =
   equal ~msg:"launched keys Loop.keys lacks" (list string) []
     (labels (unlisted (Nx_metal.Loop.keys ()) ks))
 
-(* nx_metal.mli: a map of 4 elements a thread outside tiles runs the pipeline of
-   its key, of quads or of interleaved elements, and gives the bits of its nodes
-   run one by one. *)
+(* loop.mli: a map of 4 elements a thread outside tiles runs the pipeline of its
+   key, of quads or of interleaved elements, and gives the bits of its nodes run
+   one by one. *)
 let law_quads_keys (pair, seed, mode) =
   let b = backend () in
   let length = if mode = Kernels_cases.Long then Some 400 else None in
@@ -22930,7 +22928,7 @@ let test_passed_nodes () =
       (f32, Op1 (Unary Neg, f32, 1));
     ]
 
-(* nx_metal.mli: a direct reduction's key names its terms' compute type and the
+(* loop.mli: a direct reduction's key names its terms' compute type and the
    width of the elements it reads; a centered pass's, that width. Each case
    reduces axes 0 and 2 of a [8; 4; 64] load, which no row kernel takes, and
    launches the one key it names. *)
@@ -23725,11 +23723,10 @@ let () =
                "a float32 Sum scan of 2^30 elements is planned at every length \
                 a slice"
                test_sum_lengths;
-             test "long scans take the time nx_metal.mli estimates"
-               test_estimates;
+             test "long scans take the time loop.ml estimates" test_estimates;
              test
                "direct reductions along a row take their launches, their \
-                operands' bytes counted as nx_metal.mli says"
+                operands' bytes counted as loop.ml says"
                test_row_estimates;
              test
                "reductions of outputs side by side and of few terms are \
@@ -23776,8 +23773,7 @@ let () =
              test "a padded coordinate at 2^31 takes 64 bits" test_padded_reach;
              test "a header names its map's kernel, or no kernel raises"
                test_kernel_of;
-             test "t_add takes the time nx_metal.mli estimates"
-               test_tile_estimates;
+             test "t_add takes the time loop.ml estimates" test_tile_estimates;
              prop ~count:300 ~examples:lines_examples
                "a loop's launches count at least the lines its operands touch, \
                 at any layout"
