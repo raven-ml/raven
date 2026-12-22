@@ -973,8 +973,20 @@ value rig_test_polled_drive(value v_p) {
 
 /* A device that runs itself: its thread runs the queue as work arrives and,
    while the first submission waits on a word that has not moved, again after
-   a nap, as a device runs its own work. It ends at the stop. */
+   a nap, as a device runs its own work. It ends at the stop.
+
+   glibc makes a thread a cache of 656 bytes at its first allocation or free,
+   and counts it as allocated. Here that would be the first run the thread takes
+   from the hosts that sleep on the device, which run its queue too, so a count
+   of the C heap would grow whenever the machine let it win. The thread makes
+   its cache before the device starts. */
 static void engine(struct polled *p) {
+  void *volatile first = malloc(1);
+  free(first);
+  lock(&p->mu);
+  p->itself = 1;
+  cond_broadcast(&p->work);
+  unlock(&p->mu);
   for (;;) {
     lock(&p->mu);
     struct polled_run *r;
@@ -1001,10 +1013,10 @@ static void *engine_main(void *p) {
 
 value rig_test_polled_start(value v_p) {
   struct polled *p = Polled_val(v_p);
-  lock(&p->mu);
-  p->itself = 1;
-  unlock(&p->mu);
   if (!spawn(p)) caml_failwith("Polled: cannot start the driver's thread");
+  lock(&p->mu);
+  while (!p->itself) cond_wait(&p->work, &p->mu);
+  unlock(&p->mu);
   return Val_unit;
 }
 

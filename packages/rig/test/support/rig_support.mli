@@ -544,7 +544,9 @@ val heap_bytes : unit -> int option
     in use, since the allocator's own total counts free memory too. On glibc it
     first fills the calling thread's cache of freed chunks, which glibc counts
     as allocated, until a further fill leaves the count as it was, so two counts
-    on one thread differ by what was allocated and not freed between them. *)
+    on one thread differ by what was allocated and not freed between them, and
+    by the cache of 656 bytes glibc makes each thread at its first allocation or
+    free. A {!Polled} device that runs itself makes its thread's as it opens. *)
 
 val descriptors : unit -> int option
 (** [descriptors ()] is the number of file descriptors the process holds open,

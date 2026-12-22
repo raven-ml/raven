@@ -2777,7 +2777,10 @@ let exercise ~fork =
 
 (* Returns what a program left to its devices: four rounds of a full collection,
    then a wait for every device's work and its cache given back, since a chain
-   of finalisers frees its memory one round late. *)
+   of finalisers frees its memory one round late. Then the runtime gives back
+   its tables of pointers to the minor heap, up to 800 KB each: it makes each at
+   its first use, whichever program that is, and frees them when the minor
+   heap's size changes. *)
 let settle () =
   for _ = 1 to 4 do
     Gc.full_major ();
@@ -2795,7 +2798,10 @@ let settle () =
         | exception Rig.Lost _ -> ());
         Rig.free_cache d)
       ((Rig.host :: Rig_disk.device :: List.map (fun s -> s.d) pooled) @ gpus)
-  done
+  done;
+  let control = Gc.get () in
+  Gc.set { control with minor_heap_size = control.minor_heap_size / 2 };
+  Gc.set control
 
 (* The C heap's bytes and the open descriptors after [n] programs, settled. *)
 let census ~fork n =
