@@ -12472,7 +12472,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py`, whose multiply-add is `vfmadd` alone.
 - **tolk:** `Selection.negation_of_bits` and `Selection.multiply_add`; the
-  multiply-adds of `X86`, `Arm64` and `Riscv64`.
+  multiply-adds of `X86`, `Arm64`, `Riscv64` and `Nvidia`.
 - **Differs:** a multiply-add whose factor or term is an opposite is the
   instruction that negates the product or the term. NaNs may differ in their
   sign.

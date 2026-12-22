@@ -1971,10 +1971,26 @@ module Make () : S = struct
     let s, b = source b in
     ins dt (form s family) [ general a; b ]
 
+  (* The row changes the sign of the product and of [c], but none of an
+     immediate, whose operand is then negated before. *)
   let float_mulacc source family dt u =
-    let a, b = constant_last (nth u 0) (nth u 1) in
-    let s, b, c = two_sources source b (nth u 2) in
-    ins dt (form s family) [ general a; b; c; as_is ]
+    let of_ (a, b, c) signs =
+      let a, b = constant_last a b in
+      let s, b, c = two_sources source b c in
+      Option.map
+        (fun signs -> ins dt (form s family) [ general a; b; c; imm signs ])
+        (signs s)
+    in
+    let (product, addend), operands = Selection.multiply_add u in
+    let product = Bool.to_int product and addend = Bool.to_int addend in
+    let signs = function
+      | Registers -> Some (product lor (addend lsl 1))
+      | Second _ -> if product = 0 then Some addend else None
+      | Third _ -> if addend = 0 then Some product else None
+    in
+    match of_ operands signs with
+    | Some _ as folded -> folded
+    | None -> of_ (nth u 0, nth u 1, nth u 2) (fun _ -> Some 0)
 
   let on_floats ~source ~sum ~product ~mulacc u =
     let dt = dtype u and a = nth u 0 in
@@ -1982,7 +1998,7 @@ module Make () : S = struct
     | Op.Add -> Some (float_sum source sum dt ~negated:false a (nth u 1))
     | Op.Sub -> Some (float_sum source sum dt ~negated:true a (nth u 1))
     | Op.Mul -> Some (float_product source product dt a (nth u 1))
-    | Op.Mulacc -> Some (float_mulacc source mulacc dt u)
+    | Op.Mulacc -> float_mulacc source mulacc dt u
     | _ -> None
 
   let bf16_one = imm 0x3f80
@@ -2004,7 +2020,7 @@ module Make () : S = struct
           [ general a; general (nth u 1); half_negative_zero; as_is ]
         in
         Some (ins dt (form (Third Imm) hfma2_bf16) srcs)
-    | Op.Mulacc -> Some (float_mulacc source16 hfma2_bf16 dt u)
+    | Op.Mulacc -> float_mulacc source16 hfma2_bf16 dt u
     | _ -> None
 
   let truncated u =
