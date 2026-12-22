@@ -571,7 +571,7 @@ module Make () : S = struct
   (* Into a whole register, by the bits of an element. *)
   let load_broadcast =
     let row (elt, opcode) = (elt, broadcast (M elt) elt opcode 256) in
-    List.map row [ (16, 0x79); (32, 0x58); (64, 0x59) ]
+    List.map row [ (8, 0x78); (16, 0x79); (32, 0x58); (64, 0x59) ]
 
   (* Words have an instruction of their own, in the first map. *)
   let vpextr =
@@ -1294,11 +1294,12 @@ module Make () : S = struct
     else if is (-1L) then ones dt
     else table dt w (List.init (8 * vector_bytes / w) (Fun.const v))
 
-  (* The [b] bits at the address [at]. *)
+  (* The [b] bits at the address [at]. A move from memory takes 32 bits at
+     least. *)
   let load_vector dt =
     let load b at =
-      if b < 32 then moved dt b (ins dt (of_width b load_zx) (operands at))
-      else ins dt (of_width b vload) (operands at)
+      let family = if b < 32 then load_broadcast else vload in
+      ins dt (of_width b family) (operands at)
     in
     load_parts ~load ~join:(join dt)
 

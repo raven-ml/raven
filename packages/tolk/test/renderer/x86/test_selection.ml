@@ -131,6 +131,20 @@ let reads_high_halves (from, into) =
     greater int ~msg:"halves paired" ~than:0
       (List.length (List.filter (contains "vshufps") code))
 
+(* Three bytes loaded whole, as this kernel's last ones after its loops, are 16
+   bits and the 8 past them. Each part is narrower than a move from memory into
+   a vector register, and loads there by one instruction, through no general
+   register. *)
+let loads_three_bytes dt =
+  let code = lines (listing (compile (run_over_itself dt))) in
+  let runs_on l = not (String.starts_with ~prefix:"jl" l) in
+  let last = List.rev (List.take_while runs_on (List.rev code)) in
+  let having mnemonic = List.filter (contains mnemonic) last in
+  equal ~msg:"through a general register" (list string) []
+    (having "vmovd   xmm");
+  equal ~msg:"parts loaded" (pair int int) (1, 1)
+    (List.length (having "vpbroadcastw"), List.length (having "vpbroadcastb"))
+
 let recorded k =
   print_string (listing (compile k));
   expect (output ())
@@ -266,6 +280,10 @@ let () =
            ~id:(fun pair -> (high_halves pair).name)
            Dtype.[ (Int64, Int32); (Uint64, Uint32); (Uint32, Uint16) ]
            reads_high_halves;
+         cases "three bytes load into a vector register"
+           ~id:(Format.asprintf "%a" Dtype.pp)
+           Dtype.[ Int8; Uint8 ]
+           loads_three_bytes;
          test "a kernel leaves the machine's state as it found it"
            leaves_the_state_it_found;
          test "every row is selected" selects_every_row;
