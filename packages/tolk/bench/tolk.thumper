@@ -226,6 +226,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # pending: wall_time of chains/lower-divisions, to record on a quiet machine
 # pending: divided/ordinary-8, divided/rare-8 and divided/rare-f64-8, to record on a quiet machine
 # pending: wall_time of gated-nv/eight-loads-every-other-block-off, to record on a quiet machine
+# pending: every chains/loads-first row, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh under load 55.6 on 14 cores
 # forced: blessed alloc_words of every row that had them but chains/lower-divisions-fresh under load 35.7 to 43.4 on 12 cores
 

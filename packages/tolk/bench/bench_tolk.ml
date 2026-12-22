@@ -32,10 +32,11 @@
    whose stores join one loop, each weighed with each it joins.
 
    [chains] orders a kernel of one chain of 10,000 operations, whose steps tie
-   in the linear order all down the chain, and renders a flat sum of 8,000
-   loads, written as several functions, and lowers a chain of 100 divisions to
-   NVIDIA's instructions, each division a branch: their costs grow with the
-   chain, not its square.
+   in the linear order all down the chain, orders the accesses of a chain of
+   4,000 registers and of 2,000 registers read after one loop, renders a flat
+   sum of 8,000 loads, written as several functions, and lowers a chain of 100
+   divisions to NVIDIA's instructions, each division a branch: their costs grow
+   with the chain, not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations. [x86] runs some
@@ -1044,15 +1045,22 @@ let outputs =
         (Rangeify.get_kernel_graph ~cores:Cores.host);
     ]
 
-(* [chains] orders and renders kernels of one chain, each step read once by
-   the next, for the host: [linearize] [chain_length] operations, a product
-   and a sum a step, whose steps tie in the linear order all down the chain,
-   and [render-sum] a sum of [summed_loads] loads, flat expressions declared
-   as their text grows long, in a kernel long enough to be written as several
-   functions. [lower-divisions] lowers [divisions] divisions to instructions of
-   NVIDIA's GPUs, where each has a branch for its rare operands. *)
+(* [chains] orders and renders kernels of one chain, each step read once by the
+   next, for the host: [linearize] [chain_length] operations, a product and a
+   sum a step, whose steps tie in the linear order all down the chain, and
+   [render-sum] a sum of [summed_loads] loads, flat expressions declared as
+   their text grows long, in a kernel long enough to be written as several
+   functions. [loads-first] orders the accesses of [registers] registers, each
+   written and read back a step after the one before it, whose accesses lie near
+   each other, and [loads-first-loop] those of [summed_registers] registers that
+   one loop sums into, each read again after it, whose accesses lie a loop's
+   body apart. A lowering of the chain takes a second, and hides the pass.
+   [lower-divisions] lowers [divisions] divisions to instructions of NVIDIA's
+   GPUs, where each has a branch for its rare operands. *)
 let chain_length = 10_000
 let summed_loads = 8_000
+let registers = 4_000
+let summed_registers = 2_000
 let divisions = 100
 
 let element slot n i =
@@ -1070,6 +1078,44 @@ let chain name op n () =
   let first = Ops.load (element 1 1 0) [] in
   kernel name (List.fold_left step first (List.init n Fun.id))
 
+let register slot = Shape.placeholder ~slot ~addrspace:Reg [ 1 ] Dtype.Float32
+let place buf = Ops.index buf [ Ops.int ~dtype:Int32 0 ]
+
+let through_registers () =
+  let step r slot =
+    let register = register slot in
+    let stored = Ops.store (place register) (Ops.alu r Mul [ r ]) in
+    Ops.load (place (Ops.after register [ stored ])) []
+  in
+  let first = Ops.load (element 1 1 0) [] in
+  kernel "registers" (List.fold_left step first (List.init registers Fun.id))
+
+(* Trip [i] adds to each register 8 products and sums of its own element. *)
+let through_loop () =
+  let open Ops.O in
+  let n = summed_registers and trips = 100 in
+  let i32 k = Ops.int ~dtype:Int32 k in
+  let i = Ops.range ~axis_type:Loop (Sym (i32 trips)) [ 0 ] in
+  let x = Shape.param ~shape:[ Int Stdlib.(trips * n) ] 1 Float32 in
+  let out = Shape.param ~shape:[ Int n ] 0 Float32 in
+  let sum slot =
+    let register = register slot in
+    let start = Ops.store (place register) (Ops.float ~dtype:Float32 0.) in
+    let held = Ops.load (place (Ops.after register [ start; i ])) [] in
+    let v = Ops.load (Ops.index x [ (i * i32 n) + i32 slot ]) [] in
+    let step y k = (y * v) + Ops.float ~dtype:Float32 (Float.of_int k) in
+    let term = List.fold_left step v (List.init 8 succ) in
+    Ops.store (place register) (held + term)
+  in
+  let loop = Ops.end_ (Ops.group (List.init n sum)) [ i ] in
+  let read slot =
+    let total = Ops.load (place (Ops.after (register slot) [ loop ])) [] in
+    Ops.store (Ops.index out [ i32 slot ]) total
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"registers_after_loop" ())
+    (List.init n read)
+
 let summed () =
   let n = summed_loads in
   let x i = Ops.load (element 1 n i) [] in
@@ -1086,6 +1132,8 @@ let chains =
   in
   Thumper.group "chains"
     (staged ~setup:affine "linearize" Linearizer.linearize
+    @ staged ~setup:through_registers "loads-first" Order.loads_first
+    @ staged ~setup:through_loop "loads-first-loop" Order.loads_first
     @ [ bench ~setup:summed "render-sum" (fun l -> renderer.render l) ]
     @ staged
         ~setup:(chain "divisions" Fdiv divisions)

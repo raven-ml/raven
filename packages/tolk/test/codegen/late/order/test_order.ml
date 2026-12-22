@@ -216,15 +216,16 @@ let loops =
 
 (* Random kernels
 
-   Loads and stores of [a], each after some of those before it: [after] counts
-   back from the access, [1] the one before it. An access reaches [length]
-   elements from [at + i * step + j * own], [i] a loop both kinds share and [j]
-   a loop of its own. In loops the start is computed in [dt] as [(i * step + j *
-   own + up) + (at - up)], whose last constant wraps where [dt] is unsigned and
-   [up] is past [at]. *)
+   Loads and stores of a few buffers, [slot] the buffer's, each after some of
+   those before it: [after] counts back from the access, [1] the one before it.
+   An access reaches [length] elements from [at + i * step + j * own], [i] a
+   loop both kinds share and [j] a loop of its own. In loops the start is
+   computed in [dt] as [(i * step + j * own + up) + (at - up)], whose last
+   constant wraps where [dt] is unsigned and [up] is past [at]. *)
 
 type access = {
   stores : bool;
+  slot : int;
   at : int;
   length : int;
   step : int;
@@ -237,16 +238,18 @@ type access = {
 let wraps x = Dtype.is_unsigned x.dt && x.up > x.at && (x.step > 0 || x.own > 0)
 
 let pp_access ppf x =
-  Format.fprintf ppf "%s (i*%d+j*%d+%d)+%d:%d in %a after [%s]"
+  Format.fprintf ppf "%s %d (i*%d+j*%d+%d)+%d:%d in %a after [%s]"
     (if x.stores then "store" else "load")
-    x.step x.own x.up (x.at - x.up) x.length Dtype.pp x.dt
+    x.slot x.step x.own x.up (x.at - x.up) x.length Dtype.pp x.dt
     (String.concat ";" (List.map string_of_int x.after))
 
-let accesses ~loops ~count =
+let accesses ~loops ~buffers ~count =
   let open Gen in
+  let* buffers in
   let coefficient = if loops then int_range 0 4 else constant 0 in
   let access =
     let+ stores = bool
+    and+ slot = int_range 0 (buffers - 1)
     and+ at = int_range 0 11
     and+ length = of_list [ 1; 2; 4 ]
     and+ step = coefficient
@@ -256,7 +259,7 @@ let accesses ~loops ~count =
       else constant Dtype.Int32
     and+ up = if loops then int_range 0 8 else constant 0
     and+ after = list ~size:(int_range 0 3) (int_range 1 6) in
-    { stores; at; length; step; own; dt; up; after }
+    { stores; slot; at; length; step; own; dt; up; after }
   in
   with_pp
     (Format.pp_print_list pp_access)
@@ -288,11 +291,12 @@ let nodes xs =
     let count = Float.of_int (List.length nodes) in
     let value = Ops.const ~dtype:Float32 (`Float count) in
     let access = if x.stores then store ~value else load in
-    access ~n:x.length (Ops.after a after) start :: nodes
+    access ~n:x.length (Ops.after (buffer x.slot) after) start :: nodes
   in
   List.rev (List.fold_left add [] xs)
 
-(* Whether some trip of the shared loop has the two reach one element. *)
+(* Whether some trip of the shared loop has the two, of one buffer, reach one
+   element. *)
 let meet x y =
   let trips_of k = if k = 0 then [ 0 ] else List.init trips Fun.id in
   let starts x i =
@@ -330,7 +334,7 @@ let drawn free xs =
   let n = Array.length xs and reaches = Ops.reaches ~calls:Skip in
   let all = List.init n Fun.id in
   let is_pair l s =
-    (not xs.(l).stores) && xs.(s).stores
+    (not xs.(l).stores) && xs.(s).stores && xs.(l).slot = xs.(s).slot
     && free xs.(l) xs.(s)
     && not (reaches nodes.(l) nodes.(s) || reaches nodes.(s) nodes.(l))
   in
@@ -347,8 +351,7 @@ let drawn free xs =
   (kernel (Array.to_list nodes), pairs, has_order n waits)
 
 (* Accesses at constants are shown apart wherever they are, so that nothing
-   waits in a kernel without a pair. A chain has more accesses than an int has
-   bits. *)
+   waits in a kernel without a pair. *)
 let exact count xs =
   let k, pairs, has_order = drawn meet xs in
   cover ~share:0.05 (count ^ ", a pair") (pairs <> [] && has_order);
@@ -362,15 +365,32 @@ let exact count xs =
         Order.loads_first k)
 
 (* A chain in which each access is after the one before it, but one that may be
-   after none. *)
+   after none. It has more accesses than a word has bits, and so may its first
+   few buffers alone. *)
 let chained =
   let open Gen in
-  let+ xs = accesses ~loops:false ~count:(int_range 60 80)
-  and+ cut = option (int_range 1 79) in
+  let+ xs =
+    accesses ~loops:false ~buffers:(int_range 1 6) ~count:(int_range 60 120)
+  and+ cut = option (int_range 1 119) in
   List.mapi
     (fun n x ->
       { x with after = (if n = 0 || cut = Some n then [] else [ 1 ]) })
     xs
+
+(* The order asks an int's bits of accesses at once, of those that an access of
+   the other kind follows in their buffer. *)
+let long_chain xs =
+  let is_met later x =
+    List.exists (fun y -> y.slot = x.slot && y.stores <> x.stores) later
+  in
+  let rec met = function
+    | [] -> 0
+    | x :: later -> Bool.to_int (is_met later x) + met later
+  in
+  let _, pairs, has_order = drawn meet xs in
+  cover ~share:0.05 "chain, a pair, more accesses than are asked at once"
+    (pairs <> [] && has_order && met xs > Sys.int_size);
+  exact "chain" xs
 
 (* In loops a store may wait for a load that it never meets, and so may two that
    then have no order. *)
@@ -388,12 +408,14 @@ let random =
   group "of random accesses"
     [
       prop "each store of a few waits for the loads it meets"
-        (accesses ~loops:false ~count:(Gen.int_range 2 5))
+        (accesses ~loops:false ~buffers:(Gen.int_range 1 3)
+           ~count:(Gen.int_range 2 7))
         (exact "few");
       prop "each store waits for the loads it meets where a long chain is cut"
-        chained (exact "chain");
+        chained long_chain;
       prop "each store waits for the loads it meets in loops"
-        (accesses ~loops:true ~count:(Gen.int_range 2 5))
+        (accesses ~loops:true ~buffers:(Gen.int_range 1 3)
+           ~count:(Gen.int_range 3 7))
         sound;
     ]
 

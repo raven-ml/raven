@@ -10,10 +10,9 @@ let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
 (* Accesses *)
 
-(* The load or store [node] reaches [length] elements of [itemsize] bytes from
+(* A load or a store that reaches [length] elements of [itemsize] bytes from
    [offset] past [base], or past 0, modulo the values of [bits] bits. *)
 type access = {
-  node : t;
   base : t option;
   offset : Bigint.t;
   bits : int;
@@ -30,7 +29,7 @@ let access node =
       let base, offset = Coalesce.split start in
       let bits = Dtype.bitsize (dtype start) in
       let length = max_numel p and itemsize = Dtype.itemsize (dtype buf) in
-      { node; base; offset; bits; length; itemsize }
+      { base; offset; bits; length; itemsize }
   | _ ->
       invalid_argf "%s through %s, which is neither an index nor a run"
         (Op.name (op node))
@@ -51,47 +50,71 @@ let apart a b =
 (* The loads and stores of [nodes] that may reach one element and neither of
    which depends on the other, each as the load and the store. *)
 let unordered nodes =
+  let nodes = Array.of_list nodes in
+  let is_load i = is Op.Load nodes.(i) in
   let storage u = buf_uop (nth u 0) in
-  let accessed_by o =
-    let tbl = Tbl.create 16 in
-    List.iter (fun u -> if is o u then Tbl.replace tbl (storage u) ()) nodes;
-    tbl
-  in
-  let loaded = accessed_by Op.Load and stored = accessed_by Op.Store in
-  (* Only storage both loaded and stored can hold such a pair. *)
-  let is_paired u =
-    (is Op.Load u && Tbl.mem stored (storage u))
-    || (is Op.Store u && Tbl.mem loaded (storage u))
-  in
-  (* Those accesses are numbered as they are met, and [before] holds those each
-     node is or depends on, as a set of bits. Of two accesses, only the later
-     one met can depend on the other. *)
-  let before = Tbl.create 64 and met = ref 0 and pairs = ref [] in
+  let places = Tbl.create 64 in
   let loads = Tbl.create 16 and stores = Tbl.create 16 in
-  let found u = Option.value (Tbl.find_opt before u) ~default:Bigint.zero in
-  let add_access u set =
-    let a = access u and b = storage u in
-    let is_load = is Op.Load u in
-    let own, others = if is_load then (loads, stores) else (stores, loads) in
-    let is_before i = Bigint.(sign (extract set i 1)) <> 0 in
-    let pair (i, o) =
-      if not (apart a o || is_before i) then
-        pairs := (if is_load then (u, o.node) else (o.node, u)) :: !pairs
+  let visit i u =
+    Tbl.replace places u i;
+    if is Op.Load u then Tbl.push loads (storage u) i
+    else if is Op.Store u then Tbl.push stores (storage u) i
+  in
+  Array.iteri visit nodes;
+  let place = Tbl.find places in
+  let srcs = Array.map (fun u -> List.map place (src_without_body u)) nodes in
+  let accesses = Array.map (fun u -> lazy (access u)) nodes in
+  let apart i j = apart (Lazy.force accesses.(i)) (Lazy.force accesses.(j)) in
+  (* The stores of what the load at [i] reads, or the loads of what the store
+     there writes, the last first. *)
+  let others i =
+    Tbl.listed (if is_load i then stores else loads) (storage nodes.(i))
+  in
+  let is_asked i =
+    (is_load i || is Op.Store nodes.(i))
+    && match others i with [] -> false | last :: _ -> last > i
+  in
+  (* Which of the accesses [asked] each node is or depends on, a bit each. *)
+  let before = Array.make (Array.length nodes) 0 in
+  (* The pairs of the accesses [asked], in their order, with those after them,
+     which depend on them only through the nodes between. *)
+  let pairs_of asked =
+    let first = List.hd asked in
+    let last =
+      List.fold_left (fun l i -> Int.max l (List.hd (others i))) first asked
     in
-    List.iter pair (Tbl.listed others b);
-    Tbl.push own b (!met, a);
-    let bit = Bigint.(shift_left one !met) in
-    incr met;
-    Bigint.logor set bit
+    Array.fill before first (last - first + 1) 0;
+    List.iteri (fun bit i -> before.(i) <- 1 lsl bit) asked;
+    for i = first to last do
+      let add set s = if s < first then set else set lor before.(s) in
+      before.(i) <- List.fold_left add before.(i) srcs.(i)
+    done;
+    let pairs bit i =
+      let is_pair j = before.(j) land (1 lsl bit) = 0 && not (apart i j) in
+      List.take_while (fun j -> j > i) (others i)
+      |> List.filter is_pair
+      |> List.map (fun j -> (i, j))
+    in
+    List.concat (List.mapi pairs asked)
   in
-  let visit u =
-    let add set s = Bigint.logor set (found s) in
-    let set = List.fold_left add Bigint.zero (src_without_body u) in
-    let set = if is_paired u then add_access u set else set in
-    if Bigint.sign set <> 0 then Tbl.replace before u set
+  (* A walk for as many accesses as an int has bits. Accesses that follow each
+     other mostly end near each other, so that most walks are short. *)
+  let rec ask = function
+    | [] -> []
+    | asked ->
+        let pairs = pairs_of (List.take Sys.int_size asked) in
+        List.rev_append pairs (ask (List.drop Sys.int_size asked))
   in
-  List.iter visit nodes;
-  !pairs
+  let node (i, j) =
+    if is_load i then (nodes.(i), nodes.(j)) else (nodes.(j), nodes.(i))
+  in
+  (* Any order of the pairs is right. This one, the pairs of the last access
+     first, only keeps the listings of kernels as they are. *)
+  let last_first (i, j) (i', j') =
+    match Int.compare j' j with 0 -> Int.compare i i' | c -> c
+  in
+  List.init (Array.length nodes) Fun.id
+  |> List.filter is_asked |> ask |> List.sort last_first |> List.map node
 
 (* Loops *)
 
