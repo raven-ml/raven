@@ -570,7 +570,9 @@ last:;
 }
 
 /* The hash table for [n] input bytes, NULL when it needs none; [*ok] is
-   false when it needs one and the allocation is refused. */
+   false when it needs one and the allocation is refused. On the stack it
+   would need neither, but clang's encoder then takes 6 % more time on
+   text, though gcc's takes 9 % less. */
 static uint16_t *table_for(size_t n, bool *ok) {
   if (n < MIN_INPUT) {
     *ok = true;
