@@ -391,7 +391,7 @@ let device ~word self =
    answer and the handler. [gpu] refused a negative [i]. *)
 let open_ ~word i =
   guarded "Rig_metal.gpu" @@ fun () ->
-  if i > 0 then Error (strf "no such GPU; Metal sees %d" (gpus ()))
+  if i > 0 then Error (strf "no GPU %d; Metal sees %d" i (gpus ()))
   else
     let self = open_device word in
     if self = -no_memory then raise Out_of_memory

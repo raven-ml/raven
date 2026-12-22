@@ -348,7 +348,10 @@ let () =
              test "a GPU past the count is an error naming the count" (fun () ->
                  let n = counted () in
                  let e = require_error (Rig_gpu_support.opened (N.gpu n)) in
-                 contains ~sub:(Printf.sprintf "has %d NVIDIA GPUs" n) e);
+                 equal string
+                   (Printf.sprintf "no GPU %d; the machine has %d NVIDIA GPUs" n
+                      n)
+                   e);
              test "an open inside a lock of its thread's raises" inside_lock;
              test "a GPU has one device until it is stopped" once;
              test "a GPU has one device whatever the root" other_root;

@@ -352,7 +352,8 @@ let find_symbol name =
 let claim held =
   protect held_lock @@ fun () ->
   let p = Atomic.get held in
-  if p > 0 then Error "the GPU has a device open; stop it first"
+  if p > 0 then
+    Error "the GPU has a device open in this process; close it first"
   else
     match if p = unheld then 1 else ended (-p) with
     | 1 ->
@@ -395,10 +396,7 @@ let open_ ~word i =
   guarded "Rig_cuda.gpu" @@ fun () ->
   let* g = find_gpus () in
   let n = Array.length g.devices in
-  if i >= n then
-    Error
-      (if n = 0 then "no such GPU; CUDA sees none"
-       else strf "no such GPU; CUDA sees %d" n)
+  if i >= n then Error (strf "no GPU %d; CUDA sees %d" i n)
   else
     let d = g.devices.(i) in
     match

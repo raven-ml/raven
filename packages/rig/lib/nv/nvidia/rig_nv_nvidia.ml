@@ -1289,7 +1289,7 @@ let count_under ~root = Result.map List.length (buses_under ~root)
 let count () = count_under ~root:"/"
 
 let device_name i =
-  if i < 0 then invalid_argf "Rig_nv_nvidia.gpu: GPU %d < 0" i;
+  if i < 0 then invalid_argf "Rig_nv_nvidia.gpu: GPU %d is negative" i;
   if i = 0 then "NV" else strf "NV:%d" i
 
 (* The bus address of GPU [i] of the machine under [root]. *)
@@ -1302,7 +1302,7 @@ let nth_bus ~root i =
   match List.nth_opt buses i with
   | None ->
       Error
-        (strf "no GPU %d: the machine has %d NVIDIA GPUs" i (List.length buses))
+        (strf "no GPU %d; the machine has %d NVIDIA GPUs" i (List.length buses))
   | Some bus -> Ok bus
 
 (* GPU [i] of the machine under [root], its objects made at its first call. *)
@@ -1323,7 +1323,8 @@ let open_ ?(wrap = Fun.id) ~root ~word i =
       (* The claim is given back on any end of the make but its [Ok], and
          nothing allocates between the claim and the make. *)
       if not (Atomic.compare_and_set g.opened false true) then
-        Error (strf "%s has a device open" g.bus)
+        Error
+          (strf "%s has a device open in this process; close it first" g.bus)
       else
         match Rig_nv.make ~word p with
         | Ok _ as d -> d
@@ -1420,7 +1421,7 @@ let powered ~root bus =
 
 let usage ~window i =
   Rig_nv.Lock.guarded "Rig_nv_nvidia.usage" @@ fun () ->
-  if i < 0 then invalid_argf "Rig_nv_nvidia.usage: GPU %d < 0" i;
+  if i < 0 then invalid_argf "Rig_nv_nvidia.usage: GPU %d is negative" i;
   (* The message names no value: rig has no float printer of its own, and
      Printf's [%g] writes the C library's exponent, of three digits under
      mingw-w64. *)
