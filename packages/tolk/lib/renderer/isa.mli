@@ -132,9 +132,8 @@ val is_copy : Ops.t -> bool
 
 val label : Ops.t -> Ops.t
 (** [label u] is the instruction that marks a place in the list, named by the
-    node [u]: a jump's first operand is the name of the place it jumps to. An
-    instruction set names a loop's start and its exit by two nodes, such as the
-    loop's {!Op.Range} and another made of it. *)
+    node [u]: a jump's first operand is the name of the place it jumps to, such
+    as the {!Op.Range} of the loop that it runs again. *)
 
 val is_label : Ops.t -> bool
 (** [is_label u] is [true] iff [u] is a {!label}. *)
@@ -144,16 +143,15 @@ val is_label : Ops.t -> bool
     Selected instructions are listed ({!Linearizer.linearize}), and the list is
     readied for allocation ({!t.pre_regalloc_matcher}). In a ready list:
     - each node comes after its sources. The lines that run are calls, register
-      buffers, ranges and ends; the others state orders and constants;
+      buffers, ranges, branches and their ends; the others state orders and
+      constants;
     - an instruction that returns a value has a register for it, and one that
       reads flags stands just after the compare that sets them, but for the
       {!Op.If} of the branch that a jump starts;
     - a {!copy} is of one unit;
-    - a loop is the lines after an {!Op.Range} up to the last line that runs and
+    - a loop is the lines after an {!Op.Range} up to the one line that runs and
       has it as a source, a {!label} apart, which reads and writes no register
-      of a {{!type-file}file}. The other such lines leave the loop from its
-      start: no line up to the last of them writes a register of a file, those
-      of a loop or a branch in it included. A loop with none runs once at least;
+      of a {{!type-file}file}. No other line leaves it: it runs once at least;
     - a {{!branches}branch} is the lines after an {!Op.If} up to its
       {!Op.Endif}: a loop that may run no trip and runs no second. The jump that
       skips it stands before the [If], with what it reads;
@@ -175,12 +173,11 @@ val is_label : Ops.t -> bool
       writes, such as a stack pointer, is no virtual register's choice. One of
       no file is the instruction set's to keep, such as a predicate that a
       loop's test writes and the jump after it reads;
-    - each instruction finds registers enough, a loop's lines up to the jump out
-      counting as one. Of two registers that it reads, or of two that it writes,
-      the choices are apart, or one's are all among the other's, counted in
-      units. A register's choices have more units than the others among them can
-      take, each counted as the {!block} of the longer of the two. Where the
-      instruction
+    - each instruction finds registers enough. Of two registers that it reads,
+      or of two that it writes, the choices are apart, or one's are all among
+      the other's, counted in units. A register's choices have more units than
+      the others among them can take, each counted as the {!block} of the longer
+      of the two. Where the instruction
       {{!type-writes}writes over its first operand or apart from all}, its first
       result counts the operands that it may not be written over too.
 
@@ -265,7 +262,7 @@ and overflow =
           each way of {!Dtype.Uint64}, whatever the value's type. *)
   | Refused
       (** Nowhere: a list that needs more registers is refused, and so is one
-          whose ways out of a loop leave a register in two places. *)
+          with a loop or a branch whose ways leave a register in two places. *)
 
 type t = {
   isel_matcher : Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t;
@@ -319,9 +316,8 @@ type t = {
   post_regalloc_matcher : lines;
       (** The rewrites from allocated lines to the machine's instructions: each
           {!copy} becomes a move, or nothing where its two registers are one,
-          each instruction that writes its first operand is preceded by a move
-          where it needs one, and each loop's end becomes its jump back and the
-          label of its exit. *)
+          and each instruction that writes its first operand is preceded by a
+          move where it needs one. *)
   asm : Ops.t -> Ops.t -> string;
       (** [asm prg lin] is the machine code of the {!Op.Program} [prg], whose
           instructions are the {!Op.Linear} [lin]. *)
@@ -342,8 +338,8 @@ val defined : t -> Ops.t -> defined list
 (** {1:branches Branches}
 
     A range bounded by [where c 1 0] is a loop of one trip where [c] holds and
-    of none elsewhere ({!Branches}). Any instruction set can count its trips.
-    One that states its jump writes a {e branch}, which counts nothing. *)
+    of none elsewhere ({!Branches}). An instruction set that states its jump
+    writes it as a {e branch}, which counts nothing. *)
 
 val with_branches : jump:(Ops.t -> Ops.t -> Ops.t -> Ops.t) -> t -> t
 (** [with_branches ~jump isa] is [isa], whose kernels have a branch for each

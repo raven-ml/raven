@@ -39,18 +39,15 @@
     place, whether its instructions write over an operand or not.
 
     {b Where ways meet.} A loop's first line is reached from above and from its
-    last line. The line after a loop that may run no trip, or after a branch, is
-    reached from the last line and from the jump out. All these ways find the
-    registers as they were at the loop's {!Op.Range} or the branch's {!Op.If}:
-    - the lines up to the last jump out write no register ({!Isa.lists}), and
-      what they read is in registers before the range, so that none is filled
-      among them;
-    - before the last line, what the next trip reads is put back in the
+    last line, and the line after a branch from its last line and from the jump
+    past it. Both ways find the registers as they were at the loop's {!Op.Range}
+    or the branch's {!Op.If}:
+    - before a loop's last line, what the next trip reads is put back in the
       registers it had;
-    - what is then in another register than at the start has left it for the
-      lines after. If one of them reads it, each line that writes it, before the
-      loop or in it, also stores it where its file overflows, and it is read
-      from there.
+    - what a branch ends with in another register than at its start has left it
+      for the lines after. If one of them reads it, each line that writes it,
+      before the branch or in it, also stores it where its file overflows, and
+      it is read from there.
 
     So a register may be written before a loop or a branch, written again in it
     and read after, in every file that overflows. *)
@@ -87,10 +84,9 @@ val allocate :
     trip takes before it reads them.
 
     Raises [Invalid_argument] naming the line if no line ends a range's loop, a
-    line that ends a loop reads or writes a register, a line writes one before a
-    jump out of a loop around it, a path reads a unit of a virtual register
-    before it writes it, a line names a part past its register, writes a
-    register that no file holds or that its file holds no choice of whole, an
-    instruction is left no register to take, or a file that overflows
-    {{!Isa.Refused}nowhere} has too few, or must store a register that is in two
-    places where ways meet. *)
+    line that ends a loop reads or writes a register, a line before it reads the
+    range, a path reads a unit of a virtual register before it writes it, a line
+    names a part past its register, writes a register that no file holds or that
+    its file holds no choice of whole, an instruction is left no register to
+    take, or a file that overflows {{!Isa.Refused}nowhere} has too few, or must
+    store a register that is in two places where ways meet. *)

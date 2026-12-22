@@ -11657,15 +11657,15 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Differs:** a value's slot comes from its eviction, and its register is
   stored there at every write of it, the first write included. tinygrad gives a
   slot at the first fill. A register is live where a path reads it before
-  writing it, a path running no trip of a loop that an `End` closes, or several;
+  writing it, a path skipping a branch, or running a loop's trips again;
   tinygrad's ranges run from the first write or read to the last. A register
   that a path reads before any write is refused. Registers holding no value
   still to be read are taken first. What an instruction defines is in distinct
   registers, those of the fewest choices first, and each is stored where it has
   a slot, where tinygrad stores the first alone.
-- **Reason:** (e): a register written before a loop, evicted, written again in
-  the loop and read after it must be found in its slot when the loop runs no
-  trip, and when it runs one.
+- **Reason:** (e): a register written before a branch, evicted, written again in
+  the branch and read after it must be found in its slot when the branch is
+  skipped, and when it runs.
 - **Pinned by:** the Regalloc suite (`test/codegen/late/regalloc`), `values`,
   whose lists compute the same before and after allocation and pass
   `Allocation.check`.
@@ -12579,8 +12579,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   operands, and what computes one writes it in its unit where it can take that
   unit's places and leaves enough to the other registers of any line. Each file
   is allocated in turn and overflows into the frame, into a register of a later
-  file, or nowhere, which refuses a list that needs more. What ways out of a
-  loop or a branch would leave in two places leaves its register instead, so a
+  file, or nowhere, which refuses a list that needs more. What the ways to the
+  end of a branch would leave in two places leaves its register instead, so a
   branch may write a register that was written before it. x86-64, arm64 and
   riscv64 have one file, which overflows into the frame.
 - **Reason:** (b): `Rune.jit` on a GPU without its vendor's compiler, as for

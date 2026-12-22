@@ -38,8 +38,8 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
 
 (* Lists
 
-   A list is numbered from 0. A loop is the lines from its range to the last
-   that reads the range, which ends it. A branch is the lines from its If to its
+   A list is numbered from 0. A loop is the lines from its range to the one that
+   reads the range, which ends it. A branch is the lines from its If to its
    Endif, a loop that may run no trip and runs no second.
 
    Each file is allocated in turn. [read_lines] finds the units of its registers
@@ -48,17 +48,12 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
    [rewrite] writes the lines anew. The units of a register are read, written,
    live and stored apart. Only where each goes is one choice. *)
 
-(* [exit] is the last line but [last] that leaves the loop, or [first] where
-   none does: that loop runs once at least. *)
 type loop = {
   first : int;
-  exit : int;
   last : int;
   outer : loop option;
-  is_branch : bool;
+  is_branch : bool; (* a loop that is none runs once at least *)
 }
-
-let may_skip loop = loop.is_branch || loop.exit > loop.first
 
 (* Where the value of a unit is found once another takes its place: in a slot,
    in what the instruction that made it makes again, or in a register of a file
@@ -105,7 +100,7 @@ let rec root r = match r.merged with Some r -> root r | None -> r
    loop starts and ends. The others state orders and constants. *)
 let runs u =
   match op u with
-  | Op.Call | Op.Buffer | Op.Range | Op.End | Op.If | Op.Endif -> true
+  | Op.Call | Op.Buffer | Op.Range | Op.If | Op.Endif -> true
   | _ -> false
 
 let opens_loop u = is Op.Range u || is Op.If u
@@ -130,27 +125,19 @@ let written_over (isa : Isa.t) l =
   | Apart, _ -> ([], uses l)
   | _ -> ([], [])
 
-(* The operands of the lines up to the last jump out of the loop that [l]
-   opens. *)
-let ahead lines l =
-  match l.opens with
-  | Some { first; exit; _ } ->
-      let operands k = lines.(first + 1 + k).operands in
-      List.concat (List.init (exit - first) operands)
-  | None -> []
-
 let ends_loop i l = match l.loop with Some l -> l.last = i | None -> false
 
 (* The innermost loop around each line, and the loop it opens. *)
 let loops nodes =
   let n = Array.length nodes in
   let opened = Tbl.create 8 in
-  let exit = Array.init n Fun.id and last = Array.make n (-1) in
+  let last = Array.make n (-1) in
   let read i s =
     if opens_loop s then
       match Tbl.find_opt opened s with
       | Some first when last.(first) < i ->
-          if last.(first) >= 0 then exit.(first) <- last.(first);
+          if last.(first) >= 0 then
+            refuse last.(first) "reads a loop that a later line ends";
           last.(first) <- i
       | _ -> ()
   in
@@ -170,8 +157,7 @@ let loops nodes =
       else begin
         let last = last.(first) in
         if last < first then refuse first "opens no loop";
-        let exit = exit.(first) and is_branch = is Op.If u in
-        current := Some { first; exit; last; outer; is_branch };
+        current := Some { first; last; outer; is_branch = is Op.If u };
         (outer, !current)
       end)
     nodes
@@ -276,14 +262,8 @@ let read_lines (isa : Isa.t) ~size has nodes =
     let reads_others = List.exists is_others read and is_gone = false in
     let loop, opens = loops.(i) in
     let l = { node; operands; results; reads_others; loop; opens; is_gone } in
-    let rec is_ahead = function
-      | Some l -> i <= l.exit || is_ahead l.outer
-      | None -> false
-    in
     if ends_loop i l && (uses l <> [] || defs l <> []) then
       refuse i "ends a loop and has registers";
-    if is_ahead loop && defs l <> [] then
-      refuse i "writes a register before a jump out of a loop around it";
     l
   in
   (Array.mapi line nodes, !count)
@@ -291,8 +271,8 @@ let read_lines (isa : Isa.t) ~size has nodes =
 (* Lives
 
    A unit is live at a line if a path from it reads the unit before it writes
-   it. A path may skip a branch, and a loop that a line leaves from its first
-   lines. From the end of any loop it runs the loop again or leaves it. *)
+   it. A path may skip a branch. From the end of a loop it runs the loop again
+   or leaves it. *)
 
 (* What is found of the units, in order: by unit, the lines that read it and
    that write it and the spans it is live in, and by the last line of each loop,
@@ -322,32 +302,33 @@ let read_first lines =
   let module Registers = Map.Make (Int) in
   let found = Array.make (Array.length lines) [] in
   (* What is live, by the loop whose lines read it: the innermost first, each
-     with whether it may be skipped. What no loop reads is left out. A write in
-     a loop that runs is one for the loops around it. *)
+     with whether it is a branch. What no loop reads is left out. A write in a
+     loop, which runs, is one for the loops around it. *)
   let rec write r = function
     | [] -> []
-    | (may_skip, live) :: around ->
-        let around = if may_skip then around else write r around in
-        (may_skip, Registers.remove r.id live) :: around
+    | (is_branch, live) :: around ->
+        let around = if is_branch then around else write r around in
+        (is_branch, Registers.remove r.id live) :: around
   in
   let read r = function
     | [] -> []
-    | (may_skip, live) :: around ->
-        (may_skip, Registers.add r.id r live) :: around
+    | (is_branch, live) :: around ->
+        (is_branch, Registers.add r.id r live) :: around
   in
   let leave loop live around =
     if not loop.is_branch then
       found.(loop.last) <- List.map snd (Registers.bindings live);
     match around with
     | [] -> []
-    | (may_skip, outer) :: around ->
+    | (is_branch, outer) :: around ->
         let either _ r _ = Some r in
-        (may_skip, Registers.union either live outer) :: around
+        (is_branch, Registers.union either live outer) :: around
   in
   let step i l live =
     let live =
       match l.loop with
-      | Some loop when loop.last = i -> (may_skip loop, Registers.empty) :: live
+      | Some loop when loop.last = i ->
+          (loop.is_branch, Registers.empty) :: live
       | _ -> live
     in
     match live with
@@ -371,13 +352,13 @@ let find_lives lines count =
   let writes = lines_of count lines (fun _ l -> defs l) in
   (* The end of the span being found of each unit, or -1. *)
   let live = Array.make count [] and until = Array.make count (-1) in
-  (* What is live after each loop that may be skipped and written in it, which
-     its range is reached with. *)
+  (* What is live after each branch and written in it, which its If is reached
+     with. *)
   let over = Array.make n [] in
   let reach i r = if until.(r.id) < 0 then until.(r.id) <- i in
   let rec leave last r = function
     | Some loop when loop.last <= last ->
-        if may_skip loop then over.(loop.last) <- r :: over.(loop.last);
+        if loop.is_branch then over.(loop.last) <- r :: over.(loop.last);
         leave last r loop.outer
     | _ -> ()
   in
@@ -447,9 +428,7 @@ let web_of lives id =
 (* The most units that the registers of a line keep from one more: each is as
    wide as the widest at most, and keeps the places that its block meets. *)
 let most_taken lines =
-  let registers l =
-    List.filter (( <> ) []) (ahead lines l @ l.operands @ l.results)
-  in
+  let registers l = List.filter (( <> ) []) (l.operands @ l.results) in
   (* The units of a physical register are each a run. *)
   let block units =
     let run = (List.hd units).run in
@@ -760,8 +739,9 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
   let until i p = match held.(p) with None -> 2 * n | Some r -> wanted r i in
 
   (* What [r] held is evicted. If it is live and has no home it is stored
-     wherever it is written, as what is read next may have been written before
-     the eviction, or after it in a loop that runs no trip. *)
+     wherever it is written: what is read next may be what a line before the
+     eviction wrote, or what one after it did, in a branch that may be skipped
+     or on the trip before. *)
   let evict i r =
     if is_live i r then begin
       give_home r real.(r.id);
@@ -871,10 +851,8 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
   let order r = (room r.run, r.run.units.(0).id, r.at) in
   let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
 
-  (* What a line reads, a loop's start also what the lines up to its jump out
-     do: they then fill nothing, and every way out finds the registers that the
-     loop started with. The operands that may take the fewest units come first,
-     so that each leaves the next what it needs. *)
+  (* The operands that may take the fewest units come first, so that each leaves
+     the next what it needs. *)
   let read i l =
     let now = result.(i) in
     (* An operand of one unit that no register holds is read from its home, if
@@ -910,8 +888,7 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
         now.read <- List.map (fun r -> (r, real.(r.id))) units @ now.read
       end
     in
-    let reads = List.concat (ahead lines l) @ uses l in
-    List.iter operand (by_run (List.sort_uniq in_order reads))
+    List.iter operand (by_run (List.sort_uniq in_order (uses l)))
   in
 
   (* What a line writes may take the registers it reads last. What a register
@@ -983,11 +960,10 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     List.map (fun r -> (r, real.(r.id))) (held_now ())
     |> List.sort (fun (r0, _) (r1, _) -> Int.compare r0.id r1.id)
   in
-  (* The ways out of a loop, and into its next trip, all find what its start
-     [entered] with. What the next trip reads is put back, but the unneeded.
-     What a loop that may run no trip holds elsewhere than it started with is
-     not there on every way: it leaves its register, and is stored if it is
-     live. *)
+  (* The next trip of a loop finds what its start [entered] with: what it reads
+     is put back, but the unneeded. What a branch holds elsewhere than it
+     started with is not there on the way past it: it leaves its register, and
+     is stored if it is live. *)
   let finish i =
     let loop = Option.get lines.(i).loop in
     let entered = entered.(i) in
@@ -1001,13 +977,13 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
         && not (is_unneeded r)
       then fill_at i (p - r.at) [ r ]
     in
-    if not loop.is_branch then List.iter restore entered;
     let leave p r =
       if not (List.exists (fun (r', p') -> r' == r && p' = p) entered) then
         evict i r
       else if is_unneeded r then need r loop.outer
     in
-    if may_skip loop then Array.iteri (fun p r -> Option.iter (leave p) r) held
+    if loop.is_branch then Array.iteri (fun p r -> Option.iter (leave p) r) held
+    else List.iter restore entered
   in
 
   let step i l =
@@ -1137,8 +1113,8 @@ let new_home (isa : Isa.t) (ctx : Isa.linear_ctx) (file : Isa.file) ~restoring i
   | Into next -> Register (Isa.vreg (ctx.vregs ()) Dtype.Uint64 next.registers)
   | Refused when restoring ->
       refuse i
-        "ends a loop whose ways out leave a register in two places, and its \
-         file overflows nowhere"
+        "ends a loop or a branch whose ways leave a register in two places, \
+         and its file overflows nowhere"
   | Refused -> refuse i "needs more registers than its file has"
 
 let allocate_file (isa : Isa.t) (ctx : Isa.linear_ctx) (nodes, origins)

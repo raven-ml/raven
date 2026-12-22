@@ -151,9 +151,6 @@ let choices m u =
 
 (* Loops *)
 
-let exit_of loop = Ops.v Op.Noop ~src:[ loop ]
-let leave loop x = Ops.ins ~dtype:Void (exit_of loop) "jz" [ x; loop ]
-
 let counted m ~id trips body =
   let reg = Isa.vreg id Int32 (general m) in
   let zero = Ops.ins ~regs:[ reg ] (i32 0) "imm" [] in
@@ -180,11 +177,8 @@ let before_allocation m ctx u =
   match Ops.op u with
   | Op.Buffer when not (in_registers u) -> Some (stack_buffer m ctx u)
   | Op.Call when is_compare u -> Some (u, [])
-  | Op.Call when List.mem (name u) [ "jge"; "jz" ] ->
-      (* A branch puts its jump in the list. One out of a loop reads its
-         range. *)
-      let leaves = List.exists (is Op.Range) (operands u) in
-      Some (u, if leaves then [ u ] else [])
+  (* A branch puts its jump in the list. *)
+  | Op.Call when List.mem (name u) [ "jge"; "jz" ] -> Some (u, [])
   | Op.Call -> Some (Isa.listed ~choices:(choices m) ctx u)
   | Op.Range -> Some (u, [ u; Isa.label u ])
   | _ -> None

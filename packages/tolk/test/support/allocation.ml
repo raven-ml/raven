@@ -174,8 +174,8 @@ let lines_of isa ~constants ~unit move before after =
   in
   Array.of_list (go [] before after)
 
-(* A loop is the lines after its range, to the last that reads the range, and a
-   branch those after its If. Only a line in it that leaves it can skip it. *)
+(* A loop is the lines after its range, to the one that reads the range, and a
+   branch those after its If, which the jump before it can skip. *)
 let is_branch = Ops.is Op.If
 let opens_loop u = Ops.is Op.Range u || is_branch u
 
@@ -265,15 +265,10 @@ let written_units stated units =
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 let is_gone l = is_call l.before && Ops.is Op.Noop l.after
 
-(* The loop a line leaves: a jump out of a loop reads its range, and one past a
-   branch is to the place that the branch's If reads. *)
-let left_by ~branch_of u =
+(* The branch a line jumps past, whose If reads the place it jumps to. *)
+let skipped_by ~branch_of u =
   match operands u with
-  | l :: rest when not (Isa.is_label u) ->
-      let loop = List.find_opt opens_loop (l :: rest) in
-      if Option.is_some loop then loop
-      else if Isa.is_label l then Some (List.hd (operands l))
-      else branch_of l
+  | place :: _ when not (Isa.is_label u) -> branch_of place
   | _ -> None
 
 (* The compare whose flags a line reads: its last operand, of no type. *)
@@ -456,7 +451,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   let lines = lines_of isa ~constants ~unit move before after in
   let blocks = blocks lines in
   check_threads ~together lines blocks;
-  let left_by =
+  let skipped_by =
     let branches = Tbl.create 8 in
     let place l =
       match Ops.src l.before with
@@ -464,7 +459,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
       | _ -> ()
     in
     Array.iter place lines;
-    left_by ~branch_of:(Tbl.find_opt branches)
+    skipped_by ~branch_of:(Tbl.find_opt branches)
   in
   let choices, root, allowed = registers_of written units lines in
   let numbers = Tbl.create 64 and registers = Hashtbl.create 64 in
@@ -528,12 +523,12 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   let live_before = Array.make n Ints.empty in
   let live_after = Array.make n Ints.empty in
   let ones rs = Ints.of_list (List.map one rs) in
-  let rec flow leaving block live =
+  let rec flow beyond block live =
     match block with
     | Line i ->
         let l = lines.(i) in
-        let left = Option.bind (left_by l.before) (Tbl.find_opt leaving) in
-        let live = Ints.union live (Option.value left ~default:Ints.empty) in
+        let past = Option.bind (skipped_by l.before) (Tbl.find_opt beyond) in
+        let live = Ints.union live (Option.value past ~default:Ints.empty) in
         live_after.(i) <- live;
         if not (is_merged l) then
           live_before.(i) <-
@@ -542,11 +537,11 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         else live_before.(i) <- live;
         live_before.(i)
     | Loop (range, body) ->
-        Tbl.replace leaving range live;
+        Tbl.replace beyond range live;
         (* after its last line the loop starts again or is over *)
         let rec settle start =
           let last = Ints.union live start in
-          let start' = List.fold_right (flow leaving) body last in
+          let start' = List.fold_right (flow beyond) body last in
           if is_branch range || Ints.equal start start' then start'
           else settle start'
         in
@@ -580,9 +575,9 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     clear [ p ];
     Option.iter (fun n -> Hashtbl.replace homes n p) n
   in
-  (* A loop is left with what each way out of it [held]. One that may run no
-     trip leaves in its place only what was [there] when it started: another
-     register may have held the same value by a copy. *)
+  (* A loop is left with what it [held], and a branch with what both ways past
+     it did. A branch leaves in its place only what was [there] when it started:
+     another register may have held the same value by a copy. *)
   let holds held p n =
     let is_one n' = one (Hashtbl.find registers n') = n in
     Ints.exists is_one (at_register held p)
@@ -647,7 +642,8 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     | _ -> ()
   in
 
-  let exits = Tbl.create 8 in
+  (* What each branch is skipped with. *)
+  let skipped = Tbl.create 8 in
   let without ps = List.filter (fun p -> not (List.memq p ps)) in
 
   (* A copy between two registers that are one writes nothing: where its source
@@ -783,7 +779,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
       then broken "line %d reads memory for r%d, which is not there" i (name r)
     in
     Option.iter is_in_memory stored;
-    Option.iter (fun range -> Tbl.push exits range held) (left_by u);
+    Option.iter (fun range -> Tbl.replace skipped range held) (skipped_by u);
 
     (* Definitions *)
     let avoided =
@@ -883,11 +879,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     held
   in
 
-  let ends_in_a_jump body =
-    match List.rev body with
-    | Line i :: _ -> is_call lines.(i).before
-    | _ -> false
-  in
   let rec trip ?(in_loop = false) ~judge held = function
     | [] -> held
     | Line i :: rest ->
@@ -898,12 +889,8 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         in
         trip ~in_loop ~judge held rest
     | Loop (range, body) :: rest ->
-        (* A branch is left before it starts, a loop in it. Every trip starts
-           with what the first does and each leaves. *)
-        let left_before = Tbl.listed exits range in
+        (* Every trip starts with what the first does and each leaves. *)
         let rec settle ~judge start =
-          Tbl.remove exits range;
-          List.iter (Tbl.push exits range) left_before;
           let left = trip ~in_loop:true ~judge start body in
           let start' = if is_branch range then start else meet start left in
           if Places.equal Ints.equal start start' then left
@@ -911,15 +898,10 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         in
         let homes_before = Hashtbl.copy homes in
         let left = settle ~judge held in
-        (* A loop's last line leaves it too, and is among its jumps out if it is
-           one. *)
-        let outs = Tbl.listed exits range in
-        let ways = if ends_in_a_jump body then outs else left :: outs in
-        let held = List.fold_left meet (List.hd ways) (List.tl ways) in
-        Tbl.remove exits range;
+        let past = Tbl.find_opt skipped range in
+        let held = Option.fold past ~none:left ~some:(meet left) in
         let there n p =
-          List.is_empty (List.tl ways)
-          || Hashtbl.find_opt homes_before n = Some p
+          Option.is_none past || Hashtbl.find_opt homes_before n = Some p
         in
         if judge then leave_loop ~there held;
         trip ~in_loop ~judge held rest

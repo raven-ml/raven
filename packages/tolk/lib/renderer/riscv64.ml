@@ -2010,13 +2010,10 @@ module Make () : S = struct
     | u :: rest when ends_block u -> (List.rev (Line u :: before), rest)
     | u :: rest -> blocks (Line u :: before) rest
 
-  (* A loop of no count ends by a jump back. *)
+  (* A loop ends by its jump back. *)
   and ends_block u =
-    let goes_back u =
-      let place = List.hd (Ops.src_without_body u) in
-      is Op.Range place && dtype place = Dtype.Void
-    in
-    is Op.End u || is Op.Endif u || (is_jump u && goes_back u)
+    is Op.Endif u
+    || (is_jump u && is Op.Range (List.hd (Ops.src_without_body u)))
 
   let rec first_lanes blocks =
     List.find_map
@@ -2060,8 +2057,7 @@ module Make () : S = struct
         if last = first then (first, sets @ head @ lines)
         else
           let last, lines = configured None body in
-          let is_skipped = List.exists is_jump head in
-          ((if is_skipped && last <> set then None else last), head @ lines)
+          (last, head @ lines)
 
   (* The frame
 
