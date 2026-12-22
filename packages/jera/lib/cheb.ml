@@ -66,13 +66,9 @@ let locate fn e breaks x =
      coordinate comes from the point itself, so [Polynomial] continues the end
      pieces' series. *)
   let inside = Nx.minimum (Nx.maximum x first) last in
-  let before = Nx.searchsorted ~side:`Left breaks inside in
-  let i =
-    Nx.where (Nx.equal_s before 0L)
-      (Nx.sub_s (Nx.searchsorted ~side:`Right breaks inside) 1L)
-      (Nx.sub_s before 1L)
-  in
-  let i = Nx.clamp ~min:0L ~max:(Int64.of_int (n - 1)) i in
+  let start = Nx.sub_s (Nx.searchsorted ~side:`Right breaks first) 1L in
+  let i = Nx.sub_s (Nx.searchsorted ~side:`Left breaks inside) 1L in
+  let i = Nx.minimum_s (Nx.maximum i start) (Int64.of_int (n - 1)) in
   let x = match e with Hold -> inside | Bounded | Polynomial -> x in
   let lo = Nx.take i breaks and hi = Nx.take (Nx.add_s i 1L) breaks in
   (i, coordinate e lo hi x)

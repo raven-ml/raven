@@ -178,16 +178,6 @@ let v_tests =
         in
         let x = Nx.linspace f64 0. 2. 37 in
         equal (exact ()) (Piecewise.eval p x) (Piecewise.eval q x));
-    test "takes empty pieces" (fun () ->
-        equal (exact ())
-          (vec [| 1.; 1.; 3. |])
-          (Piecewise.eval
-             (v [| 0.; 1.; 1.; 2. |] three)
-             (vec [| 0.5; 1.; 1.5 |])));
-    test "the first break of an empty first piece lies in the next piece"
-      (fun () ->
-        equal (exact ()) (vec [| 2. |])
-          (Piecewise.eval (v [| 0.; 0.; 1.; 2. |] three) (vec [| 0. |])));
     test "leaves of other degrees and dtypes each evaluate their own series"
       (fun () ->
         (* In the float64 leaf piece 0 is T₂ and piece 1 T₁; in the float32 leaf
@@ -780,6 +770,53 @@ let adapt_tests =
 
 (* Evaluation *)
 
+(* Breaks 0 or 1 apart, at least one piece not empty, and points at the breaks,
+   [-0.] among them, between them, past both ends and NaN. *)
+let steps =
+  Gen.(
+    let* before = list ~size:(int_range 0 1) (of_list [ 0.; 1. ]) in
+    let* after = list ~size:(int_range 0 3) (of_list [ 0.; 1. ]) in
+    let* start = of_list [ -1.; 0. ] in
+    let widths = before @ (1. :: after) in
+    let ends = List.fold_left (fun bs w -> (List.hd bs +. w) :: bs) in
+    let breaks = Array.of_list (List.rev (ends [ start ] widths)) in
+    let point = of_list [ -1.5; -1.; -0.5; -0.; 0.; 0.5; 1.; 2.; 9.; nan ] in
+    let+ pts = array ~size:(int_range 0 6) point in
+    (breaks, pts))
+  |> Gen.with_pp (fun ppf (b, x) ->
+      Format.fprintf ppf "@[breaks [%a]@ points [%a]@]" floats b floats x)
+
+(* The series of value [i] on piece [i], against a walk over the pieces. *)
+let law_steps (breaks, pts) =
+  let n = Array.length breaks - 1 in
+  let wide =
+    List.filter
+      (fun i -> breaks.(i) < breaks.(i + 1))
+      (List.init n Fun.id)
+  in
+  let piece t =
+    let from = List.filter (fun i -> breaks.(i) < t) wide in
+    match List.rev from with [] -> List.hd wide | i :: _ -> i
+  in
+  let value t = if Float.is_nan t then t else float_of_int (piece t) in
+  cover "an empty first piece" (List.hd wide > 0);
+  cover "an empty last piece" (not (List.mem (n - 1) wide));
+  cover "an empty piece between two others"
+    (List.nth wide (List.length wide - 1) - List.hd wide >= List.length wide);
+  cover "one piece" (n = 1);
+  cover "no point" (pts = [||]);
+  cover "a point on the first break" (Array.mem breaks.(0) pts);
+  cover "a point on the last break" (Array.mem breaks.(n) pts);
+  let c = Nx.create f64 [| n; 1 |] (Array.init n float_of_int) in
+  let p = Piecewise.v Nx.Ptree.tensor ~breaks:(vec breaks) c in
+  let agrees p pts =
+    equal (exact ()) (vec (Array.map value pts)) (Piecewise.eval p (vec pts))
+  in
+  agrees (Piecewise.extend `Hold p) pts;
+  agrees (Piecewise.extend `Polynomial p) pts;
+  let inside t = Float.is_nan t || (t >= breaks.(0) && t <= breaks.(n)) in
+  agrees p (Array.of_list (List.filter inside (Array.to_list pts)))
+
 let eval_tests =
   let step =
     Piecewise.v Nx.Ptree.tensor
@@ -827,12 +864,8 @@ let eval_tests =
         let at e = Piecewise.eval (Piecewise.extend e p) (scalar m) in
         equal (exact ()) (scalar 1.) (at `Hold);
         equal (exact ()) (scalar 3.) (at `Polynomial));
-    test "the last break is in the last piece" (fun () ->
-        equal (exact ()) (vec [| 3. |]) (Piecewise.eval broken (vec [| 2. |])));
-    test "an interior break is in the piece that ends there" (fun () ->
-        equal (exact ())
-          (vec [| 5.; 5.; 7. |])
-          (Piecewise.eval step (vec [| 0.; 1.; 2. |])));
+    prop "a point lies in the last piece of positive width starting before it"
+      steps law_steps;
     test "NaN is NaN, even for a constant" (fun () ->
         equal (exact ())
           (vec [| nan; 5. |])
