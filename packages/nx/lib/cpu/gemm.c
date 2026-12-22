@@ -1558,21 +1558,24 @@ static void dots(problem *p, int64_t bytes, double cost) {
 
 /* Where [p] sweeps: b at least SWEEP_ROW_BYTES for one row of a, or
    NX_CPU_CACHE_BYTES for more, as a tile loads b once for all its rows; of
-   a depth of 64 a row of a, as the lanes' sums are 16·M / K of b's size;
-   and of SWEEP_NARROW columns, as a shorter row leaves the kernel few
-   vectors. Past 32 MiB, from 64 columns, depths of 20 to 1024 took 0.46
-   to 1.25 times as long swept as in tiles on mochi; 16 columns, 1.5 to
-   3.2. On mochi, on 12 cores, two rows against a float64 b of 16 MiB,
-   within the caches, took 62 µs in tiles and 87 swept, and one row against 8
-   float32 columns 1050000 deep 166 and 398; one row against 4096 × 4096
-   float32, b not in the caches, took 1176 in tiles and 858 swept. */
+   a depth of SWEEP_SUMS · NX_CPU_LANES a row of a, as the lanes' sums are
+   NX_CPU_LANES · M / K of b's bytes, which nx_cpu.mli holds to 1 /
+   SWEEP_SUMS; and of SWEEP_NARROW columns, as a shorter row leaves the
+   kernel few vectors. Past 32 MiB, from 64 columns, depths of 20 to 1024
+   took 0.46 to 1.25 times as long swept as in tiles on mochi; 16 columns,
+   1.5 to 3.2. On mochi, on 12 cores, two rows against a float64 b of 16
+   MiB, within the caches, took 62 µs in tiles and 87 swept, and one row
+   against 8 float32 columns 1050000 deep 166 and 398; one row against
+   4096 × 4096 float32, b not in the caches, took 1176 in tiles and 858
+   swept. */
 #define SWEEP_ROW_BYTES (16 * 1024 * 1024)
 #define SWEEP_NARROW 64
+#define SWEEP_SUMS 4
 
 static int sweeps(const problem *p) {
   int64_t m = p->ext[ROW], n = p->ext[COL], k = p->ext[CON];
   int64_t least = m == 1 ? SWEEP_ROW_BYTES : NX_CPU_CACHE_BYTES;
-  return adjacent(p, B, COL) && k >= 64 * m &&
+  return adjacent(p, B, COL) && k >= SWEEP_SUMS * NX_CPU_LANES * m &&
          n >= SWEEP_NARROW && n * k * p->w >= least;
 }
 

@@ -453,6 +453,12 @@ typedef struct {
   int b;
 } leaf;
 
+/* The most arrays a long slice's sort owns: its items' keys and
+   positions; each split of the elements, which takes at least one bit of
+   a 64-bit key, its large buckets' array; and the last split its past
+   bucket. */
+#define OWN (2 + 64 + 1)
+
 typedef struct {
   const sorter *s;
   const uint8_t *x;      /* the slice's first element */
@@ -465,8 +471,8 @@ typedef struct {
   int64_t (*at)[256];    /* each block's offset in each bucket */
   leaf *leaf;            /* the buckets that sort on one thread */
   int64_t leaves, room;
-  uint64_t *own[67];     /* the arrays to free: the items', a split's */
-  int owned;             /* scratch at each depth, the last bucket's */
+  uint64_t *own[OWN];    /* the arrays to free */
+  int owned;
   /* A split: */
   uint64_t *sk;          /* its run's items, NULL for the elements */
   int64_t *sq;           /* their positions beside wide keys, else NULL */
