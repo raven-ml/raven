@@ -45,6 +45,22 @@ let lists =
         [ 1; 300 ] (fun held -> is_checked (leaving ~threads:8 ~held));
     ]
 
+let is_float_comparison line =
+  List.exists (fun name -> contains name line) [ "fsetp"; "dsetp"; "hsetp2" ]
+
+let comparisons =
+  cases "a float at most another takes one comparison"
+    ~id:(Format.asprintf "%a" Dtype.pp)
+    Dtype.[ Float16; Bfloat16; Float32; Float64 ]
+    (fun dt ->
+      let x = Ops.load (at (buffer 1 1 dt) (Ops.int 0)) [] in
+      let y = Ops.load (at (buffer 2 1 dt) (Ops.int 0)) [] in
+      let is_at_most = Ops.bitwise_or (Ops.lt x y) (Ops.eq x y) in
+      let out = at (buffer 0 1 Dtype.Bool) (Ops.int 0) in
+      let k = sink "at_most" [ Ops.store out is_at_most ] in
+      let listed = lines (listing (compile (Lazy.force renderer) k)) in
+      equal int 1 (List.length (List.filter is_float_comparison listed)))
+
 let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
 
 (* The element at [from] of a buffer of [values], copied to one place of another
@@ -249,4 +265,10 @@ let () =
   in
   exit
     (run "Tolk.Nvidia selected"
-       [ lists; on "CUDA"; on "NV"; group "in NVIDIA's instructions" suite ])
+       [
+         lists;
+         comparisons;
+         on "CUDA";
+         on "NV";
+         group "in NVIDIA's instructions" suite;
+       ])

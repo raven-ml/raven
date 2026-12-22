@@ -2097,10 +2097,11 @@ module Make () : S = struct
         Some (of_width (signed dt, s) isetp, joined, [ extended a; b ])
     | _ -> None
 
-  let compared u =
+  (* The comparison [u], or the one of number [cmp] of the same sides. *)
+  let compared ?cmp u =
     let a = nth u 0 and b = nth u 1 in
     let dt = Selection.compared u in
-    let cmp = how u in
+    let cmp = Option.value cmp ~default:(how u) in
     let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ cmp ])) in
     match dt with
     | Dtype.Bool -> on_booleans u
@@ -2116,6 +2117,15 @@ module Make () : S = struct
         let low = ins Dtype.Bool (of_width (false, sl) isetp) [ al; bl; cmp ] in
         of_ (of_width (signed dt, sh) isetp_ex) [ ah; bh; low ]
     | _ -> Option.bind (in_32_bits u) (fun (row, _, sides) -> of_ row sides)
+
+  (* [a <= b] of floats, which a kernel has no one comparison for. *)
+  let at_most u =
+    let compared (a, b) =
+      let is_bf16 = Dtype.equal (Selection.compared (Ops.lt a b)) Bfloat16 in
+      let wide x = if is_bf16 then Ops.cast x Dtype.Float32 else x in
+      compared ~cmp:(imm 3) (Ops.lt (wide a) (wide b))
+    in
+    Option.bind (Selection.at_most u) compared
 
   (* Both or either of two booleans, by the compare that computes one of them
      where there is one. *)
@@ -2187,8 +2197,8 @@ module Make () : S = struct
     | Op.Cast -> Some (converted u)
     | Op.Cmplt | Op.Cmpeq | Op.Cmpne -> compared u
     | Op.Where -> Some (selected u)
-    | _ when Dtype.is_bool dt -> (
-        match joined u with Some _ as c -> c | None -> on_booleans u)
+    | _ when Dtype.is_bool dt ->
+        List.find_map (fun by -> by u) [ at_most; joined; on_booleans ]
     | _ when Dtype.is_float dt -> on_float u
     | _ when bits dt = 64 -> on_integers64 u
     | _ -> on_integers u
