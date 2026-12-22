@@ -12,11 +12,14 @@ let lacks_compiler why =
   String.starts_with ~prefix:"failed to load library" why
   || String.starts_with ~prefix:"comgr not available" why
 
-let gpu kind =
+let without_compiler kind =
   match Lazy.force (List.assoc kind opened) with
   | Error why -> Windtrap.skip ~reason:why ()
-  | Ok d -> (
-      match Tolk_engine.renderer d with
-      | _ -> d
-      | exception Failure why when lacks_compiler why ->
-          Windtrap.skip ~reason:why ())
+  | Ok d -> d
+
+let gpu kind =
+  let d = without_compiler kind in
+  match Tolk_engine.renderer d with
+  | _ -> d
+  | exception Failure why when lacks_compiler why ->
+      Windtrap.skip ~reason:why ()

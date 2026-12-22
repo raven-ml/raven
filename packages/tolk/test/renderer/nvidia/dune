@@ -3,6 +3,13 @@
 (tests
  (names test_nvidia test_waits test_rows test_launch test_retime
   test_allocated)
+ (modules :standard \ test_selected)
  (package tolk)
  (libraries windtrap tolk tolk_test tolk_nvidia_test tolk_gpus rig rig.nv.abi)
  (deps encodings.txt))
+
+(test
+ (name test_selected)
+ (modules test_selected)
+ (package tolk)
+ (libraries windtrap tolk tolk_test tolk_run tolk_vendor rig.nv.abi))

@@ -369,7 +369,7 @@ let held_arg ({ Word.kind; _ } as operand) =
   | Sum_signs "abc" | Sum_signs "ab" -> map i (int_range 0 2)
   | Signs _ | Sum_signs _ | Bits _ | Compare -> map i field
   | Halves -> map i (int_range 0 0xffff)
-  | B | Signed _ | When | Target -> assert false
+  | Bd | B | Signed _ | When | Target -> assert false
 
 let waits_agree device =
   let buffers =

@@ -25,7 +25,7 @@ let arg kind =
   match kind with
   | R (units, _) | Rd units -> frequency [ (8, run units); (1, constant rz) ]
   | P | Pd -> map p (int_range 0 2)
-  | B -> constant (Register (convergence 0))
+  | Bd | B -> constant (Register (convergence 0))
   | Constant -> constant (i params_at)
   | Special -> constant (i tid)
   | When -> map i (int_range 0 1)

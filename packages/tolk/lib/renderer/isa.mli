@@ -170,7 +170,8 @@ val is_label : Ops.t -> bool
       run. A value read from one that changes is then computed on its line
       alone;
     - a physical register on a line of its own, such as an argument's, holds its
-      value from the start, so no line before may write it. One that no line
+      value from the start, so no line before may write it. That line writes it:
+      an instruction that reads it runs once, on its own line. One that no line
       writes, such as a stack pointer, is no virtual register's choice. One of
       no file is the instruction set's to keep, such as a predicate that a
       loop's test writes and the jump after it reads;

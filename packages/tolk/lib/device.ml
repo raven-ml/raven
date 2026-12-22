@@ -19,7 +19,7 @@ let renderers_of = function
         ("RISCV64", Riscv64.renderer);
       ]
   | "METAL" -> [ ("METAL", Cstyle.metal) ]
-  | "CUDA" | "NV" -> [ ("CUDA", Cstyle.cuda) ]
+  | "CUDA" | "NV" -> [ ("CUDA", Cstyle.cuda); ("NVIDIA", Nvidia.renderer) ]
   | "AMD" -> [ ("HIP", Cstyle.hip) ]
   | device -> invalid_arg (strf "no device named '%s'" device)
 

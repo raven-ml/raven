@@ -356,7 +356,6 @@ let conversion_rules =
   @ [
       ("f2f.f32.f64", convert Float32 f32 Float64 f64);
       ("f2f.f64.f32", convert Float64 f64 Float32 f32);
-      ("f2f.f16.f64", convert Float16 f16 Float64 f64);
       ("hadd2.f32", rule f16 ~result:f32 (unary of_f16));
       ("f2fp.f16", rule f32 ~result:f16 (pack Float16));
       ("f2fp.bf16", rule f32 ~result:bf16 (pack Bfloat16));

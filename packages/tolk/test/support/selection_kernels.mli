@@ -228,6 +228,14 @@ val holding : threads:int -> held:int -> Ops.t
     [lxor] the sum: it holds them all at once. The more threads, the fewer
     registers a GPU has for each. *)
 
+val tensor_product :
+  ?core:int -> int * int * int -> Dtype.t -> Dtype.t -> kernel
+(** [tensor_product ~core (rows, inner, columns) dt dt'] is the product into
+    [dt'] of matrices of [dt] of [rows] by [inner] and of [inner] by [columns]:
+    on the tensor core of number [core] of the renderer, which is to have these
+    types, or by plain loops without [core]. A size that is no multiple of the
+    core's is padded to one. *)
+
 val scalars : Ops.t
 (** [scalars] selects, divides and converts scalars. *)
 

@@ -12533,12 +12533,14 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tinygrad:** none of its own: `renderer/cstyle.py` `CUDARenderer` writes C for
   NVRTC, and `renderer/nir.py` `NAKRenderer` calls Mesa's compiler.
 - **tolk:** `Nvidia.rows`, `Nvidia.assemble`, `Nvidia.reader`, `Nvidia.print`, over
-  the rows of `Listing` and the encoder of `Word`.
+  the rows of `Listing` and the encoder of `Word`; `Nvidia.renderer`, which
+  selects them.
 - **Differs:** an instruction is a row, as in D560, and its word is the bits of
   its operands in the places the row gives. The row that writes a word reads it
   back. The rows are those of the compute capabilities 8.0, 8.6, 8.7 and 8.9,
   and hold what kernels use. No assembler names these instructions, so their
-  text is tolk's. No renderer selects them yet.
+  text is tolk's. They are selected where the renderer is `NVIDIA`; that of a
+  target that names none is `CUDA`.
 - **Reason:** (b): `Rune.jit` on an NVIDIA GPU without NVRTC.
 - **Pinned by:** the Nvidia suite, every test; the suite of Nvidia's rows, which
   runs each that computes on a GPU.

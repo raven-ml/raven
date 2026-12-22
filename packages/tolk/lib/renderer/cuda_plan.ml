@@ -76,12 +76,14 @@ let async_bytes u =
       else None
   | _ -> None
 
-let renderer ~name ~async_copy ~launch_members ?seeds ~extra_matcher
-    ~code_for_op ~render ?isa ~compiler (target : Helpers.Target.t) =
-  let tensor_cores = Tc.cuda target.arch in
+let renderer ~name ~async_copy ~launch_members ?(types = Fun.const true)
+    ?(cores = Fun.const true) ?seeds ~extra_matcher ~code_for_op ~render ?isa
+    ~compiler (target : Helpers.Target.t) =
+  let tensor_cores = List.filter cores (Tc.cuda target.arch) in
   let ver = capability target in
   let native dt =
-    ((not (Dtype.equal dt Dtype.Float16)) || ver >= 53)
+    types dt
+    && ((not (Dtype.equal dt Dtype.Float16)) || ver >= 53)
     && ((not (Dtype.equal dt Dtype.Bfloat16)) || ver >= 80)
     && ((not (Dtype.mem dt Dtype.fp8_ocp)) || ver >= 89)
     && not (Dtype.mem dt Dtype.fp8_fnuz)

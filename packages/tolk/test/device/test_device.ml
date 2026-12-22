@@ -32,6 +32,7 @@ let renderer_named = function
   | "RISCV64" -> Riscv64.renderer
   | "METAL" -> Cstyle.metal
   | "CUDA" -> Cstyle.cuda
+  | "NVIDIA" -> Nvidia.renderer
   | "HIP" -> Cstyle.hip
   | name -> failf "no renderer is named %s" name
 
@@ -48,7 +49,9 @@ let answer ?(machine_code = false) t =
   let on = [ Setting.B (Setting.machine_code, machine_code) ] in
   match Setting.context on (fun () -> Device.renderer t) with
   | r -> Ok r
-  | exception ((Invalid_argument _ | Renderer.Uncomputable _) as e) -> Error e
+  | exception ((Invalid_argument _ | Failure _ | Renderer.Uncomputable _) as e)
+    ->
+      Error e
 
 let exn =
   let pp ppf e = Format.pp_print_string ppf (Printexc.to_string e) in
@@ -118,7 +121,16 @@ let gen_target =
         (3, constant (own_renderer ~machine_code:false (on device)));
         ( 1,
           of_list ~pp:Format.pp_print_string
-            [ "CLANG"; "X86"; "ARM64"; "RISCV64"; "METAL"; "CUDA"; "HIP" ] );
+            [
+              "CLANG";
+              "X86";
+              "ARM64";
+              "RISCV64";
+              "METAL";
+              "CUDA";
+              "NVIDIA";
+              "HIP";
+            ] );
       ]
   and+ arch = of_list ~pp:Format.pp_print_string (arches device) in
   { (on device) with renderer; arch }
@@ -138,6 +150,7 @@ let made_for ((t : Helpers.Target.t), machine_code) =
       cover "a target with an interface has a renderer" (t.interface <> "");
       cover "a target that names no renderer has its machine's"
         (machine_code && t.device = "CPU" && t.renderer = "");
+      cover "a GPU's own instructions" (r.name = "NVIDIA");
       let name =
         if t.renderer = "" then own_renderer ~machine_code t else t.renderer
       in
@@ -265,6 +278,9 @@ let renderer =
             (target_of_string "CPU::x86_64,x86-64-v3", true);
             (target_of_string "CPU::arm64,apple-m1", true);
             (target_of_string "CPU::riscv64,rv64gc,v", true);
+            (target_of_string "CUDA::sm_89", true);
+            (target_of_string "CUDA:NVIDIA:sm_89", false);
+            (target_of_string "NV:NVIDIA:sm_89", false);
           ]
         Gen.(pair gen_placed_target bool)
         made_for;

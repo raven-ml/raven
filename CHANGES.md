@@ -236,6 +236,10 @@ covers files.
 
 ### Tolk (new)
 
+- `tolk` writes the machine code of NVIDIA GPUs of compute capability 8.0, 8.6,
+  8.7 and 8.9 itself for a target whose renderer is `NVIDIA`
+  (`CUDA:NVIDIA:sm_89`), so that no NVIDIA compiler is needed. It has run on a
+  GPU of 8.9 alone. The default stays `CUDA`, which needs NVRTC.
 - On the CPU, `Rune.jit` of a float sum with a maximum and a minimum of one axis
   no longer raises where the axis has 257 to 32767 elements and no divisor from
   128 to 256, as 257 and 2049 do.

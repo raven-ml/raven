@@ -30,7 +30,8 @@ type kind =
           reads them by, from 0 to 2. *)
   | Pd  (** The predicate written. *)
   | P  (** One read. *)
-  | B  (** A convergence register, for which threads that parted wait. *)
+  | Bd  (** The convergence register written. *)
+  | B  (** One read, for which threads that parted wait. *)
   | Constant
       (** Bytes of the kernel's first bank of constants, from a multiple of 4.
       *)
@@ -235,3 +236,14 @@ val reader : row list -> string -> int -> word option
     one of [rows]. A label is the byte of [code] it stands at.
 
     [reader rows] does once the work that does not depend on the word. *)
+
+(** {1:renderer The renderer} *)
+
+val renderer : Helpers.Target.t -> Renderer.t
+(** [renderer target] writes the kernels of an NVIDIA GPU in these instructions.
+    They are planned as those that NVIDIA compiles ({!Cuda_plan}), so that a sum
+    has the same bits, but for what those compute on floats of 8 bits, which
+    have no instructions here, or on the tensor core of [float32].
+
+    Raises [Failure] if [target] is of another compute capability than those
+    above, and [Invalid_argument] if it names none. *)

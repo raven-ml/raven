@@ -1,0 +1,252 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(* Kernels written in NVIDIA's instructions. Without a GPU, their lists are
+   checked: the registers after allocation, and the waits once settled. On one,
+   they run against the same kernels compiled by NVIDIA and against the
+   interpreter. *)
+
+open Windtrap
+open Tolk
+open Selection_kernels
+
+let renderer =
+  lazy
+    (let target = Kernel_calls.target_of_string "CUDA:NVIDIA:sm_89" in
+     Checked.renderer (Nvidia.renderer target))
+
+(* Compiles [k] and checks its waits. *)
+let is_checked k =
+  let prg = compile (Lazy.force renderer) k in
+  match Ops.arg (List.hd (List.rev (Ops.src prg))) with
+  | Ops.Bytes image ->
+      let cubin = require_ok (Rig_nv_abi.Cubin.of_string image) in
+      let name = List.hd (Rig_nv_abi.Cubin.kernels cubin) in
+      let k = require_some (Rig_nv_abi.Cubin.kernel cubin name) in
+      let code = Rig_nv_abi.Cubin.image cubin ~base:0 in
+      Timing.nvidia ~registers:k.registers (String.sub code k.code k.code_bytes)
+  | _ -> fail "a program without a cubin"
+
+let lists =
+  group "registers and waits are right"
+    [
+      cases "of an operation"
+        ~id:(fun (c : computation) -> c.name)
+        computations
+        (fun c -> is_checked (one ~threads:8 c 4));
+      cases "of a kernel"
+        ~id:(fun (k : kernel) -> k.name)
+        (kernels @ chosen @ folded)
+        (fun k -> is_checked k.sink);
+      cases "of threads that leave a loop" ~id:(Printf.sprintf "%d values held")
+        [ 1; 300 ] (fun held -> is_checked (leaving ~threads:8 ~held));
+    ]
+
+let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
+
+(* The element at [from] of a buffer of [values], copied to one place of another
+   or in a loop to each of its places. *)
+type place = At of int | Each
+
+type copy = {
+  dt : Dtype.t;
+  values : Dtype.value array;
+  from : int;
+  into : place;
+}
+
+let copy =
+  let open Gen in
+  let* dt = of_list ~pp:Dtype.pp every in
+  let* n = int_range 1 9 in
+  let constant_place = of_list (List.filter (fun k -> k < n) [ 0; 3; n - 1 ]) in
+  let+ values = array ~size:(constant n) (Dtypes.value_of dt)
+  and+ from = constant_place
+  and+ into = one_of [ map (fun k -> At k) constant_place; constant Each ] in
+  { dt; values; from; into }
+
+let pp_copy ppf c =
+  Format.fprintf ppf "%a, %d of %d to %s" Dtype.pp c.dt c.from
+    (Array.length c.values)
+    (match c.into with At k -> string_of_int k | Each -> "each")
+
+let copies kind =
+  let m = machine kind in
+  let drawn = Gen.(list ~size:(int_range 1 4) copy) in
+  let pp = Format.pp_print_list pp_copy in
+  prop "elements at constant places" ~count:60 (Gen.with_pp pp drawn)
+    (fun copies ->
+      let copied k c =
+        let n = Array.length c.values in
+        let x =
+          Ops.load (at (buffer ((2 * k) + 1) n c.dt) (Ops.int c.from)) []
+        in
+        let set i = Ops.store (at (buffer (2 * k) n c.dt) i) x in
+        match c.into with
+        | At place -> set (Ops.int place)
+        | Each ->
+            let i = range ~axis:k n in
+            Ops.end_ (set i) [ i ]
+      in
+      let prg =
+        compile (m.renderer ()) (sink "copies" (List.mapi copied copies))
+      in
+      let inputs = List.mapi (fun k c -> ((2 * k) + 1, c.values)) copies in
+      let out = m.run prg inputs in
+      cover "one place" (List.exists (fun c -> c.into <> Each) copies);
+      cover "a loop" (List.exists (fun c -> c.into = Each) copies);
+      cover "one element"
+        (List.exists (fun c -> Array.length c.values = 1) copies);
+      List.iteri
+        (fun k c ->
+          let want i _ =
+            match c.into with
+            | At p when p <> i -> Run.stored (of_int c.dt 0)
+            | _ -> Run.stored c.values.(c.from)
+          in
+          equal
+            ~msg:(Format.asprintf "%a" pp_copy c)
+            (array Dtypes.value) (Array.mapi want c.values)
+            (Array.map Run.stored (List.assoc (2 * k) out)))
+        copies)
+
+let stored (m : Selection_suite.machine) name effects inputs =
+  List.assoc 0 (m.run (compile (m.renderer ()) (sink name effects)) inputs)
+
+(* An access holds a displacement of 24 bits. *)
+let past_a_displacement kind =
+  test "an element 8 MiB into its buffer" (fun () ->
+      let n = (1 lsl 20) + 2 in
+      let x = Ops.load (at (buffer 1 n Float64) (Ops.int (n - 1))) [] in
+      let store = Ops.store (at (buffer 0 1 Float64) (Ops.int 0)) x in
+      let value k = `Float (Float.of_int k) in
+      let out =
+        stored (machine kind) "far" [ store ] [ (1, Array.init n value) ]
+      in
+      equal (array Dtypes.value) [| value (n - 1) |] out)
+
+(* Each thread of a workgroup copies [n] elements into shared memory, or zeros
+   where [gated] and its place is odd, and reads those of the next thread. The
+   copies of 8 bytes and of 16 are asynchronous. *)
+let copied_ahead ~gated dt n =
+  let groups = 3 and threads = 8 in
+  let size = groups * threads * n in
+  let group = range groups in
+  let thread = Ops.range ~axis_type:Local (Int threads) [ 1 ] in
+  let run buf from = Ops.v Shrink ~src:[ buf; from; Ops.int n ] in
+  let shared = Shape.placeholder ~slot:2 ~addrspace:Local [ threads * n ] dt in
+  let row = Ops.O.(((group * int threads) + thread) * int n) in
+  let from =
+    if gated then
+      Shape.valid row (Ops.lt (Ops.mod_ thread (Ops.int 2)) (Ops.int 1))
+    else row
+  in
+  let copy =
+    Ops.store
+      (run shared Ops.O.(thread * int n))
+      (Ops.load (run (buffer 1 size dt) from) [])
+  in
+  let next = Ops.O.(Ops.mod_ (thread + int 1) (int threads) * int n) in
+  let read = Ops.load (run (Ops.after shared [ copy ]) next) [] in
+  {
+    name =
+      Format.asprintf "%d of %a%s copied ahead" n Dtype.pp dt
+        (if gated then " or zeros" else "");
+    sink =
+      sink "ahead"
+        [
+          Ops.end_
+            (Ops.store (run (buffer 0 size dt) row) read)
+            [ group; thread ];
+        ];
+    sizes = [ (1, dt, size) ];
+  }
+
+let copies_ahead kind =
+  let of_type (dt, n) =
+    List.map
+      (fun gated -> Vendor.agrees kind (copied_ahead ~gated dt n))
+      [ false; true ]
+  in
+  List.concat_map of_type
+    Dtype.[ (Float32, 2); (Float32, 4); (Float16, 4); (Uint8, 16); (Int32, 1) ]
+
+(* The cores of 16-bit factors, which have instructions of their own. *)
+let tensor_products kind =
+  let of_core n (core : Tc.t) =
+    let { Tc.dtype_in; dtype_out; _ } = core and _, _, tile = Tc.dims core in
+    let product sizes =
+      Vendor.agrees kind (tensor_product ~core:n sizes dtype_in dtype_out)
+    in
+    group
+      (Printf.sprintf "core %d, %d at a time" n tile)
+      (List.map product
+         [ (32, 32, 32); (32, 16, 14); (30, 16, 16); (16, 13, 24) ])
+  in
+  let is_half (core : Tc.t) = Dtype.itemsize core.dtype_in = 2 in
+  let cores = List.mapi (fun n core -> (n, core)) (Tc.cuda "sm_89") in
+  List.filter (fun (_, core) -> is_half core) cores
+  |> List.map (fun (n, core) -> of_core n core)
+
+(* No instruction here computes on floats of 8 bits, whose kernels hold them as
+   bytes: they are read from bytes here, and each result is stored as its bits,
+   or -1 for a NaN, whose sign is any. *)
+let small_floats kind =
+  let small = Dtype.(fp8_ocp @ fp8_fnuz) in
+  let is_small dt = Dtype.mem dt small in
+  let every = small @ Dtype.[ Float16; Bfloat16; Float32; Float64 ] in
+  let bits x = Ops.cast (Ops.bitcast x Uint8) Int32 in
+  let of_type from =
+    let n = 256 in
+    let i = range n in
+    let held = if is_small from then Dtype.Uint8 else from in
+    let x = Ops.load (at (buffer 1 n held) i) [] in
+    let x = if is_small from then Ops.bitcast x from else x in
+    let store k x =
+      let x =
+        if is_small (Ops.dtype x) then
+          Ops.where (Ops.ne x x) (i32 (-1)) (bits x)
+        else x
+      in
+      Ops.store (at (buffer (k + 2) n (Ops.dtype x)) i) x
+    in
+    let casts =
+      List.filter (fun into -> is_small from || is_small into) every
+      |> List.map (Ops.cast x)
+    in
+    let less = Ops.lt x (Ops.const ~dtype:from (`Float 0.)) in
+    let stores = List.mapi store (less :: Ops.add x x :: casts) in
+    Vendor.agrees kind
+      {
+        name = Format.asprintf "%a cast, doubled and compared" Dtype.pp from;
+        sink = sink "small_floats" [ Ops.end_ (Ops.group stores) [ i ] ];
+        sizes = [ (1, held, n) ];
+      }
+  in
+  List.map of_type every
+
+let () =
+  let on kind =
+    group ("on " ^ kind)
+      [
+        Vendor.agrees kind (elementwise 1024);
+        Vendor.agrees kind (first Uint32);
+        copies kind;
+        past_a_displacement kind;
+        group "shared memory" (copies_ahead kind);
+        group "tensor cores" (tensor_products kind);
+        group "floats of 8 bits" (small_floats kind);
+      ]
+  in
+  (* An operation on 4 lanes is selected as 4 on one, and [copies] loads and
+     stores one element. No instruction is a whole group's, so a group of one
+     thread, as the kernels above are of, has the instructions of one of 8. *)
+  let suite =
+    Selection_suite.tests (Vendor.machine "CUDA" ~widths:[ 4 ] ~threads:[ 8 ])
+  in
+  exit
+    (run "Tolk.Nvidia selected"
+       [ lists; on "CUDA"; on "NV"; group "in NVIDIA's instructions" suite ])

@@ -8,7 +8,8 @@
 (** How kernels are planned for NVIDIA's GPUs, whoever writes their code.
 
     A plan fixes the order of a sum, so two renderers of one GPU that share it
-    compute the same bits. *)
+    compute the same bits where they take the same data types and tensor cores.
+*)
 
 (**/**)
 
@@ -29,6 +30,8 @@ val renderer :
   name:string ->
   async_copy:bool ->
   launch_members:int ->
+  ?types:(Dtype.t -> bool) ->
+  ?cores:(Tc.t -> bool) ->
   ?seeds:Renderer.seeds ->
   extra_matcher:(unit, Ops.t) Ops.Pattern_matcher.t ->
   code_for_op:(Op.t * (string list -> Dtype.t -> string)) list ->
@@ -38,6 +41,9 @@ val renderer :
   Helpers.Target.t ->
   Renderer.t
 (** [renderer ... target] is the renderer of [target] with these fields
-    ({!Renderer.t}), and those that follow from its capability. One without
+    ({!Renderer.t}), and those that follow from its capability. Of the data
+    types and the tensor cores that the capability has, it takes those that
+    [types] and [cores] hold for (every one by default): it computes the others'
+    values in types it has, and their products without a core. One without
     [async_copy] stages the operands of a contraction otherwise, and so may
     order its sums otherwise. *)

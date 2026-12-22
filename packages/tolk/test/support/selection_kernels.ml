@@ -2312,6 +2312,31 @@ let holding ~threads ~held =
   let store = Ops.store (at (buffer 0 threads Int32) thread) out in
   sink "holding" [ Ops.end_ store [ thread ] ]
 
+let tensor_product ?core (rows, inner, columns) dtype_in dtype_out =
+  let i = range rows
+  and j = range ~axis:1 columns
+  and k = range ~axis:2 inner in
+  let left = rows * inner and right = inner * columns in
+  let factor slot size row width column =
+    at (buffer slot size dtype_in) Ops.O.((row * int width) + column)
+  in
+  let term = Ops.mul (factor 1 left i inner k) (factor 2 right k columns j) in
+  let term =
+    if Dtype.equal dtype_in dtype_out then term else Ops.cast term dtype_out
+  in
+  let sum = Ops.reduce term Op.Add [ k ] in
+  let on_core n = Opt.Tc { axis = 0; tc_select = n; tc_opt = 2; use_tc = 1 } in
+  let opts = Option.to_list (Option.map on_core core) in
+  let out = buffer 0 (rows * columns) dtype_out in
+  let store = Ops.store (at out Ops.O.((i * int columns) + j)) sum in
+  {
+    name =
+      Format.asprintf "a product of %a into %a, %d x %d x %d" Dtype.pp dtype_in
+        Dtype.pp dtype_out rows inner columns;
+    sink = sink ~opts "product" [ Ops.end_ store [ i; j ] ];
+    sizes = [ (1, dtype_in, left); (2, dtype_in, right) ];
+  }
+
 (* A selection by a compare, a division and a conversion of scalars. *)
 let scalars =
   let i = range 10 in

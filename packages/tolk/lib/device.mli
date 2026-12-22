@@ -25,7 +25,9 @@ val renderer : Helpers.Target.t -> Renderer.t
       {!Setting.machine_code} is set on the calling domain, a target that names
       none has its machine's;
     - ["METAL"]: ["METAL"], {!Cstyle.metal};
-    - ["CUDA"] and ["NV"]: ["CUDA"], {!Cstyle.cuda};
+    - ["CUDA"] and ["NV"]: ["CUDA"], {!Cstyle.cuda}, and ["NVIDIA"],
+      {!Nvidia.renderer}, which writes the GPU's instructions and needs no
+      compiler;
     - ["AMD"]: ["HIP"], {!Cstyle.hip}.
 
     A renderer is made once for each name and target, and later calls return
@@ -36,5 +38,6 @@ val renderer : Helpers.Target.t -> Renderer.t
     devices, the renderer [t] names if it is none of its device's, or [t]'s
     architecture if it is malformed or unknown; {!Renderer.Uncomputable} as
     {!X86.renderer} does for a processor below x86-64-v3; and [Failure] as the
-    renderer does if its compiler's library is missing. It keeps no renderer for
-    [t] where it raises. *)
+    renderer does if its compiler's library is missing, and as
+    {!Nvidia.renderer} does for a GPU of another generation. It keeps no
+    renderer for [t] where it raises. *)

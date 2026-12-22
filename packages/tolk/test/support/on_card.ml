@@ -6,8 +6,14 @@
 let file = Filename.concat Tolk.Helpers.cache_dir "on_card.txt"
 
 (* A bad address ends the work of the process that used it, and the GPU goes on.
-   Any other loss may be a reset, which the next kernel would meet too. *)
-let is_bad_address why = String.starts_with ~prefix:"memory fault" why
+   Any other loss may be a reset, which the next kernel would meet too. AMD's
+   driver, CUDA and NVIDIA's driver each name it in what rig reports. *)
+let bad_address =
+  [ "memory fault"; "CUDA_ERROR_ILLEGAL_ADDRESS"; "FIFO_ERROR_MMU_ERR_FLT" ]
+
+let is_bad_address why =
+  let is_named name = Option.is_some (String.split_first ~sep:name why) in
+  List.exists is_named bad_address
 
 let rec make_dir dir =
   if not (Sys.file_exists dir) then begin

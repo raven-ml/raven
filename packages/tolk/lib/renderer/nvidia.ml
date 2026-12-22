@@ -15,6 +15,7 @@ type kind =
   | R of int * int
   | Pd
   | P
+  | Bd
   | B
   | Constant
   | Bits of int
@@ -442,7 +443,8 @@ let to_bits row ~distance ({ Word.kind; _ } as operand) arg =
       if is_run || n = zero then n
       else refuse row (strf "%d does not start its registers" n)
   | (P | Pd), Register n when n >= predicate 0 && n <= always -> n - predicate 0
-  | B, Register n when n >= convergence 0 && n < copies -> n - convergence 0
+  | (Bd | B), Register n when n >= convergence 0 && n < copies ->
+      n - convergence 0
   | Constant, Immediate n ->
       if n land 3 <> 0 then refuse row (strf "%d is no multiple of 4" n);
       n
@@ -464,7 +466,7 @@ let of_bits ~next ({ Word.kind; _ } as operand) bits =
   match kind with
   | R _ | Rd _ -> Register bits
   | P | Pd -> Register (predicate bits)
-  | B -> Register (convergence bits)
+  | Bd | B -> Register (convergence bits)
   | Halves -> Immediate (bits land 0xffff)
   | Signed _ -> Immediate signed
   | Constant | Bits _ | Signs _ | Sum_signs _ | Compare | Special | When ->
@@ -587,7 +589,7 @@ let add_arg b row { Word.kind; _ } arg =
   | (R _ | Rd _), Register n -> if n = zero then add "rz" else add "r%d" n
   | (P | Pd), Register n ->
       if n = always then add "pt" else add "p%d" (n - predicate 0)
-  | B, Register n -> add "b%d" (n - convergence 0)
+  | (Bd | B), Register n -> add "b%d" (n - convergence 0)
   | Constant, Immediate n -> add "c[%#x]" n
   | (Signs letters | Sum_signs letters), Immediate n ->
       let is_negated i _ = n land (1 lsl i) <> 0 in
@@ -602,6 +604,7 @@ let add_arg b row { Word.kind; _ } arg =
       | None -> add "sr%d" n)
   | When, Immediate n -> add "%s" (if n = 0 then "if" else "unless")
   | Signed _, Immediate n -> add "%d" n
+  | Bits 32, Immediate n -> add "%#x" (n land 0xffffffff)
   | (Bits _ | Halves), Immediate n -> add "%#x" n
   | Target, Label l -> add "%s" (label_name l)
   | _ -> refuse_kind row
@@ -640,7 +643,7 @@ let kind_name { Word.kind; _ } =
   | Rd 1 | R (1, _) -> "r"
   | Rd n | R (n, _) -> strf "r%d" (32 * n)
   | Pd | P -> "p"
-  | B -> "b"
+  | Bd | B -> "b"
   | Constant -> "c[]"
   | Bits _ | Halves | Signed _ -> "imm"
   | Signs _ | Sum_signs _ -> "signs"
@@ -652,6 +655,7 @@ let kind_name { Word.kind; _ } =
 module type S = sig
   val rows : row list
   val settle : line list -> item list
+  val renderer : Helpers.Target.t -> Renderer.t
 end
 
 (* The rows are made when a kernel first asks for them, as arm64's are. *)
@@ -680,12 +684,16 @@ module Make () : S = struct
   let guard = [ operand When [ (15, 1) ]; p 12 ]
 
   let row ?tied ?(guarded = false) mnemonic time opcode fixed operands =
+    let is_written o =
+      match o.Word.kind with Rd _ | Pd | Bd -> true | _ -> false
+    in
+    let results = List.length (List.filter is_written operands) in
     let fixed = field 0 12 opcode :: fixed in
     let fixed, operands =
       if guarded then (fixed, operands @ guard)
       else (unguarded :: fixed, operands)
     in
-    Listing.row ?tied ~kind:kind_name mnemonic operands
+    Listing.row ?tied ~results ~kind:kind_name mnemonic operands
       { Word.bytes; fixed; time }
 
   (* A predicate that is true, or false, where an instruction takes one that its
@@ -829,31 +837,30 @@ module Make () : S = struct
           [ rd (); ra; b; rc; bits 8 ~at:72 ])
 
   (* [d, low, count, high] shifts the 64 bits of the two registers and keeps the
-     half written. A count past the type's width shifts every bit out. *)
-  type shift = { mnemonic : string; kind : int; right : bool; high : bool }
-
+     half written. A count past the type's width shifts every bit out. By the
+     number of the type, whether it shifts right, and whether it keeps the high
+     half. *)
   let shf =
-    let shift mnemonic kind ~right ~high = { mnemonic; kind; right; high } in
     let kinds =
       [
-        shift "shf.l.u32" 3 ~right:false ~high:false;
-        shift "shf.l.u64.hi" 1 ~right:false ~high:true;
-        shift "shf.r.u64" 1 ~right:true ~high:false;
-        shift "shf.r.s64" 0 ~right:true ~high:false;
-        shift "shf.r.u32.hi" 3 ~right:true ~high:true;
-        shift "shf.r.s32.hi" 2 ~right:true ~high:true;
+        ("shf.l.u32", (3, false, false));
+        ("shf.l.u64.hi", (1, false, true));
+        ("shf.r.u64", (1, true, false));
+        ("shf.r.s64", (0, true, false));
+        ("shf.r.u32.hi", (3, true, true));
+        ("shf.r.s32.hi", (2, true, true));
       ]
     in
     family
-      (pairs (List.map (fun k -> k.mnemonic) kinds) [ Reg; Imm ])
+      (pairs (List.map fst kinds) [ Reg; Imm ])
       (fun (mnemonic, s) ->
-        let k = List.find (fun k -> k.mnemonic = mnemonic) kinds in
+        let of_type, right, high = List.assoc mnemonic kinds in
         let form, count = second s in
         row mnemonic Alu (form lor 0x019)
           [
-            field 73 2 k.kind;
-            field 76 1 (Bool.to_int k.right);
-            field 80 1 (Bool.to_int k.high);
+            field 73 2 of_type;
+            field 76 1 (Bool.to_int right);
+            field 80 1 (Bool.to_int high);
           ]
           [ rd (); ra; count; rc ])
 
@@ -866,8 +873,8 @@ module Make () : S = struct
 
   (* Predicates
 
-     A compare writes one. Those of floats are ordered, but for [ne], [ltu],
-     [gtu], [leu], [geu], which hold for a NaN. *)
+     A compare writes one. Those of floats are ordered, but for those that end
+     in [u], which hold for a NaN. *)
 
   let compare_at at n = operand Compare [ (at, n) ]
 
@@ -1042,7 +1049,7 @@ module Make () : S = struct
   (* The others say the base-2 logarithm of the bytes they write from bit 75,
      and of those they read from 84. One that moves 64 bits has an opcode of its
      own, 12 more. *)
-  let log2_bytes = function 8 -> 0 | 16 -> 1 | 32 -> 2 | _ -> 3
+  let log2_bytes = function 32 -> 2 | _ -> 3
 
   let convert mnemonic opcode fixed ~into ~from =
     let wide = into = 64 || from = 64 in
@@ -1055,7 +1062,7 @@ module Make () : S = struct
   (* By the width written, then the one read. *)
   let f2f =
     family
-      [ (32, 64); (64, 32); (16, 64) ]
+      [ (32, 64); (64, 32) ]
       (fun (into, from) ->
         convert (strf "f2f.f%d.f%d" into from) 0x104 [] ~into ~from)
 
@@ -1211,14 +1218,16 @@ module Make () : S = struct
         row ~guarded "bra" Jump 0x947 [ is_true 87 ] [ jump_distance ])
 
   (* The threads that run [bssy b, l] meet again at the [bsync b] before [l]. *)
-  let convergence_register = operand B [ (16, 4) ]
+  let convergence_register kind = operand kind [ (16, 4) ]
 
   let bssy =
     row "bssy" Sync 0x945
       [ is_true 87 ]
-      [ convergence_register; operand Target [ (34, 30) ] ]
+      [ convergence_register Bd; operand Target [ (34, 30) ] ]
 
-  let bsync = row "bsync" Control 0x941 [ is_true 87 ] [ convergence_register ]
+  let bsync =
+    row "bsync" Control 0x941 [ is_true 87 ] [ convergence_register B ]
+
   let exit = row "exit" Control 0x94d [ is_true 87 ] []
   let bar_sync = row "bar.sync" Barrier 0xb1d [ bit 80 ] []
   let nop = row "nop" Alu 0x918 [] []
@@ -1314,6 +1323,1020 @@ module Make () : S = struct
           (Word { row; args; control } :: pads (cycles - here)) @ words [] rest
     in
     words [] (List.combine settled counted)
+
+  (* Registers
+
+     A general register holds 32 bits. A value of 64 is in two of them, its low
+     half first. Any other is in one, whose bits above the value's own are
+     unspecified, and a boolean is a predicate. A vector, which accesses of
+     memory and products of a tensor core alone take, is in as many registers as
+     its bytes fill. *)
+
+  open Selection
+
+  let is = Ops.is
+  let nth = Ops.nth
+  let dtype = Ops.dtype
+  let rz = Isa.reg zero
+  let holds = Isa.reg always
+  let stack_pointer = Isa.reg 1
+
+  (* What a jump reads. It is in no file, so that no value takes it. *)
+  let test = Isa.reg (predicate 6)
+  let predicate_file = List.init 6 (fun n -> Isa.reg (predicate n))
+
+  (* Of a thread's registers, the processor keeps two. *)
+  let kept_by_processor = 2
+
+  let registers_left ~threads =
+    Rig_nv_abi.Launch.max_registers ~threads - kept_by_processor
+
+  let thread_registers = registers_left ~threads:1
+
+  (* The runs of [units] registers. *)
+  let runs =
+    let starting units n =
+      if
+        n mod Isa.block units = 0
+        && n + units <= thread_registers
+        && n <> 1
+        && not (n = 0 && units > 1)
+      then Some (Isa.reg ~units n)
+      else None
+    in
+    let of_units units =
+      let all = List.init thread_registers Fun.id in
+      (units, List.filter_map (starting units) all)
+    in
+    let made = List.map of_units (List.init 16 succ) in
+    fun units ->
+      match List.assoc_opt units made with
+      | Some runs -> runs
+      | None ->
+          Printf.ksprintf invalid_arg "NVIDIA has no value of %d registers"
+            units
+
+  let general_file = runs 1
+  let units_of dt n = max 1 (n * bits dt / 32)
+
+  let registers_of dt n =
+    if Dtype.is_bool dt then predicate_file else runs (units_of dt n)
+
+  (* Selected instructions *)
+
+  let by_name = Lines.by_name rows
+  let row_of = Lines.row_of by_name
+  let ins = Lines.ins
+  let form = Lines.of_width
+  let none = imm 0
+  let as_is = none (* no source negated *)
+  let join dt n us = Isa.join dt ~reg:(Isa.one_of (runs n)) us
+
+  (* The bits [32 * k] to [32 * k + 31] of [v], with their sign. *)
+  let half k v = Int64.(shift_right (shift_left v (32 - (32 * k))) 32)
+  let constant v = ins Dtype.Uint32 (form Imm mov) [ imm64 v ]
+
+  (* The constant [v] of type [dt]. *)
+  let constant_of dt v =
+    if Dtype.is_bool dt then
+      let table = if Int64.equal v 0L then 0 else 0xff in
+      ins dt plop3 [ holds; holds; holds; imm table ]
+    else if bits dt = 64 then
+      join dt 2 [ constant (half 0 v); constant (half 1 v) ]
+    else if Int64.equal v 0L then rz
+    else constant v
+
+  (* [x] in registers. *)
+  let rec general x =
+    match literal x with
+    | Some v -> constant_of (dtype x) v
+    | None when is Op.After x && Ops.is_literal (Ops.without_after x) ->
+        Ops.after (general (nth x 0)) (List.tl (Ops.src x))
+    | None -> x
+
+  (* A source that is a register or an immediate, and its operand. Zero is a
+     register. *)
+  let of_literal v = if Int64.equal v 0L then (Reg, rz) else (Imm, imm64 v)
+
+  (* [x], of 32 bits or fewer. *)
+  let source x =
+    match literal x with Some v -> of_literal v | None -> (Reg, general x)
+
+  let is_immediate x =
+    match literal x with Some v -> not (Int64.equal v 0L) | None -> false
+
+  (* [x] and [y], the constant last. *)
+  let constant_last x y = if is_immediate x then (y, x) else (x, y)
+
+  (* The second and the third source of three, by [source]. One of the two may
+     be an immediate. *)
+  let two_sources source b c =
+    match (source b, source c) with
+    | (Reg, b), (Reg, c) -> (Registers, b, c)
+    | (Imm, b), (Reg, c) -> (Second Imm, b, c)
+    | (Reg, b), (_, c) -> (Third Imm, b, c)
+    | _, (_, c) -> (Third Imm, general b, c)
+
+  (* 64 bits
+
+     The halves of a value are its two registers, the low one first. *)
+
+  (* A load from memory extends what it reads. A register holds what computed
+     it. *)
+  let is_ungated_load x =
+    is Op.Load x
+    && List.length (Ops.src x) = 1
+    && Option.is_none (Isa.register_of (nth x 0))
+
+  (* An integer of 32 bits with the value of [x], of fewer. *)
+  let extended x =
+    let dt = dtype x and x' = general x in
+    if is_ungated_load x || bits dt >= 32 then x'
+    else if signed dt then ins Dtype.Int32 sgxt [ x'; imm (bits dt) ]
+    else
+      let mask = imm ((1 lsl bits dt) - 1) in
+      ins Dtype.Uint32 (form Imm lop3) [ x'; mask; rz; imm 0xc0 ]
+
+  let shift dt mnemonic low count high =
+    let s, count = count in
+    ins dt (form (mnemonic, s) shf) [ low; count; high ]
+
+  let sign_of x = shift Dtype.Int32 "shf.r.s32.hi" rz (Imm, imm 31) x
+
+  (* The halves of [x], as registers. *)
+  let halves x =
+    match (literal x, Gpu.narrower x) with
+    | Some v, _ ->
+        let of_half k =
+          if Int64.equal (half k v) 0L then rz else constant (half k v)
+        in
+        (of_half 0, of_half 1)
+    | None, Some y ->
+        let low = extended y in
+        (low, if signed (dtype y) then sign_of low else rz)
+    | None, None ->
+        let x = general x in
+        (Isa.part x 0, Isa.part x 1)
+
+  (* The same as sources. *)
+  let half_sources x =
+    match literal x with
+    | Some v -> (of_literal (half 0 v), of_literal (half 1 v))
+    | None ->
+        let low, high = halves x in
+        ((Reg, low), (Reg, high))
+
+  let of_halves dt (low, high) = join dt 2 [ low; high ]
+
+  (* The low 32 bits of the integer [x]. *)
+  let low x =
+    match (Ops.op x, Ops.src x) with
+    | _ when bits (dtype x) < 64 -> general x
+    | Op.Shr, [ y; k ] when literal k = Some 32L -> snd (halves y)
+    | _ -> fst (halves x)
+
+  (* A sum of 64 bits, or a difference: the high half takes the low one's
+     carry. *)
+  let sum64 dt ~negated a b =
+    let al, ah = halves a in
+    let (sl, bl), (sh, bh) =
+      if negated then
+        let l, h = halves b in
+        ((Reg, l), (Reg, h))
+      else half_sources b
+    in
+    let signs = imm (if negated then 2 else 0) in
+    let regs = [ Isa.one_of general_file; Isa.one_of predicate_file ] in
+    let low = ins ~regs Dtype.Uint32 (form sl iadd_carry) [ al; bl; signs ] in
+    let carry = Isa.result low 1 in
+    let high =
+      ins Dtype.Uint32 (form sh iadd_carried) [ ah; bh; carry; signs ]
+    in
+    of_halves dt (low, high)
+
+  (* Memory *)
+
+  (* The place of the parameter [p] among the kernel's constants. *)
+  let params_at = 0x160
+
+  let places sink =
+    let place = Gpu.places sink in
+    fun p -> params_at + place p
+
+  (* Constants are read by words. *)
+  let of_constants dt at =
+    let word at = ins Dtype.Uint32 (form Const mov) [ imm at ] in
+    if bits dt = 64 then join dt 2 [ word at; word (at + 4) ]
+    else
+      let whole = word (at land -4) and past = 8 * (at land 3) in
+      let x =
+        if past = 0 then whole
+        else shift Dtype.Uint32 "shf.r.u32.hi" rz (Imm, imm past) whole
+      in
+      if Dtype.is_bool dt then
+        let byte = [ x; imm 0xff; rz; imm 0xc0 ] in
+        let byte = ins Dtype.Uint32 (form Imm lop3) byte in
+        ins Dtype.Bool (form (false, Imm) isetp) [ byte; none; imm 5 ]
+      else x
+
+  type memory_of = Global | Group | Thread
+
+  let memory_of at =
+    match Ops.addrspace at with
+    | Some Dtype.Local -> Group
+    | Some Dtype.Private -> Thread
+    | _ -> Global
+
+  (* What selection reads of the kernel: where its parameters and its shared
+     buffers are, and what its barriers wait for. *)
+  type places = {
+    param : Ops.t -> int;
+    shared : Ops.t -> int;
+    copies : bool; (* whether a store copies while its thread goes on *)
+  }
+
+  (* The base of an address of global memory in a pair, which a parameter is not
+     yet: its node has its buffer's type and length. *)
+  let paired places base =
+    if is Op.Param base then of_constants Dtype.Uint64 (places.param base)
+    else base
+
+  (* [base + scale * index]: in a pair for global memory, with [index] of 32
+     bits or 64, and in a register for the others. *)
+  let scaled places memory base scale index =
+    let wide_row s index = form (signed (dtype index), s) imad_wide in
+    if memory <> Global then
+      let i = if bits (dtype index) = 64 then low index else extended index in
+      ins Dtype.Uint32 (form (Second Imm) imad) [ i; imm scale; base ]
+    else if bits (dtype index) = 64 && Gpu.narrower index = None then
+      let scale = `Int (Bigint.of_int scale) in
+      let offset = Ops.O.(index * Ops.cconst (dtype index) scale) in
+      sum64 Dtype.Uint64 ~negated:false offset (paired places base)
+    else
+      let index = Option.value (Gpu.narrower index) ~default:index in
+      let i = extended index in
+      if is Op.Param base then
+        let scale = constant (Int64.of_int scale) in
+        ins Dtype.Uint64
+          (wide_row (Third Const) index)
+          [ i; scale; imm (places.param base) ]
+      else ins Dtype.Uint64 (wide_row (Second Imm) index) [ i; imm scale; base ]
+
+  (* Whether a displacement of [bits] holds [n]. *)
+  let displaces ~bits n =
+    let past = 64 - bits in
+    Int64.(equal n (shift_right (shift_left n past) past))
+
+  (* [u] and all that it is known after. *)
+  let rec with_deps u =
+    if is Op.After u then
+      let u', deps = with_deps (nth u 0) in
+      (u', deps @ List.tl (Ops.src u))
+    else (u, [])
+
+  (* The address [at], a base in registers and a displacement of [bits] at most,
+     which an access has 24 of. A parameter stays itself: it is read from the
+     constants where its index is added to it. A shared buffer is a
+     displacement, and stays a source of what reads it, by which the list knows
+     of it. *)
+  let rec reached ?(bits = 24) places at =
+    let memory = memory_of at in
+    let m = Selection.address ~pointer:(pointer places) at in
+    let base, deps = with_deps m.base in
+    let base, disp =
+      if Gpu.is_shared base then
+        (ordered rz [ base ], Int64.(add m.disp (of_int (places.shared base))))
+      else (base, m.disp)
+    in
+    let base =
+      match m.index with
+      | Some i -> scaled places memory base m.scale i
+      | None -> base
+    in
+    let base = ordered base deps in
+    if displaces ~bits disp then (base, disp)
+    else (moved places memory base disp, 0L)
+
+  (* The address [disp] bytes past [base]. *)
+  and moved places memory base disp =
+    if memory = Global then
+      let base, deps = with_deps base in
+      let by = Ops.cconst Dtype.Uint64 (`Int (Bigint.of_int64 disp)) in
+      let base = paired places base in
+      ordered (sum64 Dtype.Uint64 ~negated:false base by) deps
+    else ins Dtype.Uint32 (form Imm iadd3) [ base; imm64 disp; rz; as_is ]
+
+  and pointer places at =
+    match reached places at with
+    | base, 0L -> base
+    | base, disp -> moved places (memory_of at) base disp
+
+  let access ~is_signed b =
+    match b with
+    | 8 -> if is_signed then S8 else U8
+    | 16 -> if is_signed then S16 else U16
+    | 32 -> B32
+    | 64 -> B64
+    | 128 -> B128
+    | _ -> invalid_arg (strf "an access of %d bits" b)
+
+  let not_zero x = ins Dtype.Bool (form (false, Imm) isetp) [ x; none; imm 5 ]
+  let of_bool p = ins Dtype.Uint32 (form Reg iadd_carried) [ rz; rz; p; as_is ]
+
+  (* The bytes [places] of [a] and [b] ({!prmt}). *)
+  let bytes_of a places b = ins Dtype.Uint32 prmt [ a; imm places; b ]
+
+  (* The scalars [xs] in a run, those of fewer than 32 bits side by side. *)
+  let packed dt xs =
+    let w = bits dt in
+    let rec words = function
+      | [] -> []
+      | xs ->
+          let word = List.take (32 / w) xs in
+          let word =
+            match word with
+            | [ a; b ] -> bytes_of a (if w = 8 then 0x40 else 0x5410) b
+            | [ a; b; c; d ] ->
+                bytes_of (bytes_of a 0x40 b) 0x5410 (bytes_of c 0x40 d)
+            | _ -> invalid_arg "lanes that fill no register"
+          in
+          word :: words (List.drop (32 / w) xs)
+    in
+    let units = units_of dt (List.length xs) in
+    if w < 32 then join dt units (words xs)
+    else if w = 32 then join dt units xs
+    else
+      let parts x = [ Isa.part x 0; Isa.part x 1 ] in
+      join dt units (List.concat_map parts xs)
+
+  (* The value a gated load has where its gate fails, in a run of its own that
+     the load writes over. *)
+  let alternative u alt =
+    let dt = dtype u and n = lanes u in
+    if Dtype.is_bool dt then of_bool (general alt)
+    else if n > 1 then
+      packed dt (List.init n (fun k -> general (Selection.lane k alt)))
+    else if bits dt < 64 && literal alt = Some 0L then constant 0L
+    else general alt
+
+  let loaded places u =
+    let at = nth u 0 and dt = dtype u in
+    match Isa.register_of at with
+    | Some buf -> Isa.copy buf
+    | None ->
+        let base, disp = reached places at in
+        (* A load of shared memory at a constant place reads [rz] and constants
+           alone, and still never runs again past a store:
+           [Linearizer.linearize] gives each source a line, [rz] too, and the
+           allocator takes a register that has one for one that changes. *)
+        let family =
+          match memory_of at with Global -> ldg | Group -> lds | Thread -> ldl
+        in
+        let w = access ~is_signed:(signed dt) (lanes u * bits dt) in
+        let dt' = if Dtype.is_bool dt then Dtype.Uint8 else dt in
+        let from = [ base; imm64 disp ] in
+        let x =
+          match Ops.src u with
+          | [ _; alt; gate ] ->
+              ins dt'
+                (form (w, true) family)
+                ((alternative u alt :: from) @ [ none; general gate ])
+          | _ -> ins dt' (form (w, false) family) from
+        in
+        if Dtype.is_bool dt then not_zero x else x
+
+  (* The copy of what [from] loads to the shared memory [at]. *)
+  let copied places ~bytes at from =
+    let into, past = reached ~bits:20 places at in
+    let source, disp = reached ~bits:12 places (nth from 0) in
+    let gate =
+      match Ops.src from with [ _; _; gate ] -> general gate | _ -> holds
+    in
+    ins Dtype.Void
+      (form (access ~is_signed:false (8 * bytes)) ldgsts)
+      [ into; imm64 past; source; imm64 disp; gate ]
+
+  let stored_value places at x gates =
+    let dt = dtype x and n = lanes at in
+    match Isa.register_of at with
+    | Some buf ->
+        let slot = (Ops.param_arg_of (Ops.without_after buf)).slot in
+        let reg = Isa.vreg slot (dtype buf) (registers_of dt n) in
+        Ops.group [ Isa.copy ~reg (Ops.after (general x) [ buf ]) ]
+    | None ->
+        let base, disp = reached places at in
+        let family =
+          match memory_of at with Global -> stg | Group -> sts | Thread -> stl
+        in
+        let x = if Dtype.is_bool dt then of_bool (general x) else general x in
+        let w = access ~is_signed:false (n * bits dt) in
+        let into = [ base; imm64 disp; x ] in
+        let guard =
+          match gates with [] -> [] | gate :: _ -> [ none; general gate ]
+        in
+        ins Dtype.Void (form (w, guard <> []) family) (into @ guard)
+
+  let stored places u =
+    let at = nth u 0 and x = nth u 1 in
+    match Cuda_plan.async_bytes u with
+    | Some bytes -> copied places ~bytes at x
+    | None -> stored_value places at x (List.drop 2 (Ops.src u))
+
+  let indexed u =
+    let v = nth u 0 and k = nth u 1 in
+    if lanes v = 1 then v
+    else
+      match lane_of u with
+      | None -> Selection.indexed (fun i -> lane i v) (lanes v) k
+      | Some (v, k) ->
+          let w = bits (dtype v) in
+          if w >= 32 then
+            let units = w / 32 in
+            Isa.part ~units v (k * units)
+          else
+            let word = Isa.part v (k * w / 32) and past = k * w mod 32 in
+            if past = 0 then word
+            else shift (dtype u) "shf.r.u32.hi" rz (Imm, imm past) word
+
+  let reinterpreted u =
+    let x = nth u 0 in
+    if is_bool x <> is_bool u then Ops.cast x (dtype u) else general x
+
+  (* Integers *)
+
+  (* The bits of three sources by which [lop3] and [plop3] name a table. *)
+  let both = 0xc0
+  let either = 0xfc
+  let one_alone = 0x3c
+  let alike = 0xc3
+  let second_alone = 0x0c
+  let chosen = 0xca
+  let logic dt table a (s, b) = ins dt (form s lop3) [ a; b; rz; imm table ]
+
+  (* A half of a constant often leaves the other operand's as it is. *)
+  let logic_half table a ((s, b) as source) =
+    let zeros = s = Reg && b == rz
+    and ones = s = Imm && literal b = Some (-1L) in
+    if (zeros && table <> both) || (ones && table = both) then a
+    else if zeros then rz
+    else logic Dtype.Uint32 table a source
+
+  let on_halves f a b =
+    let al, ah = halves a and bl, bh = half_sources b in
+    (f al bl, f ah bh)
+
+  let product64 dt a b =
+    let wide is_signed a b =
+      ins dt (form (is_signed, Registers) imad_wide) [ a; b; rz ]
+    in
+    match Gpu.factors a b with
+    | Some (is_signed, a, b) -> wide is_signed (extended a) (extended b)
+    | None ->
+        let al, ah = halves a and bl, bh = halves b in
+        let lows = wide false al bl in
+        let add a b c = ins Dtype.Uint32 (form Registers imad) [ a; b; c ] in
+        let high = add al bh (Isa.part lows 1) in
+        of_halves dt (Isa.part lows 0, add ah bl high)
+
+  let count k =
+    match literal k with
+    | Some v -> (Imm, imm64 v)
+    | None when bits (dtype k) = 64 -> (Reg, low k)
+    | None -> (Reg, extended k)
+
+  (* How far past a half a constant count of a shift goes. *)
+  let past_half k =
+    match literal k with
+    | Some k when 32L <= k && k < 64L -> Some (Int64.to_int k - 32)
+    | _ -> None
+
+  let on_integers64 u =
+    let dt = dtype u and a = nth u 0 in
+    let b () = nth u 1 in
+    match Ops.op u with
+    | Op.Add ->
+        let a, b = constant_last a (b ()) in
+        Some (sum64 dt ~negated:false a b)
+    | Op.Sub -> Some (sum64 dt ~negated:true a (b ()))
+    | Op.Neg ->
+        Some (sum64 dt ~negated:true (Ops.cconst dt (`Int Bigint.zero)) a)
+    | Op.Mul -> Some (product64 dt a (b ()))
+    | Op.Mulacc -> Some Ops.O.((a * b ()) + nth u 2)
+    | (Op.And | Op.Or | Op.Xor) as o ->
+        let table =
+          match o with And -> both | Or -> either | _ -> one_alone
+        in
+        let a, b = constant_last a (b ()) in
+        Some (of_halves dt (on_halves (logic_half table) a b))
+    | Op.Shl ->
+        let l, h = halves a in
+        let into_low k = shift Dtype.Uint32 "shf.l.u32" l k rz in
+        let halves =
+          match past_half (b ()) with
+          | Some k -> (rz, if k = 0 then l else into_low (Imm, imm k))
+          | None ->
+              let k = count (b ()) in
+              (into_low k, shift Dtype.Uint32 "shf.l.u64.hi" l k h)
+        in
+        Some (of_halves dt halves)
+    | Op.Shr ->
+        let l, h = halves a in
+        let s = if signed dt then "s" else "u" in
+        let of_high k = shift Dtype.Uint32 (strf "shf.r.%s32.hi" s) rz k h in
+        let halves =
+          match past_half (b ()) with
+          | Some k ->
+              ( (if k = 0 then h else of_high (Imm, imm k)),
+                if signed dt then of_high (Imm, imm 31) else rz )
+          | None ->
+              let k = count (b ()) in
+              (shift Dtype.Uint32 (strf "shf.r.%s64" s) l k h, of_high k)
+        in
+        Some (of_halves dt halves)
+    | _ -> None
+
+  let on_integers u =
+    let dt = dtype u and a = nth u 0 in
+    let b () = nth u 1 in
+    let sum a b =
+      let s, b = source b in
+      ins dt (form s iadd3) [ general a; b; rz; as_is ]
+    in
+    let combined table =
+      let a, b = constant_last a (b ()) in
+      Some (logic dt table (general a) (source b))
+    in
+    match Ops.op u with
+    | Op.Add ->
+        let a, b = constant_last a (b ()) in
+        Some (sum a b)
+    | Op.Sub -> (
+        match literal (b ()) with
+        | Some v ->
+            Some (sum a (Ops.cconst dt (`Int (Bigint.of_int64 (Int64.neg v)))))
+        | None ->
+            let srcs = [ general a; general (b ()); rz; imm 2 ] in
+            Some (ins dt (form Reg iadd3) srcs))
+    | Op.Neg -> Some (ins dt (form Reg iadd3) [ rz; general a; rz; imm 2 ])
+    | Op.Mul ->
+        let a, b = constant_last a (b ()) in
+        let s, b = source b in
+        let s = if s = Reg then Registers else Second s in
+        Some (ins dt (form s imad) [ general a; b; rz ])
+    | Op.Mulacc ->
+        let a, b = constant_last a (b ()) in
+        let s, b, c = two_sources source b (nth u 2) in
+        Some (ins dt (form s imad) [ general a; b; c ])
+    | Op.And -> combined both
+    | Op.Or -> combined either
+    | Op.Xor -> combined one_alone
+    | Op.Shl -> Some (shift dt "shf.l.u32" (general a) (count (b ())) rz)
+    | Op.Shr ->
+        let name = if signed dt then "shf.r.s32.hi" else "shf.r.u32.hi" in
+        Some (shift dt name rz (count (b ())) (extended a))
+    | _ -> None
+
+  let on_booleans u =
+    let pair table =
+      let srcs = [ general (nth u 0); general (nth u 1); holds; imm table ] in
+      Some (ins Dtype.Bool plop3 srcs)
+    in
+    match Ops.op u with
+    | Op.And | Op.Mul -> pair both
+    | Op.Or | Op.Add -> pair either
+    | Op.Xor | Op.Cmpne -> pair one_alone
+    | Op.Cmpeq -> pair alike
+    | Op.Cmplt -> pair second_alone
+    | _ -> None
+
+  (* Floats *)
+
+  (* A source of float64: the high half stands for the whole where the low one
+     is zeros. *)
+  let source64 x =
+    match literal x with
+    | Some v when Int64.equal (half 0 v) 0L && not (Int64.equal v 0L) ->
+        (Imm, imm64 (half 1 v))
+    | _ -> (Reg, general x)
+
+  (* One of 16 bits, in both halves of an immediate. *)
+  let source16 x =
+    match literal x with
+    | Some v when not (Int64.equal v 0L) -> (Imm, imm64 (Int64.logand v 0xffffL))
+    | _ -> (Reg, general x)
+
+  let negated_second = imm 2
+
+  (* The sum of [a] and [b], or their difference. An immediate has no sign of
+     its own to change. *)
+  let float_sum source family dt ~negated a b =
+    let a, b = if negated then (a, b) else constant_last a b in
+    let s, b = if negated then (Reg, general b) else source b in
+    ins dt (form s family)
+      [ general a; b; (if negated then negated_second else as_is) ]
+
+  let float_product source family dt a b =
+    let a, b = constant_last a b in
+    let s, b = source b in
+    ins dt (form s family) [ general a; b ]
+
+  let float_mulacc source family dt u =
+    let a, b = constant_last (nth u 0) (nth u 1) in
+    let s, b, c = two_sources source b (nth u 2) in
+    ins dt (form s family) [ general a; b; c; as_is ]
+
+  let on_floats ~source ~sum ~product ~mulacc u =
+    let dt = dtype u and a = nth u 0 in
+    match Ops.op u with
+    | Op.Add -> Some (float_sum source sum dt ~negated:false a (nth u 1))
+    | Op.Sub -> Some (float_sum source sum dt ~negated:true a (nth u 1))
+    | Op.Mul -> Some (float_product source product dt a (nth u 1))
+    | Op.Mulacc -> Some (float_mulacc source mulacc dt u)
+    | _ -> None
+
+  let bf16_one = imm 0x3f80
+  let half_negative_zero = imm 0x8000
+
+  (* Bfloat16 has one instruction: a sum multiplies by one, and a product adds a
+     negative zero, which leaves every number as it is. *)
+  let on_bf16 u =
+    let a = nth u 0 and dt = Dtype.Bfloat16 in
+    let sum signs =
+      let srcs = [ general a; bf16_one; general (nth u 1); imm signs ] in
+      Some (ins dt (form (Second Imm) hfma2_bf16) srcs)
+    in
+    match Ops.op u with
+    | Op.Add -> sum 0
+    | Op.Sub -> sum 1
+    | Op.Mul ->
+        let srcs =
+          [ general a; general (nth u 1); half_negative_zero; as_is ]
+        in
+        Some (ins dt (form (Third Imm) hfma2_bf16) srcs)
+    | Op.Mulacc -> Some (float_mulacc source16 hfma2_bf16 dt u)
+    | _ -> None
+
+  let truncated u =
+    let dt = dtype u and x = nth u 0 in
+    if bits dt = 16 then
+      let wide = Ops.cast x Dtype.Float32 in
+      Some (Ops.cast (Ops.alu wide Op.Trunc []) dt)
+    else Some (ins dt (form (bits dt) trunc) [ general x ])
+
+  let on_float u =
+    match (Ops.op u, dtype u) with
+    | Op.Neg, _ -> Some (negate_bits u)
+    | Op.Trunc, _ -> truncated u
+    | _, Dtype.Float32 ->
+        on_floats u ~source ~sum:fadd ~product:fmul ~mulacc:ffma
+    | _, Float64 ->
+        on_floats u ~source:source64 ~sum:dadd ~product:dmul ~mulacc:dfma
+    | _, Float16 ->
+        on_floats u ~source:source16 ~sum:hadd2 ~product:hmul2 ~mulacc:hfma2_f16
+    | _, Bfloat16 -> on_bf16 u
+    | _ -> None
+
+  (* Comparisons *)
+
+  (* The number of a comparison. That of floats that are not equal holds for a
+     NaN. *)
+  let comparison ~of_floats = function
+    | Op.Cmplt -> 1
+    | Op.Cmpeq -> 2
+    | _ -> if of_floats then 13 else 5
+
+  let compared u =
+    let a = nth u 0 and b = nth u 1 in
+    let dt = Selection.compared u in
+    let of_floats = Dtype.is_float dt in
+    let cmp = imm (comparison ~of_floats (Ops.op u)) in
+    let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ cmp ])) in
+    match dt with
+    | Dtype.Bool -> on_booleans u
+    | Float32 ->
+        let s, b = source b in
+        of_ (form s fsetp) [ general a; b ]
+    | Float64 ->
+        let s, b = source64 b in
+        of_ (form s dsetp) [ general a; b ]
+    | Float16 -> of_ hsetp2 [ general a; general b ]
+    | Bfloat16 ->
+        let wide x = Ops.cast x Dtype.Float32 in
+        Some (Ops.alu (wide a) (Ops.op u) [ wide b ])
+    | _ when bits dt = 64 ->
+        let al, ah = halves a and (sl, bl), (sh, bh) = half_sources b in
+        let low = ins Dtype.Bool (form (false, sl) isetp) [ al; bl; cmp ] in
+        of_ (form (signed dt, sh) isetp_ex) [ ah; bh; low ]
+    | _ ->
+        let s, b =
+          match literal b with
+          | Some _ -> source (Selection.wide b)
+          | None -> (Reg, extended b)
+        in
+        of_ (form (signed dt, s) isetp) [ extended a; b ]
+
+  let selected u =
+    let dt = dtype u in
+    let c = general (nth u 0) and a = nth u 1 and b = nth u 2 in
+    let choose dt a (s, b) = ins dt (form s sel) [ a; b; c ] in
+    if Dtype.is_bool dt then
+      ins dt plop3 [ c; general a; general b; imm chosen ]
+    else if bits dt = 64 then of_halves dt (on_halves (choose Dtype.Uint32) a b)
+    else choose dt (general a) (source b)
+
+  (* Conversions *)
+
+  let converted u =
+    let x = nth u 0 in
+    let dt = dtype u and dx = dtype x in
+    let w = bits dt and wx = bits dx in
+    let through dt' = Ops.cast (Ops.cast x dt') dt in
+    let number n = Ops.cconst dt (`Int (Bigint.of_int n)) in
+    match (Dtype.is_float dx, Dtype.is_float dt) with
+    | _ when Dtype.equal dt dx -> general x
+    | _ when Dtype.is_bool dt ->
+        Ops.alu x Op.Cmpne [ Ops.cconst dx (`Int Bigint.zero) ]
+    | _, true when Dtype.is_bool dx -> Ops.where x (number 1) (number 0)
+    | _, false when Dtype.is_bool dx ->
+        let x = of_bool (general x) in
+        if w = 64 then of_halves dt (x, rz) else x
+    | false, false when w = 64 && wx = 64 -> general x
+    | false, false when w = 64 -> of_halves dt (halves u)
+    | false, false -> if w > wx then extended x else low x
+    | false, true ->
+        let x = if wx = 64 then general x else extended x in
+        ins dt (form (w, (signed dx, max 32 wx)) i2f) [ x ]
+    | true, false when w < 32 -> through Dtype.Int32
+    | true, false -> ins dt (form ((signed dt, w), wx) f2i) [ general x ]
+    | true, true -> (
+        match (dx, dt) with
+        | Dtype.Float16, Dtype.Float32 -> ins dt f32_of_f16 [ general x ]
+        | Bfloat16, Float32 -> shift dt "shf.l.u32" (general x) (Imm, imm 16) rz
+        | Float32, Float16 -> ins dt f2fp_f16 [ rz; general x ]
+        | Float32, Bfloat16 -> ins dt f2fp_bf16 [ rz; general x ]
+        | _ -> ins dt (form (w, wx) f2f) [ general x ])
+
+  let computed u =
+    let dt = dtype u in
+    match Ops.op u with
+    | Op.Stack ->
+        let xs = Ops.src u in
+        Some (packed dt (List.map general xs))
+    | _ when lanes u > 1 -> None
+    | Op.Cast -> Some (converted u)
+    | Op.Cmplt | Op.Cmpeq | Op.Cmpne -> compared u
+    | Op.Where -> Some (selected u)
+    | _ when Dtype.is_bool dt -> on_booleans u
+    | _ when Dtype.is_float dt -> on_float u
+    | _ when bits dt = 64 -> on_integers64 u
+    | _ -> on_integers u
+
+  (* The compare that a jump reads, which gives the boolean [c]: the one that
+     computes [c], if one instruction does. *)
+  let test_of c =
+    let comparison = if compares c then compared c else None in
+    let row = Option.bind comparison row_of in
+    let row, srcs =
+      match (comparison, row) with
+      | Some u, Some row -> (row, Ops.src_without_body u)
+      | _ -> (plop3, [ general c; holds; holds; imm 0xf0 ])
+    in
+    ins ~regs:[ test ] Dtype.Void row srcs
+
+  (* The jump to [place] where the boolean [c] holds, or where it fails. *)
+  let jump ~holds c place =
+    let unless = imm (Bool.to_int (not holds)) in
+    ins Dtype.Void (form true bra) [ place; unless; test_of c ]
+
+  (* Threads *)
+
+  let index_of u =
+    let register =
+      match Gpu.index u with Thread n -> tid + n | Block n -> ctaid + n
+    in
+    ins (dtype u) s2r [ imm register ]
+
+  (* The estimate of a float64 is the high half of its result, whose low half is
+     zeros. *)
+  let seeded (seed, x) =
+    let estimate, of_high =
+      match (seed : Gpu.seed) with
+      | Reciprocal -> (rcp, rcp64h)
+      | Reciprocal_sqrt -> (rsq, rsq64h)
+    in
+    let dt = dtype x in
+    if bits dt = 64 then
+      of_halves dt (rz, ins Dtype.Uint32 of_high [ snd (halves x) ])
+    else ins dt estimate [ general x ]
+
+  (* The tensor cores used here, by the type of their factors. *)
+  let factor_of = function
+    | Dtype.Float16 -> Some F16
+    | Bfloat16 -> Some Bf16
+    | _ -> None
+
+  (* A product of a tensor core, whose operands and sum are in runs. *)
+  let product u =
+    match Ops.arg u with
+    | Ops.Wmma { dims = 8, 16, k; dtype_in; _ } ->
+        let of_factor f =
+          let dt = dtype u in
+          ins dt (form ((f, k), bits dt) hmma) (List.map general (Ops.src u))
+        in
+        Option.map of_factor (factor_of dtype_in)
+    | _ -> None
+
+  let own places u =
+    match Ops.op u with
+    | Op.Param ->
+        (* A buffer's is its address, whatever its elements are. *)
+        let is_scalar = Ops.addrspace u = Some Dtype.Alu in
+        let dt = if is_scalar then dtype u else Dtype.Uint64 in
+        Some (of_constants dt (places.param u))
+    | Op.Special -> Some (index_of u)
+    | Op.Barrier ->
+        (* A store last among an instruction's sources is a compare it reads. *)
+        let wait row before = ins Dtype.Void row [ ordered rz before ] in
+        let before = Ops.src u in
+        let before = if places.copies then [ wait commit before ] else before in
+        Some (wait bar_sync before)
+    | Op.Call -> Option.map seeded (Gpu.seed u)
+    | Op.Wmma -> product u
+    (* An address reads its place. *)
+    | Op.Buffer -> Some u
+    | _ -> None
+
+  (* An access here has a guard, so none is of one of two addresses. *)
+  let select_pointer _ _ _ =
+    invalid_arg "no instruction of NVIDIA's selects an address"
+
+  let selection sink =
+    let is_copy u = Option.is_some (Cuda_plan.async_bytes u) in
+    let places =
+      {
+        param = places sink;
+        shared = Gpu.shared_places sink;
+        copies = List.exists is_copy (Ops.toposort ~calls:Skip sink);
+      }
+    in
+    {
+      Lines.name = "NVIDIA";
+      rows = by_name;
+      pointer = pointer places;
+      loaded = loaded places;
+      stored = stored places;
+      indexed;
+      reinterpreted;
+      computed;
+      by_flags = (fun _ _ -> false);
+      select_pointer;
+      jump;
+      own = own places;
+    }
+
+  (* Lists *)
+
+  let is_predicate r =
+    let n = (Ops.param_arg_of r).slot in
+    predicate 0 <= n && n <= always
+
+  let move x r =
+    let ins row srcs = ins ~regs:[ r ] (dtype x) row srcs in
+    match (is_predicate (Isa.rdef x), is_predicate r) with
+    | false, false -> ins (form Reg mov) [ x ]
+    | true, false -> ins (form Reg iadd_carried) [ rz; rz; x; as_is ]
+    | false, true -> ins (form (false, Imm) isetp) [ x; none; imm 5 ]
+    | true, true -> ins plop3 [ x; holds; holds; imm 0xf0 ]
+
+  let set : _ Lines.set =
+    {
+      row_of;
+      general = general_file;
+      choices =
+        (fun operand ->
+          match operand.Word.kind with
+          | Rd units -> runs units
+          | Pd -> predicate_file
+          | _ -> general_file);
+      buffer_choices = (fun u -> registers_of (dtype u) (lanes u));
+      is_apart = Fun.const false;
+      is_read_in_place =
+        (fun u ->
+          match row_of u with
+          | Some { operands = { kind = Target; _ } :: _; _ } -> true
+          | _ -> dtype u = Dtype.Void && Isa.regs u <> []);
+      reserve = Gpu.reserve;
+      frame_address =
+        (fun at ->
+          ins Dtype.Uint32 (form Imm iadd3) [ stack_pointer; imm at; rz; as_is ]);
+      move;
+    }
+
+  (* The threads that enter a loop or a branch that some leave before others are
+     kept in a convergence register, which nothing stores elsewhere. *)
+  let convergence_file = List.init 16 (fun n -> Isa.reg (convergence n))
+
+  let enter place =
+    ins ~regs:[ Isa.one_of convergence_file ] Dtype.Uint32 bssy [ place ]
+
+  let leave entry = ins Dtype.Void bsync [ entry ]
+  let assign_spill_slot ctx _ = Gpu.reserve ctx 4
+
+  let spill at r =
+    ins Dtype.Void (form (B32, false) stl) [ stack_pointer; imm at; r ]
+
+  let fill at r =
+    ins ~regs:[ r ] (dtype r) (form (B32, false) ldl) [ stack_pointer; imm at ]
+
+  (* The top of a thread's stack is a constant. The frame is below it. *)
+  let stack_top = 0x28
+
+  let framed (ctx : Isa.linear_ctx) lines =
+    let frame = Gpu.frame ctx in
+    let bytes = Gpu.bytes Private frame in
+    let into row srcs = ins ~regs:[ stack_pointer ] Dtype.Uint32 row srcs in
+    let enter =
+      if bytes = 0 then []
+      else
+        [
+          into (form Const mov) [ imm stack_top ];
+          into (form Imm iadd3) [ stack_pointer; imm (-bytes); rz; as_is ];
+        ]
+    in
+    frame @ enter @ lines @ [ ins Dtype.Void exit [ rz ] ]
+
+  let arguments ~label operands srcs =
+    let argument { Word.kind; _ } u =
+      match kind with
+      | Rd _ | R _ | Pd | P | Bd | B ->
+          Register (Ops.param_arg_of (Isa.rdef u)).slot
+      | Target -> Label (label u)
+      | _ -> Immediate (Int64.to_int (integer u))
+    in
+    List.map2 argument operands (List.take (List.length operands) srcs)
+
+  let listing = Lines.listing ~row_of ~arguments
+
+  let asm prg lines =
+    let stack_bytes = Gpu.bytes Private lines in
+    let shared_bytes = Gpu.bytes Local lines in
+    let lines = listing lines in
+    let info =
+      match Ops.arg prg with
+      | Ops.Program info -> info
+      | _ -> invalid_arg "no program"
+    in
+    let entry =
+      {
+        Rig_nv_abi.Cubin.registers = registers lines + kept_by_processor;
+        stack_bytes;
+        shared_bytes;
+        params = Gpu.argument_sizes prg;
+      }
+    in
+    let sm = Cuda_plan.capability info.target in
+    Rig_nv_abi.Cubin.of_code ~sm ~name:Compiled_text.symbol entry
+      (assemble (settle lines))
+
+  let isa =
+    let files threads =
+      let most = registers_left ~threads in
+      let has r = (Ops.param_arg_of r).slot < most in
+      let registers = List.filter has general_file in
+      let general = { Isa.registers; overflow = Frame } in
+      [
+        { Isa.registers = convergence_file; overflow = Refused };
+        { registers = predicate_file; overflow = Into general };
+        general;
+      ]
+    in
+    Lines.isa ~reads_lanes:false ~selection ~guards:true ~files
+      ~assign_spill_slot ~spill ~fill ~framed ~asm set
+    |> Isa.with_meetings ~parts:Uniform.varying ~enter ~leave
+
+  let extra_matcher =
+    Ops.Pattern_matcher.concat
+      [
+        Cstyle.pm_defined_shift;
+        Decomp_dtype.pm_through_float32 Dtype.[ Bfloat16; Float16 ];
+        pm_stacked_lanes;
+      ]
+
+  let renderer (target : Helpers.Target.t) =
+    let sm = Cuda_plan.capability target in
+    if not (List.mem sm [ 80; 86; 87; 89 ]) then
+      Printf.ksprintf failwith
+        "kernels in NVIDIA instructions need a compute capability of 8.0, 8.6, \
+         8.7 or 8.9, and this one is %s"
+        target.arch;
+    let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
+    let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in
+    Cuda_plan.renderer ~name:"NVIDIA" ~async_copy:true ~launch_members:1 ~types
+      ~cores ~seeds:Gpu.seeds ~extra_matcher ~code_for_op:Gpu.code_for_op
+      ~render:(fun lines -> print (settle (listing lines)))
+      ~isa
+      ~compiler:(Renderer.Compiler.none "NVIDIA")
+      target
 end
 
 let made = Helpers.Memo.create ()
@@ -1326,3 +2349,7 @@ let rows () =
 let settle lines =
   let (module Set) = set () in
   Set.settle lines
+
+let renderer target =
+  let (module Set) = set () in
+  Set.renderer target

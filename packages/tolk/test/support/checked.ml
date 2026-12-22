@@ -21,6 +21,13 @@ let x86_flags =
   is_one_of (("call" :: sums) @ bits @ compares)
 
 let arm64_flags = is_one_of [ "cmp"; "fcmp" ]
+
+let starts_with_one_of prefixes u =
+  let starts code prefix = String.starts_with ~prefix code in
+  Option.fold (Isa.code u) ~none:false ~some:(fun code ->
+      List.exists (starts code) prefixes)
+
+let nvidia_together = starts_with_one_of [ "bar.sync"; "hmma." ]
 let none = Fun.const false
 
 (* The instructions that set flags, and those that all threads run together. *)
@@ -31,6 +38,8 @@ let renderer (r : Renderer.t) =
     | "ARM64" -> (arm64_flags, none)
     (* It has no flags. *)
     | "RISCV64" -> (none, none)
+    (* A compare writes a predicate, a register like others. *)
+    | "NVIDIA" -> (none, nvidia_together)
     | name -> invalid_arg ("what sets the flags of " ^ name ^ " is not stated")
   in
   match r.isa with

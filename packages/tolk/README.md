@@ -96,11 +96,12 @@ And under `lib/renderer/`:
 | `Selection` | what selecting a kernel's instructions asks of its nodes, whatever the instruction set |
 | `Lines` | the lists of instructions of a set of rows, around allocation and to a listing |
 | `Host` | what the instruction sets of host processors share: a function's arguments and calls, and a renderer's limits |
+| `Gpu` | what the instruction sets of GPUs share: a kernel's arguments, its threads' places, and the estimates its quotients are made from |
 | `Cuda_plan` | how kernels are planned for NVIDIA's GPUs, whichever renderer writes their code |
 | `Arm64` | arm64's instructions, their encoding and the renderer that selects them |
 | `Riscv64` | riscv64's instructions, their encoding and the renderer that selects them |
 | `Word` | instructions that are fields of one word, written and read back |
-| `Nvidia` | NVIDIA's instructions, their encoding and the waits between them |
+| `Nvidia` | NVIDIA's instructions, their encoding, the waits between them and the renderer that selects them |
 | `Amd` | AMD's instructions, their encoding and the waits between them |
 
 ## Exclusions

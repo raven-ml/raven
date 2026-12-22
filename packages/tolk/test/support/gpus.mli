@@ -6,11 +6,17 @@
     renders nothing. *)
 
 val kinds : string list
-(** [kinds] names the GPUs, in order: ["Metal"], ["CUDA"], ["NV"] (an NVIDIA
-    GPU through its kernel driver) and ["AMD"]. *)
+(** [kinds] names the GPUs, in order: ["Metal"], ["CUDA"], ["NV"] (an NVIDIA GPU
+    through its kernel driver) and ["AMD"]. *)
 
 val gpu : string -> Rig.t
 (** [gpu kind] is the first GPU of [kind], opened, or skips the running test
     ({!Windtrap.skip}) without one or without its compiler.
 
     Raises [Not_found] if [kind] is not one of {!kinds}. *)
+
+val without_compiler : string -> Rig.t
+(** [without_compiler kind] is {!gpu}[ kind], for programs that no compiler of
+    the GPU's vendor makes: it skips only without a GPU.
+
+    Raises as {!gpu} does. *)
