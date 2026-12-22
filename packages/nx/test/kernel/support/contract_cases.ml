@@ -542,8 +542,8 @@ let regime_cases ?draw acc =
 (* {!regime_cases}' cases, made. *)
 let regimes ?draw acc = List.map Lazy.force (regime_cases ?draw acc)
 
-(* The dtypes each accumulator holds, as nx_cpu.mli lists them: a complex
-   one its parts' and the complex numbers of at most its width. *)
+(* The dtypes whose every value each accumulator holds: a complex one its parts'
+   and the complex numbers of at most its width. *)
 let rec held = function
   | D.Any D.Complex64 -> D.Any D.Complex64 :: held (D.Any D.Float32)
   | D.Any D.Complex128 ->
@@ -570,7 +570,7 @@ let rec held = function
 
 let accs = D.[ Any Float32; Any Float64; Any Complex64; Any Complex128 ]
 
-(* The operands an integer accumulator takes, as nx_cpu.mli lists them:
+(* The operands whose values an integer accumulator holds modulo its width:
    every integer, and the booleans. *)
 let integers =
   D.

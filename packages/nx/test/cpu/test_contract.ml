@@ -550,8 +550,8 @@ let law_wraps b (c : case) =
               :: !bad);
       equal (list string) [] (List.rev !bad)
 
-(* Each accumulator nx_cpu.mli lists computes, of operands of any dtype, into
-   any dtype. *)
+(* Each accumulator nx_kernel.mli admits computes, of operands of any dtype,
+   into any dtype. *)
 let law_computes (b : Support.backend) c =
   cover "an operand acc does not hold" (converted c);
   cover "a result of another dtype" (c.out <> c.acc);
@@ -563,9 +563,9 @@ let law_computes (b : Support.backend) c =
 
 (* An element acc does not hold enters it as Cast rounds it: a [1 × 1] by [1 ×
    1] product of the element by 1, in acc, whose sum is that element
-   (nx_cpu.mli's Contractions, IEEE 754's roundTiesToEven): above a tie, at a
-   tie to even, toward zero and saturated into an integer, a complex number by
-   its real part, an int64 past float64's 53 bits. *)
+   (nx_kernel.mli's contract, IEEE 754's roundTiesToEven): above a tie, at a tie
+   to even, toward zero and saturated into an integer, a complex number by its
+   real part, an int64 past float64's 53 bits. *)
 let cast_rows =
   let f64 x = lazy (A.Any (A.of_array D.Float64 [| 1; 1 |] [| x |])) in
   [
@@ -2672,8 +2672,7 @@ let cpu (b : Support.backend) =
         ];
       group "contractions"
         [
-          prop "computes every accumulator nx_cpu.mli lists" any_case
-            (run (law_computes b));
+          prop "computes in every accumulator" any_case (run (law_computes b));
           cases "an element acc does not hold enters it as Cast rounds it"
             ~id:(fun (name, _, _, _) -> name)
             cast_rows

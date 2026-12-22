@@ -156,89 +156,56 @@
 
 (** {1:contractions Contractions}
 
-    [contract] computes every contraction {!Nx_kernel.S} offers, in [float32],
-    [float64], [complex64], [complex128] or an integer of 4 to 64 bits, of [a],
-    [b] and [init] of any dtype, into a [dst] of any dtype, at any layout, with
-    or without segments, scaled in [float32] and [float64]. Each element of [a],
-    [b] and [init] enters [acc] as [Cast] casts it. That is exact where [acc]
-    holds its value: [float32] holds [bool], [bit], the integers of at most 16
-    bits and the floats of at most 32; [float64] also [int32], [uint32] and
-    [float64]; a complex dtype what its parts' dtype holds and the complex
-    numbers of at most its width; an integer [acc] of [w] bits every integer
-    modulo [2^w]. Otherwise it rounds once as [Cast] rounds it: an integer or a
-    float to the nearest value of a float [acc], a complex number by its real
-    part into a real one, a float toward zero and saturated into an integer one.
-    An integer sum is exact modulo [2^w] whatever the order. A [dst] of another
-    dtype than [acc] takes the sum in [acc] rounded once, as [Cast] rounds it.
-    An element of a scaled operand enters [acc] as its [Cast] times its scale
-    block's scale, the scale read into [acc] ([Cast] of a [Value], [2^(e - 127)]
-    of a code [e], NaN of [255]), the product rounded once. So a scale
-    multiplies each element, rounded once into [acc], at any contracted extent.
-    Each scaled operand adds one unit roundoff of [acc] per term to the bound,
-    barring overflow of an element times its scale, which gives an infinite term
-    where the exact one is finite. *)
+    A scale multiplies each element: an element of a scaled operand enters [acc]
+    as [Cast] stores it, times its scale, rounded once. *)
 
 (** {2:contraction_order Order}
 
-    A float or complex contraction adds its products, numbered as
-    {!Nx_kernel.section-contraction} numbers them, in {e chain order}
-    where its rows, [a]'s free extents multiplied, and its columns, [b]'s,
-    are both above 4 and multiply to at least 64, and its depth, the
-    contracted extent, is below 128 times their product: the terms fall in
-    blocks of 256 consecutive numbers from [0], each block a chain in
-    increasing number from [+0], and each block's sum is added into the
-    sum of the blocks before it, in increasing number; then [init] is
-    added. It adds them in lane order, then [init], otherwise, so that the
-    threads share the depth of a contraction of few outputs. Every host,
-    and every kernel one host runs a contraction on, keeps these orders.
-    A complex contraction's terms are its parts'
-    ({!Nx_kernel.section-contraction}).
+    A call's {e rows} are the product of [a]'s free extents, its {e columns} the
+    product of [b]'s, and its {e depth} the contracted extent. On every host, a
+    float or complex contraction adds its terms, numbered as
+    {!Nx_kernel.section-contraction} numbers them, then [init], in one of two
+    orders:
+    - in {e chain order} where the rows and the columns are both above 4 and
+      multiply to at least 64, and the depth is below 128 times their product.
+      The terms fall in blocks of 256 consecutive numbers. A block adds its
+      terms in increasing number, from [+0], and the blocks' sums are added in
+      order;
+    - in lane order otherwise ({!section-lane_order}).
 
-    A contraction in chain order whose [init] is its [dst], as a donated
-    [init] is, of more than 256 terms, sums into scratch of [dst]'s
-    elements in [acc], then copies them into [dst]: [dst]'s elements times
-    [w] bytes, [w] those of an element of [acc], 64 MiB for a
-    [4096 × 4096] [float32] result. Of at most 256 terms it adds into
-    [dst] in place.
-
-    A contraction in lane order of few rows against a [b] of 16 MiB or
-    more may hold 16 sums an output for each 1024 terms or fewer: up to a
-    quarter of the bytes of one batch element's [b], 32 MiB for 4 rows
-    against a [256 × 131072] [float32] [b].
-
-    A segmented contraction chooses one order for the whole call, from its
-    rows, columns and depth as above, [Rows]' columns those of one index along
-    [b_axis], [Contracting]'s depth the pair's whole extent; each output
-    adds its group's products in that order. A segmented contraction
-    reads the ids whole before any write, so they may be [dst] itself. It
-    groups the indices by counting and copies what the ids cut into
-    scratch, group after group: [Rows]' rows of [a] and [init], whose
-    results it copies back, or both operands along [Contracting]'s pair.
-    Each group computes as an unsegmented call of its indices alone. *)
+    A segmented call takes one order for all its groups, so the ids do not
+    change it. A [Rows] call's columns are those of one index along [b_axis],
+    and a [Contracting] call's depth is the pair's whole extent. A group's bits
+    are those of an unsegmented call of its indices alone, in that order. The
+    ids may be [dst] itself. *)
 
 (** {2:contraction_bound Bound}
 
-    nx.cpu's error factor ({!Nx_kernel.section-bounds}) is
-    [γ(min(K, 256) + ⌈K/256⌉ - 1)] for a real [acc] in chain order,
-    [γ(⌈min(K, 1024)/16⌉ + ⌈log₂ min(K, 16)⌉ + ⌈log₂ ⌈K/1024⌉⌉)] in
-    lane order, and for a complex [acc] [√2] times the real factor of
-    [2K] in its order, [K] an output's products and [u] the unit roundoff
-    of [acc], its parts' for a complex one: each at most the contract's.
-    An integer sum is exact modulo [2^w] ({!section-contractions}).
+    Let [K] be an output's products and [u] the unit roundoff of [acc]. The
+    error factor ({!Nx_kernel.section-bounds}) is [γ(d(K) + σ)] into a real
+    [acc], [σ] being the number of scaled operands, and [√2 γ(d(2K))] into a
+    complex one, with:
+    - [d(t) = min(t, 256) + ⌈t/256⌉ - 1] in chain order;
+    - [d(t) = ⌈min(t, 1024)/16⌉ + ⌈log₂ min(t, 16)⌉ + ⌈log₂ ⌈t/1024⌉⌉] in lane
+      order.
 
-    Each fused multiply-add and each addition rounds once, so a real term
-    that passes [r] roundings is within [γ(r)] of itself. In chain order a
-    term passes at most [min(K, 256)] roundings in its block's chain, its
-    first fused multiply-add rounding a product, and [⌈K/256⌉ - 1] as the
-    blocks add. In lane order, with [B] the blocks, a term passes at most
-    [⌈K/16⌉] roundings in its lane, [⌈log₂ min(K, 16)⌉] in the lanes'
-    tree and [⌈log₂ B⌉] in the blocks' tree.
+    It is at most the one that {!Nx_kernel} allows. *)
 
-    A complex contraction sums each part of an output as a real one of
-    [2K] terms in the same order, the two terms of a product's part
-    weighing at most [|a||b|] together. Each part so errs by at most the
-    real factor of [2K] times [Σ|a||b|], and the modulus by [√2] times
-    that. *)
+(** {2:contraction_memory Memory}
+
+    A contraction may hold copies of [a] and [b], whole or in part, and holds:
+    - [dst]'s elements in [acc], or in 8 bits for an [acc] of 4, where [dst] is
+      of another dtype or [acc] is of 4 bits. So too where [dst] is [init] and
+      the call is in chain order, for more than 256 products an output, or 128
+      complex ones;
+    - in lane order against an operand of 16 MiB or more a batch element, sums
+      of at most a quarter of those bytes;
+    - for a scaled operand, its scales in [acc], and 8 bytes for each index of
+      its batch, of its free axes and of its contracted ones;
+    - in a [Rows] call, copies of [a], [init] and [dst], and in a [Contracting]
+      call, copies of [a] and [b];
+    - in either, 16 bytes for each index of the ids, and 8 for each group of
+      each batch element and 16 more. *)
 
 (** {1:scatters Gathers and scatters}
 
