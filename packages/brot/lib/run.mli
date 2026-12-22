@@ -23,10 +23,9 @@ type deferred = {
           [source], once something has asked for it. *)
 }
 (** The type for a normalization whose alignment has not been worked out yet.
-    Working out where every byte came from costs about as much again as
-    normalizing, and only {!offsets} needs it. The frames of one stretch share a
-    value, so the stretch is normalized once however many frames it is cut into.
-*)
+    Only {!offsets} needs where every byte came from. The frames of one stretch
+    share a value, so the stretch is normalized once however many frames it is
+    cut into. *)
 
 (** The type for a map back to the text a normalization was run on. *)
 type alignment = Known of Normalizer.alignment | Deferred of deferred

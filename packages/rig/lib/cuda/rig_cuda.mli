@@ -282,8 +282,7 @@ include Rig_edge.Driver with type t := t
     once a round trip within 10 µs is seen, plus the GPU timer's rate error
     since the measure, plus half a float step at its distance from the
     reference, half a microsecond within 8 s. A round trip waits for the
-    device's turn while another program's work holds the GPU: over a millisecond
-    on an sm_89 that one keeps busy.
+    device's turn while another program's work holds the GPU.
 
     {2:launches Launches}
 

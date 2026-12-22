@@ -835,9 +835,7 @@ end
     {b Cost.} A transform takes one FFT per ring and one loop of [lmax + 2]
     steps for the Legendre sums, [O(nside lmax²)] terms, holding [O(nside
     lmax)] values per map. A compiled program holds an FFT per ring length,
-    [nside] of them, and the loop once, whatever [lmax]. At large sizes a
-    transform takes about 100 times as long as the HEALPix C++ library's,
-    and compiled it runs no faster than eagerly.
+    [nside] of them, and the loop once, whatever [lmax].
 
     {b Derivatives.} Indices carry none, and centres and corners are
     constants of them. Both transforms are linear; rune differentiates them

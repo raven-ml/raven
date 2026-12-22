@@ -418,16 +418,6 @@ value, 1 + 0.9 · 5 = 5.5.
 
 ## Costs
 
-The benchmarks in [`bench/bench_fehu.ml`](../bench/bench_fehu.ml), compiled,
-on one x86-64 desktop CPU, an Intel Core Ultra 5 235:
-
-| Row | Work | Time |
-|---|---|---|
-| `return/lambda-128x4096` | `Fehu.Return.lambda` over rows `[128; 4096]` | 0.81 ms |
-| `replay/uniform-1K` | `Fehu.Replay.uniform` of 256 starts among 2¹⁰ | 10 µs |
-| `replay/uniform-1M` | `Fehu.Replay.uniform` of 256 starts among 2²⁰ | 10 µs |
-| `replay/weighted-1M` | `Nx.inverse_cdf` of 256 points among 2²⁰ float64 weights | 1.0 ms |
-
 A uniform draw costs the same among 2¹⁰ starts and 2²⁰, since it is one
 `Nx.Rng.randint` over the starts drawn
 ([`Fehu.Replay.uniform`](../lib/replay.mli)). A draw by weight reads every

@@ -112,9 +112,8 @@ val most_refs : int
     the fewest of the GPUs nx.metal computes on. The estimate is meant to err
     high: it adds the times of the launch's traffic, its work and its longest
     chain, which the GPU overlaps, and each rate is one a launch reaches at
-    least, given its counts. The rates below are measured, on the M1 Max, where
-    they say so. A family's weights, the counts it gives an operation, are its
-    estimates where it does not state a measurement. *)
+    least, given its counts. A family's weights, the counts it gives an
+    operation, are its estimates where it does not state a measurement. *)
 
 type cost = {
   bytes : int;
@@ -153,12 +152,11 @@ type cost = {
     Where they are the launch's groups' own counts, as for copies, zeroing,
     gathers, maps, reductions, scans, sorts and factorisations, {!seconds}
     bounds the time of the most loaded core by construction, given that a core
-    runs at most [q] of the launch's groups, which the M1 Max's times show of
-    groups of equal cost. Two families' counts are no such bound: a
-    contraction's tiles count a staged slice once for each wave of groups that
-    shares it from the caches, and [1/g] of those bytes falls as [g] grows
-    within a band of [q], so such a launch of fewer groups can take longer than
-    its estimate; a Fourier transform's transposes count their smaller edge
+    runs at most [q] of the launch's groups. Two families' counts are no such
+    bound: a contraction's tiles count a staged slice once for each wave of
+    groups that shares it from the caches, and [1/g] of those bytes falls as [g]
+    grows within a band of [q], so such a launch of fewer groups can take longer
+    than its estimate; a Fourier transform's transposes count their smaller edge
     tiles as their share of the others'. Their searches check the estimate of
     each launch they issue ({!most}). *)
 
@@ -166,9 +164,8 @@ val line : int
 (** [line] is 128, the bytes of the GPU's cache line. *)
 
 val bandwidth : float
-(** [bandwidth] is 58.0e9 bytes a second, 0.85 of the M1's 68.25 GB/s: the M1
-    Max reaches 0.93 of its own in a copy, and more counted in whole lines from
-    a source whose reads share none. *)
+(** [bandwidth] is 58.0e9, the bytes a second the estimates give the slowest GPU
+    nx.metal computes on. *)
 
 val fewest_cores : int
 (** [fewest_cores] is 7, the M1's GPU cores, the fewest of the GPUs nx.metal
@@ -176,10 +173,8 @@ val fewest_cores : int
     at least the groups any of them runs a core. *)
 
 val core_share : float
-(** [core_share] is about 7.08e9 bytes a second, the least share of its GPU's
-    bandwidth a core reads at among the M1 to M4 GPUs: the 18-core M3 Pro's,
-    0.85 of its 150 GB/s over its cores. The 0.85 is {!bandwidth}'s fraction,
-    assumed of every GPU. *)
+(** [core_share] is about 7.08e9 bytes a second, the least share known of its
+    GPU's bandwidth a core reads at. *)
 
 val lanes : int
 (** [lanes] is 128, the lanes of a core. *)
@@ -194,48 +189,37 @@ val nominal_clock : float
 
 val op_rate : float
 (** [op_rate] is [0.91 nominal_clock], a lane's [float32] operations a second at
-    best: 128 independent [fma]s a step, written out, reach 0.91 of one a lane
-    and a cycle in a full grid of the M1 Max, and the M1 is taken to reach the
-    same fraction. Other operations may take longer. *)
+    best. Other operations may take longer. *)
 
 val lane_rate : float
-(** [lane_rate] is 25.0e6 links a second, a lane's in a chain: the M1 Max takes
-    35.5 ns a link of a dependent [fma] in a lone thread. *)
+(** [lane_rate] is 25.0e6 links a second, a lane's in a chain. *)
 
 val read_links : int
-(** [read_links] is 16, the links of a dependent read of device memory: the M1
-    Max takes 472 ns a read in a lone thread following a cycle through 64 MiB.
-*)
+(** [read_links] is 16, the links of a dependent read of device memory. *)
 
 val fetch_links : int
-(** [fetch_links] is 3, the links of a dependent read that hits cache: the M1
-    Max takes at most 2.3 links a read at 1.296 GHz in the products of [eig]'s
-    multishift QR, two reads a term, a group of 128 threads alone on a core. *)
+(** [fetch_links] is 3, the links of a dependent read that hits cache. *)
 
 val link_atomics : int
 (** [link_atomics] is 16, the atomic additions, maxima or minima on one 32-bit
-    word of device memory in a link: 2.5 ns each, 1.7 times the 1.44 ns the M1
-    Max takes at worst, every update of a launch on one word. *)
+    word of device memory in a link. *)
 
 val divide_ops : int
 (** [divide_ops] is 16, the [float32] operations of a thread's quotient of a
     number below [2{^32}] by the host's divisor (device.h's [divide]) and its
-    remainder: in a full grid of the M1 Max, rounds of them take 12.8 to 13.8
-    operations each beyond the loop's. *)
+    remainder. *)
 
 val wide_divide_ops : int
 (** [wide_divide_ops] is 96, {!divide_ops} for a 64-bit number by device.h's
-    [nx_divide]: 93.7 to 94.7 operations a round. *)
+    [nx_divide]. *)
 
 val native_divide_ops : int
 (** [native_divide_ops] is 4096, {!divide_ops} for a 64-bit number past [2{^32}]
-    by the GPU's own [/] and [%], which it emulates: 3494 operations a round at
-    a divisor of 7, and 3892 at 3. *)
+    by the GPU's own [/] and [%], which it emulates. *)
 
 val dispatch : float
-(** [dispatch] is about 2.06e-6, the seconds a launch takes whatever its work:
-    the M1 Max's 1.37 us at most a dispatch of an empty kernel, in a chain of
-    dependent dispatches, at the M1's clock and 1.48 times. *)
+(** [dispatch] is about 2.06e-6, the seconds a launch takes whatever its work.
+*)
 
 val budget : float
 (** [budget] is 0.05, the most seconds {!seconds} gives a launch. *)
@@ -243,8 +227,7 @@ val budget : float
 val part_budget : float
 (** [part_budget] is 10.0, the most seconds {!seconds} gives the launches of one
     part of a call, which one submission runs. A call past it runs as several
-    parts. The evidence points to a launch as what Metal times: a command buffer
-    of 120 s of 40 ms launches has run on an M1 Max. *)
+    parts. *)
 
 val commit_after : float
 (** [commit_after] is [part_budget /. 256.], about 39 ms. Once it has submitted
@@ -352,9 +335,8 @@ val estimate :
     {!seconds} less {!dispatch} on a GPU of [bandwidth] bytes a second, [share]
     of them a core's (defaults to [bandwidth /. float cores]), and [cores] cores
     of {!lanes} lanes of [op_rate] [float32] operations a second, for the bench,
-    which checks a launch's time on the M1 Max against it plus the fixed cost it
-    measures there. {!seconds} is it at {!op_rate}, {!core_share} and its gpu's
-    cores, plus {!dispatch}. *)
+    which checks a launch's time against it plus a fixed cost. {!seconds} is it
+    at {!op_rate}, {!core_share} and its gpu's cores, plus {!dispatch}. *)
 
 val holds : threads:int -> int -> int
 (** [holds ~threads shared] is the most groups of [threads] threads and [shared]

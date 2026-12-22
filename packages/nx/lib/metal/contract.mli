@@ -114,8 +114,8 @@ type t = {
       (** The groups a core holds: {!Plan.holds} of the layout's {!shared}.
           Metal reports no more than a group's 128 threads for a tile's
           pipeline, whose attribute bounds them, so it tells nothing of the
-          groups its registers let a core hold; the bench checks the estimate on
-          the M1 Max. *)
+          groups its registers let a core hold; the bench checks the estimate.
+      *)
   launches : launch array;
       (** In order: tile windows, each window's chunks in increasing k. Empty
           where [k = 0]. *)
@@ -181,8 +181,8 @@ val estimate :
   launch ->
   float
 (** [estimate e p ~bandwidth ~share ~cores ~op_rate l] is [l]'s estimate by
-    {!Plan.estimate} with these rates, its wave of [cores] cores, for the bench,
-    which checks each launch against the M1 Max's. *)
+    {!Plan.estimate} with these rates, its wave of [cores] cores, for the bench.
+*)
 
 (** {1:vector Vector kernels} *)
 

@@ -201,19 +201,16 @@ val layout : Bytes.t -> int -> Nx_array.Layout.t -> int
 val stride_groups : int
 (** [stride_groups] is 1024, the most groups of a grid whose work-items
     stride ({!grid}). Each group reads the launch's words across PCIe, and
-    past the groups the GPU holds at once, 1024 groups of 64 work-items or
-    more on the R9700, a striding grid gains no bandwidth. *)
+    past the groups the GPU holds at once a striding grid gains no bandwidth. *)
 
 val in_band : Kernels.t -> int -> bool
 (** [in_band k g] is [true] iff [g] groups of [k] lie in the {e slow
     band}: [k] takes at most 96 VGPRs ({!Kernels.vgprs}), so that a SIMD
     holds 16 of its waves of 32 work-items, and its [g] groups, dealt one
     to each of 4 shader engines, fill the busiest engine's 512 wave slots,
-    or twice that, to within 4 waves. On the R9700 such a launch is
-    slower, as one of 253 to 256 or 509 to 512 groups of 256 work-items
-    is, or of 1017 to 1024 groups of 64; the bands of group sizes other
-    than 64, 128 and 256 are extrapolated. The band also slows
-    a grid that counts its tiles, which may choose its tile around it. *)
+    or twice that, to within 4 waves. Such a launch is slower. The band
+    also slows a grid that counts its tiles, which may choose its tile
+    around it. *)
 
 val grid : ?per:int -> Kernels.t -> int -> int
 (** [grid ~per k n] is the groups along x of a launch of [k] whose

@@ -1534,16 +1534,15 @@ module Nuts : sig
   (** [init u ?max_depth ?accept ?rank ?geometry lp start] is the state of
       chains at [start], a position. [max_depth] defaults to [10], [accept], the
       acceptance warmup aims for, to [0.8], and [rank], the fewest directions
-      warmup fits beside the diagonal, to [2]. Two directions gain correlated
-      posteriors several times their effective draws per gradient, at a cost
-      linear in the dimension; a rank above a chain's number of float elements
-      is that number. Each chain's geometry starts as [geometry], one
-      Gaussian, or by default as a diagonal centred on the chain's start whose
-      variance is the inverse of the absolute gradient there, clipped to
-      [[1e-20, 1e20]]. Warmup fits the larger of [rank] and [geometry]'s
-      directions beside the diagonal; those a geometry or a fit lacks have
-      variance [1], which changes no covariance. Each chain's step size is
-      [1].
+      warmup fits beside the diagonal, to [2]. Two directions help correlated
+      posteriors, at a cost linear in the dimension; a rank above a chain's
+      number of float elements is that number. Each chain's geometry starts as
+      [geometry], one Gaussian, or by default as a diagonal centred on the
+      chain's start whose variance is the inverse of the absolute gradient
+      there, clipped to [[1e-20, 1e20]]. Warmup fits the larger of [rank] and
+      [geometry]'s directions beside the diagonal; those a geometry or a fit
+      lacks have variance [1], which changes no covariance. Each chain's step
+      size is [1].
 
       Raises [Invalid_argument] if [max_depth < 1], [accept] is not in [(0, 1)],
       [rank < 0], if a tensor of [start] is not of a float dtype or not of its

@@ -2,9 +2,8 @@
 
 Brot tokenizes text into token IDs for language models and reverses the
 process. It supports BPE, WordPiece, Unigram, word-level, and
-character-level algorithms, loads and saves HuggingFace `tokenizer.json`
-files, and is 1.3-6x faster than HuggingFace tokenizers on most
-benchmarks.
+character-level algorithms, and loads and saves HuggingFace
+`tokenizer.json` files.
 
 ## Features
 
@@ -13,7 +12,6 @@ benchmarks.
 - **Composable pipeline**: normalizer, pre-tokenizer, post-processor, decoder — each stage independently configurable
 - **Rich encoding output**: token IDs, string tokens, byte offsets, attention masks, type IDs, word IDs, special token masks
 - **Training**: train BPE, WordPiece and word-level tokenizers from scratch
-- **Performance**: 1.3-6x faster than HuggingFace tokenizers (Rust native)
 
 ## Quick start
 

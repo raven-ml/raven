@@ -243,9 +243,8 @@ Ministral, whose words are runs of letters structured by case. They run so when
 the matches are the pieces: under `` `Isolated ``, or under `` `Removed `` with
 `invert`, which is how OLMo 2 and Phi-4 ask for them. The pieces are the same either
 way, and the automaton is what the scanner is tested against; the difference is
-speed, for cl100k about twice on pre-tokenization alone, and three times on encoding when
-an `` `Isolated `` pattern is followed by a byte-level pre-tokenizer over a BPE
-model, which then runs in the same C kernel as GPT-2's. `Pre_tokenizer.pp` shows
+speed. An `` `Isolated `` pattern followed by a byte-level pre-tokenizer over a
+BPE model runs in the same C kernel as GPT-2's. `Pre_tokenizer.pp` shows
 `walker=cl100k(...)` or `walker=o200k(...)` on a pre-tokenizer that takes this
 path. Recognition is by the exact text of the pattern, so an equivalent pattern
 written differently runs on the automaton.

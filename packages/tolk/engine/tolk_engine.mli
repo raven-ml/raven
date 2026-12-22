@@ -307,8 +307,7 @@ val time :
     state, such as Apple silicon's system cache, and the last-level caches of
     other core complexes, which the read shares among them, may keep lines.
     Without [scrub], or on a device it has none for, the run finds what the
-    caches hold. A read of twice a cache of 64 MiB takes about 0.25 ms on a
-    GPU of 576 GB/s.
+    caches hold.
 
     Raises [Invalid_argument], before the scrub and the run, if [s] has a
     loop, whose steps a run may submit once per trip ({!Rig_program.time});

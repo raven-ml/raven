@@ -137,6 +137,14 @@ type t = {
    takes 1.44 ns, a 32-bit add or maximum, at any values. 16 a link are 2.5 ns
    each, 1.7 times that, as no M1 is at hand to measure.
 
+   In a full grid of the M1 Max, a round of the host's divisor and its remainder
+   takes 12.8 to 13.8 operations beyond the loop's, one of nx_divide 93.7 to
+   94.7, and one of the GPU's own 64-bit [/] and [%] 3494 at a divisor of 7 and
+   3892 at 3.
+
+   The evidence points to a launch as what Metal's watchdog times: a command
+   buffer of 120 s of 40 ms launches has run on an M1 Max.
+
    A launch has a fixed cost, the command processor's, which no count of the
    launch's states. It bounds microseconds: a choice between plans of different
    launch counts. Measured on the M1 Max, scaled to the M1 by the clock alone

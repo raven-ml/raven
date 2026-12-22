@@ -352,6 +352,11 @@ let host_stack = 128 * 1024
 (* Ops.SPECIAL indexes are int32 *)
 let int32_max = [ 0x8FFFFFFF; 0x8FFFFFFF; 0x8FFFFFFF ]
 
+(* [core_threads], [stream_threads] and [local_workgroups] default to bounds
+   fitted to the products timed on an RTX 5000 Ada (sm_89): on its 100 SMs a
+   split that left 512 workgroups ran as fast as one that left 256, and 128 or
+   144 lost up to 1.34 times. *)
+
 let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?(half8 = false) ?(byte_words = false) ?(full_rate_subnormals = false)
     ?registers ?thread_registers ?private_max ?(vector_lanes = 1)

@@ -83,7 +83,7 @@ val clang : string -> Renderer.Compiler.t
     before it runs linked code, and nothing is kept below the stack pointer,
     which Windows may write. A source of more than 400 000 bytes compiles
     without the loop vectorizer, which packs a loop's iterations into vectors,
-    so that a long source compiles in a fraction of the time.
+    to shorten its compile.
 
     Clang's compiler proper runs as Clang states it runs for these options
     ([clang -###]), its [-cc1] command, with LLVM's IR verifier on, which a

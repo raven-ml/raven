@@ -267,16 +267,6 @@ compare one policy with the other on the same episode start.
 
 ## What a step costs
 
-The cost of a CartPole step under a uniform random policy, as the benchmarks
-in [`bench/bench_fehu.ml`](../bench/bench_fehu.ml) measure it on one x86-64
-desktop CPU, an Intel Core Ultra 5 235:
-
-| Row | How | Per call | Per lane-step |
-|---|---|---|---|
-| `cartpole/eager-1` | one lane, eagerly | 55 µs | 55 µs |
-| `cartpole/vmap-64` | 64 lanes under `Rune.vmap` | 148 µs | 2.3 µs |
-| `cartpole/jit-scan-128x64` | a compiled scan of 128 steps of 64 lanes | 0.55 ms | 0.07 µs |
-
 An eager step runs each operation of the environment's step and of the next
 episode's reset on rank-0 arrays, one call each, and a map runs each once
 for all lanes. Compiled, the rollout is one program. What a step runs is

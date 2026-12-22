@@ -328,29 +328,23 @@ type t = private {
           threads remain ({!Heuristic}). Fewer leave memory short of loads in
           flight; more refuse reuse. A float32 contraction's blocking reads it
           too: it takes 4 before 3 only where a 64th of its outputs number at
-          least [core_threads], or where a staged product's tile takes it. It is
-          a bound fitted to the products timed on one part of a target: 16384 on
-          an RTX 5000 Ada (sm_89), and Metal's 32768 on an M1 Max, other Apple
-          parts unmeasured. It moves the order of a sum, so it is fixed per
-          target, never read from a device. *)
+          least [core_threads], or where a staged product's tile takes it. The
+          count moves the order of a sum, so it is fixed per target, never read
+          from a device. *)
   stream_threads : int;
       (** The threads that keep a part's memory busy, about as many loads in
           flight as its latency times its bandwidth. A kernel that streams an
           operand runs about as many, or keeps more loads in flight a thread in
           fewer, and a kernel of fewer outputs with a long reduce groups its
-          reduce ({!Heuristic}). It is a bound fitted to the products timed on
-          one part of a target: 32768 on an RTX 5000 Ada (sm_89), and Metal's
-          16384 on an M1 Max, other Apple parts unmeasured. It moves the order
-          of a sum, so it is fixed per target, as [core_threads] is. *)
+          reduce ({!Heuristic}). It moves the order of a sum, so it is fixed per
+          target, as [core_threads] is. *)
   local_workgroups : int;
       (** The fewest workgroups a split of threads into larger workgroups
           leaves, so that each compute unit of a part takes about as many
           ({!Heuristic}). A local split of a tensor core's [N] keeps the threads
           and packs a workgroup's warps onto one compute unit, which balances
-          the units coarser: on an RTX 5000 Ada's 100 SMs a split that left 512
-          workgroups ran as fast as one that left 256, and 128 or 144 lost up to
-          1.34 times. It governs a core whose operands are not staged; a staged
-          core's split shares each copied tile among its warps. Fixed per
+          the units coarser. It governs a core whose operands are not staged; a
+          staged core's split shares each copied tile among its warps. Fixed per
           target, as [core_threads] is. *)
   units : int;
       (** The compute units over which a part of the target spreads its

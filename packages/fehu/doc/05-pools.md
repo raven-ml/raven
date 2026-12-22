@@ -169,12 +169,9 @@ there, compiled.
 
 ## Costs
 
-Beyond the binding's own work, a step of 16 lanes costs 19 µs on one x86-64
-desktop CPU, an Intel Core Ultra 5 235 (`pool/step-16` in
-[`bench/bench_fehu.ml`](../bench/bench_fehu.ml), whose binding does
-nothing and ends one lane in 16 at each step). It updates the episodes'
-bookkeeping over arrays `[16]`, reads on the host whether a lane ended, and,
-since one did, derives the next episodes' seeds and selects the restarted
+Beyond the binding's own work, a step of `n` lanes updates the episodes'
+bookkeeping over arrays `[n]` and reads on the host whether a lane ended. Where
+one did, it also derives the next episodes' seeds and selects the restarted
 observations ([`Fehu.Pool.step`](../lib/pool.mli)).
 
 <!-- quill da22eff1ed8694fd0d50ba654774889b -->

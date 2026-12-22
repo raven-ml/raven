@@ -80,15 +80,11 @@
     accumulators fit. Each sum adds in a fixed order of the shapes and the
     target. Where four blocks do not fit, on CUDA past 352 dimensions of keys
     and values, and on an FFMA micro-tile past 160 of either, the derivative's
-    default computes it, as products over the stored weights. On an idle RTX
-    5000 Ada the tensor core's kernels take, over 8 heads of 2048 rows, 0.49 of
-    the default's time at 256 dimensions and 0.92 at 352, and over 1024 batches
-    of 4 heads of 40 rows up to 1.2 of it, where the operands' way from device
-    memory is the time. Past 64 dimensions on an FFMA micro-tile, a call of
-    whole vectors of 4 dimensions, of at least 256 keys and at least 256 query
-    rows over the heads that share a key head, takes the default while the
-    weights it stores, rows by keys over every lead index and head in the
-    accumulator, hold at most 2 GiB. *)
+    default computes it, as products over the stored weights. Past 64 dimensions
+    on an FFMA micro-tile, a call of whole vectors of 4 dimensions, of at least
+    256 keys and at least 256 query rows over the heads that share a key head,
+    takes the default while the weights it stores, rows by keys over every lead
+    index and head in the accumulator, hold at most 2 GiB. *)
 
 open Tolk
 
