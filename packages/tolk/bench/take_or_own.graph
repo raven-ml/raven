@@ -1,0 +1,41 @@
+0 Ops.CONST dtypes.weakint [] 1000
+1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
+2 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+3 Ops.INDEX dtypes.i32 [1, 2]
+4 Ops.PARAM dtypes.u8 [0] ParamArg(slot=1, dtype=dtypes.u8)
+5 Ops.INDEX dtypes.u8 [4, 2]
+6 Ops.CONST dtypes.weakint [] 0
+7 Ops.CMPEQ dtypes.bool [5, 6]
+8 Ops.CONST dtypes.weakint [] 1
+9 Ops.CAST dtypes.u8 [8] dtypes.u8
+10 Ops.CAST dtypes.u8 [6] dtypes.u8
+11 Ops.WHERE dtypes.u8 [7, 9, 10]
+12 Ops.CMPEQ dtypes.bool [11, 6]
+13 Ops.PARAM dtypes.i32 [8] ParamArg(slot=2, dtype=dtypes.i32)
+14 Ops.INDEX dtypes.i32 [13, 6]
+15 Ops.CAST dtypes.i32 [2] dtypes.i32
+16 Ops.WHERE dtypes.i32 [12, 14, 15]
+17 Ops.CAST dtypes.i64 [16] dtypes.i64
+18 Ops.BITCAST dtypes.u64 [17] dtypes.u64
+19 Ops.CMPLT dtypes.bool [18, 0]
+20 Ops.PARAM dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32)
+21 Ops.MAX dtypes.i32 [16, 6]
+22 Ops.CONST dtypes.weakint [] -1
+23 Ops.XOR dtypes.i32 [21, 22]
+24 Ops.CONST dtypes.weakint [] -1000
+25 Ops.MAX dtypes.i32 [23, 24]
+26 Ops.XOR dtypes.i32 [25, 22]
+27 Ops.CAST dtypes.weakint [26] dtypes.weakint
+28 Ops.INDEX dtypes.i32 [20, 27]
+29 Ops.WHERE dtypes.i32 [19, 28, 6]
+30 Ops.INDEX dtypes.i32 [20, 2]
+31 Ops.WHERE dtypes.i32 [12, 29, 30]
+32 Ops.BITCAST dtypes.u32 [31] dtypes.u32
+33 Ops.PARAM dtypes.bool [0] ParamArg(slot=4, dtype=dtypes.bool)
+34 Ops.INDEX dtypes.bool [33, 2]
+35 Ops.CAST dtypes.u32 [34] dtypes.u32
+36 Ops.ADD dtypes.u32 [32, 35]
+37 Ops.BITCAST dtypes.i32 [36] dtypes.i32
+38 Ops.STORE dtypes.void [3, 37]
+39 Ops.END dtypes.void [38, 2]
+40 Ops.SINK dtypes.void [39] KernelInfo()

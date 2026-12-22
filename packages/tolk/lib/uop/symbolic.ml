@@ -36,6 +36,19 @@ let parse_valid v =
           Some (b, if neg then `Le c else `Ge (Bigint.succ c))
       | `Invalid -> None
 
+(* The bound on the integer [e], and on each that [e] is a cast of the value
+   of. *)
+let rec below_casts ((e, side) as bound) =
+  let c = match side with `Le c | `Ge c -> c in
+  match src e with
+  | [ x ]
+    when op e = Op.Cast
+         && Dtype.is_int (dtype x)
+         && (not (overflows x (dtype e)))
+         && exact (dtype x) [ `Int c ] ->
+      bound :: below_casts (x, side)
+  | _ -> [ bound ]
+
 (* What the clause [v] states of integers: its {!parse_valid}, and where it
    bounds the bits of a signed integer as an unsigned one's by [c], a signed
    one's value too, that the integer lies from 0 to [c]. *)
@@ -48,9 +61,9 @@ let stated v =
         Dtype.is_int (dtype x) && not (Dtype.is_unsigned (dtype x))
       in
       if signed && Dtype.is_unsigned (dtype e) && exact (dtype x) [ `Int c ]
-      then [ bound; (x, `Ge Bigint.zero); (x, `Le c) ]
+      then (bound :: below_casts (x, `Ge Bigint.zero)) @ below_casts (x, `Le c)
       else [ bound ]
-  | Some bound -> [ bound ]
+  | Some bound -> below_casts bound
 
 (* Each expression the clauses of [valid] bound, in order of first appearance,
    with the least and greatest values they state, the last clause of each side

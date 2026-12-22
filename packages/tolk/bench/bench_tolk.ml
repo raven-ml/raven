@@ -345,6 +345,8 @@ let instruction_kernels =
     "median_5";
     "eighths";
     "sin_wide";
+    "first_row";
+    "take_or_own";
   ]
 
 let x86 =

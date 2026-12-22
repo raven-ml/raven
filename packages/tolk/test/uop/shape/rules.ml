@@ -902,6 +902,20 @@ let casts =
           ("back", Ops.bitcast (Ops.bitcast x Float32) Int32, x);
         ]
         folds;
+      (let from_0 = var ~dtype:Int32 "n" 0 4 in
+       let from_minus_1 = var ~dtype:Int32 "n" (-1) 4 in
+       let high = Ops.bitcast from_minus_1 Uint32 in
+       cases "a bitcast between integers that keeps the value is a cast" ~id
+         [
+           ( "an integer from 0",
+             Ops.bitcast from_0 Uint32,
+             Ops.cast from_0 Uint32 );
+           ( "an integer cast and back",
+             Ops.bitcast (Ops.cast from_0 Uint32) Int32,
+             from_0 );
+           ("an integer from -1", high, high);
+         ]
+         simplifies);
       test "a cast to a boolean is x <> 0" (fun () ->
           folds_to (Ops.cast a Bool) Ops.O.(a <> int 0));
     ]

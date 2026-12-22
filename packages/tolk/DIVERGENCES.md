@@ -12073,7 +12073,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tolk:** `Ops.vmin` and `Ops.vmax`; `Symbolic.uop_given_valid`.
 - **Differs:** the bounds of a bitcast between integers of one size are its
   source's where its type holds them, and an unsigned bitcast of a signed integer
-  below a constant that the signed type holds bounds the integer from 0 too.
+  below a constant that the signed type holds bounds the integer from 0 too. A
+  bound on an integer cast to a type that holds it is one on the integer.
 - **Reason:** (d): a masked read of `nx` compares a position's bits as an
   unsigned integer to the size, and clamps the position. The clamp was kept under
   the mask, two comparisons and two selections a lane, which Clang dropped.
@@ -12333,6 +12334,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Shape suite, `an integer of a committed width wraps at
   it, as a kernel's does` and `a count is exact in any type, and a bitcast
   reads its bits`.
+
+## D647. A bitcast between integers that keeps the value is a cast
+
+- **tinygrad:** `uop/symbolic.py`, which keeps every bitcast.
+- **tolk:** `Shape.symbolic`.
+- **Differs:** a bitcast between integers of one size, of a value that both types
+  hold, is a cast, which folds with the casts around it.
+- **Reason:** (d): an `int64` narrowed to `int32` by its bits is a cast, a
+  bitcast, a cast and a bitcast. A loop's count passed through them was no longer
+  known to be one, so a sum over it did not collapse, and lanes were narrowed
+  through 64 bits. `x86/first_row` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Shape suite, `a bitcast between integers that keeps the value
+  is a cast`.
 
 ## D680. NVIDIA's instructions are tolk's own
 

@@ -184,7 +184,25 @@ let given_valid =
           (* Below 2^32 - 16, the bits of -20 are too. *)
           let clamped = Ops.alu x Max [ k 0 ] in
           equal uop clamped
-            (Symbolic.uop_given_valid (below 0xffff_fff0) clamped));
+            (Symbolic.uop_given_valid (below 0xffff_fff0) clamped);
+          (* So are those of its value as a wider integer. *)
+          let wide = Ops.bitcast (Ops.cast x Int64) Uint64 in
+          equal uop x
+            (Symbolic.uop_given_valid (Ops.lt wide (Ops.int 9)) clamped));
+      test "assumes a bound on an integer's value in another type" (fun () ->
+          let x =
+            Ops.variable ~dtype:Int32 "x"
+              (`Int (Bigint.of_int (-999)))
+              (`Int (Bigint.of_int 999))
+          in
+          let k n = Shape.const_like x (`Int (Bigint.of_int n)) in
+          let least = Ops.alu x Max [ k 9 ] in
+          let above y = Ops.lt (Ops.int 9) y in
+          equal uop x
+            (Symbolic.uop_given_valid (above (Ops.cast x Int64)) least);
+          (* A narrower type wraps the value. *)
+          equal uop least
+            (Symbolic.uop_given_valid (above (Ops.cast x Int8)) least));
       test "assumes two clauses on one expression together" (fun () ->
           equal uop (Ops.int 1)
             (Symbolic.uop_given_valid

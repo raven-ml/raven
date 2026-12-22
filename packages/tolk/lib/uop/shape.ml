@@ -2978,6 +2978,15 @@ let symbolic =
               Upat.(op Op.Range ~each:(var "end") ~name:"r" // var "end")
               (fun m -> Some (const_v (m "r") zero));
             (* Casts *)
+            (* A bitcast between integers that keeps the value is a cast, which
+               folds with the casts around it. *)
+            rule
+              (Upat.op Op.Bitcast ~dtype:Dtype.ints ~name:"b"
+                 ~src:[ Upat.var ~dtype:Dtype.ints "x" ])
+              (fun m ->
+                let x = m "x" and dt = dtype (m "b") in
+                let sized = Dtype.itemsize (dtype x) = Dtype.itemsize dt in
+                if sized && not (overflows x dt) then Some (cast x dt) else None);
             (* Two casts are one where the intermediate type holds every value
                of the operand. *)
             rule
