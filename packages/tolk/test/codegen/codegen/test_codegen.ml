@@ -5236,10 +5236,19 @@ type gated_device = Host | Cuda
 
 let renderer_on = function Host -> Lazy.force host | Cuda -> snd (on_cuda ())
 
-(* The rows of a block on [device]. A GPU's block holds a workgroup's rows, so
-   that the gate is the same for its threads; the host has no workgroups, and
-   its blocks of 16 rows keep the operands, which the runs copy, small. *)
-let block_on = function Host -> 16 | Cuda -> gate_block
+(* The rows of a block of a sum of [k] terms on [device]. A GPU's block holds a
+   workgroup's rows, so that the gate is the same for its threads. The host has
+   no workgroups, and a GPU's threads share no row of a sum of 2900 terms: there
+   blocks of 16 rows keep the operands, which the runs copy, small. *)
+let block_on device k =
+  match device with Cuda when k < 2900 -> gate_block | Host | Cuda -> 16
+
+(* The loops of the linear program [linear] whose bound selects between their
+   trips and none. *)
+let loops_under_gate linear =
+  (* a bound may wait, through an after, for what the loop reads *)
+  let rec bound u = if is After u then bound (Ops.nth u 0) else u in
+  List.filter (fun u -> is Range u && is Where (bound (Ops.nth u 0))) linear
 
 (* The run of a program of the kernel [k] on [device]. *)
 let gated_runner device k =
@@ -5266,7 +5275,7 @@ let gated_shapes device =
     [ 16; 17; 256; 2900 ]
 
 let gated_kernel device dt (g, blocks, k) =
-  let block = block_on device in
+  let block = block_on device k in
   Gated.product ~block g ~dt (blocks * block, k, gated_n)
 
 (* The programs of every row of [gated_shapes device], made by one call of
@@ -5295,11 +5304,17 @@ let cuda_bfloat16 = gated_programs Cuda Bfloat16
 
 let equals_reference device dt made ((g, blocks, k) as s) =
   Lazy.force made;
-  let block = block_on device in
+  let block = block_on device k in
   let shape = (blocks * block, k, gated_n) in
   let a, b = operands shape in
   let reduced = reduced (reduce_of g) shape a b in
-  let run = gated_runner device (gated_kernel device dt s) in
+  let kernel = gated_kernel device dt s in
+  let run = gated_runner device kernel in
+  if device = Cuda && k >= 256 then begin
+    let linear = Ops.src (Ops.nth (compiled_for (renderer_on Cuda) kernel) 1) in
+    equal ~msg:"loops bounded by the gate" int 1
+      (List.length (loops_under_gate linear))
+  end;
   List.iter
     (fun p ->
       gated_run ~block run g shape ~reduced a b (pattern_counts ~block blocks p))
@@ -5436,10 +5451,7 @@ let grouped_sum opts_to_apply =
 let gated_loops r k =
   let prg = Codegen.compile (Codegen.linearize k r) r in
   let linear = Ops.src (Ops.nth prg 1) in
-  (* a bound may wait, through an after, for what the loop reads *)
-  let rec bound u = if is After u then bound (Ops.nth u 0) else u in
-  let gated u = is Range u && is Where (bound (Ops.nth u 0)) in
-  (List.filter gated linear, List.filter (is Wmma) linear, source prg)
+  (loops_under_gate linear, List.filter (is Wmma) linear, source prg)
 
 (* Whether a [for] of the source [src] runs to a bound the source selects
    between a count and none, as [int alu3 = ((val6==0)?0:64);]. *)
@@ -5535,10 +5547,7 @@ let staged_on_cuda pattern =
   let blocks = m / staged_block in
   let prg = compiled_for r (staged_product shape) in
   let linear = Ops.src (Ops.nth prg 1) in
-  let rec bound u = if is After u then bound (Ops.nth u 0) else u in
-  let gated =
-    List.filter (fun u -> is Range u && is Where (bound (Ops.nth u 0))) linear
-  in
+  let gated = loops_under_gate linear in
   less ~msg:"tensor cores" int
     ~than:(List.length (List.filter (is Wmma) linear))
     0;
