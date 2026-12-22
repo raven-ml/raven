@@ -30,7 +30,9 @@ val run : ('r, 'd) call list -> 'r list
 (** [run calls] is each call's result read, in order, the calls compiled as one
     program: {!Rune.jit} of the function that applies each call's function to
     its own argument. It is [[]] for no call and raises what the trace or the
-    program raises.
+    program raises. Where the program of several calls does not compile or is
+    evaluated, each call runs alone, and those that fail alone are the ones that
+    fail; where none does, all fail as the program did.
 
     Fails, with {!Windtrap.fail}, if the program is evaluated rather than
     compiled ({!Rune.evaluations}). Where the host's programs cannot compile
@@ -39,18 +41,18 @@ val run : ('r, 'd) call list -> 'r list
     skips the running test instead. *)
 
 val results : ('r, 'd) call list -> (unit -> 'r) list
-(** [results calls] runs the program now and returns a thunk for each result. If
-    the trace or program raises, every thunk raises its exception. A reader that
-    raises does so during [results]. It fails as {!run} does. *)
+(** [results calls] runs the program now, as {!run}, and returns for each call a
+    thunk, which returns its result or raises its failure. A reader that raises
+    does so during [results]. *)
 
 val table :
   per:int -> ('a -> ('r, 'd) call) -> 'a list -> ('a * (unit -> 'r)) list
 (** [table ~per call rows] pairs each row with its result, the rows in programs
     of [per] calls. The first result forced of a program's rows makes their
-    calls and {!run}s them; later ones read the results kept, or raise what that
-    run raised. tolk joins a program's independent kernels into one source,
-    whose compilation slows past a few dozen kernels, so [per] keeps a program
-    to about that.
+    calls and runs them as {!results} does; later ones read the results kept.
+    tolk joins a program's independent kernels into one source, whose
+    compilation slows past a few dozen kernels, so [per] keeps a program to
+    about that.
 
     Raises [Invalid_argument] if [per < 1]. *)
 
@@ -66,6 +68,18 @@ val law :
     an equal one, [r] reads a result of [table ~per call examples]; for another,
     it runs [c]'s call alone. A property given [examples] as its examples thus
     compiles them [per] to a program. *)
+
+val apart :
+  per:int ->
+  ('a -> ('r, 'd) call) ->
+  ('a -> ('s, 'e) call) ->
+  'a list ->
+  ('a -> (unit -> 'r * 's) -> unit) ->
+  'a ->
+  unit
+(** [apart ~per call call' examples check] is {!law} of two calls of a case,
+    each call's examples in programs of their own: the two may share
+    intermediates, which one program would compute once. *)
 
 (** {1:checks Checks} *)
 

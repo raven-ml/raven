@@ -275,29 +275,6 @@ let widened_zeros cs =
   let d, s = on_gpu () in
   Widened_zeros.laws ~float64:(has_float64 d) s cs
 
-(* The attention law on the GPU, a float64 case discarded where its kernels
-   lack float64. *)
-let attention c =
-  let d, s = on_gpu () in
-  if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then assume (has_float64 d);
-  Attentions.law s c
-
-(* The law of paged attention against dense on the GPU. *)
-let paged_attention c = Paged_attentions.law (snd (on_gpu ())) c
-
-(* The gradient law on the GPU, compiled or mapped by vmap. *)
-let attention_grad ~vmap c =
-  let d, s = on_gpu () in
-  if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then assume (has_float64 d);
-  Attentions.grad_law s ~vmap c
-
-(* The jvp law on the GPU, a float64 case discarded where its kernels lack
-   float64. *)
-let jvp_law c =
-  let d, s = on_gpu () in
-  if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then assume (has_float64 d);
-  Attentions.jvp_law s c
-
 (* The law of a sum two results read on the GPU, its functions compiled once for
    the suite. It skips where the GPU's kernels lack float64. *)
 let shared_value =
@@ -487,15 +464,29 @@ let returned { operands; reduce } () =
   at_most ~msg:"the reduction" error ~than:1e-5 (off (host y) alone);
   at_most ~msg:"its sum" error ~than:1e-5 (off (host total) (host (summed ())))
 
+(* Whether a case computes in float64, which Metal's kernels lack. *)
+let of_float64 (c : Attentions.t) = c.dtype = Nx.Dtype.Any Nx.float64
+
 let attention_dtypes =
   Nx.Dtype.[ Any Nx.float16; Any Nx.bfloat16; Any Nx.float32; Any Nx.float64 ]
 
 (* Heads of every size, on the FFMA micro-tile in float32 and float64 and on
    the target's tensor core in bfloat16, forward and gradient: the gradient's
    kernels are attention's own to 160 dimensions on FFMA and to 352 on CUDA's
-   core. *)
+   core. Each is paired with whether it accumulates in float64. *)
 let heads =
-  Attentions.heads Nx.Dtype.[ Any Nx.float32; Any Nx.float64; Any Nx.bfloat16 ]
+  List.map
+    (fun (c : Attentions.t) -> (c, of_float64 c))
+    (Attentions.heads
+       Nx.Dtype.[ Any Nx.float32; Any Nx.float64; Any Nx.bfloat16 ])
+
+(* The heads of a narrow dtype that the FFMA kernels take, accumulated in
+   float64. *)
+let narrow_heads =
+  List.filter_map
+    (fun ((c : Attentions.t), wide) ->
+      if (not wide) && c.dk <= 160 && c.dv <= 160 then Some (c, true) else None)
+    heads
 
 (* Keys or values whose gradient CUDA's core sums in blocks of columns: two to
    four of them, a last one whose columns pass the head's, either side alone,
@@ -505,7 +496,7 @@ let blocked =
   List.concat_map
     (fun dtype ->
       List.map
-        (fun (dk, dv) -> { c with Attentions.dtype; dk; dv })
+        (fun (dk, dv) -> ({ c with Attentions.dtype; dk; dv }, false))
         [ (250, 250); (304, 304); (350, 350); (320, 36); (36, 440); (320, 0) ])
     Nx.Dtype.[ Any Nx.bfloat16; Any Nx.float16 ]
 
@@ -526,59 +517,75 @@ let one_chunk =
         [ false; true ])
     [ 36; 64 ]
 
-let head_id (c : Attentions.t) =
+let head_id ((c : Attentions.t), wide) =
   let (Nx.Dtype.Any dt) = c.dtype in
-  Printf.sprintf "%s dk %d dv %d" (Nx.Dtype.name dt) c.dk c.dv
+  Printf.sprintf "%s dk %d dv %d%s" (Nx.Dtype.name dt) c.dk c.dv
+    (if wide then " in float64" else "")
 
-(* The forward law's examples: every target's, and those of the kernels'
-   shapes. *)
-let attention_examples =
-  Attentions.examples attention_dtypes
-  @ Attentions.kernel_examples attention_dtypes
+(* The forms each attention law draws its cases on, in two sets, each of which
+   reaches every cover of each law. The first is prompts and decode steps, and a
+   GPU kernel's shape whose keys and values both pass 64 dimensions. The second
+   is a GPU kernel's other shapes, then a case of each [tq] and each [tk] that
+   {!Attentions.gen} draws, over which each of its other choices is made. A
+   drawn case is a form with its data drawn anew, and compiles to the form's
+   kernels. *)
+let examples, edges =
+  let wide, shapes =
+    List.partition
+      (fun (c : Attentions.t) -> c.dk > 64 && c.dv > 64)
+      (Attentions.kernel_examples attention_dtypes)
+  in
+  ( Attentions.examples attention_dtypes @ wide,
+    shapes @ Attentions.edge_examples attention_dtypes )
 
 (* The gradient law's examples: the forward's, and its bfloat16 prefill
    with lse's cotangent alone. *)
-let grad_examples =
-  attention_examples @ [ { (List.nth attention_examples 1) with seed = 1 } ]
+let grad_examples = examples @ [ { (List.nth examples 1) with seed = 1 } ]
 
-(* A case vmap maps: dense keys, no lengths or starts, two lead indices or more,
-   and no mask that captures an array along the lead axes. *)
-let mappable (c : Attentions.t) =
-  let mask = if c.mask = Spans then Attentions.Positions else c.mask in
-  {
-    c with
-    page = None;
-    lengths = None;
-    starts = None;
-    lead = max 2 c.lead;
-    mask;
-  }
+(* The forms of dense keys, which the jvp law takes. *)
+let dense = List.filter (fun (c : Attentions.t) -> Option.is_none c.page)
+
+(* The jvp law's examples: the gradient's, and the prefill with a tangent of
+   each operand, as its seed gives. *)
+let jvp_examples =
+  dense (grad_examples @ [ { (List.nth examples 1) with seed = 4 } ])
+
+(* The forms vmap maps: dense keys, no lengths or starts, two lead indices or
+   more, and no mask that captures an array along the lead axes. *)
+let mappable =
+  List.map (fun (c : Attentions.t) ->
+      let mask = if c.mask = Spans then Attentions.Positions else c.mask in
+      {
+        c with
+        page = None;
+        lengths = None;
+        starts = None;
+        lead = max 2 c.lead;
+        mask;
+      })
 
 (* The mapped gradient's examples: the gradient's but those of pages or of a
-   [Spans] mask, whose point mapping drops, mapped. *)
+   [Spans] mask, whose point mapping drops, mapped. Mapping drops the lengths and
+   starts that tell some apart, and of those then alike but for their dtype one
+   is taken, of a dtype every GPU has where there is one: the unmapped law takes
+   the others' dtypes, and the edges each dtype mapped. *)
 let mapped_examples =
-  List.filter_map
-    (fun (c : Attentions.t) ->
-      if c.page <> None || c.mask = Attentions.Spans then None
-      else Some (mappable c))
-    grad_examples
-
-(* The forms each attention law draws its cases on: its examples, then a case of
-   each [tq] and each [tk] that {!Attentions.gen} draws, over which each of its
-   other choices is made. A drawn case is a form with its data drawn anew, and
-   compiles to the form's program. *)
-let attention_forms =
-  attention_examples @ Attentions.edge_examples attention_dtypes
-
-let grad_forms = grad_examples @ Attentions.edge_examples attention_dtypes
-
-(* The jvp law's forms: the gradient's of dense keys. *)
-let jvp_forms =
-  List.filter (fun (c : Attentions.t) -> Option.is_none c.page) grad_forms
-
-let mapped_forms =
-  mapped_examples
-  @ List.map mappable (Attentions.edge_examples attention_dtypes)
+  let alike (c : Attentions.t) (c' : Attentions.t) =
+    { c with dtype = c'.dtype } = c'
+  in
+  let rec distinct = function
+    | [] -> []
+    | c :: cs when List.exists (alike c) cs -> distinct cs
+    | c :: cs -> c :: distinct cs
+  in
+  let wide, narrow =
+    List.partition of_float64
+      (mappable
+         (List.filter
+            (fun (c : Attentions.t) -> c.mask <> Attentions.Spans)
+            (dense grad_examples)))
+  in
+  distinct (wide @ narrow)
 
 (* The paged law's forms: its examples, then the cases over which
    {!Paged_attentions.gen}'s other choices are each made, in float16, the dtype
@@ -589,6 +596,101 @@ let paged_forms =
       (fun (c : Paged_attentions.t) ->
         { c with dtype = Nx.Dtype.Any Nx.float16 })
       Paged_attentions.choices
+
+(* The forms of a law compiled in one program, so that the compiler's processes
+   run together: one form's compile is one long kernel, which one process
+   compiles. *)
+let per = 16
+
+(* The compiled call of a case ['c], read as ['r], on any set. *)
+type ('c, 'r) call = {
+  call : 'd. (module Nx.Devices with type d = 'd) -> 'c -> ('r, 'd) Batch.call;
+}
+
+(* {!Batch.law} on the GPU of [forms], [per] a program. A case of [float64] is
+   discarded where the GPU's kernels lack float64, and shares no program with
+   the others. *)
+let batched ~float64 { call } check forms =
+  let law forms =
+    lazy
+      (let _, (module S : Nx.Devices) = on_gpu () in
+       Batch.law ~per (call (module S)) forms check)
+  in
+  let wide, narrow = List.partition float64 forms in
+  let wide = law wide and narrow = law narrow in
+  fun c ->
+    let d, _ = on_gpu () in
+    if float64 c then begin
+      assume (has_float64 d);
+      Lazy.force wide c
+    end
+    else Lazy.force narrow c
+
+(* The law of paged attention against dense on the GPU. *)
+let paged_attention =
+  let law =
+    lazy
+      (let _, (module S : Nx.Devices) = on_gpu () in
+       let call paged = Paged_attentions.law_call ~paged (module S) in
+       Batch.apart ~per (call true) (call false) paged_forms
+         Paged_attentions.law_check)
+  in
+  fun c -> Lazy.force law c
+
+(* The attention laws on the GPU, and the forward one's and the gradient's
+   against the composition. *)
+let attention =
+  batched ~float64:of_float64
+    { call = (fun s c -> Attentions.law_call s c) }
+    (Attentions.law_check ?composed:None ?wide:None)
+
+let attention_grad ~vmap =
+  batched ~float64:of_float64
+    { call = (fun s c -> Attentions.grad_call s ~vmap c) }
+    (Attentions.grad_check ?composed:None ?wide:None ~vmap)
+
+let jvp_law =
+  batched ~float64:of_float64
+    { call = (fun s c -> Attentions.jvp_call s c) }
+    (Attentions.jvp_check ?composed:None ?wide:None)
+
+(* The law [name] over a law's examples and over its edges, a test each: a law's
+   forms take a minute of processor time to compile, past a loaded machine's
+   per-test limit. *)
+let attention_laws name law ~examples ~edges =
+  List.map
+    (fun (set, forms) ->
+      prop ~count:2 ~examples:forms
+        (Printf.sprintf "%s, over %s" name set)
+        (Gen.with_pp Attentions.pp (Attentions.redrawn forms))
+        (law forms))
+    [ ("prompts and decode steps", examples); ("the tiles' edges", edges) ]
+
+(* The cases of each dtype in a test of its own, as {!attention_laws} are. *)
+let by_dtype name law cases =
+  List.filter_map
+    (fun (Nx.Dtype.Any dt as dtype) ->
+      let is_of ((c : Attentions.t), _) = c.dtype = dtype in
+      match List.filter is_of cases with
+      | [] -> None
+      | cases ->
+          Some
+            (Windtrap.cases
+               (Printf.sprintf "%s, at %s" name (Nx.Dtype.name dt))
+               ~id:head_id cases (law cases)))
+    attention_dtypes
+
+let heads_law forms =
+  batched ~float64:snd
+    { call = (fun s (c, wide) -> Attentions.law_call ~wide s c) }
+    (fun (c, wide) -> Attentions.law_check ~composed:true ~wide c)
+    forms
+
+let heads_grad forms =
+  batched ~float64:snd
+    { call = (fun s (c, wide) -> Attentions.grad_call ~wide s ~vmap:false c) }
+    (fun (c, wide) -> Attentions.grad_check ~composed:true ~wide ~vmap:false c)
+    forms
 
 (* The prefix law on the GPU, a float64 case discarded where its kernels lack
    float64. *)
@@ -4315,29 +4417,38 @@ let () =
            ];
          (* Each form compiles programs of its own shapes. The forms reach every
             cover, each mask and each dtype, on every run, and each choice of
-            the generators of shapes; four draws a law take the forms'
-            programs. *)
+            the generators of shapes; two draws a set of forms take the forms'
+            kernels. *)
          group "attention"
-           [
-             prop ~count:4 ~examples:attention_forms
-               "jit holds nx's bound against a float64 reference"
-               (Gen.with_pp Attentions.pp (Attentions.redrawn attention_forms))
-               attention;
-             prop ~count:4 ~examples:grad_forms
+           (attention_laws "jit holds nx's bound against a float64 reference"
+              attention ~examples ~edges
+           @ attention_laws
                "its compiled gradient holds rune's bound against a float64 \
                 reference"
-               (Gen.with_pp Attentions.pp (Attentions.redrawn grad_forms))
-               (attention_grad ~vmap:false);
-             prop ~count:4 ~examples:mapped_forms
+               (attention_grad ~vmap:false)
+               ~examples:grad_examples ~edges
+           @ attention_laws
                "its gradient mapped by vmap holds rune's bound against a \
                 float64 reference"
-               (Gen.with_pp Attentions.pp (Attentions.redrawn mapped_forms))
-               (attention_grad ~vmap:true);
-             prop ~count:4 ~examples:jvp_forms
+               (attention_grad ~vmap:true)
+               ~examples:mapped_examples ~edges:(mappable edges)
+           @ attention_laws
                "its compiled jvp holds a bound composed as the gradient's \
                 against a float64 reference"
-               (Gen.with_pp Attentions.pp (Attentions.redrawn jvp_forms))
-               jvp_law;
+               jvp_law ~examples:jvp_examples ~edges:(dense edges)
+           @ by_dtype
+               "heads of 36 to 1024 dimensions hold nx's bound against the \
+                composition"
+               heads_law heads
+           @ by_dtype
+               "the gradient of heads of 36 to 1024 dimensions holds rune's \
+                bound against the composition's"
+               heads_grad heads
+           @ by_dtype
+               "the gradient of heads summed in blocks of columns holds rune's \
+                bound against the composition's"
+               heads_grad blocked
+           @ [
              (* float32 on the FFMA micro-tile; the narrow floats on the
                 target's tensor core where it has one that chains, else on
                 the micro-tile too. *)
@@ -4346,71 +4457,31 @@ let () =
                Nx.Dtype.[ Any Nx.float32; Any Nx.bfloat16; Any Nx.float16 ]
                (fun dt -> Attentions.zero_sums (snd (on_gpu ())) dt);
              Windtrap.cases
-               "heads of 36 to 1024 dimensions hold nx's bound against the \
-                composition"
-               ~id:head_id heads
-               (fun c ->
-                 let d, s = on_gpu () in
-                 if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then
-                   assume (has_float64 d);
-                 Attentions.law ~composed:true s c);
-             Windtrap.cases
                "float32 keys of one chunk, unmasked, over several tiles a \
                 workgroup hold nx's bound against the composition"
-               ~id:(fun (c, wide) ->
-                 head_id c ^ if wide then " in float64" else " in float32")
-               one_chunk
-               (fun (c, wide) ->
-                 let d, s = on_gpu () in
-                 if wide then assume (has_float64 d);
-                 Attentions.law ~composed:true ~wide s c);
+               ~id:head_id one_chunk (heads_law one_chunk);
              Windtrap.cases
                "the gradient in some operands is the full one's part"
                ~id:(Format.asprintf "%a" Attentions.pp)
                Attentions.subset_examples (fun c ->
                  Attentions.subsets_law (snd (on_gpu ())) c);
-             Windtrap.cases
-               "their gradient holds rune's bound against the composition's"
-               ~id:head_id heads
-               (fun c ->
-                 let d, s = on_gpu () in
-                 if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then
-                   assume (has_float64 d);
-                 Attentions.grad_law ~composed:true s ~vmap:false c);
-             Windtrap.cases
-               "the gradient of heads summed in blocks of columns holds \
-                rune's bound against the composition's"
-               ~id:head_id blocked
-               (fun c ->
-                 Attentions.grad_law ~composed:true (snd (on_gpu ()))
-                   ~vmap:false c);
              (* float32 and bfloat16 accumulated in float64, on the FFMA
                 kernels: their operands are not in the accumulator's
                 dtype. *)
              Windtrap.cases
-               "their gradient accumulated in float64 holds rune's bound \
-                against the composition's"
-               ~id:head_id
-               (List.filter
-                  (fun (c : Attentions.t) ->
-                    c.dtype <> Nx.Dtype.Any Nx.float64 && c.dk <= 160 && c.dv <= 160)
-                  heads)
-               (fun c ->
-                 let d, s = on_gpu () in
-                 if not (has_float64 d) then
-                   skip ~reason:"the GPU's kernels lack float64" ();
-                 Attentions.grad_law ~composed:true ~wide:true s ~vmap:false c);
+               "the gradient of heads of 36 to 160 dimensions accumulated in \
+                float64 holds rune's bound against the composition's"
+               ~id:head_id narrow_heads
+               (let law = heads_grad narrow_heads in
+                fun c ->
+                  if not (has_float64 (fst (on_gpu ()))) then
+                    skip ~reason:"the GPU's kernels lack float64" ();
+                  law c);
              Windtrap.cases
                "the gradient of float32 keys of one chunk, unmasked, over \
                 several tiles a workgroup holds rune's bound against the \
                 composition's"
-               ~id:(fun (c, wide) ->
-                 head_id c ^ if wide then " in float64" else " in float32")
-               one_chunk
-               (fun (c, wide) ->
-                 let d, s = on_gpu () in
-                 if wide then assume (has_float64 d);
-                 Attentions.grad_law ~composed:true ~wide s ~vmap:false c);
+               ~id:head_id one_chunk (heads_grad one_chunk);
              Windtrap.cases "results are the storage the kernels wrote"
                ~id:(fun (Nx.Dtype.Any dt) -> Nx.Dtype.name dt)
                Nx.Dtype.[ Any Nx.float32; Any Nx.bfloat16 ]
@@ -4466,11 +4537,13 @@ let () =
                   (fun (c : Attentions.t) ->
                     if c.dk = 64 && c.dv = 0 then
                       List.map
-                        (fun dv -> { c with dtype = Nx.Dtype.Any Nx.bfloat16; dv })
+                        (fun dv ->
+                          ( { c with dtype = Nx.Dtype.Any Nx.bfloat16; dv },
+                            false ))
                         [ 128; 0 ]
                     else [])
                   grad_examples)
-               (fun c ->
+               (fun (c, _) ->
                  Attentions.grad_law ~composed:true (snd (on_gpu ()))
                    ~vmap:false c);
              (* The heads' shapes, their mask and lengths, at values of no
@@ -4514,7 +4587,7 @@ let () =
                (Gen.with_pp Paged_attentions.pp
                   (Paged_attentions.redrawn paged_forms))
                paged_attention;
-           ];
+           ]);
          group "a reduction another reads"
            [
              test "holds its bound" sum_of_contraction;

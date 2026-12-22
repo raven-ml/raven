@@ -138,22 +138,14 @@ val heads : Nx.Dtype.any list -> t list
     over [1024], each under a mask of its own and with lengths, over two tiles
     of keys and of rows. Dense keys only. *)
 
-val law : ?composed:bool -> ?wide:bool -> (module Nx.Devices) -> t -> unit
-(** [law s c] checks [c] compiled on [s]'s devices, and that the call is
-    compiled, not evaluated. Where an element of [o] is a sum of zeros, every
-    [p |v|] of the reference zero, it is [+0]. Where [composed] (default
-    [false]), the reference is the softmax of [c]'s dense scores, masked and
-    rewritten, times [v], in float64, of dense keys only, and the law makes no
-    demand of {!Windtrap.cover}. Where [wide] (default where [c]'s dtype is
-    float64), the call accumulates in float64, else in float32. *)
-
 val law_call :
   ?wide:bool ->
   (module Nx.Devices with type d = 'd) ->
   t ->
   (float array * float array, 'd) Batch.call
-(** [law_call ~wide s c] is {!law}'s compiled call of [c] on [s]'s devices, its
-    [o] and [lse] read as float64. *)
+(** [law_call ~wide s c] is [c]'s compiled call on [s]'s devices, its [o] and
+    [lse] read as float64. Where [wide] (default where [c]'s dtype is float64),
+    the call accumulates in float64, else in float32. *)
 
 val law_check :
   ?composed:bool ->
@@ -161,8 +153,13 @@ val law_check :
   t ->
   (unit -> float array * float array) ->
   unit
-(** [law_check ~composed ~wide c compiled] is {!law} of [c], [compiled ()] being
-    what {!law_call} reads. *)
+(** [law_check ~composed ~wide c compiled] checks [compiled ()], what
+    {!law_call} reads, within nx's bound of the host's eager float64 call. Where
+    an element of [o] is a sum of zeros, every [p |v|] of the reference zero, it
+    is [+0]. Where [composed] (default [false]), the reference is the softmax of
+    [c]'s dense scores, masked and rewritten, times [v], in float64, of dense
+    keys only, and the law makes no demand of {!Windtrap.cover}. [wide] is
+    {!law_call}'s. *)
 
 val zero_sums : (module Nx.Devices) -> Nx.Dtype.any -> unit
 (** [zero_sums s dt] checks that each of 32768 rows of [dt], float32 or
@@ -180,21 +177,50 @@ val grad_law :
     that the call is compiled. Where [vmap], the compiled gradient is that of
     each lead index, mapped by {!Rune.vmap}.
 
-    Where [composed], the reference is {!law}'s composition's. Where [wide]
-    (default where [c]'s dtype is float64), the call accumulates in float64,
-    else in float32.
+    Where [composed], the reference is {!law_check}'s composition's. Where
+    [wide] (default where [c]'s dtype is float64), the call accumulates in
+    float64, else in float32.
 
     Raises [Invalid_argument] if [vmap] and [c] has pages, lengths or a [Spans]
     mask, whose arrays vary along the lead axes. *)
 
-val jvp_law : ?composed:bool -> ?wide:bool -> (module Nx.Devices) -> t -> unit
-(** [jvp_law s c] checks the tangents of [c]'s [o] and [lse] along tangents of
-    its query, keys and values, or by its seed of a strict subset of them,
-    compiled on [s]'s devices, against the host's eager float64 tangents within
-    a bound composed as {!grad_law}'s, and that the call is compiled.
-    [composed] and [wide] are {!grad_law}'s.
+val grad_call :
+  ?wide:bool ->
+  (module Nx.Devices with type d = 'd) ->
+  vmap:bool ->
+  t ->
+  (float array list, 'd) Batch.call
+(** [grad_call ~wide s ~vmap c] is {!grad_law}'s compiled gradient of [c] on
+    [s]'s devices, its cotangents of the query, keys and values read as float64.
+
+    Raises [Invalid_argument] as {!grad_law} does. *)
+
+val grad_check :
+  ?composed:bool ->
+  ?wide:bool ->
+  vmap:bool ->
+  t ->
+  (unit -> float array list) ->
+  unit
+(** [grad_check ~composed ~wide ~vmap c compiled] is {!grad_law} of [c],
+    [compiled ()] being what {!grad_call} reads. *)
+
+val jvp_call :
+  ?wide:bool ->
+  (module Nx.Devices with type d = 'd) ->
+  t ->
+  (float array list, 'd) Batch.call
+(** [jvp_call ~wide s c] is the tangents of [c]'s [o] and [lse] along tangents
+    of its query, keys and values, or by its seed of a strict subset of them,
+    compiled on [s]'s devices and read as float64. [wide] is {!grad_law}'s.
 
     Raises [Invalid_argument] if [c] has pages. *)
+
+val jvp_check :
+  ?composed:bool -> ?wide:bool -> t -> (unit -> float array list) -> unit
+(** [jvp_check ~composed ~wide c compiled] checks [compiled ()], what
+    {!jvp_call} reads, against the host's eager float64 tangents within a bound
+    composed as {!grad_law}'s. [composed] and [wide] are {!grad_law}'s. *)
 
 val subsets_law : (module Nx.Devices) -> t -> unit
 (** [subsets_law s c] checks that the gradient in each strict subset of the
@@ -245,8 +271,8 @@ val lse_only_bound :
   dims:int ->
   unit
 (** [lse_only_bound s r dt ~rows ~dims] checks that {!lse_only}'s call of [rows]
-    batches holds rune's bound ({!law} and {!grad_law}), run at one batch, after
-    checking that it takes tiles of as many keys on [r]. *)
+    batches holds rune's bound ({!law_check} and {!grad_law}), run at one batch,
+    after checking that it takes tiles of as many keys on [r]. *)
 
 val apart : (module Nx.Devices) -> Nx.Dtype.any -> unit
 (** [apart s dt] checks that a compiled call returning one attention's [o]

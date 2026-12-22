@@ -1903,20 +1903,13 @@ let wide = [ D (Nx.float32, Nx.float32); D (Nx.float64, Nx.float64) ]
    program and 2.8 s as three. *)
 let pair_forms = typed pairs forms
 
-(* [Batch.law] of two calls of a case, each call's examples in programs of their
-   own: the two may share intermediates, which one program would compute once. A
-   case not of [examples] compiles each call alone. Where the host compiles
-   nothing, a case skips before the examples' programs are traced and lowered,
-   which costs most of a compile. *)
-let apart ~per call call' examples check =
-  let t = Batch.table ~per call examples in
-  let t' = Batch.table ~per call' examples in
-  let alone call c () = List.hd (Batch.run [ call c ]) in
-  fun c ->
-    Rune_support.Compiled.here ();
-    let r = Option.value (List.assq_opt c t) ~default:(alone call c) in
-    let r' = Option.value (List.assq_opt c t') ~default:(alone call' c) in
-    check c (fun () -> (r (), r' ()))
+(* [compiled law] is [law], skipped where the host compiles nothing before its
+   batch's program is traced and lowered, which costs most of a compile.
+   {!Batch} skips only once the compile fails: the float64 law's program of 40
+   calls took past 60 s to get there on a slow host without Clang. *)
+let compiled law c =
+  Rune_support.Compiled.here ();
+  law c
 
 (* The jit law of each pair of dtypes, in a test of its own: each form compiles
    an attention kernel of its own in each pair, 100 to 1300 lines of C, and the
@@ -1928,21 +1921,19 @@ let jit_laws =
       let examples = typed [ d ] forms in
       let per = List.length examples in
       let law =
-        apart ~per (law_jit_call O) (law_jit_call Lse) examples law_jit
+        compiled
+          (Batch.apart ~per (law_jit_call O) (law_jit_call Lse) examples
+             law_jit)
       in
       (d, examples, law))
     pairs
 
-(* [compiled law] is [law], skipped as {!apart}'s cases are where the host
-   compiles nothing, before its batch's program is traced and lowered. {!Batch}
-   skips only once the compile fails: the float64 law's program of 40 calls took
-   past 60 s to get there on a slow host without Clang. *)
-let compiled law c =
-  Rune_support.Compiled.here ();
-  law c
-
 let cut_examples = typed pairs cut_forms
-let law_cut = apart ~per:9 law_cut_call law_cut_grad_call cut_examples law_cut
+
+let law_cut =
+  compiled
+    (Batch.apart ~per:9 law_cut_call law_cut_grad_call cut_examples law_cut)
+
 let grad_examples = typed wide forms
 let law_grad = compiled (Batch.law ~per:8 law_grad_call grad_examples law_grad)
 

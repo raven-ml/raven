@@ -29,6 +29,9 @@ let rec joined = function
       let half = List.length cs / 2 in
       join (joined (List.take half cs)) (joined (List.drop half cs))
 
+(* The host's programs compile, but the calls' was evaluated. *)
+exception Evaluated
+
 (* The joined calls' results read, or what their trace or program raised. *)
 let compile calls =
   let (Call (s, x, s', f, read)) = joined calls in
@@ -49,19 +52,33 @@ let compile calls =
       Windtrap.skip ~reason ()
   | _, Error reason when evaluated -> Windtrap.skip ~reason ()
   | _, (Ok () | Error _) -> ());
-  if evaluated then Windtrap.fail "the batch's program was evaluated";
-  Result.map read y
+  if evaluated then Error Evaluated else Result.map read y
 
-let run = function
-  | [] -> []
-  | calls -> ( match compile calls with Ok rs -> rs | Error e -> raise e)
-
-let results = function
+(* Each call's result read, or its failure. A program of several calls that does
+   not compile, or is evaluated, tells none of them apart: each then runs alone,
+   and the program's failure is every call's where none fails so. *)
+let rec outcomes = function
   | [] -> []
   | calls -> (
       match compile calls with
-      | Ok rs -> List.map (fun r () -> r) rs
-      | Error e -> List.map (fun _ () -> raise e) calls)
+      | Ok rs -> List.map Result.ok rs
+      | Error (Evaluated | Tolk.Renderer.Compiler.Compile_error _ as e)
+        when List.compare_length_with calls 1 > 0 ->
+          let alone = List.concat_map (fun c -> outcomes [ c ]) calls in
+          if List.exists Result.is_error alone then alone
+          else List.map (fun _ -> Error e) calls
+      | Error e -> List.map (fun _ -> Error e) calls)
+
+let fail = function
+  | Evaluated -> Windtrap.fail "the program was evaluated"
+  | e -> raise e
+
+let results calls =
+  List.map
+    (fun r () -> match r with Ok r -> r | Error e -> fail e)
+    (outcomes calls)
+
+let run calls = List.map (fun r -> r ()) (results calls)
 
 let chunks n xs =
   if n < 1 then invalid_arg "Batch.chunks: n < 1";
@@ -73,17 +90,31 @@ let chunks n xs =
 
 let table ~per call rows =
   let group rows =
-    let results = lazy (Array.of_list (run (List.map call rows))) in
-    List.mapi (fun i row -> (row, fun () -> (Lazy.force results).(i))) rows
+    let results = lazy (Array.of_list (results (List.map call rows))) in
+    List.mapi (fun i row -> (row, fun () -> (Lazy.force results).(i) ())) rows
   in
   List.concat_map group (chunks per rows)
 
-let law ~per call examples check =
+(* What reads [c]'s result, kept where [c] is one of [examples]. *)
+let reader ~per call examples =
   let kept = table ~per call examples in
   fun c ->
     match List.assq_opt c kept with
-    | Some r -> check c r
-    | None -> check c (fun () -> List.hd (run [ call c ]))
+    | Some r -> r
+    | None -> fun () -> List.hd (run [ call c ])
+
+let law ~per call examples check =
+  let read = reader ~per call examples in
+  fun c -> check c (read c)
+
+let apart ~per call call' examples check =
+  let read = reader ~per call examples in
+  let read' = reader ~per call' examples in
+  fun c ->
+    let r = read c and r' = read' c in
+    check c (fun () ->
+        let x = r () in
+        (x, r' ()))
 
 type 'd check =
   | Check : ('r, 'd) call * bool * ((unit -> 'r) -> unit) -> 'd check
@@ -94,13 +125,13 @@ let check ?(alone = false) c k = Check (c, alone, k)
 let checking (Check (Call (s, x, s', f, read), _, k)) =
   Call (s, x, s', f, fun y -> List.map (fun r () -> k (fun () -> r)) (read y))
 
-let checked = function
-  | [] -> ()
-  | cs -> (
-      match compile (List.map checking cs) with
-      | Ok ks -> List.iter (fun k -> k ()) ks
-      | Error e -> List.iter (fun (Check (_, _, k)) -> k (fun () -> raise e)) cs
-      )
+let checked cs =
+  List.iter2
+    (fun (Check (_, _, k)) -> function
+      | Ok check -> check ()
+      | Error e -> k (fun () -> fail e))
+    cs
+    (outcomes (List.map checking cs))
 
 let checks cs =
   let alone, joint = List.partition (fun (Check (_, a, _)) -> a) cs in

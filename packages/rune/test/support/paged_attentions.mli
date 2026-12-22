@@ -59,11 +59,11 @@ val gen : t Windtrap.Gen.t
     lengths of [0], [tk] and between, and NaN where no row reads. *)
 
 val examples : t list
-(** [examples] reaches every cover of {!law}: decode steps and prefills of each
-    mask and kind of holes, at pages of 1 and 16 keys, in bfloat16 and float32;
-    and bfloat16 prefills of 256 rows of 128 query heads over one key head, keys
-    of 272 dimensions and values of 64 and of 56, whose tiles' copies are within
-    bytes of a workgroup's memory on CUDA. *)
+(** [examples] reaches every cover of {!law_check}: decode steps and prefills of
+    each mask and kind of holes, at pages of 1 and 16 keys, in bfloat16 and
+    float32; and bfloat16 prefills of 256 rows of 128 query heads over one key
+    head, keys of 272 dimensions and values of 64 and of 56, whose tiles'
+    copies are within bytes of a workgroup's memory on CUDA. *)
 
 val choices : t list
 (** [choices] is float32 cases over which {!gen}'s choices that {!examples}
@@ -76,7 +76,19 @@ val redrawn : t list -> t Windtrap.Gen.t
     call of a drawn case reads its values from the arguments and captures of
     that form's program. *)
 
-val law : (module Nx.Devices) -> t -> unit
-(** [law s c] checks that [c]'s paged call compiled on [s]'s devices gives the
-    dense call's [o] and [lse] bit for bit, each compiled in a program of its
-    own, not evaluated. *)
+val law_call :
+  paged:bool ->
+  (module Nx.Devices with type d = 'd) ->
+  t ->
+  (float array * float array, 'd) Batch.call
+(** [law_call ~paged s c] is [c]'s call compiled on [s]'s devices, over its
+    pages where [paged], else over the same keys and values dense, its [o] and
+    [lse] read as float64. *)
+
+val law_check :
+  t ->
+  (unit -> (float array * float array) * (float array * float array)) ->
+  unit
+(** [law_check c compiled] checks that the paged call's [o] and [lse] are the
+    dense call's, bit for bit, [compiled ()] being what {!law_call} reads of the
+    paged call and of the dense one. *)

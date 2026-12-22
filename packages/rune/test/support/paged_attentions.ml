@@ -444,7 +444,3 @@ let law_check c compiled =
   in
   same "o" o po;
   same "lse" lse plse
-
-let law (module S : Nx.Devices) c =
-  let alone paged = List.hd (Batch.run [ law_call ~paged (module S) c ]) in
-  law_check c (fun () -> (alone true, alone false))

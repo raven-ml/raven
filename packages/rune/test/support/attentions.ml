@@ -272,10 +272,12 @@ let examples dtypes =
       dtypes
 
 (* Pairs [tq] and [tk] of [edges] reversed, so each edge is a row count and a
-   key count once, and cycles every other choice of [gen] across them. Keys
-   whose count a page divides are paged, so that each count stays an edge. Each
-   head of 24 dimensions or more is taken once, by a case of other dimensions of
-   at most 16, since a wide head's kernels cost most to compile. *)
+   key count once, and cycles every other choice of [gen] across them. The
+   dtypes step once more every fourth case, so that no other choice falls on
+   float64 alone, which a GPU may lack. Keys whose count a page divides are
+   paged, so that each count stays an edge. Each head of 24 dimensions or more
+   is taken once, by a case of other dimensions of at most 16, since a wide
+   head's kernels cost most to compile. *)
 let edge_examples dtypes =
   let nth l i = List.nth l (i mod List.length l) in
   let heads = [ (1, 1); (8, 8); (8, 2); (8, 1) ] in
@@ -315,7 +317,7 @@ let edge_examples dtypes =
         | _ -> None
       in
       {
-        dtype = nth dtypes i;
+        dtype = nth dtypes (i + (i / 4) + 2);
         lead;
         hq;
         hk;
@@ -998,9 +1000,9 @@ let law_check ?(composed = false) ?wide c compiled =
           Testable.int64 0L (Int64.bits_of_float o))
     o
 
-let law ?composed ?wide (module S : Nx.Devices) c =
-  law_check ?composed ?wide c (fun () ->
-      List.hd (Batch.run [ law_call ?wide (module S) c ]))
+let law ?composed (module S : Nx.Devices) c =
+  law_check ?composed c (fun () ->
+      List.hd (Batch.run [ law_call (module S) c ]))
 
 let zero_sums (module S : Nx.Devices) dtype =
   let (F dt) = float_dtype dtype in
@@ -1072,17 +1074,84 @@ let zero_sums (module S : Nx.Devices) dtype =
    least normal for its rounding, which under [wide] is the query's, not
    the accumulator's. *)
 
-let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
-  let cover = demand ~composed in
+let lse_alone c = c.seed mod 4 = 1
+
+(* The cotangents of [c]'s [o], zero where [lse]'s is alone, and of its
+   [lse]. *)
+let cotangents c =
+  let (F dt) = float_dtype c.dtype in
+  let rounded x = Nx.cast Nx.float32 (Nx.cast dt x) in
+  let wo = rounded (draw c 4 [| c.lead; c.hq; c.tq; c.dv |]) in
+  let wo = if lse_alone c then Nx.zeros_like wo else wo in
+  (wo, rounded (draw c 5 [| c.lead; c.hq; c.tq |]))
+
+(* The gradient in [q], [k] and [v] of [Σ w∘o + Σ w₂∘lse] at
+   [[q; k; v; w; w₂]], accumulated in [acc]. *)
+let gradient (type a s d) ?(keep = true) (acc : (float, a) Nx.dtype) ~composed c
+    i (xs : (float, s, d) Nx.t list) =
+  let { table; lengths; docs; spans; positions; blocks; slopes; kept; _ } = i in
+  let c = { c with keep = c.keep && keep } in
+  let loss wo wl q k v =
+    let o, lse =
+      if composed then
+        dense acc c ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept q k v
+      else
+        call acc c ~table ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept
+          q k v
+    in
+    let finite x = Nx.where (Nx.isfinite x) x (Nx.zeros_like x) in
+    Nx.add
+      (Nx.sum (Nx.mul (Nx.cast acc wo) (Nx.cast acc o)))
+      (Nx.sum (Nx.mul (Nx.cast acc wl) (finite lse)))
+  in
+  match xs with
+  | [ q; k; v; wo; wl ] ->
+      Rune.grad
+        Nx.Ptree.(list tensor)
+        (function
+          | [ q; k; v ] -> loss wo wl q k v
+          | _ -> invalid_arg "Attentions.gradient")
+        [ q; k; v ]
+  | _ -> invalid_arg "Attentions.gradient"
+
+(* [f] of the lists [xs] on [s]'s devices as a call whose results read as
+   float64. *)
+let lists_call (type s d) f (xs : (float, s, d) Nx.t list) :
+    (float array list, d) Batch.call =
+  let host x = Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)) in
+  Batch.call Nx.Ptree.(list tensor) xs Nx.Ptree.(list tensor) f (List.map host)
+
+let grad_call (type d) ?wide (module S : Nx.Devices with type d = d) ~vmap c =
   if
     vmap
     && (c.page <> None || c.lengths <> None || c.starts <> None
       || c.mask = Spans)
   then
     invalid_arg
-      "Attentions.grad_law: a mapped case of pages, lengths, starts or spans";
+      "Attentions.grad_call: a mapped case of pages, lengths, starts or spans";
   let (F dt) = float_dtype c.dtype in
-  let wide = Option.value wide ~default:(Nx.Dtype.name dt = "float64") in
+  let i = inputs c and wo, wl = cotangents c in
+  let place x = Nx.place S.on (Nx.cast dt x) in
+  let compiled (type a) (acc : (float, a) Nx.dtype) =
+    let f xs = gradient acc ~composed:false c i xs in
+    lists_call
+      (if vmap then
+         Rune.vmap Nx.Ptree.(list tensor @-> returns (list tensor)) f
+       else f)
+      [
+        place i.q;
+        place (i.poisoned i.k);
+        place (i.poisoned i.v);
+        place wo;
+        place wl;
+      ]
+  in
+  if wide_of ?wide c then compiled Nx.float64 else compiled Nx.float32
+
+let grad_check ?(composed = false) ?wide ~vmap c compiled =
+  let cover = demand ~composed in
+  let (F dt) = float_dtype c.dtype in
+  let wide = wide_of ?wide c in
   let u = if wide then 0x1p-53 else 0x1p-24 in
   let uq = unit_roundoff c.dtype in
   let narrow = uq > 0x1p-20 in
@@ -1103,8 +1172,8 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
   cover "heads of the kernels past 64 dimensions"
     (narrow && c.page = None && (not c.alibi) && c.tq > 0 && c.tk > 0
      && (c.dk > 64 || c.dv > 64));
-  let lse_alone = c.seed mod 4 = 1 in
-  cover "lse's cotangent alone" lse_alone;
+  cover "lse's cotangent alone" (lse_alone c);
+  let i = inputs c and wo, wl = cotangents c in
   let {
     q;
     k;
@@ -1117,67 +1186,16 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
     blocks;
     slopes;
     kept;
-    poisoned;
+    _;
   } =
-    inputs c
-  in
-  let rounded x = Nx.cast Nx.float32 (Nx.cast dt x) in
-  let wo = rounded (draw c 4 [| c.lead; c.hq; c.tq; c.dv |]) in
-  let wo = if lse_alone then Nx.zeros_like wo else wo in
-  let wl = rounded (draw c 5 [| c.lead; c.hq; c.tq |]) in
-  let loss (type a s d) ?(keep = true) (acc : (float, a) Nx.dtype) ~composed
-      ~lengths (wo : (float, s, d) Nx.t) wl q k v =
-    let c = { c with keep = c.keep && keep } in
-    let o, lse =
-      if composed then
-        dense acc c ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept q k v
-      else
-        call acc c ~table ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept
-          q k v
-    in
-    let finite x = Nx.where (Nx.isfinite x) x (Nx.zeros_like x) in
-    Nx.add
-      (Nx.sum (Nx.mul (Nx.cast acc wo) (Nx.cast acc o)))
-      (Nx.sum (Nx.mul (Nx.cast acc wl) (finite lse)))
-  in
-  let grad (type a s d) ?keep (acc : (float, a) Nx.dtype) ~composed ~lengths
-      (xs : (float, s, d) Nx.t list) =
-    match xs with
-    | [ q; k; v; wo; wl ] ->
-        Rune.grad Nx.Ptree.(list tensor)
-          (function
-            | [ q; k; v ] -> loss ?keep acc ~composed ~lengths wo wl q k v
-            | _ -> invalid_arg "grad")
-          [ q; k; v ]
-    | _ -> invalid_arg "grad"
-  in
-  let compiled (type a) (acc : (float, a) Nx.dtype) =
-    let place x = Nx.place S.on (Nx.cast dt x) in
-    let f =
-      if vmap then
-        Rune.vmap
-          Nx.Ptree.(list tensor @-> returns (list tensor))
-          (grad acc ~composed:false ~lengths:None)
-      else grad acc ~composed:false ~lengths
-    in
-    let g = Rune.jit Nx.Ptree.(list tensor @-> returns (list tensor)) f in
-    Compiled.set S.v;
-    let before = Rune.evaluations () in
-    let gs =
-      g [ place q; place (poisoned k); place (poisoned v); place wo; place wl ]
-    in
-    equal ~msg:"compiled, not evaluated" Testable.int 0
-      (Rune.evaluations () - before);
-    List.map
-      (fun x -> Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)))
-      gs
+    i
   in
   let f64 x = Nx.cast Nx.float64 x in
   let reference_grad ?keep wo wl =
-    grad ?keep Nx.float64 ~composed ~lengths [ f64 q; f64 k; f64 v; wo; wl ]
+    gradient ?keep Nx.float64 ~composed c i [ f64 q; f64 k; f64 v; wo; wl ]
   in
   let refs = List.map Nx.to_array (reference_grad (f64 wo) (f64 wl)) in
-  let gs = if wide then compiled Nx.float64 else compiled Nx.float32 in
+  let gs = compiled () in
   let o_ref, lse_ref =
     let o, lse =
       reference ~composed c ~table ~lengths ~docs ~positions ~spans ~blocks
@@ -1255,7 +1273,7 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
       let v1 = Nx.zeros Nx.float64 [| c.lead; c.hk; c.tk; 1 |] in
       Nx.to_array
         (List.nth
-           (grad ?keep Nx.float64 ~composed ~lengths
+           (gradient ?keep Nx.float64 ~composed c i
               [ f64 q; f64 k; v1; x; wl ])
            2)
   in
@@ -1298,7 +1316,11 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
           +. (under *. Float.of_int n));
       check "v̄" rv cv (fun j ->
           v_terms.(j) +. ((floor +. under) *. Float.of_int n))
-  | _ -> invalid_arg "Attentions.grad_law"
+  | _ -> invalid_arg "Attentions.grad_check"
+
+let grad_law ?composed ?wide (module S : Nx.Devices) ~vmap c =
+  grad_check ?composed ?wide ~vmap c (fun () ->
+      List.hd (Batch.run [ grad_call ?wide (module S) ~vmap c ]))
 
 (* Forward mode
 
@@ -1319,11 +1341,72 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
    [ȯ] rounds once to [q]'s dtype, [u_q] of it; the floors are the gradient
    law's, [tk g] a result. A float64 case doubles each bound. The bound reads
    the weights of [dense], so a case's keys are dense. *)
-let jvp_law ?(composed = false) ?wide (module S : Nx.Devices) c =
-  if c.page <> None then invalid_arg "Attentions.jvp_law: a paged case";
+
+(* The operands with a tangent, by [c]'s seed: all, the query, the keys and
+   values, or the values. *)
+let picked c =
+  match c.seed mod 4 with
+  | 0 -> [ 0; 1; 2 ]
+  | 1 -> [ 0 ]
+  | 2 -> [ 1; 2 ]
+  | _ -> [ 2 ]
+
+let picks c xs = List.filteri (fun i _ -> List.mem i (picked c)) xs
+
+(* A tangent of each of [i]'s operands. *)
+let dots c i =
+  let (F dt) = float_dtype c.dtype in
+  let rounded x = Nx.cast Nx.float32 (Nx.cast dt x) in
+  List.mapi
+    (fun j x -> rounded (draw c (14 + j) (Nx.shape x)))
+    [ i.q; i.k; i.v ]
+
+(* The tangents of [[o; lse]] in [acc] at [[q; k; v]] along [ts], the picked
+   operands'. *)
+let tangent (type a s d) (acc : (float, a) Nx.dtype) ~composed c i
+    (xs : (float, s, d) Nx.t list) ts =
+  let { table; lengths; docs; spans; positions; blocks; slopes; kept; _ } = i in
+  let f ys =
+    let at i x =
+      match List.find_index (( = ) i) (picked c) with
+      | Some j -> List.nth ys j
+      | None -> x
+    in
+    match List.mapi at xs with
+    | [ q; k; v ] ->
+        let o, lse =
+          if composed then
+            dense acc c ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept q
+              k v
+          else
+            call acc c ~table ~lengths ~docs ~positions ~spans ~blocks ~slopes
+              ~kept q k v
+        in
+        [ Nx.cast acc o; lse ]
+    | _ -> invalid_arg "Attentions.tangent"
+  in
+  snd (Rune.jvp Nx.Ptree.(list tensor) Nx.Ptree.(list tensor) f (picks c xs) ts)
+
+let jvp_call (type d) ?wide (module S : Nx.Devices with type d = d) c =
+  if c.page <> None then invalid_arg "Attentions.jvp_call: a paged case";
+  let (F dt) = float_dtype c.dtype in
+  let i = inputs c in
+  let place x = Nx.place S.on (Nx.cast dt x) in
+  let poison j x = if j = 0 then x else i.poisoned x in
+  let xs = List.mapi poison [ i.q; i.k; i.v ]
+  and ts = picks c (List.mapi poison (dots c i)) in
+  let compiled (type a) (acc : (float, a) Nx.dtype) =
+    lists_call
+      (fun xs ->
+        tangent acc ~composed:false c i (List.take 3 xs) (List.drop 3 xs))
+      (List.map place (xs @ ts))
+  in
+  if wide_of ?wide c then compiled Nx.float64 else compiled Nx.float32
+
+let jvp_check ?(composed = false) ?wide c compiled =
   let cover = demand ~composed in
   let (F dt) = float_dtype c.dtype in
-  let wide = Option.value wide ~default:(Nx.Dtype.name dt = "float64") in
+  let wide = wide_of ?wide c in
   let u = if wide then 0x1p-53 else 0x1p-24 in
   let uq = unit_roundoff c.dtype in
   let narrow = uq > 0x1p-20 in
@@ -1334,17 +1417,10 @@ let jvp_law ?(composed = false) ?wide (module S : Nx.Devices) c =
   cover "a keep" c.keep;
   cover "a narrow float of the kernels' shapes"
     (narrow && (not c.alibi) && c.tq > 0 && c.tk > 0 && c.dk > 0 && c.dv > 0);
-  (* The operands with a tangent: all, the query, the keys and values, or the
-     values. *)
-  let picked =
-    match c.seed mod 4 with
-    | 0 -> [ 0; 1; 2 ]
-    | 1 -> [ 0 ]
-    | 2 -> [ 1; 2 ]
-    | _ -> [ 2 ]
-  in
+  let picked = picked c in
   cover "tangents of all three" (List.length picked = 3);
   cover "tangents of a strict subset" (List.length picked < 3);
+  let i = inputs c in
   let {
     q;
     k;
@@ -1357,72 +1433,19 @@ let jvp_law ?(composed = false) ?wide (module S : Nx.Devices) c =
     blocks;
     slopes;
     kept;
-    poisoned;
+    _;
   } =
-    inputs c
+    i
   in
-  let rounded x = Nx.cast Nx.float32 (Nx.cast dt x) in
-  let dots =
-    List.mapi (fun i x -> rounded (draw c (14 + i) (Nx.shape x))) [ q; k; v ]
-  in
-  let picks xs = List.filteri (fun i _ -> List.mem i picked) xs in
-  (* The tangents of [[ȯ; l̇se]] in [acc] at [[q; k; v]] along [ts], the
-     picked operands'. *)
-  let tangent (type a s d) (acc : (float, a) Nx.dtype) ~composed ~lengths
-      (xs : (float, s, d) Nx.t list) ts =
-    let f ys =
-      let at i x =
-        match List.find_index (( = ) i) picked with
-        | Some j -> List.nth ys j
-        | None -> x
-      in
-      match List.mapi at xs with
-      | [ q; k; v ] ->
-          let o, lse =
-            if composed then
-              dense acc c ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept
-                q k v
-            else
-              call acc c ~table ~lengths ~docs ~positions ~spans ~blocks
-                ~slopes ~kept q k v
-          in
-          [ Nx.cast acc o; lse ]
-      | _ -> invalid_arg "Attentions.jvp_law"
-    in
-    snd (Rune.jvp Nx.Ptree.(list tensor) Nx.Ptree.(list tensor) f (picks xs) ts)
-  in
-  let compiled (type a) (acc : (float, a) Nx.dtype) =
-    let place x = Nx.place S.on (Nx.cast dt x) in
-    let g =
-      Rune.jit
-        Nx.Ptree.(list tensor @-> returns (list tensor))
-        (fun xs ->
-          tangent acc ~composed:false ~lengths
-            (List.filteri (fun i _ -> i < 3) xs)
-            (List.filteri (fun i _ -> i >= 3) xs))
-    in
-    Compiled.set S.v;
-    let before = Rune.evaluations () in
-    let poison i x = if i = 0 then x else poisoned x in
-    let ys =
-      g
-        (List.map place
-           (List.mapi poison [ q; k; v ] @ picks (List.mapi poison dots)))
-    in
-    equal ~msg:"compiled, not evaluated" Testable.int 0
-      (Rune.evaluations () - before);
-    List.map
-      (fun x -> Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)))
-      ys
-  in
+  let dots = dots c i in
   let f64 x = Nx.cast Nx.float64 x in
   let refs =
     List.map Nx.to_array
-      (tangent Nx.float64 ~composed ~lengths
+      (tangent Nx.float64 ~composed c i
          (List.map f64 [ q; k; v ])
-         (picks (List.map f64 dots)))
+         (picks c (List.map f64 dots)))
   in
-  let ys = if wide then compiled Nx.float64 else compiled Nx.float32 in
+  let ys = compiled () in
   let o_ref =
     Nx.to_array
       (fst
@@ -1539,7 +1562,7 @@ let jvp_law ?(composed = false) ?wide (module S : Nx.Devices) c =
             ~than:(twice (l_err.(i) +. floors +. least) +. 1e-300)
             (Float.abs (cl.(i) -. rl.(i)))
       done
-  | _ -> invalid_arg "Attentions.jvp_law"
+  | _ -> invalid_arg "Attentions.jvp_check"
 
 (* The compiled gradient in each strict subset of the query, keys and values,
    the others captured, against the compiled gradient in all three: each
