@@ -32,10 +32,11 @@ val own :
   Ops.t ->
   Ops.t option
 (** [own calls ~general ~pointer] is {!Lines.selection.own} for a host, with its
-    [general] and its [pointer]. A barrier is what runs before it. A call is of
-    a function at an address ({!Ops.Address}), or of a compiled program, whose
-    code the caller's then holds once, on integers and addresses. It returns
-    nothing and has no more arguments than [calls.arguments]. *)
+    [general] and its [pointer]. A barrier is what runs before it, and a
+    workgroup's shared memory is its thread's own. A call is of a function at an
+    address ({!Ops.Address}), or of a compiled program, whose code the caller's
+    then holds once, on integers and addresses. It returns nothing and has no
+    more arguments than [calls.arguments]. *)
 
 val asm : machine:int -> (Ops.t list -> string) -> Ops.t -> Ops.t list -> string
 (** [asm ~machine assemble] is {!Lines.isa}'s [asm] for the ELF machine

@@ -73,6 +73,13 @@ let computed s u =
       Shape.stack (List.init n at)
   | None -> refuse s u
 
+(* What the set does its own way, which may be to leave [u] as it is. *)
+let own s u =
+  match s.own u with
+  | None -> refuse s u
+  | Some x when x == u -> None
+  | selected -> selected
+
 let select s ~in_turn u =
   let is_value x = not Selection.(in_memory x || is_register x) in
   match (op u, src u) with
@@ -97,11 +104,9 @@ let select s ~in_turn u =
       if bound == n then None else Some (replace u ~src:(bound :: marks))
   | (Op.If | Op.Endif), _ -> refuse s u
   | Op.Call, _ when is_instruction s.rows u -> None
-  | (Op.Param | Op.Binary | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ -> (
-      match s.own u with
-      | None -> refuse s u
-      | Some x when x == u -> None
-      | selected -> selected)
+  | (Op.Param | Op.Binary | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ ->
+      own s u
+  | Op.Buffer, _ when addrspace u = Some Dtype.Local -> own s u
   | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast -> (
       match in_turn u with
       | Some _ as turned -> turned
@@ -126,7 +131,6 @@ type ('operand, 'code) set = {
   is_apart : 'operand -> bool;
   is_read_in_place : Ops.t -> bool;
   reserve : Isa.linear_ctx -> int -> int;
-  in_frame : Ops.t -> bool;
   frame_address : int -> Ops.t;
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;
   next : regs:Ops.t list -> Ops.t -> Ops.t;
@@ -182,7 +186,7 @@ let before_allocation set ctx u =
   | None when Isa.is_copy u -> Some (listed u)
   | None -> (
       match op u with
-      | Op.Buffer when (not (Selection.is_register u)) && set.in_frame u ->
+      | Op.Buffer when addrspace u = Some Dtype.Private ->
           let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
           alone (set.frame_address (set.reserve ctx bytes))
       | Op.Range -> Some (start_loop set ctx u)

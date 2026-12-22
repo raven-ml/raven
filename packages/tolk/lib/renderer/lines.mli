@@ -74,9 +74,10 @@ type ('operand, 'code) selection = {
           back, and a branch's past what it runs ({!Isa.with_branches}). *)
   own : Ops.t -> Ops.t option;
       (** What the machine does its own way: an {!Op.Param}, a table of bytes
-          ({!Op.Binary}), an {!Op.Special}, an {!Op.Barrier}, an {!Op.Wmma} or
-          an {!Op.Call} that is no instruction. It is [None] for one that the
-          set has not, and the node itself where it stays as it is. *)
+          ({!Op.Binary}), an {!Op.Special}, an {!Op.Barrier}, an {!Op.Wmma}, an
+          {!Op.Call} that is no instruction or an {!Op.Buffer} in {!Dtype.Local}
+          memory. It is [None] for one that the set has not, and the node itself
+          where it stays as it is. *)
 }
 (** The type for what selection asks of an instruction set. Each function is
     given a node whose sources are not selected, and gives instructions or nodes
@@ -112,9 +113,6 @@ type ('operand, 'code) set = {
           compare, whose flags the next one may change, or a jump. *)
   reserve : Isa.linear_ctx -> int -> int;
       (** Makes room for that many bytes in the frame, at the place it gives. *)
-  in_frame : Ops.t -> bool;
-      (** Whether a buffer of the kernel's own is in the frame. One that is not
-          has its place from selection. *)
   frame_address : int -> Ops.t;  (** The address of a place in the frame. *)
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;  (** The start of a count. *)
   next : regs:Ops.t list -> Ops.t -> Ops.t;  (** A count plus one. *)
@@ -137,7 +135,8 @@ val before_allocation :
   Isa.linear_ctx ->
   Ops.t ->
   (Ops.t * Ops.t list) option
-(** [before_allocation set] is the rule of {!Isa.t.pre_regalloc_matcher}.
+(** [before_allocation set] is the rule of {!Isa.t.pre_regalloc_matcher}. A
+    buffer in {!Dtype.Private} memory is a place in the frame.
 
     A loop counts from zero, which is set before its label, and is tested at its
     end: it jumps back while its count is below its bound. Where it may run no

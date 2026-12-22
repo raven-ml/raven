@@ -2301,7 +2301,6 @@ module Make () : S = struct
               || (row.operands = [ Target ] && row != call_code)
           | None -> false);
       reserve;
-      in_frame = Fun.const true;
       frame_address = (fun at -> ins Dtype.Uint64 lea (in_frame at));
       zero = (fun ~regs dt -> ins ~regs dt mov_imm32 [ zero ]);
       next =

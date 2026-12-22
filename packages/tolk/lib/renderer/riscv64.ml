@@ -2120,7 +2120,6 @@ module Make () : S = struct
       is_apart = (function Apart _ -> true | _ -> false);
       is_read_in_place;
       reserve = Lines.reserve;
-      in_frame = Fun.const true;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       zero =

@@ -1778,7 +1778,6 @@ module Make () : S = struct
           | Some row -> List.mem row.mnemonic [ "cmp"; "fcmp" ]
           | None -> false);
       reserve = Lines.reserve;
-      in_frame = Fun.const true;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       zero = (fun ~regs dt -> ins ~regs dt (of_width 32 movz) [ imm 0; imm 0 ]);

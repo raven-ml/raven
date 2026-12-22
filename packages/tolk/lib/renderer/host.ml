@@ -65,8 +65,12 @@ let own c ~general ~pointer u =
       Some (Isa.copy (Isa.reg n))
   (* An address reads it by its label. *)
   | Op.Binary -> Some u
-  (* A workgroup of the host is one thread, which waits for no other. *)
+  (* A workgroup of the host is one thread, which waits for no other and whose
+     shared memory is its own: no two buffers have one slot. *)
   | Op.Barrier -> Some (group (src u))
+  | Op.Buffer ->
+      let p = { (param_arg_of u) with addrspace = Private } in
+      Some (replace u ~arg:(Param p))
   | Op.Call -> called c ~general ~pointer u
   | _ -> None
 
