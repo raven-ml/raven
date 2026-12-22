@@ -5,6 +5,12 @@
 # host: nonnormal · Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 
+attention/f16-causal-b4-h16k16-512x512-d64/x2	alloc_words	exact	9593
+attention/f16-causal-b4-h16k16-512x512-d64/x2	wall_time	batch=4	n=20	2.233e-03	2.211e-03 2.218e-03 2.222e-03 2.224e-03 2.226e-03 2.228e-03 2.229e-03 2.230e-03 2.230e-03 2.232e-03 2.234e-03 2.234e-03 2.236e-03 2.238e-03 2.241e-03 2.243e-03 2.243e-03 2.244e-03 2.273e-03 2.276e-03
+attention/f16-full-b8-h32k8-1x8192-d128/x1	alloc_words	exact	2158
+attention/f16-full-b8-h32k8-1x8192-d128/x1	wall_time	batch=1	n=20	5.199e-03	5.184e-03 5.193e-03 5.193e-03 5.194e-03 5.194e-03 5.195e-03 5.197e-03 5.198e-03 5.198e-03 5.199e-03 5.199e-03 5.200e-03 5.200e-03 5.200e-03 5.201e-03 5.202e-03 5.203e-03 5.203e-03 5.204e-03 5.249e-03
+attention/f32-full-b4-h16k16-512x512-d64/x1	alloc_words	exact	2158
+attention/f32-full-b4-h16k16-512x512-d64/x1	wall_time	batch=4	n=20	1.616e-03	1.611e-03 1.611e-03 1.612e-03 1.612e-03 1.612e-03 1.614e-03 1.614e-03 1.615e-03 1.615e-03 1.616e-03 1.617e-03 1.617e-03 1.617e-03 1.618e-03 1.618e-03 1.618e-03 1.619e-03 1.619e-03 1.629e-03 1.634e-03
 contract/bfloat16-131072x16x16x16/x1	alloc_words	exact	1764
 contract/bfloat16-131072x16x16x16/x1	wall_time	batch=4	n=20	2.119e-03	2.117e-03 2.117e-03 2.118e-03 2.118e-03 2.119e-03 2.119e-03 2.119e-03 2.119e-03 2.119e-03 2.119e-03 2.119e-03 2.119e-03 2.119e-03 2.119e-03 2.120e-03 2.121e-03 2.121e-03 2.122e-03 2.122e-03 2.128e-03
 contract/bfloat16-1x201088x2880/x1	alloc_words	exact	1224

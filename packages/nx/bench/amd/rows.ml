@@ -1500,23 +1500,21 @@ let matrices = List.map matrix_row Spec.matrices
    and lse in float32, float64 for float64 queries, the pair program Nx makes
    for the mask. Not checked: the suites hold attention to its bounds. *)
 
-(* An attention's call: one submission of two launches, and the map of a program
-   that does not fit, before it. *)
-let attention_launches = 2 + S.loop_launches
+(* An attention's call: the map of its mask's program, where it has one, then
+   one launch. *)
+let attention_launches = S.loop_launches + 1
 
 (* Nx.attention's program without lengths over a score in [acc]: a pair's length
-   is the constant [tk], output 0 Nx.causal's [k <= q + (len - tq)] or [true],
-   output 1 the score, output 2 [true]. *)
+   is the constant [tk], output 0 Nx.causal's [k <= q + (tk - tq)], its
+   constants folded, or [true], output 1 the score, output 2 [true]. *)
 let pair_program acc ~tq ~tk ~causal =
   let int64 x = P.Const (D.Any D.Int64, P.bits D.Int64 (Int64.of_int x)) in
   let pair = [ P.In 0; int64 tk; Coord 2; Coord 3 ] in
   let mask =
-    if causal then
+    if causal && tk = tq then [ P.Op2 (Compare Less_equal, 3, 2) ]
+    else if causal then
       [
-        int64 tq;
-        Op2 (Binary Sub, 1, 4);
-        Op2 (Binary Add, 2, 5);
-        Op2 (Compare Less_equal, 3, 6);
+        int64 (tk - tq); Op2 (Binary Add, 2, 4); Op2 (Compare Less_equal, 3, 5);
       ]
     else [ Const (D.Any D.Bool, P.bits D.Bool true) ]
   in
@@ -1886,6 +1884,11 @@ let suite_names =
     "fft/c2c-c64-4096x1009";
     "fft/c2c-c64-2^20+7";
     "fft/c2c-c128-2^20";
+    (* attentions: a mask mapped first, one row a head over many keys, and every
+       pair kept *)
+    "attention/f16-causal-b4-h16k16-512x512-d64";
+    "attention/f16-full-b8-h32k8-1x8192-d128";
+    "attention/f32-full-b4-h16k16-512x512-d64";
     (* matrix routines: a small row of each, and the two whose products take
        contraction paths no contraction row takes, complex packs (lu c64)
        and P <= 16 panels over a long k with a transposed operand (qr f32

@@ -143,6 +143,9 @@ let runs =
     ("fft/c2c-c64-4096x1009", 4);
     ("fft/c2c-c64-2^20+7", 2);
     ("fft/c2c-c128-2^20", 4);
+    ("attention/f16-causal-b4-h16k16-512x512-d64", 2);
+    ("attention/f16-full-b8-h32k8-1x8192-d128", 1);
+    ("attention/f32-full-b4-h16k16-512x512-d64", 1);
     ("linalg/lu/f32/4096x32x32", 3);
     ("linalg/qr/f32/4096x32x32", 1);
     ("linalg/chol/f32/4096x32", 11);
