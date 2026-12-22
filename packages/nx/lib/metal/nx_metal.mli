@@ -431,8 +431,8 @@
       counts of [2048 e + 4] bytes a slice and 1 KiB for each part it is cut
       into. A slice has at most 256 parts, more where a part would take past 50
       ms. One buffer is enough for elements of at most 4 bytes, below [2{^32}] a
-      slice, where the sort keeps every element and the slices' positions follow
-      one another.
+      slice, where the sort keeps every element, the slices' positions follow
+      one another and no destination shares a byte with [x].
 
     From [2{^32}] elements a slice, the 1088 bytes are 2112, the counts double
     and a buffer takes [n (e + 8)] bytes.
