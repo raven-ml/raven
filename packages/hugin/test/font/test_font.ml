@@ -1633,9 +1633,9 @@ let subset_keeps (f, gs) =
   equal ~msg:"the glyphs reversed and repeated" string s
     (Font.subset f (List.rev_append gs gs))
 
-(* [top_dict data] is the operators of the Top DICT of the CFF font [data] with
-   their operands, read as Technical Note #5176 defines them (Tables 3 to 9). An
-   operator [12 x] is [1200 + x]. *)
+(* [top_dict data] is the operators of the Top DICT of the CFF font [data] in
+   order, with their operands, read as Technical Note #5176 defines them (Tables
+   3 to 9). An operator [12 x] is [1200 + x]. *)
 let top_dict data =
   let r, off = table data "CFF " in
   let t = String.sub data off (get_u32 data (r + 12)) in
@@ -1670,7 +1670,7 @@ let top_dict data =
   let rec read i args ops =
     let push len v = read (i + len) (v :: args) ops in
     if i = stop then
-      if args = [] then ops else failf "operands without an operator"
+      if args = [] then List.rev ops else failf "operands without an operator"
     else
       match byte i with
       | 12 -> read (i + 2) [] ((1200 + byte (i + 1), List.rev args) :: ops)
@@ -1690,6 +1690,7 @@ let top_dict data =
   read first [] []
 
 let font_matrix = 1207
+let ros = 1230
 let cid_count = 1234
 
 let subsetting =
@@ -1758,6 +1759,15 @@ let subsetting =
             (Some [ em; 0.; 0.; em; 0.; 0. ])
             (List.assoc_opt font_matrix
                (top_dict (Font.subset (decoded cff_2048_otf) [ 1 ]))));
+      cases "a CFF subset's Top DICT begins with ROS" ~id:fst
+        [
+          ("an em of 1000", cff_bytes [ endchar ]);
+          ("an em of 2048", cff_2048_otf);
+        ]
+        (fun (_, data) ->
+          match top_dict (Font.subset (decoded data) [ 1 ]) with
+          | (op, _) :: _ -> equal int ros op
+          | [] -> fail "an empty Top DICT");
       cases "a CFF subset counts its glyphs"
         ~id:(fun n -> string_of_int n ^ " glyphs")
           (* The ends of the ranges that charstring numbers write in one, two

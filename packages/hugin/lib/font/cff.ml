@@ -982,6 +982,11 @@ let table ~name ~upem charstrings =
   let n = Array.length charstrings in
   let top ~charset ~fdselect ~chars ~fdarray =
     let b = Buffer.create 64 in
+    (* ROS, which makes the font CID-keyed, comes before any other operator. *)
+    integer b std_strings;
+    integer b (std_strings + 1);
+    integer b 0;
+    escaped b 30;
     (* The em of the head table, which the default matrix says is 1000. *)
     if upem <> 1000 then begin
       let s = 1. /. float upem in
@@ -993,10 +998,6 @@ let table ~name ~upem charstrings =
       integer b 0;
       escaped b 7
     end;
-    integer b std_strings;
-    integer b (std_strings + 1);
-    integer b 0;
-    escaped b 30;
     integer b n;
     escaped b 34;
     integer b charset;
