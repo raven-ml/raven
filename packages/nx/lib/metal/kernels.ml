@@ -519,12 +519,6 @@ type t =
   | Sort_scatter_wide_4
   | Sort_scatter_wide_8
   | Sort_scatter_wide_16
-  | Sort_block_entries_4
-  | Sort_block_entries_8
-  | Sort_scatter_entries_4
-  | Sort_scatter_entries_8
-  | Sort_scatter_entries_wide_4
-  | Sort_scatter_entries_wide_8
   | Sort_round_4
   | Sort_round_8
   | Sort_round_16
@@ -1207,12 +1201,6 @@ let all =
     Sort_scatter_wide_4;
     Sort_scatter_wide_8;
     Sort_scatter_wide_16;
-    Sort_block_entries_4;
-    Sort_block_entries_8;
-    Sort_scatter_entries_4;
-    Sort_scatter_entries_8;
-    Sort_scatter_entries_wide_4;
-    Sort_scatter_entries_wide_8;
     Sort_round_4;
     Sort_round_8;
     Sort_round_16;
@@ -1895,189 +1883,183 @@ let index = function
   | Sort_scatter_wide_4 -> 499
   | Sort_scatter_wide_8 -> 500
   | Sort_scatter_wide_16 -> 501
-  | Sort_block_entries_4 -> 502
-  | Sort_block_entries_8 -> 503
-  | Sort_scatter_entries_4 -> 504
-  | Sort_scatter_entries_8 -> 505
-  | Sort_scatter_entries_wide_4 -> 506
-  | Sort_scatter_entries_wide_8 -> 507
-  | Sort_round_4 -> 508
-  | Sort_round_8 -> 509
-  | Sort_round_16 -> 510
-  | Sort_gather_4 -> 511
-  | Sort_gather_8 -> 512
-  | Sort_gather_16 -> 513
-  | Sort_run_4_256 -> 514
-  | Sort_run_4_512 -> 515
-  | Sort_run_4_1024 -> 516
-  | Sort_run_8_256 -> 517
-  | Sort_run_8_512 -> 518
-  | Sort_run_16_256 -> 519
-  | Sort_merge_4 -> 520
-  | Sort_merge_8 -> 521
-  | Sort_merge_16 -> 522
-  | Unique_count -> 523
-  | Unique_heads -> 524
-  | Unique_rank -> 525
-  | Unique_ids -> 526
-  | La_trsm_f32 -> 527
-  | La_trsm_c64 -> 528
-  | La_lu_panel_f32 -> 529
-  | La_lu_panel_c64 -> 530
-  | La_chol_f32 -> 531
-  | La_chol_c64 -> 532
-  | La_qr_panel_f32 -> 533
-  | La_qr_panel_c64 -> 534
-  | La_gather -> 535
-  | La_chol_finish -> 536
-  | La_diag_zero -> 537
-  | La_nan_where -> 538
-  | La_qr_out -> 539
-  | La_dense_v -> 540
-  | La_iota -> 541
-  | Contract_f32_rt_64_kn_a -> 542
-  | Contract_f32_rt_64_kn_e -> 543
-  | Contract_f32_rt_64_kn_n -> 544
-  | Contract_f32_rt_32_kn_a -> 545
-  | Contract_f32_rt_32_kn_e -> 546
-  | Contract_f32_rt_32_kn_n -> 547
-  | Contract_f32_rt_16_kn_a -> 548
-  | Contract_f32_rt_16_kn_e -> 549
-  | Contract_f32_rt_16_kn_n -> 550
-  | Contract_f32_rt_64_nk -> 551
-  | Contract_f32_rt_32_nk -> 552
-  | Contract_f32_rt_16_nk -> 553
-  | Contract_f32_neg_64_kn_a -> 554
-  | Contract_f32_neg_64_kn_e -> 555
-  | Contract_f32_neg_64_kn_n -> 556
-  | Contract_f32_neg_32_kn_a -> 557
-  | Contract_f32_neg_32_kn_e -> 558
-  | Contract_f32_neg_32_kn_n -> 559
-  | Contract_f32_neg_16_kn_a -> 560
-  | Contract_f32_neg_16_kn_e -> 561
-  | Contract_f32_neg_16_kn_n -> 562
-  | Contract_f32_neg_64_nk -> 563
-  | Contract_f32_neg_32_nk -> 564
-  | Contract_f32_neg_16_nk -> 565
-  | Contract_copy -> 566
-  | Move -> 567
-  | Move_fill -> 568
-  | Runs -> 569
-  | Runs_carry -> 570
-  | Runs_positions -> 571
-  | Scatter_one -> 572
-  | Scatter_keys -> 573
-  | Scatter_last -> 574
-  | Scatter_level_4 -> 575
-  | Scatter_level_8 -> 576
-  | Fold_0 -> 577
-  | Fold_1 -> 578
-  | Fold_2 -> 579
-  | Fold_3 -> 580
-  | Fold_n -> 581
-  | Fold_w -> 582
-  | Sp_eigh_jacobi_f32 -> 583
-  | Sp_eigh_jacobi_c64 -> 584
-  | Sp_svd_jacobi_f32 -> 585
-  | Sp_svd_jacobi_c64 -> 586
-  | Sp_td_stage -> 587
-  | Sp_td_step_f32 -> 588
-  | Sp_td_step_c64 -> 589
-  | Sp_td_hemv -> 590
-  | Sp_td_diag -> 591
-  | Sp_td_vcopy -> 592
-  | Sp_td_zinit -> 593
-  | Sp_td_out -> 594
-  | Sp_dc_leaves -> 595
-  | Sp_dc_scatter -> 596
-  | Sp_dc_prepare -> 597
-  | Sp_dc_deflate -> 598
-  | Sp_dc_rotate -> 599
-  | Sp_dc_rank -> 600
-  | Sp_dc_gather -> 601
-  | Sp_dc_secular -> 602
-  | Sp_dc_product -> 603
-  | Sp_dc_sort -> 604
-  | Sp_dc_place -> 605
-  | Sp_larft -> 606
-  | Sp_tri_bounds -> 607
-  | Sp_tri_bisect -> 608
-  | Sp_eye -> 609
-  | Sp_bd_stage -> 610
-  | Sp_bd_triu -> 611
-  | Sp_bd_lift -> 612
-  | Sp_bd_col_f32 -> 613
-  | Sp_bd_col_c64 -> 614
-  | Sp_bd_row_f32 -> 615
-  | Sp_bd_row_c64 -> 616
-  | Sp_bd_tgk -> 617
-  | Sp_bd_values -> 618
-  | Sp_eig_in_f32 -> 619
-  | Sp_eig_in_c64 -> 620
-  | Sp_eig_count_f32 -> 621
-  | Sp_eig_count_c64 -> 622
-  | Sp_eig_colcnt_f32 -> 623
-  | Sp_eig_colcnt_c64 -> 624
-  | Sp_eig_iso_f32 -> 625
-  | Sp_eig_iso_c64 -> 626
-  | Sp_eig_perm_f32 -> 627
-  | Sp_eig_perm_c64 -> 628
-  | Sp_eig_rows_f32 -> 629
-  | Sp_eig_rows_c64 -> 630
-  | Sp_eig_big_f32 -> 631
-  | Sp_eig_big_c64 -> 632
-  | Sp_eig_scale_f32 -> 633
-  | Sp_eig_scale_c64 -> 634
-  | Sp_eig_hd_f32 -> 635
-  | Sp_eig_hd_c64 -> 636
-  | Sp_eig_vcopy_f32 -> 637
-  | Sp_eig_vcopy_c64 -> 638
-  | Sp_eig_clear_f32 -> 639
-  | Sp_eig_clear_c64 -> 640
-  | Sp_eig_qr_f32 -> 641
-  | Sp_eig_qr_c64 -> 642
-  | Sp_eig_drain_f32 -> 643
-  | Sp_eig_drain_c64 -> 644
-  | Sp_eig_w_f32 -> 645
-  | Sp_eig_w_c64 -> 646
-  | Sp_eig_norms_f32 -> 647
-  | Sp_eig_norms_c64 -> 648
-  | Sp_eig_xinit_f32 -> 649
-  | Sp_eig_xinit_c64 -> 650
-  | Sp_eig_block_f32 -> 651
-  | Sp_eig_block_c64 -> 652
-  | Sp_eig_zcopy_f32 -> 653
-  | Sp_eig_zcopy_c64 -> 654
-  | Sp_eig_zx_f32 -> 655
-  | Sp_eig_zx_c64 -> 656
-  | Sp_eig_finish -> 657
-  | Attention_tile_f32_64_32 -> 658
-  | Attention_tile_f32_64_64 -> 659
-  | Attention_tile_f32_64_128 -> 660
-  | Attention_tile_f32_128_32 -> 661
-  | Attention_tile_f32_128_64 -> 662
-  | Attention_tile_f32_128_128 -> 663
-  | Attention_tile_f32_w_32 -> 664
-  | Attention_tile_f32_w_64 -> 665
-  | Attention_tile_f32_w_128 -> 666
-  | Attention_tile_f16_64_32 -> 667
-  | Attention_tile_f16_64_64 -> 668
-  | Attention_tile_f16_64_128 -> 669
-  | Attention_tile_f16_128_32 -> 670
-  | Attention_tile_f16_128_64 -> 671
-  | Attention_tile_f16_128_128 -> 672
-  | Attention_tile_f16_w_32 -> 673
-  | Attention_tile_f16_w_64 -> 674
-  | Attention_tile_f16_w_128 -> 675
-  | Attention_tile_bf16_64_32 -> 676
-  | Attention_tile_bf16_64_64 -> 677
-  | Attention_tile_bf16_64_128 -> 678
-  | Attention_tile_bf16_128_32 -> 679
-  | Attention_tile_bf16_128_64 -> 680
-  | Attention_tile_bf16_128_128 -> 681
-  | Attention_tile_bf16_w_32 -> 682
-  | Attention_tile_bf16_w_64 -> 683
-  | Attention_tile_bf16_w_128 -> 684
+  | Sort_round_4 -> 502
+  | Sort_round_8 -> 503
+  | Sort_round_16 -> 504
+  | Sort_gather_4 -> 505
+  | Sort_gather_8 -> 506
+  | Sort_gather_16 -> 507
+  | Sort_run_4_256 -> 508
+  | Sort_run_4_512 -> 509
+  | Sort_run_4_1024 -> 510
+  | Sort_run_8_256 -> 511
+  | Sort_run_8_512 -> 512
+  | Sort_run_16_256 -> 513
+  | Sort_merge_4 -> 514
+  | Sort_merge_8 -> 515
+  | Sort_merge_16 -> 516
+  | Unique_count -> 517
+  | Unique_heads -> 518
+  | Unique_rank -> 519
+  | Unique_ids -> 520
+  | La_trsm_f32 -> 521
+  | La_trsm_c64 -> 522
+  | La_lu_panel_f32 -> 523
+  | La_lu_panel_c64 -> 524
+  | La_chol_f32 -> 525
+  | La_chol_c64 -> 526
+  | La_qr_panel_f32 -> 527
+  | La_qr_panel_c64 -> 528
+  | La_gather -> 529
+  | La_chol_finish -> 530
+  | La_diag_zero -> 531
+  | La_nan_where -> 532
+  | La_qr_out -> 533
+  | La_dense_v -> 534
+  | La_iota -> 535
+  | Contract_f32_rt_64_kn_a -> 536
+  | Contract_f32_rt_64_kn_e -> 537
+  | Contract_f32_rt_64_kn_n -> 538
+  | Contract_f32_rt_32_kn_a -> 539
+  | Contract_f32_rt_32_kn_e -> 540
+  | Contract_f32_rt_32_kn_n -> 541
+  | Contract_f32_rt_16_kn_a -> 542
+  | Contract_f32_rt_16_kn_e -> 543
+  | Contract_f32_rt_16_kn_n -> 544
+  | Contract_f32_rt_64_nk -> 545
+  | Contract_f32_rt_32_nk -> 546
+  | Contract_f32_rt_16_nk -> 547
+  | Contract_f32_neg_64_kn_a -> 548
+  | Contract_f32_neg_64_kn_e -> 549
+  | Contract_f32_neg_64_kn_n -> 550
+  | Contract_f32_neg_32_kn_a -> 551
+  | Contract_f32_neg_32_kn_e -> 552
+  | Contract_f32_neg_32_kn_n -> 553
+  | Contract_f32_neg_16_kn_a -> 554
+  | Contract_f32_neg_16_kn_e -> 555
+  | Contract_f32_neg_16_kn_n -> 556
+  | Contract_f32_neg_64_nk -> 557
+  | Contract_f32_neg_32_nk -> 558
+  | Contract_f32_neg_16_nk -> 559
+  | Contract_copy -> 560
+  | Move -> 561
+  | Move_fill -> 562
+  | Runs -> 563
+  | Runs_carry -> 564
+  | Runs_positions -> 565
+  | Scatter_one -> 566
+  | Scatter_keys -> 567
+  | Scatter_last -> 568
+  | Scatter_level_4 -> 569
+  | Scatter_level_8 -> 570
+  | Fold_0 -> 571
+  | Fold_1 -> 572
+  | Fold_2 -> 573
+  | Fold_3 -> 574
+  | Fold_n -> 575
+  | Fold_w -> 576
+  | Sp_eigh_jacobi_f32 -> 577
+  | Sp_eigh_jacobi_c64 -> 578
+  | Sp_svd_jacobi_f32 -> 579
+  | Sp_svd_jacobi_c64 -> 580
+  | Sp_td_stage -> 581
+  | Sp_td_step_f32 -> 582
+  | Sp_td_step_c64 -> 583
+  | Sp_td_hemv -> 584
+  | Sp_td_diag -> 585
+  | Sp_td_vcopy -> 586
+  | Sp_td_zinit -> 587
+  | Sp_td_out -> 588
+  | Sp_dc_leaves -> 589
+  | Sp_dc_scatter -> 590
+  | Sp_dc_prepare -> 591
+  | Sp_dc_deflate -> 592
+  | Sp_dc_rotate -> 593
+  | Sp_dc_rank -> 594
+  | Sp_dc_gather -> 595
+  | Sp_dc_secular -> 596
+  | Sp_dc_product -> 597
+  | Sp_dc_sort -> 598
+  | Sp_dc_place -> 599
+  | Sp_larft -> 600
+  | Sp_tri_bounds -> 601
+  | Sp_tri_bisect -> 602
+  | Sp_eye -> 603
+  | Sp_bd_stage -> 604
+  | Sp_bd_triu -> 605
+  | Sp_bd_lift -> 606
+  | Sp_bd_col_f32 -> 607
+  | Sp_bd_col_c64 -> 608
+  | Sp_bd_row_f32 -> 609
+  | Sp_bd_row_c64 -> 610
+  | Sp_bd_tgk -> 611
+  | Sp_bd_values -> 612
+  | Sp_eig_in_f32 -> 613
+  | Sp_eig_in_c64 -> 614
+  | Sp_eig_count_f32 -> 615
+  | Sp_eig_count_c64 -> 616
+  | Sp_eig_colcnt_f32 -> 617
+  | Sp_eig_colcnt_c64 -> 618
+  | Sp_eig_iso_f32 -> 619
+  | Sp_eig_iso_c64 -> 620
+  | Sp_eig_perm_f32 -> 621
+  | Sp_eig_perm_c64 -> 622
+  | Sp_eig_rows_f32 -> 623
+  | Sp_eig_rows_c64 -> 624
+  | Sp_eig_big_f32 -> 625
+  | Sp_eig_big_c64 -> 626
+  | Sp_eig_scale_f32 -> 627
+  | Sp_eig_scale_c64 -> 628
+  | Sp_eig_hd_f32 -> 629
+  | Sp_eig_hd_c64 -> 630
+  | Sp_eig_vcopy_f32 -> 631
+  | Sp_eig_vcopy_c64 -> 632
+  | Sp_eig_clear_f32 -> 633
+  | Sp_eig_clear_c64 -> 634
+  | Sp_eig_qr_f32 -> 635
+  | Sp_eig_qr_c64 -> 636
+  | Sp_eig_drain_f32 -> 637
+  | Sp_eig_drain_c64 -> 638
+  | Sp_eig_w_f32 -> 639
+  | Sp_eig_w_c64 -> 640
+  | Sp_eig_norms_f32 -> 641
+  | Sp_eig_norms_c64 -> 642
+  | Sp_eig_xinit_f32 -> 643
+  | Sp_eig_xinit_c64 -> 644
+  | Sp_eig_block_f32 -> 645
+  | Sp_eig_block_c64 -> 646
+  | Sp_eig_zcopy_f32 -> 647
+  | Sp_eig_zcopy_c64 -> 648
+  | Sp_eig_zx_f32 -> 649
+  | Sp_eig_zx_c64 -> 650
+  | Sp_eig_finish -> 651
+  | Attention_tile_f32_64_32 -> 652
+  | Attention_tile_f32_64_64 -> 653
+  | Attention_tile_f32_64_128 -> 654
+  | Attention_tile_f32_128_32 -> 655
+  | Attention_tile_f32_128_64 -> 656
+  | Attention_tile_f32_128_128 -> 657
+  | Attention_tile_f32_w_32 -> 658
+  | Attention_tile_f32_w_64 -> 659
+  | Attention_tile_f32_w_128 -> 660
+  | Attention_tile_f16_64_32 -> 661
+  | Attention_tile_f16_64_64 -> 662
+  | Attention_tile_f16_64_128 -> 663
+  | Attention_tile_f16_128_32 -> 664
+  | Attention_tile_f16_128_64 -> 665
+  | Attention_tile_f16_128_128 -> 666
+  | Attention_tile_f16_w_32 -> 667
+  | Attention_tile_f16_w_64 -> 668
+  | Attention_tile_f16_w_128 -> 669
+  | Attention_tile_bf16_64_32 -> 670
+  | Attention_tile_bf16_64_64 -> 671
+  | Attention_tile_bf16_64_128 -> 672
+  | Attention_tile_bf16_128_32 -> 673
+  | Attention_tile_bf16_128_64 -> 674
+  | Attention_tile_bf16_128_128 -> 675
+  | Attention_tile_bf16_w_32 -> 676
+  | Attention_tile_bf16_w_64 -> 677
+  | Attention_tile_bf16_w_128 -> 678
 
 let name = function
   | Copy -> "copy"
@@ -2582,12 +2564,6 @@ let name = function
   | Sort_scatter_wide_4 -> "sort_scatter_wide_4"
   | Sort_scatter_wide_8 -> "sort_scatter_wide_8"
   | Sort_scatter_wide_16 -> "sort_scatter_wide_16"
-  | Sort_block_entries_4 -> "sort_block_entries_4"
-  | Sort_block_entries_8 -> "sort_block_entries_8"
-  | Sort_scatter_entries_4 -> "sort_scatter_entries_4"
-  | Sort_scatter_entries_8 -> "sort_scatter_entries_8"
-  | Sort_scatter_entries_wide_4 -> "sort_scatter_entries_wide_4"
-  | Sort_scatter_entries_wide_8 -> "sort_scatter_entries_wide_8"
   | Sort_round_4 -> "sort_round_4"
   | Sort_round_8 -> "sort_round_8"
   | Sort_round_16 -> "sort_round_16"
@@ -3269,12 +3245,6 @@ let family = function
   | Sort_scatter_wide_4 -> 54
   | Sort_scatter_wide_8 -> 54
   | Sort_scatter_wide_16 -> 54
-  | Sort_block_entries_4 -> 54
-  | Sort_block_entries_8 -> 54
-  | Sort_scatter_entries_4 -> 54
-  | Sort_scatter_entries_8 -> 54
-  | Sort_scatter_entries_wide_4 -> 54
-  | Sort_scatter_entries_wide_8 -> 54
   | Sort_round_4 -> 54
   | Sort_round_8 -> 54
   | Sort_round_16 -> 54
@@ -3956,12 +3926,6 @@ let threads = function
   | Sort_scatter_wide_4 -> 256
   | Sort_scatter_wide_8 -> 256
   | Sort_scatter_wide_16 -> 256
-  | Sort_block_entries_4 -> 256
-  | Sort_block_entries_8 -> 256
-  | Sort_scatter_entries_4 -> 256
-  | Sort_scatter_entries_8 -> 256
-  | Sort_scatter_entries_wide_4 -> 256
-  | Sort_scatter_entries_wide_8 -> 256
   | Sort_round_4 -> 256
   | Sort_round_8 -> 256
   | Sort_round_16 -> 256
@@ -4643,12 +4607,6 @@ let words = function
   | Sort_scatter_wide_4 -> 88
   | Sort_scatter_wide_8 -> 88
   | Sort_scatter_wide_16 -> 88
-  | Sort_block_entries_4 -> 91
-  | Sort_block_entries_8 -> 91
-  | Sort_scatter_entries_4 -> 91
-  | Sort_scatter_entries_8 -> 91
-  | Sort_scatter_entries_wide_4 -> 91
-  | Sort_scatter_entries_wide_8 -> 91
   | Sort_round_4 -> 88
   | Sort_round_8 -> 88
   | Sort_round_16 -> 88
@@ -5570,7 +5528,6 @@ let sort_candidates = 4
 let sort_wide = 8
 let sort_huge = 16
 let sort_final = 32
-let sort_narrow = 64
 let sort_axis_extent = 0
 let sort_axis_div = 1
 let sort_axis_sx = 2
@@ -5628,10 +5585,6 @@ let sort_off_p = 46
 let sort_kept = 47
 let sort_held = 48
 let sort_words = 88
-let entry_payload = 88
-let entry_payload_out = 89
-let entry_vat = 90
-let entry_words = 91
 let sort_bin = 2
 let sort_bin_wide = 4
 let sort_select_bins = 256

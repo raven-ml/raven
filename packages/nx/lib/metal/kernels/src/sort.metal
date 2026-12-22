@@ -166,29 +166,6 @@ NX_FIELD(sort_words, kept, NX_SORT_KEPT);
 NX_FIELD(sort_words, held, NX_SORT_HELD);
 NX_SIZE(sort_words, NX_SORT_WORDS);
 
-/* An entries sort's parameters: a sort's, then its payload words, 4
-   bytes an entry, read by position, the sorted entries' payload words,
-   and the bytes from a pass buffer's elements to its payload words, which
-   follow its positions. Entries sort one slice. */
-struct entry_words {
-  sort_words s;
-  device const uint *payload;
-  device uint *payload_out;
-  ulong vat;
-};
-
-NX_FIELD(entry_words, payload, NX_ENTRY_PAYLOAD);
-NX_FIELD(entry_words, payload_out, NX_ENTRY_PAYLOAD_OUT);
-NX_FIELD(entry_words, vat, NX_ENTRY_VAT);
-NX_SIZE(entry_words, NX_ENTRY_WORDS);
-
-/* A sort's position store: 64 bits, or 32 under NX_SORT_NARROW. */
-static inline void store_pos(constant sort_words &w, long at, long pos) {
-  if ((w.flags & NX_SORT_NARROW) != 0)
-    ((device uint *)w.positions)[at] = uint(pos);
-  else w.positions[at] = pos;
-}
-
 /* Elements and keys
 
    A kernel of width E holds an element, and its key, in a register of
@@ -549,9 +526,9 @@ static inline ulong bin_place(constant sort_words &w, device uint *bin) {
    keys' AND and OR (2 E / 4 words). Before the first pass the exchange
    holds each slice's offset of x, and after the last each slice's of the
    values and positions. */
-template <int E, int N, bool PAYLOAD>
-static inline void block_sort(constant sort_words &w, constant entry_words *x,
-                              threadgroup uchar *mem, uint g, uint t) {
+template <int E, int N>
+static inline void block_sort(constant sort_words &w, threadgroup uchar *mem,
+                              uint g, uint t) {
   typedef typename el<E>::T T;
   constexpr uint CAP = ST * N, KW = E / 4;
   threadgroup uint *xch = (threadgroup uint *)mem;
@@ -681,9 +658,8 @@ static inline void block_sort(constant sort_words &w, constant entry_words *x,
     const long pos = cands     ? long(cp[o[j]])
                      : ordered ? w.order[(s0 + sl) * w.n + i]
                                : long(i);
-    store_pos(w, offsets[2 * sl + 1] + long(r) * w.sp, pos);
+    w.positions[offsets[2 * sl + 1] + long(r) * w.sp] = pos;
     if (store) store_el(w, offsets[2 * sl] + long(r) * w.sv, b[j]);
-    if (PAYLOAD) x->payload_out[r] = x->payload[pos];
   }
 }
 
@@ -693,22 +669,11 @@ static inline void block_sort(constant sort_words &w, constant entry_words *x,
                       threadgroup uchar *mem [[threadgroup(0)]],               \
                       uint g [[threadgroup_position_in_grid]],                 \
                       uint t [[thread_index_in_threadgroup]]) {                \
-    block_sort<E, N, false>(w, nullptr, mem, g, t);                            \
+    block_sort<E, N>(w, mem, g, t);                                            \
   }
 BLOCK(4, NX_SORT_BLOCK_ITEMS)
 BLOCK(8, NX_SORT_BLOCK_ITEMS)
 BLOCK(16, NX_SORT_BLOCK_ITEMS16)
-
-#define BLOCK_ENTRIES(E)                                                       \
-  NX_KERNEL(NX_SORT_THREADS)                                                   \
-  void sort_block_entries_##E(constant entry_words &w [[buffer(0)]],           \
-                              threadgroup uchar *mem [[threadgroup(0)]],       \
-                              uint g [[threadgroup_position_in_grid]],         \
-                              uint t [[thread_index_in_threadgroup]]) {        \
-    block_sort<E, NX_SORT_BLOCK_ITEMS, true>(w.s, &w, mem, g, t);              \
-  }
-BLOCK_ENTRIES(4)
-BLOCK_ENTRIES(8)
 
 /* Radix passes */
 
@@ -927,14 +892,14 @@ static inline ulong part_place(constant sort_words &w, ulong s, ulong q,
 /* The 32-bit words a pass moves of an item, an element's then its
    position's, and how many the exchange holds at once: as many as fit
    beside the scatter's other memory, NX_SORT_SCATTER_REST bytes. */
-template <int E, bool WIDE, bool PAYLOAD> constexpr uint fields_of() {
-  return E / 4 + (WIDE ? 2 : 1) + (PAYLOAD ? 1 : 0);
+template <int E, bool WIDE> constexpr uint fields_of() {
+  return E / 4 + (WIDE ? 2 : 1);
 }
-template <int E, int TN, bool WIDE, bool PAYLOAD> constexpr uint held_of() {
+template <int E, int TN, bool WIDE> constexpr uint held_of() {
   return (32768 - NX_SORT_SCATTER_REST) / (ST * TN * 4) <
-                 fields_of<E, WIDE, PAYLOAD>()
+                 fields_of<E, WIDE>()
              ? (32768 - NX_SORT_SCATTER_REST) / (ST * TN * 4)
-             : fields_of<E, WIDE, PAYLOAD>();
+             : fields_of<E, WIDE>();
 }
 
 /* Moves each part's items to their places, from the part's first place
@@ -950,15 +915,14 @@ template <int E, int TN, bool WIDE, bool PAYLOAD> constexpr uint held_of() {
    the SIMD-groups' counts (NX_SIMDS rows of 257 16-bit counts), the bins'
    places (256 64-bit words), their starts and counts (257 words each),
    and NX_SIMDS sums. */
-template <int E, int TN, bool WIDE, bool PAYLOAD>
+template <int E, int TN, bool WIDE>
 static inline void scatter_pass(constant sort_words &w,
-                                constant entry_words *x,
                                 threadgroup uchar *mem, uint g, uint t) {
   typedef typename el<E>::T T;
   typedef typename pos_t<WIDE>::T P;
   constexpr uint TILE = ST * TN, KW = E / 4;
-  constexpr uint F = fields_of<E, WIDE, PAYLOAD>();
-  constexpr uint H = held_of<E, TN, WIDE, PAYLOAD>();
+  constexpr uint F = fields_of<E, WIDE>();
+  constexpr uint H = held_of<E, TN, WIDE>();
   threadgroup uint *xch = (threadgroup uint *)mem;
   threadgroup ushort *cnt = (threadgroup ushort *)(xch + TILE * H);
   threadgroup ulong *place = (threadgroup ulong *)(cnt + NX_SIMDS * 257);
@@ -976,12 +940,6 @@ static inline void scatter_pass(constant sort_words &w,
   const bool store = (w.flags & NX_SORT_STORE) != 0;
   threadgroup_barrier(mem_flags::mem_threadgroup);
 
-  /* An entry's payload word: read by position on the first pass, from
-     the pass buffer of the elements' parity after. */
-  device const uint *sv = nullptr;
-  device uint *dv = nullptr;
-  if (PAYLOAD && !tn.first) sv = (device const uint *)(tn.se + x->vat);
-  if (PAYLOAD && !tn.final) dv = (device uint *)(tn.de + x->vat);
   const ulong t0 = part * w.span, t1 = min(w.tiles, (part + 1) * w.span);
   for (ulong tile = t0; tile < t1; tile++) {
     const ulong l0 = tile * TILE;
@@ -989,32 +947,28 @@ static inline void scatter_pass(constant sort_words &w,
     const uint valid = uint(min(ulong(TILE), w.n - l0));
     T e[TN];
     P pos[TN];
-    uint pay[TN];
     uint d[TN], r[TN];
 #pragma unroll
     for (int j = 0; j < TN; j++) {
       const uint l = sg * TN * 32 + j * 32 + lane;
       e[j] = zero_of(T());
       pos[j] = 0;
-      pay[j] = 0;
       d[j] = 256;
       if (l >= valid) continue;
       if (tn.first) {
         ulong at;
         first_item(w, o.x, s, l0 + l, e[j], at);
         pos[j] = P(at);
-        if (PAYLOAD) pay[j] = x->payload[at];
       } else {
         get_el(tn.se, eb, l0 + l, e[j]);
         get_pos(tn.sp, l0 + l, pos[j]);
-        if (PAYLOAD) pay[j] = sv[l0 + l];
       }
       d[j] = kbyte(key_of(w, e[j]), p);
     }
     nx_rank<TN, ushort>(d, r, t, cnt, start, count, sums);
 
     /* Field f of an item: word f of its element, then word f - KW of its
-       position, then its payload word. */
+       position. */
 #pragma unroll
     for (uint f0 = 0; f0 < F; f0 += H) {
 #pragma unroll
@@ -1022,9 +976,8 @@ static inline void scatter_pass(constant sort_words &w,
 #pragma unroll
         for (int j = 0; j < TN; j++)
           xch[(f - f0) * TILE + r[j]] =
-              f < KW                  ? word_of(e[j], f)
-              : PAYLOAD && f == F - 1 ? pay[j]
-                                      : uint(ulong(pos[j]) >> (32 * (f - KW)));
+              f < KW ? word_of(e[j], f)
+                     : uint(ulong(pos[j]) >> (32 * (f - KW)));
       threadgroup_barrier(mem_flags::mem_threadgroup);
 #pragma unroll
       for (uint f = f0; f < f0 + H && f < F; f++)
@@ -1032,7 +985,6 @@ static inline void scatter_pass(constant sort_words &w,
         for (int j = 0; j < TN; j++) {
           const uint v = xch[(f - f0) * TILE + t + j * ST];
           if (f < KW) set_word(e[j], f, v);
-          else if (PAYLOAD && f == F - 1) pay[j] = v;
           else if (f == KW) pos[j] = WIDE ? P((ulong(pos[j]) & ~0xFFFFFFFFul) | v) : P(v);
           else pos[j] = P((ulong(pos[j]) & 0xFFFFFFFFul) | ulong(v) << 32);
         }
@@ -1048,11 +1000,9 @@ static inline void scatter_pass(constant sort_words &w,
       if (!tn.final) {
         put_el(tn.de, eb, at, e[j]);
         put_pos(tn.dp, at, pos[j]);
-        if (PAYLOAD) dv[at] = pay[j];
       } else if (at < w.keep) {
-        store_pos(w, o.p + long(at) * w.sp, long(pos[j]));
+        w.positions[o.p + long(at) * w.sp] = long(pos[j]);
         if (store) store_el(w, o.v + long(at) * w.sv, e[j]);
-        if (PAYLOAD) x->payload_out[at] = pay[j];
       }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1066,37 +1016,18 @@ static inline void scatter_pass(constant sort_words &w,
                         threadgroup uchar *mem [[threadgroup(0)]],             \
                         uint g [[threadgroup_position_in_grid]],               \
                         uint t [[thread_index_in_threadgroup]]) {              \
-    scatter_pass<E, TN, false, false>(w, nullptr, mem, g, t);                  \
+    scatter_pass<E, TN, false>(w, mem, g, t);                                  \
   }                                                                            \
   NX_KERNEL(NX_SORT_THREADS)                                                   \
   void sort_scatter_wide_##E(constant sort_words &w [[buffer(0)]],             \
                              threadgroup uchar *mem [[threadgroup(0)]],        \
                              uint g [[threadgroup_position_in_grid]],          \
                              uint t [[thread_index_in_threadgroup]]) {         \
-    scatter_pass<E, TN, true, false>(w, nullptr, mem, g, t);                   \
+    scatter_pass<E, TN, true>(w, mem, g, t);                                   \
   }
 SCATTER(4, NX_SORT_TILE_ITEMS4)
 SCATTER(8, NX_SORT_TILE_ITEMS8)
 SCATTER(16, NX_SORT_TILE_ITEMS16)
-
-#define SCATTER_ENTRIES(E, TN)                                                 \
-  NX_KERNEL(NX_SORT_THREADS)                                                   \
-  void sort_scatter_entries_##E(constant entry_words &w [[buffer(0)]],         \
-                                threadgroup uchar *mem [[threadgroup(0)]],     \
-                                uint g [[threadgroup_position_in_grid]],       \
-                                uint t [[thread_index_in_threadgroup]]) {      \
-    scatter_pass<E, TN, false, true>(w.s, &w, mem, g, t);                      \
-  }                                                                            \
-  NX_KERNEL(NX_SORT_THREADS)                                                   \
-  void sort_scatter_entries_wide_##E(                                          \
-      constant entry_words &w [[buffer(0)]],                                   \
-      threadgroup uchar *mem [[threadgroup(0)]],                               \
-      uint g [[threadgroup_position_in_grid]],                                 \
-      uint t [[thread_index_in_threadgroup]]) {                                \
-    scatter_pass<E, TN, true, true>(w.s, &w, mem, g, t);                       \
-  }
-SCATTER_ENTRIES(4, NX_SORT_TILE_ITEMS4)
-SCATTER_ENTRIES(8, NX_SORT_TILE_ITEMS8)
 
 /* Selects */
 

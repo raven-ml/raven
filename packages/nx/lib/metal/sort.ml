@@ -253,11 +253,9 @@ type kernels = {
   gather : K.t;
   block_items : int;
   tile_items : int;
-  payload : bool;
 }
 
 let kernels f ~wide =
-  let payload = false in
   match f.width with
   | 4 ->
       {
@@ -269,7 +267,6 @@ let kernels f ~wide =
         gather = K.Sort_gather_4;
         block_items = K.sort_block_items;
         tile_items = K.sort_tile_items4;
-        payload;
       }
   | 8 ->
       {
@@ -281,7 +278,6 @@ let kernels f ~wide =
         gather = K.Sort_gather_8;
         block_items = K.sort_block_items;
         tile_items = K.sort_tile_items8;
-        payload;
       }
   | _ ->
       {
@@ -293,21 +289,7 @@ let kernels f ~wide =
         gather = K.Sort_gather_16;
         block_items = K.sort_block_items16;
         tile_items = K.sort_tile_items16;
-        payload;
       }
-
-(* An entries sort's kernels, of 4- or 8-byte keys: the block and the scatter
-   carry each entry's payload word. *)
-let entry_kernels f ~wide =
-  let ks = kernels f ~wide in
-  let block, scatter =
-    match (f.width, wide) with
-    | 4, false -> (K.Sort_block_entries_4, K.Sort_scatter_entries_4)
-    | 4, true -> (K.Sort_block_entries_4, K.Sort_scatter_entries_wide_4)
-    | _, false -> (K.Sort_block_entries_8, K.Sort_scatter_entries_8)
-    | _, true -> (K.Sort_block_entries_8, K.Sort_scatter_entries_wide_8)
-  in
-  { ks with block; scatter; payload = true }
 
 (* The longest slice sort_block sorts. *)
 let cap ks = K.sort_threads * ks.block_items
@@ -319,14 +301,13 @@ let count_shared = (4 * 256 * (K.sort_threads / 32)) + 8
 let round_shared = (4 * 256) + 32 + (8 * K.sort_threads) + 8
 let gather_shared = 32
 
-(* A scatter's fields an item, 32-bit words of its element, position and
-   payload, and those its exchange holds at once. *)
-let fields f ks ~wide =
-  (f.width / 4) + (if wide then 2 else 1) + if ks.payload then 1 else 0
+(* A scatter's fields an item, 32-bit words of its element and position, and
+   those its exchange holds at once. *)
+let fields f ~wide = (f.width / 4) + if wide then 2 else 1
 
 let held f ks ~wide =
   let tile = K.sort_threads * ks.tile_items in
-  Int.min (fields f ks ~wide)
+  Int.min (fields f ~wide)
     ((Plan.group_memory - K.sort_scatter_rest) / (tile * 4))
 
 let scatter_shared f ks ~wide =
@@ -404,8 +385,7 @@ let zero c p bytes =
    the values are stored where given, their first byte [skew] bits into its
    32-bit word. Counts and positions take 64 bits where [wide], their low words
    carrying at bit [carry]; the slices' offsets take 64-bit divisions where
-   [huge]. The positions are stored as 32 bits where [narrow]. An entries sort's
-   [payload] words go from the first place to the second. *)
+   [huge]. *)
 type sort = {
   f : format;
   descending : bool;
@@ -428,16 +408,13 @@ type sort = {
   carry : int;
   huge : bool;
   axes : place option;
-  narrow : bool;
-  payload : (place * place) option;
 }
 
 let flags t =
   (if Option.is_some t.values then K.sort_store else 0)
   lor (if Option.is_some t.order then K.sort_ordered else 0)
   lor (if t.wide then K.sort_wide else 0)
-  lor (if t.huge then K.sort_huge else 0)
-  lor if t.narrow then K.sort_narrow else 0
+  lor if t.huge then K.sort_huge else 0
 
 (* The kept axes' words, an axis's extent, divisor and three strides. *)
 let axis_words kept =
@@ -559,21 +536,10 @@ let out_lines t n =
     if abs stride > 1 then 2 * l else l
   in
   (if Option.is_some t.values then stored ~bits:t.f.ebits ~stride:t.sv else 0)
-  + stored ~bits:(if t.narrow then 32 else 64) ~stride:t.sp
-  + if Option.is_some t.payload then lines ~n ~bits:32 ~stride:1 else 0
+  + stored ~bits:64 ~stride:t.sp
 
 (* A select's candidates: each slice's elements, then its 64-bit positions. *)
 type select = { sel : place; cand : place; cand_p : place; pbytes : int }
-
-(* The refs of an entries sort's payload, its words set in [w]: read where it
-   lies, written in sorted order. *)
-let payload_refs w t =
-  match t.payload with
-  | None -> []
-  | Some (src, dst) ->
-      set w K.entry_payload src.at;
-      set w K.entry_payload_out dst.at;
-      [ read K.entry_payload src; write K.entry_payload_out dst ]
 
 (* The block sort of [t]'s slices, [per] a group, or with [select] each slice's
    candidates. *)
@@ -604,7 +570,6 @@ let block ?select c t ks =
           ]
         @ out_refs t
   in
-  let refs = refs @ payload_refs w t in
   let passes = pb + t.f.kbytes + if per > 1 then 1 else 0 in
   let phases = t.f.width / 4 in
   let eb = ebytes t.f in
@@ -622,16 +587,12 @@ let block ?select c t ks =
       | Some _ -> m * (run_lines (cap * eb) + ((pb + 1) * cap))
     in
     let n = match select with None -> t.n | Some _ -> t.keep in
-    (* An entry's payload word, gathered by its position. *)
-    let gathered = if ks.payload then m * run_lines (4 * t.n) else 0 in
     {
-      Plan.bytes = (reads + gathered + (slices * out_lines t n)) * line;
+      Plan.bytes = (reads + (slices * out_lines t n)) * line;
       lone = 0;
       lones = 0;
       ops =
-        m * cap
-        * ((if ks.payload then 2 * w_load else w_load)
-          + (passes * (w_block_rank + (phases * w_block_move))));
+        m * cap * (w_load + (passes * (w_block_rank + (phases * w_block_move))));
       chain = (2 * Plan.read_links) + (passes * rank_links);
     }
   in
@@ -747,7 +708,7 @@ let radix ?room c ws t ks ~reuse =
   let bin = 4 * if t.wide then K.sort_bin_wide else K.sort_bin in
   let entry = if t.wide then 8 else 4 in
   let pbuf = if t.wide then 8 else 4 in
-  let fields = fields t.f ks ~wide:t.wide in
+  let fields = fields t.f ~wide:t.wide in
   let scatter_shared = scatter_shared t.f ks ~wide:t.wide in
 
   (* The costs of a pass's launches of [m] parts of [span] tiles, [parts] a
@@ -777,16 +738,14 @@ let radix ?room c ws t ks ~reuse =
   let edges = 2 * 256 * line * 2 in
   let scost ~parts ~span m =
     let items = span * tile in
-    let vb = if ks.payload then 4 else 0 in
     let writes =
       Int.max
-        ((items * (eb + pbuf + vb)) + (span * edges))
+        ((items * (eb + pbuf)) + (span * edges))
         ((out_lines t items * line) + (span * edges))
     in
     {
       Plan.bytes =
-        reads ks.scatter scatter_shared m ~parts ~items
-          ~elements:(eb + pbuf + vb)
+        reads ks.scatter scatter_shared m ~parts ~items ~elements:(eb + pbuf)
         + (m * writes);
       lone = 0;
       lones = 0;
@@ -814,12 +773,10 @@ let radix ?room c ws t ks ~reuse =
     else Some { slot = ws; at = Plan.take b (t.count * parts * 256 * entry) }
   in
   (* A slice's run of a pass buffer: its elements, then its positions from the
-     first multiple of their width past them, then its payload words, [stride]
-     bytes from one slice's run to the next. *)
+     first multiple of their width past them, [stride] bytes from one slice's
+     run to the next. *)
   let pos_at = ceil_div (t.n * eb) pbuf * pbuf in
-  let v_at = pos_at + (t.n * pbuf) in
-  let vbytes = if ks.payload then 4 else 0 in
-  let stride = align8 (v_at + (t.n * vbytes)) in
+  let stride = align8 (pos_at + (t.n * pbuf)) in
   let within e = { e; p = { e with at = e.at + pos_at } } in
   let take () = within { slot = ws; at = Plan.take b (t.count * stride) } in
   let buf1 = if kb < 2 then None else Some (take ()) in
@@ -888,14 +845,6 @@ let radix ?room c ws t ks ~reuse =
         [ (word_e, buf.e); (word_p, buf.p) ]
   in
   let buffers = bufs K.sort_e0 K.sort_p0 buf0 @ bufs K.sort_e1 K.sort_p1 buf1 in
-  (* An entries sort's payload: read by the first pass, carried through the
-     buffers' payload words, written by the last. *)
-  let carried =
-    if not ks.payload then []
-    else (
-      set w K.entry_vat v_at;
-      payload_refs w t)
-  in
   set w K.sort_tiles tiles;
   set w K.sort_span span;
   set w K.sort_stride stride;
@@ -906,14 +855,12 @@ let radix ?room c ws t ks ~reuse =
   for p = 0 to kb - 1 do
     let w = Bytes.copy w in
     set w K.sort_pass p;
-    (* sort_count's words: the sort's, which an entries sort's extend. *)
-    let cw = Bytes.sub w 0 (Bytes.length (Plan.words ks.count)) in
     Option.iter
       (fun cs ->
         units c ks.count ~total:(t.count * parts) ~shared:count_shared
           ~cost:ccost
           ~words:(fun ~first ~stop ->
-            let w = ranged cw ~first ~stop in
+            let w = ranged w ~first ~stop in
             set w K.sort_tickets
               (Plan.tickets b (ticket_words ~units:parts ~first ~stop));
             w)
@@ -930,8 +877,7 @@ let radix ?room c ws t ks ~reuse =
             | Some cs -> [ read K.sort_counts cs ]
             | None -> [])
           @ common
-          @ List.map (fun (word, p) -> write word p) buffers
-          @ carried))
+          @ List.map (fun (word, p) -> write word p) buffers))
   done;
   Plan.release b mark
 
@@ -1326,8 +1272,6 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
         carry = k;
         huge = huge ~count kept;
         axes = axes_constant b kept;
-        narrow = false;
-        payload = None;
       }
     in
     (* Each slice's positions a run of n, in slice order, which no launch that
@@ -1422,14 +1366,7 @@ let sort ~gpu ~axis ~descending ~values ~positions x =
 (* Entries *)
 
 type keys = Keys_32 | Keys_64
-
-type layout = {
-  keys : int;
-  positions : int;
-  position_bytes : int;
-  payload : int;
-  bytes : int;
-}
+type layout = { keys : int; positions : int; bytes : int }
 
 let key_width = function Keys_32 -> 4 | Keys_64 -> 8
 
@@ -1437,14 +1374,9 @@ let key_format = function
   | Keys_32 -> format D.Uint32
   | Keys_64 -> format D.Uint64
 
-let layout k ~payload ~count =
-  let kw = key_width k in
-  let wide = count >= 1 lsl Atomic.get wide_bound in
-  let position_bytes = if payload && not wide then 4 else 8 in
-  let positions = align8 (kw * count) in
-  let at = align8 (positions + (position_bytes * count)) in
-  let bytes = if payload then align8 (at + (4 * count)) else at in
-  { keys = 0; positions; position_bytes; payload = at; bytes }
+let layout k ~count =
+  let positions = align8 (key_width k * count) in
+  { keys = 0; positions; bytes = positions + (8 * count) }
 
 (* The bytes of a piece {!Plan.take} gives, from a multiple of 256. *)
 let piece n = ceil_div n 256 * 256
@@ -1453,10 +1385,10 @@ let piece n = ceil_div n 256 * 256
    most a part a tile's counts, and buffer 1; buffer 0 waits in [out], which
    holds a pass buffer's run. A mark off 256 bytes adds at most 256 before the
    first piece. *)
-let entries_bytes k ~payload ~count =
+let entries_bytes k ~count =
   let f = key_format k in
   let wide = count >= 1 lsl Atomic.get wide_bound in
-  let ks = (if payload then entry_kernels else kernels) f ~wide in
+  let ks = kernels f ~wide in
   if count <= cap ks then 0
   else
     let bin = 4 * if wide then K.sort_bin_wide else K.sort_bin in
@@ -1464,16 +1396,14 @@ let entries_bytes k ~payload ~count =
     let tiles = ceil_div count (K.sort_threads * ks.tile_items) in
     let eb = key_width k in
     let pos_at = ceil_div (count * eb) pbuf * pbuf in
-    let stride =
-      align8 (pos_at + (count * pbuf) + if payload then 4 * count else 0)
-    in
+    let stride = align8 (pos_at + (count * pbuf)) in
     256
     + piece (f.kbytes * 256 * bin)
     + piece 4
     + piece (tiles * 256 * entry)
     + piece stride
 
-let entries b k ~targets ~count:n ?payload ~out keys =
+let entries b k ~targets ~count:n ~out keys =
   if n < 0 then invalid_arg "Nx_metal.Sort.entries: count";
   if n > 0 && targets < 1 then invalid_arg "Nx_metal.Sort.entries: targets";
   if k = Keys_32 && targets > 1 lsl 32 then
@@ -1489,10 +1419,8 @@ let entries b k ~targets ~count:n ?payload ~out keys =
     let f = { (key_format k) with kbytes } in
     let carry = Atomic.get wide_bound in
     let wide = n >= 1 lsl carry in
-    let lay = layout k ~payload:(Option.is_some payload) ~count:n in
-    let ks =
-      (if Option.is_some payload then entry_kernels else kernels) f ~wide
-    in
+    let lay = layout k ~count:n in
+    let ks = kernels f ~wide in
     let part at = { out with at = out.at + at } in
     let t : sort =
       {
@@ -1517,8 +1445,6 @@ let entries b k ~targets ~count:n ?payload ~out keys =
         carry;
         huge = false;
         axes = None;
-        narrow = lay.position_bytes = 4;
-        payload = Option.map (fun p -> (p, part lay.payload)) payload;
       }
     in
     let c = { b; gpu = Plan.gpu_of b; seconds = 0.; split = false } in
@@ -1667,8 +1593,6 @@ let unique ~gpu ~ids ~first ~counts ~count keys =
             carry = Atomic.get wide_bound;
             huge = false;
             axes = None;
-            narrow = false;
-            payload = None;
           }
         in
         let ks = kernels f ~wide:t.wide in

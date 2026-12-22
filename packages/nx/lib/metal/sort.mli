@@ -52,44 +52,32 @@ type region = { slot : int; at : int }
     [2{^32}], else 8. *)
 type keys = Keys_32 | Keys_64
 
-type layout = {
-  keys : int;
-  positions : int;
-  position_bytes : int;
-  payload : int;
-  bytes : int;
-}
+type layout = { keys : int; positions : int; bytes : int }
 (** The type for where {!entries} writes in [bytes] of a region: the sorted keys
-    from byte [keys], their positions of [position_bytes] bytes from [positions]
-    and their payload words from [payload]. *)
+    from byte [keys] and their positions, 8 bytes each, from [positions]. *)
 
-val layout : keys -> payload:bool -> count:int -> layout
-(** [layout k ~payload ~count] is where {!entries} writes [count] entries of [k]
-    keys, with a payload where [payload], each part from a multiple of 8 bytes.
-    Positions take 4 bytes where a payload is given and [count] is below
-    [2{^32}] ({!bound_sorts}' [wide] in tests), else 8. *)
+val layout : keys -> count:int -> layout
+(** [layout k ~count] is where {!entries} writes [count] entries of [k] keys,
+    each part from a multiple of 8 bytes. *)
 
-val entries_bytes : keys -> payload:bool -> count:int -> int
-(** [entries_bytes k ~payload ~count] is the most workspace bytes past a
-    builder's pieces that {!entries} of at most [count] entries takes at once.
-*)
+val entries_bytes : keys -> count:int -> int
+(** [entries_bytes k ~count] is the most workspace bytes past a builder's pieces
+    that {!entries} of at most [count] entries takes at once. *)
 
 val entries :
   Plan.builder ->
   keys ->
   targets:int ->
   count:int ->
-  ?payload:region ->
   out:region ->
   region ->
   (unit, Nx_array.answer) result
-(** [entries b k ~targets ~count ~payload ~out keys] adds to [b], after its
-    other launches, planned for {!Plan.gpu_of}[ b], those that sort the [count]
+(** [entries b k ~targets ~count ~out keys] adds to [b], after its other
+    launches, planned for {!Plan.gpu_of}[ b], those that sort the [count]
     entries' keys of width [k] at [keys], each below [targets], ascending and
-    stable, into [out] at {!layout}'s offsets: the sorted keys; each one's index
-    in [keys]; and where [payload] is given, payload's 4-byte word at that
-    index. A key at or past [targets] is not checked and sorts anywhere. The
-    launches read [keys] and [payload] and write neither, and both must share no
+    stable, into [out] at {!layout}'s offsets: the sorted keys, and each one's
+    index in [keys]. A key at or past [targets] is not checked and sorts
+    anywhere. The launches read [keys] and do not write it, and it must share no
     byte with [out]. The workspace they take past [b]'s pieces is given back
     before [entries] returns ({!Plan.release}), and [out] holds a pass's buffer
     until the last pass writes it. It adds no launch where [count] is [0].

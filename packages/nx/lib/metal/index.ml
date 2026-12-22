@@ -1103,7 +1103,7 @@ let sorted b ~idx:(slot, at) ~d ~sa ~cells axes =
   let bound = 1 lsl Atomic.get keys_bound in
   let wide = n * cols >= bound in
   let key = if targets < bound then Sort.Keys_32 else Keys_64 in
-  let lay = Sort.layout key ~payload:false ~count:n in
+  let lay = Sort.layout key ~count:n in
   let region bytes = { Sort.slot = Plan.workspace b; at = Plan.take b bytes } in
   let out = region lay.bytes in
   let mark = Plan.mark b in
