@@ -91,6 +91,14 @@ val narrower : Ops.t -> Ops.t option
 (** [narrower x] is the integer of 32 bits or fewer that [x], of 64, is a cast
     of, if it is one. *)
 
+val decided : Op.t -> int64 -> constant:'a -> other:'a -> 'a option
+(** [decided op v ~constant ~other] is what the conjunction, disjunction or
+    exclusive or [op] of [other] and [constant], whose value is [v], is without
+    being computed: [other] or [constant], or [None] if [v] has both zeros and
+    ones or [op] is the exclusive or with ones. [v] is extended by its sign, so
+    ones are [-1L] at any width. A constant of 64 bits often has such a half, as
+    that of a float64's sign does. *)
+
 val factors : Ops.t -> Ops.t -> (bool * Ops.t * Ops.t) option
 (** [factors a b] is [Some (is_signed, a', b')] if [a'] and [b'], of 32 bits at
     most, have the values of [a] and [b], read with a sign iff [is_signed]. The

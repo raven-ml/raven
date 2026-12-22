@@ -1827,13 +1827,14 @@ module Make () : S = struct
 
   (* Integers *)
 
-  (* A half of a constant often leaves the other operand's as it is. *)
-  let logic_half table a ((s, b) as source) =
-    let zeros = s = Reg && b == rz
-    and ones = s = Imm && literal b = Some (-1L) in
-    if (zeros && table <> both) || (ones && table = both) then a
-    else if zeros then rz
-    else logic Dtype.Uint32 table a source
+  let logic_half op table a b =
+    let in_register (_, x) = Option.fold ~none:x ~some:constant (literal x) in
+    let a, b = if a == rz then (in_register b, (Reg, rz)) else (a, b) in
+    let value = if snd b == rz then Some 0L else literal (snd b) in
+    let decided v = Gpu.decided op v ~constant:(in_register b) ~other:a in
+    match Option.bind value decided with
+    | Some x -> x
+    | None -> logic Dtype.Uint32 table a b
 
   let on_halves f a b =
     let al, ah = halves a and bl, bh = half_sources b in
@@ -1880,7 +1881,7 @@ module Make () : S = struct
           match o with And -> both | Or -> either | _ -> one_alone
         in
         let a, b = constant_last a (b ()) in
-        Some (of_halves dt (on_halves (logic_half table) a b))
+        Some (of_halves dt (on_halves (logic_half o table) a b))
     | Op.Shl ->
         let l, h = halves a in
         let into_low k = shift Dtype.Uint32 "shf.l.u32" l k rz in

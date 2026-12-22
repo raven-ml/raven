@@ -1653,7 +1653,14 @@ module Make () : S = struct
     let sum = (v_add_co_u32, v_add_co_ci_u32)
     and difference = (v_sub_co_u32, v_sub_co_ci_u32) in
     let by_half row a b =
-      on_halves in_scalar (on_two in_scalar Dtype.Uint32 row) a b
+      let on_half a b =
+        let a, b = if literal a <> None then (b, a) else (a, b) in
+        let decided v = Gpu.decided (Ops.op u) v ~constant:b ~other:a in
+        match Option.bind (literal b) decided with
+        | Some x -> x
+        | None -> on_two in_scalar Dtype.Uint32 row a b
+      in
+      on_halves in_scalar on_half a b
       |> of_halves in_scalar ~scalar:false dt
       |> Option.some
     in

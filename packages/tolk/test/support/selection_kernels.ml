@@ -346,6 +346,17 @@ let low n x =
   let mask = `Int Bigint.(sub (shift_left one n) one) in
   Ops.alu x And [ Shape.const_like x mask ]
 
+(* [op] of an integer of 32 bits, extended to 64, and one of 64, in both
+   orders. *)
+let of_extended op ~first from =
+  let dt = Dtype.Uint64 in
+  let named = if first then " of extended" else " by extended" in
+  computation ~named op [ from; dt ] (function
+    | [ x; y ] ->
+        let x = Ops.cast x dt in
+        if first then Ops.alu x op [ y ] else Ops.alu y op [ x ]
+    | _ -> assert false)
+
 (* An integer that has [n] bits alone, as a float. *)
 let cast_of_low n into dt =
   computation ~named:(Format.asprintf " to %a of %d bits of" Dtype.pp into n)
@@ -429,6 +440,16 @@ let computations =
         ];
       on Dtype.[ Int32; Uint32 ] (by_constant Xor 0x12345678);
       on Dtype.[ Int64; Uint64 ] (by_constant Shl 40);
+      (* One half of these is ones and the other zeros. *)
+      List.concat_map
+        (fun op ->
+          on [ 0xffff_ffff; -0x1_0000_0000 ] (fun v -> by_constant op v Int64))
+        [ And; Or; Xor ];
+      List.concat_map
+        (fun op ->
+          on Dtype.[ Uint32; Int32 ] (of_extended op ~first:true)
+          @ on Dtype.[ Uint32; Int32 ] (of_extended op ~first:false))
+        [ And; Or; Xor ];
       List.concat_map
         (fun op ->
           List.concat_map (fun dt -> on (divisors dt) (by_divisor op dt)) ints)

@@ -102,6 +102,12 @@ let narrower x =
       Some y
   | _ -> None
 
+let decided op v ~constant ~other =
+  match (op, v) with
+  | (Op.Or | Op.Xor), 0L | Op.And, -1L -> Some other
+  | Op.And, 0L | Op.Or, -1L -> Some constant
+  | _ -> None
+
 let factors a b =
   let of_sign is_signed =
     let dt = if is_signed then Dtype.Int32 else Uint32 in
