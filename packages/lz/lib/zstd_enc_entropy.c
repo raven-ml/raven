@@ -7,8 +7,8 @@
    a flush never branches on the data; a checked writer clamps its cursor
    at the capacity and remembers the overflow.
 
-   An FSE table is built as the decoder builds its own: the same spread of
-   symbols over cells, so that each encoder state x in [L, 2L) mirrors the
+   An FSE table spreads its symbols over cells as the decoder's does
+   (zstd_format.h), so that each encoder state x in [L, 2L) mirrors the
    decoder's x - L. Per symbol, one subtraction and a shift give the bits
    a state emits, and an offset into the symbol's run of states gives the
    next state.
@@ -263,14 +263,9 @@ static bool fse_normalize(int16_t *norm, unsigned log, const unsigned *count,
   return rebalance(norm, count, max_sym, diff);
 }
 
-/* [cells v] is the cells a normalised count takes: one for "less than 1",
-   none for an absent symbol. */
-static unsigned cells(int16_t v) { return v < 0 ? 1u : (unsigned)v; }
-
-/* [fse_build ct norm max_sym log] builds the encoder's table: each
-   symbol's cells, spread as the decoder spreads them (section 4.1.1), and
-   per symbol the transform from a state to the bits it emits and its next
-   state.
+/* [fse_build ct norm max_sym log] builds the encoder's table: per symbol,
+   its cells and the transform from a state to the bits it emits and its
+   next state.
 
    A symbol of c cells u_0 < ... < u_(c-1) owns the states L + u_j, stored
    in that order from [first], the cells of the symbols before it. From
@@ -280,26 +275,15 @@ static unsigned cells(int16_t v) { return v < 0 ? 1u : (unsigned)v; }
    nbits = (M << 16) - (c << M). */
 static void fse_build(struct ze_fse *ct, const int16_t *norm, unsigned max_sym,
                       unsigned log) {
-  uint32_t L = 1u << log, mask = L - 1;
-  uint32_t step = (L >> 1) + (L >> 3) + 3;
-  uint32_t high = L - 1;
+  uint32_t L = 1u << log;
   uint8_t sym[512];
   uint16_t at[53];
-
-  for (unsigned s = 0; s <= max_sym; s++)
-    if (norm[s] < 0) sym[high--] = (uint8_t)s;
-  uint32_t u = 0;
-  for (unsigned s = 0; s <= max_sym; s++)
-    for (int i = 0; i < norm[s]; i++) {
-      sym[u] = (uint8_t)s;
-      do u = (u + step) & mask;
-      while (u > high);
-    }
+  fse_spread(sym, norm, max_sym, log);
 
   memset(ct->sym, 0, sizeof ct->sym);
   unsigned first = 0;
   for (unsigned s = 0; s <= max_sym; s++) {
-    unsigned c = cells(norm[s]);
+    unsigned c = fse_cells(norm[s]);
     at[s] = (uint16_t)first;
     if (c) {
       unsigned m = c == 1 ? log : log - lz_high_bit(c - 1);
@@ -308,7 +292,7 @@ static void fse_build(struct ze_fse *ct, const int16_t *norm, unsigned max_sym,
     }
     first += c;
   }
-  for (u = 0; u < L; u++) ct->state[at[sym[u]]++] = (uint16_t)(L + u);
+  for (uint32_t u = 0; u < L; u++) ct->state[at[sym[u]]++] = (uint16_t)(L + u);
 
   memset(ct->norm, 0, sizeof ct->norm);
   memcpy(ct->norm, norm, (max_sym + 1) * sizeof *norm);
@@ -335,7 +319,7 @@ static size_t fse_describe(uint8_t *dst, size_t cap, const int16_t *norm,
                            unsigned max_sym, unsigned log) {
   uint32_t L = 1u << log;
   uint32_t sum = 0;
-  for (unsigned s = 0; s <= max_sym; s++) sum += cells(norm[s]);
+  for (unsigned s = 0; s <= max_sym; s++) sum += fse_cells(norm[s]);
   if (sum != L) return 0;
 
   uint64_t acc = log - 5;
@@ -353,7 +337,7 @@ static size_t fse_describe(uint8_t *dst, size_t cap, const int16_t *norm,
       acc |= (uint64_t)(v >= half ? v + low : v) << n;
       n += bits;
     }
-    left -= norm[s] < 0 ? 1 : norm[s];
+    left -= (int)fse_cells(norm[s]);
     if (norm[s] == 0) {
       unsigned zeros = 0;
       while (s + 1 + zeros <= max_sym && norm[s + 1 + zeros] == 0) zeros++;
@@ -871,7 +855,7 @@ static size_t fse_bits(const int16_t *norm, unsigned log, unsigned top,
   size_t bits = 0;
   for (unsigned s = 0; s <= max; s++) {
     if (!count[s]) continue;
-    unsigned c = cells(norm[s]);
+    unsigned c = fse_cells(norm[s]);
     if (!c) return INF;
     bits += (size_t)count[s] * (256 * log - lg256(c));
   }

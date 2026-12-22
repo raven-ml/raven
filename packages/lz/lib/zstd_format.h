@@ -37,6 +37,35 @@ static inline unsigned lz_high_bit(uint32_t x) {
   return 31 - (unsigned)__builtin_clz(x);
 }
 
+/* A normalised count of an FSE table (section 4.1.1) is a symbol's number
+   of cells, or -1, "less than 1", which takes one cell too. */
+static inline unsigned fse_cells(int16_t v) {
+  return v < 0 ? 1u : (unsigned)v;
+}
+
+/* [fse_spread sym norm max log] sets [sym] to the symbol of each of the
+   [1 << log] cells of the FSE table of [norm], whose symbols go up to
+   [max], as its decoder and its encoder must both have them (section
+   4.1.1). Symbols of count -1 take the cells of the table's end, from the
+   last. The others are spread in their order, every cell [step] after the
+   previous one modulo the table, skipping those of the end. */
+static inline void fse_spread(uint8_t *sym, const int16_t *norm, unsigned max,
+                              unsigned log) {
+  uint32_t size = 1u << log;
+  uint32_t mask = size - 1;
+  uint32_t step = (size >> 1) + (size >> 3) + 3;
+  uint32_t high = size - 1;
+  for (unsigned s = 0; s <= max; s++)
+    if (norm[s] < 0) sym[high--] = (uint8_t)s;
+  uint32_t u = 0;
+  for (unsigned s = 0; s <= max; s++)
+    for (int i = 0; i < norm[s]; i++) {
+      sym[u] = (uint8_t)s;
+      do u = (u + step) & mask;
+      while (u > high);
+    }
+}
+
 /* The largest literals length, match length and offset codes, and the
    largest accuracy logs of their tables (section 3.1.1.3.2.1). Offset codes
    up to 31 are supported, as the reference decoder does. */

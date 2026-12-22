@@ -57,8 +57,8 @@ long lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
     }
     if (bit > limit) return lz_zstd_malformed(f, s, past);
     int p = value - 1;
-    left -= p < 0 ? 1 : p;
     norm[sym++] = (int16_t)p;
+    left -= (int)fse_cells((int16_t)p);
     while (p == 0) {
       if (bit + 2 > limit) return lz_zstd_malformed(f, s, past);
       unsigned zeros = peek(s, n, bit) & 3;
@@ -78,39 +78,17 @@ long lz_fse_ncount(int16_t norm[256], unsigned *max, unsigned *log,
   return (long)((bit + 7) >> 3);
 }
 
-/* Section 4.1.1. Symbols of probability "less than 1" take one cell each
-   from the end of the table. The others are spread in their order, each
-   over as many cells as its probability, every cell [step] after the
-   previous one modulo the table, skipping those of the end. A symbol's
-   cells, in increasing order, then read the bits that complete the next
-   state: the first ones one bit more than the rest, so that its cells
-   cover the table's states once (Table 21). */
+/* Section 4.1.1. A symbol's cells, in increasing order, read the bits that
+   complete the next state: the first ones one bit more than the rest, so
+   that its cells cover the table's states once (Table 21). */
 void lz_fse_build(struct lz_zstd_cell *t, const int16_t *norm, unsigned max,
                   unsigned log, const uint32_t *base, const uint8_t *extra) {
   uint32_t size = 1u << log;
-  uint32_t mask = size - 1;
-  uint32_t step = (size >> 1) + (size >> 3) + 3;
-  uint32_t high = size - 1;
   uint16_t next[256];
   uint8_t sym[512];
-
-  for (unsigned s = 0; s <= max; s++) {
-    if (norm[s] == -1) {
-      sym[high--] = (uint8_t)s;
-      next[s] = 1;
-    } else {
-      next[s] = (uint16_t)norm[s];
-    }
-  }
-
-  uint32_t pos = 0;
-  for (unsigned s = 0; s <= max; s++) {
-    for (int i = 0; i < norm[s]; i++) {
-      sym[pos] = (uint8_t)s;
-      do pos = (pos + step) & mask;
-      while (pos > high);
-    }
-  }
+  fse_spread(sym, norm, max, log);
+  for (unsigned s = 0; s <= max; s++)
+    next[s] = (uint16_t)fse_cells(norm[s]);
 
   for (uint32_t u = 0; u < size; u++) {
     unsigned s = sym[u];
