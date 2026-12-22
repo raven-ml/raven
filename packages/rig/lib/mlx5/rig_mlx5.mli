@@ -376,10 +376,10 @@ module Qp : sig
       Raises [Invalid_argument] if [qp] was connected, [e]'s address is not of
       [qp]'s link layer, or a [Gid] is not 16 bytes. *)
 
-  val room : t -> Rig_mlx5_abi.ring -> int
-  (** [room qp r] is how many entries or receives [qp] takes before its ring
-      [r] is full. An entry's slot is free once a completion of it, or of an
-      entry after it, has been polled, and a receive's once its completion
+  val room : t -> Rig_mlx5_abi.side -> int
+  (** [room qp s] is how many entries or receives [qp] takes before the ring of
+      side [s] is full. An entry's slot is free once a completion of it, or of
+      an entry after it, has been polled, and a receive's once its completion
       has been polled. A completion of an unexpected kind
       ({!Rig_mlx5_abi.Completion.Unexpected}) frees no slot. *)
 

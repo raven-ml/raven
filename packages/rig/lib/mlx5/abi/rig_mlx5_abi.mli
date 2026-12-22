@@ -54,8 +54,8 @@ type buffer =
   (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
 (** The type for memory a process and a NIC share, such as a ring. *)
 
-(** The type for a queue pair's rings. *)
-type ring =
+(** The type for a queue pair's sides, each with its ring. *)
+type side =
   | Send  (** The send ring, of work entries ({!Entry}). *)
   | Receive  (** The receive ring, of receive entries ({!module-Receive}). *)
 
@@ -178,8 +178,8 @@ module Completion : sig
     | Received of int
         (** A receive took a message of that many bytes, which have landed
             in its memory. *)
-    | Failed of { ring : ring; error : error; vendor : int }
-        (** An entry of [ring] failed, and [vendor] is the NIC's own
+    | Failed of { side : side; error : error; vendor : int }
+        (** An entry of [side]'s ring failed, and [vendor] is the NIC's own
             syndrome. *)
     | Unexpected of int
         (** The completion is of a kind that the entries here never make,

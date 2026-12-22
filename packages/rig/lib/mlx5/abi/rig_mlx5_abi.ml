@@ -58,7 +58,7 @@ let in_range fn what lo hi v =
 
 let is_pow2 n = n > 0 && n land (n - 1) = 0
 
-type ring = Send | Receive
+type side = Send | Receive
 
 module Entry = struct
   let size = D.mlx5_send_wqe_bb
@@ -204,7 +204,7 @@ module Completion = struct
   type status =
     | Done
     | Received of int
-    | Failed of { ring : ring; error : error; vendor : int }
+    | Failed of { side : side; error : error; vendor : int }
     | Unexpected of int
 
   type t = { qp : int; index : int; status : status }
@@ -247,10 +247,10 @@ module Completion = struct
     let qp = be32 b (at + off D.Cqe64.sop_drop_qpn) land 0xff_ffff in
     let index = be16 b (at + off D.Cqe64.wqe_counter) in
     let op = opcode (byte b (at + off D.Cqe64.op_own)) in
-    let failed ring =
+    let failed side =
       Failed
         {
-          ring;
+          side;
           error = error_of (byte b (at + off D.Err_cqe.syndrome));
           vendor = byte b (at + off D.Err_cqe.vendor_err_synd);
         }
@@ -292,9 +292,9 @@ module Completion = struct
     match c.status with
     | Done -> strf "queue pair 0x%x, entry %d: completed" c.qp c.index
     | Received n -> strf "queue pair 0x%x, a receive: %d bytes" c.qp n
-    | Failed { ring = Send; error; vendor } ->
+    | Failed { side = Send; error; vendor } ->
         strf "queue pair 0x%x, entry %d: %s" c.qp c.index (failure error vendor)
-    | Failed { ring = Receive; error; vendor } ->
+    | Failed { side = Receive; error; vendor } ->
         strf "queue pair 0x%x, a receive: %s" c.qp (failure error vendor)
     | Unexpected op ->
         strf "queue pair 0x%x: unexpected completion opcode 0x%x" c.qp op

@@ -44,9 +44,9 @@ let completion b at ~qp ~index ~op ~owner ?(syndrome = 0) ?(vendor = 0)
 let pp_status ppf = function
   | Completion.Done -> Format.pp_print_string ppf "Done"
   | Received n -> Format.fprintf ppf "Received %d" n
-  | Failed { ring; _ } as status ->
+  | Failed { side; _ } as status ->
       Format.fprintf ppf "Failed (%s ring, %s)"
-        (match ring with Send -> "send" | Receive -> "receive")
+        (match side with Send -> "send" | Receive -> "receive")
         (Completion.message { qp = 0; index = 0; status })
   | Unexpected op -> Format.fprintf ppf "Unexpected 0x%x" op
 
@@ -162,7 +162,7 @@ let reading =
             {
               qp = 0x1c3;
               index = 7;
-              status = Failed { ring = Send; error; vendor = 0x81 };
+              status = Failed { side = Send; error; vendor = 0x81 };
             }
             (Completion.read b size));
       test "a responder's error is a failure of the receive ring" (fun () ->
@@ -173,8 +173,7 @@ let reading =
             {
               qp = 2;
               index = 1;
-              status =
-                Failed { ring = Receive; error = Flushed; vendor = 0x88 };
+              status = Failed { side = Receive; error = Flushed; vendor = 0x88 };
             }
             (Completion.read b 0));
       prop "a receive of a send reads back the bytes it took"

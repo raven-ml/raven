@@ -74,32 +74,28 @@ let pp_status ppf (s : C.status) =
 
 let status = Testable.make ~pp:pp_status ~equal:( = )
 
-(* A status's ring and error, for failures whose vendor syndrome the spec
-   leaves to the NIC. *)
+(* A status's side and error, for failures whose vendor syndrome the spec leaves
+   to the NIC. *)
 let failure (s : C.status) =
   match s with
-  | Failed { ring; error; _ } -> Some (ring, error)
+  | Failed { side; error; _ } -> Some (side, error)
   | Done | Received _ | Unexpected _ -> None
 
-let ring_name : Rig_mlx5_abi.ring -> string = function
+let side_name : Rig_mlx5_abi.side -> string = function
   | Send -> "send"
   | Receive -> "receive"
 
-let ring_t =
+let side_t =
   Testable.make
-    ~pp:(fun ppf r -> Format.pp_print_string ppf (ring_name r))
+    ~pp:(fun ppf s -> Format.pp_print_string ppf (side_name s))
     ~equal:( = )
 
 let pp_failure ppf = function
   | None -> Format.pp_print_string ppf "no failure"
-  | Some (ring, error) ->
-      Format.fprintf ppf "%s ring: %s" (ring_name ring)
+  | Some (side, error) ->
+      Format.fprintf ppf "%s ring: %s" (side_name side)
         (C.message
-           {
-             qp = 0;
-             index = 0;
-             status = Failed { ring; error; vendor = 0 };
-           })
+           { qp = 0; index = 0; status = Failed { side; error; vendor = 0 } })
 
 let failure_t = Testable.make ~pp:pp_failure ~equal:( = )
 let string_of b = String.init (Bigarray.Array1.dim b) (Bigarray.Array1.get b)
@@ -259,7 +255,9 @@ let sends =
           equal (list failure_t) ~msg:"the receive"
             [ Some (Receive, Local_length) ]
             (List.map failure (statuses got b));
-          equal (list (option ring_t)) ~msg:"the send" [ Some Send ]
+          equal
+            (list (option side_t))
+            ~msg:"the send" [ Some Send ]
             (List.map (fun s -> Option.map fst (failure s)) (statuses got a));
           M.close nic);
       test "a queue pair connected to itself reads and writes its own regions"
@@ -359,7 +357,7 @@ let sends =
           (* Retries end after 7 timeouts of 1.07 s on InfiniBand. *)
           let c = completion cq in
           equal int ~msg:"the sender's" (M.Qp.number a) c.qp;
-          equal (option ring_t) ~msg:"the send failed" (Some Send)
+          equal (option side_t) ~msg:"the send failed" (Some Send)
             (Option.map fst (failure c.status));
           equal string (String.make 64 '\000') (string_of dst);
           M.close nic);
@@ -664,7 +662,7 @@ let forked =
                 };
               M.Qp.ring b;
               (* Retries end after 7 timeouts of 1.07 s on InfiniBand. *)
-              equal (option ring_t) ~msg:"the write failed" (Some Send)
+              equal (option side_t) ~msg:"the write failed" (Some Send)
                 (Option.map fst (failure (completion cq).status));
               equal string (String.make 64 '\000') (string_of dst);
               Unix.close input;

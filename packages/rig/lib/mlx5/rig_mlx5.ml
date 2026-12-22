@@ -574,8 +574,8 @@ module Cq = struct
      none. *)
   let free_slots q (c : A.Completion.t) =
     match c.status with
-    | Done | Failed { ring = Send; _ } -> complete q c.index
-    | Received _ | Failed { ring = Receive; _ } ->
+    | Done | Failed { side = Send; _ } -> complete q c.index
+    | Received _ | Failed { side = Receive; _ } ->
         ignore (Atomic.fetch_and_add q.taken 1 : int)
     | Unexpected _ -> ()
 
@@ -839,9 +839,9 @@ module Qp = struct
     q.connected <- true;
     Ok ()
 
-  let room q (ring : A.ring) =
+  let room q (side : A.side) =
     live_qp "Qp.room" q;
-    match ring with
+    match side with
     | Send -> q.q_entries - (Atomic.get q.posted - Atomic.get q.completed)
     | Receive -> q.q_receives - (Atomic.get q.received - Atomic.get q.taken)
 
