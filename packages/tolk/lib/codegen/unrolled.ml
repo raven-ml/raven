@@ -138,12 +138,13 @@ let register_lanes (ren : Renderer.t) dt =
    register of [ren] or not, computes the bitcast [u] one run at a time. A run
    narrower than a register computes each operation at part of its width. Where
    [u]'s lanes fill whole registers of its type, it is computed whole and each
-   run takes its lanes: in runs of 4 rows, the GGUF layout's MXFP4 product of
-   4096 by 4096 (64 codes) took 3.94 ms decoding each run (160 cycles an
-   iteration by llvm-mca) against 2.63 ms decoding its codes at once, and kaun's
-   Q6_K product 6.09 ms against 4.06. Where they leave a register part empty, it
-   stays in runs: the routed MXFP4 product of 3 tokens, 12 codes, took 59.1 ms
-   in runs against 64.1 whole. The rule is fitted to these. *)
+   run takes its lanes. This is fitted to one, the GGUF layout's MXFP4 product
+   of 4096 by 4096 (64 codes), 4 rows at a time: on one core of a Core Ultra 5
+   235 it takes 1.15 times as long decoding each run in machine code, and 1.50
+   in C. It costs kaun's Q6_K product, which would take 0.86 and 0.92 in runs.
+   Where the lanes leave a register part empty, the bitcast stays in runs,
+   fitted to the routed MXFP4 product of 3 tokens: 12 codes, 59.1 ms in runs
+   against 64.1 whole when the rule was made, and not timed since. *)
 let in_runs (ren : Renderer.t) ~width dt u =
   width >= register_lanes ren dt
   || (not (all_known (shape u)))
@@ -184,8 +185,13 @@ let rec element memo x idx =
    read lane by lane. A bitcast that changes the lane count is such a node: its
    lanes are no lanes of its source. In slices [narrow]er than a register, so is
    an operation computed from a load whose lanes are no neighbours: it gathers
-   them once for whole registers. A slicer keeps the slices it has computed,
-   which a sum's runs share. *)
+   them once for whole registers. This is fitted to reductions of flags over 4
+   rows of float64 values, which on a Core Ultra 5 235 take up to 2.1 times as
+   long without it ([x86/rows_flagged] in bench/bench_tolk.ml). It costs two log
+   densities of rows of 8 float64 values, which would take 0.64 and 0.68 were
+   both this and [in_runs] gone: [x86/log_prob_or_inf], and the same with a
+   location that is no product. A slicer keeps the slices it has computed, which
+   a sum's runs share. *)
 let slicer ~lanes ~narrow ~bitcasts =
   let memo = Tbl.create 64 and gathering = Tbl.create 64 in
   let whole s = is_invalid s || shape s = [] in

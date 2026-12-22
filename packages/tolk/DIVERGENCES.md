@@ -3802,7 +3802,9 @@ driver signals its own (D146).
   (`Unrolled.register_lanes`: 8 float32 lanes on AVX2, 4 on SSE or NEON)
   and the bitcast's lanes fill whole registers of its type
   (`Unrolled.in_runs`), when it is computed whole and each run takes its
-  lanes of it; in a run
+  lanes of it (fitted to the GGUF layout's MXFP4 product, 4 rows at a time, which
+  in runs takes 1.15 times as long on a Core Ultra 5 235 in machine code and 1.50
+  in C; kaun's Q6_K product would take 0.86 and 0.92 in runs); in a run
   of at least 4 lanes any other node's slice is then the stack of its
   lanes, and each
   multiply-add adds one into the run's running
@@ -12439,7 +12441,12 @@ follows it, a shrink of several axes included, which neither proves per axis.
   on from the one before.
 - **Reason:** (d): nothing makes vectors after selection, so each lane was a chain
   of scalars. `x86/invert_permutation` in `bench/bench_tolk.ml` measures it: 5
-  times as long lane by lane.
+  times as long lane by lane. That gathered lanes are computed whole is fitted to
+  reductions of flags over 4 rows of float64 values: in runs, `x86/rows_flagged`
+  takes 2.1 times as long on a Core Ultra 5 235. It costs two log densities of
+  rows of 8 float64 values, `x86/log_prob_or_inf` and the same with a location
+  that is no product: with neither this nor `Unrolled.in_runs` (D141) they take
+  0.64 and 0.68 times as long.
 - **Pinned by:** the Selection suite, the kernels named `columns of`, `columns
   apart of`, `running rows of` and `windows of`.
 

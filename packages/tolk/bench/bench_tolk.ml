@@ -374,6 +374,7 @@ let instruction_kernels =
     "first_of_2000";
     "take_or_own";
     "row_sums";
+    "rows_flagged";
     "sum_of_matmuls";
     "choose_by_flag";
     "log_prob_or_inf";
