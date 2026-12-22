@@ -474,26 +474,6 @@ let late_patterns ~disable_fast_idiv ops =
                 (Upat.logical_not (Upat.eq (var "x") (var "y")))
                 (fun m -> Some (alu (m "x") Cmpne [ m "y" ]));
             ];
-          only (has Mulacc)
-            (rule
-               Upat.O.((var "a" * var "b") + var "c")
-               (fun m -> Some (alu (m "a") Mulacc [ m "b"; m "c" ]))
-            :: only (has Shl)
-                 [
-                   rule
-                     Upat.O.(Upat.alu (var "x") Shl [ cvar "n" ] + var "c")
-                     (fun m ->
-                       Option.map
-                         (fun n ->
-                           let x = m "x" in
-                           alu x Mulacc
-                             [
-                               const_like x
-                                 (`Int Bigint.(shift_left one (to_int n)));
-                               m "c";
-                             ])
-                         (int_value (m "n")));
-                 ]);
           (* A reciprocal is [1 / x], the same value rounded once. A product by
              one stays a product: [a / b] would round once where [a * (1 / b)]
              rounds twice, and change its value. *)

@@ -793,13 +793,7 @@ let unblocked = Chains.unblocked
 (* [sink]'s operations and types decomposed into those [ren] has, its last
    rewrites the renderer's own. *)
 let decomposed (ren : Renderer.t) sink =
-  (* a multiply-add is a sum's alone, which pm_reduce_local makes: a product and
-     a sum elsewhere round apart *)
-  let supported_ops =
-    List.map fst ren.code_for_op
-    |> List.filter (fun o -> not (Op.equal o Op.Mulacc))
-    |> ops
-  in
+  let supported_ops = ops (List.map fst ren.code_for_op) in
   (* A target with seeds has these two from [Exact], and its integer quotients,
      which no decomposition asks for. *)
   let supported_ops =

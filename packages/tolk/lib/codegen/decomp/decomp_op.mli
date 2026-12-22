@@ -99,7 +99,6 @@ val late_patterns :
       to comparisons, unless the constant plus or minus one wraps, and
       [c1 < x && x < c2] to [x == c1 + 1] when it is the one integer between;
     - negated {!Op.Cmpeq} to {!Op.Cmpne} if [ops] has it;
-    - [a * b + c], and [(x << n) + c], to {!Op.Mulacc} if [ops] has it;
     - if [ops] has {!Op.Fdiv}, reciprocals to a division of [1.0].
 
     Arguments equal to those of an earlier call give that call's matcher. *)

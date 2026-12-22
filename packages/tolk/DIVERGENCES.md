@@ -785,8 +785,7 @@ multi-device is out of scope, see README.
   (`#pragma METAL fp contract(off)` before the source);
   `Helpers.Diskcache.version` 2, since a cached binary compiled with
   contraction answers the same key; `Mulacc.fuses`,
-  `Unrolled.reduce`, and the
-  operations `Codegen.full_rewrite_to_sink` decomposes with, without `Mulacc`;
+  `Unrolled.reduce`; `Decomp_op.late_patterns`, which has no such rule;
   `Cstyle.fma` (`fma` in C-style and Metal, `__builtin_fmaf` and
   `__builtin_fma` in Clang and HIP, `__fmaf_rn` and `__fma_rn` in CUDA, and
   for halves `__hfma` in CUDA, of bfloat16s too, and `__builtin_fmaf16` in
@@ -808,8 +807,7 @@ multi-device is out of scope, see README.
     unrolled lanes beside upcast ones sums a permuted view of the products;
     its products fuse too (`fuses` looks under the source's movements, as
     the generator's `fuses` looks under `x.base`);
-  - `Decomp_op`'s `a * b + c` rule never applies: decomposition takes the
-    renderer's operations without `Mulacc`. Every other product and sum
+  - no decomposition makes `a * b + c` a `Mulacc`: every other product and sum
     keeps the two roundings the graph states;
   - a float `Mulacc` that a graph states, as rune's lowering of `Nx.fma` does,
     folds and evaluates rounded once, where `python_alu` rounds twice: at

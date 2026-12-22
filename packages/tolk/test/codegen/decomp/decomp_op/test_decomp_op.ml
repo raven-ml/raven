@@ -670,18 +670,6 @@ let nests () =
       List.map (fun (i, o) -> select o (select i x c) c) nest_forms)
     [ 0.; 1. ]
 
-let mulaccs () =
-  let a = v "a" (-5) 5 and b = v "b" (-5) 5 and c = v "c" (-5) 5 in
-  let f = fparam () and g = fparam ~slot:1 () and h = fparam ~slot:2 () in
-  Ops.O.
-    [
-      (a * b) + c;
-      c + (a * b);
-      (f * g) + h;
-      Ops.alu a Shl [ Ops.int ~dtype:Int32 3 ] + c;
-      (a * int 4) + c;
-    ]
-
 let divisions () =
   let a = fparam () and b = fparam ~slot:1 () in
   let one_over b = Ops.alu (Ops.float ~dtype:Float32 1.) Fdiv [ b ] in
@@ -720,10 +708,6 @@ let late_families =
       [ ("none", []); ("cmplt", [ Cmplt ]); ("cmpne", [ Cmpne ]) ] );
     ("extremes", extremes, [ ("cmplt", [ Cmplt ]) ]);
     ("nests", nests, [ ("cmplt", [ Cmplt ]) ]);
-    ( "mulacc",
-      mulaccs,
-      [ ("none", []); ("mulacc", [ Mulacc ]); ("mulacc_shl", [ Mulacc; Shl ]) ]
-    );
     ("division", divisions, [ ("none", []); ("fdiv", [ Fdiv ]) ]);
     ("bitcast", bitcasts, [ ("none", []) ]);
   ]
@@ -829,7 +813,7 @@ let late_expressions dt (lo, hi) =
       ("x * -1", x * int (-1));
     ]
 
-let every_late_op = ops [ Cmplt; Or; Shl; Shr; Neg; Sub; Cmpne; Mulacc; Fdiv ]
+let every_late_op = ops [ Cmplt; Or; Shl; Shr; Neg; Sub; Cmpne; Fdiv ]
 let expression_names = List.map fst (late_expressions Int32 Bigint.(zero, one))
 
 (* An expression of a committed integer type, its variables' range drawn within

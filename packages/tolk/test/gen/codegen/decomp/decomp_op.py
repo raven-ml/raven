@@ -193,12 +193,6 @@ def nests():
     return [o(i(x, k), k) for c in (0.0, 1.0) for k in (UOp.const(c, dtypes.float),) for i in FORMS for o in FORMS]
 
 
-def mulaccs():
-    a, b, c = v("a", -5, 5), v("b", -5, 5), v("c", -5, 5)
-    f, g, h = UOp.param(0, dtypes.float), UOp.param(1, dtypes.float), UOp.param(2, dtypes.float)
-    return [a * b + c, c + a * b, f * g + h, a.alu(Ops.SHL, UOp.const(3, dtypes.int32)) + c, a * 4 + c]
-
-
 def bitcasts():
     x, u, b = v("x", -5, 5, dtypes.int8), v("u", 0, 5, dtypes.uint8), UOp.param(0, dtypes.bool)
     return [x.bitcast(dtypes.bool), u.bitcast(dtypes.bool), b.bitcast(dtypes.int8), b.bitcast(dtypes.uint8),
@@ -222,7 +216,6 @@ LATE = {
     "comparison": (comparisons, {"none": (), "cmplt": (Ops.CMPLT,), "cmpne": (Ops.CMPNE,)}),
     "extremes": (extremes, {"cmplt": (Ops.CMPLT,)}),
     "nests": (nests, {"cmplt": (Ops.CMPLT,)}),
-    "mulacc": (mulaccs, {"none": (), "mulacc": (Ops.MULACC,), "mulacc_shl": (Ops.MULACC, Ops.SHL)}),
     "division": (divisions, {"none": (), "fdiv": (Ops.FDIV,)}),
     "bitcast": (bitcasts, {"none": ()}),
 }
