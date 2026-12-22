@@ -471,7 +471,8 @@ val beside : ('v, 's, 'd) t -> 'd Placement.t
     A library that computes a function by several operations, as
     [Nx_quant.apply_experts] does, names the function's arguments in its
     refusals as nx's own functions do ({!section-refusals}) by running its body
-    under {!composite}. *)
+    under {!composite}. It lends an argument that more than one of them reads
+    ({!Prim.lent}), since the first would end a donated one ({!donate}). *)
 
 (** The type for a composite's argument. *)
 type 'd arg =
@@ -739,9 +740,9 @@ val scalar_like : ('v, 's, 'd) t -> 'v -> ('v, 's, 'd) t
     ranges, {!sliding_window}), and {!bitcast}, which reads their bits as
     another dtype, pass a new handle to their result: over the same memory where
     they make a view, over memory of its own where they copy. A function of
-    several operations, an interpretation that receives the operation
-    ({!Prim.interpret}) and a sampler reading its key ({!Rng}) read a handle as
-    a value over its memory, which is shared from then on.
+    several operations ({!Prim.lent}), an interpretation that receives the
+    operation ({!Prim.interpret}) and a sampler reading its key ({!Rng}) read a
+    handle as a value over its memory, which is shared from then on.
 
     Memory is {e shared} once a value other than a handle has been made over it,
     and it stays shared after that value is unreachable. Such a value is a view,
@@ -7161,6 +7162,24 @@ module Prim : sig
   val donated : ('v, 's, 'd) nx -> bool
   (** [donated x] is [true] iff [x] is a handle {!Nx.donate} made, live or
       not. It allocates nothing. *)
+
+  val lent : by:string -> ('v, 's, 'd) nx -> ('v, 's, 'd) nx
+  (** [lent ~by x] is [x] as the function named [by] reads it in several
+      operations: for a handle ({!donated}), a live value over its memory, which
+      is shared from then on ({!Nx.donate}) and so returns to its device at a
+      collection; any other [x], a traced one included, itself.
+
+      A library's function lends an argument that more than one of its
+      operations reads, once, and computes from the result: the first operation
+      to read the handle itself may take or free the memory the next one reads.
+      It lends in the body of its {!Nx.composite}, or before it and names the
+      lent value there. It leaves an argument that one operation reads to that
+      operation, which may write over the memory or return it as it ends. A
+      function that keeps an argument, as a structure's constructor does, leaves
+      it too: a compiled call finds the donation there by {!donated}.
+
+      Raises [Invalid_argument] naming [by] if [x] has ended ({!dead}). It
+      allocates nothing where the result is [x]. *)
 
   val dead : ('v, 's, 'd) nx -> string option
   (** [dead x] is [Some why] once [x] has ended, and [None] while it lives. A

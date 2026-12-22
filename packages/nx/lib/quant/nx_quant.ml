@@ -491,18 +491,14 @@ let map { f } = function
   | Blocks { format; blocks } -> Blocks { format; blocks = f blocks }
   | Float { values } -> Float { values = f values }
 
-(* [lent ~by t] is [t] as [by] reads it in several operations: a donated value
-   ({!Nx.donate}) as a live one over its memory, which the first operation to
-   read the handle would free. Placed where it lies, it is that value. *)
-let lent ~by t =
-  if Nx.Prim.donated t then Nx.Prim.eval ~by (Place (Nx.placement t, t)) else t
-
-let lent_parts ~by w = map { f = (fun t -> lent ~by t) } w
+(* [w] with its parts lent ({!Nx.Prim.lent}): [by] may read each in several
+   operations. *)
+let lent_parts ~by w = map { f = (fun t -> Nx.Prim.lent ~by t) } w
 
 (* The weight [w] as a composite's argument. *)
 let weight_arg w = Nx.Parts ("w", "Nx_quant.place", parts w)
 
-(* [f w], the body of [by] over the weight [w], its parts {!lent}, named [w] and
+(* [f w], the body of [by] over the weight [w], its parts lent, named [w] and
    placed by {!place}, and over [args]: a refusal inside names the argument its
    operand derives from, as a cut along [k] that splits a block where the
    decoding or the product reads it whole. *)
@@ -882,7 +878,7 @@ let quantized x =
 
 let quantize_q8_0 x =
   let by = "Nx_quant.quantize_q8_0" in
-  let x = lent ~by x in
+  let x = Nx.Prim.lent ~by x in
   Nx.composite ~by [ Arg ("x", x) ] (fun () -> quantized x)
 
 let take ~axis p w =
@@ -903,7 +899,7 @@ let take ~axis p w =
   let by = "Nx_quant.take" in
   (* One operation reads each part of [w], so a donated one is not lent; each
      reads [p]. *)
-  let p = lent ~by p in
+  let p = Nx.Prim.lent ~by p in
   Nx.composite ~by
     [ weight_arg w; Arg ("p", p) ]
     (fun () -> map { f = (fun t -> Nx.take ~axis:a p t) } w)
@@ -1048,7 +1044,7 @@ let experts_by = "Nx_quant.apply_experts"
 
 let apply_experts ?(sum = false) ?init ~ids w x =
   check_experts (shape w) (Nx.shape ids) (Nx.shape x);
-  let ids = lent ~by:experts_by ids in
+  let ids = Nx.Prim.lent ~by:experts_by ids in
   composite ~by:experts_by w
     (with_init init [ Arg ("ids", ids); Arg ("x", x) ])
     (fun w ->
@@ -1401,10 +1397,10 @@ let refused (type v s w r a b d e) ~by (c : (a, b, d, e) Nx.Ptree.Walk.cursor)
 let admit ~by x =
   match Nx.Prim.refusal ~by x with Some m -> invalid_arg m | None -> ()
 
-(* [admitted ~by x] is [x] {!lent}, refused as {!admit} refuses it. *)
+(* [admitted ~by x] is [x] lent, refused as {!admit} refuses it. *)
 let admitted ~by x =
   admit ~by x;
-  lent ~by x
+  Nx.Prim.lent ~by x
 
 (* [w] with its parts {!admitted}: the calls that decode it would refuse them
    under their own names. *)

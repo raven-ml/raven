@@ -667,6 +667,45 @@ let test_dead () =
   equal ~msg:"a traced value after its interpretation returned" dead None
     (Nx.Prim.dead (Option.get !kept))
 
+(* A lent handle is live, and several operations read its elements. Its memory
+   is shared: the handle's consumer and a donation of the lent value compute
+   into fresh memory. Any other live value, cut or traced, is itself. *)
+let test_prim_lent () =
+  let lent x = Nx.Prim.lent ~by:"test" x in
+  let x = fresh [| 1.; 2. |] in
+  equal ~msg:"a live value is itself" bool true (lent x == x);
+  equal ~msg:"and allocates nothing" float_exact 0.
+    (Nx_support.words (fun () -> lent x));
+  let h = Nx.donate x in
+  let l = lent h in
+  equal ~msg:"a lent handle is no handle" bool false (Nx.Prim.donated l);
+  equal ~msg:"nor ended" (option string) None (Nx.Prim.dead l);
+  equal ~msg:"one operation" (array float_exact) [| -1.; -2. |]
+    (elements (Nx.neg l));
+  equal ~msg:"another" (array float_exact) [| 2.; 4. |] (elements (Nx.add l l));
+  ignore (Nx.neg h);
+  ignore (Nx.neg (Nx.donate l));
+  equal ~msg:"after its handles' consumers" (array float_exact) [| 1.; 2. |]
+    (elements (lent h));
+  raises (Invalid_argument (donated_in "test" x)) (fun () -> lent x);
+  let consumed = Nx.donate (fresh [| 1.; 2. |]) in
+  ignore (Nx.neg consumed);
+  raises
+    (Invalid_argument (dead_in "test" consumed "Nx.neg"))
+    (fun () -> lent consumed);
+  let cut = Nx.place (Two.split ~axis:0) (fresh [| 1.; 2. |]) in
+  equal ~msg:"a cut value is itself" bool true (lent cut == cut);
+  let l = lent (Nx.donate (Nx.copy cut)) in
+  equal ~msg:"a cut handle, twice" (array float_exact) [| 0.; 0. |]
+    (elements (Nx.add l (Nx.neg l)));
+  Nx.Prim.interpret ~name:"test.tracer" Values
+    (fun i ~by op ->
+      Nx.Prim.results ~by (fun _ form -> Nx.Prim.traced i form Tag) op)
+    (fun i ->
+      let form = Nx.Prim.form (fresh [| 1.; 2. |]) in
+      let t = Nx.donate (Nx.Prim.traced i form Tag) in
+      equal ~msg:"a traced value is itself" bool true (lent t == t))
+
 (* A call may give back what it read of a handle: an array outside the
    vector, which Ptree.scale and axpy keep, or one Ptree.cast keeps at its
    dtype. Given one handle twice, or beside one a movement passed on, it
@@ -4542,10 +4581,11 @@ let () =
                "a copy holds its operand's bits in memory of its own" copy_case
                law_copy;
            ];
-         group "Prim.donated and Prim.dead"
+         group "Prim.donated, Prim.dead and Prim.lent"
            [
              test "donated tells a handle, live or not" test_is_handle;
              test "dead tells a cut or traced value's end" test_dead;
+             test "several operations read a lent handle" test_prim_lent;
            ];
          group "Consumer"
            [

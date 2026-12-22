@@ -9543,6 +9543,7 @@ module Prim = struct
   let owner = Eval.owner
   let named (i : interpretation) = i.name
   let donated = Donate.is_handle
+  let lent = Donate.read
   let dead = Prim.dead
   let refusal = Eval.refusal
   let eval = Eval.eval
