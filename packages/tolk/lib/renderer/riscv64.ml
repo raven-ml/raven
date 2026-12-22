@@ -1162,7 +1162,7 @@ module Make () : S = struct
         (ordered base (List.tl (Ops.src at)), disp)
     | Op.Index | Op.Shrink ->
         let scale = Dtype.itemsize (dtype at) in
-        let index, c, deps = terms (nth at 1) in
+        let index, c, deps = terms at in
         let base = ordered (pointer cpu (nth at 0)) deps in
         ( Option.fold index ~none:base ~some:(scaled cpu base scale),
           Int64.(mul c (of_int scale)) )

@@ -63,18 +63,31 @@ let fits_signed w x =
 let in_memory u =
   match addrspace u with Some (Global | Local | Private) -> true | _ -> false
 
-let rec terms i =
-  match (op i, src i) with
-  | Op.After, x :: deps ->
-      let i, c, deps' = terms x in
-      (i, c, deps @ deps')
-  | _ when is_literal i -> (None, integer i, [])
-  | Op.Add, [ x; c ] when is_literal c && signed (dtype i) ->
-      (Some x, integer c, [])
-  | _ -> (Some i, 0L, [])
+(* An index is summed in its type, where the sum may wrap, and reaches one of
+   the [n] elements of its storage. A machine adds [c] at 64 bits, where it does
+   not wrap. A signed sum of [w] bits that wraps is negative where [c] is not,
+   and reaches nothing. Where [c] is negative it is [2^(w-1) + c] at least, past
+   the storage unless [c] is below [n - 2^(w-1)]. *)
+let terms at =
+  let n = Int64.of_int (Shape.max_numel (nth at 0)) in
+  let is_exact dt c =
+    let least = Int64.(sub n (shift_left 1L (bits dt - 1))) in
+    signed dt && Int64.(compare c 0L >= 0 || compare c least >= 0)
+  in
+  let rec split i =
+    match (op i, src i) with
+    | Op.After, x :: deps ->
+        let i, c, deps' = split x in
+        (i, c, deps @ deps')
+    | _ when is_literal i -> (None, integer i, [])
+    | Op.Add, [ x; c ] when is_literal c && is_exact (dtype i) (integer c) ->
+        (Some x, integer c, [])
+    | _ -> (Some i, 0L, [])
+  in
+  split (nth at 1)
 
-(* Whether the index [i] is never negative, where its sums and products do not
-   wrap, as no index's do. *)
+(* Whether the index [i] is never negative where its sums and products do not
+   wrap. *)
 let rec is_natural i =
   Dtype.Value.(of_int 0 <= vmin i)
   ||
@@ -297,7 +310,7 @@ let rec address ~pointer at =
       { m with base = ordered m.base (List.tl (src at)) }
   | Op.Index | Op.Shrink ->
       let scale = Dtype.itemsize (dtype at) in
-      let index, c, deps = terms (nth at 1) in
+      let index, c, deps = terms at in
       let base = ordered (pointer (nth at 0)) deps in
       { base; index; scale; disp = Int64.(mul c (of_int scale)) }
   | _ -> { base = at; index = None; scale = 1; disp = 0L }

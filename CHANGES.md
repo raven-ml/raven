@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
+  kernel reads the right element at a signed index `x + c`, `c` a constant,
+  where only adding `c` wraps. It could read far outside the buffer.
 - With `GPU_RENDERERS=NVIDIA`, a kernel compiles where it adds a constant to an
   index of its shared memory or its frame, and the constant's bytes need more
   than 32 bits. It was refused.

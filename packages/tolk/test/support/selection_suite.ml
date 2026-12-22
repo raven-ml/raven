@@ -312,11 +312,12 @@ let writes_a_run_over_itself m dt =
 
 (* Indices *)
 
-(* The element of a buffer in [memory] at each of [places], whose index is a sum
-   that may wrap in its type [of_]. *)
+(* The element of a buffer in [memory] at each of [places], whose index is what
+   a buffer holds plus [plus], a sum that may wrap in its type [of_]. *)
 type gather = {
   memory : Dtype.addr_space;
   of_ : Dtype.t;
+  plus : Dtype.value;
   dt : Dtype.t;
   values : Dtype.value array;
   places : int array;
@@ -328,19 +329,27 @@ let gather =
   let* of_ = of_list ~pp:Dtype.pp Dtype.ints in
   let* dt = of_list ~pp:Dtype.pp every in
   let* n = int_range 1 9 in
+  let* plus =
+    frequency
+      [
+        (2, of_list (edges of_));
+        (1, constant (Dtype.min of_));
+        (1, Dtypes.value_of of_);
+      ]
+  in
   let+ values = array ~size:(constant n) (Dtypes.value_of dt)
   and+ places = array ~size:(int_range 1 9) (int_range 0 (n - 1)) in
-  { memory; of_; dt; values; places }
+  { memory; of_; plus; dt; values; places }
 
 let pp_gather ppf g =
-  Format.fprintf ppf "%a, %d elements of %s at %a of %a" Dtype.pp g.dt
+  Format.fprintf ppf "%a, %d elements of %s at %a of %a, %a added" Dtype.pp g.dt
     (Array.length g.values)
     (match g.memory with
     | Global -> "global memory"
     | Local -> "shared memory"
     | _ -> "the frame")
     (Testable.pp (array int))
-    g.places Dtype.pp g.of_
+    g.places Dtype.pp g.of_ (Testable.pp Dtypes.value) g.plus
 
 let gathers_at_indices m g =
   let n = Array.length g.values and trips = Array.length g.places in
@@ -355,16 +364,19 @@ let gathers_at_indices m g =
   in
   let i = range trips in
   let past = Ops.load (at (buffer 2 trips g.of_) i) [] in
-  let eight = Ops.const ~dtype:g.of_ (of_int g.of_ 8 :> Dtype.const) in
-  let place = Ops.add past eight in
+  let place = Ops.add past (Ops.const ~dtype:g.of_ (g.plus :> Dtype.const)) in
   let x = Ops.load (at from place) [] in
   let store = Ops.end_ (Ops.store (at (buffer 0 trips g.dt) i) x) [ i ] in
-  let before k = Dtype.truncate g.of_ (of_int g.of_ (k - 8)) in
+  let before k = Dtype.Value.(of_int k + -g.plus) in
+  let wrapped k = Dtype.truncate g.of_ (before k) in
   let out =
     m.run
       (compile m (sink "gather" [ store ]))
-      [ (1, g.values); (2, Array.map before g.places) ]
+      [ (1, g.values); (2, Array.map wrapped g.places) ]
   in
+  let past_most k = Dtype.Value.(Dtype.max g.of_ < before k) in
+  cover "a signed index wraps"
+    (Dtype.mem g.of_ Dtype.sints && Array.exists past_most g.places);
   cover "narrow, in shared memory" (g.memory = Local && Dtype.itemsize g.of_ < 4);
   cover "narrow, in the frame" (g.memory = Reg && Dtype.itemsize g.of_ < 4);
   equal_stored (Array.map (Array.get g.values) g.places) (List.assoc 0 out)

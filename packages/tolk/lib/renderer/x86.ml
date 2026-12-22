@@ -1221,7 +1221,7 @@ module Make () : S = struct
         { m with base = ordered m.base (List.tl (Ops.src at)) }
     | Op.Index | Op.Shrink ->
         let scale = Dtype.itemsize (dtype at) in
-        let i, c, deps = terms (nth at 1) in
+        let i, c, deps = terms at in
         let disp = Int64.(mul c (of_int scale)) in
         let base = ordered (pointer (nth at 0)) deps in
         let index i = general (Upper_cleared.extended_index i) in

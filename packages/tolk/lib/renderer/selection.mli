@@ -67,8 +67,10 @@ val in_memory : Ops.t -> bool
 (** [in_memory u] is [true] iff [u] is memory or an address there. *)
 
 val terms : Ops.t -> Ops.t option * int64 * Ops.t list
-(** [terms i] is [(x, c, deps)] where the index [i] is [x + c], an [x] of [None]
-    being zero, read after [deps]. *)
+(** [terms at] is [(x, c, deps)] where the index of [at], an {!Op.Index} or an
+    {!Op.Shrink}, is [x + c], an [x] of [None] being zero, read after [deps].
+    Where the index is in the storage of [at], [c] added to the value of [x] at
+    64 bits gives it too. *)
 
 val wide : Ops.t -> Ops.t
 (** [wide x] is the integer [x] in 32 bits at least, those above its own as its
