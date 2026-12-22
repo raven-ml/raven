@@ -485,29 +485,90 @@ let law_lexsort (Rows_case (dt, s, vs)) =
     (List.map Int64.to_int (Array.to_list (Nx.to_array (Nx.lexsort x))))
 
 type search_case =
-  | Search_case :
-      ('v, 's) D.t * int array * 'v array * int array * 'v array * bool
+  | Search_case : {
+      dt : ('v, 's) D.t;
+      s : int array;
+      vs : 'v array;
+      t : int array;
+      ws : 'v array;
+      sorted : bool;
+      table : lanes_view;
+      sought : lanes_view;
+    }
       -> search_case
+
+(* Keys of a dtype, half from a small pool that holds NaN where the dtype is a
+   float's. *)
+let keys (type v s) (dt : (v, s) D.t) n : v array Gen.t =
+  let open Gen in
+  let* pool = list ~size:(int_range 1 4) (value dt) in
+  let pool : v list =
+    match D.kind dt with D.Float -> nan :: pool | _ -> pool
+  in
+  array ~size:(constant n) (frequency [ (1, value dt); (1, of_list pool) ])
+
+(* What a sought key is made of: values of its own, a key of the table, or one
+   but for a column. *)
+type sought = Own | Key of int | Changed of int * int
 
 let search_case =
   let open Gen in
+  let float = List.filter (fun (D.Any dt) -> D.is D.Float dt) keyed in
   with_pp
-    (fun ppf (Search_case (dt, s, _, t, _, sorted)) ->
-      Format.fprintf ppf "%s %a in %a%s" (D.name dt) pp_ints t pp_ints s
+    (fun ppf (Search_case { dt; s; t; sorted; table; sought; _ }) ->
+      Format.fprintf ppf "%s %a %s in %a %s%s" (D.name dt) pp_ints t
+        (lanes_view_name sought) pp_ints s (lanes_view_name table)
         (if sorted then "" else " unsorted"))
-    (let* (D.Any dt) = of_list keyed in
-     let* m = int_range 0 9 in
-     let* rowsy = bool in
-     let* w = int_range 0 3 in
-     let* q = int_range 0 6 in
+    (let* (D.Any dt) = frequency [ (1, of_list keyed); (1, of_list float) ] in
+     let* m = int_range 0 40 in
+     let* rowsy = frequency [ (2, constant true); (1, constant false) ] in
+     let* w = if rowsy then of_list [ 0; 1; 2; 2; 3; 3 ] else constant 1 in
+     let* q = int_range 0 8 in
      let s = if rowsy then [| m; w |] else [| m |] in
      let t = if rowsy then [| q; w |] else [| 2; q |] in
-     let* vs = values dt (Array.fold_left ( * ) 1 s) in
-     let* ws = values dt (Array.fold_left ( * ) 1 t) in
+     let n = if rowsy then q else 2 * q in
+     let* vs = keys dt (m * w) in
+     let* own = keys dt (n * w) in
+     let sought =
+       if m = 0 || w = 0 then constant Own
+       else
+         let key = int_range 0 (m - 1) and column = int_range 0 (w - 1) in
+         frequency
+           [
+             (1, constant Own);
+             (1, map (fun i -> Key i) key);
+             (2, map (fun (i, j) -> Changed (i, j)) (pair key column));
+           ]
+     in
+     let* sought = array ~size:(constant n) sought in
+     let ws =
+       Array.mapi
+         (fun p own ->
+           let j = p mod w in
+           match sought.(p / w) with
+           | Key i -> vs.((i * w) + j)
+           | Changed (i, column) when column <> j -> vs.((i * w) + j)
+           | Changed _ | Own -> own)
+         own
+     in
+     let* table = of_list [ Plain; Flipped; Strided; Offset ] in
+     let* sought = of_list lanes_views in
      let+ sorted = frequency [ (4, constant true); (1, constant false) ] in
-     Search_case (dt, s, vs, t, ws, sorted))
+     Search_case { dt; s; vs; t; ws; sorted; table; sought })
 
-let law_search (Search_case (dt, s, vs, t, ws, sorted)) =
+(* Whether [a] and [b] hold NaN in one column and differ first, in the order [c],
+   in a later one. *)
+let nan_then_differs dt c a b =
+  let is_nan (type v s) (dt : (v, s) D.t) (x : v) =
+    match D.kind dt with D.Float -> Float.is_nan x | _ -> false
+  in
+  let rec go seen j =
+    j < Array.length a
+    && if c a.(j) b.(j) <> 0 then seen else go (seen || is_nan dt a.(j)) (j + 1)
+  in
+  go false 0
+
+let law_search (Search_case { dt; s; vs; t; ws; sorted; table; sought }) =
   let c = numeric dt in
   let _, xs = made dt s vs in
   let rs = rows s xs in
@@ -516,12 +577,25 @@ let law_search (Search_case (dt, s, vs, t, ws, sorted)) =
       Array.of_list (List.map (fun i -> rs.(i)) (stable (lex c) rs))
     else rs
   in
-  let s_ = Nx.create dt s (Array.concat (Array.to_list rs)) in
-  let v, wv = made dt t ws in
+  let s_ = laid dt s (Array.concat (Array.to_list rs)) table in
+  let v = laid dt t ws sought in
+  let wv = Nx.to_array v in
   let keys =
     if Array.length s = 2 then rows t wv else Array.map (fun x -> [| x |]) wv
   in
   let m = Array.length rs in
+  let some f = Array.exists (fun k -> Array.exists (f k) rs) keys in
+  let searched = m > 0 && Array.length wv > 0 in
+  List.iter
+    (fun w ->
+      cover ("keys sought " ^ lanes_view_name w) (searched && sought = w);
+      if w <> Repeated then
+        cover ("a table " ^ lanes_view_name w) (searched && table = w))
+    lanes_views;
+  cover "more than 9 keys" (m > 9 && Array.length keys > 0);
+  cover "a sought key among the keys" (some (fun k r -> lex c k r = 0));
+  cover "a sorted key NaN where the sought one is, and past it another"
+    (sorted && some (nan_then_differs dt c));
   List.iter
     (fun (side, before) ->
       let got = Nx.to_array (Nx.searchsorted ~side s_ v) in
@@ -1944,7 +2018,8 @@ let () =
              test
                "lexsort of no column leaves every row; raises on 3-d or complex"
                test_lexsort_rows;
-             prop "searchsorted counts the keys before, or before or equal"
+             prop ~count:200
+               "searchsorted counts the keys before, or before or equal"
                search_case law_search;
              test "the doc's knots" test_search_rows;
              test "raises on 0-d or complex keys, rows of another width"

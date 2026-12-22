@@ -5506,9 +5506,8 @@ let float_of_width (type s) (dt : (float, s) D.t) w =
 
 (* The node of [x]'s key in the unsigned [kd] of [w] bits: an integer's value
    with the sign bit flipped, a float's bits flipped where negative and only its
-   sign bit elsewhere, every NaN all ones. With [merge], [-0.]'s key is [+0.]'s,
-   as [less] compares numbers. *)
-let key_node (type v s k r) ~merge (dt : (v, s) D.t) (kd : (k, r) D.t) w
+   sign bit elsewhere, every NaN all ones. *)
+let key_node (type v s k r) (dt : (v, s) D.t) (kd : (k, r) D.t) w
     (x : (v, s) E.t) : (k, r) E.t =
   let (Signed (s, int)) = signed_of_width w in
   let sign_bit = Int64.shift_left (-1L) (w - 1) in
@@ -5519,7 +5518,6 @@ let key_node (type v s k r) ~merge (dt : (v, s) D.t) (kd : (k, r) D.t) w
   | D.Float ->
       let (D.Any_float f) = float_of_width dt w in
       let v = at f x in
-      let v = if merge then E.(v + const f 0.) else v in
       let i = E.bitcast s v in
       let flip = E.(where (i < int 0L) (int (-1L)) (int sign_bit)) in
       E.bitcast kd E.(where (v <> v) (int (-1L)) (i lxor flip))
@@ -5545,7 +5543,7 @@ let order_key (type k r v s d) (kd : (k, r) D.t) (x : (v, s, d) t) : (k, r, d) t
   no_complex ~by x;
   if D.bits dt > w then
     invalid_argf "%s: %s keys are narrower than %s" by (D.name kd) (D.name dt);
-  elementwise ~by kd [ Any x ] (key_node ~merge:false dt kd w (operand 0 x))
+  elementwise ~by kd [ Any x ] (key_node dt kd w (operand 0 x))
 
 (* The keys of a dtype: the unsigned integer of the least of 8, 16, 32 and 64
    bits that holds its elements, and its width. A float's key so needs no float
@@ -5559,17 +5557,12 @@ let key_of dt =
   | b when b <= 32 -> Key (D.Uint32, 32)
   | _ -> Key (D.Uint64, 64)
 
-(* [x]'s order keys in [kd] of [w] bits, [-0.]'s merged into [+0.]'s where
-   [merge]. *)
-let keys ~by ~merge kd w x =
-  elementwise ~by kd [ Any x ] (key_node ~merge (dtype x) kd w (operand 0 x))
-
 (* [x]'s keys widened to uint64, which keeps their order and equalities among
    keys of one dtype. *)
-let keys64 ~by ~merge x =
+let keys64 ~by x =
   let (Key (kd, w)) = key_of (dtype x) in
   elementwise ~by D.Uint64 [ Any x ]
-    (E.cast D.Uint64 (key_node ~merge (dtype x) kd w (operand 0 x)))
+    (E.cast D.Uint64 (key_node (dtype x) kd w (operand 0 x)))
 
 (* Refuses what is not 1-d or 2-d keys. *)
 let keyed ~by x =
@@ -5609,76 +5602,80 @@ let lexsort keys =
   keyed ~by keys;
   rows_order ~by keys
 
-(* Bits of [m]: the rounds of a search among [m] keys, [ceil (log2 (m + 1))]. *)
-let rounds m =
-  let rec go r = if m lsr r = 0 then r else go (r + 1) in
-  go 0
+(* Whether [a] is at most [b]: numbers compare as numbers, every NaN is equal to
+   the others and past every number. *)
+let at_most a b =
+  let number = E.(a <= b) in
+  if D.is D.Float (E.dtype b) then E.(number || b <> b) else number
 
-(* How a probe [k] compares with a sought key [x], as uint8: 0 below, 1 equal, 2
-   above. *)
-let code k x =
-  let c v = E.const D.Uint8 v in
-  E.(where (k < x) (c 0) (where (k = x) (c 1) (c 2)))
+(* [on] where the key [k] comes before the sought key [x] ([`Left]), or before
+   or equal to it ([`Right]), and [back] elsewhere. *)
+let comes side k x on back =
+  match side with
+  | `Left -> E.where (at_most x k) back on
+  | `Right -> E.where (at_most k x) on back
 
-(* The loads and the [code] of the keys [k] gathered at the probes against
-   the sought keys [kv], for {!lifted}: its inputs from 1. *)
-let against k kv =
-  ([ Value.Any k; Value.Any kv ], code (operand 1 k) (operand 2 kv))
+(* The sought keys [v] in C order, copied where they are not, since each round
+   reads them all. Compiled, a copy is its operand. *)
+let sought ~by v =
+  let v = Donate.read ~by v in
+  let l = (Prim.form v).layout in
+  if Nx_array.Layout.is_contiguous l then v else copy_by ~by v
 
-(* The number of [m] keys before each sought key ([`Left]), or before or equal
-   to it ([`Right]), by binary lifting: the count [p] takes each step
-   [2^(r-1)], …, [1] whose last key, at [p + step - 1], still comes before. The
-   state is that probe's position [q], of shape [lead]; [compared q] is the
-   loads and the [code] over them, its inputs from 1, of each probe's key
-   against its sought key: one map a round takes the step from it. A probe at
-   or past [m] does not advance. The counts lie at [at]. *)
-let lifted ~by ~at ~m ~lead side compared =
-  let before = match side with `Left -> 0 | `Right -> 1 in
-  let r = rounds m in
-  let step i = 1 lsl (r - 1 - i) in
-  let rec round i q =
-    let loads, c = compared q in
-    let last = i = r - 1 in
-    let q =
-      let e = operand 0 q in
-      let up = E.(e < i64 m && c <= const D.Uint8 before) in
-      let back = i64 (step i - 1) in
-      let p = E.(where up (e + i64 1) (e - back)) in
-      elementwise ~by D.Int64 (Any q :: loads)
-        (if last then p else E.add p (i64 (step (i + 1) - 1)))
-    in
-    if last then q else round (i + 1) q
+(* How many of [m] keys come before each sought key, by halving: the count is
+   [p], of shape [lead], or one of the [c - 1] after it. It is past the first
+   [half c] of these [c] where the last key they count, at [q = p + half c - 1],
+   comes, and a round keeps the others or those. The state is [q], which is the
+   count once [c] is 1, so a round is one map. As [p] only grows, by [m] in all
+   at most, a compiler can tell that every [q] read is a key's. [compared q] is
+   the loads, inputs from 1, and the choice over them of a value where the key
+   at [q] comes or another where it doesn't. The counts lie beside [v]. *)
+let halved ~by ~beside:v ~m ~lead compared =
+  let half c = Int.max 1 (c / 2) in
+  let rec round c q =
+    if c = 1 then q
+    else
+      let left = c - half c in
+      let plus n = E.(operand 0 q + i64 n) in
+      let loads, choose = compared q in
+      round left
+        (elementwise ~by D.Int64 (Any q :: loads)
+           (choose (plus (half left)) (plus (half left - half c))))
   in
-  if r = 0 then fill ~by at D.Int64 lead 0L
-  else round 0 (fill ~by at D.Int64 lead (Int64.of_int (step 0 - 1)))
+  let first = Int64.of_int (half (m + 1) - 1) in
+  round (m + 1) (fill_beside ~by v D.Int64 lead first)
 
-(* [lifted] among the keys of [s], elements of a 1-d [s] or rows of a 2-d
-   one, for each key of [v]. Rows compare as their first column that
-   differs. *)
+(* [halved] among the keys of [s], elements of a 1-d [s] or rows of a 2-d
+   one, for each key of [v]. Rows compare as their first column that differs:
+   a column's code is 2 where its key comes before, 1 where it is equal and 0
+   where it comes after. *)
 let search ~by side s v =
-  let (Key (kd, w)) = key_of (dtype s) in
-  let ks = keys ~by ~merge:true kd w s and kv = keys ~by ~merge:true kd w v in
   let rows = ndim s = 2 in
   let lead = if rows then [| Prim.dim v 0 |] else shape v in
-  (* The counts lie where [v] lies, whole on each of its devices. *)
-  let at = beside v in
-  let coded c = ([ Value.Any c ], operand 1 c) in
+  let code = E.const D.Uint8 in
   let compared q =
-    let k = take_axis ~by 0 q ks in
-    if not rows then against k kv
-    else if Prim.dim s 1 = 0 then coded (fill ~by at D.Uint8 lead 1)
+    let k = take_axis ~by 0 q s in
+    if not rows then
+      ([ Value.Any k; Any v ], comes side (operand 1 k) (operand 2 v))
     else
       let c =
-        elementwise ~by D.Uint8 [ Any k; Any kv ]
-          (code (operand 0 k) (operand 1 kv))
+        if Prim.dim s 1 = 0 then fill_beside ~by v D.Uint8 lead 1
+        else
+          let c =
+            let comes side = comes side (operand 0 k) (operand 1 v) in
+            elementwise ~by D.Uint8 [ Any k; Any v ]
+              (comes `Left (code 2) (comes `Right (code 1) (code 0)))
+          in
+          let differs =
+            elementwise ~by D.Bool [ Any c ] E.(operand 0 c <> code 1)
+          in
+          let j = arg ~by Max ~axis:1 ~keepdims:true differs in
+          squeeze_by ~by ~axes:[ 1 ] (take_along ~by 1 j c)
       in
-      let differs =
-        elementwise ~by D.Bool [ Any c ] E.(operand 0 c <> const D.Uint8 1)
-      in
-      let j = arg ~by Max ~axis:1 ~keepdims:true differs in
-      coded (squeeze_by ~by ~axes:[ 1 ] (take_along ~by 1 j c))
+      let past = match side with `Left -> 1 | `Right -> 0 in
+      ([ Any c ], E.where E.(operand 1 c > code past))
   in
-  lifted ~by ~at ~m:(Prim.dim s 0) ~lead side compared
+  halved ~by ~beside:v ~m:(Prim.dim s 0) ~lead compared
 
 let searchsorted ~side s v =
   let by = "Nx.searchsorted" in
@@ -5686,9 +5683,9 @@ let searchsorted ~side s v =
   if ndim s = 2 && (ndim v <> 2 || Prim.dim v 1 <> Prim.dim s 1) then
     invalid_argf "%s: rows %a sought among rows %a" by pp_value v pp_value s;
   Eval.composite ~by [ Arg ("s", s); Arg ("v", v) ] @@ fun () ->
-  search ~by side s v
+  search ~by side (Donate.read ~by s) (sought ~by v)
 
-(* [lifted] with each probe gathered from its own lane. *)
+(* [halved] with each probe gathered from its own lane. *)
 let searchsorted_along_axis ~axis:a ~side s v =
   let by = "Nx.searchsorted_along_axis" in
   let a = axis ~by s a in
@@ -5699,11 +5696,13 @@ let searchsorted_along_axis ~axis:a ~side s v =
   let off x = Array.mapi (fun i d -> if i = a then 1 else d) (shape x) in
   let b = Prim.broadcast_shape ~by (off s) (off v) in
   let lead = Array.mapi (fun i d -> if i = a then Prim.dim v a else d) b in
-  let (Key (kd, w)) = key_of (dtype s) in
   Eval.composite ~by [ Arg ("s", s); Arg ("v", v) ] @@ fun () ->
-  let ks = keys ~by ~merge:true kd w s and kv = keys ~by ~merge:true kd w v in
-  let compared q = against (take_along ~by a q ks) kv in
-  lifted ~by ~at:(beside v) ~m:(Prim.dim s a) ~lead side compared
+  let s = Donate.read ~by s and v = sought ~by v in
+  let compared q =
+    let k = take_along ~by a q s in
+    ([ Value.Any k; Any v ], comes side (operand 1 k) (operand 2 v))
+  in
+  halved ~by ~beside:v ~m:(Prim.dim s a) ~lead compared
 
 (* Counted lengths *)
 
@@ -5740,7 +5739,7 @@ let words (type v s d) ~by (keys : (v, s, d) t) : (int64, D.int64_elt, d) t =
   match dtype keys with
   | D.Int64 -> rows keys
   | D.Uint64 -> bitcast D.Int64 (rows keys)
-  | _ -> bitcast D.Int64 (rows (keys64 ~by ~merge:false keys))
+  | _ -> bitcast D.Int64 (rows (keys64 ~by keys))
 
 let unique ?size keys =
   let by = "Nx.unique" in
@@ -6810,7 +6809,8 @@ let ranges (type v s d) ~by f ~l ~r (x : (v, s, d) t array)
   if n < 2 then res
   else
     (* The highest level: the top bit of [n - 1]. *)
-    let top = rounds (n - 1) - 1 in
+    let rec top_bit k n = if n = 1 then k else top_bit (k + 1) (n / 2) in
+    let top = top_bit 0 (n - 1) in
     let chunk = 1 lsl top in
     let padded = (n + chunk - 1) / chunk * chunk in
     let full = Array.append [| padded |] rows in

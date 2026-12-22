@@ -1447,6 +1447,13 @@ let groups1m () =
 let runs1m () =
   on_host (Nx.init D.Int64 [| n1m |] (fun i -> Int64.of_int (i.(0) / 4 * 64)))
 
+(* [n] rows of a group below 1000 and a word of 31 bits, as talon's joins by a
+   band seek them: in the order of the rows where [sorted]. *)
+let joined ~sorted seed n =
+  let word seed high = Nx.cast D.Uint64 (ints seed high [| n |]) in
+  let rows = Nx.stack ~axis:1 [ word seed 1000; word (seed + 1) 0x7fffffff ] in
+  on_host (if sorted then Nx.take ~axis:0 (Nx.lexsort rows) rows else rows)
+
 let quartiles = [| 0.25; 0.5; 0.75 |]
 
 (* 1M counts of 0 to 3 drawn once from a fixed key, as a join's matches of
@@ -1481,10 +1488,22 @@ let order_rows =
       Thumper.bench_with_setup "searchsorted-f32-1M-in-64K"
         ~setup:(fun () -> (sorted_64k (), u1m ()))
         (fun (table, x) -> Nx.searchsorted ~side:`Left table x);
+      (* The second of four columns. *)
+      Thumper.bench_with_setup "searchsorted-f64-512K-of-a-column-in-64K"
+        ~setup:(fun () ->
+          let draws = Nx.Rng.uniform ~key:(Nx.Rng.key 24) D.Float64 in
+          ( on_host (Nx.cast D.Float64 (sorted_64k ())),
+            Nx.slice [ Nx.A; Nx.I 1 ] (on_host (draws [| 1 lsl 19; 4 |])) ))
+        (fun (table, x) -> Nx.searchsorted ~side:`Left table x);
       Thumper.bench_with_setup "searchsorted-along-f32-64x4K-in-64x1K"
         ~setup:(fun () -> (lanes_64x4k (), lanes_64x1k ()))
         (fun (lanes, x) ->
           Nx.searchsorted_along_axis ~axis:1 ~side:`Left lanes x);
+      Thumper.bench_with_setup "searchsorted-rows-u64-200Kx2-in-64K"
+        ~setup:(fun () ->
+          ( joined ~sorted:true 20 (1 lsl 16),
+            joined ~sorted:false 22 200_000 ))
+        (fun (table, x) -> Nx.searchsorted ~side:`Left table x);
       Thumper.bench_with_setup "unique-i32-1M-1000" ~setup:groups1m Nx.unique;
       Thumper.bench_with_setup "unique-i64-1M-wide"
         ~setup:(fun () -> on_host (Nx.bitcast D.Int64 (u1m64 ())))
