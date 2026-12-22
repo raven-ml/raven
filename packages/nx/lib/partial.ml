@@ -29,8 +29,8 @@ let binary : Nx_kernel.monoid -> P.binary = function
 
 (* The window of operand [i], of [shape], that a device reads by [rule]: the
    window its window [w] of the results reads ({!Route.window}), but [tile f]
-   along an axis of the folded factor [f]. An axis of blocks of [f] is
-   whole: its reader takes the blocks a tile spans. *)
+   along an axis of the combined factor [f]. An axis of blocks of [f] is whole:
+   its reader takes the blocks a tile spans. *)
 let reads rule i shape (w : M.range array) tile =
   match (rule : Route.rule) with
   | Elementwise -> w
@@ -76,9 +76,8 @@ let pieces rs lo hi =
   in
   if lo >= hi then [ { M.start = 0; count = 0; step = 1 } ] else from lo
 
-(* The pieces of [tile], its ranges of the folded factors, each factor's
-   range cut by {!pieces} at [runs], its scale blocks' lengths, in C
-   order. *)
+(* The pieces of [tile], its ranges of the combined factors, each factor's range
+   cut by {!pieces} at [runs], its scale blocks' lengths, in C order. *)
 let tile_pieces runs (tile : M.range array) =
   let rec from p =
     if p = Array.length tile then [ [] ]
@@ -359,11 +358,11 @@ let shift (type d) eng ~by f s n (pos : d Value.any) : d Value.any =
       let (Value.Any y) = List.hd (map eng ~by ~origin here [ lead ] [ e ]) in
       Value.Any (squeezed eng ~by [ 0 ] y)
 
-(* [pos], positions in C order of the folded indices of a device's tile [w],
-   along the folded [axes] of a reduction's loop at [origin], as positions in C
-   order of the folded extents [whole], over [pos]'s memory: [pos] is fresh, on
-   one device, of the loop's shape but [axes]. The tile's starts are the loop's
-   coordinates along [axes], over a loop of one element along each. *)
+(* [pos], positions in C order of the combined indices of a device's tile [w],
+   along the combined [axes] of a reduction's loop at [origin], as positions in
+   C order of the combined extents [whole], over [pos]'s memory: [pos] is fresh,
+   on one device, of the loop's shape but [axes]. The tile's starts are the
+   loop's coordinates along [axes], over a loop of one element along each. *)
 let renumber eng ~by ~(origin : Prim.origin) axes (w : M.range array) whole pos
     =
   if Array.for_all2 (fun (r : M.range) n -> r.start = 0 && r.count = n) w whole
@@ -407,8 +406,8 @@ let renumber eng ~by ~(origin : Prim.origin) axes (w : M.range array) whole pos
    whose slots hold at most [piece_bytes], a buffer of fixed size whatever the
    result's (Rajbhandari et al., ZeRO, SC 2020, §6.2). For each piece in turn it
    takes the slots one at a time, in C order of their indices, and combines each
-   with what the slots before it gave, by one map of the fold's monoid
-   ([running]). Every device folds a window's slots in one order, so each
+   with what the slots before it gave, by one map of the operation's monoid
+   ([running]). Every device combines a window's slots in one order, so each
    result's bits depend on the slots and the architecture of the devices that
    compute it alone, whatever the pieces. A [Logsumexp], which has no monoid,
    takes a piece's slots at once, and one [Reduce] over the leading axes gives
@@ -439,14 +438,14 @@ let renumber eng ~by ~(origin : Prim.origin) axes (w : M.range array) whole pos
 
 (* Where a reduction's or a contraction's partials close: [result], the route's;
    [stacked], the placement of the partials stacked along a new leading axis per
-   cut folded axis, of [held] elements, each cut over the mesh axes that cut its
-   folded axis, the others cut as [result] cuts them; and [parts], where each
-   device computes its part of the results: [result] with the mesh axes that cut
-   the leading axes moved to an axis the result keeps whole, where it has one of
-   at least a group's devices. [held] is, for each cut folded axis in order, the
-   number of its tiles that hold terms, which come first. The route computes by
-   partials only where an operand that holds elements is read cut along a folded
-   axis, so some tile holds terms. *)
+   cut combined axis, of [held] elements, each cut over the mesh axes that cut
+   its combined axis, the others cut as [result] cuts them; and [parts], where
+   each device computes its part of the results: [result] with the mesh axes
+   that cut the leading axes moved to an axis the result keeps whole, where it
+   has one of at least a group's devices. [held] is, for each cut combined axis
+   in order, the number of its tiles that hold terms, which come first. The
+   route computes by partials only where an operand that holds elements is read
+   cut along a combined axis, so some tile holds terms. *)
 type closing = {
   result : unit Devices.placement;
   stacked : unit Devices.placement;
@@ -454,8 +453,8 @@ type closing = {
   held : int list;
 }
 
-(* The closing of a fold over the folded [axes] of [operand], in any order,
-   each of [extent a] elements, into results of [shape] at [route]'s
+(* The closing of the partials along the combined [axes] of [operand], in any
+   order, each of [extent a] elements, into results of [shape] at [route]'s
    result. *)
 let closing ~by (route : Route.t) ~operand ~axes ~extent shape =
   let r = route.result and like = route.operands.(operand) in
@@ -472,7 +471,8 @@ let closing ~by (route : Route.t) ~operand ~axes ~extent shape =
     match Devices.union p q with
     | Some p -> p
     | None ->
-        invalid_argf "%s: Partial.closing: the fold is cut as its results" by
+        invalid_argf
+          "%s: Partial.closing: a combined axis is cut as the results are" by
   in
   let stacked =
     join
@@ -483,7 +483,7 @@ let closing ~by (route : Route.t) ~operand ~axes ~extent shape =
   let parts =
     match List.find_opt whole (List.init (Array.length shape) Fun.id) with
     | Some axis ->
-        (* The fold's tiles, as terms, then as the tiles of [axis]. *)
+        (* The operand's tiles, as terms, then as the tiles of [axis]. *)
         let terms =
           List.fold_left (fun p axis -> Devices.sum p ~axis) like cut
         in
@@ -757,14 +757,14 @@ let reduced (type v s w q a b d) eng ~by c shape ?(then_ = Fun.id)
    whatever the tiles' order.
 
    [Moments], to first order in [u] and for [n] exact in the carrier: a tile's
-   sum of [m] terms is within [β(m) u] of its magnitudes, and the closing's fold
-   of [t] slots adds [t - 1] roundings. Let [K = β(m) + t - 1] for the tile of
-   most terms, [M] the mean of the terms' magnitudes and [V] their variance. The
-   mean is within [A = K u M + u|μ|] of the exact [μ] and the variance within
-   [(K + 5) u V + 2 (K + 1) u A √V + (3K + 7) u A²]. For any [c], [Σ (x - c)² -
-   (Σ (x - c))² / n] is [n V], so [c]'s error reaches the variance only through
-   the roundings: [Σ d²] within a relative [(K + 3) u], and [Σ d] within [(K +
-   1) u Σ|d|], where [Σ|d| <= n (√V + A)] by Cauchy-Schwarz.
+   sum of [m] terms is within [β(m) u] of its magnitudes, and the closing of [t]
+   slots adds [t - 1] roundings. Let [K = β(m) + t - 1] for the tile of most
+   terms, [M] the mean of the terms' magnitudes and [V] their variance. The mean
+   is within [A = K u M + u|μ|] of the exact [μ] and the variance within [(K +
+   5) u V + 2 (K + 1) u A √V + (3K + 7) u A²]. For any [c], [Σ (x - c)² - (Σ (x
+   - c))² / n] is [n V], so [c]'s error reaches the variance only through the
+   roundings: [Σ d²] within a relative [(K + 3) u], and [Σ d] within [(K + 1) u
+   Σ|d|], where [Σ|d| <= n (√V + A)] by Cauchy-Schwarz.
 
    A [Reduce] runs one loop over each device's loads for all its reductions but
    [Moments], which runs two over its terms, laid out once where they are not a
@@ -1401,7 +1401,7 @@ let contract (type v s d a b c e) eng ~by (route : Route.t) rule ~batch
   let p = route.result in
   let resw j = Devices.window p shape j in
   let here j = Devices.nth p j in
-  (* The folded axes: [a]'s of the pairs, or [b]'s of the pairs then of
+  (* The combined axes: [a]'s of the pairs, or [b]'s of the pairs then of
      [Rows]' groups, the factor after the pairs. *)
   let operand, folded, of_folded =
     match (segments : d Value.index Nx_kernel.segments option) with
@@ -1884,14 +1884,14 @@ let summed (type v s d) eng ~by (route : Route.t) rule
 (* Sums *)
 
 (* [x], a sum, closed at [p], which is no sum. Each device of a group adds the
-   terms of its part, as a fold's slots add: [p] itself where [p] cuts an axis
-   over the mesh axes [x] sums over alone, a reduce-scatter; else its window of
-   [x]'s placement closed, cut along the first axis it keeps whole that holds a
-   term per device of a group, which each device then gathers, an all-reduce,
-   then placed at [p]. Its terms move as a [Reduce]'s slots of one reduction,
-   every device's term holding terms; a reduce-scatter gathers no part, so each
-   device receives its part of each other term, [(q - 1) / q] of its window of
-   the sum where its group's [q] terms divide the cut axis. *)
+   terms of its part, as a reduction's slots add: [p] itself where [p] cuts an
+   axis over the mesh axes [x] sums over alone, a reduce-scatter; else its
+   window of [x]'s placement closed, cut along the first axis it keeps whole
+   that holds a term per device of a group, which each device then gathers, an
+   all-reduce, then placed at [p]. Its terms move as a [Reduce]'s slots of one
+   reduction, every device's term holding terms; a reduce-scatter gathers no
+   part, so each device receives its part of each other term, [(q - 1) / q] of
+   its window of the sum where its group's [q] terms divide the cut axis. *)
 let close (type v s d e) eng ~by (p : e Devices.placement)
     (x : (v, s, d) Value.t) : (v, s, e) Value.t =
   let at = Prim.placement x and shape = Prim.shape x and dt = Prim.dtype x in

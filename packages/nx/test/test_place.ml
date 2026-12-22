@@ -2564,8 +2564,7 @@ let test_bare_closing () =
 let sums =
   group "sums"
     [
-      prop "reading a partial value adds its terms in their order"
-        summed_case law_closes;
+      prop "reading a sum adds its terms in their order" summed_case law_closes;
       prop "a reduce-scatter equals the all-reduce then placed, bit for bit"
         summed_case law_scatters;
       prop "a value placed at a sum closes to its bits" summed_case law_spreads;

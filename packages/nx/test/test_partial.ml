@@ -4505,10 +4505,9 @@ let test_take_along_moves_window () =
       equal ~msg:(Printf.sprintf "m%d" k) int ((8 * window) + (4 * window)) g)
     grew
 
-(* An [Add] of many updates split over four devices into a small target
-   whole on each moves partial sums of the target's size, never the
-   updates: gathering them would add three quarters of them on each
-   device. *)
+(* An [Add] of many updates split over four devices into a small target whole on
+   each moves partials of the target's size, never the updates: gathering them
+   would add three quarters of them on each device. *)
 let test_summed_moves_sums () =
   let n = 64 and m = 1 lsl 16 in
   let split = Set4.split ~axis:0 in
@@ -4677,7 +4676,7 @@ let law_unloaded (s, w, op) =
   let folded =
     match op with Reduced axes -> axes | Scanned (_, a) -> [ a ]
   in
-  cover "a cut folded axis" (List.exists (fun a -> List.mem a cut) folded);
+  cover "a cut combined axis" (List.exists (fun a -> List.mem a cut) folded);
   cover "a cut kept axis" (List.exists (fun a -> not (List.mem a folded)) cut);
   cover "a scan along a cut axis"
     (match op with Scanned (_, a) -> List.mem a cut | Reduced _ -> false);
@@ -5169,7 +5168,7 @@ let reductions =
         "a position over two cut axes is the first in C order, as on one device"
         test_arg_ties;
       cases
-        "a float fold over a cut axis into a result whole on each device has \
+        "a float result combined along a cut axis, whole on each device, has \
          one value's bits on every device"
         ~id:(fun c -> c.rname)
         replicas law_replicas;
@@ -5178,8 +5177,8 @@ let reductions =
          of the results and one piece of the slots at a time"
         test_closing_peaks;
       cases
-        "a fold over a cut axis computes each device's terms once, then the \
-         partials"
+        "combining along a cut axis computes each device's terms once, then \
+         the partials"
         ~id:(fun c -> c.name)
         moved_folds law_moved;
     ]

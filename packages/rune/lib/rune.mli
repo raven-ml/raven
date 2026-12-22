@@ -1734,9 +1734,9 @@ val jit :
     each ({!Nx.Placement.on}) or each whole on one of them, computes each
     operation as eager computation does ({!Nx.section-routing}): every device
     computes its windows of the results from its windows of the operands, in
-    kernels of its own, a fold over a cut axis closes to a whole value, as a
-    contraction does unless asked for its sum ({!Nx.section-contraction}), and a
-    window moves from one device to another only where eager computation moves
+    kernels of its own, a reduction over a cut axis closes to a whole value, as
+    a contraction does unless asked for its sum ({!Nx.section-contraction}), and
+    a window moves from one device to another only where eager computation moves
     it and the program's results, checks or loop carries depend on the copy.
     Each value's placement is eager's, uneven windows included, and a device
     whose windows of an operation's results are all empty computes nothing for
@@ -1776,16 +1776,16 @@ val jit :
 
     A map over an axis cut one row per device is per-device code: each device
     computes its lane, {!lanes} gathers every device's row onto each device, a
-    sum over the lane axis closes as any fold over a cut axis does, and each
-    device computes its lane's {!lane_index}. The lanes' gradients, stacked
-    along the lane axis without that sum, stay on the devices that compute
-    them and move nothing; one sum over that axis closes them. Wherever a
-    loop over a cut value reads its window's coordinates, as {!Nx.tril}, a
-    creation at the cut placement or {!Nx.argmax} along an axis no device
-    cuts does, its launch on each device passes the window's start, so that
-    its program is every device's. A fold, scan, gather or scatter over a cut
-    axis passes so its tile's start, and the start of each device's part of
-    the result it gathers, so that its programs are every device's too. *)
+    sum over the lane axis closes as any reduction over a cut axis does, and
+    each device computes its lane's {!lane_index}. The lanes' gradients, stacked
+    along the lane axis without that sum, stay on the devices that compute them
+    and move nothing; one sum over that axis closes them. Wherever a loop over a
+    cut value reads its window's coordinates, as {!Nx.tril}, a creation at the
+    cut placement or {!Nx.argmax} along an axis no device cuts does, its launch
+    on each device passes the window's start, so that its program is every
+    device's. A fold, scan, gather or scatter over a cut axis passes so its
+    tile's start, and the start of each device's part of the result it gathers,
+    so that its programs are every device's too. *)
 
 (** {2:search Search}
 

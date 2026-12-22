@@ -28,8 +28,8 @@
     computes, so that the kernels answer for the operation as on one
     device.
 
-    This module lies above {!Prim} and {!Route}. {!Partial} partitions the
-    folds over a cut axis by it; [Exec] gives the engine of eager
+    This module lies above {!Prim} and {!Route}. {!Partial} partitions by it the
+    operations that combine along a cut axis; [Exec] gives the engine of eager
     execution. *)
 
 (** The type for engines. *)

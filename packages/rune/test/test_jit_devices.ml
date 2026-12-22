@@ -921,9 +921,9 @@ let eigh_batch set =
 
    A scan over a carry cut across the devices, reading rows of values cut along
    their rows' axes or along the rows themselves, and an iterate whose stop
-   reads a fold over a cut axis compile, and give eager's placements and bits:
-   their steps are exact. Rows cut along axis 0 raise as eagerly. A step that
-   gives the carry another placement evaluates. *)
+   reads a reduction over a cut axis compile, and give eager's placements and
+   bits: their steps are exact. Rows cut along axis 0 raise as eagerly. A step
+   that gives the carry another placement evaluates. *)
 
 type loop_case = {
   ln : int;
@@ -3606,8 +3606,8 @@ let () =
                      Compiled.here ();
                      over c.ln { law = (fun set -> scanned set c) });
                  prop ~count:20 ~examples:loop_forms
-                   "an iterate stopped by a fold over a cut axis" loop_cases
-                   (fun c ->
+                   "an iterate stopped by a reduction over a cut axis"
+                   loop_cases (fun c ->
                      Compiled.here ();
                      over c.ln { law = (fun set -> iterated set c) });
                  prop ~count:15 ~examples:made_forms

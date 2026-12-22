@@ -237,14 +237,14 @@ type compute =
     ({!Devices.partial}). *)
 type terms =
   | Closes
-      (** It raises for a partial operand, naming the [Nx.place] that closes
-          it where it lies. *)
+      (** It raises for an operand that is a sum, naming the [Nx.place] that
+          closes it where it lies. *)
   | Keeps
-      (** It is linear in its partial operands, which are sums over the
-          same groups: its results are sums over those groups, each device
-          computing them from its terms. An operand that is no sum is read
-          at the union without its sum. Where the devices would compute by
-          partials, a partial operand raises as for [Closes]. *)
+      (** It is linear in its operands that are sums, over the same groups: its
+          results are sums over those groups, each device computing them from
+          its terms. An operand that is no sum is read at the union without its
+          sum. Where the devices would compute by partials, a sum raises as for
+          [Closes]. *)
   | Sums
       (** A contraction that asks for its sum, or whose [a], [b] or [init] is
           one: as [Keeps], but the mesh axes that cut an axis it reduces leave
@@ -294,7 +294,7 @@ val route :
 (** [route ~by ~named ~positions ~terms ~addend r ps shapes] routes an operation
     of rule [r] over operands at [ps] of [shapes], as the module's preamble
     states, the operands numbered in [positions] (default none) holding
-    positions the others are read at, and its partial operands as [terms]
+    positions the others are read at, and its operands that are sums as [terms]
     (default [Closes]) says. The operand numbered [addend] (default none) is one
     the operation adds to its results, as a contraction's [init]. Where it is a
     sum that [terms] keeps, its cuts join the union and its sum does not: it is
@@ -312,12 +312,12 @@ val route :
 
     Raises [Invalid_argument] naming [by] with the preamble's message where an
     operand cannot be read where it lies, and naming the [Nx.place] that closes
-    a partial operand where [terms] does not keep it, where two partial operands
-    are sums over other groups, or where [addend] is a sum over other groups
-    than the results'. Where [named i q] (default [None]) is [Some n] for the
-    operand [i] a refusal names, and [q] the placement that puts it as the
-    remedy needs, the message names [n] in its place: [n.by] and [n.argument]
-    for [by] and {!operand}[ i], and [n.read] for its remedy. *)
+    a sum where [terms] does not keep it, where two operands are sums over other
+    groups, or where [addend] is a sum over other groups than the results'.
+    Where [named i q] (default [None]) is [Some n] for the operand [i] a refusal
+    names, and [q] the placement that puts it as the remedy needs, the message
+    names [n] in its place: [n.by] and [n.argument] for [by] and {!operand}[ i],
+    and [n.read] for its remedy. *)
 
 val backward :
   rule -> int -> int array -> 'd Devices.placement -> 'd Devices.placement

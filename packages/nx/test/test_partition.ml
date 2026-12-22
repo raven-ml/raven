@@ -373,9 +373,9 @@ let holders y =
 
 let mesh = Nx.Mesh.v Four.v [ ("a", 2); ("b", 2) ]
 
-(* A fold over a cut axis: its partials, their closing and a scan's totals run
-   on the devices that hold a window of its results alone, and where none does,
-   on the first, which computes the operation itself. *)
+(* An operation that combines along a cut axis: its partials, their closing and
+   a scan's totals run on the devices that hold a window of its results alone,
+   and where none does, on the first, which computes the operation itself. *)
 let test_empty_folds () =
   let ran_on f =
     let ran = ref [] in
@@ -532,8 +532,8 @@ let () =
                 first"
                test_empty_windows;
              test
-               "a fold over a cut axis computes where its results lie, else on \
-                the first"
+               "an operation combining along a cut axis computes where its \
+                results lie, else on the first"
                test_empty_folds;
              test "raises what its engine's steps raise" test_step_raises;
            ];

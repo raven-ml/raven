@@ -254,35 +254,33 @@ module Placement : sig
       {!Nx_array.Layout.max_rank}. *)
 
   val partial : 'd Mesh.t -> string list -> (int * string list) list -> 'd t
-  (** [partial m sums cuts] is [mesh m cuts] with the value a {e sum} over
-      the mesh axes [sums]. Each device holds a {e term}, a value of the
-      whole's shape of which it holds the window [cuts] gives it, and the
-      value is the sum of the terms of its {e group}, the devices that
-      differ only along [sums]. A group's terms are numbered in row-major
-      order over [sums] in the order it lists them, the first major; term
-      [0] is its {e first}. A product asked for its sum lists the mesh axes
-      that cut its summed axis as the cut lists them. A value
-      at such a placement is {e partial}. {!place} closes it, and a
-      contraction asked for its sum over a summed axis cut across devices
-      gives one ({!section-contraction}). [partial m [] cuts] is
-      [mesh m cuts].
+  (** [partial m sums cuts] is [mesh m cuts] with the value a {e sum} over the
+      mesh axes [sums]. Each device holds a {e term}, a value of the whole's
+      shape of which it holds the window [cuts] gives it, and the value is the
+      sum of the terms of its {e group}, the devices that differ only along
+      [sums]. A group's terms are numbered in row-major order over [sums] in the
+      order it lists them, the first major; term [0] is its {e first}. A product
+      asked for its sum lists the mesh axes that cut its summed axis as the cut
+      lists them. {!place} closes a sum, and a contraction asked for its sum
+      over a summed axis cut across devices gives one ({!section-contraction}).
+      [partial m [] cuts] is [mesh m cuts].
 
       Raises [Invalid_argument] as {!mesh} does, and for a name in [sums]
       twice or in a cut too. *)
 
   val closed : 'd t -> 'd t
-  (** [closed p] is [p] where the value is no sum: each device holds the
-      window [p] gives it of the value itself. It is [p] itself if [p] is
-      not partial, so [place (closed (placement x)) x] closes [x] where it
-      lies, and is [x] on any other placement. *)
+  (** [closed p] is [p] where the value is no sum: each device holds the window
+      [p] gives it of the value itself. It is [p] itself if a value at [p] is no
+      sum, so [place (closed (placement x)) x] closes [x] where it lies, and is
+      [x] on any other placement. *)
 
   val devices : 'd t -> 'd Devices.t
   (** [devices p] is [p]'s set. *)
 
   val equal : 'd t -> 'e t -> bool
   (** [equal p q] is [true] iff [p] and [q] are of one set and every device
-      holds the same window, and the same term of a partial value, at [p]
-      and at [q], whatever their brands. *)
+      holds the same window, and the same term of a sum, at [p] and at [q],
+      whatever their brands. *)
 
   val same : 'd t -> 'e t -> ('d, 'e) Type.eq option
   (** [same p q] is [Some Equal] iff [p] and [q] are of one set, whatever
@@ -434,15 +432,15 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     map of kinds {!Nx_kernel.Prog} defines exactly, has the bits one device
     gives, wherever its operands lie, a NaN's sign and payload aside. A float or
     complex result may round otherwise, within the bound its function states: a
-    fold over a cut axis, as a reduction or a scan ({!section-reductions}), a
-    {!scatter}'s [Add] or an {!val-attention}, and a contraction cut along any
-    axis, whose association follows its extents ({!section-contraction}). Where
-    some device's windows hold elements, a device whose windows of the results
-    hold none computes nothing. The result lies at the union of the operands'
-    cuts, joined in operand order, or, where that order cannot read an operand
-    where it lies, with a gather's or a scatter's positions last. A cut of an
-    axis that becomes a result axis cuts that axis over the same devices. A cut
-    of an axis read whole cuts nothing. A cut of an axis that a reduction or a
+    reduction or a scan over a cut axis ({!section-reductions}), a {!scatter}'s
+    [Add] or an {!val-attention}, and a contraction cut along any axis, whose
+    association follows its extents ({!section-contraction}). Where some
+    device's windows hold elements, a device whose windows of the results hold
+    none computes nothing. The result lies at the union of the operands' cuts,
+    joined in operand order, or, where that order cannot read an operand where
+    it lies, with a gather's or a scatter's positions last. A cut of an axis
+    that becomes a result axis cuts that axis over the same devices. A cut of an
+    axis read whole cuts nothing. A cut of an axis that a reduction or a
     contraction sums makes the devices compute by partials where every operand
     holding the axis is cut alike, and cuts nothing in the result; so does one
     of the axis a gather reads at positions, and one of the axis along which a
@@ -456,16 +454,15 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     ({!section-contraction}). An operand whole on every device is read by a view
     of each device's window.
 
-    On a set whose devices are of several architectures ({!Rig.arch}), such
-    as a GPU beside a software device under a compiler, each step that computes
-    windows held by several devices, an operation's results, a fold's
-    partials or a part of its closing, computes each such window on the
-    devices of the architecture of the first device in the placement's order
-    that holds it, and copies it to the others. Each element of a value whole
-    on each device, or of a window repeated along a mesh's axis, so holds
-    equal bits on every device that holds it. A closing cuts its result into
-    parts across the devices, so a whole value's elements may come from
-    devices of several architectures.
+    On a set whose devices are of several architectures ({!Rig.arch}), such as a
+    GPU beside a software device under a compiler, each step that computes
+    windows held by several devices, an operation's results, its partials or a
+    part of its closing, computes each such window on the devices of the
+    architecture of the first device in the placement's order that holds it, and
+    copies it to the others. Each element of a value whole on each device, or of
+    a window repeated along a mesh's axis, so holds equal bits on every device
+    that holds it. A closing cuts its result into parts across the devices, so a
+    whole value's elements may come from devices of several architectures.
 
     An operation raises [Invalid_argument] where two operands cut one result
     axis over different devices or tiles, where a device needs a window of an
@@ -499,16 +496,16 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     at on [CUDA:0; CUDA:1]; Nx.place (Placement.on s) x
     v}
 
-    An operation linear in its partial operands ({!Placement.partial}),
-    sums over the same groups, keeps them sums, each device computing on
-    its terms: {!add}, {!sub} and {!where} by a condition that is no sum, a
-    value that is none joining on each group's first device, [-0] or [+0]
-    standing in for it elsewhere; {!neg}; {!mul} and a float {!div} by a
-    value that is none; a cast between floats or between complex numbers;
-    {!sum} and a float {!mean} along uncut axes; movements, {!copy} and
-    {!take}; and the products ({!section-contraction}). A value made at a
-    sum holds its elements on each group's first device. Any other
-    operation raises, naming the {!place} that closes the operand:
+    An operation linear in its operands that are sums ({!Placement.partial}),
+    over the same groups, keeps them sums, each device computing on its terms:
+    {!add}, {!sub} and {!where} by a condition that is no sum, a value that is
+    none joining on each group's first device, [-0] or [+0] standing in for it
+    elsewhere; {!neg}; {!mul} and a float {!div} by a value that is none; a cast
+    between floats or between complex numbers; {!sum} and a float {!mean} along
+    uncut axes; movements, {!copy} and {!take}; and the products
+    ({!section-contraction}). A value made at a sum holds its elements on each
+    group's first device. Any other operation raises, naming the {!place} that
+    closes the operand:
 
     {v
     Nx.exp: operand 0 lies at partial [CUDA:0; CUDA:1], a sum the operation
@@ -542,33 +539,30 @@ val place : 'e Placement.t -> ('v, 's, 'd) t -> ('v, 's, 'e) t
     [x]'s set; elsewhere it returns as {!Rig.Buffer.submit_copy} returns
     for its copies.
 
-    A partial [x] placed where it is no sum {e closes}: each element is its
-    group's terms added in their order, from the first, by one addition of
-    [x]'s dtype per term after it, on whichever device adds it, so it is
-    the same on every run. Where [p] is [placement x] with its summed mesh
-    axes cutting, in their order, an axis [placement x] does not cut, each
-    device adds its own window, receiving that window of each other term
-    of its group, a {e reduce-scatter}; it equals the closing at
-    {!Placement.closed}[ (placement x)] placed at [p], bit for bit.
-    Elsewhere [x] closes at {!Placement.closed}[ (placement x)], an
-    {e all-reduce}, then moves to [p]. Each device of a group adds a part
-    of its window, cut along the first axis that placement leaves whole
-    and that has an element per term of the group, and receives the
-    others' parts; where no axis has one, it adds its whole window,
-    receiving that window of each other term. A float or complex sum
-    of [t] terms is within [γ(t - 1, u) Σ|term|] of its terms' exact sum,
-    [γ(n, u) = n u / (1 - n u)] and [u] the dtype's unit roundoff, part by
-    part for a complex one, and an integer sum wraps as one addition does.
-    Every addition is the kernels' [Add]: the set needs kernels.
+    A sum [x] placed where it is no sum {e closes}: each element is its group's
+    terms added in their order, from the first, by one addition of [x]'s dtype
+    per term after it, on whichever device adds it, so it is the same on every
+    run. Where [p] is [placement x] with its summed mesh axes cutting, in their
+    order, an axis [placement x] does not cut, each device adds its own window,
+    receiving that window of each other term of its group, a {e reduce-scatter};
+    it equals the closing at {!Placement.closed}[ (placement x)] placed at [p],
+    bit for bit. Elsewhere [x] closes at {!Placement.closed}[ (placement x)], an
+    {e all-reduce}, then moves to [p]. Each device of a group adds a part of its
+    window, cut along the first axis that placement leaves whole and that has an
+    element per term of the group, and receives the others' parts; where no axis
+    has one, it adds its whole window, receiving that window of each other term.
+    A float or complex sum of [t] terms is within [γ(t - 1, u) Σ|term|] of its
+    terms' exact sum, [γ(n, u) = n u / (1 - n u)] and [u] the dtype's unit
+    roundoff, part by part for a complex one, and an integer sum wraps as one
+    addition does. Every addition is the kernels' [Add]: the set needs kernels.
 
-    A value that is no sum placed at a partial [p] holds its window on the
-    first device of each group, and the additive identity, [-0] for floats
-    and complex parts, [0] for integers, on every other, so that closing it
-    gives its bits. A partial [x] placed at another partial [p] closes, then
-    is placed so.
+    A value that is no sum placed as a sum at [p] holds its window on the first
+    device of each group, and the additive identity, [-0] for floats and complex
+    parts, [0] for integers, on every other, so that closing it gives its bits.
+    A sum [x] placed as another sum at [p] closes, then is placed so.
 
-    Raises [Invalid_argument] if [p] cuts an axis [x] does not have, or is
-    partial and [x]'s dtype is a boolean, [bit], [int4] or [uint4],
+    Raises [Invalid_argument] if [p] cuts an axis [x] does not have, or makes a
+    sum of an [x] whose dtype is a boolean, [bit], [int4] or [uint4],
     {!Rig.Lost} for a lost device, and a failed check as a wait does. *)
 
 val placement : ('v, 's, 'd) t -> 'd Placement.t
@@ -958,8 +952,8 @@ val of_bigarray :
     A read gives a value's elements to OCaml. It works at every brand: it copies
     the value's elements to the host, leaves every placement as it was, and is a
     {{!section-waiting}wait} on the value's set, which may raise a failed check.
-    A partial value's elements are its terms' sums, so a read closes it as
-    {!place} does. A read reaches no interpretation.
+    A sum's elements are its terms added, so a read closes it as {!place} does.
+    A read reaches no interpretation.
 
     On a device whose memory the host does not address, the device runs the copy
     after all work submitted there before the read, so a read also waits for
@@ -7398,17 +7392,16 @@ module Prim : sig
       operations records what eager execution computes. *)
 
   val partition : engine -> by:string -> 'r t -> 'r
-  (** [partition e ~by op] is [op] computed as its partition on [e]. The
-      route ({!section-routing}) decides where each operand is read and
-      where the results lie; each device computes its windows of the
-      results by operations on it alone over its operands' pieces, with
-      their programs' coordinates offset by their windows' starts, and a
-      fold over a cut axis closes by moves and folds on one device each. A
-      [Place] moves pieces. A device whose windows of the results are all
-      empty computes nothing, but the first, where every device's are, and
-      on a set of several architectures a device receives the windows that
-      a device of another architecture computes for it
-      ({!section-routing}).
+  (** [partition e ~by op] is [op] computed as its partition on [e]. The route
+      ({!section-routing}) decides where each operand is read and where the
+      results lie; each device computes its windows of the results by operations
+      on it alone over its operands' pieces, with their programs' coordinates
+      offset by their windows' starts, and a result combined along a cut axis
+      closes by moves and reductions on one device each. A [Place] moves pieces.
+      A device whose windows of the results are all empty computes nothing, but
+      the first, where every device's are, and on a set of several architectures
+      a device receives the windows that a device of another architecture
+      computes for it ({!section-routing}).
 
       A [Check] is the check of one flag on one device, which [e]'s [run]
       receives. A check of several flags becomes one whose flag is whether

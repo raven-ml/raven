@@ -280,7 +280,7 @@ let folds rule i rank =
            (List.init rank Fun.id))
 
 (* The union [u] without the cuts of the factors of no element: an operand that
-   holds one holds every window, and no device folds a term of it. *)
+   holds one holds every window, and no device combines a term of it. *)
 let unfolded rule shapes u =
   let empty a' =
     is_factor a'
@@ -298,7 +298,7 @@ let unfolded rule shapes u =
 (* How the devices compute over operands of [shapes] read at [operands]: by
    partials where one that holds elements is read cut along an axis [rule]
    folds, since the window law fails there; by windows otherwise. An operand of
-   no element holds every window, and no device folds a term of it. *)
+   no element holds every window, and no device combines a term of it. *)
 let computed rule shapes operands =
   let cut i p =
     let s = shapes.(i) in
@@ -474,9 +474,9 @@ let general ~by ~named ~positions ~terms ~addend rule ps shapes =
               | Ok r -> r
               | Error refused -> refused ()))
 
-(* Raises unless [terms] keeps each partial operand of [ps] and they are sums
-   over the same groups. A sum added to the results is one over their groups,
-   which its route checks. *)
+(* Raises unless [terms] keeps each sum of the operands at [ps] and they are
+   sums over the same groups. A sum added to the results is one over their
+   groups, which its route checks. *)
 let summed ~by ~named ~addend terms ps =
   let partial =
     List.filter
@@ -513,8 +513,8 @@ let route ~by ?(named = nameless) ?(positions = []) ?(terms = Closes) ?addend
     { operands = Array.make (Array.length ps) p; result = p; compute = Windows }
   else
     let r = general ~by ~named ~positions ~terms ~addend rule ps shapes in
-    (* A fold over a cut axis closes its partials, which a sum's terms are
-       not; a contraction's are terms of its own. *)
+    (* An operation that combines along a cut axis closes its partials, which a
+       sum's terms are not; a contraction's are terms of its own. *)
     (match (r.compute, terms) with
     | Partials, Sums | Windows, _ -> ()
     | Partials, (Closes | Keeps) ->

@@ -418,7 +418,7 @@ let reads =
           in
           equal (array int) [| 1; 4; 2; 5; 3; 6 |] (Nx.to_array x);
           equal int 6 (Nx.item [ 2; 1 ] x));
-      test "read a partial value's terms' sums and leave it partial" (fun () ->
+      test "read a sum's elements and leave it a sum" (fun () ->
           let closed, partial = partial_product () in
           let at = Nx.placement partial in
           equal ~msg:"to_array" (array float_exact) (Nx.to_array closed)
@@ -437,7 +437,7 @@ let reads =
           equal (array float_exact) [| 1.; 2. |] a;
           equal float_exact 2. v;
           equal (array float_exact) [| 0. |] z);
-      test "close a partial value and reach no interpretation" (fun () ->
+      test "close a sum and reach no interpretation" (fun () ->
           let closed, partial = partial_product () in
           let a, v =
             Nx.Prim.interpret ~name:"test.extent" Extent mark (fun _ ->
