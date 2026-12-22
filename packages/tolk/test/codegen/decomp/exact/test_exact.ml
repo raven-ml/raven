@@ -248,6 +248,15 @@ let end_divisors f =
   and+ eb = ordinary f in
   (scaled f a ea, scaled f b eb)
 
+(* The floats on both sides of the bounds of the ordinary operands. *)
+let at_bounds f =
+  let open Gen in
+  let+ s = ends f
+  and+ e = of_list [ -f.ordinary - 1; -f.ordinary; f.ordinary - 1; f.ordinary ]
+  and+ negative = bool in
+  let x = scaled f s e in
+  if negative then -.x else x
+
 (* [a * 2^e / b], as a quotient of normal floats, for an [e] that makes it
    subnormal or nearly so. Either operand or none is ordinary. *)
 let spread f a b e =
@@ -285,16 +294,32 @@ let least_normals f =
   in
   List.concat_map quotients [ f.p + 4; f.ordinary; -f.least - 2 ]
 
+(* The float before the positive [x]. *)
+let before f x =
+  if f.p = 24 then Int32.(float_of_bits (pred (bits_of_float x)))
+  else Float.pred x
+
+let covers_bounds f xs =
+  let covers (side, bound) =
+    cover side (Array.exists (fun x -> Float.abs x = bound) xs)
+  in
+  let least = Float.ldexp 1. (-f.ordinary)
+  and past = Float.ldexp 1. f.ordinary in
+  List.iter covers
+    [
+      ("the float before the least ordinary one", before f least);
+      ("the least ordinary float", least);
+      ("the greatest ordinary float", before f past);
+      ("the float past it", past);
+    ]
+
 (* The zeros, infinities and NaN, and the two ends of each range. *)
 let extremes f =
   let next x =
     if f.p = 24 then Int32.(float_of_bits (succ (bits_of_float x)))
     else Float.succ x
   in
-  let before x =
-    if f.p = 24 then Int32.(float_of_bits (pred (bits_of_float x)))
-    else Float.pred x
-  in
+  let before = before f in
   let around x = [ before x; x; next x ] in
   let positive =
     [ 0.; next 0.; next (next 0.); infinity; before infinity; 3. ]
@@ -339,11 +364,15 @@ let in_batches xs =
 
 let divisions target f =
   let run = divides target f.dt in
-  let law name ?(covers = fun _ -> ()) operands =
+  let law name ?(covers = fun _ _ -> ()) operands =
     prop name ~count:20 (batch operands) (fun pairs ->
-        covers (is_quotient f run pairs))
+        covers pairs (is_quotient f run pairs))
   in
-  let subnormal quotients =
+  let bounds pairs _ =
+    covers_bounds f (Array.map fst pairs);
+    covers_bounds f (Array.map snd pairs)
+  in
+  let subnormal _ quotients =
     let is x = x <> 0. && Float.abs x < Float.ldexp 1. f.least in
     cover "a subnormal quotient" (Array.exists is quotients)
   in
@@ -353,6 +382,8 @@ let divisions target f =
       law "ordinary operands, near midpoints" (midpoints f (ordinary f));
       law "normal operands, near midpoints" (midpoints f (exponent f));
       law "divisors at the ends of a binade" (end_divisors f);
+      law "operands about the bounds of ordinary ones" ~covers:bounds
+        (Gen.pair (at_bounds f) (at_bounds f));
       law "subnormal quotients, near midpoints" ~covers:subnormal
         (subnormal_midpoints f);
       law "subnormal quotients, at midpoints" ~covers:subnormal
@@ -392,6 +423,38 @@ let roots target f =
       law "subnormal operands" subnormal;
       test "extremes" (fun () -> is_root f run (Array.of_list (extremes f)));
     ]
+
+(* The trips of the branch that a root of each operand takes. *)
+let trips target f =
+  let root = function
+    | [ x ] ->
+        let seeds = Option.get (target.renderer ()).seeds in
+        let lowered = Exact.lower seeds (Ops.sink [ Ops.alu x Op.Sqrt [] ]) in
+        let is_branch u =
+          Ops.is Op.Range u && not (Ops.is_literal (Ops.nth u 0))
+        in
+        let nodes = Ops.toposort ~calls:Skip lowered in
+        Ops.cast (Ops.nth (List.find is_branch nodes) 0) f.dt
+    | _ -> assert false
+  in
+  let run = computes target f.dt 1 root in
+  fun xs -> run [ xs ]
+
+(* A branch taken by an ordinary operand gives the right float, late. *)
+let branches target f =
+  let run = trips target f in
+  prop
+    (Dtype.name f.dt ^ " operands take the branch unless they are ordinary")
+    ~count:20
+    (batch (Gen.one_of [ any f; at_bounds f ]))
+    (fun xs ->
+      covers_bounds f xs;
+      let is_ordinary x =
+        let x = Float.abs x in
+        x >= Float.ldexp 1. (-f.ordinary) && x < Float.ldexp 1. f.ordinary
+      in
+      let expected = Array.map (fun x -> if is_ordinary x then 0. else 1.) xs in
+      equal wrongs [||] (differences (fun i -> [ xs.(i) ]) expected (run xs)))
 
 (* In [dt], narrower than float32: rounding from float64 rounds once too. *)
 let narrow target dt =
@@ -690,4 +753,11 @@ let on target =
       group "kernels" (nests target);
     ]
 
-let () = exit (run "Tolk.Exact" (nvidia_double :: alone :: List.map on targets))
+let of_ordinary =
+  let target = List.hd targets in
+  group "the branch" [ branches target single; branches target double ]
+
+let () =
+  exit
+    (run "Tolk.Exact"
+       (nvidia_double :: alone :: of_ordinary :: List.map on targets))

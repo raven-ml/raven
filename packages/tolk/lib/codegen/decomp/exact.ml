@@ -103,7 +103,12 @@ let root (seeds : Renderer.seeds) x =
   where O.(residual low > float 0.) (next low) low
 
 (* Whether x is not ordinary. The exponent alone tells, which the high half of a
-   float64 holds. *)
+   float64 holds.
+
+   Twice the bits leave out the sign, and those of the bound past ordinary x
+   still fit in 32 bits. Less twice those of the least ordinary float, they are
+   below twice the bits between the bounds for an ordinary x alone: a smaller x
+   wraps around, to more than any bound. *)
 let is_rare x =
   let f = format x in
   let high, f =
@@ -112,9 +117,9 @@ let is_rare x =
         { f with bits = Uint32; mantissa = f.mantissa - 32 } )
     else (bits x, f)
   in
-  let size = magnitude f high in
-  let least = power f (-f.ordinary) and past = power f f.ordinary in
-  O.((size < least) lor (size >= past))
+  let twice e = cconst f.bits (`Int (field f (2 * (f.bias + e)))) in
+  let least = twice (-f.ordinary) and past = twice f.ordinary in
+  O.(past - least - int 1 < high + high - least)
 
 (* Every operand *)
 
