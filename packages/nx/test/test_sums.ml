@@ -228,17 +228,6 @@ let takes_dtype (type v s) op (dt : (v, s) D.t) =
   | Cast_complex128, _ -> false
   | _ -> true
 
-(* Whether [op] takes the shape [s] at the sum [w], along [env]'s axis. *)
-let takes_shape op w s env =
-  let has_axis = env.axis < Array.length s in
-  match op with
-  | Mean -> has_axis && List.mem s.(env.axis) [ 1; 2; 4 ]
-  | Sum | Sum_kept -> has_axis
-  | Take -> has_axis && s.(env.axis) > 0
-  | Reshape -> cut w = None
-  | Transpose -> Array.length s >= 2
-  | _ -> true
-
 (* Cases *)
 
 type case =
@@ -262,24 +251,38 @@ let pp_case ppf (Case c) =
     (String.concat "; " (Array.to_list (Array.map string_of_int c.shape)))
     pp_sum c.w c.env.axis
 
-(* The operation first, then a dtype and a shape it takes: a shape it does not
-   take, about one case in twenty, is discarded. *)
+(* The operation first, then a dtype, a sum, an axis free of its cut and a shape
+   that the operation takes. *)
 let case =
   let open Gen in
   let* op = of_list linear in
   let* (K k as kind) =
     of_list ~pp:pp_kind (List.filter (fun (K k) -> takes_dtype op k.dt) kinds)
   in
-  let* shape =
-    array ~size:(int_range 1 3)
-      (frequency [ (1, constant 0); (1, constant 1); (4, int_range 2 5) ])
-  in
-  let rank = Array.length shape in
+  let* rank = int_range (if op = Transpose then 2 else 1) 3 in
+  let along = List.mem op [ Mean; Sum; Sum_kept; Take ] in
   let* w =
-    of_list ~pp:pp_sum ([ Line; Over_b ] @ List.init rank (fun c -> Over_a c))
+    let cuts = op <> Reshape && not (along && rank = 1) in
+    of_list ~pp:pp_sum
+      ([ Line; Over_b ]
+      @ if cuts then List.init rank (fun c -> Over_a c) else [])
   in
   let free = List.filter (fun a -> cut w <> Some a) (List.init rank Fun.id) in
   let* axis = if free = [] then constant rank else of_list free in
+  let* shape =
+    array ~size:(constant rank)
+      (frequency [ (1, constant 0); (1, constant 1); (4, int_range 2 5) ])
+  in
+  let* shape =
+    let at_axis extent =
+      let+ e = extent in
+      Array.mapi (fun a n -> if a = axis then e else n) shape
+    in
+    match op with
+    | Mean -> at_axis (of_list [ 1; 2; 4 ])
+    | Take -> at_axis (int_range 1 5)
+    | _ -> constant shape
+  in
   let extent = if axis < rank then shape.(axis) else 0 in
   let* positions =
     array ~size:(int_range 0 3) (int_range 0 (Int.max 0 (extent - 1)))
@@ -312,7 +315,6 @@ let alike (type v s) (dt : (v, s) D.t) : v list testable =
   Testable.contramap (List.map zero) (Nx_support.elements dt)
 
 let law_kept (Case c) =
-  assume (takes_shape c.op c.w c.shape c.env);
   cover "a cut beside the sum" (cut c.w <> None);
   List.iter (fun o -> cover (linear_name o) (o = c.op)) linear;
   cover "no element" (Array.mem 0 c.shape);

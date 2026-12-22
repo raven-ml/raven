@@ -1227,8 +1227,8 @@ let vlen_read (gs, ds) r =
       | None -> Ok None
       | Some g -> some (H.Group.attribute g name))
 
-(* hdf5_vlen.h5, maybe with a byte flipped, in its collections or anywhere;
-   the bytes held, none or all but a few holes; a read. *)
+(* hdf5_vlen.h5, maybe with a byte flipped, in its collections or anywhere; the
+   bytes held, none or all but a few holes; a read. *)
 let vlen_drawn =
   let open Gen in
   let n = String.length vlen_whole in
@@ -1267,8 +1267,20 @@ let vlen_drawn =
   let+ r = of_list vlen_reads in
   (whole, held, r)
 
+(* A file whose collection of /names's strings has its version flipped, which
+   the read of the strings refuses, with no byte held. About one drawn case in
+   twenty raises. *)
+let vlen_raising =
+  let at =
+    List.fold_left
+      (fun last (at, _) -> if at < fst flux then Int.max last at else last)
+      0 (collections vlen_whole)
+  in
+  let held = Array.make (String.length vlen_whole) false in
+  (flip_byte vlen_whole (at + 4), held, Dataset_strings "/names")
+
 let vlen_agreement =
-  prop ~count:200
+  prop ~count:200 ~examples:[ vlen_raising ]
     "strings and attributes of a partial file read as its whole file's, \
      once it holds the ranges they name"
     vlen_drawn (fun (whole, held, r) ->

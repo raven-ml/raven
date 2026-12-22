@@ -1784,7 +1784,15 @@ let constants_bound =
     (let* d = drawn_over (int_range 1 4) in
      let n = Array.length d.ins in
      let+ bound = int_range 0 n
-     and+ choices = array ~size:(constant n) (int_range 0 0x3FFF_FFFF) in
+     and+ choices = array ~size:(constant n) (int_range 0 0x3FFF_FFFF)
+     and+ out = frequency [ (3, constant false); (1, constant true) ] in
+     (* One time in four a node of the last operand is an output, which few
+        draws make it. *)
+     let d =
+       match Array.find_index (( = ) (P.In (n - 1))) d.nodes with
+       | Some i when out -> { d with outs = Array.append d.outs [| i |] }
+       | _ -> d
+     in
      let held (D.Any _ as dt) =
        List.filter
          (function P.Const (c, _) -> same c dt | _ -> false)

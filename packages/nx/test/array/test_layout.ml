@@ -510,16 +510,7 @@ let bitcast_case =
      let* from = width in
      let* into = width in
      let* l = any_layout in
-     let+ narrowed = bool in
-     let r = into / from in
-     let l =
-       if narrowed && r > 1 && L.rank l < L.max_rank then
-         L.v
-           ~offset:(L.offset l * r)
-           ~strides:(Iarray.append (Iarray.map (( * ) r) (L.strides l)) [| 1 |])
-           (Iarray.append (L.shape l) [| r |])
-       else l
-     in
+     let+ l = parted (into / from) l in
      (from, into, l))
 
 (* [r] elements of the narrower width make one of the wider, in order from a

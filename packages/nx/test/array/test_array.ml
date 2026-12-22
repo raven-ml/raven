@@ -430,17 +430,7 @@ let bitcast_case =
     (let* (D.Any src as s) = any_dtype in
      let* (D.Any dst as d) = any_dtype in
      let* l0 = any_layout in
-     let k = D.bits dst / D.bits src in
-     let* narrowed = bool in
-     let l =
-       if narrowed && k >= 2 && L.rank l0 < L.max_rank then
-         L.v
-           ~offset:(L.offset l0 * k)
-           ~strides:
-             (Iarray.append (Iarray.map (( * ) k) (L.strides l0)) [| 1 |])
-           (Iarray.append (L.shape l0) [| k |])
-       else l0
-     in
+     let* l = parted (D.bits dst / D.bits src) l0 in
      let+ slot = int_range 0 4 in
      (s, d, l, slot * alignment s))
 

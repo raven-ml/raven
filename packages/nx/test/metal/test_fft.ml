@@ -125,6 +125,8 @@ let rcase =
      let* l = int_range (1 lsl bits) ((1 lsl bits) + (1 lsl bits) - 1) in
      let l = Int.min l (1 lsl 33) in
      let* where = int_range 0 3 in
+     (* A quarter turn is a point of a multiple of 4 alone. *)
+     let l = if where = 2 then Int.max 4 (l land lnot 3) else l in
      let* octant = int_range 0 7 in
      let* near = int_range (-1) 1 in
      let* any = int_range 0 (l - 1) in
@@ -132,7 +134,7 @@ let rcase =
        match where with
        | 0 -> any
        | 1 -> Int.max 0 ((octant * l / 8) + near)
-       | 2 -> if l mod 4 = 0 then l / 4 else 0
+       | 2 -> l / 4
        | _ -> 0
      in
      let* step = int_range 0 (Int.min l 1_000_000) in

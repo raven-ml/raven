@@ -17586,7 +17586,7 @@ let dst_pieces_examples =
 
 (* Pieces.mli: refine partitions its box, each box of at most [most] outputs or
    of one, and a range of more than one index along an axis of a step starts on
-   its multiple. *)
+   its multiple. A [most] of 0 asks for boxes of one output. *)
 let law_refine_pieces (c, most) =
   let axes = c.paxes in
   let r = Array.length axes in
@@ -22098,15 +22098,24 @@ let unlisted all ks =
     ks
 
 (* Programs over plain [3; 5] rows that reach what runs of 300 draws missed at
-   some seeds: a scan of each word carrier that takes a direct kernel, and a
-   complex64 unary and binary kind. A drawn case is of float32, int32 or uint32
-   in about one case in thirty, and reaches a direct kernel only over plain rows
-   and a term of one op; a run reaches either complex64 kind in about five
-   cases. *)
+   some seeds: a scan of each word carrier that takes a direct kernel, a
+   complex64 unary and binary kind, and a map of interleaved elements, over rows
+   of elements two apart, which no quad reads. A drawn case is of float32, int32
+   or uint32 in about one case in thirty, and reaches a direct kernel only over
+   plain rows and a term of one op; a run reaches either complex64 kind in about
+   five cases. *)
 let rare_keys =
   let case (type v s) (dt : (v, s) D.t) seed =
     let x = Kernels_cases.seeded dt [| 3; 5 |] seed in
     let y = Kernels_cases.seeded dt [| 3; 5 |] (seed + 1) in
+    (Kernels_cases.Pair (x, y), seed, Kernels_cases.Plain)
+  in
+  let two_apart seed =
+    let rows = { M.start = 0; count = 3; step = 1 }
+    and apart = { M.start = 0; count = 5; step = 2 } in
+    let x = Kernels_cases.seeded D.Float32 [| 3; 10 |] seed in
+    let x = Option.get (A.move (M.Slice [| rows; apart |]) x) in
+    let y = Kernels_cases.seeded D.Float32 [| 3; 5 |] (seed + 1) in
     (Kernels_cases.Pair (x, y), seed, Kernels_cases.Plain)
   in
   [
@@ -22115,6 +22124,7 @@ let rare_keys =
     case D.Uint32 2;
     case D.Complex64 0;
     case D.Complex64 3;
+    two_apart 7;
   ]
 
 let law_keys case =
@@ -23786,7 +23796,8 @@ let () =
                pcase law_cut_pieces;
              prop ~count:200
                "a refined piece partitions its box within the buffer"
-               Gen.(pair pcase (int_range 0 40))
+               Gen.(
+                 pair pcase (frequency [ (1, constant 0); (9, int_range 0 40) ]))
                law_refine_pieces;
              prop ~count:40 ~examples:dst_pieces_examples
                "a contraction into a dst apart or of more outputs than a \

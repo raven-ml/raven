@@ -4281,8 +4281,17 @@ let matrix_cut_experts =
         routed
         (if scales_whole then ", scales whole" else "")
         pp_experts e sum pp_init init)
-    (let* ((_, _, _, (_, w, ids, _)) as c) = cut_experts in
-     let+ sum = bool and+ init = experts_init w ids in
+    (let* ((_, routed, _, (_, w, ids, _)) as c) = cut_experts in
+     let+ sum, init =
+       (* An input cut along [k] keeps a sum from its init on a path of its own,
+          which two in three of its few cases take. *)
+       let any = pair bool (experts_init w ids) in
+       if routed <> Cut_along_k then any
+       else
+         let full = Array.append (Nx.shape ids) [| (Nx_quant.shape w).(1) |] in
+         let kept = map (fun i -> (true, Some i)) (draw_init full) in
+         one_of [ any; kept ]
+     in
      (c, sum, init))
 
 let matrix_cut_experts_law

@@ -243,6 +243,22 @@ let reached ~apart =
 
 let any_layout = Gen.with_pp L.pp (Gen.one_of [ strided; reached ~apart:false ])
 
+(* [l], or at times, where [r] is at least 2, each of its elements as [r] along
+   a last axis: one time in four from an element past a multiple of [r], where
+   no element [r] times wider starts. *)
+let parted r l =
+  let open Gen in
+  if r < 2 || L.rank l = L.max_rank then constant l
+  else
+    let+ narrowed = bool
+    and+ past = frequency [ (3, constant 0); (1, constant 1) ] in
+    if not narrowed then l
+    else
+      L.v
+        ~offset:((L.offset l * r) + past)
+        ~strides:(Iarray.append (Iarray.map (( * ) r) (L.strides l)) [| 1 |])
+        (Iarray.append (L.shape l) [| r |])
+
 (* Movements of [s] drawn about the bounds of their preconditions, most of them
    refused. *)
 let near_bounds s =

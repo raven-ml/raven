@@ -35,6 +35,9 @@ let long_axis =
   let+ after = array ~size:(int_range 0 1) (int_range 1 3) in
   Array.concat [ before; [| n |]; after ]
 
+(* Shapes of no element. *)
+let empty = Gen.of_list [ [| 0 |]; [| 3; 0 |]; [| 0; 4 |]; [| 2; 0; 3 |] ]
+
 (* Reduce_cases' shapes with [long_axis] for its long axes, of up to 70 000
    terms, which the examples hold where a law needs them: small extents of any
    rank, a long axis, rows of a few to a few hundred terms, an empty axis beside
@@ -47,7 +50,6 @@ let shapes =
     let+ k = of_list ~pp:Format.pp_print_int [ 2; 4; 9; 64; 300 ] in
     [| r; k |]
   in
-  let empty = of_list [ [| 0 |]; [| 3; 0 |]; [| 0; 4 |]; [| 2; 0; 3 |] ] in
   frequency [ (5, small); (3, long_axis); (2, rows); (4, empty) ]
 
 (* Views *)
@@ -1767,9 +1769,9 @@ let tiled lo hi =
    past an Arg scan's chunk of 4096 from 16; 65 to 72 slices of 257 to 300
    terms, in units of 16 slices, the last partial; two or three slices of 12 to
    16 tiles of finite terms, which a few threads run as one unit; slices of one
-   term; and rows of 32-term tiles, 2 to 70 slices of 32, 33 or more terms,
-   scanned along the last axis or along the first through a transposed
-   operand. *)
+   term; rows of 32-term tiles, 2 to 70 slices of 32, 33 or more terms, scanned
+   along the last axis or along the first through a transposed operand; and a
+   shape of no element. *)
 let stat_scans dtypes reductions =
   Gen.with_pp pp_stat
     (let open Gen in
@@ -1810,9 +1812,18 @@ let stat_scans dtypes reductions =
        if last then ([| slices; len |], Some 1, false, false)
        else ([| len; slices |], Some 0, true, false)
      in
+     let none = map (fun s -> (s, None, false, false)) empty in
      let* s, axis, transposed, finite =
        frequency
-         [ (6, any); (1, long); (1, wide); (1, few); (1, one); (2, tiles) ]
+         [
+           (6, any);
+           (1, long);
+           (1, wide);
+           (1, few);
+           (1, one);
+           (2, tiles);
+           (1, none);
+         ]
      in
      let s = if Array.length s = 0 then [| 3 |] else s in
      let rank = Array.length s in
