@@ -144,3 +144,53 @@ let median_error a b =
   let errors = floats (Nx.vector_norm f64 ~axes:[ -1 ] gap) in
   Array.sort Float.compare errors;
   errors.(Array.length errors / 2)
+
+type rounds = {
+  center : (float, Nx.float64_elt, Nx.host) Nx.t;
+  radius : (float, Nx.float64_elt, Nx.host) Nx.t;
+  beside : (float, Nx.float64_elt, Nx.host) Nx.t;
+  apart : (float, Nx.float64_elt, Nx.host) Nx.t;
+  other : (float, Nx.float64_elt, Nx.host) Nx.t;
+  normal : (float, Nx.float64_elt, Nx.host) Nx.t;
+}
+
+let rounds distance =
+  let row ~uniform ~direction o =
+    let step = uniform 0.5 1. *: direction () in
+    let radii = [ uniform 1. 1.1; uniform 1. 1.1 ] in
+    [ list o; radii; list (o +: step); list (o +: (6. *: step)) ]
+    @ [ list (direction ()) ]
+  in
+  match columns [ 3; 1; 1; 3; 3; 3 ] (far_scene 1000 distance row) with
+  | [ center; radius; other; beside; apart; normal ] ->
+      let number x = Nx.squeeze ~axes:[ -1 ] x in
+      {
+        center;
+        radius = number radius;
+        beside;
+        apart;
+        other = number other;
+        normal;
+      }
+  | _ -> fail "six columns"
+
+let crossing s =
+  let gap = Nx.sub s.center s.beside in
+  let length = Nx.sqrt (Nx.vecdot gap gap) in
+  (* From [beside] along the normal, by the law of cosines. *)
+  let along =
+    let squares = Nx.sub (Nx.square s.other) (Nx.square s.radius) in
+    Nx.div (Nx.add (Nx.square length) squares) (Nx.mul_s length 2.)
+  in
+  let normal = Nx.div gap (Nx.unsqueeze ~axes:[ -1 ] length) in
+  let step = Nx.mul (Nx.unsqueeze ~axes:[ -1 ] along) normal in
+  let radius = Nx.sqrt (Nx.sub (Nx.square s.other) (Nx.square along)) in
+  { s with center = Nx.add s.beside step; radius; normal }
+
+let far name f =
+  cases name [ 10.; 100.; 1000. ] ~id:string_of_float (fun distance ->
+      f distance (rounds distance))
+
+let close ?(msg = "error") n x y =
+  let { Nx.Dtype.epsilon; _ } = Nx.Dtype.float_format Nx.float32 in
+  at_most ~msg float_exact ~than:(n *. epsilon) (median_error x y)

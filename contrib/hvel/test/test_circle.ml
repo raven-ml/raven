@@ -135,6 +135,113 @@ let normalizing =
         check 1e-14 [| 0.; 0.; 1. |] (Circle.normal c));
   ]
 
+(* Rounding *)
+
+let single x = Nx.cast Nx.float32 x
+
+let ring_of s =
+  Circle.make ~center:(single s.center) ~normal:(single s.normal)
+    ~radius:(single s.radius)
+
+let ball center radius =
+  Sphere.make ~center:(single center) ~radius:(single radius)
+
+let hits hit = Nx.item [] (Nx.sum (Nx.cast Nx.int64 hit))
+
+(* That what [f] makes of a scene has the center, the normal and the radius of
+   what [expected] does. The bounds are in epsilons, for a distance [d] to the
+   origin. *)
+let circle_far name ?(center = fun d -> 3. *. d) ?(normal = fun _ -> 1.) f
+    expected =
+  far name (fun d s ->
+      let c = f s and e = expected s in
+      close ~msg:"center" (center d) (Circle.center c) e.center;
+      close ~msg:"normal" (normal d) (Circle.normal c) e.normal;
+      close ~msg:"radius" (d *. d) (Circle.radius c) e.radius)
+
+(* The plane through [beside] across [normal]. *)
+let wall s = Plane.make ~point:(single s.beside) ~normal:(single s.normal)
+
+(* The circle where it cuts the sphere around [center], on vectors. *)
+let cut s =
+  let height = Nx.vecdot s.normal (Nx.sub s.center s.beside) in
+  let step = Nx.mul (Nx.unsqueeze ~axes:[ -1 ] height) s.normal in
+  let radius = Nx.sqrt (Nx.sub (Nx.square s.radius) (Nx.square height)) in
+  { s with center = Nx.sub s.center step; radius }
+
+let rounding =
+  let turned = { axis = (1., -2., 3.); angle = 2.; shift = (0., 0., 0.) } in
+  [
+    circle_far "make" ring_of Fun.id;
+    circle_far "normalize"
+      ~normal:(fun d -> d *. d /. 2.)
+      (fun s -> Circle.normalize (ring_of s))
+      Fun.id;
+    circle_far "through"
+      ~normal:(fun d -> d /. 2.)
+      (fun s ->
+        let a = Nx.cross s.normal (crossing s).normal in
+        let a = Nx.div a (Nx.unsqueeze ~axes:[ -1 ] (Vector.length a)) in
+        let at a =
+          let step = Nx.mul (Nx.unsqueeze ~axes:[ -1 ] s.radius) a in
+          single (Nx.add s.center step)
+        in
+        Circle.through (at a) (at (Nx.cross s.normal a)) (at (Nx.neg a)))
+      Fun.id;
+    circle_far "move"
+      ~normal:(fun _ -> 3.)
+      (fun s -> Circle.move (single (motion turned)) (ring_of s))
+      (fun s ->
+        let m = motion turned in
+        {
+          s with
+          center = Point.move m s.center;
+          normal = Vector.move m s.normal;
+        });
+    circle_far "Sphere.meet"
+      ~center:(fun d -> d *. d)
+      (fun s ->
+        let ~circle, ~hit:_ =
+          Sphere.meet (ball s.center s.radius) (ball s.beside s.other)
+        in
+        circle)
+      crossing;
+    circle_far "Plane.meet_sphere"
+      (fun s ->
+        let ~circle, ~hit:_ =
+          Plane.meet_sphere (wall s) (ball s.center s.radius)
+        in
+        circle)
+      cut;
+    far "distance" (fun d s ->
+        let x = Nx.sub s.apart s.center in
+        let height = Nx.vecdot s.normal x in
+        let along = Vector.length (Nx.cross s.normal x) in
+        close
+          (d *. d /. 2.)
+          (Circle.distance (ring_of s) (single s.apart))
+          (Vector.length
+             (Nx.stack ~axis:(-1)
+                [ height; Nx.sub along s.radius; Nx.zeros_like height ])));
+    far "spheres that cross and spheres apart" (fun _ s ->
+        let x = ball s.center s.radius in
+        let ~hit, .. = Sphere.meet x (ball s.beside s.other) in
+        equal ~msg:"crossing" int64 1000L (hits hit);
+        let ~hit, .. = Sphere.meet x (ball s.apart s.other) in
+        equal ~msg:"apart" int64 0L (hits hit));
+    far "planes that cut a sphere and planes apart" (fun _ s ->
+        let x = ball s.center s.radius in
+        let meets center =
+          let normal = single (crossing s).normal in
+          let p = Plane.make ~point:(single center) ~normal in
+          let ~hit, .. = Plane.meet_sphere p x in
+          let ~hit:hit', .. = Sphere.meet (Sphere.of_plane p) x in
+          (hits hit, hits hit')
+        in
+        equal ~msg:"cutting" (pair int64 int64) (1000L, 1000L) (meets s.beside);
+        equal ~msg:"apart" (pair int64 int64) (0L, 0L) (meets s.apart));
+  ]
+
 let () =
   exit
     (run "hvel circle"
@@ -142,4 +249,5 @@ let () =
          group "building" building;
          group "distance" distances;
          group "normalize" normalizing;
+         group "rounding" rounding;
        ])

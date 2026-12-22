@@ -243,6 +243,9 @@ let meetings =
 
 (* Rounding *)
 
+let ball center radius =
+  Sphere.make ~center:(single center) ~radius:(single radius)
+
 (* A point as a sphere, moved and measured in float32 from a place 1 away. *)
 let rounding =
   [
@@ -268,6 +271,34 @@ let rounding =
             at_most float_exact ~than
               (median_error (Nx.ones_like measured) measured)
         | _ -> fail "three columns");
+    far "the numbers of a sphere" (fun d s ->
+        let x = ball s.center s.radius and y = ball s.beside s.other in
+        let gap = Nx.sub s.center s.beside in
+        let square = Nx.vecdot gap gap in
+        close ~msg:"center" 1. (Sphere.center x) s.center;
+        close ~msg:"radius" (d *. d /. 2.) (Sphere.radius x) s.radius;
+        close ~msg:"signed distance" (d *. d)
+          (Sphere.signed_distance x (single s.beside))
+          (Nx.sub (Nx.sqrt square) s.radius);
+        let radii = Nx.add (Nx.square s.radius) (Nx.square s.other) in
+        close ~msg:"inner product" (d *. d) (Sphere.inner_product x y)
+          (Nx.div_s (Nx.sub radii square) 2.));
+    far "a moved sphere" (fun d s ->
+        let m = motion { axis = (1., -2., 3.); angle = 2.; shift = o } in
+        let x = Sphere.move (single m) (ball s.center s.radius) in
+        close ~msg:"center" (3. *. d) (Sphere.center x) (Point.move m s.center);
+        close ~msg:"radius" (d *. d) (Sphere.radius x) s.radius);
+    far "a sphere through four points" (fun d s ->
+        let n = s.normal and m = (crossing s).normal in
+        let at v =
+          let step = Nx.mul (Nx.unsqueeze ~axes:[ -1 ] s.radius) v in
+          single (Nx.add s.center step)
+        in
+        let up = Vector.length (Nx.cross n m) in
+        let up = Nx.div (Nx.cross n m) (Nx.unsqueeze ~axes:[ -1 ] up) in
+        let x = Sphere.through (at n) (at (Nx.neg n)) (at m) (at up) in
+        close ~msg:"center" d (Sphere.center x) s.center;
+        close ~msg:"radius" (d *. d /. 2.) (Sphere.radius x) s.radius);
   ]
 
 let () =

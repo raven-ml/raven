@@ -118,3 +118,38 @@ val columns : int list -> ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t list
 val median_error : ('v, 's, 'd) Nx.t -> ('w, 'r, 'd) Nx.t -> float
 (** [median_error x y] is the median over the first axis of the distances
     between the rows of [x] and [y]. *)
+
+type rounds = {
+  center : (float, Nx.float64_elt, Nx.host) Nx.t;
+  radius : (float, Nx.float64_elt, Nx.host) Nx.t;  (** Between 1 and 1.1. *)
+  beside : (float, Nx.float64_elt, Nx.host) Nx.t;
+      (** A center from 0.5 to 1 away. A sphere around it whose radius is
+          between 1 and 1.1 crosses the first. *)
+  apart : (float, Nx.float64_elt, Nx.host) Nx.t;
+      (** A center from 3 to 6 away. Such a sphere around it is outside. *)
+  other : (float, Nx.float64_elt, Nx.host) Nx.t;
+      (** The radius of the spheres around [beside] and [apart]. *)
+  normal : (float, Nx.float64_elt, Nx.host) Nx.t;  (** Of length 1. *)
+}
+(** Spheres and circles on the first axis, in numbers that float32 holds. *)
+
+val rounds : float -> rounds
+(** [rounds distance] is 1000 of them at [distance] from the origin. *)
+
+val crossing : rounds -> rounds
+(** [crossing s] is the circles where the spheres of [center] and [beside]
+    cross, as [center], [radius] and [normal], computed on vectors relative to
+    [beside]. The normal points to [center]. *)
+
+val far : string -> (float -> rounds -> unit) -> Windtrap.test
+(** [far name f] is a test of [f distance (rounds distance)] at a distance of
+    10, of 100 and of 1000. *)
+
+val close :
+  ?msg:string ->
+  float ->
+  (float, Nx.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.float64_elt, Nx.host) Nx.t ->
+  unit
+(** [close n x y] asserts that the median error of [x], which should be [y], is
+    at most [n] times the epsilon of float32. *)

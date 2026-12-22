@@ -88,23 +88,35 @@ let some_circle () =
   let open Algebra in
   blade [ E 3; Origin ] - (of_float 0.5 * blade [ E 3; Infinity ])
 
-(* The normal of [s ∧ t] is [n = w' v - w v'], for the vectors and the weights
-   of [s] and [t], and its square is [-|n|² r²]. Two planes have [n = 0], and so
-   do spheres around one center, up to the rounding of [w' v] and [w v']. *)
+(* The circle is [s ∧ t], whose terms are products of two positions that cancel.
+   Far from the origin their rounding hides the circle. The plane [n = w' s - w
+   t] that holds it, for the weights [w] and [w'] of [s] and [t], subtracts the
+   positions first. It has no part on the origin.
+
+   Two planes have [n = 0], and so do spheres around one center, up to the
+   rounding of [w' s] and [w t]. As [n ∧ s] is [w (s ∧ t)] and [n ∧ t] is [w' (s
+   ∧ t)], [n] cuts both spheres in the circle. It cuts the one whose center is
+   nearer to the origin, which has smaller numbers and is no plane. It misses
+   where its distance to that center, a multiple of their inner product, is
+   greater than the radius. *)
 let meet s t =
   let by = "Hvel.Sphere.meet" in
   let s, t = Kind.two "Sphere.meet" (sphere s) (sphere t) in
-  let u = read s and v = read t in
-  let c = Algebra.wedge u v in
-  let size weight x =
-    Nx.mul (Nx.square weight) (Vector.square (Kind.part 0 3 x))
+  let s = read s and t = read t in
+  let flat a = Algebra.without [ [ Origin ] ] a in
+  let ws = Algebra.(flat (of_number (weight ~by t) * s)) in
+  let wt = Algebra.(flat (of_number (weight ~by s) * t)) in
+  let n = Algebra.(ws - wt) in
+  let n2 = Algebra.norm2 ~by n in
+  let s2 = Algebra.norm2 ~by ws and t2 = Algebra.norm2 ~by wt in
+  let rounding = Nx.mul_s (Nx.add s2 t2) (Vector.least_sine n2 ** 2.) in
+  let concentric = Nx.less_equal n2 rounding in
+  let nearer = Algebra.where (Nx.less_equal s2 t2) s t in
+  let apart =
+    Nx.greater
+      (Nx.square (Algebra.inner ~by n nearer))
+      (Nx.mul n2 (Algebra.norm2 ~by nearer))
   in
-  let size = Nx.add (size (weight ~by v) s) (size (weight ~by u) t) in
-  let rounding = Nx.mul_s size (Vector.least_sine size ** 2.) in
-  let concentric =
-    Nx.less_equal (Algebra.norm2 ~by (Kind.carrier c)) rounding
-  in
-  let apart = Nx.less_s (Algebra.norm2 ~by c) 0. in
   let hit = Nx.logical_not (Nx.logical_or concentric apart) in
-  let c = Algebra.where hit c (some_circle ()) in
+  let c = Algebra.(where hit (wedge n nearer) (some_circle ())) in
   (~circle:(Kind.Conversions.to_circle c), ~hit)
