@@ -210,17 +210,41 @@ let discover () =
           let first = Array.map (fun _ -> None) devices in
           Ok { devices; buses; held = each unheld; first; reached = each [] })
 
+(* The process that first asked for CUDA, or [0], and why a child of it is
+   refused. CUDA answers a child of a process that started it
+   CUDA_ERROR_NOT_INITIALIZED at every call, and a call in flight in the parent
+   may have left the child its locks held, as it may [lock]. So [find_gpus],
+   which every open passes, refuses such a child before it takes any, with the
+   parent's failure if its last load failed. It is first set as [lock]'s first
+   step, with nothing between that polls, and is never [0] after: a child finds
+   [lock] free where it is [0]. *)
+let starter = Atomic.make (0, "")
+
 (* Loads the library and finds its GPUs at the first call that needs them, until
    they are found: a failed load is tried again by the next call, so a driver
    installed meanwhile is found. *)
 let find_gpus () =
-  protect lock @@ fun () ->
-  match !gpus with
-  | Some g -> Ok g
-  | None ->
-      let r = discover () in
-      Result.iter (fun g -> gpus := Some g) r;
-      r
+  let pid = Unix.getpid () in
+  let mine =
+    ( pid,
+      "CUDA started before this process was forked, and a forked child cannot \
+       use it; fork before the first call of CUDA" )
+  in
+  match Atomic.get starter with
+  | started, why when started <> 0 && started <> pid -> Error why
+  | _ -> (
+      protect lock @@ fun () ->
+      Atomic.set starter mine;
+      match !gpus with
+      | Some g -> Ok g
+      | None -> (
+          match discover () with
+          | Ok g as r ->
+              gpus := Some g;
+              r
+          | Error why as r ->
+              Atomic.set starter (pid, why);
+              r))
 
 (* Memory *)
 

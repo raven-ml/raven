@@ -100,6 +100,24 @@ let words_in_child () =
       | _, (WSIGNALED n | WSTOPPED n) ->
           failf "the child stopped on signal %d" n)
 
+(* A child whose parent started CUDA is refused each call that would start it,
+   with the reason. *)
+let refused_in_child () =
+  S.with_ @@ fun _ ->
+  let answer what = function Ok _ -> what ^ ": Ok" | Error why -> why in
+  let refusal =
+    "CUDA started before this process was forked, and a forked child cannot \
+     use it; fork before the first call of CUDA"
+  in
+  equal (list string)
+    [ refusal; refusal; refusal ]
+    (Rig_support.in_child (fun () ->
+         [
+           answer "count" (C.count ());
+           answer "buses" (C.buses ());
+           answer "the open" (Rig_gpu_support.opened (C.gpu 0));
+         ]))
+
 let () =
   exit
     (run "rig_cuda.fork"
@@ -107,4 +125,6 @@ let () =
          test "a child calls no CUDA for the graph it inherited"
            inherited_graphs;
          test "a child's devices use rig's array of words" words_in_child;
+         test "a child is refused CUDA, which its parent started"
+           refused_in_child;
        ])

@@ -86,11 +86,18 @@
 
     The CUDA library ([libcuda]) is loaded at the first call of {!count},
     {!buses} or an opener's [make], by its standard name from the platform's
-    library search path: [libcuda.so.1] (or [libcuda.so]) on Linux,
-    [nvcuda.dll] on Windows, [libcuda.dylib] on macOS. A library of that name
-    earlier on the path is loaded in its place, for the whole process. A load
-    that fails is tried again at the next call. Building and linking this
-    library needs no CUDA installation. *)
+    library search path: [libcuda.so.1] (or [libcuda.so]) on Linux, [nvcuda.dll]
+    on Windows, [libcuda.dylib] on macOS. A library of that name earlier on the
+    path is loaded in its place, for the whole process. A load that fails is
+    tried again at the next call. Building and linking this library needs no
+    CUDA installation.
+
+    CUDA does not cross a fork: every call of a child whose parent started it
+    fails. {!count}, {!buses} and an opener's [make] are [Error] in a child of
+    [fork] whose parent had begun one of them, and wait for none of the parent's
+    calls. If the parent's last load failed, they give its failure, and the
+    child tries no load of its own. A program that forks children to use a GPU
+    forks them before it calls CUDA ([Rig_gpus.opens]). *)
 
 type t
 (** The type for open devices: a GPU's primary context, two streams and a
