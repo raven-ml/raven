@@ -6,6 +6,7 @@
 #define LZ_DEFLATE_FORMAT_H
 
 #include <stdint.h>
+#include <string.h>
 
 /* A match's length (section 3.2.5). */
 #define MIN_MATCH 3
@@ -46,5 +47,26 @@ static const uint8_t pre_order[NPRE] = {16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
                                         11, 4,  12, 3, 13, 2, 14, 1, 15};
 static const uint8_t pre_extra[NPRE] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                                         0, 0, 0, 0, 0, 0, 2, 3, 7};
+
+/* Section 3.2.6: the lengths of the fixed literal/length code, then of the
+   fixed distance code. */
+static inline void fixed_lengths(uint8_t lens[NLITLEN + NDIST]) {
+  memset(lens, 8, 144);
+  memset(lens + 144, 9, 112);
+  memset(lens + 256, 7, 24);
+  memset(lens + 280, 8, 8);
+  memset(lens + NLITLEN, 5, NDIST);
+}
+
+/* Section 3.1.1: a code is sent from its highest bit and every other field
+   from its lowest. [reverse c n] is the code [c], of [n] bits, 1 to 16, as
+   a field. */
+static inline uint32_t reverse(uint32_t c, unsigned n) {
+  c = ((c & 0x5555) << 1) | ((c >> 1) & 0x5555);
+  c = ((c & 0x3333) << 2) | ((c >> 2) & 0x3333);
+  c = ((c & 0x0F0F) << 4) | ((c >> 4) & 0x0F0F);
+  c = ((c & 0x00FF) << 8) | ((c >> 8) & 0x00FF);
+  return c >> (16 - n);
+}
 
 #endif

@@ -581,14 +581,6 @@ struct code {
   uint8_t len[NSYM];
 };
 
-LZ_INLINE uint32_t reverse(uint32_t c, unsigned n) {
-  c = ((c & 0x5555) << 1) | ((c >> 1) & 0x5555);
-  c = ((c & 0x3333) << 2) | ((c >> 2) & 0x3333);
-  c = ((c & 0x0F0F) << 4) | ((c >> 4) & 0x0F0F);
-  c = ((c & 0x00FF) << 8) | ((c >> 8) & 0x00FF);
-  return c >> (16 - n);
-}
-
 /* [canonical len n word count] gives the [n] symbols the canonical
    codewords of their lengths (RFC 1951, 3.2.2), [count[l]] of length
    [l]. */
@@ -722,15 +714,12 @@ static void huffman(const uint32_t *freq, unsigned n, unsigned max,
 }
 
 static void fixed_code(struct code *c) {
+  fixed_lengths(c->len);
   unsigned count[MAX_CODE + 2] = {0};
-  for (unsigned s = 0; s < NLITLEN; s++) {
-    c->len[s] = s < 144 ? 8 : s < 256 ? 9 : s < 280 ? 7 : 8;
-    count[c->len[s]]++;
-  }
+  for (unsigned s = 0; s < NLITLEN; s++) count[c->len[s]]++;
   canonical(c->len, NLITLEN, c->word, count);
   unsigned dcount[MAX_CODE + 2] = {0};
   dcount[5] = NDIST;
-  for (unsigned s = 0; s < NDIST; s++) c->len[DIST0 + s] = 5;
   canonical(c->len + DIST0, NDIST, c->word + DIST0, dcount);
 }
 

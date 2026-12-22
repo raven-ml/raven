@@ -128,12 +128,6 @@ static uint32_t entry(enum code kind, unsigned sym, unsigned len) {
   }
 }
 
-static unsigned reverse(unsigned code, unsigned len) {
-  unsigned r = 0;
-  for (; len > 0; len--, code >>= 1) r = r << 1 | (code & 1);
-  return r;
-}
-
 /* [build t root lens n kind] fills [t] with the decode table of the
    canonical code (RFC 1951, 3.2.2) whose lengths are lens[0..n), and is
    the bits of its root: [root], or for the literal/length code the longest
@@ -223,14 +217,9 @@ static void build_codes(struct lz_deflate_dec *st, unsigned nlit,
   build(st->dist, DIST_BITS, st->lens + nlit, ndist, DIST);
 }
 
-/* RFC 1951, 3.2.6: the fixed codes' lengths. */
+/* The tables of the fixed codes. */
 static void load_fixed(struct lz_deflate_dec *st) {
-  uint8_t *lens = st->lens;
-  memset(lens, 8, 144);
-  memset(lens + 144, 9, 112);
-  memset(lens + 256, 7, 24);
-  memset(lens + 280, 8, 8);
-  memset(lens + NLITLEN, 5, NDIST);
+  fixed_lengths(st->lens);
   build_codes(st, NLITLEN, NDIST);
   st->fixed = true;
 }
