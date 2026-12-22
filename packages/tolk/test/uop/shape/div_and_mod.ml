@@ -669,3 +669,84 @@ let div_and_mod_symbolic =
           cover_forms d;
           keeps_lanes u env);
     ]
+
+(* Tests of an index *)
+
+(* A test that [c] divides [f0 * u + f1 * v + k], written as its remainder below
+   1 or equal to 0. *)
+type index = {
+  f0 : int;
+  f1 : int;
+  k : int;
+  c : int;
+  bounds : (int * int) list;
+  below : bool;
+}
+
+let index_var name (lo, hi) = var name lo hi
+
+let index_sum t =
+  let u = index_var "u" (List.nth t.bounds 0) in
+  let v = index_var "v" (List.nth t.bounds 1) in
+  Ops.O.((u * int t.f0) + (v * int t.f1) + int t.k)
+
+let divides t =
+  let r = Ops.O.(index_sum t % int t.c) in
+  if t.below then Ops.lt r (int 1) else Ops.eq r (int 0)
+
+(* Factors within 3 of a multiple of [c]: the terms' remainders are then small
+   enough, often, for their sum to reach one multiple of [c]. *)
+let gen_index =
+  let open Gen in
+  let pp ppf t =
+    Format.fprintf ppf "%a, below 1: %b" Ops.pp (divides t) t.below
+  in
+  let bound =
+    let+ lo = int_range (-3) 3 and+ size = int_range 0 8 in
+    (lo, lo + size)
+  in
+  with_pp pp
+    (let* c = int_range 1 40 in
+     let factor =
+       let+ q = int_range (-2) 2 and+ r = int_range (-3) 3 in
+       (q * c) + r
+     in
+     let+ f0 = factor
+     and+ f1 = factor
+     and+ k = int_range (-50) 50
+     and+ b0 = bound
+     and+ b1 = bound
+     and+ below = bool in
+     { f0; f1; k; c; bounds = [ b0; b1 ]; below })
+
+(* [keeps_everywhere t u u'] is the claim that [u'] has the value of [u] at
+   every value of [t]'s variables. *)
+let keeps_everywhere t u u' =
+  let within (lo, hi) = List.init (hi - lo + 1) (( + ) lo) in
+  List.iter
+    (fun (v0, v1) ->
+      let vars = [ ("u", i v0); ("v", i v1) ] in
+      equal Dtypes.const
+        ~msg:(Printf.sprintf "at u = %d, v = %d" v0 v1)
+        (Interpreter.eval ~vars u)
+        (Interpreter.eval ~vars u'))
+    (List.concat_map
+       (fun v0 -> List.map (fun v1 -> (v0, v1)) (within (List.nth t.bounds 1)))
+       (within (List.nth t.bounds 0)))
+
+let pm_multiples =
+  let multiples = Simplification.rewrite Shape.pm_multiples in
+  group "pm_multiples"
+    [
+      prop "keeps whether a constant divides an index" gen_index (fun t ->
+          let u = divides t in
+          let u' = multiples u in
+          cover ~share:0.1 "rewritten" (not (Ops.equal u u'));
+          keeps_everywhere t u u');
+      test "compares i and j where 17 divides 16 i + j" (fun () ->
+          let i = var "i" 0 15 and j = var "j" 0 15 in
+          let u = multiples Ops.O.(((i * int 16) + j) % int 17 < int 1) in
+          equal uop
+            (Simplification.symbolic (Ops.eq j i))
+            (Simplification.symbolic u));
+    ]

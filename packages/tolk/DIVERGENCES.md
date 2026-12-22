@@ -12462,6 +12462,18 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Selection suite, the kernel `24 elements at places chosen
   by comparisons`.
 
+## D651. A test that a constant divides an index compares two parts of it
+
+- **tinygrad:** `uop/divandmod.py` and `uop/symbolic.py`, which compute the
+  remainder and compare it with 0.
+- **tolk:** `Shape.pm_multiples`, once a kernel's lanes are chosen
+  (`Codegen.full_rewrite_to_sink`).
+- **Differs:** where an expression congruent to the index reaches one multiple
+  of the constant, the test is that the terms it adds equal those it takes away.
+- **Reason:** (d): the places of an identity matrix's ones are such a test.
+  `x86/identity_16` in `bench/bench_tolk.ml` measures it: 3 times as long.
+- **Pinned by:** the Shape suite, the group `pm_multiples`.
+
 ## D680. NVIDIA's instructions are tolk's own
 
 - **tinygrad:** none of its own: `renderer/cstyle.py` `CUDARenderer` writes C for

@@ -1490,6 +1490,76 @@ end)
 let memo = Memo.create 64
 let memo_lock = Mutex.create ()
 
+(* The constant factor of each of [us], and what it multiplies. *)
+let factored us =
+  let split u =
+    let f = const_factor u in
+    (`Int f, Option.get (divides u f))
+  in
+  List.split (List.map split us)
+
+(* The sum [x] as [factored] terms, none by 0, and a constant. *)
+let linear x =
+  let varying, const = pop_const x in
+  let by_zero u = Bigint.equal (const_factor u) Bigint.zero in
+  let us = List.filter (Fun.negate by_zero) (split_uop varying Op.Add) in
+  (factored us, number const)
+
+(* The expressions congruent modulo [c] to the sum of [factors] times [terms]
+   and [const], each as its factors with its least and greatest value: a term
+   takes the remainder r or r - c of the smaller magnitude, keeping the range
+   narrow. Both are tried for a lone term, and for the only varying term with r
+   = c / 2 (two such terms span c and never fold). *)
+let residues factors terms const c =
+  let lone = List.length terms = 1 in
+  let tie f v = Value.(f % c * of_int 2 = c) && Value.(vmin v <> vmax v) in
+  let one_tie =
+    List.length (List.filter Fun.id (List.map2 tie factors terms)) = 1
+  in
+  let choices f v =
+    (* r is in [0, c), so r is the smaller in magnitude iff r <= c - r *)
+    let r = Value.(f % c) in
+    if lone || (one_tie && tie f v) then [ r; Value.(r - c) ]
+    else [ (if Value.(r <= c - r) then r else Value.(r - c)) ]
+  in
+  let ranged rems =
+    let lo, hi =
+      List.fold_left2
+        (fun (lo, hi) r v ->
+          let a = Value.(r * vmin v) and b = Value.(r * vmax v) in
+          Value.(lo + min a b, hi + max a b))
+        Value.(const % c, const % c)
+        rems terms
+    in
+    (rems, lo, hi)
+  in
+  Seq.map ranged (cartesian (List.map2 choices factors terms))
+
+(* The expression of factors [rems] on [terms], plus [const]. *)
+let residue rems terms const =
+  O.(sum (List.map2 (fun r v -> lit r * v) rems terms) + lit const)
+
+(* Whether the constant [c] divides [x], as the equality of the terms of an
+   expression congruent to [x], those it adds and those it takes away, if the
+   expression has one multiple of [c] in its range: of i and j below 16, 17
+   divides 16 i + j where j is i. *)
+let divided_by x c =
+  let (factors, terms), const = linear x in
+  let one_multiple (rems, lo, hi) =
+    let multiple = Value.(((lo // c) + one) * c) in
+    if Value.(lo <= multiple - c || multiple + c <= hi) then None
+    else
+      let side sign =
+        let scaled r v = O.(lit (Value.max zero Value.(sign * r)) * v) in
+        let const = Value.(sign * ((const % c) - multiple)) in
+        O.(sum (List.map2 scaled rems terms) + lit (Value.max zero const))
+      in
+      Some (eq (side one) (side (Value.of_int (-1))))
+  in
+  if Value.(c > zero) then
+    Seq.find_map one_multiple (residues factors terms const c)
+  else None
+
 let rec fold_divmod_general d =
   match Mutex.protect memo_lock (fun () -> Memo.find_opt memo d) with
   | Some ret -> ret
@@ -1541,48 +1611,15 @@ and fold d =
         (divides x_peeled (Value.to_z c))
   in
   let folds () =
-    (* The shared decomposition: const_factor u divides u *)
-    let factors = List.map (fun u -> `Int (const_factor u)) uops_no_const in
-    let terms =
-      List.map2
-        (fun u f -> Option.get (divides u (Value.to_z f)))
-        uops_no_const factors
-    in
+    let factors, terms = factored uops_no_const in
     (* fold_divmod_congruence: fold if x is congruent to an expression whose
-       range is within one period of c. Each term takes the remainder r or r - c
-       of the smaller magnitude, keeping the range narrow; both are tried for a
-       lone term, and for the only varying term with r = c / 2 (two such terms
-       span c and never fold). *)
+       range is within one period of c *)
     let congruence () =
-      let lone = List.length terms = 1 in
-      let tie f v = Value.(f % c * of_int 2 = c) && Value.(vmin v <> vmax v) in
-      let one_tie =
-        List.length (List.filter Fun.id (List.map2 tie factors terms)) = 1
-      in
-      let choices f v =
-        (* r is in [0, c), so r is the smaller in magnitude iff r <= c - r *)
-        let r = Value.(f % c) in
-        if lone || (one_tie && tie f v) then [ r; Value.(r - c) ]
-        else [ (if Value.(r <= c - r) then r else Value.(r - c)) ]
-      in
-      (* The range of sum (r * v) + const % c, computed before building it. *)
-      let fold rems =
-        let lo, hi =
-          List.fold_left2
-            (fun (lo, hi) r v ->
-              let a = Value.(r * vmin v) and b = Value.(r * vmax v) in
-              Value.(lo + min a b, hi + max a b))
-            Value.(const % c, const % c)
-            rems terms
-        in
+      let fold (rems, lo, hi) =
         let q = Value.(lo // c) in
         if Value.(q <> hi // c) then None
         else if is_mod then
-          Some
-            O.(
-              sum (List.map2 (fun r v -> lit r * v) rems terms)
-              + lit Value.(const % c)
-              - lit Value.(q * c))
+          Some O.(residue rems terms Value.(const % c) - lit Value.(q * c))
         else
           let quotient (f, r) v = O.(lit Value.((f - r) // c) * v) in
           let quotients =
@@ -1590,7 +1627,7 @@ and fold d =
           in
           Some O.(sum quotients + lit Value.(const // c) + lit q)
       in
-      Seq.find_map fold (cartesian (List.map2 choices factors terms))
+      Seq.find_map fold (residues factors terms const c)
     in
     (* nest_by_factor: x // c is (x // f) // (c // f), and x % c is (x // f % (c
        // f)) * f + x % f, for f a term's factor dividing c or the gcd of every
@@ -1721,6 +1758,15 @@ let div_and_mod_symbolic =
         (* Slow rules *)
         rule (Upat.v ~op:floor_ops ~dtype:[ Dtype.Weak_int ] ~name:"d" ())
           (fun m -> fold_divmod_general (m "d"));
+      ])
+
+let pm_multiples =
+  Pattern_matcher.v (fun () ->
+      let x = Upat.var ~dtype:[ Dtype.Weak_int ] "x" and c = Upat.cvar "c" in
+      let divides m = divided_by (m "x") (num (m "c")) in
+      [
+        rule Upat.(x % c < int 1) divides;
+        rule (Upat.eq Upat.(x % c) (Upat.int 0)) divides;
       ])
 
 (* Cleaning up movements *)

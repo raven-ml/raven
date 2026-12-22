@@ -23,6 +23,7 @@ let () =
          Rules.commutative;
          Rules.symbolic_group;
          Div_and_mod.div_and_mod_symbolic;
+         Div_and_mod.pm_multiples;
          Rules.values_of_constants;
          Mop_cleanup.mop_cleanup;
          Rules.weak_constants;

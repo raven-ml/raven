@@ -898,6 +898,12 @@ val symbolic : (unit, Ops.t) Ops.Pattern_matcher.t
 
 (** {2:divmod Division and remainder} *)
 
+val pm_multiples : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_multiples] rewrites a test that a constant divides an index, [x % c < 1]
+    or [x % c = 0], as one that two parts of the index are equal, where an
+    expression with [x]'s remainder reaches one multiple of [c]: for [i] and [j]
+    in \[0;15\], 17 divides [16 * i + j] where [j = i]. *)
+
 val div_and_mod_symbolic : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [div_and_mod_symbolic] rewrites divisions and remainders. With [x] and [y]
     nodes and [a], [c] and [d] constants:

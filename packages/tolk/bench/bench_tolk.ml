@@ -349,6 +349,7 @@ let instruction_kernels =
     "first_row";
     "squared_norms";
     "first_places";
+    "identity_16";
     "take_or_own";
     "row_sums";
     "sum_of_matmuls";
