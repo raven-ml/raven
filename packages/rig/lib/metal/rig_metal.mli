@@ -103,7 +103,13 @@
     ["Metal made no residency set"]. Apple's feature set tables list residency
     sets for no Mac family. Under Metal's API validation ([MTL_DEBUG_LAYER]),
     the open of a GPU of a Mac family without them may end the process instead
-    of returning the refusal. *)
+    of returning the refusal.
+
+    A program that forks children to use the GPU forks them before it calls
+    {!count} or an opener's [make]: Apple does not state what Metal does in a
+    child of a process that used it. A child cannot reach Metal's compiler
+    service, so {!entry} answers only for functions whose pipelines Metal's
+    shader cache holds ({!section-code}). *)
 
 type t
 (** The type for open devices. *)

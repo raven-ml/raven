@@ -124,8 +124,10 @@ val opens : string -> (unit, string) result
     the children it forks later open the device as that child did.
 
     [Error why] if [name] is no name, as {!val-open_} says, before any fork; if
-    the child dies, [why] says how. Raises as [Unix.fork] does: [Failure]
-    if the process has ever spawned a domain, and wherever the system has no
-    [fork], such as on Windows. A process that cannot fork calls {!val-open_}.
-    Call it before the process starts a thread: in a child of a process with
-    several threads, only async-signal-safe calls are defined. *)
+    the child dies, [why] says how. Raises as [Unix.fork] does: [Failure] if the
+    process has ever spawned a domain, and wherever the system has no [fork],
+    such as on Windows. A process that cannot fork calls {!val-open_}. Call it
+    before the process starts a thread where that is possible: the child waits
+    for no call of rig's in its parent but the first {!Rig_metal.count} or open
+    of a Metal GPU, and a lock that another thread holds inside the C library or
+    a vendor's at the fork stays held in it. *)
