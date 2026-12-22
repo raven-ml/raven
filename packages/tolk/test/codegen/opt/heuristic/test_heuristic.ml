@@ -4747,7 +4747,11 @@ let live_registers =
 (* The upcasts of [k] once optimised on [t]: each split's axis and amount, [0]
    for an axis taken whole. *)
 let upcasts_on t k =
-  let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
+  let target = Kernel_calls.target_of_string t in
+  let ren =
+    if target.renderer = "AMD" then Amd.renderer target
+    else Cstyle.without_compiler target
+  in
   let k = K.v k ren in
   K.convert_weak_to_global k;
   List.filter_map
@@ -4839,9 +4843,11 @@ let mapped_product ?side ?(biased = false) m =
    whole, and nothing takes [masked 70]'s. [product 16], short of sm_89's units,
    takes the contraction rule's unroll by 4 at 313, uncounted, and [product 62],
    whose operand's 63 values run in every lane of the upcast, takes one upcast.
-   Metal states none, and takes every split. *)
+   A thread in tolk's instructions for AMD has 256, which [wide 63] fills at 4
+   lanes. Metal and comgr's kernels state none, and take every split. *)
 let lanes_within_registers =
   let cuda = "CUDA:CUDA:sm_89" and metal = "METAL:METAL:Apple9" in
+  let amd = "AMD:AMD:gfx1201" and hip = "AMD:HIP:gfx1201" in
   cases "a split makes lanes only while they fit the thread registers"
     ~id:(fun (name, t, _, _) -> Printf.sprintf "%s on %s" name t)
     [
@@ -4850,6 +4856,15 @@ let lanes_within_registers =
         (fun () -> map Dtype.Float32 65536 (wide 62)),
         [ (0, 4) ] );
       ("map wide 63", cuda, (fun () -> map Dtype.Float32 65536 (wide 63)), []);
+      ( "map wide 63",
+        amd,
+        (fun () -> map Dtype.Float32 65536 (wide 63)),
+        [ (0, 4) ] );
+      ("map wide 64", amd, (fun () -> map Dtype.Float32 65536 (wide 64)), []);
+      ( "map wide 64",
+        hip,
+        (fun () -> map Dtype.Float32 65536 (wide 64)),
+        [ (0, 4) ] );
       ( "map wide 63",
         metal,
         (fun () -> map Dtype.Float32 65536 (wide 63)),

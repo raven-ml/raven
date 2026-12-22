@@ -8,7 +8,8 @@
 (** How kernels are planned for AMD's GPUs, whoever writes their code.
 
     A plan fixes the order of a sum, so two renderers of one GPU that share it
-    compute the same bits. *)
+    compute the same bits, but where [thread_registers] keeps one from unrolling
+    a sum that the other unrolls. *)
 
 (**/**)
 
@@ -18,6 +19,7 @@ val fp8s : string -> Dtype.t list
 
 val renderer :
   name:string ->
+  ?thread_registers:int ->
   ?launch_members:int ->
   ?seeds:Renderer.seeds ->
   extra_matcher:(unit, Ops.t) Ops.Pattern_matcher.t ->

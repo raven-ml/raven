@@ -2650,8 +2650,11 @@ let dplan (r : Renderer.t) ?ahead a ~marked =
         / 4
       in
       (* The registers a lane has for them. On a core of a target whose count
-         tolk does not state, Metal's and AMD's, what [q̄] holds at
-         {!derivative_dims} in one block, 88 of Apple's 128: unmeasured. *)
+         tolk does not state, Metal's and comgr's, what [q̄] holds at
+         {!derivative_dims} in one block, 88 of Apple's 128: unmeasured. In the
+         instructions tolk writes for gfx1201 the kernels that count 240, within
+         the budget as on sm_89, spill 76 to 102 lines of 3,000, and those at
+         232 none: not timed. *)
       let room t =
         match (c.mul, r.thread_registers) with
         | Fma, _ -> lane_accumulators

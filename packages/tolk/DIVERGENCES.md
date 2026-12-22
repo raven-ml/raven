@@ -10798,12 +10798,14 @@ D466.
   which `Heuristic_host.fits` and `Heuristic_host.within_thread` ask of the
   count `Heuristic_host.thread` makes once a decision, weighed as
   `Heuristic_host.count` says.
-- **Differs:** on CUDA and NV, which state a thread's 255 registers, the
-  masked upcasts, the upcast loop, the unroll of a reduce and the upcast
-  by 4 take a split only while the kernel's values, each counted in the
-  lanes it runs in and in as many more as the split makes where it runs
-  inside the split axis, hold at most 255 32-bit registers at once in the
-  order the linearizer lists them. In a GPU's contraction the upcast loop
+- **Differs:** on CUDA and NV, which state a thread's 255 registers, and in
+  the instructions tolk writes for AMD, which state 256, the masked
+  upcasts, the upcast loop, the unroll
+  of a reduce and the upcast by 4 take a split only while the kernel's
+  values, each counted in the lanes it runs in and in as many more as the
+  split makes where it runs inside the split axis, hold at most that many
+  32-bit registers at once in the order the linearizer lists them. In a
+  GPU's contraction the upcast loop
   counts each value other than a load that no reduce reads, what the
   contraction computes from its results to store, in one lane, and its
   results in their lanes until the last such value reads them. The layouts
@@ -10818,9 +10820,9 @@ D466.
   and compiles to 80), blocks only where what it stores, so counted with
   its results in their doubled lanes, fits; staged products, which hold at
   most 64 outputs a thread; tensor cores, whose fragments the hardware
-  fixes; and streams, whose layout fixes a thread's rows. Metal, AMD and
-  the host state no budget and split as tinygrad does; the host keeps its
-  own vector budget. The count is not an allocation: a compiler
+  fixes; and streams, whose layout fixes a thread's rows. Metal, comgr's
+  kernels and the host state no budget and split as tinygrad does; the
+  host keeps its own vector budget. The count is not an allocation: a compiler
   reschedules a long scalar chain into fewer registers (a map of 3905
   operations counts 258 where ptxas allocates 28), and a transcendental,
   one operation until it is decomposed, counts fewer than it takes.
@@ -10846,12 +10848,22 @@ D466.
   a map of 40040 nodes the heuristic takes 21 ms on CUDA against 34
   before, as the declined lanes leave its later rules less to do, and 31
   ms on Metal and 11 on the host as before, while `Nx.Rng.binomial`'s
-  first call on CUDA spends 3.7 s in NVRTC against 32.
+  first call on CUDA spends 3.7 s in NVRTC against 32. An AMD
+  instruction names a vector register in 8 bits. Of 9652 kernels in the
+  instructions tolk writes for gfx1201, split without a budget, 12 of
+  the 9213 that count under 256 spill, 13 of 272 under 416, 12 of 78
+  under 512 and 42 of 89 past it: no count parts them as on sm_89, and
+  256 is the most a thread has: one of a workgroup past 320 threads has
+  fewer (`Code_object.max_vectors`), but the heuristic asks before the
+  workgroup has a size. The float64 map of 8000 operations that asked
+  for it takes 102708 lines, where 4 lanes took 419472 and 3.9 GB to
+  compile. A map that is refused its lanes without need takes about 1.2
+  times the lines an element.
 - **Open:** Metal loses gradually where an upcast grows a thread's
   registers, 1.15 to 3.9 times at 977 to 3905 operations (M1 Max), with
-  no register budget its specification states. AMD's 8-bit VGPR field
-  bounds 256 on RDNA3, RDNA4 and CDNA, but the count is unmeasured against
-  its compiler.
+  no register budget its specification states. No kernel is timed on an
+  AMD GPU with its budget and without, in tolk's instructions or in
+  comgr's: until one is, what comgr compiles states none.
 - **Pinned by:** the heuristic suite's `live_registers`, `a split makes
   lanes only while they fit the thread registers`, `a contraction stored
   through a map takes the upcasts it takes raw` and `a blocked contraction

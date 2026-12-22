@@ -2549,6 +2549,14 @@ module Make () : S = struct
         pm_stacked_lanes;
       ]
 
+  (* The registers the heuristic lets a thread's values hold
+     ({!Renderer.t.thread_registers}): the most that a thread of any workgroup
+     has, as an instruction names a vector register in 8 bits, and past which
+     its values go to its frame. The heuristic asks before a workgroup has a
+     size, and a thread of one past 320 threads has fewer
+     ({!Rig_amd_abi.Code_object.max_vectors}), 96 at 1,024. *)
+  let thread_registers = 256
+
   let renderer (target : Helpers.Target.t) =
     if not (List.mem target.arch [ "gfx1200"; "gfx1201" ]) then
       failwith
@@ -2560,8 +2568,8 @@ module Make () : S = struct
       let (Settled lines) = settle (listing lines) in
       print lines
     in
-    Amd_plan.renderer ~name:"AMD" ~launch_members:1 ~extra_matcher
-      ~seeds:Gpu.seeds ~code_for_op:Gpu.code_for_op ~render ~isa
+    Amd_plan.renderer ~name:"AMD" ~thread_registers ~launch_members:1
+      ~extra_matcher ~seeds:Gpu.seeds ~code_for_op:Gpu.code_for_op ~render ~isa
       ~compiler:(Renderer.Compiler.none "AMD")
       target
 end

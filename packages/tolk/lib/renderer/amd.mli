@@ -193,7 +193,9 @@ val reader : row list -> string -> int -> (row * arg list) option
 
 val renderer : Helpers.Target.t -> Renderer.t
 (** [renderer target] writes the kernels of an AMD GPU in these instructions.
-    They are planned as those that comgr compiles ({!Amd_plan}).
+    They are planned as those that comgr compiles ({!Amd_plan}), in the lanes
+    whose values fit a thread's 256 registers ({!Renderer.t.thread_registers}):
+    a sum that comgr's unrolls past them adds its terms in another order.
 
     A value that every thread of a workgroup computes alike ({!Uniform}) is in
     scalars where scalar instructions compute it, and any other in vectors.
