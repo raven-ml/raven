@@ -20733,7 +20733,12 @@ let law_k_window_bits w =
     List.filter (fun (t : Plan.traced) -> t.kernel = K.Contract_simt) launches
   in
   cover "several windows" (List.exists (fun t -> word t K.simt_first > 0) sums);
-  cover "chunks of k" (List.exists (fun t -> word t K.simt_length > 0) sums)
+  let chunks = List.filter (fun t -> word t K.simt_length > 0) sums in
+  cover "chunks of the list" (chunks <> []);
+  cover "chunks of several ranges apart"
+    (List.exists (fun t -> word t K.simt_apart > 1) chunks);
+  cover "a range over several chunks"
+    (List.exists (fun t -> word t K.simt_chunk >= word t K.simt_apart) chunks)
 
 (* The budget of the calls of 2^20 terms below: 1.04 ms, their prepass's least
    unit, with a margin. *)
@@ -20751,6 +20756,96 @@ let kwindowed_examples =
     { kc = kbits_of ~kids:One K_complex 1 1 2 (1 lsl 19) 1; kallowed = long };
     { kc = kbits_of ~kids:One K_int 1 2 2 (1 lsl 20) 1; kallowed = long };
   ]
+
+(* Calls whose groups pass a window of the prepass under budgets of a few chunks
+   of its scan: of terms of one part, and at [kwindowed_long] of several. *)
+let kmany_case =
+  Gen.(
+    with_pp pp_kwindowed
+      (let+ kc = kbits_case
+       and+ kg = int_range 20_000 60_000
+       and+ parts = bool
+       and+ few = int_range 1 48 in
+       let kbatch = Int.min kc.kbatch 2 in
+       let kseg, kg, kallowed =
+         if parts then (9000, 2 * kg, kwindowed_long) else (few, kg, 1.2e-4)
+       in
+       let kview = if kbatch = 1 then Fresh_ids else kc.kview in
+       let kc = { kc with kbatch; km = 1; kn = 2; kother = 0; kview } in
+       { kc = { kc with kseg; kg }; kallowed }))
+
+(* nx_metal.mli: the prepass lists the groups in windows where one takes longer
+   than a launch's time, and its launches take the most threadgroups that fit:
+   every output keeps the bits of its group's own terms. The windows follow one
+   another and hold every group once. *)
+let law_k_many w =
+  let module K = Nx_metal.Kernels in
+  let _, _, _, launches = bounded w.kallowed (fun () -> kbits_run w.kc) in
+  let scans =
+    List.filter
+      (fun (t : Plan.traced) ->
+        t.kernel = K.Contract_compact
+        && word t K.compact_phase = 2
+        && word t K.compact_from = 0)
+      launches
+  in
+  let past =
+    List.fold_left
+      (fun past t ->
+        equal ~msg:"a window's first group" int past (word t K.compact_first);
+        past + word t K.compact_groups)
+      0 scans
+  in
+  equal ~msg:"the groups of the windows" int w.kc.kg past;
+  let several = List.length scans > 1 in
+  cover "several windows" several;
+  cover "several windows of several parts"
+    (several && List.exists (fun t -> word t K.compact_parts > 1) scans);
+  cover "several windows of a batch" (several && w.kc.kbatch > 1);
+  cover "a phase in several launches"
+    (List.exists
+       (fun (t : Plan.traced) ->
+         t.kernel = K.Contract_compact && word t K.compact_from > 0)
+       launches)
+
+let kmany_examples =
+  let long = kwindowed_long in
+  [
+    { kc = kbits_of K_f32 1 1 2 48 60_000; kallowed = 1.2e-4 };
+    {
+      kc = kbits_of ~kids:Outside ~kinit:true K_int 2 1 2 40 40_000;
+      kallowed = 1.2e-4;
+    };
+    { kc = kbits_of K_f32 1 1 2 9000 100_000; kallowed = long };
+    { kc = kbits_of ~kids:Sorted K_f32 2 1 1 9000 60_000; kallowed = long };
+    { kc = kbits_of ~kids:Outside K_int 3000 1 1 10 40; kallowed = 1.2e-4 };
+  ]
+
+(* nx_metal.mli: a launch takes chunks of many groups' indices, so the launches
+   don't multiply the groups by the indices: ten million indices in ten million
+   groups take at most 1000. Planned from layouts alone. *)
+let test_many_group_launches () =
+  let n = 10_000_000 in
+  let small = Rig.Buffer.create Rig.host 16 in
+  let operand x = { Nx_kernel.array = A.Any x; scale = None } in
+  let shape = Iarray.of_array [| n |] in
+  let x = broadcast D.Float32 shape small
+  and ids = broadcast D.Int64 shape small
+  and dst = broadcast D.Float32 shape small in
+  let planned, launches =
+    Plan.traced (fun () ->
+        C.call ~gpu:declared
+          ~ops:[| A.Any dst; A.Any x; A.Any x; A.Any ids |]
+          ~batch:[||]
+          ~contracting:[| (0, 0) |]
+          ~segments:(Some (Nx_kernel.Contracting { ids; groups = n; pair = 0 }))
+          ~acc:(D.Any D.Float32) ~dst:(A.Any dst) ~init:None (operand x)
+          (operand x))
+  in
+  (match planned with
+  | Ok (C.Planned (Some _)) -> ()
+  | Ok _ | Error _ -> failf "the call has no plan");
+  at_most ~msg:"launches" int ~than:1000 (List.length launches)
 
 (* Contraction windows *)
 
@@ -23881,6 +23976,14 @@ let () =
                "a Contracting contraction cut into windows and chunks keeps \
                 its bits"
                kwindowed_case law_k_window_bits;
+             prop ~count:12 ~examples:kmany_examples
+               "a Contracting contraction whose groups pass a prepass's window \
+                keeps its bits"
+               kmany_case law_k_many;
+             test
+               "ten million indices in ten million groups take at most 1000 \
+                launches"
+               test_many_group_launches;
            ];
          group "contraction declines"
            [

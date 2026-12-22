@@ -1928,6 +1928,40 @@ let test_many_rows (b : Support.backend) () =
     got;
   equal ~msg:"rows whose product differs" int 0 (List.length !bad)
 
+(* More indices in more groups than nx.metal's prepass lists at once, by its own
+   estimate. Each sum is one of two small integers, or of none. *)
+let test_many_groups (b : Support.backend) () =
+  let module K = (val b.kernels) in
+  let k = 2_000_000 and g = 1_000_000 in
+  let term q = Float.of_int ((q mod 97) - 48) in
+  (* Index q's group: each but the last holds two, the last's are in none. *)
+  let id q =
+    let e = q * 7 mod g in
+    if e = g - 1 then g else e
+  in
+  let on dt s x = A.expect dt (on b (A.Any (A.of_array dt s x))) in
+  let a = on D.Float32 [| k |] (Array.init k term) in
+  let ones = on D.Float32 [| k |] (Array.make k 1.) in
+  let ids = on D.Int64 [| k |] (Array.init k (fun q -> Int64.of_int (id q))) in
+  let dst = A.create b.device D.Float32 [| g |] in
+  (match
+     K.contract ~batch:[||]
+       ~contracting:[| (0, 0) |]
+       ~segments:(Some (Contracting { ids; groups = g; pair = 0 }))
+       ~acc:f32 ~dst ~init:None (plain a) (plain ones)
+   with
+  | A.Done -> ()
+  | r -> failf "contract answered %a" Nx_array_support.pp_answer r);
+  let want = Array.make g 0. in
+  for q = 0 to k - 1 do
+    let e = id q in
+    if e < g then want.(e) <- want.(e) +. term q
+  done;
+  let got = A.to_array (A.expect D.Float32 (host (A.Any dst))) in
+  let bad = ref 0 in
+  Array.iteri (fun e y -> if y <> want.(e) then incr bad) got;
+  equal ~msg:"groups whose sum differs" int 0 !bad
+
 (* nx.metal's laws: those of the calls it computes, its bound that of its flush
    (nx_metal.mli), a dst through any view. Its examples are nx.cpu's regimes of
    the dtypes it computes and, for its bound, complex64 outputs with a part not
@@ -1963,6 +1997,10 @@ let metal_laws (d : Support.declared) =
         (run law_metal_segments);
       test "a Rows contraction takes two million rows"
         (run (fun b () -> test_many_rows b ()));
+      test
+        "a Contracting contraction takes two million indices in a million \
+         groups"
+        (run (fun b () -> test_many_groups b ()));
       prop "a complex64 contraction is its operands' casts', cast into dst"
         mixed_case (run law_mixed);
       prop

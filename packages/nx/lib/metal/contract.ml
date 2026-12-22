@@ -3064,6 +3064,7 @@ let vector_call ~gpu ~ops ?segments ?whole ~batch ~contracting ~dst ~init
    thread computes a column of the real form. Then the finish. *)
 
 let simt_threads = K.threads K.Contract_simt
+let simt_lanes = 32
 
 (* A SIMT thread's work in float32 operations: its index, two 32-bit divisions
    and its range's bounds. *)
@@ -3093,27 +3094,54 @@ let simt_resident = Plan.holds ~threads:simt_threads 0
 let simt_spread = wave_cores * simt_resident
 
 (* A launch of the outputs from [from], over each range's chunk [chunk] of
-   [length] terms, [0] for whole ranges. *)
-type sweep = { from : int; count : int; chunk : int; length : int }
+   [length] terms, [0] for whole ranges. A Contracting call's chunks lie on its
+   list: launch [chunk] takes of a range that starts in the list's block [b] of
+   [length] entries its block [b + chunk - b mod apart], where it has one. So a
+   launch's blocks are [apart] blocks from each other, a range's follow in
+   order, and the ranges of a long group run together. *)
+type sweep = { from : int; count : int; chunk : int; length : int; apart : int }
 
-(* The cost of [count] outputs, each a thread for each of [ranges] ranges over
-   [terms] terms of the work [term], of [n] columns and elements of [wa] and
-   [wb] bytes: each group's reads a term, a row of b's elements and an element
-   of each of its rows of a, and where [listed] its entry of a list, and its
-   sums, read first where it resumes a chunk. *)
-let simt_cost ?(listed = false) ~term ~n ~wa ~wb ~ranges ~terms ~chunk count =
+(* The cost on [gpu] of [count] outputs, each a thread for each of [ranges]
+   ranges over [terms] terms of the work [term], of [n] columns and elements of
+   [wa] and [wb] bytes: a group's reads a term, a row of b's elements and an
+   element of each of its rows of a, and its sums, read first where it resumes a
+   chunk.
+
+   A Contracting call's threads take their own groups' terms, each read through
+   an entry of a list, and a SIMD-group runs as long as its longest thread.
+   [listed] is the most terms the SIMD-groups take together. Which of them take
+   many is unknown before the ids are read. A group of threads starts where one
+   ends, so the last to end starts while every place is busy: those of one place
+   take at most its share of [listed] and one group's terms. *)
+let simt_cost ~gpu ?listed ~term ~n ~wa ~wb ~ranges ~terms ~chunk count =
   let groups = ceil_div count simt_threads * ranges in
-  let rows = Int.min simt_threads (ceil_div simt_threads n + 1) in
+  let runs = if Option.is_some listed then simt_threads / simt_lanes else 1 in
+  let width = simt_threads / runs in
+  (* The most terms the groups of one of [places] take together, each group's in
+     [runs]. *)
+  let most ~runs places =
+    let all = runs * ceil_div groups places * terms in
+    match listed with
+    | None -> all
+    | Some l -> Int.min all (ceil_div l places + (runs * terms))
+  in
+  let cores = Plan.cores gpu in
+  let places = cores * simt_resident in
+  (* The plan charges a core with its groups' share of the launch's terms. *)
+  let taken = ceil_div (most ~runs cores * groups) (ceil_div groups cores) in
+  let rows = Int.min width (ceil_div width n + 1) in
   let sums = if chunk > 0 then 16 else 8 in
-  let entry = if listed then 4 else 0 in
+  let entry = if Option.is_some listed then 4 else 0 in
   {
     Plan.bytes =
-      (groups * terms * ((simt_threads * wb) + (rows * wa) + entry))
+      (taken * ((width * (wb + entry)) + (rows * wa)))
       + (groups * simt_threads * sums);
     lone = 0;
     lones = 0;
-    ops = groups * simt_threads * (simt_index_ops + (terms * term.ops));
-    chain = (terms * term.links) + Plan.read_links;
+    ops = (groups * simt_threads * simt_index_ops) + (taken * width * term.ops);
+    chain =
+      (ceil_div (most ~runs:1 places) (ceil_div groups places) * term.links)
+      + Plan.read_links;
   }
 
 (* The ranges of a sum of [spans] spans, of a call of [outputs] outputs, as the
@@ -3136,61 +3164,102 @@ let longest ~cap spans =
     (ceil_div spans (ranges spans))
     (Int.min spans ((2 * range_spans) - 1))
 
+(* A Contracting call's list: its entries, and the most SIMD-groups that hold
+   outputs of one group of a batch element, which read the same ones. *)
+type list_ = { entries : int; readers : int }
+
+(* The terms a launch of [count] outputs takes of [l], {!simt_cost}'s [listed]:
+   every [apart]th block of [length] entries, or all of them. *)
+let taken_of l ~length ~apart count =
+  let entries =
+    if length = 0 then l.entries
+    else Int.min l.entries (ceil_div l.entries (length * apart) * length)
+  in
+  entries * Int.min l.readers (ceil_div count simt_lanes)
+
 (* The ranges, as the tiles', of a call of [total] outputs and [k] terms, spans
    of [span] terms, and the launches of [outputs] of them: one of whole ranges
    where it fits [allowed]; else windows of the outputs over chunks of the
-   ranges; else [None]. A Contracting call's ([listed]) groups take ranges of
-   their own, at most those of [k] terms, each of up to {!longest} spans.
+   ranges; else [None]. A Contracting call's groups take ranges of their own, at
+   most those of [k] terms, each of up to {!longest} spans, in chunks of its
+   list ({!sweep}).
 
    Of the windows of 1, 1/2, 1/4 … of the outputs, each over the longest chunks
    that fit, it takes those of the fewest launches, and the widest of them: one
-   planned for {!Plan.fewest_cores} cores then still has groups for many
-   more. *)
-let simt_plan ~gpu ?(listed = false) ~term ~total ~outputs ~n ~k ~span ~wa ~wb
-    ~allowed () =
+   planned for {!Plan.fewest_cores} cores then still has groups for many more. A
+   list's chunks also trade their length for how close they lie: it takes the
+   best of 1, 7/8, 49/64 … of the longest, each at the fewest blocks apart that
+   fit. *)
+let simt_plan ~gpu ?list ~term ~total ~outputs ~n ~k ~span ~wa ~wb ~allowed () =
   let spans = ceil_div k span in
   let ranges = simt_ranges ~outputs:total ~spans in
   let whole =
-    if listed then Int.min k (span * longest ~cap:(simt_cap ~outputs) spans)
-    else Int.min k (span * ceil_div spans ranges)
+    match list with
+    | Some _ -> Int.min k (span * longest ~cap:(simt_cap ~outputs) spans)
+    | None -> Int.min k (span * ceil_div spans ranges)
   in
-  let fits ~length ~chunk count =
+  let within ~apart ~length ~chunk count =
     let terms = if length = 0 then whole else length in
+    let listed = Option.map (fun l -> taken_of l ~length ~apart count) list in
     Plan.seconds ~gpu ~threads:simt_threads
       ~groups:(ceil_div count simt_threads, 1, ranges)
       ~resident:simt_resident
-      (simt_cost ~listed ~term ~n ~wa ~wb ~ranges ~terms ~chunk count)
+      (simt_cost ~gpu ?listed ~term ~n ~wa ~wb ~ranges ~terms ~chunk count)
     <= allowed
   in
-  let sweeps ~length ~chunks size =
+  (* Whether windows of [size] outputs fit, and the last one of fewer: a list's
+     cost rounds, so fewer outputs may cost a little more. *)
+  let fits ~apart ~length ~chunk size =
+    let within = within ~apart ~length ~chunk in
+    let last = outputs mod size in
+    within size && (last = 0 || within last)
+  in
+  let sweeps ~apart ~length ~chunks size =
     List.concat
       (List.init (ceil_div outputs size) (fun i ->
            let from = i * size in
            let count = Int.min size (outputs - from) in
-           List.init chunks (fun chunk -> { from; count; chunk; length })))
+           List.init chunks (fun chunk -> { from; count; chunk; length; apart })))
+  in
+  (* The blocks of [length] terms the list holds, 1 without one. *)
+  let blocks length =
+    match list with Some l -> ceil_div l.entries length | None -> 1
   in
   let fewest = ref max_int and best = ref None in
+  let consider size length =
+    let fits apart = fits ~apart ~length ~chunk:1 size in
+    let most = blocks length in
+    let apart = most - largest (fun j -> fits (most - j)) (most - 1) in
+    let chunks =
+      match list with
+      | None -> ceil_div whole length
+      (* A range of [whole] entries touches one block more than it fills. *)
+      | Some _ -> apart + ceil_div (whole - 1) length
+    in
+    let launches = ceil_div outputs size * chunks in
+    if launches < !fewest && fits apart then begin
+      fewest := launches;
+      best := Some (fun () -> sweeps ~apart ~length ~chunks size)
+    end
+  in
+  let rec lengths size q =
+    if q > 0 then begin
+      consider size (q * span);
+      if Option.is_some list then lengths size (q * 7 / 8)
+    end
+  in
   let rec windows groups =
     let size = Int.min outputs (groups * simt_threads) in
-    let q =
-      largest
-        (fun q -> fits ~length:(q * span) ~chunk:1 size)
-        (ceil_div whole span)
-    in
-    if q > 0 then begin
+    let alone q =
       let length = q * span in
-      let chunks = ceil_div whole length in
-      let launches = ceil_div outputs size * chunks in
-      if launches < !fewest then begin
-        fewest := launches;
-        best := Some (fun () -> sweeps ~length ~chunks size)
-      end
-    end;
+      fits ~apart:(blocks length) ~length ~chunk:1 size
+    in
+    lengths size (largest alone (ceil_div whole span));
     if groups > 1 then windows (ceil_div groups 2)
   in
   let planned launches = Some (ranges, spans, whole, launches) in
-  if fits ~length:0 ~chunk:0 outputs then
-    planned (sweeps ~length:0 ~chunks:1 outputs)
+  if fits ~apart:1 ~length:0 ~chunk:0 outputs then
+    planned (sweeps ~apart:1 ~length:0 ~chunks:1 outputs)
   else begin
     windows (ceil_div outputs simt_threads);
     Option.bind !best (fun sweeps -> planned (sweeps ()))
@@ -3260,104 +3329,115 @@ type compacted = { offsets : int; entries : int }
 (* Plans the prepass of [batch] batch elements of [k] terms, their ids at
    [(slot, at)] with strides [iz] along the batch and [ir] along the segmented
    axis, term q's id at index [(q / inner) mod extent] of it, into [groups]
-   groups. Declined where a launch takes longer than [allowed]. *)
+   groups: over windows of the most groups at which one threadgroup of each
+   phase takes at most [allowed], each phase in launches of the most
+   threadgroups that do, estimated at one a core at a time ({!counted}). A
+   window lists its groups' terms after the window's before it, so the list is
+   the one of all the groups at once.
+
+   Declined where no window fits: a part, of [compact_part] terms or as many as
+   leave the call's parts [compact_counts] counts, then passes [allowed], at
+   {!Plan.budget} for lists of more entries than any memory holds. *)
 let compact b ~allowed ~ids:(slot, at, iz, ir) ~batch ~k ~inner ~extent ~groups
     =
-  let parts =
+  let gpu = Plan.gpu_of b in
+  let nt = compact_threads in
+  let id = if abs ir <= 1 then 8 else Int.min Plan.line (8 * abs ir) in
+  let parts_of count =
     Int.max 1
       (Int.min (ceil_div k compact_part)
-         (compact_counts / Int.max 1 (batch * groups)))
+         (compact_counts / Int.max 1 (batch * count)))
   in
-  let part = ceil_div k parts in
-  let ws = Plan.workspace b in
-  let counts = Plan.take b (4 * Int.max 1 (batch * parts * groups)) in
-  let offsets = Plan.take b (8 * batch * (groups + 1)) in
-  let list = Plan.take b (4 * Int.max 1 (batch * k)) in
-  let id = if abs ir <= 1 then 8 else Int.min Plan.line (8 * abs ir) in
-  let nt = compact_threads in
-  let over n = Int.max 1 (ceil_div n nt) in
-  let per = ceil_div part nt and steps = ceil_div part 32 in
-  let words = batch * parts * groups in
-  let chunks = ceil_div (parts * groups) K.compact_chunk in
-  let cper = K.compact_chunk / nt in
-  (* Each phase's groups counted whole: a word a thread, a part a group, a batch
+  (* Each phase's threadgroups over a window of [count] groups in [parts] parts,
+     and the cost of [g] of them: a word a thread, a part a group, a batch
      element a group, and a part a SIMD-group. *)
-  let placing = ceil_div (batch * parts) (nt / 32) in
-  let phases =
+  let phases ~parts count =
+    let part = ceil_div k parts in
+    let per = ceil_div part nt and steps = ceil_div part 32 in
+    let chunks = ceil_div (parts * count) K.compact_chunk in
+    let cper = K.compact_chunk / nt in
+    let cost bytes ops chain g =
+      { Plan.bytes = g * bytes; lone = 0; lones = 0; ops = g * ops; chain }
+    in
     [
-      ( over words,
-        {
-          Plan.bytes = over words * nt * 4;
-          lone = 0;
-          lones = 0;
-          ops = over words * nt * step_ops;
-          chain = Plan.read_links;
-        } );
+      ( Int.max 1 (ceil_div (batch * parts * count) nt),
+        cost (nt * 4) (nt * step_ops) Plan.read_links );
       ( batch * parts,
-        {
-          Plan.bytes = batch * parts * part * (id + 4);
-          lone = 0;
-          lones = 0;
-          ops = batch * parts * nt * per * compact_ops;
-          chain = per * Plan.read_links;
-        } );
+        cost (part * (id + 4)) (nt * per * compact_ops) (per * Plan.read_links)
+      );
       ( batch,
-        {
-          Plan.bytes = batch * ((8 * parts * groups) + (8 * (groups + 1)));
-          lone = 0;
-          lones = 0;
-          ops = batch * nt * chunks * ((2 * cper * step_ops) + scan_ops);
-          chain = chunks * ((2 * cper * Plan.read_links) + scan_links);
-        } );
-      ( placing,
-        {
-          Plan.bytes =
-            placing * (nt / 32) * ((part * (id + 4)) + (steps * Plan.line));
-          lone = 0;
-          lones = 0;
-          ops = placing * nt * steps * place_ops;
-          chain = steps * ((2 * Plan.read_links) + 64);
-        } );
+        cost
+          ((8 * parts * count) + (8 * (count + 1)))
+          (nt * chunks * ((2 * cper * step_ops) + scan_ops))
+          (chunks * ((2 * cper * Plan.read_links) + scan_links)) );
+      ( ceil_div (batch * parts) (nt / 32),
+        cost
+          (nt / 32 * ((part * (id + 4)) + (steps * Plan.line)))
+          (nt * steps * place_ops)
+          (steps * ((2 * Plan.read_links) + 64)) );
     ]
   in
-  let resident = Plan.holds ~threads:nt compact_shared in
-  List.iter
-    (fun (gx, cost) ->
-      if
-        Plan.seconds ~gpu:(Plan.gpu_of b) ~threads:nt ~groups:(gx, 1, 1)
-          ~resident cost
-        > allowed
-      then decline ())
-    phases;
-  List.iteri
-    (fun phase (gx, cost) ->
-      let w = Plan.words K.Contract_compact in
-      let refs = ref [] in
-      let address word slot at write =
-        Plan.set w word at;
-        refs := { Plan.word; slot; write } :: !refs
-      in
-      address K.compact_ids slot at false;
-      address K.compact_counts ws counts true;
-      address K.compact_offsets ws offsets true;
-      address K.compact_list ws list true;
-      List.iter
-        (fun (word, v) -> Plan.set w word v)
-        [
-          (K.compact_ids_z, iz);
-          (K.compact_ids_r, ir);
-          (K.compact_batch, batch);
-          (K.compact_terms, k);
-          (K.compact_inner, inner);
-          (K.compact_extent, extent);
-          (K.compact_groups, groups);
-          (K.compact_parts, parts);
-          (K.compact_phase, phase);
-        ];
-      Plan.launch b K.Contract_compact ~groups:(gx, 1, 1) ~shared:compact_shared
-        ~resident ~cost w
-        (Array.of_list (List.rev !refs)))
-    phases;
+  let fits cost g =
+    Plan.seconds ~gpu ~threads:nt ~groups:(g, 1, 1) (cost g) <= allowed
+  in
+  let window =
+    largest
+      (fun count ->
+        List.for_all
+          (fun (_, cost) -> fits cost 1)
+          (phases ~parts:(parts_of count) count))
+      groups
+  in
+  if window = 0 then decline ();
+  let parts = parts_of window in
+  let ws = Plan.workspace b in
+  let counts = Plan.take b (4 * batch * parts * window) in
+  let offsets = Plan.take b (8 * batch * (groups + 1)) in
+  let list = Plan.take b (4 * batch * k) in
+  let launch ~first ~count phase ~from ~size cost =
+    let w = Plan.words K.Contract_compact in
+    let refs = ref [] in
+    let address word slot at write =
+      Plan.set w word at;
+      refs := { Plan.word; slot; write } :: !refs
+    in
+    address K.compact_ids slot at false;
+    address K.compact_counts ws counts true;
+    address K.compact_offsets ws offsets true;
+    address K.compact_list ws list true;
+    List.iter
+      (fun (word, v) -> Plan.set w word v)
+      [
+        (K.compact_ids_z, iz);
+        (K.compact_ids_r, ir);
+        (K.compact_batch, batch);
+        (K.compact_terms, k);
+        (K.compact_inner, inner);
+        (K.compact_extent, extent);
+        (K.compact_groups, count);
+        (K.compact_parts, parts);
+        (K.compact_phase, phase);
+        (K.compact_first, first);
+        (K.compact_all, groups);
+        (K.compact_from, from);
+      ];
+    Plan.launch b K.Contract_compact ~groups:(size, 1, 1) ~shared:compact_shared
+      ~cost:(cost size) w
+      (Array.of_list (List.rev !refs))
+  in
+  for i = 0 to ceil_div groups window - 1 do
+    let first = i * window in
+    let count = Int.min window (groups - first) in
+    List.iteri
+      (fun phase (total, cost) ->
+        let most = largest (fits cost) total in
+        for j = 0 to ceil_div total most - 1 do
+          let from = j * most in
+          let size = Int.min most (total - from) in
+          launch ~first ~count phase ~from ~size cost
+        done)
+      (phases ~parts count)
+  done;
   { offsets; entries = list }
 
 (* The prepass of a Contracting call [ks] of the axes [x]. *)
@@ -3446,7 +3526,14 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
       simt_term ~casts:(cast sa oa + cast sb ob) ~whole
     in
     let span = if complex then span / 2 else span in
-    let listed = Option.is_some kseg in
+    let list =
+      Option.map
+        (fun _ ->
+          (* The outputs of a group of a batch element, [m cols] in a row. *)
+          let readers = ceil_div ((m * cols) - 1) simt_lanes + 1 in
+          { entries = bt * k; readers })
+        kseg
+    in
     let cap = simt_cap ~outputs in
     let compacted =
       if products then
@@ -3468,7 +3555,7 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
       if not products then (0, None)
       else
         match
-          simt_plan ~gpu ~listed ~term ~total ~outputs ~n:cols ~k ~span ~wa ~wb
+          simt_plan ~gpu ?list ~term ~total ~outputs ~n:cols ~k ~span ~wa ~wb
             ~allowed ()
         with
         | None -> decline ()
@@ -3551,16 +3638,23 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
                       Plan.set w K.simt_kgroups kcount;
                       Plan.set w K.simt_batch bt;
                       Plan.set w K.simt_cap cap;
+                      Plan.set w K.simt_apart sw.apart;
                       { Plan.word = K.simt_koff; slot = ws; write = false }
                       :: { Plan.word = K.simt_klist; slot = ws; write = false }
                       :: refs
                 in
                 let terms = if sw.length = 0 then whole_terms else sw.length in
+                let listed =
+                  Option.map
+                    (fun l ->
+                      taken_of l ~length:sw.length ~apart:sw.apart sw.count)
+                    list
+                in
                 Plan.launch b K.Contract_simt
                   ~groups:(ceil_div sw.count simt_threads, 1, ranges)
                   ~resident:simt_resident
                   ~cost:
-                    (simt_cost ~listed ~term ~n:cols ~wa ~wb ~ranges ~terms
+                    (simt_cost ~gpu ?listed ~term ~n:cols ~wa ~wb ~ranges ~terms
                        ~chunk:sw.chunk sw.count)
                   w (Array.of_list refs))
               sweeps;

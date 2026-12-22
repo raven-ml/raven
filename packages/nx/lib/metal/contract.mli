@@ -445,10 +445,11 @@ val call :
 
     A [Contracting] call first launches contract_compact, which lists each batch
     element's contracted indices by group, in increasing order within a group,
-    and takes the SIMT kernel at every accumulator: an output sums its group's
-    indices through the list, in the ranges its group's count gives under the
-    call's cap, and the finish adds that group's ranges alone. A group without
-    indices has no products.
+    over windows of the groups that each fit a launch, and takes the SIMT kernel
+    at every accumulator: an output sums its group's indices through the list,
+    in the ranges its group's count gives under the call's cap and over blocks
+    of the list a launch, and the finish adds that group's ranges alone. A group
+    without indices has no products.
 
     It is [Ok (Planned None)] for a call of no output, and [Error Declined] for
     a call of an [acc] of another dtype than [float32], [complex64] and the
@@ -456,7 +457,7 @@ val call :
     [complex128] anywhere, a scale's included, a [Contracting] call's [dst]
     whose groups with its batch, row and column axes do not each merge into one
     run of strides, a [Rows] call's groups past [2{^32} - 2], a [Contracting]
-    call's outputs or contracted indices past [2{^32}] or prepass past a launch,
+    call's outputs, its real form's, or contracted indices of [2{^32}] or more,
     or no plan.
 
     [whole] is the batch, rows and columns of a call of which this one is a

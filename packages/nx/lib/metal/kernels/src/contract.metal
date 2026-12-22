@@ -1729,6 +1729,7 @@ struct simt_words {
   ulong kgroups;
   ulong batch;
   ulong cap;
+  ulong apart;
 };
 
 NX_FIELD(simt_words, a, NX_SIMT_A);
@@ -1766,6 +1767,7 @@ NX_FIELD(simt_words, klist, NX_SIMT_KLIST);
 NX_FIELD(simt_words, kgroups, NX_SIMT_KGROUPS);
 NX_FIELD(simt_words, batch, NX_SIMT_BATCH);
 NX_FIELD(simt_words, cap, NX_SIMT_CAP);
+NX_FIELD(simt_words, apart, NX_SIMT_APART);
 NX_SIZE(simt_words, NX_SIMT_WORDS);
 
 /* The held value [h] of [dt] as float32 holds it, by its cast. */
@@ -1871,13 +1873,26 @@ void contract_simt(constant simt_words &w [[buffer(0)]],
   const ulong k0 = span * (s * spans / ranges);
   const ulong k1 = metal::min(k, span * ((s + 1) * spans / ranges));
   ulong c0 = k0, c1 = k1;
+  bool resumed = false;
   if (w.length > 0) {
-    c0 = k0 + w.chunk * w.length;
-    if (c0 >= k1) {
+    /* The range's chunk [d] in this launch. A list's chunks are its blocks
+       of [length] entries: the range's first, [before] entries of which
+       precede it, is in the launch of the block's place among [apart]. */
+    ulong d = w.chunk, before = 0, place = 0;
+    if (w.kgroups != 0) {
+      const ulong at = first + k0;
+      before = at % w.length;
+      place = at / w.length % w.apart;
+    }
+    const bool early = d < place;
+    d -= early ? 0 : place;
+    resumed = d > 0;
+    if (resumed) c0 = k0 + d * w.length - before;
+    if (early || c0 >= k1) {
       if (whole && w.chunk == 0) *y = 0;
       return;
     }
-    c1 = metal::min(k1, c0 + w.length);
+    c1 = metal::min(k1, k0 + (d + 1) * w.length - before);
   }
 
   const uint col = acc == NX_COMPLEX64 ? c >> 1 : c;
@@ -1904,11 +1919,11 @@ void contract_simt(constant simt_words &w [[buffer(0)]],
       c1 = c0;
   }
   if (whole)
-    *y = f.integer(c0, c1, w.chunk != 0 ? *y : 0);
+    *y = f.integer(c0, c1, resumed ? *y : 0);
   else if (acc == NX_COMPLEX64)
-    *yf = f.complex(c0, c1, w.chunk != 0 ? *yf : 0.0f);
+    *yf = f.complex(c0, c1, resumed ? *yf : 0.0f);
   else
-    *yf = f.real(c0, c1, w.chunk != 0 ? *yf : 0.0f);
+    *yf = f.real(c0, c1, resumed ? *yf : 0.0f);
 }
 
 /* contract_finish_int: as contract_finish, of 64-bit sums: an output's
@@ -1969,6 +1984,9 @@ struct compact_words {
   ulong groups;
   ulong parts;
   ulong phase;
+  ulong first;
+  ulong all;
+  ulong from;
 };
 
 NX_FIELD(compact_words, ids, NX_COMPACT_IDS);
@@ -1984,22 +2002,25 @@ NX_FIELD(compact_words, extent, NX_COMPACT_EXTENT);
 NX_FIELD(compact_words, groups, NX_COMPACT_GROUPS);
 NX_FIELD(compact_words, parts, NX_COMPACT_PARTS);
 NX_FIELD(compact_words, phase, NX_COMPACT_PHASE);
+NX_FIELD(compact_words, first, NX_COMPACT_FIRST);
+NX_FIELD(compact_words, all, NX_COMPACT_ALL);
+NX_FIELD(compact_words, from, NX_COMPACT_FROM);
 NX_SIZE(compact_words, NX_COMPACT_WORDS);
 
-/* Term [q] of batch element [z]'s group, or [groups] for none. Its id is
-   tested signed and whole: an id past 2^32 or below 0 never reaches a
-   group by its low bits. The terms number below 2^32. */
+/* Term [q] of batch element [z]'s group in the window, or [groups] for
+   none. Its id is tested signed and whole: an id past 2^32 or below 0
+   never reaches a group by its low bits. The terms number below 2^32. */
 static inline uint compact_group(constant compact_words &w, uint z, uint q) {
   const uint i = (q / uint(w.inner)) % uint(w.extent);
   const long id = w.ids[long(z) * w.ids_z + long(i) * w.ids_r];
-  return id >= 0 && id < long(w.groups) ? uint(id) : uint(w.groups);
+  const long e = id - long(w.first);
+  return id >= 0 && e >= 0 && e < long(w.groups) ? uint(e) : uint(w.groups);
 }
 
 NX_KERNEL(NX_COMPACT_THREADS)
 void contract_compact(constant compact_words &w [[buffer(0)]],
                       threadgroup uchar *shared [[threadgroup(0)]],
-                      uint g [[threadgroup_position_in_grid]],
-                      uint ng [[threadgroups_per_grid]],
+                      uint position [[threadgroup_position_in_grid]],
                       uint t [[thread_index_in_threadgroup]],
                       uint sg [[simdgroup_index_in_threadgroup]],
                       uint lane [[thread_index_in_simdgroup]]) {
@@ -2007,11 +2028,13 @@ void contract_compact(constant compact_words &w [[buffer(0)]],
   constexpr auto relaxed = metal::memory_order_relaxed;
   const uint gs = uint(w.groups), parts = uint(w.parts);
   const ulong k = w.terms, part = (k + parts - 1) / parts;
-  const ulong stride = ulong(ng) * NT, at = ulong(g) * NT + t;
+  const uint g = uint(w.from) + position;
   switch (w.phase) {
-  case 0:
-    for (ulong i = at; i < w.batch * parts * gs; i += stride) w.counts[i] = 0;
+  case 0: {
+    const ulong i = ulong(g) * NT + t;
+    if (i < w.batch * parts * gs) w.counts[i] = 0;
     return;
+  }
   case 1: {
     const uint z = g / parts, p = g - z * parts;
     device metal::atomic_uint *count =
@@ -2028,15 +2051,16 @@ void contract_compact(constant compact_words &w [[buffer(0)]],
   case 2: {
     /* Batch element g's counts, below 2^32 together, in chunks: thread
        t takes PER of them in order, the SIMD-groups' exclusive sums
-       and their sums' give its first, past the chunks' before. */
+       and their sums' give its first, past the chunks' before. A window
+       past the first starts where the one before it ended. */
     constexpr uint C = NX_COMPACT_CHUNK, PER = C / NT, NSG = NT / 32;
     constexpr auto group = metal::mem_flags::mem_threadgroup;
     threadgroup uint *sums = (threadgroup uint *)shared;
     threadgroup uint *carry = sums + NSG, *total = sums + NSG + 1;
     const ulong n = ulong(gs) * parts, base = ulong(g) * k;
     device uint *c = w.counts + ulong(g) * n;
-    device ulong *o = w.offsets + ulong(g) * (gs + 1);
-    if (t == 0) *carry = 0;
+    device ulong *o = w.offsets + ulong(g) * (w.all + 1) + w.first;
+    if (t == 0) *carry = w.first == 0 ? 0 : uint(o[0] - base);
     for (ulong c0 = 0; c0 < n; c0 += C) {
       uint v[PER], own = 0;
       for (uint u = 0; u < PER; u++) {

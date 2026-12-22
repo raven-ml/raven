@@ -1316,7 +1316,11 @@ enum { NX_BAND_THREADS = 256 };
    entries [koff] z' (kgroups + 1) + e to below the next of [klist]: the
    output's K is their count, its spans of NX_CONTRACT_SPAN terms of the
    real form, and its ranges max (1, min ([cap], spans / 8)). A thread
-   of a range past them writes an integer sum of 0 and returns. */
+   of a range past them writes an integer sum of 0 and returns. A chunk
+   is a block of [length] entries of [klist], so that a launch's lie
+   [apart] blocks from each other and its threads take few entries
+   together: a range whose first entry is in block b has its block
+   b + d in launch [chunk] = b mod [apart] + d. */
 enum {
   NX_SIMT_A,
   NX_SIMT_B,
@@ -1353,6 +1357,7 @@ enum {
   NX_SIMT_KGROUPS,
   NX_SIMT_BATCH,
   NX_SIMT_CAP,
+  NX_SIMT_APART,
   NX_SIMT_WORDS,
 };
 
@@ -1360,21 +1365,25 @@ enum { NX_SIMT_THREADS = 256 };
 
 /* contract_compact: a Contracting call's prepass, in launches by
    [phase], over [batch] batch elements of [terms] terms each, cut into
-   [parts] parts of ceil (terms / parts). Term q of batch element z is in
-   group id where id, element z [ids_z] + ((q / inner) mod extent)
-   [ids_r] of [ids], int64, has 0 <= id < [groups], and in none
-   otherwise. [counts] holds each part's count of each group, at
-   (z groups + e) parts + p, a batch element's groups and their parts in
-   the order of [list]. A group holds NX_COMPACT_SHARED bytes of
+   [parts] parts of ceil (terms / parts), for a window of the call's
+   [all] groups, the [groups] from [first]. Term q of batch element z is
+   in the window's group e where id, element z [ids_z] + ((q / inner) mod
+   extent) [ids_r] of [ids], int64, is [first] + e with 0 <= e <
+   [groups], and in none otherwise. [counts] holds each part's count of
+   each group, at (z groups + e) parts + p, a batch element's groups and
+   their parts in the order of [list]. The windows of a call run in
+   order and share [offsets] and [list]. A launch's threadgroups are
+   those from [from]. A threadgroup holds NX_COMPACT_SHARED bytes of
    threadgroup memory.
 
      0  groups of the words: zeroes [counts]
      1  a group a part, (z parts + p): counts its terms' groups
      2  a group a batch element: each count becomes its part's first
         entry past z terms, the exclusive scan of the batch element's
-        counts in order, chunks of NX_COMPACT_CHUNK at a time; [offsets]
-        at z (groups + 1) + e gets group e's first entry of [list], from
-        z terms, and past the last group its end
+        counts in order, chunks of NX_COMPACT_CHUNK at a time, from the
+        end of the window before; [offsets] at z (all + 1) + first + e
+        gets group e's first entry of [list], from z terms, and past the
+        window's last group its end
      3  a SIMD-group a part, NX_COMPACT_THREADS / 32 parts a group, in
         order: lists the part's terms in increasing order, so that a
         group's terms keep their order */
@@ -1392,6 +1401,9 @@ enum {
   NX_COMPACT_GROUPS,
   NX_COMPACT_PARTS,
   NX_COMPACT_PHASE,
+  NX_COMPACT_FIRST,
+  NX_COMPACT_ALL,
+  NX_COMPACT_FROM,
   NX_COMPACT_WORDS,
 };
 

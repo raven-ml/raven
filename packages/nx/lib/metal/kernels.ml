@@ -4284,9 +4284,9 @@ let words = function
   | Contract_finish -> 28
   | Contract_scale -> 31
   | Contract_band -> 12
-  | Contract_simt -> 35
+  | Contract_simt -> 36
   | Contract_finish_int -> 28
-  | Contract_compact -> 13
+  | Contract_compact -> 16
   | Contract_buckets -> 16
   | Contract_rows_f32_32_kn -> 34
   | Contract_rows_f32_16_kn -> 34
@@ -5307,7 +5307,8 @@ let simt_klist = 31
 let simt_kgroups = 32
 let simt_batch = 33
 let simt_cap = 34
-let simt_words = 35
+let simt_apart = 35
+let simt_words = 36
 let simt_threads = 256
 let compact_ids = 0
 let compact_counts = 1
@@ -5322,7 +5323,10 @@ let compact_extent = 9
 let compact_groups = 10
 let compact_parts = 11
 let compact_phase = 12
-let compact_words = 13
+let compact_first = 13
+let compact_all = 14
+let compact_from = 15
+let compact_words = 16
 let compact_threads = 256
 let compact_chunk = 2048
 let compact_shared = 40

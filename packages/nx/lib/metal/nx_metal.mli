@@ -478,11 +478,13 @@
     element and [init] enter the accumulator, and the sum enters [dst], by their
     casts. An unsegmented or [Rows] call's float sums run on the matrix units.
     It declines every other call, a [Rows] one of [2{^32} - 1] groups or more,
-    and a [Contracting] one whose [dst] does not merge its groups with its batch
-    axes, its row axes and its column axes each into one axis. Its [dst] may be
-    of any layout, strided, offset, with negative strides or its axes stored
-    apart, where every other kernel but the loops' takes only C-contiguous
-    destinations. A [float16] or [bfloat16] product is exact in [float32]. A sum
+    and a [Contracting] one of [2{^32}] outputs or contracted indices or more, a
+    [complex64] output counting as two. Its [dst] may be of any layout, strided,
+    offset, with negative strides or its axes stored apart, where every other
+    kernel but the loops' takes only C-contiguous destinations; a [Contracting]
+    call's is to merge its groups with its batch axes, its row axes and its
+    column axes each into one axis, as a C-contiguous one does, or the call
+    declines. A [float16] or [bfloat16] product is exact in [float32]. A sum
     reads a subnormal element of [a], [b] or [init] of [float32] or [complex64]
     as a zero of its sign; an output of no terms is [init]'s cast, unread by a
     sum.
@@ -679,29 +681,30 @@
     takes 4 bytes a row of a bucket, and for the tiles 4 more of a list, 12 a
     tile row of the bound and 8 a bucket. A [Contracting] call's prepass takes 4
     bytes a contracted index of a batch element, 8 a group of a batch element
-    and 8 more a batch element, and 4 a group for each part of a batch element's
-    indices, in parts of at least 4096 indices, of at most [2{^22}] such counts
-    together; its float sums take 4 bytes an output a range, its real form's for
-    [complex64], the most ranges a group of [K] terms takes. A call whose [dst]
-    does not merge its batch axes, its row axes and its column axes each into
-    one axis computes in pieces as above, each into a temporary of [dst]'s dtype
-    in C order, then copies it into [dst]: the temporary takes the pieces'
-    buffer, or half of it beside casts, which take the other half, and a piece
-    is cut further, along its batch, then its rows, then its columns, down to
-    one output, until its temporary fits. Each piece's copy reads and writes its
-    outputs once more and is a launch of its own. A [complex64] call whose [dst]
-    is of another dtype computes so too, its temporaries [complex64] and cast
-    into [dst]. A [Contracting] call is never cut: its casts take a buffer of 8
-    bytes a distinct element of each operand cast, and 8 an output where [dst]
-    is of another dtype, whatever their size, and it raises {!Rig.Out_of_memory}
-    where [d] lacks them. A call but a [Contracting] one of [2{^31}] outputs or
-    more computes in pieces as above, each of fewer, cut the same way. A [Rows]
-    call of more rows than its prepass reads in a launch's time, about 1.8
-    million of 8 groups, 96,000 of 100,000 groups, and 12 million where it sorts
-    none, computes so too, in pieces of whole batch elements, else of fewer rows
-    of one: each piece's prepass takes workspace for its own rows, and no bit
-    changes. A contraction takes no ticket. A call of more than 8 launches takes
-    a submission of its own.
+    and 8 more a batch element, and 4 a group of a window ({b Time}) for each
+    part of a batch element's indices, in parts of at least 4096 indices, of at
+    most [2{^22}] such counts together or one part; its float sums take 4 bytes
+    an output a range, its real form's for [complex64], the most ranges a group
+    of [K] terms takes. A call whose [dst] does not merge its batch axes, its
+    row axes and its column axes each into one axis computes in pieces as above,
+    each into a temporary of [dst]'s dtype in C order, then copies it into
+    [dst]: the temporary takes the pieces' buffer, or half of it beside casts,
+    which take the other half, and a piece is cut further, along its batch, then
+    its rows, then its columns, down to one output, until its temporary fits.
+    Each piece's copy reads and writes its outputs once more and is a launch of
+    its own. A [complex64] call whose [dst] is of another dtype computes so too,
+    its temporaries [complex64] and cast into [dst]. A [Contracting] call is
+    never cut: its casts take a buffer of 8 bytes a distinct element of each
+    operand cast, and 8 an output where [dst] is of another dtype, whatever
+    their size, and it raises {!Rig.Out_of_memory} where [d] lacks them. A call
+    but a [Contracting] one of [2{^31}] outputs or more computes in pieces as
+    above, each of fewer, cut the same way. A [Rows] call of more rows than its
+    prepass reads in a launch's time, about 1.8 million of 8 groups, 96,000 of
+    100,000 groups, and 12 million where it sorts none, computes so too, in
+    pieces of whole batch elements, else of fewer rows of one: each piece's
+    prepass takes workspace for its own rows, and no bit changes. A contraction
+    takes no ticket. A call of more than 8 launches takes a submission of its
+    own.
 
     A vector call reads its wider operand where it lies where its terms are
     contiguous or form Q8_0's blocks of a multiple of 32 contiguous terms, or
@@ -744,26 +747,36 @@
     element, in launches of the most elements within a launch's time. An integer
     call off the matrix units takes its outputs in one launch where that fits a
     launch's time, else in windows of 1, 1/2, 1/4 … of them, each over the
-    longest chunks of k that fit, the ones of the fewest launches. A [Rows]
-    call's prepass is one launch of one group, which reads the ids and then,
-    where it sorts the rows, the buckets twice for each chunk of 2048 buckets: a
-    call whose prepass takes longer than a launch's time computes in pieces of
-    fewer rows ({b Memory}); a tile of its weighs its own reads of [b]. A
-    [Contracting] call's prepass counts and lists its indices in launches of a
-    group a part of them, and scans each batch element's counts in one group,
-    2048 counts at a time; the call declines where one launch takes longer than
-    a launch's time. A vector call's threadgroups of 128 threads each take a
-    column group, [4 (32 / S) c] columns of [c] a lane, 1 for [float32], 4 for
-    [float4_e2m1fn] and 2 for the other keys, and a pass of rows: 2 for
-    [float16] and [bfloat16] past one row outside [Rows] calls, else 1. Over a
-    weight of columns contiguous, its threadgroups are of 256 threads and 4
-    bytes of threadgroup memory a sum of each, at most 8, a lane holding 16
-    bytes of an unscaled weight's adjacent columns and a pass one row, or 8
-    adjacent columns of a scaled one and a pass 4 rows but for [Rows] calls and
-    one row. A column group's passes run together, and its launches take the
-    most column groups within a launch's time, each pass weighing a read of its
-    columns' weight. No bit depends on the launches. A [float32] call of 4096
-    rows, columns and terms takes 6 launches. *)
+    longest chunks of k that fit, the ones of the fewest launches. A
+    [Contracting] one takes chunks of its prepass's list instead: a launch
+    takes, of every group's indices, those in each [J]th block of the list, so
+    that long groups run together and a launch's indices stay within its time
+    wherever the longest groups lie. It takes at least the launches of the call
+    whose indices are all in one group, which it can't tell apart before the ids
+    are read: 10 million indices in 10 million groups take about 950 launches,
+    and 100 million in 1000 groups about 270. A [Rows] call's prepass is one
+    launch of one group, which reads the ids and then, where it sorts the rows,
+    the buckets twice for each chunk of 2048 buckets: a call whose prepass takes
+    longer than a launch's time computes in pieces of fewer rows ({b Memory}); a
+    tile of its weighs its own reads of [b]. A [Contracting] call's prepass
+    counts and lists its indices a part a group, and scans each batch element's
+    counts in one group, 2048 counts at a time, in launches of the most groups
+    within a launch's time. Where one group would take longer, it lists the
+    call's groups in windows of the most that fit, one after another, each
+    reading every id twice: past about 5.5 million groups, or 14 million indices
+    in 100,000 groups. The lists, and so the bits, are those of one window. A
+    vector call's threadgroups of 128 threads each take a column group,
+    [4 (32 / S) c] columns of [c] a lane, 1 for [float32], 4 for [float4_e2m1fn]
+    and 2 for the other keys, and a pass of rows: 2 for [float16] and [bfloat16]
+    past one row outside [Rows] calls, else 1. Over a weight of columns
+    contiguous, its threadgroups are of 256 threads and 4 bytes of threadgroup
+    memory a sum of each, at most 8, a lane holding 16 bytes of an unscaled
+    weight's adjacent columns and a pass one row, or 8 adjacent columns of a
+    scaled one and a pass 4 rows but for [Rows] calls and one row. A column
+    group's passes run together, and its launches take the most column groups
+    within a launch's time, each pass weighing a read of its columns' weight. No
+    bit depends on the launches. A [float32] call of 4096 rows, columns and
+    terms takes 6 launches. *)
 
 (** {1:metal_fft Fourier transforms}
 
