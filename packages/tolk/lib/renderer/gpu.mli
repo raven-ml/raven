@@ -34,3 +34,19 @@ val reserve : Isa.linear_ctx -> int -> int
 (** [reserve ctx bytes] makes room for [bytes] more in the frame, which grows
     from [0], and is their place, a multiple of the least power of two that
     holds them, or of 16. *)
+
+val code_for_op : (Op.t * (string list -> Dtype.t -> string)) list
+(** [code_for_op] is {!Lines.code_for_op} without quotients, remainders and
+    square roots, for which tolk uses no instruction of a GPU. *)
+
+(** {1:seeds Seeds} *)
+
+(** The type for the estimates that a kernel's quotients, of floats and of
+    integers, and square roots are computed from. *)
+type seed = Reciprocal | Reciprocal_sqrt
+
+val seeds : Renderer.seeds
+(** [seeds] names each estimate, until selection gives it an instruction. *)
+
+val seed : Ops.t -> (seed * Ops.t) option
+(** [seed u] is [Some (s, x)] iff [u] is what {!seeds} makes of [x] for [s]. *)
