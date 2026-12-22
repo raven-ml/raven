@@ -204,6 +204,17 @@ let stated (isa : Isa.t) u =
    of, its place in that register, and whether that register is of one unit. *)
 type def = { r : Ops.t; cs : Ops.t list; k : int; alone : bool }
 
+(* [f], run once for each node. *)
+let once f =
+  let found = Tbl.create 64 in
+  fun u ->
+    match Tbl.find_opt found u with
+    | Some x -> x
+    | None ->
+        let x = f u in
+        Tbl.replace found u x;
+        x
+
 let written_units isa units u =
   let of_register k (r, choices) =
     let first = Units.offset r and units = units r in
@@ -340,9 +351,9 @@ let computed ~constants written units lines =
 
 let check (isa : Isa.t) ~move before after =
   let units = Units.of_list isa before in
-  let written = written_units isa units in
+  let written = once (written_units isa units) in
   let given = Tbl.create 32 in
-  let of_physical r = List.init (Isa.units r) (Isa.part r) in
+  let of_physical = once (fun r -> List.init (Isa.units r) (Isa.part r)) in
   let give r = List.iter (fun p -> Tbl.replace given p ()) (of_physical r) in
   let give_line u =
     if Ops.is Op.Buffer u then
