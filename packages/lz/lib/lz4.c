@@ -217,8 +217,8 @@ static inline void repeat(const uint8_t *m, uint8_t *d, uint8_t *const end) {
 
 /* Copies the match of [len] bytes, LONG_MATCH or more, at [off] back,
    writing past its end as [wide_match] does. */
-__attribute__((noinline)) static void long_match(uint8_t *op, size_t off,
-                                                 size_t len) {
+LZ_NOINLINE void long_match(uint8_t *op, size_t off,
+                            size_t len) {
   bool aligned = off % 16 == 0 || off == 8;
   if (aligned && len < LONG_ALIGNED) {
     wide_match(op, off, len);
@@ -253,9 +253,9 @@ struct cursor {
    its work is reported (lz.h); a sequence may run past [span], and
    reports before a copy of LZ_WORK_SPAN or more. Kept out
    of line, so that the exact loop's calls do not take its registers. */
-__attribute__((noinline)) static enum outcome fast_sequences(struct block *b,
-                                                             struct cursor *c,
-                                                             uint8_t *span) {
+LZ_NOINLINE enum outcome fast_sequences(struct block *b,
+                                        struct cursor *c,
+                                        uint8_t *span) {
   const uint8_t *ip = c->ip;
   const uint8_t *const iend = b->src + b->len;
   uint8_t *op = c->op;

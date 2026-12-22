@@ -24,14 +24,8 @@
 #include "cpu.h"
 #include "zstd_enc_int.h"
 
-#define MAGIC 0xFD2FB528u
-
-/* RFC 8878 section 3.1.1.1.2 and 3.1.1.2: the smallest window, block
-   header types. */
+/* The smallest window (RFC 8878 section 3.1.1.1.2). */
 #define MIN_WLOG 10
-#define BLOCK_RAW 0u
-#define BLOCK_RLE 1u
-#define BLOCK_COMPRESSED 2u
 
 /* The reference's thresholds: blocks below this are written raw; a
    compressed block this short is checked for a single repeated byte. */
@@ -42,7 +36,7 @@
    start, so that every block but the last holds 8 KiB at least
    (lz_zstd_bound). [xlg] is tabled below XLG_TAB. */
 #define CUT_SPAN 8192
-#define CUT_SPANS (ZE_BLOCK / CUT_SPAN)
+#define CUT_SPANS (LZ_ZSTD_BLOCK_MAX / CUT_SPAN)
 #define XLG_TAB 4097
 
 /* How each class of strategies cuts: spans of [CUT_SPAN << shift] bytes,
@@ -169,12 +163,12 @@ struct ze_work {
    encode knows [n], and there 1 MiB at level 12 takes 10 MiB of tables
    where a stream takes 40. A row needs two at least. */
 static void params_of(struct ze_params *p, int level, bool sized, uint64_t n) {
-  int row = !sized || n > ZE_BLOCK ? 0 : n <= 16 * 1024 ? 2 : 1;
+  int row = !sized || n > LZ_ZSTD_BLOCK_MAX ? 0 : n <= 16 * 1024 ? 2 : 1;
   *p = levels[row][level - 1];
   if (sized) {
     unsigned s = p->wlog;
     if (n < ((uint64_t)1 << p->wlog))
-      s = n < 64 ? 6 : ze_highbit((uint32_t)(n - 1)) + 1;
+      s = n < 64 ? 6 : lz_high_bit((uint32_t)(n - 1)) + 1;
     if (p->wlog > s) p->wlog = (uint8_t)s;
     if (p->hlog > p->wlog + 1) p->hlog = (uint8_t)(p->wlog + 1);
     if (p->clog > p->wlog) p->clog = p->wlog;
@@ -289,7 +283,7 @@ static void put_header(struct sink *o, const struct ze_params *p, bool sized,
                        uint64_t n) {
   uint8_t h[14];
   size_t k = 4;
-  lz_store_le32(h, MAGIC);
+  lz_store_le32(h, FRAME_MAGIC);
   uint8_t wd = (uint8_t)((p->wlog - MIN_WLOG) << 3);
   if (!sized) {
     h[k++] = 0x04;
@@ -340,7 +334,7 @@ static const uint8_t lg_frac[128] = {
 /* [xlg x] is 256 x log2 x, 0 for 0: the bits, in 1/256, that [x] symbols
    of a part of [x] symbols would take if each were alone. */
 static uint64_t xlg(uint32_t x) {
-  unsigned e = ze_highbit(x | 1);
+  unsigned e = lz_high_bit(x | 1);
   uint32_t m = ((x << 7) >> e) & 127;
   return (uint64_t)x * (256 * e + lg_frac[m]);
 }
@@ -382,19 +376,20 @@ static unsigned split(const struct ze_work *w, unsigned end, uint32_t m,
   return at;
 }
 
-/* [cut w src left] is the next block's size, from 1 to [ZE_BLOCK], given
-   the [left] bytes known at [src], which are the input's last when they are
-   fewer than [ZE_BLOCK]. A block has one set of entropy tables, which code
-   bytes of two kinds worse than a set for each, so the block ends where the
-   counts of its bytes change enough to pay for another block, by the
-   strategy's [cut_rules]. Until the frame's blocks have saved 3 bytes, a
-   header's cost, a block is whole. The size depends only on [ZE_BLOCK]
-   bytes at [src], those past the block's end included, or on [left] when
-   it is less, and on [w->saved] and [w->p]: a stream that holds as many
-   bytes cuts as a whole-buffer encode does. */
+/* [cut w src left] is the next block's size, from 1 to
+   [LZ_ZSTD_BLOCK_MAX], given the [left] bytes known at [src], which are
+   the input's last when they are fewer than [LZ_ZSTD_BLOCK_MAX]. A block
+   has one set of entropy tables, which code bytes of two kinds worse than
+   a set for each, so the block ends where the counts of its bytes change
+   enough to pay for another block, by the strategy's [cut_rules]. Until
+   the frame's blocks have saved 3 bytes, a header's cost, a block is
+   whole. The size depends only on [LZ_ZSTD_BLOCK_MAX] bytes at [src],
+   those past the block's end included, or on [left] when it is less, and
+   on [w->saved] and [w->p]: a stream that holds as many bytes cuts as a
+   whole-buffer encode does. */
 static size_t cut(struct ze_work *w, const uint8_t *src, size_t left) {
-  if (left < ZE_BLOCK) return left;
-  if (w->saved < 3) return ZE_BLOCK;
+  if (left < LZ_ZSTD_BLOCK_MAX) return left;
+  if (w->saved < 3) return LZ_ZSTD_BLOCK_MAX;
   if (!w->xlg_ready) {
     for (uint32_t x = 0; x < XLG_TAB; x++) w->xlg[x] = (uint32_t)xlg(x);
     w->xlg_ready = true;
@@ -565,7 +560,8 @@ static void begin(struct ze_work *w) {
    tables. */
 static bool fix(struct ze_work *w, int level, bool sized, uint64_t n) {
   params_of(&w->p, level, sized, n);
-  if (!prepare(w, sized && n <= ZE_BLOCK ? (size_t)n + 1 : ZE_BLOCK))
+  if (!prepare(w, sized && n <= LZ_ZSTD_BLOCK_MAX ? (size_t)n + 1
+                                                  : LZ_ZSTD_BLOCK_MAX))
     return false;
   w->fixed = true;
   return true;
@@ -617,7 +613,7 @@ static enum lz_status whole(struct lz_zstd_enc *st, struct ze_work *w,
 static bool hold(struct ze_work *w, const uint8_t *s, size_t n,
                  struct lz_work *work) {
   size_t wsize = w->fixed ? (size_t)1 << w->p.wlog : 0;
-  size_t need = 2 * wsize + 2 * ZE_BLOCK;
+  size_t need = 2 * wsize + 2 * LZ_ZSTD_BLOCK_MAX;
   if (w->cap < need) {
     uint8_t *b = lz_alloc(need);
     if (!b) return false;
@@ -657,12 +653,12 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
      and the tables they may set up: under [fin] they take all of it,
      otherwise all but at most a block. */
   size_t left = w->hi - w->next;
-  if (fin || left > ZE_BLOCK) lz_did(io->work, left);
+  if (fin || left > LZ_ZSTD_BLOCK_MAX) lz_did(io->work, left);
   for (;;) {
     left = w->hi - w->next;
-    if (!fin && left <= ZE_BLOCK) break;
+    if (!fin && left <= LZ_ZSTD_BLOCK_MAX) break;
     if (!w->fixed) {
-      if (!fix(w, st->level, fin && w->taken <= ZE_BLOCK, w->taken))
+      if (!fix(w, st->level, fin && w->taken <= LZ_ZSTD_BLOCK_MAX, w->taken))
         return nomem(err);
       if (!hold(w, io->src, 0, io->work)) return nomem(err);
       w->ms.base = w->buf - w->first;
@@ -673,7 +669,7 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
       break;
     }
     const uint8_t *src = w->buf + w->next;
-    size_t b = cut(w, src, fin ? left : ZE_BLOCK);
+    size_t b = cut(w, src, fin ? left : LZ_ZSTD_BLOCK_MAX);
     block(w, src, b, fin && b == left, &o);
     w->next += b;
     if (fin && b == left) break;
@@ -688,22 +684,6 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
 
 /* Entries */
 
-static const char *const path_names[] = {"generic", "bmi2"};
-
-/* The second path where it was compiled and the CPU has BMI1, BMI2 and
-   LZCNT. */
-static size_t path_count(void) {
-  uint32_t bmi = LZ_CPU_BMI1 | LZ_CPU_BMI2 | LZ_CPU_LZCNT;
-  return ZE_BMI2 && (lz_cpu & bmi) == bmi ? 2 : 1;
-}
-
-size_t lz_zstd_enc_paths(const char *const **names) {
-  *names = path_names;
-  return path_count();
-}
-
-void lz_zstd_enc_path(struct lz_zstd_enc *st, size_t i) { st->bmi2 = i == 1; }
-
 void lz_zstd_enc_limit(struct lz_zstd_enc *st, uint32_t first,
                        uint32_t limit) {
   st->first = first;
@@ -716,7 +696,7 @@ void lz_zstd_enc_init(struct lz_zstd_enc *st, int level, bool stream) {
   st->w = NULL;
   st->first = 1;
   st->limit = INDEX_LIMIT;
-  lz_zstd_enc_path(st, path_count() - 1);
+  st->bmi2 = lz_cpu_bmi2();
 }
 
 void lz_zstd_enc_reset(struct lz_zstd_enc *st) {

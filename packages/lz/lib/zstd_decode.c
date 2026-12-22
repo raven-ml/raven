@@ -25,15 +25,9 @@
 
 #include "cpu.h"
 #include "zstd_dec.h"
-#include "zstd_dec_paths.h"
 
 enum stage { MAGIC, DESCRIPTOR, HEADER, BLOCK_HEADER, BLOCK, CHECKSUM, END,
              SKIP_SIZE, SKIP };
-
-#define FRAME_MAGIC 0xFD2FB528u
-#define BLOCK_RAW 0
-#define BLOCK_RLE 1
-#define BLOCK_COMPRESSED 2
 
 static const char bad_magic[] = "Magic_Number of no frame";
 static const char reserved[] = "reserved Frame_Header_Descriptor bit";
@@ -48,42 +42,22 @@ static const char bad_check[] = "Content_Checksum mismatch";
    [0x5? 0x2A 0x4D 0x18] a skippable frame. [prefix b n] is the index of
    the first of the [n] bytes [b] that neither can begin with, or [n]. */
 static size_t prefix(const uint8_t *b, size_t n) {
-  static const uint8_t frame[4] = {0x28, 0xB5, 0x2F, 0xFD};
-  static const uint8_t skip[4] = {0x50, 0x2A, 0x4D, 0x18};
-  bool f = true, s = true;
+  uint32_t v = 0, mask = 0;
   for (size_t i = 0; i < n; i++) {
-    f = f && b[i] == frame[i];
-    s = s && (i == 0 ? (b[0] & 0xF0) == 0x50 : b[i] == skip[i]);
-    if (!f && !s) return i;
+    v |= (uint32_t)b[i] << (8 * i);
+    mask |= (uint32_t)0xFF << (8 * i);
+    bool frame = ((v ^ FRAME_MAGIC) & mask) == 0;
+    bool skip = ((v ^ SKIP_MAGIC) & mask & ~0xFu) == 0;
+    if (!frame && !skip) return i;
   }
   return n;
-}
-
-/* Paths */
-
-static const char *const path_names[] = {"generic", "bmi2"};
-
-/* The second path where it was compiled and the CPU has BMI1, BMI2 and
-   LZCNT. */
-static size_t path_count(void) {
-  uint32_t bmi = LZ_CPU_BMI1 | LZ_CPU_BMI2 | LZ_CPU_LZCNT;
-  return LZ_ZSTD_BMI2 && (lz_cpu & bmi) == bmi ? 2 : 1;
-}
-
-size_t lz_zstd_dec_paths(const char *const **names) {
-  *names = path_names;
-  return path_count();
-}
-
-void lz_zstd_dec_path(struct lz_zstd_dec *st, size_t i) {
-  st->path = i == 1 ? LZ_ZSTD_WITH_BMI2 : LZ_ZSTD_GENERIC;
 }
 
 void lz_zstd_dec_init(struct lz_zstd_dec *st, uint64_t window_max,
                       bool stream) {
   st->window_max = window_max;
   st->stream = stream;
-  lz_zstd_dec_path(st, path_count() - 1);
+  st->path = lz_cpu_bmi2() ? LZ_ZSTD_WITH_BMI2 : LZ_ZSTD_GENERIC;
   st->defaults = false;
   st->in = NULL;
   st->lits = NULL;
@@ -161,13 +135,14 @@ static enum lz_status starved(struct lz_io *io, bool final,
 /* Frames */
 
 /* Section 3.1.1.1.1: the sizes of the fields the descriptor announces. */
+static const uint8_t did_sizes[4] = {0, 1, 2, 4};
+
 static size_t header_size(uint8_t d) {
-  static const uint8_t did[4] = {0, 1, 2, 4};
   static const uint8_t fcs[4] = {0, 2, 4, 8};
   bool single = (d >> 5) & 1;
   size_t fcs_size = fcs[d >> 6];
   if (single && fcs_size == 0) fcs_size = 1;
-  return (single ? 0 : 1) + did[d & 3] + fcs_size;
+  return (single ? 0 : 1) + did_sizes[d & 3] + fcs_size;
 }
 
 static uint64_t le(const uint8_t *p, size_t n) {
@@ -179,7 +154,6 @@ static uint64_t le(const uint8_t *p, size_t n) {
 /* Section 3.1.1.1: the header after its descriptor [d], at [h]. */
 static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
                             const uint8_t *h, struct lz_error *err) {
-  static const uint8_t did_sizes[4] = {0, 1, 2, 4};
   uint64_t at = st->frame_at + 5;
   bool single = (d >> 5) & 1;
   uint64_t window = 0;
@@ -403,7 +377,7 @@ static enum lz_status step(struct lz_zstd_dec *st, struct lz_io *io,
       /* Every field begins in the header's first byte. A raw or RLE
          block states its output: past or short of the content size, it
          makes Frame_Content_Size wrong. */
-      if (st->block_type == 3)
+      if (st->block_type == BLOCK_RESERVED)
         return fail(st, err, LZ_MALFORMED, st->block_at, bad_type);
       if (st->block_size > st->block_max)
         return fail(st, err, LZ_MALFORMED, st->block_at, too_large);

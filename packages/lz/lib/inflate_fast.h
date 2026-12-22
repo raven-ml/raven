@@ -71,7 +71,7 @@ FAST(const struct lz_deflate_dec *st, struct cursor *c, uint8_t *out0,
 
     /* Literals, at most three a fill. The branch is laid out for the
        matches, whose path the literals' rejoins. */
-    if (unlikely(e & E_LIT)) {
+    if (LZ_UNLIKELY(e & E_LIT)) {
       unsigned k = 0;
       do {
         *out++ = (uint8_t)VALUE(e);
@@ -88,7 +88,7 @@ FAST(const struct lz_deflate_dec *st, struct cursor *c, uint8_t *out0,
 
     /* A code longer than the root, an end of block, or a symbol no
        stream sends, which the slow loop reports from its first bit. */
-    if (unlikely(e & E_X)) {
+    if (LZ_UNLIKELY(e & E_X)) {
       if (KIND(e) == K_SUB) {
         e = SUB(lt, e);
         if (e & E_LIT) {
@@ -115,7 +115,7 @@ FAST(const struct lz_deflate_dec *st, struct cursor *c, uint8_t *out0,
 
     d = dt[bb & dmask];
     if ((bl & 63) < ROOT_DIST_AND_NEXT) FILL();
-    if (unlikely(d & E_X)) {
+    if (LZ_UNLIKELY(d & E_X)) {
       if ((bl & 63) < DIST_AND_NEXT) FILL();
       if (KIND(d) == K_SUB) d = SUB(dt, d);
       if (d & E_X) {
@@ -129,7 +129,7 @@ FAST(const struct lz_deflate_dec *st, struct cursor *c, uint8_t *out0,
        or before the stream's start; the latter is left at its distance
        code for the slow loop to report. */
     size_t have = (size_t)(out - out0);
-    if (unlikely(dist > have)) {
+    if (LZ_UNLIKELY(dist > have)) {
       if (dist > have + st->ext) {
         why = FAST_TOO_FAR;
         break;

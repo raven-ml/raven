@@ -4,6 +4,7 @@
 #ifndef LZ_CPU_H
 #define LZ_CPU_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* x86-64: AVX2, VPCLMULQDQ and AVX-VNNI are set only where the operating
@@ -25,6 +26,13 @@ enum {
 /* [lz_cpu] is the extensions of the CPU the program runs on, 0 until
    [lz_cpu_init] runs. */
 extern uint32_t lz_cpu;
+
+/* [lz_cpu_bmi2 ()] is whether the CPU runs what LZ_TARGET_BMI2 compiles
+   (compiler.h). */
+static inline bool lz_cpu_bmi2(void) {
+  uint32_t bmi = LZ_CPU_BMI1 | LZ_CPU_BMI2 | LZ_CPU_LZCNT;
+  return (lz_cpu & bmi) == bmi;
+}
 
 /* [lz_cpu_init ()] sets [lz_cpu]. lz_init calls it once, before any path
    is chosen. */

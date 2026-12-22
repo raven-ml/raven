@@ -42,53 +42,20 @@
 
 #include "byteorder.h"
 #include "checksum.h"
+#include "deflate_format.h"
 
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
 
-#if defined(__GNUC__) || defined(__clang__)
-#define likely(x) __builtin_expect(!!(x), 1)
-#define unlikely(x) __builtin_expect(!!(x), 0)
-#define INLINE static inline __attribute__((always_inline))
-#define NOINLINE static __attribute__((noinline))
-#else
-#define NOINLINE static
-#define likely(x) (x)
-#define unlikely(x) (x)
-#define INLINE static inline
-#endif
-
 /* The format (RFC 1951) */
 
-#define WSIZE 32768
-#define MIN_MATCH 3
-#define MAX_MATCH 258
-#define NLITLEN 288
-#define NDIST 32
-#define NPRE 19
-#define EOB 256
+#define WSIZE LZ_DEFLATE_WINDOW
 #define MAX_STORED 65535
 
-/* The longest code of each code. Literal/length codes stop at 14 bits, one
-   short of the format's 15. */
+/* The longest literal/length code the encoder makes, one bit short of the
+   format's. */
 #define MAX_LITLEN_LEN 14
-#define MAX_DIST_LEN 15
-#define MAX_PRE_LEN 7
-
-static const uint16_t length_base[29] = {
-    3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
-    31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-static const uint8_t length_extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
-                                         1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
-                                         4, 4, 4, 4, 5, 5, 5, 5, 0};
-static const uint16_t dist_base[30] = {
-    1,    2,    3,    4,    5,    7,     9,     13,    17,  25,
-    33,   49,   65,   97,   129,  193,   257,   385,   513, 769,
-    1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-static const uint8_t dist_extra[30] = {0, 0, 0, 0, 1, 1, 2,  2,  3,  3,
-                                       4, 4, 5, 5, 6, 6, 7,  7,  8,  8,
-                                       9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
 /* The length slot of each match length, 3 to 258. */
 static const uint8_t length_slot[MAX_MATCH + 1] = {
@@ -109,16 +76,9 @@ static const uint8_t length_slot[MAX_MATCH + 1] = {
     27, 27, 27, 27, 27, 27, 28,
 };
 
-/* The order of the code length code's lengths (RFC 1951, 3.2.7), and the
-   extra bits of its symbols 16, 17 and 18. */
-static const uint8_t pre_order[NPRE] = {16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
-                                        11, 4,  12, 3, 13, 2, 14, 1, 15};
-static const uint8_t pre_extra[NPRE] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                                        0, 0, 0, 0, 0, 0, 2, 3, 7};
-
 /* [dist_slot d] is the distance symbol of distance [d], 1 to 32768: two
    symbols per power of two above 4, told apart by the bit below the top. */
-INLINE unsigned dist_slot(uint32_t d) {
+LZ_INLINE unsigned dist_slot(uint32_t d) {
   uint32_t x = d - 1;
   if (x < 4) return x;
   unsigned top = 31 - (unsigned)__builtin_clz(x);
@@ -206,19 +166,19 @@ _Static_assert(STEP_DATA + 5 * (STEP_DATA / MIN_BLOCK + 1) + 1 + 10 + 8 <=
 
 /* [first_diff x] is the index of the first byte that differs in two
    little-endian words, given their XOR, which is not 0. */
-INLINE uint32_t first_diff(uint64_t x) {
+LZ_INLINE uint32_t first_diff(uint64_t x) {
   return (unsigned)__builtin_ctzll(x) >> 3;
 }
 
 /* [extend a b n max] is the length of the common prefix of [a] and [b],
    known to be at least [n] and taken at most to [max]. */
-INLINE uint32_t extend(const uint8_t *a, const uint8_t *b, uint32_t n,
-                       uint32_t max) {
+LZ_INLINE uint32_t extend(const uint8_t *a, const uint8_t *b, uint32_t n,
+                          uint32_t max) {
   uint32_t i = n;
   uint64_t x;
 
   /* Most matches end within 32 bytes: four words with no bound test. */
-  if (likely(max - i >= 32)) {
+  if (LZ_LIKELY(max - i >= 32)) {
     if ((x = lz_load_le64(a + i) ^ lz_load_le64(b + i)) != 0)
       return i + first_diff(x);
     if ((x = lz_load_le64(a + i + 8) ^ lz_load_le64(b + i + 8)) != 0)
@@ -252,13 +212,9 @@ typedef int16_t mpos;
 #define H4_BITS 16
 #define HT_BITS 15
 
-#if defined(__GNUC__) || defined(__clang__)
 #define PREFETCHW(p) __builtin_prefetch((p), 1)
-#else
-#define PREFETCHW(p) ((void)(p))
-#endif
 
-INLINE uint32_t hash(uint32_t seq, unsigned bits) {
+LZ_INLINE uint32_t hash(uint32_t seq, unsigned bits) {
   return (uint32_t)(seq * 0x1E35A7BDu) >> (32 - bits);
 }
 
@@ -364,10 +320,10 @@ static void hc_rebase(struct hc *mf) {
    bytes; after, on the 4 bytes ending at the best length, which rejects
    most at one load. Kept out of line, this costs the parsers' hot paths nothing
    on input where walks are short. */
-NOINLINE uint32_t hc_walk_on(const struct hc *mf, const uint8_t *base,
-                             const uint8_t *in, ptrdiff_t c, int32_t floor,
-                             uint32_t best, uint32_t max, uint32_t nice,
-                             uint32_t left, const uint8_t **qp) {
+LZ_NOINLINE uint32_t hc_walk_on(const struct hc *mf, const uint8_t *base,
+                                const uint8_t *in, ptrdiff_t c, int32_t floor,
+                                uint32_t best, uint32_t max, uint32_t nice,
+                                uint32_t left, const uint8_t **qp) {
   const mpos *const links = mf->next + WSIZE;
   const uint32_t w0 = lz_load_le32(in);
   const uint8_t *q = *qp;
@@ -375,25 +331,26 @@ NOINLINE uint32_t hc_walk_on(const struct hc *mf, const uint8_t *base,
 
   if (best >= 4) goto longer;
   for (;;) {
-    if (unlikely(c <= floor)) goto done;
+    if (LZ_UNLIKELY(c <= floor)) goto done;
     const uint8_t *m = base + c;
     c = links[c];
-    if (unlikely(lz_load_le32(m) == w0)) {
+    if (LZ_UNLIKELY(lz_load_le32(m) == w0)) {
       best = extend(in, m, 4, max);
       q = m;
       if (best >= nice || --left == 0) goto done;
       goto longer;
     }
-    if (unlikely(--left == 0)) goto done;
+    if (LZ_UNLIKELY(--left == 0)) goto done;
   }
 
 longer:
   wl = lz_load_le32(in + best - 3);
   for (;;) {
-    if (unlikely(c <= floor)) goto done;
+    if (LZ_UNLIKELY(c <= floor)) goto done;
     const uint8_t *m = base + c;
     c = links[c];
-    if (unlikely(lz_load_le32(m + best - 3) == wl) && lz_load_le32(m) == w0) {
+    if (LZ_UNLIKELY(lz_load_le32(m + best - 3) == wl) &&
+        lz_load_le32(m) == w0) {
       uint32_t len = extend(in, m, 4, max);
       if (len > best) {
         best = len;
@@ -402,7 +359,7 @@ longer:
         wl = lz_load_le32(in + best - 3);
       }
     }
-    if (unlikely(--left == 0)) goto done;
+    if (LZ_UNLIKELY(--left == 0)) goto done;
   }
 
 done:
@@ -419,10 +376,10 @@ done:
    going after SHORT_WALK entries goes on in [hc_walk_on]. */
 #define SHORT_WALK 8
 
-INLINE uint32_t hc_find(struct hc *mf, const uint8_t **basep,
-                        const uint8_t *in, uint32_t best, uint32_t max,
-                        uint32_t nice, uint32_t depth, uint32_t *h3p,
-                        uint32_t *h4p, uint32_t *dist, const bool long_) {
+LZ_INLINE uint32_t hc_find(struct hc *mf, const uint8_t **basep,
+                           const uint8_t *in, uint32_t best, uint32_t max,
+                           uint32_t nice, uint32_t depth, uint32_t *h3p,
+                           uint32_t *h4p, uint32_t *dist, const bool long_) {
   *dist = 0;
   if (max < 5) return best;
 
@@ -430,7 +387,7 @@ INLINE uint32_t hc_find(struct hc *mf, const uint8_t **basep,
      WSIZE. Offsets are then in [0, WSIZE), so [cur] indexes [next]. */
   const uint8_t *base = *basep;
   ptrdiff_t cur = in - base;
-  if (unlikely(cur >= WSIZE)) {
+  if (LZ_UNLIKELY(cur >= WSIZE)) {
     base += WSIZE;
     *basep = base;
     cur -= WSIZE;
@@ -477,7 +434,7 @@ INLINE uint32_t hc_find(struct hc *mf, const uint8_t **basep,
     if (c <= floor) goto searched;
     const uint8_t *m = base + c;
     c = links[c];
-    if (likely(lz_load_le32(m + got - 3) != wt) || lz_load_le32(m) != w0)
+    if (LZ_LIKELY(lz_load_le32(m + got - 3) != wt) || lz_load_le32(m) != w0)
       continue;
     uint32_t len = extend(in, m, 4, max);
     if (len <= got) continue;
@@ -498,17 +455,17 @@ searched:
 
 /* [hc_skip] inserts the [n] positions from [in], unless the input ends
    within [n + 5] bytes of [in]. */
-INLINE void hc_skip(struct hc *mf, const uint8_t **basep, const uint8_t *in,
-                    const uint8_t *end, uint32_t n, uint32_t *h3p,
-                    uint32_t *h4p) {
-  if (unlikely((size_t)(end - in) < (size_t)n + 5)) return;
+LZ_INLINE void hc_skip(struct hc *mf, const uint8_t **basep, const uint8_t *in,
+                       const uint8_t *end, uint32_t n, uint32_t *h3p,
+                       uint32_t *h4p) {
+  if (LZ_UNLIKELY((size_t)(end - in) < (size_t)n + 5)) return;
 
   /* A run that reaches base + WSIZE moves the base before its first
      insertion: the entries come out as if it had moved at that position,
      those inserted before it at offsets below 0. */
   const uint8_t *base = *basep;
   ptrdiff_t cur = in - base;
-  if (unlikely(cur + (ptrdiff_t)n > WSIZE)) {
+  if (LZ_UNLIKELY(cur + (ptrdiff_t)n > WSIZE)) {
     base += WSIZE;
     *basep = base;
     cur -= WSIZE;
@@ -530,12 +487,12 @@ INLINE void hc_skip(struct hc *mf, const uint8_t **basep, const uint8_t *in,
 
 /* [ht_find] is [hc_find] for level 1: matches of 4 bytes or more among
    the last two positions of [in]'s hash. The caller ensures 5 bytes. */
-INLINE uint32_t ht_find(struct ht *mf, const uint8_t **basep,
-                        const uint8_t *in, uint32_t max, uint32_t nice,
-                        uint32_t *h, uint32_t *dist) {
+LZ_INLINE uint32_t ht_find(struct ht *mf, const uint8_t **basep,
+                           const uint8_t *in, uint32_t max, uint32_t nice,
+                           uint32_t *h, uint32_t *dist) {
   const uint8_t *base = *basep;
   ptrdiff_t cur = in - base;
-  if (unlikely(cur >= WSIZE)) {
+  if (LZ_UNLIKELY(cur >= WSIZE)) {
     base += WSIZE;
     *basep = base;
     cur -= WSIZE;
@@ -576,12 +533,12 @@ found:
   return len;
 }
 
-INLINE void ht_skip(struct ht *mf, const uint8_t **basep, const uint8_t *in,
-                    const uint8_t *end, uint32_t n, uint32_t *h) {
-  if (unlikely((size_t)(end - in) < (size_t)n + 5)) return;
+LZ_INLINE void ht_skip(struct ht *mf, const uint8_t **basep, const uint8_t *in,
+                       const uint8_t *end, uint32_t n, uint32_t *h) {
+  if (LZ_UNLIKELY((size_t)(end - in) < (size_t)n + 5)) return;
   const uint8_t *base = *basep;
   ptrdiff_t cur = in - base;
-  if (unlikely(cur + (ptrdiff_t)n > WSIZE)) {
+  if (LZ_UNLIKELY(cur + (ptrdiff_t)n > WSIZE)) {
     base += WSIZE;
     *basep = base;
     cur -= WSIZE;
@@ -622,7 +579,7 @@ struct code {
   uint8_t len[NSYM];
 };
 
-INLINE uint32_t reverse(uint32_t c, unsigned n) {
+LZ_INLINE uint32_t reverse(uint32_t c, unsigned n) {
   c = ((c & 0x5555) << 1) | ((c >> 1) & 0x5555);
   c = ((c & 0x3333) << 2) | ((c >> 2) & 0x3333);
   c = ((c & 0x0F0F) << 4) | ((c >> 4) & 0x0F0F);
@@ -635,10 +592,10 @@ INLINE uint32_t reverse(uint32_t c, unsigned n) {
    [l]. */
 static void canonical(const uint8_t *len, unsigned n, uint32_t *word,
                       const unsigned *count) {
-  uint32_t next[MAX_DIST_LEN + 2];
+  uint32_t next[MAX_CODE + 2];
   next[0] = 0;
   next[1] = 0;
-  for (unsigned l = 2; l <= MAX_DIST_LEN + 1; l++)
+  for (unsigned l = 2; l <= MAX_CODE + 1; l++)
     next[l] = (next[l - 1] + count[l - 1]) << 1;
   for (unsigned s = 0; s < n; s++)
     word[s] = len[s] ? reverse(next[len[s]]++, len[s]) : 0;
@@ -717,7 +674,7 @@ static void huffman(const uint32_t *freq, unsigned n, unsigned max,
       partners--;
     }
     if (m == 1) len[sym[0]] = 1;
-    unsigned count[MAX_DIST_LEN + 2] = {0};
+    unsigned count[MAX_CODE + 2] = {0};
     count[1] = 2;
     canonical(len, n, word, count);
     return;
@@ -740,7 +697,7 @@ static void huffman(const uint32_t *freq, unsigned n, unsigned max,
      oversubscribed, a leaf at [max] goes and a shallower leaf splits in
      two one level down, which keeps the count of leaves and lowers the
      Kraft sum by one unit of 2^-max. */
-  unsigned count[MAX_DIST_LEN + 2] = {0};
+  unsigned count[MAX_CODE + 2] = {0};
   for (unsigned i = 0; i < m; i++) count[w[i] < max ? w[i] : max]++;
   uint32_t kraft = 0;
   for (unsigned l = 1; l <= max; l++) kraft += count[l] << (max - l);
@@ -763,13 +720,13 @@ static void huffman(const uint32_t *freq, unsigned n, unsigned max,
 }
 
 static void fixed_code(struct code *c) {
-  unsigned count[MAX_DIST_LEN + 2] = {0};
+  unsigned count[MAX_CODE + 2] = {0};
   for (unsigned s = 0; s < NLITLEN; s++) {
     c->len[s] = s < 144 ? 8 : s < 256 ? 9 : s < 280 ? 7 : 8;
     count[c->len[s]]++;
   }
   canonical(c->len, NLITLEN, c->word, count);
-  unsigned dcount[MAX_DIST_LEN + 2] = {0};
+  unsigned dcount[MAX_CODE + 2] = {0};
   dcount[5] = NDIST;
   for (unsigned s = 0; s < NDIST; s++) c->len[DIST0 + s] = 5;
   canonical(c->len + DIST0, NDIST, c->word + DIST0, dcount);
@@ -879,7 +836,7 @@ static unsigned rle(const uint8_t *lens, unsigned n, uint32_t *freq,
 /* [header b] builds the block's dynamic code and its code length code. */
 static void header(struct blk *b) {
   huffman(b->freq, NLITLEN, MAX_LITLEN_LEN, b->dyn.len, b->dyn.word);
-  huffman(b->freq + DIST0, NDIST, MAX_DIST_LEN, b->dyn.len + DIST0,
+  huffman(b->freq + DIST0, NDIST, MAX_CODE, b->dyn.len + DIST0,
           b->dyn.word + DIST0);
   unsigned nlit = NLITLEN, ndist = NDIST;
   while (nlit > 257 && b->dyn.len[nlit - 1] == 0) nlit--;
@@ -890,7 +847,7 @@ static void header(struct blk *b) {
   b->nlit = nlit;
   b->ndist = ndist;
   b->nitems = rle(lens, nlit + ndist, b->pre_freq, b->items);
-  huffman(b->pre_freq, NPRE, MAX_PRE_LEN, b->pre_len, b->pre_word);
+  huffman(b->pre_freq, NPRE, MAX_PRE_CODE, b->pre_len, b->pre_word);
   unsigned npre = NPRE;
   while (npre > 4 && b->pre_len[pre_order[npre - 1]] == 0) npre--;
   b->npre = npre;
@@ -913,7 +870,7 @@ struct out {
 #define PUT(w, l) (acc |= (uint64_t)(w) << n, n += (l))
 #define DRAIN()                                                              \
   do {                                                                       \
-    if (likely(end - p >= 8)) {                                              \
+    if (LZ_LIKELY(end - p >= 8)) {                                           \
       lz_store_le64(p, acc);                                                 \
       p += n >> 3;                                                           \
       acc >>= n & ~7u;                                                       \
@@ -1216,12 +1173,12 @@ static void restart(struct lz_deflate_tables *e) {
 
 /* Block statistics */
 
-INLINE void observe_literal(struct split *s, unsigned c) {
+LZ_INLINE void observe_literal(struct split *s, unsigned c) {
   s->fresh[2 * (c >> 6) + (c & 1)]++;
   s->nfresh++;
 }
 
-INLINE void observe_match(struct split *s, uint32_t len) {
+LZ_INLINE void observe_match(struct split *s, uint32_t len) {
   s->fresh[8 + (len >= 9)]++;
   s->nfresh++;
 }
@@ -1323,8 +1280,8 @@ static void begin(struct lz_deflate_tables *e, const uint8_t *buf, size_t end,
 
 /* [ends e pos end last nseq] says whether the open block ends after the
    item that stopped at [pos]. */
-INLINE bool ends(struct lz_deflate_tables *e, size_t pos, size_t end,
-                 bool last, size_t nseq) {
+LZ_INLINE bool ends(struct lz_deflate_tables *e, size_t pos, size_t end,
+                    bool last, size_t nseq) {
   size_t len = pos - e->block;
   if (last && pos == end) return true;
   /* Under [last], a block that would leave a last one under MIN_BLOCK
@@ -1407,8 +1364,8 @@ static void prime(struct lz_deflate_tables *e, const uint8_t *buf,
 /* [better cur_len cur_dist len dist k]: a match [len] at [dist] found
    further on is worth the literals before it when 4 * length - log2
    distance grows by more than [k]. */
-INLINE bool better(uint32_t cur_len, uint32_t cur_dist, uint32_t len,
-                   uint32_t dist, int k) {
+LZ_INLINE bool better(uint32_t cur_len, uint32_t cur_dist, uint32_t len,
+                      uint32_t dist, int k) {
   if (len < cur_len) return false;
   int lg_cur = 31 - __builtin_clz(cur_dist), lg = 31 - __builtin_clz(dist);
   return 4 * (int)(len - cur_len) + lg_cur - lg > k;
@@ -1441,8 +1398,8 @@ INLINE bool better(uint32_t cur_len, uint32_t cur_dist, uint32_t len,
 
 /* After an item: ends the block when [ends] says so. */
 #define PARSE_CHECK()                                                        \
-  if (unlikely(in >= soft_end || seq >= seq_end ||                           \
-               (stats && e->split.nfresh >= CHECK_EVERY)) &&                 \
+  if (LZ_UNLIKELY(in >= soft_end || seq >= seq_end ||                        \
+                  (stats && e->split.nfresh >= CHECK_EVERY)) &&              \
       ends(e, (size_t)(in - buf), end_at, last, (size_t)(seq - e->seqs))) { \
     r = BLOCK_END;                                                           \
     break;                                                                   \
@@ -1466,8 +1423,8 @@ INLINE bool better(uint32_t cur_len, uint32_t cur_dist, uint32_t len,
     nice = nice0 < max ? nice0 : max;                                        \
   } while (0)
 
-NOINLINE int parse_fastest(struct lz_deflate_tables *e, const uint8_t *buf,
-                           size_t end_at, bool last) {
+LZ_NOINLINE int parse_fastest(struct lz_deflate_tables *e, const uint8_t *buf,
+                              size_t end_at, bool last) {
   const bool stats = false;
   PARSE_ENTRY();
   struct ht *mf = e->mf;
@@ -1490,19 +1447,19 @@ NOINLINE int parse_fastest(struct lz_deflate_tables *e, const uint8_t *buf,
           MATCH(len, d);
           ht_skip(mf, &base, in + 1, end, len - 1, &h);
           in += len;
-          if (unlikely(seq >= seq_end)) break;
+          if (LZ_UNLIKELY(seq >= seq_end)) break;
         } else {
           LITERAL(*in);
           in++;
         }
-        if (unlikely(in >= fast)) break;
+        if (LZ_UNLIKELY(in >= fast)) break;
       }
       PARSE_CHECK();
       continue;
     }
     MAXLEN();
     /* Within 4 bytes of the end (only at [last]): literals. */
-    if (unlikely(max < 5)) {
+    if (LZ_UNLIKELY(max < 5)) {
       for (; in < end; in++) LITERAL(*in);
       break;
     }
@@ -1522,8 +1479,8 @@ NOINLINE int parse_fastest(struct lz_deflate_tables *e, const uint8_t *buf,
   PARSE_EXIT();
 }
 
-NOINLINE int parse_greedy(struct lz_deflate_tables *e, const uint8_t *buf,
-                          size_t end_at, bool last) {
+LZ_NOINLINE int parse_greedy(struct lz_deflate_tables *e, const uint8_t *buf,
+                             size_t end_at, bool last) {
   const bool stats = true;
   PARSE_ENTRY();
   struct hc *mf = e->mf;
@@ -1553,12 +1510,13 @@ NOINLINE int parse_greedy(struct lz_deflate_tables *e, const uint8_t *buf,
 /* [lazy_item ... fast] parses one item of the lazy parsers from [*inp].
    With [fast], every find of the item has MAX_MATCH bytes before [end],
    so [max] and [nice] are fixed. */
-INLINE void lazy_item(struct lz_deflate_tables *e, struct hc *mf,
-                      const uint8_t **inp, const uint8_t **basep,
-                      const uint8_t *end, uint32_t *h3p, uint32_t *h4p,
-                      struct seq **seqp, const uint8_t **runp, uint32_t *freq,
-                      uint32_t min_len, uint32_t depth, uint32_t nice0,
-                      const bool lazy2, const bool long_, const bool fast) {
+LZ_INLINE void lazy_item(struct lz_deflate_tables *e, struct hc *mf,
+                         const uint8_t **inp, const uint8_t **basep,
+                         const uint8_t *end, uint32_t *h3p, uint32_t *h4p,
+                         struct seq **seqp, const uint8_t **runp,
+                         uint32_t *freq, uint32_t min_len, uint32_t depth,
+                         uint32_t nice0,
+                         const bool lazy2, const bool long_, const bool fast) {
   const bool stats = true;
   const uint8_t *in = *inp;
   struct seq *seq = *seqp;
@@ -1643,8 +1601,9 @@ done:
   *runp = run;
 }
 
-INLINE int lazy(struct lz_deflate_tables *e, const uint8_t *buf,
-                size_t end_at, bool last, const bool lazy2, const bool long_) {
+LZ_INLINE int lazy(struct lz_deflate_tables *e, const uint8_t *buf,
+                   size_t end_at, bool last, const bool lazy2,
+                   const bool long_) {
   const bool stats = true;
   PARSE_ENTRY();
   struct hc *mf = e->mf;
@@ -1662,12 +1621,12 @@ INLINE int lazy(struct lz_deflate_tables *e, const uint8_t *buf,
     /* Revise the minimum length 10000 bytes into the block, then at about
        each doubling of its length. */
     size_t at = (size_t)(in - buf);
-    if (unlikely(at >= recalc)) {
+    if (LZ_UNLIKELY(at >= recalc)) {
       min_len = revise_min_len(freq, depth);
       recalc += (size_t)(in - block);
     }
 
-    if (likely(in < fast))
+    if (LZ_LIKELY(in < fast))
       lazy_item(e, mf, &in, &base, end, &h3, &h4, &seq, &run, freq, min_len,
                 depth, nice0, lazy2, long_, true);
     else
@@ -1685,20 +1644,20 @@ INLINE int lazy(struct lz_deflate_tables *e, const uint8_t *buf,
    [hc_walk_on]). At levels 5 and 6 the call costs more than it saves. */
 #define LONG_WALK 64
 
-INLINE int parse_lazy(struct lz_deflate_tables *e, const uint8_t *buf,
-                      size_t end_at, bool last, bool lazy2) {
+LZ_INLINE int parse_lazy(struct lz_deflate_tables *e, const uint8_t *buf,
+                         size_t end_at, bool last, bool lazy2) {
   if ((lazy2 || e->depth >= LONG_WALK) && e->depth >> 2 > SHORT_WALK)
     return lazy(e, buf, end_at, last, lazy2, true);
   return lazy(e, buf, end_at, last, lazy2, false);
 }
 
-NOINLINE int parse_lazy1(struct lz_deflate_tables *e, const uint8_t *buf,
-                         size_t end_at, bool last) {
+LZ_NOINLINE int parse_lazy1(struct lz_deflate_tables *e, const uint8_t *buf,
+                            size_t end_at, bool last) {
   return parse_lazy(e, buf, end_at, last, false);
 }
 
-NOINLINE int parse_lazy2(struct lz_deflate_tables *e, const uint8_t *buf,
-                         size_t end_at, bool last) {
+LZ_NOINLINE int parse_lazy2(struct lz_deflate_tables *e, const uint8_t *buf,
+                            size_t end_at, bool last) {
   return parse_lazy(e, buf, end_at, last, true);
 }
 

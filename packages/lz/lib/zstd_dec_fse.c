@@ -127,7 +127,7 @@ void lz_fse_build(struct lz_zstd_cell *t, const int16_t *norm, unsigned max,
   for (uint32_t u = 0; u < size; u++) {
     unsigned s = sym[u];
     uint32_t x = next[s]++;
-    unsigned nb = log - lz_high32(x);
+    unsigned nb = log - lz_high_bit(x);
     t[u].next = (uint16_t)((x << nb) - size);
     t[u].bits = (uint8_t)nb;
     t[u].extra = extra ? extra[s] : 0;

@@ -33,34 +33,20 @@ static const char too_large[] = "block output above Block_Maximum_Size";
 
 /* Codes */
 
-/* Section 3.1.1.3.2.1.1, Tables 16 and 17: the baseline and extra bits of
-   each literals length and match length code. An offset code c reads c
-   extra bits; from c = 2 its baseline is the offset itself, 2^c - 3
-   (Offset_Value - 3), and codes 0 and 1 select repeat offsets. Offset
-   codes up to 31 are supported, as the reference decoder does. */
-#define LL_MAX 35
-#define ML_MAX 52
-#define OF_MAX 31
-
+/* Section 3.1.1.3.2.1.1, Tables 16 and 17: the baseline of each literals
+   length and match length code. An offset code c reads c extra bits; from
+   c = 2 its baseline is the offset itself, 2^c - 3 (Offset_Value - 3), and
+   codes 0 and 1 select repeat offsets. */
 static const uint32_t ll_base[LL_MAX + 1] = {
     0,  1,  2,  3,  4,  5,  6,  7,   8,   9,   10,   11,
     12, 13, 14, 15, 16, 18, 20, 22,  24,  28,  32,   40,
     48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536};
-
-static const uint8_t ll_extra[LL_MAX + 1] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0,  0,  0,  0,  0,  1,  1,
-    1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 
 static const uint32_t ml_base[ML_MAX + 1] = {
     3,  4,  5,  6,  7,  8,  9,  10,  11,  12,   13,   14,   15,   16,
     17, 18, 19, 20, 21, 22, 23, 24,  25,  26,   27,   28,   29,   30,
     31, 32, 33, 34, 35, 37, 39, 41,  43,  47,   51,   59,   67,   83,
     99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539};
-
-static const uint8_t ml_extra[ML_MAX + 1] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
-    2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 
 static const uint32_t of_base[OF_MAX + 1] = {
     0,         1,         1,          5,          13,        29,
@@ -74,25 +60,13 @@ static const uint8_t of_extra[OF_MAX + 1] = {
     0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
 
-/* Section 3.1.1.3.2.2: the predefined distributions, with accuracy logs 6,
-   6 and 5. They are the specification's. */
-static const int16_t ll_default[LL_MAX + 1] = {
-    4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2,  2,
-    2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1};
-
-static const int16_t ml_default[ML_MAX + 1] = {
-    1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1,  1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1};
-
-static const int16_t of_default[29] = {1, 1, 1, 1, 1, 1, 2, 2, 2, 1,
-                                       1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-                                       1, 1, 1, 1, -1, -1, -1, -1, -1};
-
 static void build_defaults(struct lz_zstd_dec *st) {
-  lz_fse_build(st->ll_d, ll_default, LL_MAX, 6, ll_base, ll_extra);
-  lz_fse_build(st->ml_d, ml_default, ML_MAX, 6, ml_base, ml_extra);
-  lz_fse_build(st->of_d, of_default, 28, 5, of_base, of_extra);
+  lz_fse_build(st->ll_d, ll_default, LL_MAX, LL_DEFAULT_LOG, ll_base,
+               ll_extra);
+  lz_fse_build(st->ml_d, ml_default, ML_MAX, ML_DEFAULT_LOG, ml_base,
+               ml_extra);
+  lz_fse_build(st->of_d, of_default, OF_DEFAULT_MAX, OF_DEFAULT_LOG, of_base,
+               of_extra);
   st->defaults = true;
 }
 
@@ -110,12 +84,12 @@ static long table(struct lz_zstd_dec *st, unsigned mode, const uint8_t *s,
                   const struct lz_zstd_cell **tp, uint8_t *lp,
                   struct lz_zstd_fail *f) {
   switch (mode) {
-  case 0:
+  case SEQ_BASIC:
     if (!st->defaults) build_defaults(st);
     *tp = deflt;
     *lp = (uint8_t)dlog;
     return 0;
-  case 1:
+  case SEQ_RLE:
     if (n == 0) return lz_zstd_fail(f, LZ_MALFORMED, 0, rle_past);
     if (s[0] > max) return lz_zstd_fail(f, LZ_MALFORMED, 0, rle_big);
     own[0].next = 0;
@@ -125,7 +99,7 @@ static long table(struct lz_zstd_dec *st, unsigned mode, const uint8_t *s,
     *tp = own;
     *lp = 0;
     return 1;
-  case 2: {
+  case SEQ_FSE: {
     int16_t norm[256];
     unsigned log;
     size_t used = lz_fse_ncount(norm, &max, &log, log_max, s, n, f);
@@ -245,9 +219,9 @@ static uint8_t *refuse(struct lz_zstd_fail *f, const char *msg) {
 
 /* The exact path of one sequence. It is the new output position, or NULL
    with [f]'s kind and message set. */
-LZ_NOINLINE static uint8_t *slow(const struct run *r, uint8_t *op,
-                                 const uint8_t **lit, size_t ll, size_t ml,
-                                 size_t off, struct lz_zstd_fail *f) {
+LZ_NOINLINE uint8_t *slow(const struct run *r, uint8_t *op,
+                          const uint8_t **lit, size_t ll, size_t ml,
+                          size_t off, struct lz_zstd_fail *f) {
   const struct lz_zstd_out *o = r->o;
   size_t hist = (size_t)(op - o->base) + ll;
   if (ll > (size_t)(r->lit_end - *lit)) return refuse(f, lit_past);
@@ -294,8 +268,8 @@ LZ_NOINLINE static uint8_t *slow(const struct run *r, uint8_t *op,
    holding sequence [i]'s first bit: the bitstream is read again as
    run_body reads it, up to the states that select the sequence's codes:
    for the first sequence, the bits after the end mark. */
-LZ_NOINLINE static size_t seq_byte(const struct lz_zstd_dec *st,
-                                   const uint8_t *s, size_t len, size_t i) {
+LZ_NOINLINE size_t seq_byte(const struct lz_zstd_dec *st,
+                            const uint8_t *s, size_t len, size_t i) {
   struct lz_bits b;
   if (!lz_bits_init(&b, s, len)) return len - 1;
   if (i == 0) return lz_bits_byte(&b);
@@ -418,7 +392,7 @@ static long run_base(struct lz_zstd_dec *st, const struct run *r, size_t n,
   return run_body(st, r, n, s, len, at, lit, f, false);
 }
 
-#if LZ_ZSTD_BMI2
+#if LZ_BMI2
 LZ_TARGET_BMI2 static long run_bmi2(struct lz_zstd_dec *st, const struct run *r,
                                     size_t n, const uint8_t *s, size_t len,
                                     size_t at, const uint8_t *lit,
@@ -432,7 +406,7 @@ LZ_TARGET_BMI2 static long run_bmi2(struct lz_zstd_dec *st, const struct run *r,
 static long run_seqs(struct lz_zstd_dec *st, const struct run *r, size_t n,
                      const uint8_t *s, size_t len, size_t at,
                      const uint8_t *lit, struct lz_zstd_fail *f) {
-#if LZ_ZSTD_BMI2
+#if LZ_BMI2
   if (st->path == LZ_ZSTD_WITH_BMI2)
     return run_bmi2(st, r, n, s, len, at, lit, f);
 #endif
@@ -463,7 +437,7 @@ long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   if (count >= 128) {
     h = count == 255 ? 3 : 2;
     if (n < h) return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)at, header_past);
-    count = count == 255 ? lz_load_le16(s + 1) + 0x7F00u
+    count = count == 255 ? lz_load_le16(s + 1) + LONG_NBSEQ
                          : ((count - 128) << 8) + s[1];
   }
 
@@ -489,15 +463,15 @@ long lz_zstd_sequences(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
     const struct lz_zstd_cell **tp;
     uint8_t *lp;
   } t[3] = {
-      {modes >> 6, LL_MAX, 9, 6, st->ll_t, st->ll_d, ll_base, ll_extra,
-       &st->ll, &st->ll_log},
-      {(modes >> 4) & 3, OF_MAX, 8, 5, st->of_t, st->of_d, of_base, of_extra,
-       &st->of, &st->of_log},
-      {(modes >> 2) & 3, ML_MAX, 9, 6, st->ml_t, st->ml_d, ml_base, ml_extra,
-       &st->ml, &st->ml_log},
+      {modes >> 6, LL_MAX, LL_LOG, LL_DEFAULT_LOG, st->ll_t, st->ll_d, ll_base,
+       ll_extra, &st->ll, &st->ll_log},
+      {(modes >> 4) & 3, OF_MAX, OF_LOG, OF_DEFAULT_LOG, st->of_t, st->of_d,
+       of_base, of_extra, &st->of, &st->of_log},
+      {(modes >> 2) & 3, ML_MAX, ML_LOG, ML_DEFAULT_LOG, st->ml_t, st->ml_d,
+       ml_base, ml_extra, &st->ml, &st->ml_log},
   };
   for (int i = 0; i < 3; i++) {
-    if (t[i].mode == 3 && !st->seq_tables)
+    if (t[i].mode == SEQ_REPEAT && !st->seq_tables)
       return lz_zstd_fail(f, LZ_MALFORMED, (int64_t)(at + modes_at), no_table);
     long k = table(st, t[i].mode, s + h, n - h, t[i].max, t[i].log_max,
                    t[i].own, t[i].deflt, t[i].dlog, t[i].base, t[i].extra,

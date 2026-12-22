@@ -483,13 +483,11 @@ external checksum_path_names : int -> string array = "lz_checksum_path_names"
 external checksum_path : int -> int -> int32 -> bigbytes -> int32
   = "lz_checksum_path"
 
-external zstd_dec_path_names : unit -> string array = "lz_zstd_dec_path_names"
+external zstd_path_names : unit -> string array = "lz_zstd_path_names"
 
 external zstd_decode_path :
   int -> bigbytes -> bigbytes -> (progress, error) result
   = "lz_zstd_decode_path"
-
-external zstd_enc_path_names : unit -> string array = "lz_zstd_enc_path_names"
 
 external zstd_encode_path : int -> int -> bigbytes -> bigbytes -> int option
   = "lz_zstd_encode_path"
@@ -514,10 +512,10 @@ module Paths = struct
   (* The kind of checksum, as stubs.c numbers it. *)
   let crc32 = named (checksum_path_names 0) (checksum_path 0)
   let adler32 = named (checksum_path_names 1) (checksum_path 1)
-  let zstd_decode = named (zstd_dec_path_names ()) zstd_decode_path
+  let zstd_decode = named (zstd_path_names ()) zstd_decode_path
 
   let zstd_encode =
-    named (zstd_enc_path_names ()) (fun i ~level ->
+    named (zstd_path_names ()) (fun i ~level ->
         zstd_encode_path i (Zstd.level_of ~level ()))
 
   let deflate_decode = named (deflate_dec_path_names ()) deflate_decode_path

@@ -17,7 +17,7 @@ enum lz_wrap { LZ_RAW, LZ_ZLIB, LZ_GZIP };
 #define LZ_INFLATE_DIST_ENOUGH 402
 
 /* The history a match may reach back into (RFC 1951, section 2). */
-#define LZ_INFLATE_WINDOW 32768
+#define LZ_DEFLATE_WINDOW 32768
 
 /* A streaming decoder's buffer (lz.h): the window, the room the fast
    loop's wide stores write past the output (3 literals, the longest
@@ -31,7 +31,7 @@ enum lz_wrap { LZ_RAW, LZ_ZLIB, LZ_GZIP };
 #define LZ_INFLATE_RUN (256 * 1024)
 #define LZ_INFLATE_SLACK 320
 #define LZ_INFLATE_BUFFER                                                     \
-  (LZ_INFLATE_WINDOW + LZ_INFLATE_SLACK + LZ_INFLATE_RUN + LZ_INFLATE_SLACK)
+  (LZ_DEFLATE_WINDOW + LZ_INFLATE_SLACK + LZ_INFLATE_RUN + LZ_INFLATE_SLACK)
 
 /* A decoder state. A whole-buffer decode keeps it on the stack (12 KiB),
    where it writes only the fields the parse reaches. deflate_decode.c

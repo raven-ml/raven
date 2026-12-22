@@ -45,15 +45,6 @@ enum lz_status lz_zstd_encode(struct lz_zstd_enc *st, struct lz_io *io,
                               bool last, struct lz_error *err);
 size_t lz_zstd_bound(size_t n);
 
-/* The builds of the entropy stage's bit writers this host can run, for
-   the tests that hold them equal: the generic build first, then the BMI2
-   build where the CPU has BMI1, BMI2 and LZCNT. An encoder takes the last
-   at its init; both write the same bytes. [lz_zstd_enc_paths names] sets
-   [*names] to their names and is their number; [lz_zstd_enc_path st i]
-   makes [st] write with path [i], before its first encode. */
-size_t lz_zstd_enc_paths(const char *const **names);
-void lz_zstd_enc_path(struct lz_zstd_enc *st, size_t i);
-
 /* The match finders' indices are 32 bits, from 1 at a frame's first byte:
    once a block would end past an index limit, 3 GiB, they are rebased,
    which changes no sequence. [lz_zstd_enc_limit st first limit] sets,

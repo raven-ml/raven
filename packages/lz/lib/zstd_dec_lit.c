@@ -17,11 +17,7 @@
 
 #include "zstd_dec.h"
 
-#define HUF_LOG 11
 #define HUF_CELLS (1 << HUF_LOG)
-
-/* The fewest literals coded as four streams (RFC 8878's erratum 7297). */
-#define FOUR_MIN 6
 
 enum { HUF_NONE, HUF_X1, HUF_X2 };
 
@@ -61,9 +57,9 @@ static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
                        struct lz_zstd_fail *f) {
   int16_t norm[256];
   unsigned max = 11, log;
-  size_t used = lz_fse_ncount(norm, &max, &log, 6, s, n, f);
+  size_t used = lz_fse_ncount(norm, &max, &log, WEIGHT_LOG, s, n, f);
   if (used == 0) return -1;
-  struct lz_zstd_cell t[64];
+  struct lz_zstd_cell t[1 << WEIGHT_LOG];
   lz_fse_build(t, norm, max, log, NULL, NULL);
 
   struct lz_bits b;
@@ -131,10 +127,10 @@ static size_t huf_table(uint16_t *t, const uint8_t *s, size_t n,
     total += (1u << w[i]) >> 1;
   }
   if (total == 0) return refused(f, 0, no_code);
-  unsigned bits = lz_high32(total) + 1;
+  unsigned bits = lz_high_bit(total) + 1;
   uint32_t rest = (1u << bits) - total;
   if (bits > HUF_LOG || (rest & (rest - 1))) return refused(f, 0, no_code);
-  w[count] = (uint8_t)(lz_high32(rest) + 1);
+  w[count] = (uint8_t)(lz_high_bit(rest) + 1);
   rank[w[count]]++;
   count++;
   if (rank[1] == 0) return refused(f, 0, no_least);
@@ -264,7 +260,7 @@ struct lane {
 /* [lane_start l s n] starts [l] on the [n] bytes at [s], at least 8, whose
    last is not 0: the end mark and the zeros above it are taken. */
 LZ_INLINE void lane_start(struct lane *l, const uint8_t *s, size_t n) {
-  unsigned mark = 8 - lz_high32(s[n - 1]);
+  unsigned mark = 8 - lz_high_bit(s[n - 1]);
   l->p = s + n - 8;
   l->w = (lz_load_le64(l->p) | 1) << mark;
 }
@@ -390,7 +386,7 @@ static bool four_base(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
   return four_body(st, x2, out, n, s, len, f);
 }
 
-#if LZ_ZSTD_BMI2
+#if LZ_BMI2
 LZ_TARGET_BMI2 static bool four_bmi2(const struct lz_zstd_dec *st, bool x2,
                                      uint8_t *out, size_t n, const uint8_t *s,
                                      size_t len, struct lz_zstd_fail *f) {
@@ -401,7 +397,7 @@ LZ_TARGET_BMI2 static bool four_bmi2(const struct lz_zstd_dec *st, bool x2,
 static bool four_streams(const struct lz_zstd_dec *st, bool x2, uint8_t *out,
                          size_t n, const uint8_t *s, size_t len,
                          struct lz_zstd_fail *f) {
-#if LZ_ZSTD_BMI2
+#if LZ_BMI2
   if (st->path == LZ_ZSTD_WITH_BMI2)
     return four_bmi2(st, x2, out, n, s, len, f);
 #endif
@@ -460,7 +456,7 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
   unsigned type = s[0] & 3;
   unsigned format = (s[0] >> 2) & 3;
 
-  if (type < 2) {
+  if (type == LIT_RAW || type == LIT_RLE) {
     size_t head = format == 1 ? 2 : format == 3 ? 3 : 1;
     if (n < head) return lz_zstd_fail(f, LZ_MALFORMED, 0, header_past);
     size_t size = format == 1   ? lz_load_le16(s) >> 4
@@ -468,13 +464,13 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
                                 : (size_t)s[0] >> 3;
     if (size > st->block_max)
       return lz_zstd_fail(f, LZ_MALFORMED, 0, regen_big);
-    if (type == 1 && n == head)
+    if (type == LIT_RLE && n == head)
       return lz_zstd_fail(f, LZ_MALFORMED, 0, rle_past);
-    if (type == 0 && n - head < size)
+    if (type == LIT_RAW && n - head < size)
       return lz_zstd_fail(f, LZ_MALFORMED, 0, raw_past);
     /* Raw literals are read in place when the block holds the wide
        copies' slack after them. */
-    if (type == 0 && n - head - size >= LZ_ZSTD_SLACK) {
+    if (type == LIT_RAW && n - head - size >= LZ_ZSTD_SLACK) {
       l->p = s + head;
       l->len = size;
       l->dest = false;
@@ -483,7 +479,7 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
     }
     if (!place(st, o, size, l)) return lz_zstd_fail(f, LZ_TOO_LONG, 0, NULL);
     uint8_t *buf = (uint8_t *)l->p;
-    if (type == 1) {
+    if (type == LIT_RLE) {
       memset(buf, s[head], size);
       return (long)(head + 1);
     }

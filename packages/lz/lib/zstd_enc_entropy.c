@@ -18,45 +18,8 @@
 
 #include "zstd_enc_int.h"
 
-/* RFC 8878 section 3.1.1.3.1: literals block types. Section 3.1.1.3.2.1:
-   Symbol_Compression_Modes. */
-enum { LIT_RAW, LIT_RLE, LIT_HUF, LIT_REPEAT };
-enum { SEQ_BASIC, SEQ_RLE, SEQ_FSE, SEQ_REPEAT };
-
-/* Section 3.1.1.3.2.1.1: the largest code of each sequence field, and the
-   accuracy logs of the tables the encoder builds. */
-#define LL_MAX 35
-#define ML_MAX 52
-#define OF_MAX 31
-#define OF_DEFAULT_MAX 28
-#define LL_LOG 9
-#define ML_LOG 9
-#define OF_LOG 8
-#define HUF_LOG 11
-#define WEIGHT_LOG 6
-#define LONG_NBSEQ 0x7F00
-
 #define INF ((size_t)-1)
 
-/* Section 3.1.1.3.2.2: the predefined distributions. */
-static const int16_t ll_default[LL_MAX + 1] = {
-    4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2,  2,
-    2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1};
-static const int16_t ml_default[ML_MAX + 1] = {
-    1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1,  1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1};
-static const int16_t of_default[OF_DEFAULT_MAX + 1] = {
-    1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1};
-
-static const uint8_t ll_bits[LL_MAX + 1] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0,  0,  0,  0,  0,  1,  1,
-    1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
-static const uint8_t ml_bits[ML_MAX + 1] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
-    2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 /* -256 log2(x / 256), rounded down, for x below 256: the cost in 1/256
    bits of a symbol of probability x / 256. */
 static const uint16_t kinv[256] = {
@@ -102,7 +65,7 @@ struct bw {
   uint8_t *lim;
 };
 
-ZE_INLINE void bw_init(struct bw *b, uint8_t *dst, size_t cap) {
+LZ_INLINE void bw_init(struct bw *b, uint8_t *dst, size_t cap) {
   b->acc = 0;
   b->n = 0;
   b->over = false;
@@ -112,19 +75,19 @@ ZE_INLINE void bw_init(struct bw *b, uint8_t *dst, size_t cap) {
 }
 
 /* [v] holds at most [n] bits. */
-ZE_INLINE void bw_add(struct bw *b, uint64_t v, unsigned n) {
+LZ_INLINE void bw_add(struct bw *b, uint64_t v, unsigned n) {
   b->acc |= v << b->n;
   b->n += n;
 }
 
-ZE_INLINE void bw_addm(struct bw *b, uint64_t v, unsigned n) {
+LZ_INLINE void bw_addm(struct bw *b, uint64_t v, unsigned n) {
   bw_add(b, v & ((1ull << n) - 1), n);
 }
 
 /* [bw_flush b check] stores the whole bytes pending. Up to 64 bits may be
    pending, so the shift past them is split in two: neither half reaches
    64. */
-ZE_INLINE void bw_flush(struct bw *b, bool check) {
+LZ_INLINE void bw_flush(struct bw *b, bool check) {
   unsigned k = b->n >> 3;
   lz_store_le64(b->p, b->acc);
   b->p += k;
@@ -138,7 +101,7 @@ ZE_INLINE void bw_flush(struct bw *b, bool check) {
 
 /* [bw_close b] ends the stream with its marker bit: its length, or 0 if
    it did not fit. */
-ZE_INLINE size_t bw_close(struct bw *b) {
+LZ_INLINE size_t bw_close(struct bw *b) {
   bw_add(b, 1, 1);
   size_t len = (size_t)(b->p - b->dst) + ((b->n + 7) >> 3);
   if (b->over || len > (size_t)(b->lim - b->dst)) return 0;
@@ -183,10 +146,10 @@ static unsigned hist(unsigned count[256], const uint8_t *s, size_t n,
    bits taken off, nor less than the alphabet needs, within [5, 12]. */
 static unsigned fse_log(unsigned max_log, size_t n, unsigned max_sym,
                         unsigned minus) {
-  int fill = n > 1 ? (int)ze_highbit((uint32_t)(n - 1)) - (int)minus : 0;
+  int fill = n > 1 ? (int)lz_high_bit((uint32_t)(n - 1)) - (int)minus : 0;
   if (fill > (int)max_log) fill = (int)max_log;
-  int need = (n ? (int)ze_highbit((uint32_t)n) : 0) + 1;
-  int alpha = (max_sym ? (int)ze_highbit(max_sym) : 0) + 2;
+  int need = (n ? (int)lz_high_bit((uint32_t)n) : 0) + 1;
+  int alpha = (max_sym ? (int)lz_high_bit(max_sym) : 0) + 2;
   if (need > alpha) need = alpha;
   int a = fill > need ? fill : need;
   return a < 5 ? 5 : a > 12 ? 12 : (unsigned)a;
@@ -197,7 +160,7 @@ static unsigned fse_log(unsigned max_log, size_t n, unsigned max_sym,
    the top bit, and each fractional bit comes from squaring the mantissa
    once. */
 static uint32_t lg16(uint32_t x) {
-  unsigned e = ze_highbit(x);
+  unsigned e = lz_high_bit(x);
   uint64_t y = (uint64_t)x << (31 - e);
   uint32_t f = 0;
   for (int i = 15; i >= 0; i--) {
@@ -338,7 +301,7 @@ static void fse_build(struct ze_fse *ct, const int16_t *norm, unsigned max_sym,
     unsigned c = cells(norm[s]);
     at[s] = (uint16_t)first;
     if (c) {
-      unsigned m = c == 1 ? log : log - ze_highbit(c - 1);
+      unsigned m = c == 1 ? log : log - lz_high_bit(c - 1);
       ct->sym[s].nbits = (m << 16) - (c << m);
       ct->sym[s].find = (int32_t)first - (int32_t)c;
     }
@@ -431,7 +394,7 @@ struct fse_state {
    encoding [s] first emits no bits. The lowest cell is the first of the
    symbol's run, at [find + c]; [c] and [M] come back from [nbits], since
    [c << M] lies in (0, 2^16). An RLE table gives state 0. */
-ZE_INLINE void fse_start(struct fse_state *st, const struct ze_fse *ct,
+LZ_INLINE void fse_start(struct fse_state *st, const struct ze_fse *ct,
                          unsigned s) {
   uint32_t nbits = ct->sym[s].nbits;
   unsigned m = (nbits + 0xFFFF) >> 16;
@@ -442,7 +405,7 @@ ZE_INLINE void fse_start(struct fse_state *st, const struct ze_fse *ct,
 
 /* [fse_step st s out] encodes [s]: the bits the state emits, [*out] of
    them, and the state moves on. */
-ZE_INLINE uint32_t fse_step(struct fse_state *st, unsigned s, unsigned *out) {
+LZ_INLINE uint32_t fse_step(struct fse_state *st, unsigned s, unsigned *out) {
   const struct ze_fse_sym *y = &st->ct->sym[s];
   uint32_t v = st->v;
   unsigned k = (v + y->nbits) >> 16;
@@ -451,13 +414,13 @@ ZE_INLINE uint32_t fse_step(struct fse_state *st, unsigned s, unsigned *out) {
   return v & ((1u << k) - 1);
 }
 
-ZE_INLINE void fse_put(struct bw *b, struct fse_state *st, unsigned s) {
+LZ_INLINE void fse_put(struct bw *b, struct fse_state *st, unsigned s) {
   unsigned k;
   uint32_t bits = fse_step(st, s, &k);
   bw_add(b, bits, k);
 }
 
-ZE_INLINE void fse_end(struct bw *b, struct fse_state *st) {
+LZ_INLINE void fse_end(struct bw *b, struct fse_state *st) {
   bw_addm(b, st->v, st->ct->log);
 }
 
@@ -652,7 +615,7 @@ static size_t huf_describe(uint8_t *dst, size_t cap, const struct ze_huf *h) {
 
 /* [huf_stream dst cap s n tab] codes [s] backward into one stream, each
    entry of [tab] a code above its length's 8 bits: its length or 0. */
-ZE_INLINE size_t huf_loop(uint8_t *dst, size_t cap, const uint8_t *s,
+LZ_INLINE size_t huf_loop(uint8_t *dst, size_t cap, const uint8_t *s,
                           size_t n, const uint32_t *tab, bool check) {
   struct bw b;
   bw_init(&b, dst, cap);
@@ -678,13 +641,13 @@ ZE_INLINE size_t huf_loop(uint8_t *dst, size_t cap, const uint8_t *s,
    entry of [tab] a code above its length's 8 bits: its length or 0. A
    literal takes at most 11 bits: where that fits, the loop need not watch
    the end. */
-ZE_INLINE size_t huf_stream(uint8_t *dst, size_t cap, const uint8_t *s,
+LZ_INLINE size_t huf_stream(uint8_t *dst, size_t cap, const uint8_t *s,
                             size_t n, const uint32_t *tab) {
   if (cap >= n * 11 / 8 + 16) return huf_loop(dst, cap, s, n, tab, false);
   return huf_loop(dst, cap, s, n, tab, true);
 }
 
-ZE_INLINE size_t huf_streams(uint8_t *dst, size_t cap, const uint8_t *s,
+LZ_INLINE size_t huf_streams(uint8_t *dst, size_t cap, const uint8_t *s,
                              size_t n, const uint32_t *tab, bool four) {
   if (!four) return huf_stream(dst, cap, s, n, tab);
 
@@ -709,8 +672,8 @@ static size_t huf_generic(uint8_t *dst, size_t cap, const uint8_t *s,
   return huf_streams(dst, cap, s, n, tab, four);
 }
 
-#if ZE_BMI2
-ZE_TARGET_BMI2 static size_t huf_bmi2(uint8_t *dst, size_t cap,
+#if LZ_BMI2
+LZ_TARGET_BMI2 static size_t huf_bmi2(uint8_t *dst, size_t cap,
                                       const uint8_t *s, size_t n,
                                       const uint32_t *tab, bool four) {
   return huf_streams(dst, cap, s, n, tab, four);
@@ -722,7 +685,7 @@ static size_t huf_code(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
   uint32_t tab[256];
   for (int v = 0; v <= h->max_sym; v++)
     tab[v] = ((uint32_t)h->code[v] << 8) | h->bits[v];
-#if ZE_BMI2
+#if LZ_BMI2
   if (bmi2) return huf_bmi2(dst, cap, s, n, tab, four);
 #endif
   (void)bmi2;
@@ -779,7 +742,7 @@ static size_t lit_gain(size_t n) { return (n >> 7) + 4; }
 
 /* [lg256 x] is 256 log2 x for x >= 1, from [kinv] on the top 8 bits. */
 static unsigned lg256(uint32_t x) {
-  unsigned e = ze_highbit(x);
+  unsigned e = lz_high_bit(x);
   uint32_t m = e >= 7 ? x >> (e - 7) : x << (7 - e);
   return 256 * e + 256 - kinv[m];
 }
@@ -1047,7 +1010,7 @@ static size_t seq_codes(const struct ze_seqs *ss,
   for (size_t i = 0; i < n; i++) {
     uint32_t code = seq[i].code;
     unsigned a = code & 0xff, b = (code >> 8) & 0xff, c = code >> 16;
-    extra += ll_bits[a] + ml_bits[b] + c;
+    extra += ll_extra[a] + ml_extra[b] + c;
     counts[0][i & 1][a]++;
     counts[2][i & 1][b]++;
     counts[1][i & 1][c]++;
@@ -1058,7 +1021,7 @@ static size_t seq_codes(const struct ze_seqs *ss,
 /* [seq_loop b q n e check] writes the sequences before the last, from
    [q], the one before it, down, with [e]'s tables from the states [st];
    [check] keeps the writer within its end. */
-ZE_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
+LZ_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
                         const struct ze_entropy *e, uint32_t st[3],
                         bool check) {
   struct bw w = *b;
@@ -1066,7 +1029,7 @@ ZE_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
   for (; n > 1; n--, q--) {
     uint32_t c = q->code;
     unsigned llc = c & 0xff, mlc = (c >> 8) & 0xff, ofc = c >> 16;
-    unsigned lb = ll_bits[llc], mb = ml_bits[mlc];
+    unsigned lb = ll_extra[llc], mb = ml_extra[mlc];
     /* The three states' bits and the literals length's are packed apart
        from the writer, so that one sequence's work need not wait on the
        last one's bits. */
@@ -1101,7 +1064,7 @@ ZE_INLINE void seq_loop(struct bw *b, const struct ze_seq *q, size_t n,
    sequence the offset, match and literals lengths' extra bits and the
    literals, match and offset states' updates, all backward; the encoder
    writes the reverse, from the last sequence. [bits] bounds its length. */
-ZE_INLINE size_t seq_stream(uint8_t *dst, size_t cap,
+LZ_INLINE size_t seq_stream(uint8_t *dst, size_t cap,
                             const struct ze_seqs *ss,
                             const struct ze_entropy *e, size_t bits) {
   struct bw b;
@@ -1115,8 +1078,8 @@ ZE_INLINE size_t seq_stream(uint8_t *dst, size_t cap,
   fse_start(&sml, &e->ml, mlc);
   fse_start(&sof, &e->of, ofc);
   fse_start(&sll, &e->ll, llc);
-  bw_addm(&b, q->ll, ll_bits[llc]);
-  bw_addm(&b, q->ml - 3, ml_bits[mlc]);
+  bw_addm(&b, q->ll, ll_extra[llc]);
+  bw_addm(&b, q->ml - 3, ml_extra[mlc]);
   bw_flush(&b, true);
   bw_addm(&b, q->off, ofc);
   bw_flush(&b, true);
@@ -1140,8 +1103,8 @@ static size_t seq_generic(uint8_t *dst, size_t cap, const struct ze_seqs *ss,
   return seq_stream(dst, cap, ss, e, bits);
 }
 
-#if ZE_BMI2
-ZE_TARGET_BMI2 static size_t seq_bmi2(uint8_t *dst, size_t cap,
+#if LZ_BMI2
+LZ_TARGET_BMI2 static size_t seq_bmi2(uint8_t *dst, size_t cap,
                                       const struct ze_seqs *ss,
                                       const struct ze_entropy *e,
                                       size_t bits) {
@@ -1196,7 +1159,7 @@ static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
   }
   *modes = (uint8_t)((mode[0] << 6) | (mode[1] << 4) | (mode[2] << 2));
 
-#if ZE_BMI2
+#if LZ_BMI2
   size_t s = (bmi2 ? seq_bmi2 : seq_generic)(p, (size_t)(end - p), ss, next,
                                              bits);
 #else
@@ -1210,9 +1173,9 @@ static size_t sequences(uint8_t *dst, size_t cap, struct ze_seqs *ss,
 /* Entry points */
 
 void ze_defaults_build(struct ze_defaults *d) {
-  fse_build(&d->ll, ll_default, LL_MAX, 6);
-  fse_build(&d->ml, ml_default, ML_MAX, 6);
-  fse_build(&d->of, of_default, OF_DEFAULT_MAX, 5);
+  fse_build(&d->ll, ll_default, LL_MAX, LL_DEFAULT_LOG);
+  fse_build(&d->ml, ml_default, ML_MAX, ML_DEFAULT_LOG);
+  fse_build(&d->of, of_default, OF_DEFAULT_MAX, OF_DEFAULT_LOG);
 }
 
 size_t ze_body(uint8_t *dst, size_t cap, struct ze_seqs *ss,

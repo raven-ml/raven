@@ -56,7 +56,7 @@
 
 /* [tag h] is the hash's tag, never 0: a slot whose tag is 0 has held no
    position, so a row's positions need no clearing, only its tags. */
-ZE_INLINE uint8_t tag_of(uint32_t h) {
+LZ_INLINE uint8_t tag_of(uint32_t h) {
   uint8_t t = (uint8_t)(h & TAG_MASK);
   return (uint8_t)(t + (t == 0));
 }
@@ -76,7 +76,7 @@ static const uint64_t prime6 = 227718039650203ULL;
 static const uint64_t prime7 = 58295818150454627ULL;
 static const uint64_t prime8 = 0xCF1BBCDCB7A56463ULL;
 
-ZE_INLINE size_t hash(const uint8_t *p, unsigned hlog, unsigned mls) {
+LZ_INLINE size_t hash(const uint8_t *p, unsigned hlog, unsigned mls) {
   switch (mls) {
   case 5:
     return (size_t)(((lz_load_le64(p) << 24) * prime5) >> (64 - hlog));
@@ -93,7 +93,7 @@ ZE_INLINE size_t hash(const uint8_t *p, unsigned hlog, unsigned mls) {
 
 /* [count ip m end] is the length of the common prefix of [ip] and [m],
    up to [end]. */
-ZE_INLINE size_t count(const uint8_t *ip, const uint8_t *m,
+LZ_INLINE size_t count(const uint8_t *ip, const uint8_t *m,
                        const uint8_t *end) {
   const uint8_t *start = ip;
   while (ip + 8 <= end) {
@@ -125,7 +125,7 @@ struct out {
 
 /* [store o ll lit off ml end] appends a sequence and copies its literals,
    with wide copies while [end] is far. */
-ZE_INLINE void store(struct out *o, size_t ll, const uint8_t *lit,
+LZ_INLINE void store(struct out *o, size_t ll, const uint8_t *lit,
                      uint32_t off, size_t ml, const uint8_t *end) {
   struct ze_seq *q = o->q++;
   q->ll = (uint32_t)ll;
@@ -156,7 +156,7 @@ ZE_INLINE void store(struct out *o, size_t ll, const uint8_t *lit,
 #define IDX(p) ((uint32_t)((p) - base))
 
 /* [lowest ms idx] is the lowest index a match may reach from [idx]. */
-ZE_INLINE uint32_t lowest(const struct ze_match *ms, uint32_t idx) {
+LZ_INLINE uint32_t lowest(const struct ze_match *ms, uint32_t idx) {
   uint32_t w = 1u << ms->p.wlog;
   return idx - ms->low > w ? idx - w : ms->low;
 }
@@ -175,12 +175,12 @@ struct reps {
 
 /* [first ms src] is the first position of the block at [src] a match
    may start at: the frame's first byte is always a literal. */
-ZE_INLINE const uint8_t *first(const struct ze_match *ms,
+LZ_INLINE const uint8_t *first(const struct ze_match *ms,
                                const uint8_t *src) {
   return src + ((uint32_t)(src - ms->base) == ms->low);
 }
 
-ZE_INLINE struct reps reps_in(const struct ze_match *ms, const uint32_t rep[2],
+LZ_INLINE struct reps reps_in(const struct ze_match *ms, const uint32_t rep[2],
                               const uint8_t *f) {
   uint32_t i = (uint32_t)(f - ms->base);
   uint32_t reach = i - lowest(ms, i);
@@ -189,13 +189,13 @@ ZE_INLINE struct reps reps_in(const struct ze_match *ms, const uint32_t rep[2],
   return r;
 }
 
-ZE_INLINE void reps_out(const struct reps *r, uint32_t rep[2]) {
+LZ_INLINE void reps_out(const struct reps *r, uint32_t rep[2]) {
   rep[0] = r->r1;
   rep[1] = r->r2;
 }
 
 /* A new offset goes in front. */
-ZE_INLINE void reps_push(struct reps *r, uint32_t off) {
+LZ_INLINE void reps_push(struct reps *r, uint32_t off) {
   r->r2 = r->r1;
   r->u2 = r->u1;
   r->r1 = off;
@@ -204,7 +204,7 @@ ZE_INLINE void reps_push(struct reps *r, uint32_t off) {
 
 /* Offset_Value 1 without literals names the second offset, which the
    decoder moves in front. */
-ZE_INLINE void reps_swap(struct reps *r) {
+LZ_INLINE void reps_swap(struct reps *r) {
   uint32_t t = r->r1;
   r->r1 = r->r2;
   r->r2 = t;
@@ -215,7 +215,7 @@ ZE_INLINE void reps_swap(struct reps *r) {
 
 /* [rep_at p u] holds when the offset [u] is usable and the 4 bytes at [p]
    recur [u] back. */
-ZE_INLINE bool rep_at(const uint8_t *p, uint32_t u) {
+LZ_INLINE bool rep_at(const uint8_t *p, uint32_t u) {
   return u != 0 && lz_load_le32(p - u) == lz_load_le32(p);
 }
 
@@ -226,7 +226,7 @@ ZE_INLINE bool rep_at(const uint8_t *p, uint32_t u) {
    select, not a branch: below 512 KiB windows stale entries are common
    and their test unpredictable. The bytes read are then [floor]'s, inside
    the window, and the result the same. */
-ZE_INLINE bool cand4(const uint8_t *base, uint32_t j, uint32_t floor,
+LZ_INLINE bool cand4(const uint8_t *base, uint32_t j, uint32_t floor,
                      const uint8_t *p, bool cmov) {
   if (!cmov) return j >= floor && lz_load_le32(base + j) == lz_load_le32(p);
   bool in = j >= floor;
@@ -234,7 +234,7 @@ ZE_INLINE bool cand4(const uint8_t *base, uint32_t j, uint32_t floor,
   return in & (lz_load_le32(base + k) == lz_load_le32(p));
 }
 
-ZE_INLINE size_t fast(struct ze_match *ms, struct ze_seqs *ss,
+LZ_INLINE size_t fast(struct ze_match *ms, struct ze_seqs *ss,
                       uint32_t rep[2], const uint8_t *src, size_t n,
                       unsigned mls, bool cmov) {
   const uint8_t *const base = ms->base;
@@ -354,7 +354,7 @@ FAST(7, 1)
 
 /* Double fast */
 
-ZE_INLINE size_t dfast(struct ze_match *ms, struct ze_seqs *ss,
+LZ_INLINE size_t dfast(struct ze_match *ms, struct ze_seqs *ss,
                        uint32_t rep[2], const uint8_t *src, size_t n,
                        unsigned mls) {
   const uint8_t *const base = ms->base;
@@ -484,7 +484,7 @@ DFAST(7)
 /* [row_mask tags tag head entries] has bit i set when the entry [i]
    places after the row's head carries [tag]: newest first. The SSE2 and
    the generic paths give the same bits. */
-ZE_INLINE uint64_t row_mask(const uint8_t *tags, uint8_t tag, unsigned head,
+LZ_INLINE uint64_t row_mask(const uint8_t *tags, uint8_t tag, unsigned head,
                             unsigned entries) {
   uint64_t m = 0;
 #if defined(__SSE2__)
@@ -510,14 +510,14 @@ ZE_INLINE uint64_t row_mask(const uint8_t *tags, uint8_t tag, unsigned head,
 
 /* The next slot of a row: a ring over slots 1 to [mask], walking down;
    slot 0 of the tags holds the head. */
-ZE_INLINE unsigned row_next(uint8_t *tags, unsigned mask) {
+LZ_INLINE unsigned row_next(uint8_t *tags, unsigned mask) {
   unsigned head = tags[0] & mask;
   unsigned next = head > 1 ? head - 1 : mask;
   tags[0] = (uint8_t)next;
   return next;
 }
 
-ZE_INLINE uint32_t row_hash(const uint8_t *p, unsigned bits, unsigned mls) {
+LZ_INLINE uint32_t row_hash(const uint8_t *p, unsigned bits, unsigned mls) {
   return (uint32_t)hash(p, bits, mls);
 }
 
@@ -531,11 +531,11 @@ struct rows {
   unsigned bits, mls, rlog;
 };
 
-ZE_INLINE size_t row_of(const struct rows *rw, uint32_t h) {
+LZ_INLINE size_t row_of(const struct rows *rw, uint32_t h) {
   return (size_t)(h >> TAG_BITS) << rw->rlog;
 }
 
-ZE_INLINE void row_fetch(const struct rows *rw, uint32_t h) {
+LZ_INLINE void row_fetch(const struct rows *rw, uint32_t h) {
   size_t row = row_of(rw, h);
   __builtin_prefetch(rw->tags + row);
   __builtin_prefetch(rw->t + row);
@@ -543,7 +543,7 @@ ZE_INLINE void row_fetch(const struct rows *rw, uint32_t h) {
 
 /* [row_put rw h i] writes position [i], of hash [h], over its row's
    oldest entry. */
-ZE_INLINE void row_put(const struct rows *rw, uint32_t h, uint32_t i) {
+LZ_INLINE void row_put(const struct rows *rw, uint32_t h, uint32_t i) {
   size_t row = row_of(rw, h);
   unsigned slot = row_next(rw->tags + row, (1u << rw->rlog) - 1);
   rw->tags[row + slot] = tag_of(h);
@@ -559,7 +559,7 @@ ZE_INLINE void row_put(const struct rows *rw, uint32_t h, uint32_t i) {
    stops 2 * CACHE before the block's end. Any jump of [ms->next] clears
    [ms->cached]. */
 
-ZE_INLINE void cache_fill(const struct rows *rw, uint32_t k) {
+LZ_INLINE void cache_fill(const struct rows *rw, uint32_t k) {
   for (uint32_t i = k; i < k + CACHE; i++) {
     uint32_t h = row_hash(rw->base + i, rw->bits, rw->mls);
     rw->cache[i & (CACHE - 1)] = h;
@@ -567,7 +567,7 @@ ZE_INLINE void cache_fill(const struct rows *rw, uint32_t k) {
   }
 }
 
-ZE_INLINE uint32_t cache_take(const struct rows *rw, uint32_t k) {
+LZ_INLINE uint32_t cache_take(const struct rows *rw, uint32_t k) {
   uint32_t h = rw->cache[k & (CACHE - 1)];
   uint32_t a = row_hash(rw->base + k + CACHE, rw->bits, rw->mls);
   rw->cache[k & (CACHE - 1)] = a;
@@ -580,14 +580,14 @@ ZE_INLINE uint32_t cache_take(const struct rows *rw, uint32_t k) {
    requests the row CACHE positions ahead as it takes its own hash.
    Requesting the rows of a run of positions at once instead puts more
    misses in flight than the core tracks, and the requests stall. */
-ZE_INLINE void row_insert(const struct rows *rw, uint32_t k, uint32_t stop) {
+LZ_INLINE void row_insert(const struct rows *rw, uint32_t k, uint32_t stop) {
   for (; k < stop; k++) row_put(rw, cache_take(rw, k), k);
 }
 
 /* [catch_up ms rw t] brings the rows up to position [t], exclusive, and
    leaves the cache valid at [t]. Of a gap longer than SKIP_THRESHOLD only
    the first SKIP_START and the last SKIP_END positions go in. */
-ZE_INLINE void catch_up(struct ze_match *ms, const struct rows *rw,
+LZ_INLINE void catch_up(struct ze_match *ms, const struct rows *rw,
                         uint32_t t) {
   uint32_t k = ms->next;
   if (!ms->cached) cache_fill(rw, k);
@@ -603,7 +603,7 @@ ZE_INLINE void catch_up(struct ze_match *ms, const struct rows *rw,
 /* [row_search ms ip iend off least rlog mls] is the longest match at
    [ip] among the row's candidates longer than [least], at least 3, or 3
    for none, with [*off] its Offset_Value. It inserts [ip]. */
-ZE_INLINE size_t row_search(struct ze_match *ms, const uint8_t *ip,
+LZ_INLINE size_t row_search(struct ze_match *ms, const uint8_t *ip,
                             const uint8_t *iend, uint32_t *off, size_t least,
                             unsigned rlog, unsigned mls) {
   const uint8_t *const base = ms->base;
@@ -681,10 +681,9 @@ ZE_INLINE size_t row_search(struct ze_match *ms, const uint8_t *ip,
 }
 
 #define ROW(m, r)                                                              \
-  static ZE_NOINLINE size_t row_##m##_##r(struct ze_match *ms,                 \
-                                          const uint8_t *ip,                   \
-                                          const uint8_t *iend,                 \
-                                          uint32_t *off, size_t least) {       \
+  LZ_NOINLINE size_t row_##m##_##r(struct ze_match *ms, const uint8_t *ip,     \
+                                   const uint8_t *iend, uint32_t *off,         \
+                                   size_t least) {                             \
     return row_search(ms, ip, iend, off, least, r, m);                         \
   }
 ROW(4, 4)
@@ -707,7 +706,7 @@ static row_fn row_select(unsigned mls, unsigned rlog) {
   return fns[mls - 4][rlog - 4];
 }
 
-ZE_INLINE unsigned bounded(unsigned lo, unsigned v, unsigned hi) {
+LZ_INLINE unsigned bounded(unsigned lo, unsigned v, unsigned hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
@@ -715,7 +714,7 @@ ZE_INLINE unsigned bounded(unsigned lo, unsigned v, unsigned hi) {
    best match; with [depth] 1 or 2 the next positions are searched too, and
    a later match replaces the current one when its length, weighed against
    the offset's bits, wins by the reference's margins. */
-ZE_INLINE size_t lazy(struct ze_match *ms, struct ze_seqs *ss,
+LZ_INLINE size_t lazy(struct ze_match *ms, struct ze_seqs *ss,
                       uint32_t rep[2], const uint8_t *src, size_t n,
                       unsigned depth) {
   const uint8_t *const base = ms->base;
@@ -765,7 +764,7 @@ ZE_INLINE size_t lazy(struct ze_match *ms, struct ze_seqs *ss,
     unsigned d = 1;
     for (const uint8_t *i = ip; depth > 0 && i < lim;) {
       i++;
-      int lb = (int)len, c = (int)ze_highbit(ov);
+      int lb = (int)len, c = (int)lz_high_bit(ov);
       if (rep_at(i, r.u1)) {
         int lr = 4 + (int)count(i + 4, i + 4 - r.u1, end);
         if (d == 1 ? 3 * lr > 3 * lb - c + 1 : 4 * lr > 4 * lb - c + 1) {
@@ -777,12 +776,12 @@ ZE_INLINE size_t lazy(struct ze_match *ms, struct ze_seqs *ss,
       /* A match of length [ml] wins when 4 * ml - hb(mo) > bar; hb(mo) is
          at least 2, so one no longer than (bar + 2) / 4 never does. */
       lb = (int)len;
-      c = (int)ze_highbit(ov);
+      c = (int)lz_high_bit(ov);
       int bar = 4 * lb - c + (d == 1 ? 4 : 7);
       size_t least = bar + 2 < 12 ? 3 : (size_t)(bar + 2) / 4;
       size_t ml = search(ms, i, end, &mo, least);
       if (ml >= 4) {
-        int gain = 4 * (int)ml - (int)ze_highbit(mo);
+        int gain = 4 * (int)ml - (int)lz_high_bit(mo);
         if (gain > bar) {
           start = i;
           len = ml;
@@ -864,7 +863,7 @@ void ze_match_reset(struct ze_match *ms) {
 
 /* [clamp_next ms cur] bounds the positions the rows insert before the
    block starting at index [cur]. */
-ZE_INLINE void clamp_next(struct ze_match *ms, uint32_t cur) {
+LZ_INLINE void clamp_next(struct ze_match *ms, uint32_t cur) {
   if (ms->next < ms->low) ms->next = ms->low;
   if (cur - ms->next > SKIP_THRESHOLD) {
     uint32_t over = cur - ms->next - SKIP_THRESHOLD;

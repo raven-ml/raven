@@ -54,44 +54,13 @@
 #include "byteorder.h"
 #include "checksum.h"
 #include "cpu.h"
-
-#if defined(__GNUC__) || defined(__clang__)
-#define likely(x) __builtin_expect(!!(x), 1)
-#define unlikely(x) __builtin_expect(!!(x), 0)
-#else
-#define likely(x) (x)
-#define unlikely(x) (x)
-#endif
+#include "deflate_format.h"
 
 /* Codes */
 
 #define LITLEN_BITS 11
 #define DIST_BITS 8
-#define PRECODE_BITS 7
-
-/* The longest code (RFC 1951, 3.2.7). */
-#define MAX_CODE 15
-
-/* RFC 1951, 3.2.5: the base and extra bits of length symbols 257 to 285
-   and of distance symbols 0 to 29. */
-static const uint16_t length_base[29] = {
-    3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
-    31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-static const uint8_t length_extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
-                                         1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
-                                         4, 4, 4, 4, 5, 5, 5, 5, 0};
-static const uint16_t dist_base[30] = {
-    1,    2,    3,    4,    5,    7,     9,     13,    17,  25,
-    33,   49,   65,   97,   129,  193,   257,   385,   513, 769,
-    1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-static const uint8_t dist_extra[30] = {0, 0, 0, 0, 1, 1, 2,  2,  3,  3,
-                                       4, 4, 5, 5, 6, 6, 7,  7,  8,  8,
-                                       9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
-
-/* RFC 1951, 3.2.7: the order in which a dynamic block lists the code
-   length code's lengths. */
-static const uint8_t precode_order[19] = {16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
-                                          11, 4,  12, 3, 13, 2, 14, 1, 15};
+#define PRECODE_BITS MAX_PRE_CODE
 
 /* A table entry is one word. An entry in a subtable describes its whole
    code, root bits included, so that a symbol's entry reads the same bits
@@ -133,8 +102,8 @@ static uint32_t x_entry(unsigned kind, unsigned value, unsigned takes,
 }
 
 static uint32_t litlen_entry(unsigned sym, unsigned len) {
-  if (sym < 256) return sym_entry(E_LIT, sym, len, 0);
-  if (sym == 256) return x_entry(K_END, 0, len, 0);
+  if (sym < EOB) return sym_entry(E_LIT, sym, len, 0);
+  if (sym == EOB) return x_entry(K_END, 0, len, 0);
   if (sym > 285) return x_entry(K_BAD, 0, len, 0);
   unsigned i = sym - 257;
   return sym_entry(0, length_base[i], len, length_extra[i]);
@@ -205,7 +174,7 @@ static bool build(uint32_t *t, unsigned enough, unsigned *root_bits,
   }
 
   /* The symbols in canonical order: by length, then by value. */
-  uint16_t sorted[288];
+  uint16_t sorted[NLITLEN];
   unsigned start[MAX_CODE + 2];
   start[1] = 0;
   for (unsigned len = 1; len <= MAX_CODE; len++)
@@ -269,10 +238,11 @@ static void load_fixed(struct lz_deflate_dec *st) {
   memset(lens + 144, 9, 112);
   memset(lens + 256, 7, 24);
   memset(lens + 280, 8, 8);
-  memset(lens + 288, 5, 32);
+  memset(lens + NLITLEN, 5, NDIST);
   unsigned bits = LITLEN_BITS, dist_bits = DIST_BITS;
-  build(st->litlen, LZ_INFLATE_LITLEN_ENOUGH, &bits, lens, 288, LITLEN);
-  build(st->dist, LZ_INFLATE_DIST_ENOUGH, &dist_bits, lens + 288, 32, DIST);
+  build(st->litlen, LZ_INFLATE_LITLEN_ENOUGH, &bits, lens, NLITLEN, LITLEN);
+  build(st->dist, LZ_INFLATE_DIST_ENOUGH, &dist_bits, lens + NLITLEN, NDIST,
+        DIST);
   st->litlen_bits = (uint8_t)bits;
   st->fixed = true;
 }
@@ -361,7 +331,7 @@ static inline void copy8(uint8_t *d, const uint8_t *s) {
 static inline uint8_t *wide(uint8_t *d, const uint8_t *s, size_t n,
                             size_t dist) {
   uint8_t *end = d + n;
-  if (likely(dist == 0 || dist >= 8)) {
+  if (LZ_LIKELY(dist == 0 || dist >= 8)) {
     copy8(d, s);
     copy8(d + 8, s + 8);
     copy8(d + 16, s + 16);
@@ -402,7 +372,7 @@ static inline uint8_t *wide(uint8_t *d, const uint8_t *s, size_t n,
    wide stores run under 48 bytes past its end: FAST_OUT keeps them inside
    the destination. */
 #define FAST_IN 32
-#define FAST_OUT (3 + 258 + 48)
+#define FAST_OUT (3 + MAX_MATCH + 48)
 
 /* How the fast loop ended. On an error the cursor is at the first bit of
    the code that is wrong. */
@@ -435,7 +405,7 @@ struct cursor {
 #define EXTRACT(x, n) low((x), (n) & 63)
 #include "inflate_fast.h"
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(__x86_64__)
 #define HAVE_BMI2_PATH 1
 #include <immintrin.h>
 #define FAST fast_bmi2
@@ -537,7 +507,7 @@ static void wrap(struct lz_deflate_dec *st, struct lz_io *io) {
   if (io->produced != io->run) return;
   if (io->produced + LZ_INFLATE_RUN + LZ_INFLATE_SLACK <= io->dst_cap) return;
   size_t have = io->produced - st->seg + st->ext;
-  st->ext = have < LZ_INFLATE_WINDOW ? (uint32_t)have : LZ_INFLATE_WINDOW;
+  st->ext = have < LZ_DEFLATE_WINDOW ? (uint32_t)have : LZ_DEFLATE_WINDOW;
   st->ext_end = io->produced;
   st->seg = 0;
   io->produced = 0;
@@ -565,7 +535,7 @@ static const char *set_len(struct lz_deflate_dec *st, uint32_t i, uint32_t v) {
   }
   const char *set = c ? "invalid distances set" : "invalid literal/lengths set";
   if (st->space[c] < 0) return set;
-  if (i == 256 && v == 0) return "invalid code -- missing end-of-block";
+  if (i == EOB && v == 0) return "invalid code -- missing end-of-block";
   if ((i == st->nlen - 1 || i == st->nlen + st->ndist - 1) &&
       incomplete(st->space[c], st->used[c]))
     return set;
@@ -872,12 +842,12 @@ enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
         uint32_t l = BITS(3);
         if (l) st->space[0] -= 1 << (PRECODE_BITS - l);
         if (st->space[0] < 0) FAIL(HERE(), "invalid code lengths set");
-        st->lens[precode_order[st->index++]] = (uint8_t)l;
+        st->lens[pre_order[st->index++]] = (uint8_t)l;
         DROP(3);
       }
-      for (unsigned i = st->ncode; i < 19; i++) st->lens[precode_order[i]] = 0;
+      for (unsigned i = st->ncode; i < NPRE; i++) st->lens[pre_order[i]] = 0;
       unsigned pre_bits = PRECODE_BITS;
-      if (!build(st->precode, 1u << PRECODE_BITS, &pre_bits, st->lens, 19,
+      if (!build(st->precode, 1u << PRECODE_BITS, &pre_bits, st->lens, NPRE,
                  PRECODE))
         FAIL(byte_of(BITPOS() - 3), "invalid code lengths set");
       st->index = 0;

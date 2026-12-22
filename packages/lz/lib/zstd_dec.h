@@ -23,40 +23,10 @@
 
 #include "byteorder.h"
 #include "zstd.h"
-
-#if defined(__GNUC__)
-#define LZ_LIKELY(x) __builtin_expect(!!(x), 1)
-#define LZ_UNLIKELY(x) __builtin_expect(!!(x), 0)
-#define LZ_INLINE static inline __attribute__((always_inline))
-#define LZ_NOINLINE __attribute__((noinline))
-#else
-#define LZ_NOINLINE
-#define LZ_LIKELY(x) (x)
-#define LZ_UNLIKELY(x) (x)
-#define LZ_INLINE static inline
-#endif
-
-/* The hot loops are compiled twice on x86-64: as the baseline allows, and
-   for BMI1, BMI2 and LZCNT, whose shifts and bit counts set no flags and
-   take any register. A decoder's [path], set at its init from the CPU,
-   picks one (zstd_dec_paths.h). */
-#if defined(__x86_64__) && defined(__GNUC__)
-#define LZ_ZSTD_BMI2 1
-#define LZ_TARGET_BMI2 __attribute__((target("bmi,bmi2,lzcnt")))
-#else
-#define LZ_ZSTD_BMI2 0
-#endif
-
-enum { LZ_ZSTD_GENERIC, LZ_ZSTD_WITH_BMI2 };
+#include "zstd_format.h"
 
 static inline uint32_t lz_le24(const uint8_t *p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
-}
-
-/* [lz_high32 x] is the index of the highest set bit of [x], which is not
-   0. */
-static inline unsigned lz_high32(uint32_t x) {
-  return 31u - (unsigned)__builtin_clz(x);
 }
 
 /* Backward bit reader
@@ -82,7 +52,7 @@ struct lz_bits {
 static inline bool lz_bits_init(struct lz_bits *b, const uint8_t *s,
                                 size_t n) {
   if (n == 0 || s[n - 1] == 0) return false;
-  unsigned mark = 8 - lz_high32(s[n - 1]);
+  unsigned mark = 8 - lz_high_bit(s[n - 1]);
   b->start = s;
   if (n >= 8) {
     b->p = s + n - 8;

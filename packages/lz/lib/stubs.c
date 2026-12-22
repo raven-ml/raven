@@ -44,7 +44,6 @@
 #include "lzw.h"
 #include "snappy.h"
 #include "zstd.h"
-#include "zstd_dec_paths.h"
 #include "zstd_enc.h"
 
 /* [lz_init ()] reads the CPU and chooses the paths. Lz's initialiser calls
@@ -1097,36 +1096,30 @@ CAMLprim value lz_checksum_path(value kind, value i, value c, value b) {
   return caml_copy_int32((int32_t)r);
 }
 
-CAMLprim value lz_zstd_dec_path_names(value unit) {
+/* The builds of Zstandard's hot loops this host can run (compiler.h). */
+static const char *const both[] = {"generic", "bmi2"};
+
+static size_t zstd_paths(void) { return lz_cpu_bmi2() ? 2 : 1; }
+
+CAMLprim value lz_zstd_path_names(value unit) {
   (void)unit;
-  const char *const *names;
-  size_t n = lz_zstd_dec_paths(&names);
-  return names_of(names, n);
+  return names_of(both, zstd_paths());
 }
 
 CAMLprim value lz_zstd_decode_path(value i, value src, value dst) {
-  const char *const *names;
-  check_path(i, lz_zstd_dec_paths(&names));
+  check_path(i, zstd_paths());
   struct lz_zstd_dec st;
   lz_zstd_dec_init(&st, UINT64_MAX, false);
-  lz_zstd_dec_path(&st, (size_t)Long_val(i));
+  st.path = (uint8_t)Long_val(i);
   return decode_whole(&zstd_dec, &st, src, dst);
-}
-
-CAMLprim value lz_zstd_enc_path_names(value unit) {
-  (void)unit;
-  const char *const *names;
-  size_t n = lz_zstd_enc_paths(&names);
-  return names_of(names, n);
 }
 
 CAMLprim value lz_zstd_encode_path(value i, value level, value src,
                                    value dst) {
-  const char *const *names;
-  check_path(i, lz_zstd_enc_paths(&names));
+  check_path(i, zstd_paths());
   struct lz_zstd_enc st;
   lz_zstd_enc_init(&st, Int_val(level), false);
-  lz_zstd_enc_path(&st, (size_t)Long_val(i));
+  st.bmi2 = Long_val(i) == 1;
   return encode_whole(&zstd_enc, &st, src, dst);
 }
 

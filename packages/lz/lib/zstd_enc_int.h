@@ -20,31 +20,9 @@
 #include <string.h>
 
 #include "byteorder.h"
+#include "zstd.h"
 #include "zstd_enc.h"
-
-#if defined(__GNUC__)
-#define ZE_INLINE static inline __attribute__((always_inline))
-#define ZE_NOINLINE __attribute__((noinline))
-#define ZE_UNLIKELY(x) __builtin_expect(!!(x), 0)
-#else
-#define ZE_INLINE static inline
-#define ZE_NOINLINE
-#define ZE_UNLIKELY(x) (x)
-#endif
-
-/* The entropy stage's bit writers are compiled twice on x86-64: as the
-   baseline allows, and for BMI1, BMI2 and LZCNT, whose shifts set no flags
-   and take any register. Both write the same bits; an encoder takes the
-   second where the CPU has them. */
-#if defined(__x86_64__) && defined(__GNUC__)
-#define ZE_BMI2 1
-#define ZE_TARGET_BMI2 __attribute__((target("bmi,bmi2,lzcnt")))
-#else
-#define ZE_BMI2 0
-#endif
-
-/* RFC 8878 section 3.1.1.2.3: a block holds at most 128 KiB. */
-#define ZE_BLOCK (128 * 1024)
+#include "zstd_format.h"
 
 /* Bytes the bit writers and wide copies may store past what they keep. */
 #define ZE_SLACK 32
@@ -130,14 +108,10 @@ struct ze_defaults {
 };
 
 /* The 24-bit fields of block and literals headers, little-endian. */
-ZE_INLINE void ze_wr24(uint8_t *p, uint32_t v) {
+LZ_INLINE void ze_wr24(uint8_t *p, uint32_t v) {
   p[0] = (uint8_t)v;
   p[1] = (uint8_t)(v >> 8);
   p[2] = (uint8_t)(v >> 16);
-}
-
-ZE_INLINE unsigned ze_highbit(uint32_t v) {
-  return 31 - (unsigned)__builtin_clz(v);
 }
 
 /* The code of a literals length below 64 and of a match length minus 3
@@ -159,11 +133,11 @@ static const uint8_t ze_ml_code[128] = {
     42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42};
 
 /* [ze_code ll ml off] is the three fields' codes of a sequence. */
-ZE_INLINE uint32_t ze_code(uint32_t ll, uint32_t ml, uint32_t off) {
+LZ_INLINE uint32_t ze_code(uint32_t ll, uint32_t ml, uint32_t off) {
   uint32_t m = ml - 3;
-  uint32_t a = ll < 64 ? ze_ll_code[ll] : ze_highbit(ll) + 19;
-  uint32_t b = m < 128 ? ze_ml_code[m] : ze_highbit(m) + 36;
-  return a | (b << 8) | (ze_highbit(off) << 16);
+  uint32_t a = ll < 64 ? ze_ll_code[ll] : lz_high_bit(ll) + 19;
+  uint32_t b = m < 128 ? ze_ml_code[m] : lz_high_bit(m) + 36;
+  return a | (b << 8) | (lz_high_bit(off) << 16);
 }
 
 /* zstd_enc_match.c */

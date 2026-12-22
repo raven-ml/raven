@@ -1,0 +1,78 @@
+/* What RFC 8878 fixes, for the decoder and the encoder. The largest block
+   is LZ_ZSTD_BLOCK_MAX (zstd.h). */
+
+#ifndef LZ_ZSTD_FORMAT_H
+#define LZ_ZSTD_FORMAT_H
+
+#include <stdint.h>
+
+/* The Magic_Number of a frame, and of a skippable frame, whose low 4 bits
+   are free (sections 3.1.1 and 3.1.2). */
+#define FRAME_MAGIC 0xFD2FB528u
+#define SKIP_MAGIC 0x184D2A50u
+
+/* Block_Type (section 3.1.1.2.2). */
+enum { BLOCK_RAW, BLOCK_RLE, BLOCK_COMPRESSED, BLOCK_RESERVED };
+
+/* Literals_Block_Type (section 3.1.1.3.1.1) and Symbol_Compression_Modes
+   (section 3.1.1.3.2.1). */
+enum { LIT_RAW, LIT_RLE, LIT_HUF, LIT_REPEAT };
+enum { SEQ_BASIC, SEQ_RLE, SEQ_FSE, SEQ_REPEAT };
+
+/* The longest Huffman code of a literal, and the largest accuracy log of
+   the table that codes the codes' lengths (section 4.2.1). */
+#define HUF_LOG 11
+#define WEIGHT_LOG 6
+
+/* The fewest literals coded as four streams (RFC 8878's erratum 7297). */
+#define FOUR_MIN 6
+
+/* The least Number_of_Sequences that takes three bytes (section
+   3.1.1.3.2.1). */
+#define LONG_NBSEQ 0x7F00u
+
+/* [lz_high_bit x] is the index of the highest set bit of [x], which is not
+   0: what the format's codes and accuracy logs count in. */
+static inline unsigned lz_high_bit(uint32_t x) {
+  return 31 - (unsigned)__builtin_clz(x);
+}
+
+/* The largest literals length, match length and offset codes, and the
+   largest accuracy logs of their tables (section 3.1.1.3.2.1). Offset codes
+   up to 31 are supported, as the reference decoder does. */
+#define LL_MAX 35
+#define ML_MAX 52
+#define OF_MAX 31
+#define LL_LOG 9
+#define ML_LOG 9
+#define OF_LOG 8
+
+/* The extra bits of each literals length and match length code (section
+   3.1.1.3.2.1.1, Tables 16 and 17). Offset code [c] has [c]. */
+static const uint8_t ll_extra[LL_MAX + 1] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0,  0,  0,  0,  0,  1,  1,
+    1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+static const uint8_t ml_extra[ML_MAX + 1] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+    2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+
+/* Section 3.1.1.3.2.2: the predefined distributions and their accuracy
+   logs. The offsets' ends at code 28. */
+#define LL_DEFAULT_LOG 6
+#define ML_DEFAULT_LOG 6
+#define OF_DEFAULT_LOG 5
+#define OF_DEFAULT_MAX 28
+
+static const int16_t ll_default[LL_MAX + 1] = {
+    4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2,  2,
+    2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1};
+static const int16_t ml_default[ML_MAX + 1] = {
+    1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1,  1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1};
+static const int16_t of_default[OF_DEFAULT_MAX + 1] = {
+    1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1};
+
+#endif
