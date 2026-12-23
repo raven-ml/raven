@@ -247,7 +247,7 @@ covers files.
   each trip writes that value again: every thread reads it before the next trip.
 - `tolk` compiles in less time and memory with `GPU_RENDERERS=NVIDIA`: lowering
   and assembling `Nx.betainc` in `float64` takes 4.0 s where it took 5.0, and
-  the heap reaches 580 MB where it reached 739.
+  the heap reaches 522 MB where it reached 736.
 - With `MACHINE_CODE=1`, a kernel that reads or writes consecutive elements at
   an unsigned index reaches the first element again where the index wraps inside
   the buffer, as a `uint8` one over 256 elements does. It went past the buffer.
@@ -305,9 +305,9 @@ covers files.
   the renderer (`CUDA:NVIDIA:sm_89`). It is off by default. It has run on a GPU
   of 8.9 alone, where 200 kernels take 1.17 times as long as NVRTC's in the
   geometric mean, and one 7.2 times. A kernel of many divisions takes longer to
-  compile than with NVRTC, and more memory: on a loaded machine, 18 s and 0.9 GB
-  against 11 to 15 s and 0.4 GB for `Nx.betaincinv` in float32, and 43 s and
-  2.6 GB against 21 s and 0.4 GB in float64.
+  compile than with NVRTC, and more memory: a first call of `Nx.betaincinv` in
+  float32 takes 5.0 s and 0.7 GB against 3.5 s and 0.4 GB, and in float64 11.4 s
+  and 1.6 GB against 6.7 s and 0.4 GB.
 - `tolk` no longer refuses a large kernel as a rewrite that never settles: the
   bound grows with the kernel. A rule that makes new nodes without end now
   raises where it is tried before a node's sources too, instead of hanging.
