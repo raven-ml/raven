@@ -324,12 +324,6 @@ and compute_shape u : sint list option =
           (src u)
       in
       if List.is_empty shapes then invalid_argf "%s needs sources" (Op.name op);
-      if
-        Setting.value Setting.disallow_broadcast
-        && not (Helpers.all_same equal_shape shapes)
-      then
-        invalid_argf "%s of shapes %s" (Op.name op)
-          (String.concat ", " (List.map repr_shape shapes));
       Some (broadcast_shape shapes)
   | op -> invalid_argf "%s has no shape rule" (Op.name op)
 

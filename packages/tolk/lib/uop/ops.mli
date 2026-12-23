@@ -959,12 +959,10 @@ val end_ : t -> t list -> t
     lane and each trip, and the copies a trip makes of them lie in each lane's
     registers while they fit a thread's private memory
     ({!Renderer.t.private_max}), and past it in rows of new storage. A loop of
-    lanes otherwise formed, whose call reaches code or a loop, or whose trips
-    read more buffers than {!Setting.max_kernel_buffers}, is refused when the
-    graph is scheduled ({!Prepare.sequence}, {!Rangeify.get_kernel_graph}); one
-    whose registers, with a stage of a trip's values that cannot move to
-    storage, pass a thread's private memory, when its kernel is compiled
-    ({!Stage.check_frame}). *)
+    lanes otherwise formed, or whose call reaches code or a loop, is refused
+    when the graph is scheduled ({!Prepare.sequence}); one whose registers, with
+    a stage of a trip's values that cannot move to storage, pass a thread's
+    private memory, when its kernel is compiled ({!Stage.check_frame}). *)
 
 val backedge : t -> loop:t -> cond:t -> t
 (** In a kernel, [backedge u ~loop ~cond] runs [u], then repeats [loop] while

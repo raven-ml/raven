@@ -3177,17 +3177,15 @@ let q4_k_products =
 
    A row's reductions are computed in the kernel that reads them, by one
    workgroup a row (Tolk.Heuristic.row), where a layout fits the row and the row
-   runs along memory; elsewhere the schedule keeps the kernels it makes without
-   the rule (Tolk.Setting.rows). The fused kernels do the unfused kernels' work,
-   twice at most, beside the combine of each workgroup's partials: each of its
-   [t] threads reads the [t] partials of each shared buffer, a step of at most 4
-   operations, the reduction's compare and select and its loop's increment and
-   test. A row reduced again at each of its outputs would do [n] times its
-   work. *)
+   runs along memory; elsewhere the schedule keeps the kernels it makes where no
+   row fits a thread ([~rows:false]). The fused kernels do the unfused kernels'
+   work, twice at most, beside the combine of each workgroup's partials: each of
+   its [t] threads reads the [t] partials of each shared buffer, a step of at
+   most 4 operations, the reduction's compare and select and its loop's
+   increment and test. A row reduced again at each of its outputs would do [n]
+   times its work. *)
 
 module Rows = Rune_support.Rows
-
-let unfused f = Tolk.Setting.(context [ B (rows, false) ]) f
 
 (* The program's values are stored as float64, a cast its last kernel
    computes. *)
@@ -3196,7 +3194,8 @@ let row_program (c : Rows.t) =
   let apply = Rows.apply c dt Nx.Host.on in
   fun () -> Nx.cast Nx.float64 (apply (Nx.cast dt (Rows.input c)))
 
-let row_kernels c = List.length (Lowered.sources ~target:sm_89 (row_program c))
+let row_kernels ?rows c =
+  List.length (Lowered.sources ?rows ~target:sm_89 (row_program c))
 
 (* The sizes of the shared buffers a CUDA source declares. *)
 let shared_sizes source =
@@ -3249,7 +3248,7 @@ let rows_on_sm_89 =
     Rune_support.Compiled.here ();
     let on = Lowered.sources ~target:sm_89 program in
     let ops, _ = Lowered.work ~target:sm_89 program in
-    let off, _ = unfused (fun () -> Lowered.work ~target:sm_89 program) in
+    let off, _ = Lowered.work ~rows:false ~target:sm_89 program in
     let combine =
       List.fold_left
         (fun s (_, _, src) ->
@@ -3289,19 +3288,7 @@ let rows_on_sm_89 =
         "a row that does not fit or does not run along memory keeps its kernels"
         refused (fun c ->
           Rune_support.Compiled.here ();
-          equal int ~msg:"kernels"
-            (unfused (fun () -> row_kernels c))
-            (row_kernels c));
-      (* An RMS norm reads its rows and its scale and writes its output: past 2
-         buffers a kernel, a value reading them is staged first. Whatever the
-         kernels then hold, they compile and keep the work law. *)
-      Windtrap.cases ~id
-        "past the buffers a kernel may take, the kernels do the unfused \
-         kernels' work twice at most"
-        Rows.[ row_case Rms 2048; row_case Layer 2048; row_case Softmax 2048 ]
-        (fun c ->
-          Tolk.Setting.(context [ B (max_kernel_buffers, 2) ]) (fun () ->
-              work c));
+          equal int ~msg:"kernels" (row_kernels ~rows:false c) (row_kernels c));
       (* A router's experts and weights for 1 or 4 tokens, the top [k] of [n]
          logits widened from bfloat16 and their softmax: the indices are stored,
          and the row reads the widened values through them, a gather, on one
@@ -3389,30 +3376,10 @@ let rows_on_sm_89 =
          ])
         (fun (_, f) ->
           Rune_support.Compiled.here ();
-          let kernels () = List.length (Lowered.sources ~target:sm_89 f) in
-          equal int ~msg:"kernels" (unfused kernels) (kernels ()));
-      (* [x * rsqrt (mean x² + eps)] with [eps] an input: past 2 buffers a
-         kernel, the sum of the mean and [eps] reads two, so the mean is staged
-         on its own, a reduction of no output along the row, which keeps the
-         general rules. *)
-      test
-        "a norm whose epsilon is an input compiles on sm_89 past the buffers a \
-         kernel may take, its kernels within the work law" (fun () ->
-          Rune_support.Compiled.here ();
-          let c = row_case Rms 2048 in
-          let program () =
-            let x = Rows.input c in
-            let eps = Nx.create Nx.float32 [| 1 |] [| 1e-6 |] in
-            let mean = Nx.mean ~axes:[ 1 ] ~keepdims:true (Nx.square x) in
-            Nx.cast Nx.float64 (Nx.mul x (Nx.rsqrt (Nx.add mean eps)))
+          let kernels ?rows () =
+            List.length (Lowered.sources ?rows ~target:sm_89 f)
           in
-          Tolk.Setting.(context [ B (max_kernel_buffers, 2) ]) (fun () ->
-              let ops, _ = Lowered.work ~target:sm_89 program in
-              let off, _ =
-                unfused (fun () -> Lowered.work ~target:sm_89 program)
-              in
-              let combine = combine_step * c.rows * 128 * 128 in
-              at_most int ~msg:"operations" ~than:((2 * off) + combine) ops));
+          equal int ~msg:"kernels" (kernels ~rows:false ()) (kernels ()));
       prop ~count:30 ~examples:(fused @ refused)
         "the kernels do the unfused kernels' work twice at most, beside the \
          combine of the partials"

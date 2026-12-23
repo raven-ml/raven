@@ -6183,19 +6183,6 @@ let reverses_a_slice_of_rows () =
           (List.init 40 (fun i -> stepped (trips_of lims max i) (x0 i)))))
     (List.nth got 0)
 
-(* Lanes whose trips read more buffers than MAX_KERNEL_BUFFERS allows: a
-   stage would split the loop into a kernel per trip. *)
-let refuses_past_the_buffers () =
-  raises_match
-    (Exn.invalid_arg
-       ~sub:
-         "a loop a back edge repeats runs in one kernel, and its trips read 6 \
-          buffers, with its output, past MAX_KERNEL_BUFFERS, 4")
-    (fun () ->
-      Setting.context
-        [ Setting.B (Setting.max_kernel_buffers, 4) ]
-        (fun () -> ignore (runs_apart "CPU" ~width:4 ~max:4 [| 1.; 2. |])))
-
 (* The step of a photon through a slab 32 mean free paths deep, as
    _science/transport/slab.cu takes it: its depth [z], direction [mu],
    flights [n] and fate, the flag [f], that its fate is none yet, and the key
@@ -6807,8 +6794,6 @@ let lanes =
           (shares_slopes ~norms:false);
         test "sums that read one value compute it in one loop"
           (shares_slopes ~norms:true);
-        test "a loop of lanes past MAX_KERNEL_BUFFERS is refused"
-          refuses_past_the_buffers;
         test "carries past a host kernel's frame lie in rows of storage"
           carries_past_the_frame;
         test "carries that fill a host kernel's frame but for its count of \

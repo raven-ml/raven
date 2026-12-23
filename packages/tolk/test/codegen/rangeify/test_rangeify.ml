@@ -10,16 +10,8 @@ open Tolk
 
 let recorded name = Golden.sink (name ^ ".golden")
 
-(* The settings a program was recorded under. *)
-let settings = function
-  | "many_cats_limited" | "many_inputs_limited" | "many_matrices_limited"
-  | "many_cubes_limited" | "many_sums_limited" ->
-      [ Setting.B (Setting.max_kernel_buffers, 4) ]
-  | _ -> []
-
 let kernel_graph name =
-  Setting.context (settings name) (fun () ->
-      Rangeify.get_kernel_graph ~cores:Cores.host (recorded name))
+  Rangeify.get_kernel_graph ~cores:Cores.host (recorded name)
 
 (* Gathers: tensor graphs of UOps in which an index by an integer value with a
    shape, clamped into range, reads rows of its source. *)
@@ -101,12 +93,7 @@ let programs =
     "invalids_read";
     "layernorm";
     "long_cumsum";
-    "many_cubes_limited";
     "many_inputs";
-    "many_cats_limited";
-    "many_inputs_limited";
-    "many_matrices_limited";
-    "many_sums_limited";
     "matmul";
     "maxpool";
     "mean_kept_broadcast";
@@ -3001,56 +2988,6 @@ let shared_scalars =
           at_most int ~than:shallow deep);
     ]
 
-(* Max_kernel_buffers *)
-
-let limited n f =
-  Setting.context [ Setting.B (Setting.max_kernel_buffers, n) ] f
-
-(* The kernels of [graph] that take more than [n] storages, by how many. *)
-let over n graph =
-  List.filter
-    (fun taken -> taken > n)
-    (List.map (fun c -> List.length (List.tl (Ops.src c))) (calls graph))
-
-(* A matrix that sums [f] of six vectors, each broadcast along the rows. *)
-let sum_of_broadcasts f =
-  let row slot =
-    Shape.expand
-      (Shape.reshape (f (input ~shape:[ 4 ] slot)) (ints [ 1; 4 ]))
-      (ints [ 4; 4 ])
-  in
-  let rows = List.init 6 (fun i -> row (i + 1)) in
-  stores (List.fold_left Ops.O.( + ) (List.hd rows) (List.tl rows))
-
-let buffer_limit =
-  group "get_kernel_graph › max_kernel_buffers"
-    [
-      (* Each of these programs is recorded under a limit of 4. *)
-      cases "of 4 keeps each kernel to 4 storages" ~id:Fun.id
-        [
-          "many_cats_limited";
-          "many_inputs_limited";
-          "many_matrices_limited";
-          "many_cubes_limited";
-          "many_sums_limited";
-        ] (fun name -> equal (list int) [] (over 4 (kernel_graph name)));
-      cases "of 4 counts" ~id:fst
-        [
-          ("a value stored where a broadcast reads it", Ops.exp2);
-          ("a value computed where a broadcast reads it", halve);
-        ]
-        (fun (_, f) ->
-          let graph = limited 4 (fun () -> schedule (sum_of_broadcasts f)) in
-          equal (list int) [] (over 4 graph));
-      test "at 0 lets one kernel read every storage" (fun () ->
-          let graph =
-            limited 0 (fun () ->
-                Rangeify.get_kernel_graph ~cores:Cores.host
-                  (recorded "many_inputs"))
-          in
-          equal int 1 (kernels graph));
-    ]
-
 (* Stores that read their destination
 
    A store whose value reads its destination only at the element it writes,
@@ -4010,7 +3947,13 @@ let normed f =
   in
   stores Ops.O.(w * sum)
 
-let unrowed f = Setting.(context [ B (rows, false) ]) f
+(* The cores of a device whose threads hold no element of a row, so that no row
+   fits one. *)
+let without_rows =
+  List.map
+    (fun (d, (c : Heuristic.cores)) ->
+      (d, { c with thread_registers = Some 0 }))
+    at_once
 
 (* Of each kernel of [graph], whether it is marked a row kernel and whether it
    computes a reduction. *)
@@ -4044,8 +3987,7 @@ let row_stages =
         (fun () -> equal (list int) [] (made ~cores:at_once (normed decode)));
       test "without rows, the sum is stored and the expansion still inlined"
         (fun () ->
-          equal (list int) [ 16 ]
-            (unrowed (fun () -> made ~cores:at_once (normed decode))));
+          equal (list int) [ 16 ] (made ~cores:without_rows (normed decode)));
       test
         "a value that runs an exponential, read once an element by the row's \
          sum and once by its scaling, stores nothing" (fun () ->
@@ -4242,7 +4184,6 @@ let () =
          selections;
          selected_and_broadcast;
          shared_scalars;
-         buffer_limit;
          self_reads;
          made_storage;
          elements;

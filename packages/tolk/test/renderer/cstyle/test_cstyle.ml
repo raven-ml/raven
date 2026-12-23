@@ -95,9 +95,7 @@ let source_of_case name =
 
 (* The cases a renderer writes by default. *)
 let rows_of renderer =
-  List.filter
-    (fun row -> row "renderer" = renderer && row "setting" = "-")
-    case_rows
+  List.filter (fun row -> row "renderer" = renderer) case_rows
 
 let clang_rows = rows_of "CLANG"
 
@@ -530,27 +528,17 @@ let divides_on_metal () =
 
 (* What a renderer writes, on every target *)
 
-(* A setting is read once per process, so the cases rendered under one run in a
-   process of their own, which the stanza starts with the setting's variable set
-   and the setting's tag selected. *)
-let sources_under setting =
-  List.filter_map
+let sources =
+  List.map
     (fun row ->
-      if row "setting" <> setting then None
-      else
-        let source () = render (renderer_of_row row) (kernel row) in
-        Some (Golden.text (row "case" ^ ".golden") source))
+      let source () = render (renderer_of_row row) (kernel row) in
+      Golden.text (row "case" ^ ".golden") source)
     case_rows
 
 let render_group =
   group "render"
     [
-      group "writes each recorded kernel as its golden states"
-        (sources_under "-");
-      tag "expand-ssa"
-      @@ group
-           "under EXPAND_SSA=1 writes each recorded kernel as its golden states"
-           (sources_under "EXPAND_SSA=1");
+      group "writes each recorded kernel as its golden states" sources;
       prop "keeps no state from one kernel to the next"
         (Gen.pair named_cases named_cases)
         keeps_no_state;

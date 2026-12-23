@@ -273,8 +273,6 @@ let cachesize =
     (read "CACHESIZE" parse (5 lsl 30))
 
 let ignore_beam_cache = bool ~reach:Process "IGNORE_BEAM_CACHE" false
-let disable_fast_idiv = bool ~reach:Output "DISABLE_FAST_IDIV" true
-let max_kernel_buffers = int ~reach:Output "MAX_KERNEL_BUFFERS" 0
 
 let names ~reach key =
   let names = String.split_on_char ',' (read key Result.ok "") in
@@ -291,9 +289,6 @@ let tuple_order = bool ~reach:Output "TUPLE_ORDER" true
 let ccache = bool ~reach:Process "CCACHE" true
 let allow_tf32 = bool ~reach:Output "ALLOW_TF32" false
 let scache = int ~reach:Process "SCACHE" 2
-let disallow_broadcast = bool ~reach:Process "DISALLOW_BROADCAST" false
-let rows = bool ~reach:Output "ROWS" true
-let expand_ssa = bool ~reach:Output "EXPAND_SSA" false
 let beam_strict_mode = bool ~reach:Process "BEAM_STRICT_MODE" false
 let beam_log_surpass_max = bool ~reach:Process "BEAM_LOG_SURPASS_MAX" false
 let beam_debug = int ~reach:Process "BEAM_DEBUG" 0

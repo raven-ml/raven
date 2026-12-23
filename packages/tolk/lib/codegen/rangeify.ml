@@ -887,20 +887,6 @@ let is_row ~cores ~rows x nodes kernel =
       Option.is_some (Heuristic.kernel_row c (after_sources () symbolic kernel))
   | None -> false
 
-(* A kernel that a back edge repeats is whole: no stage can come between its
-   trips. *)
-let check_buffers nodes args =
-  let limit = Setting.value Setting.max_kernel_buffers
-  and n = Tbl.length args.params in
-  if limit > 0 && n > limit && List.exists (fun u -> op u = Op.Backedge) nodes
-  then
-    invalid_arg
-      (Printf.sprintf
-         "a loop a back edge repeats runs in one kernel, and its trips read %d \
-          buffers, with its output, past MAX_KERNEL_BUFFERS, %d: pass it fewer \
-          buffers, or raise MAX_KERNEL_BUFFERS"
-         n limit)
-
 (* [x], a store or the end of one, as a call of a kernel of its own. *)
 let split_kernel ~cores ~rows x =
   let body = if op x = Op.End then nth x 0 else x in
@@ -914,7 +900,6 @@ let split_kernel ~cores ~rows x =
     let body = in_kernel { args; numbers; rules } body in
     end_ body (List.sort compare_range_arg (Nodes.to_list (ranges body)))
   in
-  check_buffers nodes args;
   let row = is_row ~cores ~rows x nodes kernel in
   call (Ops.sink ~kernel:(kernel_info ~row ()) [ kernel ]) (call_arguments args)
 
@@ -939,7 +924,7 @@ let pm_split_kernels =
 let get_kernel_graph ~cores tsink =
   let fresh = fresh () in
   let ctx = { fresh; first = unique_num (); memo = memo () } in
-  let fuse = Fusion.fuse ~cores fresh in
+  let fuse = Fusion.fuse ~cores in
   let tsink =
     insert_stages (Mapped.store tsink)
     |> after_sources ~pass:Once ctx pm_add_ranges
@@ -950,11 +935,9 @@ let get_kernel_graph ~cores tsink =
   in
   (* Without optimisations a row kernel would reduce its row again at each
      output. *)
-  let lays_rows =
-    Setting.value Setting.rows && not (Setting.value Setting.noopt)
-  in
   let inlined, rows =
-    if lays_rows then Rows.inline ~cores tsink else (tsink, [])
+    if Setting.value Setting.noopt then (tsink, [])
+    else Rows.inline ~cores tsink
   in
   let tsink = if rows = [] then tsink else fuse inlined in
   let tsink =

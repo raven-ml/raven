@@ -9,7 +9,7 @@ schedules several graphs, such as a function compiled on its own, records the la
 
 from golden import attempt, forked, graph
 from tinygrad import Tensor, Variable, dtypes, function
-from tinygrad.helpers import DEV, MAX_KERNEL_BUFFERS, SCACHE, SPLIT_REDUCEOP
+from tinygrad.helpers import DEV, SCACHE, SPLIT_REDUCEOP
 from tinygrad.dtype import Invalid
 from tinygrad.uop.ops import KernelInfo, Ops, UOp
 import tinygrad.codegen
@@ -241,16 +241,9 @@ def padded_pair():
     return (lambda x: x.pad((0, 1020)) + x.pad((1020, 0)))(chain(4))
 
 
-def limited(program, n):
-    def limited_program():
-        # each golden runs in a process of its own, which the setting outlives
-        MAX_KERNEL_BUFFERS.value = n
-        return program()
-    return limited_program
-
-
 def split(program):
     def split_program():
+        # each golden runs in a process of its own, which the setting outlives
         SPLIT_REDUCEOP.value = 1
         return program()
     return split_program
@@ -460,11 +453,6 @@ PROGRAMS = {
     "partially_invalid": partially_invalid,
     # limits on the buffers of a kernel
     "many_inputs": lambda: many_inputs(8),
-    "many_cats_limited": limited(lambda: Tensor.cat(*[empty(4) for _ in range(8)]), 4),
-    "many_inputs_limited": limited(lambda: many_inputs(8), 4),
-    "many_matrices_limited": limited(lambda: many_inputs(8, 4, 4), 4),
-    "many_cubes_limited": limited(lambda: many_inputs(8, 2, 3, 4), 4),
-    "many_sums_limited": limited(lambda: sum((empty(8, 4).sum(1) for _ in range(6)), start=empty(8)), 4),
     # reductions below a broadcast, and values whose consumers index them alike or apart
     "rmsnorm": lambda: (lambda x: x * (x * x).mean(-1, keepdim=True).add(1e-5).rsqrt() * empty(8))(empty(2, 8)),
     "broadcast_reduce": lambda: empty(4, 8) - empty(4, 8).max(1, keepdim=True),

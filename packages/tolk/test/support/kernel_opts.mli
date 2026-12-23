@@ -28,9 +28,8 @@ val opts_of_cell : string -> Opt.t list
 val settings_of_cell : string -> Setting.binding list
 (** [settings_of_cell s] binds the settings of [s], space-separated [NAME=value]
     pairs such as [ALLOW_TF32=1], which name the environment variables of
-    {!Setting.allow_tf32}, {!Setting.noopt} and {!Setting.disable_fast_idiv}. A
-    pair that {!target_of_cell} reads binds nothing, and nor does the empty
-    cell.
+    {!Setting.allow_tf32} and {!Setting.noopt}. A pair that {!target_of_cell}
+    reads binds nothing, and nor does the empty cell.
 
     Raises [Failure] naming a pair that is none of these. *)
 

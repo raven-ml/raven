@@ -42,8 +42,7 @@
 
     A launch holds at most:
     - {!Renderer.t.launch_members} members;
-    - {!Renderer.t.launch_args} arguments, and [n] buffers where
-      {!Setting.max_kernel_buffers} is [n] above [0];
+    - {!Renderer.t.launch_args} arguments;
     - {!Renderer.t.shared_max} bytes of shared memory, which its bodies declare
       together, members of one kernel being one body.
 

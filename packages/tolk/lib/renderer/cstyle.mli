@@ -94,9 +94,7 @@
     A floating-point division ({!Op.Fdiv}) is the language's [/] on every
     target, whether or not the target lists it among its native operations: that
     list only decides whether code generation turns a reciprocal into a
-    division.
-
-    {!Setting.expand_ssa} gives every value a local variable. *)
+    division. *)
 
 val param_name : Ops.t -> string
 (** [param_name p] is the name a kernel gives its parameter [p].

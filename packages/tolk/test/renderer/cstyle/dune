@@ -1,6 +1,3 @@
-; Settings are read once per process, so the cases rendered under EXPAND_SSA
-; run in a process of their own, with its variable set.
-
 (test
  (name test_cstyle)
  (package tolk)
@@ -23,12 +20,7 @@
    (setenv
     COMGR_PATH
     ./comgr_stand_in
-    (progn
-     (run %{test} --exclude-tag expand-ssa --exclude-tag comgr)
-     (setenv
-      EXPAND_SSA
-      1
-      (run %{test} --tag expand-ssa))))
+    (run %{test} --exclude-tag comgr))
    (run %{test} --tag comgr))))
 
 ; No machine here has comgr: COMGR_PATH names a file that stands in for it,

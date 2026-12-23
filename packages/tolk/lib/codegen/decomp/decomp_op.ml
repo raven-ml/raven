@@ -426,8 +426,8 @@ let least a b = where O.(b < a) b a
 
 let late_made = Helpers.Memo.create ()
 
-let late_patterns ~disable_fast_idiv ops =
-  Helpers.Memo.get late_made (disable_fast_idiv, ops) @@ fun () ->
+let late_patterns ~fast_idiv:divides ops =
+  Helpers.Memo.get late_made (divides, ops) @@ fun () ->
   let has op = Op.Set.mem op ops in
   let var = Upat.var and cvar = Upat.cvar in
   let x_int = var ~dtype:Dtype.ints "x" in
@@ -437,7 +437,7 @@ let late_patterns ~disable_fast_idiv ops =
   let int_value u = match value u with `Int z -> Some z | _ -> None in
   let fast ctx m = Option.bind (int_value (m "d")) (fast_idiv ctx (m "x")) in
   let boolean name = var ~dtype:[ Bool ] name in
-  let bias = bias ~in_type:(not disable_fast_idiv) in
+  let bias = bias ~in_type:divides in
   Pattern_matcher.v (fun () ->
       List.concat
         [
@@ -476,7 +476,7 @@ let late_patterns ~disable_fast_idiv ops =
                     (fun v -> O.(m "x" lsl int v))
                     (shift_of `Product (m "x") (m "c")));
             ];
-          only (not disable_fast_idiv)
+          only divides
             [
               rule
                 (cmod (var ~dtype:Dtype.sints "x") c)
@@ -487,7 +487,7 @@ let late_patterns ~disable_fast_idiv ops =
                   Option.map O.( ~- ) (by_magnitude (m "x") Truncdiv (m "c")));
             ];
           only
-            ((not disable_fast_idiv) && has And)
+            (divides && has And)
             [
               rule (cmod x_int c) (fun m ->
                   let x = m "x" and c = m "c" in
@@ -519,7 +519,7 @@ let late_patterns ~disable_fast_idiv ops =
                            | Some b -> O.((m "x" + b) lsr int v))
                          (shift_of `Quotient (m "x") (m "c")));
                  ];
-                 only (not disable_fast_idiv)
+                 only divides
                    [
                      rule_ctx (cdiv x_int (cvar "d")) fast;
                      rule_ctx

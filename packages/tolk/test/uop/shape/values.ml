@@ -61,15 +61,6 @@ let shapes =
           let a = Shape.param ~shape:(ints [ 2 ]) 812 Float32
           and b = Shape.param ~shape:(ints [ 3 ]) 813 Float32 in
           rejects (fun () -> Shape.shape Ops.O.(a + b)));
-      test
-        "an elementwise operation rejects sources of other shapes under \
-         disallow_broadcast" (fun () ->
-          let a = Shape.param ~shape:(ints [ 2; 3 ]) 0 Float32
-          and b = Shape.param ~shape:(ints [ 3 ]) 1 Float32 in
-          Setting.context
-            [ B (Setting.disallow_broadcast, true) ]
-            (fun () -> rejects (fun () -> Shape.shape Ops.O.(a + b)));
-          equal shape (ints [ 2; 3 ]) (Shape.shape Ops.O.(a + b)));
       test "a call has its body's shape" (fun () ->
           let f =
             Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "sqrt")

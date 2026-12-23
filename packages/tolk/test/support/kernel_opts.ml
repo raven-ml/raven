@@ -85,8 +85,6 @@ let settings_of_cell s =
     | [ "ALLOW_TF32"; v ] ->
         Some (Setting.B (Setting.allow_tf32, int_of_string v <> 0))
     | [ "NOOPT"; v ] -> Some (B (Setting.noopt, int_of_string v <> 0))
-    | [ "DISABLE_FAST_IDIV"; v ] ->
-        Some (B (Setting.disable_fast_idiv, int_of_string v <> 0))
     | pair -> failwith ("no setting " ^ String.concat "=" pair)
   in
   List.filter_map setting (pairs_of_cell s)

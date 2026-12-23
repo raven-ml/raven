@@ -584,10 +584,6 @@ matmul_noopt_setting_clang	matmul_noopt_setting	7	clang	CPU	CLANG	x86_64,x86-64	
 matmul_noopt_setting_metal	matmul_noopt_setting	7	metal	METAL	METAL	Apple9	NOOPT=1	ok	False
 matmul_noopt_setting_cuda	matmul_noopt_setting	7	cuda	CUDA	CUDA	sm_89	NOOPT=1	ok	False
 matmul_noopt_setting_hip	matmul_noopt_setting	7	hip	AMD	HIP	gfx1100	NOOPT=1	ok	False
-idiv_fast_clang	idiv_fast	22	clang	CPU	CLANG	x86_64,x86-64	DISABLE_FAST_IDIV=0	ok	False
-idiv_fast_metal	idiv_fast	22	metal	METAL	METAL	Apple9	DISABLE_FAST_IDIV=0	ok	False
-idiv_fast_cuda	idiv_fast	22	cuda	CUDA	CUDA	sm_89	DISABLE_FAST_IDIV=0	ok	False
-idiv_fast_hip	idiv_fast	22	hip	AMD	HIP	gfx1100	DISABLE_FAST_IDIV=0	ok	False
 long_emulated_clang	long_emulated	24	clang	CPU	CLANG	x86_64,x86-64	EMULATED_DTYPES=long	ok	False
 long_emulated_metal	long_emulated	24	metal	METAL	METAL	Apple9	EMULATED_DTYPES=long	ok	False
 long_emulated_cuda	long_emulated	24	cuda	CUDA	CUDA	sm_89	EMULATED_DTYPES=long	ok	False

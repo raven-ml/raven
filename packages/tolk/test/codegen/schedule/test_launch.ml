@@ -1340,12 +1340,6 @@ let limits =
     ( "at most 5 arguments",
       (fun () -> split ~launch_args:5 Elementwise),
       in_pairs );
-    ( "at most 5 buffers",
-      (fun () ->
-        Setting.context
-          [ Setting.B (Setting.max_kernel_buffers, 5) ]
-          (fun () -> split Elementwise)),
-      in_pairs );
     ("one reducing kernel's members", (fun () -> split Matmul), [ 16 ]);
     ( "reducing members without workgroup memory",
       (fun () -> split ~launch_locals:false Matmul),

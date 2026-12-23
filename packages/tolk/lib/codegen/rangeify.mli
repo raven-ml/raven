@@ -39,7 +39,7 @@
       loops.
     + {b Fusion.} {!Fusion} stores each removable stage or computes it where it
       is read. {!Rows} then computes those that reduce a row in the kernels laid
-      out along it, unless {!Setting.noopt} is set or {!Setting.rows} is off.
+      out along it, unless {!Setting.noopt} is set.
     + {b Storage.} Each stage left becomes a store into new storage
       ({!Op.Alloc}), as large as the largest size of its ranges, at its
       committed type ({!Ops.commit_dtype}) or the one {!Indexing.stored_value}
@@ -87,6 +87,4 @@ val get_kernel_graph :
     holds it, such as a constant after a store. Raises [Invalid_argument] if a
     call compiled on its own can neither take an argument as it is nor read a
     copy of it, such as one it writes that is not a run of storage. Raises
-    [Invalid_argument] if a kernel that a back edge repeats takes more buffers
-    than {!Setting.max_kernel_buffers}, since no stage can split it. Raises
     [Invalid_argument] if the check fails. *)

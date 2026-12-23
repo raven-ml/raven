@@ -121,8 +121,8 @@ val full_rewrite_to_sink :
     a gated store then runs in a branch if one pays ({!Branches.split}), whether
     [optimize] holds or not.
 
-    The setting {!Setting.disable_fast_idiv} chooses how divisions by constants
-    are decomposed ({!Decomp_op.late_patterns}).
+    Divisions by constants become multiplications ({!Decomp_op.late_patterns})
+    where [ren] has an instruction set: a compiler divides its own way.
 
     When the setting {!Setting.spec} is [1] or more, [ast] is checked against
     {!Spec.tensor} and the result against {!Spec.program}, and a load of storage

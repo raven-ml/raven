@@ -1461,8 +1461,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     environment variable that shapes what compilation makes; and the digest of
     the library's sources, which dune computes when it builds the library.
   - Every variable is a setting declared with its reach (D114), among them
-    those tinygrad reads with `getenv` where it compiles (`EXPAND_SSA`,
-    `HCQ_NUM_SDMA`, `JITBEAM`), and the keys take every one that reaches output
+    those tinygrad reads with `getenv` where it compiles (`HCQ_NUM_SDMA`,
+    `JITBEAM`), and the keys take every one that reaches output
     (`Setting.shaping`), one declared later by tolk or its caller included; a
     setting of the process alone, such as `DEBUG`, `PARALLEL` or `CC`, is not.
     One key serves memory and disk, so a setting changed by `context` makes the
@@ -2864,8 +2864,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     value of it. `TC=1`, `TC_SELECT=-1`, `TC_MIN_GLOBALS=0`, `MV=1`, `DMC=0`,
     `NO_MEMORY_PLANNER=0`, `TRANSCENDENTAL=1`, `SPLIT_REDUCEOP=1` with
     `REDUCEOP_SPLIT_THRESHOLD` 32768 and `REDUCEOP_SPLIT_SIZE` 22,
-    `DEFAULT_FLOAT=FLOAT32`, `DEFAULT_INT=INT32`, `BEAM_UPCAST_MAX=256` and
-    `BEAM_MIN_PROGRESS=0.01` are tinygrad's defaults. `TC_OPT` is D491's
+    `DEFAULT_FLOAT=FLOAT32`, `DEFAULT_INT=INT32`, `BEAM_UPCAST_MAX=256`,
+    `BEAM_MIN_PROGRESS=0.01`, `EXPAND_SSA=0`, `DISALLOW_BROADCAST=0` and
+    `MAX_KERNEL_BUFFERS=0` are tinygrad's defaults: no target of raven limits
+    the buffers of a kernel. `DISABLE_FAST_IDIV` is whether a compiler takes
+    the kernel (D553). `TC_OPT` is D491's
     levels in the heuristic and `2` in the search (`Search.tc_opt_all`), which
     admits every kernel the lower levels admit. `BEAM_LOCAL_MAX` is the
     renderer's `local_threads_max` (D484), and `EMULATED_DTYPES` the types a
@@ -4107,8 +4110,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   reduction reads › a draw read at the indices its weight allows is inlined` and
   `› a draw read at one index more is stored`; its `a matrix less its mean is
   computed where each element is read`, `so is one less a value of one element
-  that reads its sum`, `a search's steps run as one kernel` and
-  `get_kernel_graph › max_kernel_buffers`, `a value of one element counts as one
+  that reads its sum`, `a search's steps run as one kernel`, `a value of one
+  element counts as one
   of the storages a stage reads` and `a row that an outer product repeats
   counts each of its values of one element`; rune's `rows › a row gathered along the first
   axis keeps its kernels`; the Rangeify suite's kernel goldens and their
@@ -8015,9 +8018,8 @@ folded to another value.
     where a launch runs fastest and past which NVRTC's time a member rises
     steeply, and Metal's 40, past which its compiler's rises) and
     `Renderer.t.launch_args` arguments (CUDA's 512, the 4 KiB of parameters a
-    kernel takes), and with `MAX_KERNEL_BUFFERS` at `n` above 0 at most `n`
-    buffers. Every subset of a launch is a launch, so splitting one is always
-    legal; past its member limit a CUDA launch runs as several, alike chunks
+    kernel takes). Every subset of a launch is a launch, so splitting one is
+    always legal; past its member limit a CUDA launch runs as several, alike chunks
     one program.
   - In a host's instructions a member's body is the code of the program its
     kernel is alone, which every launch that has the member copies: it stands
@@ -10464,8 +10466,8 @@ folded to another value.
 - **tolk:** `Heuristic.row`, the one layout function; `Rows.inline`, called in
   `Rangeify.get_kernel_graph` once the stages are decided, which then are again;
   the mark `Ops.kernel_info.row`, `Heuristic.lay_row`, first among
-  `Heuristic.hand_coded_optimizations`' rules, `Postrange.apply_opts`,
-  `Simplify.pm_split_row_ranges` and the setting `ROWS` (`Setting.rows`).
+  `Heuristic.hand_coded_optimizations`' rules, `Postrange.apply_opts` and
+  `Simplify.pm_split_row_ranges`.
 - **Differs:** a stage on a device whose kernels run their points at once,
   that holds a reduction and is used only by reads, is computed where it
   is read when each kernel reading it, with it computed in place, is a row
@@ -10510,8 +10512,7 @@ folded to another value.
   its layout. In a marked kernel, a reduction over `n` that reads a range
   it does not close as its quotient by `n` splits the range
   (`pm_split_row_ranges`), so the kernel the heuristic sees has the output
-  range the schedule saw. Without optimisations, or with `ROWS=0`, no
-  stage is inlined.
+  range the schedule saw. Without optimisations no stage is inlined.
 - **Reason:** (d): on fudge's RTX 5000 Ada, Qwen4-35B-A3B's decode step
   at depth 512 runs 1,229 kernels for 1,422 and keeps the GPU busy 8.49 to
   8.64 ms for 8.70 to 8.86 (nsys, two alternated runs of each); its prefill
@@ -10532,7 +10533,7 @@ folded to another value.
   of the suites and benches hold 2,865 nodes at most, and those of the least
   Dirichlet draw 31,773.
 - **Pinned by:** rune's `Lower_reduce › rows › *` (fused programs one
-  kernel, refusals the kernels of `ROWS=0`, and the cost law) and
+  kernel, refusals the kernels made where no row fits, and the cost law) and
   `Rune.jit on a GPU › rows › *`; `Tolk.Simplify › pm_split_ranges ›
   with pm_split_row_ranges, a sum over 8 reading a range it does not close
   as its quotient by 8 *`; `Tolk.Heuristic › rows › *` (the layout's
@@ -10617,7 +10618,7 @@ folded to another value.
   reductions share loops, as those of one kernel, D137), `Fusion` (registers count as no storage, one kernel's stores as
   one) and `Rows` read; `Rangeify.stage_to_store` (a stage under an open
   range lies in registers), `fix_hazards` (over the ranges the store's ends
-  close), `add_argument` (registers are no parameter) and `check_buffers`;
+  close) and `add_argument` (registers are no parameter);
   `Heuristic.prod_at` (a product past an int); `Stage.check_frame`;
   `Spec`'s back edge; `Postrange.apply_opts` (the stage gate).
 - **Differs:**
@@ -10665,8 +10666,7 @@ folded to another value.
   its refusals (a nested loop, code, a store into storage not passed, a flag of
   two booleans, two ranges of lanes, a shared write, a row written twice, a
   whole read and a neighbour's row of written storage, a row over bytes, rows
-  that overlap,
-  `MAX_KERNEL_BUFFERS`, a back edge whose flag moves), a value several
+  that overlap, a back edge whose flag moves), a value several
   carries read in one loop, sums that read each other, `› a loop of lanes
   past 2^31 elements indexes them in 64 bits`, `› the photon step's loop of lanes renders for` HIP and Metal, and the
   frame rows (D348); the Codegen suite's `full_rewrite_to_sink › a kernel
@@ -11272,8 +11272,8 @@ folded to another value.
 - **tinygrad:** `codegen/__init__.py`, whose `DISABLE_FAST_IDIV`, 1 by default,
   holds for every renderer.
 - **tolk:** `Codegen.full_rewrite_to_sink`.
-- **Differs:** the setting holds for a compiler alone. A renderer that selects
-  instructions always rewrites the division.
+- **Differs:** a renderer that selects instructions rewrites the division, and
+  one whose source a compiler takes leaves it. There is no setting (D114).
 - **Reason:** (d): the default leaves the rewrite to the compiler, and x86-64's
   division takes tens of cycles and has no vectors.
 - **Pinned by:** the Selection suite, `an operation is what the interpreter
@@ -11550,9 +11550,8 @@ folded to another value.
   negative`, `a remainder by a power of two is low bits, at every int8` and `a
   division by a negative int8 is by its magnitude`; x86's Selection suite, `a
   quotient and a remainder by one negative constant divide once`; the Codegen
-  suite, `with DISABLE_FAST_IDIV=0, by -3 multiplies and shifts as by 3`; the
-  Selection suite, the operations named `TRUNCDIV by …`; the Codegen suite's
-  `idiv_fast` kernels.
+  suite, `in instructions, by -3 multiplies and shifts as by 3`; the Selection
+  suite, the operations named `TRUNCDIV by …`.
 
 ## D572. Where instructions are selected, a reduction of integers unrolls two vectors
 

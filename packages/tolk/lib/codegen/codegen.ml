@@ -843,12 +843,11 @@ let decomposed (ren : Renderer.t) sink =
   (* late decomps + move gates from unrenderable INVALID where. A compiler
      divides by a constant its own way, and a renderer without one would issue a
      division. *)
-  let disable_fast_idiv = setting Setting.disable_fast_idiv && not selects in
   let late =
     concat
       [
         lift early;
-        Decomp_op.late_patterns ~disable_fast_idiv supported_ops;
+        Decomp_op.late_patterns ~fast_idiv:selects supported_ops;
         lift (Transcendental.patterns supported_ops);
       ]
   in

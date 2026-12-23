@@ -63,14 +63,17 @@ val map : (Tolk.Ops.t -> Tolk.Ops.t) -> (float, 's, 'd) Nx.t -> float array
     run on the host. [f] keeps the node's shape and type. *)
 
 val work :
-  ?target:Tolk.Helpers.Target.t -> (unit -> ('v, 's, 'd) Nx.t) -> int * int
+  ?rows:bool ->
+  ?target:Tolk.Helpers.Target.t ->
+  (unit -> ('v, 's, 'd) Nx.t) ->
+  int * int
 (** [work ~target f] is the arithmetic operations, and the bytes loaded and
     stored, that the kernels of {!run}'s schedule for [f] are estimated to
     perform ({!Tolk.Hcq2.estimate_uop}), summed over its calls, each member of a
     launch one. Where [target] is given, [f] is lowered and its kernels made for
     a host of [target]'s processor, by [target]'s renderer without its toolchain
     ({!Tolk.Cstyle.without_compiler}), so that the estimates do not depend on
-    this host's processor.
+    this host's processor. [rows] is {!sources}'s.
 
     Raises [Invalid_argument] if the schedule runs calls in a loop. *)
 
@@ -82,6 +85,7 @@ val kernels :
     [f], given [cores] as {!run} is, each member of a launch one. *)
 
 val sources :
+  ?rows:bool ->
   target:Tolk.Helpers.Target.t ->
   (unit -> ('v, 's, 'd) Nx.t) ->
   (string * Tolk.Ops.t * string) list
@@ -90,8 +94,10 @@ val sources :
     ({!Tolk.Heuristic.val-cores}), lowered as for a device whose work is not this
     process's code: its name, the sink it was compiled from and the source
     [target]'s renderer writes for it, made without the target's toolchain
-    ({!Tolk.Cstyle.without_compiler}), in the order the schedule calls
-    them. *)
+    ({!Tolk.Cstyle.without_compiler}), in the order the schedule calls them. If
+    not [rows], which defaults to [true], the schedule is told that a thread
+    holds no element of a row, and so makes no row kernel
+    ({!Tolk.Heuristic.row}). *)
 
 val own_kernels :
   target:Tolk.Helpers.Target.t ->

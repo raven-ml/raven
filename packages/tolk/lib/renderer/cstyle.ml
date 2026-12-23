@@ -1186,7 +1186,6 @@ let render_uops l uops =
   let inlined u line =
     let read_once () =
       children u = 1
-      && (not (Setting.value Setting.expand_ssa))
       && String.length line <= max_inlined
       && nesting line <= max_nesting
     in

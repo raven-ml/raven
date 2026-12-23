@@ -57,6 +57,7 @@ the file or the class before it. A file or a class stands for all its tests.
 | `null/test_tensor_uop_mixin.py::TestTensorUOpPad::test_pad_circular`, `test_pad_circular_zero_after`, `test_pad_reflect`, `test_pad_reflect_negative`, `test_pad_replicate`, `test_pad_replicate_negative` | only constant padding is kept |
 | `null/test_tensor_uop_mixin.py::TestUOpEmpty::test_empty_direct_singleton_tuple_device` | a device is named, never parsed or rewritten (D6) |
 | `null/test_dtype_spec.py::TestTypeSpec::test_set_dtype_default`, `TestUnitTypeSpec::test_default_dtype_context` | the default types are constants (D114) |
+| `runtime/test_schedule.py::TestLimitBufs::test_limit_bufs_arange_condition`, `test_limit_bufs_cat`, `test_limit_bufs_sum` | no target limits the buffers of a kernel (D114) |
 | `null/test_transcendental.py::TestTranscendentalSchedule` | fusion is the scheduler's; tolk has no `TRANSCENDENTAL` (D114), and the rewrite it forces is `patterns_none_float.golden` |
 | `runtime/test_transcendental.py::TestTranscendentalVectorized::test_exp2_vectorized`, `test_log2_vectorized`, `test_sin_vectorized` | vector widths are the devectorizer's; the scalar values are `values.golden` and the accuracy properties |
 | `null/test_uops.py::TestAssembly::test_mulacc_shl` | a product and a sum round apart (D25) |

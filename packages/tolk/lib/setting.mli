@@ -182,18 +182,6 @@ val ignore_beam_cache : bool t
 (** [ignore_beam_cache] makes the beam search ignore the results it cached, from
     [IGNORE_BEAM_CACHE]. Defaults to [false]. Reaches {!Process}. *)
 
-val disable_fast_idiv : bool t
-(** [disable_fast_idiv] keeps code generation from replacing integer division by
-    a constant with a multiplication and a shift, from [DISABLE_FAST_IDIV]. For
-    a renderer that selects instructions ({!Renderer.t.isa}), which has no
-    compiler to do so, it is replaced whatever the setting. Defaults to [true].
-    Reaches {!Output}. *)
-
-val max_kernel_buffers : int t
-(** [max_kernel_buffers] is the number of buffers one kernel may access, from
-    [MAX_KERNEL_BUFFERS]. [0] uses the device's limit. Defaults to [0]. Reaches
-    {!Output}. *)
-
 val parallel : int t
 (** [parallel] is the number of domains compiling kernels and running the beam
     search, from [PARALLEL]. [0] works on the calling domain. Defaults to the
@@ -231,22 +219,6 @@ val scache : int t
 (** [scache] is where schedules are cached, from [SCACHE]: [0] nowhere, [1] in
     memory, [2] or more also in the {!Helpers.Diskcache}, where a compiled
     schedule is kept whole too. Defaults to [2]. Reaches {!Process}. *)
-
-val disallow_broadcast : bool t
-(** [disallow_broadcast] makes an elementwise operation on operands of different
-    shapes fail instead of broadcasting them, from [DISALLOW_BROADCAST].
-    Defaults to [false]. Reaches {!Process}. *)
-
-val rows : bool t
-(** [rows] lets a schedule compute a row's reductions in the kernel that reads
-    them, a row kernel ({!Heuristic.row}), from [ROWS]. Defaults to [true].
-    Reaches {!Output}. *)
-
-val expand_ssa : bool t
-(** [expand_ssa] makes C-style code generation ({!Cstyle}) give every value a
-    local variable, from [EXPAND_SSA]. Otherwise a value read once is written
-    into the expression that reads it. Defaults to [false]. Reaches {!Output}.
-*)
 
 val beam_strict_mode : bool t
 (** [beam_strict_mode] makes the beam search raise what the compilation of a

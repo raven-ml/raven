@@ -849,7 +849,6 @@ let run_on_host =
     "cumsum";
     "conv";
     "idiv";
-    "idiv_fast";
     "padto_idiv_upcast";
     "int8";
     "long";
@@ -1702,7 +1701,6 @@ let caching =
                ("NOOPT", B (noopt, true));
                ("BEAM", B (beam, 1));
                ("JITBEAM", B (jitbeam, Some 1));
-               ("DISABLE_FAST_IDIV", B (disable_fast_idiv, false));
                ("ALLOW_TF32", B (allow_tf32, true));
                ("TUPLE_ORDER", B (tuple_order, false));
                ("a setting its caller declares", B (declared, 1));
@@ -3095,7 +3093,8 @@ let gated_index slot =
 let loaded ?(slot = 0) ?(size = 3) dt i =
   Ops.index (Shape.param ~shape:[ Int size ] slot dt) [ Ops.int i ]
 
-let fast_idiv = [ Setting.B (Setting.disable_fast_idiv, false) ]
+(* CUDA's operations on a target whose instructions tolk selects. *)
+let selecting = instructing "test_codegen_toy"
 
 (* CUDA's operations without a maximum. *)
 let without_max =
@@ -3201,65 +3200,51 @@ let divisions =
           in
           lacks Cmplt uops;
           equal int 1 (count Truncdiv uops + count Truncmod uops));
-      test
-        "with DISABLE_FAST_IDIV=0, a division and a remainder by 3 multiply \
-         and shift" (fun () ->
-          Setting.context fast_idiv (fun () ->
-              let div =
-                instructions_of
-                  [ Ops.alu (loaded ~size:4 Uint32 3) Truncdiv [ Ops.int 3 ] ]
-              in
-              has Shr div;
-              lacks Truncdiv div;
-              let rem =
-                instructions_of
-                  [ Ops.alu (loaded ~size:4 Uint32 3) Truncmod [ Ops.int 3 ] ]
-              in
-              has Shr rem;
-              lacks Truncmod rem));
-      cases "with DISABLE_FAST_IDIV=0, by -3 multiplies and shifts as by 3"
+      test "in instructions, a division and a remainder by 3 multiply and shift"
+        (fun () ->
+          let by_3 o =
+            instructions_of ~ren:selecting
+              [ Ops.alu (loaded ~size:4 Uint32 3) o [ Ops.int 3 ] ]
+          in
+          let div = by_3 Truncdiv and rem = by_3 Truncmod in
+          has Shr div;
+          lacks Truncdiv div;
+          has Shr rem;
+          lacks Truncmod rem);
+      cases "in instructions, by -3 multiplies and shifts as by 3"
         ~id:(Format.asprintf "%a" Op.pp) [ Op.Truncdiv; Truncmod ] (fun o ->
-          Setting.context fast_idiv (fun () ->
-              let uops =
-                instructions_of
-                  [ Ops.alu (loaded ~size:4 Int32 3) o [ Ops.int (-3) ] ]
-              in
-              has Shr uops;
-              lacks o uops));
+          let uops =
+            instructions_of ~ren:selecting
+              [ Ops.alu (loaded ~size:4 Int32 3) o [ Ops.int (-3) ] ]
+          in
+          has Shr uops;
+          lacks o uops);
       cases "a division by zero is no shift" ~id:(Format.asprintf "%a" Op.pp)
         [ Op.Truncdiv; Truncmod ] (fun o ->
-          Setting.context fast_idiv (fun () ->
-              lacks Shr
-                (instructions_of
-                   [
-                     Ops.alu
-                       (Ops.range ~axis_type:Weak (Int 20) [ 0 ])
-                       o
-                       [ Ops.int 0 ];
-                   ])));
+          lacks Shr
+            (instructions_of ~ren:selecting
+               [
+                 Ops.alu
+                   (Ops.range ~axis_type:Weak (Int 20) [ 0 ])
+                   o
+                   [ Ops.int 0 ];
+               ]));
       test "a remainder the fast division declines stays a remainder" (fun () ->
-          Setting.context fast_idiv (fun () ->
-              has Truncmod
-                (instructions_of
-                   [
-                     Ops.alu
-                       (Ops.range ~axis_type:Weak (Int 30) [ 0 ])
-                       Truncmod
-                       [ loaded ~size:4 Int32 0 ];
-                   ]);
-              has Truncmod
-                (instructions_of
-                   [
-                     Ops.alu (loaded ~size:4 Uint64 0) Truncmod
-                       [ Ops.int ~dtype:Uint64 3 ];
-                   ])));
+          let remainder x d =
+            instructions_of ~ren:selecting [ Ops.alu x Truncmod [ d ] ]
+          in
+          has Truncmod
+            (remainder
+               (Ops.range ~axis_type:Weak (Int 30) [ 0 ])
+               (loaded ~size:4 Int32 0));
+          has Truncmod
+            (remainder (loaded ~size:4 Uint64 0) (Ops.int ~dtype:Uint64 3)));
       test "a division of 0 or 1 by 3 is 0" (fun () ->
           let x =
             Ops.variable ~dtype:Int32 "x" (`Int Bigint.zero) (`Int Bigint.one)
           in
           let lowered =
-            Setting.context fast_idiv (fun () ->
-                full_rewrite [ Ops.alu x Truncdiv [ Ops.int 3 ] ])
+            full_rewrite ~ren:selecting [ Ops.alu x Truncdiv [ Ops.int 3 ] ]
           in
           List.iter
             (fun v ->
@@ -3270,24 +3255,20 @@ let divisions =
             [ 0; 1 ]);
       test "a division by 7 times 64 shifts out the 64 first, in 32 bits"
         (fun () ->
-          Setting.context fast_idiv (fun () ->
-              let r = Ops.range ~axis_type:Weak (Int (1 lsl 20)) [ 0 ] in
-              let uops =
-                instructions_of
-                  [ Ops.div ~rounding:`Floor r (Ops.int (7 * 64)) ]
-              in
-              equal (list Uops.uop) [] (List.filter wide uops);
-              lacks Truncdiv uops));
-      test "DISABLE_FAST_IDIV=1 keeps a division by 3" (fun () ->
-          Setting.context
-            [ B (Setting.disable_fast_idiv, true) ]
-            (fun () ->
-              let uops =
-                instructions_of
-                  [ Ops.alu (loaded ~size:4 Uint32 3) Truncdiv [ Ops.int 3 ] ]
-              in
-              lacks Shr uops;
-              has Truncdiv uops));
+          let r = Ops.range ~axis_type:Weak (Int (1 lsl 20)) [ 0 ] in
+          let uops =
+            instructions_of ~ren:selecting
+              [ Ops.div ~rounding:`Floor r (Ops.int (7 * 64)) ]
+          in
+          equal (list Uops.uop) [] (List.filter wide uops);
+          lacks Truncdiv uops);
+      test "a target with a compiler keeps a division by 3" (fun () ->
+          let uops =
+            instructions_of
+              [ Ops.alu (loaded ~size:4 Uint32 3) Truncdiv [ Ops.int 3 ] ]
+          in
+          lacks Shr uops;
+          has Truncdiv uops);
     ]
 
 (* Range shrinking *)

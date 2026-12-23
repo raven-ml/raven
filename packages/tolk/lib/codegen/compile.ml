@@ -113,7 +113,6 @@ type filled = {
   members : t list;
   count : int;
   args : unit Tbl.t;
-  buffers : int;
   kernels : (t * int) list;
   memory : int;
 }
@@ -122,17 +121,8 @@ type filled = {
    [ren] holds, the body of a kernel [b] declaring [memory b] bytes of shared
    memory. *)
 let fitted ~memory (ren : Renderer.t) ms =
-  let limit = Setting.value Setting.max_kernel_buffers in
-  let is_buffer a = addrspace a <> Some Dtype.Alu in
   let start () =
-    {
-      members = [];
-      count = 0;
-      args = Tbl.create 16;
-      buffers = 0;
-      kernels = [];
-      memory = 0;
-    }
+    { members = []; count = 0; args = Tbl.create 16; kernels = []; memory = 0 }
   in
   (* [f] with [m], if it is its first member or fits. *)
   let with_member f m =
@@ -142,12 +132,10 @@ let fitted ~memory (ren : Renderer.t) ms =
     in
     let b = member_kernel m and n = List.length passed in
     let is_known = List.exists (fun (b', n') -> b' == b && n' = n) f.kernels in
-    let buffers = f.buffers + List.length (List.filter is_buffer fresh)
-    and memory = if is_known then f.memory else f.memory + memory b in
+    let memory = if is_known then f.memory else f.memory + memory b in
     let fits =
       f.count < ren.launch_members
       && Tbl.length f.args + List.length fresh <= ren.launch_args
-      && (limit = 0 || buffers <= limit)
       && memory <= ren.shared_max
     in
     if f.count > 0 && not fits then None
@@ -155,7 +143,7 @@ let fitted ~memory (ren : Renderer.t) ms =
       List.iter (fun a -> Tbl.replace f.args a ()) fresh;
       let kernels = if is_known then f.kernels else (b, n) :: f.kernels in
       let members = m :: f.members and count = f.count + 1 in
-      Some { f with members; count; buffers; kernels; memory }
+      Some { f with members; count; kernels; memory }
     end
   in
   let add (full, f) m =

@@ -5,8 +5,7 @@ what each renderer declares for its target.
 A kernel is linearized as `to_program` linearizes it, and the input golden
 `kernels` holds one `Ops.LINEAR` per case, whose arg is the case's name and
 whose sources are its nodes in order. The table `cases` gives each case's
-position among them, the target and the renderer, and the settings it is
-rendered under; the source of case `c` is the text golden `c`.
+position among them, the target and the renderer; the source of case `c` is the text golden `c`.
 
 tolk writes each operation on a narrow signed scalar as a cast of itself to
 its type, so the source of a kernel with such an operation is tinygrad's
@@ -37,7 +36,6 @@ its native operations.
 
 from collections import Counter
 from dataclasses import replace
-import os
 
 import tinygrad.runtime.support.compiler_amd as compiler_amd
 
@@ -545,29 +543,12 @@ def cases_of(name):
         [("constants", raw_for(constants))] + tensor_cores(ren)
 
 
-# Settings read once per process: a case rendered under one is a case of its
-# own, and the golden that renders it sets the variable first.
-SETTINGS = [
-    ("clang", "add", "EXPAND_SSA=1"),
-    ("clang", "matmul_upcasted", "EXPAND_SSA=1"),
-    ("cuda", "matmul_locals", "EXPAND_SSA=1"),
-]
-
-
-def setting_suffix(setting):
-    return {"EXPAND_SSA=1": "expand_ssa"}[setting]
-
-
 def all_cases():
-    """Every case: its golden name, its target name, the kernel's maker and
-    its setting."""
+    """Every case: its golden name, its target name and the kernel's maker."""
     out = []
     for name in TARGETS:
         for case, make in cases_of(name):
-            out.append((f"{name}_{case}", name, make, ""))
-    makers = {c: m for c, _, m, _ in out}
-    for name, case, setting in SETTINGS:
-        out.append((f"{name}_{case}_{setting_suffix(setting)}", name, makers[f"{name}_{case}"], setting))
+            out.append((f"{name}_{case}", name, make))
     return out
 
 
@@ -599,19 +580,19 @@ def narrowing(ren, uops):
     return out
 
 
-def kernel_of(name, make, setting):
+def kernel_of(name, make):
     """The kernel of a case, and the kernel whose tinygrad source is its source
-   , the same unless the case renders by default."""
+    , the same unless an operation of it is narrowed."""
     ren = renderer(name)
     uops = list(make(ren))
-    return uops, (narrowing(ren, uops) if not setting else None) or uops
+    return uops, narrowing(ren, uops) or uops
 
 
 @graph
 def kernels():
     linears = []
-    for case, name, make, setting in CASES:
-        uops, written = kernel_of(name, make, setting)
+    for case, name, make in CASES:
+        uops, written = kernel_of(name, make)
         linears.append(UOp(Ops.LINEAR, src=tuple(uops), arg=case))
         if written is not uops: linears.append(UOp(Ops.LINEAR, src=tuple(written), arg=case + "_narrowed"))
     return UOp.sink(*linears)
@@ -620,12 +601,12 @@ def kernels():
 @table
 def cases():
     rows, i = [], 0
-    for case, name, make, setting in CASES:
-        uops, written = kernel_of(name, make, setting)
+    for case, name, make in CASES:
+        uops, written = kernel_of(name, make)
         narrowed = "-" if written is uops else str(i + 1)
-        rows.append((case, str(i), *cells(TARGETS[name]), setting or "-", narrowed))
+        rows.append((case, str(i), *cells(TARGETS[name]), narrowed))
         i += 1 if written is uops else 2
-    return ["case", "kernel", *TARGET_COLUMNS, "setting", "narrowed"], rows
+    return ["case", "kernel", *TARGET_COLUMNS, "narrowed"], rows
 
 
 # Tolk writes a division, Ops.FDIV, on every target, as tinygrad's
@@ -654,18 +635,15 @@ def naming_vectors(ren):
     return ren
 
 
-def source(case, name, make, setting):
+def source(case, name, make):
     def body():
-        if setting:
-            key, value = setting.split("=")
-            os.environ[key] = value
-        return naming_vectors(writing_division(renderer(name))).render(kernel_of(name, make, setting)[1])
+        return naming_vectors(writing_division(renderer(name))).render(kernel_of(name, make)[1])
     body.__name__ = case
     return body
 
 
-for case, name, make, setting in CASES:
-    text(source(case, name, make, setting))
+for case, name, make in CASES:
+    text(source(case, name, make))
 
 
 # The rewrites each target needs last: every input is rewritten for every

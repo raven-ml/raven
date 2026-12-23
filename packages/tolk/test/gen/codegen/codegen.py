@@ -754,7 +754,6 @@ OPTS = {
 # Cases that compile a kernel under settings: a kernel and the settings.
 SETTINGS = {
     "matmul_noopt_setting": ("matmul", "NOOPT=1"),
-    "idiv_fast": ("idiv", "DISABLE_FAST_IDIV=0"),
     "long_emulated": ("long", "EMULATED_DTYPES=long"),
     "matmul_half_no_tc": ("matmul_half", "TC=0"),
     "triu_noopt": ("triu", "NOOPT=1"),

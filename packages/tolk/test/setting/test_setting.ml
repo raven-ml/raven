@@ -44,16 +44,12 @@ let defaults =
     D (Setting.cachelevel, int, 2);
     D (Setting.cachesize, int, 5368709120);
     D (Setting.ignore_beam_cache, bool, false);
-    D (Setting.disable_fast_idiv, bool, true);
-    D (Setting.max_kernel_buffers, int, 0);
     D (Setting.spec, int, 1);
     D (Setting.check_oob, bool, false);
     D (Setting.tuple_order, bool, true);
     D (Setting.ccache, bool, true);
     D (Setting.allow_tf32, bool, false);
     D (Setting.scache, int, 2);
-    D (Setting.disallow_broadcast, bool, false);
-    D (Setting.expand_ssa, bool, false);
     D (Setting.beam_strict_mode, bool, false);
     D (Setting.beam_log_surpass_max, bool, false);
     D (Setting.beam_debug, int, 0);
@@ -714,14 +710,10 @@ let outputs =
     [
       B (allow_tf32, true);
       B (beam, 1);
-      B (disable_fast_idiv, false);
-      B (expand_ssa, true);
       B (gpu_renderers, [ "NVIDIA" ]);
       B (jitbeam, Some 0);
       B (machine_code, true);
-      B (max_kernel_buffers, 8);
       B (noopt, true);
-      B (rows, false);
       B (tuple_order, false);
     ]
 
@@ -748,8 +740,6 @@ let variables =
       ("CACHELEVEL", key cachelevel);
       ("CACHESIZE", key cachesize);
       ("IGNORE_BEAM_CACHE", key ignore_beam_cache);
-      ("DISABLE_FAST_IDIV", key disable_fast_idiv);
-      ("MAX_KERNEL_BUFFERS", key max_kernel_buffers);
       ("PARALLEL", key parallel);
       ("SPEC", key spec);
       ("CHECK_OOB", key check_oob);
@@ -757,9 +747,6 @@ let variables =
       ("CCACHE", key ccache);
       ("ALLOW_TF32", key allow_tf32);
       ("SCACHE", key scache);
-      ("DISALLOW_BROADCAST", key disallow_broadcast);
-      ("ROWS", key rows);
-      ("EXPAND_SSA", key expand_ssa);
       ("BEAM_STRICT_MODE", key beam_strict_mode);
       ("BEAM_LOG_SURPASS_MAX", key beam_log_surpass_max);
       ("BEAM_DEBUG", key beam_debug);

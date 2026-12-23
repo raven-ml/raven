@@ -810,35 +810,6 @@ let stays_stored ~cores (reads : reads) st x =
     || read_by_outputs || reread
     || ((not view) && on_copies reads.sums c.shares exceeds)
 
-(* [x] with its sources that compute stored before it where it reads as many
-   storages as a kernel takes ({!Setting.max_kernel_buffers}). [storages] holds
-   those each node asked for reads: a stage that stays stored is one. Nothing a
-   back edge repeats can be stored before it: {!Rangeify} refuses a kernel of
-   one that takes too many. *)
-let limit_storages fresh storages x =
-  let limit = Setting.value Setting.max_kernel_buffers in
-  let computes u = is_elementwise u || op u = Op.Stack in
-  let rec read u =
-    match Tbl.find_opt storages u with
-    | Some bufs -> bufs
-    | None ->
-        let loaded = is_loaded u || is_variable u in
-        let bufs = if loaded then [ u ] else read_by (src_without_body u) in
-        Tbl.replace storages u bufs;
-        bufs
-  and read_by us = dedup_nodes (List.concat_map read us) in
-  if
-    limit = 0
-    || not (computes x && (not (in_backedge x)) && List.length (read x) >= limit)
-  then x
-  else
-    let source s =
-      if computes s && not (is_virtual s) then
-        stage_apart ?device:(device x) fresh s
-      else s
-    in
-    replace x ~src:(List.map source (src x))
-
 (* Leaves the nodes of its context whole. *)
 let pm_not_simple =
   Pattern_matcher.v (fun () ->
@@ -865,10 +836,9 @@ let simplify simple x =
 
 (* [tsink] with the stages of several elements that cost less computed where
    they are read computed there. *)
-let fuse_elements ~cores fresh tsink =
+let fuse_elements ~cores tsink =
   let reads = reads tsink in
-  let inlined = Tbl.create 16 and storages = Tbl.create 16 in
-  let simple = Tbl.create 64 in
+  let inlined = Tbl.create 16 and simple = Tbl.create 64 in
   let rebuilt u x =
     match op u with
     | Op.Range -> Option.value (Tbl.find_opt reads.loops u) ~default:x
@@ -877,7 +847,7 @@ let fuse_elements ~cores fresh tsink =
         x
     | Op.Index when Tbl.mem inlined (nth u 0) ->
         inline (nth x 0) (List.tl (src x))
-    | _ -> limit_storages fresh storages x
+    | _ -> x
   in
   rebuild
     (fun u x ->
@@ -983,5 +953,5 @@ let store_shared tsink =
     rebuild decided tsink
   end
 
-let fuse ~cores fresh tsink =
-  store_broadcast tsink |> fuse_elements ~cores fresh |> store_shared
+let fuse ~cores tsink =
+  store_broadcast tsink |> fuse_elements ~cores |> store_shared

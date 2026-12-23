@@ -70,11 +70,9 @@ val simplifying_patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
     A set equal to an earlier call's gives that call's matcher. *)
 
 val late_patterns :
-  disable_fast_idiv:bool ->
-  Op.Set.t ->
-  (Renderer.t, Ops.t) Ops.Pattern_matcher.t
-(** [late_patterns ~disable_fast_idiv ops] rewrites, for a target with the
-    operations [ops] and rendered by the context:
+  fast_idiv:bool -> Op.Set.t -> (Renderer.t, Ops.t) Ops.Pattern_matcher.t
+(** [late_patterns ~fast_idiv ops] rewrites, for a target with the operations
+    [ops] and rendered by the context:
     - a bitcast between a {!Dtype.Bool} and an {!Dtype.Int8} or {!Dtype.Uint8}
       to a conversion, since a boolean is whether its byte is not zero;
     - a minimum of a minimum against one value [c], or a maximum of a maximum,
@@ -95,16 +93,16 @@ val late_patterns :
       below the width, as on int32 [x * 2^32] is [x * 0];
     - if [ops] has {!Op.Shr}, a truncating division of an integer by a power of
       two, read in the integer's type, to a right shift, rounding negative
-      dividends up first; and, unless [disable_fast_idiv], a truncating division
-      or remainder by any other constant with {!fast_idiv} where it applies;
-    - unless [disable_fast_idiv], a truncating remainder of an integer [x] by
-      such a power [c] to the low bits [x land (c - 1)] if [ops] has {!Op.And},
-      and where [x] can be negative to [((x + b) land (c - 1)) - b], [b] being
-      what a division adds: [c - 1] for a negative [x], else [0]. Where no [x]
-      reaches [c], it is [x];
-    - unless [disable_fast_idiv], for a signed [x] and a constant [-c] other
-      than its type's least value, a truncating [x rem -c] to [x rem c] and
-      [x / -c] to [-(x / c)];
+      dividends up first; and, if [fast_idiv], a truncating division or
+      remainder by any other constant with {!fast_idiv} where it applies;
+    - if [fast_idiv], a truncating remainder of an integer [x] by such a power
+      [c] to the low bits [x land (c - 1)] if [ops] has {!Op.And}, and where [x]
+      can be negative to [((x + b) land (c - 1)) - b], [b] being what a division
+      adds: [c - 1] for a negative [x], else [0]. Where no [x] reaches [c], it
+      is [x];
+    - if [fast_idiv], for a signed [x] and a constant [-c] other than its type's
+      least value, a truncating [x rem -c] to [x rem c] and [x / -c] to
+      [-(x / c)];
     - multiplications by [-1] to {!Op.Neg}, and additions of a negation to
       {!Op.Sub}, if [ops] has them;
     - if [ops] has {!Op.Cmplt}, negated comparisons of integers with constants

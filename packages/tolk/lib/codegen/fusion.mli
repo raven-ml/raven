@@ -21,11 +21,10 @@
     spelled operations and a transcendental operation an exponential's, those of
     {!Transcendental.xexp2} at float32, the least such a function computes. *)
 
-val fuse :
-  cores:(Ops.device * Heuristic.cores) list -> Indexing.fresh -> Ops.t -> Ops.t
-(** [fuse ~cores fresh graph] is [graph] with each removable stage stored, or
-    computed at each of its reads where that is no dearer than memory. [cores]
-    tell each device's kernels, as {!Rangeify.get_kernel_graph} takes them.
+val fuse : cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
+(** [fuse ~cores graph] is [graph] with each removable stage stored, or computed
+    at each of its reads where that is no dearer than memory. [cores] tell each
+    device's kernels, as {!Rangeify.get_kernel_graph} takes them.
 
     A stage whose only read computes each element at most once is computed
     there. Any other of several elements is stored if a rule below holds, the
@@ -53,11 +52,7 @@ val fuse :
     and its value reduces storage, if several kernels read it and its value runs
     a reduction, or if the nodes its kernels compute again, and those they
     compute again for the values that read it, exceed 360. So a program's
-    kernels grow at most linearly in it.
-
-    With {!Setting.max_kernel_buffers} at [n > 0], an elementwise operation that
-    would read [n] storages or more stores its computed sources first, over
-    ranges taken from [fresh]. *)
+    kernels grow at most linearly in it. *)
 
 val weight : Ops.t list -> int
 (** [weight nodes] is the work of [nodes], each counted as above, positions

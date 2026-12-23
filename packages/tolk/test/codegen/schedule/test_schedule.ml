@@ -2167,7 +2167,7 @@ let cache =
         "a body scheduled under one setting is scheduled again under another"
         Setting.
           [
-            ("MAX_KERNEL_BUFFERS", B (max_kernel_buffers, 8));
+            ("NOOPT", B (noopt, true));
             ("a setting its caller declares", B (declared, 1));
           ]
         (fun (_, setting) -> separates setting ());

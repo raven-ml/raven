@@ -458,7 +458,13 @@ let estimates renderer call =
       | _ -> Renderer.Estimates.zero)
   | _ -> Hcq2.estimate_uop call
 
-let work (type v s d) ?target (f : unit -> (v, s, d) Nx.t) =
+(* What [renderer] tells a schedule, a thread holding no element of a row unless
+   [rows], so that no row fits one ({!Heuristic.row}). *)
+let cores ~rows renderer =
+  let cores = Heuristic.cores renderer in
+  if rows then cores else { cores with thread_registers = Some 0 }
+
+let work (type v s d) ?(rows = true) ?target (f : unit -> (v, s, d) Nx.t) =
   let place =
     match target with
     | None -> on_host
@@ -467,7 +473,7 @@ let work (type v s d) ?target (f : unit -> (v, s, d) Nx.t) =
   in
   let renderer = Lazy.force place.renderer in
   let _, o = lowered ~direct:true ~place (one f) in
-  let cores = [ (cpu, Heuristic.cores renderer) ] in
+  let cores = [ (cpu, cores ~rows renderer) ] in
   let linear, vars = schedule ~cores (stored o) in
   if not (List.for_all (fun c -> Op.equal (Ops.op c) Op.Call) (Ops.src linear))
   then invalid_arg "Lowered.work: a schedule with loops";
@@ -486,8 +492,8 @@ let kernels (type v s d) ?cores (f : unit -> (v, s, d) Nx.t) =
 (* The sink of each kernel of the schedule of the stores [sink] makes on
    [device], whose tensor cores are [renderer]'s, in the order the schedule
    calls them. *)
-let scheduled ~device renderer sink =
-  let linear, _ = schedule ~cores:[ (device, Heuristic.cores renderer) ] sink in
+let scheduled ?(rows = true) ~device renderer sink =
+  let linear, _ = schedule ~cores:[ (device, cores ~rows renderer) ] sink in
   let kernel c =
     let ast = Ops.body c in
     match (Ops.op ast, Ops.arg ast) with
@@ -498,13 +504,13 @@ let scheduled ~device renderer sink =
 
 (* Each kernel of {!scheduled}, rendered by [renderer]: its name, sink and
    source. *)
-let rendered ~device renderer sink =
+let rendered ?rows ~device renderer sink =
   let render ast =
     let p = Codegen.linearize ast renderer in
     let name = match Ops.arg (Ops.nth p 0) with Kernel k -> k.name | _ -> "" in
     (name, ast, renderer.render (Ops.src (Ops.nth p 1)))
   in
-  List.map render (scheduled ~device renderer sink)
+  List.map render (scheduled ?rows ~device renderer sink)
 
 (* The name and sink of each kernel of its own that the graph [u] calls
    ({!Shape.custom_kernel}), in {!Ops.toposort}'s order of the calls. *)
@@ -526,11 +532,11 @@ let off_host (target : Helpers.Target.t) =
   let device = target.device in
   (renderer, { device; renderer = Lazy.from_val renderer; host = false })
 
-let sources (type v s d) ~(target : Helpers.Target.t)
+let sources (type v s d) ?rows ~(target : Helpers.Target.t)
     (f : unit -> (v, s, d) Nx.t) =
   let renderer, place = off_host target in
   let _, o = lowered ~direct:true ~place (one f) in
-  rendered ~device:place.device renderer (stored ~device:place.device o)
+  rendered ?rows ~device:place.device renderer (stored ~device:place.device o)
 
 let own_kernels (type v s d) ~(target : Helpers.Target.t)
     (f : unit -> (v, s, d) Nx.t) =

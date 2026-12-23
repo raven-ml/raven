@@ -629,9 +629,9 @@ let simplifying =
 
 (* Late patterns *)
 
-let late_with ?(disable_fast_idiv = true) ?(renderer = everything) set s =
+let late_with ?(fast_idiv = false) ?(renderer = everything) set s =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:renderer s
-    (After_sources (Decomp_op.late_patterns ~disable_fast_idiv set))
+    (After_sources (Decomp_op.late_patterns ~fast_idiv set))
 
 let fparam ?slot () = param ?slot Float32
 
@@ -828,11 +828,10 @@ let late_graphs =
     late_families
   @ [
       rewrites "late_cdiv_shr_fast_idiv"
-        ~rewrite:(late_with ~disable_fast_idiv:false (ops [ Shr ]))
+        ~rewrite:(late_with ~fast_idiv:true (ops [ Shr ]))
         (cdivs ());
       rewrites "late_cdiv_shr_fast_idiv_narrow"
-        ~rewrite:
-          (late_with ~disable_fast_idiv:false ~renderer:nothing (ops [ Shr ]))
+        ~rewrite:(late_with ~fast_idiv:true ~renderer:nothing (ops [ Shr ]))
         (cdivs ());
     ]
 
@@ -884,9 +883,7 @@ let truncations_keep_values =
           [ Ops.const (`Int d) ]
       in
       let renderer = if narrow then nothing else everything in
-      let r =
-        late_with ~disable_fast_idiv:false ~renderer (ops [ Shr; And ]) e
-      in
+      let r = late_with ~fast_idiv:true ~renderer (ops [ Shr; And ]) e in
       cover "a shift alone" (has Shr r && not (has Mul r));
       cover "low bits" (has And r && not (has Where r));
       cover "low bits of a dividend that can be negative"
@@ -903,9 +900,7 @@ let truncations_keep_values =
    dividends below the power is the dividend. *)
 let remainders_of_every_int8 =
   test "a remainder by a power of two is low bits, at every int8" (fun () ->
-      let lower =
-        late_with ~disable_fast_idiv:false (ops [ Shr; And; Neg; Sub ])
-      in
+      let lower = late_with ~fast_idiv:true (ops [ Shr; And; Neg; Sub ]) in
       let law least most d =
         let x = v ~dtype:Int8 "x" least most in
         let r = lower (Ops.alu x Truncmod [ Ops.int d ]) in
@@ -931,7 +926,7 @@ let remainders_of_every_int8 =
    The least int8 has no magnitude in its type, and divides as it is. *)
 let divisions_by_negatives =
   test "a division by a negative int8 is by its magnitude" (fun () ->
-      let lower = late_with ~disable_fast_idiv:false (ops [ Shr; And; Neg ]) in
+      let lower = late_with ~fast_idiv:true (ops [ Shr; And; Neg ]) in
       let x = v ~dtype:Int8 "x" (-128) 127 in
       let by o d = Ops.alu x o [ Ops.int d ] in
       for d = 1 to 127 do
@@ -945,7 +940,7 @@ let divisions_by_negatives =
 
 let least_by_minus_one =
   test "the least int8 divided by -1 wraps to itself" (fun () ->
-      let lower = late_with ~disable_fast_idiv:false (ops [ Shr; And; Neg ]) in
+      let lower = late_with ~fast_idiv:true (ops [ Shr; And; Neg ]) in
       let x = v ~dtype:Int8 "x" (-128) 127 in
       let q = lower (Ops.alu x Truncdiv [ Ops.int (-1) ]) in
       equal Dtypes.const
@@ -1251,7 +1246,7 @@ let narrow_nests_keep_values =
 let lowered_divisions =
   let divisors = [ 2; 3; 4; 6; 7; 8; 19; 65537; 2147483647 ] in
   let lower e =
-    late_with ~disable_fast_idiv:false
+    late_with ~fast_idiv:true
       (ops [ Shr; And ])
       (simplify_with (ops [ Shr; And ]) e)
   in
@@ -1391,7 +1386,7 @@ let divisors_past_width =
     (fun () ->
       let shr_and = ops [ Shr; And ] in
       let lower e =
-        late_with ~disable_fast_idiv:false shr_and (simplify_with shr_and e)
+        late_with ~fast_idiv:true shr_and (simplify_with shr_and e)
       in
       let power k = Bigint.shift_left Bigint.one k in
       List.iter
@@ -1489,8 +1484,8 @@ let bytes_through_booleans =
 
 let late =
   let x = v "x" 0 100 in
-  let divided disable_fast_idiv =
-    late_with ~disable_fast_idiv (ops [ Shr ])
+  let divided fast_idiv =
+    late_with ~fast_idiv (ops [ Shr ])
       (Ops.alu (v "x" 0 100) Truncdiv [ Ops.const (i 7) ])
   in
   group "late_patterns"
@@ -1524,7 +1519,7 @@ let late =
         ]
         (fun (_, d) ->
           keeps
-            (late_with ~disable_fast_idiv:false (ops [ Shr ]))
+            (late_with ~fast_idiv:true (ops [ Shr ]))
             (Ops.alu x Truncdiv [ d ]));
       test "the one-integer-between rule declines Invalid" (fun () ->
           keeps
@@ -1532,14 +1527,12 @@ let late =
             Ops.O.(Ops.alu Ops.invalid Cmplt [ x ] land (x < int 5)));
       test "equal arguments give the matcher made for them" (fun () ->
           equal (same ())
-            (Decomp_op.late_patterns ~disable_fast_idiv:false
-               (ops [ Shr; Cmplt ]))
-            (Decomp_op.late_patterns ~disable_fast_idiv:false
-               (ops [ Cmplt; Shr ])));
+            (Decomp_op.late_patterns ~fast_idiv:true (ops [ Shr; Cmplt ]))
+            (Decomp_op.late_patterns ~fast_idiv:true (ops [ Cmplt; Shr ])));
       test "the flag gets its own rules after the other's" (fun () ->
-          let fast = divided false and kept = divided true in
-          equal Uops.uop fast (divided false);
-          equal Uops.uop kept (divided true);
+          let kept = divided false and fast = divided true in
+          equal Uops.uop kept (divided false);
+          equal Uops.uop fast (divided true);
           not_equal Uops.uop fast kept);
     ]
 

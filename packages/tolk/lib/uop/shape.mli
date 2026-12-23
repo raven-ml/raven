@@ -28,15 +28,14 @@ val shape_opt : Ops.t -> Ops.sint list option
     effects, program structure and {!Op.Noop}. Movements check their argument
     against their source's shape, and accept a reshape whose element counts are
     symbolic unless simplification shows them different; broadcastable
-    operations broadcast their sources' shapes ({!Ops.broadcast_shape}), or,
-    under {!Setting.disallow_broadcast}, require them equal. {!Op.Stack}
-    prepends its number of sources to theirs; {!Op.Index} has its indices'
-    shape, then its first source's axes past the indices; {!Op.Bitcast} scales
-    its last axis by the ratio of the item sizes; {!Op.Reduce} drops its first
-    [num_axes] axes; {!Op.Stage} puts its ranges' sizes in front; {!Op.Call} has
-    its body's shape; {!Op.Native} has its first source's, or is a scalar
-    without sources; {!Op.Binary} is a vector of its bytes; {!Op.Wmma} has the
-    broadcast of its sources' shapes without their last axes, then its
+    operations broadcast their sources' shapes ({!Ops.broadcast_shape}).
+    {!Op.Stack} prepends its number of sources to theirs; {!Op.Index} has its
+    indices' shape, then its first source's axes past the indices; {!Op.Bitcast}
+    scales its last axis by the ratio of the item sizes; {!Op.Reduce} drops its
+    first [num_axes] axes; {!Op.Stage} puts its ranges' sizes in front;
+    {!Op.Call} has its body's shape; {!Op.Native} has its first source's, or is
+    a scalar without sources; {!Op.Binary} is a vector of its bytes; {!Op.Wmma}
+    has the broadcast of its sources' shapes without their last axes, then its
     accumulator's last axis; {!Op.Load}, {!Op.Store}, {!Op.End}, {!Op.After},
     {!Op.Copy}, {!Op.Detach} and {!Op.Contiguous_backward} keep their first
     source's. Its stack use does not grow with the graph's depth.

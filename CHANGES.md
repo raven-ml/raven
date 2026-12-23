@@ -254,11 +254,12 @@ covers files.
 - With `GPU_RENDERERS=NVIDIA`, a kernel compiles where it adds a constant to an
   index of its shared memory or its frame, and the constant's bytes need more
   than 32 bits. It was refused.
-- `tolk` ignores 21 environment variables that only its tests set, and compiles
+- `tolk` ignores 26 environment variables that only its tests set, and compiles
   as their defaults did: `TC`, `TC_SELECT`, `TC_OPT`, `TC_MIN_GLOBALS`, `MV`,
   `STAGE`, `TRANSCENDENTAL`, `SPLIT_REDUCEOP`, `REDUCEOP_SPLIT_THRESHOLD`,
-  `REDUCEOP_SPLIT_SIZE`, `NO_MEMORY_PLANNER`, `DMC`, `EMULATED_DTYPES`,
-  `DEFAULT_FLOAT`, `DEFAULT_INT`, `BEAM_PADTO`, `BEAM_UOPS_MAX`,
+  `REDUCEOP_SPLIT_SIZE`, `NO_MEMORY_PLANNER`, `MAX_KERNEL_BUFFERS`, `DMC`,
+  `EMULATED_DTYPES`, `DEFAULT_FLOAT`, `DEFAULT_INT`, `DISABLE_FAST_IDIV`,
+  `DISALLOW_BROADCAST`, `EXPAND_SSA`, `ROWS`, `BEAM_PADTO`, `BEAM_UOPS_MAX`,
   `BEAM_UPCAST_MAX`, `BEAM_LOCAL_MAX`, `BEAM_MIN_PROGRESS` and `BEAM_ESTIMATE`.
   A beam search bounds a workgroup's threads by what the target holds, 512 on
   Apple2 and Apple3 GPUs, where it took 1024 for all. `Search.beam_search`
