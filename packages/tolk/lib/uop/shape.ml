@@ -3584,10 +3584,31 @@ let launch calls =
     in
     if unnamed = [] then b else substitute ~calls:Skip ~pass:Once b unnamed
   in
+  let scalar_param i a =
+    if op a = Op.Param then param_like a i
+    else
+      param
+        ~vmin_vmax:(vmin a, vmax a)
+        ~addrspace:Dtype.Alu i
+        (Dtype.strong (dtype a))
+  in
+  let params = Tbl.create 16 and start_wanted = Tbl.create 16 in
+  let first = List.length storage in
+  List.iteri
+    (fun i a -> Tbl.replace params a (scalar_param (first + i) a))
+    scalars;
   (* A launch's storage parameter starts where its members take it to: an
      argument may be a view moving with a trip, whose known start is weaker than
-     the start a member's body was compiled for. *)
-  let start_wanted = Tbl.create 16 in
+     the start a member's body was compiled for. A scalar parameter keeps those
+     of its bounds that lie in the bounds each member was compiled for. *)
+  let narrow a (lo, hi) =
+    let p = Tbl.find params a in
+    let lo = Value.max (vmin p) lo and hi = Value.min (vmax p) hi in
+    if Value.(vmin p <= vmax p && hi < lo) then
+      invalid_arg "no value of a launch's scalar suits its members";
+    let arg = Param { (param_arg_of p) with vmin_vmax = Some (lo, hi) } in
+    Tbl.replace params a (replace p ~arg)
+  in
   List.iter
     (fun c ->
       let passed = Array.of_list (src_without_body c) in
@@ -3602,35 +3623,29 @@ let launch calls =
               match Tbl.find_opt start_wanted a with
               | Some (align, _) when align >= p.align -> ()
               | _ -> Tbl.replace start_wanted a (p.align, p.phase))
+          | Param { addrspace = Dtype.Alu; slot; vmin_vmax = Some stated; _ }
+            when op u = Op.Param && slot >= 0 && slot < Array.length passed ->
+              narrow passed.(slot) stated
           | _ -> ())
         (toposort ~calls:Skip (nth c 0)))
     calls;
-  let params = Tbl.create 16 in
   List.iteri
     (fun i a ->
       (* A kernel's parameters name no device: its call's arguments do. *)
+      let p = param_like a i in
       let p =
-        if scalar a then
-          if op a = Op.Param then param_like a i
-          else
-            param
-              ~vmin_vmax:(vmin a, vmax a)
-              ~addrspace:Dtype.Alu i
-              (Dtype.strong (dtype a))
-        else
-          let p = param_like a i in
-          match arg p with
-          | Param q ->
-              let align, phase =
-                Option.value
-                  (Tbl.find_opt start_wanted a)
-                  ~default:(q.align, q.phase)
-              in
-              replace p ~arg:(Param { q with device = None; align; phase })
-          | _ -> p
+        match arg p with
+        | Param q ->
+            let align, phase =
+              Option.value
+                (Tbl.find_opt start_wanted a)
+                ~default:(q.align, q.phase)
+            in
+            replace p ~arg:(Param { q with device = None; align; phase })
+        | _ -> p
       in
       Tbl.replace params a p)
-    args;
+    storage;
   let member c =
     call ~precompile:true (nameless c)
       (List.map (Tbl.find params) (src_without_body c))

@@ -2861,25 +2861,29 @@ let refuses_a_wide_unsigned () =
     (Exn.invalid_arg ~sub:"past an int")
     (fun () -> stored ~name:"small" ~v:(-2) divided)
 
-(* A host kernel, compiled with its loop whole, which the host splits: it
-   stores its scalar [n] of type [dt], slot 1, as an [Int32] into the first
-   [n] of four 32-bit elements of slot 0. *)
-let prefix_of dt =
+(* A scalar parameter of type [dt], slot 1, from [lo] to [hi]. *)
+let held_param ?(dt = Dtype.Int32) lo hi =
+  let vmin_vmax = (Dtype.Value.of_int lo, Dtype.Value.of_int hi) in
+  Shape.param ~vmin_vmax ~addrspace:Alu 1 dt
+
+(* A kernel of [on] (default the host), compiled with its loop whole, a [Weak]
+   one by default, which a host may split: it stores [value], by default its
+   scalar [n] of type [dt], from [least] (default [0]) to 4, slot 1, as an
+   [Int32] into the first [n] of four 32-bit elements of slot 0. *)
+let prefix_of ?(on = host) ?(least = 0) ?(axis_type = Ops.Axis_type.Weak) ?value
+    dt =
   let y = Shape.placeholder ~slot:0 [ 4 ] Int32 in
-  let n =
-    Shape.param
-      ~vmin_vmax:(Dtype.Value.of_int 0, Dtype.Value.of_int 4)
-      ~addrspace:Alu 1 dt
-  in
-  let i = Ops.range ~axis_type:Weak (Sym n) [ 0 ] in
+  let n = held_param ~dt least 4 in
+  let value = Option.value value ~default:n in
+  let i = Ops.range ~axis_type (Sym n) [ 0 ] in
   let kernel =
     Ops.sink
       ~kernel:(Ops.kernel_info ~name:"prefix" ())
-      [ Ops.end_ (Ops.store (Ops.index y [ i ]) (Ops.cast n Int32)) [ i ] ]
+      [ Ops.end_ (Ops.store (Ops.index y [ i ]) (Ops.cast value Int32)) [ i ] ]
   in
   Setting.context
     [ B (Setting.noopt, true) ]
-    (fun () -> Codegen.to_program kernel (Lazy.force renderer))
+    (fun () -> Codegen.to_program kernel (Run.renderer on))
 
 let prefix_on_the_host = lazy (prefix_of Int32)
 let prefix_u64 = lazy (prefix_of Uint64)
@@ -3028,6 +3032,185 @@ let splits_a_narrowed_count () =
   let buffer = unwritten () in
   Engine.run ~vars:[ ("x", -(1 lsl 32) + 3) ] s [| Some buffer |];
   equal values [| int 3; int 3; int 3; int (-1) |] (Run.values Int32 buffer)
+
+(* The variable [count] of [Int32], from [lo] to [hi]. *)
+let count_var lo hi =
+  Ops.variable ~dtype:Int32 "count" (Dtype.Value.of_int lo)
+    (Dtype.Value.of_int hi)
+
+(* What a run of [s] with [count] bound to [v] stores into sixteen 32-bit
+   elements of [on] (default the host), each [-1] before, of its parameter 0,
+   which is of at most four: a launch past the parameter's end writes within
+   them. *)
+let counted_run ?(on = host) s v =
+  let buffer = Run.buffer on Int32 (Array.make 16 (`Int Bigint.minus_one)) in
+  Engine.run ~vars:[ ("count", v) ] s [| Some buffer |];
+  Run.values Int32 buffer
+
+let outside_bounds = Exn.invalid_arg ~sub:"outside its bounds"
+
+(* A kernel compiled for a count from [least] to 4 is launched with no other, a
+   constant or a variable of the run, in blocks or whole. *)
+let holds_a_count (least, axis_type) =
+  let prg = prefix_of ~least ~axis_type Int32 in
+  let ys = Shape.param ~shape:[ Ops.Int 4 ] ~device:"CPU" 0 Int32 in
+  let link n = Engine.link_call ~devices (Ops.call prg [ ys; n ]) in
+  let run = counted_run (link (count_var (-10) 10)) in
+  for v = least to 4 do
+    equal values
+      ~msg:(Printf.sprintf "a count of %d" v)
+      (Array.init 16 (fun i -> `Int (Bigint.of_int (if i < v then v else -1))))
+      (run v)
+  done;
+  List.iter
+    (fun v ->
+      raises_match ~msg:(Printf.sprintf "a variable of %d" v) outside_bounds
+        (fun () -> run v);
+      raises_match ~msg:(Printf.sprintf "a constant of %d" v) outside_bounds
+        (fun () -> link (Ops.int ~dtype:Int32 v)))
+    [ -2; least - 1; 5; 9 ]
+
+(* A kernel on [d] that stores [7] into the first [n] of its elements, for [n]
+   from 2 to 4, reads [n] only as its loop's count, which a host's split takes
+   out of its code. It is launched with no other [n], and the refusal names
+   [n]. *)
+let holds_an_unread_count ?(devices = devices) d () =
+  let on = devices d in
+  let prg = prefix_of ~on ~least:2 ~value:(Ops.int ~dtype:Int32 7) Int32 in
+  let ys = Shape.param ~shape:[ Ops.Int 4 ] ~device:d 0 Int32 in
+  let link n = Engine.link_call ~devices (Ops.call prg [ ys; n ]) in
+  let run = counted_run ~on (link (count_var (-10) 10)) in
+  let named =
+    let count = Ops.expr (held_param 2 4) in
+    Exn.invalid_arg ~sub:(Printf.sprintf "parameter %s is passed" count)
+  in
+  equal values ~msg:"a count of 3"
+    (Array.init 16 (fun i -> `Int (Bigint.of_int (if i < 3 then 7 else -1))))
+    (run 3);
+  List.iter
+    (fun v ->
+      raises_match ~msg:(Printf.sprintf "a variable of %d" v) named (fun () ->
+          run v);
+      raises_match ~msg:(Printf.sprintf "a constant of %d" v) named (fun () ->
+          link (Ops.int ~dtype:Int32 v)))
+    [ 1; 5; 9; -2 ]
+
+(* Counts [x + y] that wrap at their type, for [x] and [y] from [lo] to [hi],
+   whether their loop splits whatever they hold, and runs of [x] and [y] with
+   the iterations of each. A sum in uint32 that always passes 2^32 counts from 2
+   to 4. One in int32 that reaches 2^31 is negative there, and its loop runs no
+   trip. *)
+let wrapping_counts =
+  let two_30 = 1 lsl 30 and lo = (1 lsl 31) + 1 and hi = (1 lsl 31) + 2 in
+  [
+    (Dtype.Uint32, lo, hi, true, [ (lo, lo, 2); (lo, hi, 3); (hi, hi, 4) ]);
+    (Int32, 1, two_30, false, [ (1, 2, 3); (two_30, two_30, 0) ]);
+  ]
+
+let wraps_a_count (dt, lo, hi, splits, runs) =
+  let lo = Dtype.Value.of_int lo and hi = Dtype.Value.of_int hi in
+  let scalar slot = Shape.param ~vmin_vmax:(lo, hi) ~addrspace:Alu slot dt in
+  let y = Shape.placeholder ~slot:0 [ 4 ] Int32 in
+  let i = Ops.range ~axis_type:Weak (Sym Ops.O.(scalar 1 + scalar 2)) [ 0 ] in
+  let store = Ops.store (Ops.index y [ i ]) (Ops.int ~dtype:Int32 7) in
+  let kernel =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"wrapped_count" ())
+      [ Ops.end_ store [ i ] ]
+  in
+  let prg =
+    Setting.context
+      [ B (Setting.noopt, true) ]
+      (fun () -> Codegen.to_program kernel (Lazy.force renderer))
+  in
+  (match Ops.arg (Ops.nth prg 0) with
+  | Ops.Kernel { split = None; _ } when splits ->
+      failf "the kernel does not split"
+  | _ -> ());
+  let ys = Shape.param ~shape:[ Ops.Int 4 ] ~device:"CPU" 0 Int32 in
+  let var name = Ops.variable ~dtype:dt name lo hi in
+  let s = Engine.link_call ~devices (Ops.call prg [ ys; var "a"; var "b" ]) in
+  List.iter
+    (fun (a, b, n) ->
+      let buffer = unwritten () in
+      Engine.run ~vars:[ ("a", a); ("b", b) ] s [| Some buffer |];
+      equal values
+        ~msg:(Printf.sprintf "%d + %d" a b)
+        (Array.init 4 (fun i -> `Int (Bigint.of_int (if i < n then 7 else -1))))
+        (Run.values Int32 buffer))
+    runs
+
+(* The kernel's count is [r + 1] of a loop's trip [r], which the loop's own
+   trips bound: of four trips it lies in the kernel's bounds, and of nine it
+   does not, which no run could tell before its fifth. The kernel's loop runs in
+   order: the blocks of a split one are fixed for the run. *)
+let holds_a_moving_count () =
+  let prg = prefix_of ~least:1 ~axis_type:Loop Int32 in
+  let ys = Shape.param ~shape:[ Ops.Int 4 ] ~device:"CPU" 0 Int32 in
+  let link trips =
+    let r = Ops.range ~axis_type:Loop (Int trips) [ 100 ] in
+    let call = Ops.call prg [ ys; Ops.O.(r + int 1) ] in
+    Engine.link ~devices
+      (compile (Ops.v Op.Linear ~src:[ Ops.end_ call [ r ] ]))
+  in
+  let buffer = unwritten () in
+  Engine.run (link 4) [| Some buffer |];
+  equal values ~msg:"four trips"
+    (Array.make 4 (`Int (Bigint.of_int 4)))
+    (Run.values Int32 buffer);
+  raises_match ~msg:"nine trips"
+    (Exn.invalid_arg ~sub:"from 1 to 9, outside its bounds 1 to 4") (fun () ->
+      link 9)
+
+(* A launch of two members that take one argument, of bounds [0, 4] and [2, 6],
+   takes what both do. Members of bounds [0, 1] and [2, 6] take no one value. *)
+let a_launch_holds_its_members () =
+  let member slot lo hi =
+    stores
+      ~kernel:(stores_kernel (Printf.sprintf "held_%d" slot) (held_param lo hi))
+      ~y:slot "CPU" (count_var (-10) 10)
+  in
+  let launch = Shape.launch [ member 0 0 4; member 1 2 6 ] in
+  let s = Engine.link ~devices (compile (Ops.v Op.Linear ~src:[ launch ])) in
+  let run v =
+    let ys = Array.init 2 (fun _ -> unwritten ()) in
+    Engine.run ~vars:[ ("count", v) ] s (Array.map Option.some ys);
+    Array.map (fun y -> (Run.values Int32 y).(0)) ys
+  in
+  List.iter
+    (fun v -> equal values (Array.make 2 (`Int (Bigint.of_int v))) (run v))
+    [ 2; 3; 4 ];
+  List.iter
+    (fun v ->
+      raises_match ~msg:(string_of_int v) outside_bounds (fun () -> run v))
+    [ 1; 5; 9; -2 ];
+  raises_match ~msg:"members of no common value"
+    (Exn.invalid_arg ~sub:"no value") (fun () ->
+      Shape.launch [ member 0 0 1; member 1 2 6 ])
+
+(* Variables of one name, of bounds [0, 8] and [0, 4] in either order, are one
+   value, which lies in the bounds of each: read by one kernel, or each by a
+   kernel of its own. *)
+let one_name_holds_each_bounds (his, apart) =
+  let vars = List.map (count_var 0) his in
+  let calls =
+    if apart then
+      let kernel = stores_kernel "held" (held_param 0 8) in
+      List.mapi (fun y x -> stores ~kernel ~y "CPU" x) vars
+    else
+      let x = List.fold_left Ops.O.( + ) (Ops.int ~dtype:Int32 0) vars in
+      let y = Shape.param ~shape:[ Ops.Int 1 ] ~device:"CPU" 0 Int32 in
+      [ Ops.call (stores_kernel "held_sum" x) [ y ] ]
+  in
+  let s = Engine.link ~devices (compile (Ops.v Op.Linear ~src:calls)) in
+  let run v =
+    let ys = Array.init (List.length calls) (fun _ -> unwritten ()) in
+    Engine.run ~vars:[ ("count", v) ] s (Array.map Option.some ys);
+    Array.map (fun y -> (Run.values Int32 y).(0)) ys
+  in
+  let stored = if apart then [| 3; 3 |] else [| 6 |] in
+  equal values (Array.map (fun i -> `Int (Bigint.of_int i)) stored) (run 3);
+  raises_match outside_bounds (fun () -> run 6)
 
 (* The variable [whole] of [Int64], over every [int]. *)
 let whole_var =
@@ -3792,6 +3975,37 @@ let schedules =
         refuses_a_wide_unsigned_4_byte_scalar;
       test "a narrowing cast in a split loop's count keeps its low bits"
         splits_a_narrowed_count;
+      cases "a kernel is launched only with a count in its parameter's bounds"
+        ~id:(fun (least, axis) ->
+          Printf.sprintf "from %d, %s" least
+            (if axis = Ops.Axis_type.Weak then "a loop that may split"
+             else "a loop in order"))
+        [ (0, Ops.Axis_type.Weak); (1, Weak); (0, Loop); (1, Loop) ]
+        holds_a_count;
+      test "a count that only a split loop reads lies in its parameter's bounds"
+        (holds_an_unread_count "CPU");
+      cases "a loop's count wraps at its type"
+        ~id:(fun (dt, _, _, _, _) -> Dtype.name dt)
+        wrapping_counts wraps_a_count;
+      test
+        "a scalar that moves with a loop's trips lies in its parameter's \
+         bounds, or its link is refused"
+        holds_a_moving_count;
+      test "a launch takes only an argument in the bounds of each member"
+        a_launch_holds_its_members;
+      cases
+        "a run binds a name to a value in the bounds of each of its variables"
+        ~id:(fun (his, apart) ->
+          Printf.sprintf "%s first, %s"
+            (if List.hd his = 8 then "the wider" else "the narrower")
+            (if apart then "in two kernels" else "in one"))
+        [
+          ([ 8; 4 ], false);
+          ([ 4; 8 ], false);
+          ([ 8; 4 ], true);
+          ([ 4; 8 ], true);
+        ]
+        one_name_holds_each_bounds;
       cases "a 4-byte scalar that 32 bits hold reaches the kernel"
         ~id:(fun (v, _) -> string_of_int v)
         held_by_32_bits reads_a_wide_scalar;
@@ -6970,6 +7184,8 @@ let on_a_gpu kind =
         (reads_many_buffers ~devices "CPU:1");
       test "a call's grid moves with its loop's trips"
         (moves_a_grid ~devices "CPU:1");
+      test "a count that only a grid reads lies in its parameter's bounds"
+        (holds_an_unread_count ~devices "CPU:1");
       reads_trips_under_a_back_edge ~devices "CPU:1";
       searches_rows ~devices "CPU:1";
       test "one kernel looped on the host and the GPU is searched for each"

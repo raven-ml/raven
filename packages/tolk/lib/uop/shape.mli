@@ -670,11 +670,14 @@ val launch : Ops.t list -> Ops.t
     arguments are those of [calls], each once, storage first, and each member
     calls its kernel, compiled on its own, on the launch's parameters at those
     arguments, a variable its kernel holds in an argument's slot becoming a
-    nameless parameter of that slot. The launch's kernel information is named
-    ["launch"] and [optimized], since each member keeps its own optimisations.
+    nameless parameter of that slot. A scalar parameter of the launch has its
+    argument's bounds, narrowed to those of each member's parameter it is passed
+    to. The launch's kernel information is named ["launch"] and [optimized],
+    since each member keeps its own optimisations.
 
     Raises [Invalid_argument] if a call is not of a kernel's sink, or is
-    compiled on its own. *)
+    compiled on its own, or if no value of an argument lies in the bounds of
+    every parameter it is passed to. *)
 
 val launch_members : Ops.t -> Ops.t list
 (** [launch_members c] is the calls of the members of the launch [c] calls, each

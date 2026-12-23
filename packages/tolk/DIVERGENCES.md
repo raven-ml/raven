@@ -2335,6 +2335,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   - A run refuses a binding outside its variable's bounds, which decide
     whether a cast narrows; tinygrad checks only where a variable is bound
     (`UOp.bind`, `uop/ops.py`).
+  - A kernel is launched only with scalar arguments in the bounds its
+    parameters state, for which it was compiled (`Tolk_engine.hold`): one
+    whose own bounds lie in them is passed as it is, and of any other a link
+    refuses a constant outside them and a value that moves with a loop's trips,
+    and the run a value it computes, before its first launch. That holds of a
+    split loop's count too, which its program may no longer read. tinygrad
+    passes any value (`UOp.scalar_arg`, `exec_kernel`), so a count of 9 to a
+    kernel of a count in `[0, 4]` writes past its buffer.
   - `Shape.sym_compile` ports `_sym_fxn` and `Shape.sym_infer` ports
     `sym_infer` (`uop/ops.py` `sym_infer`); a caller that evaluates an
     integer many times keeps the function `Shape.sym_compile` returns.
@@ -2360,12 +2368,18 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   loop's count keeps its low bits`, `› a 4-byte scalar that 32 bits
   hold reaches the kernel`, `› a 4-byte scalar that 32 bits do not hold is
   refused`, `› a binding outside its variable's bounds is refused at the
-  run`, `› a narrowing of a value that moves with a loop's trips is refused`,
+  run`, `› a kernel is launched only with a count in its parameter's bounds`,
+  `› a count that only a split loop reads lies in its parameter's bounds`,
+  `› a loop's count wraps at its type`,
+  `› a scalar that moves with a loop's trips lies in its parameter's bounds, or
+  its link is refused`, `› a launch takes only an argument in the bounds of each
+  member`, `› a narrowing of a value that moves with a loop's trips is refused`,
   `› a scalar's sums and products wrap at their type`, `› a uint64 past an int
   reaches the kernel as its bits, or is refused`, `› a sum that moves with a
   loop's trips lies in its type, or its link is refused`,
   `› a loop's trips move with an outer loop's trip`,
-  `GPUs › <kind> › a call's grid moves with its loop's trips` and `runs › runs
+  `GPUs › <kind> › a call's grid moves with its loop's trips` and `› a count
+  that only a grid reads lies in its parameter's bounds`, and `runs › runs
   of one schedule from two domains land as some order of them`; the Ops suite
   (`test/uop/ops`): `sym_compile › computes what exact arithmetic does,
   variables within 50`, `› within 2147483648`, `› at the int extremes`,
@@ -8853,15 +8867,17 @@ folded to another value.
 - **tolk:** `Codegen.pm_number_params`.
 - **Differs:** variables of one name, whatever range or type each states, are
   the first one met, cast to each one's type: one parameter in the name's
-  slot. A run binds the name to one value, which lies in the range of each,
-  so the cast is exact.
+  slot, of the bounds all of them hold (`Codegen.name_bounds`). A run binds the
+  name to one value and refuses one outside those bounds, so it lies in the
+  range of each and the cast is exact.
 - **Reason:** (e): tinygrad renders a kernel that the compiler of every
   target naming its parameters (CUDA, HIP) refuses, for a graph whose value
   is defined; the host and Metal read both from the name's slot.
 - **Pinned by:** `Tolk.Codegen › programs › variables of one name are one
   parameter, past the parameters`; `Tolk_engine › link and run › a kernel
   reads one name of two ranges as one value` and `› a kernel reads one name
-  of two types as one value`, and the same on each GPU; the law
+  of two types as one value`, and the same on each GPU, and `› a run binds a
+  name to a value in the bounds of each of its variables`; the law
   `Tolk.Launch_law › create_linear_with_vars › launches › on NV, a schedule's
   launches write what its graph states`, whose launches join members that read one name at two ranges.
 

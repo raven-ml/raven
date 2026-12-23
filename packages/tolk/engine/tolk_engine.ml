@@ -200,13 +200,27 @@ let cell cells name =
       Hashtbl.add cells name i;
       i
 
-(* The bound [v] as an [int]: itself, or the bound of an [int] past which it
-   lies; [past] where it is no integer. *)
-let clamped ~past (v : Dtype.value) =
-  match v with
-  | `Int z when Bigint.fits_int z -> Bigint.to_int z
-  | `Int z -> if Bigint.sign z < 0 then min_int else max_int
-  | `Bool _ | `Float _ -> past
+(* [u]'s bounds as [int]s: a bound past an [int]'s is the nearest [int], and one
+   that is no integer bounds nothing. *)
+let int_bounds u =
+  let clamped ~past (v : Dtype.value) =
+    match v with
+    | `Int z when Bigint.fits_int z -> Bigint.to_int z
+    | `Int z -> if Bigint.sign z < 0 then min_int else max_int
+    | `Bool _ | `Float _ -> past
+  in
+  (clamped ~past:min_int (Ops.vmin u), clamped ~past:max_int (Ops.vmax u))
+
+(* The check that a value lies in [u]'s bounds, which raises in the name of [fn]
+   that [what] is a value outside them. *)
+let within fn u what =
+  let lo, hi = int_bounds u in
+  fun v ->
+    if v < lo || v > hi then
+      fail fn "%s %d, outside its bounds %d to %d" what v lo hi
+
+(* The name of the run, which computes a value that reads its variables. *)
+let run_fn = "Tolk_engine.run"
 
 (* How a run reads the variable [u]: its binding, or else the value it is bound
    to. A binding lies within [u]'s bounds, which decide whether a cast of [u]
@@ -215,27 +229,19 @@ let clamped ~past (v : Dtype.value) =
 let reader cells u =
   let name = Ops.expr u in
   let i = cell cells name in
-  let lo = clamped ~past:min_int (Ops.vmin u)
-  and hi = clamped ~past:max_int (Ops.vmax u) in
+  let check = within run_fn u (strf "variable %s is bound to" name) in
   let unset =
     match Ops.arg u with
     | Ops.Param { bound = Some b; _ } ->
         let b = Dtype.Value.to_int b in
         fun () -> b
-    | _ ->
-        fun () ->
-          invalid_arg (strf "Tolk_engine.run: variable %s is unbound" name)
+    | _ -> fun () -> fail run_fn "variable %s is unbound" name
   in
   fun env ->
     if not env.set.(i) then unset ()
     else
       let v = env.values.(i) in
-      if v < lo || v > hi then
-        invalid_arg
-          (strf
-             "Tolk_engine.run: variable %s is bound to %d, outside its bounds \
-              %d to %d"
-             name v lo hi);
+      check v;
       v
 
 (* Values as forms of words *)
@@ -316,7 +322,6 @@ type builder = {
   mutable params : (int * Rig.t * int) list;
   starts : (int, int * int) Hashtbl.t;
   words : word_kind Dynarray.t;
-  var_words : (string, int) Hashtbl.t;
   computed : int Ops.Tbl.t;
   numbers : int Ops.Tbl.t;
   trips : int Ops.Tbl.t;
@@ -337,24 +342,16 @@ let device_index b d =
 
 let new_word b kind = push b.words kind
 
-(* A free variable is one word per name; a bound one, a word of its own,
-   since bound variables of one name may hold several values, one per call. *)
+(* Each variable is a word of its own. Those of one name may hold several
+   values, one per call that binds them, and each is read within its own
+   bounds. *)
 let var_word b u =
-  if Shape.is_bound_var u then (
-    match Ops.Tbl.find_opt b.computed u with
-    | Some w -> w
-    | None ->
-        let w = new_word b (Computed (reader b.cells u)) in
-        Ops.Tbl.replace b.computed u w;
-        w)
-  else
-    let name = Ops.expr u in
-    match Hashtbl.find_opt b.var_words name with
-    | Some w -> w
-    | None ->
-        let w = new_word b (Computed (reader b.cells u)) in
-        Hashtbl.add b.var_words name w;
-        w
+  match Ops.Tbl.find_opt b.computed u with
+  | Some w -> w
+  | None ->
+      let w = new_word b (Computed (reader b.cells u)) in
+      Ops.Tbl.replace b.computed u w;
+      w
 
 (* Whether [u] reads a range: a value that moves with its loop's trips. An
    after's value is its first source; the others only order it, as a loop's
@@ -395,9 +392,6 @@ let no_env = { values = [||]; set = [||] }
    loop's trips, a grid or a split loop's count. A uint64 past an [int] is the
    int64 of the same bits, which are right as bits and wrong as a number. *)
 type reading = Bits | Number
-
-(* The name of the run, which computes a value that reads its variables. *)
-let run_fn = "Tolk_engine.run"
 
 (* How [u], an expression of the run's variables, is computed as its kernel
    computes it, for a reader of [reading], raising in the name of [fn]: the link
@@ -537,6 +531,35 @@ and computed b reading u =
   else if not (reads_variable u) then
     constant (computation b ~fn:b.fn reading u no_env)
   else word (computed_word b reading u)
+
+(* Holds the scalar [a] that a call passes to the parameter [prm] of its kernel
+   [name] to [prm]'s bounds, if it states any. A kernel is compiled for them, so
+   it is launched only with arguments that lie in them. [a]'s own bounds, which
+   a run holds its variables to ([reader]) and a loop its trips, may show it;
+   else its number does, a constant's at link and a value's at the run, before
+   its first launch, in a word that no launch reads. *)
+let hold b ~name (prm, a) =
+  match Ops.arg prm with
+  | Ops.Param { vmin_vmax = Some (lo, hi); _ }
+    when not Dtype.Value.(lo <= Ops.vmin a && Ops.vmax a <= hi) ->
+      let what = strf "%s's parameter %s is passed" name (Ops.expr prm) in
+      if moves a then
+        let lo, hi = int_bounds prm and least, most = int_bounds a in
+        fail b.fn
+          "%s a value that moves with its loop's trips, from %d to %d, outside \
+           its bounds %d to %d: run fewer trips, or state wider bounds"
+          what least most lo hi
+      else if reads_variable a then
+        let number = computation b ~fn:run_fn Number a
+        and check = within run_fn prm what in
+        Dynarray.add_last b.words
+          (Computed
+             (fun env ->
+               let v = number env in
+               check v;
+               v))
+      else within b.fn prm what (computation b ~fn:b.fn Number a no_env)
+  | _ -> ()
 
 let affine_sint b reading : Ops.sint -> affine = function
   | Int n -> constant n
@@ -885,6 +908,19 @@ let launch b on call prg d : Rig_program.launch =
   let fields =
     List.combine (Shape.kernel_params prg) (Hcq2.get_call_kernel_args call prg)
   in
+  (* What the call passes is held to its parameters' bounds: of a split program,
+     the scalars its loop's count reads, which its code may read no more, in
+     place of the blocks' bounds. Those are the count's, whose number wraps as
+     its bounds do, so it lies in them where its scalars lie in theirs. *)
+  let held =
+    match k.split with
+    | None -> fields
+    | Some s ->
+        let is_bound (prm, _) = slot_of prm = s.lo || slot_of prm = s.hi in
+        Hcq2.call_scalars call s.iterations
+        @ List.filter (fun field -> not (is_bound field)) fields
+  in
+  List.iter (hold b ~name:kname) held;
   let offsets = Renderer.Tiny_elf.layout (List.map fst fields) in
   (* A structure's size is a multiple of its widest field's. *)
   let size, align =
@@ -1116,7 +1152,6 @@ let builder ~fn ~separate ~devices bound =
     params = [];
     starts = Hashtbl.create 16;
     words = Dynarray.create ();
-    var_words = Hashtbl.create 16;
     computed = Ops.Tbl.create 16;
     numbers = Ops.Tbl.create 16;
     trips = Ops.Tbl.create 16;

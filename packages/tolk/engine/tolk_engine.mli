@@ -159,6 +159,16 @@ val link :
     raises on a constant they do not hold, and the run on such a value of 4
     bytes computed per run ({!Rig_program.type-scalar}).
 
+    A kernel is compiled for the bounds its scalar parameters state
+    ({!Tolk.Ops.type-param_arg}), so it is launched only with arguments that lie
+    in them. The argument that gives a split loop its count is one of them, even
+    where the program's code reads it no more. An argument whose own bounds
+    ({!Tolk.Ops.vmin}, {!Tolk.Ops.vmax}) lie in its parameter's costs a run
+    nothing. Of any other, the link raises on a constant outside them and on a
+    value that moves with a loop's trips, and the run on a value it computes,
+    before it launches any kernel. A count that a kernel loads from memory is no
+    argument: no launch checks it, and its loop is never split.
+
     Raises [Invalid_argument] if [devices] does not map a device of [linear], if
     its devices are of several machines, if a kernel's device is of another kind
     than its program's target, if [bound] binds a node that is not storage, or a
@@ -171,10 +181,12 @@ val link :
     above, a narrowing cast's operand among them, or a sum or product in an
     integer type of committed width whose bounds that type or an [int] does not
     hold, if a constant scalar argument's bytes hold its value neither signed
-    nor unsigned, if a constant past an [int] is not read as its bits, or if
-    [linear] is not a compiled schedule; {!Rig.Out_of_memory} if a device cannot
-    allocate its storage at link; and [Failure] with the reason if the program
-    does not load, such as a device that refuses a program's binary. *)
+    nor unsigned, if a constant scalar argument lies outside its parameter's
+    bounds, or one that moves with a loop's trips may, if a constant past an
+    [int] is not read as its bits, or if [linear] is not a compiled schedule;
+    {!Rig.Out_of_memory} if a device cannot allocate its storage at link; and
+    [Failure] with the reason if the program does not load, such as a device
+    that refuses a program's binary. *)
 
 val run : ?vars:(string * int) list -> t -> Rig.Buffer.t option array -> unit
 (** [run ~vars s slots] runs [s] with the buffer of [slots.(i)] bound to its
@@ -218,11 +230,12 @@ val run : ?vars:(string * int) list -> t -> Rig.Buffer.t option array -> unit
     a buffer of its device holding its parameter's bytes, if a buffer a kernel
     accesses does not start at its parameter's phase, if [vars] leaves out a
     variable its call binds no value to, if it binds a variable to a value
-    outside the variable's bounds, which decide whether a cast of it narrows
-    ({!link}), if a value it computes is past an [int] and not read as its bits
-    ({!link}), and as {!Rig_program.run} does; {!Rig.Out_of_memory} if a device
-    cannot allocate the storage of a schedule linked {!Per_run}: no call has
-    run, and the storage the run made is returned. *)
+    outside the bounds of a variable of its name, which decide whether a cast of
+    it narrows ({!link}), if a scalar argument lies outside its parameter's
+    bounds ({!link}), if a value it computes is past an [int] and not read as
+    its bits ({!link}), and as {!Rig_program.run} does; {!Rig.Out_of_memory} if
+    a device cannot allocate the storage of a schedule linked {!Per_run}: no
+    call has run, and the storage the run made is returned. *)
 
 (** {1:timing Timing}
 

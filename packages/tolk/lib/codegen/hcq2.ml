@@ -22,14 +22,17 @@ let call_value call v =
       | None -> replace v ~arg:(Param { p with slot = -1 }))
   | _ -> v
 
-let call_values call = function
-  | Int n -> Int n
+let call_scalars call = function
+  | Int _ -> []
   | Sym u ->
       let scalar v = op v = Op.Param && addrspace v = Some Dtype.Alu in
-      let scalars = List.filter scalar (toposort ~calls:Skip u) in
-      Sym
-        (substitute ~calls:Skip ~pass:Once u
-           (List.map (fun v -> (v, call_value call v)) scalars))
+      List.filter scalar (toposort ~calls:Skip u)
+      |> List.map (fun v -> (v, call_value call v))
+
+let call_values call = function
+  | Int n -> Int n
+  | Sym u as s ->
+      Sym (substitute ~calls:Skip ~pass:Once u (call_scalars call s))
 
 let get_call_kernel_args call prg =
   let args = src_without_body call in

@@ -24,10 +24,16 @@ val call_value : Ops.t -> Ops.t -> Ops.t
     Raises [Failure] if a nameless parameter's slot lies past [call]'s
     arguments, and [Invalid_argument] if it is negative. *)
 
+val call_scalars : Ops.t -> Ops.sint -> (Ops.t * Ops.t) list
+(** [call_scalars call s] is each scalar parameter [v] that [s] reads, with
+    [call_value call v]. [s] is a launch size, a split's iterations or an
+    estimate of [call]'s program.
+
+    Raises as {!call_value} does. *)
+
 val call_values : Ops.t -> Ops.sint -> Ops.sint
-(** [call_values call s] is [s], a launch size, a split's iterations or an
-    estimate of [call]'s program, with each scalar parameter [v] it reads
-    replaced by [call_value call v].
+(** [call_values call s] is [s] with each scalar parameter it reads replaced by
+    what [call] passes it ({!call_scalars}).
 
     Raises as {!call_value} does. *)
 

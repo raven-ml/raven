@@ -25,13 +25,31 @@ let rec transposed rows =
   if List.for_all List.is_empty rows then []
   else List.map List.hd rows :: transposed (List.map List.tl rows)
 
+(* The bounds of each name's variables in [sink]: what all of them hold. *)
+let name_bounds sink =
+  let bounds = Hashtbl.create 8 in
+  List.iter
+    (fun u ->
+      match arg u with
+      | Param { slot = -1; name; vmin_vmax = Some (lo, hi); _ } ->
+          let lo, hi =
+            match Hashtbl.find_opt bounds name with
+            | Some (lo', hi') -> Dtype.Value.(max lo' lo, min hi' hi)
+            | None -> (lo, hi)
+          in
+          Hashtbl.replace bounds name (lo, hi)
+      | _ -> ())
+    (toposort ~calls:Skip sink);
+  bounds
+
 (* After the parameters, one slot per name, and one parameter: a run binds a
-   name to one value, which lies in the range of each variable of the name, so
-   each is the first one met, cast to its own type. *)
+   name to one value, which lies in the bounds of each variable of the name, so
+   each is the first one met, of the bounds all of them hold, cast to its own
+   type. *)
 let pm_number_params =
   pm (fun () ->
       [
-        rule_ctx (Upat.op Op.Param ~name:"x") (fun (first, names) m ->
+        rule_ctx (Upat.op Op.Param ~name:"x") (fun (first, bounds, names) m ->
             match arg (m "x") with
             | Param p when p.slot = -1 -> (
                 match Hashtbl.find_opt names p.name with
@@ -39,7 +57,10 @@ let pm_number_params =
                 | Some x -> Some (cast x (dtype (m "x")))
                 | None ->
                     let slot = first + Hashtbl.length names in
-                    let x = replace (m "x") ~arg:(Param { p with slot }) in
+                    let vmin_vmax = Hashtbl.find_opt bounds p.name in
+                    let x =
+                      replace (m "x") ~arg:(Param { p with slot; vmin_vmax })
+                    in
                     Hashtbl.add names p.name x;
                     Some x)
             | _ -> None);
@@ -1062,7 +1083,9 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
      skip some, and a split's bounds take the first two past the others *)
   let num_params = free_slot [ Op.Param ] (toposort ~calls:Skip sink) in
   let sink =
-    rewrite_once (num_params, Hashtbl.create 8) pm_number_params sink
+    rewrite_once
+      (num_params, name_bounds sink, Hashtbl.create 8)
+      pm_number_params sink
   in
   check_program sink;
   sink
