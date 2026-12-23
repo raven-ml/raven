@@ -420,12 +420,13 @@ val pack_args : ?split:Ops.split -> Ops.t -> Ops.t list -> Ops.t
     read as the buffer ({!Op.Refparam}). [params] must be in slot order, the
     order a launch lays the arguments out in; another order reads the wrong
     bytes. With [split], the two variables of that split are read from two more
-    parameters, of slots [1] and [2]: the first iteration to run, at most the
-    loop's count where one runs, and the one after the last, which may lie past
-    the loop's. {!linearize} packs so, after taking its estimates, the
-    parameters of a kernel the runtime launches ({!Ops.kernel_info.kernel}) for
-    a renderer with {!Renderer.t.packed_args}, and passes its split if it writes
-    instructions ({!Renderer.selects}). *)
+    parameters, of slots [1] and [2]: the first iteration to run and the one
+    after the last. Nothing holds them to the loop: a launch's groups times its
+    threads must be the loop's count, and a larger grid writes past the buffers.
+    {!linearize} packs so, after taking its estimates, the parameters of a
+    kernel the runtime launches ({!Ops.kernel_info.kernel}) for a renderer with
+    {!Renderer.t.packed_args}, and passes its split if it writes instructions
+    ({!Renderer.selects}). *)
 
 val linearize : ?optimize:bool -> Ops.t -> Renderer.t -> Ops.t
 (** [linearize ~optimize ast ren] is the program of the kernel's sink [ast] for

@@ -120,11 +120,11 @@ val link :
       link that raises keeps none of them.
     - A kernel is launched on the device of its first argument. A host program
       splits its loop over the host's cores where the program splits one
-      ({!Tolk.Ops.kernel_info.split}), by the operations and bytes of memory
-      the program's estimates count
-      ({!Tolk.Ops.type-estimates}): into a block for each 2{^16} operations or
-      for each 2{^18} bytes, whichever gives more; at least one block and at
-      most one per iteration.
+      ({!Tolk.Ops.kernel_info.split}), by the operations and bytes of memory the
+      program's estimates count ({!Tolk.Ops.type-estimates}): into a block for
+      each 2{^ 16} operations or for each 2{^ 18} bytes, whichever gives more,
+      at least one and at most one per iteration, or the next number of blocks
+      that divides the iterations evenly.
     - A copy is a copy part of a submission of its source's device, or else of
       its destination's, where that device copies and reaches both sides and
       they are both GPU memory or both memory the host computes on
@@ -334,10 +334,16 @@ val source_digest : string
     {!Tolk.Jit.source_digest} is of tolk's ({!compile}). For the suites. *)
 
 val blocks : extent:int -> ops:int -> bytes:int -> int * int
-(** [blocks ~extent ~ops ~bytes] is the number of blocks a host launch of a
-    split loop of [extent] iterations runs in, the loop estimated to do [ops]
-    operations and move [bytes] bytes of memory, and the iterations of each
-    block but the last ({!link}). For the suites. *)
+(** [blocks ~extent ~ops ~bytes] is the grid of a host launch of a split loop of
+    [extent] iterations, estimated to do [ops] operations and move [bytes] bytes
+    of memory ({!link}): its groups, the blocks, and their threads, the
+    iterations of each. Their product is [extent], which the program does not
+    check ({!Tolk.Codegen.pack_args}): a larger grid writes past the buffers.
+    For the suites.
+
+    Raises [Invalid_argument] if [extent] is not from [1] to
+    {!Tolk.Blocks.most_iterations}, as no split loop's is
+    ({!Tolk.Blocks.can_split}). *)
 
 val compile :
   ?beam:int ->

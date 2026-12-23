@@ -13,12 +13,22 @@
 val can_split : Ops.t list -> Ops.t -> bool
 (** [can_split nodes r] is [true] iff the kernel of [nodes] can run its loop [r]
     in blocks:
-    - it is an output loop no optimisation claimed ({!Ops.Axis_type.Weak}), of
-      at least two iterations, whose bound the launch computes
-      ({!Ops.known_at_launch});
+    - it is an output loop no optimisation claimed ({!Ops.Axis_type.Weak}),
+      whose bound the launch computes ({!Ops.known_at_launch}) and may be two or
+      more;
+    - a grid can end where it does, whatever its variables hold: it runs from
+      [1] to {!most_iterations} iterations. A block runs no iteration past the
+      loop's end, so the launch's grid is the loop; none is empty, and a prime
+      count is a grid of that many blocks. So a loop whose count may be 0 runs
+      whole, on one core;
     - every store to memory, call and code runs in it ({!Postrange.misses}),
       since each block runs every effect of the kernel, and there is one;
     - no back edge repeats it ({!Postrange.in_backedges}). *)
+
+val most_iterations : int
+(** [most_iterations] is [2{^32} - 1], the most groups or threads along an axis
+    of a launch's grid, and so the most iterations of a loop that runs in
+    blocks. *)
 
 val split : Ops.t -> Ops.t
 (** [split sink] is the lowered kernel [sink] whose loop that can ({!can_split})

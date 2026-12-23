@@ -1018,10 +1018,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `void NAME(const void *p, long long first, long long end)`. `p` points to
   the bytes of the kernel's arguments, the ones the kernel takes, and the
   entry passes them on. A split program (D80) reads its bounds from the
-  bytes, where a launch passes those of the whole loop, `0` and its
-  iterations; its entry runs the iterations `first` to `end - 1`, `end` at
-  most the iterations, through a copy of the bytes that holds `first` and
-  `end` as its bounds, made with `__builtin_memcpy_inline`. The program's
+  bytes; its entry runs the iterations `first` to `end - 1` through a copy of
+  the bytes that holds `first` and `end` as its bounds, made with
+  `__builtin_memcpy_inline`. It does not check them: a launch's groups times
+  its threads are the loop's iterations. The program's
   source is the renderer's; only its binary differs.
 - **Reason:** (c). rig's host calls linked code with one ABI,
   `void f(const void *params, int64_t first, int64_t end)`, places each
@@ -1031,8 +1031,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   System V's (D178). The copy is inline because Clang compiles a copy of
   many bytes as a call of the process's `memcpy`, which a remote Windows
   host's object, whose target names no system (D178), would call by System V.
-- **Pinned by:** the `Codegen` suite, `programs › a split host program's
-  calls run the trips of its loop they cover, none past its end` and `› a
+- **Pinned by:** the `Tolk_engine` suite, `host programs in blocks › a run
+  writes each of its iterations once`; the `Codegen` suite, `programs › a
   host program runs as a launch of rig's host, with ten scalars past the argument registers` and
   `› a split host program calls no function it does not define`; the
   Tolk_engine suite, `host programs in blocks › a program writes the same
@@ -1811,8 +1811,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Tolk_engine.split_grid`.
 - **Differs:**
   - For a CPU target, once the kernel is final (after `pm_cast_const`), of
-    the ranges of axis type `WEAK` whose end reads no range, of at least two
-    iterations, inside no loop a back edge repeats (D340), and on which every
+    the ranges of axis type `WEAK` whose end reads no range, of 1 to 2^32 - 1
+    iterations whatever its variables hold and two or more for some, inside no
+    loop a back edge repeats (D340), and on which every
     store to global memory, by its address, and every call and piece of
     custom code, by its sources, depend, one runs `block_lo + r` for `r`
     below `block_hi - block_lo`: the one of most iterations up to 32, two
@@ -1832,14 +1833,39 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     and the two slots, by which each launch finds the bounds; `n` is its
     program's first global size, and its estimates count the whole loop,
     exactly when they read no other variable.
-  - A host launch cuts `[0, n)` into `min(n, max(ops / 2^16, mem / 2^18))`
-    blocks, at least one, `ops` and `mem` the estimates' operations and bytes
-    of memory. Each block is a group of rig's host of as many threads as
-    iterations, which rig's pool runs on the performance cores, a thread for
-    each block up to their count; the block count does not read the host's
-    cores. The entry
-    (D28) runs the iterations its threads number. tinygrad's own launch
-    (`whole_loop` in `engine/realize.py`) runs one block, the whole loop.
+  - A host launch is worth `min(n, max(ops / 2^16, mem / 2^18))` blocks, at
+    least one, `ops` and `mem` the estimates' operations and bytes of memory,
+    and cuts `[0, n)` into the least divisor of `n` that is no fewer, so that
+    its blocks are equal and none passes the loop's end. Each block is a group
+    of rig's host of as many threads as iterations, which rig's pool runs on
+    the performance cores, a thread for each block up to their count; the block
+    count does not read the host's cores. The entry (D28) runs the iterations
+    its threads number. tinygrad's own launch (`whole_loop` in
+    `engine/realize.py`) runs one block, the whole loop.
+  - A loop splits only where a grid can end where it does, and so spares its
+    kernel the test for the loop's end. That costs two things. The number of
+    blocks depends on the count's divisors: a loop worth 24 blocks takes 32 at
+    4096 iterations and 241 at 4097. A loop of 64 iterations worth 5 blocks
+    takes 8. On an Intel Core Ultra 5 235, of 6 fast cores and 8 slower, three
+    kernels of the tolk bench took longer for it, against 405384a7c1: a launch
+    of 3.3 us took 1.24 times as long in `host/sin_wide` and 1.30 in
+    `x86/sin_wide`, and one of 2.7 took 1.11 in `x86/first_not_positive`.
+    `host/first_not_positive`, whose launches take 4 or 14 us from one process
+    to the next on either side, took 1.16 at its fastest. A launch ends with its
+    slowest block, the blocks are equal, and past 6 some run on slower cores: 8
+    blocks took 0.95 of the time they take on the slower cores alone, in three
+    of these four kernels, the other too uneven to tell. The rule stays: which
+    core runs a block is rig's to choose, and a count of blocks that read the
+    host's cores would give a kernel another grid on each host. A loop of a
+    prime number of iterations worth more than one block takes a block an
+    iteration. rig hands each thread its blocks in runs, each an eighth of what
+    the thread has left, so one of 1,000,003 calls its kernel about 80 times a
+    thread, the last 15 or so for one iteration, and takes 1.04 times as long as
+    in few blocks. And a loop that may be empty, or run past the 2^32 - 1 an
+    axis of rig's grid holds, runs whole on one core, where blocks that test for
+    the loop's end split both. No recorded split may be empty. One could split
+    again as a loop of its count or 1, whichever is more, inside a `LOOP` of
+    `min(1, count)` trips.
 - **Reason:** (d): sofo's and symo's training steps on the CPU (outside the
   repository), which ran each kernel on one core. On fudge the tolk bench's
   `lorenz/r_128_16_3_4_4_3_3_400_400/heuristic` takes 0.79 ms against 5.85 ms in
@@ -1864,6 +1890,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   a split loop's estimates count a loop of loaded int64 trips`, `› stores of
   separate loops split none`, `› a store of no loop splits none`,
   `› a reduction's loop is never split`, `› a loop in order is never split`,
+  `› a loop splits where a grid can end where it does`,
   `› a loop shrunk by its guard splits at its shrunk end, unguarded`, `› a
   split loop of 2^25 iterations keeps 32-bit indices` and `› a split's bounds
   and a variable take slots of their own past buffers that skip one`; `calls
@@ -1873,7 +1900,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   splits`; `lanes and threads › a range inside a back edge runs in no host
   block`; the Tolk_engine suite: `host programs in
   blocks › a launch runs a block per 2^16 operations or 2^18 bytes, whichever
-  gives more`, `› a program writes the same bits in any blocks`, `› a kernel
+  gives more`, `› a launch's grid is its loop, in the fewest blocks from what
+  it is worth`, `› a program writes the same bits in any blocks`, `› a kernel
   that moves many bytes for few operations writes its values` and `› a run of a
   large kernel computes its sums`, `a variable named as a block's bounds is a
   variable like any other`, and `a kernel whose estimates fit no int › splits
@@ -11143,7 +11171,8 @@ folded to another value.
   of the packed ones; `X86LinearContext`.
 - **tolk:** `Codegen.pack_args ~split`, `X86.renderer`.
 - **Differs:** the entry is rig's, with the first trip and the one after the last
-  as arguments of their own, compared at 64 bits with the loop's end. The frame
+  as arguments of their own, which a launch's grid keeps within the loop (D80)
+  and the kernel does not check. The frame
   starts on a multiple of 32 bytes and holds the stack pointer it was entered
   with, so that a whole vector register is stored and read inside one line of the
   cache. A kernel that wrote a vector register clears the upper halves before it
@@ -11152,9 +11181,9 @@ folded to another value.
 - **Reason:** (c): rig launches a kernel in blocks (D80). (d) for the frame's
   start and the upper halves: an access across two lines, and an instruction of
   SSE after a kernel, each cost.
-- **Pinned by:** the Selection suite, `a launch runs the iterations its blocks
-  number, of 10`; the X86 selection suite, `a kernel leaves the machine's state
-  as it found it`.
+- **Pinned by:** the Tolk_engine suite, `host programs in blocks › a run
+  writes each of its iterations once, in instructions`; the X86 selection
+  suite, `a kernel leaves the machine's state as it found it`.
 
 ## D547. Where tolk fills vector registers, accesses of every type merge
 

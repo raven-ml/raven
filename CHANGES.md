@@ -246,6 +246,10 @@ covers files.
   loads the values of up to 32 of its trips at once, where it waited for each
   trip's. On an RTX 5000 Ada, 73 of 200 recorded kernels change and take 0.85
   times what they did in the geometric mean. No result changes.
+- A host kernel's loop runs in blocks that end where it does, and its code no
+  longer tests for the end. A count with few divisors takes more blocks than its
+  work is worth, and a loop whose count may be 0, or pass 2^32 - 1, runs on one
+  core.
 - A kernel written with `Ops` compiles where a reduction holds two others that
   each close one of its ranges and read the other, where two reductions each read
   one over the other's range, and where two stages close one range. All three

@@ -1161,9 +1161,8 @@ let with_estimates sink =
    scalar is the value loaded there, and a buffer the address loaded there, read
    as the buffer ({!Op.Refparam}). Its estimates are taken before, while its
    loads read its buffers. Machine code is entered with the trips of a split
-   loop to run as arguments of its own, the first, which the loop's count bounds
-   where a trip runs, and the end, which may lie past it: they take the place of
-   the two packed. *)
+   loop to run as arguments of its own, the first and the end, both within the
+   loop's count: they take the place of the two packed. *)
 let pack_args ?split sink params =
   let args =
     Shape.param ~shape:[ Int (8 * List.length params) ] ~name:"args" 0 Uint8
@@ -1173,17 +1172,16 @@ let pack_args ?split sink params =
     let offset = cconst Int32 (`Int (Bigint.of_int at)) in
     Ops.load (index (bitcast args dt) [ offset ]) []
   in
-  let entered ?vmin_vmax slot name =
-    Shape.param ?vmin_vmax ~addrspace:Alu ~name slot Int64
+  let entered p slot name =
+    let bounds = (vmin p, vmax p) in
+    let trip = Shape.param ~vmin_vmax:bounds ~addrspace:Alu ~name slot Int64 in
+    cast trip (dtype p)
   in
   let trips p v =
     let slot = (param_arg_of p).slot in
     match split with
-    | Some { lo; _ } when slot = lo ->
-        cast (entered ~vmin_vmax:(vmin p, vmax p) 1 "first") (dtype p)
-    | Some { hi; _ } when slot = hi ->
-        let end_ = entered 2 "end" and trips = cast v Dtype.Int64 in
-        cast (where O.(end_ < trips) end_ trips) (dtype p)
+    | Some { lo; _ } when slot = lo -> entered p 1 "first"
+    | Some { hi; _ } when slot = hi -> entered p 2 "end"
     | _ -> v
   in
   let read p v =
@@ -1201,20 +1199,17 @@ let pack_call block call trips =
   let prg = body call and args = Array.of_list (src_without_body call) in
   let params = kernel_params prg and split = (kernel_info (nth prg 0)).split in
   let passed p =
-    let slot = (param_arg_of p).slot in
-    let x = args.(slot) in
-    match split with
-    | Some s when slot = s.hi -> sint_to_uop s.iterations
-    | _ -> if is Op.Refparam x then nth x 1 else x
+    let x = args.((param_arg_of p).slot) in
+    if is Op.Refparam x then nth x 1 else x
   in
   let at = after block trips in
   let write p (offset, dt) =
     let k = Bigint.of_int (offset / Dtype.itemsize dt) in
     let at = index (bitcast at dt) [ cconst Int32 (`Int k) ] in
-    (* The first trip is an argument of its own, and no program reads it
-       here. *)
+    let slot = (param_arg_of p).slot in
+    (* The trips are arguments of their own, and no program reads them here. *)
     match split with
-    | Some s when (param_arg_of p).slot = s.lo -> None
+    | Some s when slot = s.lo || slot = s.hi -> None
     | _ -> Some (store at (cast (passed p) dt))
   in
   let writes =

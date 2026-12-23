@@ -342,9 +342,41 @@ let host_kernel ?renderer (kernel, text) =
         (fun run -> run ());
     ]
 
+(* Loops of a prime count, which no number of blocks but the count divides, each
+   run in a block an iteration: [rows] sums of [cols] floats, worth two or three
+   blocks, and the double of each of a million floats, worth a few dozen. *)
+let prime_loops =
+  let buffer slot n = Shape.param ~shape:[ Ops.Int n ] slot Dtype.Float32 in
+  let range n axis = Ops.range ~axis_type:Weak (Int n) [ axis ] in
+  let storing name n i value =
+    Ops.sink ~kernel:(Ops.kernel_info ~name ())
+      [ Ops.end_ (Ops.store (Ops.index (buffer 0 n) [ i ]) value) [ i ] ]
+  in
+  let sums ~rows ~cols =
+    let i = range rows 0 and j = range cols 1 in
+    let at = Ops.O.((i * int cols) + j) in
+    let x = Ops.index (buffer 1 (rows * cols)) [ at ] in
+    storing "sums" rows i (Ops.reduce x Add [ j ])
+  in
+  let doubles n =
+    let i = range n 0 in
+    storing "doubles" n i Ops.O.(Ops.index (buffer 1 n) [ i ] * float 2.)
+  in
+  let row name kernel =
+    Thumper.bench_with_setup
+      ~setup:(fun () -> compiled ~scratch:(values element) Rig.host (kernel ()))
+      name
+      (fun run -> run ())
+  in
+  Thumper.group "prime_loops"
+    [
+      row "sums-43" (fun () -> sums ~rows:43 ~cols:4096);
+      row "doubles-1000003" (fun () -> doubles 1_000_003);
+    ]
+
 let host =
   Thumper.group "host"
-    (List.map (fun kernel -> host_kernel kernel) Host_kernels.all)
+    (prime_loops :: List.map (fun kernel -> host_kernel kernel) Host_kernels.all)
 
 (* Products of float32 and of float64, a sum of narrow rows and one of products
    in pairs: kernels of accumulators in vector registers, and a matrix by a

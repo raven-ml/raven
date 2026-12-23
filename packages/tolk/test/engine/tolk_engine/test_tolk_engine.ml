@@ -501,11 +501,11 @@ let sums_fn =
         Hashtbl.replace loaded (m, k) fn;
         fn
 
-(* The bits of [sums m k] on scattered values of [seed], launched on the host
-   in [blocks] blocks of [(m + blocks - 1) / blocks] threads: its parameters are
-   the addresses of out, a and b, then the bounds of its whole loop, [0] and
-   [m], two int32s, and a call runs the iterations its threads number. *)
-let sums_in ?seed ~blocks m k =
+(* The bits of [sums m k] on scattered values of [seed], launched on the host in
+   the grid [(blocks, each)], whose product is [m]: its parameters are the
+   addresses of out, a and b, then the bounds of a block, two int32s, which each
+   call takes from the threads it runs. *)
+let sums_in ?seed (blocks, each) m k =
   let s =
     Rig.Submission.(
       make host
@@ -516,12 +516,10 @@ let sums_in ?seed ~blocks m k =
         |])
   in
   let params = Bytes.make 32 '\000' in
-  Bytes.set_int32_le params 24 0l;
-  Bytes.set_int32_le params 28 (Int32.of_int m);
   let args =
     {
       Rig.Submission.groups = (blocks, 1, 1);
-      threads = ((m + blocks - 1) / blocks, 1, 1);
+      threads = (each, 1, 1);
       shared = 0;
       params;
     }
@@ -541,27 +539,125 @@ let sums_in ?seed ~blocks m k =
     (function `Float x -> Int64.bits_of_float x | _ -> assert false)
     (Run.values Float32 out)
 
-(* A split loop of [m] iterations, in [blocks] blocks, on values of [seed]:
-   one block, a block per iteration, a last block that runs fewer iterations
-   than the others, or none. *)
+(* A split loop of [m] iterations worth [worth] blocks, on values of [seed]. *)
 let gen_split =
   let open Gen in
-  let* m = of_list [ 1; 2; 3; 17; 512; 1031 ] in
-  let* blocks =
-    frequency [ (1, constant 1); (1, constant m); (4, int_range 1 m) ]
+  let* m = of_list [ 1; 2; 17; 96; 510; 512; 1031 ] in
+  let few = Int.min m 16 in
+  let* worth =
+    frequency [ (1, constant 1); (1, constant m); (4, int_range 1 few) ]
   in
   let+ seed = int_range 0 1000 in
-  (m, blocks, seed)
+  (m, worth, seed)
 
-let same_bits_in_any_blocks (m, blocks, seed) =
-  let per = (m + blocks - 1) / blocks in
+let same_bits_in_any_blocks (m, worth, seed) =
+  let ((blocks, each) as grid) =
+    Engine.blocks ~extent:m ~ops:(worth * Blocks.block_work) ~bytes:0
+  in
   cover "one block" (blocks = 1);
+  cover "several blocks of several iterations" (blocks > 1 && each > 1);
   cover "a block per iteration" (m > 1 && blocks = m);
-  cover "a shorter last block" (m mod per <> 0);
-  cover "an empty last block" ((blocks - 1) * per >= m);
-  let one = sums_in ~seed ~blocks:1 m 64 in
+  let one = sums_in ~seed (1, m) m 64 in
   not_equal ~msg:"the sums are written" (array int64) (Array.make m 0L) one;
-  equal (array int64) one (sums_in ~seed ~blocks m 64)
+  equal (array int64) one (sums_in ~seed grid m 64)
+
+(* The grid of a loop of [extent] iterations worth [worth] blocks. *)
+let gen_grid =
+  let open Gen in
+  let* extent =
+    frequency
+      [
+        (4, int_range 1 5000);
+        (2, of_list [ 2; 17; 1031; 4999; 1_000_003; 2_147_483_647 ]);
+        (1, of_list [ 49; 4096; 1_000_000; 4_294_967_291; (1 lsl 32) - 1 ]);
+      ]
+  in
+  let few = Int.min extent 64 in
+  let+ worth =
+    frequency [ (4, int_range 1 few); (1, constant few); (1, constant 0) ]
+  in
+  (extent, worth)
+
+let grid_is_the_loop (extent, worth) =
+  let blocks, each =
+    Engine.blocks ~extent ~ops:(worth * Blocks.block_work) ~bytes:0
+  in
+  let least = Int.max 1 worth in
+  cover "as many blocks as it is worth" (least > 1 && blocks = least);
+  cover "more, of several iterations" (blocks > least && each > 1);
+  cover "a block per iteration, of more than it is worth"
+    (blocks > least && each = 1);
+  equal ~msg:"the grid's product" int extent (blocks * each);
+  at_least ~msg:"blocks" int ~than:least blocks;
+  (* No number of blocks from what it is worth up divides the loop before. *)
+  let skipped = Int.min (blocks - least) 5000 in
+  equal ~msg:"fewer blocks that divide the loop" (list int) []
+    (List.filter
+       (fun n -> extent mod n = 0)
+       (List.init skipped (fun i -> least + i)))
+
+(* [x[i] = x[i] + 1] over the first [n] of [most] int32s, [n] a variable of at
+   least [least], in a program that states itself worth [worth] blocks. *)
+let most = 1031
+
+let counts ~machine_code ~least worth =
+  let n =
+    Ops.variable "n" (Dtype.Value.of_int least) (Dtype.Value.of_int most)
+  in
+  let x = Shape.placeholder ~slot:0 [ most ] Int32 in
+  let i = Ops.range ~axis_type:Weak (Sym n) [ 0 ] in
+  let at = Ops.index x [ i ] in
+  let more = Ops.store at Ops.O.(at + int 1) in
+  let sink =
+    Ops.sink ~kernel:(Ops.kernel_info ~name:"counts" ()) [ Ops.end_ more [ i ] ]
+  in
+  let ren = if machine_code then Run.instructions () else Lazy.force renderer in
+  let prg = Codegen.to_program sink ren in
+  let kernel = Ops.nth prg 0 in
+  match Ops.arg kernel with
+  | Ops.Kernel ({ estimates = Some e; _ } as k) ->
+      let ops : Ops.sint = Int (worth * Blocks.block_work) in
+      let estimates = Some { e with ops } in
+      let kernel = Ops.replace kernel ~arg:(Kernel { k with estimates }) in
+      Ops.replace prg ~src:(kernel :: List.tl (Ops.src prg))
+  | _ -> fail "a kernel of no estimates"
+
+(* A linked schedule finds the grid of each run's count, whatever the last
+   run's. *)
+let gen_counts =
+  let open Gen in
+  let count =
+    frequency
+      [
+        (1, constant 0);
+        (2, of_list [ 1; 2; 17; 97; most ]);
+        (4, int_range 1 most);
+      ]
+  in
+  pair (int_range 1 40) (list ~size:(int_range 1 4) count)
+
+let writes_each_once machine_code (worth, runs) =
+  let least = if List.mem 0 runs then 0 else 1 in
+  cover "a run of no iteration" (least = 0);
+  cover "runs in several blocks"
+    (least = 1 && worth > 1 && List.exists (fun n -> n > 1) runs);
+  cover "runs of other counts" (List.length (List.sort_uniq compare runs) > 1);
+  let prg = counts ~machine_code ~least worth in
+  let is_split =
+    match Ops.arg (Ops.nth prg 0) with
+    | Ops.Kernel k -> Option.is_some k.split
+    | _ -> false
+  in
+  equal ~msg:"runs in blocks" bool (least = 1) is_split;
+  let slot =
+    Shape.param ~shape:[ Ops.Int most ] ~device:(Rig.name host) 0 Int32
+  in
+  let s = Engine.link_call ~devices:(fun _ -> host) (Ops.call prg [ slot ]) in
+  let ints f = Array.init most (fun i -> `Int (Bigint.of_int (f i))) in
+  let x = Run.buffer host Int32 (ints (fun _ -> 0)) in
+  List.iter (fun n -> Engine.run ~vars:[ ("n", n) ] s [| Some x |]) runs;
+  let times i = List.length (List.filter (fun n -> i < n) runs) in
+  equal values (ints times) (Run.values Int32 x)
 
 (* [out[i] = 2 (a1[i] + ... + an[i])] over the first [extent] of [m] floats
    (defaults to all), [n] being [inputs] (defaults to [1]), and [plus] added, a
@@ -821,8 +917,9 @@ let launch_of_two_measures machine_code =
 
 (* The blocks of a launch as {!Tolk_engine.link} states them: one for each 2^16
    operations or for each 2^18 bytes, whichever gives more, at least one and at
-   most one per iteration. Each row is its name, the loop's iterations,
-   operations and bytes, and its blocks and the iterations of each. *)
+   most one per iteration, or the next number that divides the iterations. Each
+   row is its name, the loop's iterations, operations and bytes, and its blocks
+   and the iterations of each. *)
 let block_rows =
   [
     ("a small kernel", 1024, 1000, 8192, (1, 1024));
@@ -836,11 +933,11 @@ let block_rows =
     ("bytes just below twice 2^18", 4096, 0, (1 lsl 19) - 1, (1, 4096));
     ("bytes at twice 2^18", 4096, 0, 1 lsl 19, (2, 2048));
     ("a copy, bytes alone", 65536, 0, 1 lsl 20, (4, 16384));
-    ("bytes beyond operations", 16384, 1 lsl 17, 3 lsl 18, (3, 5462));
+    ("bytes beyond operations", 16384, 1 lsl 17, 3 lsl 18, (4, 4096));
     ("bytes alone, many", 65536, 0, 1 lsl 28, (1024, 64));
-    ("a shorter last block", 10, 4 lsl 16, 0, (4, 3));
+    ("blocks that do not divide the loop", 10, 4 lsl 16, 0, (5, 2));
+    ("a prime loop", 1031, 2 lsl 16, 0, (1031, 1));
     ("at most one per iteration", 3, 1 lsl 30, 1 lsl 30, (3, 1));
-    ("no iteration", 0, 1 lsl 20, 1 lsl 20, (1, 1));
   ]
 
 let in_blocks =
@@ -853,6 +950,24 @@ let in_blocks =
         block_rows
         (fun (_, extent, ops, bytes, expected) ->
           equal (pair int int) expected (Engine.blocks ~extent ~ops ~bytes));
+      prop ~count:300
+        ~examples:[ (10, 4); (1031, 2); (4_294_967_291, 3); (1 lsl 31, 64) ]
+        "a launch's grid is its loop, in the fewest blocks from what it is \
+         worth"
+        gen_grid grid_is_the_loop;
+      cases "a loop that no grid ends with is refused" ~id:string_of_int
+        [ 0; 1 lsl 32 ]
+        (fun extent ->
+          raises_match (Exn.invalid_arg ~sub:"iterations") (fun () ->
+              Engine.blocks ~extent ~ops:0 ~bytes:0));
+      prop ~count:20
+        ~examples:[ (3, [ 1031; 10; 1031 ]); (2, [ 0; 17 ]) ]
+        "a run writes each of its iterations once" gen_counts
+        (writes_each_once false);
+      prop ~count:20
+        ~examples:[ (3, [ 1031; 10; 1031 ]); (2, [ 0; 17 ]) ]
+        "a run writes each of its iterations once, in instructions" gen_counts
+        (writes_each_once true);
       prop ~count:12 ~examples:launch_examples
         "a launch's members each write their values" gen_launch
         (launch_doubles false);
@@ -2858,7 +2973,8 @@ let prefix_of ?(on = host) ?(least = 0) ?(axis_type = Ops.Axis_type.Weak) ?value
     [ B (Setting.noopt, true) ]
     (fun () -> Codegen.to_program kernel (Run.renderer on))
 
-let prefix_on_the_host = lazy (prefix_of Int32)
+(* Its count is at least 1, or the host would run its loop whole. *)
+let prefix_on_the_host = lazy (prefix_of ~least:1 Int32)
 let prefix_u64 = lazy (prefix_of Uint64)
 
 (* Four 32-bit elements of the host, each [-1]. *)

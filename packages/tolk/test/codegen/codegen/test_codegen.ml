@@ -2466,69 +2466,6 @@ let uncommented src =
   from 0;
   Buffer.contents b
 
-(* [sum_of 1], a split host program over 1024 elements, launched as rig's host
-   launches it over twice its loop's trips in four groups: the calls of the last
-   two groups start at or past the loop's end, which their end is cut to, and
-   run nothing, so the output past element 1023 keeps its sentinel. The
-   arguments lie as [Renderer.Tiny_elf.layout] lays them out. *)
-let runs_its_blocks () =
-  let p = Codegen.to_program (sum_of 1) (Lazy.force host) and sentinel = -7. in
-  let info = match Ops.arg p with Program info -> info | _ -> assert false in
-  let split = require_some (kernel_info (Ops.nth p 0)).split in
-  let trips =
-    match split.iterations with Int n -> n | Sym _ -> assert false
-  in
-  let layout = Renderer.Tiny_elf.layout info.params in
-  let size =
-    List.fold_left (fun n (at, dt) -> max n (at + Dtype.itemsize dt)) 0 layout
-  in
-  let hi =
-    List.find_map
-      (fun (u, (at, _)) ->
-        match Ops.arg u with
-        | Param q when q.slot = split.hi -> Some at
-        | _ -> None)
-      (List.combine info.params layout)
-    |> require_some
-  in
-  let params = Bytes.make size '\000' in
-  Bytes.set_int32_le params hi (Int32.of_int trips);
-  (* Buffers of twice the loop's elements, so that a call that ran past its end
-     would write the sentinels and touch no memory past them. *)
-  let n = 2 * 1024 in
-  let out = Bigarray.(Array1.init float32 c_layout n (fun _ -> sentinel))
-  and x =
-    Bigarray.(
-      Array1.init float32 c_layout n (fun i ->
-          if i < n / 2 then Float.of_int i +. 0.5 else 0.))
-  in
-  (match Rig.Image.load Rig.host (Uops.binary_of p) with
-  | Error why -> fail why
-  | Ok image ->
-      let fn = require_some (Rig.Image.resolve image Codegen.symbol) in
-      let s =
-        Rig.Submission.(
-          make Rig.host
-            [| launch ~refs:[| write 0 ~at:0; read 1 ~at:8 |] fn ~params:size |])
-      in
-      let args =
-        {
-          Rig.Submission.groups = (4, 1, 1);
-          threads = (trips / 2, 1, 1);
-          shared = 0;
-          params;
-        }
-      in
-      ignore
-        (Rig.submit s
-           ~buffers:[| Rig.Buffer.of_bigarray out; Rig.Buffer.of_bigarray x |]
-           ~args:[| args |]
-          : Rig.Point.t));
-  equal (array float_exact)
-    (Array.init n (fun i ->
-         if i < n / 2 then Float.of_int i +. 0.5 else sentinel))
-    (Array.init n (Bigarray.Array1.get out))
-
 let scalars_of (p : Ops.program_info) =
   List.filter (fun u -> Ops.addrspace u = Some Alu) p.params
 
@@ -2566,10 +2503,6 @@ let programs =
                (renamed "args_24" ~into:"tolk_arg0"
                   (renamed "E_2_32_4" (source p))))
             (Uops.binary_of p));
-      test
-        "a split host program's calls run the trips of its loop they cover, \
-         none past its end"
-        runs_its_blocks;
       test
         "a host program runs as a launch of rig's host, with ten scalars past \
          the argument registers"
@@ -11080,6 +11013,38 @@ let leaves_a_loop_in_order () =
             Ops.end_ (Ops.store (Ops.index (float_param 1024 0) [ i ]) a) [ i ];
           ]))
 
+(* Loops of a constant count, and of a variable's from its least to its most,
+   and whether a grid can end where each does: none is empty, and an axis holds
+   2^32 - 1. 4294967291 is the greatest prime below 2^32, and 4294967311 the
+   least above. *)
+let ended_loops =
+  [
+    (4_294_967_291, 4_294_967_291, true);
+    (4_294_967_311, 4_294_967_311, false);
+    (1, (1 lsl 32) - 1, true);
+    (1, 1 lsl 32, false);
+    (0, 8, false);
+  ]
+
+let splits_where_a_grid_ends (least, most, splits) =
+  let count : Ops.sint =
+    if least = most then Int most
+    else
+      Sym
+        (Ops.variable ~dtype:Int64 "n" (Dtype.Value.of_int least)
+           (Dtype.Value.of_int most))
+  in
+  let i = Ops.range ~axis_type:Weak count [ 0 ] in
+  let out = Shape.param ~shape:[ Int most ] 0 Uint8 in
+  let store = Ops.store (Ops.index out [ i ]) (Ops.int ~dtype:Uint8 1) in
+  let kernel = Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i ] ] in
+  let lowered =
+    Setting.context
+      [ B (Setting.noopt, true) ]
+      (fun () -> Codegen.full_rewrite_to_sink kernel x86)
+  in
+  equal bool splits (Option.is_some (kernel_info lowered).split)
+
 let leaves_a_reduction () =
   let j = Ops.range ~axis_type:Weak (Int 4096) [ 0 ] in
   let sum = Ops.reduce (Ops.index (float_param 4096 1) [ j ]) Op.Add [ j ] in
@@ -11297,6 +11262,9 @@ let blocks =
       test "a store of no loop splits none" leaves_a_store_of_no_loop;
       test "a reduction's loop is never split" leaves_a_reduction;
       test "a loop in order is never split" leaves_a_loop_in_order;
+      cases "a loop splits where a grid can end where it does"
+        ~id:(fun (least, most, _) -> Printf.sprintf "%d to %d" least most)
+        ended_loops splits_where_a_grid_ends;
       test "a loop shrunk by its guard splits at its shrunk end, unguarded"
         keeps_a_shrunk_loop;
       test "a loop of vectors that stores at positions it reads splits"
