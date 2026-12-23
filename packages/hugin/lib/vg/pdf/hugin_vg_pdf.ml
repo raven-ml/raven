@@ -23,7 +23,7 @@ type font = {
   font : Font.t;
   name : string;  (** Its name in the resources. *)
   number : int;  (** Its object, written once the page is. *)
-  text : (int, string) Hashtbl.t;  (** The text each glyph renders. *)
+  text : (int, Uchar.t) Hashtbl.t;  (** The character each glyph renders. *)
   used : (int, unit) Hashtbl.t;
 }
 
@@ -238,46 +238,37 @@ let width f g = Float.round (Font.advance f g *. 1e6) /. 1e3
    character it renders. It enters in the map each glyph of [run] that renders
    one character and that the map does not hold yet. *)
 let mapped u run =
-  let text = Run.text run and n = Run.length run in
   let all = ref true in
-  for i = 0 to n - 1 do
-    let g = Run.glyph run i and start = Run.cluster run i in
-    let stop =
-      if i + 1 < n then Run.cluster run (i + 1) else String.length text
-    in
-    let one =
-      g <> 0
-      && start < String.length text
-      && start + Uchar.utf_decode_length (String.get_utf_8_uchar text start)
-         = stop
-    in
+  for i = 0 to Run.length run - 1 do
+    let g = Run.glyph run i in
     let maps =
-      one
-      &&
-      let s = String.sub text start (stop - start) in
-      match Hashtbl.find_opt u.text g with
-      | Some s' -> String.equal s s'
-      | None ->
-          Hashtbl.add u.text g s;
+      match (Vector.char run i, Hashtbl.find_opt u.text g) with
+      | None, _ -> false
+      | Some c, Some c' -> Uchar.equal c c'
+      | Some c, None ->
+          Hashtbl.add u.text g c;
           true
     in
     if not maps then all := false
   done;
   !all
 
-(* [add_utf16 b s] adds the UTF-16BE code units of [s] in hexadecimal. *)
-let add_utf16 b s =
+(* [add_utf16 b u] adds the UTF-16BE code units of [u] in hexadecimal. *)
+let add_utf16 b u =
+  let c = Uchar.to_int u in
+  if c < 0x10000 then Printf.bprintf b "%04X" c
+  else
+    let v = c - 0x10000 in
+    Printf.bprintf b "%04X%04X"
+      (0xD800 lor (v lsr 10))
+      (0xDC00 lor (v land 0x3FF))
+
+(* [add_text b s] adds the characters of the UTF-8 string [s] as [add_utf16]. *)
+let add_text b s =
   let rec loop i =
     if i < String.length s then begin
       let d = String.get_utf_8_uchar s i in
-      let c = Uchar.to_int (Uchar.utf_decode_uchar d) in
-      if c < 0x10000 then Printf.bprintf b "%04X" c
-      else begin
-        let v = c - 0x10000 in
-        Printf.bprintf b "%04X%04X"
-          (0xD800 lor (v lsr 10))
-          (0xDC00 lor (v land 0x3FF))
-      end;
+      add_utf16 b (Uchar.utf_decode_uchar d);
       loop (i + Uchar.utf_decode_length d)
     end
   in
@@ -317,7 +308,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
     Buffer.add_string b "q\n";
     if actual then begin
       Buffer.add_string b "/Span << /ActualText <FEFF";
-      add_utf16 b (Run.text run);
+      add_text b (Run.text run);
       Buffer.add_string b "> >> BDC\n"
     end;
     add_paint doc b ~stroking:false ~set:ctx.fill_set ctx.fills color;
@@ -687,7 +678,7 @@ let add_font doc u =
      endcodespacerange\n";
   let mapped =
     List.filter_map
-      (fun g -> Option.map (fun s -> (g, s)) (Hashtbl.find_opt u.text g))
+      (fun g -> Option.map (fun c -> (g, c)) (Hashtbl.find_opt u.text g))
       glyphs
   in
   (* A CMap's bfchar blocks hold at most 100 entries. *)
@@ -697,9 +688,9 @@ let add_font doc u =
         let block = List.filteri (fun i _ -> i < 100) l in
         Printf.bprintf cmap "%d beginbfchar\n" (List.length block);
         List.iter
-          (fun (g, s) ->
+          (fun (g, c) ->
             Printf.bprintf cmap "<%04X> <" g;
-            add_utf16 cmap s;
+            add_utf16 cmap c;
             Buffer.add_string cmap ">\n")
           block;
         Buffer.add_string cmap "endbfchar\n";

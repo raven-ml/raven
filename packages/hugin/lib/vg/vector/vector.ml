@@ -317,6 +317,19 @@ let run_meets r m run =
       inside r (P2.x o) (P2.y o)
   | Some b -> overlaps r (Box2.minx b) (Box2.miny b) (Box2.maxx b) (Box2.maxy b)
 
+let char run i =
+  let text = Run.text run and start = Run.cluster run i in
+  let stop =
+    if i + 1 < Run.length run then Run.cluster run (i + 1)
+    else String.length text
+  in
+  if Run.glyph run i = 0 || start >= String.length text then None
+  else
+    let d = String.get_utf_8_uchar text start in
+    if start + Uchar.utf_decode_length d = stop then
+      Some (Uchar.utf_decode_uchar d)
+    else None
+
 let ems font =
   let b = Font.bounds font in
   Float.max

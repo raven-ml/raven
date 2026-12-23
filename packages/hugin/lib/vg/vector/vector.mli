@@ -100,6 +100,10 @@ val run_meets : Box2.t -> Affine.t -> Run.t -> bool
     [m] ({!Hugin_vg_instances.Instances.mapped}), or its origin if it has none,
     meets [cut]. *)
 
+val char : Run.t -> int -> Uchar.t option
+(** [char r i] is the character that the glyph [i] of [r] renders, if it renders
+    one alone and is not glyph [0]. *)
+
 val ems : Font.t -> float
 (** [ems f] is how far, in ems, the outline of a glyph of [f] reaches from its
     origin in any direction. *)

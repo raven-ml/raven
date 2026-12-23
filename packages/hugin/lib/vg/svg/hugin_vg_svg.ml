@@ -249,13 +249,11 @@ let add_attr_num b name d v =
   add_num b d v;
   Buffer.add_char b '"'
 
-let level v = int_of_float (Float.round (v *. 255.))
+(* [hex c] is [c] as [#rrggbb], without its alpha. *)
+let hex c = Color.to_hex (Color.with_alpha 1. c)
 
 let add_color b name ~set c =
-  Printf.bprintf b " %s=\"#%02x%02x%02x\"" name
-    (level (Color.r c))
-    (level (Color.g c))
-    (level (Color.b c));
+  Printf.bprintf b " %s=\"%s\"" name (hex c);
   if Color.alpha c < 1. || set then
     add_attr_num b (name ^ "-opacity") 3 (Color.alpha c)
 
@@ -265,12 +263,6 @@ let add_paint b name ~set (paint : Vector.paint) own =
   | Fixed c -> add_color b name ~set c
   | Inherit -> ()
 
-let hex c =
-  Printf.sprintf "%02x%02x%02x"
-    (level (Color.r c))
-    (level (Color.g c))
-    (level (Color.b c))
-
 (* [dark_class doc name light dark] is the class that paints the property [name]
    with [dark] in the dark scheme, where it differs from [light] as written. The
    class is named by what it sets, [hdf-ebebeb] setting [fill] to [#ebebeb], so
@@ -278,8 +270,9 @@ let hex c =
 let dark_class doc name light dark =
   match (light, dark) with
   | Some l, Some d when hex l <> hex d ->
-      let c = Printf.sprintf "hd%c-%s" name.[0] (hex d) in
-      rule doc c (Printf.sprintf "%s:#%s" name (hex d));
+      let d = hex d in
+      let c = Printf.sprintf "hd%c-%s" name.[0] (String.drop_first 1 d) in
+      rule doc c (Printf.sprintf "%s:%s" name d);
       Some c
   | _ -> None
 
@@ -421,29 +414,17 @@ let stroke doc b (ctx : Vector.ctx) (st : Vector.stroke) color outline =
    the Basic Multilingual Plane that XML holds and that its font maps to it,
    glyph [0] standing for the characters the font lacks. *)
 let text_of run =
-  let text = Run.text run and n = Run.length run and font = Run.font run in
-  let b = Buffer.create (String.length text) in
+  let n = Run.length run and font = Run.font run in
+  let b = Buffer.create (String.length (Run.text run)) in
   let rec loop i =
     if i = n then Some (Buffer.contents b)
     else
-      let start = Run.cluster run i in
-      let stop =
-        if i + 1 < n then Run.cluster run (i + 1) else String.length text
-      in
-      if start >= String.length text then None
-      else
-        let d = String.get_utf_8_uchar text start in
-        let u = Uchar.utf_decode_uchar d in
-        if
-          start + Uchar.utf_decode_length d = stop
-          && is_held (Uchar.to_int u)
-          && Run.glyph run i <> 0
-          && Font.glyph font u = Run.glyph run i
-        then begin
+      match Vector.char run i with
+      | Some u
+        when is_held (Uchar.to_int u) && Font.glyph font u = Run.glyph run i ->
           Buffer.add_utf_8_uchar b u;
           loop (i + 1)
-        end
-        else None
+      | Some _ | None -> None
   in
   loop 0
 
