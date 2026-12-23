@@ -3374,15 +3374,17 @@ let contours =
               [ Opaque; Opacity 0.5; One_alpha 0.6; Mixed_alphas ])
            (Gen.int_range 1 8))
         stripes;
-      test
-        "a field whose x is not strictly monotone draws nothing, with a warning"
-        (fun () ->
-          let z = Nx.ones Nx.float64 [| 2; 3 |] in
-          let d =
-            drawn
-              (layer
-                 [ contour ~x:(num (f64 [| 0.; 2.; 1. |])) ~fill:(num z) () ])
-          in
+      cases "draws nothing, with a warning, of a field without a grid" ~id:fst
+        (let ones shape = num (Nx.ones Nx.float64 shape) in
+         [
+           ( "x not strictly monotone",
+             contour ~x:(num (f64 [| 0.; 2.; 1. |])) ~fill:(ones [| 2; 3 |]) ()
+           );
+           ("one row", contour ~fill:(ones [| 1; 3 |]) ());
+           ("one column", contour ~fill:(ones [| 3; 1 |]) ());
+         ])
+        (fun (_, c) ->
+          let d = drawn (layer [ c ]) in
           equal
             (pair int (list id))
             (0, [ mark_id ])

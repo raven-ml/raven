@@ -1222,12 +1222,15 @@ let fields rows vs draw =
   and ys = Option.get (Mark.get rows Role.y) in
   let index = Mark.index rows and size = n * m in
   let field first =
+    let warn msg =
+      Mark.warn rows msg;
+      Picture.empty
+    in
     let cols = Array.init m (fun j -> xs.(first + j))
     and rows_y = Array.init n (fun i -> ys.(first + (i * m))) in
-    if not (strictly_monotone cols && strictly_monotone rows_y) then begin
-      Mark.warn rows "a field whose positions are not strictly monotone";
-      Picture.empty
-    end
+    if n < 2 || m < 2 then warn "a field of one row or one column has no area"
+    else if not (strictly_monotone cols && strictly_monotone rows_y) then
+      warn "a field whose positions are not strictly monotone"
     else
       let z = Nx.create Nx.float64 [| n; m |] (Array.sub vs first (n * m)) in
       draw first (Field2.v ~xs:cols ~ys:rows_y z)

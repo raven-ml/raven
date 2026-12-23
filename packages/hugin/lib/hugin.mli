@@ -914,9 +914,9 @@ val contour :
     is [f] of their middle, where [Mark.range rows Role.fill] is [Some f]
     ({!Mark.range}). The first step reaches down and the last up beyond the
     levels, so a sample beyond the scale's domain takes the colour of the step
-    at its nearer end. Missing samples cut holes. A field whose columns' x or
-    rows' y miss a value or are not strictly monotone once normalised draws
-    nothing, with a warning.
+    at its nearer end. Missing samples cut holes. A field of one row or one
+    column, which has no area, or whose columns' x or rows' y miss a value or
+    are not strictly monotone once normalised draws nothing, with a warning.
 
     If the steps' colours share one alpha, {e region} [0] is the field's domain
     and region [k] the part of it where the field's normalised values are at
@@ -992,8 +992,7 @@ val isoline :
 
     Missing samples cut holes. An infinite level draws nothing. So do, with a
     warning, a level that the scale has no place for, such as [0.] on a log
-    scale, and a field whose columns' x or rows' y miss a value or are not
-    strictly monotone once normalised. [levels] is copied.
+    scale, and a field that {!contour} cannot draw. [levels] is copied.
 
     Raises [Invalid_argument] if a level is NaN, if [z] is a constant, if the
     mark's shape has fewer than two axes, if [x] or [y] can vary along the axis
