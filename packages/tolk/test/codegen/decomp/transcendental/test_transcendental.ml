@@ -248,23 +248,20 @@ let xexp2 =
 
 (* Estimates as wrong as [Renderer.seeds] allows: two units from the right
    power, the float64's rounded once, and either bound where it is no normal
-   number. At a whole number they are right. *)
+   number. At a whole number, past the greatest power and at a NaN they are
+   right. *)
 let exp2_from =
   let dt = Dtype.Float32 in
   let wrong error d =
     let y = Ops.cast (T.xexp2 (Ops.cast d Dtype.Float64)) dt in
-    let infinite = 0x7f800000 in
-    let off = Ops.O.(Ops.bitcast y Int32 + int error) in
-    let is_finite = Ops.O.(off < int infinite) in
-    let whole = Ops.alu d Op.Trunc [] in
-    let is_right = Ops.O.(Ops.eq d whole lor (d <> d)) in
+    let off = Ops.bitcast Ops.O.(Ops.bitcast y Int32 + int error) dt in
+    let is_whole = Ops.eq d (Ops.alu d Op.Trunc []) in
+    let is_finite = Ops.O.(y < float Float.infinity) in
     let small = if error < 0 then 0. else 0x1p-126 in
     Ops.where
       Ops.O.(d < float (-126.))
       (Shape.const_like d (`Float small))
-      (Ops.where is_right y
-         (Ops.where is_finite (Ops.bitcast off dt)
-            (Shape.const_like d (`Float Float.infinity))))
+      (Ops.where is_whole y (Ops.where is_finite off y))
   in
   let of_error error = (error, T.exp2_from (wrong error) (x dt)) in
   let built = List.map of_error [ -2; 2 ] in
@@ -295,8 +292,9 @@ let exp2_from =
           in
           let is_whole = Float.is_integer v in
           cover "a whole number" is_whole;
+          let is_exact = is_whole || power = Float.infinity in
           at_most int
-            ~than:(if is_whole then 0 else 2)
+            ~than:(if is_exact then 0 else 2)
             (ulps dt power (as_float actual)));
     ]
 
