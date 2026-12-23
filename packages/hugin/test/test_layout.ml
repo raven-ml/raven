@@ -389,6 +389,9 @@ type form =
   | Image of int * int (* Pixels of that many rows and columns. *)
   | Legend_alone (* The colour legend and no mark, if there is a colour. *)
 
+(* The position scales that the cells share. *)
+type shared = Neither | X | X_and_y
+
 type case = {
   rows : int;
   cols : int;
@@ -399,11 +402,11 @@ type case = {
   colour : colour;
   side : side; (* The colour legend's. *)
   facets : bool;
-  shared : bool;
+  shared : shared;
   aspect : bool;
   top : bool; (* Whether x axes are on top. *)
   titles : (string * string * string) option;
-      (* The titles of y and fx, and of the figure. *)
+      (* The titles of x and y, of fx, and of the figure. *)
   align : Text.Layout.halign;
   gap : float; (* Between cells. *)
   size : [ `Figure of float * float | `Panels of float * float | `Near of float ];
@@ -420,7 +423,7 @@ let base =
     colour = No_colour;
     side = `Right;
     facets = false;
-    shared = false;
+    shared = Neither;
     aspect = false;
     top = false;
     titles = None;
@@ -464,7 +467,10 @@ let pp_case ppf c =
     | Categories -> ", categories on the " ^ side c.side
     | Quantities -> ", quantities on the " ^ side c.side)
     (if c.facets then ", facets" else "")
-    (if c.shared then ", shared x" else "")
+    (match c.shared with
+    | Neither -> ""
+    | X -> ", shared x"
+    | X_and_y -> ", shared x and y")
     (if c.aspect then ", aspect 1" else "")
     (if c.top then ", x on top" else "")
     (match c.titles with
@@ -541,7 +547,9 @@ let gen_case_of size =
               (Gen.list ~size:(Gen.constant (rows * cols)) (Gen.pair exp exp))
               colour side)
            (Gen.pair
-              (Gen.triple Gen.bool Gen.bool Gen.bool)
+              (Gen.triple Gen.bool
+                 (Gen.of_list [ Neither; X; X_and_y ])
+                 Gen.bool)
               (Gen.triple Gen.bool gen_titles align))
            size))
   |> Gen.with_pp pp_case
@@ -631,8 +639,8 @@ let figure_of c =
         Some (strings ?title:(title (fun (_, f, _) -> f)) [| "left"; "right" |])
       else None
     in
-    let ych = num ?title:(title (fun (y, _, _) -> y)) y in
-    let mark ?fill () = dot ?fill ?fx ~x:(num x) ~y:ych () in
+    let position v = num ?title:(title (fun (p, _, _) -> p)) v in
+    let mark ?fill () = dot ?fill ?fx ~x:(position x) ~y:(position y) () in
     let mark =
       match c.colour with
       | No_colour -> mark ()
@@ -664,7 +672,10 @@ let figure_of c =
   let alone = List.mem Legend_alone c.forms && c.colour <> No_colour in
   let g =
     share
-      ((if c.shared then [ ("x", `Shared) ] else [])
+      ((match c.shared with
+         | Neither -> []
+         | X -> [ ("x", `Shared) ]
+         | X_and_y -> [ ("x", `Shared); ("y", `Shared) ])
       @ if alone then [ ("color", `Shared) ] else [])
       g
   in
@@ -851,6 +862,23 @@ let gen_paired =
            (Gen.pair
               (Gen.int_range 0 ((c.rows * c.cols) - 1))
               (Gen.pair (Gen.of_list title_pool) Gen.bool))))
+  |> Gen.with_pp pp_case
+
+(* [gen_crossed] draws the cases of [gen_case] whose cells, faceted, each label
+   an x and a y scale that all share, so that the columns of a row and the rows
+   of a column that are titled together cross. *)
+let gen_crossed =
+  Gen.bind gen_case (fun c ->
+      Gen.map
+        (fun t ->
+          let rows = Int.max 2 c.rows and cols = Int.max 2 c.cols in
+          let n = List.length c.exps in
+          let exps =
+            List.init (rows * cols) (fun i -> List.nth c.exps (i mod n))
+          in
+          let titles = if c.titles = None then Some (t, t, t) else c.titles in
+          { c with rows; cols; exps; titles; facets = true; shared = X_and_y })
+        (Gen.of_list title_pool))
   |> Gen.with_pp pp_case
 
 (* Conventions *)
@@ -1372,6 +1400,20 @@ let guides_group =
            ( "two rows that end in one scale",
              share (grid [ [ e; e; p ]; [ p; q; e ] ]),
              [ "p"; "p"; "q" ] );
+           (* The columns of [p] and the rows of [v] cross. *)
+           ( "two columns, once on each side of the title of two rows",
+             (let cell x y =
+                let on s = num ~scale:(Scale.linear ~name:s ()) ~title:s ramp in
+                dot ~x:(on x) ~y:(on y) ()
+              in
+              Hugin.share
+                (List.map (fun s -> (s, `Shared)) [ "p"; "q"; "u"; "v" ])
+                (grid
+                   [
+                     [ cell "p" "u"; cell "p" "v" ];
+                     [ cell "q" "u"; cell "q" "v" ];
+                   ])),
+             [ "p"; "p"; "q"; "u"; "v" ] );
          ])
         (fun (_, f, expected) ->
           equal
@@ -1819,7 +1861,7 @@ let overflowing =
     cols = 2;
     exps = [ (0, 0); (0, 0); (6, -4); (0, 0); (0, 0); (0, 0) ];
     facets = true;
-    shared = true;
+    shared = X;
     aspect = true;
     titles = Some ("a long title", "a", "a");
     size = `Panels (20., 49.500000000000028);
@@ -2938,7 +2980,7 @@ let no_overlap =
         cols = 3;
         exps = [ (0, 0); (0, 3); (0, 0) ];
         facets = true;
-        shared = true;
+        shared = X;
         size = `Panels (134.474, 20.);
       };
       {
@@ -3004,7 +3046,7 @@ let no_overlap =
         forms = [ Titled "a" ];
         colour = Categories;
         side = `Top;
-        shared = true;
+        shared = X;
         top = true;
       };
       (* Cells of every form, in rows and columns with marks. *)
@@ -3050,7 +3092,8 @@ let no_overlap =
   in
   prop "no text overlaps another, a data area or the page's edge" ~count:300
     ~examples
-    (Gen.frequency [ (3, gen_mixed); (1, gen_long); (3, gen_paired) ])
+    (Gen.frequency
+       [ (3, gen_mixed); (1, gen_long); (3, gen_paired); (1, gen_crossed) ])
     (fun c ->
       List.iter
         (fun g ->
@@ -3059,6 +3102,9 @@ let no_overlap =
           cover (guide_name g ^ " beside a free panel") free)
         kinds;
       cover "titled facets" (c.facets && Option.is_some c.titles);
+      cover "titles of columns and of rows that would cross"
+        (c.rows > 1 && c.cols > 1 && c.facets && c.shared = X_and_y
+       && c.titles <> None && c.forms = []);
       cover "legend" (c.colour <> No_colour);
       cover "near its least size"
         (match c.size with `Near _ -> true | `Figure _ | `Panels _ -> false);
@@ -3167,7 +3213,7 @@ let near_least =
         cols = 2;
         exps = [ (0, -4); (7, 5) ];
         colour = Categories;
-        shared = true;
+        shared = X;
         aspect = true;
         top = true;
         titles = Some ("two\nlines", "a", "a");

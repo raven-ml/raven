@@ -793,7 +793,21 @@ let rec labelled = function
    a written grid that follow one another along an edge and label one scale on
    it; the panels of a facet are one cell. Its title stands beside the hull of
    the run, along the panels it titles and no other. A header on the left or
-   right reads its title itself. *)
+   right reads its title itself.
+
+   A title keeps within its run, so two can only meet where a run of columns and
+   a run of rows cross. The run of columns is cut there:
+
+   {v
+       ┌───┐   ┌───┐
+       │   │   │   │
+       └───┘   └───┘
+     y   x   y   x      the second y stands across the first row's edge
+       ┌───┐   ┌───┐
+       │   │   │   │
+       └───┘   └───┘
+             x          nothing crosses the last one
+   v} *)
 
 (* [edge side c] is the edge of its grid that [side] of the cell [c] lies on, and
    [reach side c] where it starts and ends along it. *)
@@ -809,7 +823,9 @@ let reach (side : side) c =
 
 (* [runs g] is the runs of the written grid [g]: the scale, side and kind they
    label, and each axis or header labelling them, with its cell, the cell's
-   index and the panel of a facet it is on. *)
+   index and the panel of a facet it is on. A run of columns ends where one of
+   rows crosses it, titled or not: a note of ticks yet to be chosen may title
+   it. *)
 let runs g =
   let labels i c =
     let add k acc (s : Guide.spec) =
@@ -830,11 +846,14 @@ let runs g =
     | Grid _ -> []
   in
   let labels = List.rev (List.concat (List.mapi labels g.cells)) in
-  let of_key ((_, side, _) as key) =
+  let of_key ~crossed ((_, side, _) as key) =
     let place (_, c, _, _) = (edge side c, reach side c) in
     let follows (i, c, _, _) (j, c', _, _) =
+      let row = edge side c and column = snd (reach side c) in
       i = j
-      || (edge side c = edge side c' && snd (reach side c) = fst (reach side c'))
+      || row = edge side c'
+         && column = fst (reach side c')
+         && not (horizontal side && crossed row column)
     in
     let add runs x =
       match runs with
@@ -846,7 +865,23 @@ let runs g =
     |> List.fold_left add []
     |> List.rev_map (fun run -> (key, List.rev run))
   in
-  List.concat_map of_key (List.sort_uniq compare (List.map fst labels))
+  let keys = List.sort_uniq compare (List.map fst labels) in
+  let of_rows (_, side, headers) = not (horizontal side || headers) in
+  let rows =
+    List.concat_map
+      (of_key ~crossed:(fun _ _ -> false))
+      (List.filter of_rows keys)
+  in
+  let crossed row column =
+    let passes ((_, side, _), run) =
+      let some p = List.exists (fun (_, c, _, _) -> p c) run in
+      some (fun c -> edge side c = column)
+      && some (fun c -> fst (reach side c) < row)
+      && some (fun c -> row < snd (reach side c))
+    in
+    List.exists passes rows
+  in
+  List.concat_map (of_key ~crossed) keys
 
 (* [written node scale side] is the titles that the axes of [scale] written on
    [side] of the panels of [node] set, labelled or not. *)
