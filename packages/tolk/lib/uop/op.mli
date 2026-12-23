@@ -58,7 +58,8 @@ type t =
   | Source  (** The rendered source text of a program. *)
   | Binary
       (** A constant string of bytes: the machine code of a program, or a table
-          a program loads from. *)
+          that a kernel made by hand loads from. A graph that is scheduled reads
+          its constant bytes from a {!Buffer}. *)
   | Sink  (** A root gathering what a graph must compute. *)
   | After
       (** Its first source. Every consumer of the [After] runs after its

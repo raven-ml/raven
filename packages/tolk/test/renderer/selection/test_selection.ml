@@ -48,10 +48,10 @@ let runs_its_blocks (groups, threads) =
   equal (array Dtypes.value) want (Run.values Int32 out)
 
 (* A host's instructions keep constants beside their code. *)
-let reads_its_table () =
+let reads_its_table opts =
   let bytes = "\x03\x09\x01\xff" in
   let want = Array.init 4 (fun i -> of_int Uint8 (Char.code bytes.[i])) in
-  let prg = compile (Run.instructions ()) (table bytes) in
+  let prg = compile (Run.instructions ()) (table ~opts bytes) in
   equal (array Dtypes.value) want (List.assoc 0 (Run.on_host prg []))
 
 (* The place [k] of a buffer of [n] elements, as [plus] added in [of_]. *)
@@ -102,7 +102,10 @@ let () =
   exit
     (run "Selection"
        (blocks
-       :: test "a kernel reads its table" reads_its_table
+       :: cases "a kernel reads its table"
+            ~id:(function [] -> "byte by byte" | _ -> "as a vector")
+            [ []; [ upcast 0 4 ] ]
+            reads_its_table
        :: prop "an index in its storage is its terms' sum at 64 bits" ~count:400
             (Gen.with_pp pp_place place)
             sums_to_its_index

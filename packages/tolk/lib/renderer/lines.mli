@@ -97,7 +97,8 @@ val isel_matcher :
 
     Raises [Invalid_argument], naming the set, the operation and its type, on
     one that no instruction computes: a scalar operation that [computed] lacks,
-    or one that [own] does. *)
+    or one that [own] does. Of a table ({!Op.Binary}) that [own] lacks, it says
+    to pass the bytes as an argument. *)
 
 (** {1:allocation Around allocation} *)
 

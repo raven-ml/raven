@@ -60,9 +60,13 @@ let store_register buf choices x =
   Isa.copy ~reg (after x [ buf ])
 
 let refuse s u =
-  invalid_argf "%s has no instruction for %s of %s" s.name
-    (Op.name (op u))
-    (Format.asprintf "%a" Dtype.pp (dtype u))
+  if is Op.Binary u then
+    invalid_argf "%s's kernels hold no table: pass its bytes as an argument"
+      s.name
+  else
+    invalid_argf "%s has no instruction for %s of %s" s.name
+      (Op.name (op u))
+      (Format.asprintf "%a" Dtype.pp (dtype u))
 
 (* [u] by the rows, or else lane by lane. *)
 let computed s u =

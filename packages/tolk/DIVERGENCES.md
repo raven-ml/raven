@@ -10893,19 +10893,6 @@ folded to another value.
   schedule's launches write what its graph states, in either order of their
   members`, whose examples store a state into itself.
 
-## D524. A table of constants stays in the kernel that reads it
-
-- **tinygrad:** `codegen/rangeify.py` `add_arg`, which passes a kernel each
-  `Ops.BINARY` it reads as an argument, as it passes storage.
-- **tolk:** `Rangeify.add_argument`.
-- **Differs:** an `Op.Binary` stays in the kernel's body, and its renderer
-  writes the bytes into the source.
-- **Reason:** (c): the engine binds each argument of a call to storage of rig's,
-  and a table has none. Its bytes also bound what the kernel computes from them
-  (D342).
-- **Pinned by:** `Tolk_engine › link and run › a pad of a quotient by a constant
-  table writes what it computes`.
-
 ## D525. A value inlined is simplified at the indices it is read at
 
 - **tinygrad:** `codegen/rangeify.py` `pm_stage_to_store`, which puts the

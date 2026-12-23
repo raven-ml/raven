@@ -3149,11 +3149,11 @@ let gated_read dt =
   let step = Ops.store (at (Ops.after cell [ held ]) zero) next in
   sink "gated_read" [ Ops.end_ (Ops.group [ read; step ]) [ i ] ]
 
-let table bytes =
+let table ?opts bytes =
   let i = range (String.length bytes) in
   let table = Ops.v ~arg:(Bytes bytes) Op.Binary in
   let out = buffer 0 (String.length bytes) Uint8 in
-  sink "table" [ Ops.end_ (Ops.store (at out i) (at table i)) [ i ] ]
+  sink ?opts "table" [ Ops.end_ (Ops.store (at out i) (at table i)) [ i ] ]
 
 (* A variable that holds a function's address. *)
 let entry =

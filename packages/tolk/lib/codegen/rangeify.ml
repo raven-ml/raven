@@ -796,12 +796,11 @@ let storage_param state slot =
   Shape.param ~shape:(shape state) ~phase ~align slot (dtype state)
 
 (* The parameter that stands for [x] in the kernel, if [x] is an argument. A
-   table of constants stays in the kernel's source, a thread's registers are the
-   kernel's own, on no device, and a state that waits for effects of the kernel
-   orders its reads of the storage the kernel takes. *)
+   thread's registers are the kernel's own, on no device, and a state that waits
+   for effects of the kernel orders its reads of the storage it takes. *)
 let add_argument args x =
   if is_scalar_param (without_after x) then Some (pass args x (param_like x))
-  else if op x = Op.Binary || runs_inside x then None
+  else if runs_inside x then None
   else if is_register x then
     match (op x, arg x) with
     | Op.Alloc, Param ({ device = Some _; _ } as p) ->

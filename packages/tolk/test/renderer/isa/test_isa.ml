@@ -748,7 +748,25 @@ let programs =
       List.iter reads_back
         (Selection_kernels.loopeds @ Selection_kernels.tripless))
 
+(* A host's table follows its code. No GPU's set reads a table there. *)
+let tables =
+  let on_a_gpu (target, _) = not (String.starts_with ~prefix:"CPU" target) in
+  cases "a GPU's set refuses a table, and says what to do" ~id:fst
+    (List.filter on_a_gpu sets) (fun (_, renderer) ->
+      raises_match
+        (Exn.invalid_arg ~sub:"hold no table: pass its bytes as an argument")
+        (fun () -> Codegen.linearize (Selection_kernels.table "table") renderer))
+
 let () =
   exit
     (run "Tolk.Isa"
-       [ registers; runs; instructions; ready; readied; meetings; programs ])
+       [
+         registers;
+         runs;
+         instructions;
+         ready;
+         readied;
+         meetings;
+         programs;
+         tables;
+       ])

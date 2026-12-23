@@ -33,6 +33,10 @@ val at : Ops.t -> Ops.t -> Ops.t
 val i32 : int -> Ops.t
 (** [i32 n] is [n] as {!Dtype.Int32}. *)
 
+val upcast : int -> int -> Opt.t
+(** [upcast axis amount] computes [amount] steps of the loop [axis] at once, as
+    lanes. *)
+
 val sink : ?opts:Opt.t list -> string -> Ops.t list -> Ops.t
 (** [sink ~opts name effects] is the kernel [name] of [effects], with [opts] its
     optimisations, none by default. *)
@@ -355,9 +359,9 @@ val halves_of_one : Dtype.t -> Ops.t
     register, the register in the buffer 2, and its first two lanes, once from
     what was stored and once from what was read back, in the buffer 0. *)
 
-val table : string -> Ops.t
-(** [table bytes] is the kernel that copies a constant table of [bytes] to the
-    buffer 0. *)
+val table : ?opts:Opt.t list -> string -> Ops.t
+(** [table ~opts bytes] is the kernel that copies a constant table of [bytes] to
+    the buffer 0, optimized by [opts] (none by default). *)
 
 val calls_an_address : Ops.t
 (** [calls_an_address] calls the function at the address that its variable

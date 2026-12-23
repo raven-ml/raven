@@ -27,14 +27,13 @@ let bare =
 
 let selected u = Ops.Pattern_matcher.rewrite (Lines.isel_matcher bare) () u
 
-(* The nodes of [kernel] that a set answers for itself. *)
-let refused name op kernel =
+(* The nodes of [kernel] that a set answers for itself, refused by [why]. *)
+let refused name ~why op kernel =
   test
     ("a set without " ^ name ^ " refuses one by name")
     (fun () ->
       let u = List.find (Ops.is op) (Ops.toposort ~calls:Skip kernel) in
-      let sub = "Bare has no instruction for " ^ Op.name op in
-      raises_match (Exn.invalid_arg ~sub) (fun () -> selected u))
+      raises_match (Exn.invalid_arg ~sub:why) (fun () -> selected u))
 
 (* A row whose last operand is a place, of two nodes. *)
 let argument operand nodes =
@@ -100,8 +99,12 @@ let () =
        [
          group "selection"
            [
-             refused "tables" Op.Binary (Selection_kernels.table "table");
+             refused "tables" Op.Binary
+               ~why:
+                 "Bare's kernels hold no table: pass its bytes as an argument"
+               (Selection_kernels.table "table");
              refused "barriers" Op.Barrier
+               ~why:"Bare has no instruction for BARRIER"
                (Ops.sink [ Ops.barrier [ Ops.v Op.Noop ] ]);
            ];
          group "arguments"
