@@ -11,9 +11,8 @@ open Shape
 (* Load valid simplification *)
 
 (* A load in the index runs whatever [valid], so its own index cannot assume it:
-   a gather through a pad would read its indices outside the pad. Each load
-   stands as a variable of its bounds while [valid] simplifies the arithmetic
-   around it. *)
+   a gather through a pad would read its indices outside the pad. Each load is
+   held while [valid] simplifies the arithmetic around it. *)
 let simplify_valid_load buf start_idx valid =
   let loads =
     List.filter
@@ -21,15 +20,13 @@ let simplify_valid_load buf start_idx valid =
       (Nodes.to_list (backward_slice_with_self ~calls:Skip start_idx))
   in
   let held =
-    List.mapi
-      (fun i l ->
-        let name = "load" ^ string_of_int i in
-        (l, variable ~dtype:(dtype l) name (vmin l) (vmax l)))
-      loads
+    hold
+      (sink [ valid; start_idx ])
+      (List.map (fun l -> (l, (vmin l, vmax l))) loads)
   in
-  let sub u subs = substitute ~calls:Skip ~pass:Fixed_point u subs in
-  let idx = Symbolic.uop_given_valid (sub valid held) (sub start_idx held) in
-  let idx = sub idx (List.map (fun (l, v) -> (v, l)) held) in
+  let sub u = substitute ~calls:Skip ~pass:Fixed_point u held in
+  let idx = Symbolic.uop_given_valid (sub valid) (sub start_idx) in
+  let idx = release idx held in
   if idx == start_idx || idx == simplify start_idx then None
   else Some (index buf [ Shape.valid idx valid ])
 

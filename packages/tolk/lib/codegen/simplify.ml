@@ -694,36 +694,26 @@ let collapse_rewrite =
 let load_collapse_rewrite =
   Pattern_matcher.append pm_flatten_range pm_reduce_load_collapse
 
-(* The variables [in0], [in1], ... that stand for the values the part [included]
-   of a sum reads from outside it, bounded as those values are, each paired with
-   the value it stands for. Constants and definitions stand for themselves. *)
-let stand_ins included =
-  let inside = Tbl.create 64 and replaces = Tbl.create 16 in
+(* The values that the part [included] of the sum [red] reads from outside it,
+   held. Constants and definitions stay themselves. *)
+let hold_outside red included =
+  let inside = Tbl.create 64 in
   List.iter (fun x -> Tbl.replace inside x ()) included;
-  let kept s =
-    Tbl.mem inside s
-    || (Tbl.mem replaces s
-       || op s = Op.Const
-       || Op.Set.mem (op s) Op.Set.defines)
-       [@mutate
-         off "a constant, parameter or replaced node folds back unchanged"]
+  let itself s =
+    (op s = Op.Const
+    || Op.Set.mem (op s) Op.Set.defines)
+    [@mutate off "a constant or parameter held is released unchanged"]
   in
-  let stand_in order s =
-    if kept s then order
-    else
-      let name = Printf.sprintf "in%d" (Tbl.length replaces) in
-      let v = variable ~dtype:(dtype s) name (vmin s) (vmax s) in
-      Tbl.replace replaces s v;
-      (s, v) :: order
-  in
-  List.fold_left
-    (fun order x -> List.fold_left stand_in order (src x))
-    [] included
+  let outside s = not (Tbl.mem inside s || itself s) in
+  List.concat_map src included
+  |> List.filter outside |> dedup_nodes
+  |> List.map (fun s -> (s, (vmin s, vmax s)))
+  |> hold red
 
 (* [collapse_range pm u r] is [u] summed over the range [r] without it, by the
    closed forms of [pm], with the values its part of the graph reads from
-   outside it standing for variables while [pm] runs. It is [None] where that
-   part holds an effect or a reduction, or a range is left. *)
+   outside it held while [pm] runs. It is [None] where that part holds an effect
+   or a reduction, or a range is left. *)
 let collapse_range pm u r =
   let included =
     toposort ~calls:Skip ~gate:(fun x -> Nodes.mem r (ranges x)) u
@@ -731,17 +721,13 @@ let collapse_range pm u r =
   let blocks x = Op.Set.mem (op x) Op.Set.effectful || op x = Op.Reduce in
   if List.exists blocks included then None
   else
-    let subs = stand_ins included in
+    let held = hold_outside (reduce u Op.Add [ r ]) included in
     let sum =
       graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-        (reduce (substitute ~calls:Skip ~pass:Fixed_point u subs) Op.Add [ r ])
+        (reduce (substitute ~calls:Skip ~pass:Fixed_point u held) Op.Add [ r ])
         (After_sources pm)
     in
-    if not (no_range sum) then None
-    else
-      Some
-        (substitute ~calls:Skip ~pass:Fixed_point sum
-           (List.map (fun (k, v) -> (v, k)) subs))
+    if not (no_range sum) then None else Some (release sum held)
 
 let reduce_collapse pm red u =
   List.fold_left

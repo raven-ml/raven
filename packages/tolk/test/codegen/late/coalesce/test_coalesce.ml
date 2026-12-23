@@ -1092,9 +1092,37 @@ let gathered_writes u =
   let xs = Array.init 4 (fun i -> `Float (Float.of_int i +. 0.5)) in
   Interpreter.writes ~buffers:[ (0, ids); (1, xs); (2, [||]) ] u
 
+let positions () = Shape.param ~shape:[ Int 4 ] 1 Int32
+let load_of_one () = Ops.load (Ops.index (positions ()) [ Ops.int 0 ]) []
+
 let indexing_simplify =
   group "indexing_simplify"
     [
+      cases "keeps a program's variable of any name apart from" ~id:fst
+        [
+          ("a load", fun _ -> load_of_one ());
+          ( "a load whose index reads it",
+            fun own ->
+              let at = Ops.O.(Ops.cast own Weak_int % int 4) in
+              Ops.load (Ops.index (positions ()) [ at ]) [] );
+        ]
+        (fun (_, load) ->
+          let own =
+            Ops.variable ~dtype:Int32 "load0"
+              (Ops.vmin (load_of_one ()))
+              (Ops.vmax (load_of_one ()))
+          in
+          let a =
+            Ops.variable "a" (`Int Bigint.zero) (`Int (Bigint.of_int 8))
+          in
+          let weak x = Ops.cast x Weak_int in
+          let x = Ops.O.((weak own * int 3) + weak (load own)) in
+          let valid = Ops.O.(a < int 4) in
+          let floats = Shape.param ~shape:[ Int 64 ] 0 Float32 in
+          let index x = Ops.index floats [ Shape.valid x valid ] in
+          equal Uops.uop
+            (index (Shape.simplify x))
+            (simplify (index Ops.O.(x + (a // int 4)))));
       group "simplifies each index as its golden states"
         [
           Golden.cases "indices.golden" (fun cell ->

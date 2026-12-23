@@ -199,6 +199,7 @@ and memos = {
   mutable addrspace_memo : Dtype.addr_space option; [@atomic]
   mutable backward_slice_memo : nodes; [@atomic]
   mutable ops_reached_memo : Op.Set.t; [@atomic]
+  mutable lowest_slot_memo : int; [@atomic]
   mutable marg_memo : movement; [@atomic]
   mutable key_memo : string; [@atomic]
   mutable arg_repr_memo : string; [@atomic]
@@ -418,6 +419,10 @@ let unset_addrspace : Dtype.addr_space option =
   Some (Sys.opaque_identity Dtype.Global)
 
 let unset_ops = Op.Set.of_list (Sys.opaque_identity [ Op.Noop ])
+
+(* A lowest slot is at most [-1]. *)
+let unset_slot = 0
+
 let unset_movement = Permute (Sys.opaque_identity [])
 let unset_string = String.make 1 (Sys.opaque_identity '\000')
 
@@ -431,6 +436,7 @@ let memos_with ended_ranges =
     addrspace_memo = unset_addrspace;
     backward_slice_memo = unset_nodes;
     ops_reached_memo = unset_ops;
+    lowest_slot_memo = unset_slot;
     marg_memo = unset_movement;
     key_memo = unset_string;
     arg_repr_memo = unset_string;
@@ -1520,6 +1526,18 @@ let ops_reached u =
       let sets = List.map (fun s -> s.memos.ops_reached_memo) srcs in
       let all = List.fold_left Op.Set.union (Op.Set.of_list [ n.op ]) sets in
       Option.value ~default:all (List.find_opt (Op.Set.equal all) sets))
+    u
+
+(* The lowest slot of a parameter among [u] and the nodes it reaches outside
+   call bodies, and at most [-1], kept as {!ops_reached} is. *)
+let lowest_slot u =
+  memoized ~calls:Skip ~unset:unset_slot
+    ~get:(fun n -> n.memos.lowest_slot_memo)
+    ~set:(fun n slot -> (own_memos n).lowest_slot_memo <- slot)
+    ~compute:(fun n ->
+      let own = match n.arg with Param p -> min p.slot (-1) | _ -> -1 in
+      let lower slot s = min slot s.memos.lowest_slot_memo in
+      List.fold_left lower own (src_without_body n))
     u
 
 let op_in_backward_slice_with_self ~calls u ops =
@@ -5163,6 +5181,21 @@ let pm_keep_ranges =
 
 let assuming u subs =
   substitute ~extra_pm:pm_keep_ranges ~calls:Skip ~pass:Fixed_point u subs
+
+(* Holds nest: a value may be held in what another hold already changed, so the
+   parameters count down from below the lowest that [u] or a value reads. *)
+let hold u values =
+  let below slot x = min slot (lowest_slot x) in
+  let lowest = List.fold_left below (lowest_slot u) (List.map fst values) in
+  let held i (x, vmin_vmax) =
+    let slot = lowest - 1 - i in
+    let arg = param_arg ~vmin_vmax ~addrspace:Dtype.Alu ~slot x.dtype in
+    (x, v Op.Param ~src:[ size_src None ] ~arg:(Param arg))
+  in
+  List.mapi held values
+
+let release u held =
+  substitute ~calls:Skip ~pass:Once u (List.map (fun (x, p) -> (p, x)) held)
 
 (* Disjoint writes are numbered per schedule ({!call_info}), so each inlined
    linear's calls move past the numbers of what comes before it: its writes are

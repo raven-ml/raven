@@ -180,19 +180,10 @@ let hold_reads idxs =
   match dedup_nodes (List.concat_map reads_of idxs) with
   | [] -> (idxs, Fun.id)
   | reads ->
-      (* A parameter in the ALU address space keeps a weak type, as storage
-         cannot. Its slot is below those of arguments, from [0] up, and of
-         variables, [-1]. *)
-      let hold i u =
-        let vmin_vmax = (vmin u, vmax u) and addrspace = Dtype.Alu in
-        let held = param_arg ~vmin_vmax ~addrspace ~slot:(-2 - i) (dtype u) in
-        (u, v Op.Param ~src:[ size_src None ] ~arg:(Param held))
-      in
-      let held = List.mapi hold reads in
-      let replaced subs us =
-        src (substitute ~calls:Skip ~pass:Fixed_point (Ops.sink us) subs)
-      in
-      (replaced held idxs, replaced (List.map (fun (u, p) -> (p, u)) held))
+      let all = Ops.sink idxs in
+      let held = hold all (List.map (fun u -> (u, (vmin u, vmax u))) reads) in
+      ( src (substitute ~calls:Skip ~pass:Fixed_point all held),
+        fun us -> src (release (Ops.sink us) held) )
 
 (* Ranges *)
 

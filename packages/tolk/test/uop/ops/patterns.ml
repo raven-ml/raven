@@ -1816,6 +1816,60 @@ let assumings =
             (Ops.assuming call [ (n, Ops.int 4) ]));
     ]
 
+let holding =
+  let bounds x = (Ops.vmin x, Ops.vmax x) in
+  let hold_all u xs = Ops.hold u (List.map (fun x -> (x, bounds x)) xs) in
+  group "hold"
+    [
+      test "gives each value a parameter of its type and the bounds given"
+        (fun () ->
+          let a = var "a" 0 10 and x = var ~dtype:Int32 "x" 0 10 in
+          let zero = `Int Bigint.zero and four = `Int (Bigint.of_int 4) in
+          let u = Ops.sink [ a; x ] in
+          List.iter2
+            (fun value (held, p) ->
+              equal uop value held;
+              equal Dtypes.dtype (Ops.dtype value) (Ops.dtype p);
+              equal (pair Dtypes.value Dtypes.value) (zero, four) (bounds p))
+            [ a; x ]
+            (Ops.hold u [ (a, (zero, four)); (x, (zero, four)) ]));
+      test
+        "gives no parameter that what it is held in reads, a held one included"
+        (fun () ->
+          (* [a] and [b] are of one type and the same bounds. *)
+          let a = var "a" 0 10 and b = var "b" 0 10 in
+          let u = Ops.O.((a * int 3) + (b * int 5)) in
+          let outer = hold_all u [ a ] in
+          let v = Ops.assuming u outer in
+          let inner = hold_all v [ b ] in
+          let w = Ops.assuming v inner in
+          equal int 2
+            (List.length
+               (List.filter
+                  (fun x -> Ops.op x = Op.Param)
+                  (Ops.toposort ~calls:Enter w)));
+          equal uop u (Ops.release (Ops.release w inner) outer));
+      test "gives no parameter that a value reads, in what it is held in or not"
+        (fun () ->
+          let a = var "a" 0 10 and b = var "b" 0 10 in
+          let p = snd (List.hd (hold_all a [ a ])) in
+          let value = Ops.O.(int 10 - p) in
+          List.iter
+            (fun u ->
+              let _, q = List.hd (hold_all u [ value ]) in
+              not_equal uop p q)
+            [ value; b ]);
+      test "releases a value as it was, a parameter it reads included"
+        (fun () ->
+          let a = var "a" 0 10 in
+          let u = Ops.O.(a * int 3) in
+          let outer = hold_all u [ a ] in
+          let v = Ops.assuming u outer in
+          let less = Ops.O.(int 10 - snd (List.hd outer)) in
+          let inner = [ (less, snd (List.hd outer)) ] in
+          equal uop Ops.O.(less * int 3) (Ops.release v inner));
+    ]
+
 let pm_substitutes =
   let a = var "a" 0 10 and b = var "b" 0 10 and c = var "c" 0 10 in
   group "pm_substitute"
@@ -1869,6 +1923,7 @@ let groups =
     rewriting;
     substituting;
     assumings;
+    holding;
     pm_substitutes;
     flattening;
   ]

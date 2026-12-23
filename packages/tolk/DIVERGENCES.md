@@ -12212,3 +12212,29 @@ folded to another value.
   `get_kernel_graph › a sum of as many rows as storage says`; the Codegen
   suite's `a loop whose loaded bound selects twice by one condition`, both
   tests.
+
+## D733. What stands for a value is no variable of the program
+
+- **tinygrad:** `codegen/simplify.py` `reduce_collapse` and `uop/symbolic.py`
+  `uop_given_valid`, which put variables named `f"in{n}"` or `f"fake{n}"` for
+  values, simplify, and put the values back.
+- **tolk:** `Ops.hold` and `Ops.release`, by which `Simplify.collapse_range`,
+  `Symbolic.uop_given_valid`, `Coalesce.indexing_simplify` and
+  `Indexing.hold_reads` (D73) do so.
+- **Differs:** what stands for a value is a `PARAM` of `AddrSpace.ALU` with
+  bounds and no name, in a slot below 0 and below each the expression reads. A
+  variable's slot is -1 and an argument's from 0 up. The values are put back in
+  one pass, which leaves what they read alone.
+- **Reason:** (e): a program's variable of that name, type and bounds was the
+  same node. In tinygrad the sum over `r < 8` of `in0` where `r < a * 2` is
+  `a * a * 4`, and `fake0 * 10 + a * 2` where `a * 2 < 3` is `a * 22`. Where the
+  value reads that variable, the rewrite does not terminate. The slots are
+  counted from what the expression and the values read since holds nest: a
+  movement holds an index's reads while `uop_given_valid` simplifies it.
+- **Pinned by:** the Ops suite's `hold`; the Simplify suite's `pm_reduce_simplify
+  › a sum reads the program's variable of any name` and `› a sum reads a value
+  of the program's variable of any name`; the Symbolic suite's `uop_given_valid ›
+  keeps a program's variable of any name apart`, `› keeps a variable of any name
+  in the expression a clause bounds` and `› keeps the parameter of an outer hold
+  apart, read by`; the Coalesce suite's
+  `indexing_simplify › keeps a program's variable of any name apart from`.

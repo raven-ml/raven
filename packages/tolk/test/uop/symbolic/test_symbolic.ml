@@ -307,6 +307,42 @@ let given_valid =
           let bound = Ops.O.((((a * int 4) + int 4) // int 4) + int 0) in
           let r = Ops.range ~axis_type:Loop (Sym bound) [ 9 ] in
           equal uop r (Symbolic.uop_given_valid valid Ops.O.(r + zero)));
+      test "keeps a program's variable of any name apart" (fun () ->
+          let own = var "fake0" 0 2 in
+          equal uop
+            (Shape.simplify Ops.O.((own * int 10) + (a * int 2)))
+            (Symbolic.uop_given_valid
+               Ops.O.(a * int 2 < int 3)
+               Ops.O.((own * int 10) + (a * int 2))));
+      test "keeps a variable of any name in the expression a clause bounds"
+        (fun () ->
+          let own = var "fake0" 0 2 in
+          let e = Ops.O.(int 2 - own) in
+          equal uop
+            (Shape.simplify Ops.O.(e * int 10))
+            (Symbolic.uop_given_valid Ops.O.(e < int 3) Ops.O.(e * int 10)));
+      cases "keeps the parameter of an outer hold apart, read by" ~id:fst
+        [
+          ( "another clause alone",
+            fun p ->
+              (Ops.O.((a < int 4) land (p * int 2 < int 5)), Ops.O.(a * int 2))
+          );
+          ( "the value a clause bounds and a range's own bound",
+            fun p ->
+              let e = Ops.O.(var "b" 0 2 + p) in
+              let r = Ops.range ~axis_type:Loop (Sym Ops.O.(e + int 1)) [ 9 ] in
+              (Ops.O.(e < int 4), Ops.O.(r + e)) );
+        ]
+        (fun (_, graphs) ->
+          (* The held parameter does as the variable [p] of its bounds, which a
+             sum orders after [b] as it does the parameter. *)
+          let p = var "p" 0 3 in
+          let held = Ops.hold p [ (p, (Ops.vmin p, Ops.vmax p)) ] in
+          let given p =
+            let valid, u = graphs p in
+            Symbolic.uop_given_valid valid u
+          in
+          equal uop (given p) (Ops.release (given (snd (List.hd held))) held));
       prop "has u's values wherever valid holds" ~examples:[ wrapping_sum ]
         given_valid_case keeps_value_where_valid;
     ]

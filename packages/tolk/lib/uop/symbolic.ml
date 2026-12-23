@@ -74,13 +74,8 @@ let clause_bounds valid =
   in
   List.fold_left add [] (List.concat_map stated (split_uop valid Op.And))
 
-let fake i e lo hi = variable ~dtype:(dtype e) ("fake" ^ string_of_int i) lo hi
-
-(* [s], an expression over the variables of [subs], simplified, each variable
-   put back, and simplified again. *)
-let simplified_back s subs =
-  let back = List.map (fun (e, x) -> (x, e)) subs in
-  simplify (substitute ~calls:Skip ~pass:Fixed_point (simplify s) back)
+(* [s], which holds [held], simplified, released, and simplified again. *)
+let simplified_back s held = simplify (release (simplify s) held)
 
 (* Whether the clause [e >= lo] states that a term of [e] is at least 1: [lo] is
    1 and [e] is a sum, which does not wrap, of irreducible terms other than
@@ -99,15 +94,16 @@ let term_at_least_1 e lo =
 (* [u] simplified knowing that some term of the sum [e] is at least 1: each term
    in turn is assumed so, and the result kept where every assumption gives it.
    Of a stack of two lanes, each lane they agree on is kept. *)
-let given_term_at_least_1 u i e =
-  let candidates =
-    List.map (fun t -> (t, fake i t one (vmax t))) (split_uop e Op.Add)
-  in
+let given_term_at_least_1 u e =
+  let terms = split_uop e Op.Add in
   let slice = backward_slice_with_self ~calls:Skip u in
-  if not (List.for_all (fun (t, _) -> Nodes.mem t slice) candidates) then u
+  if not (List.for_all (fun t -> Nodes.mem t slice) terms) then u
   else
-    let given c = simplified_back (assuming u [ c ]) [ c ] in
-    match List.map given candidates with
+    let given t =
+      let held = hold u [ (t, (one, vmax t)) ] in
+      simplified_back (assuming u held) held
+    in
+    match List.map given terms with
     | n :: news when List.for_all (( == ) n) news -> n
     | n :: _ as news
       when op u = Op.Stack && List.compare_length_with (src u) 2 = 0 ->
@@ -119,19 +115,18 @@ let given_term_at_least_1 u i e =
 let uop_given_valid ?(try_simplex = true) valid u =
   let or_bound f e = function Some c -> `Int c | None -> f e in
   let exprs =
-    List.mapi
-      (fun i (e, (lo, hi)) -> (i, e, or_bound vmin e lo, or_bound vmax e hi))
+    List.map
+      (fun (e, (lo, hi)) -> (e, (or_bound vmin e lo, or_bound vmax e hi)))
       (clause_bounds valid)
   in
-  let simplex u (i, e, lo, _) =
-    if try_simplex && term_at_least_1 e lo then given_term_at_least_1 u i e
-    else u
+  let simplex u (e, (lo, _)) =
+    if try_simplex && term_at_least_1 e lo then given_term_at_least_1 u e else u
   in
   let u = List.fold_left simplex u exprs in
   (* every clause at once, each expression whole *)
-  let subs = List.map (fun (i, e, lo, hi) -> (e, fake i e lo hi)) exprs in
-  let s = assuming u subs in
-  if s == u then u else simplified_back s subs
+  let held = hold u exprs in
+  let s = assuming u held in
+  if s == u then u else simplified_back s held
 
 (* A clause on an expression others depend on comes first, then one of tighter
    bound, so that a weaker clause does not hide what a stronger one shows. *)

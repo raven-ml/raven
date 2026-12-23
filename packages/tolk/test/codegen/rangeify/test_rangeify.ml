@@ -3539,7 +3539,7 @@ let allocation =
             (fun n ->
               let sink = centred n in
               words (fun () -> schedule sink))
-            100);
+            200);
       (* Without the rule of values several kernels compute, the last output
          computes the whole chain and the kernels hold [m^2] nodes. *)
       test

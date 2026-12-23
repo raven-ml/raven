@@ -1115,6 +1115,37 @@ let reduce_simplifying =
           equal (list Dtypes.const)
             (List.init 6 (fun k -> `Float (2. *. float_of_int k)))
             (Interpreter.eval_over ~buffers:[] [ o ] u));
+      test
+        "a sum of a sum keeps two outside values of one type and bounds apart"
+        (fun () ->
+          let a = var "a" 0 2 and b = var "b" 0 2 in
+          let outer = Ops.range ~axis_type:Weak (Int 6) [ 0 ]
+          and inner = Ops.range ~axis_type:Weak (Int 8) [ 1 ] in
+          let below v = Ops.where Ops.O.(inner < v * Ops.int 2) two zero in
+          let row = sum Ops.O.(below a + below b) [ inner ] in
+          let u =
+            reduce_simplify
+              (sum (Ops.where Ops.O.(outer < b * Ops.int 2) row zero) [ outer ])
+          in
+          sums_to ~vars:[ ("a", i 2); ("b", i 1) ] (`Float 24.) u);
+      cases "a sum reads the program's variable of any name" ~id:Fun.id
+        [ "in0"; "in1"; "in2"; "in3" ] (fun name ->
+          let own = var name 0 4 and a = var "a" 0 2 in
+          let r = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
+          sums_to
+            ~vars:[ (name, i 1); ("a", i 2) ]
+            (i 4)
+            (reduce_simplify
+               (sum (Ops.where Ops.O.(r < a * Ops.int 2) own (Ops.int 0)) [ r ])));
+      cases "a sum reads a value of the program's variable of any name"
+        ~id:Fun.id [ "in0"; "in1"; "in2"; "in3" ] (fun name ->
+          let own = var name 0 4 in
+          let r = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
+          sums_to
+            ~vars:[ (name, i 1) ]
+            (`Float 6.)
+            (reduce_simplify
+               (sum (Ops.where Ops.O.(r < Ops.int 4 - own) two zero) [ r ])));
       test "a sum left with a range after collapsing is left" (fun () ->
           let u =
             sum

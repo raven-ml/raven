@@ -1723,6 +1723,17 @@ val assuming : t -> (t * t) list -> t
     read: it leaves each range it does not replace whole, bound included, since
     a loop is one loop wherever it is read. *)
 
+val hold : t -> (t * (Dtype.value * Dtype.value)) list -> (t * t) list
+(** [hold u values] pairs each value of [values], given with its least and
+    greatest value, with a scalar parameter that stands for it while [u] is
+    rewritten: of the value's type and those bounds, and no parameter that [u]
+    or a value reads, whatever the program names its own. Replace the values by
+    {!substitute} or {!assuming}, and put them back by {!release}. *)
+
+val release : t -> (t * t) list -> t
+(** [release u held] is [u] with each value of [held] in place of its parameter
+    ({!hold}), as it was: what a value reads is not rewritten. *)
+
 val pm_substitute : (t Tbl.t, t) Pattern_matcher.t
 (** [pm_substitute] replaces each node its context maps by its image. *)
 

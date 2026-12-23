@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel built with tolk that names a variable `in0`, `fake0`, `load0` and so
+  on no longer computes a wrong sum or index, or is refused, where a value tolk
+  held under that name has the variable's type and bounds.
 - `Schedule.create_schedule` refuses a store that no kernel holds. With `SPEC=0`
   the write was dropped and nothing said so.
 - A loop as long as loaded values say compiles where that count selects twice by
