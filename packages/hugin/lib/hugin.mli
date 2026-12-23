@@ -1800,7 +1800,9 @@ end
 (** {1:extending Extending}
 
     A mark is a list of channel bindings and a function that draws one panel's
-    rows. The built-in marks are written with these modules. *)
+    rows. The built-in marks are written with these modules. {!contour} and
+    {!isoline} take one thing more: {!draw} warns for them of a field without a
+    position, whose rows, all dropped, no draw function sees. *)
 
 (** Roles.
 
