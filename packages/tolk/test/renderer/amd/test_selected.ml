@@ -94,9 +94,10 @@ let mask_lines joined =
 let by_8 x = Ops.alu x Shl [ i32 3 ]
 
 (* The instructions whose names start with one of [prefixes] in what [build]
-   makes of [n] elements of a thread, of type [dt]. *)
-let instructions prefixes dt n build =
-  let index = Ops.special (Ops.Int 8) "lidx0" in
+   makes of [n] elements, of type [dt], that [index] numbers: a thread's own, if
+   it is left out. *)
+let instructions ?(index = Ops.special (Ops.Int 8) "lidx0") prefixes dt n build
+    =
   let element slot dt = at (buffer slot 8 dt) index in
   let x = build (List.init n (fun k -> Ops.load (element (k + 1) dt) [])) in
   let name line = List.hd (String.split_on_char ' ' (String.trim line)) in
@@ -110,6 +111,68 @@ let instructions prefixes dt n build =
 let sum_lines build =
   let build = function [ a; b; c ] -> build a b c | _ -> assert false in
   List.tl (instructions [ "v_add"; "v_sub"; "v_lshl" ] Dtype.Int32 3 build)
+
+(* The least and the greatest of an integer and another, or a constant that is a
+   literal, of a thread's own values, in vectors, and of a group's, in
+   scalars. *)
+let extrema =
+  let ints = Dtype.[ Int8; Uint8; Int16; Uint16; Int32; Uint32 ] in
+  let all f = List.concat_map f [ true; false ] in
+  let given =
+    List.concat_map
+      (fun dt ->
+        all (fun least ->
+            all (fun by_constant ->
+                all (fun is_scalar -> [ (dt, least, by_constant, is_scalar) ]))))
+      ints
+  in
+  let named (dt, least, by_constant, is_scalar) =
+    Format.asprintf "%s of %a and %s, in %s"
+      (if least then "least" else "greatest")
+      Dtype.pp dt
+      (if by_constant then "a constant" else "another")
+      (if is_scalar then "scalars" else "vectors")
+  in
+  cases "the least or the greatest of integers is one line" ~id:named given
+    (fun (dt, least, by_constant, is_scalar) ->
+      let build xs =
+        let x = List.hd xs in
+        let y =
+          if by_constant then Ops.const ~dtype:dt (`Int (Bigint.of_int 100))
+          else List.nth xs 1
+        in
+        Ops.where (if least then Ops.lt x y else Ops.lt y x) x y
+      in
+      let index = if is_scalar then Some (Ops.int 0) else None in
+      let made =
+        instructions ?index
+          [ "v_min"; "v_max"; "v_cmp"; "v_cnd"; "s_min"; "s_max"; "s_c" ]
+          dt
+          (if by_constant then 1 else 2)
+          build
+      in
+      let line =
+        Printf.sprintf "%s_%s32"
+          (if least then "min" else "max")
+          (if Dtype.is_unsigned dt then "u" else "i")
+      in
+      equal (list string)
+        [ (if is_scalar then "s_" ^ line else "v_" ^ line ^ "_e32") ]
+        made)
+
+(* The lines that compute in scalars for a group's least of two integers, read
+   by a selection that another comparison makes. *)
+let least_chosen () =
+  let build = function
+    | [ x; y; z; w ] -> Ops.where (Ops.lt z w) (Ops.where (Ops.lt x y) x y) z
+    | _ -> assert false
+  in
+  let computes name =
+    let is prefix = String.starts_with ~prefix name in
+    not (List.exists is [ "s_load"; "s_wait"; "s_endpgm" ])
+  in
+  instructions ~index:(Ops.int 0) [ "s_" ] Dtype.Int32 4 build
+  |> List.filter computes
 
 (* A test of two numbers, and the comparison that makes it, by whether they are
    floats. *)
@@ -248,6 +311,13 @@ let () =
            ]
            (fun (_, build, expected) ->
              equal (list string) expected (sum_lines build));
+         extrema;
+         (* A least writes over what a comparison leaves in [scc]. *)
+         test "a least is taken before the comparison that chooses it"
+           (fun () ->
+             equal (list string)
+               [ "s_min_i32"; "s_cmp_lt_i32"; "s_cselect_b32" ]
+               (least_chosen ()));
          cases "a comparison takes one line, as its opposite does"
            ~id:(fun (dt, (name, _), _) ->
              Format.asprintf "%s, of %a" name Dtype.pp dt)

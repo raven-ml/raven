@@ -199,6 +199,16 @@ let integer_rules =
         ("v_add_co_ci_u32", fun x y carry -> add (add x y) carry);
         ("v_sub_co_ci_u32", fun x y carry -> sub (sub x y) carry);
       ]
+  @ each
+      [ ("i32", signed); ("u32", low) ]
+      (fun (name, widen) ->
+        let least x y = min (widen x) (widen y)
+        and greatest x y = max (widen x) (widen y) in
+        each [ "s"; "v" ] (fun file ->
+            [
+              (Printf.sprintf "%s_min_%s" file name, narrow least);
+              (Printf.sprintf "%s_max_%s" file name, narrow greatest);
+            ]))
   @ each shifts (fun (name, kind, f32, f64) ->
       [
         (Printf.sprintf "s_%s_%s32" name kind, u32 (binary f32));
@@ -267,7 +277,7 @@ let conversion_rules =
 let values = integer_rules @ float_rules @ conversion_rules
 
 (* What the mask that a mnemonic writes holds, or [scc] after it. That of
-   [v_mad_co_*] is not checked: tolk reads none. *)
+   [v_mad_co_*], [s_min_*] and [s_max_*] is not checked: tolk reads none. *)
 let flags =
   let open Int64 in
   let float_compares (name, dt) =

@@ -19,6 +19,7 @@
   toy
   allocation
   checked
+  amd_manual
   encodings
   lane_state
   selection_kernels
@@ -34,6 +35,16 @@
   rig
   unix
   (re_export tolk_platform)))
+
+; What AMD's manual says of its instructions, for the checker.
+
+(rule
+ (with-stdout-to
+  amd_manual.ml
+  (progn
+   (echo "let writes_scc = {|")
+   (cat ../renderer/amd/writes_scc.golden)
+   (echo "|}\n"))))
 
 ; Running kernels and schedules on rig's host and software devices through the
 ; engine.

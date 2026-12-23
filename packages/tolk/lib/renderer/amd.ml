@@ -428,6 +428,12 @@ module Make () : S = struct
   let s_cselect_b32 = narrow "s_cselect_b32" 0x30
   let s_cselect_b64 = wide "s_cselect_b64" 0x31
 
+  (* They write over [scc], as the sums, shifts and bitwise lines below do. *)
+  let s_min_i32 = narrow "s_min_i32" 0x12
+  let s_min_u32 = narrow "s_min_u32" 0x13
+  let s_max_i32 = narrow "s_max_i32" 0x14
+  let s_max_u32 = narrow "s_max_u32" 0x15
+
   (* [scc] is the carry of a sum, and whether the others but the products are
      not zero. [s_bfe] takes the first bit in the low half of its second source
      and the count from bit 16. *)
@@ -566,6 +572,10 @@ module Make () : S = struct
           (compute vop2 (mnemonic ^ "_e32") opcode (vd count));
     }
 
+  let v_min_i32 = binary "v_min_i32" 0x11
+  let v_max_i32 = binary "v_max_i32" 0x12
+  let v_min_u32 = binary "v_min_u32" 0x13
+  let v_max_u32 = binary "v_max_u32" 0x14
   let v_lshlrev_b32 = binary "v_lshlrev_b32" 0x18
   let v_lshrrev_b32 = binary "v_lshrrev_b32" 0x19
   let v_ashrrev_i32 = binary "v_ashrrev_i32" 0x1a
@@ -887,6 +897,7 @@ module Make () : S = struct
     List.concat
       [
         all [ s_mov_b32; s_cselect_b32; s_add_co_u32; s_sub_co_u32 ];
+        all [ s_min_i32; s_min_u32; s_max_i32; s_max_u32 ];
         all [ s_lshl_b32; s_lshr_b32; s_ashr_i32; s_and_b32; s_or_b32 ];
         all [ s_xor_b32; s_and_not1_b32; s_bfe_u32; s_bfe_i32; s_mul_i32 ];
         all [ s_cmp_lt_i32; s_cmp_eq_u32; s_cmp_lg_u32; s_cmp_lt_u32 ];
@@ -902,6 +913,7 @@ module Make () : S = struct
         [ v_rsq_f64; v_cvt_f16_f32; v_cvt_f32_f16; v_trunc_f16; v_floor_f64 ];
         both [ v_lshlrev_b32; v_lshrrev_b32; v_ashrrev_i32; v_and_b32 ];
         both [ v_or_b32; v_xor_b32; v_add_nc_u32; v_sub_nc_u32 ];
+        both [ v_min_i32; v_max_i32; v_min_u32; v_max_u32 ];
         both [ v_add_f32; v_sub_f32; v_mul_f32; v_add_f64; v_mul_f64 ];
         all [ v_mul_lo_u32; v_mad_u32_u24 ];
         all [ v_bfe_u32; v_bfe_i32; v_add3_u32; v_lshl_add_u32; v_perm_b32 ];
@@ -1407,6 +1419,9 @@ module Make () : S = struct
     else if commutes && not (in_scalar a) then on in_scalar dt short [ b; a ]
     else on in_scalar dt [ (None, long) ] [ a; b ]
 
+  (* [x] and [y], the constant last. *)
+  let constant_last x y = if literal x <> None then (y, x) else (x, y)
+
   (* 32 and 64 bits
 
      A value of 64 bits is two registers, the low half first. One of fewer than
@@ -1595,15 +1610,32 @@ module Make () : S = struct
       |> of_halves in_scalar ~scalar:false dt
     else choose dt a b
 
+  (* The least or the greatest of the integers [a] and [b], of 32 bits or
+     fewer. *)
+  let extremum_of in_scalar ~scalar dt extremum a b =
+    let a, b = constant_last (extended in_scalar a) (extended in_scalar b) in
+    let on_scalars, on_vectors =
+      match (extremum, signed dt) with
+      | Selection.Least, true -> (s_min_i32, v_min_i32)
+      | Least, false -> (s_min_u32, v_min_u32)
+      | Greatest, true -> (s_max_i32, v_max_i32)
+      | Greatest, false -> (s_max_u32, v_max_u32)
+    in
+    if scalar then on in_scalar dt on_scalars [ a; b ]
+    else on_two in_scalar dt on_vectors a b
+
   let selected in_scalar u =
-    let dt = dtype u in
+    let dt = dtype u and scalar = in_scalar u in
     let c = nth u 0 and a = nth u 1 and b = nth u 2 in
-    if Dtype.is_bool dt || not (in_scalar u) then by_thread in_scalar dt c a b
-    else
-      let deps = [ test in_scalar c ] in
-      if bits dt = 64 then
-        on in_scalar ~deps dt [ (None, s_cselect_b64) ] [ a; b ]
-      else on in_scalar ~deps dt s_cselect_b32 [ a; b ]
+    match Selection.extremum u with
+    | Some extremum when Dtype.is_int dt && bits dt < 64 ->
+        extremum_of in_scalar ~scalar dt extremum a b
+    | _ when Dtype.is_bool dt || not scalar -> by_thread in_scalar dt c a b
+    | _ ->
+        let deps = [ test in_scalar c ] in
+        if bits dt = 64 then
+          on in_scalar ~deps dt [ (None, s_cselect_b64) ] [ a; b ]
+        else on in_scalar ~deps dt s_cselect_b32 [ a; b ]
 
   (* Integers *)
 
@@ -1707,7 +1739,7 @@ module Make () : S = struct
     and difference = (v_sub_co_u32, v_sub_co_ci_u32) in
     let by_half row a b =
       let on_half a b =
-        let a, b = if literal a <> None then (b, a) else (a, b) in
+        let a, b = constant_last a b in
         let decided v = Gpu.decided (Ops.op u) v ~constant:b ~other:a in
         match Option.bind (literal b) decided with
         | Some x -> x
@@ -1752,8 +1784,8 @@ module Make () : S = struct
     let dt = dtype u in
     let two ?commutes row a b = on_two in_scalar ?commutes dt row a b in
     let long row a b =
-      if literal a <> None then on in_scalar dt row [ b; a ]
-      else on in_scalar dt row [ a; b ]
+      let a, b = constant_last a b in
+      on in_scalar dt row [ a; b ]
     in
     match dt with
     | Dtype.Float32 ->

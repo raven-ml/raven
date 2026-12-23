@@ -27,13 +27,8 @@ let starts_with_one_of prefixes u =
   Option.fold (Isa.code u) ~none:false ~some:(fun code ->
       List.exists (starts code) prefixes)
 
-(* The scalar instructions of AMD that write [scc]. *)
-let amd_flags =
-  let sums = [ "s_add_co_"; "s_sub_co_" ] and tests = [ "s_cmp_" ] in
-  let bits = [ "s_and_"; "s_or_"; "s_xor_" ] in
-  let shifts = [ "s_lshl_"; "s_lshr_"; "s_ashr_"; "s_bfe_" ] in
-  starts_with_one_of (sums @ bits @ shifts @ tests)
-
+(* The instructions that write [scc], by AMD's manual. *)
+let amd_flags = is_one_of (String.split_on_char '\n' Amd_manual.writes_scc)
 let amd_together = starts_with_one_of [ "s_barrier_"; "v_wmma_" ]
 let nvidia_together = starts_with_one_of [ "bar.sync"; "hmma." ]
 let none = Fun.const false
