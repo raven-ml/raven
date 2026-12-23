@@ -12,25 +12,20 @@
     (CFF) Version 2} table.
 
     Coordinates are in font units, y up, as charstrings give them. Decoding and
-    running raise {!Malformed} or {!Unsupported} on data they cannot read, and
-    nothing else: every read is checked against the table's end, the argument
-    stack holds at most 48 numbers in CFF and 513 in CFF2, subroutines nest at
-    most 10 deep, as the formats say, and a glyph runs at most 65535 bytes of
-    charstring and subroutine code, hugin's own bound against calls that fan
-    out. A variable CFF2 font runs as its default instance, where
-    every [blend] gives its default values. *)
-
-exception Malformed of string
-exception Unsupported of string
+    running raise {!Table.Malformed} or {!Table.Unsupported} on data they cannot
+    read, and nothing else: the argument stack holds at most 48 numbers in CFF
+    and 513 in CFF2, subroutines nest at most 10 deep, as the formats say, and a
+    glyph runs at most 65535 bytes of charstring and subroutine code, hugin's
+    own bound against calls that fan out. A variable CFF2 font runs as its
+    default instance, where every [blend] gives its default values. *)
 
 type t
 (** The type for decoded CFF and CFF2 tables. *)
 
-val decode : cff2:bool -> glyphs:int -> string -> off:int -> len:int -> t
-(** [decode ~cff2 ~glyphs s ~off ~len] is the ['CFF '] table, or the ['CFF2']
-    table if [cff2], at [off] in [s], [len] bytes long, whose CharStrings must
-    number [glyphs]. It reads the structure; {!run} reads a glyph's
-    charstring. *)
+val decode : cff2:bool -> glyphs:int -> Table.t -> t
+(** [decode ~cff2 ~glyphs t] is the ['CFF '] table [t], or the ['CFF2'] table if
+    [cff2], whose CharStrings must number [glyphs]. It reads the structure;
+    {!run} reads a glyph's charstring. *)
 
 (** The events a charstring draws, in order: contours start with [move] and
     end with [close], which also closes a contour by a line back to its start
@@ -52,7 +47,7 @@ val charstring : t -> int -> string
     [rmoveto], [rlineto], [rrcurveto] and [endchar], each delta a number the
     charstring holds exactly. Running it gives the same events.
 
-    Raises {!Unsupported} if it would take more than 65535 bytes. *)
+    Raises {!Table.Unsupported} if it would take more than 65535 bytes. *)
 
 val check : t -> int -> sink -> int
 (** [check c g sink] is [run c g sink], then raises as {!charstring} would. It

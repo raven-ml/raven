@@ -5,6 +5,7 @@
 
 open Hugin_gg
 open Hugin_literal
+open Table
 
 type glyph = int
 type slant = [ `Normal | `Italic | `Oblique ]
@@ -15,56 +16,7 @@ let pp_error ppf = function
   | Malformed msg -> Format.fprintf ppf "malformed font: %s" msg
   | Unsupported msg -> Format.fprintf ppf "unsupported font: %s" msg
 
-exception Decode_error of error
-
-let malformed fmt =
-  Printf.ksprintf (fun msg -> raise (Decode_error (Malformed msg))) fmt
-
-let unsupported fmt =
-  Printf.ksprintf (fun msg -> raise (Decode_error (Unsupported msg))) fmt
-
-(* Tables
-
-   A table is a range of the font's bytes. Reads are relative to its start and
-   fail as malformed past its end, so that a decoded font never reads outside
-   what it validated. Positions are sums of offsets read from the file, never
-   negative. *)
-
-type range = File | Table of string | Glyph of int
-type table = { s : string; range : range; off : int; len : int }
-
-(* [past t i] fails on a read of [t] that would end at its byte [i]. Messages
-   give positions in the file. *)
-let past t i =
-  match t.range with
-  | File -> malformed "the file ends before byte %d" i
-  | Table tag -> malformed "the '%s' table ends before byte %d" tag (t.off + i)
-  | Glyph g -> malformed "the data of glyph %d ends before byte %d" g (t.off + i)
-
-(* [check_end t stop] checks that [t] holds its bytes before [stop]. *)
-let check_end t stop = if stop > t.len then past t stop
-
-let u8 t i =
-  check_end t (i + 1);
-  Char.code (String.unsafe_get t.s (t.off + i))
-
-let i8 t i =
-  let v = u8 t i in
-  if v >= 0x80 then v - 0x100 else v
-
-let u16 t i =
-  check_end t (i + 2);
-  String.get_uint16_be t.s (t.off + i)
-
-let i16 t i =
-  check_end t (i + 2);
-  String.get_int16_be t.s (t.off + i)
-
-let i32 t i =
-  check_end t (i + 4);
-  Int32.to_int (String.get_int32_be t.s (t.off + i))
-
-let u32 t i = i32 t i land 0xFFFF_FFFF
+(* Tables *)
 
 let directory s =
   let file = { s; range = File; off = 0; len = String.length s } in
@@ -88,7 +40,7 @@ let directory s =
 
 type cmap =
   | Segments of {
-      sub : table;
+      sub : Table.t;
       ends : int array;
       starts : int array;
       deltas : int array;
@@ -100,12 +52,12 @@ type cmap =
 
 (* A table starting at [pos] of [t], ending with it; past its end it is empty,
    and every read of it fails. *)
-let subtable (t : table) pos = { t with off = t.off + pos; len = t.len - pos }
+let subtable (t : Table.t) pos = { t with off = t.off + pos; len = t.len - pos }
 
 (* Format 4 segments, the last of which, starting at U+FFFF, maps nothing. *)
 let segments sub =
   let seg2 = u16 sub 6 in
-  if seg2 mod 2 = 1 then malformed "'cmap' format 4: odd segment count";
+  if seg2 mod 2 = 1 then fault sub "format 4: odd segment count";
   let n = seg2 / 2 in
   let ends = Array.init n (fun i -> u16 sub (14 + (2 * i))) in
   let starts = Array.init n (fun i -> u16 sub (16 + seg2 + (2 * i))) in
@@ -118,25 +70,25 @@ let segments sub =
         | ro ->
             let start = starts.(i) and stop = ends.(i) in
             if start <= stop && start <> 0xFFFF then
-              check_end sub (pos + ro + (2 * (stop - start)) + 2);
+              check sub (pos + ro) (2 * (stop - start + 1));
             pos + ro)
   in
   for i = 1 to n - 1 do
     if ends.(i) <= ends.(i - 1) then
-      malformed "'cmap' format 4: segments not in increasing order"
+      fault sub "format 4: segments not in increasing order"
   done;
   Segments { sub; ends; starts; deltas; offsets }
 
 let groups sub =
   let n = u32 sub 12 in
-  check_end sub (16 + (12 * n));
+  check sub 16 (12 * n);
   let field k i = u32 sub (16 + (12 * i) + k) in
   let starts = Array.init n (field 0) in
   let ends = Array.init n (field 4) in
   let glyphs = Array.init n (field 8) in
   for i = 0 to n - 1 do
     if starts.(i) > ends.(i) || (i > 0 && starts.(i) <= ends.(i - 1)) then
-      malformed "'cmap' format 12: groups not in increasing order"
+      fault sub "format 12: groups not in increasing order"
   done;
   Groups { starts; ends; glyphs }
 
@@ -218,8 +170,8 @@ type kern_subtable = { pairs : int; count : int; override : bool }
 
 type kerning =
   | No_kerning
-  | Gpos of { gpos : table; lookups : pairs list list }
-  | Kern of { kern : table; subtables : kern_subtable list }
+  | Gpos of { gpos : Table.t; lookups : pairs list list }
+  | Kern of { kern : Table.t; subtables : kern_subtable list }
 
 let value_size format =
   let n = ref 0 in
@@ -246,7 +198,7 @@ let check_coverage t pos =
       for i = 0 to n - 1 do
         let g = u16 t (pos + 4 + (2 * i)) in
         if i > 0 && g <= u16 t (pos + 2 + (2 * i)) then
-          malformed "'GPOS': coverage not in increasing order"
+          fault t "coverage not in increasing order"
       done;
       n - 1
   | 2 ->
@@ -256,11 +208,11 @@ let check_coverage t pos =
         let r = pos + 4 + (6 * i) in
         let start = u16 t r and stop = u16 t (r + 2) in
         if start > stop || (i > 0 && start <= u16 t (r - 4)) then
-          malformed "'GPOS': coverage ranges not in increasing order";
+          fault t "coverage ranges not in increasing order";
         last := Int.max !last (u16 t (r + 4) + stop - start)
       done;
       !last
-  | f -> malformed "'GPOS': coverage format %d" f
+  | f -> fault t "coverage format %d" f
 
 let coverage_index t pos g =
   match u16 t pos with
@@ -279,17 +231,17 @@ let check_classes t pos count =
   | 1 ->
       for i = 0 to u16 t (pos + 4) - 1 do
         if u16 t (pos + 6 + (2 * i)) >= count then
-          malformed "'GPOS': class beyond the class count"
+          fault t "class beyond the class count"
       done
   | 2 ->
       for i = 0 to u16 t (pos + 2) - 1 do
         let r = pos + 4 + (6 * i) in
         if u16 t r > u16 t (r + 2) || (i > 0 && u16 t r <= u16 t (r - 4)) then
-          malformed "'GPOS': class ranges not in increasing order";
+          fault t "class ranges not in increasing order";
         if u16 t (r + 4) >= count then
-          malformed "'GPOS': class beyond the class count"
+          fault t "class beyond the class count"
       done
-  | f -> malformed "'GPOS': class definition format %d" f
+  | f -> fault t "class definition format %d" f
 
 let class_of t pos g =
   match u16 t pos with
@@ -311,18 +263,18 @@ let pair_subtable t pos =
   match u16 t pos with
   | 1 ->
       let count = u16 t (pos + 8) in
-      if last >= count then malformed "'GPOS': coverage beyond the pair sets";
+      if last >= count then fault t "coverage beyond the pair sets";
       let record = 2 + value_size format1 + value_size format2 in
       let sets =
         Array.init count (fun i ->
             let set = pos + u16 t (pos + 10 + (2 * i)) in
             let n = u16 t set in
-            check_end t (set + 2 + (n * record));
+            check t (set + 2) (n * record);
             for j = 1 to n - 1 do
               if
                 u16 t (set + 2 + (j * record))
                 <= u16 t (set + 2 + ((j - 1) * record))
-              then malformed "'GPOS': pairs not in increasing order"
+              then fault t "pairs not in increasing order"
             done;
             set)
       in
@@ -331,15 +283,15 @@ let pair_subtable t pos =
       let classes1 = pos + u16 t (pos + 8)
       and classes2 = pos + u16 t (pos + 10) in
       let count1 = u16 t (pos + 12) and count2 = u16 t (pos + 14) in
-      if count1 = 0 || count2 = 0 then malformed "'GPOS': empty class matrix";
+      if count1 = 0 || count2 = 0 then fault t "empty class matrix";
       check_classes t classes1 count1;
       check_classes t classes2 count2;
       let records = pos + 16 in
       let size = value_size format1 + value_size format2 in
-      check_end t (records + (count1 * count2 * size));
+      check t records (count1 * count2 * size);
       Class_pairs
         { coverage; format1; format2; classes1; classes2; count2; records }
-  | f -> malformed "'GPOS': pair adjustment format %d" f
+  | f -> fault t "pair adjustment format %d" f
 
 (* The pair adjustment subtables of the lookups that [kern] features refer to,
    each lookup once, in lookup order, or [None] if no feature is [kern]. *)
@@ -355,7 +307,7 @@ let gpos t =
       let f = features + u16 t (r + 4) in
       for j = 0 to u16 t (f + 2) - 1 do
         let l = u16 t (f + 4 + (2 * j)) in
-        if l >= lookup_count then malformed "'GPOS': lookup %d does not exist" l;
+        if l >= lookup_count then fault t "lookup %d does not exist" l;
         kern.(l) <- true
       done
     end
@@ -411,14 +363,14 @@ let kern t =
         let n = u16 t (pos + 6) in
         let acc =
           if coverage land 0xFF07 = 1 then begin
-            check_end t (pos + 14 + (6 * n));
+            check t (pos + 14) (6 * n);
             for j = 1 to n - 1 do
               let key k =
                 (u16 t (pos + 14 + (6 * k)) lsl 16)
                 lor u16 t (pos + 16 + (6 * k))
               in
               if key j <= key (j - 1) then
-                malformed "'kern': pairs not in increasing order"
+                fault t "pairs not in increasing order"
             done;
             { pairs = pos + 14; count = n; override = coverage land 8 <> 0 }
             :: acc
@@ -454,11 +406,11 @@ type shape =
     }
   | Composite of (int * Affine.t) list (* Components and their maps. *)
 
-let simple g t contours =
+let simple t contours =
   let ends = Array.init contours (fun i -> u16 t (10 + (2 * i))) in
   for i = 1 to contours - 1 do
     if ends.(i) <= ends.(i - 1) then
-      malformed "glyph %d: contour ends not in increasing order" g
+      fault t "contour ends not in increasing order"
   done;
   let n = ends.(contours - 1) + 1 in
   let flags = Bytes.create n in
@@ -475,7 +427,7 @@ let simple g t contours =
       else 0
     in
     if !i + repeat >= n then
-      malformed "glyph %d: flags repeat past its points" g;
+      fault t "flags repeat past its points";
     Bytes.fill flags !i (repeat + 1) (Char.unsafe_chr f);
     i := !i + repeat + 1
   done;
@@ -500,11 +452,11 @@ let simple g t contours =
 
 let f2dot14 t pos = float (i16 t pos) /. 16384.
 
-let composite g t =
+let composite t =
   let rec components pos acc =
     let flags = u16 t pos and c = u16 t (pos + 2) in
     if flags land 0x2 = 0 then
-      unsupported "glyph %d: component placed by point matching" g;
+      unsupported "%s: component placed by point matching" (name t);
     let words = flags land 0x1 <> 0 in
     let dx, dy, pos =
       if words then (float (i16 t (pos + 4)), float (i16 t (pos + 6)), pos + 8)
@@ -538,7 +490,7 @@ let composite g t =
 (* [origins.(g)] is the x coordinate, among glyph [g]'s own, of its origin:
    rasterizers move a glyph so that the least x its header states is its left
    side bearing. Components are placed by their own coordinates. *)
-type glyphs = { glyf : table; loca : int array; origins : int array }
+type glyphs = { glyf : Table.t; loca : int array; origins : int array }
 
 (* A face's outlines: TrueType's quadratic ones or CFF's cubic ones. *)
 type outlines = Glyf of glyphs | Cff of Cff.t
@@ -556,9 +508,9 @@ let shape glyphs g =
       }
     in
     let contours = i16 t 0 in
-    check_end t 10 (* The header. *);
-    if contours > 0 then simple g t contours
-    else if contours < 0 then composite g t
+    check t 0 10 (* The header. *);
+    if contours > 0 then simple t contours
+    else if contours < 0 then composite t
     else Empty
 
 (* Decoding checks every outline whole. Its work is bounded by the size of
@@ -826,7 +778,7 @@ let mac_roman =
 [@@ocamlformat "disable"]
 
 let decode_name t ~utf_16 pos len =
-  check_end t (pos + len);
+  check t pos len;
   let b = Buffer.create len in
   let s = String.sub t.s (t.off + pos) len in
   let i = ref 0 in
@@ -877,15 +829,15 @@ let decode s =
     match find tag with Some t -> t | None -> malformed "no '%s' table" tag
   in
   let head = need "head" and hhea = need "hhea" and maxp = need "maxp" in
-  if u32 head 12 <> 0x5F0F3CF5 then malformed "'head': wrong magic number";
+  if u32 head 12 <> 0x5F0F3CF5 then fault head "wrong magic number";
   let units = u16 head 18 in
   if units < 16 || units > 16384 then
-    malformed "'head': %d units per em not in [16, 16384]" units;
+    fault head "%d units per em not in [16, 16384]" units;
   let upem = float units in
   let glyph_count = u16 maxp 4 in
-  if glyph_count = 0 then malformed "'maxp': no glyphs";
+  if glyph_count = 0 then fault maxp "no glyphs";
   let hmetrics = u16 hhea 34 in
-  if hmetrics = 0 then malformed "'hhea': no horizontal metrics";
+  if hmetrics = 0 then fault hhea "no horizontal metrics";
   let hmtx = need "hmtx" in
   let advances =
     Array.init glyph_count (fun g ->
@@ -897,7 +849,7 @@ let decode s =
       match i16 head 50 with
       | 0 -> false
       | 1 -> true
-      | f -> malformed "'head': loca format %d" f
+      | f -> fault head "loca format %d" f
     in
     let loca =
       Array.init (glyph_count + 1) (fun i ->
@@ -922,17 +874,11 @@ let decode s =
     validate_glyphs glyphs glyph_count;
     Glyf glyphs
   in
-  let cff ~cff2 (t : table) =
-    match Cff.decode ~cff2 ~glyphs:glyph_count t.s ~off:t.off ~len:t.len with
-    | c -> Cff c
-    | exception Cff.Malformed m -> malformed "%s" m
-    | exception Cff.Unsupported m -> unsupported "%s" m
-  in
   let outlines =
     match (find "glyf", find "CFF2", find "CFF ") with
     | Some t, _, _ -> truetype t
-    | None, Some t, _ -> cff ~cff2:true t
-    | None, None, Some t -> cff ~cff2:false t
+    | None, Some t, _ -> Cff (Cff.decode ~cff2:true ~glyphs:glyph_count t)
+    | None, None, Some t -> Cff (Cff.decode ~cff2:false ~glyphs:glyph_count t)
     | None, None, None -> unsupported "no 'glyf', 'CFF ' or 'CFF2' outlines"
   in
   let cmap = cmap (need "cmap") in
@@ -980,12 +926,9 @@ let decode s =
            | Cff c -> (
                let spent = ref 0 and len = String.length s in
                fun g ->
-                 match cff_outline ~spent c upem g with
-                 | path ->
-                     check_work !spent len;
-                     path
-                 | exception Cff.Malformed m -> malformed "%s" m
-                 | exception Cff.Unsupported m -> unsupported "%s" m)
+                 let path = cff_outline ~spent c upem g in
+                 check_work !spent len;
+                 path)
            | Glyf _ -> glyph_outline outlines upem
          in
          inks outline glyph_count);
@@ -1387,7 +1330,8 @@ let font data (face : face) =
 let of_string s =
   match decode s with
   | face -> Ok (font s face)
-  | exception Decode_error e -> Error e
+  | exception Table.Malformed m -> Error (Malformed m)
+  | exception Table.Unsupported m -> Error (Unsupported m)
 
 let of_file path =
   match In_channel.with_open_bin path In_channel.input_all with

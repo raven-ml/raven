@@ -4,36 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 open Hugin_float_text
-
-exception Malformed of string
-exception Unsupported of string
-
-let malformed fmt = Printf.ksprintf (fun m -> raise (Malformed m)) fmt
-let unsupported fmt = Printf.ksprintf (fun m -> raise (Unsupported m)) fmt
-
-(* Bytes
-
-   Reads are relative to the table's start and fail past its end, so a
-   position read from the file, however large or negative, reads nothing
-   outside the table. *)
-
-type tbl = { s : string; off : int; len : int; tag : string }
-
-let need t i stop =
-  if i < 0 || stop > t.len then
-    malformed "the '%s' table ends before byte %d" t.tag (t.off + stop)
-
-let u8 t i =
-  need t i (i + 1);
-  Char.code (String.unsafe_get t.s (t.off + i))
-
-let u16 t i =
-  need t i (i + 2);
-  String.get_uint16_be t.s (t.off + i)
-
-let u32 t i =
-  need t i (i + 4);
-  Int32.to_int (String.get_int32_be t.s (t.off + i)) land 0xFFFF_FFFF
+open Table
 
 (* [uint t i size] is the big-endian unsigned integer of [size] bytes at
    [i]. *)
@@ -60,19 +31,19 @@ let index t ~cff2 what pos =
   else
     let size = u8 t pos in
     if size < 1 || size > 4 then
-      malformed "'%s': the %s INDEX has offsets of %d bytes" t.tag what size;
+      fault t "the %s INDEX has offsets of %d bytes" what size;
     let first = pos + 1 in
     (* The offsets lie in the table before any array is made for them. *)
-    need t first (first + ((n + 1) * size));
+    check t first ((n + 1) * size);
     let offs = Array.init (n + 1) (fun k -> uint t (first + (k * size)) size) in
     if offs.(0) <> 1 then
-      malformed "'%s': the %s INDEX starts at offset %d" t.tag what offs.(0);
+      fault t "the %s INDEX starts at offset %d" what offs.(0);
     for k = 0 to n - 1 do
       if offs.(k + 1) < offs.(k) then
-        malformed "'%s': the %s INDEX's offsets decrease" t.tag what
+        fault t "the %s INDEX's offsets decrease" what
     done;
     let base = first + ((n + 1) * size) - 1 in
-    need t base (base + offs.(n));
+    check t base offs.(n);
     ({ base; offs }, base + offs.(n))
 
 (* DICT data
@@ -89,7 +60,7 @@ let dict t (a, b) =
   let ops = ref [] and args = ref [] and n = ref 0 in
   let push v =
     if !n >= cff2_stack then
-      malformed "'%s': a DICT has more than %d operands" t.tag cff2_stack;
+      fault t "a DICT has more than %d operands" cff2_stack;
     args := v :: !args;
     incr n
   in
@@ -134,17 +105,16 @@ let dict t (a, b) =
       push (float (-((b0 - 251) * 256) - u8 t (!i + 1) - 108));
       i := !i + 2
     end
-    else malformed "'%s': a DICT holds the reserved byte 255" t.tag
+    else fault t "a DICT holds the reserved byte 255"
   done;
-  if !i > b then
-    malformed "'%s': a DICT's last operand runs past its end" t.tag;
+  if !i > b then fault t "a DICT's last operand runs past its end";
   List.rev !ops
 
 let ints t op args =
   Array.map
     (fun v ->
       if Float.is_integer v then Float.to_int v
-      else malformed "'%s': operator %d takes integers" t.tag op)
+      else fault t "operator %d takes integers" op)
     args
 
 (* [find t d op k] is the [k] integer operands of [op] in [d], if present. *)
@@ -153,8 +123,7 @@ let find t d op k =
   | None -> None
   | Some args ->
       let v = ints t op args in
-      if Array.length v <> k then
-        malformed "'%s': operator %d takes %d operands" t.tag op k;
+      if Array.length v <> k then fault t "operator %d takes %d operands" op k;
       Some v
 
 let offset t d op = Option.map (fun v -> v.(0)) (find t d op 1)
@@ -162,7 +131,7 @@ let offset t d op = Option.map (fun v -> v.(0)) (find t d op 1)
 (* Decoded tables *)
 
 type t = {
-  tbl : tbl;
+  tbl : Table.t;
   cff2 : bool;
   charstrings : index;
   global : index;
@@ -178,8 +147,8 @@ let private_dict t ~cff2 d =
   match find t d 18 2 with
   | None -> (empty, 0)
   | Some [| size; off |] ->
-      if size < 0 then malformed "'%s': a Private DICT of size %d" t.tag size;
-      need t off (off + size);
+      if size < 0 then fault t "a Private DICT of size %d" size;
+      check t off size;
       let p = dict t (off, off + size) in
       let local =
         match offset t p 19 with
@@ -193,30 +162,27 @@ let private_dict t ~cff2 d =
    FDSelect at [pos]. *)
 let select t ~cff2 ~glyphs ~fds pos =
   let fd_of = Array.make glyphs 0 in
-  let check fd =
-    if fd >= fds then malformed "'%s': FDSelect names font DICT %d" t.tag fd;
+  let dict fd =
+    if fd >= fds then fault t "FDSelect names font DICT %d" fd;
     fd
   in
   let ranges n ~head ~size ~first ~fd =
-    if n = 0 then malformed "'%s': FDSelect has no ranges" t.tag;
+    if n = 0 then fault t "FDSelect has no ranges";
     let at k = pos + head + (k * size) in
-    if first (at 0) <> 0 then
-      malformed "'%s': FDSelect starts after glyph 0" t.tag;
+    if first (at 0) <> 0 then fault t "FDSelect starts after glyph 0";
     for k = 0 to n - 1 do
       let lo = first (at k) and hi = first (at (k + 1)) in
-      if hi <= lo || hi > glyphs then
-        malformed "'%s': FDSelect ranges out of order" t.tag;
-      Array.fill fd_of lo (hi - lo) (check (fd (at k)))
+      if hi <= lo || hi > glyphs then fault t "FDSelect ranges out of order";
+      Array.fill fd_of lo (hi - lo) (dict (fd (at k)))
     done;
     if first (at n) <> glyphs then
-      malformed "'%s': FDSelect ends at glyph %d of %d" t.tag (first (at n))
-        glyphs
+      fault t "FDSelect ends at glyph %d of %d" (first (at n)) glyphs
   in
   (match u8 t pos with
   | 0 ->
-      need t (pos + 1) (pos + 1 + glyphs);
+      check t (pos + 1) glyphs;
       for g = 0 to glyphs - 1 do
-        fd_of.(g) <- check (u8 t (pos + 1 + g))
+        fd_of.(g) <- dict (u8 t (pos + 1 + g))
       done
   | 3 ->
       ranges (u16 t (pos + 1)) ~head:3 ~size:3 ~first:(u16 t)
@@ -224,58 +190,54 @@ let select t ~cff2 ~glyphs ~fds pos =
   | 4 when cff2 ->
       ranges (u32 t (pos + 1)) ~head:5 ~size:6 ~first:(u32 t)
         ~fd:(fun i -> u16 t (i + 4))
-  | f -> malformed "'%s': FDSelect format %d" t.tag f);
+  | f -> fault t "FDSelect format %d" f);
   fd_of
 
 (* [regions t pos] is the number of regions of each ItemVariationData of the
    VariationStore at [pos]. *)
 let regions t pos =
   let store = pos + 2 in
-  if u16 t store <> 1 then malformed "'%s': ItemVariationStore format" t.tag;
+  if u16 t store <> 1 then fault t "ItemVariationStore format";
   let n = u16 t (store + 6) in
   Array.init n (fun k -> u16 t (store + u32 t (store + 8 + (4 * k)) + 4))
 
-let decode ~cff2 ~glyphs s ~off ~len =
-  let tbl = { s; off; len; tag = (if cff2 then "CFF2" else "CFF ") } in
-  let t = tbl in
+let decode ~cff2 ~glyphs t =
   let major = u8 t 0 in
   if major <> (if cff2 then 2 else 1) then
-    unsupported "'%s' version %d" t.tag major;
+    unsupported "%s version %d" (name t) major;
   let top, global =
     if cff2 then
       let hdr = u8 t 2 and size = u16 t 3 in
-      need t hdr (hdr + size);
+      check t hdr size;
       let global = fst (index t ~cff2 "global Subrs" (hdr + size)) in
       (dict t (hdr, hdr + size), global)
     else
       let _, pos = index t ~cff2 "Name" (u8 t 2) in
       let tops, pos = index t ~cff2 "Top DICT" pos in
       let _, pos = index t ~cff2 "String" pos in
-      if count tops <> 1 then
-        malformed "'%s': %d fonts in one table" t.tag (count tops);
+      if count tops <> 1 then fault t "%d fonts in one table" (count tops);
       (dict t (item tops 0), fst (index t ~cff2 "global Subrs" pos))
   in
   (match find t top 1206 1 with
   | Some [| 2 |] | None -> ()
-  | Some v -> unsupported "'%s': charstrings of type %d" t.tag v.(0));
-  if List.mem_assoc 1220 top then unsupported "'%s': a synthetic font" t.tag;
+  | Some v -> unsupported "%s: charstrings of type %d" (name t) v.(0));
+  if List.mem_assoc 1220 top then unsupported "%s: a synthetic font" (name t);
   let charstrings =
     match offset t top 17 with
     | Some pos -> fst (index t ~cff2 "CharStrings" pos)
-    | None -> malformed "'%s': no CharStrings" t.tag
+    | None -> fault t "no CharStrings"
   in
   if count charstrings <> glyphs then
-    malformed "'%s': %d charstrings for %d glyphs" t.tag (count charstrings)
-      glyphs;
+    fault t "%d charstrings for %d glyphs" (count charstrings) glyphs;
   let cid = cff2 || List.mem_assoc 1230 top in
   let fds =
     if not cid then [| top |]
     else
       match offset t top 1236 with
-      | None -> malformed "'%s': no FDArray" t.tag
+      | None -> fault t "no FDArray"
       | Some pos ->
           let ix = fst (index t ~cff2 "FDArray" pos) in
-          if count ix = 0 then malformed "'%s': no font DICT" t.tag;
+          if count ix = 0 then fault t "no font DICT";
           Array.init (count ix) (fun k -> dict t (item ix k))
   in
   let privates = Array.map (private_dict t ~cff2) fds in
@@ -284,7 +246,7 @@ let decode ~cff2 ~glyphs s ~off ~len =
     | Some pos when cid ->
         select t ~cff2 ~glyphs ~fds:(Array.length fds) pos
     | Some _ | None ->
-        if cid && not cff2 then malformed "'%s': no FDSelect" t.tag;
+        if cid && not cff2 then fault t "no FDSelect";
         Array.make glyphs 0
   in
   let regions =
@@ -296,11 +258,11 @@ let decode ~cff2 ~glyphs s ~off ~len =
       Array.iter
         (fun v ->
           if v < 0 || v >= Array.length r then
-            malformed "'%s': vsindex %d names no ItemVariationData" t.tag v)
+            fault t "vsindex %d names no ItemVariationData" v)
         vsindex)
     regions;
   {
-    tbl;
+    tbl = t;
     cff2;
     charstrings;
     global;
