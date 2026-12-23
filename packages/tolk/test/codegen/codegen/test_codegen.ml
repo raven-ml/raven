@@ -4811,8 +4811,8 @@ let prints_at_debug_5 () =
 (* Two loops of one identity: over [i < 5] and [j < 7] within it, of [out[8 i +
    j] = 1]; so over [j < 5], the two of two axis types; over [i < 5], around one
    repeated until [out[i]] is 1, or beside one repeated until [out[0]] is; or
-   two repeated so, one after the other. Or a loop over [j < 4] that two stages
-   in registers close, or none. *)
+   two repeated so, one after the other. Or a loop over [j < 4] that nothing
+   closes. *)
 let alike loops =
   let out = Shape.placeholder ~slot:0 [ 64 ] Float32 in
   let set out at = Ops.store (Ops.index out [ at ]) (Ops.float 1.) in
@@ -4839,17 +4839,6 @@ let alike loops =
         let before = repeated (Ops.loop 3) in
         let start = Ops.after (Ops.v Op.Noop) [ before ] in
         [ repeated (Ops.range ~dtype:Void (Sym start) [ 3 ]) ]
-    | `Staged_twice ->
-        let j = loop 4 in
-        let opts : Ops.stage_opts =
-          { device = None; addrspace = Reg; keep = Removable }
-        in
-        let staged x =
-          let stage = Ops.stage ~opts (Ops.cast x Float32) [ j ] in
-          Ops.index stage [ Ops.int 2 ]
-        in
-        let both = Ops.add (staged j) (staged Ops.O.(j + int 1)) in
-        [ Ops.store (Ops.index out [ Ops.int 9 ]) both ]
     | `Open -> [ set out (loop 4) ]
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"alike" ~opts_to_apply:[] ()) effects
@@ -5016,10 +5005,6 @@ let lowering =
           in
           raises_match (Exn.invalid_arg ~sub) (fun () ->
               Codegen.full_rewrite_to_sink (alike loops) sm_89));
-      test "a kernel that closes a loop twice is refused" (fun () ->
-          raises_match
-            (Exn.invalid_arg ~sub:"kernel alike: the loop 3 has 2 ends")
-            (fun () -> Codegen.full_rewrite_to_sink (alike `Staged_twice) sm_89));
       test "a kernel that leaves a loop open is refused" (fun () ->
           raises_match
             (Exn.invalid_arg
@@ -7725,35 +7710,220 @@ module Gated_loads = struct
            gpus)
 end
 
-(* Reductions that share a range
+(* Reductions that share a range *)
 
-   [out[0] = max_{i,k} (a[k] + i) + sum_k a[k]] for [i] below 3 and [k] below 5:
+(* [out[0]] is a value over buffers of floats. *)
+let reduced value =
+  let out = Shape.param ~shape:[ Int 1 ] 0 Dtype.Float32 in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+    [ Ops.store (Ops.index out [ Ops.int 0 ]) value ]
+
+(* [out[0] = max_{i,k} (a[k] + i) + sum_k a[k]] for [i] below 3 and [k] below 5:
    the two reductions close the range [k], the maximum within [i]'s loop and the
    sum alone, as a sum over [i] of a source that does not read [i] leaves it. No
    optimisation applies, so both stay loops. With [a[k] = k + 1], it is [(5 + 2)
    + 15]. *)
 
 let max_and_sum () =
-  let out = Shape.param ~shape:[ Int 1 ] 0 Float32 in
-  let a = Shape.param ~shape:[ Int 5 ] 1 Float32 in
+  let a = Shape.param ~shape:[ Int 5 ] 1 Dtype.Float32 in
   let i = Ops.range ~axis_type:Weak (Int 3) [ 0 ] in
   let k = Ops.range ~axis_type:Weak (Int 5) [ 1 ] in
   let a_k = Ops.index a [ k ] in
   let max = Ops.reduce (Ops.add a_k (Ops.cast i Float32)) Op.Max [ i; k ] in
-  let sum = Ops.reduce a_k Op.Add [ k ] in
+  reduced (Ops.add max (Ops.reduce a_k Op.Add [ k ]))
+
+(* A sum over rows and columns of each element's column sum and row sum: each of
+   the two inner sums closes one of the outer's ranges and reads the other. *)
+let sums_of_sums () =
+  let row = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and column = Ops.range ~axis_type:Weak (Int 3) [ 1 ] in
+  let a = Shape.param ~shape:[ Int 6 ] 1 Dtype.Float32 in
+  let x = Ops.index a [ Ops.O.((row * Ops.int 3) + column) ] in
+  let sum x rs = Ops.reduce x Op.Add rs in
+  let sums = Ops.add (sum x [ row ]) (sum x [ column ]) in
+  reduced (sum sums [ row; column ])
+
+(* The sum of a's elements, each times the sum of b's, and that of b's, each
+   times the sum of a's: a loop over a comes after one over b, and one over b
+   after one over a. *)
+let sums_in_turns () =
+  let i = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 3) [ 1 ] in
+  let read slot n r =
+    Ops.index (Shape.param ~shape:[ Int n ] slot Dtype.Float32) [ r ]
+  in
+  let sum x r = Ops.reduce x Op.Add [ r ] in
+  let a = read 1 2 i and b = read 2 3 j in
+  reduced (Ops.add (sum (Ops.mul a (sum b j)) i) (sum (Ops.mul b (sum a i)) j))
+
+(* A loop over [r] around another over [r] that adds to a cell and reads nothing
+   of the first: the graph holds the inner loop once, and it runs once. The
+   outer stores [a]'s elements, over what the cell holds by then if it is
+   [counted]. *)
+let store_around_a_store ~counted =
+  let r = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+  let param slot n = Shape.param ~shape:[ Int n ] slot Dtype.Int32 in
+  let cell effects = Ops.index (Ops.after (param 2 1) effects) [ Ops.int 0 ] in
+  let count = Ops.(add (cell [ r ]) (int ~dtype:Int32 1)) in
+  let inner = Ops.end_ (Ops.store (cell [ r ]) count) [ r ] in
+  let a_r = Ops.index (param 1 4) [ r ] in
+  let stored = if counted then Ops.add (cell [ r; inner ]) a_r else a_r in
+  let outer = Ops.store (Ops.index (param 0 4) [ r ]) stored in
   Ops.sink
     ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
-    [ Ops.store (Ops.index out [ Ops.int 0 ]) (Ops.add max sum) ]
+    [ Ops.end_ (Ops.group [ inner; outer ]) [ r ] ]
+
+(* The sum of a's elements, and that of b's, each times the sum of c, which is
+   over the same range and another. *)
+let sum_beside_a_sum_over_more () =
+  let r = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 3) [ 1 ] in
+  let read slot n i =
+    Ops.index (Shape.param ~shape:[ Int n ] slot Dtype.Float32) [ i ]
+  in
+  let sum x rs = Ops.reduce x Op.Add rs in
+  let c = sum (read 3 6 Ops.O.((r * Ops.int 3) + j)) [ r; j ] in
+  reduced
+    (Ops.add (sum (read 1 2 r) [ r ]) (sum (Ops.mul (read 2 2 r) c) [ r ]))
+
+(* The sum over [i] of the sum of a's elements before [i], times the same of
+   b's: the loop over [j < i] is in two loops over [i]. *)
+let sums_before () =
+  let i = Ops.range ~axis_type:Weak (Int 3) [ 0 ] in
+  let j = Ops.range ~axis_type:Weak (Sym i) [ 1 ] in
+  let sum x r = Ops.reduce x Op.Add [ r ] in
+  let before slot =
+    sum (Ops.index (Shape.param ~shape:[ Int 3 ] slot Dtype.Float32) [ j ]) j
+  in
+  reduced (sum (Ops.mul (before 1) (sum (before 2) i)) i)
+
+(* The sum over [i] of two greatest values over [r]: of an element of c and the
+   elements of a row that lanes add, and of an element of d in [i]'s row. The
+   lanes add two rows of a register's worth at once, and the first row alone
+   reads [i]: only the two together do. *)
+let beside_a_row_of_lanes () =
+  let i = Ops.range ~axis_type:Weak (Int 3) [ 0 ]
+  and r = Ops.range ~axis_type:Weak (Int 5) [ 1 ] in
+  let read slot n at =
+    Ops.index (Shape.param ~shape:[ Int n ] slot Dtype.Float32) [ at ]
+  in
+  let row f = Shape.stack (List.init 4 f) in
+  let lane l =
+    let at k = Ops.int ((4 * l) + k) in
+    Shape.stack
+      [
+        row (fun k -> read 1 24 Ops.O.((i * Ops.int 8) + at k));
+        row (fun k -> read 2 8 (at k));
+      ]
+  in
+  let rows = Shape.rop (Shape.stack [ lane 0; lane 1 ]) Op.Add [ 0 ] in
+  let second k = Ops.index rows [ Ops.int 1; Ops.int k ] in
+  let added = Ops.add (Ops.add (second 0) (second 1)) (second 2) in
+  let most x = Ops.reduce x Op.Max [ r ] in
+  let above = most (Ops.add added (read 3 5 r))
+  and beside = most (read 4 15 Ops.O.((i * Ops.int 5) + r)) in
+  reduced (Ops.reduce (Ops.add above beside) Op.Add [ i ])
+
+(* The third of the trips of a loop over [r], [2], and that of [r + 1], [3],
+   each of a stage in registers. *)
+let staged_twice () =
+  let r = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+  let opts : Ops.stage_opts =
+    { device = None; addrspace = Reg; keep = Removable }
+  in
+  let third x =
+    Ops.index (Ops.stage ~opts (Ops.cast x Dtype.Float32) [ r ]) [ Ops.int 2 ]
+  in
+  reduced (Ops.add (third r) (third Ops.O.(r + Ops.int 1)))
+
+(* Left out are the shapes that the lowering does not combine in turn
+   ({!Reductions.in_order}). *)
+let reductions_in_turn =
+  let target = Kernel_calls.target_of_string "CUDA:CUDA:sm_89" in
+  let isa = Toy.isa { general = 24; vector = 32 } in
+  let ren = Renderer.with_isa isa (Cstyle.without_compiler target) in
+  prop "reductions store what their trips combine to in turn, bit for bit"
+    ~count:100 (Gen.such_that Reductions.in_order Reductions.drawn) (fun d ->
+      Reductions.cover_shapes d;
+      equal
+        (list (pair int Dtypes.const))
+        (Reductions.in_turn d) (Reductions.stored ren d))
 
 let shared_ranges =
+  let floats l = Array.of_list (List.map (fun x -> `Float x) l) in
+  let ints l = Array.of_list (List.map (fun n -> `Int (Bigint.of_int n)) l) in
+  let stores name kernel inputs outputs =
+    let holds element =
+      List.iter
+        (fun (slot, expected) ->
+          let stored = Array.mapi (fun i _ -> element slot i) expected in
+          equal (array Dtypes.value) expected stored)
+        outputs
+    in
+    group name
+      [
+        test "on the host" (fun () ->
+            let prg = Codegen.to_program (kernel ()) (Lazy.force host) in
+            let after = Run.on_host prg inputs in
+            holds (fun slot i -> (List.assoc slot after).(i)));
+        test "in vectors that tolk fills" (fun () ->
+            let ren = Toy.renderer { general = 24; vector = 32 } in
+            let lines =
+              Ops.src (Ops.nth (Codegen.linearize (kernel ()) ren) 1)
+            in
+            let after = List.rev (Toy.run ~inputs lines) in
+            holds (fun slot i ->
+                let is_one (s : Toy.store) = s.slot = slot && s.element = i in
+                (List.find is_one after).value));
+      ]
+  in
+  let d = (0, ints [ 0; 0; 0; 0 ]) and a = (1, ints [ 1; 2; 3; 4 ]) in
+  let c = (2, ints [ 0 ]) in
   group "reductions that share a range"
     [
-      test "a range two reductions close at two depths runs as two loops"
-        (fun () ->
-          let prg = Codegen.to_program (max_and_sum ()) (Lazy.force host) in
-          let a = Array.init 5 (fun k -> `Float (float_of_int (k + 1))) in
-          let out = Run.on_host prg [ (1, a) ] in
-          equal (array Dtypes.value) [| `Float 22. |] (List.assoc 0 out));
+      reductions_in_turn;
+      stores
+        "each of two sums in a third closes one of its ranges and reads one"
+        sums_of_sums
+        [ (1, floats [ 1.; 2.; 3.; 4.; 5.; 6. ]) ]
+        [ (0, floats [ 105. ]) ];
+      stores "each of two sums reads a sum over the other's range" sums_in_turns
+        [ (1, floats [ 1.; 2. ]); (2, floats [ 3.; 4.; 5. ]) ]
+        [ (0, floats [ 72. ]) ];
+      stores "a range two reductions close at two depths runs as two loops"
+        max_and_sum
+        [ (1, floats [ 1.; 2.; 3.; 4.; 5. ]) ]
+        [ (0, floats [ 22. ]) ];
+      stores "a sum is beside one that reads a sum over its range and another"
+        sum_beside_a_sum_over_more
+        [
+          (1, floats [ 1.; 2. ]);
+          (2, floats [ 3.; 4. ]);
+          (3, floats [ 1.; 2.; 3.; 4.; 5.; 6. ]);
+        ]
+        [ (0, floats [ 150. ]) ];
+      stores "a loop bounded by a range runs in two loops over the range"
+        sums_before
+        [ (1, floats [ 1.; 2.; 3. ]); (2, floats [ 4.; 5.; 6. ]) ]
+        [ (0, floats [ 52. ]) ];
+      stores "a loop beside another reads a row of lanes" beside_a_row_of_lanes
+        [
+          (1, floats (List.init 24 float_of_int));
+          (2, floats [ 1.; 2.; 3.; 4.; 5.; 6.; 7.; 8. ]);
+          (3, floats [ 1.; 5.; 2.; 4.; 3. ]);
+          (4, floats (List.init 15 float_of_int));
+        ]
+        [ (0, floats [ 114. ]) ];
+      stores "two stages close one range" staged_twice [] [ (0, floats [ 5. ]) ];
+      stores "a loop runs once in one over its range that it does not read"
+        (fun () -> store_around_a_store ~counted:false)
+        [ d; a; c ]
+        [ (0, ints [ 1; 2; 3; 4 ]); (2, ints [ 4 ]) ];
+      stores "a loop reads what one inside it over its range has stored"
+        (fun () -> store_around_a_store ~counted:true)
+        [ d; a; c ]
+        [ (0, ints [ 5; 6; 7; 8 ]); (2, ints [ 4 ]) ];
     ]
 
 (* Elements at places read under a gate

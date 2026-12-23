@@ -2981,13 +2981,6 @@ let copy_range n u =
   let axis_id, axis_type = range_arg u in
   replace u ~arg:(Range { axis_type; axis_id = axis_id @ [ -n ] })
 
-let original_id u =
-  let rec original = function
-    | n :: (_ :: _ as id) when n < 0 -> original id
-    | id -> id
-  in
-  List.rev (original (List.rev (axis_id u)))
-
 let reduce_arg u =
   match u.arg with
   | Reduce { op; num_axes } -> (op, num_axes)

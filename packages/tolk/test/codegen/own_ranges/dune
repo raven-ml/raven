@@ -1,0 +1,4 @@
+(test
+ (name test_own_ranges)
+ (package tolk)
+ (libraries windtrap tolk tolk_test))

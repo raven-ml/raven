@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel written with `Ops` compiles where a reduction holds two others that
+  each close one of its ranges and read the other, where two reductions each read
+  one over the other's range, and where two stages close one range. All three
+  raised `Invalid_argument`.
 - A compiled program holds less memory where a few small kernels free many
   large values. A `bfloat16` Llama training step of 32 layers of 128 dimensions
   with `Rune.remat` holds 2.1 MB beside its arguments where it held 10.3, and a

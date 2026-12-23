@@ -3170,8 +3170,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tolk:** for stores, `Loops.join_stores`, through `Loops.joinable`,
   `Loops.read_alike` and `Loops.ordered`; for reductions,
   `Loops.share_reductions`; for products a core takes, `Loops.store_reductions`,
-  through `Loops.products` and `Loops.core_product`;
-  `Codegen.merge_reduce_ends`.
+  through `Loops.products` and `Loops.core_product`.
 - **Differs:** consumers of one domain take one set of ranges, so a node they
   share is indexed alike and computed once.
 
@@ -3233,10 +3232,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   bound, since a core sums each product in its own order. A device with no core
   for the products' types, as the host, keeps the grouping above.
 
-  Both merge every end, a store's as a reduction's, and give fresh ranges to
-  every end that closes a range an earlier end closes, so each range has one
-  end; tinygrad does so only for an end at a different depth. No recorded
-  kernel has such ends.
+  Reductions of one kernel that share a range still run as loops apart where one
+  is inside another (D738).
 - **Reason:** for stores, (d): `Nx_wide`'s high and low parts and rune's
   gradients of several arguments share one chain, and the real and imaginary
   parts of each step of `Nx.fft`, stages of their own, one product: kept apart
@@ -5871,38 +5868,6 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   product`, whose rows with words read each fragment as words bitcast to
   bfloat16, and `› a bitcast of words to bfloat16 lanes takes each word's low
   half first, on CUDA`, and on the host.
-
-## D237. Ends of one range that reach each other run apart, each a loop
-
-- **tinygrad:** `codegen/__init__.py` `merge_reduce_ends` (merges the ends
-  that close the same ranges in one context, and leaves every end of those
-  ranges unmerged when one reaches another: a copy of a tile reads, through
-  the scores, what the copy before it staged, and merged would contain
-  itself); unmerged, the ends share their ranges, and over a loop range the
-  linearizer refuses the kernel (`codegen/late/linearizer.py`
-  `add_control_flow`).
-- **tolk:** `Codegen.merge_reduce_ends`.
-- **Differs:** ends of one context that reach each other go apart, each a
-  loop of its own: the later one takes cloned ranges, as an end of another
-  context does, and every other end that closes one of those ranges, along
-  other ranges too, stands aside while its ranges are renamed, so the loop
-  it reads runs once. Ends that do not reach each other merge as before,
-  beside those that do. A range is known by its argument, which it keeps when
-  one that its bound reads is cloned. tinygrad refuses these kernels over loop
-  ranges; tolk computes the right values. A back edge merges with none, and its
-  loop is cloned as an end's is: a loop that tolk cuts into vectors and a rest
-  (`Postrange.Scheduler.cut`) holds a copy of its body's loops in each.
-- **Reason:** (e).
-- **Pinned by:** `Tolk.Codegen › effects run as often as written › a copy
-  reads the copy ended before it`, over upcast and loop ranges, apart and
-  shared, and `› a copy that reads an end of its range along another range
-  runs that end once`, whose second end takes cloned ranges as D137 gives
-  them, which tinygrad does not (its linearizer then refuses the kernel);
-  `full_rewrite_to_sink › each loop has an identity where a range bounds
-  another`; rune's Jit suite, `reductions of one axis give eager's values where a
-  sum's last block is short`; over threads, `lanes and threads › an end reading
-  the stores of an end of its threads runs after it on CUDA`; the shared
-  instruction suite's `a loop repeats at each step`.
 
 ## D238. A tensor core says whether its accumulator chains
 
@@ -12439,28 +12404,53 @@ folded to another value.
   a running operation's prefix is the prefix of its result`; rune's bench row
   `Jit/cumsum-float64-100x50500` (baseline to record).
 
-## D738. A copy of a loop nests where the loop does
+## D738. Each loop has a range of its own before reductions are lowered
 
-- **tinygrad:** `codegen/__init__.py` (`merge_reduce_ends`), which gives an end
-  whose range an earlier end closes a range numbered past every other;
-  `uop/render.py`, which writes an unbounded loop by the first part of its
-  identity.
-- **tolk:** `Codegen.merge_reduce_ends`, `Ops.copy_range` and
-  `Ops.original_id`; `Render`.
-- **Differs:** the copy's identity is the range's with a number after it, below
-  that of any trips of a block (D480), so the copy runs inside the loops that
-  the range runs inside, and around those it runs around. tinygrad's runs inside
-  every loop its end closes. No node or field is new: an identity is a list of
-  integers, a copy's ends in a negative one, and every other number that extends
-  an identity is zero or more. An unbounded loop is written with its whole
-  identity, as any other range is, which tells a copy from its loop.
-- **Reason:** (e): a sum over rows and columns, beside one over the rows alone,
-  adds column by column: its float terms in another order than the kernel
-  states, and a row apart in memory. Compiled with and without this for CUDA,
-  NVIDIA, AMD and the host, none of 25,038 recorded kernels adds float terms in
-  another order.
-- **Pinned by:** the Codegen suite's `two sums that share a loop, one over a loop
-  inside it too, each add their terms in order`, and the recorded kernels whose
-  `.tolk` names D738; the Ops suite's `copy_range and original_id`; the Gpudims
-  suite's `gives a copy of a range its range's hardware index`; the Render
-  suite's row `loop_of_parts`.
+- **tinygrad:** `codegen/__init__.py` `merge_reduce_ends`, which runs once the
+  reductions are lowered: it merges the ends of the same ranges in one context,
+  gives an end at another depth a range numbered past every other, and leaves
+  the ends of a range unmerged where one reaches another, which over a loop
+  `codegen/late/linearizer.py` `add_control_flow` refuses. `uop/render.py`
+  writes an unbounded loop by the first part of its identity.
+- **tolk:** `Own_ranges`, which `Codegen.full_rewrite_to_sink` applies before
+  the first loop is lowered and `Codegen.merge_reduce_ends` reads;
+  `Codegen.pm_reduce_lanes`;
+  `Ops.copy_range`; `Render`.
+- **Differs:** the reductions, ends, stages and back edges that close a range
+  are first told apart into loops. Reductions and ends run as one loop where
+  they close the same ranges within the same loops and none would wait for
+  another; a stage and a back edge are loops of their own. Of the loops over
+  one range the first keeps it and each other takes a copy, in one walk from
+  the sink that knows the ranges it is in, so a loop inside two others is
+  copied for each. The threads' ranges are left alone. The ends merge by the
+  same loops. The reductions of lanes alone are lowered before, in a pass of
+  their own, so that a loop that reads some of their values reads the ranges of
+  those lanes alone. A kernel compiles where a sum holds two that each close one of its
+  ranges and read the other, where two sums each read one over the other's
+  range, and where two stages close one range.
+  A copy's identity is the range's with a number after it, below that of any
+  trips of a block (D480), so the copy runs inside the loops that the range runs
+  inside, and around those it runs around. tinygrad's runs inside every loop its
+  end closes. No node or field is new: an identity is a list of integers, a
+  copy's ends in a negative one, and every other number that extends an identity
+  is zero or more. An unbounded loop is written with its whole identity, as any
+  other range is, which tells a copy from its loop.
+- **Reason:** (e). Once lowered, the reductions read each other through their
+  accumulators, and which nodes a loop holds can no longer be told from its
+  sources. As for the copy's place: a sum over rows and columns, beside one over
+  the rows alone, would add column by column, its float terms in another order
+  than the kernel states, and a row apart in memory. Compiled with and without
+  that place for CUDA, NVIDIA, AMD and the host, none of 25,038 recorded kernels
+  adds float terms in another order.
+- **Pinned by:** the Own_ranges suite; the Codegen suite's `reductions that share
+  a range` (every test), `two sums that share a loop, one over a loop inside it
+  too, each add their terms in order`, `effects run as often as written › a copy
+  reads the copy ended before it`, over upcast and loop ranges, apart and
+  shared, `› a copy that reads an end of its range along another range runs that
+  end once`, `full_rewrite_to_sink › each loop has an identity where a range
+  bounds another`, and over threads `lanes and threads › an end reading the
+  stores of an end of its threads runs after it on CUDA`; the recorded kernels
+  whose `.tolk` names D738; the Ops suite's `copy_range`; the Render suite's row
+  `loop_of_parts`; the shared instruction suite's `a loop repeats at each step`;
+  rune's Jit suite, `reductions of one axis give eager's values where a sum's
+  last block is short`.

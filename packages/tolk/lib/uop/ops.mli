@@ -683,12 +683,6 @@ val axis_id : t -> int list
 
     Raises [Invalid_argument] if [r] is not a range. *)
 
-val original_id : t -> int list
-(** [original_id r] is the identity of the range that the range [r] copies
-    ({!copy_range}), and [r]'s own if it copies none.
-
-    Raises [Invalid_argument] if [r] is not a range. *)
-
 val axis_type : t -> Axis_type.t
 (** [axis_type r] is the role of the range [r].
 

@@ -29,6 +29,7 @@
   fragments
   reached
   realized
+  reductions
   thread_runs)
  (wrapped false)
  (libraries

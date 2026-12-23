@@ -413,129 +413,55 @@ let fix_group_for_reduce x =
       (* NOTE: we remove all horizontal reduces here, they remain in the first reduce *)
       Some (reduce buf (fst (reduce_arg x)) reduce_loop)
 
-let same_nodes s0 s1 =
-  Nodes.cardinal s0 = Nodes.cardinal s1
-  && Nodes.fold (fun u ok -> ok && Nodes.mem u s1) s0 true
-
-(* [ends] in layers, none of one reaching another of it, each end in the first
-   that takes it. A copy that reads what another copy of the same range stored
-   runs after it, in a loop of its own: merged, the loop would contain
-   itself. *)
-let layers ends =
-  let slices = Tbl.create 8 in
-  let slice e =
-    match Tbl.find_opt slices e with
-    | Some s -> s
-    | None ->
-        let s = backward_slice ~calls:Skip e in
-        Tbl.replace slices e s;
-        s
-  in
-  let reaches e x = x != e && Nodes.mem x (slice e) in
-  let rec place e = function
-    | [] -> [ [ e ] ]
-    | l :: ls when List.exists (fun x -> reaches e x || reaches x e) l ->
-        l :: place e ls
-    | l :: ls -> (l @ [ e ]) :: ls
-  in
-  List.fold_left (fun ls e -> place e ls) [] ends
-
-(* The end [e] with the ranges [r] of its own loop renamed [tr]. The ends of
-   [others] close some of [r] for loops of their own, and stand aside as holes
-   while [e] is renamed. *)
-let rename_loop r tr ~others e =
-  let holes =
-    List.mapi
-      (fun i x -> (x, range ~axis_type:Placeholder (Int 1) [ -1; i ]))
-      others
-  in
-  let sub pairs e = substitute ~calls:Skip ~pass:Fixed_point e pairs in
-  e
-  |> sub (holes @ List.combine r tr)
-  |> sub (List.map (fun (x, hole) -> (hole, x)) holes)
-
-(* Ends that share their ranges and nesting context merge, unless one reaches
-   another. An end that closes a range an earlier end closes, at another nesting
-   depth or along other ranges, gets ranges of its own, so that each argument
-   maps to one end: a range whose bound reads a renamed one is another node, of
-   the argument it had. Reductions that share a loop can stop closing the same
-   ranges: a sum over [i] and [k] of a source that does not read [i] closes [k]
-   alone, where a maximum beside it closes [k] within [i]'s loop. A back edge
-   merges with none, and gets a range of its own too: a loop that is cut into
-   two holds a copy of it in each. *)
+(* The ends that run as one loop ({!Own_ranges.loops}) merge. *)
 let merge_reduce_ends sink =
-  let slice = Nodes.to_list (backward_slice ~calls:Skip sink) in
-  let backedges = List.filter (is Op.Backedge) slice in
-  let ends = List.filter (is Op.End) slice in
-  let copies = ref 0 and claimed = Hashtbl.create 16 in
-  let clone rr =
-    if not (Hashtbl.mem claimed (arg rr)) then rr
-    else begin
-      incr copies;
-      copy_range !copies rr
-    end
+  let merge us =
+    match List.filter (is Op.End) us with
+    | [] | [ _ ] -> []
+    | e :: _ as ends ->
+        let merged = end_ (group (List.map (fun e -> nth e 0) ends)) (srcs e) in
+        List.map (fun e -> (e, merged)) ends
   in
-  (* what replaces each of [merging], ends of the ranges [r] *)
-  let merge r merging =
-    let tr = List.map clone r in
-    List.iter (fun rr -> Hashtbl.replace claimed (arg rr) ()) tr;
-    let renamed =
-      if List.equal ( == ) r tr then merging
-      else
-        let closes x = List.exists (fun rr -> List.memq rr (srcs x)) r in
-        let other x = closes x && not (List.memq x merging) in
-        List.map
-          (rename_loop r tr ~others:(List.filter other (backedges @ ends)))
-          merging
-    in
-    match (merging, renamed) with
-    | [ e ], [ e' ] -> if e' == e then [] else [ (e, e') ]
-    | _ ->
-        (* Of [tr], a range whose bound reads another of them still reads the
-           one renamed. *)
-        let closed = srcs (List.hd renamed) in
-        let bodies = List.map (fun e -> nth e 0) renamed in
-        let merged = end_ (group bodies) closed in
-        List.map (fun e -> (e, merged)) merging
-  in
-  let merge_all (r, ends) =
-    Helpers.group_by ranges same_nodes ends
-    |> List.concat_map (fun (_, ends) -> layers ends)
-    |> List.concat_map (merge r)
-  in
-  let repeated = List.concat_map (fun e -> merge [ nth e 1 ] [ e ]) backedges in
-  let ended = Helpers.group_by srcs (List.equal ( == )) ends in
-  match repeated @ List.concat_map merge_all ended with
+  match List.concat_map merge (Own_ranges.loops sink) with
   | [] -> None
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
 let lower_reduce (slots, ren) r =
-  match srcs r with
-  | [] -> Some (Unrolled.reduce ren r)
-  | rngs ->
-      let op, _ = reduce_arg r in
-      let input_ranges =
-        List.filter
-          (fun u -> not (List.memq u rngs))
-          (Nodes.to_list (ranges (nth r 0)))
-      in
-      let acc = alloc_like ~slot:(slots ()) ~addrspace:Dtype.Reg r in
-      let acc_init =
-        store (after acc input_ranges) (const (identity_element op (dtype r)))
-      in
-      let acc_initted = after acc (acc_init :: rngs) in
-      let reduced = Unrolled.reduce ~into:acc_initted ren r in
-      Some (load (after acc [ end_ (store acc_initted reduced) rngs ]) [])
+  let op, _ = reduce_arg r and rngs = srcs r in
+  let input_ranges =
+    List.filter
+      (fun u -> not (List.memq u rngs))
+      (Nodes.to_list (ranges (nth r 0)))
+  in
+  let acc = alloc_like ~slot:(slots ()) ~addrspace:Dtype.Reg r in
+  let acc_init =
+    store (after acc input_ranges) (const (identity_element op (dtype r)))
+  in
+  let acc_initted = after acc (acc_init :: rngs) in
+  let reduced = Unrolled.reduce ~into:acc_initted ren r in
+  Some (load (after acc [ end_ (store acc_initted reduced) rngs ]) [])
 
-let pm_reduce_local =
+(* What leaves a loop for each reduction that is left. The reductions of lanes
+   alone are lowered: only what they become tells which ranges a reader of some
+   of their values reads, those of the lanes behind these. *)
+let pm_reduce_lanes =
+  let closes_none r = srcs r = [] in
   pm (fun () ->
       [
         (* fix group for reduce *)
         rule (Upat.op Op.Reduce ~name:"x") (fun m ->
             fix_group_for_reduce (m "x"));
-        (* remove reduces *)
-        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun (_, ren) m ->
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ren m ->
             Unrolled.widest ren (m "r"));
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ren m ->
+            let r = m "r" in
+            if closes_none r then Some (Unrolled.reduce ren r) else None);
+      ])
+
+let pm_reduce_local =
+  pm (fun () ->
+      [
+        (* remove reduces *)
         rule_ctx (Upat.op Op.Reduce ~name:"r") (fun (_, ren) m ->
             Unrolled.by_lanes ren (m "r"));
         rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
@@ -1050,6 +976,8 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   in
   let sink =
     sink
+    |> rewrite ren (lift Shape.mop_cleanup ++ pm_reduce_lanes)
+    |> Own_ranges.give
     |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
     (* a split range leaves a buffer's end an expression of its parts, which
        only ends them once flattened *)
