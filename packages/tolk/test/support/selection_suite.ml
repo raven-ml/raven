@@ -329,11 +329,16 @@ let gather =
   let* of_ = of_list ~pp:Dtype.pp Dtype.ints in
   let* dt = of_list ~pp:Dtype.pp every in
   let* n = int_range 1 9 in
+  (* Its bytes are half of what an address counts, if [of_] is as wide. *)
+  let half_around =
+    Bigint.(Dtype.Value.to_z (Dtype.min of_) / of_int (Dtype.itemsize dt))
+  in
   let* plus =
     frequency
       [
         (2, of_list (edges of_));
         (1, constant (Dtype.min of_));
+        (1, constant (`Int half_around));
         (1, Dtypes.value_of of_);
       ]
   in

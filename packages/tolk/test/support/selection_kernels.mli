@@ -319,6 +319,10 @@ val far : Ops.t
 (** [far] is a loop of more trips, and an element farther away, than 32 bits
     count. It stores every second element, so that it takes no vectors. *)
 
+val half_around : Ops.t
+(** [half_around] stores 2 bytes at an index it loads less [2{^62}]. The bytes
+    it subtracts are [2{^63}], half of what an address of 64 bits counts. *)
+
 val runs : (Dtype.t * int) list
 (** [runs] is types, each with the numbers of lanes between powers of two. *)
 

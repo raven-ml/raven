@@ -187,6 +187,26 @@ let () =
                global_store_b128 v0, v[16:19], s[2:3], offset:0
                s_endpgm
                |});
+         test "a listing of an element 2^63 bytes from its base" (fun () ->
+             expect (listing (compile half_around))
+             @@ __POS_OF__
+                  {|
+               s_mov_b32 s2, 0
+               s_mov_b32 s3, 0x80000000
+               s_load_b64 s[4:5], s[0:1], 0
+               s_wait_kmcnt 0
+               s_add_nc_u64 s[2:3], s[4:5], s[2:3]
+               s_load_b64 s[4:5], s[0:1], 8
+               s_wait_kmcnt 0
+               s_load_b64 s[4:5], s[4:5], 0
+               s_wait_kmcnt 0
+               s_lshl_b64 s[4:5], s[4:5], 1
+               s_add_nc_u64 s[2:3], s[2:3], s[4:5]
+               v_mov_b32_e32 v0, 0
+               v_mov_b32_e32 v1, 1
+               global_store_b16 v0, v1, s[2:3], offset:0
+               s_endpgm
+             |});
          test "a mask and the opposite of another's are joined in one line"
            (fun () ->
              expect (mask_lines (fun a b -> Ops.alu a And [ opposite b ]))

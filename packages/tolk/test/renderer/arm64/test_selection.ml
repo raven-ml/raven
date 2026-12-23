@@ -424,6 +424,20 @@ let () =
                            b.lt    .L0
                            ret
                    |});
+             test "of an element 2^63 bytes from its base" (fun () ->
+                 recorded half_around
+                 @@ __POS_OF__
+                      {|
+                           ldr     x3, [x0]
+                           ldr     x4, [x0, #8]
+                           ldr     x4, [x4]
+                           add     x3, x3, x4, lsl #1
+                           movz    x4, #32768, lsl #48
+                           add     x3, x3, x4
+                           movz    w4, #1, lsl #0
+                           strh    w4, [x3]
+                           ret
+                   |});
            ];
          test "no kernel is written for an x86-64 processor" (fun () ->
              let arch = "x86_64,x86-64-v3" in

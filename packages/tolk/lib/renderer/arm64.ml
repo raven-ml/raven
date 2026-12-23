@@ -1004,15 +1004,17 @@ module Make () : S = struct
      Accesses at several displacements share the register of base and index, and
      beyond a displacement's reach that of the multiple of 4096 below. *)
   let rec operands b m =
+    let is_field disp =
+      let d = Int64.to_int disp in
+      Int64.(equal disp (of_int d)) && Option.is_some (displacement_field b d)
+    in
     match m with
     | { base; index = Some i; scale; disp = 0L } when scale = 1 || 8 * scale = b
       ->
         [ base; general (Upper_cleared.extended_index i); imm scale ]
     | { index = Some i; _ } ->
         operands b { m with base = scaled m.base m.scale i; index = None }
-    | { base; disp; _ }
-      when Option.is_some (displacement_field b (Int64.to_int disp)) ->
-        [ base; imm64 disp ]
+    | { base; disp; _ } when is_field disp -> [ base; imm64 disp ]
     | { base; disp; _ } ->
         let low = Int64.logand disp 4095L in
         let high = Int64.sub disp low in

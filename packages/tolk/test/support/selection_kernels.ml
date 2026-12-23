@@ -3069,6 +3069,12 @@ let far =
   sink "far"
     [ Ops.end_ (Ops.store (at out place) (Ops.int ~dtype:Uint8 1)) [ i ] ]
 
+let half_around =
+  let i = Ops.load (at (buffer 1 1 Int64) (Ops.int 0)) [] in
+  let place = Ops.add i (Ops.int ~dtype:Int64 (-(1 lsl 62))) in
+  let one = Ops.int ~dtype:Int16 1 in
+  sink "half_around" [ Ops.store (at (buffer 0 4 Int16) place) one ]
+
 (* Twice the first [n] elements of a buffer in registers, written over them, and
    then their sums with the [n] after them. A loop fills the buffer, so that it
    is in the kernel's frame, where each of these is one access of [n] lanes. *)

@@ -1884,7 +1884,9 @@ module Make () : S = struct
      memory and a frame, and of shared memory. *)
   let most_displaced = (1 lsl 23) - 1
   let most_displaced_shared = 0xffff
-  let is_displacement d = Int64.(abs d <= of_int most_displaced)
+  let is_displacement d =
+    let most = Int64.of_int most_displaced in
+    Int64.(neg most <= d && d <= most)
 
   (* [base + scale * i + disp], an address of 64 bits in one value. *)
   let summed in_scalar base scale i disp =
