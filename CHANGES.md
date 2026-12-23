@@ -635,6 +635,9 @@ New:
 - In a compiled function, `Nx.maximum`, `minimum` and `clamp` of floats by a
   constant take one comparison a bound, or two by the zero that wins a tie, on
   every device. On one x86-64 core a clip of 4,096 float32 takes half the time.
+- Compiled `Nx.sin`, `cos` and `tan` choose the bits of 2/pi that reduce a large
+  angle as 32-bit words. On one x86-64 core the sine and the tangent of float64
+  take 0.8 times as long, of float32 0.87.
 - A compiled `scan` or `iterate` neither stores nor computes the carries and
   outputs that nothing reads.
 - A compiled loop stores what its steps share once along each axis an

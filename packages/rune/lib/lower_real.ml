@@ -620,40 +620,106 @@ let rem_cw x =
 (* nx_two_over_pi: the bits of 2/pi after the point, behind one zero word. *)
 let two_over_pi_words =
   [|
-    0x00000000L; 0xA2F9836EL; 0x4E441529L; 0xFC2757D1L; 0xF534DDC0L;
-    0xDB629599L; 0x3C439041L; 0xFE5163ABL; 0xDEBBC561L; 0xB7246E3AL;
-    0x424DD2E0L; 0x06492EEAL; 0x09D1921CL; 0xFE1DEB1CL; 0xB129A73EL;
-    0xE88235F5L; 0x2EBB4484L; 0xE99C7026L; 0xB45F7E41L; 0x3991D639L;
-    0x835339F4L; 0x9C845F8BL; 0xBDF9283BL; 0x1FF897FFL; 0xDE05980FL;
-    0xEF2F118BL; 0x5A0A6D1FL; 0x6D367ECFL; 0x27CB09B7L; 0x4F463F66L;
-    0x9E5FEA2DL; 0x7527BAC7L; 0xEBE5F17BL; 0x3D0739F7L; 0x8A5292EAL;
-    0x6BFB5FB1L; 0x1F8D5D08L; 0x56033046L; 0xFC7B6BABL; 0xF0CFBC20L;
-    0x9AF4361DL;
+    0x00000000;
+    0xA2F9836E;
+    0x4E441529;
+    0xFC2757D1;
+    0xF534DDC0;
+    0xDB629599;
+    0x3C439041;
+    0xFE5163AB;
+    0xDEBBC561;
+    0xB7246E3A;
+    0x424DD2E0;
+    0x06492EEA;
+    0x09D1921C;
+    0xFE1DEB1C;
+    0xB129A73E;
+    0xE88235F5;
+    0x2EBB4484;
+    0xE99C7026;
+    0xB45F7E41;
+    0x3991D639;
+    0x835339F4;
+    0x9C845F8B;
+    0xBDF9283B;
+    0x1FF897FF;
+    0xDE05980F;
+    0xEF2F118B;
+    0x5A0A6D1F;
+    0x6D367ECF;
+    0x27CB09B7;
+    0x4F463F66;
+    0x9E5FEA2D;
+    0x7527BAC7;
+    0xEBE5F17B;
+    0x3D0739F7;
+    0x8A5292EA;
+    0x6BFB5FB1;
+    0x1F8D5D08;
+    0x56033046;
+    0xFC7B6BAB;
+    0xF0CFBC20;
+    0x9AF4361D;
   |]
 
 (* nx_two_ln2_over_pi: the bits of 2 ln2 / pi after the point, behind one zero
    word, for the complex exp2's phase. *)
 let two_ln2_over_pi_words =
   [|
-    0x00000000L; 0x70F7263DL; 0xFA5A6EECL; 0xB608582EL; 0x55FEF3DDL;
-    0x8E13BECDL; 0x1D495C36L; 0x1D72013AL; 0xEA9F8FCAL; 0x76E866FCL;
-    0x9B48BE48L; 0x15F5CB6FL; 0xD8BEE211L; 0x0394DB30L; 0x20D6EB52L;
-    0x30FFA9AEL; 0x90CBC735L; 0x51358CEDL; 0x67C0DB3CL; 0x490D15BDL;
-    0xD91A29F5L; 0x682402AFL; 0x5E8F9C23L; 0xBFF15CBCL; 0x71F05FEDL;
-    0xFE0BB062L; 0x2A8C8F67L; 0x7309C45AL; 0x7502282AL; 0xEAD0C243L;
-    0x5C5527BBL; 0x759F345EL; 0x2D0628E8L; 0xB1A563A2L; 0x53E62918L;
-    0xEA5FFDABL; 0xEAC0D479L; 0xCFEDB1B6L; 0xFC78B439L; 0xA333A25FL;
-    0xDC77BE31L;
+    0x00000000;
+    0x70F7263D;
+    0xFA5A6EEC;
+    0xB608582E;
+    0x55FEF3DD;
+    0x8E13BECD;
+    0x1D495C36;
+    0x1D72013A;
+    0xEA9F8FCA;
+    0x76E866FC;
+    0x9B48BE48;
+    0x15F5CB6F;
+    0xD8BEE211;
+    0x0394DB30;
+    0x20D6EB52;
+    0x30FFA9AE;
+    0x90CBC735;
+    0x51358CED;
+    0x67C0DB3C;
+    0x490D15BD;
+    0xD91A29F5;
+    0x682402AF;
+    0x5E8F9C23;
+    0xBFF15CBC;
+    0x71F05FED;
+    0xFE0BB062;
+    0x2A8C8F67;
+    0x7309C45A;
+    0x7502282A;
+    0xEAD0C243;
+    0x5C5527BB;
+    0x759F345E;
+    0x2D0628E8;
+    0xB1A563A2;
+    0x53E62918;
+    0xEA5FFDAB;
+    0xEAC0D479;
+    0xCFEDB1B6;
+    0xFC78B439;
+    0xA333A25F;
+    0xDC77BE31;
   |]
 
-(* nx_bits_at for [n] runs of 32 bits of table [t]'s number from bits [g],
-   [g + 32] and so on, as uint64s: words [w] to [w + n], [w = g >> 5] of [nb]
-   bits, are moved into place by one selection per bit of [w], as a barrel
-   shifter does, since a node cannot index a table. *)
+(* nx_bits_at for [n] runs of 32 bits of table [t]'s number from bits [g], [g +
+   32] and so on, as uint64s: words [w] to [w + n], [w = g >> 5] of [nb] bits,
+   are moved into place by one selection per bit of [w], as a barrel shifter
+   does, since a node cannot index a table. The words are chosen as they are, of
+   32 bits, and widen where two are joined: chosen as uint64s, their upper
+   halves would be chosen too. *)
 let window t g n nb =
   let w = shr g 5 in
   let sh = Folded.cast (band g (int g 31)) Uint64 in
-  let at m = u64 g (if m < Array.length t then t.(m) else 0L) in
+  let at m = u32 g (if m < Array.length t then t.(m) else 0) in
   let words = ref (Array.init (n + (1 lsl nb)) at) in
   for b = nb - 1 downto 0 do
     let step = 1 lsl b and prev = !words in
@@ -663,7 +729,7 @@ let window t g n nb =
         (Array.length prev - step)
         (fun m -> where on prev.(m + step) prev.(m))
   done;
-  let ws = !words in
+  let ws = Array.map (fun word -> Folded.cast word Uint64) !words in
   Array.init n (fun j ->
       let pair = bor (shl ws.(j) 32) ws.(j + 1) in
       band (shr (Folded.shl pair sh) 32) (u64 g 0xFFFFFFFFL))

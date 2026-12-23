@@ -854,6 +854,7 @@ let jit_rows () =
   in
   let sym64 = symmetric 64 60 and sym128 = symmetric 128 61 in
   let angles = between f32 41 (-30.) 30. [| 65536 |] in
+  let angles64 = between f64 41 (-30.) 30. [| 65536 |] in
   let bases = between f32 43 0.01 30. [| 65536 |] in
   let exponents = between f32 47 (-3.) 3. [| 65536 |] in
   let shapes16 = between Nx.float16 65 0.5 10. [| 65536 |]
@@ -1296,6 +1297,9 @@ let jit_rows () =
     warm "sin-float32-64K"
       (fun () -> Rune.jit' Nx.sin)
       (fun f -> synced (f angles));
+    warm "sin-float64-64K"
+      (fun () -> Rune.jit' Nx.sin)
+      (fun f -> synced (f angles64));
     warm "sin-bounded-float32-64K"
       (fun () -> Rune.jit' (fun x -> Nx.sin (Nx.mul_s (Nx.tanh x) 30.)))
       (fun f -> synced (f angles));
