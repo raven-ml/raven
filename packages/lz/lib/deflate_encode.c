@@ -165,12 +165,6 @@ _Static_assert(STEP_DATA + 5 * (STEP_DATA / MIN_BLOCK + 1) + 1 + 10 + 8 <=
 
 /* Bytes */
 
-/* [first_diff x] is the index of the first byte that differs in two
-   little-endian words, given their XOR, which is not 0. */
-LZ_INLINE uint32_t first_diff(uint64_t x) {
-  return (unsigned)__builtin_ctzll(x) >> 3;
-}
-
 /* [extend a b n max] is the length of the common prefix of [a] and [b],
    known to be at least [n] and taken at most to [max]. */
 LZ_INLINE uint32_t extend(const uint8_t *a, const uint8_t *b, uint32_t n,
@@ -181,19 +175,19 @@ LZ_INLINE uint32_t extend(const uint8_t *a, const uint8_t *b, uint32_t n,
   /* Most matches end within 32 bytes: four words with no bound test. */
   if (LZ_LIKELY(max - i >= 32)) {
     if ((x = lz_load_le64(a + i) ^ lz_load_le64(b + i)) != 0)
-      return i + first_diff(x);
+      return i + lz_first_diff(x);
     if ((x = lz_load_le64(a + i + 8) ^ lz_load_le64(b + i + 8)) != 0)
-      return i + 8 + first_diff(x);
+      return i + 8 + lz_first_diff(x);
     if ((x = lz_load_le64(a + i + 16) ^ lz_load_le64(b + i + 16)) != 0)
-      return i + 16 + first_diff(x);
+      return i + 16 + lz_first_diff(x);
     if ((x = lz_load_le64(a + i + 24) ^ lz_load_le64(b + i + 24)) != 0)
-      return i + 24 + first_diff(x);
+      return i + 24 + lz_first_diff(x);
     i += 32;
   }
 
   for (; max - i >= 8; i += 8)
     if ((x = lz_load_le64(a + i) ^ lz_load_le64(b + i)) != 0)
-      return i + first_diff(x);
+      return i + lz_first_diff(x);
 
   while (i < max && a[i] == b[i]) i++;
   return i;

@@ -263,7 +263,7 @@ static inline size_t match_length(const uint8_t *a, const uint8_t *b,
     uint64_t lo = lz_load_le64(b), hi = lz_load_le64(b + 4);
     uint64_t x = lz_load_le64(a) ^ lo;
     if (x != 0) {
-      int k = __builtin_ctzll(x) >> 3;
+      unsigned k = lz_first_diff(x);
       *after = k < 4 ? lo >> (8 * k) : hi >> (8 * (k - 4));
       return k;
     }
@@ -271,7 +271,7 @@ static inline size_t match_length(const uint8_t *a, const uint8_t *b,
   while (end - b >= 8) {
     uint64_t x = lz_load_le64(a) ^ lz_load_le64(b);
     if (x != 0) {
-      b += __builtin_ctzll(x) >> 3;
+      b += lz_first_diff(x);
       if (end - b >= 8) *after = lz_load_le64(b);
       return (size_t)(b - start);
     }

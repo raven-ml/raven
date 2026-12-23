@@ -56,6 +56,12 @@ LZ_INLINE void lz_store_le64(uint8_t *p, uint64_t v) {
   memcpy(p, &v, 8);
 }
 
+/* [lz_first_diff x] is the index of the first byte that differs in two
+   little-endian words, given their XOR, which is not 0. */
+LZ_INLINE unsigned lz_first_diff(uint64_t x) {
+  return (unsigned)__builtin_ctzll(x) >> 3;
+}
+
 /* Big-endian */
 
 LZ_INLINE uint64_t lz_load_be64(const uint8_t *p) {

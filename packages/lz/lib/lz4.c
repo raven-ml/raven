@@ -427,12 +427,6 @@ static inline uint32_t hash(const uint8_t *p) {
                     (64 - HASH_LOG));
 }
 
-/* The index of the first byte that differs in two little-endian 8-byte
-   words, given their XOR, which is not 0. */
-static inline size_t first_difference(uint64_t x) {
-  return (size_t)(__builtin_ctzll(x) >> 3);
-}
-
 /* The number of bytes from [p] and [q] that agree, up to [limit]. The
    first 8 are compared apart: most matches end within them. */
 static inline size_t agree(const uint8_t *p, const uint8_t *q,
@@ -442,14 +436,14 @@ static inline size_t agree(const uint8_t *p, const uint8_t *q,
   if (limit - p >= 8) {
     a = lz_load_le64(p);
     b = lz_load_le64(q);
-    if (a != b) return first_difference(a ^ b);
+    if (a != b) return lz_first_diff(a ^ b);
     p += 8;
     q += 8;
   }
   while (limit - p >= 8) {
     a = lz_load_le64(p);
     b = lz_load_le64(q);
-    if (a != b) return (size_t)(p - start) + first_difference(a ^ b);
+    if (a != b) return (size_t)(p - start) + lz_first_diff(a ^ b);
     p += 8;
     q += 8;
   }

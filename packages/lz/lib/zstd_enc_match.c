@@ -98,7 +98,7 @@ LZ_INLINE size_t count(const uint8_t *ip, const uint8_t *m,
   const uint8_t *start = ip;
   while (ip + 8 <= end) {
     uint64_t d = lz_load_le64(ip) ^ lz_load_le64(m);
-    if (d) return (size_t)(ip - start) + ((unsigned)__builtin_ctzll(d) >> 3);
+    if (d) return (size_t)(ip - start) + lz_first_diff(d);
     ip += 8;
     m += 8;
   }
