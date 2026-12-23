@@ -54,5 +54,9 @@ val without : basis -> ('b, 'd) t -> ('b, 'd) t
 
 val where : 'd Nx.bool_t -> ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
 (** [where c a b] is the element [a] where [c] holds and [b] elsewhere. [c]'s
-    shape broadcasts to the batch of [a] and [b], one of which must hold a
+    shape broadcasts with the batch of [a] and [b], one of which must hold a
     tensor. *)
+
+val matrix : basis -> (('b, 'd) t -> ('b, 'd) t) -> (float, 'b, 'd) Nx.t
+(** [matrix basis f] is the matrix of the linear map [f] in [basis], acting on
+    column vectors. Its last two axes have the length of [basis]. *)

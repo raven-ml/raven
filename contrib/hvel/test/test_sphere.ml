@@ -370,6 +370,124 @@ let range =
     read "radius" { f = Circle.radius };
   ]
 
+(* Osculating surface pencil *)
+
+let osculating =
+  let finite_d1_d2 name f x =
+    let g1 = Rune.jacrev' f x in
+    finite (name ^ " d1") g1;
+    let d2_scalar z = Nx.sum (Rune.jacrev' f z) in
+    finite (name ^ " d2") (Rune.grad' d2_scalar x)
+  in
+  [
+    test "of_surface matches convex, flat and concave geometry" (fun () ->
+        let p = tensor [ 1.; 2.; 3. ] and n = tensor [ 0.; 0.; 2. ] in
+        let flat = Sphere.of_surface ~point:p ~normal:n ~curvature:(scalar 0.) in
+        same 1e-15 (Sphere.of_plane (Plane.make ~point:p ~normal:n)) flat;
+        check 1e-15 [| 1. |] (Sphere.inner_product flat flat);
+        check 1e-15 [| 0. |] (Sphere.curvature flat);
+        check 1e-15 [| 0.5 |]
+          (Sphere.signed_distance flat (tensor [ 1.; 2.; 3.5 ]));
+        let convex =
+          Sphere.of_surface ~point:p ~normal:n ~curvature:(scalar 0.5)
+        in
+        check 1e-15 [| 1. |] (Sphere.inner_product convex convex);
+        check 1e-15 [| 0.5 |] (Sphere.curvature convex);
+        check 1e-15 [| 1.; 2.; 1. |] (Sphere.center convex);
+        check 1e-15 [| 2. |] (Sphere.radius convex);
+        check 1e-15 [| 0.25 |]
+          (Sphere.signed_distance convex (tensor [ 1.; 2.; 3.25 ]));
+        check 1e-15 [| -0.25 |]
+          (Sphere.signed_distance convex (tensor [ 1.; 2.; 2.75 ]));
+        let concave =
+          Sphere.of_surface ~point:p ~normal:n ~curvature:(scalar (-0.5))
+        in
+        check 1e-15 [| 1. |] (Sphere.inner_product concave concave);
+        check 1e-15 [| -0.5 |] (Sphere.curvature concave);
+        check 1e-15 [| 1.; 2.; 5. |] (Sphere.center concave);
+        check 1e-15 [| 2. |] (Sphere.radius concave);
+        check 1e-15 [| 0.25 |]
+          (Sphere.signed_distance concave (tensor [ 1.; 2.; 3.25 ]));
+        check 1e-15 [| -0.25 |]
+          (Sphere.signed_distance concave (tensor [ 1.; 2.; 2.75 ])));
+    prop "of_surface, curvature, normal_at and closest agree"
+      (Gen.quad place direction (Gen.float_range (-2.) 2.) size)
+      (fun (p, n, kap, _) ->
+        let s =
+          Sphere.of_surface ~point:(of_v p) ~normal:(of_v n)
+            ~curvature:(scalar kap)
+        in
+        check 1e-12 [| 1. |] (Sphere.inner_product s s);
+        check 1e-12 [| kap |] (Sphere.curvature s);
+        check 1e-12 [| 0. |] (Sphere.signed_distance s (of_v p));
+        same 1e-12 (of_v (unit n)) (Sphere.normal_at s (of_v p));
+        let q = Sphere.closest s in
+        check 1e-11 [| 0. |] (Sphere.signed_distance s q);
+        check 1e-11 [| 1. |]
+          (Vector.length (Sphere.normal_at s q)));
+    test "closest handles origin-centered spheres and planes" (fun () ->
+        let ball = sphere o 2.5 in
+        check 1e-15 [| 0.; 0.; -2.5 |] (Sphere.closest ball);
+        let wall = Sphere.of_plane (plane (0., 3., 4.) (0., 3., 4.)) in
+        check 1e-15 [| 0.; 3.; 4. |] (Sphere.closest wall);
+        let ball_f32 = single ball in
+        finite_d1_d2 "closest origin ball" Sphere.closest ball_f32);
+    test "normal_at falls back to +z at sphere center" (fun () ->
+        let ball = single (sphere (1., 2., 3.) 2.) in
+        let c = single (tensor [ 1.; 2.; 3. ]) in
+        check 0. [| 0.; 0.; 1. |] (Sphere.normal_at ball c);
+        finite_d1_d2 "normal_at center" (Sphere.normal_at ball) c);
+    test "normalize handles real, plane, tiny radius, imaginary and zero"
+      (fun () ->
+        let plane_s = single (Sphere.of_plane (plane (1., 2., 3.) (0., 1., 0.))) in
+        same 1e-6 plane_s (Sphere.normalize plane_s);
+        let tiny_ball = single (sphere (0., 0., 0.) 1e-4) in
+        let n_tiny = Sphere.normalize tiny_ball in
+        check 1e-5 [| 1. |] (Sphere.inner_product n_tiny n_tiny);
+        check 1e-2 [| 1e4 |] (Sphere.curvature n_tiny);
+        let imag = single (tensor [ 0.; 0.; 0.; 0.5; 1. ]) in
+        let n_imag = Sphere.normalize imag in
+        check 1e-6 [| 1. |] (Sphere.inner_product n_imag n_imag);
+        let zero = single (tensor [ 0.; 0.; 0.; 0.; 0. ]) in
+        let n_zero = Sphere.normalize zero in
+        check 1e-6 [| 0.; 0.; 1.; 0.; 0. |] n_zero;
+        let pt = single (Sphere.of_point (tensor [ 1.; -2.; 3. ])) in
+        let n_pt = Sphere.normalize pt in
+        check 1e-5 [| 1. |] (Sphere.inner_product n_pt n_pt);
+        List.iter
+          (fun (name, s) ->
+            finite_d1_d2 ("normalize " ^ name) Sphere.normalize s;
+            finite_d1_d2 ("closest " ^ name) Sphere.closest s)
+          [
+            ("plane", plane_s);
+            ("tiny ball", tiny_ball);
+            ("imaginary", imag);
+            ("zero", zero);
+            ("point", pt);
+          ]);
+    far "closest far from the origin" (fun d s ->
+        let x = ball s.center s.radius in
+        let c_unit =
+          Nx.div s.center (Nx.unsqueeze ~axes:[ -1 ] (Vector.length s.center))
+        in
+        let expected =
+          Nx.sub s.center (Nx.mul (Nx.unsqueeze ~axes:[ -1 ] s.radius) c_unit)
+        in
+        close ~msg:"closest" (d *. d) (Sphere.closest x) expected);
+    prop "scale matches scaling center and radius from the origin"
+      (Gen.quad place size (Gen.float_range 0.2 5.) place)
+      (fun (c, r, f, p) ->
+        let s = Sphere.scale (sphere c r) (scalar f) in
+        same 1e-11 (of_v (f *: c)) (Sphere.center s);
+        check 1e-11 [| f *. r |] (Sphere.radius s);
+        check 1e-11
+          [| f *. r |]
+          (Nx.neg (Sphere.signed_distance s (of_v (f *: c))));
+        check 1e-11
+          [| Sphere.inner_product (sphere c r) (sphere p r) |> Nx.item [] |]
+          (Sphere.inner_product s (Sphere.scale (sphere p r) (scalar f))));
+  ]
+
 let () =
   exit
     (run "hvel sphere"
@@ -380,4 +498,5 @@ let () =
          group "meet" meetings;
          group "rounding" rounding;
          group "range of float32" range;
+         group "osculating" osculating;
        ])

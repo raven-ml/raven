@@ -11,9 +11,18 @@ val make : center:('b, 'd) x -> radius:('b, 'd) x -> ('b, 'd) x
 val through : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val of_point : ('b, 'd) x -> ('b, 'd) x
 val of_plane : ('b, 'd) x -> ('b, 'd) x
+
+val of_surface :
+  point:('b, 'd) x -> normal:('b, 'd) x -> curvature:('b, 'd) x -> ('b, 'd) x
+
 val move : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
+val scale : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
+val normalize : ('b, 'd) x -> ('b, 'd) x
 val center : ('b, 'd) x -> ('b, 'd) x
 val radius : ('b, 'd) x -> ('b, 'd) x
+val curvature : ('b, 'd) x -> ('b, 'd) x
+val normal_at : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
+val closest : ('b, 'd) x -> ('b, 'd) x
 val signed_distance : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val inner_product : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val meet : ('b, 'd) x -> ('b, 'd) x -> (circle:('b, 'd) x * hit:'d Nx.bool_t)

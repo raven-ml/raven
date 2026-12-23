@@ -202,6 +202,10 @@ module Motion : sig
       whose last layer starts at zero. With 1 added to the first number, that
       network starts at the identity. *)
 
+  val scale_translation : ('b, 'd) motion -> ('b, 'd) number -> ('b, 'd) motion
+  (** [scale_translation m factor] keeps the rotation of [m] and multiplies its
+      translation by [factor]. It distributes over {!chain}. *)
+
   (** {1:reading Reading} *)
 
   val translation : ('b, 'd) motion -> ('b, 'd) point
@@ -233,6 +237,18 @@ module Twist : sig
   val velocity : ('b, 'd) twist -> ('b, 'd) point -> ('b, 'd) vector
   (** [velocity v p] is the velocity at [p], given in the frame of [v], of a
       body that moves with [v]. *)
+
+  val rate_vector : ('b, 'd) twist -> ('b, 'd) vector -> ('b, 'd) vector
+  (** [rate_vector v u] is the rate of change of the vector [u] when turned by
+      [v]. *)
+
+  val rate_sphere : ('b, 'd) twist -> ('b, 'd) sphere -> ('b, 'd) sphere
+  (** [rate_sphere v s] is the rate of change of the sphere [s] when moved by
+      [v]. *)
+
+  val scale_linear : ('b, 'd) twist -> ('b, 'd) number -> ('b, 'd) twist
+  (** [scale_linear v factor] keeps the angular velocity of [v] and multiplies
+      its linear velocity by [factor]. *)
 
   val move : ('b, 'd) motion -> ('b, 'd) twist -> ('b, 'd) twist
   (** [move world_of_tool v] is [v] in the world's frame, where [v] is given in
@@ -313,6 +329,10 @@ module Line : sig
 
   val move : ('b, 'd) motion -> ('b, 'd) line -> ('b, 'd) line
   (** [move m l] is [l] moved by [m]. *)
+
+  val scale : ('b, 'd) line -> ('b, 'd) number -> ('b, 'd) line
+  (** [scale l factor] scales [l] from the origin by [factor], keeping its
+      direction and multiplying its moment by [factor]. *)
 
   val distance : ('b, 'd) line -> ('b, 'd) point -> ('b, 'd) number
   (** [distance l p] is the distance from [p] to [l]. *)
@@ -439,8 +459,30 @@ module Sphere : sig
   (** [of_plane p] is [p] among the spheres. Its outside is the side its normal
       points to. *)
 
+  val of_surface :
+    point:('b, 'd) point ->
+    normal:('b, 'd) vector ->
+    curvature:('b, 'd) number ->
+    ('b, 'd) sphere
+  (** [of_surface ~point ~normal ~curvature] is the unit-norm osculating sphere
+      tangent to the plane through [point] with outward normal [normal] and
+      signed curvature [curvature]: positive for a convex sphere of radius
+      [1 / curvature], zero for the plane, and negative for a concave sphere.
+      [inner_product s s] is 1 identically, and {!signed_distance} is positive
+      on the side [normal] points to. *)
+
   val move : ('b, 'd) motion -> ('b, 'd) sphere -> ('b, 'd) sphere
   (** [move m s] is [s] moved by [m]. *)
+
+  val scale : ('b, 'd) sphere -> ('b, 'd) number -> ('b, 'd) sphere
+  (** [scale s factor] scales [s] from the origin by a positive [factor],
+      preserving {!inner_product}. *)
+
+  val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) sphere
+  (** [normalize s] is the unit-norm sphere ([inner_product s s = 1]) that the
+      five numbers [s] stand for. Where [inner_product s s] is positive it
+      scales [s] to unit norm; otherwise it projects the spacelike part onto the
+      unit hyperboloid with finite derivatives. *)
 
   val center : ('b, 'd) sphere -> ('b, 'd) point
   (** [center s] is the center of [s]. It is not finite for a plane. *)
@@ -450,6 +492,20 @@ module Sphere : sig
       NaN for a plane. It is 0 for five numbers that no point satisfies, as
       rounding may leave those of a point. [inner_product s s] is negative
       there. *)
+
+  val curvature : ('b, 'd) sphere -> ('b, 'd) number
+  (** [curvature s] is the signed curvature of [s], positive for a convex sphere
+      ([1 / radius]), zero for a plane, and negative for a concave sphere. It is
+      0 with a zero gradient where [inner_product s s] is not positive. *)
+
+  val normal_at : ('b, 'd) sphere -> ('b, 'd) point -> ('b, 'd) vector
+  (** [normal_at s p] is the unit normal of [s] pointing where
+      {!signed_distance} grows at [p]. It falls back to [(0, 0, 1)] at the
+      center of a sphere where the gradient vanishes. *)
+
+  val closest : ('b, 'd) sphere -> ('b, 'd) point
+  (** [closest s] is the point of {!normalize}[ s] nearest to the origin, with
+      a finite fallback along [+z] when the sphere is centered at the origin. *)
 
   val signed_distance : ('b, 'd) sphere -> ('b, 'd) point -> ('b, 'd) number
   (** [signed_distance s p] is the distance from [p] to the surface of [s],
@@ -501,8 +557,16 @@ module Circle : sig
       not finite or, by rounding, any large circle. In float32 its gradient may
       not be finite for points closer than 1e-4. *)
 
+  val of_line : ('b, 'd) line -> ('b, 'd) circle
+  (** [of_line l] embeds the flat line [l] as a grade-2 element on the ten
+      blades of a circle. *)
+
   val move : ('b, 'd) motion -> ('b, 'd) circle -> ('b, 'd) circle
   (** [move m c] is [c] moved by [m]. *)
+
+  val scale : ('b, 'd) circle -> ('b, 'd) number -> ('b, 'd) circle
+  (** [scale c factor] scales [c] from the origin by a positive [factor],
+      preserving the unit normal length of its carrier plane. *)
 
   val center : ('b, 'd) circle -> ('b, 'd) point
   (** [center c] is the center of [c]. *)
@@ -708,6 +772,30 @@ module Algebra : sig
   (** [grade k a] is the parts of [a] on the blades of [k] vectors. The parts
       that it leaves out have been computed. *)
 
+  val inner : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) number
+  (** [inner a b] is the number [to_number (grade 0 (a * b))], and computes no
+      other part. *)
+
+  val norm2 : ('b, 'd) t -> ('b, 'd) number
+  (** [norm2 a] is [inner a (reverse a)]. *)
+
+  val coefficient : basis_vector list -> ('b, 'd) t -> ('b, 'd) number
+  (** [coefficient b a] is the number of [a] on the blade [b], zero if it has
+      none. *)
+
+  val without : basis -> ('b, 'd) t -> ('b, 'd) t
+  (** [without basis a] is [a] less its parts on the blades of [basis]. *)
+
+  val where : 'd Nx.bool_t -> ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
+  (** [where c a b] is the element [a] where [c] holds and [b] elsewhere. [c]'s
+      shape broadcasts with the batch of [a] and [b], one of which must hold a
+      tensor. *)
+
+  val matrix : basis -> (('b, 'd) t -> ('b, 'd) t) -> (float, 'b, 'd) Nx.t
+  (** [matrix basis f] is the matrix of the linear map [f] in [basis], acting on
+      column vectors. Its last two axes have the length of [basis]. At least one
+      column of [f] applied to [basis] must hold a tensor. *)
+
   val sandwich : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
   (** [sandwich m x] is the parts of [m * x * reverse m] of the grades that [x]
       has. For a motion or a plane [m] the others are zero up to rounding, and
@@ -739,6 +827,9 @@ module Algebra : sig
 
   (** {1:conversions Conversions}
 
+      [point_basis] and its like are the {!type-basis} of each kind, matching
+      the order of its tensor's last axis.
+
       [of_k x] is the element of a tensor [x] of kind [k].
 
       [to_k a] is the tensor of kind [k] whose element is a multiple of [a].
@@ -748,6 +839,13 @@ module Algebra : sig
       still go through {!Line.normalize}. It raises [Invalid_argument] if [a]
       has a part on a blade that the kind lacks, or if [a] is made of floats
       alone. *)
+
+  val point_basis : basis
+  val line_basis : basis
+  val plane_basis : basis
+  val sphere_basis : basis
+  val circle_basis : basis
+  val motion_basis : basis
 
   val of_motion : ('b, 'd) motion -> ('b, 'd) t
   (** [of_motion m] is [m] as a product of planes. The element of

@@ -273,6 +273,43 @@ let range =
     read "radius" { f = Circle.radius };
   ]
 
+let extra =
+  [
+    prop "of_line embeds a line on circle blades" (Gen.pair place direction)
+      (fun (p, d) ->
+        let l = line p d in
+        let c = Circle.of_line l in
+        let expected = Algebra.(write circle_basis (of_line l)) in
+        same 1e-14 expected c;
+        let origin_blades =
+          Algebra.
+            [
+              [ E 1; Origin ];
+              [ E 2; Origin ];
+              [ E 3; Origin ];
+              [ Infinity; Origin ];
+            ]
+        in
+        let el = Algebra.of_circle c in
+        List.iter
+          (fun b -> check 0. [| 0. |] (Algebra.coefficient b el))
+          origin_blades;
+        let round = Algebra.(to_line (without origin_blades el)) in
+        same 1e-14 l round);
+    prop "scale matches Circle.make on scaled center and radius"
+      (Gen.quad place direction size (Gen.float_range 0.2 5.))
+      (fun (c, n, r, f) ->
+        let scaled = Circle.scale (circle c n r) (scalar f) in
+        let expected =
+          Circle.make ~center:(of_v (f *: c)) ~normal:(of_v n)
+            ~radius:(scalar (f *. r))
+        in
+        same 1e-10 expected scaled;
+        same 1e-10 (of_v (f *: c)) (Circle.center scaled);
+        same 1e-12 (of_v (unit n)) (Circle.normal scaled);
+        check 1e-10 [| f *. r |] (Circle.radius scaled));
+  ]
+
 let () =
   exit
     (run "hvel circle"
@@ -282,4 +319,5 @@ let () =
          group "normalize" normalizing;
          group "rounding" rounding;
          group "range of float32" range;
+         group "extra" extra;
        ])

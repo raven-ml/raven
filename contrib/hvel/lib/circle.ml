@@ -25,7 +25,28 @@ let through p q r =
   let x = Numbers.(solve (halfway a) (halfway b) across) in
   make ~center:(Nx.add p x) ~normal ~radius:(Numbers.norm x)
 
+let of_line l =
+  let l = Kind.(one "Circle.of_line" line l) in
+  Kind.write Kind.circle (Kind.read Kind.line l)
+
 let move m c = Kind.move "Circle.move" Kind.circle m c
+
+(* Scaling space by [factor] sends [(n, k, 0)] to [(n, factor * k, 0)] and
+   [(c, h, 1)] to [(factor * c, factor² * h, 1)], preserving unit plane normal. *)
+let scale c factor =
+  let c, factor = Kind.(two "Circle.scale" circle c number factor) in
+  let ones = Nx.ones_like factor in
+  let sq = Nx.square factor in
+  let weight = function
+    | Algebra.[ E _; E _ ] | [ Infinity; Origin ] -> factor
+    | [ E _; Infinity ] -> sq
+    | [ E _; Origin ] -> ones
+    | _ -> assert false
+  in
+  let weights =
+    Nx.stack ~axis:(-1) (List.map weight (Kind.blades Kind.circle))
+  in
+  Nx.mul c weights
 
 (* Reading *)
 

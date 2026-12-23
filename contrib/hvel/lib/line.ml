@@ -25,6 +25,15 @@ let through p q =
   along p (Nx.sub q p)
 
 let move m l = Kind.move "Line.move" Kind.line m l
+
+let scale l factor =
+  let l, factor = Kind.(two "Line.scale" line l number factor) in
+  let d = direction_part l in
+  let m = Numbers.scale factor (moment_part l) in
+  match Nx.broadcast_arrays [ d; m ] with
+  | [ d; m ] -> Nx.concatenate ~axis:(-1) [ d; m ]
+  | _ -> assert false
+
 let normalize l = Kind.normalize "Line.normalize" Kind.line l
 let direction l = direction_part Kind.(one "Line.direction" line l)
 

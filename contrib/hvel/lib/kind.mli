@@ -41,6 +41,9 @@ val shift : t
 val axes : Algebra.basis
 (** The blades of a vector's numbers. *)
 
+val blades : t -> Algebra.basis
+(** [blades kind] is the blades of [kind]'s numbers, in order. *)
+
 (** {1:arguments Arguments}
 
     Each function checks that every argument has the last axis of its kind and

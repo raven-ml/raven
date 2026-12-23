@@ -92,6 +92,8 @@ let motions =
       (One { f = (fun m -> [ Motion.log m ]) });
     op "Motion.normalize" [ Motion ] [ Motion ]
       (One { f = (fun m -> [ Motion.normalize m ]) });
+    op ~free:false "Motion.scale_translation" [ Motion; Number ] [ Motion ]
+      (Two { f = (fun m s -> [ Motion.scale_translation m s ]) });
     op ~free:false "Motion.translation" [ Motion ] [ Point ]
       (One { f = (fun m -> [ Motion.translation m ]) });
     op ~free:false "Motion.to_quaternion_wxyz" [ Motion ] [ Quaternion ]
@@ -106,6 +108,12 @@ let motions =
       (One { f = (fun v -> [ Twist.linear v ]) });
     op "Twist.velocity" [ Twist; Point ] [ Vector ]
       (Two { f = (fun v p -> [ Twist.velocity v p ]) });
+    op "Twist.rate_vector" [ Twist; Vector ] [ Vector ]
+      (Two { f = (fun v u -> [ Twist.rate_vector v u ]) });
+    op "Twist.rate_sphere" [ Twist; Sphere ] [ Sphere ]
+      (Two { f = (fun v s -> [ Twist.rate_sphere v s ]) });
+    op ~free:false "Twist.scale_linear" [ Twist; Number ] [ Twist ]
+      (Two { f = (fun v s -> [ Twist.scale_linear v s ]) });
     op "Twist.move" [ Motion; Twist ] [ Twist ]
       (Two { f = (fun m v -> [ Twist.move m v ]) });
     op "Point.move" [ Motion; Point ] [ Point ]
@@ -127,6 +135,8 @@ let flats =
       (Two { f = (fun p q -> [ Line.through p q ]) });
     op "Line.move" [ Motion; Line ] [ Line ]
       (Two { f = (fun m l -> [ Line.move m l ]) });
+    op ~free:false "Line.scale" [ Line; Number ] [ Line ]
+      (Two { f = (fun l s -> [ Line.scale l s ]) });
     op "Line.distance" [ Line; Point ] [ Number ]
       (Two { f = (fun l p -> [ Line.distance l p ]) });
     op "Line.closest" [ Line; Point ] [ Point ]
@@ -202,12 +212,29 @@ let rounds =
       (One { f = (fun p -> [ Sphere.of_point p ]) });
     op "Sphere.of_plane" [ Plane ] [ Sphere ]
       (One { f = (fun p -> [ Sphere.of_plane p ]) });
+    op "Sphere.of_surface" [ Point; Vector; Number ] [ Sphere ]
+      (Three
+         {
+           f =
+             (fun point normal curvature ->
+               [ Sphere.of_surface ~point ~normal ~curvature ]);
+         });
     op "Sphere.move" [ Motion; Sphere ] [ Sphere ]
       (Two { f = (fun m s -> [ Sphere.move m s ]) });
+    op ~free:false "Sphere.scale" [ Sphere; Number ] [ Sphere ]
+      (Two { f = (fun s k -> [ Sphere.scale s k ]) });
+    op "Sphere.normalize" [ Sphere ] [ Sphere ]
+      (One { f = (fun s -> [ Sphere.normalize s ]) });
     op "Sphere.center" [ Sphere ] [ Point ]
       (One { f = (fun s -> [ Sphere.center s ]) });
     op "Sphere.radius" [ Sphere ] [ Number ]
       (One { f = (fun s -> [ Sphere.radius s ]) });
+    op "Sphere.curvature" [ Sphere ] [ Number ]
+      (One { f = (fun s -> [ Sphere.curvature s ]) });
+    op "Sphere.normal_at" [ Sphere; Point ] [ Vector ]
+      (Two { f = (fun s p -> [ Sphere.normal_at s p ]) });
+    op ~free:false "Sphere.closest" [ Sphere ] [ Point ]
+      (One { f = (fun s -> [ Sphere.closest s ]) });
     op "Sphere.signed_distance" [ Sphere; Point ] [ Number ]
       (Two { f = (fun s p -> [ Sphere.signed_distance s p ]) });
     op "Sphere.inner_product" [ Sphere; Sphere ] [ Number ]
@@ -229,8 +256,12 @@ let rounds =
          });
     op "Circle.through" [ Point; Point; Point ] [ Circle ]
       (Three { f = (fun p q r -> [ Circle.through p q r ]) });
+    op "Circle.of_line" [ Line ] [ Circle ]
+      (One { f = (fun l -> [ Circle.of_line l ]) });
     op "Circle.move" [ Motion; Circle ] [ Circle ]
       (Two { f = (fun m c -> [ Circle.move m c ]) });
+    op ~free:false "Circle.scale" [ Circle; Number ] [ Circle ]
+      (Two { f = (fun c s -> [ Circle.scale c s ]) });
     op "Circle.center" [ Circle ] [ Point ]
       (One { f = (fun c -> [ Circle.center c ]) });
     op "Circle.normal" [ Circle ] [ Vector ]

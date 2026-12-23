@@ -1318,6 +1318,102 @@ let recipes =
         Space.same 1e-10 (Space.of_v q) second);
   ]
 
+let extensions =
+  let raises_prefix name prefix f =
+    match f () with
+    | _ -> fail (name ^ ": expected Invalid_argument")
+    | exception Invalid_argument msg ->
+        equal ~msg:name bool true (String.starts_with ~prefix msg)
+  in
+  [
+    test "exported bases match read/write order" (fun () ->
+        let check name basis expected =
+          equal ~msg:name bool true (basis = expected)
+        in
+        check "point" A.point_basis axes;
+        check "plane" A.plane_basis plane;
+        check "sphere" A.sphere_basis sphere;
+        check "line" A.line_basis line;
+        check "circle" A.circle_basis
+          (List.filter (fun b -> List.length b = 2) (A.blades conformal));
+        equal ~msg:"motion length" int 8 (List.length A.motion_basis));
+    test "inner, norm2, coefficient, without and error prefixes" (fun () ->
+        let p = A.of_sphere (Space.sphere (1., 2., 3.) 2.) in
+        let q = A.of_sphere (Space.sphere (1., 2., 3.) 2.) in
+        Space.check 1e-12 [| 4. |] (A.inner p q);
+        Space.check 1e-12 [| 4. |] (A.norm2 p);
+        Space.check 1e-15 [| 2. |] (A.coefficient [ A.E 2 ] p);
+        Space.check 0. [| 0. |] (A.coefficient [ A.E 1; A.E 2 ] p);
+        let no_o = A.without [ [ A.Origin ] ] p in
+        Space.check 0. [| 0. |] (A.coefficient [ A.Origin ] no_o);
+        let pure = A.blade [ A.E 1 ] in
+        raises_prefix "inner" "Hvel.Algebra.inner: " (fun () ->
+            A.inner pure pure);
+        raises_prefix "norm2" "Hvel.Algebra.norm2: " (fun () -> A.norm2 pure);
+        raises_prefix "coefficient" "Hvel.Algebra.coefficient: " (fun () ->
+            A.coefficient [ A.E 1 ] pure);
+        raises_prefix "where" "Hvel.Algebra.where: " (fun () ->
+            A.where (Nx.create Nx.bool [||] [| true |]) pure pure));
+    test "where broadcasts condition shape against element batch" (fun () ->
+        let a = A.of_number (vec [ 1. ]) in
+        let b = A.of_number (vec [ 2. ]) in
+        let c = Nx.create Nx.bool [| 3 |] [| true; false; true |] in
+        let r = A.to_number (A.where c a b) in
+        equal (array int) [| 3 |] (Nx.shape r);
+        Space.check 0. [| 1.; 2.; 1. |] r;
+        raises_prefix "where mismatch" "Hvel.Algebra.where: " (fun () ->
+            A.where (Nx.create Nx.bool [| 2 |] [| true; false |])
+              (A.of_number (vec [ 1.; 2.; 3. ]))
+              b));
+    test "matrix builds linear maps for sphere, circle and line, batched and jit"
+      (fun () ->
+        let m =
+          Hvel.Motion.chain
+            [
+              Hvel.Motion.of_translation (vec [ 0.3; -0.4; 0.7 ]);
+              Hvel.Motion.of_axis_angle ~axis:(vec [ 1.; 2.; -1. ])
+                ~angle:(Space.scalar 0.9);
+            ]
+        in
+        let check_kind name basis x_vec =
+          let mat = A.matrix basis (fun e -> A.sandwich (A.of_motion m) e) in
+          let expected =
+            A.write basis (A.sandwich (A.of_motion m) (A.read basis x_vec))
+          in
+          let actual = Nx.matmul mat x_vec in
+          Space.same ~msg:name 1e-12 expected actual
+        in
+        check_kind "sphere 5x5" A.sphere_basis (Space.sphere (1., 2., 3.) 2.);
+        check_kind "circle 10x10" A.circle_basis
+          (Space.circle (1., -1., 2.) (1., 2., 2.) 1.5);
+        check_kind "line 6x6" A.line_basis (Space.line (1., 0., -2.) (2., 1., 1.));
+        let batch_m =
+          Nx.stack
+            [
+              m;
+              Hvel.Motion.of_translation (vec [ -1.; 0.5; 2. ]);
+            ]
+        in
+        let batch_fn bm =
+          A.matrix A.sphere_basis (fun e -> A.sandwich (A.of_motion bm) e)
+        in
+        let jit_fn = Rune.jit' batch_fn in
+        let mats = jit_fn batch_m in
+        equal (array int) [| 2; 5; 5 |] (Nx.shape mats);
+        let s = Space.sphere (0.5, -1., 2.) 1.2 in
+        let expected =
+          A.write A.sphere_basis
+            (A.sandwich (A.of_motion batch_m) (A.read A.sphere_basis s))
+        in
+        let actual =
+          Nx.squeeze ~axes:[ -1 ]
+            (Nx.matmul mats (Nx.unsqueeze ~axes:[ -1 ] s))
+        in
+        Space.same ~msg:"batched jit" 1e-12 expected actual;
+        raises_prefix "matrix float-only" "Hvel.Algebra.matrix: " (fun () ->
+            A.matrix A.sphere_basis Fun.id));
+  ]
+
 let () =
   exit
     (run "hvel algebra"
@@ -1336,4 +1432,5 @@ let () =
          group "printing" printing;
          group "conversions" conversions;
          group "recipes" recipes;
+         group "extensions" extensions;
        ])
