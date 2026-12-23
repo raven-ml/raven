@@ -35,6 +35,18 @@ let refuse () =
   is_told := true;
   Windtrap.fail why
 
+(* [f ()], or the end of the process once it has said why and done [act]. *)
+let or_exit ~act f =
+  try f ()
+  with Rig.Lost (d, why) ->
+    Printf.printf "%s was lost: %s\n%!" (Rig.name d) why;
+    act why;
+    Unix._exit 1
+
+let between f =
+  let act _ = print_endline "The suspect is the kernel launched before." in
+  or_exit ~act f
+
 let run ~listing f =
   make_dir (Filename.dirname file);
   let fd = Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600 in
@@ -45,7 +57,7 @@ let run ~listing f =
   if (Unix.fstat fd).st_size > 0 then refuse ();
   ignore (Unix.write_substring fd listing 0 (String.length listing) : int);
   let forget () = Unix.ftruncate fd 0 in
-  match f () with
+  match or_exit ~act:(fun why -> if is_bad_address why then forget ()) f with
   | x ->
       forget ();
       x
@@ -54,7 +66,3 @@ let run ~listing f =
   | exception ((Invalid_argument _ | Failure _) as e) ->
       forget ();
       raise e
-  | exception Rig.Lost (d, why) ->
-      Printf.printf "%s was lost: %s\n%!" (Rig.name d) why;
-      if is_bad_address why then forget ();
-      Unix._exit 1

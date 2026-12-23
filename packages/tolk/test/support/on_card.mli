@@ -24,4 +24,12 @@ val run : listing:string -> (unit -> 'a) -> 'a
     If [f] raises {!Rig.Lost}, it ends the process, and windtrap fails the test
     by its name and runs the next in a new process, which opens the GPU anew.
     The listing stays unless the loss was a bad address. It stays too where [f]
-    passes the test's time limit, or the process ends in [f]. *)
+    passes the test's time limit, or the process ends in [f].
+
+    [f] calls no [run], and one domain at a time does. *)
+
+val between : (unit -> 'a) -> 'a
+(** [between f] is [f ()], work on a GPU outside a {!run}, such as making a
+    buffer. If [f] raises {!Rig.Lost}, it ends the process as {!run} does, and
+    says that the kernel launched before is the suspect: a GPU may report a
+    fault after the launch that made it. *)

@@ -11,6 +11,7 @@ open Tolk
 open Nvidia
 open Listings
 open On_gpu
+open Row_cases
 
 (* Each thread computes every case on three words of 64 bits of its own, [a],
    [b] and [c], in the registers of those names. A case leaves its result in [d]
@@ -26,20 +27,7 @@ let spare = r 16
 let shared_at = r 18
 let frame_at = r 19
 let memory_at = r 20
-
-type case = {
-  name : string;
-  lines : line list;
-  want : int64 -> int64 -> int64 -> int64;
-  agrees : want:int64 -> int64 -> bool;
-}
-
 let each l f = List.concat_map f l
-let low x = Int64.logand x 0xffff_ffffL
-let high x = Int64.shift_right_logical x 32
-let on_high x = Int64.shift_left x 32
-let signed x = Int64.of_int32 (Int64.to_int32 x)
-let of_bool b = if b then 1L else 0L
 
 (* What a row reads of 64 bits: an immediate or a constant is [value], of which
    [immediate] is what the immediate says. A NaN is any other. *)
@@ -66,45 +54,6 @@ let integer =
 
 let inverted = { integer with negate = (fun x -> low (Int64.lognot x)) }
 
-(* Floats
-
-   A float of 16 or 32 bits, or a product of two, is exact as a double, so one
-   operation on doubles rounds once. A product and a sum are two: the sum is
-   rounded to odd first, so that what the double rounds to is what its exact
-   value does. *)
-
-let of_bits dt x =
-  match dt with
-  | Dtype.Float64 -> Int64.float_of_bits x
-  | Float32 -> Int32.float_of_bits (Int64.to_int32 x)
-  | _ -> (
-      let bits = Int64.to_int x land 0xffff in
-      match Dtype.of_bits dt (Bigint.of_int bits) with
-      | `Float x -> x
-      | _ -> assert false)
-
-let to_bits dt x =
-  match dt with
-  | Dtype.Float64 -> Int64.bits_of_float x
-  | Float32 -> low (Int64.of_int32 (Int32.bits_of_float x))
-  | _ ->
-      let bits = Dtype.to_bits dt (Dtype.truncate dt (`Float x)) in
-      Int64.of_int (Bigint.to_int bits)
-
-let to_odd ~rest x =
-  let is_odd = Int64.logand (Int64.bits_of_float x) 1L = 1L in
-  if (not (Float.is_finite x)) || rest = 0. || is_odd then x
-  else if rest > 0. then Float.succ x
-  else Float.pred x
-
-let fma dt x y z =
-  if dt = Dtype.Float64 then Float.fma x y z
-  else
-    let p = x *. y in
-    let s = p +. z in
-    let t = s -. p in
-    to_odd s ~rest:(p -. (s -. t) +. (z -. t))
-
 let float place dt =
   let value = to_bits dt 1.5 in
   {
@@ -120,17 +69,6 @@ let f32 = float 2 Float32
 let f16 = float 3 Float16
 let bf16 = float 4 Bfloat16
 let constants = [ integer; f64; f32; f16; bf16 ]
-
-(* Whether a result is the one wanted, any NaN for another, or as near to it as
-   [error], which is relative, where that is not near the ends of its type. *)
-let agrees ?(error = 0.) format ~want got =
-  let x = format.to_float want and y = format.to_float got in
-  let size = Float.abs x in
-  want = got
-  || (Float.is_nan x && Float.is_nan y)
-  || error > 0.
-     && ((not (size > 1e-30 && size < 1e30))
-        || Float.abs (y -. x) <= error *. size)
 
 (* What the rows of one mnemonic compute: [f] gives the bits of the result from
    those of the sources, in the order of the text, each negated as the row says.
@@ -152,12 +90,6 @@ let rule ?result ?counts ?(error = 0.) sources f =
     error;
     f;
   }
-
-let wrong_count () = failwith "a row has other sources"
-let unary f = function [ x ] -> f x | _ -> wrong_count ()
-let binary f = function [ x; y ] -> f x y | _ -> wrong_count ()
-let ternary f = function [ x; y; z ] -> f x y z | _ -> wrong_count ()
-let quaternary f = function [ x; y; z; t ] -> f x y z t | _ -> wrong_count ()
 
 (* Where a comparison holds, given the order of its two sides. *)
 let holds comparison order =
@@ -300,18 +232,6 @@ let float_rules =
       (half bf16 Bfloat16 ~fma:"hfma2.bf16")
 
 (* Conversions *)
-
-let to_integer ~nan ~is_signed ~bits x =
-  let most = Float.ldexp 1. (if is_signed then bits - 1 else bits) in
-  let least = if is_signed then -.most else 0. in
-  let whole = if bits = 64 then Int64.minus_one else 0xffff_ffffL in
-  let top = if is_signed then Int64.shift_right_logical whole 1 else whole in
-  if Float.is_nan x then nan
-  else if x >= most then top
-  else if x <= least then if is_signed then Int64.logxor whole top else 0L
-  else if x >= 0x1p63 then
-    Int64.add Int64.min_int (Int64.of_float (x -. 0x1p63))
-  else Int64.logand whole (Int64.of_float x)
 
 (* The float of [dt] nearest to [x]: [x] without its last 11 bits is exact as a
    double, and odd where those are not zeros. *)
@@ -517,7 +437,7 @@ let cases_of_row (row : row) =
       name = String.trim (print [ word line ]);
       lines = line :: flag;
       want;
-      agrees = agrees rule.result ~error:rule.error;
+      agrees = agrees rule.result.to_float ~error:rule.error;
     }
   in
   List.map case (List.fold_left product [ [] ] operands)
@@ -535,7 +455,8 @@ let computing =
 (* Memory: each thread has 16 bytes of its own in each, which its register [at]
    names. *)
 
-let moves name lines want = { name; lines; want; agrees = agrees integer }
+let moves name lines want =
+  { name; lines; want; agrees = agrees integer.to_float }
 
 let memories =
   let extend bits x =
@@ -648,67 +569,21 @@ let cases_kernel cases =
     lines = start @ List.concat (List.mapi of_case cases) @ [ ins "exit" [] ];
   }
 
-(* Words of 64 bits that the rows may take for integers and floats of any width:
-   small, at their ends, or any. *)
-let word =
-  let open Gen in
-  let small = map Int64.of_int (int_range (-70) 70) in
-  let integers =
-    one_of [ small; of_list [ 0x7fff_ffffL; 0x8000_0000L; 0x8000_0001L ] ]
-  in
-  let floats dt =
-    let quarters = map (fun n -> float_of_int n /. 4.) (int_range (-40) 40) in
-    let ends = [ 0.; -0.; infinity; neg_infinity; nan; 0x1p-135 ] in
-    map (to_bits dt)
-      (one_of [ quarters; float_range (-1e20) 1e20; of_list ends ])
-  in
-  let halves x =
-    map (fun (x, y) -> Int64.logor (low x) (on_high y)) (pair x x)
-  in
-  one_of
-    [
-      int64;
-      small;
-      halves integers;
-      halves (floats Float32);
-      halves (floats Float16);
-      floats Float64;
-    ]
-
 let rows_agree device =
   let cases = each computing cases_of_row @ memories in
   let d = lazy (device ()) in
   let kernel = lazy (load (Lazy.force d) (cases_kernel cases)) in
-  let words l = String.concat "" (List.map word64 l) in
-  let params = words (List.map (fun k -> k.value) constants) in
-  prop ~count:20 "a row computes what its mnemonic says"
-    (Gen.array ~size:(Gen.constant threads) (Gen.triple word word word))
-    (fun inputs ->
+  let params =
+    String.concat "" (List.map (fun k -> word64 k.value) constants)
+  in
+  test_cases "a row computes what its mnemonic says" cases ~threads
+    (fun words ->
       let d = Lazy.force d in
-      let inputs = Array.to_list inputs in
-      let out =
-        buffer d (String.make (List.length cases * case_bytes) '\xff')
-      in
-      let from =
-        buffer d (words (each inputs (fun (x, y, z) -> [ x; y; z ])))
-      in
-      let memory = buffer d (String.make (16 * threads) '\000') in
-      launch d (Lazy.force kernel) ~blocks:1 ~threads ~params
-        [ out; from; memory ];
-      let out = contents out in
-      let wrong_of n case =
-        let wrong t (x, y, z) =
-          let got = String.get_int64_le out ((n * case_bytes) + (8 * t)) in
-          let want = case.want x y z in
-          if case.agrees ~want got then None
-          else
-            Some
-              (Printf.sprintf "%s of %#Lx, %#Lx and %#Lx is %#Lx, not %#Lx"
-                 case.name x y z got want)
-        in
-        Seq.find_map Fun.id (Seq.mapi wrong (List.to_seq inputs))
-      in
-      equal (list string) [] (List.filter_map Fun.id (List.mapi wrong_of cases)))
+      let out = buffer d (String.make (List.length cases * case_bytes) '\xff')
+      and memory = buffer d (String.make (16 * threads) '\000') in
+      List.hd
+        (launch (Lazy.force kernel) ~blocks:1 ~threads ~params ~outs:[ out ]
+           [ buffer d words; memory ]))
 
 let () =
   exit @@ run "Nvidia's rows" (on_each (fun device -> [ rows_agree device ]))

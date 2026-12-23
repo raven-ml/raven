@@ -1,15 +1,24 @@
-; LLVM judges the words, and LLVM's kernels and a checker the waits. What
-; test_selected compiles runs on an AMD GPU, and skips without one.
+; LLVM judges the words, and LLVM's kernels and a checker the waits. The rows, and
+; what test_selected compiles, run on an AMD GPU, and skip without one.
 
 (tests
  (names test_amd test_waits)
- (modules :standard \ test_selected)
+ (modules test_amd test_waits)
  (package tolk)
  (libraries windtrap tolk tolk_test tolk_amd_test)
  (deps encodings.txt kernels.txt))
 
-(test
- (name test_selected)
- (modules test_selected)
+(tests
+ (names test_rows test_selected)
+ (modules test_rows test_selected)
  (package tolk)
- (libraries windtrap tolk tolk_test tolk_amd_test tolk_run tolk_vendor rig.amd.abi))
+ (libraries
+  windtrap
+  tolk
+  tolk_test
+  tolk_amd_test
+  tolk_gpus
+  tolk_run
+  tolk_vendor
+  rig
+  rig.amd.abi))

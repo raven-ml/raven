@@ -9,6 +9,7 @@
 open Windtrap
 open Tolk
 open Nvidia
+include Gpu_launch
 
 (* The compute capability of [d], if the rows are of it. *)
 let sm_of d =
@@ -25,7 +26,8 @@ type kernel = {
 
 (* [k], settled, checked and loaded on [d]. *)
 let load ?(settle = settle) d k =
-  let code = assemble (settle k.lines) in
+  let settled = settle k.lines in
+  let code = assemble settled in
   let used = registers k.lines in
   Timing.nvidia ~registers:used code;
   let entry =
@@ -37,45 +39,7 @@ let load ?(settle = settle) d k =
     }
   in
   let cubin = Rig_nv_abi.Cubin.of_code ~sm:(sm_of d) ~name:"k" entry code in
-  let image = require_ok (Rig.Image.load d cubin) in
-  require_some (Rig.Image.resolve image "k")
-
-let buffer d s =
-  let b = Rig.Buffer.create d (String.length s) in
-  Rig.Buffer.blit_from_string s 0 b 0 (String.length s);
-  b
-
-let contents b =
-  let n = Rig.Buffer.length b in
-  let bytes = Bytes.create n in
-  Rig.Buffer.blit_to_bytes b 0 bytes 0 n;
-  Bytes.unsafe_to_string bytes
-
-(* One launch of [fn], whose first parameters are the addresses of [buffers] and
-   the others [params]. *)
-let launch d fn ~blocks ~threads ~params buffers =
-  let refs =
-    List.mapi (fun n _ -> Rig.Submission.write n ~at:(8 * n)) buffers
-  in
-  let at = 8 * List.length buffers in
-  let bytes = at + String.length params in
-  let s =
-    let part =
-      Rig.Submission.launch ~refs:(Array.of_list refs) fn ~params:bytes
-    in
-    Rig.Submission.make d [| part |]
-  in
-  let params = Bytes.of_string (String.make at '\000' ^ params) in
-  let args =
-    {
-      Rig.Submission.groups = (blocks, 1, 1);
-      threads = (threads, 1, 1);
-      shared = 0;
-      params;
-    }
-  in
-  let point = Rig.submit s ~buffers:(Array.of_list buffers) ~args:[| args |] in
-  Rig.Point.wait point
+  Gpu_launch.load d cubin ~name:"k" ~listing:(print settled)
 
 let word64 x =
   let b = Bytes.create 8 in

@@ -2,6 +2,7 @@
  (name tolk_test)
  (modules
   golden
+  row_cases
   dtypes
   interpreter
   kernel_graphs
@@ -59,11 +60,12 @@
   rig.nv.nvidia
   rig.amd.amdgpu))
 
-; Kernels in a GPU's instructions against its vendor's code for them.
+; Kernels in a GPU's instructions, on the GPU: against its vendor's code for
+; them, and listed by hand.
 
 (library
  (name tolk_vendor)
- (modules on_card vendor)
+ (modules on_card vendor gpu_launch)
  (wrapped false)
  (libraries
   windtrap
@@ -79,7 +81,7 @@
  (name test_on_card)
  (modules test_on_card)
  (package tolk)
- (libraries windtrap tolk_test tolk_vendor unix))
+ (libraries windtrap tolk_test tolk_vendor rig unix))
 
 ; Child processes in the compiler suites.
 

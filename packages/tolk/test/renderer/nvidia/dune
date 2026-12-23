@@ -5,7 +5,7 @@
   test_allocated)
  (modules :standard \ test_selected)
  (package tolk)
- (libraries windtrap tolk tolk_test tolk_nvidia_test tolk_gpus rig rig.nv.abi)
+ (libraries windtrap tolk tolk_test tolk_nvidia_test tolk_gpus tolk_vendor rig rig.nv.abi)
  (deps encodings.txt))
 
 (test

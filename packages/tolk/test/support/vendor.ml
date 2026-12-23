@@ -7,8 +7,6 @@
 open Windtrap
 open Tolk
 
-(* The GPU [d], what compiles its vendor's code, and the kernel driver's
-   Linux. *)
 let about d =
   let target = Tolk_engine.target d in
   let compiler =
@@ -23,14 +21,15 @@ let about d =
       ", Linux " ^ In_channel.with_open_text release In_channel.input_all
     else ""
   in
-  Printf.sprintf "on %s, %s%s%s" (Rig.name d) target.arch compiler linux
+  String.trim
+    (Printf.sprintf "on %s, %s%s%s" (Rig.name d) target.arch compiler linux)
 
 (* What a test printed last is shown where it fails, and all of it is in the
    runner's logs ([-o]). *)
 let on d prg buffers =
   let listing = Selection_kernels.listing prg in
   print_endline listing;
-  print_endline (String.trim (about d));
+  print_endline (about d);
   On_card.run ~listing (fun () -> Run.on d prg buffers)
 
 (* The renderer that writes the instructions of the GPU [d] of [kind]. *)

@@ -9,6 +9,10 @@
     A test prints the listing of each kernel it runs, and runs it as {!On_card}
     says. *)
 
+val about : Rig.t -> string
+(** [about d] names the GPU [d], its architecture, the version of comgr if it is
+    AMD's, and that of Linux, whose driver runs it. *)
+
 val machine :
   string -> widths:int list -> threads:int list -> Selection_suite.machine
 (** [machine kind ~widths ~threads] is the first GPU of [kind] running kernels

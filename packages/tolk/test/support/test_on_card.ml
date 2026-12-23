@@ -21,6 +21,17 @@ let play = function
           [ property; test "a kernel" kernel ]
       in
       Printf.printf "exit code %d\n" code
+  | [ "loses"; dir ] ->
+      Sys.chdir dir;
+      let lose () = raise (Rig.Lost (Rig.host, "memory fault")) in
+      let tests =
+        [
+          test "the loss" (fun () -> On_card.between lose);
+          test "the next" (fun () -> On_card.run ~listing ignore);
+        ]
+      in
+      Printf.printf "exit code %d\n"
+        (run ~argv:[| "on_card"; "-v" |] "On_card" tests)
   | _ -> failwith "unknown part"
 
 let () =
@@ -53,4 +64,12 @@ let () =
              not_contains ~msg:"the kernel" ~sub:"sent" shown;
              Sys.remove file;
              passes ());
+         test "a loss between runs fails one test, and names the suspect"
+           (fun () ->
+             let env = [ ("XDG_CACHE_HOME", Some (temp_dir ())) ] in
+             let shown = Child.output ~env [ "loses"; temp_dir () ] in
+             contains ~msg:"the reason" ~sub:"was lost: memory fault" shown;
+             contains ~msg:"the suspect" ~sub:"launched before" shown;
+             contains ~msg:"the first test" ~sub:"1 failed" shown;
+             contains ~msg:"the next" ~sub:"1 passed" shown);
        ])

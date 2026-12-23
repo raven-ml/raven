@@ -163,8 +163,11 @@ let same_bits device =
        equal (list string) timed
          (List.filter (fun u -> List.mem u reached) timed);
        let load cubin =
-         let image = require_ok (Rig.Image.load d cubin) in
-         fun name -> require_some (Rig.Image.resolve image name)
+         let load (name, _) =
+           (name, Gpu_launch.load d cubin ~name ~listing:(name ^ " of NVRTC's"))
+         in
+         let loaded = List.map load kernels in
+         fun name -> List.assoc name loaded
        in
        (load theirs, load (Retime.cubin settled theirs)))
   in
@@ -185,10 +188,9 @@ let same_bits device =
         buffer d (Bytes.unsafe_to_string b)
       in
       let params = String.sub (word64 (Int64.of_int n)) 0 4 in
-      let left (blocks, threads) fn =
+      let left (blocks, threads) k =
         let out = buffer d (String.make (4 * words * count) '\xff') in
-        launch d fn ~blocks ~threads ~params [ out; given ];
-        contents out
+        List.hd (launch k ~blocks ~threads ~params ~outs:[ out ] [ given ])
       in
       let agree (name, grid) =
         equal ~msg:name string (left grid (theirs name)) (left grid (ours name))

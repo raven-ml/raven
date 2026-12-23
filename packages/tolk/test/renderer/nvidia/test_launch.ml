@@ -138,10 +138,10 @@ let blocks_agree device =
       in
       let set32 b at x = Bytes.set_int32_le b at (Int32.of_int x) in
       let out = buffer d (String.make (8 * count) '\xff') in
-      let buffers = [ out; put 8 Bytes.set_int64_le pairs; put 4 set32 xs ] in
+      let ins = [ put 8 Bytes.set_int64_le pairs; put 4 set32 xs ] in
       let params = String.sub (word64 (Int64.of_int n)) 0 4 in
-      launch d (Lazy.force kernel) ~blocks ~threads ~params buffers;
-      let out = contents out in
+      let k = Lazy.force kernel in
+      let out = List.hd (launch k ~blocks ~threads ~params ~outs:[ out ] ins) in
       let want k =
         let block l = Array.sub l (k / threads * threads) threads in
         block_value ~n (block pairs) (block xs) (k mod threads)
@@ -259,9 +259,10 @@ let products_agree device =
         buffer d (String.make (16 * warp * List.length products) '\xff')
       in
       let from = buffer d (each_product given) in
-      launch d (Lazy.force kernel) ~blocks:1 ~threads:warp ~params:""
-        [ out; from ];
-      equal string (each_product wanted) (contents out))
+      equal (list string)
+        [ each_product wanted ]
+        (launch (Lazy.force kernel) ~blocks:1 ~threads:warp ~params:""
+           ~outs:[ out ] [ from ]))
 
 (* Waits
 
@@ -332,11 +333,10 @@ let held_kernel lines =
 (* What [lines] leave each thread, from the words [given]. Every launch has the
    same buffers, whose addresses the kernel's constants hold. *)
 let left d ~out ~from ?settle lines given =
-  Rig.Buffer.blit_from_string given 0 from 0 (String.length given);
-  let fn = load ?settle d (held_kernel lines) in
+  fill from given;
+  let k = load ?settle d (held_kernel lines) in
   let params = word64 0x3c00_4000_3f80_0001L in
-  launch d fn ~blocks:1 ~threads:warp ~params [ out; from ];
-  contents out
+  List.hd (launch k ~blocks:1 ~threads:warp ~params ~outs:[ out ] [ from ])
 
 let given_words = warp * row_bytes / 4
 

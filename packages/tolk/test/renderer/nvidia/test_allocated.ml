@@ -315,14 +315,15 @@ let writes name ~few lines ~sizes gen ~given ~want device =
       (fun xs ->
         let { stack; _ } = Lazy.force kernel in
         equal bool ~msg:"a frame" (general = few) (stack > 0);
-        let d = device () and loaded = Lazy.force loaded in
+        let d = device () in
         let each f = String.concat "" (List.map f (Array.to_list xs)) in
         let want = List.map each want in
         let blank s = buffer d (String.map (fun _ -> '\xa5') s) in
         let outs = List.map blank want in
         let ins = List.map (fun f -> buffer d (each f)) given in
-        launch d loaded ~blocks:1 ~threads ~params:"" (outs @ ins);
-        List.iter2 (fun w out -> equal string w (contents out)) want outs)
+        let k = Lazy.force loaded in
+        List.iter2 (equal string) want
+          (launch k ~blocks:1 ~threads ~params:"" ~outs ins))
   in
   List.map on [ ("many", 40); ("few", few) ]
 
