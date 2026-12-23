@@ -242,6 +242,12 @@ let is_mark u =
   || (0x20D0 <= c && c <= 0x20FF)
   || (0xFE20 <= c && c <= 0xFE2F)
 
+(* The marks that voice kana. They compose, and stand on nothing: a face draws
+   one that does not compose as a character of its own. *)
+let is_voicing u =
+  let c = Uchar.to_int u in
+  c = 0x3099 || c = 0x309A
+
 (* Canonical equivalence
 
    Canonically equivalent texts, such as "Å" and "A" U+030A, or "ậ", "a" U+0323
@@ -249,8 +255,8 @@ let is_mark u =
    characters. A character a mark follows, or that no face has, is decomposed as
    far as the faces have its parts; each run of marks is ordered by class; and a
    mark composes with the last character of class 0 before it, if no mark
-   between them has its class or more, Unicode composes the two and a face has
-   the result. The letters of a Hangul syllable, of class 0, compose with the
+   between them has its class or more, a character decomposes to the two and a
+   face has it. The letters of a Hangul syllable, of class 0, compose with the
    character before them. *)
 
 (* The first of Hangul's leads, vowels and tails, and how many there are. Its
@@ -261,13 +267,14 @@ let vowel, vowels = (0x1161, 21)
 let tail, tails = (0x11A7, 28)
 let syllable, syllables = (0xAC00, leads * vowels * tails)
 
-(* [composes u] is [true] iff [u] is a mark or a letter of Hangul from its first
-   vowel to its last tail. No other character composes with one before it. *)
+(* [composes u] is [true] iff [u] is a mark, a voicing mark or a letter of
+   Hangul from its first vowel to its last tail. No other character composes
+   with one before it. *)
 let composes u =
   let c = Uchar.to_int u in
-  is_mark u || (vowel <= c && c < tail + tails)
+  is_mark u || is_voicing u || (vowel <= c && c < tail + tails)
 
-(* [compose a u] is the character that Unicode composes [a] and [u] to, if
+(* [compose a u] is the character that decomposes canonically to [a] and [u], if
    any. *)
 let compose a u =
   let a = Uchar.to_int a and c = Uchar.to_int u in

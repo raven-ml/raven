@@ -4,11 +4,12 @@
 """Writes compose.ml: Unicode's canonical compositions of a character and a
 mark, and the canonical combining classes of marks.
 
-A pair composes when the character it decomposes canonically to is not
-excluded from composition. Only marks of the blocks `Text` treats as marks are
-kept, and Hangul syllables, which compose by arithmetic and with no mark, are
-left out. The data is Unicode 16.0's, as Python 3.14's unicodedata has it; the
-script refuses another version.
+A pair composes to the character that decomposes canonically to it, one that
+Unicode excludes from composition too: a face that has it draws it better than
+its parts. Only marks of the blocks `Text` treats as marks and the voicing marks
+of kana are kept, and Hangul syllables, which compose by arithmetic and with no
+mark, are left out. The data is Unicode 16.0's, as Python 3.14's unicodedata has
+it; the script refuses another version.
 
 Usage, from the repository root:
 
@@ -29,6 +30,8 @@ MARKS = [
     range(0x20D0, 0x2100),
     range(0xFE20, 0xFE30),
 ]
+VOICING = range(0x3099, 0x309B)  # as `is_voicing` in text.ml
+COMPOSING = sorted(MARKS + [VOICING], key=lambda r: r.start)
 HANGUL = range(0xAC00, 0xD7A4)
 PER_LINE = 6
 
@@ -43,9 +46,7 @@ def compositions():
         if not d or d.startswith("<"):
             continue
         parts = [int(x, 16) for x in d.split()]
-        if len(parts) != 2 or not any(parts[1] in r for r in MARKS):
-            continue
-        if unicodedata.normalize("NFC", chr(parts[0]) + chr(parts[1])) != chr(c):
+        if len(parts) != 2 or not any(parts[1] in r for r in COMPOSING):
             continue
         triples.append((parts[0], parts[1], c))
     return sorted(triples)
@@ -54,7 +55,7 @@ def compositions():
 def classes():
     """The runs (first, last, class) of marks of equal non-zero class."""
     runs = []
-    for block in MARKS:
+    for block in COMPOSING:
         for c in block:
             k = unicodedata.combining(chr(c))
             if k == 0:

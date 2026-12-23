@@ -1327,6 +1327,14 @@ let marks =
             [ 0x65; 0x301; 0x338; 0xE9 ],
             Text.v "e\u{0338}\u{0301}",
             [ "\u{00E9}"; "\u{0338}" ] );
+          ( "which Unicode decomposes and does not compose",
+            [ 0x2ADC; 0x2ADD; 0x338 ],
+            Text.v "\u{2ADD}\u{0338}",
+            [ "\u{2ADC}" ] );
+          ( "none, for the two marks U+0344 decomposes to",
+            [ 0x61; 0x308; 0x301 ],
+            Text.v "a\u{0344}",
+            [ "a"; "\u{0308}"; "\u{0301}" ] );
         ]
         (fun (_, chars, t, expected) ->
           equal (list string) expected (texts (lay ~fonts:[ face chars ] t)));
@@ -1390,6 +1398,52 @@ let hangul =
           let fonts = [ face [ 0x1112; 0x1161 ] ] in
           equal (list string) [ "\u{1112}\u{1161}" ]
             (texts (lay ~fonts (Text.v "\u{1112}\u{1161}"))));
+    ]
+
+(* Kana
+
+   The letters Unicode composes with U+3099 and U+309A, the voicing marks, in
+   the order of the letters they are composed of. *)
+
+let voiced = "がぎぐげござじずぜぞだぢづでどばびぶべぼゔゞガギグゲゴザジズゼゾダヂヅデドバビブベボヴヷヸヹヺヾ"
+
+let plain_of_voiced = "かきくけこさしすせそたちつてとはひふへほうゝカキクケコサシスセソタチツテトハヒフヘホウワヰヱヲヽ"
+
+let half_voiced = "ぱぴぷぺぽパピプペポ"
+let plain_of_half_voiced = "はひふへほハヒフヘホ"
+
+let uchars s =
+  let rec loop i acc =
+    if i = String.length s then List.rev acc
+    else
+      let d = String.get_utf_8_uchar s i in
+      loop
+        (i + Uchar.utf_decode_length d)
+        (Uchar.to_int (Uchar.utf_decode_uchar d) :: acc)
+  in
+  loop 0 []
+
+let kana =
+  group "kana"
+    [
+      cases "compose with a voicing mark"
+        ~id:(fun (mark, _, _) -> Printf.sprintf "U+%04X" mark)
+        [
+          (0x3099, plain_of_voiced, voiced);
+          (0x309A, plain_of_half_voiced, half_voiced);
+        ]
+        (fun (mark, plain, composed) ->
+          let decomposed =
+            utf_8 (List.concat_map (fun u -> [ u; mark ]) (uchars plain))
+          in
+          let fonts = [ face (mark :: (uchars plain @ uchars composed)) ] in
+          equal (list string) [ composed ]
+            (texts (lay ~fonts (Text.v decomposed))));
+      test "stay apart from a mark that Unicode does not compose them with"
+        (fun () ->
+          let fonts = [ face [ 0x304B; 0x304C; 0x309A ] ] in
+          equal (list string) [ "\u{304B}\u{309A}" ]
+            (texts (lay ~fonts (Text.v "\u{304B}\u{309A}"))));
     ]
 
 (* Alignment *)
@@ -1798,6 +1852,7 @@ let () =
          placing;
          marks;
          hangul;
+         kana;
          alignment;
          v;
          boxes;

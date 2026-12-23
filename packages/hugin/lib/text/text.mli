@@ -211,15 +211,19 @@ module Layout : sig
       decomposed as far as the faces have its parts, each run of marks is put in
       the order of their canonical combining classes, and a mark then
       {e composes} with the last character of class [0] before it, unless a mark
-      between them has its class or more, if Unicode composes the two and a face
-      has the result. The composed character is set as any character is. A
+      between them has its class or more, if a character decomposes to the two
+      and a face has it. The composed character is set as any character is. A
       character that Unicode decomposes to a single one, such as U+212B ANGSTROM
-      SIGN, is set as written.
+      SIGN, is set as written. So is U+0344, two marks in one, where a face has
+      it and no mark follows it.
 
       The letters of a Korean syllable compose in the same way, a vowel with the
       consonant before it and a last consonant with the syllable before it:
       [v "\u{1112}\u{1161}\u{11AB}"], as macOS writes a file's name, is set as
-      [v "\u{D55C}"]. A syllable that no face has is not decomposed.
+      [v "\u{D55C}"]. A syllable that no face has is not decomposed. The letters
+      of Japanese kana compose in the same way with the voicing marks U+3099 and
+      U+309A: [v "\u{304B}\u{3099}"] is set as [v "\u{304C}"]. A voicing mark
+      that does not compose is set as any character is.
 
       A mark with a base that does not compose is drawn with the glyph of its
       own best-ranked face, at its base's size and in its scripts, in a run of
