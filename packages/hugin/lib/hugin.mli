@@ -272,9 +272,8 @@ type ('d, 'r) channel
     domain type ['d], a scale normalises and the role maps into ['r], or a
     constant of ['r]. The domain types are those of the kinds of scales
     ({!Scale.type-kind}): [float] for quantities, {!Time.t} for instants and
-    [string] for categories. A
-    channel bound with [let] serves roles of the one range its first use fixes;
-    a channel for another range is lifted again. *)
+    [string] for categories. A channel bound with [let] serves roles of the one
+    range its first use fixes; a channel for another range is lifted again. *)
 
 (** {2:roles Roles}
 
@@ -540,7 +539,11 @@ val map_range : ('r -> 'r) -> ('d, 'r) channel -> ('d, 'r) channel
     paint their scale's unknown colour. [c] still contributes to its scale's
     domain, but its mark draws no key for it ({!section-guides}), and a scale
     read only through [map_range] yields no legend unless a {!legend} is written
-    for it, whose colour bar shows the colours [f] gives. *)
+    for it, whose colour bar shows the colours [f] gives.
+
+    A panel keeps room for a mark's ink where the scale places the data
+    ({!section-panels}). A position that [f] moves to the panel's edge may draw
+    past it; a wider domain leaves it room. *)
 
 val unkeyed : ('d, 'r) channel -> ('d, 'r) channel
 (** [unkeyed c] is [map_range Fun.id c]: it draws as [c] does and contributes to
@@ -558,17 +561,17 @@ val varies : int array -> ('d, 'r) channel -> int -> bool
     [a] of a mark of shape [shape] ({!Mark.broadcast}), [a] counting from the
     last axis if negative: a tensor or an array whose dimension aligned with [a]
     exceeds [1], an {!index} or a {!dim} of the axis [a] if its length exceeds
-    [1], or {!edges} along [a] if its length exceeds [1]. It is [false] for a
-    constant and if [shape] has no axis [a]. *)
+    [1], {!edges} along [a] if its length exceeds [1], or a {!within} either of
+    whose channels can. It is [false] for a constant and if [shape] has no axis
+    [a]. *)
 
 (** {1:marks Marks}
 
     A mark is a figure that draws its rows in each panel its facet channels
     select ({!section-facets}). The built-in marks below are made with {!Mark.v}
-    and this interface alone, and take their channels as labelled arguments
-    named after their roles ({!section-roles}). Every mark takes the facet
-    channels [fx] and [fy], and every mark but {!image} takes [opacity], [1.] by
-    default.
+    and take their channels as labelled arguments named after their roles
+    ({!section-roles}). Every mark takes the facet channels [fx] and [fy], and
+    every mark but {!image} takes [opacity], [1.] by default.
 
     A mark without a colour channel paints with the theme's accent
     ({!Theme.accent}), except {!rule}, {!abline}, {!isoline} and {!text}, which
@@ -2603,8 +2606,9 @@ val pp_with :
 
     [size] defaults to [Size.figure 372. 248.]: 372 points, 496 CSS pixels, the
     width of a prose column of about 66 characters of 16 px IBM Plex Sans, at
-    the aspect of {!save}'s default. [id] defaults to [""]. A display of a non-empty [id] replaces the earlier display
-    of that id in its cell, so a figure printed in a loop redraws in place.
+    the aspect of {!save}'s default. [id] defaults to [""]. A display of a
+    non-empty [id] replaces the earlier display of that id in its cell, so a
+    figure printed in a loop redraws in place.
 
     The summary names the {!Theme.default} drawing, its {!bind}s at the initial
     values of their keys, by its title: the outermost title that is not blank

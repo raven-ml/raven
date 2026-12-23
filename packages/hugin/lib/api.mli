@@ -5,9 +5,10 @@
 
 (** The public names the built-in marks use, which {!Hugin} includes.
 
-    {!Marks} opens this module and nothing else of the library, so a user
-    can write each built-in mark against {!Hugin}. Every name here is
-    documented in {!Hugin}; {!kind} is {!Channel.scale_kind}. *)
+    {!Marks} opens this module and names nothing else of the library but
+    {!Figure.Fields}, for a warning, so a user can write each built-in mark
+    against {!Hugin}. Every name here is documented in {!Hugin}; {!kind} is
+    {!Channel.scale_kind}. *)
 
 module P2 = Hugin_gg.P2
 module Box2 = Hugin_gg.Box2
