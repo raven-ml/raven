@@ -32,7 +32,9 @@ type _ t =
   | Categories : {
       lift : string Channel.lift;
       codes : Nx.host Nx.int64_t;
-          (** The code, the axis index, or the string's index in the array. *)
+          (** The code, the axis index, or the index in the array of one string
+              of those equal to the row's: rows of one category have one code.
+          *)
       miss : miss;
     }
       -> string t

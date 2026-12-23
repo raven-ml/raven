@@ -4808,8 +4808,9 @@ let pp_offset ppf (o : Stack.offset) =
     | `Expand -> "`Expand"
     | `Center -> "`Center")
 
-(* Long-form rows: each row's x category of three, its panel of two, and its
-   length, some negative, zero or missing; none at all. *)
+(* Long-form rows: each row's x category of three, its panel of two, whether
+   both are given by name, and its length, some negative, zero or missing; none
+   at all. *)
 let gen_stacks =
   let open Gen in
   let length =
@@ -4825,21 +4826,22 @@ let gen_stacks =
   let opacity = frequency [ (6, float_range 0. 1.); (1, constant nan) ] in
   let+ xs = array ~size:(constant n) (code 2)
   and+ panels = array ~size:(constant n) (int_range 0 1)
+  and+ named = bool
   and+ lengths = array ~size:(constant n) length
   and+ opacities = array ~size:(constant n) opacity
   and+ fills = array ~size:(constant n) (code 1)
   and+ offset = of_list ~pp:pp_offset [ `Zero; `Expand; `Center ] in
-  (xs, panels, lengths, (opacities, fills), offset)
+  (xs, (panels, named), lengths, (opacities, fills), offset)
 
 (* Law: a stacked y gives each row the interval its column's stack gives it,
-   columns being told apart by x and by panel, a row that another binding drops
-   stacking nothing and a missing colour dropping nothing, and its scale is
-   fitted to the hull of the intervals.
+   columns being told apart by x and by panel, however their categories are
+   given, a row that another binding drops stacking nothing and a missing colour
+   dropping nothing, and its scale is fitted to the hull of the intervals.
 
    Intervals are sums of at most nine lengths below 3, so below 54 apart.
    Normalising one and inverting it costs a few rounding errors of 54, about
    7e-15 each: 1e-12 holds them. *)
-let stack_law (xs, panels, lengths, (opacities, fills), offset) =
+let stack_law (xs, (panels, named), lengths, (opacities, fills), offset) =
   let n = Array.length xs in
   let rows = Array.init n Fun.id in
   let columns = Array.init n (fun r -> (3 * panels.(r)) + xs.(r)) in
@@ -4857,18 +4859,30 @@ let stack_law (xs, panels, lengths, (opacities, fills), offset) =
        rows);
   cover "a negative length" (Array.exists (fun l -> l < 0.) lengths);
   cover "a dropped row" (Array.exists Float.is_nan starts);
-  cover "a column of two rows"
-    (Array.exists
-       (fun r ->
-         Array.exists (fun r' -> r' <> r && columns.(r') = columns.(r)) rows)
-       rows);
+  let piled =
+    Array.exists
+      (fun r ->
+        Array.exists (fun r' -> r' <> r && columns.(r') = columns.(r)) rows)
+      rows
+  in
+  cover "a column of two rows" (piled && not named);
+  cover "a column of two rows given by name" (piled && named);
+  let x, fx =
+    let xl = [| "a"; "b"; "c" |] and pl = [| "p"; "q" |] in
+    if named then
+      let scale = Scale.band ~domain:(Labels xl) () in
+      let name k = if k < 0 then "d" else xl.(k) in
+      ( strings ~scale (Array.map name xs),
+        strings (Array.map (Array.get pl) panels) )
+    else (cat ~labels:xl (i32 xs), cat ~labels:pl (i32 panels))
+  in
   let m, seen =
     probe
       [
-        Mark.bind Role.x (cat ~labels:[| "a"; "b"; "c" |] (i32 xs));
+        Mark.bind Role.x x;
         Mark.bind ~stack:offset Role.y
           (num ~scale:(Scale.linear ~nice:false ()) (f64 lengths));
-        Mark.bind Role.fx (cat ~labels:[| "p"; "q" |] (i32 panels));
+        Mark.bind Role.fx fx;
         Mark.bind Role.opacity (num (f64 opacities));
         Mark.bind Role.fill (cat ~labels:[| "u"; "v" |] (i32 fills));
       ]
@@ -4908,7 +4922,7 @@ let binds =
   group "Mark.bind"
     [
       prop "stacked intervals follow Stack.intervals by column and panel"
-        ~examples:[ ([||], [||], [||], ([||], [||]), `Zero) ]
+        ~examples:[ ([||], ([||], false), [||], ([||], [||]), `Zero) ]
         gen_stacks stack_law;
       test "a pile on a log scale starts at the domain's lower end" (fun () ->
           let v = Nx.create Nx.float64 [| 2; 2 |] [| 1.; 2.; 3.; 4. |] in

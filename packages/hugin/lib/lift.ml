@@ -87,7 +87,8 @@ let index ints c =
     Nx.where (Nx.equal (Nx.take pos d) c) pos (Nx.full_like c (-1L))
 
 (* [table labels domain] is the index in [domain] of each of [labels], [-1]
-   where it is none of them. *)
+   where it is none of them. It is the same for equal labels, though [domain]
+   repeat them. *)
 let table labels domain =
   let at = Hashtbl.create (Array.length domain) in
   Array.iteri (fun i l -> Hashtbl.replace at l i) domain;
@@ -183,13 +184,12 @@ let rec eval : type d. int array -> role:string -> d lift -> d Scale.t -> d t =
       in
       categories lift c (beyond ||| invalid valid ||| m) counts
   | Strings a ->
-      let n = Array.length a in
       let m =
         match set_domain s with
         | Some (Scale.Labels domain) -> Some (Nx.less_s (table a domain) 0L)
         | Some (Scale.Indices _) | None -> None
       in
-      categories lift (arange n) m []
+      categories lift (table a a) m []
   | Dim { axis = k; valid; _ } ->
       let a = axis k in
       let c = along shape a (arange shape.(a)) in
