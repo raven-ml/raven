@@ -357,6 +357,7 @@
   rig
   tolk
   tolk.engine
+  tolk_test
   windtrap))
 
 ; Rune reads RUNE_JIT_DEBUG at startup, before Windtrap runs the tests.

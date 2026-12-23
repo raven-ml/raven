@@ -204,40 +204,6 @@ let cast_product ~src ~dt ~m ~k ~n =
         [ i; j ];
     ]
 
-(* The value of the integer or boolean node [u] where each hardware index and
-   range, and each variable, is bound by [env]. *)
-let rec value_at env u =
-  match Ops.op u with
-  | Op.Const -> Ops.value u
-  | Op.Special | Op.Range | Op.Param -> `Int (Bigint.of_int (List.assq u env))
-  | Op.Cast | Op.After -> value_at env (Ops.nth u 0)
-  | o when Op.Set.mem o Op.Set.alu ->
-      Ops.exec_alu o (Ops.dtype u) (List.map (value_at env) (Ops.src u))
-  | o -> failf "an address computes %s" (Op.name o)
-
-let int_at env u =
-  match value_at env u with
-  | `Int z -> Bigint.to_int z
-  | _ -> failwith "an address is an integer"
-
-(* The most trips of the range [u], or the threads of the hardware index [u]. *)
-let extent u = Dtype.Value.to_int (Ops.vmax u) + 1
-
-(* Whether [u], at given trips of its loops, computes from memory. *)
-let rec loads u =
-  match Ops.op u with
-  | Op.Load -> true
-  | Op.Range -> false
-  | _ -> List.exists loads (Ops.src u)
-
-(* Whether the gate [u] holds, one that reads memory always. *)
-let holds_at env u =
-  loads u
-  ||
-  match value_at env u with
-  | `Bool b -> b
-  | _ -> failwith "a gate is a boolean"
-
 (* The variable of [slot] among [uops]. *)
 let variable_of uops slot =
   List.find
@@ -254,7 +220,6 @@ let variable_of uops slot =
    loop, and a loop that a value read from memory bounds its most trips. *)
 let strays sink =
   let lines = Linearizer.linearize sink in
-  let instrs = Array.of_list lines in
   let whole =
     match (kernel_info sink).split with
     | None -> []
@@ -262,24 +227,21 @@ let strays sink =
         let n = Shape.sym_infer s.iterations [] in
         [ (variable_of lines s.lo, 0); (variable_of lines s.hi, n) ]
   in
-  let run trips r =
-    let bound = Ops.nth r 0 in
-    if loads bound then extent r else int_at trips bound
-  in
   let threads =
-    Array.fold_left
+    List.fold_left
       (fun envs u ->
         match (Ops.op u, Ops.arg u) with
         | Op.Special, String name ->
+            let last = Thread_runs.extent u - 1 in
             let values =
-              if name.[0] = 'l' then List.init (extent u) Fun.id
-              else List.sort_uniq Int.compare [ 0; extent u - 1 ]
+              if name.[0] = 'l' then List.init (last + 1) Fun.id
+              else List.sort_uniq Int.compare [ 0; last ]
             in
             List.concat_map
               (fun env -> List.map (fun v -> (u, v) :: env) values)
               envs
         | _ -> envs)
-      [ whole ] instrs
+      [ whole ] lines
   in
   let load u =
     match (Ops.op u, Ops.src u) with
@@ -292,14 +254,22 @@ let strays sink =
     | Op.Store, at :: v :: rest -> (at, List.nth_opt rest 0) :: load v
     | _ -> load u
   in
-  let past env (at, gate) =
-    let buf = Ops.nth at 0 in
-    if not (Option.fold ~none:true ~some:(holds_at env) gate) then None
+  let past env guards (at, gate) =
+    let buf = Ops.nth at 0 and value = Thread_runs.value env in
+    let int_at u =
+      match value u with
+      | Some n -> n
+      | None -> failf "an address computes %s" (Op.name (Ops.op u))
+    in
+    let gate = Option.map (fun g -> Thread_runs.Holds g) gate in
+    (* a gate or a bound that reads memory may let the access through *)
+    if Thread_runs.runs value (Option.to_list gate @ guards) = Some false then
+      None
     else
       let first, count =
         match (Ops.op at, Ops.src at) with
-        | Op.Shrink, [ _; o; n ] -> (int_at env o, int_at env n)
-        | _ -> (int_at env (Ops.nth at 1), 1)
+        | Op.Shrink, [ _; o; n ] -> (int_at o, int_at n)
+        | _ -> (int_at (Ops.nth at 1), 1)
       in
       if first >= 0 && first + count <= Shape.max_numel buf then None
       else
@@ -312,40 +282,12 @@ let strays sink =
         Some (Printf.sprintf "%s at element %d" name first)
   in
   let found = ref [] in
-  let check u trips conds =
-    let at env =
-      let env = trips @ env in
-      if List.for_all (holds_at env) conds then
-        List.find_map (past env) (accesses u)
-      else None
-    in
-    match List.find_map at threads with
-    | Some where -> found := (Op.name (Ops.op u) ^ " of " ^ where) :: !found
-    | None -> ()
-  in
-  let closes r e =
-    Op.equal (Ops.op e) Op.End && List.memq r (List.tl (Ops.src e))
-  in
-  let rec from trips conds i stop =
-    if i < stop then
-      let u = instrs.(i) in
-      match Ops.op u with
-      | Op.Range ->
-          let close = ref (i + 1) in
-          while not (closes u instrs.(!close)) do
-            incr close
-          done;
-          for t = 0 to run trips u - 1 do
-            from ((u, t) :: trips) conds (i + 1) !close
-          done;
-          from trips conds (!close + 1) stop
-      | Op.If -> from trips (Ops.nth u 0 :: conds) (i + 1) stop
-      | Op.Endif -> from trips (List.tl conds) (i + 1) stop
-      | _ ->
-          check u trips conds;
-          from trips conds (i + 1) stop
-  in
-  from whole [] 0 (Array.length instrs);
+  let trips r = List.init (Thread_runs.extent r) Fun.id in
+  Thread_runs.iter ~trips lines (fun { u; trips; guards; _ } ->
+      let at env = List.find_map (past (trips @ env) guards) (accesses u) in
+      match List.find_map at threads with
+      | Some where -> found := (Op.name (Ops.op u) ^ " of " ^ where) :: !found
+      | None -> ());
   List.rev !found
 
 (* On sm_89 a product over [K = 440] pads its core's [K] to 448, 14 trips of 32
@@ -6319,7 +6261,9 @@ let same_in_any_tile ren compiled run t =
   let blocks = blocks_of (Codegen.full_rewrite_to_sink k ren) in
   let m, n = t.shape and tm, tn = t.tile in
   cover "a short last block"
-    (List.exists (fun (o, b) -> extent o * extent b > t.trips) blocks);
+    (List.exists
+       (fun (o, b) -> Thread_runs.(extent o * extent b) > t.trips)
+       blocks);
   cover "one block" (List.is_empty blocks);
   cover "a padded tile" (m mod tm <> 0 || n mod tn <> 0);
   let st = Random.State.make [| m; n; t.trips |] in

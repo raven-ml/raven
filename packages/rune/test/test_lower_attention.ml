@@ -324,10 +324,12 @@ let batches = 128
    Workgroup 0's threads run its linearized program at chosen trips of its
    loops ({!trips}). *)
 
-(* A trip of the tiles' loop, the program's first, and every other loop's
-   first trip or, where [last] and its bound is constant, its last. tolk may
-   split the tiles' loop into a nest, whose trips count as the loop's. *)
-type trips = { tile : int; last : bool }
+(* A trip of the tiles' loop, the program's first, and every other loop's first
+   trip or, where [last] and its bound is constant, its last. tolk may split the
+   tiles' loop into a nest, whose trips count as the loop's. A condition read
+   from memory is [holds]: of the two stores that a selection by it became, each
+   in its branch, one runs. *)
+type trips = { tile : int; last : bool; holds : bool }
 
 (* An access of workgroup memory: whether it is before, in or after the tiles'
    loop, the barriers before it in the program, a store or a load, its buffer
@@ -343,14 +345,22 @@ type access = {
 }
 
 (* A kernel's accesses in the program's order, its tiles' nest, outermost range
-   first, the barriers of one trip of the innermost and the kernel's threads'
-   indices. *)
+   first, the barriers of one trip of the innermost, the kernel's threads'
+   indices, and whether the addresses found so far assumed a condition. *)
 type program = {
   accesses : access list;
   tiles : O.t list;
   barriers : int;
   specials : O.t list;
+  assumed : bool ref;
 }
+
+(* [both_ways p law] is [law] with the conditions that [p] reads from memory
+   holding, then failing. They hold or fail for every thread together: a race of
+   one side of a condition with the other is not seen. *)
+let both_ways p law =
+  law ~holds:true;
+  if !(p.assumed) then law ~holds:false
 
 let value u =
   match (O.vmin u, O.vmax u) with
@@ -359,28 +369,36 @@ let value u =
   | `Bool lo, `Bool hi when lo = hi -> Some (Bool.to_int lo)
   | _ -> None
 
-(* [by_lane ()] tells whether a thread's index reaches a node. *)
-let by_lane () =
+(* [computed_from is ()] tells whether a node's value at given trips of its
+   loops is computed from one of [is]. *)
+let computed_from is () =
   let seen = Nodes.create 256 in
-  let rec reached u =
+  let rec from u =
     match Nodes.find_opt seen u with
     | Some b -> b
     | None ->
-        let b = O.op u = Tolk.Op.Special || List.exists reached (O.src u) in
+        let b =
+          match O.op u with
+          | Tolk.Op.Range -> false
+          | Tolk.Op.After -> from (O.nth u 0)
+          | op -> Tolk.Op.equal op is || List.exists from (O.src u)
+        in
         Nodes.add seen u b;
         b
   in
-  reached
+  from
 
-(* [at_thread ~tiles ~by_lane ~shared ranges specials (trips, t)] is the value
-   at thread [t] of a node of the kernel, its loops at [trips], [tiles] the
-   tiles' nest; [None] where it is not an integer or a boolean. Index arithmetic
-   runs by tolk's own ({!O.exec_alu}), each node once a thread, so that the
-   accesses' indices and gates share their terms, and once for all threads, in
-   [shared trips], where no thread's index reaches it: about half the terms, as
-   over the loops alone. What is not index arithmetic substitutes and
-   simplifies. *)
-let at_thread ~tiles ~by_lane ~shared ranges specials (trips, t) =
+(* [at_thread ~tiles ~by_lane ~by_memory ~shared ~assumed ranges specials
+   (trips, t)] is the value at thread [t] of a node of the kernel, its loops at
+   [trips], [tiles] the tiles' nest; [None] where it is not an integer or a
+   boolean. [assumed] is set where a condition read from memory is taken as
+   [trips] say. Index arithmetic runs by tolk's own ({!O.exec_alu}), each node
+   once a thread, so that the accesses' indices and gates share their terms, and
+   once for all threads, in [shared trips], where no thread's index reaches it:
+   about half the terms, as over the loops alone. What is not index arithmetic
+   substitutes and simplifies. *)
+let at_thread ~tiles ~by_lane ~by_memory ~shared ~assumed ranges specials
+    (trips, t) =
   let int r n = O.const ~dtype:(O.dtype r) (`Int (Tolk.Bigint.of_int n)) in
   let trip r =
     let rec inner = function
@@ -437,6 +455,13 @@ let at_thread ~tiles ~by_lane ~shared ranges specials (trips, t) =
               Option.map (O.exec_alu op (O.dtype u)) (all [] (O.src u))
           | _ -> None
         in
+        let v =
+          match v with
+          | None when Tolk.Dtype.is_bool (O.dtype u) && by_memory u ->
+              assumed := true;
+              Some (`Bool trips.holds)
+          | v -> v
+        in
         Nodes.add seen u v;
         v
   in
@@ -463,57 +488,64 @@ let at_thread ~tiles ~by_lane ~shared ranges specials (trips, t) =
         Nodes.add known u v;
         v
 
-let program target ast =
-  let uops = linearized target ast in
+let program uops =
   let ranges = List.filter (fun u -> O.op u = Tolk.Op.Range) uops in
   let specials = List.filter (fun u -> O.op u = Tolk.Op.Special) uops in
   let tiles =
+    let is_loop r = Option.is_none (Tolk.Isa.branch_condition r) in
+    let loops = List.filter is_loop ranges in
     let loop r = List.hd (O.axis_id r) in
-    List.filter (fun r -> loop r = loop (List.hd ranges)) ranges
+    List.filter (fun r -> loop r = loop (List.hd loops)) loops
   in
   let outer = List.hd tiles and inner = List.hd (List.rev tiles) in
   let local u = O.addrspace u = Some Tolk.Dtype.Local in
-  (* Each access's place and index, its addresses' count and the gates it runs
-     under, in the program's order. *)
-  let access (place, span) gates ~store ix =
+  (* Each access's place and index, its addresses' count and what it runs under,
+     in the program's order. *)
+  let access (place, span) guards ~store ix =
     let n, gated =
       if O.op ix = Tolk.Op.Shrink then (Option.get (value (O.nth ix 2)), 3)
       else (1, 2)
     in
-    let gates = gates @ List.filteri (fun i _ -> i >= gated) (O.src ix) in
-    (place, span, store, ix, n, gates)
+    let gates = List.filteri (fun i _ -> i >= gated) (O.src ix) in
+    let gates = List.map (fun g -> Thread_runs.Holds g) gates in
+    (place, span, store, ix, n, guards @ gates)
   in
-  let first = ref 0 and past = ref 0 in
-  let rec walk ((place, span) as here) gates acc = function
-    | [] -> List.rev acc
-    | u :: rest -> (
-        match O.op u with
-        | Tolk.Op.Range when List.memq u tiles ->
-            first := span;
-            walk (`In, span) gates acc rest
-        | Tolk.Op.End ->
-            if List.memq inner (O.src u) then past := span;
-            let place = if List.memq outer (O.src u) then `After else place in
-            walk (place, span) gates acc rest
-        | Tolk.Op.Barrier -> walk (place, span + 1) gates acc rest
-        | Tolk.Op.If -> walk here (O.nth u 0 :: gates) acc rest
-        | Tolk.Op.Endif -> walk here (List.tl gates) acc rest
-        | (Tolk.Op.Store | Tolk.Op.Load) as op when local (O.nth u 0) ->
-            let store = op = Tolk.Op.Store in
-            walk here gates (access here gates ~store (O.nth u 0) :: acc) rest
-        | _ -> walk here gates acc rest)
-  in
-  let found = Array.of_list (walk (`Before, 0) [] [] uops) in
+  let found = ref [] and span = ref 0 and past = ref false in
+  let barriers = ref 0 in
+  Thread_runs.iter
+    ~trips:(fun _ -> [ 0 ])
+    uops
+    (fun { u; trips; guards; _ } ->
+      let place =
+        if List.mem_assq outer trips then `In
+        else if !past then `After
+        else `Before
+      in
+      if place = `In then past := true;
+      match O.op u with
+      | Tolk.Op.Barrier ->
+          if List.mem_assq inner trips then incr barriers;
+          incr span
+      | (Tolk.Op.Store | Tolk.Op.Load) as op when local (O.nth u 0) ->
+          let store = op = Tolk.Op.Store in
+          found := access (place, !span) guards ~store (O.nth u 0) :: !found
+      | _ -> ());
+  let found = Array.of_list (List.rev !found) in
   (* Every access's addresses at a thread, computed together. *)
-  let by_lane = by_lane ()
+  let assumed = ref false in
+  let by_lane = computed_from Tolk.Op.Special ()
+  and by_memory = computed_from Tolk.Op.Load ()
   and shared = memo Fun.id (fun _ -> Nodes.create 256) in
   let addresses =
     memo Fun.id (fun thread ->
-        let at = at_thread ~tiles ~by_lane ~shared ranges specials thread in
+        let at =
+          at_thread ~tiles ~by_lane ~by_memory ~shared ~assumed ranges specials
+            thread
+        in
         Array.map
-          (fun (_, _, _, ix, n, gates) ->
+          (fun (_, _, _, ix, n, guards) ->
             match at (O.nth ix 1) with
-            | Some a when List.for_all (fun g -> at g = Some 1) gates ->
+            | Some a when Thread_runs.runs at guards <> Some false ->
                 List.init n (( + ) a)
             | _ -> [])
           found)
@@ -531,7 +563,13 @@ let program target ast =
            })
          found)
   in
-  { accesses; tiles; barriers = !past - !first; specials }
+  { accesses; tiles; barriers = !barriers; specials; assumed }
+
+exception Unsound of string
+(* What a thread of a kernel does to workgroup memory that no thread may. *)
+
+let () = Printexc.register_printer (function Unsound s -> Some s | _ -> None)
+let unsound fmt = Printf.ksprintf (fun s -> raise (Unsound s)) fmt
 
 (* The trips of [p]'s tiles' loop, where constant. *)
 let trips_of p =
@@ -566,24 +604,24 @@ let no_races p =
   let ss = List.filter (fun a -> a.store) p.accesses in
   at_least ~msg:"stores into workgroup memory" Testable.int ~than:1
     (List.length ss);
-  let seen = Hashtbl.create 4096 in
-  List.iter
-    (fun t ->
-      List.iter
-        (fun s ->
-          List.iter
-            (fun a ->
-              let key = (s.span, O.hash s.buf, a) in
-              match Hashtbl.find_opt seen key with
-              | Some t' when t' <> t ->
-                  failf
-                    "two threads store into address %d of a buffer between \
-                     barriers %d"
-                    a s.span
-              | _ -> Hashtbl.replace seen key t)
-            (s.at { tile = 0; last = false } t))
-        ss)
-    (threads p.specials)
+  let threads = threads p.specials in
+  let apart ~holds =
+    let seen = Hashtbl.create 4096 in
+    let store s t a =
+      let key = (s.span, O.hash s.buf, a) in
+      match Hashtbl.find_opt seen key with
+      | Some t' when t' <> t ->
+          unsound
+            "two threads store into address %d of a buffer between barriers %d"
+            a s.span
+      | _ -> Hashtbl.replace seen key t
+    in
+    let trips = { tile = 0; last = false; holds } in
+    List.iter
+      (fun t -> List.iter (fun s -> List.iter (store s t) (s.at trips t)) ss)
+      threads
+  in
+  both_ways p apart
 
 (* A kernel's threads load from workgroup memory only what its threads stored
    there for the tile they compute, within the buffer and a barrier before the
@@ -602,7 +640,7 @@ let reads_written p =
   let size buf = Option.get (value (O.nth buf 0)) in
   let threads = threads p.specials in
   let count = trips_of p in
-  let replay ~last =
+  let replay ~last ~holds =
     let first =
       match count with Some n when last -> Stdlib.max 0 (n - 3) | _ -> 0
     in
@@ -619,11 +657,11 @@ let reads_written p =
       let visit t x =
         let key = (O.hash a.buf, x) in
         if x < 0 || x >= n then
-          failf "an access of element %d of a buffer of %d" x n;
+          unsound "an access of element %d of a buffer of %d" x n;
         if a.store then begin
           (match Hashtbl.find_opt loaded key with
           | Some (s, by) when s = now && by <> Some t ->
-              failf
+              unsound
                 "a store over element %d that another thread loads before the \
                  next barrier, at tile %d%s"
                 x tile at_loop
@@ -638,10 +676,10 @@ let reads_written p =
               ()
           (* The trips before the first replayed are not run. *)
           | None when k = 0 && first > 0 -> ()
-          | None -> failf "a load of element %d no store wrote%s" x at_loop
+          | None -> unsound "a load of element %d no store wrote%s" x at_loop
           | Some (s, of_) ->
-              failf "a load at tile %d of element %d stored at tile %d%s%s" tile
-                x of_
+              unsound "a load at tile %d of element %d stored at tile %d%s%s"
+                tile x of_
                 (if s < now then "" else ", no barrier between")
                 at_loop);
           let by =
@@ -652,7 +690,9 @@ let reads_written p =
           Hashtbl.replace loaded key (now, by)
         end
       in
-      List.iter (fun t -> List.iter (visit t) (a.at { tile; last } t)) threads
+      List.iter
+        (fun t -> List.iter (visit t) (a.at { tile; last; holds } t))
+        threads
     in
     let of_place place = List.filter (fun a -> a.place = place) p.accesses in
     let body = of_place `In in
@@ -662,15 +702,15 @@ let reads_written p =
     done;
     List.iter (run (trips - 1)) (of_place `After)
   in
-  replay ~last:false;
-  replay ~last:true
+  both_ways p (replay ~last:false);
+  both_ways p (replay ~last:true)
 
 (* A kernel's workgroup buffer that the tiles' loop reads is written in that
    loop: every such buffer holds a tile's rows or keys, or shares the memory of
    one that does, as the FFMA forward's chunk of [Q] shares the values', which
    each tile writes, so that a copy made only before the loop would be read as
    values from the second tile on. This holds of the accesses {!reads_written}
-   cannot place, under a gate read from memory. *)
+   cannot place, at an address read from memory. *)
 let in_the_tiles_loop p =
   greater ~msg:"a loop of tiles' trips" Testable.int ~than:1
     (List.fold_left
@@ -696,13 +736,54 @@ let in_the_tiles_loop p =
 (* Only the checks of one kernel share its threads' addresses. *)
 let workgroup target (name, ast) =
   subtest name (fun () ->
-      let p = program target ast in
+      let p = program (linearized target ast) in
       subtest "stores to distinct addresses between barriers" (fun () ->
           no_races p);
       subtest "writes each buffer its tiles' loop reads in that loop" (fun () ->
           in_the_tiles_loop p);
       subtest "loads only what its threads stored for its tile" (fun () ->
           reads_written p))
+
+(* The laws fail on a kernel whose barriers are left out: a thread loads what
+   another stored, in a branch or not, or stores over it. *)
+let unordered () =
+  let uops =
+    linearized cuda
+      (forward ~batches ~causal:false cuda (D (Nx.float32, Nx.float32)) 1)
+  in
+  let is_barrier u = O.op u = Tolk.Op.Barrier in
+  reads_written (program uops);
+  raises_match ~msg:"no barrier"
+    (function Unsound _ -> true | _ -> false)
+    (fun () ->
+      reads_written (program (List.filter (Fun.negate is_barrier) uops)))
+
+(* Four threads each store into an element of one buffer in a loop of tiles:
+   their own, the first, or the first in a branch that one of them takes. *)
+let racing (element, in_branch, races) =
+  let open Tolk.Ops.O in
+  let thread = O.special (Int 4) "lidx0" and tile = O.range (Int 2) [ 0 ] in
+  let shared =
+    Tolk.Shape.placeholder ~slot:0 ~addrspace:Local [ 4 ] Tolk.Dtype.Float32
+  in
+  let at = match element with `Own -> thread | `First -> O.int 0 in
+  let store =
+    O.store (O.index shared [ at ]) (O.float ~dtype:Tolk.Dtype.Float32 1.)
+  in
+  let stored =
+    if in_branch then
+      let first = O.where (thread < O.int 1) (O.int 1) (O.int 0) in
+      let branch = O.range (Sym first) [ 1 ] in
+      [ branch; store; O.end_ store [ branch ] ]
+    else [ store ]
+  in
+  let last = List.nth stored Stdlib.(List.length stored - 1) in
+  let p = program ((thread :: tile :: stored) @ [ O.end_ last [ tile ] ]) in
+  if races then
+    raises_match ~msg:"a race"
+      (function Unsound _ -> true | _ -> false)
+      (fun () -> no_races p)
+  else no_races p
 
 (* FFMA's pairs and shapes: one chunk and several, chunks of 1, 20 and 28
    float64 columns, each pair at each, under no mask and a causal one in turn,
@@ -1124,6 +1205,19 @@ let () =
              cases "shares workgroup memory" ~id:ffma_id ffma_cases
                (fun (t, ds, causal, d) ->
                  workgroup t ("attention", forward ~batches ~causal t ds d));
+             test "without its barriers does not share it soundly" unordered;
+             cases "threads race where several store into"
+               ~id:(fun (element, in_branch, _) ->
+                 (match element with
+                   | `Own -> "elements of their own"
+                   | `First -> "one element")
+                 ^ if in_branch then ", in one's branch" else "")
+               [
+                 (`Own, false, false);
+                 (`First, false, true);
+                 (`First, true, false);
+               ]
+               racing;
            ];
          group "the launch"
            [

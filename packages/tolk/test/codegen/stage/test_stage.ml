@@ -984,31 +984,17 @@ let pp_nest ppf p =
 
 type access = { at : int; buf : Ops.t; write : bool; elements : int list }
 
-(* The value of the integer or boolean node [u] where each hardware index and
-   range is bound by [env]. *)
-let rec eval env u =
-  match Ops.op u with
-  | Op.Const -> Ops.value u
-  | Op.Special | Op.Range -> `Int (Bigint.of_int (List.assq u env))
-  | Op.Cast | Op.After -> eval env (Ops.nth u 0)
-  | o when Op.Set.mem o Op.Set.alu ->
-      Ops.exec_alu o (Ops.dtype u) (List.map (eval env) (Ops.src u))
-  | o -> failf "an index computes %s" (Op.name o)
-
-let to_int = function `Int z -> Bigint.to_int z | _ -> failwith "an integer"
-let holds = function `Bool b -> b | _ -> failwith "a boolean"
-
 (* The values of the threads of a workgroup: each binding of the local indices
    of [instrs], and every workgroup index at [0]. *)
 let threads instrs =
   let specials = List.filter (is Special) instrs in
-  let size u = Dtype.Value.to_int (Ops.vmax u) + 1 in
   List.fold_left
     (fun envs u ->
       match Ops.arg u with
       | String n when n.[0] = 'l' ->
           List.concat_map
-            (fun env -> List.init (size u) (fun v -> (u, v) :: env))
+            (fun env ->
+              List.init (Thread_runs.extent u) (fun v -> (u, v) :: env))
             envs
       | _ -> List.map (fun env -> (u, 0) :: env) envs)
     [ [] ] specials
@@ -1018,48 +1004,30 @@ let threads instrs =
    reads or writes over the threads that reach it. *)
 let walk instrs =
   let all = threads instrs in
-  let instrs = Array.of_list instrs in
-  let access i trips conds x write =
+  let events = ref [] in
+  let access (l : Thread_runs.line) x write =
     let at = Ops.nth x 0 in
-    if Ops.addrspace at <> Some Dtype.Local then []
-    else
-      let width = Shape.max_numel at in
-      let elements =
-        List.concat_map
-          (fun env ->
-            let env = trips @ env in
-            if List.for_all (fun c -> holds (eval env c)) conds then
-              let i = to_int (eval env (Ops.nth at 1)) in
-              List.init width (fun e -> i + e)
-            else [])
-          all
+    if Ops.addrspace at = Some Dtype.Local then
+      let elements env =
+        let value = Thread_runs.value (l.trips @ env) in
+        if Thread_runs.runs value l.guards = Some false then []
+        else
+          match value (Ops.nth at 1) with
+          | Some i -> List.init (Shape.max_numel at) (fun e -> i + e)
+          | None -> failf "an index computes %s" (Op.name (Ops.op at))
       in
-      [ Some { at = i; buf = Ops.buf_uop at; write; elements } ]
+      let elements = List.concat_map elements all in
+      let a = { at = l.at; buf = Ops.buf_uop at; write; elements } in
+      events := Some a :: !events
   in
-  let closes r e = is End e && List.memq r (List.tl (Ops.src e)) in
-  let rec from trips conds i stop =
-    if i >= stop then []
-    else
-      let u = instrs.(i) in
-      match Ops.op u with
-      | Op.Range ->
-          let close = ref (i + 1) in
-          while not (closes u instrs.(!close)) do
-            incr close
-          done;
-          let n = Dtype.Value.to_int (Ops.vmax u) + 1 in
-          List.concat
-            (List.init (min 2 n) (fun t ->
-                 from ((u, t) :: trips) conds (i + 1) !close))
-          @ from trips conds (!close + 1) stop
-      | Op.If -> from trips (Ops.nth u 0 :: conds) (i + 1) stop
-      | Op.Endif -> from trips (List.tl conds) (i + 1) stop
-      | Op.Barrier -> None :: from trips conds (i + 1) stop
-      | Op.Store -> access i trips conds u true @ from trips conds (i + 1) stop
-      | Op.Load -> access i trips conds u false @ from trips conds (i + 1) stop
-      | _ -> from trips conds (i + 1) stop
-  in
-  from [] [] 0 (Array.length instrs)
+  let trips r = List.init (min 2 (Thread_runs.extent r)) Fun.id in
+  Thread_runs.iter ~trips instrs (fun l ->
+      match Ops.op l.u with
+      | Op.Barrier -> events := None :: !events
+      | Op.Store -> access l l.u true
+      | Op.Load -> access l l.u false
+      | _ -> ());
+  List.rev !events
 
 (* The first store and load of one element with no barrier between them. *)
 let unordered events =
@@ -1083,6 +1051,30 @@ let pp_access ppf a =
   Format.fprintf ppf "%s of elements %d to %d, instruction %d"
     (if a.write then "a store" else "a load")
     lo hi a.at
+
+(* What the law says of a kernel with its barrier and of the same without: each
+   of 4 threads stores its element and loads the next, or the first thread
+   stores one, in a branch, and all load it. *)
+let law_needs_barrier ~in_branch () =
+  let open Ops.O in
+  let shared = Shape.placeholder ~slot:0 ~addrspace:Local [ 4 ] Float32
+  and one = Ops.float ~dtype:Float32 1.
+  and thread = Ops.special (Int 4) "lidx0" in
+  let stored, loaded =
+    if in_branch then
+      let first = Ops.where (thread < int 1) (int 1) (int 0) in
+      let r = Ops.range (Sym first) [ 0 ] in
+      let st = Ops.store (Ops.index shared [ int 0 ]) one in
+      ([ r; st; Ops.end_ st [ r ] ], int 0)
+    else
+      ([ Ops.store (Ops.index shared [ thread ]) one ], (thread + int 1) % int 4)
+  in
+  let load = Ops.load (Ops.index shared [ loaded ]) [] in
+  let kernel between = (thread :: stored) @ between @ [ load ] in
+  let finds between = Option.is_some (unordered (walk (kernel between))) in
+  equal Testable.bool ~msg:"with its barrier" false
+    (finds [ Ops.barrier stored ]);
+  equal Testable.bool ~msg:"without" true (finds [])
 
 (* The staged kernels the barrier law draws, each lowered for sm_89 in two
    stages or in one, or for HIP's RDNA3, whose A operand broadcasts a lane bit,
@@ -3071,6 +3063,8 @@ let rec address_at trip u =
       Ops.exec_alu o (Ops.dtype u) (List.map (address_at trip) (Ops.src u))
   | o -> failf "an address computes %s" (Op.name o)
 
+let to_int = function `Int z -> Bigint.to_int z | _ -> failwith "an integer"
+
 (* The times the instructions of [prg] decode each code, of the buffer in slot
    [slot] where given: at each load of a code, the product over the loops around
    it of the trips that leave its address as it is. *)
@@ -4100,6 +4094,9 @@ let () =
            [
              bits_law;
              barriers;
+             cases "that law finds a barrier left out after a store" ~id:fst
+               [ ("by every thread", false); ("in a branch", true) ]
+               (fun (_, in_branch) -> law_needs_barrier ~in_branch ());
              serial;
              test
                "a nest of loops is staged in two stages and computes the \
