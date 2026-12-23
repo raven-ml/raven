@@ -778,6 +778,35 @@ let around =
       ~branches:0 ~gates:0 any;
   ]
 
+(* Kernels that have a branch to choose, and kernels that have none. *)
+let to_split =
+  let row_of x = rowwise [ write out cell x ] in
+  let far = busy (read b cell) j in
+  let step =
+    let acc = scratch 1 in
+    let start = Ops.after acc [ write acc zero zero; i ] in
+    let step = Ops.store ~gate:of_count (at start zero) i in
+    read (Ops.after acc [ over i [ step ] ]) zero
+  in
+  let is name expected k =
+    test name (fun () ->
+        equal bool expected (Branches.splits k);
+        equal bool ~msg:"with its effects pinned" expected
+          (Branches.splits (Simplify.pin_effects k)))
+  in
+  [
+    is "a gated store" true
+      (rowwise [ Ops.store ~gate:in_row (at out cell) (i32 1) ]);
+    is "a store of a selection that a loop does not change" true
+      (row_of (chosen far zero));
+    is "a store that has no gate and selects nothing" false (row_of far);
+    is "a store of a selection that a loop changes" false
+      (row_of (Ops.where in_cell far zero));
+    is "a store of a selection that leaves out little" false
+      (row_of (chosen (read b cell) zero));
+    is "a gated store to a register" false (kernel [ write out zero step ]);
+  ]
+
 (* What the threads of a group run together *)
 
 let products nodes = List.filter (Ops.is Op.Wmma) nodes
@@ -933,6 +962,7 @@ let () =
          table "other gates and bounds" placed;
          table "a store of" selections;
          group "a branch" around;
+         group "a kernel to split has" to_split;
          group "a group's threads"
            [ products_stay; staged_product; padded_product; threads_write ];
        ]

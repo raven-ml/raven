@@ -78,3 +78,8 @@ val split : Ops.t -> Ops.t
     Any other store keeps its gate, and so does a store to a register, which
     keeps what the register holds where the gate fails, and a load whose value
     is also read outside the branch. *)
+
+val splits : Ops.t -> bool
+(** [splits sink] is whether {!split} may change what [sink] runs: a store to
+    memory is gated, or is made two by a selection. It reads [sink] alone,
+    whether or not its effects are pinned ({!Simplify.pinned}). *)

@@ -994,11 +994,9 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   Uniform.check sink;
   (* after the loops that blocks and barriers depend on are known, and before
      they are chained, which puts the branches in their order. A compiler does
-     not move a loop under the condition of the several stores that read it. A
-     launch that calls its members stores nothing itself *)
+     not move a loop under the condition of the several stores that read it *)
   let sink =
-    let stores = op_in_backward_slice_with_self ~calls:Skip sink [ Op.Store ] in
-    if stores then Simplify.pinned branched sink else sink
+    if Branches.splits sink then Simplify.pinned branched sink else sink
   in
   (* hardware ranges are no longer loops; preserve their already lowered
      bounds *)

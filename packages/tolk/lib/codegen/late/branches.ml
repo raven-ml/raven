@@ -443,12 +443,11 @@ let values_of st =
   visit (nth st 1);
   values
 
-(* The stores [sts], whose runs the ranges [apart] tell apart, each as a store
-   of each side of the selections in its value by some clauses that are the same
-   along those ranges, where they hold and where they do not, if that leaves
-   enough work out of these stores together. Of several, by those that leave out
-   most. *)
-let unswitched readers nodes apart sts =
+(* Those of the stores [sts], whose runs the ranges [apart] tell apart, that
+   select in their value by some clauses that are the same along those ranges,
+   each with these clauses, if a store of each side leaves enough work out of
+   these stores together. Of several, by those that leave out most. *)
+let splitting readers nodes apart sts =
   let sts = List.map (fun st -> (st, values_of st)) sts in
   let changes = changes apart in
   let is_fixed c = shape c = [] && (not (is_literal c)) && not (changes c) in
@@ -464,6 +463,7 @@ let unswitched readers nodes apart sts =
     (* The clauses are computed for either side, and no branch skips what the
        threads run together. *)
     let stays u = List.memq u clauses || Uniform.is_collective u in
+    let readers = Lazy.force readers in
     let owned = Linearizer.read_only_by ~stays ~readers nodes selects in
     let is_skipped u =
       owned u
@@ -485,37 +485,57 @@ let unswitched readers nodes apart sts =
     |> List.stable_sort most_first
     |> List.map snd
   in
-  let both st clauses =
-    let store_where gate ~holds =
-      let own = match src st with [ _; _; g ] -> [ g ] | _ -> [] in
-      store
-        ~gate:(conj (own @ gate))
-        (nth st 0)
-        (chosen clauses ~holds (nth st 1))
-    in
-    let fails = eq (conj clauses) (cconst Dtype.Bool (`Bool false)) in
-    group
-      [ store_where clauses ~holds:true; store_where [ fails ] ~holds:false ]
-  in
   let split ((st, _) as s) =
     let own = choices s in
     List.find_opt (fun clauses -> List.exists (same clauses) own) taken
-    |> Option.map (fun clauses -> (st, both st clauses))
+    |> Option.map (fun clauses -> (st, clauses))
   in
   List.filter_map split sts
 
-let unswitch sink =
-  let nodes = toposort ~calls:Skip sink in
-  let readers = Linearizer.readers nodes in
-  let is_memory st = is_store st && addrspace (nth st 0) <> Some Dtype.Reg in
+let is_memory st = is_store st && addrspace (nth st 0) <> Some Dtype.Reg
+
+(* The stores of the kernel of [nodes] to split by a selection, each with the
+   clauses that tell its two sides. *)
+let selections nodes =
+  let readers = lazy (Linearizer.readers nodes) in
   (* A store that runs once has no trips to spare work on. *)
   let of_ranges (apart, sts) =
-    if apart = [] then [] else unswitched readers nodes apart sts
+    if apart = [] then [] else splitting readers nodes apart sts
   in
-  List.filter is_memory nodes
+  let selects st =
+    is_memory st
+    && op_in_backward_slice_with_self ~calls:Skip (nth st 1) [ Op.Where ]
+  in
+  List.filter selects nodes
   |> Helpers.group_by (fun st -> told_apart_by [ st ]) (List.equal ( == ))
   |> List.concat_map of_ranges
+
+(* The store [st] as one where [clauses] all hold and one where one does not. *)
+let both (st, clauses) =
+  let store_where gate ~holds =
+    let own = match src st with [ _; _; g ] -> [ g ] | _ -> [] in
+    store
+      ~gate:(conj (own @ gate))
+      (nth st 0)
+      (chosen clauses ~holds (nth st 1))
+  in
+  let fails = eq (conj clauses) (cconst Dtype.Bool (`Bool false)) in
+  let stores =
+    [ store_where clauses ~holds:true; store_where [ fails ] ~holds:false ]
+  in
+  (st, group stores)
+
+let unswitch sink =
+  selections (toposort ~calls:Skip sink)
+  |> List.map both
   |> substitute ~calls:Skip ~pass:Fixed_point sink
+
+(* Kernels *)
+
+let splits sink =
+  let nodes = toposort ~calls:Skip sink in
+  List.exists (fun u -> is_memory u && is_gated u) nodes
+  || selections nodes <> []
 
 let split sink =
   (* A store that must wait for a load reads it, so that the load, which each of
