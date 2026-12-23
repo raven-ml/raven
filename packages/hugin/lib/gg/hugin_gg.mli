@@ -7,7 +7,7 @@
 
     These are the values every other Hugin library speaks in: points {!P2},
     boxes {!Box2}, affine maps {!Affine}, paths {!Path} and the pen that strokes
-    them {!Stroke}, and colours {!Color}. The library depends on nothing.
+    them {!Stroke}, and colours {!Color}.
 
     {1:conventions Conventions}
 
