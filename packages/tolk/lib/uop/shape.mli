@@ -38,7 +38,8 @@ val shape_opt : Ops.t -> Ops.sint list option
     has the broadcast of its sources' shapes without their last axes, then its
     accumulator's last axis; {!Op.Load}, {!Op.Store}, {!Op.End}, {!Op.After},
     {!Op.Copy}, {!Op.Detach} and {!Op.Contiguous_backward} keep their first
-    source's. Its stack use does not grow with the graph's depth.
+    source's. What an {!Op.After} waits for is not read: it may hold nodes that
+    [shape_opt] raises for. Its stack use does not grow with the graph's depth.
 
     Raises [Invalid_argument] if a movement does not fit its source's shape, if
     a bitcast's ratio does not divide its last axis, if a bitcast changes a

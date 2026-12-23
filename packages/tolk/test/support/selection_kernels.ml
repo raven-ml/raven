@@ -3111,6 +3111,18 @@ let indexed n scale =
   let y = Ops.O.((x * Ops.float scale) + Ops.cast i Float32) in
   sink "indexed" [ Ops.end_ (Ops.store (at (buffer 0 n Float32) i) y) [ i ] ]
 
+(* A kernel that adds its input to its output 3 times at element 64 and past it,
+   and never before: its loop has 2^26 min(i - 64, 0) + 3 trips, a length of 64
+   bits. *)
+let adding n =
+  let i = range n and load b i = Ops.load (at b i) [] in
+  let before = Ops.minimum Ops.O.(i - int 64) (Ops.int 0) in
+  let length = Ops.O.((Ops.cast before Int64 * int 0x4000000) + int 3) in
+  let j = Ops.range ~axis_type:Loop ~dtype:Int64 (Sym length) [ 1 ] in
+  let out = Ops.after (buffer 0 n Int32) [ j ] in
+  let sum = Ops.O.(load out i + load (buffer 1 n Int32) i) in
+  sink "adding" [ Ops.end_ (Ops.end_ (Ops.store (at out i) sum) [ j ]) [ i ] ]
+
 let launches =
   let held dt n = Ops.new_buffer "CPU" n dt in
   let floats = held Float32 in
@@ -3121,6 +3133,7 @@ let launches =
     let kernel = numbering ~groups:[ 3; 4; 2 ] ~threads:[ 2; 3; 4 ] ~room:576 in
     Ops.call kernel [ held Int32 576 ]
   in
+  let adds = Ops.call (adding 66) [ held Int32 66; held Int32 66 ] in
   let launch (name, members) =
     let launch = Shape.launch members in
     let size slot b = (slot, Ops.dtype b, Shape.max_numel b) in
@@ -3132,6 +3145,8 @@ let launches =
       ("one workgroup", [ member 5 5. ]);
       ("three axes of workgroups and of threads", [ numbered () ]);
       ("two of one program", [ large (); large () ]);
+      ( "a program whose loop counts in 64 bits, before another",
+        [ adds; member 5 5. ] );
       ( "programs of other counts and threads",
         [ large (); large (); member 96 3.; numbered (); member 5 5. ] );
     ]

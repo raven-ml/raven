@@ -143,8 +143,9 @@ val product : height:int -> width:int -> kernel
 val launches : kernel list
 (** [launches] is launches of members that a renderer compiles as programs, the
     smallest first: one of one workgroup; one whose workgroups and threads are
-    along three axes; two of one kernel, which read one buffer; and those with
-    three whose workgroups are of other counts and threads. *)
+    along three axes; two of one kernel, which read one buffer; one whose loop
+    counts in 64 bits, before another; and the two with three whose workgroups
+    are of other counts and threads. *)
 
 val elementwise : int -> kernel
 (** [elementwise n] is, for each of [n] float32 elements, the product of those

@@ -649,10 +649,7 @@ let select_ranges ~jump ~parting sink =
     is Op.Range r && dtype r <> Dtype.Void && Option.is_none (condition r)
   in
   (* The branch stays a range here, and is selected when the walk reaches it,
-     after what reads it. The address where the count starts from zero is after
-     the branch: selecting the store asks its address's shape, which is found
-     through all that the address is after, and the parts of registers that a
-     compare may read have none. *)
+     after what reads it. *)
   let lower r =
     let n = nth r 0 and zero = cconst (dtype r) (`Int Bigint.zero) in
     let lower_branch () =

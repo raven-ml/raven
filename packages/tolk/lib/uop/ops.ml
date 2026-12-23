@@ -1059,6 +1059,11 @@ let walked_srcs ~calls u =
 
 let src_without_body u = walked_srcs ~calls:Skip u
 
+(* The sources that give [u] its value. What an {!Op.After} waits for gives it
+   none. *)
+let value_srcs u =
+  match (u.op, u.src) with Op.After, x :: _ :: _ -> [ x ] | _ -> u.src
+
 (* Nodes no graph holds. Making an array of more than 256 words filled with a
    young value forces a minor collection, so the arrays below are filled with
    immediate values or with these nodes, made once at initialisation and old by
@@ -1402,7 +1407,7 @@ let rec push_srcs work seen = function
    finished at its first pop with the flag set. A row's int is set once its node
    is done, and its number pushed on [order], from which the list is made last
    first, so that it is made once. *)
-let toposort ?gate ~calls root =
+let sorted ?gate ~srcs root =
   let lease = Pool.lease () in
   let seen = Local.create lease ~width:1 ~iwidth:1
   and work = Work.create lease
@@ -1421,7 +1426,7 @@ let toposort ?gate ~calls root =
       end
       else if enters node then begin
         Work.push work l 1 0 0;
-        push_srcs work seen (walked_srcs ~calls node)
+        push_srcs work seen (srcs node)
       end
     done;
     let nodes = ref [] in
@@ -1445,6 +1450,10 @@ let toposort ?gate ~calls root =
   | exception e ->
       release ();
       reraise e
+
+let toposort ?gate ~calls root =
+  let srcs = match calls with Enter -> src | Skip -> src_without_body in
+  sorted ?gate ~srcs root
 
 let topovisit root f cache =
   let lease = Pool.lease () in
@@ -1480,18 +1489,18 @@ let rec all_known unset get = function
   | [] -> true
   | s :: srcs -> get s != unset && all_known unset get srcs
 
-(* A recursive property is filled bottom-up over the nodes that lack it, so a
-   deep graph never recurses deeply. *)
-let memoized ~calls ~unset ~get ~set ~compute u =
+(* A recursive property, which [srcs] of a node give it, is filled bottom-up
+   over the nodes that lack it, so a deep graph never recurses deeply. *)
+let memoized ~srcs ~unset ~get ~set ~compute u =
   let x = get u in
   if x != unset then x
   else begin
     (* A new node is mostly built on nodes that have the property. *)
-    if all_known unset get (walked_srcs ~calls u) then set u (compute u)
+    if all_known unset get (srcs u) then set u (compute u)
     else
       List.iter
         (fun n -> set n (compute n))
-        (toposort ~calls ~gate:(fun n -> get n == unset) u);
+        (sorted ~srcs ~gate:(fun n -> get n == unset) u);
     get u
   end
 
@@ -1518,7 +1527,7 @@ let backward_slice_with_self ~calls u =
    property of each node, so that asking costs no walk of the slice. A node
    whose set is one of its sources' shares that source's set. *)
 let ops_reached u =
-  memoized ~calls:Skip ~unset:unset_ops
+  memoized ~srcs:src_without_body ~unset:unset_ops
     ~get:(fun n -> n.memos.ops_reached_memo)
     ~set:(fun n s -> (own_memos n).ops_reached_memo <- s)
     ~compute:(fun n ->
@@ -1531,7 +1540,7 @@ let ops_reached u =
 (* The lowest slot of a parameter among [u] and the nodes it reaches outside
    call bodies, and at most [-1], kept as {!ops_reached} is. *)
 let lowest_slot u =
-  memoized ~calls:Skip ~unset:unset_slot
+  memoized ~srcs:src_without_body ~unset:unset_slot
     ~get:(fun n -> n.memos.lowest_slot_memo)
     ~set:(fun n slot -> (own_memos n).lowest_slot_memo <- slot)
     ~compute:(fun n ->
@@ -1974,7 +1983,7 @@ let rec key u =
   if u.memos.key_memo != unset_string then u.memos.key_memo
   else
     let b = Buffer.create 128 in
-    memoized ~calls:Enter ~unset:unset_string
+    memoized ~srcs:src ~unset:unset_string
       ~get:(fun n -> n.memos.key_memo)
       ~set:(fun n k -> (own_memos n).key_memo <- k)
       ~compute:(fun n -> digest b n n.arg ~node_key:key ~src_key:src_memo)
@@ -2932,7 +2941,7 @@ let rec ended_ranges u =
     l
 
 let rec ranges u =
-  memoized ~calls:Enter ~unset:unset_nodes
+  memoized ~srcs:src ~unset:unset_nodes
     ~get:(fun n -> n.memos.ranges_memo)
     ~set:(fun n r -> (own_memos n).ranges_memo <- r)
     ~compute:compute_ranges u
@@ -3130,7 +3139,7 @@ let stage ?opts u ranges =
 (* Placement *)
 
 let rec device u =
-  memoized ~calls:Enter ~unset:unset_device
+  memoized ~srcs:src ~unset:unset_device
     ~get:(fun n -> n.memos.device_memo)
     ~set:(fun n d -> (own_memos n).device_memo <- d)
     ~compute:compute_device u
@@ -3157,7 +3166,7 @@ let copy_to_device u d =
   v Op.Copy ~src:[ u ] ~arg:(Device d)
 
 let rec addrspace u =
-  memoized ~calls:Enter ~unset:unset_addrspace
+  memoized ~srcs:src ~unset:unset_addrspace
     ~get:(fun n -> n.memos.addrspace_memo)
     ~set:(fun n a -> (own_memos n).addrspace_memo <- a)
     ~compute:compute_addrspace u
@@ -5258,7 +5267,7 @@ let pm_flatten_linear =
 (* Memos *)
 
 let memoized_shape ~compute u =
-  memoized ~calls:Enter ~unset:unset_shape
+  memoized ~srcs:value_srcs ~unset:unset_shape
     ~get:(fun n -> n.memos.shape_memo)
     ~set:(fun n s -> (own_memos n).shape_memo <- s)
     ~compute u

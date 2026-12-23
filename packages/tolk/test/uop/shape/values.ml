@@ -173,6 +173,12 @@ let shapes =
               Ops.v ~src:[ p ] Op.Detach;
               Ops.v ~src:[ p ] Op.Contiguous_backward;
             ]);
+      test "an after has its value's shape, whatever it waits for" (fun () ->
+          let x = Shape.param ~shape:(ints [ 3 ]) 0 Float32 in
+          let past = Ops.v Op.Shrink ~src:[ x; Ops.int 2; Ops.int 2 ] in
+          rejects (fun () -> Shape.shape past);
+          let late = Ops.after x [ Ops.after x [ past ] ] in
+          equal shape (ints [ 3 ]) (Shape.shape late));
       test "a no-op has no shape, nor a movement of it" (fun () ->
           let noop = Ops.v ~src:[ Ops.int 1 ] Op.Noop in
           is_none (Shape.shape_opt noop);
