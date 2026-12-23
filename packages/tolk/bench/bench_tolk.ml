@@ -36,8 +36,9 @@
    4,000 registers and of 2,000 registers read after one loop, renders a flat
    sum of 8,000 loads, written as several functions, and lowers to NVIDIA's
    instructions a chain of 100 divisions, each a branch, one whose store has a
-   gate, a branch around them all, and one block of 500 chains of 16 operations:
-   their costs grow with the chain or the block, not its square.
+   gate, a branch around them all, one block of 500 chains of 16 operations, and
+   a copy of 4,000 elements one by one: their costs grow with the chain, the
+   block or the copy, not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations. [x86] runs some
@@ -1073,7 +1074,8 @@ let outputs =
    of float64, whose values are read by the halves of their registers, and its
    text for the disk cache, as a first call does. [lower-apart] lowers one block
    of [apart] chains of their own loads, whose lines pass each other where one
-   would wait. *)
+   would wait, and [lower-copies] copies [copies] consecutive elements, each by
+   its own load and store, which merge. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
@@ -1081,6 +1083,7 @@ let summed_registers = 2_000
 let divisions = 100
 let wide_divisions = 25
 let apart = 500
+let copies = 4_000
 
 let element ?gate ?(dt = Dtype.Float32) slot n i =
   let i = Ops.int ~dtype:Int32 i in
@@ -1148,6 +1151,12 @@ let chains_apart () =
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"apart" ()) (List.init apart one)
 
+let copied () =
+  let copy i =
+    Ops.store (element 0 copies i) (Ops.load (element 1 copies i) [])
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"copies" ()) (List.init copies copy)
+
 let summed () =
   let n = summed_loads in
   let x i = Ops.load (element 1 n i) [] in
@@ -1183,6 +1192,7 @@ let chains =
     @ staged ~setup:(chain ~dt:Float64 "divisions_float64" Fdiv wide_divisions)
         "compile-divisions-float64" (fun k ->
           Graph.to_string (Codegen.compile (Codegen.linearize k nvidia) nvidia))
+    @ staged ~setup:copied "lower-copies" (fun k -> Codegen.linearize k nvidia)
     @ staged ~setup:chains_apart "lower-apart" (fun k ->
         Codegen.linearize k nvidia))
 

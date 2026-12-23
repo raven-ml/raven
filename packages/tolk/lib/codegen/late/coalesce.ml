@@ -102,30 +102,20 @@ let same k0 k1 =
   && Option.equal ( == ) k0.base k1.base
   && k0.valid == k1.valid && equal_arg k0.arg k1.arg && k0.depth = k1.depth
 
-(* A group's accesses at each offset from its base, offsets in the order first
-   seen. *)
+(* A group's accesses at each offset from its base, the lowest offset first and
+   those at one offset in the order first seen. *)
 type group = { key : key; offsets : (Bigint.t * t list) list }
 
-(* Adds the access [u] at [offset] to the group of [key] in [groups], which
-   holds each group, each group's offsets and each offset's accesses latest
-   first. *)
-let add groups key offset u =
-  match List.find_opt (fun (k, _) -> same k key) !groups with
-  | None -> groups := (key, ref [ (offset, ref [ u ]) ]) :: !groups
-  | Some (_, offsets) -> (
-      match List.find_opt (fun (o, _) -> Bigint.equal o offset) !offsets with
-      | Some (_, us) -> us := u :: !us
-      | None -> offsets := (offset, ref [ u ]) :: !offsets)
-
-(* The groups [add] collected, each list in the order first seen. *)
-let groups_of groups =
-  List.rev_map
-    (fun (key, offsets) ->
-      {
-        key;
-        offsets = List.rev_map (fun (o, us) -> (o, List.rev !us)) !offsets;
-      })
-    !groups
+(* The group of [key], from each of its accesses with its offset, in the order
+   first seen. *)
+let group_of key accesses =
+  let add (o, u) = function
+    | (o', us) :: rest when Bigint.equal o o' -> (o, u :: us) :: rest
+    | offsets -> (o, [ u ]) :: offsets
+  in
+  let by_offset (o, _) (o', _) = Bigint.compare o o' in
+  let sorted = List.stable_sort by_offset accesses in
+  { key; offsets = List.fold_right add sorted [] }
 
 (* Accesses *)
 
@@ -286,7 +276,7 @@ let only_fills readings u =
    on a store that waits on one of its parts. Most nodes wait on no store:
    [depths] holds the others. *)
 let survey (r : Renderer.t) sink =
-  let groups = ref [] in
+  let accesses = ref [] in
   let depths = Tbl.create 16 in
   let read = Tbl.create 16 and apart = Tbl.create 16 in
   let readings = Tbl.create 16 and summed = Tbl.create 16 in
@@ -325,7 +315,8 @@ let survey (r : Renderer.t) sink =
         in
         let valid = get_valid idx_u in
         note_summed summed u base offset;
-        add groups { op = op u; buf; base; valid; arg = arg u; depth } offset u)
+        let key = { op = op u; buf; base; valid; arg = arg u; depth } in
+        accesses := (key, (offset, u)) :: !accesses)
     end
   in
   List.iter visit (toposort ~calls:Skip sink);
@@ -341,7 +332,10 @@ let survey (r : Renderer.t) sink =
       { g with offsets = List.filter_map merging g.offsets }
     else g
   in
-  let groups = List.map merging (groups_of groups) in
+  let groups =
+    Helpers.group_by fst same (List.rev !accesses)
+    |> List.map (fun (key, us) -> merging (group_of key (List.map snd us)))
+  in
   { groups; read; apart; readings; summed }
 
 (* Lengths *)
@@ -436,7 +430,7 @@ let lengths (r : Renderer.t) s g register =
       in
       wide @ [ 1 ]
 
-(* The length of the first access of [run], offsets of the register memory [g]
+(* The length of the first access of [run], a run of the register memory [g]
    accesses. It has no alignment: its lanes move as they are computed, a vector
    register's at a time and the rest as one vector. Pieces of the rest would
    each cross registers at every trip of a loop: the seventh lane of a maximum,
@@ -450,20 +444,20 @@ let register_length (r : Renderer.t) s g run =
   if Dtype.equal dt Dtype.Bool || Tbl.mem s.apart buf then 1
   else
     let bytes = match r.registers with Some r -> r.bytes | None -> 16 in
-    let from o =
+    let from (o, _) =
       let is_at (o', _) = Bigint.equal o o' in
       if not (Renderer.fills_vectors r) then None
       else Option.map snd (List.find_opt is_at (Tbl.listed s.summed buf))
     in
     let first = from (List.hd run) in
     let is_beside o = Option.equal ( == ) first (from o) in
-    let beside = List.length (List.take_while is_beside run) in
-    let l = Int.min (bytes / Dtype.itemsize dt) beside in
+    let lanes = List.take (bytes / Dtype.itemsize dt) run in
+    let l = List.length (List.take_while is_beside lanes) in
     let n = max_numel buf in
     let ends () =
       g.key.base = None
       && n land 3 = 3
-      && Bigint.equal (List.hd run) (Bigint.of_int (n - 3))
+      && Bigint.equal (fst (List.hd run)) (Bigint.of_int (n - 3))
     in
     if l = 3 && not (ends ()) then 2 else l
 
@@ -481,39 +475,33 @@ let alignment (r : Renderer.t) key register =
 
 (* Merging *)
 
-(* The runs of consecutive integers of the sorted [l]. *)
-let runs l =
-  let rec go acc run = function
-    | [] -> List.rev (List.rev run :: acc)
-    | x :: rest -> (
-        match run with
-        | prev :: _ when Bigint.equal x (Bigint.succ prev) ->
-            go acc (x :: run) rest
-        | [] -> go acc [ x ] rest
-        | _ -> go (List.rev run :: acc) [ x ] rest)
+(* The runs of consecutive offsets of a group's [offsets]. *)
+let runs offsets =
+  let add ((o, _) as at) = function
+    | ((o', _) :: _ as run) :: rest when Bigint.equal o' (Bigint.succ o) ->
+        (at :: run) :: rest
+    | runs -> [ at ] :: runs
   in
-  match l with [] -> [] | _ -> go [] [] l
+  List.fold_right add offsets []
 
-(* The replacements of the accesses at the offsets [now] by one access, which
-   starts at the first access's index, its gate included. A merged load is a
-   shrink of the buffer whose elements each former load reads by index; a merged
-   store stores the stack of the former values. *)
+(* The replacements of the accesses of [now], consecutive offsets of [g] with
+   their accesses, by one access, which starts at the first access's index, its
+   gate included. A merged load is a shrink of the buffer whose elements each
+   former load reads by index; a merged store stores the stack of the former
+   values. *)
 let merge g now =
-  let accesses o = List.assoc o g.offsets in
-  let first = List.hd (accesses (List.hd now)) in
+  let firsts = List.map (fun (_, us) -> List.hd us) now in
   let idx =
-    v Op.Shrink ~src:[ g.key.buf; nth (nth first 0) 1; int (List.length now) ]
+    v Op.Shrink
+      ~src:[ g.key.buf; nth (nth (List.hd firsts) 0) 1; int (List.length now) ]
   in
   if g.key.op = Op.Store then
-    let stores = List.map (fun o -> List.hd (accesses o)) now in
-    let st = store idx (stack (List.map (fun u -> nth u 1) stores)) in
-    List.map (fun u -> (u, st)) stores
+    let st = store idx (stack (List.map (fun u -> nth u 1) firsts)) in
+    List.map (fun u -> (u, st)) firsts
   else
     let ld = v Op.Load ~src:[ idx ] ~arg:g.key.arg in
-    List.concat
-      (List.mapi
-         (fun i o -> List.map (fun u -> (u, index ld [ int i ])) (accesses o))
-         now)
+    let lane i (_, us) = List.map (fun u -> (u, index ld [ int i ])) us in
+    List.concat (List.mapi lane now)
 
 (* Whether the index of an element of [key]'s buffer and the next offset's may
    be the last value of the index's type and 0: elements at consecutive offsets
@@ -562,8 +550,10 @@ let merge_group r s g =
     (Renderer.fills_vectors r || is_multiple (Bigint.add first lead) l)
     && ((not wraps) || is_multiple first l)
   in
-  let fits run l = l <= List.length run && starts (List.hd run) l in
-  let several o = List.compare_length_with (List.assoc o g.offsets) 1 <> 0 in
+  let fits run l =
+    List.compare_length_with run l >= 0 && starts (fst (List.hd run)) l
+  in
+  let several (_, us) = List.compare_length_with us 1 > 0 in
   (* [here] is bound before the recursive call so that nodes are made in the
      order of the run. *)
   let rec take = function
@@ -580,8 +570,7 @@ let merge_group r s g =
         let here = if l > 1 then merge g now else [] in
         here @ take (List.drop l run)
   in
-  List.concat_map take
-    (runs (List.sort Bigint.compare (List.map fst g.offsets)))
+  List.concat_map take (runs g.offsets)
 
 let memory_coalescing sink r =
   let s = survey r sink in
