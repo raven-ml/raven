@@ -8,12 +8,10 @@
 7 Ops.INDEX dtypes.i32 [5, 6]
 8 Ops.CONST dtypes.weakint [] -1
 9 Ops.CMPEQ dtypes.bool [7, 8]
-10 Ops.CAST dtypes.u8 [9] dtypes.u8
-11 Ops.REDUCE dtypes.u8 [10, 6] (Ops.MAX, 0)
-12 Ops.CMPEQ dtypes.bool [11, 2]
-13 Ops.CAST dtypes.u8 [0] dtypes.u8
-14 Ops.CAST dtypes.u8 [2] dtypes.u8
-15 Ops.WHERE dtypes.u8 [12, 13, 14]
-16 Ops.CMPEQ dtypes.bool [15, 2]
-17 Ops.STORE dtypes.void [3, 16]
-18 Ops.SINK dtypes.void [17] KernelInfo()
+10 Ops.REDUCE dtypes.bool [9, 6] (Ops.MAX, 0)
+11 Ops.CAST dtypes.u8 [2] dtypes.u8
+12 Ops.CAST dtypes.u8 [0] dtypes.u8
+13 Ops.WHERE dtypes.u8 [10, 11, 12]
+14 Ops.CMPEQ dtypes.bool [13, 2]
+15 Ops.STORE dtypes.void [3, 14]
+16 Ops.SINK dtypes.void [15] KernelInfo()

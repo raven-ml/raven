@@ -560,9 +560,8 @@ let elected ~p ~k i =
   let j = laid cube 1 (Shape.arange ~dtype:Int64 k) in
   let later = laid cube 2 (Shape.arange ~dtype:Int64 k) in
   let clash = Ops.bitwise_and (Ops.eq mine theirs) (Ops.lt j later) in
-  let some = Shape.rop (Ops.cast clash Uint8) Op.Max [ 2 ] in
-  let some = Shape.reshape some (dims [ p; k ]) in
-  Shape.reshape (Ops.where (marked some) (int pos (-1)) pos) (dims [ p * k ])
+  let some = Shape.reshape (Shape.rop clash Op.Max [ 2 ]) (dims [ p; k ]) in
+  Shape.reshape (Ops.where some (int pos (-1)) pos) (dims [ p * k ])
 
 (* [fresh device v] is a buffer of [device] once [v] is stored into it. *)
 let fresh device v =
@@ -1276,10 +1275,8 @@ let unique ~host ren device ~size keys =
         let rows u = laid [ n; w ] 0 u in
         let k = take keys 0 (rows p) in
         let before = take k 0 (rows (Ops.sub i (int i 1))) in
-        let differs = Ops.cast (Ops.ne k before) Uint8 in
-        let any = Shape.rop differs Op.Max [ 1 ] in
-        let differs = Shape.reshape any [ Ops.Int n ] in
-        Ops.bitwise_or first_row (Ops.ne differs (int differs 0))
+        let differs = Shape.rop (Ops.ne k before) Op.Max [ 1 ] in
+        Ops.bitwise_or first_row (Shape.reshape differs [ Ops.Int n ])
     in
     let fresh = Ops.cast fresh Int64 in
     let scan m x =
