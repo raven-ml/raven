@@ -162,13 +162,14 @@ let write_of made =
     List.partition (fun s -> op s = Op.Call || is_loop s) (List.tl (src made))
   in
   let deps, rest = List.partition (fun s -> op s = Op.After) rest in
-  (match List.find_opt (fun s -> op s <> Op.Store) rest with
-  | Some s ->
+  (match rest with
+  | s :: _ ->
       invalid_arg
         (Format.asprintf
-           "an after orders a call, a loop, a store or an after, not %a" Op.pp
-           (op s))
-  | None -> ());
+           "an after orders a call, a loop or an after, not %a, which would \
+            never run"
+           Op.pp (op s))
+  | [] -> ());
   { made; kernels; deps }
 
 let writes_of nodes =

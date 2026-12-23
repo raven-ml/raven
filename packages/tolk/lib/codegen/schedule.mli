@@ -146,9 +146,10 @@ val create_schedule : scope -> Ops.t -> Ops.t
     Raises [Invalid_argument] if two {!Op.After}s of one state list different
     kernels, if a call whose body does not show its writes takes one state at
     two arguments and writes it, if a cycle is left that no copy cuts, if an
-    effect is not a call, a loop of a call, a store or an {!Op.After}, or if a
-    kernel's argument, scalars and bound variables aside, leads through its
-    first sources to a leaf other than storage, such as a constant. *)
+    effect is not a call, a loop of a call or an {!Op.After}, such as a store
+    that no kernel holds, which would never run, or if a kernel's argument,
+    scalars and bound variables aside, leads through its first sources to a leaf
+    other than storage, such as a constant. *)
 
 (** {1:linear Linearizing}
 

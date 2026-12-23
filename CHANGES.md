@@ -242,6 +242,8 @@ covers files.
 
 ### Tolk (new)
 
+- `Schedule.create_schedule` refuses a store that no kernel holds. With `SPEC=0`
+  the write was dropped and nothing said so.
 - A loop as long as loaded values say compiles where that count selects twice by
   one condition, and the loop is read by a gate or through a reshape or a pad.
   It was refused: `Shape.simplify` rewrote the bound for one reader alone, which

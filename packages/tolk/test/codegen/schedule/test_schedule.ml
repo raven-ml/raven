@@ -660,6 +660,14 @@ let not_an_effect () =
   raises_match (Exn.invalid_arg ~sub:const) (fun () ->
       Schedule.create_schedule Own kg)
 
+(* A store left bare, as a fault in the passes before may leave one. *)
+let store_without_kernel () =
+  let x = param 0 in
+  let kg = Ops.sink [ Ops.after x [ Ops.store x (Ops.float 2.0) ] ] in
+  let store = Format.asprintf "%a" Op.pp Store in
+  raises_match (Exn.invalid_arg ~sub:store) (fun () ->
+      Schedule.create_schedule Own kg)
+
 let not_storage () =
   let x = param 0 in
   let kg = Ops.sink [ Ops.after x [ copies ~into:x ~from:(Ops.float 2.0) ] ] in
@@ -1280,8 +1288,8 @@ let create_schedule =
         backedge_copies;
       test "a kernel's argument that is no storage is refused" not_storage;
       test "an end of something other than a call is refused" ended_store;
-      test "an effect that is not a call, end, store or After is refused"
-        not_an_effect;
+      test "an effect that is not a call, end or After is refused" not_an_effect;
+      test "a store that no kernel holds is refused" store_without_kernel;
     ]
 
 (* contiguous_mops_to_view *)
