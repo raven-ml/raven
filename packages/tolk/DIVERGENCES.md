@@ -12238,3 +12238,16 @@ folded to another value.
   in the expression a clause bounds` and `› keeps the parameter of an outer hold
   apart, read by`; the Coalesce suite's
   `indexing_simplify › keeps a program's variable of any name apart from`.
+
+## D734. A sum over a range of a computed size has a closed form
+
+- **tinygrad:** `codegen/simplify.py` `reduce_collapse`, which puts a variable
+  for each value the sum's part reads from outside, in the value alone, and then
+  reduces it over the range as it was.
+- **tolk:** `Simplify.collapse_range`.
+- **Differs:** what stands for the values is put in the reduction whole.
+- **Reason:** (e): the size of the range is one of those values unless it is a
+  constant or a variable. The value then read a range of one bound and the
+  reduction closed another, so no closed form applied, and the loop stayed.
+- **Pinned by:** the Simplify suite's `pm_reduce_simplify › a sum over a range
+  of a computed size has a closed form`.

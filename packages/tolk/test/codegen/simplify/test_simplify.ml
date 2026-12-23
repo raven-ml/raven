@@ -1146,6 +1146,33 @@ let reduce_simplifying =
             (`Float 6.)
             (reduce_simplify
                (sum (Ops.where Ops.O.(r < Ops.int 4 - own) two zero) [ r ])));
+      test "a sum over a range of a computed size has a closed form" (fun () ->
+          let a = var "a" 0 4 and b = var "b" 0 4 in
+          let r = Ops.range ~axis_type:Weak (Sym Ops.O.(a + b)) [ 0 ] in
+          let u =
+            reduce_simplify
+              (sum (Ops.where Ops.O.(r < Ops.int 3) two zero) [ r ])
+          in
+          equal int 0 (count Reduce u);
+          List.iter
+            (fun (av, bv) ->
+              sums_to
+                ~vars:[ ("a", i av); ("b", i bv) ]
+                (`Float (2. *. float_of_int (min 3 (av + bv))))
+                u)
+            [ (0, 0); (1, 1); (1, 2); (4, 4) ]);
+      test "a sum over a computed size below 0 is 0" (fun () ->
+          let a = var "a" 0 4 and b = var "b" 0 4 in
+          let r = Ops.range ~axis_type:Weak (Sym Ops.O.(a - b)) [ 0 ] in
+          let u =
+            reduce_simplify
+              (sum (Ops.where Ops.O.(r < Ops.int 3) two zero) [ r ])
+          in
+          equal int 0 (count Reduce u);
+          List.iter
+            (fun (av, bv, total) ->
+              sums_to ~vars:[ ("a", i av); ("b", i bv) ] (`Float total) u)
+            [ (0, 4, 0.); (1, 2, 0.); (2, 2, 0.); (3, 1, 4.); (4, 0, 6.) ]);
       test "a sum left with a range after collapsing is left" (fun () ->
           let u =
             sum

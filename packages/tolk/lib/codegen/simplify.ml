@@ -721,10 +721,13 @@ let collapse_range pm u r =
   let blocks x = Op.Set.mem (op x) Op.Set.effectful || op x = Op.Reduce in
   if List.exists blocks included then None
   else
-    let held = hold_outside (reduce u Op.Add [ r ]) included in
+    (* The range's own size may be one of the values: they are held in the sum,
+       whose reduction closes the range its value reads. *)
+    let red = reduce u Op.Add [ r ] in
+    let held = hold_outside red included in
     let sum =
       graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-        (reduce (substitute ~calls:Skip ~pass:Fixed_point u held) Op.Add [ r ])
+        (substitute ~calls:Skip ~pass:Fixed_point red held)
         (After_sources pm)
     in
     if not (no_range sum) then None else Some (release sum held)

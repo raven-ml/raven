@@ -242,6 +242,8 @@ covers files.
 
 ### Tolk (new)
 
+- A sum over a loop of a computed size, such as `a + b` steps, is replaced by
+  its closed form where it has one, as over a constant size.
 - A kernel built with tolk that names a variable `in0`, `fake0`, `load0` and so
   on no longer computes a wrong sum or index, or is refused, where a value tolk
   held under that name has the variable's type and bounds.
