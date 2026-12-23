@@ -42,9 +42,8 @@ val bytes :
 `decode src dst` writes the decoded bytes into `dst` from its start, and
 reads earlier bytes of `dst` back when a match copies them. The decode
 allocates no memory but its result, so `dst` must be large enough for all
-of the output. A
-program learns the decoded size from the container that holds the
-stream. A Parquet page header and a ZIP entry each state it.
+of the output. A program learns the decoded size from the container that
+holds the stream. A Parquet page header and a ZIP entry each state it.
 
 This program writes such a container, an 8-byte little-endian size
 followed by a Zstandard frame, and reads it back. It then reads two

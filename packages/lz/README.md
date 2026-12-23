@@ -71,7 +71,10 @@ installed, wraps them as bytesrw filters.
 
 lz declines dictionaries, zlib's preset ones and Zstandard's and LZ4's,
 LZ4's legacy frame, and LZW codes least significant bit first. It has no
-LZW or LZF encoder, Snappy framing format, xz, bzip2 or Brotli.
+LZW or LZF encoder, Snappy framing format, xz, bzip2 or Brotli. Its
+encoders have no flush: the last entries of a log or an event stream
+written through one, up to about 300 KiB of them, reach the reader only
+once more arrive or the stream ends.
 
 ## Where next
 

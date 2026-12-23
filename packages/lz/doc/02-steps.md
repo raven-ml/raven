@@ -89,9 +89,10 @@ step 2, 26 bytes, run "decoded in steps\n"
 
 Each step took every byte it was given, since no run filled. A decoder
 step that returns `More k` with `k` short of its input's length has
-filled its run, 256 KiB, and the next step begins at byte `k`. A program
-that steps from the first byte the last step did not take never loses or
-repeats a byte, whatever the runs' sizes.
+filled its run, and the next step begins at byte `k`. A run holds at most
+256 KiB, and a Zstandard run is full sooner when the next block might not
+fit. A program that steps from the first byte the last step did not take
+never loses or repeats a byte, whatever the runs' sizes.
 
 ## The end of the input
 

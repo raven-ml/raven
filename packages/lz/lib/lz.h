@@ -210,8 +210,8 @@ enum lz_status {
   LZ_ERROR
 };
 
-/* The order matches [Lz.why]'s constant and non-constant constructors as
-   stubs.c builds them; LZ_NOMEM never reaches OCaml as a value. */
+/* [Lz.why]'s constructors, and LZ_NOMEM, which stubs.c raises as
+   Out_of_memory. */
 enum lz_why {
   LZ_TRUNCATED,
   LZ_MALFORMED,

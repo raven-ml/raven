@@ -1,26 +1,25 @@
-(** Lossless compression between byte bigarrays: deflate with its zlib and
-    gzip wrappers, Zstandard, LZ4, Snappy, TIFF's LZW and LZF, and
-    CRC-32.
+(** Lossless compression between byte bigarrays: deflate with its zlib and gzip
+    wrappers, Zstandard, LZ4, Snappy, TIFF's LZW and LZF, and CRC-32.
 
-    Every buffer is a {!bigbytes}, a byte bigarray, whose bytes the
-    collector never moves. A {e stream} is the bytes that encode one input,
-    its {e decoded bytes}, in one format. A gzip stream holds one or more
-    {e members}, and a Zstandard or LZ4 stream one or more {e frames},
-    which below are members too. An LZ4, Snappy or LZF {e block} is a
-    stream of its own. A {e match} encodes decoded bytes as a copy of
-    earlier decoded bytes of its member, at most the {e window size} back,
-    and those earlier bytes are the member's {e window}. An encoder's {e level} sets
-    how long it searches for matches.
+    Every buffer is a {!bigbytes}, a byte bigarray, whose bytes the collector
+    never moves. A {e stream} is the bytes that encode one input, its
+    {e decoded bytes}, in one format. A gzip stream holds one or more
+    {e members}, and a Zstandard or LZ4 stream one or more {e frames}, which
+    below are members too. An LZ4, Snappy or LZF {e block} is a stream of its
+    own. A {e match} encodes decoded bytes as a copy of earlier decoded bytes of
+    its member, at most the {e window size} back, and those earlier bytes are
+    the member's {e window}. An encoder's {e level} sets how long it searches
+    for matches.
 
-    A {e whole-buffer} call is given all of its input
-    ({!section-whole}). A format's [decode src dst] decodes the stream at
-    the start of [src] into the {e destination} [dst], which is also the
-    decode's window. It returns [Ok] of the bytes it read and wrote, or
-    [Error] of where and why it refused the input ({!section-errors}). The
-    program sizes [dst], usually from a header of the container that holds
-    the stream. [encode src dst] writes the stream of [src] into [dst] and
-    returns its length, or [None] when it does not fit, and [bound n] is a
-    destination size large enough for the stream of any [n] bytes.
+    A {e whole-buffer} call is given all of its input ({!section-whole}). A
+    format's [decode src dst] decodes the stream at the start of [src] into the
+    {e destination} [dst], which is also the decode's window. It returns [Ok] of
+    the bytes it read and wrote, or [Error] of where and why it refused the
+    input ({!section-errors}). The program sizes [dst], usually from a header of
+    the container that holds the stream. [encode src dst] writes the stream of
+    [src] into [dst] and returns its length, or [None] when it does not fit, and
+    [bound n] is a destination size large enough for the stream of any [n]
+    bytes.
 
     A {e decoder} ({!Decoder.t}) or an {e encoder} ({!Encoder.t}) keeps one
     stream's state across calls, for input that arrives in pieces or whose size
@@ -51,9 +50,9 @@
       on a new stream, or drop it.
 
     A decoder that returns [Error] is {e dead}, and so is a decoder or an
-    encoder whose step raised, from [f] or with [Out_of_memory] when it
-    could not allocate. A program that abandons a stream midway makes a
-    new decoder or encoder for the next.
+    encoder whose step raised, from [f] or with [Out_of_memory] when it could
+    not allocate. A program that abandons a stream midway makes a new decoder or
+    encoder for the next.
 
     Unless a function's doc says otherwise:
     - a whole-buffer decode verifies every checksum and declared size its format
@@ -69,9 +68,9 @@
       unspecified bytes or an error from those calls, which still read and write
       nothing outside their buffers.
 
-    This decodes a Zstandard page whose header states its decoded size
-    [n]. A stream that decodes to more than [n] bytes is an error, and a
-    [produced] below [n] means the stream held less than the header said.
+    This decodes a Zstandard page whose header states its decoded size [n]. A
+    stream that decodes to more than [n] bytes is an error, and a [produced]
+    below [n] means the stream held less than the header said.
     {[
       let page src n =
         let dst = Bigarray.(Array1.create int8_unsigned c_layout n) in

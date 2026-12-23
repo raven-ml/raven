@@ -434,21 +434,22 @@ static value encode_whole(const struct codec *c, void *st, value src,
   CAMLreturn(encoded(&k, s));
 }
 
-/* A streaming state: the kernel's state, its codec, the input taken since
-   creation or the last Done (to which an error's offset is relative),
-   whether a member has ended with no byte of another taken, and for a
-   decoder where its next byte goes in its buffer, and the bytes outside
-   the heap the collector has been told of, and of those the major
-   collector. lz.ml keeps the buffer,
-   who holds the state and whether it is dead. A step copies the box
-   before its kernel runs, since compaction may move the custom block
-   while the kernel has the lock released, and writes it back after. */
+/* A decoder or an encoder between steps. lz.ml keeps its buffer, who holds
+   it and whether it is dead. A step copies the box before its kernel runs,
+   since compaction may move the custom block while the kernel has the lock
+   released, and writes it back after. */
 struct box {
-  void *st;
+  void *st; /* the kernel's state */
   const struct codec *codec;
+  /* The input taken since creation or the last Done, to which an error's
+     offset is relative. */
   int64_t base;
+  /* A member has ended, and no byte of another is taken. */
   bool boundary;
+  /* Where a decoder's next byte goes in its buffer. */
   size_t pos;
+  /* The bytes outside the heap the collector has been told of, and of
+     those the major collector. */
   size_t told;
   size_t major;
 };
@@ -801,8 +802,8 @@ CAMLprim value lz_zstd_encoder(value level) {
   return v;
 }
 
-/* LZ4 and Snappy: whole-buffer only, each entry keeping its state on its
-   own stack. */
+/* LZ4, Snappy, LZW and LZF: whole-buffer only, each entry keeping its state
+   on its own stack. */
 
 static value simple_decode(enum lz_status (*f)(struct lz_io *,
                                                struct lz_error *),

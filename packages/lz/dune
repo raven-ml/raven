@@ -8,8 +8,8 @@
 ;
 ; Under sanitize lz's executables also link the debug runtime and stress the
 ; collector as rig's do (packages/rig/dune), so that a value a stub holds
-; unrooted fails at once. The decoders parse untrusted bytes, and these runs are the proof
-; that no kernel reads or writes outside its buffers.
+; unrooted fails at once. The decoders parse untrusted bytes, and these
+; runs are the proof that no kernel reads or writes outside its buffers.
 
 (env
  (sanitize

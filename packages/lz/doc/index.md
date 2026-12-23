@@ -18,7 +18,7 @@ each step, its *run*, to a function the program passes. The preamble of
 
 ## Install
 
-lz needs OCaml 5.5 or later. Install the `lz` package and add `lz` to your
+lz needs OCaml 5.2 or later. Install the `lz` package and add `lz` to your
 executable's `libraries`:
 
 ```sh
@@ -98,8 +98,9 @@ Each call, in order:
   [`lz.mli`](../lib/lz.mli)).
 
 Every other format's module has the same `decode`, `bound`, `encode` and
-`encode_string` (the Formats section of [`lz.mli`](../lib/lz.mli)). LZ4's
-are in `Lz.Lz4.Block` and `Lz.Lz4.Frame`.
+`encode_string`, except `Lz.Lzw` and `Lz.Lzf`, which have `decode` alone
+(the Formats section of [`lz.mli`](../lib/lz.mli)). LZ4's are in
+`Lz.Lz4.Block` and `Lz.Lz4.Frame`.
 
 ## Reading order
 
