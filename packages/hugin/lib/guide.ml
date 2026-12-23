@@ -41,6 +41,12 @@ type sides = { left : float; right : float; top : float; bottom : float }
 
 let no_sides = { left = 0.; right = 0.; top = 0.; bottom = 0. }
 
+let on (p : sides) : side -> float = function
+  | `Left -> p.left
+  | `Right -> p.right
+  | `Top -> p.top
+  | `Bottom -> p.bottom
+
 (* Elements *)
 
 type placed = {

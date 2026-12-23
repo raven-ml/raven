@@ -41,6 +41,9 @@ type sides = { left : float; right : float; top : float; bottom : float }
 val no_sides : sides
 (** [no_sides] is zero on every side. *)
 
+val on : sides -> Figure.side -> float
+(** [on p s] is the length of [p] beyond the side [s]. *)
+
 val horizontal : Figure.side -> bool
 (** [horizontal s] is [true] iff [s] is [`Top] or [`Bottom]. *)
 

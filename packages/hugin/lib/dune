@@ -36,6 +36,9 @@
   summary
   resolved
   guide
+  rooms
+  blocks
+  tracks
   layout
   read
   draw)
