@@ -78,8 +78,8 @@ struct lz_zstd_dec {
 
   /* Where the frame's output in this segment of the buffer begins; the
      end of the window's earlier segment and the frame's bytes before it;
-     and, streaming only, the gathered block and the literals, and the block
-     size they hold. */
+     and, streaming only, the gathered block and the literals, in one
+     allocation at [in], and the block size they hold. */
   size_t seg;
   size_t ext_end;
   size_t ext;
