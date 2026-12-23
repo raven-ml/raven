@@ -49,9 +49,8 @@ val loads_first : Ops.t -> Ops.t
     are not held so:
     - those of global memory, which tolk places no barrier for;
     - a load, and a store in the next trip of a loop around both. The barrier
-      that ends a trip runs after the trip's effects, and so after the loads
-      they read, but not after one that only the condition of an {!Op.Backedge}
-      reads.
+      that ends a trip, which [sink] already has, runs after the loads of the
+      trip's effects and of the condition of an {!Op.Backedge}.
 
     A load and a store are left alone where they are shown to be apart: they
     start at two constants from one base. Where they are apart for another

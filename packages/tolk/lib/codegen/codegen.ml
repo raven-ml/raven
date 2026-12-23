@@ -679,29 +679,43 @@ let add_raw_barrier after =
     else Some (Ops.after (nth after 0) [ barrier (srcs after) ])
 
 (* A shared buffer stored and loaded in the same loop needs a barrier at the end
-   of the loop's body. *)
+   of the loop's body, after the loads of the condition that repeats it: a
+   thread that goes on would store over what another has yet to read. *)
 let add_war_barrier end_ =
   let repeats r =
     List.mem (axis_type r) Axis_type.[ Weak; Loop ]
     && Dtype.Value.(vmax r > of_int 0)
   in
   let rngs = List.filter repeats (ended_ranges end_) and body = nth end_ 0 in
-  if rngs = [] || is Op.Barrier body then None
+  if rngs = [] then None
   else
-    let sl = Nodes.to_list (backward_slice_with_self ~calls:Skip body) in
+    let slice u = backward_slice_with_self ~calls:Skip u in
+    let in_body = slice body in
+    let condition =
+      if is Op.Backedge end_ then
+        Nodes.to_list (slice (nth end_ 2))
+        |> List.filter (fun x -> not (Nodes.mem x in_body))
+      else []
+    in
+    let sl = Nodes.to_list in_body in
     (* only stores that are inside this loop body (not in the backward slice
        through AFTER chains from other loops) *)
     let inside x = List.exists (fun r -> Nodes.mem r (ranges x)) rngs in
     let stored =
       List.concat_map
         (fun x -> if inside x then local_buffers Op.Store x else [])
-        sl
+        (sl @ condition)
     in
     let reads_back x =
       List.exists (fun b -> List.memq b stored) (local_buffers Op.Load x)
     in
-    if not (List.exists reads_back sl) then None
-    else Some (replace end_ ~src:(barrier [ body ] :: srcs end_))
+    let late = List.filter reads_back condition in
+    let ends_after u = Some (replace end_ ~src:(barrier u :: srcs end_)) in
+    match (is Op.Barrier body, late) with
+    | true, [] -> None
+    | true, _ -> ends_after (src body @ late)
+    | false, [] when not (List.exists reads_back sl) -> None
+    | false, _ -> ends_after (body :: late)
 
 let pm_implicit_barriers =
   pm (fun () ->

@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- On a GPU, a kernel given to `Codegen` that repeats a loop while a value in
+  workgroup memory says so no longer hangs or runs a wrong number of trips where
+  each trip writes that value again: every thread reads it before the next trip.
 - With `MACHINE_CODE=1`, a kernel that reads or writes consecutive elements at
   an unsigned index reaches the first element again where the index wraps inside
   the buffer, as a `uint8` one over 256 elements does. It went past the buffer.

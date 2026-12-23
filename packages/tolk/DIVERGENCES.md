@@ -12160,3 +12160,20 @@ folded to another value.
 - **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` of
   NVIDIA's selection suite; `chains/lower-apart` in `bench/bench_tolk.ml` for
   the time the pass takes.
+
+## D731. The barrier that ends a trip waits for the condition's loads
+
+- **tinygrad:** `codegen/__init__.py` `add_war_barrier`, whose barrier follows
+  the body of the loop alone, and which keeps a barrier already there.
+- **tolk:** `add_war_barrier` of `Codegen`.
+- **Differs:** where the condition of a backedge loads workgroup memory that the
+  loop stores, the barrier follows that load too, one already there included. A
+  loop whose condition alone reads the memory gets a barrier. Where its trips
+  differ between threads, each reading the element it stored itself, no thread
+  waited for another, and the kernel ran. It is refused now, as it was where
+  the body reads the element.
+- **Reason:** (e): a thread that goes on stores the next trip's value over the
+  one that another has yet to read. That one stops, and the first waits at a
+  barrier that the other never reaches.
+- **Pinned by:** the linearizer suite's `ends a trip once its condition read
+  what the next one writes`.

@@ -1317,6 +1317,52 @@ let workgroup =
           let place is_line = Option.get (List.find_index is_line lines) in
           let barriers = List.filter (Ops.is Op.Barrier) lines in
           less int ~than:(place (( == ) (List.nth barriers 1))) (place is_load));
+      cases ~id:fst
+        "ends a trip once its condition read what the next one writes"
+        [ ("no barrier", Fun.id); ("a barrier", fun u -> Ops.barrier [ u ]) ]
+        (fun (_, ends) ->
+          let i32 n = Ops.int ~dtype:Int32 n and zero = Ops.int 0 in
+          let thread = Ops.range ~axis_type:Local ~dtype:Int32 (Int 2) [ 0 ] in
+          let at buf i = Ops.index buf [ i ] in
+          let count = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Int32 in
+          let shared = Shape.placeholder ~slot:2 ~addrspace:Local [ 2 ] Int32 in
+          let start = Ops.after count [ Ops.store (at count zero) (i32 0) ] in
+          let loop = Ops.loop 1 in
+          let next = Ops.O.(at (Ops.after start [ loop ]) zero + i32 1) in
+          (* Each thread shares its trips, and both stop at the first's
+             third. *)
+          let trip =
+            Ops.group
+              [
+                Ops.store (at start zero) next;
+                Ops.store (at (Ops.after shared [ loop ]) thread) next;
+              ]
+          in
+          let first = at (Ops.after shared [ trip ]) zero in
+          let trips =
+            Ops.backedge (ends trip) ~loop
+              ~cond:Ops.O.(Ops.load first [] < i32 3)
+          in
+          let out = Shape.param ~shape:[ Int 2 ] 0 Dtype.Int32 in
+          let store =
+            Ops.store (at out thread) (at (Ops.after start [ trips ]) zero)
+          in
+          let sink =
+            Ops.sink
+              ~kernel:(Ops.kernel_info ~name:"k" ~opts_to_apply:[] ())
+              [ Ops.end_ store [ thread ] ]
+          in
+          let lines = Ops.src (Ops.nth (Codegen.linearize sink (toy None)) 1) in
+          let stored (s : Toy.store) =
+            match s.value with
+            | `Int z -> (s.element, Bigint.to_int z)
+            | _ -> (s.element, 0)
+          in
+          equal
+            (list (pair int int))
+            [ (0, 3); (1, 3) ]
+            (List.sort compare
+               (List.map stored (Toy.run ~threads:2 ~inputs:[] lines))));
       prop "stores what it says" ~count:200 work (fun entries ->
           let sink, crossed = kernel_of entries in
           let listed latency =
