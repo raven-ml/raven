@@ -319,8 +319,6 @@ let in_workgroups k runs =
   let calls = end_to_end workgroups place runs in
   Ops.sink ~kernel:k [ end_ (group calls) [ g; l ] ]
 
-let long n = int ~dtype:Dtype.Int64 n
-
 let iterations m =
   match m.split with
   | Some ({ iterations = Int n; _ }, _) -> n
@@ -357,29 +355,32 @@ let in_blocks (k : kernel_info) slot members =
         List.filter_map (fun (_, v) -> (param_arg_of v).name) m.variables)
       members
   in
-  let lo, hi =
-    Blocks.bounds ~names slot Dtype.Int64 (`Int (Bigint.of_int blocks))
-  in
-  let from = O.(lo * long size) and till = O.(hi * long size) in
-  let place i first (m, c) =
-    let past = long (first + operations (m, c)) and first = long first in
+  (* 32 bits hold the operations up to the last block's end, fewer than its
+     blocks past the launch's, and what rounds them to iterations. *)
+  let dtype = if total <= 1 lsl 30 then Dtype.Int32 else Int64 in
+  let lo, hi = Blocks.bounds ~names slot dtype (`Int (Bigint.of_int blocks)) in
+  let from = O.(lo * int size) and till = O.(hi * int size) in
+  let place i start (m, c) =
     let each = work_of_iteration m in
-    (* The iterations that start before the operation [x] of the launch: none,
-       or fewer than none, for an [x] before the member. *)
+    (* Its iterations are numbered from the launch's start, as if members alike
+       were all before it: so those that are read one count of the iterations
+       that start before a block. *)
+    let first = start / each in
     let before x =
-      let last = long (each - 1) in
-      div ~rounding:`Trunc O.(x - first + last) (long each)
+      let rounded = each - 1 - (start mod each) in
+      div ~rounding:`Trunc O.(x + int rounded) (int each)
     in
-    let a = before O.(where (from < first) first from)
-    and z = before O.(where (till < past) till past) in
+    let a = before from and z = before till in
+    let past = int (first + iterations m) and first = int first in
+    let a = O.(where (a < first) first a) and z = O.(where (z < past) z past) in
     let bounds trip =
       (* A body's bounds are written in its loop. *)
-      let within x =
-        if is Op.Program m.body then x else O.(x + cast trip Dtype.Int64)
+      let passed x dt =
+        let x = O.(x - first) in
+        cast (if is Op.Program m.body then x else O.(x + trip)) dt
       in
       match m.split with
-      | Some (s, dt) ->
-          [ (s.lo, cast (within a) dt); (s.hi, cast (within z) dt) ]
+      | Some (s, dt) -> [ (s.lo, passed a dt); (s.hi, passed z dt) ]
       | None -> []
     in
     where_holds O.(a < z) (i + 1) (fun trip -> call_of m c (bounds trip) trip)

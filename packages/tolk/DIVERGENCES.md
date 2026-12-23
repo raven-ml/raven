@@ -8249,9 +8249,10 @@ folded to another value.
   positions (`Row_sets.examples`). The members' work: the
   Tolk_engine suite's `host programs in blocks › a launch's members each write
   their values`, `loops bounded by a loaded value › a launch holds a loop
-  bounded by a loaded count` and their cases in instructions, `host programs in
-  blocks › a launch counts the blocks that the engine runs`, the Codegen suite's
-  `a host launch splits into blocks of its members' operations`, and the row
+  bounded by a loaded count` and their cases in instructions, `› a launch of
+  more operations than 32 bits hold`, `host programs in blocks › a launch counts
+  the blocks that the engine runs`, the Codegen suite's `a host launch splits
+  into blocks of its members' operations`, and the row
   `launch/instructions/product-before-1600`. The rows `launch/host/*`,
   `launch/cuda/*`, `launch/lower-256`, rune's `Cuda/cat-16-columns-of-exp-64x64`,
   `Cuda/products-of-one-vector` and `Cuda/products-of-one-input-512`, and norn's

@@ -5230,12 +5230,12 @@ type loop = {
 let loop = { count = Clamped; own = true; sum = false; axis_type = Loop }
 let x_dtype l = if l.count = Bare then Dtype.Int32 else Int64
 
-(* [out[i]] over the trips [j] of [l] at four rows [i], on [d], [opts], if
-   given, being the kernel's optimizations. *)
-let counts_to_loaded ?(d = "CPU") ?opts l =
-  let x = Shape.placeholder ~slot:1 [ 4 ] (x_dtype l)
-  and out = Shape.placeholder ~slot:0 [ 4 ] Float32 in
-  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+(* [out[i]] over the trips [j] of [l] at [rows] rows [i], four unless given, on
+   [d], [opts], if given, being the kernel's optimizations. *)
+let counts_to_loaded ?(d = "CPU") ?opts ?(rows = 4) l =
+  let x = Shape.placeholder ~slot:1 [ rows ] (x_dtype l)
+  and out = Shape.placeholder ~slot:0 [ rows ] Float32 in
+  let i = Ops.range ~axis_type:Weak (Int rows) [ 0 ] in
   let count () =
     Ops.load (Ops.index x [ (if l.own then i else Ops.int 0) ]) []
   in
@@ -5259,7 +5259,8 @@ let counts_to_loaded ?(d = "CPU") ?opts l =
       ~kernel:(Ops.kernel_info ~name:"counts_to_loaded" ?opts_to_apply:opts ())
       [ Ops.end_ st [ i ] ]
   in
-  let y = Ops.new_buffer d 4 Float32 and xs = Ops.new_buffer d 4 (x_dtype l) in
+  let y = Ops.new_buffer d rows Float32
+  and xs = Ops.new_buffer d rows (x_dtype l) in
   (y, xs, Ops.call kernel [ y; xs ])
 
 let loaded_counts = [| 3; 0; 1; 2 |]
@@ -5296,24 +5297,30 @@ let counted_floats l =
   in
   floats (Array.init 4 (fun i -> Float.of_int (value i)))
 
-(* A member whose estimate counts the greatest trips of their type, beside
-   others of more than two blocks of work and of little: each writes its
-   values. *)
-let launch_of_loaded_trips machine_code count =
+(* A member of [rows] rows whose estimate counts the greatest trips of their
+   type, beside others of more than two blocks of work and of little: each
+   writes its values. *)
+let launch_of_loaded_trips ?(rows = 4) machine_code count =
   let l = { loop with count; sum = true } in
-  let y, xs, call = counts_to_loaded l in
-  let counts = Array.map (fun n -> `Int (Bigint.of_int n)) loaded_counts in
+  let y, xs, call = counts_to_loaded ~rows l in
+  let of_rows a = Array.init rows (fun i -> a.(i mod 4)) in
+  let counts =
+    of_rows (Array.map (fun n -> `Int (Bigint.of_int n)) loaded_counts)
+  in
   let loaded =
     {
-      out = (y, Run.buffer host Float32 (floats (Array.make 4 nan)));
+      out = (y, Run.buffer host Float32 (floats (Array.make rows nan)));
       given = [ (xs, Run.buffer host (x_dtype l) counts) ];
       call;
       doubles = [||];
     }
   in
-  let others = [ member (kind 400_000) ~seed:1; member (kind 3) ~seed:2 ] in
+  let other row m seed = member (kind ~row m) ~seed in
+  let others = [ other 2 400_000 1; other 2 3 2 ] in
   Engine.run (launched ~machine_code (loaded :: others)) [||];
-  equal values (counted_floats l) (Run.values Float32 (snd loaded.out));
+  equal values
+    (of_rows (counted_floats l))
+    (Run.values Float32 (snd loaded.out));
   List.iter wrote others
 
 let counted_name l =
@@ -5515,6 +5522,11 @@ let launches_of_loaded_trips =
     counts "a launch holds a loop bounded by a loaded count" false;
     counts "a launch holds a loop bounded by a loaded count, in instructions"
       true;
+    (* A row counts as a block's operations. *)
+    test "a launch of more operations than 32 bits hold" (fun () ->
+        let rows = ((1 lsl 32) / Blocks.block_work) + 5 in
+        launch_of_loaded_trips ~rows false Clamped;
+        launch_of_loaded_trips ~rows true Clamped);
   ]
 
 let estimates_past_an_int =
