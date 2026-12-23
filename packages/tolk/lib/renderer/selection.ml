@@ -86,15 +86,6 @@ let terms at =
   in
   split (nth at 1)
 
-(* Whether the index [i] is never negative where its sums and products do not
-   wrap. *)
-let rec is_natural i =
-  Dtype.Value.(of_int 0 <= vmin i)
-  ||
-  match op i with
-  | Op.Add | Op.Mul | Op.Shl -> List.for_all is_natural (src i)
-  | _ -> false
-
 let wide x =
   let dt = dtype x in
   if is_bool x || bits dt >= 32 then x
@@ -115,7 +106,8 @@ module Upper_cleared = struct
     | o -> Op.Set.mem o Op.Set.alu
 
   let extended_index i =
-    if bits (dtype i) = 32 && fills_register i && is_natural i then i
+    let is_natural = Dtype.Value.(of_int 0 <= vmin i) in
+    if bits (dtype i) = 32 && fills_register i && is_natural then i
     else cast i Dtype.Int64
 end
 

@@ -344,21 +344,35 @@ let writes_a_run_over_itself m dt =
 
 (* Indices *)
 
-(* The element of a buffer in [memory] at each of [places], whose index is what
-   a buffer holds plus [plus], a sum that may wrap in its type [of_]. *)
+(* The element of a buffer in [memory] at each of [places]. Its index, of type
+   [of_], adds [plus] to a base, which a buffer holds or, if [multiplied], is
+   [high * most + high + low], where [most] is the greatest integer of half the
+   width, and [high] and [low] are the base's halves. Each step may wrap. *)
 type gather = {
   memory : Dtype.addr_space;
   of_ : Dtype.t;
   plus : Dtype.value;
+  multiplied : bool;
   dt : Dtype.t;
   values : Dtype.value array;
   places : int array;
 }
 
+(* The unsigned integers of half the width of [dt]. *)
+let half dt =
+  match Dtype.bitsize dt with
+  | 16 -> Some Dtype.Uint8
+  | 32 -> Some Uint16
+  | 64 -> Some Uint32
+  | _ -> None
+
 let gather =
   let open Gen in
   let* memory = of_list Dtype.[ Global; Local; Reg ] in
-  let* of_ = of_list ~pp:Dtype.pp Dtype.ints in
+  let* of_ =
+    frequency
+      [ (2, of_list ~pp:Dtype.pp Dtype.ints); (1, constant Dtype.Int32) ]
+  in
   let* dt = of_list ~pp:Dtype.pp every in
   let* n = int_range 1 9 in
   (* Its bytes are half of what an address counts, if [of_] is as wide. *)
@@ -375,18 +389,21 @@ let gather =
       ]
   in
   let+ values = array ~size:(constant n) (Dtypes.value_of dt)
-  and+ places = array ~size:(int_range 1 9) (int_range 0 (n - 1)) in
-  { memory; of_; plus; dt; values; places }
+  and+ places = array ~size:(int_range 1 9) (int_range 0 (n - 1))
+  and+ multiplied = bool in
+  let multiplied = multiplied && Option.is_some (half of_) in
+  { memory; of_; plus; multiplied; dt; values; places }
 
 let pp_gather ppf g =
-  Format.fprintf ppf "%a, %d elements of %s at %a of %a, %a added" Dtype.pp g.dt
-    (Array.length g.values)
+  Format.fprintf ppf "%a, %d elements of %s at %a of %a, %a added to %s"
+    Dtype.pp g.dt (Array.length g.values)
     (match g.memory with
     | Global -> "global memory"
     | Local -> "shared memory"
     | _ -> "the frame")
     (Testable.pp (array int))
     g.places Dtype.pp g.of_ (Testable.pp Dtypes.value) g.plus
+    (if g.multiplied then "a product" else "an element")
 
 let gathers_at_indices m g =
   let n = Array.length g.values and trips = Array.length g.places in
@@ -400,20 +417,36 @@ let gathers_at_indices m g =
       Ops.after own [ Ops.end_ filled [ k ] ]
   in
   let i = range trips in
-  let past = Ops.load (at (buffer 2 trips g.of_) i) [] in
+  let base k = Dtype.Value.(of_int k + -g.plus) in
+  let bits k = Dtype.Value.to_z (Dtype.truncate g.of_ (base k)) in
+  let held slot dt = Ops.load (at (buffer slot trips dt) i) [] in
+  let past, pasts =
+    match half g.of_ with
+    | Some dt when g.multiplied ->
+        let factor slot = Ops.cast (held slot dt) g.of_ in
+        let high = factor 2 and most = factor 3 and low = factor 4 in
+        let w = Dtype.bitsize dt in
+        let halves from k = `Int (Bigint.extract (bits k) from w) in
+        ( Ops.O.((high * most) + high + low),
+          [
+            (2, Array.map (halves w) g.places);
+            (3, Array.map (Fun.const (Dtype.max dt)) g.places);
+            (4, Array.map (halves 0) g.places);
+          ] )
+    | _ -> (held 2 g.of_, [ (2, Array.map (fun k -> `Int (bits k)) g.places) ])
+  in
   let place = Ops.add past (Ops.const ~dtype:g.of_ (g.plus :> Dtype.const)) in
   let x = Ops.load (at from place) [] in
   let store = Ops.end_ (Ops.store (at (buffer 0 trips g.dt) i) x) [ i ] in
-  let before k = Dtype.Value.(of_int k + -g.plus) in
-  let wrapped k = Dtype.truncate g.of_ (before k) in
   let out =
-    m.run
-      (compile m (sink "gather" [ store ]))
-      [ (1, g.values); (2, Array.map wrapped g.places) ]
+    m.run (compile m (sink "gather" [ store ])) ((1, g.values) :: pasts)
   in
-  let past_most k = Dtype.Value.(Dtype.max g.of_ < before k) in
   cover "a signed index wraps"
-    (Dtype.mem g.of_ Dtype.sints && Array.exists past_most g.places);
+    (Dtype.mem g.of_ Dtype.sints
+    && Array.exists (fun k -> Dtype.Value.(Dtype.max g.of_ < base k)) g.places);
+  cover "a product of 32 bits wraps below 0"
+    (g.multiplied && g.of_ = Int32
+    && Array.exists (fun k -> Dtype.Value.(base k < of_int 0)) g.places);
   cover "narrow, in shared memory" (g.memory = Local && Dtype.itemsize g.of_ < 4);
   cover "narrow, in the frame" (g.memory = Reg && Dtype.itemsize g.of_ < 4);
   equal_stored (Array.map (Array.get g.values) g.places) (List.assoc 0 out)
