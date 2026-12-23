@@ -2885,7 +2885,10 @@ let work_bounds =
           let ops, lds = work Plain ~n ~k ~j 1 in
           let o, l = work Contracting_of ~n ~k ~j 8 in
           at_most int ~msg:"operations" ~than:(4 * ops) o;
-          at_most int ~msg:"bytes" ~than:(4 * lds) l);
+          (* The selection of a sum or, where a group has no rows, zeros becomes
+             two stores, each in a branch. One runs, and the estimate counts
+             both: the output's bytes again. *)
+          at_most int ~msg:"bytes" ~than:((4 * lds) + (4 * 8 * k * j)) l);
       test
         "a running sum's work per term at most doubles from 32 to 65536 terms"
         (fun () ->

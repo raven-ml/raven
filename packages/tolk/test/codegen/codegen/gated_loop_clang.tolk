@@ -1,30 +1,38 @@
-# tolk D151 golden=eedf511a883334aedf8758f2ace6a84d
+# tolk D151 D563 golden=eedf511a883334aedf8758f2ace6a84d
 0 Ops.CONST dtypes.weakint [] 16
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
 3 Ops.RANGE dtypes.i32 [2] (AxisType.LOOP, 0)
-4 Ops.INDEX dtypes.i32 [1, 3]
-5 Ops.CONST dtypes.weakint [] 8
-6 Ops.CAST dtypes.i32 [5] dtypes.i32
-7 Ops.CMPLT dtypes.bool [3, 6]
-8 Ops.STORE dtypes.void [4, 3, 7]
-9 Ops.END dtypes.void [8, 3]
-10 Ops.SINK dtypes.void [9] KernelInfo(optimized=True)
-11 Ops.PARAM dtypes.u8 [5] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-12 Ops.BITCAST dtypes.u64 [11] dtypes.u64
-13 Ops.CONST dtypes.weakint [] 0
-14 Ops.CAST dtypes.i32 [13] dtypes.i32
-15 Ops.INDEX dtypes.u64 [12, 14]
-16 Ops.LOAD dtypes.u64 [15]
-17 Ops.REFPARAM dtypes.i32 [0, 16] ParamArg(slot=0, dtype=dtypes.i32)
-18 Ops.INDEX dtypes.i32 [17, 3]
-19 Ops.STORE dtypes.void [18, 3]
-20 Ops.END dtypes.void [19, 3]
-21 Ops.SINK dtypes.void [20] KernelInfo(estimates=Estimates(ops=16, lds=64, mem=64), optimized=True)
-22 Ops.IF dtypes.void [7, 18]
-23 Ops.ENDIF dtypes.void [22]
-24 Ops.LINEAR dtypes.void [5, 11, 12, 13, 14, 15, 16, 0, 17, 2, 6, 3, 18, 7, 22, 19, 23, 20, 21]
-25 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void test(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n    if ((Lidx0<8)) {\n      *(((int*)(val0))+Lidx0) = Lidx0;\n    }\n  }\n}\n"
-26 Ops.PROGRAM dtypes.void [21, 24, 25] ProgramInfo(params=(%1,), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
-27 Ops.SINK dtypes.void [10, 26]
+4 Ops.CONST dtypes.weakint [] 8
+5 Ops.CAST dtypes.i32 [4] dtypes.i32
+6 Ops.CMPLT dtypes.bool [3, 5]
+7 Ops.CONST dtypes.weakint [] 1
+8 Ops.CAST dtypes.i32 [7] dtypes.i32
+9 Ops.CONST dtypes.weakint [] 0
+10 Ops.CAST dtypes.i32 [9] dtypes.i32
+11 Ops.WHERE dtypes.i32 [6, 8, 10]
+12 Ops.AFTER dtypes.i32 [11, 3]
+13 Ops.AFTER dtypes.i32 [12, 3]
+14 Ops.RANGE dtypes.i32 [13] (AxisType.LOOP, 1)
+15 Ops.AFTER dtypes.i32 [1, 14]
+16 Ops.INDEX dtypes.i32 [15, 3]
+17 Ops.STORE dtypes.void [16, 3]
+18 Ops.END dtypes.void [17, 14]
+19 Ops.END dtypes.void [18, 3]
+20 Ops.SINK dtypes.void [19] KernelInfo(optimized=True)
+21 Ops.PARAM dtypes.u8 [4] ParamArg(slot=0, dtype=dtypes.u8, name="args")
+22 Ops.BITCAST dtypes.u64 [21] dtypes.u64
+23 Ops.INDEX dtypes.u64 [22, 10]
+24 Ops.LOAD dtypes.u64 [23]
+25 Ops.REFPARAM dtypes.i32 [0, 24] ParamArg(slot=0, dtype=dtypes.i32)
+26 Ops.AFTER dtypes.i32 [25, 14]
+27 Ops.INDEX dtypes.i32 [26, 3]
+28 Ops.STORE dtypes.void [27, 3]
+29 Ops.END dtypes.void [28, 14]
+30 Ops.END dtypes.void [29, 3]
+31 Ops.SINK dtypes.void [30] KernelInfo(estimates=Estimates(ops=32, lds=64, mem=64), optimized=True)
+32 Ops.LINEAR dtypes.void [4, 21, 22, 9, 10, 23, 24, 0, 25, 2, 5, 7, 8, 3, 6, 11, 12, 13, 14, 26, 27, 28, 29, 30, 31]
+33 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void test(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n    int alu0 = ((Lidx0<8)?1:0);\n    for (int Lidx1 = 0; Lidx1 < alu0; Lidx1++) {\n      *(((int*)(val0))+Lidx0) = Lidx0;\n    }\n  }\n}\n"
+34 Ops.PROGRAM dtypes.void [31, 32, 33] ProgramInfo(params=(%1,), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
+35 Ops.SINK dtypes.void [20, 34]
 

@@ -3239,6 +3239,20 @@ let gpu_groups g =
               let f = Rune.jit (pair_fn ()) Nx.matmul in
               fun () -> ignore (synced (f x w)));
         };
+      (* A float32 product of 8 rows, less than a GPU holds: 512 threads take
+         each block of 16 outputs, and one of them stores the sums over the
+         group. *)
+      on_gpu g "matmul-float32-8x64x32"
+        {
+          at =
+            (fun at ->
+              let draw i s =
+                Nx.place at (Nx.Rng.uniform ~key:(Nx.Rng.key i) f32 s)
+              in
+              let x = draw 58 [| 8; 64 |] and w = draw 59 [| 64; 32 |] in
+              let f = Rune.jit (pair_fn ()) Nx.matmul in
+              fun () -> ignore (synced (f x w)));
+        };
       (* A float32 product into 110 columns, as attention's derivative sums
          a head's 2048 keys of 110 dimensions: 3 and 4 divide no output axis
          past the rows, so the columns pad to 112 to take 8 outputs a

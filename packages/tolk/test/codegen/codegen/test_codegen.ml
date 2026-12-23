@@ -204,6 +204,9 @@ let cast_product ~src ~dt ~m ~k ~n =
         [ i; j ];
     ]
 
+(* Whether [u] is the range of a branch, which counts no trips. *)
+let is_branch u = Option.is_some (Isa.branch_condition u)
+
 (* The variable of [slot] among [uops]. *)
 let variable_of uops slot =
   List.find
@@ -2669,12 +2672,7 @@ let launches_reversed row =
     specials
 
 let arange_without_phis row =
-  let uops = instructions row in
-  let uops =
-    match List.find_index (is If) uops with
-    | Some i -> List.filteri (fun j _ -> j < i) uops
-    | None -> uops
-  in
+  let uops = List.filter (fun u -> not (is_branch u)) (instructions row) in
   satisfies ~claim:"hardware indices or loops, not both" (list Uops.uop)
     (fun uops ->
       not (List.exists (is Special) uops && List.exists (is Range) uops))
@@ -2997,28 +2995,26 @@ let has o uops = mem op o (ops uops)
 let lacks o uops =
   equal int ~msg:(Format.asprintf "%a" Op.pp o) 0 (count o uops)
 
-let between_if uops =
-  let if_ = List.find (is If) uops and endif = List.find (is Endif) uops in
-  equal Uops.uop ~msg:"the endif closes the if" if_ (Ops.nth endif 0);
-  let rec after_if = function
-    | u :: rest when u == if_ -> rest
-    | _ :: rest -> after_if rest
-    | [] -> []
+(* The instructions in the first branch of [uops], up to its end. *)
+let in_branch uops =
+  let branch = List.find is_branch uops in
+  let closes u = is End u && List.memq branch (Ops.src u) in
+  let rec until_end = function
+    | [] -> failwith "a branch ends"
+    | u :: _ when closes u -> []
+    | u :: rest -> u :: until_end rest
   in
-  let rec until_endif = function
-    | u :: _ when u == endif -> []
-    | u :: rest -> u :: until_endif rest
+  let rec from = function
     | [] -> []
+    | u :: rest -> if u == branch then until_end rest else from rest
   in
-  until_endif (after_if uops)
+  from uops
 
-let gated_store_inside_its_if stores =
-  match between_if (instructions_of ~ren:(metal ()) stores) with
-  | [ st ] ->
-      equal op ~msg:"the instruction inside the if" Op.Store (Ops.op st);
-      equal int ~msg:"sources of the store" 2 (List.length (Ops.src st))
-  | inside ->
-      failf "one store inside the if, not %d instructions" (List.length inside)
+let gated_store_in_its_branch stores =
+  let inside = in_branch (instructions_of ~ren:(metal ()) stores) in
+  match List.filter (is Store) inside with
+  | [ st ] -> equal int ~msg:"sources of the store" 2 (List.length (Ops.src st))
+  | stores -> failf "one store in the branch, not %d" (List.length stores)
 
 let gidx0 = Ops.special (Int 4) "gidx0"
 let forty_two = Ops.cast (Ops.float 42.) Float32
@@ -3044,15 +3040,15 @@ let without_max =
 let gated_stores =
   group "gated stores"
     [
-      test "a store gated by its index is the one store inside an if" (fun () ->
-          gated_store_inside_its_if [ Ops.store (gated_index 0) forty_two ]);
-      test "an ungated store beside it stays out of the if" (fun () ->
+      test "a store gated by its index is the one store in a branch" (fun () ->
+          gated_store_in_its_branch [ Ops.store (gated_index 0) forty_two ]);
+      test "an ungated store beside it stays out of the branch" (fun () ->
           let ungated =
             Ops.index
               (Shape.param ~shape:[ Int 8 ] 1 Float32)
               [ Ops.mul gidx0 (Ops.int 2) ]
           in
-          gated_store_inside_its_if
+          gated_store_in_its_branch
             [ Ops.store (gated_index 0) forty_two; Ops.store ungated forty_two ]);
     ]
 
@@ -3211,16 +3207,17 @@ let divisions =
 
 (* Range shrinking *)
 
-(* The ranges left after lowering [uops], each range they leave open ended,
-   without optimising, and the constant a range of [n] iterations ends at once
-   lowered. *)
+(* The ranges left after lowering [uops] that count trips, each range they leave
+   open ended, without optimising, and the constant a range of [n] iterations
+   ends at once lowered. *)
 let ranges_left uops =
   let sink = Ops.sink uops in
   let ended = Ops.end_ sink (Ops.Nodes.to_list (Ops.ranges sink)) in
   Setting.context
     [ B (Setting.noopt, true) ]
     (fun () ->
-      List.filter (is Range)
+      List.filter
+        (fun u -> is Range u && not (is_branch u))
         (Ops.toposort ~calls:Enter (full_rewrite [ ended ])))
 
 let lowered_end n =
@@ -5240,11 +5237,12 @@ let block_on device k =
   match device with Cuda when k < 2900 -> gate_block | Host | Cuda -> 16
 
 (* The loops of the linear program [linear] whose bound selects between their
-   trips and none. *)
+   trips and none. A branch counts no trips. *)
 let loops_under_gate linear =
   (* a bound may wait, through an after, for what the loop reads *)
   let rec bound u = if is After u then bound (Ops.nth u 0) else u in
-  List.filter (fun u -> is Range u && is Where (bound (Ops.nth u 0))) linear
+  let selects u = is Range u && is Where (bound (Ops.nth u 0)) in
+  List.filter (fun u -> selects u && not (is_branch u)) linear
 
 (* The run of a program of the kernel [k] on [device]. *)
 let gated_runner device k =
@@ -5481,7 +5479,8 @@ let gated_loops r k =
   (loops_under_gate linear, List.filter (is Wmma) linear, source prg)
 
 (* Whether a [for] of the source [src] runs to a bound the source selects
-   between a count and none, as [int alu3 = ((val6==0)?0:64);]. *)
+   between a count and none, as [int alu3 = ((val6==0)?0:64);], and not a
+   branch's, between 1 and 0. *)
 let selected_bound src =
   let lines = String.split_on_char '\n' src in
   let name c = c = '_' || Char.Ascii.is_alphanum c in
@@ -5496,7 +5495,9 @@ let selected_bound src =
     | _ -> None
   in
   let selects b l =
-    String.includes ~affix:(" " ^ b ^ " = (") l && String.contains l '?'
+    String.includes ~affix:(" " ^ b ^ " = (") l
+    && String.contains l '?'
+    && not (String.ends_with ~suffix:"?1:0);" l)
   in
   List.exists
     (fun b -> List.exists (selects b) lines)
@@ -7094,16 +7095,19 @@ module Gated_loads = struct
         | _ -> false)
       loads
 
-  (* The thread ids a load's address reads: hardware indices other than a
-     workgroup's. *)
+  (* The thread ids a load's address computes from: hardware indices other than
+     a workgroup's. What an after only orders is no part of an address, and a
+     loop's count is the same for each thread in it. *)
   let thread_ids load =
-    List.filter_map
-      (fun u ->
-        match (Ops.op u, Ops.arg u) with
-        | Special, String s when not (String.starts_with ~prefix:"gidx" s) ->
-            Some s
-        | _ -> None)
-      (Ops.toposort ~calls:Skip (Ops.nth load 0))
+    let rec ids u =
+      match (Ops.op u, Ops.arg u) with
+      | Special, String s when not (String.starts_with ~prefix:"gidx" s) ->
+          [ s ]
+      | Range, _ -> []
+      | After, _ -> ids (Ops.nth u 0)
+      | _ -> List.concat_map ids (Ops.src u)
+    in
+    ids (Ops.nth load 0)
 
   (* Where its gate fails, a vector load of [a] at index 0 would read [a]'s
      first [lanes] elements, which [a] may not hold, and off its phase the

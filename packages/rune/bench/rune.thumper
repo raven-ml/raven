@@ -58,6 +58,7 @@
 # pending: wall_time of Jit/normal-float32-1M, to record on a quiet machine
 # pending: wall_time of Jit/normed-projection-bfloat16-1x2880-to-5120, to record on a quiet machine
 # pending: wall_time of Jit/normed-q8_0-projection-1x2880-to-4096, to record on a quiet machine
+# pending: wall_time of Cuda/matmul-float32-8x64x32, to record on a quiet machine
 # pending: wall_time of Jit/pad-columns-of-computed-4096x64, to record on a quiet machine
 # pending: wall_time of Jit/projection-bfloat16-1x2880-to-5120, to record on a quiet machine
 # pending: wall_time of Jit/projection-bfloat16-512x2880-to-4096, to record on a quiet machine

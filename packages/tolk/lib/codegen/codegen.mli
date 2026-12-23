@@ -117,9 +117,8 @@ val full_rewrite_to_sink :
     through shared memory ({!Stage.operands}), and on the host its products'
     operands are staged through panels ({!Stage.panels}) and its largest output
     loop outside any loop a back edge repeats runs in blocks
-    ({!Ops.kernel_info.split}). Where [ren] has an instruction set, the work of
-    a gated store then runs in a branch if one pays ({!Branches.split}), whether
-    [optimize] holds or not.
+    ({!Ops.kernel_info.split}). The work of a gated store then runs in a branch
+    if one pays ({!Branches.split}), whether [optimize] holds or not.
 
     Divisions by constants become multiplications ({!Decomp_op.late_patterns})
     where [ren] has an instruction set: a compiler divides its own way.

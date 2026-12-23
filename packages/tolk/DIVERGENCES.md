@@ -5463,7 +5463,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   that reads a load, tinygrad's `sym_infer` raises, and so did tolk's
   `Shape.sym_compile`. Without the arithmetic of indices, a count keeps what
   an `AFTER` orders an index after: a store in a branch (D563) indexes its
-  buffer after the work it waits for, which tinygrad's walk leaves out.
+  buffer after the work it waits for, which tinygrad's walk leaves out. A
+  branch counts as taken, as a gated access does, so both sides count of a
+  selection that became two branches, though a thread runs one: a float32
+  contraction into 8 groups counts 2% more bytes than it moves.
 - **Reason:** (c): a host launch takes its blocks from the count (D80),
   when it is linked, before the kernel reads memory; work left out takes
   blocks from it.
@@ -11384,9 +11387,11 @@ folded to another value.
   Symbolic suite's `random_expressions.tolk`; the Codegen suite's
   `dependent_loop_bound_clang.tolk`.
 
-## D563. Where instructions are selected, a gated store is in a branch that pays
+## D563. A gated store is in a branch that pays
 
-- **tinygrad:** `renderer/x86.py` `gated_store`, which stores at an address that
+- **tinygrad:** in C, `codegen/__init__.py` `pm_linearize_cleanups`, which puts
+  each gated store alone in an `if` and computes what it stores outside; in
+  instructions, `renderer/x86.py` `gated_store`, which stores at an address that
   `X86Ops.CMOVNE` selects, the buffer's or scratch storage's, with no jump.
 - **tolk:** `Branches.split`; `Isa.select`; `Linearizer.linearize`.
 - **Differs:** a gated store of memory runs in a loop of one trip where its gate
@@ -11395,16 +11400,26 @@ folded to another value.
   what the store's address does. In no loop, that is asked of a workgroup's
   threads: whether the gate is the same for each. A loop that every thread of a
   workgroup runs alike is in the branch of the one thread that stores its
-  result. Other stores select their address as tinygrad's. The stores of a loop
-  share the branch of what their gates have in common, which goes around the
-  loop where it does not change there. The branch is listed and given registers
-  as any other loop, as an `If`, a jump and an `Endif`, without a counter. What
-  only a branch reads is placed in it, constants included.
+  result. Other stores are gated as tinygrad's. The stores of a loop share the
+  branch of what their gates have in common, which goes around the loop where it
+  does not change there. The branch is listed and given registers as any other
+  loop: in instructions as an `If`, a jump and an `Endif`, without a counter,
+  and in C as a loop of one trip or none. What only a branch reads is placed in
+  it, constants included.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.
   `x86/scatter_add`, `x86/scatter_rows`, `x86/scatter_most` and `x86/store_mask` in
   `bench/bench_tolk.ml` measure it.
+  A compiler does this for a value that one store reads, and NVRTC does not for
+  a loop whose results several gated stores read, as the sum over a workgroup's
+  parts that one thread stores: every thread ran it. By NVRTC on an RTX 5000 Ada
+  133 of 200 recorded kernels have a branch, and take 0.83 times as long in
+  geometric mean, thirteen of them at most 0.26 times; they compile in 7.2 s
+  against 7.5. A `float32` product of 16x256 by 256x16 loses 3%. Timed on NVIDIA
+  alone: HIP's and Metal's sources change as well, and a store that a thread's
+  flag selects between is two branches in HIP too (D565), untimed.
+  `matmul-float32-8x64x32` in rune's `bench/bench_rune.ml` measures it.
 - **Pinned by:** the Branches suite (`test/codegen/late/branches`); the
   Linearizer suite, `what only a branch reads is in it`; the Selection
   suite, the kernels named `rows of … gated`.
@@ -11423,7 +11438,7 @@ folded to another value.
   `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Selection suite, the kernels named `64 of …`.
 
-## D565. Where instructions are selected, a store of a selection is two stores
+## D565. A store of a selection is two stores
 
 - **tinygrad:** nothing. Its compilers take the selection out of the loop.
 - **tolk:** `Branches.split`.
@@ -11437,6 +11452,11 @@ folded to another value.
   solver's kernels compute a step's 40 terms where a row has not converged and
   copy it where it has. `x86/gather_or_nan`, `x86/choose_by_flag` and
   `x86/log_prob_or_inf` in `bench/bench_tolk.ml` measure it.
+  C takes the split because the pass is one for every renderer, and by NVRTC
+  gains nothing by it: of 200 recorded kernels it splits a store in 23, whose
+  times on an RTX 5000 Ada are level but for two. One goes from 23.4, 23.7 to
+  24.4, 24.5 us. Another goes from 62 to 6, where the sum of a workgroup is also
+  in the branch of one thread (D563).
 - **Pinned by:** the Branches suite, `a store of` and `a branch`; the Selection
   suite, the kernels named `rows of … chosen by a column`.
 

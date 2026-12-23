@@ -245,6 +245,10 @@ covers files.
 - `DEBUG=2` counts all the operations of a kernel that `tolk` writes in the
   GPU's instructions. It left out those that a store in a branch waits for,
   more than half of them in 517 of 25,032 recorded kernels on NVIDIA GPUs.
+- On a GPU, the threads of a workgroup no longer all compute the sum that one
+  of them stores. A `float32` product of 8x64 by 64x32 compiled by NVRTC takes
+  20 us on an RTX 5000 Ada where it took 61. Of 200 recorded kernels thirteen
+  take about a quarter of their time or less.
 - In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
   kernel with a branch, as a loop that may run no trip has, is read from the
   disk cache. A program that shared such kernels with an earlier one compiled

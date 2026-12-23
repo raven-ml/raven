@@ -1,4 +1,4 @@
-# tolk D501 golden=bb60ce105e980e125dc7e24ba26d4844
+# tolk D501 D563 golden=bb60ce105e980e125dc7e24ba26d4844
 0 Ops.CONST dtypes.weakint [] 299
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 10
@@ -11,36 +11,41 @@
 9 Ops.CAST dtypes.i32 [8] dtypes.i32
 10 Ops.SPECIAL dtypes.i32 [9] "lidx0"
 11 Ops.ADD dtypes.i32 [7, 10]
-12 Ops.INDEX dtypes.f32 [1, 11]
-13 Ops.CONST dtypes.weakint [] 1
-14 Ops.CAST dtypes.i32 [13] dtypes.i32
-15 Ops.ADD dtypes.i32 [11, 14]
-16 Ops.CAST dtypes.f32 [15] dtypes.f32
-17 Ops.CONST dtypes.weakfloat [] 3.5
-18 Ops.CAST dtypes.f32 [17] dtypes.f32
-19 Ops.MUL dtypes.f32 [16, 18]
-20 Ops.CONST dtypes.weakfloat [] 2.0
-21 Ops.CAST dtypes.f32 [20] dtypes.f32
-22 Ops.ADD dtypes.f32 [19, 21]
-23 Ops.CAST dtypes.i32 [0] dtypes.i32
-24 Ops.CMPLT dtypes.bool [11, 23]
-25 Ops.STORE dtypes.void [12, 22, 24]
-26 Ops.SINK dtypes.void [25] KernelInfo(name="E_10_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), optimized=True)
-27 Ops.CONST dtypes.weakint [] 8
-28 Ops.PARAM dtypes.u8 [27] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-29 Ops.BITCAST dtypes.u64 [28] dtypes.u64
-30 Ops.CONST dtypes.weakint [] 0
-31 Ops.CAST dtypes.i32 [30] dtypes.i32
-32 Ops.INDEX dtypes.u64 [29, 31]
-33 Ops.LOAD dtypes.u64 [32]
-34 Ops.REFPARAM dtypes.f32 [0, 33] ParamArg(slot=0, dtype=dtypes.f32)
-35 Ops.INDEX dtypes.f32 [34, 11]
-36 Ops.STORE dtypes.void [35, 22]
-37 Ops.SINK dtypes.void [36] KernelInfo(name="E_10_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=1280, lds=1280, mem=1196), optimized=True)
-38 Ops.IF dtypes.void [24, 35]
-39 Ops.ENDIF dtypes.void [38]
-40 Ops.LINEAR dtypes.void [27, 28, 29, 30, 31, 32, 33, 0, 34, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 35, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 38, 36, 39, 37]
-41 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_10_32(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  int gidx0 = gid.x; /* 10 */\n  int lidx0 = lid.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  if ((alu0<299)) {\n    *(((device float*)(val0))+alu0) = ((((float)((alu0+1)))*3.5f)+2.0f);\n  }\n}"
-42 Ops.PROGRAM dtypes.void [37, 40, 41] ProgramInfo(global_size=(10, 1, 1), local_size=(32, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
-43 Ops.SINK dtypes.void [26, 42]
+12 Ops.CAST dtypes.i32 [0] dtypes.i32
+13 Ops.CMPLT dtypes.bool [11, 12]
+14 Ops.CONST dtypes.weakint [] 1
+15 Ops.CAST dtypes.i32 [14] dtypes.i32
+16 Ops.CONST dtypes.weakint [] 0
+17 Ops.CAST dtypes.i32 [16] dtypes.i32
+18 Ops.WHERE dtypes.i32 [13, 15, 17]
+19 Ops.AFTER dtypes.i32 [18, 4, 10]
+20 Ops.RANGE dtypes.i32 [19] (AxisType.LOOP, 1)
+21 Ops.AFTER dtypes.f32 [1, 20]
+22 Ops.INDEX dtypes.f32 [21, 11]
+23 Ops.ADD dtypes.i32 [11, 15]
+24 Ops.CAST dtypes.f32 [23] dtypes.f32
+25 Ops.CONST dtypes.weakfloat [] 3.5
+26 Ops.CAST dtypes.f32 [25] dtypes.f32
+27 Ops.MUL dtypes.f32 [24, 26]
+28 Ops.CONST dtypes.weakfloat [] 2.0
+29 Ops.CAST dtypes.f32 [28] dtypes.f32
+30 Ops.ADD dtypes.f32 [27, 29]
+31 Ops.STORE dtypes.void [22, 30]
+32 Ops.END dtypes.void [31, 20]
+33 Ops.SINK dtypes.void [32] KernelInfo(name="E_10_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), optimized=True)
+34 Ops.CONST dtypes.weakint [] 8
+35 Ops.PARAM dtypes.u8 [34] ParamArg(slot=0, dtype=dtypes.u8, name="args")
+36 Ops.BITCAST dtypes.u64 [35] dtypes.u64
+37 Ops.INDEX dtypes.u64 [36, 17]
+38 Ops.LOAD dtypes.u64 [37]
+39 Ops.REFPARAM dtypes.f32 [0, 38] ParamArg(slot=0, dtype=dtypes.f32)
+40 Ops.AFTER dtypes.f32 [39, 20]
+41 Ops.INDEX dtypes.f32 [40, 11]
+42 Ops.STORE dtypes.void [41, 30]
+43 Ops.END dtypes.void [42, 20]
+44 Ops.SINK dtypes.void [43] KernelInfo(name="E_10_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=1600, lds=1280, mem=1196), optimized=True)
+45 Ops.LINEAR dtypes.void [34, 35, 36, 16, 17, 37, 38, 0, 39, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 19, 23, 24, 25, 26, 27, 28, 29, 30, 20, 40, 41, 42, 43, 44]
+46 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_10_32(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  int gidx0 = gid.x; /* 10 */\n  int lidx0 = lid.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  int alu1 = ((alu0<299)?1:0);\n  for (int Lidx1 = 0; Lidx1 < alu1; Lidx1++) {\n    *(((device float*)(val0))+alu0) = ((((float)((alu0+1)))*3.5f)+2.0f);\n  }\n}"
+47 Ops.PROGRAM dtypes.void [44, 45, 46] ProgramInfo(global_size=(10, 1, 1), local_size=(32, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
+48 Ops.SINK dtypes.void [33, 47]
 

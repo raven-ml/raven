@@ -1061,11 +1061,9 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
      workgroup or reads memory not yet written *)
   Uniform.check sink;
   (* after the loops that blocks and barriers depend on are known, and before
-     they are chained, which puts the branches in their order. A compiler moves
-     what only a gated store reads under its gate itself *)
-  let sink =
-    if Renderer.selects ren then Simplify.pinned branched sink else sink
-  in
+     they are chained, which puts the branches in their order. A compiler does
+     not move a loop under the condition of the several stores that read it *)
+  let sink = Simplify.pinned branched sink in
   (* hardware ranges are no longer loops; preserve their already lowered
      bounds *)
   let sink = rewrite () Gpudims.pm_range_to_special sink in
