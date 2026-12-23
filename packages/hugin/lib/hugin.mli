@@ -676,10 +676,11 @@ val area :
       [area ~y:(num v) ~fill:(dim 0) ~stack:`Zero ()] lays [k] layers on one
       another at each of the [n] steps, and [`Center] makes a streamgraph.
 
-    A dropped row splits the region, and a series takes its fill and opacity
-    from its first row that is not dropped, with a warning if one of them varies
-    along it. A legend entry is its box filled. [area ~y:hi ~y2:lo ()] fills a
-    band between two curves.
+    A dropped row splits the region. A row alone between two breaks, or in its
+    series, is a segment from its baseline to its point, as wide as the theme's
+    line. A series takes its fill and opacity from its first row that is not
+    dropped, with a warning if one of them varies along it. A legend entry is
+    its box filled. [area ~y:hi ~y2:lo ()] fills a band between two curves.
 
     Raises [Invalid_argument] if [stack] and [y2] are both given, or if [stack]
     is given and [y] holds no quantities ({!Mark.bind}). *)

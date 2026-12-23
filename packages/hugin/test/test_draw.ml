@@ -1583,6 +1583,37 @@ let areas =
           in
           equal (list int) [ 2 ]
             (List.map (fun (_, _, p) -> subpaths p) (fills mark_id d)));
+      test "a row alone in its run is the rule from its baseline to its point"
+        (fun () ->
+          (* Clear of the panel's edges, where a rule asks for room. *)
+          let x = Scale.linear ~domain:(-1., 7.) ()
+          and y = Scale.linear ~domain:(-1., 5.) () in
+          let red = const Color.red in
+          let area hi lo =
+            area ~x:(index ~scale:x 0)
+              ~y:(num ~scale:y (f64 hi))
+              ~y2:(num ~scale:y (f64 lo))
+              ~fill:red ()
+          and rule hi lo =
+            rule ~x:(index ~scale:x 0)
+              ~y:(num ~scale:y (f64 hi))
+              ~y2:(num ~scale:y (f64 lo))
+              ~stroke:red ()
+          in
+          (* The rows 0 and 5 are alone, and 2 and 3 a run. *)
+          within_one ~msg:"pixels"
+            (page
+               (layer
+                  [
+                    area [| nan; nan; 2.; 3. |] [| 0.; 0.; 0.; 1. |];
+                    rule
+                      [| 1.; nan; nan; nan; nan; 4. |]
+                      [| 0.; 0.; 0.; 0.; 0.; 2. |];
+                  ]))
+            (page
+               (area
+                  [| 1.; nan; 2.; 3.; nan; 4. |]
+                  [| 0.; 0.; 0.; 1.; 0.; 2. |])));
       test "a series whose fill varies along it warns" (fun () ->
           let y = num (f64 [| 1.; 2.; 3. |]) in
           let d =

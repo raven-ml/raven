@@ -529,14 +529,29 @@ let line ?x ?stroke ?fill ?width ?dash ?opacity ?(curve = Curve.linear) ?fx ?fy
 
 (* Areas *)
 
-(* [paint_area runs path] fills [path], given in normalised positions, with the
-   fill of the series of runs [runs]. *)
-let paint_area runs path =
+(* [paint_area ~alone runs path] fills [path], given in normalised positions,
+   with the fill of the series of runs [runs], and strokes [alone] with it. *)
+let paint_area ?(alone = Path.empty) runs path =
   let rows = List.hd runs in
   let accent = Theme.accent (Mark.theme rows) in
   let o = style runs ("opacity", Role.opacity) ~default:1. Float.equal in
   let fill = style runs ("fill", Role.fill) ~default:accent Color.equal in
-  Picture.fill (fade o fill) (Mark.project rows path)
+  let c = fade o fill in
+  let region = Picture.fill c (Mark.project rows path) in
+  if Path.is_empty alone then region
+  else
+    let pen = Stroke.v ~cap:`Butt (em rows line_em) in
+    Picture.group [ region; Picture.stroke pen c (Mark.project rows alone) ]
+
+(* [alone us y0 vs] is a segment from the baseline to the point of each run of
+   one row, which bounds no region. *)
+let alone us y0 vs =
+  let segment path u = function
+    | [| lo |], [| v |] ->
+        Path.append (Path.polyline [| u.(0); u.(0) |] [| lo; v |]) path
+    | _ -> path
+  in
+  List.fold_left2 segment Path.empty us (List.combine y0 vs)
 
 (* Each series is the region between its curve and its baseline: [y2], or else
    the start of [y]'s length. *)
@@ -551,8 +566,11 @@ let draw_area rows =
   in
   let series runs =
     let us, vs = List.split (List.map Mark.positions runs) in
-    let us = broken us and y0 = broken (List.map base runs) in
-    paint_area runs (Curve.area curve ~x0:us ~y0 us (broken vs))
+    let y0 = List.map base runs in
+    let alone = alone us y0 vs in
+    let us = broken us in
+    paint_area ~alone runs
+      (Curve.area curve ~x0:us ~y0:(broken y0) us (broken vs))
   in
   Picture.group (List.map series (Mark.series rows))
 
