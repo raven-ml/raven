@@ -51,9 +51,8 @@ let held = 320
 
 (* Whether the range [u] runs its trips in one thread, one after another. *)
 let serial u =
-  match axis_type u with
-  | Axis_type.Weak | Loop | Upcast -> true
-  | Global | Local | Warp | Placeholder -> false
+  let a = axis_type u in
+  Axis_type.is_serial a || a = Axis_type.Upcast
 
 let innermost rs =
   List.filter serial rs

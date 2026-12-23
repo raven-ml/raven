@@ -78,7 +78,7 @@ module Axis_type : sig
             ({!Postrange.apply_opts}). Any other broken promise gives
             unspecified results. *)
     | Loop
-        (** A serial loop: each trip runs after the one before it, and reads
+        (** A loop in order: each trip runs after the one before it, and reads
             what it wrote. *)
     | Upcast  (** Unrolled into vector lanes of a thread. *)
     | Placeholder  (** Stands for an axis while it is built. *)
@@ -88,6 +88,10 @@ module Axis_type : sig
 
   val compare : t -> t -> int
   (** [compare] orders axis types by their declaration order in {!t}. *)
+
+  val is_serial : t -> bool
+  (** [is_serial a] is [true] iff a range of type [a] is a loop, whose trips one
+      thread runs one after another: {!Weak} or {!Loop}. *)
 
   val letter : t -> string
   (** [letter a] is the letter that names [a] in kernel names: ["g"], ["l"],

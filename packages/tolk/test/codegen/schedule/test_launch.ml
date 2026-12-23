@@ -1594,7 +1594,7 @@ let staged_writes name ks () =
     ks bufs
 
 (* [out[i] = by (inp[0] + ... + inp[i])] over four elements, each element's sum
-   a serial loop of [i + 1] trips. *)
+   a loop in order of [i + 1] trips. *)
 let prefixes by =
   let int = Ops.int in
   let buffer slot = Shape.param ~shape:[ Int 4 ] slot Float32 in
@@ -1679,7 +1679,7 @@ let on_a_gpu kind =
          (staged_writes kind
             [ ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 4; 32 ], 128, 5) ]);
        test
-         "calls whose serial loops have symbolic counts run as one launch, \
+         "calls whose loops in order have symbolic counts run as one launch, \
           writing what each writes"
          (serial_counts kind);
        test
@@ -1879,8 +1879,8 @@ let () =
                loop_storage_counts_at_no_step;
              test "a call of a symbolic range joins no launch" symbolic_ranges;
              test
-               "on the host, calls whose serial loops have symbolic counts run \
-                as one launch, writing what each writes"
+               "on the host, calls whose loops in order have symbolic counts \
+                run as one launch, writing what each writes"
                (serial_counts "CPU");
              test "a call on a disk joins no launch" on_a_disk;
            ];

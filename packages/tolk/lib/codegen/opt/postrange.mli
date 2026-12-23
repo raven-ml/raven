@@ -8,18 +8,19 @@
 (** Applying kernel optimisations.
 
     A kernel's axes are its ranges ({!Op.Range}) with a positive count, except
-    serial loops, listed by argument ({!Ops.compare_range_arg}), the weak and
-    upcast ranges that a reduction closes last. A range's role in a reduction is
-    that a reduction ({!Op.Reduce}) closes it: its axis is a reduce axis, and an
-    upcast of it unrolls the reduction into the thread's lanes. An optimisation
-    ({!Opt.t}) names an axis by its position in that list, and rewrites the
-    kernel: a split replaces an axis [r] of size [n] by [r'] of size [n / a] and
-    a new axis [s] of size [a], and every use of [r] by [r' * a + s], or
-    [s * (n / a) + r'] from the top; a pad grows an axis to a multiple and makes
-    the steps it adds no-ops, guarding each access whose index reads the axis
-    and each store and loop back edge ({!Op.Backedge}) that runs along it; a
-    swap exchanges two global axes' identities; a tensor core replaces a
-    reduction of products by a matrix multiply-accumulate ({!Op.Wmma}).
+    the loops that run in order ({!Ops.Axis_type.Loop}), listed by argument
+    ({!Ops.compare_range_arg}), the weak and upcast ranges that a reduction
+    closes last. A range's role in a reduction is that a reduction
+    ({!Op.Reduce}) closes it: its axis is a reduce axis, and an upcast of it
+    unrolls the reduction into the thread's lanes. An optimisation ({!Opt.t})
+    names an axis by its position in that list, and rewrites the kernel: a split
+    replaces an axis [r] of size [n] by [r'] of size [n / a] and a new axis [s]
+    of size [a], and every use of [r] by [r' * a + s], or [s * (n / a) + r']
+    from the top; a pad grows an axis to a multiple and makes the steps it adds
+    no-ops, guarding each access whose index reads the axis and each store and
+    loop back edge ({!Op.Backedge}) that runs along it; a swap exchanges two
+    global axes' identities; a tensor core replaces a reduction of products by a
+    matrix multiply-accumulate ({!Op.Wmma}).
 
     On the [CPU] device, a pad of an axis that no reduction closes and no loop's
     bound reads guards a load only at an index a store writes or ordered after

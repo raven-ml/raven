@@ -286,7 +286,7 @@ type tile = {
 
 let bytes t = t.size * Dtype.itemsize t.dt
 let tiles_bytes ts = List.fold_left (fun n t -> n + bytes t) 0 ts
-let is_serial r = List.mem (axis_type r) Axis_type.[ Weak; Loop ]
+let is_serial r = Axis_type.is_serial (axis_type r)
 
 (* The loops of [outer]: its weak and loop ranges of more than one trip,
    outermost first, the order in which a node closing several nests them

@@ -10629,8 +10629,8 @@ let leaves_a_store_of_no_loop () =
             Ops.store (Ops.index (float_param 1 1) [ Ops.int 0 ]) (Ops.float 1.);
           ]))
 
-(* A serial loop's iterations may read what earlier ones wrote. *)
-let leaves_a_serial_loop () =
+(* The iterations of a loop in order may read what earlier ones wrote. *)
+let leaves_a_loop_in_order () =
   let i = Ops.range ~axis_type:Loop (Int 1024) [ 0 ] in
   let a = Ops.index (float_param 1024 1) [ i ] in
   equal (option sint) None
@@ -10856,7 +10856,7 @@ let blocks =
       test "stores of separate loops split none" leaves_separate_loops;
       test "a store of no loop splits none" leaves_a_store_of_no_loop;
       test "a reduction's loop is never split" leaves_a_reduction;
-      test "a serial loop is never split" leaves_a_serial_loop;
+      test "a loop in order is never split" leaves_a_loop_in_order;
       test "a loop shrunk by its guard splits at its shrunk end, unguarded"
         keeps_a_shrunk_loop;
       test "a loop of vectors that stores at positions it reads splits"

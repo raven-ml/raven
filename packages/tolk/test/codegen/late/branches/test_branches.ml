@@ -410,6 +410,77 @@ let placed =
       fun r -> each rows (fun i -> if r.a.(i) < 1 then r.out.(i) <- r.b.(i)) );
   ]
 
+(* Threads *)
+
+(* A warp's, as a product across threads needs. *)
+let threads = width
+let thread = Ops.range ~axis_type:Warp ~dtype:Int32 (Int threads) [ 2 ]
+let own = O.((i * i32 width) + thread)
+
+(* The sum of what each thread of a row leaves for the others, [x], which each
+   may make. [closes] is whether the threads' range ends once they left it. *)
+let sum_of_staged ?(closes = true) x =
+  let shared =
+    Shape.placeholder ~slot:8 ~addrspace:Local [ threads ] Dtype.Int32
+  in
+  let leave = write (Ops.after shared [ i ]) thread x in
+  let left = if closes then over thread [ leave ] else leave in
+  let shared = Ops.after shared [ Ops.barrier [ left ] ] in
+  let step, total = sum (scratch 1) ~around:[ i ] j (read shared j) in
+  total (over j [ step ])
+
+type who = One | Each
+type gate = Always | Of_row | Of_element
+type value = Sum | Element | Both
+
+(* In each row, one thread stores at the row's number, or each at its cell: a
+   store that names no thread is one's. Both [out] and [other] have a gate and a
+   value of their own. *)
+let threads_kernel (who, (to_out, to_other)) =
+  let place = match who with One -> i | Each -> own in
+  let x = read b place in
+  let left = some (read b own) thread in
+  let total = sum_of_staged ~closes:(who = One) left in
+  let store buf (gate, value) =
+    let place =
+      match gate with
+      | Always -> place
+      | Of_row -> if_ in_row place
+      | Of_element -> if_ O.(x < i32 2) place
+    in
+    write buf place
+      (match value with
+      | Sum -> busy total i
+      | Element -> busy x i
+      | Both -> O.(total + busy x i))
+  in
+  let stores = [ store out to_out; store other to_other ] in
+  kernel [ over i (if who = One then stores else [ over thread stores ]) ]
+
+let threads_stored (who, (to_out, to_other)) r =
+  let store i total place buf (gate, value) =
+    let x = r.b.(place) in
+    let holds =
+      match gate with
+      | Always -> true
+      | Of_row -> r.a.(i) < 1
+      | Of_element -> x < 2
+    in
+    if holds then
+      buf.(place) <-
+        (match value with
+        | Sum -> busied total i
+        | Element -> busied x i
+        | Both -> total + busied x i)
+  in
+  each rows (fun i ->
+      let total = sum_of (fun t -> somed r.b.(cell_of i t) t) threads in
+      let at place =
+        store i total place r.out to_out;
+        store i total place r.other to_other
+      in
+      if who = One then at i else each threads (fun t -> at (cell_of i t)))
+
 (* What they write *)
 
 let machine = { Toy.general = 18; vector = 4 }
@@ -417,27 +488,60 @@ let machine = { Toy.general = 18; vector = 4 }
 let toy =
   Toy.renderer ~wrap:(Allocation.checked ~sets_flags:Toy.sets_flags) machine
 
-let writes (name, k, define) =
-  let lines = lazy (Ops.src (Ops.nth (Codegen.linearize k toy) 1)) in
+let listed k = Ops.src (Ops.nth (Codegen.linearize k toy) 1)
+
+let contents =
   let values n = Gen.array ~size:(Gen.constant n) (Gen.int_range 0 3) in
+  Gen.pair (values rows) (Gen.pair (values cells) (values cells))
+
+(* The kernel of [lines], run by [threads] on drawn contents, stores what
+   [define] does. *)
+let stores ?threads lines define (a, (b, stored)) =
   let held = Array.map (fun n : Dtype.value -> `Int (Bigint.of_int n)) in
-  prop name ~count:40
-    (Gen.pair (values rows) (Gen.pair (values cells) (values cells)))
-    (fun (a, (b, stored)) ->
-      let r = { a; b; out = Array.copy stored; other = Array.make cells 0 } in
-      let inputs =
-        [ (1, held a); (2, held b); (3, held r.out); (4, held r.other) ]
-      in
-      let out = held r.out and other = held r.other in
-      let keep (s : Toy.store) =
-        (if s.slot = 3 then out else other).(s.element) <- s.value
-      in
-      List.iter keep (Toy.run ~inputs (Lazy.force lines));
-      define r;
-      cover "a row in" (Array.exists (fun n -> n < 1) a);
-      cover "a row left out" (Array.exists (fun n -> n >= 1) a);
-      equal ~msg:"out" (array Dtypes.value) (held r.out) out;
-      equal ~msg:"other" (array Dtypes.value) (held r.other) other)
+  let r = { a; b; out = Array.copy stored; other = Array.make cells 0 } in
+  let inputs =
+    [ (1, held a); (2, held b); (3, held r.out); (4, held r.other) ]
+  in
+  let out = held r.out and other = held r.other in
+  let keep (s : Toy.store) =
+    (if s.slot = 3 then out else other).(s.element) <- s.value
+  in
+  List.iter keep (Toy.run ?threads ~inputs lines);
+  define r;
+  cover "a row in" (Array.exists (fun n -> n < 1) a);
+  cover "a row left out" (Array.exists (fun n -> n >= 1) a);
+  equal ~msg:"out" (array Dtypes.value) (held r.out) out;
+  equal ~msg:"other" (array Dtypes.value) (held r.other) other
+
+let writes (name, k, define) =
+  let lines = lazy (listed k) in
+  prop name ~count:40 contents (fun drawn ->
+      stores (Lazy.force lines) define drawn)
+
+let threads_write =
+  let one_of names =
+    Gen.of_list
+      ~pp:(fun ppf x -> Format.pp_print_string ppf (List.assoc x names))
+      (List.map fst names)
+  in
+  let who = one_of [ (One, "one thread"); (Each, "each thread") ]
+  and gate =
+    one_of
+      [ (Always, "always"); (Of_row, "by row"); (Of_element, "by element") ]
+  and value = one_of [ (Sum, "the sum"); (Element, "it"); (Both, "both") ] in
+  let store = Gen.pair gate value in
+  prop "each store where its gate holds, of what all of them left"
+    (Gen.pair (Gen.pair who (Gen.pair store store)) contents)
+    (fun (((who, (to_out, to_other)) as drawn), given) ->
+      let sums (_, value) = value <> Element in
+      let gated (gate, _) = gate <> Always in
+      cover "one thread's sum" (who = One && sums to_out && not (sums to_other));
+      cover "one thread's sum, gated" (who = One && sums to_out && gated to_out);
+      cover "each thread's sum, gated"
+        (who = Each && sums to_out && gated to_out);
+      cover "a sum for both stores" (sums to_out && sums to_other);
+      let lines = listed (threads_kernel drawn) in
+      stores ~threads lines (threads_stored drawn) given)
 
 (* What is in a branch *)
 
@@ -467,10 +571,8 @@ let any _ _ = ()
 (* The threads of a workgroup each run a range at a number of their own: it is
    no loop, so nothing that can start in a branch. *)
 let around_threads () =
-  let thread = Ops.range ~axis_type:Local ~dtype:Int32 (Int width) [ 1 ] in
-  let cell = O.((i * i32 width) + thread) in
-  let x = read b cell in
-  let st = Ops.store ~gate:in_row (at out cell) (busy x x) in
+  let x = read b own in
+  let st = Ops.store ~gate:in_row (at out own) (busy x x) in
   let split = Branches.split (kernel [ over i [ over thread [ st ] ] ]) in
   let nodes = Ops.toposort ~calls:Skip split in
   let found = branches nodes in
@@ -485,10 +587,33 @@ let around_threads () =
   equal bool ~msg:"each in the branch" true
     (List.for_all (runs_in (List.hd found)) accesses)
 
+(* Each thread runs the loop at the same numbers, and one stores the sum. *)
+let of_one_thread () =
+  let total = sum_of_staged (read b own) in
+  let st = Ops.store ~gate:(Ops.eq thread zero) (at out i) total in
+  let split = Branches.split (kernel [ over i [ st ] ]) in
+  let nodes = Ops.toposort ~calls:Skip split in
+  let found = branches nodes in
+  equal int ~msg:"branches" 1 (List.length found);
+  let loops = List.filter (Ops.is Op.End) nodes in
+  equal int ~msg:"loops in the branch" 1
+    (List.length (List.filter (runs_in (List.hd found)) loops))
+
 let around =
   [
     test "a gate that threads share is around none of their ranges"
       around_threads;
+    test "a loop that threads run alike is in the branch of the one that stores"
+      of_one_thread;
+    shape "a store of what a selection gives each thread alike is two"
+      (let is_low = O.(read a zero < i32 1) in
+       let x = Ops.where is_low (busy (read b thread) thread) zero in
+       kernel [ over thread [ write out thread x ] ])
+      ~branches:2 ~gates:0 any;
+    shape "a gate that each thread loads selects the address"
+      (let place = if_ O.(read b thread < i32 2) thread in
+       kernel [ over thread [ write out place (i32 1) ] ])
+      ~branches:0 ~gates:1 any;
     shape "a gate that a loop does not change is around the loop"
       (rowwise (adds in_row))
       ~branches:1 ~gates:0
@@ -676,6 +801,36 @@ let products_stay =
       in
       equal int ~msg:"products that a jump skips" 0 skipped)
 
+(* A product that threads leave in shared memory for a store that names none of
+   them. *)
+let staged_product =
+  test "a product that the store finds in shared memory is before its branch"
+    (fun () ->
+      let elements = List.init 4 (fun k -> O.(read b own + i32 k)) in
+      let factors = Shape.stack elements in
+      let acc = Shape.stack (List.init 4 i32) in
+      let product = Ops.wmma factors factors ~acc ~dims:(4, 4, 4) ~threads:4 in
+      let total = sum_of_staged (Ops.index product [ zero ]) in
+      let sink ~lowered =
+        let value = busy total i in
+        let store =
+          if lowered then Ops.store ~gate:in_row (at out i) value
+          else write out (if_ in_row i) value
+        in
+        kernel [ over i [ store ] ]
+      in
+      let nodes = Ops.toposort ~calls:Skip in
+      let after = nodes (Branches.split (sink ~lowered:true)) in
+      let found = branches after in
+      equal int ~msg:"branches" 1 (List.length found);
+      equal bool ~msg:"on the same factors" true
+        (List.equal ( == ) [ product ] (products after));
+      let ends = List.filter (Ops.is Op.End) after in
+      equal int ~msg:"loops in the branch" 1
+        (List.length (List.filter (runs_in (List.hd found)) ends));
+      let _, skipped = products_skipped (sink ~lowered:false) toy in
+      equal int ~msg:"products that a jump skips" 0 skipped)
+
 (* Its 14 columns are padded to the core's 16, so that some threads of a group
    store fewer than others. *)
 let padded_product =
@@ -727,5 +882,6 @@ let () =
          table "other gates and bounds" placed;
          table "a store of" selections;
          group "a branch" around;
-         group "a group's threads" [ products_stay; padded_product ];
+         group "a group's threads"
+           [ products_stay; staged_product; padded_product; threads_write ];
        ]

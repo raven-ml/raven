@@ -83,13 +83,15 @@ let accesses e taken =
 
 (* What a kernel's ranges say of every call of it. *)
 type ranges = {
-  constant : bool; (* Whether all but its serial loops have constant sizes. *)
+  constant : bool;
+      (* Whether all but its {!Axis_type.Loop}s have constant sizes. *)
   none : bool; (* Whether it has none: it computes one element. *)
 }
 
-(* A serial loop runs within a thread, and on the host within a block, whatever
-   its count. Any other range may become a launch dimension, or on the host the
-   loop its blocks split, whose count a launch must know when it is compiled. *)
+(* An {!Axis_type.Loop} runs within a thread, and on the host within a block,
+   whatever its count. Any other range may become a launch dimension, or on the
+   host the loop its blocks split, whose count a launch must know when it is
+   compiled. *)
 let ranges_of kernel =
   let ranges =
     List.filter (fun u -> op u = Op.Range) (toposort ~calls:Skip kernel)

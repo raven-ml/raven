@@ -80,7 +80,10 @@
    [gated-nv] runs, on the first GPU NVIDIA's kernel driver holds and in tolk's
    own instructions, the sums of 8 buffers of 2M float32 values, stored only
    where a block of 4096 is flagged, as every other one is: a workgroup whose
-   flag is off branches past its loads. Without such a GPU the group is empty.
+   flag is off branches past its loads. Beside them, the product of a [4; 64]
+   and a [64; 128] matrix of float32, plus a bias: the threads of a workgroup
+   sum in parallel, and one of them adds up their sums and stores the result,
+   which the others branch past. Without such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -651,23 +654,41 @@ let gated_sum n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index (param 0 n Float32) [ i ]) v) [ i ] ]
 
+(* The product of an [m; n] and an [n; k] matrix of float32, plus [k] biases. *)
+let biased_product m n k =
+  let open Ops.O in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Float32 in
+  let row = Ops.range ~axis_type:Weak (Int m) [ 0 ] in
+  let column = Ops.range ~axis_type:Weak (Int k) [ 1 ] in
+  let j = Ops.range ~axis_type:Weak (Int n) [ 2 ] in
+  let a = Ops.index (param 1 Stdlib.(m * n)) [ (row * int n) + j ] in
+  let b = Ops.index (param 2 Stdlib.(n * k)) [ (j * int k) + column ] in
+  let sum = Ops.reduce (a * b) Op.Add [ j ] in
+  let bias = Ops.index (param 3 k) [ column ] in
+  let place = Ops.index (param 0 Stdlib.(m * k)) [ (row * int k) + column ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store place (sum + bias)) [ row; column ] ]
+
 let gated_nv open_device =
   let every_other d n =
     Run.buffer d Int32 (Array.init n (fun b -> `Int (Bigint.of_int (b mod 2))))
   in
-  let setup () =
+  let setup sink () =
     let d = open_device () in
     let target = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
     let scratch d dt n =
       if Dtype.equal dt Int32 then every_other d n else filled d dt n
     in
-    compiled ~renderer:(Nvidia.renderer target) ~scratch d
-      (gated_sum (1 lsl 21))
+    compiled ~renderer:(Nvidia.renderer target) ~scratch d sink
   in
-  [
-    Thumper.bench_with_setup ~setup "eight-loads-every-other-block-off"
-      (fun run -> run ());
-  ]
+  let case (row, sink) =
+    Thumper.bench_with_setup ~setup:(setup sink) row (fun run -> run ())
+  in
+  List.map case
+    [
+      ("eight-loads-every-other-block-off", gated_sum (1 lsl 21));
+      ("matmul-bias-4x64x128", biased_product 4 64 128);
+    ]
 
 (* Searches *)
 

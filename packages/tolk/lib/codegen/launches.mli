@@ -12,9 +12,9 @@
     the launches of a schedule whose calls are in order.
 
     {b Members.} A member is a call of a kernel, not compiled on its own, whose
-    ranges but its serial loops ({!Ops.Axis_type.Loop}) have constant sizes, and
-    whose storage lies on one device other than a disk. Any other entry of the
-    schedule, such as a copy or a loop, runs apart.
+    ranges but its loops that run in order ({!Ops.Axis_type.Loop}) have constant
+    sizes, and whose storage lies on one device other than a disk. Any other
+    entry of the schedule, such as a copy or a loop, runs apart.
 
     {b Interference.} A launch keeps no order among its members. Two entries
     {e interfere} where one writes a byte that the other reads or writes, and a

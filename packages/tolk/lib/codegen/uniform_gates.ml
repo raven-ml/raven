@@ -35,7 +35,7 @@ let rec reduce_chain u =
 
 let serial_range q =
   is Op.Range q
-  && List.mem (axis_type q) Axis_type.[ Weak; Loop ]
+  && Axis_type.is_serial (axis_type q)
   && not (Dtype.equal (dtype q) Dtype.Void)
 
 (* Whether the loop [rho] of the reduce [r] is [r]'s alone: each node of [r]

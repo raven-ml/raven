@@ -55,6 +55,10 @@ module Axis_type = struct
 
   let no_placeholder () = invalid_arg "the placeholder axis type has no letter"
 
+  let is_serial = function
+    | Weak | Loop -> true
+    | Global | Local | Warp | Upcast | Placeholder -> false
+
   let letter = function
     | Global -> "g"
     | Local -> "l"

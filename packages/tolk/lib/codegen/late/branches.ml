@@ -6,8 +6,13 @@
 open Ops
 open Shape
 
+(* Threads each run a range at a number of their own, which is no loop. *)
+let is_loop r = Axis_type.is_serial (axis_type r)
+
+(* Whether [u] runs in all of the loops among the ranges [rs]. *)
 let runs_in_all rs u =
-  Nodes.fold (fun r all -> all && Nodes.mem r (ranges u)) rs true
+  let runs_in r = (not (is_loop r)) || Nodes.mem r (ranges u) in
+  Nodes.fold (fun r all -> all && runs_in r) rs true
 
 (* Effects *)
 
@@ -53,17 +58,7 @@ type branch = {
 
 let is_load u = is Op.Load u
 let is_store u = is Op.Store u
-
-(* Whether [u] ends a loop. Threads each run a range at a number of their own,
-   which is no loop. *)
-let ends_loop u =
-  let is_loop r =
-    match axis_type r with
-    | Axis_type.Global | Local | Warp -> false
-    | _ -> true
-  in
-  is Op.End u && List.for_all is_loop (ended_ranges u)
-
+let ends_loop u = is Op.End u && List.for_all is_loop (ended_ranges u)
 let is_gated u = List.compare_length_with (src u) 2 > 0
 let register_at u = Option.map without_after (Isa.register_of (nth u 0))
 
@@ -197,10 +192,13 @@ let is_whole nodes { members; owned; _ } =
    operations that wait for each other compute the value, or 110 that do not. *)
 let misprediction = 64
 
-(* The loop that [u] runs in and no other is inside, branches aside. *)
+(* The range that [u] runs in and no other is inside, branches aside: a loop, or
+   the threads' where [u] is in none. What is the same along it decides alike on
+   each trip, or for each thread, and those of a group then skip work
+   together. *)
 let innermost u =
-  let is_loop r = Option.is_none (Isa.branch_condition r) in
-  List.filter is_loop (Nodes.to_list (ranges u))
+  let is_branch r = Option.is_some (Isa.branch_condition r) in
+  List.filter (Fun.negate is_branch) (Nodes.to_list (ranges u))
   |> List.sort (fun r0 r1 -> compare_range_arg r1 r0)
   |> fun rs -> List.nth_opt rs 0
 

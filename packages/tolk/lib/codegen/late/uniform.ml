@@ -21,7 +21,7 @@ let join c0 c1 =
   | Lanes r0, Lanes r1 ->
       Lanes (r0 @ List.filter (fun r -> not (List.memq r r0)) r1)
 
-let serial r = is Op.Range r && List.mem (axis_type r) Axis_type.[ Weak; Loop ]
+let serial r = is Op.Range r && Axis_type.is_serial (axis_type r)
 let unbounded r = Dtype.equal (dtype r) Dtype.Void
 
 (* [r] is a serial loop whose trips may differ between threads: [cause] finds

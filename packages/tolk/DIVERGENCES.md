@@ -1863,7 +1863,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   splits`, `› a split loop's estimates count its whole loop past 2^31`, `›
   a split loop's estimates count a loop of loaded int64 trips`, `› stores of
   separate loops split none`, `› a store of no loop splits none`,
-  `› a reduction's loop is never split`, `› a serial loop is never split`,
+  `› a reduction's loop is never split`, `› a loop in order is never split`,
   `› a loop shrunk by its guard splits at its shrunk end, unguarded`, `› a
   split loop of 2^25 iterations keeps 32-bit indices` and `› a split's bounds
   and a variable take slots of their own past buffers that skip one`; `calls
@@ -7977,10 +7977,10 @@ folded to another value.
     (`create_linear ~held`); without it every storage extern is
     held, which for `Tolk_engine.compile` would leave rune's loop rows and
     carries out of what a trip holds.
-  - A member is a call of a kernel whose ranges, but its serial loops, have
+  - A member is a call of a kernel whose ranges, but its loops in order, have
     constant sizes and whose storage lies on one device that is no disk. A
     launch lays its members' workgroups, or on the host their split loops'
-    iterations, end to end, so it must know how many each has; a serial loop
+    iterations, end to end, so it must know how many each has; a loop in order
     (`Axis_type.Loop`) runs within a thread and becomes neither. On the host an
     iteration counts the operations estimated of it, at most a block's, which
     bounds what a loop of loaded trips or a member whose gate skips it takes,
@@ -8111,7 +8111,7 @@ folded to another value.
   remats, 1,998,996 bytes stacked against 1,853,204 apart. Small storage of
   several elements still runs apart; on the host a launch costs nothing at
   run time, so the rest matters for jera on a GPU only, which no row
-  measures. Serial loops of symbolic counts: the derivative of rune's
+  measures. Loops in order of symbolic counts: the derivative of rune's
   attention, whose kernels walk a row's tiles in one. A CUDA launch takes the
   registers of its widest member and the calls', known once it is compiled,
   so no limit of the split reads them: at 136 and 144 dimensions of bfloat16
@@ -8126,7 +8126,7 @@ folded to another value.
   apart write`, `› on the host, the stores of one write of kernels that reduce
   nothing run as one launch`, `› on the host, a launch's members write what
   they write apart across the blocks the engine splits it into`, `› on the
-  host, calls whose serial loops have symbolic counts run as one launch,
+  host, calls whose loops in order have symbolic counts run as one launch,
   writing what each writes` and `› a launch holds no more values at once than
   the schedule`; `to_program › launches ›
   on the host, members of one kernel are one body`, `› on CUDA, members of one
@@ -8151,7 +8151,7 @@ folded to another value.
   `› members whose workgroup memory passes the target's run as two
   launches, writing what each writes` and `› a launch's kernels compile
   lowered once each, and each launch it splits into`; `GPUs › * › calls whose
-  serial loops have symbolic counts run as one launch, writing what each
+  loops in order have symbolic counts run as one launch, writing what each
   writes`; `GPUs › CUDA › the stores of one state write what their kernels
   apart write`, `› sixteen products of one kernel run as one launch, writing
   what they write apart` and
@@ -11377,12 +11377,13 @@ folded to another value.
 - **Differs:** a gated store of memory runs in a loop of one trip where its gate
   holds and none elsewhere, with what computes for it alone, if that is a loop
   or 64 operations, or if the gate reads from memory in the innermost loop only
-  what the store's address does. Other stores select their address as
-  tinygrad's. The stores of a loop share the branch of what their gates have in
-  common, which goes around the loop where it does not change there. The branch is
-  listed and given registers as any other loop, as an `If`, a jump and an
-  `Endif`, without a counter. What only a branch reads is placed in it,
-  constants included.
+  what the store's address does. A loop that every thread of a workgroup runs
+  alike is in the branch of the one thread that stores its result. Other stores
+  select their address as tinygrad's. The stores of a loop share the branch of
+  what their gates have in common, which goes around the loop where it does not
+  change there. The branch is listed and given registers as any other loop, as
+  an `If`, a jump and an `Endif`, without a counter. What only a branch reads is
+  placed in it, constants included.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.

@@ -683,8 +683,7 @@ let add_raw_barrier after =
    thread that goes on would store over what another has yet to read. *)
 let add_war_barrier end_ =
   let repeats r =
-    List.mem (axis_type r) Axis_type.[ Weak; Loop ]
-    && Dtype.Value.(vmax r > of_int 0)
+    Axis_type.is_serial (axis_type r) && Dtype.Value.(vmax r > of_int 0)
   in
   let rngs = List.filter repeats (ended_ranges end_) and body = nth end_ 0 in
   if rngs = [] then None

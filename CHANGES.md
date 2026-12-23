@@ -248,6 +248,11 @@ covers files.
   one condition, and the loop is read by a gate or through a reshape or a pad.
   It was refused: `Shape.simplify` rewrote the bound for one reader alone, which
   made a second loop. With `SPEC=0` the result of a sum was not written.
+- With `GPU_RENDERERS=NVIDIA` or `AMD`, a kernel that sums in the threads of a
+  workgroup runs faster: the one thread that stores the sum adds up the threads'
+  parts, where every thread did. On a GPU of sm_89, a product of a 4 by 64 and a
+  64 by 128 matrix, plus a bias, takes 6 us where it took 29. None has been
+  timed on an AMD GPU.
 - On a GPU, a kernel given to `Codegen` that repeats a loop while a value in
   workgroup memory says so no longer hangs or runs a wrong number of trips where
   each trip writes that value again: every thread reads it before the next trip.

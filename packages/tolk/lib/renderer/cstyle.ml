@@ -3238,9 +3238,7 @@ let hip_lang arch =
    racing load yields an undefined value and has no other effect, and the
    selection drops that value. *)
 let pm_select_gated_loads =
-  let serial r =
-    is Op.Range r && List.mem (axis_type r) Axis_type.[ Weak; Loop ]
-  in
+  let serial r = is Op.Range r && Axis_type.is_serial (axis_type r) in
   (* [i] clamped to [0, n - 1], or [i] where its bounds already lie there. *)
   let clamped i n =
     let last = n - 1 in

@@ -72,10 +72,10 @@ let greatest f = function
       List.filter_map (fun (m, x) -> if m = most then Some x else None) measured
 
 (* A weak loop's steps are independent, so a block computes what the whole loop
-   would for its iterations. A serial loop ({!Axis_type.Loop}), whose iterations
-   may read each other's writes, never qualifies, nor does a loop a back edge
-   repeats: each block would repeat it apart, around a condition another block
-   writes. *)
+   would for its iterations. A loop that runs in order ({!Axis_type.Loop}),
+   whose iterations may read each other's writes, never qualifies, nor does a
+   loop a back edge repeats: each block would repeat it apart, around a
+   condition another block writes. *)
 let can_split all =
   let effects = List.filter is_effect all in
   let repeated = Postrange.in_backedges all in

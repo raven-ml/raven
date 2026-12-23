@@ -55,6 +55,19 @@ let axis_type_group =
         axis_types (fun a ->
           equal (list axis_type) [ a ]
             (List.filter (Ops.Axis_type.equal a) axis_types));
+      cases "is_serial holds of the types of loops"
+        ~id:(fun (a, _) -> show_axis_type a)
+        Ops.Axis_type.
+          [
+            (Global, false);
+            (Local, false);
+            (Warp, false);
+            (Weak, true);
+            (Loop, true);
+            (Upcast, false);
+            (Placeholder, false);
+          ]
+        (fun (a, is_loop) -> equal bool is_loop (Ops.Axis_type.is_serial a));
       cases "compare orders axis types by their declaration order"
         ~id:show_axis_type axis_types (fun a ->
           let i =
