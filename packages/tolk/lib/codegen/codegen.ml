@@ -1443,14 +1443,14 @@ let member_samples c samples =
   let args = List.filter_mapi passed (src_without_body c) in
   { samples with args }
 
-(* Whether a launch's members are programs that its kernel calls, in a frame of
-   its own and to come back: in a host's instructions. *)
-let calls_programs (ren : Renderer.t) =
-  Renderer.selects ren && not ren.has_local
+(* Whether a launch's members are programs that its kernel calls: in
+   instructions. *)
+let calls_programs = Renderer.selects
 
-(* The kernel that runs the launch [ast]. Members of one kernel are lowered
-   once, each from the kernel its own program is made from, searched on the
-   samples of its first call. *)
+(* The kernel that runs the launch [ast], and what it takes
+   ({!Launcher.program}). Members of one kernel are lowered once, each from the
+   kernel its own program is made from, searched on the samples of its first
+   call. *)
 let launch_kernel ?beam ?samples ?lowered ~program ren ast =
   let ctx = lower_ctx ren and members = Tbl.create 8 in
   let member c =
@@ -1479,9 +1479,9 @@ let launch_kernel ?beam ?samples ?lowered ~program ren ast =
 let linearized ?beam ?samples ?optimize ?lowered ~program ast (ren : Renderer.t)
     =
   let launch = Shape.is_launch ast in
-  let ast =
+  let ast, taken =
     if launch then launch_kernel ?beam ?samples ?lowered ~program ren ast
-    else ast
+    else (ast, None)
   in
   let low =
     lower_kernel ?beam ?samples ?optimize ?lowered
@@ -1490,12 +1490,16 @@ let linearized ?beam ?samples ?optimize ?lowered ~program ast (ren : Renderer.t)
   in
   let info = program_info_of_sink ~target:ren.target low in
   let low = with_estimates low in
-  let low =
+  let low, info =
     let k = kernel_info low in
-    if ren.packed_args && k.kernel then
-      let split = if Renderer.selects ren then k.split else None in
-      pack_calls (pack_args ?split low info.params)
-    else low
+    match taken with
+    | Some taken ->
+        let { global_size; local_size; target; _ } = info in
+        (low, { taken with global_size; local_size; target })
+    | None when ren.packed_args && k.kernel ->
+        let split = if Renderer.selects ren then k.split else None in
+        (pack_calls (pack_args ?split low info.params), info)
+    | None -> (low, info)
   in
   do_linearize ren info
     (Option.fold ren.isa ~none:low ~some:(fun isa ->

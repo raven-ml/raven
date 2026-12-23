@@ -7,10 +7,11 @@
 (** Launches as programs.
 
     The kernel that runs a launch's members in parallel, as
-    {!Codegen.to_program} states. A member's lowered kernel takes its hardware
-    indices as parameters ({!val-indexed}), its instructions become a body
-    ({!val-member}), and the launch's kernel calls the bodies ({!program}),
-    members of one kernel sharing one.
+    {!Codegen.to_program} states: it calls a body for each member ({!program}),
+    members of one kernel sharing one. In instructions a body is the program
+    that the member's kernel is alone ({!of_program}). In text it is the
+    member's lowered kernel, which takes its hardware indices as parameters
+    ({!val-indexed}, {!val-member}).
 
     On a target with workgroups, member [i] of [nb_i] workgroups and [nt_i]
     threads runs inside a loop of one trip where the workgroup index [g] falls
@@ -45,12 +46,27 @@ val member : indexed -> Ops.t -> member
 
 val of_program : nargs:int -> Ops.t -> member
 (** [of_program ~nargs prg] is the member that is the compiled program [prg], in
-    instructions, whose calls pass [nargs] arguments. The launch's code holds
-    its code as it is. *)
+    instructions, whose calls pass [nargs] arguments, then on a GPU its hardware
+    indices. The launch's code holds the program's once. *)
 
-val program : Renderer.t -> Ops.t -> member list -> Ops.t
+val argument_bytes : Ops.t -> int
+(** [argument_bytes prg] is the bytes that the arguments of the {!Op.Program}
+    [prg] take in a GPU's launch that runs it: those it takes alone, up to a
+    multiple of 8. *)
+
+val program :
+  Renderer.t -> Ops.t -> member list -> Ops.t * Ops.program_info option
 (** [program ren launch members] is the kernel that runs the launch [launch],
     [members] its calls' members, in their order. It holds its estimates and is
     [optimized].
+
+    Where [members] are programs and [ren] a GPU's, it calls each program once,
+    with the byte where the program's arguments start among the launch's, then
+    the program's indices. The kernel then names no argument, and beside it is
+    what the launch takes: the buffers it writes and reads, and its parameters
+    in their order. Those are the arguments of each of the program's calls after
+    another's, laid as the program alone lays them, from a multiple of 8 bytes;
+    one that several calls pass is there for each. The launch sizes are the
+    kernel's to say.
 
     Raises [Invalid_argument] if a member's split is symbolic. *)

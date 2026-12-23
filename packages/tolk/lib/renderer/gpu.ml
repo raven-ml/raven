@@ -16,6 +16,25 @@ let index u =
   | String "gidx2" -> Block 2
   | _ -> invalid_arg "an index of no axis of a launch"
 
+let indices prg =
+  match Ops.arg prg with
+  | Ops.Program info ->
+      let along of_axis sizes =
+        let size axis = function
+          | Ops.Int 1 -> None
+          | Int n -> Some (of_axis axis, n)
+          | Sym _ -> invalid_arg "a launch's member has a symbolic size"
+        in
+        List.filter_mapi size sizes
+      in
+      along (fun n -> Thread n) info.local_size
+      @ along (fun n -> Block n) info.global_size
+  | _ -> invalid_arg "indices takes a program"
+
+let threads prg =
+  let thread n = function Thread _, size -> n * size | Block _, _ -> n in
+  List.fold_left thread 1 (indices prg)
+
 let layout = Renderer.Tiny_elf.layout
 
 let places sink =
@@ -67,9 +86,16 @@ let is_shared = is_in Dtype.Local
 let bytes_of u =
   Helpers.round_up (Shape.max_numel u * Dtype.itemsize (Ops.dtype u)) 16
 
-let bytes space lines =
-  List.filter (is_in space) lines
-  |> List.fold_left (fun bytes u -> bytes + bytes_of u) 0
+(* A block runs one of the programs that its launch holds. *)
+let rec bytes space lines =
+  let own = List.filter (is_in space) lines in
+  let own = List.fold_left (fun bytes u -> bytes + bytes_of u) 0 own in
+  let called most u =
+    if Lines.calls_program u then
+      max most (bytes space (Ops.src (Ops.nth (Ops.body u) 1)))
+    else most
+  in
+  own + List.fold_left called 0 lines
 
 type shared = { place : Ops.t -> int; segment : Ops.t }
 

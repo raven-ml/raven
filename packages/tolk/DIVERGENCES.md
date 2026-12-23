@@ -7959,8 +7959,9 @@ folded to another value.
   program's bodies; `Shape.call_accesses` in `Shape.program_info_of_sink`;
   `Compile.split_launch` and `Renderer.t.launch_members`,
   `Renderer.t.launch_args` and `Renderer.t.launch_locals`;
-  `Launcher.of_program`, `Codegen.pack_calls` and `Host.code_of`. The goldens
-  record no program whose schedule holds a launch.
+  `Launcher.of_program`, `Launcher.runs`, `Codegen.pack_calls`,
+  `Lines.code_of`, `Isa.t.joins` and `Nvidia`'s `entered`. The goldens record no
+  program whose schedule holds a launch.
 - **Differs:**
   - Calls of one device that run in either order run as one launch whose
     members are their kernels, each lowered and compiled as a kernel of its
@@ -8047,14 +8048,32 @@ folded to another value.
     kernel takes). Every subset of a launch is a launch, so splitting one is
     always legal; past its member limit a CUDA launch runs as several, alike chunks
     one program.
-  - In a host's instructions a member's body is the code of the program its
-    kernel is alone, which every launch that has the member copies: it stands
-    in the launch's code as a table does, once, at a multiple of 64 bytes. The
-    launch is a kernel like any other, whose calls write what a program reads
-    in one block of its frame. With a call of rig's for each member instead,
+  - In instructions a member's body is the program that its kernel is alone,
+    which every launch that has the member copies: its lines are listed after
+    the launch's own, once, on the host at a multiple of 64 bytes. A host's
+    launch is a kernel like any other, whose calls write what a program reads in
+    one block of its frame. With a call of rig's for each member instead,
     jera's `minimize-bfgs-convex-16/compiled` takes 1.43 times as long on one
     thread and `ode-solve-kvaerno5-robertson/compiled` 1.29, and 1.38 and 1.25
     times as long as Clang's launches.
+  - In NVIDIA's instructions a launch jumps to the program that a workgroup
+    runs, and the program ends the thread: it has no call to come back from, and
+    no frame to keep. Its lines are those it has alone, but for three that
+    differ by launch: it loads its arguments from where they start (`ldc`),
+    which the launch puts in a register past the program's own, as it does its
+    hardware indices. The members' programs are compiled before the launch is
+    split (`Compile.join_programs`), so their threads, their registers and their
+    arguments' bytes are read from them. A launch has the most threads of any
+    member; a member whose threads meet at a barrier needs as many as its own.
+    One code for the members of one program takes no longer than one for each,
+    whose arguments' places are constants: 12.7 us against 12.6 for sixteen
+    products of a matrix and a vector, 19.1 against 18.9 for 64 rows of sines,
+    on an RTX 5000 Ada. Those members are one run of workgroups, their arguments
+    end to end, and one jump reaches each by its number: with a jump for each
+    member, a launch of 64 took 28 ms to compile where it takes 5. The threads
+    that enter a program do not meet the others again (`Isa.parting`): the
+    program's own loops take the same convergence registers. AMD's instructions run no launch yet
+    (`Renderer.t.launch_members` is 1).
   - A launch's members have their own kernels, heuristics and gates: a member
     reading shared storage reads it as a parameter passed once; no arithmetic
     is shared across members, as fused kernels did, since `Schedule.schedule`

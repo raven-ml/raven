@@ -1725,13 +1725,12 @@ let binary_of prg =
       match Ops.arg b with Ops.Bytes lib -> lib | _ -> invalid_arg "Jit: no binary")
   | _ -> invalid_arg "Jit: no binary"
 
-(* The programs [linear] reaches, each once, and [linear] with each reduced
-   ([thin]). *)
+(* The programs [linear] calls, each once, and [linear] with each reduced
+   ([thin]). A launch's holds the code of those it calls in turn. *)
 let reduced linear =
+  let called u = if Lines.calls_program u then Some (Ops.body u) else None in
   let programs =
-    List.filter
-      (fun u -> Ops.op u = Op.Program)
-      (Ops.toposort ~calls:Enter linear)
+    Ops.toposort ~calls:Skip linear |> List.filter_map called |> Ops.dedup_nodes
   in
   let linear =
     Ops.substitute ~calls:Enter ~pass:Once linear

@@ -249,7 +249,10 @@ type program_info = {
   global_size : sint list;  (** The number of workgroups on each axis. *)
   local_size : sint list;  (** The threads of a workgroup on each axis. *)
   params : t list;
-      (** The parameters, buffers and scalars, one per slot, by slot. *)
+      (** The parameters, buffers and scalars, one per slot, by slot. Those of a
+          launch of programs on a GPU ({!Shape.launch}) are the arguments that
+          each program takes, one program's after another's: a slot may repeat.
+      *)
   globals : int list;  (** The slots of the buffers. *)
   outs : int list;  (** The slots of the buffers written. *)
   ins : int list;  (** The slots of the buffers read. *)

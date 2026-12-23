@@ -34,13 +34,24 @@
     A member that fixes its threads or reduces may share values between a
     workgroup's threads through shared memory and barriers. The launch selects
     it by the workgroup index alone, so that every thread of a workgroup reaches
-    each barrier of the member it runs, and such a member joins only members
-    whose workgroups have as many threads. One that asks for a beam search on a
-    target with workgroups joins only members of its kernel, its threads known
-    once searched. Where the target cannot declare shared memory in a launch
-    ({!Renderer.t.launch_locals}), such a member runs alone.
+    each barrier of the member it runs.
 
-    A launch holds at most:
+    {b In a GPU's instructions} ({!Renderer.selects}) a launch runs the programs
+    that its members' kernels are alone, compiled before it, one code for the
+    members of one program. A member joins the first launch where each program
+    can run in workgroups of the most threads of any ({!Isa.t.joins}), of at
+    most {!Renderer.t.launch_members} members whose programs' arguments take at
+    most 8 bytes for each of {!Renderer.t.launch_args}. The launch takes the
+    shared memory of the program that takes the most. A member that asks for a
+    beam search runs alone.
+
+    {b In text}, a member that holds threads joins only members whose workgroups
+    have as many. One that asks for a beam search on a target with workgroups
+    joins only members of its kernel, its threads known once searched. Where the
+    target cannot declare shared memory in a launch
+    ({!Renderer.t.launch_locals}), a member that holds threads runs alone.
+
+    Such a launch, and a host's, holds at most:
     - {!Renderer.t.launch_members} members;
     - {!Renderer.t.launch_args} arguments;
     - {!Renderer.t.shared_max} bytes of shared memory, which its bodies declare

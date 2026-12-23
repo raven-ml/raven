@@ -701,9 +701,9 @@ val program_info_of_sink : ?target:Helpers.Target.t -> Ops.t -> Ops.program_info
 
 val kernel_params : Ops.t -> Ops.t list
 (** [kernel_params prg] is the parameters of the linearized {!Op.Program} [prg]
-    in slot order, the order its kernel takes them, as parameters or packed into
-    one: those of {!Ops.program_info.params} its linear order holds, then each
-    other one whose slot none of those takes.
+    in the order its kernel takes them, as parameters or packed into one: those
+    of {!Ops.program_info.params}, in its order, but for each that its linear
+    order does not hold and whose slot one that it holds takes.
 
     Raises [Invalid_argument] if [prg] is not a linearized program. *)
 

@@ -820,18 +820,24 @@ let operations =
   in
   let op = Testable.make ~pp:Op.pp ~equal:Op.equal in
   let refused (name, renderer) =
-    if (renderer : Renderer.t).has_local then
-      [
-        (Op.Call, "a kernel in instructions calls the body member");
-        ( Binary,
-          name ^ "'s kernels hold no table: pass its bytes as an argument" );
-        (Native, name ^ " has no instruction for CALL of dtypes.void");
-      ]
-    else
-      [
-        (Op.Special, "cannot limit dim dims=(2), max_sizes=(1, 0, 0)");
-        (Wmma, "tensor core opts must have valid tc_select");
-      ]
+    let calls = (Op.Native, name ^ " has no instruction for CALL of dtypes.void")
+    and tables =
+      ( Op.Binary,
+        name ^ "'s kernels hold no table: pass its bytes as an argument" )
+    in
+    match (name, (renderer : Renderer.t).has_local) with
+    | "AMD", _ ->
+        [
+          (Op.Call, "AMD has no instruction for CALL of dtypes.void");
+          tables;
+          calls;
+        ]
+    | _, true -> [ tables; calls ]
+    | _, false ->
+        [
+          (Op.Special, "cannot limit dim dims=(2), max_sizes=(1, 0, 0)");
+          (Wmma, "tensor core opts must have valid tc_select");
+        ]
   in
   group "operations"
     [

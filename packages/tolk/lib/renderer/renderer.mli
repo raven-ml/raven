@@ -421,7 +421,8 @@ type t = private {
           runs as several. *)
   launch_args : int;
       (** The most arguments a launch passes: on CUDA, the 4 KiB of parameters a
-          kernel takes, 512 of 8 bytes. A launch of more runs as several. *)
+          kernel takes, 512 of 8 bytes. A launch of more runs as several. One of
+          programs passes an argument once for each that reads it. *)
   launch_locals : bool;
       (** Whether a member of a launch can declare workgroup memory. A member
           that fixes its threads or reduces may hold values there; where this is

@@ -3,4 +3,4 @@
 (library
  (name tolk_nvidia_test)
  (wrapped false)
- (libraries tolk tolk_test rig.elf))
+ (libraries tolk tolk_test rig.elf rig.nv.abi))

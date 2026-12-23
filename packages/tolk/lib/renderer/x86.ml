@@ -2461,7 +2461,7 @@ module Make () : S = struct
           Some (Memory { base = register base; index; disp = small disp }, srcs)
       | Imm _, u :: srcs -> Some (Immediate (integer u), srcs)
       (* A call comes first, as it writes registers. *)
-      | Target, _ :: code :: srcs when is Op.Binary code ->
+      | Target, _ :: code :: srcs when Lines.calls_program code ->
           Some (Label (label code), srcs)
       | Target, u :: srcs -> Some (Label (label u), srcs)
       | (R _ | V _), u :: srcs -> Some (Register (register u), srcs)

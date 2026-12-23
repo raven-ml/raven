@@ -348,12 +348,46 @@ let small_floats kind =
   in
   List.map of_type every
 
+(* A launch of programs: two of one kernel and two others, whose workgroups are
+   of other counts and threads. Its first two members read one buffer, and all
+   add their element's index, by which a member run at another's shows. *)
+let launched kind =
+  let indexed ~out ~from n scale =
+    let i = range ~axis:0 n in
+    let x = Ops.load (at (buffer 1 n Float32) i) [] in
+    let y = Ops.O.((x * Ops.float scale) + Ops.cast i Float32) in
+    let body =
+      sink "indexed"
+        [ Ops.end_ (Ops.store (at (buffer 0 n Float32) i) y) [ i ] ]
+    in
+    Ops.call body [ out; from ]
+  in
+  let held n = Ops.new_buffer "CPU" n Float32 in
+  let shared = held 4096 in
+  let launch =
+    Shape.launch
+      [
+        indexed ~out:(held 4096) ~from:shared 4096 2.;
+        indexed ~out:(held 4096) ~from:shared 4096 2.;
+        indexed ~out:(held 96) ~from:(held 96) 96 3.;
+        indexed ~out:(held 5) ~from:(held 5) 5 5.;
+      ]
+  in
+  let sizes =
+    List.mapi
+      (fun slot b -> (slot, Dtype.Float32, Shape.max_numel b))
+      (Ops.src_without_body launch)
+  in
+  Vendor.agrees kind
+    { name = "a launch of programs"; sink = Ops.body launch; sizes }
+
 let () =
   let on kind =
     group ("on " ^ kind)
       [
         Vendor.agrees kind (elementwise 1024);
         Vendor.agrees kind (first Uint32);
+        launched kind;
         copies kind;
         past_a_displacement kind;
         Vendor.agrees kind (scattered 64);

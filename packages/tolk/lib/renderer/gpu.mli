@@ -22,6 +22,17 @@ val index : Ops.t -> index
 
     Raises [Invalid_argument] if its name is none that {!Gpudims} gives. *)
 
+val indices : Ops.t -> (index * int) list
+(** [indices prg] is the indices that the {!Op.Program} [prg] may read, each
+    with its size, those of size 1 left out. A launch passes them in this order.
+
+    Raises [Invalid_argument] if a size is symbolic. *)
+
+val threads : Ops.t -> int
+(** [threads prg] is the threads of a block of the {!Op.Program} [prg].
+
+    Raises [Invalid_argument] if a size is symbolic. *)
+
 val places : Ops.t -> Ops.t -> int
 (** [places sink] is [place], such that the argument of the parameter [p] of the
     kernel [sink] starts at the byte [place p] of its arguments. *)
@@ -81,7 +92,8 @@ val frame : Isa.linear_ctx -> Ops.t list
 
 val bytes : Dtype.addr_space -> Ops.t list -> int
 (** [bytes space lines] is the bytes that the buffers in [space] among [lines]
-    take, each rounded up to a multiple of 16. *)
+    take, each rounded up to a multiple of 16, and the most that a program
+    called there takes. *)
 
 (** {1:lanes Lanes} *)
 

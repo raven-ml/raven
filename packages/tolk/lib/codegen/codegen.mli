@@ -274,9 +274,10 @@ val to_program :
 
     Where [ren] writes instructions ({!Renderer.selects}), a member's body is
     the code of its own program, kept as any program is, which the launch's code
-    holds once. The launch writes what a member reads into its frame before each
-    call, all in one block: of eight bytes for each parameter of the member of
-    most, however many members there are.
+    holds once. A host's launch writes what a member reads into its frame before
+    each call, all in one block: of eight bytes for each parameter of the member
+    of most, however many members there are. A GPU's finds it among its own
+    arguments ({!Launcher.program}).
 
     [ast] is a kernel's sink. [to_program ast ren] and
     [compile (linearize ast ren) ren] are equal programs: [to_program] is the

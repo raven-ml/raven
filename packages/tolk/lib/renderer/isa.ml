@@ -500,6 +500,7 @@ type t = {
   insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
   post_regalloc_matcher : lines;
   pace : pace option;
+  joins : Ops.t -> threads:int -> bool;
   asm : Ops.t -> Ops.t -> string;
 }
 
@@ -610,12 +611,21 @@ let is_sure r =
   let n = without_after (nth r 0) in
   is_literal n && Dtype.Value.(of_int 0 < vmin n)
 
-(* The ranges of [sink] whose trips may differ between threads, which then
-   part. *)
+(* The ranges of [sink] whose trips may differ between threads, which then part
+   and are to meet again. The threads that enter a call of a program end there:
+   none comes back to meet. *)
 let parting sink =
   let varying = Uniform.varying sink and parting = Tbl.create 8 in
-  let visit u = if is Op.Range u && varying u then Tbl.replace parting u () in
-  List.iter visit (toposort ~calls:Skip sink);
+  let nodes = toposort ~calls:Skip sink in
+  let part u = if is Op.Range u && varying u then Tbl.replace parting u () in
+  let ends u =
+    match src u with
+    | c :: ranges when is Op.End u && is Op.Call c && is Op.Program (body c) ->
+        List.iter (Tbl.remove parting) ranges
+    | _ -> ()
+  in
+  List.iter part nodes;
+  List.iter ends nodes;
   parting
 
 let select_ranges ~jump ~parting sink =

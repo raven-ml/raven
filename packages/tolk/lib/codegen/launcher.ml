@@ -31,6 +31,7 @@ type indexed = {
 type member = {
   body : t;
   slots : int; (* the slots the body takes *)
+  arguments : t list; (* a program's parameters, in the order it takes them *)
   variables : (int * t) list; (* each named variable's slot and the variable *)
   indices : index list;
   split : (split * Dtype.t) option; (* with its bounds' type *)
@@ -100,6 +101,7 @@ let member { low; params; specials; indices; slots; _ } body =
   {
     body;
     slots;
+    arguments = [];
     variables = variables k.split params;
     indices;
     split;
@@ -112,14 +114,83 @@ let member { low; params; specials; indices; slots; _ } body =
 let of_program ~nargs prg =
   let k = match arg (nth prg 0) with Kernel k -> k | _ -> assert false
   and params = kernel_params prg in
+  let first = max nargs (free_slot [ Op.Param ] params) in
+  (* A host's program has a loop's iterations where a GPU's has workgroups. *)
+  let indices = if Option.is_some k.split then [] else Gpu.indices prg in
+  let index_of i (index, size) =
+    let kind, axis =
+      match (index : Gpu.index) with Thread n -> ('l', n) | Block n -> ('g', n)
+    in
+    { kind; axis; size; slot = first + i; dtype = Dtype.Int32 }
+  in
   {
     body = prg;
-    slots = max nargs (free_slot [ Op.Param ] params);
+    slots = first + List.length indices;
+    arguments = params;
     variables = variables k.split params;
-    indices = [];
+    indices = List.mapi index_of indices;
     split = Option.map (fun s -> (s, Dtype.Int64)) k.split;
     estimates = Option.get k.estimates;
   }
+
+(* Runs of members
+
+   On a GPU a launch passes the arguments of each program after another's, laid
+   as the program alone lays them: [block]s, each starting at a multiple of the
+   largest argument's size. So the calls of one program are a [run] of equal
+   blocks and equal counts of workgroups, end to end: one call of the program
+   reaches each by its number. *)
+
+type run = { member : member; calls : t list }
+
+let largest_argument = 8
+
+let bytes_of params =
+  let past n (at, dt) = max n (at + Dtype.itemsize dt) in
+  List.fold_left past 0 (Renderer.Tiny_elf.layout params)
+
+let block_bytes params = Helpers.round_up (bytes_of params) largest_argument
+let argument_bytes prg = block_bytes (kernel_params prg)
+
+(* The arguments of [m]'s program as the launch's own, which its call [c] of the
+   launch passes, and the variables that a run binds. The last repeats up to the
+   next block's start. *)
+let block m c =
+  let args = Array.of_list (src_without_body c) in
+  let passed p =
+    let a = param_arg_of p in
+    let x =
+      match List.assoc_opt a.slot m.variables with
+      | Some variable -> variable
+      | None -> args.(a.slot)
+    in
+    let { slot; name; _ } = param_arg_of x in
+    replace p ~arg:(Param { a with slot; name })
+  in
+  let rec filled params =
+    if bytes_of params mod largest_argument = 0 then params
+    else filled (params @ [ List.hd (List.rev params) ])
+  in
+  filled (List.map passed m.arguments)
+
+(* The calls of each of [members], in the order of their first. *)
+let runs members =
+  let add runs (m, c) =
+    if List.mem_assq m runs then
+      List.map (fun (m', cs) -> (m', if m' == m then c :: cs else cs)) runs
+    else (m, [ c ]) :: runs
+  in
+  List.fold_left add [] members
+  |> List.rev_map (fun (member, calls) -> { member; calls = List.rev calls })
+
+(* What the launch [launch] of the programs [runs] takes. *)
+let taken launch runs =
+  let blocks { member; calls } = List.concat_map (block member) calls in
+  let called { member; calls } =
+    List.map (fun c -> replace c ~src:(member.body :: src_without_body c)) calls
+  in
+  let launch = replace launch ~src:(List.concat_map called runs) in
+  { (program_info_of_sink launch) with params = List.concat_map blocks runs }
 
 let sizes kind m =
   let size axis =
@@ -162,58 +233,90 @@ let sum_estimates members =
     mem = sum (fun m -> greatest m.estimates.mem);
   }
 
-(* [f i first m c] for each member [m], the [i]th, and its call [c], [first]
-   being the sum of the members' [count] before it. *)
-let end_to_end count f members =
-  let place (i, first) (m, c) = ((i + 1, first + count m), f i first m c) in
-  snd (List.fold_left_map place (0, 0) members)
+(* [f i first x] for each [x] of [xs], the [i]th, [first] being the sum of the
+   [count]s before it. *)
+let end_to_end count f xs =
+  let place (i, first) x = ((i + 1, first + count x), f i first x) in
+  snd (List.fold_left_map place (0, 0) xs)
 
-let total count = List.fold_left (fun n (m, _) -> n + count m) 0
+let total count = List.fold_left (fun n x -> n + count x) 0
 
-(* The call of the member [m] for the launch's call [c] where [cond] holds: in a
-   loop of one trip or none, of identity [id]. It passes [c]'s arguments, the
-   variables the launch binds and [passed] of the trip, each in its slot, the
-   last two in place of an argument that the member does not read, and then the
-   trip, which keeps the call in its loop. Each member is a call of its own,
-   since a call's storage argument is a parameter, which no selection picks: a
-   launch's source grows with its members. The body is out of line: inlined, a
-   compiler compiles it again at each call. *)
-let call_where cond id m c passed =
+(* The call [f trip] where [cond] holds: in a loop of one trip or none, of
+   identity [id]. *)
+let where_holds cond id f =
   let trip =
     range ~axis_type:Loop (Sym O.(where cond (int 1) (int 0))) [ id ]
   in
+  end_ (f trip) [ trip ]
+
+(* The call of the member [m] for the launch's call [c]. It passes [c]'s
+   arguments, the variables the launch binds and [passed], each in its slot, the
+   last two in place of an argument that the member does not read. A body also
+   takes the trip, which keeps the call in its loop. Each member is a call of
+   its own, since a call's storage argument is a parameter, which no selection
+   picks: a launch's source grows with its members. The body is out of line:
+   inlined, a compiler compiles it again at each call. *)
+let call_of m c passed trip =
   let args = Array.make m.slots (int 0) in
   List.iteri (Array.set args) (src_without_body c);
-  (* What a program is passed is written in the loop, which keeps its call
-     there. *)
-  let kept = if is Op.Program m.body then int 0 else trip in
-  List.iter (fun (slot, x) -> args.(slot) <- x) (m.variables @ passed kept);
-  let args = Array.to_list args @ [ cast kept Dtype.Int32 ] in
-  end_ (call ~precompile:true m.body args) [ trip ]
+  List.iter (fun (slot, x) -> args.(slot) <- x) (m.variables @ passed);
+  let kept = if is Op.Program m.body then [] else [ cast trip Dtype.Int32 ] in
+  call ~precompile:true m.body (Array.to_list args @ kept)
 
-(* The loop's bound reads only the workgroup index where a member holds a
+(* A program's call passes the byte where its arguments start, then its indices.
+   A body's is a run of its own.
+
+   The loop's bound reads only the workgroup index where a member holds a
    barrier: such a member shares its launch only with members of as many threads
    ({!Compile}), as many as the launch's. *)
-let in_workgroups k members =
-  let workgroups m = Helpers.prod (sizes 'g' m)
+let in_workgroups k runs =
+  let own_groups m = Helpers.prod (sizes 'g' m)
   and threads m = Helpers.prod (sizes 'l' m) in
-  let most = List.fold_left (fun n (m, _) -> max n (threads m)) 1 members in
-  let g = range ~axis_type:Global (Int (total workgroups members)) [ 0 ]
+  let count r = List.length r.calls in
+  let workgroups r = count r * own_groups r.member in
+  let most = List.fold_left (fun n r -> max n (threads r.member)) 1 runs in
+  let g = range ~axis_type:Global (Int (total workgroups runs)) [ 0 ]
   and l = range ~axis_type:Local (Int most) [ 1 ] in
-  let place i first m c =
-    let past = first + workgroups m in
+  let bytes r = block_bytes r.member.arguments in
+  let starts =
+    end_to_end (fun r -> count r * bytes r) (fun _ at _ -> at) runs
+    |> Array.of_list
+  in
+  let place i first r =
+    let m = r.member in
+    let past = first + workgroups r in
     let its_groups = O.((g >= int first) land (g < int past)) in
     let inside =
       if threads m < most then O.(its_groups land (l < int (threads m)))
       else its_groups
     in
-    let index trip i =
-      let linear = if i.kind = 'g' then O.(g - int first + trip) else l in
-      (i.slot, cast (decomposed linear (sizes i.kind m) i.axis) i.dtype)
+    let indices of_run =
+      let own = int (own_groups m) in
+      let group = if count r = 1 then of_run else O.(of_run % own) in
+      let index i =
+        let linear = if i.kind = 'g' then group else l in
+        cast (decomposed linear (sizes i.kind m) i.axis) i.dtype
+      in
+      List.map index m.indices
     in
-    call_where inside (i + 2) m c (fun trip -> List.map (index trip) m.indices)
+    where_holds inside (i + 2) (fun trip ->
+        match r.calls with
+        | [ c ] when not (is Op.Program m.body) ->
+            let given = indices O.(g - int first + trip) in
+            let slots = List.map (fun i -> i.slot) m.indices in
+            call_of m c (List.combine slots given) trip
+        | _ ->
+            let of_run = O.(g - int first) in
+            let number = O.(of_run // int (own_groups m)) in
+            let start =
+              if count r = 1 then int starts.(i)
+              else O.(int starts.(i) + (number * int (bytes r)))
+            in
+            (* Written in the loop, which keeps the call there. *)
+            let start = after (cast start Dtype.Int32) [ trip ] in
+            call ~precompile:true m.body (start :: indices of_run))
   in
-  let calls = end_to_end workgroups place members in
+  let calls = end_to_end workgroups place runs in
   Ops.sink ~kernel:k [ end_ (group calls) [ g; l ] ]
 
 let long n = int ~dtype:Dtype.Int64 n
@@ -243,7 +346,7 @@ let work_of_iteration m =
    in operations and another in bytes: past them it would run several blocks of
    the loop as one, and leave threads without work. *)
 let in_blocks (k : kernel_info) slot members =
-  let operations m = iterations m * work_of_iteration m in
+  let operations (m, _) = iterations m * work_of_iteration m in
   let total = total operations members in
   let stated = Option.fold ~none:total ~some:work k.estimates in
   let blocks = max 1 (min total stated / Blocks.block_work) in
@@ -258,8 +361,8 @@ let in_blocks (k : kernel_info) slot members =
     Blocks.bounds ~names slot Dtype.Int64 (`Int (Bigint.of_int blocks))
   in
   let from = O.(lo * long size) and till = O.(hi * long size) in
-  let place i first m c =
-    let past = long (first + operations m) and first = long first in
+  let place i first (m, c) =
+    let past = long (first + operations (m, c)) and first = long first in
     let each = work_of_iteration m in
     (* The iterations that start before the operation [x] of the launch: none,
        or fewer than none, for an [x] before the member. *)
@@ -270,12 +373,16 @@ let in_blocks (k : kernel_info) slot members =
     let a = before O.(where (from < first) first from)
     and z = before O.(where (till < past) till past) in
     let bounds trip =
-      let passed slot x dt = (slot, cast O.(x + cast trip Dtype.Int64) dt) in
+      (* A body's bounds are written in its loop. *)
+      let within x =
+        if is Op.Program m.body then x else O.(x + cast trip Dtype.Int64)
+      in
       match m.split with
-      | Some (s, dt) -> [ passed s.lo a dt; passed s.hi z dt ]
+      | Some (s, dt) ->
+          [ (s.lo, cast (within a) dt); (s.hi, cast (within z) dt) ]
       | None -> []
     in
-    call_where O.(a < z) (i + 1) m c bounds
+    where_holds O.(a < z) (i + 1) (fun trip -> call_of m c (bounds trip) trip)
   in
   let calls = end_to_end operations place members in
   let split = { iterations = Int blocks; lo = slot; hi = slot + 1 } in
@@ -287,7 +394,11 @@ let program (ren : Renderer.t) launch members =
     { k with optimized = true; estimates = Some (sum_estimates members) }
   in
   let calls = List.combine members (src launch) in
-  if ren.has_local then in_workgroups k calls
-  else
+  let alone (member, c) = { member; calls = [ c ] } in
+  if not ren.has_local then
     let args = List.concat_map src_without_body (src launch) in
-    in_blocks k (free_slot [ Op.Param ] args) calls
+    (in_blocks k (free_slot [ Op.Param ] args) calls, None)
+  else if Renderer.selects ren then
+    let runs = runs calls in
+    (in_workgroups k runs, Some (taken launch runs))
+  else (in_workgroups k (List.map alone calls), None)

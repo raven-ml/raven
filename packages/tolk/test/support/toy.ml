@@ -262,6 +262,7 @@ let isa m : Isa.t =
     insert_linearized = in_frame;
     post_regalloc_matcher = each after_allocation;
     pace = None;
+    joins = (fun _ ~threads:_ -> true);
     asm = (fun _ _ -> "");
   }
 

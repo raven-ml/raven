@@ -50,7 +50,10 @@ let element d param ~bytes ~n ~spare =
 
 (* Drawn lines *)
 
-(* The times of what computes on registers. *)
+(* The times of what computes on registers. A drawn line may run on a GPU, so
+   none takes an address: a drawn register holds no address that a kernel may
+   read or write, and a kernel that uses another is lost. Each row that takes
+   one, of constants too, is timed [Memory] and is not among these. *)
 let computing =
   [ Alu; Fma; Wide; Half; Half_alu; Half_f32; Product 8; Product 16 ]
   @ [ Double; Late ]

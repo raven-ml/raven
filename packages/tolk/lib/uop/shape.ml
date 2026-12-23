@@ -3834,14 +3834,10 @@ let kernel_params prg =
       let slot u = (param_arg_of u).slot in
       (* The linear holds each of the program's instructions: its parameters are
          told by their operation before the lookup. *)
-      let params =
-        List.filter
-          (fun u -> op u = Op.Param && List.memq u info.params)
-          (src linear)
-      in
-      let taken = List.map slot params in
-      let rest =
-        List.filter (fun p -> not (List.mem (slot p) taken)) info.params
-      in
-      List.stable_sort (fun a b -> Int.compare (slot a) (slot b)) (params @ rest)
+      let is_param u = op u = Op.Param && List.memq u info.params in
+      let listed = List.filter is_param (src linear) in
+      let taken = List.map slot listed in
+      List.filter
+        (fun p -> List.memq p listed || not (List.mem (slot p) taken))
+        info.params
   | _ -> invalid_arg "kernel_params takes a linearized program"

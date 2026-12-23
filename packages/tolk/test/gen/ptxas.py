@@ -208,6 +208,7 @@ def kernels():
                       (name, axis) for name in ("tid", "ctaid")
                       for axis in "xyz"))
     yield from accesses()
+    yield from places()
     yield from copies()
     yield from products()
     yield ("mov.u32 %r1, 0; setp.lt.u32 %p1, %r0, %r8; @!%p1 bra END;\n"
@@ -244,6 +245,15 @@ def accesses():
                     yield (f"{start}{guard}st.{memory}.{type} [{address}+16], "
                            f"{value}; ld.{memory}.u32 %r3, [{address}+32];"
                            "st.global.u32 [%rd0], %r3;")
+
+
+def places():
+    """Loads of the parameters from a place that the thread computes."""
+    place = ("mov.b64 %rd1, a; and.b32 %r1, %r0, 1; shl.b32 %r1, %r1, 3;"
+             "cvt.u64.u32 %rd2, %r1; add.u64 %rd1, %rd1, %rd2;")
+    for type, value in (("u32", "%r5"), ("u64", "%rd5")):
+        yield (f"{place} ld.param.{type} {value}, [%rd1+24];"
+               f"st.global.{type} [%rd0], {value};")
 
 
 def copies():

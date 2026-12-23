@@ -14,21 +14,6 @@ type ('operand, 'code) calls = {
   written : int list;
 }
 
-(* The code of the program [prg], as a table of its caller's, which a listing
-   places at a multiple of its size: that of a loader's place for code. *)
-let code_of prg =
-  match arg (nth prg 3) with
-  | Bytes obj ->
-      let o = Result.get_ok (Rig_elf.of_string obj) in
-      let is_code (s : Rig_elf.section) = s.offset = Some 0 in
-      let s = Option.get (Seq.find is_code (Iarray.to_seq o.sections)) in
-      let code =
-        Bytes.make (Helpers.round_up s.length Rig_elf.code_align) '\000'
-      in
-      Bytes.blit_string o.file s.at code 0 s.length;
-      v Op.Binary ~arg:(Bytes (Bytes.unsafe_to_string code))
-  | _ -> assert false
-
 (* The call [u] of a function at an address or of a program, if a kernel makes
    such a call. *)
 let called c ~general ~pointer u =
@@ -55,7 +40,8 @@ let called c ~general ~pointer u =
   match (arg (body u), src_without_body u) with
   | Native { code = Address; _ }, f :: args ->
       call c.call (in_place c.address f) args
-  | Program _, args -> call c.call_code (code_of (body u)) args
+  | Program _, [] -> Some u
+  | Program _, args -> call c.call_code (Lines.code_of u) args
   | _ -> None
 
 let own c ~general ~pointer u =

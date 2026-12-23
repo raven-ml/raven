@@ -173,6 +173,10 @@ let same_class c c' =
    once it is searched. *)
 let searched b = match arg b with Kernel k -> k.beam > 0 | _ -> false
 
+(* Whether a launch for [ren] holds its members' programs, and shares its
+   workgroups among them. *)
+let runs_programs (ren : Renderer.t) = Renderer.selects ren && ren.has_local
+
 (* The kernels whose threads and memory the split of the launch [e] for [ren]
    reads: where its members that hold threads and ask for no search call
    several. Members of one kernel have its threads, and their body's memory is
@@ -187,7 +191,9 @@ let read_kernels (ren : Renderer.t) e =
   in
   let kernels = List.sort_uniq Ops.compare (List.map member_kernel counted) in
   if
-    ren.has_local && ren.launch_locals && List.compare_length_with kernels 1 > 0
+    (not (runs_programs ren))
+    && ren.has_local && ren.launch_locals
+    && List.compare_length_with kernels 1 > 0
   then kernels
   else []
 
@@ -219,12 +225,80 @@ let split_read ~read (ren : Renderer.t) e =
   alone
   @ List.concat_map (fun (_, ms) -> fitted ~memory ren (List.rev ms)) classes
 
+(* A launch of programs
+
+   A GPU's instructions run a member as the program it is alone, so what a
+   launch must hold is read from the members' programs. *)
+
+(* The members of the launch [e] whose programs are made before it: a search
+   times a member on the samples of its launch, so that one runs alone. *)
+let compiled_members ren e =
+  if not (runs_programs ren) then []
+  else
+    Shape.launch_members e
+    |> List.filter_map (fun m ->
+        let b = body m in
+        if searched b then None else Some (b, ren))
+
+(* A launch of programs being filled: its members, last first, whether the
+   program of each runs in workgroups of some threads, the threads of its own
+   and the bytes of its arguments. *)
+type joined = {
+  joins : t list;
+  run : (threads:int -> bool) list;
+  threads : int;
+  bytes : int;
+}
+
+(* Each member joins the first launch that it fits. *)
+let join_programs (ren : Renderer.t) (isa : Isa.t) e =
+  let alone m =
+    let prg = Codegen.to_program (body m) ren in
+    {
+      joins = [ m ];
+      run = [ isa.joins prg ];
+      threads = Gpu.threads prg;
+      bytes = Launcher.argument_bytes prg;
+    }
+  in
+  let joined m f =
+    let threads = max f.threads m.threads and bytes = f.bytes + m.bytes in
+    if
+      List.compare_length_with f.joins ren.launch_members >= 0
+      || bytes > 8 * ren.launch_args
+    then None
+    else
+      let run = m.run @ f.run in
+      if List.for_all (fun runs -> runs ~threads) run then
+        Some { joins = m.joins @ f.joins; run; threads; bytes }
+      else None
+  in
+  let rec add m = function
+    | [] -> [ m ]
+    | f :: rest -> (
+        match joined m f with Some f -> f :: rest | None -> f :: add m rest)
+  in
+  let searched, members =
+    List.partition (fun m -> searched (body m)) (Shape.launch_members e)
+  in
+  let launch f =
+    match f.joins with [ m ] -> m | ms -> Shape.launch (List.rev ms)
+  in
+  let launches = List.fold_left (fun fs m -> add (alone m) fs) [] members in
+  searched @ List.map launch launches
+
+let split_with ~read (ren : Renderer.t) e =
+  match ren.isa with
+  | Some isa when runs_programs ren -> join_programs ren isa e
+  | _ -> split_read ~read ren e
+
 let split_launch ?lowered ren e =
+  Codegen.to_programs ?lowered (compiled_members ren e);
   let kernels = read_kernels ren e in
   let read =
     Codegen.workgroups ?lowered (List.map (fun b -> (b, ren)) kernels)
   in
-  split_read ~read:(List.combine kernels read) ren e
+  split_with ~read:(List.combine kernels read) ren e
 
 (* [linear] with each launch as launches its target can run, in loops too. The
    kernels whose threads the splits read are read first, on several domains
@@ -235,6 +309,8 @@ let split_launches ?lowered targets linear =
     List.filter (fun c -> Shape.is_launch (body c)) (calls linear)
     |> to_compile targets
   in
+  Codegen.to_programs ?lowered
+    (List.concat_map (fun (c, (_, ren)) -> compiled_members ren c) launches);
   let same (b, ren) (b', ren') = b == b' && ren == ren' in
   let add reads read =
     if List.exists (same read) reads then reads else read :: reads
@@ -248,7 +324,7 @@ let split_launches ?lowered targets linear =
   let workgroups = List.combine reads (Codegen.workgroups ?lowered reads) in
   let split e (_, ren) =
     let of_target ((b, ren'), w) = if ren' == ren then Some (b, w) else None in
-    split_read ~read:(List.filter_map of_target workgroups) ren e
+    split_with ~read:(List.filter_map of_target workgroups) ren e
   in
   let rec entries linear =
     replace linear ~src:(List.concat_map entry (src linear))

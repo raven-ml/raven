@@ -18,6 +18,12 @@ let of_width width family =
       let (row : _ Listing.row) = snd (List.hd family) in
       invalid_argf "no row %s is of the width asked for" row.mnemonic
 
+let calls_program u = is Op.Call u && is Op.Program (body u)
+
+let code_of u =
+  let prg = body u in
+  replace u ~src:[ replace prg ~src:(List.take 2 (src prg)) ]
+
 type ('operand, 'code) table = (string, ('operand, 'code) Listing.row) Hashtbl.t
 
 let by_name rows =
@@ -273,7 +279,7 @@ let set_aside jumps lines =
   | kept, aside, [] -> List.rev (aside @ kept)
   | _ -> invalid_arg "a branch ends that has not begun"
 
-let listing ?aside ~row_of ~arguments lines =
+let rec listed_from first ?aside ~entered ~row_of ~arguments lines =
   let lines =
     Option.fold aside ~none:lines ~some:(fun j -> set_aside j lines)
   in
@@ -282,7 +288,7 @@ let listing ?aside ~row_of ~arguments lines =
     match Tbl.find_opt labels u with
     | Some l -> l
     | None ->
-        let l = Tbl.length labels in
+        let l = first + Tbl.length labels in
         Tbl.replace labels u l;
         l
   in
@@ -311,7 +317,23 @@ let listing ?aside ~row_of ~arguments lines =
   in
   let wider (a, _) (b, _) = Int.compare b a in
   let tables = List.stable_sort wider (List.filter_map table lines) in
-  List.filter_map line lines @ List.concat_map snd tables
+  let code = List.filter_map line lines @ List.concat_map snd tables in
+  let places =
+    List.map (fun u -> (u, label u)) (List.filter calls_program lines)
+  in
+  let add (first, code) (u, l) =
+    let first, lines =
+      listed_from first ?aside ~entered ~row_of ~arguments
+        (src (nth (body u) 1))
+    in
+    (first, code @ entered u (Listing.Mark l :: lines))
+  in
+  List.fold_left add (first + Tbl.length labels, code) places
+
+let aligned _ lines = Listing.Align Rig_elf.code_align :: lines
+
+let listing ?aside ?(entered = aligned) ~row_of ~arguments lines =
+  snd (listed_from 0 ?aside ~entered ~row_of ~arguments lines)
 
 (* Instruction sets *)
 
@@ -344,7 +366,7 @@ let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files ~spill
-    ~fill ~framed ?pace ~asm set =
+    ~fill ~framed ?pace ?(joins = fun _ ~threads:_ -> true) ~asm set =
   let selection sink =
     let s = selection sink in
     { Isa.isel_matcher = isel_matcher s; jump = s.jump }
@@ -370,5 +392,6 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     insert_linearized = framed;
     post_regalloc_matcher = each (fun _ -> after);
     pace;
+    joins;
     asm = (fun prg lines -> asm prg (Ops.src lines));
   }

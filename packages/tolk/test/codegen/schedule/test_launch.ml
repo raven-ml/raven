@@ -1352,8 +1352,9 @@ let limits =
    local axes of sizes [shape]: thread [l] of workgroup [g], [l] numbered the
    first axis fastest, stages [scale] times its element of [inp] in [words]
    floats of workgroup memory and, past a barrier, stores its neighbour's, so
-   that [out[g t + l] = scale inp[g t + (l + 1) mod t]] for [t] threads. Other
-   shapes, memory or scales make other kernels. *)
+   that [out[g t + l] = scale inp[g t + (l + 1) mod t]] for [t] threads. With no
+   words a thread reads its neighbour's element itself, and waits for none.
+   Other shapes, memory or scales make other kernels. *)
 
 let staged_groups = 4
 let threads shape = List.fold_left ( * ) 1 shape
@@ -1365,7 +1366,6 @@ let staged ?beam (shape, words, scale) =
     Shape.param ~shape:[ Int (staged_groups * t) ] slot Float32
   in
   let out = buffer 0 and inp = buffer 1 in
-  let local = Shape.placeholder ~slot:10 ~addrspace:Local [ words ] Float32 in
   let g = Ops.range ~axis_type:Global (Int staged_groups) [ 0 ] in
   let ls =
     List.mapi (fun i s -> Ops.range ~axis_type:Local (Int s) [ i + 1 ]) shape
@@ -1380,8 +1380,16 @@ let staged ?beam (shape, words, scale) =
   let st b i v = Ops.store (Ops.index b [ i ]) v in
   let row j = Ops.O.((g * int t) + j) in
   let by = Ops.float (Float.of_int scale) in
-  let staged = st local l Ops.O.(ld inp (row l) * by) in
-  let back = ld (Ops.after local [ staged ]) Ops.O.((l + int 1) % int t) in
+  let scaled l = Ops.O.(ld inp (row l) * by) in
+  let next = Ops.O.((l + int 1) % int t) in
+  let back =
+    if words = 0 then scaled next
+    else
+      let local =
+        Shape.placeholder ~slot:10 ~addrspace:Local [ words ] Float32
+      in
+      ld (Ops.after local [ st local l (scaled l) ]) next
+  in
   let name =
     Printf.sprintf "staged_%s_%d_%d"
       (String.concat "x" (List.map string_of_int shape))
@@ -1420,6 +1428,16 @@ let cuda = renderer_of "CUDA" "CUDA" "sm_89"
 let amd = renderer_of "AMD" "HIP" "gfx1201"
 let metal = renderer_of "METAL" "METAL" "Apple7"
 
+(* A GPU in its own instructions, whose launch runs its members' programs. *)
+let nvidia =
+  Nvidia.renderer
+    {
+      Helpers.Target.empty with
+      device = "CUDA";
+      renderer = "NVIDIA";
+      arch = "sm_89";
+    }
+
 (* A host in C, whose programs hold any number of kernels. *)
 let host = renderer_of "CPU" "CLANG" "x86_64,x86-64-v3"
 
@@ -1438,6 +1456,132 @@ let split_threads ?beam ren ks =
       List.sort Int.compare
         (List.map count (if is_launch l then Shape.launch_members l else [ l ])))
     (Compile.split_launch ren e)
+
+(* The memory a launch's threads reach
+
+   A launch that reaches past its members' buffers may stop the GPU, so the
+   machine code of each is run here first ({!Reached}). *)
+
+(* What the threads that reach memory do in a launch of the program [prg], each
+   thread as text, in order. The storage in the slot [s] is that of the call's
+   argument [args.(s)], which [storage] numbers: it starts at a place of its
+   own, far from the others. [vars] binds the named variables. *)
+let reaches ~vars ~storage args prg =
+  let apart = 1 lsl 33 in
+  let is_storage a = Ops.addrspace a <> Some Dtype.Alu in
+  let number a =
+    match List.find_index (Ops.equal a) storage with
+    | Some n -> n
+    | None -> failf "the storage of no member"
+  in
+  let argument p =
+    let { Ops.slot; name; _ } = Ops.param_arg_of p in
+    match name with
+    | Some name -> List.assoc name vars
+    | None when Ops.addrspace p <> Some Dtype.Alu ->
+        apart * (1 + number args.(slot))
+    | None -> (
+        match Interpreter.eval args.(slot) with
+        | `Int x -> Bigint.to_int x
+        | _ -> failf "a scalar argument that is no integer")
+  in
+  let place { Reached.space; at; bytes; _ } =
+    let n = (at / apart) - 1 and within = at mod apart in
+    let size b = Shape.max_numel b * Dtype.itemsize (Ops.dtype b) in
+    match (space, List.nth_opt storage (max n 0)) with
+    | Shared, _ -> Printf.sprintf "shared+%d" at
+    | Global, Some b when n >= 0 && is_storage b && within + bytes <= size b ->
+        Printf.sprintf "%d+%d" n within
+    | Global, _ -> Printf.sprintf "outside, at %#x" at
+  in
+  let text (a : Reached.access) =
+    let verb = if a.writes then "writes" else "reads" in
+    Printf.sprintf "%s %d at %s" verb a.bytes (place a)
+  in
+  Reached.threads ~argument prg
+  |> List.filter (( <> ) [])
+  |> List.map (fun reached -> String.concat ", " (List.map text reached))
+
+(* The first few of the sorted [xs] that the sorted [ys] have not. *)
+let rec unlike ?(most = 4) xs ys =
+  match (xs, ys) with
+  | [], _ -> []
+  | _ when most = 0 -> []
+  | x :: xs, [] -> x :: unlike ~most:(most - 1) xs []
+  | x :: xs', y :: ys' ->
+      let c = String.compare x y in
+      if c = 0 then unlike ~most xs' ys'
+      else if c > 0 then unlike ~most xs ys'
+      else x :: unlike ~most:(most - 1) xs' ys
+
+(* In NVIDIA's instructions, each thread of the launches that the launch [e]
+   splits into reaches what a thread of its member's program apart does, inside
+   that member's buffers. It is what they reach. *)
+let reaches_as_apart ~vars e =
+  let storage = Ops.src_without_body e in
+  let reaches c =
+    let args = Array.of_list (Ops.src_without_body c) in
+    reaches ~vars ~storage args (Codegen.to_program (Ops.body c) nvidia)
+  in
+  let is_outside s = String.includes ~affix:"outside" s in
+  let check l =
+    let members = if is_launch l then Shape.launch_members l else [ l ] in
+    let sorted = List.sort String.compare in
+    let apart = sorted (List.concat_map reaches members) in
+    let joined = sorted (reaches l) in
+    equal (list string) ~msg:"threads apart that reach outside" []
+      (unlike (List.filter is_outside apart) []);
+    equal (list string) ~msg:"threads that are no member's" []
+      (unlike joined apart);
+    equal (list string) ~msg:"members' threads that did not run" []
+      (unlike apart joined);
+    joined
+  in
+  List.concat_map check (Compile.split_launch nvidia e)
+
+let cover_shared reached =
+  let is_shared = String.includes ~affix:"shared" in
+  cover "shared memory" (List.exists is_shared reached)
+
+let program_reaches_as_apart p =
+  if not (List.mem p.dtype (Renderer.supported_dtypes nvidia)) then reject ();
+  cover_pieces p;
+  let linear, vars = schedule (sink "CPU" p) in
+  cover_shared (List.concat_map (reaches_as_apart ~vars) (launches linear))
+
+let staged_reaches_as_apart ks =
+  cover_shared (reaches_as_apart ~vars:[] (fst (staged_launch "CPU" ks)))
+
+(* In NVIDIA's instructions, the slots of the arguments that a launch of two
+   kernels takes, each its own output, its input and a constant of 32 bits: each
+   program's in the order it takes them alone, from a multiple of 8 bytes, to
+   which its last repeats. The launch's storage comes before its scalars. *)
+let passes_constants () =
+  let kernel k =
+    let buffer slot = Shape.param ~shape:[ Int 64 ] slot Float32 in
+    let i = Ops.range ~axis_type:Weak (Int 64) [ 0 ] in
+    let c =
+      Shape.param
+        ~vmin_vmax:(`Int Bigint.zero, `Int (Bigint.of_int 9))
+        ~addrspace:Alu 2 Int32
+    in
+    let x = Ops.load (Ops.index (buffer 1) [ i ]) [] in
+    let y = Ops.O.((x * Ops.float k) + Ops.cast c Float32) in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"plus" ())
+      [ Ops.end_ (Ops.store (Ops.index (buffer 0) [ i ]) y) [ i ] ]
+  in
+  let call k c =
+    let held () = Ops.new_buffer "CPU" 64 Float32 in
+    Ops.call (kernel k)
+      [ held (); held (); Ops.cconst Int32 (`Int (Bigint.of_int c)) ]
+  in
+  let e = Shape.launch [ call 2. 3; call 5. 4 ] in
+  let prg = Codegen.to_program (Ops.body e) nvidia in
+  let slot p = (Ops.param_arg_of p).slot in
+  equal (list int) [ 0; 1; 4; 4; 2; 3; 5; 5 ]
+    (List.map slot (Shape.kernel_params prg));
+  ignore (reaches_as_apart ~vars:[] e : string list)
 
 let shapes =
   [ [ 16 ]; [ 32 ]; [ 64 ]; [ 128 ]; [ 32; 4 ]; [ 4; 32 ]; [ 16; 8 ] ]
@@ -1537,18 +1681,15 @@ let lowered_once ren () =
    kernels made for this test alone compiles ({!Compile.compile_linear})
    lowering each kernel once, and each launch it splits into. *)
 let programs_lowered_once kind () =
-  let d = device kind in
-  let ren = Run.renderer d in
   let check ks =
     Setting.context
       [ B (Setting.cachelevel, 0) ]
       (fun () ->
         let e, _ = staged_launch kind ks in
-        let launches = List.filter is_launch (Compile.split_launch ren e) in
         let before = Codegen.lowerings () in
-        ignore (compiled kind (linear [ e ]));
+        let launches = compiled_launches kind (linear [ e ]) in
         equal int ~msg:"kernels lowered"
-          (List.length ks + List.length launches)
+          (List.length ks + launches)
           (Codegen.lowerings () - before))
   in
   check [ ([ 128 ], 128, 11); ([ 32; 4 ], 128, 13) ];
@@ -1562,11 +1703,10 @@ let refused ren () =
   raises_match (Exn.invalid_arg ~sub:"barrier") (fun () ->
       Codegen.linearize (Ops.nth e 0) ren)
 
-(* The launches the launch of [ks] on [name]'s GPU splits into write what
-   [staged_values] states, each input holding [j] at element [j]. *)
-let staged_writes name ks () =
+(* The launches the launch [e] on [name]'s GPU splits into write [values], those
+   of each output of [bufs], each input holding [j] at element [j]. *)
+let launch_writes name e bufs values =
   let d = device name in
-  let e, bufs = staged_launch name ks in
   let bound =
     List.concat_map
       (fun (out, inp) ->
@@ -1586,12 +1726,86 @@ let staged_writes name ks () =
   in
   Engine.run (Engine.link ~devices:(fun _ -> d) ~bound compiled) [||];
   List.iter2
-    (fun k (out, _) ->
-      equal (list float_exact) (staged_values k)
+    (fun values (out, _) ->
+      equal (list float_exact) values
         (List.map
            (function `Float x -> x | _ -> nan)
            (Array.to_list (Run.values Float32 (List.assq out bound)))))
-    ks bufs
+    values bufs
+
+let staged_writes name ks () =
+  let e, bufs = staged_launch name ks in
+  launch_writes name e bufs (List.map staged_values ks)
+
+(* Threads that part in their member
+
+   A kernel of [staged_groups] workgroups of [parted_threads] threads, fewer
+   than run in step: the thread [l] of the workgroup [g] stores [by] times the
+   sum of the first [l + 1] elements of its workgroup's row of [inp], in a loop
+   of as many trips. *)
+
+let parted_threads = 8
+
+let parted by =
+  let int = Ops.int and t = parted_threads in
+  let buffer slot =
+    Shape.param ~shape:[ Int (staged_groups * t) ] slot Float32
+  in
+  let out = buffer 0 and inp = buffer 1 in
+  let ld b i = Ops.load (Ops.index b [ i ]) [] in
+  let st b i v = Ops.store (Ops.index b [ i ]) v in
+  let g = Ops.range ~axis_type:Global (Int staged_groups) [ 0 ]
+  and l = Ops.range ~axis_type:Local (Int t) [ 1 ] in
+  let j = Ops.range ~axis_type:Loop (Sym Ops.O.(l + int 1)) [ 2 ] in
+  let row i = Ops.O.((g * int t) + i) in
+  let sum = Shape.placeholder ~slot:10 ~addrspace:Reg [ 1 ] Float32 in
+  let zero = st (Ops.after sum [ g; l ]) (int 0) (Ops.float 0.) in
+  let at = Ops.after sum [ zero; j ] in
+  let added = st at (int 0) Ops.O.(ld at (int 0) + ld inp (row j)) in
+  let last = ld (Ops.after sum [ Ops.end_ added [ j ] ]) (int 0) in
+  let stored = st out (row l) Ops.O.(last * Ops.float by) in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"parted" ())
+    [ Ops.end_ stored [ g; l ] ]
+
+let parted_values by =
+  let t = parted_threads in
+  List.init (staged_groups * t) (fun i ->
+      let g = i / t and l = i mod t in
+      by *. Float.of_int (((l + 1) * g * t) + (l * (l + 1) / 2)))
+
+(* One launch of two calls of such a kernel, one of another, and one of a kernel
+   of 128 threads that never wait: the launch, its calls' buffers and what each
+   writes. *)
+let parted_launch name =
+  let wide = ([ 128 ], 0, 3) in
+  let call kernel n =
+    let out = Ops.new_buffer name n Float32
+    and inp = Ops.new_buffer name n Float32 in
+    (Ops.call kernel [ out; inp ], (out, inp))
+  in
+  let small by =
+    (call (parted by) (staged_groups * parted_threads), parted_values by)
+  in
+  let calls =
+    [
+      small 2.;
+      (call (staged wide) (staged_groups * 128), staged_values wide);
+      small 2.;
+      small 5.;
+    ]
+  in
+  let e = Shape.launch (List.map (fun ((c, _), _) -> c) calls) in
+  (e, List.map (fun ((_, bufs), _) -> bufs) calls, List.map snd calls)
+
+let parted_reaches_as_apart () =
+  let e, _, _ = parted_launch "CPU" in
+  equal int ~msg:"launches" 1 (List.length (Compile.split_launch nvidia e));
+  ignore (reaches_as_apart ~vars:[] e : string list)
+
+let parted_writes name () =
+  let e, bufs, values = parted_launch name in
+  launch_writes name e bufs values
 
 (* [out[i] = by (inp[0] + ... + inp[i])] over four elements, each element's sum
    a loop in order of [i + 1] trips. *)
@@ -1696,6 +1910,10 @@ let on_a_gpu kind =
               ([ 16; 8 ], 128, 5);
               ([ 128 ], 128, 7);
             ]);
+       test
+         "members of fewer threads, which part in a loop of theirs, write what \
+          they write apart"
+         (parted_writes kind);
        test
          "members whose workgroup memory is the target's run as one launch, \
           writing what each writes" (fun () ->
@@ -1897,6 +2115,60 @@ let () =
                "for AMD, members that fix their threads run as one launch for \
                 each count of threads, each lowered"
                gen_staged (one_launch_per_count amd);
+             prop
+               "in NVIDIA's instructions, members whose threads meet run as \
+                one launch for each count of threads, each lowered"
+               gen_staged
+               (one_launch_per_count nvidia);
+             test
+               "in NVIDIA's instructions, members whose threads do not meet \
+                run as one launch, and join one whose threads are the most"
+               (fun () ->
+                 let alone = [ ([ 32 ], 0, 2); ([ 16; 8 ], 0, 3) ] in
+                 equal
+                   (list (list int))
+                   [ [ 32; 128 ] ]
+                   (split_threads nvidia alone);
+                 equal
+                   (list (list int))
+                   [ [ 32; 128; 128 ] ]
+                   (split_threads nvidia (alone @ [ ([ 128 ], 128, 5) ]));
+                 equal
+                   (list (list int))
+                   [ [ 32; 128 ]; [ 64 ] ]
+                   (split_threads nvidia (alone @ [ ([ 64 ], 64, 5) ])));
+             test
+               "in NVIDIA's instructions, a launch takes the workgroup memory \
+                of the member that takes the most" (fun () ->
+                 let half = half_words nvidia in
+                 equal
+                   (list (list int))
+                   [ [ 128; 128 ] ]
+                   (split_threads nvidia (pair_of_words (half - 3) (half + 2))));
+             test
+               "in NVIDIA's instructions, a member that asks for a search runs \
+                alone" (fun () ->
+                 equal
+                   (list (list int))
+                   [ [ 128 ]; [ 128 ] ]
+                   (split_threads ~beam:2 nvidia
+                      [ ([ 128 ], 128, 2); ([ 128 ], 128, 2) ]));
+             test
+               "in NVIDIA's instructions, a launch passes each program its \
+                arguments, a constant too"
+               passes_constants;
+             prop ~count:30 ~examples:apart_examples
+               "in NVIDIA's instructions, a launch's threads reach the memory \
+                that its members' do apart"
+               gen_program program_reaches_as_apart;
+             prop ~count:10
+               "in NVIDIA's instructions, threads of members that fix them \
+                reach the memory that they do apart"
+               gen_staged staged_reaches_as_apart;
+             test
+               "in NVIDIA's instructions, threads that part in their member \
+                wait for none of the launch's"
+               parted_reaches_as_apart;
              test "for Metal, members that fix their threads run alone"
                (fun () ->
                  equal

@@ -370,6 +370,11 @@ type t = {
       (** How a processor runs a list, or [None] where the set doesn't state it,
           and its lines are listed only to hold few values
           ({!Linearizer.by_need}). *)
+  joins : Ops.t -> threads:int -> bool;
+      (** [joins prg ~threads] is whether a launch of [threads] threads a
+          workgroup can run the {!Op.Program} [prg] in some of its workgroups:
+          its registers leave room for what the launch gives it, and its threads
+          wait for each other only if they are as many. *)
   asm : Ops.t -> Ops.t -> string;
       (** [asm prg lin] is the machine code of the {!Op.Program} [prg], whose
           instructions are the {!Op.Linear} [lin]. *)

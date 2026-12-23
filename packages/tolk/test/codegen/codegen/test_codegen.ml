@@ -1825,6 +1825,7 @@ let stores_only see =
     insert_linearized = (fun _ lines -> lines);
     post_regalloc_matcher = nothing;
     pace = None;
+    joins = (fun _ ~threads:_ -> true);
     asm;
   }
 

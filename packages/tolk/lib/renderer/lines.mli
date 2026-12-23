@@ -35,6 +35,14 @@ val of_width :
 
     Raises [Invalid_argument], naming the instruction, if there is none. *)
 
+val calls_program : Ops.t -> bool
+(** [calls_program u] is [true] iff [u] is a call of an {!Op.Program}. *)
+
+val code_of : Ops.t -> Ops.t
+(** [code_of u] stands, in a list, for the code of the program that [u] calls: a
+    call of it without arguments. An instruction that reads it as a place goes
+    to the code, which {!val-listing} puts after the list's own, once. *)
+
 type ('operand, 'code) table
 (** The type for rows by their names. *)
 
@@ -217,6 +225,10 @@ type jumps = {
 
 val listing :
   ?aside:jumps ->
+  ?entered:
+    (Ops.t ->
+    ('operand, 'code, 'arg) Listing.line list ->
+    ('operand, 'code, 'arg) Listing.line list) ->
   row_of:(Ops.t -> ('operand, 'code) Listing.row option) ->
   arguments:
     (label:(Ops.t -> int) ->
@@ -225,11 +237,14 @@ val listing :
     'arg list) ->
   Ops.t list ->
   ('operand, 'code, 'arg) Listing.line list
-(** [listing ~aside ~row_of ~arguments lines] is the listing of the allocated
-    [lines], with their tables after them. With [aside], the lines of each
-    branch that {{!Isa.gives_value}gives a value} stand after the other lines,
-    which end the kernel, and jump back: such a branch is an exception to what
-    the kernel has computed already, so a thread that skips it reads on.
+(** [listing ~aside ~entered ~row_of ~arguments lines] is the listing of the
+    allocated [lines], with their tables after them, then the code of each
+    program that they {{!code_of}hold}, listed alike. [entered place code] is
+    that code, which [code] starts with its label, as it stands in this list: by
+    default at a multiple of {!Rig_elf.code_align}. With [aside], the lines of
+    each branch that {{!Isa.gives_value}gives a value} stand after the other
+    lines, which end the kernel, and jump back: such a branch is an exception to
+    what the kernel has computed already, so a thread that skips it reads on.
     [arguments ~label row nodes] is the arguments of [row], given the nodes that
     stand for its operands and what it waits for, first its
     {!Listing.row.results}. [label] numbers what a label or a table marks. *)
@@ -253,11 +268,13 @@ val isa :
   fill:(int -> Ops.t -> Ops.t) ->
   framed:(Isa.linear_ctx -> Ops.t list -> Ops.t list) ->
   ?pace:Isa.pace ->
+  ?joins:(Ops.t -> threads:int -> bool) ->
   asm:(Ops.t -> Ops.t list -> string) ->
   ('operand, 'code) set ->
   Isa.t
 (** [isa ~reads_lanes ~selection ~allocated ~from_memory ~guards ~meeting ~files
-     ~spill ~fill ~framed ~pace ~asm set] is the instruction set of a machine:
+     ~spill ~fill ~framed ~pace ~joins ~asm set] is the instruction set of a
+    machine:
     - the instructions of a kernel [sink] are those of
       [{!isel_matcher} (selection sink)], and its jumps [selection sink]'s;
     - [set]'s rules make the list ready and allocated ({!before_allocation},
@@ -266,6 +283,7 @@ val isa :
     - [reads_lanes], [from_memory] (defaults to none), [guards] (defaults to
       [false]), [meeting], [files], [spill], [fill] and [framed] are {!Isa.t}'s
       [reads_lanes], [from_memory], [guards], [meeting], [files], [spill],
-      [fill] and [insert_linearized], and [pace] its own, [None] if absent;
+      [fill] and [insert_linearized], [pace] is its own, [None] if absent, and
+      [joins] is its [joins] (defaults to always);
     - the object of the program [prg] is [asm prg lines], with [lines] its
       allocated lines. *)

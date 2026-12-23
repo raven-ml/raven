@@ -540,6 +540,19 @@ let memories =
     [ ("g", "r64", memory_at); ("s", "r", shared_at); ("l", "r", frame_at) ]
     of_memory
 
+(* A constant from a place that a register and an immediate add up to. *)
+let constants_read =
+  let load (width, reg, value) =
+    let name = Printf.sprintf "ldc.%s %s, r, c[]" width reg in
+    moves name
+      [
+        ins "mov r, imm" [ spare; i 8 ];
+        ins name [ d; spare; i (integer.place - 8) ];
+      ]
+      (fun _ _ _ -> value integer.value)
+  in
+  List.map load [ ("b32", "r", low); ("b64", "r64", Fun.id) ]
+
 (* The kernel of the cases: results to its first buffer, a row of threads each,
    from the inputs in its second, with its third to write in. *)
 
@@ -582,7 +595,7 @@ let cases_kernel cases =
   }
 
 let rows_agree device =
-  let cases = each computing cases_of_row @ memories in
+  let cases = each computing cases_of_row @ memories @ constants_read in
   let d = lazy (device ()) in
   let kernel = lazy (load (Lazy.force d) (cases_kernel cases)) in
   let params =

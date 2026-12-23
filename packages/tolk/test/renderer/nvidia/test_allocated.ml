@@ -106,6 +106,7 @@ let isa general =
       insert_linearized = enter;
       post_regalloc_matcher = rules (fun _ u -> after_allocation u);
       pace = None;
+      joins = (fun _ ~threads:_ -> true);
       asm = (fun _ _ -> "");
     } )
 

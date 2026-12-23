@@ -98,7 +98,8 @@
    reduce. On the host it also runs a product of a [128; 8192] matrix before
    1600 pieces of 64 elements, whose rows fall to one thread where a launch
    counts iterations alike. [launch/instructions] runs these on the host as
-   tolk's own machine code. [launch/cuda/compile-256] runs NVRTC, past its
+   tolk's own machine code, and [launch/cuda/instructions] the first two on the
+   GPU in NVIDIA's instructions. [launch/cuda/compile-256] runs NVRTC, past its
    cache, on the source of the program that 256 alike such pieces run as, alike
    launches of CUDA's most members. [launch/lower-256] lowers, for the host, the
    launch of 256 alike pieces up to its C, and [launch/instructions/lower-800]
@@ -874,14 +875,13 @@ let uneven d ~n =
   let stores = Ops.store (run out 0 128) product :: List.init n piece in
   Ops.sink [ Ops.after out stores ]
 
-(* A run of [big]'s schedule on [d], linked over buffers of the values [element]
-   gives, which returns once its writes are done. *)
-let scheduled ?(element = element) d big =
+(* A run of [big]'s schedule on [d], compiled for its [target] and linked over
+   buffers of the values [element] gives, which returns once its writes are
+   done. *)
+let scheduled ?(element = element) ?(target = Tolk_engine.target) d big =
   let devices _ = d in
   let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host big in
-  let compiled =
-    Compile.compile_linear ~targets:(fun _ -> Tolk_engine.target d) linear
-  in
+  let compiled = Compile.compile_linear ~targets:(fun _ -> target d) linear in
   let storage =
     List.filter_map
       (fun u ->
@@ -901,11 +901,12 @@ let scheduled ?(element = element) d big =
 let launch_cases =
   [ ("alike-64", (64, 64, 1)); ("products-16", (16, 64, 1024)) ]
 
-let launch_rows d =
+let launch_rows ?target d =
   List.map
     (fun (row, (n, width, k)) ->
       Thumper.bench_with_setup
-        ~setup:(fun () -> scheduled (d ()) (assembly "LAUNCH" ~n ~width ~k))
+        ~setup:(fun () ->
+          scheduled ?target (d ()) (assembly "LAUNCH" ~n ~width ~k))
         row
         (fun run -> run ()))
     launch_cases
@@ -1004,7 +1005,12 @@ let launch device =
         (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
       Thumper.group "instructions" (launch_instructions ());
       gpu_group device "cuda" (fun open_device ->
-          launch_rows open_device @ [ cold_launches open_device ]);
+          let target d = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
+          launch_rows open_device
+          @ [
+              cold_launches open_device;
+              Thumper.group "instructions" (launch_rows ~target open_device);
+            ]);
       Thumper.bench_with_setup
         ~setup:(fun () -> launch_kernel 256)
         "lower-256"

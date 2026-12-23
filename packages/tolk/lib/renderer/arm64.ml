@@ -1813,7 +1813,7 @@ module Make () : S = struct
       | Lane _, v :: k :: srcs -> Some (Element (register v, small k), srcs)
       | Imm _, u :: srcs -> Some (Immediate (integer u), srcs)
       (* A call comes first, as it writes registers. *)
-      | Target _, _ :: code :: srcs when is Op.Binary code ->
+      | Target _, _ :: code :: srcs when Lines.calls_program code ->
           Some (Label (label code), srcs)
       | Target _, u :: srcs -> Some (Label (label u), srcs)
       | (R _ | Sp _ | V _), u :: srcs -> Some (Register (register u), srcs)

@@ -22,6 +22,7 @@
   tolk
   tolk.engine
   tolk_test
+  tolk_nvidia_test
   tolk_run
   tolk_gpus
   rig))

@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, kernels that do not wait for each other run as one
+  launch, as they do with NVRTC. Each had a launch of its own: 16 products of a
+  matrix and a vector take 12 us a call on an RTX 5000 Ada where they took 40.
 - On x86-64 with AVX2, a float sum that gives few values, such as the sums of
   250 rows of squares, takes about half as long. Its last digits may differ from
   those of an earlier version; the bound on its error does not grow.

@@ -1204,6 +1204,15 @@ module Make () : S = struct
     load "ldg" 0x981 (no_uniform 32 :: no_result 81 :: bit 90 :: global) pair
 
   let stg = store "stg" 0x986 (no_uniform 64 :: bit 90 :: global) pair
+
+  (* [d, a, n]: the constant at [n] past [a]. *)
+  let ldc =
+    family [ B32; B64 ] (fun w ->
+        let name, code, units = width w in
+        row ("ldc." ^ name) Memory 0xb82
+          [ field 73 3 code ]
+          [ rd ~units (); ra; from_constants ])
+
   let lds = load "lds" 0x984 [] ra
   let sts = store "sts" 0x388 [] ra
   let ldl = load "ldl" 0x983 [ bit 84 ] ra
@@ -1313,6 +1322,7 @@ module Make () : S = struct
         [ s2r; sgxt; prmt; plop3; rcp; rsq; rcp64h; rsq64h; hsetp2 ];
         [ f32_of_f16; f2fp_f16; f2fp_bf16 ];
         all [ ldg; stg; lds; sts; ldl; stl ];
+        all [ ldc ];
         all [ ldgsts ];
         all [ hmma ];
         all [ bra ];
@@ -2291,6 +2301,42 @@ module Make () : S = struct
         Option.map of_factor (factor_of dtype_in)
     | _ -> None
 
+  (* Launches
+
+     A launch jumps to the program that a block runs. The program's code is as
+     it is alone, but for what differs by launch: where its arguments start, by
+     which it loads them, and its indices, which the launch puts in registers
+     past the program's own. Members of one program then share its code. *)
+
+  let lines_of prg = Ops.src (nth prg 1)
+
+  let taken_by prg =
+    let past n r =
+      let first = (Ops.param_arg_of r).slot in
+      if first < zero then max n (first + Isa.units r) else n
+    in
+    List.fold_left past 0 (List.concat_map Isa.regs (lines_of prg))
+
+  (* The jump to a program, by which its caller's thread ends there. *)
+  let enter u =
+    match Ops.src_without_body u with
+    | [] -> u
+    | start :: indices ->
+        let first = taken_by (Ops.body u) in
+        let given k x =
+          Isa.copy ~reg:(Isa.one_of [ Isa.reg (first + k) ]) (general x)
+        in
+        let at, before = with_deps start in
+        let from, at =
+          if Ops.is_literal at then (Imm, imm (Int64.to_int (integer at)))
+          else (Reg, general at)
+        in
+        let start =
+          ins Dtype.Uint32 (of_width from mov) [ at; ordered rz before ]
+        in
+        ins Dtype.Void (of_width false bra)
+          (Lines.code_of u :: List.mapi given (start :: indices))
+
   let own places u =
     match Ops.op u with
     | Op.Param ->
@@ -2305,6 +2351,7 @@ module Make () : S = struct
         let before = Ops.src u in
         let before = if places.copies then [ wait commit before ] else before in
         Some (wait bar_sync before)
+    | Op.Call when Lines.calls_program u -> Some (enter u)
     | Op.Call -> Option.map seeded (Gpu.seed u)
     | Op.Wmma -> product u
     (* An address reads its place. *)
@@ -2360,7 +2407,8 @@ module Make () : S = struct
       is_read_in_place =
         (fun u ->
           match row_of u with
-          | Some { operands = { kind = Target; _ } :: _; _ } -> true
+          | Some { operands = { kind = Target; _ } :: _; _ } ->
+              not (Lines.calls_program (nth u 1))
           | _ -> dtype u = Dtype.Void && Isa.regs u <> []);
       reserve = Gpu.reserve;
       unit_bytes = Fun.const 4;
@@ -2433,7 +2481,72 @@ module Make () : S = struct
     let always place = ins Dtype.Void (of_width false bra) [ place ] in
     { Lines.turned; always }
 
-  let listing = Lines.listing ~aside ~row_of ~arguments
+  (* The registers past the program's own: where its arguments start, then its
+     indices, in their order, then a pair for an address among its arguments. *)
+  let past_own prg =
+    let start = taken_by prg in
+    let indices = List.length (Gpu.indices prg) in
+    (start, Helpers.round_up (start + 1 + indices) 2)
+
+  let entered place lines =
+    let prg = Ops.body place in
+    let start, pair = past_own prg and given = List.map fst (Gpu.indices prg) in
+    let index from =
+      let is_read = function
+        | Gpu.Thread n -> from = tid + n
+        | Block n -> from = ctaid + n
+      in
+      let is_index first = from >= first && from < first + 3 in
+      match List.find_index is_read given with
+      | Some k -> (of_width Reg mov, Register (start + 1 + k))
+      | None when is_index tid || is_index ctaid ->
+          (of_width Imm mov, Immediate 0)
+      | None -> invalid_arg "a launch passes its programs no such register"
+    in
+    let loaded w d at =
+      Ins (of_width w ldc, [ d; Register start; Immediate at ])
+    in
+    let wide row =
+      let is_row is_signed =
+        row == of_width (is_signed, Third Const) imad_wide
+      in
+      List.find_opt is_row signedness
+      |> Option.map (fun is_signed -> of_width (is_signed, Registers) imad_wide)
+    in
+    let is_argument { Word.kind; _ } = function
+      | Immediate at -> kind = Constant && at >= params_at
+      | _ -> false
+    in
+    (* The rows that selection reads an argument by. *)
+    let line = function
+      | Ins (row, [ d; Immediate from ]) when row == s2r ->
+          let row, x = index from in
+          [ Ins (row, [ d; x ]) ]
+      | Ins (row, _) when List.exists (fun (_, r) -> r == row) ldc ->
+          invalid_arg (row.name ^ " may read a launch's argument")
+      | Ins (row, args) when List.exists2 is_argument row.operands args -> (
+          match (args, wide row) with
+          | [ d; Immediate at ], _ when row == of_width Const mov ->
+              [ loaded B32 d at ]
+          | [ d; a; b; Immediate at ], Some sum ->
+              let from = Register pair in
+              [ loaded B64 from at; Ins (sum, [ d; a; b; from ]) ]
+          | _ -> invalid_arg (row.name ^ " cannot read a launch's argument"))
+      | line -> [ line ]
+    in
+    List.concat_map line lines
+
+  let joins prg =
+    let _, pair = past_own prg in
+    let own = Gpu.threads prg in
+    let waits u =
+      match row_of u with Some row -> row == bar_sync | None -> false
+    in
+    let meets = List.exists waits (lines_of prg) in
+    fun ~threads ->
+      pair + 2 <= registers_left ~threads && (threads = own || not meets)
+
+  let listing = Lines.listing ~aside ~entered ~row_of ~arguments
 
   let asm prg lines =
     let stack_bytes = Gpu.bytes Private lines in
@@ -2487,7 +2600,7 @@ module Make () : S = struct
     in
     Lines.isa ~reads_lanes:false ~selection ~guards:true
       ~meeting:(Some { enter; leave })
-      ~files ~spill ~fill ~framed ~pace:(Waits latency) ~asm set
+      ~files ~spill ~fill ~framed ~pace:(Waits latency) ~joins ~asm set
 
   let extra_matcher =
     Ops.Pattern_matcher.concat
@@ -2507,7 +2620,7 @@ module Make () : S = struct
         target.arch;
     let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
     let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in
-    Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:1 ~types
+    Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:64 ~types
       ~cores ~seeds:Gpu.seeds ~extra_matcher ~code_for_op:Gpu.code_for_op
       ~render:(fun lines -> print (settle (listing lines)))
       ~isa

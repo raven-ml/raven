@@ -133,12 +133,15 @@ let contents (p : Ops.param_arg) ~size b = Array.sub (values p.dtype b) 0 size
 
 (* The buffer parameters of [prg], in slot order, each with its size. *)
 let buffer_params prg =
-  List.filter_map
-    (fun u ->
-      match Ops.arg u with
-      | Ops.Param p when p.addrspace <> Dtype.Alu -> Some (p, Shape.max_numel u)
-      | _ -> None)
-    (Shape.kernel_params prg)
+  let add params u =
+    match Ops.arg u with
+    | Ops.Param p
+      when p.addrspace <> Dtype.Alu
+           && not (List.exists (fun (q, _) -> q.Ops.slot = p.slot) params) ->
+        (p, Shape.max_numel u) :: params
+    | _ -> params
+  in
+  List.rev (List.fold_left add [] (Shape.kernel_params prg))
 
 (* Whether [d] runs a host's programs, which this machine may be unable to
    compile: a host, of this machine or another, or a software device. *)
