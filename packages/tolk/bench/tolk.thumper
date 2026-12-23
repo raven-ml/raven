@@ -18,7 +18,7 @@
 # pending: wall_time of lanes/heun-64, to record on a quiet machine
 # pending: wall_time of every x86/ row, to record on a quiet machine
 # pending: wall_time of host/scatter_add, host/scatter_rows, host/store_mask, host/binary_search, host/remainder_200, host/remainder_16 and host/remainder_100_i8, to record on a quiet machine
-# pending: chains/lower-divisions and chains/lower-divisions-fresh, to record on a quiet machine
+# pending: chains/lower-divisions, to record on a quiet machine
 # pending: chains/lower-gated-divisions and chains/lower-gated-divisions-fresh, to record on a quiet machine
 # pending: chains/lower-gated-divisions-amd and chains/lower-gated-divisions-amd-fresh, to record on a quiet machine
 # pending: chains/lower-copies and chains/lower-copies-fresh, to record on a quiet machine
@@ -269,7 +269,7 @@ chains/lower-apart-fresh	alloc_words	exact	38502128
 chains/lower-copies	wall_time	batch=1	n=20	1.199e-01	1.134e-01 1.134e-01 1.135e-01 1.147e-01 1.159e-01 1.163e-01 1.175e-01 1.176e-01 1.192e-01 1.198e-01 1.199e-01 1.218e-01 1.223e-01 1.224e-01 1.226e-01 1.227e-01 1.231e-01 1.240e-01 1.257e-01 1.268e-01
 chains/lower-copies-fresh	alloc_words	exact	23952415
 chains/lower-divisions	wall_time	batch=1	n=20	1.510e-01	1.272e-01 1.300e-01 1.337e-01 1.454e-01 1.455e-01 1.458e-01 1.470e-01 1.484e-01 1.499e-01 1.508e-01 1.513e-01 1.515e-01 1.518e-01 1.522e-01 1.531e-01 1.532e-01 1.535e-01 1.548e-01 1.551e-01 1.572e-01
-chains/lower-divisions-fresh	alloc_words	exact	33093369
+chains/lower-divisions-fresh	alloc_words	exact	34198432
 chains/lower-gated-divisions	wall_time	batch=1	n=20	1.757e-01	1.646e-01 1.660e-01 1.680e-01 1.681e-01 1.695e-01 1.718e-01 1.738e-01 1.740e-01 1.747e-01 1.754e-01 1.759e-01 1.761e-01 1.764e-01 1.765e-01 1.767e-01 1.778e-01 1.791e-01 1.794e-01 1.802e-01 1.809e-01
 chains/lower-gated-divisions-amd	wall_time	batch=1	n=20	1.718e-01	1.429e-01 1.475e-01 1.541e-01 1.600e-01 1.617e-01 1.623e-01 1.705e-01 1.708e-01 1.710e-01 1.717e-01 1.718e-01 1.723e-01 1.729e-01 1.733e-01 1.741e-01 1.742e-01 1.744e-01 1.755e-01 1.775e-01 1.804e-01
 chains/lower-gated-divisions-amd-fresh	alloc_words	exact	38072061

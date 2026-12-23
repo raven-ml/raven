@@ -433,12 +433,10 @@ type register = {
   mutable is_held : bool;
 }
 
-(* What the files of [isa] hold as [lines] are placed one after another. [fits
-   u] is whether no file holds more once [u] is placed, or no more than it has,
-   and [hold u] places [u]. *)
-let holding ~threads (isa : Isa.t) ~own ~sources lines =
-  let files = isa.files threads in
-  let file_of = Isa.file_of files in
+(* What [files] hold as [lines] of [isa] are placed one after another. [file_of]
+   is [Isa.file_of files]. [fits u] is whether no file holds more once [u] is
+   placed, or no more than it has, and [hold u] places [u]. *)
+let holding ~files ~file_of (isa : Isa.t) ~own ~sources lines =
   let count (file : Isa.file) = List.length file.registers in
   let room = Array.of_list (List.map count files) in
   (* The registers of no file, as flags, are [None]. *)
@@ -601,31 +599,38 @@ let spread ~ahead ~own ~sources ~fits ~hold latency lines =
   go ();
   List.rev !order
 
-let rec by_wait ~threads (isa : Isa.t) lines =
+let by_wait ~threads (isa : Isa.t) lines =
   let order latency =
-    (* A line starts a cycle, so that no wait is longer than this many lines. *)
-    let longest n u =
-      if is Op.Call u && dtype u <> Dtype.Void then Int.max n (latency u) else n
+    (* The branches' lines are lists of their own, of the same files. *)
+    let files = isa.files threads in
+    let file_of = Isa.file_of files in
+    let rec order lines =
+      (* A line starts a cycle, so that no wait is longer than this many
+         lines. *)
+      let longest n u =
+        if is Op.Call u && dtype u <> Dtype.Void then Int.max n (latency u)
+        else n
+      in
+      let ahead = List.fold_left longest 1 lines in
+      let lines, own, sources = folded ~list:order lines in
+      let fits, hold = holding ~files ~file_of isa ~own ~sources lines in
+      let close (order, block) =
+        let block = List.rev block in
+        List.rev_append
+          (spread ~ahead ~own ~sources ~fits ~hold latency block)
+          order
+      in
+      let add (order, block) u =
+        if not (is_bound u) then (order, u :: block)
+        else begin
+          let order = close (order, block) in
+          hold u;
+          (u :: order, [])
+        end
+      in
+      List.rev (close (List.fold_left add ([], []) lines))
     in
-    let ahead = List.fold_left longest 1 lines in
-    let list = by_wait ~threads isa in
-    let lines, own, sources = folded ~list lines in
-    let fits, hold = holding ~threads isa ~own ~sources lines in
-    let close (order, block) =
-      let block = List.rev block in
-      List.rev_append
-        (spread ~ahead ~own ~sources ~fits ~hold latency block)
-        order
-    in
-    let add (order, block) u =
-      if not (is_bound u) then (order, u :: block)
-      else begin
-        let order = close (order, block) in
-        hold u;
-        (u :: order, [])
-      end
-    in
-    List.rev (close (List.fold_left add ([], []) lines))
+    order lines
   in
   match isa.pace with
   | Some (Waits latency) -> order latency
