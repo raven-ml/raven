@@ -41,7 +41,7 @@ type notation =
           [Plain]. *)
   | Si
       (** The number divided by [1000^K], then the SI prefix of [1000^K], for
-          the [K] in \[[-10];[10]\] that puts the rounded quotient in
+          the least [K] in \[[-10];[10]\] that puts the rounded quotient in
           \[[1];[1000]\[, or the nearer end of that range if none does. The
           prefixes from [1000^-10] to [1000^10] are [q], [r], [y], [z], [a],
           [f], [p], [n], [µ] (U+00B5 MICRO SIGN), [m], none, [k], [M], [G], [T],
@@ -104,3 +104,13 @@ val pp : Format.formatter -> t -> unit
 
 val pp_notation : Format.formatter -> notation -> unit
 (** [pp_notation ppf n] formats [n] in lowercase, such as [percent]. *)
+
+(**/**)
+
+val write : Locale.t -> t -> Decimal.t -> string
+(** [write locale f d] is [d] written in [f] with the strings of [locale], as
+    {!to_string} writes a finite float. *)
+
+val superscript : int -> string
+(** [superscript n] is [n] in Unicode superscript digits, with a superscript
+    minus if [n < 0]. *)

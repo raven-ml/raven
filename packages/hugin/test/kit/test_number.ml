@@ -261,6 +261,9 @@ let si =
         ];
       table "chooses the prefix after rounding to decimals" Si (Decimals 1)
         [ (999.96, "1.0k"); (999.94, "999.9"); (-999.96, "−1.0k") ];
+      table "takes the least prefix whose quotient rounds below 1000" Si
+        (Decimals 0)
+        [ (729., "729"); (999.5, "1k") ];
       table "takes the nearer end beyond the prefixes" Si (Significant 8)
         [
           (1.29e-33, "0.0012900000q");
@@ -325,6 +328,15 @@ let significant =
           (123.4567, "123.457");
           (0.0000009, "0.0000009");
           (0.1111119, "0.111112");
+        ];
+      (* Python's [Decimal(1e-5)]. *)
+      table "trims to the exact number past its digits" ~trim:true Plain
+        (Significant max_int)
+        [
+          (0.25, "0.25");
+          ( 1e-5,
+            "0.000010000000000000000818030539140313095458623138256371021270751953125"
+          );
         ];
     ]
 

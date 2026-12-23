@@ -11,12 +11,6 @@ type t = { major : tick list; minor : float list; note : string option }
 let err fn fmt =
   Format.kasprintf (fun s -> invalid_arg ("Ticks." ^ fn ^ ": " ^ s)) fmt
 
-let decimal_notation : Number.notation -> Decimal.notation = function
-  | Plain -> Plain
-  | Exponent -> Exponent
-  | Si -> Si
-  | Percent -> Percent
-
 let check_notation (type d) fn notation (s : d Scale.t) =
   match (notation, Scale.kind s) with
   | None, _ | Some _, Scale.Quantitative -> ()
@@ -30,8 +24,8 @@ let ten_thousand = Decimal.pow10 false 4
 let is_grouped ds =
   Array.exists (fun d -> Decimal.compare_mag d ten_thousand >= 0) ds
 
-let write locale ~group ~trim notation decimals d =
-  Decimal.write locale ~group ~trim notation (Decimals decimals) d
+let write locale ~group ?(trim = false) notation precision d =
+  Number.write locale (Number.v ~group ~trim notation precision) d
 
 (* [p ds] is the exponent of the greatest power of ten every decimal of [ds] is
    a multiple of, [0] if every one is zero, and [e ds] the exponent of their
@@ -73,46 +67,21 @@ let offset ds e p =
 (* [exactly locale ~group notation d] writes [d] with the fewest digits that
    write it exactly in [notation]. *)
 let exactly locale ~group notation (d : Decimal.t) =
-  let decimals =
-    if Decimal.is_zero d then 0
-    else
-      match notation with
-      | Decimal.Plain -> Int.max 0 (-d.exp)
-      | Percent -> Int.max 0 (-d.exp - 2)
-      | Exponent -> String.length d.digits - 1
-      | Si ->
-          let k =
-            Int.max (-10) (Int.min 10 (Decimal.floor_div (Decimal.mag d) 3))
-          in
-          Int.max 0 ((3 * k) - d.exp)
-  in
-  write locale ~group ~trim:true notation decimals d
+  let digits = Int.max 1 (String.length d.digits) in
+  write locale ~group ~trim:true notation (Significant digits) d
 
 let quantities locale notation ds =
   let p = p ds in
   match notation with
-  | Some (Decimal.Plain as n) ->
+  | Some (Number.Plain as n) ->
       let group = is_grouped ds in
-      (Array.map (write locale ~group ~trim:false n (Int.max 0 (-p))) ds, None)
+      (Array.map (write locale ~group n (Decimals (Int.max 0 (-p)))) ds, None)
   | Some (Percent as n) ->
       let group = is_grouped (Array.map (Decimal.shift 2) ds) in
-      ( Array.map (write locale ~group ~trim:false n (Int.max 0 (-p - 2))) ds,
-        None )
+      let decimals = Number.Decimals (Int.max 0 (-p - 2)) in
+      (Array.map (write locale ~group n decimals) ds, None)
   | Some ((Exponent | Si) as n) ->
-      let label (d : Decimal.t) =
-        if Decimal.is_zero d then write locale ~group:false ~trim:true n 0 d
-        else
-          let at =
-            match n with
-            | Exponent -> Decimal.mag d
-            | _ ->
-                3
-                * Int.max (-10)
-                    (Int.min 10 (Decimal.floor_div (Decimal.mag d) 3))
-          in
-          write locale ~group:false ~trim:true n (Int.max 0 (at - p)) d
-      in
-      (Array.map label ds, None)
+      (Array.map (exactly locale ~group:false n) ds, None)
   | None ->
       let e0 = e ds in
       let o = offset ds e0 p in
@@ -126,10 +95,10 @@ let quantities locale notation ds =
       let ds = Array.map (Decimal.shift (-k)) ds in
       let group = is_grouped ds in
       let labels =
-        Array.map (write locale ~group ~trim:false Plain (Int.max 0 (k - p))) ds
+        Array.map (write locale ~group Plain (Decimals (Int.max 0 (k - p)))) ds
       in
       let factor =
-        if k = 0 then None else Some ("×10" ^ Decimal.superscript k)
+        if k = 0 then None else Some ("×10" ^ Number.superscript k)
       in
       let offset =
         Option.map
@@ -141,7 +110,7 @@ let quantities locale notation ds =
               if
                 Decimal.compare_mag a small >= 0
                 && Decimal.compare_mag a large < 0
-              then Decimal.Plain
+              then Number.Plain
               else Exponent
             in
             (if o.neg then Locale.minus locale else "+")
@@ -203,8 +172,8 @@ let logarithms ~shortest locale notation base vs =
       Array.map
         (fun x ->
           match log_parts base x with
-          | Some (1, i) -> b ^ Decimal.superscript i
-          | Some (n, i) -> string_of_int n ^ "×" ^ b ^ Decimal.superscript i
+          | Some (1, i) -> b ^ Number.superscript i
+          | Some (n, i) -> string_of_int n ^ "×" ^ b ^ Number.superscript i
           | None -> assert false)
         vs
 
@@ -277,7 +246,7 @@ let times locale tz ts =
 let label : type d.
     shortest:(float -> Decimal.t) ->
     Locale.t ->
-    Decimal.notation option ->
+    Number.notation option ->
     d Scale.t ->
     d array ->
     (string * string option) array * string option =
@@ -350,7 +319,6 @@ let ticks_of positions labels note minor =
 let of_values ?(locale = Locale.default) ?notation s vs =
   check_notation "of_values" notation s;
   let vs, positions = arrange s vs in
-  let notation = Option.map decimal_notation notation in
   let labels, note = label ~shortest:Decimal.shortest locale notation s vs in
   ticks_of positions labels note []
 
@@ -392,7 +360,7 @@ type 'd search = {
   rho_s : float; (* What the spacing alone aims for, no less than [rho_t]. *)
   most : float; (* No more ticks than this have labels apart. *)
   locale : Locale.t;
-  notation : Decimal.notation option;
+  notation : Number.notation option;
   extent : string -> float;
   shortest : float -> Decimal.t;
   value : Steps.step -> int -> float;
@@ -854,7 +822,6 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
     err "choose" "spacing %a is not finite and non-negative" Float_print.pp
       spacing;
   check_notation "choose" notation s;
-  let notation = Option.map decimal_notation notation in
   let extents = Strings.create 64 in
   let extent l =
     match Strings.find_opt extents l with

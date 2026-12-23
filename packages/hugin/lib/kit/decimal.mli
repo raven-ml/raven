@@ -3,9 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Exact decimal numbers, and how the kit writes them.
-
-    {!Number} and {!Ticks} write their numbers through {!write}. *)
+(** Exact decimal numbers. {!Number.write} writes them. *)
 
 (* Numbers *)
 
@@ -75,24 +73,8 @@ val shortest : float -> t
     rounds to the finite [x], ties to even; of those, the nearest to [x]; and
     of two equally near, the one whose last digit is even. *)
 
-(* Writing *)
-
-(** {!Number.notation}. *)
-type notation = Plain | Exponent | Si | Percent
-
-(** {!Number.precision}. *)
-type precision = Decimals of int | Significant of int
-
-val superscript : int -> string
-(** [superscript n] is [n] in Unicode superscript digits, with a
-    superscript minus if [n < 0]. *)
+(* Integers *)
 
 val floor_div : int -> int -> int
-(** [floor_div a b] is [a / b] rounded toward negative infinity. [b > 0]
-    must hold. *)
-
-val write :
-  Locale.t -> group:bool -> trim:bool -> notation -> precision -> t -> string
-(** [write locale ~group ~trim n p d] is [d] written in notation [n] to
-    precision [p] with the strings of [locale], as {!Number.to_string}
-    writes a finite number. *)
+(** [floor_div a b] is [a / b] rounded toward negative infinity. [b > 0] must
+    hold. *)
