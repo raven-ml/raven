@@ -421,7 +421,8 @@ val normalize_index : string t -> int -> float
 val invert : 'd t -> float -> 'd option
 (** [invert s u] is the value that [s] normalises to [u]:
     - on a continuous scale, [Some x] for the [x] with [normalize s x = u] up to
-      rounding, [u] first clamped into \[[0];[1]\] if [s] clamps; on a
+      rounding, and an end of the domain exactly where [u] is [0.] or [1.], [u]
+      first clamped into \[[0];[1]\] if [s] clamps; on a
       {{!section-continuous}constant} domain \[[a];[b]\], [Some a] for every
       finite [u]. It is [None] if [u] is not finite, if [x] is
       {{!section-missing}missing} for [s] or, for an instant, if [x] is not
@@ -604,5 +605,5 @@ val clamped : 'd t -> float -> float
 val along : float t -> float -> float -> float -> float
 (** [along s a b r] is the quantity as far from [a] towards [b] as [r] is from
     [0.] to [1.], as the transform of [s] spaces them, whatever its domain: on a
-    log scale [along s 1. 100. 0.5] is [10.]. It is [nan] or
-    {{!section-missing}missing} if [a] or [b] is. *)
+    log scale [along s 1. 100. 0.5] is [10.]. It is [nan] if [a] or [b] is
+    {{!section-missing}missing}. *)

@@ -91,7 +91,19 @@ let symlog c x =
   in
   Float.copy_sign v x
 
+let symlog_inverse c v =
+  let y = Float.expm1 (Float.abs v) in
+  let x =
+    if Float.is_finite y then c *. y else Float.exp (Float.abs v +. Float.log c)
+  in
+  Float.copy_sign x v
+
 let pow e x = Float.copy_sign (Float.pow (Float.abs x) e) x
+
+(* [pow_unit a b] is the [m] a power scale over \[[a];[b]\] divides by. *)
+let pow_unit a b =
+  let m = Float.max (Float.abs a) (Float.abs b) in
+  if m = 0. then 1. else m
 
 (* [missing tf x] is [true] iff [x] is missing for a quantitative scale of
    transform [tf]. *)
@@ -103,8 +115,11 @@ let missing tf x =
   | Custom c -> not (Float.is_finite (c.forward x))
   | Linear | Symlog _ | Pow _ -> false
 
-(* [forward tf a b] is the transform of a quantitative scale over
-   \[[a];[b]\]. *)
+let missing_end tf a b = missing tf a || missing tf b
+
+(* [forward tf a b] is the transform of a quantitative scale over \[[a];[b]\],
+   and [backward tf a b] its inverse. For [Pow e] with [e < 1], the ratio [x /
+   m] can leave the floats where its power doesn't. *)
 let forward tf a b =
   match tf with
   | Linear -> Fun.id
@@ -113,8 +128,11 @@ let forward tf a b =
       fun x -> Float.log x /. lb
   | Symlog c -> symlog c
   | Pow e ->
-      let m = Float.max (Float.abs a) (Float.abs b) in
-      if m = 0. then pow e else fun x -> pow e (x /. m)
+      let m = pow_unit a b in
+      if e < 1. then
+        let me = pow e m in
+        fun x -> pow e x /. me
+      else fun x -> pow e (x /. m)
   | Custom c -> c.forward
 
 let backward tf a b =
@@ -123,11 +141,26 @@ let backward tf a b =
   | Log base ->
       let lb = Float.log base in
       fun v -> Float.exp (v *. lb)
-  | Symlog c -> fun v -> Float.copy_sign (c *. Float.expm1 (Float.abs v)) v
+  | Symlog c -> symlog_inverse c
   | Pow e ->
-      let m = Float.max (Float.abs a) (Float.abs b) in
-      fun v -> m *. pow (1. /. e) v
+      let m = pow_unit a b in
+      if e < 1. then
+        let me = pow e m in
+        fun v ->
+          let y = pow (1. /. e) v in
+          if Float.classify_float y = FP_normal then m *. y
+          else pow (1. /. e) (v *. me)
+      else fun v -> m *. pow (1. /. e) v
   | Custom c -> c.inverse
+
+(* [between tf a b r] is the quantity as far from [a] towards [b] as [r] is from
+   [0.] to [1.] in the metric of [tf]. *)
+let between tf a b r =
+  if r = 0. || Float.equal a b then a
+  else if r = 1. then b
+  else
+    let t = forward tf a b in
+    backward tf a b (((1. -. r) *. t a) +. (r *. t b))
 
 let is_constant tf a b =
   let t = forward tf a b in
@@ -139,7 +172,7 @@ let check_floats fn tf (a, b) =
   if not (Float.is_finite a && Float.is_finite b && a <= b) then
     err fn "domain (%a, %a) is not finite and ordered" Float_print.pp a
       Float_print.pp b;
-  if missing tf a || missing tf b then
+  if missing_end tf a b then
     err fn "domain (%a, %a) has a missing end" Float_print.pp a Float_print.pp b
 
 let check_categories fn = function
@@ -329,7 +362,7 @@ let length : type d. d t -> float =
   match domain_of s with
   | Floats (a, b) ->
       let tf = s.transform in
-      if missing tf a || missing tf b then Float.nan
+      if missing_end tf a b then Float.nan
       else
         let t = forward tf a b in
         Float.abs (t b -. t a)
@@ -418,22 +451,24 @@ let normalize : type d. d t -> d -> float =
       let tf = s.transform in
       let t = forward tf a b in
       let ta = t a and tb = t b in
-      if Float.equal ta tb then fun x ->
+      if missing_end tf a b then fun _ -> Float.nan
+      else if Float.equal ta tb then fun x ->
         if missing tf x then Float.nan else finish 0.5
       else
-        let w = tb -. ta in
-        if Float.is_finite w then fun x ->
+        (* A difference that overflows is halved first. The quotient is not
+           finite if either does, as [w] is then nan. *)
+        let w, half =
+          let d = tb -. ta in
+          if Float.is_finite d then (d, d /. 2.)
+          else (Float.nan, (tb /. 2.) -. (ta /. 2.))
+        in
+        fun x ->
           if missing tf x then Float.nan
           else
             let tx = t x in
-            let d = tx -. ta in
-            if Float.is_finite d then finish (d /. w)
-            else finish (((tx /. 2.) -. (ta /. 2.)) /. (w /. 2.))
-        else
-          let ha = ta /. 2. in
-          let w = (tb /. 2.) -. ha in
-          fun x ->
-            if missing tf x then Float.nan else finish (((t x /. 2.) -. ha) /. w)
+            let u = (tx -. ta) /. w in
+            if Float.is_finite u then finish u
+            else finish (((tx /. 2.) -. (ta /. 2.)) /. half)
   | Instants (a, b) ->
       if Time.equal a b then fun _ -> finish 0.5
       else
@@ -475,13 +510,11 @@ let invert : type d. d t -> float -> d option =
   else
     match domain_of s with
     | Floats (a, b) ->
-        let u = unfinish s u in
         let tf = s.transform in
-        let t = forward tf a b in
-        let ta = t a and tb = t b in
-        if Float.equal ta tb then Some a
+        if missing_end tf a b then None
+        else if is_constant tf a b then Some a
         else
-          let x = backward tf a b (((1. -. u) *. ta) +. (u *. tb)) in
+          let x = between tf a b (unfinish s u) in
           if missing tf x then None else Some x
     | Instants (a, b) ->
         let u = unfinish s u in
@@ -786,9 +819,7 @@ let imply : type d. d t -> d t -> d t =
  fun i s ->
   let domain =
     match i.domain with
-    | Some (Floats (a, b)) when missing s.transform a || missing s.transform b
-      ->
-        None
+    | Some (Floats (a, b)) when missing_end s.transform a b -> None
     | d -> d
   in
   union s { i with name = None; domain }
@@ -958,5 +989,5 @@ let transform s : transform =
 let unclamped s = { s with clamp = None }
 
 let along s a b r =
-  let t = forward s.transform a b in
-  backward s.transform a b (t a +. (r *. (t b -. t a)))
+  let tf = s.transform in
+  if missing_end tf a b then Float.nan else between tf a b r

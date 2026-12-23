@@ -101,10 +101,17 @@ let symlog_t c x =
   in
   Float.copy_sign v x
 
+(* Pow's [T] evaluated without [x / m] leaving the floats where its power below
+   1 doesn't. *)
 let pow_t e (a, b) =
   let m = Float.max (Float.abs a) (Float.abs b) in
   let m = if m = 0. then 1. else m in
-  fun x -> Float.copy_sign (Float.pow (Float.abs (x /. m)) e) x
+  fun x ->
+    let v =
+      if e < 1. then Float.pow (Float.abs x) e /. Float.pow m e
+      else Float.pow (Float.abs (x /. m)) e
+    in
+    Float.copy_sign v x
 
 let on_linear = quantitative (Scale.linear ()) (fun _ -> Fun.id)
 
@@ -428,6 +435,25 @@ let normalisation =
           equal float_exact Float.nan (Scale.normalize s (-1.)));
       test "an unfitted logit normalises every value to nan" (fun () ->
           equal float_exact Float.nan (Scale.normalize (logit ()) 0.5));
+      test "a scale whose default domain has one missing end has no value"
+        (fun () ->
+          let s =
+            Scale.custom ~transform:"survival"
+              ~forward:(fun p -> -.Float.log1p (-.p))
+              ~inverse:(fun x -> -.Float.expm1 (-.x))
+              ()
+          in
+          equal float_exact Float.nan (Scale.normalize s 0.5);
+          equal float_exact Float.nan (Scale.normalize s 0.);
+          equal (option float_exact) None (Scale.invert s 0.));
+      test "a decreasing scale keeps the side of a value far past its domain"
+        (fun () ->
+          let s =
+            Scale.custom ~transform:"negated" ~forward:Float.neg
+              ~inverse:Float.neg ~domain:(0., 0x1p-1074) ()
+          in
+          equal float_exact Float.infinity (Scale.normalize s 1.);
+          equal float_exact Float.neg_infinity (Scale.normalize s (-1.)));
       test "a name outside the categories is missing" (fun () ->
           let s =
             Scale.band ~domain:(Indices [| (3, "the"); (7, "cat") |]) ()
@@ -784,6 +810,38 @@ let invert =
             /. Float.abs (tb -. ta)
           in
           equal (near tol) u (Scale.normalize q.s x));
+      prop "a scale inverts 0 and 1 to the ends of its domain"
+        ~examples:
+          [
+            on_symlog 5. (-.Float.max_float, 90.);
+            on_log 1e300 (1., Float.max_float);
+          ]
+        gen_scale
+        (fun q ->
+          assume (not (is_constant q));
+          let a, b = ends q.s in
+          equal (option float_exact) (Some a) (Scale.invert q.s 0.);
+          equal (option float_exact) (Some b) (Scale.invert q.s 1.));
+      test "a symlog scale inverts values far past its constant" (fun () ->
+          let s = Scale.symlog ~constant:1e-310 ~domain:(0., 100.) () in
+          (* [T 10] is about 716, so an error of a few ε in it is one of a few
+             thousand ε in [x]. *)
+          equal
+            (option (float_rel ~rel:(0x1p14 *. Float.epsilon) ~abs:0.))
+            (Some 10.)
+            (Scale.invert s (Scale.normalize s 10.)));
+      test "a pow scale places values far past its domain" (fun () ->
+          let s = Scale.pow ~exponent:0.5 ~domain:(0., 0x1p-600) () in
+          equal float_exact 0x1p550 (Scale.normalize s 0x1p500);
+          equal (option float_exact) (Some 0x1p500) (Scale.invert s 0x1p550));
+      test "every quantity between equal ends is that end" (fun () ->
+          let max = Float.max_float in
+          equal float_exact 5e-324
+            (Scale.along (Scale.linear ()) 5e-324 5e-324 0.5);
+          equal float_exact max
+            (Scale.along (Scale.log ~base:(Float.exp 1.) ()) max max 0.81);
+          equal float_exact max
+            (Scale.along (Scale.log ~base:1.01 ()) max max 0.5));
       prop "a band scale inverts the centre of each category"
         (Gen.triple (Gen.int_range 1 30) (Gen.float_range 0. 1.) Gen.bool)
         (fun (n, padding, reverse) ->
