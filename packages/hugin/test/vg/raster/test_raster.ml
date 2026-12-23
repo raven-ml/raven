@@ -1984,7 +1984,7 @@ let tags =
    chance. A join whose ends lie a tenth of a pixel apart, to within rounding,
    may be drawn on one page and left out on the other: that takes a pen of a
    width that a corner's angle sets, which pictures drawn at random reach with
-   the same chance. A pen whose half width spans more than 16 periods of its
+   the same chance. A pen whose half width spans more than a period of its
    pattern may also differ where caps beside the smaller page reach onto it, and
    none drawn here does. *)
 let margin = 8
