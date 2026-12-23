@@ -175,7 +175,9 @@ LZ_INLINE void match(uint8_t *op, size_t off, size_t n) {
 /* The block being executed: its start, the hard end of its output (the
    buffer's or the block limit's, whichever is first), the end of the
    output wide copies may reach, the literals' end, the byte an excess of
-   them is reported at, and whether they are tight (zstd_dec.h). */
+   them is reported at, and whether they are tight (zstd_dec.h). Pointers
+   to the block's output and literals in place of these copies make clang's
+   build up to 3 % slower on text. */
 struct run {
   uint8_t *ostart;
   uint8_t *hard;
@@ -189,7 +191,8 @@ struct run {
 /* [wide r op lit ll ml] is whether a sequence of [ll] literals at [lit]
    and a match of [ml] may be copied wide at [op]. With tight literals,
    the first copy reads no further than their end, and the match's writes
-   stop before those not yet read. */
+   stop before those not yet read. [run_body] writes the same test
+   out: calling this there makes clang's build up to 3 % slower on text. */
 LZ_INLINE bool wide(const struct run *r, const uint8_t *op, const uint8_t *lit,
                     size_t ll, size_t ml) {
   size_t slack = r->tight ? LZ_ZSTD_SLACK : 0;
@@ -291,7 +294,8 @@ LZ_NOINLINE const uint8_t *seq_byte(const struct lz_zstd_dec *st,
 
 /* Section 3.1.1.3.2.1.2 and 3.1.1.5: [count] sequences from the bitstream
    [s] of [len] bytes. [tight] is the literals' (zstd_dec.h): without it
-   the loop skips the checks that keep the wide copies off them. */
+   the loop skips the checks that keep the wide copies off them. One loop
+   that tests it is up to 7 % slower with clang and 2 % with gcc. */
 LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
                         size_t count, const uint8_t *s, size_t len,
                         const uint8_t *lit,
@@ -342,7 +346,9 @@ LZ_INLINE long run_body(struct lz_zstd_dec *st, const struct run *r,
       }
     }
     if (M.extra) ml += lz_bits_read(&b, M.extra);
-    if (O.extra + M.extra + L.extra > 30) lz_bits_reload(&b);
+    /* What is left of a reload's 56 bits must hold the next states'. */
+    if (O.extra + M.extra + L.extra > 56 - (LL_LOG + ML_LOG + OF_LOG))
+      lz_bits_reload(&b);
     if (L.extra) ll += lz_bits_read(&b, L.extra);
     if (n > 1) {
       lls = L.next + lz_bits_read(&b, L.bits);
