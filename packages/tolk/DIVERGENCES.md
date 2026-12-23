@@ -734,7 +734,8 @@ messages.
     keeps the two roundings the graph states;
   - a float `Mulacc` that a graph states, as rune's lowering of `Nx.fma` does,
     folds and evaluates rounded once, where `python_alu` rounds twice: at
-    float64 by `Float.fma`, and below by a sum rounded to odd at double
+    float64 on unbounded integers, as OCaml's `Float.fma` rounds a subnormal
+    result twice on Windows, and below by a sum rounded to odd at double
     precision, which the dtype's truncation rounds once. A `Mulacc` moves inside
     the Invalid gate of each operand, and an Invalid operand makes it Invalid,
     as `pm_data_invalid` does for binary operations; no tinygrad tensor graph

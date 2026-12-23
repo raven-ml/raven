@@ -1177,6 +1177,52 @@ let exec_alu =
             (f (1. +. e (-23)))
             (alu Float32 Op.Mulacc
                [ f (1. +. e (-23)); f (e (-24) -. e (-47)); f (1. +. e (-23)) ]));
+      (* IEEE 754's fusedMultiplyAdd: the exact a * b + c rounded to the nearest
+         double, ties to even. [u] is the least subnormal. A product a hair from
+         u / 2 puts the sum a hair from a tie between two subnormals, and
+         rounding it to 53 bits first would make it that tie. *)
+      (let u = 0x1p-1074 in
+       let half = (0x1p-537, 0x1p-538)
+       and below_half = (Float.pred 1. *. 0x1p-537, 0x1p-538)
+       and above_half = (Float.succ 1. *. 0x1p-537, 0x1p-538) in
+       let least_normal = 0x1p-1022 and top = Float.max_float in
+       let greatest_subnormal = Float.pred least_normal in
+       let even = greatest_subnormal -. u in
+       let neg (a, b) = (-.a, b) in
+       cases "a float64 multiply-add is the double nearest its exact value"
+         ~id:(fun (id, _, _, _) -> id)
+         [
+           ("under a tie", below_half, greatest_subnormal, greatest_subnormal);
+           ("over a tie", above_half, even, greatest_subnormal);
+           ( "under a tie, negative",
+             neg below_half,
+             -.greatest_subnormal,
+             -.greatest_subnormal );
+           ("over a tie, negative", neg above_half, -.even, -.greatest_subnormal);
+           ("a tie, to the least normal", half, greatest_subnormal, least_normal);
+           ("a tie, to a subnormal", half, even, even);
+           ("a product under half the least subnormal", below_half, 0., 0.);
+           ("a product over half the least subnormal", above_half, 0., u);
+           ("a negative product that rounds to 0", neg below_half, 0., -0.);
+           ("an exact sum of 0", (-1., 1.), 1., 0.);
+           ("0 of both signs", (-0., 1.), 0., 0.);
+           ("-0 and -0", (-0., 1.), -0., -0.);
+           ("a zero factor", (0., top), u, u);
+           ("a product past the greatest float", (top, 2.), -.top, top);
+           ("a sum past the greatest float", (top, 2.), top, Float.infinity);
+           ( "an infinity and a product past the greatest float",
+             (top, top),
+             Float.neg_infinity,
+             Float.neg_infinity );
+           ( "infinities of both signs",
+             (Float.infinity, 1.),
+             Float.neg_infinity,
+             nan );
+           ("infinity by 0", (Float.infinity, 0.), 1., nan);
+           ("a NaN", (1., 1.), nan, nan);
+         ]
+         (fun (_, (a, b), c, expected) ->
+           equal const (f expected) (alu Float64 Op.Mulacc [ f a; f b; f c ])));
       prop "a shift by a count of any size is the count's shift, in the type"
         gen_shift (fun (dt, o, x, k) ->
           cover "a count at or past the width"

@@ -3468,7 +3468,7 @@ let exp2_fixed z z_err w =
   let err = Bigint.(of_int series_err + shift_left z_err 1) in
   (sum, err, k - w)
 
-(* [x], a finite nonzero float, as [(m, e)] with [x = m * 2^e] *)
+(* [x], a finite float, as [(m, e)] with [x = m * 2^e] *)
 let mantissa x =
   let f, e = Float.frexp x in
   (Bigint.of_float (Float.ldexp f 53), e - 53)
@@ -3785,6 +3785,21 @@ let python_alu op (args : Dtype.value list) : Dtype.value =
       | _ -> invalid_arg "MULACC takes three operands")
   | op -> invalid_argf "%s is not computed on constants" (Op.name op)
 
+(* [a * b + c] rounded once to the nearest double, ties to even, on integers.
+   Where the C library has no working fma, as on Windows, [Float.fma] is an
+   emulation that rounds a subnormal result twice. With a zero factor or an
+   operand that is not finite there is nothing to round, and it is right
+   everywhere. *)
+let fma a b c =
+  let finite = Float.is_finite in
+  if a = 0. || b = 0. || not (finite a && finite b && finite c) then
+    Float.fma a b c
+  else
+    let (ma, ea), (mb, eb), (mc, ec) = (mantissa a, mantissa b, mantissa c) in
+    let e = Int.min (ea + eb) ec in
+    let product = Bigint.shift_left (Bigint.mul ma mb) (ea + eb - e) in
+    round_signed (Bigint.add product (Bigint.shift_left mc (ec - e))) e
+
 (* A multiply-add of floats rounds once. Truncated to a dtype below float64, its
    operands have at most 24 bits, so their product is exact in a double, and the
    sum is rounded to odd there, which the truncation then rounds as the exact
@@ -3795,7 +3810,7 @@ let mulacc ~truncated dt a b c =
     (not truncated)
     || Dtype.equal dt Dtype.Float64
     || Dtype.equal dt Dtype.Weak_float
-  then Float.fma a b c
+  then fma a b c
   else
     let p = a *. b in
     let r = p +. c in
