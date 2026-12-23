@@ -1084,6 +1084,26 @@ let zoom =
             resolve ~view (dot ~x:(time S (i64 [| 0L; 1L |])) ~y:(const 0.5) ())
           in
           equal (pair instant instant) z (time_hull r));
+      test "zooms two scales of one name by their kinds" (fun () ->
+          let quantities = Scale.linear ~name:"color" ()
+          and instants = Scale.time ~name:"color" () in
+          let z = (Time.v S 100L, Time.v S 200L) in
+          let view =
+            zooms quantities (5., 6.) View.empty
+            |> View.set (View.zoom instants) (Some z)
+          in
+          let at fill = dot ~x:(const 0.5) ~y:(const 0.5) ~fill () in
+          let r =
+            resolve ~view
+              (layer
+                 [ at (num (f64 [| 1.; 2. |])); at (time S (i64 [| 0L; 1L |])) ])
+          in
+          let (Scale.Instants (a, b)) =
+            Scale.domain (Resolved.scale r instants)
+          in
+          equal floats (5., 6.) (hull r "color");
+          equal (pair instant instant) z (a, b);
+          equal (list id) [] (List.map fst (Resolved.warnings r)));
     ]
 
 (* layer *)

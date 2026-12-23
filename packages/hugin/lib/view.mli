@@ -15,7 +15,10 @@ type _ sort =
   | Interval : (float * float) option sort
   | Zoom : 'd Scale.kind -> ('d * 'd) option sort
 
-type ident = User of string | Zoom_of of { scale : string; at : Common.id }
+type ident =
+  | User : string -> ident
+  | Zoom_of : { scale : string; kind : 'd Scale.kind; at : Common.id } -> ident
+
 type 'a key = { ident : ident; sort : 'a sort; init : 'a }
 
 val equal_ident : ident -> ident -> bool

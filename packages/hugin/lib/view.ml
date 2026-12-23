@@ -14,9 +14,18 @@ type _ sort =
   | Interval : (float * float) option sort
   | Zoom : 'd Scale.kind -> ('d * 'd) option sort
 
-(* A zoom key is named by its scale and node, so no user key names it. *)
-type ident = User of string | Zoom_of of { scale : string; at : id }
+(* A zoom key is named by its scale, whose name and kind tell it from others,
+   and its node, so no user key names it. *)
+type ident =
+  | User : string -> ident
+  | Zoom_of : { scale : string; kind : 'd Scale.kind; at : id } -> ident
+
 type 'a key = { ident : ident; sort : 'a sort; init : 'a }
+
+let rank : type d. d Scale.kind -> int = function
+  | Quantitative -> 0
+  | Temporal -> 1
+  | Categorical -> 2
 
 let compare_ident i i' =
   match (i, i') with
@@ -25,13 +34,17 @@ let compare_ident i i' =
   | Zoom_of _, User _ -> 1
   | Zoom_of z, Zoom_of z' ->
       let c = String.compare z.scale z'.scale in
-      if c <> 0 then c else compare_id z.at z'.at
+      if c <> 0 then c
+      else
+        let c = Int.compare (rank z.kind) (rank z'.kind) in
+        if c <> 0 then c else compare_id z.at z'.at
 
 let equal_ident i i' = compare_ident i i' = 0
 
 let pp_ident ppf = function
   | User n -> Format.fprintf ppf "%S" n
-  | Zoom_of { scale; at } -> Format.fprintf ppf "zoom %S at %a" scale pp_id at
+  | Zoom_of { scale; at; _ } ->
+      Format.fprintf ppf "zoom %S at %a" scale pp_id at
 
 let equal_sort : type a b. a sort -> b sort -> (a, b) Type.eq option =
  fun s s' ->
@@ -105,7 +118,7 @@ let zoom : type d. ?at:id -> d Scale.t -> (d * d) option key =
   match Scale.name s with
   | None -> err "View.zoom" "the scale is unnamed"
   | Some scale ->
-      { ident = Zoom_of { scale; at }; sort = Zoom kind; init = None }
+      { ident = Zoom_of { scale; kind; at }; sort = Zoom kind; init = None }
 
 type value = V : 'a sort * 'a -> value
 

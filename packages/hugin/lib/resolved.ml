@@ -755,7 +755,7 @@ let zoom view nodes scales =
   in
   let target (ident, View.V (sort, v)) =
     match (ident, sort, v) with
-    | View.Zoom_of { scale = name; at }, View.Zoom kind, Some ends -> (
+    | View.Zoom_of { scale = name; at; _ }, View.Zoom kind, Some ends -> (
         let none () =
           warn at "the zoom of the scale %S applies to no scale" name;
           None

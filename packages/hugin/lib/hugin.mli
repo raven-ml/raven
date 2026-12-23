@@ -1280,7 +1280,7 @@ module View : sig
 
   val set : 'a key -> 'a -> t -> t
   (** [set k v view] is [view] with [k] bound to [v], replacing any value bound
-      to a key of the name of [k], whatever its sort.
+      to [k] or to another user key of its name, whatever its sort.
 
       Raises [Invalid_argument] if [k] is an interval key and [v] is
       [Some (lo, hi)] with [lo] or [hi] not finite or [lo > hi]. *)
