@@ -1445,6 +1445,29 @@ let load_collapsing =
           equal (list Dtypes.const)
             (selected_values table_size)
             (at_labels (load_collapse (selected r))));
+      test "the square of a selected element is summed without its range"
+        (fun () ->
+          let picked =
+            Ops.where Ops.O.(label <> r) zero (Ops.index table [ r ])
+          in
+          let u = load_collapse (sum Ops.O.(picked * picked) [ r ]) in
+          equal int 0 (count Reduce u);
+          let squares =
+            List.map
+              (fun v ->
+                let x = float_of_int ((v * v) + 1) in
+                `Float (if v >= 0 && v < table_size then x *. x else 0.))
+              labels
+          in
+          equal (list Dtypes.const) squares (at_labels u));
+      test "the squares of a value in a bounded part of a range are counted"
+        (fun () ->
+          let k = var "k" 0 table_size and x = Shape.param 0 Float32 in
+          let held = Ops.where Ops.O.(r < k) x zero in
+          let u = load_collapse (sum Ops.O.(held * held) [ r ]) in
+          equal int 0 (count Reduce u);
+          equal Dtypes.const (`Float 12.)
+            (Interpreter.eval ~vars:[ ("k", i 3) ] ~params:[ (0, `Float 2.) ] u));
       test "a sum whose index is read at its range adds each trip it selects"
         (fun () ->
           let id = Ops.index (buf ~slot:1 ~size:10 Int32) [ r ] in

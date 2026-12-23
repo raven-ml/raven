@@ -1275,6 +1275,23 @@ let symbolic_selections =
             Ops.where cond t e );
         ]
         simplifies;
+      (let x = var ~dtype:Float32 "x" 0 10 in
+       let held = Ops.where cond x (Ops.float 0.)
+       and sign = Ops.where cond (Ops.int 1) (Ops.int (-1))
+       and either = Ops.where cond (Ops.int 2) (Ops.int 3) in
+       cases "an operation of a selection on itself" ~id
+         [
+           ( "whose branches are constants of one square",
+             Ops.O.(sign * sign),
+             Ops.int 1 );
+           ( "whose branches are constants",
+             Ops.O.(either * either),
+             Ops.where cond (Ops.int 4) (Ops.int 9) );
+           ( "whose other branch stays zero",
+             Ops.O.(held * held),
+             Ops.where cond Ops.O.(x * x) (Ops.float 0.) );
+         ]
+         simplifies);
       cases "an operation on selections without a constant pair stays" ~id:fst
         [
           ("a sum", Ops.O.(Ops.where cond t e + Ops.where cond e t));
