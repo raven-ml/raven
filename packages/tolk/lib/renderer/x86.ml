@@ -2385,6 +2385,64 @@ module Make () : S = struct
           leave;
         ]
 
+  (* What the processor runs at once *)
+
+  (* LLVM's model of a performance core of Lunar Lake (LunarlakePModel) states
+     these: the instructions on vectors that a core holds, those it starts a
+     cycle, and the cycles until what each returns can be read, on 256 bits.
+     [held] and [starts] are the vector unit's, and {!Linearizer.by_need} counts
+     every instruction by them: loads, and what computes in general registers,
+     which a core holds and starts apart. A kernel is listed so for any
+     processor. *)
+  let held = 180
+  let starts = 4
+
+  let latency =
+    let all families = List.concat_map (List.map snd) families in
+    let of_bits bits = List.filter (fun ((elt, _), _) -> elt = bits) in
+    let general =
+      [
+        (2, all [ setcc ]); (3, all [ imul; imul_imm ]); (15, all [ div; idiv ]);
+      ]
+    in
+    let vector =
+      [
+        (3, all [ vadd; vsub; vmul ]);
+        (3, all [ vmov_of_gpr; gpr_of_vmov ]);
+        (3, all [ vblendvps; vpblendvb ]);
+        (3, all [ vpmovsx; vpmovzx ]);
+        (3, all [ vpbroadcast ]);
+        (3, [ vextracti128; vinserti128; vpermd; vpermq ]);
+        (4, all (List.map snd (fused231 @ fused213)));
+        (4, all [ vcmp; vmin; vmax ]);
+        (4, all [ vpmullw; vpmuludq; vpmuldq; vcvtdq2ps; vcvttps2dq; vpextr ]);
+        (5, [ vcvtss2sd; vcvtsd2ss ]);
+        (7, all [ vcvtps2pd; vcvtpd2ps; vcvtph2ps; vcvtps2ph ]);
+        (7, all [ vcvtdq2pd; vcvttpd2dq ]);
+        (7, all [ vcvtt2si; of_bits 32 vdiv ]);
+        (8, all [ vcvtsi2 ]);
+        (8, all [ vround ]);
+        (10, all [ vpmulld ]);
+        (10, all [ of_bits 64 vdiv; of_bits 32 vsqrt ]);
+        (15, all [ of_bits 64 vsqrt ]);
+      ]
+    in
+    let with_loads load cycles =
+      let loaded (n, rows) = (n + load, List.filter_map on_memory rows) in
+      cycles @ List.map loaded cycles
+    in
+    let cycles =
+      ((7, all [ vpinsr ]) :: with_loads 3 general) @ with_loads 7 vector
+    in
+    let is_memory = function M _ -> true | _ -> false in
+    let others (row : row) =
+      match row.operands with
+      | V _ :: sources when List.exists is_memory sources -> 1 + 7
+      | R _ :: sources when List.exists is_memory sources -> 1 + 3
+      | _ -> 1
+    in
+    Lines.latency ~row_of cycles ~others
+
   (* The listing *)
 
   (* The arguments of a row, which leaves out what its instruction only waits
@@ -2424,6 +2482,7 @@ module Make () : S = struct
         (Fun.const
            [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
       ~spill ~fill ~framed
+      ~pace:(Holds { latency; held; starts })
       ~asm:(Host.asm ~machine:em_x86_64 (fun lines -> assemble (listing lines)))
       set
 

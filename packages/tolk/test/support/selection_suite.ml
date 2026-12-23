@@ -725,10 +725,8 @@ let refuses_to_call m (_, k) =
   raises_match (Exn.invalid_arg ~sub:" has no instruction for") (fun () ->
       compile m k)
 
-let tests m =
+let kernels m =
   [
-    group "an operation is what the interpreter computes"
-      (List.map (computes m) computations);
     prop "a vector holds the lanes it is made of" ~count:300
       ~examples:(List.concat_map patterns every)
       (Gen.with_pp pp_arrangement arrangement)
@@ -828,3 +826,8 @@ let tests m =
         (holds_apart m);
       test "a thread finds its indices and its group's" (numbers_its_threads m);
     ]
+
+let tests m =
+  group "an operation is what the interpreter computes"
+    (List.map (computes m) computations)
+  :: kernels m

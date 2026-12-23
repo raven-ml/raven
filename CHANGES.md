@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `MACHINE_CODE=1` on x86-64, a kernel whose computations are long runs as
+  many of them beside each other as keep the processor busy, where it ran one
+  after another. The 1,553 kernels among 7,219 of raven's that this changes take
+  15% less time in all on a Core Ultra 5 235; one of 23 ms takes 29% less.
 - `DEBUG=2` counts all the operations of a kernel that `tolk` writes in the
   GPU's instructions. It left out those that a store in a branch waits for,
   more than half of them in 517 of 25,032 recorded kernels on NVIDIA GPUs.

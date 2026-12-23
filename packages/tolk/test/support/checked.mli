@@ -16,3 +16,9 @@ val renderer : Renderer.t -> Renderer.t
 
     Raises [Invalid_argument] if [r] has no instruction set, or one that this
     module says nothing of. *)
+
+val holding_few : Renderer.t -> Renderer.t
+(** [holding_few r] is [r], which writes instructions, with its lines listed for
+    a processor that holds 8 instructions, starts 2 a cycle and takes 4 cycles
+    for each ({!Isa.Holds}). All but the smallest kernels then run chains beside
+    each other, as only long blocks do by a processor's own numbers. *)

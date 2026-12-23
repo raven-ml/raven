@@ -51,35 +51,44 @@ val linearize : Ops.t -> Ops.t list
     Under {!Setting.debug_linearize}, each node is printed on standard output
     with its position, operation, ranges and priority. *)
 
-val by_need : registers:int -> Ops.t list -> Ops.t list
-(** [by_need ~registers lines] is [lines], where each node comes after its
-    sources, in an order that holds few values at once. A branch that gives a
-    value ({!Isa.gives_value}) counts as one line, which reads what its lines
-    read of others, and its own lines are put in order by the same rule. Other
-    ranges, the ends of loops and branches and the sink keep their places, and
-    each line stays between the same two of them. There, a line that no other
-    reads comes right after what computes it, in the order of [lines], and of
-    the sources of a line the one whose computation holds the most values is
+val by_need : Isa.t -> Ops.t list -> Ops.t list
+(** [by_need isa lines] is [lines], instructions of [isa], where each node comes
+    after its sources, in an order that holds few values at once. A branch that
+    gives a value ({!Isa.gives_value}) counts as one line, which reads what its
+    lines read of others, and its own lines are put in order by the same rule.
+    Other ranges, the ends of loops and branches and the sink keep their places,
+    and each line stays between the same two of them. There, a line that no
+    other reads comes right after what computes it, in the order of [lines], and
+    of the sources of a line the one whose computation holds the most values is
     computed first (R. Sethi and J. D. Ullman,
     {e The Generation of Optimal Code for Arithmetic Expressions}, JACM 17(4),
     1970). A buffer comes before the other lines: a register may hold its value
     when the list starts.
 
-    Between two of them, more than 512 instructions whose lines hold at most 8
-    values at once for each of the target's [registers] for lanes, of which it
-    may have none, keep their order: so long a block runs faster where [lines]
-    lists together the chains of lines that do not wait for each other.
+    So listed, long chains come one after another, and a processor that starts
+    other instructions while one waits holds only the chain it waits for. Where
+    [isa] states that it {{!Isa.type-pace}holds} [held] instructions and starts
+    [starts] of them a cycle, chains are listed beside each other. Each line has
+    a cycle by which it ends, where every chain runs at its latencies: a line
+    that no other reads ends as soon as it can, and any other as late as that
+    allows. Its last cycles are the [held / starts] before that one, in which
+    the processor starts all it holds. Of the lines to list between two bounds,
+    the first are taken until they and what computes them have [held]
+    instructions that end in those last cycles, or until all are. What else they
+    need, which ends before, is listed first, by the same rule, what must end
+    first before the rest. Then they are listed by need, as are lines with no
+    more than [held] instructions left to list, which the processor holds whole.
 
     Raises [Invalid_argument] if a line reads what only a branch that gives a
     value computes. *)
 
 val by_wait : threads:int -> Isa.t -> Ops.t list -> Ops.t list
 (** [by_wait ~threads isa lines] is [lines], instructions of [isa] each after
-    its sources, in an order that waits less, or [lines] if [isa] states no
-    {!Isa.t.latency}. Where the next line would wait for what it reads, the
-    first that would not, of the [n] lines from it on in [lines], comes up in
-    its place, with [n] the longest latency of [lines]: a wait ends within so
-    many lines.
+    its sources, in an order that waits less, or [lines] unless [isa] states
+    that a thread {{!Isa.type-pace}waits}. Where the next line would wait for
+    what it reads, the first that would not, of the [n] lines from it on in
+    [lines], comes up in its place, with [n] the longest latency of [lines]: a
+    wait ends within so many lines.
 
     A line that comes up leaves no {{!Isa.type-file}file} with more registers
     held than before and more than a thread has of it in a workgroup of

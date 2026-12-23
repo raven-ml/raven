@@ -480,6 +480,10 @@ type selection = {
 
 type meeting = { enter : Ops.t -> Ops.t; leave : Ops.t -> Ops.t }
 
+type pace =
+  | Waits of (Ops.t -> int)
+  | Holds of { latency : Ops.t -> int; held : int; starts : int }
+
 type t = {
   selection : Ops.t -> selection;
   meeting : meeting option;
@@ -495,7 +499,7 @@ type t = {
   from_memory : Ops.t -> int -> Ops.t -> Ops.t option;
   insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
   post_regalloc_matcher : lines;
-  latency : (Ops.t -> int) option;
+  pace : pace option;
   asm : Ops.t -> Ops.t -> string;
 }
 

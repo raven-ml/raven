@@ -50,3 +50,8 @@ let renderer (r : Renderer.t) =
   | Some isa ->
       Renderer.with_isa (Allocation.checked ~together ~sets_flags isa) r
   | None -> invalid_arg (r.name ^ " has no instruction set")
+
+let holding_few (r : Renderer.t) =
+  let pace = Isa.Holds { latency = Fun.const 4; held = 8; starts = 2 } in
+  let isa = { (Option.get r.isa) with pace = Some pace } in
+  Renderer.with_isa isa r

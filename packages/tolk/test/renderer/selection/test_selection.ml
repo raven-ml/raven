@@ -5,9 +5,9 @@ open Selection_kernels
 (* The host's instructions, run on it. The suites beside this one hold each
    instruction set's listings. *)
 
-let host =
+let host renderer =
   {
-    Selection_suite.renderer = Run.instructions;
+    Selection_suite.renderer;
     run = (fun prg buffers -> Run.on_host prg buffers);
     widths;
     threads = [ 1 ];
@@ -92,6 +92,8 @@ let sums_to_its_index (of_, n, plus, k) =
   equal Dtypes.z (Bigint.of_int k)
     (Bigint.signed_extract Bigint.(base + of_int64 c) 0 64)
 
+let few () = Checked.holding_few (Run.instructions ())
+
 let () =
   let blocks =
     cases "a launch runs the iterations its blocks number, of 10"
@@ -109,4 +111,6 @@ let () =
        :: prop "an index in its storage is its terms' sum at 64 bits" ~count:400
             (Gen.with_pp pp_place place)
             sums_to_its_index
-       :: Selection_suite.tests host))
+       :: group "listed for a processor that holds few"
+            (Selection_suite.kernels (host few))
+       :: Selection_suite.tests (host Run.instructions)))

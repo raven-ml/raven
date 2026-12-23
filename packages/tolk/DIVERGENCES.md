@@ -11501,40 +11501,49 @@ folded to another value.
 - **Pinned by:** the Regalloc suite, `values`; the X86 suite, `assemble`; the
   X86, Arm64 and Riscv64 selection suites, every kernel.
 
-## D568. Where instructions are selected, a block computes first what needs most
+## D568. Where instructions are selected, a block runs the chains that keep a processor busy
 
 - **tinygrad:** `codegen/late/linearizer.py`, whose order is every renderer's.
-- **tolk:** `Linearizer.by_need`, `Linearizer.add_control_flow`.
+- **tolk:** `Linearizer.by_need`, `Linearizer.add_control_flow`, `Isa.Holds`.
 - **Differs:** between two ends of loops or branches, the lines are put in the
   order of Sethi and Ullman: each line after what computes it, of its sources the
   one that holds the most values first. A branch that gives a value, as a
   division has for its rare operands, is one line of that order, and is not
-  chained to the loops beside it. More than 512 instructions that hold at
-  most 8 values for each register of the target keep tinygrad's order.
+  chained to the loops beside it. A target may state how many instructions its
+  processor holds while they wait, how many of them it starts a cycle, and the
+  latency of each. Of the lines to list, the first are then taken whose last
+  `held / starts` cycles have `held` instructions, or all. What they need from
+  before those cycles is listed first, by the same rule, what must end first
+  before the rest, and then they are, by need. What the processor holds whole is
+  listed by need.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
   loads at once. `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it.
-  A long block is faster in tinygrad's order, which lists the halves of wide
-  lanes together, likely as a processor runs together only what it holds at
-  once. `x86/sin_wide` measures it: 1.2 times as long listed half after half,
-  though tinygrad's order holds 101 values of lanes for 16 registers.
+  By need alone, a chain of lines comes after another, and a processor that
+  holds less than one of them runs them one at a time. `x86/sin_wide`, two sines
+  of 4 `float64` each, takes 1.2 times as long so listed as with the two beside
+  each other. Beside each other, more chains take more registers: no more are
+  than keep the processor busy.
   Chained, the branches of divisions run those that depend on the fewest others
   first, and no line moves past one. `Nx.betainc` on NVIDIA, 401 divisions and
   roots, then holds 253 registers and stores 491 more, for 146 and none.
 
-  Both numbers are measured on x86-64, a Core Ultra 5 235, and untimed on arm64
-  and on riscv64 with vectors. Over 139 kernels with inputs of floats and one
-  long block that spills, tinygrad's order pays from 300 to 400 instructions. 512
-  is above that: it leaves those kernels 1.8% behind the better order of each,
-  where a bound of 300 to 400 leaves 1.4 to 1.6%. The 8 values are fitted to one
-  kernel, `x86/decode_2_bits`, which takes 1.3 times as long in tinygrad's order.
-  Of 13 others past that limit, ten would gain without it.
+  Only x86-64 states these. They are those of LLVM's model of Lunar Lake: 180
+  instructions on vectors, 4 a cycle. The rule counts every instruction by them.
+  On a Core Ultra 5 235, whose performance cores LLVM takes for Lunar Lake's,
+  1,553 of 7,219 recorded kernels are listed otherwise than where blocks over 512
+  instructions kept tinygrad's order, and take 0.85 of the time in all. 18 take
+  over 1.05 times as long in each of four passes, the worst 1.18, at 1 us. Five of
+  them, of 1 to 4 us and at 1.06 to 1.10, are unexplained: 5c508618, 1acdd433,
+  df3ec533, 2097ecf7 and 117cf4fa. The others keep more values on the stack, as
+  more chains hold them. `x86/sin_nested_8` is one, at 1.06: its loop is 6%
+  longer, and at 127 KB was past the 64 KB of the instruction cache before.
+  Kernels listed so for other processors of x86-64 are untimed.
 
-  On riscv64 with vectors, a bound of 512 instructions in place of 640 lines
-  changes 522 of 25,038 recorded kernels: 338 list shorter, 4 as long and 180
-  longer, the worst 2.65 times. A vector there is moved to or from the stack at
-  an address in a register, which takes three instructions past 2 KiB. Without
-  vectors, riscv64 states no registers, and every block is listed by need.
+  arm64 and riscv64 state nothing, as neither is timed, and are listed by need.
+  They lose tinygrad's order past 512 instructions, which put some chains beside
+  each other: long blocks may be slower there. arm64's kernels take 0.9% fewer
+  instructions without it, and riscv64's with vectors 3.5%.
 - **Pinned by:** the Linearizer suite, `by_need`, and `branches › it is a line of
   its block to by_need, and stays whole`.
 
@@ -12184,15 +12193,15 @@ folded to another value.
 ## D730. Where a thread waits for what it reads, lines that need not come up
 
 - **tinygrad:** `codegen/late/linearizer.py`, whose order is every renderer's.
-- **tolk:** `Linearizer.by_wait`, `Isa.t.latency`.
-- **Differs:** a target may state how long after an instruction another can read
-  what it returns. Its lines are then ordered once more, after `by_need`
+- **tolk:** `Linearizer.by_wait`, `Isa.Waits`.
+- **Differs:** a target may state that a thread waits, and how long after an
+  instruction another can read what it returns. Its lines are then ordered once more, after `by_need`
   (D568): where the next would wait, the first that would not comes up, of as
   many lines as the longest latency has cycles, if the registers it writes leave
   no file with more than a thread has. A branch that gives a value is one line
   of these, as in `by_need`, and its own lines are ordered likewise. NVIDIA's
-  instructions state a latency. A host runs other lines while one waits, and
-  states none.
+  threads wait. A processor that holds instructions (D568) runs others while one
+  waits, and its lines are left as they are.
 - **Reason:** (d): `by_need` lists a load where it is read, so a thread waits
   for each load alone. On an RTX 5000 Ada, 200 recorded kernels took 1.52 times
   as long as NVRTC's code (geometric mean) before the pass and 1.17 with it, and

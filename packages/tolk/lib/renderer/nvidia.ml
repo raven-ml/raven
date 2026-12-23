@@ -2487,7 +2487,7 @@ module Make () : S = struct
     in
     Lines.isa ~reads_lanes:false ~selection ~guards:true
       ~meeting:(Some { enter; leave })
-      ~files ~spill ~fill ~framed ~latency ~asm set
+      ~files ~spill ~fill ~framed ~pace:(Waits latency) ~asm set
 
   let extra_matcher =
     Ops.Pattern_matcher.concat

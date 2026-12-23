@@ -248,8 +248,7 @@ let pp ppf k = Format.pp_print_string ppf (Uir.render ~color:false k.sink)
 let contents =
   Testable.contramap (List.map Run.stored) (Testable.list Dtypes.value)
 
-let writes_what_it_computes { sink; buffers } =
-  let r = Run.instructions () in
+let writes_what_it_computes r { sink; buffers } =
   let after = List.map (fun (slot, a) -> (slot, Array.copy a)) buffers in
   let write (slot, i, v) = (List.assoc slot after).(i) <- v in
   List.iter write (Interpreter.writes ~buffers sink);
@@ -264,14 +263,35 @@ let writes_what_it_computes { sink; buffers } =
         contents want (Array.to_list got))
     out
 
+let as_listed k = writes_what_it_computes (Run.instructions ()) k
+
+(* An output that the kernel reads and stores, and what a loop leaves in a
+   register, keep their order while chains run beside each other. *)
+let beside_each_other k =
+  let r = Run.instructions () in
+  let few = Checked.holding_few r in
+  let codes r =
+    List.map Isa.code (Ops.src (Ops.nth (Codegen.linearize k.sink r) 1))
+  in
+  cover "chains beside each other" (codes r <> codes few);
+  writes_what_it_computes few k
+
+let laws ~count holds =
+  [
+    prop "a kernel writes what the interpreter computes" ~count
+      (with_pp pp kernel) holds;
+    prop
+      "a kernel that stores in an order it reads writes what the interpreter \
+       computes"
+      ~count (with_pp pp scattered) holds;
+  ]
+
 let () =
   exit
     (run "drawn kernels"
        [
-         prop "a kernel writes what the interpreter computes" ~count:300
-           (with_pp pp kernel) writes_what_it_computes;
-         prop
-           "a kernel that stores in an order it reads writes what the \
-            interpreter computes"
-           ~count:300 (with_pp pp scattered) writes_what_it_computes;
+         group "as the host's instructions are listed"
+           (laws ~count:300 as_listed);
+         group "listed for a processor that holds few"
+           (laws ~count:100 beside_each_other);
        ])

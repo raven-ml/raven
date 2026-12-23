@@ -1358,10 +1358,8 @@ let do_linearize (ren : Renderer.t) info sink =
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
   let lines = linearize_cleanups (Linearizer.linearize sink) in
   let lines =
-    (* A target that states no registers has none for lanes. *)
-    let count (r : Renderer.registers) = r.count in
-    let registers = Option.fold ren.registers ~none:0 ~some:count in
-    if Renderer.selects ren then Linearizer.by_need ~registers lines else lines
+    Option.fold ren.isa ~none:lines ~some:(fun isa ->
+        Linearizer.by_need isa lines)
   in
   let sink = last lines in
   let sink, lines =

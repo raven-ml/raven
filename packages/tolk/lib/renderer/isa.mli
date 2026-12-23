@@ -300,6 +300,22 @@ type meeting = {
     threads only where its range's trips differ between them by
     {!Uniform.varying}: elsewhere there is no meeting. *)
 
+(** The type for how a processor runs a list. A [latency] gives the cycles from
+    the start of an instruction that returns a value to that of the first that
+    can read it. An instruction whose time isn't fixed, as a load, has a typical
+    one. *)
+type pace =
+  | Waits of (Ops.t -> int)
+      (** [Waits latency] is a thread's that waits for what a line reads and
+          meanwhile starts nothing else. {!Linearizer.by_wait} moves lines up
+          into the waits. *)
+  | Holds of { latency : Ops.t -> int; held : int; starts : int }
+      (** A processor's that holds [held] instructions, at least [1], until what
+          they read is there, and meanwhile starts others that come later in the
+          list. Of those it holds it starts [starts] a cycle at most, at least
+          [1]: of one kind, as multiply-adds, it may start fewer.
+          {!Linearizer.by_need} lists chains of lines beside each other. *)
+
 type t = {
   selection : Ops.t -> selection;
       (** [selection sink] is how the kernel [sink], which {!ready} gives, is
@@ -350,12 +366,10 @@ type t = {
           {!copy} becomes a move, or nothing where its two registers are one,
           and each instruction that writes its first operand is preceded by a
           move where it needs one. {!after_allocation} applies them. *)
-  latency : (Ops.t -> int) option;
-      (** The cycles from the start of an instruction to that of the first that
-          can read what it returns, where a thread that reads it sooner waits
-          and does nothing else, or [None] where a processor runs other lines
-          meanwhile. An instruction whose time isn't fixed, as a load, has a
-          typical one. {!Linearizer.by_wait} orders lines by it. *)
+  pace : pace option;
+      (** How a processor runs a list, or [None] where the set doesn't state it,
+          and its lines are listed only to hold few values
+          ({!Linearizer.by_need}). *)
   asm : Ops.t -> Ops.t -> string;
       (** [asm prg lin] is the machine code of the {!Op.Program} [prg], whose
           instructions are the {!Op.Linear} [lin]. *)

@@ -27,5 +27,8 @@ type machine = {
 }
 (** The type for machines that run a renderer's kernels. *)
 
+val kernels : machine -> Windtrap.test list
+(** [kernels m] is {!tests}[ m] but for the kernels of one operation. *)
+
 val tests : machine -> Windtrap.test list
 (** [tests m] is the suite on [m]. *)

@@ -339,6 +339,15 @@ let runs_in nodes r =
   List.iter visit (List.rev nodes);
   Ops.Tbl.mem found
 
+(* A set that doesn't state how a processor runs a list, and one for a processor
+   that holds [held] instructions, starts [starts] of them a cycle and takes
+   [latency] cycles for each. *)
+let unstated = Toy.isa { Toy.general = 16; vector = 16 }
+
+let holding ~held ~starts ~latency =
+  let latency = Fun.const latency in
+  { unstated with pace = Some (Holds { latency; held; starts }) }
+
 (* Between a branch's range and its end stand only lines that run in it. *)
 let branches_whole sink lines =
   let runs_in = runs_in (Ops.toposort ~calls:Skip sink) in
@@ -695,9 +704,8 @@ let branches =
       prop "it is a line of its block to by_need, and stays whole"
         ~examples:[ tested_outside ] operations_gen (fun k ->
           let k = Linearizer.add_control_flow k in
-          let lines =
-            Linearizer.by_need ~registers:16 (Linearizer.linearize k)
-          in
+          let isa = holding ~held:8 ~starts:4 ~latency:2 in
+          let lines = Linearizer.by_need isa (Linearizer.linearize k) in
           is_topological k lines;
           loops_nest lines;
           branches_whole k lines);
@@ -724,8 +732,7 @@ let branches =
           in
           raises_match
             (Exn.invalid_arg ~sub:"a line reads what only a branch computes")
-            (fun () ->
-              Linearizer.by_need ~registers:16 (around 0 [ x ] x @ read)));
+            (fun () -> Linearizer.by_need unstated (around 0 [ x ] x @ read)));
     ]
 
 (* Binary operations over values that are lines of their own. *)
@@ -782,6 +789,30 @@ let blocks lines =
   in
   List.fold_right add lines [ [] ]
 
+(* Instructions that read two of the forty before them, or none where one is
+   missing, and a last one that reads those that no other does. *)
+let web =
+  let back = Gen.int_range 1 40 in
+  let code = Gen.of_list ~pp:Format.pp_print_string [ "add"; "mul" ] in
+  let entry = Gen.triple code back back in
+  Gen.list ~size:(Gen.int_range 1 600) entry
+
+let web_of entries =
+  let add us (code, a, b) =
+    let nth n = List.nth_opt us (n - 1) in
+    let k = Ops.int ~dtype:Int32 (List.length us) in
+    let u =
+      match (nth a, nth b) with
+      | Some a, Some b -> Ops.ins a code [ b ]
+      | _ -> Ops.ins k "imm" []
+    in
+    if List.memq u us then us else u :: us
+  in
+  let us = List.fold_left add [] entries in
+  let is_read u = List.exists (fun v -> List.memq u (Ops.src v)) us in
+  let unread = List.filter (Fun.negate is_read) us in
+  List.rev (Ops.ins ~dtype:Void (List.hd us) "store" unread :: us)
+
 let by_need =
   let seed = Ops.ins (Ops.int ~dtype:Int32 0) "imm" [] in
   (* every leaf another instruction, with one line that no line of it reads *)
@@ -828,32 +859,98 @@ let by_need =
   let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
   group "by_need"
     [
-      cases "chains run one after another where they are short or many"
+      cases "chains run one after another where a set states nothing"
         ~id:(fun (count, length) -> Format.asprintf "%d of %d" count length)
         [ (2, 250); (200, 5) ]
         (fun (count, length) ->
-          let after = Linearizer.by_need ~registers:16 (chains count length) in
+          let after = Linearizer.by_need unstated (chains count length) in
           equal int 1 (held after));
-      test "lines that are no instruction do not make a block long" (fun () ->
-          let constants = List.init 100 (fun k -> Ops.int (1000 + k)) in
-          let before = constants @ chains 2 250 in
-          equal int 1 (held (Linearizer.by_need ~registers:16 before)));
-      cases "chains of a long block stay together"
-        ~id:(fun (count, _, registers) ->
-          Format.asprintf "%d with %d registers" count registers)
-        [ (2, 260, 16); (200, 5, 32) ]
-        (fun (count, length, registers) ->
-          let before = chains count length in
-          equal lines before (Linearizer.by_need ~registers before));
+      cases "chains that a processor holds whole run one after another"
+        ~id:(fun (count, length) -> Format.asprintf "%d of %d" count length)
+        [ (2, 9); (4, 4) ]
+        (fun (count, length) ->
+          let isa = holding ~held:20 ~starts:20 ~latency:1 in
+          let after = Linearizer.by_need isa (chains count length) in
+          equal int 1 (held after));
+      cases "chains that end before it starts all it holds do too"
+        ~id:(fun latency -> Format.asprintf "%d cycles each" latency)
+        [ 1; 2 ]
+        (fun latency ->
+          let isa = holding ~held:40 ~starts:2 ~latency in
+          let after = Linearizer.by_need isa (chains 20 ((20 / latency) - 1)) in
+          equal int 1 (held after));
+      cases "longer chains run beside each other, as many as keep it busy"
+        ~id:(fun (count, starts, latency, _) ->
+          Format.asprintf "%d, %d a cycle, %d cycles each" count starts latency)
+        [ (8, 1, 1, 1); (8, 2, 1, 2); (8, 2, 2, 4); (8, 4, 1, 4); (3, 4, 1, 3) ]
+        (fun (count, starts, latency, at_once) ->
+          let isa = holding ~held:20 ~starts ~latency in
+          let after = Linearizer.by_need isa (chains count 60) in
+          equal int at_once (held after));
+      (* The processor starts all it holds in 10 cycles. Cut 10 cycles before
+         their ends, again and again, the long chain has 20 lines left where the
+         short one has none. *)
+      cases "what must end first is listed first, wherever it is given"
+        ~id:(fun long_first -> if long_first then "last" else "first")
+        [ true; false ]
+        (fun long_first ->
+          let chain code length =
+            let next us _ = Ops.ins (List.hd us) code [] :: us in
+            let start = Ops.ins (Ops.int ~dtype:Int32 length) code [] in
+            let us =
+              List.fold_left next [ start ] (List.init (length - 1) Fun.id)
+            in
+            List.rev (Ops.ins ~dtype:Void (List.hd us) "store" [] :: us)
+          in
+          let long = chain "long" 60 and short = chain "short" 40 in
+          let isa = holding ~held:20 ~starts:2 ~latency:1 in
+          let after =
+            Linearizer.by_need isa
+              (if long_first then long @ short else short @ long)
+          in
+          let expected =
+            let slice n us = List.take 10 (List.drop n us) in
+            let round n = slice n short @ slice (n + 20) long in
+            List.take 20 long @ List.concat_map round [ 0; 10; 20 ]
+          in
+          equal lines expected (List.take 80 after));
+      test "lines that are no instruction do not make a chain long" (fun () ->
+          let chain k =
+            let start = Ops.ins (Ops.int ~dtype:Int32 k) "imm" [] in
+            let next (u, lines) n =
+              let constant = Ops.int ((100 * k) + n) in
+              let u = Ops.ins u "add" [ constant ] in
+              (u, u :: constant :: lines)
+            in
+            let u, lines =
+              List.fold_left next (start, [ start ]) (List.init 8 Fun.id)
+            in
+            List.rev (Ops.ins ~dtype:Void u "store" [] :: lines)
+          in
+          let isa = holding ~held:20 ~starts:2 ~latency:1 in
+          let after =
+            Linearizer.by_need isa (List.concat_map chain [ 1; 2; 3 ])
+          in
+          equal int 1 (held (List.filter (Ops.is Op.Call) after)));
+      prop "each line of a graph comes once, after its sources" ~count:200 web
+        (fun entries ->
+          let before = web_of entries in
+          let isa = holding ~held:20 ~starts:4 ~latency:2 in
+          let after = Linearizer.by_need isa before in
+          cover "computations beside each other"
+            (not (List.equal ( == ) (Linearizer.by_need unstated before) after));
+          equal lines (sorted before) (sorted after);
+          equal lines [] (follows_sources after));
       prop "a tree holds the fewest values at once" ~count:200 tree (fun t ->
           let before, _ = lines_of t in
           cover "an operand that needs more than the one before it"
             (held before > fewest t);
-          equal int (fewest t) (held (Linearizer.by_need ~registers:16 before)));
+          equal int (fewest t) (held (Linearizer.by_need unstated before)));
       cases "each line stays between the same bounds, after its sources"
         ~id:Fun.id (recorded `Chain) (fun name ->
           let before = Linearizer.linearize (sink name "_chained") in
-          let after = Linearizer.by_need ~registers:16 before in
+          let isa = holding ~held:20 ~starts:4 ~latency:2 in
+          let after = Linearizer.by_need isa before in
           equal (list lines)
             (List.map sorted (blocks before))
             (List.map sorted (blocks after));
@@ -865,7 +962,7 @@ let by_need =
           let next = Ops.ins seed "inc" [] in
           let store = Ops.ins ~dtype:Void next "store" [ register ] in
           let after =
-            Linearizer.by_need ~registers:16 [ seed; register; next; store ]
+            Linearizer.by_need unstated [ seed; register; next; store ]
           in
           equal lines [ register ] (List.take 1 after));
     ]
@@ -1100,7 +1197,11 @@ let held (isa : Isa.t) before after =
 
 (* The order that [by_wait]'s documentation states, a row at a time. *)
 let rec by_rule ?ahead (isa : Isa.t) lines =
-  let latency = Option.get isa.latency in
+  let latency =
+    match isa.pace with
+    | Some (Waits latency) -> latency
+    | _ -> invalid_arg "no thread waits"
+  in
   let longest n u =
     if Ops.is Op.Call u && Ops.dtype u <> Dtype.Void then Int.max n (latency u)
     else n
@@ -1179,11 +1280,11 @@ let by_wait =
           List.nth cycles (Char.code name.[1] - Char.code '0')
       | _ -> 1
     in
-    { (Toy.with_others few machine) with latency = Some latency }
+    { (Toy.with_others few machine) with pace = Some (Waits latency) }
   in
   group "by_wait"
     [
-      test "a set that states no latency keeps the order" (fun () ->
+      test "a set that states no wait keeps the order" (fun () ->
           let before = list_of machine [ Made (3, []); Made (0, [ 0 ]) ] in
           equal lines before
             (Linearizer.by_wait ~threads:1 (Toy.isa machine) before));
@@ -1395,9 +1496,9 @@ let workgroup =
   let latency u =
     match Isa.code u with Some "ld" -> 40 | Some "MUL" -> 7 | _ -> 1
   in
-  let toy latency =
+  let toy pace =
     let wrap isa =
-      Allocation.checked ~sets_flags:Toy.sets_flags { isa with Isa.latency }
+      Allocation.checked ~sets_flags:Toy.sets_flags { isa with Isa.pace }
     in
     Toy.renderer ~wrap { general = 12; vector = 4 }
   in
@@ -1488,10 +1589,11 @@ let workgroup =
                (List.map stored (Toy.run ~threads:2 ~inputs:[] lines))));
       prop "stores what it says" ~count:200 work (fun entries ->
           let sink, crossed = kernel_of entries in
-          let listed latency =
-            Ops.src (Ops.nth (Codegen.linearize sink (toy latency)) 1)
+          let listed pace =
+            Ops.src (Ops.nth (Codegen.linearize sink (toy pace)) 1)
           in
-          let by_need = listed None and by_wait = listed (Some latency) in
+          let by_need = listed None
+          and by_wait = listed (Some (Waits latency)) in
           let count = List.length entries + 1 in
           let of_store (s : Toy.store) =
             let value =

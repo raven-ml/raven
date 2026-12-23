@@ -40,6 +40,17 @@ let row_of table u =
       | None when Isa.is_copy u || Isa.is_label u -> None
       | None -> invalid_argf "no row is named %s" name)
 
+let latency ~row_of cycles ~others =
+  let by_name = Hashtbl.create 64 in
+  let add n (row : _ Listing.row) = Hashtbl.replace by_name row.name n in
+  List.iter (fun (n, rows) -> List.iter (add n) rows) cycles;
+  fun u ->
+    match row_of u with
+    | None -> 1
+    | Some row ->
+        let listed = Hashtbl.find_opt by_name row.Listing.name in
+        Option.value listed ~default:(others row)
+
 (* Selection *)
 
 type ('operand, 'code) selection = {
@@ -333,7 +344,7 @@ let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files ~spill
-    ~fill ~framed ?latency ~asm set =
+    ~fill ~framed ?pace ~asm set =
   let selection sink =
     let s = selection sink in
     { Isa.isel_matcher = isel_matcher s; jump = s.jump }
@@ -358,6 +369,6 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     from_memory;
     insert_linearized = framed;
     post_regalloc_matcher = each (fun _ -> after);
-    latency;
+    pace;
     asm = (fun prg lines -> asm prg (Ops.src lines));
   }

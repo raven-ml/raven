@@ -286,11 +286,20 @@ let left stores =
   Hashtbl.fold (fun (slot, i) x acc -> (slot, i, x) :: acc) last []
   |> List.sort (fun (s, i, _) (s', i', _) -> compare (s, i) (s', i'))
 
+(* What [k] writes, which its order leaves alone: also with chains beside each
+   other. *)
 let written k =
-  let prg = Codegen.linearize k toy in
-  Toy.run ~inputs:(Kernel_opts.inputs k) (Ops.src (Ops.nth prg 1))
-  |> List.map (fun (s : Toy.store) -> (s.slot, s.element, s.value))
-  |> left
+  let by r =
+    let prg = Codegen.linearize k r in
+    Toy.run ~inputs:(Kernel_opts.inputs k) (Ops.src (Ops.nth prg 1))
+    |> List.map (fun (s : Toy.store) -> (s.slot, s.element, s.value))
+    |> left
+  in
+  let by_need = by toy in
+  equal (list Kernel_opts.write) ~msg:"listed for a processor that holds few"
+    by_need
+    (by (Checked.holding_few toy));
+  by_need
 
 let kernel ?(opts = []) loops =
   Ops.sink ~kernel:(Ops.kernel_info ~opts_to_apply:opts ()) loops

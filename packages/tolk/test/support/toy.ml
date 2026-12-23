@@ -261,7 +261,7 @@ let isa m : Isa.t =
     from_memory;
     insert_linearized = in_frame;
     post_regalloc_matcher = each after_allocation;
-    latency = None;
+    pace = None;
     asm = (fun _ _ -> "");
   }
 
