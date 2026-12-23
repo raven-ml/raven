@@ -14,18 +14,19 @@
    row or column stack outward in steps:
 
    {v
-   figure titles    each step is as deep as its deepest guide along the edge,
-   legends          so the axis titles and headers of neighbours line up
-   header titles
-   headers
+   figure titles    past what their own node has beside them
+   legends
+   header titles    each step is as deep as its deepest guide along the edge,
+   headers          so the axis titles and headers of neighbours line up
    axis titles
    axes
    ──────────────── the edge the data areas of a row or column share
    v}
 
-   The legends and figure titles of a grid take the steps after those of its
-   cells. An inside legend takes none: it lies in the data area of the panel at
-   its place of its node, which must hold it.
+   The legends and figure titles of a grid stand past its cells'. An edge is as
+   deep as the node that reaches furthest from it. An inside legend takes no
+   step: it lies in the data area of the panel at its place of its node, which
+   must hold it.
 
    A legend is on the smallest node holding the panels it serves. A grid makes
    each gap the protrusions that meet it plus a gap, gives each track what its
@@ -1094,11 +1095,11 @@ let build (r : Resolved.t) asks scales =
 
    The data areas of a column share a left and a right edge, and those of a row
    a top and a bottom one; the sides of a grid lie on the edges of the cell that
-   holds it. The guides on an edge stand outward from it in steps. The titles of
-   axes, the headers and their titles line up along the whole edge, each step
-   from where the one before ends, whichever node they are on. A legend or a
-   figure title stands by what it serves, past the guides beside that alone; the
-   steps of a grid's follow those of its cells. *)
+   holds it. The guides on an edge stand outward from it. The titles of axes, the
+   headers and their titles line up along the whole edge in steps, each from
+   where the one before ends, whichever node they are on. A legend or a figure
+   title stands by what it serves, past the guides beside that alone; those of a
+   grid stand past its cells'. *)
 
 let on (p : Guide.sides) : side -> float = function
   | `Left -> p.left
@@ -1122,11 +1123,17 @@ let slide a (g : Guide.t) =
 let stacked (l : laid) =
   Option.is_some l.guide.bounds && Option.is_none (Guide.inside l.guide.spec)
 
-(* The guides on an edge: the depth of each step, how far the guides on the
-   adjacent sides reach past its ends, and the first step that clears that. *)
-type edge = { steps : float array; past : float; from : int }
+(* The guides on an edge: the depth of each step that the axes, the headers and
+   their titles share along it, how far the guides on the adjacent sides reach
+   past its ends, the first step that clears that, and the legends and titles
+   that stand past those of their own node. *)
+type edge = { steps : float array; past : float; from : int; piles : pile list }
 
-let bare = { steps = [||]; past = 0.; from = max_int }
+(* The legends or the titles of a node on an edge: their step, their depth and
+   what the node has under them. *)
+and pile = { step : int; depth : float; under : edge }
+
+let bare = { steps = [||]; past = 0.; from = max_int; piles = [] }
 
 let join a b =
   let n = Array.length a.steps and m = Array.length b.steps in
@@ -1135,14 +1142,15 @@ let join a b =
     steps = Array.init (Int.max n m) (fun i -> Float.max (at a n i) (at b m i));
     past = Float.max a.past b.past;
     from = Int.min a.from b.from;
+    piles = a.piles @ b.piles;
   }
 
 (* [cleared e k d] is [d], or where the step [k] of [e] clears its corners if
    that is further. *)
 let cleared e k d = if e.from <= k then Float.max d e.past else d
 
-(* [offset k e] is where the step [k] of [e] starts, each step after the one
-   before. *)
+(* [offset k e] is where the shared step [k] of [e] starts, each step after the
+   one before. *)
 let offset k e =
   let d = ref 0. in
   for i = 0 to k do
@@ -1151,7 +1159,34 @@ let offset k e =
   done;
   !d
 
-let protrudes e = Float.max (offset (Array.length e.steps) e) e.past
+(* [lined whole short k] is where the shared step [k] of the edge [whole] starts
+   from a node that lies [short] inside it. Axes stand on the node. *)
+let lined whole short k = if k = 0 then 0. else offset k whole +. short
+
+(* [reach whole short floor e] is how far the guides [e] of a node that lies
+   [short] inside the edge [whole] reach from the node, their legends and titles
+   standing at [floor] or further. *)
+let rec reach whole short floor e =
+  let d = ref 0. in
+  Array.iteri
+    (fun i l -> if l > 0. then d := Float.max !d (lined whole short i +. l))
+    e.steps;
+  let past d p =
+    let under = Float.max floor (reach whole short floor p.under) in
+    Float.max d (cleared whole p.step under +. p.depth)
+  in
+  List.fold_left past !d e.piles
+
+let protrudes e = Float.max (reach e 0. 0. e) e.past
+
+(* [raised shared e] is [e] with its legends and titles past [shared] too. *)
+let rec raised shared e =
+  let pile p = { p with under = join shared (raised shared p.under) } in
+  { e with piles = List.map pile e.piles }
+
+(* [below k e] is what lies under the step [k] of a node whose guides are [e]. *)
+let rec below k e =
+  match e.piles with [ p ] when p.step >= k -> below k p.under | _ -> e
 
 (* The edges of a node, per column and row, and of its cells. *)
 type edges = {
@@ -1232,24 +1267,45 @@ let within guides (at, (l : laid)) =
       ((if band < l.band then before +. d else before), all +. d))
     depths (0., 0.)
 
-(* [takes node level guides x] is what [x], among [guides] of [node], takes of
-   the edge it stands on. A guide beside several cells lies over their corners,
-   and so does a title along the cell of a panel of a fixed aspect, and the
-   labels at the ends of a bar: each clears what reaches past them. *)
+(* [clears node level x] is the step of the guide [x] of [node] if it clears what
+   reaches past the corners, and [max_int] otherwise. A guide beside several
+   cells lies over their corners, and so does a title along the cell of a panel
+   of a fixed aspect, and the labels at the ends of a bar. *)
+let clears node level (_, (l : laid)) =
+  let k = step level l.guide.spec in
+  let over =
+    match node with
+    | Grid _ -> true
+    | Panel { ratio; _ } ->
+        (Option.is_some ratio && not (on_panel l.guide.spec))
+        || (horizontal l.guide.spec.side && Guide.is_bar l.guide)
+  in
+  if k > 0 && over then k else max_int
+
+(* [takes node level guides x] is what the axis, header or title of either [x],
+   among [guides] of [node], takes of the edge it stands on. *)
 let takes node level guides ((_, (l : laid)) as x) =
   let k = step level l.guide.spec in
   let steps = Array.make (k + 1) 0. in
   steps.(k) <- snd (within guides x);
-  let spans = match node with Grid _ -> true | Panel _ -> false in
-  let narrower =
-    match node with
-    | Panel { ratio = Some _; _ } -> not (on_panel l.guide.spec)
-    | _ -> false
+  { bare with steps; from = clears node level x }
+
+(* [over_cells node level guides tracks side] is what the axes, headers and
+   titles of either among [guides] of [node] take of the edge [side] of its cells
+   of [tracks]. *)
+let over_cells node level guides tracks side =
+  let c0, c1, r0, r1 = tracks in
+  let over (((c0', c1', r0', r1') as at), (l : laid)) =
+    stacked l
+    && equal_side l.guide.spec.side side
+    && track at side = track tracks side
+    && Guide.tier l.guide.spec.kind < Guide.legend_tier
+    &&
+    if horizontal side then c0' <= c1 && c0 <= c1' else r0' <= r1 && r0 <= r1'
   in
-  let over =
-    spans || narrower || (horizontal l.guide.spec.side && Guide.is_bar l.guide)
-  in
-  { bare with steps; from = (if k > 0 && over then k else max_int) }
+  List.fold_left
+    (fun acc x -> if over x then join acc (takes node level guides x) else acc)
+    bare guides
 
 (* [edges node] is the edges of [node]. *)
 let rec edges node =
@@ -1281,24 +1337,53 @@ let rec edges node =
     let a = of_side e side and k = track at side in
     if k >= 0 && k < Array.length a then a.(k) <- join a.(k) x
   in
+  let guides = List.filter (fun (_, l) -> stacked l) (standing node) in
   (match node with
   | Panel _ -> ()
   | Grid g ->
       List.iter2
-        (fun c i -> List.iter (fun s -> add (covers c) s (outer i s)) sides)
+        (fun c i ->
+          let at = covers c in
+          let on side =
+            match outer i side with
+            | { piles = []; _ } as e -> e
+            | e -> raised (over_cells node level guides at side) e
+          in
+          List.iter (fun s -> add at s (on s)) sides)
         g.cells inner);
-  let guides = standing node in
   List.iter
     (fun ((at, (l : laid)) as x) ->
-      if stacked l then begin
-        let side = l.guide.spec.side and p = Guide.protrusion l.guide in
+      let side = l.guide.spec.side and p = Guide.protrusion l.guide in
+      if Guide.tier l.guide.spec.kind < Guide.legend_tier then
         add at side (takes node level guides x);
-        List.iter
-          (fun s ->
-            if not (equal_side s side) then add at s { bare with past = on p s })
-          sides
-      end)
+      List.iter
+        (fun s ->
+          if not (equal_side s side) then add at s { bare with past = on p s })
+        sides)
     guides;
+  (* The legends of an edge, then the titles, stand on all the node has there. *)
+  let pile tier side k under =
+    let on (at, (l : laid)) =
+      Guide.tier l.guide.spec.kind = tier
+      && equal_side l.guide.spec.side side
+      && track at side = k
+    in
+    match List.filter on guides with
+    | [] -> under
+    | ((_, l) as x) :: _ as xs ->
+        let clear from x = Int.min from (clears node level x) in
+        let step = step level l.guide.spec and depth = snd (within guides x) in
+        let from = List.fold_left clear under.from xs in
+        { under with from; piles = [ { step; depth; under } ] }
+  in
+  List.iter
+    (fun tier ->
+      List.iter
+        (fun side ->
+          let a = of_side e side in
+          Array.iteri (fun k under -> a.(k) <- pile tier side k under) a)
+        sides)
+    [ Guide.legend_tier; Guide.title_tier ];
   e
 
 (* [part em node] is [node] with the legends of each side following one another
@@ -1850,29 +1935,15 @@ type border = {
 (* [start own b far cell k] is where the step [k] starts on a side of a node
    that its own guides take [own] of, on the border [b], from the edge of the
    guide's frame, which lies [far] inside [b.far] and [cell] inside [b.cell].
-   Axes stand on the node. Headers and the titles of axes and headers line up
-   from [b.far], those of grids from their cells. Legends and figure titles stand
-   past the guides of the node and of the grids holding it beside it, but clear
-   what reaches past a corner anywhere on the border, so that the titles of one
-   row line up. *)
+   Headers and the titles of axes and headers line up from [b.far], those of
+   grids from their cells. Legends and figure titles stand past the guides of the
+   node and of the grids holding it beside it, but clear what reaches past a
+   corner anywhere on the border, so that the titles of one row line up. *)
 let start own b far cell k =
-  let lined short i = if i = 0 then 0. else offset i b.whole +. short in
-  if k < Guide.legend_tier then lined far k
-  else begin
-    let d = ref 0. in
-    let past i e short =
-      if i < Array.length e.steps && e.steps.(i) > 0. then
-        let s =
-          if i < Guide.legend_tier then lined short i else cleared b.whole i !d
-        in
-        d := Float.max !d (s +. e.steps.(i))
-    in
-    for i = 0 to k - 1 do
-      past i own far;
-      past i b.shared cell
-    done;
-    cleared b.whole k !d
-  end
+  if k < Guide.legend_tier then lined b.whole far k
+  else
+    let floor = reach b.whole cell 0. b.shared in
+    cleared b.whole k (Float.max floor (reach b.whole far floor (below k own)))
 
 (* [placed em node geo] is each laid guide of [node] with the origin of its
    frame on the page, those of its cells first. *)
@@ -1892,19 +1963,8 @@ let placed em node geo =
     in
     let cell_border tracks side =
       let k = track tracks side in
-      let beside (tracks', (l : laid)) =
-        let c0, c1, r0, r1 = tracks and c0', c1', r0', r1' = tracks' in
-        stacked l
-        && equal_side l.guide.spec.side side
-        && track tracks' side = k
-        && Guide.tier l.guide.spec.kind < Guide.legend_tier
-        &&
-        if horizontal side then c0' <= c1 && c0 <= c1'
-        else r0' <= r1 && r0 <= r1'
-      in
       let b = border side k in
-      let add shared x = join shared (takes node e.level guides x) in
-      let shared = List.fold_left add b.shared (List.filter beside guides) in
+      let shared = join b.shared (over_cells node e.level guides tracks side) in
       { b with shared }
     in
     let acc =

@@ -130,6 +130,7 @@ type kind =
   | Frame
 
 let legend_tier = 4
+let title_tier = 5
 let tiers = 6
 
 let tier = function
@@ -138,7 +139,7 @@ let tier = function
   | Axis { part = Header _; _ } -> 2
   | Axis { part = Scale_title { headers = true; _ }; _ } -> 3
   | Legend _ -> legend_tier
-  | Title _ -> 5
+  | Title _ -> title_tier
 
 type spec = { id : id; side : side; kind : kind }
 

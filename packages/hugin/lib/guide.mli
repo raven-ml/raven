@@ -114,6 +114,9 @@ val tier : kind -> int
 val legend_tier : int
 (** [legend_tier] is the tier of legends. *)
 
+val title_tier : int
+(** [title_tier] is the tier of figure titles, the outermost. *)
+
 val tiers : int
 (** [tiers] is the number of tiers. *)
 

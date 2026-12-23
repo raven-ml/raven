@@ -2425,16 +2425,17 @@ val layout :
     Panels and grids are nodes, and only their data areas take tracks. Axes,
     headers, legends and titles are guides on a side of a node or of some cells
     of a grid ({!section-guides}). The guides on one edge of a row or column
-    stack outward in steps, in the order given there, each as deep as its
-    deepest guide, and the steps of a grid follow those of its cells. Axes stand
-    on their panel. The titles of axes, the headers and their titles line up
-    along the edge, from its outermost data area. A legend or a figure title
-    stands past what its own panel or grid has on that side. Titles of figures
-    share a band where they lie the theme's gap ({!Theme.section-lengths})
-    apart, and the legends of a side where the side is long enough for them one
-    after another; another starts a band further out. Bands, the rows that
-    legend entries above or below their panels wrap into, and the lines that
-    texts break into are decided at the shortest lengths the figure can take.
+    stack outward in the order given there. Axes stand on their panel. The
+    titles of axes, the headers and their titles line up along the edge, from
+    its outermost data area, in steps as deep as their deepest guide. A legend
+    or a figure title stands past what its own panel or grid has on that side,
+    and the edge is as deep as the panel or grid that reaches furthest. Titles
+    of figures share a band where they lie the theme's gap
+    ({!Theme.section-lengths}) apart, and the legends of a side where the side
+    is long enough for them one after another; another starts a band further
+    out. Bands, the rows that legend entries above or below their panels wrap
+    into, and the lines that texts break into are decided at the shortest
+    lengths the figure can take.
 
     Titles, headers and names break at their spaces to fit: a title within its
     cell's side, the title of a colour bar within the bar, a header above or

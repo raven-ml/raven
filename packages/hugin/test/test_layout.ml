@@ -2573,6 +2573,28 @@ let placement_group =
         ]
         (fun (_, size, f, sub) ->
           raises_match (Exn.invalid_arg ~sub) (fun () -> lay size f));
+      test "a row is as deep as its deepest cell" (fun () ->
+          let above cells =
+            let l = lay (Size.figure 400. 200.) (grid [ cells ]) in
+            200. -. Box2.maxy (List.hd (boxes l))
+          in
+          let headers = above [ bare; in_facets ramp ] in
+          let one = above [ title "T" bare; bare ] in
+          let two = above [ title "T\nU" bare; bare ] in
+          equal close (Float.max headers one)
+            (above [ title "T" bare; in_facets ramp ]);
+          equal close (Float.max headers two)
+            (above [ title "T\nU" bare; in_facets ramp ]);
+          less float_exact ~than:two headers);
+      test "a grid's title stands past its deepest cell" (fun () ->
+          let gap cells =
+            let l =
+              lay (Size.figure 400. 200.) (title "All" (grid [ cells ]))
+            in
+            bottom l "All" -. Box2.maxy (List.hd (boxes l))
+          in
+          let tall = title "T\nU" bare in
+          equal close (gap [ tall; bare ]) (gap [ tall; in_facets ramp ]));
       test "a title shorter than its panel clears no corner" (fun () ->
           let f =
             dot ~x:(num ramp) ~y:(num ~title:"a y title over its panel" ramp) ()
@@ -2972,6 +2994,18 @@ let no_overlap =
         cols = 2;
         titles = Some ("a very very long title for a scale here", "a", "a");
         size = `Panels (20., 20.);
+      };
+      (* A title on a legend that stands past the title of an axis of the
+         grid. *)
+      {
+        base with
+        cols = 2;
+        exps = [ (0, 0); (0, 6) ];
+        forms = [ Titled "a" ];
+        colour = Categories;
+        side = `Top;
+        shared = true;
+        top = true;
       };
       (* Cells of every form, in rows and columns with marks. *)
       {
