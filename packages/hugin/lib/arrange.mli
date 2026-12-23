@@ -13,8 +13,7 @@ module Text := Hugin_text.Text
 
 (** The scope of a scale. *)
 type key =
-  | Figure
-  | Node of Common.id
+  | Node of Common.id  (** The whole figure at its root. *)
   | Cell of Common.id
   | Panels_of of Common.id * Common.id
       (** Per panel of the mark, in the cell. *)
@@ -22,10 +21,13 @@ type key =
 
 val equal_key : key -> key -> bool
 
-type shares = (string * key) list
+type shares = {
+  figure : Common.id;  (** The root of the figure, an {!Figure.Inset}'s own. *)
+  given : (string * key) list;  (** By {!Figure.Share}, innermost first. *)
+}
 
 type env = {
-  shares : shares;  (** Innermost first. *)
+  shares : shares;
   pending : string list;  (** Independent names awaiting the node's children. *)
   cell : Common.id;  (** The innermost grid cell, or the root. *)
 }
@@ -54,9 +56,12 @@ type content = {
   held : (Common.id * shares) list;
       (** The nodes that lie in the content, each with the scopes a channel
           there reads. *)
+  insets : (Common.id * Hugin_gg.Box2.t * shaped) list;
+      (** The figures drawn over each panel, each with its root and its part of
+          the panel. *)
 }
 
-type shaped = { titles : (Text.Layout.halign * Text.t) list; body : body }
+and shaped = { titles : (Text.Layout.halign * Text.t) list; body : body }
 and body = Single of content | Arr of arr
 
 and arr = {
@@ -88,9 +93,10 @@ type t = { shaped : shaped; order : Common.id list; reads : read list }
 val arrange : View.t -> Figure.t -> t
 (** [arrange view f] is [f] arranged, its binds reading [view]. *)
 
-val legends : shaped -> (Common.id * Figure.guide * key) list
-(** [legends s] is the legends of the contents of [s], in reading order. *)
+val panels : Common.id -> shaped -> (Common.id * content) list
+(** [panels id s] is the cells of the figure [s] of root [id] that hold content,
+    with their ids, in reading order. *)
 
-val panels : shaped -> (Common.id * content) list
-(** [panels s] is the cells of [s] that hold content, with their ids, in reading
-    order. *)
+val figures : shaped -> (Common.id * shaped) list
+(** [figures s] is [s] and the figures of its insets, each once, with their
+    roots, each before its own insets. *)

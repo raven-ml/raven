@@ -4,6 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 open Hugin_float_text
+module Box2 = Hugin_gg.Box2
 module Text = Hugin_text.Text
 module Picture = Hugin_vg.Picture
 module Scale = Hugin_kit.Scale
@@ -72,6 +73,7 @@ type t =
   | Clip of t
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
+  | Inset of Box2.t * t
   | Guide of guide
   | Frame
 
@@ -224,9 +226,10 @@ let rec equal f g =
       | Some Type.Equal -> fn == fn'
       | None -> false)
   | Guide g, Guide g' -> equal_guide g g'
+  | Inset (at, f), Inset (at', g) -> Box2.equal at at' && equal f g
   | Frame, Frame -> true
   | ( ( Mark _ | Layer _ | Grid _ | Span _ | Share _ | Title _ | Coord_sys _
-      | Clip _ | Name _ | Bind _ | Guide _ | Frame ),
+      | Clip _ | Name _ | Bind _ | Inset _ | Guide _ | Frame ),
       _ ) ->
       false
 
@@ -706,6 +709,18 @@ let name s f =
   | _ -> Name (s, f)
 
 let bind k fn = Bind (k, fn)
+
+let inset ~at f =
+  let within lo hi = 0. <= lo && lo < hi && hi <= 1. in
+  if
+    not
+      (within (Box2.minx at) (Box2.maxx at)
+      && within (Box2.miny at) (Box2.maxy at))
+  then
+    err "inset"
+      "the box %a is empty or passes the panel's, from (0, 0) to (1, 1)" Box2.pp
+      at;
+  Inset (at, f)
 
 let axis' ?side ?(grid = false) ?(show = true) ?title scale =
   let side = Option.map (fun s -> (s : side :> place)) side in

@@ -528,7 +528,7 @@ let reads_in scales pid pnid occs =
       let here =
         match f.key with
         | Panel (_, p) -> Nx.Ptree.Path.equal p pnid
-        | Figure | Node _ | Cell _ | Panels_of _ -> true
+        | Node _ | Cell _ | Panels_of _ -> true
       in
       if here then
         List.iter
@@ -891,8 +891,10 @@ let colour_bar (F f) =
 let listed (F f) =
   List.exists (fun m -> Role.shown_on m.m_use = Some `Legend) f.members
 
-let check_legends shaped scales =
-  let legends = legends shaped in
+let check_legends cells scales =
+  let of_cell (_, (c : content)) =
+    List.filter (fun (_, g, _) -> not (is_axis g)) c.guides
+  in
   List.iter
     (fun (id, (l : guide), key) ->
       let stands (F f) =
@@ -907,7 +909,7 @@ let check_legends shaped scales =
         err "resolve"
           "the legend %a of %S is a colour bar, which has no columns" pp_id id
           l.scale)
-    legends;
+    (List.concat_map of_cell cells);
   (* Each cell shows one legend of a scale. *)
   let rec alike = function
     | [] -> ()
@@ -924,10 +926,7 @@ let check_legends shaped scales =
         List.iter other rest;
         alike rest
   in
-  let of_cell (_, (c : content)) =
-    alike (List.filter (fun (_, g, _) -> not (is_axis g)) c.guides)
-  in
-  List.iter of_cell (Arrange.panels shaped)
+  List.iter (fun cell -> alike (of_cell cell)) cells
 
 let dedupe ws =
   let seen (id, s) =
@@ -967,7 +966,9 @@ let in_order order ws =
 
 let afresh view figure =
   let ({ shaped; order; reads } : Arrange.t) = arrange view figure in
-  let cells = panels shaped in
+  let cells =
+    List.concat_map (fun (id, s) -> Arrange.panels id s) (figures shaped)
+  in
   check_coords cells;
   let occs =
     List.concat_map (fun (pid, c) -> List.map (fun o -> (pid, o)) c.occs) cells
@@ -1121,7 +1122,7 @@ let afresh view figure =
     let panels =
       List.concat_map
         (fun (pid, (c, panels, _)) ->
-          let shares = Option.value ~default:[] (find_path pid c.held) in
+          let shares = Option.get (find_path pid c.held) in
           List.filter_map
             (fun p ->
               if Nx.Ptree.Path.equal p.pnid pid then None
@@ -1147,7 +1148,7 @@ let afresh view figure =
       ids
   in
   let scales, zooms = zoom view nodes fitted in
-  check_legends shaped scales;
+  check_legends cells scales;
   let warnings =
     dedupe
       (in_order order (notes @ constants @ zooms @ unnamed scales)
@@ -1257,6 +1258,11 @@ let rec pp_shaped cells ppf (pid, s) =
         c.occs;
       List.iter (fun (_, g, _) -> Format.fprintf ppf "@,%a" pp_guide g) c.guides;
       List.iter (Format.fprintf ppf "@,frame %a" pp_id) c.frames;
+      List.iter
+        (fun (id, at, s) ->
+          Format.fprintf ppf "@,@[<v 2>inset %a@,%a@]" Hugin_gg.Box2.pp at
+            (pp_shaped cells) (id, s))
+        c.insets;
       (match Option.map (fun c -> c.panels) (find_path pid cells) with
       | Some [ p ] when Nx.Ptree.Path.equal p.pnid pid -> ()
       | Some ps ->

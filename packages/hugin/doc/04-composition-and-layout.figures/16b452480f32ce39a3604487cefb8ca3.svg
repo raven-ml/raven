@@ -36,7 +36,7 @@
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
 <path d="M217.683 10.445L217.683 102.11" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
-<path d="M217.683 89.813L214.183 89.813M217.683 52.019L214.183 52.019M217.683 14.224L214.183 14.224" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M217.683 89.813L214.183 89.813M217.683 70.916L214.183 70.916M217.683 52.019L214.183 52.019M217.683 33.122L214.183 33.122M217.683 14.224L214.183 14.224" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linejoin="round"/>
 </g>
 <g data-id="[2,&quot;axis&quot;,&quot;x&quot;]">
 <path d="M30.208 226.11L174.856 226.11" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
@@ -65,7 +65,9 @@
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
 <text x="189.526 195.177 200.666 206.005" y="93.087" font-family="hf9ee57ee2dc178335,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">−250</text>
+<text x="206.005" y="74.19" font-family="hf9ee57ee2dc178335,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
 <text x="195.177 200.666 206.005" y="55.293" font-family="hf9ee57ee2dc178335,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">250</text>
+<text x="194.988 200.327 206.005" y="36.395" font-family="hf9ee57ee2dc178335,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">500</text>
 <text x="195.66 200.666 206.005" y="17.498" font-family="hf9ee57ee2dc178335,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">750</text>
 </g>
 <g data-id="[2,&quot;axis&quot;,&quot;x&quot;]">

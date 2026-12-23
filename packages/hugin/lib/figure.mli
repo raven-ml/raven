@@ -109,6 +109,7 @@ type t =
   | Clip of t
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
+  | Inset of Hugin_gg.Box2.t * t
   | Guide of guide
   | Frame
 
@@ -136,6 +137,7 @@ val coord : Coord.t -> t -> t
 val clip : t -> t
 val name : string -> t -> t
 val bind : 'a View.key -> ('a -> t) -> t
+val inset : at:Hugin_gg.Box2.t -> t -> t
 
 val axis :
   ?side:side -> ?grid:bool -> ?show:bool -> ?title:string -> string -> t

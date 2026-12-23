@@ -1196,6 +1196,61 @@ let share_ =
           equal page (drawn (grid [ [ a ] ])) (drawn (p (grid [ [ a ] ]))));
     ]
 
+(* inset *)
+
+let inset_ =
+  let a = dot1 [| 0.; 1. |] [| 0.; 1. |]
+  and b = dot1 [| 5.; 7. |] [| 0.; 1. |] in
+  let inset = inset ~at:(Box2.v 0.5 0.5 0.5 0.5) in
+  let inner = path [ index 1; index 0 ] in
+  group "inset"
+    [
+      test "fits its scales to its own data" (fun () ->
+          let filled c x = dot1 x [| 0.; 1. |] ~fill:(num (f64 c)) in
+          let r =
+            resolve
+              (layer
+                 [
+                   filled [| 1.; 2. |] [| 0.; 1. |];
+                   inset (filled [| 8.; 9. |] [| 5.; 7. |]);
+                 ])
+          in
+          equal floats (0., 1.) (hull r "x");
+          equal floats (5., 7.) (hull ~at:inner r "x");
+          equal floats (1., 2.) (hull r "color");
+          equal floats (8., 9.) (hull ~at:inner r "color"));
+      test "names its figure by its name" (fun () ->
+          let r = resolve (layer [ a; inset (name "tail" b) ]) in
+          equal floats (5., 7.)
+            (hull ~at:(path [ index 1; field "tail" ]) r "x"));
+      test "alone is an empty panel with its figure over it" (fun () ->
+          let r = resolve (inset b) in
+          equal floats (5., 7.) (hull ~at:(path [ index 0 ]) r "x");
+          contains ~sub:"has no" (message (fun () -> hull r "x")));
+      test "repeated over a grid keeps its scales and ids" (fun () ->
+          let r = resolve (layer [ grid [ [ a; a ] ]; inset b ]) in
+          equal floats (5., 7.) (hull ~at:inner r "x"));
+      test "is zoomed by its own ids" (fun () ->
+          let x = View.zoom ~at:inner (Scale.linear ~name:"x" ()) in
+          let view = View.set x (Some (6., 7.)) View.empty in
+          let r = resolve ~view (layer [ a; inset b ]) in
+          equal string "" (messages (Resolved.warnings r));
+          equal floats (0., 1.) (hull r "x");
+          equal floats (6., 7.) (hull ~at:inner r "x"));
+      test "gives its binds the figure's view" (fun () ->
+          let k = View.number "k" ~init:1. in
+          let f = bind k (fun v -> dot1 [| v |] [| v |]) in
+          let view = View.set k 4. View.empty in
+          let r = resolve ~view (layer [ a; inset f ]) in
+          equal string "" (messages (Resolved.warnings r));
+          equal floats (4., 4.) (hull ~at:inner r "x"));
+      test "is reached by no share around it" (fun () ->
+          let f = layer [ a; inset (dot1 [| 0. |] [| 0. |] ~fill:(dim 0)) ] in
+          contains
+            ~sub:"shares the scale \"color\", which nothing under it reads"
+            (message (fun () -> resolve (share [ ("color", `Shared) ] f))));
+    ]
+
 (* bind *)
 
 let bind_ =
@@ -1963,6 +2018,7 @@ let () =
          zoom;
          layer_;
          share_;
+         inset_;
          bind_;
          resolved_scale;
          resolved_warnings;

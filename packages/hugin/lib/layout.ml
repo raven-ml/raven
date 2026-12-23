@@ -49,6 +49,9 @@
    - with the rows and bands so chosen. A text that this leaves longer than its
      side breaks again. *)
 
+(* An inset is laid out in the same way, as a page of its own on its part of a
+   panel, once that panel has its box. *)
+
 open Hugin_float_text
 module P2 = Hugin_gg.P2
 module Box2 = Hugin_gg.Box2
@@ -967,23 +970,25 @@ let rec titled scales node =
       in
       Grid (List.fold_left title g (runs titled g))
 
-(* [build r asks scales] is the node of [r] in a grid of one cell, which gives a
-   panel at the root the data area of [Size.panels]. A written legend is on the
+(* [is_page id] is [true] iff the figure of root [id] is no inset. *)
+let is_page id = Nx.Ptree.Path.equal id Nx.Ptree.Path.root
+
+(* [build r asks scales ~own ~cells id s] is the node of the figure [s] of [r], of
+   root [id] and cells [cells], which reads the scales [own], in a grid of one cell, which gives a panel
+   at the root the data area of [Size.panels]. A written legend is on the
    smallest node holding the cells it is written in, and a scale with none has
    one on the smallest node holding the panels its keyed readers lie in, hidden
    if none is keyed: its ticks are still those of a guide there. A categorical
    legend whose readers each have the data of a position channel of their mark,
    whose axis is shown in their panels, is left out: the axis names its
-   categories. A written one is kept. *)
-let build (r : Resolved.t) asks scales =
+   categories. A written one is kept. An inset's title is set as a cell's. *)
+let build (r : Resolved.t) asks scales ~own ~cells id s =
   let root =
-    let node =
-      of_shaped ~whole:true r asks scales Nx.Ptree.Path.root r.shaped
-    in
+    let node = of_shaped ~whole:(is_page id) r asks scales id s in
     let one = [| 1. |] in
     Grid
       {
-        id = Nx.Ptree.Path.root;
+        id;
         widths = one;
         heights = one;
         gap = 0.;
@@ -1009,7 +1014,6 @@ let build (r : Resolved.t) asks scales =
   let on_axis pid i =
     List.exists (fun (s, p) -> s = i && Nx.Ptree.Path.equal pid p) shown
   in
-  let cells = Arrange.panels r.shaped in
   (* Each written legend with the cells it is written in and whether a mark lies
      in one of them. *)
   let written =
@@ -1065,7 +1069,8 @@ let build (r : Resolved.t) asks scales =
         (not (List.exists (Nx.Ptree.Path.equal p.pnid) pids)) || shows p)
       cell.panels
   in
-  let legends (tree, i) (F f) =
+  let legends tree i =
+    let (F f) = scales.(i) in
     let readers =
       List.filter (fun m -> Role.shown_on m.m_use = Some `Legend) f.members
     in
@@ -1093,43 +1098,40 @@ let build (r : Resolved.t) asks scales =
     let mine ((g : guide), key, _, _) =
       String.equal g.scale f.name && equal_key key f.key && listed (F f)
     in
-    let tree =
-      match List.filter mine written with
-      | _ :: _ as written ->
-          (* Alone in its cells, a legend is what they show. *)
-          List.fold_left
-            (fun tree (guide, _, pids, marks) ->
-              let default = if marks then `Right else `Inside `Top_left in
-              stand tree guide ~default (List.concat_map panels pids))
-            tree written
-      | [] ->
-          let pids =
-            match panel_of f.key with
-            | Some p -> [ p ]
-            | None -> List.concat_map (fun m -> panels m.m_pid) readers
+    match List.filter mine written with
+    | _ :: _ as written ->
+        (* Alone in its cells, a legend is what they show. *)
+        List.fold_left
+          (fun tree (guide, _, pids, marks) ->
+            let default = if marks then `Right else `Inside `Top_left in
+            stand tree guide ~default (List.concat_map panels pids))
+          tree written
+    | [] ->
+        let pids =
+          match panel_of f.key with
+          | Some p -> [ p ]
+          | None -> List.concat_map (fun m -> panels m.m_pid) readers
+        in
+        let named () =
+          match f.kind with
+          | Channel.Categories -> List.for_all (named pids) readers
+          | Channel.Quantities | Channel.Instants -> false
+        in
+        if readers = [] || named () then tree
+        else
+          let guide =
+            {
+              kind = Legend;
+              scale = f.name;
+              side = None;
+              ncol = None;
+              show = f.legend;
+              title = None;
+            }
           in
-          let named () =
-            match f.kind with
-            | Channel.Categories -> List.for_all (named pids) readers
-            | Channel.Quantities | Channel.Instants -> false
-          in
-          if readers = [] || named () then tree
-          else
-            let guide =
-              {
-                kind = Legend;
-                scale = f.name;
-                side = None;
-                ncol = None;
-                show = f.legend;
-                title = None;
-              }
-            in
-            stand tree guide ~default:`Right pids
-    in
-    (tree, i + 1)
+          stand tree guide ~default:`Right pids
   in
-  fst (List.fold_left legends (titled scales (labelled root), 0) r.scales)
+  List.fold_left legends (titled scales (labelled root)) own
 
 (* Edges
 
@@ -2179,14 +2181,22 @@ type panel = {
   projection : Coord.projection;
 }
 
+(* A figure laid out on its box of the page: the whole of it, or an inset's. *)
+type sheet = {
+  root : id;
+  on : Box2.t;
+  panels : (panel * Coord.t) list;
+  scales : int list; (* Those its marks read. *)
+  frozen : Ticks.t array; (* Per scale of the resolved figure. *)
+  guides : Guide.t list; (* On the page, in drawing order. *)
+}
+
 type t = {
   resolved : Resolved.t;
   texts : Texts.t; (* Those of its guides and of the marks it drew. *)
   asks : asks; (* On the sides of each scale of the resolved figure. *)
-  page : float * float;
-  lpanels : (panel * Coord.t) list;
-  frozen : Ticks.t array; (* Per scale of the resolved figure. *)
-  guides : Guide.t list; (* On the page, in drawing order. *)
+  page : sheet;
+  insets : sheet list; (* As they are painted, after the page. *)
   lwarnings : warning list;
 }
 
@@ -2250,16 +2260,24 @@ let check guides =
        (fun (g : Guide.t) -> List.concat_map (notes g) g.elements)
        guides)
 
-let attempt ?without:left_out texts (size : Size.t) (r : Resolved.t) =
+(* [attempt ?without ?at texts asks size r (id, s)] is the sheet of the figure [s]
+   of [r], of root [id], at [size], its lower left corner at [at] on the page, by
+   default the page's, and the warnings of laying it out. The guides of [without]
+   are left out. *)
+let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
+    (r : Resolved.t) (id, s) =
   let scales = Array.of_list r.scales in
-  let without =
-    match left_out with
-    | Some (Ink id) -> Some id
-    | Some (Guides _ | Titles _) | None -> None
+  let cells = Arrange.panels id s in
+  let own =
+    let reads (F f) =
+      List.exists (fun m -> Option.is_some (find_path m.m_pid cells)) f.members
+    in
+    List.filter
+      (fun i -> reads scales.(i))
+      (List.init (Array.length scales) Fun.id)
   in
-  let asks = gather ?without texts r scales in
-  let root = build r asks scales in
-  let root = Option.fold ~none:root ~some:(fun p -> less p root) left_out in
+  let root = build r asks scales ~own ~cells id s in
+  let root = Option.fold ~none:root ~some:(fun p -> less p root) without in
   let cx = Guide.cx texts scales in
   let em = Theme.size (Texts.theme texts) in
   let unit =
@@ -2372,17 +2390,25 @@ let attempt ?without:left_out texts (size : Size.t) (r : Resolved.t) =
   in
   (* The layout places boxes from the top of the page, in reading order; the
      page has y up. *)
-  let ph = snd page in
+  let on = Box2.v (P2.x at) (P2.y at) (fst page) (snd page) in
+  let top = Box2.maxy on in
   let guides =
     List.stable_sort by_tier
       (List.map
-         (fun (g, o) -> Guide.flip ph (Guide.move o g))
+         (fun (g, o) ->
+           let o = P2.v (P2.x at +. P2.x o) (P2.y o) in
+           Guide.flip top (Guide.move o g))
          (placed em laid geo))
   in
   let panel acc n { hull = box; _ } =
     match n with
     | Panel { id; coord; rooms = rx, ry; _ } ->
-        let box = Guide.flip_box ph box in
+        let box =
+          Box2.v
+            (P2.x at +. Box2.minx box)
+            (Box2.miny box) (Box2.w box) (Box2.h box)
+          |> Guide.flip_box top
+        in
         let ax, bx = room rx (Box2.w box) and ay, by = room ry (Box2.h box) in
         let domain =
           Box2.v
@@ -2413,16 +2439,10 @@ let attempt ?without:left_out texts (size : Size.t) (r : Resolved.t) =
     | Panel { ratio = None; _ } | Grid _ -> acc
   in
   let flats = List.rev (fold flat [] laid geo) in
-  {
-    resolved = r;
-    texts;
-    asks;
-    page;
-    lpanels = List.rev (fold panel [] laid geo);
-    frozen;
-    guides;
-    lwarnings = r.warnings @ flats @ notes;
-  }
+  let panels = List.rev (fold panel [] laid geo) in
+  ({ root = id; on; panels; scales = own; frozen; guides }, flats @ notes)
+
+let extent sheet = (Box2.w sheet.on, Box2.h sheet.on)
 
 (* What takes room: the ink of a mark or a guide, [long] points of it, and the
    text that draws it, if one does. *)
@@ -2454,12 +2474,12 @@ let claim (dw, dh) (g : Guide.t) =
   in
   of_side true dw @ of_side false dh
 
-(* [most texts size r ~need ~guides] is, if one mark or guide makes [r] need
+(* [most texts asks size r fig ~need ~guides] is, if one mark or guide makes [fig] need
    most of what [need] exceeds the page of [size] by, its longest claim. [guides]
    are those that need it. Of a mark's ink, only an ask that binds on the
    shortest side adds to it. Each that has a claim is left out in turn, that of
    the longest first. *)
-let most texts (size : Size.t) (r : Resolved.t) ~need ~guides =
+let most texts asks (size : Size.t) (r : Resolved.t) fig ~need ~guides =
   let missing (w, h) =
     let over (length : Size.length) l =
       match length with Page l' -> l -. l' | Panels _ -> 0.
@@ -2471,9 +2491,14 @@ let most texts (size : Size.t) (r : Resolved.t) ~need ~guides =
     w +. h
   in
   let accounts k =
+    let asks =
+      match k.by with
+      | Ink without -> gather ~without texts r (Array.of_list r.scales)
+      | Guides _ | Titles _ -> asks
+    in
     let left =
-      match attempt ~without:k.by texts size r with
-      | l -> l.page
+      match attempt ~without:k.by texts asks size r fig with
+      | sheet, _ -> extent sheet
       | exception Needs (need, _) -> need
     in
     excess left <= excess need /. 2.
@@ -2486,7 +2511,6 @@ let most texts (size : Size.t) (r : Resolved.t) ~need ~guides =
     let claim (k : ask) = { long = k.ink; by = Ink k.by; text = k.text } in
     List.map claim (on x @ on y)
   in
-  let asks = gather texts r (Array.of_list r.scales) in
   let claims =
     List.concat_map binding (Array.to_list asks)
     @ List.concat_map (claim (missing need)) guides
@@ -2507,10 +2531,11 @@ let pp_claim ppf k =
   | (Ink id | Guides id | Titles id), None ->
       Format.fprintf ppf "the ink of %a" pp_id id
 
-let layout ?prev ?(theme = Theme.default) (size : Size.t) r =
-  let texts = Texts.v ?reused:(Option.map (fun l -> l.texts) prev) theme in
-  match attempt texts size r with
-  | l -> l
+(* [fit ?at texts asks size r fig] is [attempt ?at texts asks size r fig], or
+   raises naming a size at which [fig] lays out. *)
+let fit ?at texts asks (size : Size.t) r ((id, _) as fig) =
+  match attempt ?at texts asks size r fig with
+  | sheet -> sheet
   | exception Needs (need, guides) ->
       (* The size a figure too small names is one that lays it out. Each named
          size is strictly larger than the one tried, and an attempt whose
@@ -2527,28 +2552,72 @@ let layout ?prev ?(theme = Theme.default) (size : Size.t) r =
         let size =
           Size.v ~width:(grown size.width w) ~height:(grown size.height h)
         in
-        match attempt texts size r with
+        match attempt texts asks size r fig with
         | _ -> (w, h)
         | exception Needs ((w, h), _) -> fits w h
       in
-      let most = most texts size r ~need ~guides in
+      let most = most texts asks size r fig ~need ~guides in
       let w, h = fits (fst need) (snd need) in
-      err "layout" "the figure needs %s × %s pt, more than %a%a"
+      let pp_figure ppf =
+        if is_page id then Format.pp_print_string ppf "the figure"
+        else Format.fprintf ppf "the inset %a" pp_id id
+      in
+      err "layout" "%t needs %s × %s pt, more than %a%a" pp_figure
         (Float_print.f 2 w) (Float_print.f 2 h) Size.pp size
         (Format.pp_print_option (fun ppf ->
              Format.fprintf ppf ", most for %a" pp_claim))
         most
 
+(* [sheets ?at texts asks size r fig] is the sheet of [fig] and those of the
+   insets of its panels, each on its part of its panel's box, with their
+   warnings. *)
+let rec sheets ?at texts asks size r ((id, s) as fig) =
+  let ((sheet, _) as laid) = fit ?at texts asks size r fig in
+  let inset (p : panel) (id, part, s) =
+    let corner x y = Coord.point p.projection x y in
+    let on =
+      Box2.of_pts
+        (corner (Box2.minx part) (Box2.miny part))
+        (corner (Box2.maxx part) (Box2.maxy part))
+    in
+    let size : Size.t =
+      { width = Page (Box2.w on); height = Page (Box2.h on) }
+    in
+    let at = P2.v (Box2.minx on) (Box2.miny on) in
+    let laid, insets = sheets ~at texts asks size r (id, s) in
+    laid :: insets
+  in
+  let of_cell (pid, (c : content)) =
+    let cell = Option.get (find_path pid r.cells) in
+    let of_panel (p, _) =
+      let here (q : Resolved.panel) = Nx.Ptree.Path.equal q.pnid p.id in
+      if List.exists here cell.panels then List.concat_map (inset p) c.insets
+      else []
+    in
+    if c.insets = [] then [] else List.concat_map of_panel sheet.panels
+  in
+  (laid, List.concat_map of_cell (Arrange.panels id s))
+
+let layout ?prev ?(theme = Theme.default) size (r : Resolved.t) =
+  let texts = Texts.v ?reused:(Option.map (fun l -> l.texts) prev) theme in
+  let asks = gather texts r (Array.of_list r.scales) in
+  let (page, notes), insets =
+    sheets texts asks size r (Nx.Ptree.Path.root, r.shaped)
+  in
+  let insets, inset_notes = List.split insets in
+  let lwarnings = r.warnings @ dedupe (notes @ List.concat inset_notes) in
+  { resolved = r; texts; asks; page; insets; lwarnings }
+
 (* Observing and comparing *)
 
-let size l = l.page
-let panels l = List.map fst l.lpanels
+let sheets l = l.page :: l.insets
+let size l = extent l.page
+let panels l = List.concat_map (fun s -> List.map fst s.panels) (sheets l)
 let warnings l = l.lwarnings
 let resolved l = l.resolved
 let texts l = l.texts
 let theme l = Texts.theme l.texts
-let frozen l = l.frozen
-let guides l = l.guides
+let guides l = List.concat_map (fun s -> s.guides) (sheets l)
 let rooms l i axis length = room (asks_on l.asks i axis) length
 
 let equal_panel (p, c) (p', c') =
@@ -2557,15 +2626,18 @@ let equal_panel (p, c) (p', c') =
   && Box2.equal p.domain p'.domain
   && Coord.equal c c'
 
+let equal_sheet s s' =
+  Box2.equal s.on s'.on
+  && List.equal equal_panel s.panels s'.panels
+  && Array.length s.frozen = Array.length s'.frozen
+  && Array.for_all2 Ticks.equal s.frozen s'.frozen
+  && List.equal Guide.equal s.guides s'.guides
+
 let equal l l' =
   Resolved.equal l.resolved l'.resolved
   && Theme.equal (theme l) (theme l')
-  && Float.equal (fst l.page) (fst l'.page)
-  && Float.equal (snd l.page) (snd l'.page)
-  && List.equal equal_panel l.lpanels l'.lpanels
-  && Array.length l.frozen = Array.length l'.frozen
-  && Array.for_all2 Ticks.equal l.frozen l'.frozen
-  && List.equal Guide.equal l.guides l'.guides
+  && equal_sheet l.page l'.page
+  && List.equal equal_sheet l.insets l'.insets
   && List.equal Resolved.equal_warning l.lwarnings l'.lwarnings
 
 (* Formatting *)
@@ -2575,22 +2647,31 @@ let pp_ticks ppf (F f, t) =
     (Format.pp_print_option (fun ppf p -> Format.fprintf ppf " in %a" pp_id p))
     (Resolved.panel_of f.key) Ticks.pp t
 
-let pp ppf l =
-  let w, h = l.page in
-  Format.fprintf ppf "@[<v>layout %a × %a" Float_print.pp w Float_print.pp h;
+let pp_sheet scales ppf s =
   List.iter
     (fun (p, c) ->
       Format.fprintf ppf "@,panel %a %a %a" pp_id p.id Guide.pp_box p.box
         Coord.pp c;
       if not (Box2.equal p.domain p.box) then
         Format.fprintf ppf " domain %a" Guide.pp_box p.domain)
-    l.lpanels;
-  List.iter (Format.fprintf ppf "@,%a" Guide.pp) l.guides;
+    s.panels;
+  List.iter (Format.fprintf ppf "@,%a" Guide.pp) s.guides;
   Format.fprintf ppf "@,@[<v 2>ticks";
-  List.iteri
-    (fun i s -> Format.fprintf ppf "@,%a" pp_ticks (s, l.frozen.(i)))
-    l.resolved.scales;
-  Format.fprintf ppf "@]";
+  List.iter
+    (fun i -> Format.fprintf ppf "@,%a" pp_ticks (scales.(i), s.frozen.(i)))
+    s.scales;
+  Format.fprintf ppf "@]"
+
+let pp ppf l =
+  let w, h = size l in
+  let pp_sheet = pp_sheet (Array.of_list l.resolved.scales) in
+  Format.fprintf ppf "@[<v>layout %a × %a%a" Float_print.pp w Float_print.pp h
+    pp_sheet l.page;
+  List.iter
+    (fun s ->
+      Format.fprintf ppf "@,@[<v 2>inset %a %a%a@]" pp_id s.root Guide.pp_box
+        s.on pp_sheet s)
+    l.insets;
   if l.lwarnings <> [] then begin
     Format.fprintf ppf "@,@[<v 2>warnings";
     List.iter (Format.fprintf ppf "@,%a" pp_warning) l.lwarnings;

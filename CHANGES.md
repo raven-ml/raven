@@ -739,6 +739,9 @@ New:
 - On a fitted `Scale.log`, bars, areas and stems start at least half a power of
   the base below the least value, so that the least one shows. The least
   `~size` shows too. `Scale.log ~zero:false` starts at the data.
+- `inset ~at f` draws a figure over a part of another's panel, with its own
+  scales, axes, legends and titles:
+  `layer [ curve; inset ~at:(Box2.v 0.5 0.5 0.5 0.5) tail ]`.
 - `within c outer` is a position of bands within bands, for grouped bars:
   `rect ~x:(within (dim 0) (dim 1)) ~y:(num scores) ~fill:(dim 0) ()`, their
   error bars and labels alike.

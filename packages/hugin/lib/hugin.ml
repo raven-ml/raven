@@ -47,6 +47,7 @@ let coord = Figure.coord
 let clip = Figure.clip
 let name = Figure.name
 let bind = Figure.bind
+let inset = Figure.inset
 let axis = Figure.axis
 let axis' = Figure.axis'
 let frame = Figure.frame

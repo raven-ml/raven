@@ -37,7 +37,8 @@
     wraps meets its panels, and stays on those marks under every combinator. A
     combinator's meaning is a function of its arguments' meanings: there is no
     precedence between settings, no child is dropped, and two settings that
-    cannot both hold raise in {!resolve}.
+    cannot both hold raise in {!resolve}. {!inset} puts a figure of its own over
+    the panels of another.
 
     {1:conventions Conventions}
 
@@ -160,18 +161,19 @@
     [s] replaces its node's index by [Field s]; a {!layer} whose children
     include a grid is a grid of the shape their arrangements broadcast to, and
     its cell [k] in reading order adds [Field "cell"], then [Index k], so a 1 ×
-    3 grid layered with a 2 × 1 grid makes six cells; a facet panel adds
-    [Field "panel"], then [Field c] for the name ({!Scale.type-categories}) of
-    its [fy] category, then for that of its [fx] category, those it has; a
-    generated axis adds [Field "axis"], then [Field] of the name of its scale; a
-    generated legend adds [Field "legend"], then [Field] of the name of its
-    scale, then [Field] of its kind, ["num"] or ["cat"]. Wrappers, {!span} and
-    {!bind} add nothing. {!name} takes none of ["axis"], ["legend"], ["panel"]
-    and ["cell"], so a generated node never has the id of a written one. Ids
-    depend only on the structure of the figure, so a figure rebuilt by the same
-    code has the same ids, and {!name} pins a subtree whose position varies.
-    Errors, warnings, {!View.zoom}, {!Resolved.scale} and the tags of drawn
-    pictures ({!Picture.val-tag}) name nodes by id. *)
+    3 grid layered with a 2 × 1 grid makes six cells; the figure of an {!inset}
+    is its one child and adds [Index 0]; a facet panel adds [Field "panel"],
+    then [Field c] for the name ({!Scale.type-categories}) of its [fy] category,
+    then for that of its [fx] category, those it has; a generated axis adds
+    [Field "axis"], then [Field] of the name of its scale; a generated legend
+    adds [Field "legend"], then [Field] of the name of its scale, then [Field]
+    of its kind, ["num"] or ["cat"]. Wrappers, {!span} and {!bind} add nothing.
+    {!name} takes none of ["axis"], ["legend"], ["panel"] and ["cell"], so a
+    generated node never has the id of a written one. Ids depend only on the
+    structure of the figure, so a figure rebuilt by the same code has the same
+    ids, and {!name} pins a subtree whose position varies. Errors, warnings,
+    {!View.zoom}, {!Resolved.scale} and the tags of drawn pictures
+    ({!Picture.val-tag}) name nodes by id. *)
 
 (** {1:lower Lower libraries}
 
@@ -1020,7 +1022,8 @@ val isoline :
     every other name by the whole figure. So the children of a {!layer} and the
     panels of a facet share every scale, and the cells of a grid keep their own
     positions and facets and share the rest: a figure has one colour legend
-    however it is arranged. {!share} regroups one name at one node.
+    however it is arranged. The figure of an {!inset} is a whole figure: its
+    scales are its own. {!share} regroups one name at one node.
 
     A node {e lies in} the cells it draws in: a grid in each of its cells, a
     node that a layer repeats over a grid in each cell it is repeated in, and
@@ -1431,10 +1434,35 @@ val clip : t -> t
     at their own panels, and {!layer} does not lift it, so [layer [ clip a; b ]]
     cuts the ink of [a] alone. [clip (clip f)] draws what [clip f] draws. It
     reaches no guide: axes, frames, headers, legends and titles are drawn whole,
-    and a legend's swatches are in no panel. A mark whose picture's bounds
-    ({!Picture.val-bounds}) lie in a panel's box draws the same picture there
-    under [clip], so a figure whose ink lies in its panels draws as it does
-    without [clip]. *)
+    and a legend's swatches are in no panel. Nor does it reach the figure of an
+    {!inset}, which is cut at its part of the panel. A mark whose picture's
+    bounds ({!Picture.val-bounds}) lie in a panel's box draws the same picture
+    there under [clip], so a figure whose ink lies in its panels draws as it
+    does without [clip]. *)
+
+val inset : at:Box2.t -> t -> t
+(** [inset ~at f] is the figure [f] drawn over a panel, on the part [at] of its
+    box in normalised positions:
+    [layer [ curve; inset ~at:(Box2.v 0.5 0.5 0.5 0.5) tail ]] draws [tail],
+    with its axes, legends and titles, on the upper right quarter of the panel
+    of [curve]. Alone, it is an empty panel with [f] over it.
+
+    [f] is a whole figure. It shares no scale with the figure around it
+    ({!section-scopes}), and no {!share}, {!coord}, {!title} or {!clip} around
+    the inset changes it. {!resolve} gives its {!bind}s the same view, {!layout}
+    lays it out in the same theme as a {!Size.figure} of the size of its part,
+    but for its title, which is set as that of a cell of a grid, and {!draw}
+    paints it over the marks and guides of the panel. The theme's paper fills
+    its part first and hides what lies there, and nothing of [f] is painted
+    beyond.
+
+    An inset takes no room and adds nothing to the scales of its panel. Like a
+    mark without facets, it is drawn in each facet panel of its cell, and a
+    {!layer} repeats it over a grid.
+
+    Raises [Invalid_argument] if [at] is empty or passes the panel's box, from
+    [(0, 0)] to [(1, 1)]. {!layout} raises [Invalid_argument] if its part is too
+    small for [f], naming a size of that part that holds it. *)
 
 val name : string -> t -> t
 (** [name s f] is [f] with the id segment [Field s] in place of its index
@@ -2342,11 +2370,13 @@ module Layout : sig
   (** [size l] is the width and height of the figure, in points. *)
 
   val panels : t -> panel list
-  (** [panels l] is the panels of [l], in the order of the figure. *)
+  (** [panels l] is the panels of [l], in the order of the figure, then those of
+      each {!inset}, which have one id wherever it is repeated. *)
 
   val warnings : t -> warning list
   (** [warnings l] is the warnings of resolving ({!Resolved.warnings}), then
-      those of laying out, in the order of the figure. *)
+      those of laying out, in the order of the figure, then of its insets. A
+      warning repeated is kept once. *)
 
   val equal : t -> t -> bool
   (** [equal l l'] is [true] iff [l] and [l'] lay out {!Resolved.equal} figures
@@ -2372,7 +2402,8 @@ module Drawing : sig
 
   val renderable : t -> Renderable.t
   (** [renderable d] is the picture of [d] on a page of the figure's size: the
-      paper, then the panels' marks, the guides and the titles. *)
+      paper, then the panels' marks, the guides and the titles, then each
+      {!inset} likewise. *)
 
   val warnings : t -> warning list
   (** [warnings d] is the warnings of laying out ({!Layout.warnings}), then
@@ -2469,16 +2500,18 @@ val layout :
     reused and the grid is solved again: the result is {!Layout.equal} to
     [layout ~theme size r].
 
+    An {!inset} is laid out as a page of its own once its panel has its box.
+
     Raises [Invalid_argument] if the least lengths of tracks with their gaps,
     protrusions and margin exceed a {!Size.Page}, naming a size at which the
-    figure lays out, and the text, guide or mark that takes most of what is
-    missing, if one does, if those lengths or the page's lie beyond the range of
-    floats, as the height an aspect asks of a row under {!Size.Panels} may, or
-    if a title, a channel's title or a tick label of a continuous scale holds a
-    character that no face of the theme has, naming it. Category labels with
-    such characters are data: they are drawn with [.notdef] glyphs, with a
-    warning. A text whose script needs shaping ({!Text.needs_shaping}) is drawn
-    letter by letter, with a warning. *)
+    figure lays out, its insets aside, and the text, guide or mark that takes
+    most of what is missing, if one does, if those lengths or the page's lie
+    beyond the range of floats, as the height an aspect asks of a row under
+    {!Size.Panels} may, or if a title, a channel's title or a tick label of a
+    continuous scale holds a character that no face of the theme has, naming it.
+    Category labels with such characters are data: they are drawn with [.notdef]
+    glyphs, with a warning. A text whose script needs shaping
+    ({!Text.needs_shaping}) is drawn letter by letter, with a warning. *)
 
 val draw : ?prev:Drawing.t -> density:float -> Layout.t -> Drawing.t
 (** [draw ~prev ~density l] paints [l] at [density] device pixels per point. It

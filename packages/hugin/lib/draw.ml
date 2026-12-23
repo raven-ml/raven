@@ -62,6 +62,7 @@ type cx = {
   ctx : Read.ctx;
   density : float;
   layout : Layout.t;
+  sheet : Layout.sheet;
   resolved : Resolved.t;
 }
 
@@ -661,11 +662,11 @@ let draw_occ cx occ part targets =
 
 (* Panels *)
 
-(* [panels cx] is the picture of each panel of the layout, in its order, with
-   the warnings its marks gave. *)
+(* [panels cx] is the picture of each panel of the sheet, in its order, with the
+   warnings its marks gave. *)
 let panels cx =
   let r = cx.resolved in
-  let laid = Layout.panels cx.layout in
+  let laid = List.map fst cx.sheet.panels in
   let targets =
     List.concat_map
       (fun (_, (c : Resolved.cell)) ->
@@ -902,21 +903,13 @@ let lines cx (g : Guide.t) =
 
 (* Drawing *)
 
-let afresh ~density l =
-  if not (is_pos density) then
-    err "draw" "density %a is not finite and positive" Float_print.pp density;
-  let r = Layout.resolved l in
-  let ctx =
-    {
-      Read.texts = Texts.v ~reused:(Layout.texts l) (Layout.theme l);
-      scales = Array.of_list r.scales;
-      frozen = Layout.frozen l;
-    }
-  in
-  let cx = { ctx; density; layout = l; resolved = r } in
+(* [painted cx] is the pictures of the sheet of [cx], from the bottom: the
+   paper, the lines and legends under the marks, the marks and the guides over
+   them; then the warnings of its marks and those of its guides. *)
+let painted cx =
   let drawn = panels cx in
   let notes = ref [] in
-  let guides = Layout.guides l in
+  let guides = cx.sheet.guides in
   (* Inside legends lie under the marks, which stay visible over them. *)
   let under, over =
     List.partition
@@ -925,21 +918,41 @@ let afresh ~density l =
   in
   let painted = List.map (paint cx notes) over in
   let beneath = List.map (paint cx notes) under in
-  let w, h = Layout.size l in
-  let paper = Theme.paper (Read.theme ctx) in
+  let paper = Theme.paper (Read.theme cx.ctx) in
   let paper =
     if Color.alpha paper = 0. then Picture.empty
-    else Picture.fill paper (Path.rect (Box2.v 0. 0. w h))
+    else Picture.fill paper (Path.rect cx.sheet.on)
   in
-  let picture =
-    Picture.group
-      ((paper :: List.map (lines cx) guides)
-      @ (rules cx under :: beneath)
-      @ List.map fst drawn @ (rules cx over :: painted))
+  let pictures =
+    (paper :: List.map (lines cx) guides)
+    @ (rules cx under :: beneath)
+    @ List.map fst drawn @ (rules cx over :: painted)
   in
+  (pictures, List.concat_map snd drawn, List.rev !notes)
+
+let afresh ~density l =
+  if not (is_pos density) then
+    err "draw" "density %a is not finite and positive" Float_print.pp density;
+  let r = Layout.resolved l in
+  let texts = Texts.v ~reused:(Layout.texts l) (Layout.theme l) in
+  let scales = Array.of_list r.scales in
+  let sheet (s : Layout.sheet) =
+    let ctx = { Read.texts; scales; frozen = s.frozen } in
+    let pictures, marks, guides =
+      painted { ctx; density; layout = l; sheet = s; resolved = r }
+    in
+    ((s, Picture.group pictures), (marks, guides))
+  in
+  let drawn, notes = List.split (List.map sheet (Layout.sheets l)) in
+  let marks, guides = List.split notes in
   let warnings =
-    dedupe (Layout.warnings l @ List.concat_map snd drawn @ List.rev !notes)
+    dedupe (Layout.warnings l @ List.concat marks @ List.concat guides)
   in
+  let inset ((s : Layout.sheet), picture) = cut s.on picture in
+  let picture =
+    Picture.group (snd (List.hd drawn) :: List.map inset (List.tl drawn))
+  in
+  let w, h = Layout.size l in
   { renderable = Renderable.v w h picture; warnings; layout = l; density }
 
 (* A layout equal to the one [prev] drew, at an equal density, draws to

@@ -12,32 +12,36 @@ open Figure
 (* Scopes *)
 
 type key =
-  | Figure
-  | Node of id
+  | Node of id (* The whole figure at its root. *)
   | Cell of id
   | Panels_of of id * id (* Per panel of the mark, in the cell. *)
   | Panel of id * id (* The mark, the facet panel. *)
 
 let equal_key k k' =
   match (k, k') with
-  | Figure, Figure -> true
   | Node a, Node b | Cell a, Cell b -> Nx.Ptree.Path.equal a b
   | Panels_of (a, b), Panels_of (a', b') | Panel (a, b), Panel (a', b') ->
       Nx.Ptree.Path.equal a a' && Nx.Ptree.Path.equal b b'
   | _ -> false
 
-type shares = (string * key) list
+type shares = {
+  figure : id; (* The root of the figure, an inset's own. *)
+  given : (string * key) list; (* By shares, innermost first. *)
+}
 
 type env = {
-  shares : shares; (* Innermost first. *)
+  shares : shares;
   pending : string list; (* Independent names awaiting the node's children. *)
   cell : id; (* The innermost grid cell, or the root. *)
 }
 
 let key_of (env : env) name =
-  match List.assoc_opt name env.shares with
+  match List.assoc_opt name env.shares.given with
   | Some k -> k
-  | None -> if Role.by_cell name then Cell env.cell else Figure
+  | None -> if Role.by_cell name then Cell env.cell else Node env.shares.figure
+
+(* [give keys env] is the shares of [env] with the scopes [keys] of names. *)
+let give keys (env : env) = { env.shares with given = keys @ env.shares.given }
 
 (* Contents *)
 
@@ -58,9 +62,12 @@ type content = {
   held : (id * shares) list;
       (* The nodes that lie in the content, each with the scopes a channel there
          reads. *)
+  insets : (id * Hugin_gg.Box2.t * shaped) list;
+      (* The figures drawn over each panel, each with its root and its part of
+         the panel. *)
 }
 
-type shaped = { titles : (Text.Layout.halign * Text.t) list; body : body }
+and shaped = { titles : (Text.Layout.halign * Text.t) list; body : body }
 and body = Single of content | Arr of arr
 
 and arr = {
@@ -83,8 +90,12 @@ and cell = {
 }
 
 let single content = { titles = []; body = Single content }
-let no_content = { occs = []; guides = []; frames = []; coords = []; held = [] }
 
+let no_content =
+  { occs = []; guides = []; frames = []; coords = []; held = []; insets = [] }
+
+(* [map_contents f s] is [s] with [f] of its contents. An inset is a figure of
+   its own: what changes the figure around it leaves it as it is. *)
 let rec map_contents f s =
   match s.body with
   | Single c -> { s with body = Single (f c) }
@@ -112,7 +123,9 @@ let rename old cid =
     | Cell c when Nx.Ptree.Path.equal c old -> Cell cid
     | k -> k
   in
-  let shares = List.map (fun (n, k) -> (n, key k)) in
+  let shares s =
+    { s with given = List.map (fun (n, k) -> (n, key k)) s.given }
+  in
   map_contents (fun c ->
       {
         c with
@@ -159,14 +172,14 @@ let rec force st = function
   | Share (p, f) -> Share (p, force st f)
   | Span s -> Span { s with f = force st s.f }
   | Name (s, f) -> Name (s, force st f)
-  | (Mark _ | Layer _ | Grid _ | Guide _ | Frame) as f -> f
+  | (Mark _ | Layer _ | Grid _ | Inset _ | Guide _ | Frame) as f -> f
 
 (* [names f] is the names the wrappers at the head of the forced [f] give. *)
 let rec names = function
   | Name (s, f) -> s :: names f
   | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Span { f; _ } ->
       names f
-  | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ | Frame -> []
+  | Mark _ | Layer _ | Grid _ | Bind _ | Inset _ | Guide _ | Frame -> []
 
 (* [children st parent fs] is [fs] forced, each with its id. *)
 let children st parent fs =
@@ -194,7 +207,7 @@ let rec span_of = function
   | Span s -> (s.rows, s.cols)
   | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Name (_, f) ->
       span_of f
-  | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ | Frame -> (1, 1)
+  | Mark _ | Layer _ | Grid _ | Bind _ | Inset _ | Guide _ | Frame -> (1, 1)
 
 let rec core = function
   | Title { f; _ }
@@ -204,7 +217,7 @@ let rec core = function
   | Span { f; _ }
   | Name (_, f) ->
       core f
-  | (Mark _ | Layer _ | Grid _ | Bind _ | Guide _ | Frame) as f -> f
+  | (Mark _ | Layer _ | Grid _ | Bind _ | Inset _ | Guide _ | Frame) as f -> f
 
 (* [scale_name b] is the name of the scale the channel of [b] reads, if any. *)
 let scale_name (B b) =
@@ -213,19 +226,26 @@ let scale_name (B b) =
       Some (Option.value ~default (Option.bind d.spec Scale.name))
   | _ -> None
 
-let panels s =
+let panels id s =
   let rec go acc pid s =
     match s.body with
     | Single c -> (pid, c) :: acc
     | Arr a ->
         List.fold_left (fun acc cell -> go acc cell.cid cell.s) acc a.cells
   in
-  List.rev (go [] Nx.Ptree.Path.root s)
+  List.rev (go [] id s)
 
-let legends s =
-  List.concat_map
-    (fun (_, c) -> List.filter (fun (_, g, _) -> not (is_axis g)) c.guides)
-    (panels s)
+(* A layer repeats an inset in each cell of a grid. *)
+let figures s =
+  let rec add acc id s =
+    if List.exists (fun (id', _) -> Nx.Ptree.Path.equal id id') acc then acc
+    else
+      List.fold_left
+        (fun acc (_, c) ->
+          List.fold_left (fun acc (id, _, s) -> add acc id s) acc c.insets)
+        ((id, s) :: acc) (panels id s)
+  in
+  List.rev (add [] Nx.Ptree.Path.root s)
 
 (* [reads s] is the scales the marks of [s] read, each with whether a position
    or facet role reads it. *)
@@ -237,7 +257,7 @@ let reads s =
   List.concat_map
     (fun (_, c) ->
       List.concat_map (fun o -> List.filter_map read o.mark.bindings) c.occs)
-    (panels s)
+    (panels Nx.Ptree.Path.root s)
 
 (* [check_share id pairs f s] checks the shares [pairs] of the node [id] over
    [f], arranged as [s]. *)
@@ -273,7 +293,7 @@ let share_env (env : env) id pairs =
       | `Shared ->
           {
             env with
-            shares = (name, key name) :: env.shares;
+            shares = give [ (name, key name) ] env;
             pending =
               List.filter (fun n -> not (String.equal n name)) env.pending;
           }
@@ -282,7 +302,7 @@ let share_env (env : env) id pairs =
 
 let child_env (env : env) ~cell id =
   let key name = if cell && Role.by_cell name then Cell id else Node id in
-  let shares = List.map (fun n -> (n, key n)) env.pending @ env.shares in
+  let shares = give (List.map (fun n -> (n, key n)) env.pending) env in
   { shares; pending = []; cell = (if cell then id else env.cell) }
 
 let equal_title (a, t) (a', t') = equal_halign a a' && Text.equal t t'
@@ -296,6 +316,7 @@ let concat cs =
         frames = c.frames @ acc.frames;
         coords = c.coords @ acc.coords;
         held = c.held @ acc.held;
+        insets = c.insets @ acc.insets;
       })
     cs no_content
 
@@ -406,6 +427,9 @@ and broadcast lid shares children arrs first =
     gap = template.gap;
   }
 
+(* [whole id] is the scopes at the root [id] of a figure. *)
+let whole id = { shares = { figure = id; given = [] }; pending = []; cell = id }
+
 (* [walk st env ~in_cell id f] is the forced [f] of id [id] arranged in [env];
    wrappers have their child's id. *)
 let rec walk st (env : env) ~in_cell id f =
@@ -446,6 +470,11 @@ let rec walk st (env : env) ~in_cell id f =
       if not in_cell then err "resolve" "%a spans cells outside a grid" pp_id id;
       walk st env ~in_cell id f
   | Name (_, f) -> walk st env ~in_cell id f
+  | Inset (at, f) ->
+      record ();
+      let figure (id, f) = (id, at, walk st (whole id) ~in_cell:false id f) in
+      let insets = List.map figure (children st id [ f ]) in
+      single { no_content with insets; held = here }
   | Bind _ -> walk st env ~in_cell id (force st f)
   | Layer [] ->
       record ();
@@ -552,7 +581,5 @@ let arrange view figure =
   | _ :: _ :: _ -> err "resolve" "the root has two names"
   | _ -> ());
   let root = Nx.Ptree.Path.root in
-  let shaped =
-    walk st { shares = []; pending = []; cell = root } ~in_cell:false root f
-  in
+  let shaped = walk st (whole root) ~in_cell:false root f in
   { shaped; order = List.rev st.nodes; reads = st.reads }

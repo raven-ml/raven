@@ -50,6 +50,9 @@ let transparent = Theme.v ~paper:Color.transparent ()
 let page ?theme f =
   Raster.render ~density:1. (Drawing.renderable (drawn ?theme f))
 
+let page_of ?theme size f =
+  Raster.render ~density:1. (Drawing.renderable (drawn ?theme ~size f))
+
 (* [levels_at img p] is the RGBA levels of the pixel of [img], rendered at
    density 1, that holds the point [p] of the page: row [0] is its top. *)
 let levels_at img p =
@@ -6938,6 +6941,96 @@ let discs n =
       let xs, ys = Mark.points r in
       Picture.stamp xs ys (Picture.fill Color.red disc))
 
+(* Insets *)
+
+(* The part of the page of [Size.panels 200. 160.] that the panel of an empty
+   panel covers, the theme's margin being 5 points. *)
+let inset_page ?theme f =
+  let whole = Box2.v 0. 0. 1. 1. in
+  let img = page_of ?theme (Size.panels 200. 160.) (inset ~at:whole f) in
+  Nx.slice [ Nx.R (5, 165); Nx.R (5, 205) ] img
+
+let inset_figures =
+  let x = f64 [| 0.; 1.; 2.; 3. |] and y = f64 [| 3.; 1.; 2.; 5. |] in
+  let two () = strings [| "a"; "b"; "a"; "b" |] in
+  let field =
+    Nx.init Nx.float64 [| 9; 9 |] (fun i ->
+        Float.of_int ((i.(0) * i.(0)) + (3 * i.(1))))
+  in
+  [
+    ("dots and a legend", dot ~x:(num x) ~y:(num y) ~fill:(two ()) ());
+    ( "a legend inside",
+      layer
+        [
+          dot ~x:(num x) ~y:(num y) ~fill:(two ()) ();
+          legend ~side:(`Inside `Top_left) "color";
+        ] );
+    ("facets", dot ~x:(num x) ~y:(num y) ~fx:(two ()) ());
+    ("a stepped field and its bar", contour ~fill:(num field) ());
+    ("a grid", grid [ [ line ~x:(num x) ~y:(num y) (); image field ] ]);
+    ( "dots drawn as one image",
+      let v = Nx.linspace Nx.float64 0. 1. 30_000 in
+      dot ~x:(num v) ~y:(num v) ~size:(const 9.) () );
+  ]
+
+(* A disc of radius 20 points at the middle of a panel's left edge, which it
+   passes without a reach. *)
+let passing =
+  layer
+    [
+      Mark.v ~name:"disc"
+        [ Mark.bind Role.x (const 0.); Mark.bind Role.y (const 0.5) ]
+        (fun r ->
+          let xs, ys = Mark.points r in
+          Picture.stamp xs ys
+            (Picture.fill Color.red (Path.circle (P2.v 0. 0.) 20.)));
+    ]
+
+let insets_group =
+  let half = Box2.v 0.5 0. 0.5 1. in
+  let filled =
+    Mark.v ~name:"filled" [] (fun r ->
+        let p = Coord.point (Mark.projection r) in
+        Picture.fill Color.blue (Path.rect (Box2.of_pts (p 0. 0.) (p 1. 1.))))
+  in
+  let left = P2.v 55. 85. and right = P2.v 155. 85. in
+  group "inset"
+    [
+      cases "draws its figure as a page of its part's size does" ~id:fst
+        inset_figures (fun (_, f) ->
+          within_one ~msg:"pixels"
+            (page_of (Size.figure 200. 160.) f)
+            (inset_page f));
+      test "hides what lies under it with the theme's paper" (fun () ->
+          let f = layer [ filled; inset ~at:half (layer []) ] in
+          let at theme p =
+            levels_at (page_of ~theme (Size.panels 200. 160.) f) p
+          in
+          equal (array int) (rgba Color.blue) (at Theme.default left);
+          equal (array int)
+            (rgba (Theme.paper Theme.default))
+            (at Theme.default right);
+          equal (array int) (rgba Color.blue) (at transparent right));
+      test "paints nothing beyond its part" (fun () ->
+          let f = layer [ filled; inset ~at:half passing ] in
+          let img = page_of (Size.panels 200. 160.) f in
+          equal (array int) (rgba Color.red) (levels_at img (P2.v 112. 85.));
+          equal (array int) (rgba Color.blue) (levels_at img (P2.v 103. 85.)));
+      test "gives its warnings once, however often it is repeated" (fun () ->
+          let x = strings [| "a"; "\u{10FFFD}" |] in
+          let d =
+            drawn ~size:(Size.panels 200. 160.)
+              (layer
+                 [
+                   grid [ [ filled; filled ] ];
+                   inset ~at:half (dot ~x ~y:(const 0.5) ());
+                 ])
+          in
+          equal (list id)
+            [ path [ Index 1; Index 0; Field "axis"; Field "x" ] ]
+            (List.map fst (Drawing.warnings d)));
+    ]
+
 let clips_group =
   group "clip"
     [
@@ -7160,6 +7253,8 @@ let pair_figure b =
 
 let reuse =
   let size = Size.panels 60. 40. in
+  let third = line ~y:(num (f64 [| 0.; 5.; 2. |])) () in
+  let with_inset ?(at = Box2.v 0. 0. 1. 1.) f g = layer [ f; inset ~at g ] in
   let fresh ?theme ?(density = 1.) f =
     draw ~density (layout ?theme size (resolve f))
   in
@@ -7196,6 +7291,29 @@ let reuse =
         let prev = fresh (layer [ a; other () ]) in
         let f = layer [ a; name "fit" (other ()) ] in
         (again ~prev f, fresh f) );
+    ( "after an inset changes",
+      fun () ->
+        let prev = fresh (with_inset (other ()) (other ())) in
+        let f = with_inset (other ()) third in
+        (again ~prev f, fresh f) );
+    ( "after the panel around an inset changes",
+      fun () ->
+        let prev = fresh (with_inset (other ()) (other ())) in
+        let f = with_inset third (other ()) in
+        (again ~prev f, fresh f) );
+    ( "after an inset moves",
+      fun () ->
+        let prev = fresh (with_inset (other ()) (other ())) in
+        let f = with_inset ~at:(Box2.v 0. 0. 1. 0.8) (other ()) (other ()) in
+        (again ~prev f, fresh f) );
+    ( "after an inset is added",
+      fun () ->
+        let f = with_inset (other ()) (other ()) in
+        (again ~prev:(fresh (other ())) f, fresh f) );
+    ( "after an inset is removed",
+      fun () ->
+        let prev = fresh (with_inset (other ()) (other ())) in
+        (again ~prev (other ()), fresh (other ())) );
   ]
 
 let unread = View.(set (number "unread" ~init:0.) 1. empty)
@@ -7595,6 +7713,7 @@ let () =
              ];
            rooms_group;
            clips_group;
+           insets_group;
            marks_v;
            drawings;
            draws;

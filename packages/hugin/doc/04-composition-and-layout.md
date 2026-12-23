@@ -88,7 +88,7 @@ val hist : Hugin.t =
 val grid_figure : Hugin.t =
 ```
 
-![Figure of line and rect marks](04-composition-and-layout.figures/2b3e8417e5051e3413eee7772dac1aba.svg)
+![Figure of line and rect marks](04-composition-and-layout.figures/16b452480f32ce39a3604487cefb8ca3.svg)
 
 `layer []` is an empty cell. `~widths` and `~heights` weigh the columns and
 rows, and `span ~cols:2 f` makes `f` a cell two columns wide:
@@ -102,7 +102,7 @@ let spans =
 val spans : Hugin.t =
 ```
 
-![Figure of line and rect marks](04-composition-and-layout.figures/fdf5455e327a7225e5d117918f0daffb.svg)
+![Figure of line and rect marks](04-composition-and-layout.figures/31883e7cc9bca662e2e6f8ac43999f82.svg)
 
 ## Which scales are shared
 
@@ -152,6 +152,34 @@ A band scale with `~wrap` wraps the panels into rows of that many:
 A mark without facet channels, layered with a faceted one, is drawn in every
 panel, so a reference line appears in each.
 
+## Insets
+
+`inset ~at` draws a figure over a part of a panel, given as a box of the
+panel from `(0, 0)` at its lower left to `(1, 1)` at its upper right. The
+figure keeps its own scales, axes, legends and title, so it can show a range
+the panel is too coarse for:
+
+```ocaml {.run}
+let zoomed =
+  let curve t y = line ~x:(num t) ~y:(num y) () in
+  let late a = Nx.slice [ Nx.R (150, 200) ] a in
+  layer
+    [
+      curve t (signal 5.);
+      inset
+        ~at:(Box2.v 0.4 0.35 0.58 0.62)
+        (curve (late t) (late (signal 5.)) |> title "The tail");
+    ]
+```
+
+```output
+val zoomed : Hugin.t =
+```
+
+![Figure of line marks](04-composition-and-layout.figures/609510b4cec0305c4ec86530cf1f4a08.svg)
+
+It covers what lies under it, so place it where the panel is empty.
+
 ## Titles and coordinates
 
 `title` sets a bold title above a figure, aligned with the left edge of its
@@ -168,7 +196,7 @@ let titled =
 val titled : Hugin.t =
 ```
 
-![Two decays](04-composition-and-layout.figures/ab9b5768e2ed3728efda9e5842490080.svg)
+![Two decays](04-composition-and-layout.figures/19f5dd1e3ed2787ec428541a31b799cd.svg)
 
 `coord` sets the coordinate system of a figure's panels.
 `Coord.cartesian ~aspect:1. ()` makes one unit of y as long as one unit of x,
@@ -256,4 +284,4 @@ rendering.
 let () = List.iter Sys.remove [ "print-column.pdf"; "dark.png"; "slide.png" ]
 ```
 
-<!-- quill 232eddce42142d0218da2c9cf6814ba6 -->
+<!-- quill f722ac3de91109bd7282d8b860e21b27 -->

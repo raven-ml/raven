@@ -90,6 +90,17 @@ let panel_box l id =
   | None -> failf "no panel %s" id
 
 let box_t = Testable.make ~pp:Box2.pp ~equal:Box2.equal
+
+(* Boxes whose edges agree to [eps] points. *)
+let box_near eps =
+  let near a b = Float.abs (a -. b) <= eps in
+  Testable.make ~pp:Box2.pp ~equal:(fun b b' ->
+      near (Box2.minx b) (Box2.minx b')
+      && near (Box2.miny b) (Box2.miny b')
+      && near (Box2.maxx b) (Box2.maxx b')
+      && near (Box2.maxy b) (Box2.maxy b'))
+
+let box_close = box_near 1e-9
 let layout_t = Testable.make ~pp:Layout.pp ~equal:Layout.equal
 let run_t = Testable.make ~pp:Run.pp ~equal:Run.equal
 let path_t = Testable.make ~pp:Nx.Ptree.Path.pp ~equal:Nx.Ptree.Path.equal
@@ -1989,6 +2000,147 @@ let span_group =
           | bs -> failf "%d panels" (List.length bs));
     ]
 
+(* A case, a factor of the least size its figure needs, and the part of a panel
+   it is an inset on at that size: two in three have room. *)
+let gen_inset =
+  let side =
+    Gen.map
+      (fun (l, at) -> (at *. (1. -. l), l))
+      (Gen.pair (Gen.float_range 0.1 1.) (Gen.float_range 0. 1.))
+  in
+  let pp ppf (c, (k, ((x, w), (y, h)))) =
+    Format.fprintf ppf "%a, as an inset at %g of its need, on %a" pp_case c k
+      Box2.pp (Box2.v x y w h)
+  in
+  Gen.pair gen_mixed
+    (Gen.pair
+       (Gen.frequency
+          [ (2, Gen.float_range 1. 2.5); (1, Gen.float_range 0.6 1.) ])
+       (Gen.pair side side))
+  |> Gen.with_pp pp
+
+(* [agrees f part size] is the layout of a page of [f] of the exact size of the
+   part [part] of a panel of [size], or the size it names, and states that [f]
+   as an inset there lies as it does on that page, or names the same size. The
+   two have one size to the last bit, as a break or a tick may turn on it. *)
+let agrees f part size =
+  let on =
+    match Layout.panels (lay size (layer [])) with
+    | [ p ] ->
+        let corner = Coord.point p.projection in
+        Box2.of_pts
+          (corner (Box2.minx part) (Box2.miny part))
+          (corner (Box2.maxx part) (Box2.maxy part))
+    | ps -> failf "%d panels" (List.length ps)
+  in
+  let alone = tried (Size.figure (Box2.w on) (Box2.h on)) f in
+  (match (alone, lay size (inset ~at:part f)) with
+  | Error _, _ -> fail "an inset lays out where its page does not"
+  | Ok alone, l ->
+      let at (p : Layout.panel) =
+        let moved b =
+          Box2.v
+            (Box2.minx b -. Box2.minx on)
+            (Box2.miny b -. Box2.miny on)
+            (Box2.w b) (Box2.h b)
+        in
+        (moved p.box, moved p.domain)
+      in
+      let of_page (p : Layout.panel) = (p.box, p.domain) in
+      (* The inset's boxes round at their place on the page, and a room can turn
+         a rounding of its side into some ten thousand times as much. *)
+      let longest = Float.max (Box2.w on) (Box2.h on) in
+      let near = box_near (1e-6 *. Float.max 1. (longest /. 1000.)) in
+      equal
+        (list (pair near near))
+        (List.map of_page (Layout.panels alone))
+        (List.map at (List.tl (Layout.panels l)))
+  | exception (Invalid_argument m as e) -> (
+      let sub = "the inset 0 needs " in
+      match (alone, String.find_first ~sub m) with
+      | Error page, Some i ->
+          Scanf.sscanf (String.drop_first i m) "the inset 0 needs %f × %f pt"
+            (fun w h -> equal (pair float_exact float_exact) page (w, h))
+      | _ -> raise e));
+  alone
+
+(* Law: an inset lies on its part of a panel as its figure does on a page of the
+   size of that part, and one too small names the size that the page does, at
+   which the page lays out. The titles of the whole are left out, as an inset
+   sets them as a cell's. *)
+let inset_law (c, (k, ((x, pw), (y, ph)))) =
+  let form = function Titled _ -> Marks | f -> f in
+  let c = { c with titles = None; forms = List.map form c.forms } in
+  let f = figure_of c in
+  let agrees (w, h) =
+    agrees f (Box2.v x y pw ph) (Size.panels (w /. pw) (h /. ph))
+  in
+  let alone =
+    match needs (Size.figure 1. 1.) f with
+    | None -> fail "a figure of one point lays out"
+    | Some (w, h) -> agrees (k *. w, k *. h)
+  in
+  let room = Result.is_ok alone in
+  cover ~share:0.4 "an inset with room" room;
+  cover ~share:0.1 "an inset too small" (not room);
+  cover "facets" (c.facets && room);
+  cover "an aspect" (c.aspect && room);
+  match alone with
+  | Ok _ -> ()
+  | Error (w, h) ->
+      ignore (lay (Size.figure w h) f);
+      let again = agrees (w, h) in
+      cover "an inset that lays out at the size it names" (Result.is_ok again)
+
+let inset_group =
+  let part = Box2.v 0.5 0.25 0.5 0.75 in
+  group "inset"
+    [
+      prop "lies on its part as a figure of that size does on its page"
+        gen_inset inset_law;
+      test "takes no room of its panel" (fun () ->
+          let size = Size.figure 300. 200. in
+          let first f = List.hd (boxes (lay size f)) in
+          equal box_close
+            (first (plain ramp))
+            (first (layer [ plain ramp; inset ~at:part (plain ramp) ])));
+      test "lies in each facet panel, and within an inset" (fun () ->
+          let f = inset ~at:part bare in
+          let l =
+            lay (Size.panels 200. 200.)
+              (layer [ in_facets ramp; inset ~at:part (layer [ bare; f ]) ])
+          in
+          let in_part (outer : Box2.t) =
+            Box2.v
+              (Box2.minx outer +. (0.5 *. Box2.w outer) +. margin)
+              (Box2.miny outer +. (0.25 *. Box2.h outer) +. margin)
+              ((0.5 *. Box2.w outer) -. (2. *. margin))
+              ((0.75 *. Box2.h outer) -. (2. *. margin))
+          in
+          match boxes l with
+          | [ p; q; p1; p2; q1; q2 ] ->
+              equal (list box_close)
+                (List.map in_part [ p; p1; q; q1 ])
+                [ p1; p2; q1; q2 ]
+          | bs -> failf "%d panels" (List.length bs));
+      test "lies in the box that an aspect gives its panel" (fun () ->
+          let square = coord (Coord.cartesian ~aspect:1. ()) bare in
+          let l =
+            lay (Size.figure 300. 200.) (layer [ square; inset ~at:part bare ])
+          in
+          match boxes l with
+          | [ p; q ] ->
+              equal close (Box2.w p) (Box2.h p);
+              equal box_close
+                (Box2.v
+                   (Box2.minx p +. (0.5 *. Box2.w p) +. margin)
+                   (Box2.miny p +. (0.25 *. Box2.h p) +. margin)
+                   ((0.5 *. Box2.w p) -. (2. *. margin))
+                   ((0.75 *. Box2.h p) -. (2. *. margin)))
+                q
+          | bs -> failf "%d panels" (List.length bs));
+    ]
+
 let title_group =
   group "title"
     [
@@ -3376,6 +3528,10 @@ let gen_tick_values =
        ])
 
 let reused =
+  let large = f64 [| 1.; 900. |] in
+  let with_inset x x' =
+    layer [ plain x; inset ~at:(Box2.v 0. 0. 1. 1.) (plain x') ]
+  in
   [
     ("the same figure", plain ramp, plain ramp, None);
     ("other data", plain ramp, plain (f64 [| 1.; 2e6 |]), None);
@@ -3384,6 +3540,13 @@ let reused =
       grid [ [ plain ramp; plain ramp ] ],
       grid [ [ plain ramp ]; [ plain ramp ] ],
       None );
+    ("other data in an inset", with_inset ramp ramp, with_inset ramp large, None);
+    ( "other data around an inset",
+      with_inset ramp ramp,
+      with_inset large ramp,
+      None );
+    ("an inset added", plain ramp, with_inset ramp ramp, None);
+    ("an inset removed", with_inset ramp ramp, plain ramp, None);
   ]
 
 let layout_group =
@@ -3602,6 +3765,7 @@ let () =
          grid_group;
          span_group;
          title_group;
+         inset_group;
          axis_group;
          legend_group;
          placement_group;

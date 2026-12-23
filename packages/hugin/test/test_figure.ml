@@ -74,11 +74,13 @@ type recipe =
   | R_share of string * bool * recipe
   | R_coord of float option * recipe
   | R_clip of recipe
+  | R_inset of int * recipe
 
 let tensors = Array.init 3 (fun _ -> f32 [| 3 |])
 let masks = Array.init 2 (fun _ -> mask [| 3 |])
 let colours = [| Color.contrast; (fun c -> Color.with_alpha 0.5 c) |]
 let levels = [| 0.; 1.; Float.nan |]
+let parts = [| Box2.v 0.5 0.5 0.5 0.5; Box2.v 0.5 0.5 0.5 0.25 |]
 let aligns : Text.Layout.halign array = [| `Center; `Left; `Right |]
 let bound = Array.init 2 (fun i _ -> dot ~x:(num tensors.(i)) ~y:(const 0.5) ())
 
@@ -116,6 +118,7 @@ let rec build = function
       share [ (s, if indep then `Independent else `Shared) ] (build r)
   | R_coord (aspect, r) -> coord (Coord.cartesian ?aspect ()) (build r)
   | R_clip r -> clip (build r)
+  | R_inset (i, r) -> inset ~at:parts.(i) (build r)
 
 let pp_list pp ppf l =
   Format.fprintf ppf "[%a]"
@@ -158,6 +161,7 @@ let rec pp_recipe ppf = function
   | R_coord (a, r) ->
       Format.fprintf ppf "@[coord %a (%a)@]" pp_aspect a pp_recipe r
   | R_clip r -> Format.fprintf ppf "@[clip (%a)@]" pp_recipe r
+  | R_inset (i, r) -> Format.fprintf ppf "@[inset %d (%a)@]" i pp_recipe r
 
 let rec gen_recipe depth =
   let open Gen in
@@ -213,6 +217,7 @@ let rec gen_recipe depth =
             (pair (of_list [ "x"; "color" ]) (pair bool sub)) );
         (1, map (fun (a, r) -> R_coord (a, r)) (pair aspect sub));
         (1, map (fun r -> R_clip r) sub);
+        (1, map (fun (i, r) -> R_inset (i, r)) (pair (int_range 0 1) sub));
       ]
 
 let gen_recipe = Gen.with_pp pp_recipe (gen_recipe 3)
@@ -248,6 +253,7 @@ let rec variants r =
     | R_coord (a, x) -> [ R_coord (other_aspect a, x) ]
     (* A clip has no argument: its near miss is the figure it wraps. *)
     | R_clip x -> [ x ]
+    | R_inset (i, x) -> [ R_inset (1 - i, x) ]
   in
   (* [each l] is [l] with one element replaced by one of its variants. *)
   let rec each = function
@@ -274,6 +280,7 @@ let rec variants r =
     | R_share (s, i, x) -> List.map (fun x -> R_share (s, i, x)) (variants x)
     | R_coord (a, x) -> List.map (fun x -> R_coord (a, x)) (variants x)
     | R_clip x -> List.map (fun x -> R_clip x) (variants x)
+    | R_inset (i, x) -> List.map (fun x -> R_inset (i, x)) (variants x)
     | R_dot _ | R_line _ | R_bar _ | R_mapped _ | R_level _ | R_custom _
     | R_axis _ | R_legend _ | R_frame | R_bind _ ->
         []
@@ -325,6 +332,7 @@ let near_misses =
       R_share ("x", false, R_bar 0);
       R_coord (None, R_bar 0);
       R_clip (R_bar 0);
+      R_inset (0, R_bar 0);
     ]
 
 let recipes_law (r, r') =
@@ -1127,6 +1135,25 @@ let share_ =
         ];
     ]
 
+let inset_ =
+  let at x y w h () = inset ~at:(Box2.v x y w h) a in
+  group "inset"
+    [
+      checks "raises iff its part is empty or passes the panel's box"
+        [
+          ("the whole box", made (at 0. 0. 1. 1.));
+          ("a corner of the box", made (at 0.7 0.7 0.3 0.3));
+          ("a part of no width", refused (at 0.5 0. 0. 1.));
+          ("a part of no height", refused (at 0. 0.5 1. 0.));
+          ("a part past the left edge", refused (at (-0.1) 0. 0.5 1.));
+          ("a part past the bottom edge", refused (at 0. (-0.1) 1. 0.5));
+          ("a part past the right edge", refused (at 0.6 0. 0.5 1.));
+          ("a part past the top edge", refused (at 0. 0.6 1. 0.5));
+          ("a nan corner", refused (at Float.nan 0. 1. 1.));
+          ("a nan height", refused (at 0. 0. 1. Float.nan));
+        ];
+    ]
+
 let title_ =
   group "title"
     [
@@ -1865,6 +1892,7 @@ let () =
          grid_;
          span_;
          share_;
+         inset_;
          title_;
          name_;
          axis_;
