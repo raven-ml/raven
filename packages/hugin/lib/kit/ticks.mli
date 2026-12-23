@@ -119,7 +119,8 @@ val of_values :
       by every integer from [2] to [b - 1], in an {{!Scale.log}integer base}. In
       base [10], [10^i] is the float nearest it and [n × 10^i] a decimal
       multiple; in another base [b^i] is [Float.pow b (float i)] and [n × b^i]
-      is [float n *. Float.pow b (float i)].
+      is [float n *. Float.pow b (float i)]. A domain that reaches an exponent
+      past [2^53], as one can in a base next to [1], has no such candidate.
     - {b Signed powers}, on symlog scales of constant [c]: [0.] if it is inside
       the domain, and the powers of ten and their negations inside the domain,
       of magnitude greater than [c], whose exponents are multiples of a step of

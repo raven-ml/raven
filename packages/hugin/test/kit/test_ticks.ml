@@ -890,6 +890,13 @@ let candidates =
           in
           holds (linear a b);
           if a > 0. then holds (Scale.log ~domain:(a, b) ()));
+      cases "a log axis whose base is one float above 1 has ticks"
+        ~id:(fun (a, b) -> Printf.sprintf "[%g;%g]" a b)
+        [ (1e-150, 1e150); (1., 1e300); (5e-324, Float.max_float) ]
+        (fun domain ->
+          let s = Scale.log ~base:(Float.succ 1.) ~domain () in
+          at_least int ~than:1
+            (List.length (Ticks.choose ~length:400. ~measure s).major));
       prop "a candidate is always chosen"
         ~examples:
           [

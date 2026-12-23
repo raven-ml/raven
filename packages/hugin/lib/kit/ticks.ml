@@ -611,6 +611,13 @@ let exponent_stepped st ~width ~least ~key ~minor f =
   in
   decades 1
 
+(* [has_exponents base (a, b)] is [true] iff the exponents that [base] has in
+   \[[a];[b]\] are floats: past [2^53], which only a base next to [1] reaches,
+   [Float.pow] would take another. *)
+let has_exponents base (a, b) =
+  let exponent x = Float.abs (Float.log x /. Float.log base) in
+  Float.max (exponent a) (exponent b) <= 0x1p53
+
 let powers_family st base (a, b) =
   let lb = Float.log base in
   let e_lo = Float.to_int (Float.floor (Float.log a /. lb)) - 1
@@ -1095,7 +1102,8 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
           seed ();
           (match tf with
           | Linear | Pow _ | Custom _ -> ()
-          | Log base -> powers_family st base (a, b)
+          | Log base ->
+              if has_exponents base (a, b) then powers_family st base (a, b)
           | Symlog c -> signed_family st c (a, b));
           search ();
           match tf with
