@@ -3009,6 +3009,17 @@ let holding ~threads ~held =
   let store = Ops.store (at (buffer 0 threads Int32) thread) out in
   sink "holding" [ Ops.end_ store [ thread ] ]
 
+let numbering ~groups ~threads ~room =
+  let axes = List.map (fun n -> (Ops.Axis_type.Global, n)) groups in
+  let axes = axes @ List.map (fun n -> (Ops.Axis_type.Local, n)) threads in
+  let index axis (axis_type, n) = Ops.range ~axis_type (Int n) [ axis ] in
+  let indices = List.mapi index axes in
+  let add (_, n) i place = Ops.O.((place * int n) + i) in
+  let place = List.fold_right2 add axes indices (Ops.int 0) in
+  let next = Ops.cast (Ops.add place (Ops.int 1)) Int32 in
+  let store = Ops.store (at (buffer 0 room Int32) place) next in
+  sink "numbering" [ Ops.end_ store indices ]
+
 let tensor_product ?core (rows, inner, columns) dtype_in dtype_out =
   let i = range rows
   and j = range ~axis:1 columns

@@ -651,6 +651,15 @@ let holds_apart m (threads, held) =
   in
   equal (array Dtypes.value) (ints threads want) (List.assoc 0 out)
 
+(* The six sizes differ, so that an index read for another leaves other
+   elements. Every place is below [room], whichever is read. *)
+let numbers_its_threads m () =
+  let groups = [ 3; 5; 2 ] and threads = [ 7; 4; 6 ] and room = 8192 in
+  let count = List.fold_left ( * ) 1 (groups @ threads) in
+  let out = m.run (compile m (numbering ~groups ~threads ~room)) [] in
+  let number k = of_int Int32 (if k < count then k + 1 else 0) in
+  equal (array Dtypes.value) (Array.init room number) (List.assoc 0 out)
+
 let refuses_to_call m (_, k) =
   raises_match (Exn.invalid_arg ~sub:" has no instruction for") (fun () ->
       compile m k)
@@ -753,4 +762,5 @@ let tests m =
           Printf.sprintf "%d threads, %d" threads held)
         [ (128, 300); (320, 190); (512, 200); (1024, 120) ]
         (holds_apart m);
+      test "a thread finds its indices and its group's" (numbers_its_threads m);
     ]

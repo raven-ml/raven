@@ -288,6 +288,13 @@ val holding : threads:int -> held:int -> Ops.t
     [lxor] the sum: it holds them all at once. The more threads, the fewer
     registers a GPU has for each. *)
 
+val numbering : groups:int list -> threads:int list -> room:int -> Ops.t
+(** [numbering ~groups ~threads ~room] is a kernel over a grid of [groups]
+    groups along each axis, each of [threads] threads along each. The thread [n]
+    of the grid, by its group's indices and then its own, the first the fastest,
+    stores [n + 1] in the element [n] of the buffer 0, of [room] elements. In
+    that order no two axes can be made one. *)
+
 val or_most : Dtype.t -> int -> kernel
 (** [or_most dt n] stores as int32 the first [n - 2] elements of a buffer of
     [n], each read by a gated load, and the greatest [dt] in place of the
