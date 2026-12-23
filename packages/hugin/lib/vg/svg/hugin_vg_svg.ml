@@ -293,14 +293,7 @@ let add_themed doc b name ~set paint own dark =
    its coefficients with [dc] decimals and its origin with [d]. *)
 let add_matrix b ~dc (u : Affine.t) ox oy d =
   Buffer.add_string b " transform=\"matrix(";
-  List.iter
-    (fun v ->
-      add_num b dc v;
-      Buffer.add_char b ' ')
-    [ u.xx; u.yx; u.xy; u.yy ];
-  add_num b d ox;
-  Buffer.add_char b ' ';
-  add_num b d oy;
+  Vector.add_matrix b ~dc u ox oy d;
   Buffer.add_string b ")\""
 
 (* [data d] is a sink writing path data with [d] decimals into a buffer. *)
@@ -355,11 +348,7 @@ let add_pen b d (pen : Vector.pen) ~offset =
   if Vector.is_dashed d pen then begin
     let dd = Vector.dash_decimals d in
     Buffer.add_string b " stroke-dasharray=\"";
-    List.iteri
-      (fun i v ->
-        if i > 0 then Buffer.add_char b ' ';
-        add_num b dd v)
-      pen.dash;
+    Vector.add_list (fun b -> add_num b dd) b pen.dash;
     Buffer.add_char b '"';
     let offset = Vector.phase pen offset in
     if offset <> 0. then add_attr_num b "stroke-dashoffset" dd offset
@@ -474,22 +463,20 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
   if Vector.run_meets ctx.seen m run then
     match text_of run with
     | Some text ->
-        let n = Run.length run in
         let lin = Affine.linear m in
         let s = Affine.stretch lin in
         (* Glyph positions in the frame the text is written in, the frame's own
            if it only scales evenly, else one turned with the run. *)
         let up = Affine.(lin * down) in
         let frame = if Vector.is_even up then None else Some (Vector.unit up) in
-        let px i =
+        let place =
           match frame with
-          | None -> P2.x (P2.transform m (P2.v (Run.x run i) (Run.y run i)))
-          | Some _ -> s *. Run.x run i
+          | None -> P2.transform m
+          | Some _ -> P2.transform (Affine.scale s (-.s))
         in
-        let py i =
-          match frame with
-          | None -> P2.y (P2.transform m (P2.v (Run.x run i) (Run.y run i)))
-          | Some _ -> s *. -.Run.y run i
+        let at =
+          List.init (Run.length run) (fun i ->
+              place (P2.v (Run.x run i) (Run.y run i)))
         in
         (* Positions under a matrix add their errors to its origin's. *)
         let d = if frame = None then ctx.d else Vector.finer 1 ctx.d in
@@ -499,20 +486,14 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
             let dc = Vector.run_decimals ctx s run in
             add_matrix b ~dc u m.x0 m.y0 ctx.d)
           frame;
+        let add_nums = Vector.add_list (fun b -> add_num b d) b in
         Buffer.add_string b " x=\"";
-        for i = 0 to n - 1 do
-          if i > 0 then Buffer.add_char b ' ';
-          add_num b d (px i)
-        done;
+        add_nums (List.map P2.x at);
         Buffer.add_string b "\" y=\"";
-        let level = ref true in
-        for i = 1 to n - 1 do
-          if py i <> py 0 then level := false
-        done;
-        for i = 0 to if !level then 0 else n - 1 do
-          if i > 0 then Buffer.add_char b ' ';
-          add_num b d (py i)
-        done;
+        (* One y stands for every glyph after it. *)
+        (match List.map P2.y at with
+        | y :: ys when List.for_all (Float.equal y) ys -> add_num b d y
+        | ys -> add_nums ys);
         (* A viewer that does not load the embedded face sets the run at its
            advances in the system's face of the same family, else in a
            sans-serif one rather than its default, often a serif. *)
@@ -552,21 +533,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
         done;
         Buffer.add_string b "</g>\n"
 
-(* An image the dark scheme paints with other pixels is written twice: its own,
-   which the dark scheme hides, then the dark scheme's, which only it shows. *)
-let rec image doc b (ctx : Vector.ctx) (im : Vector.image) =
-  match next doc with
-  | Some (Pixels dark)
-    when not (dark == im.pixels || Nx.item [] (Nx.array_equal dark im.pixels))
-    ->
-      rule doc "hd-light" "display:none";
-      rule doc "hd-dark" "display:inline";
-      write_image b ctx im ~classes:" class=\"hd-light\"";
-      write_image b ctx { im with pixels = dark }
-        ~classes:" class=\"hd-dark\" display=\"none\""
-  | Some (Pixels _ | Paints _) | None -> write_image b ctx im ~classes:""
-
-and write_image b (ctx : Vector.ctx) (im : Vector.image) ~classes =
+let write_image b (ctx : Vector.ctx) (im : Vector.image) ~classes =
   let c0, r0, c1, r1 = im.window in
   let shape = Nx.shape im.pixels in
   let pixels =
@@ -603,6 +570,20 @@ and write_image b (ctx : Vector.ctx) (im : Vector.image) ~classes =
      href=\"data:image/png;base64,";
   add_base64 b (Nx_io.to_string (Nx_io.Image.encode_png pixels));
   Buffer.add_string b "\"/>\n"
+
+(* An image the dark scheme paints with other pixels is written twice: its own,
+   which the dark scheme hides, then the dark scheme's, which only it shows. *)
+let image doc b (ctx : Vector.ctx) (im : Vector.image) =
+  match next doc with
+  | Some (Pixels dark)
+    when not (dark == im.pixels || Nx.item [] (Nx.array_equal dark im.pixels))
+    ->
+      rule doc "hd-light" "display:none";
+      rule doc "hd-dark" "display:inline";
+      write_image b ctx im ~classes:" class=\"hd-light\"";
+      write_image b ctx { im with pixels = dark }
+        ~classes:" class=\"hd-dark\" display=\"none\""
+  | Some (Pixels _ | Paints _) | None -> write_image b ctx im ~classes:""
 
 (* Tags *)
 
@@ -647,21 +628,15 @@ let add_tag_id b id =
 let add_rows b a =
   if Array.length a > 0 then begin
     Buffer.add_string b " data-rows=\"";
-    Array.iteri
-      (fun i r ->
-        if i > 0 then Buffer.add_char b ' ';
-        Buffer.add_string b (string_of_int r))
-      a;
+    Vector.add_list
+      (fun b r -> Buffer.add_string b (string_of_int r))
+      b (Array.to_list a);
     Buffer.add_char b '"'
   end
 
 let add_exacts b name vs =
   Printf.bprintf b " %s=\"" name;
-  List.iteri
-    (fun i v ->
-      if i > 0 then Buffer.add_char b ' ';
-      Vector.add_exact b v)
-    vs;
+  Vector.add_list Vector.add_exact b vs;
   Buffer.add_char b '"'
 
 (* Nodes *)

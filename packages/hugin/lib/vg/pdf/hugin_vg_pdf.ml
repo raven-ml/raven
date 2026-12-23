@@ -85,12 +85,8 @@ let add_alpha doc b op a =
    strokes if [stroking]. An alpha of [1.] is set only if an enclosing instance
    may have set another. *)
 let add_color doc b ~stroking ~set c =
-  List.iter
-    (fun v ->
-      add_num b 3 v;
-      Buffer.add_char b ' ')
-    [ Color.r c; Color.g c; Color.b c ];
-  Buffer.add_string b (if stroking then "RG\n" else "rg\n");
+  Vector.add_list (fun b -> add_num b 3) b [ Color.r c; Color.g c; Color.b c ];
+  Buffer.add_string b (if stroking then " RG\n" else " rg\n");
   if Color.alpha c < 1. || set then
     add_alpha doc b (if stroking then "CA" else "ca") (Color.alpha c)
 
@@ -145,11 +141,7 @@ let fill doc b (ctx : Vector.ctx) rule color path =
 let add_dash b d (pen : Vector.pen) ~offset =
   let d = Vector.dash_decimals d in
   Buffer.add_char b '[';
-  List.iteri
-    (fun i v ->
-      if i > 0 then Buffer.add_char b ' ';
-      add_num b d v)
-    pen.dash;
+  Vector.add_list (fun b -> add_num b d) b pen.dash;
   Buffer.add_string b "] ";
   add_num b d (Vector.phase pen offset);
   Buffer.add_string b " d\n"
@@ -197,13 +189,9 @@ let stroke doc b (ctx : Vector.ctx) (st : Vector.stroke) color outline =
       | `Round -> Buffer.add_string b "1 j\n"
       | `Bevel -> Buffer.add_string b "2 j\n");
       Option.iter
-        (fun (u : Affine.t) ->
-          List.iter
-            (fun v ->
-              add_num b Vector.frame_decimals v;
-              Buffer.add_char b ' ')
-            [ u.xx; u.yx; u.xy; u.yy ];
-          Buffer.add_string b "0 0 cm\n")
+        (fun u ->
+          Vector.add_matrix b ~dc:Vector.frame_decimals u 0. 0. ctx.d;
+          Buffer.add_string b " cm\n")
         st.frame;
       Buffer.add_buffer b body;
       Buffer.add_string b "S\nQ\n"
@@ -323,14 +311,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
         let first = !i in
         let x0 = Run.x run first and y = Run.y run first in
         let o = origin first in
-        List.iter
-          (fun v ->
-            add_num b dc v;
-            Buffer.add_char b ' ')
-          [ t.xx; t.yx; t.xy; t.yy ];
-        add_num b ctx.d (P2.x o);
-        Buffer.add_char b ' ';
-        add_num b ctx.d (P2.y o);
+        Vector.add_matrix b ~dc t (P2.x o) (P2.y o) ctx.d;
         Buffer.add_string b " Tm\n[";
         let pen = ref 0. and continue = ref true in
         while !continue do
@@ -438,14 +419,7 @@ let image doc b (ctx : Vector.ctx) (im : Vector.image) =
     (* Images are painted with the alpha of fills, which an enclosing instance
        may have set. *)
     if ctx.fill_set then add_alpha doc b "ca" 1.;
-    List.iter
-      (fun v ->
-        add_num b d v;
-        Buffer.add_char b ' ')
-      [ xx; yx; xy; yy ];
-    add_num b ctx.d m.x0;
-    Buffer.add_char b ' ';
-    add_num b ctx.d m.y0;
+    Vector.add_matrix b ~dc:d m m.x0 m.y0 ctx.d;
     Printf.bprintf b " cm\n/%s Do\nQ\n" name
   end
 
@@ -457,10 +431,9 @@ let image doc b (ctx : Vector.ctx) (im : Vector.image) =
 let form doc ~group bbox content =
   let b = Buffer.create 64 in
   Buffer.add_string b " /Type /XObject /Subtype /Form /BBox [";
-  List.iteri
-    (fun i v ->
-      if i > 0 then Buffer.add_char b ' ';
-      add_num b 3 v)
+  Vector.add_list
+    (fun b -> add_num b 3)
+    b
     [ Box2.minx bbox; Box2.miny bbox; Box2.maxx bbox; Box2.maxy bbox ];
   Printf.bprintf b "] /Resources %d 0 R" doc.resources;
   if group then Buffer.add_string b " /Group << /S /Transparency /I true >>";
@@ -648,13 +621,12 @@ let add_font doc u =
          file)
   in
   let widths = Buffer.create 256 in
-  List.iteri
-    (fun i g ->
-      if i > 0 then Buffer.add_char widths ' ';
-      Printf.bprintf widths "%d [" g;
-      add_num widths 3 (width f g);
-      Buffer.add_char widths ']')
-    glyphs;
+  Vector.add_list
+    (fun b g ->
+      Printf.bprintf b "%d [" g;
+      add_num b 3 (width f g);
+      Buffer.add_char b ']')
+    widths glyphs;
   let cid =
     add doc
       (Printf.sprintf

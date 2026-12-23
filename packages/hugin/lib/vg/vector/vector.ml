@@ -77,6 +77,25 @@ let add_exact b v =
   if v = 0. then Buffer.add_char b '0'
   else Buffer.add_string b (Float_print.exact v)
 
+let add_list add b vs =
+  List.iteri
+    (fun i v ->
+      if i > 0 then Buffer.add_char b ' ';
+      add b v)
+    vs
+
+let add_matrix b ~dc (m : Affine.t) x y d =
+  let next d v =
+    add_fixed b d v;
+    Buffer.add_char b ' '
+  in
+  next dc m.xx;
+  next dc m.yx;
+  next dc m.xy;
+  next dc m.yy;
+  next d x;
+  add_fixed b d y
+
 let rounded d v = Float.round (v *. pow10.(d)) /. pow10.(d)
 let frame_decimals = 15
 

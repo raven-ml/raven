@@ -44,6 +44,15 @@ val add_exact : Buffer.t -> float -> unit
 (** [add_exact b v] adds the shortest decimal that reads back as [v], in [%g]
     notation, and [0] for zero, whatever its sign. [v] is finite. *)
 
+val add_list : (Buffer.t -> 'a -> unit) -> Buffer.t -> 'a list -> unit
+(** [add_list add b vs] adds each of [vs] with [add], a space between two. *)
+
+val add_matrix : Buffer.t -> dc:int -> Affine.t -> float -> float -> int -> unit
+(** [add_matrix b ~dc m x y d] adds the matrix that maps vectors as [m] does and
+    the origin to [(x, y)], as SVG and PDF spell one: the images of the two axes
+    with [dc] decimals, then [x] and [y] with [d], a space between two numbers.
+*)
+
 val rounded : int -> float -> float
 (** [rounded d v] is [v] rounded to [d] decimals, as {!add_fixed} writes it. *)
 
