@@ -45,7 +45,7 @@ let log_figure =
 val log_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/daa69b14f2a43bede644881f4d603686.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/9f6787c9c1cbccb824dd5b4df46e0493.svg)
 
 The marks of a panel read one x and one y scale, and the scale's domain is
 fitted to the values of every channel that reads it. A `layer` of a line and
@@ -99,7 +99,7 @@ let domain_figure =
 val domain_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/b8071b634cc87204b94f94bd41fb9a0c.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/6c027f2b2fbea52aaef404865a28f654.svg)
 
 Ticks are chosen to be round numbers whose labels do not overlap. `~ticks`
 replaces that choice, and `~notation` the way labels are written:
@@ -118,7 +118,7 @@ let ticks_figure =
 val ticks_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/eb47891860e07680437b8719d5468f41.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/ab3f77d4a31f396a07f570e852b5bbeb.svg)
 
 The labels of the x axis read 10⁻⁴, 10⁻³ and 10⁻², and those of the y axis
 are percentages. A tick label names a value; a label that is not the value,
@@ -145,7 +145,7 @@ let time_figure =
 val time_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/bfbfa27c9c9dcfa025429a1c31e919a3.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/f2bb23983e0edd86084625d0bc35b280.svg)
 
 Marks imply properties too: a bar implies `~zero:true` on its length's scale
 and padding on its band scale. A property set on a channel overrides what a
@@ -154,34 +154,57 @@ raise `Invalid_argument` when the figure is resolved.
 
 ## Sharing a scale by name
 
-A name of your own denotes one scale wherever it appears in the figure. Two
-panels that colour by the same quantity read the same scale, and the figure
-has one colour bar:
+A name of your own denotes one scale wherever it appears in the figure. Each
+cell of a grid has its own x and y, so a heatmap and the histograms beside it
+line up on two named scales:
 
 ```ocaml {.run}
-let shared_scale =
-  let rates = Nx.create Nx.float64 [| 5; 1 |] [| 0.1; 0.2; 0.3; 0.4; 0.5 |] in
-  let curves = Nx.exp (Nx.neg (Nx.mul rates (Nx.reshape [| 1; 200 |] (Nx.div_s steps 100.)))) in
-  let final = Nx.slice [ Nx.A; Nx.I 199 ] curves in
-  let lr = Scale.linear ~name:"lr" () in
-  grid
+let joint =
+  let normal k = Nx.Rng.normal ~key:(Nx.Rng.key k) Nx.float64 [| 4_000 |] in
+  let length = normal 2 in
+  let width = Nx.add (Nx.mul_s length 0.6) (Nx.mul_s (normal 3) 0.8) in
+  let l = Stats.histogram ~bins:30 length
+  and w = Stats.histogram ~bins:30 width in
+  let both = Nx.histogram [ (w.edges, width); (l.edges, length) ] in
+  let by_length = num ~title:"length (mm)" ~scale:(Scale.linear ~name:"length" ()) l.edges
+  and by_width = num ~title:"width (mm)" ~scale:(Scale.linear ~name:"width" ()) w.edges in
+  layer
     [
-      [
-        line ~x:(num steps) ~y:(num curves) ~stroke:(num ~scale:lr ~title:"rate" rates) ();
-        dot ~x:(num ~scale:lr (Nx.flatten rates)) ~y:(num final)
-          ~fill:(num ~scale:lr (Nx.flatten rates)) ();
-      ];
+      grid ~widths:[ 4.; 1. ] ~heights:[ 1.; 3. ]
+        [
+          [ rect ~x:(edges by_length) ~y:(num l.count) (); layer [] ];
+          [
+            rect ~x:(edges by_length) ~y:(edges ~axis:0 by_width)
+              ~fill:(num ~title:"samples" both) ();
+            rect ~x:(num w.count) ~y:(edges ~axis:0 by_width) ();
+          ];
+        ];
+      legend ~side:`Bottom "color";
     ]
 ```
 
 ```output
-val shared_scale : Hugin.t =
+val joint : Hugin.t =
 ```
 
-![Figure of line and dot marks](03-scales-colour-and-guides.figures/57b8d991e061aa0bc592d86b32ffd4c2.svg)
+![Figure of rect marks](03-scales-colour-and-guides.figures/fe3d28c94eca59711a65a8efd622fb7d.svg)
 
-The second panel reads `"lr"` on its x axis as well, so its axis and the
-colour bar show the same domain.
+The counts of each histogram read the `"x"` or `"y"` of their own cell. Without
+the names, `share [ ("x", `Shared) ]` would give one x to every cell, and the
+lengths would share it with the counts at the right. Neighbours that read one
+scale label its axis once, on the outer side.
+
+`Nx.histogram` counts in several dimensions, one pair of edges and values for
+each axis of its result. The rows of `both` are the bins of `width`, so
+`~axis:0` lays their edges along the first axis.
+
+A legend stands beside the figure it is written over. Left to itself, the
+colour bar would stand beside the heatmap, between it and its histogram.
+Layered over the grid, it stands beside the whole of it.
+
+A name also joins roles. With a named scale `lr`, curves coloured by
+`~stroke:(num ~scale:lr rates)` and dots placed at `~x:(num ~scale:lr rates)`
+read one domain.
 
 ## Colours
 
@@ -223,7 +246,7 @@ let diverging =
 val diverging : Hugin.t =
 ```
 
-![Figure of rect marks](03-scales-colour-and-guides.figures/6f09164d062c3b95820d315cd5996bfe.svg)
+![Figure of rect marks](03-scales-colour-and-guides.figures/f2cc36289e4522352fb6c42718cdd6be.svg)
 
 Without a scheme, a continuous scale takes the theme's scheme, viridis by
 default, and a band scale the theme's palette. The default theme's palette
@@ -249,7 +272,7 @@ let contrast_figure =
 val contrast_figure : Hugin.t =
 ```
 
-![Figure of rect and text marks](03-scales-colour-and-guides.figures/1a3b3009916a0c2c86497a1723dd14e8.svg)
+![Figure of rect and text marks](03-scales-colour-and-guides.figures/d2b7e100eb72dced7291dda6b97e370a.svg)
 
 A channel read through `map_range` still sets its scale's domain, but its
 mark draws no key in the scale's legend. `unkeyed c` does that alone: in
@@ -261,31 +284,45 @@ the lines' colours and the legend shows lines.
 Each position scale gets an axis on its panel, and each other scale a
 legend: a colour bar for a continuous colour scale, and one entry per
 category or tick otherwise. A guide is titled by the `~title`s of the
-channels that read its scale. The key of an entry is drawn by the marks that
-show it: a category by the marks with a row of it, so dots of "data" and a
-line of "fit" on one colour scale are keyed by a dot and a line.
+channels that read its scale.
+
+The key of an entry is drawn by the marks with a row of its category. Marks
+of one category therefore share a key: here the band and its line are both
+`"fit"`, and the points and their error bars both `"data"`. A constant colour
+reads no scale and has no key.
 
 `axis` and `legend` replace a generated guide. Layered with the figure, they
 draw nothing themselves and configure the guide of the named scale:
 
 ```ocaml {.run}
-let guides =
-  let codes = Nx.create Nx.int32 [| 6 |] [| 0l; 0l; 1l; 1l; 2l; 2l |] in
-  let values = Nx.create Nx.float64 [| 6 |] [| 1.; 2.; 2.5; 1.5; 3.; 2.8 |] in
+let fit =
+  let dose = Nx.linspace Nx.float64 0.5 10. 20 in
+  let xs = Nx.linspace Nx.float64 0. 10.5 100 in
+  let model x = Nx.add_s (Nx.mul_s x 0.8) 1. in
+  let noise = Nx.Rng.normal ~key:(Nx.Rng.key 4) Nx.float64 [| 20 |] in
+  let y = Nx.add (model dose) (Nx.mul_s noise 0.6) in
+  let best = model xs in
+  let sd = Nx.add_s (Nx.mul_s (Nx.square (Nx.sub_s xs 5.)) 0.012) 0.2 in
+  let named s = strings [| s |] in
   layer
     [
-      dot ~x:(index 0) ~y:(num values) ~fill:(cat ~labels:[| "a"; "b"; "c" |] codes) ();
+      area ~x:(num xs) ~y:(num (Nx.sub best sd)) ~y2:(num (Nx.add best sd))
+        ~fill:(named "fit") ~opacity:(const 0.3) ();
+      line ~x:(num xs) ~y:(num best) ~stroke:(named "fit") ();
+      rule ~x:(num dose) ~y:(num (Nx.sub_s y 0.6)) ~y2:(num (Nx.add_s y 0.6))
+        ~stroke:(named "data") ();
+      dot ~x:(num ~title:"dose (mg)" dose) ~y:(num ~title:"response" y)
+        ~fill:(named "data") ();
       axis ~grid:true "y";
-      axis ~show:false "x";
-      legend ~side:`Bottom ~title:"group" "color";
+      legend ~side:`Bottom "color";
     ]
 ```
 
 ```output
-val guides : Hugin.t =
+val fit : Hugin.t =
 ```
 
-![Figure of dot marks](03-scales-colour-and-guides.figures/0822f9a5f7d0fd8ec543a5da92d3b30c.svg)
+![Figure of area, line, rule and dot marks](03-scales-colour-and-guides.figures/9de782b68910229278f0db5a194745f1.svg)
 
 `~grid:true` draws lines across the panel at the axis's ticks, `~show:false`
 hides a guide, `~side` moves it, and `~title` titles it in place of its
@@ -318,6 +355,6 @@ let inside_legend =
 val inside_legend : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/87a2cb07f0f38b00b9506b8bbd886683.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/e5fe2b2513955cf48ea87c12b6becda2.svg)
 
-<!-- quill 6b4f05c4cd03aeee27bc42f2830b5565 -->
+<!-- quill 1513c05d28d5676d45fa0c6ed52582f3 -->
