@@ -748,14 +748,102 @@ let programs =
       List.iter reads_back
         (Selection_kernels.loopeds @ Selection_kernels.tripless))
 
-(* A host's table follows its code. No GPU's set reads a table there. *)
-let tables =
-  let on_a_gpu (target, _) = not (String.starts_with ~prefix:"CPU" target) in
-  cases "a GPU's set refuses a table, and says what to do" ~id:fst
-    (List.filter on_a_gpu sets) (fun (_, renderer) ->
-      raises_match
-        (Exn.invalid_arg ~sub:"hold no table: pass its bytes as an argument")
-        (fun () -> Codegen.linearize (Selection_kernels.table "table") renderer))
+(* Operations *)
+
+(* Stores in 4 lanes what [build] makes of an element of each of [dts]. *)
+let makes dts build =
+  let source dt : Selection_kernels.source = { dt; values = []; any = true } in
+  Selection_kernels.one { name = "one"; sources = List.map source dts; build } 4
+
+let computes op dts = makes dts (fun xs -> Ops.alu (List.hd xs) op (List.tl xs))
+
+(* A kernel that holds [op], as it is given or once it is lowered, if a kernel
+   may. It names every operation, so that a new one says which it is. One type
+   stands for all: the computations of {!Selection_kernels} go over the
+   types. *)
+let kernel_of (op : Op.t) =
+  let open Selection_kernels in
+  match op with
+  | Exp2 | Log2 | Sin | Sqrt | Recip | Trunc -> Some (computes op [ Float32 ])
+  | Fdiv | Pow -> Some (computes op [ Float32; Float32 ])
+  | Mulacc -> Some (computes op [ Float32; Float32; Float32 ])
+  | Threefry -> Some (computes op [ Uint64; Uint64 ])
+  | Neg -> Some (computes op [ Int32 ])
+  | Add | Mul | Sub | Shl | Shr | Truncdiv | Truncmod | Div | Mod | Max | Cmplt
+  | Cmpne | Cmpeq | Xor | Or | And ->
+      Some (computes op [ Int32; Int32 ])
+  | Where -> Some (computes op [ Bool; Int32; Int32 ])
+  | Sink | Param | Refparam | Const | Range | End | Index | Shrink | Load
+  | Store ->
+      Some (computes Add [ Int32; Int32 ])
+  | Cast -> Some (makes [ Float32 ] (fun xs -> Ops.cast (List.hd xs) Int32))
+  | Bitcast ->
+      Some (makes [ Float32 ] (fun xs -> Ops.bitcast (List.hd xs) Int32))
+  | Reduce -> Some (total Add Int32).sink
+  | Noop | Backedge -> Some (counting (List.hd countings))
+  | Stack | If | Endif -> Some (gated_rows Below Int32).sink
+  | Buffer | After | Barrier -> Some (overwritten ~threads:1 ~again:false)
+  | Special -> Some (numbering ~groups:[ 2 ] ~threads:[ 4 ] ~room:8)
+  (* The first core of both GPUs. *)
+  | Wmma -> Some (tensor_product ~core:0 (16, 16, 16) Float16 Float32).sink
+  | Binary -> Some (table "table")
+  | Call -> Some calls_programs
+  | Native -> Some calls_an_address
+  (* Lowered before a program, or around kernels. *)
+  | Reshape | Permute | Expand | Pad | Stage | Copy | Detach
+  | Contiguous_backward | Alloc | Extern | Getaddr | Program | Linear | Source
+    ->
+      None
+
+let operations =
+  let kernels =
+    List.filter_map
+      (fun op -> Option.map (fun k -> (op, k)) (kernel_of op))
+      (Op.Set.to_list Op.Set.all)
+  in
+  let op = Testable.make ~pp:Op.pp ~equal:Op.equal in
+  let refused (name, renderer) =
+    if (renderer : Renderer.t).has_local then
+      [
+        (Op.Call, "a kernel in instructions calls the body member");
+        ( Binary,
+          name ^ "'s kernels hold no table: pass its bytes as an argument" );
+        (Native, name ^ " has no instruction for CALL of dtypes.void");
+      ]
+    else
+      [
+        (Op.Special, "cannot limit dim dims=(2), max_sizes=(1, 0, 0)");
+        (Wmma, "tensor core opts must have valid tc_select");
+      ]
+  in
+  group "operations"
+    [
+      test "each kernel of the list holds its operation" (fun () ->
+          (* A GPU that selects nothing keeps what lowering makes. *)
+          let target = Kernel_calls.target_of_string "CUDA:NVIDIA:sm_89" in
+          let gpu =
+            Renderer.v ~tensor_cores:(Tc.cuda "sm_89") ~packed_args:true target
+          in
+          let holds (op, k) =
+            List.exists
+              (fun k -> List.exists (Ops.is op) (Ops.toposort ~calls:Enter k))
+              [ k; Codegen.linearize k gpu ]
+          in
+          equal (list op) []
+            (List.map fst (List.filter (fun k -> not (holds k)) kernels)));
+      cases "every set compiles each, or refuses it by name" ~id:fst sets
+        (fun (target, renderer) ->
+          let name = List.nth (String.split_on_char ':' target) 1 in
+          let refusal (op, k) =
+            match Selection_kernels.compile renderer k with
+            | (_ : Ops.t) -> None
+            | exception Invalid_argument why -> Some (op, why)
+          in
+          equal
+            (list (pair op string))
+            (refused (name, renderer))
+            (List.filter_map refusal kernels));
+    ]
 
 let () =
   exit
@@ -768,5 +856,5 @@ let () =
          readied;
          meetings;
          programs;
-         tables;
+         operations;
        ])
