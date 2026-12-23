@@ -6120,6 +6120,11 @@ let inks_alike t =
   in
   equal (list (pair int int)) [] (stray (page ~whole:true) (page ~whole:false))
 
+let square u = u *. u
+let folded v = map_range (fun u -> Float.abs (u -. 0.5) *. 2.) (num v)
+let x_of c = Mark.bind Role.x c
+let y_of n = Mark.bind Role.y (num (ys n))
+
 let m4s =
   group "Mark.m4"
     [
@@ -6137,6 +6142,22 @@ let m4s =
           let size = Size.panels 5. 50. in
           let _, kept = m4_kept ~size (Nx.mul_s x 1000.) (ys n) in
           equal (list int) [ n ] (List.map Array.length kept));
+      cases "m4 keeps every row of a position that map_range or stack moves"
+        ~id:fst
+        [
+          ("x mapped", fun n -> [ x_of (map_range square (num (xs n))); y_of n ]);
+          ( "y mapped",
+            fun n -> [ x_of (num (xs n)); Mark.bind Role.y (folded (ys n)) ] );
+          ( "y stacked",
+            fun n ->
+              [ x_of (num (xs n)); Mark.bind ~stack:`Zero Role.y (num (ys n)) ]
+          );
+        ]
+        (fun (_, bindings) ->
+          let n = 1001 in
+          let m, seen = probe ~reduce:Mark.m4 (bindings n) Mark.index in
+          ignore (drawn ~size:(Size.panels 50. 50.) m);
+          equal (list int) [ n ] (List.map Array.length !seen));
       test "m4 reduces the series of each facet panel" m4_facets;
       test "m4 joins a series' rows across the rows of other facet panels"
         m4_split_facets;
@@ -6260,6 +6281,30 @@ let cells_group =
           let d = drawn f in
           equal (pair int int) (0, 2)
             (List.length (cells d), List.length (fills mark_id d)));
+      test "a heatmap draws its cells where map_range puts them" (fun () ->
+          let f =
+            layer
+              [
+                rect
+                  ~x:(map_range (fun u -> 1. -. u) (dim 1))
+                  ~y:(dim 0)
+                  ~fill:(num (z23 ()))
+                  ();
+              ]
+          in
+          let d = drawn f and p = panel f in
+          equal int 0 (List.length (cells d));
+          let ends (_, _, path) =
+            let b = Option.get (Path.bounds path) in
+            let at x = (x -. Box2.minx p.box) /. Box2.w p.box in
+            (at (Box2.minx b), at (Box2.maxx b))
+          in
+          let third k = Float.of_int k /. 3. in
+          let row = List.init 3 (fun j -> (third (2 - j), third (3 - j))) in
+          equal
+            (list (pair (float 1e-9) (float 1e-9)))
+            (row @ row)
+            (List.map ends (fills mark_id d)));
       test "a heatmap on a padded band scale draws rectangles" (fun () ->
           let f =
             layer

@@ -2172,7 +2172,8 @@ module Mark : sig
       column on each side. The domain's ends lie in it, and a row on another
       edge of a column lies in the column after. Only the rows in the panel make
       runs: the rows of a series that its facets put in other panels neither
-      join nor split them. It applies when [x] and [y] read continuous scales,
+      join nor split them. It applies when [x] and [y] read continuous scales
+      that alone place the rows, with no {!map_range} and no stack ({!bind}),
       the projection is affine and the mark binds no [dash] other than
       [const Dash.solid].
 
@@ -2185,12 +2186,12 @@ module Mark : sig
   val cells : reducer
   (** [cells] draws a panel's rows as one image whose pixels are their cells,
       when the projection is affine, [x] and [y] read band scales without
-      padding, the mark binds no [x2], [y2] or [stroke], and no two rows share a
-      cell; a cell no row covers paints nothing. Past 4 cells per device pixel
-      along either axis, only the cells that raster output samples are gathered
-      and read. A mark naming it fills the rectangle of each row's extents
-      ({!extent}) with its [fill] at its [opacity] and draws nothing else, so
-      the image is exactly its drawing. *)
+      padding and under no {!map_range}, the mark binds no [x2], [y2] or
+      [stroke], and no two rows share a cell; a cell no row covers paints
+      nothing. Past 4 cells per device pixel along either axis, only the cells
+      that raster output samples are gathered and read. A mark naming it fills
+      the rectangle of each row's extents ({!extent}) with its [fill] at its
+      [opacity] and draws nothing else, so the image is exactly its drawing. *)
 
   val raster : reducer
   (** [raster] draws a panel's picture of the mark as one image painted by the

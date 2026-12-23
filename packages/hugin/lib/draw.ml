@@ -172,6 +172,14 @@ let binding_index m (role : _ Role.t) =
   go 0 m.bindings
 
 let binds m role = Option.is_some (find_binding role m.bindings)
+
+(* [scaled m role] is [true] iff the scale that [role] reads puts the rows of
+   [m] where they are drawn: no [map_range] and no stack moves them. *)
+let scaled m role =
+  match find_binding role m.bindings with
+  | None -> true
+  | Some (B b) -> (not (Channel.mapped b.ch)) && Option.is_none b.stack
+
 let row_of = function Read.All -> Fun.id | Read.Rows r -> fun k -> r.(k)
 
 (* [colours cx rows] is the colour each of [rows] paints its cell with:
@@ -211,15 +219,17 @@ let image h w at =
 
 (* [cells cx m panel reads ~rows ~full ~few sel] is the image whose pixels are
    the cells of the rows [sel], if they draw as one: [x] and [y] read band
-   scales without padding, the mark binds no [x2], [y2], inner bands or
-   [stroke], and no two rows share a cell. Past 4 × 4 cells per device pixel,
-   only the rows of the cells that raster output samples are read. *)
+   scales without padding that place the rows ([scaled]), the mark binds no
+   [x2], [y2], inner bands or [stroke], and no two rows share a cell. Past 4 × 4
+   cells per device pixel, only the rows of the cells that raster output samples
+   are read. *)
 let cells cx m (panel : Layout.panel) reads ~rows ~full ~few sel =
   match (binding_index m Role.x, binding_index m Role.y) with
   | Some xi, Some yi
-    when not
-           (binds m Role.x2 || binds m Role.y2 || binds m Role.x_in
-          || binds m Role.y_in || binds m Role.stroke) -> (
+    when scaled m Role.x && scaled m Role.y
+         && not
+              (binds m Role.x2 || binds m Role.y2 || binds m Role.x_in
+             || binds m Role.y_in || binds m Role.stroke) -> (
       match (band_cells cx reads xi, band_cells cx reads yi) with
       | Some nx, Some ny -> (
           let pos = rows (Some [ Role.x.name; Role.y.name ]) full sel in
@@ -442,12 +452,13 @@ let undashed m =
 
 (* [m4 cx m panel reads mask] is the rows of [m] that M4 keeps of those that
    [mask] puts in [panel], as [runs] finds them, if it applies: the series have
-   more than [m4_rows] rows per device-pixel column, and their channels other
-   than positions and facets are constant along them. A column is cut at the
-   domain's ends, and the rows beyond the outer edges make one more bin on each
-   side. When the facets are constant along the series, only the panel's series
-   are read; otherwise the rows of other panels are skipped, so that they
-   neither join nor split a run, as they are absent from the panel's drawing. *)
+   more than [m4_rows] rows per device-pixel column, their channels other than
+   positions and facets are constant along them, and their scales place them
+   ([scaled]). A column is cut at the domain's ends, and the rows beyond the
+   outer edges make one more bin on each side. When the facets are constant
+   along the series, only the panel's series are read; otherwise the rows of
+   other panels are skipped, so that they neither join nor split a run, as they
+   are absent from the panel's drawing. *)
 let m4 cx m (panel : Layout.panel) reads mask =
   let shape = m.shape in
   let rank = Array.length shape in
@@ -503,7 +514,7 @@ let m4 cx m (panel : Layout.panel) reads mask =
     rank > 0 && w > 0
     && last > m4_rows * w
     && List.for_all constant m.bindings
-    && undashed m
+    && scaled m Role.x && scaled m Role.y && undashed m
   in
   let x_rooms =
     match binding_index m Role.x with

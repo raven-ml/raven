@@ -92,6 +92,10 @@ val constant : ('d, 'r) t -> 'r option
 val mapping : ('d, 'r) t -> 'r -> 'r
 (** [mapping c] is the composition of the {!map_range} functions of [c]. *)
 
+val mapped : ('d, 'r) t -> bool
+(** [mapped c] is [true] iff a {!map_range}, {!unkeyed} included, made [c] or
+    the channel its cells or bands are of. *)
+
 val keyed : ('d, 'r) t -> bool
 (** [keyed c] is [true] iff [c] holds data and no {!map_range}, {!unkeyed}
     included, made it: its mark draws keys in the legend of its scale. *)

@@ -131,6 +131,12 @@ let rec mapping : type d r. (d, r) t -> r -> r = function
   | Within (_, c) -> mapping c
   | Const _ | Data _ -> Fun.id
 
+let rec mapped : type d r. (d, r) t -> bool = function
+  | Map _ -> true
+  | Cells (_, _, c) -> mapped c
+  | Within (_, c) -> mapped c
+  | Const _ | Data _ -> false
+
 let keyed : type d r. (d, r) t -> bool = function
   | Data _ | Cells _ | Within _ -> true
   | Const _ | Map _ -> false
