@@ -4926,6 +4926,90 @@ let lanes_within_registers =
     (fun (_, t, k, expected) ->
       equal (list (pair int int)) expected (upcasts_on t (k ())))
 
+(* [out[i, j] = sum_k (where (gate i j k) 0 x[n i + j + k - (n - 1)])] over 1024
+   chunks of [n], as rune writes a running sum by windows: [gate] holds, by
+   default, where a term lies before the chunk. [x] of [from] is converted to
+   the outputs' [into], [read] maps the address it is read at, and [strided]
+   stores a chunk's elements 1024 apart. [rows] sums as many such rows, each
+   without its first. *)
+let windows ?(gate = fun n _ j k -> Ops.O.(j + k < int (Stdlib.pred n)))
+    ?(from = Dtype.Float64) ?(into = Dtype.Float64) ?(read = Fun.id)
+    ?(strided = false) ?(rows = 1) n =
+  let open Ops.O in
+  let size = [ Ops.Int Stdlib.(1024 * n * rows) ] in
+  let out = Shape.param ~shape:size 0 into
+  and xs = Shape.param ~shape:size 1 from in
+  let range size axis = Ops.range ~axis_type:Weak (Ops.Int size) [ axis ] in
+  let i = range 1024 0 and j = range n 1 and k = range n 2 in
+  let row = range rows 3 in
+  let one_row = Stdlib.( = ) rows 1 in
+  let wide = Stdlib.( * ) 1024 n in
+  let place at = if one_row then at else (row * int wide) + at in
+  let before = gate n i j k in
+  let at = (i * int n) + j + k + int (Stdlib.( - ) 1 n) in
+  let read = Shape.valid (place (read at)) (Ops.eq before (bool false)) in
+  let x = Ops.cast (Ops.index xs [ read ]) into in
+  let x = if one_row then x else Ops.where (row < int 1) (int 0) x in
+  let s = Ops.reduce (Ops.where before (int 0) x) Op.Add [ k ] in
+  let stored = if strided then (j * int 1024) + i else (i * int n) + j in
+  let ranges = if one_row then [ i; j ] else [ row; i; j ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ place stored ]) s) ranges ]
+
+let v3 = "CPU:CLANG:x86_64,x86-64-v3"
+let arm64 = "CPU:CLANG:arm64,generic"
+
+(* The output axes left as loops, by their first id: [0] the chunks', [1] the
+   elements', [3] the rows'. An upcast takes at most 16 of an axis, a conversion
+   computes at most 64 lanes, and 7 rows of 16 float64 sums pass the registers
+   that hold running values. *)
+let chunks_whole =
+  cases "on a host a running sum's chunk is taken whole where it fits"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("of 16", v3, windows 16, [ 0 ]);
+      ("of 11", v3, windows 11, [ 0 ]);
+      ("of 20", v3, windows 20, [ 0; 1 ]);
+      ( "of 16 read backwards",
+        v3,
+        windows ~read:(fun at -> Ops.O.(int 16383 - at)) 16,
+        [ 0 ] );
+      ("of 16 converted", v3, windows ~from:Dtype.Int32 16, [ 0; 1 ]);
+      ("of 16 strided", v3, windows ~strided:true 16, [ 0; 1 ]);
+      ( "of 16 gated by the chunk",
+        v3,
+        windows ~gate:(fun _ i j k -> Ops.O.(i + j + k < int 5)) 16,
+        [ 0; 1 ] );
+      ( "of 16 gated by the element",
+        v3,
+        windows ~gate:(fun _ _ j _ -> Ops.O.(j < int 5)) 16,
+        [ 0; 1 ] );
+      ( "of 16 gated by the data",
+        v3,
+        windows
+          ~gate:(fun _ _ j k ->
+            let flags = Shape.param ~shape:[ Ops.Int 31 ] 2 Dtype.Bool in
+            Ops.index flags [ Ops.O.(j + k) ])
+          16,
+        [ 0; 1 ] );
+      ("of 16 in 7 gated rows", v3, windows ~rows:7 16, [ 0; 1 ]);
+      ("of 16 on arm64", arm64, windows 16, [ 0 ]);
+      ("of 16 strided on arm64", arm64, windows ~strided:true 16, [ 0; 1 ]);
+    ]
+    (fun (_, target, k, loops) ->
+      let target = Kernel_calls.target_of_string target in
+      let s = K.v k (Cstyle.without_compiler target) in
+      K.convert_weak_to_global s;
+      let s = Heuristic.hand_coded_optimizations s in
+      let taken = K.axes_of s [ Upcast ] @ K.axes_of ~reduce:true s [] in
+      let ids = List.mapi (fun axis r -> (axis, Ops.axis_id r)) (K.rngs s) in
+      equal (list int) loops
+        (List.sort_uniq Int.compare
+           (List.filter_map
+              (fun (axis, id) ->
+                if List.mem axis taken then None else Some (List.hd id))
+              ids)))
+
 (* A GPU's contraction counts what it stores in one lane, as the compiler runs a
    lane's map at a time, and its results in their lanes until the last value
    that reads them: stored through a map, it takes the upcasts it takes raw,
@@ -5995,6 +6079,7 @@ let () =
          group "the general rules"
            [
              lanes_within_registers;
+             chunks_whole;
              shares_unrolled;
              whole_groups;
              long_padded;

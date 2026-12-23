@@ -244,6 +244,10 @@ covers files.
 
 - With `GPU_RENDERERS=AMD`, kernels that do not wait for each other run as one
   launch, as they do with comgr. No launch of these has run on a GPU yet.
+- On the CPU, compiled running sums, products and maxima (`Nx.cumsum`,
+  `Nx.cummax`) of `float64` and `int64` values over a long axis take about half
+  as long on x86-64, and some a tenth. They compute less on arm64 and riscv64
+  too, where nobody has timed them.
 - With `GPU_RENDERERS=NVIDIA`, kernels that do not wait for each other run as one
   launch, as they do with NVRTC. Each had a launch of its own: 16 products of a
   matrix and a vector take 12 us a call on an RTX 5000 Ada where they took 40.

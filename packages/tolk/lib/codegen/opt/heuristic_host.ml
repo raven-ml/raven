@@ -325,7 +325,7 @@ let unroll_lanes k =
   | None, _ -> 4
 
 (* The lanes an iteration of [k] computes once [upcast] and [unroll] are
-   applied, those the unroll would take after an upcast among them, if its
+   applied, those the unroll would take after an upcast alone among them, if its
    upcast axes' sizes are known. *)
 let lanes_after ?upcast ?unroll k =
   let by = function
@@ -333,7 +333,9 @@ let lanes_after ?upcast ?unroll k =
     | Some (axis, _) -> Bigint.to_int (size_at k axis)
     | None -> 1
   in
-  let room = if Option.is_some upcast then unroll_lanes k else 1 in
+  let room =
+    if Option.is_some upcast && Option.is_none unroll then unroll_lanes k else 1
+  in
   Option.map
     (fun n -> Bigint.to_int n * by upcast * by unroll * room)
     (known_size (K.upcast_size k))
@@ -776,7 +778,47 @@ let padded ~within k axis m =
         ignore (K.apply_opt k (Opt.Padto { axis; amount = m }))
   | _ -> ()
 
-let upcast_contiguous ~packed k =
+(* The axis the stores write at unit stride, if an upcast may take it whole and
+   its lanes and those of the unroll, taken whole too, then decide a gate that
+   reads both. A running operation's chunk is one: of the [n²] terms its [n]
+   elements reduce, the [n (n - 1) / 2] past an element go, and the others are
+   loaded ungated. The reads may have any stride: the chunk's lanes share the
+   [n] loads left.
+
+   Such a gate chooses the terms a lane reduces. One that reads the axis alone
+   chooses what a lane computes, as the pieces of a stack, and is left: X86
+   computes unlike lanes one by one. A sum of 2 terms stored in 10 lanes of two
+   pieces took 1.34 times as long as in 5 trips of 2, though by Clang 0.78. *)
+let gated_whole k =
+  let rngs = K.rngs k and stored = stored_addresses k in
+  let gates =
+    List.filter_map
+      (fun u ->
+        if op u = Op.Where && not (reaches_access (nth u 0)) then
+          Some (ranges (nth u 0))
+        else None)
+      (Nodes.to_list (backward_slice ~calls:Skip (K.ast k)))
+  in
+  let takes unrolled axis =
+    let r = List.nth rngs axis and u = List.nth rngs unrolled in
+    let decided gate =
+      Nodes.mem r gate && Nodes.mem u gate
+      && List.for_all
+           (fun x -> x == r || x == u || Ops.axis_type x = Upcast)
+           (Nodes.to_list gate)
+    in
+    let is_unit b = List.memq r (split_uop (idx b) Op.Add) in
+    List.exists is_unit stored && List.exists decided gates
+    &&
+    match known_size (shape_at k axis) with
+    | Some n when Bigint.(leq n (of_int K.upcast_max)) ->
+        within_file ~upcast:(axis, Bigint.to_int n) ~unroll:(unrolled, 0) k
+    | _ -> false
+  in
+  Option.bind (whole_unroll k) (fun unrolled ->
+      List.find_opt (takes unrolled) (List.rev (K.upcastable_dims k)))
+
+let upcast_stored ~packed k =
   match (stored_contiguous k, registers k) with
   | None, _ | _, None -> ()
   | Some (axis, gathering), Some file -> (
@@ -884,6 +926,13 @@ let upcast_contiguous ~packed k =
                  | None -> ());
               tile_split k a (pow2s_within split_lanes) ~keep:(fun n ->
                   divides n && within_file ~upcast:(a, n) k)))
+
+(* A panel's lanes are a vector's, so an axis read from one is never taken
+   whole. *)
+let upcast_contiguous ~packed k =
+  match if packed then None else gated_whole k with
+  | Some axis -> ignore (split k axis 0 Opt.Upcast)
+  | None -> upcast_stored ~packed k
 
 (* On the host, a reduce whose last axis unrolls [unrolled] lanes of at most 3
    fills the rest of a vector of [host_vector_bytes] of its type with lanes of

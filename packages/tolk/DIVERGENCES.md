@@ -12419,3 +12419,40 @@ folded to another value.
   `64 of …`; the rows of the heuristic's `cases.tolk` that name D736; tolk's
   bench rows `x86/any_10000`, `x86/row_norms` and `host/row_norms` (the last
   two's baselines to record).
+
+## D737. A host takes a running operation's chunk whole
+
+- **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations` (upcasts
+  whole each axis that a selection's condition reads, of at most 7, their
+  product at most 49, on every target).
+- **tolk:** `Heuristic_host.gated_whole`, which
+  `Heuristic_host.upcast_contiguous` asks before it fills a vector (D188).
+- **Differs:** on a host that states its vector registers, the axis the stores
+  write at consecutive addresses is upcast whole, up to the 16 lanes an upcast
+  takes, where its lanes and those of the unroll, taken whole too, decide a
+  condition that reads both, and the budget (D186) holds both. It is the axis of
+  a chunk of 16 that a running sum, product or maximum reduces by windows
+  (D194). Tinygrad's rule runs before it unchanged, and its lanes count in that
+  budget. GPUs keep that rule alone: nobody has timed this one there, where it
+  would take an axis of threads.
+- **Reason:** (d). A vector of 64 bytes holds 8 `float64` or `int64` lanes, so a
+  chunk of 16 ran as two trips, and one read down a column took no vector at
+  all: each trip then chose the address of each term. With both
+  axes in lanes each term's condition is a constant: the terms before the chunk
+  go and the others are loaded ungated. No number of a processor enters, and a
+  kernel computes fewer terms, so arm64 and riscv64 take the rule untimed. Of
+  7,204 recorded kernels 57 change, to the same bits. On one P-core of a Core
+  Ultra 5 235, shared with other work, they take 7.0 ms in all where they took
+  12.6 in tolk's own instructions, none longer, and 7.8 where they took 11.2 by
+  Clang, whose code for three near 100 us takes 1.1 times as long.
+  A condition that reads the axis alone chooses what a lane computes, as the
+  pieces of a stack. It is left, as tolk's instructions compute unlike lanes one
+  by one: of 15 such kernels, all scalar once whole, 5 took 1.18 to 1.44 times
+  as long. Clang's code gained on all 15 (0.51 to 0.93), so the limit can go
+  once tolk packs such lanes. Neither the
+  7 dropped nor every decided condition taken pays: together they made some
+  kernels up to 11 times slower.
+- **Pinned by:** the Heuristic suite's `on a host a running sum's chunk is taken
+  whole where it fits`; rune's `Lower_reduce › scans` and `rune jit › Numerics ›
+  a running operation's prefix is the prefix of its result`; rune's bench row
+  `Jit/cumsum-float64-100x50500` (baseline to record).

@@ -343,22 +343,25 @@
     bounds each reduce's by itself, so a loop of several may hold more, and
     spill.
 
-    The first upcasts the axis its stores write at unit stride, when every
-    access that reads the axis reads it at unit stride, by the largest power of
-    two, at most 16, that keeps the lanes within a vector of the accumulators'
-    type, divides the axis and fits. In a kernel that sums products, an access
-    may instead read the axis apart in two ways. It may gather it: read at unit
-    stride the last reduce axis it reads, past which every reduce axis holds at
-    most 3, as a matrix stored [[out; in]] is read by its product. Or it may
-    read it in blocks: its index stays the same over at least 16 consecutive
-    terms of its sum, the run of the last reduce axis it reads times the terms
-    of the reduce axes after it whose loops run around it, as a row's scales are
-    read once a block of its codes. A gathered axis takes the largest power of
-    two that fills one register and fits, and the output axis the gathering
-    accesses do not read the largest that fits beside it. The upcasts by 3 or 4
-    follow while they fit, whatever the lanes; when none is left, one more, by
-    2, of an output axis that an access reading a reduce axis does not index,
-    while it fits.
+    The first upcasts the axis its stores write at unit stride. It takes an axis
+    of at most 16 whole where that fits with an unroll of the last reduce axis,
+    whole too, and their lanes then decide the condition of a selection that
+    both axes run in, as the terms of a running sum's chunk that lie past an
+    element. Otherwise, when every access that reads the axis reads it at unit
+    stride, it takes the largest power of two, at most 16, that keeps the lanes
+    within a vector of the accumulators' type, divides the axis and fits. In a
+    kernel that sums products, an access may instead read the axis apart in two
+    ways. It may gather it: read at unit stride the last reduce axis it reads,
+    past which every reduce axis holds at most 3, as a matrix stored [[out; in]]
+    is read by its product. Or it may read it in blocks: its index stays the
+    same over at least 16 consecutive terms of its sum, the run of the last
+    reduce axis it reads times the terms of the reduce axes after it whose loops
+    run around it, as a row's scales are read once a block of its codes. A
+    gathered axis takes the largest power of two that fills one register and
+    fits, and the output axis the gathering accesses do not read the largest
+    that fits beside it. The upcasts by 3 or 4 follow while they fit, whatever
+    the lanes; when none is left, one more, by 2, of an output axis that an
+    access reading a reduce axis does not index, while it fits.
 
     A contraction is first laid out for a panel: its stored axis is padded to
     and takes a vector, read apart or not, and the output axis its accesses do
