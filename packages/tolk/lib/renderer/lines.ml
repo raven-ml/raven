@@ -90,6 +90,8 @@ let select s u =
       | Some _ as bits -> bits
       | None -> Some (computed s u))
   | Op.Bitcast, [ x ] when is_value x -> Some (s.reinterpreted u)
+  | Op.Cast, [ x ] when Selection.is_bool u ->
+      Some (alu x Op.Cmpne [ cconst (dtype x) (`Int Bigint.zero) ])
   | (Op.If | Op.Endif), _ -> refuse s u
   | Op.Call, _ when is_instruction s.rows u -> None
   | (Op.Param | Op.Binary | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ ->

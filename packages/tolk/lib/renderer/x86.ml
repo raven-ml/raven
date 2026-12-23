@@ -2056,7 +2056,6 @@ module Make () : S = struct
       Option.map (fun row -> ins dt row srcs) (List.assoc_opt key family)
     in
     match (dx, dt) with
-    | _, Bool -> Some (Ops.alu x Op.Cmpne [ Ops.cconst dx (`Int Bigint.zero) ])
     | Bool, _ when in_vector u ->
         let one = Option.get (literal (Ops.cconst dt (`Int Bigint.one))) in
         row b vpand [ mask n w x; constant dt w one ]

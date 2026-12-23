@@ -1833,7 +1833,6 @@ module Make () : S = struct
     let twice () = invalid_arg "a conversion that rounds twice" in
     match (Dtype.is_float dx, Dtype.is_float dt) with
     | _ when Dtype.equal dt dx -> x
-    | _ when Dtype.is_bool dt -> Ops.alu x Op.Cmpne [ number dx 0 ]
     | _ when Dtype.is_bool dx -> Ops.where x (number dt 1) (number dt 0)
     | false, false when w = 64 && wx = 64 -> x
     | false, false when w = 64 ->

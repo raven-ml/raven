@@ -58,8 +58,9 @@ type ('operand, 'code) selection = {
   reinterpreted : Ops.t -> Ops.t;  (** An {!Op.Bitcast} of a value. *)
   computed : Ops.t -> Ops.t option;
       (** An operation on values ({!Op.Set.elementwise}) or a vector of scalars
-          ({!Op.Stack}), and [None] if no instruction computes all of it. In a
-          set without {!Isa.t.guards}, a selection ({!Op.Where}) may be of two
+          ({!Op.Stack}), and [None] if no instruction computes all of it. It is
+          never a cast to a boolean, which is a comparison with zero. In a set
+          without {!Isa.t.guards}, a selection ({!Op.Where}) may be of two
           addresses. A set whose compares set flags first calls
           {!Selection.in_turn} on a selection. *)
   jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;  (** {!Isa.selection.jump}. *)

@@ -2179,8 +2179,6 @@ module Make () : S = struct
     let number n = Ops.cconst dt (`Int (Bigint.of_int n)) in
     match (Dtype.is_float dx, Dtype.is_float dt) with
     | _ when Dtype.equal dt dx -> general x
-    | _ when Dtype.is_bool dt ->
-        Ops.alu x Op.Cmpne [ Ops.cconst dx (`Int Bigint.zero) ]
     | _, true when Dtype.is_bool dx -> Ops.where x (number 1) (number 0)
     | _, false when Dtype.is_bool dx ->
         let x = of_bool (general x) in
@@ -2217,9 +2215,10 @@ module Make () : S = struct
     | _ -> on_integers u
 
   (* What a jump reads, which gives the boolean [c]: the instruction that
-     computes [c], if one does, or a copy. *)
+     computes [c], if one does, or a copy. None computes a cast. *)
   let test_of c =
-    let computing = if Ops.is_elementwise c then computed c else None in
+    let is_computed = Ops.is_elementwise c && not (is Op.Cast c) in
+    let computing = if is_computed then computed c else None in
     let row, srcs =
       match
         Option.map (fun u -> (row_of u, Ops.src_without_body u)) computing

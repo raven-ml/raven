@@ -1552,8 +1552,6 @@ module Make () : S = struct
     in
     let through dt' = Some (Ops.cast (Ops.cast x dt') dt) in
     match (Dtype.is_float dx, Dtype.is_float dt) with
-    | _ when is_bool u ->
-        Some (Ops.alu x Op.Cmpne [ Ops.cconst dx (`Int Bigint.zero) ])
     | _ when is_bool x && n > 1 ->
         let one = Option.get (literal (Ops.cconst dt (`Int Bigint.one))) in
         Some (ins dt vand [ mask n w x; constant w n one ])

@@ -1793,14 +1793,6 @@ module Make () : S = struct
         Some (on_lanes dt n w (of_width (w / wx) family) [ vector cpu n x ])
     | false, false -> Some (narrowed wx (vector cpu n x))
 
-  let converted cpu u =
-    let x = nth u 0 in
-    if is_bool u then
-      let zero = Ops.cconst (dtype x) (`Int Bigint.zero) in
-      Some (Ops.alu x Op.Cmpne [ zero ])
-    else if in_vector u then converted_lanes cpu u
-    else converted_alone cpu u
-
   (* The first lane of the register [v], of type [dt]. *)
   let first_lane cpu dt n v =
     let row = if is_float_alone cpu dt then f_of_lane else x_of_lane in
@@ -1894,7 +1886,8 @@ module Make () : S = struct
   let computed cpu u =
     let n = lanes u in
     match (Ops.op u, Ops.src u) with
-    | Op.Cast, _ -> converted cpu u
+    | Op.Cast, _ when n > 1 -> converted_lanes cpu u
+    | Op.Cast, _ -> converted_alone cpu u
     | Op.Stack, _ -> Some (gathered cpu u)
     | Op.Where, [ c; a; b ] when in_memory a ->
         Some (select_general Dtype.Uint64 c (pointer cpu a) (pointer cpu b))
