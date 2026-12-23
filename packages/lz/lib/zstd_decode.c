@@ -185,7 +185,7 @@ static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
   /* A block's literals and its bytes are at most Block_Maximum_Size
      (section 3.1.1.2.4), so the room for them is sized to the frame's, and
      grows for a later frame that allows more: a frame with a 64 KiB window
-     holds 64 KiB of each. The literals come last: wide copies write past
+     holds 64 KiB of each. The literals come last: wide copies read past
      them, and the address sanitizer sees one that passes their slack. */
   size_t cap = st->block_max;
   if (st->in != NULL && cap <= st->cap) return LZ_DONE;
