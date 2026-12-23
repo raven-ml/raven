@@ -3,6 +3,8 @@
 #ifndef LZ_COMPILER_H
 #define LZ_COMPILER_H
 
+#include <stdint.h>
+
 #define LZ_LIKELY(x) __builtin_expect(!!(x), 1)
 #define LZ_UNLIKELY(x) __builtin_expect(!!(x), 0)
 
@@ -12,6 +14,12 @@
 /* Never inlined: what a hot loop seldom runs then takes none of its
    registers. */
 #define LZ_NOINLINE static __attribute__((noinline))
+
+/* [lz_high_bit x] is the index of the highest set bit of [x], which is not
+   0. */
+LZ_INLINE unsigned lz_high_bit(uint32_t x) {
+  return 31 - (unsigned)__builtin_clz(x);
+}
 
 /* The target of a hot loop's second build on x86-64: BMI1, BMI2 and LZCNT,
    whose shifts and bit counts set no flags and take any register. Both

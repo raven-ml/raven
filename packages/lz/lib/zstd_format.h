@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "compiler.h"
+
 /* The Magic_Number of a frame, and of a skippable frame, whose low 4 bits
    are free (sections 3.1.1 and 3.1.2). */
 #define FRAME_MAGIC 0xFD2FB528u
@@ -36,12 +38,6 @@ enum { SEQ_BASIC, SEQ_RLE, SEQ_FSE, SEQ_REPEAT };
 /* The least Number_of_Sequences that takes three bytes (section
    3.1.1.3.2.1). */
 #define LONG_NBSEQ 0x7F00u
-
-/* [lz_high_bit x] is the index of the highest set bit of [x], which is not
-   0: what the format's codes and accuracy logs count in. */
-static inline unsigned lz_high_bit(uint32_t x) {
-  return 31 - (unsigned)__builtin_clz(x);
-}
 
 /* A normalised count of an FSE table (section 4.1.1) is a symbol's number
    of cells, or -1, "less than 1", which takes one cell too. */

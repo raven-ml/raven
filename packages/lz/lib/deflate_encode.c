@@ -82,7 +82,7 @@ static const uint8_t length_slot[MAX_MATCH + 1] = {
 LZ_INLINE unsigned dist_slot(uint32_t d) {
   uint32_t x = d - 1;
   if (x < 4) return x;
-  unsigned top = 31 - (unsigned)__builtin_clz(x);
+  unsigned top = lz_high_bit(x);
   return 2 * top + ((x >> (top - 1)) & 1);
 }
 
@@ -1340,7 +1340,7 @@ static void prime(struct lz_deflate_tables *e, const uint8_t *buf,
 LZ_INLINE bool better(uint32_t cur_len, uint32_t cur_dist, uint32_t len,
                       uint32_t dist, int k) {
   if (len < cur_len) return false;
-  int lg_cur = 31 - __builtin_clz(cur_dist), lg = 31 - __builtin_clz(dist);
+  int lg_cur = (int)lz_high_bit(cur_dist), lg = (int)lz_high_bit(dist);
   return 4 * (int)(len - cur_len) + lg_cur - lg > k;
 }
 
@@ -1682,16 +1682,10 @@ static void write_header(enum lz_wrap wrap, int level, uint8_t *p) {
 static void write_trailer(enum lz_wrap wrap, uint32_t check, uint64_t total,
                           uint8_t *p) {
   if (wrap == LZ_ZLIB) {
-    p[0] = (uint8_t)(check >> 24);
-    p[1] = (uint8_t)(check >> 16);
-    p[2] = (uint8_t)(check >> 8);
-    p[3] = (uint8_t)check;
+    lz_store_be32(p, check);
   } else if (wrap == LZ_GZIP) {
-    uint32_t size = (uint32_t)total;
-    for (unsigned i = 0; i < 4; i++) {
-      p[i] = (uint8_t)(check >> (8 * i));
-      p[4 + i] = (uint8_t)(size >> (8 * i));
-    }
+    lz_store_le32(p, check);
+    lz_store_le32(p + 4, (uint32_t)total);
   }
 }
 

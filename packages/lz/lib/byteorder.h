@@ -70,4 +70,9 @@ LZ_INLINE uint64_t lz_load_be64(const uint8_t *p) {
   return LZ_BIG_ENDIAN ? v : __builtin_bswap64(v);
 }
 
+LZ_INLINE void lz_store_be32(uint8_t *p, uint32_t v) {
+  if (!LZ_BIG_ENDIAN) v = __builtin_bswap32(v);
+  memcpy(p, &v, 4);
+}
+
 #endif
