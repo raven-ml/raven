@@ -228,7 +228,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # pending: wall_time of host/scatter_add, host/scatter_rows, host/store_mask, host/binary_search, host/remainder_200, host/remainder_16 and host/remainder_100_i8, to record on a quiet machine
 # pending: wall_time of chains/lower-divisions, to record on a quiet machine
 # pending: chains/compile-divisions-float64 and chains/compile-divisions-float64-fresh, to record on a quiet machine
-# pending: wall_time of gated-nv/eight-loads-every-other-block-off, gated-nv/matmul-bias-4x64x128 and gated-nv/greatest-magnitude-f64-16384, to record on a quiet machine
+# pending: wall_time of gated-nv/eight-loads-every-other-block-off, gated-nv/matmul-bias-4x64x128, gated-nv/greatest-magnitude-f64-16384 and gated-nv/sum-of-quotients-16384, to record on a quiet machine
 # pending: every chains/loads-first row, to record on a quiet machine
 # pending: divided/ordinary-32, divided/rare-1-in-100-32, divided/rare-32 and divided/rare-f64-8, to record on a quiet machine
 # forced: blessed alloc_words of every row that had them but chains/lower-divisions-fresh under load 35.7 to 43.4 on 12 cores

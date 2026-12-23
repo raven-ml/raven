@@ -12172,16 +12172,20 @@ folded to another value.
 - **Differs:** a target may state how long after an instruction another can read
   what it returns. Its lines are then ordered once more, after `by_need`
   (D568): where the next would wait, the first that would not comes up, of as
-  many lines as the longest latency has cycles. NVIDIA's instructions state one.
-  A host runs other lines while one waits, and states none.
+  many lines as the longest latency has cycles, if the registers it writes leave
+  no file with more than a thread has. A branch that gives a value is one line
+  of these, as in `by_need`, and its own lines are ordered likewise. NVIDIA's
+  instructions state a latency. A host runs other lines while one waits, and
+  states none.
 - **Reason:** (d): `by_need` lists a load where it is read, so a thread waits
   for each load alone. On an RTX 5000 Ada, 200 recorded kernels take 1.17 times
   as long as NVRTC's code (geometric mean), where they took 1.52; 61 take more
   than 1.25 times as long, where 114 did. Four of under 5 us take up to 0.6 us
   longer than they did.
 - **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` of
-  NVIDIA's selection suite; `chains/lower-apart` in `bench/bench_tolk.ml` for
-  the time the pass takes.
+  NVIDIA's selection suite; `gated-nv/sum-of-quotients-16384` in
+  `bench/bench_tolk.ml`, and `chains/lower-apart` there for the time the pass
+  takes.
 
 ## D731. The barrier that ends a trip waits for the condition's loads
 

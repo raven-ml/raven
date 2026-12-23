@@ -202,10 +202,12 @@ let linearize sink =
 
 (* Registers *)
 
-(* A loop or a branch starts or ends on these, which keep their places. *)
+(* A loop or a branch starts or ends on these, which keep their places. A branch
+   that gives a value is one line, its end, and may move. *)
 let is_bound u =
   match op u with
-  | Op.Range | Op.End | Op.Backedge | Op.If | Op.Endif | Op.Sink -> true
+  | Op.Range | Op.End | Op.Backedge | Op.If | Op.Endif | Op.Sink ->
+      not (Isa.gives_value u)
   | _ -> false
 
 (* The order [linearize] gives by structure lists together the chains that do
@@ -222,9 +224,9 @@ let is_bound u =
 let window = 512
 let files = 8
 
-(* [lines] with each branch that gives a value as one line, its end, and by that
-   end the branch's lines, their body listed by [list], and what they read of
-   others. *)
+(* [lines] with each branch that gives a value as one line, its end, and by line
+   the lines it stands for, a branch's body listed by [list], and what they read
+   of others. *)
 let folded ~list lines =
   let branches = Tbl.create 16 and within = Tbl.create 16 in
   let rec body_of r body = function
@@ -258,11 +260,11 @@ let folded ~list lines =
   in
   if List.exists (fun u -> List.exists (Tbl.mem within) (sources u)) lines then
     invalid_arg "a line reads what only a branch computes";
-  (lines, branches, sources)
+  let own u = Option.value (Tbl.find_opt branches u) ~default:[ u ] in
+  (lines, own, sources)
 
 let rec by_need ~registers lines =
-  let lines, branches, sources = folded ~list:(by_need ~registers) lines in
-  let is_bound u = is_bound u && not (Tbl.mem branches u) in
+  let lines, own, sources = folded ~list:(by_need ~registers) lines in
   (* The lines between two bounds are a block, and a bound is one by itself. *)
   let block = Tbl.create 256 and blocks = ref 0 in
   let number u =
@@ -314,8 +316,7 @@ let rec by_need ~registers lines =
     if not (Tbl.mem placed u) then begin
       Tbl.replace placed u ();
       List.iter place (operands u);
-      let own = Option.value (Tbl.find_opt branches u) ~default:[ u ] in
-      order := List.rev_append own !order
+      order := List.rev_append (own u) !order
     end
   in
   (* A register that holds a value before the list starts does from the
@@ -327,6 +328,9 @@ let rec by_need ~registers lines =
 
 (* Waits *)
 
+(* The register that [r] is, or is a part of. *)
+let whole r = match Isa.part_of r with Some (r, _, _) -> r | None -> r
+
 module Places = Set.Make (Int)
 
 module Times = Set.Make (struct
@@ -336,12 +340,84 @@ module Times = Set.Make (struct
     match Int.compare t0 t1 with 0 -> Int.compare i0 i1 | c -> c
 end)
 
+(* A register, held while a placed line writes it and [to_read] lines that are
+   not placed read it. *)
+type register = {
+  file : int;
+  units : int;
+  mutable to_read : int;
+  mutable is_held : bool;
+}
+
+(* What the files of [isa] hold as [lines] are placed one after another. [fits
+   u] is whether no file holds more once [u] is placed, or no more than it has,
+   and [hold u] places [u]. *)
+let holding ~threads (isa : Isa.t) ~own ~sources lines =
+  let files = isa.files threads in
+  let file_of = Isa.file_of files in
+  let count (file : Isa.file) = List.length file.registers in
+  let room = Array.of_list (List.map count files) in
+  (* The registers of no file, as flags, are [None]. *)
+  let registers = Tbl.create 256 in
+  let register name = Option.join (Tbl.find_opt registers (whole name)) in
+  let define { Isa.name; choices } =
+    let of_file file =
+      let units = Isa.units (List.hd choices) in
+      { file; units; to_read = 0; is_held = false }
+    in
+    if not (Tbl.mem registers (whole name)) then
+      Tbl.replace registers (whole name) (Option.map of_file (file_of choices))
+  in
+  let defined u = List.concat_map (Isa.defined isa) (own u) in
+  List.iter (fun u -> List.iter define (defined u)) lines;
+  let distinct rs =
+    let add rs r = if List.memq r rs then rs else r :: rs in
+    List.fold_left add [] rs
+  in
+  (* The registers a line names, each with how many of its readers the line
+     is. *)
+  let named = Tbl.create 256 in
+  let name u =
+    let read s = Option.bind (Isa.vdef s) register in
+    let again = List.concat_map Isa.listed_again (own u) in
+    let operands = sources u @ List.concat_map src_without_body again in
+    let reads = distinct (List.filter_map read operands) in
+    let writes = List.filter_map (fun d -> register d.Isa.name) (defined u) in
+    List.iter (fun r -> r.to_read <- r.to_read + 1) reads;
+    let with_reads r = (r, Bool.to_int (List.memq r reads)) in
+    Tbl.replace named u (List.map with_reads (distinct (reads @ writes)))
+  in
+  List.iter name lines;
+  (* The units of each file that placing [u] frees. *)
+  let freed u =
+    let by_file = Array.map (Fun.const 0) room in
+    let free (r, reads) =
+      let is_held = Bool.to_int (r.to_read > reads) in
+      by_file.(r.file) <-
+        by_file.(r.file) + (r.units * (Bool.to_int r.is_held - is_held))
+    in
+    List.iter free (Tbl.find named u);
+    by_file
+  in
+  let fits u =
+    Array.for_all2 (fun room n -> n >= 0 || room + n >= 0) room (freed u)
+  in
+  let hold u =
+    Array.iteri (fun k n -> room.(k) <- room.(k) + n) (freed u);
+    let read (r, reads) =
+      r.to_read <- r.to_read - reads;
+      r.is_held <- r.to_read > 0
+    in
+    List.iter read (Tbl.find named u)
+  in
+  (fits, hold)
+
 (* [lines], none a bound, a line named by its place among them. An instruction
    moves the clock by a cycle. A line goes from [left], the lines it has to
    follow, to [coming], by the cycle at which it can read them, and once the
    clock is there to [ready]. The [first] line not yet placed is always in one
-   of the two, so that waiting for what is coming ends. *)
-let spread ~ahead latency lines =
+   of the two and always fits, so that waiting for what is coming ends. *)
+let spread ~ahead ~own ~sources ~fits ~hold latency lines =
   let lines = Array.of_list lines in
   let count = Array.length lines in
   let left = Array.make count 0 and cycle = Array.make count 0 in
@@ -357,26 +433,30 @@ let spread ~ahead latency lines =
       Isa.compare_of (src_without_body u)
       |> Option.iter (fun c -> Tbl.replace compares c ())
   in
-  Array.iter find_compare lines;
+  Array.iter (fun u -> List.iter find_compare (own u)) lines;
   let is_effect u =
     is Op.Call u && dtype u = Dtype.Void && not (Tbl.mem compares u)
   in
+  let is_effect u = List.exists is_effect (own u) in
+  let instructions u = List.length (List.filter (is Op.Call) (own u)) in
+  let cycles = Array.map instructions lines in
   let place_of = Tbl.create count and writer = Tbl.create 16 in
   let last_effect = ref None in
   let link i u =
     let follow_source s = Option.iter (follow i) (Tbl.find_opt place_of s) in
-    List.iter follow_source (src_without_body u);
+    List.iter follow_source (sources u);
     if is_effect u then begin
       Option.iter (follow i) !last_effect;
       last_effect := Some i
     end;
     let write r =
-      let r = match Isa.part_of r with Some (r, _, _) -> r | None -> r in
+      let r = whole r in
       let earlier = Tbl.find_opt writer r in
       if earlier <> Some i then Option.iter (follow i) earlier;
       Tbl.replace writer r i
     in
-    List.iter write (List.filter_map Isa.vdef (Isa.regs u));
+    List.iter write
+      (List.filter_map Isa.vdef (List.concat_map Isa.regs (own u)));
     Tbl.replace place_of u i
   in
   Array.iteri link lines;
@@ -384,12 +464,13 @@ let spread ~ahead latency lines =
   let first = ref 0 and placed = Array.make count false in
   let coming = ref Times.empty and ready = ref Places.empty in
   let come i =
-    let at = if is Op.Call lines.(i) then cycle.(i) else 0 in
+    let at = if cycles.(i) > 0 then cycle.(i) else 0 in
     coming := Times.add (at, i) !coming
   in
   let place i =
     let u = lines.(i) in
-    order := u :: !order;
+    order := List.rev_append (own u) !order;
+    hold u;
     placed.(i) <- true;
     while !first < count && placed.(!first) do
       incr first
@@ -397,11 +478,12 @@ let spread ~ahead latency lines =
     (* What a compare reads, or a line that is no instruction, is read by its
        readers. *)
     let read_at =
-      if is_effect u then !clock
-      else if is Op.Call u && dtype u <> Dtype.Void then !clock + latency u
+      if not (is Op.Call u) then !clock + cycles.(i) |> Int.max cycle.(i)
+      else if is_effect u then !clock
+      else if dtype u <> Dtype.Void then !clock + latency u
       else cycle.(i)
     in
-    if is Op.Call u then incr clock;
+    clock := !clock + cycles.(i);
     let pass j =
       cycle.(j) <- Int.max cycle.(j) read_at;
       left.(j) <- left.(j) - 1;
@@ -409,37 +491,55 @@ let spread ~ahead latency lines =
     in
     List.iter pass followers.(i)
   in
+  let next () =
+    let may i = i = !first || fits lines.(i) in
+    let within = Seq.take_while (fun i -> i - !first < ahead) in
+    Seq.find may (within (Places.to_seq !ready))
+  in
   let rec go () =
-    match (Times.min_elt_opt !coming, Places.min_elt_opt !ready) with
-    | Some ((at, i) as next), _ when at <= !clock ->
-        coming := Times.remove next !coming;
+    match Times.min_elt_opt !coming with
+    | Some ((at, i) as soonest) when at <= !clock ->
+        coming := Times.remove soonest !coming;
         ready := Places.add i !ready;
         go ()
-    | _, Some i when i - !first < ahead ->
-        ready := Places.remove i !ready;
-        place i;
-        go ()
-    | Some (at, _), _ ->
-        clock := at;
-        go ()
-    | None, _ -> ()
+    | soonest -> (
+        match (next (), soonest) with
+        | Some i, _ ->
+            ready := Places.remove i !ready;
+            place i;
+            go ()
+        | None, Some (at, _) ->
+            clock := at;
+            go ()
+        | None, None -> ())
   in
   Array.iteri (fun i n -> if n = 0 then come i) left;
   go ();
   List.rev !order
 
-let by_wait (isa : Isa.t) lines =
+let rec by_wait ~threads (isa : Isa.t) lines =
   let order latency =
     (* A line starts a cycle, so that no wait is longer than this many lines. *)
     let longest n u =
       if is Op.Call u && dtype u <> Dtype.Void then Int.max n (latency u) else n
     in
     let ahead = List.fold_left longest 1 lines in
+    let list = by_wait ~threads isa in
+    let lines, own, sources = folded ~list lines in
+    let fits, hold = holding ~threads isa ~own ~sources lines in
     let close (order, block) =
-      List.rev_append (spread ~ahead latency (List.rev block)) order
+      let block = List.rev block in
+      List.rev_append
+        (spread ~ahead ~own ~sources ~fits ~hold latency block)
+        order
     in
     let add (order, block) u =
-      if is_bound u then (u :: close (order, block), []) else (order, u :: block)
+      if not (is_bound u) then (order, u :: block)
+      else begin
+        let order = close (order, block) in
+        hold u;
+        (u :: order, [])
+      end
     in
     List.rev (close (List.fold_left add ([], []) lines))
   in

@@ -373,6 +373,12 @@ val defined : t -> Ops.t -> defined list
 (** [defined isa u] is the registers that the line [u] of a ready list defines,
     that of the value it returns first. *)
 
+val file_of : file list -> Ops.t list -> int option
+(** [file_of files choices] is the place in [files] of the first file that holds
+    a unit of a register of [choices], the file of a value that may take them,
+    or [None] if none does. Apply it to [files] once: the application makes the
+    tables it reads. *)
+
 (** {1:ranges Loops and branches}
 
     A range bounded by [where c 1 0] is a loop of one trip where [c] holds and
@@ -404,6 +410,12 @@ val branch_condition : Ops.t -> Ops.t option
 val is_branch : Ops.t -> bool
 (** [is_branch u] is [true] iff [u] is the range of a branch, in a kernel of
     selected instructions. *)
+
+val listed_again : Ops.t -> Ops.t list
+(** [listed_again u] is the lines of a list of selected instructions that stand
+    again right before [u] once the list is ready ({!before_allocation}), in
+    order: the compare whose flags the instruction [u] reads, and for a branch
+    or an {!Op.Backedge} its jump, after the jump's compare. *)
 
 val gives_value : Ops.t -> bool
 (** [gives_value u] is [true] iff [u] ends a branch whose last line writes a

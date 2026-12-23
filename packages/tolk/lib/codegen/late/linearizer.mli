@@ -73,13 +73,24 @@ val by_need : registers:int -> Ops.t list -> Ops.t list
     Raises [Invalid_argument] if a line reads what only a branch that gives a
     value computes. *)
 
-val by_wait : Isa.t -> Ops.t list -> Ops.t list
-(** [by_wait isa lines] is [lines], instructions of [isa] each after its
-    sources, in an order that waits less, or [lines] if [isa] states no
+val by_wait : threads:int -> Isa.t -> Ops.t list -> Ops.t list
+(** [by_wait ~threads isa lines] is [lines], instructions of [isa] each after
+    its sources, in an order that waits less, or [lines] if [isa] states no
     {!Isa.t.latency}. Where the next line would wait for what it reads, the
     first that would not, of the [n] lines from it on in [lines], comes up in
     its place, with [n] the longest latency of [lines]: a wait ends within so
-    many lines. So at most [n] values more than in [lines] are held at a time.
+    many lines.
+
+    A line that comes up leaves no {{!Isa.type-file}file} with more registers
+    held than before and more than a thread has of it in a workgroup of
+    [threads]. A register is held where a line before writes it and one after
+    reads it, in the list or where it is listed again ({!Isa.listed_again}):
+    that a loop's next trip reads it is not counted.
+
+    A branch that gives a value counts as one line, as for {!by_need}, whose
+    value can be read once its instructions have started. Its own lines are put
+    in order by the same rule, as a list of their own: the registers held across
+    the branch are not counted there.
 
     Ranges, the ends of loops and branches and the sink keep their places, and
     each line stays between the same two of them, where the wait for what an
@@ -88,7 +99,9 @@ val by_wait : Isa.t -> Ops.t list -> Ops.t list
     keep their order, as do those that write one register. Any other order is
     the graph's to state: that a load or a register's read comes before the
     store that replaces what it reads, or a load before a barrier
-    ({!Order.loads_first}). *)
+    ({!Order.loads_first}).
+
+    Raises [Invalid_argument] as {!by_need} does. *)
 
 (** {1:alone Work of one reader} *)
 

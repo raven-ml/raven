@@ -171,10 +171,9 @@ let is_of file = function r :: _ -> r.run.choices.file = file | [] -> false
 let size (file : Isa.file) =
   List.fold_left (fun n r -> Int.max n (slot r + 1)) 0 file.registers
 
-(* A maker of the units of registers, numbered by [count]. A register is of the
-   first of [files] that one of its choices meets. Where that file holds none
-   whole, the line [i] is refused. Few lists of choices are met, and equal ones
-   have one record. *)
+(* A maker of the units of registers, numbered by [count]. Where the file of a
+   register's choices holds none whole, the line [i] is refused. Few lists of
+   choices are met, and equal ones have one record. *)
 let units_in files count =
   let held file =
     let size = size file in
@@ -182,6 +181,7 @@ let units_in files count =
     List.iter (fun r -> in_file.(slot r) <- true) file.registers;
     (size, fun r -> slot r < size && in_file.(slot r))
   in
+  let file_of = Isa.file_of files in
   let files = List.map held files and lists = ref [] in
   let record file ~size firsts =
     let is_it (_, c) = c.file = file && c.firsts = firsts in
@@ -193,10 +193,7 @@ let units_in files count =
         { file; firsts; key = List.length !lists; member }
   in
   let find i choices =
-    let meets (_, has) =
-      List.exists (fun c -> List.exists has (units_of c)) choices
-    in
-    match List.find_index meets files with
+    match file_of choices with
     | None -> record (-1) ~size:0 [||]
     | Some file ->
         let size, has = List.nth files file in

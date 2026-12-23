@@ -1371,8 +1371,9 @@ let do_linearize (ren : Renderer.t) info sink =
     | None -> (sink, lines)
     | Some isa ->
         let lines =
-          Linearizer.by_wait isa lines
-          |> allocate_registers ~threads:(threads info) isa
+          let threads = threads info in
+          Linearizer.by_wait ~threads isa lines
+          |> allocate_registers ~threads isa
         in
         (* Allocated lines reach nothing of the kernel as it was selected, which
            the sink alone would keep with the program. *)

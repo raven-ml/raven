@@ -85,7 +85,8 @@
    sum in parallel, and one of them adds up their sums and stores the result,
    which the others branch past. A workgroup finds the greatest magnitude of
    16384 float64 likewise, each thread loading many of its 512 values at once.
-   Without such a GPU the group is empty.
+   Another sums 16384 quotients of float32, whose loads need not wait for the
+   divisions before them. Without such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -682,6 +683,14 @@ let greatest_magnitude n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) greatest ]
 
+let sum_of_quotients n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Float32 in
+  let x = Ops.index (param 1 n) [ i ] and y = Ops.index (param 2 n) [ i ] in
+  let sum = Ops.reduce Ops.O.(x / y) Op.Add [ i ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) sum ]
+
 let gated_nv open_device =
   let every_other d n =
     Run.buffer d Int32 (Array.init n (fun b -> `Int (Bigint.of_int (b mod 2))))
@@ -702,6 +711,7 @@ let gated_nv open_device =
       ("eight-loads-every-other-block-off", gated_sum (1 lsl 21));
       ("matmul-bias-4x64x128", biased_product 4 64 128);
       ("greatest-magnitude-f64-16384", greatest_magnitude 16384);
+      ("sum-of-quotients-16384", sum_of_quotients 16384);
     ]
 
 (* Searches *)

@@ -518,6 +518,27 @@ let defined (isa : t) u =
   | [] when returns u -> [ { name = u; choices = isa.choices u } ]
   | rs -> List.mapi state rs
 
+let file_of files =
+  let slot r = (param_arg_of r).slot in
+  let holds file =
+    let held = Hashtbl.create 256 in
+    List.iter (fun r -> Hashtbl.replace held (slot r) ()) file.registers;
+    fun r ->
+      Seq.exists (Hashtbl.mem held) (Seq.take (units r) (Seq.ints (slot r)))
+  in
+  let files = List.map holds files in
+  (* Few lists of choices are met, each many times. *)
+  let found = ref [] in
+  fun choices ->
+    match List.assq_opt choices !found with
+    | Some file -> file
+    | None ->
+        let file =
+          List.find_index (fun holds -> List.exists holds choices) files
+        in
+        found := (choices, file) :: !found;
+        file
+
 (* Ranges *)
 
 let branch_condition r =
@@ -696,8 +717,15 @@ let select isa sink =
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
     (Before_sources rules)
 
-(* The lines of a jump, after the compare whose flags it reads. *)
-let jumped jump = Option.to_list (compare_of (src_without_body jump)) @ [ jump ]
+let listed_again u =
+  let jumped jump =
+    Option.to_list (compare_of (src_without_body jump)) @ [ jump ]
+  in
+  match (op u, src u) with
+  | Op.Call, _ -> Option.to_list (compare_of (src_without_body u))
+  | Op.Range, jump :: _ when is_branch u -> jumped (without_after jump)
+  | Op.Backedge, [ _; _; jump ] -> jumped jump
+  | _ -> []
 
 (* The compare and the jump come before the branch, so that what is filled for
    them is there wherever the jump goes. The branch's {!Op.If} names the jump's
@@ -706,7 +734,7 @@ let start_branch r =
   let jump = without_after (nth r 0) in
   let target = List.hd (src_without_body jump) in
   let branch = v Op.If ~src:(target :: List.tl (src r)) in
-  (branch, jumped jump @ [ branch ])
+  (branch, listed_again r @ [ branch ])
 
 (* The end of a branch that gives a value also names the place where the
    branch's lines stand if a listing sets them aside. *)
@@ -714,7 +742,7 @@ let range_lines u =
   match (op u, src u) with
   | Op.Range, _ when is_branch u -> Some (start_branch u)
   | Op.Range, _ -> Some (u, [ u; label u ])
-  | Op.Backedge, [ _; _; jump ] -> Some (jump, jumped jump)
+  | Op.Backedge, [ _; _; jump ] -> Some (jump, listed_again u)
   | Op.End, [ last; branch ] when is Op.If branch ->
       let aside =
         if writes_buffer last then [ v Op.Noop ~src:[ branch ] ] else []

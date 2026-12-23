@@ -879,6 +879,9 @@ type entry =
   | Store of int
   | Set of int * int (* one of the register buffers, a value *)
   | Get of int
+  | Few of int (* a value in one of few registers, of one operand *)
+  | Pair of int (* one in two registers, of one operand, and its second half *)
+  | Arm of int * int (* a value, or by a branch one computed from another *)
   | Loop of entry list
 
 let rec pp_entry ppf = function
@@ -891,6 +894,9 @@ let rec pp_entry ppf = function
   | Store x -> Format.fprintf ppf "store %d" x
   | Set (k, x) -> Format.fprintf ppf "set %d %d" k x
   | Get k -> Format.fprintf ppf "get %d" k
+  | Few x -> Format.fprintf ppf "few %d" x
+  | Pair x -> Format.fprintf ppf "pair %d" x
+  | Arm (a, b) -> Format.fprintf ppf "arm %d %d" a b
   | Loop entries -> Format.fprintf ppf "@[<2>loop {%a}@]" pp_entries entries
 
 and pp_entries ppf = Format.(pp_print_list ~pp_sep:pp_print_space pp_entry) ppf
@@ -918,6 +924,9 @@ let waits =
       (3, map (fun x -> Store x) index);
       (1, map (fun (k, x) -> Set (k, x)) (pair (int_range 0 1) index));
       (1, map (fun k -> Get k) (int_range 0 1));
+      (4, map (fun x -> Few x) index);
+      (2, map (fun x -> Pair x) index);
+      (2, map (fun (a, b) -> Arm (a, b)) (pair index index));
     ]
   in
   let rec entries depth =
@@ -939,6 +948,8 @@ let waits =
 
 (* The list of [entries], each line after its sources, and all that a register
    buffer holds read before it is written again. *)
+let few = { Toy.predicates = 1; scalars = 4; tokens = 1 }
+
 let list_of machine entries =
   let lines = ref [] and seen = Ops.Tbl.create 64 and count = ref 0 in
   let rec line u =
@@ -996,6 +1007,42 @@ let list_of machine entries =
         line u;
         read.(k) <- u :: read.(k);
         u :: us
+    | Few x ->
+        let one = Isa.one_of (Toy.predicates few) in
+        made "m2" [ one ] [ pick us x ] :: us
+    | Pair x ->
+        let run = Isa.one_of (Toy.aligned 2 (Toy.general machine)) in
+        let u = made "m3" [ run ] [ pick us x ] in
+        let half = Isa.part u 1 in
+        line half;
+        u :: half :: us
+    | Arm (a, b) ->
+        let buf =
+          Shape.placeholder
+            ~slot:(-3 - next ())
+            ~addrspace:Reg [ 1 ] Dtype.Int32
+        in
+        line buf;
+        let start = Toy.set machine buf (pick us a) in
+        line start;
+        let flags = Toy.cmp (pick us b) (pick us a) in
+        let past = Ops.ins ~dtype:Void (fresh ()) "jge" [ flags ] in
+        line past;
+        let r = Ops.range ~axis_type:Loop (Int 1) [ next () ] in
+        let r = Ops.replace r ~src:[ past ] in
+        line r;
+        let within x = Ops.after x [ r ] in
+        let one = made "m1" [ any ] [ within (pick us b) ] in
+        let two = made "m0" [ any ] [ one ] in
+        let three = made "m3" [ any ] [ within (pick us a) ] in
+        let other = made "m2" [ any ] [ two; three ] in
+        let last = Toy.set machine buf (Ops.after other [ start; r ]) in
+        line last;
+        let e = Ops.end_ last [ r ] in
+        line e;
+        let u = Isa.copy (Ops.after buf [ e ]) in
+        line u;
+        u :: us
     | Loop entries ->
         let r = Ops.range ~axis_type:Loop (Int 3) [ next () ] in
         line r;
@@ -1010,9 +1057,58 @@ let list_of machine entries =
   line (Ops.sink [ first ]);
   List.rev !lines
 
-(* The order that [by_wait]'s documentation states, a line at a time. *)
-let by_rule ~ahead (isa : Isa.t) lines =
+(* [lines], each branch that gives a value as one row of its lines, those within
+   it in the order that [body] gives, and each other line as a row. *)
+let rec rows ~body = function
+  | r :: rest when Isa.is_branch r ->
+      let ends u = Isa.gives_value u && Ops.nth u 1 == r in
+      let n = Option.get (List.find_index ends rest) in
+      let own = (r :: body (List.take n rest)) @ [ List.nth rest n ] in
+      own :: rows ~body (List.drop (n + 1) rest)
+  | u :: rest -> [ u ] :: rows ~body rest
+  | [] -> []
+
+(* The units of each file that hold a value between the rows [before] and the
+   rows [after]. A compare, or a jump, reads where its reader does too. *)
+let held (isa : Isa.t) before after =
+  let is_again u =
+    match Isa.code u with Some ("cmp" | "jge") -> true | _ -> false
+  in
+  let rec operands u =
+    let of_source s = if is_again s then operands s else [ s ] in
+    List.concat_map of_source (Ops.src_without_body u)
+  in
+  let register r = match Isa.part_of r with Some (r, _, _) -> r | None -> r in
+  let reads u = List.filter_map Isa.vdef (operands u) in
+  let reads = List.concat_map reads (List.concat after) |> List.map register in
+  let is_read (d : Isa.defined) = List.memq d.name reads in
+  let written = List.concat_map (Isa.defined isa) (List.concat before) in
+  let add names (d : Isa.defined) =
+    if List.exists (fun (d' : Isa.defined) -> d'.name == d.name) names then
+      names
+    else d :: names
+  in
+  let live = List.fold_left add [] (List.filter is_read written) in
+  let slot r = (Ops.param_arg_of r).slot in
+  let units_in (file : Isa.file) (d : Isa.defined) =
+    let is_first r = slot r = slot (List.hd d.choices) in
+    if List.exists is_first file.registers then Isa.units (List.hd d.choices)
+    else 0
+  in
+  let sum file = List.fold_left (fun n d -> n + units_in file d) 0 live in
+  List.map sum (isa.files 1)
+
+(* The order that [by_wait]'s documentation states, a row at a time. *)
+let rec by_rule ?ahead (isa : Isa.t) lines =
   let latency = Option.get isa.latency in
+  let longest n u =
+    if Ops.is Op.Call u && Ops.dtype u <> Dtype.Void then Int.max n (latency u)
+    else n
+  in
+  let ahead = Option.value ahead ~default:(List.fold_left longest 1 lines) in
+  let sizes =
+    List.map (fun (f : Isa.file) -> List.length f.registers) (isa.files 1)
+  in
   let is_compare c =
     let reads u =
       Ops.is Op.Call u
@@ -1024,46 +1120,58 @@ let by_rule ~ahead (isa : Isa.t) lines =
     Ops.is Op.Call u && Ops.dtype u = Dtype.Void && not (is_compare u)
   in
   let writes u = List.filter_map Isa.vdef (Isa.regs u) in
-  let comes_after u v =
+  let line_after u v =
     List.memq v (Ops.src_without_body u)
     || (is_effect u && is_effect v)
     || Ops.is Op.Call u && Ops.is Op.Call v
        && List.exists (fun r -> List.memq r (writes v)) (writes u)
   in
+  let comes_after u v = List.exists (fun u -> List.exists (line_after u) v) u in
+  let instructions u = List.length (List.filter (Ops.is Op.Call) u) in
+  let starts_block = function [ u ] -> is_bound u | _ -> false in
+  let all = rows ~body:(by_rule isa) lines in
   let rec go placed ends clock = function
-    | [] -> List.rev placed
-    | u :: rest when is_bound u -> go (u :: placed) [] 0 rest
+    | [] -> List.concat (List.rev placed)
+    | u :: rest when starts_block u -> go (u :: placed) [] 0 rest
     | left -> (
-        let block = List.take_while (Fun.negate is_bound) left in
-        let place u = Option.get (List.find_index (( == ) u) lines) in
+        let block = List.take_while (Fun.negate starts_block) left in
+        let place u = Option.get (List.find_index (( == ) u) all) in
         let last = place (List.hd left) + ahead in
+        let fits u =
+          let now = held isa placed left in
+          let then_ = held isa (u :: placed) (List.filter (( != ) u) left) in
+          List.for_all2 ( >= ) (List.map2 Int.max now sizes) then_
+        in
         let may i u =
           let is_read (v, cycle) = (not (comes_after u v)) || cycle <= clock in
           place u < last
           && (not (List.exists (comes_after u) (List.take i block)))
-          && (Ops.op u <> Op.Call || List.for_all is_read ends)
+          && (instructions u = 0 || List.for_all is_read ends)
+          && (i = 0 || fits u)
         in
         match List.find_index Fun.id (List.mapi may block) with
         | None -> go placed ends (clock + 1) left
         | Some i ->
             let u = List.nth block i in
-            let runs = Ops.is Op.Call u in
             let read_at =
-              if is_effect u then clock
-              else if runs && not (is_compare u) then clock + latency u
-              else
-                List.filter (fun (v, _) -> comes_after u v) ends
-                |> List.fold_left (fun n (_, cycle) -> Int.max n cycle) 0
+              match u with
+              | [ u ] when is_effect u -> clock
+              | [ u ] when Ops.is Op.Call u && not (is_compare u) ->
+                  clock + latency u
+              | [ _ ] ->
+                  List.filter (fun (v, _) -> comes_after u v) ends
+                  |> List.fold_left (fun n (_, cycle) -> Int.max n cycle) 0
+              | _ -> clock + instructions u
             in
             go (u :: placed) ((u, read_at) :: ends)
-              (if runs then clock + 1 else clock)
+              (clock + instructions u)
               (List.filteri (fun j _ -> j <> i) left))
   in
-  go [] [] 0 lines
+  go [] [] 0 all
 
 let by_wait =
   let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
-  let machine = { Toy.general = 31; vector = 32 } in
+  let machine = { Toy.general = 3; vector = 32 } in
   let isa_of { cycles; _ } =
     let latency u =
       match Isa.code u with
@@ -1071,32 +1179,47 @@ let by_wait =
           List.nth cycles (Char.code name.[1] - Char.code '0')
       | _ -> 1
     in
-    { (Toy.isa machine) with latency = Some latency }
+    { (Toy.with_others few machine) with latency = Some latency }
   in
   group "by_wait"
     [
       test "a set that states no latency keeps the order" (fun () ->
           let before = list_of machine [ Made (3, []); Made (0, [ 0 ]) ] in
-          equal lines before (Linearizer.by_wait (Toy.isa machine) before));
+          equal lines before
+            (Linearizer.by_wait ~threads:1 (Toy.isa machine) before));
       prop "lines come up by the rule it states" ~count:100 waits (fun w ->
           let isa = isa_of w in
           let before = list_of machine w.entries in
-          let after = Linearizer.by_wait isa before in
+          let after = Linearizer.by_wait ~threads:1 isa before in
           let has is_entry = List.exists is_entry w.entries in
           cover "a line comes up" (not (List.equal ( == ) before after));
           cover "a loop" (has (function Loop _ -> true | _ -> false));
           cover "a compare" (has (function Pick _ -> true | _ -> false));
-          let ahead =
-            let longest n u =
-              if Ops.is Op.Call u && Ops.dtype u <> Dtype.Void then
-                Int.max n (Option.get isa.latency u)
-              else n
-            in
-            List.fold_left longest 1 before
+          cover "a branch that gives a value"
+            (has (function Arm _ -> true | _ -> false));
+          cover "a value of two registers"
+            (has (function Pair _ -> true | _ -> false));
+          let own lines =
+            List.filter
+              (fun row -> List.length row > 1)
+              (rows ~body:Fun.id lines)
           in
+          cover "a line that comes up in a branch"
+            (not (List.equal (List.equal ( == )) (own before) (own after)));
+          let roomy =
+            let file (f : Isa.file) =
+              {
+                f with
+                registers = List.concat (List.init 9 (Fun.const f.registers));
+              }
+            in
+            { isa with files = (fun n -> List.map file (isa.files n)) }
+          in
+          cover "a line that a file has no room for"
+            (not (List.equal ( == ) after (by_rule roomy before)));
           cover "a line too far ahead"
             (not (List.equal ( == ) after (by_rule ~ahead:1000 isa before)));
-          equal lines (by_rule ~ahead isa before) after);
+          equal lines (by_rule isa before) after);
     ]
 
 (* Kernels of a workgroup of two, for what their lists store: what each entry
