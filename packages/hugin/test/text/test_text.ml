@@ -322,6 +322,24 @@ let lines =
         (fun () ->
           equal (list string) [ "a"; "b" ] (Text.lines (Text.v "a\r\nb"));
           equal (list string) [ "a"; ""; "b" ] (Text.lines (Text.v "a\n\rb")));
+      cases "are those a layout sets"
+        ~id:(fun (name, _) -> name)
+        [
+          ("across a change of style", Text.(concat [ v "a\r"; bold (v "\nb") ]));
+          ("across a default ignorable", Text.v "a\r\u{200D}\nb");
+        ]
+        (fun (_, t) ->
+          let fonts = [ face [ 0x61; 0x62 ] ] in
+          let runs l = Text.Layout.fold (fun n _ _ _ -> n + 1) 0 l in
+          let l = Text.Layout.v ~fonts ~size:10. t in
+          equal int 2 (runs l);
+          let height s =
+            Hugin_gg.Box2.h
+              (Text.Layout.box (Text.Layout.v ~fonts ~size:10. (Text.v s)))
+          in
+          equal (float 1e-9) (height "a\nb")
+            (Hugin_gg.Box2.h (Text.Layout.box l));
+          equal int 2 (List.length (Text.lines t)));
       prop "drops styles" trees (fun t ->
           equal (list string)
             (Text.lines (text t))

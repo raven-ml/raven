@@ -1250,7 +1250,12 @@ let marks =
               equal string
                 (enc ((0x78 :: c :: marks) @ [ 0x78 ]))
                 (String.concat "" (texts l)))
-            [ [ 0x20D7 ]; [ 0x20D7; 0x0350 ]; [ 0x0307; 0x20D7 ] ]);
+            [
+              [ 0x20D7 ];
+              [ 0x20D7; 0x0350 ];
+              [ 0x0307; 0x20D7 ];
+              [ 0x0323; 0x20D7 ];
+            ]);
       cases "leave a letter its dot"
         ~id:(fun (name, _, _) -> name)
         [
@@ -1725,13 +1730,13 @@ let v =
         [
           ("a size that underflows", Text.(scale 1e-200 (scale 1e-200 (v "x"))));
           ("a size that overflows", Text.(scale 1e200 (scale 1e200 (v "x"))));
-          ("a newline's size", Text.(scale 1e-200 (scale 1e-200 (v "\n"))));
         ]
         (fun (_, t) -> rejects (fun () -> lay t));
-      test "ignores the size of a default ignorable character" (fun () ->
+      cases "ignores the size of a character drawn with no glyph"
+        ~id:(Printf.sprintf "%S") [ "\u{200B}"; "\n" ] (fun s ->
           equal layout_w
-            (lay (Text.v ""))
-            (lay Text.(scale 1e-200 (scale 1e-200 (v "\u{200B}")))));
+            (lay (Text.v s))
+            (lay Text.(scale 1e-200 (scale 1e-200 (v s)))));
       cases "raises on a coordinate that is not finite"
         ~id:(fun (name, _, _) -> name)
         [

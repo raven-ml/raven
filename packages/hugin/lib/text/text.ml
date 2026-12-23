@@ -189,26 +189,6 @@ let is_newline u =
   | 0x0A | 0x0B | 0x0C | 0x0D | 0x85 | 0x2028 | 0x2029 -> true
   | _ -> false
 
-let lines t =
-  let s = String.concat "" (List.map (fun sp -> sp.chars) t) in
-  let n = String.length s and line = Buffer.create 16 in
-  let rec loop i acc =
-    if i >= n then List.rev (Buffer.contents line :: acc)
-    else
-      let d = String.get_utf_8_uchar s i in
-      let u = Uchar.utf_decode_uchar d and len = Uchar.utf_decode_length d in
-      if not (is_newline u) then begin
-        Buffer.add_utf_8_uchar line u;
-        loop (i + len) acc
-      end
-      else
-        let crlf = Uchar.to_int u = 0x0D && i + 1 < n && s.[i + 1] = '\n' in
-        let ended = Buffer.contents line in
-        Buffer.clear line;
-        loop (i + if crlf then 2 else len) (ended :: acc)
-  in
-  loop 0 []
-
 (* The Default_Ignorable_Code_Point property of Unicode 16.0. *)
 let is_default_ignorable u =
   let c = Uchar.to_int u in
@@ -230,6 +210,49 @@ let is_default_ignorable u =
     (0x1BCA0 <= c && c <= 0x1BCA3)
     || (0x1D173 <= c && c <= 0x1D17A)
     || (0xE0000 <= c && c <= 0xE0FFF)
+
+(* [paragraphs t] is the spans of each line of [t]: [t] split at its newlines. A
+   line feed after a carriage return belongs to it, across a change of style and
+   default ignorable characters too. *)
+let paragraphs t =
+  let ended = ref [] and line = ref [] and after_cr = ref false in
+  let span ({ chars; style } as whole) =
+    let n = String.length chars in
+    let add first last =
+      if last - first = n then line := whole :: !line
+      else if first < last then
+        line :=
+          { chars = String.sub chars first (last - first); style } :: !line
+    in
+    let rec split first i =
+      if i = n then add first i
+      else
+        let d = String.get_utf_8_uchar chars i in
+        let u = Uchar.utf_decode_uchar d in
+        let next = i + Uchar.utf_decode_length d in
+        let feeds = !after_cr && Uchar.to_int u = 0x0A in
+        if not (is_default_ignorable u) then after_cr := Uchar.to_int u = 0x0D;
+        if feeds then begin
+          add first i;
+          split next next
+        end
+        else if is_newline u then begin
+          add first i;
+          ended := List.rev !line :: !ended;
+          line := [];
+          split next next
+        end
+        else split first next
+    in
+    split 0 0
+  in
+  List.iter span t;
+  List.rev (List.rev !line :: !ended)
+
+let lines t =
+  List.map
+    (fun spans -> String.concat "" (List.map (fun s -> s.chars) spans))
+    (paragraphs t)
 
 (* The blocks of combining marks: Combining Diacritical Marks, its Extended and
    Supplement blocks, Combining Diacritical Marks for Symbols and Combining Half
@@ -500,6 +523,44 @@ module Layout = struct
         Box2.of_pts (P2.v 0. 0.)
           (P2.v (Font.advance face glyph) (Font.x_height face))
 
+  (* [stack faces items i j] stands the marks [i + 1] to [j - 1] on the item
+     [i]. *)
+  let stack faces items i j =
+    let b = Dynarray.get items i in
+    let bf = faces.(b.face) in
+    let rec accented k =
+      k < j && (ccc (Dynarray.get items k).u = above || accented (k + 1))
+    in
+    let glyph =
+      match if b.glyph <> 0 && accented (i + 1) then dotless b.u else None with
+      | Some d when Font.glyph bf d <> 0 -> Font.glyph bf d
+      | _ -> b.glyph
+    in
+    Dynarray.set items i { b with glyph };
+    let bb = body bf glyph in
+    (* The marks before [k] reach [top] above the baseline and [depth] below. *)
+    let rec place k top depth =
+      if k < j then begin
+        let m = Dynarray.get items k in
+        let f = faces.(m.face) in
+        let mb = Option.get (Font.ink f m.glyph) in
+        let dx, up = stand ~top ~depth bf bb f mb in
+        Dynarray.set items k
+          {
+            m with
+            s = b.s;
+            e = b.e +. (up *. b.s);
+            scripts = b.scripts;
+            base = i;
+            dx = dx *. b.s;
+          };
+        place (k + 1)
+          (Float.max top (Box2.maxy mb +. up))
+          (Float.max depth (0. -. (Box2.miny mb +. up)))
+      end
+    in
+    place (i + 1) (Box2.maxy bb) (0. -. Box2.miny bb)
+
   (* The items of [text], the end of each of its paragraphs (the lines that
      newlines end) in order, and the characters no face has. *)
   let items faces ~size text =
@@ -510,13 +571,14 @@ module Layout = struct
         rankings.(r) <- ranking faces ~bold:st.bold ~italic:st.italic;
       rankings.(r)
     in
-    let items = Dynarray.create () and ends = ref [] and missing = ref [] in
-    let after_cr = ref false in
-    (* The reach of the marks on the last base, above and below the baseline, in
-       em. *)
-    let top = ref 0. and depth = ref 0. in
+    let items = Dynarray.create () and missing = ref [] in
     let has u = Array.exists (fun f -> Font.glyph f u <> 0) faces in
-    let rec set st s e u =
+    let rec set (st : style) s e u =
+      let { scripts; color; _ } : style = st in
+      let add face glyph =
+        Dynarray.add_last items
+          { u; face; glyph; s; e; scripts; base = -1; dx = 0.; color }
+      in
       let r = ranking st in
       let rec find i =
         if i = Array.length r then None
@@ -526,7 +588,7 @@ module Layout = struct
           | g -> Some (r.(i), g)
       in
       match find 0 with
-      | Some (face, glyph) -> place st s e u face glyph
+      | Some (face, glyph) -> add face glyph
       | None -> (
           (* A character no face has is set as its parts, if the faces have
              them: Inter draws ǖ as u, U+0308 and U+0304. *)
@@ -536,75 +598,10 @@ module Layout = struct
           | None ->
               if not (List.exists (Uchar.equal u) !missing) then
                 missing := u :: !missing;
-              place st s e u r.(0) 0)
-    and place st s e u face glyph =
-      let ink = Font.ink faces.(face) glyph and n = Dynarray.length items in
-      let starts_line =
-        match !ends with [] -> n = 0 | last :: _ -> n = last
-      in
-      (* The item a mark stands on and the mark's ink. *)
-      let base =
-        if starts_line || glyph = 0 || not (is_mark u) then None
-        else
-          let p = Dynarray.get items (n - 1) in
-          let i = if p.base >= 0 then p.base else n - 1 in
-          let b = Dynarray.get items i in
-          match ink with
-          | Some mb when not (is_mark b.u) -> Some (i, b, mb)
-          | _ -> None
-      in
-      let color = st.color in
-      Dynarray.add_last items
-        (match base with
-        | None ->
-            {
-              u;
-              face;
-              glyph;
-              s;
-              e;
-              scripts = st.scripts;
-              base = -1;
-              dx = 0.;
-              color;
-            }
-        | Some (base, b, mb) ->
-            let bf = faces.(b.face) in
-            let b =
-              match
-                if b.glyph <> 0 && ccc u = above then dotless b.u else None
-              with
-              | Some d when Font.glyph bf d <> 0 ->
-                  { b with glyph = Font.glyph bf d }
-              | _ -> b
-            in
-            Dynarray.set items base b;
-            let bb = body bf b.glyph in
-            if base = n - 1 then begin
-              top := neg_infinity;
-              depth := neg_infinity
-            end;
-            let dx, up =
-              stand
-                ~top:(Float.max !top (Box2.maxy bb))
-                ~depth:(Float.max !depth (0. -. Box2.miny bb))
-                bf bb faces.(face) mb
-            in
-            top := Float.max !top (Box2.maxy mb +. up);
-            depth := Float.max !depth (0. -. (Box2.miny mb +. up));
-            let s = b.s and scripts = b.scripts in
-            let e = b.e +. (up *. s) in
-            { u; face; glyph; s; e; scripts; base; dx = dx *. s; color })
+              add r.(0) 0)
     in
     let span { chars; style = st } =
       let s = st.k *. size and e = st.d *. size in
-      let add u =
-        let c = Uchar.to_int u in
-        if c = 0x0A && !after_cr then ()
-        else if is_newline u then ends := Dynarray.length items :: !ends
-        else set st s e u;
-        after_cr := c = 0x0D
-      in
       (* [each ~ignorables f i] is [f] on each character of [chars] from [i],
          default ignorable ones only if [ignorables]. *)
       let rec each ~ignorables f i =
@@ -631,7 +628,7 @@ module Layout = struct
       (* Only what composes changes the characters before it, and [set]
          decomposes a character no face has, so a span without it is set as
          decoded. *)
-      if not (composing 0) then each ~ignorables:false add 0
+      if not (composing 0) then each ~ignorables:false (set st s e) 0
       else begin
         (* Default ignorables stay until marks are normalized: they are of class
            0, so U+034F COMBINING GRAPHEME JOINER keeps marks after it from
@@ -639,13 +636,35 @@ module Layout = struct
         let us = Dynarray.create () in
         each ~ignorables:true (Dynarray.add_last us) 0;
         Array.iter
-          (fun u -> if not (is_default_ignorable u) then add u)
+          (fun u -> if not (is_default_ignorable u) then set st s e u)
           (normalize ~has (Dynarray.to_array us))
       end
     in
-    List.iter span text;
-    ends := Dynarray.length items :: !ends;
-    (Dynarray.to_array items, List.rev !ends, List.rev !missing)
+    (* A mark that no face has or without ink is set as any character is. *)
+    let stands { u; face; glyph; _ } =
+      is_mark u && glyph <> 0 && Option.is_some (Font.ink faces.(face) glyph)
+    in
+    let rec marks_end j =
+      if j < Dynarray.length items && stands (Dynarray.get items j) then
+        marks_end (j + 1)
+      else j
+    in
+    let rec stacks i =
+      if i < Dynarray.length items then begin
+        let j = marks_end (i + 1) in
+        if j > i + 1 && not (is_mark (Dynarray.get items i).u) then
+          stack faces items i j;
+        stacks j
+      end
+    in
+    let paragraph spans =
+      let first = Dynarray.length items in
+      List.iter span spans;
+      stacks first;
+      Dynarray.length items
+    in
+    let ends = List.map paragraph (paragraphs text) in
+    (Dynarray.to_array items, ends, List.rev !missing)
 
   (* Setting a line
 

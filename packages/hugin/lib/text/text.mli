@@ -235,9 +235,9 @@ module Layout : sig
       A mark above (combining class [230]) takes the place of its base's dot: i
       and the Cyrillic і are drawn with the glyph of ı, j, ϳ and the Cyrillic ј
       with that of ȷ, and the mathematical 𝑖 and 𝑗 with those of 𝚤 and 𝚥, if the
-      base's face has it. The run's text keeps the letter, and the marks already
-      below it stay where they are. So that [v "\u{012F}\u{0301}"] loses its dot
-      too, į does not compose where a mark above follows it.
+      base's face has it. The run's text keeps the letter. So that
+      [v "\u{012F}\u{0301}"] loses its dot too, į does not compose where a mark
+      above follows it.
 
       The mark is placed from the ink boxes ({!Hugin_font.Font.ink}) of its
       glyph and its base's, in em. Let [top] and [depth] be how far the ink of
@@ -289,9 +289,9 @@ module Layout : sig
       to [`Left] and [valign] to [`Baseline].
 
       Raises [Invalid_argument] if [fonts] is empty, if [size] or the size of a
-      character is not finite and positive, if [width] is negative or [nan], or
-      if a coordinate of a glyph's origin, of {!box} or of {!ink} is not finite.
-  *)
+      character other than a newline or a default ignorable one is not finite
+      and positive, if [width] is negative or [nan], or if a coordinate of a
+      glyph's origin, of {!box} or of {!ink} is not finite. *)
 
   val box : t -> Box2.t
   (** [box l] is the smallest box holding each line's box, which spans the
