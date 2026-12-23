@@ -675,6 +675,13 @@ New:
   changes by scatters, even where the step reads the array to choose them, as a
   heap, a queue or `Quad.cubature`'s partition does. Before, each step copied
   the whole array.
+- A compiled `Nx.scatter` of many updates into few positions does less for each
+  update. On an RTX 5000 Ada, 1048576 `float32` updates into 16 positions take
+  31 us to add where they took 64, and 20 to set where they took 162. On one
+  x86-64 core they take 0.62 times what they did to add.
+- A compiled `Nx.scatter` of complex numbers by `Max` or `Min` may give a NaN of
+  two NaN parts where an update had one, as `Nx.max` does. `Nx.scatter` states
+  that which NaN it gives is unspecified.
 - In a compiled function, `Nx.maximum`, `minimum` and `clamp` of floats by a
   constant take one comparison a bound, or two by the zero that wins a tie, on
   every device. On one x86-64 core a clip of 4,096 float32 takes half the time.

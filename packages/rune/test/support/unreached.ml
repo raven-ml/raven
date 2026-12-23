@@ -9,6 +9,7 @@ type t = {
   dtype : Nx.Dtype.any;
   combine : Nx.combine;
   n : int;
+  k : int;
   transposed : bool;
 }
 
@@ -20,8 +21,8 @@ let combine_name : Nx.combine -> string = function
 
 let pp ppf c =
   let (Nx.Dtype.Any dt) = c.dtype in
-  Format.fprintf ppf "%s %a n %d%s" (combine_name c.combine) Nx.pp_dtype dt
-    c.n
+  Format.fprintf ppf "%s %a n %d k %d%s" (combine_name c.combine) Nx.pp_dtype dt
+    c.n c.k
     (if c.transposed then " transposed" else "")
 
 let cases =
@@ -31,12 +32,16 @@ let cases =
     (fun dtype ->
       List.concat_map
         (fun combine ->
-          List.concat_map
-            (fun n ->
-              List.map
-                (fun transposed -> { dtype; combine; n; transposed })
-                [ false; true ])
-            [ 4; 40 ])
+          List.map
+            (fun (n, k, transposed) -> { dtype; combine; n; k; transposed })
+            [
+              (4, 4, false);
+              (4, 4, true);
+              (40, 40, false);
+              (40, 40, true);
+              (4, 2000, false);
+              (64, 2000, false);
+            ])
         combines)
     dtypes
 
@@ -103,9 +108,9 @@ let run (type s) (module S : Nx.Devices) (dt : (float, s) Nx.dtype) c =
     else raws.((r * row) + (a * w) + b)
   in
   let x = of_bits dt base raws in
-  let t = [| n; w; w |] in
-  let u = of_bits dt t (Array.make (n * row) (update dt)) in
-  let i = Nx.create Nx.int64 t (Array.make (n * row) 0L) in
+  let t = [| c.k; w; w |] in
+  let u = of_bits dt t (Array.make (c.k * row) (update dt)) in
+  let i = Nx.create Nx.int64 t (Array.make (c.k * row) 0L) in
   let f (i, u, x) =
     let x = if c.transposed then Nx.transpose x else x in
     Nx.scatter ~combine:c.combine ~axis:0 i u x
@@ -134,10 +139,20 @@ let call (module S : Nx.Devices) c =
   | Nx.Dtype.Float32 -> run (module S) dt c
   | _ -> invalid_arg "Unreached.law: not float16, bfloat16 or float32"
 
+(* That [c]'s many updates are taken in chunks, and on a GPU by a thread to each
+   of few positions, or to several of many. *)
+let check_plan (module S : Nx.Devices) c =
+  let q = width * width in
+  let runs, chunks = Scatters.plan (module S) ~p:1 ~n:c.n ~q ~k:c.k in
+  greater int ~msg:"chunks" ~than:1 chunks;
+  if not (Rig.runs_on_host (List.hd (Nx.Devices.to_list S.v))) then
+    equal bool ~msg:"a thread to each position" (c.n < 64) (runs = c.n)
+
 let law ?(batched = []) (module S : Nx.Devices) =
   Batch.law ~per:8
     (call (module S))
     batched
-    (fun _ compiled ->
+    (fun c compiled ->
+      if c.k >= 2000 then check_plan (module S) c;
       let before, after = compiled () in
       equal (list string) before after)

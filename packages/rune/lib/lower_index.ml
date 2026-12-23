@@ -89,25 +89,26 @@ let gather d ~axis idx x =
    element in registers and stores it once.
 
    Where the targets are few, the walk is chunked. Its threads then take
-   [chunks] runs of consecutive updates in C order, each combining its own
-   into partial storage of [p·chunks·n·q] elements with a byte per element
-   that marks where an update of the chunk landed, the partial being the
-   chunk's first such update, then its combine with the next. A second
-   kernel, a thread per element, combines the marked partials into the
-   storage in chunk order: Set keeps the last chunk's, Max and Min take their
-   extreme, Add adds each chunk's sum. So Set, Max and Min keep eager's bits,
-   and Add's terms are summed in another association, within the same bound.
-   Chunks shorten each thread's walk from [k] updates to [k / chunks], at the
-   cost of the second kernel, its [chunks] steps for each [stream_threads]
-   of the elements, and a fill of the marks, which a GPU's threads that
-   carry their element write instead, so [chunks] is about the square root
-   of [k] over those waves. On a GPU the partials hold at most as many
-   elements as the updates, or [stream_threads] where those are fewer, so
-   that many targets take chunks too: on an RTX 5000 Ada, 8 rows of 287,896
-   updates into 4899 targets took the walk in one chunk 20 ms, and in 58
-   chunks 664 µs. At 16 targets and 2{^20} updates, a comparison of every
-   update with every target took 2.8 ms, the walk in one run a target
-   64.5 ms, and the chunked walk 63 µs.
+   [chunks] runs of consecutive updates in C order, each combining its own into
+   partials, storage of [p·chunks·n·q] elements that start at the combine's
+   neutral value ({!Nx_kernel.neutral}). The result is an expression, stored
+   where any value is: each element of [into] combined with the reduction of its
+   partials along the chunks, where one of them moved, and the element
+   elsewhere, whose bits it keeps. A partial moved where its bits are not the
+   neutral value's: [+0] equals [-0] and is not neutral. Each part of a complex
+   sum moves by itself, those of an extreme together. Set has no neutral value:
+   its partials are the number, among the [k], of the last update that landed,
+   by their greatest, and the result reads that update. So Set, Max and Min keep
+   eager's bits, and Add's terms are summed in another association, within the
+   same bound. Chunks shorten each thread's walk from [k] updates to [k /
+   chunks], at the cost of the reduction and a fill of the partials, which a
+   GPU's threads that carry their element start themselves ({!plan}). On a GPU
+   the partials hold at most as many elements as the updates, or
+   [stream_threads] where those are fewer, so that many targets take chunks too:
+   on an RTX 5000 Ada, 8 rows of 287,896 updates into 4899 targets took the walk
+   in one chunk 20 ms, and in 58 chunks 621 µs. At 16 targets and 2{^20}
+   updates, a comparison of every update with every target took 2.8 ms, the walk
+   in one run a target 64.5 ms, and in 2048 chunks 30 µs.
 
    On a GPU, updates whose targets are distinct take no walk: a thread per
    update combines it into its element, and no two threads write one. The
@@ -128,9 +129,9 @@ let gather d ~axis idx x =
    thread's walk there does [k·q] work, the stores' own, and the election
    would add [k²].
 
-   A narrow float's Add sums in a [float32] copy and marks where updates land
-   in a byte per element, so that elsewhere the result keeps [into]'s bits,
-   which a trip through [float32] quiets. *)
+   A narrow float's Add sums in [float32]. In one chunk it sums in a copy of
+   [into] and marks where updates land in a byte per element, so that elsewhere
+   the result keeps [into]'s bits, which a trip through [float32] quiets. *)
 
 (* The walk's steps a launch costs: on fudge's Core Ultra 5 235 a launch takes
    about 1.1 µs and a walk 1.4 ns an update (2{^20} updates into 2 targets in
@@ -153,29 +154,36 @@ let isqrt k =
   !r
 
 (* The runs of positions and the chunks of updates a walk takes, for the
-   renderer's [stream_threads] threads that keep the device busy: chunks
-   where they shorten the walk by more than the two launches they add and
-   the merge's [chunks] steps, for each [stream_threads] of the [m]
-   elements. The partials hold [chunks·m] elements: at most
-   [stream_threads] on the host, and on a GPU at most the greater of that
-   and the updates' [p·k·q] elements, so that the scratch grows with the
-   updates, never past them in elements.
-   The chunks at each index of the other axes take at most
-   [stream_threads] threads, so that the walk runs in one wave. *)
+   renderer's [threads = stream_threads] that keep the device busy: chunks where
+   they shorten the walk by more than the two launches they add and the steps of
+   their reduction, which reads [threads] of the [chunks·m] partials a step.
+
+   On a GPU up to [threads / m] chunks reduce in one step, and leave a thread
+   for each position of each chunk, which carries its element in registers. They
+   are taken as long as a chunk holds an update for each position. More chunks,
+   and all of a host's, are taken up to the square root of [k], over the waves
+   of [threads] the [m] elements make, where a chunk's walk is as long as a
+   reduction one partial a step.
+
+   The partials hold at most [threads] elements on the host, and on a GPU at
+   most the greater of that and the updates' [p·k·q] elements, so that the
+   scratch grows with the updates, never past them in elements. The chunks at
+   each index of the other axes take at most [threads] threads, so that the walk
+   runs in one wave. *)
 let plan ~host (ren : Renderer.t) ~p ~n ~q ~k =
   let threads = ren.stream_threads and m = p * n * q in
   let runs c =
     if host then 1
     else Int.min n (Int.min (ceil_div k c) (Int.max 1 (threads / (p * q * c))))
   in
-  let waves = ceil_div m threads in
   let room = if host then threads else Int.max threads (p * k * q) in
-  let c =
-    Int.min (Int.min (room / m) (threads / (p * q))) (isqrt (k / waves))
-  in
+  let most = Int.min (room / m) (threads / (p * q)) in
+  let in_registers = if host then 0 else Int.min (threads / m) (k / n) in
+  let c = Int.max in_registers (isqrt (k / ceil_div m threads)) in
+  let c = Int.min most c in
   let launch = if host then host_launch_steps else gpu_launch_steps in
-  if c < 2 || k - (ceil_div k c + (c * waves)) <= 2 * launch then (runs 1, 1)
-  else (runs c, c)
+  let steps = if c < 2 then k else ceil_div k c + ceil_div (c * m) threads in
+  if k - steps <= 2 * launch then (runs 1, 1) else (runs c, c)
 
 (* [spread u] is the axes along which the view [u] broadcasts its source: those
    an expansion adds, moved by permutations. *)
@@ -267,30 +275,62 @@ let zero8 = Ops.const ~dtype:Uint8 (`Int Bigint.zero)
 let one8 = Ops.const ~dtype:Uint8 (`Int Bigint.one)
 let marked v = Ops.ne v zero8
 
-(* [carried ~dt ~w ~at ~init] is registers of [w] elements of [dt] and a
-   byte, each thread's, set before the loop to [init] and [0]: an element a
-   thread combines into and whether anything did. *)
-let carried ~dt ~w ~at ~init =
-  let acc = Shape.placeholder ~slot:slot_acc ~addrspace:Reg [ w ] dt in
-  let seen = Shape.placeholder ~slot:slot_seen ~addrspace:Reg [ 1 ] Uint8 in
-  let a0 = Ops.after acc at and s0 = Ops.after seen at in
-  let inits =
-    st s0 (Ops.O.int 0) zero8
-    :: List.mapi (fun c v -> st a0 (Ops.O.int c) v) init
-  in
-  (acc, seen, Ops.group inits)
+(* What an element carried in registers starts at: what its storage holds, to
+   which it goes back where an update landed, each thread setting the mark, if
+   one is given and unfilled before, to whether one did; or a value, where the
+   storage is unfilled and each thread stores its element. *)
+type start = Held of Ops.t list | At of Ops.t
 
-(* [walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks f args] is the
-   kernel over [args] = [y; i; u] or [y; i; u; hit] that combines by [f] each
-   update of [u], at its position in [i], into [y], [w] parts of [dt] an
-   element, and sets [hit] to [1] where one lands. Where [rows], [i] holds one
-   position per row of [q] updates. Where [chunks > 1], [y] is the partials
-   and [hit] their marks: an update combines with the partial where it is
-   marked, and replaces it otherwise. On a GPU, a thread whose run is one
-   position carries its element in registers, stored once after its walk:
-   a store to memory in the walk would order each later load after it, at a
-   load's latency an update. *)
-let walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux f args =
+(* [carried ~threads ~live ~over ~y ~start ~e f us lands] is the end of
+   [threads] that each carry their element [e] of [y] in registers through the
+   loop [over], and store it once, after the loop: each trip where [lands]
+   combines [us], an update's parts, into it by [f]. A Set reads no [Held]
+   element. *)
+let carried ~threads ~live ~over ~y ~start ~e f us lands =
+  let open Ops.O in
+  let w = List.length us in
+  let part c = (e * int w) + int c in
+  let counted l = match start with Held _ -> l | At _ -> [] in
+  let register slot n t = Shape.placeholder ~slot ~addrspace:Reg [ n ] t in
+  let acc = register slot_acc w (Ops.dtype y) in
+  let seen = register slot_seen 1 Uint8 in
+  let init c =
+    let v =
+      match start with At v -> v | Held _ -> ld y (gated live (part c))
+    in
+    st (Ops.after acc threads) (int c) v
+  in
+  let clear = counted [ st (Ops.after seen threads) (int 0) zero8 ] in
+  let before = [ Ops.group (clear @ List.init w init); over ] in
+  let acc_s = Ops.after acc before and seen_s = Ops.after seen before in
+  let olds = List.init w (fun c -> ld acc_s (int c)) in
+  let combine c (old, v) = st acc_s (int c) (Ops.where lands v old) in
+  let count = st seen_s (int 0) (Ops.where lands one8 (ld seen_s (int 0))) in
+  let steps =
+    counted [ count ] @ List.mapi combine (List.combine olds (f olds us))
+  in
+  let loop = Ops.end_ (Ops.group steps) [ over ] in
+  let acc = Ops.after acc [ loop ] in
+  let seen = ld (Ops.after seen [ loop ]) (int 0) in
+  let stored, hit =
+    match start with
+    | Held hit -> (both live (Some (marked seen)), hit)
+    | At _ -> (live, [])
+  in
+  let store c = st y (gated stored (part c)) (ld acc (int c)) in
+  let marks = List.map (fun m -> st m (gated live e) seen) hit in
+  Ops.end_ (Ops.group (List.init w store @ marks)) threads
+
+(* [walk ren ~host ~rows ~w ~p ~n ~q ~k ~runs ~chunks ~ux ?start f args] is the
+   kernel over [args] = [y; i; u], [y; i; u; hit] or [y; i] that combines by [f]
+   each update of [u], at its position in [i], into [y], [w] parts an element,
+   and sets [hit] to [1] where one lands. Without [u], an update is its number
+   among the [k] along the axis. Where [rows], [i] holds one position per row of
+   [q] updates. Where [chunks > 1], [y] is the partials. On a GPU, a thread
+   whose run is one position carries its element in registers ({!carried}), from
+   [start] where [y] is unfilled: a store to memory in the walk would order each
+   later load after it, at a load's latency an update. *)
+let walk ren ~host ~rows ~w ~p ~n ~q ~k ~runs ~chunks ~ux ?start f args =
   let len = ceil_div n runs and span = ceil_div k chunks in
   let whole = chunks * span = k in
   let regs = (not host) && len = 1 in
@@ -300,8 +340,8 @@ let walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux f args =
   let s = range Loop span 2 in
   let y, i, u, hit =
     match args with
-    | [ y; i; u ] -> (y, i, u, None)
-    | [ y; i; u; h ] -> (y, i, u, Some h)
+    | [ y; i ] -> (y, i, None, [])
+    | y :: i :: u :: hit -> (y, i, Some u, hit)
     | _ -> assert false
   in
   let open Ops.O in
@@ -335,83 +375,29 @@ let walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux f args =
     in
     let e = (((((a * int chunks) + h) * int n) + at) * int q) + b in
     let us =
-      List.init w (fun c ->
-          ld u (Ops.where run (ux (part update c)) Ops.invalid))
+      match u with
+      | None -> [ Ops.cast j (Ops.dtype y) ]
+      | Some u ->
+          let at c = Ops.where run (ux (part update c)) Ops.invalid in
+          List.init w (fun c -> ld u (at c))
     in
     (run, e, us)
   in
-  let chunked = Stdlib.(chunks > 1) in
   let kernel = Ops.kernel_info ~name:"scatter" ~opts_to_apply:[] () in
-  if regs then begin
+  if regs then
     let run, e, us = landing (List.nth idx 3) in
-    (* The thread's element: [y]'s where it holds [into], else the partial
-       its first update starts. *)
-    let init =
-      List.init w (fun c ->
-          if chunked then Ops.cast (int 0) dt else ld y (gated live (part e c)))
-    in
-    let acc, seen, inits = carried ~dt ~w ~at:threads ~init in
-    let acc_s = Ops.after acc [ inits; s ]
-    and seen_s = Ops.after seen [ inits; s ] in
-    let olds = List.init w (fun c -> ld acc_s (int c)) in
-    let was = marked (ld seen_s (int 0)) in
-    let combined = f olds us in
-    let values =
-      if chunked then List.map2 (Ops.where was) combined us else combined
-    in
-    let combines =
-      List.mapi
-        (fun c v -> st acc_s (int c) (Ops.where run v (List.nth olds c)))
-        values
-    in
-    (* The step sets its mark after the combines that read it. A register's
-       load read once is rendered into its reader, so unordered, a combine
-       could read the mark its own update had just set, and combine the
-       chunk's first update with the [0] the element starts at. *)
-    let seen_w = Ops.after seen ([ inits; s ] @ combines) in
-    let steps =
-      st seen_w (int 0) (Ops.where run one8 (ld seen_s (int 0))) :: combines
-    in
-    let loop = Ops.end_ (Ops.group steps) [ s ] in
-    let acc = Ops.after acc [ loop ] and seen = Ops.after seen [ loop ] in
-    let landed = marked (ld seen (int 0)) in
-    let landed =
-      match live with None -> landed | Some l -> Ops.bitwise_and l landed
-    in
-    let into o = Ops.where landed o Ops.invalid in
-    let stores =
-      List.init w (fun c ->
-          Ops.store (Ops.index y [ into (part e c) ]) (ld acc (int c)))
-    in
-    (* The thread owns its element's mark, unfilled before: it writes it. *)
-    let marks =
-      match hit with
-      | None -> []
-      | Some m -> [ Ops.store (Ops.index m [ gated live e ]) (ld seen (int 0)) ]
-    in
-    Ops.sink ~kernel [ Ops.end_ (Ops.group (stores @ marks)) threads ]
-  end
+    let start = Option.fold start ~none:(Held hit) ~some:(fun v -> At v) in
+    let ends = carried ~threads ~live ~over:s ~y ~start ~e f us run in
+    Ops.sink ~kernel [ ends ]
   else begin
     (* Combines the update [b] after what the trips of [steps] before stored. *)
     let combine ~steps b =
       let run, e, us = landing b in
-      let at_part m c = Ops.index m [ Ops.where run (part e c) Ops.invalid ] in
-      let at_mark m = Ops.index m [ Ops.where run e Ops.invalid ] in
-      let state = Ops.after y steps in
-      let olds = List.init w (fun c -> Ops.load (at_part state c) []) in
-      let values =
-        match hit with
-        | Some m when chunked ->
-            let seen = marked (Ops.load (at_mark (Ops.after m steps)) []) in
-            List.map2 (Ops.where seen) (f olds us) us
-        | _ -> f olds us
-      in
-      let stores = List.mapi (fun c v -> Ops.store (at_part y c) v) values in
-      (* The mark is set after the stores whose values read it. *)
+      let at c = Ops.where run (part e c) Ops.invalid in
+      let olds = List.init w (fun c -> ld (Ops.after y steps) (at c)) in
+      let stores = List.mapi (fun c v -> st y (at c) v) (f olds us) in
       let marks =
-        match hit with
-        | None -> []
-        | Some m -> [ Ops.store (at_mark (Ops.after m stores)) one8 ]
+        List.map (fun m -> st m (Ops.where run e Ops.invalid) one8) hit
       in
       Ops.group (stores @ marks)
     in
@@ -444,82 +430,11 @@ let walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux f args =
     Ops.sink ~kernel [ Ops.end_ (Ops.end_ updates [ s ]) threads ]
   end
 
-(* [merge ren ~host ~dt ~w ~p ~m ~chunks f args] is the kernel over [args] =
-   [y; parts; marks] or [y; parts; marks; hit] that combines by [f] into each
-   of the [p·m] elements of [y], [w] parts of [dt] an element, its [chunks]
-   partials where marked, in chunk order, and sets [hit] to [1] where one is.
-   On a GPU the element is carried in registers, as {!walk} does. *)
-let merge ren ~host ~dt ~w ~p ~m ~chunks f args =
-  let idx, threads, live = lanes ren ~id:0 [ p; m ] in
-  let a, t = (List.nth idx 0, List.nth idx 1) in
-  let c = range Loop chunks 2 in
-  let y, parts, marks, hit =
-    match args with
-    | [ y; v; k ] -> (y, v, k, None)
-    | [ y; v; k; h ] -> (y, v, k, Some h)
-    | _ -> assert false
-  in
-  let open Ops.O in
-  let e = (a * int m) + t in
-  let pe = (((a * int chunks) + c) * int m) + t in
-  let seen = marked (ld marks (gated live pe)) in
-  let seen =
-    match live with None -> seen | Some l -> Ops.bitwise_and l seen
-  in
-  let part o i = (o * int w) + int i in
-  let ps = List.init w (fun i -> ld parts (gated live (part pe i))) in
-  let kernel = Ops.kernel_info ~name:"scatter_merge" ~opts_to_apply:[] () in
-  if not host then begin
-    let init = List.init w (fun i -> ld y (gated live (part e i))) in
-    let acc, any, inits = carried ~dt ~w ~at:threads ~init in
-    let acc_c = Ops.after acc [ inits; c ]
-    and any_c = Ops.after any [ inits; c ] in
-    let olds = List.init w (fun i -> ld acc_c (int i)) in
-    let steps =
-      st any_c (int 0) (Ops.where seen one8 (ld any_c (int 0)))
-      :: List.mapi
-           (fun i v -> st acc_c (int i) (Ops.where seen v (List.nth olds i)))
-           (f olds ps)
-    in
-    let loop = Ops.end_ (Ops.group steps) [ c ] in
-    let acc = Ops.after acc [ loop ] and any = Ops.after any [ loop ] in
-    let landed = marked (ld any (int 0)) in
-    let landed =
-      match live with None -> landed | Some l -> Ops.bitwise_and l landed
-    in
-    let stores =
-      List.init w (fun i ->
-          Ops.store
-            (Ops.index y [ Ops.where landed (part e i) Ops.invalid ])
-            (ld acc (int i)))
-    in
-    let marks =
-      match hit with
-      | None -> []
-      | Some h -> [ Ops.store (Ops.index h [ gated live e ]) (ld any (int 0)) ]
-    in
-    Ops.sink ~kernel [ Ops.end_ (Ops.group (stores @ marks)) threads ]
-  end
-  else begin
-    let state = Ops.after y [ c ] in
-    let olds = List.init w (fun i -> ld state (gated live (part e i))) in
-    let gate o i = Ops.index y [ Ops.where seen (part o i) Ops.invalid ] in
-    let stores = List.mapi (fun i v -> Ops.store (gate e i) v) (f olds ps) in
-    let marks =
-      match hit with
-      | None -> []
-      | Some h ->
-          [ Ops.store (Ops.index h [ Ops.where seen e Ops.invalid ]) one8 ]
-    in
-    let ends = Ops.end_ (Ops.end_ (Ops.group (stores @ marks)) [ c ]) threads in
-    Ops.sink ~kernel [ ends ]
-  end
-
-(* [push ren ~rows ~w ~p ~n ~q ~k f args] is the kernel over [args] =
-   [y; i; u] with a thread per update: each combines by [f] its update, [w]
-   parts an element, into the element of [y] it lands on. Where [rows], [i]
-   holds one position per row of [q] updates. No two updates that land may
-   share an element: a thread neither walks nor orders its store. *)
+(* [push ren ~rows ~w ~p ~n ~q ~k f args] is the kernel over [args] = [y; i; u]
+   with a thread per update: each combines by [f] its update, [w] parts an
+   element, into the element of [y] it lands on. Where [rows], [i] holds one
+   position per row of [q] updates. No two updates that land may share an
+   element: a thread neither walks nor orders its store. *)
 let push ren ~rows ~w ~p ~n ~q ~k ~ux f args =
   let idx, threads, live = lanes ren ~id:0 [ p; k; q ] in
   let a, j, b = (List.nth idx 0, List.nth idx 1, List.nth idx 2) in
@@ -654,6 +569,11 @@ let lying ~changes v =
     in
     Some (Shape.reshape b [ Ops.Int (Shape.max_numel b) ], at)
 
+(* [neutral c d] is the node of each part of [c]'s neutral value at [d]. *)
+let neutral c (D.Any dt as d) =
+  let part = List.hd (Arith.fill dt (Nx_kernel.neutral c dt)) in
+  Ops.const ~dtype:(Arith.dtype d) part
+
 let looped ~dst ~changes ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
     (c : Nx_kernel.combine) ~axis ~idx ~updates into =
   let s = extents (List.hd (Arith.parts d into)) and t = extents idx in
@@ -700,8 +620,6 @@ let looped ~dst ~changes ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
       let first i = if i > last then Some (Ops.Int 0, Ops.Int 1) else None in
       Shape.reshape (Shape.shrink idx (List.init r first)) [ Ops.Int (p * k) ]
   in
-  (* The store that fills [y] computes [into]: a constant [into] is a fill. *)
-  let y = (if narrow then fresh else dst) (flat into) in
   (* On a GPU, distinct targets, promised or elected, take a thread per
      update. *)
   let distinct =
@@ -711,61 +629,102 @@ let looped ~dst ~changes ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
       Some (arg (elected ~p ~k (arg i)))
     else None
   in
+  (* The store that fills it computes [into]: a constant [into] is a fill. *)
+  let held () = (if narrow then fresh else dst) (flat into) in
+  let shaped y = Shape.reshape y (Arith.dims ca (Array.of_list s)) in
+  let runs, chunks =
+    if Option.is_some distinct then (1, 1) else plan ~host ren ~p ~n ~q ~k
+  in
+  (* A GPU's thread that carries its element in registers starts its partial and
+     writes its mark itself: they need no fill. *)
+  let owned = (not host) && ceil_div n runs = 1 in
+  let filled v m =
+    if owned then Shape.alloc ~device [ Ops.Int m ] (Ops.dtype v)
+    else fresh (broadcast v [ m ])
+  in
   match distinct with
   | Some i ->
       let u, ux = lying (flat updates) in
       let kernel = push ren ~rows ~w ~p ~n ~q ~k ~ux combined in
-      let y = List.hd (Shape.custom_kernel [ y; i; u ] kernel) in
-      Shape.reshape y (Arith.dims ca (Array.of_list s))
-  | None ->
-      let runs, chunks = plan ~host ren ~p ~n ~q ~k in
-      (* A GPU's thread that carries its element in registers writes its
-         mark whether or not an update landed, as does a GPU's merge: their
-         marks need no fill. *)
-      let owns = (not host) && ceil_div n runs = 1 in
-      let marks_of m =
-        if owns then Shape.alloc ~device [ Ops.Int m ] Uint8
-        else fresh (zeros Uint8 [ m ])
-      in
-      let hit =
-        if not narrow then []
-        else if (not host) && chunks > 1 then
-          [ Shape.alloc ~device [ Ops.Int (numel s) ] Uint8 ]
-        else [ marks_of (numel s) ]
-      in
-      let flat_updates = flat updates in
-      let dt = Ops.dtype flat_updates in
-      let u, ux = lying flat_updates in
-      let walk =
-        walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux combined
-      in
-      let i = arg i in
+      shaped (List.hd (Shape.custom_kernel [ held (); i; u ] kernel))
+  | None when chunks = 1 ->
+      let u, ux = lying (flat updates) in
+      let hit = if narrow then [ filled zero8 (numel s) ] else [] in
       let outs =
-        if chunks = 1 then Shape.custom_kernel ([ y; i; u ] @ hit) walk
-        else
-          let m = p * n * q in
-          let parts =
-            Shape.alloc ~device
-              [ Ops.Int (w * m * chunks) ]
-              (Ops.dtype flat_updates)
-          in
-          let marks = marks_of (m * chunks) in
-          let parts, marks =
-            match Shape.custom_kernel [ parts; i; u; marks ] walk with
-            | [ parts; _; _; marks ] -> (parts, marks)
-            | _ -> assert false
-          in
-          Shape.custom_kernel
-            ([ y; parts; marks ] @ hit)
-            (merge ren ~host ~dt ~w ~p ~m:(n * q) ~chunks combined)
+        Shape.custom_kernel
+          ([ held (); arg i; u ] @ hit)
+          (walk ren ~host ~rows ~w ~p ~n ~q ~k ~runs ~chunks ~ux combined)
       in
-      let y =
-        Shape.reshape (List.hd outs) (Arith.dims ca (Array.of_list s))
-      in
+      let y = shaped (List.hd outs) in
       if not narrow then y
       else
         let hit = Shape.reshape (List.nth outs 3) (dims s) in
         Ops.where (Ops.ne hit (int hit 0)) (Arith.cast ~src:ca d y) into
+  | None ->
+      (* A Set's partial is the greatest number of an update that lands. *)
+      let pd =
+        if c <> Set then ca
+        else if k < 1 lsl 31 then D.Any D.Int32
+        else D.Any D.Int64
+      in
+      let start = neutral (if c = Set then Max else c) pd in
+      let by : Nx_kernel.monoid =
+        match c with Add -> Sum | Min -> Min | Max | Set -> Max
+      in
+      let us, ux, w =
+        if c = Set then ([], Fun.id, 1)
+        else
+          let u, ux = lying (flat updates) in
+          ([ u ], ux, w)
+      in
+      let size = p * chunks * n * q * w in
+      let parts =
+        List.hd
+          (Shape.custom_kernel
+             ([ filled start size; arg i ] @ us)
+             (walk ren ~host ~rows ~w ~p ~n ~q ~k ~runs ~chunks ~ux ~start
+                combined))
+      in
+      let total =
+        let cube = Shape.reshape parts (Arith.dims pd [| p; chunks; n * q |]) in
+        List.hd (Lower_reduce.reduce (Monoid by) [ 1 ] ~src:pd pd cube)
+      in
+      let olds = Arith.parts d into in
+      (* A sum's parts add apart, so each moves by itself: one that no chunk
+         moved may be [-0], which the reduction makes [+0]. *)
+      let moved =
+        let same = Bits.bits (broadcast start [ size ]) in
+        let moved = Ops.ne (Bits.bits parts) same in
+        let cube = Shape.reshape moved (dims [ p; chunks; n * q; w ]) in
+        let along axes = Shape.rop cube Op.Max axes in
+        if c = Add then
+          Arith.parts pd
+            (Shape.reshape (along [ 1 ]) (Arith.dims pd (Array.of_list s)))
+        else
+          let any = Shape.reshape (along [ 1; 3 ]) (dims s) in
+          List.map (Fun.const any) olds
+      in
+      let news =
+        if c = Set then
+          let last = Shape.reshape (Ops.cast total Int64) (dims [ p; n; q ]) in
+          let read u =
+            let u = Shape.reshape u (dims [ p; k; q ]) in
+            Shape.reshape (Bits.take u 1 last) (dims s)
+          in
+          List.map read (Arith.parts d updates)
+        else
+          let old = if narrow then Arith.cast ~src:d ca into else into in
+          let v =
+            combined (Arith.parts ca old) (Arith.parts ca (shaped total))
+          in
+          let v = Arith.of_parts ca v in
+          Arith.parts d (if narrow then Arith.cast ~src:ca d v else v)
+      in
+      let elsewhere = List.combine news olds in
+      let result =
+        List.map2 (fun m (v, old) -> Ops.where m v old) moved elsewhere
+      in
+      Arith.of_parts d result
 
 let scatter ?dst ?(changes = Fun.const false) ~host ~unique ren device d c ~axis
     ~idx ~updates into =

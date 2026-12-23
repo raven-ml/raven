@@ -818,7 +818,7 @@ let lend ~kept ~reaches ~classes ~results ~arguments =
    the result it is: its argument's, where it takes one, whose store is then the
    scatter's kernel, and which writes only the updates where the target is the
    argument itself; otherwise fresh storage, which the result keeps, once
-   ({!Lower_index.scatter}). *)
+   ({!Lower_index.scatter}). One in chunks is a value, stored as any other. *)
 
 type assigned = {
   stored : Ops.t option array;  (** Each lent result's storage, stored. *)
@@ -1961,9 +1961,9 @@ let identity st form =
    whose next values read each other in a cycle, such as two carries that swap,
    unless its next value lies in storage already, as a nested loop's result
    does, which the carry's store then reads alone. A carry that scatters update
-   is written by their updates alone: what they read of the carries, they read
-   before they write. A switch's loops carry the results in the first branch's
-   storage, each in place.
+   is written by their updates alone, unless they come in chunks: what they read
+   of the carries, they read before they write. A switch's loops carry the
+   results in the first branch's storage, each in place.
 
    A stopped scan lowers as a loop of at most [length] trips: its flag at the
    initial carry, computed before the scan, gives the first trip's go, and each

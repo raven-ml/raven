@@ -773,10 +773,28 @@ let kind_examples dts combines =
   @ List.mapi (example ~n:33 ~k:40) dts
   @ List.mapi (example ~n:2 ~k:1900) dts
 
+(* Two complex64 targets under 1900 updates, taken in chunks, [nan + 0i] on the
+   first and [1 + nan i] on the second: each is then a NaN, of any parts. *)
+let nan_example combine =
+  let updates = Array.make 3800 0L in
+  updates.(0) <- 0x7ff8000000000000L;
+  updates.(2) <- 0x3ff0000000000000L;
+  updates.(3) <- 0x7ff8000000000000L;
+  {
+    (zero_example combine) with
+    s_dt = D.Any D.Complex64;
+    s_shape = [| 2 |];
+    s_idx = [| 1900 |];
+    s_pos = Array.init 1900 (fun j -> Int64.of_int (j mod 2));
+    s_into = Array.make 4 0L;
+    s_updates = updates;
+  }
+
 let scatters_moved =
   let examples =
     scatter_examples D.all [ Set; Max; Min ]
     @ kind_examples D.all [ Set; Max; Min ]
+    @ List.map nan_example [ Max; Min ]
   in
   prop ~count:60 ~examples "a scatter by Set, Max or Min gives eager's bits"
     (Gen.with_pp pp_scatter (redrawn examples scatter_data))
@@ -1804,8 +1822,9 @@ let isqrt k =
   root 0
 
 (* A GPU's chunks hold their partials in at most [stream_threads] elements or
-   the updates', whichever is more, a chunk takes about [√k] updates or more,
-   and the runs are at most the positions and the updates. *)
+   the updates', whichever is more, a chunk takes about [√k] updates or more
+   unless [stream_threads] hold as many partials, one update for each position
+   or more, and the runs are at most the positions and the updates. *)
 let scatter_plans =
   prop "a GPU's scatter chunks within the updates' storage" ~count:200
     ~examples:band_examples
@@ -1820,10 +1839,13 @@ let scatter_plans =
       cover "chunks into more elements than the threads" (chunks > 1 && m > s);
       cover "chunks into fewer elements" (chunks > 1 && m <= s);
       cover "one chunk" (chunks = 1);
+      cover "more chunks than the updates' root" (chunks > isqrt c.l_k);
       at_least int ~than:1 runs;
       at_most int ~than:(Int.min c.l_n c.l_k) runs;
       at_least int ~than:1 chunks;
-      at_most int ~than:(isqrt c.l_k) chunks;
+      at_most int
+        ~than:(Int.max (isqrt c.l_k) (Int.min (s / m) (c.l_k / c.l_n)))
+        chunks;
       if chunks > 1 then
         at_most int ~than:(Int.max s (c.l_p * c.l_k * c.l_q)) (chunks * m))
 
