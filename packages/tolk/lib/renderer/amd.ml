@@ -1141,7 +1141,7 @@ module Make () : S = struct
   let mask_runs = runs (vcc - most_branches) vcc
   let scalar_runs = runs 2 (vcc - most_branches)
   let vector_runs = runs (vector 0) (vector 256)
-  let units_of dt n = max 1 (n * bits dt / 32)
+  let units_of dt n = ((n * bits dt) + 31) / 32
   let is_scalar r = (Ops.param_arg_of r).slot < vector 0
   let by_name = Lines.by_name rows
   let row_of = Lines.row_of by_name
@@ -1779,22 +1779,13 @@ module Make () : S = struct
     let byte x = Ops.cast x Dtype.Uint8 in
     let xs = if Dtype.is_bool dt then List.map byte xs else xs in
     let xs = List.map (to_vectors in_scalar) xs and w = bits dt in
-    let bytes_of low high bytes =
+    let pair w low high =
+      let bytes = if w = 8 then 0x0c0c0400 else 0x05040100 in
       on in_scalar Dtype.Uint32 v_perm_b32 [ high; low; imm bytes ]
     in
-    let halves low high = bytes_of low high 0x05040100
-    and quarters low high = bytes_of low high 0x0c0c0400 in
-    let rec words = function
-      | [] -> []
-      | a :: b :: rest when w = 16 -> halves a b :: words rest
-      | [ a; b ] when w = 8 -> [ quarters a b ]
-      | a :: b :: c :: d :: rest when w = 8 ->
-          halves (quarters a b) (quarters c d) :: words rest
-      | _ -> invalid_arg "lanes that fill no register"
-    in
-    match if w < 32 then words xs else xs with
+    match Gpu.words ~pair w xs with
     | [ word ] when w < 32 -> word
-    | units -> join dt vector_runs (units_of dt (List.length xs)) units
+    | words -> join dt vector_runs (units_of dt (List.length xs)) words
 
   (* Conversions *)
 

@@ -1416,7 +1416,7 @@ module Make () : S = struct
             units
 
   let general_file = runs 1
-  let units_of dt n = max 1 (n * bits dt / 32)
+  let units_of dt n = ((n * bits dt) + 31) / 32
 
   let registers_of dt n =
     if Dtype.is_bool dt then predicate_file else runs (units_of dt n)
@@ -1713,26 +1713,13 @@ module Make () : S = struct
 
   (* The scalars [xs] in a run, those of fewer than 32 bits side by side. *)
   let packed dt xs =
-    let w = bits dt in
-    let rec words = function
-      | [] -> []
-      | xs ->
-          let word = List.take (32 / w) xs in
-          let word =
-            match word with
-            | [ a; b ] -> bytes_of a (if w = 8 then 0x40 else 0x5410) b
-            | [ a; b; c; d ] ->
-                bytes_of (bytes_of a 0x40 b) 0x5410 (bytes_of c 0x40 d)
-            | _ -> invalid_arg "lanes that fill no register"
-          in
-          word :: words (List.drop (32 / w) xs)
+    let pair w low high = bytes_of low (if w = 8 then 0x40 else 0x5410) high in
+    let parts x = [ Isa.part x 0; Isa.part x 1 ] in
+    let words =
+      if bits dt = 64 then List.concat_map parts xs
+      else Gpu.words ~pair (bits dt) xs
     in
-    let units = units_of dt (List.length xs) in
-    if w < 32 then join dt units (words xs)
-    else if w = 32 then join dt units xs
-    else
-      let parts x = [ Isa.part x 0; Isa.part x 1 ] in
-      join dt units (List.concat_map parts xs)
+    join dt (units_of dt (List.length xs)) words
 
   (* The value a gated load has where its gate fails, in a run of its own that
      the load writes over. *)

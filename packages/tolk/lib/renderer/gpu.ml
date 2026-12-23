@@ -91,6 +91,18 @@ let frame (ctx : Isa.linear_ctx) =
         Dtype.Uint8;
     ]
 
+(* Lanes *)
+
+let words ~pair w xs =
+  let rec pairs w = function
+    | a :: b :: rest -> pair w a b :: pairs w rest
+    | xs -> xs
+  in
+  let rec filled w xs = if w >= 32 then xs else filled (2 * w) (pairs w xs) in
+  if w < 32 && List.length xs mod 2 = 1 then
+    invalid_arg "an odd number of lanes fills no register";
+  filled w xs
+
 (* Integers of 64 bits *)
 
 let narrower x =

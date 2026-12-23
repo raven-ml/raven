@@ -83,6 +83,15 @@ val bytes : Dtype.addr_space -> Ops.t list -> int
 (** [bytes space lines] is the bytes that the buffers in [space] among [lines]
     take, each rounded up to a multiple of 16. *)
 
+(** {1:lanes Lanes} *)
+
+val words : pair:(int -> 'a -> 'a -> 'a) -> int -> 'a list -> 'a list
+(** [words ~pair w xs] is the lanes [xs], of [w] bits, side by side in registers
+    of 32, the first lowest, and [xs] from 32 bits on. [pair w low high] is a
+    register of [low]'s lowest [w] bits and, above them, [high]'s.
+
+    Raises [Invalid_argument] on an odd number of lanes below 32 bits. *)
+
 (** {1:wide Integers of 64 bits}
 
     What a machine whose registers have 32 bits asks of them. *)
