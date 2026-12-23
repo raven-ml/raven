@@ -7,7 +7,8 @@
 (* Division and square roots made from seeds, against the host's own, and those
    of integers against [Bigint]'s. On the host the seeds are C expressions as
    wrong as [Renderer.seeds] allows; on a GPU they are the processor's, in C for
-   CUDA, and in the instructions that tolk writes for NVIDIA and AMD. *)
+   CUDA, and in the instructions that tolk writes for NVIDIA and AMD. A power of
+   two is not exact, but is of NVIDIA's estimates, so its error is held here. *)
 
 open Windtrap
 open Tolk
@@ -28,7 +29,7 @@ let computed { float; double } x =
 let with_seeds { reciprocal = r; reciprocal_sqrt = s } =
   Renderer.with_seeds
     ~name:(String.concat " " [ r.float; r.double; s.float; s.double ])
-    { reciprocal = computed r; reciprocal_sqrt = computed s }
+    { reciprocal = computed r; reciprocal_sqrt = computed s; exp2 = None }
 
 (* The sign of an error. *)
 type error = Low | High
@@ -631,7 +632,7 @@ let integers target dt =
 let alone =
   let lower =
     let named x = Ops.ins ~dtype:(Ops.dtype x) x "seed" [] in
-    Exact.lower { reciprocal = named; reciprocal_sqrt = named }
+    Exact.lower { reciprocal = named; reciprocal_sqrt = named; exp2 = None }
   in
   let by_zero dt =
     let zero = Ops.cconst dt (`Int Bigint.zero) in
@@ -741,6 +742,73 @@ let nvidia_double =
   group "NVIDIA's seeds of float64"
     [ within "1 / x" reciprocal; within "1 / sqrt x" reciprocal_sqrt ]
 
+(* The power in NVIDIA's instructions, against the float64's rounded once, at
+   every float32 of a magnitude from 2^-25 to below 2^8: the power of a lesser
+   one is 1, and of a greater one 0 or infinite. Element [i] is the greatest
+   distance over its share of the magnitudes, of either sign. *)
+let nvidia_exp2 =
+  let share = 0x1000 in
+  let count = 33 * 0x800000 / share in
+  let kernel =
+    let range n axis = Ops.range ~axis_type:Weak (Int n) [ axis ] in
+    let i = range count 0 and j = range share 1 and sign = range 2 2 in
+    let bits = Ops.O.((i * int share) + j + int 0x33000000) in
+    let magnitude = Ops.bitcast (Ops.cast bits Uint32) Dtype.Float32 in
+    let x = Ops.where Ops.O.(sign < int 1) magnitude Ops.O.(-magnitude) in
+    let y = Ops.exp2 x in
+    let right = Ops.cast (Ops.exp2 (Ops.cast x Float64)) Dtype.Float32 in
+    let rank y = Ops.cast (Ops.bitcast y Dtype.Uint32) Dtype.Int64 in
+    let apart = Ops.O.(rank y - rank right) in
+    let far = Ops.alu apart Op.Max [ Ops.alu apart Op.Neg [] ] in
+    let worst = Ops.reduce far Op.Max [ j; sign ] in
+    let out =
+      Ops.index (Shape.param ~shape:[ Int count ] 0 Dtype.Int64) [ i ]
+    in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+      [ Ops.end_ (Ops.store out worst) [ i ] ]
+  in
+  let exact =
+    let ends =
+      Float.
+        [
+          -0.;
+          0x1p-149;
+          -0x1p-149;
+          256.;
+          -256.;
+          0x1p127;
+          -0x1p127;
+          infinity;
+          neg_infinity;
+          nan;
+        ]
+    in
+    Array.of_list (List.init 279 (fun i -> Float.of_int (i - 150)) @ ends)
+  in
+  let target = List.find (fun t -> t.name = "NVIDIA's instructions") targets in
+  let power =
+    computes target Float32 1 (function
+      | [ x ] -> Ops.exp2 x
+      | _ -> assert false)
+  in
+  group "NVIDIA's power of two"
+    [
+      test "is exact at whole numbers, tiny ones and past both ends" (fun () ->
+          let expected =
+            Array.map (fun x -> rounded single (Float.exp2 x)) exact
+          in
+          equal wrongs [||]
+            (differences (fun i -> [ exact.(i) ]) expected (power [ exact ])));
+      test "is within 2 units" (fun () ->
+          let program = Codegen.to_program kernel (target.renderer ()) in
+          let distances = List.assoc 0 (target.run program []) in
+          let worst =
+            Array.fold_left Dtype.Value.max (`Int Bigint.zero) distances
+          in
+          at_most int ~than:2 (Bigint.to_int (Dtype.Value.to_z worst)));
+    ]
+
 let on target =
   let each tests = List.map (tests target) [ single; double ] in
   group target.name
@@ -760,4 +828,5 @@ let of_ordinary =
 let () =
   exit
     (run "Tolk.Exact"
-       (nvidia_double :: alone :: of_ordinary :: List.map on targets))
+       (nvidia_double :: nvidia_exp2 :: alone :: of_ordinary
+      :: List.map on targets))

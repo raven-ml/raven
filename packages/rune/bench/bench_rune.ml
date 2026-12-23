@@ -2139,9 +2139,20 @@ let on_gpu g name c =
           c.at D.on)
     (fun call -> call ())
 
-(* 2^20 incomplete betas in the instructions that tolk writes for NVIDIA's GPUs:
-   one straight kernel of 401 divisions and roots, each with a branch for rare
-   operands. *)
+(* [c]'s call in the instructions that tolk writes for NVIDIA's GPUs. *)
+let in_instructions c =
+  {
+    at =
+      (fun at ->
+        let call = c.at at in
+        fun () ->
+          Tolk.Setting.context
+            [ B (Tolk.Setting.gpu_renderers, [ "NVIDIA" ]) ]
+            call);
+  }
+
+(* 2^20 incomplete betas: one straight kernel of 401 divisions and roots, each
+   with a branch for rare operands. *)
 let betainc_call =
   {
     at =
@@ -2153,10 +2164,7 @@ let betainc_call =
         let a = draw 90 0.5 20. and b = draw 91 0.5 20. in
         let x = draw 92 0.01 0.99 in
         let f = Rune.jit' (fun x -> Nx.betainc a b x) in
-        fun () ->
-          Tolk.Setting.context
-            [ B (Tolk.Setting.gpu_renderers, [ "NVIDIA" ]) ]
-            (fun () -> ignore (synced (f x))));
+        fun () -> ignore (synced (f x)));
   }
 
 (* Attention compiled: o of [hq] query heads over [hk] key heads of [tk]
@@ -3856,7 +3864,14 @@ let gpu_groups g =
            Changes to lowering or launch order can regroup them. *)
         [
           timed "Cuda"
-            [ on_gpu g "betainc-float32-1M-own-instructions" betainc_call ];
+            [
+              on_gpu g "betainc-float32-1M-own-instructions"
+                (in_instructions betainc_call);
+              (* Its softmax takes the processor's own power of two. *)
+              on_gpu g "rope-in-attention-512x128-own-instructions"
+                (in_instructions
+                   (List.assoc "rope-in-attention-512x128" assembly_calls));
+            ];
           Thumper.group "CudaWords"
             [ on_gpu g "remat-chains-2x4-grad-hit" remat_chains ];
         ]

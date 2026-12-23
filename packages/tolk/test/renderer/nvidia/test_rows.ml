@@ -310,7 +310,7 @@ let conversion_rules =
       ("f2fp.bf16", rule f32 ~result:bf16 (pack Bfloat16));
     ]
 
-(* Estimates take a subnormal for a zero. *)
+(* Estimates take a subnormal for a zero, and a power of two gives one so. *)
 let flushed ~least x = if Float.abs x < least then Float.copy_sign 0. x else x
 let flushed32 = flushed ~least:0x1p-126
 
@@ -329,6 +329,7 @@ let estimate_rules =
       (unary (fun x -> high (to_bits Float64 (f (of_high x)))))
   in
   [
+    ("mufu.ex2", single (fun x -> flushed32 (Float.exp2 x)));
     ("mufu.rcp", single inverse);
     ("mufu.rsq", single inverse_root);
     ("mufu.rcp64h", double inverse);

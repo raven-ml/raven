@@ -3068,8 +3068,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   other split), `sin_poly`, `sin_poly_small` and `sin_poly_large`, `xsin`, and `xlog2`.
 - **tolk:** `Transcendental.transcendental_dtypes`, `Transcendental.radians`,
   `Transcendental.cody_waite`, `Transcendental.sin_kernel`,
-  `Transcendental.cos_kernel`, `Transcendental.xsin` and
-  `Transcendental.xlog2`.
+  `Transcendental.cos_kernel`, `Transcendental.xsin`,
+  `Transcendental.xlog2` and `Transcendental.exp2_from`, which `Codegen` takes
+  for a renderer whose `Renderer.seeds` have an `exp2`.
 - **Differs:** `xexp2`, `xlog2` and `xsin` are defined in float32 and float64;
   float16 computes at float32 and rounds once, as bfloat16 and the 8-bit
   floats did. `xexp2` is unchanged. Each is within 1 ulp of the correctly
@@ -3089,6 +3090,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     the leading part of `1/ln 2` is exact, the exponent added last with its
     rounding carried, where tinygrad's is a polynomial in `(m - 1)/(m + 1)`
     whose rounding scales into the result.
+  - In `Nvidia`'s instructions a float32's `exp2` is the processor's estimate,
+    `mufu.ex2`, and `2^-24` times that of `x + 24` where the power is no normal
+    number. It is within 2 ulps, where `xexp2` is within 1.
 - **Reason:** rune computes its kinds with nx's sequences (rune's
   `Lower_real.unary`), reading no tolk `sin`; it reads tolk's `exp2`, which
   is tinygrad's, and its `log2`. `xsin`: (e), since tinygrad's float32
@@ -3099,12 +3103,19 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   unconfirmed: rune's attention takes each row's `lse` from it (rune's
   `Lower_attention.lse_of`) within the bound rune states, where tinygrad's
   `xlog2` is 5 units off; no test shows the bound failing at 5 units.
+  `exp2_from`: (d), `Cuda/rope-in-attention-512x128-own-instructions`. A
+  renderer with an `exp2` of its own keeps it in tinygrad too, and NVRTC
+  compiles `exp2f` to the same estimate, so a GPU gives the same 2 ulps by
+  either renderer.
 - **Pinned by:** the Transcendental suite
   (`test/codegen/decomp/transcendental`): `accuracy › exp2, log2 and sin are
   within an ulp of the values their golden states › accuracy.golden`
   (mpmath's correctly rounded values,
   `test/gen/codegen/decomp/transcendental.py`), and `xsin ~fast` below 30,
-  within an ulp of them; `special values › sin is NaN at the infinities and
+  within an ulp of them; `exp2_from`, on the host from estimates as wrong as
+  `Renderer.seeds` allows, and in the Exact suite on a GPU at every float32
+  whose power is not 0, 1 or infinite;
+  `special values › sin is NaN at the infinities and
   NaN, and a zero or a subnormal itself › <type> -0x0p+0` and the subnormal
   rows; `errors › <function> refuses a node of another type › f16`; the graph
   goldens and `values.tolk`; and rune's `rune attention › jit within the

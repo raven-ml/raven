@@ -998,12 +998,14 @@ module Make () : S = struct
           [ field 74 2 number; no_result 84 ]
           [ pd; ra; b; p 87; compare_at 76 4 ])
 
-  (* Estimates of a reciprocal and of a square root's, which take a subnormal
-     for zero. Those of a float64 read and write its high half, and are in
-     bounds over a low half of zeros. *)
+  (* Estimates of a power of two, a zero where that is subnormal, of a
+     reciprocal and of a square root's, which take a subnormal for zero. Those
+     of a float64 read and write its high half, and are in bounds over a low
+     half of zeros. *)
   let estimate mnemonic kind =
     row mnemonic Late 0x308 [ field 74 6 kind ] [ rd (); rb ]
 
+  let ex2 = estimate "mufu.ex2" 2
   let rcp = estimate "mufu.rcp" 4
   let rsq = estimate "mufu.rsq" 5
   let rcp64h = estimate "mufu.rcp64h" 6
@@ -1319,7 +1321,7 @@ module Make () : S = struct
         all [ f2i ];
         all [ i2f ];
         all [ trunc ];
-        [ s2r; sgxt; prmt; plop3; rcp; rsq; rcp64h; rsq64h; hsetp2 ];
+        [ s2r; sgxt; prmt; plop3; ex2; rcp; rsq; rcp64h; rsq64h; hsetp2 ];
         [ f32_of_f16; f2fp_f16; f2fp_bf16 ];
         all [ ldg; stg; lds; sts; ldl; stl ];
         all [ ldc ];
@@ -2262,6 +2264,14 @@ module Make () : S = struct
     in
     ins (dtype u) s2r [ imm register ]
 
+  (* Seeds: those of any GPU, and a power of two's. *)
+
+  let exp2 = "exp2"
+
+  let seeds =
+    let named x = Ops.ins ~dtype:(dtype x) x exp2 [] in
+    { Gpu.seeds with exp2 = Some named }
+
   (* The estimate of a float64 is the high half of its result, whose low half is
      zeros. *)
   let seeded (seed, x) =
@@ -2338,6 +2348,8 @@ module Make () : S = struct
         let before = if places.copies then [ wait commit before ] else before in
         Some (wait bar_sync before)
     | Op.Call when Lines.calls_program u -> Some (enter u)
+    | Op.Call when Isa.code u = Some exp2 ->
+        Some (ins (dtype u) ex2 (List.map general (Ops.src_without_body u)))
     | Op.Call -> Option.map seeded (Gpu.seed u)
     | Op.Wmma -> product u
     (* An address reads its place. *)
@@ -2605,7 +2617,7 @@ module Make () : S = struct
     let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
     let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in
     Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:64 ~types
-      ~cores ~seeds:Gpu.seeds ~extra_matcher ~code_for_op:Gpu.code_for_op
+      ~cores ~seeds ~extra_matcher ~code_for_op:Gpu.code_for_op
       ~render:(fun lines -> print (settle (listing lines)))
       ~isa
       ~compiler:(Renderer.Compiler.none "NVIDIA")

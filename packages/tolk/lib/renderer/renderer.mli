@@ -227,12 +227,17 @@ val accumulators : registers -> int
 (** [accumulators file] is the most registers of [file] that a loop's running
     values take: its [chains], and half of [file] where they are not known. *)
 
-type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
+type seeds = {
+  reciprocal : Ops.t -> Ops.t;
+  reciprocal_sqrt : Ops.t -> Ops.t;
+  exp2 : (Ops.t -> Ops.t) option;
+}
 (** The type for the estimates from which a processor's quotients, of floats and
-    of integers, and square roots are computed. Each is a function from a scalar
-    [x] of {!Dtype.Float32} or {!Dtype.Float64} to the node that computes it in
-    [x]'s type: [reciprocal x] is [1 / x] and [reciprocal_sqrt x] is
-    [1 / sqrt x].
+    of integers, square roots and, where it has one, powers of two are computed.
+    Each is a function from a scalar [x] of {!Dtype.Float32} or
+    {!Dtype.Float64}, and of {!Dtype.Float32} alone for [exp2], to the node that
+    computes it in [x]'s type: [reciprocal x] is [1 / x], [reciprocal_sqrt x] is
+    [1 / sqrt x] and [exp2 x] is [2]{^ [x]}.
 
     Where the magnitude of [x] is from [2]{^ [-56]} to below [2]{^ [56]}, or
     from [2]{^ [-480]} to below [2]{^ [480]} in {!Dtype.Float64}, each is within
@@ -240,7 +245,13 @@ type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
     NaN if [x] is negative. Besides, [reciprocal 0.] is [infinity],
     [reciprocal infinity] is [0.], and [reciprocal] of a quiet NaN and
     [reciprocal_sqrt neg_infinity] are NaNs. At any other [x] either may be any
-    value. *)
+    value.
+
+    Where [x] is at least [-126.], [exp2 x] is within 2 units in the last place
+    of the correctly rounded power, and is that power where [x] is a whole
+    number, a zero included, or the power is [infinity]. Below, where the power
+    is no normal number, it is from [0.] to [2]{^ [-126]}. It is a NaN at a NaN.
+*)
 
 (** The type for how a target's tensor cores take the operands that lie in
     global memory ({!Stage}). *)

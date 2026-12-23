@@ -840,6 +840,20 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
 
 let unblocked = Chains.unblocked
 
+(* A float32's power of two from the processor's estimate, if it has one. *)
+let pm_exp2 =
+  let of_estimate (ren : Renderer.t) m =
+    let exp2 = Option.bind ren.seeds (fun seeds -> seeds.exp2) in
+    Option.map (fun exp2 -> Transcendental.exp2_from exp2 (m "d")) exp2
+  in
+  let d = Upat.var "d" in
+  pm (fun () ->
+      [
+        Pattern_matcher.rule_ctx
+          (Upat.op ~dtype:[ Dtype.Float32 ] ~src:[ d ] Op.Exp2)
+          of_estimate;
+      ])
+
 (* [sink]'s operations and types decomposed into those [ren] has, its last
    rewrites the renderer's own. *)
 let decomposed (ren : Renderer.t) sink =
@@ -863,6 +877,7 @@ let decomposed (ren : Renderer.t) sink =
       [
         lift early;
         Decomp_op.late_patterns ~fast_idiv:selects supported_ops;
+        pm_exp2;
         lift (Transcendental.patterns supported_ops);
       ]
   in

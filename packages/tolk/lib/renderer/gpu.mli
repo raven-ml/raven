@@ -68,7 +68,8 @@ val code_for_op : (Op.t * (string list -> Dtype.t -> string)) list
 type seed = Reciprocal | Reciprocal_sqrt
 
 val seeds : Renderer.seeds
-(** [seeds] names each estimate, until selection gives it an instruction. *)
+(** [seeds] names each estimate, until selection gives it an instruction. It has
+    none of a power of two. *)
 
 val seed : Ops.t -> (seed * Ops.t) option
 (** [seed u] is [Some (s, x)] iff [u] is what {!seeds} makes of [x] for [s]. *)

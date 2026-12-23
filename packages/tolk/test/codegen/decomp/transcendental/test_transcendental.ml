@@ -246,6 +246,60 @@ let xexp2 =
       graphs "xexp2" T.xexp2;
     ]
 
+(* Estimates as wrong as [Renderer.seeds] allows: two units from the right
+   power, the float64's rounded once, and either bound where it is no normal
+   number. At a whole number they are right. *)
+let exp2_from =
+  let dt = Dtype.Float32 in
+  let wrong error d =
+    let y = Ops.cast (T.xexp2 (Ops.cast d Dtype.Float64)) dt in
+    let infinite = 0x7f800000 in
+    let off = Ops.O.(Ops.bitcast y Int32 + int error) in
+    let is_finite = Ops.O.(off < int infinite) in
+    let whole = Ops.alu d Op.Trunc [] in
+    let is_right = Ops.O.(Ops.eq d whole lor (d <> d)) in
+    let small = if error < 0 then 0. else 0x1p-126 in
+    Ops.where
+      Ops.O.(d < float (-126.))
+      (Shape.const_like d (`Float small))
+      (Ops.where is_right y
+         (Ops.where is_finite (Ops.bitcast off dt)
+            (Shape.const_like d (`Float Float.infinity))))
+  in
+  let of_error error = (error, T.exp2_from (wrong error) (x dt)) in
+  let built = List.map of_error [ -2; 2 ] in
+  let near = Gen.map (round dt) (Gen.float_range (-152.) 130.) in
+  let whole = Gen.map Float.of_int (Gen.int_range (-152) 130) in
+  let any = drawn dt ~exponents:(0, greatest_exponent dt + 1) in
+  let bounds =
+    Gen.of_list
+      [
+        -126.; Float.pred (-126.); -149.; -150.; 0.; -0.; 128.; -174.; 0x1p-149;
+      ]
+  in
+  group "exp2_from"
+    [
+      prop
+        "is within 2 units of the power, and exact at whole numbers, from an \
+         estimate no better"
+        (Gen.pair
+           (Gen.of_list [ -2; 2 ])
+           (Gen.one_of [ near; whole; any; Gen.map (round dt) bounds ]))
+        (fun (error, v) ->
+          let power = round dt (Float.exp2 v) in
+          let is_subnormal = 0. < power && power < 0x1p-126 in
+          cover "a subnormal power" is_subnormal;
+          cover "a normal power" (0x1p-126 <= power && power < Float.infinity);
+          let actual =
+            Interpreter.eval ~params:[ (0, `Float v) ] (List.assoc error built)
+          in
+          let is_whole = Float.is_integer v in
+          cover "a whole number" is_whole;
+          at_most int
+            ~than:(if is_whole then 0 else 2)
+            (ulps dt power (as_float actual)));
+    ]
+
 let xlog2 =
   group "xlog2"
     [
@@ -748,6 +802,7 @@ let () =
          shr;
          xsin;
          xexp2;
+         exp2_from;
          xlog2;
          functions;
          xpow;

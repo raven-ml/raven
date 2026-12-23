@@ -1305,9 +1305,10 @@ let fields (r : Renderer.t) =
     ( "seeds",
       match r.seeds with
       | None -> "none"
-      | Some { reciprocal; reciprocal_sqrt } ->
-          Format.asprintf "%a, %a" Ops.pp (reciprocal probe) Ops.pp
-            (reciprocal_sqrt probe) );
+      | Some { reciprocal; reciprocal_sqrt; exp2 } ->
+          let seeds = reciprocal :: reciprocal_sqrt :: Option.to_list exp2 in
+          let text seed = Format.asprintf "%a" Ops.pp (seed probe) in
+          String.concat ", " (List.map text seeds) );
     ( "extra_matcher",
       Option.fold ~none:"no rewrite"
         ~some:(Format.asprintf "%a" Ops.pp)
@@ -1391,13 +1392,16 @@ let seeds : Renderer.seeds =
   {
     reciprocal = (fun x -> Ops.O.(x + x));
     reciprocal_sqrt = (fun x -> Ops.O.(x * x));
+    exp2 = Some (fun x -> Ops.O.(x - (x * x)));
   }
 
 let seeds_text =
-  Format.asprintf "%a, %a" Ops.pp
+  Format.asprintf "%a, %a, %a" Ops.pp
     Ops.O.(probe + probe)
     Ops.pp
     Ops.O.(probe * probe)
+    Ops.pp
+    Ops.O.(probe - (probe * probe))
 
 (* Every field given, each other than its default and than any other field of
    its type. *)

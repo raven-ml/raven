@@ -508,6 +508,14 @@ let xexp2 d =
   let u = where O.(d < int lower) (float_like d 0.) u in
   where O.(d <> d) (float_like d Dtype.nan) u
 
+(* A power below the normal numbers is estimated 2^24 times as great, where it
+   is normal, and rounds once as it is scaled back. The sum is exact down to
+   -150, below which the power is 0. *)
+let exp2_from estimate d =
+  let is_small = O.(d < float (-126.)) in
+  let y = estimate (where is_small O.(d + float 24.) d) in
+  where is_small O.(y * float 0x1p-24) y
+
 (* The logarithm of [d = m 2^e], [m] in [[1/sqrt 2, sqrt 2)], is [e + log2 (1 +
    f)] for [f = m - 1], which is exact. [log (1 + f)] is [f - h + s (h + R)]
    with [h = f^2/2], [s = f / (2 + f)] and [R] a minimax polynomial in [s^2]

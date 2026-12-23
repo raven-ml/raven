@@ -321,7 +321,11 @@ type registers = { count : int; bytes : int; chains : int option }
 
 let accumulators file = Option.value file.chains ~default:(file.count / 2)
 
-type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
+type seeds = {
+  reciprocal : Ops.t -> Ops.t;
+  reciprocal_sqrt : Ops.t -> Ops.t;
+  exp2 : (Ops.t -> Ops.t) option;
+}
 
 type staging = Direct | Waited | Async
 

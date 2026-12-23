@@ -83,6 +83,7 @@ let seeds =
   {
     Renderer.reciprocal = named reciprocal;
     reciprocal_sqrt = named reciprocal_sqrt;
+    exp2 = None;
   }
 
 let seed u =

@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, attention computes its weights with the
+  processor's own power of two, as with NVRTC, and faster. So do `exp2` and the
+  float powers of a kernel written with `Ops`. At `float32` it is within 2 ulps of
+  the exact power, where it was within 1, and exact at whole numbers.
 - In a kernel written with `Ops`, a float sum over rows and columns beside a sum
   over the same loop of rows adds row by row, as the kernel states. It added
   column by column, so its last digits may differ from an earlier version's.

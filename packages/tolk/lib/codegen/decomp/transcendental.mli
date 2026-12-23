@@ -16,10 +16,11 @@
     [exp2], [log2] and [sin] are defined in {!Dtype.Float32} and
     {!Dtype.Float64}. They return IEEE's special values at infinities, NaNs and
     zeros, and the sine of a zero is that zero, its sign kept. Elsewhere each
-    result is within one unit in the last place of the correctly rounded one: at
-    most one value of its type away from it, on the ordered line of the type's
-    values. The other floats compute them in {!Dtype.Float32} and round once
-    ({!val-patterns}), which keeps them within one unit too.
+    result, but for {!exp2_from}'s, is within one unit in the last place of the
+    correctly rounded one: at most one value of its type away from it, on the
+    ordered line of the type's values. The other floats compute them in
+    {!Dtype.Float32} and round once ({!val-patterns}), which keeps them within
+    one unit too.
 
     {b Errors.} A function given a node of another type than it is defined for
     raises [Invalid_argument]. *)
@@ -63,6 +64,11 @@ val xsin : ?fast:bool -> ?switch_over:float -> Ops.t -> Ops.t
 val xexp2 : Ops.t -> Ops.t
 (** [xexp2 d] is [2]{^ [d]}: [inf] where it overflows [d]'s type, [0] where it
     underflows past the subnormals, and NaN at NaN. *)
+
+val exp2_from : (Ops.t -> Ops.t) -> Ops.t -> Ops.t
+(** [exp2_from estimate d] is [xexp2 d] for a {!Dtype.Float32} [d], but within 2
+    units in the last place, computed from [estimate], a processor's
+    ({!Renderer.seeds}). It is exact where [d] is a whole number. *)
 
 val xlog2 : Ops.t -> Ops.t
 (** [xlog2 d] is the base-2 logarithm of [d], subnormals included: [inf] at
