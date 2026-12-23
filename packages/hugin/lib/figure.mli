@@ -78,6 +78,10 @@ type inside = [ corner | side | `Center ]
 (** Where a legend stands inside a data area: in a corner, in the middle of a
     side, or in the centre. *)
 
+val fractions : inside -> float * float
+(** [fractions c] is where the place [c] lies across and down a box, from [0.]
+    at its left or top edge to [1.] at its right or bottom edge. *)
+
 type place = [ side | `Inside of inside ]
 (** Where a guide stands: on a side of what it serves, or inside a legend's
     corner of it. Only legends stand inside. *)

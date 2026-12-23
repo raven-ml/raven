@@ -42,18 +42,10 @@ and 'g cell = { r0 : int; c0 : int; nr : int; nc : int; node : 'g node }
     lies there. *)
 
 val build :
-  Resolved.t ->
-  Rooms.asks ->
-  Resolved.fitted array ->
-  own:int list ->
-  cells:(Common.id * Arrange.content) list ->
-  Common.id ->
-  Arrange.shaped ->
-  Guide.spec node
-(** [build r asks scales ~own ~cells id s] is the node of the figure [s] of [r],
-    of root [id] and cells [cells], which reads the scales [own] of [scales], in
-    a grid of one cell, which gives a panel at the root the data area of
-    [Size.panels].
+  Resolved.t -> Rooms.asks -> Common.id -> Arrange.shaped -> Guide.spec node
+(** [build r asks id s] is the node of [s], the figure of root [id] of [r],
+    whose panels have the rooms of [asks]. It is in a grid of one cell, which
+    gives a panel at the root the data area of [Size.panels].
 
     A written legend is on the smallest node holding the cells it is written in,
     and a scale with none has one on the smallest node holding the panels its
@@ -62,10 +54,3 @@ val build :
     position channel of their mark, whose axis is shown in their panels, is left
     out: the axis names its categories. A written one is kept. An inset's title
     is set as a cell's. *)
-
-val is_page : Common.id -> bool
-(** [is_page id] is [true] iff the figure of root [id] is no inset. *)
-
-val fractions : Figure.inside -> float * float
-(** [fractions c] is where the place [c] lies across and down a box, from [0.]
-    at its left or top edge to [1.] at its right or bottom edge. *)

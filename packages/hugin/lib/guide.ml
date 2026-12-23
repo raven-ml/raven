@@ -726,6 +726,10 @@ let move p g =
   let bounds = Option.map (shift_box dx dy) g.bounds in
   { g with bounds; elements = List.map (shift dx dy) g.elements }
 
+let slide a g =
+  if a = 0. then g
+  else move (if horizontal g.spec.side then P2.v a 0. else P2.v 0. a) g
+
 let flip_box h b =
   Box2.of_pts
     (P2.v (Box2.minx b) (h -. Box2.maxy b))

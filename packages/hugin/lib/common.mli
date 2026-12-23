@@ -20,6 +20,10 @@ val pp_shape : Format.formatter -> int array -> unit
 type id = Nx.Ptree.Path.t
 type warning = id * string
 
+val is_root : id -> bool
+(** [is_root id] is [true] iff [id] is the root of the whole figure, which that
+    of an inset is not. *)
+
 val pp_id : Format.formatter -> id -> unit
 (** [pp_id] formats an id, the root as [root]. *)
 

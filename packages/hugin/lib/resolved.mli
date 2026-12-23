@@ -59,6 +59,10 @@ val colour_bar : fitted -> bool
 val listed : fitted -> bool
 (** [listed s] is [true] iff a role with a legend reads [s]. *)
 
+val read_by : Common.id -> fitted -> bool
+(** [read_by id s] is [true] iff a mark of the figure of root [id] reads [s],
+    the marks of the insets of its panels aside. *)
+
 val category_names : string Scale.t -> string list
 (** [category_names s] is the names of the categories of the domain of [s]. *)
 

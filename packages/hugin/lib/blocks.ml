@@ -55,20 +55,6 @@ let rec holds node pid =
   | Panel p -> Nx.Ptree.Path.equal p.id pid
   | Grid g -> List.exists (fun c -> holds c.node pid) g.cells
 
-let fractions (c : inside) =
-  let across =
-    match c with
-    | `Top_left | `Left | `Bottom_left -> 0.
-    | `Top | `Center | `Bottom -> 0.5
-    | `Top_right | `Right | `Bottom_right -> 1.
-  and down =
-    match c with
-    | `Top_left | `Top | `Top_right -> 0.
-    | `Left | `Center | `Right -> 0.5
-    | `Bottom_left | `Bottom | `Bottom_right -> 1.
-  in
-  (across, down)
-
 (* [corner_cell c g] is the cell of [g] at its place [c]: of the cells nearest
    that fraction of its rows, the one nearest that fraction of its columns, the
    earlier in reading order of two as near. A cell is at distance [0.] from
@@ -576,11 +562,10 @@ let rec titled scales node =
       in
       Grid (List.fold_left title g (runs titled g))
 
-let is_page id = Nx.Ptree.Path.equal id Nx.Ptree.Path.root
-
-let build (r : Resolved.t) asks scales ~own ~cells id s =
+let build (r : Resolved.t) asks id s =
+  let scales = Array.of_list r.scales in
   let root =
-    let node = of_shaped ~whole:(is_page id) r asks scales id s in
+    let node = of_shaped ~whole:(is_root id) r asks scales id s in
     let one = [| 1. |] in
     Grid
       {
@@ -633,7 +618,7 @@ let build (r : Resolved.t) asks scales ~own ~cells id s =
         in
         List.fold_left first [] c.guides
         |> List.rev_map (fun g -> (pid, g, c.occs <> [])))
-      cells
+      (Arrange.panels id s)
     |> List.fold_left add [] |> List.map snd
   in
   (* [named pids m] is [true] iff a position channel of the mark of [m], with
@@ -726,5 +711,10 @@ let build (r : Resolved.t) asks scales ~own ~cells id s =
             }
           in
           stand tree guide ~default:`Right pids
+  in
+  let own =
+    List.filter
+      (fun i -> read_by id scales.(i))
+      (List.init (Array.length scales) Fun.id)
   in
   List.fold_left legends (titled scales (labelled root)) own

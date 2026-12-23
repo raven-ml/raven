@@ -124,7 +124,7 @@ let save ?(warn = Format.eprintf "%a@." pp_warning) ?view ?theme
 let summary l warnings =
   let root_title (g : Guide.t) =
     match g.spec.kind with
-    | Title { text; _ } when Nx.Ptree.Path.equal g.spec.id Nx.Ptree.Path.root ->
+    | Title { text; _ } when Common.is_root g.spec.id ->
         Some (String.concat " " (Text.lines text))
     | Title _ | Axis _ | Legend _ | Frame -> None
   in

@@ -72,9 +72,6 @@ val frame : geo -> Guide.spec -> Box2.t
     along it the hull for an axis, a header, a frame or a legend, or the cell
     for the title of an axis, a header or a figure. *)
 
-val slide : float -> Guide.t -> Guide.t
-(** [slide a g] is [g] moved [a] along its side. *)
-
 (** {1:walking Walking} *)
 
 val fold :

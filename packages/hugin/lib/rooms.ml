@@ -55,9 +55,9 @@ let room_at l d =
 let rooms_at e d = (room_at e.low d, room_at e.high d)
 let with_rooms d (a, b) = if Float.is_finite d then d +. a +. b else d
 
-(* [binding l d] is the asks of [l] that set its room at [d], none where it
+(* [binding_at l d] is the asks of [l] that set its room at [d], none where it
    keeps none. *)
-let binding l d =
+let binding_at l d =
   let a = room_at l d in
   if a > 0. then List.filter (fun k -> k.ink -. (k.at *. d) >= a) l else []
 
@@ -69,9 +69,11 @@ let length_rounds = 128
    leaves it as long. *)
 let level = 1e-9
 
+(* [flat e] is the length of the longest image at which the side of [e] is
+   shortest. *)
 let flat e =
   let share l d =
-    List.fold_left (fun m k -> Float.max m k.at) 0. (binding l d)
+    List.fold_left (fun m k -> Float.max m k.at) 0. (binding_at l d)
   in
   let grows d = 1. -. share e.low d -. share e.high d > level in
   let rec go k lo hi =
@@ -91,6 +93,10 @@ let side_of e d =
   with_rooms d (rooms_at e d)
 
 let least_side e = side_of e 0.
+
+let binding e =
+  let d = flat e in
+  binding_at e.low d @ binding_at e.high d
 
 (* [room e l] is the least rooms at the low and high ends of a side [l] long that
    meet [e]: those at the longest image [d] with [side_of e d <= l], which
@@ -115,10 +121,12 @@ let room e l =
     if with_rooms l right <= l then right
     else go length_rounds least left l right
 
-let image ?(slack = 0.) asks l =
+let rounding x = 4. *. Float.epsilon *. Float.abs x
+
+let image ?(place = 0.) asks l =
   let a, b = room asks l in
   let d = l -. a -. b in
-  if d <= Float.max slack (4. *. Float.epsilon *. l) then 0. else d
+  if d <= Float.max (rounding place) (rounding l) then 0. else d
 
 (* [cover (F f) mine] is the interval of the normalised positions of [f] that
    the values of its member [mine] picks cover, clamped to the domain: their
@@ -177,7 +185,8 @@ let front l =
   in
   fst (List.fold_left keep ([], 0.) (List.sort nearer l))
 
-let gather ?without texts (r : Resolved.t) scales : asks =
+let gather ?without texts (r : Resolved.t) : asks =
+  let scales = Array.of_list r.scales in
   let ctx = { Read.texts; scales; frozen = [||] } in
   let line = Theme.size (Texts.theme texts) *. Guide.rule_em /. 2. in
   let table = Array.make (Array.length scales) (no_asks, no_asks) in

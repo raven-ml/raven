@@ -201,6 +201,9 @@ val is_bar : t -> bool
 val move : P2.t -> t -> t
 (** [move p g] is [g] with its frame's origin at [p]. *)
 
+val slide : float -> t -> t
+(** [slide a g] is [g] moved [a] along its side. *)
+
 val flip_box : float -> Box2.t -> Box2.t
 (** [flip_box h b] is the box [b] of a page of height [h] with y down, on that
     page with y up. *)

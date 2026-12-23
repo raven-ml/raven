@@ -891,6 +891,10 @@ let colour_bar (F f) =
 let listed (F f) =
   List.exists (fun m -> Role.shown_on m.m_use = Some `Legend) f.members
 
+let read_by id (F f) =
+  let within m = Nx.Ptree.Path.equal m.m_occ.shares.figure id in
+  List.exists within f.members
+
 let check_legends cells scales =
   let of_cell (_, (c : content)) =
     List.filter (fun (_, g, _) -> not (is_axis g)) c.guides

@@ -45,6 +45,21 @@ type sharing = [ `Shared | `Independent ]
 type side = [ `Left | `Right | `Top | `Bottom ]
 type corner = [ `Top_left | `Top_right | `Bottom_left | `Bottom_right ]
 type inside = [ corner | side | `Center ]
+
+let fractions (c : inside) =
+  let across =
+    match c with
+    | `Top_left | `Left | `Bottom_left -> 0.
+    | `Top | `Center | `Bottom -> 0.5
+    | `Top_right | `Right | `Bottom_right -> 1.
+  and down =
+    match c with
+    | `Top_left | `Top | `Top_right -> 0.
+    | `Left | `Center | `Right -> 0.5
+    | `Bottom_left | `Bottom | `Bottom_right -> 1.
+  in
+  (across, down)
+
 type place = [ side | `Inside of inside ]
 type guide_kind = Axis of { grid : bool } | Legend
 

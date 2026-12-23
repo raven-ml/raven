@@ -20,6 +20,8 @@ let pp_shape ppf s =
 type id = Nx.Ptree.Path.t
 type warning = id * string
 
+let is_root id = Nx.Ptree.Path.equal id Nx.Ptree.Path.root
+
 let pp_id ppf id =
   match Nx.Ptree.Path.segments id with
   | [] -> Format.pp_print_string ppf "root"

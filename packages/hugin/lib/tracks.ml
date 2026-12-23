@@ -104,10 +104,6 @@ let along (g : Guide.t) =
   if horizontal g.spec.side then (Box2.minx b, Box2.maxx b)
   else (Box2.miny b, Box2.maxy b)
 
-let slide a (g : Guide.t) =
-  if a = 0. then g
-  else Guide.move (if horizontal g.spec.side then P2.v a 0. else P2.v 0. a) g
-
 (* [stacked l] is [true] iff [l] has bounds and stands beyond its side: an
    inside legend takes no step and protrudes nowhere. *)
 let stacked (l : laid) =
@@ -409,7 +405,7 @@ let rec part em node =
     let band, start =
       if Option.is_some l.guide.bounds then first 0 else (0, 0.)
     in
-    let guide = slide start l.guide in
+    let guide = Guide.slide start l.guide in
     let guide =
       if start > 0. then
         { guide with least = Float.max guide.least (snd (along guide)) }
@@ -731,7 +727,7 @@ let rec tall em unit node b w =
 (* [reaches place l l'] is [true] iff the length [l] is at least [l'] up to the
    rounding of a length placed at [place] on the page: a cell's sides are exact
    only to it. *)
-let reaches place l l' = l +. (4. *. Float.epsilon *. Float.abs place) >= l'
+let reaches place l l' = l +. rounding place >= l'
 
 let solve_grid em unit g b box =
   let w = Box2.w box and h = Box2.h box in

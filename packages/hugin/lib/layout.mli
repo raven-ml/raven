@@ -19,8 +19,6 @@ type sheet = {
   root : Common.id;  (** The figure's root. *)
   on : Box2.t;
   panels : (panel * Coord.t) list;
-  scales : int list;
-      (** The indices in the resolved figure of those its marks read. *)
   frozen : Ticks.t array;  (** Per scale of the resolved figure. *)
   guides : Guide.t list;  (** On the page, in drawing order. *)
 }

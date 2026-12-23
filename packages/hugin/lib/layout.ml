@@ -88,8 +88,7 @@ let axis_image asks hull (g : Guide.spec) length =
   | Axis { scale; part = Ticks _; _ } ->
       let axis : Role.axis = if horizontal g.side then X else Y in
       let far = if horizontal g.side then Box2.maxx hull else Box2.maxy hull in
-      let slack = 4. *. Float.epsilon *. Float.abs far in
-      image ~slack (asks_on asks scale axis) length
+      image ~place:far (asks_on asks scale axis) length
   | Axis _ | Legend _ | Title _ | Frame -> length
 
 (* Laying out guides *)
@@ -148,7 +147,7 @@ let lay cx asks slot node geo =
           (!bands, 0.)
       | None, (Axis _ | Frame) -> (0, 0.)
     in
-    { guide = slide start guide; band; start }
+    { guide = Guide.slide start guide; band; start }
   in
   map one node geo
 
@@ -166,7 +165,6 @@ type sheet = {
   root : id;
   on : Box2.t;
   panels : (panel * Coord.t) list;
-  scales : int list; (* Those its marks read. *)
   frozen : Ticks.t array; (* Per scale of the resolved figure. *)
   guides : Guide.t list; (* On the page, in drawing order. *)
 }
@@ -201,16 +199,7 @@ let check guides =
 let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
     (r : Resolved.t) (id, s) =
   let scales = Array.of_list r.scales in
-  let cells = Arrange.panels id s in
-  let own =
-    let reads (F f) =
-      List.exists (fun m -> Option.is_some (find_path m.m_pid cells)) f.members
-    in
-    List.filter
-      (fun i -> reads scales.(i))
-      (List.init (Array.length scales) Fun.id)
-  in
-  let root = build r asks scales ~own ~cells id s in
+  let root = build r asks id s in
   let root = Option.fold ~none:root ~some:(fun p -> less p root) without in
   let cx = Guide.cx texts scales in
   let em = Theme.size (Texts.theme texts) in
@@ -362,9 +351,8 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
   let flat acc n { hull = box; _ } =
     match n with
     | Panel { id; ratio = Some _; rooms = rx, ry; _ } ->
-        let slack x = 4. *. Float.epsilon *. Float.abs x in
-        let w = image ~slack:(slack (Box2.maxx box)) rx (Box2.w box)
-        and h = image ~slack:(slack (Box2.maxy box)) ry (Box2.h box) in
+        let w = image ~place:(Box2.maxx box) rx (Box2.w box)
+        and h = image ~place:(Box2.maxy box) ry (Box2.h box) in
         if w = 0. && h > 0. then
           (id, "its aspect leaves the panel no width") :: acc
         else if h = 0. && w > 0. then
@@ -374,7 +362,7 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
   in
   let flats = List.rev (fold flat [] laid geo) in
   let panels = List.rev (fold panel [] laid geo) in
-  ({ root = id; on; panels; scales = own; frozen; guides }, flats @ notes)
+  ({ root = id; on; panels; frozen; guides }, flats @ notes)
 
 let extent sheet = (Box2.w sheet.on, Box2.h sheet.on)
 
@@ -427,7 +415,7 @@ let most texts asks (size : Size.t) (r : Resolved.t) fig ~need ~guides =
   let accounts k =
     let asks =
       match k.by with
-      | Ink without -> gather ~without texts r (Array.of_list r.scales)
+      | Ink without -> gather ~without texts r
       | Guides _ | Titles _ -> asks
     in
     let left =
@@ -437,16 +425,12 @@ let most texts asks (size : Size.t) (r : Resolved.t) fig ~need ~guides =
     in
     excess left <= excess need /. 2.
   in
-  let binding (x, y) =
-    let on e =
-      let d = flat e in
-      binding e.low d @ binding e.high d
-    in
+  let of_ends (x, y) =
     let claim (k : ask) = { long = k.ink; by = Ink k.by; text = k.text } in
-    List.map claim (on x @ on y)
+    List.map claim (binding x @ binding y)
   in
   let claims =
-    List.concat_map binding (Array.to_list asks)
+    List.concat_map of_ends (Array.to_list asks)
     @ List.concat_map (claim (missing need)) guides
   in
   let rec first = function
@@ -505,7 +489,7 @@ let fit ?at texts asks (size : Size.t) r ((id, _) as fig) =
       let most = most texts asks size r fig ~need ~guides in
       let w, h = fits (fst need) (snd need) in
       let pp_figure ppf =
-        if is_page id then Format.pp_print_string ppf "the figure"
+        if is_root id then Format.pp_print_string ppf "the figure"
         else Format.fprintf ppf "the inset %a" pp_id id
       in
       err "layout" "%t needs %s × %s pt, more than %a%a" pp_figure
@@ -546,7 +530,7 @@ let rec sheets ?at texts asks size r ((id, s) as fig) =
 
 let layout ?prev ?(theme = Theme.default) size (r : Resolved.t) =
   let texts = Texts.v ?reused:(Option.map (fun l -> l.texts) prev) theme in
-  let asks = gather texts r (Array.of_list r.scales) in
+  let asks = gather texts r in
   let (page, notes), insets =
     sheets texts asks size r (Nx.Ptree.Path.root, r.shaped)
   in
@@ -603,9 +587,11 @@ let pp_sheet scales ppf s =
     s.panels;
   List.iter (Format.fprintf ppf "@,%a" Guide.pp) s.guides;
   Format.fprintf ppf "@,@[<v 2>ticks";
-  List.iter
-    (fun i -> Format.fprintf ppf "@,%a" pp_ticks (scales.(i), s.frozen.(i)))
-    s.scales;
+  Array.iteri
+    (fun i f ->
+      if read_by s.root f then
+        Format.fprintf ppf "@,%a" pp_ticks (f, s.frozen.(i)))
+    scales;
   Format.fprintf ppf "@]"
 
 let pp ppf l =
