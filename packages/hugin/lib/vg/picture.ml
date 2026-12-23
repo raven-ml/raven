@@ -246,10 +246,16 @@ let rec bounds_into add m clip pen = function
   | Stamp { picture; xs; ys; scales = Some scales; _ } ->
       for i = 0 to Array.length xs - 1 do
         let x = xs.(i) and y = ys.(i) and s = scales.(i) in
-        if Float.is_finite x && Float.is_finite y && Float.is_finite s && s > 0.
+        (* The inverse of the scales of the stamps so far. Where it is not
+           finite, as for a scale of 0., their map has no inverse and paints
+           nothing. *)
+        let pen = pen /. s in
+        if
+          Float.is_finite x && Float.is_finite y && Float.is_finite s
+          && Float.is_finite pen
         then
           let m = Affine.(m * translate x y * scale s s) in
-          bounds_into add m clip (pen /. s) picture
+          bounds_into add m clip pen picture
       done
 
 and leaf add m clip = function

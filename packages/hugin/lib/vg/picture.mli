@@ -361,7 +361,8 @@ val bounds : t -> Box2.t option
     that of its picture has no extent.
 
     Raises [Invalid_argument] if a corner of the box is not finite, which takes
-    coordinates near [max_float]. *)
+    coordinates near [max_float], or a stroke in a stamp of a scale near its
+    inverse. *)
 
 (** {1:comparing Comparing and formatting} *)
 

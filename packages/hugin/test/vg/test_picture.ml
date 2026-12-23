@@ -39,6 +39,7 @@ let square = rect 0. 0. 10. 10.
 let dot = Picture.fill red square
 let bar = Picture.fill Color.blue (rect 20. 0. 5. 30.)
 let line = Path.polyline [| 0.; 10. |] [| 0.; 0. |]
+let shrunk s = Picture.stamp ~scales:[| s |] [| 0. |] [| 0. |]
 let pixels () = Nx.zeros Nx.uint8 [| 2; 3; 4 |]
 let typeset text = Vg_corpus.typeset text 10.
 let tag_of rows = { Picture.id = Nx.Ptree.Path.v [ Field "dots" ]; rows }
@@ -482,6 +483,12 @@ let bounds_ =
             Picture.stamp [| Float.nan; 0. |] [| 0.; infinity |] dot );
           ( "an instance of scale 0.",
             Picture.stamp ~scales:[| 0. |] [| 0. |] [| 0. |] dot );
+          (* 1 / 1e-310 is beyond the floats. *)
+          ( "a stroke in an instance whose map has no inverse",
+            shrunk 1e-310 (Picture.stroke (Stroke.v 2.) red line) );
+          ( "a stroke in instances whose maps compose to none",
+            shrunk 1e-200
+              (shrunk 1e-200 (Picture.stroke (Stroke.v 2.) red line)) );
         ]
         (fun (_, p) -> is_none ~pp:pp_box (bounds p));
       prop "of a group is the union of its pictures'"
