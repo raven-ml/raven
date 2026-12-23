@@ -76,7 +76,7 @@ val part : ?units:int -> Ops.t -> int -> Ops.t
     from [0], of the register of [u]'s value, as an operand, or of the register
     [u], as one of {!Ops.ins}'s [regs]. A part of a physical register is the
     physical register, and of a part a part of the whole. Any other is an
-    {!Op.Shrink}.
+    {!Op.Shrink}, which has no shape: units are no axis of the value.
 
     Raises [Invalid_argument] if the part is past its register, where [u] states
     its units, or if [first] is no multiple of [block units]. *)
