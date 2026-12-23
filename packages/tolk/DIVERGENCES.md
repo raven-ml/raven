@@ -3463,8 +3463,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   compute each lane apart; an address is computed lane by lane through the
   vector operations it reads, so accesses still merge, register memory's too
   (D515; tinygrad merges memory's alone), but for a vector it reads at several
-  lanes, as the maximum an index is computed from does: it merges with no other,
-  and lane by lane it computed the vector again beside its readers (rune's
+  lanes, itself or through a stack of values, as the maximum an index is
+  computed from does: it merges with no other, and lane by lane it computed the
+  vector again beside its readers. Integer lanes that differ by constants
+  alone, as an unrolled loop's places do, are computed apart still: they
+  simplify where they meet (rune's
   `top-k-4-of-4096x32` 259 µs against 501 on one core, mochi, to re-measure on
   fudge). A sum of products sums each run of
   its widest lane axis, the last of them on a tie (`Unrolled.widest`:
@@ -3584,7 +3587,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   clang_vector_*`, and `clang › on the host › every kernel the interpreter
   runs writes what it computes, whole, cut into pieces and for Windows`; the Codegen suite's `vectors in programs › a host program
   computes on vectors of its lanes` (every host case), `› an address that folds
-  a host vector's lanes computes none apart`, `› a host selection by
+  a host vector's lanes computes none apart`, `› nor does one of four places
+  that are chosen and stored`, `› a gate on the distance of two unrolled places
+  is computed ahead`, `› a gate on the distance of two places' bits computes none
+  apart`, `› a host selection by
   stored masks computes no lane apart`, `› a host program of 6
   lanes computes one vector`, `› a host program of 48 lanes computes one
   vector`, `› a host program of 24 lanes computes one vector`, `› a host

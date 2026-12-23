@@ -8300,6 +8300,116 @@ let folds_into_an_address () =
        (Run.on_host prg
           [ (1, int_values x); (2, float_values (Array.init 16 Float.of_int)) ]))
 
+(* [at[l, j] = p[l, j] & 15] and [out[l, j] = table[at[l, j]]] over 2 rows of 4,
+   where [p[l, j]] is [q[l, j]] for the first three and [max_k (x[l, k] ^ 5)]
+   for the last, chosen by the bits of [j], with [j] and [k] unrolled: one of
+   four places, which are stored as a vector, folds the lanes of another. *)
+let chosen_index_kernel () =
+  let out = Shape.param ~shape:[ Int 8 ] 0 Float32
+  and at = Shape.param ~shape:[ Int 8 ] 1 Int64
+  and q = Shape.param ~shape:[ Int 8 ] 2 Int64
+  and x = Shape.param ~shape:[ Int 16 ] 3 Int64
+  and table = Shape.param ~shape:[ Int 16 ] 4 Float32 in
+  let i64 n = Ops.const ~dtype:Int64 (`Int (Bigint.of_int n)) in
+  let l = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 4) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Int 8) [ 2 ] in
+  let cell = Ops.O.((l * int 4) + j) in
+  let v = Ops.alu (Ops.index x [ Ops.O.((l * int 8) + k) ]) Op.Xor [ i64 5 ] in
+  let greatest = Ops.reduce v Op.Max [ k ] in
+  let given n = Ops.index q [ Ops.O.((l * int 4) + int n) ] in
+  let by_bit x y = Ops.where Ops.O.(j % int 2 < int 1) x y in
+  let chosen =
+    Ops.where
+      Ops.O.(j < int 2)
+      (by_bit (given 0) (given 1))
+      (by_bit (given 2) greatest)
+  in
+  let place = Ops.alu chosen Op.And [ i64 15 ] in
+  (* The bit of [j] makes two loops of it, so that [k]'s is the last of four. *)
+  let whole axis =
+    Opt.Split { axis; amount = 0; target = Upcast; top = false }
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:(List.map whole [ 3; 2; 1 ]) ())
+    [
+      Ops.end_
+        (Ops.group
+           [
+             Ops.store (Ops.index out [ cell ])
+               (Ops.index table [ Ops.cast place Weak_int ]);
+             Ops.store (Ops.index at [ cell ]) place;
+           ])
+        [ l; j ];
+    ]
+
+let folds_into_one_address_of_four () =
+  let prg = Codegen.to_program (chosen_index_kernel ()) (Lazy.force host) in
+  let apart u = Ops.op u = Op.Xor && Shape.shape_opt u = Some [] in
+  equal (list op_w) []
+    (List.map Ops.op (List.filter apart (Ops.src (Ops.nth prg 1))));
+  let x = [ 0; 1; 2; 5; 4; 7; 1; 0; 5; 4; 8; 1; 0; 1; 5; 4 ]
+  and q = [ 3; 1; 2; 0; 9; 14; 6; 0 ]
+  and places = [ 3; 1; 2; 7; 9; 14; 6; 13 ] in
+  let written =
+    Run.on_host prg
+      [
+        (2, int_values q);
+        (3, int_values x);
+        (4, float_values (Array.init 16 Float.of_int));
+      ]
+  in
+  let floats = Array.of_list (List.map Float.of_int places) in
+  equal (array Dtypes.value) (int_values places) (List.assoc 1 written);
+  equal (array Dtypes.value) (float_values floats) (List.assoc 0 written)
+
+(* [out[l, j] = if 0 < f (first + j) - f (first + l) then 0 else x[4 l + j]]
+   over 2 rows of 2, unrolled, the distance of int64s: each load's gate reads
+   two lanes of the vector of [f]'s values at the places [first + j]. The
+   program's uops. *)
+let gated_by_distance f =
+  let out = Shape.param ~shape:[ Int 4 ] 0 Float32
+  and x = Shape.param ~shape:[ Int 6 ] 1 Float32 in
+  let first =
+    Ops.variable "first" (Dtype.Value.of_int 0) (Dtype.Value.of_int 2)
+  in
+  let l = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 2) [ 1 ] in
+  let at i = f (Ops.bitcast (Ops.cast Ops.O.(first + i) Int64) Uint64) in
+  let distance = Ops.bitcast Ops.O.(at j - at l) Int64 in
+  let kept = Ops.index x [ Ops.O.((l * int 4) + j) ] in
+  let whole axis =
+    Opt.Split { axis; amount = 0; target = Upcast; top = false }
+  in
+  let sink =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~opts_to_apply:(List.map whole [ 1; 0 ]) ())
+      [
+        Ops.end_
+          (Ops.store
+             (Ops.index out [ Ops.O.((l * int 2) + j) ])
+             (Ops.where Ops.O.(int 0 < distance) (Ops.float 0.) kept))
+          [ l; j ];
+      ]
+  in
+  Ops.toposort ~calls:Skip (Codegen.full_rewrite_to_sink sink x86)
+
+(* Two places differ by a constant, so the gates are constants. *)
+let gates_on_places () =
+  let compares u = Ops.op u = Op.Cmplt || Ops.op u = Op.Where in
+  equal (list op_w) []
+    (List.map Ops.op (List.filter compares (gated_by_distance Fun.id)))
+
+(* The bits of two places don't: computed apart, each is computed again. *)
+let gates_on_bits () =
+  let five = Ops.const ~dtype:Uint64 (`Int (Bigint.of_int 5)) in
+  let bits x = Ops.alu x Op.Xor [ five ] in
+  let xors u = Ops.op u = Op.Xor in
+  equal
+    (list (list int))
+    [ [ 2 ] ]
+    (List.map Shape.max_shape (List.filter xors (gated_by_distance bits)))
+
 (* A dot product of 2 rows of [n] float64 pairs, the rows' axis upcast whole and
    the reduce unrolled: a sum of each row's [n] lanes of products. *)
 let dot_kernel n =
@@ -9089,6 +9199,12 @@ let vectors =
         (fun (rows, cols) -> holds_lanes rows cols ());
       test "an address that folds a host vector's lanes computes none apart"
         folds_into_an_address;
+      test "nor does one of four places that are chosen and stored"
+        folds_into_one_address_of_four;
+      test "a gate on the distance of two unrolled places is computed ahead"
+        gates_on_places;
+      test "a gate on the distance of two places' bits computes none apart"
+        gates_on_bits;
       cases "a host selection by stored masks computes no lane apart"
         ~id:(fun (rows, cols) -> Printf.sprintf "%d by %d lanes" rows cols)
         [ (2, 3); (2, 8); (4, 16) ]

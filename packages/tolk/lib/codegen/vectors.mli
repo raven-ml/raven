@@ -54,8 +54,10 @@ val index : t -> Ops.t -> Ops.t -> Ops.t option
 (** [index vs b i] is the index of the storage [b] at [i] with its address
     computed lane by lane: at the stack of its lanes' addresses if [i] is an
     operation on a vector, and at [i] without the lanes it reads of such
-    operations if [i] is a scalar and [vs] computes on vectors. [None] where
-    nothing changes. *)
+    operations if [i] is a scalar and [vs] computes on vectors. An address that
+    reads several lanes of one operation, as their maximum does, reads its
+    vector whole, unless the lanes are integers that differ by constants alone.
+    [None] where nothing changes. *)
 
 val pm_constants : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_constants] reads constants out of the vectors that hold them: a scalar
