@@ -84,6 +84,8 @@ let () =
                (Vendor.differences ~given want got));
          test "a loss between runs fails one test, and names the suspect"
            (fun () ->
+             if Sys.win32 then
+               skip ~reason:"Windows has no fork: a loss ends the whole run" ();
              let env = [ ("XDG_CACHE_HOME", Some (temp_dir ())) ] in
              let shown = Child.output ~env [ "loses"; temp_dir () ] in
              contains ~msg:"the reason" ~sub:"was lost: memory fault" shown;
