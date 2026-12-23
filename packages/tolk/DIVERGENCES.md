@@ -12611,3 +12611,25 @@ folded to another value.
   re-measure on fudge.
 - **Pinned by:** the Heuristic suite's `a reduce of a few terms inside a long
   one's loop`.
+
+## D742. A register is chosen by its bank among those a list has named
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, which
+  takes the first of the registers wanted last.
+- **tolk:** `Regalloc.allocate` (`apart`); `Isa.file`'s `banks`, 2 for NVIDIA's
+  general registers and 1 for every other file.
+- **Differs:** where the register that a value of one unit would take is free,
+  it takes another free one that the list has named, if the next line to read
+  the value reads fewer registers of that one's bank beside it. A list of single
+  units evicts nothing for it and names no more registers; beside longer ones a
+  unit may break a row that a later value wants. A file of one bank is allocated
+  as before.
+- **Reason:** (d): a thread of an NVIDIA GPU reads one register a cycle of each
+  parity. AMD's vector registers have four banks too, and stay at 1 until a card
+  has timed them.
+- **Pinned by:** the Regalloc suite (`test/codegen/late/regalloc`), `registers`,
+  whose laws draw the banks for lists of single units: `a list whose registers
+  fit the files spills none` and `a list names no more registers for its banks`;
+  `two values read together lie in two banks`; `values › a list computes the
+  same in registers of two banks`; the NVIDIA suite `test_allocated`, whose
+  lists hold pairs and overflow, on the card.

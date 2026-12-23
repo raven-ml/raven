@@ -2612,11 +2612,13 @@ module Make () : S = struct
       let past = vector (Rig_amd_abi.Code_object.max_vectors ~threads) in
       let is_held r = (Ops.param_arg_of r).slot < past in
       let registers = List.filter is_held (vector_runs 1) in
-      let vectors = { Isa.registers; overflow = Frame } in
+      let vectors = { Isa.registers; overflow = Frame; banks = 1 } in
       let scalars =
-        { Isa.registers = scalar_runs 1; overflow = Into vectors }
+        { Isa.registers = scalar_runs 1; overflow = Into vectors; banks = 1 }
       in
-      let masks = { Isa.registers = mask_runs 1; overflow = Refused } in
+      let masks =
+        { Isa.registers = mask_runs 1; overflow = Refused; banks = 1 }
+      in
       [ masks; scalars; vectors ]
     in
     Lines.isa ~reads_lanes:false ~selection ~allocated ~guards:true

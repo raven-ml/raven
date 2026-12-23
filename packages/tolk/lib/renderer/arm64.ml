@@ -1831,7 +1831,13 @@ module Make () : S = struct
     Lines.isa ~reads_lanes:true ~selection ~meeting:None
       ~files:
         (Fun.const
-           [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
+           [
+             {
+               Isa.registers = general_file @ vector_file;
+               overflow = Frame;
+               banks = 1;
+             };
+           ])
       ~spill ~fill ~framed
       ~asm:
         (Host.asm ~machine:em_aarch64 (fun lines -> assemble (listing lines)))

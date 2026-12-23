@@ -470,7 +470,7 @@ let is_over_first = function
   | Over_first | Over_first_alone -> true
   | Over_any | Apart -> false
 
-type file = { registers : Ops.t list; overflow : overflow }
+type file = { registers : Ops.t list; overflow : overflow; banks : int }
 and overflow = Frame | Into of file | Refused
 
 type selection = {

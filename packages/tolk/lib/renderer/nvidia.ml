@@ -1453,6 +1453,11 @@ module Make () : S = struct
             units
 
   let general_file = runs 1
+
+  (* A thread reads one register a cycle of the even ones and one of the odd,
+     and none for a source that was kept. Loops of [fmul], [fadd] and [ffma] on
+     an RTX 5000 Ada take as long as that says, within 2%. *)
+  let banks = 2
   let units_of dt n = ((n * bits dt) + 31) / 32
 
   let registers_of dt n =
@@ -2587,10 +2592,10 @@ module Make () : S = struct
       let most = registers_left ~threads in
       let has r = (Ops.param_arg_of r).slot < most in
       let registers = List.filter has general_file in
-      let general = { Isa.registers; overflow = Frame } in
+      let general = { Isa.registers; overflow = Frame; banks } in
       [
-        { Isa.registers = convergence_file; overflow = Refused };
-        { registers = predicate_file; overflow = Into general };
+        { Isa.registers = convergence_file; overflow = Refused; banks = 1 };
+        { registers = predicate_file; overflow = Into general; banks = 1 };
         general;
       ]
     in

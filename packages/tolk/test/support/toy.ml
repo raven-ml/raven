@@ -251,7 +251,10 @@ let isa m : Isa.t =
     reads_lanes = false;
     pre_regalloc_matcher = each (before_allocation m);
     files =
-      Fun.const [ { Isa.registers = general m @ vector m; overflow = Frame } ];
+      Fun.const
+        [
+          { Isa.registers = general m @ vector m; overflow = Frame; banks = 1 };
+        ];
     guards = false;
     choices = choices m;
     writes;
@@ -286,18 +289,22 @@ let scalars o = registers_from 72 o.scalars
 let tokens o = registers_from 80 o.tokens
 
 let with_others o m : Isa.t =
-  let general : Isa.file = { registers = general m; overflow = Frame } in
-  let scalars : Isa.file = { registers = scalars o; overflow = Into general } in
+  let general : Isa.file =
+    { registers = general m; overflow = Frame; banks = 1 }
+  in
+  let scalars : Isa.file =
+    { registers = scalars o; overflow = Into general; banks = 1 }
+  in
   {
     (isa m) with
     files =
       Fun.const
         [
-          { Isa.registers = tokens o; overflow = Refused };
-          { registers = predicates o; overflow = Into scalars };
+          { Isa.registers = tokens o; overflow = Refused; banks = 1 };
+          { registers = predicates o; overflow = Into scalars; banks = 1 };
           scalars;
           general;
-          { registers = vector m; overflow = Frame };
+          { registers = vector m; overflow = Frame; banks = 1 };
         ];
   }
 

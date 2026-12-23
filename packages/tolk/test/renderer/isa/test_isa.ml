@@ -584,7 +584,7 @@ let parting =
   let arm64 = Arm64.renderer target in
   let isa = Checked.isa arm64 in
   let files n =
-    { Isa.registers = entries; overflow = Refused } :: isa.files n
+    { Isa.registers = entries; overflow = Refused; banks = 1 } :: isa.files n
   in
   let enter place =
     Lines.ins ~regs:[ Isa.one_of entries ] Dtype.Uint64 (named "adr") [ place ]

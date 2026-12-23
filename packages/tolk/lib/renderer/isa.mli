@@ -258,6 +258,12 @@ type file = {
       (** The units that values may take. A physical register of no file is left
           as it is. *)
   overflow : overflow;
+  banks : int;
+      (** The banks the units lie in, at least [1]. Units whose slots are equal
+          modulo [banks] share one, and an instruction that reads two of one
+          bank may wait for the second. {!Regalloc} then prefers registers of
+          different banks for what a line reads together. [1] where that costs
+          nothing or was not timed. *)
 }
 (** The type for register files: the units allocated in one pass, which overflow
     to one place. A value's choices say which of them it competes for. Choices

@@ -2579,7 +2579,13 @@ module Make () : S = struct
       ~meeting:None
       ~files:
         (Fun.const
-           [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
+           [
+             {
+               Isa.registers = general_file @ vector_file;
+               overflow = Frame;
+               banks = 1;
+             };
+           ])
       ~spill ~fill ~framed
       ~pace:(Holds { latency; held; starts })
       ~asm:(Host.asm ~machine:em_x86_64 (fun lines -> assemble (listing lines)))

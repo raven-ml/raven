@@ -75,7 +75,9 @@ let ready ~choices ctx u =
 (* The set of [general] general registers, and the bytes of its last frame. *)
 let isa general =
   let frame = ref 0 in
-  let file = { Isa.registers = thread_registers general; overflow = Frame } in
+  let file =
+    { Isa.registers = thread_registers general; overflow = Frame; banks = 2 }
+  in
   let choices _ = file.registers in
   let assign_spill_slot (ctx : Isa.linear_ctx) _ =
     let slot = ctx.stack_size in
@@ -95,7 +97,11 @@ let isa general =
       reads_lanes = false;
       pre_regalloc_matcher = rules (ready ~choices);
       files =
-        Fun.const [ { Isa.registers = predicates; overflow = Into file }; file ];
+        Fun.const
+          [
+            { Isa.registers = predicates; overflow = Into file; banks = 1 };
+            file;
+          ];
       guards = true;
       choices;
       writes;

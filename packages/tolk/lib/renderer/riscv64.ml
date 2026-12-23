@@ -2220,6 +2220,7 @@ module Make () : S = struct
              {
                Isa.registers = general_file @ float_file @ vector_file;
                overflow = Frame;
+               banks = 1;
              };
            ])
       ~spill:(spill cpu) ~fill:(fill cpu) ~framed:(framed cpu)
