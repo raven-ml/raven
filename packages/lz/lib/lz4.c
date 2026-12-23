@@ -524,15 +524,18 @@ static size_t block_encode(const uint8_t *const src, size_t n,
         h = hash(next);
       } while (d == 0 || memcmp(ip - d, ip, 4) != 0);
 
-      /* Extend it backwards over the pending literals. */
-      const uint8_t *m = ip - d;
-      while (ip > anchor && m > src && ip[-1] == m[-1]) {
+      /* Extend it backwards over the pending literals. [same] is the end
+         of the bytes found equal so far, which are not compared again:
+         another domain may have changed them (lz.h), and a match that
+         ended before them would take [ip] back to where the table holds
+         positions after it, whose [d] may reach before [src]. */
+      const uint8_t *same = ip + MIN_MATCH;
+      while (ip > anchor && (size_t)(ip - src) > d && ip[-1] == (ip - d)[-1])
         ip--;
-        m--;
-      }
 
       for (;;) {
-        size_t len = MIN_MATCH + agree(ip + MIN_MATCH, m + MIN_MATCH, mlimit);
+        const uint8_t *stop = same + agree(same, same - d, mlimit);
+        size_t len = (size_t)(stop - ip);
         size_t lit = (size_t)(ip - anchor);
         if ((size_t)(oend - op) <
             1 + length_bytes(lit) + lit + 2 + length_bytes(len - MIN_MATCH))
@@ -547,8 +550,7 @@ static size_t block_encode(const uint8_t *const src, size_t n,
         lz_store_le16(op, (uint16_t)d);
         op = put_length(op + 2, len - MIN_MATCH);
 
-        ip += len;
-        anchor = ip;
+        ip = anchor = stop;
         if (ip > mflimit) goto last;
 
         /* Index a position inside the match, then try the next one
@@ -559,7 +561,7 @@ static size_t block_encode(const uint8_t *const src, size_t n,
         d = (uint16_t)(cur - table[hn]);
         table[hn] = cur;
         if (d == 0 || memcmp(ip - d, ip, 4) != 0) break;
-        m = ip - d;
+        same = ip + MIN_MATCH;
       }
       ip++;
     }
@@ -758,9 +760,10 @@ enum lz_status lz_lz4_frame_decode(struct lz_io *io, struct lz_error *err) {
     }
     uint32_t magic = lz_load_le32(p);
     if ((magic & SKIP_MASK) == SKIP_MAGIC) {
-      if (rest < 8 || lz_load_le32(p + 4) > rest - 8)
-        return lz_truncated(err, io);
-      io->consumed += 8 + (size_t)lz_load_le32(p + 4);
+      if (rest < 8) return lz_truncated(err, io);
+      size_t size = lz_load_le32(p + 4);
+      if (size > rest - 8) return lz_truncated(err, io);
+      io->consumed += 8 + size;
       continue;
     }
     if (magic == LEGACY_MAGIC)

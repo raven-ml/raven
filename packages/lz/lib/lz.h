@@ -21,6 +21,11 @@
    - No read outside [src, src + src_len), no write outside
      [dst, dst + dst_cap). [src] and [dst] are never NULL: the stubs pass a
      static byte for an empty buffer.
+   - That law holds whatever another domain writes to [src] or [dst] during
+     the call. So a size, a bound, a table's index or a loop's end rests on
+     one read of them, kept in a local: a byte checked, then read again for
+     its use, may have changed. Bytes only copied or summed may be read
+     again.
    - A decoder returns LZ_DONE at the end of one member or frame, having
      verified its checksum and declared sizes. Called again on the same
      state, it begins the next member, with an empty window. LZ_NEED_INPUT

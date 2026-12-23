@@ -28,13 +28,13 @@
    Matchfinder positions are relative to a base that advances by the
    window's size at fixed positions, so a stream's window moving under
    them changes nothing. The whole-buffer call is the streaming one given
-   all input at once: it parses the caller's buffer in place.
+   all input at once: it parses the caller's buffer in place, or a copy of
+   an input of at most SPARSE bytes.
 
    A streaming encoder copies its input into [win] and keeps the bytes of
-   the block not yet ended, the last 32 KiB and the lookahead; the
-   whole-buffer one reads the caller's buffer. A block is written whole
-   where it ends, after a check that it fits, which a step's blocks always
-   do (STEP_DATA). */
+   the block not yet ended, the last 32 KiB and the lookahead. A block is
+   written whole where it ends, after a check that it fits, which a step's
+   blocks always do (STEP_DATA). */
 
 #include "deflate_enc.h"
 
@@ -126,7 +126,10 @@ static const struct {
    entries its parse reaches, fewer stores than emptying all of them:
    128 KiB at level 1 and 192 KiB at the others, which a call on a short
    input, or an encoder stepped over many short streams, would otherwise
-   write each time. */
+   write each time. The bytes are read once to empty and again to parse,
+   so they must be the encoder's own ([whole] copies them): were another
+   domain to change the caller's in between (lz.h), the parse would reach
+   an entry never set. */
 #define SPARSE 1024
 _Static_assert(SPARSE < WSIZE, "a sparse input never rebases");
 
@@ -846,8 +849,10 @@ struct out {
    holds [n] pending bits, the stream's next lowest. [PUT] appends a
    field; the caller keeps [n] under 64. [DRAIN] stores the whole bytes,
    8 at a time while 8 bytes of room remain, else one at a time, and
-   leaves fewer than 8 bits. The price checked before the first bit keeps
-   every store below [end]. */
+   leaves fewer than 8 bits. The price checked before the first bit says
+   that every byte fits. It counts the literals as the parse read them, and
+   the writer reads them again: where another domain has changed them in
+   between (lz.h), the bytes past [end] are dropped. */
 #define PUT(w, l) (acc |= (uint64_t)(w) << n, n += (l))
 #define DRAIN()                                                              \
   do {                                                                       \
@@ -858,7 +863,7 @@ struct out {
       n &= 7;                                                                \
     } else {                                                                 \
       for (; n >= 8; n -= 8) {                                               \
-        *p++ = (uint8_t)acc;                                                 \
+        if (p < end) *p++ = (uint8_t)acc;                                    \
         acc >>= 8;                                                           \
       }                                                                      \
     }                                                                        \
@@ -1777,7 +1782,9 @@ static enum lz_status whole(struct lz_deflate_enc *st, struct lz_io *io,
   if (st->t == NULL) st->t = create(st, n);
   struct lz_deflate_tables *e = st->t;
   if (e == NULL) return lz_fail(err, LZ_NOMEM, 0, NULL);
-  if (blocks(e, &o, io->src, n, true, io->work) != LZ_DONE ||
+  uint8_t own[SPARSE];
+  const uint8_t *src = n <= SPARSE ? memcpy(own, io->src, n) : io->src;
+  if (blocks(e, &o, src, n, true, io->work) != LZ_DONE ||
       !finish(&o, st->wrap, check, n))
     return LZ_NEED_OUTPUT;
   io->consumed = n;

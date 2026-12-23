@@ -98,16 +98,18 @@ static long table(struct lz_zstd_table *t, const struct field *c,
     t->cells = t->dflt;
     t->log = c->dflt_log;
     return 0;
-  case SEQ_RLE:
+  case SEQ_RLE: {
     if (n == 0) return lz_zstd_malformed(f, s, rle_past);
-    if (s[0] > c->max) return lz_zstd_malformed(f, s, rle_big);
+    unsigned code = s[0];
+    if (code > c->max) return lz_zstd_malformed(f, s, rle_big);
     t->own[0].next = 0;
     t->own[0].bits = 0;
-    t->own[0].extra = c->extra[s[0]];
-    t->own[0].base = c->base[s[0]];
+    t->own[0].extra = c->extra[code];
+    t->own[0].base = c->base[code];
     t->cells = t->own;
     t->log = 0;
     return 1;
+  }
   case SEQ_FSE: {
     int16_t norm[256];
     unsigned max = c->max;

@@ -56,18 +56,18 @@
     new decoder or encoder for the next.
 
     Unless a function's doc says otherwise:
-    {ul
-    {- a whole-buffer decode verifies every checksum and declared size its
-       format carries before it returns [Ok], and a step before it returns
-       [Done];}
-    {- a size the input declares bounds nothing lz allocates, except a
-       Zstandard frame's window size and content size, which size a
-       decoder's buffer ({!Decoder});}
-    {- an argument outside a stated range raises [Invalid_argument];}
-    {- calls may run in parallel from any domains and threads, but a
-       program must not run two in parallel when one writes a buffer the
-       other reads or writes, and must not, from another domain or thread,
-       read or write a buffer a call writes, or write one a call reads.}}
+    - a whole-buffer decode verifies every checksum and declared size its format
+      carries before it returns [Ok], and a step before it returns [Done];
+    - a size the input declares bounds nothing lz allocates, except a Zstandard
+      frame's window size and content size, which size a decoder's buffer
+      ({!Decoder});
+    - an argument outside a stated range raises [Invalid_argument];
+    - calls may run in parallel from any domains and threads, but a program must
+      not run two in parallel when one writes a buffer the other reads or
+      writes, and must not, from another domain or thread, read or write a
+      buffer a call writes, or write one a call reads. A program that does gets
+      unspecified bytes or an error from those calls, which still read and write
+      nothing outside their buffers.
 
     This decodes a Zstandard page whose header states its decoded size
     [n]. A stream that decodes to more than [n] bytes is an error, and a

@@ -56,12 +56,14 @@ struct lz_bits {
    when the stream is empty or its last byte holds no end mark. */
 static inline bool lz_bits_init(struct lz_bits *b, const uint8_t *s,
                                 size_t n) {
-  if (n == 0 || s[n - 1] == 0) return false;
+  if (n == 0) return false;
+  uint8_t last = s[n - 1];
+  if (last == 0) return false;
   size_t k = n < 8 ? n : 8;
   b->start = s;
   b->p = s + n - k;
   b->c = lz_le(b->p, k);
-  b->used = 8 * (unsigned)(8 - k) + 8 - lz_high_bit(s[n - 1]);
+  b->used = 8 * (unsigned)(8 - k) + 8 - lz_high_bit(last);
   return true;
 }
 

@@ -246,12 +246,11 @@ struct lane {
   const uint8_t *p;
 };
 
-/* [lane_start l s n] starts [l] on the [n] bytes at [s], at least 8, whose
-   last is not 0: the end mark and the zeros above it are taken. */
-LZ_INLINE void lane_start(struct lane *l, const uint8_t *s, size_t n) {
-  unsigned mark = 8 - lz_high_bit(s[n - 1]);
-  l->p = s + n - 8;
-  l->w = (lz_load_le64(l->p) | 1) << mark;
+/* [lane_start l b] starts [l] where [b] starts, on a stream of 8 bytes or
+   more: the end mark and the zeros above it, 1 to 8 bits, are taken. */
+LZ_INLINE void lane_start(struct lane *l, const struct lz_bits *b) {
+  l->p = b->p;
+  l->w = (b->c | 1) << b->used;
 }
 
 LZ_INLINE void lane_refill(struct lane *l) {
@@ -343,7 +342,7 @@ LZ_INLINE int four_body(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
 
   if (size[0] >= 8 && size[1] >= 8 && size[2] >= 8 && size[3] >= 8) {
     struct lane l[4];
-    for (int k = 0; k < 4; k++) lane_start(&l[k], first[k], size[k]);
+    for (int k = 0; k < 4; k++) lane_start(&l[k], &b[k]);
     if (x2) {
       for (size_t m; (m = bursts(l, o, first, end, 10)) > 0;)
         for (; m > 0; m--)
