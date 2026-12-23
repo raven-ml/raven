@@ -268,9 +268,8 @@ let check_ends fn bindings (a : _ Role.t) (b : _ Role.t) =
       match (data ba.ch, data bb.ch) with
       | Some d, Some d'
         when Option.is_none (Scale.equal_kind (kind d.lift) (kind d'.lift)) ->
-          err fn
-            "%s and %s hold one channel of quantities and one of categories"
-            a.name b.name
+          err fn "%s and %s hold values of two kinds, %a and %a" a.name b.name
+            Channel.pp_kind (kind d.lift) Channel.pp_kind (kind d'.lift)
       | _ -> ())
   | _, None -> ()
 

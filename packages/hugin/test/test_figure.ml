@@ -1847,6 +1847,13 @@ let mark_ =
             refused (fun () -> mark [ Mark.bind Role.x2 (num v) ]) );
           ( "y2 without y",
             refused (fun () -> mark [ Mark.bind Role.y2 (num v) ]) );
+          ( "x of quantities and x2 of instants",
+            refused ~sub:"quantitative and temporal" (fun () ->
+                mark
+                  [
+                    Mark.bind Role.x (num v);
+                    Mark.bind Role.x2 (time Time.S (Nx.arange Nx.int64 0 3 1));
+                  ]) );
           ( "x of quantities and x2 of categories",
             refused (fun () ->
                 mark [ Mark.bind Role.x (num v); Mark.bind Role.x2 (cat codes) ])

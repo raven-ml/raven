@@ -2307,8 +2307,8 @@ module Mark : sig
       Raises [Invalid_argument] if:
       - two bindings bind one role or roles of one name;
       - [x2] is bound without [x] or [y2] without [y];
-      - [x] and [x2], or [y] and [y2], are bound to one channel of quantities
-        and one of categories;
+      - [x] and [x2], or [y] and [y2], are bound to channels of two
+        {{!Hugin.kind}kinds};
       - [x] is stacked and [x2] bound, [y] is stacked and [y2] bound, or both
         [x] and [y] are stacked ({!bind});
       - a channel with a [scale] or a [title] is bound to a role that reads no
