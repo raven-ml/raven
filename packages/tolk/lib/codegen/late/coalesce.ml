@@ -515,6 +515,18 @@ let merge g now =
          (fun i o -> List.map (fun u -> (u, index ld [ int i ])) (accesses o))
          now)
 
+(* Whether the index of an element of [key]'s buffer and the next offset's may
+   be the last value of the index's type and 0: elements at consecutive offsets
+   are then not beside each other. A signed index wraps below 0, where the
+   buffer has no element. *)
+let wraps key =
+  match key.base with
+  | None -> false
+  | Some b ->
+      let dt = dtype b in
+      let n = `Int (Bigint.of_int (max_numel key.buf)) in
+      Dtype.is_unsigned dt && Dtype.Value.(Dtype.max dt < n)
+
 (* The replacements merging [g]'s accesses: each run of consecutive offsets is
    taken from its start in the longest length that fits, or in register memory
    by [register_length]. But where tolk fills vector registers, the length also
@@ -539,10 +551,16 @@ let merge_group r s g =
         O.(b + const (`Int first))
     | None -> const (`Int first)
   in
-  (* An instruction's access starts at any element. *)
+  let is_multiple first l =
+    Option.is_some (divides (at first) (Bigint.of_int l))
+  in
+  let wraps = wraps g.key in
+  (* An instruction's access starts at any element. Where the index may wrap,
+     the lengths, which are powers of two, divide its values' count, so that an
+     access that starts at a multiple of its own ends before the index wraps. *)
   let starts first l =
-    Renderer.fills_vectors r
-    || Option.is_some (divides (at (Bigint.add first lead)) (Bigint.of_int l))
+    (Renderer.fills_vectors r || is_multiple (Bigint.add first lead) l)
+    && ((not wraps) || is_multiple first l)
   in
   let fits run l = l <= List.length run && starts (List.hd run) l in
   let several o = List.compare_length_with (List.assoc o g.offsets) 1 <> 0 in
@@ -552,7 +570,8 @@ let merge_group r s g =
     | [] -> []
     | run ->
         let l =
-          if addrspace g.key.buf = Some Dtype.Reg then register_length r s g run
+          if addrspace g.key.buf = Some Dtype.Reg then
+            if wraps then 1 else register_length r s g run
           else List.find (fits run) lengths
         in
         let now = List.take l run in

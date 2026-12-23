@@ -11173,7 +11173,7 @@ folded to another value.
   (`Renderer.fills_vectors`):
   - consecutive loads and stores of any type merge up to a vector register;
   - they merge from any element, whatever the index they start at is a multiple
-    of;
+    of, unless the index may wrap inside the buffer;
   - loads that scalar operations alone read stay apart;
   - an accumulator's lanes merge as far as one vector is stored in them;
   - a load of a float that only fills whole registers merges with nothing,

@@ -386,6 +386,50 @@ let gathers_at_indices m g =
   cover "narrow, in the frame" (g.memory = Reg && Dtype.itemsize g.of_ < 4);
   equal_stored (Array.map (Array.get g.values) g.places) (List.assoc 0 out)
 
+(* Runs of [lanes] elements of 256, each run copied from the index a byte holds:
+   the element past the last is the first. *)
+type wrapped = {
+  lanes : int;
+  copied : Dtype.t;
+  table : Dtype.value array;
+  starts : int array;
+}
+
+let wrapped =
+  let open Gen in
+  let* copied = of_list ~pp:Dtype.pp every in
+  let+ lanes = int_range 2 16
+  and+ table = array ~size:(constant 256) (Dtypes.value_of copied)
+  and+ starts =
+    array ~size:(int_range 1 9)
+      (frequency [ (1, int_range 0 255); (1, int_range 241 255) ])
+  in
+  { lanes; copied; table; starts }
+
+let pp_wrapped ppf w =
+  Format.fprintf ppf "%d of %a from each of %a" w.lanes Dtype.pp w.copied
+    (Testable.pp (array int))
+    w.starts
+
+let reads_past_the_last m { lanes; copied; table; starts } =
+  let trips = Array.length starts in
+  let i = range trips in
+  let start = Ops.load (at (buffer 2 trips Uint8) i) [] in
+  let copy k =
+    let x = at (buffer 1 256 copied) (Ops.add start (Ops.int ~dtype:Uint8 k)) in
+    let into = Ops.O.((i * int lanes) + int k) in
+    Ops.store (at (buffer 0 (trips * lanes) copied) into) (Ops.load x [])
+  in
+  let copies = Ops.end_ (Ops.group (List.init lanes copy)) [ i ] in
+  let out =
+    m.run
+      (compile m (sink "wrapped" [ copies ]))
+      [ (1, table); (2, Array.map (fun k -> `Int (Bigint.of_int k)) starts) ]
+  in
+  cover "past the last" (Array.exists (fun k -> k + lanes > 256) starts);
+  let want j = table.((starts.(j / lanes) + (j mod lanes)) land 255) in
+  equal_stored (Array.init (trips * lanes) want) (List.assoc 0 out)
+
 (* Loops *)
 
 let counts_while m ((_, dt, _, runs) as c) =
@@ -706,6 +750,9 @@ let tests m =
     prop "a kernel reads at indices of every integer type" ~count:150
       (Gen.with_pp pp_gather gather)
       (gathers_at_indices m);
+    prop "a kernel reads on from the first element where its index wraps"
+      (Gen.with_pp pp_wrapped wrapped)
+      (reads_past_the_last m);
     cases "a loop of as many trips as it is told"
       ~id:(fun (name, _, _) -> name)
       loopeds

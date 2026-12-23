@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `MACHINE_CODE=1`, a kernel that reads or writes consecutive elements at
+  an unsigned index reaches the first element again where the index wraps inside
+  the buffer, as a `uint8` one over 256 elements does. It went past the buffer.
 - In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
   kernel reads the right element at a signed index `x + c`, `c` a constant,
   where only adding `c` wraps. It could read far outside the buffer.
