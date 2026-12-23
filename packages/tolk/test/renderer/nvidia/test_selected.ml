@@ -30,6 +30,18 @@ let is_checked k =
       Timing.nvidia ~registers:k.registers (String.sub code k.code k.code_bytes)
   | _ -> fail "a program without a cubin"
 
+(* A thread's own elements, or its group's, at an index that adds [min_int] in
+   32 bits. Its bytes pass the 32 bits of an address there. *)
+let displaced_near addrspace =
+  let n = 4 in
+  let i = range n and k = range ~axis:1 n in
+  let own = Shape.placeholder ~slot:3 ~addrspace [ n ] Float64 in
+  let filled = Ops.store (at own k) (Ops.const ~dtype:Float64 (`Float 1.)) in
+  let from = Ops.after own [ Ops.end_ filled [ k ] ] in
+  let past = Ops.load (at (buffer 1 n Int32) i) [] in
+  let x = Ops.load (at from (Ops.add past (i32 (-0x80000000)))) [] in
+  sink "near" [ Ops.end_ (Ops.store (at (buffer 0 n Float64) i) x) [ i ] ]
+
 let lists =
   group "registers and waits are right"
     [
@@ -41,6 +53,10 @@ let lists =
         ~id:(fun (k : kernel) -> k.name)
         (kernels @ chosen @ folded)
         (fun k -> is_checked k.sink);
+      cases "of a constant of more than 32 bits by an address of 32"
+        ~id:(function Dtype.Local -> "shared memory" | _ -> "the frame")
+        Dtype.[ Local; Reg ]
+        (fun space -> is_checked (displaced_near space));
       cases "of threads that leave a loop" ~id:(Printf.sprintf "%d values held")
         [ 1; 300 ] (fun held -> is_checked (leaving ~threads:8 ~held));
     ]

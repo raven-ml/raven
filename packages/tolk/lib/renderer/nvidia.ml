@@ -1651,14 +1651,15 @@ module Make () : S = struct
     in
     { loads = ldg; stores = stg; scaled; moved }
 
-  (* An address in a register, which takes the low half of an index of 64
-     bits. *)
+  (* An address in a register, which takes the low halves of an index of 64 bits
+     and of what is added to it. *)
   let near loads stores =
     let scaled base scale index =
       let row = of_width (Second Imm) imad in
       ins Dtype.Uint32 row [ in_word index; imm scale; base ]
     in
     let moved base n =
+      let n = Int64.(of_int32 (to_int32 n)) in
       ins Dtype.Uint32 (of_width Imm iadd3) [ base; imm64 n; rz; as_is ]
     in
     { loads; stores; scaled; moved }

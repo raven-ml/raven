@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, a kernel compiles where it adds a constant to an
+  index of its shared memory or its frame, and the constant's bytes need more
+  than 32 bits. It was refused.
 - `tolk` ignores 21 environment variables that only its tests set, and compiles
   as their defaults did: `TC`, `TC_SELECT`, `TC_OPT`, `TC_MIN_GLOBALS`, `MV`,
   `STAGE`, `TRANSCENDENTAL`, `SPLIT_REDUCEOP`, `REDUCEOP_SPLIT_THRESHOLD`,
