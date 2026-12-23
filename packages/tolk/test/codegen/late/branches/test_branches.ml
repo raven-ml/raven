@@ -128,6 +128,16 @@ let gated =
               r.out.(i) <- busied r.b.(i) i;
               r.other.(i) <- busied r.out.(0) r.b.(i)
             end) );
+    ( "the greatest that a column places",
+      (let p = O.(read a i * i32 7) in
+       let inside = O.(p < i32 cells) in
+       let is_greater = O.(read out (if_ inside p) < i) in
+       let place = if_ Ops.(O.( land ) inside is_greater) p in
+       kernel [ over i [ write out place i ] ]),
+      fun r ->
+        each rows (fun i ->
+            let p = r.a.(i) * 7 in
+            if p < cells then r.out.(p) <- Int.max r.out.(p) i) );
   ]
 
 (* [on] where a row's element is below 1, and [off] elsewhere. *)
@@ -705,6 +715,40 @@ let around =
         in
         equal bool ~msg:"both stores in it" true
           (List.for_all (runs_in (List.hd found)) (List.filter is_write nodes)));
+    shape
+      "a store's gate on its place is a branch, and one on what it holds stays"
+      (let _, k, _ = List.nth gated 7 in
+       k)
+      ~branches:1 ~gates:1
+      (fun nodes found ->
+        let reaches_out u =
+          (Ops.is Op.Load u || Ops.is Op.Store u)
+          && (Ops.param_arg_of (Ops.buf_uop (Ops.nth u 0))).slot = 3
+        in
+        equal bool ~msg:"the load and the store in it" true
+          (List.for_all
+             (runs_in (List.hd found))
+             (List.filter reaches_out nodes)));
+    shape "a part of a gate that leaves out the store alone is no branch"
+      (let place = if_ Ops.(O.( land ) of_count in_row) i in
+       kernel [ over i [ write out place i; write other i (read a i) ] ])
+      ~branches:0 ~gates:1 any;
+    shape "a part of a gate that leaves out a register's load is no branch"
+      (let acc = scratch 2 in
+       let start = Ops.after acc [ write acc zero zero; i ] in
+       let start = Ops.after start [ write start (i32 1) zero ] in
+       let step k = write start k O.(read start k + read b cell) in
+       let sums = Ops.after acc [ over j [ step zero; step (i32 1) ] ] in
+       let is_low = O.(read sums zero < i32 9) in
+       let place = if_ Ops.(O.( land ) of_count is_low) i in
+       kernel
+         [ over i [ write out place i; write other i (read sums (i32 1)) ] ])
+      ~branches:0 ~gates:1 any;
+    shape "a clause left to the gate is no branch around the one made"
+      (let place = if_ Ops.(O.( land ) of_count in_row) i in
+       let x = read b (if_ of_count i) in
+       kernel [ over i [ write out place x; write other i (read a i) ] ])
+      ~branches:1 ~gates:1 any;
     shape "a gate on the count of a loop is a branch"
       (kernel [ over i [ write out (if_ of_count i) (read b i) ] ])
       ~branches:1 ~gates:0 any;

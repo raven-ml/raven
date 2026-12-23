@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- A compiled `Nx.scatter` of integers with `~combine:Max` or `Min` loads the
+  element a position names only where the position is in bounds. In the code
+  `MACHINE_CODE=1` writes, 22 recorded ones take 0.73 times what they did on one
+  x86-64 core, in the geometric mean.
 - A running sum of values computed from their positions, as the weights of
   norn's nested sampling, adds the total of each block of 16 once, where each
   result added it again from its terms. The sum over 199 places takes a tenth of

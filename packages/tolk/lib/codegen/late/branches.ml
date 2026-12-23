@@ -241,11 +241,16 @@ let rec offsets at =
   | (Op.Index | Op.Shrink), _ :: offsets -> offsets
   | _ -> []
 
-(* Whether a wrong prediction of each trip's gate costs less than the work that
-   the branch skips, or is not expected: the gate is the same on each trip of
-   the innermost loop, follows from its count, or tells whether the place stored
-   to is in bounds, which it is as a rule. *)
-let pays nodes { members; clauses; skipped; _ } =
+(* The clauses of the branch that pay for it: all of them, where a wrong
+   prediction on each trip costs less than the work that the branch skips, and
+   else those for which none is expected. Such a clause is the same on each trip
+   of the innermost loop, follows from its count, or tells whether the place
+   stored to is in bounds, which it is as a rule. Of what a branch of fewer
+   operations skips, only a load of memory is worth a jump, so these clauses pay
+   where the branch skips one, or is by a store's whole gate and replaces the
+   selection of its address. A branch made before is no loop, else the clauses
+   left to a gate would make a branch around it. *)
+let paying nodes { members; clauses; skipped; _ } =
   let apart = told_apart_by members in
   let places =
     List.filter (fun u -> is_store u && skipped u) nodes
@@ -258,14 +263,30 @@ let pays nodes { members; clauses; skipped; _ } =
     Op.Set.mem (op u) Op.Set.elementwise || is_load u || is_store u
   in
   let count u = if is_operation u && skipped u then 1 else 0 in
-  (not (List.exists is_unforeseen (loads apart clauses)))
-  || List.exists (fun u -> ends_loop u && skipped u) nodes
-  || List.fold_left (fun n u -> n + count u) 0 nodes >= misprediction
+  let is_foreseen c = not (List.exists is_unforeseen (loads apart [ c ])) in
+  let is_ungated st =
+    is_gated st
+    && List.for_all (Fun.flip List.memq clauses) (split_uop (nth st 2) Op.And)
+  in
+  let is_spared u =
+    skipped u
+    && ((is_load u && register_at u = None) || (is_store u && is_ungated u))
+  in
+  let ends_branch u = List.exists is_branch (ended_ranges u) in
+  let leaves_out u = ends_loop u && (not (ends_branch u)) && skipped u in
+  if
+    List.exists leaves_out nodes
+    || List.fold_left (fun n u -> n + count u) 0 nodes >= misprediction
+  then clauses
+  else
+    match List.partition is_foreseen clauses with
+    | _, [] when not (List.exists is_spared nodes) -> []
+    | foreseen, _ -> foreseen
 
-(* The branches of [sink] to choose from. First those of the effects of one
-   loop, or of the kernel, that run as often, the outermost first: of them all,
-   under the clauses that they share, then of those under the same clauses. Then
-   that of each store by itself. *)
+(* The branches of [sink] to choose from, each by the clauses that pay for it.
+   First those of the effects of one loop, or of the kernel, that run as often,
+   the outermost first: of them all, under the clauses that they share, then of
+   those under the same clauses. Then that of each store by itself. *)
 let candidates sink nodes =
   let held = held nodes and readers = Linearizer.readers nodes in
   let registers = registers nodes in
@@ -281,11 +302,15 @@ let candidates sink nodes =
     | [ _ ] as all -> all
     | several -> effects :: several
   in
-  let branch members =
-    match meet (List.map held members) with
-    | [] -> None
-    | clauses -> branch nodes readers registers members clauses
+  let rec by clauses members =
+    let paid b =
+      let kept = paying nodes b in
+      if List.compare_lengths kept clauses = 0 then Some b else by kept members
+    in
+    if clauses = [] then None
+    else Option.bind (branch nodes readers registers members clauses) paid
   in
+  let branch members = by (meet (List.map held members)) members in
   let of_body u =
     let body = if is Op.End u then Some (nth u 0) else None in
     let body = if u == sink then Some sink else body in
@@ -544,8 +569,7 @@ let split sink =
   let last a u = if is Op.Range u then Int.max a (List.hd (axis_id u)) else a in
   let rec go axis sink =
     let nodes = toposort ~calls:Skip sink in
-    let is_chosen b = pays nodes b && is_whole nodes b in
-    match Seq.find is_chosen (candidates sink nodes) with
+    match Seq.find (is_whole nodes) (candidates sink nodes) with
     | None -> sink
     | Some b -> go (axis + 1) (apply sink nodes axis b)
   in

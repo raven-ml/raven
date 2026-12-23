@@ -321,12 +321,17 @@ let lorenz =
 
 (* An element of a buffer a host's kernel reads. The dividends of remainder_200,
    remainder_16 and remainder_100_i8 are of either sign, and some are past the
-   divisor. *)
+   divisor. The positions and the updates of a scatter are drawn over all its
+   places, each apart from the other. *)
 let host_element kernel dt n i : Dtype.value =
   match kernel with
   | "remainder_200" | "remainder_16" ->
       `Int (Bigint.of_int ((i * 7919 mod 100003) - 50001))
   | "remainder_100_i8" -> `Int (Bigint.of_int ((i * 37 mod 256) - 128))
+  | "scatter_add" when Dtype.is_int dt ->
+      `Int (Bigint.of_int (Hashtbl.hash i mod 16))
+  | "scatter_most" ->
+      `Int (Bigint.of_int (Hashtbl.hash (Dtype.itemsize dt, i) mod 4096))
   | _ -> element dt n i
 
 let host_kernel ?renderer (kernel, text) =
@@ -334,10 +339,25 @@ let host_kernel ?renderer (kernel, text) =
     [
       Thumper.bench_with_setup
         ~setup:(fun () ->
-          compiled ?renderer
-            ~scratch:(values (host_element kernel))
-            Rig.host
-            (lorenz_kernel ~heuristic:true text))
+          let made = ref [] in
+          let scratch d dt n =
+            let b = values (host_element kernel) d dt n in
+            made := (n, b) :: !made;
+            b
+          in
+          let run =
+            compiled ?renderer ~scratch Rig.host
+              (lorenz_kernel ~heuristic:true text)
+          in
+          if kernel <> "scatter_most" then run
+          else
+            (* The greatest values of one run would leave the next nothing to
+               store: each run sets its 8 chunks of places back to the least, in
+               under 1% of its time. *)
+            let places = List.assoc (8 * 4096) !made in
+            fun () ->
+              Rig.Buffer.fill places '\x80';
+              run ())
         "heuristic"
         (fun run -> run ());
     ]

@@ -11465,15 +11465,19 @@ folded to another value.
 - **tolk:** `Branches.split`; `Isa.select`; `Linearizer.linearize`.
 - **Differs:** a gated store of memory runs in a loop of one trip where its gate
   holds and none elsewhere, with what computes for it alone, if that is a loop
-  or 64 operations, or if the gate reads from memory in the innermost loop only
-  what the store's address does. In no loop, that is asked of a workgroup's
-  threads: whether the gate is the same for each. A loop that every thread of a
-  workgroup runs alike is in the branch of the one thread that stores its
-  result. Other stores are gated as tinygrad's. The stores of a loop share the
-  branch of what their gates have in common, which goes around the loop where it
-  does not change there. The branch is listed and given registers as any other
-  loop, as an `If` and an `Endif` without a counter: an `if` in C, a jump in
-  instructions, which place in it what it alone reads, constants included.
+  or 64 operations. Else the branch is of those clauses of the gate that read
+  from memory in the innermost loop only what the store's address does, and the
+  others gate the store in it, if the branch leaves out a load of memory or
+  takes a store's whole gate: a store of the greatest value has a branch on its
+  place being in bounds, around the load of what the place holds. In no loop,
+  that is asked of a workgroup's threads: whether a clause is the same for each.
+  A loop that every thread of a workgroup runs alike is in the branch of the one
+  thread that stores its result. Other stores are gated as tinygrad's. The
+  stores of a loop share the branch of what their gates have in common, which
+  goes around the loop where it does not change there. The branch is listed and
+  given registers as any other loop, as an `If` and an `Endif` without a
+  counter: an `if` in C, a jump in instructions, which place in it what it alone
+  reads, constants included.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.
