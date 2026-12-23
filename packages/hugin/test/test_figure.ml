@@ -1213,8 +1213,9 @@ let title_ =
 let name_ =
   group "name"
     [
-      checks "raises iff the name is a generated node's segment"
+      checks "raises iff the name is empty or a generated node's segment"
         [
+          ("the empty name", refused ~sub:"empty" (fun () -> name "" a));
           ("axis", refused (fun () -> name "axis" a));
           ("legend", refused (fun () -> name "legend" a));
           ("panel", refused (fun () -> name "panel" a));
@@ -1832,6 +1833,9 @@ let mark_ =
          ]);
       checks "v raises iff its bindings or its shape break a rule it states"
         [
+          ( "an empty name",
+            refused ~sub:"empty" (fun () ->
+                Mark.v ~name:"" [] (fun _ -> Picture.empty)) );
           ( "a role bound twice",
             refused (fun () ->
                 mark [ Mark.bind Role.x (num v); Mark.bind Role.x (num v) ]) );

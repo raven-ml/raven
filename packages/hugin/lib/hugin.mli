@@ -1461,8 +1461,8 @@ val name : string -> t -> t
     ({!section-ids}), so that the ids in [f] stay the same when the siblings
     before it change.
 
-    Raises [Invalid_argument] if [s] is ["axis"], ["legend"], ["panel"] or
-    ["cell"], the segments of generated nodes. {!resolve} raises
+    Raises [Invalid_argument] if [s] is empty, or is ["axis"], ["legend"],
+    ["panel"] or ["cell"], the segments of generated nodes. {!resolve} raises
     [Invalid_argument] if two siblings have one name or a node has two. *)
 
 val bind : 'a View.key -> ('a -> t) -> t
@@ -2309,6 +2309,7 @@ module Mark : sig
         room for the mark, and its ink may cross the panel's edges.
 
       Raises [Invalid_argument] if:
+      - [name] is empty;
       - two bindings bind one role or roles of one name;
       - [x2] is bound without [x] or [y2] without [y];
       - [x] and [x2], or [y] and [y2], are bound to channels of two

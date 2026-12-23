@@ -654,6 +654,7 @@ let broadcast_shape fn ?shape given =
   s
 
 let make_mark fn ~name ?reduce ?coord ?shape ?swatch ?reach given draw =
+  if name = "" then err fn "the name is empty";
   let rec distinct = function
     | [] -> ()
     | b :: rest ->
@@ -729,6 +730,7 @@ let clip f = Clip f
 
 let name s f =
   match s with
+  | "" -> err "name" "the name is empty"
   | "axis" | "legend" | "panel" | "cell" ->
       err "name" "%S is the segment of generated nodes" s
   | _ -> Name (s, f)
