@@ -98,25 +98,26 @@ val of_string : string -> (t, error) result
     [kern] when present, and checks all it reads, every glyph outline included,
     so that later queries cannot fail.
 
-    CFF outlines are read as Adobe Technical Notes #5176, {e The Compact Font
-    Format Specification}, and #5177, {e The Type 2 Charstring Format}, state
-    them, and CFF2 outlines as OpenType's [CFF2] table does: their charstrings
-    are run, subroutines included, the argument stack holding at most 48
-    numbers for CFF and 513 for CFF2 and subroutines nesting at most 10 deep.
-    Coordinates are in units of the [head] table's em, whatever the CFF font
-    matrix says, and the result of an arithmetic operator is rounded to a
-    16.16 number.
+    CFF outlines are read as Adobe Technical Notes #5176,
+    {e The Compact Font Format Specification}, and #5177,
+    {e The Type 2 Charstring Format}, state them, and CFF2 outlines as
+    OpenType's [CFF2] table does: their charstrings are run, subroutines
+    included, the argument stack holding at most 48 numbers for CFF and 513 for
+    CFF2 and subroutines nesting at most 10 deep. Coordinates are in units of
+    the [head] table's em, whatever the CFF font matrix says, and the result of
+    an arithmetic operator, like the last delta a flex operator computes, is
+    rounded to a 16.16 number.
 
     The error is [Unsupported _] for a valid font that uses what this decoder
     does not handle, such as a font collection, a character map without a
-    Unicode subtable (platform 0, or platform 3 with encoding 1 or 10) of
-    format 4 or 12, a CFF glyph built from two by the deprecated four-argument
-    [endchar], a charstring running the [random] operator, or one whose
-    outline, written as one charstring without subroutines as {!subset} writes
-    it, takes more than 65535 bytes. It is [Malformed _] for anything else,
-    which includes a composite glyph whose components, expanded down to simple
-    glyphs, hold more than 65535 points or more than 65535 components, and a
-    stack or nesting beyond the limits above.
+    Unicode subtable (platform 0, or platform 3 with encoding 1 or 10) of format
+    4 or 12, a CFF glyph built from two by the deprecated four-argument
+    [endchar], a charstring running the [random] operator, or one whose outline,
+    written as one charstring without subroutines as {!subset} writes it, takes
+    more than 65535 bytes. It is [Malformed _] for anything else, which includes
+    a composite glyph whose components, expanded down to simple glyphs, hold
+    more than 65535 points or more than 65535 components, a stack or nesting
+    beyond the limits above, and a result beyond the range of 16.16 numbers.
 
     Decoding checks every glyph's outline whole, and two bounds of hugin's
     own, which OpenType does not set, keep that work linear in the size of the

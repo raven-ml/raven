@@ -50,8 +50,7 @@ val charstring : t -> int -> string
 (** [charstring c g] is the outline of glyph [g] as one Type 2 charstring
     without hints, width or subroutines: the events {!run} gives, written with
     [rmoveto], [rlineto], [rrcurveto] and [endchar], each delta a number the
-    charstring holds exactly. A delta beyond the range of a charstring number
-    is written as a sum with [add]. Running it gives the same events.
+    charstring holds exactly. Running it gives the same events.
 
     Raises {!Unsupported} if it would take more than 65535 bytes. *)
 

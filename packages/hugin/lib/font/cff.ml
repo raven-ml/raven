@@ -81,13 +81,15 @@ let index t ~cff2 what pos =
    as bytes, [12 x] as [1200 + x]. No operand this decoder reads is real, so a
    real is read as [nan], which no integer operand accepts. *)
 
-let dict_stack = 513 (* CFF2's limit, which CFF's DICTs stay under. *)
+(* The operands a stack holds. A DICT of either format gets CFF2's limit. *)
+let cff_stack = 48
+let cff2_stack = 513
 
 let dict t (a, b) =
   let ops = ref [] and args = ref [] and n = ref 0 in
   let push v =
-    if !n >= dict_stack then
-      malformed "'%s': a DICT has more than %d operands" t.tag dict_stack;
+    if !n >= cff2_stack then
+      malformed "'%s': a DICT has more than %d operands" t.tag cff2_stack;
     args := v :: !args;
     incr n
   in
@@ -361,8 +363,9 @@ let int_arg st v =
   if Float.is_integer v && Float.abs v < 1e9 then Float.to_int v
   else fail st "an integer argument is %s" (Float_print.g v)
 
-(* Arithmetic results are 16.16 numbers, as charstring numbers are; a result
-   out of their range is an overflow, which Type 2 leaves undefined. *)
+(* Results are 16.16 numbers, as charstring numbers are, so that a charstring
+   can hold every step of an outline; a result out of their range is an
+   overflow, which Type 2 leaves undefined. *)
 let fixed st v =
   let r = Float.round (v *. 65536.) /. 65536. in
   if Float.is_nan r || r < -32768. || r >= 32768. then
@@ -653,13 +656,13 @@ and escape st b1 =
       args st (( = ) 7) "hflex";
       let a = arg st in
       curve st (a 0) 0. (a 1) (a 2) (a 3) 0.;
-      curve st (a 4) 0. (a 5) (-.a 2) (a 6) 0.;
+      curve st (a 4) 0. (a 5) (fx (-.a 2)) (a 6) 0.;
       clear st
   | 36 ->
       args st (( = ) 9) "hflex1";
       let a = arg st in
       curve st (a 0) (a 1) (a 2) (a 3) (a 4) 0.;
-      curve st (a 5) 0. (a 6) (a 7) (a 8) (-.(a 1 +. a 3 +. a 7));
+      curve st (a 5) 0. (a 6) (a 7) (a 8) (fx (-.(a 1 +. a 3 +. a 7)));
       clear st
   | 37 ->
       args st (( = ) 11) "flex1";
@@ -667,7 +670,8 @@ and escape st b1 =
       let dx = a 0 +. a 2 +. a 4 +. a 6 +. a 8
       and dy = a 1 +. a 3 +. a 5 +. a 7 +. a 9 in
       let dx6, dy6 =
-        if Float.abs dx > Float.abs dy then (a 10, -.dy) else (-.dx, a 10)
+        if Float.abs dx > Float.abs dy then (a 10, fx (-.dy))
+        else (fx (-.dx), a 10)
       in
       curve st (a 0) (a 1) (a 2) (a 3) (a 4) (a 5);
       curve st (a 6) (a 7) (a 8) (a 9) dx6 dy6;
@@ -677,7 +681,7 @@ and escape st b1 =
   | 3 -> binary (fun a b -> truth (a <> 0. && b <> 0.))
   | 4 -> binary (fun a b -> truth (a <> 0. || b <> 0.))
   | 5 -> unary (fun a -> truth (a = 0.))
-  | 9 -> unary Float.abs
+  | 9 -> unary (fun a -> fx (Float.abs a))
   | 10 -> binary (fun a b -> fx (a +. b))
   | 11 -> binary (fun a b -> fx (a -. b))
   | 12 ->
@@ -743,7 +747,7 @@ let runs c g sink =
       c;
       g;
       local = c.locals.(fd);
-      stack = Array.make (if c.cff2 then 513 else 48) 0.;
+      stack = Array.make (if c.cff2 then cff2_stack else cff_stack) 0.;
       sp = 0;
       x = 0.;
       y = 0.;
@@ -769,11 +773,9 @@ let run c g sink = ignore (runs c g sink)
 
 let add_byte b v = Buffer.add_char b (Char.unsafe_chr v)
 
-(* [number b v] writes [v], a multiple of 2⁻¹⁶, exactly: an integer in the
-   fewest bytes, a fraction as a 16.16 number, and a value out of their range as
-   a sum of in-range parts with [add]. A DICT, which has no [add], takes
-   [integer] and [real]. *)
-let rec number b v =
+(* [number b v] writes the 16.16 number [v] exactly, an integer in the fewest
+   bytes. A DICT, which holds no such numbers, takes [integer] and [real]. *)
+let number b v =
   if Float.is_integer v && Float.abs v <= 32767. then begin
     let n = Float.to_int v in
     if n >= -107 && n <= 107 then add_byte b (n + 139)
@@ -790,24 +792,13 @@ let rec number b v =
       Buffer.add_uint16_be b (n land 0xFFFF)
     end
   end
-  else if v >= -32768. && v < 32768. then begin
-    add_byte b 255;
-    Buffer.add_int32_be b (Int32.of_float (Float.round (v *. 65536.)))
-  end
   else begin
-    let part = if v > 0. then 32767. else -32767. in
-    number b part;
-    number b (v -. part);
-    add_byte b 12;
-    add_byte b 10
+    add_byte b 255;
+    Buffer.add_int32_be b (Int32.of_float (v *. 65536.))
   end
 
-(* At most this many arguments go to one operator, so that a sum's parts fit
-   on CFF's stack of 48 beside them. *)
-let batch = 42
-
-(* [encoder g] is a sink that writes what it is given as glyph [g]'s
-   charstring, and a function that ends and returns it. *)
+(* [encoder g] is a sink that writes what it is given as glyph [g]'s charstring,
+   and a function that ends and returns it. *)
 let encoder g =
   let b = Buffer.create 256 and args = Buffer.create 64 in
   let x = ref 0. and y = ref 0. in
@@ -829,7 +820,7 @@ let encoder g =
   (* [segment o k] starts an argument batch of operator [o], [k] arguments
      a segment. *)
   let segment o k =
-    if !op <> o || !n + k > batch then flush ();
+    if !op <> o || !n + k > cff_stack then flush ();
     op := o;
     n := !n + k
   in

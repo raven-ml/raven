@@ -1052,6 +1052,39 @@ let hostile_cases =
       cff_bytes [ cat [ ns [ 30000; 30000 ]; esc 24; endchar ] ],
       `Malformed,
       "glyph 1: an arithmetic result 9e+08 out of range" );
+    ( "an hflex that undoes a rise of -32768",
+      cff_bytes
+        [
+          cat
+            [
+              ns [ 0; 0 ];
+              rmoveto;
+              ns [ 1; 1; -32768; 1; 1; 1; 1 ];
+              esc 34;
+              endchar;
+            ];
+        ],
+      `Malformed,
+      "glyph 1: an arithmetic result 32768 out of range" );
+    ( "an absolute value past the 16.16 range",
+      cff_bytes [ cat [ ns [ -32768 ]; esc 9; endchar ] ],
+      `Malformed,
+      "glyph 1: an arithmetic result 32768 out of range" );
+    ( "a flex1 that ends past the 16.16 range from its last control point",
+      cff_bytes
+        [
+          cat
+            [
+              ns [ 0; 0 ];
+              rmoveto;
+              ns (List.init 10 (fun i -> 30001 - (i mod 2)));
+              ns [ 1 ];
+              esc 37;
+              endchar;
+            ];
+        ],
+      `Malformed,
+      "glyph 1: an arithmetic result -150000 out of range" );
     ( "the random operator",
       cff_bytes [ cat [ esc 23; endchar ] ],
       `Unsupported,
