@@ -24,7 +24,8 @@ type reader
 (** Reads the channels of one mark, each evaluated once and, when [whole], read
     to the host at most once. *)
 
-val reader : whole:bool -> Figure.mark -> reader
+val reader : whole:bool -> Figure.mark -> Resolved.part -> reader
+(** [reader ~whole m part] reads [m], of [part] in its cell. *)
 
 type sel = All | Rows of int array  (** Flat indices of the mark's shape. *)
 

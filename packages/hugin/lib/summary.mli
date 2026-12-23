@@ -13,6 +13,7 @@ type input =
       keeps_row : bool;  (** A missing value keeps its row (colours). *)
       fitted : bool;  (** Its hull is summarised. *)
       counted : bool;  (** Its kept codes are. *)
+      spec : 'd Hugin_kit.Scale.t;  (** What [lift] is read through. *)
       lift : 'd Lift.t;
     }
       -> input
@@ -28,8 +29,6 @@ type t = {
   notes : string list;  (** Problems with the data, for warnings. *)
 }
 
-(** A mark's stacked length, stacked over every row that is not dropped, so
-    that each panel's stacks are those it draws. *)
 type stacked = {
   index : int;  (** The stacked input's binding index. *)
   starts : Nx.host Nx.float64_t;  (** [nan] where dropped. *)
@@ -38,15 +37,12 @@ type stacked = {
       (** Where the starts and the ends are finite and not missing for the
           scale. *)
 }
+(** A mark's stacked length, stacked over every row that is not dropped: fitting
+    reads its hull, and drawing the intervals of each panel's rows. *)
 
-val stack :
-  int array ->
-  input list ->
-  Stacked.t ->
-  missing:(Nx.host Nx.float64_t -> Nx.host Nx.bool_t) ->
-  stacked option
-(** [stack shape inputs st ~missing] is the stacked length [st] of a mark of
-    shape [shape], [missing] telling the values its scale cannot place. *)
+val stack : int array -> input list -> Stacked.t -> stacked option
+(** [stack shape inputs st] is the stacked length [st] of a mark of shape
+    [shape], [None] if it has no rows. *)
 
 val summarise :
   ?stacked:stacked -> int array -> input list -> Nx.host Nx.bool_t option -> t

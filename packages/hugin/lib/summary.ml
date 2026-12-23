@@ -9,6 +9,7 @@ type input =
       keeps_row : bool;
       fitted : bool;
       counted : bool;
+      spec : 'd Hugin_kit.Scale.t;
       lift : 'd Lift.t;
     }
       -> input
@@ -37,12 +38,13 @@ let kept_codes keep c =
   done;
   List.sort_uniq Int.compare !codes
 
-(* [key_values input] is the values that tell the columns of a stack apart. *)
-let key_values (In i) =
+(* [key input] is the values that tell the columns of a stack apart: of
+   quantities, their bits, those of [-0.] made those of [0.]. *)
+let key (In i) =
   match i.lift with
-  | Quantities q -> Stacked.Floats q.values
-  | Instants t -> Stacked.Ints t.counts
-  | Categories c -> Stacked.Ints c.codes
+  | Quantities q -> Nx.bitcast Nx.int64 (Nx.add_s q.values 0.)
+  | Instants t -> t.counts
+  | Categories c -> c.codes
 
 type stacked = {
   index : int;
@@ -62,18 +64,18 @@ let keeps shape inputs =
     (Nx.full Nx.bool shape true)
     inputs
 
-let stack shape inputs (stack : Stacked.t) ~missing =
+let stack shape inputs (stack : Stacked.t) =
   let find k = List.find_opt (fun (In i) -> i.index = k) inputs in
   match find stack.stacked with
-  | Some (In { lift = Quantities q; _ }) when Array.fold_left ( * ) 1 shape > 0
-    ->
+  | Some (In { lift = Quantities q; spec; _ })
+    when Array.fold_left ( * ) 1 shape > 0 ->
       let keep = keeps shape inputs in
       let lengths =
         Nx.where keep
           (Nx.broadcast_to shape q.values)
           (Nx.full Nx.float64 shape Float.nan)
       in
-      let keys = List.filter_map find stack.keys |> List.map key_values in
+      let keys = List.filter_map find stack.keys |> List.map key in
       let starts, ends =
         Stacked.intervals stack.offset shape ~lengths ~keys
       in
@@ -81,7 +83,8 @@ let stack shape inputs (stack : Stacked.t) ~missing =
       let starts = t starts and ends = t ends in
       (* An end is placed if finite and not missing for the scale. *)
       let placed v =
-        Nx.logical_and (Nx.isfinite v) (Nx.logical_not (missing v))
+        Nx.logical_and (Nx.isfinite v)
+          (Nx.logical_not (Hugin_kit.Scale.missing spec v))
       in
       Some
         {

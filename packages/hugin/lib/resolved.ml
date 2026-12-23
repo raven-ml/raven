@@ -497,7 +497,7 @@ let find_path id l =
     l
 
 type facet = Every | One of int option | Each of Nx.host Nx.int64_t
-type part = { px : facet; py : facet }
+type part = { px : facet; py : facet; stacked : Summary.stacked option }
 
 type panel = {
   pnid : id;
@@ -683,7 +683,7 @@ let inputs_of scales reads occ =
           fitted && (indexed d.lift || Role.shown_on b.role.use = Some `Legend)
         in
         let lift = Lift.eval occ.mark.shape ~role:b.role.name d.lift spec in
-        Some (Summary.In { index; keeps_row; fitted; counted; lift })
+        Some (Summary.In { index; keeps_row; fitted; counted; spec; lift })
   in
   List.filter_map Fun.id (List.mapi input occ.mark.bindings)
 
@@ -1002,48 +1002,35 @@ let afresh view figure =
       (group readings)
   in
   let groups = Array.of_list unfitted in
-  (* A mark's stack is the same in each panel's summary: it is made once. *)
-  let stacks = ref [] in
-  let summary occ pid mask =
-    let reads = snd (List.hd (reads_in unfitted pid pid [ occ ])) in
-    reading occ.mid (fun () ->
-        let inputs = inputs_of groups reads occ in
-        let same (mid, pid') =
-          Nx.Ptree.Path.equal mid occ.mid && Nx.Ptree.Path.equal pid pid'
-        in
-        let stacked =
-          match List.find_opt (fun (k, _) -> same k) !stacks with
-          | Some (_, s) -> s
-          | None ->
-              let s =
-                Option.bind (Stacked.of_mark occ.mark) (fun st ->
-                    let missing =
-                      let read = reads.(st.stacked) in
-                      match Option.map (fun i -> groups.(i)) read with
-                      | Some (F { kind = Quantities; spec; _ }) ->
-                          Scale.missing spec
-                      | _ -> Scale.missing (Scale.linear ())
-                    in
-                    Summary.stack occ.mark.shape inputs st ~missing)
-              in
-              stacks := ((occ.mid, pid), s) :: !stacks;
-              s
-        in
-        Summary.summarise ?stacked occ.mark.shape inputs mask)
+  let inputs occ pid =
+    inputs_of groups (snd (List.hd (reads_in unfitted pid pid [ occ ]))) occ
   in
+  (* Each mark's stacked length in its cell, and the summary of its rows. *)
   let base =
-    List.map (fun (pid, o) -> ((o.mid, pid), summary o pid None)) occs
+    List.map
+      (fun (pid, o) ->
+        let read =
+          reading o.mid (fun () ->
+              let shape = o.mark.shape and inputs = inputs o pid in
+              let stack = Stacked.of_mark o.mark in
+              let stacked = Option.bind stack (Summary.stack shape inputs) in
+              (stacked, Summary.summarise ?stacked shape inputs None))
+        in
+        ((o.mid, pid), read))
+      occs
   in
-  let summary_of (occ : occ) pid =
+  let read_of (occ : occ) pid =
     snd
       (List.find
          (fun ((mid, pid'), _) ->
            Nx.Ptree.Path.equal mid occ.mid && Nx.Ptree.Path.equal pid pid')
          base)
   in
+  let summary_of occ pid = snd (read_of occ pid) in
   let notes =
     List.concat_map
-      (fun ((mid, _), (s : Summary.t)) -> List.map (fun n -> (mid, n)) s.notes)
+      (fun ((mid, _), (_, (s : Summary.t))) ->
+        List.map (fun n -> (mid, n)) s.notes)
       base
   in
   let fit summary_of (F f) =
@@ -1078,7 +1065,8 @@ let afresh view figure =
               reading o.mid (fun () ->
                   let px, wx = facet_of o Role.fx fx
                   and py, wy = facet_of o Role.fy fy in
-                  ((o.mid, { px; py }), wx @ wy)))
+                  let stacked = fst (read_of o pid) in
+                  ((o.mid, { px; py; stacked }), wx @ wy)))
             c.occs
         in
         ( (pid, (c, panels_of pid fx fy, List.map fst parts)),
@@ -1095,7 +1083,12 @@ let afresh view figure =
         List.filter_map
           (fun p ->
             let fit_in mask =
-              let s = lazy (summary occ pid mask) in
+              let s =
+                lazy
+                  (reading mid (fun () ->
+                       Summary.summarise ?stacked:part.stacked occ.mark.shape
+                         (inputs occ pid) mask))
+              in
               let summary_of _ _ = Lazy.force s in
               Some (fit summary_of (F { f with key = Panel (mid, p.pnid) }))
             in

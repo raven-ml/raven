@@ -75,8 +75,14 @@ type facet =
   | Each of Nx.host Nx.int64_t
       (** Each row's category index, [-1] for none, where the data lives. *)
 
-type part = { px : facet; py : facet }
-(** Where the rows of a mark go among the panels of its cell. *)
+type part = {
+  px : facet;
+  py : facet;
+  stacked : Summary.stacked option;
+      (** Its stacked length, if any, over the rows of every panel. *)
+}
+(** Where the rows of a mark go among the panels of its cell, and in its stacks.
+*)
 
 type panel = {
   pnid : Common.id;  (** The cell's, or its facet panel's. *)

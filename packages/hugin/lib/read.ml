@@ -70,18 +70,17 @@ type source =
 type reader = {
   mark : mark;
   whole : bool;
-  stacks : (int option array * (float array * float array) option) list ref;
-      (* The stack of the mark per scales its bindings read. *)
+  stacked : Summary.stacked option;
   sources : ((int * int option) * source) list ref;
   floats : (Nx.host Nx.packed * float array) list ref;
   ints : (Nx.host Nx.packed * int64 array) list ref;
 }
 
-let reader ~whole mark =
+let reader ~whole mark (part : part) =
   {
     mark;
     whole;
-    stacks = ref [];
+    stacked = part.stacked;
     sources = ref [];
     floats = ref [];
     ints = ref [];
@@ -413,9 +412,8 @@ let position_room rooms (use : Role.use) i =
    normalised positions, which keep [rooms i axis]. The bands of a position made
    of bands within bands are those of [inner], their middles and their width in
    the band that holds them. *)
-let scaled ?(stack : (float array * float array) option)
-    ?(inner : (float array * float) option) ctx ~stroked ~rooms rd (B b as bd)
-    index sel i =
+let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
+    (B b as bd) index sel i =
   let (F f as s) = ctx.scales.(i) in
   let room = position_room rooms b.role.use i in
   let place = lerp (fst room, 1. -. snd room) in
@@ -444,14 +442,8 @@ let scaled ?(stack : (float array * float array) option)
              clamped scale leaves beyond its domain, as it is without clamp. *)
           let free = Scale.unclamped f.scale in
           let norm, unclamped, start =
-            match stack with
-            | None ->
-                let vs = floats rd v sel in
-                let unclamped s = Array.map (Scale.normalize s) vs in
-                (normalize vs, Option.map unclamped free, None)
-            | Some (starts, ends) ->
-                let n = count rd.mark.shape sel in
-                let at a = Array.init n (fun k -> a.(row_of sel k)) in
+            match rd.stacked with
+            | Some st when st.index = index ->
                 (* A start the scale cannot place, such as a pile's zero on a
                    log scale, is clamped into the domain, as a length's zero
                    is. *)
@@ -463,7 +455,12 @@ let scaled ?(stack : (float array * float array) option)
                     Scale.normalize f.scale (Float.max lo (Float.min hi v))
                   else u
                 in
-                (normalize (at ends), None, Some (Array.map start (at starts)))
+                let starts = Array.map start (floats rd st.starts sel) in
+                (normalize (floats rd st.ends sel), None, Some starts)
+            | Some _ | None ->
+                let vs = floats rd v sel in
+                let unclamped s = Array.map (Scale.normalize s) vs in
+                (normalize vs, Option.map unclamped free, None)
           in
           let zero = zero f.scale in
           let col =
@@ -577,56 +574,6 @@ let unscaled ctx rd (B b as bd) index sel =
   | Role.Colors | Role.Symbols | Role.Dashes | Role.Panels | Role.Param _ ->
       err "draw" "the role %s reads no scale" b.role.name
 
-(* [stacked ctx rd st reads] is the starts and ends of the stacked binding of
-   [st] over every row of the mark, its bindings reading the scales [reads]: a
-   row that some binding other than a colour misses is dropped and stacks
-   nothing. *)
-let stacked ctx rd (st : Stacked.t) reads =
-  let shape = rd.mark.shape in
-  let read index =
-    let (B b as bd) = List.nth rd.mark.bindings index in
-    let scale = Option.map (fun i -> (i, ctx.scales.(i))) reads.(index) in
-    let colour = match b.role.range with Role.Colors -> true | _ -> false in
-    (colour, source rd bd index scale)
-  in
-  let sources =
-    List.filter_map
-      (fun index ->
-        let (B b) = List.nth rd.mark.bindings index in
-        Option.map (fun _ -> read index) (data b.ch))
-      (List.init (List.length rd.mark.bindings) Fun.id)
-  in
-  let missing = function
-    | Values v -> Some (Nx.isnan v)
-    | Positions p -> Some (Nx.less_s p 0L)
-    | Counts (_, _, m) | Codes (_, m) -> m
-  in
-  let keep =
-    List.fold_left
-      (fun keep (colour, src) ->
-        match missing src with
-        | Some m when not colour ->
-            Nx.logical_and keep (Nx.logical_not (Nx.broadcast_to shape m))
-        | _ -> keep)
-      (Nx.full Nx.bool shape true)
-      sources
-  in
-  let key index =
-    match snd (read index) with
-    | Values v -> Stacked.Floats v
-    | Positions p | Counts (p, _, _) | Codes (p, _) -> Stacked.Ints p
-  in
-  match snd (read st.stacked) with
-  | Values v ->
-      let lengths =
-        Nx.where keep (Nx.broadcast_to shape v)
-          (Nx.full Nx.float64 shape Float.nan)
-      in
-      Some
-        (Stacked.intervals st.offset shape ~lengths
-           ~keys:(List.map key st.keys))
-  | Counts _ | Positions _ | Codes _ -> None
-
 let unit_square = Box2.v 0. 0. 1. 1.
 
 (* [cut m ~rooms reads] is where the rows of [m] are cut: along each axis, the
@@ -652,16 +599,6 @@ let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
   let m = rd.mark and stroked = stroked rd.mark in
   let n = count m.shape sel in
   let dropped = Array.make n false in
-  let stack = Stacked.of_mark m in
-  let intervals =
-    lazy
-      (match List.assoc_opt reads !(rd.stacks) with
-      | Some s -> s
-      | None ->
-          let s = Option.bind stack (fun st -> stacked ctx rd st reads) in
-          rd.stacks := (reads, s) :: !(rd.stacks);
-          s)
-  in
   (* The bands that the mark's rows take within the bands of the position
      [bd]. *)
   let inner (B b) =
@@ -690,16 +627,10 @@ let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
     match Channel.constant b.ch with
     | Some v -> column b.role (Array.make n v)
     | None ->
-        let stack =
-          match stack with
-          | Some st when st.stacked = index -> Lazy.force intervals
-          | _ -> None
-        in
         let col, miss =
           match
             Option.bind reads.(index)
-              (scaled ?stack ?inner:(inner bd) ctx ~stroked ~rooms rd bd index
-                 sel)
+              (scaled ?inner:(inner bd) ctx ~stroked ~rooms rd bd index sel)
           with
           | Some col -> col
           | None -> unscaled ctx rd bd index sel

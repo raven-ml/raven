@@ -600,7 +600,8 @@ let cut box p =
    covers at most the box. *)
 let draw_occ cx occ part targets =
   let m = occ.mark in
-  let full = Read.reader ~whole:true m and few = Read.reader ~whole:false m in
+  let full = Read.reader ~whole:true m part
+  and few = Read.reader ~whole:false m part in
   let draw t mask =
     let warn msg = t.notes <- (occ.mid, msg) :: t.notes in
     let reads = Option.get (find_path occ.mid t.fp.reads) in

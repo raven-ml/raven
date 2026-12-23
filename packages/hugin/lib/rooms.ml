@@ -256,7 +256,7 @@ let gather ?without texts (r : Resolved.t) : asks =
         let rows =
           Rows.present
             (Read.rows ctx
-               (Read.reader ~whole:true o.mark)
+               (Read.reader ~whole:true o.mark part)
                ~id:o.mid proj ~axes:(None, None) ~domain:(Box2.v 0. 0. 1. 1.)
                ~rooms:(fun _ _ -> (0., 0.))
                ~warn:ignore reads sel)
