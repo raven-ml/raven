@@ -925,6 +925,14 @@ let cropping =
         crop_adds_nothing_degenerate;
       cases "crop drops a closed subpath left with no area" ~id:fst no_area
         (fun (_, (b, p)) -> equal segs_exact [] (segs (Path.crop b p)));
+      test "crop keeps the part of a square one least float high and wide"
+        (fun () ->
+          let d = Float.succ 0. in
+          equal segs_exact
+            [ M (0., 0.); L (d, 0.); L (d, d); L (0., d); Z ]
+            (segs
+               (Path.crop unit_box
+                  (Path.polygon [| -1.; d; d; -1. |] [| 0.; 0.; d; d |]))));
       test "crop keeps a flat closed subpath within the box" (fun () ->
           let within = Path.polygon [| 0.2; 0.5; 0.8 |] [| 0.5; 0.5; 0.5 |]
           and crossing = Path.polyline [| 0.5; 2. |] [| 0.2; 0.2 |]
@@ -1230,6 +1238,16 @@ let near_box =
   group "near"
     [
       prop "near gives what a dashed pen shows in the box, at its length"
+        ~examples:
+          [
+            (* A segment of the least floats, whose half rounds to none. *)
+            ( [ (Float.succ 0., Float.pred 0.); (0., 0.) ],
+              false,
+              Affine.id,
+              Box2.v 0. 0. 1. 1.,
+              1.,
+              0. );
+          ]
         gen_near near_law;
       cases "a piece starts at its length, and says if its subpath ends"
         ~id:(fun (n, _, _) -> n)
@@ -1242,6 +1260,10 @@ let near_box =
             Path.polyline [| -20.; 5. |] [| 5.; 5. |],
             [ "start 18 -2 5"; "line 5 5"; "stop true" ] );
           ("beyond the reach", Path.polyline [| -20.; 50. |] [| 12.; 12. |], []);
+          (* The difference of its ends is beyond the floats. *)
+          ( "a segment longer than the floats",
+            Path.polyline [| -1e308; 1e308 |] [| 5.; 5. |],
+            [ "start 1e+308 -2 5"; "line 12 5"; "stop false" ] );
         ]
         (fun (_, p, expected) ->
           let calls = ref [] in

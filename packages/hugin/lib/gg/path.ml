@@ -266,6 +266,12 @@ let lerp u v t =
   if Float.is_finite d then u +. (t *. d)
   else 2. *. ((0.5 *. u) +. (t *. ((0.5 *. v) -. (0.5 *. u))))
 
+(* What points are multiplied by so that their differences are floats: [1.] if
+   [d], a length taken from the differences themselves, is finite, and [0.5] if
+   they overflow. Half the least float is 0., so halving always would lose what
+   is one long. *)
+let fitting d = if Float.is_finite d then 1. else 0.5
+
 (* [split t a b c d] is the control values of the parts of the cubic Bézier
    coordinate [a], [b], [c], [d] before and after [t], by de Casteljau. *)
 let split t a b c d =
@@ -640,14 +646,14 @@ let degenerate x y = function
    and its point farthest from it, as computed: as a region, [s] has no area.
    Points on an edge of the box are found so exactly. [s] is a region cut to the
    box, so rounding loses offsets only at the scale of the box's preimage, never
-   at that of points the cuts removed. The farthest point's difference scales
-   to at least 1/2, so the line's direction is never zero, as that of a point
-   near the start can round to beside a far one. The two products are compared,
-   each rounded on its own: ocamlopt on arm64 fuses [a *. b -. c *. d] into one
-   multiply-add, whose rounding can put a point off the line through itself.
-   The differences are halved and scaled by one power of two to at most 1, which
-   rounds them as they round unscaled, so that the products stay floats however
-   far the points lie. *)
+   at that of points the cuts removed. The farthest point's difference scales to
+   at least 1/2, so the line's direction is never zero, as that of a point near
+   the start can round to beside a far one. The two products are compared, each
+   rounded on its own: ocamlopt on arm64 fuses [a *. b -. c *. d] into one
+   multiply-add, whose rounding can put a point off the line through itself. The
+   differences are scaled by one power of two to at most 1, which rounds them as
+   they round unscaled, so that the products stay floats however far the points
+   lie. *)
 let flat s =
   let pts =
     List.concat_map
@@ -656,21 +662,22 @@ let flat s =
         | S_cubic (a, b, c, d, x, y) -> [ (a, b); (c, d); (x, y) ])
       s.segs
   in
-  let half v v0 = (0.5 *. v) -. (0.5 *. v0) in
-  let reach (x, y) =
-    Float.max (Float.abs (half x s.sx)) (Float.abs (half y s.sy))
-  in
-  let far, top =
+  let diff k v v0 = (k *. v) -. (k *. v0) in
+  let farthest k =
     List.fold_left
-      (fun ((_, top) as acc) pt ->
-        let r = reach pt in
-        if r > top then (pt, r) else acc)
+      (fun ((_, top) as acc) (x, y) ->
+        let r =
+          Float.max (Float.abs (diff k x s.sx)) (Float.abs (diff k y s.sy))
+        in
+        if r > top then ((x, y), r) else acc)
       ((s.sx, s.sy), 0.) pts
   in
+  let k = fitting (snd (farthest 1.)) in
+  let far, top = farthest k in
   if top = 0. then true
   else
     let e = -snd (Float.frexp top) in
-    let d v v0 = Float.ldexp (half v v0) e in
+    let d v v0 = Float.ldexp (diff k v v0) e in
     let ux = d (fst far) s.sx and uy = d (snd far) s.sy in
     List.for_all (fun (x, y) -> d x s.sx *. uy = d y s.sy *. ux) pts
 
@@ -894,10 +901,11 @@ let near ~tolerance ~m b ~reach ~along ~start ~line ~stop p =
   in
   let segment x y =
     let ax = !cx and ay = !cy in
-    let hx = (0.5 *. x) -. (0.5 *. ax) and hy = (0.5 *. y) -. (0.5 *. ay) in
-    let half = Float.hypot hx hy in
-    if half > 0. then begin
-      let vx = hx /. half and vy = hy /. half in
+    let k = fitting (Float.hypot (x -. ax) (y -. ay)) in
+    let dx = (k *. x) -. (k *. ax) and dy = (k *. y) -. (k *. ay) in
+    let l = Float.hypot dx dy in
+    if l > 0. then begin
+      let vx = dx /. l and vy = dy /. l in
       (* Lengths are measured from [(zx, zy)], a point of the segment within the
          reach, so that what lies there keeps its precision however far the
          segment's ends. *)
@@ -937,7 +945,7 @@ let near ~tolerance ~m b ~reach ~along ~start ~line ~stop p =
       (match reaches reached ax ay x y with
       | None -> halt false
       | Some z -> beside z);
-      len := !len +. (2. *. half);
+      len := !len +. (l /. k);
       cx := x;
       cy := y
     end
