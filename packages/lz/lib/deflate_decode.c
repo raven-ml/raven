@@ -370,11 +370,10 @@ struct cursor {
 #define EXTRACT(x, n) low((x), (n) & 63)
 #include "inflate_fast.h"
 
-#if defined(__x86_64__)
-#define HAVE_BMI2_PATH 1
+#if LZ_BMI2
 #include <immintrin.h>
 #define FAST fast_bmi2
-#define FAST_TARGET __attribute__((target("bmi2")))
+#define FAST_TARGET LZ_TARGET_BMI2
 #define EXTRACT(x, n) _bzhi_u64((x), (unsigned)(n))
 #include "inflate_fast.h"
 #endif
@@ -382,7 +381,7 @@ struct cursor {
 static enum fast_exit fast(const struct lz_deflate_dec *st, struct cursor *c,
                            uint8_t *out0, const uint8_t *hist,
                            const uint8_t *in_end, uint8_t *out_end) {
-#ifdef HAVE_BMI2_PATH
+#if LZ_BMI2
   if (lz_cpu_has(LZ_CPU_BMI2))
     return fast_bmi2(st, c, out0, hist, in_end, out_end);
 #endif
