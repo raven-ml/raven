@@ -1140,6 +1140,11 @@ let nice =
           let fit a b = ends (fit_floats a b (Scale.log ~base:2. ())) in
           equal ends_w (2., 32.) (fit 3. 30.);
           equal ends_w (2., 20.) (fit 3. 20.));
+      test "least floats are powers of a base next to 1" (fun () ->
+          (* Some 10^11 exponents have each of these floats as their power. *)
+          let a = 0x12p-1074 and b = 0x39p-1074 in
+          let s = Scale.log ~base:(1. +. 1e-13) () in
+          equal ends_w (a, b) (ends (fit_floats a b s)));
       test "symlog rounds to signed powers, zero and the constant" (fun () ->
           let fit a b = ends (fit_floats a b (Scale.symlog ())) in
           equal ends_w (-100., 1000.) (fit (-42.) 250.);

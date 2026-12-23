@@ -526,13 +526,14 @@ let invert : type d. d t -> float -> d option =
 (* Specifications and fitting *)
 
 (* [below b x] and [above b x] are the greatest power of [b] not above [x > 0]
-   and the least not below it. *)
+   and the least not below it. A power that is [x] ends the walk: in a base next
+   to [1] the powers of many exponents round to one float. *)
 let below base x =
   let i = ref (Float.to_int (Float.floor (Float.log x /. Float.log base))) in
   while Steps.power base !i > x do
     decr i
   done;
-  while Steps.power base (!i + 1) <= x do
+  while Steps.power base !i < x && Steps.power base (!i + 1) <= x do
     incr i
   done;
   Steps.power base !i
@@ -542,7 +543,7 @@ let above base x =
   while Steps.power base !i < x do
     incr i
   done;
-  while Steps.power base (!i - 1) >= x do
+  while Steps.power base !i > x && Steps.power base (!i - 1) >= x do
     decr i
   done;
   Steps.power base !i
