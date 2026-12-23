@@ -3,6 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+module Float_text = Nx_array.Dtype.Float_text
+
 let special x =
   if Float.is_nan x then Some "nan"
   else if x = Float.infinity then Some "inf"

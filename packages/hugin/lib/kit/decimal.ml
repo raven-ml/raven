@@ -139,7 +139,7 @@ let nat_of_digits s =
 
 (* Binary values *)
 
-module Float_text = Hugin_float_text.Float_text
+module Float_text = Nx_array.Dtype.Float_text
 
 (* [of_text neg (d, e)] is [±d × 10^e] for {!Float_text}'s digits, which have
    no leading or trailing zero, ["0"] for zero. *)

@@ -6,7 +6,7 @@ It renders to PNG, SVG and PDF with bundled fonts.
 
 - hugin depends on nx and its own sub-libraries only; never on talon.
 - A figure's SVG and PDF are the same bytes on every system. Floats are
-  written rounded once by hugin's own code.
+  written from nx's exact decimal digits, rounded once.
 - Its PNG is the same image within a few levels a channel, not the same
   bytes: OCaml fuses multiply-adds on arm64 and not on x86-64, and libm's
   last bits differ. Tests compare rasters within a stated tolerance

@@ -1,4 +1,4 @@
-(tests
- (names test_float_text test_float_print)
+(test
+ (name test_float_print)
  (package hugin)
- (libraries hugin_float_text windtrap))
+ (libraries hugin_float_text nx.array windtrap))

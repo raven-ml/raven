@@ -9,7 +9,7 @@
    from Float_text, whose own suite checks them against an exact reference. *)
 
 open Windtrap
-module F = Hugin_float_text.Float_text
+module F = Nx_array.Dtype.Float_text
 module P = Hugin_float_text.Float_print
 
 (* [decimal s] is the sign and the decimal of the finite number [s] writes, as
