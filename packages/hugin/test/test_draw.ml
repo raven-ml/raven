@@ -7162,6 +7162,121 @@ let passing =
             (Picture.fill Color.red (Path.circle (P2.v 0. 0.) 20.)));
     ]
 
+(* The facet channel of an inset: none, a constant, or the codes of categories,
+   some of them missing. "d" is a category of no other mark. *)
+type facets = No_facet | Constant of string | Codes of int option list
+
+let facet_names = [| "a"; "b"; "c"; "d" |]
+
+(* [codes_channel cs] is the categories of the codes [cs], and only those they
+   use. *)
+let codes_channel cs =
+  let used = List.sort_uniq Int.compare (List.filter_map Fun.id cs) in
+  let labels = Array.of_list (List.map (Array.get facet_names) used) in
+  let code c = Option.get (List.find_index (Int.equal c) used) in
+  let codes = List.map (Option.fold ~none:0 ~some:code) cs in
+  cat
+    ~valid:(bools (Array.of_list (List.map Option.is_some cs)))
+    ~labels
+    (i64 (Array.of_list (List.map Int64.of_int codes)))
+
+let facet_channel = function
+  | No_facet -> None
+  | Constant c -> Some (const c)
+  | Codes cs -> Some (codes_channel cs)
+
+let pp_facets ppf = function
+  | No_facet -> Format.pp_print_string ppf "none"
+  | Constant c -> Format.fprintf ppf "constant %s" c
+  | Codes cs ->
+      let code = Option.fold ~none:"-" ~some:(Array.get facet_names) in
+      Format.pp_print_string ppf (String.concat " " (List.map code cs))
+
+let gen_inset_facets =
+  let open Gen in
+  let pp ppf (around, (fx, fy)) =
+    Format.fprintf ppf "%s, fx %a, fy %a"
+      (if around then "facets around" else "alone")
+      pp_facets fx pp_facets fy
+  in
+  let facet n =
+    frequency
+      [
+        (2, constant No_facet);
+        (2, map (fun c -> Constant c) (of_list (Array.to_list facet_names)));
+        ( 4,
+          map
+            (fun cs -> Codes cs)
+            (list ~size:(constant n)
+               (frequency
+                  [ (4, map Option.some (int_range 0 3)); (1, constant None) ]))
+        );
+      ]
+  in
+  with_pp pp
+    (let* n = int_range 0 3 in
+     pair bool (pair (facet n) (facet n)))
+
+(* Law: an inset lies once in each panel that a mark of its facet channels draws
+   in, and in no other. *)
+let inset_facets_law (around, (fx, fy)) =
+  let drawn_in = ref [] in
+  let probe =
+    Mark.v ~name:"probe"
+      (List.filter_map Fun.id
+         [
+           Option.map (Mark.bind Role.fx) (facet_channel fx);
+           Option.map (Mark.bind Role.fy) (facet_channel fy);
+         ])
+      (fun r ->
+        drawn_in := Coord.point (Mark.projection r) 0.5 0.5 :: !drawn_in;
+        Picture.empty)
+  in
+  let base =
+    if around then
+      dot ~x:(const 0.5) ~y:(const 0.5)
+        ~fx:(strings [| "a"; "b"; "c" |])
+        ~fy:(strings [| "a"; "b"; "c" |])
+        ()
+    else layer []
+  in
+  let inset =
+    inset ?fx:(facet_channel fx) ?fy:(facet_channel fy) ~at:(Box2.v 0. 0. 1. 1.)
+      (name "over" (layer []))
+  in
+  let l =
+    layout (Size.panels 40. 30.)
+      (resolve (layer [ base; probe; name "inset" inset ]))
+  in
+  ignore (draw ~density:1. l);
+  let insets, panels =
+    List.partition
+      (fun (p : Layout.panel) ->
+        Nx.Ptree.Path.equal p.id (path [ Field "inset"; Field "over" ]))
+      (Layout.panels l)
+  in
+  let mid (p : Layout.panel) = Box2.mid p.box in
+  let near a b =
+    Float.abs (P2.x a -. P2.x b) < 1e-6 && Float.abs (P2.y a -. P2.y b) < 1e-6
+  in
+  let count ps (p : Layout.panel) =
+    List.length (List.filter (near (mid p)) ps)
+  in
+  let lies = List.map (count (List.map mid insets)) panels in
+  equal (list int) (List.map (count !drawn_in) panels) lies;
+  equal int (List.length insets) (List.fold_left ( + ) 0 lies);
+  let some k = List.exists (Int.equal k) lies in
+  let codes = function Codes cs -> cs | No_facet | Constant _ -> [] in
+  let cs = codes fx in
+  cover "no channel" (fx = No_facet && fy = No_facet);
+  cover "both channels" (fx <> No_facet && fy <> No_facet);
+  cover "a panel with it beside one without" (some 0 && some 1);
+  cover "no panel" (not (some 1));
+  cover "a missing row" (List.mem None cs);
+  cover "two rows of one panel"
+    (List.compare_lengths cs (List.sort_uniq compare cs) > 0 && codes fy = []);
+  cover "a category of its own" (around && List.mem (Some 3) cs)
+
 let insets_group =
   let half = Box2.v 0.5 0. 0.5 1. in
   let filled =
@@ -7192,6 +7307,8 @@ let insets_group =
           let img = page_of (Size.panels 200. 160.) f in
           equal (array int) (rgba Color.red) (levels_at img (P2.v 112. 85.));
           equal (array int) (rgba Color.blue) (levels_at img (P2.v 103. 85.)));
+      prop "lies once in each panel where a mark of its facets has a row"
+        gen_inset_facets inset_facets_law;
       test "gives its warnings once, however often it is repeated" (fun () ->
           let x = strings [| "a"; "\u{10FFFD}" |] in
           let d =

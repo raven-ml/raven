@@ -564,12 +564,13 @@ let shown c reads on =
                if Role.shown_on b.role.use = Some on then reads.(i) else None)
              o.mark.bindings)
   in
-  List.find_map read c.occs
+  List.find_map read (readers c)
 
 (* [facet_index scales c pid on] is the index in [scales] of the scale the facet
    [on] reads in the cell [pid] of content [c]. A facet scale is never
    independent per panel, so every panel of the cell reads it. *)
-let facet_index scales c pid on = shown c (reads_in scales pid pid c.occs) on
+let facet_index scales c pid on =
+  shown c (reads_in scales pid pid (readers c)) on
 
 (* The name of each category of [s], and the text it is shown by. *)
 let categories (s : string Scale.t) =
@@ -658,6 +659,12 @@ let mask part p =
   | `None, _ | _, `None -> `None
   | `All, m | m, `All -> m
   | `Mask m, `Mask m' -> `Mask (Nx.logical_and m m')
+
+let lies part p =
+  match mask part p with
+  | `All -> true
+  | `None -> false
+  | `Mask rows -> Nx.item [] (Nx.any rows)
 
 (* Resolved figures *)
 
@@ -1002,7 +1009,9 @@ let afresh view figure =
   in
   check_coords cells;
   let occs =
-    List.concat_map (fun (pid, c) -> List.map (fun o -> (pid, o)) c.occs) cells
+    List.concat_map
+      (fun (pid, c) -> List.map (fun o -> (pid, o)) (readers c))
+      cells
   in
   let readings = List.concat_map (fun (pid, o) -> readings_of pid o) occs in
   check_panel_scales readings;
@@ -1094,7 +1103,7 @@ let afresh view figure =
                   and py, wy = facet_of o Role.fy fy in
                   let stacked = fst (read_of o pid) in
                   ((o.mid, { px; py; stacked }), wx @ wy)))
-            c.occs
+            (readers c)
         in
         ( (pid, (c, panels_of pid fx fy, List.map fst parts)),
           List.concat_map snd parts ))
@@ -1182,7 +1191,7 @@ let afresh view figure =
     List.map
       (fun (pid, (content, panels, parts)) ->
         let read p =
-          { p with reads = reads_in scales pid p.pnid content.occs }
+          { p with reads = reads_in scales pid p.pnid (readers content) }
         in
         let facet on = facet_index scales content pid on in
         let fx = facet (`Header Role.X) and fy = facet (`Header Role.Y) in
@@ -1283,9 +1292,9 @@ let rec pp_shaped cells ppf (pid, s) =
       List.iter (fun (_, g, _) -> Format.fprintf ppf "@,%a" pp_guide g) c.guides;
       List.iter (Format.fprintf ppf "@,frame %a" pp_id) c.frames;
       List.iter
-        (fun (id, at, s) ->
-          Format.fprintf ppf "@,@[<v 2>inset %a@,%a@]" Hugin_gg.Box2.pp at
-            (pp_shaped cells) (id, s))
+        (fun i ->
+          Format.fprintf ppf "@,@[<v 2>inset %a@,%a@]" Hugin_gg.Box2.pp i.at
+            (pp_shaped cells) (i.root, i.inner))
         c.insets;
       (match Option.map (fun c -> c.panels) (find_path pid cells) with
       | Some [ p ] when Nx.Ptree.Path.equal p.pnid pid -> ()

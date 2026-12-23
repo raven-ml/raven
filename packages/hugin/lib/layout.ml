@@ -467,7 +467,7 @@ let fit ?at texts asks (size : Size.t) r ((id, _) as fig) =
    warnings. *)
 let rec sheets ?at texts asks size r ((id, s) as fig) =
   let ((sheet, _) as laid) = fit ?at texts asks size r fig in
-  let inset (p : panel) (id, part, s) =
+  let inset (p : panel) { at = part; root; inner; _ } =
     let corner x y = Coord.point p.projection x y in
     let on =
       Box2.of_pts
@@ -478,15 +478,18 @@ let rec sheets ?at texts asks size r ((id, s) as fig) =
       { width = Page (Box2.w on); height = Page (Box2.h on) }
     in
     let at = P2.v (Box2.minx on) (Box2.miny on) in
-    let laid, insets = sheets ~at texts asks size r (id, s) in
+    let laid, insets = sheets ~at texts asks size r (root, inner) in
     laid :: insets
   in
   let of_cell (pid, (c : content)) =
     let cell = Option.get (find_path pid r.cells) in
     let of_panel (p, _) =
       let here (q : Resolved.panel) = Nx.Ptree.Path.equal q.pnid p.id in
-      if List.exists here cell.panels then List.concat_map (inset p) c.insets
-      else []
+      match List.find_opt here cell.panels with
+      | None -> []
+      | Some q ->
+          let lies i = lies (Option.get (find_path i.where.mid cell.parts)) q in
+          List.concat_map (inset p) (List.filter lies c.insets)
     in
     if c.insets = [] then [] else List.concat_map of_panel sheet.panels
   in

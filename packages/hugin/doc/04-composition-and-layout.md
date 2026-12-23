@@ -180,6 +180,36 @@ val zoomed : Hugin.t =
 
 It covers what lies under it, so place it where the panel is empty.
 
+Over facets, an inset is drawn in every panel, as a mark without facet
+channels is. Its own `~fx` and `~fy` put it in the panels of their categories:
+
+```ocaml {.run}
+let storm =
+  let day = Nx.arange_f Nx.float64 0. 120. 1. in
+  let column a = Nx.create Nx.float64 [| 2; 1 |] a in
+  let seasons = Nx.sin (Nx.add (Nx.div_s day 14.) (column [| 0.; 1. |])) in
+  let surge = Nx.exp (Nx.neg (Nx.div_s (Nx.square (Nx.sub_s day 75.)) 4.)) in
+  let flow = Nx.add (Nx.add_s seasons 2.) (Nx.mul (column [| 0.; 5. |]) surge) in
+  let stations = Nx.create Nx.int32 [| 2; 1 |] [| 0l; 1l |] in
+  let days = Nx.R (70, 81) in
+  layer
+    [
+      line ~x:(num ~title:"day" day) ~y:(num ~title:"flow (m³/s)" flow)
+        ~fx:(cat ~labels:[| "north"; "south" |] stations) ();
+      inset ~fx:(const "south")
+        ~at:(Box2.v 0.02 0.4 0.55 0.6)
+        (line ~x:(num (Nx.slice [ days ] day)) ~y:(num (Nx.slice [ Nx.I 1; days ] flow)) ());
+    ]
+```
+
+```output
+val storm : Hugin.t =
+```
+
+![Figure of line marks](04-composition-and-layout.figures/b09b395712aa96d159a3bd7cd8f5e87e.svg)
+
+`~fx:(strings [| "north"; "south" |])` would draw it in both.
+
 ## Titles and coordinates
 
 `title` sets a bold title above a figure, aligned with the left edge of its
@@ -285,4 +315,4 @@ rendering.
 let () = List.iter Sys.remove [ "print-column.pdf"; "dark.png"; "slide.png" ]
 ```
 
-<!-- quill d17b58020b15884ddb978f14f06ef2f5 -->
+<!-- quill 69ce06def7d6e1507166f41eb75cf9cb -->

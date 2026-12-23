@@ -1440,9 +1440,14 @@ val clip : t -> t
     there under [clip], so a figure whose ink lies in its panels draws as it
     does without [clip]. *)
 
-val inset : at:Box2.t -> t -> t
-(** [inset ~at f] is the figure [f] drawn over a panel, on the part [at] of its
-    box in normalised positions:
+val inset :
+  ?fx:(string, string) channel ->
+  ?fy:(string, string) channel ->
+  at:Box2.t ->
+  t ->
+  t
+(** [inset ~fx ~fy ~at f] is the figure [f] drawn over a panel, on the part [at]
+    of its box in normalised positions:
     [layer [ curve; inset ~at:(Box2.v 0.5 0.5 0.5 0.5) tail ]] draws [tail],
     with its axes, legends and titles, on the upper right quarter of the panel
     of [curve]. Alone, it is an empty panel with [f] over it.
@@ -1456,13 +1461,20 @@ val inset : at:Box2.t -> t -> t
     its part first and hides what lies there, and nothing of [f] is painted
     beyond.
 
-    An inset takes no room and adds nothing to the scales of its panel. Like a
-    mark without facets, it is drawn in each facet panel of its cell, and a
-    {!layer} repeats it over a grid.
+    [fx] and [fy] are the facet channels of a mark ({!section-facets}), and [f]
+    is drawn once in each panel where a row of them lies:
+    [inset ~fx:(const "south") ~at f] is in the panel of ["south"] alone,
+    [inset ~fx:(strings [| "south"; "west" |]) ~at f] in two panels, and
+    [inset ~at f], whose one row lies in every panel, in each panel of its cell.
+    A {!layer} repeats an inset over a grid. An inset takes no room and adds
+    nothing to the scales of its panel but the categories that [fx] and [fy]
+    hold as data: with a constant that names no panel, it is drawn nowhere, with
+    a warning.
 
     Raises [Invalid_argument] if [at] is empty or passes the panel's box, from
-    [(0, 0)] to [(1, 1)]. {!layout} raises [Invalid_argument] if its part is too
-    small for [f], naming a size of that part that holds it. *)
+    [(0, 0)] to [(1, 1)], or if [fx] and [fy] do not broadcast. {!layout} raises
+    [Invalid_argument] if its part is too small for [f], naming a size of that
+    part that holds it. *)
 
 val name : string -> t -> t
 (** [name s f] is [f] with the id segment [Field s] in place of its index

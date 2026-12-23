@@ -1284,6 +1284,14 @@ let inset_ =
           let r = resolve ~view (layer [ a; inset f ]) in
           equal string "" (messages (Resolved.warnings r));
           equal floats (4., 4.) (hull ~at:inner r "x"));
+      test "warns of a facet constant that names no panel" (fun () ->
+          let at = Box2.v 0. 0. 1. 1. in
+          let faceted = dot1 [| 0.; 1. |] [| 0.; 1. |] ~fx:(dim 0) in
+          let r =
+            resolve (layer [ faceted; Hugin.inset ~fx:(const "2") ~at b ])
+          in
+          equal string "the facet constant \"2\" of fx names no panel"
+            (messages (Resolved.warnings r)));
       test "is reached by no share around it" (fun () ->
           let f = layer [ a; inset (dot1 [| 0. |] [| 0. |] ~fill:(dim 0)) ] in
           contains

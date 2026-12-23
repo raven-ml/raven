@@ -56,9 +56,16 @@ type content = {
   held : (Common.id * shares) list;
       (** The nodes that lie in the content, each with the scopes a channel
           there reads. *)
-  insets : (Common.id * Hugin_gg.Box2.t * shaped) list;
-      (** The figures drawn over each panel, each with its root and its part of
-          the panel. *)
+  insets : inset list;
+}
+
+and inset = {
+  where : occ;
+      (** The mark of its facet channels: it lies in the panels where a row of
+          them does. *)
+  at : Hugin_gg.Box2.t;  (** Its part of the panel. *)
+  root : Common.id;
+  inner : shaped;
 }
 
 and shaped = { titles : (Text.Layout.halign * Text.t) list; body : body }
@@ -92,6 +99,10 @@ type t = { shaped : shaped; order : Common.id list; reads : read list }
 
 val arrange : View.t -> Figure.t -> t
 (** [arrange view f] is [f] arranged, its binds reading [view]. *)
+
+val readers : content -> occ list
+(** [readers c] is what reads the scales of the panels of [c]: its marks, then
+    the marks that place its insets. *)
 
 val panels : Common.id -> shaped -> (Common.id * content) list
 (** [panels id s] is the cells of the figure [s] of root [id] that hold content,

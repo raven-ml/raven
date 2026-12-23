@@ -74,7 +74,7 @@ type recipe =
   | R_share of string * bool * recipe
   | R_coord of float option * recipe
   | R_clip of recipe
-  | R_inset of int * recipe
+  | R_inset of int option * int * recipe
 
 let tensors = Array.init 3 (fun _ -> f32 [| 3 |])
 let masks = Array.init 2 (fun _ -> mask [| 3 |])
@@ -118,7 +118,9 @@ let rec build = function
       share [ (s, if indep then `Independent else `Shared) ] (build r)
   | R_coord (aspect, r) -> coord (Coord.cartesian ?aspect ()) (build r)
   | R_clip r -> clip (build r)
-  | R_inset (i, r) -> inset ~at:parts.(i) (build r)
+  | R_inset (fx, i, r) ->
+      let fx = Option.map (fun k -> const (string_of_int k)) fx in
+      inset ?fx ~at:parts.(i) (build r)
 
 let pp_list pp ppf l =
   Format.fprintf ppf "[%a]"
@@ -161,7 +163,10 @@ let rec pp_recipe ppf = function
   | R_coord (a, r) ->
       Format.fprintf ppf "@[coord %a (%a)@]" pp_aspect a pp_recipe r
   | R_clip r -> Format.fprintf ppf "@[clip (%a)@]" pp_recipe r
-  | R_inset (i, r) -> Format.fprintf ppf "@[inset %d (%a)@]" i pp_recipe r
+  | R_inset (fx, i, r) ->
+      Format.fprintf ppf "@[inset %a %d (%a)@]"
+        (Format.pp_print_option Format.pp_print_int)
+        fx i pp_recipe r
 
 let rec gen_recipe depth =
   let open Gen in
@@ -217,7 +222,10 @@ let rec gen_recipe depth =
             (pair (of_list [ "x"; "color" ]) (pair bool sub)) );
         (1, map (fun (a, r) -> R_coord (a, r)) (pair aspect sub));
         (1, map (fun r -> R_clip r) sub);
-        (1, map (fun (i, r) -> R_inset (i, r)) (pair (int_range 0 1) sub));
+        ( 1,
+          map
+            (fun (fx, (i, r)) -> R_inset (fx, i, r))
+            (pair (option (int_range 0 1)) (pair (int_range 0 1) sub)) );
       ]
 
 let gen_recipe = Gen.with_pp pp_recipe (gen_recipe 3)
@@ -253,7 +261,9 @@ let rec variants r =
     | R_coord (a, x) -> [ R_coord (other_aspect a, x) ]
     (* A clip has no argument: its near miss is the figure it wraps. *)
     | R_clip x -> [ x ]
-    | R_inset (i, x) -> [ R_inset (1 - i, x) ]
+    | R_inset (fx, i, x) ->
+        let fx' = match fx with None -> Some 0 | Some _ -> None in
+        [ R_inset (fx, 1 - i, x); R_inset (fx', i, x) ]
   in
   (* [each l] is [l] with one element replaced by one of its variants. *)
   let rec each = function
@@ -280,7 +290,7 @@ let rec variants r =
     | R_share (s, i, x) -> List.map (fun x -> R_share (s, i, x)) (variants x)
     | R_coord (a, x) -> List.map (fun x -> R_coord (a, x)) (variants x)
     | R_clip x -> List.map (fun x -> R_clip x) (variants x)
-    | R_inset (i, x) -> List.map (fun x -> R_inset (i, x)) (variants x)
+    | R_inset (fx, i, x) -> List.map (fun x -> R_inset (fx, i, x)) (variants x)
     | R_dot _ | R_line _ | R_bar _ | R_mapped _ | R_level _ | R_custom _
     | R_axis _ | R_legend _ | R_frame | R_bind _ ->
         []
@@ -332,7 +342,8 @@ let near_misses =
       R_share ("x", false, R_bar 0);
       R_coord (None, R_bar 0);
       R_clip (R_bar 0);
-      R_inset (0, R_bar 0);
+      R_inset (None, 0, R_bar 0);
+      R_inset (Some 1, 0, R_bar 0);
     ]
 
 let recipes_law (r, r') =
@@ -1201,6 +1212,15 @@ let inset_ =
           ("a nan corner", refused (at Float.nan 0. 1. 1.));
           ("a nan height", refused (at 0. 0. 1. Float.nan));
         ];
+      test "raises if its facet channels do not broadcast"
+        (refused
+           ~sub:
+             "Hugin.inset: the channel of fy, of shape [3], does not broadcast \
+              with the shape [2]" (fun () ->
+             inset
+               ~fx:(strings [| "a"; "b" |])
+               ~fy:(strings [| "p"; "q"; "r" |])
+               ~at:(Box2.v 0. 0. 1. 1.) a));
     ]
 
 let title_ =

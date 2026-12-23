@@ -97,12 +97,17 @@ type cell = {
   fx : int option;  (** The index in the scales of its fx scale. *)
   fy : int option;
   panels : panel list;  (** By fy category, then fx category. *)
-  parts : (Common.id * part) list;  (** Per mark. *)
+  parts : (Common.id * part) list;
+      (** Per mark, those that place its insets included. *)
 }
 
 val mask : part -> panel -> [ `All | `None | `Mask of Nx.host Nx.bool_t ]
 (** [mask part p] is the rows of a mark of [part] in [p]: all, none, or those of
     a mask that broadcasts to the mark's shape. *)
+
+val lies : part -> panel -> bool
+(** [lies part p] is [true] iff a row of a mark of [part], which has one, lies
+    in [p]. *)
 
 val shown :
   Arrange.content ->

@@ -88,7 +88,7 @@ type t =
   | Clip of t
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
-  | Inset of Box2.t * t
+  | Inset of { where : mark; at : Box2.t; f : t }
   | Guide of guide
   | Frame
 
@@ -241,7 +241,8 @@ let rec equal f g =
       | Some Type.Equal -> fn == fn'
       | None -> false)
   | Guide g, Guide g' -> equal_guide g g'
-  | Inset (at, f), Inset (at', g) -> Box2.equal at at' && equal f g
+  | Inset a, Inset b ->
+      equal_mark a.where b.where && Box2.equal a.at b.at && equal a.f b.f
   | Frame, Frame -> true
   | ( ( Mark _ | Layer _ | Grid _ | Span _ | Share _ | Title _ | Coord_sys _
       | Clip _ | Name _ | Bind _ | Inset _ | Guide _ | Frame ),
@@ -749,7 +750,10 @@ let name s f =
 
 let bind k fn = Bind (k, fn)
 
-let inset ~at f =
+(* An inset lies in the panels where a mark of its facet channels has a row. *)
+let undrawn _ = Picture.empty
+
+let inset ?fx ?fy ~at f =
   let within lo hi = 0. <= lo && lo < hi && hi <= 1. in
   if
     not
@@ -759,7 +763,11 @@ let inset ~at f =
     err "inset"
       "the box %a is empty or passes the panel's, from (0, 0) to (1, 1)" Box2.pp
       at;
-  Inset (at, f)
+  let facet role =
+    Option.map (fun ch -> B { role; ch; imply = None; stack = None })
+  in
+  let facets = List.filter_map Fun.id [ facet Role.fx fx; facet Role.fy fy ] in
+  Inset { where = make_mark "inset" ~name:"inset" facets undrawn; at; f }
 
 let axis' ?side ?(grid = false) ?(show = true) ?title scale =
   let side = Option.map (fun s -> (s : side :> place)) side in

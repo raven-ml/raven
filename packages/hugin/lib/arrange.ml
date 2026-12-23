@@ -62,9 +62,14 @@ type content = {
   held : (id * shares) list;
       (* The nodes that lie in the content, each with the scopes a channel there
          reads. *)
-  insets : (id * Hugin_gg.Box2.t * shaped) list;
-      (* The figures drawn over each panel, each with its root and its part of
-         the panel. *)
+  insets : inset list;
+}
+
+and inset = {
+  where : occ; (* It lies in the panels where this mark has a row. *)
+  at : Hugin_gg.Box2.t; (* Its part of the panel. *)
+  root : id;
+  inner : shaped;
 }
 
 and shaped = { titles : (Text.Layout.halign * Text.t) list; body : body }
@@ -89,6 +94,9 @@ and cell = {
   s : shaped;
 }
 
+(* [readers c] is the marks of [c] and those that place its insets: what reads
+   the scales of its panels. *)
+let readers c = c.occs @ List.map (fun i -> i.where) c.insets
 let single content = { titles = []; body = Single content }
 
 let no_content =
@@ -126,11 +134,12 @@ let rename old cid =
   let shares s =
     { s with given = List.map (fun (n, k) -> (n, key k)) s.given }
   in
+  let occ (o : occ) = { o with shares = shares o.shares } in
   map_contents (fun c ->
       {
         c with
-        occs =
-          List.map (fun (o : occ) -> { o with shares = shares o.shares }) c.occs;
+        occs = List.map occ c.occs;
+        insets = List.map (fun i -> { i with where = occ i.where }) c.insets;
         guides = List.map (fun (id, g, k) -> (id, g, key k)) c.guides;
         held = List.map (fun (id, s) -> (id, shares s)) c.held;
       })
@@ -242,7 +251,7 @@ let figures s =
     else
       List.fold_left
         (fun acc (_, c) ->
-          List.fold_left (fun acc (id, _, s) -> add acc id s) acc c.insets)
+          List.fold_left (fun acc i -> add acc i.root i.inner) acc c.insets)
         ((id, s) :: acc) (panels id s)
   in
   List.rev (add [] Nx.Ptree.Path.root s)
@@ -256,7 +265,9 @@ let reads s =
   in
   List.concat_map
     (fun (_, c) ->
-      List.concat_map (fun o -> List.filter_map read o.mark.bindings) c.occs)
+      List.concat_map
+        (fun o -> List.filter_map read o.mark.bindings)
+        (readers c))
     (panels Nx.Ptree.Path.root s)
 
 (* [check_share id pairs f s] checks the shares [pairs] of the node [id] over
@@ -435,21 +446,21 @@ let whole id = { shares = { figure = id; given = [] }; pending = []; cell = id }
 let rec walk st (env : env) ~in_cell id f =
   let record () = st.nodes <- id :: st.nodes in
   let here = [ (id, env.shares) ] in
+  let occ mark =
+    st.marks <- st.marks + 1;
+    {
+      mid = id;
+      mark;
+      order = st.marks;
+      shares = env.shares;
+      per_panel = env.pending;
+      clipped = false;
+    }
+  in
   match f with
   | Mark mark ->
       record ();
-      st.marks <- st.marks + 1;
-      let occ =
-        {
-          mid = id;
-          mark;
-          order = st.marks;
-          shares = env.shares;
-          per_panel = env.pending;
-          clipped = false;
-        }
-      in
-      single { no_content with occs = [ occ ]; held = here }
+      single { no_content with occs = [ occ mark ]; held = here }
   | Guide g ->
       record ();
       let guides = [ (id, g, key_of env g.scale) ] in
@@ -470,10 +481,13 @@ let rec walk st (env : env) ~in_cell id f =
       if not in_cell then err "resolve" "%a spans cells outside a grid" pp_id id;
       walk st env ~in_cell id f
   | Name (_, f) -> walk st env ~in_cell id f
-  | Inset (at, f) ->
+  | Inset { where; at; f } ->
       record ();
-      let figure (id, f) = (id, at, walk st (whole id) ~in_cell:false id f) in
-      let insets = List.map figure (children st id [ f ]) in
+      let where = occ where in
+      let inset (root, f) =
+        { where; at; root; inner = walk st (whole root) ~in_cell:false root f }
+      in
+      let insets = List.map inset (children st id [ f ]) in
       single { no_content with insets; held = here }
   | Bind _ -> walk st env ~in_cell id (force st f)
   | Layer [] ->

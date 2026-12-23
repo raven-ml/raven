@@ -2113,6 +2113,14 @@ let inset_law (c, (k, ((x, pw), (y, ph)))) =
 
 let inset_group =
   let part = Box2.v 0.5 0.25 0.5 0.75 in
+  (* The data area of [bare] on [part] of a panel. *)
+  let in_part (outer : Box2.t) =
+    Box2.v
+      (Box2.minx outer +. (0.5 *. Box2.w outer) +. margin)
+      (Box2.miny outer +. (0.25 *. Box2.h outer) +. margin)
+      ((0.5 *. Box2.w outer) -. (2. *. margin))
+      ((0.75 *. Box2.h outer) -. (2. *. margin))
+  in
   group "inset"
     [
       prop "lies on its part as a figure of that size does on its page"
@@ -2129,18 +2137,63 @@ let inset_group =
             lay (Size.panels 200. 200.)
               (layer [ in_facets ramp; inset ~at:part (layer [ bare; f ]) ])
           in
-          let in_part (outer : Box2.t) =
-            Box2.v
-              (Box2.minx outer +. (0.5 *. Box2.w outer) +. margin)
-              (Box2.miny outer +. (0.25 *. Box2.h outer) +. margin)
-              ((0.5 *. Box2.w outer) -. (2. *. margin))
-              ((0.75 *. Box2.h outer) -. (2. *. margin))
-          in
           match boxes l with
           | [ p; q; p1; p2; q1; q2 ] ->
               equal (list box_close)
                 (List.map in_part [ p; p1; q; q1 ])
                 [ p1; p2; q1; q2 ]
+          | bs -> failf "%d panels" (List.length bs));
+      test "reads the facets around it, and those inside it their own"
+        (fun () ->
+          let around =
+            dot ~x:(num ramp) ~y:(num ramp)
+              ~fx:(strings [| "p"; "q"; "p"; "q" |])
+              ()
+          and inner =
+            layer [ in_facets ramp; inset ~fx:(const "b") ~at:part bare ]
+          in
+          let l =
+            lay (Size.panels 300. 200.)
+              (layer [ around; inset ~fx:(const "q") ~at:part inner ])
+          in
+          equal int 0 (List.length (Layout.warnings l));
+          let holds (outer : Box2.t) (b : Box2.t) =
+            Box2.minx outer <= Box2.minx b
+            && Box2.miny outer <= Box2.miny b
+            && Box2.maxx b <= Box2.maxx outer
+            && Box2.maxy b <= Box2.maxy outer
+          in
+          match boxes l with
+          | [ p; q; a; b; over ] ->
+              let of_box b = List.map (fun o -> holds o b) [ p; q ] in
+              equal
+                (list (list bool))
+                [ [ false; true ]; [ false; true ]; [ false; true ] ]
+                (List.map of_box [ a; b; over ]);
+              equal (pair bool bool) (false, true) (holds a over, holds b over)
+          | bs -> failf "%d panels" (List.length bs));
+      cases "repeated over a grid, reads the facets of each cell" ~id:fst
+        [
+          ("under a layer", fun cells inset -> layer [ grid cells; inset ]);
+          ( "in a cell whose facets are its own",
+            fun cells inset ->
+              let own rows = share [ ("fx", `Independent) ] (grid rows) in
+              layer [ own cells; own [ [ inset ] ] ] );
+        ]
+        (fun (_, repeated) ->
+          let faceted a b =
+            dot ~x:(num ramp) ~y:(num ramp) ~fx:(strings [| a; b; a; b |]) ()
+          in
+          let l =
+            lay (Size.panels 200. 200.)
+              (repeated
+                 [ [ faceted "p" "q"; faceted "q" "r" ] ]
+                 (* Neither mark has a row of "s". *)
+                 (inset ~fx:(strings [| "q"; "s" |]) ~at:part bare))
+          in
+          match boxes l with
+          | _ :: q :: s :: q' :: _ :: s' :: insets ->
+              equal (list box_close) (List.map in_part [ q; s; q'; s' ]) insets
           | bs -> failf "%d panels" (List.length bs));
       test "lies in the box that an aspect gives its panel" (fun () ->
           let square = coord (Coord.cartesian ~aspect:1. ()) bare in
@@ -2150,13 +2203,7 @@ let inset_group =
           match boxes l with
           | [ p; q ] ->
               equal close (Box2.w p) (Box2.h p);
-              equal box_close
-                (Box2.v
-                   (Box2.minx p +. (0.5 *. Box2.w p) +. margin)
-                   (Box2.miny p +. (0.25 *. Box2.h p) +. margin)
-                   ((0.5 *. Box2.w p) -. (2. *. margin))
-                   ((0.75 *. Box2.h p) -. (2. *. margin)))
-                q
+              equal box_close (in_part p) q
           | bs -> failf "%d panels" (List.length bs));
     ]
 

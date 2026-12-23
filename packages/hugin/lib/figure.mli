@@ -113,7 +113,9 @@ type t =
   | Clip of t
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
-  | Inset of Hugin_gg.Box2.t * t
+  | Inset of { where : mark; at : Hugin_gg.Box2.t; f : t }
+      (** [f] on the part [at] of each panel where [where], a mark of the
+          inset's facet channels that draws nothing, has a row. *)
   | Guide of guide
   | Frame
 
@@ -141,7 +143,13 @@ val coord : Coord.t -> t -> t
 val clip : t -> t
 val name : string -> t -> t
 val bind : 'a View.key -> ('a -> t) -> t
-val inset : at:Hugin_gg.Box2.t -> t -> t
+
+val inset :
+  ?fx:(string, string) Channel.t ->
+  ?fy:(string, string) Channel.t ->
+  at:Hugin_gg.Box2.t ->
+  t ->
+  t
 
 val axis :
   ?side:side -> ?grid:bool -> ?show:bool -> ?title:string -> string -> t
