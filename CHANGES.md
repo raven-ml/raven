@@ -359,8 +359,8 @@ covers files.
   NVIDIA GPUs of compute capability 8.0, 8.6, 8.7 and 8.9 without NVIDIA's
   compiler: `tolk` writes their machine code itself, as for a target that names
   the renderer (`CUDA:NVIDIA:sm_89`). It is off by default. It has run on a GPU
-  of 8.9 alone, where 200 kernels take 1.17 times as long as NVRTC's in the
-  geometric mean, and one 7.2 times. A kernel of many divisions takes longer to
+  of 8.9 alone, where 200 kernels take 1.08 times as long as NVRTC's in the
+  geometric mean, and one 2.5 times. A kernel of many divisions takes longer to
   compile than with NVRTC, and more memory: a first call of `Nx.betaincinv` in
   float32 takes 5.0 s and 0.7 GB against 3.5 s and 0.4 GB, and in float64 11.4 s
   and 1.6 GB against 6.7 s and 0.4 GB.

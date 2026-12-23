@@ -12194,10 +12194,11 @@ folded to another value.
   instructions state a latency. A host runs other lines while one waits, and
   states none.
 - **Reason:** (d): `by_need` lists a load where it is read, so a thread waits
-  for each load alone. On an RTX 5000 Ada, 200 recorded kernels take 1.17 times
-  as long as NVRTC's code (geometric mean), where they took 1.52; 61 take more
-  than 1.25 times as long, where 114 did. Four of under 5 us take up to 0.6 us
-  longer than they did.
+  for each load alone. On an RTX 5000 Ada, 200 recorded kernels took 1.52 times
+  as long as NVRTC's code (geometric mean) before the pass and 1.17 with it, and
+  61 more than 1.25 times as long, where 114 did. Four of under 5 us took up to
+  0.6 us longer. With the unroll of D735 and the branches of D191 as well, they
+  take 1.08 times as long, and 45 more than 1.25.
 - **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` of
   NVIDIA's selection suite; `gated-nv/sum-of-quotients-16384` in
   `bench/bench_tolk.ml`, and `chains/lower-apart` there for the time the pass
