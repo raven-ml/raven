@@ -103,6 +103,25 @@ let build_range_map (ren : Renderer.t) sink =
     (outer @ inner);
   ctx
 
+(* The greatest or the product of booleans that a loop carries, as the greatest
+   of bytes. Its running value is storage, which holds bytes ([byte_access]):
+   joined to it as a mask, each trip would turn it into one and back. A product
+   is true if the opposite of no byte is. *)
+let bytes_in_loop r =
+  let op, num_axes = reduce_arg r in
+  let is_carried = List.exists (is Op.Range) (srcs r) in
+  if not (is_carried && Dtype.is_bool (dtype r)) then None
+  else
+    let bytes = cast (nth r 0) Dtype.Uint8 in
+    let finds u =
+      let arg = Reduce { op = Op.Max; num_axes } in
+      cast (replace r ~src:(u :: srcs r) ~arg) Dtype.Bool
+    in
+    match op with
+    | Op.Max -> Some (finds bytes)
+    | Op.Mul -> Some (logical_not (finds (bitwise_xor bytes (int 1))))
+    | _ -> None
+
 (* A value's axes are those of the lanes, one for each range in lanes, and then
    its own. A result without lanes has its own alone, as a value that reads none
    has: the count and the condition of a loop are scalars. *)
@@ -177,6 +196,7 @@ let expand_range ctx r =
 let expander =
   pm (fun () ->
       [
+        rule (Upat.op Op.Reduce ~name:"r") (fun m -> bytes_in_loop (m "r"));
         rule (Upat.op Op.Reduce ~name:"r") (fun m -> expand_reduce (m "r"));
         rule_ctx (Upat.op Op.Range ~name:"r") (fun ctx m ->
             expand_range ctx (m "r"));

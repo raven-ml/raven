@@ -15073,12 +15073,40 @@ let keeps_a_boolean () =
   effect_kernel
     [ Ops.store (first_cell c) (Ops.cast (Ops.load (first_cell r) []) Int32) ]
 
+(* [C[i]] is whether some byte of the row [i] of [B], four of eight, is not 0
+   where [op] is the greatest, and whether each is not where it is the
+   product. *)
+let finds_booleans op opts () =
+  let c = int_param ~name:"C" 0 4 and b = bool_param ~name:"B" 1 32 in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 8) [ 1 ] in
+  let v = element b Ops.O.((i * int 8) + j) in
+  let some = Ops.cast (Ops.reduce v op [ j ]) Int32 in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:opts ())
+    [ Ops.end_ (Ops.store (element c i) some) [ i ] ]
+
 let stored_booleans =
   let negated = List.map (fun b -> 1 - b) (as_bits any_bytes) in
   let reads opts =
     writes (reads_booleans opts)
       [ (2, int_values any_bytes) ]
       [ as_bits any_bytes; negated ]
+  in
+  let row ~others at v = List.init 8 (fun j -> if j = at then v else others) in
+  let finds op rows found =
+    let finds opts =
+      writes (finds_booleans op opts)
+        [ (1, int_values (List.concat rows)) ]
+        [ found ]
+    in
+    [
+      test "alone" (finds []);
+      test "in lanes of rows" (finds [ upcast 0 4 ]);
+      test "in lanes of terms" (finds [ upcast 1 4 ]);
+      test "in lanes of both" (finds [ upcast 0 4; upcast 1 4 ]);
+      test "with no loop left" (finds [ upcast 1 0 ]);
+    ]
   in
   group "booleans in storage, on the host"
     [
@@ -15095,6 +15123,12 @@ let stored_booleans =
            [ [ 1 ]; [ 0 ] ]);
       test "through a register"
         (writes keeps_a_boolean [ (1, int_values [ 255 ]) ] [ [ 1 ] ]);
+      group "a loop finds one that is not 0 in each row"
+        (let row = row ~others:0 in
+         finds Op.Max [ row 0 255; row 8 0; row 7 2; row 3 128 ] [ 1; 0; 1; 1 ]);
+      group "a loop finds that none is 0 in each row"
+        (let row = row ~others:2 in
+         finds Op.Mul [ row 0 255; row 8 0; row 7 0; row 3 0 ] [ 1; 1; 0; 0 ]);
     ]
 
 (* Divisions by 0 of a 64-bit integer held as two words, whose quotient is

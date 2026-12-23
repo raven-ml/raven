@@ -12533,3 +12533,22 @@ folded to another value.
   the rule once they do.
 - **Pinned by:** the Trips suite; tolk's bench row
   `gated-nv/sums-of-columns-u32-384x32768` (baseline to record).
+
+## D740. A loop that reduces booleans joins bytes
+
+- **tinygrad:** `codegen/__init__.py` (`lower_reduce`), whose running value is
+  a boolean stored as a byte: each trip compares the byte with 0 and casts the
+  result back.
+- **tolk:** `Codegen.expander`.
+- **Differs:** the greatest of booleans over a range that stays a loop is the
+  greatest of their bytes, compared with 0 once after the loop, and their
+  product whether that of the opposite bytes is 0. Lanes that no loop is left of
+  join as booleans, as tinygrad's do.
+- **Reason:** (d): on a host a boolean in lanes is a mask as wide as what it was
+  compared from, so joining it to a stored byte widens the byte and narrows the
+  result on each trip. The tolk bench's rows `x86/rows_flagged` and
+  `x86/any_10000`, to re-measure on fudge. A GPU joins bytes too: on a CUDA
+  card the calls that hold a greatest take the time they took, within 2%, and
+  no card has timed a product in this form.
+- **Pinned by:** the Codegen suite's `a loop finds one that is not 0 in each
+  row` and `a loop finds that none is 0 in each row`.
