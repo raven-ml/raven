@@ -175,29 +175,15 @@ let position ?band ?stack role ~alone = function
   | None -> None
   | Some ch -> Some (if alone then length ?band ?stack role ch else on role ch)
 
-(* [quantitative ch] is [true] iff [ch] holds quantities. *)
-let quantitative : type d r. (d, r) channel option -> bool = function
-  | None -> false
+(* [holds ch] is what a position reads, if it is given. *)
+let holds : type d r. (d, r) channel option -> _ = function
+  | None -> `Nothing
   | Some ch -> (
       match kind ch with
-      | Some Scale.Quantitative -> true
-      | Some (Scale.Categorical | Scale.Temporal) | None -> false)
-
-(* [categorical ch] is [true] iff [ch] holds categories. *)
-let categorical : type d r. (d, r) channel option -> bool = function
-  | None -> false
-  | Some ch -> (
-      match kind ch with
-      | Some Scale.Categorical -> true
-      | Some (Scale.Quantitative | Scale.Temporal) | None -> false)
-
-(* [continuous ch] is [true] iff [ch] holds data read by a continuous scale. *)
-let continuous : type d r. (d, r) channel option -> bool = function
-  | None -> false
-  | Some ch -> (
-      match kind ch with
-      | Some (Scale.Quantitative | Scale.Temporal) -> true
-      | Some Scale.Categorical | None -> false)
+      | None -> `Constant
+      | Some Scale.Quantitative -> `Quantities
+      | Some Scale.Temporal -> `Instants
+      | Some Scale.Categorical -> `Categories)
 
 (* [given_by_edges ch] is [true] iff [ch] is a position given by edges, which
    binds its other end. *)
@@ -797,14 +783,17 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
   (* A band position across a continuous one is a bar, but across cells, which
      touch, a cell. *)
   let bars other =
-    if continuous other && not (given_by_edges other) then Some bar_band
-    else None
+    match holds other with
+    | (`Quantities | `Instants) when not (given_by_edges other) -> Some bar_band
+    | _ -> None
   in
   (* A length is a position of quantities without its other end. *)
   let alone p p2 = Option.is_none p2 && not (given_by_edges p) in
-  let is_length p p2 = quantitative p && alone p p2 in
+  let is_length p p2 = holds p = `Quantities && alone p p2 in
   let is_point p p2 =
-    Option.is_some p && alone p p2 && not (quantitative p || categorical p)
+    match holds p with
+    | `Constant | `Instants -> alone p p2
+    | `Nothing | `Quantities | `Categories -> false
   in
   let sx, sy =
     match (stack, is_length x x2, is_length y y2) with
