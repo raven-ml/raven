@@ -1051,6 +1051,10 @@ val is_join : t -> bool
 val without_after : t -> t
 (** [without_after u] is [u] without its {!Op.After}s. *)
 
+val with_deps : t -> t * t list
+(** [with_deps u] is {!without_after}[ u] and all that its {!Op.After}s order it
+    after. *)
+
 val at_storage : (t -> t) -> t -> t
 (** [at_storage f at] is [at] with its storage [s] replaced by [f s]: the first
     source of the {!Op.Index} or {!Op.Shrink} that [at] is under its casts, or

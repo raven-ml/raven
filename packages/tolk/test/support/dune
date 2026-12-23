@@ -26,6 +26,7 @@
   timing
   workers
   fragments
+  reached
   realized
   thread_runs)
  (wrapped false)

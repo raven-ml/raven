@@ -33,6 +33,17 @@ val threads : Ops.t -> int
 
     Raises [Invalid_argument] if a size is symbolic. *)
 
+val past : from:int -> until:int -> Ops.t -> int
+(** [past ~from ~until prg] is the first of the registers from [from] up to
+    [until] that is past all of those that the instructions of the {!Op.Program}
+    [prg] write. *)
+
+val may_have : is_barrier:(Ops.t -> bool) -> Ops.t -> threads:int -> bool
+(** [may_have ~is_barrier prg ~threads] is whether a launch whose blocks have
+    [threads] threads can run the {!Op.Program} [prg] in some: they are as many
+    as its own, or none of its instructions is a barrier, at which the others
+    would not come. *)
+
 val places : Ops.t -> Ops.t -> int
 (** [places sink] is [place], such that the argument of the parameter [p] of the
     kernel [sink] starts at the byte [place p] of its arguments. *)

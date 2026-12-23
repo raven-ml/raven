@@ -8072,8 +8072,15 @@ folded to another value.
     end to end, and one jump reaches each by its number: with a jump for each
     member, a launch of 64 took 28 ms to compile where it takes 5. The threads
     that enter a program do not meet the others again (`Isa.parting`): the
-    program's own loops take the same convergence registers. AMD's instructions run no launch yet
-    (`Renderer.t.launch_members` is 1).
+    program's own loops take the same convergence registers.
+  - In AMD's instructions a program is as it is alone but for the two registers
+    of its workgroup's index, which the system alone writes: it reads two
+    scalars past its own instead. The launch adds to the arguments' address
+    where the member's start, and writes the thread's index, in the registers
+    that the program reads. The end of a program ends its wave, so the threads
+    that a branch turned off have to be turned on again before the next member's
+    branch (`Isa.meeting.waits`). No launch of them has run on an AMD GPU yet:
+    HIP's renderer stays the default.
   - A launch's members have their own kernels, heuristics and gates: a member
     reading shared storage reads it as a parameter passed once; no arithmetic
     is shared across members, as fused kernels did, since `Schedule.schedule`

@@ -133,6 +133,12 @@ val product : height:int -> width:int -> kernel
 (** [product ~height ~width] is the product of two matrices of floats, [height]
     rows and [width] columns at a time. *)
 
+val launches : kernel list
+(** [launches] is launches of members that a renderer compiles as programs, the
+    smallest first: one of one workgroup; one whose workgroups and threads are
+    along three axes; two of one kernel, which read one buffer; and those with
+    three whose workgroups are of other counts and threads. *)
+
 val elementwise : int -> kernel
 (** [elementwise n] is, for each of [n] float32 elements, the product of those
     of the buffers 1 and 2, rounded, plus that of the buffer 3, on a GPU's

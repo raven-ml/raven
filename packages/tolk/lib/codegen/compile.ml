@@ -265,7 +265,7 @@ let join_programs (ren : Renderer.t) (isa : Isa.t) e =
     let threads = max f.threads m.threads and bytes = f.bytes + m.bytes in
     if
       List.compare_length_with f.joins ren.launch_members >= 0
-      || bytes > 8 * ren.launch_args
+      || bytes / 8 > ren.launch_args
     then None
     else
       let run = m.run @ f.run in

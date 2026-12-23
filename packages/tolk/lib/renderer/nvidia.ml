@@ -1644,13 +1644,6 @@ module Make () : S = struct
     if is Op.Param base then of_constants Dtype.Uint64 (places.param base)
     else base
 
-  (* [u] and all that it is known after. *)
-  let rec with_deps u =
-    if is Op.After u then
-      let u', deps = with_deps (nth u 0) in
-      (u', deps @ List.tl (Ops.src u))
-    else (u, [])
-
   (* A memory: the rows of its loads and stores, by width and whether they have
      a guard, and its addresses, [scaled base scale index] and [moved base n],
      [n] bytes past [base]. *)
@@ -1679,7 +1672,7 @@ module Make () : S = struct
         else ins Dtype.Uint64 (wide (Second Imm)) [ i; imm scale; base ]
     in
     let moved base n =
-      let base, deps = with_deps base in
+      let base, deps = Ops.with_deps base in
       let n = Ops.cconst Dtype.Uint64 (`Int (Bigint.of_int64 n)) in
       ordered (sum (paired places base) n) deps
     in
@@ -1717,7 +1710,7 @@ module Make () : S = struct
   let rec reached ?(bits = 24) places at =
     let memory = memory_of places at in
     let m = Selection.address ~pointer:(pointer places) at in
-    let base, deps = with_deps m.base in
+    let base, deps = Ops.with_deps m.base in
     let base, disp =
       if Gpu.is_shared base then
         ( ordered rz [ base ],
@@ -2308,14 +2301,7 @@ module Make () : S = struct
      which it loads them, and its indices, which the launch puts in registers
      past the program's own. Members of one program then share its code. *)
 
-  let lines_of prg = Ops.src (nth prg 1)
-
-  let taken_by prg =
-    let past n r =
-      let first = (Ops.param_arg_of r).slot in
-      if first < zero then max n (first + Isa.units r) else n
-    in
-    List.fold_left past 0 (List.concat_map Isa.regs (lines_of prg))
+  let taken_by = Gpu.past ~from:0 ~until:zero
 
   (* The jump to a program, by which its caller's thread ends there. *)
   let enter u =
@@ -2326,7 +2312,7 @@ module Make () : S = struct
         let given k x =
           Isa.copy ~reg:(Isa.one_of [ Isa.reg (first + k) ]) (general x)
         in
-        let at, before = with_deps start in
+        let at, before = Ops.with_deps start in
         let from, at =
           if Ops.is_literal at then (Imm, imm (Int64.to_int (integer at)))
           else (Reg, general at)
@@ -2538,13 +2524,11 @@ module Make () : S = struct
 
   let joins prg =
     let _, pair = past_own prg in
-    let own = Gpu.threads prg in
-    let waits u =
+    let is_barrier u =
       match row_of u with Some row -> row == bar_sync | None -> false
     in
-    let meets = List.exists waits (lines_of prg) in
-    fun ~threads ->
-      pair + 2 <= registers_left ~threads && (threads = own || not meets)
+    let may_have = Gpu.may_have ~is_barrier prg in
+    fun ~threads -> pair + 2 <= registers_left ~threads && may_have ~threads
 
   let listing = Lines.listing ~aside ~entered ~row_of ~arguments
 
@@ -2599,7 +2583,7 @@ module Make () : S = struct
       ]
     in
     Lines.isa ~reads_lanes:false ~selection ~guards:true
-      ~meeting:(Some { enter; leave })
+      ~meeting:(Some { enter; leave; waits = true })
       ~files ~spill ~fill ~framed ~pace:(Waits latency) ~joins ~asm set
 
   let extra_matcher =

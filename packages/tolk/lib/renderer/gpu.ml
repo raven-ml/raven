@@ -35,6 +35,19 @@ let threads prg =
   let thread n = function Thread _, size -> n * size | Block _, _ -> n in
   List.fold_left thread 1 (indices prg)
 
+let lines_of prg = Ops.src (Ops.nth prg 1)
+
+let past ~from ~until prg =
+  let add n r =
+    let first = (Ops.param_arg_of r).slot in
+    if first >= from && first < until then max n (first + Isa.units r) else n
+  in
+  List.fold_left add from (List.concat_map Isa.regs (lines_of prg))
+
+let may_have ~is_barrier prg =
+  let own = threads prg and meets = List.exists is_barrier (lines_of prg) in
+  fun ~threads -> threads = own || not meets
+
 let layout = Renderer.Tiny_elf.layout
 
 let places sink =

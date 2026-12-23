@@ -3020,6 +3020,41 @@ let numbering ~groups ~threads ~room =
   let store = Ops.store (at (buffer 0 room Int32) place) next in
   sink "numbering" [ Ops.end_ store indices ]
 
+(* Launches of programs *)
+
+(* A kernel that adds each element's index, by which a workgroup that runs at
+   another's shows. *)
+let indexed n scale =
+  let i = range n in
+  let x = Ops.load (at (buffer 1 n Float32) i) [] in
+  let y = Ops.O.((x * Ops.float scale) + Ops.cast i Float32) in
+  sink "indexed" [ Ops.end_ (Ops.store (at (buffer 0 n Float32) i) y) [ i ] ]
+
+let launches =
+  let held dt n = Ops.new_buffer "CPU" n dt in
+  let floats = held Float32 in
+  let member n scale = Ops.call (indexed n scale) [ floats n; floats n ] in
+  let shared = floats 4096 in
+  let large () = Ops.call (indexed 4096 2.) [ floats 4096; shared ] in
+  let numbered () =
+    let kernel = numbering ~groups:[ 3; 4; 2 ] ~threads:[ 2; 3; 4 ] ~room:576 in
+    Ops.call kernel [ held Int32 576 ]
+  in
+  let launch (name, members) =
+    let launch = Shape.launch members in
+    let size slot b = (slot, Ops.dtype b, Shape.max_numel b) in
+    let sizes = List.mapi size (Ops.src_without_body launch) in
+    { name; sink = Ops.body launch; sizes }
+  in
+  List.map launch
+    [
+      ("one workgroup", [ member 5 5. ]);
+      ("three axes of workgroups and of threads", [ numbered () ]);
+      ("two of one program", [ large (); large () ]);
+      ( "programs of other counts and threads",
+        [ large (); large (); member 96 3.; numbered (); member 5 5. ] );
+    ]
+
 let tensor_product ?core (rows, inner, columns) dtype_in dtype_out =
   let i = range rows
   and j = range ~axis:1 columns

@@ -3076,6 +3076,13 @@ let is_join u =
 let rec without_after u =
   if u.op = Op.After then without_after (first u.op u.src) else u
 
+let rec with_deps u =
+  match (u.op, u.src) with
+  | Op.After, x :: deps ->
+      let x, before = with_deps x in
+      (x, before @ deps)
+  | _ -> (u, [])
+
 let rec at_storage f u =
   match (u.op, u.src) with
   | (Op.Cast | Op.Bitcast), x :: rest -> replace u ~src:(at_storage f x :: rest)

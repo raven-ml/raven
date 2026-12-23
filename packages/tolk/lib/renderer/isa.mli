@@ -294,6 +294,11 @@ type meeting = {
   leave : Ops.t -> Ops.t;
       (** [leave entry] is the line after it, of its line [entry], where the
           threads wait for each other. The label of [place] comes next. *)
+  waits : bool;
+      (** Whether they wait there for the threads that [enter]'s register keeps.
+          There is then no meeting around a call of a program, whose own loops
+          and branches take the same registers. Where they don't wait, [leave]
+          only has those run again that a jump turned off. *)
 }
 (** The type for how the threads of a GPU that run in step meet, after a loop
     that some leave before others or a branch that some skip. A jump may part

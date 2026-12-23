@@ -433,6 +433,34 @@ let rules =
                   v_wmma_f16_16x16x16_f16 v[16:19], v[8:11], v[0:3], v[12:15]
                   s_endpgm
           |});
+    test "a jump into a program waits for all that is under way" (fun () ->
+        settled "a launch"
+          [
+            load (v 4);
+            move (v 0) (s 4);
+            scalar_move (s 4) (s 0);
+            ins "s_branch label" [ Label 0 ];
+            ends;
+            Mark 0;
+            move (v 1) (s 4);
+            move (v 2) (v 4);
+          ];
+        expect (output ())
+        @@ __POS_OF__
+             {|
+          a launch:
+                  global_load_b32 v4, v[2:3], off, offset:0
+                  v_mov_b32_e32 v0, s4
+                  s_mov_b32 s4, s0
+                  s_wait_loadcnt 0
+                  s_wait_alu 0xfffe
+                  s_branch .L0
+                  s_endpgm
+          .L0:
+                  v_mov_b32_e32 v1, s4
+                  v_mov_b32_e32 v2, v4
+                  s_endpgm
+          |});
     test "a barrier waits for every access before it" (fun () ->
         let barrier =
           [ ins "s_barrier_signal -1" []; ins "s_barrier_wait -1" [] ]

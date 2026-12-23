@@ -1134,7 +1134,7 @@ module Make () : S = struct
   (* What the system sets before a kernel starts: the address of its arguments,
      whose registers no value takes, and its thread's indices in one word. *)
   let arguments_at = Isa.reg ~units:2 0
-  let indices = Isa.reg (vector 0)
+  let indices_at = Isa.reg (vector 0)
 
   (* The runs of [units] registers from [first] up to [last]. *)
   let runs first last =
@@ -1151,8 +1151,9 @@ module Make () : S = struct
      scalars before it keep the threads that entered a branch, or a loop that
      they may leave apart, one for each of those around a line. *)
   let most_branches = 16
-  let mask_runs = runs (vcc - most_branches) vcc
-  let scalar_runs = runs 2 (vcc - most_branches)
+  let last_scalar = vcc - most_branches
+  let mask_runs = runs last_scalar vcc
+  let scalar_runs = runs 2 last_scalar
   let vector_runs = runs (vector 0) (vector 256)
   let units_of dt n = ((n * bits dt) + 31) / 32
   let is_scalar r = (Ops.param_arg_of r).slot < vector 0
@@ -2211,7 +2212,7 @@ module Make () : S = struct
     let set n = Isa.copy ~reg:(Isa.one_of (scalar_runs 1)) (Isa.reg n) in
     match Gpu.index u with
     | Thread n ->
-        let word = Isa.copy ~reg:(Isa.one_of (vector_runs 1)) indices in
+        let word = Isa.copy ~reg:(Isa.one_of (vector_runs 1)) indices_at in
         on in_scalar dt v_bfe_u32 [ word; imm (10 * n); imm 10 ]
     | Block 0 -> set (ttmp 9)
     | Block 1 -> on in_scalar dt s_and_b32 [ set (ttmp 7); imm 0xffff ]
@@ -2250,6 +2251,77 @@ module Make () : S = struct
     let to_vectors = to_vectors in_scalar in
     ins (dtype u) row (to_vectors sum :: to_vectors a :: to_vectors b :: signs)
 
+  (* Launches
+
+     A launch jumps to the program that a workgroup runs, whose code is as it is
+     alone. A program finds its arguments and its thread's index in registers
+     that a launch may write: it reads both as if it were started. The system
+     alone writes those of its workgroup's index, so its lines that read them
+     read scalars past the program's own, two that the launch puts there.
+
+     The program ends the wave, with the threads that did not enter it: a
+     workgroup runs one program, so they have no other to run. *)
+
+  (* From which bit a thread finds each index, in [indices_at], in [ttmp 9] and
+     in [ttmp 7]. *)
+  let of_thread = function Gpu.Thread n -> Some (10 * n) | Block _ -> None
+  let of_first = function Gpu.Block 0 -> Some 0 | _ -> None
+
+  let of_others = function
+    | Gpu.Block n when n > 0 -> Some (16 * (n - 1))
+    | _ -> None
+
+  (* The scalars past the program's own: the two of its workgroup's indices,
+     then a pair for where its arguments start. *)
+  let past_own prg =
+    let indices = Gpu.past ~from:2 ~until:last_scalar prg in
+    (indices, Helpers.round_up (indices + 2) 2)
+
+  (* The jump to the program that [u] calls reads where its arguments start,
+     then what the program finds in registers. *)
+  let enter in_scalar u =
+    match Ops.src_without_body u with
+    | [] -> u
+    | start :: indices ->
+        let prg = Ops.body u in
+        let past, pair = past_own prg in
+        let indices = List.combine (List.map fst (Gpu.indices prg)) indices in
+        let start, deps = Ops.with_deps start in
+        let start =
+          let low = to_scalars in_scalar (extended in_scalar start) in
+          Isa.join Dtype.Uint64 ~reg:(Isa.reg ~units:2 pair)
+            [ Ops.after low deps; to_scalars in_scalar (word 0L) ]
+        in
+        (* The register [r], by the row [move], of the indices that [place] puts
+           there. *)
+        let given r move ~added place =
+          let add into (i, x) =
+            match place i with
+            | None -> into
+            | Some 0 when literal into <> None -> x
+            | Some at -> added x at into
+          in
+          let indices = List.fold_left add (word 0L) indices in
+          on in_scalar
+            ~regs:[ Isa.reg r ]
+            Dtype.Uint32 move
+            [ Ops.after indices deps ]
+        in
+        let in_vectors x at into =
+          on in_scalar Dtype.Uint32 v_lshl_add_u32 [ x; imm at; into ]
+        and in_scalars x at into =
+          let x = on in_scalar Dtype.Uint32 s_lshl_b32 [ x; imm at ] in
+          on in_scalar Dtype.Uint32 s_or_b32 [ x; into ]
+        in
+        ins Dtype.Void s_branch
+          [
+            Lines.code_of u;
+            start;
+            given (vector 0) v_mov_b32 ~added:in_vectors of_thread;
+            given past s_mov_b32 ~added:in_scalars of_first;
+            given (past + 1) s_mov_b32 ~added:in_scalars of_others;
+          ]
+
   let own k u =
     let { in_scalar; place; _ } = k in
     match Ops.op u with
@@ -2268,6 +2340,7 @@ module Make () : S = struct
         in
         Some (if is_flag then not_zero in_scalar ~scalar:true x else x)
     | Op.Special -> Some (index_of in_scalar u)
+    | Op.Call when Lines.calls_program u -> Some (enter in_scalar u)
     | Op.Call -> Option.map (estimated in_scalar) (Gpu.seed u)
     | Op.Wmma -> Some (product in_scalar u)
     | Op.Barrier ->
@@ -2382,7 +2455,8 @@ module Make () : S = struct
       is_read_in_place =
         (fun u ->
           match row_of u with
-          | Some { code = { time = Jump; _ }; _ } -> true
+          | Some { code = { time = Jump; _ }; _ } ->
+              not (Lines.calls_program (nth u 1))
           | Some { code = { time = Scalar; _ }; _ } -> dtype u = Dtype.Void
           | Some _ -> false
           | None -> false);
@@ -2413,6 +2487,16 @@ module Make () : S = struct
       | _ -> refuse row "it waits for more than its gate"
     in
     match row_of u with
+    (* No value takes the register of the arguments' address, so it is moved to
+       the program's here, right before the jump. *)
+    | Some _ when Ops.src_without_body u <> [] && Lines.calls_program (nth u 1)
+      ->
+        let start = nth u 2 in
+        let moved =
+          ins ~regs:[ arguments_at ] Dtype.Uint64 s_add_nc_u64
+            [ arguments_at; start ]
+        in
+        Some (u, [ moved; u ])
     | Some row when row == s_cbranch_execz || row == s_cbranch_execnz ->
         Some (u, [ set_executing going_on; u ])
     | Some row when row == s_barrier_signal ->
@@ -2474,7 +2558,34 @@ module Make () : S = struct
     in
     Lines.arguments argument row srcs
 
-  let listing = Lines.listing ~row_of ~arguments
+  let entered place lines =
+    let past, _ = past_own (Ops.body place) in
+    let given = function
+      | Register r when r = ttmp 9 -> Register past
+      | Register r when r = ttmp 7 -> Register (past + 1)
+      | arg -> arg
+    in
+    let line = function
+      | Ins (row, args) -> Ins (row, List.map given args)
+      | (Mark _ | Align _ | Data _) as line -> line
+    in
+    List.map line lines
+
+  let joins prg =
+    let is_barrier u =
+      match row_of u with Some row -> row == s_barrier_signal | None -> false
+    in
+    let may_have = Gpu.may_have ~is_barrier prg in
+    let _, pair = past_own prg in
+    let vectors =
+      Gpu.past ~from:(vector 0) ~until:(vector 256) prg - vector 0
+    in
+    fun ~threads ->
+      pair + 2 <= last_scalar
+      && vectors <= Rig_amd_abi.Code_object.max_vectors ~threads
+      && may_have ~threads
+
+  let listing = Lines.listing ~entered ~row_of ~arguments
 
   let asm prg lines =
     let group_segment = Gpu.bytes Local lines in
@@ -2509,8 +2620,8 @@ module Make () : S = struct
       [ masks; scalars; vectors ]
     in
     Lines.isa ~reads_lanes:false ~selection ~allocated ~guards:true
-      ~meeting:(Some { enter; leave = set_executing })
-      ~files ~spill ~fill ~framed ~asm set
+      ~meeting:(Some { enter; leave = set_executing; waits = false })
+      ~files ~spill ~fill ~framed ~joins ~asm set
 
   (* No line computes bfloat16 or floats of 8 bits. A conversion to the latter
      keeps an infinity that the instructions for it would lose. *)
@@ -2581,7 +2692,7 @@ module Make () : S = struct
       let (Settled lines) = settle (listing lines) in
       print lines
     in
-    Amd_plan.renderer ~name:"AMD" ~thread_registers ~launch_members:1
+    Amd_plan.renderer ~name:"AMD" ~thread_registers ~launch_members:64
       ~extra_matcher ~seeds:Gpu.seeds ~code_for_op:Gpu.code_for_op ~render ~isa
       ~compiler:(Renderer.Compiler.none "AMD")
       target

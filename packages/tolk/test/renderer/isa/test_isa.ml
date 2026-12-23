@@ -590,7 +590,7 @@ let parting =
     Lines.ins ~regs:[ Isa.one_of entries ] Dtype.Uint64 (named "adr") [ place ]
   in
   let leave entry = Lines.ins Dtype.Void (named "str") [ entry ] in
-  let meeting = Some { Isa.enter; leave } in
+  let meeting = Some { Isa.enter; leave; waits = true } in
   Renderer.with_isa { isa with files; meeting } arm64
 
 let enters u = match Isa.regs u with [ r ] -> List.memq r entries | _ -> false
@@ -825,19 +825,12 @@ let operations =
       ( Op.Binary,
         name ^ "'s kernels hold no table: pass its bytes as an argument" )
     in
-    match (name, (renderer : Renderer.t).has_local) with
-    | "AMD", _ ->
-        [
-          (Op.Call, "AMD has no instruction for CALL of dtypes.void");
-          tables;
-          calls;
-        ]
-    | _, true -> [ tables; calls ]
-    | _, false ->
-        [
-          (Op.Special, "cannot limit dim dims=(2), max_sizes=(1, 0, 0)");
-          (Wmma, "tensor core opts must have valid tc_select");
-        ]
+    if (renderer : Renderer.t).has_local then [ tables; calls ]
+    else
+      [
+        (Op.Special, "cannot limit dim dims=(2), max_sizes=(1, 0, 0)");
+        (Wmma, "tensor core opts must have valid tc_select");
+      ]
   in
   group "operations"
     [

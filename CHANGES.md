@@ -242,6 +242,8 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=AMD`, kernels that do not wait for each other run as one
+  launch, as they do with comgr. No launch of these has run on a GPU yet.
 - With `GPU_RENDERERS=NVIDIA`, kernels that do not wait for each other run as one
   launch, as they do with NVRTC. Each had a launch of its own: 16 products of a
   matrix and a vector take 12 us a call on an RTX 5000 Ada where they took 40.

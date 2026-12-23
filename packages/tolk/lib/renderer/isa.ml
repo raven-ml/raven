@@ -478,7 +478,7 @@ type selection = {
   jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
 }
 
-type meeting = { enter : Ops.t -> Ops.t; leave : Ops.t -> Ops.t }
+type meeting = { enter : Ops.t -> Ops.t; leave : Ops.t -> Ops.t; waits : bool }
 
 type pace =
   | Waits of (Ops.t -> int)
@@ -612,9 +612,9 @@ let is_sure r =
   is_literal n && Dtype.Value.(of_int 0 < vmin n)
 
 (* The ranges of [sink] whose trips may differ between threads, which then part
-   and are to meet again. The threads that enter a call of a program end there:
-   none comes back to meet. *)
-let parting sink =
+   and are to meet again. A call of a program is around none if a meeting
+   [waits]: the program writes over the register that keeps who came. *)
+let parting ~waits sink =
   let varying = Uniform.varying sink and parting = Tbl.create 8 in
   let nodes = toposort ~calls:Skip sink in
   let part u = if is Op.Range u && varying u then Tbl.replace parting u () in
@@ -625,7 +625,7 @@ let parting sink =
     | _ -> ()
   in
   List.iter part nodes;
-  List.iter ends nodes;
+  if waits then List.iter ends nodes;
   parting
 
 let select_ranges ~jump ~parting sink =
@@ -723,7 +723,9 @@ let select isa sink =
   let sink = ready isa sink in
   let { isel_matcher; jump } = isa.selection sink in
   let parting =
-    if Option.is_none isa.meeting then Tbl.create 1 else parting sink
+    match isa.meeting with
+    | None -> Tbl.create 1
+    | Some { waits; _ } -> parting ~waits sink
   in
   let rules =
     Pattern_matcher.append (select_ranges ~jump ~parting sink) isel_matcher
@@ -776,7 +778,7 @@ let rec entered u =
   | _ -> None
 
 (* The lines of a range or its end, with those of its meeting around them. *)
-let meeting_lines { enter; leave } u =
+let meeting_lines { enter; leave; _ } u =
   match src u with
   | [ n; place ] when is Op.Range u && is Op.Noop place ->
       let entry = enter place in

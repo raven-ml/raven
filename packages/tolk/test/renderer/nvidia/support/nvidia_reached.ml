@@ -5,11 +5,7 @@
 
 open Tolk
 open Nvidia
-
-type space = Global | Shared
-type access = { space : space; writes : bool; at : int; bytes : int }
-
-let refuse fmt = Printf.ksprintf failwith fmt
+open Reached
 
 (* A register holds 32 bits, from 0, or [None] where they are not known. *)
 type thread = {
@@ -25,8 +21,6 @@ type thread = {
 type next = Goes_on | Jumps of int | Ends
 
 let word_bytes = 16
-let low x = x land 0xffff_ffff
-let signed x = if low x >= 0x8000_0000 then low x - 0x1_0000_0000 else low x
 let map2 f a b = match (a, b) with Some a, Some b -> Some (f a b) | _ -> None
 let bit n i = n land (1 lsl i) <> 0
 
@@ -339,42 +333,18 @@ let run (kernel : Rig_nv_abi.Cubin.kernel) (w : word) : thread -> next =
 (* Programs *)
 
 let kernel_of prg =
-  let binary u = match Ops.arg u with Ops.Bytes b -> Some b | _ -> None in
-  let cubin =
-    match List.find_map binary (Ops.src prg) with
-    | Some obj -> Rig_nv_abi.Cubin.of_string obj
-    | None -> refuse "the program has no machine code"
-  in
-  match cubin with
+  match Rig_nv_abi.Cubin.of_string (binary prg) with
   | Error e -> refuse "%s" e
   | Ok cubin -> (
       match Rig_nv_abi.Cubin.kernel cubin Compiled_text.symbol with
       | Some k ->
-          ( k,
-            String.sub
-              (Rig_nv_abi.Cubin.image cubin ~base:0)
-              k.code k.code_bytes )
+          let image = Rig_nv_abi.Cubin.image cubin ~base:0 in
+          (k, String.sub image k.code k.code_bytes)
       | None -> refuse "the object has no kernel")
-
-(* The bytes of the arguments, laid as {!Tolk.Renderer.Tiny_elf.layout} says. *)
-let arguments ~argument bytes prg =
-  let params = Shape.kernel_params prg in
-  let places = Renderer.Tiny_elf.layout params in
-  let bytes = Bytes.make bytes '\000' in
-  let write p (at, dt) =
-    let x = Int64.of_int (argument p) in
-    for k = 0 to Dtype.itemsize dt - 1 do
-      Bytes.set_uint8 bytes (at + k)
-        Int64.(to_int (logand (shift_right x (8 * k)) 0xffL))
-    done
-  in
-  List.iter2 write params places;
-  bytes
 
 (* Where the constants hold the top of the stack, which stands anywhere here. *)
 let stack_top_at = 0x28
 let stack_top = 0x10_0000
-let most_words = 1_000_000
 
 let threads ~argument prg =
   let kernel, code = kernel_of prg and read = reader (rows ()) in
@@ -386,32 +356,12 @@ let threads ~argument prg =
         | Some w -> run kernel w
         | None -> refuse "the word %d is of no row" i)
   in
-  let arguments = arguments ~argument kernel.params_bytes prg in
+  let argument = arguments ~argument ~bytes:kernel.params_bytes prg in
   let constant at =
-    let place = at - kernel.params_offset in
     if at = stack_top_at then Some stack_top
-    else if place >= 0 && place + 4 <= Bytes.length arguments then
-      Some (low (Int32.to_int (Bytes.get_int32_le arguments place)))
-    else None
+    else argument (at - kernel.params_offset)
   in
-  let info =
-    match Ops.arg prg with Ops.Program info -> info | _ -> refuse "no program"
-  in
-  let axes sizes =
-    let size = function
-      | Ops.Int n -> n
-      | Sym _ -> refuse "the program's launch is symbolic"
-    in
-    let sizes = Array.of_list (List.map size sizes) in
-    Array.init 3 (fun i -> if i < Array.length sizes then sizes.(i) else 1)
-  in
-  let blocks = axes info.global_size and inside = axes info.local_size in
-  let every sizes =
-    let x = sizes.(0) and y = sizes.(1) in
-    List.init
-      (x * y * sizes.(2))
-      (fun i -> [| i mod x; i / x mod y; i / x / y |])
-  in
+  let blocks, inside = indices prg in
   let thread block own =
     let special n =
       if n >= tid && n < tid + 3 then Some own.(n - tid)
@@ -429,13 +379,11 @@ let threads ~argument prg =
         reached = [];
       }
     in
-    let rec go at left =
-      if left = 0 then refuse "a thread ran %d words" most_words;
-      match words.(at) t with
-      | Goes_on -> go (at + 1) (left - 1)
-      | Jumps l -> go (l / word_bytes) (left - 1)
-      | Ends -> List.rev t.reached
-    in
-    go 0 most_words
+    follow (fun at ->
+        match words.(at / word_bytes) t with
+        | Goes_on -> Some (at + word_bytes)
+        | Jumps l -> Some l
+        | Ends -> None);
+    List.rev t.reached
   in
-  List.concat_map (fun b -> List.map (thread b) (every inside)) (every blocks)
+  List.concat_map (fun b -> List.map (thread b) inside) blocks

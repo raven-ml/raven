@@ -440,6 +440,10 @@ let () =
                ~id:(fun (k : kernel) -> k.name)
                (kernels @ chosen @ folded @ tensor_products)
                (fun k -> ignore (compile k.sink));
+             cases "of a launch of programs"
+               ~id:(fun (k : kernel) -> k.name)
+               launches
+               (fun k -> ignore (compile k.sink));
              cases "of threads that leave a loop"
                ~id:(Printf.sprintf "%d values held") [ 1; 300 ] (fun held ->
                  ignore (compile (leaving ~threads:8 ~held)));
@@ -448,5 +452,9 @@ let () =
            (Vendor.agrees "AMD" elementwise
             :: Vendor.agrees "AMD" (first Uint32)
             :: Selection_suite.tests card
-           @ List.map (Vendor.agrees "AMD") tensor_products);
+           @ List.map (Vendor.agrees "AMD") tensor_products
+           @ [
+               group "launches of programs"
+                 (List.map (Vendor.agrees "AMD") launches);
+             ]);
        ])

@@ -3,11 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** The memory that a kernel's threads reach, read from its machine code.
-
-    A launch at a wrong address may stop the GPU. This runs, without one, the
-    words that the GPU would: what they compute on integers and predicates, by
-    which a thread finds its addresses and its way.
+(** The memory that the threads of a program in NVIDIA's instructions reach
+    ({!Reached}).
 
     It takes each row to do what its name says. That the words are those rows
     rests on [encodings.txt], and what a row does on [test_rows], which runs it
@@ -17,19 +14,7 @@
 
 open Tolk
 
-type space =
-  | Global
-  | Shared  (** A block's memory, whose addresses start at [0]. *)
-
-type access = {
-  space : space;
-  writes : bool;
-  at : int;  (** The address of its first byte. *)
-  bytes : int;
-}
-(** The type for a load or a store. *)
-
-val threads : argument:(Ops.t -> int) -> Ops.t -> access list list
+val threads : argument:(Ops.t -> int) -> Ops.t -> Reached.access list list
 (** [threads ~argument prg] is what each thread of a launch of [prg], a program
     in {!Tolk.Nvidia}'s instructions, loads and stores, in its order. [argument]
     is the value of each of [prg]'s parameters: a buffer's address, or a
