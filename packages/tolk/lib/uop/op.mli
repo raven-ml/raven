@@ -67,7 +67,10 @@ type t =
   | Index  (** A pointer into its first source, offset by the others. *)
   | Shrink
       (** Restricts each axis of its first source to the range between its
-          second and third sources. In a program, a window of a buffer. *)
+          second and third sources. In a program, a window of a buffer. In a
+          list of instructions, [n] units of the register of [u] from the unit
+          [k] on, of the sources [u], [k] and [n], or the register that the
+          instruction [u] defines after its first [k], of [u] and [k]. *)
   | Load  (** Reads through a pointer. *)
   | Store  (** Writes its second source through its first. *)
   (* Arithmetic *)

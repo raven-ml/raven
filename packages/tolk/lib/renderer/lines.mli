@@ -52,9 +52,12 @@ val row_of :
 type ('operand, 'code) selection = {
   name : string;  (** The set's name, for what it refuses. *)
   rows : ('operand, 'code) table;  (** Every row an instruction may be of. *)
-  loaded : Ops.t -> Ops.t;  (** An {!Op.Load}. *)
+  loaded : Ops.t -> Ops.t;
+      (** An {!Op.Load}. In a set with {!Isa.t.guards} it may have two sources
+          past the place: what it gives where its gate fails, then the gate. *)
   stored : Ops.t -> Ops.t;
-      (** An {!Op.Store}, to a register buffer by {!store_register}. *)
+      (** An {!Op.Store}, to a register buffer by {!store_register}. In a set
+          with {!Isa.t.guards} it may have a source past the value: its gate. *)
   indexed : Ops.t -> Ops.t;  (** An {!Op.Index} of a vector. *)
   reinterpreted : Ops.t -> Ops.t;  (** An {!Op.Bitcast} of a value. *)
   computed : Ops.t -> Ops.t option;
