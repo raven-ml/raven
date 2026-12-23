@@ -1058,9 +1058,10 @@ and LZ4 and Snappy take whole buffers only. A deflate, zlib, gzip, Zstandard,
 LZ4 or Snappy call releases the domain lock before it has done 288 KiB of work,
 and holds it when it does less than 4 KiB.
 
-`lz` also distributes `lz.bytesrw`, an optional sub-library that wraps the
-`Gzip`, `Zlib`, `Deflate` and `Zstd` decoders and encoders as bytesrw filters.
-It builds only where bytesrw 0.4.1 or later is installed.
+`lz` also distributes `lz.bytesrw`, an optional sub-library of four bytesrw
+filters over any `decoder` or `encoder`:
+`Lz_bytesrw.decompress_reads Lz.Gzip.decoder r`. It builds only where bytesrw
+0.4.1 or later is installed.
 
 A decode that refuses its input returns `Error { at; why }`, with the reason
 and the offset of the first byte of what is wrong, and a whole-buffer decode
@@ -1092,8 +1093,9 @@ same bytes on every machine, and a later version of `lz` may write other bytes.
   `decoder`, or `Lz.Deflate`'s for `~header:false`. A decoder's step
   returns `Error` where camlzip raised `Zlib.Error`.
 - `Gzip.open_in_chan` and `Gzip.open_out_chan` are
-  `Lz_bytesrw.Gzip.decompress_reads` and `compress_writes` over a reader or
-  writer of the channel.
+  `Lz_bytesrw.decompress_reads Lz.Gzip.decoder` and
+  `Lz_bytesrw.compress_writes Lz.Gzip.encoder` over a reader or writer of the
+  channel.
 - `Zip` has no replacement. `Nx_io` reads and writes npz files, which alpha3
   did with it.
 

@@ -17,8 +17,6 @@ type format = {
   decode : Lz.bigbytes -> Lz.bigbytes -> (Lz.progress, Lz.error) result;
   reads : Bytes.Reader.filter;
   writes : Bytes.Writer.filter;
-  compress_reads : ?level:int -> unit -> Bytes.Reader.filter;
-  compress_writes : ?level:int -> unit -> Bytes.Writer.filter;
   encoder : ?level:int -> unit -> Lz.Encoder.t;
   levels : int * int; (* The lowest and highest. *)
 }
@@ -32,10 +30,8 @@ let deflate =
     name = "deflate";
     text_100 = "text_100.deflate6";
     decode = Lz.Deflate.decode;
-    reads = Lz_bytesrw.Deflate.decompress_reads ();
-    writes = Lz_bytesrw.Deflate.decompress_writes ();
-    compress_reads = Lz_bytesrw.Deflate.compress_reads;
-    compress_writes = Lz_bytesrw.Deflate.compress_writes;
+    reads = Lz_bytesrw.decompress_reads Lz.Deflate.decoder;
+    writes = Lz_bytesrw.decompress_writes Lz.Deflate.decoder;
     encoder = Lz.Deflate.encoder;
     levels = (1, 9);
   }
@@ -45,10 +41,8 @@ let zlib =
     name = "zlib";
     text_100 = "text_100.zlib6";
     decode = Lz.Zlib.decode;
-    reads = Lz_bytesrw.Zlib.decompress_reads ();
-    writes = Lz_bytesrw.Zlib.decompress_writes ();
-    compress_reads = Lz_bytesrw.Zlib.compress_reads;
-    compress_writes = Lz_bytesrw.Zlib.compress_writes;
+    reads = Lz_bytesrw.decompress_reads Lz.Zlib.decoder;
+    writes = Lz_bytesrw.decompress_writes Lz.Zlib.decoder;
     encoder = Lz.Zlib.encoder;
     levels = (1, 9);
   }
@@ -58,10 +52,8 @@ let gzip =
     name = "gzip";
     text_100 = "text_100.gz9";
     decode = Lz.Gzip.decode;
-    reads = Lz_bytesrw.Gzip.decompress_reads ();
-    writes = Lz_bytesrw.Gzip.decompress_writes ();
-    compress_reads = Lz_bytesrw.Gzip.compress_reads;
-    compress_writes = Lz_bytesrw.Gzip.compress_writes;
+    reads = Lz_bytesrw.decompress_reads Lz.Gzip.decoder;
+    writes = Lz_bytesrw.decompress_writes Lz.Gzip.decoder;
     encoder = Lz.Gzip.encoder;
     levels = (1, 9);
   }
@@ -71,10 +63,8 @@ let zstd =
     name = "zstd";
     text_100 = "text_100.zst3";
     decode = Lz.Zstd.decode;
-    reads = Lz_bytesrw.Zstd.decompress_reads ~window:zstd_window ();
-    writes = Lz_bytesrw.Zstd.decompress_writes ~window:zstd_window ();
-    compress_reads = Lz_bytesrw.Zstd.compress_reads;
-    compress_writes = Lz_bytesrw.Zstd.compress_writes;
+    reads = Lz_bytesrw.decompress_reads (Lz.Zstd.decoder ~window:zstd_window);
+    writes = Lz_bytesrw.decompress_writes (Lz.Zstd.decoder ~window:zstd_window);
     encoder = Lz.Zstd.encoder;
     levels = (1, 12);
   }
@@ -244,8 +234,12 @@ let positions fmt =
           in
           reader "decompress_reads" fmt.reads (data g);
           writer "decompress_writes" fmt.writes (data g);
-          reader "compress_reads" (fmt.compress_reads ()) (raw g);
-          writer "compress_writes" (fmt.compress_writes ()) (raw g)))
+          reader "compress_reads"
+            (Lz_bytesrw.compress_reads fmt.encoder)
+            (raw g);
+          writer "compress_writes"
+            (Lz_bytesrw.compress_writes fmt.encoder)
+            (raw g)))
 
 let reader_slice_length fmt =
   test fmt.name (fun () ->
@@ -254,7 +248,8 @@ let reader_slice_length fmt =
           (filter (Bytes.Reader.of_string ~slice_length:7 ""))
       in
       equal ~msg:"decompress_reads" int 7 (length fmt.reads);
-      equal ~msg:"compress_reads" int 7 (length (fmt.compress_reads ())))
+      equal ~msg:"compress_reads" int 7
+        (length (Lz_bytesrw.compress_reads fmt.encoder)))
 
 let writer_slice_length fmt =
   test fmt.name (fun () ->
@@ -263,7 +258,8 @@ let writer_slice_length fmt =
           (filter ~eod:true (Bytes.Writer.ignore ~slice_length:7 ()))
       in
       equal ~msg:"decompress_writes" int 7 (length fmt.writes);
-      equal ~msg:"compress_writes" int 7 (length (fmt.compress_writes ())))
+      equal ~msg:"compress_writes" int 7
+        (length (Lz_bytesrw.compress_writes fmt.encoder)))
 
 (* [eod_at filter ~eod data] writes [data] and its end on [filter ~eod] over a
    writer [w]. It is the count of bytes [w] had taken when [eod] reached it, if
@@ -294,7 +290,7 @@ let ends_with_eod fmt =
           (None, Ok stream) (at, Ok bytes)
       in
       check "decompress_writes" fmt.writes (data g);
-      check "compress_writes" (fmt.compress_writes ()) (raw g))
+      check "compress_writes" (Lz_bytesrw.compress_writes fmt.encoder) (raw g))
 
 let levels fmt =
   let lo, hi = fmt.levels in
@@ -302,19 +298,21 @@ let levels fmt =
     [ lo - 1; hi + 1 ]
     (fun level ->
       raises_match Exn.invalid_arg (fun () ->
-          fmt.compress_reads ~level () (Bytes.Reader.empty ()));
+          Lz_bytesrw.compress_reads (fmt.encoder ~level) (Bytes.Reader.empty ()));
       raises_match Exn.invalid_arg (fun () ->
-          fmt.compress_writes ~level () ~eod:true (Bytes.Writer.ignore ())))
+          Lz_bytesrw.compress_writes (fmt.encoder ~level) ~eod:true
+            (Bytes.Writer.ignore ())))
 
 (* 1 KiB is the least window Lz.Zstd.decoder takes. *)
 let small_window =
   test "a Zstandard window below 1 KiB raises Invalid_argument when applied"
     (fun () ->
       let reads window =
-        Lz_bytesrw.Zstd.decompress_reads ~window () (Bytes.Reader.empty ())
+        Lz_bytesrw.decompress_reads (Lz.Zstd.decoder ~window)
+          (Bytes.Reader.empty ())
       in
       let writes window =
-        Lz_bytesrw.Zstd.decompress_writes ~window () ~eod:true
+        Lz_bytesrw.decompress_writes (Lz.Zstd.decoder ~window) ~eod:true
           (Bytes.Writer.ignore ())
       in
       raises_match Exn.invalid_arg (fun () -> reads 1023);
@@ -448,7 +446,8 @@ let raised_again fmt =
             Bytes.Writer.write_eod f)
       in
       check "decompress_writes" fmt.writes (data (text_100 fmt));
-      check "compress_writes" (fmt.compress_writes ())
+      check "compress_writes"
+        (Lz_bytesrw.compress_writes fmt.encoder)
         (Lz_support.corpus Random (1024 * kib)))
 
 (* Formats *)
@@ -699,9 +698,14 @@ let encoder_stream fmt =
       let s = Lz_support.build recipe in
       let stream = encoded fmt ~level s in
       equal ~msg:"compress_reads" Lz_support.decoded (Ok stream)
-        (fst (read_through (fmt.compress_reads ~level ()) ~cut ~most s));
+        (fst
+           (read_through
+              (Lz_bytesrw.compress_reads (fmt.encoder ~level))
+              ~cut ~most s));
       equal ~msg:"compress_writes" Lz_support.decoded (Ok stream)
-        (write_through (fmt.compress_writes ~level ()) ~cut ~most s);
+        (write_through
+           (Lz_bytesrw.compress_writes (fmt.encoder ~level))
+           ~cut ~most s);
       covers fmt (s, level, cut))
 
 let read_back fmt =
@@ -710,7 +714,10 @@ let read_back fmt =
       let s = Lz_support.build recipe in
       let stream =
         require_ok ~pp:Lz.pp_error
-          (fst (read_through (fmt.compress_reads ~level ()) ~cut ~most s))
+          (fst
+             (read_through
+                (Lz_bytesrw.compress_reads (fmt.encoder ~level))
+                ~cut ~most s))
       in
       equal ~msg:"decompress_reads" Lz_support.decoded (Ok s)
         (fst (read_through fmt.reads ~cut ~most stream));
@@ -731,8 +738,8 @@ let window_refused =
       (match expected with
       | Error { why = Unsupported _; _ } -> ()
       | _ -> failf "the decoder reads %s in a window of 1 KiB" g.file);
-      let reads = Lz_bytesrw.Zstd.decompress_reads ~window () in
-      let writes = Lz_bytesrw.Zstd.decompress_writes ~window () in
+      let reads = Lz_bytesrw.decompress_reads (Lz.Zstd.decoder ~window) in
+      let writes = Lz_bytesrw.decompress_writes (Lz.Zstd.decoder ~window) in
       equal ~msg:"read" Lz_support.decoded expected
         (fst (read_through reads ~cut:64 ~most:64 (data g)));
       equal ~msg:"written" Lz_support.decoded expected
@@ -750,8 +757,8 @@ let hello window_descriptor =
 
 let default_window =
   test "the default window is 128 MiB" (fun () ->
-      let reads = Lz_bytesrw.Zstd.decompress_reads () in
-      let writes = Lz_bytesrw.Zstd.decompress_writes () in
+      let reads = Lz_bytesrw.decompress_reads Lz.Zstd.decoder in
+      let writes = Lz_bytesrw.decompress_writes Lz.Zstd.decoder in
       let read data = fst (read_through reads ~cut:64 ~most:64 data) in
       let written data = write_through writes ~cut:64 ~most:64 data in
       equal ~msg:"128 MiB, read" Lz_support.decoded (Ok "hello")

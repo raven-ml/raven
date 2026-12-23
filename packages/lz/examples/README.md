@@ -11,7 +11,7 @@ lz's bytesrw filters.
 | [`02-gunzip-file`](./02-gunzip-file/) | A gzip file of two members, decoded 4 KiB at a time | `Gzip.decoder`, `Decoder.step`, `Crc32.bigbytes` |
 | [`03-stream-encode`](./03-stream-encode/) | A log written to a file through an encoder, and the same bytes whatever the steps | `Zstd.encoder`, `Encoder.step`, `Zstd.decode` |
 | [`04-errors`](./04-errors/) | Damaged input, a bounded Zstandard window, dead and busy decoders | `pp_error`, `Zstd.decoder ~window`, `Invalid_argument` |
-| [`05-bytesrw`](./05-bytesrw/) | Gzip through bytesrw readers and writers | `Lz_bytesrw.Gzip.compress_writes`, `decompress_reads`, `Lz_bytesrw.Error` |
+| [`05-bytesrw`](./05-bytesrw/) | Gzip through bytesrw readers and writers | `Lz_bytesrw.compress_writes`, `decompress_reads`, `Lz_bytesrw.Error` |
 
 The examples run in the test suite and print the same on every machine,
 which `main.expected` holds. `05-bytesrw` builds and runs only where

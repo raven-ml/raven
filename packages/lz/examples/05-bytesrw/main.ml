@@ -16,7 +16,7 @@ let () =
      member ends at the [eod] written on [w], and [~eod:true] writes [eod]
      on the buffer's writer after it. *)
   let buf = Buffer.create 4096 in
-  let gzip = Lz_bytesrw.Gzip.compress_writes () in
+  let gzip = Lz_bytesrw.compress_writes Lz.Gzip.encoder in
   let w = gzip ~eod:true (Bytes.Writer.of_buffer buf) in
   for i = 0 to 999 do
     Bytes.Writer.write_string w (Printf.sprintf "event %d: ok\n" i)
@@ -27,7 +27,9 @@ let () =
     (String.length gz);
 
   (* A reader filter. Reads from [r] return the decoded bytes. *)
-  let r = Lz_bytesrw.Gzip.decompress_reads () (Bytes.Reader.of_string gz) in
+  let r =
+    Lz_bytesrw.decompress_reads Lz.Gzip.decoder (Bytes.Reader.of_string gz)
+  in
   let back = Bytes.Reader.to_string r in
   Printf.printf "%d bytes read back, same: %b\n" (String.length back)
     (back = text);
@@ -35,7 +37,9 @@ let () =
   (* The same member cut short. The read raises Bytes.Stream.Error with
      lz's error, at its position in the compressed stream. *)
   let cut = String.sub gz 0 (String.length gz / 2) in
-  let r = Lz_bytesrw.Gzip.decompress_reads () (Bytes.Reader.of_string cut) in
+  let r =
+    Lz_bytesrw.decompress_reads Lz.Gzip.decoder (Bytes.Reader.of_string cut)
+  in
   match Bytes.Reader.to_string r with
   | _ -> print_endline "no error"
   | exception Bytes.Stream.Error ((Lz_bytesrw.Error e, _) as err) ->

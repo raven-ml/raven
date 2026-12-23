@@ -312,9 +312,9 @@ programs above:
 ```ocaml {.run}
 let () =
   let text = String.concat "" (List.init 1000 (Printf.sprintf "line %d\n")) in
-  let compress = Lz_bytesrw.Zstd.compress_reads () in
+  let compress = Lz_bytesrw.compress_reads Lz.Zstd.encoder in
   let zst = Bytesrw.Bytes.Reader.filter_string [ compress ] text in
-  let decompress = Lz_bytesrw.Zstd.decompress_reads () in
+  let decompress = Lz_bytesrw.decompress_reads Lz.Zstd.decoder in
   let r = decompress (Bytesrw.Bytes.Reader.of_string zst) in
   let back = Bytesrw.Bytes.Reader.to_string r in
   Printf.printf "%d bytes, %d of zstd, same: %b\n" (String.length text)
@@ -330,4 +330,4 @@ A decompressing filter raises `Bytesrw.Bytes.Stream.Error` with
 error's position in the compressed stream (the Errors section of
 [`lz_bytesrw.mli`](../lib/bytesrw/lz_bytesrw.mli)).
 
-<!-- quill 4ff159d62978fcb98a4b97cbe3854821 -->
+<!-- quill 0d228168c6dbfecdc62986e337076144 -->

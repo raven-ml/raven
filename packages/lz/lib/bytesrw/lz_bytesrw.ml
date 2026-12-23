@@ -3,12 +3,12 @@ open Bytesrw
 
 type Bytes.Stream.error += Error of Lz.error
 
-let message = function
-  | Error e -> Format.asprintf "%a" Lz.pp_error e
-  | _ -> assert false (* Only [case] makes the errors of a format_error. *)
-
-let format_error format =
-  Bytes.Stream.make_format_error ~format ~case:(fun e -> Error e) ~message
+let format_error =
+  let message = function
+    | Error e -> Format.asprintf "%a" Lz.pp_error e
+    | _ -> assert false (* Only [case] makes the errors of a format_error. *)
+  in
+  Bytes.Stream.make_format_error ~format:"lz" ~case:(fun e -> Error e) ~message
 
 (* Staging
 
@@ -93,7 +93,7 @@ type step =
 
 type reading = Open | Ended | Fin | Failed of exn
 
-let reads fmt (step : step) ?(pos = 0) ?slice_length r =
+let reads (step : step) ?(pos = 0) ?slice_length r =
   let slice_length =
     Option.value slice_length ~default:(Bytes.Reader.slice_length r)
   in
@@ -116,7 +116,7 @@ let reads fmt (step : step) ?(pos = 0) ?slice_length r =
     try
       match step ~last src lend with
       | Ok s -> s
-      | Error e -> Bytes.Reader.error fmt r ~pos:(base + e.at) e
+      | Error e -> Bytes.Reader.error format_error r ~pos:(base + e.at) e
     with x ->
       state := Failed x;
       raise x
@@ -158,13 +158,13 @@ let reads fmt (step : step) ?(pos = 0) ?slice_length r =
 
 type writing = Taking | Finished | Broken of exn
 
-let writes fmt (step : step) ?(pos = 0) ?slice_length ~eod w =
+let writes (step : step) ?(pos = 0) ?slice_length ~eod w =
   let most = Bytes.Writer.slice_length w in
   let slice_length = Option.value slice_length ~default:most in
   let i = input () in
   let state = ref Taking in
   let refuse wf (e : Lz.error) =
-    Bytes.Writer.error fmt wf ~pos:(pos + e.at) e
+    Bytes.Writer.error format_error wf ~pos:(pos + e.at) e
   in
   (* A writer cannot hand back the bytes after a deflate or zlib stream. *)
   let refuse_rest wf =
@@ -221,79 +221,24 @@ let writes fmt (step : step) ?(pos = 0) ?slice_length ~eod w =
   in
   Bytes.Writer.make' ~pos ~slice_length write
 
-(* Formats *)
+(* Filters *)
 
-let decoding d : step = Lz.Decoder.step d
+let decompress_reads decoder ?pos ?slice_length r =
+  reads (Lz.Decoder.step (decoder ())) ?pos ?slice_length r
+
+let decompress_writes decoder ?pos ?slice_length ~eod w =
+  writes (Lz.Decoder.step (decoder ())) ?pos ?slice_length ~eod w
 
 (* An encoder's step as a decoder's: it takes all of [src]. *)
-let encoding e : step =
- fun ~last src f ->
-  Lz.Encoder.step e ~last src f;
-  let n = Array1.dim src in
-  Ok (if last then Done n else More n)
+let encoding encoder : step =
+  let e = encoder () in
+  fun ~last src f ->
+    Lz.Encoder.step e ~last src f;
+    let n = Array1.dim src in
+    Ok (if last then Done n else More n)
 
-module Zstd = struct
-  let fmt = format_error "zstd"
+let compress_reads encoder ?pos ?slice_length r =
+  reads (encoding encoder) ?pos ?slice_length r
 
-  let decompress_reads ?window () ?pos ?slice_length r =
-    reads fmt (decoding (Lz.Zstd.decoder ?window ())) ?pos ?slice_length r
-
-  let decompress_writes ?window () ?pos ?slice_length ~eod w =
-    writes fmt (decoding (Lz.Zstd.decoder ?window ())) ?pos ?slice_length ~eod w
-
-  let compress_reads ?level () ?pos ?slice_length r =
-    reads fmt (encoding (Lz.Zstd.encoder ?level ())) ?pos ?slice_length r
-
-  let compress_writes ?level () ?pos ?slice_length ~eod w =
-    writes fmt (encoding (Lz.Zstd.encoder ?level ())) ?pos ?slice_length ~eod w
-end
-
-module Gzip = struct
-  let fmt = format_error "gzip"
-
-  let decompress_reads () ?pos ?slice_length r =
-    reads fmt (decoding (Lz.Gzip.decoder ())) ?pos ?slice_length r
-
-  let decompress_writes () ?pos ?slice_length ~eod w =
-    writes fmt (decoding (Lz.Gzip.decoder ())) ?pos ?slice_length ~eod w
-
-  let compress_reads ?level () ?pos ?slice_length r =
-    reads fmt (encoding (Lz.Gzip.encoder ?level ())) ?pos ?slice_length r
-
-  let compress_writes ?level () ?pos ?slice_length ~eod w =
-    writes fmt (encoding (Lz.Gzip.encoder ?level ())) ?pos ?slice_length ~eod w
-end
-
-module Zlib = struct
-  let fmt = format_error "zlib"
-
-  let decompress_reads () ?pos ?slice_length r =
-    reads fmt (decoding (Lz.Zlib.decoder ())) ?pos ?slice_length r
-
-  let decompress_writes () ?pos ?slice_length ~eod w =
-    writes fmt (decoding (Lz.Zlib.decoder ())) ?pos ?slice_length ~eod w
-
-  let compress_reads ?level () ?pos ?slice_length r =
-    reads fmt (encoding (Lz.Zlib.encoder ?level ())) ?pos ?slice_length r
-
-  let compress_writes ?level () ?pos ?slice_length ~eod w =
-    writes fmt (encoding (Lz.Zlib.encoder ?level ())) ?pos ?slice_length ~eod w
-end
-
-module Deflate = struct
-  let fmt = format_error "deflate"
-
-  let decompress_reads () ?pos ?slice_length r =
-    reads fmt (decoding (Lz.Deflate.decoder ())) ?pos ?slice_length r
-
-  let decompress_writes () ?pos ?slice_length ~eod w =
-    writes fmt (decoding (Lz.Deflate.decoder ())) ?pos ?slice_length ~eod w
-
-  let compress_reads ?level () ?pos ?slice_length r =
-    reads fmt (encoding (Lz.Deflate.encoder ?level ())) ?pos ?slice_length r
-
-  let compress_writes ?level () ?pos ?slice_length ~eod w =
-    writes fmt
-      (encoding (Lz.Deflate.encoder ?level ()))
-      ?pos ?slice_length ~eod w
-end
+let compress_writes encoder ?pos ?slice_length ~eod w =
+  writes (encoding encoder) ?pos ?slice_length ~eod w
