@@ -3766,6 +3766,40 @@ let plain_inputs seed p =
   in
   List.concat (List.mapi inputs p.matrices)
 
+let number = function `Float x -> x | _ -> fail "a value is no float"
+
+(* The most that rounding moves each output of [p] on [inputs]. A term passes at
+   most [k] roundings: those the kernel contract counts in a sum of [n]
+   products, [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉], and one for each other sum. They
+   move it by at most [k u / (1 - k u)] of its magnitude. *)
+let error_bounds p inputs =
+  let u = if summed_type p = Dtype.Float64 then 0x1p-53 else 0x1p-24 in
+  let magnitudes slot =
+    Array.map (fun v -> Float.abs (number v)) (List.assoc slot inputs)
+  in
+  let bound m { order; terms = n; _ } =
+    let x = magnitudes ((2 * m) + 1) and w = magnitudes ((2 * m) + 2) in
+    let k = Helpers.ceildiv (5 * min n 256) 4 + Helpers.ceildiv n 128 in
+    let ku = Float.of_int (k + List.length p.matrices - 1) *. u in
+    fun e ->
+      let row = e / p.columns and j = e mod p.columns in
+      let batch = row / p.rows * n * p.columns in
+      let sum = ref 0. in
+      for r = 0 to n - 1 do
+        let at =
+          match order with
+          | `In_out -> (r * p.columns) + j
+          | `Out_in -> (j * n) + r
+        in
+        sum := !sum +. (x.((row * n) + r) *. w.(batch + at))
+      done;
+      ku /. (1. -. ku) *. !sum
+  in
+  let bounds = List.mapi bound p.matrices in
+  Array.init
+    (p.batches * p.rows * p.columns)
+    (fun e -> List.fold_left (fun sum bound -> sum +. bound e) 0. bounds)
+
 let with_stage staged f = Setting.context Setting.[ B (stage, staged) ] f
 
 (* The host's renderer for a register file of [count] registers of [bytes]
@@ -3789,8 +3823,9 @@ let tiles_of lanes p =
 
 (* Where its operands are staged, a kernel of [p] has the bits of the same
    optimisations unstaged: those the hand-coded rules choose, or tiles of
-   [lanes] columns. The rules' kernel has the bits of the one they choose
-   without staging, too. *)
+   [lanes] columns. Without staging the rules may choose another tile and
+   unroll, which adds the terms in another order: their kernel's outputs are
+   then those of the staged one within the bounds of both. *)
 let plain_bits (p, file, lanes, seed) =
   let r = host_for file in
   let lowered staged k = with_stage staged (fun () -> Codegen.linearize k r) in
@@ -3832,9 +3867,15 @@ let plain_bits (p, file, lanes, seed) =
     (run (lowered false (plain_kernel ~opts_to_apply p)))
     bits;
   if lanes = None then
-    equal (array Dtypes.value) ~msg:"the rules' choice without staging"
-      (run (lowered false (plain_kernel p)))
-      bits
+    let bounds = error_bounds p inputs in
+    let near e unstaged =
+      equal
+        (float (2. *. bounds.(e)))
+        ~msg:(Printf.sprintf "output %d of the rules' choice without staging" e)
+        (number unstaged)
+        (number bits.(e))
+    in
+    Array.iteri near (run (lowered false (plain_kernel p)))
 
 let pp_sums ppf p =
   Format.fprintf ppf "%d of %d rows by %d columns%s:" p.batches p.rows p.columns
@@ -3901,6 +3942,7 @@ let plain_law =
           avx,
           None,
           14 );
+        (sums 68 124 [ f32 `In_out 16; f32 `In_out 2 ], avx, None, 8393);
       ]
     "on the host a product whose plain operand is staged computes the bits \
      unstaged"

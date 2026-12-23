@@ -7507,8 +7507,9 @@ folded to another value.
   operand of several row tiles is decoded at most once for each 4`, `on the
   host a kernel's panels take at most 96 KiB together` (every case), `on the
   host a product
-  whose plain operand is staged computes the bits unstaged` (against the same
-  optimisations unstaged, and the tile chosen without staging), `on the host a
+  whose plain operand is staged computes the bits unstaged` (of the same
+  optimisations; the tile chosen without staging may unroll a sum otherwise,
+  and agrees within the bound of a float sum), `on the host a
   plain operand is staged where vectors read it apart` and `on the host each step
   of a sum reads whole vectors of its panel` (every case); rune's
   `Jit/matmul-f32-1024`, `Jit/matmul-f32-64x1024x128`,
