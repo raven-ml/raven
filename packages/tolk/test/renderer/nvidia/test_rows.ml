@@ -127,6 +127,14 @@ let integer_rules =
     of_bool (holds how (Int64.compare (widen x) (widen y)))
   in
   let compare_by widen = ternary (compared widen) in
+  let extremum widen is_chosen =
+    let choose x y =
+      let order = Int64.compare (widen x) (widen y) in
+      low (if is_chosen order then x else y)
+    in
+    rule integer (binary choose)
+  in
+  let least order = order < 0 and greatest order = order > 0 in
   let joined_by of_type widen =
     let named (join, f) =
       (Printf.sprintf "isetp.%s.%s" join of_type, rule integer f)
@@ -168,6 +176,10 @@ let integer_rules =
     ("plop3", rule integer (quaternary (by_table ~bits:1)));
     ("isetp.u32", rule integer (compare_by low));
     ("isetp.s32", rule integer (compare_by signed));
+    ("imnmx.min.u32", extremum low least);
+    ("imnmx.min.s32", extremum signed least);
+    ("imnmx.max.u32", extremum low greatest);
+    ("imnmx.max.s32", extremum signed greatest);
     ("isetp.ex.u32", rule integer (compare_high low));
     ("isetp.ex.s32", rule integer (compare_high signed));
   ]

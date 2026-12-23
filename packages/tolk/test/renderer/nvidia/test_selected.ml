@@ -97,6 +97,35 @@ let comparisons =
       equal int (if is_long then 2 else 1) (count is_compare);
       equal int 0 (count (contains "plop3")))
 
+(* The lesser and the greater of an integer and another, or a constant, as the
+   selections that ask for them. *)
+let extrema =
+  let ints = Dtype.[ Int8; Uint8; Int16; Uint16; Int32; Uint32 ] in
+  let named = function true -> "least" | false -> "greatest" in
+  let other = function true -> "a constant" | false -> "another" in
+  let both f = List.concat_map f [ true; false ] in
+  cases "the least or the greatest of integers takes one instruction"
+    ~id:(fun (dt, least, by_constant) ->
+      Format.asprintf "%s of %a and %s" (named least) Dtype.pp dt
+        (other by_constant))
+    (List.concat_map
+       (fun dt -> both (fun l -> both (fun c -> [ (dt, l, c) ])))
+       ints)
+    (fun (dt, least, by_constant) ->
+      let load slot = Ops.load (at (buffer slot 1 dt) (Ops.int 0)) [] in
+      let x = load 1 in
+      let y =
+        if by_constant then Ops.const ~dtype:dt (`Int (Bigint.of_int 7))
+        else load 2
+      in
+      let below = if least then Ops.lt x y else Ops.lt y x in
+      let out = at (buffer 0 1 dt) (Ops.int 0) in
+      let k = sink "extremum" [ Ops.store out (Ops.where below x y) ] in
+      let listed = lines (listing (compile (Lazy.force renderer) k)) in
+      let count name = List.length (List.filter (contains name) listed) in
+      equal (list int) ~msg:"imnmx, isetp, sel" [ 1; 0; 0 ]
+        (List.map count [ "imnmx"; "isetp"; "sel " ]))
+
 (* A thread that divides ordinary operands reads the lines up to [exit] without
    a jump taken. *)
 let rare_after_exit =
@@ -344,6 +373,7 @@ let () =
        [
          lists;
          comparisons;
+         extrema;
          rare_after_exit;
          on "CUDA";
          on "NV";

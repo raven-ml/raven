@@ -247,6 +247,10 @@ covers files.
 - A kernel built with tolk that names a variable `in0`, `fake0`, `load0` and so
   on no longer computes a wrong sum or index, or is refused, where a value tolk
   held under that name has the variable's type and bounds.
+- With `GPU_RENDERERS=NVIDIA`, the least or the greatest of two integers of 32
+  bits or fewer takes one instruction where it took a comparison and a
+  selection. A kernel of integer clamps takes 92 us on an RTX 5000 Ada where it
+  took 111.
 - With `GPU_RENDERERS=AMD`, the least or the greatest of two integers of 32 bits
   or fewer takes one instruction, where it took a comparison and a selection.
   No kernel of it has run on an AMD GPU.

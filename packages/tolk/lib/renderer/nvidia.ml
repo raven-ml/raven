@@ -927,6 +927,22 @@ module Make () : S = struct
           ]
           [ pd; ra; b; p 87; compare_at 76 3 ])
 
+  (* The least or the greatest of two integers. *)
+  let imnmx =
+    let which = function
+      | Selection.Least -> ("min", is_true 87)
+      | Greatest -> ("max", is_false 87)
+    in
+    family
+      (pairs Selection.[ Least; Greatest ] (pairs signedness sources))
+      (fun (extremum, (is_signed, s)) ->
+        let form, b = second s and name, chosen = which extremum in
+        row
+          (strf "imnmx.%s.%s" name (int_type is_signed 32))
+          Alu (form lor 0x017)
+          [ field 73 1 (Bool.to_int is_signed); chosen ]
+          [ rd (); ra; b ])
+
   (* The compare of the high halves of 64 bits, given that of the low ones. *)
   let isetp_ex =
     family (pairs signedness sources) (fun (is_signed, s) ->
@@ -1288,6 +1304,7 @@ module Make () : S = struct
         all [ shf ];
         all [ isetp; isetp_ex ];
         all [ isetp_joined ];
+        all [ imnmx ];
         all [ fsetp_joined ];
         all [ f2f ];
         all [ f2i ];
@@ -1472,7 +1489,7 @@ module Make () : S = struct
   let is_immediate x =
     match literal x with Some v -> not (Int64.equal v 0L) | None -> false
 
-  (* [x] and [y], the constant last. *)
+  (* [x] and [y], the constant last. A zero is a register, and stays. *)
   let constant_last x y = if is_immediate x then (y, x) else (x, y)
 
   (* The second and the third source of three, by [source]. One of the two may
@@ -2091,6 +2108,16 @@ module Make () : S = struct
 
   (* Comparisons *)
 
+  (* Two integers of 32 bits or fewer, extended to 32, and what the second
+     is. *)
+  let integer_sides a b =
+    let s, b =
+      match literal b with
+      | Some _ -> source (Selection.wide b)
+      | None -> (Reg, extended b)
+    in
+    (s, [ extended a; b ])
+
   (* What compares in 32 bits: its row alone, its row joined to a boolean, and
      the sides. *)
   let rec in_32_bits (c : comparison) =
@@ -2104,13 +2131,9 @@ module Make () : S = struct
         let joined join = of_width (join, s) fsetp_joined in
         Some (of_width s fsetp, joined, [ general a; b ])
     | dt when Dtype.is_int dt && bits dt < 64 ->
-        let s, b =
-          match literal b with
-          | Some _ -> source (Selection.wide b)
-          | None -> (Reg, extended b)
-        in
+        let s, sides = integer_sides a b in
         let joined join = of_width (join, (signed dt, s)) isetp_joined in
-        Some (of_width (signed dt, s) isetp, joined, [ extended a; b ])
+        Some (of_width (signed dt, s) isetp, joined, sides)
     | _ -> None
 
   let compared u =
@@ -2151,12 +2174,18 @@ module Make () : S = struct
 
   let selected u =
     let dt = dtype u in
-    let c = general (nth u 0) and a = nth u 1 and b = nth u 2 in
-    let choose dt a (s, b) = ins dt (of_width s sel) [ a; b; c ] in
+    let c = nth u 0 and a = nth u 1 and b = nth u 2 in
+    let choose dt a (s, b) = ins dt (of_width s sel) [ a; b; general c ] in
     if Dtype.is_bool dt then
-      ins dt plop3 [ c; general a; general b; imm chosen ]
+      ins dt plop3 [ general c; general a; general b; imm chosen ]
     else if bits dt = 64 then of_halves dt (on_halves (choose Dtype.Uint32) a b)
-    else choose dt (general a) (source b)
+    else
+      match Selection.extremum u with
+      | Some extremum when Dtype.is_int dt ->
+          let a, b = constant_last a b in
+          let s, sides = integer_sides a b in
+          ins dt (of_width (extremum, (signed dt, s)) imnmx) sides
+      | _ -> choose dt (general a) (source b)
 
   (* Conversions *)
 

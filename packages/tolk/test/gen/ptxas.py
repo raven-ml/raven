@@ -101,6 +101,9 @@ def kernels():
                "shr.s32 %r5, %r1, {b};", "sub.s32 %r5, {b}, %r1;"):
         for form in forms("u32", op, ints):
             yield computes("u32", form)
+    for op in ("min.u32", "min.s32", "max.u32", "max.s32"):
+        for form in forms("u32", op + " %r5, %r1, {b};", ints):
+            yield computes("u32", form)
     yield computes("u32", "or.b32 %r5, %r1, %r2; and.b32 %r5, %r5, %r3;")
     yield computes("u32", "shl.b32 %r4, %r2, 3; shl.b32 %r5, %r1, 2;"
                    "xor.b32 %r5, %r5, %r4; sub.s32 %r5, %r5, %r3;")
