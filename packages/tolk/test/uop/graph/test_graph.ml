@@ -172,6 +172,7 @@ let kinds =
       ~src:[ int 16 ]
       ~arg:(Range { axis_type = Weak; axis_id = [ 1; 0 ] })
       Range;
+    Ops.v ~arg:(Range { axis_type = Weak; axis_id = [ 1; 0 ] }) Noop;
     Ops.v ~src:[ x ] ~arg:(Reduce { op = Add; num_axes = 1 }) Reduce;
     Ops.v ~src:[ x ] ~arg:(Device "CPU") Copy;
     Ops.v ~src:[ int 4 ] ~arg:(String "gidx0") Special;
@@ -292,8 +293,8 @@ let faults =
        1 Ops.CONST dtypes.weakint [] 1\n" );
     ( "an argument on an operation that takes none",
       0,
-      "Ops.NOOP takes no argument",
-      "0 Ops.NOOP dtypes.void [] 1\n" );
+      "Ops.BARRIER takes no argument",
+      "0 Ops.BARRIER dtypes.void [] 1\n" );
     ( "a split into an axis type no split makes",
       0,
       "a split cannot make an axis of type AxisType.WEAK",

@@ -344,7 +344,8 @@ type arg =
       (** {!Op.Param}, {!Op.Refparam}, {!Op.Buffer}, {!Op.Alloc}, {!Op.Extern}.
       *)
   | Range of { axis_type : Axis_type.t; axis_id : int list }
-      (** {!Op.Range}: its role and identity. *)
+      (** {!Op.Range}: its role and identity; {!Op.Noop}: those of the range
+          whose branch, or meeting of threads, ends at this place. *)
   | Reduce of { op : Op.t; num_axes : int }
       (** {!Op.Reduce}: the operation, and how many leading axes it reduces ([0]
           for a kernel's reduction over range sources). *)

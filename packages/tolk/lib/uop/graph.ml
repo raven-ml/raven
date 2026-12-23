@@ -762,7 +762,7 @@ let arg_of (o : Op.t) v : Ops.arg =
   | Const -> Const (const.read v)
   | Cast | Bitcast -> Dtype (dtype.read v)
   | Param | Refparam | Buffer | Alloc | Extern -> Param (param_arg.read v)
-  | Range ->
+  | Range | Noop ->
       let axis_type, axis_id = range_arg.read v in
       Range { axis_type; axis_id }
   | Reduce ->

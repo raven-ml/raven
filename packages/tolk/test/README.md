@@ -248,7 +248,7 @@ about 330,000 graphs, and refused none.
 
 | Op | Arg |
 |---|---|
-| the ALU ops other than `ADD`, `INDEX`, `SHRINK`, `STACK`, `RESHAPE`, `EXPAND`, `PAD`, `GROUP`, `END`, `BARRIER`, `IF`, `ENDIF`, `NOOP`, `BACKEDGE`, `DETACH`, `CONTIGUOUS_BACKWARD` | none |
+| the ALU ops other than `ADD`, `INDEX`, `SHRINK`, `STACK`, `RESHAPE`, `EXPAND`, `PAD`, `GROUP`, `END`, `BARRIER`, `IF`, `ENDIF`, `BACKEDGE`, `DETACH`, `CONTIGUOUS_BACKWARD` | none |
 | `ADD` | none, or tolk's own string `"fusable"`: the products of its sum fuse into it (D25) |
 | `AFTER` | none, or tolk's own `True`: its stores write disjoint elements (D405) |
 | `LOAD`, `STORE` | none, or a string: a flag of the access, such as `"nontemporal"` |
@@ -257,6 +257,7 @@ about 330,000 graphs, and refused none.
 | `PERMUTE` | a tuple of integers, the order of the axes |
 | `REDUCE` | `(<op>, <count>)`: the reducing operation and how many leading axes it reduces, as `(Ops.ADD, 1)` |
 | `RANGE` | its `AxisType`, then the axis id, one or more integers: `(AxisType.LOOP, 0)`, `(AxisType.WEAK, 1, 0)` |
+| `NOOP` | none, or tolk's own: as `RANGE`'s, that of the range whose branch, or meeting of threads, ends at this place in a program's instructions |
 | `SPECIAL` | a string, the name of the launch dimension: `"gidx0"` |
 | `COPY` | a device |
 | `LINEAR` | none, or a string |

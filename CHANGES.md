@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
+  kernel with a branch, as a loop that may run no trip has, is read from the
+  disk cache. A program that shared such kernels with an earlier one compiled
+  them again.
 - With `MACHINE_CODE=1` on x86-64, a kernel that shifts `int64` elements right
   shifts them in vector registers, without taking each through a general one.
   The 27 such kernels among 7,219 of raven's take up to 18% less time.

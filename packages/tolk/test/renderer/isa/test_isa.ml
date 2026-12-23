@@ -723,6 +723,32 @@ let meetings =
       test "a set that lists a loop itself is refused" rewrites_ranges;
     ]
 
+(* Programs *)
+
+let sets =
+  List.map
+    (fun (renderer, target) ->
+      (target, renderer (Kernel_calls.target_of_string target)))
+    [
+      (X86.renderer, "CPU:X86:x86_64,x86-64-v3");
+      (Arm64.renderer, "CPU:ARM64:arm64,generic");
+      (Riscv64.renderer, "CPU:RISCV64:riscv64,rv64gc,v,zvl256b");
+      (Nvidia.renderer, "CUDA:NVIDIA:sm_89");
+      (Amd.renderer, "AMD:AMD:gfx1201");
+    ]
+
+(* The disk cache keeps a program as its text. *)
+let programs =
+  cases "a program in instructions reads back from its text" ~id:fst sets
+    (fun (_, renderer) ->
+      let reads_back (_, k, _) =
+        let program = Codegen.linearize k renderer in
+        equal Uops.uop program (Graph.of_string (Graph.to_string program))
+      in
+      List.iter reads_back
+        (Selection_kernels.loopeds @ Selection_kernels.tripless))
+
 let () =
   exit
-    (run "Tolk.Isa" [ registers; runs; instructions; ready; readied; meetings ])
+    (run "Tolk.Isa"
+       [ registers; runs; instructions; ready; readied; meetings; programs ])
