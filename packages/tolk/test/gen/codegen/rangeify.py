@@ -451,7 +451,7 @@ PROGRAMS = {
     "full_invalid": lambda: Tensor.full((4,), Invalid, dtype=dtypes.float),
     "invalids_read": lambda: Tensor.invalids(8).contiguous() + empty(8),
     "partially_invalid": partially_invalid,
-    # limits on the buffers of a kernel
+    # a sum of nine inputs
     "many_inputs": lambda: many_inputs(8),
     # reductions below a broadcast, and values whose consumers index them alike or apart
     "rmsnorm": lambda: (lambda x: x * (x * x).mean(-1, keepdim=True).add(1e-5).rsqrt() * empty(8))(empty(2, 8)),
