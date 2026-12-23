@@ -80,6 +80,7 @@
 # pending: wall_time of Jit/svd-float64-64, to record on a quiet machine
 # pending: wall_time of Jit/take-4096-of-exp-64x64, to record on a quiet machine
 # pending: wall_time of Jit/top-k-4-of-4096x32, to record on a quiet machine
+# pending: alloc_words and wall_time of Jit/tanh-bfloat16-256x256, to record on a quiet machine
 # pending: wall_time of Jit/top-k-4-of-512x32, to record on a quiet machine
 # pending: wall_time of Jit/widened-bfloat16-step-16x256x256 and JitLoops/scan-bfloat16-cast-step-16x256x256-2-trips, to record on a quiet machine
 # pending: wall_time of JitLoops/cond-untaken-scan-1m-trips, to record on a quiet machine

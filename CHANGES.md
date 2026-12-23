@@ -247,6 +247,10 @@ covers files.
   without its gradient. On an RTX 5000 Ada the mean squared error of a linear
   model over 128 rows goes from 348 us to 13, and on a CPU a sum of squared row
   sums of 2048 x 2048 from 529 us to 25. It takes a buffer for the inner result.
+- On hosts, a kernel compiled by Clang stores the bfloat16 values and 16-bit
+  integers it computes in vectors a vector at a time, where it stored many of
+  them one by one. 112 recorded kernels take 0.77 times what they did in the
+  geometric mean.
 - With `GPU_RENDERERS=NVIDIA`, a loop that sums, multiplies or finds an extremum
   loads the values of up to 32 of its trips at once, where it waited for each
   trip's. On an RTX 5000 Ada, 73 of 200 recorded kernels change and take 0.85

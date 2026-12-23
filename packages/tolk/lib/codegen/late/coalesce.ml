@@ -384,17 +384,17 @@ let register_bytes (r : Renderer.t) g =
 
 (* The lengths [g]'s accesses may merge into, longest first, before alignment.
    Bytes loaded one at a time, as a quantised matrix's codes, are inserted into
-   a register one at a time, so a register of them loads as one access. 64-bit
-   integers merge where they are [held]: Clang writes a run of such stores one
-   by one, constants at a third of the speed of a register at a time. For an
-   instruction set every type merges, but for loads that scalars alone read,
-   each of which would be taken out of its register. *)
+   a register one at a time, so a register of them loads as one access. Stores
+   of every type merge where their values are [held], but for booleans, which C
+   computes as a mask and stores as bytes: Clang writes a run of constants one
+   by one, at a third of the speed of a register at a time, and may a vector's
+   lanes too. For an instruction set every type merges, but for loads that
+   scalars alone read, each of which would be taken out of its register. *)
 let lengths (r : Renderer.t) s g register =
   let dt = dtype g.key.buf in
   let read_alone () =
     List.exists (fun (_, us) -> List.exists (Tbl.mem s.apart) us) g.offsets
   in
-  let longs_held () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && held g in
   let is_lone u =
     op u = Op.Load && List.for_all (( = ) Alone) (Tbl.listed s.readings u)
   in
@@ -405,7 +405,7 @@ let lengths (r : Renderer.t) s g register =
     when fills
          || Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
             && not (read_alone ())
-         || longs_held () ->
+         || (held g && not (Dtype.is_bool dt)) ->
       let rec halves l = if l < 2 then [ 1 ] else l :: halves (l / 2) in
       halves (bytes / Dtype.itemsize dt)
   | _ ->

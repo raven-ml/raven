@@ -5168,8 +5168,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   doubles or bytes merges so only when each value is a load, each a constant, or
   each a lane of an elementwise operation on vectors (D141); doubles and bytes
   computed lane by lane are stored one by one, as tinygrad stores them. Stores
-  of int64 and uint64 merge so when each value is a constant or such a lane. A
-  group of byte loads any of which a computation reads alone is not merged, as
+  of bfloat16 and of integers of 16 and 64 bits merge so when each value is a
+  constant or such a lane; booleans never do, which C computes as masks. A group
+  of byte loads any of which a computation reads alone is not merged, as
   tinygrad merges no bytes: LLVM's load combine folds an or of bytes in
   descending addresses, from vector loads, into a byte-swapped load at the
   address of the first byte's vector, the wrong one where that byte is not its

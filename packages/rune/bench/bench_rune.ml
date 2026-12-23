@@ -835,6 +835,9 @@ let jit_rows () =
   let zs = host (Nx.cast Nx.complex64 xs) in
   let m = Nx.reshape [| 64; 64 |] xs in
   let pm = between f32 36 (-1.) 1. [| 64; 64 |] in
+  let square16 =
+    host (Nx.cast Nx.bfloat16 (between f32 38 (-1.) 1. [| 256; 256 |]))
+  in
   let exp_rows = positions 4096 64 in
   let table = between f32 37 (-1.) 1. [| 4096; 64 |]
   and tokens = positions 1024 4096 in
@@ -1256,6 +1259,11 @@ let jit_rows () =
         let f = Rune.remat Nx.Ptree.(tensor @-> returns tensor) sines in
         Rune.jit' (Rune.grad' (fun x -> Nx.sum (f (Nx.neg x)))))
       (fun g -> synced (g x));
+    (* A function of bfloat16 values, computed through float32 in vectors whose
+       lanes are stored whole. *)
+    warm "tanh-bfloat16-256x256"
+      (fun () -> Rune.jit' Nx.tanh)
+      (fun f -> synced (f square16));
     (* Values clipped to two constants, one comparison each. *)
     warm "clip-float32-64x64"
       (fun () -> Rune.jit' (Nx.clamp ~min:(-0.5) ~max:0.5))
