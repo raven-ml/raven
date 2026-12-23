@@ -502,6 +502,27 @@ let barriers =
           let l = List.find is_shared (find Op.Load) in
           equal bool true
             (Ops.reaches ~calls:Skip (List.hd (find Op.Barrier)) l));
+      test "is refused where the last of two barriers in no order can't be it"
+        (fun () ->
+          (* The first store waits for the load after [last], and the load after
+             that store so comes after [last]: only [other] is left to come
+             before the second store. *)
+          let k ~is_stated =
+            let first = store phases (i32 0) in
+            let between = load (Ops.after phases [ first ]) (i32 0) in
+            let other =
+              Ops.barrier
+                (store b (i32 0) :: (if is_stated then [ between ] else []))
+            in
+            let last = barrier_at (i32 1) in
+            let read = load (Ops.after phases [ last ]) (i32 0) in
+            let second = store (Ops.after phases [ other; read ]) (i32 0) in
+            kernel [ first; between; other; last; second ]
+          in
+          raises_match Exn.invalid_arg (fun () ->
+              Order.loads_first (k ~is_stated:false));
+          let sink = Order.loads_first (k ~is_stated:true) in
+          equal bool true (follows sink 4 1));
       prop "a barrier is between each load and store that can have one"
         Gen.(
           let count = int_range 6 9 in
@@ -587,9 +608,11 @@ let barriers =
                 firsts
           | exception Invalid_argument _ ->
               cover "no order" true;
-              (* Of barriers in no order, the last may be a wrong choice. *)
-              if not (List.exists has_choice choices) then
-                equal bool false (can_order firsts choices));
+              (* A kernel that has an order is refused only where barriers in no
+                 order leave a choice: the last may be the wrong one. *)
+              equal bool true
+                (List.exists has_choice choices
+                || not (can_order firsts choices)));
     ]
 
 (* Lost orders *)
