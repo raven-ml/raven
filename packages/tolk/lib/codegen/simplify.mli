@@ -155,6 +155,12 @@ val pm_reduce_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
 
     Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)
 
+val hold_around : Ops.t -> Ops.t
+(** [hold_around red] is the sum [red] over one range with each value that what
+    runs in it reads from outside it held ({!Ops.hold}), the range's own size
+    included. What runs in a range that a reduction inside [red] closes is
+    inside too. Constants and parameters stay. *)
+
 val load_collapse : Ops.t -> Ops.t option
 (** [load_collapse red] is the sum [red] over one range ({!Op.Reduce} of
     {!Op.Add}) computed without the range, by {!pm_reduce_collapse}'s closed

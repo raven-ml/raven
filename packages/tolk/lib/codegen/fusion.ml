@@ -123,43 +123,19 @@ let reduces_storage computed =
 
 (* Whether the sum [red] over one range is computed at one trip
    ({!Simplify.load_collapse}). Only the part of the sum that runs in its range
-   is rebuilt: each value it reads from outside stands for a variable bounded as
-   that value is. *)
+   is rebuilt ({!Simplify.hold_around}). *)
 let collapses red =
   match src red with
-  | [ u; r ] when op r = Op.Range -> (
-      let inside x = Nodes.mem r (ranges x) in
-      let included = toposort ~calls:Skip ~gate:inside u in
-      let local = Tbl.create 64 in
-      List.iter (fun x -> Tbl.replace local x ()) included;
-      let subs = Tbl.create 16 in
-      let stand_for s =
-        if
-          not
-            (Tbl.mem local s || Tbl.mem subs s
-            || op s = Op.Const
-            || op s = Op.Range
-            || Op.Set.mem (op s) Op.Set.defines)
-        then
-          let name = Printf.sprintf "in%d" (Tbl.length subs) in
-          Tbl.replace subs s (variable ~dtype:(dtype s) name (vmin s) (vmax s))
-      in
-      List.iter (fun x -> List.iter stand_for (src x)) included;
-      (* Over the variables, a reduction nested in the sum can rewrite without
-         end, as an int64 fold of rune's over a padded window does; it raises
-         [Invalid_argument], and the sum then counts its trips. *)
-      match
-        graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-          (substitute ~calls:Skip ~pass:Fixed_point u
-             (List.of_seq (Tbl.to_seq subs)))
+  | [ _; r ] when op r = Op.Range ->
+      let red = Simplify.hold_around red in
+      let body =
+        graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() (nth red 0)
           (After_sources
              (Pattern_matcher.concat
                 [ Shape.symbolic; Simplify.pm_reduce_simplify ]))
-      with
-      | exception Invalid_argument _ -> false
-      | body ->
-          Option.is_some (Simplify.load_collapse (replace red ~src:[ body; r ]))
-      )
+      in
+      Option.is_some
+        (Simplify.load_collapse (replace red ~src:[ body; nth red 1 ]))
   | _ -> false
 
 (* The ranges the indices [xs] run in, each once. *)

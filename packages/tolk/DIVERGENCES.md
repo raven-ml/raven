@@ -12263,13 +12263,18 @@ folded to another value.
 - **tinygrad:** `codegen/simplify.py` `reduce_collapse`, which puts a variable
   for each value the sum's part reads from outside, in the value alone, and then
   reduces it over the range as it was.
-- **tolk:** `Simplify.collapse_range`.
-- **Differs:** what stands for the values is put in the reduction whole.
+- **tolk:** `Simplify.collapse_range`; `Simplify.hold_around`, by which
+  `Fusion.collapses` asks whether a sum is computed at one trip.
+- **Differs:** what stands for the values is put in the reduction whole. In a
+  sum that holds another, which only `Fusion` asks about, what runs in the inner
+  one's range is read from inside.
 - **Reason:** (e): the size of the range is one of those values unless it is a
   constant or a variable. The value then read a range of one bound and the
   reduction closed another, so no closed form applied, and the loop stayed.
 - **Pinned by:** the Simplify suite's `pm_reduce_simplify › a sum over a range
-  of a computed size has a closed form`.
+  of a computed size has a closed form`; the Rangeify suite's `get_kernel_graph
+  › dropped digits › a matrix that 4 rows select stays stored among` and `› a
+  matrix whose every trip sums loads counts the trips, read at`.
 
 ## D735. A GPU's thread that holds one output unrolls a long reduce further
 

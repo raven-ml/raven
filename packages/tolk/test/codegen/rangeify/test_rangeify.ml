@@ -2129,38 +2129,47 @@ let recomputation =
    expert's matrix, stays stored exactly when the nodes its ranges reach times
    its copies beyond the first exceed [budget]. *)
 
+(* What the expert [e], whose matrix gives [read], adds to a row of the expert
+   [id]. *)
+let selected id e read =
+  Ops.where (Ops.eq id (Ops.cast e Dtype.Int32)) read (Ops.O.float 0.)
+
 (* The kernel graph of a graph that stores, at each output [r] of [experts *
    rows * 2], the sum over [k] of 4 of [x] at [(r / 2, k)] times the sum over
    the experts [e] of [v] at [(e, r mod 2, k)] where [e] is the expert [ids]
    gives the row [r / 2]: a routed product, whose rows gather their expert's
-   matrix by a sum that selects one trip. *)
-let routed_item ~experts ~rows v =
+   matrix by a sum that selects one trip, over the [held] experts [v] holds.
+   [gather] is {!selected} or another such function. *)
+let routed_item ?held ?(gather = selected) ~experts ~rows v =
   let n = experts * rows in
   let o = Shape.param ~device:cpu ~shape:[ Int (2 * n) ] 0 Float32 in
   let ids = Shape.param ~device:cpu ~shape:[ Int n ] 2 Int32 in
   let x = Shape.param ~device:cpu ~shape:[ Int (4 * n) ] 3 Float32 in
   let r = loop (2 * n) 9 and k = Ops.range ~axis_type:Weak (Int 4) [ 10 ] in
-  let e = Ops.range ~axis_type:Weak (Int experts) [ 11 ] in
+  let held = Option.value held ~default:(Ops.Int experts) in
+  let e = Ops.range ~axis_type:Weak held [ 11 ] in
   let row = Ops.O.(r // int 2) in
-  let selected = Ops.eq (Ops.index ids [ row ]) (Ops.cast e Dtype.Int32) in
   let read = Ops.index v [ e; Ops.O.(r % int 2); k ] in
   let gathered =
-    Ops.reduce (Ops.where selected read (Ops.O.float 0.)) Add [ e ]
+    Ops.reduce (gather (Ops.index ids [ row ]) e read) Op.Add [ e ]
   in
   let product =
     Ops.reduce Ops.O.(gathered * Ops.index x [ (row * int 4) + k ]) Add [ k ]
   in
   Ops.after o [ Ops.end_ (Ops.store (Ops.index o [ r ]) product) [ r ] ]
 
-let routed ~experts ~rows v =
+let routed ?held ?gather ~experts ~rows v =
   Rangeify.get_kernel_graph ~cores:Cores.host
-    (Ops.sink [ routed_item ~experts ~rows v ])
+    (Ops.sink [ routed_item ?held ?gather ~experts ~rows v ])
 
 (* [routed_staged ~experts v] is [v] of [source] at [8e + 4j + k], staged over
-   [e] of [experts], [j] of 2 and [k] of 4. [routed_staged ~experts (chain k)]
-   copies [2k + 8] nodes. *)
-let routed_staged ?(opts = removable) ~experts v =
-  let e = loop experts 0 and j = loop 2 1 and k = loop 4 2 in
+   [e] of [held], [experts] by default, [j] of 2 and [k] of 4. [routed_staged
+   ~experts (chain k)] copies [2k + 8] nodes. *)
+let routed_staged ?(opts = removable) ?held ~experts v =
+  let held = Option.value held ~default:(Ops.Int experts) in
+  let e = Ops.range ~axis_type:Loop held [ 0 ]
+  and j = loop 2 1
+  and k = loop 4 2 in
   let at = Ops.O.((e * int 8) + (j * int 4) + k) in
   Ops.stage ~opts (v (Ops.index (source ()) [ at ])) [ e; j; k ]
 
@@ -2535,6 +2544,35 @@ let digits =
       test "a digit a selection runs in stays counted" (fun () ->
           let v = routed_staged ~experts:2 (chain 60) in
           equal (list int) [ 16 ] (new_storage (routed ~experts:2 ~rows:4 v)));
+      cases "a matrix that 4 rows select stays stored among" ~id:fst
+        [
+          ("8", Ops.Int 8);
+          ( "a computed number",
+            let up_to_4 name =
+              Ops.variable name (`Int Bigint.one) (`Int (Bigint.of_int 4))
+            in
+            Sym Ops.O.(up_to_4 "a" + up_to_4 "b") );
+        ]
+        (fun (_, held) ->
+          let v = routed_staged ~held ~experts:8 (chain 100) in
+          equal (list int) [ 64 ]
+            (new_storage (routed ~held ~experts:8 ~rows:4 v)));
+      cases "a matrix whose every trip sums loads counts the trips, read at"
+        ~id:fst
+        [
+          ("an element", fun j -> j);
+          ("every other element", fun j -> Ops.O.(j * int 2));
+        ]
+        (fun (_, at) ->
+          let gather id e read =
+            let j = Ops.range ~axis_type:Weak (Int 8) [ 12 ] in
+            let y = Shape.param ~device:cpu ~shape:[ Int 32 ] 4 Float32 in
+            let load = Ops.index y [ Ops.O.(at j + e) ] in
+            selected id e Ops.O.(read * Ops.reduce load Op.Add [ j ])
+          in
+          let v = routed_staged ~experts:8 (chain 100) in
+          equal (list int) []
+            (new_storage (routed ~gather ~experts:8 ~rows:4 v)));
     ]
 
 (* Selections
