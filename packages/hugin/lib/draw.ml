@@ -46,6 +46,8 @@ let grid_alpha = 0.2
 
 let raster_rows = 20_000
 let m4_rows = 4 (* Rows per device-pixel column. *)
+let small_cells = 1_000_000
+let sparse_cells = 64 (* Cells per row. *)
 
 (* Panels *)
 
@@ -182,6 +184,11 @@ let scaled m role =
 
 let row_of = function Read.All -> Fun.id | Read.Rows r -> fun k -> r.(k)
 
+(* [count m sel] is the number of rows [sel] selects of [m]. *)
+let count m = function
+  | Read.All -> Array.fold_left ( * ) 1 m.shape
+  | Read.Rows r -> Array.length r
+
 (* [colours cx rows] is the colour each of [rows] paints its cell with:
    transparent where it is dropped. *)
 let colours cx (rows : Rows.t) =
@@ -220,9 +227,10 @@ let image h w at =
 (* [cells cx m panel reads ~rows ~full ~few sel] is the image whose pixels are
    the cells of the rows [sel], if they draw as one: [x] and [y] read band
    scales without padding that place the rows ([scaled]), the mark binds no
-   [x2], [y2], inner bands or [stroke], and no two rows share a cell. Past 4 × 4
-   cells per device pixel, only the rows of the cells that raster output samples
-   are read. *)
+   [x2], [y2], inner bands or [stroke], no two rows share a cell, and the cells
+   are at most [small_cells] or [sparse_cells] for each row, since they are held
+   whole. Past 4 × 4 cells per device pixel, only the rows of the cells that
+   raster output samples are read. *)
 let cells cx m (panel : Layout.panel) reads ~rows ~full ~few sel =
   match (binding_index m Role.x, binding_index m Role.y) with
   | Some xi, Some yi
@@ -231,7 +239,8 @@ let cells cx m (panel : Layout.panel) reads ~rows ~full ~few sel =
               (binds m Role.x2 || binds m Role.y2 || binds m Role.x_in
              || binds m Role.y_in || binds m Role.stroke) -> (
       match (band_cells cx reads xi, band_cells cx reads yi) with
-      | Some nx, Some ny -> (
+      | Some nx, Some ny
+        when nx * ny <= Int.max small_cells (sparse_cells * count m sel) -> (
           let pos = rows (Some [ Role.x.name; Role.y.name ]) full sel in
           let paint = Some [ Role.fill.name; Role.opacity.name ] in
           let us = Option.get (Rows.normalized pos Role.x)
@@ -653,11 +662,7 @@ let draw_occ cx occ part targets =
             | None -> drawn full sel)
     | Some Raster ->
         selected (fun sel ->
-            let n =
-              match sel with
-              | Read.All -> Array.fold_left ( * ) 1 m.shape
-              | Read.Rows r -> Array.length r
-            in
+            let n = count m sel in
             if n > raster_rows || float n > device_pixels cx box then
               present full sel (fun r ->
                   tagged occ.mid [||] (rasterised cx (clipped (m.draw r))))

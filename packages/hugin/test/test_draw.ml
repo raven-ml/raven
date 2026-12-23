@@ -6305,6 +6305,12 @@ let cells_group =
             (list (pair (float 1e-9) (float 1e-9)))
             (row @ row)
             (List.map ends (fills mark_id d)));
+      test "a heatmap of few rows over many cells draws rectangles" (fun () ->
+          let n = 1_100 in
+          let c () = cat (Nx.arange Nx.int32 0 n 1) in
+          let d = drawn (layer [ rect ~x:(c ()) ~y:(c ()) () ]) in
+          equal (pair int int) (0, n)
+            (List.length (cells d), List.length (fills mark_id d)));
       test "a heatmap on a padded band scale draws rectangles" (fun () ->
           let f =
             layer

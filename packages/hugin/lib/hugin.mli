@@ -2187,11 +2187,12 @@ module Mark : sig
   (** [cells] draws a panel's rows as one image whose pixels are their cells,
       when the projection is affine, [x] and [y] read band scales without
       padding and under no {!map_range}, the mark binds no [x2], [y2] or
-      [stroke], and no two rows share a cell; a cell no row covers paints
-      nothing. Past 4 cells per device pixel along either axis, only the cells
-      that raster output samples are gathered and read. A mark naming it fills
-      the rectangle of each row's extents ({!extent}) with its [fill] at its
-      [opacity] and draws nothing else, so the image is exactly its drawing. *)
+      [stroke], no two rows share a cell, and the cells are at most a million or
+      64 for each row; a cell no row covers paints nothing. Past 4 cells per
+      device pixel along either axis, only the cells that raster output samples
+      are gathered and read. A mark naming it fills the rectangle of each row's
+      extents ({!extent}) with its [fill] at its [opacity] and draws nothing
+      else, so the image is exactly its drawing. *)
 
   val raster : reducer
   (** [raster] draws a panel's picture of the mark as one image painted by the
