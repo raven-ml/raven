@@ -342,15 +342,16 @@ let call =
     {
       draw =
         Gen.(
-          let+ (precompile, inline), (loop, write) =
-            pair (pair bool bool) (pair bool marks)
+          let+ (precompile, inline), ((makes, frees), write) =
+            pair (pair bool bool) (pair (pair slots slots) marks)
           in
-          ({ precompile; inline; loop; write } : Ops.call_info));
+          ({ precompile; inline; makes; frees; write } : Ops.call_info));
       fields =
         [
           f "precompile" Gen.bool (fun c precompile -> { c with precompile });
           f "inline" Gen.bool (fun c inline -> { c with inline });
-          f "loop" Gen.bool (fun c loop -> { c with loop });
+          f "makes" slots (fun c makes -> { c with makes });
+          f "frees" slots (fun c frees -> { c with frees });
           f "write" marks (fun c write -> { c with write });
         ];
       node =

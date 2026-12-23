@@ -242,6 +242,11 @@ covers files.
 
 ### Tolk (new)
 
+- A compiled program holds less memory where a few small kernels free many
+  large values. A `bfloat16` Llama training step of 32 layers of 128 dimensions
+  with `Rune.remat` holds 2.1 MB beside its arguments where it held 10.3, and a
+  loss is computed before gradients that hold more than it does. The same step
+  over `float32` masters holds 33 KB more, of 11.5 MB.
 - With `GPU_RENDERERS=NVIDIA`, attention computes its weights with the
   processor's own power of two, as with NVRTC, and faster. So do `exp2` and the
   float powers of a kernel written with `Ops`. At `float32` it is within 2 ulps of

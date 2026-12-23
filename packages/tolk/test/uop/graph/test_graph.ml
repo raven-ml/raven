@@ -221,7 +221,14 @@ let kinds =
     Ops.v
       ~src:[ Ops.sink [ x ]; buffer ]
       ~arg:
-        (Call { precompile = true; inline = false; loop = false; write = [] })
+        (Call
+           {
+             precompile = true;
+             inline = false;
+             makes = [];
+             frees = [];
+             write = [];
+           })
       Call;
     Ops.v ~src:[ half; half; x ]
       ~arg:

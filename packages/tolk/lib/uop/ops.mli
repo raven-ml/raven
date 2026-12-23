@@ -307,12 +307,14 @@ type call_info = {
   inline : bool;
       (** Write the call of code in the target's language into its reader,
           as an expression. *)
-  loop : bool;
-      (** An {!Op.End} over {!Axis_type.Loop} ranges holds the call when its
-          body is scheduled, one of one trip included, which then folds and
-          inlines the call. The schedule sets it and reads it alone. Its key
-          ({!key}) and its codec keep it, and its printed form ({!pp_arg}),
-          as tinygrad's, leaves it out. *)
+  makes : int list;
+  frees : int list;
+      (** The positions, among the call's arguments, of the storage that the
+          call is the first kernel of its schedule to take, and the last, of the
+          storage that schedule makes and frees. The schedule sets them and
+          reads them alone, to order the call's body, which is inlined in the
+          call's place. Its key ({!key}) and its codec keep them, and its
+          printed form ({!pp_arg}), as tinygrad's, leaves them out. *)
   write : (int * int) list;
       (** The disjoint writes ({!after_disjoint}) this kernel call is a
           kernel of, each as the write's number in its schedule and the

@@ -111,19 +111,26 @@ let fields =
         Ops.v Op.Call ~src:[ body ]
           ~arg:
             (Call
-               { precompile = false; inline = false; loop = false; write = [] }),
+               {
+                 precompile = false;
+                 inline = false;
+                 makes = [];
+                 frees = [];
+                 write = [];
+               }),
         "%1 = call %0" );
-      ( "a loop's call of disjoint writes",
+      ( "a call told its storage, of disjoint writes",
         Ops.v Op.Call ~src:[ body ]
           ~arg:
             (Call
                {
                  precompile = false;
                  inline = false;
-                 loop = true;
+                 makes = [ 0 ];
+                 frees = [ 1; 2 ];
                  write = [ (0, 1); (2, 3) ];
                }),
-        "%1 = call %0 loop=true write=[[0 1] [2 3]]" );
+        "%1 = call %0 makes=[0] frees=[1 2] write=[[0 1] [2 3]]" );
       ( "a removable stage",
         Ops.v Op.Stage ~src:[ Ops.float 1.5 ] ~arg:(stage Removable),
         "%0 = stage 1.5 device=CPU removable=true" );

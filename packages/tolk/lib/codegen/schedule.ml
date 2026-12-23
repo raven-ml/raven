@@ -615,123 +615,219 @@ let tagged writes =
 
 module Iset = Set.Make (Int)
 
-type scope = Own | Loop_body | Call_body
-
 (* The kernels of the relation in order, each the call [entry] makes of it, or
    [None] where they form a cycle. A kernel's number is its place in [order].
 
    Counting storage by the buffer, a kernel that writes one of eight pieces of a
    buffer through a view makes the buffer, and the seven others make nothing.
 
-   In the schedule's own graph a kernel that makes no storage runs first: it
-   holds nothing new, and the storage it reads last is freed. So where the walk
-   reaches a value's readers right after it, the value is made just before them,
-   a closing that slices a partial for each device sums each slice before it
-   makes the next, and the last reader of a gathered value runs before the
-   kernels that make more. A body keeps that rule off: a parameter it writes may
-   be a result its caller holds for the whole call or a temporary of one trip,
-   which the body cannot tell apart.
+   A set makes what its kernels take that is not yet made, so it makes at least
+   what the set of each kernel in it does. The sets that make no more than the
+   next kernel are then found forward from the ready kernels: past a kernel
+   whose set makes more, none fits.
 
-   A pick walks the ready kernels: [O(k²)] for [k] kernels at worst. *)
-let storage_order ~scope ~entry { writes; order; edges; _ } =
+   A pick looks at each ready kernel, then walks whole each set that fits:
+   [O(k^2)] for [k] kernels, so [O(k^3)] for a schedule at worst, as where a
+   long chain of small kernels waits behind large ones and never frees all it
+   makes. *)
+let storage_order ~makes ~frees ~entry { writes; order; edges; _ } =
   let entries = Array.of_list (List.map entry order) in
   let count = Array.length entries in
   let number = Tbl.create count in
   List.iteri (fun i k -> Tbl.replace number k i) order;
-  (* The edges left into each kernel, and the kernels after it. *)
-  let left = Array.make count 0 and nexts = Array.make count [] in
+  (* The edges left into each kernel, and the kernels before and after it. *)
+  let left = Array.make count 0 in
+  let prevs = Array.make count [] and nexts = Array.make count [] in
   List.iter
     (fun e ->
       let i = Tbl.find number e.first and j = Tbl.find number e.next in
       left.(j) <- left.(j) + 1;
+      prevs.(j) <- i :: prevs.(j);
       nexts.(i) <- j :: nexts.(i))
     edges;
   (* The buffers each entry takes that the order counts, each once: two views of
      one buffer are that buffer, and a view of a given parameter is given. *)
   let written = Tbl.create 16 in
   List.iter (fun w -> Tbl.replace written (whole (buf_uop w.made)) ()) writes;
-  let given b =
-    match (scope : scope) with
-    | Own -> op b = Op.Extern
-    | Loop_body -> op b = Op.Param
-    | Call_body -> false
+  let given b = op b = Op.Extern || op b = Op.Param in
+  (* Whether the schedule makes the buffer [b], and whether it frees it: its
+     caller says so of a parameter. *)
+  let told slots b =
+    (not (given b)) || (op b = Op.Param && List.mem (param_arg_of b).slot slots)
   in
-  let made_here b = Tbl.mem written b && (not (on_disk b)) && not (given b) in
+  let makes_it = told makes and frees_it = told frees in
+  let is_counted b =
+    (not (on_disk b))
+    && if given b then makes_it b || frees_it b else Tbl.mem written b
+  in
   let counted e =
-    dedup_nodes (List.filter made_here (List.map whole (Memory.taken e)))
+    dedup_nodes (List.filter is_counted (List.map whole (Memory.taken e)))
   in
-  let storage = Array.map counted entries in
-  (* The kernels left to take each storage, and the storage made so far. *)
-  let takers = Tbl.create count and made = Tbl.create count in
-  let takers_left b = Option.value (Tbl.find_opt takers b) ~default:0 in
-  Array.iter
-    (List.iter (fun b -> Tbl.replace takers b (takers_left b + 1)))
-    storage;
-  let is_made b = Tbl.mem made b in
-  let makes_none i = List.for_all is_made storage.(i) in
-  let frees i =
-    List.exists (fun b -> is_made b && takers_left b = 1) storage.(i)
+  let taken = Array.map counted entries in
+  (* Those buffers and their devices by number. *)
+  let buffers = dedup_nodes (List.concat (Array.to_list taken)) in
+  let buffer_number = Tbl.create count in
+  List.iteri (fun i b -> Tbl.replace buffer_number b i) buffers;
+  let storage = Array.map (List.map (Tbl.find buffer_number)) taken in
+  let buffers = Array.of_list buffers in
+  let bytes = Array.map (fun b -> max_numel b * element_size b) buffers in
+  let device_name b = Option.value (device b) ~default:"" in
+  let devices =
+    List.sort_uniq String.compare (List.map device_name (Array.to_list buffers))
   in
-  (* Whether the kernel [i] makes on no device more than it frees. *)
-  let grows_none i =
-    let grown = Hashtbl.create 4 in
-    let grow b bytes =
-      let d = Option.value (device b) ~default:"" in
-      let before = Option.value (Hashtbl.find_opt grown d) ~default:0 in
-      Hashtbl.replace grown d (before + bytes)
+  let device_number b =
+    Option.get (List.find_index (String.equal (device_name b)) devices)
+  in
+  let device_of = Array.map device_number buffers in
+  (* The kernels left to take each buffer, the caller among them where it keeps
+     it, and the buffers made so far. *)
+  let takers = Array.map (fun b -> Bool.to_int (not (frees_it b))) buffers in
+  Array.iter (List.iter (fun b -> takers.(b) <- takers.(b) + 1)) storage;
+  let is_made = Array.map (Fun.negate makes_it) buffers in
+  let has_run = Array.make count false in
+  (* The last set walked: its kernels, what it makes and frees on each device,
+     and how many of its kernels take each buffer. A mark holds for the walk
+     whose number it is. *)
+  let kernels = ref [] in
+  let makes = Array.make (List.length devices) 0 in
+  let frees = Array.make (List.length devices) 0 in
+  let takes = Array.make (Array.length buffers) 0 in
+  let walk = ref 0 in
+  let met = Array.make count 0 in
+  let met_buffer = Array.make (Array.length buffers) 0 in
+  (* Walks the set of [k], the kernel with all it waits for, until it makes more
+     than [most] on a device: whether it never does. *)
+  let walk_set ~most k =
+    incr walk;
+    kernels := [];
+    Array.fill makes 0 (Array.length makes) 0;
+    Array.fill frees 0 (Array.length frees) 0;
+    let take b =
+      let d = device_of.(b) in
+      if met_buffer.(b) <> !walk then begin
+        met_buffer.(b) <- !walk;
+        takes.(b) <- 0;
+        if not is_made.(b) then makes.(d) <- makes.(d) + bytes.(b)
+      end;
+      takes.(b) <- takes.(b) + 1;
+      (* Storage that only its maker takes is never freed. *)
+      if takes.(b) = takers.(b) && (is_made.(b) || takers.(b) > 1) then
+        frees.(d) <- frees.(d) + bytes.(b);
+      makes.(d) <= most.(d)
     in
-    let weigh b =
-      let bytes = max_numel b * element_size b in
-      if not (is_made b) then grow b bytes
-      else if takers_left b = 1 then grow b (-bytes)
+    let rec add k =
+      has_run.(k)
+      || met.(k) = !walk
+      || begin
+        met.(k) <- !walk;
+        kernels := k :: !kernels;
+        List.for_all take storage.(k) && List.for_all add prevs.(k)
+      end
     in
-    List.iter weigh storage.(i);
-    Hashtbl.fold (fun _ bytes ok -> ok && bytes <= 0) grown true
+    add k
   in
-  (* A kernel holds what it makes beside what it reads, so one that only frees
-     runs before one that makes storage too. *)
-  let first i = makes_none i && (scope = Own || frees i) in
-  let second i = frees i && grows_none i in
+  let at_most (made : int) bound = made <= bound in
+  (* The better of [best] and the set just walked, that of [k]: one that makes
+     no more than it frees on each device, that makes the least, and of equals
+     the lowest-numbered kernel's. *)
+  let better best k =
+    if not (Array.for_all2 at_most makes frees) then best
+    else
+      let total = Array.fold_left ( + ) 0 makes in
+      match best with
+      | Some (t, i, _) when t < total || (t = total && i < k) -> best
+      | _ -> Some (total, k, !kernels)
+  in
+  let no_bound = Array.make (List.length devices) max_int in
+  let ready_alone k best =
+    match best with
+    | Some (0, _, _) -> best
+    | _ ->
+        ignore (walk_set ~most:no_bound k);
+        better best k
+  in
+  (* The best set that makes no more than [next] does. A set holds those of the
+     kernels before its own, so a kernel is walked once theirs all fit. *)
+  let before next ready =
+    ignore (walk_set ~most:no_bound next);
+    let most = Array.copy makes and waits = Array.copy left in
+    let rec visit best k =
+      if walk_set ~most k then List.fold_left reach (better best k) nexts.(k)
+      else best
+    and reach best j =
+      waits.(j) <- waits.(j) - 1;
+      if waits.(j) = 0 then visit best j else best
+    in
+    Iset.fold (fun k best -> visit best k) ready None
+  in
   let pick ready =
-    let find p = Seq.find p (Iset.to_seq ready) in
-    match find first with
-    | Some i -> i
-    | None -> Option.value (find second) ~default:(Iset.min_elt ready)
-  in
-  let take b =
-    Tbl.replace made b ();
-    Tbl.replace takers b (takers_left b - 1)
+    match Iset.fold ready_alone ready None with
+    | Some (_, _, ks) -> ks
+    | None -> (
+        let next = Iset.min_elt ready in
+        match before next ready with Some (_, _, ks) -> ks | None -> [ next ])
   in
   let release ready j =
     left.(j) <- left.(j) - 1;
     if left.(j) = 0 then Iset.add j ready else ready
   in
-  let rec run ready ran =
-    if Iset.is_empty ready then List.rev ran
-    else begin
-      let i = pick ready in
-      List.iter take storage.(i);
-      let ready = List.fold_left release (Iset.remove i ready) nexts.(i) in
-      run ready (entries.(i) :: ran)
-    end
+  let take b =
+    is_made.(b) <- true;
+    takers.(b) <- takers.(b) - 1
   in
-  let is_ready i = left.(i) = 0 in
+  (* Runs the kernel [k]: its entry, a call of a body told which of the buffers
+     it takes it makes, and which it frees. *)
+  let take_storage k =
+    let made = List.filter (fun b -> not is_made.(b)) storage.(k) in
+    List.iter take storage.(k);
+    let freed = List.filter (fun b -> takers.(b) = 0) storage.(k) in
+    let e = entries.(k) in
+    match arg e with
+    | Call info when op (body e) = Op.Sink && not (is_kernel_sink (body e)) ->
+        let holds bs a =
+          match Tbl.find_opt buffer_number (whole (storage_base a)) with
+          | Some b -> List.mem b bs
+          | None -> false
+        in
+        let positions bs =
+          let at i a = if holds bs a then Some i else None in
+          List.filter_map Fun.id (List.mapi at (src_without_body e))
+        in
+        let makes = positions made and frees = positions freed in
+        replace e ~arg:(Call { info with makes; frees })
+    | _ -> e
+  in
+  (* Runs the kernels [set], each once it is ready, the lowest number first. *)
+  let rec run_set set (ready, ran) =
+    match Seq.find (fun k -> Iset.mem k set) (Iset.to_seq ready) with
+    | None -> (ready, ran)
+    | Some k ->
+        has_run.(k) <- true;
+        let e = take_storage k in
+        let ready = List.fold_left release (Iset.remove k ready) nexts.(k) in
+        run_set (Iset.remove k set) (ready, e :: ran)
+  in
+  let rec run (ready, ran) =
+    if Iset.is_empty ready then List.rev ran
+    else run (run_set (Iset.of_list (pick ready)) (ready, ran))
+  in
+  let is_ready k = left.(k) = 0 in
   let linear =
-    run (Iset.of_list (List.filter is_ready (List.init count Fun.id))) []
+    run (Iset.of_list (List.filter is_ready (List.init count Fun.id)), [])
   in
   if List.compare_length_with linear count < 0 then None
   else Some (v Op.Linear ~src:linear)
 
 (* [copies] is off for a graph whose cycles copies have cut. *)
-let rec schedule ~scope ~copies sched_sink =
+let rec schedule ~makes ~frees ~copies sched_sink =
   let nodes = toposort ~calls:Skip ~gate:in_graph sched_sink in
   let writes = writes_of nodes in
   match if copies then off_start_reads writes nodes else [] with
   | _ :: _ as reads ->
-      schedule ~scope ~copies (copy_before_overwrites sched_sink reads)
+      schedule ~makes ~frees ~copies (copy_before_overwrites sched_sink reads)
   | [] -> (
       let relation = relation writes in
-      match storage_order ~scope ~entry:(tagged writes) relation with
+      match storage_order ~makes ~frees ~entry:(tagged writes) relation with
       | Some linear -> linear
       | None when not copies -> refuse_cycle ()
       | None ->
@@ -739,10 +835,11 @@ let rec schedule ~scope ~copies sched_sink =
             (r, List.memq r.reader (Tbl.listed relation.over r.state))
           in
           let reads = List.map cut (cuts relation) in
-          schedule ~scope ~copies:false
+          schedule ~makes ~frees ~copies:false
             (copy_before_overwrites sched_sink reads))
 
-let create_schedule scope sched_sink = schedule ~scope ~copies:true sched_sink
+let create_schedule ?(makes = []) ?(frees = []) sched_sink =
+  schedule ~makes ~frees ~copies:true sched_sink
 
 (* Parameters and call-local storage *)
 
@@ -820,18 +917,14 @@ let in_order fn =
 type numbering = { key : string; place : t -> t; restore : t -> t }
 
 (* The key of a schedule, which is all it is a function of: the body, by the key
-   of its numbering; the scope, which its order reads and the body does not
-   show; the settings and variables that shape compilation; what each device's
-   workgroups, threads and tensor cores hold, which decides the products that
-   share no kernel, the values computed where they are read and where a loop of
-   lanes keeps its carries; and this library's sources. *)
-let schedule_key ~scope ~cores fn_key =
-  let scope =
-    match (scope : scope) with
-    | Own -> "own"
-    | Loop_body -> "loop"
-    | Call_body -> "call"
-  in
+   of its numbering; the parameters it makes and frees, which its order reads
+   and the body does not show; the settings and variables that shape
+   compilation; what each device's workgroups, threads and tensor cores hold,
+   which decides the products that share no kernel, the values computed where
+   they are read and where a loop of lanes keeps its carries; and this library's
+   sources. *)
+let schedule_key ~makes ~frees ~cores fn_key =
+  let slots l = String.concat "," (List.map string_of_int l) in
   let core (tc : Tc.t) =
     Dtype.name tc.dtype_in ^ ">" ^ Dtype.name tc.dtype_out
   in
@@ -849,7 +942,7 @@ let schedule_key ~scope ~cores fn_key =
       @ [ workgroup ])
   in
   String.concat "\n"
-    ([ Source_digest.digest; fn_key; scope ]
+    ([ Source_digest.digest; fn_key; slots makes; slots frees ]
     @ List.map (fun (k, v) -> k ^ "=" ^ v) (Setting.shaping ())
     @ List.map device cores)
 
@@ -879,36 +972,37 @@ let numbered fn =
 let bodies_made = Atomic.make 0
 let schedules () = Atomic.get bodies_made
 
-(* The schedule of the function [fn] in [scope], made anew. Its effects are
-   sequenced before the check of its form, as at the top level, so that a
-   mistake of its maker is refused as there. *)
-let schedule_body ~cores ~scope fn =
+(* The schedule of the function [fn], which makes and frees the parameters
+   [makes] and [frees], made anew. Its effects are sequenced before the check of
+   its form, as at the top level, so that a mistake of its maker is refused as
+   there. *)
+let schedule_body ~cores ~makes ~frees fn =
   if setting Setting.spec <> 0 then begin
     ignore (Prepare.sequence fn);
     Spec.type_verify ~calls:Skip Spec.tensor fn
   end;
   let prepared = Prepare.prepare_rangeify ~cores fn in
   let graph = Rangeify.get_kernel_graph ~cores prepared in
-  let linear = create_schedule scope graph in
+  let linear = create_schedule ~makes ~frees graph in
   Atomic.incr bodies_made;
   linear
 
-(* [call] with its body scheduled in [scope]. *)
-let lower_sink_to_linear ~cores ~scope call =
+(* [call] with its body scheduled. *)
+let lower_sink_to_linear ~cores call =
   let fn = body call in
   match (op fn, arg fn, arg call) with
   | Op.Sink, Kernel _, _ -> None
-  | Op.Sink, _, Call { precompile = true; _ } ->
+  | Op.Sink, _, Call { precompile = true; makes; frees; _ } ->
       let start = Rig_clock.now () in
       let numbering = numbered fn in
       let cache_key =
-        Digest.BLAKE256.string (schedule_key ~scope ~cores numbering.key)
+        Digest.BLAKE256.string (schedule_key ~makes ~frees ~cores numbering.key)
       in
       (* Whether neither memory nor disk had the schedule. *)
       let made = ref false in
       let make () =
         made := true;
-        numbering.place (schedule_body ~cores ~scope fn)
+        numbering.place (schedule_body ~cores ~makes ~frees fn)
       in
       let read_or_make () =
         if setting Setting.scache < 2 then make ()
@@ -927,58 +1021,14 @@ let lower_sink_to_linear ~cores ~scope call =
       Some (with_first call (numbering.restore linear))
   | _ -> None
 
-(* A call an end over loop ranges holds, one of one trip included, is marked
-   ([loop]) before the rewrite reaches its body, whose scheduled calls rebuild
-   it; then each call is scheduled once its body's calls are, a loop's body as
-   one, any other as a call's. The call a loop of lanes holds, and every call of
-   tensors it reaches, is inlined into the lanes' kernel
-   ({!Prepare.prepare_rangeify}): none is a call of its own. *)
+(* A call is scheduled before its body's calls, whose storage it orders and
+   tells them of. *)
 let pm_schedule =
-  let pm_inlined =
-    Pattern_matcher.v (fun () ->
-        [
-          rule (Upat.op Op.Call ~name:"c") (fun m ->
-              let c = m "c" in
-              match (arg c, op (body c), arg (body c)) with
-              | Call ({ precompile = true; _ } as a), Op.Sink, No_arg ->
-                  Some (replace c ~arg:(Call { a with precompile = false }))
-              | _ -> None);
-        ])
-  in
-  let inlined e =
-    graph_rewrite ~calls:Enter ~pass:Fixed_point ~ctx:() e
-      (Before_sources pm_inlined)
-  in
-  Around_sources
-    {
-      before =
-        Pattern_matcher.v (fun () ->
-            [
-              rule (Upat.op Op.End ~name:"k" ~allow_any_len:true) (fun m ->
-                  let k = m "k" in
-                  let call = nth k 0 in
-                  match arg call with
-                  | _ when Prepare.loop_of_lanes k ->
-                      let k' = inlined k in
-                      if k' == k then None else Some k'
-                  | Call c when (not c.loop) && ends_loop k ->
-                      let arg = Call { c with loop = true } in
-                      Some (with_first k (replace call ~arg))
-                  | _ -> None);
-            ]);
-      after =
-        Pattern_matcher.v (fun () ->
-            [
-              rule_ctx (Upat.op Op.Call ~name:"call") (fun cores m ->
-                  let call = m "call" in
-                  let scope =
-                    match arg call with
-                    | Call { loop = true; _ } -> Loop_body
-                    | _ -> Call_body
-                  in
-                  lower_sink_to_linear ~cores ~scope call);
-            ]);
-    }
+  Pattern_matcher.v (fun () ->
+      [
+        rule_ctx (Upat.op Op.Call ~name:"call") (fun cores m ->
+            lower_sink_to_linear ~cores (m "call"));
+      ])
 
 (* Copies *)
 
@@ -1397,29 +1447,16 @@ let own_call fn =
 
 (* Schedules *)
 
-(* [call], which a schedule makes of the values it realizes, with the calls of
-   its body scheduled by the rewrite, then its body, outside the rewrite, as the
-   schedule's own: no call in the body is scheduled as one. Preparing the body
-   compiles on its own a call that a loop or a back edge holds
-   ({!Prepare.prepare_rangeify}), so the rewrite then reaches the schedule and
-   schedules those calls' bodies, as a rewrite to a fixed point reaches what a
-   rule made; [call], whose body is no longer a sink, stays as it is. *)
-let schedule_own ~cores call =
-  let rewrite g =
-    graph_rewrite ~calls:Enter ~pass:Fixed_point ~ctx:cores g pm_schedule
-  in
-  let call = with_first call (rewrite (body call)) in
-  match lower_sink_to_linear ~cores ~scope:Own call with
-  | None -> call
-  | Some call -> rewrite call
-
 let storage_externs g =
   List.filter
     (fun u -> op u = Op.Extern && addrspace u = Some Dtype.Global)
     (toposort ~calls:Skip g)
 
 let create_linear ?(plan = true) ~cores fn =
-  let own = schedule_own ~cores (own_call fn) in
+  let own =
+    graph_rewrite ~calls:Enter ~pass:Fixed_point ~ctx:cores (own_call fn)
+      (Before_sources pm_schedule)
+  in
   (* The views the call passes may be of storage its body makes: they are bound
      first, so that the storage is renamed in them too. *)
   let own =

@@ -194,12 +194,13 @@ let kernel_fields (k : kernel_info) =
     ]
 
 let call_fields (c : call_info) =
-  let { precompile; inline; loop; write } = c in
+  let { precompile; inline; makes; frees; write } = c in
   List.concat
     [
       flag "precompile" precompile;
       flag "inline" inline;
-      flag "loop" loop;
+      items "makes" int makes;
+      items "frees" int frees;
       items "write" (fun (n, i) -> List [ int n; int i ]) write;
     ]
 

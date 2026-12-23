@@ -171,7 +171,8 @@ type native = { code : code; writes : int list option }
 type call_info = {
   precompile : bool;
   inline : bool;
-  loop : bool;
+  makes : int list;
+  frees : int list;
   write : (int * int) list;
 }
 
@@ -349,8 +350,7 @@ let equal_native (n0 : native) (n1 : native) =
 let equal_call_info (c0 : call_info) (c1 : call_info) =
   Bool.equal c0.precompile c1.precompile
   && Bool.equal c0.inline c1.inline
-  && Bool.equal c0.loop c1.loop
-  && c0.write = c1.write
+  && c0.makes = c1.makes && c0.frees = c1.frees && c0.write = c1.write
 
 let equal_wmma (w0 : wmma) (w1 : wmma) =
   w0.dims = w1.dims
@@ -396,7 +396,7 @@ let hash_arg (a : arg) =
   | Kernel k -> h (16, k.name, k.beam)
   | Program p -> h (17, p.globals, List.map hash_sint p.global_size)
   | Native n -> h (20, n)
-  | Call c -> h (18, c.precompile, c.inline, c.loop, c.write)
+  | Call c -> h (18, c.precompile, c.inline, c.makes, c.frees, c.write)
   | Wmma w -> h (19, w.dims, w.threads)
   | Disjoint -> h 21
 
@@ -1952,11 +1952,11 @@ let add_arg node_key b = function
       add_option add_str b code;
       add_bool b fmt;
       add_option (add_list add_int) b n.writes
-  | Call { precompile; inline; loop; write = _ } ->
+  | Call { precompile; inline; makes; frees; write = _ } ->
       Buffer.add_char b 'L';
       add_bool b precompile;
       add_bool b inline;
-      add_bool b loop
+      List.iter (add_list add_int b) [ makes; frees ]
   | Wmma { dims = m, n, k; dtype_in; threads; upcast_axes } ->
       Buffer.add_char b 'W';
       List.iter (add_int b) [ m; n; k ];
@@ -3980,7 +3980,7 @@ let call ?(precompile = false) ?(inline = false) body args =
   if Nodes.cardinal (ranges body) > 0 then
     invalid_arg "ranges leak out of the called body";
   v Op.Call ~src:(body :: args)
-    ~arg:(Call { precompile; inline; loop = false; write = [] })
+    ~arg:(Call { precompile; inline; makes = []; frees = []; write = [] })
 
 let ins ?dtype ?(regs = []) u code srcs =
   let dtype = Option.value dtype ~default:u.dtype in

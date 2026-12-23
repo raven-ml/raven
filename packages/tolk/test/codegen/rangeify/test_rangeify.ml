@@ -231,7 +231,7 @@ let goldens =
 
 (* Kernels and storage *)
 
-let is_kernel u = Ops.op u = Call && Ops.op (Ops.nth u 0) = Sink
+let is_kernel u = Ops.op u = Call && Shape.is_kernel_sink (Ops.nth u 0)
 let calls u = List.filter is_kernel (Ops.toposort ~calls:Skip u)
 let kernels u = List.length (calls u)
 
@@ -3410,18 +3410,16 @@ let staged_whole =
 (* A scan of three trips over parameters: a carry [c] of four floats, updated in
    place, and rows of four of [xs] and [ys]. Each trip's call stores [c * 2]
    into its row of [ys] and adds its row of [rows xs] to [c]. The call's body is
-   already scheduled, as calls inside a program are scheduled before it. *)
+   scheduled after the program that holds the loop, so it is a function here. *)
 let scan_loop ?(rows = Fun.id) () =
   let k = 4 and n = 3 in
   let p slot = Shape.param ~device:cpu ~shape:[ Int k ] slot Float32 in
   let body =
-    Schedule.create_schedule Loop_body
-      (schedule
-         (Ops.sink
-            [
-              Ops.store (p 0) Ops.O.(p 0 + p 1);
-              Ops.store (p 2) Ops.O.(p 0 * float 2.);
-            ]))
+    Ops.sink
+      [
+        Ops.store (p 0) Ops.O.(p 0 + p 1);
+        Ops.store (p 2) Ops.O.(p 0 * float 2.);
+      ]
   in
   let c = Shape.param ~device:cpu ~shape:[ Int k ] 0 Float32
   and xs = Shape.param ~device:cpu ~shape:[ Int (n * k) ] 1 Float32

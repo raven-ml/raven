@@ -95,19 +95,35 @@ val bindings : Ops.t array -> (string * int) list
     A kernel's number is its place in the order {!Ops.toposort} of the graph
     meets it. The first kernel that takes a buffer some kernel writes {e makes}
     all of it, and the last {e frees} it, through whichever views
-    ({!Memory.taken}), bytes unrounded. No kernel makes or frees storage that
-    the schedule is given ({!scope}). Of the kernels ready to run, the lowest
-    numbered runs of the first of these kinds that has one:
-    + in the schedule's [Own] graph, those that make no storage, so that an
-      update written over its own arguments runs as soon as its gradient is
-      made;
-    + those that free storage and make none;
-    + those that free storage and on no device make more than they free;
-    + the others.
+    ({!Memory.taken}), bytes unrounded. An extern, or a parameter with no
+    storage under it, is given: no kernel makes or frees it, but for a parameter
+    that the schedule is told it makes, or frees. A parameter that views a
+    storage counts as that storage. None frees storage that only its maker
+    takes.
+    + Of the kernels ready to run that make on each device no more than they
+      free, the one that makes the least bytes in all runs. An update written
+      over its own arguments makes none, and runs as soon as its gradient is
+      made.
+    + If there is none, the lowest numbered ready kernel is next. Before it runs
+      a kernel with all those it waits for, if on each device they make no more
+      than they free and no more than the next one makes: the set that makes the
+      least, run to its end, each time the lowest numbered of it that is ready.
+      So a loss that frees a large value runs before a gradient that makes
+      another.
+
+    Of equals, the lowest numbered kernel's set runs. While a set runs before
+    the next kernel, no device holds more than that kernel would have made it
+    hold, and after it none holds more than before.
+
+    Each call of a body is told which of its arguments' storage it makes and
+    which it frees in this order ({!Ops.call_info}), and its body is ordered
+    after. There a parameter counts at its own size, so where a call takes
+    storage through a view, the bound above is on the view alone. The call of a
+    loop is told of none: its storage is held through every trip.
 
     So the order depends on the graph, the order of each node's sources
-    included, and on the scope, and on nothing the process built before. It is
-    no promise of the least storage.
+    included, and on the parameters made and freed, and on nothing the process
+    built before. It is no promise of the least storage.
 
     {2:calls Calls}
 
@@ -120,28 +136,13 @@ val bindings : Ops.t array -> (string * int) list
     back edge of a call ({!Ops.backedge}) stays a back edge, its condition the
     storage it reads. *)
 
-(** The type for where a graph of kernels is scheduled, which decides the
-    storage its schedule is given: storage that outlives the schedule, which no
-    kernel of it makes or frees and its order counts at no step. *)
-type scope =
-  | Own
-      (** The schedule's own graph, the body of no loop and of no other call: it
-          is given its externs and the parameters that view them ({!Ops.whole}).
-      *)
-  | Loop_body
-      (** The body of a call that an {!Op.End} over {!Ops.Axis_type.Loop} ranges
-          holds, one of one trip included, which then folds and inlines the
-          call: it is given every parameter, its caller's storage for every
-          trip. *)
-  | Call_body
-      (** The body of any other call, one a back edge holds among them: it is
-          given no parameter, whatever its caller is given. *)
-
-val create_schedule : scope -> Ops.t -> Ops.t
-(** [create_schedule scope sched_sink] is the {!Op.Linear} of the kernel calls
-    of the kernel graph [sched_sink], in order for [scope], with the kernels
-    that make its copies ({{!section-copies}Copies}), each call on its storage
-    ({{!section-calls}Calls}).
+val create_schedule : ?makes:int list -> ?frees:int list -> Ops.t -> Ops.t
+(** [create_schedule ~makes ~frees sched_sink] is the {!Op.Linear} of the kernel
+    calls of the kernel graph [sched_sink], in order, with the kernels that make
+    its copies ({{!section-copies}Copies}), each call on its storage
+    ({{!section-calls}Calls}). [makes] and [frees], which default to [[]], are
+    the slots of the parameters whose storage the schedule makes and frees
+    ({{!section-picking}Picking}), as a call tells its body ({!Ops.call_info}).
 
     Raises [Invalid_argument] if two {!Op.After}s of one state list different
     kernels, if a call whose body does not show its writes takes one state at
@@ -154,9 +155,7 @@ val create_schedule : scope -> Ops.t -> Ops.t
 (** {1:linear Linearizing}
 
     {!create_linear} schedules a function and the bodies of the calls in it that
-    are compiled on their own, each in its {!scope}: the function as the
-    schedule's own, a call that an {!Op.End} over loop ranges holds as a loop's,
-    any other as a call's.
+    are compiled on their own, each before the bodies of the calls in it.
 
     {2:steps Steps}
 
@@ -182,17 +181,19 @@ val create_schedule : scope -> Ops.t -> Ops.t
 
     {2:kept Kept schedules}
 
-    A body is scheduled once per scope when the setting {!Setting.scache} is [1]
-    or more: a call that asks for a body another domain is scheduling waits for
+    A body is scheduled once for each set of parameters its calls make and free
+    when the setting {!Setting.scache} is [1] or more: a chain of calls, however
+    long, schedules its body three times, for its first call, its last and those
+    between. A call that asks for a body another domain is scheduling waits for
     it. From [2], the default, schedules are also kept on disk
     ({!Helpers.Diskcache}, table ["schedule_cache"]) for later processes.
 
     A kept schedule serves the same body, up to its numbers of ranges and
     storage ({!numbered}): each call gets it back in its own. It serves the same
-    scope, the same values of the settings and variables that shape what
-    compilation makes ({!Setting.shaping}), the same cores of each device, and
-    the same sources of this library. An entry damaged on disk is made anew and
-    replaced. *)
+    parameters made and freed, the same values of the settings and variables
+    that shape what compilation makes ({!Setting.shaping}), the same cores of
+    each device, and the same sources of this library. An entry damaged on disk
+    is made anew and replaced. *)
 
 type numbering = {
   key : string;  (** The graph's key under that numbering. *)

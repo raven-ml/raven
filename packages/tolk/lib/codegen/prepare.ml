@@ -2050,6 +2050,19 @@ type carry = {
   start : t; (* The state of [held] as a trip starts. *)
 }
 
+(* Every call that a lane's step reaches runs inline, one compiled on its own
+   elsewhere too. *)
+let pm_inline_steps =
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.op Op.Call ~name:"c") (fun m ->
+            let c = m "c" in
+            match arg c with
+            | Call ({ precompile = true; _ } as info) ->
+                Some (replace c ~arg:(Call { info with precompile = false }))
+            | _ -> None);
+      ])
+
 let lane_kernel ~cores e =
   let k_flag, others = check_lanes e in
   let be = nth e 0 and l = nth e 1 in
@@ -2066,7 +2079,11 @@ let lane_kernel ~cores e =
   let bound = if op trips = Op.Range then nth trips 0 else int 1 in
   let counted = commit_dtype bound in
   let args = Array.of_list (src_without_body c) in
-  let b = sequenced (body c) in
+  let step =
+    graph_rewrite ~calls:Enter ~pass:Once ~ctx:() (body c)
+      (After_sources pm_inline_steps)
+  in
+  let b = sequenced step in
   let over = overwritten b in
   let apart = read_apart ~over b in
   (* The value a room of the state [s] of the step holds: the argument, or the

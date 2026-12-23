@@ -30,6 +30,10 @@
    each reading an earlier one: its cost is linear in the outputs.
    [outputs/shared-300] makes the kernel graph of 300 outputs that read one sum,
    whose stores join one loop, each weighed with each it joins.
+   [outputs/order-gradient-500] orders the kernels of a chain of 500 steps, of
+   the steps back that read each step's value, and of the updates that wait for
+   a count numbered after them: values are held at every pick, and the kernels
+   that could free one are looked for.
 
    [chains] orders a kernel of one chain of 10,000 operations, whose steps tie
    in the linear order all down the chain, orders the accesses of a chain of
@@ -127,7 +131,7 @@ let prepared name = Prepare.prepare_rangeify ~cores:[] (graph name)
 let kernel_graph name =
   Rangeify.get_kernel_graph ~cores:Cores.host (prepared name)
 
-let schedule name = Schedule.create_schedule Own (kernel_graph name)
+let schedule name = Schedule.create_schedule (kernel_graph name)
 
 (* The kernels of a schedule: the bodies of its calls, in loops or not, that are
    kernels rather than copies. *)
@@ -221,8 +225,7 @@ let program name =
          [
            bench
              ~setup:(fun () -> kernel_graph name)
-             "schedule"
-             (Schedule.create_schedule Own);
+             "schedule" Schedule.create_schedule;
          ];
          staged ~setup:(fun () -> kernels name) "codegen" (List.map lower);
          [
@@ -1102,6 +1105,35 @@ let sharing n () =
   in
   Prepare.prepare_rangeify ~cores:[] (Ops.sink (List.init n output))
 
+(* The kernel graph of the gradient of a chain of [n] steps. The step back [i]
+   reads the value of the step [i] and the step back after it, and writes a
+   gradient of its own, which an update adds to a result with [count]. *)
+let gradient n () =
+  let make x =
+    let o = Ops.new_buffer "CPU" 64 Float32 in
+    Ops.after o [ Ops.store o x ]
+  in
+  let result () =
+    let o = Ops.new_buffer "CPU" 64 Float32 in
+    Ops.replace ~op:Extern o
+  in
+  let x = Ops.new_buffer "CPU" 64 Float32 in
+  let rec forward i a acc =
+    if i = n then acc else forward (i + 1) (make Ops.O.(a * a)) (a :: acc)
+  in
+  let back (b, grads) a =
+    let b = make Ops.O.(b * a) in
+    (b, make Ops.O.(b + a) :: grads)
+  in
+  let _, grads = List.fold_left back (x, []) (forward 0 x []) in
+  let count = make Ops.O.(x + float 1.) in
+  let update g =
+    let r = result () in
+    Ops.after r [ Ops.store r Ops.O.(g * count) ]
+  in
+  Rangeify.get_kernel_graph ~cores:Cores.host
+    (Prepare.prepare_rangeify ~cores:[] (Ops.sink (List.map update grads)))
+
 let outputs =
   Thumper.group "outputs"
     [
@@ -1110,6 +1142,8 @@ let outputs =
             (chained 2000));
       Thumper.bench_with_setup ~setup:(sharing 300) "shared-300"
         (Rangeify.get_kernel_graph ~cores:Cores.host);
+      Thumper.bench_with_setup ~setup:(gradient 500) "order-gradient-500"
+        Schedule.create_schedule;
     ]
 
 (* [chains] orders and renders kernels of one chain, each step read once by the
