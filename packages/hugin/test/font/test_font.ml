@@ -2456,6 +2456,11 @@ let outline =
       test "skips instructions" (fun () ->
           let f = tiny [ ""; simple ~instructions:"\x01\x02\x03" [ square ] ] in
           equal path_t square_path (Font.outline f 1));
+      (* "If a glyph has zero contours, no additional glyph data beyond the
+         header is required." *)
+      test "is empty for a glyph that is its header alone" (fun () ->
+          let header = cat (List.init 5 (fun _ -> be16 0)) in
+          equal path_t Path.empty (Font.outline (tiny [ ""; header ]) 1));
       test "draws nothing for a contour of one point" (fun () ->
           equal path_t Path.empty (Font.outline (tiny one_point) 1));
       test "draws a line for a contour of two points" (fun () ->

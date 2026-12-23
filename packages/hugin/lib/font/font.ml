@@ -460,7 +460,7 @@ let simple g t contours =
     if ends.(i) <= ends.(i - 1) then
       malformed "glyph %d: contour ends not in increasing order" g
   done;
-  let n = if contours = 0 then 0 else ends.(contours - 1) + 1 in
+  let n = ends.(contours - 1) + 1 in
   let flags = Bytes.create n in
   let p = ref (12 + (2 * contours) + u16 t (10 + (2 * contours))) in
   let i = ref 0 in
@@ -553,7 +553,10 @@ let shape glyphs g =
       }
     in
     let contours = i16 t 0 in
-    if contours >= 0 then simple g t contours else composite g t
+    check_end t 10 (* The header. *);
+    if contours > 0 then simple g t contours
+    else if contours < 0 then composite g t
+    else Empty
 
 (* Decoding checks every outline whole. Its work is bounded by the size of
    the file, [load_work len] steps for [len] bytes, so that a small
