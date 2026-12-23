@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- A program whose results wait for one another compiles faster. A step of folds,
+  gathers and scatters over an axis cut across 16 devices allocates half as much
+  while compiling, and takes about half the CPU time.
 - A reduction inside another's loop is computed first and stored where the
   outer one has too few results to fill the device, as in a loss computed
   without its gradient. On an RTX 5000 Ada the mean squared error of a linear

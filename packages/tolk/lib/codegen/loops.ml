@@ -229,6 +229,9 @@ type store = {
   slice : Nodes.t Lazy.t; (* All it waits for. *)
 }
 
+(* What the store of end [e], over the state [listed], runs after. *)
+let runs_after e listed = Ops.sink (e :: Option.to_list listed)
+
 let store_of ~listed at e =
   let st = nth e 0 in
   let value = nth st 1 in
@@ -249,8 +252,7 @@ let store_of ~listed at e =
       List.filter
         (fun u -> op u = Op.Index && is_removable (nth u 0))
         (region value);
-    slice =
-      lazy (backward_slice ~calls:Skip (Ops.sink (e :: Option.to_list listed)));
+    slice = lazy (backward_slice ~calls:Skip (runs_after e listed));
   }
 
 (* [u], a node of [b]'s, over [a]'s ranges. *)
@@ -267,9 +269,9 @@ let read_alike a b =
   let within us vs = List.for_all (fun u -> List.memq u vs) us in
   within (both a.reads theirs) theirs && within (both theirs a.reads) a.reads
 
-(* Whether [a] must run before or after [b]: it reads what [b] writes, or the
-   state [b] writes over, or it waits for a write over storage that [b] reads as
-   it was. *)
+(* Whether the state of some storage puts [a] before or after [b]: [a] reads the
+   state [b] writes over, or waits for a write over storage that [b] reads as it
+   was. Whether it waits for [b] itself, [reaches] tells of their groups. *)
 let ordered a b =
   let sa = Lazy.force a.slice and sb = Lazy.force b.slice in
   let overwrites =
@@ -286,7 +288,7 @@ let ordered a b =
         && Nodes.mem p (backward_slice ~calls:Skip a.e)
     | None -> false
   in
-  Nodes.mem b.e sa || Nodes.mem b.state sa || overwrites || reads_listed
+  Nodes.mem b.state sa || overwrites || reads_listed
 
 let joinable a b =
   let dst s = nth (nth s.e 0) 0 in
@@ -325,16 +327,21 @@ let join_stores tsink =
   let groups = Tbl.create 16 in
   List.iter (fun s -> Tbl.replace groups s.e [ s ]) stores;
   let group s = Tbl.find groups s.e in
-  (* The other stores each store waits for, listed once: most wait for none. *)
+  (* The other stores each store waits for, listed once. The walk stops at them:
+     what they wait for in turn, [reaches] finds through their groups. *)
   let waits = Tbl.create 16 in
   let waits_for s =
     match Tbl.find_opt waits s.e with
     | Some ends -> ends
     | None ->
-        let add u ends =
-          if u != s.e && Tbl.mem groups u then u :: ends else ends
+        let other u = u != s.e && Tbl.mem groups u in
+        let ends =
+          toposort ~calls:Skip
+            ~gate:(fun u -> not (other u))
+            (runs_after s.e s.listed)
+          |> List.concat_map src_without_body
+          |> List.filter other |> dedup_nodes
         in
-        let ends = Nodes.fold add (Lazy.force s.slice) [] in
         Tbl.replace waits s.e ends;
         ends
   in
