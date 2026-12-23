@@ -8155,12 +8155,12 @@ folded to another value.
   host, calls whose loops in order have symbolic counts run as one launch,
   writing what each writes` and `› a launch holds no more values at once than
   the schedule`; `to_program › launches ›
-  on the host, members of one kernel are one body`, `› on CUDA, members of one
-  kernel are one body`, `› on the host, each member's body is out of line` and
-  `› on CUDA, each member's body is out of line`; `lower_and_compile ›
-  launches › a launch splits past each limit of its target`, `› on the host,
-  the members that reduce share one launch`, `› for CUDA, members that fix
-  their threads run as one launch for each count of threads, each lowered`,
+  on the host, members of one kernel share their code`, `› in C, members of one
+  kernel share their code` and `› on CUDA, members of one kernel share their
+  code`; `lower_and_compile › launches › a launch splits past each limit of its
+  target`, `› on the host, the members that reduce share one launch`, `› for
+  CUDA, members that fix their threads run as one launch for each count of
+  threads, each lowered`,
   its AMD case, `› for Metal, members that fix their threads run alone`, `› on
   the host, members that fix their threads run as one launch`, `› for CUDA,
   members that fix their threads and ask for a search run as a launch for
