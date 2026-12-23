@@ -156,12 +156,12 @@ let band_cells cx reads index =
   | Some i -> (
       let (F f) = cx.ctx.scales.(i) in
       match f.kind with
-      | Categories ->
+      | Categorical ->
           let n = Scale.band_count f.scale in
           if n > 0 && Float.equal (Scale.bandwidth f.scale) (1. /. float n) then
             Some n
           else None
-      | Quantities | Instants -> None)
+      | Quantitative | Temporal -> None)
 
 let binding_index m (role : _ Role.t) =
   let rec go i = function
@@ -316,10 +316,10 @@ let quantities : type d.
     (Nx.host Nx.float64_t * Nx.host Nx.bool_t option * float Scale.t) option =
  fun shape ~role l (F f) ->
   match (kind l, f.kind) with
-  | Quantities, Quantities ->
+  | Quantitative, Quantitative ->
       let (Lift.Quantities q) = Lift.eval shape ~role l f.spec in
       Some (q.values, q.miss.rows, f.scale)
-  | Instants, Instants ->
+  | Temporal, Temporal ->
       (* Instants are normalised on the host, and the identity on [0, 1]
          reads them. *)
       let (Lift.Instants i) = Lift.eval shape ~role l f.spec in
@@ -754,11 +754,11 @@ let keyers cx s u =
   in
   let holds m =
     match f.kind with
-    | Channel.Categories ->
+    | Categorical ->
         Option.fold ~none:false
           ~some:(fun k -> List.mem k m.m_entries)
           (Scale.invert_index f.scale u)
-    | Channel.Quantities | Channel.Instants -> Option.is_some m.m_hull
+    | Quantitative | Temporal -> Option.is_some m.m_hull
   in
   let prefer test l = match List.filter test l with [] -> l | l -> l in
   let marks = prefer (fun m -> m.m_keyed) readers |> prefer holds in
@@ -790,8 +790,8 @@ let repeated cx s keys =
         | None -> find ((u, key) :: seen) rest)
   in
   match f.kind with
-  | Quantities | Instants -> None
-  | Categories ->
+  | Quantitative | Temporal -> None
+  | Categorical ->
       let chosen =
         Option.is_some (Scale.scheme f.scale)
         || Option.is_some (Scale.symbols f.scale)

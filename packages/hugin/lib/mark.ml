@@ -20,8 +20,8 @@ let bind (type d r) ?imply ?stack (role : (d, r) Role.t) (ch : (d, r) Channel.t)
         | None -> false
         | Some d -> (
             match Channel.kind d.lift with
-            | Channel.Quantities -> true
-            | Channel.Instants | Channel.Categories -> false)
+            | Quantitative -> true
+            | Temporal | Categorical -> false)
       in
       if not quantities then
         Common.err "Mark.bind" "the stacked %s holds no quantities" role.name));

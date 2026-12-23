@@ -42,7 +42,13 @@ type 'd member = {
 }
 
 type reading =
-  | R : { m : 'd member; kind : 'd kind; name : string; key : key } -> reading
+  | R : {
+      m : 'd member;
+      kind : 'd Scale.kind;
+      name : string;
+      key : key;
+    }
+      -> reading
 
 (* [tint role ch] is the composed [map_range] function of [ch] if [role] maps to
    colours. *)
@@ -103,7 +109,7 @@ type group =
   | G : {
       name : string;
       key : key;
-      kind : 'd kind;
+      kind : 'd Scale.kind;
       members : 'd member list; (* In figure order. *)
       legend : bool;
           (* A keyed channel reads it through a role other than a position or
@@ -130,7 +136,7 @@ let group readings =
           if not (String.equal g.name r.name && equal_key g.key r.key) then
             gr :: go rest
           else
-            match equal_kind g.kind r.kind with
+            match Scale.equal_kind g.kind r.kind with
             | Some Type.Equal ->
                 G
                   {
@@ -156,7 +162,8 @@ let group readings =
 let same (R r) (R r') =
   String.equal r.name r'.name
   && equal_key r.key r'.key
-  && ((not (Role.by_kind r.name)) || Option.is_some (equal_kind r.kind r'.kind))
+  && ((not (Role.by_kind r.name))
+     || Option.is_some (Scale.equal_kind r.kind r'.kind))
 
 (* In a panel, the channels on x read one scale, and likewise y, fx and fy. *)
 let check_panel_scales readings =
@@ -283,14 +290,14 @@ let merge_level name level specs =
   in
   go None [] specs
 
-let default_spec : type d. d kind -> d Scale.t = function
-  | Quantities -> Scale.linear ()
-  | Instants -> Scale.time ()
-  | Categories -> Scale.band ()
+let default_spec : type d. d Scale.kind -> d Scale.t = function
+  | Quantitative -> Scale.linear ()
+  | Temporal -> Scale.time ()
+  | Categorical -> Scale.band ()
 
 (* [merged kind name ms] is the specification of the scale [ms] read: their
    explicit specifications merged, then implied ones under them. *)
-let merged : type d. d kind -> string -> d member list -> d Scale.t =
+let merged : type d. d Scale.kind -> string -> d member list -> d Scale.t =
  fun kind name ms ->
   let base = default_spec kind in
   let explicit =
@@ -319,7 +326,7 @@ let merged : type d. d kind -> string -> d member list -> d Scale.t =
   in
   (* Labelled and indexed categories identify categories differently. *)
   (match kind with
-  | Categories -> (
+  | Categorical -> (
       let sort m = Lift.labelled m.m_d.lift in
       (match ms with
       | m :: rest -> (
@@ -341,7 +348,7 @@ let merged : type d. d kind -> string -> d member list -> d Scale.t =
                differently"
               name pp_id m.m_occ.mid
       | _ -> ())
-  | Quantities | Instants -> ());
+  | Quantitative | Temporal -> ());
   spec
 
 (* Fitting *)
@@ -409,7 +416,7 @@ let categories name (ms : string member list) summary_of =
       Scale.Indices (Array.of_list (List.map (fun i -> (i, shown i)) ints))
 
 let fit_scale : type d.
-    d kind ->
+    d Scale.kind ->
     string ->
     d member list ->
     d Scale.t ->
@@ -417,7 +424,7 @@ let fit_scale : type d.
     d Scale.t =
  fun kind name ms spec summary_of ->
   match kind with
-  | Quantities ->
+  | Quantitative ->
       let hull acc m =
         match
           ( List.assoc_opt m.m_index (summary_of m.m_occ m.m_pid).Summary.hulls,
@@ -431,7 +438,7 @@ let fit_scale : type d.
       Scale.fit
         (Option.map (fun (lo, hi) -> Scale.Floats (lo, hi)) observed)
         spec
-  | Instants ->
+  | Temporal ->
       let span acc m =
         match
           ( List.assoc_opt m.m_index (summary_of m.m_occ m.m_pid).Summary.spans,
@@ -448,13 +455,13 @@ let fit_scale : type d.
       Scale.fit
         (Option.map (fun (lo, hi) -> Scale.Instants (lo, hi)) observed)
         spec
-  | Categories ->
+  | Categorical ->
       Scale.fit (Some (Scale.Categories (categories name ms summary_of))) spec
 
 (* [held kind scale ms summary_of] is [ms], each with the hull of its values or
    the entries of [scale] it has a row of. *)
 let held : type d.
-    d kind ->
+    d Scale.kind ->
     d Scale.t ->
     d member list ->
     (occ -> id -> Summary.t) ->
@@ -463,14 +470,14 @@ let held : type d.
   let hull (m : d member) : (d * d) option =
     let s = summary_of m.m_occ m.m_pid in
     match kind with
-    | Quantities -> List.assoc_opt m.m_index s.Summary.hulls
-    | Instants -> List.assoc_opt m.m_index s.Summary.spans
-    | Categories -> None
+    | Quantitative -> List.assoc_opt m.m_index s.Summary.hulls
+    | Temporal -> List.assoc_opt m.m_index s.Summary.spans
+    | Categorical -> None
   in
   let entries (m : d member) =
     match kind with
-    | Quantities | Instants -> []
-    | Categories ->
+    | Quantitative | Temporal -> []
+    | Categorical ->
         (summary_of m.m_occ m.m_pid).Summary.codes |> List.assoc_opt m.m_index
         |> Option.fold ~none:[] ~some:(Lift.entries scale m.m_d.lift)
   in
@@ -480,7 +487,7 @@ type fitted =
   | F : {
       name : string;
       key : key;
-      kind : 'd kind;
+      kind : 'd Scale.kind;
       members : 'd member list;
       legend : bool;
       tint : Hugin_gg.Color.t -> Hugin_gg.Color.t;
@@ -618,10 +625,10 @@ let facet_of o (role : (string, string) Role.t) s =
                 ] ))
       | None, Some d, _ -> (
           match (kind d.lift, s) with
-          | Categories, Some s ->
+          | Categorical, Some s ->
               let lift = Lift.eval o.mark.shape ~role:role.name d.lift s in
               (Each (Lift.positions s lift), [])
-          | (Quantities | Instants), _ | Categories, None -> (Every, []))
+          | (Quantitative | Temporal), _ | Categorical, None -> (Every, []))
       | _ -> (Every, []))
 
 let mask part p =
@@ -666,7 +673,7 @@ let inputs_of scales reads occ =
           | None -> (default_spec kind, false)
           | Some i -> (
               let (F f) = scales.(i) in
-              match equal_kind f.kind kind with
+              match Scale.equal_kind f.kind kind with
               | Some Type.Equal -> (f.spec, true)
               | None ->
                   assert false (* A reading's scale has the reading's kind. *))
@@ -706,7 +713,7 @@ let scope_of places name =
    panel iff [p] is not the cell its readers are in. *)
 let find_scale scales nodes ~at name kind =
   let is (F f) =
-    String.equal f.name name && Option.is_some (equal_kind f.kind kind)
+    String.equal f.name name && Option.is_some (Scale.equal_kind f.kind kind)
   in
   let held (F f as s) =
     is s
@@ -735,16 +742,22 @@ let find_scale scales nodes ~at name kind =
                    scales)))
 
 type zoom =
-  | Z : { at : id; name : string; key : key; kind : 'd kind; ends : 'd * 'd }
+  | Z : {
+      at : id;
+      name : string;
+      key : key;
+      kind : 'd Scale.kind;
+      ends : 'd * 'd;
+    }
       -> zoom
 
 (* [continuous kind (lo, hi)] is the continuous domain from [lo] to [hi]. *)
-let continuous : type d. d kind -> d * d -> d Scale.domain option =
+let continuous : type d. d Scale.kind -> d * d -> d Scale.domain option =
  fun kind (lo, hi) ->
   match kind with
-  | Quantities -> Some (Scale.Floats (lo, hi))
-  | Instants -> Some (Scale.Instants (lo, hi))
-  | Categories -> None
+  | Quantitative -> Some (Scale.Floats (lo, hi))
+  | Temporal -> Some (Scale.Instants (lo, hi))
+  | Categorical -> None
 
 (* [zoom view nodes scales] is [scales] with the zooms of [view] applied, and
    the warnings of the zooms it ignores. *)
@@ -760,7 +773,6 @@ let zoom view nodes scales =
           warn at "the zoom of the scale %S applies to no scale" name;
           None
         in
-        let kind = of_scale_kind kind in
         match find_scale scales nodes ~at name kind with
         | Found (Some (F f)) -> Some (Z { at; name; key = f.key; kind; ends })
         | No_scope ->
@@ -774,13 +786,13 @@ let zoom view nodes scales =
     let of_f (Z z) =
       String.equal z.name f.name
       && equal_key z.key f.key
-      && Option.is_some (equal_kind z.kind f.kind)
+      && Option.is_some (Scale.equal_kind z.kind f.kind)
     in
     match List.filter of_f zooms with
     | [] -> F f
     | [ Z z ] -> (
         let zoomed =
-          match equal_kind z.kind f.kind with
+          match Scale.equal_kind z.kind f.kind with
           | None -> None
           | Some Type.Equal -> (
               match continuous f.kind z.ends with
@@ -832,8 +844,8 @@ let unread view reads =
 let unnamed scales =
   let names (F f) =
     match f.kind with
-    | Quantities | Instants -> []
-    | Categories -> (
+    | Quantitative | Temporal -> []
+    | Categorical -> (
         match Scale.domain f.scale with
         | Scale.Categories (Labels l) -> Array.to_list l
         | Scale.Categories (Indices ix) -> List.map snd (Array.to_list ix))
@@ -879,7 +891,7 @@ let unnamed scales =
   List.filter_map warning scales
 
 let colour_bar (F f) =
-  (match f.kind with Categories -> false | Quantities | Instants -> true)
+  (match f.kind with Categorical -> false | Quantitative | Temporal -> true)
   && List.exists
        (fun m ->
          match m.m_use with
@@ -1043,7 +1055,7 @@ let afresh view figure =
     List.map
       (fun (F f as s) ->
         match f.kind with
-        | Categories when not (per_panel s) -> fit summary_of s
+        | Categorical when not (per_panel s) -> fit summary_of s
         | _ -> s)
       unfitted
   in
@@ -1055,8 +1067,8 @@ let afresh view figure =
             (fun i : string Scale.t option ->
               let (F f) = List.nth fitted i in
               match f.kind with
-              | Categories -> Some f.scale
-              | Quantities | Instants -> None)
+              | Categorical -> Some f.scale
+              | Quantitative | Temporal -> None)
         in
         let fx = scale (`Header Role.X) and fy = scale (`Header Role.Y) in
         let parts =
@@ -1104,7 +1116,7 @@ let afresh view figure =
     List.map
       (fun (F f as s) ->
         match (f.kind, f.key) with
-        | Categories, _ | _, Panel _ -> s
+        | Categorical, _ | _, Panel _ -> s
         | _ -> fit summary_of s)
       fitted
   in
@@ -1180,7 +1192,7 @@ let scale : type d. ?at:id -> t -> d Scale.t -> d Scale.t =
     | Some n -> n
     | None -> err "Resolved.scale" "the scale is unnamed"
   in
-  let kind = of_scale_kind (Scale.kind s) in
+  let kind = Scale.kind s in
   let absent () =
     err "Resolved.scale" "the scope of %a has no %a scale %S" pp_id at pp_kind
       kind name
@@ -1191,7 +1203,7 @@ let scale : type d. ?at:id -> t -> d Scale.t -> d Scale.t =
       err "Resolved.scale" "no scope of the scale %S holds %a" name pp_id at
   | Found None -> absent ()
   | Found (Some (F f)) -> (
-      match equal_kind f.kind kind with
+      match Scale.equal_kind f.kind kind with
       | Some Type.Equal -> f.scale
       | None -> absent ())
 
@@ -1207,7 +1219,7 @@ let equal_scale (F f) (F f') =
   String.equal f.name f'.name
   && Option.equal Nx.Ptree.Path.equal (panel_of f.key) (panel_of f'.key)
   &&
-  match equal_kind f.kind f'.kind with
+  match Scale.equal_kind f.kind f'.kind with
   | Some Type.Equal ->
       List.equal equal_member f.members f'.members
       && Scale.equal f.scale f'.scale

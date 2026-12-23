@@ -136,16 +136,16 @@ let evaluate : type d.
     int array -> role:string -> d lift -> fitted option -> source =
  fun shape ~role lift scale ->
   match (kind lift, scale) with
-  | Quantities, Some (F { kind = Quantities; spec; _ }) ->
+  | Quantitative, Some (F { kind = Quantitative; spec; _ }) ->
       Values (Lift.values (Lift.eval shape ~role lift spec))
-  | Quantities, _ ->
+  | Quantitative, _ ->
       Values (Lift.values (Lift.eval shape ~role lift (Scale.linear ())))
-  | Instants, _ ->
+  | Temporal, _ ->
       let (Lift.Instants i) = Lift.eval shape ~role lift (Scale.time ()) in
       Counts (i.counts, i.resolution, i.miss.rows)
-  | Categories, Some (F { kind = Categories; scale; _ }) ->
+  | Categorical, Some (F { kind = Categorical; scale; _ }) ->
       Positions (Lift.positions scale (Lift.eval shape ~role lift scale))
-  | Categories, _ ->
+  | Categorical, _ ->
       let (Lift.Categories c) = Lift.eval shape ~role lift (Scale.band ()) in
       Codes (c.codes, c.miss.rows)
 
@@ -155,8 +155,8 @@ let evaluate : type d.
 let source rd (B b) index scale =
   let key =
     match scale with
-    | Some (i, F { kind = Categories; _ }) -> (index, Some i)
-    | Some (_, F { kind = Quantities | Instants; _ }) | None -> (index, None)
+    | Some (i, F { kind = Categorical; _ }) -> (index, Some i)
+    | Some (_, F { kind = Quantitative | Temporal; _ }) | None -> (index, None)
   in
   match List.assoc_opt key !(rd.sources) with
   | Some s -> s
@@ -200,7 +200,7 @@ let levels ctx i =
     Array.of_list (List.sort_uniq Float.compare (0. :: 1. :: inner))
   in
   match ctx.scales.(i) with
-  | F { kind = Quantities; scale; _ } ->
+  | F { kind = Quantitative; scale; _ } ->
       let at = function
         | `Ticks -> List.map (fun (t : Ticks.tick) -> t.position) (major ctx i)
         | `At vs -> List.map (Scale.normalize scale) (Array.to_list vs)
@@ -249,14 +249,14 @@ let base : type r.
         Option.value (Scale.unknown f.scale) ~default:Color.transparent
       in
       match f.kind with
-      | Categories ->
+      | Categorical ->
           let scheme =
             Option.value (Scale.scheme f.scale)
               ~default:(Theme.palette (theme ctx))
           in
           Some
             (By_index (Scheme.colors (Scale.band_count f.scale) scheme), unknown)
-      | Quantities | Instants ->
+      | Quantitative | Temporal ->
           let scheme =
             Option.value (Scale.scheme f.scale)
               ~default:(Theme.scheme (theme ctx))
@@ -266,8 +266,9 @@ let base : type r.
       let areas : float * float =
         let circle = Float.pi *. Float.pow (em ctx size_em /. 2.) 2. in
         match f.kind with
-        | Quantities -> Option.value (Scale.areas f.scale) ~default:(0., circle)
-        | Instants | Categories -> (0., circle)
+        | Quantitative ->
+            Option.value (Scale.areas f.scale) ~default:(0., circle)
+        | Temporal | Categorical -> (0., circle)
       in
       let g =
         match use with
@@ -286,7 +287,7 @@ let base : type r.
       Some (by_value g, Float.nan)
   | Role.Symbols -> (
       match f.kind with
-      | Categories ->
+      | Categorical ->
           let symbols =
             match Scale.symbols f.scale with
             | Some s -> s
@@ -300,10 +301,10 @@ let base : type r.
                 (Array.init (Scale.band_count f.scale) (fun i ->
                      symbols.(i mod k))),
               symbols.(0) )
-      | Quantities | Instants -> None)
+      | Quantitative | Temporal -> None)
   | Role.Dashes -> (
       match f.kind with
-      | Categories ->
+      | Categorical ->
           let dashes =
             match Scale.dashes f.scale with
             | Some d -> d
@@ -315,12 +316,12 @@ let base : type r.
                 (Array.init (Scale.band_count f.scale) (fun i ->
                      dashes.(i mod k))),
               dashes.(0) )
-      | Quantities | Instants -> None)
+      | Quantitative | Temporal -> None)
   | Role.Panels -> (
       match f.kind with
-      | Categories ->
+      | Categorical ->
           Some (By_index (Array.of_list (category_names f.scale)), "")
-      | Quantities | Instants -> None)
+      | Quantitative | Temporal -> None)
   | Role.Texts | Role.Param _ -> None
 
 (* [fn s range missing g] maps a normalised value on [s] through [range] and the
@@ -330,12 +331,12 @@ let fn (F f) range missing g =
   | By_value at -> fun u -> if Float.is_nan u then missing else g (at u)
   | By_index t -> (
       match f.kind with
-      | Categories -> (
+      | Categorical -> (
           fun u ->
             match Scale.invert_index f.scale u with
             | None -> missing
             | Some k -> g t.(k))
-      | Quantities | Instants -> fun _ -> missing)
+      | Quantitative | Temporal -> fun _ -> missing)
 
 let colors ctx i =
   match base ctx ~stroked:false Role.fill.use Role.Colors i with
@@ -436,7 +437,7 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
       let g = mapping b.ch and ticks = ticks ctx i in
       let fn = fn s range missing g in
       match (f.kind, source rd bd index (Some (i, s))) with
-      | Quantities, Values v ->
+      | Quantitative, Values v ->
           let normalize = Array.map (Scale.normalize f.scale) in
           (* A line at a level, such as an isoline's, is traced on values a
              clamped scale leaves beyond its domain, as it is without clamp. *)
@@ -470,7 +471,7 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
               ~zero ?start
           in
           Some (col, Array.map Float.is_nan norm)
-      | Instants, Counts (c, r, m) ->
+      | Temporal, Counts (c, r, m) ->
           let normalize = Scale.normalize f.scale in
           let miss = missed rd m sel in
           let norm =
@@ -481,7 +482,7 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
           in
           let col = column b.role (Array.map fn norm) ~norm ~fn ~ticks in
           Some (col, miss)
-      | Categories, Positions p ->
+      | Categorical, Positions p ->
           let ks = ints rd p sel in
           let norm = Array.map (Scale.normalize_index f.scale) ks in
           let band = Scale.bandwidth f.scale in
@@ -500,7 +501,7 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
           in
           let col = column b.role values ~norm ~fn ~ticks ~cats:ks ~band in
           Some (col, Array.map (fun k -> k < 0) ks)
-      | (Quantities | Instants | Categories), _ ->
+      | (Quantitative | Temporal | Categorical), _ ->
           assert false (* A reading's scale has the reading's kind. *))
 
 (* [decimals l] is the decimals that write a quantity of [l]. *)
@@ -513,8 +514,8 @@ let decimals : type d. d lift -> float -> int = function
 let label : type d. d lift -> int -> string =
  fun l ->
   match kind l with
-  | Categories -> Lift.label l
-  | Quantities | Instants -> string_of_int
+  | Categorical -> Lift.label l
+  | Quantitative | Temporal -> string_of_int
 
 (* [unscaled ctx rd (B b as bd) index sel] is the column of a binding that reads
    no scale, and the rows it misses. *)
@@ -700,20 +701,20 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
             if miss.(0) then dropped := true;
             Some
               (match f.kind with
-              | Categories ->
+              | Categorical ->
                   let k =
                     Option.value ~default:(-1) (Scale.invert_index f.scale u)
                   in
                   let band = Scale.bandwidth f.scale in
                   column ~cats:[| k |] ~band b.role values
-              | Quantities ->
+              | Quantitative ->
                   column ?levels:(levels ctx scale)
                     ~normalize:
                       (Scale.normalize
                          (Option.value ~default:f.scale
                             (Scale.unclamped f.scale)))
                     ~zero:(zero f.scale) b.role values
-              | Instants -> column b.role values))
+              | Temporal -> column b.role values))
     | None -> (
         match b.role.range with
         | Role.Colors ->

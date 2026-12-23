@@ -204,19 +204,17 @@ let tick_text (t : Ticks.tick) =
   | Some c -> Text.v (t.label ^ "\n" ^ c)
 
 let categorical (F f) =
-  match f.kind with
-  | Channel.Categories -> true
-  | Channel.Quantities | Channel.Instants -> false
+  match f.kind with Categorical -> true | Quantitative | Temporal -> false
 
 (* [named s] is [true] iff [s] is a band scale whose categories are names: a
    labelled category, whatever its text, or an indexed one shown by a text other
    than its integer in decimal. *)
 let named (F f) =
   match (f.kind, Scale.domain f.scale) with
-  | Channel.Categories, Scale.Categories (Scale.Labels l) -> Array.length l > 0
-  | Channel.Categories, Scale.Categories (Scale.Indices ix) ->
+  | Categorical, Scale.Categories (Scale.Labels l) -> Array.length l > 0
+  | Categorical, Scale.Categories (Scale.Indices ix) ->
       Array.exists (fun (i, t) -> not (String.equal t (string_of_int i))) ix
-  | (Channel.Quantities | Channel.Instants), _ -> false
+  | (Quantitative | Temporal), _ -> false
 
 (* [guide_title s explicit note] is the distinct titles of [explicit], or if it
    is empty, those of the channels reading [s] in the order of the figure,
@@ -253,10 +251,9 @@ let has_title s titles = Option.is_some (guide_title s titles None)
    domain of the band scale [s]. *)
 let category_text (F f) k =
   match (f.kind, Scale.domain f.scale) with
-  | Channel.Categories, Scale.Categories (Scale.Labels l) -> Text.v l.(k)
-  | Channel.Categories, Scale.Categories (Scale.Indices ix) ->
-      Text.v (snd ix.(k))
-  | (Channel.Quantities | Channel.Instants), _ -> Text.v (string_of_int k)
+  | Categorical, Scale.Categories (Scale.Labels l) -> Text.v l.(k)
+  | Categorical, Scale.Categories (Scale.Indices ix) -> Text.v (snd ix.(k))
+  | (Quantitative | Temporal), _ -> Text.v (string_of_int k)
 
 let bar = Resolved.colour_bar
 
@@ -282,11 +279,11 @@ let stroked (F f) =
    levels. *)
 let uneven (F f) =
   match f.kind with
-  | Channel.Quantities when Option.is_none (Scale.steps f.scale) -> (
+  | Quantitative when Option.is_none (Scale.steps f.scale) -> (
       match Scale.transform f.scale with
       | Scale.Linear -> false
       | Log _ | Pow _ | Symlog _ | Custom _ -> true)
-  | Channel.Quantities | Channel.Instants | Channel.Categories -> false
+  | Quantitative | Temporal | Categorical -> false
 
 (* The frame of a side *)
 
@@ -758,14 +755,14 @@ let flip h g =
 
 let all_ticks locale (F f) =
   match f.kind with
-  | Channel.Categories ->
+  | Categorical ->
       Ticks.of_values ~locale f.scale (Array.of_list (category_names f.scale))
-  | Channel.Quantities | Channel.Instants -> Ticks.of_values ~locale f.scale [||]
+  | Quantitative | Temporal -> Ticks.of_values ~locale f.scale [||]
 
 let notation (F f) =
   match f.kind with
-  | Channel.Quantities -> Scale.notation f.scale
-  | Channel.Instants | Channel.Categories -> None
+  | Quantitative -> Scale.notation f.scale
+  | Temporal | Categorical -> None
 
 (* A scale's explicit ticks are its guide values. Otherwise, a label's extent,
    and the spacing of ticks, are the greatest fractions of a guide's length they

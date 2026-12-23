@@ -38,7 +38,7 @@ type fitted =
   | F : {
       name : string;
       key : Arrange.key;
-      kind : 'd Channel.kind;
+      kind : 'd Scale.kind;
       members : 'd member list;
       legend : bool;
           (** A keyed channel reads it through a role other than a position or

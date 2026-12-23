@@ -7,31 +7,13 @@ module Scale = Hugin_kit.Scale
 module Time = Hugin_kit.Time
 open Common
 
-type _ kind =
-  | Quantities : float kind
-  | Instants : Time.t kind
-  | Categories : string kind
-
-let equal_kind : type a b. a kind -> b kind -> (a, b) Type.eq option =
- fun k k' ->
-  match (k, k') with
-  | Quantities, Quantities -> Some Type.Equal
-  | Instants, Instants -> Some Type.Equal
-  | Categories, Categories -> Some Type.Equal
-  | (Quantities | Instants | Categories), _ -> None
-
-let pp_kind : type d. Format.formatter -> d kind -> unit =
+let pp_kind : type d. Format.formatter -> d Scale.kind -> unit =
  fun ppf k ->
   Format.pp_print_string ppf
     (match k with
-    | Quantities -> "quantitative"
-    | Instants -> "temporal"
-    | Categories -> "categorical")
-
-let of_scale_kind : type d. d Scale.kind -> d kind = function
-  | Scale.Quantitative -> Quantities
-  | Scale.Categorical -> Categories
-  | Scale.Temporal -> Instants
+    | Quantitative -> "quantitative"
+    | Temporal -> "temporal"
+    | Categorical -> "categorical")
 
 type _ lift =
   | Num : {
@@ -77,15 +59,15 @@ type ('d, 'r) t =
   | Cells : cells * int * ('d, 'r) t -> ('d, 'r) t
   | Within : (string, 'r) t * (string, 'r) t -> (string, 'r) t
 
-let kind : type d. d lift -> d kind = function
-  | Num _ -> Quantities
-  | Index _ -> Quantities
-  | Floats _ -> Quantities
-  | Time _ -> Instants
-  | Counts _ -> Instants
-  | Cat _ -> Categories
-  | Strings _ -> Categories
-  | Dim _ -> Categories
+let kind : type d. d lift -> d Scale.kind = function
+  | Num _ -> Quantitative
+  | Index _ -> Quantitative
+  | Floats _ -> Quantitative
+  | Time _ -> Temporal
+  | Counts _ -> Temporal
+  | Cat _ -> Categorical
+  | Strings _ -> Categorical
+  | Dim _ -> Categorical
 
 let equal_lift : type d e. d lift -> e lift -> (d, e) Type.eq option =
  fun l l' ->
@@ -174,15 +156,7 @@ let rec with_data : type d r. (d, r) t -> d data -> (d, r) t =
   | Within (_, c) -> with_data c d
   | Const _ -> c
 
-let scale_kind : type d r. (d, r) t -> d Scale.kind option =
- fun c ->
-  match data c with
-  | None -> None
-  | Some d -> (
-      match kind d.lift with
-      | Quantities -> Some Scale.Quantitative
-      | Instants -> Some Scale.Temporal
-      | Categories -> Some Scale.Categorical)
+let scale_kind c = Option.map (fun d -> kind d.lift) (data c)
 
 (* Lifts *)
 

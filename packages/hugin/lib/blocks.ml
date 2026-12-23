@@ -253,16 +253,14 @@ let content (r : Resolved.t) asks scales pid c =
       let scale i = Option.map (fun i -> scales.(i)) i in
       let count i =
         match scale i with
-        | Some (F { kind = Channel.Categories; scale; _ }) ->
-            Scale.band_count scale
-        | Some (F { kind = Channel.Quantities | Channel.Instants; _ }) | None ->
-            0
+        | Some (F { kind = Categorical; scale; _ }) -> Scale.band_count scale
+        | Some (F { kind = Quantitative | Temporal; _ }) | None -> 0
       in
       let nx = max 1 (count cell.fx) and ny = max 1 (count cell.fy) in
       let pos = Option.value ~default:0 in
       let ncols, nrows, at =
         match scale cell.fx with
-        | Some (F { kind = Channel.Categories; scale; _ })
+        | Some (F { kind = Categorical; scale; _ })
           when Option.is_some (Scale.wrap scale) ->
             let w = min (Option.get (Scale.wrap scale)) nx in
             (w, (nx + w - 1) / w, fun p -> (pos p.pfx / w, pos p.pfx mod w))
@@ -660,9 +658,9 @@ let build (r : Resolved.t) asks id s =
     in
     let kind =
       match f.kind with
-      | Channel.Quantities -> "num"
-      | Channel.Instants -> "time"
-      | Channel.Categories -> "cat"
+      | Quantitative -> "num"
+      | Temporal -> "time"
+      | Categorical -> "cat"
     in
     let stand tree (guide : guide) ~default pids =
       let place = Option.value guide.side ~default in
@@ -695,8 +693,8 @@ let build (r : Resolved.t) asks id s =
         in
         let named () =
           match f.kind with
-          | Channel.Categories -> List.for_all (named pids) readers
-          | Channel.Quantities | Channel.Instants -> false
+          | Categorical -> List.for_all (named pids) readers
+          | Quantitative | Temporal -> false
         in
         if readers = [] || named () then tree
         else

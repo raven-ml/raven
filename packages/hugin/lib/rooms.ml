@@ -146,7 +146,7 @@ let cover (F f) (mine : Common.id * Common.id * int) =
   in
   match (f.kind, List.find_opt member f.members) with
   | _, None -> None
-  | Channel.Quantities, Some m -> (
+  | Quantitative, Some m -> (
       match m.m_hull with
       | None -> None
       | Some (lo, hi) ->
@@ -159,12 +159,12 @@ let cover (F f) (mine : Common.id * Common.id * int) =
             let z = Read.zero f.scale in
             span (Float.min z (Float.min u v)) (Float.max z (Float.max u v))
           else span u v)
-  | Channel.Instants, Some m -> (
+  | Temporal, Some m -> (
       match m.m_hull with
       | None -> None
       | Some (lo, hi) ->
           span (Scale.normalize f.scale lo) (Scale.normalize f.scale hi))
-  | Channel.Categories, Some _ -> (
+  | Categorical, Some _ -> (
       match Scale.band_count f.scale with
       | 0 -> None
       | n ->

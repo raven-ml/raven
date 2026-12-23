@@ -10,17 +10,8 @@ module Time := Hugin_kit.Time
 
 (** {1:kinds Kinds} *)
 
-(** The kinds of data a channel holds. *)
-type _ kind =
-  | Quantities : float kind
-  | Instants : Time.t kind
-  | Categories : string kind
-
-val equal_kind : 'a kind -> 'b kind -> ('a, 'b) Type.eq option
-val pp_kind : Format.formatter -> 'd kind -> unit
-
-val of_scale_kind : 'd Scale.kind -> 'd kind
-(** [of_scale_kind k] is the kind read by scales of kind [k]. *)
+val pp_kind : Format.formatter -> 'd Scale.kind -> unit
+(** [pp_kind ppf k] formats [k] as an error names it, such as [temporal]. *)
 
 (** {1:lifts Lifts} *)
 
@@ -54,7 +45,8 @@ type _ lift =
     }
       -> string lift
 
-val kind : 'd lift -> 'd kind
+val kind : 'd lift -> 'd Scale.kind
+(** [kind l] is the kind of the scales that read [l]. *)
 
 val lift_shape : 'd lift -> int array option
 (** [lift_shape l] is the shape [l] takes part in broadcasting with, if any. *)
