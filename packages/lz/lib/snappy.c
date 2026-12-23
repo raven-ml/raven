@@ -190,7 +190,10 @@ enum lz_status lz_snappy_decode(struct lz_io *io, struct lz_error *err) {
       return lz_malformed(err, at - src, "output longer than the preamble");
     if (tag % 4 == LITERAL) {
       if (cut || len > (size_t)(ip_end - ip)) return lz_truncated(err, io);
-      if (len >= LZ_WORK_SPAN) lz_ahead(io, ip, op, 2 * len);
+      if (len >= LZ_WORK_SPAN) {
+        lz_report(io, ip, op);
+        lz_ahead(io->work, 2 * len);
+      }
       memcpy(op, ip, len);
       ip += len;
     } else {

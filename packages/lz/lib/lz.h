@@ -48,9 +48,9 @@
      member is complete and every byte of it written (only with [last]),
      LZ_NEED_INPUT when it has consumed all of [src] and holds nothing it
      can write yet, LZ_NEED_OUTPUT when [dst] is full.
-   - A kernel reports its work through [lz_did], [lz_report] or [lz_ahead]
-     (below), and the stubs may release the runtime lock inside any
-     report, taking it back once the kernel returns. So a kernel touches
+   - A kernel reports its work through [lz_did] or [lz_report] (below), and
+     the stubs may release the runtime lock inside any report or
+     [lz_ahead], taking it back once the kernel returns. So a kernel touches
      nothing on the OCaml heap and never calls into the runtime: it reads
      and writes [src] and [dst], whose bytes the collector never moves,
      its state, which lives outside the heap, and its own stack. It
@@ -74,8 +74,8 @@
      LZF: taken and written, since a run of LZW's ClearCodes writes
      nothing). Snappy and LZW report through [lz_report], by where the
      decoder stands. Before it copies a literal run, a match or a stored
-     block of LZ_WORK_SPAN bytes or more, an LZ4 or Snappy decoder reports
-     with the copy's work, as [lz_ahead] does, so that it releases before
+     block of LZ_WORK_SPAN bytes or more, an LZ4 or Snappy decoder reports,
+     then calls [lz_ahead] with the copy's work, so that it releases before
      a copy that brings its work to the threshold; the copy counts at its
      next report. LZ4 states a long length in as many bytes as a 255th of
      it, and reports those once it has read LZ_WORK_SPAN of them;
@@ -183,13 +183,9 @@ static inline void lz_report(const struct lz_io *io, const uint8_t *in,
   if (w->done >= w->limit) w->reach(w);
 }
 
-/* [lz_ahead io in out n] is [lz_report io in out] before [n] bytes of
-   work that the next report counts: it reaches the limit now if they
-   would. */
-static inline void lz_ahead(const struct lz_io *io, const uint8_t *in,
-                            const uint8_t *out, size_t n) {
-  lz_report(io, in, out);
-  struct lz_work *w = io->work;
+/* [lz_ahead w n], after a report, reaches the limit now if the [n] bytes
+   of work that the next report counts would. */
+static inline void lz_ahead(struct lz_work *w, size_t n) {
   if (w->done + n >= w->limit) w->reach(w);
 }
 

@@ -120,7 +120,7 @@ static void tell(struct told *t, const uint8_t *ip, uint8_t *op) {
 static void tell_ahead(struct told *t, const uint8_t *ip, uint8_t *op,
                        size_t n) {
   tell(t, ip, op);
-  if (t->work->done + n >= t->work->limit) t->work->reach(t->work);
+  lz_ahead(t->work, n);
 }
 
 /* A length that LZ_WORK_SPAN bytes of 255 make. */
