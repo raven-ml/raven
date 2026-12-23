@@ -712,10 +712,17 @@ let cases =
     ("metal/sums-32-cached", `Warm, metal_sums);
   ]
 
-(* Whether [gpu]'s first GPU opens, [gpu] being ["cuda"], ["amd"] or
-   ["metal"], asked of a forked child: the fresh processes that time a case
-   open it as that child did. *)
+let vendors = [ "cuda"; "amd"; "metal" ]
+
+(* Whether the first GPU of [gpu], one of [vendors], opens, asked of a forked
+   child: the fresh processes that time a case open it as that child did. *)
 let opens gpu = Result.is_ok (Rig_gpus.opens gpu)
+
+(* The vendor of the GPU that the case [id] runs on, if it runs on one. *)
+let gpu_of id =
+  match String.split_first ~sep:"/" id with
+  | Some (gpu, _) when List.mem gpu vendors -> Some gpu
+  | _ -> None
 
 let rec remove path =
   if Sys.is_directory path then (
@@ -752,10 +759,18 @@ let first_call ?(env = [||]) dir id =
 
 let temp_dir () = Filename.temp_dir "bench-compile" ""
 
-(* One sample: a fresh process compiling [id] over an empty disk cache. *)
+(* One sample: a fresh process compiling [id] over an empty disk cache.
+
+   A GPU left alone for some seconds lowers its clocks, and the first process
+   that opens it then takes 70 to 140 ms longer on an RTX 5000 Ada. A user's
+   first compile pays that too. These rows leave it out: they are here to show
+   what a change does to compiling, and which rows ran before one would move its
+   few samples. So a child opens the GPU before them. The call that primes a
+   warm case does so there. *)
 let cold ?(parallel = false) id =
   let env = if parallel then [||] else [| "PARALLEL=1" |] in
-  Thumper.bench id (fun () ->
+  let wake () = Option.iter (fun gpu -> ignore (opens gpu)) (gpu_of id) in
+  Thumper.bench_with_setup id ~setup:wake ~teardown:ignore (fun () ->
       let dir = temp_dir () in
       Fun.protect
         ~finally:(fun () -> remove dir)
@@ -806,12 +821,9 @@ let () =
           prerr_endline ("bench_compile: no case " ^ id);
           exit 2)
   | _ ->
-      let vendors = [ "cuda"; "amd"; "metal" ] in
       let gpus = List.filter opens vendors in
       let runs (id, _, _) =
-        match String.split_first ~sep:"/" id with
-        | Some (gpu, _) when List.mem gpu vendors -> List.mem gpu gpus
-        | _ -> true
+        Option.for_all (fun gpu -> List.mem gpu gpus) (gpu_of id)
       in
       Thumper.run "compile" ~config
         ~budgets:[ Thumper.Budget.no_slower_than 0.05 ]
