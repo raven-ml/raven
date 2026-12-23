@@ -1232,6 +1232,13 @@ let share_ =
           equal page
             (drawn (p (grid [ [ a; b ] ])))
             (drawn (p (p (grid [ [ a; b ] ])))));
+      test "of one scale leaves the shares of others at the node" (fun () ->
+          let color = share [ ("color", `Independent) ] in
+          let filled x = dot1 [| x |] [| x |] ~fill:(num (f64 [| x |])) in
+          let g = grid [ [ filled 1.; filled 2. ] ] in
+          equal page
+            (drawn (share [ ("x", `Shared); ("color", `Independent) ] g))
+            (drawn (p (color (p g)))));
       test "of x on a grid of one cell is that grid" (fun () ->
           equal page (drawn (grid [ [ a ] ])) (drawn (p (grid [ [ a ] ]))));
     ]
@@ -1833,7 +1840,8 @@ let errors =
     );
     ( "two titles among layered children",
       (fun () -> resolve (layer [ title "a" (layer []); title "b" (layer []) ])),
-      __POS_OF__ {| Hugin.resolve: the children of root have different titles |}
+      __POS_OF__
+        {| Hugin.resolve: the children of root have two titles, (text "a") and (text "b") |}
     );
     ( "two titles that would lift at once from nested wrappers",
       (fun () ->
@@ -1843,8 +1851,56 @@ let errors =
                title "w" (title "v" (dot1 [| 1. |] [| 1. |]));
                title "v" (dot1 [| 2. |] [| 2. |]);
              ])),
-      __POS_OF__ {| Hugin.resolve: the children of root have different titles |}
+      __POS_OF__
+        {| Hugin.resolve: the children of root have two titles, (text "w") and (text "v") |}
     );
+    ( "two alignments of one title",
+      (fun () ->
+        resolve
+          (layer [ title "a" (layer []); title ~align:`Center "a" (layer []) ])),
+      __POS_OF__
+        {| Hugin.resolve: the children of root have two titles, (text "a") and (text "a") centred |}
+    );
+    ( "two widths among layered grids",
+      (fun () ->
+        let row = [ [ layer []; layer [] ] ] in
+        resolve
+          (layer
+             [
+               grid ~widths:[ 2.; 1. ] row;
+               grid row;
+               grid ~widths:[ 1.; 3. ] row;
+             ])),
+      __POS_OF__
+        {| Hugin.resolve: the children of root have two widths, [2; 1] and [1; 3] |}
+    );
+    ( "a width that repeats beside others",
+      (fun () ->
+        resolve
+          (layer
+             [
+               grid ~widths:[ 2.; 1. ] [ [ layer []; layer [] ] ];
+               grid ~widths:[ 2. ] [ [ layer [] ] ];
+             ])),
+      __POS_OF__
+        {| Hugin.resolve: the children of root have two widths, [2; 1] and [2; 2] |}
+    );
+    ( "two heights among grids layered in a cell",
+      (fun () ->
+        let column heights =
+          grid [ [ grid ~heights [ [ layer [] ]; [ layer [] ] ] ] ]
+        in
+        resolve (layer [ column [ 1.; 2. ]; column [ 1.; 1. ] ])),
+      __POS_OF__
+        {| Hugin.resolve: the children of cell.0 have two heights, [1; 2] and [1; 1] |}
+    );
+    ( "two gaps among layered grids",
+      (fun () ->
+        resolve
+          (layer
+             [ grid ~gap:0. [ [ layer [] ] ]; grid ~gap:1. [ [ layer [] ] ] ])),
+      __POS_OF__
+        {| Hugin.resolve: the children of root have two gaps, 0 and 1 |} );
     ( "rows of different lengths",
       (fun () -> resolve (grid [ [ layer []; layer [] ]; [ layer [] ] ])),
       __POS_OF__
@@ -1871,6 +1927,27 @@ let errors =
     ( "a span outside a grid",
       (fun () -> resolve (layer [ span (layer []) ])),
       __POS_OF__ {| Hugin.resolve: 0 spans cells outside a grid |} );
+    ( "two spans of one cell",
+      (fun () ->
+        resolve
+          (grid
+             [
+               [ span ~rows:2 (title "t" (span ~cols:2 (layer []))) ];
+               [ layer [] ];
+             ])),
+      __POS_OF__ {| Hugin.resolve: 0 has two spans, 2 × 1 and 1 × 2 |} );
+    ( "two shares of one scale at one node",
+      (fun () ->
+        resolve
+          (share
+             [ ("y", `Shared); ("x", `Shared) ]
+             (title "t"
+                (share
+                   [ ("x", `Independent) ]
+                   (grid [ [ dot1 [| 1. |] [| 1. |]; dot1 [| 2. |] [| 2. |] ] ]))))),
+      __POS_OF__
+        {| Hugin.resolve: root makes the scale "x" both shared and independent |}
+    );
     ( "share of a scale nothing reads",
       (fun () ->
         resolve

@@ -1268,10 +1268,6 @@ let equal r r' =
 
 (* Formatting *)
 
-let pp_title ppf ((align : Text.Layout.halign), t) =
-  Format.fprintf ppf "title %a%s" Text.pp t
-    (match align with `Center -> "" | `Left -> " left" | `Right -> " right")
-
 let pp_weights name ppf = function
   | None -> ()
   | Some ws ->
@@ -1288,7 +1284,7 @@ let rec pp_shaped cells ppf (pid, s) =
   match s.body with
   | Single c ->
       Format.fprintf ppf "@[<v 2>panel %a" pp_id pid;
-      List.iter (Format.fprintf ppf "@,%a" pp_title) s.titles;
+      List.iter (Format.fprintf ppf "@,title %a" pp_title) s.titles;
       (match c.coords with
       | (_, k) :: _ -> Format.fprintf ppf "@,coord %a" Coord.pp k
       | [] -> ());
@@ -1314,7 +1310,7 @@ let rec pp_shaped cells ppf (pid, s) =
   | Arr a ->
       Format.fprintf ppf "@[<v 2>grid %a, %d × %d%a%a" pp_id a.aid a.nrows
         a.ncols (pp_weights "widths") a.widths (pp_weights "heights") a.heights;
-      List.iter (Format.fprintf ppf "@,%a" pp_title) s.titles;
+      List.iter (Format.fprintf ppf "@,title %a" pp_title) s.titles;
       List.iter
         (fun cell ->
           Format.fprintf ppf "@,@[<v 2>cell (%d, %d)%s@,%a@]" cell.row cell.col

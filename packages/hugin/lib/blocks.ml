@@ -15,6 +15,7 @@ open Resolved
 open Rooms
 
 let horizontal = Guide.horizontal
+let grid_gap_em = 1. (* Between the cells of a grid that gives no gap. *)
 
 (* Nodes *)
 
@@ -272,7 +273,9 @@ let content (r : Resolved.t) asks scales pid c =
       in
       let widths = Array.make ncols 1. and heights = Array.make nrows 1. in
       let cells = List.map cell ps in
-      let body = Grid { widths; heights; gap = 1.; facets = true; cells } in
+      let body =
+        Grid { widths; heights; gap = grid_gap_em; facets = true; cells }
+      in
       { id = pid; guides = []; body }
 
 (* [weights n ws] is the weights [ws] of [n] tracks, all [1.] by default. A grid
@@ -303,9 +306,8 @@ let rec of_shaped ~whole r asks scales id s =
         let widths = weights a.ncols a.widths in
         let heights = weights a.nrows a.heights in
         let cells = List.map cell a.cells in
-        let body =
-          Grid { widths; heights; gap = a.gap; facets = false; cells }
-        in
+        let gap = Option.value ~default:grid_gap_em a.gap in
+        let body = Grid { widths; heights; gap; facets = false; cells } in
         { id; guides = []; body }
   in
   add titles node

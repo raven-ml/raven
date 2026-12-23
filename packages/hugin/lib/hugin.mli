@@ -1311,6 +1311,9 @@ val layer : t list -> t
       along the other dimension, and [layer] is the cell-by-cell layer of its
       children. A grid with {!span}s broadcasts only with a figure that is not a
       grid and with a grid of the same cells.
+    - {b Tracks.} The [widths], the [heights] and the [gap] that one child's
+      {!grid} gives hold for the layer, and those that several give must be
+      equal. A column or a row that repeats keeps its weight.
     - {b Wrappers.} [layer] lifts its children's wrappers: [layer [ w a; b ]] is
       [w (layer [ a; b ])] for a {!title} or a {!coord} [w], so
       [layer [ a |> title x ] |> title y] draws [y] above [x]. Wrappers lift one
@@ -1322,7 +1325,8 @@ val layer : t list -> t
 
     {!resolve} raises [Invalid_argument] if the children's arrangements do not
     broadcast, or broadcast to no cells while a child has some, since that child
-    would be drawn nowhere: [layer [ a; grid [] ]] raises. *)
+    would be drawn nowhere: [layer [ a; grid [] ]] raises. It raises too if two
+    children give different [widths], [heights] or [gap]s. *)
 
 val grid :
   ?widths:float list -> ?heights:float list -> ?gap:float -> t list list -> t
@@ -1364,7 +1368,7 @@ val span : ?rows:int -> ?cols:int -> t -> t
 
     Raises [Invalid_argument] if [rows] or [cols] is less than [1]. {!resolve}
     raises [Invalid_argument] if it is not a cell of a grid, possibly under
-    wrappers. *)
+    wrappers, or if a cell has two different spans. *)
 
 type sharing =
   [ `Shared  (** One scale for the whole node. *)
@@ -1388,11 +1392,12 @@ val share : (string * sharing) list -> t -> t
     grid it holds share, where each innermost cell has its own by default.
 
     Raises [Invalid_argument] if [pairs] names a scale twice. {!resolve} raises
-    [Invalid_argument] for a pair whose name no channel in [f] reads; for
-    [`Independent] at a layer on a name that a position or facet role in it
-    reads, since the children of a layer draw in the same panels and a panel has
-    one scale per position and facet; and for [`Independent] at a mark on a name
-    that its [fx] or [fy] reads, since that scale makes the panels. *)
+    [Invalid_argument] for a pair whose name no channel in [f] reads; for one
+    that another [share] of the node contradicts; for [`Independent] at a layer
+    on a name that a position or facet role in it reads, since the children of a
+    layer draw in the same panels and a panel has one scale per position and
+    facet; and for [`Independent] at a mark on a name that its [fx] or [fy]
+    reads, since that scale makes the panels. *)
 
 val title : ?align:Text.Layout.halign -> string -> t -> t
 (** [title ~align s f] is [f] with the title [s] above it. The title of the

@@ -3,6 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+open Hugin_float_text
 module Scale = Hugin_kit.Scale
 module Text = Hugin_text.Text
 open Common
@@ -82,7 +83,7 @@ and arr = {
   cells : cell list;
   widths : float list option;
   heights : float list option;
-  gap : float;
+  gap : float option;
 }
 
 and cell = {
@@ -183,12 +184,24 @@ let rec force st = function
   | Name (s, f) -> Name (s, force st f)
   | (Mark _ | Layer _ | Grid _ | Inset _ | Guide _ | Frame) as f -> f
 
-(* [names f] is the names the wrappers at the head of the forced [f] give. *)
-let rec names = function
-  | Name (s, f) -> s :: names f
-  | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Span { f; _ } ->
-      names f
-  | Mark _ | Layer _ | Grid _ | Bind _ | Inset _ | Guide _ | Frame -> []
+(* [unwrap f] is the wrappers at the head of the forced [f], outermost first,
+   and what they wrap. *)
+let rec unwrap = function
+  | ( Title { f; _ }
+    | Coord_sys (_, f)
+    | Clip f
+    | Share (_, f)
+    | Span { f; _ }
+    | Name (_, f) ) as w ->
+      let ws, core = unwrap f in
+      (w :: ws, core)
+  | (Mark _ | Layer _ | Grid _ | Bind _ | Inset _ | Guide _ | Frame) as f ->
+      ([], f)
+
+(* [given get f] is what [get] reads of the wrappers at the head of [f],
+   outermost first. *)
+let given get f = List.filter_map get (fst (unwrap f))
+let names = given (function Name (s, _) -> Some s | _ -> None)
 
 (* [children st parent fs] is [fs] forced, each with its id. *)
 let children st parent fs =
@@ -212,21 +225,17 @@ let children st parent fs =
   distinct named;
   named
 
-let rec span_of = function
-  | Span s -> (s.rows, s.cols)
-  | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Name (_, f) ->
-      span_of f
-  | Mark _ | Layer _ | Grid _ | Bind _ | Inset _ | Guide _ | Frame -> (1, 1)
-
-let rec core = function
-  | Title { f; _ }
-  | Coord_sys (_, f)
-  | Clip f
-  | Share (_, f)
-  | Span { f; _ }
-  | Name (_, f) ->
-      core f
-  | (Mark _ | Layer _ | Grid _ | Bind _ | Inset _ | Guide _ | Frame) as f -> f
+(* [span_of id f] is the rows and columns the forced cell [f] of id [id]
+   covers. *)
+let span_of id f =
+  match given (function Span s -> Some (s.rows, s.cols) | _ -> None) f with
+  | [] -> (1, 1)
+  | (r, c) :: spans -> (
+      match List.find_opt (fun s -> s <> (r, c)) spans with
+      | None -> (r, c)
+      | Some (r', c') ->
+          err "resolve" "%a has two spans, %d × %d and %d × %d" pp_id id r c r'
+            c')
 
 (* [scale_name b] is the name of the scale the channel of [b] reads, if any. *)
 let scale_name (B b) =
@@ -274,14 +283,22 @@ let reads s =
    [f], arranged as [s]. *)
 let check_share id pairs f s =
   let reads = reads s in
+  let core = snd (unwrap f) in
+  let within =
+    List.concat (given (function Share (ps, _) -> Some ps | _ -> None) f)
+  in
   List.iter
     (fun (name, (sh : sharing)) ->
       if not (List.mem_assoc name reads) then
         err "resolve" "%a shares the scale %S, which nothing under it reads"
           pp_id id name;
+      if List.exists (fun (n, sh') -> String.equal n name && sh' <> sh) within
+      then
+        err "resolve" "%a makes the scale %S both shared and independent" pp_id
+          id name;
       match sh with
       | `Independent
-        when (match core f with Layer _ -> true | _ -> false)
+        when (match core with Layer _ -> true | _ -> false)
              && List.exists (fun (n, p) -> String.equal n name && p) reads ->
           err "resolve"
             "%a makes the scale %S independent per layer child, but a position \
@@ -318,6 +335,28 @@ let child_env (env : env) ~cell id =
 
 let equal_title (a, t) (a', t') = equal_halign a a' && Text.equal t t'
 
+let pp_title ppf ((align : Text.Layout.halign), t) =
+  Format.fprintf ppf "%a%s" Text.pp t
+    (match align with
+    | `Left -> ""
+    | `Center -> " centred"
+    | `Right -> " on the right")
+
+let pp_floats ppf l =
+  let sep ppf () = Format.pp_print_string ppf "; " in
+  Format.fprintf ppf "[%a]" (Format.pp_print_list ~pp_sep:sep Float_print.pp) l
+
+(* [agree lid what equal pp vs] is the one value of [vs], the settings [what]
+   that children of the layer [lid] give, if any gives one. *)
+let agree lid what equal pp = function
+  | [] -> None
+  | v :: vs -> (
+      match List.find_opt (fun v' -> not (equal v v')) vs with
+      | None -> Some v
+      | Some v' ->
+          err "resolve" "the children of %a have two %s, %a and %a" pp_id lid
+            what pp v pp v')
+
 let concat cs =
   List.fold_right
     (fun c acc ->
@@ -335,14 +374,14 @@ let concat cs =
    the scopes of the layer. *)
 let rec layer_shaped lid shares (children : shaped list) =
   (* Titles lift one at a time, outermost first: equal ones lift as one. *)
-  let rec merge ts ts' =
-    match (ts, ts') with
-    | [], ts | ts, [] -> ts
-    | t :: ts, t' :: ts' ->
-        if equal_title t t' then t :: merge ts ts'
-        else err "resolve" "the children of %a have different titles" pp_id lid
+  let rec lift titles =
+    let outer = List.filter_map (fun ts -> List.nth_opt ts 0) titles in
+    match agree lid "titles" equal_title pp_title outer with
+    | None -> []
+    | Some t ->
+        t :: lift (List.map (function [] -> [] | _ :: ts -> ts) titles)
   in
-  let titles = List.fold_left (fun acc s -> merge acc s.titles) [] children in
+  let titles = lift (List.map (fun s -> s.titles) children) in
   let children = List.map (fun s -> { s with titles = [] }) children in
   let arrs =
     List.filter_map
@@ -357,10 +396,9 @@ let rec layer_shaped lid shares (children : shaped list) =
           children
       in
       { titles; body = Single (concat contents) }
-  | first :: _ ->
-      { titles; body = Arr (broadcast lid shares children arrs first) }
+  | _ -> { titles; body = Arr (broadcast lid shares children arrs) }
 
-and broadcast lid shares children arrs first =
+and broadcast lid shares children arrs =
   let dim d d' =
     if d = d' || d' = 1 then d
     else if d = 1 then d'
@@ -380,34 +418,21 @@ and broadcast lid shares children arrs first =
       pp_id lid;
   let layout a = List.map (fun c -> (c.row, c.col, c.rows, c.cols)) a.cells in
   let spanned a = List.exists (fun c -> c.rows > 1 || c.cols > 1) a.cells in
-  let template =
-    match List.find_opt spanned arrs with
-    | Some a ->
-        List.iter
-          (fun a' ->
-            if layout a' <> layout a then
-              err "resolve"
-                "a grid with spans under %a broadcasts with a grid of other \
-                 cells"
-                pp_id lid)
-          arrs;
-        a
-    | None -> (
-        match
-          List.find_opt (fun a -> a.nrows = nrows && a.ncols = ncols) arrs
-        with
-        | Some a -> a
-        | None -> first)
-  in
   let cell_at a r c =
     let r = if a.nrows = 1 then 0 else r and c = if a.ncols = 1 then 0 else c in
     List.find (fun cell -> cell.row = r && cell.col = c) a.cells
   in
   let positions =
-    if spanned template then layout template
-    else
-      List.concat
-        (List.init nrows (fun r -> List.init ncols (fun c -> (r, c, 1, 1))))
+    match List.find_opt spanned arrs with
+    | None ->
+        List.concat
+          (List.init nrows (fun r -> List.init ncols (fun c -> (r, c, 1, 1))))
+    | Some a ->
+        if List.exists (fun a' -> layout a' <> layout a) arrs then
+          err "resolve"
+            "a grid with spans under %a broadcasts with a grid of other cells"
+            pp_id lid;
+        layout a
   in
   let cells =
     List.mapi
@@ -427,15 +452,26 @@ and broadcast lid shares children arrs first =
         { row; col; rows; cols; cid; s })
       positions
   in
-  let same = template.nrows = nrows && template.ncols = ncols in
+  (* A track that repeats keeps its weight. *)
+  let weights what n get =
+    let repeated a =
+      Option.map
+        (function [ w ] -> List.init n (fun _ -> w) | ws -> ws)
+        (get a)
+    in
+    agree lid what (List.equal Float.equal) pp_floats
+      (List.filter_map repeated arrs)
+  in
   {
     aid = lid;
     nrows;
     ncols;
     cells;
-    widths = (if same then template.widths else None);
-    heights = (if same then template.heights else None);
-    gap = template.gap;
+    widths = weights "widths" ncols (fun a -> a.widths);
+    heights = weights "heights" nrows (fun a -> a.heights);
+    gap =
+      agree lid "gaps" Float.equal Float_print.pp
+        (List.filter_map (fun a -> a.gap) arrs);
   }
 
 (* [whole id] is the scopes at the root [id] of a figure. *)
@@ -534,7 +570,7 @@ and walk_grid st (env : env) id rows widths heights gap =
           while Hashtbl.mem covered (r, !col) do
             incr col
           done;
-          let rs, cs = span_of c in
+          let rs, cs = span_of cid c in
           if r + rs > nrows then
             err "resolve" "the span %a reaches past the last row" pp_id cid;
           for i = r to r + rs - 1 do

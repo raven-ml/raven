@@ -1837,9 +1837,51 @@ let coord_group =
 
 (* Composing *)
 
+(* Two grids of two rows and two columns, or of one column in the second, which
+   repeats it. For the widths, the heights and the gap, whether each grid gives
+   them. *)
+let gen_settings =
+  let given =
+    Gen.of_list [ (false, false); (true, false); (false, true); (true, true) ]
+  in
+  let pp ppf (narrow, (w, (h, g))) =
+    let pp_given ppf (a, b) = Format.fprintf ppf "(%b, %b)" a b in
+    Format.fprintf ppf "narrow %b, widths %a, heights %a, gap %a" narrow
+      pp_given w pp_given h pp_given g
+  in
+  Gen.pair Gen.bool (Gen.pair given (Gen.pair given given)) |> Gen.with_pp pp
+
+(* Law: a layer of grids lies as the grid with the settings of either. *)
+let merges (narrow, (w, (h, g))) =
+  cover "a repeated column with a width" (narrow && snd w);
+  cover "a setting of the first alone" (List.mem (true, false) [ w; h; g ]);
+  cover "a setting of the second alone" (List.mem (false, true) [ w; h; g ]);
+  cover "a setting of both" (List.mem (true, true) [ w; h; g ]);
+  let give on v = if on then Some v else None in
+  let widths = if narrow then [ 2.; 2. ] else [ 2.; 1. ] in
+  let grid_of (w, widths) h g f =
+    let row = List.map (fun _ -> f) widths in
+    grid ?widths:(give w widths)
+      ?heights:(give h [ 1.; 3. ])
+      ?gap:(give g 4.) [ row; row ]
+  in
+  let first = grid_of (fst w, widths) (fst h) (fst g) (plain ramp)
+  and second =
+    grid_of
+      (snd w, if narrow then [ 2. ] else widths)
+      (snd h) (snd g)
+      (rule ~y:(floats [| 2. |]) ())
+  in
+  let either (a, b) = a || b in
+  let whole = grid_of (either w, widths) (either h) (either g) (plain ramp) in
+  let boxes f = boxes (lay (Size.panels 60. 40.) f) in
+  equal (list box_close) (boxes whole) (boxes (layer [ first; second ]));
+  equal (list box_close) (boxes whole) (boxes (layer [ second; first ]))
+
 let layer_group =
   group "layer"
     [
+      prop "has the widths, heights and gap its grids give" gen_settings merges;
       test "an empty layer is one panel" (fun () ->
           equal int 1
             (List.length (Layout.panels (lay (Size.panels 50. 50.) (layer [])))));

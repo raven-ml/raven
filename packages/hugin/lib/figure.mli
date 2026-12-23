@@ -104,7 +104,7 @@ type t =
       rows : t list list;
       widths : float list option;
       heights : float list option;
-      gap : float;
+      gap : float option;
     }
   | Span of { rows : int; cols : int; f : t }
   | Share of (string * sharing) list * t

@@ -78,7 +78,7 @@ and arr = {
   cells : cell list;
   widths : float list option;
   heights : float list option;
-  gap : float;
+  gap : float option;
 }
 
 and cell = {
@@ -99,6 +99,10 @@ type t = { shaped : shaped; order : Common.id list; reads : read list }
 
 val arrange : View.t -> Figure.t -> t
 (** [arrange view f] is [f] arranged, its binds reading [view]. *)
+
+val pp_title : Format.formatter -> Text.Layout.halign * Text.t -> unit
+(** [pp_title ppf t] formats the title [t], with its alignment unless it is
+    [`Left]. *)
 
 val readers : content -> occ list
 (** [readers c] is what reads the scales of the panels of [c]: its marks, then
