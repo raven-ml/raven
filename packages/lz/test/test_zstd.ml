@@ -903,6 +903,38 @@ let destinations =
             (windowed 0
             ^ compressed
                 (raw_literals "abcd" ^ "\x02\x54\x03\x02\x2B\x00\x00\x04")));
+      (* A raw or RLE block's header states its output, here 100 bytes after the
+         2 of a first block. A destination of 50 lacks room for them however few
+         of the block's own bytes follow; one of 102 holds them, and a step has
+         no destination, so for those the cut is the first error. *)
+      cases
+        "a raw or RLE block past the destination is Too_long at its header, \
+         cut or not"
+        ~id:fst
+        [ ("raw", raw (String.make 100 'a')); ("RLE", rle 'a' 100) ]
+        (fun (_, block) ->
+          let before = windowed 0 ^ raw ~last:false "ab" in
+          let s = before ^ block and at = String.length before in
+          let out = "ab" ^ String.make 100 'a' in
+          let steps ~cut s =
+            Result.map fst (Lz_support.stepped (Lz.Zstd.decoder ()) s ~cut)
+          in
+          let cuts = [ (fun _ -> 1); (fun _ -> max_int) ] in
+          for k = at + 3 to String.length s - 1 do
+            let cut = String.sub s 0 k in
+            too_long ~cap:50 ~at cut;
+            refused Truncated ~at:k (error_of ~cap:102 cut);
+            List.iter
+              (fun c ->
+                refused Truncated ~at:k
+                  (require_error ~pp:pp_length (steps ~cut:c cut)))
+              cuts
+          done;
+          too_long ~cap:50 ~at s;
+          decodes ~cap:102 s out;
+          List.iter
+            (fun cut -> equal Lz_support.decoded (Ok out) (steps ~cut s))
+            cuts);
       (* Each input asks for output past its destination, at a block header or a
          sequence that breaks the format: the header with 10 bytes of room; the
          sequences of [sequences] above, with room for their literals and none

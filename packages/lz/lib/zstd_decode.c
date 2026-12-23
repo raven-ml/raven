@@ -242,12 +242,14 @@ static enum lz_status block(struct lz_zstd_dec *st, struct lz_io *io,
   size_t size = st->block_size;
 
   if (st->block_type != BLOCK_COMPRESSED) {
+    /* The header states the output, so the room is checked before the
+       block's bytes are read. A stream's always suffices ([place]). */
+    if (size > (size_t)(out->end - out->op))
+      return fail(st, err, LZ_TOO_LONG, st->block_at, NULL);
     /* A stream gathers a raw block where it goes. */
     bool rle = st->block_type == BLOCK_RLE;
     if (!take(st, io, rle ? 1 : size, rle ? st->unit : out->op, &p))
       return starved(io, final, err);
-    if (size > (size_t)(out->end - out->op))
-      return fail(st, err, LZ_TOO_LONG, st->block_at, NULL);
     if (rle)
       memset(out->op, p[0], size);
     else if (p != out->op)

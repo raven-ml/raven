@@ -501,7 +501,8 @@ end
     A field that would begin past its block's end is at the block's last byte,
     or at the block header's last byte when the block is empty. A frame naming a
     dictionary is [Unsupported] at its Dictionary_ID. Output a Zstandard block
-    asks for past [dst]'s end is [Too_long] at the block's header. *)
+    asks for past [dst]'s end is [Too_long] at the block's header, also when the
+    input ends inside a Raw_Block or an RLE_Block. *)
 module Zstd : sig
   val decode : bigbytes -> bigbytes -> (progress, error) result
   (** [decode src dst] decodes every frame of [src] ({!section-decoding}),
