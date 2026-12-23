@@ -103,6 +103,9 @@ let gen_scale =
     ]
   |> Gen.with_pp (fun ppf (Axis s) -> Scale.pp ppf s)
 
+let custom transform forward inverse domain =
+  Scale.custom ~transform ~forward ~inverse ~domain ()
+
 (* Axes from short to billions of points long, as an aspect panel with very
    unequal spans asks for. *)
 let gen_length =
@@ -349,7 +352,20 @@ let axes () =
 let choose =
   group "choose"
     [
-      prop "every tick lies in the domain" gen_axis (fun (Axis s, length) ->
+      prop "every tick lies in the domain"
+        ~examples:
+          [
+            (* [inverse] rounds a place by the last end to 1000., outside. *)
+            ( Axis
+                (Scale.custom ~transform:"negated cube"
+                   ~forward:(fun x -> -.(x *. x *. x))
+                   ~inverse:(fun y -> -.Float.cbrt y)
+                   ~domain:(1., Float.pred 1000.)
+                   ()),
+              400. );
+          ]
+        gen_axis
+        (fun (Axis s, length) ->
           let t = Ticks.choose ~length ~measure s in
           List.iter
             (fun p ->
@@ -740,6 +756,51 @@ let candidates =
           equal (list float_exact)
             [ Scale.normalize s (-1.); Scale.normalize s 1. ]
             t.minor);
+      test "a bent axis has round labels along its whole length" (fun () ->
+          let axis name s =
+            let t = Ticks.choose ~length:400. ~measure s in
+            (* Equal steps leave from a third to all of these axes bare. *)
+            let ps = (0. :: positions t) @ [ 1. ] in
+            List.iter2
+              (fun p q -> at_most float_exact ~than:0.25 (q -. p))
+              ps
+              (List.tl ps @ [ 1. ]);
+            Printf.sprintf "%s: %s\n" name (String.concat " " (labels t))
+          in
+          let logit p = Float.log p -. Float.log1p (-.p) in
+          let expit x = 1. /. (1. +. Float.exp (-.x)) in
+          let inv x = 1. /. x in
+          expect
+            (axis "1/x" (custom "1/x" inv inv (0.1, 10.))
+            ^ axis "asinh" (custom "asinh" Float.asinh Float.sinh (-50., 1000.))
+            ^ axis "logit" (custom "logit" logit expit (0.0001, 0.9999))
+            ^ axis "pow" (Scale.pow ~exponent:0.1 ~domain:(0., 100.) ()))
+          @@ __POS_OF__
+               {|
+                 1/x: 0.1 0.11 0.12 0.15 0.2 0.25 0.3 0.5 1 10
+                 asinh: −50 −10 −2 0 2 10 50 200 1000
+                 logit: 0.0001 0.001 0.01 0.1 0.5 0.9 0.99 0.999 0.9999
+                 pow: 0 2×10⁻⁸ 10⁻⁵ 0.0005 0.01 0.1 0.5 2 10 50
+               |});
+      cases "a bent axis keeps equal steps that leave no part of it bare"
+        ~id:(fun (e, (a, b), _) -> Printf.sprintf "pow %g over [%g;%g]" e a b)
+        [
+          (2., (0., 10.), [ "0"; "2"; "4"; "6"; "8"; "10" ]);
+          (2., (-3., 40.), [ "0"; "10"; "20"; "30"; "40" ]);
+          (3., (-10., 10.), [ "−10"; "−5"; "0"; "5"; "10" ]);
+        ]
+        (fun (exponent, domain, expected) ->
+          let s = Scale.pow ~exponent ~domain () in
+          equal (list string) expected
+            (labels (Ticks.choose ~spacing:40. ~length:400. ~measure s)));
+      test "a bent axis keeps equal steps where round values leave more bare"
+        (fun () ->
+          (* 0.27 of the axis lies before 2, so round values are tried: 1.2, 2,
+             5 and 10, which leave 0.38 between 2 and 5. Steps leave 0.29. *)
+          let s = custom "ln" Float.log Float.exp (1.04, 11.8) in
+          equal (list string)
+            [ "2"; "4"; "6"; "8"; "10" ]
+            (labels (Ticks.choose ~spacing:120. ~length:400. ~measure s)));
       prop "every step of a linear axis is 1, 2, 2.5 or 5 times a power of ten"
         (Gen.quad
            (Gen.float_range (-1e4) 1e4)
@@ -1230,6 +1291,24 @@ let quantity_labels =
           equal string expected (List.nth (labels t) i));
     ]
 
+let uneven_labels =
+  let reads expected vs =
+    let s = Scale.pow ~exponent:0.5 ~domain:(0., 1e7) () in
+    let t = Ticks.of_values s vs in
+    equal (list string) expected (labels t);
+    equal (option string) None t.note
+  in
+  group "uneven quantities"
+    [
+      test "equally far apart, they share their decimals" (fun () ->
+          reads [ "0.0"; "0.5"; "1.0" ] [| 0.; 0.5; 1. |]);
+      test "otherwise each is written alone" (fun () ->
+          reads [ "0"; "0.05"; "1"; "20" ] [| 0.; 0.05; 1.; 20. |];
+          reads
+            [ "9×10⁻⁵"; "0.0001"; "50,000"; "10⁶" ]
+            [| 9e-5; 1e-4; 5e4; 1e6 |]);
+    ]
+
 let log_labels =
   let reads expected s vs =
     equal (list string) expected (labels (Ticks.of_values s vs))
@@ -1567,6 +1646,7 @@ let () =
          of_values;
          candidates;
          quantity_labels;
+         uneven_labels;
          log_labels;
          time_labels_group;
          category_labels;

@@ -70,7 +70,27 @@ let exactly locale ~group notation (d : Decimal.t) =
   let digits = Int.max 1 (String.length d.digits) in
   write locale ~group ~trim:true notation (Significant digits) d
 
-let quantities locale notation ds =
+(* [alone locale ~group d] is [exactly] in the notation of a number no other is
+   written with. *)
+let alone locale ~group d =
+  let small = Decimal.pow10 false (-4) and large = Decimal.pow10 false 6 in
+  let plain =
+    Decimal.is_zero d
+    || (Decimal.compare_mag d small >= 0 && Decimal.compare_mag d large < 0)
+  in
+  exactly locale ~group (if plain then Number.Plain else Exponent) d
+
+let is_even ds =
+  let gap i = Decimal.sub ds.(i + 1) ds.(i) in
+  let rec from i =
+    i + 1 >= Array.length ds
+    || (Decimal.compare (gap i) (gap 0) = 0 && from (i + 1))
+  in
+  from 1
+
+(* [quantities ~bent locale notation ds] is the labels and note of [ds], [bent]
+   if their scale spaces equal steps unequally. *)
+let quantities ~bent locale notation ds =
   let p = p ds in
   match notation with
   | Some (Number.Plain as n) ->
@@ -82,6 +102,8 @@ let quantities locale notation ds =
       (Array.map (write locale ~group n decimals) ds, None)
   | Some ((Exponent | Si) as n) ->
       (Array.map (exactly locale ~group:false n) ds, None)
+  | None when bent && (not (is_even ds)) && offset ds (e ds) p = None ->
+      (Array.map (alone locale ~group:(is_grouped ds)) ds, None)
   | None ->
       let e0 = e ds in
       let o = offset ds e0 p in
@@ -103,18 +125,8 @@ let quantities locale notation ds =
       let offset =
         Option.map
           (fun (o : Decimal.t) ->
-            let a = Decimal.abs o in
-            let small = Decimal.pow10 false (-4)
-            and large = Decimal.pow10 false 6 in
-            let n =
-              if
-                Decimal.compare_mag a small >= 0
-                && Decimal.compare_mag a large < 0
-              then Number.Plain
-              else Exponent
-            in
             (if o.neg then Locale.minus locale else "+")
-            ^ exactly locale ~group:true n a)
+            ^ alone locale ~group:true (Decimal.abs o))
           o
       in
       let note =
@@ -261,7 +273,14 @@ let label : type d.
             (logarithms ~shortest locale notation base vs),
           None )
       else
-        let labels, note = quantities locale notation (Array.map shortest vs) in
+        let bent =
+          match tf with
+          | Pow _ | Custom _ -> true
+          | Linear | Log _ | Symlog _ -> false
+        in
+        let labels, note =
+          quantities ~bent locale notation (Array.map shortest vs)
+        in
         (Array.map (fun l -> (l, None)) labels, note)
   | Temporal -> (times locale (Scale.tz_offset_s s) vs, None)
   | Categorical ->
@@ -329,12 +348,14 @@ module Floats = Hashtbl.Make (Float)
 
 (* Constructor and field order decide ties: family, skip, step preference,
    coarsest step first where it varies, then offset. Powers come before decimal
-   steps, whose minor ticks crowd at the ends of a log or symlog axis. *)
+   steps, whose minor ticks crowd at the ends of a log or symlog axis. Round
+   values are only compared with one another. *)
 type order =
   | Powers of int * int
   | Signed_powers of int
   | Decimal of int * int * int * int
   | Calendar of int * int * int * int
+  | Round of int
 
 (* What an axis owes its reader before any score, best first: two labels, which
    give its scale, and the origin among them if the domain holds it; two labels;
@@ -681,6 +702,123 @@ let signed_family st c (a, b) =
     (* [c] ends the linear part around zero, too near zero for a label. *)
     (fun k -> powers (fun i -> i mod k = 0 && Steps.pow10 i > c))
 
+(* [roundest st p q] is a value of \[[p];[q]\] and the step it is a multiple of:
+   [0.], or else a multiple of the coarsest step of [1], [2] or [5] times a
+   power of ten that has one, the nearer to the middle on the axis of the two
+   that a step of [2] can have. *)
+let roundest st p q =
+  let mid = (st.norm p +. st.norm q) /. 2. in
+  let off x = Float.abs (st.norm x -. mid) in
+  let nearer x y = if off y < off x then y else x in
+  let rec descend k = function
+    | [] -> descend (k - 1) [ 5; 2; 1 ]
+    | m :: ms -> (
+        let step = { Steps.m; k } in
+        match Steps.multiples ~value:st.value step p q with
+        | [||] -> descend k ms
+        | vs -> (Array.fold_left nearer vs.(0) vs, st.value step 1))
+  in
+  if p <= 0. && 0. <= q then (0., Float.infinity)
+  else
+    let mag = Float.max (Float.abs p) (Float.abs q) in
+    descend (Float.to_int (Float.floor (Float.log10 mag)) + 1) [ 1 ]
+
+(* A place on an axis: a tick at its value, or an end of the axis. *)
+type place = Tick of float * float | End of float
+
+(* [fill st gap l r vs] adds to the front of [vs] the ticks at values that go
+   between the places [l] and [r], [gap] apart or more: the roundest there is
+   room for, and those on each side of it. A reader reaches a value from the
+   ticks beside it, so one that is not a step of its own away from either is
+   left out, or ten where one side is an end, which has no label. *)
+let rec fill st gap l r vs =
+  let position = function Tick (u, _) | End u -> u in
+  let u = position l and v = position r in
+  let p = Float.max 0. (u +. gap) and q = Float.min 1. (v -. gap) in
+  if p > q then vs
+  else
+    match (Scale.invert st.s p, Scale.invert st.s q) with
+    | None, _ | _, None -> vs
+    | Some p, Some q ->
+        (* The inverse of a place on the axis can round to outside the
+           domain. *)
+        let (Floats (a, b)) = Scale.domain st.s in
+        let inside x = Float.min b (Float.max a x) in
+        let p = inside p and q = inside q in
+        let x, step = roundest st (Float.min p q) (Float.max p q) in
+        let w = st.norm x in
+        let steps y = Float.abs (x -. y) /. step in
+        let near =
+          match (l, r) with
+          | Tick (_, y), Tick (_, z) -> Float.min (steps y) (steps z) < 1.5
+          | Tick (_, y), End _ | End _, Tick (_, y) -> steps y < 10.5
+          | End _, End _ -> true
+        in
+        (* Half a gap is room for the rounding of [invert]. *)
+        let has_room = u +. (gap /. 2.) <= w && w <= v -. (gap /. 2.) in
+        if near && has_room then
+          let x = Tick (w, x) in
+          fill st gap l x (x :: fill st gap x r vs)
+        else vs
+
+(* [round_family st] considers round values, for numbers of gaps up to twice
+   what the density aims for. Ticks take longer the more there are, so past [32]
+   a number is a sixteenth more than the last: nearly the same number of gaps
+   gives nearly the same ticks. *)
+let round_family st =
+  let values ticks =
+    List.filter_map (function Tick (_, x) -> Some x | End _ -> None) ticks
+    |> Array.of_list
+  in
+  let most = Float.to_int (2. *. st.rho_t) in
+  let rec from n =
+    if n <= most then begin
+      let gap = 1. /. Float.of_int n in
+      let first = End (-.gap) and last = End (1. +. gap) in
+      let ticks = fill st gap first last [] in
+      let rec parts l = function
+        | [] -> fill st (gap /. 5.) l last []
+        | r :: rest -> fill st (gap /. 5.) l r (parts r rest)
+      in
+      consider st ~s_term:0. ~key:(Round n)
+        ~minor:(fun () -> values (parts first ticks))
+        (values ticks);
+      from (n + Int.max 1 (n / 16))
+    end
+  in
+  from 1
+
+(* [bare b] is the widest part of the axis without a tick of [b] between two
+   ticks, and the widest beside an end. *)
+let bare b =
+  let ps = b.positions in
+  let n = Array.length ps in
+  let between = ref 0. in
+  for i = 1 to n - 1 do
+    between := Float.max !between (ps.(i) -. ps.(i - 1))
+  done;
+  (!between, Float.max ps.(0) (1. -. ps.(n - 1)))
+
+(* [round_if_bare st] is the search of round values once even steps are
+   searched. A reader counts in even steps, so these stay where every place is
+   within a quarter of the axis of a tick, and where round values leave a part
+   as wide without one. *)
+let round_if_bare st =
+  match st.best with
+  | None -> ()
+  | Some even ->
+      let between, beside = bare even in
+      if between >= 0.5 || beside >= 0.25 then (
+        let round = { st with best = None } in
+        round_family round;
+        match round.best with
+        | None -> ()
+        | Some r ->
+            let widest (between, beside) = Float.max between beside in
+            let c = Stdlib.compare r.rank even.rank in
+            if c < 0 || (c = 0 && widest (bare r) < widest (between, beside))
+            then st.best <- round.best)
+
 (* [calendar_family st tz (a, b)] considers ticks [j] times an interval of the
    table apart, where {!Steps.every} puts them. *)
 let calendar_family st tz ((a : Time.t), (b : Time.t)) =
@@ -959,7 +1097,10 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
           | Linear | Pow _ | Custom _ -> ()
           | Log base -> powers_family st base (a, b)
           | Symlog c -> signed_family st c (a, b));
-          search ())
+          search ();
+          match tf with
+          | Pow _ | Custom _ -> round_if_bare st
+          | Linear | Log _ | Symlog _ -> ())
   | Instants (a, b) ->
       let tz = Scale.tz_offset_s s in
       (* The boundaries of the nice interval, or of the next finer one that has

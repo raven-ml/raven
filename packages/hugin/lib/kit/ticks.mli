@@ -126,6 +126,17 @@ val of_values :
       exponents. The powers no greater than [c] lie in the linear part of the
       scale: [c] is about a third of a decade from [0.], where the powers past
       it are a decade apart.
+    - {b Round values}, on pow and custom scales, where equal steps are
+      unequally far apart on the axis: for a number of gaps [n], values at least
+      [1 / n] of the axis apart. [n] is each number to [32], then a sixteenth
+      more than the last. The first is the roundest value of the domain, [0.] or
+      else a multiple of the coarsest step of [1], [2] or [5] times a power of
+      ten that has one, and so is, on each side of a value, the next, of the
+      values that have room there. A value more than one such step of its own
+      from both ticks beside it, or more than ten from the only one, is left
+      out, and nothing goes between these ticks. A logit scale over
+      \[[0.0001];[0.9999]\] has [0.01], [0.1], [0.5], [0.9] and [0.99] among its
+      round values.
     - {b Calendar intervals}, on temporal scales: the boundaries inside the
       domain, at the scale's offset, of one of the
       {{!Scale.section-time_intervals}time intervals}, with the skips [j] that
@@ -188,15 +199,23 @@ val of_values :
       domain's length, or of the next finer one that has one in the domain, the
       interval its nice domain rounds to.
 
+    On pow and custom scales, round values are ranked and scored apart, one as
+    simple as another. A reader counts in equal steps, so the best decimal steps
+    stay if every point of the axis is less than a quarter of its length from
+    one of their ticks. Otherwise the best round values replace them if they
+    come before them in the list above or, in the same place of the list, if the
+    widest part of the axis they leave without a tick is narrower.
+
     Of candidates that score the same, [choose] takes the one of fewest ticks,
     then of powers, signed or not, before decimal steps, whose minor ticks crowd
     at the ends of a log or symlog axis, then of the least skip [j], then: of
     decimal steps, the earliest [q] in [Q], then the coarsest step; of powers,
     the powers alone, of the least step of exponents, then with their multiples
     by [2] and [5], then with every multiple; of signed powers, the least step
-    of exponents; of calendar intervals, the least multiple of its unit, then
-    the coarsest interval; and last, of the least offset [r]. The search makes
-    candidates of a number of ticks bounded whatever [length]. *)
+    of exponents; of round values, the fewest gaps; of calendar intervals, the
+    least multiple of its unit, then the coarsest interval; and last, of the
+    least offset [r]. The search makes candidates of a number of ticks bounded
+    whatever [length]. *)
 
 (** {1:labels Labels}
 
@@ -233,6 +252,12 @@ val of_values :
       written is at least [10^4], so that labels have the same decimals and
       distinct values distinct labels: values [0.25] apart read [0.00], [0.25],
       [0.50].
+
+    On a pow or custom scale, values that are not equally far apart and have no
+    offset are each written alone instead, trimmed, with the fewest digits that
+    read back as the value, in {!Number.Plain} notation, grouped as above, if
+    [x = 0] or [10^-4 <= |x| < 10^6] and in {!Number.Exponent} notation
+    otherwise: [0.001], [0.1], [0.5], [0.99].
 
     The note is [×10] and [k] in superscript digits if there is a factor,
     followed, after a space if there is a factor, by the offset if there is one:
@@ -306,6 +331,8 @@ val of_values :
       powers that are not ticks;
     - signed powers: likewise the powers of magnitude at least [c], for a step
       of [1] those of magnitude [c];
+    - round values: those that go between two ticks, or past the outer ones, a
+      fifth as far apart;
     - calendar intervals: the boundaries the skip leaves out if [j > 1];
       otherwise the boundaries of the finest time interval, if any, whose
       boundaries include the ticks and that divides the span between two ticks
