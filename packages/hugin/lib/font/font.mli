@@ -119,15 +119,16 @@ val of_string : string -> (t, error) result
     more than 65535 points or more than 65535 components, a stack or nesting
     beyond the limits above, and a result beyond the range of 16.16 numbers.
 
-    Decoding checks every glyph's outline whole, and two bounds of hugin's
-    own, which OpenType does not set, keep that work linear in the size of the
-    file, however its glyphs share components or subroutines: the error is
-    [Unsupported _] for a CFF glyph that runs more than 65535 bytes of
-    charstring and subroutine code, as calls fanning out through subroutines
-    do, and for a font whose glyphs, expanded, take more than
-    [16_777_216 + 64 n] steps for a file of [n] bytes, a step being a point or
-    a component of a TrueType glyph and a byte a CFF glyph runs. A variable
-    font decodes as its default instance. *)
+    Two bounds of hugin's own, which OpenType does not set, keep the work of
+    decoding linear in the size of the file, however often the file refers to
+    one part: the error is [Unsupported _] for a CFF glyph that runs more than
+    65535 bytes of charstring and subroutine code, as calls fanning out through
+    subroutines do, and for a font that takes more than [16_777_216 + 64 n]
+    steps for a file of [n] bytes, a step being a point or a component of a
+    TrueType glyph, or a byte that a CFF glyph runs or that is read of a font
+    DICT's Private DICT or of a kerning list. A kerning subtable takes 1000
+    steps more, as every {!kerning} walks each of them. A variable font decodes
+    as its default instance. *)
 
 val of_file : string -> (t, error) result
 (** [of_file path] is [of_string s] for the contents [s] of the file [path], or

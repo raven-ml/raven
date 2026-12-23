@@ -19,22 +19,19 @@ let pp_error ppf = function
 (* Tables *)
 
 let directory s =
-  let file = { s; range = File; off = 0; len = String.length s } in
+  let file = file s in
   (match u32 file 0 with
   | 0x00010000 | 0x74727565 | 0x4F54544F -> ()
   | 0x74746366 -> unsupported "font collection"
   | 0x774F4646 | 0x774F4632 -> unsupported "WOFF compression"
   | _ -> malformed "not an OpenType file");
-  let tables = Hashtbl.create 16 in
-  for i = u16 file 4 - 1 downto 0 do
-    let r = 12 + (16 * i) in
-    let off = u32 file (r + 8) and len = u32 file (r + 12) in
-    let tag = String.sub s r 4 in
-    if off + len > String.length s then
-      malformed "the '%s' table extends past the end of the file" tag;
-    Hashtbl.replace tables tag { s; range = Table tag; off; len }
-  done;
-  tables
+  List.init (u16 file 4) (fun i ->
+      let r = 12 + (16 * i) in
+      let off = u32 file (r + 8) and len = u32 file (r + 12) in
+      let tag = String.sub s r 4 in
+      if off + len > file.len then
+        malformed "the '%s' table extends past the end of the file" tag;
+      (tag, { file with range = Table tag; off; len }))
 
 (* Character maps *)
 
@@ -145,14 +142,15 @@ let lookup cmap c =
 
 (* Kerning *)
 
-(* A [GPOS] pair adjustment subtable, positions relative to the table. *)
+(* The steps a subtable of kerning takes beside its lists. Every query walks
+   every subtable, so a load holds few: a file of a few kilobytes can name one
+   subtable millions of times. *)
+let subtable_steps = 1000
+
+(* A [GPOS] pair adjustment subtable, positions relative to the table. Pair sets
+   are read where they are, as a subtable can name one set many times. *)
 type pairs =
-  | Glyph_pairs of {
-      coverage : int;
-      format1 : int;
-      format2 : int;
-      sets : int array;
-    }
+  | Glyph_pairs of { pos : int; coverage : int; format1 : int; format2 : int }
   | Class_pairs of {
       coverage : int;
       format1 : int;
@@ -195,6 +193,7 @@ let check_coverage t pos =
   match u16 t pos with
   | 1 ->
       let n = u16 t (pos + 2) in
+      spend t (2 * n);
       for i = 0 to n - 1 do
         let g = u16 t (pos + 4 + (2 * i)) in
         if i > 0 && g <= u16 t (pos + 2 + (2 * i)) then
@@ -203,6 +202,7 @@ let check_coverage t pos =
       n - 1
   | 2 ->
       let n = u16 t (pos + 2) in
+      spend t (6 * n);
       let last = ref (-1) in
       for i = 0 to n - 1 do
         let r = pos + 4 + (6 * i) in
@@ -229,17 +229,20 @@ let coverage_index t pos g =
 let check_classes t pos count =
   match u16 t pos with
   | 1 ->
-      for i = 0 to u16 t (pos + 4) - 1 do
+      let n = u16 t (pos + 4) in
+      spend t (2 * n);
+      for i = 0 to n - 1 do
         if u16 t (pos + 6 + (2 * i)) >= count then
           fault t "class beyond the class count"
       done
   | 2 ->
-      for i = 0 to u16 t (pos + 2) - 1 do
+      let n = u16 t (pos + 2) in
+      spend t (6 * n);
+      for i = 0 to n - 1 do
         let r = pos + 4 + (6 * i) in
         if u16 t r > u16 t (r + 2) || (i > 0 && u16 t r <= u16 t (r - 4)) then
           fault t "class ranges not in increasing order";
-        if u16 t (r + 4) >= count then
-          fault t "class beyond the class count"
+        if u16 t (r + 4) >= count then fault t "class beyond the class count"
       done
   | f -> fault t "class definition format %d" f
 
@@ -257,6 +260,7 @@ let class_of t pos g =
       if i < n && u16 t r <= g then u16 t (r + 4) else 0
 
 let pair_subtable t pos =
+  spend t subtable_steps;
   let coverage = pos + u16 t (pos + 2) in
   let format1 = u16 t (pos + 4) and format2 = u16 t (pos + 6) in
   let last = check_coverage t coverage in
@@ -265,20 +269,19 @@ let pair_subtable t pos =
       let count = u16 t (pos + 8) in
       if last >= count then fault t "coverage beyond the pair sets";
       let record = 2 + value_size format1 + value_size format2 in
-      let sets =
-        Array.init count (fun i ->
-            let set = pos + u16 t (pos + 10 + (2 * i)) in
-            let n = u16 t set in
-            check t (set + 2) (n * record);
-            for j = 1 to n - 1 do
-              if
-                u16 t (set + 2 + (j * record))
-                <= u16 t (set + 2 + ((j - 1) * record))
-              then fault t "pairs not in increasing order"
-            done;
-            set)
-      in
-      Glyph_pairs { coverage; format1; format2; sets }
+      for i = 0 to count - 1 do
+        let set = pos + u16 t (pos + 10 + (2 * i)) in
+        let n = u16 t set in
+        spend t (4 + (n * record));
+        check t (set + 2) (n * record);
+        for j = 1 to n - 1 do
+          if
+            u16 t (set + 2 + (j * record))
+            <= u16 t (set + 2 + ((j - 1) * record))
+          then fault t "pairs not in increasing order"
+        done
+      done;
+      Glyph_pairs { pos; coverage; format1; format2 }
   | 2 ->
       let classes1 = pos + u16 t (pos + 8)
       and classes2 = pos + u16 t (pos + 10) in
@@ -305,7 +308,9 @@ let gpos t =
     if u32 t r = 0x6B65726E (* "kern" *) then begin
       has_kern := true;
       let f = features + u16 t (r + 4) in
-      for j = 0 to u16 t (f + 2) - 1 do
+      let n = u16 t (f + 2) in
+      spend t (2 * n);
+      for j = 0 to n - 1 do
         let l = u16 t (f + 4 + (2 * j)) in
         if l >= lookup_count then fault t "lookup %d does not exist" l;
         kern.(l) <- true
@@ -316,9 +321,10 @@ let gpos t =
   for l = lookup_count - 1 downto 0 do
     if kern.(l) then begin
       let pos = lookup_list + u16 t (lookup_list + 2 + (2 * l)) in
-      let kind = u16 t pos in
+      let kind = u16 t pos and n = u16 t (pos + 4) in
+      spend t (2 * n);
       let subtables =
-        List.init (u16 t (pos + 4)) (fun i -> pos + u16 t (pos + 6 + (2 * i)))
+        List.init n (fun i -> pos + u16 t (pos + 6 + (2 * i)))
         |> List.filter_map (fun st ->
             match kind with
             | 2 -> Some (pair_subtable t st)
@@ -332,11 +338,11 @@ let gpos t =
   if !has_kern then Some (Gpos { gpos = t; lookups = !lookups }) else None
 
 let pair_x_advance t g g' = function
-  | Glyph_pairs { coverage; format1; format2; sets } ->
+  | Glyph_pairs { pos; coverage; format1; format2 } ->
       let i = coverage_index t coverage g in
       if i < 0 then None
       else
-        let set = sets.(i) in
+        let set = pos + u16 t (pos + 10 + (2 * i)) in
         let record = 2 + value_size format1 + value_size format2 in
         let n = u16 t set in
         let j = search n (fun j -> u16 t (set + 2 + (j * record)) >= g') in
@@ -363,6 +369,7 @@ let kern t =
         let n = u16 t (pos + 6) in
         let acc =
           if coverage land 0xFF07 = 1 then begin
+            spend t (subtable_steps + (6 * n));
             check t (pos + 14) (6 * n);
             for j = 1 to n - 1 do
               let key k =
@@ -426,8 +433,7 @@ let simple t contours =
         r)
       else 0
     in
-    if !i + repeat >= n then
-      fault t "flags repeat past its points";
+    if !i + repeat >= n then fault t "flags repeat past its points";
     Bytes.fill flags !i (repeat + 1) (Char.unsafe_chr f);
     i := !i + repeat + 1
   done;
@@ -513,18 +519,6 @@ let shape glyphs g =
     else if contours < 0 then composite t
     else Empty
 
-(* Decoding checks every outline whole. Its work is bounded by the size of
-   the file, [load_work len] steps for [len] bytes, so that a small
-   file whose glyphs expand shared data, components or subroutines, cannot cost
-   billions of steps: hugin's own bound, which OpenType does not set. A step is
-   a point or component of a TrueType glyph and a byte a CFF glyph runs. *)
-let load_work len = 16_777_216 + (64 * len)
-
-let check_work steps len =
-  if steps > load_work len then
-    unsupported "glyph outlines that expand to more than %d steps from %d bytes"
-      (load_work len) len
-
 (* The points and the components of every glyph, composites expanded, each
    checked against 65535: TrueType's point indices are 16-bit, and the bound on
    components keeps the expansion of a composite, which [outline] and [inks]
@@ -556,11 +550,9 @@ let validate_glyphs glyphs n =
         parts.(g) <- k
     | _ -> ()
   in
-  let steps = ref 0 in
   for g = 0 to n - 1 do
     visit g;
-    steps := !steps + points.(g) + parts.(g);
-    check_work !steps (String.length glyphs.glyf.s)
+    spend glyphs.glyf (points.(g) + parts.(g))
   done
 
 (* Faces: what a font's bytes decode to *)
@@ -679,8 +671,8 @@ let contours upem (m : Affine.t) ends on xs ys path =
 
 (* A CFF outline's points, in font units with y up, are mapped as TrueType's
    are. A contour starts at its first segment, so that a [moveto] that draws
-   nothing leaves no subpath. *)
-let cff_outline ?spent cff upem g =
+   nothing leaves no subpath. [run] is {!Cff.run} or {!Cff.check}. *)
+let cff_outline run cff upem g =
   let pt x y = P2.v (x /. upem) (y /. upem) in
   let path = ref Path.empty and start = ref None in
   let draw () =
@@ -704,14 +696,12 @@ let cff_outline ?spent cff upem g =
           start := None);
     }
   in
-  (match spent with
-  | None -> Cff.run cff g sink
-  | Some spent -> spent := !spent + Cff.check cff g sink);
+  run cff g sink;
   !path
 
 let glyph_outline outlines upem g =
   match outlines with
-  | Cff cff -> cff_outline cff upem g
+  | Cff cff -> cff_outline Cff.run cff upem g
   | Glyf glyphs ->
       let rec emit g m path =
         match shape glyphs g with
@@ -824,7 +814,7 @@ let name t id =
 
 let decode s =
   let tables = directory s in
-  let find tag = Hashtbl.find_opt tables tag in
+  let find tag = List.assoc_opt tag tables in
   let need tag =
     match find tag with Some t -> t | None -> malformed "no '%s' table" tag
   in
@@ -921,17 +911,11 @@ let decode s =
       ink =
         (* Each CFF glyph is run whole once here, and written as a subset
            writes it, so that later runs and subsets cannot fail. *)
-        (let outline =
-           match outlines with
-           | Cff c -> (
-               let spent = ref 0 and len = String.length s in
-               fun g ->
-                 let path = cff_outline ~spent c upem g in
-                 check_work !spent len;
-                 path)
-           | Glyf _ -> glyph_outline outlines upem
-         in
-         inks outline glyph_count);
+        inks
+          (match outlines with
+          | Cff cff -> cff_outline Cff.check cff upem
+          | Glyf _ -> glyph_outline outlines upem)
+          glyph_count;
       cmap;
       kerning;
       ascent;
@@ -1241,14 +1225,13 @@ let subset f gs =
     !g + 1
   in
   let tables = directory f.data in
-  let find tag = Hashtbl.find_opt tables tag in
+  let find tag = List.assoc_opt tag tables in
   let copy t = String.sub t.s t.off t.len in
   (* The tables [decode] required, with the fields it read. *)
-  let need tag = Bytes.of_string (copy (Hashtbl.find tables tag)) in
+  let need tag = Bytes.of_string (copy (List.assoc tag tables)) in
   let head = need "head" and hhea = need "hhea" and maxp = need "maxp" in
   let hmtx, metrics =
-    hmtx_table f keep count
-      ~hmtx:(Hashtbl.find tables "hmtx")
+    hmtx_table f keep count ~hmtx:(List.assoc "hmtx" tables)
       ~metrics:(Bytes.get_uint16_be hhea 34)
   in
   Bytes.set_int32_be head 8 0l;

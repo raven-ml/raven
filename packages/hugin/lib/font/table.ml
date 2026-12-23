@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 type range = File | Table of string | Glyph of int
-type t = { s : string; range : range; off : int; len : int }
+type t = { s : string; range : range; off : int; len : int; steps : int ref }
 
 exception Malformed of string
 exception Unsupported of string
@@ -19,6 +19,17 @@ let name t =
   | Glyph g -> Printf.sprintf "glyph %d" g
 
 let fault t fmt = Printf.ksprintf (fun m -> malformed "%s: %s" (name t) m) fmt
+let allowance s = 16_777_216 + (64 * String.length s)
+
+let file s =
+  { s; range = File; off = 0; len = String.length s; steps = ref (allowance s) }
+
+let spend t n =
+  t.steps := !(t.steps) - n;
+  if !(t.steps) < 0 then
+    unsupported
+      "glyphs or tables that expand to more than %d steps from %d bytes"
+      (allowance t.s) (String.length t.s)
 
 (* Messages give positions in the file. *)
 let past t stop =

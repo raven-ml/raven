@@ -15,14 +15,25 @@ let uint t i size =
   done;
   !v
 
-(* INDEX data: item [k] is the bytes from [base + offs.(k)] to
-   [base + offs.(k + 1)]. CFF counts items in 16 bits and CFF2 in 32. *)
+(* INDEX data: [count + 1] offsets of [size] bytes at [first], then the items,
+   item [k] from the [k]th offset to the next one, counted from the byte before
+   the items. CFF counts items in 16 bits and CFF2 in 32. Many font DICTs may
+   name one INDEX, so it is left where it is and read item by item. *)
 
-type index = { base : int; offs : int array }
+type index = { count : int; size : int; first : int }
 
-let empty = { base = 0; offs = [| 0 |] }
-let count ix = Array.length ix.offs - 1
-let item ix k = (ix.base + ix.offs.(k), ix.base + ix.offs.(k + 1))
+let empty = { count = 0; size = 1; first = 0 }
+
+let bound t ix k =
+  let base = ix.first + ((ix.count + 1) * ix.size) - 1 in
+  base + uint t (ix.first + (k * ix.size)) ix.size
+
+(* [item t ix k] is the position of item [k] and the one after it. *)
+let item t ix k =
+  let a = bound t ix k and b = bound t ix (k + 1) in
+  if b < a then fault t "an INDEX's offsets decrease";
+  check t a (b - a);
+  (a, b)
 
 (* [index t ~cff2 what pos] is the INDEX at [pos] and the position after it. *)
 let index t ~cff2 what pos =
@@ -32,19 +43,13 @@ let index t ~cff2 what pos =
     let size = u8 t pos in
     if size < 1 || size > 4 then
       fault t "the %s INDEX has offsets of %d bytes" what size;
-    let first = pos + 1 in
-    (* The offsets lie in the table before any array is made for them. *)
-    check t first ((n + 1) * size);
-    let offs = Array.init (n + 1) (fun k -> uint t (first + (k * size)) size) in
-    if offs.(0) <> 1 then
-      fault t "the %s INDEX starts at offset %d" what offs.(0);
-    for k = 0 to n - 1 do
-      if offs.(k + 1) < offs.(k) then
-        fault t "the %s INDEX's offsets decrease" what
-    done;
-    let base = first + ((n + 1) * size) - 1 in
-    check t base offs.(n);
-    ({ base; offs }, base + offs.(n))
+    let ix = { count = n; size; first = pos + 1 } in
+    let items = ix.first + ((n + 1) * size) in
+    if bound t ix 0 <> items then
+      fault t "the %s INDEX's items do not follow its offsets" what;
+    let stop = bound t ix n in
+    check t items (stop - items);
+    (ix, stop)
 
 (* DICT data
 
@@ -149,6 +154,7 @@ let private_dict t ~cff2 d =
   | Some [| size; off |] ->
       if size < 0 then fault t "a Private DICT of size %d" size;
       check t off size;
+      spend t size;
       let p = dict t (off, off + size) in
       let local =
         match offset t p 19 with
@@ -215,8 +221,8 @@ let decode ~cff2 ~glyphs t =
       let _, pos = index t ~cff2 "Name" (u8 t 2) in
       let tops, pos = index t ~cff2 "Top DICT" pos in
       let _, pos = index t ~cff2 "String" pos in
-      if count tops <> 1 then fault t "%d fonts in one table" (count tops);
-      (dict t (item tops 0), fst (index t ~cff2 "global Subrs" pos))
+      if tops.count <> 1 then fault t "%d fonts in one table" tops.count;
+      (dict t (item t tops 0), fst (index t ~cff2 "global Subrs" pos))
   in
   (match find t top 1206 1 with
   | Some [| 2 |] | None -> ()
@@ -227,8 +233,8 @@ let decode ~cff2 ~glyphs t =
     | Some pos -> fst (index t ~cff2 "CharStrings" pos)
     | None -> fault t "no CharStrings"
   in
-  if count charstrings <> glyphs then
-    fault t "%d charstrings for %d glyphs" (count charstrings) glyphs;
+  if charstrings.count <> glyphs then
+    fault t "%d charstrings for %d glyphs" charstrings.count glyphs;
   let cid = cff2 || List.mem_assoc 1230 top in
   let fds =
     if not cid then [| top |]
@@ -237,8 +243,8 @@ let decode ~cff2 ~glyphs t =
       | None -> fault t "no FDArray"
       | Some pos ->
           let ix = fst (index t ~cff2 "FDArray" pos) in
-          if count ix = 0 then fault t "no font DICT";
-          Array.init (count ix) (fun k -> dict t (item ix k))
+          if ix.count = 0 then fault t "no font DICT";
+          Array.init ix.count (fun k -> dict t (item t ix k))
   in
   let privates = Array.map (private_dict t ~cff2) fds in
   let fd_of =
@@ -557,12 +563,12 @@ let rec exec st (a, b) depth =
           clear st
       | 10 | 29 ->
           let subrs = if b0 = 10 then st.local else st.c.global in
-          let n = count subrs in
+          let n = subrs.count in
           let k = int_arg st (pop st) + bias n in
           if k < 0 || k >= n then fail st "it calls subroutine %d of %d" k n;
           if depth >= max_depth then
             fail st "subroutines nest deeper than %d" max_depth;
-          exec st (item subrs k) (depth + 1)
+          exec st (item t subrs k) (depth + 1)
       | 11 when not cff2 -> returned := true
       | 14 when not cff2 ->
           width st (fun n -> n = 1 || n = 5);
@@ -701,7 +707,8 @@ and escape st b1 =
       end
   | _ -> fail st "it holds the reserved operator 12 %d" b1
 
-(* [runs c g sink] runs glyph [g] and is the bytes it ran. *)
+(* [runs c g sink] runs glyph [g] and is the bytes it ran, subroutines
+   expanded. *)
 let runs c g sink =
   let fd = c.fd_of.(g) in
   let st =
@@ -722,7 +729,7 @@ let runs c g sink =
       sink;
     }
   in
-  (match exec st (item c.charstrings g) 0 with
+  (match exec st (item c.tbl c.charstrings g) 0 with
   | () ->
       if not c.cff2 then fail st "its charstring does not end with endchar";
       close st
@@ -844,9 +851,8 @@ let check c g sink =
           sink.close ());
     }
   in
-  let ran = runs c g both in
-  ignore (finish ());
-  ran
+  spend c.tbl (runs c g both);
+  ignore (finish ())
 
 (* Writing tables *)
 

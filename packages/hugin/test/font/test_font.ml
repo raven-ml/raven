@@ -470,6 +470,111 @@ let composite_work () =
   less int ~than:400_000 (String.length over);
   is_error `Unsupported ~sub:"expand to more than" (Font.of_string over)
 
+(* [cid_cff ~dicts ~pad ~subrs] is a CID-keyed CFF font of one empty glyph and
+   [dicts] font DICTs that name the same Private DICT, of [pad] operators, and
+   the same [subrs] empty subroutines. *)
+let cid_cff ~dicts ~pad ~subrs =
+  let int = dict_int in
+  let top chars select fonts =
+    cat
+      [
+        cat [ int 391; int 392; int 0; "\012\030" ];
+        cat [ int chars; "\017"; int select; "\012\037" ];
+        cat [ int fonts; "\012\036" ];
+      ]
+  in
+  let head top = cat [ cff_index [ "T" ]; cff_index [ top ] ]
+  and rest = cat [ cff_index [ "A"; "I" ]; cff_index [] ] in
+  let private_dict = cat [ String.make pad '\011'; int (pad + 6); "\019" ] in
+  let parts =
+    [
+      cff_index [ "\014" ];
+      "\000\000";
+      private_dict;
+      cat [ be16 subrs; "\001"; String.make (subrs + 1) '\001' ];
+    ]
+  in
+  let start = 4 + String.length (head (top 0 0 0)) + String.length rest in
+  match block start (parts @ [ "" ]) with
+  | [ chars; select; priv; _; fonts ], body ->
+      let dict = cat [ int (String.length private_dict); int priv; "\018" ] in
+      cff_file ~glyphs:1
+        (cat
+           [
+             "\001\000\004\004";
+             head (top chars select fonts);
+             rest;
+             body;
+             cff_index (List.init dicts (fun _ -> dict));
+           ])
+  | _ -> assert false
+
+let pairs m = List.init m (fun i -> (i + 1, [ 1 ]))
+let repeat n s = cat (List.init n (fun _ -> s))
+
+let kerning_gpos lookups =
+  tiny_file
+    ~tables:[ ("GPOS", gpos_table [ ("kern", [ 0 ]) ] lookups) ]
+    [ ""; "" ]
+
+(* [n] subtables of a kern table that are all one, of [m] pairs. *)
+let shared_kern n m =
+  let t = kern_table [ (1, List.init m (fun i -> (i / 256, i mod 256, 1))) ] in
+  tiny_file ~tables:[ ("kern", set_u16 (set_u16 t 2 n) 6 0) ] [ ""; "" ]
+
+(* [n] subtables of a GPOS lookup that are all one, of [m] pairs. *)
+let shared_gpos n m =
+  let offsets = repeat n (be16 (6 + (2 * n))) in
+  let subtable = pairs_1 ~format:0x4 [ (1, pairs m) ] in
+  kerning_gpos [ cat [ be16 2; be16 0; be16 n; offsets; subtable ] ]
+
+(* Tables that refer many times to one part, [n] times to a part of [m]
+   entries. *)
+let shared_parts =
+  [
+    ("kern subtables of length 0", shared_kern);
+    ("subtables of a lookup", shared_gpos);
+    ( "pair sets of a subtable",
+      fun n m ->
+        let coverage = 10 + (2 * n) in
+        let subtable =
+          cat
+            [
+              cat (List.map be16 [ 1; coverage; 0x4; 0; n ]);
+              repeat n (be16 (coverage + 6));
+              coverage_1 [ 1 ];
+              be16 m;
+              cat (List.map (fun (g, _) -> be16 g ^ be16 1) (pairs m));
+            ]
+        in
+        kerning_gpos [ lookup 2 [ subtable ] ] );
+    ( "font DICTs of one Private DICT",
+      fun dicts pad -> cid_cff ~dicts ~pad ~subrs:0 );
+  ]
+
+(* The fonts take under 100 kB, and 30 million entries are past the 16,777,216 +
+   64 n steps of a load. *)
+let shared_work part =
+  let over = part 3_000 10_000 in
+  less int ~than:100_000 (String.length over);
+  is_error `Unsupported ~sub:"expand to more than" (Font.of_string over);
+  is_ok ~pp:Font.pp_error (Font.of_string (part 300 1_000))
+
+(* A kerning query walks every subtable, those without pairs too, so that a
+   small file cannot hold many. *)
+let many_subtables shared =
+  let many = shared 30_000 0 in
+  less int ~than:70_000 (String.length many);
+  is_error `Unsupported ~sub:"expand to more than" (Font.of_string many);
+  is_ok ~pp:Font.pp_error (Font.of_string (shared 1_000 0))
+
+(* Each of 1000 font DICTs names the same 60,000 subroutines. *)
+let shared_subroutines () =
+  let data = cid_cff ~dicts:1_000 ~pad:0 ~subrs:60_000 in
+  let before = Gc.allocated_bytes () in
+  is_ok ~pp:Font.pp_error (Font.of_string data);
+  less float_exact ~than:20e6 (Gc.allocated_bytes () -. before)
+
 (* Robustness: [of_string] checks all it reads, so a font it returns answers
    every query. The laws run over fonts with bytes overwritten, from the regular
    face and from two small fonts in which every byte is structure: a GPOS table
@@ -703,6 +808,13 @@ let of_string =
       test "nested composites count every component they expand to"
         nested_components;
       test "a load's work is bounded by the file's size" composite_work;
+      cases "a load's work is bounded, whatever its file shares among" ~id:fst
+        shared_parts (fun (_, part) -> shared_work part);
+      cases "a load bounds the subtables a kerning query walks, in" ~id:fst
+        [ ("kern", shared_kern); ("GPOS", shared_gpos) ]
+        (fun (_, shared) -> many_subtables shared);
+      test "a load's memory does not grow with what font DICTs share"
+        shared_subroutines;
       cases "returns a font that answers every query, for" ~id:fst seeds
         (fun (at, data) -> answers ~at (decoded data));
       test "rejects or answers every query, one byte away from a small font"

@@ -19,6 +19,7 @@ type t = {
   range : range;  (** What the bytes hold, for messages. *)
   off : int;
   len : int;
+  steps : int ref;  (** Those left to the file ({!spend}). *)
 }
 
 exception Malformed of string
@@ -38,6 +39,9 @@ val fault : t -> ('a, unit, string, 'b) format4 -> 'a
 
 (** {1:reading Reading} *)
 
+val file : string -> t
+(** [file s] is the whole file [s]. Its ranges share its steps. *)
+
 val check : t -> int -> int -> unit
 (** [check t pos n] raises unless [t] holds [n] bytes at [pos]. *)
 
@@ -50,3 +54,17 @@ val i32 : t -> int -> int
 val u32 : t -> int -> int
 (** [u32 t pos] is the unsigned big-endian integer of 32 bits at [pos] in [t].
     The other readers are named alike, [i] standing for signed. *)
+
+(** {1:work Bounding work}
+
+    A file can refer many times to one part, such as a component of glyphs, a
+    subroutine or a list of kerning pairs, so that walking each reference takes
+    far more steps than the file has bytes. Decoding a file of [n] bytes takes
+    at most [16_777_216 + 64 n] steps, a bound of hugin's own, which OpenType
+    does not set. *)
+
+val spend : t -> int -> unit
+(** [spend t n] takes [n] steps from those left to the file of [t], before a
+    walk of [n] steps over a part that others may refer to. It raises
+    {!Unsupported} if fewer are left. Only decoding a file spends its steps:
+    queries of the font, which domains share, must not. *)

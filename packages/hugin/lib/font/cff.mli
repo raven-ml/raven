@@ -49,9 +49,10 @@ val charstring : t -> int -> string
 
     Raises {!Table.Unsupported} if it would take more than 65535 bytes. *)
 
-val check : t -> int -> sink -> int
+val check : t -> int -> sink -> unit
 (** [check c g sink] is [run c g sink], then raises as {!charstring} would. It
-    is the bytes of charstrings and subroutines the glyph ran. *)
+    spends ({!Table.spend}) the bytes of charstrings and subroutines the glyph
+    ran, which decoding a font does once for each glyph. *)
 
 val table : name:string -> upem:int -> string array -> string
 (** [table ~name ~upem charstrings] is a CID-keyed ['CFF '] table of one font
