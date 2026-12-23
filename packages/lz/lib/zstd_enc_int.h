@@ -79,8 +79,8 @@ struct ze_match {
 struct ze_huf {
   uint16_t code[256];
   uint8_t bits[256];
-  int max_sym;
-  int log;
+  unsigned max_sym;
+  unsigned log;
   bool repeat;
 };
 

@@ -412,12 +412,11 @@ LZ_INLINE size_t dfast(struct ze_match *ms, struct ze_seqs *ss,
         x = p;
         m = base + js;
         len = 4 + count(p + 4, m + 4, end);
-        uint32_t jq = jlq;
-        if (jq > floor && lz_load_le64(base + jq) == lz_load_le64(q)) {
-          size_t lq = 8 + count(q + 8, base + jq + 8, end);
+        if (jlq > floor && lz_load_le64(base + jlq) == lz_load_le64(q)) {
+          size_t lq = 8 + count(q + 8, base + jlq + 8, end);
           if (lq > len) {
             x = q;
-            m = base + jq;
+            m = base + jlq;
             len = lq;
           }
         }
@@ -814,21 +813,6 @@ LZ_INLINE size_t lazy(struct ze_match *ms, struct ze_seqs *ss,
   return (size_t)(end - anchor);
 }
 
-static size_t greedy_b(struct ze_match *ms, struct ze_seqs *ss,
-                       uint32_t rep[2], const uint8_t *src, size_t n) {
-  return lazy(ms, ss, rep, src, n, 0);
-}
-
-static size_t lazy_b(struct ze_match *ms, struct ze_seqs *ss,
-                     uint32_t rep[2], const uint8_t *src, size_t n) {
-  return lazy(ms, ss, rep, src, n, 1);
-}
-
-static size_t lazy2_b(struct ze_match *ms, struct ze_seqs *ss,
-                      uint32_t rep[2], const uint8_t *src, size_t n) {
-  return lazy(ms, ss, rep, src, n, 2);
-}
-
 /* Entry points */
 
 size_t ze_match_bytes(const struct ze_params *p) {
@@ -889,10 +873,10 @@ size_t ze_match_block(struct ze_match *ms, struct ze_seqs *ss,
   case ZE_DFAST:
     return (p->mls > 4 ? dfast_5 : dfast_4)(ms, ss, rep, src, n);
   case ZE_GREEDY:
-    return greedy_b(ms, ss, rep, src, n);
+    return lazy(ms, ss, rep, src, n, 0);
   case ZE_LAZY:
-    return lazy_b(ms, ss, rep, src, n);
+    return lazy(ms, ss, rep, src, n, 1);
   default:
-    return lazy2_b(ms, ss, rep, src, n);
+    return lazy(ms, ss, rep, src, n, 2);
   }
 }

@@ -434,13 +434,13 @@ static unsigned huf_lengths(uint8_t bits[256], const unsigned count[256],
 static void huf_codes(struct ze_huf *h) {
   unsigned per_len[HUF_LOG + 1] = {0};
   uint16_t next[HUF_LOG + 1];
-  for (int s = 0; s <= h->max_sym; s++) per_len[h->bits[s]]++;
+  for (unsigned s = 0; s <= h->max_sym; s++) per_len[h->bits[s]]++;
   unsigned v = 0;
-  for (int d = h->log; d > 0; d--) {
+  for (unsigned d = h->log; d > 0; d--) {
     next[d] = (uint16_t)v;
     v = (v + per_len[d]) >> 1;
   }
-  for (int s = 0; s <= h->max_sym; s++)
+  for (unsigned s = 0; s <= h->max_sym; s++)
     h->code[s] = h->bits[s] ? next[h->bits[s]]++ : 0;
 }
 
@@ -448,7 +448,7 @@ static void huf_codes(struct ze_huf *h) {
    in, or INF if it lacks one of them. */
 static size_t huf_cost(const struct ze_huf *h, const unsigned *count,
                        unsigned max_sym) {
-  if ((int)max_sym > h->max_sym) return INF;
+  if (max_sym > h->max_sym) return INF;
   size_t bits = 0;
   for (unsigned s = 0; s <= max_sym; s++) {
     if (count[s] && !h->bits[s]) return INF;
@@ -498,7 +498,7 @@ static size_t huf_weights(uint8_t *dst, size_t cap, const uint8_t *w,
    bits each. Its length, or 0 if neither fits. The last symbol's weight
    is implied, so symbols 0 to [max_sym - 1] are listed. */
 static size_t huf_describe(uint8_t *dst, size_t cap, const struct ze_huf *h) {
-  unsigned m = (unsigned)h->max_sym;
+  unsigned m = h->max_sym;
   uint8_t w[256];
   unsigned count[16] = {0}, top = 0;
   for (unsigned s = 0; s < m; s++) {
@@ -595,7 +595,7 @@ LZ_TARGET_BMI2 static size_t huf_bmi2(uint8_t *dst, size_t cap,
 static size_t huf_code(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
                        const struct ze_huf *h, bool four) {
   uint32_t tab[256];
-  for (int v = 0; v <= h->max_sym; v++)
+  for (unsigned v = 0; v <= h->max_sym; v++)
     tab[v] = ((uint32_t)h->code[v] << 8) | h->bits[v];
 #if LZ_BMI2
   if (lz_cpu_has(LZ_CPU_BMI2)) return huf_bmi2(dst, cap, s, n, tab, four);
@@ -703,7 +703,7 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
   bool four = n >= HUF_FOUR;
   /* The header, and with four streams the jump table; each stream's last
      byte. */
-  size_t extra = hs + (four ? 6 + 4 : 1);
+  size_t extra = hs + (four ? JUMP_TABLE + 4 : 1);
   if (cap <= hs) return 0;
 
   size_t reuse = INF;
@@ -713,8 +713,8 @@ static size_t lits_huf(uint8_t *dst, size_t cap, const uint8_t *s, size_t n,
   }
 
   struct ze_huf *h = &next->huf;
-  h->max_sym = (int)max;
-  h->log = (int)huf_lengths(h->bits, count, max);
+  h->max_sym = max;
+  h->log = huf_lengths(h->bits, count, max);
   size_t d = huf_describe(dst + hs, cap - hs, h);
   size_t fresh = d ? d + huf_cost(h, count, max) + extra : INF;
 

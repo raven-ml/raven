@@ -570,10 +570,11 @@ static enum lz_status step(struct lz_zstd_enc *st, struct ze_work *w,
       break;
     }
     const uint8_t *src = w->buf + w->next;
-    size_t b = cut(w, src, fin ? left : LZ_ZSTD_BLOCK_MAX);
-    block(w, src, b, fin && b == left, &o);
+    /* Only under [fin] can a block take all of it. */
+    size_t b = cut(w, src, left);
+    block(w, src, b, b == left, &o);
     w->next += b;
-    if (fin && b == left) break;
+    if (b == left) break;
   }
   if (fin) {
     put_checksum(&o, w);
@@ -611,4 +612,4 @@ enum lz_status lz_zstd_encode(struct lz_zstd_enc *st, struct lz_io *io,
 /* Each block costs at most 3 bytes over its input, and blocks are cut at
    8 KiB or more but for the last; the header takes at most 14 bytes and
    the checksum 4. */
-size_t lz_zstd_bound(size_t n) { return n + 3 * (n / 8192 + 1) + 14 + 4; }
+size_t lz_zstd_bound(size_t n) { return n + 3 * (n / CUT_SPAN + 1) + 14 + 4; }
