@@ -137,6 +137,32 @@ let inverted u =
       Some x
   | _ -> None
 
+let less = 1
+let equal = 2
+let greater = 4
+let unordered = 8
+
+type comparison = { dt : Dtype.t; a : Ops.t; b : Ops.t; holds : int }
+
+let complement c =
+  let ordered = less + equal + greater in
+  let any = if Dtype.is_float c.dt then ordered + unordered else ordered in
+  { c with holds = any - c.holds }
+
+let rec comparison u =
+  match (at_most u, inverted u) with
+  | Some (a, b), _ -> { dt = compared (nth u 0); a; b; holds = less + equal }
+  | None, Some x -> complement (comparison x)
+  | None, None when compares u -> (
+      let c = { dt = compared u; a = nth u 0; b = nth u 1; holds = equal } in
+      match op u with
+      | Op.Cmplt -> { c with holds = less }
+      | Op.Cmpeq -> c
+      | _ -> complement c)
+  | None, None ->
+      let b = cconst Dtype.Bool (`Bool false) in
+      complement { dt = Bool; a = u; b; holds = equal }
+
 let in_turn ~by_flags sink =
   (* How many nodes read each boolean joined of others. *)
   let readers =

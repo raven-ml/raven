@@ -112,6 +112,39 @@ val inverted : Ops.t -> Ops.t option
 (** [inverted u] is [Some x] if [u] is the opposite of the booleans [x], being
     equal to [false] or unlike [true], and [None] otherwise. *)
 
+type comparison = {
+  dt : Dtype.t;  (** The type of the values it compares. *)
+  a : Ops.t;
+  b : Ops.t;
+  holds : int;
+      (** The outcomes, of [a] beside [b], for which it holds: a sum of {!less},
+          {!equal}, {!greater} and {!unordered}, which are the numbers that
+          NVIDIA and AMD give them. *)
+}
+(** The type for comparisons of two values. *)
+
+val less : int
+(** [less] is the outcome where the first value is less than the second. *)
+
+val equal : int
+(** [equal] is the outcome where they are equal, as [-0.] and [0.] are. *)
+
+val greater : int
+(** [greater] is the outcome where the first value is greater. *)
+
+val unordered : int
+(** [unordered] is the outcome where either float is a NaN. *)
+
+val comparison : Ops.t -> comparison
+(** [comparison u] is the one comparison that the boolean [u] is, be it
+    {!at_most}, or the {!complement} of that of the boolean it {!inverted}. A
+    boolean that compares nothing is compared with [false]. So [dt] may be
+    {!Dtype.Bool}, which a set whose compares take only numbers handles itself.
+*)
+
+val complement : comparison -> comparison
+(** [complement c] holds where [c] does not. *)
+
 val in_turn :
   by_flags:(Ops.t -> Ops.t -> bool) -> Ops.t -> Ops.t -> Ops.t option
 (** [in_turn ~by_flags sink u] is the selection [u] of the kernel [sink] by

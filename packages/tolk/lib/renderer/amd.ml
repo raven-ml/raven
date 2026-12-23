@@ -660,8 +660,9 @@ module Make () : S = struct
   let fused_f64 = List.assoc (false, false) v_fma_f64
 
   (* [m, a, b]: [m] is the mask of the threads where it holds, with zeros for
-     those that do not run, by the outcomes it holds for ({!Gpu.comparison}): a
-     comparison that a kernel writes, or its opposite. *)
+     those that do not run, by the outcomes it holds for
+     ({!Selection.comparison}): a comparison that a kernel writes, or its
+     opposite. *)
   let compares name opcode comparisons row =
     family (List.map fst comparisons) (fun holds ->
         let how = List.assoc holds comparisons in
@@ -670,7 +671,7 @@ module Make () : S = struct
 
   let float_compares ~literal count name opcode =
     compares name opcode
-      Gpu.
+      Selection.
         [
           (less, "lt");
           (equal, "eq");
@@ -682,9 +683,11 @@ module Make () : S = struct
       (or_literal ~literal [ 1 ] [ Src count; Src count ])
 
   let int_compares name opcode row =
-    let differ = Gpu.(less + greater) and at_least = Gpu.(equal + greater) in
+    let differ = Selection.(less + greater)
+    and at_least = Selection.(equal + greater) in
     compares name opcode
-      [ (Gpu.less, "lt"); (Gpu.equal, "eq"); (differ, "ne"); (at_least, "ge") ]
+      Selection.
+        [ (less, "lt"); (equal, "eq"); (differ, "ne"); (at_least, "ge") ]
       row
 
   let v_cmp_f16 = float_compares ~literal:(Literal 16) 1 "f16" 0x00
@@ -1555,12 +1558,12 @@ module Make () : S = struct
     if scalar then
       chosen_by in_scalar (on in_scalar Dtype.Void s_cmp_lg_u32 [ x; word 0L ])
     else
-      let differ = List.assoc Gpu.(less + greater) v_cmp_u32 in
+      let differ = List.assoc (less + greater) v_cmp_u32 in
       on in_scalar Dtype.Bool differ [ word 0L; x ]
 
   (* The mask of a comparison of which one side is in vectors, or whose type
      scalars do not compare. *)
-  let compared in_scalar { Gpu.dt; a; b; holds } =
+  let compared in_scalar { dt; a; b; holds } =
     let by rows a b =
       Some (on in_scalar Dtype.Bool (List.assoc holds rows) [ a; b ])
     in
@@ -1574,9 +1577,9 @@ module Make () : S = struct
     | _ -> by (if signed dt then v_cmp_i32 else v_cmp_u32) (whole a) (whole b)
 
   let boolean in_scalar u =
-    match Gpu.comparison u with
-    | Some c when not (in_scalar u) -> compared in_scalar c
-    | Some _ when compares_numbers u ->
+    match comparison u with
+    | c when not (in_scalar u || Dtype.is_bool c.dt) -> compared in_scalar c
+    | _ when compares_numbers u ->
         Some (chosen_by in_scalar (scalar_test in_scalar u))
     | _ -> on_booleans in_scalar u
 

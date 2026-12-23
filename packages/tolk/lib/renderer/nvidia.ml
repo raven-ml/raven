@@ -1487,7 +1487,7 @@ module Make () : S = struct
   let not_first = 0x0f
   let chosen = 0xca
   let logic dt table a (s, b) = ins dt (of_width s lop3) [ a; b; rz; imm table ]
-  let from_zero = [ none; imm Gpu.(less + greater) ]
+  let from_zero = [ none; imm (less + greater) ]
   let not_zero x = ins Dtype.Bool (of_width (false, Imm) isetp) (x :: from_zero)
 
   let of_bool p =
@@ -2085,8 +2085,8 @@ module Make () : S = struct
 
   (* What compares in 32 bits: its row alone, its row joined to a boolean, and
      the sides. *)
-  let rec in_32_bits (c : Gpu.comparison) =
-    let { Gpu.dt; a; b; _ } = c in
+  let rec in_32_bits (c : comparison) =
+    let { dt; a; b; _ } = c in
     match dt with
     | Dtype.Bfloat16 ->
         let wide x = Ops.cast x Dtype.Float32 in
@@ -2106,34 +2106,30 @@ module Make () : S = struct
     | _ -> None
 
   let compared u =
-    let by ({ Gpu.dt; a; b; holds } as c) =
-      let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ imm holds ])) in
-      match dt with
-      | Dtype.Float64 ->
-          let s, b = source64 b in
-          of_ (of_width s dsetp) [ general a; b ]
-      | Float16 -> of_ hsetp2 [ general a; general b ]
-      | _ when bits dt = 64 ->
-          let al, ah = halves a and (sl, bl), (sh, bh) = half_sources b in
-          let low = of_width (false, sl) isetp in
-          let low = ins Dtype.Bool low [ al; bl; imm holds ] in
-          of_ (of_width (signed dt, sh) isetp_ex) [ ah; bh; low ]
-      | _ -> Option.bind (in_32_bits c) (fun (row, _, sides) -> of_ row sides)
-    in
-    Option.bind (Gpu.comparison u) by
+    let ({ dt; a; b; holds } as c) = comparison u in
+    let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ imm holds ])) in
+    match dt with
+    | Dtype.Float64 ->
+        let s, b = source64 b in
+        of_ (of_width s dsetp) [ general a; b ]
+    | Float16 -> of_ hsetp2 [ general a; general b ]
+    | _ when bits dt = 64 ->
+        let al, ah = halves a and (sl, bl), (sh, bh) = half_sources b in
+        let low = of_width (false, sl) isetp in
+        let low = ins Dtype.Bool low [ al; bl; imm holds ] in
+        of_ (of_width (signed dt, sh) isetp_ex) [ ah; bh; low ]
+    | _ -> Option.bind (in_32_bits c) (fun (row, _, sides) -> of_ row sides)
 
   (* Both or either of two booleans, by the compare that computes one of them
      where there is one. *)
   let joined u =
     let onto join other c =
-      let by (c : Gpu.comparison) =
-        let of_ (_, joined, sides) =
-          let srcs = sides @ [ general other; imm c.holds ] in
-          ins Dtype.Bool (joined join) srcs
-        in
-        Option.map of_ (in_32_bits c)
+      let c = comparison c in
+      let of_ (_, joined, sides) =
+        let srcs = sides @ [ general other; imm c.holds ] in
+        ins Dtype.Bool (joined join) srcs
       in
-      Option.bind (Gpu.comparison c) by
+      Option.map of_ (in_32_bits c)
     in
     let by join =
       match onto join (nth u 0) (nth u 1) with

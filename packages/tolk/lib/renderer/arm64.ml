@@ -1282,35 +1282,25 @@ module Make () : S = struct
 
   (* The compare whose flags say whether the boolean [c] holds, and their
      condition. *)
-  let rec flags c =
-    let compare a b =
-      let dt = dtype a in
-      let row, operands =
-        match literal b with
-        | _ when Dtype.is_float dt ->
-            (of_width (bits dt) fcmp, [ vector 1 a; vector 1 b ])
-        | Some v when holds Arith v ->
-            (of_width (word dt) cmp_imm, [ general a; imm64 v ])
-        | _ -> (of_width (word dt) cmp, [ general a; general b ])
-      in
-      ins Dtype.Void row operands
+  let flags c =
+    let c = comparison c in
+    let a = wide c.a and b = wide c.b and is_float = Dtype.is_float c.dt in
+    let row, operands =
+      match literal b with
+      | _ when is_float ->
+          (of_width (bits c.dt) fcmp, [ vector 1 a; vector 1 b ])
+      | Some v when holds Arith v ->
+          (of_width (word c.dt) cmp_imm, [ general a; imm64 v ])
+      | _ -> (of_width (word c.dt) cmp, [ general a; general b ])
     in
-    match (at_most c, inverted c) with
-    | Some (a, b), _ -> (compare (wide a) (wide b), ls)
-    | None, Some c ->
-        let compare, condition = flags c in
-        (compare, inverse condition)
-    | None, None when compares c ->
-        let dt = compared c in
-        let condition =
-          match Ops.op c with
-          | Op.Cmplt ->
-              if Dtype.is_float dt then mi else if signed dt then lt else lo
-          | Op.Cmpeq -> eq
-          | _ -> ne
-        in
-        (compare (wide (nth c 0)) (wide (nth c 1)), condition)
-    | None, None -> (compare c (imm 0), ne)
+    let below = if is_float then mi else if signed c.dt then lt else lo in
+    let conditions = [ (less, below); (less + equal, ls); (equal, eq) ] in
+    let condition =
+      match List.assoc_opt c.holds conditions with
+      | Some condition -> condition
+      | None -> inverse (List.assoc (complement c).holds conditions)
+    in
+    (ins Dtype.Void row operands, condition)
 
   let by_flags u c =
     (not (in_vector u))
