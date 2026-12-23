@@ -215,7 +215,8 @@ val to_program :
     its frame entered and left ({!Isa.t.insert_linearized}), and finished by
     {!Isa.after_allocation}. It holds {{!Isa.is_line}lines} alone, and every
     register that an instruction it reaches defines is physical: the list keeps
-    no instruction as it was before allocation. The binary is the machine code
+    no instruction as it was before allocation. The program's sink keeps its
+    kernel information and has no sources. The binary is the machine code
     {!Isa.t.asm} gives.
 
     {b Warning.} An argument the program writes must not overlap another in

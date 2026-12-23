@@ -1030,6 +1030,8 @@ let checked ?together ~sets_flags (isa : Isa.t) =
     asm =
       (fun prg lin ->
         check_finished lin;
+        if Ops.src (Ops.nth prg 0) <> [] then
+          broken "a finished program's sink has sources";
         isa.asm prg lin);
   }
 

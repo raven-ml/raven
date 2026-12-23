@@ -268,10 +268,9 @@ covers files.
   Apple2 and Apple3 GPUs, where it took 1024 for all. `Search.beam_search`
   takes `~max_uops`.
 - A program whose instructions `tolk` writes itself holds and stores less:
-  `Nx.betainc` in `float64` with `GPU_RENDERERS=NVIDIA` keeps 9 MB of
-  instructions in memory where it kept 141, and 18.1 MB on disk where it took
-  52.9. A beam search counts fewer instructions, so it may choose another
-  kernel.
+  `Nx.betainc` in `float64` with `GPU_RENDERERS=NVIDIA` keeps 16 MB in memory
+  where it kept 190, and 10.9 MB on disk where it took 52.9. A beam search
+  counts fewer instructions, so it may choose another kernel.
 - `tolk` compiles a large kernel that stores the results of many divisions under
   a gate in far less time and memory: with `GPU_RENDERERS=AMD`, one of 1,344
   `float32` divisions takes 13 s and 0.8 GB where it took 88 s and 8.5 GB.

@@ -1344,11 +1344,18 @@ let do_linearize (ren : Renderer.t) info sink =
     if Renderer.selects ren then Linearizer.by_need ~registers lines else lines
   in
   let sink = last lines in
-  let allocate isa =
-    Linearizer.by_wait isa lines
-    |> allocate_registers ~threads:(threads info) isa
+  let sink, lines =
+    match ren.isa with
+    | None -> (sink, lines)
+    | Some isa ->
+        let lines =
+          Linearizer.by_wait isa lines
+          |> allocate_registers ~threads:(threads info) isa
+        in
+        (* Allocated lines reach nothing of the kernel as it was selected, which
+           the sink alone would keep with the program. *)
+        (replace sink ~src:[], lines)
   in
-  let lines = Option.fold ren.isa ~none:lines ~some:allocate in
   v Op.Program ~src:[ sink; v Op.Linear ~src:lines ] ~arg:(Program info)
 
 let with_stage prg stage = replace prg ~src:(src prg @ [ stage ])

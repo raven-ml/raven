@@ -51,7 +51,9 @@ type t =
           arguments. *)
   | Program
       (** A program in compilation. Its sources accumulate, in order: the
-          kernel, its {!Linear} order, its {!Source} and its {!Binary}. *)
+          kernel's {!Sink}, its {!Linear} order, its {!Source} and its
+          {!Binary}. Where tolk writes the instructions, the sink has no
+          sources. *)
   | Linear  (** Operations in execution order. *)
   | Source  (** The rendered source text of a program. *)
   | Binary

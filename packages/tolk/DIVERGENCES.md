@@ -12125,15 +12125,15 @@ folded to another value.
   suite; `linearizer_fail_1_metal.tolk`; `masked_select_lowered.tolk` and
   `nonzero_lowered.tolk` of the Jit suite.
 
-## D729. A machine's list keeps its lines alone
+## D729. A machine's program keeps its lines alone
 
 - **tinygrad:** `codegen/__init__.py` `do_linearize`, whose list keeps every node
   of the linearized graph through allocation.
-- **tolk:** `Codegen.allocate_registers`, `Isa.is_line`.
+- **tolk:** `Codegen.allocate_registers`, `Codegen.do_linearize`, `Isa.is_line`.
 - **Differs:** where a renderer has instructions, the orders, constants, casts
   and parts of registers leave the list before allocation, and the `Noop` of each
   copy or constant that allocation takes out leaves it after. The program's sink
-  stays as it was selected, as tinygrad's does.
+  then has no sources, where tinygrad's holds the kernel as it was selected.
 - **Reason:** (d): such a line reaches the instructions as they were before
   allocation, so a program held both. Lowering, assembling and writing 25
   float64 divisions for NVIDIA GPUs (`chains/compile-divisions-float64-fresh`)
