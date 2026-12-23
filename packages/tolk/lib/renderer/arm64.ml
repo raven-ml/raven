@@ -863,7 +863,8 @@ module Make () : S = struct
 
   let number r = (Ops.param_arg_of r).slot
   let stack_pointer = Isa.reg sp
-  let vector_bits = 128
+  let vector_bits =
+    8 * (Option.get Cpu_arch.(registers (of_string "arm64,generic"))).bytes
 
   (* Whether [u] is computed in a vector register. *)
   let in_vector u = lanes u > 1 || Dtype.is_float (dtype u)
@@ -1735,7 +1736,7 @@ module Make () : S = struct
     in
     ins ~regs:[ r ] (dtype x) row srcs
 
-  let unit_bytes r = if is_vector r then 16 else 8
+  let unit_bytes r = if is_vector r then vector_bits / 8 else 8
 
   let set : _ Lines.set =
     {

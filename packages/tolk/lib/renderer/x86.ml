@@ -997,7 +997,8 @@ module Make () : S = struct
   let vector_file = List.init file (fun n -> Isa.reg (file + n))
   let number r = (Ops.param_arg_of r).slot
   let stack_pointer = Isa.reg rsp
-  let vector_bytes = 32
+  let vector_bytes =
+    (Option.get Cpu_arch.(registers (of_string "x86_64,x86-64-v3"))).bytes
 
   open Selection
 
