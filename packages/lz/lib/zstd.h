@@ -39,11 +39,11 @@ struct lz_zstd_dec {
   uint64_t window_max;
   bool stream;
 
-  /* Where the decoder is in the stream, in input bytes since the last
-     reset, and the bytes of the current header gathered in [unit]. */
+  /* Where the decoder is: its stage, the input bytes earlier calls took
+     since the last reset, and the [have] bytes gathered of the current
+     unit, a header's in [unit]. */
   int stage;
   uint64_t total;
-  uint64_t call;
   size_t have;
   uint8_t unit[24];
 
@@ -60,12 +60,10 @@ struct lz_zstd_dec {
   uint64_t produced;
   struct lz_xxh64 hash;
 
-  /* The block being read, or the skippable frame's bytes left, and
-     whether the block has its place in the output. */
+  /* The block being read, or the skippable frame's bytes left. */
   uint64_t block_at;
   uint32_t block_size;
   uint8_t block_type;
-  bool placed;
   bool last;
   uint64_t skip;
 
@@ -78,11 +76,10 @@ struct lz_zstd_dec {
   uint16_t huf1[2048];
   uint32_t huf2[2048];
 
-  /* Where the frame's output in this segment of the buffer begins, set
-     at its first block ([fresh] until then); the end of the window's
-     earlier segment and the frame's bytes before it; and, streaming only,
-     the gathered block and the literals, and the block size they hold. */
-  bool fresh;
+  /* Where the frame's output in this segment of the buffer begins; the
+     end of the window's earlier segment and the frame's bytes before it;
+     and, streaming only, the gathered block and the literals, and the block
+     size they hold. */
   size_t seg;
   size_t ext_end;
   size_t ext;

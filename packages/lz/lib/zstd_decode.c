@@ -29,13 +29,12 @@
    this many bytes. A block decodes whole, and a compressed block's output
    is known only once decoded, so a step places one only while the run
    has room for the largest. With room for two, a step ends only once its
-   run holds at least a block's maximum, however small its blocks. The
-   buffer holds the window, a run and twice the slack. */
+   run holds at least a block's maximum, however small its blocks. */
 #define LZ_ZSTD_RUN (256 * 1024)
 _Static_assert(LZ_ZSTD_RUN >= 2 * LZ_ZSTD_BLOCK_MAX, "a run holds two blocks");
 
-enum stage { MAGIC, DESCRIPTOR, HEADER, BLOCK_HEADER, BLOCK, CHECKSUM, END,
-             SKIP_SIZE, SKIP };
+enum stage { MAGIC, DESCRIPTOR, HEADER, START, BLOCK_HEADER, PLACE, BLOCK,
+             CHECKSUM, END, SKIP_SIZE, SKIP };
 
 static const char bad_magic[] = "Magic_Number of no frame";
 static const char reserved[] = "reserved Frame_Header_Descriptor bit";
@@ -47,18 +46,12 @@ static const char bad_size[] = "Frame_Content_Size not the frame's size";
 static const char bad_check[] = "Content_Checksum mismatch";
 
 /* Section 3.1.1 and 3.1.2: [0x28 0xB5 0x2F 0xFD] begins a frame,
-   [0x5? 0x2A 0x4D 0x18] a skippable frame. [prefix b n] is the index of
-   the first of the [n] bytes [b] that neither can begin with, or [n]. */
-static size_t prefix(const uint8_t *b, size_t n) {
-  uint32_t v = 0, mask = 0;
-  for (size_t i = 0; i < n; i++) {
-    v |= (uint32_t)b[i] << (8 * i);
-    mask |= (uint32_t)0xFF << (8 * i);
-    bool frame = ((v ^ FRAME_MAGIC) & mask) == 0;
-    bool skip = ((v ^ SKIP_MAGIC) & mask & ~0xFu) == 0;
-    if (!frame && !skip) return i;
-  }
-  return n;
+   [0x5? 0x2A 0x4D 0x18] a skippable frame. [begins v n] is whether one of
+   them begins with the [n] bytes [v], little-endian, at most 4. */
+static bool begins(uint64_t v, size_t n) {
+  uint64_t mask = (1ull << (8 * n)) - 1;
+  return ((v ^ FRAME_MAGIC) & mask) == 0 ||
+         ((v ^ SKIP_MAGIC) & mask & ~0xFull) == 0;
 }
 
 void lz_zstd_dec_init(struct lz_zstd_dec *st, uint64_t window_max,
@@ -76,10 +69,6 @@ void lz_zstd_dec_reset(struct lz_zstd_dec *st) {
   st->stage = MAGIC;
   st->total = 0;
   st->have = 0;
-  st->fresh = true;
-  st->seg = 0;
-  st->ext_end = 0;
-  st->ext = 0;
 }
 
 void lz_zstd_dec_free(struct lz_zstd_dec *st) {
@@ -98,14 +87,14 @@ size_t lz_zstd_dec_held(const struct lz_zstd_dec *st) {
 
 /* [here st io] is the stream offset of the next input byte. */
 static uint64_t here(const struct lz_zstd_dec *st, const struct lz_io *io) {
-  return st->call + io->consumed;
+  return st->total + io->consumed;
 }
 
 /* [fail st err kind pos msg] reports an error at the byte at stream
    offset [pos], relative to the call's input. */
 static enum lz_status fail(const struct lz_zstd_dec *st, struct lz_error *err,
                            int kind, uint64_t pos, const char *msg) {
-  return lz_fail(err, kind, (int64_t)(pos - st->call), msg);
+  return lz_fail(err, kind, (int64_t)(pos - st->total), msg);
 }
 
 /* [take st io n buf p] points [*p] at the next [n] bytes of the stream:
@@ -144,21 +133,23 @@ static enum lz_status starved(struct lz_io *io, bool final,
 /* Section 3.1.1.1.1: the sizes of the fields the descriptor announces. */
 static const uint8_t did_sizes[4] = {0, 1, 2, 4};
 
+static bool single(uint8_t d) { return (d >> 5) & 1; }
+
+static size_t fcs_size(uint8_t d) {
+  static const uint8_t sizes[4] = {0, 2, 4, 8};
+  return single(d) && d >> 6 == 0 ? 1 : sizes[d >> 6];
+}
+
 static size_t header_size(uint8_t d) {
-  static const uint8_t fcs[4] = {0, 2, 4, 8};
-  bool single = (d >> 5) & 1;
-  size_t fcs_size = fcs[d >> 6];
-  if (single && fcs_size == 0) fcs_size = 1;
-  return (single ? 0 : 1) + did_sizes[d & 3] + fcs_size;
+  return (single(d) ? 0 : 1) + did_sizes[d & 3] + fcs_size(d);
 }
 
 /* Section 3.1.1.1: the header after its descriptor [d], at [h]. */
 static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
                             const uint8_t *h, struct lz_error *err) {
   uint64_t at = st->frame_at + 5;
-  bool single = (d >> 5) & 1;
   uint64_t window = 0;
-  if (!single) {
+  if (!single(d)) {
     unsigned exponent = h[0] >> 3, mantissa = h[0] & 7;
     uint64_t base = 1ull << (10 + exponent);
     window = base + (base >> 3) * mantissa;
@@ -171,11 +162,11 @@ static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
   if (lz_le(h, did) != 0) return fail(st, err, LZ_UNSUPPORTED, at, dictionary);
   h += did;
   at += did;
-  size_t fcs = header_size(d) - (single ? 0 : 1) - did;
+  size_t fcs = fcs_size(d);
   st->sized = fcs > 0;
   st->fcs_at = at;
   st->content_size = lz_le(h, fcs) + (fcs == 2 ? 256 : 0);
-  if (single) {
+  if (single(d)) {
     window = st->content_size;
     if (window > st->window_max)
       return fail(st, err, LZ_UNSUPPORTED, at, too_wide);
@@ -191,7 +182,6 @@ static enum lz_status frame(struct lz_zstd_dec *st, uint8_t d,
   st->rep[2] = 8;
   st->huf = 0;
   for (int i = 0; i < 3; i++) st->tables[i].cells = NULL;
-  st->fresh = true;
   if (st->checked) lz_xxh64_init(&st->hash, 0);
   if (!st->stream) return LZ_DONE;
 
@@ -224,22 +214,13 @@ static size_t need(const struct lz_zstd_dec *st) {
   return (size_t)hist + LZ_ZSTD_RUN + 2 * LZ_ZSTD_SLACK;
 }
 
-/* [place st io] gives the block whose header was read its place: the
-   frame's first block sets where the frame's output begins. In a stream,
-   it is false when the block might pass the step's run, which then ends,
-   holding at least a block's maximum (zstd.h);
-   an empty run that leaves less than a run and the slack before the
-   buffer's end goes back to its start, and the bytes behind become the
-   window's earlier segment. A wrap leaves more than the window and the
-   slack behind, since the buffer holds the window, a run and twice the
-   slack. */
+/* [place st io] gives a stream's block, its header read, its place. It is
+   false when the block might pass the step's run, which then ends, holding
+   at least a block's maximum. An empty run that leaves less than a run and
+   the slack before the buffer's end goes back to its start, and the bytes
+   behind become the window's earlier segment: more than the window and the
+   slack, by the buffer's size ([need]). */
 static bool place(struct lz_zstd_dec *st, struct lz_io *io) {
-  if (st->fresh) {
-    st->seg = io->produced;
-    st->ext = 0;
-    st->fresh = false;
-  }
-  if (!st->stream) return true;
   size_t pos = io->produced;
   size_t size = st->block_type == BLOCK_COMPRESSED ? st->block_max
                                                    : st->block_size;
@@ -258,7 +239,7 @@ static bool place(struct lz_zstd_dec *st, struct lz_io *io) {
 
 /* Blocks */
 
-/* [block st io final out err] reads the block whose header was read and
+/* [block st io final out n err] reads the block whose header was read and
    writes it at [out->op]; [*n] is its output size. Output the block asks
    for and the destination lacks is Too_long at the block's header. */
 static enum lz_status block(struct lz_zstd_dec *st, struct lz_io *io,
@@ -266,23 +247,18 @@ static enum lz_status block(struct lz_zstd_dec *st, struct lz_io *io,
                             size_t *n, struct lz_error *err) {
   const uint8_t *p;
   size_t size = st->block_size;
-  size_t room = (size_t)(out->end - out->op);
 
-  if (st->block_type == BLOCK_RLE) {
-    if (!take(st, io, 1, st->unit, &p)) return starved(io, final, err);
-    if (size > room)
+  if (st->block_type != BLOCK_COMPRESSED) {
+    /* A stream gathers a raw block where it goes. */
+    bool rle = st->block_type == BLOCK_RLE;
+    if (!take(st, io, rle ? 1 : size, rle ? st->unit : out->op, &p))
+      return starved(io, final, err);
+    if (size > (size_t)(out->end - out->op))
       return fail(st, err, LZ_TOO_LONG, st->block_at, NULL);
-    memset(out->op, p[0], size);
-    *n = size;
-    return LZ_DONE;
-  }
-
-  if (st->block_type == BLOCK_RAW) {
-    uint8_t *buf = st->stream ? out->op : NULL;
-    if (!take(st, io, size, buf, &p)) return starved(io, final, err);
-    if (size > room)
-      return fail(st, err, LZ_TOO_LONG, st->block_at, NULL);
-    if (p != out->op) memcpy(out->op, p, size);
+    if (rle)
+      memset(out->op, p[0], size);
+    else if (p != out->op)
+      memcpy(out->op, p, size);
     *n = size;
     return LZ_DONE;
   }
@@ -327,17 +303,15 @@ static enum lz_status step(struct lz_zstd_dec *st, struct lz_io *io,
     case MAGIC: {
       /* Bytes no magic number begins with end the stream: no frame
          begins at the first of them. */
-      if (st->have == 0) st->frame_at = here(st, io);
-      uint8_t b[4];
       size_t avail = io->src_len - io->consumed;
-      size_t n = st->have;
-      memcpy(b, st->unit, n);
-      size_t k = 4 - n < avail ? 4 - n : avail;
-      memcpy(b + n, io->src + io->consumed, k);
-      if (prefix(b, n + k) < n + k)
+      size_t n = st->have, k = 4 - n < avail ? 4 - n : avail;
+      uint64_t v = lz_le(st->unit, n);
+      v |= lz_le(io->src + io->consumed, k) << (8 * n);
+      st->frame_at = here(st, io) - n;
+      if (!begins(v, n + k))
         return fail(st, err, LZ_MALFORMED, st->frame_at, bad_magic);
       if (!take(st, io, 4, st->unit, &p)) return starved(io, final, err);
-      st->stage = lz_load_le32(p) == FRAME_MAGIC ? DESCRIPTOR : SKIP_SIZE;
+      st->stage = v == FRAME_MAGIC ? DESCRIPTOR : SKIP_SIZE;
       break;
     }
 
@@ -355,18 +329,26 @@ static enum lz_status step(struct lz_zstd_dec *st, struct lz_io *io,
         return starved(io, final, err);
       enum lz_status s = frame(st, d, p, err);
       if (s == LZ_ERROR) return s;
-      st->stage = BLOCK_HEADER;
+      st->stage = START;
+      break;
+    }
+
+    case START:
       if (st->stream && io->dst_cap < need(st)) {
         io->need = need(st);
         return LZ_NEED_BUFFER;
       }
+      /* The frame's output goes on from the last one's. */
+      st->seg = io->produced;
+      st->ext = 0;
+      st->ext_end = 0;
+      st->stage = BLOCK_HEADER;
       break;
-    }
 
     case BLOCK_HEADER: {
-      if (st->have == 0) st->block_at = here(st, io);
+      st->block_at = here(st, io) - st->have;
       size_t work = io->consumed - told + wrote;
-      if (st->have == 0 && work >= TELL_MIN) {
+      if (work >= TELL_MIN) {
         lz_did(io->work, work);
         told = io->consumed;
         wrote = 0;
@@ -386,16 +368,16 @@ static enum lz_status step(struct lz_zstd_dec *st, struct lz_io *io,
       if (st->sized && st->block_type != BLOCK_COMPRESSED &&
           !fits(st, st->produced + st->block_size))
         return fail(st, err, LZ_MALFORMED, st->fcs_at, bad_size);
-      st->placed = false;
-      st->stage = BLOCK;
+      st->stage = PLACE;
       break;
     }
 
+    case PLACE:
+      if (st->stream && !place(st, io)) return LZ_NEED_OUTPUT;
+      st->stage = BLOCK;
+      break;
+
     case BLOCK: {
-      if (!st->placed) {
-        if (!place(st, io)) return LZ_NEED_OUTPUT;
-        st->placed = true;
-      }
       struct lz_zstd_out out = {
           .base = io->dst + st->seg,
           .op = io->dst + io->produced,
@@ -450,7 +432,6 @@ static enum lz_status step(struct lz_zstd_dec *st, struct lz_io *io,
 
 enum lz_status lz_zstd_decode(struct lz_zstd_dec *st, struct lz_io *io,
                               bool final, struct lz_error *err) {
-  st->call = st->total;
   enum lz_status s = step(st, io, final, err);
   st->total += io->consumed;
   return s;
