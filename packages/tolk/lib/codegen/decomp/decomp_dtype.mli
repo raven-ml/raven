@@ -30,8 +30,7 @@
     value past the greatest finite one converts as {!f2f} states.
 
     A type is emulated when the target does not support it
-    ({!Renderer.supported_dtypes}) or the setting {!Setting.emulated_dtypes}
-    names it. *)
+    ({!Renderer.supported_dtypes}). *)
 
 (** {1:floats Float conversion} *)
 
@@ -93,11 +92,8 @@ val computes : Renderer.t -> Dtype.t list
 val emulates : Renderer.t -> Dtype.t -> bool
 (** [emulates r dt] is [true] iff code generation for [r]'s target emulates
     [dt]: [dt] is a narrow float or a 64-bit integer, and [r] does not support
-    it ({!Renderer.supported_dtypes}) or the setting {!Setting.emulated_dtypes}
-    names it, an unsigned 64-bit integer as the signed one that emulates it. The
-    setting is read at [emulates r].
-
-    Raises [Invalid_argument] if the setting names no data type. *)
+    it ({!Renderer.supported_dtypes}), an unsigned 64-bit integer where it does
+    not support the signed one that emulates it. *)
 
 val pm_dtype_decomps : (Renderer.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_dtype_decomps] rewrites a kernel's {!Op.Sink}, given the target's
@@ -107,5 +103,4 @@ val pm_dtype_decomps : (Renderer.t, Ops.t) Ops.Pattern_matcher.t
     Where a float's cast to a 64-bit integer is defined, its emulation converts
     no float to an integer type that cannot hold it, which C leaves undefined.
 
-    Raises [Invalid_argument] if a 64-bit integer variable must be emulated, or
-    if {!Setting.emulated_dtypes} names no data type. *)
+    Raises [Invalid_argument] if a 64-bit integer variable must be emulated. *)

@@ -629,8 +629,8 @@ let runs_a_phased_input () =
     (Run.values Float32 dst)
 
 (* Scratch at [phase] that a copy writes and a kernel reads at that phase,
-   lowered with the planner or without it. *)
-let scratch_starts ~no_memory_planner () =
+   lowered. *)
+let scratch_starts () =
   let buf ?phase () = Ops.new_buffer ?phase "CPU" 4 Float32 in
   let out = buf () and src = buf () and scratch = buf ~phase:4 () in
   let linear =
@@ -642,12 +642,9 @@ let scratch_starts ~no_memory_planner () =
         ]
   in
   let lowered =
-    Setting.context
-      [ B (Setting.no_memory_planner, no_memory_planner) ]
-      (fun () ->
-        lowered
-          ~targets:(fun n -> Run.target (devices n))
-          ~held:[ out; src ] ~inputs:[] linear)
+    lowered
+      ~targets:(fun n -> Run.target (devices n))
+      ~held:[ out; src ] ~inputs:[] linear
   in
   equal
     (list (pair int int))
@@ -663,10 +660,7 @@ let scratch_starts ~no_memory_planner () =
 let phased =
   group "jit_lower › phase"
     [
-      test "scratch keeps its phase in an arena"
-        (scratch_starts ~no_memory_planner:false);
-      test "scratch keeps its phase without the planner"
-        (scratch_starts ~no_memory_planner:true);
+      test "scratch keeps its phase in an arena" scratch_starts;
       test "an input 4 bytes past 16 bytes runs as a parameter of its phase"
         runs_a_phased_input;
     ]

@@ -2481,7 +2481,7 @@ module Make () : S = struct
         target.arch;
     let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
     let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in
-    Cuda_plan.renderer ~name:"NVIDIA" ~async_copy:true ~launch_members:1 ~types
+    Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:1 ~types
       ~cores ~seeds:Gpu.seeds ~extra_matcher ~code_for_op:Gpu.code_for_op
       ~render:(fun lines -> print (settle (listing lines)))
       ~isa

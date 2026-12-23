@@ -36,11 +36,11 @@
       only when no tensor core applies: a core decodes each value once, as a
       stream of up to 16 rows does, and multiplies the rows in its instruction
       where the stream multiplies each on its lanes;
-    - a {{!section-cores}tensor core}, when the setting {!Setting.use_tc} is
-      positive, where the kernel has no contraction or its first reduce, which
-      {!Opt.Tc} takes, is the contraction. The core takes one of its reduce
-      axes, and the others stay loops around it, unless an unstaged core's
-      operand reads one inside the core's [K] ({{!section-cores}below});
+    - a {{!section-cores}tensor core}, where the kernel has no contraction or
+      its first reduce, which {!Opt.Tc} takes, is the contraction. The core
+      takes one of its reduce axes, and the others stay loops around it, unless
+      an unstaged core's operand reads one inside the core's [K]
+      ({{!section-cores}below});
     - streaming, when the reuse is at most 32 or the streamed operand is
       decoded, whatever its reuse;
     - the {{!section-general}general rules}, preceded on the host by the
@@ -73,22 +73,22 @@
 
     {1:streaming Streaming}
 
-    Streaming applies on a renderer with local indices and shared memory, when
-    {!Setting.mv} is on, to a kernel where no range's bound reads an axis and
-    that has no call, and no code in the target's language
-    ({!Postrange.Scheduler.opaque}). Of the kernel's reduces that sum a product
-    of two computations of accesses, neither reading a reduce that runs in a
-    range the sum closes, it takes the one whose operands read the most bytes of
-    their buffers, each once and at its largest size, the memory a stream
-    serves: a sum reading a buffer that is not a parameter first, and of equal
-    ones the first. A row's expert that a reduce over the experts finds runs in
-    the row alone, and is computed once for the row. An operand's reuse is the
-    product of the sizes of the global axes it does not read, times [d] for each
-    it reads only as its quotient by [d]. The operand of least reuse is
-    streamed, or of two of equal reuse the one laid out along a contracted axis.
-    Its main access is the one with an axis of unit stride, a term of its index,
-    whose terms of an axis the reduce contracts span the most bytes. No layout
-    applies, and the kernel falls to the next rule, when it has no such access.
+    Streaming applies on a renderer with local indices and shared memory to a
+    kernel where no range's bound reads an axis and that has no call, and no
+    code in the target's language ({!Postrange.Scheduler.opaque}). Of the
+    kernel's reduces that sum a product of two computations of accesses, neither
+    reading a reduce that runs in a range the sum closes, it takes the one whose
+    operands read the most bytes of their buffers, each once and at its largest
+    size, the memory a stream serves: a sum reading a buffer that is not a
+    parameter first, and of equal ones the first. A row's expert that a reduce
+    over the experts finds runs in the row alone, and is computed once for the
+    row. An operand's reuse is the product of the sizes of the global axes it
+    does not read, times [d] for each it reads only as its quotient by [d]. The
+    operand of least reuse is streamed, or of two of equal reuse the one laid
+    out along a contracted axis. Its main access is the one with an axis of unit
+    stride, a term of its index, whose terms of an axis the reduce contracts
+    span the most bytes. No layout applies, and the kernel falls to the next
+    rule, when it has no such access.
 
     When that axis [u] is contracted, the kernel takes the rows layout, when [u]
     splits into more than one thread and a global axis that the streamed operand
@@ -146,23 +146,21 @@
     {1:cores Tensor cores}
 
     A tensor core applies to the first of the three candidate axes on which
-    {!Opt.Tc} does at level [0] of {!Setting.tc_opt}, where its tile divides the
-    kernel's extents, else to the first on which it does at the setting's level:
-    at [2], the default, the core pads the extents its tile does not divide,
-    each padded step multiplying zeros, and is taken only while the extents
-    padded hold at most 6/5 of the work of the extents themselves; a staged
-    core's pad of N or M to its tile ({!Stage.tile}) comes beside that bound, as
-    does a pad of [N] or [M] past 16 that a decoded operand does not read: its
-    outputs share each value the operand decodes, and only a pad's own bound, at
-    most four times the axis ({!Postrange.Scheduler.apply_opt}), holds it. Its
-    [M] and [N] axes are upcast by the first of 5, 4, 3 and 2 that divides them,
-    and [N] splits locally by the largest of 4 and 2 that divides it and leaves
-    at least {!Renderer.t.local_workgroups} workgroups. Each upcast applies only
-    when it leaves at least [core_threads / t] workgroups
-    ({!Renderer.t.core_threads}), [t] the threads of the core, a workgroup's,
-    and each split when the count is not known. With {!Setting.tc_min_globals},
-    [M] is upcast and [N] split locally whatever the workgroups, and [N] upcast
-    only while that many workgroups remain.
+    {!Opt.Tc} does at level [0], where its tile divides the kernel's extents,
+    else to the first on which it does at level [2]: the core then pads the
+    extents its tile does not divide, each padded step multiplying zeros, and is
+    taken only while the extents padded hold at most 6/5 of the work of the
+    extents themselves; a staged core's pad of N or M to its tile
+    ({!Stage.tile}) comes beside that bound, as does a pad of [N] or [M] past 16
+    that a decoded operand does not read: its outputs share each value the
+    operand decodes, and only a pad's own bound, at most four times the axis
+    ({!Postrange.Scheduler.apply_opt}), holds it. Its [M] and [N] axes are
+    upcast by the first of 5, 4, 3 and 2 that divides them, and [N] splits
+    locally by the largest of 4 and 2 that divides it and leaves at least
+    {!Renderer.t.local_workgroups} workgroups. Each upcast applies only when it
+    leaves at least [core_threads / t] workgroups ({!Renderer.t.core_threads}),
+    [t] the threads of the core, a workgroup's, and each split when the count is
+    not known.
 
     After those splits, each other reduce axis of [n] values that an operand
     reads at unit stride, and the core's own [K] at stride [n], is unrolled
@@ -397,10 +395,7 @@ type cores = {
   tensor : Tc.t list;
       (** The tensor cores that {!Opt.Tc} takes for a contraction whose types
           they compute ({!Tc.takes}) and whose shape they fit
-          ({!core_fits_shape}), under the core settings: none unless
-          {!Setting.use_tc} is [1], the one {!Setting.tc_select} names if any
-          (none where the renderer lacks it), and of those the ones
-          {!Renderer.takes_core} takes. *)
+          ({!core_fits_shape}): those {!Renderer.takes_core} takes. *)
   at_once : bool;
       (** Whether the device runs a kernel's points at once, as workgroups of
           threads ({!Renderer.t}'s [has_local]), rather than in turn, as a
@@ -526,11 +521,10 @@ val core_fits_shape :
 
     [tc] takes [block] along its [K] and [rows] and [outputs] along its [M] and
     [N], in either role: padded to multiples of them within the bound on
-    padding's work that the heuristic's cores keep ({!Setting.tc_opt} [2]), or,
-    below that level, where they divide them. At level [2], an extent past 16
-    that no decoded factor reads, where one is, counts as padded to the tile, as
-    the heuristic's cores leave its pad out of the bound ({!section-cores}). Of
-    the three candidates the cores section names, a sum over two ranges puts the
+    padding's work that the heuristic's cores keep. An extent past 16 that no
+    decoded factor reads, where one is, counts as padded to the tile, as the
+    heuristic's cores leave its pad out of the bound ({!section-cores}). Of the
+    three candidates the cores section names, a sum over two ranges puts the
     first factor's rows on [N] only in the third, with its last reduce range
     along [K]: where [K] does not take that range, as the two halves of an MXFP4
     code byte, rows that only CUDA's [N] tile of 8 holds within the bound, 7 and

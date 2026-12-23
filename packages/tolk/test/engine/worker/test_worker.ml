@@ -471,19 +471,17 @@ let failure =
 
 (* Settings *)
 
-(* The values of BEAM, DEFAULT_FLOAT and CHECK_OOB. *)
+(* The values of BEAM, CC and CHECK_OOB. *)
 let seen () =
   ( Setting.value Setting.beam,
-    Setting.value Setting.default_float,
+    Setting.value Setting.cc,
     Setting.value Setting.check_oob )
 
 let seen_w = triple int string bool
 
 let under (b, d, c) f =
   Setting.context
-    [
-      B (Setting.beam, b); B (Setting.default_float, d); B (Setting.check_oob, c);
-    ]
+    [ B (Setting.beam, b); B (Setting.cc, d); B (Setting.check_oob, c) ]
     f
 
 let sees_caller_settings () =

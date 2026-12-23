@@ -160,13 +160,11 @@ let report buffers sizes =
    work makes moot on one device, and would add its peak to the kernels'. Across
    devices it would avoid a wait only in part. *)
 let memory_plan_rewrite linear =
-  if Setting.value Setting.no_memory_planner then linear
-  else
-    let lives, _ = lives 0 (src linear) in
-    let buffers = List.filter_map planned lives in
-    let devices =
-      Helpers.dedup (module String) (List.map (fun b -> b.device) buffers)
-    in
-    let views, sizes = List.split (List.map (plan_device buffers) devices) in
-    if Setting.value Setting.debug >= 1 then report buffers sizes;
-    substitute ~calls:Skip ~pass:Once linear (List.concat views)
+  let lives, _ = lives 0 (src linear) in
+  let buffers = List.filter_map planned lives in
+  let devices =
+    Helpers.dedup (module String) (List.map (fun b -> b.device) buffers)
+  in
+  let views, sizes = List.split (List.map (plan_device buffers) devices) in
+  if Setting.value Setting.debug >= 1 then report buffers sizes;
+  substitute ~calls:Skip ~pass:Once linear (List.concat views)

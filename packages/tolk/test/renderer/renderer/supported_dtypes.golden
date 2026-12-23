@@ -1,8 +1,0 @@
-emulated	supported
-''	dtypes.fp8e4m3 dtypes.fp8e5m2 dtypes.fp8e4m3fnuz dtypes.fp8e5m2fnuz dtypes.f16 dtypes.bf16 dtypes.f32 dtypes.f64 dtypes.u8 dtypes.u16 dtypes.u32 dtypes.u64 dtypes.i8 dtypes.i16 dtypes.i32 dtypes.i64 dtypes.bool
-'long'	dtypes.fp8e4m3 dtypes.fp8e5m2 dtypes.fp8e4m3fnuz dtypes.fp8e5m2fnuz dtypes.f16 dtypes.bf16 dtypes.f32 dtypes.u8 dtypes.u16 dtypes.u32 dtypes.u64 dtypes.i8 dtypes.i16 dtypes.i32 dtypes.i64 dtypes.bool
-'int64'	dtypes.fp8e4m3 dtypes.fp8e5m2 dtypes.fp8e4m3fnuz dtypes.fp8e5m2fnuz dtypes.f16 dtypes.bf16 dtypes.f32 dtypes.u8 dtypes.u16 dtypes.u32 dtypes.u64 dtypes.i8 dtypes.i16 dtypes.i32 dtypes.i64 dtypes.bool
-'double'	dtypes.fp8e4m3 dtypes.fp8e5m2 dtypes.fp8e4m3fnuz dtypes.fp8e5m2fnuz dtypes.f16 dtypes.bf16 dtypes.f32 dtypes.f64 dtypes.u8 dtypes.u16 dtypes.u32 dtypes.u64 dtypes.i8 dtypes.i16 dtypes.i32 dtypes.i64 dtypes.bool
-'half,long'	dtypes.fp8e4m3 dtypes.fp8e5m2 dtypes.fp8e4m3fnuz dtypes.fp8e5m2fnuz dtypes.f16 dtypes.bf16 dtypes.f32 dtypes.u8 dtypes.u16 dtypes.u32 dtypes.u64 dtypes.i8 dtypes.i16 dtypes.i32 dtypes.i64 dtypes.bool
-'ulong'	dtypes.fp8e4m3 dtypes.fp8e5m2 dtypes.fp8e4m3fnuz dtypes.fp8e5m2fnuz dtypes.f16 dtypes.bf16 dtypes.f32 dtypes.f64 dtypes.u8 dtypes.u16 dtypes.u32 dtypes.u64 dtypes.i8 dtypes.i16 dtypes.i32 dtypes.i64 dtypes.bool
-',long,'	dtypes.fp8e4m3 dtypes.fp8e5m2 dtypes.fp8e4m3fnuz dtypes.fp8e5m2fnuz dtypes.f16 dtypes.bf16 dtypes.f32 dtypes.u8 dtypes.u16 dtypes.u32 dtypes.u64 dtypes.i8 dtypes.i16 dtypes.i32 dtypes.i64 dtypes.bool

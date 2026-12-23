@@ -312,6 +312,8 @@ end
 type registers = { count : int; bytes : int }
 type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
 
+type staging = Direct | Waited | Async
+
 type t = {
   name : string;
   target : Helpers.Target.t;
@@ -332,7 +334,7 @@ type t = {
   simd_threads : int;
   global_prod_max : int list option;
   shared_max : int;
-  async_copy : bool;
+  staging : staging;
   tensor_cores : Tc.t list;
   per_byte_first : int;
   core_threads : int;
@@ -370,7 +372,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?registers ?thread_registers ?private_max ?(vector_lanes = 1)
     ?(has_local = true) ?(has_shared = true) ?(global_max = int32_max)
     ?(local_max = int32_max) ?(local_threads_max = 1024) ?(simd_threads = 32)
-    ?global_prod_max ?(shared_max = 32768) ?(async_copy = false)
+    ?global_prod_max ?(shared_max = 32768) ?(staging = Direct)
     ?(tensor_cores = []) ?(per_byte_first = 64) ?(core_threads = 16384)
     ?(stream_threads = 32768) ?(local_workgroups = 256) ?(units = 0)
     ?(in_flight = 0) ?(l2 = 0) ?seeds
@@ -400,7 +402,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     simd_threads;
     global_prod_max;
     shared_max;
-    async_copy;
+    staging;
     tensor_cores;
     per_byte_first;
     core_threads;
@@ -429,12 +431,6 @@ let selects r = Option.is_some r.isa
 let fills_vectors r = selects r && Option.is_some r.registers
 let with_seeds ~name s r = { r with name = r.name ^ " " ^ name; seeds = Some s }
 
-let emulated () =
-  let dtype n =
-    match Dtype.of_string n with Ok dt -> dt | Error e -> invalid_arg e
-  in
-  List.map dtype (Setting.value Setting.emulated_dtypes)
-
 let takes_core r (tc : Tc.t) =
   let device = r.target.device in
   not
@@ -444,7 +440,7 @@ let takes_core r (tc : Tc.t) =
 
 (* double can't be bitcast to anything without long support *)
 let supported_dtypes r =
-  let no_double = Dtype.mem Dtype.Int64 (emulated ()) in
   List.filter
-    (fun dt -> r.native dt && not (no_double && Dtype.equal dt Dtype.Float64))
+    (fun dt ->
+      r.native dt && (r.native Dtype.Int64 || not (Dtype.equal dt Dtype.Float64)))
     Dtype.all

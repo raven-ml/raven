@@ -13,3 +13,4 @@ sum_rows	metal	2	False	True	(Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAS
 matmul_half	metal	1	False	True	(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL, True)), Opt(op=OptOps.SPLIT, axis=3, arg=(2, AxisType.LOCAL)))	197
 matmul_half	cuda	1	True	True	(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL, True)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL, True)))	131
 pad_7x7	hip	1	False	True	(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL, True)), Opt(op=OptOps.SWAP, axis=1, arg=2))	102
+sum_ints	metal	1	False	True	(Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)))	78

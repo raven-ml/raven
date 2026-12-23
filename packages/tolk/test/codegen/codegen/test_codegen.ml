@@ -68,15 +68,14 @@ let kernel row = (Lazy.force kernels).(int_of_string (row "kernel"))
 let kernel_of name = kernel (row_named name)
 
 let renderer_of_row row =
-  renderer_for (target (row "device") (row "renderer") (row "arch"))
+  Kernel_opts.target_of_cell (row "setting")
+    (Kernel_opts.unstaged
+       (renderer_for (target (row "device") (row "renderer") (row "arch"))))
 
-(* The goldens name kernels without colour, and stage no tensor core's
-   operands. *)
+(* The goldens name kernels without colour. *)
 let under row f =
   Setting.context
-    (B (Setting.no_color, true)
-    :: B (Setting.stage, false)
-    :: Kernel_opts.settings_of_cell (row "setting"))
+    (B (Setting.no_color, true) :: Kernel_opts.settings_of_cell (row "setting"))
     f
 
 let optimize k =
@@ -359,12 +358,7 @@ let strays sink =
    float32 twin does not. *)
 let staged_cast_product ~src ~n () =
   let k = cast_product ~src ~dt:Bfloat16 ~m:16384 ~k:440 ~n in
-  let sink =
-    Setting.context
-      [ Setting.B (Setting.stage, true) ]
-      (fun () -> Codegen.full_rewrite_to_sink k sm_89)
-  in
-  equal (list string) [] (strays sink)
+  equal (list string) [] (strays (Codegen.full_rewrite_to_sink k sm_89))
 
 (* The ranges of [sink]'s sums in blocks, each as the range over its blocks and
    the range of a block, whose identity is the first's with [256], the most
@@ -681,7 +675,6 @@ let not_interpreted =
   @ [
       ("softmax", fdiv);
       ("exp_log", fdiv);
-      ("exp_log_transcendental", fdiv);
       ("pow", fdiv);
       ("rmsnorm", fdiv);
       ("layernorm", fdiv);
@@ -708,7 +701,6 @@ let not_interpreted =
         "matmul_half_big";
         "matvec";
         "conv_big";
-        "matmul_half_tc_shaped";
       ]
 
 (* The host rows whose kernels the interpreter reads: those that lower to stores
@@ -1130,24 +1122,6 @@ let compiles_in_one_call () =
   let _, _, calls = made_together ~parallel:1 5 in
   equal (list int) [ 5 ] calls
 
-(* [r] rendering with [render]. *)
-let rendering_with render (r : Renderer.t) =
-  Renderer.v ~name:r.name ~suffix:r.suffix ~supports_float4:r.supports_float4
-    ~half8:r.half8 ~byte_words:r.byte_words
-    ~full_rate_subnormals:r.full_rate_subnormals ?registers:r.registers
-    ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared:r.has_shared
-    ~global_max:r.global_max ~local_max:r.local_max
-    ~local_threads_max:r.local_threads_max ~simd_threads:r.simd_threads
-    ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
-    ~async_copy:r.async_copy ~tensor_cores:r.tensor_cores
-    ~per_byte_first:r.per_byte_first ~core_threads:r.core_threads
-    ~stream_threads:r.stream_threads ~local_workgroups:r.local_workgroups
-    ~units:r.units ~in_flight:r.in_flight ~extra_matcher:r.extra_matcher
-    ~launch_members:r.launch_members ~launch_args:r.launch_args
-    ~launch_locals:r.launch_locals ~packed_args:r.packed_args
-    ~code_for_op:r.code_for_op ~native:r.native ~fma:r.fma ~render
-    ~compiler:r.compiler r.target
-
 (* Two kernels that differ in their names alone, which have two keys and one
    compiled text, for a renderer whose compiler is [compile], and the call of
    to_programs that makes them on two domains. Each render waits until both
@@ -1168,7 +1142,7 @@ let one_text_twice compile =
     done;
     base.render uops
   in
-  let r = rendering_with render base in
+  let r = Kernel_opts.rebuilt ~render base in
   let value = Float.of_int (Atomic.fetch_and_add fresh 1) in
   let named name =
     let out = Shape.param ~shape:[ Int 16 ] 0 Float32 in
@@ -1726,18 +1700,10 @@ let caching =
            Setting.
              [
                ("NOOPT", B (noopt, true));
-               ("TC", B (use_tc, 0));
-               ("TC_SELECT", B (tc_select, 0));
-               ("TC_OPT", B (tc_opt, 1));
                ("BEAM", B (beam, 1));
                ("JITBEAM", B (jitbeam, Some 1));
-               ("TC_MIN_GLOBALS", B (tc_min_globals, 1));
-               ("TRANSCENDENTAL", B (transcendental, 2));
                ("DISABLE_FAST_IDIV", B (disable_fast_idiv, false));
                ("ALLOW_TF32", B (allow_tf32, true));
-               ("DEFAULT_FLOAT", B (default_float, "half"));
-               ("DEFAULT_INT", B (default_int, "long"));
-               ("EMULATED_DTYPES", B (emulated_dtypes, [ "long" ]));
                ("TUPLE_ORDER", B (tuple_order, false));
                ("a setting its caller declares", B (declared, 1));
              ]);
@@ -2323,18 +2289,10 @@ let races () =
 
 (* Another value of each setting and variable that shapes what compilation
    makes, as the environment holds it: a flag flipped, a number plus one, and a
-   string from this table, which a string declared later must join.
-   DEFAULT_FLOAT retypes the recorded kernel the child reads, so its key is
-   tested in memory, where the key is the same. *)
+   string from this table, which a string declared later must join. *)
 let other_values () =
   let strings =
-    [
-      ("DEFAULT_INT", "long");
-      ("EMULATED_DTYPES", "long");
-      ("GPU_RENDERERS", "NVIDIA");
-      ("HCQ_NUM_SDMA", "2");
-      ("JITBEAM", "1");
-    ]
+    [ ("GPU_RENDERERS", "NVIDIA"); ("HCQ_NUM_SDMA", "2"); ("JITBEAM", "1") ]
   in
   List.map
     (fun (name, value) ->
@@ -2347,7 +2305,7 @@ let other_values () =
           match List.assoc_opt name strings with
           | Some other -> (name, other)
           | None -> failf "%s holds a string: give it another value" name))
-    (List.remove_assoc "DEFAULT_FLOAT" (Setting.shaping ()))
+    (Setting.shaping ())
 
 let on_disk =
   group "programs are kept on disk"
@@ -14559,8 +14517,10 @@ let emulated_by_zero dt =
     let store slot op = Ops.store (element (at slot) i) (Ops.alu a op [ b ]) in
     effect_kernel [ Ops.end_ (Ops.group (List.mapi store ops)) [ i ] ]
   in
-  Setting.context [ B (Setting.emulated_dtypes, [ "long" ]) ] @@ fun () ->
-  let out = compiled_on Rig.host (Lazy.force host) k [ (4, xs); (5, zeros) ] in
+  let without_long =
+    Kernel_opts.target_of_cell "EMULATED_DTYPES=long" (Lazy.force host)
+  in
+  let out = compiled_on Rig.host without_long k [ (4, xs); (5, zeros) ] in
   let value op x =
     match Ops.exec_alu op dt [ (x :> Dtype.const); `Int Bigint.zero ] with
     | #Dtype.value as v -> v

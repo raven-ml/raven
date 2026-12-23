@@ -302,6 +302,13 @@ let unexpanded xs x =
   |> List.filter_map (fun (r, axis) ->
       if Nodes.mem r reached then Some axis else None)
 
+(* The fewest elements of a reduction that is split. *)
+let split_threshold = 32768
+
+(* The most elements the first reduction of a split outputs, enough to occupy a
+   device with locals and upcasts. *)
+let split_outputs = 1 lsl 22
+
 (* A reduction smaller than this is not worth a kernel of its own. *)
 let least_split = 8
 
@@ -310,25 +317,18 @@ let greatest_split = 256
 
 (* A large reduction over few outputs is split into two kernels, to turn some of
    the reduction into outputs. The split axis moves last, so the second
-   reduction reads it with the most locality. The first reduction's output is
-   capped at 2^22 elements, enough to occupy a device with locals and upcasts.
-   Where no divisor divides a reduced axis, the longest, if at least 8 times the
-   largest split, is padded with the reduction's identity to a multiple of that
-   split, an eighth more of the reduction at most: whisper's vocabulary of
-   51866, twice a prime, took 111 to 244 us a row's maximum or sum in one
-   workgroup of 32 threads, and takes about 6 us in two kernels on an RTX 5000
-   Ada. *)
+   reduction reads it with the most locality. Where no divisor divides a reduced
+   axis, the longest, if at least 8 times the largest split, is padded with the
+   reduction's identity to a multiple of that split, an eighth more of the
+   reduction at most: whisper's vocabulary of 51866, twice a prime, took 111 to
+   244 us a row's maximum or sum in one workgroup of 32 threads, and takes about
+   6 us in two kernels on an RTX 5000 Ada. *)
 let split_reduceop reduce x =
   match (arg reduce, known_shape (shape x), known_shape (shape reduce)) with
   | Reduce { op = reduce_op; num_axes }, Some xs, Some rs
-    when Setting.value Setting.split_reduceop
-         && Helpers.prod rs > 0
-         && Helpers.prod (List.take num_axes xs)
-            >= Setting.value Setting.reduceop_split_threshold ->
-      let limit =
-        let outputs = 1 lsl Setting.value Setting.reduceop_split_size in
-        min greatest_split (outputs / Helpers.prod rs)
-      in
+    when Helpers.prod rs > 0
+         && Helpers.prod (List.take num_axes xs) >= split_threshold ->
+      let limit = min greatest_split (split_outputs / Helpers.prod rs) in
       (* The reduced axes a split may cut, each with its size. *)
       let axes =
         List.filter (fun (dim, _) -> dim < num_axes) (unexpanded xs x)

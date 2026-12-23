@@ -85,9 +85,8 @@ val prepare_rangeify :
     - a store through bitcasts stores the value's bits into the storage, and no
       other bitcast changes the size of elements, except on a disk;
     - no value has an empty axis;
-    - a large reduction over few outputs is two, the first materialised, as
-      {!Setting.split_reduceop}, {!Setting.reduceop_split_size} and
-      {!Setting.reduceop_split_threshold} say.
+    - a reduction of [32768] elements or more over few outputs is two, the first
+      materialised, of at most [2]{^ [22]} elements.
 
     Raises [Invalid_argument] if an inline call's argument does not fit its
     parameter: a storage parameter's size, a scalar's shape, or the data type.

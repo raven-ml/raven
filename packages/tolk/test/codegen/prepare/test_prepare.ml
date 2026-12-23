@@ -19,17 +19,6 @@ let rejects f = raises_match (Exn.invalid_arg ?sub:None) f
 let nodes op u =
   List.filter (fun n -> Ops.op n = op) (Ops.toposort ~calls:Enter u)
 
-(* The split's settings at their defaults, which the recorded programs and the
-   split tests assume: splits on, a first reduction of at most 2^22 elements,
-   and an input of at least 32768 times as many elements as the output. *)
-let split_defaults =
-  Setting.
-    [
-      B (split_reduceop, true);
-      B (reduceop_split_size, 22);
-      B (reduceop_split_threshold, 32768);
-    ]
-
 (* pm_mops
 
    Movements move towards the storage they view. The law: an index of a movement
@@ -686,7 +675,6 @@ let programs =
     "inline_symbolic";
     "matmul";
     "max_of_nothing";
-    "no_split";
     "pad";
     "placed_after_read";
     "placed_through_view";
@@ -712,15 +700,7 @@ let programs =
     "where";
   ]
 
-(* The settings a program was recorded under: the defaults, and splits off for
-   [no_split]. *)
-let recorded_under name =
-  if name = "no_split" then
-    split_defaults @ [ B (Setting.split_reduceop, false) ]
-  else split_defaults
-
-let prepared name =
-  Setting.context (recorded_under name) (fun () -> prepare (program name))
+let prepared name = prepare (program name)
 
 let goldens =
   group "prepare_rangeify › prepares each recorded program as its golden states"
@@ -1294,17 +1274,12 @@ let from_the_leaves =
             Shape.param ~device:cpu ~shape:(ints [ 65536; 32768 ]) 1 Float32
           in
           let total = Shape.param ~device:cpu ~shape:[ Int 65536 ] 0 Float32 in
-          let u =
-            Setting.context split_defaults (fun () ->
-                prepare (reduced_into total (Shape.rop wide Add [ 1 ])))
-          in
+          let u = prepare (reduced_into total (Shape.rop wide Add [ 1 ])) in
           equal (list int) [ 1 lsl 22 ] (made_sizes u));
       test "a split takes the largest divisor from 256 down" (fun () ->
           let u =
-            Setting.context split_defaults (fun () ->
-                prepare
-                  (reduced_into scalar_out
-                     (Shape.rop (flat (128 * 257)) Add [ 0 ])))
+            prepare
+              (reduced_into scalar_out (Shape.rop (flat (128 * 257)) Add [ 0 ]))
           in
           equal (list int) [ 128 ] (made_sizes u));
       (* 65537 is prime: no divisor from 256 to 8 divides it, and its padding to
@@ -1313,9 +1288,7 @@ let from_the_leaves =
         "a split pads with its identity an axis no divisor from 256 to 8 \
          divides" (fun () ->
           let u =
-            Setting.context split_defaults (fun () ->
-                prepare
-                  (reduced_into scalar_out (Shape.rop (flat 65537) Max [ 0 ])))
+            prepare (reduced_into scalar_out (Shape.rop (flat 65537) Max [ 0 ]))
           in
           equal ~msg:"the first reduction's output" (list int) [ 256 ]
             (made_sizes u);
@@ -1340,10 +1313,7 @@ let from_the_leaves =
         (fun (_, shape, (sizes, padded)) ->
           let wide = Shape.param ~device:cpu ~shape:(ints shape) 1 Float32 in
           let all = List.mapi (fun axis _ -> axis) shape in
-          let u =
-            Setting.context split_defaults (fun () ->
-                prepare (reduced_into scalar_out (Shape.rop wide Add all)))
-          in
+          let u = prepare (reduced_into scalar_out (Shape.rop wide Add all)) in
           equal
             (pair (list int) (list (list sint)))
             (sizes, List.map ints padded)
@@ -1356,8 +1326,7 @@ let from_the_leaves =
           in
           let part = Shape.shrink (flat 65536) [ Some (Int 0, Sym v) ] in
           let u =
-            Setting.context split_defaults (fun () ->
-                prepare (reduced_into scalar_out (Shape.rop part Add [ 0 ])))
+            prepare (reduced_into scalar_out (Shape.rop part Add [ 0 ]))
           in
           equal (list uop) [] (nodes Alloc u));
       cases ~id:fst

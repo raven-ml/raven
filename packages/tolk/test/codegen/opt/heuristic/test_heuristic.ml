@@ -1,5 +1,5 @@
 (* Tests of Tolk.Heuristic: the hand-coded optimisations of a real kernel are
-   tinygrad's on each renderer and under each tensor core setting, they leave
+   tinygrad's on each renderer, with its tensor cores and without, they leave
    the scheduler they are given as it was, and they keep what the kernel
    writes. *)
 
@@ -37,40 +37,35 @@ type case = {
   name : string;
   kernel : string;
   renderer : string;
+  context : string;
+      (** The settings tinygrad ran under, which {!Kernel_opts.settings_of_cell}
+          and {!Kernel_opts.target_of_cell} read. *)
   settings : Setting.binding list;
-      (** The row's context: its core settings, and [MV] ({!Setting.mv}), which
-          turns off the matrix-vector layouts at [MV=0]. *)
   opts : Opt.t list;  (** The optimisations the table records for this case. *)
 }
 
 let case_of_row cell =
-  let mv pair =
-    match String.split_on_char '=' pair with
-    | [ "MV"; v ] -> Some (Setting.B (Setting.mv, int_of_string v <> 0))
-    | _ -> None
-  in
-  let pairs = String.split_on_char ' ' (cell "context") in
   {
     name = cell "case";
     kernel = cell "kernel";
     renderer = cell "renderer";
-    settings =
-      Kernel_opts.settings_of_cell
-        (String.concat " " (List.filter (fun p -> mv p = None) pairs))
-      @ List.filter_map mv pairs;
+    context = cell "context";
+    settings = Kernel_opts.settings_of_cell (cell "context");
     opts = Kernel_opts.opts_of_cell (cell "opts");
   }
 
 let recorded_cases = List.map case_of_row (Golden.rows "cases.golden")
 
-(* The table was recorded by a tinygrad that stages no tensor core's operands,
-   without colours. *)
+let plain c = c.context = ""
+let renderer_of c = Kernel_opts.target_of_cell c.context (renderer c.renderer)
+
+(* The table was recorded without colours. *)
 let optimize c =
   Setting.context
-    (Setting.B (Setting.no_color, true) :: B (Setting.stage, false) :: c.settings)
+    (Setting.B (Setting.no_color, true) :: c.settings)
     (fun () ->
       Postrange.apply_opts ~hand_coded:Heuristic.hand_coded_optimizations
-        (kernel c.kernel) (renderer c.renderer))
+        (kernel c.kernel) (renderer_of c))
 
 let size r =
   match Ops.vmax r with
@@ -119,20 +114,18 @@ let leaves_its_argument =
   cases "leaves the scheduler it is given as it was" ~id:Fun.id kernels
     (fun name ->
       (* Metal's case, or the host's for a kernel only the host optimises. *)
-      let plain =
-        List.filter (fun c -> c.kernel = name && c.settings = []) recorded_cases
+      let on =
+        List.filter (fun c -> c.kernel = name && plain c) recorded_cases
       in
       let c =
-        match List.find_opt (fun c -> c.renderer = "metal") plain with
+        match List.find_opt (fun c -> c.renderer = "metal") on with
         | Some c -> c
-        | None -> List.hd plain
+        | None -> List.hd on
       in
-      let k = K.v (kernel name) (renderer c.renderer) in
+      let k = K.v (kernel name) (renderer_of c) in
       K.convert_weak_to_global k;
       let ast = K.ast k in
-      Setting.context
-        [ Setting.B (Setting.stage, false) ]
-        (fun () -> ignore (Heuristic.hand_coded_optimizations k));
+      ignore (Heuristic.hand_coded_optimizations k);
       equal Uops.uop ast (K.ast k);
       equal (list Kernel_opts.opt) [] (K.applied_opts k))
 
@@ -170,13 +163,8 @@ let empty_range =
 
 let core = Testable.make ~pp:Tc.pp ~equal:Tc.equal
 
-(* [cores ren]'s tensor cores, under the core settings: [ren]'s that
-   {!Renderer.takes_core} takes at [TC=1], the one [TC_SELECT] names, none at
-   [TC] other than 1 or where [ren] lacks the one named. *)
+(* [cores ren]'s tensor cores: [ren]'s that {!Renderer.takes_core} takes. *)
 let cores_cases =
-  let tensor settings ren =
-    Setting.context settings (fun () -> (Heuristic.cores (renderer ren)).tensor)
-  in
   let taken ren =
     let r = renderer ren in
     List.filter (Renderer.takes_core r) r.Renderer.tensor_cores
@@ -185,20 +173,7 @@ let cores_cases =
     [
       cases "states the cores the renderer takes" ~id:Fun.id
         [ "cpu"; "cuda"; "amd"; "metal" ] (fun ren ->
-          equal (list core) (taken ren) (tensor [] ren));
-      cases "states the one core TC_SELECT names" ~id:Fun.id
-        [ "cuda"; "amd"; "metal" ] (fun ren ->
-          let r = renderer ren in
-          equal (list core)
-            (List.filter (Renderer.takes_core r) [ List.hd r.tensor_cores ])
-            (tensor [ Setting.B (Setting.tc_select, 0) ] ren));
-      cases "states no core at TC=0 and TC=2" ~id:string_of_int [ 0; 2 ]
-        (fun use_tc ->
-          equal (list core) []
-            (tensor [ Setting.B (Setting.use_tc, use_tc) ] "cuda"));
-      test "states no core where the renderer lacks the one named" (fun () ->
-          equal (list core) []
-            (tensor [ Setting.B (Setting.tc_select, 99) ] "cuda"));
+          equal (list core) (taken ren) (Heuristic.cores (renderer ren)).tensor);
       cases
         "states that a device runs a kernel's points at once where it has \
          local indices"
@@ -351,10 +326,9 @@ let gpu_cases =
   lazy
     (List.filter_map
        (fun c ->
-         if c.renderer = "cpu" || c.renderer = "avx2" || c.settings <> [] then
-           None
+         if c.renderer = "cpu" || c.renderer = "avx2" || not (plain c) then None
          else
-           let k = K.v (kernel c.kernel) (renderer c.renderer) in
+           let k = K.v (kernel c.kernel) (renderer_of c) in
            K.convert_weak_to_global k;
            Some (c, k, Heuristic.hand_coded_optimizations k))
        recorded_cases)
@@ -1694,23 +1668,22 @@ let grouped_tiles =
         grid)
 
 let passes_unstaged =
-  test "a contraction of several passes streams with staging off" (fun () ->
+  test "a contraction of several passes streams on a target that stages none"
+    (fun () ->
       let s =
         K.v
           (dense 32 16384 4096)
-          (Cstyle.without_compiler
-             {
-               Helpers.Target.empty with
-               device = "CUDA";
-               renderer = "CUDA";
-               arch = "sm_89";
-             })
+          (Kernel_opts.unstaged
+             (Cstyle.without_compiler
+                {
+                  Helpers.Target.empty with
+                  device = "CUDA";
+                  renderer = "CUDA";
+                  arch = "sm_89";
+                }))
       in
       K.convert_weak_to_global s;
-      shows "streamed" streams
-        (Setting.context
-           [ Setting.B (Setting.stage, false) ]
-           (fun () -> Heuristic.hand_coded_optimizations s)))
+      shows "streamed" streams (Heuristic.hand_coded_optimizations s))
 
 (* ReLU of a bfloat16 is a float's bits, no integer codes: a feed-forward
    layer's second product, of [T] rows of 1792 hidden values by a matrix of
@@ -1793,11 +1766,10 @@ let affine_staged =
         (List.mem (Dtype.name Dtype.Float32))
         (copies (Codegen.to_program (dense ~operand rows cols depth) sm_89)))
 
-(* A core pads the extents its tile does not divide, by [TC_OPT=2], the
-   default, while the padding adds at most [Heuristic]'s bound to the work:
-   127 tokens' projection pads M to 128, a sum of 440 terms K to 448, and a
-   sum of 20 terms, which would pad K to 32, 1.6 times the work, takes none.
-   At [TC_OPT=0] only extents the tile divides take a core. *)
+(* A core pads the extents its tile does not divide while the padding adds at
+   most [Heuristic]'s bound to the work: 127 tokens' projection pads M to 128, a
+   sum of 440 terms K to 448, and a sum of 20 terms, which would pad K to 32,
+   1.6 times the work, takes none. *)
 let padded_cores =
   let sm_89 =
     {
@@ -1809,23 +1781,17 @@ let padded_cores =
   in
   let core = function Opt.Tc _ -> true | _ -> false in
   cases "a core pads what its tile does not divide, within a bound"
-    ~id:(fun (name, _, _, _, _, _) -> name)
+    ~id:(fun (name, _, _, _, _) -> name)
     [
-      ("127 rows", 127, 4096, 2880, 2, true);
-      ("127 rows at TC_OPT=0", 127, 4096, 2880, 0, false);
-      ("a sum of 440", 68608, 440, 440, 2, true);
-      ("a sum of 440 at TC_OPT=0", 68608, 440, 440, 0, false);
-      ("a sum of 20", 68608, 440, 20, 2, false);
+      ("127 rows", 127, 4096, 2880, true);
+      ("a sum of 440", 68608, 440, 440, true);
+      ("a sum of 20", 68608, 440, 20, false);
     ]
-    (fun (_, rows, cols, depth, level, cored) ->
+    (fun (_, rows, cols, depth, cored) ->
       let ren = Cstyle.without_compiler sm_89 in
       let s = K.v (dense rows cols depth) ren in
       K.convert_weak_to_global s;
-      let o =
-        Setting.context
-          [ Setting.B (Setting.tc_opt, level) ]
-          (fun () -> Heuristic.hand_coded_optimizations s)
-      in
+      let o = Heuristic.hand_coded_optimizations s in
       (if cored then shows else lacks)
         "on a tensor core"
         (fun o -> List.exists core (K.applied_opts o))
@@ -1912,7 +1878,7 @@ let no_threads_beside_call =
 (* A contraction the heuristic would stream, beside a call that reads its output
    axes: the kernel the heuristic makes of it. *)
 let beside_call (c, k, _, _) =
-  let s = K.v (with_call k) (renderer c.renderer) in
+  let s = K.v (with_call k) (renderer_of c) in
   K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
@@ -2240,11 +2206,11 @@ let untiled_loads =
         o)
 
 (* gpt-oss's prefill products read their rows of bfloat16 values gathered
-   through a map of row indices. Under the core's splits the map's tile, 16
-   rows a workgroup, holds fewer of the threads' and lanes' elements than the
-   rows the operand reads through it, which no box holds there: the operand
-   is not staged on that tile, and the core keeps the splits it takes with
-   staging off. *)
+   through a map of row indices. Under the core's splits the map's tile, 16 rows
+   a workgroup, holds fewer of the threads' and lanes' elements than the rows
+   the operand reads through it, which no box holds there: the operand is not
+   staged on that tile, and the core keeps the splits it takes on a target that
+   stages none. *)
 let prefill_unstaged =
   let sm_89 =
     Cstyle.without_compiler
@@ -2262,15 +2228,14 @@ let prefill_unstaged =
        (fun (name, _, _) -> String.starts_with ~prefix:"prefill" name)
        recorded_kernels)
     (fun (_, k, _) ->
-      let s = handed (Lazy.force k) sm_89 in
-      let chosen staged =
-        Setting.context
-          [ Setting.B (Setting.stage, staged) ]
-          (fun () -> Heuristic.hand_coded_optimizations s)
+      let chosen ren =
+        Heuristic.hand_coded_optimizations (handed (Lazy.force k) ren)
       in
-      let o = chosen true in
+      let o = chosen sm_89 in
       lacks "staged" (fun o -> Stage.admits sm_89 (K.ast o)) o;
-      equal (list opt) (K.applied_opts (chosen false)) (K.applied_opts o))
+      equal (list opt)
+        (K.applied_opts (chosen (Kernel_opts.unstaged sm_89)))
+        (K.applied_opts o))
 
 (* Partial forms *)
 
@@ -2763,11 +2728,12 @@ let optimised_opts build c =
     match Ops.arg k with Ops.Kernel i -> i.applied_opts | _ -> []
   in
   Setting.context
-    (Setting.B (Setting.no_color, true) :: B (Setting.stage, false) :: c.settings)
+    (Setting.B (Setting.no_color, true) :: c.settings)
     (fun () ->
       info
         (Postrange.apply_opts ~hand_coded:Heuristic.hand_coded_optimizations
-           (build (kernel c.kernel)) (renderer c.renderer)))
+           (build (kernel c.kernel))
+           (renderer_of c)))
 
 (* The strides, tiles and divisors the heuristic reads of an index are
    constants of its type: a kernel whose index computes in [Int32] takes the
@@ -2806,8 +2772,8 @@ let lane_outputs_of o =
 
 (* The outputs a lane of [c]'s optimised kernel holds. *)
 let lane_outputs c =
-  Setting.context (Setting.B (Setting.stage, false) :: c.settings) (fun () ->
-      let k = K.v (kernel c.kernel) (renderer c.renderer) in
+  Setting.context c.settings (fun () ->
+      let k = K.v (kernel c.kernel) (renderer_of c) in
       K.convert_weak_to_global k;
       lane_outputs_of (Heuristic.hand_coded_optimizations k))
 
@@ -2817,8 +2783,8 @@ let recorded name = List.find (fun c -> c.name = name) recorded_cases
 
 (* The threads of a workgroup of [c]'s optimised kernel. *)
 let workgroup c =
-  Setting.context (Setting.B (Setting.stage, false) :: c.settings) (fun () ->
-      let k = K.v (kernel c.kernel) (renderer c.renderer) in
+  Setting.context c.settings (fun () ->
+      let k = K.v (kernel c.kernel) (renderer_of c) in
       K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
       List.fold_left
@@ -3118,8 +3084,7 @@ let units_keep_order =
   let kernels name =
     List.sort_uniq String.compare
       (List.filter_map
-         (fun c ->
-           if c.renderer = name && c.settings = [] then Some c.kernel else None)
+         (fun c -> if c.renderer = name && plain c then Some c.kernel else None)
          recorded_cases)
   in
   let units = [ 1; 100; 1 lsl 20 ] in
@@ -3188,8 +3153,8 @@ let staged_keep_order =
 
 (* [c]'s optimised kernel. *)
 let grouped c =
-  Setting.context (Setting.B (Setting.stage, false) :: c.settings) (fun () ->
-      let k = K.v (kernel c.kernel) (renderer c.renderer) in
+  Setting.context c.settings (fun () ->
+      let k = K.v (kernel c.kernel) (renderer_of c) in
       K.convert_weak_to_global k;
       Heuristic.hand_coded_optimizations k)
 
@@ -3648,8 +3613,7 @@ let gpu_kernel_names =
   List.sort_uniq String.compare
     (List.filter_map
        (fun c ->
-         if c.renderer = "cpu" || c.renderer = "avx2" || c.settings <> [] then
-           None
+         if c.renderer = "cpu" || c.renderer = "avx2" || not (plain c) then None
          else Some c.kernel)
        recorded_cases)
 
@@ -3865,11 +3829,10 @@ let case_and_floor =
            ])
         core_threads)
 
-(* The floor governs a core whose operands are not staged; a staged core
-   takes its own tile. *)
-let unstaged f = Setting.context [ Setting.B (Setting.stage, false) ] f
+(* The floor governs a core whose operands are not staged, as the recorded
+   renderers stage none; a staged core takes its own tile.
 
-(* Matmul on Metal at a floor of 2^20 threads takes no split, and routed_tiles
+   Matmul on Metal at a floor of 2^20 threads takes no split, and routed_tiles
    on CUDA unrolls a byte's two codes beside its core: rare draws, kept. *)
 let floor_examples =
   [ ("matmul_metal", 1 lsl 20); ("routed_tiles_cuda", 16384) ]
@@ -3880,7 +3843,7 @@ let floored =
      workgroups, unstaged"
     ~examples:floor_examples case_and_floor (fun (name, core_threads) ->
       let s, tc = List.assoc name (Lazy.force core_kernels) in
-      let o = unstaged (fun () -> Heuristic.hand_coded_with ~core_threads s) in
+      let o = Heuristic.hand_coded_with ~core_threads s in
       let expected = stated ~core_threads s tc (K.applied_opts o) in
       (* The unrolls beside the core split whole, the floor's splits by a
          size. *)
@@ -3896,37 +3859,6 @@ let floored =
       cover "a core of 64 threads" (core_threads_of s tc = 64);
       equal ~msg:name (list Kernel_opts.opt) expected (K.applied_opts o))
 
-(* The ids of the ranges that the whole upcasts of [opts] split, replayed on
-   a copy of [s]. *)
-let unrolled s opts =
-  let s = K.copy s in
-  List.filter_map
-    (fun o ->
-      let id =
-        match o with
-        | Opt.Split { axis; amount = 0; target = Opt.Upcast; _ } ->
-            Some (Ops.axis_id (List.nth (K.rngs s) axis))
-        | _ -> None
-      in
-      (match K.apply_opt s o with
-      | Ok _ -> ()
-      | Error (lazy e) -> failf "%a does not apply: %s" Opt.pp o e);
-      id)
-    opts
-
-(* With [Setting.tc_min_globals], the splits after the core change, and a
-   byte's two codes, the range [0; 1] of routed_tiles, still unroll. *)
-let min_globals_unroll =
-  test "with tc_min_globals, a core unrolls a byte's two codes" (fun () ->
-      let s = K.v (kernel "routed_tiles") (renderer "cuda") in
-      K.convert_weak_to_global s;
-      let o =
-        Setting.context
-          [ Setting.B (Setting.tc_min_globals, 1); B (Setting.stage, false) ]
-          (fun () -> Heuristic.hand_coded_optimizations s)
-      in
-      equal (list (list int)) [ [ 0; 1 ] ] (unrolled s (K.applied_opts o)))
-
 (* Metal's renderer floors its cores at 32768 threads, where the others keep
    16384: each GPU kernel of the cases, on that renderer, takes the splits
    its floor states, and one splits otherwise at 16384, so the value takes
@@ -3934,21 +3866,19 @@ let min_globals_unroll =
 let metal_floor =
   test "Metal's renderer floors its cores at 32768 threads" (fun () ->
       let metal =
-        Cstyle.without_compiler
-          {
-            Helpers.Target.empty with
-            device = "METAL";
-            renderer = "METAL";
-            arch = "Apple7";
-          }
+        Kernel_opts.unstaged
+          (Cstyle.without_compiler
+             {
+               Helpers.Target.empty with
+               device = "METAL";
+               renderer = "METAL";
+               arch = "Apple7";
+             })
       in
       let differs = ref [] in
       List.iter
         (fun (name, (s, tc)) ->
-          let opts =
-            K.applied_opts
-              (unstaged (fun () -> Heuristic.hand_coded_optimizations s))
-          in
+          let opts = K.applied_opts (Heuristic.hand_coded_optimizations s) in
           equal ~msg:name (list Kernel_opts.opt)
             (stated ~core_threads:32768 s tc opts)
             opts;
@@ -4307,43 +4237,36 @@ let host_decodes_monotone =
       cover "as many" (fewer = more);
       at_most int ~than:more fewer)
 
-(* Small decoded products, which the suite evaluates: past 16 rows the rows
-   of a decoded operand take a tensor core of its types on each GPU renderer,
-   padded to its tile, and 64 float32 rows stream where no core takes them.
-   The interpreter cannot evaluate a core's instruction, so the kernel is
-   evaluated with the core laid out without it ({!Setting.use_tc} [2]), on
-   the same axis and level: the rows' pad and an unstaged core's splits are
-   evaluated, a staged core's tile is not. *)
+(* Small decoded products, which the suite evaluates: past 16 rows the rows of a
+   decoded operand take a tensor core of its types on each GPU renderer, padded
+   to its tile, and 64 float32 rows stream where no core takes them. The
+   interpreter cannot evaluate a core's instruction, so a kernel on a core is
+   evaluated with the core laid out without it ([use_tc] [2]), pads and all, and
+   without the splits that follow: they name the axes the instruction leaves. *)
 let decoded_writes =
-  let core opts =
-    List.find_map
-      (function
-        | Opt.Tc { axis; tc_select; tc_opt; _ } ->
-            Some (Opt.Tc { axis; tc_select; tc_opt; use_tc = 1 })
-        | _ -> None)
-      opts
+  let core = function Opt.Tc _ -> true | _ -> false in
+  let rec shaped = function
+    | [] -> []
+    | Opt.Tc tc :: _ -> [ Opt.Tc { tc with use_tc = 2 } ]
+    | o :: rest -> o :: shaped rest
   in
   let keeps name (_, ren) =
     let ren = Lazy.force ren in
-    let chosen use_tc =
-      let s = K.v (kernel name) ren in
-      K.convert_weak_to_global s;
-      Setting.context
-        [ Setting.B (Setting.use_tc, use_tc) ]
-        (fun () -> K.applied_opts (Heuristic.hand_coded_optimizations s))
-    in
-    let applied = core (chosen 1) in
+    let k = kernel name in
+    let s = K.v k ren in
+    K.convert_weak_to_global s;
+    let opts = K.applied_opts (Heuristic.hand_coded_optimizations s) in
     if name <> "decoded_small_64_float" then
-      satisfies ~msg:"rows on a core" (option Kernel_opts.opt) Option.is_some
-        applied;
-    equal (option Kernel_opts.opt) ~msg:"the core laid out alike" applied
-      (core (chosen 2));
+      satisfies ~claim:"rows on a core" (list Kernel_opts.opt)
+        (List.exists core) opts;
     let o =
-      Setting.context
-        [ Setting.B (Setting.no_color, true); B (Setting.use_tc, 2) ]
-        (fun () ->
+      match Ops.arg k with
+      | Kernel info ->
+          let opts_to_apply = Some (shaped opts) in
           Postrange.apply_opts ~hand_coded:Heuristic.hand_coded_optimizations
-            (kernel name) ren)
+            (Ops.replace k ~arg:(Kernel { info with opts_to_apply }))
+            ren
+      | _ -> fail "a recorded kernel holds its facts"
     in
     equal (list Kernel_opts.write) (writes (kernel name)) (writes o)
   in
@@ -5296,10 +5219,10 @@ let padded_upcast =
 (* [core_fits]
 
    The form of a contraction the lowering writes depends on the core it will
-   take: past the reuse at which a core comes first, 32, or 1 row of a
-   decoded operand, a core of the operand's dtypes whose M, N and K pad the
-   extents and the block within 6/5 of their work, a decoded operand's rows
-   past 16 uncounted, or divide them at TC_OPT=0. *)
+   take: past the reuse at which a core comes first, 32, or 1 row of a decoded
+   operand, a core of the operand's dtypes whose M, N and K pad the extents and
+   the block within 6/5 of their work, a decoded operand's rows past 16
+   uncounted. *)
 let core_fits_cases =
   let fits ?(ren = "cuda") ?(decoded = (false, false)) ?(rows = 64)
       ?(outputs = 64) ?(block = 32) ?(dtype_in = Dtype.Bfloat16) ?(dtype_out = Dtype.Float32)
@@ -5375,48 +5298,12 @@ let core_fits_cases =
     ]
     (fun (_, (actual, want)) -> equal bool want actual)
 
-let core_fits_settings =
-  test "reads the core settings" (fun () ->
-      let fits () =
-        Heuristic.core_fits (renderer "cuda") ~decoded:(false, false)
-          ~dtype_in:Dtype.Bfloat16 ~dtype_out:Dtype.Float32 ~rows:64
-          ~outputs:64 ~block:32
-      in
-      equal bool ~msg:"cores off" false
-        (Setting.context [ Setting.B (Setting.use_tc, 0) ] fits);
-      equal bool ~msg:"a core's shape without its instruction" false
-        (Setting.context [ Setting.B (Setting.use_tc, 2) ] fits);
-      let selected ren n =
-        Setting.context
-          [ Setting.B (Setting.tc_select, n) ]
-          (fun () ->
-            Heuristic.core_fits (renderer ren) ~decoded:(false, false)
-              ~dtype_in:Dtype.Bfloat16 ~dtype_out:Dtype.Float32 ~rows:64
-              ~outputs:64 ~block:32)
-      in
-      equal bool ~msg:"rows padded at TC_OPT=0" false
-        (Setting.context
-           [ Setting.B (Setting.tc_opt, 0) ]
-           (fun () ->
-             Heuristic.core_fits (renderer "cuda") ~decoded:(false, false)
-               ~dtype_in:Dtype.Bfloat16 ~dtype_out:Dtype.Float32 ~rows:127
-               ~outputs:64 ~block:32));
-      equal bool ~msg:"decoded rows padded at TC_OPT=0" false
-        (Setting.context
-           [ Setting.B (Setting.tc_opt, 0) ]
-           (fun () ->
-             Heuristic.core_fits (renderer "cuda") ~decoded:(false, true)
-               ~dtype_in:Dtype.Bfloat16 ~dtype_out:Dtype.Float32 ~rows:17
-               ~outputs:2880 ~block:32));
-      equal bool ~msg:"a selected core the host lacks" false (selected "cpu" 0);
-      equal bool ~msg:"a selected core past CUDA's" false (selected "cuda" 99))
-
-(* The heuristic takes a core of a decoded product where core_fits holds of
-   its shape: [rows] rows by an MXFP4 matrix of 16384 outputs, summed over
-   16384 values. The sum runs over the code bytes and each byte's 2 halves,
-   and the one candidate that puts the rows on the core's N takes the halves
-   along K, which no core does: 7 and 8 rows, which core_fits counts on
-   CUDA's N tile of 8, stream. *)
+(* The heuristic takes a core of a decoded product where core_fits holds of its
+   shape: [rows] rows by an MXFP4 matrix of 16384 outputs, summed over 16384
+   values. The sum runs over the code bytes and each byte's 2 halves, and the
+   one candidate that puts the rows on the core's N takes the halves along K,
+   which no core does: 7 and 8 rows, which core_fits counts on CUDA's N tile of
+   8, stream. *)
 let core_fits_decoded =
   let rows =
     List.concat_map (fun d -> List.map (fun g -> (d, g)) gpus) decoded_rows
@@ -5692,18 +5579,11 @@ let core_rows_fit =
                 ~outputs ~block)
             rows)
 
-let core_rows_settings =
-  test "reads the core settings" (fun () ->
-      equal (option int) ~msg:"cores off" None
-        (Setting.context [ Setting.B (Setting.use_tc, 0) ] core_rows);
-      equal (option int) ~msg:"a core's shape without its instruction" None
-        (Setting.context [ Setting.B (Setting.use_tc, 2) ] core_rows))
-
-(* A maximum of 35 values beside a sum of 1501, each reduce closing an axis
-   of its own and neither length a multiple of the group's threads, as
-   whisper's timestamp rule sums 1501 exponentials beside the maximum of a
-   split's 35 partials: the group pads and splits the longer, which every
-   thread would otherwise add whole, and leaves the shorter a loop. *)
+(* A maximum of 35 values beside a sum of 1501, each reduce closing an axis of
+   its own and neither length a multiple of the group's threads, as whisper's
+   timestamp rule sums 1501 exponentials beside the maximum of a split's 35
+   partials: the group pads and splits the longer, which every thread would
+   otherwise add whole, and leaves the shorter a loop. *)
 let longest_padded =
   let kernel () =
     let open Ops.O in
@@ -5986,8 +5866,7 @@ let () =
            [
              padded_cores;
              one_tile_of_n;
-             group "the tensor core's floor"
-               [ floored; metal_floor; min_globals_unroll ];
+             group "the tensor core's floor" [ floored; metal_floor ];
              partial_trips;
              affine_staged;
              untiled_loads;
@@ -6052,14 +5931,8 @@ let () =
            ];
          cores_cases;
          group "core_fits"
-           [
-             core_fits_cases;
-             core_fits_settings;
-             core_fits_decoded;
-             core_fits_factors;
-           ];
-         group "core_rows"
-           [ core_rows_cases; core_rows_fit; core_rows_settings ];
+           [ core_fits_cases; core_fits_decoded; core_fits_factors ];
+         group "core_rows" [ core_rows_cases; core_rows_fit ];
          tile_rows_cases;
          tile_outputs_cases;
          copy_entries_cases;

@@ -96,10 +96,12 @@ let compiling =
       test
         "refuses a float64 kernel where the target lacks float64, before any \
          kernel compiles" (fun () ->
-          (* Without 64-bit integers no renderer has float64. *)
-          let no_long f =
-            Setting.context [ B (Setting.emulated_dtypes, [ "long" ]) ] f
-          in
+          (* Metal's kernels alone have no float64, and its compiler is
+             macOS's. *)
+          let metal = target_of_string "METAL:METAL:Apple9" in
+          (match Device.renderer metal with
+          | (_ : Renderer.t) -> ()
+          | exception Failure reason -> skip ~reason ());
           let fresh = float_of_int (Ops.unique_num ()) in
           let first =
             Ops.call
@@ -114,11 +116,11 @@ let compiling =
                   String.includes ~affix:"CPU" reason
                   && String.includes ~affix:"f64" reason
               | _ -> false)
-            (fun () -> no_long (fun () -> Compile.lower_and_compile ~targets l));
+            (fun () -> Compile.lower_and_compile ~targets:(fun _ -> metal) l);
           equal int ~msg:"programs made" 0 (Codegen.programs () - before);
           equal
             (list (Testable.make ~pp:Op.pp ~equal:Op.equal))
-            ~msg:"with 64-bit integers" [ Program ]
+            ~msg:"on the host" [ Program ]
             (compiled_bodies
                (Compile.lower_and_compile ~targets (doubled_on "CPU"))));
       test

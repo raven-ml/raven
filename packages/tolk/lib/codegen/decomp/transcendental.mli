@@ -89,12 +89,11 @@ val xpow_int : Ops.t -> Ops.t -> Dtype.t -> Ops.t option
 
 (** {1:patterns Rewriting} *)
 
-val patterns : force:bool -> Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
-(** [patterns ~force ops] rewrites each {!Op.Exp2}, {!Op.Log2} and {!Op.Sin}
-    whose operation is not in [ops], or every one if [force], to {!xexp2},
-    {!xlog2} and {!xsin}. On the other floats, {!Dtype.Float16},
-    {!Dtype.Bfloat16} and the 8-bit ones, the operation is computed in
-    {!Dtype.Float32} and cast back. An {!Op.Sqrt} under the same condition
-    becomes [xpow d 0.5].
+val patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
+(** [patterns ops] rewrites each {!Op.Exp2}, {!Op.Log2} and {!Op.Sin} whose
+    operation is not in [ops] to {!xexp2}, {!xlog2} and {!xsin}. On the other
+    floats, {!Dtype.Float16}, {!Dtype.Bfloat16} and the 8-bit ones, the
+    operation is computed in {!Dtype.Float32} and cast back. An {!Op.Sqrt} under
+    the same condition becomes [xpow d 0.5].
 
     Arguments equal to those of an earlier call give that call's matcher. *)

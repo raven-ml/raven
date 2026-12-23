@@ -761,12 +761,6 @@ let memory_plan_rewrite =
             (List.map
                (fun a -> (Ops.param_arg_of a).slot)
                (arenas linear (Memory.memory_plan_rewrite linear))));
-      test "without the planner, a schedule is itself" (fun () ->
-          let linear = schedule "simple" in
-          equal uop linear
-            (Setting.context
-               [ Setting.B (Setting.no_memory_planner, true) ]
-               (fun () -> Memory.memory_plan_rewrite linear)));
       printouts;
       test "below debug level 1 prints nothing" (fun () ->
           Setting.context

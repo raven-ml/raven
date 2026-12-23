@@ -242,6 +242,15 @@ covers files.
 
 ### Tolk (new)
 
+- `tolk` ignores 21 environment variables that only its tests set, and compiles
+  as their defaults did: `TC`, `TC_SELECT`, `TC_OPT`, `TC_MIN_GLOBALS`, `MV`,
+  `STAGE`, `TRANSCENDENTAL`, `SPLIT_REDUCEOP`, `REDUCEOP_SPLIT_THRESHOLD`,
+  `REDUCEOP_SPLIT_SIZE`, `NO_MEMORY_PLANNER`, `DMC`, `EMULATED_DTYPES`,
+  `DEFAULT_FLOAT`, `DEFAULT_INT`, `BEAM_PADTO`, `BEAM_UOPS_MAX`,
+  `BEAM_UPCAST_MAX`, `BEAM_LOCAL_MAX`, `BEAM_MIN_PROGRESS` and `BEAM_ESTIMATE`.
+  A beam search bounds a workgroup's threads by what the target holds, 512 on
+  Apple2 and Apple3 GPUs, where it took 1024 for all. `Search.beam_search`
+  takes `~max_uops`.
 - A program whose instructions `tolk` writes itself holds and stores less:
   `Nx.betainc` in `float64` with `GPU_RENDERERS=NVIDIA` keeps 9 MB of
   instructions in memory where it kept 141, and 18.1 MB on disk where it took

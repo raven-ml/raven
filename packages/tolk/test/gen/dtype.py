@@ -143,9 +143,7 @@ def commit():
     bounds = [(0, 0), (-128, 127), (-129, 0), (0, 255), (0, 2**31 - 1), (-2**31, 0), (0, 2**31), (-2**31 - 1, 0),
               (0, 2**63 - 1), (-2**63, 2**63 - 1), (0, 2**63), (0, 2**64 - 1), (-1, 2**63), (0, 2**64), (-2**63 - 1, 0),
               (-2**63, -2**63), (2**64 - 1, 2**64 - 1), (2**64, 2**64), (-2**63 - 1, -2**63 - 1)]
-    defaults = [None, dtypes.int8, dtypes.uint8, dtypes.int16, dtypes.int64]
-    return ["lo", "hi", "default_int", "dtype"], [(lo, hi, d, attempt(commit_int, lo, hi, d))
-                                                  for lo, hi in bounds for d in defaults]
+    return ["lo", "hi", "dtype"], [(lo, hi, attempt(commit_int, lo, hi)) for lo, hi in bounds]
 
 
 @table

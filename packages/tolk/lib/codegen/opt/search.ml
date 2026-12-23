@@ -19,23 +19,19 @@ let upto n = List.init n Fun.id
    [1] admit, and more, and the search measures what it admits. *)
 let tc_opt_all = 2
 
-let actions () =
+let actions =
   let split ?(top = false) target amounts axes =
     List.concat_map
       (fun amount ->
         List.map (fun axis -> Opt.Split { axis; amount; target; top }) axes)
       amounts
   in
-  let use_tc = setting Setting.use_tc in
-  let tc tc_opt axis = Opt.Tc { axis; tc_select = -1; tc_opt; use_tc } in
+  let tc tc_opt axis = Opt.Tc { axis; tc_select = -1; tc_opt; use_tc = 1 } in
   List.concat
     [
       split Upcast [ 0; 2; 3; 4; 5; 7 ] (upto 10);
       split Local [ 0; 2; 3; 4; 8; 13; 16; 29 ] (upto 8);
       split ~top:true Local [ 13; 16; 28; 29; 32; 49; 64; 256 ] (upto 8);
-      (if setting Setting.beam_padto then
-         List.map (fun axis -> Opt.Padto { axis; amount = 32 }) (upto 7)
-       else []);
       split Local [ 32 ] [ 0 ];
       [ tc 0 0 ];
       (* covers resnet kernels (3 global * 3 reduce) *)
@@ -154,17 +150,16 @@ let since start = Float.of_int (Rig_clock.now () - start) *. 1e-9
 
 (* A kernel linearized, dropped past the cap, then compiled for [ren]: its
    program and compile time. *)
-let try_compile (ren : Renderer.t) k =
+let try_compile ~max_uops (ren : Renderer.t) k =
   let st = Rig_clock.now () in
   match
     let ast = K.get_optimized_ast ~name_override:"test" k in
     let lin = Codegen.linearize ~optimize:true ast ren in
     let uops = List.length (src (nth lin 1)) in
-    let uops_max = setting Setting.beam_uops_max in
-    if uops_max > 0 && uops >= uops_max then (
+    if uops >= max_uops then (
       if setting Setting.beam_log_surpass_max then
         Printf.printf "too many uops. len(uops)=%d, uops_max=%d\n%!" uops
-          uops_max;
+          max_uops;
       None)
     else
       (* Bound before the clock is read: a tuple's components are evaluated
@@ -200,7 +195,8 @@ let exceeds (lo, hi) limit =
   else if Bigint.leq hi (Bigint.of_int limit) then false
   else invalid_arg "the lanes or threads of a candidate depend on a variable"
 
-let too_many ~max_up ~max_lcl k =
+let too_many ~max_up k =
+  let max_lcl = (K.ren k).local_threads_max in
   let shape = K.full_shape k in
   let size types =
     product_bounds (List.map (List.nth shape) (K.axes_of k types))
@@ -228,7 +224,7 @@ let too_many ~max_up ~max_lcl k =
       max_lcl;
   too_many
 
-let redundant actions k = function
+let redundant k = function
   | Opt.Tc _ -> false
   | a when Opt.axis a >= K.shape_len k -> true
   | Opt.Split s ->
@@ -236,15 +232,13 @@ let redundant actions k = function
       && List.exists (Opt.equal (Opt.Split { s with amount = 0 })) actions
   | _ -> false
 
-let get_kernel_actions ?max_up k =
-  let max_up = Option.value max_up ~default:(setting Setting.beam_upcast_max) in
-  let max_lcl = setting Setting.beam_local_max and actions = actions () in
+let get_kernel_actions ?(max_up = 256) k =
   let act a =
-    if redundant actions k a then None
+    if redundant k a then None
     else
       let k' = K.copy k in
       match K.apply_opt k' a with
-      | Ok _ when not (too_many ~max_up ~max_lcl k') -> Some (a, k')
+      | Ok _ when not (too_many ~max_up k') -> Some (a, k')
       | _ -> None
   in
   List.filter_map act actions
@@ -339,15 +333,15 @@ let decode_opts s =
 
 (* What a search's result is a function of, but the times it measures: the
    kernel, the search, the renderer, its compiler, the part it times on, what
-   shapes compilation, among which the settings that pick the candidates, and
-   this library's sources. *)
-let cache_key ~part ~allow_test_size amt s =
+   shapes compilation, and this library's sources. *)
+let cache_key ~part ~max_uops ~allow_test_size amt s =
   let ren = K.ren s in
   String.concat "\x00"
     ([
        Source_digest.digest;
        key (K.ast s);
        string_of_int amt;
+       string_of_int max_uops;
        string_of_bool allow_test_size;
        ren.name;
        Helpers.Target.key ren.target;
@@ -390,31 +384,31 @@ let binary prg =
   | Bytes lib -> lib
   | _ -> invalid_arg "a program without its binary"
 
+(* The seconds a round must gain for the search to go on. *)
+let min_progress = 1e-8
+
 (* A round's decision from the times of the beam's first and the round's
    fastest. [inf -. inf] is NaN, so two infinite times stop the search. *)
 type verdict = Go_on | Stop | Stop_at_fastest
 
-let verdict ~min_progress ~first ~fastest =
+let verdict ~first ~fastest =
   if fastest >= min_progress && first -. fastest >= min_progress then Go_on
   else if fastest < first then Stop_at_fastest
   else Stop
 
-let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
+let beam_search ~part ~link ~time ~samples ?(max_uops = 3000)
+    ?(allow_test_size = true) amt s =
   if amt < 1 then
     invalid_arg
       (Printf.sprintf "a beam search needs a positive width, not %d" amt);
   (* Read before the cache, so that a scalar without a sample raises. *)
   let vars = named samples (K.ast s) in
-  let allow_test_size =
-    Option.value allow_test_size ~default:(setting Setting.beam_estimate)
-  in
-  let key = cache_key ~part ~allow_test_size amt s in
+  let key = cache_key ~part ~max_uops ~allow_test_size amt s in
   match kept key with
   | Some opts -> reapplied s opts
   | None ->
       let beam_debug = setting Setting.beam_debug in
       let positionals = positionals samples (K.ast s) in
-      let min_progress = setting Setting.beam_min_progress /. 1e6 in
       let seen_libs = Hashtbl.create 256 in
       (* Candidates compile through the compiler's disk cache. *)
       let ren =
@@ -431,7 +425,7 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
          compile the rest. *)
       let compile ks f =
         Worker.iter
-          (fun (_, k) -> try_compile ren k)
+          (fun (_, k) -> try_compile ~max_uops ren k)
           (fun (i, k) r -> f i k r)
           (List.mapi (fun i k -> (i, k)) ks)
       in
@@ -565,7 +559,7 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
                       (Helpers.time_to_str ~w:0 tm);
                   again
             in
-            match verdict ~min_progress ~first:first_tm ~fastest:fastest_tm with
+            match verdict ~first:first_tm ~fastest:fastest_tm with
             | Go_on ->
                 let beam = List.take amt opts in
                 report ~exiting:false beam;

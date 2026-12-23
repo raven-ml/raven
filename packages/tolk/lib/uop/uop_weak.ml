@@ -10,15 +10,14 @@ open Shape
 
 (* Widths *)
 
-(* [committed u] is [commit_dtype u] with Int32 as the default integer, but an
-   expression whose bounds no 64-bit integer holds, bounds of one value
-   included, commits at Int64 and wraps there: bounds read a weak operand
-   wrapped at a committed operation's width, so an expression can be one such
-   value. Only such a constant raises. *)
+(* [committed u] is [commit_dtype u], but an expression whose bounds no 64-bit
+   integer holds, bounds of one value included, commits at Int64 and wraps
+   there: bounds read a weak operand wrapped at a committed operation's width,
+   so an expression can be one such value. Only such a constant raises. *)
 let committed u =
   if (not (is_const u)) && Dtype.equal (dtype u) Dtype.Weak_int && fits_no_int u
   then Dtype.Int64
-  else commit_dtype ~default_int:Dtype.Int32 u
+  else commit_dtype u
 
 (* The operations whose result reads their operands' signedness. *)
 let reads_sign =

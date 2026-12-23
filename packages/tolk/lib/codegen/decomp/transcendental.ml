@@ -659,14 +659,14 @@ let xpow_int base exponent dt =
    matchers, whose lazy state is atomic ({!Ops.Pattern_matcher.v}). *)
 let made = Helpers.Memo.create ()
 
-let patterns ~force ops =
-  Helpers.Memo.get made (force, ops) @@ fun () ->
+let patterns ops =
+  Helpers.Memo.get made ops @@ fun () ->
   let other_floats =
     List.filter
       (fun dt -> not (Dtype.mem dt transcendental_dtypes))
       Dtype.floats
   in
-  let lowered op = force || not (Op.Set.mem op ops) in
+  let lowered op = not (Op.Set.mem op ops) in
   let d = Upat.var "d" in
   let decompose (op, f) =
     if not (lowered op) then []

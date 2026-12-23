@@ -2,9 +2,7 @@
 the candidates it makes of real kernels, and the kernels it chooses under a
 measurement that computes each program's time.
 
-`actions` lists the table in order, and `actions_padto` the table under
-ENVIRONMENT, whose variables the module reads when it is imported. A
-kernel golden, named after the kernel, is the sink that compiling a real kernel
+`actions` lists the table in order. A kernel golden, named after the kernel, is the sink that compiling a real kernel
 hands to `apply_opts`. `targets` lists the renderers.
 
 `candidates` lists, for a kernel on a target, the positions `get_kernel_actions`
@@ -16,15 +14,10 @@ measurement `time` below in place of running programs: its optimisations, and
 how many times it measured. No program is compiled: the binary of a program is
 its source's bytes. The measurement is a function of what the program's kernel
 and launch record, so that tolk's suite can compute it too.
-`searches_environment` lists the same under ENVIRONMENT: there a transposing
-copy has no arithmetic, and each pad adds a selection per element, so the
-search leaves out a pad that a copy precedes in its round: it costs more than a
-thousand times the fewest operations so far.
+Of `sum_ints`, 1024 integers whose sum up to 1024 threads group, each adding
+the partials of all, the search leaves out a candidate that costs more than a
+thousand times the fewest operations of its round so far.
 """
-
-import contextlib
-import importlib
-import os
 
 import tinygrad.runtime.support.compiler_amd as compiler_amd
 
@@ -37,7 +30,7 @@ from graph import kernels, stage
 from tinygrad import Tensor, UOp, dtypes
 from tinygrad.codegen.opt import search
 from tinygrad.codegen.opt.postrange import Scheduler
-from tinygrad.helpers import Context, Target, getenv, prod
+from tinygrad.helpers import Context, Target, prod
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer, HIPRenderer, MetalRenderer
 from tinygrad.uop.ops import AxisType, KernelInfo, Ops
 
@@ -73,30 +66,6 @@ def actions():
     return ["action", "opt"], list(enumerate(search.actions))
 
 
-# The variables of the process in which tolk's suite checks what they
-# change, less those that only print.
-ENVIRONMENT = {"BEAM_PADTO": "1", "TC": "2", "BEAM_STRICT_MODE": "1", "BEAM_UOPS_MAX": "50"}
-
-
-@contextlib.contextmanager
-def environment():
-    os.environ.update(ENVIRONMENT)
-    getenv.cache_clear()
-    importlib.reload(search)
-    try:
-        yield
-    finally:
-        for k in ENVIRONMENT: del os.environ[k]
-        getenv.cache_clear()
-        importlib.reload(search)
-
-
-@table
-def actions_padto():
-    with environment():
-        return ["action", "opt"], list(enumerate(search.actions))
-
-
 # Kernels
 
 def last(*tensors): return kernels(*tensors)[-1]
@@ -116,6 +85,7 @@ KERNELS = {
     "transpose_33": lambda: last(empty(33, 33).T.contiguous()),
     "add_3d": lambda: last(empty(16, 16, 4096) + empty(16, 1, 4096)),
     "sum_rows": lambda: last(empty(32, 32).sum(1)),
+    "sum_ints": lambda: last(empty(1024, dtype=dtypes.int).sum()),
     "sum_3x3": lambda: last(empty(4096, 3, 3).sum((1, 2))),
     "pad_7x7": lambda: last(empty(64, 5, 5).pad(((0, 0), (1, 1), (1, 1))) + 1),
     "matmul_small": lambda: last(empty(8, 8) @ empty(8, 8)),
@@ -234,6 +204,7 @@ SEARCHES = [
     ("matmul_half", "metal", 1, False, True),
     ("matmul_half", "cuda", 1, True, True),
     ("pad_7x7", "hip", 1, False, True),
+    ("sum_ints", "metal", 1, False, True),
 ]
 
 
@@ -244,10 +215,3 @@ def searches():
         opts, count = searched(kernel, target, amt, failing, allow_test_size)
         rows.append((kernel, target, amt, failing, allow_test_size, repr(opts), count))
     return ["kernel", "target", "amt", "failing", "allow_test_size", "opts", "measurements"], rows
-
-
-@table
-def searches_environment():
-    with environment():
-        opts, count = searched("transpose_33", "metal", 1)
-    return ["kernel", "target", "amt", "opts", "measurements"], [("transpose_33", "metal", 1, repr(opts), count)]

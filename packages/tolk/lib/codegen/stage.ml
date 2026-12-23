@@ -66,16 +66,11 @@ let last_axis all =
 (* Depth *)
 
 let depth ?(used = 0) (ren : Renderer.t) tiles =
-  let stage = List.fold_left ( + ) 0 tiles in
-  if
-    (not (Setting.value Setting.stage))
-    || (not (ren.has_local && ren.has_shared))
-    || tiles = []
-    || List.exists (fun b -> b < copy) tiles
-  then 0
-  else if ren.async_copy && used + (2 * stage) <= ren.shared_max then 2
-  else if used + stage <= ren.shared_max then 1
-  else 0
+  let most = match ren.staging with Direct -> 0 | Waited -> 1 | Async -> 2 in
+  if tiles = [] || List.exists (fun b -> b < copy) tiles then 0
+  else
+    let stage = List.fold_left ( + ) 0 tiles in
+    max 0 (min most ((ren.shared_max - used) / stage))
 
 (* Layout *)
 
@@ -984,7 +979,7 @@ let staged_loads st =
    products of one kernel that read the same rows, as a SwiGLU's two projections
    of one input, copy them once. *)
 let staging (ren : Renderer.t) all ~used ~seen w =
-  let tiles = operand_tiles ~async:ren.async_copy all (operands_of w) in
+  let tiles = operand_tiles ~async:(ren.staging = Async) all (operands_of w) in
   let staged =
     List.filter_map (fun (x, t) -> if List.memq x seen then None else t) tiles
   in
@@ -999,7 +994,7 @@ let staging (ren : Renderer.t) all ~used ~seen w =
    gives them ({!operand_tiles}): each decoded operand's held loads
    ({!decoded_loads}), where it has copied loads and staging copies each. An
    operand whose loads are all held has no stage to carry it. Its loads are
-   copied only asynchronously ({!loads_of}), so no target without [async_copy]
+   copied only asynchronously ({!loads_of}), so only a target that copies so
    holds a tile. *)
 let held_tiles all tiles operands =
   let copied l = List.exists (fun (y, t) -> y == l && Option.is_some t) tiles in
@@ -1155,7 +1150,7 @@ let steps (ren : Renderer.t) sink ~k =
         | Some u -> u
         | None -> 1)
   in
-  if (not ren.async_copy) || n <= 1 || not (stageable all) then 1
+  if ren.staging <> Async || n <= 1 || not (stageable all) then 1
   else
     List.fold_left
       (fun u (w, s) -> if is Op.Wmma w then max u (least s) else u)
@@ -1344,7 +1339,8 @@ let admits (ren : Renderer.t) sink =
   let all = toposort ~calls:Skip sink in
   let core w =
     let tiles =
-      List.map snd (operand_tiles ~async:ren.async_copy all (operands_of w))
+      List.map snd
+        (operand_tiles ~async:(ren.staging = Async) all (operands_of w))
     in
     List.for_all Option.is_some tiles
     && Option.is_some (common_loops (List.filter_map Fun.id tiles))
@@ -1452,26 +1448,21 @@ let tile (ren : Renderer.t) ast (w : wmma) ~core_threads ~workgroups
   (* N's and M's extents are the product's, which a model's widths fix (440
      columns are 55 tiles of 8, a head of 110 rows 7 tiles of 16): where no
      plan's upcast divides one, as the half of the whole warp tile's does not,
-     and the core pads ({!Setting.tc_opt} [2]), it pads to a multiple of the
-     whole warp tile's, its padded columns or rows stored nowhere, and every
-     plan below divides it. Where the core pads, it tries the product's first
-     factor as its A, along M, so a pad of N alone could stage a product in one
-     order of its factors and leave it on the core's own tile in the other. M
-     pads only where no operand reads its rows in runs, the rows [in_run] holds
-     of at a padded count: rows in runs already have a plan, a warp's tiles
-     falling to what a run holds, and a pad would gate the operand that reads
-     them by rows its tile does not hold. On an RTX 5000 Ada bfloat16 products
-     of 65536 rows by 512 by 440 and by 136, whose core divides N but whose
-     tiles no plan divides, took 0.35 and 0.20 ms staged on 448 and 192 columns
-     against 0.67 and 0.71 on the unstaged core. *)
+     it pads to a multiple of the whole warp tile's, its padded columns or rows
+     stored nowhere, and every plan below divides it. Where the core pads, it
+     tries the product's first factor as its A, along M, so a pad of N alone
+     could stage a product in one order of its factors and leave it on the
+     core's own tile in the other. M pads only where no operand reads its rows
+     in runs, the rows [in_run] holds of at a padded count: rows in runs already
+     have a plan, a warp's tiles falling to what a run holds, and a pad would
+     gate the operand that reads them by rows its tile does not hold. On an RTX
+     5000 Ada bfloat16 products of 65536 rows by 512 by 440 and by 136, whose
+     core divides N but whose tiles no plan divides, took 0.35 and 0.20 ms
+     staged on 448 and 192 columns against 0.67 and 0.71 on the unstaged
+     core. *)
   let padded s0 d =
     let u = warp_tile / d in
-    if
-      s0 > 0 && u > 1
-      && Setting.value Setting.tc_opt >= 2
-      && s0 mod (u / 2) <> 0
-    then (s0 + u - 1) / u * u
-    else s0
+    if s0 > 0 && u > 1 && s0 mod (u / 2) <> 0 then (s0 + u - 1) / u * u else s0
   in
   let sn = padded sn0 n in
   let sm =
@@ -1533,7 +1524,7 @@ let tile (ren : Renderer.t) ast (w : wmma) ~core_threads ~workgroups
        is copied once a trip takes a head whole. *)
     let tiles whole =
       List.filter_map snd
-        (operand_tiles ~async:ren.async_copy ?whole all (operands_of c))
+        (operand_tiles ~async:(ren.staging = Async) ?whole all (operands_of c))
     in
     let within = lazy (tiles None) and whole = lazy (tiles (Some rk)) in
     let staged u =
@@ -2091,7 +2082,7 @@ let plan (ren : Renderer.t) ~frame ~held ~by_blocks sink =
    loop, so that a group computes no block that nothing reads. *)
 let host_plan (ren : Renderer.t) sink =
   match ren.private_max with
-  | Some frame when Setting.value Setting.stage && ren.target.device = "CPU" ->
+  | Some frame when ren.target.device = "CPU" ->
       let held = fst (reg_bytes sink) in
       let whole = plan ren ~frame:max_int ~held ~by_blocks:false sink in
       if held + footprint whole.staged <= frame then Some whole

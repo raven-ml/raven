@@ -13,11 +13,9 @@ let rejects f = raises_match (Exn.invalid_arg ?sub:None) f
 
 (* Targets and the pass *)
 
-(* [lacking dts] is a target that has every data type but [dts]; [told names f]
-   is [f ()] with the setting that names the data types to emulate. *)
+(* [lacking dts] is a target that has every data type but [dts]. *)
 let lacking dts = Renderer.v ~native:(fun dt -> not (List.mem dt dts)) target
 let everything = lacking []
-let told names f = Setting.context [ B (Setting.emulated_dtypes, names) ] f
 
 (* [emulate on kernel] is [kernel] rewritten for the target [on] by the pass as
    code generation runs it, with the weak constants of its rules committed. *)
@@ -609,6 +607,10 @@ let computes_group =
             [ Float64; Uint64; Bfloat16 ];
           ]
         (fun lacks ->
+          (* A double needs a 64-bit integer to be bitcast. *)
+          let lacks =
+            if List.mem Dtype.Int64 lacks then Dtype.Float64 :: lacks else lacks
+          in
           equal (list dtype)
             (List.filter
                (fun dt ->
@@ -622,35 +624,21 @@ let emulates_group =
     [
       cases
         "a narrow float or a 64-bit integer is emulated where the target lacks \
-         it or the setting names it, an unsigned 64-bit integer as the signed \
-         one"
-        ~id:(fun (lacks, named, dt, _) ->
-          Printf.sprintf "lacking %s, named [%s]: %s" (names lacks)
-            (String.concat "," named) (alias dt))
+         it, an unsigned 64-bit integer as the signed one"
+        ~id:(fun (lacks, dt, _) ->
+          Printf.sprintf "lacking %s: %s" (names lacks) (alias dt))
         Dtype.
           [
-            ([ Float16 ], [], Float16, true);
-            ([ Float16 ], [], Bfloat16, false);
-            ([], [ "half" ], Float16, true);
-            ([], [ "half" ], Float32, false);
-            ([], [], Fp8e4m3, false);
-            ([ Int64 ], [], Uint64, true);
-            ([], [ "long" ], Uint64, true);
-            ([], [ "ulong" ], Uint64, false);
-            ([ Uint64 ], [], Uint64, false);
-            ([ Float64 ], [], Float64, false);
-            ([], [ "float" ], Float32, false);
+            ([ Float16 ], Float16, true);
+            ([ Float16 ], Bfloat16, false);
+            ([], Fp8e4m3, false);
+            ([ Int64 ], Uint64, true);
+            ([ Uint64 ], Uint64, false);
+            ([ Float64 ], Float64, false);
+            ([ Float32 ], Float32, false);
           ]
-        (fun (lacks, named, dt, want) ->
-          equal bool want
-            (told named (fun () -> Decomp_dtype.emulates (lacking lacks) dt)));
-      test "the setting is read at emulates r" (fun () ->
-          let before = Decomp_dtype.emulates everything in
-          let named =
-            told [ "half" ] (fun () -> Decomp_dtype.emulates everything)
-          in
-          equal (pair bool bool) (false, true)
-            (told [ "half" ] (fun () -> before Float16), named Float16));
+        (fun (lacks, dt, want) ->
+          equal bool want (Decomp_dtype.emulates (lacking lacks) dt));
     ]
 
 (* Kernels *)
@@ -1674,12 +1662,11 @@ let long_ dt = dt
 
 (* Shifts of 64-bit integers on a target that emulates them
 
-   A target without 64-bit integers computes them on two 32-bit words, low first
-   (the setting names the type to emulate, as a target lacking it does). A count
-   is a number of bits whatever its words: the count's high word and any count
-   at or past the width count as much as a low word below 32. [shifted] states
-   the value, and a count is read in full, in the operand's type or in
-   Uint32. *)
+   A target without 64-bit integers computes them on two 32-bit words, low
+   first. A count is a number of bits whatever its words: the count's high word
+   and any count at or past the width count as much as a low word below 32.
+   [shifted] states the value, and a count is read in full, in the operand's
+   type or in Uint32. *)
 
 let of_int dt n = Dtype.truncate dt (`Int (Bigint.of_int n))
 
@@ -1713,9 +1700,6 @@ let shifted dt op x k : Dtype.value =
 let around p = Bigint.[ pred p; p; succ p ]
 let power n = Bigint.shift_left Bigint.one n
 let v_name = "shift_v"
-
-let emulate_long f =
-  Setting.context [ B (Setting.emulated_dtypes, [ "long" ]) ] f
 
 (* The storage of 64-bit values: the two words of each, low first. *)
 let in_words dt (xs : Dtype.value array) =
@@ -1800,9 +1784,9 @@ let long_shift_program =
     | Some prg -> prg
     | None ->
         let prg =
-          emulate_long (fun () ->
-              Codegen.to_program (long_shift_kernel dt cdt)
-                (Run.renderer Rig.host))
+          Codegen.to_program (long_shift_kernel dt cdt)
+            (Kernel_opts.target_of_cell "EMULATED_DTYPES=long"
+               (Run.renderer Rig.host))
         in
         Hashtbl.replace compiled (dt, cdt) prg;
         prg
@@ -2155,21 +2139,18 @@ let long_kernels dt =
    lacks. *)
 let goldens =
   List.concat_map
-    (fun dt ->
-      List.map (fun k -> (alias dt ^ "_" ^ k, [ dt ], [ dt ])) narrow_kernels)
+    (fun dt -> List.map (fun k -> (alias dt ^ "_" ^ k, [ dt ])) narrow_kernels)
     narrows
   @ Dtype.
       [
-        ("half_fp8e4m3_cast", [ Float16; Fp8e4m3 ], [ Float16; Fp8e4m3 ]);
-        ("bfloat16_half_cast", [ Float16; Bfloat16 ], [ Float16; Bfloat16 ]);
+        ("half_fp8e4m3_cast", [ Float16; Fp8e4m3 ]);
+        ("bfloat16_half_cast", [ Float16; Bfloat16 ]);
       ]
   @ List.concat_map
       (fun dt ->
-        List.map
-          (fun k -> (alias dt ^ "_" ^ k, [ Dtype.Int64 ], longs))
-          (long_kernels dt))
+        List.map (fun k -> (alias dt ^ "_" ^ k, longs)) (long_kernels dt))
       longs
-  @ [ ("ulong_named_alone", [ Dtype.Uint64 ], [ Dtype.Uint64 ]) ]
+  @ [ ("ulong_named_alone", [ Dtype.Uint64 ]) ]
 
 (* [golden name] is the sink of the golden [name], read once. *)
 let golden =
@@ -2188,9 +2169,9 @@ let same_graph want got =
   if not (Ops.equal want got) then
     equal text (Graph.to_string want) (Graph.to_string got)
 
-(* [rewrites_as_golden (name, named, lacks)] checks the golden [name] on the
-   target that lacks [lacks]. *)
-let rewrites_as_golden (name, _, lacks) =
+(* [rewrites_as_golden (name, lacks)] checks the golden [name] on the target
+   that lacks [lacks]. *)
+let rewrites_as_golden (name, lacks) =
   let file = name ^ ".golden" in
   let upstream = lazy (Golden.upstream file) in
   let recorded () =
@@ -2202,30 +2183,6 @@ let rewrites_as_golden (name, _, lacks) =
   if Golden.updating && not (Ops.equal (expected ()) (actual ())) then
     Golden.graph file (fun () -> Ops.sink [ input (); actual () ])
   else test file (fun () -> same_graph (expected ()) (actual ()))
-
-(* [told_as_lacking (name, named, lacks)] checks that the target told to emulate
-   [named] rewrites the golden's kernel as the one that lacks [lacks]: a type's
-   emulation is decided once per kernel. *)
-let told_as_lacking (name, named, lacks) =
-  test (name ^ ".golden") (fun () ->
-      let k = Ops.nth (golden name) 0 in
-      same_graph
-        (emulate (lacking lacks) k)
-        (told (List.map alias named) (fun () ->
-             emulate
-               (lacking (List.filter (fun dt -> not (List.mem dt named)) lacks))
-               k)))
-
-(* One kernel of each type, and the kernels of several: half_fp8e4m3_cast told
-   to emulate half alone, the target lacking e4m3. *)
-let told_goldens =
-  List.map (fun dt -> (alias dt ^ "_add", [ dt ], [ dt ])) (narrows @ longs)
-  @ Dtype.
-      [
-        ("half_fp8e4m3_cast", [ Float16 ], [ Float16; Fp8e4m3 ]);
-        ("bfloat16_half_cast", [ Float16; Bfloat16 ], [ Float16; Bfloat16 ]);
-        ("ulong_named_alone", [ Uint64 ], [ Uint64 ]);
-      ]
 
 (* The kernels of the goldens compute, emulated, what they compute natively. The
    kernels that compute in a narrow float are left out: emulated, they compute
@@ -2249,7 +2206,7 @@ let computes_natively =
 
 let natively_comparable =
   List.filter
-    (fun (name, _, _) ->
+    (fun (name, _) ->
       List.exists
         (fun dt ->
           List.exists (fun k -> name = alias dt ^ "_" ^ k) computes_natively)
@@ -2340,20 +2297,17 @@ let storages name =
 
 let emulated_goldens = Hashtbl.create 128
 
-let emulated_golden (name, named, lacks) =
+let emulated_golden (name, lacks) =
   match Hashtbl.find_opt emulated_goldens name with
   | Some k -> k
   | None ->
-      let k = Ops.nth (golden name) 0 in
-      let e =
-        told (List.map alias named) (fun () -> emulate (lacking lacks) k)
-      in
+      let e = emulate (lacking lacks) (Ops.nth (golden name) 0) in
       Hashtbl.add emulated_goldens name e;
       e
 
 (* [writes_natively g storage] checks that the golden [g]'s kernel writes,
    emulated, what it writes natively, its storage drawn. *)
-let writes_natively ((name, _, _) as g) storage =
+let writes_natively ((name, _) as g) storage =
   let k = Ops.nth (golden name) 0 in
   let native =
     Interpreter.writes
@@ -2407,7 +2361,7 @@ let writes_as_natively =
     (Gen.with_pp pp_storages
        (all
           (List.map
-             (fun (name, _, _) -> Gen.map (fun s -> (name, s)) (storages name))
+             (fun (name, _) -> Gen.map (fun s -> (name, s)) (storages name))
              natively_comparable)))
     (fun cases ->
       List.iter2
@@ -2431,8 +2385,6 @@ let pass =
   group "pm_dtype_decomps"
     [
       goldens_group;
-      group "emulates a type told to as one the target lacks"
-        (List.map told_as_lacking told_goldens);
       writes_as_natively;
       narrow_floats;
       sixty_four_bits;
@@ -2484,9 +2436,6 @@ let pass =
           in
           let k = kernel [] Int64 1 (fun _ -> c) in
           rejects (fun () -> decomps on_32_bits k));
-      test "a setting that names no data type is refused" (fun () ->
-          told [ "nonsense" ] (fun () ->
-              rejects (fun () -> decomps everything (add Float16))));
     ]
 
 let () =

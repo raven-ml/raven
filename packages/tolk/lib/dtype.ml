@@ -786,25 +786,13 @@ let by_name =
 
 let of_name s = Hashtbl.find_opt by_name s
 
-(* The data type a setting names, of the kind [is_kind] accepts. *)
-let setting_dtype setting ~kind is_kind =
-  let value = Setting.value setting in
-  match of_name (String.lowercase_ascii value) with
-  | Some dt when is_kind dt -> dt
-  | _ -> invalid_arg (strf "%s=%s is not %s" (Setting.key setting) value kind)
-
-let default_float () =
-  setting_dtype Setting.default_float ~kind:"a float of known width" (fun dt ->
-      mem dt floats)
-
-let default_int () =
-  setting_dtype Setting.default_int ~kind:"an integer of known width" (fun dt ->
-      mem dt ints)
+let default_float = Float32
+let default_int = Int32
 
 let of_string s =
   match String.lowercase_ascii s with
-  | "default_float" -> Ok (default_float ())
-  | "default_int" -> Ok (default_int ())
+  | "default_float" -> Ok default_float
+  | "default_int" -> Ok default_int
   | name -> (
       match of_name name with
       | Some dt -> Ok dt
@@ -812,21 +800,18 @@ let of_string s =
 
 let strong dt =
   match dt with
-  | Weak_int -> default_int ()
-  | Weak_float -> default_float ()
+  | Weak_int -> default_int
+  | Weak_float -> default_float
   | dt -> dt
 
-let commit_int ?default_int:first lo hi =
+let commit_int lo hi =
   if
     Bigint.equal lo hi
     && (Bigint.lt lo (int_min Int64) || Bigint.gt lo (int_max Uint64))
   then invalid_arg (strf "%s does not fit any integer" (Bigint.to_string lo));
-  let first = match first with Some dt -> dt | None -> default_int () in
-  if not (mem first ints) then
-    invalid_arg (Format.asprintf "%a is not an integer of known width" pp first);
   let holds dt = Bigint.leq (int_min dt) lo && Bigint.leq hi (int_max dt) in
   Option.value
-    (List.find_opt holds [ first; Int32; Int64; Uint64 ])
+    (List.find_opt holds [ default_int; Int64; Uint64 ])
     ~default:Int64
 
 let weak dt =
@@ -923,7 +908,7 @@ let least_upper = function
 let least_upper_float dt =
   if dt = Weak_int then Weak_float
   else if is_float dt then dt
-  else least_upper [ dt; default_float () ]
+  else least_upper [ dt; default_float ]
 
 let can_lossless_cast d0 d1 =
   if d0 = d1 || d0 = Bool then true

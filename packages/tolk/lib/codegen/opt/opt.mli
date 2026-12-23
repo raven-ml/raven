@@ -21,9 +21,7 @@ type t =
   | Tc of { axis : int; tc_select : int; tc_opt : int; use_tc : int }
       (** Use a tensor core on the reduction at [axis]: [tc_select] picks the
           core ([-1] the first that fits), [tc_opt] how far to relax its
-          requirements, from 0 to 2, and [use_tc] how to use it, 1 or 2.
-          [tc_opt] carries the level of {!Setting.tc_opt}, or the search's [2],
-          and [use_tc] that of {!Setting.use_tc}. *)
+          requirements, from 0 to 2, and [use_tc] how to use it, 1 or 2. *)
   | Split of { axis : int; amount : int; target : target; top : bool }
       (** Split [amount] out of [axis] into a new axis for [target], taken from
           the outer end if [top]. An [amount] of [0] takes the whole axis. *)

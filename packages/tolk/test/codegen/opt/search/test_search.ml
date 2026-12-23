@@ -59,18 +59,6 @@ let quietly ?(settings = []) f =
     :: settings)
     f
 
-(* The settings searches_environment.golden and actions_padto.golden are
-   recorded under. *)
-let environment f =
-  Setting.context
-    [
-      B (Setting.beam_padto, true);
-      B (Setting.use_tc, 2);
-      B (Setting.beam_strict_mode, true);
-      B (Setting.beam_uops_max, 50);
-    ]
-    f
-
 let opts = list Kernel_opts.opt
 let pp_opts = Testable.pp opts
 let opts_text o = Format.asprintf "%a" pp_opts o
@@ -83,8 +71,9 @@ let bool_of_cell = function
   | "False" -> false
   | c -> failf "no boolean %s" c
 
+(* The place of [o] among the search's actions. *)
 let position o =
-  match List.find_index (Opt.equal o) (Search.actions ()) with
+  match List.find_index (Opt.equal o) Search.actions with
   | Some i -> i
   | None -> failf "%a is no action" Opt.pp o
 
@@ -255,11 +244,12 @@ let middles ast : Search.samples =
       | _ -> s)
     { args = []; vars = [] } (Shape.variables ast)
 
-let search ?settings ?(part = part) ?allow_test_size ?samples
+let search ?settings ?(part = part) ?max_uops ?allow_test_size ?samples
     ~timing:(link, time) amt k =
   let samples = match samples with Some s -> s | None -> middles (K.ast k) in
   quietly ?settings (fun () ->
-      Search.beam_search ~part ~link ~time ~samples ?allow_test_size amt k)
+      Search.beam_search ~part ~link ~time ~samples ?max_uops ?allow_test_size
+        amt k)
 
 (* The search a compile runs, timed by [link] and [time] on [part]. *)
 let beam ~part ~link ~time ~samples width k =
@@ -338,26 +328,11 @@ let spread seed ~vars:_ prg i =
 let recorded_actions file =
   List.map (fun cell -> Kernel_opts.opt_of_cell (cell "opt")) (Golden.rows file)
 
-let tc_levels () =
-  List.filter_map
-    (function Opt.Tc t -> Some t.tc_opt | _ -> None)
-    (Search.actions ())
-
 let actions =
   group "actions"
     [
       test "lists the optimisations its golden states, in order" (fun () ->
-          equal opts (recorded_actions "actions.golden") (Search.actions ()));
-      test
-        "under BEAM_PADTO and TC=2, lists the optimisations its golden states, \
-         pads included" (fun () ->
-          environment (fun () ->
-              equal opts
-                (recorded_actions "actions_padto.golden")
-                (Search.actions ())));
-      test "asks for the tensor cores' levels whatever TC_OPT" (fun () ->
-          let levels o = Setting.context [ B (Setting.tc_opt, o) ] tc_levels in
-          equal (list int) (levels 0) (levels 2));
+          equal opts (recorded_actions "actions.golden") Search.actions);
     ]
 
 (* get_kernel_actions *)
@@ -425,20 +400,6 @@ let candidate_laws =
               (actions_of ~within:(fun k' -> lanes k' <= m) all)
               (actions_of (acted ~max_up:m k)))
           [ 1; 2; 4; 8 ]);
-    cases
-      "leaves out the candidates of more warp and local threads than \
-       BEAM_LOCAL_MAX"
-      ~id:name_of small (fun (kernel, target) ->
-        let k = scheduled kernel target in
-        let all = acted k in
-        List.iter
-          (fun m ->
-            equal
-              ~msg:(Printf.sprintf "BEAM_LOCAL_MAX %d" m)
-              opts
-              (actions_of ~within:(fun k' -> threads k' <= m) all)
-              (actions_of (acted ~settings:[ B (Setting.beam_local_max, m) ] k)))
-          [ 1; 4; 16 ]);
   ]
 
 (* The most threads a workgroup holds: a CUDA block's 1024 (the CUDA guide's
@@ -487,7 +448,7 @@ let local_split ~reduce n k =
 (* The copy, its first axis split into 256 local threads. *)
 let local_256 ren = opted ren (copy_4096 ()) [ local_split ~reduce:false 256 ]
 
-(* The copy in a full workgroup, from 16 threads that a pad to 32 doubles. *)
+(* The copy in a full workgroup. *)
 let full_workgroup ren most =
   opted ren (copy_4096 ())
     [ local_split ~reduce:false 16; local_split ~reduce:false (most / 16) ]
@@ -511,40 +472,16 @@ let partials k =
   in
   List.fold_left (fun m r -> max m (joined r)) 1 (K.reduceops k)
 
-(* Past BEAM_LOCAL_MAX, with pads of local axes among the actions. *)
-let unbounded k =
-  acted
-    ~settings:
-      [ B (Setting.beam_padto, true); B (Setting.beam_local_max, 1 lsl 20) ]
-    k
-
 let most_of f acted = List.fold_left (fun m (_, k) -> max m (f k)) 0 acted
 
 (* The bounds a candidate keeps are Postrange.Scheduler.apply_opt's: a workgroup
    of at most the renderer's threads, and a float sum of at most Chains.chain
-   threads' partials. A search reaches them past BEAM_LOCAL_MAX, and through
-   pads of local axes. *)
+   threads' partials. A search reaches them through its splits. *)
 let candidate_bounds =
   [
-    cases
-      "a candidate's workgroup holds at most its renderer's threads, past \
-       BEAM_LOCAL_MAX"
-      ~id:fst block_targets (fun (t, most) ->
-        let acted =
-          acted
-            ~settings:[ B (Setting.beam_local_max, 1 lsl 20) ]
-            (local_256 (renderer_of t))
-        in
-        equal int most (most_of threads acted));
-    cases
-      "a candidate that pads a local axis holds at most its renderer's threads"
-      ~id:fst block_targets (fun (t, most) ->
-        equal int most
-          (most_of threads (unbounded (full_workgroup (renderer_of t) most))));
-    cases "a candidate that pads a local axis adds at most 256 partials" ~id:fst
-      block_targets (fun (t, _) ->
-        equal int 256
-          (most_of partials (unbounded (grouped_sum (renderer_of t)))));
+    cases "a candidate's workgroup holds at most its renderer's threads" ~id:fst
+      block_targets (fun (t, most) ->
+        equal int most (most_of threads (acted (local_256 (renderer_of t)))));
     (let pp ppf picks =
        Format.fprintf ppf "picks %s"
          (String.concat " " (List.map string_of_int picks))
@@ -562,7 +499,7 @@ let candidate_bounds =
          let rec walk t most k = function
            | [] -> ()
            | pick :: picks -> (
-               match unbounded k with
+               match acted k with
                | [] -> ()
                | acted ->
                    List.iter (bounded t most) acted;
@@ -647,15 +584,16 @@ let candidates_reported =
            (scheduled "sum_rows" "metal"));
       not_equal string "" (output ()))
 
-(* [out[i * 16 + u] = u] over 64 [i] and an upcast axis of [n] lanes, [n] in [1,
-   16]: whether a candidate has more than 4 lanes is [n]'s to decide. *)
-let variable_lanes () =
+(* [out[i * most + u] = u] over 64 [i] and an upcast axis of [n] lanes, [n] in
+   [1, most]: whether a candidate has more than a quarter as many is [n]'s to
+   decide. *)
+let variable_lanes most =
   let z n = `Int (Bigint.of_int n) in
-  let n = Ops.variable "n" (z 1) (z 16) in
+  let n = Ops.variable "n" (z 1) (z most) in
   let u = Ops.range ~axis_type:Upcast (Sym n) [ 1 ]
   and i = Ops.range ~axis_type:Weak (Int 64) [ 0 ] in
-  let out = Shape.param ~shape:[ Ops.Int (64 * 16) ] 0 Float32 in
-  let at = Ops.O.((i * Ops.int 16) + u) in
+  let out = Shape.param ~shape:[ Ops.Int (64 * most) ] 0 Float32 in
+  let at = Ops.O.((i * Ops.int most) + u) in
   scheduled_ast
     (Ops.sink ~kernel:(Ops.kernel_info ())
        [
@@ -670,7 +608,7 @@ let lanes_by_variable =
     "raises Invalid_argument when a variable decides whether a candidate has \
      too many lanes" (fun () ->
       raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-          acted ~max_up:4 (variable_lanes ())))
+          acted ~max_up:4 (variable_lanes 16)))
 
 let get_kernel_actions =
   group "get_kernel_actions"
@@ -937,8 +875,8 @@ let decoded_product () =
     [ Ops.end_ (Ops.store (Ops.index c [ (i * int n) + j ]) sum) [ i; j ] ]
 
 (* The program [ast] compiles to on [ren] with the optimisations [opts]. *)
-let compiled_with ?(settings = []) ast ren opts =
-  quietly ~settings (fun () ->
+let compiled_with ast ren opts =
+  quietly (fun () ->
       Codegen.to_program
         (with_info (fun i -> { i with opts_to_apply = Some opts }) ast)
         ren)
@@ -967,10 +905,7 @@ let paths =
       host,
       fun ast ren p ->
         binary p
-        <> binary
-             (compiled_with
-                ~settings:[ B (Setting.stage, false) ]
-                ast ren (applied p)) );
+        <> binary (compiled_with ast (Kernel_opts.unstaged ren) (applied p)) );
     ("a staged tensor core", "matmul_small", renderer "metal", staged);
     ("a staged tensor core", "matmul_half", renderer "cuda", staged);
     ("a staged tensor core", "matmul_half", renderer "hip", staged);
@@ -1080,14 +1015,11 @@ let linked_under m name =
   let c = counts () in
   let ren = Renderer.with_compiler (counting c) (renderer "metal") in
   let timing, linked = instant () in
-  ignore
-    (search
-       ~settings:[ B (Setting.beam_uops_max, m) ]
-       ~timing 1 (scheduled_for ren name));
+  ignore (search ~max_uops:m ~timing 1 (scheduled_for ren name));
   (linked (), List.map fst (compiled c))
 
 let uops_bound =
-  test "compiles and times no candidate of BEAM_UOPS_MAX instructions or more"
+  test "compiles and times no candidate of max_uops instructions or more"
     (fun () ->
       let all, _ = linked_under max_int "add_small" in
       let m = List.fold_left (fun m p -> max m (instructions p)) 0 all in
@@ -1100,13 +1032,6 @@ let uops_bound =
       equal ~msg:"compiled" (list string)
         (List.sort_uniq String.compare (List.map binary kept))
         (List.sort_uniq String.compare sources))
-
-let uops_unbounded =
-  cases "compiles every candidate when BEAM_UOPS_MAX is 0 or less"
-    ~id:string_of_int [ 0; -1 ] (fun m ->
-      let all, _ = linked_under max_int "add_small" in
-      let kept, _ = linked_under m "add_small" in
-      equal (list opts) (List.map applied all) (List.map applied kept))
 
 (* A renderer whose compiler rejects each source whose length [every] divides
    (default 3), with [reject ()], and the count of rejections. *)
@@ -1210,7 +1135,7 @@ let programs_not_kept =
 
 let compiles_group =
   group "beam_search compiles"
-    ([ times_what_runs; member_alone; uops_bound; uops_unbounded ]
+    ([ times_what_runs; member_alone; uops_bound ]
     @ uncompilable
     @ [ binaries_kept; programs_not_kept ])
 
@@ -1264,18 +1189,16 @@ let incumbent calls d =
        (fun (p, ts) -> if depth p = d then ts else [])
        (samples_of calls))
 
-(* A search of [kernel], under BEAM_PADTO if [padto], of width [amt], sampled by
-   [spread seed]: its choice and samples. The covers of the candidates a round
-   drops before timing them read its compilations. *)
-let spread_search (kernel, padto) amt seed =
+(* A search of [kernel] of width [amt], sampled by [spread seed]: its choice and
+   samples. The covers of the candidates a round drops before timing them read
+   its compilations. *)
+let spread_search kernel amt seed =
   let c = counts () in
   let ren = Renderer.with_compiler (counting c) (renderer "metal") in
   let timing, record = sampling (spread seed) in
   let chosen =
     K.applied_opts
-      (search
-         ~settings:[ B (Setting.beam_padto, padto) ]
-         ~allow_test_size:false ~timing amt (scheduled_for ren kernel))
+      (search ~allow_test_size:false ~timing amt (scheduled_for ren kernel))
   in
   let r = record () in
   let linked = List.map binary r.linked and compiled = compiled c in
@@ -1287,29 +1210,26 @@ let spread_search (kernel, padto) amt seed =
 
 (* The kernels the timing laws search: the cheapest whose searches go past their
    first round and time a binary again. *)
-let timing_kernels =
-  [ ("add_small", false); ("variable_rows", false); ("symbolic", false) ]
-
-let pp_kernel ppf (kernel, padto) =
-  Format.fprintf ppf "%s%s" kernel (if padto then " under BEAM_PADTO" else "")
+let timing_kernels = [ "add_small"; "variable_rows"; "symbolic" ]
 
 let search_draws =
   Gen.(
     with_pp
       (fun ppf (kernel, amt, seed) ->
-        Format.fprintf ppf "%a, width %d, seed %d" pp_kernel kernel amt seed)
+        Format.fprintf ppf "%s, width %d, seed %d" kernel amt seed)
       (triple (of_list timing_kernels) (int_range 1 3) nat))
 
-(* transpose_33's pads on the host make 1000 times the operations of its splits:
-   rounds that drop candidates for their operations. Of the covers of the laws
-   below, this example alone holds "a candidate of too many operations" on every
-   run, which no drawn case reaches, and "an early stop", which a drawn case
-   reaches about half the time: its second round, which always runs, times
-   candidates of more than three times its first's least. *)
-let padded_transpose = (("transpose_33", true), 2, 0)
+(* sum_ints groups its sum by up to 1024 threads, each of which adds as many
+   partials, 1000 times the operations of its fewest: rounds that drop
+   candidates for their operations. Of the covers of the laws below, this
+   example alone holds "a candidate of too many operations" on every run, which
+   no drawn case reaches, and "an early stop", which a drawn case reaches about
+   half the time: its second round, which always runs, times candidates of more
+   than three times its first's least. *)
+let grouped_ints = ("sum_ints", 2, 0)
 
 let early_stops =
-  prop ~count:20 ~examples:[ padded_transpose ]
+  prop ~count:20 ~examples:[ grouped_ints ]
     "samples a candidate's first timing until its least exceeds three times \
      the beam's first's, three times at most"
     search_draws (fun (kernel, amt, seed) ->
@@ -1336,7 +1256,7 @@ let early_stops =
 
 let rounds =
   [
-    test "goes on while the fastest gains BEAM_MIN_PROGRESS or more" (fun () ->
+    test "goes on while the fastest gains 0.01 us or more" (fun () ->
         let _, calls =
           searched_by_depth [ 0.; 2. *. min_progress; min_progress; 1. ]
         in
@@ -1347,12 +1267,11 @@ let rounds =
         greater int ~msg:"a second round's samples" ~than:0
           (List.length (of_depth 2 calls));
         equal int 1 (List.length (K.applied_opts k)));
-    test "ends when the fastest takes less than BEAM_MIN_PROGRESS" (fun () ->
+    test "ends when the fastest takes less than 0.01 us" (fun () ->
         let k, calls = searched_by_depth [ 0.; min_progress /. 2.; 0. ] in
         equal (list opts) [] (of_depth 2 calls);
         equal int 1 (List.length (K.applied_opts k)));
-    test "keeps the fastest alone when it gains less than BEAM_MIN_PROGRESS"
-      (fun () ->
+    test "keeps the fastest alone when it gains less than 0.01 us" (fun () ->
         let k, _ =
           searched_by_depth [ 0.; 1e-3; 1e-3 -. (min_progress /. 2.) ]
         in
@@ -1371,10 +1290,10 @@ let fastest calls d =
     None (samples_of calls)
 
 let rounds_law =
-  prop ~count:30 ~examples:[ padded_transpose ]
+  prop ~count:30 ~examples:[ grouped_ints ]
     "after a round, times the beam's first and its fastest again in turn, goes \
-     on while the fastest beats the beam's first by BEAM_MIN_PROGRESS or more, \
-     and keeps the last round's fastest if it beat it"
+     on while the fastest beats the beam's first by 0.01 us or more, and keeps \
+     the last round's fastest if it beat it"
     search_draws (fun (kernel, amt, seed) ->
       let chosen, calls = spread_search kernel amt seed in
       let again = (timings calls).again in
@@ -1424,7 +1343,7 @@ let rounds_law =
 
 let chooses_the_fastest =
   prop ~count:20 "chooses the fastest program it measured, at steady times"
-    search_draws (fun ((kernel, _), amt, seed) ->
+    search_draws (fun (kernel, amt, seed) ->
       let timing, calls = recording (drawn_time seed) in
       let k = scheduled kernel "metal" in
       let chosen = search ~timing amt k in
@@ -1473,13 +1392,12 @@ let too_much_compute =
   test
     "times no candidate of more than 1000 times the fewest operations of its \
      round so far" (fun () ->
-      Setting.context [ B (Setting.beam_padto, true) ] @@ fun () ->
       let c = counts () in
       let ren = Renderer.with_compiler (counting c) (renderer "metal") in
       let timing, record =
         sampling (fun ~vars prg _ -> golden_time ~failing:false ~vars prg)
       in
-      ignore (search ~timing 1 (scheduled_for ren "transpose_33"));
+      ignore (search ~timing 1 (scheduled_for ren "sum_ints"));
       let calls () = (record ()).calls in
       let linked = List.map binary (record ()).linked in
       greater int ~msg:"measured" ~than:0 (List.length linked);
@@ -1560,14 +1478,6 @@ let recorded_searches =
       Golden.cases
         ~key:[ "kernel"; "target"; "amt"; "failing"; "allow_test_size" ]
         "searches.golden" searched;
-      Golden.cases ~key:[ "kernel"; "target"; "amt" ]
-        "searches_environment.golden" (fun cell ->
-          environment (fun () ->
-              searched (fun c ->
-                  match c with
-                  | "failing" -> "False"
-                  | "allow_test_size" -> "True"
-                  | c -> cell c)));
     ]
 
 (* A device whose clock changes between rounds: a sample of a program takes
@@ -1621,9 +1531,7 @@ let clock_between_rounds =
      rounds"
     Gen.(
       with_pp pp
-        (quad
-           (of_list (List.map fst timing_kernels))
-           (int_range 1 3) nat
+        (quad (of_list timing_kernels) (int_range 1 3) nat
            (pair bool (list ~size:(constant 6) (of_list [ 0.5; 1.; 1.5; 2. ])))))
     (fun (kernel, amt, seed, (slower, later)) ->
       let chosen clocks =
@@ -1725,18 +1633,6 @@ let test_size =
           let splits = List.filter_map split (calls ()) in
           greater int ~msg:"programs in blocks" ~than:0 (List.length splits);
           List.iter (fun (n, size) -> equal int n size) splits);
-      test "takes BEAM_ESTIMATE's value when not given allow_test_size"
-        (fun () ->
-          let timing, calls = recording (golden_time ~failing:false) in
-          ignore
-            (search
-               ~settings:[ B (Setting.beam_estimate, false) ]
-               ~timing 1
-               (scheduled "add_large" "metal"));
-          greater int ~than:65536
-            (List.fold_left
-               (fun m c -> max m (workgroups ~vars:c.vars c.prg))
-               0 (calls ())));
       test "measures every workgroup without allow_test_size" (fun () ->
           let timing, calls = recording (golden_time ~failing:false) in
           ignore
@@ -1760,11 +1656,11 @@ let test_size =
 (* beam_search keeps its choice *)
 
 (* A search under the cache, on the part [part], and its optimisations. *)
-let cached ?(settings = []) ?allow_test_size ~part ~timing amt k =
+let cached ?(settings = []) ?max_uops ?allow_test_size ~part ~timing amt k =
   K.applied_opts
     (search ~part
        ~settings:(B (Setting.cachelevel, 1) :: settings)
-       ?allow_test_size ~timing amt k)
+       ?max_uops ?allow_test_size ~timing amt k)
 
 let kept =
   test "a search kept compiles, links and times nothing" (fun () ->
@@ -1801,6 +1697,7 @@ let ignored =
 type keyed = {
   kernel : string;
   amt : int;
+  max_uops : int;
   allow_test_size : bool;
   ren : Renderer.t;
   part : string;
@@ -1812,25 +1709,16 @@ type keyed = {
 let declared = Setting.int ~reach:Output "TOLK_TEST_SEARCH" 0
 let changed setting s = { s with settings = setting :: s.settings }
 
-(* [r] under another name, a renderer of its target alike. *)
-let renamed (r : Renderer.t) =
-  Renderer.v ~name:(r.name ^ " another") ~suffix:r.suffix
-    ~supports_float4:r.supports_float4 ~half8:r.half8 ?registers:r.registers
-    ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared:r.has_shared
-    ~global_max:r.global_max ~local_max:r.local_max
-    ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
-    ~async_copy:r.async_copy ~tensor_cores:r.tensor_cores
-    ~per_byte_first:r.per_byte_first ~units:r.units ~in_flight:r.in_flight
-    ~extra_matcher:r.extra_matcher ~packed_args:r.packed_args
-    ~code_for_op:r.code_for_op ~native:r.native ~render:r.render
-    ~compiler:r.compiler r.target
-
 let keys =
   [
     ("the kernel", fun s -> { s with kernel = "sum_rows" });
     ("the width", fun s -> { s with amt = 2 });
+    ("max_uops", fun s -> { s with max_uops = 2999 });
     ("allow_test_size", fun s -> { s with allow_test_size = false });
-    ("the renderer's name", fun s -> { s with ren = renamed s.ren });
+    ( "the renderer's name",
+      fun s ->
+        let name = s.ren.name ^ " another" in
+        { s with ren = Kernel_opts.rebuilt ~name s.ren } );
     ( "the renderer's target",
       fun s -> { s with ren = renderer_of "METAL:METAL:Apple8" } );
     ( "the compiler's table",
@@ -1840,14 +1728,6 @@ let keys =
         in
         { s with ren = Renderer.with_compiler table s.ren } );
     ("the part", fun s -> { s with part = s.part ^ " another" });
-    ("TC", changed (B (Setting.use_tc, 2)));
-    ("BEAM_PADTO", changed (B (Setting.beam_padto, true)));
-    ("BEAM_UOPS_MAX", changed (B (Setting.beam_uops_max, 2999)));
-    ("BEAM_UPCAST_MAX", changed (B (Setting.beam_upcast_max, 255)));
-    ("BEAM_LOCAL_MAX", changed (B (Setting.beam_local_max, 1023)));
-    ("BEAM_MIN_PROGRESS", changed (B (Setting.beam_min_progress, 0.02)));
-    ("BEAM_ESTIMATE", changed (B (Setting.beam_estimate, false)));
-    ("TRANSCENDENTAL", changed (B (Setting.transcendental, 2)));
     ("a setting its caller declares", changed (B (declared, 1)));
   ]
 
@@ -1858,6 +1738,7 @@ let keyed_on =
         {
           kernel = "add_small";
           amt = 1;
+          max_uops = 3000;
           allow_test_size = true;
           ren = renderer "metal";
           part = unique "keyed";
@@ -1865,8 +1746,8 @@ let keyed_on =
         }
       in
       let searched timing s =
-        cached ~settings:s.settings ~allow_test_size:s.allow_test_size
-          ~part:s.part ~timing s.amt
+        cached ~settings:s.settings ~max_uops:s.max_uops
+          ~allow_test_size:s.allow_test_size ~part:s.part ~timing s.amt
           (scheduled_for s.ren s.kernel)
       in
       let other = change base in
@@ -1926,28 +1807,20 @@ let favouring favoured ~vars:_ prg =
 
 let kinds =
   [
-    ( "a tensor core",
-      "matmul_small",
-      [],
-      function Opt.Tc _ -> true | _ -> false );
-    ("a swap", "matmul_small", [], function Opt.Swap _ -> true | _ -> false);
-    ( "a pad",
-      "add_small",
-      [ Setting.B (Setting.beam_padto, true) ],
-      function Opt.Padto _ -> true | _ -> false );
+    ("a tensor core", "matmul_small", function Opt.Tc _ -> true | _ -> false);
+    ("a swap", "matmul_small", function Opt.Swap _ -> true | _ -> false);
   ]
 
 let kept_kinds =
   cases "a search kept keeps an optimisation of each kind, as"
-    ~id:(fun (kind, _, _, _) -> kind)
+    ~id:(fun (kind, _, _) -> kind)
     kinds
-    (fun (_, name, settings, favoured) ->
+    (fun (_, name, favoured) ->
       let part = unique "kinds" in
       let timing, _ = recording (favouring favoured) in
-      let first = cached ~settings ~part ~timing 1 (scheduled name "metal") in
+      let first = cached ~part ~timing 1 (scheduled name "metal") in
       satisfies ~claim:"holds the kind" opts (List.exists favoured) first;
-      equal opts first
-        (cached ~settings ~part ~timing:untimed 1 (scheduled name "metal")))
+      equal opts first (cached ~part ~timing:untimed 1 (scheduled name "metal")))
 
 (* Damage reaches every entry of the table, so the searches that damage it run
    in a process of their own, on a cache of their own. The part prints the first
@@ -2060,9 +1933,7 @@ let refusals =
               search ~timing:constant amt (scheduled "sum_rows" "metal")));
       test "as get_kernel_actions does" (fun () ->
           raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-              search
-                ~settings:[ B (Setting.beam_upcast_max, 4) ]
-                ~timing:constant 1 (variable_lanes ())));
+              search ~timing:constant 1 (variable_lanes 1024)));
     ]
 
 let () =

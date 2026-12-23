@@ -830,13 +830,12 @@ let decomposed (ren : Renderer.t) sink =
      divides by a constant its own way, and a renderer without one would issue a
      division. *)
   let disable_fast_idiv = setting Setting.disable_fast_idiv && not selects in
-  let force = setting Setting.transcendental >= 2 in
   let late =
     concat
       [
         lift early;
         Decomp_op.late_patterns ~disable_fast_idiv supported_ops;
-        lift (Transcendental.patterns ~force supported_ops);
+        lift (Transcendental.patterns supported_ops);
       ]
   in
   let folds = if selects then [ lift Decomp_op.uncompiled_patterns ] else [] in

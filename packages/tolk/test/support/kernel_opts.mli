@@ -27,15 +27,45 @@ val opts_of_cell : string -> Opt.t list
 
 val settings_of_cell : string -> Setting.binding list
 (** [settings_of_cell s] binds the settings of [s], space-separated [NAME=value]
-    pairs such as [TC=2 ALLOW_TF32=1], which name the environment variables of
-    {!Setting.use_tc}, {!Setting.tc_opt}, {!Setting.tc_select},
-    {!Setting.tc_min_globals}, {!Setting.allow_tf32}, {!Setting.noopt},
-    {!Setting.emulated_dtypes}, {!Setting.disable_fast_idiv} and
-    {!Setting.transcendental}. The empty cell binds nothing.
+    pairs such as [ALLOW_TF32=1], which name the environment variables of
+    {!Setting.allow_tf32}, {!Setting.noopt} and {!Setting.disable_fast_idiv}. A
+    pair that {!target_of_cell} reads binds nothing, and nor does the empty
+    cell.
 
     Raises [Failure] naming a pair that is none of these. *)
 
 (** {1:renderers Renderers} *)
+
+val rebuilt :
+  ?name:string ->
+  ?registers:Renderer.registers option ->
+  ?private_max:int option ->
+  ?has_shared:bool ->
+  ?staging:Renderer.staging ->
+  ?tensor_cores:Tc.t list ->
+  ?units:int ->
+  ?in_flight:int ->
+  ?native:(Dtype.t -> bool) ->
+  ?render:(Ops.t list -> string) ->
+  Renderer.t ->
+  Renderer.t
+(** [rebuilt r] is [r] with the fields given. A program is kept under its
+    renderer's name ({!Codegen.program_key}), so a renderer that compiles
+    otherwise than [r] takes another [name]. *)
+
+val unstaged : Renderer.t -> Renderer.t
+(** [unstaged r] is [r], under another name, whose kernels read every operand
+    where it lies: its tensor cores take none through shared memory, and it
+    bounds no frame, so that the host holds no panel. *)
+
+val target_of_cell : string -> Renderer.t -> Renderer.t
+(** [target_of_cell s r] is [r] as the settings of [s] that tolk has as facts of
+    its target change it, under another name unless [s] is empty: at [TC=0] it
+    has no tensor core, and at [EMULATED_DTYPES=long,half] it lacks those data
+    types, {!Dtype.Uint64} with {!Dtype.Int64}. [TC_OPT=2] is the level at which
+    tolk's cores pad, and changes nothing.
+
+    Raises [Failure] on another [TC] or [TC_OPT]. *)
 
 val renderer_of_row : (string -> string) -> Renderer.t
 (** [renderer_of_row cell] is the renderer of a row with the columns [device],
@@ -43,12 +73,12 @@ val renderer_of_row : (string -> string) -> Renderer.t
     registers' number and bytes as [16x32] or none if empty, and the tensor
     cores of its device and architecture: {!Tc.metal} on [METAL], [Tc.cuda arch]
     on [CUDA] and [NV], and [Tc.amd arch] on [AMD], none elsewhere. Its
-    {!Tolk.Renderer.t.simd_threads} and {!Tolk.Renderer.t.local_threads_max}
-    are its device's and architecture's: 64 and 1024 on gfx9, 1 and 1 on
-    [CPU], and 32 and 1024 elsewhere. A column
-    [per_byte_first] gives {!Tolk.Renderer.t.per_byte_first}, and a column
-    [units] {!Tolk.Renderer.t.units}, each its default where the row has none
-    or it is empty.
+    {!Tolk.Renderer.t.simd_threads} and {!Tolk.Renderer.t.local_threads_max} are
+    its device's and architecture's: 64 and 1024 on gfx9, 1 and 1 on [CPU], and
+    32 and 1024 elsewhere. It stages no operand. A column [per_byte_first] gives
+    {!Tolk.Renderer.t.per_byte_first}, and a column [units]
+    {!Tolk.Renderer.t.units}, each its default where the row has none or it is
+    empty.
 
     Raises [Failure] if their number is not the row's [tensor_cores]. *)
 

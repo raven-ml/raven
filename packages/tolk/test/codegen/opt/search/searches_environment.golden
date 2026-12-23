@@ -1,2 +1,0 @@
-kernel	target	amt	opts	measurements
-transpose_33	metal	1	(Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.LOCAL)))	20

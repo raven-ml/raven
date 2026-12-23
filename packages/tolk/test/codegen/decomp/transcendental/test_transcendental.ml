@@ -469,9 +469,9 @@ let transcendentals dt =
   let d = x dt in
   Ops.sink [ Ops.exp2 d; Ops.log2 d; sin d; Ops.sqrt d ]
 
-let rewrite ?(force = false) ops sink =
+let rewrite ops sink =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
-    (After_sources (T.patterns ~force (Op.Set.of_list ops)))
+    (After_sources (T.patterns (Op.Set.of_list ops)))
 
 (* [rewritten op dt] is [op] of a [dt] input, rewritten by the patterns of a
    target that has none of the operations. *)
@@ -573,7 +573,7 @@ let patterns =
       ~pp:(fun ppf _ -> Format.pp_print_string ppf "<matcher>")
       ~equal:( == )
   in
-  let first ~force ops = rewrite ~force ops (transcendentals Dtype.Float32) in
+  let first ops = rewrite ops (transcendentals Dtype.Float32) in
   group "patterns"
     [
       group "rewrite each graph as its golden states"
@@ -586,8 +586,6 @@ let patterns =
         @ [
             Golden.graph "patterns_all_float.golden" (fun () ->
                 rewrite all_ops (transcendentals Float32));
-            Golden.graph "patterns_all_forced_float.golden" (fun () ->
-                rewrite ~force:true all_ops (transcendentals Float32));
             Golden.graph "patterns_exp2_log2_float.golden" (fun () ->
                 rewrite Op.[ Exp2; Log2 ] (transcendentals Float32));
             Golden.graph "patterns_sqrt_bfloat16.golden" (fun () ->
@@ -605,19 +603,13 @@ let patterns =
       narrow_law;
       test "equal arguments give one matcher" (fun () ->
           equal same
-            (T.patterns ~force:false (Op.Set.of_list Op.[ Exp2; Sqrt ]))
-            (T.patterns ~force:false (Op.Set.of_list Op.[ Sqrt; Exp2 ])));
+            (T.patterns (Op.Set.of_list Op.[ Exp2; Sqrt ]))
+            (T.patterns (Op.Set.of_list Op.[ Sqrt; Exp2 ])));
       test "a set gets its own rules after another's" (fun () ->
-          let exp2 = first ~force:false Op.[ Exp2 ] in
-          let none = first ~force:false [] in
-          equal Uops.uop exp2 (first ~force:false Op.[ Exp2 ]);
-          equal Uops.uop none (first ~force:false []));
-      test "force gets its own rules after the other's" (fun () ->
-          let kept = first ~force:false Op.[ Exp2 ] in
-          let forced = first ~force:true Op.[ Exp2 ] in
-          equal Uops.uop kept (first ~force:false Op.[ Exp2 ]);
-          equal Uops.uop forced (first ~force:true Op.[ Exp2 ]);
-          not_equal Uops.uop kept forced);
+          let exp2 = first Op.[ Exp2 ] in
+          let none = first [] in
+          equal Uops.uop exp2 (first Op.[ Exp2 ]);
+          equal Uops.uop none (first []));
     ]
 
 (* Special values

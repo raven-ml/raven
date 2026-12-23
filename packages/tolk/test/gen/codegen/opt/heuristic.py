@@ -4,20 +4,17 @@ hand_coded_optimizations chooses for real kernels, per renderer.
 A kernel golden, named after the kernel, is the sink that compiling a real
 kernel hands to `apply_opts`. `cases.golden` lists each case: a kernel, a
 renderer, the settings it runs under, and the optimisations chosen. The graphs
-that applying optimisations makes are Postrange's goldens. A setting whose name
-starts with MV is an environment variable, which tinygrad reads through the
-cached `getenv`. `renderers.golden` is what each renderer tells the heuristic.
+that applying optimisations makes are Postrange's goldens. `renderers.golden` is what each renderer tells the heuristic.
 """
 
 import functools
-import os
 
 from golden import attempt, graph, table
 from graph import kernels, stage
 from tinygrad import Tensor, UOp, dtypes
 from tinygrad.codegen.opt.heuristic import hand_coded_optimizations
 from tinygrad.codegen.opt.postrange import Scheduler, apply_opts
-from tinygrad.helpers import Context, Target, getenv
+from tinygrad.helpers import Context, Target
 from tinygrad.renderer import Renderer, tc
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer, HIPRenderer, MetalRenderer
 from tinygrad.uop.ops import Ops
@@ -331,16 +328,8 @@ for kernel in KERNELS:
         case(kernel, renderer)
 for renderer in ["metal", "cuda", "amd"]:
     case("matmul_half", renderer, "_no_tc", TC=0)
-    case("matmul_half", renderer, "_tc_shape", TC=2)
-    case("matmul_half", renderer, "_tc_min_globals", TC_MIN_GLOBALS=64)
-    case("matmul_half", renderer, "_tc_min_globals_1", TC_MIN_GLOBALS=1)
     case("matmul_half_ragged", renderer, "_tc_opt_2", TC_OPT=2)
-    case("conv_half", renderer, "_tc_opt_1", TC_OPT=1)
-case("matmul_half", "metal", "_tc_select_2", TC_SELECT=2)
 case("matmul", "cuda", "_tf32", ALLOW_TF32=1)
-# the matrix-vector layouts' switch, from the environment
-for renderer in ["metal", "cuda", "amd"]:
-    case("vecmat", renderer, "_mv_0", MV=0)
 
 
 INPUTS = {}
@@ -353,17 +342,8 @@ def kernel_input(kernel):
 
 
 def optimize(kernel, renderer, context):
-    environment = {k: str(v) for k, v in context.items() if k.startswith("MV")}
-    settings = {k: v for k, v in context.items() if not k.startswith("MV")}
     kernel = kernel_input(kernel)
-    os.environ.update(environment)
-    getenv.cache_clear()
-    try:
-        with Context(**settings):
-            return apply_opts(kernel, RENDERERS[renderer])
-    finally:
-        for k in environment: del os.environ[k]
-        getenv.cache_clear()
+    with Context(**context): return apply_opts(kernel, RENDERERS[renderer])
 
 
 def context_cell(context): return " ".join(f"{k}={v}" for k, v in context.items())

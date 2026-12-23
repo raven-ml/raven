@@ -168,51 +168,6 @@ val no_color : bool t
 (** [no_color] makes {!Helpers.colored} leave text unchanged, from [NO_COLOR].
     Defaults to [false]. Reaches {!Process}. *)
 
-val use_tc : int t
-(** [use_tc] is how kernel optimization uses tensor cores, from [TC]. [0] never
-    uses them, [1] uses them, [2] shapes the kernel for them without emitting
-    tensor core instructions. Defaults to [1]. Reaches {!Output}. *)
-
-val tc_select : int t
-(** [tc_select] is the tensor core kernel optimization uses, from [TC_SELECT]:
-    [-1] tries the target's tensor cores in order and uses the first that fits,
-    [n] uses only the [n]-th. Defaults to [-1]. Reaches {!Output}. *)
-
-val tc_opt : int t
-(** [tc_opt] is how hand-coded optimizations ([Heuristic]) fit a kernel to a
-    tensor core, from [TC_OPT]: [2] pads the kernel's axes to the core's
-    dimensions, within a bound on the work the padding adds, [0] and [1] take
-    only kernels those dimensions divide. Defaults to [2]. Reaches {!Output}. *)
-
-val tc_min_globals : int t
-(** [tc_min_globals] is the number of global axes below which tensor core
-    optimization does not upcast its N axis, from [TC_MIN_GLOBALS]. Defaults to
-    [0]. Reaches {!Output}. *)
-
-val stage : bool t
-(** [stage] stages a tensor core's operands through shared memory where the
-    target has it, and a product's operands through panels on the host
-    ({!Stage}), and gives a staged core its own tile
-    ({!Heuristic.hand_coded_optimizations}), from [STAGE]. Off, no operand is
-    staged and no core takes the staged tile. Defaults to [true]. Reaches
-    {!Output}. *)
-
-val transcendental : int t
-(** [transcendental] is how code generation decomposes transcendental functions
-    into polynomial approximations, from [TRANSCENDENTAL]: from [2] on, all of
-    them; below, those the target does not support. Defaults to [1]. Reaches
-    {!Output}. *)
-
-val split_reduceop : bool t
-(** [split_reduceop] lets scheduling split a large reduction into two kernels to
-    expose more parallelism, from [SPLIT_REDUCEOP]. Defaults to [true]. Reaches
-    {!Output}. *)
-
-val no_memory_planner : bool t
-(** [no_memory_planner] keeps scheduling from reusing the memory of buffers that
-    are no longer needed, from [NO_MEMORY_PLANNER]. Defaults to [false]. Reaches
-    {!Output}. *)
-
 val cachelevel : int t
 (** [cachelevel] enables the {!Helpers.Diskcache} when positive, from
     [CACHELEVEL]. Defaults to [2]. Reaches {!Process}. *)
@@ -238,21 +193,6 @@ val max_kernel_buffers : int t
 (** [max_kernel_buffers] is the number of buffers one kernel may access, from
     [MAX_KERNEL_BUFFERS]. [0] uses the device's limit. Defaults to [0]. Reaches
     {!Output}. *)
-
-val emulated_dtypes : string list t
-(** [emulated_dtypes] names the data types code generation emulates with other
-    types, as if the target did not support them, from [EMULATED_DTYPES]: a
-    [,]-separated list, empty items dropped. Defaults to [[]]. Reaches
-    {!Output}. *)
-
-val default_float : string t
-(** [default_float] names the data type of floating-point values that do not
-    state one, from [DEFAULT_FLOAT]. Defaults to ["float32"]. Reaches {!Output}.
-*)
-
-val default_int : string t
-(** [default_int] names the data type of integer values that do not state one,
-    from [DEFAULT_INT]. Defaults to ["int32"]. Reaches {!Output}. *)
 
 val parallel : int t
 (** [parallel] is the number of domains compiling kernels and running the beam
@@ -297,31 +237,10 @@ val disallow_broadcast : bool t
     shapes fail instead of broadcasting them, from [DISALLOW_BROADCAST].
     Defaults to [false]. Reaches {!Process}. *)
 
-val reduceop_split_threshold : int t
-(** [reduceop_split_threshold] is how many times as many elements as its output
-    a reduction's input must have for scheduling to split it, under
-    {!split_reduceop}, from [REDUCEOP_SPLIT_THRESHOLD]. Defaults to [32768].
-    Reaches {!Output}. *)
-
-val reduceop_split_size : int t
-(** [reduceop_split_size] is [n] such that the first kernel of a split reduction
-    outputs at most [2]{^ [n]} elements, from [REDUCEOP_SPLIT_SIZE]. Defaults to
-    [22]. Reaches {!Output}. *)
-
-val mv : bool t
-(** [mv] lets hand-coded optimizations lay out matrix-vector products
-    ({!Heuristic.hand_coded_optimizations}), from [MV]. Defaults to [true].
-    Reaches {!Output}. *)
-
 val rows : bool t
 (** [rows] lets a schedule compute a row's reductions in the kernel that reads
     them, a row kernel ({!Heuristic.row}), from [ROWS]. Defaults to [true].
     Reaches {!Output}. *)
-
-val dmc : bool t
-(** [dmc] keeps code generation from merging loads, and stores, of consecutive
-    elements into vector accesses ({!Coalesce.memory_coalescing}), from [DMC].
-    Defaults to [false]. Reaches {!Output}. *)
 
 val expand_ssa : bool t
 (** [expand_ssa] makes C-style code generation ({!Cstyle}) give every value a
@@ -329,44 +248,14 @@ val expand_ssa : bool t
     into the expression that reads it. Defaults to [false]. Reaches {!Output}.
 *)
 
-val beam_padto : bool t
-(** [beam_padto] adds pads of axes to the candidates of the beam search
-    ({!Search.val-actions}), from [BEAM_PADTO]. Defaults to [false]. Reaches
-    {!Output}. *)
-
-val beam_uops_max : int t
-(** [beam_uops_max] is the number of instructions from which the beam search
-    drops a candidate, none if it is [0] or less, from [BEAM_UOPS_MAX]. Defaults
-    to [3000]. Reaches {!Output}. *)
-
-val beam_upcast_max : int t
-(** [beam_upcast_max] is the most upcast and unrolled lanes a candidate of the
-    beam search may have ({!Search.get_kernel_actions}), from [BEAM_UPCAST_MAX].
-    Defaults to [256]. Reaches {!Output}. *)
-
-val beam_local_max : int t
-(** [beam_local_max] is the most warp and local threads a candidate of the beam
-    search may have, from [BEAM_LOCAL_MAX]. Defaults to [1024]. Reaches
-    {!Output}. *)
-
-val beam_min_progress : float t
-(** [beam_min_progress] is the microseconds a round of the beam search must gain
-    for the search to go on, from [BEAM_MIN_PROGRESS]. Defaults to [0.01].
-    Reaches {!Output}. *)
-
-val beam_estimate : bool t
-(** [beam_estimate] lets the beam search time a program that launches more than
-    [65536] workgroups launching fewer, and scale its time up, from
-    [BEAM_ESTIMATE]. Defaults to [true]. Reaches {!Output}. *)
-
 val beam_strict_mode : bool t
 (** [beam_strict_mode] makes the beam search raise what the compilation of a
     candidate raises, but [Failure], instead of dropping the candidate, from
     [BEAM_STRICT_MODE]. Defaults to [false]. Reaches {!Process}. *)
 
 val beam_log_surpass_max : bool t
-(** [beam_log_surpass_max] prints the candidates the beam search drops for
-    exceeding {!beam_upcast_max}, {!beam_local_max} or {!beam_uops_max}, from
+(** [beam_log_surpass_max] prints the candidates the beam search drops for their
+    lanes, their threads, their instructions or their operations, from
     [BEAM_LOG_SURPASS_MAX]. Defaults to [false]. Reaches {!Process}. *)
 
 val beam_debug : int t

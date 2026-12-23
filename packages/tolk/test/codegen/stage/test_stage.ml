@@ -75,15 +75,13 @@ let kernel ?opts_to_apply p =
     ~kernel:(Ops.kernel_info ?opts_to_apply ())
     [ Ops.end_ store [ z; i; j ] ]
 
-(* The optimisations the hand-coded rules choose for [k] on [r], staged or not,
-   a core padding axes it does not divide. *)
+(* The optimisations the hand-coded rules choose for [k] on [r], staged or
+   not. *)
 let optimised ?(staged = true) k r =
-  Setting.context
-    Setting.[ B (stage, staged); B (tc_opt, 2) ]
-    (fun () ->
-      let s = Postrange.Scheduler.v k r in
-      Postrange.Scheduler.convert_weak_to_global s;
-      Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s))
+  let r = if staged then r else Kernel_opts.unstaged r in
+  let s = Postrange.Scheduler.v k r in
+  Postrange.Scheduler.convert_weak_to_global s;
+  Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s)
 
 let chosen ~staged p r = optimised ~staged (kernel p) r
 
@@ -111,30 +109,8 @@ let on_cuda () =
   let d = Gpus.gpu "CUDA" in
   (d, Run.renderer d)
 
-(* [r] rebuilt with [has_shared], [registers], [units] and [in_flight], named
-   [name], with [r]'s instruction set if it has one. *)
-let rebuilt ~name ?(has_shared = true) ?registers ?units ?in_flight
-    (r : Renderer.t) =
-  let registers = if Option.is_some registers then registers else r.registers in
-  let units = Option.value units ~default:r.units
-  and in_flight = Option.value in_flight ~default:r.in_flight in
-  let made =
-    Renderer.v ~name ~suffix:r.suffix ~supports_float4:r.supports_float4
-      ~half8:r.half8 ?registers ?private_max:r.private_max
-      ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared
-      ~global_max:r.global_max ~local_max:r.local_max
-      ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
-      ~async_copy:r.async_copy ~tensor_cores:r.tensor_cores
-      ~per_byte_first:r.per_byte_first ~units ~in_flight
-      ~extra_matcher:r.extra_matcher ~packed_args:r.packed_args
-      ~code_for_op:r.code_for_op ~native:r.native ~render:r.render
-      ~compiler:r.compiler r.target
-  in
-  Option.fold r.isa ~none:made ~some:(fun isa -> Renderer.with_isa isa made)
-
-(* [r] without shared memory: it stages nothing. *)
-let unstaged (r : Renderer.t) =
-  rebuilt ~name:(r.name ^ " without shared memory") ~has_shared:false r
+let rebuilt = Kernel_opts.rebuilt
+let unstaged = Kernel_opts.unstaged
 
 (* CUDA's renderer of [r]'s target without asynchronous copies, which stages in
    one stage. *)
@@ -156,11 +132,7 @@ let planned ?(sync = false) k =
   let r = sm89 ~sync () in
   let s = Postrange.Scheduler.v k r in
   Postrange.Scheduler.convert_weak_to_global s;
-  let o =
-    Setting.context
-      [ Setting.B (Setting.stage, true) ]
-      (fun () -> Heuristic.hand_coded_optimizations s)
-  in
+  let o = Heuristic.hand_coded_optimizations s in
   let module K = Postrange.Scheduler in
   let size i =
     match List.nth (K.full_shape o) i with Int n -> n | Sym _ -> 0
@@ -1359,12 +1331,9 @@ let[@inline never] [@local never] over_nested_loops () =
   let d, r = on_cuda () in
   let module K = Postrange.Scheduler in
   let o =
-    Setting.context
-      Setting.[ B (stage, true) ]
-      (fun () ->
-        let s = K.v (heads_kernel nest) r in
-        K.convert_weak_to_global s;
-        Heuristic.hand_coded_optimizations s)
+    let s = K.v (heads_kernel nest) r in
+    K.convert_weak_to_global s;
+    Heuristic.hand_coded_optimizations s
   in
   (* The sum's loops of more than one trip: [g]'s and the core's. *)
   let trips i =
@@ -1842,70 +1811,56 @@ let races =
 
 (* Depth *)
 
-type depth_case = {
-  async : bool;
-  local : bool;
-  has_shared : bool;
-  on : bool;
-  used : int;
-  tiles : int list;
-}
+type depth_case = { staging : Renderer.staging; used : int; tiles : int list }
 
 let shared_max = 49152
 
-(* [stage.mli]'s depth: none where staging is off, the target has no local
-   threads or shared memory, there are no tiles or one holds less than a copy of
-   16 bytes; else two stages where copies are asynchronous and two fit beside
-   [used], one where one does, none otherwise. *)
+(* [stage.mli]'s depth: none where the target's cores read global memory, there
+   are no tiles or one holds less than a copy of 16 bytes; else two stages where
+   copies are asynchronous and two fit beside [used], one where one does, none
+   otherwise. *)
 let expected_depth c =
   let stage = List.fold_left ( + ) 0 c.tiles in
-  if
-    (not c.on) || (not c.local) || (not c.has_shared) || c.tiles = []
-    || List.exists (fun t -> t < 16) c.tiles
+  if c.staging = Direct || c.tiles = [] || List.exists (fun t -> t < 16) c.tiles
   then 0
-  else if c.async && c.used + (2 * stage) <= shared_max then 2
+  else if c.staging = Async && c.used + (2 * stage) <= shared_max then 2
   else if c.used + stage <= shared_max then 1
   else 0
 
 let depth_of c =
   let r =
-    Renderer.v ~has_local:c.local ~has_shared:c.has_shared ~async_copy:c.async
-      ~shared_max
-      (target "CUDA" "CUDA" "sm_89")
+    Renderer.v ~staging:c.staging ~shared_max (target "CUDA" "CUDA" "sm_89")
   in
-  Setting.context
-    [ Setting.B (Setting.stage, c.on) ]
-    (fun () -> Stage.depth ~used:c.used r c.tiles)
+  Stage.depth ~used:c.used r c.tiles
 
 let pp_depth ppf c =
-  Format.fprintf ppf "tiles [%s] beside %d bytes%s%s%s%s"
+  Format.fprintf ppf "tiles [%s] beside %d bytes, %s"
     (String.concat "; " (List.map string_of_int c.tiles))
     c.used
-    (if c.async then ", asynchronous" else "")
-    (if c.local then "" else ", no local threads")
-    (if c.has_shared then "" else ", no shared memory")
-    (if c.on then "" else ", staging off")
+    (match c.staging with
+    | Direct -> "read in place"
+    | Waited -> "waited for"
+    | Async -> "asynchronous")
 
 let depth_law =
-  let usual =
-    Gen.frequency [ (5, Gen.constant true); (1, Gen.constant false) ]
-  in
   let gen =
     let open Gen in
-    let+ async = bool
-    and+ local = usual
-    and+ has_shared = usual
-    and+ on = usual
+    let+ staging =
+      frequency
+        [
+          (5, constant Renderer.Async);
+          (5, constant Renderer.Waited);
+          (1, constant Renderer.Direct);
+        ]
     and+ used = of_list [ 0; 1; 8192; 24576; 49152 ]
     and+ tiles =
       list ~size:(int_range 0 3)
         (of_list [ 8; 15; 16; 17; 8192; 12288; 16384; 24575; 24576; 24577 ])
     in
-    { async; local; has_shared; on; used; tiles }
+    { staging; used; tiles }
   in
-  let case ?(async = true) ?(local = true) ?(has_shared = true) ?(on = true)
-      ?(used = 0) tiles =
-    { async; local; has_shared; on; used; tiles }
+  let case ?(staging = Renderer.Async) ?(used = 0) tiles =
+    { staging; used; tiles }
   in
   prop ~count:200
     ~examples:
@@ -1918,27 +1873,25 @@ let depth_law =
         case ~used:24576 [ 12288 ];
         case ~used:24576 [ 12288; 12288 ];
         case ~used:24577 [ 12288; 12288 ];
-        case ~async:false [ 8192; 8192 ];
+        case ~staging:Waited [ 8192; 8192 ];
         case [ 16; 16 ];
         case [ 15; 8192 ];
         case [];
-        case ~local:false [ 8192 ];
-        case ~has_shared:false [ 8192 ];
-        case ~on:false [ 8192 ];
+        case ~staging:Direct [ 8192 ];
       ]
     "a core takes as many stages as its tiles fit" (Gen.with_pp pp_depth gen)
     (fun c ->
       let d = expected_depth c in
       let valid =
-        c.on && c.local && c.has_shared && c.tiles <> []
+        c.staging <> Direct && c.tiles <> []
         && List.for_all (fun t -> t >= 16) c.tiles
       in
       let stage = List.fold_left ( + ) 0 c.tiles in
       cover "two stages" (d = 2);
       cover "two stages filling shared memory"
         (d = 2 && c.used + (2 * stage) = shared_max);
-      cover "one stage where two do not fit" (d = 1 && c.async);
-      cover "one stage where copies wait" (d = 1 && not c.async);
+      cover "one stage where two do not fit" (d = 1 && c.staging = Async);
+      cover "one stage where copies wait" (d = 1 && c.staging = Waited);
       cover "one stage filling shared memory"
         (d = 1 && c.used + stage = shared_max);
       cover "none past shared memory" (valid && d = 0);
@@ -1946,9 +1899,7 @@ let depth_law =
         (List.exists (fun t -> t < 16) c.tiles);
       cover "none for a tile of one copy staged" (d > 0 && List.mem 16 c.tiles);
       cover "none without tiles" (c.tiles = []);
-      cover "none without local threads" (not c.local);
-      cover "none without shared memory" (not c.has_shared);
-      cover "none with staging off" (not c.on);
+      cover "none where the cores read global memory" (c.staging = Direct);
       equal int d (depth_of c))
 
 (* Gathered rows *)
@@ -3083,8 +3034,7 @@ let host_file (count, bytes) =
   let r = Lazy.force host in
   Renderer.with_compiler
     (Renderer.Compiler.v Fun.id)
-    (rebuilt ~name:r.name ~has_shared:r.has_shared
-       ~registers:{ Renderer.count; bytes } r)
+    (rebuilt ~registers:(Some { Renderer.count; bytes }) r)
 
 (* The optimisations the hand-coded rules choose for [p] on [r]. *)
 let decoded_opts ?codes p r =
@@ -3093,13 +3043,8 @@ let decoded_opts ?codes p r =
   Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s)
 
 let staged_program ?(lower = linearize) ?codes ~staged p r =
-  Setting.context
-    Setting.[ B (stage, staged) ]
-    (fun () ->
-      let k =
-        decoded_kernel ?codes ~opts_to_apply:(decoded_opts ?codes p r) p
-      in
-      lower k r)
+  let r = if staged then r else unstaged r in
+  lower (decoded_kernel ?codes ~opts_to_apply:(decoded_opts ?codes p r) p) r
 
 (* Whether [u] loads codes: bytes of global memory. *)
 let code_load u =
@@ -3323,24 +3268,13 @@ let totals, panels =
    staged or not, each lowered once. *)
 let decoded_bits (p, seed) =
   let r = Lazy.force host in
-  let opts =
-    Setting.context Setting.[ B (stage, true) ] (fun () -> decoded_opts p r)
-  in
-  let lowered r staged =
-    Setting.context
-      Setting.[ B (stage, staged) ]
-      (fun () -> Codegen.linearize (decoded_kernel ~opts_to_apply:opts p) r)
-  in
-  let on = lowered r true and off = lowered r false in
-  let read staged =
-    Setting.context
-      Setting.[ B (stage, staged) ]
-      (fun () -> planned (decoded_kernel ~opts_to_apply:opts p) r)
-  in
-  let read_on = read true in
-  let staged = decodes read_on and unstaged = decodes (read false) in
-  cover "staged" (staged < unstaged);
-  cover "one row tile" (unstaged = 1);
+  let plain = unstaged r in
+  let k = decoded_kernel ~opts_to_apply:(decoded_opts p r) p in
+  let on = Codegen.linearize k r and off = Codegen.linearize k plain in
+  let read_on = planned k r in
+  let staged = decodes read_on and in_place = decodes (planned k plain) in
+  cover "staged" (staged < in_place);
+  cover "one row tile" (in_place = 1);
   cover "block by block" (totals read_on <> []);
   let run prg =
     List.assoc 0 (Run.on_host (Codegen.compile prg r) (decoded_inputs seed p))
@@ -3416,17 +3350,10 @@ let decoded_sums ?opts_to_apply p depths =
 (* [decoded_sums p depths] lowered on [r] with the optimisations the hand-coded
    rules choose for it staged, staged or not. *)
 let sums_program ?(lower = linearize) ~staged p depths r =
-  let opts =
-    Setting.context
-      Setting.[ B (stage, true) ]
-      (fun () ->
-        let s = Postrange.Scheduler.v (decoded_sums p depths) r in
-        Postrange.Scheduler.convert_weak_to_global s;
-        Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s))
-  in
-  Setting.context
-    Setting.[ B (stage, staged) ]
-    (fun () -> lower (decoded_sums ~opts_to_apply:opts p depths) r)
+  let opts = optimised (decoded_sums p depths) r in
+  lower
+    (decoded_sums ~opts_to_apply:opts p depths)
+    (if staged then r else unstaged r)
 
 (* Floats of 8 significant bits times powers of two and codes of any byte for
    each term of [depths]: the sums round. *)
@@ -3800,8 +3727,6 @@ let error_bounds p inputs =
     (p.batches * p.rows * p.columns)
     (fun e -> List.fold_left (fun sum bound -> sum +. bound e) 0. bounds)
 
-let with_stage staged f = Setting.context Setting.[ B (stage, staged) ] f
-
 (* The host's renderer for a register file of [count] registers of [bytes]
    bytes: what it compiles the host runs, whatever its own registers. Its
    instructions are selected for its own file alone, so another file is the
@@ -3809,7 +3734,7 @@ let with_stage staged f = Setting.context Setting.[ B (stage, staged) ] f
 let host_for (count, bytes) =
   let file = { Renderer.count; bytes } and r = Lazy.force host in
   let r = if r.registers = Some file then r else Run.clang () in
-  rebuilt ~name:"host" ~has_shared:false ~registers:file r
+  rebuilt ~name:"host" ~registers:(Some file) r
 
 (* Tiles of 4 rows by [lanes] columns, each padded to them. A single batch is no
    axis. *)
@@ -3828,11 +3753,11 @@ let tiles_of lanes p =
    then those of the staged one within the bounds of both. *)
 let plain_bits (p, file, lanes, seed) =
   let r = host_for file in
-  let lowered staged k = with_stage staged (fun () -> Codegen.linearize k r) in
-  let given = Option.map (fun lanes -> tiles_of lanes p) lanes in
-  let plan =
-    with_stage true (fun () -> planned (plain_kernel ?opts_to_apply:given p) r)
+  let lowered staged k =
+    Codegen.linearize k (if staged then r else unstaged r)
   in
+  let given = Option.map (fun lanes -> tiles_of lanes p) lanes in
+  let plan = planned (plain_kernel ?opts_to_apply:given p) r in
   let opts_to_apply =
     match Ops.arg (Ops.nth plan 0) with
     | Kernel k -> k.applied_opts
@@ -3991,10 +3916,7 @@ let plain_staged =
         (sums 303 160 [ f32 `In_out 494; f32 `Out_in 57 ], 0) );
     ]
     (fun (_, (p, staged)) ->
-      let prg =
-        with_stage true @@ fun () ->
-        planned (plain_kernel p) (host_file (16, 32))
-      in
+      let prg = planned (plain_kernel p) (host_file (16, 32)) in
       equal int staged (List.length (panels prg)))
 
 (* Sums of more terms than a frame holds in a panel, of 64 rows by 256 columns,
@@ -4095,17 +4017,15 @@ let long_sums =
     ]
     (fun (_, (kernel, staged)) ->
       let r = Lazy.force host in
-      let lowered on k = with_stage on (fun () -> Codegen.linearize k r) in
-      let plan =
-        with_stage true (fun () -> planned (kernel ?opts_to_apply:None ()) r)
-      in
+      let plan = planned (kernel ?opts_to_apply:None ()) r in
       let opts_to_apply =
         match Ops.arg (Ops.nth plan 0) with
         | Kernel k -> k.applied_opts
         | _ -> fail "a program holds no kernel"
       in
-      let on = lowered true (kernel ~opts_to_apply ())
-      and off = lowered false (kernel ~opts_to_apply ()) in
+      let k = kernel ~opts_to_apply () in
+      let on = Codegen.linearize k r
+      and off = Codegen.linearize k (unstaged r) in
       let inputs = inputs_of on in
       let run prg = List.assoc 0 (Run.on_host (Codegen.compile prg r) inputs) in
       equal ~msg:"panels" int staged (List.length (panels plan));
@@ -4131,10 +4051,7 @@ let whole_vectors =
         (sums 64 512 [ (Int8, `In_out, 256); f32 `In_out 512 ], 2) );
     ]
     (fun (_, (p, staged)) ->
-      let prg =
-        with_stage true @@ fun () ->
-        planned (plain_kernel p) (host_file (16, 32))
-      in
+      let prg = planned (plain_kernel p) (host_file (16, 32)) in
       equal ~msg:"panels" int staged (List.length (panels prg));
       equal ~msg:"stacks of lanes of more than two vectors" int 0
         (List.length (List.filter Uops.gathered (instrs prg))))

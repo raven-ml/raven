@@ -30,5 +30,5 @@ let renderer ~name ?thread_registers ?launch_members ?seeds ~extra_matcher
   Renderer.v ~name ~half8:true ~shared_max:65536 ~local_threads_max
     ~simd_threads ?thread_registers ~global_max
     ~global_prod_max:[ 0xFFFFFFFF; 0xFFFFFFFF; 0xFFFFFFFF ]
-    ?launch_members ~tensor_cores:(Tc.amd arch) ?seeds ~extra_matcher
-    ~code_for_op ~native ~fma ~render ?isa ~compiler target
+    ?launch_members ~staging:Waited ~tensor_cores:(Tc.amd arch) ?seeds
+    ~extra_matcher ~code_for_op ~native ~fma ~render ?isa ~compiler target

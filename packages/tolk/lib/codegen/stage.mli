@@ -23,8 +23,8 @@
     bits of the kernel of the same optimisations unstaged.
 
     {b Two stages.} Where the target copies asynchronously
-    ({!Renderer.t.async_copy}), the copy of the next trip's tile overlaps this
-    trip's cores, in a second slot:
+    ({!Renderer.staging}), the copy of the next trip's tile overlaps this trip's
+    cores, in a second slot:
 
     {v
       before the loop:  copy chunk 0 into slot 0;  barrier
@@ -50,8 +50,8 @@ val depth : ?used:int -> Renderer.t -> int list -> int
     (default [0]) of shared memory other cores take: [2] where [ren] copies
     asynchronously and two stages fit {!Renderer.t.shared_max}, [1] where one
     does, and [0], staging nothing, where neither does, where [tiles] is empty
-    or a tile holds less than one copy of [16] bytes, where [ren] has no local
-    threads or no shared memory, or where {!Setting.stage} is off. *)
+    or a tile holds less than one copy of [16] bytes, or where [ren]'s cores
+    read global memory ({!Renderer.staging}'s [Direct]). *)
 
 val operands : Renderer.t -> Ops.t -> Ops.t
 (** [operands ren sink] is the kernel [sink], whose optimisations are applied,
@@ -81,17 +81,17 @@ val operands : Renderer.t -> Ops.t -> Ops.t
     unstaged.
 
     A {!decoded} operand is staged where [ren] copies asynchronously
-    ({!Renderer.t.async_copy}) and each of its loads is copied or held. A load
-    is copied where every copy of its tile a trip is one asynchronous copy of
-    [16] bytes: its innermost dimension contiguous in whole copies, and every
-    other term of its address and its storage's start multiples of [16] bytes,
-    the index read simplified. A load whose copies a trip are not so is held
-    where its one loop moves it by at most a line of [128] bytes over all its
-    trips: its tile over the threads, the lanes and that loop, one run of whole
-    copies, is copied once before the loop into shared memory, which the operand
-    reads at each trip. A tile is held only where the operand has copied loads
-    and each is staged, so that none is left to the L1 that shared memory shares
-    an SM's store with, and in the shared memory every core's stages leave. The
+    ({!Renderer.staging}) and each of its loads is copied or held. A load is
+    copied where every copy of its tile a trip is one asynchronous copy of [16]
+    bytes: its innermost dimension contiguous in whole copies, and every other
+    term of its address and its storage's start multiples of [16] bytes, the
+    index read simplified. A load whose copies a trip are not so is held where
+    its one loop moves it by at most a line of [128] bytes over all its trips:
+    its tile over the threads, the lanes and that loop, one run of whole copies,
+    is copied once before the loop into shared memory, which the operand reads
+    at each trip. A tile is held only where the operand has copied loads and
+    each is staged, so that none is left to the L1 that shared memory shares an
+    SM's store with, and in the shared memory every core's stages leave. The
     first trip's reads wait for the held copies at the barrier of the stages'
     first copies.
 
@@ -109,16 +109,16 @@ val stages_product : Renderer.t -> Ops.t -> bool
 (** [stages_product ren sink] is [true] iff {!operands} stages a sum of products
     of [sink] that a thread computes in its registers, a multiplication a sum of
     [Add] reduces, and every such product it stages takes two stages ({!depth}).
-    It stages one where [ren] copies asynchronously ({!Renderer.t.async_copy}),
-    the kernel holds no other shared memory and reduces across no threads,
-    neither operand is {!decoded}, and each tile it copies reads the sum's lanes
-    in its innermost dimension, contiguous, while every other dimension of the
-    tile moves first with a thread: adjacent threads read adjacent rows, a
-    copy's run along the sum ({!type-product_tile}), which {!layout} places on
-    different banks. Such a product is staged as a core is: its operands' tiles
-    copied as {!operands} copies a core's, the product reading them back. Its
-    loop takes trips of several steps: the most, at most 32 values of the sum a
-    trip, that leave two trips, keep the blocks of the sum's running sums whole
+    It stages one where [ren] copies asynchronously ({!Renderer.staging}), the
+    kernel holds no other shared memory and reduces across no threads, neither
+    operand is {!decoded}, and each tile it copies reads the sum's lanes in its
+    innermost dimension, contiguous, while every other dimension of the tile
+    moves first with a thread: adjacent threads read adjacent rows, a copy's run
+    along the sum ({!type-product_tile}), which {!layout} places on different
+    banks. Such a product is staged as a core is: its operands' tiles copied as
+    {!operands} copies a core's, the product reading them back. Its loop takes
+    trips of several steps: the most, at most 32 values of the sum a trip, that
+    leave two trips, keep the blocks of the sum's running sums whole
     ({!Chains.block}) and whose two stages fit {!Renderer.t.shared_max}. The
     steps are a loop inside the trips that the tiles take whole, so each output
     adds the same terms in the same order as the loop unstaged. A load that two
@@ -160,9 +160,9 @@ val steps : Renderer.t -> Ops.t -> k:Ops.t -> int
     memory, where [k] steps the row along its innermost dimension, [k] keeps
     more than one trip and the cores' stages keep their depth ({!depth}). It
     divides [k]'s extent, and is [1] where no tile reads a row so, no such count
-    exists, or [ren] copies no tile asynchronously ({!Renderer.t.async_copy}). A
-    row of [16] bytes a trip, as MXFP4's codes are at [32] values a trip, reads
-    each sector at two trips. The heuristic upcasts the core's [K] by that count
+    exists, or [ren] copies no tile asynchronously ({!Renderer.staging}). A row
+    of [16] bytes a trip, as MXFP4's codes are at [32] values a trip, reads each
+    sector at two trips. The heuristic upcasts the core's [K] by that count
     where the core keeps the unstaged splits
     ({!Heuristic.hand_coded_optimizations}). *)
 
@@ -199,12 +199,12 @@ val tile :
     threads, the warp tile halves, [M] then [N], down to half of {!warp_tile} a
     side: a pipeline overlaps a warp's copies with its cores, so it needs fewer
     warps in flight. Where neither the whole warp tile's upcast of [N] nor its
-    half divides [n], and {!Setting.tc_opt} is [2], [N] is first padded to a
-    multiple of the whole tile's ({!Opt.t.Padto}): its padded columns multiply
-    zeros into outputs never stored, and every plan divides it. [M] pads the
-    same way where no operand reads its rows in runs, so that [in_run] holds of
-    its padded count of tiles; rows in runs already have a plan, a warp's tiles
-    falling to what a run holds.
+    half divides [n], [N] is first padded to a multiple of the whole tile's
+    ({!Opt.t.Padto}): its padded columns multiply zeros into outputs never
+    stored, and every plan divides it. [M] pads the same way where no operand
+    reads its rows in runs, so that [in_run] holds of its padded count of tiles;
+    rows in runs already have a plan, a warp's tiles falling to what a run
+    holds.
 
     Where [ren] states its compute units and the bytes a unit keeps in flight
     ({!Renderer.t.units}, {!Renderer.t.in_flight}), the core has two stages and
@@ -284,9 +284,9 @@ val decoded : Ops.t -> bool
 val panels : Renderer.t -> Ops.t -> Ops.t
 (** [panels ren sink] is the kernel [sink], whose optimisations are applied,
     with operands of its sums of products staged, to the same bits. It is [sink]
-    where {!Setting.stage} is off, [ren] does not target the host (["CPU"]) or
-    states no thread's frame ({!Renderer.t.private_max}), or the output loops
-    have no constant bounds or are no nest.
+    where [ren] does not target the host (["CPU"]) or states no thread's frame
+    ({!Renderer.t.private_max}), or the output loops have no constant bounds or
+    are no nest.
 
     An operand is staged where its panel fits the frame beside the kernel's
     other registers ({!check_frame}), and

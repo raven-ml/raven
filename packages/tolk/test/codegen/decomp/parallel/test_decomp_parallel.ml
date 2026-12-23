@@ -13,13 +13,14 @@ let target =
     arch = "x86_64,x86-64-v3";
   }
 
-(* [host name] renders for the host. A program is kept under a key that holds
-   its compiler's [name], so two names share no program, in memory or on
-   disk. *)
+(* [host name] renders for the host as for a target without 16-bit floats and
+   64-bit integers. A program is kept under a key that holds its compiler's
+   [name], so two names share no program, in memory or on disk. *)
 let host name =
   Renderer.with_compiler
     (Renderer.Compiler.v ~cachekey:(fun () -> name) Fun.id)
-    (X86.renderer target)
+    (Kernel_opts.target_of_cell "EMULATED_DTYPES=half,bfloat16,long"
+       (X86.renderer target))
 
 (* [add dt n] stores into slot 0 the sum of slots 1 and 2, of [n] elements of
    [dt]. *)

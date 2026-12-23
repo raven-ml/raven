@@ -5,12 +5,9 @@
 (test
  (name test_decomp_parallel)
  (package tolk)
- (libraries windtrap tolk)
+ (libraries windtrap tolk tolk_test)
  (action
   (setenv
    PARALLEL
    8
-   (setenv
-    EMULATED_DTYPES
-    half,bfloat16,long
-    (run %{test})))))
+   (run %{test}))))

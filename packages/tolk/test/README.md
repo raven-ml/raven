@@ -46,11 +46,11 @@ only the tag.
 ```lisp
 (action
  (progn
-  (run %{test} --exclude-tag mv_0)
+  (run %{test} --exclude-tag assert-compile)
   (setenv
-   MV
-   0
-   (run %{test} --tag mv_0))))
+   ASSERT_COMPILE
+   1
+   (run %{test} --tag assert-compile))))
 ```
 
 A stanza excludes a tag only to run it in another process, so `runtest`

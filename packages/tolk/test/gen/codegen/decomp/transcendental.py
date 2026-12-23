@@ -61,18 +61,17 @@ def transcendentals(dtype):
     return UOp.sink(d.exp2(), d.log2(), d.sin(), d.sqrt())
 
 
-def rewrite(dtype, ops, force):
-    return graph_rewrite(transcendentals(dtype), get_transcendental_patterns(ops, force))
+def rewrite(dtype, ops):
+    return graph_rewrite(transcendentals(dtype), get_transcendental_patterns(ops, False))
 
 
 ALL = (Ops.EXP2, Ops.LOG2, Ops.SIN, Ops.SQRT)
 for name, dt in {**FLOATS, "bfloat16": dtypes.bfloat16, "fp8e4m3": dtypes.fp8e4m3,
                  "fp8e5m2fnuz": dtypes.fp8e5m2fnuz}.items():
-    declare(f"patterns_none_{name}", lambda dt=dt: rewrite(dt, (), False))
-declare("patterns_all_float", lambda: rewrite(dtypes.float, ALL, False))
-declare("patterns_all_forced_float", lambda: rewrite(dtypes.float, ALL, True))
-declare("patterns_exp2_log2_float", lambda: rewrite(dtypes.float, (Ops.EXP2, Ops.LOG2), False))
-declare("patterns_sqrt_bfloat16", lambda: rewrite(dtypes.bfloat16, (Ops.EXP2, Ops.LOG2, Ops.SIN), False))
+    declare(f"patterns_none_{name}", lambda dt=dt: rewrite(dt, ()))
+declare("patterns_all_float", lambda: rewrite(dtypes.float, ALL))
+declare("patterns_exp2_log2_float", lambda: rewrite(dtypes.float, (Ops.EXP2, Ops.LOG2)))
+declare("patterns_sqrt_bfloat16", lambda: rewrite(dtypes.bfloat16, (Ops.EXP2, Ops.LOG2, Ops.SIN)))
 
 
 @table

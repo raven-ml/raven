@@ -9,7 +9,7 @@ graphs, such as a function compiled on its own, records the later ones as `<prog
 
 from golden import attempt, forked, graph
 from tinygrad import Tensor, Variable, dtypes, function, nn
-from tinygrad.helpers import DEV, SCACHE, SPLIT_REDUCEOP
+from tinygrad.helpers import DEV, SCACHE
 from tinygrad.llm.model import ExpertGating, TransformerBlock, TransformerConfig
 from tinygrad.uop.ops import KernelInfo, Ops, ParamArg, UOp
 import tinygrad.codegen
@@ -124,11 +124,6 @@ def precompiled_function():
     return f(empty(4, 8) + 1) + 1
 
 
-def no_split():
-    SPLIT_REDUCEOP.value = 0
-    return empty(65536).sum()
-
-
 def gpt_oss_block(tokens, start_pos):
     """One transformer block of gpt-oss, at a small width: attention with sinks
     over a sliding window and a cache, rotary embeddings, and a mixture of four
@@ -171,7 +166,6 @@ PROGRAMS = {
     # null/test_schedule.py, test_split_reduceop_inverse_reshapes
     "split_inverse_reshapes": lambda: empty(3, *[2] * 18).reshape(*[2] * 18, 3).reshape(3, *[2] * 18).sum(),
     "split_max": lambda: empty(256, 256).max(),
-    "no_split": no_split,
     "split_unit_axis": lambda: empty(1, 65536).sum(1),
     "split_prime": lambda: empty(65537).sum(),
     "split_at_threshold": lambda: empty(32768).sum(),

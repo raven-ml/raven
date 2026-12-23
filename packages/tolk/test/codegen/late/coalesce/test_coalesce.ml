@@ -868,22 +868,6 @@ let left_as_it_is =
     prop "without vector accesses, returns the kernel as it is"
       ~examples:recorded_sinks generated_sinks (fun k ->
         equal Uops.uop k (coalesce ~renderer:scalar k));
-    prop "under Setting.dmc, returns the kernel as it is"
-      ~examples:recorded_sinks generated_sinks (fun k ->
-        equal Uops.uop k
-          (Setting.context [ B (Setting.dmc, true) ] (fun () -> coalesce k)));
-    test "under Setting.dmc, returns a kernel it would refuse as it is"
-      (fun () ->
-        let gated =
-          Ops.sink
-            [
-              Ops.load
-                (at buf (Ops.int 0))
-                [ Ops.float ~dtype:Float32 0.; Ops.bool true ];
-            ]
-        in
-        equal Uops.uop gated
-          (Setting.context [ B (Setting.dmc, true) ] (fun () -> coalesce gated)));
   ]
 
 (* An index ordered after effects: four loads of [buf] at [index k], each index

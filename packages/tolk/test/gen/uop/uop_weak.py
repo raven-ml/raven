@@ -7,7 +7,6 @@ tolk's constructors and compares its rewrite with the golden.
 
 from golden import graph
 from tinygrad.dtype import AddrSpace, Invalid, dtypes
-from tinygrad.helpers import Context
 from tinygrad.uop.ops import Ops, ParamArg, UOp, graph_rewrite
 from tinygrad.uop.weak import commit_weak_consts, pm_cast_const, pm_commit_weak, pm_lower_weak
 
@@ -82,8 +81,7 @@ def shift_commits_its_weak_operand():
 @graph
 def store_commits_its_value_at_the_destination():
     dst = UOp.param(0, dtypes.bfloat16, 1).index(UOp.const(0).cast(dtypes.int32))
-    with Context(DEFAULT_FLOAT=dtypes.float16):
-        return rewritten(dst.store(UOp.const(5.0), UOp.const(True)), pm_commit_weak)
+    return rewritten(dst.store(UOp.const(5.0), UOp.const(True)), pm_commit_weak)
 
 
 @graph
@@ -98,8 +96,7 @@ def cast_never_narrows_below_the_bounds():
 
 @graph
 def cast_never_narrows_below_the_default_float():
-    with Context(DEFAULT_FLOAT=dtypes.float32):
-        return rewritten((UOp.const(1.0) + UOp.const(2.0)).cast(dtypes.float16), pm_commit_weak)
+    return rewritten((UOp.const(1.0) + UOp.const(2.0)).cast(dtypes.float16), pm_commit_weak)
 
 
 @graph
@@ -120,8 +117,7 @@ def cast_commits_operands_at_their_own_bounds():
 
 @graph
 def cast_anchors_a_mixed_expression_at_the_cast():
-    with Context(DEFAULT_FLOAT=dtypes.float16):
-        return rewritten((UOp.const(1).cast(dtypes.int32) + UOp.const(1.0)).cast(dtypes.float32), pm_commit_weak)
+    return rewritten((UOp.const(1).cast(dtypes.int32) + UOp.const(1.0)).cast(dtypes.float64), pm_commit_weak)
 
 
 # pm_lower_weak
@@ -143,8 +139,7 @@ def lower_an_int_beyond_int64_to_uint64():
 
 @graph
 def lower_a_float_to_the_default_float():
-    with Context(DEFAULT_FLOAT=dtypes.float16):
-        return rewritten(UOp.sink(UOp.const(1.5) * UOp.const(2.0)), pm_lower_weak)
+    return rewritten(UOp.sink(UOp.const(1.5) * UOp.const(2.0)), pm_lower_weak)
 
 
 @graph

@@ -378,14 +378,14 @@ messages.
   double or an integer to float32 with it before it encodes a narrow float, so
   that the narrow float rounds once. The emulated cast's own rounding to odd:
   (e). rune hands an emulated cast only a float32, but without it the cast
-  rounds twice: on the CPU with `EMULATED_DTYPES=bfloat16`, the float64 `1 +
+  rounds twice: on the CPU with bfloat16 emulated, the float64 `1 +
   2**-8 + 2**-40` cast to bfloat16 gives `0x3f80` (1.0) where
   `Dtype.truncate`'s one rounding gives `0x3f81`. The emulated 64-bit
   integer's: (e), as the cast's: with 64-bit integers emulated, the int64
   `-9205357638345293823` becomes bfloat16 `0xdf00` where one rounding gives
   `0xdeff`. The 8-bit facets: (e). rune hands tolk no 8-bit float, storing each
-  as `Uint8` (rune's `Lower_arith.dtype`), but without them, under
-  `EMULATED_DTYPES=fp8e4m3,fp8e5m2`, an e4m3 cast of `2**-9` gives `0x00` where
+  as `Uint8` (rune's `Lower_arith.dtype`), but without them, with
+  both emulated, an e4m3 cast of `2**-9` gives `0x00` where
   tinygrad's folder (`dtype.py` `float_to_fp8`) gives `0x01`, and the float64
   `1 + 2**-4 + 2**-40` becomes e4m3 `0x38` where the folder gives `0x39`.
   Clang's double to half cast: (e), as the rounding to odd; rune hands tolk no
@@ -1460,10 +1460,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     environment variable that shapes what compilation makes; and the digest of
     the library's sources, which dune computes when it builds the library.
   - Every variable is a setting declared with its reach (D114), among them
-    those tinygrad reads with `getenv` where it compiles (`BEAM_ESTIMATE`,
-    `BEAM_LOCAL_MAX`, `BEAM_MIN_PROGRESS`, `BEAM_PADTO`, `BEAM_UOPS_MAX`,
-    `BEAM_UPCAST_MAX`, `DMC`, `EXPAND_SSA`, `HCQ_NUM_SDMA`, `JITBEAM`, and the
-    `MV` variables), and the keys take every one that reaches output
+    those tinygrad reads with `getenv` where it compiles (`EXPAND_SSA`,
+    `HCQ_NUM_SDMA`, `JITBEAM`), and the keys take every one that reaches output
     (`Setting.shaping`), one declared later by tolk or its caller included; a
     setting of the process alone, such as `DEBUG`, `PARALLEL` or `CC`, is not.
     One key serves memory and disk, so a setting changed by `context` makes the
@@ -2075,11 +2073,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     the sum closes, the one whose operands read the most bytes of their buffers,
     each once and at its largest size, one reading a buffer that is not a
     parameter first and of equal ones the first, on a renderer with local
-    indices and shared memory; `MV=0` turns it off. A tensor core, which `TC`
+    indices and shared memory. A tensor core, which `Opt.Tc`
     puts on the first reduction, is tried only where that is the contraction or
     the kernel has none. A kernel whose contraction comes second takes no core:
     a norm's sum fused before a bfloat16 product of a prefill falls to the
-    general rules past a reuse of 32, where a `TC` on the contraction would give
+    general rules past a reuse of 32, where a core on the contraction would give
     it a core. An operand may read its loads through conversions (`CAST`,
     `BITCAST`), decode codes and scale a vector, and read a
     reduction of the outputs alone, which comes before the sum: a row's expert
@@ -2213,8 +2211,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   gpt-oss-20b's router at a decode step, 32 rows of 2880 bfloat16 values in
   1024 threads, took 4.9 us a layer unrolled by 6 and takes 3.3 by 30 (nsys
   node trace of the decode step), 38 us a step; alone, with its matrices
-  read from memory, 4.42 us and 2.88, where the other rules' kernel
-  (`MV=0`), 32 workgroups whose loop of 90 nvcc unrolls whole, takes 2.59.
+  read from memory, 4.42 us and 2.88, where the other rules'
+  kernel, 32 workgroups whose loop of 90 nvcc unrolls whole, takes 2.59.
   One row by `[n; k]` alone on CUDA, its matrices past the L2: bfloat16 8 by
   4096 5.70 us and 3.58, 64 by 1280 2.30 and 2.08, 256 by 2880 5.09 and
   4.42, 512 by 4096 9.79 and 9.25; float32 64 by 2880 4.54 and 4.07, 128 by
@@ -2774,8 +2772,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Renderer.Compiler.compile_cached`; `Compiler_cpu.statement`, and the
   tables: `Compiler_cpu.clang`'s, `Compiler_metal.table`,
   `Compiler_cuda.nvrtc`'s and `Compiler_amd.hip`'s; `C.identity`;
-  `Codegen.program_key` and `Codegen.kept_on_disk`; the search's settings
-  (`Setting.beam_padto` to `Setting.beam_estimate`), `Search.beam_search`'s
+  `Codegen.program_key` and `Codegen.kept_on_disk`; `Search.beam_search`'s
   key and `Tolk_engine.part`.
 - **Differs:** a table also names everything besides the source that
   determines a binary:
@@ -2804,11 +2801,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   kept on disk under its compiler's table. The beam search's key adds the
   library's sources, the renderer, its compiler's table, the part of the
   device it times on (its arch, last-level cache and an AMD GPU's compute
-  units, as rig states them: `Tolk_engine.part`), and the settings that
-  shape compilation (`Setting.shaping`), among which those that pick
-  the candidates (`TC` and `BEAM_PADTO`, D114) and those the search
-  declares, `BEAM_UOPS_MAX`, `BEAM_UPCAST_MAX`, `BEAM_LOCAL_MAX`,
-  `BEAM_MIN_PROGRESS` and `BEAM_ESTIMATE`. `BEAM_STRICT_MODE` is not keyed:
+  units, as rig states them: `Tolk_engine.part`), the search's argument
+  `max_uops`, and the settings that shape compilation
+  (`Setting.shaping`). `BEAM_STRICT_MODE` is not keyed:
   a strict search that completes finds what another finds.
 - **Reason:** (b): raven's test suites and rune share the default cache, so a
   hit must answer the compilation it stands for. tinygrad's key answers a
@@ -2843,8 +2838,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `codegen/__init__.py` `full_rewrite_to_sink` (`os.environ.get("DBGTV")`, read
   on each failure).
 - **tolk:** `Setting.reach`, `Setting.shaping`, `Setting.t`,
-  `Setting.jitbeam` and `Setting.tc_opt`; `Search.tc_opt_all` and
-  `Search.actions`; `Heuristic.tensor_cores`; `Setting.dbgtv`;
+  `Setting.jitbeam`; `Search.tc_opt_all`, `Search.actions` and
+  `Search.beam_search`; `Heuristic.tensor_cores`; `Setting.dbgtv`;
   `Compile.compile_linear`; rune's `Compile.settings`.
 - **Differs:** tolk reads no variable outside a setting: no module exports
   `getenv`. Each variable is declared once (`Setting`), with its type,
@@ -2864,13 +2859,19 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   - `CC`, `CUDA_PATH` and `ROCM_PATH` reach the process: they are read when
     a compiler is made, and its table names the tools and options they pick
     (D113).
-  - `TC_OPT` is the level of hand-coded optimizations alone, default `0`;
-    the search's candidates take the level `2`, a constant
-    (`Search.tc_opt_all`), which admits every kernel the lower levels admit.
-    `TC_OPT` in the environment does not reach the search.
-  - `TC` and `BEAM_PADTO` are read when the search makes its candidates
-    (`actions` is a function), so a `context` binding of `TC` reaches the
-    search, where tinygrad's search sees the environment alone.
+  - A variable that no user of tolk sets is no setting, and tolk takes one
+    value of it. `TC=1`, `TC_SELECT=-1`, `TC_MIN_GLOBALS=0`, `MV=1`, `DMC=0`,
+    `NO_MEMORY_PLANNER=0`, `TRANSCENDENTAL=1`, `SPLIT_REDUCEOP=1` with
+    `REDUCEOP_SPLIT_THRESHOLD` 32768 and `REDUCEOP_SPLIT_SIZE` 22,
+    `DEFAULT_FLOAT=FLOAT32`, `DEFAULT_INT=INT32`, `BEAM_UPCAST_MAX=256` and
+    `BEAM_MIN_PROGRESS=0.01` are tinygrad's defaults. `TC_OPT` is D491's
+    levels in the heuristic and `2` in the search (`Search.tc_opt_all`), which
+    admits every kernel the lower levels admit. `BEAM_LOCAL_MAX` is the
+    renderer's `local_threads_max` (D484), and `EMULATED_DTYPES` the types a
+    renderer lacks (`Renderer.t.native`). `BEAM_PADTO` is `0`,
+    tinygrad's default: a search tries no pad. `BEAM_UOPS_MAX` and
+    `BEAM_ESTIMATE` are `Search.beam_search`'s arguments `max_uops` and
+    `allow_test_size`, at tinygrad's defaults.
   - `compile_linear` reads neither `DEBUG` nor `PROFILE`, since it makes no
     batch to stamp (D146): rig's profiles record each submission's span, and
     the engine makes each kernel a submission of its own from `DEBUG` 2,
@@ -2892,8 +2893,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     system lets tolk read its settings without it.
 - **Reason:** (b): rune's jit memo and tolk's program, schedule and search
   caches key on `Setting.shaping`, and a variable read outside a declaration
-  is missing from every key: the search's raw `TC_OPT` kept a search made
-  with `TC_OPT` unset for a process with `TC_OPT=0`. A setting read by
+  is missing from every key. A setting read by
   compilation but classed `Process` must be keyed again by each caller that
   keeps what it compiles, as rune's jit did for `BEAM`, `JITBEAM` and
   `DEBUG`; `DEBUG` read by
@@ -2906,7 +2906,6 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   and `› tolk's settings › those that reach Output are the library's entries
   of shaping` and `› those that reach Output change their entry of shaping as
   they change`; `Tolk.Search ›
-  actions › asks for the tensor cores' levels whatever TC_OPT` and `›
   beam_search keeps its choice ›`; `Tolk.Codegen › programs are kept › a
   program is made again under another value of ›` each setting, a setting its
   caller declares among them; `Tolk.Schedule › create_linear_with_vars ›
@@ -2921,7 +2920,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   then the count of `prg.src[1].src` against `BEAM_UOPS_MAX`).
 - **tolk:** `Search.try_compile` and `Codegen.linearize`.
 - **Differs:** a candidate is linearized (`Codegen.linearize`), dropped if it
-  has `BEAM_UOPS_MAX` instructions or more, and only then rendered and
+  has `max_uops` instructions or more, and only then rendered and
   compiled (`Codegen.to_program` completes the linearized program). The
   search keeps and drops the same candidates.
 - **Reason:** (d): a beam search of lorenz_simple's step (`Rune.jit ~beam`),
@@ -2935,7 +2934,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   2,582 instructions): the gain at the workload's own settings is to
   re-measure.
 - **Pinned by:** `Tolk.Search › beam_search compiles › compiles and times
-  no candidate of BEAM_UOPS_MAX instructions or more`; `Tolk.Codegen ›
+  no candidate of max_uops instructions or more`; `Tolk.Codegen ›
   linearize and compile › compile completes linearize into the program
   to_program makes` and `› linearize compiles nothing`.
 
@@ -3015,7 +3014,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   comgr, NVRTC and MTLCompiler run in the worker through ctypes, so such a
   candidate is dropped only after its compile ends, and a compile that hangs
   hangs its search. tolk bounds a candidate by its size instead:
-  one of `BEAM_UOPS_MAX` instructions or more is lowered to its end and dropped
+  one of `max_uops` instructions or more is lowered to its end and dropped
   before it is compiled (D115).
 - **Reason:** (a): tinygrad bounds a candidate as one unit in a worker
   process. A tolk candidate is lowered on a domain (D5), which no
@@ -3023,7 +3022,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   only the toolchain processes and promise what lowering does not keep.
 - **Pinned by:** an absence; the bound tolk keeps is pinned by D115's
   `Tolk.Search › beam_search compiles › compiles and times no candidate of
-  BEAM_UOPS_MAX instructions or more`.
+  max_uops instructions or more`.
 
 ## D126. The transcendental functions are within one ulp
 
@@ -4596,12 +4595,12 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   takes the largest of 4 and 2 that divides N and leaves at least
   `local_workgroups` = 256 workgroups, or an unknown count, where tinygrad takes
   the first that divides. 16384 is a bound fitted to sm_89's parts, which every
-  target takes until it fits its own; Metal takes 32768.
-  Under `TC_MIN_GLOBALS` the splits are tinygrad's. A core whose operands are
-  staged through shared memory takes neither these splits nor their floors but a
-  tile of its own (D262), with the floor `core_threads / stages`. The floors are
-  fixed per target: one read from the part would give two parts of one target
-  different bits, since the floor moves the order of a sum (D89's constants).
+  target takes until it fits its own; Metal takes 32768. A core whose operands
+  are staged through shared memory takes neither these splits nor their floors
+  but a tile of its own (D262), with the floor `core_threads / stages`. The
+  floors are fixed per target: one read from the part would give two parts of
+  one target different bits, since the floor moves the order of a sum (D89's
+  constants).
 - **Reason:** (d): gpt-oss-20b on fudge's RTX 5000 Ada, its products at bfloat16
   widened by a cast (D29). Since staging (D262), `stream/key-projection` and
   `stream/dense-bf16-64` no longer reach the floors, and the key projection's
@@ -6390,8 +6389,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   the opts, a search's candidates' included (D489); `Stage.depth`,
   `Stage.layout`, `Stage.tile` and `Stage.steps`;
   `Heuristic.staged_tile`; `Chains`, the blocks of a sum's running sums
-  that codegen and the tile both read; `Renderer.t.async_copy`, `units`,
-  `in_flight` and `l2`; `Opt.target`'s `Global`; `Setting.stage`.
+  that codegen and the tile both read; `Renderer.t.staging`, `units`,
+  `in_flight` and `l2`; `Opt.target`'s `Global`.
 - **Differs:**
   - **Tiles.** After the opts, each core operand that reads global memory
     through an index whose terms reading the workgroup's threads and lanes
@@ -6497,13 +6496,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     the row along its innermost dimension, covers a 32-byte sector, the unit
     in which global memory is read: MXFP4's codes at 64 values a trip, where
     at 32 each sector is read at two trips. Q8_0's blocks of 34 bytes and
-    GGUF's of 17 fail the copy's test and stay unstaged; a target without
-    `async_copy` (HIP, Metal) stages no decoded operand.
+    GGUF's of 17 fail the copy's test and stay unstaged; a target whose
+    copies are waited for (HIP, Metal) stages no decoded operand.
   - **Unstaged.** Other operands whose terms mix the box's ranges with
     others, a computed operand whose largest tile steps through another loop
     than an operand that is a load, a core whose operands step through
-    different loops, a kernel with other shared memory, and `Setting.stage`
-    off, as the goldens compare with tinygrad, stay unstaged; a tile whose
+    different loops, a kernel with other shared memory, and every operand on
+    a renderer whose `staging` is `Direct`, as the goldens compare with
+    tinygrad, stay unstaged; a tile whose
     address gathers copies in one stage, so that no gather reads past the
     loop's bound.
 - **Reason:** (d), GPU time on fudge's RTX 5000 Ada unless marked:
@@ -6583,7 +6583,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tinygrad:** `renderer/cstyle.py` (`CUDARenderer.barrier`,
   `__syncthreads()`), `base_rewrite` (a store is an assignment).
 - **tolk:** `Cuda_plan.async_bytes`; `Cstyle.cuda` (`async_rewrite`,
-  `cuda_async_lang`, `cp_async`); `Renderer.t.async_copy`, from sm_80.
+  `cuda_async_lang`, `cp_async`); `Renderer.t.staging` `Async`, from sm_80.
 - **Differs:** a store into shared memory of a 16-byte load from global
   memory prints as `cp.async.cg.shared.global`, a gated load with
   `ignore-src` where its gate fails, which copies zeros, and every barrier
@@ -7355,7 +7355,7 @@ folded to another value.
   `Heuristic.general`, which asks it, with `Heuristic_host.upcast_contiguous`;
   `Stage.check_frame`, `Renderer.host_stack` and `Renderer.t.private_max`;
   `Codegen.full_rewrite_to_sink`, which runs them after `Stage.operands`, on
-  a search's candidates too (D489); `Setting.stage`.
+  a search's candidates too (D489).
 - **Differs:** on the host (`target.device = "CPU"`), after the opts, a
   kernel whose output loops all have constant bounds, closed by one node,
   stages decoded operands of its sums of products (D92's `decoded`) of which
@@ -7402,7 +7402,8 @@ folded to another value.
     AVX2. It keeps that tile where the plain operands that repay a panel are
     then all staged, else D188's.
 
-  The goldens run with `STAGE=0`, as for D262, and do not move.
+  The goldens run on renderers that state no frame (`private_max`), which
+  stage no panel, and do not move.
 - **Reason:** (d): D92's tile shares a decode between the rows it upcasts, 8 on
   AVX2, so 64 rows decoded each value 8 times, and the decode was the whole gap
   to a stored decode: kaun's float32 rows by an MXFP4 matrix of 1024 by 1024
@@ -8652,12 +8653,12 @@ folded to another value.
   cores only on a kernel of one reduce axis, below `TC_OPT=1`; its docstring
   gives no reason).
 - **tolk:** `Heuristic.tensor_cores`.
-- **Differs:** `TC` positive tries the cores, whatever the kernel's reduce axes:
+- **Differs:** the cores are tried whatever the kernel's reduce axes:
   the core takes one and the others stay loops around it (`use_wmma`'s extra
-  reduces), except those D471 unrolls. `TC_OPT` keeps only level 2's padding.
-  A convolution of tinygrad's shape moves onto a core: the `conv_half` and
-  `conv` rows; rune's own `Nx.conv` of float16, measured at two sizes on
-  fudge's CUDA, compiles the same kernels at `TC_OPT` 0 and 1.
+  reduces), except those D471 unrolls. A convolution of tinygrad's
+  shape moves onto a core: the `conv_half` and `conv` rows; rune's own
+  `Nx.conv` of float16, measured at two sizes on fudge's CUDA, compiles the
+  same kernels either way.
 - **Reason:** (d): attention's output with sinks, scaled per head and row, is
   read apart along head and head dimension, so the out projection's two reduce
   axes cannot merge; only this gate kept it off the cores. On an RTX 5000 Ada a
@@ -9457,7 +9458,7 @@ folded to another value.
   hold at most a block's threads on every GPU`, gfx942 included; the Cstyle
   suite's `a renderer states its SIMD group's threads and a workgroup's
   most`; the Search suite's `get_kernel_actions › a candidate's workgroup
-  holds at most its renderer's threads, past BEAM_LOCAL_MAX`; rune's
+  holds at most its renderer's threads`; rune's
   `Lower_index › workgroups › a scatter's
   workgroups hold at most a block's threads on every GPU`. AMD and Metal are
   unrun.
@@ -9561,7 +9562,7 @@ folded to another value.
   `Cuda/top-k-64-of-1x4096` takes 320-321 us to 218.
 - **Pinned by:** the Heuristic suite's rows `sum`, `sum_prime`,
   `sum_strided_prime`, `sum_rows_eight`, `sum_rows_long`, `max_vocab`,
-  `vecmat_1000` and `vecmat_*_mv_0` (CUDA, AMD, Metal), and
+  `vecmat_1000` (CUDA, AMD, Metal), and
   `sum_cols_prime`, which keeps 16 beside an across split; stages'
   `sum_all_{cuda,hip,metal}`; the Heuristic suite's `a lone group takes the
   widest power of two threads from 16 up to its SIMD group whose square is
@@ -9584,8 +9585,8 @@ folded to another value.
   memory as a split does. A hand-given opt raises at `Postrange.apply_opts`.
   tinygrad applies them all: its runtimes refuse a launch past the threads,
   and a group past 256 partials sums them in one running sum.
-  `get_kernel_actions` bounds a candidate's threads by
-  `Setting.beam_local_max` alone, as tinygrad does.
+  `get_kernel_actions` bounds a candidate's threads by the renderer's too,
+  where tinygrad's bound is `BEAM_LOCAL_MAX`.
 - **Reason:** (b) and (e): `Search.get_kernel_actions`, whose candidates
   must launch on the target (D484), so on Apple2 and Apple3 at most 512
   threads; and `Nx_kernel`'s error bound, which a running sum past 256
@@ -9597,8 +9598,8 @@ folded to another value.
   within its target's and a group's float sum within 256 partials, a pad's
   included` on sm_89, gfx90a and Apple2, a tensor core beside 32 and 64
   local threads on sm_89 and gfx90a; the Search suite's `get_kernel_actions ›
-  a candidate that pads a local axis holds at most its renderer's threads`
-  and `› a candidate that pads a local axis adds at most 256 partials`.
+  every kernel reached through candidates holds its renderer's threads and 256
+  partials a float sum`.
 
 ## D489. A search lowers each candidate as the compile lowers its chosen kernel
 
@@ -9669,35 +9670,32 @@ folded to another value.
   (`hand_coded_optimizations`: the core at `TC_OPT`'s level, `2` only in a
   search), `codegen/opt/postrange.py` (`_apply_tc_opt`: an axis the core's
   dims do not divide is padded only at level 2).
-- **tolk:** `Setting.tc_opt`, `Heuristic.tensor_cores`, `Heuristic.core_waste`,
+- **tolk:** `Heuristic.tensor_cores`, `Heuristic.core_waste`,
   `Heuristic.core_takes`, `Heuristic.core_fits`, `Heuristic.core_rows`,
   `Heuristic.staged_tile`, `Stage.tile`.
-- **Differs:** `TC_OPT` defaults to `2`. The heuristic tries every
-  candidate axis's core at level 0 before any at the setting's level, and
+- **Differs:** the heuristic tries every
+  candidate axis's core at level 0 before any at level 2, and
   records the level that applied, so a kernel some axis's core divides takes
   the core tinygrad's default takes, on the same axis. A padded core is taken
   only where its padded extents hold at most 6/5 of the work of the kernel's
   own (`core_waste`), and `core_fits` and `core_rows`, which rune asks for
   the form of a contraction, read the same bound, leaving out the pad that
-  D230 leaves out of a decoded factor's, in place of divisibility
-  (at `TC_OPT` 0 or 1 the bound is 1, divisibility). An extent the kernel
-  holds as a range of one trip is no axis, and a core that would pad it is
-  refused, where tinygrad's lookup of the axis raises. At level 2, a staged
-  core pads N and M alike, each to a multiple of its whole warp tile's
-  upcast where neither that upcast nor its half divides it (`Stage.tile`,
-  D262), on a padded or an unpadded core, beside the bound and each within
-  PADTO's 4x; M only where no operand reads its rows in runs: rows in runs
-  already have a plan, a warp's tiles falling to what a run holds, and a
-  pad would gate the routed operand by rows its tile does not hold. A core
-  that pads tries the product's first factor as its A, along M, first, so
-  a pad of N alone could stage a product in one order of its factors and
-  leave it on the core's own tile in the other. The pads are tried on a
-  copy of the kernel before any applies: one refused, or on no axis of the
-  kernel, leaves the core unstaged and no axis padded. At `TC_OPT=0` no
-  core and no staged tile pads, so the kernels are those of tinygrad's
-  default and the staging of D262. Padding computes the padded steps' products
-  of zeros (D490): values stay within `Nx.contract`'s bound, and a kernel's
-  bits move only where it pads.
+  D230 leaves out of a decoded factor's, in place of divisibility. An extent
+  the kernel holds as a range of one trip is no axis, and a core that would
+  pad it is refused, where tinygrad's lookup of the axis raises. A staged core
+  pads N and M alike, each to a multiple of its whole warp tile's upcast where
+  neither that upcast nor its half divides it (`Stage.tile`, D262), on a
+  padded or an unpadded core, beside the bound and each within PADTO's 4x; M
+  only where no operand reads its rows in runs: rows in runs already have a
+  plan, a warp's tiles falling to what a run holds, and a pad would gate the
+  routed operand by rows its tile does not hold. A core that pads tries the
+  product's first factor as its A, along M, first, so a pad of N alone could
+  stage a product in one order of its factors and leave it on the core's own
+  tile in the other. The pads are tried on a copy of the kernel before any
+  applies: one refused, or on no axis of the kernel, leaves the core unstaged
+  and no axis padded. Padding computes the padded steps' products of zeros
+  (D490): values stay within `Nx.contract`'s bound, and a kernel's bits move
+  only where it pads.
 - **Reason:** (d). On fudge's RTX 5000 Ada, against main on PROJ-2's staged
   plans, three interleaved rounds, each case on an empty GPU, minimum over
   rounds of the minimum of 10 calls: tessera's distillation step, bfloat16

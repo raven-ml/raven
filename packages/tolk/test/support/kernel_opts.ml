@@ -74,25 +74,79 @@ let opts_of_cell s =
 
 (* Settings *)
 
+let pairs_of_cell s =
+  String.split_on_char ' ' s
+  |> List.filter (( <> ) "")
+  |> List.map (String.split_on_char '=')
+
 let settings_of_cell s =
-  let setting pair =
-    match String.split_on_char '=' pair with
-    | [ "TC"; v ] -> Setting.B (Setting.use_tc, int_of_string v)
-    | [ "TC_OPT"; v ] -> B (Setting.tc_opt, int_of_string v)
-    | [ "TC_SELECT"; v ] -> B (Setting.tc_select, int_of_string v)
-    | [ "TC_MIN_GLOBALS"; v ] -> B (Setting.tc_min_globals, int_of_string v)
-    | [ "ALLOW_TF32"; v ] -> B (Setting.allow_tf32, int_of_string v <> 0)
-    | [ "NOOPT"; v ] -> B (Setting.noopt, int_of_string v <> 0)
-    | [ "EMULATED_DTYPES"; v ] ->
-        B (Setting.emulated_dtypes, String.split_on_char ',' v)
+  let setting = function
+    | [ ("TC" | "TC_OPT" | "EMULATED_DTYPES"); _ ] -> None
+    | [ "ALLOW_TF32"; v ] ->
+        Some (Setting.B (Setting.allow_tf32, int_of_string v <> 0))
+    | [ "NOOPT"; v ] -> Some (B (Setting.noopt, int_of_string v <> 0))
     | [ "DISABLE_FAST_IDIV"; v ] ->
-        B (Setting.disable_fast_idiv, int_of_string v <> 0)
-    | [ "TRANSCENDENTAL"; v ] -> B (Setting.transcendental, int_of_string v)
-    | _ -> failwith ("no setting " ^ pair)
+        Some (B (Setting.disable_fast_idiv, int_of_string v <> 0))
+    | pair -> failwith ("no setting " ^ String.concat "=" pair)
   in
-  String.split_on_char ' ' s |> List.filter (( <> ) "") |> List.map setting
+  List.filter_map setting (pairs_of_cell s)
 
 (* Renderers *)
+
+let rebuilt ?name ?registers ?private_max ?has_shared ?staging ?tensor_cores
+    ?units ?in_flight ?native ?render (r : Renderer.t) =
+  let or_own given own = Option.value given ~default:own in
+  Renderer.v ~name:(or_own name r.name) ~suffix:r.suffix
+    ~supports_float4:r.supports_float4 ~half8:r.half8 ~byte_words:r.byte_words
+    ~full_rate_subnormals:r.full_rate_subnormals
+    ?registers:(or_own registers r.registers)
+    ?thread_registers:r.thread_registers
+    ?private_max:(or_own private_max r.private_max)
+    ~vector_lanes:r.vector_lanes ~has_local:r.has_local
+    ~has_shared:(or_own has_shared r.has_shared)
+    ~global_max:r.global_max ~local_max:r.local_max
+    ~local_threads_max:r.local_threads_max ~simd_threads:r.simd_threads
+    ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
+    ~staging:(or_own staging r.staging)
+    ~tensor_cores:(or_own tensor_cores r.tensor_cores)
+    ~per_byte_first:r.per_byte_first ~core_threads:r.core_threads
+    ~stream_threads:r.stream_threads ~local_workgroups:r.local_workgroups
+    ~units:(or_own units r.units)
+    ~in_flight:(or_own in_flight r.in_flight)
+    ~l2:r.l2 ?seeds:r.seeds ~extra_matcher:r.extra_matcher
+    ~launch_members:r.launch_members ~launch_args:r.launch_args
+    ~launch_locals:r.launch_locals ~packed_args:r.packed_args
+    ~code_for_op:r.code_for_op ~native:(or_own native r.native) ~fma:r.fma
+    ~render:(or_own render r.render) ?isa:r.isa ~compiler:r.compiler r.target
+
+let unstaged (r : Renderer.t) =
+  rebuilt
+    ~name:(r.name ^ " without staging")
+    ~staging:Direct ~private_max:None r
+
+let target_of_cell s r =
+  let under r = function
+    | [ "TC"; "0" ] -> rebuilt ~tensor_cores:[] r
+    | [ "TC_OPT"; "2" ] -> r
+    | [ (("TC" | "TC_OPT") as name); v ] ->
+        failwith (Printf.sprintf "no target of %s=%s" name v)
+    | [ "EMULATED_DTYPES"; names ] ->
+        let named =
+          List.map
+            (fun n -> Result.get_ok (Dtype.of_string n))
+            (String.split_on_char ',' names)
+        in
+        let lacks =
+          if Dtype.mem Dtype.Int64 named then Dtype.Uint64 :: named else named
+        in
+        rebuilt ~native:(fun dt -> r.native dt && not (Dtype.mem dt lacks)) r
+    | _ -> r
+  in
+  match pairs_of_cell s with
+  | [] -> r
+  | pairs ->
+      let r = List.fold_left under r pairs in
+      rebuilt ~name:(r.name ^ " " ^ s) r
 
 let renderer_of_row cell =
   let device = cell "device" and arch = cell "arch" in

@@ -755,9 +755,7 @@ OPTS = {
 SETTINGS = {
     "matmul_noopt_setting": ("matmul", "NOOPT=1"),
     "idiv_fast": ("idiv", "DISABLE_FAST_IDIV=0"),
-    "exp_log_transcendental": ("exp_log", "TRANSCENDENTAL=2"),
     "long_emulated": ("long", "EMULATED_DTYPES=long"),
-    "matmul_half_tc_shaped": ("matmul_half", "TC=2"),
     "matmul_half_no_tc": ("matmul_half", "TC=0"),
     "triu_noopt": ("triu", "NOOPT=1"),
 }

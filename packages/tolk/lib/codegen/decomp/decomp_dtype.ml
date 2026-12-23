@@ -765,11 +765,10 @@ let computes r =
 let as_signed dt = if Dtype.equal dt Uint64 then Dtype.Int64 else dt
 
 let emulates r =
-  let named = Renderer.emulated () in
   let supported = Renderer.supported_dtypes r in
   fun dt ->
     let dt = as_signed dt in
-    Dtype.mem dt emulable && (Dtype.mem dt named || not (Dtype.mem dt supported))
+    Dtype.mem dt emulable && not (Dtype.mem dt supported)
 
 (* Each type the kernel uses and the target emulates, in promotion order, is
    rewritten by its own pass. *)

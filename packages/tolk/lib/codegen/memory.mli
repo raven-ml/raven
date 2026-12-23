@@ -66,6 +66,5 @@ val memory_plan_rewrite : Ops.t -> Ops.t
     type ({!Ops.bitcast}) of the arena's bytes from its phase past its place, so
     it keeps its phase.
 
-    [linear] is itself if {!Setting.no_memory_planner} is set or it has no
-    buffer to plan. With {!Setting.debug} at [1] or more, the memory saved is
-    printed on standard output. *)
+    [linear] is itself if it has no buffer to plan. With {!Setting.debug} at [1]
+    or more, the memory saved is printed on standard output. *)

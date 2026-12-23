@@ -28,13 +28,9 @@ let rewrite pm u =
 
 let rejects f u = raises_match (Exn.invalid_arg ?sub:None) (fun () -> f u)
 
-(* A golden holds a graph and its rewrite by one pass, with the setting
-   DEFAULT_FLOAT at [default_float] (default float). *)
-let rewrites ?(default_float = "float") pm name u =
-  Golden.graph (name ^ ".golden") (fun () ->
-      Setting.context
-        [ B (Setting.default_float, default_float) ]
-        (fun () -> Ops.sink [ u; rewrite pm u ]))
+(* A golden holds a graph and its rewrite by one pass. *)
+let rewrites pm name u =
+  Golden.graph (name ^ ".golden") (fun () -> Ops.sink [ u; rewrite pm u ])
 
 let loaded_float =
   Ops.load (Ops.index (Shape.param ~shape:[ Int 1 ] 0 Float32) [ i32 0 ]) []
@@ -214,8 +210,6 @@ let mixed_graph =
     (Gen.frequency
        [ (3, integers (leaf_of wide) 3); (2, reals wide 3); (1, int_of_float) ])
 
-let default_float = Gen.of_list ~pp:Format.pp_print_string [ "float"; "half" ]
-
 (* A value of each of [narrow]'s variables: its bounds and their inner
    neighbours, or any value between. *)
 let point =
@@ -244,14 +238,11 @@ let at_a_point =
         env)
     (Gen.pair integer_graph point)
 
-(* [mixed_graph] under a default float, printed. *)
-let under_a_default =
+(* [mixed_graph], printed. *)
+let mixed =
   Gen.with_pp
-    (fun ppf (es, df) ->
-      Format.fprintf ppf "%a@ with DEFAULT_FLOAT=%s"
-        (Format.pp_print_list ~pp_sep:Format.pp_print_space (pp_expr wide))
-        es df)
-    (Gen.pair mixed_graph default_float)
+    (Format.pp_print_list ~pp_sep:Format.pp_print_space (pp_expr wide))
+    mixed_graph
 
 (* u + v, from u near 2^63 and v near -2^63, is within [-2, 4]: operands that
    only a 64-bit unsigned and a signed integer hold, meeting near 0. *)
@@ -341,15 +332,11 @@ let bare_consumers sink =
     (fun u -> Ops.op u <> Op.Cast && List.exists bare (Ops.src u))
     (nodes sink)
 
-let with_default_float df f =
-  Setting.context [ B (Setting.default_float, df) ] f
-
 (* The width a weak integer expression [n] commits at by default: the first of
    Int32, Int64 and Uint64 that holds its bounds, and Int64 where none does, one
    value included. *)
 let default_width n =
-  if Ops.fits_no_int n then Dtype.Int64
-  else Ops.commit_dtype ~default_int:Int32 n
+  if Ops.fits_no_int n then Dtype.Int64 else Ops.commit_dtype n
 
 (* What the laws' graphs reach. *)
 let has_weak_int_past_int32 u =
@@ -396,7 +383,7 @@ let commit_weak_consts =
 
 (* pm_commit_weak *)
 
-let commit ?default_float = rewrites ?default_float Uop_weak.pm_commit_weak
+let commit = rewrites Uop_weak.pm_commit_weak
 
 let commit_values =
   prop "keeps the value of each integer node it rewrites" at_a_point
@@ -488,8 +475,7 @@ let pm_commit_weak =
                ~src:[ Ops.bool true; Ops.cast (float 2.0) Float16; float 1.0 ]);
           commit "shift_commits_its_weak_operand"
             Ops.O.(int 0xFFFF lsl var ~dtype:Uint32 "s" 0 16);
-          commit ~default_float:"half"
-            "store_commits_its_value_at_the_destination"
+          commit "store_commits_its_value_at_the_destination"
             (let dst =
                Ops.index (Shape.param ~shape:[ Int 1 ] 0 Bfloat16) [ i32 0 ]
              in
@@ -508,9 +494,8 @@ let pm_commit_weak =
             (Ops.cast
                (Ops.v Op.Truncdiv ~src:[ var "n" 0 (pow2 40); int (pow2 40) ])
                Int32);
-          commit ~default_float:"half"
-            "cast_anchors_a_mixed_expression_at_the_cast"
-            (Ops.cast Ops.O.(i32 1 + float 1.0) Float32);
+          commit "cast_anchors_a_mixed_expression_at_the_cast"
+            (Ops.cast Ops.O.(i32 1 + float 1.0) Float64);
         ];
       (* A count of the width or more shifts every bit of a uint8 out: the count
          reads min (k, 8), and the shift keeps its value, 255 << k modulo
@@ -605,19 +590,14 @@ let pm_commit_weak =
 
 (* pm_lower_weak *)
 
-let lower ?default_float name u =
-  rewrites ?default_float Uop_weak.pm_lower_weak name (Ops.sink [ u ])
+let lower name u = rewrites Uop_weak.pm_lower_weak name (Ops.sink [ u ])
 
 let lower_widths =
-  prop "leaves no weak width but a literal's" ~count:300 under_a_default
-    (fun (es, df) ->
+  prop "leaves no weak width but a literal's" ~count:300 mixed (fun es ->
       let u = sink wide es in
       cover "a weak float lowered" (has_weak_float u);
       cover "a weak integer committed past Int32" (has_weak_int_past_int32 u);
-      cover "at the default float half" (df = "half");
-      let lowered =
-        with_default_float df (fun () -> rewrite Uop_weak.pm_lower_weak u)
-      in
+      let lowered = rewrite Uop_weak.pm_lower_weak u in
       equal (list Uops.uop) [] (List.filter weak_non_constant (nodes lowered)))
 
 let lower_values =
@@ -688,7 +668,7 @@ let pm_lower_weak =
             Ops.O.(int (pow2 32) + int 1);
           lower "lower_an_int_beyond_int64_to_uint64"
             (Ops.const (`Int max_uint64));
-          lower ~default_float:"half" "lower_a_float_to_the_default_float"
+          lower "lower_a_float_to_the_default_float"
             Ops.O.(float 1.5 * float 2.0);
           lower "lower_range_arithmetic" Ops.O.(range * int 4);
           lower "lower_a_comparison" Ops.O.(range < int 8);
@@ -889,13 +869,12 @@ let all_passes u =
 let in_order =
   group "commit, lower, then cast constants"
     [
-      prop "leave every width stated" ~count:300 under_a_default
-        (fun (es, df) ->
+      prop "leave every width stated" ~count:300 mixed (fun es ->
           let u = sink wide es in
           cover "a weak float" (has_weak_float u);
           cover "a weak integer committed past Int32"
             (has_weak_int_past_int32 u);
-          let done_ = with_default_float df (fun () -> all_passes u) in
+          let done_ = all_passes u in
           equal (list Uops.uop) [] (List.filter weak_non_constant (nodes done_));
           equal (list Uops.uop) [] (bare_consumers done_));
       prop "keep the value of each integer node" at_a_point (fun (es, env) ->

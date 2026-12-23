@@ -95,8 +95,8 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
     access's index, gate included, whose elements each former load reads by
     index; a merged store stores the stack of the former values. An access
     merged with no other is left as it is, and so are register memory where [r]
-    computes no vectors ({!Renderer.t.vector_lanes} is [1]), volatile
-    parameters, the bodies of calls, and everything under {!Setting.dmc}.
+    computes no vectors ({!Renderer.t.vector_lanes} is [1]), volatile parameters
+    and the bodies of calls.
 
     The depth of an access is the greatest pair, in lexicographic order, of the
     counts of stores to global and to shared memory on a chain of sources it
@@ -105,5 +105,4 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
     wait on itself.
 
     Raises [Invalid_argument] if a load or store is gated, is not through an
-    {!Op.Index} of one index, or two stores write one element, unless
-    {!Setting.dmc} holds: then [sink] is returned before any access is read. *)
+    {!Op.Index} of one index, or two stores write one element. *)

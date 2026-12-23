@@ -230,6 +230,20 @@ type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
     [reciprocal_sqrt neg_infinity] are NaNs. At any other [x] either may be any
     value. *)
 
+(** The type for how a target's tensor cores take the operands that lie in
+    global memory ({!Stage}). *)
+type staging =
+  | Direct
+      (** The core reads them from global memory, as where the target has no
+          shared memory. *)
+  | Waited
+      (** Each trip of the core's loop first copies its tile into shared memory,
+          and waits for the copies. *)
+  | Async
+      (** A thread copies from global to shared memory without waiting for the
+          copy, which a barrier then waits for, as PTX's [cp.async] does from
+          sm_80: each trip copies the next one's tile while its cores run. *)
+
 type t = private {
   name : string;
       (** The renderer's name, which tells apart renderers of one target. *)
@@ -322,10 +336,9 @@ type t = private {
       (** If any, the greatest number of threads on each axis, workgroups times
           their threads. *)
   shared_max : int;  (** The bytes of memory a workgroup shares. *)
-  async_copy : bool;
-      (** A thread copies from global to shared memory without waiting for the
-          copy, which a barrier then waits for: PTX's [cp.async], from sm_80.
-          Staged operands then take two stages ({!Stage.depth}). *)
+  staging : staging;
+      (** How a tensor core's operands reach it: through shared memory, in the
+          stages {!Stage.depth} counts, or [Direct]ly. *)
   tensor_cores : Tc.t list;  (** The tensor cores, in order of preference. *)
   per_byte_first : int;
       (** The multiply-adds per byte of a contraction's streamed operand up to
@@ -457,7 +470,7 @@ val v :
   ?simd_threads:int ->
   ?global_prod_max:int list ->
   ?shared_max:int ->
-  ?async_copy:bool ->
+  ?staging:staging ->
   ?tensor_cores:Tc.t list ->
   ?per_byte_first:int ->
   ?core_threads:int ->
@@ -490,7 +503,7 @@ val v :
       [global_prod_max] is [None];
     - [local_threads_max] is [1024], a CUDA block's, and [simd_threads] [32], a
       CUDA warp's;
-    - [shared_max] is [32768], and [async_copy] is [false];
+    - [shared_max] is [32768], and [staging] is [Direct];
     - [tensor_cores] and [code_for_op] are empty, and so are the rules of
       [extra_matcher];
     - [per_byte_first] is [64], [sm_89]'s crossover, [core_threads] is [16384],
@@ -515,21 +528,10 @@ val takes_core : t -> Tc.t -> bool
     always, but for a float32 core on CUDA or NV, which rounds its inputs to
     TF32 and is taken only under {!Setting.allow_tf32}. *)
 
-val emulated : unit -> Dtype.t list
-(** [emulated ()] is the data types the setting {!Setting.emulated_dtypes}
-    names, read at the call.
-
-    Raises [Invalid_argument] if the setting names no data type
-    ({!Dtype.of_string}). *)
-
 val supported_dtypes : t -> Dtype.t list
 (** [supported_dtypes r] is the data types of {!Dtype.all}, in order, that [r]
-    has natively, without {!Dtype.Float64} if {!Dtype.Int64} is emulated
-    (setting {!Setting.emulated_dtypes}): a double cannot be bitcast without a
-    64-bit integer.
-
-    Raises [Invalid_argument] if {!Setting.emulated_dtypes} names no data type
-    ({!Dtype.of_string}). *)
+    has natively ({!t.native}), without {!Dtype.Float64} if it has no
+    {!Dtype.Int64}: a double cannot be bitcast without a 64-bit integer. *)
 
 val selects : t -> bool
 (** [selects r] is whether tolk selects the instructions of [r]'s kernels itself

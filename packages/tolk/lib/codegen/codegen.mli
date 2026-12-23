@@ -121,9 +121,8 @@ val full_rewrite_to_sink :
     a gated store then runs in a branch if one pays ({!Branches.split}), whether
     [optimize] holds or not.
 
-    The settings {!Setting.disable_fast_idiv} and {!Setting.transcendental}
-    choose how divisions by constants and transcendental functions are
-    decomposed ({!Decomp_op.late_patterns}, {!Transcendental.val-patterns}).
+    The setting {!Setting.disable_fast_idiv} chooses how divisions by constants
+    are decomposed ({!Decomp_op.late_patterns}).
 
     When the setting {!Setting.spec} is [1] or more, [ast] is checked against
     {!Spec.tensor} and the result against {!Spec.program}, and a load of storage

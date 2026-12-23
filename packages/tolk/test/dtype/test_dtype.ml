@@ -4,15 +4,6 @@ open Dtypes
 module V = Dtype.Value
 
 let rejects f = raises_match (Exn.invalid_arg ?sub:None) f
-let with_setting setting name f = Setting.context [ B (setting, name) ] f
-
-(* DEFAULT_FLOAT and DEFAULT_INT at their documented defaults, float32 and
-   int32, whatever the environment sets: the goldens assume them. *)
-let at_defaults f =
-  Setting.context
-    [ B (Setting.default_float, "float32"); B (Setting.default_int, "int32") ]
-    f
-
 let fmt_cell = function "None" -> None | s -> Some s.[0]
 let python_bool b = if b then "True" else "False"
 let dtype_list dts = Gen.of_list ~pp:(Testable.pp dtype) dts
@@ -1134,7 +1125,7 @@ let greatest cs =
 
 (* of_consts' definition, from the values it names. *)
 let committed cs =
-  if cs = [] then Dtype.default_float ()
+  if cs = [] then Dtype.default_float
   else if not (Dtype.equal (greatest cs) Dtype.Weak_int) then
     Dtype.strong (greatest cs)
   else
@@ -1168,9 +1159,8 @@ let literals =
           group "is each list's data type as its golden states"
             [
               Golden.cases "of_consts.golden" (fun cell ->
-                  at_defaults (fun () ->
-                      is_cell dtype dtype_of_cell (cell "dtype") (fun () ->
-                          Dtype.of_consts (consts_of_cell (cell "consts")))));
+                  is_cell dtype dtype_of_cell (cell "dtype") (fun () ->
+                      Dtype.of_consts (consts_of_cell (cell "consts"))));
             ];
           prop
             "commits the greatest literal's data type, an integer one to the \
@@ -1185,10 +1175,9 @@ let literals =
             (fun cs ->
               cover "an integer list"
                 (cs <> [] && Dtype.equal (greatest cs) Dtype.Weak_int);
-              at_defaults (fun () ->
-                  equal (option dtype)
-                    (outcome (fun () -> committed cs))
-                    (outcome (fun () -> Dtype.of_consts cs))));
+              equal (option dtype)
+                (outcome (fun () -> committed cs))
+                (outcome (fun () -> Dtype.of_consts cs)));
         ];
       group "finfo"
         [
@@ -1208,12 +1197,12 @@ let literals =
 
 (* Names and defaults *)
 
-(* A table of projections.golden, read at the default data types. *)
+(* A table of projections.golden. *)
 let projections claim check =
   group claim
     [
       Golden.cases "projections.golden" (fun cell ->
-          at_defaults (fun () -> check cell (dtype_of_cell (cell "dtype"))));
+          check cell (dtype_of_cell (cell "dtype")));
     ]
 
 let holds dt (lo, hi) =
@@ -1225,13 +1214,6 @@ let commit_bounds =
     (fun (a, b) -> (Bigint.min a b, Bigint.max a b))
     (Gen.pair integer integer)
 
-let pp_commit ppf (default_int, (lo, hi)) =
-  Format.fprintf ppf "%a, %a, %a"
-    (Format.pp_print_option
-       ~none:(fun ppf () -> Format.pp_print_string ppf "None")
-       (Testable.pp dtype))
-    default_int Bigint.pp_print lo Bigint.pp_print hi
-
 let u64_max = Bigint.of_string "18446744073709551615"
 
 let names_and_defaults =
@@ -1242,10 +1224,9 @@ let names_and_defaults =
           group "reads each name as its golden states"
             [
               Golden.cases "names.golden" (fun cell ->
-                  at_defaults (fun () ->
-                      equal (result dtype string)
-                        (Ok (dtype_of_cell (cell "dtype")))
-                        (Dtype.of_string (cell "name"))));
+                  equal (result dtype string)
+                    (Ok (dtype_of_cell (cell "dtype")))
+                    (Dtype.of_string (cell "name")));
             ];
           cases "reads a name in any case" ~id:fst
             Dtype.
@@ -1276,42 +1257,11 @@ let names_and_defaults =
               "dtypes.floats";
             ] (fun s -> contains ~sub:s (require_error (Dtype.of_string s)));
         ];
-      group "default_float"
-        [
-          cases "is the float DEFAULT_FLOAT names" ~id:alias Dtype.floats
-            (fun dt ->
-              equal dtype dt
-                (with_setting Setting.default_float (alias dt)
-                   Dtype.default_float));
-          test "reads DEFAULT_FLOAT in any case" (fun () ->
-              equal dtype Dtype.Float16
-                (with_setting Setting.default_float "HALF" Dtype.default_float));
-          cases "raises on what is not a float of known width" ~id:Fun.id
-            [ "int32"; "weakfloat"; "bool"; "void"; "typo" ] (fun name ->
-              rejects (fun () ->
-                  with_setting Setting.default_float name Dtype.default_float));
-        ];
-      group "default_int"
-        [
-          cases "is the integer DEFAULT_INT names" ~id:alias Dtype.ints
-            (fun dt ->
-              equal dtype dt
-                (with_setting Setting.default_int (alias dt) Dtype.default_int));
-          test "reads DEFAULT_INT in any case" (fun () ->
-              equal dtype Dtype.Int64
-                (with_setting Setting.default_int "LONG" Dtype.default_int));
-          cases "raises on what is not an integer of known width" ~id:Fun.id
-            [ "float32"; "weakint"; "bool"; "void"; "typo" ] (fun name ->
-              rejects (fun () ->
-                  with_setting Setting.default_int name Dtype.default_int));
-        ];
       group "strong"
         [
-          test "commits the weak data types at the current defaults" (fun () ->
-              with_setting Setting.default_int "int64" (fun () ->
-                  equal dtype Dtype.Int64 (Dtype.strong Dtype.Weak_int));
-              with_setting Setting.default_float "float16" (fun () ->
-                  equal dtype Dtype.Float16 (Dtype.strong Dtype.Weak_float)));
+          test "commits the weak data types at the defaults" (fun () ->
+              equal dtype Dtype.Int32 (Dtype.strong Dtype.Weak_int);
+              equal dtype Dtype.Float32 (Dtype.strong Dtype.Weak_float));
           projections "is each data type committed as its golden states"
             (fun cell dt ->
               equal dtype (dtype_of_cell (cell "strong")) (Dtype.strong dt));
@@ -1320,56 +1270,38 @@ let names_and_defaults =
         [
           group "is each pair of bounds' data type as its golden states"
             [
-              Golden.cases "commit.golden" ~key:[ "lo"; "hi"; "default_int" ]
-                (fun cell ->
+              Golden.cases "commit.golden" ~key:[ "lo"; "hi" ] (fun cell ->
                   let lo = Bigint.of_string (cell "lo")
                   and hi = Bigint.of_string (cell "hi") in
-                  let default_int =
-                    match cell "default_int" with
-                    | "None" -> None
-                    | s -> Some (dtype_of_cell s)
-                  in
-                  at_defaults (fun () ->
-                      is_cell dtype dtype_of_cell (cell "dtype") (fun () ->
-                          Dtype.commit_int ?default_int lo hi)));
+                  is_cell dtype dtype_of_cell (cell "dtype") (fun () ->
+                      Dtype.commit_int lo hi));
             ];
           prop
-            "is the first of default_int, Int32, Int64 and Uint64 that holds \
-             the bounds, else Int64"
+            "is the first of Int32, Int64 and Uint64 that holds the bounds, \
+             else Int64"
             ~examples:
               [
-                (Some Dtype.Int8, (Bigint.zero, Bigint.of_int 127));
-                (None, (Bigint.zero, u64_max));
-                (None, (Bigint.minus_one, u64_max));
-                (None, (Bigint.succ u64_max, Bigint.succ u64_max));
+                (Bigint.zero, u64_max);
+                (Bigint.minus_one, u64_max);
+                (Bigint.succ u64_max, Bigint.succ u64_max);
               ]
-            (Gen.with_pp pp_commit
-               (Gen.pair (Gen.option (dtype_list Dtype.ints)) commit_bounds))
-            (fun (default_int, (lo, hi)) ->
-              at_defaults (fun () ->
-                  let default = Option.value default_int ~default:Dtype.Int32 in
-                  let first =
-                    List.find_opt
-                      (fun dt -> holds dt (lo, hi))
-                      Dtype.[ default; Int32; Int64; Uint64 ]
-                  in
-                  cover "Uint64 alone holds them"
-                    (first = Some Dtype.Uint64
-                    && not (holds Dtype.Int64 (lo, hi)));
-                  cover "none holds them" (first = None);
-                  let expected =
-                    match first with
-                    | Some dt -> Some dt
-                    | None when Bigint.equal lo hi -> None
-                    | None -> Some Dtype.Int64
-                  in
-                  equal (option dtype) expected
-                    (outcome (fun () -> Dtype.commit_int ?default_int lo hi))));
-          cases "raises on a default_int outside ints" ~id:alias
-            Dtype.[ Weak_int; Bool; Float32; Weak_float; Void ]
-            (fun default_int ->
-              rejects (fun () ->
-                  Dtype.commit_int ~default_int Bigint.zero Bigint.one));
+            commit_bounds
+            (fun (lo, hi) ->
+              let first =
+                List.find_opt
+                  (fun dt -> holds dt (lo, hi))
+                  Dtype.[ Int32; Int64; Uint64 ]
+              in
+              cover "Uint64 alone holds them" (first = Some Dtype.Uint64);
+              cover "none holds them" (first = None);
+              let expected =
+                match first with
+                | Some dt -> Some dt
+                | None when Bigint.equal lo hi -> None
+                | None -> Some Dtype.Int64
+              in
+              equal (option dtype) expected
+                (outcome (fun () -> Dtype.commit_int lo hi)));
         ];
       group "weak"
         [
@@ -1458,17 +1390,13 @@ let promotion =
             (fun cell dt ->
               is_cell dtype dtype_of_cell (cell "least_upper_float") (fun () ->
                   Dtype.least_upper_float dt));
-          cases "is a float itself, whatever the default" ~id:alias Dtype.floats
-            (fun default ->
-              with_setting Setting.default_float (alias default) (fun () ->
-                  equal (list dtype) Dtype.floats
-                    (List.map Dtype.least_upper_float Dtype.floats)));
-          cases "is the default float of an integer" ~id:alias Dtype.floats
-            (fun default ->
-              with_setting Setting.default_float (alias default) (fun () ->
-                  equal (list dtype)
-                    (List.map (fun _ -> default) Dtype.ints)
-                    (List.map Dtype.least_upper_float Dtype.ints)));
+          test "is a float itself, and the default float of an integer"
+            (fun () ->
+              equal (list dtype) Dtype.floats
+                (List.map Dtype.least_upper_float Dtype.floats);
+              equal (list dtype)
+                (List.map (fun _ -> Dtype.default_float) Dtype.ints)
+                (List.map Dtype.least_upper_float Dtype.ints));
         ];
       group "can_lossless_cast"
         [

@@ -10,8 +10,6 @@ open Shape
 open Heuristic_common
 open Heuristic_host
 
-let setting = Setting.value
-
 (* The product of [k]'s sizes at [axes], its known part at most [max_int]: a
    kernel that runs loops in turn, as a loop of lanes' copies of its carries,
    holds axes whose sizes multiply past an int. A product capped so is a lower
@@ -168,25 +166,25 @@ let decoded_operands k =
 (* Padded tensor cores
 
    A core multiplies tiles of its [N], [M] and [K]. An extent its tile does not
-   divide is padded to one it does ({!Opt.Tc} under {!Setting.tc_opt} [2]), each
-   padded step multiplying zeros, as a packed panel is zero-padded so that one
-   kernel serves every size (Van Zee and van de Geijn, "BLIS", ACM TOMS,
-   §5.1.1). The padding is work the core does for no output: a core takes a
-   product whose padded volume is at most [core_waste] times its own; a staged
-   core's pad of N or M to its tile ({!Stage.tile}) is not counted, nor a pad of
-   N or M past [upcast_max] that a decoded operand does not read: its outputs
-   share each value the operand decodes, so the pad adds no decode and no byte
-   of the operand, and only {!Opt.Padto}'s own bound holds it. The bound is
-   chosen, not fitted. On an RTX 5000 Ada, bfloat16 products of 65536 rows by K
-   by 512, whose float32 output bounds their time, took 0.97-0.98 of the
-   unpadded kernel's time at K = 72 to 20, 1.11 to 1.6 times the work, and
-   gpt-oss-20b's query projection at 68 and 100 tokens, its M padded 1.18 and
-   1.12 times, a fifth and a tenth. A padded core can still lose: with an exp
-   after it, K = 72 padded to 80 ran 1.22 to 1.28 times main's SIMT kernel, as
-   the core unpadded at K = 80 runs, so the loss is the core's at five K tiles,
-   not the padding's. The bound admits the padding a model's widths and token
-   counts need, a head of 129 among them, and stops short of the narrow axes
-   whose padding is most of the work. *)
+   divide is padded to one it does ({!Opt.Tc} at the level [2]), each padded
+   step multiplying zeros, as a packed panel is zero-padded so that one kernel
+   serves every size (Van Zee and van de Geijn, "BLIS", ACM TOMS, §5.1.1). The
+   padding is work the core does for no output: a core takes a product whose
+   padded volume is at most [core_waste] times its own; a staged core's pad of N
+   or M to its tile ({!Stage.tile}) is not counted, nor a pad of N or M past
+   [upcast_max] that a decoded operand does not read: its outputs share each
+   value the operand decodes, so the pad adds no decode and no byte of the
+   operand, and only {!Opt.Padto}'s own bound holds it. The bound is chosen, not
+   fitted. On an RTX 5000 Ada, bfloat16 products of 65536 rows by K by 512,
+   whose float32 output bounds their time, took 0.97-0.98 of the unpadded
+   kernel's time at K = 72 to 20, 1.11 to 1.6 times the work, and gpt-oss-20b's
+   query projection at 68 and 100 tokens, its M padded 1.18 and 1.12 times, a
+   fifth and a tenth. A padded core can still lose: with an exp after it, K = 72
+   padded to 80 ran 1.22 to 1.28 times main's SIMT kernel, as the core unpadded
+   at K = 80 runs, so the loss is the core's at five K tiles, not the padding's.
+   The bound admits the padding a model's widths and token counts need, a head
+   of 129 among them, and stops short of the narrow axes whose padding is most
+   of the work. *)
 let core_waste = (6, 5)
 
 (* Whether [n] padded to a multiple of [m] is within [waste] of it. *)
@@ -219,11 +217,10 @@ let pad k axis m =
      && Result.is_ok (K.apply_opt k (Opt.Padto { axis; amount = m }))
 
 (* Whether a core of [dims] [(n, m, k)] takes extents [(a, b, c)] along them:
-   padded, within [core_waste] of their volume, under {!Setting.tc_opt} [2], and
-   below it only where [dims] divide them. *)
+   padded, within [core_waste] of their volume. *)
 let core_takes (n, m, k) (a, b, c) =
   let up x d = Float.of_int ((x + d - 1) / d * d) and float = Float.of_int in
-  let num, den = if setting Setting.tc_opt >= 2 then core_waste else (1, 1) in
+  let num, den = core_waste in
   float den *. up a n *. up b m *. up c k
   <= float num *. float a *. float b *. float c
 
@@ -234,18 +231,18 @@ let core_takes (n, m, k) (a, b, c) =
 let pad_shared ~extent decoded ~reads =
   decoded <> [] && extent > K.upcast_max && not (List.exists reads decoded)
 
-(* The core of [tk], [k] with a core applied, if it has its instruction. *)
+(* The core of [tk], [k] with a core applied. *)
 let core_of tk =
   List.find_map
     (fun u -> match arg u with Wmma w -> Some w | _ -> None)
     (toposort ~calls:Skip (K.ast tk))
+  |> Option.get
 
 (* Whether the core of [tk], [k] with the core applied on the axes [rngs] (its
    N, M and K as it leaves them), takes their extents in [k] ({!core_takes}). An
    extent of N or M past [upcast_max] that [k]'s decoded operand does not read
    counts as its pad: 17 rows by an MXFP4 matrix pad to 32 on CUDA's core and
-   decode each value once, where a stream of 2 passes decodes it twice. [TC=2],
-   which lays out a core's shape without its instruction, is not bounded. *)
+   decode each value once, where a stream of 2 passes decodes it twice. *)
 let padded_within k tk rngs =
   let axis i = rest_of k rngs.(i) in
   let extent i = Option.bind (axis i) trips in
@@ -259,8 +256,9 @@ let padded_within k tk rngs =
     | _ -> false
   in
   let up x d = (x + d - 1) / d * d in
-  match (core_of tk, extent 0, extent 1, extent 2) with
-  | Some w, Some a, Some b, Some c ->
+  match (extent 0, extent 1, extent 2) with
+  | Some a, Some b, Some c ->
+      let w = core_of tk in
       let n, m, _ = w.dims in
       let a = if shares 0 then up a n else a in
       let b = if shares 1 then up b m else b in
@@ -274,72 +272,66 @@ let padded_within k tk rngs =
    staged. A warp's rows, and a workgroup's, stay within a run of rows that read
    one value of an operand ({!within_run}). *)
 let staged_tile ~core_threads k tk rngs split =
-  let core = core_of tk in
+  let w = core_of tk in
   let size i = Option.value ~default:0 (trips rngs.(i)) in
-  match core with
+  let workgroups =
+    match prod_at tk (K.axes_of tk [ Global ]) with
+    | Int g -> Some g
+    | Sym _ -> None
+  in
+  let rows = rest_of k rngs.(1) in
+  let sm = size 1 in
+  (* Whether [u] of the core's tiles of rows stay within a run of rows that read
+     one value of an operand ({!owner_run}), where the core did not pad M. *)
+  let in_run u =
+    match rows with
+    | None -> true
+    | Some r -> (
+        let owned = owner_run k r in
+        match known_bound r with
+        | _ when owned = 1 -> true
+        | Some a when sm > 0 && Bigint.(equal (rem a (of_int sm)) zero) ->
+            owned mod (Bigint.to_int a / sm * u) = 0
+        | _ -> false)
+  in
+  match
+    Stage.tile (K.ren tk) (K.ast tk) w ~core_threads ~workgroups
+      ~sizes:(size 0, sm, size 2)
+      ~axes:(rngs.(0), rngs.(1), rngs.(2))
+      ~in_run
+  with
   | None -> None
-  | Some w -> (
-      let workgroups =
-        match prod_at tk (K.axes_of tk [ Global ]) with
-        | Int g -> Some g
-        | Sym _ -> None
+  | Some (opts, two_stages) ->
+      let pads, splits =
+        List.partition_map
+          (function
+            | Opt.Padto { axis; amount } -> Either.Left (axis, amount)
+            | Opt.Split { axis; amount; target; _ } ->
+                Either.Right (axis, amount, target)
+            | _ -> invalid_arg "a staged tile is splits and pads")
+          opts
       in
-      let rows = rest_of k rngs.(1) in
-      let sm = size 1 in
-      (* Whether [u] of the core's tiles of rows stay within a run of rows that
-         read one value of an operand ({!owner_run}), where the core did not pad
-         M. *)
-      let in_run u =
-        match rows with
-        | None -> true
-        | Some r -> (
-            let owned = owner_run k r in
-            match known_bound r with
-            | _ when owned = 1 -> true
-            | Some a when sm > 0 && Bigint.(equal (rem a (of_int sm)) zero) ->
-                owned mod (Bigint.to_int a / sm * u) = 0
-            | _ -> false)
+      (* [rngs.(i)] of [t] padded to a multiple of [amount], where [t] has it as
+         an axis, a range of one trip the core left being none, and
+         {!Opt.t.Padto} takes it. *)
+      let pad t (i, amount) =
+        match List.find_index (fun r -> r == rngs.(i)) (K.rngs t) with
+        | None -> None
+        | Some axis -> (
+            match K.apply_opt t (Opt.Padto { axis; amount }) with
+            | Ok [ r ] -> Some r
+            | _ -> None)
       in
-      match
-        Stage.tile (K.ren tk) (K.ast tk) w ~core_threads ~workgroups
-          ~sizes:(size 0, sm, size 2)
-          ~axes:(rngs.(0), rngs.(1), rngs.(2))
-          ~in_run
-      with
-      | None -> None
-      | Some (opts, two_stages) ->
-          let pads, splits =
-            List.partition_map
-              (function
-                | Opt.Padto { axis; amount } -> Either.Left (axis, amount)
-                | Opt.Split { axis; amount; target; _ } ->
-                    Either.Right (axis, amount, target)
-                | _ -> invalid_arg "a staged tile is splits and pads")
-              opts
-          in
-          (* [rngs.(i)] of [t] padded to a multiple of [amount], where [t] has
-             it as an axis, a range of one trip the core left being none, and
-             {!Opt.t.Padto} takes it. *)
-          let pad t (i, amount) =
-            match List.find_index (fun r -> r == rngs.(i)) (K.rngs t) with
-            | None -> None
-            | Some axis -> (
-                match K.apply_opt t (Opt.Padto { axis; amount }) with
-                | Ok [ r ] -> Some r
-                | _ -> None)
-          in
-          (* The pads come before the splits, each tried on a copy before any
-             applies, so that one refused, as past PADTO's 4x or on no axis,
-             leaves the core unstaged and no axis padded. *)
-          let trial = K.copy tk in
-          if List.for_all (fun p -> Option.is_some (pad trial p)) pads then begin
-            List.iter
-              (fun ((i, _) as p) -> rngs.(i) <- Option.get (pad tk p))
-              pads;
-            List.iter (fun (i, amount, target) -> split i amount target) splits;
-            Some two_stages
-          end
-          else None)
+      (* The pads come before the splits, each tried on a copy before any
+         applies, so that one refused, as past PADTO's 4x or on no axis, leaves
+         the core unstaged and no axis padded. *)
+      let trial = K.copy tk in
+      if List.for_all (fun p -> Option.is_some (pad trial p)) pads then begin
+        List.iter (fun ((i, _) as p) -> rngs.(i) <- Option.get (pad tk p)) pads;
+        List.iter (fun (i, amount, target) -> split i amount target) splits;
+        Some two_stages
+      end
+      else None
 
 (* Partial forms
 
@@ -376,18 +368,12 @@ let partial_trip k tk (w : wmma) ~steps own =
 
 (* first try the tensor cores *)
 let tensor_cores ~core_threads k =
-  let use_tc = setting Setting.use_tc in
-  let tc_opt = setting Setting.tc_opt in
-  let tc_select = setting Setting.tc_select in
-  let min_globals = setting Setting.tc_min_globals in
-  (* Every candidate axis is tried at level 0, tinygrad's default, before any is
-     padded: a kernel some axis's core divides keeps tinygrad's optimisations,
-     and only a padded core records [tc_opt]. *)
-  let levels = if tc_opt >= 2 then [ 0; tc_opt ] else [ tc_opt ] in
   (* The core on [axis] at [tc_opt], with the splits that follow it. *)
   let core tc_opt axis =
     let tk = K.copy k in
-    match K.apply_opt tk (Opt.Tc { axis; tc_select; tc_opt; use_tc }) with
+    match
+      K.apply_opt tk (Opt.Tc { axis; tc_select = -1; tc_opt; use_tc = 1 })
+    with
     | Error _ -> None
     | Ok rngs when not (padded_within k tk (Array.of_list rngs)) -> None
     | Ok rngs ->
@@ -404,12 +390,11 @@ let tensor_cores ~core_threads k =
           | _ -> ()
         in
         (* Whether [n] workgroups are left once a split by [size] divides them,
-           or [default] when their count is not known. *)
-        let leaves ~default n size =
-          Sint.resolve ~default
+           or their count is not known. *)
+        let leaves n size =
+          Sint.resolve ~default:true
             Sint.(prod_at tk (K.axes_of tk [ Global ]) >= Int size * Int n)
         in
-        let always _ = true in
         (* M's upcast, kept within a run of rows that read one value of an
            operand. *)
         let upcast_m ~keep =
@@ -434,14 +419,14 @@ let tensor_cores ~core_threads k =
           let floor =
             match threads with Int n -> core_threads / n | Sym _ -> 0
           in
-          let keep = leaves ~default:true floor in
+          let keep = leaves floor in
           upcast_m ~keep;
           upcast ~keep 0 core_upcasts Opt.Upcast;
           (* N's local split, by the largest of 4 and 2 that divides it and
              leaves [local_workgroups]. *)
           let local size =
             Option.is_some (first_dividing rngs.(0) [ size ])
-            && leaves ~default:true (K.ren k).local_workgroups size
+            && leaves (K.ren k).local_workgroups size
           in
           Option.iter
             (fun size -> split 0 size Opt.Local)
@@ -450,33 +435,19 @@ let tensor_cores ~core_threads k =
           (* Each row staging copies a trip covers a sector ({!Stage.steps}). *)
           let steps = Stage.steps (K.ren tk) (K.ast tk) ~k:rngs.(2) in
           if steps > 1 then split 2 steps Opt.Upcast;
-          Option.iter
-            (fun w -> partial_trip k tk w ~steps rngs.(2))
-            (core_of tk);
+          partial_trip k tk (core_of tk) ~steps rngs.(2);
           false
         in
-        if min_globals <> 0 then begin
-          (* attempt to upcast M, local N, upcast N, skipping upcast N if we'd
-             end up with too few globals *)
-          upcast_m ~keep:always;
-          upcast ~keep:always 0 [ 4; 2 ] Opt.Local;
-          upcast
-            ~keep:(leaves ~default:false min_globals)
-            0 core_upcasts Opt.Upcast;
-          unroll_beside k tk rngs.(2);
-          Some (tk, false)
-        end
-        else
-          let two_stages =
-            match staged_tile ~core_threads k tk rngs split with
-            | Some two_stages -> two_stages
-            | None -> unstaged ()
-          in
-          Some (tk, two_stages)
+        let two_stages =
+          match staged_tile ~core_threads k tk rngs split with
+          | Some two_stages -> two_stages
+          | None -> unstaged ()
+        in
+        Some (tk, two_stages)
   in
-  if use_tc > 0 then
-    List.find_map (fun l -> List.find_map (core l) [ 0; 1; 2 ]) levels
-  else None
+  (* Every candidate axis is tried unpadded, at level 0, before any is padded,
+     at level 2: a kernel some axis's core divides pads nothing. *)
+  List.find_map (fun l -> List.find_map (core l) [ 0; 1; 2 ]) [ 0; 2 ]
 
 (*= Streamed contractions
 
@@ -1804,7 +1775,7 @@ let early k (w, _, reuse) =
 let streams k =
   let ren = K.ren k in
   if
-    ren.has_local && ren.has_shared && Setting.value Setting.mv
+    ren.has_local && ren.has_shared
     && List.is_empty (K.read_by_bounds k)
     && List.is_empty (K.opaque k)
   then streamed k
@@ -1985,16 +1956,7 @@ let four_first ~waste ~core_threads k =
     fun _ -> product
 
 let taken_cores (ren : Renderer.t) =
-  (* A selected core the target lacks is none, as {!Opt.Tc} refuses it. *)
-  let cores =
-    match setting Setting.tc_select with
-    | -1 -> ren.tensor_cores
-    | n when n >= 0 -> Option.to_list (List.nth_opt ren.tensor_cores n)
-    | _ -> []
-  in
-  (* [TC=2] lays out a core's shape without its instruction. *)
-  if setting Setting.use_tc = 1 then List.filter (Renderer.takes_core ren) cores
-  else []
+  List.filter (Renderer.takes_core ren) ren.tensor_cores
 
 type cores = {
   tensor : Tc.t list;
@@ -2412,7 +2374,9 @@ let laid_out ~packed ~core_threads k =
     end
     else
       (* The kernel before [block], for a staged product's tile. *)
-      let unblocked = if (K.ren k).async_copy then Some (K.copy k) else None in
+      let unblocked =
+        if (K.ren k).staging = Async then Some (K.copy k) else None
+      in
       (* The upcasts and the blocked layout of [k], its pads within [waste]:
          none, and where that does not block a GPU's contraction, [core_waste],
          each on a copy of [k]. *)
@@ -2573,8 +2537,7 @@ let comes_first ~decoded:(da, db) ~rows ~outputs =
 
 (* [rows] and [outputs] as a core's bound counts them, each a function of the
    core's tile along it: a decoded factor's pad of the extent it does not read
-   is left out ({!pad_shared}), as in {!padded_within}, where a core pads
-   ({!Setting.tc_opt} [2]). *)
+   is left out ({!pad_shared}), as in {!padded_within}. *)
 let counted ~decoded:(da, db) ~rows ~outputs =
   let decoded =
     List.filter_map
@@ -2582,10 +2545,8 @@ let counted ~decoded:(da, db) ~rows ~outputs =
       [ (`Rows, da); (`Outputs, db) ]
   in
   let pad axis e d =
-    if
-      setting Setting.tc_opt >= 2
-      && pad_shared ~extent:e decoded ~reads:(fun f -> f = axis)
-    then (e + d - 1) / d * d
+    if pad_shared ~extent:e decoded ~reads:(fun f -> f = axis) then
+      (e + d - 1) / d * d
     else e
   in
   (pad `Rows rows, pad `Outputs outputs)

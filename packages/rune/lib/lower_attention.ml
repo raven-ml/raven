@@ -2724,7 +2724,7 @@ let dplan (r : Renderer.t) ?ahead a ~marked =
       let tiles =
         let copied d = d * isz vt mod 16 = 0 in
         match c.mul with
-        | Wmma _ when r.async_copy && copied a.dk && copied a.dv ->
+        | Wmma _ when r.staging = Async && copied a.dk && copied a.dv ->
             [ (2, tile ~wide:true); (1, tile ~wide) ]
         | Wmma _ -> [ (1, tile ~wide) ]
         | Fma ->

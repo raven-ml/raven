@@ -176,8 +176,8 @@ val cuda : Helpers.Target.t -> Renderer.t
     memory. The tensor cores are those of the compute capability ({!Tc.cuda}).
     From capability 80 a store into shared memory of an 8- or 16-byte load from
     global memory is an asynchronous copy, PTX's [cp.async]
-    ({!Renderer.t.async_copy}), and each barrier of a kernel holding one first
-    waits for the thread's copies. {!Dtype.Float16} needs capability 53,
+    ({!Renderer.staging}), and each barrier of a kernel holding one first waits
+    for the thread's copies. {!Dtype.Float16} needs capability 53,
     {!Dtype.Bfloat16} 80, and the 8-bit floats {!Dtype.fp8_ocp} 89. The [fnuz]
     floats are not supported. A conversion to an 8-bit float, of a constant or a
     cast, gives the value {!Dtype.truncate} gives: past the greatest finite

@@ -565,8 +565,6 @@ let merge_group r s g =
     (runs (List.sort Bigint.compare (List.map fst g.offsets)))
 
 let memory_coalescing sink r =
-  if Setting.value Setting.dmc then sink
-  else
-    let s = survey r sink in
-    substitute ~calls:Skip ~pass:Fixed_point sink
-      (List.concat_map (merge_group r s) s.groups)
+  let s = survey r sink in
+  substitute ~calls:Skip ~pass:Fixed_point sink
+    (List.concat_map (merge_group r s) s.groups)

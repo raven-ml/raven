@@ -1302,23 +1302,17 @@ let commit_dtype_group =
       cases
         "commits a weak integer to the narrowest type of its bounds, a weak \
          float to its default"
-        ~id:(fun (w, _, _, _) -> w)
+        ~id:(fun (w, _, _) -> w)
         [
-          ("a weak integer of 0 to 10", None, weak_var "n" 0 10, Dtype.Int32);
+          ("a weak integer of 0 to 10", weak_var "n" 0 10, Dtype.Int32);
           ( "a weak integer up to 2^40",
-            None,
             Ops.variable ~dtype:Weak_int "n" (i 0)
               (`Int (Bigint.shift_left Bigint.one 40)),
             Int64 );
-          ( "a weak integer of 0 to 10, by default an int64",
-            Some Dtype.Int64,
-            weak_var "n" 0 10,
-            Int64 );
-          ("a weak float", None, Ops.float 1., Float32);
-          ("a float16", None, fvar ~dtype:Float16 "x", Float16);
+          ("a weak float", Ops.float 1., Float32);
+          ("a float16", fvar ~dtype:Float16 "x", Float16);
         ]
-        (fun (_, default_int, u, expected) ->
-          equal dtype expected (Ops.commit_dtype ?default_int u));
+        (fun (_, u, expected) -> equal dtype expected (Ops.commit_dtype u));
     ]
 
 let widens_group =

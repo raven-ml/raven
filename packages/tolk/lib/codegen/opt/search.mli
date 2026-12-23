@@ -27,37 +27,32 @@
 
 (** {1:actions Actions} *)
 
-val actions : unit -> Opt.t list
-(** [actions ()] is the optimisations the search tries under the current
-    settings, in order:
+val actions : Opt.t list
+(** [actions] is the optimisations the search tries, in order:
     - splits of the axes [0] to [9] into {!Opt.Upcast} lanes by [0], [2], [3],
       [4], [5] and [7];
     - splits of the axes [0] to [7] into {!Opt.Local} threads by [0], [2], [3],
       [4], [8], [13], [16] and [29], then from the top by [13], [16], [28],
       [29], [32], [49], [64] and [256];
-    - under {!Setting.beam_padto}, pads of the axes [0] to [6] to a multiple of
-      [32];
     - a split of the axis [0] into [32] local threads;
     - tensor cores on the axis [0] with the level [tc_opt] [0], then on the axes
       [0] to [8] with the level [2], which admits every kernel a tensor core
-      fits, each with the first core that fits and the level [use_tc] of
-      {!Setting.use_tc}; these levels do not follow {!Setting.tc_opt};
+      fits, each with the first core that fits;
     - swaps of each two of the axes [0] to [4]. *)
 
 val get_kernel_actions :
   ?max_up:int -> Postrange.Scheduler.t -> (Opt.t * Postrange.Scheduler.t) list
 (** [get_kernel_actions ~max_up k] is the kernels that one action makes of [k]:
-    [(a, k')] for an action [a] of [actions ()] and [k'] a copy of [k] it was
-    applied to, in the order of {!val-actions}. [k] is left as it is. An action
-    is left out when:
+    [(a, k')] for an action [a] of {!val-actions} and [k'] a copy of [k] it was
+    applied to, in their order. [k] is left as it is. An action is left out
+    when:
     - it does not apply ({!Postrange.Scheduler.apply_opt});
     - it is no tensor core and its axis is not one of [k]'s, or it splits a
-      whole axis by its size while [actions ()] splits it by [0] alike;
-    - [k'] has more upcast lanes than [max_up] (default
-      {!Setting.beam_upcast_max}), not counting a tensor core's product for each
-      of its threads, or more warp and local threads than
-      {!Setting.beam_local_max}. Under {!Setting.beam_log_surpass_max}, these
-      are reported on standard output.
+      whole axis by its size while {!val-actions} splits it by [0] alike;
+    - [k'] has more upcast lanes than [max_up] (default [256]), not counting a
+      tensor core's product for each of its threads, or more warp and local
+      threads than a workgroup holds ({!Renderer.t.local_threads_max}). Under
+      {!Setting.beam_log_surpass_max}, these are reported on standard output.
 
     Raises [Invalid_argument] as {!Postrange.Scheduler.apply_opt} does, and if
     whether a kernel has too many lanes or threads depends on the value of a
@@ -77,13 +72,15 @@ val beam_search :
   link:(Ops.t -> 'linked) ->
   time:(vars:(string * int) list -> 'linked -> float) ->
   samples:samples ->
+  ?max_uops:int ->
   ?allow_test_size:bool ->
   int ->
   Postrange.Scheduler.t ->
   Postrange.Scheduler.t
-(** [beam_search ~part ~link ~time ~samples ~allow_test_size amt k] is [k], or a
-    copy of it, with the optimisations that a beam search of width [amt] finds
-    fastest. [k]'s kernel is the sink that {!Postrange.apply_opts} optimises.
+(** [beam_search ~part ~link ~time ~samples ~max_uops ~allow_test_size amt k] is
+    [k], or a copy of it, with the optimisations that a beam search of width
+    [amt] finds fastest. [k]'s kernel is the sink that {!Postrange.apply_opts}
+    optimises.
 
     [link call] is the call [call] ({!Op.Call}) of a compiled program of [k]'s
     kernel made ready to run on a device of [k]'s renderer's target. Its
@@ -120,12 +117,12 @@ val beam_search :
     launch's member is compiled and timed as a kernel of its own, outside its
     launch ({!Codegen.to_program}). It is first linearized ({!Codegen.linearize}
     [~optimize:true]), so its binary is the one that runs with its
-    optimisations, and dropped if it has {!Setting.beam_uops_max} instructions
-    or more, unless that is [0] or less. It is then completed
-    ({!Codegen.compile}), its binary read from or kept in its compiler's disk
-    cache ({!Renderer.Compiler.compile_cached}); its program is not kept past
-    the search. A kernel whose compilation raises [Failure] is dropped, and so
-    is one whose compilation raises another exception, unless
+    optimisations, and dropped if it has [max_uops] instructions (default
+    [3000]) or more. It is then completed ({!Codegen.compile}), its binary read
+    from or kept in its compiler's disk cache
+    ({!Renderer.Compiler.compile_cached}); its program is not kept past the
+    search. A kernel whose compilation raises [Failure] is dropped, and so is
+    one whose compilation raises another exception, unless
     {!Setting.beam_strict_mode} holds and the exception is raised.
 
     A candidate is first timed up to three times, stopping once its least time
@@ -150,11 +147,11 @@ val beam_search :
       compares the least of each one's three times; a time that raises [Failure]
       counts as infinite.
     + The search ends if no candidate was timed, if the fastest took less than
-      {!Setting.beam_min_progress} microseconds, or if it beats the beam's first
-      kernel by less than that, or not at all. It then keeps the fastest
-      candidate alone if it is faster than the beam's first kernel. Otherwise
-      the beam becomes the [amt] candidates of least time, ties in the order
-      they were timed, and a new round starts.
+      [0.01] microseconds, or if it beats the beam's first kernel by less than
+      that, or not at all. It then keeps the fastest candidate alone if it is
+      faster than the beam's first kernel. Otherwise the beam becomes the [amt]
+      candidates of least time, ties in the order they were timed, and a new
+      round starts.
 
     The result is the beam's first kernel.
 
@@ -168,31 +165,28 @@ val beam_search :
     that kept it, can cut a candidate's timing short. A [time] that holds its
     device's clocks removes both, and measures the device at the held clocks.
 
-    With [allow_test_size] (default {!Setting.beam_estimate}), a program
-    launching more than [65536] workgroups is timed launching fewer: of its
-    global sizes, the last one greater than [16] is halved until their product
-    is at most [65536], and its time is scaled up by the ratio of the products.
-    A host program whose loop runs in blocks ({!Ops.kernel_info.split}) launches
-    no workgroups and is timed whole.
+    With [allow_test_size] (default [true]), a program launching more than
+    [65536] workgroups is timed launching fewer: of its global sizes, the last
+    one greater than [16] is halved until their product is at most [65536], and
+    its time is scaled up by the ratio of the products. A host program whose
+    loop runs in blocks ({!Ops.kernel_info.split}) launches no workgroups and is
+    timed whole.
 
     While the setting {!Setting.cachelevel} is positive, each search keeps the
     optimisations it finds in the {!Helpers.Diskcache} table ["beam_search"],
     keyed by what the search is a function of but what it measures on, the
     samples, and the times it measures: [k]'s kernel ({!Ops.key}), [amt],
-    [allow_test_size], the name and target of [k]'s renderer and the table of
-    its compiler's binaries ({!Renderer.Compiler.cachekey}), [part], the
-    settings that shape compilation ({!Setting.shaping}), among them those that
-    pick the candidates ({!Setting.use_tc} and {!Setting.beam_padto}) and how it
-    measures and stops ({!Setting.beam_uops_max}, {!Setting.beam_upcast_max},
-    {!Setting.beam_local_max}, {!Setting.beam_min_progress} and
-    {!Setting.beam_estimate}), and the sources of this library. A program serves
-    every value its calls pass, so what a search finds on one call's samples
-    serves the others. Unless {!Setting.ignore_beam_cache} holds, a search whose
-    key is kept compiles, links and times nothing, and applies the optimisations
-    kept beyond as many as [k] has to a copy of [k]. A kept result is what an
-    earlier search measured fastest on a device of [part]: another search may
-    measure otherwise. A key whose entry is damaged on disk, or cannot be read,
-    is searched again, as one never kept.
+    [max_uops], [allow_test_size], the name and target of [k]'s renderer and the
+    table of its compiler's binaries ({!Renderer.Compiler.cachekey}), [part],
+    the settings that shape compilation ({!Setting.shaping}), and the sources of
+    this library. A program serves every value its calls pass, so what a search
+    finds on one call's samples serves the others. Unless
+    {!Setting.ignore_beam_cache} holds, a search whose key is kept compiles,
+    links and times nothing, and applies the optimisations kept beyond as many
+    as [k] has to a copy of [k]. A kept result is what an earlier search
+    measured fastest on a device of [part]: another search may measure
+    otherwise. A key whose entry is damaged on disk, or cannot be read, is
+    searched again, as one never kept.
 
     When the setting {!Setting.debug} is [2] or more, the progress of the search
     is printed on standard output, from [4] each compilation's [Failure] too,

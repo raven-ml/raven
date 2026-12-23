@@ -33,8 +33,8 @@ The goldens are the files `*.golden` under test/, but for those directly in
 support/, which are written by hand for the tests of `Golden` itself.
 
 Without --check, the goldens and the manifest are written, goldens that a
-generator no longer declares are removed, and each change is listed: review
-them with `git diff` before committing. With --check nothing is written: each
+generator no longer declares are removed, each with the `.tolk` recorded against
+it, and each change is listed: review them with `git diff` before committing. With --check nothing is written: each
 golden that would change is printed as a diff, each that would be removed is
 named, and the run fails if any would.
 """
@@ -236,10 +236,16 @@ def run(module, generator, tinygrad):
     return files, declared["refused"]
 
 
-def recorded_goldens():
-    """The goldens under test/, by path, but `Golden`'s own fixtures."""
-    paths = (path.relative_to(TEST) for path in TEST.rglob("*.golden"))
-    return {path.as_posix() for path in paths if path.parent != Path("support")}
+def first_line(path):
+    with path.open(encoding="utf-8") as lines:
+        return next(lines, "")
+
+
+def recorded():
+    """The goldens under test/ and the `.tolk`s recorded against one, by path,
+    but `Golden`'s own fixtures."""
+    paths = [*TEST.rglob("*.golden"), *(path for path in TEST.rglob("*.tolk") if " golden=" in first_line(path))]
+    return {path.relative_to(TEST) for path in paths if path.parent != TEST / "support"}
 
 
 def parse(manifest):
@@ -291,8 +297,8 @@ def main():
             print(f"refused {module} {name}: {reason}")
     # A golden belongs to the generator of its directory. A full run owns every
     # golden, including those of a generator that no longer exists.
-    removed = sorted(path for path in recorded_goldens() if path not in goldens
-                     and (not args.modules or Path(path).parent.as_posix() in selected))
+    removed = sorted(path for path in recorded() if path.with_suffix(".golden").as_posix() not in goldens
+                     and (not args.modules or path.parent.as_posix() in selected))
     files = {path: body for path, body in goldens.items() if read(TEST / path) != body}
     listed = listing(commits)
     if args.check:

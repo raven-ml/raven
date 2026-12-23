@@ -1,6 +1,6 @@
 """Goldens of tinygrad/renderer/__init__.py: the cost estimates of linearized
-kernels, accesses restated at another data type, the data types a renderer
-supports, and where `TinyELF.iter_sig` packs a program's arguments.
+kernels, accesses restated at another data type, and where `TinyELF.iter_sig`
+packs a program's arguments.
 
 A kernel is linearized as `to_program` linearizes it, and an input golden holds
 one `Ops.LINEAR` per kernel, whose sources are its nodes in order; a table
@@ -22,7 +22,7 @@ from tinygrad.codegen import full_rewrite_to_sink, linearize_cleanups, to_progra
 from tinygrad.codegen.late.linearizer import linearize
 from tinygrad.codegen.opt import Opt, OptOps
 from tinygrad.dtype import AddrSpace
-from tinygrad.helpers import EMULATED_DTYPES, Context, Target
+from tinygrad.helpers import Target
 from tinygrad.renderer import Compiler, Estimates, Renderer, TinyELF, with_storage
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer, MetalRenderer
 from tinygrad.uop.ops import AxisType, KernelInfo, Ops, UOp, sym_infer
@@ -169,18 +169,6 @@ def restatements(): return ["case", "src", "dtype"], [(name, str(i), dt) for i, 
 
 @graph
 def restated(): return UOp.sink(*[with_storage(u, dt) for _, u, dt in ACCESSES])
-
-
-# The base renderer's data types
-
-@table
-def supported_dtypes():
-    rows = []
-    for emulated in ["", "long", "int64", "double", "half,long", "ulong", ",long,"]:
-        with Context(EMULATED_DTYPES=emulated):
-            supported = Renderer(Target("CPU")).supported_dtypes()
-        rows.append((repr(emulated), " ".join(repr(d) for d in dtypes.all if d in supported)))
-    return ["emulated", "supported"], rows
 
 
 # Compiled programs' signatures

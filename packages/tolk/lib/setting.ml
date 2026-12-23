@@ -261,14 +261,6 @@ let beam = int ~reach:Output "BEAM" 0
 let jitbeam = int_option ~reach:Output "JITBEAM"
 let noopt = bool ~reach:Output "NOOPT" false
 let no_color = bool ~reach:Process "NO_COLOR" false
-let use_tc = int ~reach:Output "TC" 1
-let tc_select = int ~reach:Output "TC_SELECT" (-1)
-let tc_opt = int ~reach:Output "TC_OPT" 2
-let tc_min_globals = int ~reach:Output "TC_MIN_GLOBALS" 0
-let stage = bool ~reach:Output "STAGE" true
-let transcendental = int ~reach:Output "TRANSCENDENTAL" 1
-let split_reduceop = bool ~reach:Output "SPLIT_REDUCEOP" true
-let no_memory_planner = bool ~reach:Output "NO_MEMORY_PLANNER" false
 let cachelevel = int ~reach:Process "CACHELEVEL" 2
 
 (* A size is a number of bytes, [0] standing for no bound. *)
@@ -289,11 +281,6 @@ let names ~reach key =
   let show names = String.concat "," (List.map literal names) in
   v ~reach ~show key (List.filter (fun x -> x <> "") names)
 
-let emulated_dtypes = names ~reach:Output "EMULATED_DTYPES"
-
-let default_float = string ~reach:Output "DEFAULT_FLOAT" "float32"
-let default_int = string ~reach:Output "DEFAULT_INT" "int32"
-
 (* The host's cores (rig_pool.mli), at most the domains the runtime runs in
    parallel. *)
 let cpu_count = min (Rig_pool.cores ()) (Domain.recommended_domain_count ())
@@ -305,21 +292,8 @@ let ccache = bool ~reach:Process "CCACHE" true
 let allow_tf32 = bool ~reach:Output "ALLOW_TF32" false
 let scache = int ~reach:Process "SCACHE" 2
 let disallow_broadcast = bool ~reach:Process "DISALLOW_BROADCAST" false
-
-let reduceop_split_threshold =
-  int ~reach:Output "REDUCEOP_SPLIT_THRESHOLD" 32768
-
-let reduceop_split_size = int ~reach:Output "REDUCEOP_SPLIT_SIZE" 22
-let mv = bool ~reach:Output "MV" true
 let rows = bool ~reach:Output "ROWS" true
-let dmc = bool ~reach:Output "DMC" false
 let expand_ssa = bool ~reach:Output "EXPAND_SSA" false
-let beam_padto = bool ~reach:Output "BEAM_PADTO" false
-let beam_uops_max = int ~reach:Output "BEAM_UOPS_MAX" 3000
-let beam_upcast_max = int ~reach:Output "BEAM_UPCAST_MAX" 256
-let beam_local_max = int ~reach:Output "BEAM_LOCAL_MAX" 1024
-let beam_min_progress = float ~reach:Output "BEAM_MIN_PROGRESS" 0.01
-let beam_estimate = bool ~reach:Output "BEAM_ESTIMATE" true
 let beam_strict_mode = bool ~reach:Process "BEAM_STRICT_MODE" false
 let beam_log_surpass_max = bool ~reach:Process "BEAM_LOG_SURPASS_MAX" false
 let beam_debug = int ~reach:Process "BEAM_DEBUG" 0

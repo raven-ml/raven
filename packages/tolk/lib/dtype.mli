@@ -333,8 +333,8 @@ val of_consts : [< const ] list -> t
 (** [of_consts cs] is the committed data type of the literals [cs]. If the
     greatest {!of_const} of [cs] by {!compare} is {!Weak_int}, it is
     [commit_int lo hi], where [lo] and [hi] bound the integers and booleans of
-    [cs]; otherwise it is {!strong} of that greatest. It is [default_float ()]
-    if [cs] is empty. *)
+    [cs]; otherwise it is {!strong} of that greatest. It is {!default_float} if
+    [cs] is empty. *)
 
 val finfo : t -> int * int
 (** [finfo dt] is [(exponent, mantissa)], the number of exponent bits and of
@@ -352,29 +352,23 @@ val of_string : string -> (t, string) result
     [ulong]), or [default_float] and [default_int] for {!default_float} and
     {!default_int}. The error names [s]. *)
 
-val default_float : unit -> t
-(** [default_float ()] is the data type named, in any case, by the current value
-    of the setting {!Setting.default_float}, [DEFAULT_FLOAT].
+val default_float : t
+(** [default_float] is {!Float32}, the data type of floating-point values that
+    do not state one. *)
 
-    Raises [Invalid_argument] if that is not a float of known width. *)
-
-val default_int : unit -> t
-(** [default_int ()] is the data type named, in any case, by the current value
-    of the setting {!Setting.default_int}, [DEFAULT_INT].
-
-    Raises [Invalid_argument] if that is not an integer of known width. *)
+val default_int : t
+(** [default_int] is {!Int32}, the data type of integer values that do not state
+    one. *)
 
 val strong : t -> t
-(** [strong dt] commits [dt] to a width: {!Weak_int} is [default_int ()],
-    {!Weak_float} is [default_float ()], and any other [dt] is itself. *)
+(** [strong dt] commits [dt] to a width: {!Weak_int} is [default_int],
+    {!Weak_float} is [default_float], and any other [dt] is itself. *)
 
-val commit_int : ?default_int:t -> Bigint.t -> Bigint.t -> t
-(** [commit_int ~default_int lo hi] is the first of [default_int], {!Int32},
-    {!Int64} and {!Uint64} that holds every integer from [lo] to [hi], and
-    {!Int64} if none does. [default_int] defaults to [default_int ()].
+val commit_int : Bigint.t -> Bigint.t -> t
+(** [commit_int lo hi] is the first of {!default_int}, {!Int64} and {!Uint64}
+    that holds every integer from [lo] to [hi], and {!Int64} if none does.
 
-    Raises [Invalid_argument] if [default_int] is not in {!ints}, or if
-    [lo = hi] and no 64-bit integer holds it. *)
+    Raises [Invalid_argument] if [lo = hi] and no 64-bit integer holds it. *)
 
 val weak : t -> t
 (** [weak dt] is the weak data type of [dt]'s kind: {!Weak_float} for a float,
@@ -401,8 +395,8 @@ val least_upper : t list -> t
 
 val least_upper_float : t -> t
 (** [least_upper_float dt] is the float that [dt] promotes to: {!Weak_float} for
-    {!Weak_int}, [dt] itself for a float, and
-    [least_upper [dt; default_float ()]] otherwise.
+    {!Weak_int}, [dt] itself for a float, and [least_upper [dt; default_float]]
+    otherwise.
 
     Raises [Invalid_argument] if [dt] is {!Void}. *)
 

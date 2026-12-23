@@ -41,22 +41,11 @@ let defaults =
     D (Setting.jitbeam, option int, None);
     D (Setting.noopt, bool, false);
     D (Setting.no_color, bool, false);
-    D (Setting.use_tc, int, 1);
-    D (Setting.tc_select, int, -1);
-    D (Setting.tc_opt, int, 2);
-    D (Setting.tc_min_globals, int, 0);
-    D (Setting.stage, bool, true);
-    D (Setting.transcendental, int, 1);
-    D (Setting.split_reduceop, bool, true);
-    D (Setting.no_memory_planner, bool, false);
     D (Setting.cachelevel, int, 2);
     D (Setting.cachesize, int, 5368709120);
     D (Setting.ignore_beam_cache, bool, false);
     D (Setting.disable_fast_idiv, bool, true);
     D (Setting.max_kernel_buffers, int, 0);
-    D (Setting.emulated_dtypes, list string, []);
-    D (Setting.default_float, string, "float32");
-    D (Setting.default_int, string, "int32");
     D (Setting.spec, int, 1);
     D (Setting.check_oob, bool, false);
     D (Setting.tuple_order, bool, true);
@@ -64,17 +53,7 @@ let defaults =
     D (Setting.allow_tf32, bool, false);
     D (Setting.scache, int, 2);
     D (Setting.disallow_broadcast, bool, false);
-    D (Setting.reduceop_split_threshold, int, 32768);
-    D (Setting.reduceop_split_size, int, 22);
-    D (Setting.mv, bool, true);
-    D (Setting.dmc, bool, false);
     D (Setting.expand_ssa, bool, false);
-    D (Setting.beam_padto, bool, false);
-    D (Setting.beam_uops_max, int, 3000);
-    D (Setting.beam_upcast_max, int, 256);
-    D (Setting.beam_local_max, int, 1024);
-    D (Setting.beam_min_progress, float_exact, 0.01);
-    D (Setting.beam_estimate, bool, true);
     D (Setting.beam_strict_mode, bool, false);
     D (Setting.beam_log_surpass_max, bool, false);
     D (Setting.beam_debug, int, 0);
@@ -522,9 +501,9 @@ let int_option_out = Setting.int_option ~reach:Output (fresh ())
 let bool_out = Setting.bool ~reach:Output (fresh ()) false
 let string_out = Setting.string ~reach:Output (fresh ()) ""
 
-(* [emulated_dtypes] is the setting of lists of strings; [text] shows it under a
+(* [gpu_renderers] is the setting of lists of strings; [text] shows it under a
    binding without binding it. *)
-let names_out = Setting.emulated_dtypes
+let names_out = Setting.gpu_renderers
 
 (* [x] and [y] have the same text only if [eq x y]. *)
 let only_if_equal eq v (x, y) =
@@ -735,35 +714,14 @@ let outputs =
     [
       B (allow_tf32, true);
       B (beam, 1);
-      B (beam_estimate, false);
-      B (beam_local_max, 512);
-      B (beam_min_progress, 0.5);
-      B (beam_padto, true);
-      B (beam_uops_max, 100);
-      B (beam_upcast_max, 16);
-      B (default_float, "half");
-      B (default_int, "long");
       B (disable_fast_idiv, false);
-      B (dmc, true);
-      B (emulated_dtypes, [ "half" ]);
       B (expand_ssa, true);
       B (gpu_renderers, [ "NVIDIA" ]);
       B (jitbeam, Some 0);
       B (machine_code, true);
       B (max_kernel_buffers, 8);
-      B (mv, false);
       B (noopt, true);
-      B (no_memory_planner, true);
-      B (reduceop_split_size, 10);
-      B (reduceop_split_threshold, 4);
       B (rows, false);
-      B (split_reduceop, false);
-      B (stage, false);
-      B (use_tc, 2);
-      B (tc_min_globals, 1);
-      B (tc_opt, 1);
-      B (tc_select, 0);
-      B (transcendental, 2);
       B (tuple_order, false);
     ]
 
@@ -787,22 +745,11 @@ let variables =
       ("JITBEAM", key jitbeam);
       ("NOOPT", key noopt);
       ("NO_COLOR", key no_color);
-      ("TC", key use_tc);
-      ("TC_SELECT", key tc_select);
-      ("TC_OPT", key tc_opt);
-      ("TC_MIN_GLOBALS", key tc_min_globals);
-      ("STAGE", key stage);
-      ("TRANSCENDENTAL", key transcendental);
-      ("SPLIT_REDUCEOP", key split_reduceop);
-      ("NO_MEMORY_PLANNER", key no_memory_planner);
       ("CACHELEVEL", key cachelevel);
       ("CACHESIZE", key cachesize);
       ("IGNORE_BEAM_CACHE", key ignore_beam_cache);
       ("DISABLE_FAST_IDIV", key disable_fast_idiv);
       ("MAX_KERNEL_BUFFERS", key max_kernel_buffers);
-      ("EMULATED_DTYPES", key emulated_dtypes);
-      ("DEFAULT_FLOAT", key default_float);
-      ("DEFAULT_INT", key default_int);
       ("PARALLEL", key parallel);
       ("SPEC", key spec);
       ("CHECK_OOB", key check_oob);
@@ -811,18 +758,8 @@ let variables =
       ("ALLOW_TF32", key allow_tf32);
       ("SCACHE", key scache);
       ("DISALLOW_BROADCAST", key disallow_broadcast);
-      ("REDUCEOP_SPLIT_THRESHOLD", key reduceop_split_threshold);
-      ("REDUCEOP_SPLIT_SIZE", key reduceop_split_size);
-      ("MV", key mv);
       ("ROWS", key rows);
-      ("DMC", key dmc);
       ("EXPAND_SSA", key expand_ssa);
-      ("BEAM_PADTO", key beam_padto);
-      ("BEAM_UOPS_MAX", key beam_uops_max);
-      ("BEAM_UPCAST_MAX", key beam_upcast_max);
-      ("BEAM_LOCAL_MAX", key beam_local_max);
-      ("BEAM_MIN_PROGRESS", key beam_min_progress);
-      ("BEAM_ESTIMATE", key beam_estimate);
       ("BEAM_STRICT_MODE", key beam_strict_mode);
       ("BEAM_LOG_SURPASS_MAX", key beam_log_surpass_max);
       ("BEAM_DEBUG", key beam_debug);
@@ -878,34 +815,25 @@ let library_settings =
               ("DEBUG", Some "3");
               ("NOOPT", Some "2");
               ("CCACHE", Some "0");
-              ("TC", Some "2");
-              ("DEFAULT_FLOAT", Some "half");
+              ("BEAM", Some "2");
+              ("CC", Some "cc");
             ]
             [
               D (Setting.debug, int, 3);
               D (Setting.noopt, bool, true);
               D (Setting.ccache, bool, false);
-              D (Setting.use_tc, int, 2);
-              D (Setting.default_float, string, "half");
             ]);
       test "parallel reads PARALLEL when the program starts" (fun () ->
           equal (option string) (Some "0")
             (List.assoc_opt "PARALLEL"
                (values_at_start [ ("PARALLEL", Some "0") ])));
-      test "emulated_dtypes reads names separated by ',', dropping empty ones"
+      test "gpu_renderers reads names separated by ',', dropping empty ones"
         (fun () ->
           read_at_start
-            [ ("EMULATED_DTYPES", Some ",half,,bfloat16, ") ]
+            [ ("GPU_RENDERERS", Some ",NVIDIA,,CUDA, ") ]
             [
-              D
-                ( Setting.emulated_dtypes,
-                  list string,
-                  [ "half"; "bfloat16"; " " ] );
+              D (Setting.gpu_renderers, list string, [ "NVIDIA"; "CUDA"; " " ]);
             ]);
-      test "gpu_renderers reads names separated by ','" (fun () ->
-          read_at_start
-            [ ("GPU_RENDERERS", Some "NVIDIA,CUDA") ]
-            [ D (Setting.gpu_renderers, list string, [ "NVIDIA"; "CUDA" ]) ]);
       test "a program fails when it starts if a setting's variable is refused"
         (fun () -> fails_at_start ~sub:"DEBUG" [ ("DEBUG", Some "two") ]);
       test "cachesize refuses a negative CACHESIZE when the program starts"

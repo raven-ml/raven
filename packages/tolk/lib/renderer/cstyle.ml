@@ -2659,7 +2659,7 @@ let metal_with compiler (target : Helpers.Target.t) =
     match family with Some f when f < 4 -> 512 | _ -> 1024
   in
   Renderer.v ~name:"MetalRenderer" ~launch_members ~launch_locals:false
-    ~local_threads_max ~core_threads ~stream_threads
+    ~local_threads_max ~staging:Waited ~core_threads ~stream_threads
     ~tensor_cores:(if from 7 then Tc.metal else [])
     ~extra_matcher:metal_extra_matcher ~packed_args:true
     ~code_for_op:metal_lang.code_for_op ~native ~fma
@@ -3032,7 +3032,8 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
      launch's program (tolk's bench rows [launch/cuda/compile-256] and
      [launch/cuda/alike-64]). *)
   let launch_members = 64 in
-  Cuda_plan.renderer ~name ~async_copy ~launch_members
+  let staging : Renderer.staging = if async_copy then Async else Waited in
+  Cuda_plan.renderer ~name ~staging ~launch_members
     ~extra_matcher:(cuda_extra_matcher ver) ~code_for_op:cuda_lang.code_for_op
     ~render:render_cuda ~compiler target
 

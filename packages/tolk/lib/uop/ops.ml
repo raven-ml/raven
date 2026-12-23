@@ -2145,7 +2145,7 @@ module Make_elementwise (B : Elementwise_base) = struct
   let float_quotient a b =
     let a =
       if Dtype.is_int (dtype a) || Dtype.equal (dtype a) Dtype.Bool then
-        cast a (Dtype.default_float ())
+        cast a Dtype.default_float
       else a
     in
     alu a Op.Mul [ reciprocal b ]
@@ -3287,9 +3287,9 @@ let bitcast x dt =
       (repr_dtype x.dtype) (repr_dtype dt);
   if Dtype.equal x.dtype dt then x else v Op.Bitcast ~src:[ x ] ~arg:(Dtype dt)
 
-let commit_dtype ?default_int x =
+let commit_dtype x =
   if Dtype.equal x.dtype Dtype.Weak_int then
-    Dtype.commit_int ?default_int (Value.to_z (vmin x)) (Value.to_z (vmax x))
+    Dtype.commit_int (Value.to_z (vmin x)) (Value.to_z (vmax x))
   else Dtype.strong x.dtype
 
 let widens x =

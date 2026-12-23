@@ -1679,13 +1679,10 @@ let values_of_constants =
 
 (* Weak constants *)
 
-(* A golden holds a graph and its rewrite by pm_uncast_const, with the setting
-   DEFAULT_FLOAT at float. *)
+(* A golden holds a graph and its rewrite by pm_uncast_const. *)
 let uncast name u =
   Golden.graph (name ^ ".golden") (fun () ->
-      Setting.context
-        [ B (Setting.default_float, "float") ]
-        (fun () -> Ops.sink [ u; rewrite Shape.pm_uncast_const u ]))
+      Ops.sink [ u; rewrite Shape.pm_uncast_const u ])
 
 let uncasts_as_goldens =
   let small ?(name = "x") dtype = var ~dtype name 0 10 in

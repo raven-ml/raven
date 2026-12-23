@@ -1273,7 +1273,11 @@ let fields (r : Renderer.t) =
     ("simd_threads", i r.simd_threads);
     ("global_prod_max", Option.fold ~none:"none" ~some:ints r.global_prod_max);
     ("shared_max", i r.shared_max);
-    ("async_copy", b r.async_copy);
+    ( "staging",
+      match r.staging with
+      | Direct -> "direct"
+      | Waited -> "waited"
+      | Async -> "async" );
     ( "tensor_cores",
       String.concat "; " (List.map (Format.asprintf "%a" Tc.pp) r.tensor_cores)
     );
@@ -1338,7 +1342,7 @@ let defaults =
     ("simd_threads", "32");
     ("global_prod_max", "none");
     ("shared_max", "32768");
-    ("async_copy", "false");
+    ("staging", "direct");
     ("tensor_cores", "");
     ("per_byte_first", "64");
     ("core_threads", "16384");
@@ -1390,7 +1394,7 @@ let given () =
     ~thread_registers:255 ~vector_lanes:4 ~has_local:false ~has_shared:false
     ~global_max:[ 1; 2; 3 ] ~local_max:[ 4; 5; 6 ] ~local_threads_max:512
     ~simd_threads:64 ~global_prod_max:[ 7; 8; 9 ] ~shared_max:49152
-    ~async_copy:true ~tensor_cores:Tc.cuda_sm75 ~per_byte_first:65
+    ~staging:Async ~tensor_cores:Tc.cuda_sm75 ~per_byte_first:65
     ~core_threads:16385 ~stream_threads:32769 ~local_workgroups:257 ~units:100
     ~in_flight:101 ~l2:102 ~seeds ~extra_matcher:doubled ~launch_members:103
     ~launch_args:104 ~launch_locals:false ~packed_args:true
@@ -1421,7 +1425,7 @@ let given_fields =
     ("simd_threads", "64");
     ("global_prod_max", "7 8 9");
     ("shared_max", "49152");
-    ("async_copy", "true");
+    ("staging", "async");
     ( "tensor_cores",
       String.concat "; " (List.map (Format.asprintf "%a" Tc.pp) Tc.cuda_sm75) );
     ("per_byte_first", "65");
@@ -1530,40 +1534,22 @@ let cores_taken =
 
 (* supported_dtypes *)
 
-(* The setting as tinygrad reads it: a [,]-separated list, empty items dropped.
-   The cell is the setting's repr. *)
-let emulated cell =
-  let s = cell "emulated" in
-  String.sub s 1 (String.length s - 2)
-  |> String.split_on_char ','
-  |> List.filter (fun s -> s <> "")
-
-let supported_under names r =
-  Setting.context
-    [ B (Setting.emulated_dtypes, names) ]
-    (fun () -> Renderer.supported_dtypes r)
-
 let without dt = List.filter (fun d -> not (Dtype.equal d dt)) Dtype.all
 
 let supported =
   group "supported_dtypes"
     [
-      group "is the data types its golden states for each emulated setting"
-        [
-          Golden.cases "supported_dtypes.golden" (fun cell ->
-              equal string (cell "supported")
-                (names (supported_under (emulated cell) (Renderer.v cpu))));
-        ];
       test "keeps only native data types, in order" (fun () ->
           let r =
             Renderer.v ~native:(fun d -> not (Dtype.equal d Float16)) cpu
           in
-          equal (list Dtypes.dtype) (without Float16) (supported_under [] r));
-      test "keeps double when the target lacks long natively" (fun () ->
+          equal (list Dtypes.dtype) (without Float16)
+            (Renderer.supported_dtypes r));
+      test "leaves double out when the target lacks long" (fun () ->
           let r = Renderer.v ~native:(fun d -> not (Dtype.equal d Int64)) cpu in
-          equal (list Dtypes.dtype) (without Int64) (supported_under [] r));
-      test "rejects an emulated name that is no data type" (fun () ->
-          rejects (fun () -> supported_under [ "nosuchtype" ] (Renderer.v cpu)));
+          equal (list Dtypes.dtype)
+            (List.filter (fun d -> not (Dtype.equal d Float64)) (without Int64))
+            (Renderer.supported_dtypes r));
     ]
 
 let () =

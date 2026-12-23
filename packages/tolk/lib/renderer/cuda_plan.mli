@@ -21,14 +21,14 @@ val capability : Helpers.Target.t -> int
 
 val async_bytes : Ops.t -> int option
 (** [async_bytes u] is the bytes that [u] copies while its thread goes on, where
-    a renderer that has [async_copy] writes it so: a store to shared memory of
-    all that a load from global memory reads, 8 or 16 bytes, which is not gated
-    or is zeros where its gate fails. A barrier of a kernel with one waits for
-    the thread's copies, then for the workgroup. *)
+    a renderer whose staging is [Async] writes it so: a store to shared memory
+    of all that a load from global memory reads, 8 or 16 bytes, which is not
+    gated or is zeros where its gate fails. A barrier of a kernel with one waits
+    for the thread's copies, then for the workgroup. *)
 
 val renderer :
   name:string ->
-  async_copy:bool ->
+  staging:Renderer.staging ->
   launch_members:int ->
   ?types:(Dtype.t -> bool) ->
   ?cores:(Tc.t -> bool) ->
@@ -44,6 +44,6 @@ val renderer :
     ({!Renderer.t}), and those that follow from its capability. Of the data
     types and the tensor cores that the capability has, it takes those that
     [types] and [cores] hold for (every one by default): it computes the others'
-    values in types it has, and their products without a core. One without
-    [async_copy] stages the operands of a contraction otherwise, and so may
-    order its sums otherwise. *)
+    values in types it has, and their products without a core. Renderers of
+    other [staging] lay a contraction out otherwise, and so may order its sums
+    otherwise. *)

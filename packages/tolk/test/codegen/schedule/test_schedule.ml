@@ -2167,10 +2167,7 @@ let cache =
         "a body scheduled under one setting is scheduled again under another"
         Setting.
           [
-            ("SPLIT_REDUCEOP", B (split_reduceop, false));
             ("MAX_KERNEL_BUFFERS", B (max_kernel_buffers, 8));
-            ("DEFAULT_FLOAT", B (default_float, "half"));
-            ("DEFAULT_INT", B (default_int, "long"));
             ("a setting its caller declares", B (declared, 1));
           ]
         (fun (_, setting) -> separates setting ());
@@ -3085,15 +3082,7 @@ let memory_only () =
    makes, as the environment holds it: a flag flipped, a number plus one, and a
    string from this table, which a string declared later must join. *)
 let other_values () =
-  let strings =
-    [
-      ("DEFAULT_FLOAT", "half");
-      ("DEFAULT_INT", "long");
-      ("EMULATED_DTYPES", "long");
-      ("GPU_RENDERERS", "NVIDIA");
-      ("JITBEAM", "1");
-    ]
-  in
+  let strings = [ ("GPU_RENDERERS", "NVIDIA"); ("JITBEAM", "1") ] in
   List.map
     (fun (name, value) ->
       match (value, int_of_string_opt value, float_of_string_opt value) with

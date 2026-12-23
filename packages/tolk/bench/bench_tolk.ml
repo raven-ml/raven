@@ -734,10 +734,10 @@ let kernel_actions cuda_renderer =
 
 (* A whole search of width 1 of lorenz's r_32_3_2_4_3_400 on the host, its
    candidates compiled by Clang with no compile cache, and timed by a function
-   of their optimisations alone, so that every run compiles the same
-   candidates over the same rounds. BEAM_UOPS_MAX at [searched_cap] drops its
-   two largest candidates, of 954 and 1,048 instructions, before they compile:
-   at the default 3000, no lorenz kernel's search drops one. *)
+   of their optimisations alone, so that every run compiles the same candidates
+   over the same rounds. A cap of [searched_cap] instructions drops its two
+   largest candidates, of 954 and 1,048 instructions, before they compile: at
+   the default 3000, no lorenz kernel's search drops one. *)
 let host_renderer = Cstyle.clang target
 
 let applied prg =
@@ -766,14 +766,10 @@ let searches =
         searched
         (fun s ->
           Setting.context
-            [
-              B (Setting.ccache, false);
-              B (Setting.ignore_beam_cache, true);
-              B (Setting.beam_uops_max, searched_cap);
-            ]
+            [ B (Setting.ccache, false); B (Setting.ignore_beam_cache, true) ]
             (fun () ->
-              Search.beam_search ~part:"made-up" ~link:Ops.body
-                ~time:opts_time 1
+              Search.beam_search ~part:"made-up" ~link:Ops.body ~time:opts_time
+                ~max_uops:searched_cap 1
                 (Postrange.Scheduler.copy s)));
     ]
 

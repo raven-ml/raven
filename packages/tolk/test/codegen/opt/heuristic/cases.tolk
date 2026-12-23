@@ -1,4 +1,4 @@
-# tolk D73 D89 D141 D175 D188 D212 D357 D450 D451 D467 D471 D479 D486 D487 D491 D493 D495 D501 D503 golden=21cc96171ae940540502583b017b6879
+# tolk D73 D89 D141 D175 D188 D212 D357 D450 D451 D467 D471 D479 D486 D487 D491 D493 D495 D501 D503 golden=06d787cf18d552adc167bb1cdc04aef0
 case	kernel	renderer	context	opts	entries
 add_cpu	add	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)),)	D141
 add_avx2	add	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)),)	D141
@@ -572,25 +572,9 @@ vecmat_long_avx2	vecmat_long	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisTy
 column_sums_cpu	column_sums	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	D141
 column_sums_avx2	column_sums	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	D141
 matmul_half_metal_no_tc	matmul_half	metal	TC=0	(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)))	D486
-matmul_half_metal_tc_shape	matmul_half	metal	TC=2	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)),)	D89
-matmul_half_metal_tc_min_globals	matmul_half	metal	TC_MIN_GLOBALS=64	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)))	-
-matmul_half_metal_tc_min_globals_1	matmul_half	metal	TC_MIN_GLOBALS=1	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)))	-
 matmul_half_ragged_metal_tc_opt_2	matmul_half_ragged	metal	TC_OPT=2	(Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=1, arg=16), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.PADTO, axis=0, arg=4), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)))	D89 D491 D501
-conv_half_metal_tc_opt_1	conv_half	metal	TC_OPT=1	(Opt(op=OptOps.TC, axis=2, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	D89
 matmul_half_cuda_no_tc	matmul_half	cuda	TC=0	(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)))	D486
-matmul_half_cuda_tc_shape	matmul_half	cuda	TC=2	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)),)	D89
-matmul_half_cuda_tc_min_globals	matmul_half	cuda	TC_MIN_GLOBALS=64	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)))	-
-matmul_half_cuda_tc_min_globals_1	matmul_half	cuda	TC_MIN_GLOBALS=1	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)))	-
 matmul_half_ragged_cuda_tc_opt_2	matmul_half_ragged	cuda	TC_OPT=2	(Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=1, arg=16), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.PADTO, axis=0, arg=4), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)))	D89 D491 D501
-conv_half_cuda_tc_opt_1	conv_half	cuda	TC_OPT=1	(Opt(op=OptOps.TC, axis=2, arg=(-1, 1, 1)),)	D89
 matmul_half_amd_no_tc	matmul_half	amd	TC=0	(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)))	D486
-matmul_half_amd_tc_shape	matmul_half	amd	TC=2	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)),)	D89
-matmul_half_amd_tc_min_globals	matmul_half	amd	TC_MIN_GLOBALS=64	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)))	-
-matmul_half_amd_tc_min_globals_1	matmul_half	amd	TC_MIN_GLOBALS=1	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(2, AxisType.UPCAST)))	-
 matmul_half_ragged_amd_tc_opt_2	matmul_half_ragged	amd	TC_OPT=2	(Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=1, arg=16), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.PADTO, axis=0, arg=4), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)))	D89 D491 D501
-conv_half_amd_tc_opt_1	conv_half	amd	TC_OPT=1	(Opt(op=OptOps.TC, axis=2, arg=(-1, 1, 1)),)	D89
-matmul_half_metal_tc_select_2	matmul_half	metal	TC_SELECT=2	(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)))	D486
 matmul_cuda_tf32	matmul	cuda	ALLOW_TF32=1	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	D89
-vecmat_metal_mv_0	vecmat	metal	MV=0	(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)),)	D89 D487
-vecmat_cuda_mv_0	vecmat	cuda	MV=0	(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)),)	D89 D487
-vecmat_amd_mv_0	vecmat	amd	MV=0	(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)),)	D89 D487
