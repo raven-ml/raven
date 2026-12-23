@@ -604,13 +604,6 @@ let xpow base exponent =
     (int_like ret 1)
     (where O.(base < int 0) neg_base ret)
 
-let unsigned_of : Dtype.t -> Dtype.t = function
-  | Int8 -> Uint8
-  | Int16 -> Uint16
-  | Int32 -> Uint32
-  | Int64 -> Uint64
-  | dt -> dt
-
 (* [int_power base exponent dt] squares and multiplies over the exponent's bits,
    in the unsigned type of [dt]'s width, each product masked so that it wraps
    instead of growing. *)
@@ -621,7 +614,7 @@ let int_power base exponent dt =
     && op exponent <> Op.Const
     && fits_no_int exponent
   then invalid_arg "a weak exponent past 64 bits has no machine value";
-  let udt = unsigned_of dt in
+  let udt = Dtype.unsigned dt in
   let b = bitcast (cast base dt) udt in
   let mask = const_like b (Dtype.max udt :> Dtype.const) in
   let wrap u = O.(u land mask) in

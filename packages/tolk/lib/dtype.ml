@@ -307,6 +307,12 @@ let is_unsigned = function
 
 let is_bool dt = dt = Bool
 
+let unsigned dt =
+  match List.find_opt (fun u -> itemsize u = itemsize dt) uints with
+  | Some u -> u
+  | None ->
+      invalid_arg (Format.asprintf "no unsigned integer is as wide as %a" pp dt)
+
 let finfo dt =
   match dt with
   | Float16 -> (5, 10)

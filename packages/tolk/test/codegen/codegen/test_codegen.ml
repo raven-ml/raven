@@ -9484,15 +9484,12 @@ let cut_arange =
 
 let word w = `Int (Bigint.of_int64_unsigned w)
 
-let unsigned_of dt =
-  List.find (fun u -> Dtype.itemsize u = Dtype.itemsize dt) Dtype.uints
-
 (* The bits [dt] stores into each element of a kernel that stores the NaN of
    each word of [words]. *)
 let stored_nans dt words =
   let out = Shape.param ~shape:[ Int (List.length words) ] 0 dt in
   let store i w =
-    let nan = Dtype.bitcast (unsigned_of dt) dt (word w) in
+    let nan = Dtype.bitcast (Dtype.unsigned dt) dt (word w) in
     Ops.store
       (Ops.index out [ Ops.int i ])
       (Ops.const ~dtype:dt (nan :> Dtype.const))
@@ -9500,7 +9497,7 @@ let stored_nans dt words =
   let sink = Ops.sink ~kernel:(Ops.kernel_info ()) (List.mapi store words) in
   let prg = Codegen.to_program sink (Lazy.force host) in
   Array.map
-    (Dtype.bitcast dt (unsigned_of dt))
+    (Dtype.bitcast dt (Dtype.unsigned dt))
     (List.assoc 0 (Run.on_host prg []))
 
 let keeps_nan_bits (dt, words) =

@@ -50,13 +50,10 @@ let width dt = Dtype.bitsize dt
 let mantissa dt = snd (Dtype.finfo dt)
 let greatest_exponent dt = (1 lsl fst (Dtype.finfo dt)) - 2
 
-let uint_of dt : Dtype.t =
-  match width dt with 8 -> Uint8 | 16 -> Uint16 | 32 -> Uint32 | _ -> Uint64
-
 (* [of_bits dt z] is the float of [dt] whose bits are [z], and [bits_of dt v]
    the bits of [v]; {!Dtype.bitcast} moves a NaN's bits by hand. *)
-let of_bits dt z = as_float (Dtype.bitcast (uint_of dt) dt (`Int z))
-let bits_of dt v = as_z (Dtype.bitcast dt (uint_of dt) (`Float v))
+let of_bits dt z = as_float (Dtype.bitcast (Dtype.unsigned dt) dt (`Int z))
+let bits_of dt v = as_z (Dtype.bitcast dt (Dtype.unsigned dt) (`Float v))
 
 (* [drawn dt ~exponents:(lo, hi)] draws a float of [dt], of either sign, whose
    exponent field is in [lo, hi] and whose mantissa bits are drawn alike. *)
@@ -581,7 +578,7 @@ let float32_value =
 
 (* [decode dt c] is the value of [dt]'s code [c]. *)
 let decode dt c =
-  as_float (Dtype.bitcast (uint_of dt) dt (`Int (Bigint.of_int c)))
+  as_float (Dtype.bitcast (Dtype.unsigned dt) dt (`Int (Bigint.of_int c)))
 
 (* The rewrite on a narrow float is the float32 function at its widening,
    rounded once to the narrow float: the law checks that composition, at every

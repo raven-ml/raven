@@ -29,16 +29,6 @@ let cval u =
 let is_ptr = function Some (Dtype.Global | Dtype.Local) -> true | _ -> false
 let alu_but_where = Op.Set.diff Op.Set.alu (Op.Set.of_list [ Op.Where ])
 
-(* The unsigned integer as wide as [dt]. *)
-let uint_sized dt =
-  match
-    List.find_opt (fun u -> Dtype.itemsize u = Dtype.itemsize dt) Dtype.uints
-  with
-  | Some u -> u
-  | None ->
-      invalid_arg
-        (Format.asprintf "no unsigned integer is as wide as %a" Dtype.pp dt)
-
 (* Python's str.format on positional arguments: {} and {i}, {{ and }}. *)
 let format fmt args =
   let b = Buffer.create 64 and next = ref 0 and n = String.length fmt in
@@ -258,7 +248,7 @@ let f32_literal l c =
    (unsigned long)(0x7ff0000020000000ul))]. *)
 let nan_const ctx x v =
   let dt = dtype x in
-  let u = uint_sized dt in
+  let u = Dtype.unsigned dt in
   let bits = Dtype.Value.to_z (Dtype.bitcast dt u (`Float v)) in
   let suffix =
     if Dtype.equal u Dtype.Uint64 then "u" ^ ctx.lang.suffix64 else "u"
@@ -593,7 +583,7 @@ let pm_wrap_signed =
         rule (Upat.v ~op:wrapping ~dtype:Dtype.sints ~name:"x" ()) (fun m ->
             let x = m "x" in
             if defined x then None
-            else Some (computed_in (uint_sized (computed (dtype x))) x));
+            else Some (computed_in (Dtype.unsigned (computed (dtype x))) x));
       ])
 
 (* C leaves a signed division of the least value by -1 undefined, and x86 traps
@@ -610,7 +600,7 @@ let pm_defined_div =
     let a = nth x 0 and b = nth x 1 in
     let negative v = O.(v < int 0) and minus v = alu v Op.Neg [] in
     let magnitude v =
-      let w = cast v (uint_sized (dtype x)) in
+      let w = cast v (Dtype.unsigned (dtype x)) in
       where (negative v) (minus w) w
     in
     let r = alu (magnitude a) (op x) [ magnitude b ] in
