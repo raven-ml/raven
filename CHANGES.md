@@ -257,6 +257,9 @@ covers files.
   compiled by NVRTC one is slower, by 7%. A sum of floats so computed adds its
   terms in another order, so its last bits can differ from those of earlier
   builds.
+- `Tolk_engine` passes a kernel the wrapped value of a sum or product of a run's
+  variables that passes its integer type, as the kernel computes it. Cast to a
+  wider type, `x + y` in `int32` at `2^30` each reached the kernel as `2^31`.
 - `Schedule.create_schedule` refuses a store that no kernel holds. With `SPEC=0`
   the write was dropped and nothing said so.
 - A loop as long as loaded values say compiles where that count selects twice by

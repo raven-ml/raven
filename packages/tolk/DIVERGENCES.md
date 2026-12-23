@@ -2361,6 +2361,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   hold reaches the kernel`, `› a 4-byte scalar that 32 bits do not hold is
   refused`, `› a binding outside its variable's bounds is refused at the
   run`, `› a narrowing of a value that moves with a loop's trips is refused`,
+  `› a scalar's sums and products wrap at their type`, `› a uint64 past an int
+  reaches the kernel as its bits, or is refused`, `› a sum that moves with a
+  loop's trips lies in its type, or its link is refused`,
   `› a loop's trips move with an outer loop's trip`,
   `GPUs › <kind> › a call's grid moves with its loop's trips` and `runs › runs
   of one schedule from two domains land as some order of them`; the Ops suite

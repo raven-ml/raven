@@ -3073,6 +3073,84 @@ let refuses_an_unbounded_binding () =
     (run ((1 lsl 32) + 4));
   raises_match ~msg:"below" (Exn.invalid_arg ~sub:"outside its bounds") (run (-1))
 
+(* Sums and products of the variable [x] of a type narrower than 64 bits, from
+   [0] to [hi], each with [x]'s value and the value a kernel computes, which
+   wraps at the type. *)
+let wrapped =
+  let constant dt i = Ops.const ~dtype:dt (`Int (Bigint.of_int i)) in
+  let two_30 = 1 lsl 30 in
+  let twice x = Ops.O.(x + x)
+  and thrice x = Ops.O.(x + x + x)
+  and plus_100 x = Ops.O.(x + constant (Ops.dtype x) 100)
+  and by_4 x = Ops.O.(x * constant (Ops.dtype x) 4) in
+  [
+    ("a sum in int32", Dtype.Int32, two_30, twice, two_30, -(1 lsl 31));
+    ("a sum that may wrap and does not", Int32, two_30, twice, 5, 10);
+    ("a sum of a wrapped sum", Int32, two_30, thrice, two_30, -two_30);
+    ("a product in int32", Int32, two_30, by_4, two_30, 0);
+    ("a sum in int8", Int8, 100, plus_100, 100, -56);
+    ("a sum in uint8", Uint8, 200, plus_100, 200, 44);
+  ]
+
+let widening_64 = lazy (widening_of Int64)
+
+(* Cast to [Int64], a value keeps what its own type holds of it. *)
+let reads_a_wrapped_scalar (_, dt, hi, f, v, expected) =
+  let x =
+    Ops.variable ~dtype:dt "x" (Dtype.Value.of_int 0) (Dtype.Value.of_int hi)
+  in
+  let s = widened ~prg:widening_64 (Ops.cast (f x) Int64) in
+  equal values (int_value expected) (stored ~name:"x" ~v s)
+
+(* The product by [4] of [x] of [Uint64], and a constant, as a scalar of 8
+   bytes: one no less than [2^64 - 2^62] reaches the kernel as its bits, those
+   of an [int], and one from [2^62] below that, whose bits no [int] holds, is
+   refused, as is a constant past 64 bits. *)
+let reads_a_wide_product () =
+  let x =
+    Ops.variable ~dtype:Uint64 "x" (Dtype.Value.of_int 0)
+      (Dtype.Value.of_int max_int)
+  in
+  let four = Ops.const ~dtype:Uint64 (`Int (Bigint.of_int 4)) in
+  let s = widened ~prg:widening_u64 Ops.O.(x * four) in
+  let read v () = stored ~name:"x" ~v s in
+  equal values ~msg:"20" (int_value 20) (read 5 ());
+  equal values ~msg:"2^64 - 4" (int_value (-4)) (read max_int ());
+  raises_match ~msg:"2^62"
+    (Exn.invalid_arg ~sub:"does not fit an int")
+    (read (1 lsl 60));
+  let constant z =
+    widened ~prg:widening_u64 (Ops.const ~dtype:Uint64 (`Int z))
+  in
+  let two n = Bigint.shift_left Bigint.one n in
+  equal values ~msg:"a constant 2^64 - 4" (int_value (-4))
+    (stored (constant (Bigint.sub (two 64) (Bigint.of_int 4))));
+  raises_match ~msg:"a constant 2^62"
+    (Exn.invalid_arg ~sub:"does not fit an int") (fun () -> constant (two 62));
+  raises_match ~msg:"a weak constant 2^64 + 5"
+    (Exn.invalid_arg ~sub:"does not fit an int") (fun () ->
+      widened ~prg:widening_u64
+        (Ops.const (`Int (Bigint.add (two 64) (Bigint.of_int 5)))))
+
+(* A loop of [n] trips [r] around a call whose scalar is [r + (2^31 - 2)], in
+   [Int32]: of two trips the type holds it, and of three it does not. *)
+let refuses_a_moving_wrap () =
+  let link n =
+    let r = Ops.range ~dtype:Int32 ~axis_type:Loop (Int n) [ 100 ] in
+    let y = Shape.param ~shape:[ Ops.Int 1 ] ~device:"CPU" 0 Int64 in
+    let last = Ops.const ~dtype:Int32 (`Int (Bigint.of_int 0x7fff_fffe)) in
+    let sum = Ops.cast Ops.O.(r + last) Int64 in
+    let call = Ops.call (Lazy.force widening_64) [ y; sum ] in
+    Engine.link ~devices
+      (compile (Ops.v Op.Linear ~src:[ Ops.end_ call [ r ] ]))
+  in
+  let buffer = Run.buffer host Int64 [| `Int Bigint.zero |] in
+  Engine.run (link 2) [| Some buffer |];
+  equal values ~msg:"two trips" (int_value 0x7fff_ffff)
+    (Run.values Int64 buffer);
+  raises_match ~msg:"three trips"
+    (Exn.invalid_arg ~sub:"moves with its loop's trips") (fun () -> link 3)
+
 (* A loop of two trips [r] around a call of [widening] whose scalar is the
    cast to [Int32] of [r * 2^32]: a narrowing of a value that moves with the
    trips, which link refuses. *)
@@ -3723,6 +3801,15 @@ let schedules =
         refuses_an_unbounded_binding;
       test "a narrowing of a value that moves with a loop's trips is refused"
         refuses_a_moving_narrowing;
+      cases "a scalar's sums and products wrap at their type"
+        ~id:(fun (name, _, _, _, _, _) -> name)
+        wrapped reads_a_wrapped_scalar;
+      test "a uint64 past an int reaches the kernel as its bits, or is refused"
+        reads_a_wide_product;
+      test
+        "a sum that moves with a loop's trips lies in its type, or its link is \
+         refused"
+        refuses_a_moving_wrap;
       test "a loop's trips move with an outer loop's trip" moves_inner_trips;
       test "a call of 520 buffers reads each from its own address"
         (reads_many_buffers "CPU");

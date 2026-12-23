@@ -409,8 +409,16 @@ let run_fn = "Tolk_engine.run"
    halved, is 2. A cast's number is read under another operation, and at [u]'s
    root where [reading] is [Number]. *)
 let rec computation b ~fn reading u =
+  (* A uint64 has the bits of its cast to int64, which an [int] holds from 2^64
+     - 2^62 up. *)
+  let compile u =
+    match (reading, Ops.dtype u, Ops.op u) with
+    | Bits, Uint64, op when op <> Op.Param ->
+        Shape.sym_compile (Sym (Ops.cast u Int64))
+    | _ -> Shape.sym_compile (Sym u)
+  in
   match List.filter narrows (Ops.toposort ~calls:Skip u) with
-  | [] -> Shape.sym_compile (Sym u) (reader b.cells)
+  | [] -> compile u (reader b.cells)
   | casts ->
       let read = Ops.Tbl.create 4 in
       let number c =
@@ -431,7 +439,7 @@ let rec computation b ~fn reading u =
         | Some f -> f
         | None -> reader b.cells v
       in
-      Shape.sym_compile (Sym u) var
+      compile u var
 
 (* How a run computes the narrowing cast [c]: its operand's low bits, which
    are bits of the operand. A cast to uint64 keeps an [int]'s bits, which is
@@ -461,22 +469,49 @@ let computed_word b reading u =
       Ops.Tbl.replace table u w;
       w
 
-let int_of_const u =
-  match Ops.arg u with
-  | Ops.Const (`Int z) -> Bigint.to_int z
-  | Ops.Const (`Bool x) -> Bool.to_int x
+(* The constant [u] for a reader of [reading]: for one of its bits, a value that
+   a uint64 holds is the int64 of the same bits. *)
+let int_of_const reading u =
+  match (Ops.arg u, reading) with
+  | Ops.Const (`Int _ as v), Bits when Ops.exact Uint64 [ v ] ->
+      Dtype.Value.to_int (Dtype.truncate Int64 v)
+  | Ops.Const (`Int _ as v), _ -> Dtype.Value.to_int v
+  | Ops.Const (`Bool x), _ -> Bool.to_int x
   | _ -> invalid_arg (Format.asprintf "%a is no integer" Ops.pp u)
+
+(* Whether the sum or product [u] of integers may take a value past its type,
+   where it wraps, or past an [int]. A weak integer is of no width. *)
+let may_wrap u =
+  let dt = Ops.dtype u and x = Ops.nth u 0 and y = Ops.nth u 1 in
+  let of_two =
+    match Ops.op u with Op.Add -> Dtype.Value.( + ) | _ -> Dtype.Value.( * )
+  in
+  let holds v = Ops.exact dt [ v ] && Bigint.fits_int (Dtype.Value.to_z v) in
+  let extremes u = [ Ops.vmin u; Ops.vmax u ] in
+  Dtype.mem dt Dtype.ints
+  && not
+       (List.for_all
+          (fun a -> List.for_all (fun b -> holds (of_two a b)) (extremes y))
+          (extremes x))
 
 (* [u] as a form of words, for a reader of [reading]: a range's trip moves it
    by a constant factor, and the rest of it is computed for the run. *)
 let rec affine b reading u =
   match (Ops.op u, Ops.arg u) with
-  | Op.Const, _ -> constant (int_of_const u)
+  | Op.Const, _ -> constant (int_of_const reading u)
   | Op.Range, _ -> (
       match Ops.Tbl.find_opt b.trips u with
       | Some w -> word w
       | None -> fail b.fn "a value reads a range outside its loop")
   | Op.Param, _ when is_variable u -> word (var_word b u)
+  | (Op.Add | Op.Mul), _ when may_wrap u ->
+      (* No sum of words wraps: it is computed. *)
+      if moves u then
+        fail b.fn
+          "a value that moves with its loop's trips may lie outside %s, where \
+           it would wrap"
+          (Dtype.name (Ops.dtype u))
+      else computed b reading u
   | Op.Add, _ ->
       plus (affine b reading (Ops.nth u 0)) (affine b reading (Ops.nth u 1))
   | Op.Mul, _ -> (
