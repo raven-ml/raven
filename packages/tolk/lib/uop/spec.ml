@@ -558,6 +558,10 @@ let program : t =
                     Upat.v ~dtype:[ Dtype.Bool ] ();
                     pat [ Op.Cast; Op.Index; Op.Shrink ];
                   ]);
+           (* a branch, which names no place *)
+           accept
+             (pat [ Op.If ] ~dtype:[ Dtype.Void ]
+                ~src:[ Upat.v ~dtype:[ Dtype.Bool ] () ]);
            accept
              (pat [ Op.Endif ] ~dtype:[ Dtype.Void ] ~src:[ pat [ Op.If ] ]);
            check

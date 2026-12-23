@@ -12,8 +12,8 @@
     that work and makes none of its accesses.
 
     The branches need no node of their own: whatever orders, lists and allocates
-    loops handles them. C writes one as the loop it is, and instructions as a
-    compare and a jump ({!Isa.ranges}). *)
+    loops handles them. C writes one as an [if], and instructions as a compare
+    and a jump ({!Isa.ranges}). *)
 
 val split : Ops.t -> Ops.t
 (** [split sink] is the kernel [sink], its gates on its memory accesses and each

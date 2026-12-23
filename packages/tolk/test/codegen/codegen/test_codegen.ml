@@ -2606,7 +2606,7 @@ let launches_reversed row =
     specials
 
 let arange_without_phis row =
-  let uops = List.filter (fun u -> not (is_branch u)) (instructions row) in
+  let uops = instructions row in
   satisfies ~claim:"hardware indices or loops, not both" (list Uops.uop)
     (fun uops ->
       not (List.exists (is Special) uops && List.exists (is Range) uops))
@@ -2931,8 +2931,8 @@ let lacks o uops =
 
 (* The instructions in the first branch of [uops], up to its end. *)
 let in_branch uops =
-  let branch = List.find is_branch uops in
-  let closes u = is End u && List.memq branch (Ops.src u) in
+  let branch = List.find (is If) uops in
+  let closes u = is Endif u && List.memq branch (Ops.src u) in
   let rec until_end = function
     | [] -> failwith "a branch ends"
     | u :: _ when closes u -> []
@@ -5185,12 +5185,11 @@ let block_on device k =
   match device with Cuda when k < 2900 -> gate_block | Host | Cuda -> 16
 
 (* The loops of the linear program [linear] whose bound selects between their
-   trips and none. A branch counts no trips. *)
+   trips and none. *)
 let loops_under_gate linear =
   (* a bound may wait, through an after, for what the loop reads *)
   let rec bound u = if is After u then bound (Ops.nth u 0) else u in
-  let selects u = is Range u && is Where (bound (Ops.nth u 0)) in
-  List.filter (fun u -> selects u && not (is_branch u)) linear
+  List.filter (fun u -> is Range u && is Where (bound (Ops.nth u 0))) linear
 
 (* The run of a program of the kernel [k] on [device]. *)
 let gated_runner device k =
@@ -5427,8 +5426,7 @@ let gated_loops r k =
   (loops_under_gate linear, List.filter (is Wmma) linear, source prg)
 
 (* Whether a [for] of the source [src] runs to a bound the source selects
-   between a count and none, as [int alu3 = ((val6==0)?0:64);], and not a
-   branch's, between 1 and 0. *)
+   between a count and none, as [int alu3 = ((val6==0)?0:64);]. *)
 let selected_bound src =
   let lines = String.split_on_char '\n' src in
   let name c = c = '_' || Char.Ascii.is_alphanum c in
@@ -5443,9 +5441,7 @@ let selected_bound src =
     | _ -> None
   in
   let selects b l =
-    String.includes ~affix:(" " ^ b ^ " = (") l
-    && String.contains l '?'
-    && not (String.ends_with ~suffix:"?1:0);" l)
+    String.includes ~affix:(" " ^ b ^ " = (") l && String.contains l '?'
   in
   List.exists
     (fun b -> List.exists (selects b) lines)
@@ -11583,6 +11579,33 @@ let mul_kernel () =
   let p = int_param ~name:"p" 0 1 and q = int_param ~name:"q" 1 1 in
   named_kernel "mul" [ Ops.store (first_cell p) Ops.O.(first_cell q * i32 3) ]
 
+(* [k] linearized for the host as a body that another kernel calls: it takes its
+   arguments as parameters, and is not optimised again. *)
+let linearized_body k =
+  let info =
+    match Ops.arg k with Kernel info -> info | _ -> failwith "not a kernel"
+  in
+  let arg = Ops.Kernel { info with kernel = false; optimized = true } in
+  Codegen.linearize (Ops.replace k ~arg) (Lazy.force host_clang)
+
+(* [p[0] = q[0] * 3] where [q[0] < 3], and [p[0] = sum_k (q[0] ^ k)] there over
+   100 terms, a loop that a branch skips. *)
+let gated_bodies =
+  let p = int_param ~name:"p" 0 1
+  and q = first_cell (int_param ~name:"q" 1 1) in
+  let at = element p (Shape.valid (Ops.int 0) Ops.O.(q < i32 3)) in
+  let k = loop 100 0 in
+  let sum = Ops.reduce (Ops.alu q Op.Xor [ Ops.cast k Int32 ]) Add [ k ] in
+  let xored q =
+    List.fold_left (fun n k -> n + (q lxor k)) 0 (List.init 100 Fun.id)
+  in
+  [
+    ("alone", named_kernel "mul" [ Ops.store at Ops.O.(q * i32 3) ], [ 3; 6 ]);
+    ( "in a branch",
+      named_kernel "mul" [ Ops.store at sum ],
+      [ xored 1; xored 2 ] );
+  ]
+
 (* [out[idx[0]] = 7] where [idx[0]] is in bounds, called on a register that
    holds zeros; then [c[j] = tmp[j] + 1]. *)
 let gated_call () =
@@ -11935,21 +11958,22 @@ let calls =
            (List.init 16 (fun x -> 4 * x)));
       test "a call of a program not yet compiled runs its instructions"
         (fun () ->
-          (* a body another kernel calls takes its arguments as parameters, and
-             is not optimised again *)
-          let k = mul_kernel () in
-          let callee =
-            match Ops.arg k with
-            | Kernel info ->
-                Ops.replace k
-                  ~arg:(Kernel { info with kernel = false; optimized = true })
-            | _ -> assert false
-          in
-          let body = Codegen.linearize callee (Lazy.force host_clang) in
           runs_on_host
-            (fun () -> program_call body)
+            (fun () -> program_call (linearized_body (mul_kernel ())))
             [ (1, int_values [ 1; 2; 3; 4 ]) ]
             [ 3; 6; 9; 12 ] ());
+      cases "a call of a program not yet compiled whose store is gated"
+        ~id:(fun (name, _, _) -> name)
+        gated_bodies
+        (fun (_, body, stored) ->
+          let prg =
+            Codegen.to_program
+              (program_call (linearized_body body))
+              (Lazy.force host_clang)
+          in
+          let out = Run.on_host prg [ (1, int_values [ 1; 2; 3; 4 ]) ] in
+          equal (array Dtypes.value) (int_values stored)
+            (Array.sub (List.assoc 0 out) 0 2));
       test "a call of a program linearized for a launch is refused" (fun () ->
           let body =
             Codegen.linearize (mul_kernel ()) (Lazy.force host_clang)

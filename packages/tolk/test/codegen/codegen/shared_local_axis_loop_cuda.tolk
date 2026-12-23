@@ -27,9 +27,16 @@
 25 Ops.STORE dtypes.void [4, 24]
 26 Ops.END dtypes.void [25, 21]
 27 Ops.SINK dtypes.void [26] KernelInfo(optimized=True)
-28 Ops.SINK dtypes.void [26] KernelInfo(estimates=Estimates(ops=4, lds=28, mem=8), optimized=True)
-29 Ops.LINEAR dtypes.void [0, 11, 1, 5, 2, 3, 12, 13, 4, 6, 7, 8, 9, 10, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28]
-30 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(2) test(int* data0_1, int* data1_1) {\n  __shared__ __align__(16) int buf0[1];\n  int val0 = (*(data0_1+0));\n  int lidx0 = threadIdx.x; /* 2 */\n  *(buf0+0) = val0;\n  __syncthreads();\n  int alu2 = ((lidx0==0)?1:0);\n  for (int Lidx1 = 0; Lidx1 < alu2; Lidx1++) {\n    int val1 = (*(buf0+0));\n    *(data1_1+0) = val1;\n  }\n}"
-31 Ops.PROGRAM dtypes.void [28, 29, 30] ProgramInfo(local_size=(2, 1, 1), params=(%11, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-32 Ops.SINK dtypes.void [27, 31]
+28 Ops.IF dtypes.void [17]
+29 Ops.ENDIF dtypes.void [28]
+30 Ops.SINK dtypes.void [29] KernelInfo(estimates=Estimates(ops=2, lds=28, mem=8), optimized=True)
+31 Ops.AFTER dtypes.i32 [3, 28]
+32 Ops.AFTER dtypes.i32 [16, 31]
+33 Ops.INDEX dtypes.i32 [32, 3]
+34 Ops.LOAD dtypes.i32 [33]
+35 Ops.STORE dtypes.void [4, 34]
+36 Ops.LINEAR dtypes.void [0, 11, 1, 5, 2, 3, 12, 13, 4, 6, 7, 8, 9, 10, 14, 15, 16, 17, 2, 3, 28, 31, 32, 33, 34, 35, 29, 30]
+37 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(2) test(int* data0_1, int* data1_1) {\n  __shared__ __align__(16) int buf0[1];\n  int val0 = (*(data0_1+0));\n  int lidx0 = threadIdx.x; /* 2 */\n  *(buf0+0) = val0;\n  __syncthreads();\n  if ((lidx0==0)) {\n    int val1 = (*(buf0+0));\n    *(data1_1+0) = val1;\n  }\n}"
+38 Ops.PROGRAM dtypes.void [30, 36, 37] ProgramInfo(local_size=(2, 1, 1), params=(%11, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+39 Ops.SINK dtypes.void [27, 38]
 

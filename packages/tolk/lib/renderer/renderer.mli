@@ -71,12 +71,12 @@ module Estimates : sig
       [0], and one that depends on another range, as a triangular loop's does,
       or on a value loaded from memory, at its greatest value: a count reads no
       value but the run's variables. A branch ({!Isa.branch_condition}) counts
-      as taken whatever its gate, as a gated load or store does. [ops] and each
-      parameter's part of [mem] are simplified. With [ignore_indexing] (default
-      [false]), the operations that compute the indices of {!Op.Index} and
-      {!Op.Shrink} nodes, up to the {!Op.End} or {!Op.Backedge} of any loop they
-      read, are not counted. What an {!Op.After} orders an index after is none
-      of them.
+      as taken whatever its gate, as a gated load or store does, and the number
+      of its trips is no operation. [ops] and each parameter's part of [mem] are
+      simplified. With [ignore_indexing] (default [false]), the operations that
+      compute the indices of {!Op.Index} and {!Op.Shrink} nodes, up to the
+      {!Op.End} or {!Op.Backedge} of any loop they read, are not counted. What
+      an {!Op.After} orders an index after is none of them.
 
       The counts are exact: an integer count that does not fit an [int], as of a
       loop bounded by a value loaded from memory, is a node of constants, which

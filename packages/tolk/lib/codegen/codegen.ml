@@ -1034,8 +1034,9 @@ let pm_linearize_cleanups =
         rule
           (Upat.v ~op:(ops [ Op.If; Op.Endif ]) ())
           (fun _ -> invalid_arg "if not allowed in graph");
-        (* gated STORE becomes IF-STORE-ENDIF. Instructions have none left, and
-           their branches become IF-ENDIF after this *)
+        (* gated STORE becomes IF-STORE-ENDIF, and so does a branch.
+           Instructions have no gated store left, and their branches jump: they
+           become IF-ENDIF after this *)
         rule
           (Upat.op Op.Store ~name:"u"
              ~src:
@@ -1049,6 +1050,26 @@ let pm_linearize_cleanups =
             let st = replace u ~src:[ nth u 0; nth u 1 ] in
             let mif = v Op.If ~src:[ m "gate"; nth u 0 ] in
             Some (st, [ mif; st; v Op.Endif ~src:[ mif ] ]));
+        (* a branch counts no trips: what reads its count reads zero, a constant
+           that the list may hold already *)
+        rule (Upat.op Op.Range ~name:"r") (fun m ->
+            let start c =
+              let zero = cconst (dtype (m "r")) (`Int Bigint.zero) in
+              let branch = v Op.If ~src:[ c ] in
+              let count = after zero [ branch ] in
+              (count, [ nth zero 0; zero; branch; count ])
+            in
+            Option.map start (Isa.branch_condition (m "r")));
+        rule
+          (Upat.op Op.End
+             ~src:
+               [
+                 Upat.wild;
+                 Upat.op Op.After ~src:[ Upat.wild; Upat.op Op.If ~name:"if" ];
+               ])
+          (fun m ->
+            let e = v Op.Endif ~src:[ m "if" ] in
+            Some (e, [ e ]));
       ])
 
 let line_rewrite lst m ctx =
@@ -1064,7 +1085,28 @@ let line_rewrite lst m ctx =
   in
   List.concat_map rewrite lst
 
-let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
+(* [lines] without the values that none of them reads. A call may write, whether
+   or not its value is read. *)
+let without_unread lines =
+  let read = Tbl.create 256 in
+  let is_value u = dtype u <> Dtype.Void && not (is Op.Call u) in
+  let keep u lines =
+    if is_value u && not (Tbl.mem read u) then lines
+    else begin
+      List.iter (fun s -> Tbl.replace read s ()) (src u);
+      u :: lines
+    end
+  in
+  List.fold_right keep lines []
+
+(* An [If] reads the condition of a branch, not the number of trips made of it,
+   and few kernels read the branch's count. *)
+let linearize_cleanups lst =
+  let is_branch u = Option.is_some (Isa.branch_condition u) in
+  let lines = line_rewrite lst pm_linearize_cleanups () in
+  if List.exists is_branch lst then without_unread lines else lines
+
+let lines_of sink = linearize_cleanups (Linearizer.linearize sink)
 
 (* Calls inside a kernel
 
@@ -1094,8 +1136,7 @@ let numbered ctx name b =
   in
   if i = 0 then name else Printf.sprintf "%s_%d" name i
 
-let body_of_lines name lines =
-  v Op.Linear ~src:(linearize_cleanups lines) ~arg:(String name)
+let body_of_lines name lines = v Op.Linear ~src:lines ~arg:(String name)
 
 (* [b] with the bodies it calls lowered. *)
 let lower_calls ctx b = rewrite_once ctx ctx.rules b
@@ -1117,7 +1158,7 @@ let lower_call ctx call b =
   let b = lower_calls ctx b in
   let lines =
     if linearized then src (nth b 1)
-    else Linearizer.linearize (full_rewrite_to_sink ~optimize:false b ctx.ren)
+    else lines_of (full_rewrite_to_sink ~optimize:false b ctx.ren)
   in
   replace call ~src:(body_of_lines name lines :: src_without_body call)
 
@@ -1287,7 +1328,7 @@ let do_linearize (ren : Renderer.t) info sink =
   let k = kernel_info sink in
   if setting Setting.debug >= 3 && k.applied_opts <> [] then
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
-  let lines = linearize_cleanups (Linearizer.linearize sink) in
+  let lines = lines_of sink in
   let lines =
     Option.fold ren.isa ~none:lines ~some:(fun isa ->
         Linearizer.by_need isa lines)
@@ -1399,7 +1440,7 @@ let launch_kernel ?beam ?samples ?lowered ~program ren ast =
             let indexed = Launcher.indexed ~nargs low in
             let sink = Launcher.sink indexed in
             let name = numbered ctx "member" sink in
-            let body = body_of_lines name (Linearizer.linearize sink) in
+            let body = body_of_lines name (lines_of sink) in
             Launcher.member indexed body
         in
         Tbl.replace members ast (nargs, m);

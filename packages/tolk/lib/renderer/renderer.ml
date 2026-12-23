@@ -102,6 +102,12 @@ module Estimates = struct
     in
     (* The operations of indices count no flops. *)
     let excluded = if ignore_indexing then indexing uops else Tbl.create 0 in
+    (* nor does the number of a branch's trips, which its condition is *)
+    let exclude_trips u =
+      if Option.is_some (Isa.branch_condition u) then
+        Tbl.replace excluded (without_after (nth u 0)) ()
+    in
+    List.iter exclude_trips uops;
     let counted u = not (Tbl.mem excluded u) in
     let bytes u dt = Int (max_numel u * Dtype.itemsize dt) in
     let times n = Exact.(n * !mults) in

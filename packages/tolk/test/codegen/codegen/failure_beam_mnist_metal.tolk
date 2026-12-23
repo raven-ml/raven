@@ -130,44 +130,44 @@
 128 Ops.STORE dtypes.void [17, 127]
 129 Ops.END dtypes.void [128, 124]
 130 Ops.SINK dtypes.void [129] KernelInfo(name="r_512_784_10_16_6000_3750", applied_opts=(Opt(op=OptOps.SPLIT, axis=4, arg=(16, AxisType.LOCAL)),), optimized=True)
-131 Ops.CONST dtypes.weakint [] 24
-132 Ops.PARAM dtypes.u8 [131] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-133 Ops.BITCAST dtypes.u64 [132] dtypes.u64
-134 Ops.INDEX dtypes.u64 [133, 22]
-135 Ops.LOAD dtypes.u64 [134]
-136 Ops.REFPARAM dtypes.u8 [0, 135] ParamArg(slot=0, dtype=dtypes.u8)
-137 Ops.INDEX dtypes.u8 [136, 16]
-138 Ops.INDEX dtypes.u64 [133, 65]
-139 Ops.LOAD dtypes.u64 [138]
-140 Ops.REFPARAM dtypes.i32 [8, 139] ParamArg(slot=1, dtype=dtypes.i32)
-141 Ops.INDEX dtypes.i32 [140, 10]
-142 Ops.LOAD dtypes.i32 [141]
-143 Ops.CMPNE dtypes.bool [142, 100]
-144 Ops.CONST dtypes.weakint [] 2
-145 Ops.CAST dtypes.i32 [144] dtypes.i32
-146 Ops.INDEX dtypes.u64 [133, 145]
-147 Ops.LOAD dtypes.u64 [146]
-148 Ops.REFPARAM dtypes.u8 [102, 147] ParamArg(slot=2, dtype=dtypes.u8)
-149 Ops.INDEX dtypes.u8 [148, 109]
-150 Ops.LOAD dtypes.u8 [149]
-151 Ops.WHERE dtypes.u8 [143, 24, 150]
-152 Ops.CAST dtypes.u32 [151] dtypes.u32
-153 Ops.ADD dtypes.u32 [32, 152]
-154 Ops.CAST dtypes.u8 [153] dtypes.u8
-155 Ops.STORE dtypes.void [30, 154]
-156 Ops.BARRIER dtypes.void [155]
-157 Ops.END dtypes.void [156, 28]
-158 Ops.AFTER dtypes.u8 [19, 157]
-159 Ops.AFTER dtypes.i32 [122, 157]
-160 Ops.RANGE dtypes.i32 [159] (AxisType.LOOP, 2108)
-161 Ops.AFTER dtypes.u8 [158, 160]
-162 Ops.INDEX dtypes.u8 [161, 22]
-163 Ops.LOAD dtypes.u8 [162]
-164 Ops.STORE dtypes.void [137, 163]
-165 Ops.END dtypes.void [164, 160]
-166 Ops.SINK dtypes.void [165] KernelInfo(name="r_512_784_10_16_6000_3750", applied_opts=(Opt(op=OptOps.SPLIT, axis=4, arg=(16, AxisType.LOCAL)),), estimates=Estimates(ops=8678505377955840, lds=26589330147328, mem=51056128), optimized=True)
-167 Ops.LINEAR dtypes.void [131, 132, 18, 19, 36, 42, 40, 78, 133, 65, 138, 139, 8, 9, 10, 140, 141, 142, 144, 145, 146, 147, 21, 22, 2, 3, 4, 5, 6, 15, 20, 23, 24, 26, 27, 41, 43, 47, 48, 55, 57, 58, 62, 63, 79, 97, 98, 102, 148, 104, 105, 106, 107, 25, 28, 44, 45, 49, 56, 46, 50, 51, 52, 53, 54, 59, 60, 61, 64, 66, 67, 68, 69, 70, 71, 80, 81, 82, 37, 38, 72, 83, 84, 85, 39, 73, 74, 75, 76, 86, 87, 77, 88, 89, 90, 91, 92, 29, 30, 31, 93, 94, 95, 108, 109, 149, 150, 32, 96, 99, 100, 143, 151, 152, 153, 154, 155, 156, 157, 134, 135, 0, 136, 7, 11, 12, 13, 14, 16, 137, 158, 120, 121, 122, 159, 160, 161, 162, 163, 164, 165, 166]
-168 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void r_512_784_10_16_6000_3750(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned char buf0[1];\n  int buf1[1];\n  int buf2[1];\n  threadgroup __attribute__((aligned(16))) int buf3[16];\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+1));\n  int gidx2 = gid.z; /* 512 */\n  int val1 = (*(((device int*)(val0))+gidx2));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  int gidx1 = gid.y; /* 784 */\n  int gidx0 = gid.x; /* 10 */\n  int lidx0 = lid.x; /* 16 */\n  *(buf0+0) = ((unsigned char)(0u));\n  for (int Lidx1004 = 0; Lidx1004 < 6000; Lidx1004++) {\n    *(buf2+0) = 0;\n    for (int Lidx2006 = 0; Lidx2006 < 3750; Lidx2006++) {\n      int alu2 = ((((gidx0*6000)+Lidx1004+((Lidx2006<<4)+lidx0))<59999)?0:1);\n      *(buf2+0) = ((int)((((uint)((*(buf2+0))))+((uint)(alu2)))));\n    }\n    *(buf3+lidx0) = (*(buf2+0));\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n    *(buf1+0) = 0;\n    for (int Lidx2107 = 0; Lidx2107 < 16; Lidx2107++) {\n      int val3 = (*(buf3+Lidx2107));\n      *(buf1+0) = ((int)((((uint)((*(buf1+0))))+((uint)(val3)))));\n    }\n    unsigned char val4 = (*(((device unsigned char*)(val2))+((gidx0*4704000)+gidx1+(Lidx1004*784))));\n    unsigned char alu10 = ((val1!=((int)((((uint)((*(buf1+0))))+4294967295u))))?((unsigned char)(0u)):val4);\n    *(buf0+0) = ((unsigned char)((((uint)((*(buf0+0))))+((uint)(alu10)))));\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n  }\n  unsigned long val5 = (*(((device unsigned long*)(args_24))+0));\n  int alu14 = ((lidx0==0)?1:0);\n  for (int Lidx2108 = 0; Lidx2108 < alu14; Lidx2108++) {\n    *(((device unsigned char*)(val5))+((gidx1*10)+(gidx2*7840)+gidx0)) = (*(buf0+0));\n  }\n}"
-169 Ops.PROGRAM dtypes.void [166, 167, 168] ProgramInfo(global_size=(10, 784, 512), local_size=(16, 1, 1), params=(%1, %33, %103), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
+131 Ops.IF dtypes.void [120]
+132 Ops.ENDIF dtypes.void [131]
+133 Ops.SINK dtypes.void [132] KernelInfo(name="r_512_784_10_16_6000_3750", applied_opts=(Opt(op=OptOps.SPLIT, axis=4, arg=(16, AxisType.LOCAL)),), estimates=Estimates(ops=8678505313730560, lds=26589330147328, mem=51056128), optimized=True)
+134 Ops.CONST dtypes.weakint [] 24
+135 Ops.PARAM dtypes.u8 [134] ParamArg(slot=0, dtype=dtypes.u8, name="args")
+136 Ops.BITCAST dtypes.u64 [135] dtypes.u64
+137 Ops.INDEX dtypes.u64 [136, 65]
+138 Ops.LOAD dtypes.u64 [137]
+139 Ops.REFPARAM dtypes.i32 [8, 138] ParamArg(slot=1, dtype=dtypes.i32)
+140 Ops.INDEX dtypes.i32 [139, 10]
+141 Ops.LOAD dtypes.i32 [140]
+142 Ops.CONST dtypes.weakint [] 2
+143 Ops.CAST dtypes.i32 [142] dtypes.i32
+144 Ops.INDEX dtypes.u64 [136, 143]
+145 Ops.LOAD dtypes.u64 [144]
+146 Ops.REFPARAM dtypes.u8 [102, 145] ParamArg(slot=2, dtype=dtypes.u8)
+147 Ops.INDEX dtypes.u8 [146, 109]
+148 Ops.LOAD dtypes.u8 [147]
+149 Ops.CMPNE dtypes.bool [141, 100]
+150 Ops.WHERE dtypes.u8 [149, 24, 148]
+151 Ops.CAST dtypes.u32 [150] dtypes.u32
+152 Ops.ADD dtypes.u32 [32, 151]
+153 Ops.CAST dtypes.u8 [152] dtypes.u8
+154 Ops.STORE dtypes.void [30, 153]
+155 Ops.BARRIER dtypes.void [154]
+156 Ops.END dtypes.void [155, 28]
+157 Ops.INDEX dtypes.u64 [136, 22]
+158 Ops.LOAD dtypes.u64 [157]
+159 Ops.REFPARAM dtypes.u8 [0, 158] ParamArg(slot=0, dtype=dtypes.u8)
+160 Ops.INDEX dtypes.u8 [159, 16]
+161 Ops.AFTER dtypes.u8 [19, 156]
+162 Ops.AFTER dtypes.i32 [22, 131]
+163 Ops.AFTER dtypes.u8 [161, 162]
+164 Ops.INDEX dtypes.u8 [163, 22]
+165 Ops.LOAD dtypes.u8 [164]
+166 Ops.STORE dtypes.void [160, 165]
+167 Ops.LINEAR dtypes.void [134, 135, 18, 19, 36, 42, 40, 78, 136, 65, 137, 138, 8, 9, 10, 139, 140, 141, 142, 143, 144, 145, 21, 22, 2, 3, 4, 5, 6, 15, 20, 23, 24, 26, 27, 41, 43, 47, 48, 55, 57, 58, 62, 63, 79, 97, 98, 102, 146, 104, 105, 106, 107, 25, 28, 44, 45, 49, 56, 46, 50, 51, 52, 53, 54, 59, 60, 61, 64, 66, 67, 68, 69, 70, 71, 80, 81, 82, 37, 38, 72, 83, 84, 85, 39, 73, 74, 75, 76, 86, 87, 77, 88, 89, 90, 91, 92, 29, 30, 31, 93, 94, 95, 108, 109, 147, 148, 32, 96, 99, 100, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 0, 159, 7, 11, 12, 13, 14, 16, 160, 161, 120, 21, 22, 131, 162, 163, 164, 165, 166, 132, 133]
+168 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void r_512_784_10_16_6000_3750(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned char buf0[1];\n  int buf1[1];\n  int buf2[1];\n  threadgroup __attribute__((aligned(16))) int buf3[16];\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+1));\n  int gidx2 = gid.z; /* 512 */\n  int val1 = (*(((device int*)(val0))+gidx2));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  int gidx1 = gid.y; /* 784 */\n  int gidx0 = gid.x; /* 10 */\n  int lidx0 = lid.x; /* 16 */\n  *(buf0+0) = ((unsigned char)(0u));\n  for (int Lidx1004 = 0; Lidx1004 < 6000; Lidx1004++) {\n    *(buf2+0) = 0;\n    for (int Lidx2006 = 0; Lidx2006 < 3750; Lidx2006++) {\n      int alu2 = ((((gidx0*6000)+Lidx1004+((Lidx2006<<4)+lidx0))<59999)?0:1);\n      *(buf2+0) = ((int)((((uint)((*(buf2+0))))+((uint)(alu2)))));\n    }\n    *(buf3+lidx0) = (*(buf2+0));\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n    *(buf1+0) = 0;\n    for (int Lidx2107 = 0; Lidx2107 < 16; Lidx2107++) {\n      int val3 = (*(buf3+Lidx2107));\n      *(buf1+0) = ((int)((((uint)((*(buf1+0))))+((uint)(val3)))));\n    }\n    unsigned char val4 = (*(((device unsigned char*)(val2))+((gidx0*4704000)+gidx1+(Lidx1004*784))));\n    unsigned char alu10 = ((val1!=((int)((((uint)((*(buf1+0))))+4294967295u))))?((unsigned char)(0u)):val4);\n    *(buf0+0) = ((unsigned char)((((uint)((*(buf0+0))))+((uint)(alu10)))));\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n  }\n  unsigned long val5 = (*(((device unsigned long*)(args_24))+0));\n  if ((lidx0==0)) {\n    *(((device unsigned char*)(val5))+((gidx1*10)+(gidx2*7840)+gidx0)) = (*(buf0+0));\n  }\n}"
+169 Ops.PROGRAM dtypes.void [133, 167, 168] ProgramInfo(global_size=(10, 784, 512), local_size=(16, 1, 1), params=(%1, %33, %103), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 170 Ops.SINK dtypes.void [130, 169]
 

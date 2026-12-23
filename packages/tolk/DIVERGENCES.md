@@ -11407,9 +11407,8 @@ folded to another value.
   result. Other stores are gated as tinygrad's. The stores of a loop share the
   branch of what their gates have in common, which goes around the loop where it
   does not change there. The branch is listed and given registers as any other
-  loop: in instructions as an `If`, a jump and an `Endif`, without a counter,
-  and in C as a loop of one trip or none. What only a branch reads is placed in
-  it, constants included.
+  loop, as an `If` and an `Endif` without a counter: an `if` in C, a jump in
+  instructions, which place in it what it alone reads, constants included.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.

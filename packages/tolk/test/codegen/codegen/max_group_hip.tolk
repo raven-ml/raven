@@ -73,9 +73,31 @@
 71 Ops.STORE dtypes.void [8, 70]
 72 Ops.END dtypes.void [71, 51]
 73 Ops.SINK dtypes.void [72] KernelInfo(name="r_32_8_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)),), optimized=True)
-74 Ops.SINK dtypes.void [72] KernelInfo(name="r_32_8_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)),), estimates=Estimates(ops=6656, lds=14336, mem=4224), optimized=True)
-75 Ops.LINEAR dtypes.void [0, 1, 30, 31, 9, 10, 18, 2, 16, 3, 4, 6, 7, 11, 12, 19, 20, 21, 22, 24, 25, 32, 33, 34, 23, 26, 27, 28, 29, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 5, 8, 13, 14, 15, 17, 47, 48, 49, 50, 61, 51, 52, 53, 55, 56, 54, 57, 58, 59, 60, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 74]
-76 Ops.SOURCE dtypes.void [] "#define INFINITY (__builtin_inff())\n#define NAN (__builtin_nanf(\"\"))\ntypedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 8))) r_32_8_4(float* data0_32, float* data1_1024) {\n  float buf0[1];\n  float buf1[1];\n  __attribute__((shared, aligned(16)))float buf2[8];\n  int lidx0 = __ockl_get_local_id(0); /* 8 */\n  int gidx0 = __ockl_get_group_id(0); /* 32 */\n  *(buf1+0) = ((float)(-INFINITY));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    float val0 = (*(buf1+0));\n    float val1 = (*(data1_1024+((lidx0<<5)+(Lidx0<<8)+gidx0)));\n    float alu1 = ((val0<val1)?val1:val0);\n    *(buf1+0) = alu1;\n  }\n  int alu4 = ((lidx0==0)?1:0);\n  *(buf2+lidx0) = (*(buf1+0));\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  for (int Lidx103 = 0; Lidx103 < alu4; Lidx103++) {\n    *(buf0+0) = ((float)(-INFINITY));\n    for (int Lidx102 = 0; Lidx102 < 8; Lidx102++) {\n      float val2 = (*(buf0+0));\n      float val3 = (*(buf2+Lidx102));\n      float alu8 = ((val2<val3)?val3:val2);\n      *(buf0+0) = alu8;\n    }\n    *(data0_32+gidx0) = (*(buf0+0));\n  }\n}"
-77 Ops.PROGRAM dtypes.void [74, 75, 76] ProgramInfo(global_size=(32, 1, 1), local_size=(8, 1, 1), params=(%1, %31), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
-78 Ops.SINK dtypes.void [73, 77]
+74 Ops.IF dtypes.void [13]
+75 Ops.ENDIF dtypes.void [74]
+76 Ops.SINK dtypes.void [75] KernelInfo(name="r_32_8_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)),), estimates=Estimates(ops=6400, lds=14336, mem=4224), optimized=True)
+77 Ops.AFTER dtypes.i32 [12, 74]
+78 Ops.AFTER dtypes.f32 [10, 7, 77]
+79 Ops.INDEX dtypes.f32 [78, 12]
+80 Ops.AFTER dtypes.i32 [3, 77]
+81 Ops.AFTER dtypes.i32 [80, 77]
+82 Ops.STORE dtypes.void [79, 22]
+83 Ops.RANGE dtypes.i32 [81] (AxisType.WEAK, 102)
+84 Ops.AFTER dtypes.f32 [10, 82, 83]
+85 Ops.INDEX dtypes.f32 [84, 12]
+86 Ops.LOAD dtypes.f32 [85]
+87 Ops.INDEX dtypes.f32 [61, 83]
+88 Ops.LOAD dtypes.f32 [87]
+89 Ops.CMPLT dtypes.bool [86, 88]
+90 Ops.WHERE dtypes.f32 [89, 88, 86]
+91 Ops.STORE dtypes.void [85, 90]
+92 Ops.END dtypes.void [91, 83]
+93 Ops.AFTER dtypes.f32 [10, 92]
+94 Ops.INDEX dtypes.f32 [93, 12]
+95 Ops.LOAD dtypes.f32 [94]
+96 Ops.STORE dtypes.void [8, 95]
+97 Ops.LINEAR dtypes.void [0, 1, 30, 31, 9, 10, 18, 2, 16, 3, 4, 6, 7, 11, 12, 19, 20, 21, 22, 24, 25, 32, 33, 34, 23, 26, 27, 28, 29, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 5, 8, 13, 17, 47, 48, 61, 11, 12, 74, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 75, 76]
+98 Ops.SOURCE dtypes.void [] "#define INFINITY (__builtin_inff())\n#define NAN (__builtin_nanf(\"\"))\ntypedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 8))) r_32_8_4(float* data0_32, float* data1_1024) {\n  float buf0[1];\n  float buf1[1];\n  __attribute__((shared, aligned(16)))float buf2[8];\n  int lidx0 = __ockl_get_local_id(0); /* 8 */\n  int gidx0 = __ockl_get_group_id(0); /* 32 */\n  *(buf1+0) = ((float)(-INFINITY));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    float val0 = (*(buf1+0));\n    float val1 = (*(data1_1024+((lidx0<<5)+(Lidx0<<8)+gidx0)));\n    float alu1 = ((val0<val1)?val1:val0);\n    *(buf1+0) = alu1;\n  }\n  *(buf2+lidx0) = (*(buf1+0));\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  if ((lidx0==0)) {\n    *(buf0+0) = ((float)(-INFINITY));\n    for (int Lidx102 = 0; Lidx102 < 8; Lidx102++) {\n      float val2 = (*(buf0+0));\n      float val3 = (*(buf2+Lidx102));\n      float alu8 = ((val2<val3)?val3:val2);\n      *(buf0+0) = alu8;\n    }\n    *(data0_32+gidx0) = (*(buf0+0));\n  }\n}"
+99 Ops.PROGRAM dtypes.void [76, 97, 98] ProgramInfo(global_size=(32, 1, 1), local_size=(8, 1, 1), params=(%1, %31), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
+100 Ops.SINK dtypes.void [73, 99]
 

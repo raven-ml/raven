@@ -27,9 +27,16 @@
 25 Ops.STORE dtypes.void [4, 24]
 26 Ops.END dtypes.void [25, 21]
 27 Ops.SINK dtypes.void [26] KernelInfo(optimized=True)
-28 Ops.SINK dtypes.void [26] KernelInfo(estimates=Estimates(ops=4, lds=28, mem=8), optimized=True)
-29 Ops.LINEAR dtypes.void [0, 11, 1, 5, 2, 3, 12, 13, 4, 6, 7, 8, 9, 10, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28]
-30 Ops.SOURCE dtypes.void [] "typedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 2))) test(int* data0_1, int* data1_1) {\n  __attribute__((shared, aligned(16)))int buf0[1];\n  int val0 = (*(data0_1+0));\n  int lidx0 = __ockl_get_local_id(0); /* 2 */\n  *(buf0+0) = val0;\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  int alu2 = ((lidx0==0)?1:0);\n  for (int Lidx1 = 0; Lidx1 < alu2; Lidx1++) {\n    int val1 = (*(buf0+0));\n    *(data1_1+0) = val1;\n  }\n}"
-31 Ops.PROGRAM dtypes.void [28, 29, 30] ProgramInfo(local_size=(2, 1, 1), params=(%11, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
-32 Ops.SINK dtypes.void [27, 31]
+28 Ops.IF dtypes.void [17]
+29 Ops.ENDIF dtypes.void [28]
+30 Ops.SINK dtypes.void [29] KernelInfo(estimates=Estimates(ops=2, lds=28, mem=8), optimized=True)
+31 Ops.AFTER dtypes.i32 [3, 28]
+32 Ops.AFTER dtypes.i32 [16, 31]
+33 Ops.INDEX dtypes.i32 [32, 3]
+34 Ops.LOAD dtypes.i32 [33]
+35 Ops.STORE dtypes.void [4, 34]
+36 Ops.LINEAR dtypes.void [0, 11, 1, 5, 2, 3, 12, 13, 4, 6, 7, 8, 9, 10, 14, 15, 16, 17, 2, 3, 28, 31, 32, 33, 34, 35, 29, 30]
+37 Ops.SOURCE dtypes.void [] "typedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 2))) test(int* data0_1, int* data1_1) {\n  __attribute__((shared, aligned(16)))int buf0[1];\n  int val0 = (*(data0_1+0));\n  int lidx0 = __ockl_get_local_id(0); /* 2 */\n  *(buf0+0) = val0;\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  if ((lidx0==0)) {\n    int val1 = (*(buf0+0));\n    *(data1_1+0) = val1;\n  }\n}"
+38 Ops.PROGRAM dtypes.void [30, 36, 37] ProgramInfo(local_size=(2, 1, 1), params=(%11, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
+39 Ops.SINK dtypes.void [27, 38]
 

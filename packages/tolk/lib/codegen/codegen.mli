@@ -170,8 +170,11 @@ val line_rewrite :
 
 val pm_linearize_cleanups : (unit, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 (** [pm_linearize_cleanups] makes a gated {!Op.Store} a store inside an {!Op.If}
-    on its gate, closed by an {!Op.Endif}. It raises [Invalid_argument] on an
-    {!Op.If} or {!Op.Endif} already in the list. *)
+    on its gate, closed by an {!Op.Endif}, and the range of a branch an {!Op.If}
+    on the branch's condition ({!Isa.branch_condition}), closed the same way:
+    what reads the range reads zero, and the number of its trips stays, read by
+    nothing. It raises [Invalid_argument] on an {!Op.If} or {!Op.Endif} already
+    in the list. *)
 
 (** {1:programs Programs} *)
 
@@ -192,8 +195,9 @@ val to_program :
       cost estimates: {!Renderer.Estimates.of_uops} of the sink linearized
       ({!Linearizer.linearize}), not counting index arithmetic;
     + an {!Op.Linear} of the instructions: the sink linearized
-      ({!Linearizer.linearize}), gated stores made conditional
-      ({!pm_linearize_cleanups});
+      ({!Linearizer.linearize}), gated stores and branches made conditional
+      ({!pm_linearize_cleanups}) and, where there is a branch, the values that
+      nothing reads then left out;
     + an {!Op.Source} of the source [ren] writes for them;
     + an {!Op.Binary} of that source compiled by [ren]'s compiler
       ({!Renderer.Compiler.compile_cached}), without what shows the kernel to a

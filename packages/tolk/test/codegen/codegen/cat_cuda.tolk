@@ -74,9 +74,30 @@
 72 Ops.END dtypes.void [71, 35]
 73 Ops.AFTER dtypes.void [0, 72, 72, 72]
 74 Ops.SINK dtypes.void [73] KernelInfo(name="E_22_32_3", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), optimized=True)
-75 Ops.SINK dtypes.void [73] KernelInfo(name="E_22_32_3", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=9856, lds=22528, mem=16400), optimized=True)
-76 Ops.LINEAR dtypes.void [1, 2, 21, 22, 60, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 42, 43, 44, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 58, 63, 64, 65, 66, 35, 36, 37, 38, 61, 62, 67, 39, 40, 46, 57, 59, 68, 69, 41, 47, 70, 71, 72, 73, 75]
-77 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(32) E_22_32_3(long* data0_2049, uint* data1_1, uint* data2_1) {\n  int gidx0 = blockIdx.x; /* 22 */\n  int lidx0 = threadIdx.x; /* 32 */\n  int alu0 = ((gidx0*96)+(lidx0*3));\n  int alu1 = ((gidx0<<5)+lidx0);\n  int alu2 = ((alu1<683)?1:0);\n  int alu3 = (alu0+1);\n  int alu4 = (alu0+2);\n  for (int Lidx1 = 0; Lidx1 < alu2; Lidx1++) {\n    uint val0 = (*(data1_1+0));\n    uint val1 = ((681<alu1)?*(data2_1+0):0u);\n    long cast0 = ((long)(val0));\n    long alu5 = ((alu1<682)?(((long)((alu4&1023)))+cast0):0l);\n    *(data0_2049+alu0) = (((long)((alu0&1023)))+cast0);\n    *(data0_2049+alu3) = (((long)((alu3&1023)))+cast0);\n    *(data0_2049+alu4) = (alu5+((long)(val1)));\n  }\n}"
-78 Ops.PROGRAM dtypes.void [75, 76, 77] ProgramInfo(global_size=(22, 1, 1), local_size=(32, 1, 1), params=(%2, %22, %60), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-79 Ops.SINK dtypes.void [74, 78]
+75 Ops.IF dtypes.void [29]
+76 Ops.ENDIF dtypes.void [75]
+77 Ops.AFTER dtypes.void [0, 76, 76, 76]
+78 Ops.SINK dtypes.void [77] KernelInfo(name="E_22_32_3", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=9152, lds=22528, mem=16400), optimized=True)
+79 Ops.AFTER dtypes.i32 [32, 75]
+80 Ops.AFTER dtypes.u32 [22, 79]
+81 Ops.INDEX dtypes.u32 [80, 32]
+82 Ops.LOAD dtypes.u32 [81]
+83 Ops.AFTER dtypes.u32 [60, 79]
+84 Ops.INDEX dtypes.u32 [83, 32]
+85 Ops.LOAD dtypes.u32 [84, 63, 66]
+86 Ops.CAST dtypes.i64 [82] dtypes.i64
+87 Ops.ADD dtypes.i64 [20, 86]
+88 Ops.ADD dtypes.i64 [45, 86]
+89 Ops.ADD dtypes.i64 [56, 86]
+90 Ops.WHERE dtypes.i64 [54, 89, 58]
+91 Ops.CAST dtypes.i64 [85] dtypes.i64
+92 Ops.ADD dtypes.i64 [90, 91]
+93 Ops.STORE dtypes.void [16, 87]
+94 Ops.STORE dtypes.void [43, 88]
+95 Ops.STORE dtypes.void [51, 92]
+96 Ops.AFTER dtypes.void [0, 93, 94, 95]
+97 Ops.LINEAR dtypes.void [1, 2, 21, 22, 60, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 42, 43, 44, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 58, 63, 64, 65, 66, 31, 32, 75, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 76, 77, 78]
+98 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(32) E_22_32_3(long* data0_2049, uint* data1_1, uint* data2_1) {\n  int gidx0 = blockIdx.x; /* 22 */\n  int lidx0 = threadIdx.x; /* 32 */\n  int alu0 = ((gidx0*96)+(lidx0*3));\n  int alu1 = ((gidx0<<5)+lidx0);\n  int alu2 = (alu0+1);\n  int alu3 = (alu0+2);\n  if ((alu1<683)) {\n    uint val0 = (*(data1_1+0));\n    uint val1 = ((681<alu1)?*(data2_1+0):0u);\n    long cast0 = ((long)(val0));\n    long alu5 = ((alu1<682)?(((long)((alu3&1023)))+cast0):0l);\n    *(data0_2049+alu0) = (((long)((alu0&1023)))+cast0);\n    *(data0_2049+alu2) = (((long)((alu2&1023)))+cast0);\n    *(data0_2049+alu3) = (alu5+((long)(val1)));\n  }\n}"
+99 Ops.PROGRAM dtypes.void [78, 97, 98] ProgramInfo(global_size=(22, 1, 1), local_size=(32, 1, 1), params=(%2, %22, %60), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+100 Ops.SINK dtypes.void [74, 99]
 
