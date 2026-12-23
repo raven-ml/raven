@@ -83,7 +83,9 @@
    flag is off branches past its loads. Beside them, the product of a [4; 64]
    and a [64; 128] matrix of float32, plus a bias: the threads of a workgroup
    sum in parallel, and one of them adds up their sums and stores the result,
-   which the others branch past. Without such a GPU the group is empty.
+   which the others branch past. A workgroup finds the greatest magnitude of
+   16384 float64 likewise, each thread loading many of its 512 values at once.
+   Without such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -669,6 +671,15 @@ let biased_product m n k =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store place (sum + bias)) [ row; column ] ]
 
+(* The greatest magnitude of [n] float64. *)
+let greatest_magnitude n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Float64 in
+  let x = Ops.index (param 1 n) [ i ] in
+  let greatest = Ops.reduce (Ops.maximum x (Ops.neg x)) Op.Max [ i ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) greatest ]
+
 let gated_nv open_device =
   let every_other d n =
     Run.buffer d Int32 (Array.init n (fun b -> `Int (Bigint.of_int (b mod 2))))
@@ -688,6 +699,7 @@ let gated_nv open_device =
     [
       ("eight-loads-every-other-block-off", gated_sum (1 lsl 21));
       ("matmul-bias-4x64x128", biased_product 4 64 128);
+      ("greatest-magnitude-f64-16384", greatest_magnitude 16384);
     ]
 
 (* Searches *)

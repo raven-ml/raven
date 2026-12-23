@@ -250,6 +250,13 @@ covers files.
 - With `GPU_RENDERERS=AMD`, the least or the greatest of two integers of 32 bits
   or fewer takes one instruction, where it took a comparison and a selection.
   No kernel of it has run on an AMD GPU.
+- On a GPU, a thread that computes one output of a long reduction, or a share of
+  it, loads several of its values at once. On a GPU of sm_89 the greatest
+  magnitude of 16384 `float64` takes 16 us where it took 78 with
+  `GPU_RENDERERS=NVIDIA`, and 16 where it took 17 with NVRTC; of 200 kernels
+  compiled by NVRTC one is slower, by 7%. A sum of floats so computed adds its
+  terms in another order, so its last bits can differ from those of earlier
+  builds.
 - `Schedule.create_schedule` refuses a store that no kernel holds. With `SPEC=0`
   the write was dropped and nothing said so.
 - A loop as long as loaded values say compiles where that count selects twice by

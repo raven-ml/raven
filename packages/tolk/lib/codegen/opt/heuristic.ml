@@ -737,17 +737,17 @@ let split_lanes k u threads next =
   | _ -> ());
   if whole then Option.bind next (rest_of k) else rest_of k u
 
-(* The loads of its row a thread of [k]'s rows layout keeps in flight, its rows
-   not held, once its threads are laid out. A memory serves its bandwidth when
-   it holds its bandwidth times its latency in flight (Little's law), which the
-   renderer's [stream_threads] threads keep with [in_flight] loads each. A
-   kernel of [t] fewer threads keeps more a thread toward that sum, [ceil
-   (in_flight * stream_threads / t)], at most Postrange's bound on an unroll
-   ([unroll_max]), which binds below 8192 threads on sm_89: a thread that keeps
-   fewer waits on a load's latency more often. A size not known keeps
-   [in_flight]. On an RTX 5000 Ada, gpt-oss-20b's router at a decode step, 32
-   rows of 2880 bfloat16 values in 1024 threads, took 4.9 us a layer unrolled by
-   6 and 3.3 by 30. *)
+(* The loads that a thread of [k] keeps in flight where it holds one output, as
+   it does of the rows layout without reuse, once the threads are laid out. A
+   memory serves its bandwidth when it holds its bandwidth times its latency in
+   flight (Little's law), which the renderer's [stream_threads] threads keep
+   with [in_flight] loads each. A kernel of [t] fewer threads keeps more a
+   thread toward that sum, [ceil (in_flight * stream_threads / t)], at most
+   Postrange's bound on an unroll ([unroll_max]), which binds below 8192 threads
+   on sm_89: a thread that keeps fewer waits on a load's latency more often. A
+   size not known keeps [in_flight]. On an RTX 5000 Ada, gpt-oss-20b's router at
+   a decode step, 32 rows of 2880 bfloat16 values in 1024 threads, took 4.9 us a
+   layer unrolled by 6 and 3.3 by 30. *)
 let row_in_flight k =
   match prod_at k (K.axes_of k [ Global; Local; Warp ]) with
   | Int t ->
@@ -1300,6 +1300,19 @@ let upcast_more ~packed ~waste ~four_first k =
   in
   List.map (fun (_, (r, up), amount) -> (r, up, amount)) (loop [])
 
+(* The lanes an unroll of the long reduce axis [axis] of [k] may take, the most
+   first. Where a GPU's thread holds no lane of an output, as each of a group,
+   its unroll alone keeps loads in flight, as a row's does. That count is tried
+   alone. Where the registers are counted not to hold it, the most lanes that
+   they are took one kernel on an RTX 5000 Ada from 172 us to 140, and another
+   from 2.5 ms to 5.3: it spilled 646 times where it did 233. *)
+let long_lanes k axis =
+  let is_alone = holds Sint.(K.upcast_size k <= Int 1) in
+  if not ((K.ren k).has_local && is_alone) then unrolled_lanes k
+  else
+    let n = divisor_at_most (List.nth (K.rngs k) axis) (row_in_flight k) in
+    if n > 1 then [ n ] else []
+
 (* if last reduce dim is small(ish), loop unroll the reduce. NOTE: this can fail
    on multireduce with mismatching dimensions, this is okay *)
 let unroll k =
@@ -1337,7 +1350,7 @@ let unroll k =
                   unroll_vector k ~fits:(fits held next) (Bigint.to_int s) next)
         else
           let takes n = divisible (shape_at k axis) n && fits held axis n in
-          List.find_opt takes (unrolled_lanes k)
+          List.find_opt takes (long_lanes k axis)
           |> Option.iter (fun n -> ignore (try_split k axis n Opt.Upcast))
 
 (* if nothing at all is upcasted and it's easy to, do an upcast *)
@@ -2363,8 +2376,10 @@ let laid_out ~packed ~core_threads k =
   if on_host k then
     Option.iter (fun (m, _) -> share_decodes k m) (contraction k);
   group k;
-  (* no more opt if we are grouping *)
-  if K.group_for_reduces k <> 0 then k
+  if K.group_for_reduces k <> 0 then begin
+    unroll k;
+    k
+  end
   else begin
     upcast_masked k;
     if host_elementwise k then begin

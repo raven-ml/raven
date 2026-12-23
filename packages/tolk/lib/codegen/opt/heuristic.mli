@@ -203,21 +203,21 @@
     {1:general The general rules}
 
     A kernel that neither streams nor takes a core takes the rules below in
-    order. The first, grouping, ends the sequence when it applies. On a renderer
-    that states a thread's registers ({!Renderer.t.thread_registers}), the
-    masked upcasts, the upcast loop, the unroll and the upcast by 4 take a split
-    only where the kernel's {!live_registers}, each value that runs inside the
-    split axis counted in as many more lanes as the split makes, stay at most
-    that: a map of 20000 operations takes no lanes on CUDA. In a GPU's
-    contraction the upcast loop counts each value other than a load that no
-    reduce reads in one lane, as the compiler runs what the contraction stores
-    through a lane at a time, and its results in their lanes until the last such
-    value reads them. The layouts that fix their own lanes are not counted: the
-    contraction rule, blocked or short, whose operands the count overstates,
-    which blocks only where what it stores, so counted with its results in their
-    doubled lanes, fits; a staged product, which holds at most 64 outputs a
-    thread; a core, whose fragments the hardware fixes; and a stream, whose
-    layout fixes a thread's rows.
+    order. Where the first, grouping, applies, the unroll of the last reduce
+    axis alone follows it. On a renderer that states a thread's registers
+    ({!Renderer.t.thread_registers}), the masked upcasts, the upcast loop, the
+    unroll and the upcast by 4 take a split only where the kernel's
+    {!live_registers}, each value that runs inside the split axis counted in as
+    many more lanes as the split makes, stay at most that: a map of 20000
+    operations takes no lanes on CUDA. In a GPU's contraction the upcast loop
+    counts each value other than a load that no reduce reads in one lane, as the
+    compiler runs what the contraction stores through a lane at a time, and its
+    results in their lanes until the last such value reads them. The layouts
+    that fix their own lanes are not counted: the contraction rule, blocked or
+    short, whose operands the count overstates, which blocks only where what it
+    stores, so counted with its results in their doubled lanes, fits; a staged
+    product, which holds at most 64 outputs a thread; a core, whose fragments
+    the hardware fixes; and a stream, whose layout fixes a thread's rows.
 
     - {b Grouping}: when the upcastable axes hold at most 2048 elements, or, in
       a kernel that is not a contraction and each of whose reduces sums at least
@@ -271,9 +271,12 @@
       memory, as a group's are.
     - The last unrollable axis of any other kernel is unrolled whole if of size
       at most 32 (and a second one if both are at most 3), or else by 4, when at
-      most 4 lanes are upcast or no reduce axis is, and fewer than 64; on a host
+      most 4 lanes are upcast or no reduce axis is, and fewer than 64. On a host
       that knows its registers, a contraction's axis can take its place
-      ({{!section-budget}the budget}).
+      ({{!section-budget}the budget}). On a renderer with local indices, where
+      no output axis is upcast, as in a grouped kernel, a longer axis is
+      unrolled by its largest divisor up to the loads that a thread of a stream
+      without reuse keeps in flight, 8 to 32, in place of the 4.
     - If nothing is upcast, the last upcastable axis is upcast by 4 when 4
       divides it.
     - On a renderer with local indices, global and weak axes of a constant size

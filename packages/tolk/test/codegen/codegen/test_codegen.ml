@@ -5370,7 +5370,11 @@ let equals_reference device dt made ((g, blocks, k) as s) =
   let run = gated_runner device kernel in
   if device = Cuda && k >= 256 then begin
     let linear = Ops.src (Ops.nth (compiled_for (renderer_on Cuda) kernel) 1) in
-    equal ~msg:"loops bounded by the gate" int 1
+    (* A maximum of 256 is shared by 16 threads, whose 16 terms each run in no
+       loop. *)
+    let is_written_out = k = 256 && reduce_of g = Max in
+    equal ~msg:"loops bounded by the gate" int
+      (if is_written_out then 0 else 1)
       (List.length (loops_under_gate linear))
   end;
   List.iter
@@ -5502,6 +5506,33 @@ let grouped_sum opts_to_apply =
   equal (array Dtypes.value)
     (gated_expected Stored fl 1 (reduced Add (m, k, 1) a x))
     (List.assoc 0 out)
+
+(* The sum of 4096 float32 that 32 threads share. Each adds the values 32 apart
+   from its own, 32 lanes a trip: the lanes in order, then to its running sum.
+   One thread then adds the 32 sums in order. The terms have both signs, so that
+   they cancel and orders round apart. *)
+let grouped_order () =
+  let n = 4096 and threads = 32 and lanes = 32 in
+  let j = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Float32 in
+  let sum = Ops.reduce (Ops.index (param 1 n) [ j ]) Op.Add [ j ] in
+  let store = Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) sum in
+  let k = Ops.sink ~kernel:(Ops.kernel_info ()) [ store ] in
+  let to_f32 v = Int32.float_of_bits (Int32.bits_of_float v) in
+  let state = Random.State.make [| 11 |] in
+  let x = Array.init n (fun _ -> to_f32 (Random.State.float state 2. -. 1.)) in
+  let add a b = to_f32 (a +. b) in
+  let added n f = List.fold_left add 0. (List.init n f) in
+  let of_thread lanes t =
+    let trip i lane = x.((((i * lanes) + lane) * threads) + t) in
+    added (n / threads / lanes) (fun i -> added lanes (trip i))
+  in
+  let expected = added threads (of_thread lanes) in
+  not_equal ~msg:"a lane a trip gives another sum" Dtypes.value
+    (`Float expected)
+    (`Float (added threads (of_thread 1)));
+  let out = gated_runner Cuda k [ (0, floats [| 0. |]); (1, floats x) ] in
+  equal (array Dtypes.value) (floats [| expected |]) (List.assoc 0 out)
 
 (* The lowered program of [k] for the renderer [r]: its loops whose bound
    selects between their trips and none, its matrix multiply-accumulates, and
@@ -5674,6 +5705,10 @@ let selected_trips () =
   let sink = Codegen.blocked_sums k ren in
   equal ~msg:"blocks" (list (pair Uops.uop Uops.uop)) [] (blocks_of sink);
   equal ~msg:"unblocked" (list Uops.uop) [] (Codegen.unblocked ren sink)
+
+let grouped_sums =
+  group "sums that a group's threads share"
+    [ test "on CUDA, each adds a trip's lanes, then the trips" grouped_order ]
 
 let reduces_under_gates =
   group "reduces under a uniform gate"
@@ -14891,6 +14926,7 @@ let () =
            beam_search;
            fixed_threads;
            lowering;
+           grouped_sums;
            reduces_under_gates;
            memory_bounds;
            loaded_bounds_stay_one;

@@ -4683,6 +4683,31 @@ let upcasts_on t k =
       | _ -> None)
     (K.applied_opts (Heuristic.hand_coded_optimizations k))
 
+(* A sum of 16384 values, which 32 threads share: each has 512 trips. In [wide
+   40] a lane holds 41 registers, so that 32 lanes pass the 253 that a thread
+   has on sm_89, which Metal does not state. *)
+let shares_unrolled =
+  cases
+    "a group's thread unrolls a long share by 32, or not at all past its \
+     registers"
+    ~id:(fun (t, n, _) -> Printf.sprintf "%d products a value on %s" n t)
+    [
+      ("CUDA:CUDA:sm_89", 0, [ 32 ]);
+      ("METAL:METAL:Apple9", 0, [ 32 ]);
+      ("CUDA:CUDA:sm_89", 40, []);
+      ("METAL:METAL:Apple9", 40, [ 32 ]);
+    ]
+    (fun (t, n, lanes) ->
+      let j = Ops.range ~axis_type:Weak (Ops.Int 16384) [ 0 ] in
+      let param slot size =
+        Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
+      in
+      let x = Ops.index (param 1 16384) [ j ] in
+      let sum = Ops.reduce (if n = 0 then x else wide n x) Op.Add [ j ] in
+      let store = Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) sum in
+      let k = Ops.sink ~kernel:(Ops.kernel_info ()) [ store ] in
+      equal (list int) lanes (List.map snd (upcasts_on t k)))
+
 (* [out[i, j] = wide n (x[i]) y[j]] over 256 by 256 float32 values: [y] does not
    vary along [i], nor [wide n] along [j]. *)
 let outer n =
@@ -5880,6 +5905,7 @@ let () =
          group "the general rules"
            [
              lanes_within_registers;
+             shares_unrolled;
              mapped_within_registers;
              mapped_short;
              starved;

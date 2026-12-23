@@ -12251,3 +12251,33 @@ folded to another value.
   reduction closed another, so no closed form applied, and the loop stayed.
 - **Pinned by:** the Simplify suite's `pm_reduce_simplify › a sum over a range
   of a computed size has a closed form`.
+
+## D735. A GPU's thread that holds one output unrolls a long reduce further
+
+- **tinygrad:** `codegen/opt/heuristic.py` (`hand_coded_optimizations`, which
+  returns once a reduce is grouped, and unrolls a long axis by 4 elsewhere).
+- **tolk:** `Heuristic.hand_coded_optimizations`: `long_lanes`, and `unroll`
+  after `group`.
+- **Differs:** the unroll of the last reduce axis follows the grouping: a
+  thread's share of at most 32 trips is unrolled whole, as in a kernel that is
+  not grouped. A longer axis of a kernel with no output axis upcast, grouped or
+  not, takes the largest divisor of its trips up to `Heuristic.row_in_flight`,
+  the loads that a thread of a streamed row keeps in flight (D89), 8 to 32.
+  Where the kernel's registers so counted pass a thread's, the axis stays a
+  loop. A float sum's order changes: each trip adds its lanes in order, then to
+  the running sum.
+- **Reason:** (d): a thread that loads one value a trip waits for each load in
+  turn. tinygrad leaves the loop to LLVM or NVRTC, and tolk's own instructions
+  have no compiler after them. Of 200 recorded kernels on an RTX 5000 Ada 33
+  change. In the geometric mean tolk's instructions take 0.93 times what they
+  did, and go from 1.01 times NVRTC's time to 0.96; NVRTC's text takes 0.98
+  times what it did. One kernel gets slower by NVRTC, 29.7 to 31.7 us. The
+  instructions tolk writes for the 200 grow by 12%; for the most grown, from
+  1,546 lines to 13,456, compiling takes 0.85 s where it took 0.10. Falling back
+  to the lanes that fit was tried on two kernels: 172 us became 140, and 2.5 ms
+  became 5.3, with 646 spills for 233. AMD and Metal take the rule untimed.
+- **Pinned by:** the rows of the Heuristic suite's `cases.tolk` that name D735,
+  and its `a group's thread unrolls a long share by 32, or not at all past its
+  registers`; the Codegen suite's `on CUDA, each adds a trip's lanes, then the
+  trips`; tolk's bench row `gated-nv/greatest-magnitude-f64-16384` (baseline to
+  record).
