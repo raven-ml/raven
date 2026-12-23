@@ -688,7 +688,7 @@ module Make () : S = struct
   let unguarded = field 12 3 7
   let guard = [ operand When [ (15, 1) ]; p 12 ]
 
-  let row ?tied ?(guarded = false) mnemonic time opcode fixed operands =
+  let row ?writes ?(guarded = false) mnemonic time opcode fixed operands =
     let is_written o =
       match o.Word.kind with Rd _ | Pd | Bd -> true | _ -> false
     in
@@ -698,7 +698,7 @@ module Make () : S = struct
       if guarded then (fixed, operands @ guard)
       else (unguarded :: fixed, operands)
     in
-    Listing.row ?tied ~results ~kind:kind_name mnemonic operands
+    Listing.row ?writes ~results ~kind:kind_name mnemonic operands
       { Word.bytes; fixed; time }
 
   (* A predicate that is true, or false, where an instruction takes one that its
@@ -1156,7 +1156,8 @@ module Make () : S = struct
       (pairs load_widths [ false; true ])
       (fun (w, guarded) ->
         let name, code, units = width w in
-        row ~tied:guarded ~guarded
+        let writes = if guarded then Isa.Over_first else Over_any in
+        row ~writes ~guarded
           (mnemonic ^ "." ^ name)
           Memory opcode (field 73 3 code :: fixed)
           [ rd ~units (); address; offset ])
@@ -2323,13 +2324,13 @@ module Make () : S = struct
           | Pd -> predicate_file
           | _ -> general_file);
       buffer_choices = (fun u -> registers_of (dtype u) (lanes u));
-      is_apart = Fun.const false;
       is_read_in_place =
         (fun u ->
           match row_of u with
           | Some { operands = { kind = Target; _ } :: _; _ } -> true
           | _ -> dtype u = Dtype.Void && Isa.regs u <> []);
       reserve = Gpu.reserve;
+      unit_bytes = Fun.const 4;
       frame_address =
         (fun at ->
           ins Dtype.Uint32 (of_width Imm iadd3)
@@ -2345,7 +2346,6 @@ module Make () : S = struct
     ins ~regs:[ Isa.one_of convergence_file ] Dtype.Uint32 bssy [ place ]
 
   let leave entry = ins Dtype.Void bsync [ entry ]
-  let assign_spill_slot ctx _ = Gpu.reserve ctx 4
 
   let spill at r =
     ins Dtype.Void (of_width (B32, false) stl) [ stack_pointer; imm at; r ]
@@ -2437,7 +2437,7 @@ module Make () : S = struct
     in
     Lines.isa ~reads_lanes:false ~selection ~guards:true
       ~meeting:(Some { enter; leave })
-      ~files ~assign_spill_slot ~spill ~fill ~framed ~asm set
+      ~files ~spill ~fill ~framed ~asm set
 
   let extra_matcher =
     Ops.Pattern_matcher.concat

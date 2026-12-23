@@ -39,7 +39,7 @@ let immediates = function
 let held i = function
   | Riscv64.X _ -> x (number i)
   | F _ -> f (number i)
-  | V _ | Apart _ -> v (number i)
+  | V _ -> v (number i)
   | V0 -> v 0
   | M Unit_stride -> at (number i)
   | M _ -> at (number i) ~disp:16
@@ -54,7 +54,7 @@ let edges (row : Riscv64.row) operand =
   | F _ -> List.map f [ 0; 15; 16; 31 ]
   (* What reads a mask has it in no other operand. *)
   | V _ when List.mem Riscv64.V0 row.operands -> List.map v [ 15; 16; 31 ]
-  | V _ | Apart _ -> List.map v [ 0; 15; 16; 31 ]
+  | V _ -> List.map v [ 0; 15; 16; 31 ]
   | V0 -> []
   | M Unit_stride -> List.map at [ 0; 2; 15; 16; 31 ]
   | M _ ->
@@ -73,7 +73,10 @@ let riscv64 : _ Encodings.t =
     edges;
   }
 
-let shape (row : Riscv64.row) = row.operands
+(* A row that writes in no register it reads has edges of its own. *)
+let shape (row : Riscv64.row) =
+  (row.operands, List.mem row.writes Isa.[ Apart; Over_first_alone ])
+
 let lines = Encodings.lines riscv64 ~shape
 
 (* Refusals *)
@@ -187,7 +190,7 @@ let refuses_overlaps () =
     List.iter2 check_over (List.tl row.operands) read
   in
   let writes_lanes (row : Riscv64.row) =
-    match row.operands with (V _ | Apart _) :: _ -> true | _ -> false
+    match row.operands with V _ :: _ -> true | _ -> false
   in
   List.iter check (List.filter writes_lanes (Riscv64.rows ()))
 

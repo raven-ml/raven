@@ -80,8 +80,8 @@ end
    program starts, they would stay in the heap that every major collection
    walks, in programs that write no kernel with them. *)
 module Make () : S = struct
-  let row ?tied mnemonic word operands =
-    Listing.row ?tied ~kind:kind_name mnemonic operands word
+  let row ?writes mnemonic word operands =
+    Listing.row ?writes ~kind:kind_name mnemonic operands word
 
   (* Where registers stand in a word, from the bit named: the one written, those
      read, and the third one read. *)
@@ -101,10 +101,10 @@ module Make () : S = struct
   let widths = [ 8; 16; 32; 64 ]
   let sf w = bit 31 (w = 64)
 
-  let on_registers ?tied ?(imm = []) mnemonic word places =
+  let on_registers ?writes ?(imm = []) mnemonic word places =
     family words (fun w ->
         let registers = List.map (fun at -> R (w, at)) places in
-        row ?tied mnemonic (word lor sf w) (registers @ imm))
+        row ?writes mnemonic (word lor sf w) (registers @ imm))
 
   let mov = on_registers "mov" 0x2a0003e0 [ rd; rm ]
   let add = on_registers "add" 0x0b000000 [ rd; rn; rm ]
@@ -150,15 +150,15 @@ module Make () : S = struct
   let eor_imm = logical "eor" 0x52000000
 
   (* A constant, 16 bits at a time: the others are zeros, ones, or kept. *)
-  let halfword ?tied mnemonic word =
+  let halfword ?writes mnemonic word =
     family words (fun w ->
-        row ?tied mnemonic
+        row ?writes mnemonic
           (word lor sf w)
           [ R (w, rd); Imm (Uint (16, 5)); Imm (Halfword w) ])
 
   let movn = halfword "movn" 0x12800000
   let movz = halfword "movz" 0x52800000
-  let movk = halfword ~tied:true "movk" 0x72800000
+  let movk = halfword ~writes:Over_first "movk" 0x72800000
 
   (* Shifts by a constant and extensions are one instruction, which rotates by
      its [immr], at bit 16, and keeps the bits up to its [imms], at 10. *)
@@ -238,7 +238,7 @@ module Make () : S = struct
   let adr = row "adr" 0x10000000 [ R (64, rd); Target Imm21 ]
 
   (* The function called may write the register its address is in. *)
-  let blr = row ~tied:true "blr" 0xd63f0000 [ R (64, rn) ]
+  let blr = row ~writes:Over_first "blr" 0xd63f0000 [ R (64, rn) ]
   let bl = row "bl" 0x94000000 [ Target Imm26 ]
   let ret = row "ret" 0xd65f03c0 []
 
@@ -362,23 +362,24 @@ module Make () : S = struct
   let fcsel =
     scalar "fcsel" 0x1e200c00 [ rd; rn; rm ] ~imm:[ Imm Cond ] ~elts:words
 
-  let on_vectors ?tied mnemonic word =
+  let on_vectors ?writes mnemonic word =
     family floats (fun elt ->
-        row ?tied mnemonic (of_two elt word) (vectors (full elt) [ rd; rn; rm ]))
+        row ?writes mnemonic (of_two elt word)
+          (vectors (full elt) [ rd; rn; rm ]))
 
   (* [d, a, b]: [d = d + a * b] and [d = d - a * b], rounded once. *)
-  let fmla = on_vectors ~tied:true "fmla" 0x4e20cc00
-  let fmls = on_vectors ~tied:true "fmls" 0x4ea0cc00
+  let fmla = on_vectors ~writes:Over_first "fmla" 0x4e20cc00
+  let fmls = on_vectors ~writes:Over_first "fmls" 0x4ea0cc00
 
   (* With every [b] one element of its register, of v0 to v15 for halves. *)
-  let by_element ?tied mnemonic word =
+  let by_element ?writes mnemonic word =
     family floats (fun elt ->
         let size = if elt = 16 then 0 else size elt in
-        row ?tied mnemonic (word lor size)
+        row ?writes mnemonic (word lor size)
           (vectors (full elt) [ rd; rn ] @ [ Lane (elt, rm, Hlm) ]))
 
-  let fmla_lane = by_element ~tied:true "fmla" 0x4f001000
-  let fmls_lane = by_element ~tied:true "fmls" 0x4f005000
+  let fmla_lane = by_element ~writes:Over_first "fmla" 0x4f001000
+  let fmls_lane = by_element ~writes:Over_first "fmls" 0x4f005000
   let fmul_lane = by_element "fmul" 0x4f009000
 
   (* Masks, as wide as the elements compared. *)
@@ -446,16 +447,16 @@ module Make () : S = struct
 
   (* Integers, by the bits of an element. *)
 
-  let ints ?tied ?(elts = widths) ?(places = [ rd; rn; rm ]) mnemonic word =
+  let ints ?writes ?(elts = widths) ?(places = [ rd; rn; rm ]) mnemonic word =
     family elts (fun elt ->
-        row ?tied mnemonic (word lor size elt) (vectors (full elt) places))
+        row ?writes mnemonic (word lor size elt) (vectors (full elt) places))
 
   let narrow = [ 8; 16; 32 ]
   let vadd = ints "add" 0x4e208400
   let vsub = ints "sub" 0x6e208400
   let vneg = ints "neg" 0x6e20b800 ~places:[ rd; rn ]
   let vmul = ints "mul" 0x4e209c00 ~elts:narrow
-  let mla = ints "mla" 0x4e209400 ~elts:narrow ~tied:true
+  let mla = ints "mla" 0x4e209400 ~elts:narrow ~writes:Over_first
   let smin = ints "smin" 0x4e206c00 ~elts:narrow
   let umin = ints "umin" 0x6e206c00 ~elts:narrow
   let smax = ints "smax" 0x4e206400 ~elts:narrow
@@ -479,15 +480,15 @@ module Make () : S = struct
   let umull = long_product "umull" 0x2ea0c000
   let smull = long_product "smull" 0x0ea0c000
 
-  let bitwise ?tied mnemonic word =
-    row ?tied mnemonic word (vectors (full 8) [ rd; rn; rm ])
+  let bitwise ?writes mnemonic word =
+    row ?writes mnemonic word (vectors (full 8) [ rd; rn; rm ])
 
   let vand = bitwise "and" 0x4e201c00
   let vorr = bitwise "orr" 0x4ea01c00
   let veor = bitwise "eor" 0x6e201c00
 
   (* [d, a, b] is [a]'s bits where [d]'s are ones and [b]'s elsewhere. *)
-  let bsl = bitwise ~tied:true "bsl" 0x6e601c00
+  let bsl = bitwise ~writes:Over_first "bsl" 0x6e601c00
 
   let shift_imm mnemonic word count =
     family widths (fun elt ->
@@ -532,11 +533,12 @@ module Make () : S = struct
 
   let ins_of_gpr =
     family widths (fun elt ->
-        row ~tied:true "ins" 0x4e001c00 [ Lane (elt, rd, Imm5); gpr_of elt rn ])
+        row ~writes:Over_first "ins" 0x4e001c00
+          [ Lane (elt, rd, Imm5); gpr_of elt rn ])
 
   let ins_of_lane =
     family widths (fun elt ->
-        row ~tied:true "ins" 0x6e000400
+        row ~writes:Over_first "ins" 0x6e000400
           [ Lane (elt, rd, Imm5); Lane (elt, rn, Imm4) ])
 
   let umov =
@@ -1743,6 +1745,8 @@ module Make () : S = struct
     in
     ins ~regs:[ r ] (dtype x) row srcs
 
+  let unit_bytes r = if is_vector r then 16 else 8
+
   let set : _ Lines.set =
     {
       row_of;
@@ -1751,7 +1755,6 @@ module Make () : S = struct
       buffer_choices =
         (fun u ->
           if is_vector u || in_vector u then vector_file else general_file);
-      is_apart = Fun.const false;
       is_read_in_place =
         (fun u ->
           match row_of u with
@@ -1759,13 +1762,11 @@ module Make () : S = struct
           | Some row -> List.mem row.mnemonic [ "cmp"; "fcmp" ]
           | None -> false);
       reserve = Lines.reserve;
+      unit_bytes;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       move;
     }
-
-  let assign_spill_slot ctx r =
-    Lines.reserve ctx (if is_vector r then 16 else 8)
 
   let spill at r =
     let row = if is_vector r then of_width 128 vstr else of_width 64 str in
@@ -1779,7 +1780,7 @@ module Make () : S = struct
     let written = Ops.dedup_nodes (List.concat_map Isa.regs lines) in
     let is_saved r = is Op.Buffer r && List.mem (number r) callee in
     let saved = List.filter is_saved written in
-    let save r = (assign_spill_slot ctx r, r) in
+    let save r = (Lines.reserve ctx (unit_bytes r), r) in
     let saves = List.map save saved in
     let is_far =
       Option.is_none (displacement_field 64 (Lines.frame_size ctx))
@@ -1838,7 +1839,7 @@ module Make () : S = struct
       ~files:
         (Fun.const
            [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
-      ~assign_spill_slot ~spill ~fill ~framed
+      ~spill ~fill ~framed
       ~asm:
         (Host.asm ~machine:em_aarch64 (fun lines -> assemble (listing lines)))
       set

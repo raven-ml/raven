@@ -109,15 +109,13 @@ type ('operand, 'code) set = {
           writes. *)
   buffer_choices : Ops.t -> Ops.t list;
       (** The registers a register buffer may take. *)
-  is_apart : 'operand -> bool;
-      (** Whether an instruction that writes an operand of this kind first must
-          write it in no register that it reads, but the one it writes over
-          ({!Isa.Apart}, {!Isa.Over_first_alone}). *)
   is_read_in_place : Ops.t -> bool;
       (** Whether the node that reads the instruction puts it in the list: a
           compare, whose flags the next one may change, or a jump. *)
   reserve : Isa.linear_ctx -> int -> int;
       (** Makes room for that many bytes in the frame, at the place it gives. *)
+  unit_bytes : Ops.t -> int;
+      (** The bytes of a physical unit, all of which are spilled. *)
   frame_address : int -> Ops.t;  (** The address of a place in the frame. *)
   move : Ops.t -> Ops.t -> Ops.t;
       (** [move x r] is the instruction that moves the unit [x] whole into the
@@ -143,8 +141,7 @@ val file_of : ('operand, 'code) set -> Ops.t -> Ops.t list
     instruction writes, and a copy's source's. *)
 
 val writes : ('operand, 'code) set -> Ops.t -> Isa.writes
-(** [writes set] is {!Isa.t.writes}: a row that is tied writes over its first
-    operand. *)
+(** [writes set] is {!Isa.t.writes}: what the instruction's row says. *)
 
 val each :
   (Isa.linear_ctx -> Ops.t -> (Ops.t * Ops.t list) option) ->
@@ -180,10 +177,10 @@ val placed :
 
 (** {1:listings Listings} *)
 
-val results : ('operand, 'code) Listing.row -> Ops.t -> int
-(** [results row u] is how many of [row]'s first operands are registers that [u]
-    defines, an instruction of it: its {!Listing.row.results}, or none if [u]
-    defines none. The others stand for sources. *)
+val unread : ('operand, 'code) Listing.row -> Ops.t -> int
+(** [unread row u] is how many of [row]'s operands stand for no source of [u],
+    an instruction of it: the registers that [u] defines, but one that it reads
+    and writes over. *)
 
 val arguments :
   ('operand -> Ops.t list -> ('arg * Ops.t list) option) ->
@@ -240,7 +237,6 @@ val isa :
   ?guards:bool ->
   meeting:Isa.meeting option ->
   files:(int -> Isa.file list) ->
-  assign_spill_slot:(Isa.linear_ctx -> Ops.t -> int) ->
   spill:(int -> Ops.t -> Ops.t) ->
   fill:(int -> Ops.t -> Ops.t) ->
   framed:(Isa.linear_ctx -> Ops.t list -> Ops.t list) ->
@@ -248,16 +244,15 @@ val isa :
   ('operand, 'code) set ->
   Isa.t
 (** [isa ~reads_lanes ~selection ~allocated ~from_memory ~guards ~meeting ~files
-     ~assign_spill_slot ~spill ~fill ~framed ~asm set] is the instruction set of
-    a machine:
+     ~spill ~fill ~framed ~asm set] is the instruction set of a machine:
     - the instructions of a kernel [sink] are those of
       [{!isel_matcher} (selection sink)], and its jumps [selection sink]'s;
     - [set]'s rules make the list ready and allocated ({!before_allocation},
       {!after_allocation}), after [allocated], the set's own rewrite of an
       allocated line where it has one (defaults to none);
     - [reads_lanes], [from_memory] (defaults to none), [guards] (defaults to
-      [false]), [meeting], [files], [assign_spill_slot], [spill], [fill] and
-      [framed] are {!Isa.t}'s [reads_lanes], [from_memory], [guards], [meeting],
-      [files], [assign_spill_slot], [spill], [fill] and [insert_linearized];
+      [false]), [meeting], [files], [spill], [fill] and [framed] are {!Isa.t}'s
+      [reads_lanes], [from_memory], [guards], [meeting], [files], [spill],
+      [fill] and [insert_linearized];
     - the object of the program [prg] is [asm prg lines], with [lines] its
       allocated lines. *)

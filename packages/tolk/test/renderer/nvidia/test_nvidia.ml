@@ -132,7 +132,8 @@ let encoding_tests =
         in
         List.iter
           (fun (row : row) ->
-            equal ~msg:row.name bool (is_guarded_load row) row.tied)
+            equal ~msg:row.name bool (is_guarded_load row)
+              (Isa.is_over_first row.writes))
           rows);
     refuses "registers that do not start at a multiple"
       [ ins "ldg.b64 r64, r64, imm" [ r 3; r 4; i 0 ] ]

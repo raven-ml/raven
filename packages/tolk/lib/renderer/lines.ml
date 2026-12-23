@@ -120,9 +120,9 @@ type ('operand, 'code) set = {
   general : Ops.t list;
   choices : 'operand -> Ops.t list;
   buffer_choices : Ops.t -> Ops.t list;
-  is_apart : 'operand -> bool;
   is_read_in_place : Ops.t -> bool;
   reserve : Isa.linear_ctx -> int -> int;
+  unit_bytes : Ops.t -> int;
   frame_address : int -> Ops.t;
   move : Ops.t -> Ops.t -> Ops.t;
 }
@@ -150,12 +150,8 @@ let before_allocation set ctx u =
           alone (set.frame_address (set.reserve ctx bytes))
       | _ -> None)
 
-let writes set u : Isa.writes =
-  match set.row_of u with
-  | Some { tied; operands = o :: _; _ } when set.is_apart o ->
-      if tied then Over_first_alone else Apart
-  | Some { tied = true; _ } -> Over_first
-  | _ -> Over_any
+let writes set u =
+  match set.row_of u with Some row -> row.writes | None -> Isa.Over_any
 
 (* The moves of the register of [x] into [r], a unit each. *)
 let moves set x r =
@@ -212,7 +208,12 @@ let placed ~stack_pointer ~size u =
 
 (* An instruction that defines no register writes none by its operands, or one
    that a source names. *)
-let results (row : _ Listing.row) u = if Isa.regs u = [] then 0 else row.results
+let results (row : _ Listing.row) u =
+  if dtype u = Dtype.Void && Isa.regs u = [] then 0 else row.results
+
+let unread (row : _ Listing.row) u =
+  let results = results row u in
+  if Isa.is_over_first row.writes then Int.max 0 (results - 1) else results
 
 let arguments argument (row : _ Listing.row) nodes =
   let next nodes operand =
@@ -277,8 +278,9 @@ let listing ?aside ~row_of ~arguments lines =
     | None -> None
     | Some (row : _ Listing.row) ->
         let srcs = src_without_body u in
-        let returned = List.init (results row u) (Isa.result u) in
-        let read = if returned <> [] && row.tied then List.tl srcs else srcs in
+        let results = results row u in
+        let returned = List.init results (Isa.result u) in
+        let read = List.drop (results - unread row u) srcs in
         Some (Listing.Ins (row, arguments ~label row (returned @ read)))
   in
   (* Tables stand after the code, the widest first, each on a multiple of its
@@ -326,8 +328,8 @@ let operations =
 let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
-    ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files
-    ~assign_spill_slot ~spill ~fill ~framed ~asm set =
+    ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files ~spill
+    ~fill ~framed ~asm set =
   let selection sink =
     let s = selection sink in
     { Isa.isel_matcher = isel_matcher s; jump = s.jump }
@@ -346,7 +348,7 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     guards;
     choices = file_of set;
     writes = writes set;
-    assign_spill_slot;
+    assign_spill_slot = (fun ctx r -> set.reserve ctx (set.unit_bytes r));
     spill;
     fill;
     from_memory;

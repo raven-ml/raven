@@ -52,8 +52,6 @@ type operand =
   | X of int  (** A general register, of 64 bits, and its place. *)
   | F of int  (** A register of floats. *)
   | V of int  (** A vector register. *)
-  | Apart of int
-      (** A vector register that is written and that no operand read is in. *)
   | V0  (** The vector register [v0], a mask. *)
   | M of access  (** Memory. *)
   | Imm of immediate

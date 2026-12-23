@@ -17,7 +17,7 @@ open On_gpu
 (* Instructions
 
    One is named by its row. It reads its operands as the row has them, after the
-   register it writes over where the row is tied. *)
+   register it writes over, if it does. *)
 
 let i32 n = Ops.int ~dtype:Int32 n
 
@@ -50,8 +50,8 @@ let move x r =
 
 let row_of u = Option.bind (Isa.code u) (Hashtbl.find_opt named)
 
-let is_tied u =
-  Option.fold (row_of u) ~none:false ~some:(fun r -> r.Listing.tied)
+let writes u =
+  match row_of u with Some row -> row.Listing.writes | None -> Over_any
 
 let moves x r =
   let part k = move (Isa.part x k) (Isa.part r k) in
@@ -60,7 +60,7 @@ let moves x r =
 let after_allocation u =
   match (Isa.regs u, Ops.src_without_body u) with
   | [ r ], [ x ] when Isa.is_copy u -> Some (u, [ move x r ])
-  | [ r ], x :: _ when is_tied u && Isa.rdef x != r ->
+  | [ r ], x :: _ when Isa.is_over_first (writes u) && Isa.rdef x != r ->
       Some (u, moves (Isa.rdef x) r @ [ u ])
   | _ -> None
 
@@ -98,7 +98,7 @@ let isa general =
         Fun.const [ { Isa.registers = predicates; overflow = Into file }; file ];
       guards = true;
       choices;
-      writes = (fun u -> if is_tied u then Over_first else Over_any);
+      writes;
       assign_spill_slot;
       spill = (fun slot r -> line "stl.b32 r, imm, r" [ stack; i32 slot; r ]);
       fill = (fun slot r -> ins [ r ] "ldl.b32 r, r, imm" [ stack; i32 slot ]);
@@ -134,7 +134,8 @@ let listing lines =
     | Some { operands = []; _ } as row ->
         Some (Listing.Ins (Option.get row, []))
     | Some row ->
-        let read = if row.tied then List.tl srcs else srcs in
+        let is_over = Isa.is_over_first row.writes in
+        let read = if is_over then List.tl srcs else srcs in
         Some (Listing.Ins (row, List.map arg (Isa.regs u @ read)))
     | None when Isa.is_label u -> Some (Mark (label (List.hd srcs)))
     | None -> None

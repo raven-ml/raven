@@ -94,11 +94,12 @@ let row_tests t ~reads_destination lines =
         equal (list string)
           (List.sort_uniq compare names)
           (List.sort compare names));
-    test "are tied where they read the register they write" (fun () ->
-        let tied = List.filter (fun (r : _ Listing.row) -> r.tied) t.rows in
+    test "write over an operand where they read the register they write"
+      (fun () ->
+        let is_over (r : _ Listing.row) = Isa.is_over_first r.writes in
         equal (list string)
           (names (List.filter reads_destination t.rows))
-          (names tied));
+          (names (List.filter is_over t.rows)));
     test "each have a line in encodings.txt, and each shape its edges"
       (fun () ->
         let bytes = Hashtbl.of_seq (List.to_seq (attested ())) in

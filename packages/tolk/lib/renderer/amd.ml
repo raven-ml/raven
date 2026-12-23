@@ -71,9 +71,7 @@ let registers (row : row) args =
     match (kind, arg) with
     (* The sum is an operand of its own too. *)
     | Vsum count, Register n -> (reads, named count n @ writes)
-    | (Vd count | Sd count), Register n ->
-        let written = named count n in
-        ((if row.tied then written @ reads else reads), written @ writes)
+    | (Vd count | Sd count), Register n -> (reads, named count n @ writes)
     | Maskd, Register n -> (reads, named 1 n @ writes)
     | ( ( V count
         | S count
@@ -361,8 +359,8 @@ module Make () : S = struct
   let field at n v = (at, n, v)
   let operand kind place = { Word.kind; places = [ place ] }
 
-  let row ?tied ?results mnemonic time bytes fixed operands =
-    Listing.row ?tied ?results ~kind:kind_name mnemonic operands
+  let row ?writes ?results mnemonic time bytes fixed operands =
+    Listing.row ?writes ?results ~kind:kind_name mnemonic operands
       { Word.bytes; fixed; time }
 
   (* Instructions that compute
@@ -380,7 +378,7 @@ module Make () : S = struct
 
   let is_literal = function Literal _ | High_half -> true | _ -> false
 
-  let compute ?tied format mnemonic opcode results sources =
+  let compute ?writes format mnemonic opcode results sources =
     let operand_at i kind =
       let after = 8 * format.bytes in
       match kind with
@@ -396,7 +394,7 @@ module Make () : S = struct
     let bytes =
       if List.exists is_literal sources then format.bytes + 4 else format.bytes
     in
-    row ?tied ~results:(List.length results) mnemonic format.time bytes
+    row ?writes ~results:(List.length results) mnemonic format.time bytes
       (format.fixed opcode @ List.concat (List.mapi named sources))
       (results @ List.mapi operand_at sources)
 
@@ -707,7 +705,7 @@ module Make () : S = struct
   (* [sum, a, b, sum] adds to [sum] the product of the matrices [a] and [b], 16
      by 16. *)
   let product sum factor opcode ~sums ~factors =
-    compute ~tied:true
+    compute ~writes:Over_first_alone
       { vop3p with time = Product }
       (strf "v_wmma_%s_16x16x16_%s" sum factor)
       opcode
@@ -2344,7 +2342,6 @@ module Make () : S = struct
       (* Only how many units it has is read from these: where it is, the kernel
          says, and each line that writes it states its file. *)
       buffer_choices = (fun u -> vector_runs (units_of (dtype u) (lanes u)));
-      is_apart = (function { Word.kind = Vsum _; _ } -> true | _ -> false);
       is_read_in_place =
         (fun u ->
           match row_of u with
@@ -2353,6 +2350,7 @@ module Make () : S = struct
           | Some _ -> false
           | None -> false);
       reserve = Gpu.reserve;
+      unit_bytes = Fun.const 4;
       frame_address =
         (fun at -> on (Fun.const true) Dtype.Uint32 v_mov_b32 [ imm at ]);
       move;
@@ -2368,7 +2366,7 @@ module Make () : S = struct
   let allocated u =
     let narrowed (row : row) =
       let srcs = Ops.src_without_body u in
-      let own = List.length row.operands - Lines.results row u in
+      let own = List.length row.operands - Lines.unread row u in
       match List.drop own srcs with
       | [] -> None
       | [ mask ] ->
@@ -2391,8 +2389,6 @@ module Make () : S = struct
   let enter place =
     let regs = [ Isa.one_of (mask_runs 1) ] in
     ins ~regs Dtype.Uint32 scalar_move [ executing; place ]
-
-  let assign_spill_slot ctx _ = Gpu.reserve ctx 4
 
   let spill at r =
     ins Dtype.Void (List.assoc (Frame, B32) scratch_store) [ r; imm at ]
@@ -2477,7 +2473,7 @@ module Make () : S = struct
     in
     Lines.isa ~reads_lanes:false ~selection ~allocated ~guards:true
       ~meeting:(Some { enter; leave = set_executing })
-      ~files ~assign_spill_slot ~spill ~fill ~framed ~asm set
+      ~files ~spill ~fill ~framed ~asm set
 
   (* No line computes bfloat16 or floats of 8 bits. A conversion to the latter
      keeps an infinity that the instructions for it would lose. *)

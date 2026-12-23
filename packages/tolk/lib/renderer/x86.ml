@@ -81,14 +81,14 @@ end
    program starts, they would stay in the heap that every major collection
    walks, in programs that write no kernel with them. *)
 module Make () : S = struct
-  let row ~tied ~digit prefix mnemonic opcode operands =
-    Listing.row ~tied ~kind:kind_name mnemonic operands
+  let row ?writes ~digit prefix mnemonic opcode operands =
+    Listing.row ?writes ~kind:kind_name mnemonic operands
       { prefix; opcode; digit; reads = None }
 
   (* An instruction without VEX, on operands of its first operand's width. *)
-  let legacy ?(tied = false) ?(digit = 0) mnemonic opcode operands =
+  let legacy ?writes ?(digit = 0) mnemonic opcode operands =
     let size = match operands with (R (w, _) | M w) :: _ -> w | _ -> 32 in
-    row ~tied ~digit (Legacy size) mnemonic opcode operands
+    row ?writes ~digit (Legacy size) mnemonic opcode operands
 
   (* VEX's [pp], the prefix it stands for, and its [mmmmm], the opcode's map. *)
   let np = 0
@@ -101,13 +101,13 @@ module Make () : S = struct
 
   (* [w] tells instructions on vectors apart; general registers set it by their
      width. *)
-  let vex ?(tied = false) ?(digit = 0) ?(pp = p66) ?(map = m0f) ?(w = false)
-      mnemonic opcode operands =
+  let vex ?writes ?(digit = 0) ?(pp = p66) ?(map = m0f) ?(w = false) mnemonic
+      opcode operands =
     let w =
       w || List.exists (function R (64, _) -> true | _ -> false) operands
     in
     let l = List.exists (function V (256, _) -> true | _ -> false) operands in
-    row ~tied ~digit (Vex { pp; map; w; l }) mnemonic opcode operands
+    row ?writes ~digit (Vex { pp; map; w; l }) mnemonic opcode operands
 
   (* [row], whose register in ModRM's [rm] may be [bits] of memory instead. *)
   let reading ?(commutes = false) bits row =
@@ -153,14 +153,14 @@ module Make () : S = struct
   let movsxd = legacy "movsxd" 0x63 [ R (64, Reg); R (32, Rm) ]
 
   (* The operations of arithmetic are one instruction, told by a digit. *)
-  let arith ?(tied = true) ?(widths = words) mnemonic digit =
+  let arith ?(writes = Isa.Over_first) ?(widths = words) mnemonic digit =
     family widths (fun w ->
         let opcode = sized w ((digit lsl 3) lor 1) in
-        legacy ~tied mnemonic opcode [ R (w, Rm); R (w, Reg) ])
+        legacy ~writes mnemonic opcode [ R (w, Rm); R (w, Reg) ])
 
-  let arith_imm ?(tied = true) ?(widths = words) mnemonic digit =
+  let arith_imm ?(writes = Isa.Over_first) ?(widths = words) mnemonic digit =
     family widths (fun w ->
-        legacy ~tied ~digit mnemonic (sized w 0x81) [ R (w, Rm); imm w Arith ])
+        legacy ~writes ~digit mnemonic (sized w 0x81) [ R (w, Rm); imm w Arith ])
 
   let add = arith "add" 0
   let add_imm = arith_imm "add" 0
@@ -172,33 +172,35 @@ module Make () : S = struct
   let sub_imm = arith_imm "sub" 5
   let xor = arith "xor" 6
   let xor_imm = arith_imm "xor" 6
-  let cmp = arith ~tied:false ~widths "cmp" 7
-  let cmp_imm = arith_imm ~tied:false ~widths "cmp" 7
+  let cmp = arith ~writes:Over_any ~widths "cmp" 7
+  let cmp_imm = arith_imm ~writes:Over_any ~widths "cmp" 7
   let test = legacy "test" 0x85 [ R (32, Rm); R (32, Reg) ]
 
   let imul =
     family words (fun w ->
-        legacy ~tied:true "imul" 0x0faf [ R (w, Reg); R (w, Rm) ])
+        legacy ~writes:Over_first "imul" 0x0faf [ R (w, Reg); R (w, Rm) ])
 
   let imul_imm =
     family words (fun w ->
         legacy "imul" 0x69 [ R (w, Reg); R (w, Rm); Imm (32, Short) ])
 
   let neg =
-    family words (fun w -> legacy ~tied:true ~digit:3 "neg" 0xf7 [ R (w, Rm) ])
+    family words (fun w ->
+        legacy ~writes:Over_first ~digit:3 "neg" 0xf7 [ R (w, Rm) ])
 
   (* The dividend is in rdx and rax. The quotient replaces rax and the remainder
      rdx, where the divisor cannot stand. *)
   let divide mnemonic digit =
     family words (fun w ->
-        legacy ~tied:true ~digit mnemonic 0xf7 [ R (w, Rax); R (w, Rm) ])
+        legacy ~writes:Over_first ~digit mnemonic 0xf7 [ R (w, Rax); R (w, Rm) ])
 
   let div = divide "div" 6
   let idiv = divide "idiv" 7
 
   let shift_imm mnemonic digit =
     family words (fun w ->
-        legacy ~tied:true ~digit mnemonic 0xc1 [ R (w, Rm); Imm (8, Count) ])
+        legacy ~writes:Over_first ~digit mnemonic 0xc1
+          [ R (w, Rm); Imm (8, Count) ])
 
   let shl_imm = shift_imm "shl" 4
   let shr_imm = shift_imm "shr" 5
@@ -270,7 +272,7 @@ module Make () : S = struct
   let cmov =
     family (pairs conditions words) (fun (c, w) ->
         let name, code = condition c in
-        legacy ~tied:true ("cmov" ^ name) (0x0f40 + code)
+        legacy ~writes:Over_first ("cmov" ^ name) (0x0f40 + code)
           [ R (w, Reg); R (w, Rm) ])
 
   let jump =
@@ -279,7 +281,9 @@ module Make () : S = struct
         legacy ("j" ^ name) (0x0f80 + code) [ Target ])
 
   (* The function called may write rax, where its address is. *)
-  let call = row ~tied:true ~digit:2 (Legacy 32) "call" 0xff [ R (64, Rm) ]
+  let call =
+    row ~writes:Over_first ~digit:2 (Legacy 32) "call" 0xff [ R (64, Rm) ]
+
   let call_code = legacy "call" 0xe8 [ Target ]
   let ret = legacy "ret" 0xc3 []
   let vzeroupper = vex ~pp:np "vzeroupper" 0x77 []
@@ -381,7 +385,8 @@ module Make () : S = struct
   let fused ?commutes mnemonic opcode =
     family float_types (fun ((elt, _) as t) ->
         let opcode = if scalar t then opcode + 1 else opcode in
-        vex ~tied:true ~map:m0f38 ~w:(elt = 64) (typed mnemonic t) opcode
+        vex ~writes:Over_first ~map:m0f38 ~w:(elt = 64) (typed mnemonic t)
+          opcode
           (rvm (width t))
         |> reading ?commutes (snd t))
 
@@ -2243,6 +2248,8 @@ module Make () : S = struct
     let row = if is_vector r then vmov else of_width 64 mov in
     ins ~regs:[ r ] (dtype x) row [ x ]
 
+  let unit_bytes r = if is_vector r then vector_bytes else 8
+
   let set : _ Lines.set =
     {
       row_of;
@@ -2251,7 +2258,6 @@ module Make () : S = struct
       buffer_choices =
         (fun u ->
           if is_vector u || in_vector u then vector_file else general_file);
-      is_apart = Fun.const false;
       is_read_in_place =
         (fun u ->
           match row_of u with
@@ -2260,6 +2266,7 @@ module Make () : S = struct
               || (row.operands = [ Target ] && row != call_code)
           | None -> false);
       reserve;
+      unit_bytes;
       frame_address = (fun at -> ins Dtype.Uint64 lea (in_frame at));
       move;
     }
@@ -2292,9 +2299,6 @@ module Make () : S = struct
      The stack pointer moves down once, to a multiple of a vector register's
      bytes, as a call needs, and the frame holds what it was. *)
 
-  let assign_spill_slot ctx r =
-    reserve ctx (if is_vector r then vector_bytes else 8)
-
   let spill at r =
     let row =
       if is_vector r then of_width (8 * vector_bytes) vstore
@@ -2302,16 +2306,14 @@ module Make () : S = struct
     in
     ins Dtype.Void row (in_frame at @ [ r ])
 
-  (* A row's operands start with the register it defines, which its sources
-     leave out unless it is tied. *)
   let from_memory u k load =
     match (row_of u, row_of load) with
     | ( Some ({ code = { reads = Some { bits; commutes }; _ }; _ } as row),
         Some { operands = [ _; M filled ]; _ } )
       when bits <= filled ->
-        let defined = if dtype u = Dtype.Void || row.tied then 0 else 1 in
         let m =
-          Option.get (List.find_index is_replaced row.operands) - defined
+          Option.get (List.find_index is_replaced row.operands)
+          - Lines.unread row u
         in
         if k = m || (commutes && k = m - 1) then
           let others =
@@ -2335,7 +2337,7 @@ module Make () : S = struct
     let written = Ops.dedup_nodes (List.concat_map Isa.regs lines) in
     let written = List.filter (is Op.Buffer) written in
     let saved = List.filter (fun r -> List.mem (number r) callee) written in
-    let saves = List.map (fun r -> (assign_spill_slot ctx r, r)) saved in
+    let saves = List.map (fun r -> (reserve ctx (unit_bytes r), r)) saved in
     let each f = List.map (fun (at, r) -> f at r) saves in
     let dt = Dtype.Uint64 in
     let leave =
@@ -2350,7 +2352,7 @@ module Make () : S = struct
     if ctx.stack_size = 0 && not (List.exists calls lines) then lines @ leave
     else
       let entered = Isa.reg rax in
-      let at = assign_spill_slot ctx entered in
+      let at = reserve ctx (unit_bytes entered) in
       let down row n =
         ins ~regs:[ stack_pointer ] dt (of_width 64 row)
           [ stack_pointer; imm n ]
@@ -2408,7 +2410,7 @@ module Make () : S = struct
       ~files:
         (Fun.const
            [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
-      ~assign_spill_slot ~spill ~fill ~framed
+      ~spill ~fill ~framed
       ~asm:(Host.asm ~machine:em_x86_64 (fun lines -> assemble (listing lines)))
       set
 

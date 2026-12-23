@@ -22,8 +22,9 @@ type ('operand, 'code) row = {
       *)
   mnemonic : string;
   operands : 'operand list;  (** In the order of the text. *)
-  tied : bool;
-      (** Whether the instruction reads its first operand, which it writes. *)
+  writes : Isa.writes;
+      (** Where it writes its first operand, which it reads too if that is
+          {{!Isa.is_over_first}over} the first. *)
   results : int;
       (** How many of its first operands are registers it writes, if it writes
           any. *)
@@ -32,7 +33,7 @@ type ('operand, 'code) row = {
 (** The type for rows. *)
 
 val row :
-  ?tied:bool ->
+  ?writes:Isa.writes ->
   ?results:int ->
   kind:('operand -> string) ->
   string ->
@@ -40,8 +41,8 @@ val row :
   'code ->
   ('operand, 'code) row
 (** [row ~kind mnemonic operands code] is the row of these fields, with [kind o]
-    the name of the operand [o]'s kind. [tied] defaults to [false], and
-    [results] to [1]. *)
+    the name of the operand [o]'s kind. [writes] defaults to {!Isa.Over_any},
+    and [results] to [1]. *)
 
 val family : 'key list -> ('key -> 'row) -> ('key * 'row) list
 (** [family keys row] is the rows of one instruction, [row k] under each [k] of

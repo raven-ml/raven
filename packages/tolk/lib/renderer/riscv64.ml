@@ -22,7 +22,6 @@ type operand =
   | X of int
   | F of int
   | V of int
-  | Apart of int
   | V0
   | M of access
   | Imm of immediate
@@ -33,7 +32,7 @@ type row = (operand, int) Listing.row
 let kind_name = function
   | X _ -> "x"
   | F _ -> "f"
-  | V _ | Apart _ -> "v"
+  | V _ -> "v"
   | V0 -> "v0"
   | M _ -> "m"
   | Imm Rounding -> "rm"
@@ -64,8 +63,8 @@ end
    program starts, they would stay in the heap that every major collection
    walks, in programs that write no kernel with them. *)
 module Make () : S = struct
-  let row ?tied mnemonic word operands =
-    Listing.row ?tied ~kind:kind_name mnemonic operands word
+  let row ?writes mnemonic word operands =
+    Listing.row ?writes ~kind:kind_name mnemonic operands word
 
   (* Where registers stand in a word, from the bit named: the one written, and
      those read. *)
@@ -190,7 +189,7 @@ module Make () : S = struct
 
   (* Calls the function at the address the register holds, with [ra] the one to
      return to. *)
-  let jalr = row ~tied:true "jalr" 0x000000e7 [ X rs1 ]
+  let jalr = row ~writes:Over_first "jalr" 0x000000e7 [ X rs1 ]
 
   (* The address of a label, in two instructions: [auipc], then [addi]. *)
   let lla = row "lla" 0x00000017 [ X rd; Target Pcrel ]
@@ -455,7 +454,7 @@ module Make () : S = struct
      that of floats is rounded once. *)
   let multiply_add kinds mnemonic number =
     of_kinds kinds (fun s kind ->
-        row ~tied:true
+        row ~writes:Over_first
           (mnemonic ^ suffix s)
           (op number kind)
           [ V rd; source s; V rs2 ])
@@ -529,13 +528,13 @@ module Make () : S = struct
 
   let conversion ?(changes = [ Same; Wider; Narrower ]) name number =
     family changes (fun change ->
-        let mnemonic, number, d =
+        let mnemonic, number, writes =
           match change with
-          | Same -> (strf "vfcvt.%s.v" name, number, V rd)
-          | Wider -> (strf "vfwcvt.%s.v" name, number lor 8, Apart rd)
-          | Narrower -> (strf "vfncvt.%s.w" name, number lor 16, V rd)
+          | Same -> (strf "vfcvt.%s.v" name, number, Isa.Over_any)
+          | Wider -> (strf "vfwcvt.%s.v" name, number lor 8, Apart)
+          | Narrower -> (strf "vfncvt.%s.w" name, number lor 16, Over_any)
         in
-        row mnemonic (op 0x12 fvv lor (number lsl rs1)) [ d; V rs2 ])
+        row ~writes mnemonic (op 0x12 fvv lor (number lsl rs1)) [ V rd; V rs2 ])
 
   let vfcvt = conversion "f.f" 4 ~changes:[ Wider; Narrower ]
   let vof_uint = conversion "f.xu" 2
@@ -548,10 +547,10 @@ module Make () : S = struct
     family [ 2; 4; 8 ] (fun part ->
         let number = 8 - (2 * log2_bytes (8 * part)) in
         let mnemonic = if signed then "vsext" else "vzext" in
-        row
+        row ~writes:Apart
           (strf "%s.vf%d" mnemonic part)
           (op 0x12 mvv lor ((number lor Bool.to_int signed) lsl rs1))
-          [ Apart rd; V rs2 ])
+          [ V rd; V rs2 ])
 
   let vsext = vext ~signed:true
   let vzext = vext ~signed:false
@@ -589,10 +588,10 @@ module Make () : S = struct
 
   let vslideup =
     of_kinds [ ivx; ivi ] (fun s kind ->
-        row ~tied:true
+        row ~writes:Over_first_alone
           ("vslideup" ^ suffix s)
           (op 0x0e kind)
-          [ Apart rd; V rs2; source ~constant:numbered s ])
+          [ V rd; V rs2; source ~constant:numbered s ])
 
   (* Every lane moves one down, and what is taken becomes the last. *)
   let slide1down =
@@ -604,10 +603,10 @@ module Make () : S = struct
      them in every lane. One past those named is as [vslidedown]'s. *)
   let vrgather =
     of_kinds [ ivv; ivx; ivi ] (fun s kind ->
-        row
+        row ~writes:Apart
           ("vrgather" ^ suffix s)
           (op 0x0c kind)
-          [ Apart rd; V rs2; source ~constant:numbered s ])
+          [ V rd; V rs2; source ~constant:numbered s ])
 
   let rows =
     let all families = List.concat_map (List.map snd) families in
@@ -755,7 +754,7 @@ module Make () : S = struct
     match (operand, arg) with
     | X at, Register n -> general_register row n lsl at
     | F at, Register n -> float_register row n lsl at
-    | (V at | Apart at), Register n -> vector_register row n lsl at
+    | V at, Register n -> vector_register row n lsl at
     | V0, Register n when n = mask -> 0
     | M access, Memory a -> address_field row access a
     | Imm kind, Immediate v -> (
@@ -763,17 +762,16 @@ module Make () : S = struct
         | Some field -> field
         | None -> refuse row (strf "%Ld has no encoding" v))
     | Target kind, Label l -> distance_field row kind l (distance l)
-    | (X _ | F _ | V _ | Apart _ | V0 | M _ | Imm _ | Target _), _ ->
-        refuse_kind row
+    | (X _ | F _ | V _ | V0 | M _ | Imm _ | Target _), _ -> refuse_kind row
 
   (* A processor may refuse a vector written over one that is read at another
      width or in another order, and a merge whose mask is another of its vectors
      too: it has one width for a mask and one for lanes. *)
   let check_overlap (row : row) args =
-    match (row.operands, args) with
-    | Apart _ :: _, d :: read when List.mem d read ->
+    match (row.writes, args) with
+    | (Apart | Over_first_alone), d :: read when List.mem d read ->
         refuse row "it writes over a register it reads"
-    | operands, args when List.mem V0 operands ->
+    | _, args when List.mem V0 row.operands ->
         let masks = List.filter (( = ) (Register mask)) args in
         if List.length masks > 1 then
           refuse row "its mask is another of its vectors"
@@ -873,8 +871,7 @@ module Make () : S = struct
     match (operand, arg) with
     | X _, Register n -> add general_names.(general_register row n)
     | F _, Register n -> add float_names.(float_register row n)
-    | (V _ | Apart _), Register n ->
-        add ("v" ^ string_of_int (vector_register row n))
+    | V _, Register n -> add ("v" ^ string_of_int (vector_register row n))
     | V0, Register n when n = mask -> add "v0"
     | M _, Memory { base; disp } ->
         add (strf "%d(%s)" disp general_names.(general_register row base))
@@ -887,8 +884,7 @@ module Make () : S = struct
         | None -> refuse row (strf "%Ld is no vtype" v))
     | Imm _, Immediate v -> add (Int64.to_string v)
     | Target _, Label l -> add (label_name l)
-    | (X _ | F _ | V _ | Apart _ | V0 | M _ | Imm _ | Target _), _ ->
-        refuse_kind row
+    | (X _ | F _ | V _ | V0 | M _ | Imm _ | Target _), _ -> refuse_kind row
 
   let print lines = Listing.print add_arg (reach_labels lines)
 
@@ -1920,7 +1916,7 @@ module Make () : S = struct
   (* Lists *)
 
   let file_of_operand : operand -> Ops.t list = function
-    | V _ | Apart _ | V0 -> vector_file
+    | V _ | V0 -> vector_file
     | F _ -> float_file
     | _ -> general_file
 
@@ -1938,12 +1934,12 @@ module Make () : S = struct
   (* How many lanes the instruction [u] is on, and their type or 0, if it is on
      lanes: the source after those that its row's operands are. *)
   let lanes_read u =
-    let is_lanes = function V _ | Apart _ | V0 -> true | _ -> false in
+    let is_lanes = function V _ | V0 -> true | _ -> false in
     match row_of u with
     | Some row when row != vmv_whole && List.exists is_lanes row.operands -> (
         let add n = function M _ -> n + 2 | _ -> n + 1 in
         let read = List.fold_left add 0 row.operands in
-        let read = if row.tied then read else read - Lines.results row u in
+        let read = read - Lines.unread row u in
         match
           Option.bind (List.nth_opt (Ops.src_without_body u) read) literal
         with
@@ -2092,6 +2088,8 @@ module Make () : S = struct
     || dtype u = Dtype.Void
        && List.memq (List.hd (Ops.src_without_body u)) [ condition; gate ]
 
+  let unit_bytes cpu r = if is_vector r then cpu.vector_bits / 8 else 8
+
   let set cpu : _ Lines.set =
     {
       row_of;
@@ -2103,9 +2101,9 @@ module Make () : S = struct
           else if is_vector u then vector_file
           else if is_floating u then float_file
           else general_file);
-      is_apart = (function Apart _ -> true | _ -> false);
       is_read_in_place;
       reserve = Lines.reserve;
+      unit_bytes = unit_bytes cpu;
       frame_address =
         (fun at -> ins Dtype.Uint64 (of_width 64 add_imm) (in_frame at));
       move;
@@ -2113,9 +2111,6 @@ module Make () : S = struct
 
   (* A vector is stored as lanes of 64 bits. *)
   let stored_lanes cpu = shape (cpu.vector_bits / 64) 64
-
-  let assign_spill_slot cpu ctx r =
-    Lines.reserve ctx (if is_vector r then cpu.vector_bits / 8 else 8)
 
   let spill cpu at r =
     let row, lanes =
@@ -2138,7 +2133,9 @@ module Make () : S = struct
       List.filter is_saved written
       @ if List.exists calls lines then [ link ] else []
     in
-    let saves = List.map (fun r -> (assign_spill_slot cpu ctx r, r)) saved in
+    let saves =
+      List.map (fun r -> (Lines.reserve ctx (unit_bytes cpu r), r)) saved
+    in
     let each f = List.map (fun (at, r) -> f cpu at r) saves in
     let size = Lines.frame_size ctx in
     let move_stack n = if n = 0 then [] else frame_address n stack_pointer in
@@ -2166,7 +2163,7 @@ module Make () : S = struct
       | Target _, _ :: code :: srcs when is Op.Binary code ->
           Some (Label (label code), srcs)
       | Target _, u :: srcs -> Some (Label (label u), srcs)
-      | (X _ | F _ | V _ | Apart _ | V0), u :: srcs ->
+      | (X _ | F _ | V _ | V0), u :: srcs ->
           Some (Register (number (Isa.rdef u)), srcs)
       | _ -> None
     in
@@ -2225,8 +2222,7 @@ module Make () : S = struct
                overflow = Frame;
              };
            ])
-      ~assign_spill_slot:(assign_spill_slot cpu) ~spill:(spill cpu)
-      ~fill:(fill cpu) ~framed:(framed cpu)
+      ~spill:(spill cpu) ~fill:(fill cpu) ~framed:(framed cpu)
       ~asm:(Host.asm ~machine:em_riscv (fun lines -> assemble (listing lines)))
       (set cpu)
 

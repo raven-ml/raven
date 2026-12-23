@@ -49,9 +49,10 @@ val row_tests :
   ('operand, 'code, 'arg) Listing.line list ->
   Windtrap.test list
 (** [row_tests t ~reads_destination lines] tests that names tell the rows apart,
-    that those tied are those [reads_destination] says the manual has read their
-    destination, and that [encodings.txt] has the text of [lines]. Run with
-    [-u], the last writes the texts, a new one without bytes. *)
+    that those that write over an operand are those [reads_destination] says the
+    manual has read their destination, and that [encodings.txt] has the text of
+    [lines]. Run with [-u], the last writes the texts, a new one without bytes.
+*)
 
 val bytes_test :
   ('operand, 'code, 'arg) t ->

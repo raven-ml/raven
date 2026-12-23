@@ -12,18 +12,18 @@ type ('operand, 'code) row = {
   name : string;
   mnemonic : string;
   operands : 'operand list;
-  tied : bool;
+  writes : Isa.writes;
   results : int;
   code : 'code;
 }
 
-let row ?(tied = false) ?(results = 1) ~kind mnemonic operands code =
+let row ?(writes = Isa.Over_any) ?(results = 1) ~kind mnemonic operands code =
   let name =
     match operands with
     | [] -> mnemonic
     | _ -> mnemonic ^ " " ^ String.concat ", " (List.map kind operands)
   in
-  { name; mnemonic; operands; tied; results; code }
+  { name; mnemonic; operands; writes; results; code }
 
 let family keys row = List.map (fun k -> (k, row k)) keys
 let pairs xs ys = List.concat_map (fun x -> List.map (fun y -> (x, y)) ys) xs
