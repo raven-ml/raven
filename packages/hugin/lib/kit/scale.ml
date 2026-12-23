@@ -366,7 +366,7 @@ let length : type d. d t -> float =
       else
         let t = forward tf a b in
         Float.abs (t b -. t a)
-  | Instants (a, b) -> Float.abs (Steps.ns_diff b a) /. 1e9
+  | Instants (a, b) -> Steps.ns_diff b a /. 1e9
   | Categories _ ->
       let n = band_count s in
       if n = 0 then 0. else Float.of_int n +. padding s
@@ -384,32 +384,22 @@ let tz_offset_s s = Option.value ~default:0 s.tz_offset_s
 
 (* Instants as floats *)
 
-(* [add_sec s d] is [s + d], or [None] if it overflows. *)
-let add_sec s d =
-  let r = Int64.add s d in
-  (* The sum overflowed iff [s] and [d] have one sign and [r] the other. *)
-  if Int64.compare (Int64.logand (Int64.logxor s r) (Int64.logxor d r)) 0L < 0
-  then None
-  else Some r
-
 (* [ns_add a d] is [a] moved by the integer [d] nanoseconds, if representable.
-   [d] is [s] seconds and the exact remainder [r], within a few seconds of [0],
-   and the seconds are added in two halves of one sign, each in int64 range. *)
-let ns_add (a : Time.t) d =
-  let s = Float.floor (d /. 1e9) in
+   An [int] holds a quarter of the seconds between any two instants, and the
+   remainder in nanoseconds is exact. *)
+let ns_add a d =
+  let s = Float.trunc (d /. 1e9) in
   if not (Float.abs s < 0x1p64) then None
   else
-    let r = Float.to_int (Float.fma (-.s) 1e9 d) + a.nsec in
-    let s1 = Float.trunc (s /. 2.) in
-    match add_sec a.sec (Int64.of_float s1) with
-    | None -> None
-    | Some sec -> (
-        match add_sec sec (Int64.of_float (s -. s1)) with
-        | None -> None
-        | Some sec -> (
-            match Time.add (Time.nanoseconds 1) r (Time.v S sec) with
-            | t -> Some t
-            | exception Invalid_argument _ -> None))
+    let quarter = Float.trunc (s /. 4.) in
+    let move i n t = Time.add i (Float.to_int n) t in
+    match
+      move (Time.seconds 4) quarter a
+      |> move (Time.seconds 1) (s -. (4. *. quarter))
+      |> move (Time.nanoseconds 1) (Float.fma (-.s) 1e9 d)
+    with
+    | t -> Some t
+    | exception Invalid_argument _ -> None
 
 (* Normalising and inverting *)
 
@@ -557,19 +547,24 @@ let above base x =
   done;
   Steps.power base !i
 
+(* [settle round ends] is [round] applied to [ends] until they stop changing, at
+   most ten times. *)
+let settle round ends =
+  let rec loop n ends =
+    let ends' = round ends in
+    if n = 1 || ends' = ends then ends' else loop (n - 1) ends'
+  in
+  loop 10 ends
+
 let nice_floats tf a b =
   let keep x x' = if missing tf x' then x else x' in
   match tf with
   | Linear | Pow _ | Custom _ ->
-      let rec loop rounds prev a b =
+      let round (a, b) =
         let st = Steps.step a b 10 in
-        if rounds = 10 || prev = Some st then (a, b)
-        else
-          loop (rounds + 1) (Some st)
-            (keep a (Steps.floor_multiple st a))
-            (keep b (Steps.ceil_multiple st b))
+        (keep a (Steps.floor_multiple st a), keep b (Steps.ceil_multiple st b))
       in
-      loop 0 None a b
+      settle round (a, b)
   | Log base -> (keep a (below base a), keep b (above base b))
   | Symlog c ->
       let lower x =
@@ -586,19 +581,12 @@ let nice_instants tz a b =
   let keep x f =
     match f x with x' -> x' | exception Invalid_argument _ -> x
   in
-  let rec loop rounds prev a b =
+  let round (a, b) =
     let tenth = Steps.ns_diff b a /. 10. in
     let i = Steps.time_steps.(Steps.nearest_time_step tenth).interval in
-    let same =
-      match prev with Some p -> Time.equal_interval p i | None -> false
-    in
-    if rounds = 10 || same then (a, b)
-    else
-      loop (rounds + 1) (Some i)
-        (keep a (Time.floor ~tz_offset_s:tz i))
-        (keep b (Time.ceil ~tz_offset_s:tz i))
+    (keep a (Time.floor ~tz_offset_s:tz i), keep b (Time.ceil ~tz_offset_s:tz i))
   in
-  loop 0 None a b
+  settle round (a, b)
 
 (* Wilkinson's coverage floor: "We prefer to set a floor on coverage, say, .75,
    so that we will never automatically select a data range that fills less than
@@ -693,16 +681,7 @@ let fit observed s =
 let with_domain d s =
   { s with domain = Some (check_domain "with_domain" s.transform d) }
 
-(* Merging *)
-
-let equal_opt eq x y =
-  match (x, y) with
-  | None, None -> true
-  | Some x, Some y -> eq x y
-  | None, Some _ | Some _, None -> false
-
-let compatible eq x y =
-  match (x, y) with Some x, Some y -> eq x y | None, _ | _, None -> true
+(* Properties *)
 
 let equal_pair (a, b) (a', b') = Float.equal a a' && Float.equal b b'
 
@@ -736,142 +715,11 @@ let equal_domain : type d. d domain -> d domain -> bool =
 let equal_array eq a a' =
   Array.length a = Array.length a' && Array.for_all2 eq a a'
 
-let equal_symbols = equal_array Symbol.equal
-
-let equal_value : type d. d kind -> d -> d -> bool = function
-  | Quantitative -> Float.equal
-  | Temporal -> Time.equal
-  | Categorical -> String.equal
-
 let equal_steps s s' =
   match (s, s') with
   | `Ticks, `Ticks -> true
   | `At vs, `At vs' -> equal_array Float.equal vs vs'
   | (`Ticks | `At _), _ -> false
-
-let equal_notation (n : Number.notation) n' = n = n'
-
-(* A relation between the values of a property set or unset in two scales. *)
-type relation = {
-  holds : 'a. ('a -> 'a -> bool) -> 'a option -> 'a option -> bool;
-}
-
-(* [agreements r s s'] is, in the order of [property], whether [r] holds on each
-   property of [s] and [s'], values compared as {!equal} compares them. *)
-let agreements r s s' =
-  [
-    (Name, r.holds String.equal s.name s'.name);
-    (Transform, equal_transform s.transform s'.transform);
-    (Domain, r.holds equal_domain s.domain s'.domain);
-    (Nice, r.holds Bool.equal s.nice s'.nice);
-    (Zero, r.holds Bool.equal s.zero s'.zero);
-    (Clamp, r.holds Bool.equal s.clamp s'.clamp);
-    (Reverse, r.holds Bool.equal s.reverse s'.reverse);
-    (Steps, r.holds equal_steps s.steps s'.steps);
-    (Ticks, r.holds (equal_array (equal_value s.kind)) s.ticks s'.ticks);
-    (Notation, r.holds equal_notation s.notation s'.notation);
-    (Padding, r.holds Float.equal s.padding s'.padding);
-    (Wrap, r.holds Int.equal s.wrap s'.wrap);
-    (Tz_offset_s, r.holds Int.equal s.tz_offset_s s'.tz_offset_s);
-    (Scheme, r.holds Scheme.equal s.scheme s'.scheme);
-    (Areas, r.holds equal_pair s.areas s'.areas);
-    (Symbols, r.holds equal_symbols s.symbols s'.symbols);
-    (Dashes, r.holds (equal_array Dash.equal) s.dashes s'.dashes);
-    (Unknown, r.holds Color.equal s.unknown s'.unknown);
-  ]
-
-let first o o' = match o with Some _ -> o | None -> o'
-
-let union s s' =
-  {
-    s with
-    name = first s.name s'.name;
-    domain = first s.domain s'.domain;
-    nice = first s.nice s'.nice;
-    zero = first s.zero s'.zero;
-    clamp = first s.clamp s'.clamp;
-    reverse = first s.reverse s'.reverse;
-    steps = first s.steps s'.steps;
-    ticks = first s.ticks s'.ticks;
-    notation = first s.notation s'.notation;
-    padding = first s.padding s'.padding;
-    wrap = first s.wrap s'.wrap;
-    tz_offset_s = first s.tz_offset_s s'.tz_offset_s;
-    scheme = first s.scheme s'.scheme;
-    areas = first s.areas s'.areas;
-    symbols = first s.symbols s'.symbols;
-    dashes = first s.dashes s'.dashes;
-    unknown = first s.unknown s'.unknown;
-  }
-
-let merge s s' =
-  match
-    List.find_opt
-      (fun (_, agree) -> not agree)
-      (agreements { holds = compatible } s s')
-  with
-  | Some (p, _) -> Error p
-  | None -> Ok (union s s')
-
-(* A domain [i] sets was checked against the transform of [i]; of the
-   constraints on domains, only missing ends depend on the transform. *)
-let imply : type d. d t -> d t -> d t =
- fun i s ->
-  let domain =
-    match i.domain with
-    | Some (Floats (a, b)) when missing_end s.transform a b -> None
-    | d -> d
-  in
-  union s { i with name = None; domain }
-
-let equal s s' = List.for_all snd (agreements { holds = equal_opt } s s')
-
-(* Missing values *)
-
-let is_real (type a b) (dtype : (a, b) Nx.dtype) =
-  match Nx.Dtype.kind dtype with
-  | Float | Signed | Unsigned -> true
-  | Complex | Boolean -> false
-
-let missing s x =
-  if not (is_real (Nx.dtype x)) then err "missing" "the tensor is not real";
-  match s.transform with
-  | Custom _ ->
-      (* The transform is an OCaml function: [x] is converted on the host. *)
-      let xs = Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)) in
-      let m =
-        Nx.create Nx.bool (Nx.shape x) (Array.map (missing s.transform) xs)
-      in
-      Nx.place (Nx.placement x) m
-  | Log _ ->
-      let xf = Nx.cast Nx.float64 x in
-      Nx.logical_not (Nx.logical_and (Nx.isfinite xf) (Nx.greater_s xf 0.))
-  | Linear | Symlog _ | Pow _ ->
-      Nx.logical_not (Nx.isfinite (Nx.cast Nx.float64 x))
-
-(* Formatting *)
-
-let property_name = function
-  | Name -> "name"
-  | Transform -> "transform"
-  | Domain -> "domain"
-  | Nice -> "nice"
-  | Zero -> "zero"
-  | Clamp -> "clamp"
-  | Reverse -> "reverse"
-  | Steps -> "steps"
-  | Ticks -> "ticks"
-  | Notation -> "notation"
-  | Padding -> "padding"
-  | Wrap -> "wrap"
-  | Tz_offset_s -> "tz_offset_s"
-  | Scheme -> "scheme"
-  | Areas -> "areas"
-  | Symbols -> "symbols"
-  | Dashes -> "dashes"
-  | Unknown -> "unknown"
-
-let pp_property ppf p = Format.pp_print_string ppf (property_name p)
 
 (* [pp_float] formats the fewest significant digits that read back. *)
 let pp_float = Float_print.pp_exact
@@ -900,75 +748,177 @@ let pp_domain : type d. Format.formatter -> d domain -> unit =
   | Instants (a, b) -> Format.fprintf ppf "%a %a" Time.pp a Time.pp b
   | Categories c -> pp_categories ppf c
 
+let pp_values pp_value =
+  Format.pp_print_array ~pp_sep:Format.pp_print_space pp_value
+
+let pp_steps ppf = function
+  | `Ticks -> Format.pp_print_string ppf "ticks"
+  | `At vs -> pp_values pp_float ppf vs
+
+let pp_pair ppf (a, b) = Format.fprintf ppf "%a %a" pp_float a pp_float b
+let pp_string ppf = Format.fprintf ppf "%S"
+let pp_dash ppf d = Format.fprintf ppf "@[<1>(%a)@]" Dash.pp d
+
+(* A property: its value in a scale, if set, and how two values compare and one
+   prints. *)
+type 'd field =
+  | Field :
+      property
+      * ('d t -> 'a option)
+      * ('a -> 'a -> bool)
+      * (Format.formatter -> 'a -> unit)
+      -> 'd field
+
+(* [fields kind] is every property of a scale of [kind], in the order of
+   {!type-property}. *)
+let fields : type d. d kind -> d field list =
+ fun kind ->
+  let (equal_value, pp_value) :
+      (d -> d -> bool) * (Format.formatter -> d -> unit) =
+    match kind with
+    | Quantitative -> (Float.equal, pp_float)
+    | Temporal -> (Time.equal, Time.pp)
+    | Categorical -> (String.equal, pp_string)
+  in
+  let pp_bool = Format.pp_print_bool and pp_int = Format.pp_print_int in
+  let notation : Number.notation -> Number.notation -> bool = ( = ) in
+  [
+    Field (Name, (fun s -> s.name), String.equal, pp_string);
+    Field (Transform, (fun s -> Some s.transform), equal_transform, pp_transform);
+    Field (Domain, (fun s -> s.domain), equal_domain, pp_domain);
+    Field (Nice, (fun s -> s.nice), Bool.equal, pp_bool);
+    Field (Zero, (fun s -> s.zero), Bool.equal, pp_bool);
+    Field (Clamp, (fun s -> s.clamp), Bool.equal, pp_bool);
+    Field (Reverse, (fun s -> s.reverse), Bool.equal, pp_bool);
+    Field (Steps, (fun s -> s.steps), equal_steps, pp_steps);
+    Field
+      (Ticks, (fun s -> s.ticks), equal_array equal_value, pp_values pp_value);
+    Field (Notation, (fun s -> s.notation), notation, Number.pp_notation);
+    Field (Padding, (fun s -> s.padding), Float.equal, pp_float);
+    Field (Wrap, (fun s -> s.wrap), Int.equal, pp_int);
+    Field (Tz_offset_s, (fun s -> s.tz_offset_s), Int.equal, pp_int);
+    Field (Scheme, (fun s -> s.scheme), Scheme.equal, Scheme.pp);
+    Field (Areas, (fun s -> s.areas), equal_pair, pp_pair);
+    Field
+      ( Symbols,
+        (fun s -> s.symbols),
+        equal_array Symbol.equal,
+        pp_values Symbol.pp );
+    Field
+      (Dashes, (fun s -> s.dashes), equal_array Dash.equal, pp_values pp_dash);
+    Field (Unknown, (fun s -> s.unknown), Color.equal, Color.pp);
+  ]
+
+let sets p s =
+  List.exists
+    (fun (Field (p', get, _, _)) -> p' = p && Option.is_some (get s))
+    (fields s.kind)
+
+let equal s s' =
+  List.for_all
+    (fun (Field (_, get, equal, _)) -> Option.equal equal (get s) (get s'))
+    (fields s.kind)
+
+(* Merging *)
+
+let first o o' = match o with Some _ -> o | None -> o'
+
+let union s s' =
+  {
+    s with
+    name = first s.name s'.name;
+    domain = first s.domain s'.domain;
+    nice = first s.nice s'.nice;
+    zero = first s.zero s'.zero;
+    clamp = first s.clamp s'.clamp;
+    reverse = first s.reverse s'.reverse;
+    steps = first s.steps s'.steps;
+    ticks = first s.ticks s'.ticks;
+    notation = first s.notation s'.notation;
+    padding = first s.padding s'.padding;
+    wrap = first s.wrap s'.wrap;
+    tz_offset_s = first s.tz_offset_s s'.tz_offset_s;
+    scheme = first s.scheme s'.scheme;
+    areas = first s.areas s'.areas;
+    symbols = first s.symbols s'.symbols;
+    dashes = first s.dashes s'.dashes;
+    unknown = first s.unknown s'.unknown;
+  }
+
+let merge s s' =
+  let differs (Field (_, get, equal, _)) =
+    match (get s, get s') with
+    | Some v, Some v' -> not (equal v v')
+    | None, _ | _, None -> false
+  in
+  match List.find_opt differs (fields s.kind) with
+  | Some (Field (p, _, _, _)) -> Error p
+  | None -> Ok (union s s')
+
+(* A domain [i] sets was checked against the transform of [i]; of the
+   constraints on domains, only missing ends depend on the transform. *)
+let imply : type d. d t -> d t -> d t =
+ fun i s ->
+  let domain =
+    match i.domain with
+    | Some (Floats (a, b)) when missing_end s.transform a b -> None
+    | d -> d
+  in
+  union s { i with name = None; domain }
+
+(* Missing values *)
+
+let missing s x =
+  match s.transform with
+  | Custom _ ->
+      (* The transform is an OCaml function: [x] is read to the host. *)
+      let xs = Nx.to_array (Nx.place Nx.Host.on x) in
+      let m =
+        Nx.create Nx.bool (Nx.shape x) (Array.map (missing s.transform) xs)
+      in
+      Nx.place (Nx.placement x) m
+  | Log _ -> Nx.logical_not (Nx.logical_and (Nx.isfinite x) (Nx.greater_s x 0.))
+  | Linear | Symlog _ | Pow _ -> Nx.logical_not (Nx.isfinite x)
+
+(* Formatting *)
+
+let property_name = function
+  | Name -> "name"
+  | Transform -> "transform"
+  | Domain -> "domain"
+  | Nice -> "nice"
+  | Zero -> "zero"
+  | Clamp -> "clamp"
+  | Reverse -> "reverse"
+  | Steps -> "steps"
+  | Ticks -> "ticks"
+  | Notation -> "notation"
+  | Padding -> "padding"
+  | Wrap -> "wrap"
+  | Tz_offset_s -> "tz_offset_s"
+  | Scheme -> "scheme"
+  | Areas -> "areas"
+  | Symbols -> "symbols"
+  | Dashes -> "dashes"
+  | Unknown -> "unknown"
+
+let pp_property ppf p = Format.pp_print_string ppf (property_name p)
+
 let pp (type d) ppf (s : d t) =
-  let head ppf (s : d t) =
+  let head =
     match s.kind with
-    | Quantitative -> pp_transform ppf s.transform
-    | Temporal -> Format.pp_print_string ppf "time"
-    | Categorical -> Format.pp_print_string ppf "band"
+    | Quantitative -> fun ppf -> pp_transform ppf s.transform
+    | Temporal -> fun ppf -> Format.pp_print_string ppf "time"
+    | Categorical -> fun ppf -> Format.pp_print_string ppf "band"
   in
-  let field name pp_v ppf = function
-    | None -> ()
-    | Some v -> Format.fprintf ppf "@ @[<1>(%s %a)@]" name pp_v v
+  let field ppf (Field (p, get, _, pp_v) : d field) =
+    match (p, get s) with
+    | Transform, _ | _, None -> ()
+    | _, Some v -> Format.fprintf ppf "@ @[<1>(%a %a)@]" pp_property p pp_v v
   in
-  let bool ppf b = Format.pp_print_bool ppf b in
-  let value : Format.formatter -> d -> unit =
-    match s.kind with
-    | Quantitative -> pp_float
-    | Temporal -> Time.pp
-    | Categorical -> fun ppf -> Format.fprintf ppf "%S"
-  in
-  let values = Format.pp_print_array ~pp_sep:Format.pp_print_space value in
-  let steps ppf = function
-    | `Ticks -> Format.pp_print_string ppf "ticks"
-    | `At vs ->
-        Format.pp_print_array ~pp_sep:Format.pp_print_space pp_float ppf vs
-  in
-  Format.fprintf ppf "@[<1>(%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a)@]" head s
-    (field "name" (fun ppf -> Format.fprintf ppf "%S"))
-    s.name (field "domain" pp_domain) s.domain (field "nice" bool) s.nice
-    (field "zero" bool) s.zero (field "clamp" bool) s.clamp
-    (field "reverse" bool) s.reverse (field "steps" steps) s.steps
-    (field "ticks" values) s.ticks
-    (field "notation" Number.pp_notation)
-    s.notation (field "padding" pp_float) s.padding
-    (field "wrap" Format.pp_print_int)
-    s.wrap
-    (field "tz_offset_s" Format.pp_print_int)
-    s.tz_offset_s (field "scheme" Scheme.pp) s.scheme
-    (field "areas" (fun ppf (a, b) ->
-         Format.fprintf ppf "%a %a" pp_float a pp_float b))
-    s.areas
-    (field "symbols"
-       (Format.pp_print_array ~pp_sep:Format.pp_print_space Symbol.pp))
-    s.symbols
-    (field "dashes"
-       (Format.pp_print_array ~pp_sep:Format.pp_print_space (fun ppf d ->
-            Format.fprintf ppf "@[<1>(%a)@]" Dash.pp d)))
-    s.dashes (field "unknown" Color.pp) s.unknown
-
-(* Observers *)
-
-let sets (type d) p (s : d t) =
-  match p with
-  | Name -> Option.is_some s.name
-  | Transform -> true
-  | Domain -> Option.is_some s.domain
-  | Nice -> Option.is_some s.nice
-  | Zero -> Option.is_some s.zero
-  | Clamp -> Option.is_some s.clamp
-  | Reverse -> Option.is_some s.reverse
-  | Steps -> Option.is_some s.steps
-  | Ticks -> Option.is_some s.ticks
-  | Notation -> Option.is_some s.notation
-  | Padding -> Option.is_some s.padding
-  | Wrap -> Option.is_some s.wrap
-  | Tz_offset_s -> Option.is_some s.tz_offset_s
-  | Scheme -> Option.is_some s.scheme
-  | Areas -> Option.is_some s.areas
-  | Symbols -> Option.is_some s.symbols
-  | Dashes -> Option.is_some s.dashes
-  | Unknown -> Option.is_some s.unknown
+  Format.fprintf ppf "@[<1>(%t%a)@]" head
+    (Format.pp_print_list ~pp_sep:(fun _ () -> ()) field)
+    (fields s.kind)
 
 (* Defined last, so that the constructors above are those of [tf]. *)
 type transform =

@@ -1731,18 +1731,11 @@ let missing =
           let x = Nx.create Nx.float64 [| 2; 3 |] (Array.make 6 1.) in
           equal (array int) [| 2; 3 |]
             (Nx.shape (Scale.missing (Scale.log ()) x)));
-      test "integers are read as floats" (fun () ->
-          let x = Nx.create Nx.int32 [| 4 |] [| 0l; 1l; -3l; 5l |] in
+      test "a float32 mask reads the values float32 holds" (fun () ->
+          let x = Nx.create Nx.float32 [| 4 |] [| 1e-300; 1e-40; 1e300; 2. |] in
           equal (array bool)
             [| true; false; true; false |]
             (Nx.to_array (Scale.missing (Scale.log ()) x)));
-      test "complex and boolean tensors are refused" (fun () ->
-          invalid (fun () ->
-              Scale.missing (Scale.linear ())
-                (Nx.create Nx.complex64 [| 1 |] [| Complex.one |]));
-          invalid (fun () ->
-              Scale.missing (Scale.linear ())
-                (Nx.create Nx.bool [| 1 |] [| true |])));
     ]
 
 (* Fitting *)
