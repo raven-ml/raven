@@ -282,7 +282,11 @@ let content (r : Resolved.t) asks scales pid c =
           guides = [];
         }
 
-let weights n = function None -> Array.make n 1. | Some ws -> Array.of_list ws
+(* [weights n ws] is the weights [ws] of [n] tracks, all [1.] by default. A grid
+   of no cells has one track, whose edges its title stands on. *)
+let weights n = function
+  | None | Some [] -> Array.make (Int.max 1 n) 1.
+  | Some ws -> Array.of_list ws
 
 (* [of_shaped ~whole r asks scales id s] is the node of [s], titled by its figure
    titles, the innermost first. [whole] is whether [s] is the whole figure, or

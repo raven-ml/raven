@@ -1970,6 +1970,18 @@ let grid_group =
       test "an empty grid lays out no panel" (fun () ->
           equal int 0
             (List.length (Layout.panels (lay (Size.panels 50. 50.) (grid [])))));
+      cases "an empty grid is titled" ~id:fst
+        [
+          ("no rows", grid []);
+          ("a row of no cells", grid [ [] ]);
+          ("no rows, given weights", grid ~widths:[] ~heights:[] []);
+        ]
+        (fun (_, f) ->
+          let titled = title "none" f in
+          let size = Size.figure 100. 100. in
+          equal (list string) [ "none" ] (titles (lay size titled));
+          equal (list string) [ "none" ]
+            (titles (lay size (grid [ [ titled; layer [] ] ]))));
     ]
 
 let span_group =

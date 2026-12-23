@@ -205,10 +205,9 @@ let covers c = (c.c0, c.c0 + c.nc - 1, c.r0, c.r0 + c.nr - 1)
 (* [outer e side] is the edge that [side] of the whole node of [e] lies on. *)
 let outer e side =
   let a = of_side e side in
-  match (side, Array.length a) with
-  | _, 0 -> bare
-  | (`Left | `Top), _ -> a.(0)
-  | (`Right | `Bottom), n -> a.(n - 1)
+  match side with
+  | `Left | `Top -> a.(0)
+  | `Right | `Bottom -> a.(Array.length a - 1)
 
 (* [standing node] is the guides of [node], each with the tracks it covers. *)
 let standing node =
@@ -321,7 +320,7 @@ let rec edges node =
   in
   let add at side x =
     let a = of_side e side and k = track at side in
-    if k >= 0 && k < Array.length a then a.(k) <- join a.(k) x
+    a.(k) <- join a.(k) x
   in
   let guides = List.filter (fun (_, l) -> stacked l) (standing node) in
   (match node with
