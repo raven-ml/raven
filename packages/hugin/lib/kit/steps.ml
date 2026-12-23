@@ -11,7 +11,9 @@
 (* [pow10s.(k + 323)] is the float nearest [10^k], for [k] in
    \[[-323];[308]\]. *)
 let pow10s =
-  Array.init 632 (fun i -> float_of_string ("1e" ^ string_of_int (i - 323)))
+  Array.init 632 (fun i ->
+      let k = i - 323 in
+      Decimal.nearest 1 k (Float.pow 10. (Float.of_int k)))
 
 let pow10 k =
   if k > 308 then Float.infinity else if k < -323 then 0. else pow10s.(k + 323)
