@@ -748,23 +748,27 @@ let split_lanes k u threads next =
   | _ -> ());
   if whole then Option.bind next (rest_of k) else rest_of k u
 
-(* The loads that a thread of [k] keeps in flight where it holds one output, as
-   it does of the rows layout without reuse, once the threads are laid out. A
-   memory serves its bandwidth when it holds its bandwidth times its latency in
-   flight (Little's law), which the renderer's [stream_threads] threads keep
-   with [in_flight] loads each. A kernel of [t] fewer threads keeps more a
-   thread toward that sum, [ceil (in_flight * stream_threads / t)], at most
-   Postrange's bound on an unroll ([unroll_max]), which binds below 8192 threads
-   on sm_89: a thread that keeps fewer waits on a load's latency more often. A
-   size not known keeps [in_flight]. On an RTX 5000 Ada, gpt-oss-20b's router at
-   a decode step, 32 rows of 2880 bfloat16 values in 1024 threads, took 4.9 us a
-   layer unrolled by 6 and 3.3 by 30. *)
+(* The loads that a thread of a kernel keeps in flight where it holds one
+   output, as it does of the rows layout without reuse, once the threads are
+   laid out. A memory serves its bandwidth when it holds its bandwidth times its
+   latency in flight (Little's law), which the renderer's [stream_threads]
+   threads keep with [in_flight] loads each. A kernel of [t] fewer threads keeps
+   more a thread toward that sum, [ceil (in_flight * stream_threads / t)], at
+   most Postrange's bound on an unroll ([unroll_max]), which binds below 8192
+   threads on sm_89: a thread that keeps fewer waits on a load's latency more
+   often. A size not known keeps [in_flight]. On an RTX 5000 Ada, gpt-oss-20b's
+   router at a decode step, 32 rows of 2880 bfloat16 values in 1024 threads,
+   took 4.9 us a layer unrolled by 6 and 3.3 by 30. *)
+let loads_in_flight (ren : Renderer.t) = function
+  | Some t ->
+      let all = in_flight * ren.stream_threads in
+      max in_flight (min K.unroll_max ((all + t - 1) / t))
+  | None -> in_flight
+
 let row_in_flight k =
   match prod_at k (K.axes_of k [ Global; Local; Warp ]) with
-  | Int t ->
-      let all = in_flight * (K.ren k).stream_threads in
-      max in_flight (min K.unroll_max ((all + t - 1) / t))
-  | Sym _ -> in_flight
+  | Int t -> loads_in_flight (K.ren k) (Some t)
+  | Sym _ -> loads_in_flight (K.ren k) None
 
 (* The SIMD groups of a workgroup along a row's reduce in the rows layout, its
    rows not held, once its lanes are laid out on [k] and leave [left] of the

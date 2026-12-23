@@ -7838,7 +7838,8 @@ let staged_twice () =
   reduced (Ops.add (third r) (third Ops.O.(r + Ops.int 1)))
 
 (* Left out are the shapes that the lowering does not combine in turn
-   ({!Reductions.in_order}). *)
+   ({!Reductions.in_order}). The Trips suite draws those too, and holds a
+   kernel's trips run as one to the same kernel's one by one. *)
 let reductions_in_turn =
   let target = Kernel_calls.target_of_string "CUDA:CUDA:sm_89" in
   let isa = Toy.isa { general = 24; vector = 32 } in

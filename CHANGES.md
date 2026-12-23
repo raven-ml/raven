@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, a loop that sums, multiplies or finds an extremum
+  loads the values of up to 32 of its trips at once, where it waited for each
+  trip's. On an RTX 5000 Ada, 73 of 200 recorded kernels change and take 0.85
+  times what they did in the geometric mean. No result changes.
 - A kernel written with `Ops` compiles where a reduction holds two others that
   each close one of its ranges and read the other, where two reductions each read
   one over the other's range, and where two stages close one range. All three

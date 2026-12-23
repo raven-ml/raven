@@ -629,6 +629,13 @@ val held_registers : Postrange.Scheduler.t -> Renderer.registers -> int
     exceed what the budget judged before that split. A kernel without a reduce
     holds nothing. *)
 
+val loads_in_flight : Renderer.t -> int option -> int
+(** [loads_in_flight ren threads] is the most loads that a thread of a kernel of
+    [threads] threads, [None] if not known, waits for at once: as many as keep
+    the memory of [ren]'s part busy ({!Renderer.t.stream_threads}) in so few
+    threads, from [8] to {!Postrange.Scheduler.unroll_max}, and [8] for [None].
+*)
+
 val live_registers : Ops.t -> int
 (** [live_registers sink] is the most 32-bit registers that the values of [sink]
     hold at once, in the order {!Linearizer.linearize} lists its nodes. A value

@@ -374,9 +374,6 @@ let within_file ?upcast ?unroll k =
    silu and a sigmoid, count 301 and 274 at 16 lanes where ptxas allocates 104
    and 80. *)
 
-(* The 32-bit registers a value of [dt] takes in a lane: a boolean one, as a
-   comparison's result held for a selection does, and a weak type, whose width
-   is not committed, one. *)
 let words dt =
   if Dtype.mem dt Dtype.weaks then 1 else max 1 ((Dtype.itemsize dt + 3) / 4)
 
@@ -459,20 +456,14 @@ let values sink =
   done;
   { order; last; holds; stored; tail }
 
-(* The most registers [v] holds at once, a value taking [weight] of its node
-   from its node to its last reader, or the position [until] gives it: a sweep
-   of what each position takes less what it frees. *)
-let peak ?(until = fun v i -> v.last.(i)) v weight =
-  let n = Array.length v.order in
+(* A sweep of what each place takes less what it frees. *)
+let peak n ~last weight =
   let change = Array.make (n + 1) 0 in
-  Array.iteri
-    (fun i u ->
-      if v.holds.(i) then begin
-        let w = weight i u and free = until v i + 1 in
-        change.(i) <- change.(i) + w;
-        change.(free) <- change.(free) - w
-      end)
-    v.order;
+  for i = 0 to n - 1 do
+    let w = weight i and free = last i + 1 in
+    change.(i) <- change.(i) + w;
+    change.(free) <- change.(free) - w
+  done;
   let live = ref 0 and most = ref 0 in
   for i = 0 to n do
     live := !live + change.(i);
@@ -480,8 +471,14 @@ let peak ?(until = fun v i -> v.last.(i)) v weight =
   done;
   !most
 
+(* The most registers [v] holds at once, a value taking [weight] of its node
+   from its node to its last reader, or the position [until] gives it. *)
+let held_at_once ?(until = fun v i -> v.last.(i)) v weight =
+  peak (Array.length v.order) ~last:(until v) (fun i ->
+      if v.holds.(i) then weight i v.order.(i) else 0)
+
 let live_registers sink =
-  peak (values sink) (fun _ u -> words (dtype u) * value_lanes u)
+  held_at_once (values sink) (fun _ u -> words (dtype u) * value_lanes u)
 
 type thread = { budget : int; values : values }
 
@@ -522,7 +519,7 @@ let within_thread ?(count = All) t splits k =
             max v.last.(i) v.tail.(i)
         | All | Serial | Stores -> v.last.(i)
       in
-      peak ~until values weight <= budget
+      held_at_once ~until values weight <= budget
 
 let fits t ?count ?upcast ?unroll k =
   within_file ?upcast ?unroll k

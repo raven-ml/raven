@@ -158,10 +158,10 @@ val add_control_flow : Ops.t -> Ops.t
     the range, as where two ends that follow each other close one. *)
 
 val closed_ranges : Ops.t -> Ops.t list
-(** [closed_ranges e] is the ranges that the {!Op.End} [e] closes, innermost
-    first: each once, those among its sources after the first and the ranges its
-    other sources after the first run inside ({!Ops.val-ranges}), the greatest
-    by argument innermost ({!Ops.compare_range_arg}). *)
+(** [closed_ranges e] is the ranges that [e], an {!Op.End} or a reduce, closes,
+    innermost first: each once, those among its sources after the first and the
+    ranges its other sources after the first run inside ({!Ops.val-ranges}), the
+    greatest by argument innermost ({!Ops.compare_range_arg}). *)
 
 val pm_split_ends : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_split_ends] rewrites an {!Op.End} of [u] into nested ends of one range

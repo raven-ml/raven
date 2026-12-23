@@ -427,19 +427,12 @@ let merge_reduce_ends sink =
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
 let lower_reduce (slots, ren) r =
-  let op, _ = reduce_arg r and rngs = srcs r in
-  let input_ranges =
-    List.filter
-      (fun u -> not (List.memq u rngs))
-      (Nodes.to_list (ranges (nth r 0)))
+  let rngs = srcs r in
+  let combined acc init =
+    let acc = after acc (init :: rngs) in
+    end_ (store acc (Unrolled.reduce ~into:acc ren r)) rngs
   in
-  let acc = alloc_like ~slot:(slots ()) ~addrspace:Dtype.Reg r in
-  let acc_init =
-    store (after acc input_ranges) (const (identity_element op (dtype r)))
-  in
-  let acc_initted = after acc (acc_init :: rngs) in
-  let reduced = Unrolled.reduce ~into:acc_initted ren r in
-  Some (load (after acc [ end_ (store acc_initted reduced) rngs ]) [])
+  Some (Unrolled.accumulated ~slot:(slots ()) r combined)
 
 (* What leaves a loop for each reduction that is left. The reductions of lanes
    alone are lowered: only what they become tells which ranges a reader of some
@@ -978,6 +971,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     sink
     |> rewrite ren (lift Shape.mop_cleanup ++ pm_reduce_lanes)
     |> Own_ranges.give
+    |> Trips.run_together slots ren
     |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
     (* a split range leaves a buffer's end an expression of its parts, which
        only ends them once flattened *)

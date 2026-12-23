@@ -302,20 +302,21 @@ type t = private {
           as every such count, never a compiler or a processor. *)
   thread_registers : int option;
       (** The 32-bit registers the heuristic lets a kernel's values hold at
-          once, counted by {!Heuristic.live_registers}: the most a thread has,
-          255 on CUDA and NV, past which ptxas spills, and 256 in the
-          instructions tolk writes for AMD, by the lines it writes and no time:
-          a thread of a workgroup past 320 has fewer. The masked upcasts, the
-          upcast loop, the reduce unroll and the upcast by 4 take no lanes that
-          would pass it ({!Heuristic}). The layouts that fix their own lanes are
-          not bounded: the contraction rule, blocked or short, which the count
-          overcharges (on CUDA its blocked layouts, counted 341 to 343, take 128
-          registers without spilling, and a short product by a polynomial of
-          degree 17 of one operand, counted 313, takes 80); staged products,
-          which hold at most 64 outputs a thread; tensor cores, whose fragments
-          the hardware fixes; and streams, whose layout fixes a thread's rows.
-          [None], which bounds nothing, elsewhere, as for what comgr compiles.
-      *)
+          once, counted by {!Heuristic.live_registers}, and by
+          {!Trips.run_together} those of the trips that run as one: the most a
+          thread has, 255 on CUDA and NV, past which ptxas spills, and 256 in
+          the instructions tolk writes for AMD, by the lines it writes and no
+          time: a thread of a workgroup past 320 has fewer. The masked upcasts,
+          the upcast loop, the reduce unroll and the upcast by 4 take no lanes
+          that would pass it ({!Heuristic}). The layouts that fix their own
+          lanes are not bounded: the contraction rule, blocked or short, which
+          the count overcharges (on CUDA its blocked layouts, counted 341 to
+          343, take 128 registers without spilling, and a short product by a
+          polynomial of degree 17 of one operand, counted 313, takes 80); staged
+          products, which hold at most 64 outputs a thread; tensor cores, whose
+          fragments the hardware fixes; and streams, whose layout fixes a
+          thread's rows. [None], which bounds nothing, elsewhere, as for what
+          comgr compiles. *)
   private_max : int option;
       (** The bytes past which a thread's private memory, its registers and
           its frame, fails with no word from below tolk: on the host three

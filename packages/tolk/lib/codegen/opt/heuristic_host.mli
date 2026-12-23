@@ -82,6 +82,16 @@ val fits :
     [(axis, n)], and [unroll] unrolls an axis by [n] lanes, [0] for whole. The
     host's budget holds off the host. *)
 
+val words : Dtype.t -> int
+(** [words dt] is the 32-bit registers a value of [dt] takes in a lane: a
+    boolean one, as a comparison's result held for a selection does, and a weak
+    type, whose width is not committed, one. *)
+
+val peak : int -> last:(int -> int) -> (int -> int) -> int
+(** [peak n ~last weight] is the most that [n] values listed in an order hold at
+    once, where value [i] holds [weight i] from its place to place [last i], at
+    least [i] and below [n]. *)
+
 val live_registers : Ops.t -> int
 (** [live_registers sink] is {!Heuristic.live_registers}. *)
 

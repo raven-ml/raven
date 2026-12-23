@@ -10,6 +10,10 @@
     reductions and stores may close it, whatever loops they run as. Lowered, a
     range is a loop. *)
 
+val closes : Ops.t -> bool
+(** [closes u] is [true] iff [u] is a reduction, an end, a stage or a back edge
+    that closes a range. *)
+
 val loops : Ops.t -> Ops.t list list
 (** [loops sink] is the nodes of the kernel [sink] that close ranges, those that
     run as one loop together. Reductions and ends do where they close the same

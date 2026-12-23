@@ -29,6 +29,13 @@ val reduce : ?into:Ops.t -> Renderer.t -> Ops.t -> Ops.t
       where tolk fills vector registers, unless its lanes leave out different
       elements, as a running sum's do. *)
 
+val accumulated : slot:int -> Ops.t -> (Ops.t -> Ops.t -> Ops.t) -> Ops.t
+(** [accumulated ~slot r combined] is the value of the reduce [r] read from an
+    accumulator, a register buffer numbered [slot], after the effect
+    [combined acc init]: the loops that combine [r]'s trips into the accumulator
+    [acc] once [init] has set it to the operation's identity, which it does in
+    each trip of the loops around [r]. *)
+
 val widest : Renderer.t -> Ops.t -> Ops.t option
 (** [widest ren r] is [Some r'] where {!reduce} combines [r] in runs and the
     widest axis of its output, the last of them on a tie, is followed by another

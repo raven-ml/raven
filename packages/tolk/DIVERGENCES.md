@@ -12454,3 +12454,39 @@ folded to another value.
   `loop_of_parts`; the shared instruction suite's `a loop repeats at each step`;
   rune's Jit suite, `reductions of one axis give eager's values where a sum's
   last block is short`.
+
+## D739. Where tolk writes a GPU's instructions, trips of a loop run as one
+
+- **tinygrad:** `codegen/__init__.py` (`lower_reduce`, one loop for each range
+  of a reduce).
+- **tolk:** `Trips.run_together`, which `Codegen.full_rewrite_to_sink` applies
+  between the loops told apart (D738) and their lowering;
+  `Unrolled.accumulated`.
+- **Differs:** where the instructions tolk writes state that a thread waits for
+  what it reads (`Isa.Waits`, today NVIDIA's), the innermost loop of a reduce
+  runs `k` of its `n` trips as one: `n / k` trips of `k` copies of its body,
+  then the `n mod k` trips left, written out. No loop is left where `k` is `n`.
+  `k` is the most whose copies load at most the values that the plan has a
+  thread keep in flight (`Heuristic.loads_in_flight`, 8 to 32), and whose values
+  fit a thread's registers with those the loop holds. A loop inside that is
+  written out counts as its copies. These run as tinygrad's do: a loop that
+  loads nothing, one whose trips act beyond the values they reduce, as by a
+  store beside a sum, one whose size is no constant, and one around an
+  accumulator or a group's shared memory. A product always has an accumulator:
+  written out, a sum around it would fuse with its last factor, a rounding
+  fewer. Each copy combines into the running value in its turn, so every bit is
+  that of the loop.
+- **Reason:** (d): a thread that loads one value a trip waits for each load in
+  turn. tinygrad leaves the loop to LLVM or NVRTC, and tolk's own instructions
+  have no compiler after them. Of 200 recorded kernels on an RTX 5000 Ada 73
+  change, and take 0.85 times what they did in the geometric mean, none more by
+  a step of the card's timer, 1 us. All 200 go from 1.08 times NVRTC's time to
+  1.03, and those over 1.25 times it from 45 to 22. The slowest of the 73 goes
+  from 817 us to 611, where NVRTC's code takes 690. Of 25,038 recorded kernels
+  2,618 change and take 1.47 times their lines; 7 use more of a thread's memory
+  than they did, and none of those is slower. The plan's own unroll (D735)
+  stays: it unrolls axes that hold loops, whose lanes then run together, and
+  NVRTC's text has the same lanes. AMD's instructions state no pace, and take
+  the rule once they do.
+- **Pinned by:** the Trips suite; tolk's bench row
+  `gated-nv/sums-of-columns-u32-384x32768` (baseline to record).
