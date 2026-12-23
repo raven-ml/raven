@@ -271,6 +271,26 @@ let time_steps =
            0 11;
        ])
 
+let every st j =
+  let rec is_round n =
+    if n mod 10 = 0 then is_round (n / 10) else List.mem n [ 1; 2; 5; 25 ]
+  in
+  let minute = 60 * ns_per_s in
+  let hour = 60 * minute in
+  let divides p (unit, above) = p mod unit = 0 && above mod p = 0 in
+  let multiples ok make k = if ok then `Multiples (make k) else `Uneven in
+  let any_start ok = if ok then `Any_start else `Uneven in
+  match st.calendar with
+  | Fixed p when j * p < ns_per_s ->
+      multiples (is_round (j * p)) Time.nanoseconds (j * p)
+  | Fixed p when p >= ns_per_day -> any_start (j * p < 7 * ns_per_day)
+  | Fixed p ->
+      let units = [ (ns_per_s, minute); (minute, hour); (hour, ns_per_day) ] in
+      multiples (List.exists (divides (j * p)) units) Time.nanoseconds (j * p)
+  | Weeks k -> any_start (List.mem (j * k) [ 1; 2; 4 ])
+  | Months k -> multiples (12 mod (j * k) = 0) Time.months (j * k)
+  | Years k -> multiples (is_round (j * k)) Time.years (j * k)
+
 (* [round_ns h l] is [h × 2^32 + l], [l] in \[[0];[2^32 - 1]\], rounded once to
    a float. *)
 let round_ns h l =

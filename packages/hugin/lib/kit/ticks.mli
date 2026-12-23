@@ -128,7 +128,15 @@ val of_values :
       it are a decade apart.
     - {b Calendar intervals}, on temporal scales: the boundaries inside the
       domain, at the scale's offset, of one of the
-      {{!Scale.section-time_intervals}time intervals}.
+      {{!Scale.section-time_intervals}time intervals}, with the skips [j] that
+      give a round step again: a whole number of seconds, minutes, hours or
+      months that divides the minute, the hour, the day or the year, or, below a
+      second and from a year, [1], [2], [2.5] or [5] times a power of ten. Ticks
+      are at the {{!Time.type-interval}multiples} of the step, so that those
+      [20] minutes apart are at [:00], [:20] and [:40]; only if every candidate
+      would then have one tick do they start from any offset [r]. Days and weeks
+      divide no month: ticks are one to six days, or one, two or four weeks
+      apart, from any offset.
     - {b Strides}, on band scales: every [k]th category from the first, for [k]
       in [1], [2], [5], [10], [20], [50], ….
 

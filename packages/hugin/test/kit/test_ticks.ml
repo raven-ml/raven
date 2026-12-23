@@ -933,6 +933,52 @@ let candidates =
           equal (list string) [ "0"; "5"; "10" ]
             (labels
                (Ticks.choose ~spacing:50. ~length:120. ~measure (linear 0. 10.))));
+      prop "ticks of time are at multiples of a round step"
+        ~examples:[ (0, 6_900_000, 116.); (0, 141_125_738, 60.) ]
+        (Gen.triple
+           (Gen.int_range 0 2_000_000_000)
+           (Gen.frequency
+              [
+                (2, Gen.int_range 10_000 86_400_000);
+                (1, Gen.int_range 86_400_000 2_332_800_000);
+              ])
+           (Gen.float_range 60. 600.))
+        (fun (start, ms, length) ->
+          (* Labels of one extent, so that what overlaps depends on the step
+             alone. *)
+          let measure _ = 30. in
+          let a = Time.v S (Int64.of_int start) in
+          let s =
+            Scale.time ~domain:(a, Time.add (Time.milliseconds 1) ms a) ()
+          in
+          let ps = positions (Ticks.choose ~spacing:50. ~length ~measure s) in
+          cover "two ticks or more" (List.compare_length_with ps 1 > 0);
+          match ps with
+          | p :: p' :: _ ->
+              let ms_at p = Float.to_int (Float.round (p *. Float.of_int ms)) in
+              let gap = ms_at p' - ms_at p in
+              let sixtieths = [ 1; 2; 3; 4; 5; 6; 10; 12; 15; 20; 30 ] in
+              let times unit = List.map (fun k -> k * unit) in
+              let day = 86_400_000 in
+              (* At most a hundred ticks over ten seconds or more, and less than
+                 a month. *)
+              mem int gap
+                ([ 100; 200; 250; 500 ] @ times 1_000 sixtieths
+               @ times 60_000 sixtieths
+                @ times 3_600_000 [ 1; 2; 3; 4; 6; 8; 12 ]
+                @ times day [ 1; 2; 3; 4; 5; 6; 7; 14 ]);
+              let start = 1_000 * start in
+              let multiples =
+                ((start + ms) / gap) - ((start + gap - 1) / gap) + 1
+              in
+              cover "the domain holds two multiples" (multiples > 1);
+              (* Days are counted from any of them, and hours from midnight. *)
+              let apart = Float.of_int gap /. Float.of_int ms *. length in
+              (* Where labels just touch, rounding decides at each place whether
+                 they overlap. *)
+              if multiples > 1 && apart > 30.001 then
+                equal int 0 ((start + ms_at p) mod Int.min gap day)
+          | _ -> ());
       test "of candidates that score the same, the coarsest step is chosen"
         (fun () ->
           (* Only one label fits, and 0 alone is the multiple of every step from

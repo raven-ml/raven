@@ -117,6 +117,19 @@ val time_steps : time_step array
     decades of nanoseconds up to 500 ms, then seconds, minutes, hours, days,
     weeks, months and decades of years. *)
 
+val every :
+  time_step -> int -> [ `Uneven | `Multiples of Time.interval | `Any_start ]
+(** [every st j] is how ticks [j] times [st] apart stand, [st] being one of
+    {!time_steps} and [j > 0]:
+    - [`Multiples i], at the boundaries of [i], for a whole number of seconds,
+      minutes, hours or months that divides the minute, the hour, the day or the
+      year, and, below a second and from a year, for [1], [2], [2.5] or [5]
+      times a power of ten;
+    - [`Any_start], at every [j]th boundary of [st] from any, for a step of days
+      that makes one to six days and one of weeks that makes one, two or four:
+      they divide no month, so a reader counts them from no origin;
+    - [`Uneven] for any other step, which no axis shows. *)
+
 val ns_diff : Time.t -> Time.t -> float
 (** [ns_diff t a] is [t - a] in nanoseconds, rounded once to a float. *)
 

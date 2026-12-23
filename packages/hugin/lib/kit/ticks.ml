@@ -702,75 +702,69 @@ let signed_family st c (a, b) =
     (* [c] ends the linear part around zero, too near zero for a label. *)
     (fun k -> powers (fun i -> i mod k = 0 && Steps.pow10 i > c))
 
+(* [calendar_family st tz (a, b)] considers ticks [j] times an interval of the
+   table apart, where {!Steps.every} puts them. *)
 let calendar_family st tz ((a : Time.t), (b : Time.t)) =
   let steps = Steps.time_steps in
   let count = Array.length steps in
   let length = Steps.ns_diff b a in
-  let first (e : Steps.time_step) =
-    match Time.ceil ~tz_offset_s:tz e.interval a with
-    | f when Time.compare f b <= 0 -> Some f
-    | _ | (exception Invalid_argument _) -> None
+  let within interval = Time.range ~tz_offset_s:tz interval a b in
+  let simplicity (e : Steps.time_step) j =
+    1. -. (Float.of_int (e.i - 1) /. Float.of_int (e.n - 1)) -. Float.of_int j
   in
-  (* [pick e f j r] is every [j]th boundary of [e] from the [(r + 1)]th, [f]
-     being the first in the domain. *)
-  let pick (e : Steps.time_step) f j r =
-    let rec loop acc k =
-      match Time.add ~tz_offset_s:tz e.interval k f with
-      | x when Time.compare x b <= 0 -> loop (x :: acc) (k + j)
-      | _ | (exception Invalid_argument _) -> Array.of_list (List.rev acc)
-    in
-    loop [] r
-  in
-  let candidate j idx f r =
+  let candidate j idx r vs =
     let e = steps.(idx) in
-    let vs = pick e f j r in
     let minor () =
-      if j > 1 then pick e f 1 0
+      if j > 1 then within e.interval
       else
         match Steps.minor_step e with
-        | Some m -> Time.range ~tz_offset_s:tz m.interval a b
+        | Some m -> within m.interval
         | None -> [||]
     in
-    let s_term =
-      1. -. (Float.of_int (e.i - 1) /. Float.of_int (e.n - 1)) -. Float.of_int j
-    in
-    consider st ~s_term ~key:(Calendar (j, e.i, -idx, r)) ~minor vs;
-    Array.length vs > 0
+    consider st ~s_term:(simplicity e j)
+      ~key:(Calendar (j, e.i, -idx, r))
+      ~minor vs
   in
   (* A lone tick: the first boundary of the coarsest interval that has one,
      skipping as many as it has. *)
   let rec seed idx =
-    match first steps.(idx) with
-    | None -> seed (idx - 1)
-    | Some f ->
-        ignore (candidate (Array.length (pick steps.(idx) f 1 0)) idx f 0)
+    match within steps.(idx).interval with
+    | [||] -> seed (idx - 1)
+    | vs -> candidate (Array.length vs) idx 0 [| vs.(0) |]
   in
-  let intervals j =
-    for rank = 1 to 4 do
-      for idx = count - 1 downto 0 do
-        let e = steps.(idx) in
-        let s_max =
-          1.
-          -. (Float.of_int (e.i - 1) /. Float.of_int (e.n - 1))
-          -. Float.of_int j
-        in
-        let span = Float.of_int j *. e.longest in
-        let n_lb = ((length -. (2. *. span)) /. span) +. 1. in
-        if e.i = rank && worth st s_max n_lb then
-          match first e with
-          | None -> ()
-          | Some f ->
-              let rec offsets r =
-                if r < j && candidate j idx f r then offsets (r + 1)
-              in
-              offsets 0
+  (* The candidates [j] times the interval [idx] apart, from each of its first
+     [j] boundaries if any starts them or if [free]. *)
+  let step ~free j idx =
+    let e = steps.(idx) in
+    let span = Float.of_int j *. e.longest in
+    let n_lb = ((length -. (2. *. span)) /. span) +. 1. in
+    if worth st (simplicity e j) n_lb then
+      match Steps.every e j with
+      | `Uneven -> ()
+      | `Multiples interval when not free -> candidate j idx 0 (within interval)
+      | `Multiples _ | `Any_start ->
+          let vs = within e.interval in
+          let n = Array.length vs in
+          for r = 0 to Int.min j n - 1 do
+            let from_r = Array.init ((n - r + j - 1) / j) in
+            candidate j idx r (from_r (fun k -> vs.(r + (k * j))))
+          done
+  in
+  let search ~free =
+    for j = 1 to most_skip do
+      for rank = 1 to 4 do
+        for idx = count - 1 downto 0 do
+          if steps.(idx).i = rank then step ~free j idx
+        done
       done
     done
   in
   seed (count - 1);
-  for j = 1 to most_skip do
-    intervals j
-  done
+  search ~free:false;
+  (* A lone tick shows no scale: two do, even off the multiples. *)
+  match st.best with
+  | Some { rank = One; _ } -> search ~free:true
+  | Some _ | None -> ()
 
 (* Density references *)
 
