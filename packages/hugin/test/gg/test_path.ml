@@ -842,6 +842,33 @@ let flattening_within =
           equal int 1
             (List.length
                (chords_of ~within:(Affine.id, Box2.v 0. 0. 40. 10.) p)));
+      cases "flatten within a box takes a map that leaves the floats" ~id:fst
+        [
+          (* Both rows take the difference of two infinities at the points of
+             the curve. *)
+          ( "to infinities that cancel",
+            {
+              Affine.xx = 40.;
+              yx = 80.;
+              xy = -40.;
+              yy = -40.;
+              x0 = 50.;
+              y0 = 50.;
+            } );
+          ("with nan in both rows", Affine.translate Float.nan Float.nan);
+        ]
+        (fun (_, v) ->
+          let p =
+            Path.empty
+            |> Path.move_to (P2.v 0. 0.)
+            |> Path.cubic_to (P2.v 1e307 0.) (P2.v 1e307 1e307)
+                 (P2.v 3e306 9e306)
+          in
+          (* At most two parts a halving, of which a float's exponent allows
+             some thousand, and 65536 chords for the last part, which rounding
+             may keep from turning flat. *)
+          less int ~than:(2 * 65536)
+            (List.length (chords_of ~within:(v, Box2.v 0. 0. 100. 100.) p)));
       test "flatten within a box cuts a vast circle into few chords" (fun () ->
           (* Radius 1e100 about the box: every part of it lies far off. *)
           let c =

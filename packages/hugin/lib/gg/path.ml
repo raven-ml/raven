@@ -275,6 +275,58 @@ let split t a b c d =
   let m = lerp abc bcd in
   ((a, ab, abc, m), (m, bcd, cd, d))
 
+(* Half-planes *)
+
+(* The half-plane of the points whose value [a x + b y] is at least [c] if
+   [lower], and at most [c] otherwise. [a] and [b] are a row of a map scaled by
+   a power of two so that the larger is at least 1/8 and below 1/4: the value of
+   a point is a float, and so is the difference of two. A row along an axis has
+   its edge at [edge] on that axis, where a cut puts its points exactly. *)
+type half = {
+  a : float;
+  b : float;
+  c : float;
+  lower : bool;
+  edge : [ `X of float | `Y of float | `None ];
+}
+
+(* [half (ra, rb, rc) bound ~lower] is the half-plane of the points that the row
+   [ra x + rb y + rc] takes to at least [bound] if [lower], at most
+   otherwise. *)
+let half (ra, rb, rc) bound ~lower =
+  let gap = bound -. rc in
+  let e =
+    let top = Float.max (Float.abs ra) (Float.abs rb) in
+    if top = 0. then 0 else -snd (Float.frexp top) - 2
+  in
+  let c =
+    if Float.is_finite gap then Float.ldexp gap e
+    else Float.ldexp ((0.5 *. bound) -. (0.5 *. rc)) (e + 1)
+  in
+  let edge =
+    if rb = 0. && ra <> 0. then `X (gap /. ra)
+    else if ra = 0. && rb <> 0. then `Y (gap /. rb)
+    else `None
+  in
+  { a = Float.ldexp ra e; b = Float.ldexp rb e; c; lower; edge }
+
+let value h x y = (h.a *. x) +. (h.b *. y)
+let holds h v = if h.lower then v >= h.c else v <= h.c
+let within h x y = holds h (value h x y)
+
+(* [halves m b] is the half-planes of the points that [m] takes to the inner
+   side of each edge of [b]. *)
+let halves (m : Affine.t) b =
+  let row_x = (m.xx, m.xy, m.x0) and row_y = (m.yx, m.yy, m.y0) in
+  [
+    half row_x (Box2.minx b) ~lower:true;
+    half row_x (Box2.maxx b) ~lower:false;
+    half row_y (Box2.miny b) ~lower:true;
+    half row_y (Box2.maxy b) ~lower:false;
+  ]
+
+(* Flattening *)
+
 let max_chords = 65536.
 
 (* [chords tolerance x0 y0 x1 y1 x2 y2 x3 y3] is the number of chords at uniform
@@ -315,28 +367,22 @@ let flat tolerance x0 y0 x1 y1 x2 y2 x3 y3 =
   in
   off x1 y1 <= tolerance && off x2 y2 <= tolerance
 
-(* [culled tolerance (v, b) levels line acc ...] gives [line] the chords of the
-   cubic: a part whose control points [v] maps off [b] on one side, so that [v]
-   maps the part there too, is one chord, which [v] maps there as well; so is a
+(* [culled tolerance hs levels line acc ...] gives [line] the chords of the
+   cubic within the half-planes [hs]: a part whose control points are all out of
+   one of them, so that the part and its chord are too, is one chord; so is a
    part that is [flat]; a part that [levels] halvings have reached is cut into
    the chords Wang's bound asks, at most [max_chords]; any other is halved by de
    Casteljau. Parts are flattened as their own curvature asks, and only where
-   they meet [b]. Halving quarters the second differences and halves Wang's
+   they meet [hs]. Halving quarters the second differences and halves Wang's
    count, so [levels], set from the whole cubic's count, takes a part to a count
    of one or two in exact arithmetic, and bounds the halving where rounding
    keeps a part from turning flat. *)
-let rec culled tolerance ((v : Affine.t), b) levels line acc x0 y0 x1 y1 x2 y2
-    x3 y3 =
-  let vx x y = (v.xx *. x) +. (v.xy *. y) +. v.x0 in
-  let vy x y = (v.yx *. x) +. (v.yy *. y) +. v.y0 in
-  let all f p = p (f x0 y0) && p (f x1 y1) && p (f x2 y2) && p (f x3 y3) in
-  if
-    all vx (fun c -> c < Box2.minx b)
-    || all vx (fun c -> c > Box2.maxx b)
-    || all vy (fun c -> c < Box2.miny b)
-    || all vy (fun c -> c > Box2.maxy b)
-    || flat tolerance x0 y0 x1 y1 x2 y2 x3 y3
-  then line acc x3 y3
+let rec culled tolerance hs levels line acc x0 y0 x1 y1 x2 y2 x3 y3 =
+  let out h =
+    not (within h x0 y0 || within h x1 y1 || within h x2 y2 || within h x3 y3)
+  in
+  if List.exists out hs || flat tolerance x0 y0 x1 y1 x2 y2 x3 y3 then
+    line acc x3 y3
   else if levels <= 0 then
     let n = chords tolerance x0 y0 x1 y1 x2 y2 x3 y3 in
     let n = if Float.is_nan n then 1. else Float.min max_chords n in
@@ -345,11 +391,9 @@ let rec culled tolerance ((v : Affine.t), b) levels line acc x0 y0 x1 y1 x2 y2
     let (ax0, ax1, ax2, ax3), (bx0, bx1, bx2, bx3) = split 0.5 x0 x1 x2 x3 in
     let (ay0, ay1, ay2, ay3), (by0, by1, by2, by3) = split 0.5 y0 y1 y2 y3 in
     let acc =
-      culled tolerance (v, b) (levels - 1) line acc ax0 ay0 ax1 ay1 ax2 ay2 ax3
-        ay3
+      culled tolerance hs (levels - 1) line acc ax0 ay0 ax1 ay1 ax2 ay2 ax3 ay3
     in
-    culled tolerance (v, b) (levels - 1) line acc bx0 by0 bx1 by1 bx2 by2 bx3
-      by3
+    culled tolerance hs (levels - 1) line acc bx0 by0 bx1 by1 bx2 by2 bx3 by3
 
 (* [levels n] is how many halvings take a cubic cut into [n] chords to one each,
    and for a count beyond the floats the most a float's exponent allows. *)
@@ -376,8 +420,9 @@ let flatten ?(tolerance = 0.1) ?within m ~move ~line ~close acc p =
       let x0 = Array.unsafe_get cur 0 and y0 = Array.unsafe_get cur 1 in
       let n = chords tolerance x0 y0 x1 y1 x2 y2 x3 y3 in
       match within with
-      | Some b when n > max_chords ->
-          culled tolerance b (levels n) line' acc x0 y0 x1 y1 x2 y2 x3 y3
+      | Some (v, b) when n > max_chords ->
+          culled tolerance (halves v b) (levels n) line' acc x0 y0 x1 y1 x2 y2
+            x3 y3
       | _ ->
           let n = if Float.is_nan n then 1. else Float.min max_chords n in
           uniform line' acc (int_of_float n) x0 y0 x1 y1 x2 y2 x3 y3)
@@ -503,43 +548,6 @@ let subpaths p =
   push false;
   List.rev !subs
 
-(* The half-plane of the points whose value [a x + b y] is at least [c] if
-   [lower], and at most [c] otherwise. [a] and [b] are a row of a map scaled by
-   a power of two so that the larger is at least 1/8 and below 1/4: the value of
-   a point is a float, and so is the difference of two. A row along an axis has
-   its edge at [edge] on that axis, where a cut puts its points exactly. *)
-type half = {
-  a : float;
-  b : float;
-  c : float;
-  lower : bool;
-  edge : [ `X of float | `Y of float | `None ];
-}
-
-(* [half (ra, rb, rc) bound ~lower] is the half-plane of the points that the row
-   [ra x + rb y + rc] takes to at least [bound] if [lower], at most
-   otherwise. *)
-let half (ra, rb, rc) bound ~lower =
-  let gap = bound -. rc in
-  let e =
-    let top = Float.max (Float.abs ra) (Float.abs rb) in
-    if top = 0. then 0 else -snd (Float.frexp top) - 2
-  in
-  let c =
-    if Float.is_finite gap then Float.ldexp gap e
-    else Float.ldexp ((0.5 *. bound) -. (0.5 *. rc)) (e + 1)
-  in
-  let edge =
-    if rb = 0. && ra <> 0. then `X (gap /. ra)
-    else if ra = 0. && rb <> 0. then `Y (gap /. rb)
-    else `None
-  in
-  { a = Float.ldexp ra e; b = Float.ldexp rb e; c; lower; edge }
-
-let value h x y = (h.a *. x) +. (h.b *. y)
-let holds h v = if h.lower then v >= h.c else v <= h.c
-let within h x y = holds h (value h x y)
-
 let on_edge h x y =
   match h.edge with `X e -> (e, y) | `Y e -> (x, e) | `None -> (x, y)
 
@@ -555,17 +563,6 @@ let crossing h x0 y0 x1 y1 =
   else
     let t = (v1 -. h.c) /. d in
     on_edge h (lerp x1 x0 t) (lerp y1 y0 t)
-
-(* [halves m b] is the half-planes of the points that [m] takes to the inner
-   side of each edge of [b]. *)
-let halves (m : Affine.t) b =
-  let row_x = (m.xx, m.xy, m.x0) and row_y = (m.yx, m.yy, m.y0) in
-  [
-    half row_x (Box2.minx b) ~lower:true;
-    half row_x (Box2.maxx b) ~lower:false;
-    half row_y (Box2.miny b) ~lower:true;
-    half row_y (Box2.maxy b) ~lower:false;
-  ]
 
 (* [reaches hs x0 y0 x1 y1] is a point of the segment from [(x0, y0)] to [(x1,
    y1)] within every half-plane of [hs], if it has one. *)
