@@ -2951,15 +2951,17 @@ let is_loop_range u =
   | Op.Range, Range { axis_type; _ } -> Axis_type.equal axis_type Axis_type.Loop
   | _ -> false
 
-let refuse sink fmt =
+let reject sink fmt =
   let name =
     match sink.arg with Kernel k -> "kernel " ^ k.name | _ -> "a called body"
   in
+  Printf.ksprintf (invalid_argf "%s: %s" name) fmt
+
+let refuse sink fmt =
   Printf.ksprintf
-    (invalid_argf
-       "%s: %s. This is raven's fault, not your program's: please report it, \
-        with what DEBUG=5 prints."
-       name)
+    (reject sink
+       "%s. This is raven's fault, not your program's: please report it, with \
+        what DEBUG=5 prints.")
     fmt
 
 let range_str ?(color = false) u =

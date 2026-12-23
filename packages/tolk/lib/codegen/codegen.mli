@@ -8,8 +8,11 @@
 (** Code generation: from a kernel to a program.
 
     A kernel is the sink of a graph of loads, stores and arithmetic over ranges,
-    with its {!Ops.type-kernel_info} as argument. Code generation turns it into
-    a program for a renderer ({!Renderer.t}) in three steps:
+    with its {!Ops.type-kernel_info} as argument. Each of its ranges has an
+    identity ({!Ops.axis_id}) that no other has, whatever their axis types: two
+    ranges of one argument and equal trips are one node when built, which no
+    check can tell from one loop. Code generation turns a kernel into a program
+    for a renderer ({!Renderer.t}) in three steps:
     - {!full_rewrite_to_sink} optimises the kernel's loops, then lowers it to
       the nodes the renderer writes: vector axes are expanded into lanes,
       reductions into accumulators, loops into launch dimensions, vectors into
@@ -139,14 +142,14 @@ val full_rewrite_to_sink :
     matrix multiply-accumulate in a loop whose trips may differ between a
     workgroup's threads is refused. Once lowered, a store waits for each load of
     what it writes that does not depend on it ({!Order.loads_first}), and a
-    kernel two of whose loops have one argument, axis type and identity
-    ({!Ops.axis_id}), is refused.
+    kernel left with two loops of one identity is refused.
 
     Raises [Invalid_argument] if [optimize] holds and [ast]'s argument is not a
-    {!Ops.type-kernel_info}, if its beam search is asked for without [beam] or
-    [samples], if an optimisation its argument lists does not apply, with the
-    reason, if a check fails, or if a pass does, as {!Postrange.apply_opts} does
-    for a store that breaks a weak range's promise. *)
+    {!Ops.type-kernel_info}, if two ranges of [ast] have one identity, if its
+    beam search is asked for without [beam] or [samples], if an optimisation its
+    argument lists does not apply, with the reason, if a check fails, or if a
+    pass does, as {!Postrange.apply_opts} does for a store that breaks a weak
+    range's promise. *)
 
 (** {1:linearizing Linearizing} *)
 

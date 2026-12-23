@@ -1738,6 +1738,11 @@ val memoized_movement : compute:(t -> movement) -> t -> movement
 
 val invalid_argf : ('a, unit, string, 'b) format4 -> 'a
 
+val reject : t -> ('a, unit, string, 'b) format4 -> 'a
+(** [reject sink fmt ...] raises [Invalid_argument] for the kernel [sink], which
+    its builder made wrong. The message names it and gives the reason [fmt ...].
+*)
+
 val refuse : t -> ('a, unit, string, 'b) format4 -> 'a
 (** [refuse sink fmt ...] raises [Invalid_argument] for the kernel [sink], which
     tolk made wrong. The message names it, gives the reason [fmt ...] and asks

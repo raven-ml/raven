@@ -835,7 +835,8 @@ let call_arguments args =
 
 (* The numbers the loops of a kernel of the nodes [nodes] take. Codegen orders a
    kernel's loops by number: those the graph came with first, then those made
-   here in the order they were made. *)
+   here in the order they were made. Loops of one argument take one number, and
+   Codegen refuses the kernel. *)
 let numbers nodes =
   let key r =
     let id = axis_id r in

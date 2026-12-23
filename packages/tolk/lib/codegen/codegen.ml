@@ -449,15 +449,8 @@ let merge_reduce_ends sink =
       (-1) slice
   in
   let next_axis = ref (last_axis + 1) and claimed = Hashtbl.create 16 in
-  let claim rr = Hashtbl.replace claimed (arg rr) () in
-  (* A backedge's loop is not renamed. *)
-  let is_unbounded u = is Op.Range u && dtype u = Dtype.Void in
-  List.iter claim (List.filter is_unbounded slice);
-  let own rr =
-    if not (Hashtbl.mem claimed (arg rr)) then begin
-      claim rr;
-      rr
-    end
+  let clone rr =
+    if not (Hashtbl.mem claimed (arg rr)) then rr
     else
       let axis_id = !next_axis :: List.tl (axis_id rr) in
       incr next_axis;
@@ -465,7 +458,8 @@ let merge_reduce_ends sink =
   in
   (* what replaces each of [merging], ends of the ranges [r] *)
   let merge r merging =
-    let tr = List.map own r in
+    let tr = List.map clone r in
+    List.iter (fun rr -> Hashtbl.replace claimed (arg rr) ()) tr;
     let renamed =
       if List.equal ( == ) r tr then merging
       else
@@ -946,29 +940,35 @@ let check_program sink =
       print_endline (Uir.render sink);
       raise e)
 
-(* A range's argument is what tells a loop from another: a renderer names its
-   index by it, and an instruction set its labels. The ranges of a lowered
-   kernel are its loops. *)
-let check_ranges sink =
+(* Two loops of [sink] that have one identity, if there are. The identity names
+   a loop, whatever its axis type, which optimising changes: a renderer writes
+   the loop's index by it, and an instruction set its labels. *)
+let same_identity sink =
   let taken = Hashtbl.create 16 in
   let bound r =
     if dtype r = Dtype.Void then "unbounded"
     else "below " ^ Render.render ~simplify:false (nth r 0)
   in
-  let check r =
-    match Hashtbl.find_opt taken (arg r) with
-    | None -> Hashtbl.replace taken (arg r) r
+  let clash r =
+    match Hashtbl.find_opt taken (axis_id r) with
+    | None ->
+        Hashtbl.replace taken (axis_id r) r;
+        None
     | Some other ->
-        refuse sink "two loops have the identity %s, one %s and one %s"
-          (range_str r) (bound other) (bound r)
+        Some
+          (Printf.sprintf "two loops have the identity %s, one %s and one %s"
+             (range_str r) (bound other) (bound r))
   in
-  List.iter check (List.filter (is Op.Range) (toposort ~calls:Skip sink))
+  List.find_map clash (List.filter (is Op.Range) (toposort ~calls:Skip sink))
 
 let lowerings_made = Atomic.make 0
 let lowerings () = Atomic.get lowerings_made
 
 let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   Atomic.incr lowerings_made;
+  Option.iter
+    (reject ast "%s: give each loop a number of its own")
+    (same_identity ast);
   let sink = blocked_sums ~optimize ?beam ?samples ast ren in
   let next = ref (free_slot Op.[ Buffer; Alloc ] (toposort ~calls:Skip sink)) in
   let slots () =
@@ -1021,7 +1021,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   let sink =
     rewrite_once (num_params, Hashtbl.create 8) pm_number_params sink
   in
-  check_ranges sink;
+  Option.iter (refuse sink "%s") (same_identity sink);
   check_program sink;
   sink
 

@@ -12038,18 +12038,23 @@ folded to another value.
 ## D725. A kernel's loops have an identity each
 
 - **tinygrad:** `codegen/__init__.py` `full_rewrite_to_sink`, which lowers two
-  ranges of one argument and different bounds as they are.
-- **tolk:** `check_ranges` at the end of `Codegen.full_rewrite_to_sink`.
-- **Differs:** loops of one argument that ends close are given one each
-  (`Codegen.merge_reduce_ends`), and a kernel left with two such loops is refused
-  when lowered, naming the kernel, the identity and the bounds, under `SPEC=0`
-  too.
+  ranges of one argument as they are. It numbers each range of a body that it
+  makes a function (`uop/ops.py` `pm_renumber_slots`). Where their bounds fold
+  to the same trips they are one node, and an assertion refuses the kernel
+  (`codegen/late/linearizer.py` `add_control_flow`).
+- **tolk:** `same_identity`, at the start and the end of
+  `Codegen.full_rewrite_to_sink`.
+- **Differs:** a kernel two of whose ranges have one identity is refused,
+  whatever their axis types, naming the kernel, the identity and the bounds. So
+  is one that lowering leaves with two, under `SPEC=0` as well.
 - **Reason:** (e): a range's index is named by its identity, so where one such
   loop is inside the other, the source reads the inner's index for both, and in
-  instructions the two loops' branches take one label.
-- **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a loop written with
-  the identity of another has its own` and `› a kernel left with two loops of
-  one identity is refused`.
+  instructions the two loops' branches take one label. Where the bounds fold to
+  the same trips, the two are one loop, which stores part of what it should. An
+  axis type doesn't tell two apart, as
+  `Postrange.Scheduler.convert_weak_to_global` changes it.
+- **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a kernel two of
+  whose loops have one identity is refused`.
 
 ## D726. A rewrite is bounded by the graph it is given
 

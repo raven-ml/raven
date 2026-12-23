@@ -4928,12 +4928,15 @@ let prints_at_debug_5 () =
   contains ~sub:printed (output ())
 
 (* Two loops of one identity: over [i < 5] and [j < 7] within it, of [out[8 i +
-   j] = 1]; over [i < 5], around one repeated until [out[i]] is 1, or beside one
-   repeated until [out[0]] is; or two repeated so, one after the other. *)
+   j] = 1]; so over [j < 5], the two of two axis types; over [i < 5], around one
+   repeated until [out[i]] is 1, or beside one repeated until [out[0]] is; or
+   two repeated so, one after the other. *)
 let alike loops =
   let out = Shape.placeholder ~slot:0 [ 64 ] Float32 in
   let set out at = Ops.store (Ops.index out [ at ]) (Ops.float 1.) in
-  let loop trips = Ops.range ~axis_type:Loop (Int trips) [ 3 ] in
+  let loop ?(axis_type = Ops.Axis_type.Loop) trips =
+    Ops.range ~axis_type (Int trips) [ 3 ]
+  in
   let i = loop 5 in
   let repeated ?(until = Ops.O.int 0) loop =
     let step = set (Ops.after out [ loop ]) until in
@@ -4944,6 +4947,9 @@ let alike loops =
     match loops with
     | `Within ->
         let j = loop 7 in
+        [ Ops.end_ (set out Ops.O.((i * int 8) + j)) [ i; j ] ]
+    | `Kinds ->
+        let i = loop ~axis_type:Global 5 and j = loop ~axis_type:Weak 5 in
         [ Ops.end_ (set out Ops.O.((i * int 8) + j)) [ i; j ] ]
     | `Around -> [ Ops.end_ (repeated ~until:i (Ops.loop 3)) [ i ] ]
     | `Beside -> [ Ops.end_ (set out i) [ i ]; repeated (Ops.loop 3) ]
@@ -5070,24 +5076,23 @@ let lowering =
           let ids = List.sort_uniq compare (List.map Ops.axis_id loops) in
           equal ~msg:"loops" int 4 (List.length loops);
           equal ~msg:"identities" int 4 (List.length ids));
-      cases "a loop written with the identity of another has its own" ~id:fst
+      cases "a kernel two of whose loops have one identity is refused" ~id:fst
         [
-          ("inside it", `Within);
-          ("around one repeated", `Around);
-          ("beside one repeated", `Beside);
+          ("inside the other", (`Within, "below 5 and one below 7"));
+          ("of another axis type", (`Kinds, "below 5 and one below 5"));
+          ("around one repeated", (`Around, "unbounded and one below 5"));
+          ("beside one repeated", (`Beside, "below 5 and one unbounded"));
+          ("both repeated", (`Repeated, "unbounded and one unbounded"));
         ]
-        (fun (_, loops) ->
-          let sink = Codegen.full_rewrite_to_sink (alike loops) sm_89 in
-          let loops = List.filter (is Range) (Ops.toposort ~calls:Skip sink) in
-          let ids = List.sort_uniq compare (List.map Ops.axis_id loops) in
-          equal int 2 (List.length ids));
-      test "a kernel left with two loops of one identity is refused" (fun () ->
-          raises_match
-            (Exn.invalid_arg
-               ~sub:
-                 "kernel alike: two loops have the identity 3, one unbounded \
-                  and one unbounded") (fun () ->
-              Codegen.full_rewrite_to_sink (alike `Repeated) sm_89));
+        (fun (_, (loops, bounds)) ->
+          let sub =
+            Printf.sprintf
+              "kernel alike: two loops have the identity 3, one %s: give each \
+               loop a number of its own"
+              bounds
+          in
+          raises_match (Exn.invalid_arg ~sub) (fun () ->
+              Codegen.full_rewrite_to_sink (alike loops) sm_89));
     ]
 
 (* Reduces under a uniform gate

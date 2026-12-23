@@ -245,6 +245,9 @@ covers files.
 - `tolk` compiles a large kernel that stores the results of many divisions under
   a gate in far less time and memory: with `GPU_RENDERERS=AMD`, one of 1,344
   `float32` divisions takes 13 s and 0.8 GB where it took 88 s and 8.5 GB.
+- `Codegen` refuses a kernel two of whose loops have one number, and names them.
+  Such a kernel compiled, at times with wrong values: the two are one loop where
+  they run as many trips.
 - A kernel's store or call runs once per trip of its loop where the value or
   place it takes turns out the same on every trip. It could run once, even in a
   loop of no trip, and leave a wrong value.

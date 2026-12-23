@@ -2726,7 +2726,7 @@ let summed_in_lanes =
     one [ upcast 1 4 ] "count" (inside cell ended)
   in
   let as_condition =
-    let loop = Ops.loop 0 and cell = holding place (i32 0) in
+    let loop = Ops.loop 1 and cell = holding place (i32 0) in
     let before = inside cell loop in
     let next = Ops.add before (i32 1) in
     let cond = Ops.lt next (over Add (read r)) in
