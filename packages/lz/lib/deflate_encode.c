@@ -706,13 +706,14 @@ static void huffman(const uint32_t *freq, unsigned n, unsigned max,
   canonical(len, n, word, count);
 }
 
+/* [fixed_code c] is the fixed code. The counts are those of
+   [fixed_lengths]: counting them takes a tenth of the encode of 256 bytes,
+   as each addition waits for the one before it. */
 static void fixed_code(struct code *c) {
+  static const unsigned count[MAX_CODE + 2] = {[7] = 24, [8] = 152, [9] = 112};
+  static const unsigned dcount[MAX_CODE + 2] = {[5] = NDIST};
   fixed_lengths(c->len);
-  unsigned count[MAX_CODE + 2] = {0};
-  for (unsigned s = 0; s < NLITLEN; s++) count[c->len[s]]++;
   canonical(c->len, NLITLEN, c->word, count);
-  unsigned dcount[MAX_CODE + 2] = {0};
-  dcount[5] = NDIST;
   canonical(c->len + DIST0, NDIST, c->word + DIST0, dcount);
 }
 
