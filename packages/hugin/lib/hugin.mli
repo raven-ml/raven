@@ -1110,11 +1110,10 @@ val isoline :
     lies along the hull of their data areas. An axis shared by the panels of a
     column, for x, or of a row, for y, is labelled on the outer panels. Cells
     that follow one another along an edge and label one scale there are titled
-    once, along them all, the panels of a mark's facets counting as one cell.
-    Where columns titled so cross rows titled so, the title above or below is
-    given once on each side of the crossing, so that no two titles cross. A
-    legend stands beside the smallest panel or grid holding every panel that a
-    channel reading its scale lies in, or where its {!legend} is written.
+    once, along them all, the panels of a mark's facets counting as one cell,
+    but columns only up to where the title of rows passes between them. A legend
+    stands beside the smallest panel or grid holding every panel that a channel
+    reading its scale lies in, or where its {!legend} is written.
 
     From its data areas outward, a side has axes, their titles, headers, the
     titles of headers, legends, then the titles of figures. The titles of axes,

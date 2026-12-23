@@ -796,13 +796,15 @@ let rec labelled = function
    right reads its title itself.
 
    A title keeps within its run, so two can only meet where a run of columns and
-   a run of rows cross. The run of columns is cut there:
+   a run of rows cross. The columns end there if the rows have a written title,
+   and otherwise the rows do. Those show nothing, or a note of ticks yet to be
+   chosen, once on each side:
 
    {v
        ┌───┐   ┌───┐
        │   │   │   │
        └───┘   └───┘
-     y   x   y   x      the second y stands across the first row's edge
+     y   x   y   x      the second y stands between the columns
        ┌───┐   ┌───┐
        │   │   │   │
        └───┘   └───┘
@@ -821,12 +823,11 @@ let edge (side : side) c =
 let reach (side : side) c =
   if horizontal side then (c.c0, c.c0 + c.nc) else (c.r0, c.r0 + c.nr)
 
-(* [runs g] is the runs of the written grid [g]: the scale, side and kind they
-   label, and each axis or header labelling them, with its cell, the cell's
-   index and the panel of a facet it is on. A run of columns ends where one of
-   rows crosses it, titled or not: a note of ticks yet to be chosen may title
-   it. *)
-let runs g =
+(* [runs titled g] is the runs of the written grid [g]: the scale, side and kind
+   they label, and each axis or header labelling them, with its cell, the cell's
+   index and the panel of a facet it is on. [titled k] is [true] iff the runs of
+   rows [k] have a written title. *)
+let runs titled g =
   let labels i c =
     let add k acc (s : Guide.spec) =
       match (s.kind, shows s) with
@@ -846,14 +847,14 @@ let runs g =
     | Grid _ -> []
   in
   let labels = List.rev (List.concat (List.mapi labels g.cells)) in
-  let of_key ~crossed ((_, side, _) as key) =
+  let of_key ends ((_, side, _) as key) =
     let place (_, c, _, _) = (edge side c, reach side c) in
     let follows (i, c, _, _) (j, c', _, _) =
-      let row = edge side c and column = snd (reach side c) in
+      let line = edge side c and stop = snd (reach side c) in
       i = j
-      || row = edge side c'
-         && column = fst (reach side c')
-         && not (horizontal side && crossed row column)
+      || line = edge side c'
+         && stop = fst (reach side c')
+         && not (ends key line stop)
     in
     let add runs x =
       match runs with
@@ -866,22 +867,21 @@ let runs g =
     |> List.rev_map (fun run -> (key, List.rev run))
   in
   let keys = List.sort_uniq compare (List.map fst labels) in
-  let of_rows (_, side, headers) = not (horizontal side || headers) in
-  let rows =
-    List.concat_map
-      (of_key ~crossed:(fun _ _ -> false))
-      (List.filter of_rows keys)
-  in
-  let crossed row column =
-    let passes ((_, side, _), run) =
+  let whole = List.concat_map (of_key (fun _ _ _ -> false)) keys in
+  (* [ends key line stop] is [true] iff a run of [key] on the edge [line] ends at
+     the edge [stop], where one that it gives way to crosses it. *)
+  let ends ((_, side, _) as key) line stop =
+    let crosses (((_, side', _) as key'), run) =
       let some p = List.exists (fun (_, c, _, _) -> p c) run in
-      some (fun c -> edge side c = column)
-      && some (fun c -> fst (reach side c) < row)
-      && some (fun c -> row < snd (reach side c))
+      horizontal side <> horizontal side'
+      && (if horizontal side then titled key' else not (titled key))
+      && some (fun c -> edge side' c = stop)
+      && some (fun c -> fst (reach side' c) < line)
+      && some (fun c -> line < snd (reach side' c))
     in
-    List.exists passes rows
+    List.exists crosses whole
   in
-  List.concat_map (of_key ~crossed) keys
+  List.concat_map (of_key ends) keys
 
 (* [written node scale side] is the titles that the axes of [scale] written on
    [side] of the panels of [node] set, labelled or not. *)
@@ -960,7 +960,11 @@ let rec titled scales node =
         | [ i ] -> on_cell i
         | block -> { g with guides = g.guides @ [ (block, spec g.id guides) ] }
       in
-      Grid (List.fold_left title g (runs g))
+      let titled (scale, side, headers) =
+        (not headers)
+        && Guide.has_title scales.(scale) (written (Grid g) scale side)
+      in
+      Grid (List.fold_left title g (runs titled g))
 
 (* [build r asks scales] is the node of [r] in a grid of one cell, which gives a
    panel at the root the data area of [Size.panels]. A written legend is on the

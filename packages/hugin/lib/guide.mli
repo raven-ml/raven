@@ -176,6 +176,11 @@ val lay :
     an image of the domain [wrap] long, or at what a longer word beside it
     leaves, the others at [wrap]. A hidden guide draws nothing. *)
 
+val has_title : Resolved.fitted -> Text.t list -> bool
+(** [has_title s titles] is [true] iff the axes of [s] have a written title: one
+    of [titles], which explicit axes set, or if it is empty, one of the channels
+    that read [s]. A note of their ticks is none. *)
+
 val clip : t -> t
 (** [clip g] is [g] with {!field-bounds} that end where its side does. *)
 

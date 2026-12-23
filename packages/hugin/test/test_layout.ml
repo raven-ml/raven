@@ -1390,6 +1390,20 @@ let guides_group =
          in
          let share = share [ ("p", `Shared) ] in
          let p = cell "p" and q = cell "q" and e = layer [] in
+         (* The columns of [p] and the rows of [v] cross. [y s] is the title of
+            the y scale [s]. *)
+         let crossed ~y =
+           let on title s =
+             num ~scale:(Scale.linear ~name:s ()) ~title:(title s) ramp
+           in
+           let cell a b = dot ~x:(on Fun.id a) ~y:(on y b) () in
+           Hugin.share
+             (List.map (fun s -> (s, `Shared)) [ "p"; "q"; "u"; "v" ])
+             (grid
+                [
+                  [ cell "p" "u"; cell "p" "v" ]; [ cell "q" "u"; cell "q" "v" ];
+                ])
+         in
          [
            ("a row", share (grid [ [ p; p; p ] ]), [ "p" ]);
            ("an empty cell between", share (grid [ [ p; e; p ] ]), [ "p"; "p" ]);
@@ -1400,20 +1414,12 @@ let guides_group =
            ( "two rows that end in one scale",
              share (grid [ [ e; e; p ]; [ p; q; e ] ]),
              [ "p"; "p"; "q" ] );
-           (* The columns of [p] and the rows of [v] cross. *)
            ( "two columns, once on each side of the title of two rows",
-             (let cell x y =
-                let on s = num ~scale:(Scale.linear ~name:s ()) ~title:s ramp in
-                dot ~x:(on x) ~y:(on y) ()
-              in
-              Hugin.share
-                (List.map (fun s -> (s, `Shared)) [ "p"; "q"; "u"; "v" ])
-                (grid
-                   [
-                     [ cell "p" "u"; cell "p" "v" ];
-                     [ cell "q" "u"; cell "q" "v" ];
-                   ])),
+             crossed ~y:Fun.id,
              [ "p"; "p"; "q"; "u"; "v" ] );
+           ( "two columns, once across two rows without a title",
+             crossed ~y:(fun _ -> ""),
+             [ "p"; "q" ] );
          ])
         (fun (_, f, expected) ->
           equal

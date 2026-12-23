@@ -241,6 +241,8 @@ let guide_title (F f) explicit note =
   in
   match titles @ note with [] -> None | parts -> Some (Text.concat parts)
 
+let has_title s titles = Option.is_some (guide_title s titles None)
+
 (* [category_text s k] is the text that shows the category of index [k] in the
    domain of the band scale [s]. *)
 let category_text (F f) k =
