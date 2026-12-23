@@ -1005,14 +1005,6 @@ let rec guides = function
 
 exception Needs of (float * float) * Guide.t list
 
-let up x =
-  let n = Float.ceil (x *. 100.) in
-  (* At large sizes the products round, and [n] hundredths may fall short of
-     [x]; past [max_float / 100], every float is a whole number of them. *)
-  if not (Float.is_finite n) then x
-  else if n /. 100. >= x then n /. 100.
-  else Float.max x ((n +. 1.) /. 100.)
-
 let solve em unit (size : Size.t) ~final root =
   let b = edges root in
   let nw, nh = natural em unit root b in
@@ -1039,6 +1031,6 @@ let solve em unit (size : Size.t) ~final root =
   if final && (w < ow +. nw || h < oh +. nh) then
     raise
       (Needs
-         ( (Float.max w (up (ow +. nw)), Float.max h (up (oh +. nh))),
+         ( (Float.max w (ow +. nw), Float.max h (oh +. nh)),
            List.map (fun l -> l.guide) (guides root) ));
   (geometry em unit root b (Box2.v (m +. left) (m +. top) cw ch), (w, h))

@@ -3576,6 +3576,13 @@ let layout_group =
         (fun (_, row) ->
           let size, f = row () in
           lays_out_named size f);
+      cases "the size named is the least hundredth of a point, titled by"
+        ~id:(Printf.sprintf "%d letters") [ 1; 4; 9; 25; 40 ] (fun n ->
+          let f = title (String.make n 'm') (plain ramp) in
+          let w, h = Option.get (needs (Size.figure 1. 1.) f) in
+          let short w h = is_some (needs (Size.figure w h) f) in
+          short (w -. 0.01) h;
+          short w (h -. 0.01));
       cases "a long y title lays out or names a size that does at"
         ~id:(Printf.sprintf "%g pt")
         [ 120.; 155.; 160.; 181.; 182.; 182.2; 182.29; 182.3 ] (fun w ->

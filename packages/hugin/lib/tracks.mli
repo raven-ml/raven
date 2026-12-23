@@ -37,10 +37,6 @@ exception Needs of (float * float) * Guide.t list
 (** The size a figure needs, no side of it shorter than the page's, and its
     guides. *)
 
-val up : float -> float
-(** [up x] is [x] rounded up to the hundredth of a point that sizes are named
-    in, as the lengths of {!Needs} that are not the page's are. *)
-
 val solve :
   float ->
   float * float ->

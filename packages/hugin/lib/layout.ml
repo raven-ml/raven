@@ -465,6 +465,18 @@ let pp_claim ppf k =
   | (Ink id | Guides id | Titles id), None ->
       Format.fprintf ppf "the ink of %a" pp_id id
 
+(* [up x] is the least hundredth of a point, as sizes are named in, that is at
+   least [x]. *)
+let up x =
+  (* The nearest, or the one after it: rounding [x *. 100.] up would take some
+     hundredths to the next. At large sizes the products round, and either may
+     fall short of [x]; past [max_float / 100], every float is a whole number of
+     them. *)
+  let n = Float.round (x *. 100.) in
+  if not (Float.is_finite n) then x
+  else if n /. 100. >= x then n /. 100.
+  else Float.max x ((n +. 1.) /. 100.)
+
 (* [fit ?at texts asks size r fig] is [attempt ?at texts asks size r fig], or
    raises naming a size at which [fig] lays out. *)
 let fit ?at texts asks (size : Size.t) r ((id, _) as fig) =
