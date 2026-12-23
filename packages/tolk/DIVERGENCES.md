@@ -12122,7 +12122,8 @@ folded to another value.
 - **Reason:** (e): a loop that sums in lanes to know its trips is refused,
   though it compiles without lanes.
 - **Pinned by:** `lanes sum` of the Codegen suite and of the shared instruction
-  suite; `linearizer_fail_1_metal.tolk`.
+  suite; `linearizer_fail_1_metal.tolk`; `masked_select_lowered.tolk` and
+  `nonzero_lowered.tolk` of the Jit suite.
 
 ## D729. A machine's list keeps its lines alone
 

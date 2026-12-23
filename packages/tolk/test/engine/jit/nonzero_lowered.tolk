@@ -1,4 +1,4 @@
-# tolk D141 D151 golden=cc5b2df0b9875466cac2096aa37a4d92
+# tolk D141 D151 D728 golden=cc5b2df0b9875466cac2096aa37a4d92
 0 Ops.CONST dtypes.weakint [] 5
 1 Ops.CONST dtypes.weakint [] 16
 2 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8, name="args")
@@ -172,69 +172,71 @@
 170 Ops.LOAD dtypes.u64 [169]
 171 Ops.REFPARAM dtypes.i32 [32, 170] ParamArg(slot=0, dtype=dtypes.i32)
 172 Ops.SHRINK dtypes.i32 [171, 5, 27]
-173 Ops.INDEX dtypes.u64 [168, 13]
-174 Ops.LOAD dtypes.u64 [173]
-175 Ops.REFPARAM dtypes.i32 [0, 174] ParamArg(slot=1, dtype=dtypes.i32)
-176 Ops.SHRINK dtypes.i32 [175, 5, 10]
-177 Ops.LOAD dtypes.i32 [176]
-178 Ops.INDEX dtypes.i32 [177, 5]
-179 Ops.INDEX dtypes.i32 [177, 13]
-180 Ops.INDEX dtypes.i32 [177, 27]
-181 Ops.INDEX dtypes.i32 [177, 33]
-182 Ops.INDEX dtypes.i32 [175, 10]
-183 Ops.LOAD dtypes.i32 [182]
-184 Ops.STACK dtypes.i32 [178, 179, 180, 181, 183]
-185 Ops.CMPNE dtypes.bool [184, 5]
-186 Ops.CAST dtypes.i32 [185] dtypes.i32
-187 Ops.INDEX dtypes.i32 [186, 5]
-188 Ops.INDEX dtypes.i32 [186, 13]
-189 Ops.ADD dtypes.i32 [187, 188]
-190 Ops.INDEX dtypes.i32 [186, 27]
-191 Ops.ADD dtypes.i32 [189, 190]
-192 Ops.INDEX dtypes.i32 [186, 33]
-193 Ops.ADD dtypes.i32 [191, 192]
-194 Ops.INDEX dtypes.i32 [186, 10]
-195 Ops.ADD dtypes.i32 [193, 194]
-196 Ops.CMPLT dtypes.bool [5, 195]
-197 Ops.CONST dtypes.weakint [] -1
-198 Ops.CAST dtypes.i32 [197] dtypes.i32
-199 Ops.INDEX dtypes.u64 [168, 27]
-200 Ops.LOAD dtypes.u64 [199]
-201 Ops.REFPARAM dtypes.i32 [32, 200] ParamArg(slot=2, dtype=dtypes.i32)
-202 Ops.SHRINK dtypes.i32 [201, 5, 27]
-203 Ops.LOAD dtypes.i32 [202]
-204 Ops.INDEX dtypes.i32 [203, 5]
-205 Ops.CMPLT dtypes.bool [198, 204]
-206 Ops.CMPLT dtypes.bool [204, 76]
-207 Ops.AND dtypes.bool [205, 206]
-208 Ops.WHERE dtypes.i32 [207, 204, 5]
-209 Ops.WHERE dtypes.i32 [196, 208, 198]
-210 Ops.CMPLT dtypes.bool [13, 195]
-211 Ops.INDEX dtypes.i32 [203, 13]
-212 Ops.CMPLT dtypes.bool [198, 211]
-213 Ops.CMPLT dtypes.bool [211, 76]
-214 Ops.AND dtypes.bool [212, 213]
-215 Ops.WHERE dtypes.i32 [214, 211, 5]
-216 Ops.WHERE dtypes.i32 [210, 215, 198]
-217 Ops.STACK dtypes.i32 [209, 216]
-218 Ops.STORE dtypes.void [172, 217]
-219 Ops.INDEX dtypes.i32 [171, 27]
-220 Ops.CMPLT dtypes.bool [27, 195]
-221 Ops.INDEX dtypes.i32 [201, 27]
-222 Ops.LOAD dtypes.i32 [221]
-223 Ops.CMPLT dtypes.bool [198, 222]
-224 Ops.CMPLT dtypes.bool [222, 76]
-225 Ops.AND dtypes.bool [223, 224]
-226 Ops.WHERE dtypes.i32 [225, 222, 5]
-227 Ops.WHERE dtypes.i32 [220, 226, 198]
-228 Ops.STORE dtypes.void [219, 227]
-229 Ops.SINK dtypes.void [218, 218, 228] KernelInfo(name="r_3_5", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST))), estimates=Estimates(ops=27, lds=44, mem=44), optimized=True)
-230 Ops.LINEAR dtypes.void [166, 167, 168, 4, 5, 169, 170, 12, 13, 173, 174, 0, 175, 9, 10, 176, 177, 182, 183, 26, 27, 199, 200, 32, 201, 202, 203, 221, 222, 171, 172, 178, 179, 180, 33, 181, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 204, 205, 76, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 219, 220, 223, 224, 225, 226, 227, 218, 228, 229]
-231 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\ntypedef int int2 __attribute__((aligned(4),ext_vector_type(2)));\ntypedef int int5 __attribute__((aligned(4),ext_vector_type(5)));\n__attribute__((min_vector_width(512))) void r_3_5(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  int4 val2 = (*((int4*)((((int*)(val1))+0))));\n  int val3 = (*(((int*)(val1))+4));\n  unsigned long val4 = (*(((unsigned long*)(args_24))+2));\n  int2 val5 = (*((int2*)((((int*)(val4))+0))));\n  int val6 = (*(((int*)(val4))+2));\n  int5 cast0 = __builtin_convertvector((((int5){val2[0],val2[1],val2[2],val2[3],val3}!=0)&1), int5);\n  int alu0 = (cast0[0]+cast0[1]+cast0[2]+cast0[3]+cast0[4]);\n  int alu1 = (((-1<val5[0])&(val5[0]<5))?val5[0]:0);\n  int alu2 = ((0<alu0)?alu1:-1);\n  int alu3 = (((-1<val5[1])&(val5[1]<5))?val5[1]:0);\n  int alu4 = ((1<alu0)?alu3:-1);\n  int alu5 = (((-1<val6)&(val6<5))?val6:0);\n  int alu6 = ((2<alu0)?alu5:-1);\n  *((int2*)((((int*)(val0))+0))) = (int2){alu2,alu4};\n  *(((int*)(val0))+2) = alu6;\n}\n"
-232 Ops.BINARY dtypes.u8 [] b"typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\ntypedef int int2 __attribute__((aligned(4),ext_vector_type(2)));\ntypedef int int5 __attribute__((aligned(4),ext_vector_type(5)));\n__attribute__((min_vector_width(512))) void r_3_5(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  int4 val2 = (*((int4*)((((int*)(val1))+0))));\n  int val3 = (*(((int*)(val1))+4));\n  unsigned long val4 = (*(((unsigned long*)(args_24))+2));\n  int2 val5 = (*((int2*)((((int*)(val4))+0))));\n  int val6 = (*(((int*)(val4))+2));\n  int5 cast0 = __builtin_convertvector((((int5){val2[0],val2[1],val2[2],val2[3],val3}!=0)&1), int5);\n  int alu0 = (cast0[0]+cast0[1]+cast0[2]+cast0[3]+cast0[4]);\n  int alu1 = (((-1<val5[0])&(val5[0]<5))?val5[0]:0);\n  int alu2 = ((0<alu0)?alu1:-1);\n  int alu3 = (((-1<val5[1])&(val5[1]<5))?val5[1]:0);\n  int alu4 = ((1<alu0)?alu3:-1);\n  int alu5 = (((-1<val6)&(val6<5))?val6:0);\n  int alu6 = ((2<alu0)?alu5:-1);\n  *((int2*)((((int*)(val0))+0))) = (int2){alu2,alu4};\n  *(((int*)(val0))+2) = alu6;\n}\n"
-233 Ops.PARAM dtypes.i32 [32] ParamArg(slot=2, dtype=dtypes.i32)
-234 Ops.PROGRAM dtypes.void [229, 230, 231, 232] ProgramInfo(params=(%121, %52, %233), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", arch="x86_64,x86-64"))
-235 Ops.EXTERN dtypes.i32 [32] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
-236 Ops.CALL dtypes.void [234, 235, 59, 164] CallInfo()
-237 Ops.LINEAR dtypes.void [60, 126, 165, 236]
+173 Ops.STACK dtypes.i32 [5, 13, 27]
+174 Ops.INDEX dtypes.u64 [168, 13]
+175 Ops.LOAD dtypes.u64 [174]
+176 Ops.REFPARAM dtypes.i32 [0, 175] ParamArg(slot=1, dtype=dtypes.i32)
+177 Ops.SHRINK dtypes.i32 [176, 5, 10]
+178 Ops.LOAD dtypes.i32 [177]
+179 Ops.INDEX dtypes.i32 [178, 5]
+180 Ops.INDEX dtypes.i32 [178, 13]
+181 Ops.INDEX dtypes.i32 [178, 27]
+182 Ops.INDEX dtypes.i32 [178, 33]
+183 Ops.INDEX dtypes.i32 [176, 10]
+184 Ops.LOAD dtypes.i32 [183]
+185 Ops.STACK dtypes.i32 [179, 180, 181, 182, 184]
+186 Ops.CMPNE dtypes.bool [185, 5]
+187 Ops.CAST dtypes.i32 [186] dtypes.i32
+188 Ops.INDEX dtypes.i32 [187, 5]
+189 Ops.INDEX dtypes.i32 [187, 13]
+190 Ops.ADD dtypes.i32 [188, 189]
+191 Ops.INDEX dtypes.i32 [187, 27]
+192 Ops.ADD dtypes.i32 [190, 191]
+193 Ops.INDEX dtypes.i32 [187, 33]
+194 Ops.ADD dtypes.i32 [192, 193]
+195 Ops.INDEX dtypes.i32 [187, 10]
+196 Ops.ADD dtypes.i32 [194, 195]
+197 Ops.CMPLT dtypes.bool [173, 196]
+198 Ops.INDEX dtypes.bool [197, 5]
+199 Ops.CONST dtypes.weakint [] -1
+200 Ops.CAST dtypes.i32 [199] dtypes.i32
+201 Ops.INDEX dtypes.u64 [168, 27]
+202 Ops.LOAD dtypes.u64 [201]
+203 Ops.REFPARAM dtypes.i32 [32, 202] ParamArg(slot=2, dtype=dtypes.i32)
+204 Ops.SHRINK dtypes.i32 [203, 5, 27]
+205 Ops.LOAD dtypes.i32 [204]
+206 Ops.INDEX dtypes.i32 [205, 5]
+207 Ops.CMPLT dtypes.bool [200, 206]
+208 Ops.CMPLT dtypes.bool [206, 76]
+209 Ops.AND dtypes.bool [207, 208]
+210 Ops.WHERE dtypes.i32 [209, 206, 5]
+211 Ops.WHERE dtypes.i32 [198, 210, 200]
+212 Ops.INDEX dtypes.bool [197, 13]
+213 Ops.INDEX dtypes.i32 [205, 13]
+214 Ops.CMPLT dtypes.bool [200, 213]
+215 Ops.CMPLT dtypes.bool [213, 76]
+216 Ops.AND dtypes.bool [214, 215]
+217 Ops.WHERE dtypes.i32 [216, 213, 5]
+218 Ops.WHERE dtypes.i32 [212, 217, 200]
+219 Ops.STACK dtypes.i32 [211, 218]
+220 Ops.STORE dtypes.void [172, 219]
+221 Ops.INDEX dtypes.i32 [171, 27]
+222 Ops.INDEX dtypes.bool [197, 27]
+223 Ops.INDEX dtypes.i32 [203, 27]
+224 Ops.LOAD dtypes.i32 [223]
+225 Ops.CMPLT dtypes.bool [200, 224]
+226 Ops.CMPLT dtypes.bool [224, 76]
+227 Ops.AND dtypes.bool [225, 226]
+228 Ops.WHERE dtypes.i32 [227, 224, 5]
+229 Ops.WHERE dtypes.i32 [222, 228, 200]
+230 Ops.STORE dtypes.void [221, 229]
+231 Ops.SINK dtypes.void [220, 220, 230] KernelInfo(name="r_3_5", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST))), estimates=Estimates(ops=27, lds=44, mem=44), optimized=True)
+232 Ops.LINEAR dtypes.void [166, 167, 168, 4, 5, 169, 170, 12, 13, 174, 175, 0, 176, 9, 10, 177, 178, 183, 184, 26, 27, 201, 202, 32, 203, 204, 205, 223, 224, 171, 172, 173, 179, 180, 181, 33, 182, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 206, 207, 76, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 221, 222, 225, 226, 227, 228, 229, 220, 230, 231]
+233 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\ntypedef int int2 __attribute__((aligned(4),ext_vector_type(2)));\ntypedef int int3 __attribute__((aligned(4),ext_vector_type(3)));\ntypedef int int5 __attribute__((aligned(4),ext_vector_type(5)));\n__attribute__((min_vector_width(512))) void r_3_5(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  int4 val2 = (*((int4*)((((int*)(val1))+0))));\n  int val3 = (*(((int*)(val1))+4));\n  unsigned long val4 = (*(((unsigned long*)(args_24))+2));\n  int2 val5 = (*((int2*)((((int*)(val4))+0))));\n  int val6 = (*(((int*)(val4))+2));\n  int5 cast0 = __builtin_convertvector((((int5){val2[0],val2[1],val2[2],val2[3],val3}!=0)&1), int5);\n  int3 alu0 = ((int3){0,1,2}<(cast0[0]+cast0[1]+cast0[2]+cast0[3]+cast0[4]));\n  int alu1 = (((-1<val5[0])&(val5[0]<5))?val5[0]:0);\n  int alu2 = (((_Bool)(alu0[0]))?alu1:-1);\n  int alu3 = (((-1<val5[1])&(val5[1]<5))?val5[1]:0);\n  int alu4 = (((_Bool)(alu0[1]))?alu3:-1);\n  int alu5 = (((-1<val6)&(val6<5))?val6:0);\n  int alu6 = (((_Bool)(alu0[2]))?alu5:-1);\n  *((int2*)((((int*)(val0))+0))) = (int2){alu2,alu4};\n  *(((int*)(val0))+2) = alu6;\n}\n"
+234 Ops.BINARY dtypes.u8 [] b"typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\ntypedef int int2 __attribute__((aligned(4),ext_vector_type(2)));\ntypedef int int3 __attribute__((aligned(4),ext_vector_type(3)));\ntypedef int int5 __attribute__((aligned(4),ext_vector_type(5)));\n__attribute__((min_vector_width(512))) void r_3_5(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  int4 val2 = (*((int4*)((((int*)(val1))+0))));\n  int val3 = (*(((int*)(val1))+4));\n  unsigned long val4 = (*(((unsigned long*)(args_24))+2));\n  int2 val5 = (*((int2*)((((int*)(val4))+0))));\n  int val6 = (*(((int*)(val4))+2));\n  int5 cast0 = __builtin_convertvector((((int5){val2[0],val2[1],val2[2],val2[3],val3}!=0)&1), int5);\n  int3 alu0 = ((int3){0,1,2}<(cast0[0]+cast0[1]+cast0[2]+cast0[3]+cast0[4]));\n  int alu1 = (((-1<val5[0])&(val5[0]<5))?val5[0]:0);\n  int alu2 = (((_Bool)(alu0[0]))?alu1:-1);\n  int alu3 = (((-1<val5[1])&(val5[1]<5))?val5[1]:0);\n  int alu4 = (((_Bool)(alu0[1]))?alu3:-1);\n  int alu5 = (((-1<val6)&(val6<5))?val6:0);\n  int alu6 = (((_Bool)(alu0[2]))?alu5:-1);\n  *((int2*)((((int*)(val0))+0))) = (int2){alu2,alu4};\n  *(((int*)(val0))+2) = alu6;\n}\n"
+235 Ops.PARAM dtypes.i32 [32] ParamArg(slot=2, dtype=dtypes.i32)
+236 Ops.PROGRAM dtypes.void [231, 232, 233, 234] ProgramInfo(params=(%121, %52, %235), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", arch="x86_64,x86-64"))
+237 Ops.EXTERN dtypes.i32 [32] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
+238 Ops.CALL dtypes.void [236, 237, 59, 164] CallInfo()
+239 Ops.LINEAR dtypes.void [60, 126, 165, 238]
 
