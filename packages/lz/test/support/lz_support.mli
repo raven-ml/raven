@@ -88,6 +88,16 @@ val large : recipe list
     (Zstandard's block), 4 MiB + 1 (LZ4's largest frame block) and 5 MiB,
     of text, with a 1 MiB distance match. *)
 
+(** {1 Sizes} *)
+
+val size_table : levels:int list -> (level:int -> string -> string) -> string
+(** [size_table ~levels encode] is a table of the sizes, in bytes, of [encode]'s
+    output at each of [levels] on three inputs: 16 KiB of text, 100 KiB of
+    columns, and 640 KiB whose statistics change three times. An encoder may
+    write longer output that still decodes: a suite keeps its table as a
+    baseline, so that a change of any size is seen and accepted on purpose. The
+    encoders compute in integers, so the table is the same on every machine. *)
+
 (** {1 Bounds} *)
 
 val largest_bound : (int -> int) -> unit

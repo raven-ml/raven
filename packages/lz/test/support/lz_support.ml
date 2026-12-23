@@ -480,6 +480,34 @@ let lzf s =
   lzf_scan s ~literal:(add_literal b s) ~copy:(add_copy b);
   Buffer.contents b
 
+(* Sizes *)
+
+let size_table ~levels encode =
+  let inputs =
+    [
+      ("text", Corpus (Text, 16 * kib));
+      ("columns", Corpus (Columns, 100 * kib));
+      ( "mixed",
+        Concat
+          [
+            Corpus (Columns, 300 * kib);
+            Corpus (Text, 200 * kib);
+            Noise (3, 40 * kib);
+            Corpus (Columns, 100 * kib);
+          ] );
+    ]
+  in
+  let built = List.map (fun (_, r) -> build r) inputs in
+  let row head cells =
+    head ^ String.concat "" (List.map (Printf.sprintf "%10s") cells) ^ "\n"
+  in
+  let size level s = string_of_int (String.length (encode ~level s)) in
+  row "level   " (List.map fst inputs)
+  ^ String.concat ""
+      (List.map
+         (fun l -> row (Printf.sprintf "%-8d" l) (List.map (size l) built))
+         levels)
+
 (* Bounds *)
 
 let has_bound bound n =

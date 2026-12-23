@@ -559,6 +559,26 @@ let rebased =
                s))
         [ (1, 0); (0xffff_ffff, 0); (default - mib, default) ])
 
+let sizes =
+  test "the bytes each level writes" (fun () ->
+      expect (Lz_support.size_table ~levels encode)
+      @@ __POS_OF__
+           {|
+        level         text   columns     mixed
+        1             5669     50466    323563
+        2             5924     39738    243491
+        3             5957     39826    226876
+        4             5543     40181    226430
+        5             5543     39509    223267
+        6             5566     36742    215313
+        7             5521     36997    213935
+        8             5521     36584    214372
+        9             5532     36488    214361
+        10            5521     36729    213162
+        11            5579     36488    211896
+        12            5566     36729    211896
+        |})
+
 let () =
   exit
     (run "Zstd_enc"
@@ -585,5 +605,6 @@ let () =
          group "encode" [ round_trip; large_round_trip ];
          group "encode_string" [ encode_string ];
          group "encoder" [ stepped_round_trip; after_last; cut_free ];
+         group "sizes" [ sizes ];
          group "the machine" [ cpus; rebased ];
        ])

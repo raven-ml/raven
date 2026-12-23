@@ -413,6 +413,23 @@ let cpus =
       let encode () = encode (module Lz.Deflate) ~level s in
       equal stream (encode ()) (Lz_support.on_lesser Sse2 encode))
 
+let sizes =
+  test "the bytes each level writes" (fun () ->
+      expect (Lz_support.size_table ~levels (encode (module Lz.Deflate)))
+      @@ __POS_OF__
+           {|
+        level         text   columns     mixed
+        1             5797     39571    270561
+        2             5588     38664    261374
+        3             5534     38258    258221
+        4             5528     38132    257263
+        5             5530     38281    258247
+        6             5514     38090    256830
+        7             5516     38095    256064
+        8             5566     38152    256386
+        9             5566     37577    254286
+        |})
+
 let () =
   exit
     (run "Deflate_enc"
@@ -426,4 +443,5 @@ let () =
          group "Zlib" [ zlib_adler ];
          group "Gzip" [ gzip_header; gzip_trailer ];
          group "CPUs" [ cpus ];
+         group "sizes" [ sizes ];
        ])
