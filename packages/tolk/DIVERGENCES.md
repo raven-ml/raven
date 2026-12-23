@@ -10221,12 +10221,16 @@ folded to another value.
   operations counts 258 where ptxas allocates 28), and a transcendental,
   one operation until it is decomposed, counts fewer than it takes.
 - **Reason:** (d): past 255 registers ptxas spills to local memory, and a
-  spilling kernel compiles and runs many times slower. Against the count,
-  255 is a threshold measured on elementwise and reduce kernels: on sm_89
-  every spill-free one counted at most 261 and every spilling one 416 or
-  more. It holds no further. The count overcharges contractions 2.5 to 4
-  times, which is why the contraction rule is exempt, and index
-  arithmetic, which it counts in every lane where the compiler folds it to
+  spilling kernel compiles and runs many times slower. The count parts no
+  spilling kernel from the rest: of 47 recorded ones whose lanes count past
+  255 on sm_89, ptxas spills 4, counted 302 to 1743, and none of the
+  others, counted up to 6402. Of the 44 timed, lanes of outputs, 6 reduces
+  and 4 maps, take 1.9 to 2.0 times as long, and are rightly declined.
+  Lanes of a reduce would take 0.90 times as long by NVRTC and 0.69 in
+  tolk's instructions over 32 kernels, and 1.4 to 4.9 times over the 2
+  largest, by their code's size, which no plan can count: the decline
+  stays. The count overcharges contractions 2.5 to 4 times, which is why
+  the contraction rule is exempt, and index arithmetic, which it counts in every lane where the compiler folds it to
   literals: tinygrad's 49 lanes of `pad_7x7` count 265 and compile to 42
   registers without spilling, and are declined. Counted in every lane, a
   contraction stored through a map is overcharged by the map, which ptxas

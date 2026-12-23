@@ -24,9 +24,10 @@ let sm89_in_flight = 18304
 let sm89_l2 = 64 * 1024 * 1024
 
 (* The registers the heuristic lets a thread's values hold
-   ({!Renderer.t.thread_registers}): the most a thread has, past which ptxas
-   spills. Measured on sm_89, every kernel ptxas compiled without spilling
-   counted at most 261, every spilling one 416 or more. *)
+   ({!Renderer.t.thread_registers}): the most a thread has. The count is no
+   allocation. Of 47 recorded kernels whose lanes count past it on sm_89, ptxas
+   spilled 4, counted 302 to 1743, and none of the others, counted up to
+   6402. *)
 let thread_registers = Rig_nv_abi.Launch.max_registers ~threads:1
 
 let capability (target : Helpers.Target.t) =
