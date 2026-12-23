@@ -2037,17 +2037,16 @@ module Make () : S = struct
 
   let written k buf x =
     let { in_scalar; _ } = k in
-    let slot = (Ops.param_arg_of (Ops.without_after buf)).slot in
-    let units = units_of (dtype buf) (lanes buf) in
-    let reg = Isa.vreg slot (dtype buf) (files_of k buf units) in
+    let choices = files_of k buf (units_of (dtype buf) (lanes buf)) in
     if is_kept_apart k buf then
-      let x = Ops.after (mask x) [ buf ] in
+      let slot = (Ops.param_arg_of (Ops.without_after buf)).slot in
+      let reg = Isa.vreg slot (dtype buf) choices in
       on in_scalar ~regs:[ reg ] Dtype.Bool v_cndmask_b32
-        [ word 0L; word 1L; x ]
+        [ word 0L; word 1L; Ops.after (mask x) [ buf ] ]
     else
       let x = if is_bool x then mask x else x in
       let place = if in_scalar buf then to_scalars else to_vectors in
-      Isa.copy ~reg (Ops.after (place in_scalar x) [ buf ])
+      Lines.store_register buf choices (place in_scalar x)
 
   (* [x], loaded where [gate] holds, and [alt] in the other threads. *)
   let gated in_scalar dt n gate x alt =
@@ -2103,7 +2102,7 @@ module Make () : S = struct
     let { in_scalar; _ } = k in
     let dt = dtype x and n = lanes at in
     match Isa.register_of at with
-    | Some buf -> Ops.group [ written k buf x ]
+    | Some buf -> written k buf x
     | None ->
         let { stores; at; disp; _ } = reached k at in
         let x =

@@ -1769,10 +1769,7 @@ module Make () : S = struct
   let stored_value places at x gates =
     let dt = dtype x and n = lanes at in
     match Isa.register_of at with
-    | Some buf ->
-        let slot = (Ops.param_arg_of (Ops.without_after buf)).slot in
-        let reg = Isa.vreg slot (dtype buf) (registers_of dt n) in
-        Ops.group [ Isa.copy ~reg (Ops.after (general x) [ buf ]) ]
+    | Some buf -> Lines.store_register buf (registers_of dt n) (general x)
     | None ->
         let base, disp = reached places at in
         let { stores; _ } = memory_of places at in

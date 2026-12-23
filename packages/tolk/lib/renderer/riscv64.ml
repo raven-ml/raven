@@ -1856,9 +1856,7 @@ module Make () : S = struct
           else if Dtype.is_bool dt then mask_of n x
           else vector cpu n x
         in
-        let file = file_of cpu (Ops.load at []) in
-        let reg = Isa.vreg (number (Ops.without_after buf)) (dtype buf) file in
-        Ops.group [ Isa.copy ~reg (Ops.after x [ buf ]) ]
+        Lines.store_register buf (file_of cpu (Ops.load at [])) x
     | None when n = 1 ->
         let family = if is_float_alone cpu dt then fstore else store in
         ins Dtype.Void (of_width w family) (alone x :: operands cpu at)

@@ -54,6 +54,11 @@ type ('operand, 'code) selection = {
   own : Ops.t -> Ops.t option;
 }
 
+let store_register buf choices x =
+  let slot = (param_arg_of (without_after buf)).slot in
+  let reg = Isa.vreg slot (dtype buf) choices in
+  Isa.copy ~reg (after x [ buf ])
+
 let refuse s u =
   invalid_argf "%s has no instruction for %s of %s" s.name
     (Op.name (op u))

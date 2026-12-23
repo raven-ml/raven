@@ -1634,13 +1634,10 @@ module Make () : S = struct
     let masks = n > 1 && Dtype.is_bool dt in
     match Isa.register_of at with
     | Some buf ->
-        let x, file =
-          if masks then (mask n (mask_width (Ops.load at [])) x, vector_file)
-          else if n > 1 || Dtype.is_float dt then (vector n x, vector_file)
-          else (general x, general_file)
-        in
-        let reg = Isa.vreg (number (Ops.without_after buf)) (dtype buf) file in
-        Ops.group [ Isa.copy ~reg (Ops.after x [ buf ]) ]
+        let store = Lines.store_register buf in
+        if masks then store vector_file (mask n (mask_width (Ops.load at [])) x)
+        else if n > 1 || Dtype.is_float dt then store vector_file (vector n x)
+        else store general_file (general x)
     | None when n = 1 && not (Dtype.is_float dt) ->
         ins Dtype.Void (of_width w str) (general x :: operands w (address at))
     | None ->

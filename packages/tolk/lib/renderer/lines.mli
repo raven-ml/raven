@@ -53,7 +53,8 @@ type ('operand, 'code) selection = {
   name : string;  (** The set's name, for what it refuses. *)
   rows : ('operand, 'code) table;  (** Every row an instruction may be of. *)
   loaded : Ops.t -> Ops.t;  (** An {!Op.Load}. *)
-  stored : Ops.t -> Ops.t;  (** An {!Op.Store}. *)
+  stored : Ops.t -> Ops.t;
+      (** An {!Op.Store}, to a register buffer by {!store_register}. *)
   indexed : Ops.t -> Ops.t;  (** An {!Op.Index} of a vector. *)
   reinterpreted : Ops.t -> Ops.t;  (** An {!Op.Bitcast} of a value. *)
   computed : Ops.t -> Ops.t option;
@@ -79,6 +80,11 @@ type ('operand, 'code) selection = {
 
     What a set would rather be given in another form is rewritten before, by
     {!Renderer.t.extra_matcher}: for a host, {!Host.extra_matcher} makes it. *)
+
+val store_register : Ops.t -> Ops.t list -> Ops.t -> Ops.t
+(** [store_register buf choices x] stores [x], in registers, to the register
+    buffer [buf], which may take the registers [choices]. The store waits for
+    what [buf] waits for ({!Op.After}). *)
 
 val isel_matcher :
   ('operand, 'code) selection -> (unit, Ops.t) Ops.Pattern_matcher.t
