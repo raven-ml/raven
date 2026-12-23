@@ -4683,9 +4683,23 @@ let upcasts_on t k =
       | _ -> None)
     (K.applied_opts (Heuristic.hand_coded_optimizations k))
 
-(* A sum of 16384 values, which 32 threads share: each has 512 trips. In [wide
-   40] a lane holds 41 registers, so that 32 lanes pass the 253 that a thread
-   has on sm_89, which Metal does not state. *)
+(* [rows] sums of [terms] float32 values, each through [wide n] if [n] is not
+   0. *)
+let long_sums ?(n = 0) rows terms =
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int terms) [ 1 ] in
+  let param slot size =
+    Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
+  in
+  let at = Ops.O.((i * int terms) + j) in
+  let x = Ops.index (param 1 (rows * terms)) [ at ] in
+  let sum = Ops.reduce (if n = 0 then x else wide n x) Op.Add [ j ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index (param 0 rows) [ i ]) sum) [ i ] ]
+
+(* 32 threads share a sum of 16384 values: each has 512 trips. In [wide 40] a
+   lane holds 41 registers, so that 32 lanes pass the 253 that a thread has on
+   sm_89, which Metal does not state. *)
 let shares_unrolled =
   cases
     "a group's thread unrolls a long share by 32, or not at all past its \
@@ -4698,15 +4712,33 @@ let shares_unrolled =
       ("METAL:METAL:Apple9", 40, [ 32 ]);
     ]
     (fun (t, n, lanes) ->
-      let j = Ops.range ~axis_type:Weak (Ops.Int 16384) [ 0 ] in
-      let param slot size =
-        Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
+      equal (list int) lanes
+        (List.map snd (upcasts_on t (long_sums ~n 1 16384))))
+
+(* The terms that each thread reduces, one of the 32 that share a sum or alone
+   on one of 3001, and their lanes: 313 and 251 are primes, 94 is twice one, and
+   39 has a divisor of 13. 47 terms are two trips, of 24 lanes as of 32. *)
+let long_padded =
+  cases
+    "a thread pads a long reduce whose divisors leave under 8 lanes to the \
+     fewest lanes of as few trips as 32"
+    ~id:(fun (grouped, terms, _) ->
+      Printf.sprintf "%d terms %s" terms
+        (if grouped then "in a group" else "alone"))
+    [
+      (true, 313, 32);
+      (true, 94, 32);
+      (true, 39, 13);
+      (true, 47, 24);
+      (true, 37, 19);
+      (false, 251, 32);
+      (false, 47, 24);
+    ]
+    (fun (grouped, terms, lanes) ->
+      let k =
+        if grouped then long_sums 1 (32 * terms) else long_sums 3001 terms
       in
-      let x = Ops.index (param 1 16384) [ j ] in
-      let sum = Ops.reduce (if n = 0 then x else wide n x) Op.Add [ j ] in
-      let store = Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) sum in
-      let k = Ops.sink ~kernel:(Ops.kernel_info ()) [ store ] in
-      equal (list int) lanes (List.map snd (upcasts_on t k)))
+      equal (list int) [ lanes ] (List.map snd (upcasts_on "CUDA:CUDA:sm_89" k)))
 
 (* The greatest of each of 32 rows of 16 values, which 16 threads share: each
    has one value, and the threads' own axis is no loop to unroll. *)
@@ -5924,6 +5956,7 @@ let () =
              lanes_within_registers;
              shares_unrolled;
              whole_groups;
+             long_padded;
              mapped_within_registers;
              mapped_short;
              starved;

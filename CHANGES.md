@@ -276,7 +276,9 @@ covers files.
   it, loads several of its values at once. On a GPU of sm_89 the greatest
   magnitude of 16384 `float64` takes 16 us where it took 78 with
   `GPU_RENDERERS=NVIDIA`, and 16 where it took 17 with NVRTC; of 200 kernels
-  compiled by NVRTC one is slower, by 7%. A sum of floats so computed adds its
+  compiled by NVRTC one is slower, by 7%. The place of the first zero among
+  10,000 `int32`, whose threads have 313 values each, takes 6 us where it took
+  44, and 5 where it took 22 with NVRTC. A sum of floats so computed adds its
   terms in another order, so its last bits can differ from those of earlier
   builds.
 - `Tolk_engine` refuses to launch a kernel with a scalar outside the bounds that

@@ -216,6 +216,17 @@ let pad k axis m =
   || pads_by ~waste:core_waste k axis m
      && Result.is_ok (K.apply_opt k (Opt.Padto { axis; amount = m }))
 
+(* Whether the axis [axis] of [k] split by [m], padded to a multiple of it where
+   [m] does not divide it, by however much that adds. A pad whose split is
+   refused would only lengthen the axis, so both are tried on a copy. *)
+let split_padded k axis m target =
+  let padded k =
+    Result.is_ok (K.apply_opt k (Opt.Padto { axis; amount = m }))
+    && try_split k axis m target
+  in
+  if divisible (shape_at k axis) m then try_split k axis m target
+  else padded (K.copy k) && padded k
+
 (* Whether a core of [dims] [(n, m, k)] takes extents [(a, b, c)] along them:
    padded, within [core_waste] of their volume. *)
 let core_takes (n, m, k) (a, b, c) =
@@ -973,34 +984,21 @@ let group k =
      the longest is the one left to loop otherwise: whisper's timestamp rule, a
      sum of 1501 exponentials beside a maximum of 35 partials, took 79 us with
      the 35 grouped, each thread adding all 1501, and 9.4 us with the 1501
-     grouped. A pad is tried on a copy, since one whose split is refused would
-     leave the axis padded and not grouped. Each class of axes tries [widths] in
-     turn, widest first, so a narrower group of a unit-stride axis is taken
-     before a strided axis. *)
+     grouped. Each class of axes tries [widths] in turn, widest first, so a
+     narrower group of a unit-stride axis is taken before a strided axis. *)
   let grouped ?(widths = [ group_threads ]) k =
     let first, rest = List.partition (unit k) (reduce_axes k) in
     let among axes t =
-      let split k axis = try_split k axis t Opt.Local in
-      let padded k axis =
-        (match known_size (shape_at k axis) with
-          | Some n -> Bigint.(gt n (of_int unroll_whole))
-          | None -> false)
-        && Result.is_ok (K.apply_opt k (Opt.Padto { axis; amount = t }))
-        && split k axis
-      in
-      match List.find_opt (split k) axes with
+      match List.find_opt (fun axis -> try_split k axis t Opt.Local) axes with
       | Some axis -> Some axis
       | None ->
           let size axis =
             Option.value ~default:Bigint.zero (known_size (shape_at k axis))
           in
           let longest a b = Bigint.compare (size b) (size a) in
-          List.find_opt
-            (fun axis -> padded (K.copy k) axis)
-            (List.stable_sort longest axes)
-          |> Option.map (fun axis ->
-              ignore (padded k axis);
-              axis)
+          let long axis = Bigint.(gt (size axis) (of_int unroll_whole)) in
+          List.filter long axes |> List.stable_sort longest
+          |> List.find_opt (fun axis -> split_padded k axis t Opt.Local)
     in
     List.find_map
       (fun axes -> List.find_map (among axes) widths)
@@ -1300,18 +1298,27 @@ let upcast_more ~packed ~waste ~four_first k =
   in
   List.map (fun (_, (r, up), amount) -> (r, up, amount)) (loop [])
 
-(* The lanes an unroll of the long reduce axis [axis] of [k] may take, the most
-   first. Where a GPU's thread holds no lane of an output, as each of a group,
-   its unroll alone keeps loads in flight, as a row's does. That count is tried
-   alone. Where the registers are counted not to hold it, the most lanes that
-   they are took one kernel on an RTX 5000 Ada from 172 us to 140, and another
-   from 2.5 ms to 5.3: it spilled 646 times where it did 233. *)
+(* The lanes an unroll of the long reduce axis [axis] of [k] may take, the first
+   to try first. Where a GPU's thread holds no lane of an output, its unroll
+   alone keeps loads in flight, as a row's does, and one count is tried: the
+   most lanes up to {!row_in_flight} that divide the axis, or, where those are
+   fewer than [in_flight], the fewest that make as few trips as [row_in_flight]
+   lanes would, the axis padded to them ({!split_padded}): 37 terms are two
+   trips of 19. Where the registers are counted not to hold it, the most lanes
+   that they are took one kernel on an RTX 5000 Ada from 172 us to 140, and
+   another from 2.5 ms to 5.3: it spilled 646 times where it did 233. *)
 let long_lanes k axis =
   let is_alone = holds Sint.(K.upcast_size k <= Int 1) in
-  if not ((K.ren k).has_local && is_alone) then unrolled_lanes k
+  if not ((K.ren k).has_local && is_alone) then
+    List.filter (divisible (shape_at k axis)) (unrolled_lanes k)
   else
-    let n = divisor_at_most (List.nth (K.rngs k) axis) (row_in_flight k) in
-    if n > 1 then [ n ] else []
+    let most = row_in_flight k in
+    let divisor = divisor_at_most (List.nth (K.rngs k) axis) most in
+    if divisor >= in_flight then [ divisor ]
+    else
+      let n = size_at k axis in
+      let trips = Bigint.ceildiv n (Bigint.of_int most) in
+      [ Bigint.to_int (Bigint.ceildiv n trips) ]
 
 (* if last reduce dim is small(ish), loop unroll the reduce. NOTE: this can fail
    on multireduce with mismatching dimensions, this is okay *)
@@ -1356,9 +1363,8 @@ let unroll k =
                 else if on_host k then
                   unroll_vector k ~fits:(fits held next) (Bigint.to_int s) next)
         else
-          let takes n = divisible (shape_at k axis) n && fits held axis n in
-          List.find_opt takes (long_lanes k axis)
-          |> Option.iter (fun n -> ignore (try_split k axis n Opt.Upcast))
+          let taken n = fits held axis n && split_padded k axis n Opt.Upcast in
+          ignore (List.exists taken (long_lanes k axis))
 
 (* if nothing at all is upcasted and it's easy to, do an upcast *)
 let upcast_one k =

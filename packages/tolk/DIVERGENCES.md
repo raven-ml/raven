@@ -12308,6 +12308,8 @@ folded to another value.
   no further. A longer axis of a kernel with no output axis upcast, grouped or
   not, takes the largest divisor of its trips up to `Heuristic.row_in_flight`,
   the loads that a thread of a streamed row keeps in flight (D89), 8 to 32.
+  Where that divisor is under 8, the axis is padded and takes the fewest lanes
+  that make as few trips as those loads would: 37 terms are two trips of 19.
   Where the kernel's registers so counted pass a thread's, the axis stays a
   loop. A float sum's order changes: each trip adds its lanes in order, then to
   the running sum.
@@ -12320,9 +12322,28 @@ folded to another value.
   instructions tolk writes for the 200 grow by 12%; for the most grown, from
   1,546 lines to 13,456, compiling takes 0.85 s where it took 0.10. Falling back
   to the lanes that fit was tried on two kernels: 172 us became 140, and 2.5 ms
-  became 5.3, with 646 spills for 233. AMD and Metal take the rule untimed.
+  became 5.3, with 646 spills for 233. AMD and Metal take the rule untimed. 313
+  terms, a prime, have no divisor to unroll by. The pad changes 27 of 25,038
+  recorded kernels, all grouped: by tolk's instructions they take 0.39 times
+  what they did in the geometric mean, 44 us going to 6 in the slowest that
+  gains, by NVRTC 0.54 times, 22 going to 5, and none is slower by a step of the
+  card's timer, 1 us. Five of them had 2 lanes and now have none, as the padded
+  count does not fit their registers. No recorded kernel without a group
+  changes; 48 made for it, 3001 to 65,537 rows of 37 to 251 terms, take 0.35
+  times what they did by tolk's instructions and 1.07 by NVRTC, which unrolls
+  some of these loops itself: 10 are slower there by 1 us or more, 65,537 sums
+  of 157 terms the most, 25 us going to 33. Where a divisor of 8 or more makes
+  more trips than the fewest, it stays: padded instead, 42 more kernels change,
+  41 stay level and 768 sums of 65,536 exponentials take 354 us for 331, and 182
+  for 190 by NVRTC. Cut in two, as a host's long reduce is, shares of 313 and
+  157 terms take 8.9 and 7.2 us, where padded they take 6 and 4: the terms left
+  over take a barrier and a combine of their own.
 - **Pinned by:** the rows of the Heuristic suite's `cases.tolk` that name D735,
   and its `a group's thread unrolls a long share by 32, or not at all past its
-  registers` and `a group that takes a whole axis leaves none to unroll`; the
-  Codegen suite's `on CUDA, each adds a trip's lanes, then the trips`; tolk's
-  bench row `gated-nv/greatest-magnitude-f64-16384` (baseline to record).
+  registers`, `a group that takes a whole axis leaves none to unroll` and `a
+  thread pads a long reduce whose divisors leave under 8 lanes to the fewest
+  lanes of as few trips as 32`; the Codegen suite's `on CUDA, each adds a trip's
+  lanes, then the trips`, `a share that ends inside a trip loads its terms
+  alone` and `on CUDA, a share that ends inside a trip reduces its terms alone`;
+  tolk's bench rows `gated-nv/greatest-magnitude-f64-16384` and `-10000`
+  (baselines to record).

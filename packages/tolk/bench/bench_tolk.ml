@@ -710,6 +710,7 @@ let gated_nv open_device =
       ("eight-loads-every-other-block-off", gated_sum (1 lsl 21));
       ("matmul-bias-4x64x128", biased_product 4 64 128);
       ("greatest-magnitude-f64-16384", greatest_magnitude 16384);
+      ("greatest-magnitude-f64-10000", greatest_magnitude 10000);
       ("sum-of-quotients-16384", sum_of_quotients 16384);
     ]
 

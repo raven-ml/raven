@@ -5645,9 +5645,128 @@ let selected_trips () =
   equal ~msg:"blocks" (list (pair Uops.uop Uops.uop)) [] (blocks_of sink);
   equal ~msg:"unblocked" (list Uops.uop) [] (Codegen.unblocked ren sink)
 
+(* A reduction shared by [threads] threads whose share ends inside a trip of
+   [lanes]: [trips] whole ones, then [rest] terms, padded to a trip. *)
+type short_share = {
+  form : [ `Sum | `Products | `Product | `Greatest ];
+  threads : int;
+  lanes : int;
+  trips : int;
+  rest : int;
+  seed : int;
+}
+
+let form_name = function
+  | `Sum -> "a sum"
+  | `Products -> "a sum of products"
+  | `Product -> "a product"
+  | `Greatest -> "a maximum"
+
+let short_shares =
+  let pp ppf { form; threads; lanes; trips; rest; seed } =
+    Format.fprintf ppf "%s, %d threads of %d trips of %d and %d, seed %d"
+      (form_name form) threads trips lanes rest seed
+  in
+  Gen.with_pp pp
+    (let open Gen in
+     let* lanes = of_list [ 2; 8; 19; 32 ] in
+     let+ form = of_list [ `Sum; `Products; `Product; `Greatest ]
+     and+ threads = of_list [ 2; 16; 32 ]
+     and+ trips = int_range 1 4
+     and+ rest = int_range 1 (lanes - 1)
+     and+ seed = int_range 0 0xffff in
+     { form; threads; lanes; trips; rest; seed })
+
+(* Each form at the most lanes a share takes. *)
+let short_shares_at_most =
+  List.map
+    (fun form ->
+      { form; threads = 32; lanes = 32; trips = 2; rest = 25; seed = 0 })
+    [ `Sum; `Products; `Product; `Greatest ]
+
+let short_share_rows = 3
+
+let short_share_reduce = function
+  | `Sum | `Products -> (Op.Add, Dtype.Float32)
+  | `Product -> (Op.Mul, Dtype.Int32)
+  | `Greatest -> (Op.Max, Dtype.Float32)
+
+(* The reductions of [short_share_rows] rows, padded and split so. *)
+let short_share_kernel { form; threads; lanes; trips; rest; _ } =
+  let n = threads * ((trips * lanes) + rest) in
+  let op, dt = short_share_reduce form in
+  let param slot size = Shape.param ~shape:[ Int size ] slot dt in
+  let i = Ops.range ~axis_type:Weak (Int short_share_rows) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ] in
+  let v =
+    Ops.index (param 1 (short_share_rows * n)) [ Ops.O.((i * int n) + j) ]
+  in
+  let v = if form = `Products then Ops.O.(v * v) else v in
+  let split amount target axis =
+    Opt.Split { axis; amount; target; top = false }
+  in
+  let opts_to_apply =
+    [
+      split threads Local 1;
+      Opt.Padto { axis = 2; amount = lanes };
+      split lanes Upcast 2;
+    ]
+  in
+  let out = Ops.index (param 0 short_share_rows) [ i ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply ())
+    [ Ops.end_ (Ops.store out (Ops.reduce v op [ j ])) [ i ] ]
+
+(* A padded lane loads nothing past the terms. *)
+let short_share_loads s =
+  equal (list string) []
+    (strays (Codegen.full_rewrite_to_sink (short_share_kernel s) sm_89))
+
+(* Each term counts: a sum's are at least 1, a product's at least 3 and a
+   maximum's at most -1, so that a padded lane that gives anything but the
+   operation's identity shows. Sums and maxima are exact in float32, and an
+   int32 product wraps the same in any order. *)
+let share_ending_inside_a_trip s =
+  let n = s.threads * ((s.trips * s.lanes) + s.rest) in
+  let st = Random.State.make [| s.seed |] in
+  let terms =
+    Array.init (short_share_rows * n) (fun _ -> 1 + Random.State.int st 4)
+  in
+  let x, term =
+    match s.form with
+    | `Sum -> (terms, Fun.id)
+    | `Products -> (terms, fun v -> v * v)
+    | `Product -> (Array.map (fun v -> (2 * v) + 1) terms, Fun.id)
+    | `Greatest -> (Array.map Int.neg terms, Fun.id)
+  in
+  let op, dt = short_share_reduce s.form in
+  let stored a =
+    if dt = Dtype.Int32 then ints a else floats (Array.map Float.of_int a)
+  in
+  let reduced i =
+    let wrapped v = Int32.to_int (Int32.of_int v) in
+    let combine a v =
+      match op with Op.Add -> a + v | Op.Mul -> wrapped (a * v) | _ -> max a v
+    in
+    let row = Array.map term (Array.sub x (i * n) n) in
+    Array.fold_left combine row.(0) (Array.sub row 1 (n - 1))
+  in
+  let out = gated_runner Cuda (short_share_kernel s) [ (1, stored x) ] in
+  equal (array Dtypes.value)
+    (stored (Array.init short_share_rows reduced))
+    (List.assoc 0 out)
+
 let grouped_sums =
-  group "sums that a group's threads share"
-    [ test "on CUDA, each adds a trip's lanes, then the trips" grouped_order ]
+  group "reductions that a group's threads share"
+    [
+      test "on CUDA, each adds a trip's lanes, then the trips" grouped_order;
+      prop ~count:20 ~examples:short_shares_at_most
+        "a share that ends inside a trip loads its terms alone" short_shares
+        short_share_loads;
+      prop ~count:20 ~examples:short_shares_at_most
+        "on CUDA, a share that ends inside a trip reduces its terms alone"
+        short_shares share_ending_inside_a_trip;
+    ]
 
 let reduces_under_gates =
   group "reduces under a uniform gate"

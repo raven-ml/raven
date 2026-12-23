@@ -277,7 +277,9 @@
       ({{!section-budget}the budget}). On a renderer with local indices, where
       no output axis is upcast, as in a grouped kernel, a longer axis is
       unrolled by its largest divisor up to the loads that a thread of a stream
-      without reuse keeps in flight, 8 to 32, in place of the 4.
+      without reuse keeps in flight, 8 to 32, in place of the 4. Where that
+      divisor is less than 8, the axis is padded and unrolled by the fewest
+      lanes that make as few trips as that many loads would.
     - If nothing is upcast, the last upcastable axis is upcast by 4 when 4
       divides it.
     - On a renderer with local indices, global and weak axes of a constant size
