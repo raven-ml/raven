@@ -92,8 +92,6 @@ let side_of e d =
   let d = Float.max d (flat e) in
   with_rooms d (rooms_at e d)
 
-let least_side e = side_of e 0.
-
 let binding e =
   let d = flat e in
   binding_at e.low d @ binding_at e.high d

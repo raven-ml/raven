@@ -27,8 +27,8 @@ type 'g node =
       ratio : float option;
           (* The height of the image of its y domain over that of its x
              domain. *)
-      rooms : ends * ends; (* Of the scales its axes show. *)
-      least : float * float; (* Its least width and height, for its rooms. *)
+      rooms : ends * ends; (* Of the scales its positions read. *)
+      marked : bool; (* Whether a mark lies in it. *)
       guides : 'g list;
     }
   | Grid of 'g grid
@@ -221,26 +221,8 @@ let panel asks scales (c : content) p =
       ~some:(fun i -> asks_on asks i axis)
       (shown c p.reads (`Axis axis))
   in
-  (* The least length along [axis] holds the rooms of every scale a position
-     there reads. *)
-  let least (axis : Role.axis) =
-    let of_occ m (o : occ) =
-      match find_path o.mid p.reads with
-      | None -> m
-      | Some reads ->
-          List.fold_left Float.max m
-            (List.mapi
-               (fun j (B b) ->
-                 match (b.role.use, reads.(j)) with
-                 | Role.Position { axis = a; _ }, Some i when a = axis ->
-                     least_side (asks_on asks i axis)
-                 | _ -> 0.)
-               o.mark.bindings)
-    in
-    List.fold_left of_occ 0. c.occs
-  in
-  let rooms = (on Role.X, on Role.Y) and least = (least Role.X, least Role.Y) in
-  Panel { id = p.pnid; coord; ratio; rooms; least; guides = guides @ frames }
+  let rooms = (on Role.X, on Role.Y) and marked = not (List.is_empty c.occs) in
+  Panel { id = p.pnid; coord; ratio; rooms; marked; guides = guides @ frames }
 
 (* [content r scales pid c] is the panel of the cell [pid], or the grid of its
    facet panels: one column per category of its fx scale and one row per

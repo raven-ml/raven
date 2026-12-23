@@ -1606,7 +1606,8 @@ module Size : sig
 
       - [Page l], the page is [l] points long. The tracks of the figure's grid
         share what gaps, protrusions and the margin leave, and {!layout} raises
-        if that is less than they need.
+        if that is less than they need, which is at least one em for a panel
+        that draws a mark.
       - [Panels l], a track of weight [k] ({!grid}) is [k *. l] points long, and
         the page is as long as its tracks, gaps, protrusions and margin need. A
         track grows past that to hold a legend longer than it, or a word of a
@@ -2460,10 +2461,15 @@ val layout :
     of a first choice gives, that choice being made at the lengths a solve
     without guides gives. A side's rooms ({!section-panels}) are a least length
     of its track: under {!Size.Panels} the track grows, and a {!Size.Page} too
-    short for them raises. An axis of names ({!section-guides}) needs its side
-    long enough for each label to clear the next, likewise. Another axis or
-    colour bar too short for its frozen labels keeps, in order, each label that
-    clears the last one it kept, and drops the others.
+    short for them raises. On a {!Size.Page}, a panel that draws a mark also
+    leaves its rows, between its rooms, a width and a height of at least one em,
+    as long as its text is high, below which a mark across the whole panel is no
+    larger than a letter; an empty cell may be thinner. A panel with an aspect
+    has the shape its data give, and {!Size.Panels} the data area you ask for: a
+    line lower than its text takes that. An axis of names ({!section-guides})
+    needs its side long enough for each label to clear the next, likewise.
+    Another axis or colour bar too short for its frozen labels keeps, in order,
+    each label that clears the last one it kept, and drops the others.
 
     Panels and grids are nodes, and only their data areas take tracks. Axes,
     headers, legends and titles are guides on a side of a node or of some cells

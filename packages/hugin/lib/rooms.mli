@@ -66,9 +66,7 @@ val side_of : ends -> float -> float
 (** [side_of e d] is the least length of a side whose image is at least [d]
     long. It never decreases with [d]. *)
 
-val least_side : ends -> float
-(** [least_side e] is the least length of a side that holds the rooms of [e]. *)
-
 val binding : ends -> ask list
-(** [binding e] is the asks of [e] that set the {!least_side}, where its image
-    is the longest that a side so short holds. *)
+(** [binding e] is the asks of [e] that set the least length of a side that
+    holds its rooms, where its image is the longest that a side so short holds.
+*)

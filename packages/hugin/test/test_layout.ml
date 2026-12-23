@@ -1807,10 +1807,17 @@ let coord_group =
             (Box2.maxx p.box, Box2.maxy p.box)
             (P2.x (at 1. 1.), P2.y (at 1. 1.)));
       test "a panel of no height has no inverse" (fun () ->
-          let f = title "t" bare_bars in
-          let least = (2. *. margin) +. head_h "t" +. title_gap in
+          (* An aspect leaves [y] no length: rects ask for no room. *)
+          let zero hi =
+            num ~scale:(Scale.linear ~domain:(0., hi) ()) (f64 [| 0. |])
+          and all hi = num (f64 [| hi |]) in
+          let f =
+            rect ~x:(zero 1e300) ~x2:(all 1e300) ~y:(zero 1e-309)
+              ~y2:(all 1e-309) ()
+            |> coord (Coord.cartesian ~aspect:1. ())
+          in
           let (p : Layout.panel) =
-            List.hd (Layout.panels (lay (Size.figure 100. least) f))
+            List.hd (Layout.panels (lay (Size.figure 300. 200.) f))
           in
           equal float_exact 0. (Box2.h p.box);
           equal
@@ -2940,15 +2947,81 @@ let size_group =
           let y = strings [| "a"; "a long category"; "a"; "b" |] in
           let l = lay (Size.panels 100. 50.) (dot ~x:(num ramp) ~y ()) in
           equal close 100. (Box2.w (List.hd (boxes l))));
-      test "a figure as tall as its decorations has panels of no height"
+      test "a figure is taller than its decorations by an em of its panel"
         (fun () ->
-          let least = (2. *. margin) +. head_h "t" +. title_gap in
-          let b =
-            List.hd (boxes (lay (Size.figure 100. least) (title "t" bare_bars)))
-          in
+          let least = (2. *. margin) +. head_h "t" +. title_gap +. em in
+          let f = title "t" bare_bars in
+          let b = List.hd (boxes (lay (Size.figure 100. least) f)) in
           equal (pair close close)
-            (100. -. (2. *. margin), 0.)
-            (Box2.w b, Box2.h b));
+            (100. -. (2. *. margin), em)
+            (Box2.w b, Box2.h b);
+          raises_match too_small (fun () ->
+              lay (Size.figure 100. (least -. 0.01)) f));
+      prop "a page leaves each domain an em, clear of the ink"
+        (Gen.triple (Gen.float_range 20. 120.) (Gen.float_range 20. 120.)
+           (Gen.float_range 0. 40.))
+        (fun (w, h, width) ->
+          let f =
+            layer
+              [
+                line ~x:(num ramp) ~y:(num ramp) ~width:(const width) ();
+                axis ~show:false "y";
+              ]
+          in
+          let named = tried (Size.figure w h) f in
+          cover "too small" (Result.is_error named);
+          cover "large enough" (Result.is_ok named);
+          let l =
+            match named with
+            | Ok l -> l
+            | Error (w, h) -> lay (Size.figure w h) f
+          in
+          let d = (List.hd (Layout.panels l)).Layout.domain in
+          at_least float_exact ~than:(em -. 1e-9)
+            (Float.min (Box2.w d) (Box2.h d)));
+      test "a page leaves each panel of a grid an em, whatever its weight"
+        (fun () ->
+          let f = grid ~heights:[ 1.; 9. ] [ [ bare_bars ]; [ bare_bars ] ] in
+          let least = (2. *. margin) +. (3. *. em) in
+          equal (list close) [ em; em ]
+            (List.map Box2.h (boxes (lay (Size.figure 100. least) f))));
+      cases "a page leaves a mark on one axis an em on the other"
+        ~id:(fun (n, _, _) -> n)
+        [
+          ( "x",
+            layer [ rule ~x:(num ramp) (); axis ~show:false "x" ],
+            fun l -> Size.figure 80. l );
+          ( "y",
+            layer [ rule ~y:(num ramp) (); axis ~show:false "y" ],
+            fun l -> Size.figure l 80. );
+        ]
+        (fun (_, f, size) ->
+          let least = (2. *. margin) +. em in
+          let b = List.hd (boxes (lay (size least) f)) in
+          equal close em (Float.min (Box2.w b) (Box2.h b));
+          raises_match too_small (fun () -> lay (size (least -. 0.01)) f));
+      test "an empty cell of a page is as thin as its weight" (fun () ->
+          let thin = [ 50.; 4.; 50. ] and empty = layer [] in
+          let page = (2. *. margin) +. 104. in
+          let heights f =
+            List.map Box2.h (boxes (lay (Size.figure 100. page) f))
+          and widths f =
+            List.map Box2.w (boxes (lay (Size.figure page 100.) f))
+          in
+          equal (list close) thin
+            (heights
+               (grid ~gap:0. ~heights:thin
+                  [ [ bare_bars ]; [ empty ]; [ bare_bars ] ]));
+          equal (list close) thin
+            (widths
+               (grid ~gap:0. ~widths:thin [ [ bare_bars; empty; bare_bars ] ])));
+      test "panels are as short as asked" (fun () ->
+          let b = List.hd (boxes (lay (Size.panels 60. 2.) bare_bars)) in
+          equal (pair close close) (60., 2.) (Box2.w b, Box2.h b));
+      test "a panel with an aspect is as short as its data" (fun () ->
+          let strip = image (Nx.zeros Nx.float32 [| 1; 100; 3 |]) in
+          let b = List.hd (boxes (lay (Size.figure 210. 100.) strip)) in
+          equal (pair close close) (200., 2.) (Box2.w b, Box2.h b));
       test "a page of a given width is as tall as its panels need" (fun () ->
           let size = Size.v ~width:(Page 300.) ~height:(Panels 40.) in
           let l =
@@ -3467,7 +3540,9 @@ let pinned_share =
       let total = List.fold_left ( +. ) 0. (List.map Box2.w (boxes fitting)) in
       let rest = (total -. need.(0)) /. Float.of_int (n - 1) in
       assume (need.(0) > total /. Float.of_int n);
-      assume (Array.for_all (fun m -> m < rest) (Array.sub need 1 (n - 1)));
+      (* A page leaves each panel an em, and its dots their room. *)
+      let least m = Float.max m (2. *. em) < rest in
+      assume (Array.for_all least (Array.sub need 1 (n - 1)));
       match boxes (lay (Size.figure w 100.) (headed ws)) with
       | [] -> fail "no panel"
       | first :: others ->

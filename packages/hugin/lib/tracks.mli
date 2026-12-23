@@ -38,17 +38,13 @@ exception Needs of (float * float) * Guide.t list
     guides. *)
 
 val solve :
-  float ->
-  float * float ->
-  Size.t ->
-  final:bool ->
-  laid Blocks.node ->
-  geo * (float * float)
-(** [solve em unit size ~final root] is the boxes of [root] at [size] and the
-    page's size, [unit] being the least width and height of the data area of a
-    track of weight [1.]. Along a side of the page too short for [root], the
-    data areas have their least lengths and the page keeps its own, so the boxes
-    pass its end.
+  float -> Size.t -> final:bool -> laid Blocks.node -> geo * (float * float)
+(** [solve em size ~final root] is the boxes of [root] at [size] and the page's
+    size, in a theme of base size [em]. Under {!Size.Panels}, a track of weight
+    [1.] has at least the data area given; on a {!Size.Page}, a panel that draws
+    a mark and has no aspect is at least [em] wide and high between its rooms.
+    Along a side of the page too short for [root], the data areas have their
+    least lengths and the page keeps its own, so the boxes pass its end.
 
     Raises {!Needs} with a larger size if [final] and a side of the page is too
     short for [root], and [Invalid_argument] if [root] needs lengths beyond the

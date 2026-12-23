@@ -20,8 +20,8 @@ type 'g node =
       ratio : float option;
           (** The height of the image of its y domain over that of its x domain.
           *)
-      rooms : Rooms.ends * Rooms.ends;  (** Of the scales its axes show. *)
-      least : float * float;  (** Its least width and height, for its rooms. *)
+      rooms : Rooms.ends * Rooms.ends;  (** Of the scales its positions read. *)
+      marked : bool;  (** Whether a mark lies in it. *)
       guides : 'g list;
     }
   | Grid of 'g grid

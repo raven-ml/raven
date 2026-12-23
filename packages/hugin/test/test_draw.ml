@@ -7362,7 +7362,7 @@ let pair_figure b =
   grid [ [ dot ~x:(num (f64 [| 1.; 2. |])) ~y:(num (f64 [| 1.; 2. |])) (); b ] ]
 
 let reuse =
-  let size = Size.panels 60. 40. in
+  let size = Size.panels 80. 60. in
   let third = line ~y:(num (f64 [| 0.; 5.; 2. |])) () in
   let with_inset ?(at = Box2.v 0. 0. 1. 1.) f g = layer [ f; inset ~at g ] in
   let fresh ?theme ?(density = 1.) f =

@@ -203,14 +203,7 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
   let root = Option.fold ~none:root ~some:(fun p -> less p root) without in
   let cx = Guide.cx texts scales in
   let em = Theme.size (Texts.theme texts) in
-  let unit =
-    let of_side : Size.length -> float = function
-      | Panels l -> l
-      | Page _ -> 0.
-    in
-    (of_side size.width, of_side size.height)
-  in
-  let solve ~final node = solve em unit size ~final node in
+  let solve ~final node = solve em size ~final node in
   (* Ticks are chosen along the image of the domain, the side less its
      rooms. *)
   let lengths spec node geo =

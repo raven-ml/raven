@@ -577,35 +577,48 @@ let needs em guides =
       else (w, Float.max h g.least))
     held guides
 
-(* [natural em unit node b] is the least width and height of [node], of bands
-   [b], [unit] being the data area a track of weight [1.] has at least. *)
-let rec natural em unit node b =
+(* [share l] is the least data area of a track of weight [1.] on a side of
+   length [l]. *)
+let share : Size.length -> float = function Panels l -> l | Page _ -> 0.
+
+(* [shown em l] is the least length onto which a panel maps a domain on a side
+   of length [l]: on a page of a given length, the height of its text, below
+   which a mark across the whole domain is no larger than a letter. *)
+let shown em : Size.length -> float = function Page _ -> em | Panels _ -> 0.
+
+(* [natural em size node b] is the least width and height of [node], of bands
+   [b], on a page of [size]. *)
+let rec natural em (size : Size.t) node b =
   match node with
   | Panel p ->
       let mine, cell =
         List.partition (fun l -> on_panel l.guide.spec) p.guides
       in
       let w, h = needs em mine in
-      (* A panel with an aspect fits its box in its cell, so the box holds what
-         the cell must hold only if both lengths ask for it. *)
-      let lx, ly = p.least in
-      let w = Float.max w lx and h = Float.max h ly in
+      let floor = p.marked && Option.is_none p.ratio in
+      let hold least rooms length =
+        Float.max least (side_of rooms (if floor then shown em length else 0.))
+      in
+      let w = hold w (fst p.rooms) size.width
+      and h = hold h (snd p.rooms) size.height in
       let w, h =
         match p.ratio with
         | None -> (w, h)
         | Some r ->
+            (* The panel fits its box in its cell, so the box holds what the
+               cell must hold only if both lengths ask for it. *)
             (Float.max w (width p.rooms r h), Float.max h (height p.rooms r w))
       in
       let cw, ch = needs em cell in
       (Float.max w cw, Float.max h ch)
   | Grid g ->
-      let m = measure em unit g b in
+      let m = measure em size g b in
       let rows = aspect_rows m m.cols_least in
       (sum m.cols_least +. sum m.cgaps, sum rows +. sum m.rgaps)
 
-and measure em (uw, uh) g b =
+and measure em size g b =
   let cells =
-    List.map2 (fun c b -> (c, natural em (uw, uh) c.node b)) g.cells b.inner
+    List.map2 (fun c b -> (c, natural em size c.node b)) g.cells b.inner
   in
   let nc = Array.length g.widths and nr = Array.length g.heights in
   (* Where guides of both neighbours meet, their labels stay apart. A guide as
@@ -640,13 +653,14 @@ and measure em (uw, uh) g b =
          (standing (Grid g)))
   in
   let cols_least =
-    least g.widths (Array.make nc uw)
+    least g.widths
+      (Array.make nc (share size.width))
       (across @ List.map (fun (c, (w, _)) -> (c.c0, c.nc, w)) cells)
       cgaps
   in
   (* A row holding a panel with an aspect takes its height from its column. *)
   let rows_least =
-    let unit = Array.make nr uh in
+    let unit = Array.make nr (share size.height) in
     List.iter (fun (c, _) -> unit.(c.r0) <- 0.) aspects;
     least g.heights unit
       (down @ List.map (fun (c, (_, h)) -> (c.r0, c.nr, h)) cells)
@@ -694,17 +708,17 @@ and aspect_need m cols =
     in
     (fill scaled, k)
 
-(* [tall em unit node b w] is the least height of [node] at the width [w]: that
+(* [tall em size node b w] is the least height of [node] at the width [w]: that
    of [natural], or more where a panel with an aspect is wider than its least. *)
-let rec tall em unit node b w =
+let rec tall em size node b w =
   match node with
   | Panel p ->
-      let _, h = natural em unit node b in
+      let _, h = natural em size node b in
       Option.fold ~none:h
         ~some:(fun r -> Float.max h (height p.rooms r w))
         p.ratio
   | Grid g ->
-      let m = measure em unit g b in
+      let m = measure em size g b in
       let none = Array.map (fun _ -> false) g.widths in
       let cols, _ = spread g.widths none m.cols_least (w -. sum m.cgaps) in
       let rows = aspect_rows m cols in
@@ -713,7 +727,7 @@ let rec tall em unit node b w =
         for i = c.c0 to c.c0 + c.nc - 1 do
           w := !w +. cols.(i) +. if i > c.c0 then m.cgaps.(i - 1) else 0.
         done;
-        (c.r0, c.nr, tall em unit c.node b !w)
+        (c.r0, c.nr, tall em size c.node b !w)
       in
       let rows =
         least g.heights
@@ -728,9 +742,9 @@ let rec tall em unit node b w =
    only to it. *)
 let reaches place l l' = l +. rounding place >= l'
 
-let solve_grid em unit g b box =
+let solve_grid em size g b box =
   let w = Box2.w box and h = Box2.h box in
-  let m = measure em unit g b in
+  let m = measure em size g b in
   let avail_w = w -. sum m.cgaps and avail_h = h -. sum m.rgaps in
   let nc = Array.length g.widths in
   let cols, slack_x =
@@ -804,15 +818,15 @@ let fit_aspect rooms r box =
     (Box2.miny box +. ((h -. h') /. 2.))
     w' h'
 
-(* [geometry em unit node b box] is the data hulls of [node], of bands [b],
+(* [geometry em size node b box] is the data hulls of [node], of bands [b],
    placed in [box]. *)
-let rec geometry em unit node b box =
+let rec geometry em size node b box =
   match node with
   | Panel { ratio = None; _ } -> { hull = box; cell = box; kids = [] }
   | Panel { ratio = Some r; rooms; _ } ->
       { hull = fit_aspect rooms r box; cell = box; kids = [] }
   | Grid g ->
-      let t = solve_grid em unit g b box in
+      let t = solve_grid em size g b box in
       let starts len gap o =
         let a = Array.make (Array.length len) o in
         for i = 1 to Array.length len - 1 do
@@ -837,7 +851,7 @@ let rec geometry em unit node b box =
           (extent t.col_len t.col_gap c.c0 c.nc)
           (extent t.row_len t.row_gap c.r0 c.nr)
       in
-      let kid c b = geometry em unit c.node b (cell c) in
+      let kid c b = geometry em size c.node b (cell c) in
       let kids = List.map2 kid g.cells b.inner in
       let join f =
         match kids with
@@ -1000,9 +1014,9 @@ let rec guides = function
 
 exception Needs of (float * float) * Guide.t list
 
-let solve em unit (size : Size.t) ~final root =
+let solve em (size : Size.t) ~final root =
   let b = edges root in
-  let nw, nh = natural em unit root b in
+  let nw, nh = natural em size root b in
   let out s = protrudes (outer b s) in
   let left = out `Left and top = out `Top in
   let m = em *. margin_em in
@@ -1020,7 +1034,7 @@ let solve em unit (size : Size.t) ~final root =
   let h, ch =
     side size.height oh
       (match (size.width, size.height) with
-      | Page _, Panels _ -> tall em unit root b cw
+      | Page _, Panels _ -> tall em size root b cw
       | _ -> nh)
   in
   if final && (w < ow +. nw || h < oh +. nh) then
@@ -1028,4 +1042,4 @@ let solve em unit (size : Size.t) ~final root =
       (Needs
          ( (Float.max w (ow +. nw), Float.max h (oh +. nh)),
            List.map (fun l -> l.guide) (guides root) ));
-  (geometry em unit root b (Box2.v (m +. left) (m +. top) cw ch), (w, h))
+  (geometry em size root b (Box2.v (m +. left) (m +. top) cw ch), (w, h))
