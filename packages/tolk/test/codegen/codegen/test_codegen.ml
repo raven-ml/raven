@@ -10723,13 +10723,13 @@ let keeps_narrow_indices () =
   let n = 1 lsl 25 in
   let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
   let a = Ops.index (float_param n 1) [ i ] in
-  let prg =
-    in_blocks
-      [ Ops.end_ (Ops.store (Ops.index (float_param n 0) [ i ]) a) [ i ] ]
-  in
-  (* the addresses of its buffers are 64-bit loads, no arithmetic *)
-  equal (list Uops.uop) []
-    (List.filter wide (alu (Ops.toposort ~calls:Enter (Ops.nth prg 0))))
+  let store = Ops.store (Ops.index (float_param n 0) [ i ]) a in
+  let kernel = Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i ] ] in
+  let lowered = Codegen.full_rewrite_to_sink kernel x86 in
+  is_some ~msg:"the program is split" (kernel_info lowered).split;
+  let arithmetic = alu (Ops.toposort ~calls:Enter lowered) in
+  greater ~msg:"operations" int ~than:0 (List.length arithmetic);
+  equal (list Uops.uop) [] (List.filter wide arithmetic)
 
 (* 2^16 sums of 2^16 products count at least a product and a sum each, 2^33
    operations: past the 32-bit index type a block's count is kept in. *)
