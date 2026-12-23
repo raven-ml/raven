@@ -183,6 +183,14 @@ let quantitative : type d r. (d, r) channel option -> bool = function
       | Some Scale.Quantitative -> true
       | Some (Scale.Categorical | Scale.Temporal) | None -> false)
 
+(* [categorical ch] is [true] iff [ch] holds categories. *)
+let categorical : type d r. (d, r) channel option -> bool = function
+  | None -> false
+  | Some ch -> (
+      match kind ch with
+      | Some Scale.Categorical -> true
+      | Some (Scale.Quantitative | Scale.Temporal) | None -> false)
+
 (* [continuous ch] is [true] iff [ch] holds data read by a continuous scale. *)
 let continuous : type d r. (d, r) channel option -> bool = function
   | None -> false
@@ -772,6 +780,9 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
   in
   let alone p p2 = Option.is_none p2 && not (given_by_edges p) in
   let is_length p p2 = quantitative p && alone p p2 in
+  let is_point p p2 =
+    Option.is_some p && alone p p2 && not (quantitative p || categorical p)
+  in
   let sx, sy =
     match (stack, is_length x x2, is_length y y2) with
     | None, true, true ->
@@ -784,6 +795,15 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
     | Some _, _, _ ->
         err "rect" "stack is given and not exactly one of x and y is a length"
   in
+  let check name p p2 =
+    if is_point p p2 then
+      err "rect"
+        "%s gives each row a point, of no extent: give its other end %s2, or \
+         the centers or the edges of cells that lie side by side"
+        name name
+  in
+  check "x" x x2;
+  check "y" y y2;
   make "rect" ~reduce:Mark.cells ~swatch:draw_rect
     ~reach:(Mark.past half_outline)
     ([

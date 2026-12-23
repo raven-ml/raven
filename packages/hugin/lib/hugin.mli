@@ -713,8 +713,6 @@ val rect :
       the least value unless the scale sets its domain or [zero]
       ({!Scale.section-nice}): lengths order the values, and their ratios mean
       nothing;
-    - with [x] alone on a temporal scale, its instant, so that a span of time
-      takes [x] and [x2];
     - without [x], the whole panel.
 
     Likewise along y. With [stack], the one of [x] and [y] that is a length is
@@ -749,7 +747,11 @@ val rect :
 
     Raises [Invalid_argument] if [x2] is given without [x] or [y2] without [y],
     if [x] and [y] are both lengths, which would draw every rectangle from the
-    panel's origin, or if [stack] is given and neither is. *)
+    panel's origin, if [stack] is given and neither is, or if [x] or [y], alone,
+    is a constant or on a temporal scale, a point of no extent. A span of time
+    takes its start as [x] and its end as [x2], so a bar a day ends at the next
+    day. [~x:(centers (time Time.S days))] centres a bar on each day instead, if
+    each comes once and none is missing. *)
 
 val rule :
   ?x:('x, float) channel ->

@@ -954,8 +954,8 @@ let rect_ =
   group "rect"
     [
       checks
-        "raises iff x2 comes without x, y2 without y, or a stack has not \
-         exactly one length"
+        "raises iff x2 comes without x, y2 without y, a position covers no \
+         extent, or a stack has not exactly one length"
         [
           ("x2 without x", refused (fun () -> rect ~x2:(num v) ()));
           ("y2 without y", refused (fun () -> rect ~y2:(num v) ()));
@@ -974,6 +974,24 @@ let rect_ =
           ( "a stack of a category and a length",
             made (fun () -> rect ~x:(dim 0) ~y:(num v) ~stack:`Zero ()) );
           ("x and x2", made (fun () -> rect ~x:(num v) ~x2:(num v) ()));
+          ( "an instant alone",
+            refused ~sub:"centers" (fun () ->
+                rect ~x:(instants [| Time.epoch |]) ~y:(num v) ()) );
+          ( "an instant alone across a category",
+            refused ~sub:"y2" (fun () ->
+                rect ~x:(dim 0) ~y:(instants [| Time.epoch |]) ()) );
+          ( "a constant alone",
+            refused ~sub:"x2" (fun () -> rect ~x:(const 0.5) ~y:(num v) ()) );
+          ( "the centers of instants",
+            made (fun () ->
+                rect
+                  ~x:(centers (time Time.S (i64 [| 3 |])))
+                  ~y:(num (f32 [| 3 |]))
+                  ()) );
+          ( "two instants",
+            made (fun () ->
+                let t = instants [| Time.epoch |] in
+                rect ~x:t ~x2:t ~y:(num v) ()) );
         ];
     ]
 

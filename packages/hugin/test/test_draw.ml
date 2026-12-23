@@ -431,7 +431,7 @@ let outside_keys =
         ~opacity:(map_range (past 0.7 2.) (g ()))
         () );
     ( "a rect's opacity",
-      rect ~x:(x ()) ~y:(const 0.5) ~fill:(g ())
+      rect ~x:(x ()) ~fill:(g ())
         ~opacity:(map_range (past 0.7 (-1.)) (g ()))
         () );
     ( "a rule's width",
