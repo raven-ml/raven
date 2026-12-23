@@ -2231,6 +2231,12 @@ let rules =
           ( "y alone crosses the panel",
             rule ~y:(on_span [| 3. |]) (),
             [ ((0., 0.75), (1., 0.75)) ] );
+          ( "x given by edges and y are a step a cell",
+            rule
+              ~x:(edges (on_span [| 0.; 1.; 3. |]))
+              ~y:(on_span [| 3.; 2. |])
+              (),
+            [ ((0., 0.75), (0.25, 0.75)); ((0.25, 0.5), (0.75, 0.5)) ] );
           ( "a position on a band scale is its band's centre",
             rule ~x:(strings [| "a"; "b" |]) (),
             [ ((0.25, 0.), (0.25, 1.)); ((0.75, 0.), (0.75, 1.)) ] );

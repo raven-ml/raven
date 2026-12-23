@@ -199,6 +199,12 @@ let continuous : type d r. (d, r) channel option -> bool = function
       | Some (Scale.Quantitative | Scale.Temporal) -> true
       | Some Scale.Categorical | None -> false)
 
+(* [given_by_edges ch] is [true] iff [ch] is a position given by edges, which
+   binds its other end. *)
+let given_by_edges = function
+  | Some ch -> Option.is_some (edges_axis ch)
+  | None -> false
+
 let facets fx fy = [ opt Role.fx fx; opt Role.fy fy ]
 
 let make name ?reduce ?coord ?shape ?swatch ?reach l draw =
@@ -788,18 +794,13 @@ let draw_rect rows =
   | _ -> draw_each rows d fills strokes pen
 
 let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
-  (* A length is a position of quantities without its other end. A position
-     given by edges binds its other end. *)
-  let given_by_edges = function
-    | Some ch -> Option.is_some (edges_axis ch)
-    | None -> false
-  in
   (* A band position across a continuous one is a bar, but across cells, which
      touch, a cell. *)
   let bars other =
     if continuous other && not (given_by_edges other) then Some bar_band
     else None
   in
+  (* A length is a position of quantities without its other end. *)
   let alone p p2 = Option.is_none p2 && not (given_by_edges p) in
   let is_length p p2 = quantitative p && alone p p2 in
   let is_point p p2 =
@@ -881,25 +882,27 @@ let draw_rule rows =
 
 let rule ?x ?x2 ?y ?y2 ?stroke ?width ?dash ?opacity ?fx ?fy () =
   let has = Option.is_some in
+  let ended p p2 = has p2 || given_by_edges p in
+  let across_x = ended x x2 and across_y = ended y y2 in
   let positions =
-    if has x && not (has x2) then
+    if has x && not across_x then
       [
         position Role.x ~alone:false x;
-        position Role.y ~alone:(not (has y2)) y;
+        position Role.y ~alone:(not across_y) y;
         opt Role.y2 y2;
       ]
-    else if has y && not (has y2) then
+    else if has y && not across_y then
       [
         position Role.y ~alone:false y;
-        position Role.x ~alone:(not (has x2)) x;
+        position Role.x ~alone:(not across_x) x;
         opt Role.x2 x2;
       ]
-    else if has x && has x2 && has y && has y2 then
+    else if has x && has y then
       [ opt Role.x x; opt Role.x2 x2; opt Role.y y; opt Role.y2 y2 ]
     else
       err "rule"
         "the channels match no case: give x without x2, y without y2, or x, \
-         x2, y and y2"
+         x2, y and y2; a position given by edges or centers has both its ends"
   in
   make "rule" ~reach:(Mark.past half_width)
     (positions

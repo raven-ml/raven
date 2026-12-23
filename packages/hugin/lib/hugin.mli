@@ -777,7 +777,9 @@ val rule :
     - otherwise, with [x], [x2], [y] and [y2], the segment from [(x, y)] to
       [(x2, y2)].
 
-    A position on a band scale is the centre of its band. [rule] implies [zero]
+    A position given by {!edges} or {!centers} has both its ends, so
+    [rule ~x:(edges (num h.edges)) ~y:(num h.count) ()] draws a histogram's
+    steps. One on a band scale is the centre of its band. [rule] implies [zero]
     on the scale of a length, as {!rect} does, so stems are proportional to
     their values. The segment is stroked with [stroke], the ink by default, at
     [width], the theme's line width by default, with butt caps, broken by
@@ -786,7 +788,8 @@ val rule :
     reference line.
 
     Raises [Invalid_argument] if [x2] is given without [x] or [y2] without [y],
-    or if the channels given match none of these cases. *)
+    or if the channels given match none of these cases, as [x] given by edges
+    without [y] does. [rule ~x:(num e) ()] draws a line at each edge. *)
 
 val abline :
   ?stroke:('s, Color.t) channel ->

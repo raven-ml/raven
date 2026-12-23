@@ -699,6 +699,12 @@ let merging =
         "y",
         (2., 3.) );
       ("a stem implies zero", rule ~x:(dim 0) ~y:ex (), "y", (0., 3.));
+      ( "steps across cells imply no zero",
+        rule
+          ~x:(edges (num (Nx.create Nx.float64 [| 3 |] [| 0.; 1.; 2. |])))
+          ~y:ex (),
+        "y",
+        (2., 3.) );
       ("an area alone implies zero", area ~y:ex (), "y", (0., 3.));
       ( "an area with a baseline fits both curves",
         area ~y:ex ~y2:(num lo) (),
