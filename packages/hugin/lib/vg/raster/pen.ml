@@ -34,11 +34,14 @@ type t = {
   cur : float array;  (** The outline's first and last device points. *)
 }
 
+(* How far, in pixels, what is drawn may lie from a curve or a miter's tip. *)
+let flatness = 0.1
+
 (* [chord_angle r] is the largest angle whose chord on a circle of radius [r]
    pixels stays within a tenth of a pixel of its arc, [2 acos (1 - 0.1 / r)],
    computed as [4 asin (sqrt (0.05 / r))], equal in real arithmetic: the first
    form loses [0.1 / r] against 1 and is 0 past a radius of about 1e15. *)
-let chord_angle r = 4. *. Float.asin (Float.sqrt (0.05 /. r))
+let chord_angle r = 4. *. Float.asin (Float.sqrt (0.5 *. flatness /. r))
 
 let create cover (clip : Surface.clip) m k s =
   let hw = 0.5 *. Stroke.width s *. k in
@@ -52,8 +55,8 @@ let create cover (clip : Surface.clip) m k s =
     cap = Stroke.cap s;
     join = Stroke.join s;
     miter_limit = Stroke.miter_limit s;
-    tol = 0.1 /. scale;
-    step = (if r <= 0.1 then Float.pi /. 2. else chord_angle r);
+    tol = flatness /. scale;
+    step = (if r <= flatness then Float.pi /. 2. else chord_angle r);
     reach;
     pt = Array.make 2 0.;
     page =
@@ -224,10 +227,46 @@ let cap p x y dx dy =
       line_to p (x -. nx +. ex) (y -. ny +. ey);
       line_to p (x -. nx) (y -. ny)
 
-(* [polyline p xs ys n ~closed ~dx ~dy] strokes the subpath of the [n] points of
-   [xs] and [ys], no two consecutive ones equal. A single point has the
-   direction [(dx, dy)], or none if both are [0.]. *)
-let polyline p xs ys n ~closed ~starts ~ends ~dx ~dy =
+(* A subpath's points, and the unit vector of the segment from each. *)
+type segments = {
+  xs : float array;
+  ys : float array;
+  ux : float array;
+  uy : float array;
+}
+
+(* [forth p g k i] and [back p g k i] continue the outline to the end of segment
+   [k] at point [i], along the left of the subpath and of the way back. *)
+let[@inline] forth p g k i =
+  line_to p (g.xs.(i) -. (g.uy.(k) *. p.hw)) (g.ys.(i) +. (g.ux.(k) *. p.hw))
+
+let[@inline] back p g k i =
+  line_to p (g.xs.(i) +. (g.uy.(k) *. p.hw)) (g.ys.(i) -. (g.ux.(k) *. p.hw))
+
+(* [left g i j] is whether the corner from segment [i] to [j] has its outer side
+   on the left: whether it turns right, or straight back. Both ways along the
+   subpath ask it of the corner in this order, so that exactly one draws its
+   join, whatever the rounding of the turn. *)
+let[@inline] left g i j = (g.ux.(i) *. g.uy.(j)) -. (g.uy.(i) *. g.ux.(j)) <= 0.
+
+(* [turn_forth p g j i] and [turn_back p g j i] continue the outline around the
+   corner at point [i], where segment [j] ends and segment [i] starts. *)
+let[@inline] turn_forth p g j i =
+  forth p g j i;
+  let ax = g.ux.(j) and ay = g.uy.(j) and bx = g.ux.(i) and by = g.uy.(i) in
+  join p ~outer:(left g j i) g.xs.(i) g.ys.(i) ax ay bx by
+
+let[@inline] turn_back p g j i =
+  back p g i i;
+  let ax = -.g.ux.(i) and ay = -.g.uy.(i) in
+  let bx = -.g.ux.(j) and by = -.g.uy.(j) in
+  join p ~outer:(not (left g j i)) g.xs.(i) g.ys.(i) ax ay bx by
+
+(* [polyline p xs ys n ~closed ~starts ~stops ~dx ~dy] strokes the subpath of
+   the [n] points of [xs] and [ys], no two consecutive ones equal. An open one
+   has a cap at its first point if [starts] and at its last if [stops]. A single
+   point has the direction [(dx, dy)], or none if both are [0.]. *)
+let polyline p xs ys n ~closed ~starts ~stops ~dx ~dy =
   if n = 1 then begin
     let x = xs.(0) and y = ys.(0) in
     match p.cap with
@@ -254,59 +293,27 @@ let polyline p xs ys n ~closed ~starts ~ends ~dx ~dy =
       ux.(i) <- p.pt.(0);
       uy.(i) <- p.pt.(1)
     done;
-    let hw = p.hw in
-    (* [left i j] is whether the corner from segment [i] to [j] has its outer
-       side on the left: whether it turns right, or straight back. Both passes
-       of the outline ask it of the corner in this order, so that exactly one
-       draws its join, whatever the rounding of the turn. *)
-    let left i j = (ux.(i) *. uy.(j)) -. (uy.(i) *. ux.(j)) <= 0. in
-    (* Forward along the left. *)
+    let l = segs - 1 and g = { xs; ys; ux; uy } and hw = p.hw in
     move_to p (xs.(0) -. (uy.(0) *. hw)) (ys.(0) +. (ux.(0) *. hw));
-    for i = 1 to segs - 1 do
-      line_to p (xs.(i) -. (uy.(i - 1) *. hw)) (ys.(i) +. (ux.(i - 1) *. hw));
-      join p
-        ~outer:(left (i - 1) i)
-        xs.(i) ys.(i)
-        ux.(i - 1)
-        uy.(i - 1)
-        ux.(i) uy.(i)
+    for i = 1 to l do
+      turn_forth p g (i - 1) i
     done;
-    let l = segs - 1 in
     if closed then begin
-      line_to p (xs.(0) -. (uy.(l) *. hw)) (ys.(0) +. (ux.(l) *. hw));
-      join p ~outer:(left l 0) xs.(0) ys.(0) ux.(l) uy.(l) ux.(0) uy.(0);
+      turn_forth p g l 0;
       close p;
-      (* Backward along the right, the left of the way back. *)
       move_to p (xs.(0) +. (uy.(l) *. hw)) (ys.(0) -. (ux.(l) *. hw))
     end
     else begin
-      line_to p (xs.(n - 1) -. (uy.(l) *. hw)) (ys.(n - 1) +. (ux.(l) *. hw));
-      if ends then cap p xs.(n - 1) ys.(n - 1) ux.(l) uy.(l)
-      else
-        line_to p (xs.(n - 1) +. (uy.(l) *. hw)) (ys.(n - 1) -. (ux.(l) *. hw))
+      forth p g l (n - 1);
+      if stops then cap p xs.(n - 1) ys.(n - 1) ux.(l) uy.(l)
+      else back p g l (n - 1)
     end;
     for i = l downto 1 do
-      line_to p (xs.(i) +. (uy.(i) *. hw)) (ys.(i) -. (ux.(i) *. hw));
-      join p
-        ~outer:(not (left (i - 1) i))
-        xs.(i) ys.(i)
-        (-.ux.(i))
-        (-.uy.(i))
-        (-.ux.(i - 1))
-        (-.uy.(i - 1))
+      turn_back p g (i - 1) i
     done;
-    if closed then begin
-      line_to p (xs.(0) +. (uy.(0) *. hw)) (ys.(0) -. (ux.(0) *. hw));
-      join p
-        ~outer:(not (left l 0))
-        xs.(0) ys.(0)
-        (-.ux.(0))
-        (-.uy.(0))
-        (-.ux.(l))
-        (-.uy.(l))
-    end
+    if closed then turn_back p g l 0
     else begin
-      line_to p (xs.(0) +. (uy.(0) *. hw)) (ys.(0) -. (ux.(0) *. hw));
+      back p g 0 0;
       if starts then cap p xs.(0) ys.(0) (-.ux.(0)) (-.uy.(0))
     end;
     close p
@@ -333,22 +340,30 @@ let[@inline] push b x y =
   Array.unsafe_set b.ys b.n y;
   b.n <- b.n + 1
 
+(* How far apart, in pixels along an axis, the points a subpath keeps are. *)
+let spacing = 0.05
+
 (* [far m x0 y0 x1 y1] is [true] iff [m] maps the vector from [(x0, y0)] to
    [(x1, y1)] more than a twentieth of a pixel along an axis. A vector that
    overflows is far, as is one that [m] maps beyond the floats. *)
 let[@inline] far (m : Affine.t) x0 y0 x1 y1 =
   let dx = x1 -. x0 and dy = y1 -. y0 in
   (not (Float.abs dx < Float.infinity && Float.abs dy < Float.infinity))
-  || (not (Float.abs ((m.xx *. dx) +. (m.xy *. dy)) <= 0.05))
-  || not (Float.abs ((m.yx *. dx) +. (m.yy *. dy)) <= 0.05)
+  || (not (Float.abs ((m.xx *. dx) +. (m.xy *. dy)) <= spacing))
+  || not (Float.abs ((m.yx *. dx) +. (m.yy *. dy)) <= spacing)
 
-(* [strip p src kept ~closed ~ends] sets [kept] to the points of [src] without
-   those within a twentieth of a pixel of the point kept before them, and, for a
-   closed subpath, of its first point. With [ends], [src] is a dash, whose first
-   point gives way to a point of the subpath within that distance. It is the
-   direction of the first segment of [src] of positive length, or [(0., 0.)] if
-   there is none. *)
-let strip p src kept ~closed ~ends =
+(* [apart m ~exact x0 y0 x1 y1] is [true] iff the two points differ, if [exact],
+   or are [far]. *)
+let[@inline] apart m ~exact x0 y0 x1 y1 =
+  if exact then x0 <> x1 || y0 <> y1 else far m x0 y0 x1 y1
+
+(* [strip p src kept ~closed ~dash ~exact] sets [kept] to the points of [src]
+   but those within [spacing] of the point kept before them and, for a closed
+   subpath, of its first point, or, if [exact], equal to them. The first point
+   of a [dash] gives way to a point of its subpath within that distance. It is
+   the direction of the first segment of [src] of positive length, or [(0., 0.)]
+   if there is none. *)
+let strip p src kept ~closed ~dash ~exact =
   let m = p.m in
   kept.n <- 0;
   let ux = ref 0. and uy = ref 0. in
@@ -362,8 +377,8 @@ let strip p src kept ~closed ~ends =
         ux := p.pt.(0);
         uy := p.pt.(1)
       end;
-      if far m px py x y then push kept x y
-      else if ends && kept.n = 1 && i < src.n - 1 then begin
+      if apart m ~exact px py x y then push kept x y
+      else if dash && kept.n = 1 && i < src.n - 1 then begin
         kept.xs.(0) <- x;
         kept.ys.(0) <- y
       end
@@ -371,24 +386,10 @@ let strip p src kept ~closed ~ends =
   done;
   if closed && kept.n > 1 then begin
     let l = kept.n - 1 in
-    if not (far m kept.xs.(0) kept.ys.(0) kept.xs.(l) kept.ys.(l)) then
+    if not (apart m ~exact kept.xs.(0) kept.ys.(0) kept.xs.(l) kept.ys.(l)) then
       kept.n <- l
   end;
   (!ux, !uy)
-
-(* [unstripped src kept] sets [kept] to the points of the closed subpath [src]
-   but exact repeats. A closed subpath that would keep fewer than three points
-   strokes these instead, since its outline has no caps to stand for it. *)
-let unstripped src kept =
-  kept.n <- 0;
-  for i = 0 to src.n - 1 do
-    let x = Array.unsafe_get src.xs i and y = Array.unsafe_get src.ys i in
-    if kept.n = 0 || x <> kept.xs.(kept.n - 1) || y <> kept.ys.(kept.n - 1) then
-      push kept x y
-  done;
-  let l = kept.n - 1 in
-  if l > 0 && kept.xs.(l) = kept.xs.(0) && kept.ys.(l) = kept.ys.(0) then
-    kept.n <- l
 
 (* Dashes *)
 
@@ -398,12 +399,19 @@ type dashes = {
   offset : float;
   mutable index : int;  (** The pattern's current length: a dash if even. *)
   mutable rest : float;  (** What remains of it. *)
+  spine : points;
+      (** The points of the subpath that stripping it keeps: dashes are cut from
+          the polyline of these alone. *)
+  piece : points;  (** The dash being cut. *)
 }
 
+(* The least period of a pattern, in pixels, that is not drawn solid: pixels
+   show nothing of a finer one's dashes, and walking them would take a step for
+   each. *)
+let least_period = 0.001
+
 (* [dashes p k s] is the dashes of [s], their lengths multiplied by [k], stroked
-   by [p], or [None] for a solid stroke. A pattern whose period is below a
-   hundredth of [p]'s tolerance, a thousandth of a pixel, is solid: pixels show
-   nothing of its dashes, and walking them would take a step for each. *)
+   by [p], or [None] for a solid stroke. *)
 let dashes p k s =
   match Stroke.dash s with
   | [] -> None
@@ -411,7 +419,7 @@ let dashes p k s =
       let d = Array.of_list (List.map (fun l -> l *. k) d) in
       let pattern = if Array.length d mod 2 = 1 then Array.append d d else d in
       let period = Array.fold_left ( +. ) 0. pattern in
-      if period < 0.01 *. p.tol then None
+      if period *. Affine.stretch p.m < least_period then None
       else
         Some
           {
@@ -420,6 +428,8 @@ let dashes p k s =
             offset = Stroke.dash_offset s *. k;
             index = 0;
             rest = 0.;
+            spine = points ();
+            piece = points ();
           }
 
 let next d =
@@ -456,26 +466,27 @@ type subpaths = {
   pen : t;
   dashes : dashes option;
   raw : points;  (** The subpath being flattened. *)
-  piece : points;  (** The dash being cut. *)
-  spine : points;
-      (** The points of the subpath that stripping it keeps: dashes are cut from
-          the polyline of these alone. *)
-  kept : points;
+  kept : points;  (** The points of the subpath or dash being stroked. *)
 }
 
-let stroke_points s pts ~closed ~dash:ends ~starts ~stops ~dx ~dy =
+(* [stroke_points s pts ~closed ~dash ~starts ~stops ~dx ~dy] strokes the
+   subpath of the points [pts], a [dash] along [(dx, dy)] or not, as [polyline].
+   A closed subpath that would keep fewer than three points strokes them all but
+   exact repeats, since its outline has no caps to stand for it. *)
+let stroke_points s pts ~closed ~dash ~starts ~stops ~dx ~dy =
   let p = s.pen in
-  let ddx, ddy = strip p pts s.kept ~closed ~ends in
-  if closed && s.kept.n < 3 then unstripped pts s.kept;
+  let strip = strip p pts s.kept ~closed ~dash in
+  let ddx, ddy = strip ~exact:false in
+  if closed && s.kept.n < 3 then ignore (strip ~exact:true);
   (* A dash lies along the line its walk gives. Its points, from origins along
      that line or mapped back from the page, only round it: two of them within a
      twentieth of a pixel give its caps the direction of their rounding. *)
   let dx, dy =
-    if ends || (ddx = 0. && ddy = 0.) then (dx, dy) else (ddx, ddy)
+    if dash || (ddx = 0. && ddy = 0.) then (dx, dy) else (ddx, ddy)
   in
   polyline p s.kept.xs s.kept.ys s.kept.n
     ~closed:(closed && s.kept.n > 1)
-    ~starts ~ends:stops ~dx ~dy
+    ~starts ~stops ~dx ~dy
 
 (* [dash_piece s d] is the functions that draw the dashes of the pieces of a
    subpath [Path.near] gives them. An end of a dash is an end of the pattern or
@@ -486,21 +497,21 @@ let dash_piece s d =
   let x = ref 0. and y = ref 0. and ux = ref 0. and uy = ref 0. in
   let starts = ref true and far = ref 0. in
   let flush stops =
-    if s.piece.n > 0 then
-      stroke_points s s.piece ~closed:false ~dash:true ~starts:!starts ~stops
+    if d.piece.n > 0 then
+      stroke_points s d.piece ~closed:false ~dash:true ~starts:!starts ~stops
         ~dx:!ux ~dy:!uy;
-    s.piece.n <- 0;
+    d.piece.n <- 0;
     starts := true
   in
   let start l x0 y0 =
     restart d;
     advance d l;
-    far := Float.abs d.offset +. l;
+    far := d.offset +. l;
     x := x0;
     y := y0;
     if is_dash d then begin
       starts := l = 0.;
-      push s.piece x0 y0
+      push d.piece x0 y0
     end
   in
   let line x1 y1 =
@@ -516,18 +527,18 @@ let dash_piece s d =
           ((p.m.xx *. !ux) +. (p.m.xy *. !uy))
           ((p.m.yx *. !ux) +. (p.m.yy *. !uy))
       in
-      if d.period *. px_len < 0.001 then begin
-        if s.piece.n = 0 then push s.piece x0 y0;
+      if d.period *. px_len < least_period then begin
+        if d.piece.n = 0 then push d.piece x0 y0;
         advance d len;
-        push s.piece x1 y1
+        push d.piece x1 y1
       end
       else begin
         if not (is_dash d) then flush true;
         let pos = ref 0. in
-        let at l = push s.piece (x0 +. (!ux *. l)) (y0 +. (!uy *. l)) in
+        let at l = push d.piece (x0 +. (!ux *. l)) (y0 +. (!uy *. l)) in
         while !pos +. d.rest <= len do
           if is_dash d then begin
-            if s.piece.n = 0 then at !pos;
+            if d.piece.n = 0 then at !pos;
             at (!pos +. d.rest);
             flush true
           end;
@@ -535,8 +546,8 @@ let dash_piece s d =
           next d
         done;
         if is_dash d then begin
-          if s.piece.n = 0 then at !pos;
-          push s.piece x1 y1
+          if d.piece.n = 0 then at !pos;
+          push d.piece x1 y1
         end;
         d.rest <- d.rest -. (len -. !pos)
       end;
@@ -550,7 +561,7 @@ let dash_piece s d =
   let stop ends =
     if ends && (not (is_dash d)) && d.rest <= 16. *. epsilon_float *. !far then begin
       flush true;
-      push s.piece !x !y
+      push d.piece !x !y
     end;
     flush ends
   in
@@ -566,15 +577,15 @@ let subpath s ~closed =
     done;
     match s.dashes with
     | Some d when !moves ->
-        let spine = s.spine in
-        let dx, dy = strip p raw spine ~closed ~ends:false in
+        let spine = d.spine in
+        let dx, dy = strip p raw spine ~closed ~dash:false ~exact:false in
         if spine.n = 1 then begin
           restart d;
           if is_dash d then begin
-            push s.piece spine.xs.(0) spine.ys.(0);
-            stroke_points s s.piece ~closed:false ~dash:true ~starts:true
+            push d.piece spine.xs.(0) spine.ys.(0);
+            stroke_points s d.piece ~closed:false ~dash:true ~starts:true
               ~stops:true ~dx ~dy;
-            s.piece.n <- 0
+            d.piece.n <- 0
           end
         end
         else begin
@@ -615,7 +626,7 @@ let in_range p k s =
 (* The widest reach, in pixels, at which a solid stroke's curves are flattened
    only near the page: 65536² tenths of a pixel, where the chords near the page
    pass the 65536 of a cubic that [Path.flatten] cuts whole. *)
-let widest_windowed = 0.1 *. 65536. *. 65536.
+let widest_windowed = flatness *. 65536. *. 65536.
 
 (* [stroke cover clip m ~pen s path] deposits in [cover] the outline of [path]
    stroked with [s], its lengths multiplied by [pen], in the coordinates that
@@ -638,18 +649,8 @@ let stroke cover clip m ~pen:k s path =
         let k = k *. u and m = Affine.(m * scale (1. /. u) (1. /. u)) in
         (create cover clip m k s, k, Path.transform (Affine.scale u u) path)
     in
-    let dashes = dashes pen k s and kept = points () in
-    let s =
-      {
-        pen;
-        dashes;
-        raw = points ();
-        piece = points ();
-        (* A solid stroke reads no spine. *)
-        spine = (if Option.is_none dashes then kept else points ());
-        kept;
-      }
-    in
+    let dashes = dashes pen k s in
+    let s = { pen; dashes; raw = points (); kept = points () } in
     (* A solid stroke's curves are flattened to a tenth of a pixel where the map
        takes them onto the page grown by the pen's reach, tested forward through
        the map. Near the page that takes chords in proportion to the square root
