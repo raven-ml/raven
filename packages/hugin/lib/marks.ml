@@ -166,7 +166,7 @@ let length : type d r.
     (d, r) channel ->
     Mark.binding =
  fun ?band ?stack role ch ->
-  match kind ch with
+  match Mark.kind ch with
   | Some Scale.Quantitative ->
       on ~imply:(Scale.linear ~zero:true ()) ?stack role ch
   | Some Scale.Categorical -> on ?imply:band ?stack role ch
@@ -180,7 +180,7 @@ let position ?band ?stack role ~alone = function
 let holds : type d r. (d, r) channel option -> _ = function
   | None -> `Nothing
   | Some ch -> (
-      match kind ch with
+      match Mark.kind ch with
       | None -> `Constant
       | Some Scale.Quantitative -> `Quantities
       | Some Scale.Temporal -> `Instants
@@ -189,7 +189,7 @@ let holds : type d r. (d, r) channel option -> _ = function
 (* [given_by_edges ch] is [true] iff [ch] is a position given by edges, which
    binds its other end. *)
 let given_by_edges = function
-  | Some ch -> Option.is_some (edges_axis ch)
+  | Some ch -> Option.is_some (Mark.edges_axis ch)
   | None -> false
 
 let facets fx fy = [ opt Role.fx fx; opt Role.fy fy ]
@@ -1264,7 +1264,7 @@ let draw_contour rows =
    field's extent is its grid, so it implies [nice] off on quantities. *)
 let grid : type d r. (d, r) Role.t -> (d, r) channel -> Mark.binding =
  fun role ch ->
-  match kind ch with
+  match Mark.kind ch with
   | Some Scale.Quantitative -> on ~imply:(Scale.linear ~nice:false ()) role ch
   | Some (Scale.Categorical | Scale.Temporal) | None -> on role ch
 
@@ -1285,13 +1285,13 @@ let sampled name ?swatch ?x ?y each bindings draw =
     err name "the shape %a has fewer than two axes" pp_shape shape;
   (* The defaults, [index (-1)] and [index (-2)], vary along their own axes. *)
   let can_vary c a =
-    match c with Some c -> varies shape c a | None -> false
+    match c with Some c -> Mark.varies shape c a | None -> false
   in
   if can_vary x (-2) then err name "x can vary along the rows of the grid";
   if can_vary y (-1) then err name "y can vary along the columns of the grid";
   List.iter
     (fun (channel, Any c) ->
-      if varies shape c (-2) || varies shape c (-1) then
+      if Mark.varies shape c (-2) || Mark.varies shape c (-1) then
         err name "%s can vary along the grid" channel)
     (List.filter_map Fun.id each);
   Mark.v ~name ~reduce:Figure.Fields ?swatch bindings draw
@@ -1299,7 +1299,7 @@ let sampled name ?swatch ?x ?y each bindings draw =
 let named name c = Option.map (fun c -> (name, Any c)) c
 
 let contour ?x ?y ?opacity ?fx ?fy ~fill () =
-  if Option.is_none (kind fill) then err "contour" "fill is a constant";
+  if Option.is_none (Mark.kind fill) then err "contour" "fill is a constant";
   sampled "contour" ?x ?y
     [ named "opacity" opacity; named "fx" fx; named "fy" fy ]
     (Some (on ~imply:(Scale.linear ~steps:`Ticks ()) Role.fill fill)
@@ -1383,7 +1383,7 @@ let draw_isoline rows =
         colours.(first) (Mark.project rows lines))
 
 let isoline ?x ?y ?stroke ?width ?dash ?opacity ?fx ?fy ?levels ~z () =
-  if Option.is_none (kind z) then err "isoline" "z is a constant";
+  if Option.is_none (Mark.kind z) then err "isoline" "z is a constant";
   Option.iter
     (fun ls ->
       if Array.exists Float.is_nan ls then err "isoline" "a level is NaN")

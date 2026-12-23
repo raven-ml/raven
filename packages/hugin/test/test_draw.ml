@@ -884,14 +884,14 @@ let bound = function
 (* [varies_of shape spec a] is [varies] of the channel [spec] describes. *)
 let varies_of shape spec a =
   match spec with
-  | Tensor s -> varies shape (num (distinct s)) a
-  | Codes s -> varies shape (cat (codes s)) a
-  | Strings_of n -> varies shape (strings (labels n)) a
-  | Floats_of n -> varies shape (Hugin.floats (values n)) a
-  | Instants_of n -> varies shape (instants (seconds n)) a
-  | Index_of k -> varies shape (index k) a
-  | Dim_of k -> varies shape (dim k) a
-  | Constant -> varies shape (const (Text.v "c")) a
+  | Tensor s -> Mark.varies shape (num (distinct s)) a
+  | Codes s -> Mark.varies shape (cat (codes s)) a
+  | Strings_of n -> Mark.varies shape (strings (labels n)) a
+  | Floats_of n -> Mark.varies shape (Hugin.floats (values n)) a
+  | Instants_of n -> Mark.varies shape (instants (seconds n)) a
+  | Index_of k -> Mark.varies shape (index k) a
+  | Dim_of k -> Mark.varies shape (dim k) a
+  | Constant -> Mark.varies shape (const (Text.v "c")) a
 
 (* A mark's shape and a channel that broadcasts to it without growing it. *)
 let gen_channel =

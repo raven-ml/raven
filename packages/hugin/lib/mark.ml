@@ -5,6 +5,10 @@
 
 open Figure
 
+let kind = Channel.scale_kind
+let edges_axis = Channel.edges_axis
+let varies = Channel.varies
+
 type nonrec binding = binding
 
 let bind (type d r) ?imply ?stack (role : (d, r) Role.t) (ch : (d, r) Channel.t)

@@ -12,6 +12,12 @@ module Text := Hugin_text.Text
 module Picture := Hugin_vg.Picture
 module Scale := Hugin_kit.Scale
 
+(** {1:channels Channels} *)
+
+val kind : ('d, 'r) Channel.t -> 'd Scale.kind option
+val edges_axis : ('d, 'r) Channel.t -> int option
+val varies : int array -> ('d, 'r) Channel.t -> int -> bool
+
 (** {1:bindings Bindings} *)
 
 type binding = Figure.binding

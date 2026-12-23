@@ -723,9 +723,9 @@ let centers_ =
             (list (option int))
             [ Some (-1); Some (-2); Some 0 ]
             [
-              edges_axis (centers (num v));
-              edges_axis (centers (num (f32 [| 3; 1 |])));
-              edges_axis (centers (index 0));
+              Mark.edges_axis (centers (num v));
+              Mark.edges_axis (centers (num (f32 [| 3; 1 |])));
+              Mark.edges_axis (centers (index 0));
             ]);
     ]
 
@@ -879,13 +879,15 @@ let edges_ =
                ]));
       cases "edges_axis is the axis as given, or none" ~id:fst
         [
-          ("edges by default", (Some (-1), edges_axis (edges (num v))));
-          ("edges along axis 0", (Some 0, edges_axis (edges ~axis:0 (num v))));
+          ("edges by default", (Some (-1), Mark.edges_axis (edges (num v))));
+          ( "edges along axis 0",
+            (Some 0, Mark.edges_axis (edges ~axis:0 (num v))) );
           ( "mapped edges",
-            (Some 2, edges_axis (map_range Fun.id (edges ~axis:2 (num v)))) );
-          ("a tensor", (None, edges_axis (num v)));
-          ("a constant", (None, edges_axis (const 0.5)));
-          ("an index", (None, edges_axis (index 0)));
+            (Some 2, Mark.edges_axis (map_range Fun.id (edges ~axis:2 (num v))))
+          );
+          ("a tensor", (None, Mark.edges_axis (num v)));
+          ("a constant", (None, Mark.edges_axis (const 0.5)));
+          ("an index", (None, Mark.edges_axis (index 0)));
         ]
         (fun (_, (expected, got)) -> equal (option int) expected got);
       cases "varies along its axis alone, where it has more than one cell"
@@ -898,7 +900,7 @@ let edges_ =
           ("an axis the shape lacks", [| 3 |], 1, 1, false);
         ]
         (fun (_, shape, axis, a, expected) ->
-          equal bool expected (varies shape (edges ~axis (num e4)) a));
+          equal bool expected (Mark.varies shape (edges ~axis (num e4)) a));
     ]
 
 let kind_ =
@@ -917,21 +919,25 @@ let kind_ =
       cases "is the kind of the scale a lift reads, or none for a constant"
         ~id:(fun (n, _, _) -> n)
         [
-          ("num", "quantitative", fun () -> quantitative (kind (num v)));
+          ("num", "quantitative", fun () -> quantitative (Mark.kind (num v)));
           ( "floats",
             "quantitative",
-            fun () -> quantitative (kind (floats [| 0. |])) );
-          ("index", "quantitative", fun () -> quantitative (kind (index 0)));
-          ("a float constant", "none", fun () -> quantitative (kind (const 0.5)));
+            fun () -> quantitative (Mark.kind (floats [| 0. |])) );
+          ("index", "quantitative", fun () -> quantitative (Mark.kind (index 0)));
+          ( "a float constant",
+            "none",
+            fun () -> quantitative (Mark.kind (const 0.5)) );
           ( "time",
             "temporal",
-            fun () -> temporal (kind (time Time.S (i64 [| 1 |]))) );
-          ("cat", "categorical", fun () -> categorical (kind (cat codes)));
+            fun () -> temporal (Mark.kind (time Time.S (i64 [| 1 |]))) );
+          ("cat", "categorical", fun () -> categorical (Mark.kind (cat codes)));
           ( "strings",
             "categorical",
-            fun () -> categorical (kind (strings [| "a" |])) );
-          ("dim", "categorical", fun () -> categorical (kind (dim 0)));
-          ("a string constant", "none", fun () -> categorical (kind (const "a")));
+            fun () -> categorical (Mark.kind (strings [| "a" |])) );
+          ("dim", "categorical", fun () -> categorical (Mark.kind (dim 0)));
+          ( "a string constant",
+            "none",
+            fun () -> categorical (Mark.kind (const "a")) );
         ]
         (fun (_, expected, got) -> equal string expected (got ()));
     ]

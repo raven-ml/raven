@@ -7,8 +7,7 @@
 
     {!Marks} opens this module and names nothing else of the library but
     {!Figure.Fields}, for a warning, so a user can write each built-in mark
-    against {!Hugin}. Every name here is documented in {!Hugin}; {!kind} is
-    {!Channel.scale_kind}. *)
+    against {!Hugin}. Every name here is documented in {!Hugin}. *)
 
 module P2 = Hugin_gg.P2
 module Box2 = Hugin_gg.Box2
@@ -93,10 +92,6 @@ val centers : ('d, float) channel -> ('d, float) channel
 
 val within :
   (string, float) channel -> (string, float) channel -> (string, float) channel
-
-val edges_axis : ('d, 'r) channel -> int option
-val kind : ('d, 'r) channel -> 'd Scale.kind option
-val varies : int array -> ('d, 'r) channel -> int -> bool
 
 (* Extending *)
 

@@ -517,13 +517,6 @@ val within :
     {!edges}, {!centers} or [within]. The mark raises when it is made if the
     channel is bound to a role other than [x] and [y]. *)
 
-val edges_axis : ('d, 'r) channel -> int option
-(** [edges_axis c] is [Some k] if [c] is given by {!edges} or {!centers} along
-    the axis [k], under its {!map_range}s, and [None] otherwise. [k] is as given
-    to {!edges} and {!index}, and counts from the last for other centres. A mark
-    chooses with it what it binds, as with {!kind}: {!rect} takes an [x] of
-    edges for the ends of a cell. *)
-
 val const : 'r -> ('d, 'r) channel
 (** [const v] is [v] for every row, in the range of the role it is bound to
     ({!section-roles}): [~x:(const 0.5)] is the middle of the panel, and
@@ -550,20 +543,6 @@ val unkeyed : ('d, 'r) channel -> ('d, 'r) channel
     its scale's domain, and its mark draws no key for it. In
     [layer [ line ~y ~stroke:run (); dot ~x ~y ~fill:(unkeyed run) () ]] the
     keys of [run] are lines. *)
-
-val kind : ('d, 'r) channel -> 'd Scale.kind option
-(** [kind c] is the kind of the scale that reads the data of [c], or [None] if
-    [c] is a constant. A mark chooses with it what it implies on that scale
-    ({!Mark.bind}). *)
-
-val varies : int array -> ('d, 'r) channel -> int -> bool
-(** [varies shape c a] is [true] iff the values of [c] can differ along the axis
-    [a] of a mark of shape [shape] ({!Mark.broadcast}), [a] counting from the
-    last axis if negative: a tensor or an array whose dimension aligned with [a]
-    exceeds [1], an {!index} or a {!dim} of the axis [a] if its length exceeds
-    [1], {!edges} along [a] if its length exceeds [1], or a {!within} either of
-    whose channels can. It is [false] for a constant and if [shape] has no axis
-    [a]. *)
 
 (** {1:marks Marks}
 
@@ -941,8 +920,8 @@ val contour :
 
     Raises [Invalid_argument] if the mark's shape has fewer than two axes, if
     [fill] is a constant, if [x] or [y] can vary along the axis it must not vary
-    along ({!varies}), or if [opacity], [fx] or [fy], which hold one value per
-    field, can vary along either axis of the grid. *)
+    along ({!Mark.varies}), or if [opacity], [fx] or [fy], which hold one value
+    per field, can vary along either axis of the grid. *)
 
 val isoline :
   ?x:('x, float) channel ->
@@ -1003,7 +982,7 @@ val isoline :
 
     Raises [Invalid_argument] if a level is NaN, if [z] is a constant, if the
     mark's shape has fewer than two axes, if [x] or [y] can vary along the axis
-    it must not vary along ({!varies}), or if [stroke], [width], [dash],
+    it must not vary along ({!Mark.varies}), or if [stroke], [width], [dash],
     [opacity], [fx] or [fy], which hold one value per field, can vary along
     either axis of the grid. *)
 
@@ -1916,6 +1895,31 @@ end
     reduced where it lives, and calls the draw function once for each panel the
     mark has a row to draw in, with that panel's rows. *)
 module Mark : sig
+  (** {1:channels Channels}
+
+      What a mark reads of the channels it is given, to choose what it binds. *)
+
+  val kind : ('d, 'r) channel -> 'd Scale.kind option
+  (** [kind c] is the kind of the scale that reads the data of [c], or [None] if
+      [c] is a constant. A mark chooses with it what it implies on that scale
+      ({!bind}). *)
+
+  val edges_axis : ('d, 'r) channel -> int option
+  (** [edges_axis c] is [Some k] if [c] is given by {!Hugin.edges} or
+      {!Hugin.centers} along the axis [k], under its {!Hugin.map_range}s, and
+      [None] otherwise. [k] is as given to {!Hugin.edges} and {!Hugin.index},
+      and counts from the last for other centres. {!rect} takes an [x] of edges
+      for the ends of a cell. *)
+
+  val varies : int array -> ('d, 'r) channel -> int -> bool
+  (** [varies shape c a] is [true] iff the values of [c] can differ along the
+      axis [a] of a mark of shape [shape] ({!broadcast}), [a] counting from the
+      last axis if negative: a tensor or an array whose dimension aligned with
+      [a] exceeds [1], a {!Hugin.index} or a {!Hugin.dim} of the axis [a] if its
+      length exceeds [1], {!Hugin.edges} along [a] if its length exceeds [1], or
+      a {!Hugin.within} either of whose channels can. It is [false] for a
+      constant and if [shape] has no axis [a]. *)
+
   (** {1:bindings Bindings} *)
 
   type binding
@@ -2308,7 +2312,7 @@ module Mark : sig
       - two bindings bind one role or roles of one name;
       - [x2] is bound without [x] or [y2] without [y];
       - [x] and [x2], or [y] and [y2], are bound to channels of two
-        {{!Hugin.kind}kinds};
+        {{!kind}kinds};
       - [x] is stacked and [x2] bound, [y] is stacked and [y2] bound, or both
         [x] and [y] are stacked ({!bind});
       - a channel with a [scale] or a [title] is bound to a role that reads no
