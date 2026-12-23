@@ -2182,12 +2182,17 @@ module Make () : S = struct
         in
         store_vector (n * w) (address at) x
 
-  let computed ~is_settled u =
-    match Ops.op u with
-    | Op.Cast -> converted u
+  let computed ~is_settled ~in_turn u =
+    match (Ops.op u, Ops.src u) with
+    | Op.Cast, _ -> converted u
+    | Op.Where, [ c; a; b ] when in_memory a ->
+        Some (select_general Dtype.Uint64 64 c (pointer a) (pointer b))
     | _ when in_vector u && compares u -> Some (compared_lanes u)
-    | _ when in_vector u -> on_vector ~is_settled u
-    | _ -> on_general u
+    | _ -> (
+        match in_turn u with
+        | Some _ as turned -> turned
+        | None when in_vector u -> on_vector ~is_settled u
+        | None -> on_general u)
 
   let jump_if condition place flags =
     ins Dtype.Void (of_width condition jump) [ place; flags ]
@@ -2220,14 +2225,12 @@ module Make () : S = struct
     {
       Lines.name = "X86";
       rows = by_name;
-      pointer;
       loaded;
       stored;
       indexed;
       reinterpreted;
-      computed = computed ~is_settled;
-      by_flags;
-      select_pointer = select_general Dtype.Uint64 64;
+      computed =
+        computed ~is_settled ~in_turn:(Selection.in_turn ~by_flags sink);
       jump =
         (fun ~holds c place ->
           let compare, condition = flags c in

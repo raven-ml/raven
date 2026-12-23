@@ -1667,13 +1667,17 @@ module Make () : S = struct
         in
         store_vector (n * w) (address at) x
 
-  let computed u =
-    let n = lanes u in
-    match Ops.op u with
-    | Op.Cast -> converted u
-    | _ when n > 1 && compares u -> Some (compared_lanes u)
-    | _ when in_vector u -> on_vector u
-    | _ -> on_general u
+  let computed ~in_turn u =
+    match (Ops.op u, Ops.src u) with
+    | Op.Cast, _ -> converted u
+    | Op.Where, [ c; a; b ] when in_memory a ->
+        Some (select_general Dtype.Uint64 64 c (pointer a) (pointer b))
+    | _ when lanes u > 1 && compares u -> Some (compared_lanes u)
+    | _ -> (
+        match in_turn u with
+        | Some _ as turned -> turned
+        | None when in_vector u -> on_vector u
+        | None -> on_general u)
 
   let jump_if condition place flags =
     ins Dtype.Void (of_width condition jump) [ place; flags ]
@@ -1693,18 +1697,15 @@ module Make () : S = struct
         List.filter is_written (List.map number (general_file @ vector_file));
     }
 
-  let selection =
+  let selection sink =
     {
       Lines.name = "ARM64";
       rows = by_name;
-      pointer;
       loaded;
       stored;
       indexed;
       reinterpreted;
-      computed;
-      by_flags;
-      select_pointer = select_general Dtype.Uint64 64;
+      computed = computed ~in_turn:(Selection.in_turn ~by_flags sink);
       jump =
         (fun ~holds c place ->
           let compare, condition = flags c in
@@ -1853,7 +1854,7 @@ module Make () : S = struct
   let em_aarch64 = 183 (* ELF's number of the machine *)
 
   let isa =
-    Lines.isa ~reads_lanes:true ~selection:(Fun.const selection) ~meeting:None
+    Lines.isa ~reads_lanes:true ~selection ~meeting:None
       ~files:
         (Fun.const
            [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])

@@ -2304,10 +2304,6 @@ module Make () : S = struct
     else if not (k.varying c) then by by_flag (goes_on ())
     else by (if holds then s_cbranch_execnz else s_cbranch_execz) (goes_on ())
 
-  (* An access takes its gate, so that no address is chosen by one. *)
-  let chosen_pointer _ =
-    invalid_arg "AMD has no instructions for a choice of addresses"
-
   let selection sink =
     let varying = Uniform.varying sink in
     let k =
@@ -2321,15 +2317,11 @@ module Make () : S = struct
     {
       Lines.name = "AMD";
       rows = by_name;
-      pointer = chosen_pointer;
       loaded = loaded k;
       stored = stored k;
       indexed = indexed k;
       reinterpreted;
       computed = computed k;
-      (* Masks are joined in one line. *)
-      by_flags = (fun _ _ -> false);
-      select_pointer = (fun _ _ -> chosen_pointer);
       jump = jump k;
       own = own k;
     }

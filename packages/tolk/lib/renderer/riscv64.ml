@@ -1893,9 +1893,11 @@ module Make () : S = struct
 
   let computed cpu u =
     let n = lanes u in
-    match Ops.op u with
-    | Op.Cast -> converted cpu u
-    | Op.Stack -> Some (gathered cpu u)
+    match (Ops.op u, Ops.src u) with
+    | Op.Cast, _ -> converted cpu u
+    | Op.Stack, _ -> Some (gathered cpu u)
+    | Op.Where, [ c; a; b ] when in_memory a ->
+        Some (select_general Dtype.Uint64 c (pointer cpu a) (pointer cpu b))
     | _ when n > 1 && compares_numbers u -> Some (compared_lanes cpu u)
     | _ when n > 1 && is_bool u -> on_masks u
     | _ when n > 1 -> on_vector cpu u
@@ -1925,15 +1927,11 @@ module Make () : S = struct
     {
       Lines.name = "RISCV64";
       rows = by_name;
-      pointer = pointer cpu;
       loaded = loaded cpu;
       stored = stored cpu;
       indexed = indexed cpu;
       reinterpreted = reinterpreted cpu;
       computed = computed cpu;
-      (* A selection reads a register. *)
-      by_flags = (fun _ _ -> false);
-      select_pointer = select_general Dtype.Uint64;
       (* A jump compares registers alone. *)
       jump =
         (fun ~holds c place ->

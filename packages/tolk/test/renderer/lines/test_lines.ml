@@ -16,19 +16,16 @@ let bare =
   {
     Lines.name = "Bare";
     rows = Lines.by_name [];
-    pointer = unasked;
     loaded = unasked;
     stored = unasked;
     indexed = unasked;
     reinterpreted = unasked;
     computed = unasked;
-    by_flags = (fun _ _ -> false);
-    select_pointer = (fun _ _ -> unasked);
     jump = (fun ~holds:_ _ -> unasked);
     own = (fun _ -> None);
   }
 
-let selected u = Ops.Pattern_matcher.rewrite (Lines.isel_matcher bare u) () u
+let selected u = Ops.Pattern_matcher.rewrite (Lines.isel_matcher bare) () u
 
 (* The nodes of [kernel] that a set answers for itself. *)
 let refused name op kernel =

@@ -45,14 +45,11 @@ let row_of table u =
 type ('operand, 'code) selection = {
   name : string;
   rows : ('operand, 'code) table;
-  pointer : Ops.t -> Ops.t;
   loaded : Ops.t -> Ops.t;
   stored : Ops.t -> Ops.t;
   indexed : Ops.t -> Ops.t;
   reinterpreted : Ops.t -> Ops.t;
   computed : Ops.t -> Ops.t option;
-  by_flags : Ops.t -> Ops.t -> bool;
-  select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
   jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
   own : Ops.t -> Ops.t option;
 }
@@ -79,15 +76,13 @@ let own s u =
   | Some x when x == u -> None
   | selected -> selected
 
-let select s ~in_turn u =
+let select s u =
   let is_value x = not Selection.(in_memory x || is_register x) in
   match (op u, src u) with
   | _ when is_literal u -> None
   | Op.Refparam, [ _; p ] -> Some p
   | Op.Load, _ -> Some (s.loaded u)
   | Op.Store, _ -> Some (s.stored u)
-  | Op.Where, [ c; a; b ] when Selection.(in_memory a || in_memory b) ->
-      Some (s.select_pointer c (s.pointer a) (s.pointer b))
   | Op.Index, [ v; _ ] when is_value v -> Some (s.indexed u)
   | Op.Stack, [ x ] -> Some x
   | Op.Stack, _ :: _ -> (
@@ -100,18 +95,15 @@ let select s ~in_turn u =
   | (Op.Param | Op.Binary | Op.Special | Op.Barrier | Op.Call | Op.Wmma), _ ->
       own s u
   | Op.Buffer, _ when addrspace u = Some Dtype.Local -> own s u
-  | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast -> (
-      match in_turn u with
-      | Some _ as turned -> turned
-      | None -> Some (computed s u))
+  | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
+      Some (computed s u)
   | _ -> None
 
-let isel_matcher s sink =
-  let in_turn = Selection.in_turn ~by_flags:s.by_flags sink in
+let isel_matcher s =
   Pattern_matcher.v (fun () ->
       [
         Pattern_matcher.rule (Upat.v ~op:Op.Set.all ~name:"u" ()) (fun m ->
-            select s ~in_turn (m "u"));
+            select s (m "u"));
       ])
 
 (* Around allocation *)
@@ -331,7 +323,7 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     ~assign_spill_slot ~spill ~fill ~framed ~asm set =
   let selection sink =
     let s = selection sink in
-    { Isa.isel_matcher = isel_matcher s sink; jump = s.jump }
+    { Isa.isel_matcher = isel_matcher s; jump = s.jump }
   in
   let after u =
     match allocated u with

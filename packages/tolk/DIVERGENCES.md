@@ -11852,8 +11852,8 @@ folded to another value.
 
 - **tinygrad:** `renderer/x86.py`, which puts each comparison in a register,
   joins them there and tests the result.
-- **tolk:** `Selection.in_turn`, in `Lines.isel_matcher`; the `by_flags` of
-  `X86` and `Arm64`.
+- **tolk:** `Selection.in_turn`, in the `computed` of `X86` and `Arm64`, with
+  the `by_flags` of each.
 - **Differs:** a scalar chosen by several comparisons joined by `and` or `or` is
   chosen by one, one of whose sides is chosen by the next, where nothing else
   reads the condition, no loop holds it, and the selection made still reads

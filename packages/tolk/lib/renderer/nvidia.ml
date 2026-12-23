@@ -2294,10 +2294,6 @@ module Make () : S = struct
     | Op.Buffer -> Some places.shared.segment
     | _ -> None
 
-  (* An access here has a guard, so none is of one of two addresses. *)
-  let select_pointer _ _ _ =
-    invalid_arg "no instruction of NVIDIA's selects an address"
-
   let selection sink =
     let is_copy u = Option.is_some (Cuda_plan.async_bytes u) in
     let places =
@@ -2310,14 +2306,11 @@ module Make () : S = struct
     {
       Lines.name = "NVIDIA";
       rows = by_name;
-      pointer = pointer places;
       loaded = loaded places;
       stored = stored places;
       indexed;
       reinterpreted;
       computed;
-      by_flags = (fun _ _ -> false);
-      select_pointer;
       jump;
       own = own places;
     }
