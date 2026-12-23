@@ -20,39 +20,65 @@ let horizontal = Guide.horizontal
 
 (* A node holds guides of type ['g]: their specifications, then the guides each
    pass lays out. *)
-type 'g node =
-  | Panel of {
-      id : id;
-      coord : Coord.t;
-      ratio : float option;
-          (* The height of the image of its y domain over that of its x
-             domain. *)
-      rooms : ends * ends; (* Of the scales its positions read. *)
-      marked : bool; (* Whether a mark lies in it. *)
-      guides : 'g list;
-    }
-  | Grid of 'g grid
+type 'g node = {
+  id : id;
+  guides : (int list * 'g) list;
+      (* Each with the cells it stands beside, by their place in the grid, or
+         none if it stands beside the whole node. *)
+  body : 'g body;
+}
+
+and 'g body = Panel of panel | Grid of 'g grid
+
+and panel = {
+  coord : Coord.t;
+  ratio : float option;
+      (* The height of the image of its y domain over that of its x domain. *)
+  rooms : ends * ends; (* Of the scales its positions read. *)
+  marked : bool; (* Whether a mark lies in it. *)
+}
 
 and 'g grid = {
-  id : id;
   widths : float array; (* The weights of its tracks. *)
   heights : float array;
   gap : float; (* In em. *)
   facets : bool; (* Its cells are the panels of one cell's facets. *)
   cells : 'g cell list;
-  guides : (int list * 'g) list;
-      (* Each with the block of cells it stands beside, by their place. *)
 }
 
 and 'g cell = { r0 : int; c0 : int; nr : int; nc : int; node : 'g node }
 
-(* [all g] is the block of every cell of [g]. *)
-let all g = List.mapi (fun i _ -> i) g.cells
 let path id segs = Nx.Ptree.Path.(v (segments id @ segs))
+let cells node = match node.body with Panel _ -> [] | Grid g -> g.cells
+
+(* [map_cells f node] is [node] with [f i c] for its cell [c] at the place
+   [i]. *)
+let map_cells f node =
+  match node.body with
+  | Panel _ -> node
+  | Grid g -> { node with body = Grid { g with cells = List.mapi f g.cells } }
+
+(* [rewrite f node] is [f] of [node], its cells rewritten before it. *)
+let rec rewrite f node =
+  f (map_cells (fun _ c -> { c with node = rewrite f c.node }) node)
+
+let rec with_guides f node =
+  let body =
+    match node.body with
+    | Panel p -> Panel p
+    | Grid g ->
+        let cell c = { c with node = with_guides f c.node } in
+        Grid { g with cells = List.map cell g.cells }
+  in
+  { node with guides = f node; body }
+
+(* [add guides node] is [node] with [guides] beside the whole of it. *)
+let add guides node =
+  { node with guides = node.guides @ List.map (fun g -> ([], g)) guides }
 
 let rec holds node pid =
-  match node with
-  | Panel p -> Nx.Ptree.Path.equal p.id pid
+  match node.body with
+  | Panel _ -> Nx.Ptree.Path.equal node.id pid
   | Grid g -> List.exists (fun c -> holds c.node pid) g.cells
 
 (* [corner_cell c g] is the cell of [g] at its place [c]: of the cells nearest
@@ -78,40 +104,31 @@ let corner_cell (c : inside) g =
   let first k k' = if compare (key k') (key k) < 0 then k' else k in
   match g.cells with [] -> None | k :: ks -> Some (List.fold_left first k ks)
 
+(* [in_cell c f node] is [node] with its cell [c] holding [f] of its node. *)
+let in_cell c f node =
+  map_cells
+    (fun _ c' -> if c' == c then { c with node = f c.node } else c')
+    node
+
 (* [cornered c spec node] is [node] with [spec] on its panel at the place
    [c]. *)
 let rec cornered c spec node =
-  match node with
-  | Panel p -> Panel { p with guides = p.guides @ [ spec ] }
-  | Grid g -> (
-      match corner_cell c g with
-      | None -> Grid { g with guides = g.guides @ [ (all g, spec) ] }
-      | Some k ->
-          let cell k' =
-            if k' == k then { k with node = cornered c spec k.node } else k'
-          in
-          Grid { g with cells = List.map cell g.cells })
+  let cell =
+    match node.body with Panel _ -> None | Grid g -> corner_cell c g
+  in
+  match cell with
+  | None -> add [ spec ] node
+  | Some k -> in_cell k (cornered c spec) node
 
 (* [attach ~corner pids spec node] is [node] with the guide [spec id] on the
    smallest node [id] of it that holds the panels [pids], or with [corner] on
    that node's panel at that place. *)
 let rec attach ?corner pids spec node =
-  match node with
-  | Panel p -> Panel { p with guides = p.guides @ [ spec p.id ] }
-  | Grid g -> (
-      match
-        List.find_opt (fun c -> List.for_all (holds c.node) pids) g.cells
-      with
-      | None -> (
-          match corner with
-          | None -> Grid { g with guides = g.guides @ [ (all g, spec g.id) ] }
-          | Some c -> cornered c (spec g.id) node)
-      | Some c ->
-          let cell c' =
-            if c' == c then { c with node = attach ?corner pids spec c.node }
-            else c'
-          in
-          Grid { g with cells = List.map cell g.cells })
+  let holding c = List.for_all (holds c.node) pids in
+  match (List.find_opt holding (cells node), corner) with
+  | Some c, _ -> in_cell c (attach ?corner pids spec) node
+  | None, Some c -> cornered c (spec node.id) node
+  | None, None -> add [ spec node.id ] node
 
 (* Building nodes *)
 
@@ -222,7 +239,8 @@ let panel asks scales (c : content) p =
       (shown c p.reads (`Axis axis))
   in
   let rooms = (on Role.X, on Role.Y) and marked = not (List.is_empty c.occs) in
-  Panel { id = p.pnid; coord; ratio; rooms; marked; guides = guides @ frames }
+  let body = Panel { coord; ratio; rooms; marked } in
+  add (guides @ frames) { id = p.pnid; guides = []; body }
 
 (* [content r scales pid c] is the panel of the cell [pid], or the grid of its
    facet panels: one column per category of its fx scale and one row per
@@ -253,16 +271,9 @@ let content (r : Resolved.t) asks scales pid c =
         { r0; c0; nr = 1; nc = 1; node = panel asks scales c p }
       in
       let widths = Array.make ncols 1. and heights = Array.make nrows 1. in
-      Grid
-        {
-          id = pid;
-          widths;
-          heights;
-          gap = 1.;
-          facets = true;
-          cells = List.map cell ps;
-          guides = [];
-        }
+      let cells = List.map cell ps in
+      let body = Grid { widths; heights; gap = 1.; facets = true; cells } in
+      { id = pid; guides = []; body }
 
 (* [weights n ws] is the weights [ws] of [n] tracks, all [1.] by default. A grid
    of no cells has one track, whose edges its title stands on. *)
@@ -280,32 +291,24 @@ let rec of_shaped ~whole r asks scales id s =
         { Guide.id; side = `Top; kind = Title { align; text; whole } })
       s.titles
   in
-  match s.body with
-  | Single c -> (
-      match content r asks scales id c with
-      | Panel p -> Panel { p with guides = p.guides @ titles }
-      | Grid g -> Grid { g with guides = List.map (fun t -> (all g, t)) titles }
-      )
-  | Arr a ->
-      let whole = whole && List.compare_length_with a.cells 1 = 0 in
-      let cell (c : Arrange.cell) =
-        let node = of_shaped ~whole r asks scales c.cid c.s in
-        { r0 = c.row; c0 = c.col; nr = c.rows; nc = c.cols; node }
-      in
-      let widths = weights a.ncols a.widths in
-      let heights = weights a.nrows a.heights in
-      let cells = List.map cell a.cells in
-      let block = List.mapi (fun i _ -> i) cells in
-      Grid
-        {
-          id;
-          widths;
-          heights;
-          gap = a.gap;
-          facets = false;
-          cells;
-          guides = List.map (fun t -> (block, t)) titles;
-        }
+  let node =
+    match s.body with
+    | Single c -> content r asks scales id c
+    | Arr a ->
+        let whole = whole && List.compare_length_with a.cells 1 = 0 in
+        let cell (c : Arrange.cell) =
+          let node = of_shaped ~whole r asks scales c.cid c.s in
+          { r0 = c.row; c0 = c.col; nr = c.rows; nc = c.cols; node }
+        in
+        let widths = weights a.ncols a.widths in
+        let heights = weights a.nrows a.heights in
+        let cells = List.map cell a.cells in
+        let body =
+          Grid { widths; heights; gap = a.gap; facets = false; cells }
+        in
+        { id; guides = []; body }
+  in
+  add titles node
 
 (* [shows g] is the scale, side and category of [g] if it is a shown axis or
    header. *)
@@ -319,52 +322,34 @@ let shows (g : Guide.spec) =
 
 (* [labelled node] is [node] with each axis of a panel unlabelled, and each
    header dropped, where the next cell on its side holds a panel showing it. *)
-let rec labelled = function
-  | Panel _ as n -> n
-  | Grid g ->
-      let cells =
-        List.map (fun c -> { c with node = labelled c.node }) g.cells
-      in
-      let next c c' (side : side) =
-        match side with
-        | `Bottom -> c'.c0 = c.c0 && c'.nc = c.nc && c'.r0 = c.r0 + c.nr
-        | `Top -> c'.c0 = c.c0 && c'.nc = c.nc && c'.r0 + c'.nr = c.r0
-        | `Left -> c'.r0 = c.r0 && c'.nr = c.nr && c'.c0 + c'.nc = c.c0
-        | `Right -> c'.r0 = c.r0 && c'.nr = c.nr && c'.c0 = c.c0 + c.nc
-      in
-      let beside c (g : Guide.spec) =
-        let same g' = Option.is_some (shows g) && shows g' = shows g in
-        List.exists
-          (fun c' ->
-            next c c' g.side
-            &&
-            match c'.node with
-            | Panel p -> List.exists same p.guides
-            | Grid _ -> false)
-          cells
-      in
-      let relabel c (g : Guide.spec) =
-        match g.kind with
-        | Axis ({ part = Ticks _; _ } as a) when beside c g ->
-            Some
-              {
-                g with
-                kind = Axis { a with part = Ticks { labelled = false } };
-              }
-        | Axis { part = Header _; _ } when beside c g -> None
-        | Axis _ | Legend _ | Title _ | Frame -> Some g
-      in
-      let cell c =
-        match c.node with
-        | Panel p ->
-            {
-              c with
-              node =
-                Panel { p with guides = List.filter_map (relabel c) p.guides };
-            }
-        | Grid _ -> c
-      in
-      Grid { g with cells = List.map cell cells }
+let labelled =
+  rewrite @@ fun node ->
+  let next c c' (side : side) =
+    match side with
+    | `Bottom -> c'.c0 = c.c0 && c'.nc = c.nc && c'.r0 = c.r0 + c.nr
+    | `Top -> c'.c0 = c.c0 && c'.nc = c.nc && c'.r0 + c'.nr = c.r0
+    | `Left -> c'.r0 = c.r0 && c'.nr = c.nr && c'.c0 + c'.nc = c.c0
+    | `Right -> c'.r0 = c.r0 && c'.nr = c.nr && c'.c0 = c.c0 + c.nc
+  in
+  let beside c (g : Guide.spec) =
+    let same (_, g') = Option.is_some (shows g) && shows g' = shows g in
+    List.exists
+      (fun c' -> next c c' g.side && List.exists same c'.node.guides)
+      (cells node)
+  in
+  let relabel c (block, (g : Guide.spec)) =
+    match g.kind with
+    | Axis ({ part = Ticks _; _ } as a) when beside c g ->
+        let part = Guide.Ticks { labelled = false } in
+        Some (block, { g with kind = Axis { a with part } })
+    | Axis { part = Header _; _ } when beside c g -> None
+    | Axis _ | Legend _ | Title _ | Frame -> Some (block, g)
+  in
+  let cell _ c =
+    let guides = List.filter_map (relabel c) c.node.guides in
+    { c with node = { c.node with guides } }
+  in
+  map_cells cell node
 
 (* Runs
 
@@ -408,18 +393,15 @@ let reach (side : side) c =
    [k] are titled, by an axis or by channels. *)
 let runs titled g =
   let labels i c =
-    let add k acc (s : Guide.spec) =
+    let add k acc (_, (s : Guide.spec)) =
       match (s.kind, shows s) with
       | Axis { part = Ticks { labelled = false }; _ }, _ -> acc
       | Axis { guide; _ }, Some (scale, side, cat) ->
           ((scale, side, Option.is_some cat), (i, c, guide, k)) :: acc
       | _ -> acc
     in
-    let panel (k, acc) = function
-      | Panel p -> (k + 1, List.fold_left (add k) acc p.guides)
-      | Grid _ -> (k + 1, acc)
-    in
-    match c.node with
+    let panel (k, acc) node = (k + 1, List.fold_left (add k) acc node.guides) in
+    match c.node.body with
     | Panel _ -> snd (panel (0, []) c.node)
     | Grid { facets = true; cells; _ } ->
         snd (List.fold_left (fun a c -> panel a c.node) (0, []) cells)
@@ -466,109 +448,93 @@ let runs titled g =
 (* [written node scale side] is the titles that the axes of [scale] written on
    [side] of the panels of [node] set, labelled or not. *)
 let rec written node scale side =
-  match node with
-  | Grid g -> List.concat_map (fun c -> written c.node scale side) g.cells
-  | Panel p ->
-      List.filter_map
-        (fun (g : Guide.spec) ->
-          match g.kind with
-          | Axis { guide; scale = s; part = Ticks _ | Header _ }
-            when s = scale && equal_side g.side side ->
-              guide.title
-          | _ -> None)
-        p.guides
+  List.filter_map
+    (fun (_, (g : Guide.spec)) ->
+      match g.kind with
+      | Axis { guide; scale = s; part = Ticks _ | Header _ }
+        when s = scale && equal_side g.side side ->
+          guide.title
+      | _ -> None)
+    node.guides
+  @ List.concat_map (fun c -> written c.node scale side) (cells node)
 
-(* [retitle f node] is [node] with the kind [k] of each guide of its panels
-   replaced by [f side k]. *)
-let rec retitle f = function
-  | Panel p ->
-      let guide (g : Guide.spec) = { g with kind = f g.side g.kind } in
-      Panel { p with guides = List.map guide p.guides }
-  | Grid g ->
-      let cell c = { c with node = retitle f c.node } in
-      Grid { g with cells = List.map cell g.cells }
+(* [retitle f node] is [node] with the kind [k] of each of its guides replaced
+   by [f side k]. *)
+let retitle f =
+  let guide (block, (g : Guide.spec)) =
+    (block, { g with kind = f g.side g.kind })
+  in
+  with_guides (fun node -> List.map guide node.guides)
 
 (* [titled scales node] is [node] with the title of each of its runs: in its
    headers on the left or right, and otherwise on the cell that is a run by
    itself, or beside the cells of one that has several. *)
-let rec titled scales node =
-  match node with
+let titled scales =
+  let title node ((scale, side, headers), run) =
+    let (F f) = scales.(scale) in
+    let titles = written node scale side in
+    let guides = List.map (fun (_, _, g, _) -> g) run in
+    let beside block node =
+      let part = Guide.Scale_title { headers; titles } in
+      let spec =
+        {
+          Guide.id = path node.id [ Field "axis"; Field f.name ];
+          side;
+          kind = Axis { guide = List.hd guides; scale; part };
+        }
+      in
+      { node with guides = node.guides @ [ (block, spec) ] }
+    in
+    let read side' : Guide.kind -> Guide.kind = function
+      | Axis ({ scale = s; part = Header h; _ } as a)
+        when s = scale && equal_side side' side ->
+          Axis { a with part = Header { h with title = Some titles } }
+      | k -> k
+    in
+    let block = List.sort_uniq compare (List.map (fun (i, _, _, _) -> i) run) in
+    let within f =
+      let cell i c =
+        if List.mem i block then { c with node = f c.node } else c
+      in
+      map_cells cell node
+    in
+    match block with
+    | _ when headers && not (horizontal side) -> within (retitle read)
+    | [ _ ] ->
+        let on node =
+          match node.body with
+          | Panel _ -> beside [] node
+          | Grid _ -> beside (List.map (fun (_, _, _, k) -> k) run) node
+        in
+        within on
+    | block -> beside block node
+  in
+  rewrite @@ fun node ->
+  match node.body with
   | Panel _ | Grid { facets = true; _ } -> node
   | Grid g ->
-      let cell c = { c with node = titled scales c.node } in
-      let g = { g with cells = List.map cell g.cells } in
-      let title g ((scale, side, headers), run) =
-        let (F f) = scales.(scale) in
-        let titles = written (Grid g) scale side in
-        let spec id guides =
-          let part = Guide.Scale_title { headers; titles } in
-          {
-            Guide.id = path id [ Field "axis"; Field f.name ];
-            side;
-            kind = Axis { guide = List.hd guides; scale; part };
-          }
-        in
-        let read side' : Guide.kind -> Guide.kind = function
-          | Axis ({ scale = s; part = Header h; _ } as a)
-            when s = scale && equal_side side' side ->
-              Axis { a with part = Header { h with title = Some titles } }
-          | k -> k
-        in
-        let cells =
-          List.sort_uniq compare (List.map (fun (i, _, _, _) -> i) run)
-        in
-        let guides = List.map (fun (_, _, g, _) -> g) run in
-        let on_cell i =
-          let panels = List.map (fun (_, _, _, k) -> k) run in
-          let node = function
-            | Panel p ->
-                Panel { p with guides = p.guides @ [ spec p.id guides ] }
-            | Grid f ->
-                Grid
-                  { f with guides = f.guides @ [ (panels, spec f.id guides) ] }
-          in
-          let cell j c = if i = j then { c with node = node c.node } else c in
-          { g with cells = List.mapi cell g.cells }
-        in
-        match cells with
-        | _ when headers && not (horizontal side) ->
-            let cell i c =
-              if List.mem i cells then { c with node = retitle read c.node }
-              else c
-            in
-            { g with cells = List.mapi cell g.cells }
-        | [ i ] -> on_cell i
-        | block -> { g with guides = g.guides @ [ (block, spec g.id guides) ] }
-      in
       let titled (scale, side, headers) =
         (not headers)
-        && Guide.has_title scales.(scale) (written (Grid g) scale side)
+        && Guide.has_title scales.(scale) (written node scale side)
       in
-      Grid (List.fold_left title g (runs titled g))
+      List.fold_left title node (runs titled g)
 
 let build (r : Resolved.t) asks id s =
   let scales = Array.of_list r.scales in
   let root =
     let node = of_shaped ~whole:(is_root id) r asks scales id s in
-    let one = [| 1. |] in
-    Grid
-      {
-        id;
-        widths = one;
-        heights = one;
-        gap = 0.;
-        facets = false;
-        cells = [ { r0 = 0; c0 = 0; nr = 1; nc = 1; node } ];
-        guides = [];
-      }
+    let one = [| 1. |]
+    and cells = [ { r0 = 0; c0 = 0; nr = 1; nc = 1; node } ] in
+    let body =
+      Grid { widths = one; heights = one; gap = 0.; facets = false; cells }
+    in
+    { id; guides = []; body }
   in
-  let rec shown acc = function
-    | Grid g -> List.fold_left (fun acc c -> shown acc c.node) acc g.cells
-    | Panel p ->
-        List.filter_map
-          (fun g -> Option.map (fun (s, _, _) -> (s, p.id)) (shows g))
-          p.guides
-        @ acc
+  let rec shown acc node =
+    List.filter_map
+      (fun (_, g) -> Option.map (fun (s, _, _) -> (s, node.id)) (shows g))
+      node.guides
+    @ List.fold_left (fun acc c -> shown acc c.node) acc (cells node)
   in
   let shown = shown [] root in
   let panels pid =

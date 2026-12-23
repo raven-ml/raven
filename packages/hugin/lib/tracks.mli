@@ -23,7 +23,9 @@ type laid = { guide : Guide.t; band : int; start : float }
     outward, [start] along their side. *)
 
 type geo = {
-  hull : Box2.t;  (** Of the node's data areas. *)
+  hull : Box2.t;
+      (** Of a panel's data area, and of a grid's cells, which its guides lie
+          along and beyond. *)
   cell : Box2.t;
       (** Of the cells it lies in, past the hull of a panel of a fixed aspect.
       *)

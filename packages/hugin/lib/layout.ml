@@ -111,20 +111,11 @@ let part_of (g : Guide.spec) =
   | Axis _ | Legend _ | Frame -> Guides g.id
 
 (* [less part node] is [node] less its guides that are [part]. *)
-let rec less part node =
-  let kept g = not (equal_part (part_of g) part) in
-  match node with
-  | Panel p -> Panel { p with guides = List.filter kept p.guides }
-  | Grid g ->
-      let cell c = { c with node = less part c.node } in
-      let guides = List.filter (fun (_, g) -> kept g) g.guides in
-      Grid { g with cells = List.map cell g.cells; guides }
+let less part =
+  let kept (_, g) = not (equal_part (part_of g) part) in
+  with_guides (fun node -> List.filter kept node.guides)
 
-let rec strip = function
-  | Panel p -> Panel { p with guides = [] }
-  | Grid g ->
-      let cell c = { c with node = strip c.node } in
-      Grid { g with cells = List.map cell g.cells; guides = [] }
+let strip node = with_guides (fun _ -> []) node
 
 (* [lay cx asks slot node geo] is [node] with its guides laid out beside the
    data areas of [geo], axes keeping the rooms of [asks]. [slot geo x] is the
@@ -317,8 +308,8 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
          (placed em laid geo))
   in
   let panel acc n { hull = box; _ } =
-    match n with
-    | Panel { id; coord; rooms = rx, ry; _ } ->
+    match n.body with
+    | Panel { coord; rooms = rx, ry; _ } ->
         let box =
           Box2.v
             (P2.x at +. Box2.minx box)
@@ -333,7 +324,7 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
             (Float.max 0. (Box2.w box -. ax -. bx))
             (Float.max 0. (Box2.h box -. ay -. by))
         in
-        ({ id; box; domain; projection = Coord.project coord box }, coord)
+        ({ id = n.id; box; domain; projection = Coord.project coord box }, coord)
         :: acc
     | Grid _ -> acc
   in
@@ -342,14 +333,14 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
      along the other, which its place on the page holds only within its
      rounding. *)
   let flat acc n { hull = box; _ } =
-    match n with
-    | Panel { id; ratio = Some _; rooms = rx, ry; _ } ->
+    match n.body with
+    | Panel { ratio = Some _; rooms = rx, ry; _ } ->
         let w = image ~place:(Box2.maxx box) rx (Box2.w box)
         and h = image ~place:(Box2.maxy box) ry (Box2.h box) in
         if w = 0. && h > 0. then
-          (id, "its aspect leaves the panel no width") :: acc
+          (n.id, "its aspect leaves the panel no width") :: acc
         else if h = 0. && w > 0. then
-          (id, "its aspect leaves the panel no height") :: acc
+          (n.id, "its aspect leaves the panel no height") :: acc
         else acc
     | Panel { ratio = None; _ } | Grid _ -> acc
   in

@@ -11,35 +11,44 @@
     shows, titles once the axes that neighbours share, and puts each guide on
     the smallest node holding the panels it serves. No length is known yet. *)
 
+type 'g node = {
+  id : Common.id;
+  guides : (int list * 'g) list;
+      (** Each with the cells it stands beside, by their place in the grid, or
+          none if it stands beside the whole node. *)
+  body : 'g body;
+}
 (** The type for nodes holding guides of type ['g]: their specifications, or the
     guides laid out from them. *)
-type 'g node =
-  | Panel of {
-      id : Common.id;
-      coord : Coord.t;
-      ratio : float option;
-          (** The height of the image of its y domain over that of its x domain.
-          *)
-      rooms : Rooms.ends * Rooms.ends;  (** Of the scales its positions read. *)
-      marked : bool;  (** Whether a mark lies in it. *)
-      guides : 'g list;
-    }
-  | Grid of 'g grid
+
+and 'g body = Panel of panel | Grid of 'g grid
+
+and panel = {
+  coord : Coord.t;
+  ratio : float option;
+      (** The height of the image of its y domain over that of its x domain. *)
+  rooms : Rooms.ends * Rooms.ends;  (** Of the scales its positions read. *)
+  marked : bool;  (** Whether a mark lies in it. *)
+}
 
 and 'g grid = {
-  id : Common.id;
   widths : float array;  (** The weights of its tracks. *)
   heights : float array;
   gap : float;  (** In em. *)
   facets : bool;  (** Its cells are the panels of one cell's facets. *)
   cells : 'g cell list;
-  guides : (int list * 'g) list;
-      (** Each with the block of cells it stands beside, by their place. *)
 }
 
 and 'g cell = { r0 : int; c0 : int; nr : int; nc : int; node : 'g node }
 (** The type for cells: the first row and column, how many of each, and what
     lies there. *)
+
+val cells : 'g node -> 'g cell list
+(** [cells node] is the cells of a grid, and none of a panel. *)
+
+val with_guides : ('g node -> (int list * 'h) list) -> 'g node -> 'h node
+(** [with_guides f node] is [node] with the guides [f n] on each node [n] of it.
+*)
 
 val build :
   Resolved.t -> Rooms.asks -> Common.id -> Arrange.shaped -> Guide.spec node
