@@ -371,20 +371,26 @@ let neighbours n =
       let i = Int.max 0 (Int.min (n - 2) (e - 1)) in
       (i, (2 * (e - i)) - 1))
 
-(* [halfway r counts] is, in its resolution, the instant [halves] halves of the
-   way from the count [i] of [counts], in the resolution [r], to the next, for
-   the [halves] of {!neighbours}. A finer resolution keeps a half whole where
-   the counts fit in it, and elsewhere it is rounded down. An instant past the
-   first or the last one representable is that one. *)
-let halfway r counts =
+(* [halfway r counts valid] is, in its resolution, the instant [halves] halves
+   of the way from the count [i] of [counts], in the resolution [r], to the
+   next, for the [halves] of {!neighbours}. A finer resolution keeps a half
+   whole where the counts [valid] marks fit in it, and elsewhere it is rounded
+   down. An instant past the first or the last one representable is that one. *)
+let halfway r counts valid =
+  let limit = Int64.div Int64.max_int 4000L in
   let fits n =
-    Int64.compare (Int64.abs n) (Int64.div Int64.max_int 4000L) < 0
+    Int64.compare (Int64.neg limit) n < 0 && Int64.compare n limit < 0
+  in
+  let fit =
+    match valid with
+    | None -> Array.for_all fits counts
+    | Some v -> Array.for_all2 (fun ok n -> (not ok) || fits n) v counts
   in
   let r, k =
     match r with
-    | Time.S when Array.for_all fits counts -> (Time.Ms, 1000L)
-    | Time.Ms when Array.for_all fits counts -> (Time.Us, 1000L)
-    | Time.Us when Array.for_all fits counts -> (Time.Ns, 1000L)
+    | Time.S when fit -> (Time.Ms, 1000L)
+    | Time.Ms when fit -> (Time.Us, 1000L)
+    | Time.Us when fit -> (Time.Ns, 1000L)
     | r -> (r, 1L)
   in
   let half n = Int64.shift_right n 1 and odd n = Int64.logand n 1L in
@@ -453,7 +459,7 @@ let edged (type d) fn name (d : d data) ~cells : d data =
   in
   let instants resolution cs valid =
     apart cs valid Int64.equal;
-    let resolution, at = halfway resolution cs in
+    let resolution, at = halfway resolution cs valid in
     let counts = edges Nx.int64 (Array.length cs) ~none:0L at in
     Time { counts; resolution; valid = mask valid }
   in

@@ -3696,6 +3696,11 @@ let centered =
   let days = Scale.time ~domain:(Time.v S 0L, Time.v S 345_600L) () in
   let second = Scale.time ~domain:(Time.v S 0L, Time.v S 4L) () in
   let times scale r ts = Mark.bind Role.x (centers (time ~scale r (i64 ts))) in
+  let before_masked n =
+    let valid = bools [| true; true; true; false |] in
+    Mark.bind Role.x
+      (centers (time ~scale:second ~valid S (i64 [| 0L; 1L; 2L; n |])))
+  in
   [
     ( "days, cut at noon",
       times days S [| 86_400L; 172_800L; 259_200L |],
@@ -3729,6 +3734,19 @@ let centered =
               (i64 [| 0L; 1L; 2L; 3L |]))),
       [| -0.125 |],
       [| 0.125 |] );
+    (* A count of a missing instant says nothing of what the others need. *)
+    ( "seconds beside a masked least count, as NumPy's missing date",
+      before_masked Int64.min_int,
+      [| -0.125; 0.125 |],
+      [| 0.125; 0.375 |] );
+    ( "seconds beside a masked greatest count",
+      before_masked Int64.max_int,
+      [| -0.125; 0.125 |],
+      [| 0.125; 0.375 |] );
+    ( "the least count, not masked",
+      times second S [| Int64.min_int; 0L; 2L |],
+      [| -0x1p61; -0x1p60; 0.25 |],
+      [| -0x1p60; 0.25; 0.75 |] );
   ]
 
 (* [edges_of ws] is the edges of cells of widths [ws], from [0.]. *)

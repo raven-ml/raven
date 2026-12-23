@@ -480,9 +480,9 @@ val centers : ('d, float) channel -> ('d, float) channel
     [centers (index 1)] centres cell [j] on [j], for as many cells as the mark's
     other channels make axis [1] long. A missing value drops the rows of its
     cell and of the cells beside it. The instants of edges are kept to half of
-    the resolution of [c], or to the resolution itself if it is nanoseconds or
-    its counts are too large for a finer one. An outer edge beyond the instants
-    of that resolution is the last of them.
+    the resolution of [c], or to the resolution itself if it is nanoseconds or a
+    count that is not missing is too large for a finer one. An outer edge beyond
+    the instants of that resolution is the last of them.
 
     Making the mark reads the values of [c], where other channels are read by
     {!resolve} and {!draw}.
