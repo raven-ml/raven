@@ -27,3 +27,12 @@ val give : Ops.t -> Ops.t
     ranges of threads are left alone.
 
     It is [sink] itself where no two loops share a range. *)
+
+val clash : Ops.t -> string option
+(** [clash sink] names two loops of [sink] that have one identity
+    ({!Ops.axis_id}), if there are. *)
+
+val check : Ops.t -> string option
+(** [check sink] is what is wrong with the loops of [sink], a kernel whose loops
+    are lowered, if anything is: a {!clash}, or a range that not exactly one
+    {!Op.End} or {!Op.Backedge} ends. *)

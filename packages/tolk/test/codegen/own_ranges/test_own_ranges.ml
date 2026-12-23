@@ -68,4 +68,35 @@ let loops =
           equal (list int) [ 1; 2; 2 ] (sizes (sums ~nested:true 3)));
     ]
 
-let () = exit (run "Tolk.Own_ranges" [ give; loops ])
+(* A store for each of [ranges], in a loop over it. *)
+let stores ranges =
+  let out = Shape.param ~shape:[ Int 8 ] 0 Dtype.Int32 in
+  let one i r =
+    let first = Ops.int (4 * i) in
+    let at = Ops.index out [ Ops.add r first ] in
+    Ops.end_ (Ops.store at (Ops.int ~dtype:Dtype.Int32 i)) [ r ]
+  in
+  Ops.sink (List.mapi one ranges)
+
+let check =
+  let r = Ops.range (Int 4) [ 0 ] in
+  let trip = Ops.cast r Dtype.Int32 in
+  let unended = Ops.sink [ trip ] in
+  let reduced = Ops.sink [ Ops.reduce trip Op.Add [ r ] ] in
+  cases "check"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ( "finds nothing where each loop has one end",
+        stores [ r; Ops.range (Int 4) [ 1 ] ],
+        None );
+      ("finds a loop of two ends", stores [ r; r ], Some "the loop 0 has 2 ends");
+      ("finds a loop of none", unended, Some "the loop 0 has 0 ends");
+      ("finds a reduction that is left", reduced, Some "the loop 0 has 0 ends");
+      ( "finds two loops of one identity",
+        stores [ r; Ops.range (Int 3) [ 0 ] ],
+        Some "two loops have the identity 0, one below 4 and one below 3" );
+    ]
+    (fun (_, sink, fault) ->
+      equal (option string) fault (Own_ranges.check sink))
+
+let () = exit (run "Tolk.Own_ranges" [ give; loops; check ])

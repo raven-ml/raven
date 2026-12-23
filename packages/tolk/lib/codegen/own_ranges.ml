@@ -163,3 +163,39 @@ let give sink =
           names
     in
     walk [] sink
+
+(* The identity names a loop, whatever its axis type, which optimising changes:
+   a renderer writes the loop's index by it, and an instruction set its
+   labels. *)
+let clash sink =
+  let taken = Hashtbl.create 16 in
+  let bound r =
+    if dtype r = Dtype.Void then "unbounded"
+    else "below " ^ Render.render ~simplify:false (nth r 0)
+  in
+  let clash r =
+    match Hashtbl.find_opt taken (axis_id r) with
+    | None ->
+        Hashtbl.replace taken (axis_id r) r;
+        None
+    | Some other ->
+        Some
+          (Printf.sprintf "two loops have the identity %s, one %s and one %s"
+             (range_str r) (bound other) (bound r))
+  in
+  List.find_map clash (List.filter (is Op.Range) (toposort ~calls:Skip sink))
+
+(* One of two ends would start before the first and after it, and a loop of none
+   would never repeat. *)
+let check sink =
+  let nodes = toposort ~calls:Skip sink in
+  let is_end u = is Op.End u || is Op.Backedge u in
+  let ended = List.concat_map ended_ranges (List.filter is_end nodes) in
+  let ends r = List.length (List.filter (( == ) r) ended) in
+  let unended r =
+    if ends r = 1 then None
+    else Some (Printf.sprintf "the loop %s has %d ends" (range_str r) (ends r))
+  in
+  match clash sink with
+  | Some _ as fault -> fault
+  | None -> List.find_map unended (List.filter (is Op.Range) nodes)

@@ -12099,8 +12099,8 @@ folded to another value.
   to the same trips they are one node, and an assertion refuses the kernel
   (`codegen/late/linearizer.py` `add_control_flow`). It lowers a range that
   nothing ends too, and renders C without the loop's closing brace.
-- **tolk:** `same_identity`, at the start of `Codegen.full_rewrite_to_sink` and,
-  with `check_ends`, before `Linearizer.add_control_flow`.
+- **tolk:** `Own_ranges.clash`, at the start of `Codegen.full_rewrite_to_sink`,
+  and `Own_ranges.check`, before `Linearizer.add_control_flow`.
 - **Differs:** a kernel two of whose ranges have one identity is refused,
   whatever their axis types, naming the kernel, the identity and the bounds. So
   is one that leaves a range other than of lanes open, and one that lowering
@@ -12114,8 +12114,8 @@ folded to another value.
   `Postrange.Scheduler.convert_weak_to_global` changes it. A range of two ends
   would start after the first of them.
 - **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a kernel two of
-  whose loops have one identity is refused`, `› a kernel that closes a loop
-  twice is refused` and `› a kernel that leaves a loop open is refused`.
+  whose loops have one identity is refused` and `› a kernel that leaves a loop
+  open is refused`, and the Own_ranges suite's `check`.
 
 ## D726. A rewrite is bounded by the graph it is given
 

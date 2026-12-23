@@ -906,49 +906,13 @@ let check_program sink =
       print_endline (Uir.render sink);
       raise e)
 
-(* Two loops of [sink] that have one identity, if there are. The identity names
-   a loop, whatever its axis type, which optimising changes: a renderer writes
-   the loop's index by it, and an instruction set its labels. *)
-let same_identity sink =
-  let taken = Hashtbl.create 16 in
-  let bound r =
-    if dtype r = Dtype.Void then "unbounded"
-    else "below " ^ Render.render ~simplify:false (nth r 0)
-  in
-  let clash r =
-    match Hashtbl.find_opt taken (axis_id r) with
-    | None ->
-        Hashtbl.replace taken (axis_id r) r;
-        None
-    | Some other ->
-        Some
-          (Printf.sprintf "two loops have the identity %s, one %s and one %s"
-             (range_str r) (bound other) (bound r))
-  in
-  List.find_map clash (List.filter (is Op.Range) (toposort ~calls:Skip sink))
-
-(* Each range of the lowered kernel [sink] has one end. One of two would start
-   before the first and after it, and one of none would never repeat. *)
-let check_ends sink =
-  let nodes = toposort ~calls:Skip sink in
-  let ends = Tbl.create 16 in
-  let count r = Option.value ~default:0 (Tbl.find_opt ends r) in
-  let close r = Tbl.replace ends r (count r + 1) in
-  let is_end u = is Op.End u || is Op.Backedge u in
-  List.iter (fun u -> if is_end u then List.iter close (ended_ranges u)) nodes;
-  let check r =
-    if count r <> 1 then
-      refuse sink "the loop %s has %d ends" (range_str r) (count r)
-  in
-  List.iter check (List.filter (is Op.Range) nodes)
-
 (* The kernel [ast] as its builder gave it: each loop has an identity of its own
    and something closes it. An axis of lanes is no loop: a tensor core folds one
    that it names in its argument alone. *)
 let check_loops ast =
   Option.iter
     (reject ast "%s: give each loop a number of its own")
-    (same_identity ast);
+    (Own_ranges.clash ast);
   let is_loop r = axis_type r <> Axis_type.Upcast in
   match List.find_opt is_loop (Nodes.to_list (ranges ast)) with
   | None -> ()
@@ -1004,8 +968,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   (* from here on only dependences order the accesses, and the loops are not yet
      chained: a chain would hide a load that lost its write *)
   if setting Setting.spec <> 0 then Order.check sink;
-  Option.iter (refuse sink "%s") (same_identity sink);
-  check_ends sink;
+  Option.iter (refuse sink "%s") (Own_ranges.check sink);
   let sink =
     Order.loads_first sink
     (* this was the linearizer *)
