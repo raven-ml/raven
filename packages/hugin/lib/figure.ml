@@ -250,20 +250,11 @@ let rec equal f g =
 
 (* Making marks *)
 
-(* [broadcast s s'] is the shape [s] and [s'] broadcast to, under nx's rule. *)
+(* [broadcast s s'] is the shape [s] and [s'] broadcast to, if they do. *)
 let broadcast s s' =
-  let n = Array.length s and n' = Array.length s' in
-  let m = Int.max n n' in
-  let dim s n i = if i < m - n then 1 else s.(i - m + n) in
-  let out = Array.make m 1 in
-  let ok = ref true in
-  for i = 0 to m - 1 do
-    let d = dim s n i and d' = dim s' n' i in
-    if d = d' || d' = 1 then out.(i) <- d
-    else if d = 1 then out.(i) <- d'
-    else ok := false
-  done;
-  if !ok then Some out else None
+  match Nx.broadcast_shapes [ s; s' ] with
+  | s -> Some s
+  | exception Invalid_argument _ -> None
 
 let role_name (B b) = b.role.name
 
