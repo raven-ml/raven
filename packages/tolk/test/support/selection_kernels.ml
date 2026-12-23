@@ -691,8 +691,8 @@ let held dt = 32 / Dtype.itemsize dt
 let elements slot dt n = Ops.v Shrink ~src:[ buffer slot n dt; i32 0; i32 n ]
 
 (* The ways a vector is made of others that kernels have: a run, one lane in
-   each, every other one, two vectors' lanes in turn, the halves or pairs of
-   two, and lanes of two in no order. *)
+   each, every other one, two vectors' lanes in turn, any half of one and any of
+   another, the pairs of two, and lanes of two in no order. *)
 let patterns dt =
   let n = held dt in
   let lanes n f = { dt; lanes = List.init n f; whole = true } in
@@ -700,8 +700,13 @@ let patterns dt =
     let k = from + (i / 2) in
     if i mod 2 = 0 then First k else Second k
   in
-  let within i = i / (16 / Dtype.itemsize dt) * (16 / Dtype.itemsize dt) in
   let half = n / 2 in
+  let halves a b =
+    lanes n (fun i ->
+        if i < half then First ((a * half) + i)
+        else Second ((b * half) + i - half))
+  in
+  let within i = i / (16 / Dtype.itemsize dt) * (16 / Dtype.itemsize dt) in
   let apart from i =
     (* in each 16 bytes alike *)
     in_turn (from + within i - (within i / 2)) i
@@ -718,6 +723,10 @@ let patterns dt =
     lanes half (in_turn 0);
     lanes half (in_turn (half / 2));
     lanes half (fun i -> if 2 * i < half then First i else Second i);
+    halves 0 0;
+    halves 0 1;
+    halves 1 0;
+    halves 1 1;
     lanes n (apart 0);
     lanes n (apart (half / 2));
     lanes n (fun i ->
@@ -731,6 +740,13 @@ let patterns dt =
     { (lanes n (fun _ -> First 0)) with whole = false };
     { (lanes half (fun _ -> First 0)) with whole = false };
   ]
+
+(* A half of a vector, then fewer lanes than a half, which start within one. *)
+let ends_within_a_half =
+  let lanes dt places =
+    { dt; lanes = List.map (fun k -> First k) places; whole = true }
+  in
+  [ lanes Uint64 [ 0; 1; 3 ]; lanes Int32 [ 0; 1; 2; 3; 5; 6 ] ]
 
 (* The vector is read whole by an operation: a store of it would be cut into
    registers' lengths. *)
@@ -1962,6 +1978,28 @@ let spaced_rows dt rows =
     sizes = [ (1, dt, rows * 32); (2, dt, rows * 8) ];
   }
 
+(* [n] squares of [side] rows of as many elements, each stored transposed. *)
+let transposed dt ~side n =
+  let i = range n and j = range ~axis:1 side and k = range ~axis:2 side in
+  let square = side * side in
+  let of_ row column =
+    Ops.O.((i * Ops.int square) + (row * Ops.int side) + column)
+  in
+  let count = n * square in
+  let out = at (buffer 0 count dt) (of_ j k)
+  and x = at (buffer 1 count dt) (of_ k j) in
+  {
+    name =
+      Format.asprintf "%d squares of %d by %d %a transposed" n side side
+        Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 1 side; upcast 1 side ]
+        "transposed"
+        [ Ops.end_ (Ops.store out x) [ i; j; k ] ];
+    sizes = [ (1, dt, count) ];
+  }
+
 (* A copy of [n] elements. *)
 let copied dt n =
   let i = range n in
@@ -2627,8 +2665,9 @@ let chosen =
   :: extreme_and_test ~least:false 33
   :: extreme_and_test ~least:true 33
   :: total ~n:300 Add Float32 :: total ~n:1300 Add Float64
-  :: spaced_rows Float32 32 :: spaced_rows Int32 6 :: loops_of_rows Float32 64
-  :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
+  :: transposed Float64 ~side:4 5
+  :: transposed Int32 ~side:8 3 :: spaced_rows Float32 32 :: spaced_rows Int32 6
+  :: loops_of_rows Float32 64 :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
   :: loops_of_rows ~ends:1 Int32 67
   :: List.concat_map
        (fun n ->

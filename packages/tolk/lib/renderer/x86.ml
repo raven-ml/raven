@@ -607,6 +607,11 @@ module Make () : S = struct
     vex ~map:m0f3a "vinserti128" 0x38
       [ V (256, Reg); V (256, Vvvv); V (128, Rm); imm8 ]
 
+  (* [d, a, b]: the halves of [d] are those of [a] and [b] that the immediate's
+     two hexadecimal digits number, the first's lowest. *)
+  let vperm2i128 =
+    reading 256 (vex ~map:m0f3a "vperm2i128" 0x46 (rvm 256 @ [ imm8 ]))
+
   (* [d, at, a]: each 32 bits of [d] are those of [a] whose place [at] holds. *)
   let vpermd =
     reading 256
@@ -687,7 +692,7 @@ module Make () : S = struct
         all [ vpextr; vpshufb; vpshufd; vshufps ];
         all [ vpinsr ];
         [ vmovhps ];
-        [ vpsrldq; vextracti128; vinserti128 ];
+        [ vpsrldq; vextracti128; vinserti128; vperm2i128 ];
         [ vpermd; vpermq; vpblendd ];
       ]
 
@@ -1249,6 +1254,13 @@ module Make () : S = struct
     if w = 128 then ins dt vinserti128 [ low; high; imm 1 ]
     else ins dt (of_width (w, 128) vpunpckl) [ low; high ]
 
+  (* The first half of [a], or its second if [i] is 1, and then that half of
+     [b], of [w] bits each. Second halves are of 128 bits. *)
+  let join_halves dt w (a, i) (b, j) =
+    if i = 0 && j = 0 then join dt w a b
+    else if i = 0 then ins dt vpblendd [ a; b; imm 0xf0 ]
+    else ins dt vperm2i128 [ a; b; imm (i lor ((2 + j) lsl 4)) ]
+
   (* [x] from its bit [at] on, which is in the half of the register its [bits]
      end in. *)
   let past dt at x =
@@ -1480,9 +1492,16 @@ module Make () : S = struct
         | None, None -> (
             let halves () =
               let first = below n in
-              join dt (first * w)
-                (gather dt w (List.take first lanes))
-                (gather dt w (List.drop first lanes))
+              (* A vector and which of its halves starts with [lanes]: theirs is
+                 the second only if they start there. *)
+              let half lanes =
+                match run w lanes with
+                | Some (v, k) when first * w = 128 && k = first -> (v, 1)
+                | _ -> (gather dt w lanes, 0)
+              in
+              join_halves dt (first * w)
+                (half (List.take first lanes))
+                (half (List.drop first lanes))
             in
             let zipped dt w lanes =
               Option.map (gather dt (2 * w)) (zipped dt w lanes)
@@ -2412,7 +2431,7 @@ module Make () : S = struct
         (3, all [ vblendvps; vpblendvb ]);
         (3, all [ vpmovsx; vpmovzx ]);
         (3, all [ vpbroadcast ]);
-        (3, [ vextracti128; vinserti128; vpermd; vpermq ]);
+        (3, [ vextracti128; vinserti128; vperm2i128; vpermd; vpermq ]);
         (4, all (List.map snd (fused231 @ fused213)));
         (4, all [ vcmp; vmin; vmax ]);
         (4, all [ vpmullw; vpmuludq; vpmuldq; vcvtdq2ps; vcvttps2dq; vpextr ]);

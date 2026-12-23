@@ -368,10 +368,11 @@ let pm_constants =
    halves' making [z_2j] and [z_(2j+1)]. Column [t] of the piece is [z_t], or,
    of fewer rows than [p], [c] lanes of [z_(tc/p)], which holds [p/c] columns
    one after another: 4 rows of 16 bytes end as 4 vectors of 4 columns. [c] and
-   [u] are powers of two and [c > 2]. A vector of several columns concatenates
-   them two vectors at a time. Gathered lane by lane, each column took a target
-   an insertion or a broadcast and a blend per lane. The lanes move and are
-   never computed. *)
+   [u] are powers of two and [c > 2]. Vectors are concatenated two at a time,
+   and pieces by the lanes of their rows, not of the pieces: two pieces are one
+   shuffle of two rows, which cuts neither. Gathered lane by lane, each column
+   took a target an insertion or a broadcast and a blend per lane. The lanes
+   move and are never computed. *)
 
 (* Lane [k] of each of the vectors [rows], of [width] lanes, read at the literal
    [at]. *)
@@ -432,19 +433,23 @@ let stacked s =
       Some (c, List.map (fun d -> d.k) (c :: cs))
   | _ -> None
 
-(* The lanes of the vectors [xs] in order, two vectors' at a time, [lane x i]
-   being lane [i] of [x]. *)
+(* [x] and its lanes, [lane x i] being lane [i]. *)
+let with_lanes ~lane x = (x, List.init (max_numel x) (lane x))
+
+(* The lanes of vectors in order, two vectors' at a time, each vector given with
+   its lanes: those of a piece are its row's, so that two pieces are joined by
+   one shuffle, with none to cut them from their rows. *)
 let rec concat ~lane = function
-  | [ x ] -> x
+  | [ (x, _) ] -> x
   | xs ->
       let n = List.length xs / 2 in
-      let lanes xs =
-        let x = concat ~lane xs in
-        List.init (max_numel x) (lane x)
+      let lanes = function
+        | [ (_, lanes) ] -> lanes
+        | xs -> snd (with_lanes ~lane (concat ~lane xs))
       in
       stack (lanes (List.take n xs) @ lanes (List.drop n xs))
 
-(* The [p] columns of [pieces], vectors of [p] lanes. *)
+(* The [p] columns of [pieces], vectors of [p] lanes with their lanes. *)
 let transposed ~lane p pieces =
   let c = Array.length pieces in
   let n = min c p and blocks = max 1 (c / p) in
@@ -481,8 +486,10 @@ let columns c =
   let lane = lane_like c in
   let p = piece_lanes (List.hd c.rows) and rows = Array.of_list c.rows in
   let piece q x =
-    if p = c.width then x
-    else stack (List.init p (fun t -> lane x ((q * p) + t)))
+    if p = c.width then with_lanes ~lane x
+    else
+      let lanes = List.init p (fun t -> lane x ((q * p) + t)) in
+      (stack lanes, lanes)
   in
   let transposed_piece q = transposed ~lane p (Array.map (piece q) rows) in
   Array.concat (List.init (c.width / p) transposed_piece)
@@ -498,9 +505,9 @@ let transposes sink =
     | [] | [ (_, (_, [ _ ])) ] -> []
     | (_, (c, _)) :: _ ->
         let columns = columns c in
-        let built ks =
-          concat ~lane:(lane_like c) (List.map (Array.get columns) ks)
-        in
+        let lane = lane_like c in
+        let column k = with_lanes ~lane columns.(k) in
+        let built ks = concat ~lane (List.map column ks) in
         List.map (fun (s, (_, ks)) -> (s, built ks)) stacks
   in
   let rows (_, (c, _)) = c.rows in

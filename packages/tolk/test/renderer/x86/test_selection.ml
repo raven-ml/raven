@@ -80,6 +80,13 @@ let keeps_rows k =
            [ "vpunpck"; "vperm"; "vinsert"; "vshuf" ])
     (listing (compile k.sink))
 
+let joins_second_halves k =
+  let having mnemonic =
+    List.filter (contains mnemonic) (lines (listing (compile k.sink)))
+  in
+  equal ~msg:"halves taken out alone" (list string) [] (having "vextracti128");
+  greater int ~msg:"halves joined" ~than:0 (List.length (having "vperm2i128"))
+
 let combines_vectors k =
   satisfies ~claim:"combines 32 bytes" string
     (fun s -> contains "vpmaxsd ymm" s || contains "vpaddd  ymm" s)
@@ -231,6 +238,10 @@ let () =
            ~id:(fun k -> k.name)
            [ spaced_rows Float32 32; spaced_rows Float32 128 ]
            keeps_rows;
+         cases "the second halves of two vectors are joined by one instruction"
+           ~id:(fun k -> k.name)
+           [ transposed Float64 ~side:4 5; transposed Int32 ~side:8 3 ]
+           joins_second_halves;
          cases "a copy takes four registers a trip"
            ~id:(fun k -> k.name)
            [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]

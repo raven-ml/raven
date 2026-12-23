@@ -342,16 +342,17 @@ let host =
     (List.map (fun kernel -> host_kernel kernel) Host_kernels.all)
 
 (* Products of float32 and of float64, a sum of narrow rows and one of products
-   in pairs: kernels of accumulators in vector registers. Then a product by a
-   matrix of bfloat16, whose loads are merged. The rest reduce nothing: a
-   selection by a mask, an axis cut into vectors and a rest, scatters of
-   elements and of rows, which skip a position out of bounds, a store where a
-   mask holds, which skips less than a wrong prediction costs, a binary search,
-   which selects by one comparison after another, sines that hold more constants
-   than there are registers, random bits, which rotate and multiply integers,
-   whether any integer is -1, whose lanes are combined last, values gathered or
-   NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
-   a constant, the greatest of values no vector divides, lanes in an order of
+   in pairs: kernels of accumulators in vector registers, and a matrix by a
+   vector, whose rows are transposed in registers. Then a product by a matrix of
+   bfloat16, whose loads are merged. The rest reduce nothing: a selection by a
+   mask, an axis cut into vectors and a rest, scatters of elements and of rows,
+   which skip a position out of bounds, a store where a mask holds, which skips
+   less than a wrong prediction costs, a binary search, which selects by one
+   comparison after another, sines that hold more constants than there are
+   registers, random bits, which rotate and multiply integers, whether any
+   integer is -1, whose lanes are combined last, values gathered or NaN, by a
+   flag that no loop changes, weights decoded from bytes, divisions by a
+   constant, the greatest of values no vector divides, lanes in an order of
    their own, the least of integers, divisions by a power of two, a block longer
    than a processor holds at once, signed shifts of 64-bit lanes, a greatest
    that is stored and compared, and sums of one output a row, whose lanes have
@@ -360,6 +361,7 @@ let instruction_kernels =
   [
     "matmul";
     "matmul_f64";
+    "matvec_f64";
     "conv";
     "paired_products";
     "gpt_oss_kv";

@@ -251,6 +251,9 @@ covers files.
   update.
 - With `GPU_RENDERERS=AMD`, kernels that do not wait for each other run as one
   launch, as they do with comgr. No launch of these has run on a GPU yet.
+- With `MACHINE_CODE=1` on x86-64, a kernel that computes several rows of a
+  matrix at once transposes them in fewer instructions: a `float64` matrix of
+  128 rows by a vector takes 1.35 us where it took 1.77.
 - On the CPU, compiled running sums, products and maxima (`Nx.cumsum`,
   `Nx.cummax`) of `float64` and `int64` values over a long axis take about half
   as long on x86-64, and some a tenth. They compute less on arm64 and riscv64

@@ -3464,7 +3464,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   two, c > 2), two or more of them, are the columns of the matrix the rows
   hold and are computed together by an in-register transpose
   (`Vectors.transposes`): in pieces of 16 bytes (p lanes), each
-  piece's rows concatenated by blocks of p, then log2 (min c p) stages of zips
+  piece's rows concatenated by blocks of p, a pair of pieces as one shuffle of
+  their two rows, then log2 (min c p) stages of zips
   within blocks of p lanes, every step a stack of lanes of two vectors; of fewer
   rows than p, each vector ends with p / c columns, one after another. A stack may
   hold several columns, one after another, as the 64 lanes of 4 unrolled terms

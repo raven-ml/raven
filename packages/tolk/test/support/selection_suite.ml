@@ -112,9 +112,41 @@ let arrangement =
         (1, map (fun c -> Constant c) (int_range 0 3));
       ]
   in
-  let* length = int_range 2 n in
-  let+ lanes = list ~size:(constant length) lane and+ whole = bool in
+  let apart =
+    let* length = int_range 2 n in
+    list ~size:(constant length) lane
+  in
+  (* The half of a vector, and up to as many lanes in order from any place. *)
+  let half = n / 2 in
+  let halves =
+    let* length = int_range 1 half in
+    let+ from = of_list [ 0; half ]
+    and+ k = int_range 0 (n - length)
+    and+ alone = bool in
+    let high i = if alone then First (k + i) else Second (k + i) in
+    List.init half (fun i -> First (from + i)) @ List.init length high
+  in
+  let+ lanes = frequency [ (1, apart); (1, halves) ] and+ whole = bool in
   { dt; lanes; whole }
+
+(* The second half of the lanes of [a], where it is of one vector in order, may
+   be short, and may start within a half of it. *)
+let covers_halves a =
+  let half = held a.dt / 2 in
+  let width = 8 * Dtype.itemsize a.dt in
+  let covers what cond =
+    cover (Printf.sprintf "a half of %d-bit lanes that %s" width what) cond
+  in
+  match List.drop half a.lanes with
+  | (First k | Second k) :: _ as high ->
+      let follows i = function
+        | First k' | Second k' -> k' = k + i
+        | Constant _ -> false
+      in
+      let in_order = List.for_all Fun.id (List.mapi follows high) in
+      covers "is short" (in_order && List.length high < half);
+      covers "starts within one" (in_order && k mod half > 0)
+  | _ -> ()
 
 let gathers_its_lanes m a =
   let n = held a.dt in
@@ -729,8 +761,12 @@ let kernels m =
   [
     prop "a vector holds the lanes it is made of" ~count:300
       ~examples:(List.concat_map patterns every)
-      (Gen.with_pp pp_arrangement arrangement)
-      (gathers_its_lanes m);
+      (Gen.with_pp pp_arrangement arrangement) (fun a ->
+        covers_halves a;
+        gathers_its_lanes m a);
+    cases "a vector ends with lanes from within a half of another"
+      ~id:(Format.asprintf "%a" pp_arrangement)
+      ends_within_a_half (gathers_its_lanes m);
     prop "a vector converts as its lanes do" ~count:200 ~examples:fractions
       (Gen.with_pp pp_conversion conversion)
       (converts_each_lane m);

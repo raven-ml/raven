@@ -95,8 +95,13 @@ val held : Dtype.t -> int
 
 val patterns : Dtype.t -> arrangement list
 (** [patterns dt] is the arrangements that kernels have: a run, one lane in
-    each, every other one, two vectors' lanes in turn, the halves or pairs of
-    two, and lanes of two in no order. *)
+    each, every other one, two vectors' lanes in turn, any half of one and any
+    of another, the pairs of two, and lanes of two in no order. *)
+
+val ends_within_a_half : arrangement list
+(** [ends_within_a_half] is halves of a vector, each followed by fewer lanes
+    than a half, which start within one: lanes 0, 1 and 3 of 4, and 0 to 3, 5
+    and 6 of 8. *)
 
 val gathers : ?n:int -> arrangement -> Ops.t
 (** [gathers ~n a] is the kernel that stores the opposite of each lane of [a] in
@@ -164,6 +169,10 @@ val total : ?least:bool -> ?n:int -> Op.t -> Dtype.t -> kernel
     [least], the complement of their complements combined. [n] defaults to [64],
     which are read 8 at once; the lanes of any other are left to the optimiser.
     [least] defaults to [false]. *)
+
+val transposed : Dtype.t -> side:int -> int -> kernel
+(** [transposed dt ~side n] is [n] squares of [side] rows of [side] elements,
+    each stored with its columns as rows, a square at a time. *)
 
 val spaced_rows : Dtype.t -> int -> kernel
 (** [spaced_rows dt rows] is [rows] rows of 8 products, those of one factor and
