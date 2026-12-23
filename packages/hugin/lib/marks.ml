@@ -788,13 +788,17 @@ let draw_rect rows =
   | _ -> draw_each rows d fills strokes pen
 
 let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
-  (* A band position across a continuous one is a bar. *)
-  let bars other = if continuous other then Some bar_band else None in
   (* A length is a position of quantities without its other end. A position
      given by edges binds its other end. *)
   let given_by_edges = function
     | Some ch -> Option.is_some (edges_axis ch)
     | None -> false
+  in
+  (* A band position across a continuous one is a bar, but across cells, which
+     touch, a cell. *)
+  let bars other =
+    if continuous other && not (given_by_edges other) then Some bar_band
+    else None
   in
   let alone p p2 = Option.is_none p2 && not (given_by_edges p) in
   let is_length p p2 = quantitative p && alone p p2 in

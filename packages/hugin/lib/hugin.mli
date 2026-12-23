@@ -706,7 +706,8 @@ val rect :
     - with [x] alone on a band scale, its band; if [y] reads a continuous scale,
       the rect is a {e bar}, and [rect] implies padding [0.2] on the band scale
       ({!Theme.section-ranges}), so that bars stand apart, while a cell of a
-      heatmap, whose [y] reads a band scale too, implies none;
+      heatmap, whose [y] reads a band scale too or is given by {!edges} or
+      {!centers}, implies none;
     - with [x] alone on a quantitative scale, a {e length}: from zero to [x],
       zero being clamped into the domain. [rect] implies [zero] on the scale of
       a length ({!section-merging}). On a log scale, which has no zero, a length

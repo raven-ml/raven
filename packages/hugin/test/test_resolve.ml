@@ -745,6 +745,20 @@ let merging =
         "y",
         2,
         0. );
+      ( "cells given by centers across a band have no padding",
+        rect
+          ~x:(centers (num (Nx.create Nx.float64 [| 3 |] [| 0.; 1.; 2. |])))
+          ~y:(dim 0)
+          ~fill:(num (Nx.zeros Nx.float64 [| 2; 3 |]))
+          (),
+        "y",
+        2,
+        0. );
+      ( "a span across a band implies padding 0.2",
+        rect ~x:(num lo) ~x2:(num x) ~y:(strings [| "a"; "b" |]) (),
+        "y",
+        2,
+        0.2 );
       ( "an explicit padding beats a bar's",
         rect
           ~x:(strings ~scale:(Scale.band ~padding:0. ()) [| "a"; "b" |])
