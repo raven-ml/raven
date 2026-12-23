@@ -191,40 +191,27 @@ let logarithms ~shortest locale notation base vs =
 
 (* Time *)
 
-(* The coarsest unit whose starts include every instant labelled. *)
+(* The units whose starts are labelled, coarsest first: the starts of each are
+   among those of the next. [Fraction n] is [n] digits of a second. *)
 type part = Years | Months | Days | Minutes | Seconds | Fraction of int
 
-let time_unit tz (ts : Time.t array) =
-  let fields t = (Time.to_date_time ~tz_offset_s:tz t, t.Time.nsec) in
-  let all p = Array.for_all (fun t -> p (fields t)) ts in
-  if
-    all (fun (((_, m, d), (hh, mm, ss)), ns) ->
-        m = 1 && d = 1 && hh = 0 && mm = 0 && ss = 0 && ns = 0)
-  then Years
-  else if
-    all (fun (((_, _, d), (hh, mm, ss)), ns) ->
-        d = 1 && hh = 0 && mm = 0 && ss = 0 && ns = 0)
-  then Months
-  else if
-    all (fun ((_, (hh, mm, ss)), ns) -> hh = 0 && mm = 0 && ss = 0 && ns = 0)
-  then Days
-  else if all (fun ((_, (_, _, ss)), ns) -> ss = 0 && ns = 0) then Minutes
-  else if all (fun (_, ns) -> ns = 0) then Seconds
-  else
-    let rec digits n =
-      if
-        n = 9
-        || all (fun (_, ns) -> ns mod Int.of_float (Steps.pow10 (9 - n)) = 0)
-      then n
-      else digits (n + 1)
-    in
-    Fraction (digits 1)
+(* [part tz t] is the coarsest unit that [t] starts. *)
+let part tz (t : Time.t) =
+  let rec digits n ns = if ns mod 10 = 0 then digits (n - 1) (ns / 10) else n in
+  match (Time.to_date_time ~tz_offset_s:tz t, t.nsec) with
+  | ((_, 1, 1), (0, 0, 0)), 0 -> Years
+  | ((_, _, 1), (0, 0, 0)), 0 -> Months
+  | (_, (0, 0, 0)), 0 -> Days
+  | (_, (_, _, 0)), 0 -> Minutes
+  | _, 0 -> Seconds
+  | _, ns -> Fraction (digits 9 ns)
 
 let year locale y =
   if y < 0 then Locale.minus locale ^ string_of_int (-y) else string_of_int y
 
 let times locale tz ts =
-  let unit = time_unit tz ts in
+  (* The coarsest unit whose starts include every instant. *)
+  let unit = Array.fold_left (fun u t -> max u (part tz t)) Years ts in
   let label t =
     let (y, m, d), (hh, mm, ss) = Time.to_date_time ~tz_offset_s:tz t in
     let month = Locale.month locale m in
